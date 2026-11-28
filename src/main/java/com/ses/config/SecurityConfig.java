@@ -280,7 +280,7 @@ public class SecurityConfig {
                     "/import-center/**",
                     "/api/import-center/**",
                     // 機能の開放（feature-enablement-console FE-RQ-012）は画面・API とも管理者だけ。行為者の細かな規則
-                    // （OIDC＋MFA・break-glass・bootstrap の session の拒否）は service 層の FeatureEnablementActorPolicy が判定する。
+                    // （OIDC＋IdP の MFA の保証・break-glass・bootstrap の session の拒否）は service 層の FeatureEnablementActorPolicy が判定する。
                     "/feature-enablement",
                     "/feature-enablement/**",
                     "/api/feature-enablement",

@@ -3,6 +3,7 @@ package com.ses.featureenablement.service;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
 import com.ses.config.MfaEnforcementFilter;
+import com.ses.config.OidcLoginTestSupport;
 import com.ses.config.OidcLoginUser;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.config.ProductionBootstrapMode;
@@ -17,6 +18,7 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -24,6 +26,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
@@ -31,53 +34,99 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * FE-A05（design §11.2、FE-AC-003-03）: 機能の開放の行為者は、prod では OIDC の session で MFA を済ませた有効な管理者だけ。
+ * FE-A05（design §11.2、FE-AC-003-03）: 機能の開放の行為者は、prod では IdP が MFA を保証した OIDC の session の有効な管理者だけ。
  * break-glass の incident の属性・bootstrap の session・break-glass の username・lock 中・無効・削除済み・管理者以外は 403。
  * prod 以外は local の form login も許す。
+ *
+ * <p>OIDC の主体は {@link OidcLoginTestSupport#login}（実際の {@code OidcLoginUserService} の経路）で作る。IdP の MFA の保証は
+ * ID token の amr／acr で決まり、試験が直接は決めない。session に local の MFA の印（{@code SES_MFA_VERIFIED}）を手で立てて通す形は
+ * 使わない: その印を立てられるのは break-glass の username と bootstrap の最中の session だけで、OIDC の管理者には立たないため、
+ * 印を要求していた以前の判定は prod で誰も通さなかった（独立再確認 A-P1-1）。印は「立てても通らない」ことの確認にだけ使う。
  */
 class FeatureEnablementActorPolicyTest {
 
     private static final Instant NOW = Instant.parse("2026-11-23T01:00:00Z");
     private static final String TENANT = "default";
+    private static final Map<String, Object> AMR_MFA = Map.of("amr", List.of("pwd", "mfa"));
 
     private final SysUserMapper mapper = mock(SysUserMapper.class);
     private final MockEnvironment environment = new MockEnvironment();
-    private final OidcSecurityProperties oidc = new OidcSecurityProperties();
+    private final OidcSecurityProperties oidc = oidcProperties();
 
     @Test
-    void OIDCでMFAを済ませた有効な管理者は可でMFA未済とsession無しは不可() {
+    void IdPがMFAを保証したOIDCの有効な管理者は可でlocalのMFAの印は要らない() {
         environment.setActiveProfiles("prod");
         SysUser admin = user(1L, "管理者");
         when(mapper.selectByIdAndTenant(1L, TENANT)).thenReturn(admin);
-        MockHttpSession session = mfa(1L);
 
-        FeatureEnablementActor actor = policy().resolve(oidcAuthentication(admin), session);
-        assertThat(actor.userId()).isEqualTo(1L);
+        // amr が許可値に一致する login（session に MFA の印は無い）
+        Authentication byAmr = oidcAuthentication(admin, AMR_MFA);
+        assertThat(((OidcLoginUser) byAmr.getPrincipal()).isMfaAssured()).isTrue();
+        MockHttpSession session = new MockHttpSession();
+        assertThat(policy().resolve(byAmr, session).userId()).isEqualTo(1L);
+        assertThat(session.getAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE)).isNull();
 
-        assertDenied(() -> policy().resolve(oidcAuthentication(admin), new MockHttpSession()));
-        assertDenied(() -> policy().resolve(oidcAuthentication(admin), null));
-        MockHttpSession otherUser = mfa(2L);
-        assertDenied(() -> policy().resolve(oidcAuthentication(admin), otherUser));
+        // acr が許可値に一致する login
+        oidc.setAcceptedMfaAcr(new java.util.LinkedHashSet<>(List.of("urn:example:acr:mfa")));
+        Authentication byAcr = oidcAuthentication(admin, Map.of("acr", "urn:example:acr:mfa"));
+        assertThat(policy().resolve(byAcr, new MockHttpSession()).userId()).isEqualTo(1L);
+
+        // session が無ければ不可
+        assertDenied(() -> policy().resolve(byAmr, null));
     }
 
     @Test
-    void break_glassの属性とbootstrapのsessionとbreak_glassのusernameは不可() {
+    void IdPのMFAの保証が無いOIDCの主体はlocalのMFAの印を立てても不可() {
         environment.setActiveProfiles("prod");
         SysUser admin = user(1L, "管理者");
         when(mapper.selectByIdAndTenant(1L, TENANT)).thenReturn(admin);
 
-        MockHttpSession breakGlass = mfa(1L);
+        // prod の設定（保証を要求する）では、保証の無い login 自体が成立しない
+        OAuth2AuthenticationException refused = catchThrowableOfType(
+                () -> oidcAuthentication(admin, Map.of("amr", List.of("pwd"))), OAuth2AuthenticationException.class);
+        assertThat(refused).isNotNull();
+        assertThat(refused.getError().getErrorCode()).isEqualTo("oidc_mfa_assurance_missing");
+
+        // 保証を要求しない設定で成立した login は「保証なし」の主体になり、行為者になれない
+        oidc.setRequireMfaAssurance(false);
+        Authentication unassured = oidcAuthentication(admin, Map.of("amr", List.of("pwd")));
+        assertThat(((OidcLoginUser) unassured.getPrincipal()).isMfaAssured()).isFalse();
+        assertDenied(() -> policy().resolve(unassured, new MockHttpSession()));
+        // local の TOTP の印は IdP の保証の代わりにならない
+        assertDenied(() -> policy().resolve(unassured, localTotpVerified(1L)));
+
+        // prod 以外でも OIDC の主体は IdP の保証が要る
+        environment.setActiveProfiles("dev");
+        assertDenied(() -> policy().resolve(unassured, new MockHttpSession()));
+        assertDenied(() -> policy().resolve(unassured, localTotpVerified(1L)));
+        // 保証を要求しない設定でも、amr が許可値に一致した login は保証ありになる
+        assertThat(policy().resolve(oidcAuthentication(admin, AMR_MFA), new MockHttpSession()).userId()).isEqualTo(1L);
+    }
+
+    @Test
+    void break_glassの属性とbootstrapのsessionとbreak_glassのusernameはIdPの保証があっても不可() {
+        environment.setActiveProfiles("prod");
+        SysUser admin = user(1L, "管理者");
+        when(mapper.selectByIdAndTenant(1L, TENANT)).thenReturn(admin);
+        Authentication assured = oidcAuthentication(admin, AMR_MFA);
+        assertThat(policy().resolve(assured, new MockHttpSession()).userId()).isEqualTo(1L);
+
+        MockHttpSession breakGlass = new MockHttpSession();
         breakGlass.setAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE, 99L);
-        assertDenied(() -> policy().resolve(oidcAuthentication(admin), breakGlass));
+        assertDenied(() -> policy().resolve(assured, breakGlass));
 
-        MockHttpSession bootstrap = mfa(1L);
+        MockHttpSession bootstrap = new MockHttpSession();
         bootstrap.setAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE, Boolean.TRUE);
-        assertDenied(() -> policy().resolve(oidcAuthentication(admin), bootstrap));
+        assertDenied(() -> policy().resolve(assured, bootstrap));
 
+        // break-glass の username は、OIDC で IdP の保証を得ても、local で TOTP を検証しても不可
         oidc.setBreakGlassUsernames(new java.util.LinkedHashSet<>(List.of("bg-admin")));
         SysUser breakGlassUser = user(1L, "管理者");
         breakGlassUser.setUsername("bg-admin");
-        assertDenied(() -> policy().resolve(oidcAuthentication(breakGlassUser), mfa(1L)));
+        assertDenied(() -> policy().resolve(oidcAuthentication(breakGlassUser, AMR_MFA), new MockHttpSession()));
+        assertDenied(() -> policy().resolve(localAuthentication(breakGlassUser), localTotpVerified(1L)));
+        environment.setActiveProfiles("dev");
+        assertDenied(() -> policy().resolve(localAuthentication(breakGlassUser), localTotpVerified(1L)));
     }
 
     @Test
@@ -106,16 +155,17 @@ class FeatureEnablementActorPolicyTest {
     }
 
     @Test
-    void prod以外はlocalのform_loginも可でprodでは不可() {
+    void prod以外はlocalのform_loginも可でprodではlocalのMFAの印があっても不可() {
         SysUser admin = user(1L, "管理者");
         when(mapper.selectByIdAndTenant(1L, TENANT)).thenReturn(admin);
-        Authentication local = new UsernamePasswordAuthenticationToken(new LoginUser(admin, List.of(new SimpleGrantedAuthority("ROLE_管理者"))), null,
-                List.of(new SimpleGrantedAuthority("ROLE_管理者")));
+        Authentication local = localAuthentication(admin);
 
         assertThat(policy().resolve(local, new MockHttpSession()).userId()).isEqualTo(1L);
 
         environment.setActiveProfiles("prod");
         assertDenied(() -> policy().resolve(local, new MockHttpSession()));
+        // local の TOTP を検証した session（bootstrap の admin・break-glass だけが作れる）でも prod の行為者にはなれない
+        assertDenied(() -> policy().resolve(local, localTotpVerified(1L)));
         // 未認証・principal の無い認証も不可
         assertDenied(() -> policy().resolve(null, new MockHttpSession()));
     }
@@ -199,18 +249,29 @@ class FeatureEnablementActorPolicyTest {
         return user;
     }
 
-    private static MockHttpSession mfa(Long userId) {
+    /** local の TOTP を検証した session（{@code SecuritySessionApiController} の {@code markVerified} が立てる印と同じ）。 */
+    private static MockHttpSession localTotpVerified(Long userId) {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
         session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, userId);
         return session;
     }
 
-    private static Authentication oidcAuthentication(SysUser user) {
-        OidcLoginUser principal = mock(OidcLoginUser.class);
-        when(principal.getSysUser()).thenReturn(user);
-        when(principal.getUsername()).thenReturn(user.getUsername());
-        return new UsernamePasswordAuthenticationToken(principal, null, List.of(new SimpleGrantedAuthority("ROLE_管理者")));
+    /** 実際の {@code OidcLoginUserService} の経路で login した OIDC の認証（拒否されれば {@code OAuth2AuthenticationException}）。 */
+    private Authentication oidcAuthentication(SysUser user, Map<String, Object> idTokenClaims) {
+        return OidcLoginTestSupport.authentication(OidcLoginTestSupport.login(user, oidc, idTokenClaims));
+    }
+
+    private static Authentication localAuthentication(SysUser user) {
+        List<SimpleGrantedAuthority> authorities = List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole()));
+        return new UsernamePasswordAuthenticationToken(new LoginUser(user, authorities), null, authorities);
+    }
+
+    private static OidcSecurityProperties oidcProperties() {
+        OidcSecurityProperties properties = new OidcSecurityProperties();
+        properties.setEnabled(true);
+        properties.setTenantId(TENANT);
+        return properties;
     }
 
     private static void assertDenied(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {

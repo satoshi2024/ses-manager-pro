@@ -49,7 +49,7 @@ import java.util.Map;
  *
  * <ul>
  *   <li>管理者だけ: {@code SecurityConfig} が {@code hasRole("管理者")}、{@code MenuPermissionFilter} が {@code feature-enablement.*}
- *       （非管理者の group へ seed しない。{@code isAdminOnlyAction}）。行為者の細かな規則（OIDC＋MFA、break-glass・bootstrap の
+ *       （非管理者の group へ seed しない。{@code isAdminOnlyAction}）。行為者の細かな規則（OIDC＋IdP の MFA の保証、break-glass・bootstrap の
  *       session の拒否、有効な管理者の読直し、申請者≠承認者、NF07 の privacy-admin）は {@link FeatureEnablementActorPolicy} と
  *       service が判定する。閲覧も同じ行為者の規則にする（J-13。条件と署名の参照は安全上の構成を表す）。</li>
  *   <li>承認の結果が {@code STALE}・{@code EXPIRED}・{@code CONDITIONS_UNSATISFIED} の時は、service の transaction の commit の後に

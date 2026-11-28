@@ -126,7 +126,7 @@
 - 二人の承認の残る穴（同じ人が 2 つの口座を持つ、管理者の role を 1 名で付与できるため、盗まれた管理者が自分の別の口座を管理者にして自分で承認する）を RB §5.6 に書く。利用者が管理者の role を得た時に、有効な管理者全員へ通知する。「承認者の管理者の role を申請者が付与した、または N 日以内に付与された」場合の拒否は、付与の記録が `sys_user` に無いため本 batch では行わない（`design.md` §11.1）。代わりに RB §5.6 に運用の規則「承認の前に、直近に管理者の role を得た利用者が承認者でないことを確かめる」を書き、付与の記録の DDL を go-live の後の backlog の 1 項目として記録する。
 - 申請・承認の時の条件の評価と指紋は、世代の行を lock した後に同じ transaction の中で DB から読み直した状態で行う（memory の snapshot を使わない）。
 - 申請・承認・却下を行う利用者は、その時点で有効な管理者とする: role `管理者`、`status=1`、未削除、lock 中でない、設定の tenant に属する（`SecurityContextCallerContextProvider.isCurrentActiveAccount` :130-139 と同じ判定）。
-- 申請・承認・却下に使う session は、prod では OIDC の session で MFA を済ませたものに限る。**break-glass の session と bootstrap の session は使えない**（推奨。理由は `design.md` §11.2。判断点 J-04）。break-glass の incident の許可 action に `feature-enablement.*` を入れることは拒否する。
+- 申請・承認・却下に使う session は、prod では OIDC の session で、IdP が MFA を保証した login（ID token の `amr`／`acr` が設定の許可値に一致。`OidcLoginUserService` が login の時に確かめ、結果を認証の主体 `OidcLoginUser` に持たせる。prod は起動時検査が `require-mfa-assurance` を必須にするため、成立した OIDC の login は全て保証を持つ）に限る。local の TOTP の検証済みの印（session の `SES_MFA_VERIFIED`）は要求しない: この印を立てられるのは break-glass の username と bootstrap の最中の session だけで、OIDC の管理者には立たない（独立再確認 A-P1-1 で、印を要求する以前の判定が prod で誰も通さないことを確かめて直した）。**break-glass の session と bootstrap の session は使えない**（推奨。理由は `design.md` §11.2。判断点 J-04）。break-glass の incident の許可 action に `feature-enablement.*` を入れることは拒否する。
 - NF07 の開放単位（保持・保全、DSAR）は、申請者と承認者の両方が privacy-admin に所属する有効な管理者であることを加える（`design.md` §11.3。判断点 J-05）。
 - 同じ開放単位に同時に置ける未決の申請は 1 件だけとする（DB の一意索引で強制する）。
 - 承認の時に、条件を評価し直す。全ての条件が成り立たなければ承認を 409 で拒否し、理由の code を返す（申請は未決のまま）。申請の時に記録した条件の指紋（評価に使った署名の ID と版、設定の値）と承認の時の指紋が違えば、申請を `STALE`（陳腐化）として終え、申請し直させる（承認者が申請者と違う内容を承認しないため）。
