@@ -4,11 +4,11 @@
 - 対象: `deploy-runbook.md` §4.4 の D15（uploads の旧版 directory `v<n>` と切替えの残り `.stage-*`・`.<pointer>.switch-*` の人手の削除）のうち、本書は次の4つを扱う。(a) 旧版の保存期間、(b) 旧版の読取り専用化の方式、(c) 旧版に hold の対象の実体が無いことの確かめ方、(d) DSAR の削除と保持期限の purge が旧版に届かないことの受理。切替えの残り（`.stage-*`・`.<pointer>.switch-*`）は唯一の写しではなく、runbook D15 のとおり restore 主体が消してよい（本書の対象外）。
 - 正本: `deploy-runbook.md` §4.4 の D15 と D-05 owner の受理事項 (9)、`.kiro/specs/database-backup-recovery/design.md` §10・§12、`ops/backup/README.md`「uploads の版の切替え（`uploads-cutover.sh`）」、`ops/backup/runbooks/restore-cutover.md` §2・§4.5.1、NF07 の hold の設計（CLAUDE.md の S-NF の節、`PrivacyHoldPathGuard`・`PrivacyHoldFileReferenceProvider`）。
 
-## 0. 初回リリースとの関係（2026-11-22 利用者決定）
+## 0. 初回リリースとの関係（2026-11-22 利用者決定を、機能の開放を system の中へ移した決定で置き換えた）
 
-NF07 保持・保全（hold の開始と解除）と NF07 本人請求（DSAR）は初回リリースで ON にする（`deploy-runbook.md` §1.7）。そのため本書の (c)（hold）と (d)（DSAR・保持期限の purge）は **go-live の前提**である。どちらも D-05 owner の受理事項 (9) に当たり、(d) は D-06 owner とも合わせて受理する（runbook §4.4 末尾。**未取得**）。
+2026-11-22 の時点では NF07 保持・保全と NF07 本人請求（DSAR）を初回リリースで ON にする方針で、本書の (c)・(d) を go-live の前提としていた。その後、機能の開放を system の中へ移した（`deploy-runbook.md` §1.7 の基本方針）ため、**go-live の時点では NF07 の 2 件は `CLOSED` で、(c)・(d) は go-live を阻まない**。現在の位置づけは次のとおり: 本書の (c)（hold）と (d)（DSAR・保持期限の purge）は、**`NF07_RETENTION` の副入口 `HOLD_START`（hold の開始）と `NF07_DSAR` を画面「機能の開放」で開く前の前提**である（署名 `NF07_D05_OWNER_ACCEPTANCE`・`NF07_DSAR_HOLD_ACCEPTANCE` の受理の内容。runbook §1.7 B）。どちらも D-05 owner の受理事項 (9) に当たり、(d) は D-06 owner とも合わせて受理する（runbook §4.4 末尾。**未取得**）。
 
-(a)・(b) は、旧版が初めてできる時（最初の本番の restore の uploads の switch）の前に要る。ただし (d) の受理は「旧版がいつまで残るか」（(a) の上限）を前提にするため、**(a) も go-live の前に (d) と合わせて決めることを推奨する**（決定は下の (a) の「決める人」）。
+(a)・(b) は、旧版が初めてできる時（最初の本番の restore の uploads の switch）の前に要る。ただし (d) の受理は「旧版がいつまで残るか」（(a) の上限）を前提にするため、**(a) も (d) の受理の前に合わせて決めることを推奨する**（決定は下の (a) の「決める人」。go-live の前提ではない）。
 
 ## 1. 事実（現状の実装と手順）
 
@@ -40,7 +40,7 @@ NF07 保持・保全（hold の開始と解除）と NF07 本人請求（DSAR）
 
 - 推奨: b-2。決める人: DBA と Privacy Owner（runbook D15「read-only 化を行うかは DBA・Privacy Owner の確認項」）。b-3 を選ぶ場合は Security と storage owner（baseline の PROD-003）も決める。
 
-## 4. (c) 旧版に hold の対象の実体が無いことの確かめ方（go-live の前提）
+## 4. (c) 旧版に hold の対象の実体が無いことの確かめ方（副入口 `HOLD_START` を開く前の前提。go-live は阻まない）
 
 | 候補 | 内容 | 利点 | 欠点 |
 |---|---|---|---|
@@ -55,7 +55,7 @@ NF07 保持・保全（hold の開始と解除）と NF07 本人請求（DSAR）
   ```
 - 推奨: 初回リリースは c-1。c-2 は D-05 owner が個別に認めた場合の例外の手順、c-3 は後続の batch の候補。決める人: D-05 owner（runbook D15「確かめ方（照会と記録の形）は D-05 owner が決める」）。確かめるのは privacy-admin、消すのは restore 主体。
 
-## 5. (d) DSAR の削除と保持期限の purge が旧版に届かないことの受理（go-live の前提）
+## 5. (d) DSAR の削除と保持期限の purge が旧版に届かないことの受理（`HOLD_START`・`NF07_DSAR` を開く前の前提。go-live は阻まない）
 
 | 候補 | 内容 | 利点 | 欠点 |
 |---|---|---|---|
@@ -69,10 +69,10 @@ NF07 保持・保全（hold の開始と解除）と NF07 本人請求（DSAR）
 
 | 項 | 推奨 | 決める人・受理する人 | 時期 | 状態 |
 |---|---|---|---|---|
-| (a) 保存期間 | a-1（`write-enabled` の後30日。延長は incident commander が記録） | DBA・Privacy Owner（延長は incident commander） | go-live の前（(d) の前提のため。推奨） | **未決定** |
+| (a) 保存期間 | a-1（`write-enabled` の後30日。延長は incident commander が記録） | DBA・Privacy Owner（延長は incident commander） | (d) の受理の前（(d) の前提のため。推奨）。遅くとも最初の本番の restore の前 | **未決定** |
 | (b) 読取り専用化 | b-2（`write-enabled` の後に書込みの mode を外す） | DBA・Privacy Owner | 最初の本番の restore の前 | **未決定** |
-| (c) hold の確かめ方 | c-1（有効な hold が1件でもあれば消さない。hold 画面で Journal への追随を確かめる） | D-05 owner | **go-live の前**（D-05 の受理事項 (9)） | **未決定・未取得** |
-| (d) DSAR・purge の不及の受理 | d-1（(a) の上限の間残ることを受理し、SOP と回答に書く） | D-06 owner・D-05 owner・Privacy Owner | **go-live の前**（D-05 の受理事項 (9)） | **未取得** |
+| (c) hold の確かめ方 | c-1（有効な hold が1件でもあれば消さない。hold 画面で Journal への追随を確かめる） | D-05 owner | **副入口 `HOLD_START` を画面で開く前**（D-05 の受理事項 (9)。署名 `NF07_D05_OWNER_ACCEPTANCE`。go-live は阻まない） | **未決定・未取得** |
+| (d) DSAR・purge の不及の受理 | d-1（(a) の上限の間残ることを受理し、SOP と回答に書く） | D-06 owner・D-05 owner・Privacy Owner | **`HOLD_START`・`NF07_DSAR` を画面で開く前**（D-05 の受理事項 (9)。署名 `NF07_D05_OWNER_ACCEPTANCE`・`NF07_DSAR_HOLD_ACCEPTANCE`。go-live は阻まない） | **未取得** |
 
 - 決まったら runbook §4.4 の D15 の「保持」「hold」「DSAR・保持期間の purge との関係」「read-only 化」の各項を決定の内容に書き換え、本書は経緯として残す。
 - 記録は runbook D15 の「記録」のとおり（消した版・残りの名前、日時、確かめた者（hold の確認を含む）、消す前後の `status` の出力を change ticket と配備記録に残す）。b-2 を選んだ場合は mode を外した日時と前後の `ls -ld` も残す。

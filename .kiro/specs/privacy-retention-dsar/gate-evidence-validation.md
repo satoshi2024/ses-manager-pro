@@ -76,6 +76,8 @@ pwsh -NoProfile -File .\tools\privacy-retention-dsar\gate-evidence-validator-tes
 
 現branchにはDEV decision evidenceだけを配置し、Fullのapproved policy/scope、正式Privacy Owner、approved Base、DG-07等の証跡は配置していない。テストはDEV modeの限定authorization、DEV evidence欠落、Full evidence欠落を分離して検証する。現在のpolicy unknown 78件はFull GateをBLOCKEDに保つため、DEV modeのexit `0`をFullの完了とは扱わない。
 
+**2026-11-28 の現状（独立の再確認 P2-136-1 の訂正）**: 上の「78件」「DEV modeのexit `0`」は 2026-08-28 の時点の記述である。main `90e44ff0` で scanner を再実行すると `BLOCKED_COVERAGE_INCOMPLETE`（inventory に未登録の表 90、source coverage に mapping の無い表 101。policy unknown は 86）で、構造 coverage が閉じていない。この状態では実 repo の `DEV_0_D0` も `STRUCTURAL_COVERAGE_NOT_CLOSED` で `HARD_STOP`（exit `2`）になる。`gate-evidence-validator-test.ps1` の出力のうち、`DEV_ONLY_AUTHORIZED` と `validator behaviour checks PASS` は、構造の不足を 0 と書いた stub の coverage と一時の git repository を使う fixture の結果（検査器の挙動の試験の通過）で、実 repo が DEV gate を通ったことを示さない。実 repo の状態は出力の最後の行に出る（現状は `THIS REPOSITORY: STRUCTURAL_COVERAGE_NOT_CLOSED (DEV gate HARD_STOP)`。RB-RECHECK-FIX の code の修正で、以前の最後の行 `DEV_ONLY_AUTHORIZED fixture PASS` をこの形に替えた）。同 test は実 repo について件数を固定せず、構造の不足が 1 件でもあれば exit `2` と `STRUCTURAL_COVERAGE_NOT_CLOSED` になることを確かめる。値と表の一覧は `coverage-evidence.md` の「2026-11-28 の再実行」、不足を埋める作業は `tasks.md` の 0.4（未着手）。
+
 ## provenance境界
 
 `review-ledger.md`と`review-handoff.md`は実装側metadataだけを記録し、外部Reviewのreviewer、timestamp、finding、verdict、sign-offを自己記録しない。独立Review側がremote Headを固定し、外部側のimmutable evidenceへreviewed Head、reviewer/task ID、timestamp、finding ID、verdictをbindする。

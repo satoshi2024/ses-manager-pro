@@ -60,6 +60,7 @@ Full Feature / Production Gateは `BLOCKED` のままであり、F1-M、実PII�
   - **Implementation**: 各table/column/providerへ owner、purpose、trigger、policy version、legal hold、disposition、DSAR provider、result evidenceを付与する。unknownは人の確認までBLOCKEDとする。
   - **Test requirements**: source coverageのunmapped/entity/provider missing=0、privacy catalog unclassified=0、inventory/source hash固定、AI egress/log/cache/file/index/exportおよびbackup/replicaのcoverageを独立Reviewで確認する。
   - **Demo**: structural coverageのexit code 0を確認しても、policy unknown、承認証跡、DG-07/外部gateが残る間はF1以降を開始しない。
+  - **現状の記録（2026-11-28。main `90e44ff0` で `inventory-coverage.ps1` を再実行した値。独立の再確認 P2-136-1・P3-136-3 の訂正）**: structural coverage は閉じていない。scanner は `BLOCKED_COVERAGE_INCOMPLETE`（exit code 2）で、`pii-inventory.md` に未登録の表が 90 件（migration の 291 表のうち）、`source-coverage.md` に mapping の無い表が 101 件、missing column 1,506 件、missing entity 86 件、missing provider 680 件、extra provider 2 件。このため実 repo の gate は `STRUCTURAL_COVERAGE_NOT_CLOSED` で `HARD_STOP` になる。`policy unknown` は 86 件（登録済みで policy が未承認の表の数。未登録の表の数とは別）。0.5 の Implementation が書く「78件」は 2026-08-28 の決定の時点の policy unknown の件数で、現在の値ではない（`gate-evidence-validator.ps1` が照合する `78 table policy` は development decision の記録の文字列で、現在の件数ではない）。件数・表の一覧・読み方は `coverage-evidence.md` の「2026-11-28 の再実行」。**不足を埋める作業（本 task）は未着手で、NF07 を画面で開く前に、埋めるか、不足を署名者へ示して扱いを決める必要がある（担当・時期は未決）。**
 
 - [x] **0.5 developer gate evidence validator**
   - **Objective**: 承認証跡・外部gate・policy coverageの欠落を、実装側が推測で埋めずに再現可能なhard stopへする。

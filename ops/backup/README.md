@@ -30,16 +30,24 @@ production 環境への接続・復元は行わないこと。初回本番配備
   component を列挙した値（`8.4.13.1`・`mysql-8.4-lts`）だけ受け付け、8.0・列挙していない patch・innovation 系では何も
   ダウンロードせずに失敗する。patch を上げるときは repo の `Packages` で client と server-core の版を確かめ、Dockerfile の
   ARG と同じ変更で列挙に足す。
+  - **pin の更新は定期の作業である**: Oracle の APT repository は新しい版を出すと旧い版の package を外すため、四半期ごとの版と
+    security の修正の版（例: 2026-11-24 の 8.4.13.1）のたびに、この exact pin が指す版が無くなり、image の build（CI の backup
+    integration）が失敗する。これは意図した fail-closed で、不具合ではない。Oracle の公開日の後に `Packages` を確かめ、pin を
+    上げる（担当は未決。決まるまでは統括が CI の失敗で気付いて上げる）。
+  - client の版を上げても、試験の server の image（`MySqlTestImages` の既定 `mysql@sha256:…` と `tests/docker-compose.integration.yml` の
+    `mysql:8.4.13@sha256:…`。同じ digest で、`MySqlTestImagesTest` が一致を確かめる）は
+    一緒には変わらない。本番の exact 版（deploy-runbook §1.7 の DBA-4。未確定）に合わせて、試験の既定と compose の digest を同じ変更で
+    替える。現状は client 8.4.13.1 と、digest 固定の server 8.4.13 の組合せである（deploy-runbook §1.1）。
   private registry は使わず、検証済み build の content ID（image store に依存しない識別子）を記録して
   `docker save` / `docker load` で配布する（「ツールイメージの build・配布」参照）。
 - MySQL 8.4 で変わった点への対応（RB-W 8.4 対応）: mysqldump の `--source-data=2` が書く
   `CHANGE REPLICATION SOURCE TO SOURCE_LOG_FILE=…, SOURCE_LOG_POS=…` から full の起点を読む。8.0 の旧形式
-  `CHANGE MASTER TO … MASTER_LOG_FILE` は受け付けない（production は 8.4 だけで、8.4 の server・mysqldump 8.4.13 は旧形式を
+  `CHANGE MASTER TO … MASTER_LOG_FILE` は受け付けない（production は 8.4 だけで、8.4 の server・mysqldump（確認の時の版は 8.4.13。現在の client は 8.4.13.1）は旧形式を
   使わない。旧形式だけの dump は起点を取れずに backup が失敗する = fail-closed）。復元前の GTID・binlog のリセットは `RESET BINARY LOGS AND GTIDS`（8.4 で `RESET MASTER` は削除）。
   `binlog_format` は 8.4 で非推奨（既定の ROW だけを使う）のため、integration の server 起動 option から外した。preflight は
   変数があり ROW でなければ exit 12 で止まる（変数そのものが無い版では判定しない。RB-W P3-6）。`SHOW MASTER STATUS` などの 8.4 で削除された構文は使わない（`tests/script-contract-test.sh` が本番 script と
   integration を走査する）。mysqldump 8.4.13 が `--source-data=2` で 8.4 の server に発行する構文（`SHOW BINARY LOG STATUS`
-  の想定）と、その出力の形式は CI（実 MySQL 8.4.13 の integration）で確認した（2026-11-21。full が dump の起点を読み、その起点からの replay で full の後の更新が復元先に入った）。
+  の想定）と、その出力の形式は CI（digest 固定の実 MySQL 8.4.13 の integration。当時の client は 8.4.13 で、現在は 8.4.13.1）で確認した（2026-11-21。full が dump の起点を読み、その起点からの replay で full の後の更新が復元先に入った）。
   preflight の server の変数は `SHOW GLOBAL VARIABLES` で 1 つずつ有無を見て、無い変数は名前を挙げて失敗する。
   TLS は `@@have_ssl`（8.4 で残るかは CI で確認）を使わず、この接続の `Ssl_cipher` で判定する。
   mysqlbinlog の `--read-from-remote-server --raw --stop-never` と `MYSQL_PWD`（integration の root 操作だけが使う）が 8.4 でも
@@ -381,7 +389,7 @@ production の `docker-compose.yml` は `build:` を持たず、全 service が 
   `case_mysqldump_invocations_use_no_tablespaces` が本番 script の mysqldump がすべて `--no-tablespaces` を付けることを
   確かめる）。使い始めるときは dump の option と source 側の account の権限を見直す（`--no-tablespaces` のままだと tablespace の
   定義が dump に入らず、復元先に同じ tablespace が無ければ import が失敗する）。`--no-tablespaces` と `--single-transaction`・
-  `--source-data=2`・`--routines`・`--triggers`・`--events` の組合せを mysqldump 8.4.13 が受け付けることは CI（backup
+  `--source-data=2`・`--routines`・`--triggers`・`--events` の組合せを mysqldump 8.4.13（当時の client。現在は 8.4.13.1）が受け付けることは CI（backup
   integration）で確認した（2026-11-21。この option の組合せの `backup-full.sh` の full が PASS）。
 - dump role と binlog role の分離（account を分ける）は上線後に行う（2026-11-18 利用者決定）。現状は一つの account が上の表の
   全権限を持つ（`docker-compose.yml` の全 service が同じ `.env.backup` の `MYSQL_USER` を使う。分けるには service ごとの env が要る）。

@@ -117,3 +117,141 @@ t_user_permission_group
 ```
 
 privacy catalogの機械的未分類は0になったが、policy unknownは78件残る。法的保持、owner、purpose、policy version、hold、disposition、DSAR provider、result evidenceを推測で補完せず、PR-R1/0.4、F1-Mを開始しない。承認済みscope/owner/Base、DG-07、外部/社内gateが揃うまで、構造scannerのexit 0をPLAN PASSまたは処分許可と解釈しない。
+
+## 2026-11-28 の再実行（main `90e44ff0`。構造 coverage は閉じていない）
+
+上の節は 2026-08-28 の時点の記録で、現在の値ではない。独立の再確認（2026-11-28。P2-136-1）の指摘を受け、同じ command を main `90e44ff0` と同じ内容の worktree で再実行した（read-only。DB・filesystem・外部への接続なし。`providerCallCount` / `writeCount` は `0 / 0`）。**inventory の登録（件数を埋める作業）は行っていない。**
+
+| field | value |
+|---|---:|
+| status | `BLOCKED_COVERAGE_INCOMPLETE` |
+| exit code | `2（構造 coverage が不足）` |
+| migration file / table / CREATE column record / ALTER column record | `202 / 291 / 6,040 / 274` |
+| entity table | `269` |
+| provider 候補 file | `1,110` |
+| source coverage unique column refs | `4,282` |
+| explicit inventory record（DB / FILE / AI） | `177（159 / 11 / 7）` |
+| privacy catalog explicit / unclassified / policy unknown table | `201 / 90 / 86` |
+| source coverage unmapped table / missing column / extra column / missing entity / missing provider / extra provider | `101 / 1,506 / 0 / 86 / 680 / 2` |
+| inventory SHA-256 | `0b2c685af153d837320eed250f2effcd629611707a71cb33835f97687d219495` |
+| source coverage SHA-256 | `1c8c7a85d5b714c14725b55efb88558267526fc07cb14d89b51f1c759737ac4b` |
+| source manifest SHA-256 | `7731aace4a8f74521aa2220d6a09877c257334e69bc732ba5b63fa625562ebcf` |
+
+読み方:
+
+- **`pii-inventory.md` に行が無い表（未登録）は 90 件**（`privacyCatalogUnclassifiedTableCount`。migration の 291 表のうち）。**`source-coverage.md` に mapping が無い表は 101 件**（`sourceCoverageUnmappedTableCount`。未登録の 90 件と、inventory には行があるが source coverage に無い 11 件）。列は 1,506 件、entity は 86 件、provider 候補は 680 件が source coverage に無く、source coverage にだけある provider の行が 2 件ある。
+- **`policy unknown 86` は別の数である**: `pii-inventory.md` に行があり `catalogState=UNKNOWN/BLOCKED` と明記した表の数（登録済みで policy が未承認）で、未登録の表の数ではない。2026-08-28 の 78 件から 8 件増えている（その後に inventory へ足した行（DB の記録は 140 → 159 件）のうち、`catalogState=UNKNOWN/BLOCKED` と書いたものの分）。PR #136 の記録（「現行 repo は 86 表」）はこの数だけを書いており、構造の不足（未登録 90・未 mapping 101）を表していなかった。
+- 2026-08-28 の時点は `180 / 0 / 78`・不足 0 で構造 coverage が閉じていた。その後に足された migration（migration file は当時の 116 から 202 に、表は 180 から 291 に増えた）の表の多くが inventory・source coverage に登録されていないため、構造 coverage は閉じた状態から退行している。
+- **gate の状態**: `gate-evidence-validator.ps1` は、未登録の表が 0 でない、または source coverage の 6 種の不足（unmapped table・missing column・extra column・missing provider・extra provider・missing entity）のどれかが 0 でない時に blocker `STRUCTURAL_COVERAGE_NOT_CLOSED` を出して `HARD_STOP`（exit 2）にする。上の値では未登録 90・不足 5 種のため、**実 repo の `DEV_0_D0` は `STRUCTURAL_COVERAGE_NOT_CLOSED` で `HARD_STOP`** である（validator そのものは今回は実行していない。remote の Head を `git ls-remote` で読むため）。`gate-evidence-validator-test.ps1` の出力の読み方（RB-RECHECK-FIX の code の修正の後）: 途中の `DEV_ONLY_AUTHORIZED` と `validator behaviour checks PASS` は、構造の不足を 0 と書いた stub の coverage と一時の git repository を使う fixture の結果で、検査器の挙動の試験が通ったことだけを示す。実 repo が DEV gate を通ったことを意味しない。実 repo の状態は出力の最後の行に出る（現状は `THIS REPOSITORY: STRUCTURAL_COVERAGE_NOT_CLOSED (DEV gate HARD_STOP)`）。同 test は実 repo について件数を固定せず、「構造の不足が 1 件でもあれば exit 2 と `STRUCTURAL_COVERAGE_NOT_CLOSED` になる」ことを確かめる。
+- 影響: `pii-inventory.md` は NF07 の data element catalog の値の正本（V196・V198・V203 の注釈）で、D-01・D-02 等の署名が前提にする範囲である。未登録の表には NF07 自身の表（`t_privacy_request`・`t_legal_hold`・`m_retention_policy` 等）、NF02（`t_service_request`・`t_customer_csat` 等）、NF03（`t_engineer_certification` 等）、NF05（`m_api_client` 等）、NF06（`t_import_validation_row` 等）の表が含まれる。**NF07 を画面で開く前に、この不足を埋める（tasks 0.4）か、不足を署名者（Privacy Owner・D-02 owner）へ示して扱いを決める必要がある**。担当と時期は未決である（表・列の機械的な登録は実装側でできるが、owner・purpose・保存期間等の値は人が決める）。
+
+### `pii-inventory.md` に未登録の表（90 件）
+
+```text
+m_api_client
+m_api_client_scope
+m_asset
+m_certification
+m_certification_alias
+m_external_account_system
+m_license_plan
+m_report_schedule
+m_report_template
+m_report_template_version
+m_retention_policy
+m_service_sla_policy
+m_training_course
+m_webhook_subscription
+nf02_nf03_ownership_repair_queue
+t_ai_external_send_cost_bucket
+t_ai_external_send_cost_entry
+t_api_delivery
+t_api_delivery_replay_audit
+t_api_idempotency_record
+t_api_nonce_replay
+t_api_purge_checkpoint
+t_api_read_snapshot
+t_api_read_snapshot_item
+t_api_retention_hold
+t_api_usage_bucket
+t_asset_assignment
+t_asset_event
+t_asset_inventory_item
+t_asset_inventory_run
+t_asset_lost_incident
+t_asset_offboarding_waiver
+t_authorization_global_epoch
+t_certification_continuity_group
+t_certification_event
+t_credential_version
+t_customer_csat
+t_customer_health_snapshot
+t_customer_qbr
+t_customer_qbr_action
+t_engineer_certification
+t_engineer_skill_assessment
+t_engineer_skill_event
+t_external_account_reference
+t_external_api_audit
+t_import_identity_registry
+t_import_job
+t_import_mapping
+t_import_source_system
+t_import_validation_row
+t_import_validation_run
+t_inbound_event
+t_inbound_event_replay
+t_learning_candidate
+t_learning_decision_event
+t_learning_plan
+t_learning_plan_event
+t_learning_plan_skill
+t_legal_entity_backfill_audit
+t_legal_hold
+t_license_assignment
+t_lifecycle_case_sequence
+t_monthly_closing
+t_nf09_digital_invoice_provider_message_quarantine
+t_nf09_scope_repair_queue
+t_portal_user_engineer_link
+t_privacy_action
+t_privacy_projection_state
+t_privacy_request
+t_privacy_request_subject_link
+t_project_position_event
+t_project_skill_event
+t_pwa_client_mutation
+t_report_delivery
+t_report_run
+t_report_section_attempt
+t_report_section_snapshot
+t_service_attachment_compensation
+t_service_attachment_link
+t_service_comment
+t_service_request
+t_service_request_sequence
+t_service_sla_clock
+t_service_sla_escalation
+t_service_state_event
+t_skill_gap_snapshot
+t_skill_tag_alias
+t_training_course_skill
+t_training_enrollment
+t_training_enrollment_expense
+```
+
+### inventory には行があるが `source-coverage.md` に mapping が無い表（11 件）
+
+```text
+m_pii_data_element
+t_feature_enablement_event
+t_feature_enablement_generation
+t_feature_enablement_request
+t_feature_enablement_setting
+t_feature_enablement_state
+t_feature_sign_off
+t_feature_sign_off_bundle
+t_feature_sign_off_bundle_member
+t_feature_sign_off_extension
+t_privacy_export_package
+```
