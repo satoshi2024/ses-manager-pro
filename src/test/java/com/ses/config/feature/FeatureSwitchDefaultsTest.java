@@ -140,37 +140,10 @@ class FeatureSwitchDefaultsTest {
                 "${INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST");
     }
 
-    /**
-     * FE-E02（design §10・FE-RQ-006・016）: prod では全 13 件の開放単位を画面「機能の開放」で開閉するため、旧い機能スイッチの環境変数・
-     * 設定キーは値に依らず起動時に拒否する（dev・test の property の源の挙動は下の {@code application.yml} の case で確かめる）。
-     */
-    @ParameterizedTest
-    @EnumSource(Feature.class)
-    void prodでは全ての旧い機能スイッチの環境変数と設定キーを拒否する(Feature target) {
-        org.springframework.mock.env.MockEnvironment prod = new org.springframework.mock.env.MockEnvironment();
-        prod.setActiveProfiles("prod");
-        prod.setProperty(com.ses.featureenablement.config.FeatureEnablementProductionValidator.ALLOWED_PROPERTY, "true");
-        com.ses.featureenablement.config.FeatureEnablementProperties properties =
-                new com.ses.featureenablement.config.FeatureEnablementProperties();
-        properties.setSource(com.ses.featureenablement.config.FeatureEnablementProperties.Source.DATABASE);
-
-        for (String value : List.of("true", "false")) {
-            assertThatThrownBy(() -> new com.ses.featureenablement.config.FeatureEnablementProductionValidator(prod,
-                    properties, com.ses.featureenablement.catalog.FeatureEnablementCatalog.standard(),
-                    () -> Map.of(target.environmentVariable(), value), java.util.Properties::new).validate())
-                    .as("%s=%s", target.environmentVariable(), value)
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining(target.environmentVariable());
-        }
-        java.util.Properties systemProperties = new java.util.Properties();
-        systemProperties.setProperty(target.propertyName(), "true");
-        assertThatThrownBy(() -> new com.ses.featureenablement.config.FeatureEnablementProductionValidator(prod,
-                properties, com.ses.featureenablement.catalog.FeatureEnablementCatalog.standard(),
-                Map::of, () -> systemProperties).validate())
-                .as(target.propertyName())
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining(target.propertyName());
-    }
+    // FE-E02（design §10・FE-RQ-006・016）: prod では全 13 件の開放単位を画面「機能の開放」で開閉し、旧い機能スイッチの環境変数・
+    // 設定キーは値に依らず起動時に拒否する。その検査は FeatureEnablementLegacySettingTest（全 13 件の環境変数と設定キー）と
+    // FeatureEnablementProductionValidatorTest が確かめる。以下の case は dev・test の property の源（application.yml）の挙動で、
+    // prod の挙動ではない（prod はこれらの変数で起動を中止する）。
 
     @ParameterizedTest
     @EnumSource(Feature.class)
@@ -279,83 +252,105 @@ class FeatureSwitchDefaultsTest {
         assertThat(Set.of(Feature.values())).hasSize(13);
     }
 
+    /**
+     * 以下の5件は property の源（dev・test。{@code application.yml} だけ）の bind の挙動を確かめる。prod の設定
+     * （{@code application-prod.yml}）は重ねない: prod は DB の源で property の開閉の値を読まず、ここで使う旧い変数
+     * （{@code PRIVACY_RETENTION_ENABLED}・{@code PRIVACY_DSAR_DUE_DAYS}・{@code app.features.*} 等）が配備の設定に有れば起動を中止する
+     * （{@code FeatureEnablementLegacySettingTest}。以前は prod の設定を重ねて「効く」ことを確かめており、prod に無い挙動を固定していた。
+     * 独立再確認 fe-e-code P3-4）。
+     */
     @Test
-    void NF07はprivacy設定の値をそのまま使いapp_featuresの別名ではONにならない() throws IOException {
+    void propertyの源ではNF07はprivacy設定の値をそのまま使いapp_featuresの別名ではONにならない() throws IOException {
         FeatureSwitches alias = bind(Map.of("app.features.nf07-retention.enabled", "true",
                         "FEATURE_NF07_RETENTION_ENABLED", "true"),
-                "application.yml", "application-prod.yml");
+                "application.yml");
         assertThat(alias.isEnabled(Feature.NF07_RETENTION)).isFalse();
 
         FeatureSwitches byProperty = bind(Map.of(Feature.NF07_RETENTION.propertyName(), "true"),
-                "application.yml", "application-prod.yml");
+                "application.yml");
         assertThat(byProperty.isEnabled(Feature.NF07_RETENTION)).isTrue();
 
         // DSAR は A2a で Feature.NF07_DSAR として登録した。privacy.dsar.enabled だけをONにすると NF07_DSAR だけがONになり、
         // app.features.* の別名では何もONにならない。
         FeatureSwitches dsarOnly = bind(Map.of("PRIVACY_DSAR_ENABLED", "true"),
-                "application.yml", "application-prod.yml");
+                "application.yml");
         for (Feature feature : Feature.values()) {
             assertThat(dsarOnly.isEnabled(feature)).as(feature.name()).isEqualTo(feature == Feature.NF07_DSAR);
         }
         FeatureSwitches dsarAlias = bind(Map.of("app.features.nf07-dsar.enabled", "true",
                         "FEATURE_NF07_DSAR_ENABLED", "true"),
-                "application.yml", "application-prod.yml");
+                "application.yml");
         assertThat(dsarAlias.isEnabled(Feature.NF07_DSAR)).isFalse();
     }
 
     @Test
-    void DSARの期限規則は既定値を持たず通知日数は既定7日である() throws IOException {
+    void propertyの源ではDSARの期限規則は既定値を持たず通知日数は既定7日である() throws IOException {
         com.ses.privacy.production.PrivacyFeatureProperties defaults =
-                bindPrivacy(Map.of(), "application.yml", "application-prod.yml");
+                bindPrivacy(Map.of(), "application.yml");
         assertThat(defaults.getDsar().getDueDays()).as("法的な値の既定値を持たない（I-1）").isNull();
         assertThat(defaults.getDsar().getDeadlineWarningDays()).isEqualTo(7);
 
         com.ses.privacy.production.PrivacyFeatureProperties configured = bindPrivacy(
                 Map.of("PRIVACY_DSAR_DUE_DAYS", "30", "PRIVACY_DSAR_DEADLINE_WARNING_DAYS", "5"),
-                "application.yml", "application-prod.yml");
+                "application.yml");
         assertThat(configured.getDsar().getDueDays()).isEqualTo(30);
         assertThat(configured.getDsar().getDeadlineWarningDays()).isEqualTo(5);
 
         assertThatThrownBy(() -> bindPrivacy(Map.of("PRIVACY_DSAR_DUE_DAYS", "3O"),
-                "application.yml", "application-prod.yml"))
+                "application.yml"))
                 .as("整数として解釈できない期限規則は起動を止める").isInstanceOf(BindException.class);
+    }
+
+    /**
+     * prod の設定も DSAR の法的な値の既定値を持たず（I-1）、通知日数（配備の設定に残る運用値）の既定は 7 日のまま。prod の期限規則・
+     * package 最長保存期間は D-06 の署名の構造化された値から読む（変数では与えない）。
+     */
+    @Test
+    void prodの設定もDSARの法的な値の既定値を持たず通知日数の既定は7日である() throws IOException {
+        com.ses.privacy.production.PrivacyFeatureProperties defaults =
+                bindPrivacy(Map.of(), "application.yml", "application-prod.yml");
+        assertThat(defaults.getDsar().getDueDays()).isNull();
+        assertThat(defaults.getDsar().getPackageMaxAge()).isNull();
+        assertThat(defaults.getDsar().getDeadlineWarningDays()).isEqualTo(7);
+        assertThat(bindPrivacy(Map.of("PRIVACY_DSAR_DEADLINE_WARNING_DAYS", "5"), "application.yml", "application-prod.yml")
+                .getDsar().getDeadlineWarningDays()).as("通知日数は prod でも配備の設定で変えられる").isEqualTo(5);
     }
 
     /** NF07-A2b: D-06 の package 最長保存期間も既定値を持たず、単位の無い数値は日数として解釈する。 */
     @Test
-    void DSARのpackage最長保存期間は既定値を持たず単位の無い数値は日数である() throws IOException {
+    void propertyの源ではDSARのpackage最長保存期間は既定値を持たず単位の無い数値は日数である() throws IOException {
         com.ses.privacy.production.PrivacyFeatureProperties defaults =
-                bindPrivacy(Map.of(), "application.yml", "application-prod.yml");
+                bindPrivacy(Map.of(), "application.yml");
         assertThat(defaults.getDsar().getPackageMaxAge()).as("法的な値の既定値を持たない（I-1）").isNull();
 
-        assertThat(bindPrivacy(Map.of("PRIVACY_DSAR_PACKAGE_MAX_AGE", "30"), "application.yml", "application-prod.yml")
+        assertThat(bindPrivacy(Map.of("PRIVACY_DSAR_PACKAGE_MAX_AGE", "30"), "application.yml")
                 .getDsar().getPackageMaxAge()).isEqualTo(java.time.Duration.ofDays(30));
-        assertThat(bindPrivacy(Map.of("PRIVACY_DSAR_PACKAGE_MAX_AGE", "PT12H"), "application.yml",
-                "application-prod.yml").getDsar().getPackageMaxAge()).isEqualTo(java.time.Duration.ofHours(12));
+        assertThat(bindPrivacy(Map.of("PRIVACY_DSAR_PACKAGE_MAX_AGE", "PT12H"), "application.yml")
+                .getDsar().getPackageMaxAge()).isEqualTo(java.time.Duration.ofHours(12));
 
         assertThatThrownBy(() -> bindPrivacy(Map.of("PRIVACY_DSAR_PACKAGE_MAX_AGE", "3O"),
-                "application.yml", "application-prod.yml"))
+                "application.yml"))
                 .as("期間として解釈できない値は起動を止める").isInstanceOf(BindException.class);
     }
 
     @Test
-    void 真偽値として解釈できないprivacyの環境変数もbind失敗で起動を止める() {
+    void propertyの源では真偽値として解釈できないprivacyの環境変数もbind失敗で起動を止める() {
         assertThatThrownBy(() -> bind(Map.of(Feature.NF07_RETENTION.environmentVariable(), "ture"),
-                "application.yml", "application-prod.yml"))
+                "application.yml"))
                 .isInstanceOf(BindException.class);
         assertThatThrownBy(() -> bind(Map.of("PRIVACY_DSAR_ENABLED", "ture"),
-                "application.yml", "application-prod.yml"))
+                "application.yml"))
                 .isInstanceOf(BindException.class);
     }
 
     @Test
-    void 設定キーでbindした子スイッチの値は環境変数を使わない形式でも反映される() throws IOException {
+    void propertyの源では設定キーでbindした子スイッチの値は環境変数を使わない形式でも反映される() throws IOException {
         FeatureSwitches switches = bind(Map.of(
                         Feature.NF02.propertyName(), "true",
                         Feature.NF02_CUSTOMER_PORTAL.propertyName(), "true",
                         Feature.NF03.propertyName(), "true",
                         Feature.NF03_CERTIFICATION_PII.propertyName(), "true"),
-                "application.yml", "application-prod.yml");
+                "application.yml");
 
         assertThat(switches.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).isTrue();
         assertThat(switches.isEnabled(Feature.NF03_CERTIFICATION_PII)).isTrue();

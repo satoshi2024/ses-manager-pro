@@ -62,12 +62,23 @@ class FeatureEnablementLegacySettingTest {
             assertThat(ps1SwitchKeys).contains(
                     FeatureEnablementProductionValidator.nameKey(feature.environmentVariable()),
                     FeatureEnablementProductionValidator.nameKey(feature.propertyName()));
+            for (String value : List.of("true", "false")) {
+                assertThatThrownBy(() -> new FeatureEnablementProductionValidator(prodEnvironment(), properties,
+                        FeatureEnablementCatalog.standard(), () -> Map.of(feature.environmentVariable(), value),
+                        Properties::new).validate())
+                        .as("%s の環境変数は値（%s）に依らず拒否する", feature, value)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining(feature.environmentVariable());
+            }
+            // 設定キー（property 名）の綴りの system property も同じく拒否する（FeatureSwitchDefaultsTest から移した。
+            // validator の試験用の構築子を public にしないため。fe-e-code P3-7）
+            Properties systemProperties = new Properties();
+            systemProperties.setProperty(feature.propertyName(), "true");
             assertThatThrownBy(() -> new FeatureEnablementProductionValidator(prodEnvironment(), properties,
-                    FeatureEnablementCatalog.standard(), () -> Map.of(feature.environmentVariable(), "false"),
-                    Properties::new).validate())
-                    .as("%s の環境変数は値に依らず拒否する", feature)
+                    FeatureEnablementCatalog.standard(), Map::of, () -> systemProperties).validate())
+                    .as("%s の設定キーの system property は拒否する", feature)
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining(feature.environmentVariable());
+                    .hasMessageContaining(feature.propertyName());
         }
     }
 

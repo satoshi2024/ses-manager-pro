@@ -12,10 +12,8 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -39,7 +37,9 @@ import java.util.function.Supplier;
  *       （{@code SPRING_APPLICATION_JSON}・{@code spring.application.json} の {@code app.feature-enablement} と
  *       {@code FEATURE_ENABLEMENT_*} は総スイッチを含めて止める）。D-5: 配備の設定は鍵と総スイッチだけで、{@code max-staleness} を
  *       大きくして fail-closed を外すことも防ぐ。{@code evaluation-initial-delay}・{@code sign-off-purge-cron} も同じ（review rb-fe-a1
- *       P3-5）。</li>
+ *       P3-5）。JSON の key は環境変数・system property と同じ名前でも別に判定する: Spring は JSON の値を環境変数より優先するため、
+ *       環境変数が {@code FEATURE_ENABLEMENT_ALLOWED=false} でも JSON に同名の key があれば JSON の値で起動する（名前で1つにまとめると
+ *       JSON の key を見落とし、緊急の総スイッチが開のまま起動する。独立再確認 fe-e-code P2-1）。</li>
  *   <li><b>旧い変数</b>（prod）: 全 13 開放単位の旧い開閉の変数（{@link Feature#environmentVariable()}・
  *       {@link Feature#propertyName()} の全ての綴り）が環境変数・system property・{@code SPRING_APPLICATION_JSON} にあれば止める
  *       （§18 J-12・FE-E02。無視すると運用者が開閉を誤解する）。開閉以外の旧い変数（署名・設定へ移した承認の値。
@@ -61,6 +61,8 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
     static final String ALLOWED_KEY = "FEATUREENABLEMENTALLOWED";
     static final String JSON_VARIABLE = "SPRING_APPLICATION_JSON";
     static final String JSON_PROPERTY = "spring.application.json";
+    private static final String ORIGIN_ENVIRONMENT = "env";
+    private static final String ORIGIN_SYSTEM_PROPERTY = "system-property";
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -119,8 +121,8 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
         this(environment, properties, catalog, System::getenv, System::getProperties);
     }
 
-    /** 試験用（環境変数と system property を差し替える）。 */
-    public FeatureEnablementProductionValidator(Environment environment, FeatureEnablementProperties properties,
+    /** 試験用（環境変数と system property を差し替える。同じ package の試験だけが使う）。 */
+    FeatureEnablementProductionValidator(Environment environment, FeatureEnablementProperties properties,
                                                 FeatureEnablementCatalog catalog,
                                                 Supplier<Map<String, String>> systemEnvironment,
                                                 Supplier<Properties> systemProperties) {
@@ -163,24 +165,26 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
         if (!properties.databaseSource()) {
             violations.add("prod の app.feature-enablement.source は database だけです（機能の開閉は system の中で行います）");
         }
-        Map<String, String> names = configuredNames();
         Set<String> overrides = new TreeSet<>();
         Set<String> legacy = new TreeSet<>();
         Set<String> legacyKeys = legacyKeys();
         Set<String> legacySettingPrefixes = legacySettingPrefixes();
-        names.forEach((name, origin) -> {
+        for (ConfiguredName configured : configuredNames()) {
+            String name = configured.name();
             String key = nameKey(name);
-            boolean json = origin.equals(JSON_VARIABLE);
+            boolean json = configured.origin().equals(JSON_VARIABLE);
             // 総スイッチは環境変数・system property とも綴りが完全に一致する名前だけを受ける（placeholder は他の綴りを読まないため、
-            // feature_enablement_allowed=false 等は効かずに全開で起動する。照合の ps1 と同じ。実装 review rb-fe-a2 P3-1）
+            // feature_enablement_allowed=false 等は効かずに全開で起動する。照合の ps1 と同じ。実装 review rb-fe-a2 P3-1）。
+            // JSON の key は環境変数に同名があっても拒否する（総スイッチを与えられるのは環境変数だけ。照合の ps1 も JSON の同名の key を
+            // FAIL にする。fe-e-code P2-1）
             if (key.startsWith(OPERATIONAL_PREFIX)
                     || (key.startsWith(SHORT_PREFIX) && (json || !name.equals(ALLOWED_VARIABLE)))) {
-                overrides.add(describe(name, origin));
+                overrides.add(describe(name, configured.origin()));
             }
             if (legacyKeys.contains(key) || legacySettingPrefixes.stream().anyMatch(key::startsWith)) {
-                legacy.add(describe(name, origin));
+                legacy.add(describe(name, configured.origin()));
             }
-        });
+        }
         if (!overrides.isEmpty()) {
             violations.add("prod の配備の設定で機能の開放の運用値を上書きしないでください（配備の設定に置けるのは "
                     + ALLOWED_VARIABLE + " だけです）: " + String.join(",", overrides));
@@ -211,17 +215,31 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
         return prefixes;
     }
 
-    /** 名前 → 出処（環境変数・system property・JSON の key）。JSON を読めなければその旨を出処の名前で返す。 */
-    private Map<String, String> configuredNames() {
-        Map<String, String> names = new LinkedHashMap<>();
+    /** 配備の設定の名前と出処（環境変数・system property・JSON の key）。 */
+    private record ConfiguredName(String name, String origin) {
+    }
+
+    /**
+     * 配備の設定の名前と出処の組。同じ名前でも出処が違えば別の組として返す（名前だけで1つにまとめない）: Spring は
+     * {@code SPRING_APPLICATION_JSON} の値を system property・環境変数より優先するため、環境変数に同名があっても JSON の key が効く。
+     * 名前でまとめていた時は、環境変数の {@code FEATURE_ENABLEMENT_ALLOWED}（task definition に必ず有る）が JSON の同名の key を隠し、
+     * 総スイッチの JSON の拒否が実際の配備の形で働かなかった（fe-e-code P2-1）。
+     *
+     * <p>JSON は Spring（{@code SpringApplicationJsonEnvironmentPostProcessor}）が読む名前の全てから読む: 環境変数
+     * {@code SPRING_APPLICATION_JSON}（綴りの違いも拾う）と、system property の {@code spring.application.json}・
+     * {@code SPRING_APPLICATION_JSON}（fe-e-code P3-2）。Spring は最初に見つけた1つだけを使うが、ここでは全てを検査する（厳しい側）。
+     * JSON を読めなければ key は無いものとして扱う（Spring 自身が起動の時に拒否する）。
+     */
+    private Set<ConfiguredName> configuredNames() {
+        Set<ConfiguredName> names = new LinkedHashSet<>();
         Map<String, String> env = systemEnvironment.get();
         if (env != null) {
-            env.keySet().forEach(name -> names.putIfAbsent(name, "env"));
+            env.keySet().forEach(name -> names.add(new ConfiguredName(name, ORIGIN_ENVIRONMENT)));
         }
         Properties props = systemProperties.get();
         if (props != null) {
             for (String name : props.stringPropertyNames()) {
-                names.putIfAbsent(name, "system-property");
+                names.add(new ConfiguredName(name, ORIGIN_SYSTEM_PROPERTY));
             }
         }
         List<String> jsonSources = new ArrayList<>();
@@ -232,12 +250,16 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
                 }
             });
         }
-        if (props != null && props.getProperty(JSON_PROPERTY) != null) {
-            jsonSources.add(props.getProperty(JSON_PROPERTY));
+        if (props != null) {
+            for (String jsonProperty : List.of(JSON_PROPERTY, JSON_VARIABLE)) {
+                if (props.getProperty(jsonProperty) != null) {
+                    jsonSources.add(props.getProperty(jsonProperty));
+                }
+            }
         }
         for (String json : jsonSources) {
             for (String key : jsonKeys(json)) {
-                names.putIfAbsent(key, JSON_VARIABLE);
+                names.add(new ConfiguredName(key, JSON_VARIABLE));
             }
         }
         return names;
@@ -266,9 +288,34 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
         }
     }
 
-    /** {@code validate-task-definition.ps1} の {@code NameKey} と同じ向きの正規化（大文字にし、英数字以外を除く）。 */
+    /**
+     * {@code validate-task-definition.ps1} の {@code NameKey} と同じ向きの正規化（大文字にし、英数字以外を除く）。
+     *
+     * <p>ASCII 以外の文字は、大文字化または小文字化で ASCII の英数字になるものだけをその英数字として数える（それ以外は除く）。
+     * Spring の relaxed binding は文字ごとの {@code Character.toLowerCase} で比べるため、{@code İ}（U+0130）を {@code i} として
+     * property に bind する。文字列の大文字化だけで正規化すると、{@code pr\u0130vacy.retention.enabled} のような綴りを Spring は読むのに
+     * 旧い変数として見つけられない（fe-e-code P3-2）。大文字化で ASCII になる文字（無点の {@code ı}（U+0131）等）も従来どおり数える
+     * （Spring が読まない綴りも拒否する厳しい側）。
+     */
     static String nameKey(String name) {
-        return name == null ? "" : name.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+        if (name == null) {
+            return "";
+        }
+        StringBuilder key = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char upper = Character.toUpperCase(name.charAt(i));
+            if (!asciiUpperOrDigit(upper)) {
+                upper = Character.toUpperCase(Character.toLowerCase(name.charAt(i)));
+            }
+            if (asciiUpperOrDigit(upper)) {
+                key.append(upper);
+            }
+        }
+        return key.toString();
+    }
+
+    private static boolean asciiUpperOrDigit(char value) {
+        return (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9');
     }
 
     private static String describe(String name, String origin) {

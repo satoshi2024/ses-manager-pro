@@ -17,9 +17,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * FE-A08（feature-enablement-console design §10、FE-RQ-007・016）: prod（{@code Environment.acceptsProfiles}。
- * {@code @ActiveProfiles("prod")} 相当の有効な profile）で、DB 管理にした開放単位の旧い変数（環境変数・system property・
+ * {@code @ActiveProfiles("prod")} 相当の有効な profile）で、全ての開放単位の旧い変数（環境変数・system property・
  * {@code SPRING_APPLICATION_JSON} の各綴り）・運用値の上書き・{@code database} 以外の源で起動を止める。総スイッチは全 profile で原文の
- * {@code true}/{@code false} だけを受ける。message は変数名だけで値を出さない。
+ * {@code true}/{@code false} だけを受け、与えられるのは環境変数だけ（JSON の同名の key は環境変数の有無に依らず止める）。message は
+ * 変数名だけで値を出さない。
  */
 class FeatureEnablementProductionValidatorTest {
 
@@ -32,7 +33,7 @@ class FeatureEnablementProductionValidatorTest {
     }
 
     @Test
-    void prodでDB管理の開放単位の旧い変数は環境変数とsystem_propertyとJSONのどの綴りでも起動を止める() {
+    void prodで開放単位の旧い変数は環境変数とsystem_propertyとJSONのどの綴りでも起動を止める() {
         assertStops(Map.of("FEATURE_NF01_ENABLED", "true"), new Properties(), "FEATURE_NF01_ENABLED");
         assertStops(Map.of("APP_FEATURES_NF02CUSTOMERPORTAL_ENABLED", "true"), new Properties(),
                 "APP_FEATURES_NF02CUSTOMERPORTAL_ENABLED");
@@ -139,6 +140,70 @@ class FeatureEnablementProductionValidatorTest {
     }
 
     /**
+     * 独立再確認 fe-e-code P2-1: 総スイッチを与えられるのは環境変数だけで、{@code SPRING_APPLICATION_JSON} の同名の key は、環境変数に
+     * 総スイッチが有っても（実際の task definition には必ず有る）止める。Spring は JSON の値を環境変数より優先するため、名前で1つに
+     * まとめて環境変数の側だけを見ると、環境変数が {@code false}（緊急の閉鎖）でも JSON の {@code true} で開のまま起動する。
+     * 照合の {@code validate-task-definition.ps1} も JSON の同名の key を FAIL にする。
+     */
+    @Test
+    void 総スイッチはJSONに同名のkeyがあれば環境変数の有無と値に依らず止める() {
+        String reported = "SPRING_APPLICATION_JSON[FEATURE_ENABLEMENT_ALLOWED]";
+        assertStops(Map.of("FEATURE_ENABLEMENT_ALLOWED", "false",
+                "SPRING_APPLICATION_JSON", "{\"FEATURE_ENABLEMENT_ALLOWED\":\"true\"}"), new Properties(), reported);
+        assertStops(Map.of("FEATURE_ENABLEMENT_ALLOWED", "true",
+                "SPRING_APPLICATION_JSON", "{\"FEATURE_ENABLEMENT_ALLOWED\":\"false\"}"), new Properties(), reported);
+        assertStops(Map.of("SPRING_APPLICATION_JSON", "{\"FEATURE_ENABLEMENT_ALLOWED\":\"true\"}"), new Properties(),
+                reported);
+        // property 名の綴りの JSON も、環境変数に総スイッチが有る時に止める
+        assertStops(Map.of("FEATURE_ENABLEMENT_ALLOWED", "false",
+                        "SPRING_APPLICATION_JSON", "{\"app\":{\"feature-enablement\":{\"allowed\":true}}}"),
+                new Properties(), "SPRING_APPLICATION_JSON[app.feature-enablement.allowed]");
+        // system property の JSON（Spring が読む2つの名前。fe-e-code P3-2）でも同じ
+        for (String jsonProperty : List.of("spring.application.json", "SPRING_APPLICATION_JSON")) {
+            Properties json = new Properties();
+            json.setProperty(jsonProperty, "{\"FEATURE_ENABLEMENT_ALLOWED\":\"true\"}");
+            assertStops(Map.of("FEATURE_ENABLEMENT_ALLOWED", "false"), json, reported);
+        }
+        // system property にも同名が有っても JSON の key を隠さない
+        Properties both = new Properties();
+        both.setProperty("FEATURE_ENABLEMENT_ALLOWED", "false");
+        both.setProperty("spring.application.json", "{\"FEATURE_ENABLEMENT_ALLOWED\":\"true\"}");
+        assertStops(Map.of("FEATURE_ENABLEMENT_ALLOWED", "false"), both, reported);
+        // JSON に総スイッチが無ければ、環境変数の総スイッチは従来どおり通る
+        assertThatCode(() -> validator(prod(), Map.of("FEATURE_ENABLEMENT_ALLOWED", "false",
+                "SPRING_APPLICATION_JSON", "{\"server\":{\"shutdown\":\"graceful\"}}"), new Properties()).validate())
+                .doesNotThrowAnyException();
+    }
+
+    /** fe-e-code P2-1: 旧い変数も、環境変数と JSON に同名が有れば両方の出処を報告する（片方が他方を隠さない）。 */
+    @Test
+    void 旧い変数は環境変数とJSONに同名があれば両方の出処を報告する() {
+        assertThatThrownBy(() -> validator(prod(), Map.of("FEATURE_NF01_ENABLED", "false",
+                "SPRING_APPLICATION_JSON", "{\"FEATURE_NF01_ENABLED\":\"true\"}"), new Properties()).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("FEATURE_NF01_ENABLED,SPRING_APPLICATION_JSON[FEATURE_NF01_ENABLED]");
+    }
+
+    /**
+     * fe-e-code P3-2: Spring の relaxed binding は文字ごとの小文字化で比べ、{@code \u0130}（点付きの大文字 I）を {@code i} として読む。
+     * 大文字化・小文字化で ASCII の英数字になる文字はその英数字として正規化し、旧い変数として止める。ASCII にならない文字は除く。
+     */
+    @Test
+    void ASCII以外の文字で綴った旧い変数も正規化して止める() {
+        assertThat(FeatureEnablementProductionValidator.nameKey("pr\u0130vacy.retention.enabled"))
+                .isEqualTo("PRIVACYRETENTIONENABLED");
+        assertThat(FeatureEnablementProductionValidator.nameKey("PR\u0131VACY_DSAR_ENABLED")).isEqualTo("PRIVACYDSARENABLED");
+        assertThat(FeatureEnablementProductionValidator.nameKey("FEATURE_NF01_ENABLED\u3042")).isEqualTo("FEATURENF01ENABLED");
+        assertThat(FeatureEnablementProductionValidator.nameKey("feature_nf01-enabled.0")).isEqualTo("FEATURENF01ENABLED0");
+
+        Properties dotted = new Properties();
+        dotted.setProperty("pr\u0130vacy.retention.enabled", "true");
+        assertStops(Map.of(), dotted, "vacy.retention.enabled");
+        assertStops(Map.of("SPRING_APPLICATION_JSON", "{\"pr\u0130vacy\":{\"dsar\":{\"enabled\":true}}}"), new Properties(),
+                "vacy.dsar.enabled]");
+    }
+
+    /**
      * 段階の整合 M2（実装 review rb-fe-a2 P2-1 の暫定の拒否を FE-B01 の正式の拒否に替えた）: 本番の目録では NF01 二者確認の開閉の変数を、
      * 配備の設定（環境変数・system property・{@code SPRING_APPLICATION_JSON}）のどの綴り（yml の placeholder の変数名・relaxed な property
      * 名）でも、値に依らず（{@code false}・変換できない値も）止める。jar の中の yml 等の配備の設定でない値と prod 以外は止めない。
@@ -205,7 +270,7 @@ class FeatureEnablementProductionValidatorTest {
         assertThat(prodYml).doesNotContain("${FEATURE_NF01_DUAL_CONFIRMATION_", "${FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE");
     }
 
-    /** FE-B01: 本番の目録で DB 管理にした NF01 二者確認の開閉の変数と Privacy 署名の参照の変数は、どの綴りでも起動を止める。 */
+    /** FE-B01: NF01 二者確認の開閉の変数と Privacy 署名の参照の変数は、どの綴りでも起動を止める。 */
     @Test
     void 段階BのNF01二者確認の開閉と署名の参照の旧い変数はどの綴りでも起動を止める() {
         assertStopsWithStandard(Map.of("FEATURE_NF01_DUAL_CONFIRMATION_ENABLED", "true"), new Properties(),
@@ -272,7 +337,7 @@ class FeatureEnablementProductionValidatorTest {
     }
 
     /**
-     * FE-C05・review rb-fe-c P2-3: NF07 を DB 管理にした目録（段階 A と段階 C の印）では、NF07 の開閉の変数と、署名へ移した承認の値の
+     * FE-C05・review rb-fe-c P2-3: 本番の目録では、NF07 の開閉の変数と、署名へ移した承認の値の
      * 旧い変数（{@code PRIVACY_APPROVAL_*}・{@code PRIVACY_DSAR_DUE_DAYS}・{@code PRIVACY_DSAR_PACKAGE_MAX_AGE}）が、環境変数・system
      * property・JSON のどの綴りでも起動を止め、message に値を出さない。運用値の {@code PRIVACY_DSAR_DEADLINE_WARNING_DAYS} は止めない。
      */
@@ -326,7 +391,7 @@ class FeatureEnablementProductionValidatorTest {
     }
 
     /**
-     * FE-D05（design §10）: NF05 を DB 管理にした目録では、開閉と承認の値（決定 ID・digest）の旧い変数を全ての綴りで止める。許可する
+     * FE-D05（design §10）: 本番の目録では、NF05 の開閉と承認の値（決定 ID・digest）の旧い変数を全ての綴りで止める。許可する
      * 送信元・送信先の一覧は digest の内容で配備の設定に残すため止めない。
      */
     @Test
@@ -399,7 +464,7 @@ class FeatureEnablementProductionValidatorTest {
             String key = FeatureEnablementProductionValidator.nameKey(operational);
             assertThat(prefixes).as(operational).noneMatch(key::startsWith);
         }
-        // 表の全ての行は本番の目録（段階 D の後は全ての開放単位に印）で拒否に効く
+        // 表の全ての行は本番の目録で拒否に効く（段階 E の後は開放単位ごとの条件が無く、無条件に拒否する）
         for (FeatureEnablementProductionValidator.LegacySettingRule rule
                 : FeatureEnablementProductionValidator.LEGACY_SETTING_RULES) {
             rule.names().forEach(name -> assertThat(prefixes).as(name)
