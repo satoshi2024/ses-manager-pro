@@ -9,7 +9,9 @@ import org.springframework.stereotype.Component;
 /**
  * 段階公開する機能の機能スイッチ（app.features.*）。
  *
- * <p>既定は全てOFF。本番は {@code FEATURE_NF01_ENABLED} 等の環境変数で1機能ずつONにする。
+ * <p>既定は全てOFF。この値が開閉に効くのは property の源（dev・test。{@code app.feature-enablement.source=properties}）
+ * だけで、{@code FEATURE_NF01_ENABLED} 等の環境変数で1機能ずつONにする。本番（DB の源）は画面「機能の開放」で開閉し、
+ * これらの環境変数が配備の設定にあると起動を中止する（{@code FeatureEnablementProductionValidator}）。
  * 値は起動時に一度だけ読み込むため、切替にはアプリの再起動が必要である。
  * 真偽値として解釈できない値（例: {@code ture}）はbind時に失敗し、アプリは起動しない（OFFへは倒さない）。
  * 子スイッチ（{@code nf02-customer-portal} 等）は設定値であり、実効値は親との論理積で

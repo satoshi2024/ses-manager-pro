@@ -564,6 +564,8 @@ case_sql_error_text_is_logged_with_password_redacted() {
   assert_eq 11 "$JOB_RC" "長い SQL 失敗文でも acquire が失敗する"
   assert_contains "$JOB_ERR" "boundary400" "QDB_SQL_ERROR の 400 文字目までは log に残す"
   assert_not_contains "$JOB_ERR" "tail401marker" "QDB_SQL_ERROR の 401 文字目以降は切り捨てる"
+  # 401 文字目（tail の先頭の t）だけが残る切り方も検出する（上の断言だけでは 401〜412 文字の打切りが通る）
+  assert_not_contains "$JOB_ERR" "boundary400t" "QDB_SQL_ERROR は 400 文字ちょうどで打ち切る（401 文字目を残さない）"
   teardown_qdb
 }
 

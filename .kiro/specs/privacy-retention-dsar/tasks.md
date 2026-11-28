@@ -65,7 +65,7 @@ Full Feature / Production Gateは `BLOCKED` のままであり、F1-M、実PII�
   - **Objective**: 承認証跡・外部gate・policy coverageの欠落を、実装側が推測で埋めずに再現可能なhard stopへする。
   - **Implementation**: `gate-evidence-validator.ps1` は `DEV_0_D0` と `FULL_FEATURE_PRODUCTION` を分離し、development decisionの必須境界、78件を含むpolicy unknown、plan/task/Review provenance、専用worktreeとremote Headをread-onlyで検証する。承認値・法的結論・独立Review verdictは生成しない。
   - **Test requirements**: DEV decision fixtureでexit code 0、`DEV_ONLY_AUTHORIZED_REQUIRES_INDEPENDENT_REVIEW`、DEV scopeのみ許可、F1-M/本番処分/provider/PR許可falseを確認する。Full evidence欠落とDEV evidence欠落はexit code 2、`HARD_STOP`、providerCallCount=0、writeCount=0を確認する。
-  - **Demo**: `pwsh -NoProfile -File .\tools\privacy-retention-dsar\gate-evidence-validator-test.ps1` が `gate-evidence-validator: DEV_ONLY_AUTHORIZED fixture PASS` を出力する。
+  - **Demo**: `pwsh -NoProfile -File .\tools\privacy-retention-dsar\gate-evidence-validator-test.ps1` が `gate-evidence-validator-test: validator behaviour checks PASS …` を出力する（検査器の挙動の試験の通過で、この repo が DEV gate を通過したことではない。`DEV_ONLY_AUTHORIZED` は stub の coverage と一時の git repo を使う fixture の結果）。出力の最後の行がこの repo の状態で、2026-11-28 時点は `THIS REPOSITORY: STRUCTURAL_COVERAGE_NOT_CLOSED (DEV gate HARD_STOP)`（`pii-inventory.md` に無い表 90・`source-coverage.md` に mapping の無い表 101。件数は実行のたびに出力から読む）。
 
 ## D0. read-only dry-run（今回の完了範囲）
 

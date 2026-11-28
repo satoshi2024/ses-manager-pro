@@ -82,6 +82,18 @@ import static org.mockito.Mockito.when;
  *       {@code EXPIRED} になった後の次の定期の評価でも {@code NF07_RETENTION} は {@code OPEN} のまま保たれる。</li>
  *   <li>D-06 を 1 件だけ {@code REVOKED} にした後も {@code NF07_RETENTION} は {@code OPEN} のままで {@code NF07_DSAR} だけが閉じる。</li>
  * </ul>
+ *
+ * <p>「{@code prod} の profile の試験の構成」の範囲（独立再確認 pr134-136 P3-135-3）: 実物なのは NF07 の評価器・継続性の guard・
+ * 組の更新・開放の遷移と、{@code prod} の profile で有効になる bean の組立て。次は実物ではない。
+ * <ul>
+ *   <li>{@code ProductionSecurityConfigurationValidator}・{@code ProductionSchemaVersionGuard}・
+ *       {@code BackupQuiesceProductionValidator}・{@code PrivacyJournalStartupVerifier}・{@code FileScanner} は mock
+ *       （H2 で起動し、Journal と ClamAV を持たないため。管理者の条件の検査の結果は試験が与える）。</li>
+ *   <li>import した {@code application-test.yml} は {@code application-prod.yml} より優先され、OIDC を無効・local login を有効にする
+ *       （認証の経路は本試験の対象外。prod の認証の経路は {@code FeatureEnablementProductionSessionIntegrationTest} が確かめる）。</li>
+ *   <li>NF07 の旧い開閉の設定（{@code privacy.retention.enabled}・{@code privacy.dsar.enabled}）は与えない: DB の源では読まず、
+ *       本番の配備の設定に有れば起動を中止する値のため（import した設定の値は開閉に効かない）。</li>
+ * </ul>
  */
 @SpringBootTest(properties = {
         "spring.config.import=optional:classpath:application-test.yml",
@@ -108,8 +120,6 @@ import static org.mockito.Mockito.when;
         "compliance.gate.fingerprint-keys.default.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE",
         "certification.number-crypto.current-key-version=v1",
         "certification.number-crypto.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE",
-        "privacy.retention.enabled=false",
-        "privacy.dsar.enabled=false",
         "privacy.journal.datasource.url=jdbc:mysql://journal.invalid:3306/privacy_journal",
         "privacy.journal.datasource.username=nf07_journal_appender",
         "privacy.journal.datasource.password=synthetic-test-only-journal-password",

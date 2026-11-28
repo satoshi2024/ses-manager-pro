@@ -391,6 +391,34 @@ try {
     $td = New-Steady 'true'; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/config/trust'; $td }
   Case 'privacy-trust mounted at /app (A2 N1)' $Initial 'privacy-trust must not mount at /, /app, /app/config' {
     $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app'; $td }
+  # recheck fe-e-code P3-1: the remaining spellings and entrances of the same hole
+  Case 'privacy-trust mounted at /' $Initial 'must mount privacy-trust read-only at an absolute path' {
+    $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/'; $td }
+  Case 'privacy-trust mounted at /app/config/ (trailing slash)' $SteadyOn 'privacy-trust must not mount at /, /app, /app/config' {
+    $td = New-Steady 'true'; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/config/'; $td }
+  Case 'privacy-trust mounted under /app/uploads' $Initial 'privacy-trust must not mount at /, /app, /app/config' {
+    $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/uploads/trust'; $td }
+  Case 'privacy-trust mounted at /app//config (double slash)' $Initial 'containerPath must be an absolute path in normal form' {
+    $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app//config'; $td }
+  Case 'privacy-trust mounted at /app/./config (dot segment)' $SteadyOn 'containerPath must be an absolute path in normal form' {
+    $td = New-Steady 'true'; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/./config'; $td }
+  Case 'privacy-trust mounted at /app/privacy-trust/../config (parent segment)' $Initial 'containerPath must be an absolute path in normal form' {
+    $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/privacy-trust/../config'; $td }
+  Case 'tmp volume mounted at /app/config (not only privacy-trust)' $Initial 'ses-manager mount tmp must not mount at /, /app or /app/config' {
+    $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'tmp' })[0]).containerPath = '/app/config'; $td }
+  Case 'extra volume mounted under /app/config' $SteadyOn 'ses-manager mount extra must not mount at /, /app or /app/config' {
+    $td = New-Steady 'true'; $app = App $td
+    Set-Prop $td 'volumes' (@($td.volumes) + [pscustomobject]@{ name = 'extra' })
+    Set-Prop $app 'mountPoints' (@($app.mountPoints) + [pscustomobject]@{ sourceVolume = 'extra'; containerPath = '/app/config/extra'; readOnly = $true }); $td }
+  Case 'ses-manager workingDirectory override' $Initial 'ses-manager must keep the image working directory' {
+    $td = New-Initial; Set-Prop (App $td) 'workingDirectory' '/app/privacy-trust'; $td }
+  # recheck fe-e-code P3-3: names that hit only the wildcard of Test-LegacyKey (not in either array), in both phases
+  Case 'FEATURE_NF99_ENABLED (wildcard only)' $Initial 'legacy feature switches and moved approval settings must not be set in any phase' {
+    $td = New-Initial; Set-Env (App $td) 'FEATURE_NF99_ENABLED' 'true'; $td }
+  Case 'APP_FEATURES_NF05_INBOUND_ENABLED (wildcard only)' $SteadyOn 'legacy feature switches and moved approval settings must not be set in any phase' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'APP_FEATURES_NF05_INBOUND_ENABLED' 'false'; $td }
+  Case 'FEATURE_NF07_RETENTION_ENABLED from the secret store (wildcard only)' $Initial 'legacy feature switches and moved approval settings must not be set in any phase' {
+    $td = New-Initial; Add-Secret (App $td) 'FEATURE_NF07_RETENTION_ENABLED'; $td }
 
   # ---- negative cases kept from earlier rounds
   Case 'profile prod,dev' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {

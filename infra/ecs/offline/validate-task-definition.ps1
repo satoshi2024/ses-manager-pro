@@ -288,7 +288,28 @@ $trustPath = ([string]$trustMount.containerPath).TrimEnd('/')
 if ($trustPath -eq '' -or $trustPath -eq '/app' -or $trustPath -eq '/app/config' -or $trustPath.StartsWith('/app/config/') -or $trustPath -eq '/app/uploads' -or $trustPath.StartsWith('/app/uploads/')) {
   Fail 'privacy-trust must not mount at /, /app, /app/config (Spring working-directory config location) or /app/uploads (deploy-runbook 1.6 item 11)'
 }
+# The same rule for every mount of ses-manager, not only privacy-trust (recheck fe-e-code P3-1): no volume may land on a
+# Spring working-directory config location (/app, /app/config and below; the image WORKDIR is /app), and containerPath
+# must be written in normal form, because the container runtime normalizes //, /./ and /../ before it mounts
+# (/app//config, /app/./config and /app/privacy-trust/../config all become /app/config).
+foreach ($m in @($c.mountPoints)) {
+  $mountName = [string]$m.sourceVolume
+  $rawPath = [string]$m.containerPath
+  if ($rawPath -notmatch '^/' -or $rawPath -match '//' -or $rawPath -match '(^|/)\.\.?(/|$)') {
+    Fail "ses-manager mount ${mountName}: containerPath must be an absolute path in normal form (no //, /./ or /../): $rawPath"
+  }
+  $mountPath = $rawPath.TrimEnd('/')
+  if ($mountPath -eq '' -or $mountPath -eq '/app' -or $mountPath -eq '/app/config' -or $mountPath.StartsWith('/app/config/')) {
+    Fail "ses-manager mount ${mountName} must not mount at /, /app or /app/config (Spring working-directory config locations)"
+  }
+}
+# The image starts the jar by an absolute path, so another working directory still starts the app but moves the Spring
+# config locations ./ and ./config/ onto whatever is mounted there. command and entryPoint are refused for the same reason.
+if ($null -ne $c.workingDirectory -and [string]$c.workingDirectory -ne '') {
+  Fail 'ses-manager must keep the image working directory (workingDirectory moves the Spring config locations ./ and ./config/ onto a mounted volume)'
+}
 Ok 'uploads (read-write) and privacy-trust (read-only, own access point, outside /app/config) on EFS with transit encryption and IAM authorization'
+Ok 'no ses-manager mount on a Spring config location, mount paths in normal form, image working directory kept'
 if ($Mode -eq 'Template') { Ok 'EFS-ACTUAL=DEFERRED (template static only)' }
 
 $envNames = @($c.environment | ForEach-Object { [string]$_.name })
@@ -318,7 +339,10 @@ Ok 'each setting given once'
 # Legacy feature switches and approval values moved into in-system sign-offs and settings (feature-enablement-console
 # design section 10, deploy-runbook 1.0 row 42; FE-E01). All 13 units are opened inside /feature-enablement, so these
 # names are refused in both phases, whether in environment, secrets or SPRING_APPLICATION_JSON, in any spelling. The
-# two arrays match FeatureEnablementProductionValidator (checked by FeatureEnablementLegacySettingTest).
+# two arrays match FeatureEnablementProductionValidator (checked by FeatureEnablementLegacySettingTest). The wildcard in
+# Test-LegacyKey (FEATURENF*ENABLED, APPFEATURES*ENABLED) exists only on this side: it also refuses switch names the
+# app does not bind to anything (FEATURE_NF08_ENABLED, FEATURE_NF07_RETENTION_ENABLED, ...), which is stricter than the
+# app and is covered by the self-test cases that hit only the wildcard.
 $legacySwitchKeys = @(
   'FEATURENF01ENABLED', 'APPFEATURESNF01ENABLED',
   'FEATURENF01DUALCONFIRMATIONENABLED', 'APPFEATURESNF01DUALCONFIRMATIONENABLED',

@@ -12,7 +12,6 @@ import com.ses.featureenablement.service.FeatureEnablementService;
 import com.ses.featureenablement.state.DatabaseFeatureEnablementStateSource;
 import com.ses.featureenablement.state.FeatureEnablementOverlay;
 import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
-import com.ses.featureenablement.state.PropertyFeatureEnablementStateSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,11 +32,11 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * FE-A11（feature-enablement-console design §3.1・§8.1、FE-RQ-001・006）: 段階 A で DB 管理にした容易な7件を、本番の目録
- * （{@link FeatureEnablementCatalog#standard()} の印）と DB の源で開閉し、filter（遮断する入口）・menu・scheduler の入口判定・子の
- * gate（親が閉なら子も閉）・画面の表示制御の識別子が、同じ開閉を設定値で与えた property の源と同じ応答になることを確かめる。印の
- * 無い開放単位（NF01 二者確認・NF05・NF06・NF07）は DB の源でも property の値のまま。開閉の DB の行は試験の transaction の中で入れ、
- * rollback で消す。
+ * FE-A11（feature-enablement-console design §3.1・§8.1、FE-RQ-001・006）: 段階 A で最初に DB の開放状態へ移した容易な7件を、
+ * 本番の目録（{@link FeatureEnablementCatalog#standard()}）と DB の源で開閉し、filter（遮断する入口）・menu・scheduler の入口判定・
+ * 子の gate（親が閉なら子も閉）・画面の表示制御の識別子が、同じ開閉を設定値で与えた property の源と同じ応答になることを確かめる。
+ * 段階 E の後は残りの開放単位（NF01 二者確認・NF05・NF06・NF07）も DB の源では DB の開放状態だけで決まる。開閉の DB の行は試験の
+ * transaction の中で入れ、rollback で消す。
  */
 @SpringBootTest(properties = "app.feature-enablement.source=database")
 @ActiveProfiles("test")

@@ -160,8 +160,18 @@ quiesce_db::run_sql() { # <名前> [<型>:<名前>=<値>...]
     line=$(quiesce_db::param_line "$p") || return 2
     prefix+="$line"$'\n'
   done
-  sqlin=$(mktemp "${TMPDIR:-/tmp}/ses-quiesce-db-sql.XXXXXX") || return 2
-  errf=$(mktemp "${TMPDIR:-/tmp}/ses-quiesce-db-err.XXXXXX") || { rm -f "$sqlin"; return 2; }
+  # 一時 file を作れない時も、呼出し側が rc=2 だけでなく理由を出せるようにする（固定の文で、mysql の標準エラーは含まない）
+  sqlin=$(mktemp "${TMPDIR:-/tmp}/ses-quiesce-db-sql.XXXXXX") || {
+    QDB_SQL_ERROR="SQL の一時 file を作れません"
+    QDB_SQL_ERROR_FULL=$QDB_SQL_ERROR
+    return 2
+  }
+  errf=$(mktemp "${TMPDIR:-/tmp}/ses-quiesce-db-err.XXXXXX") || {
+    rm -f "$sqlin"
+    QDB_SQL_ERROR="SQL の失敗の文の一時 file を作れません"
+    QDB_SQL_ERROR_FULL=$QDB_SQL_ERROR
+    return 2
+  }
   {
     head -n 1 "$file"
     printf "SET SESSION time_zone = '+00:00';\n"

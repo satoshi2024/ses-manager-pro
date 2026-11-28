@@ -38,7 +38,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *       状態が確定の閉鎖の間は未送信の配信を barrier が開き直しの起動の隔離と同じ DLQ {@code STARTUP_REVALIDATION_REQUIRED} にする
  *       （保存期間で purge し、開き直した後は bulk replay で戻せる。review rb-fe-d P2-2・P2-N2）。</li>
  * </ul>
- * <p>property の源（dev・test。目録の DB 管理の印が無い間を含む）では、閉は全て確定の閉鎖（従来の kill switch）。Spring 管理外で
+ * <p>property の源（dev・test）では、閉は全て確定の閉鎖（従来の kill switch）。Spring 管理外で
  * {@code new} した部品は {@link #inboundOpen(IntegrationHubRuntimeSwitch, IntegrationHubExternalApiProperties)} 等の static で
  * properties の値をそのまま使う（従来どおり）。</p>
  */

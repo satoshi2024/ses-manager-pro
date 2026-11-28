@@ -1,7 +1,6 @@
 package com.ses.featureenablement.state;
 
 import com.ses.config.feature.Feature;
-import com.ses.config.feature.FeatureSwitchProperties;
 import com.ses.config.feature.FeatureSwitches;
 import com.ses.entity.FeatureEnablementState;
 import com.ses.entity.FeatureSignOff;
@@ -24,7 +23,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,7 +35,7 @@ import static org.mockito.Mockito.when;
 /**
  * FE-A04（FE-AC-006-02・03）: DB の源は snapshot（memory）だけを読み、hot path の判定で DB に往復しない（照会の数を mapper の mock の
  * 呼出し回数で確かめる）。JST 0:00 の境で失効し、要る署名の欠落で閉じ、古さは最後に読めた時刻で判定し（世代の行が無いのは世代 0）、
- * 総スイッチ・{@code unverifiable_since}・この instance の一時の閉鎖で閉じ、DB 管理の印の無い開放単位は property の値を返す。
+ * 総スイッチ・{@code unverifiable_since}・この instance の一時の閉鎖で閉じる（段階 E の後は全ての開放単位が DB の開放状態だけで決まり、property の値へは戻らない）。
  */
 class DatabaseFeatureEnablementStateSourceTest {
 

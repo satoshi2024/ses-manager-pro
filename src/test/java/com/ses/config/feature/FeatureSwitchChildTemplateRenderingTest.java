@@ -93,7 +93,7 @@ class FeatureSwitchChildTemplateRenderingTest {
     }
 
     /**
-     * FE-A11（feature-enablement-console design §8.1）: 本番の目録（段階 A の7件に DB 管理の印）の DB の源で子・親を閉じても、property の
+     * FE-A11（feature-enablement-console design §8.1）: 本番の目録の DB の源で子・親を閉じても、property の
      * 源で同じ機能を OFF にした時と同じ表示制御の識別子になり、同じく導線を描画しない。
      */
     @Test

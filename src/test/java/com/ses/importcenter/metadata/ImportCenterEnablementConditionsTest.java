@@ -24,7 +24,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,7 +44,7 @@ import static org.mockito.Mockito.when;
  *   <li>(c) {@code import.metadata.manage} を管理者専用の group だけが明示に許可する時に成立し、{@code import.*}・{@code '*'} の許可を
  *       持つ別の group（拒否行なし）で不成立。拒否行の無い新しい group でも許可が無ければ成立する（review P3-19）。</li>
  *   <li>(d) 法人がちょうど1つの時だけ成立（0件と2件で不成立）。照会の失敗は評価できない類。</li>
- *   <li>DB の源は署名の差替えが次の読取りから効き、目録の印が無ければ property の源へ委ねる。</li>
+ *   <li>DB の源は署名の差替えが次の読取りから効く。</li>
  * </ul>
  */
 class ImportCenterEnablementConditionsTest {
