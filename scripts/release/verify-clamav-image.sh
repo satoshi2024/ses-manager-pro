@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# ClamAV の sidecar の派生 image（infra/ecs/clamav）を build し、雛形と同じ条件で動かして確かめる（ENT-AWS-P01b）。Docker と、署名の
-# 配布元（database.clamav.net）への経路が要る（CI の clamav-image-guard だけで動かす。どちらかが無ければ失敗する）。
+# ClamAV の sidecar の派生 image（infra/ecs/clamav）を build し、雛形と同じ条件で動かして確かめる（ENT-AWS-P01b・P01c）。Docker と、署名の
+# 配布元（database.clamav.net）への経路が要る（workflow「ClamAV image」だけで動かす。どちらかが無ければ失敗する）。
+# 鮮度の上限は 168 時間を明示して動かす（上流の公開の間隔に結果を左右されない。既定値の判定は clamav-entrypoint-test.sh が確かめる）。
 #
 #   bash scripts/release/verify-clamav-image.sh
 #
@@ -60,7 +61,8 @@ if timeout 300 docker build --progress=plain --no-cache --build-arg "CLAMAV_BASE
   fail 'digest の無い CLAMAV_BASE で build できてしまう'
 fi
 dk rmi "ses-clamav-base:tag-only-$id" > /dev/null
-grep -qF 'CLAMAV_BASE must be pinned by digest' "$work/tag-only.txt" || { tail -20 "$work/tag-only.txt"; fail 'digest の無い CLAMAV_BASE の拒み方が違う'; }
+# BuildKit は RUN の行（展開前の変数）も出力するため、値を展開した後の文言と一致させる
+grep -qF "<64 hex>): ses-clamav-base:tag-only-$id" "$work/tag-only.txt" || { tail -20 "$work/tag-only.txt"; fail 'digest の無い CLAMAV_BASE の拒み方が違う'; }
 echo 'OK   digest の無い CLAMAV_BASE では build できない'
 
 volumes() {
@@ -71,7 +73,7 @@ volumes() {
 start() {
   local name="$1" set="ses-clamav-$id-$2" network="$3"
   shift 3
-  dk run -d --label "$label" --name "ses-clamav-$id-$name" --network "$network" --read-only --memory 4g \
+  dk run -d --label "$label" --name "ses-clamav-$id-$name" --network "$network" --read-only --memory 4g -e CLAMAV_MAX_SIGNATURE_AGE_HOURS=168 \
     -v "$set-db:/var/lib/clamav" -v "$set-run:/run/clamav" -v "$set-log:/var/log/clamav" -v "$set-tmp:/tmp" "$@" "$image" > /dev/null
 }
 running() {
@@ -90,6 +92,14 @@ wait_healthy() {
   done
   failed_container "$1" "$1 が $2 秒以内に healthy にならない"
 }
+# updater_alive <container>: 更新の daemon（freshclam）が動き続けている。すぐに落ちて起こし直され続けていないこと
+updater_alive() {
+  sleep 15
+  dk logs "$1" > "$work/updater.txt" 2>&1
+  if grep -qF 'freshclam が終了しました' "$work/updater.txt"; then failed_container "$1" '更新の daemon（freshclam）が落ちている'; fi
+  [ -n "$(dk exec "$1" pidof freshclam || true)" ] || failed_container "$1" '更新の daemon（freshclam）が動いていない'
+  echo "OK   $1: 更新の daemon（freshclam）が動き続けている"
+}
 # exited <container> <秒>: 終わるまで待ち、終了 code を出す
 exited() {
   timeout -k 5 "$2" docker wait "$1" || failed_container "$1" "$1 が $2 秒以内に終わらない"
@@ -105,7 +115,12 @@ expect 'clamd の uid が 0 でない' "$(dk exec "$c" sh -c "awk '/^Uid:/ { pri
 for path in /var/lib/clamav /run/clamav /var/log/clamav /tmp; do
   expect "$path の owner" "$(dk exec "$c" stat -c '%U:%G' "$path")" 'clamav:clamav'
 done
-if dk exec "$c" sh -c 'echo x > /etc/ses-guard' 2> /dev/null; then fail 'root filesystem に書けてしまう'; fi
+updater_alive "$c"
+# 非 root では読取り専用でなくても /etc に書けないため、root で書いて確かめる（対照: volume には root で書ける）
+expect 'ReadonlyRootfs' "$(dk inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$c")" 'true'
+dk exec -u 0 "$c" sh -c 'echo x > /run/clamav/ses-guard && rm /run/clamav/ses-guard' || fail '対照: root が volume に書けない'
+if dk exec -u 0 "$c" sh -c 'echo x > /etc/ses-guard' 2> "$work/readonly.txt"; then fail 'root filesystem に書けてしまう'; fi
+grep -qi 'read-only file system' "$work/readonly.txt" || fail "root filesystem に書けない理由が読取り専用でない: $(cat "$work/readonly.txt")"
 echo 'OK   root filesystem は読取り専用'
 
 # 3310 は 127.0.0.1 だけで受ける（/proc/net/tcp の 0A = LISTEN、0CEE = 3310）
@@ -126,12 +141,13 @@ instream() {
 }
 eicar="$(printf '%s%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}' '$EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE!$H+H*')"
 expect 'EICAR の試験文字列の長さ' "${#eicar}" '68'
-infected="$(instream "$eicar")"
+infected="$(instream "$eicar")" || failed_container "$c" 'EICAR の検査（INSTREAM）が応答しない'
 case "$infected" in
   stream:*FOUND) echo "OK   EICAR を検出: $infected" ;;
   *) failed_container "$c" "EICAR を検出しない: '$infected'" ;;
 esac
-expect '害の無い内容' "$(instream 'hello, this is a clean text')" 'stream: OK'
+clean="$(instream 'hello, this is a clean text')" || failed_container "$c" '害の無い内容の検査（INSTREAM）が応答しない'
+expect '害の無い内容' "$clean" 'stream: OK'
 
 # 3. docker stop（SIGTERM）に 30 秒以内に応じ、0 で終わる（ECS の既定の stopTimeout は 30 秒）
 begin="$(date +%s)"
@@ -147,7 +163,8 @@ c="ses-clamav-$id-offline"
 start offline a none
 wait_healthy "$c" 900
 dk logs "$c" > "$work/offline.txt" 2>&1
-grep -qF 'WARN freshclam' "$work/offline.txt" || failed_container "$c" '配布元に届かないのに freshclam の失敗の WARN が無い'
+grep -qF '[ses-clamav] WARN freshclam が失敗しました' "$work/offline.txt" || failed_container "$c" '配布元に届かないのに freshclam の失敗の WARN が無い'
+updater_alive "$c"
 echo 'OK   network が無くても署名が新しければ起動し、WARN を出す'
 
 # 5. clamd が落ちたら container が 1 で終わる（restartPolicy が働く条件）
@@ -179,7 +196,7 @@ printf '%s' "$created" | grep -Eq '^[1-9][0-9]{8,10}$' || fail "同梱の署名�
 age=$(($(date +%s) - created))
 volumes c
 c="ses-clamav-$id-bundled"
-start bundled c none -e CLAMAV_MAX_SIGNATURE_AGE_HOURS=168
+start bundled c none
 if [ "$age" -le $((168 * 3600)) ]; then
   wait_healthy "$c" 900
   echo "OK   同梱の署名（$((age / 3600)) 時間前。上限 168 時間以内）だけで、network 無しで起動する"

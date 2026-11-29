@@ -1,0 +1,43 @@
+name: ClamAV image
+
+# ENT-AWS-P01b・P01c: ClamAV の sidecar の派生 image（infra/ecs/clamav）を build し、雛形と同じ条件（読取り専用の root filesystem・
+# 非 root・空の volume 4つ）で動かす。署名の配布元と Docker Hub に届くことが要る（配布元の 429 等で落ちることがある）ため、関係する file を
+# 変えた時と手動（workflow_dispatch）だけで動かし、必須の check にはしない（path filter の付いた check を必須にすると、動かなかった
+# PR が待ち続ける）。配備する commit では手動で動かし、成功を配備記録に残す（deploy-runbook §1.6 の6）。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'infra/ecs/clamav/**'
+      - 'scripts/release/clamav-entrypoint-test.sh'
+      - 'scripts/release/verify-clamav-image.sh'
+      - '.github/workflows/clamav-image.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'infra/ecs/clamav/**'
+      - 'scripts/release/clamav-entrypoint-test.sh'
+      - 'scripts/release/verify-clamav-image.sh'
+      - '.github/workflows/clamav-image.yml'
+
+concurrency:
+  group: clamav-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clamav-image-guard:
+    name: ClamAV sidecar image guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run entrypoint self-test
+        run: timeout 900 bash scripts/release/clamav-entrypoint-test.sh
+
+      - name: Build and verify ClamAV image
+        run: bash scripts/release/verify-clamav-image.sh

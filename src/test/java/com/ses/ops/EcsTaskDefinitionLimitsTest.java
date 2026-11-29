@@ -31,6 +31,7 @@ class EcsTaskDefinitionLimitsTest {
     private static final Path PRODUCTION = Path.of("infra", "ecs", "task-definition.prod.json");
     private static final Path LOCAL = Path.of("infra", "local-aws", "ecs", "task-definition.local.json");
     private static final Path VALIDATOR = Path.of("infra", "ecs", "offline", "validate-task-definition.ps1");
+    private static final String AGE_WARNING = "[ses-clamav] WARN signature-age";
 
     @Test
     void 本番とlocal検証用の雛形はECSのAPIとFargateの範囲に収まる() throws IOException {
@@ -86,12 +87,20 @@ class EcsTaskDefinitionLimitsTest {
         JsonNode notes = read(PRODUCTION).path("_offlineAcceptanceNotes");
 
         assertThat(notes.path("WRITABLE_VOLUMES").asText()).doesNotContain("Fargate has no tmpfs")
-                .contains("linuxParameters.tmpfs").contains("\"uid=10001\"").contains("\"mode=1777\"");
-        assertThat(notes.path("CLAMAV_SIGNATURES").asText()).contains("CLAMAV_MAX_SIGNATURE_AGE_HOURS").contains("default 48");
+                .contains("linuxParameters.tmpfs").contains("\"uid=10001\"").contains("\"mode=1777\"")
+                .contains("/var/lib/clamav (size 1024").contains("the signatures in the image are not used");
+        assertThat(notes.path("CLAMAV_SIGNATURES").asText()).contains("CLAMAV_MAX_SIGNATURE_AGE_HOURS").contains("default 120")
+                .contains(AGE_WARNING);
         assertThat(notes.path("CLAMAV_RESTART").asText()).contains("from 60 to 89");
         // 入口と雛形・照合の値が揃う（最短稼働 90 秒 > restartAttemptPeriod の上限 89 秒）
         assertThat(Files.readString(Path.of("infra", "ecs", "clamav", "ses-clamav-entrypoint.sh"), StandardCharsets.UTF_8))
-                .contains("\nmin_run_seconds=90\n").contains("${CLAMAV_MAX_SIGNATURE_AGE_HOURS-48}");
+                .contains("\nmin_run_seconds=90\n").contains("${CLAMAV_MAX_SIGNATURE_AGE_HOURS-120}")
+                .contains("\nwarn_age_hours=48\n").contains("\nwatch_interval_seconds=3600\n").contains("log \"WARN signature-age ");
+        // 監視が検索する固定の語と既定値は、手順・雛形・照合・入口で揃える
+        for (Path document : List.of(Path.of(".kiro", "specs", "production-launch", "deploy-runbook.md"), Path.of("infra", "ecs", "README.md"))) {
+            assertThat(Files.readString(document, StandardCharsets.UTF_8)).as("%s", document).contains(AGE_WARNING).contains("既定 120");
+        }
+        assertThat(Files.readString(VALIDATOR, StandardCharsets.UTF_8)).contains("the entrypoint uses 120 when it is absent");
     }
 
     /** {@code validate-task-definition.ps1} は CI で動かないため、範囲の検査と大きさの検査が消える回帰をここで止める。 */
@@ -105,6 +114,7 @@ class EcsTaskDefinitionLimitsTest {
                 .contains("awslogs-create-group").contains("function Test-FargateSize")
                 .contains("restartAttemptPeriod must be given and from 60 to 89").contains("'sizeInGiB' 21 200")
                 .contains("clamav container cpu/memory must be 1024/4096").contains("CLAMAV_MAX_SIGNATURE_AGE_HOURS")
+                .contains("runtimePlatform must be LINUX on X86_64").contains("ephemeralStorage needs sizeInGiB")
                 .contains("must not use dependsOn").contains("ses-manager must not have a restartPolicy");
         // tmpfs は Fargate の制限ではない（2026-01-06 から対応）。製品の方針として別の文言で拒む
         assertThat(validator).contains("must not use linuxParameters.tmpfs: this product mounts bind volumes")

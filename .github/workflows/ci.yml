@@ -300,22 +300,3 @@ jobs:
 
       - name: Build and verify release image
         run: bash scripts/release/verify-release-image.sh target/ses-manager-pro-1.0.0-SNAPSHOT-release.jar
-
-  # ENT-AWS-P01b: ClamAV の sidecar の派生 image（infra/ecs/clamav）を build し、雛形と同じ条件（読取り専用の root filesystem・非 root・
-  # 空の volume 4つ）で動かす。署名の配布元と Docker Hub に届くことが要るため、納品する JAR の検査とは別の job にする（配布元の 429 等で
-  # 落ちた時に、JAR の検査の結果と混ざらない）。
-  clamav-image-guard:
-    name: ClamAV sidecar image guard
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Run entrypoint self-test
-        run: timeout 900 bash scripts/release/clamav-entrypoint-test.sh
-
-      - name: Build and verify ClamAV image
-        run: bash scripts/release/verify-clamav-image.sh

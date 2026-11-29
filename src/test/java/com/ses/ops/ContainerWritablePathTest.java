@@ -74,7 +74,8 @@ class ContainerWritablePathTest {
     void ClamAVの派生imageのbaseはdigestで固定し無ければbuildを失敗させる() throws IOException {
         List<String> instructions = instructions(Files.readString(CLAMAV.resolve("Dockerfile"), StandardCharsets.UTF_8));
 
-        assertThat(instructions.get(0)).matches("ARG CLAMAV_BASE=clamav/clamav:[0-9.]+@sha256:[0-9a-f]{64}");
+        // 署名を含む tag（_base でないもの）。公式の build 番号の付いた tag（1.4.7-2 等）も許す
+        assertThat(instructions.get(0)).matches("ARG CLAMAV_BASE=clamav/clamav:[0-9]+(?:\\.[0-9]+)+(?:-[0-9]+)?@sha256:[0-9a-f]{64}");
         assertThat(instructions.subList(1, 3)).as("FROM の後で ARG を宣言し直さないと値が見えない")
                 .containsExactly("FROM ${CLAMAV_BASE}", "ARG CLAMAV_BASE");
         assertThat(instructions.get(3)).startsWith("RUN printf '%s' \"${CLAMAV_BASE}\" | grep -Eq '@sha256:[0-9a-f]{64}$'")
@@ -93,6 +94,8 @@ class ContainerWritablePathTest {
         assertThat(entrypoint).contains("if signatures_fresh; then").contains("cut -d: -f9")
                 .contains("\"$age\" -gt $((max_age_hours * 3600))").contains("'^[1-9][0-9]{0,2}$'").contains("-gt 168")
                 .doesNotContain("until update_signatures").doesNotContain("if update_signatures");
+        // 打ち切った取得の残り、裏の process、公式の配布元の指定
+        assertThat(entrypoint).contains("rm -rf /var/lib/clamav/tmp.*").contains("stop_background").contains("grep -Fiq '.clamav.net'");
         assertThat(Path.of("scripts", "release", "clamav-entrypoint-test.sh")).exists();
     }
 

@@ -29,6 +29,7 @@ class ReleaseBuildConfigurationTest {
     private static final Path IMAGE_TEST = Path.of("scripts", "release", "verify-release-image.sh");
     private static final Path CLAMAV_IMAGE_TEST = Path.of("scripts", "release", "verify-clamav-image.sh");
     private static final Path ENTRYPOINT_TEST = Path.of("scripts", "release", "clamav-entrypoint-test.sh");
+    private static final Path CLAMAV_WORKFLOW = Path.of(".github", "workflows", "clamav-image.yml");
     private static final Path ALLOWLIST = Path.of("scripts", "release", "release-artifact-allowlist.txt");
     private static final List<String> EXISTING_JOBS =
             List.of("fast-test", "mysql-test", "performance-test", "browser-test", "backup-integration");
@@ -119,7 +120,8 @@ class ReleaseBuildConfigurationTest {
         assertThat(Files.readString(Path.of("infra", "ecs", "build-image.ps1"), StandardCharsets.UTF_8))
                 .as("image に入れる JAR は release の JAR で、印を確かめ、dirty な worktree では作らない")
                 .contains("-Prelease").contains("-Drelease.commit=").contains("'ses-manager-pro-*-release.jar'")
-                .contains("assert-release-jar.ps1").contains("git status --porcelain").contains("worktreeDirty");
+                .contains("assert-release-jar.ps1").contains("git status --porcelain").contains("worktreeDirty")
+                .as("JAR の時刻は固定なので、時刻で選ばない").doesNotContain("LastWriteTime").contains("more than one release JAR");
     }
 
     @Test
@@ -142,8 +144,16 @@ class ReleaseBuildConfigurationTest {
         assertThat(GUARD_TEST).exists();
         assertThat(IMAGE_TEST).exists();
 
-        // ClamAV の派生 image は、配布元に届くことが要るため別の job にする
-        String clamav = job(workflow, "clamav-image-guard");
+        // ClamAV の派生 image は、配布元に届くことが要るため別の workflow にし、関係する file の変更と手動だけで動かす
+        assertThat(workflow).doesNotContain("clamav");
+        String clamavWorkflow = Files.readString(CLAMAV_WORKFLOW, StandardCharsets.UTF_8);
+        assertThat(clamavWorkflow).contains("\n  workflow_dispatch:\n").contains("\nconcurrency:\n");
+        assertThat(clamavWorkflow.split("\\n    paths:\\n", -1)).as("push と pull_request の両方に path filter を付ける").hasSize(3);
+        for (String path : List.of("'infra/ecs/clamav/**'", "'scripts/release/clamav-entrypoint-test.sh'",
+                "'scripts/release/verify-clamav-image.sh'", "'.github/workflows/clamav-image.yml'")) {
+            assertThat(clamavWorkflow.split(java.util.regex.Pattern.quote(path), -1)).as("path filter %s", path).hasSize(3);
+        }
+        String clamav = job(clamavWorkflow, "clamav-image-guard");
         assertThat(clamav).contains("actions/checkout@v4").contains("bash scripts/release/clamav-entrypoint-test.sh")
                 .contains("bash scripts/release/verify-clamav-image.sh").doesNotContain("|| true").doesNotContain("continue-on-error");
         assertThat(CLAMAV_IMAGE_TEST).exists();
@@ -177,7 +187,11 @@ class ReleaseBuildConfigurationTest {
                 .contains(":nocopy").contains("--read-only");
         assertThat(clamav).contains("--read-only").contains("--network").contains("none").contains("clamdcheck.sh").contains("0100007F:0CEE")
                 .contains("zINSTREAM").contains("kill -KILL").contains("stop -t").contains(":nocopy")
-                .contains("CLAMAV_BASE must be pinned by digest").contains("ClamAV の base image を取得できない");
+                .contains("<64 hex>): ses-clamav-base:tag-only-$id").contains("ClamAV の base image を取得できない")
+                // 上流の公開の間隔に左右されない上限、更新の daemon の生存、失敗の WARN、root での読取り専用の確認
+                .contains("-e CLAMAV_MAX_SIGNATURE_AGE_HOURS=168").contains("pidof freshclam").contains("freshclam が終了しました")
+                .contains("'[ses-clamav] WARN freshclam が失敗しました'").contains("exec -u 0").contains("ReadonlyRootfs");
+        assertThat(clamav.split("updater_alive \"", -1)).as("network のある起動と無い起動の両方で daemon を見る").hasSize(3);
         assertThat(clamav).as("EICAR の試験文字列は続けて書かない（手元のウイルス対策が file ごと隔離する）")
                 .doesNotContain("EICAR-STANDARD-" + "ANTIVIRUS");
     }
