@@ -69,14 +69,31 @@ class ContainerWritablePathTest {
         assertThat(container("clamav").path("user").isMissingNode()).isTrue();
     }
 
-    /** base は digest で渡す（既定を置くなら digest 付き）。tag だけの既定は、上流の付け替えで別の build になる。 */
+    /** base は digest で固定し、digest の無い値では build を失敗させる。tag だけの指定は、上流の付け替えで別の build になる。 */
     @Test
-    void ClamAVの派生imageのbaseはdigestで指定させる() throws IOException {
+    void ClamAVの派生imageのbaseはdigestで固定し無ければbuildを失敗させる() throws IOException {
         List<String> instructions = instructions(Files.readString(CLAMAV.resolve("Dockerfile"), StandardCharsets.UTF_8));
 
-        assertThat(instructions).contains("FROM ${CLAMAV_BASE}");
-        assertThat(instructions.stream().filter(line -> line.startsWith("ARG CLAMAV_BASE"))).singleElement()
-                .asString().matches("ARG CLAMAV_BASE(=\\S+@sha256:[0-9a-f]{64})?");
+        assertThat(instructions.get(0)).matches("ARG CLAMAV_BASE=clamav/clamav:[0-9.]+@sha256:[0-9a-f]{64}");
+        assertThat(instructions.subList(1, 3)).as("FROM の後で ARG を宣言し直さないと値が見えない")
+                .containsExactly("FROM ${CLAMAV_BASE}", "ARG CLAMAV_BASE");
+        assertThat(instructions.get(3)).startsWith("RUN printf '%s' \"${CLAMAV_BASE}\" | grep -Eq '@sha256:[0-9a-f]{64}$'")
+                .contains("exit 1");
+        assertThat(instructions.stream().filter(line -> line.startsWith("FROM "))).hasSize(1);
+    }
+
+    /**
+     * 入口は freshclam の終了 code ではなく署名の鮮度で clamd を起こすかを決める（配布元に届かない・bytecode だけの失敗で止めず、429・
+     * cool-down の「成功」を成功と数えない）。判定の挙動は {@code scripts/release/clamav-entrypoint-test.sh} が stub で確かめる。
+     */
+    @Test
+    void ClamAVの入口は署名の鮮度だけで起動を決める() throws IOException {
+        String entrypoint = Files.readString(CLAMAV.resolve("ses-clamav-entrypoint.sh"), StandardCharsets.UTF_8);
+
+        assertThat(entrypoint).contains("if signatures_fresh; then").contains("cut -d: -f9")
+                .contains("\"$age\" -gt $((max_age_hours * 3600))").contains("'^[1-9][0-9]{0,2}$'").contains("-gt 168")
+                .doesNotContain("until update_signatures").doesNotContain("if update_signatures");
+        assertThat(Path.of("scripts", "release", "clamav-entrypoint-test.sh")).exists();
     }
 
     /**
@@ -97,8 +114,11 @@ class ContainerWritablePathTest {
         // restartAttemptPeriod（60 秒）より早く終わると ECS は起こし直さないため、それより長く動いてから終わる
         Matcher minimum = Pattern.compile("(?m)^min_run_seconds=(\\d+)$").matcher(entrypoint);
         assertThat(minimum.find()).isTrue();
-        assertThat(Integer.parseInt(minimum.group(1)))
+        assertThat(Integer.parseInt(minimum.group(1))).as("照合が許す restartAttemptPeriod の上限（89）より長い").isEqualTo(90)
                 .isGreaterThan(container("clamav").path("restartPolicy").path("restartAttemptPeriod").asInt());
+        for (String field : List.of("command", "entryPoint", "workingDirectory", "environment")) {
+            assertThat(container("clamav").path(field).isMissingNode()).as("雛形は入口と既定の設定を変えない: %s", field).isTrue();
+        }
         // 書込み先は 4 つの volume だけ（root filesystem は読取り専用）
         for (String path : List.of("/var/lib/clamav", "/run/clamav", "/var/log/clamav", "/tmp")) {
             assertThat(entrypoint).contains(path);
@@ -115,6 +135,8 @@ class ContainerWritablePathTest {
         assertThat(clamd.stream().filter(line -> line.startsWith("TCPAddr"))).containsExactly("TCPAddr 127.0.0.1");
         assertThat(freshclam).contains("DatabaseDirectory /var/lib/clamav", "PidFile /run/clamav/freshclam.pid",
                 "NotifyClamd /etc/clamav/clamd.conf");
+        // mirror・proxy は入口が environment から足す（image の設定には置かない）
+        assertThat(freshclam).noneMatch(line -> line.startsWith("PrivateMirror") || line.startsWith("HTTPProxy"));
         assertThat(clamd).noneMatch(line -> line.startsWith("Example"));
         assertThat(freshclam).noneMatch(line -> line.startsWith("Example"));
         // health の command は雛形と同じ名前で、loopback の 127.0.0.1 へ送る（localhost の名前解決に頼らない）

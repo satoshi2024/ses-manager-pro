@@ -1,20 +1,28 @@
 # ============================================================
 # ClamAV の sidecar の派生 image（ENT-AWS-P01）。公式 image（clamav/clamav）を、ECS Fargate の読取り専用の root filesystem と
 # 非 root で動く形にする。build はこの directory を context にして行う（配布の image と同じ release の手順で build・push する）:
-#   docker build --build-arg CLAMAV_BASE=<registry>/clamav/clamav:<版>@sha256:<64桁> infra/ecs/clamav
+#   docker build infra/ecs/clamav
 #
-# - base は digest で渡す。既定を置かないため、渡し忘れると build が失敗する（tag だけの指定は上流の付け替えで別の build になる）。
-#   signature を含む tag（末尾が _base でないもの）を使うと、初回の取得が差分だけで済む。
+# - base は digest で固定する（既定は下の ARG。2026-11-29 に Docker Hub の clamav/clamav:1.4.7 の index digest と確かめた値。linux/amd64
+#   だけ）。tag だけの指定は上流の付け替えで別の build になるため、digest の無い CLAMAV_BASE では build を失敗させる。署名を含む tag
+#   （末尾が _base でないもの）を使う: 最初の取得が差分だけで済み、配布元に届かない環境でも鮮度の範囲なら起動できる。同じ digest の
+#   同梱の署名は日が経つと古くなるため、release のたびに新しい digest を確かめて更新する。
 # - 書込み先は4つの volume だけ（task definition の mountPoints と同じ絶対 path）。Fargate の bind volume は既定で root 所有・0755 で、
 #   VOLUME の宣言と、その前に付けた owner がある時だけ clamav が書ける。RUN は VOLUME より前に置く。
 # - 公式の入口（/init）は root で動き /run/lock・/var/lock を作るため、読取り専用の root では始まらない。また /init・/init-unprivileged
 #   とも最後は tail -f /dev/null で、clamd が落ちても container が終わらず、ECS の restartPolicy が働かない。入口を差し替える。
-# - signature を社内の mirror や proxy から取る場合は、freshclam.conf（PrivateMirror・HTTPProxyServer 等）を変えて build する
-#   （root filesystem が読取り専用のため、起動時に書き換えない）。
-# この file と設定は ContainerWritablePathTest が静的に検査する。build と実 container での確認は未実施。
+# - 署名の鮮度の上限・社内の mirror・proxy（認証なし）は、task definition の environment で渡す（入口の先頭の一覧）。入口が volume の
+#   /run/clamav に実行時の設定を作る。認証の要る proxy は secret を要するため対応しない（freshclam.conf を変えた image を build する）。
+# この file と設定は ContainerWritablePathTest が静的に、scripts/release/clamav-entrypoint-test.sh が入口を stub で、CI の
+# clamav-image-guard（scripts/release/verify-clamav-image.sh）が実 container で確かめる。実 Fargate では未実施。
 # ============================================================
-ARG CLAMAV_BASE
+ARG CLAMAV_BASE=clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
 FROM ${CLAMAV_BASE}
+
+# FROM の後では ARG を宣言し直さないと値が見えない
+ARG CLAMAV_BASE
+RUN printf '%s' "${CLAMAV_BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' \
+ || { echo "CLAMAV_BASE must be pinned by digest (<image>:<tag>@sha256:<64 hex>): ${CLAMAV_BASE}" >&2; exit 1; }
 
 COPY clamd.conf freshclam.conf /etc/clamav/
 COPY ses-clamav-entrypoint.sh clamdcheck.sh /usr/local/bin/
