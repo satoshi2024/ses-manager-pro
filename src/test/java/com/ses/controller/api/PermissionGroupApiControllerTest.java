@@ -56,16 +56,18 @@ class PermissionGroupApiControllerTest {
                 .andExpect(status().isForbidden());
     }
 
+    /** ENT-UI-B P3-13: 編集の元の割当の無い要求は、見ていない割当を上書きし得るため拒む（照合は必須）。 */
     @Test
     @WithMockUser(username = "admin", roles = "管理者")
-    void 管理者はgroup割当を更新できる() throws Exception {
-        mockMvc.perform(put("/api/permission-groups/users/7").with(csrf())
-                        .contentType("application/json")
-                        .content("{\"groupIds\":[10]}"))
-                .andExpect(status().isOk());
-
-        verify(permissionGroupManagementService).replaceAssignments(
-                org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.eq(Set.of(10L)), any());
+    void 編集の元の割当の無い要求と空の要素を含む要求を拒む() throws Exception {
+        for (String body : java.util.List.of("{\"groupIds\":[10]}", "{\"groupIds\":[10],\"expectedGroupIds\":null}",
+                "{\"groupIds\":[10],\"expectedGroupIds\":[null]}", "{\"groupIds\":[null],\"expectedGroupIds\":[20]}", "{}")) {
+            mockMvc.perform(put("/api/permission-groups/users/7").with(csrf())
+                            .contentType("application/json").content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verify(permissionGroupManagementService, org.mockito.Mockito.never()).replaceAssignments(any(), any(), any());
+        verify(permissionGroupManagementService, org.mockito.Mockito.never()).replaceAssignments(any(), any(), any(), any());
     }
 
     /** ENT-UI-A 3: 割当の画面は編集の元の割当を送り、照合する方の置換を呼ぶ。 */

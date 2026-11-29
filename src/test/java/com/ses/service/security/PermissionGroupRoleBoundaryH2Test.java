@@ -14,16 +14,18 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * ENT-UI-B P2-8: 管理者専用の権限の行（許可の {@code '*'}、{@code user.*} など）を持つ group を、role が管理者でない利用者へ新しく
+ * ENT-UI-B P2-8・P3-13: 管理者専用の権限の行（許可の {@code '*'}、{@code user.*} など）を持つ group を、role が管理者でない利用者へ新しく
  * 割り当てない。group の key ではなく行の action で判定する（自分で作った group も対象）。既に割り当てられている行を外す・そのまま残す
- * 変更は拒まない。
+ * 変更は拒まない。監査には変更の前後の group を残す。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -130,6 +132,43 @@ class PermissionGroupRoleBoundaryH2Test {
         service.replaceAssignments(target, Set.of(2L), Set.of(1L, 2L), authentication);
         assertThat(service.assignedGroupIds(target)).containsExactly(2L);
         refused(() -> service.replaceAssignments(target, Set.of(1L, 2L), Set.of(2L), authentication));
+    }
+
+    /** P3-13: 普通の割当ての変更も、監査に前後の group を残す。 */
+    @Test
+    void 割当ての変更の監査に前後のgroupを残す() {
+        long target = user("営業");
+        assign(target, 2L);
+
+        service.replaceAssignments(target, Set.of(2L, custom), Set.of(2L), authentication);
+
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT before_state, after_state, reference_type, reference_id "
+                + "FROM t_audit_log WHERE application_code = 'PERMISSION_GROUP_CHANGED' AND uri = ?",
+                "/api/permission-groups/users/" + target);
+        assertThat(rows).singleElement().satisfies(row -> {
+            assertThat(row.get("before_state")).isEqualTo("groups=role-sales");
+            assertThat(row.get("after_state")).isEqualTo("groups=entuib-custom,role-sales");
+            assertThat(row.get("reference_type")).isEqualTo("SYS_USER");
+            assertThat(((Number) row.get("reference_id")).longValue()).isEqualTo(target);
+        });
+    }
+
+    /** P3-13: 空の要素を含む指定は 500 ではなく入力の誤りとして拒む。 */
+    @Test
+    void 空の要素を含む指定は入力の誤りとして拒む() {
+        long target = user("営業");
+        assign(target, 2L);
+        Set<Long> withNull = new java.util.HashSet<>(Arrays.asList(2L, null));
+        for (ThrowingCallable call : List.<ThrowingCallable>of(
+                () -> service.replaceAssignments(target, Set.of(2L), withNull, authentication),
+                () -> service.replaceAssignments(target, withNull, Set.of(2L), authentication),
+                () -> service.replaceAssignments(target, withNull, authentication))) {
+            assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> {
+                assertThat(e.getCode()).isEqualTo(400);
+                assertThat(e.getMessageKey()).isEqualTo("error.permission.invalidGroup");
+            });
+        }
+        assertThat(service.assignedGroupIds(target)).containsExactly(2L);
     }
 
     private static void refused(ThrowingCallable call) {

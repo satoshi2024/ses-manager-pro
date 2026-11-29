@@ -1,6 +1,7 @@
 package com.ses.controller.api;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.ses.common.exception.BusinessException;
 import com.ses.common.result.ApiResult;
 import com.ses.dto.user.PermissionAssignmentDto;
 import com.ses.dto.user.PrivacyAdministratorCountDto;
@@ -42,12 +43,16 @@ public class PermissionGroupApiController {
     public ApiResult<Boolean> replace(@PathVariable Long userId,
                                       @RequestBody AssignmentRequest request,
                                       Authentication authentication) {
-        Set<Long> groupIds = request == null ? Set.of() : request.groupIds();
+        // 編集の元の割当は必須（送らないと、他の管理者が先に変えた割当を見ないまま上書きできてしまう）。
         if (request == null || request.expectedGroupIds() == null) {
-            permissionGroupManagementService.replaceAssignments(userId, groupIds, authentication);
-        } else {
-            permissionGroupManagementService.replaceAssignments(userId, groupIds, request.expectedGroupIds(), authentication);
+            throw BusinessException.of(400, "error.permission.expectedRequired");
         }
+        if (request.expectedGroupIds().contains(null)
+                || (request.groupIds() != null && request.groupIds().contains(null))) {
+            throw BusinessException.of(400, "error.permission.invalidGroup");
+        }
+        permissionGroupManagementService.replaceAssignments(userId,
+                request.groupIds() == null ? Set.of() : request.groupIds(), request.expectedGroupIds(), authentication);
         return ApiResult.success(true);
     }
 
@@ -67,7 +72,7 @@ public class PermissionGroupApiController {
         return ApiResult.success(permissionGroupManagementService.privacyAdministratorCount());
     }
 
-    /** {@code expectedGroupIds} は編集の元の割当（省略すると照合しない）。 */
+    /** {@code expectedGroupIds} は編集の元の割当（必須。割当ての無い利用者は空の配列）。 */
     public record AssignmentRequest(Set<Long> groupIds, Set<Long> expectedGroupIds) {
     }
 }

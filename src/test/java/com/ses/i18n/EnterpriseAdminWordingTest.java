@@ -49,6 +49,20 @@ class EnterpriseAdminWordingTest {
         }
     }
 
+    /** 権限グループの画面に出る文は、画面のグループの名称で書く。 */
+    @Test
+    void 権限グループの文は内部の用語を含まない() throws IOException {
+        for (Map.Entry<String, Properties> bundle : bundles().entrySet()) {
+            for (String key : List.of("error.permission.adminOnlyGroup", "error.permission.privacyGroupConflict",
+                    "error.permission.breakGlassPrivacyAdmin", "error.permission.administratorOnlyActions",
+                    "error.permission.expectedRequired")) {
+                assertThat(bundle.getValue().getProperty(key)).as(bundle.getKey() + " " + key).isNotBlank()
+                        .doesNotContain("プライバシー管理グループ").doesNotContainIgnoringCase("break-glass")
+                        .doesNotContainIgnoringCase("privacy management group");
+            }
+        }
+    }
+
     private static Map<String, Properties> bundles() throws IOException {
         Map<String, Properties> bundles = new LinkedHashMap<>();
         for (String name : List.of("messages.properties", "messages_en.properties", "messages_ko.properties",

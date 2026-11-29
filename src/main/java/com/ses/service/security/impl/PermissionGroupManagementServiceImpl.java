@@ -122,6 +122,9 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         if (actorId.equals(userId)) {
             throw BusinessException.of(403, "error.permission.selfChange");
         }
+        if (containsNull(groupIds) || containsNull(expectedGroupIds)) {
+            throw BusinessException.of(400, "error.permission.invalidGroup");
+        }
 
         // RB-ADMIN-GUARD: 本番では全管理者と対象利用者の行を（tenant, id）昇順でX lockしてから変更前の起動時条件を取る。
         AdministratorContinuityGuard.Snapshot continuity = administratorContinuityGuard == null
@@ -183,7 +186,7 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
             administratorContinuityGuard.verify(continuity);
         }
         persistentSessionService.revokeAllForUser(userId, "PERMISSION_CHANGED");
-        insertAudit(authentication.getName(), userId, now);
+        insertAudit(authentication.getName(), userId, beforeKeys, requestedKeys, now);
         if (privacyAdminChanged) {
             boolean granted = requestedKeys.contains(PRIVACY_ADMIN_GROUP_KEY);
             insertPrivacyAdminAudit(authentication.getName(), userId, beforeKeys, requestedKeys, now);
@@ -356,7 +359,7 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
     }
 
     /**
-     * privacy-admin の割当・解除の required 監査。変更前後の group key を残す（既存の監査は group key を持たない）。
+     * privacy-admin の割当・解除の required 監査。変更前後の group key を残す（全ての変更に書く監査とは別の行）。
      * 書けなければ例外で割当ごと rollback する。本文に data subject の識別子は入れない。
      */
     private void insertPrivacyAdminAudit(String username, Long userId, Set<String> beforeKeys,
@@ -443,7 +446,12 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         return group.getId();
     }
 
-    private void insertAudit(String username, Long userId, LocalDateTime now) {
+    private static boolean containsNull(Set<Long> ids) {
+        return ids != null && ids.stream().anyMatch(java.util.Objects::isNull);
+    }
+
+    private void insertAudit(String username, Long userId, Set<String> beforeKeys, Set<String> afterKeys,
+                             LocalDateTime now) {
         AuditLog entry = new AuditLog();
         entry.setUsername(username);
         entry.setMethod("SECURITY");
@@ -451,6 +459,10 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         entry.setStatus(200);
         entry.setApplicationCode("PERMISSION_GROUP_CHANGED");
         entry.setSuccessFlag(true);
+        entry.setReferenceType("SYS_USER");
+        entry.setReferenceId(userId);
+        entry.setBeforeState(auditState(beforeKeys));
+        entry.setAfterState(auditState(afterKeys));
         entry.setCreatedAt(now);
         if (auditLogMapper.insert(entry) != 1) {
             throw BusinessException.of("error.permission.auditFailed");
