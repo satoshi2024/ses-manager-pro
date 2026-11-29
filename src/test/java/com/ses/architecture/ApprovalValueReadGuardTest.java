@@ -119,6 +119,85 @@ class ApprovalValueReadGuardTest {
                 .isEmpty();
     }
 
+    /**
+     * 画面で変える設定（取込元の名単・顧客に見せる範囲）の読取りを、公開の定数・key の文字列・源の実装の型を経るものまで固定する
+     * （ENT-FE-C2b）。名単は {@code ImportAdmissionSettingSource}、公開範囲は {@code PortalServiceRequestVisibilityPolicy} だけが読む。源の実装
+     * （{@code Property}・{@code Database}）を直接受け取ると、dev・test の値を本番で読む・snapshot を通さずに読む経路ができる。
+     */
+    private static final java.util.Map<String, Set<String>> SETTING_ACCESS = java.util.Map.of(
+            "SETTING_NF06_SOURCE_CODES", Set.of(
+                    "com/ses/featureenablement/catalog/FeatureEnablementCatalog.java",
+                    "com/ses/featureenablement/service/FeatureEnablementSettingRules.java",
+                    "com/ses/importcenter/metadata/ImportAdmissionSettingSource.java"),
+            "\"nf06\\.import-admission\\.source-codes\"", Set.of(
+                    "com/ses/featureenablement/catalog/FeatureEnablementCatalog.java"),
+            "SETTING_NF02_VISIBLE_SINCE", Set.of(
+                    "com/ses/featureenablement/catalog/FeatureEnablementCatalog.java",
+                    "com/ses/featureenablement/service/FeatureEnablementSettingRules.java",
+                    "com/ses/featureenablement/condition/PortalVisibleSinceConditionEvaluator.java",
+                    // 開放状態の源（DB の源は snapshot の値、property の源は配備の設定の値を返す）
+                    "com/ses/featureenablement/state/DatabaseFeatureEnablementStateSource.java",
+                    "com/ses/featureenablement/state/PropertyFeatureEnablementStateSource.java",
+                    "com/ses/service/servicedesk/PortalServiceRequestVisibilityPolicy.java"),
+            "\"nf02-customer-portal\\.visible-since\"", Set.of(
+                    "com/ses/featureenablement/catalog/FeatureEnablementCatalog.java"),
+            // 源の実装の型（interface だけを受け取る）
+            "ImportAdmissionSettingSource\\s*\\.\\s*(?:Property|Database)", Set.of(
+                    "com/ses/importcenter/metadata/ImportAdmissionSettingSourceConfiguration.java"),
+            "import static com\\.ses\\.importcenter\\.metadata\\.ImportAdmissionSettingSource\\.", Set.of(),
+            // 設定の key の一覧を経る読取り（確認画面・詳細・操作の指紋・目録だけ）
+            "settingsOf", Set.of(
+                    "com/ses/featureenablement/catalog/FeatureEnablementCatalog.java",
+                    "com/ses/featureenablement/condition/FeatureOpenFingerprint.java",
+                    "com/ses/featureenablement/service/FeatureEnablementOpenPreviewService.java",
+                    "com/ses/featureenablement/service/FeatureEnablementQueryService.java",
+                    "com/ses/featureenablement/service/FeatureEnablementSettingRules.java"));
+
+    private static List<String> settingAccess(String relative, String source) {
+        List<String> found = new ArrayList<>();
+        String code = stripComments(source);
+        SETTING_ACCESS.forEach((pattern, allowed) -> {
+            if (allowed.contains(relative)) {
+                return;
+            }
+            Matcher matcher = Pattern.compile("(?<!\\w)" + pattern).matcher(code);
+            while (matcher.find()) {
+                found.add(relative + ": " + matcher.group());
+            }
+        });
+        return found;
+    }
+
+    @Test
+    void 画面で変える設定の読取りは公開の定数と源の実装の型を経るものも許したfileだけである() throws IOException {
+        List<String> violations = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (Path file : javaFiles()) {
+            String relative = MAIN.relativize(file).toString().replace('\\', '/');
+            seen.add(relative);
+            violations.addAll(settingAccess(relative, Files.readString(file, StandardCharsets.UTF_8)));
+        }
+        assertThat(violations).as("設定は ImportAdmissionSettingSource・PortalServiceRequestVisibilityPolicy を経て読む").isEmpty();
+        SETTING_ACCESS.values().forEach(allowed -> assertThat(seen).as("許した file が実在する").containsAll(allowed));
+    }
+
+    @Test
+    void 走査は公開の定数とkeyの文字列と源の実装の型の注入を検出する() {
+        for (String source : List.of(
+                "snapshot.setting(FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES)",
+                "import static com.ses.featureenablement.catalog.FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES;",
+                "source.setting(\"nf06.import-admission.source-codes\")",
+                "stateSource.setting(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE)",
+                "class A { A(ImportAdmissionSettingSource.Property property) { } }",
+                "@Autowired ImportAdmissionSettingSource.Database source;",
+                "import com.ses.importcenter.metadata.ImportAdmissionSettingSource.Property;",
+                "FeatureEnablementCatalog.settingsOf(Feature.NF06).get(0)")) {
+            assertThat(settingAccess("com/ses/other/Reader.java", source)).as(source).isNotEmpty();
+        }
+        assertThat(settingAccess("com/ses/other/Reader.java",
+                "/** SETTING_NF06_SOURCE_CODES */ class A { A(ImportAdmissionSettingSource source) { } }")).isEmpty();
+    }
+
     @Test
     void 走査はgetterの直接の呼出しを検出する() {
         String sample = "class A { void f(PrivacyApprovalProperties approval) { approval.getD06().getDecisionId(); "

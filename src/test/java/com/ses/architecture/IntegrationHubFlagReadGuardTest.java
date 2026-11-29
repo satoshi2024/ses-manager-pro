@@ -22,6 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 実効値）だけが読む。flag を直接読めるのは、{@code @Conditional} の条件（property 名を Binder で読む）・起動時の検査・runtime switch・
  * property の源の開閉の値だけに固定する（file ごとの件数）。開いた時に残した指紋の property 名は
  * {@code IntegrationHubStoredFingerprints}（と、写す側の起動の前の読取り）だけが書く（ENT-FE-C2。決定 ID・承認 digest の設定は無い）。
+ * 公開の定数（{@code BOOT_FINGERPRINT}・{@code BOOT_PREFIX}）・{@code fromBootProperties}・entity と snapshot の指紋の getter を経る読取りも、
+ * 許した file だけに固定する（ENT-FE-C2b。文字列の検査だけでは、定数・getter を使う読取りを見逃す）。
  */
 class IntegrationHubFlagReadGuardTest {
 
@@ -131,6 +133,86 @@ class IntegrationHubFlagReadGuardTest {
         }
         assertThat(approval).as("NF05 の承認の値（決定 ID・承認 digest）は無い").isEmpty();
         assertThat(literals).as("残した指紋は IntegrationHubStoredFingerprints を通す").isEmpty();
+    }
+
+    /** 残した指紋・起動の判定の結果へ至る定数・method・getter（名前 → 許した file）。 */
+    private static final Map<String, java.util.Set<String>> ALLOWED_FINGERPRINT_ACCESS = Map.of(
+            // 起動の前の読取りが写した値の property 名の定数
+            "BOOT_FINGERPRINT(?:_FORMAT)?", java.util.Set.of(
+                    "com/ses/config/integrationhub/IntegrationHubStoredFingerprints.java",
+                    "com/ses/featureenablement/nf05/IntegrationHubEnablementBootResolver.java"),
+            "BOOT_PREFIX", java.util.Set.of(
+                    "com/ses/config/integrationhub/IntegrationHubStoredFingerprints.java",
+                    "com/ses/featureenablement/nf05/IntegrationHubEnablementBootResolver.java",
+                    // 起動の判定の結果（.result）だけを読む
+                    "com/ses/featureenablement/nf05/IntegrationHubBootConditions.java",
+                    "com/ses/featureenablement/nf05/IntegrationHubBootDecisionRecorder.java",
+                    "com/ses/featureenablement/nf05/IntegrationHubBootFingerprints.java"),
+            "fromBootProperties", java.util.Set.of(
+                    "com/ses/config/integrationhub/IntegrationHubStoredFingerprints.java",
+                    "com/ses/config/integrationhub/IntegrationHubExternalApiProperties.java",
+                    "com/ses/config/integrationhub/IntegrationHubProductionEnablementPolicy.java",
+                    "com/ses/featureenablement/nf05/IntegrationHubBootFingerprints.java"),
+            // 開放状態の行（entity）の getter と setter、JDBC の列名
+            "[gs]etConfigFingerprint(?:Format)?", java.util.Set.of(
+                    "com/ses/featureenablement/state/FeatureEnablementSnapshotLoader.java",
+                    "com/ses/featureenablement/service/FeatureEnablementServiceImpl.java"),
+            "config_fingerprint(?:_format)?", java.util.Set.of(
+                    "com/ses/featureenablement/nf05/IntegrationHubEnablementBootResolver.java",
+                    "com/ses/featureenablement/service/FeatureEnablementServiceImpl.java"),
+            // snapshot の開放状態の指紋（configFingerprint() は評価の結果も同じ名前を持つ）
+            "configFingerprint(?:Format)?(?=\\s*\\()", java.util.Set.of(
+                    "com/ses/featureenablement/condition/FeatureEvaluation.java",
+                    "com/ses/featureenablement/nf05/IntegrationHubBootFingerprints.java",
+                    "com/ses/featureenablement/nf05/IntegrationHubEnablementConditions.java",
+                    "com/ses/featureenablement/service/FeatureEnablementOpenPreviewService.java",
+                    "com/ses/featureenablement/service/FeatureEnablementServiceImpl.java"));
+
+    private static Map<String, List<String>> fingerprintAccess(String name, String source) {
+        Map<String, List<String>> found = new TreeMap<>();
+        String code = source.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("//[^\\n]*", " ");
+        ALLOWED_FINGERPRINT_ACCESS.forEach((member, allowed) -> {
+            Matcher matcher = Pattern.compile("(?<![\\w])(" + member + ")(?!\\w)").matcher(code);
+            while (!allowed.contains(name) && matcher.find()) {
+                found.computeIfAbsent(name, key -> new ArrayList<>()).add(matcher.group(1));
+            }
+        });
+        return found;
+    }
+
+    @Test
+    void 残した指紋と起動の判定の結果は公開の定数とgetterを経る読取りも許したfileだけ() throws IOException {
+        Map<String, List<String>> found = new TreeMap<>();
+        java.util.Set<String> seen = new java.util.TreeSet<>();
+        for (Path file : javaFiles()) {
+            String name = relative(file);
+            found.putAll(fingerprintAccess(name, read(file)));
+            seen.add(name);
+        }
+        assertThat(found).as("残した指紋は IntegrationHubStoredFingerprints と、照合する所（評価器・起動の条件）だけが読む").isEmpty();
+        ALLOWED_FINGERPRINT_ACCESS.values().forEach(allowed -> assertThat(seen).as("許した file が実在する").containsAll(allowed));
+    }
+
+    /** 走査が、定数の直接の参照・static import・getter・method 参照・列名を検出すること。 */
+    @Test
+    void 走査は公開の定数とgetterとmethod参照と列名の読取りを検出する() {
+        String name = "com/ses/other/Reader.java";
+        for (String source : List.of(
+                "environment.getProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + \"inbound\")",
+                "import static com.ses.config.integrationhub.IntegrationHubStoredFingerprints.BOOT_FINGERPRINT;",
+                "x = prefix + BOOT_FINGERPRINT_FORMAT;",
+                "IntegrationHubEnablementBootResolver.BOOT_PREFIX",
+                "IntegrationHubStoredFingerprints.fromBootProperties(environment)",
+                "map(IntegrationHubStoredFingerprints::fromBootProperties)",
+                "row.getConfigFingerprint()", "rows.map(FeatureEnablementState::getConfigFingerprintFormat)",
+                "row.setConfigFingerprint(value)", "snapshot.unit(feature).configFingerprint()",
+                "unit.configFingerprintFormat ()", "\"SELECT config_fingerprint FROM t_feature_enablement_state\"")) {
+            assertThat(fingerprintAccess(name, source)).as(source).containsKey(name);
+        }
+        for (String source : List.of("/** {@code BOOT_PREFIX} */", "// row.getConfigFingerprint()",
+                "boolean hasConfigFingerprint(Feature feature)", "String configFingerprintValue;")) {
+            assertThat(fingerprintAccess(name, source)).as(source).isEmpty();
+        }
     }
 
     private static List<Path> javaFiles() throws IOException {
