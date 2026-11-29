@@ -61,7 +61,7 @@ class EcsTaskDefinitionLimitsTest {
 
         assertThat(policy.path("enabled").asBoolean()).isTrue();
         assertThat(policy.path("restartAttemptPeriod").asInt())
-                .as("この秒数を動いた container だけが起こし直される（短いほど起こし直せる機会が多い。下限 60）").isEqualTo(60);
+                .as("この秒数を動いた container だけが起こし直される（下限 60）。入口が保証する 90 秒より短くする").isEqualTo(60);
         assertThat(policy.path("ignoredExitCodes").size()).as("終了 code によらず起こし直す").isZero();
     }
 
@@ -80,6 +80,20 @@ class EcsTaskDefinitionLimitsTest {
                 .contains("awslogs-create-group").contains("/ecs/ses-manager-prod").contains("retention");
     }
 
+    /** 後備（bind volume の owner が実 Fargate で効かない時の tmpfs）と、ClamAV の署名の鮮度の規則を、登録する人が読む注記に残す。 */
+    @Test
+    void 雛形の注記はtmpfsの後備と署名の鮮度の規則を書く() throws IOException {
+        JsonNode notes = read(PRODUCTION).path("_offlineAcceptanceNotes");
+
+        assertThat(notes.path("WRITABLE_VOLUMES").asText()).doesNotContain("Fargate has no tmpfs")
+                .contains("linuxParameters.tmpfs").contains("\"uid=10001\"").contains("\"mode=1777\"");
+        assertThat(notes.path("CLAMAV_SIGNATURES").asText()).contains("CLAMAV_MAX_SIGNATURE_AGE_HOURS").contains("default 48");
+        assertThat(notes.path("CLAMAV_RESTART").asText()).contains("from 60 to 89");
+        // 入口と雛形・照合の値が揃う（最短稼働 90 秒 > restartAttemptPeriod の上限 89 秒）
+        assertThat(Files.readString(Path.of("infra", "ecs", "clamav", "ses-clamav-entrypoint.sh"), StandardCharsets.UTF_8))
+                .contains("\nmin_run_seconds=90\n").contains("${CLAMAV_MAX_SIGNATURE_AGE_HOURS-48}");
+    }
+
     /** {@code validate-task-definition.ps1} は CI で動かないため、範囲の検査と大きさの検査が消える回帰をここで止める。 */
     @Test
     void validatorはECSの範囲とFargateの大きさを検査する() throws IOException {
@@ -88,7 +102,13 @@ class EcsTaskDefinitionLimitsTest {
         assertThat(validator)
                 .contains("'startPeriod' 0 300").contains("'interval' 5 300").contains("'timeout' 2 60").contains("'retries' 1 10")
                 .contains("'stopTimeout' 2 120").contains("'startTimeout' 2 120").contains("'restartAttemptPeriod' 60 1800")
-                .contains("awslogs-create-group").contains("function Test-FargateSize");
+                .contains("awslogs-create-group").contains("function Test-FargateSize")
+                .contains("restartAttemptPeriod must be given and from 60 to 89").contains("'sizeInGiB' 21 200")
+                .contains("clamav container cpu/memory must be 1024/4096").contains("CLAMAV_MAX_SIGNATURE_AGE_HOURS")
+                .contains("must not use dependsOn").contains("ses-manager must not have a restartPolicy");
+        // tmpfs は Fargate の制限ではない（2026-01-06 から対応）。製品の方針として別の文言で拒む
+        assertThat(validator).contains("must not use linuxParameters.tmpfs: this product mounts bind volumes")
+                .doesNotContain("@('tmpfs'").doesNotContain("Fargate has no tmpfs");
     }
 
     // ---- 検査そのものが範囲の外を拾うこと
@@ -114,7 +134,7 @@ class EcsTaskDefinitionLimitsTest {
     }
 
     @Test
-    void 検査はrestartPolicyの範囲の外とlog_groupの自動作成とtmpfsを拾う() throws IOException {
+    void 検査はrestartPolicyの範囲の外とlog_groupの自動作成と製品が使わないtmpfsを拾う() throws IOException {
         for (int bad : new int[]{59, 1801}) {
             assertThat(problems(changed(container -> policy(container).put("restartAttemptPeriod", bad), "clamav")))
                     .as("restartAttemptPeriod=%s", bad).hasSize(1);
@@ -129,7 +149,7 @@ class EcsTaskDefinitionLimitsTest {
         assertThat(problems(changed(container -> ((ObjectNode) container.path("logConfiguration").path("options"))
                 .put("awslogs-create-group", "true"), "ses-manager"))).hasSize(1);
         assertThat(problems(changed(container -> container.putObject("linuxParameters").putArray("tmpfs").addObject()
-                .put("containerPath", "/tmp").put("size", 256), "ses-manager"))).as("Fargate は tmpfs に対応しない").hasSize(1);
+                .put("containerPath", "/tmp").put("size", 256), "ses-manager"))).as("bind volume を使う（tmpfs は memory を使う）").hasSize(1);
     }
 
     @Test
@@ -170,7 +190,7 @@ class EcsTaskDefinitionLimitsTest {
                 problems.add(name + " restartPolicy.ignoredExitCodes は最大 50");
             }
             if (!container.path("linuxParameters").path("tmpfs").isEmpty()) {
-                problems.add(name + " linuxParameters.tmpfs は Fargate では使えない");
+                problems.add(name + " linuxParameters.tmpfs は使わない（bind volume を使う）");
             }
             if ("true".equalsIgnoreCase(container.path("logConfiguration").path("options").path("awslogs-create-group").asText())) {
                 problems.add(name + " は log group を作らない");

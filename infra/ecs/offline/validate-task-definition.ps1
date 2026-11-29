@@ -197,7 +197,7 @@ function Test-FargateSize([string]$cpuText, [string]$memoryText) {
 if ($Mode -eq 'Template') {
   if ([string]$td.cpu -ne '2048' -or [string]$td.memory -ne '6144') { Fail 'task cpu/memory must be the template values 2048/6144 (change the template and this check together)' }
 } elseif (-not (Test-FargateSize ([string]$td.cpu) ([string]$td.memory))) {
-  Fail 'task cpu/memory must be a Fargate combination, in CPU units and MiB (1024: 2048-8192, 2048: 4096-16384, 4096: 8192-30720 in steps of 1024; 8192: 16384-61440 in steps of 4096; 16384: 32768-122880 in steps of 8192)'
+  Fail 'task cpu/memory must be a Fargate combination, in CPU units and MiB (1024: 2048-8192, 2048: 4096-16384, 4096: 8192-30720 in steps of 1024; 8192: 16384-61440 in steps of 4096; 16384: 32768-122880 in steps of 8192; 32768: 61440, 122880 or 249856)'
 }
 Ok "task cpu/memory $($td.cpu)/$($td.memory)"
 
@@ -214,7 +214,8 @@ Ok 'containers ses-manager and clamav, nothing else'
 
 # ECS API and Fargate limits (ENT-AWS-P01): RegisterTaskDefinition refuses the definition when a value is outside them, or
 # the field does not exist on Fargate. Ranges from the AWS documents API_HealthCheck, API_ContainerDefinition,
-# API_ContainerRestartPolicy and fargate-tasks-services, read on 2026-11-29. An absent value takes the ECS default.
+# API_ContainerRestartPolicy, API_EphemeralStorage, API_LinuxParameters, API_KernelCapabilities and fargate-tasks-services,
+# read on 2026-11-29. An absent value takes the ECS default.
 function Assert-EcsRange([string]$what, [object]$owner, [string]$field, [long]$min, [long]$max) {
   $value = $owner.$field
   if ($null -eq $value) { return }
@@ -222,7 +223,14 @@ function Assert-EcsRange([string]$what, [object]$owner, [string]$field, [long]$m
     Fail "$what $field must be a whole number from $min to $max; anything else is refused by ECS"
   }
 }
-function Test-Given([object]$value) { $null -ne $value -and $value -ne $false -and @($value).Count -gt 0 }
+# describe-task-definition fills in false, empty strings and empty lists; 0 is a given value (maxSwap, swappiness).
+function Test-Given([object]$value) {
+  if ($null -eq $value) { return $false }
+  if ($value -is [bool]) { return $value }
+  if ($value -is [string]) { return ($value -ne '') }
+  if ($value -is [System.Collections.ICollection]) { return ($value.Count -gt 0) }
+  return $true
+}
 foreach ($cd in @($c, $scanner)) {
   $name = [string]$cd.name
   if ($null -ne $cd.healthCheck) {
@@ -235,18 +243,30 @@ foreach ($cd in @($c, $scanner)) {
   Assert-EcsRange $name $cd 'stopTimeout' 2 120
   Assert-EcsRange $name $cd 'startTimeout' 2 120
   if ($null -ne $cd.restartPolicy) { Assert-EcsRange "$name restartPolicy" $cd.restartPolicy 'restartAttemptPeriod' 60 1800 }
-  foreach ($field in @('privileged', 'disableNetworking', 'dnsSearchDomains', 'dnsServers', 'dockerSecurityOptions', 'extraHosts', 'links')) {
+  foreach ($field in @('privileged', 'disableNetworking', 'dnsSearchDomains', 'dnsServers', 'dockerSecurityOptions', 'extraHosts', 'links', 'hostname', 'resourceRequirements')) {
     if (Test-Given $cd.$field) { Fail "not supported on Fargate: $name $field" }
   }
-  foreach ($field in @('tmpfs', 'sharedMemorySize', 'devices', 'maxSwap', 'swappiness')) {
-    if (Test-Given $cd.linuxParameters.$field) { Fail "not supported on Fargate: $name linuxParameters.$field (writable paths are volumes)" }
+  foreach ($field in @('sharedMemorySize', 'devices', 'maxSwap', 'swappiness')) {
+    if (Test-Given $cd.linuxParameters.$field) { Fail "not supported on Fargate: $name linuxParameters.$field" }
   }
+  $addedCapabilities = @($cd.linuxParameters.capabilities.add | Where-Object { $_ -and $_ -cne 'SYS_PTRACE' })
+  if ($addedCapabilities.Count -gt 0) { Fail "not supported on Fargate: $name linuxParameters.capabilities.add $($addedCapabilities -join ',')" }
+  # Not a Fargate limit (Linux tasks on Fargate take tmpfs since 2026-01-06) but the choice of this product: the writable paths are
+  # bind volumes on the ephemeral storage, and a tmpfs would use memory instead. WRITABLE_VOLUMES in the template keeps it as the
+  # fallback if the owner of the bind volumes turned out not to hold on real Fargate; then change the template and this check together.
+  if (Test-Given $cd.linuxParameters.tmpfs) { Fail "$name must not use linuxParameters.tmpfs: this product mounts bind volumes (a tmpfs uses memory)" }
+  # The app must start and stay up without clamd (clamav is not essential), and clamd does not need the app.
+  if (Test-Given $cd.dependsOn) { Fail "$name must not use dependsOn: the app starts without waiting for clamav, and a dependency that is not met in time stops the whole task" }
 }
+foreach ($field in @('ipcMode', 'pidMode', 'placementConstraints')) {
+  if (Test-Given $td.$field) { Fail "task $field must not be set: Fargate does not support ipcMode and placementConstraints, and pidMode would show the processes of the app to the sidecar" }
+}
+if ($null -ne $td.ephemeralStorage) { Assert-EcsRange 'ephemeralStorage' $td.ephemeralStorage 'sizeInGiB' 21 200 }
 foreach ($v in @($td.volumes)) {
   if (Test-Given $v.host.sourcePath) { Fail "not supported on Fargate: volume $($v.name) host.sourcePath" }
   if (Test-Given $v.dockerVolumeConfiguration) { Fail "not supported on Fargate: volume $($v.name) dockerVolumeConfiguration" }
 }
-Ok 'health check, stopTimeout, startTimeout and restartPolicy within the ECS limits; no field that Fargate does not support'
+Ok 'health check, stopTimeout, startTimeout, restartPolicy and ephemeralStorage within the ECS limits; no field that Fargate does not support; no tmpfs, no dependsOn'
 
 if (-not $c.essential) { Fail 'essential' } else { Ok 'essential=true' }
 if (-not $c.readonlyRootFilesystem) { Fail 'readonlyRootFilesystem' } else { Ok 'readonlyRootFilesystem=true' }
@@ -255,6 +275,7 @@ if ($c.portMappings[0].containerPort -ne 8080) { Fail 'port' } else { Ok 'port 8
 # A container hard limit keeps the JVM (MaxRAMPercentage=75) from sizing itself to the whole task.
 # The sizes may grow with the task; the minimums are the app size of the template and what ClamAV documents as its minimum (3 GiB).
 if ($Mode -eq 'Template' -and ([string]$c.cpu -ne '1024' -or [string]$c.memory -ne '2048')) { Fail 'ses-manager container cpu/memory must be 1024/2048 (hard limit)' }
+if ($Mode -eq 'Template' -and ([string]$scanner.cpu -ne '1024' -or [string]$scanner.memory -ne '4096')) { Fail 'clamav container cpu/memory must be 1024/4096 (hard limit)' }
 foreach ($size in @(@($c, 256, 2048), @($scanner, 256, 3072))) {
   $cd = $size[0]
   if (-not ($cd.cpu -is [int] -or $cd.cpu -is [long]) -or $cd.cpu -lt $size[1]) { Fail "$($cd.name) needs a container cpu of at least $($size[1]) (a whole number of CPU units)" }
@@ -278,6 +299,46 @@ if ($scanner.essential -ne $false) { Fail 'clamav must not be essential: the app
 # the derived image (infra/ecs/clamav) exits when clamd does. Without it, clamd stays down until the task is replaced.
 if ($scanner.restartPolicy.enabled -isnot [bool] -or -not $scanner.restartPolicy.enabled) { Fail 'clamav must have restartPolicy.enabled=true: ECS does not restart a non-essential container without it' }
 if (@($scanner.restartPolicy.ignoredExitCodes | Where-Object { $null -ne $_ }).Count -gt 0) { Fail 'clamav restartPolicy must not ignore exit codes: clamd would stay down after one of them' }
+# ECS does not restart a container that exits before it ran for restartAttemptPeriod (300 seconds when absent). The entrypoint
+# exits after at least 90 seconds (min_run_seconds in infra/ecs/clamav/ses-clamav-entrypoint.sh), so the period must be shorter.
+$restartPeriod = $scanner.restartPolicy.restartAttemptPeriod
+if (-not ($restartPeriod -is [int] -or $restartPeriod -is [long]) -or $restartPeriod -gt 89) {
+  Fail 'clamav restartPolicy restartAttemptPeriod must be given and from 60 to 89: the entrypoint of the derived image guarantees a run of 90 seconds, and ECS does not restart a container that ran for less than this period'
+}
+# The app has no restartPolicy: when a start check refuses the configuration, the task must stop, so that the service (deployment
+# circuit breaker, task count alarm) sees it. A restart inside the task would hide it.
+if (Test-Given $c.restartPolicy.enabled) { Fail 'ses-manager must not have a restartPolicy: the service replaces the task, and a restart inside the task would hide a refused start' }
+# The entrypoint of the derived image is part of the design (freshness of the signatures, exit of clamd, writable paths), and it
+# reads only these settings. No secret goes to clamav, so a proxy that needs a password needs its own image.
+foreach ($field in @('command', 'entryPoint', 'workingDirectory')) {
+  if (Test-Given $scanner.$field) { Fail "clamav must keep the image $field (infra/ecs/clamav): the entrypoint decides on the freshness of the signatures and turns the exit of clamd into the exit of the container" }
+}
+$scannerSettings = @{}
+foreach ($entry in @($scanner.environment | Where-Object { $_ })) {
+  $settingName = [string]$entry.name
+  if (@('CLAMAV_MAX_SIGNATURE_AGE_HOURS', 'CLAMAV_PRIVATE_MIRROR', 'CLAMAV_HTTP_PROXY_SERVER', 'CLAMAV_HTTP_PROXY_PORT') -cnotcontains $settingName -or $scannerSettings.ContainsKey($settingName)) {
+    if (@(@($c.environment) + @($c.secrets) | ForEach-Object { [string]$_.name }) -notcontains $settingName) {
+      Fail "clamav environment may hold only CLAMAV_MAX_SIGNATURE_AGE_HOURS, CLAMAV_PRIVATE_MIRROR, CLAMAV_HTTP_PROXY_SERVER and CLAMAV_HTTP_PROXY_PORT, each once: $settingName"
+    }
+  }
+  $scannerSettings[$settingName] = [string]$entry.value
+}
+if ($scannerSettings.ContainsKey('CLAMAV_MAX_SIGNATURE_AGE_HOURS')) {
+  $hours = $scannerSettings['CLAMAV_MAX_SIGNATURE_AGE_HOURS']
+  if ($hours -cnotmatch '\A[1-9][0-9]{0,2}\z' -or [int]$hours -gt 168) { Fail 'CLAMAV_MAX_SIGNATURE_AGE_HOURS must be a whole number from 1 to 168 (the entrypoint uses 48 when it is absent)' }
+}
+$hostPattern = '(https?://)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?'
+if ($scannerSettings.ContainsKey('CLAMAV_PRIVATE_MIRROR') -and $scannerSettings['CLAMAV_PRIVATE_MIRROR'] -cnotmatch "\A$hostPattern(:[0-9]{1,5})?\z") {
+  Fail 'CLAMAV_PRIVATE_MIRROR must be a host name, with an optional http:// or https:// and port (no path, no credentials)'
+}
+if ($scannerSettings.ContainsKey('CLAMAV_HTTP_PROXY_SERVER') -ne $scannerSettings.ContainsKey('CLAMAV_HTTP_PROXY_PORT')) {
+  Fail 'CLAMAV_HTTP_PROXY_SERVER and CLAMAV_HTTP_PROXY_PORT must be given together'
+}
+if ($scannerSettings.ContainsKey('CLAMAV_HTTP_PROXY_SERVER')) {
+  if ($scannerSettings['CLAMAV_HTTP_PROXY_SERVER'] -cnotmatch "\A$hostPattern\z") { Fail 'CLAMAV_HTTP_PROXY_SERVER must be a host name, with an optional http:// or https:// (no port, no credentials)' }
+  $proxyPort = $scannerSettings['CLAMAV_HTTP_PROXY_PORT']
+  if ($proxyPort -cnotmatch '\A[1-9][0-9]{0,4}\z' -or [int]$proxyPort -gt 65535) { Fail 'CLAMAV_HTTP_PROXY_PORT must be a port number' }
+}
 $containerMemory = 0
 $containerCpu = 0
 foreach ($cd in @($td.containerDefinitions)) { $containerMemory += [int]$cd.memory; $containerCpu += [int]$cd.cpu }
