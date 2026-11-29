@@ -36,9 +36,9 @@ public interface FileSecurityMetadataMapper extends BaseMapper<FileSecurityMetad
                          @Param("rejectionReason") String rejectionReason);
 
     /**
-     * 再検査で CLEAN にならなかった結果を、まだ公開されていない行にだけ書く。同じ file の再検査が同時に動き、先に CLEAN で公開した後で
-     * 後の方が「file が無い」ために UNAVAILABLE と判定すると、公開済みの行を隔離へ戻してしまう（file は published にあるのに誰も
-     * 読めない）。0 件なら、先に公開されている。
+     * 再検査で<b>検査できなかった</b>（UNAVAILABLE）結果を、まだ公開されていない行にだけ書く。同じ file の再検査が同時に動き、先に CLEAN で
+     * 公開した後で後の方が「file が無い」ために UNAVAILABLE と判定すると、公開済みの行を隔離へ戻してしまう（file は published にあるのに
+     * 誰も読めない）。0 件なら、先に公開されている。ウイルスの判定（INFECTED）には使わない（{@link #updateScanResult} で無条件に隔離へ戻す）。
      */
     @Update("UPDATE t_file_security_metadata SET storage_state = 'QUARANTINED', "
             + "scan_status = #{scanStatus}, scanned_at = #{scannedAt}, scanner_version = #{scannerVersion}, "
@@ -49,6 +49,23 @@ public interface FileSecurityMetadataMapper extends BaseMapper<FileSecurityMetad
                              @Param("scannedAt") LocalDateTime scannedAt,
                              @Param("scannerVersion") String scannerVersion,
                              @Param("rejectionReason") String rejectionReason);
+
+    /**
+     * 再検査で安全と判定した file を公開する。検査を始めた時に読んだ行（{@code seenInfected}・{@code seenScannedAt}）の後で、同時に動いた
+     * 別の再検査がウイルスの判定を書いていれば 0 件（古い定義の「安全」で、新しい定義の「ウイルス」を上書きしない）。
+     */
+    @Update("<script>UPDATE t_file_security_metadata SET storage_state = 'PUBLISHED', scan_status = 'CLEAN', "
+            + "scanned_at = #{scannedAt}, scanner_version = #{scannerVersion}, rejection_reason = NULL, "
+            + "updated_at = CURRENT_TIMESTAMP WHERE id = #{id} AND deleted_flag = 0 "
+            + "<choose>"
+            + "<when test='!seenInfected'>AND scan_status &lt;&gt; 'INFECTED'</when>"
+            + "<when test='seenScannedAt == null'>AND (scan_status &lt;&gt; 'INFECTED' OR scanned_at IS NULL)</when>"
+            + "<otherwise>AND (scan_status &lt;&gt; 'INFECTED' OR scanned_at = #{seenScannedAt})</otherwise>"
+            + "</choose></script>")
+    int publishAfterRescan(@Param("id") Long id, @Param("seenInfected") boolean seenInfected,
+                           @Param("seenScannedAt") LocalDateTime seenScannedAt,
+                           @Param("scannedAt") LocalDateTime scannedAt,
+                           @Param("scannerVersion") String scannerVersion);
 
     @Update("UPDATE t_file_security_metadata SET deleted_flag = 1, updated_at = CURRENT_TIMESTAMP "
             + "WHERE id = #{id} AND tenant_id = #{tenantId} AND deleted_flag = 0")

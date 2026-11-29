@@ -402,12 +402,14 @@ public class FileStorageServiceImpl implements FileStorageService {
         } catch (IOException e) {
             result = FileScanResult.unavailable("file validation failed");
         }
+        if (result != null && result.status() == FileScanResult.Status.INFECTED) {
+            quarantineInfected(metadata, result, quarantine, published);
+            return false;
+        }
         if (result == null || result.status() != FileScanResult.Status.CLEAN) {
-            String reason = result == null ? "scanner returned no result" : result.reason();
             int updated = metadataMapper.updateRescanRejected(metadata.getId(),
-                    result == null ? FileScanResult.Status.UNAVAILABLE.name() : result.status().name(),
-                    LocalDateTime.now(), result == null ? null : result.scannerVersion(),
-                    reason == null ? null : reason.substring(0, Math.min(reason.length(), 500)));
+                    FileScanResult.Status.UNAVAILABLE.name(), LocalDateTime.now(), null,
+                    limitedReason(result == null ? "scanner returned no result" : result.reason()));
             if (updated != 1) {
                 // 同時に動いた別の再検査が先に公開した（この判定で隔離へ戻さない）
                 throw BusinessException.of(409, "error.file.rescanConflict");
@@ -418,18 +420,50 @@ public class FileStorageServiceImpl implements FileStorageService {
         try {
             Files.createDirectories(publishedDir());
             Files.move(quarantine, published);
-            try {
-                updateMetadata(metadata, "PUBLISHED", FileScanResult.Status.CLEAN.name(), result, null);
-            } catch (RuntimeException e) {
-                Files.move(published, quarantine);
-                throw e;
-            }
-            return true;
-        } catch (BusinessException e) {
-            throw e;
         } catch (IOException e) {
             throw BusinessException.of("error.file.scanRejected");
         }
+        boolean publishedRow = false;
+        try {
+            publishedRow = metadataMapper.publishAfterRescan(metadata.getId(),
+                    FileScanResult.Status.INFECTED.name().equals(metadata.getScanStatus()), metadata.getScannedAt(),
+                    LocalDateTime.now(), result.scannerVersion()) == 1;
+        } finally {
+            if (!publishedRow) {
+                moveBackToQuarantine(published, quarantine);
+            }
+        }
+        if (!publishedRow) {
+            // 同時に動いた別の再検査がウイルスの疑いと判定した（この判定で公開しない）
+            throw BusinessException.of(409, "error.file.rescanConflict");
+        }
+        return true;
+    }
+
+    /**
+     * ウイルスの判定は無条件に隔離へ戻す。同時に動いた別の再検査が（古い定義で）安全と判定して先に公開していても、行を
+     * QUARANTINED・INFECTED にして {@code load} を拒み、実体も隔離の directory へ戻す（行を先に書く。実体を戻せなくても開けない）。
+     */
+    private void quarantineInfected(FileSecurityMetadata metadata, FileScanResult result, Path quarantine, Path published) {
+        updateMetadata(metadata, "QUARANTINED", FileScanResult.Status.INFECTED.name(), result,
+                limitedReason(result.reason()));
+        moveBackToQuarantine(published, quarantine);
+    }
+
+    /** 公開の directory に残った実体を隔離へ戻す（無ければ何もしない。失敗しても、行が公開でないため開けない）。 */
+    private void moveBackToQuarantine(Path published, Path quarantine) {
+        try {
+            if (Files.isRegularFile(published) && !Files.exists(quarantine)) {
+                assertUploadsWritable("file-storage.rescan");
+                Files.move(published, quarantine);
+            }
+        } catch (IOException | RuntimeException e) {
+            log.warn("再検査の後の実体を隔離へ戻せません: exceptionClass={}", e.getClass().getSimpleName());
+        }
+    }
+
+    private static String limitedReason(String reason) {
+        return reason == null ? null : reason.substring(0, Math.min(reason.length(), 500));
     }
 
     private static boolean isDedicatedPathOnly(FileSecurityMetadata metadata) {

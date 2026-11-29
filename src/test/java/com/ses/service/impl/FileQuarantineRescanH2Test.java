@@ -1,0 +1,204 @@
+package com.ses.service.impl;
+
+import com.ses.common.enums.FileKind;
+import com.ses.common.exception.BusinessException;
+import com.ses.service.FileStorageService;
+import com.ses.service.security.FileScanResult;
+import com.ses.service.security.FileScanner;
+import com.ses.test.TenantTestSecurity;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.stubbing.Answer;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+/**
+ * ENT-UI-B P2-6: 再検査の競合。検査の替身の中で「同時に動いた別の再検査」の
+ * 結果を書き、判定の前後が入れ替わっても、ウイルスの疑いのある file を公開したままにしないことを確かめる。
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+@Transactional
+class FileQuarantineRescanH2Test {
+
+    @TempDir
+    static Path uploads;
+
+    @DynamicPropertySource
+    static void uploadRoot(DynamicPropertyRegistry registry) {
+        registry.add("app.upload.base-path", () -> uploads.toString());
+    }
+
+    @MockBean
+    private FileScanner scanner;
+    @Autowired
+    private FileStorageService storage;
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @BeforeEach
+    void setUp() throws IOException {
+        TenantTestSecurity.bindAs(1L, "admin", "default", "管理者");
+        Files.createDirectories(uploads.resolve("quarantine"));
+        Files.createDirectories(uploads.resolve("published"));
+        jdbc.update("DELETE FROM t_file_security_metadata");
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantTestSecurity.clear();
+    }
+
+    /** 先の再検査が安全として公開した後で、後の再検査（新しい定義）がウイルスと判定したら、隔離へ戻して誰も開けなくする。 */
+    @Test
+    void 先に公開された後のウイルスの判定は隔離へ戻す() {
+        long id = file("UNAVAILABLE");
+        String name = storedName(id);
+        scan(invocation -> {
+            publishedByOther(id, name);
+            return FileScanResult.infected("new-definition");
+        });
+
+        assertThat(storage.rescan(name)).isFalse();
+
+        assertThat(state(id)).isEqualTo("QUARANTINED/INFECTED");
+        assertThat(uploads.resolve("published").resolve(name)).doesNotExist();
+        assertThat(uploads.resolve("quarantine").resolve(name)).exists();
+        assertThatThrownBy(() -> storage.load(name)).isInstanceOf(BusinessException.class);
+    }
+
+    /** 逆順: 後に始まった再検査がウイルスと判定して書いた後で、先に始まった再検査（古い定義）の「安全」が届いても公開しない。 */
+    @Test
+    void 先にウイルスと判定された後の安全の判定は公開しない() {
+        long id = file("UNAVAILABLE");
+        String name = storedName(id);
+        scan(invocation -> {
+            infectedByOther(id);
+            return FileScanResult.clean("old-definition");
+        });
+
+        assertConflict(name);
+
+        assertThat(state(id)).isEqualTo("QUARANTINED/INFECTED");
+        assertThat(uploads.resolve("published").resolve(name)).doesNotExist();
+        assertThat(uploads.resolve("quarantine").resolve(name)).exists();
+    }
+
+    /** どちらもウイルスの疑いの行から始めた時も、間に書かれたウイルスの判定を上書きしない。 */
+    @Test
+    void ウイルスの疑いの行の再検査の間に再び判定されたら公開しない() {
+        long id = file("INFECTED");
+        jdbc.update("UPDATE t_file_security_metadata SET scanned_at = ? WHERE id = ?",
+                Timestamp.valueOf(LocalDateTime.now().minusHours(1).withNano(0)), id);
+        String name = storedName(id);
+        scan(invocation -> {
+            infectedByOther(id);
+            return FileScanResult.clean("old-definition");
+        });
+
+        assertConflict(name);
+        assertThat(state(id)).isEqualTo("QUARANTINED/INFECTED");
+    }
+
+    @Test
+    void 検査できなかった判定は公開済みの行を隔離へ戻さない() {
+        long id = file("UNAVAILABLE");
+        String name = storedName(id);
+        scan(invocation -> {
+            publishedByOther(id, name);
+            return FileScanResult.unavailable("scanner connection failed");
+        });
+
+        assertConflict(name);
+
+        assertThat(state(id)).isEqualTo("PUBLISHED/CLEAN");
+        assertThat(uploads.resolve("published").resolve(name)).exists();
+    }
+
+    @Test
+    void 検査できなかった判定の後の安全の判定と疑いの行の安全の判定は公開する() {
+        long unavailable = file("PENDING");
+        String first = storedName(unavailable);
+        scan(invocation -> {
+            jdbc.update("UPDATE t_file_security_metadata SET scan_status = 'UNAVAILABLE', scanned_at = ? WHERE id = ?",
+                    Timestamp.valueOf(LocalDateTime.now().withNano(0)), unavailable);
+            return FileScanResult.clean("v1");
+        });
+        assertThat(storage.rescan(first)).isTrue();
+        assertThat(state(unavailable)).isEqualTo("PUBLISHED/CLEAN");
+
+        long infected = file("INFECTED");
+        scan(invocation -> FileScanResult.clean("fixed-definition"));
+        assertThat(storage.rescan(storedName(infected))).as("誤検知の定義が直った").isTrue();
+        assertThat(state(infected)).isEqualTo("PUBLISHED/CLEAN");
+    }
+
+    private void scan(Answer<FileScanResult> answer) {
+        when(scanner.scan(any(), any())).thenAnswer(answer);
+    }
+
+    private void assertConflict(String name) {
+        assertThatThrownBy(() -> storage.rescan(name)).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getCode()).isEqualTo(409);
+            assertThat(e.getMessageKey()).isEqualTo("error.file.rescanConflict");
+        });
+    }
+
+    /** 同時に動いた別の再検査が、安全として公開した。 */
+    private void publishedByOther(long id, String name) throws IOException {
+        Files.move(uploads.resolve("quarantine").resolve(name), uploads.resolve("published").resolve(name));
+        jdbc.update("UPDATE t_file_security_metadata SET storage_state = 'PUBLISHED', scan_status = 'CLEAN', scanned_at = ? "
+                + "WHERE id = ?", Timestamp.valueOf(LocalDateTime.now().withNano(0)), id);
+    }
+
+    /** 同時に動いた別の再検査が、ウイルスの疑いと判定した。 */
+    private void infectedByOther(long id) {
+        jdbc.update("UPDATE t_file_security_metadata SET storage_state = 'QUARANTINED', scan_status = 'INFECTED', "
+                + "scanned_at = ? WHERE id = ?", Timestamp.valueOf(LocalDateTime.now().withNano(0)), id);
+    }
+
+    private long file(String scan) {
+        String name = UUID.randomUUID().toString().replace("-", "") + ".txt";
+        try {
+            Files.writeString(uploads.resolve("quarantine").resolve(name), "safe text");
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        jdbc.update("INSERT INTO t_file_security_metadata (tenant_id, stored_name, file_kind, storage_state, scan_status, "
+                + "created_at, deleted_flag) VALUES ('default', ?, ?, 'QUARANTINED', ?, ?, 0)", name,
+                FileKind.PROJECT_EMAIL.name(), scan, Timestamp.valueOf(LocalDateTime.now().minusHours(1)));
+        Long id = jdbc.queryForObject("SELECT id FROM t_file_security_metadata WHERE stored_name = ?", Long.class, name);
+        return id == null ? 0L : id;
+    }
+
+    private String storedName(long id) {
+        return jdbc.queryForObject("SELECT stored_name FROM t_file_security_metadata WHERE id = ?", String.class, id);
+    }
+
+    private String state(long id) {
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT storage_state, scan_status FROM t_file_security_metadata WHERE id = ?", id);
+        return row.get("storage_state") + "/" + row.get("scan_status");
+    }
+}
