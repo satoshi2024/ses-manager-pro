@@ -3,6 +3,14 @@ package com.ses.web;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.ses.config.OidcSecurityProperties;
+import com.ses.featureenablement.state.FeatureEnablementStateSource;
+import com.ses.mapper.IdentityProviderMapper;
+import com.ses.mapper.PermissionGroupMapper;
+import com.ses.mapper.UserPermissionGroupMapper;
+import com.ses.privacy.production.PrivacyProductionConfigurationValidator;
+import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
+import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -11,7 +19,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -43,6 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>別の管理者 B が閉じる（再び 404・画面と履歴は業務の言葉だけ）</li>
  *   <li>管理者 B が1名で設定を変える（範囲を広げる変更は目立つ警告と確認の印を要する）</li>
  *   <li>個人情報の機能の設定と履歴は、個人情報の管理者でなければ値と理由を出さず、変える button も出さない（ENT-FE-C3）</li>
+ *   <li>個人情報の機能の開く確認画面は、条件・設定の値・今の状態を業務の言葉で出し、条件が足りなければ開かせない（ENT-FE-C3b）</li>
  *   <li>足りない条件の案内は、直す画面の名前とシステムの管理担当に伝える番号を出す。開いた・閉じた・設定を変えた理由は履歴に残る（ENT-FE-C1b）</li>
  *   <li>375px 幅での開く dialog（理由・確認の印・確定の button が幅に収まり、理由が無ければ送らない。ENT-FE-C1b の P3-16）</li>
  *   <li>375px 幅（スマートフォン相当）での履歴タブ {@code #searchForm} の折りたたみ（{@code SES.filterPanel}）と横はみ出し 0・console error 0</li>
@@ -71,6 +82,20 @@ class FeatureEnablementScreenBrowserTest {
         registry.add("spring.datasource.url",
                 () -> "jdbc:h2:mem:" + DB_NAME + ";DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE;MODE=MySQL");
         registry.add("app.upload.base-path", () -> UPLOAD_DIR.toAbsolutePath().toString());
+    }
+
+    /** NF07 の本番の評価器（prod profile の bean）を、この試験の DB で組み立てる（確認画面に条件と今の状態を出すため）。 */
+    @TestConfiguration
+    static class PrivacyEvaluatorConfiguration {
+
+        @Bean
+        PrivacyProductionConfigurationValidator privacyProductionConfigurationValidator(
+                FeatureEnablementStateSource stateSource, PrivacyDsarSettingSource dsarSettings,
+                PermissionGroupMapper permissionGroupMapper, UserPermissionGroupMapper userPermissionGroupMapper,
+                IdentityProviderMapper identityProviderMapper, ProductionPrivacyProviderRegistry providerRegistry) {
+            return new PrivacyProductionConfigurationValidator(stateSource, dsarSettings, new OidcSecurityProperties(),
+                    permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, providerRegistry);
+        }
     }
 
     @LocalServerPort
@@ -403,6 +428,77 @@ class FeatureEnablementScreenBrowserTest {
 
         Files.writeString(evidenceDir.resolve("summary.json"),
                 MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(summary));
+    }
+
+    /**
+     * ENT-FE-C3b（P3-13）: NF07 の開く確認画面（個人情報の管理者）。条件（足りないものの案内）・設定の値・今の状態（個人情報の管理者の人数・有効な
+     * 保存期間の規則の件数・副入口の状態）を業務の言葉で出し、Journal の無いこの環境では開く button を出さない。375px でも幅に収まる。
+     */
+    @Test
+    @DisplayName("ENT-FE-C3b: 個人情報の機能の開く確認画面は、条件・設定の値・今の状態を業務の言葉で出し、条件が足りなければ開かせない")
+    void privacyOpenDialogShowsConditionsSettingsAndCurrentState() throws Exception {
+        Path chrome = CdpBrowser.chromeExecutable();
+        assertNotNull(chrome, "Chrome実行ファイルが見つかりません");
+        String baseUrl = "http://localhost:" + port;
+        Path evidenceDir = Path.of("target", "browser-m-evidence", "feature-enablement");
+        Files.createDirectories(evidenceDir);
+        grantPrivacyAdmin(ADMIN_B);
+        Long adminB = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class, ADMIN_B);
+        jdbc.update("INSERT INTO t_feature_enablement_setting (tenant_id, setting_key, setting_value, version, changed_by, "
+                + "changed_at) VALUES ('default', 'nf07.dsar.due-days', '30', 0, ?, TIMESTAMP '2026-11-20 10:00:00')", adminB);
+
+        Path profile = Files.createTempDirectory("chrome-profile-fe-privacy-");
+        try (CdpBrowser browser = CdpBrowser.launch(chrome, profile, 1440, 900)) {
+            login(browser, baseUrl, ADMIN_B, PASSWORD_B, "privacyAdmin");
+            browser.navigate(baseUrl + "/feature-enablement");
+            assertTrue(browser.waitForStrict("document.readyState === 'complete'"
+                            + " && document.querySelectorAll('#featureEnablementUnits tr').length === 13",
+                    Duration.ofSeconds(30)), "[privacyAdmin] 一覧が読み込まれる");
+
+            clickAction(browser, "featureEnablementUnits", "open", "NF07_RETENTION");
+            assertTrue(browser.waitForStrict(popupWith("popup.querySelector('[data-fe-information]') !== null"
+                            + " && popup.textContent.indexOf('個人情報の保存期間と保全') !== -1"
+                            + " && popup.querySelector('[data-fe-condition]') !== null"), Duration.ofSeconds(20)),
+                    "[privacyAdmin] 保持・保全の確認画面に条件と今の状態が出る");
+            for (String expected : new String[]{"個人情報の管理者", "2 名以上が必要です", "有効な保存期間の規則", "「保全の開始」",
+                    "「保全の解除」", "「保存期間の規則の登録」"}) {
+                assertTrue(browser.evaluateStrict("document.querySelector('.swal2-popup [data-fe-information]').textContent"
+                        + ".indexOf('" + expected + "') !== -1").asBoolean(false), "[privacyAdmin] 今の状態: " + expected);
+            }
+            assertTrue(browser.evaluateStrict("document.querySelector('.swal2-popup #feOpenReason') === null"
+                            + " && document.querySelector('.swal2-popup [data-fe-condition=\"journalNotConfigured\"]') !== null")
+                    .asBoolean(false), "[privacyAdmin] Journal の無いこの環境では開けず、足りない条件を出す");
+            assertPopupBusinessWords(browser, "保持・保全の確認画面");
+            Files.write(evidenceDir.resolve("08-privacy-retention-open.png"), browser.screenshot());
+            browser.setDeviceMetrics(375, 812, true, 2.0);
+            assertEquals("", browser.evaluateStrict("(function(){var popup=document.querySelector('.swal2-popup');"
+                    + "return popup.scrollWidth>popup.clientWidth+1?'popup':'';})()").asText("?"),
+                    "[privacyAdmin] 375px でも確認画面が幅に収まる");
+            Files.write(evidenceDir.resolve("09-privacy-retention-open-375.png"), browser.screenshot());
+            browser.setDeviceMetrics(1440, 900, false, 1.0);
+            browser.evaluateStrict("document.querySelector('.swal2-popup .swal2-cancel').click(); true");
+            waitPopupClosed(browser, "privacyAdmin 保持・保全の確認を閉じる");
+
+            clickAction(browser, "featureEnablementUnits", "open", "NF07_DSAR");
+            assertTrue(browser.waitForStrict(popupWith("popup.querySelector('[data-fe-information]') !== null"
+                            + " && popup.textContent.indexOf('本人からの開示・訂正・削除の請求') !== -1"
+                            + " && popup.textContent.indexOf('請求への回答の日数: 30 日') !== -1"), Duration.ofSeconds(20)),
+                    "[privacyAdmin] 本人の請求の確認画面に設定の値が出る");
+            for (String expected : new String[]{"開示する資料を保存する期間", "本人確認の手順書", "画面「機能の開放」の「設定」"}) {
+                assertTrue(browser.evaluateStrict("document.querySelector('.swal2-popup').textContent.indexOf('" + expected
+                        + "') !== -1").asBoolean(false), "[privacyAdmin] 足りない設定の案内: " + expected);
+            }
+            assertPopupBusinessWords(browser, "本人の請求の確認画面");
+            Files.write(evidenceDir.resolve("10-privacy-dsar-open.png"), browser.screenshot());
+        } finally {
+            deleteRecursively(profile);
+        }
+    }
+
+    /** dialog の文字に内部の key・code が出ていないこと。 */
+    private static void assertPopupBusinessWords(CdpBrowser browser, String step) throws Exception {
+        assertEquals("", browser.evaluateStrict("(function(){var m=document.querySelector('.swal2-popup').textContent.match("
+                + INTERNAL_WORDS + ");return m===null?'':m[0];})()").asText("?"), "[" + step + "] 内部の key・code を出さない");
     }
 
     /** 表の行の操作の button を押す。 */
