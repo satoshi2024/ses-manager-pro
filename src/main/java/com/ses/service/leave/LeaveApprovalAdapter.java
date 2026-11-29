@@ -22,14 +22,21 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /**
  * 休暇申請/取消を既存approval engineへ接続するadapter（T071）。
  * 最終承認時だけ、状態CAS・残数CAS・月次leave_minutes反映・営業通知を同一transactionで実行する。
+ *
+ * <p>承認は、その時の休日の表で分を計算して月へ加え、加えた分を申請の行（{@code approved_month_minutes}）に残す。取消は残した分を
+ * 戻す（今の休日の表で計算し直さない。承認の後に表が変わると、戻す分が合わず月に残るか、負になる・表が見つからないために
+ * 取り消せなくなる）。分が残っていない V210 より前の承認だけ、取消の時に計算する。</p>
  */
 @Component
 @RequiredArgsConstructor
@@ -43,6 +50,8 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
     private static final String APPROVED = "承認済";
     private static final String CANCELLED = "取消済";
     private static final String CLOSED = "締め済";
+    /** {@code t_leave_request.approved_month_minutes} の列長（V210）。 */
+    private static final int APPROVED_MINUTES_MAX_LENGTH = 1000;
 
     private final LeaveRequestMapper leaveRequestMapper;
     private final LeaveLedgerMapper leaveLedgerMapper;
@@ -112,7 +121,9 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         assertBalanceAtApproval(leave);
         casStatus(leave, APPROVED);
         insertConsume(leave);
-        applyMonths(leave, true);
+        Map<LocalDate, Integer> byMonth = monthMinutes(leave);
+        applyMonths(leave, byMonth, true);
+        rememberApproved(leave, byMonth);
         notifySalesRep(leave);
     }
 
@@ -123,7 +134,8 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
         casStatus(leave, CANCELLED);
         leaveLedgerMapper.delete(new LambdaQueryWrapper<LeaveLedger>()
                 .eq(LeaveLedger::getLeaveRequestId, leave.getId()));
-        applyMonths(leave, false);
+        Map<LocalDate, Integer> approved = approvedMonthMinutes(leave);
+        applyMonths(leave, approved == null ? monthMinutes(leave) : approved, false);
     }
 
     /**
@@ -189,19 +201,50 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
      * 承認/取消を対象月のleave_minutesへ反映する（calendar反映、design §5.1）。
      * 締め済み月は上書き不可（R1.4）。月行が無い場合は入力中で作成する。
      */
-    private void applyMonths(LeaveRequest leave, boolean add) {
-        Map<LocalDate, Integer> dayMinutes = LeaveMinutesCalculator.dayMinutes(leave, attendanceCalculator);
-        Map<LocalDate, Integer> byMonth = new java.util.TreeMap<>();
-        for (Map.Entry<LocalDate, Integer> entry : dayMinutes.entrySet()) {
-            LocalDate month = entry.getKey().withDayOfMonth(1);
-            byMonth.merge(month, entry.getValue(), Integer::sum);
-        }
+    private void applyMonths(LeaveRequest leave, Map<LocalDate, Integer> byMonth, boolean add) {
         for (Map.Entry<LocalDate, Integer> entry : byMonth.entrySet()) {
             if (entry.getValue() == 0) {
                 continue;
             }
             applyMonth(leave, entry.getKey(), entry.getValue(), add);
         }
+    }
+
+    /** 今の休日の表で計算した、月ごとの休暇の分。 */
+    private Map<LocalDate, Integer> monthMinutes(LeaveRequest leave) {
+        Map<LocalDate, Integer> byMonth = new TreeMap<>();
+        LeaveMinutesCalculator.dayMinutes(leave, attendanceCalculator)
+                .forEach((date, minutes) -> byMonth.merge(date.withDayOfMonth(1), minutes, Integer::sum));
+        return byMonth;
+    }
+
+    /** 承認で月へ加えた分を申請の行に残す（状態のCASと同じtransaction。列に入らない長さなら残さず、取消の時に計算する）。 */
+    private void rememberApproved(LeaveRequest leave, Map<LocalDate, Integer> byMonth) {
+        String value = byMonth.entrySet().stream()
+                .map(entry -> YearMonth.from(entry.getKey()) + "=" + entry.getValue())
+                .collect(Collectors.joining(","));
+        if (value.isEmpty() || value.length() > APPROVED_MINUTES_MAX_LENGTH) {
+            return;
+        }
+        if (leaveRequestMapper.update(null, new UpdateWrapper<LeaveRequest>()
+                .set("approved_month_minutes", value).eq("id", leave.getId())) != 1) {
+            throw BusinessException.of(409, "error.attendance.concurrent");
+        }
+    }
+
+    /** 承認の時に残した、月ごとの休暇の分（残っていなければ null）。 */
+    private static Map<LocalDate, Integer> approvedMonthMinutes(LeaveRequest leave) {
+        String value = leave.getApprovedMonthMinutes();
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        Map<LocalDate, Integer> byMonth = new TreeMap<>();
+        for (String entry : value.split(",")) {
+            int separator = entry.indexOf('=');
+            byMonth.put(YearMonth.parse(entry.substring(0, separator)).atDay(1),
+                    Integer.valueOf(entry.substring(separator + 1)));
+        }
+        return byMonth;
     }
 
     private void applyMonth(LeaveRequest leave, LocalDate workMonth, int minutes, boolean add) {

@@ -1,5 +1,5 @@
 -- ============================================================
--- V210: 企業の管理者が画面だけで始めるための設定（ENT-UI-A）。
+-- V210: 企業の管理者が画面だけで始めるための設定（ENT-UI-A・ENT-UI-B）。
 --
 -- 1. 休日の設定（勤務の暦）: 日の名称の列、menu、参照の権限。
 --    参照は管理者と HR、登録・変更は管理者だけ（SecurityConfig の method 別の静的制限と、AuthorizationServiceImpl が
@@ -61,3 +61,11 @@ SELECT '管理者', m.id
 FROM m_menu m
 WHERE m.menu_key = 'file-quarantine'
   AND NOT EXISTS (SELECT 1 FROM t_role_menu r WHERE r.role = '管理者' AND r.menu_id = m.id);
+
+-- ------------------------------------------------------------
+-- 4. 休暇: 承認した時に月の休暇へ加えた分。取消は今の休日の表で計算し直さずこの値を戻す（承認の後に休日の表を変えると、取消で
+--    戻す分が合わず、月に残るか取り消せなくなるため）。NULL は V210 より前の承認で、取消の時に従来どおり計算する。
+-- ------------------------------------------------------------
+ALTER TABLE t_leave_request
+    ADD COLUMN approved_month_minutes VARCHAR(1000) NULL
+        COMMENT '承認した時に月の休暇へ加えた分（年月=分 をコンマで並べる。例 2027-04=960,2027-05=480）';

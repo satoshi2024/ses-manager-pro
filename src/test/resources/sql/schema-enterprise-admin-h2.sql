@@ -1,6 +1,6 @@
 -- V210（企業の管理者の画面）相当の H2 seed。
--- 列の追加（m_work_calendar_day.day_name）は schema-attendance-h2.sql と engineer-schema-h2.sql の表の定義に含めるため、ここでは
--- menu・role・権限の行だけを作る。schema-locations の最後に置き、共有 H2 への再実行に耐えるよう全て存在確認付きで書く。
+-- 列の追加（m_work_calendar_day.day_name、t_leave_request.approved_month_minutes）は schema-attendance-h2.sql と
+-- engineer-schema-h2.sql の表の定義に含めるため、ここでは menu・role・権限の行だけを作る。schema-locations の最後に置き、共有 H2 への再実行に耐えるよう全て存在確認付きで書く。
 -- ActionPermissionMatrixTest 等の group fixture は permission-group-seed-h2.sql が同じ内容を明示 id で作る。
 
 INSERT INTO m_menu (menu_key, menu_name, path_prefix, api_prefix, sort_order)

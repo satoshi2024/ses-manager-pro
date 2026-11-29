@@ -32,6 +32,8 @@ public class LeaveRequest extends BaseEntity {
     private String reason;
     private String status;
     private Long approvalRequestId;
+    /** 承認した時に月の休暇へ加えた分（{@code 2027-04=960,2027-05=480}）。取消はこの値を戻す。NULL は V210 より前の承認。 */
+    private String approvedMonthMinutes;
 
     @Version
     private Integer version;

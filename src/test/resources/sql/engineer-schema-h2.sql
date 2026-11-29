@@ -1439,6 +1439,7 @@ CREATE TABLE t_leave_request (
   reason VARCHAR(500),
   status VARCHAR(20) NOT NULL DEFAULT '申請中',
   approval_request_id BIGINT,
+  approved_month_minutes VARCHAR(1000),
   version INT NOT NULL DEFAULT 0,
   created_by BIGINT,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
