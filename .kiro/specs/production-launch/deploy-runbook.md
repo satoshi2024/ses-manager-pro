@@ -829,7 +829,7 @@ NF01細粒度epoch計画 §9 の残留リスクのうち、配備runbookに規�
 
 ## 3. 専用Flyway jobの実行と確認
 
-> **AWS（source の無い企業の IT）では、下の source の job の代わりに移行用の image（`Dockerfile` の target `migrator`。`ops/migrator/README.md`）を ECS の one-off task で実行する**（ENT-AWS-P2）。同じ製品の JAR・同じ設定（`ops/flyway/*.conf`）・同じ callback で、`migrate` が §1.1・§1.2 の条件の検査と §3.3・§3.4 を、`journal migrate` が §3.6 を行う（§3.4・§3.6 の SQL は `src/main/resources/migrator/*.sql` と同じ変更で直す。一致は `VerificationChecksTest`・`JournalCommandsTest` が確かめる）。この節の手順は自前の MySQL・開発用で、image と同じ DB に併用しない。
+> **AWS（source の無い企業の IT）では、下の source の job の代わりに移行用の image（`Dockerfile` の target `migrator`。`ops/migrator/README.md`）を ECS の one-off task で実行する**（ENT-AWS-P2）。同じ製品の JAR・同じ設定（`ops/flyway/*.conf`）・同じ callback で、`migrate` が、§1.1・§1.2 のうち決めた 14 権限の接続で読める値（server の設定・自分の権限・role・schema の文字集合）の検査と §3.3・§3.4 を、`journal migrate` が §3.6 を行う。14 権限では見えない event と、他の account・`mysql.role_edges`・exact 版の判断は含まない（DBA の確認が要る）（§3.4・§3.6 の SQL は `src/main/resources/migrator/*.sql` と同じ変更で直す。一致は `VerificationChecksTest`・`JournalCommandsTest` が確かめる）。この節の手順は自前の MySQL・開発用で、image と同じ DB に併用しない。
 
 ### 3.1 準備
 

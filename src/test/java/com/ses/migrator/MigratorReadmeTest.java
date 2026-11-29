@@ -43,16 +43,49 @@ class MigratorReadmeTest {
         for (String option : options) {
             assertThat(readme).as("引数").contains("--" + option);
         }
-        Matcher used = Pattern.compile("(?<![\\w-])--(mode|from-version|app-[a-z-]+|skip[a-z-]*)").matcher(readme);
+        Matcher used = Pattern.compile("(?<![\\w-])--(mode|from-version|expect-[a-z-]+|app-[a-z-]+|skip[a-z-]*)").matcher(readme);
         while (used.find()) {
             assertThat(options).as("書いた引数は実在する").contains(used.group(1));
         }
         for (String name : List.of(MigratorEnvironment.URL, MigratorEnvironment.USER, MigratorEnvironment.PASSWORD,
-                MigratorEnvironment.ADMIN_HASH, MigratorEnvironment.ADMIN_PASSWORD, MigratorEnvironment.EXPECTED_HOST,
-                MigratorEnvironment.EXPECTED_SCHEMA, MigratorEnvironment.APP_PASSWORD, MigratorEnvironment.IMAGE_DIGEST)) {
+                MigratorEnvironment.ADMIN_HASH, MigratorEnvironment.ADMIN_PASSWORD, MigratorEnvironment.APP_PASSWORD,
+                MigratorEnvironment.IMAGE_DIGEST)) {
             assertThat(readme).contains("| `" + name + "` |");
         }
-        assertThat(readme).contains(MigratorEvidence.PREFIX.strip());
+        assertThat(readme).contains(MigratorEvidence.PREFIX.strip()).contains(MigratorEvidence.CHECK_PREFIX.strip())
+                .contains("| `" + "recovery" + "` |");
+        for (String name : List.of("changedByThisRun", "recreateSchema", "rerunAsIs", "next")) {
+            assertThat(readme).as("recovery の項目の意味").contains("| `" + name + "` |");
+        }
+    }
+
+    /** 失敗の後の案内。企業の IT が削除・再実行をしてよい時を、1つの意味で書く。 */
+    @Test
+    void 削除と再実行をしてよい時と空の意味と強制終了の後を書く() throws Exception {
+        String readme = Files.readString(README).replaceAll("\\R> ?|\\s+", "");
+        assertThat(readme).contains("schemaを削除してよいのは、証拠の`recovery.recreateSchema`が`true`の時だけです")
+                .contains("`recovery.rerunAsIs`が`false`の時は、同じ命令をもう一度実行しないでください")
+                .contains("空（null）=確かめられない。`true`と同じに扱う")
+                .contains("**`changedByThisRun`が`true`か空（null）**:変わっています")
+                .contains("`--from-version`を変えても続けられません")
+                .contains("app の全ての task を止める".replace(" ", "")).contains("増えていれば戻さず")
+                .contains("利用者を削除・作り直し・改名しないでください")
+                .contains("errorCode=BACKUP_DDL_FREEZE_LOST").contains("作業の間に取られたbackup・snapshotを復元に使わず")
+                .contains("slowquerylog").contains("監査のplugin").contains("このpasswordは秘密として扱いません");
+    }
+
+    /** 検査する server の値は、全て手順書の表にある。 */
+    @Test
+    void 検査するserverの値は全て準備の表にある() throws Exception {
+        String readme = Files.readString(README);
+        for (String name : List.of("time_zone", "log_bin_trust_function_creators", "binlog_format", "sql_mode", "character_set_server",
+                "collation_server", "require_secure_transport", "innodb_print_all_deadlocks", "wait_timeout", "sql_require_primary_key",
+                "init_connect", "general_log", "lower_case_table_names")) {
+            assertThat(ServerConditions.variables()).contains(name);
+            assertThat(readme).contains("| `" + name + "` |");
+        }
+        assertThat(readme).contains("`" + ServerConditions.MIN_WAIT_TIMEOUT_SECONDS + "` 以上")
+                .contains(MigratorEnvironment.MIN_PASSWORD_LENGTH + " 文字以上");
     }
 
     @Test
@@ -65,7 +98,7 @@ class MigratorReadmeTest {
         assertThat(mode.find()).isTrue();
         assertThat(new TreeSet<>(Arrays.asList(mode.group(1).split(",")))).isEqualTo(new TreeSet<>(ServerConditions.SQL_MODE));
         assertThat(readme).contains(AdminInitialPassword.MIN_LENGTH + " 文字以上・" + AdminInitialPassword.MAX_BYTES + " byte 以下")
-                .contains(DatabaseChecks.APP_DEAD_SECONDS + " 秒を 待って");
+                .contains(DatabaseChecks.APP_DEAD_SECONDS + " 秒を待って");
     }
 
     @Test
