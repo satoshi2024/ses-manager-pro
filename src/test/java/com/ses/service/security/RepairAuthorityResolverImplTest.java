@@ -45,6 +45,7 @@ class RepairAuthorityResolverImplTest {
     private final BreakGlassIncidentMapper incidentMapper = mock(BreakGlassIncidentMapper.class);
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-16T03:00:00Z"), ZoneOffset.UTC);
     private RepairAuthorityResolverImpl resolver;
+    private MockHttpServletRequest request;
 
     @BeforeEach
     void setUp() {
@@ -54,8 +55,9 @@ class RepairAuthorityResolverImplTest {
         resolver = new RepairAuthorityResolverImpl(breakGlassService, incidentMapper, properties, clock);
         AccountingTenantContextHolder.setTenantId(TENANT);
 
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/ownership-repairs");
+        request = new MockHttpServletRequest("POST", "/api/ownership-repairs");
         request.getSession(true).setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
+        request.getSession().setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, 1L);
         request.getSession().setAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE, 10L);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         when(breakGlassService.validateBoundSession(any(), any())).thenReturn(BreakGlassService.BreakGlassDecision.ALLOW);
@@ -87,6 +89,25 @@ class RepairAuthorityResolverImplTest {
         assertThatThrownBy(resolver::requireAuthority)
                 .isInstanceOf(BusinessException.class);
         verifyNoInteractions(breakGlassService, incidentMapper);
+    }
+
+    /** MFA の検証済みの印は本人に結び付いたものだけを数える（印だけ・別人の検証・印の無い検証者は不可）。 */
+    @Test
+    void MFAの検証済みの印が本人に結び付いていなければ修理権限を得ない() {
+        authenticate(user(1L, "admin"));
+        Object[][] states = {{Boolean.TRUE, null}, {Boolean.TRUE, 2L}, {null, 1L}, {Boolean.FALSE, 1L}};
+        for (Object[] state : states) {
+            request.getSession().setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, state[0]);
+            request.getSession().setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, state[1]);
+            assertThatThrownBy(resolver::requireAuthority).as("%s / %s", state[0], state[1])
+                    .isInstanceOf(BusinessException.class);
+        }
+        verifyNoInteractions(breakGlassService, incidentMapper);
+
+        // 対照: 本人の検証済みの印に戻せば得られる
+        request.getSession().setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
+        request.getSession().setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, 1L);
+        assertThat(resolver.requireAuthority().actorId()).isEqualTo(1L);
     }
 
     private static void authenticate(SysUser user) {

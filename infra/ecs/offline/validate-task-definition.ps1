@@ -542,7 +542,8 @@ $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY
   'METRICS_SCRAPER_ENABLED', 'METRICS_SCRAPER_USERNAME', 'PRIVACY_TRUST_KMS_ANCHOR_FILE', 'FREEE_ENABLED', 'CLOUDSIGN_ENABLED',
   'LOCAL_LOGIN_ENABLED', 'OIDC_ENABLED', 'BREAK_GLASS_LOGIN_ENABLED', 'OIDC_REQUIRE_MFA_ASSURANCE', 'MFA_ENABLED',
   'MFA_REQUIRED_FOR_BREAK_GLASS', 'ALLOW_UNTRACKED_SESSIONS', 'AI_EXTERNAL_SEND_ENABLED', 'UPLOAD_BASE_PATH', 'SHUTDOWN_TIMEOUT',
-  'FEATURE_ENABLEMENT_ALLOWED', 'INTEGRATION_HUB_BOUND_TENANT_ID', 'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR')
+  'FEATURE_ENABLEMENT_ALLOWED', 'INTEGRATION_HUB_BOUND_TENANT_ID', 'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR',
+  'PERSISTENT_SESSION_ENABLED', 'MFA_CURRENT_KEY_VERSION')
 $visibleKeys = @($mustBeVisible | ForEach-Object { NameKey $_ })
 # BACKUP_QUIESCE_* (deploy-runbook 1.0 rows 31-41) are all judged by value.
 $hidden = @($secretNames | Where-Object { $k = NameKey $_; $visibleKeys -contains $k -or $k.StartsWith('BACKUPQUIESCE') })
@@ -605,6 +606,7 @@ $secretOnly = [ordered]@{
   'DB_PASSWORD' = 'spring.datasource.password'; 'DB_USERNAME' = 'spring.datasource.username'; 'DB_URL' = 'spring.datasource.url';
   'OIDC_CLIENT_SECRET' = 'app.security.oidc.client-secret'; 'BATCH_TOKEN_SECRET' = 'app.batch.token-secret';
   'SESSION_HASH_KEY' = 'app.security.session.hash-key'; 'MFA_ENCRYPTION_KEY' = 'app.security.mfa.encryption-key';
+  'MFA_KEYRING_V2' = 'app.security.mfa.keyring.v2'; 'MFA_KEYRING_V3' = 'app.security.mfa.keyring.v3';
   'PWA_CONTEXT_SECRET' = 'app.pwa.context-secret'; 'BP_BANK_ACCOUNT_ENCRYPTION_KEY' = 'bp.bank-account-encryption-key';
   'CERTIFICATION_NUMBER_CRYPTO_KEYS_V1' = 'certification.number-crypto.keys.v1';
   'COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1' = 'compliance.gate.credential-crypto.keys.v1';
@@ -620,7 +622,7 @@ if ($exposed.Count -gt 0) { Fail ('secrets in environment (use the secret store)
 $secretLikeAllowed = @('^[A-Z0-9_]*_CURRENT_KEY_VERSION$')
 $secretLike = @($envNames | Where-Object {
     $u = ($_.ToUpperInvariant() -replace '[.-]', '_')
-    ($u -match '(_SECRET|_PASSWORD|_KEY|_KEYS|_PEPPER)$' -or $u -match '_KEYS_') -and @($secretLikeAllowed | Where-Object { $u -match $_ }).Count -eq 0
+    ($u -match '(_SECRET|_PASSWORD|_KEY|_KEYS|_PEPPER)$' -or $u -match '_KEYS_' -or $u -match '^MFA_KEYRING_') -and @($secretLikeAllowed | Where-Object { $u -match $_ }).Count -eq 0
   })
 if ($secretLike.Count -gt 0) { Fail ('names that look like secrets must come from the secret store, not environment: ' + ($secretLike -join ',')) }
 Ok 'no secrets in environment[] (Secrets Manager/SSM placeholders only)'
@@ -683,7 +685,7 @@ Ok 'INTEGRATION_HUB_BOUND_TENANT_ID in environment, in the form of a deployment 
 $forbidden = [ordered]@{
   'LOCAL_LOGIN_ENABLED' = 'true'; 'OIDC_ENABLED' = 'false'; 'BREAK_GLASS_LOGIN_ENABLED' = 'false';
   'OIDC_REQUIRE_MFA_ASSURANCE' = 'false'; 'MFA_ENABLED' = 'false'; 'MFA_REQUIRED_FOR_BREAK_GLASS' = 'false';
-  'ALLOW_UNTRACKED_SESSIONS' = 'true'; 'AI_EXTERNAL_SEND_ENABLED' = 'true'
+  'ALLOW_UNTRACKED_SESSIONS' = 'true'; 'PERSISTENT_SESSION_ENABLED' = 'false'; 'AI_EXTERNAL_SEND_ENABLED' = 'true'
 }
 foreach ($name in $forbidden.Keys) {
   if ((EnvValues $name | ForEach-Object { $_.ToLowerInvariant() }) -contains $forbidden[$name]) { Fail "$name=$($forbidden[$name]) stops the prod start (deploy-runbook 1.0)" }
@@ -691,7 +693,25 @@ foreach ($name in $forbidden.Keys) {
 if (((EnvValues 'CLOUDSIGN_ENABLED') | ForEach-Object { $_.ToLowerInvariant() }) -contains 'true' -and $allNames -notcontains 'CLOUDSIGN_CLIENT_ID') {
   Fail 'CLOUDSIGN_ENABLED=true without CLOUDSIGN_CLIENT_ID stops the prod start (deploy-runbook 1.0)'
 }
+# Spring also binds no, off and 0 as false, so the only value accepted for the persistent sessions is true (any case, no space).
+$persistentSession = @($c.environment | Where-Object { (NameKey ([string]$_.name)) -eq 'PERSISTENTSESSIONENABLED' } | ForEach-Object { [string]$_.value })
+if (@($persistentSession | Where-Object { $_ -ne 'true' }).Count -gt 0) { Fail 'PERSISTENT_SESSION_ENABLED must be true when it is given: no, off, 0 and other values disable the persistent sessions or stop the prod start (deploy-runbook 1.0)' }
 Ok 'no value that deploy-runbook 1.0 forbids'
+
+# MFA key rotation (deploy-runbook 1.0): a current version other than v1 needs its own key, given only as MFA_KEYRING_V2 or
+# MFA_KEYRING_V3 from the secret store. v1 is MFA_ENCRYPTION_KEY, which is always required. The app refuses to start without
+# the key of the current version, so a version without a key name (v4, V2) stops the start as well.
+$mfaKeyNames = [ordered]@{ 'v1' = 'MFA_ENCRYPTION_KEY'; 'v2' = 'MFA_KEYRING_V2'; 'v3' = 'MFA_KEYRING_V3' }
+# The raw value is compared: the app does not trim it, so a space around it would name a version without a key.
+$mfaVersions = @($c.environment | Where-Object { (NameKey ([string]$_.name)) -eq 'MFACURRENTKEYVERSION' } | ForEach-Object { [string]$_.value })
+foreach ($mfaVersion in @($mfaVersions | Where-Object { $_ -ne '' })) {
+  $mfaKeyName = $null
+  foreach ($known in $mfaKeyNames.Keys) { if ($known -ceq $mfaVersion) { $mfaKeyName = $mfaKeyNames[$known] } }
+  if ($null -eq $mfaKeyName -or $secretNames -cnotcontains $mfaKeyName) {
+    Fail 'MFA_CURRENT_KEY_VERSION must be v1, v2 or v3 with its key in secrets (MFA_ENCRYPTION_KEY, MFA_KEYRING_V2, MFA_KEYRING_V3): the app refuses to start without the key of the current version (deploy-runbook 1.0)'
+  }
+}
+Ok 'the key of the current MFA key version is given in secrets'
 
 # The amr / acr claim values that the app accepts as the MFA assurance of the IdP. Both names are optional: unset, the app
 # uses the defaults of application.yml (amr mfa, otp, fido, fido2 and no acr). An empty OIDC_ACCEPTED_MFA_AMR turns the amr
@@ -825,7 +845,8 @@ if ($secretNames -contains 'SPRING_APPLICATION_JSON') {
 $guarded = @('app.scheduling', 'app.security', 'spring.flyway', 'spring.profiles', 'feature', 'app.features',
   'app.importcenter', 'privacy', 'ai', 'server.forwardheadersstrategy', 'integration.hub', 'cloudsign', 'freee',
   'management', 'spring.config', 'spring.main', 'compliance', 'app.upload', 'app.backupquiesce', 'spring.lifecycle',
-  'app.featureenablement', 'oidcacceptedmfaamr', 'oidcacceptedmfaacr', 'integrationhubboundtenantid')
+  'app.featureenablement', 'oidcacceptedmfaamr', 'oidcacceptedmfaacr', 'integrationhubboundtenantid',
+  'persistentsessionenabled', 'mfakeyringv2', 'mfakeyringv3', 'mfacurrentkeyversion')
 # The feature-enablement settings, the master switch included, never come through SPRING_APPLICATION_JSON (deploy-runbook
 # 1.0 row 42): app.feature-enablement.* and the FEATURE_ENABLEMENT_ALLOWED placeholder name in any spelling.
 function Test-EnablementJsonKey([string]$k) {

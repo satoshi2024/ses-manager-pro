@@ -60,8 +60,8 @@ public class RepairAuthorityResolverImpl implements RepairAuthorityResolver {
         }
         HttpServletRequest request = attributes.getRequest();
         HttpSession session = request == null ? null : request.getSession(false);
-        if (request == null || session == null
-                || !Boolean.TRUE.equals(session.getAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE))) {
+        // 検証済みの印だけでなく、その印がこの利用者の検証で立てられたことまで確かめる（同じsessionの別の主体の印を数えない）
+        if (request == null || !MfaEnforcementFilter.isVerifiedFor(session, user.getId())) {
             throw denied();
         }
         if (breakGlassService.validateBoundSession(request, authentication)

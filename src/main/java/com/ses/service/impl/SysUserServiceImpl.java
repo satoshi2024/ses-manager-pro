@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.PasswordPolicyValidator;
+import com.ses.config.LocalPasswordLoginPolicy;
 import com.ses.entity.EngineerSales;
 import com.ses.entity.SysUser;
 import com.ses.mapper.EngineerSalesMapper;
@@ -37,6 +38,11 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> implements SysUserService {
 
+    /** パスワードの変更で失効させたsessionの理由（{@code t_user_session.revoke_reason}）。 */
+    static final String BOOTSTRAP_PASSWORD_CHANGED = "BOOTSTRAP_PASSWORD_CHANGED";
+    static final String PASSWORD_CHANGED = "PASSWORD_CHANGED";
+    static final String PASSWORD_SET_BY_ADMINISTRATOR = "PASSWORD_SET_BY_ADMINISTRATOR";
+
     private final PasswordEncoder passwordEncoder;
     private final EngineerSalesMapper engineerSalesMapper;
     private final EngineerAccountLinkService engineerAccountLinkService;
@@ -51,7 +57,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.ScopeChangeInvalidator>
             scopeChangeInvalidatorProvider;
 
-    /** ロール・有効性・削除変更時に対象ユーザーの全sessionを失効する。未配線のsliceでは何もしない。 */
+    /** 有効性・削除・パスワードの変更時に対象ユーザーのsessionを失効する。無ければその操作を失敗させる。 */
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.PersistentSessionService>
             persistentSessionServiceProvider;
 
@@ -64,6 +70,14 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setAdministratorContinuityGuard(AdministratorContinuityGuard administratorContinuityGuard) {
         this.administratorContinuityGuard = administratorContinuityGuard;
+    }
+
+    /** パスワードがloginに使える利用者か（パスワードの変更・設定でsessionを失効させるか）の判定。手動構築のテストでは未配線。 */
+    private LocalPasswordLoginPolicy localPasswordLoginPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLocalPasswordLoginPolicy(LocalPasswordLoginPolicy localPasswordLoginPolicy) {
+        this.localPasswordLoginPolicy = localPasswordLoginPolicy;
     }
 
     /**
@@ -108,6 +122,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         sysUser.setStatus(1);
         // 初回パスワード変更要求は配備時の初期adminと本人の変更だけが扱う。入力値は使わず列の既定値(0)にする。
         sysUser.setPasswordChangeRequired(null);
+        clearLockState(sysUser);
         boolean saved = save(sysUser);
         if (!saved) {
             throw BusinessException.of("error.user.saveFailed");
@@ -150,6 +165,9 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         sysUser.setStatus(null);
         // 初回パスワード変更要求は汎用updateで変更させない（null は not_null 戦略で更新対象外）。
         sysUser.setPasswordChangeRequired(null);
+        // 作成/更新日時・論理削除も入力から書かせない（更新日時は自動で入る）
+        com.ses.common.util.EntityProtectUtil.protectForUpdate(sysUser);
+        clearLockState(sysUser);
         if (StringUtils.hasText(sysUser.getUsername())) {
             long duplicated = baseMapper.countUsernameIncludingDeleted(sysUser.getUsername(), id);
             if (duplicated > 0) {
@@ -193,6 +211,13 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         }
         // role変更（入れ子の割当置換を含む）・username変更の後の状態で起動時条件を判定し、割るならtransactionごと拒否する。
         verifyAdministratorContinuity(continuity);
+        // 管理者がパスワードを設定したら、古いパスワードで入ったsessionを全て失効させる（利用者行のlockの下。変更前・変更後の
+        // どちらのusernameでもloginに使えるなら対象）。OIDCだけの環境のパスワードはloginに使えないため、OIDCのsessionは残す。
+        // 失効できなければ例外でtransactionごと戻し、パスワードも変えない（本人の変更と同じ。review P3-4）。
+        if (sysUser.getPassword() != null && (passwordUsableForLogin(old.getUsername())
+                || passwordUsableForLogin(sysUser.getUsername()))) {
+            requireSessionService().revokeAllForUser(id, PASSWORD_SET_BY_ADMINISTRATOR);
+        }
         if (roleChanged && StatusConstants.ROLE_ADMIN.equals(sysUser.getRole())) {
             notifyAdministratorRoleGranted(id, current);
         }
@@ -265,11 +290,30 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         revokeUserSessions(id, "USER_DELETED");
     }
 
+    /** ほかの利用者writerと同じくREAD_COMMITTED（review P3-5。REPEATABLE READ の失効のUPDATEが取るgap lockを広げない）。 */
     @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void changeOwnPassword(Long userId, String encodedPassword) {
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void changeOwnPassword(Long userId, String verifiedPasswordHash, String encodedPassword,
+                                  String currentSessionHash, boolean bootstrapSession) {
         if (userId == null || !StringUtils.hasText(encodedPassword)) {
             throw BusinessException.of(404, "error.scope.notFound");
+        }
+        // 対象の利用者行を先にlockする。loginの永続sessionの登録（PersistentSessionServiceImpl.register）は同じ行をlockしてから
+        // sessionの行を書くため、失効とパスワードの更新の間に別のsessionが登録されない。照合を終えて登録の前に居るloginは、
+        // 登録がこのcommitの後に行を読んで拒否する（StaleLoginCredentialException）。
+        SysUser user = baseMapper.selectByIdForUpdate(userId);
+        if (user == null) {
+            throw BusinessException.of(404, "error.scope.notFound");
+        }
+        if (verifiedPasswordHash == null || !verifiedPasswordHash.equals(user.getPassword())) {
+            throw BusinessException.of(409, "error.password.changedConcurrently");
+        }
+        // 古いパスワードで入った他のsessionを先に失効させる。失効できなければ例外でtransactionごと戻し、パスワードも変えない
+        // （bootstrapは初期パスワードで先にloginした別端末等を残さないため、loginに使えるかに依らず常に失効させる。review P3-e）。
+        if (bootstrapSession) {
+            revokeOtherSessions(userId, currentSessionHash, BOOTSTRAP_PASSWORD_CHANGED);
+        } else if (passwordUsableForLogin(user.getUsername())) {
+            revokeOtherSessions(userId, currentSessionHash, PASSWORD_CHANGED);
         }
         // password・初回変更要求だけを書く列限定の更新（認可列ではないためepochは進めない。計画 §4.1、§4.4）。
         boolean success = update(new UpdateWrapper<SysUser>()
@@ -279,6 +323,16 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         if (!success) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
+    }
+
+    /**
+     * 失敗回数・lockの解除日時は {@code AccountLockService} だけが書く。利用者APIの入力は {@code SysUser} をそのまま受けるため、
+     * 入力値を消してから保存する（null は not_null 戦略で書かれない）。消さないと、管理者が入力の {@code lockedUntil} で他の管理者を
+     * 締め出せる（管理者の継続性guardはlockを見ない）。
+     */
+    private static void clearLockState(SysUser sysUser) {
+        sysUser.setFailedCount(null);
+        sysUser.setLockedUntil(null);
     }
 
     private AdministratorContinuityGuard.Snapshot lockAdministratorContinuity(String operation, Long targetUserId) {
@@ -310,12 +364,37 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         }
     }
 
-    private void revokeUserSessions(Long userId, String reason) {
+    /** {@link LocalPasswordLoginPolicy#isPasswordUsableForLogin}。未配線のsliceでは使えるものとして失効させる側に倒す。 */
+    private boolean passwordUsableForLogin(String username) {
+        return localPasswordLoginPolicy == null || localPasswordLoginPolicy.isPasswordUsableForLogin(username);
+    }
+
+    /** パスワードの変更・設定、利用者の無効化・削除に伴う失効の仕組み。無ければ操作ごと失敗させる。 */
+    private com.ses.service.security.PersistentSessionService requireSessionService() {
         com.ses.service.security.PersistentSessionService sessionService =
                 persistentSessionServiceProvider.getIfAvailable();
-        if (sessionService != null) {
+        if (sessionService == null) {
+            throw new IllegalStateException("利用者のsessionを失効できないため、操作を中止します");
+        }
+        return sessionService;
+    }
+
+    /**
+     * 今のsession以外の永続sessionを失効させる。今のsessionが追跡されていない（hashが無い）場合は、DB上の行は全て他のsessionのもの
+     * なので全件を失効させる。失効したsessionは次の要求で {@code PersistentSessionFilter} が401にする。
+     */
+    private void revokeOtherSessions(Long userId, String currentSessionHash, String reason) {
+        com.ses.service.security.PersistentSessionService sessionService = requireSessionService();
+        if (StringUtils.hasText(currentSessionHash)) {
+            sessionService.revokeOthers(userId, currentSessionHash, reason);
+        } else {
             sessionService.revokeAllForUser(userId, reason);
         }
+    }
+
+    /** 無効化・削除した利用者のsessionを失効させる。失効の仕組みが無ければ、無効化・削除ごと失敗させる（micro review P3-7）。 */
+    private void revokeUserSessions(Long userId, String reason) {
+        requireSessionService().revokeAllForUser(userId, reason);
     }
 
     /**
