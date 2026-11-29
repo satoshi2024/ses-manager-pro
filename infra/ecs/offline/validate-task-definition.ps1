@@ -9,8 +9,9 @@
 #     digest and the EFS IDs must be real.
 #     -Phase Initial (default): the first start in bootstrap mode (deploy-runbook sections 4 and 4.2).
 #     -Phase Steady -Scheduler Enabled|Disabled: the start that ends bootstrap (deploy-runbook section 5.5) and
-#       every later start. -Scheduler is the expected APP_SCHEDULING_ENABLED: Disabled before the scheduler
-#       sign-offs (section 4) and for the drain revision of a release (section 2), Enabled for the normal state.
+#       every later start. -Scheduler is the expected APP_SCHEDULING_ENABLED: Disabled until the scheduler conditions
+#       of section 4 are met (no sign-off by a person is one of them) and for the drain revision of a release
+#       (section 2), Enabled for the normal state.
 #   The bootstrap reopen of deploy-runbook section 5.7 is not covered.
 #
 # The task holds exactly two containers, the app (ses-manager) and the ClamAV sidecar (clamav), and the app
@@ -382,7 +383,7 @@ $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY
   'METRICS_SCRAPER_ENABLED', 'METRICS_SCRAPER_USERNAME', 'PRIVACY_TRUST_KMS_ANCHOR_FILE', 'FREEE_ENABLED', 'CLOUDSIGN_ENABLED',
   'LOCAL_LOGIN_ENABLED', 'OIDC_ENABLED', 'BREAK_GLASS_LOGIN_ENABLED', 'OIDC_REQUIRE_MFA_ASSURANCE', 'MFA_ENABLED',
   'MFA_REQUIRED_FOR_BREAK_GLASS', 'ALLOW_UNTRACKED_SESSIONS', 'AI_EXTERNAL_SEND_ENABLED', 'UPLOAD_BASE_PATH', 'SHUTDOWN_TIMEOUT',
-  'FEATURE_ENABLEMENT_ALLOWED')
+  'FEATURE_ENABLEMENT_ALLOWED', 'INTEGRATION_HUB_BOUND_TENANT_ID')
 $visibleKeys = @($mustBeVisible | ForEach-Object { NameKey $_ })
 # BACKUP_QUIESCE_* (deploy-runbook 1.0 rows 31-41) are all judged by value.
 $hidden = @($secretNames | Where-Object { $k = NameKey $_; $visibleKeys -contains $k -or $k.StartsWith('BACKUPQUIESCE') })
@@ -492,7 +493,7 @@ function EnvValues([string]$name) {
 }
 
 # deploy-runbook.md section 1.0 operational settings and the 2026-11-18 decisions (section 1.6 items 6, 7, 11).
-$requiredOperational = @('FILE_SCANNER_HOST','FILE_SCANNER_PORT','METRICS_SCRAPER_ENABLED','METRICS_SCRAPER_USERNAME','METRICS_SCRAPER_PASSWORD','PRIVACY_TRUST_KMS_ANCHOR_FILE','UPLOAD_BASE_PATH')
+$requiredOperational = @('FILE_SCANNER_HOST','FILE_SCANNER_PORT','METRICS_SCRAPER_ENABLED','METRICS_SCRAPER_USERNAME','METRICS_SCRAPER_PASSWORD','PRIVACY_TRUST_KMS_ANCHOR_FILE','UPLOAD_BASE_PATH','INTEGRATION_HUB_BOUND_TENANT_ID')
 $missingOperational = @($requiredOperational | Where-Object { $allNames -notcontains $_ })
 if ($missingOperational.Count -gt 0) { Fail ("operational settings missing (deploy-runbook 1.0): " + ($missingOperational -join ',')) }
 if (-not ((@(EnvValues 'FILE_SCANNER_HOST') | Where-Object { $_ -eq '127.0.0.1' -or $_ -eq 'localhost' }))) { Fail 'FILE_SCANNER_HOST must be the sidecar on the loopback (127.0.0.1)' }
@@ -505,6 +506,17 @@ if ($uploadBase.Count -ne 1 -or $uploadBase[0] -cne '/app/uploads/current') {
   Fail 'UPLOAD_BASE_PATH must be exactly /app/uploads/current (the current symlink under the uploads mount; deploy-runbook 1.6 item 11 (f))'
 }
 Ok 'ClamAV sidecar on 127.0.0.1:3310, metrics scraper on, PRIVACY_TRUST_KMS_ANCHOR_FILE present, UPLOAD_BASE_PATH=/app/uploads/current'
+# The deployment tenant of NF05 (deploy-runbook 1.0, SRE-10): the same value from the first start on. The app starts without
+# it, so only this check finds a missing one. Both modes and phases, exact name, not empty; a placeholder is refused with the
+# others in the actual mode, and the value is not compared with OIDC_TENANT_ID. The canonical spelling of the property would
+# win over this one (integration.hub is not among the guarded trees), so it is refused as well.
+$boundTenant = @($c.environment | Where-Object { [string]$_.name -ceq 'INTEGRATION_HUB_BOUND_TENANT_ID' } | ForEach-Object { ([string]$_.value).Trim() })
+if ($boundTenant.Count -ne 1 -or $boundTenant[0] -eq '') {
+  Fail 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment with the deployment tenant (not empty), the same value at every start (deploy-runbook 1.0, SRE-10)'
+}
+$boundTenantOther = @($allNames | Where-Object { (NameKey $_) -eq 'INTEGRATIONHUBTOPOLOGYBOUNDTENANTID' })
+if ($boundTenantOther.Count -gt 0) { Fail ('the NF05 deployment tenant must be given only as INTEGRATION_HUB_BOUND_TENANT_ID: ' + ($boundTenantOther -join ',')) }
+Ok 'INTEGRATION_HUB_BOUND_TENANT_ID in environment, not empty'
 
 # deploy-runbook.md section 1.0 "values that must not be set": each of these stops the prod start.
 $forbidden = [ordered]@{

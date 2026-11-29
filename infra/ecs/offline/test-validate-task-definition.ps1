@@ -289,6 +289,30 @@ try {
   Case 'SMTP_PASSWORD in environment' $Initial 'names that look like secrets must come from the secret store' {
     $td = New-Initial; Set-Env (App $td) 'SMTP_PASSWORD' 'plain-text'; $td }
 
+  # ---- INTEGRATION_HUB_BOUND_TENANT_ID (deploy-runbook 1.0 and SRE-10: the same value from the first start on)
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID given at the first start' $Initial 'PASS' {
+    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'default'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID other than OIDC_TENANT_ID (not compared)' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'tenant-a'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing in the template' @() 'operational settings missing \(deploy-runbook 1.0\): INTEGRATION_HUB_BOUND_TENANT_ID' {
+    $td = Read-Template; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing at the first start' $Initial 'operational settings missing \(deploy-runbook 1.0\): INTEGRATION_HUB_BOUND_TENANT_ID' {
+    $td = New-Initial; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing after bootstrap (steady)' $SteadyOn 'operational settings missing \(deploy-runbook 1.0\): INTEGRATION_HUB_BOUND_TENANT_ID' {
+    $td = New-Steady 'true'; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID empty at the first start' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
+    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ''; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID blank after bootstrap (steady)' $SteadyOn 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' '  '; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID placeholder left' $Initial 'placeholders left: ses-manager environment:INTEGRATION_HUB_BOUND_TENANT_ID' {
+    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'TENANT_PLACEHOLDER'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID from the secret store' $SteadyOn 'settings checked by value must be in environment' {
+    $td = New-Steady 'true'; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; Add-Secret (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
+  Case 'integration_hub_bound_tenant_id in lower case' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
+    $td = New-Initial; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; Set-Env (App $td) 'integration_hub_bound_tenant_id' 'default'; $td }
+  Case 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID (canonical name)' $SteadyOn 'the NF05 deployment tenant must be given only as INTEGRATION_HUB_BOUND_TENANT_ID' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID' 'tenant-a'; $td }
+
   # ---- backup write quiesce (RB-QUIESCE BWQ-007; deploy-runbook 1.0 rows 31-41, backup-write-quiesce design 12.3)
   Case 'actual, backup quiesce emergency stop with a change ticket' $SteadyOn 'PASS' {
     $td = New-Steady 'true'; Set-Env (App $td) 'BACKUP_QUIESCE_ENABLED' 'false'; Set-Env (App $td) 'BACKUP_QUIESCE_DISABLED_TICKET' 'CHG-1234'; $td }

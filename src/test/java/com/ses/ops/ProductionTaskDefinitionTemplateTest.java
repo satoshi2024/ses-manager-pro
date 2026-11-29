@@ -234,6 +234,22 @@ class ProductionTaskDefinitionTemplateTest {
                 .doesNotContain("Transitional").doesNotContain("During stages A to D");
     }
 
+    /**
+     * NF05 の配備の tenant（deploy-runbook §1.0「起動は止めないが運用で設定するもの」・SRE-10）: 初回の起動から全ての起動で同じ値を設定する。
+     * 無くても app は起動するため、雛形に置き、照合（ps1）が必須にする。secret ではなく、単一 tenant の配備では {@code OIDC_TENANT_ID} と
+     * 同じ値にする。placeholder の無い値で、{@code integration.hub.topology.bound-tenant-id} に束縛される。
+     */
+    @Test
+    void 雛形はNF05の配備のtenantをenvironmentに持つ() throws IOException {
+        JsonNode app = appContainer();
+
+        assertThat(environment(app, "INTEGRATION_HUB_BOUND_TENANT_ID")).isEqualTo("default")
+                .isEqualTo(environment(app, "OIDC_TENANT_ID"));
+        assertThat(names(app.path("secrets"))).doesNotContain("INTEGRATION_HUB_BOUND_TENANT_ID");
+        assertThat(Files.readString(Path.of("src/main/resources/application.yml"), StandardCharsets.UTF_8))
+                .contains("bound-tenant-id: ${INTEGRATION_HUB_BOUND_TENANT_ID:}");
+    }
+
     @Test
     void APP_SCHEDULING_ENABLEDはschedulerの条件propertyへ束縛される() {
         SystemEnvironmentPropertySource env = new SystemEnvironmentPropertySource("env",
@@ -254,7 +270,8 @@ class ProductionTaskDefinitionTemplateTest {
                 "entryPoint", "management", "UPLOAD_BASE_PATH", "/app/uploads/current", "BACKUP_QUIESCE_ENABLED",
                 "BACKUP_QUIESCE_DISABLED_TICKET", "BACKUP_QUIESCE_STARTUP_WAIT_MAX", "SHUTDOWN_TIMEOUT", "APPBACKUPQUIESCE",
                 "app.backupquiesce", "FEATURE_ENABLEMENT_ALLOWED", "APPFEATUREENABLEMENT", "FEATUREENABLEMENT",
-                "app.featureenablement", "app.features", "app.importcenter")) {
+                "app.featureenablement", "app.features", "app.importcenter", "INTEGRATION_HUB_BOUND_TENANT_ID",
+                "INTEGRATIONHUBTOPOLOGYBOUNDTENANTID")) {
             assertThat(validator).as("validate-task-definition.ps1 が %s を検査する", name).contains("'" + name + "'");
         }
         assertThat(validator).contains("$legacySwitchKeys").contains("$legacySettingPrefixes")
