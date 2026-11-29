@@ -24,8 +24,16 @@ final class MigratorEvidence {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final ZoneId ZONE = ZoneId.of("Asia/Tokyo");
 
-    /** 検査の結果。{@code ok} が {@code null} は記録だけ（合否を問わない）。{@code fix} は不合格の時の直し方。 */
-    record Check(String group, String title, Boolean ok, String observed, String fix) {
+    /** 変更の前の検査。 */
+    static final String BEFORE = "before";
+    /** 事後の確認。 */
+    static final String AFTER = "after";
+
+    /**
+     * 検査の結果。{@code phase} は変更の前（{@link #BEFORE}）か事後（{@link #AFTER}）、{@code ok} が {@code null} は記録だけ
+     * （合否を問わない）、{@code fix} は不合格の時の直し方。
+     */
+    record Check(String phase, String group, String title, Boolean ok, String observed, String fix) {
     }
 
     private final Clock clock;
@@ -38,6 +46,7 @@ final class MigratorEvidence {
     private final List<Check> checks = new ArrayList<>();
     private String command;
     private String mode;
+    private String phase = BEFORE;
 
     MigratorEvidence(Clock clock, MigratorBuild build, String imageDigest) {
         this.clock = clock;
@@ -52,6 +61,11 @@ final class MigratorEvidence {
 
     void mode(String name) {
         this.mode = name;
+    }
+
+    /** これから足す検査の段階。 */
+    void phase(String name) {
+        this.phase = name;
     }
 
     /** DB server の記録（版・server_uuid 等）。 */
@@ -78,12 +92,16 @@ final class MigratorEvidence {
     }
 
     void check(String group, String title, boolean ok, String observed, String fix) {
-        checks.add(new Check(group, title, ok, observed, ok ? null : fix));
+        checks.add(new Check(phase, group, title, ok, observed, ok ? null : fix));
     }
 
     /** 合否を問わない記録。 */
     void observe(String group, String title, String observed) {
-        checks.add(new Check(group, title, null, observed, null));
+        checks.add(new Check(phase, group, title, null, observed, null));
+    }
+
+    long passedChecks() {
+        return checks.stream().filter(check -> Boolean.TRUE.equals(check.ok())).count();
     }
 
     List<Check> failedChecks() {
@@ -130,6 +148,7 @@ final class MigratorEvidence {
 
     private static Map<String, Object> checkMap(Check check) {
         Map<String, Object> map = new LinkedHashMap<>();
+        map.put("phase", check.phase());
         map.put("group", check.group());
         map.put("title", check.title());
         map.put("ok", check.ok());

@@ -39,7 +39,7 @@ final class MigratorApplication {
 
     /** 納品する命令の一覧（後の版はここへ足す）。 */
     static List<MigratorCommand> commands() {
-        return List.of(new MigrateCommand());
+        return List.of(new MigrateCommand(), new VerifyCommand());
     }
 
     /** 実行し、証拠の1行を最後に出して、終了 code を返す。 */

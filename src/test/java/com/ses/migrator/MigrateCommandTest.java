@@ -44,6 +44,16 @@ class MigrateCommandTest {
     }
 
     @Test
+    void app用の利用者はpasswordと組で渡し変更に使う利用者と分ける() throws Exception {
+        assertExit(2, environment(), "migrate", "--mode=fresh", "--app-user=ses_app");
+        assertExit(2, with(environment(), MigratorEnvironment.APP_PASSWORD, dbPassword), "migrate", "--mode=fresh");
+        assertExit(2, with(environment(), MigratorEnvironment.APP_PASSWORD, dbPassword), "verify", "--mode=fresh", "--app-user=ses_migrator");
+        assertExit(2, with(environment(), MigratorEnvironment.APP_PASSWORD, dbPassword), "verify", "--mode=fresh", "--app-user=a b");
+        assertExit(2, environment(), "verify", "--mode=upgrade", "--from-version=203");
+        assertExit(2, environment(), "verify");
+    }
+
+    @Test
     void 印の無いclassからは実行しない() throws Exception {
         MigratorProcess.Result result = process(environment()).unmarked().run("migrate", "--mode=fresh");
 
@@ -85,6 +95,9 @@ class MigrateCommandTest {
         assertExit(8, with(without(environment, MigratorEnvironment.ADMIN_HASH), MigratorEnvironment.ADMIN_PASSWORD, plain),
                 "migrate", "--mode=fresh");
         assertExit(8, without(environment, MigratorEnvironment.ADMIN_HASH), "migrate", "--mode=upgrade", "--from-version=203");
+        // 事後の確認も同じ（初期管理者の password は在っても無くてもよい）
+        assertExit(8, environment, "verify", "--mode=fresh");
+        assertExit(8, without(environment, MigratorEnvironment.ADMIN_HASH), "verify", "--mode=upgrade");
     }
 
     private Map<String, String> environment() {

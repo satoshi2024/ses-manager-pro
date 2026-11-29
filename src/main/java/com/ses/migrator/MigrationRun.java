@@ -52,8 +52,8 @@ final class MigrationRun {
         this.evidence = evidence;
     }
 
-    /** 適用する。{@code before} は検査の時の記録。 */
-    void migrate(Flyway flyway, History before) throws MigratorException {
+    /** 適用する。{@code before} は検査の時の記録。1件でも適用したら {@code true}。 */
+    boolean migrate(Flyway flyway, History before) throws MigratorException {
         try {
             flyway.migrate();
         } catch (RuntimeException failure) {
@@ -63,6 +63,7 @@ final class MigrationRun {
         write(before, after);
         log.info("DB の変更を適用しました（版のある変更 {} 件、繰返しの変更 {} 件。最新の版 {}）",
                 after.versioned() - before.versioned(), after.repeatable() - before.repeatable(), after.latest());
+        return !after.known() || after.versioned() != before.versioned() || after.repeatable() != before.repeatable();
     }
 
     private MigratorException failed(RuntimeException failure, History before) {
