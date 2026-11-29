@@ -507,16 +507,18 @@ if ($uploadBase.Count -ne 1 -or $uploadBase[0] -cne '/app/uploads/current') {
 }
 Ok 'ClamAV sidecar on 127.0.0.1:3310, metrics scraper on, PRIVACY_TRUST_KMS_ANCHOR_FILE present, UPLOAD_BASE_PATH=/app/uploads/current'
 # The deployment tenant of NF05 (deploy-runbook 1.0, SRE-10): the same value from the first start on. The app starts without
-# it, so only this check finds a missing one. Both modes and phases, exact name, not empty; a placeholder is refused with the
+# it, so only this check finds a missing one. Both modes and phases, exact name, and the raw value (no trimming) must have
+# the form that the DG-05 digest accepts (IntegrationHubApprovalDigest.TENANT): the app does not trim the value for the OFF
+# row fingerprint and the tenant binding, so a space around it would keep NF05 closed. A placeholder is refused with the
 # others in the actual mode, and the value is not compared with OIDC_TENANT_ID. The canonical spelling of the property would
 # win over this one (integration.hub is not among the guarded trees), so it is refused as well.
-$boundTenant = @($c.environment | Where-Object { [string]$_.name -ceq 'INTEGRATION_HUB_BOUND_TENANT_ID' } | ForEach-Object { ([string]$_.value).Trim() })
-if ($boundTenant.Count -ne 1 -or $boundTenant[0] -eq '') {
-  Fail 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment with the deployment tenant (not empty), the same value at every start (deploy-runbook 1.0, SRE-10)'
+$boundTenant = @($c.environment | Where-Object { [string]$_.name -ceq 'INTEGRATION_HUB_BOUND_TENANT_ID' } | ForEach-Object { [string]$_.value })
+if ($boundTenant.Count -ne 1 -or $boundTenant[0] -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\z') {
+  Fail 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment with the deployment tenant (1 to 100 characters of A-Z a-z 0-9 . _ : -, starting with a letter or digit, no space around it), the same value at every start (deploy-runbook 1.0, SRE-10)'
 }
 $boundTenantOther = @($allNames | Where-Object { (NameKey $_) -eq 'INTEGRATIONHUBTOPOLOGYBOUNDTENANTID' })
 if ($boundTenantOther.Count -gt 0) { Fail ('the NF05 deployment tenant must be given only as INTEGRATION_HUB_BOUND_TENANT_ID: ' + ($boundTenantOther -join ',')) }
-Ok 'INTEGRATION_HUB_BOUND_TENANT_ID in environment, not empty'
+Ok 'INTEGRATION_HUB_BOUND_TENANT_ID in environment, in the form of a deployment tenant'
 
 # deploy-runbook.md section 1.0 "values that must not be set": each of these stops the prod start.
 $forbidden = [ordered]@{
@@ -536,17 +538,29 @@ Ok 'no value that deploy-runbook 1.0 forbids'
 # uses the defaults of application.yml (amr mfa, otp, fido, fido2 and no acr). An empty OIDC_ACCEPTED_MFA_AMR turns the amr
 # values off, so OIDC_ACCEPTED_MFA_ACR must then give one; with neither, nobody could log in and the app refuses to start.
 # Commas alone count as empty. Another spelling is not read by the app (or only on some hosts), so it is refused.
+# Values that do not mean multi-factor authentication are refused in any case (RFC 8176 amr values of one factor, of no
+# factor or of an environment check, and acr 0 of OpenID Connect Core). The two lists match NON_MULTI_FACTOR_AMR and
+# NON_MULTI_FACTOR_ACR of ProductionSecurityConfigurationValidator (checked by ProductionTaskDefinitionTemplateTest).
 $mfaClaimNames = @('OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR')
 $mfaClaimKeys = @($mfaClaimNames | ForEach-Object { NameKey $_ })
 $mfaClaimOdd = @($allNames | Where-Object { $mfaClaimKeys -contains (NameKey $_) -and $mfaClaimNames -cnotcontains $_ })
 if ($mfaClaimOdd.Count -gt 0) { Fail ('the accepted MFA claim values must be spelt exactly OIDC_ACCEPTED_MFA_AMR and OIDC_ACCEPTED_MFA_ACR: ' + ($mfaClaimOdd -join ',')) }
-function Test-ClaimValueGiven([string]$name) {
-  @(EnvValues $name | ForEach-Object { $_ -split ',' } | Where-Object { $_.Trim() -ne '' }).Count -gt 0
+function Get-ClaimValues([string]$name) {
+  EnvValues $name | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
+}
+function Test-ClaimValueGiven([string]$name) { @(Get-ClaimValues $name).Count -gt 0 }
+$nonMultiFactorAmr = @('pwd', 'pin', 'kba', 'user', 'rba', 'geo', 'wia')
+$nonMultiFactorAcr = @('0')
+if (@(Get-ClaimValues 'OIDC_ACCEPTED_MFA_AMR' | Where-Object { $nonMultiFactorAmr -contains $_ }).Count -gt 0) {
+  Fail 'OIDC_ACCEPTED_MFA_AMR holds a value that does not mean multi-factor authentication: the app refuses to start (deploy-runbook 1.0)'
+}
+if (@(Get-ClaimValues 'OIDC_ACCEPTED_MFA_ACR' | Where-Object { $nonMultiFactorAcr -contains $_ }).Count -gt 0) {
+  Fail 'OIDC_ACCEPTED_MFA_ACR holds a value that does not mean multi-factor authentication: the app refuses to start (deploy-runbook 1.0)'
 }
 if ($envNames -ccontains 'OIDC_ACCEPTED_MFA_AMR' -and -not (Test-ClaimValueGiven 'OIDC_ACCEPTED_MFA_AMR') -and -not (Test-ClaimValueGiven 'OIDC_ACCEPTED_MFA_ACR')) {
   Fail 'OIDC_ACCEPTED_MFA_AMR is empty and OIDC_ACCEPTED_MFA_ACR gives no value: no OIDC login could carry the MFA assurance and the app refuses to start (deploy-runbook 1.0)'
 }
-Ok 'accepted MFA claim values: defaults, or at least one value given'
+Ok 'accepted MFA claim values: defaults, or at least one value given and none that does not mean multi-factor authentication'
 
 # Backup write quiesce (deploy-runbook 1.0 rows 31-41; .kiro/specs/backup-write-quiesce design 12.1-12.3). The app checks the
 # same ranges when it binds them and refuses BACKUP_QUIESCE_ENABLED=false without a change ticket (U-7); checked here so that
@@ -652,7 +666,7 @@ if ($secretNames -contains 'SPRING_APPLICATION_JSON') {
 $guarded = @('app.scheduling', 'app.security', 'spring.flyway', 'spring.profiles', 'feature', 'app.features',
   'app.importcenter', 'privacy', 'ai', 'server.forwardheadersstrategy', 'integration.hub', 'cloudsign', 'freee',
   'management', 'spring.config', 'spring.main', 'compliance', 'app.upload', 'app.backupquiesce', 'spring.lifecycle',
-  'app.featureenablement', 'oidcacceptedmfaamr', 'oidcacceptedmfaacr')
+  'app.featureenablement', 'oidcacceptedmfaamr', 'oidcacceptedmfaacr', 'integrationhubboundtenantid')
 # The feature-enablement settings, the master switch included, never come through SPRING_APPLICATION_JSON (deploy-runbook
 # 1.0 row 42): app.feature-enablement.* and the FEATURE_ENABLEMENT_ALLOWED placeholder name in any spelling.
 function Test-EnablementJsonKey([string]$k) {

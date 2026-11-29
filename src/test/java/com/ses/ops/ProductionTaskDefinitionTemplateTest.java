@@ -2,8 +2,10 @@ package com.ses.ops;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ses.config.ProductionSecurityConfigurationValidator;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -231,7 +233,12 @@ class ProductionTaskDefinitionTemplateTest {
                 .contains("FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF").contains("IMPORT_ADMISSION_*")
                 .contains("FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE").contains("PRIVACY_APPROVAL_*")
                 .contains("INTEGRATION_HUB_(INBOUND|OUTBOUND)_(DECISION_ID|APPROVAL_DIGEST)")
-                .doesNotContain("Transitional").doesNotContain("During stages A to D");
+                .doesNotContain("Transitional").doesNotContain("During stages A to D")
+                // 総スイッチを true に戻しても閉じたままなのは、閉鎖が DB に書けている開放単位だけ（restore-cutover §4.7 の 3）
+                .contains("only the units whose closure is already written to the database stay closed")
+                .contains("errorCode=FEATURE_AUTO_CLOSE_PENDING")
+                .contains("ops/backup/runbooks/restore-cutover.md section 4.7 step 3")
+                .doesNotContain("keeps them closed after it goes back to true");
     }
 
     /**
@@ -285,6 +292,14 @@ class ProductionTaskDefinitionTemplateTest {
         }
         assertThat(validator).contains("$legacySwitchKeys").contains("$legacySettingPrefixes")
                 .doesNotContain("feature switches must stay unset for the initial bootstrap start");
+        // 多要素を意味しない許可値の一覧は app の起動時検査（ProductionSecurityConfigurationValidator）と揃える
+        assertThat(validator).contains("$nonMultiFactorAmr = @('pwd', 'pin', 'kba', 'user', 'rba', 'geo', 'wia')")
+                .contains("$nonMultiFactorAcr = @('0')").contains("'integrationhubboundtenantid'")
+                .contains("'oidcacceptedmfaamr'").contains("'oidcacceptedmfaacr'");
+        assertThat((java.util.Set<?>) ReflectionTestUtils.getField(ProductionSecurityConfigurationValidator.class,
+                "NON_MULTI_FACTOR_AMR")).isEqualTo(java.util.Set.of("pwd", "pin", "kba", "user", "rba", "geo", "wia"));
+        assertThat((java.util.Set<?>) ReflectionTestUtils.getField(ProductionSecurityConfigurationValidator.class,
+                "NON_MULTI_FACTOR_ACR")).isEqualTo(java.util.Set.of("0"));
         // RB-QUIESCE BWQ-007: 停止口の ticket の形式、startPeriod と stopTimeout の下限（design.md §12.3）
         assertThat(validator).contains("^[A-Z][A-Z0-9]+-[0-9]+$").contains("$c.stopTimeout")
                 .contains("$c.healthCheck.startPeriod");
