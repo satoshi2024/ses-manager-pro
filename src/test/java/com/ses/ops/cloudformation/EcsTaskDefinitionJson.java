@@ -8,18 +8,29 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static com.ses.ops.cloudformation.CfnTemplate.asMap;
 
 /**
  * {@code AWS::ECS::TaskDefinition} の展開した property を、ECS の API（{@code RegisterTaskDefinition}）の JSON の形にする。
- * CloudFormation の名前は先頭が大文字で、一部は書き方が違う（{@code FilesystemId}・{@code IAM}・{@code EFSVolumeConfiguration}）。
+ *
+ * <p>名前は CloudFormation の綴りの一覧だけを受け付ける。CloudFormation の綴りは API と規則どおりには違わない
+ * （{@code FilesystemId}・{@code IAM}・{@code EFSVolumeConfiguration}）ため、先頭を小文字にするだけの変換では、CloudFormation が知らない
+ * 綴り（{@code FileSystemId} 等）を正しい JSON に直してしまい、誤りに気付けない。</p>
  */
 final class EcsTaskDefinitionJson {
 
     static final ObjectMapper JSON = new ObjectMapper();
     private static final Map<String, String> SPECIAL = Map.of(
             "FilesystemId", "fileSystemId", "IAM", "iam", "EFSVolumeConfiguration", "efsVolumeConfiguration");
+    /** 先頭を小文字にすれば API の名前になる、CloudFormation の綴り。 */
+    private static final Set<String> REGULAR = Set.of("Family", "NetworkMode", "RequiresCompatibilities", "RuntimePlatform", "CpuArchitecture",
+            "OperatingSystemFamily", "Cpu", "Memory", "ExecutionRoleArn", "TaskRoleArn", "ContainerDefinitions", "Volumes", "Name", "Image",
+            "Essential", "StopTimeout", "ReadonlyRootFilesystem", "LinuxParameters", "InitProcessEnabled", "PortMappings", "ContainerPort",
+            "Protocol", "Environment", "Value", "Secrets", "ValueFrom", "MountPoints", "SourceVolume", "ContainerPath", "ReadOnly",
+            "LogConfiguration", "LogDriver", "Options", "HealthCheck", "Command", "Interval", "Timeout", "Retries", "StartPeriod",
+            "RestartPolicy", "Enabled", "RestartAttemptPeriod", "TransitEncryption", "AuthorizationConfig", "AccessPointId");
 
     private EcsTaskDefinitionJson() {
     }
@@ -50,6 +61,12 @@ final class EcsTaskDefinitionJson {
     }
 
     private static String apiName(String name) {
-        return SPECIAL.containsKey(name) ? SPECIAL.get(name) : Character.toLowerCase(name.charAt(0)) + name.substring(1);
+        if (SPECIAL.containsKey(name)) {
+            return SPECIAL.get(name);
+        }
+        if (!REGULAR.contains(name)) {
+            throw new IllegalArgumentException("CloudFormation の task definition に無い綴りです: " + name);
+        }
+        return Character.toLowerCase(name.charAt(0)) + name.substring(1);
     }
 }
