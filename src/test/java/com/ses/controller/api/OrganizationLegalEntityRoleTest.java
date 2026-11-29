@@ -195,6 +195,31 @@ class OrganizationLegalEntityRoleTest {
         assertThat(legalEntityOf("m_organization_unit", prefix + "confirmed")).isEqualTo(2L);
     }
 
+    /** ENT-UI-C P3-6: 番号を変えない編集には確認を求めない（番号の無い組織の名称だけの編集でも、登録が止まると書かない）。 */
+    @Test
+    void 番号を変えない編集は番号の無い組織でも確認を求めない() throws Exception {
+        long unset = organization("U", null, null);
+        jdbc.update("INSERT INTO m_cost_center (legal_entity_id, code, name, organization_id, valid_from, status, version, "
+                + "deleted_flag) VALUES (NULL, ?, '原価部門', ?, '2026-01-01', '有効', 0, 0)", prefix + "UC", unset);
+        long unsetCenter = id("m_cost_center", prefix + "UC");
+        for (Actor actor : List.of(actor("管理者", 1L), actor("HR", 3L), actor("営業", null))) {
+            int version = number("SELECT version FROM m_organization_unit WHERE id = ?", unset);
+            assertThat(status(put("/api/organizations/" + unset), actor, versioned(org("U", null, null, null), version)))
+                    .as(actor.toString()).isEqualTo(200);
+            int centerVersion = number("SELECT version FROM m_cost_center WHERE id = ?", unsetCenter);
+            assertThat(status(put("/api/organizations/cost-centers/" + unsetCenter), actor,
+                    versioned(center("UC", unset, null, null), centerVersion))).as(actor.toString()).isEqualTo(200);
+        }
+        assertThat(legalEntityOf("m_organization_unit", prefix + "U")).isNull();
+
+        // 番号の無い組織に、既存の唯一の番号を付けるのは確認が要らず、別の番号を付ける時は要る（番号が混ざる）
+        Actor admin = actor("管理者", 1L);
+        assertThat(status(put("/api/organizations/" + unset), admin, versioned(org("U", null, "2", null), 3))).isEqualTo(409);
+        // 番号の無いままの登録は、従来どおり確認を求める
+        assertThat(status(post("/api/organizations"), admin, org("U2", null, null, null))).isEqualTo(409);
+        assertThat(status(post("/api/organizations"), admin, org("U3", unset, null, null))).as("番号の無い親").isEqualTo(409);
+    }
+
     /**
      * ENT-UI-C P3-3: 今と同じ番号は「変更しない」として渡す。transaction の外で読んだ値を書くと、その間に付け替えられた番号を前の番号へ
      * 戻してしまう。

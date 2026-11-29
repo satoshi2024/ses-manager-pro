@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * ENT-UI-B: 企業の管理者の画面の JS を、実物の module を Node.js で読み込んで確かめる（DOM・jQuery・bootstrap・SweetAlert2 は最小の替身。
+ * ENT-UI-B・ENT-UI-C: 企業の管理者の画面の JS を、実物の module を Node.js で読み込んで確かめる（DOM・jQuery・bootstrap・SweetAlert2 は最小の替身。
  * 通信は {@code requests} に溜め、試験が順番を選んで応答する）。
  */
 class EnterpriseAdminScreensJsTest {
@@ -63,7 +63,12 @@ class EnterpriseAdminScreensJsTest {
                 reject(first, 409, {code: 409, message: 'x', data: {confirmationRequired: true, legalEntityId: 2,
                     currentLegalEntityIds: [1]}});
                 assert.strictEqual(dialogs.length, 1, 'dialog');
-                assert.ok(JSON.stringify(dialogs[0]).includes('organization.legalEntity.mixed'), 'impact text');
+                const administrator = JSON.stringify(dialogs[0]);
+                for (const key of ['organization.legalEntity.mixed.numbers[1|2]', 'organization.legalEntity.mixed.impact',
+                    'organization.legalEntity.mixed.fix']) {
+                    assert.ok(administrator.includes(key), 'impact text ' + key + ': ' + administrator);
+                }
+                assert.ok(!administrator.includes('organization.legalEntity.mixed.askAdministrator'), 'administrator fixes it');
                 assert.strictEqual(pending('POST', '/api/organizations').length, 0, 'not resent when cancelled');
 
                 answer = true;
@@ -76,6 +81,27 @@ class EnterpriseAdminScreensJsTest {
                 reject(resent, 409, {code: 409, message: '版の競合', data: null});
                 assert.ok(toasts.includes('error:版の競合'), 'plain conflict');
                 assert.strictEqual(dialogs.length, 2, 'no more dialogs');
+                """);
+    }
+
+    /** ENT-UI-C P3-6: 管理者以外には管理者への依頼を出し、番号の無い登録には「登録が止まる」を出さない。 */
+    @Test
+    void 法人の番号の確認は役割と保存する番号で文を分ける() throws Exception {
+        run("organization.js", """
+                node('#organizationPageConfig').attrs['data-legal-entity-editable'] = 'false';
+                respond(find('GET', '/api/organizations'), []);
+                window.openOrganizationModal();
+                window.saveOrganization();
+                answer = false;
+                reject(find('POST', '/api/organizations'), 409, {code: 409, message: 'x', data: {confirmationRequired: true,
+                    legalEntityId: null, currentLegalEntityIds: [1]}});
+                const text = JSON.stringify(dialogs[0]);
+                assert.ok(text.includes('organization.legalEntity.mixed.askAdministrator'), 'ask: ' + text);
+                assert.ok(text.includes('organization.legalEntity.mixed.unsetImpact'), 'unset impact');
+                for (const key of ['organization.legalEntity.mixed.fix', 'organization.legalEntity.mixed.impact',
+                    'organization.legalEntity.assign.impact.feature']) {
+                    assert.ok(!text.includes(key), 'not for this user or number: ' + key + ' ' + text);
+                }
                 """);
     }
 
@@ -112,6 +138,16 @@ class EnterpriseAdminScreensJsTest {
                 fire('#workCalendarDaysModal', 'hide.bs.modal', null, {preventDefault: () => { prevented++; }});
                 assert.strictEqual(prevented, 1, 'changed: asks');
                 assert.ok(JSON.stringify(dialogs[dialogs.length - 1]).includes('workCalendar.days.unsaved'), 'text');
+                assert.strictEqual(hidden.length, 0, 'cancelled: stays open');
+                // 捨てると答えたら実際に閉じる（閉じる event でもう一度聞かない）
+                answer = true;
+                fire('#workCalendarDaysModal', 'hide.bs.modal', null, {preventDefault: () => { prevented++; }});
+                assert.strictEqual(prevented, 2);
+                assert.deepStrictEqual(hidden, ['workCalendarDaysModal'], 'modal is closed');
+                const asked = dialogs.length;
+                fire('#workCalendarDaysModal', 'hide.bs.modal', null, {preventDefault: () => { prevented++; }});
+                assert.strictEqual(prevented, 2, 'the second hide is not prevented');
+                assert.strictEqual(dialogs.length, asked, 'asks once');
                 """);
     }
 
@@ -346,8 +382,9 @@ class EnterpriseAdminScreensJsTest {
             global.document = {getElementById: id => ({id: id}), querySelector: () => null, addEventListener: () => {}};
             global.jQuery = $;
             global.$ = $;
-            const modal = {show: () => {}, hide: () => {}};
-            global.bootstrap = {Modal: {getOrCreateInstance: () => modal, getInstance: () => modal}};
+            const hidden = [];
+            const modal = element => ({show: () => {}, hide: () => { hidden.push(element && element.id); }});
+            global.bootstrap = {Modal: {getOrCreateInstance: modal, getInstance: modal}};
             global.Swal = {fire: options => {
                 dialogs.push(options);
                 return {then: fn => { fn({isConfirmed: answer}); return {then: () => {}}; }};
@@ -373,13 +410,16 @@ class EnterpriseAdminScreensJsTest {
                 if (node('#daysMonth').handlers.length) { fire('#daysMonth', 'change'); }
                 requests.filter(r => !r.settled).forEach(r => { r.settled = true; });
             }
-            function rowsOf(date, type, minutes, name) {
+            function dayRowOf(date, type, minutes, name) {
                 const row = makeNode();
                 row.attrs['data-date'] = date;
                 row.children['.day-type'] = Object.assign(makeNode(), {value: type});
                 row.children['.day-minutes'] = Object.assign(makeNode(), {value: minutes});
                 row.children['.day-name'] = Object.assign(makeNode(), {value: name});
-                lists['#workCalendarDaysBody tr[data-date]'] = [row];
+                return row;
+            }
+            function rowsOf(date, type, minutes, name) {
+                lists['#workCalendarDaysBody tr[data-date]'] = [dayRowOf(date, type, minutes, name)];
             }
             eval(require('fs').readFileSync(process.argv[2], 'utf8'));
             """;

@@ -113,6 +113,22 @@ class EnterpriseAdminWordingTest {
         }
     }
 
+    /** ENT-UI-C P3-6: 管理者以外への案内は、その利用者に無い操作（全ての組織への割当て）を勧めず、管理者への依頼を書く。 */
+    @Test
+    void 法人の番号の確認は役割と保存する番号で文を分ける() throws IOException {
+        Map<String, String> administrator = Map.of("messages.properties", "管理者", "messages_en.properties", "administrator",
+                "messages_ko.properties", "관리자", "messages_zh_CN.properties", "管理员");
+        for (Map.Entry<String, Properties> bundle : bundles().entrySet()) {
+            assertThat(bundle.getValue().getProperty("organization.legalEntity.mixed.askAdministrator")).as(bundle.getKey())
+                    .containsIgnoringCase(administrator.get(bundle.getKey()))
+                    .doesNotContain(bundle.getValue().getProperty("organization.legalEntity.assignAll"));
+            assertThat(bundle.getValue().getProperty("organization.legalEntity.mixed.fix")).as(bundle.getKey())
+                    .contains(bundle.getValue().getProperty("organization.legalEntity.assignAll"));
+            assertThat(bundle.getValue().getProperty("organization.legalEntity.mixed.unsetImpact")).as(bundle.getKey())
+                    .isNotBlank().isNotEqualTo(bundle.getValue().getProperty("organization.legalEntity.mixed.impact"));
+        }
+    }
+
     /** ウイルスの疑いのある file の扱い（開けない・この画面では消せない・消す時に伝える番号）を書く。 */
     @Test
     void 隔離の画面は感染したファイルの扱いを書く() throws IOException {

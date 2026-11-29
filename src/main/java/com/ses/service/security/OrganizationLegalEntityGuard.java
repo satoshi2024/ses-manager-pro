@@ -15,7 +15,6 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
-import java.util.Objects;
 
 /**
  * 組織・原価部門の法人の番号を、誰がどの値にできるか。
@@ -28,9 +27,9 @@ import java.util.Objects;
  *   <li>親のある組織は親の番号を、組織のある原価部門は組織の番号を受け継ぐ。違う番号は、管理者なら従来の検査（親との不一致）、
  *       管理者以外なら 403 にする。</li>
  *   <li>親の無い組織・組織の無い原価部門の登録で、管理者以外が送れるのは、番号なしか、今の組織に付いている唯一の番号だけ。</li>
- *   <li>保存の後の番号が、今の組織に付いている番号のどれとも違う・空のままになる（既に番号がある）時は、確認
- *       （{@code confirmed}）が無ければ何も書かない。番号が2種類以上になると、管理者とポータルの登録が全て止まり、データの取込が
- *       自動で閉じる。番号がまだ1つも無い時と、番号に触れない編集（既に付いている番号のまま）には求めない。</li>
+ *   <li>登録する番号・変える番号が、今の組織に付いている番号のどれとも違う、または番号の無い組織・原価部門を登録する（既に番号が
+ *       ある）時は、確認（{@code confirmed}）が無ければ何も書かない。番号が2種類以上になると、管理者とポータルの登録が全て止まり、
+ *       データの取込が自動で閉じる。番号がまだ1つも無い時と、番号を変えない編集（番号の無い組織の名称の編集を含む）には求めない。</li>
  * </ul>
  */
 @Service
@@ -67,11 +66,10 @@ public class OrganizationLegalEntityGuard {
         if (requested != null && !requested.equals(current)) {
             requireEditor();
         }
-        Long saved = requested == null ? current : requested;
-        if (saved == null || !Objects.equals(saved, current)) {
-            confirmed(saved, confirmed);
+        if (requested == null || requested.equals(current)) {
+            return null;
         }
-        return Objects.equals(requested, current) ? null : requested;
+        return confirmed(requested, confirmed);
     }
 
     private Long confirmed(Long saved, Boolean confirmed) {

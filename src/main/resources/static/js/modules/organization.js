@@ -545,13 +545,18 @@
     /** 法人の番号が混ざる・空のままになる保存。影響を示し、続ける時だけ送り直す（判断はサーバー）。 */
     function confirmLegalEntity(data, callback) {
         var unset = message('organization.legalEntity.unset', '未設定');
-        var lines = [
-            SES.i18n.t('organization.legalEntity.mixed.numbers', [(data.currentLegalEntityIds || []).join(', '),
-                data.legalEntityId == null ? unset : data.legalEntityId]),
-            message('organization.legalEntity.mixed.impact', '組織の法人が2種類以上になると、登録が止まります'),
-            message('organization.legalEntity.assign.impact.feature', 'データの取込が自動で閉じることがあります'),
-            message('organization.legalEntity.mixed.fix', '全ての組織の番号は「全ての組織に法人を割り当てる」で揃えられます')
-        ];
+        var lines = [SES.i18n.t('organization.legalEntity.mixed.numbers', [(data.currentLegalEntityIds || []).join(', '),
+            data.legalEntityId == null ? unset : data.legalEntityId])];
+        if (data.legalEntityId == null) {
+            lines.push(message('organization.legalEntity.mixed.unsetImpact', '番号の無い組織は、法人ごとの設定の対象になりません'));
+        } else {
+            lines.push(message('organization.legalEntity.mixed.impact', '組織の法人が2種類以上になると、登録が止まります'));
+            lines.push(message('organization.legalEntity.assign.impact.feature', 'データの取込が自動で閉じることがあります'));
+        }
+        // 番号を揃える操作は管理者だけが持つ。ほかの利用者には依頼を案内する。
+        lines.push(legalEntityEditable()
+            ? message('organization.legalEntity.mixed.fix', '全ての組織の番号は「全ての組織に法人を割り当てる」で揃えられます')
+            : message('organization.legalEntity.mixed.askAdministrator', '番号を決める・揃える時は、管理者に依頼してください'));
         Swal.fire({
             title: message('organization.legalEntity.mixed.title', '法人の番号を確認してください'),
             html: '<div class="text-start">' + lines.map(function (line) { return '<p>' + escapeHtml(line) + '</p>'; }).join('') + '</div>',
