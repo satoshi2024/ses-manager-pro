@@ -717,6 +717,18 @@ class PrivacyProductionConfigurationValidatorTest {
                         permissionGroupMapper, broken, identityProviderMapper, CLOCK).currentPrivacyAdministrators());
     }
 
+    /** ENT-UI-B P3-1: シングルサインオンの接続が未登録なら、0 名ではなく「数えられない」にする（画面が理由を出す）。 */
+    @Test
+    void 接続の登録が無い時の人数は0名ではなく数えられないとする() {
+        twoPrivacyAdmins();
+        IdentityProviderMapper unregistered = mock(IdentityProviderMapper.class);
+
+        assertEquals(com.ses.config.AdministratorConditionCheck.notEvaluated(
+                        com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2),
+                new PrivacyProductionConfigurationValidator(flags(false, false), approval(), oidc(Set.of()),
+                        permissionGroupMapper, userPermissionGroupMapper, unregistered, CLOCK).currentPrivacyAdministrators());
+    }
+
     private static com.ses.featureenablement.condition.FeatureEvaluationContext context() {
         return new com.ses.featureenablement.condition.FeatureEvaluationContext("default",
                 PrivacyDecisionBinding.businessDate(CLOCK), CLOCK,

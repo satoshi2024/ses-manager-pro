@@ -148,7 +148,7 @@ class PermissionGroupManagementServiceImplTest {
     /** ENT-UI-A 3: 人数は本番の開放の条件と同じ部品に数えさせ、部品の無い環境では数えない。 */
     @Test
     void 個人情報の管理の担当の人数は部品の結果をそのまま返し部品が無ければ数えない() {
-        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(false, false, 0, 0, false),
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(false, false, 0, 0, false, null),
                 service.privacyAdministratorCount());
 
         com.ses.config.AdministratorConditionCheck.Condition condition =
@@ -163,16 +163,35 @@ class PermissionGroupManagementServiceImplTest {
 
         when(counter.currentPrivacyAdministrators())
                 .thenReturn(com.ses.config.AdministratorConditionCheck.evaluated(condition, 1, 2, false));
-        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 1, 2, false),
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 1, 2, false, null),
                 service.privacyAdministratorCount());
         when(counter.currentPrivacyAdministrators())
                 .thenReturn(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 2, true));
-        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 2, 2, true),
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 2, 2, true, null),
                 service.privacyAdministratorCount());
         when(counter.currentPrivacyAdministrators())
                 .thenReturn(com.ses.config.AdministratorConditionCheck.unverifiable(condition, 2));
-        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, false, 0, 2, false),
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, false, 0, 2, false, null),
                 service.privacyAdministratorCount());
+    }
+
+    /** ENT-UI-B P3-1: シングルサインオンの接続が未登録で数えられない時は、0 名ではなく理由を返す。 */
+    @Test
+    void 人数を数えられない時は理由を返す() {
+        com.ses.privacy.production.PrivacyAdministratorCounter counter = () ->
+                com.ses.config.AdministratorConditionCheck.notEvaluated(
+                        com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<com.ses.privacy.production.PrivacyAdministratorCounter> provider =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(counter);
+        service.setPrivacyAdministratorCounterProvider(provider);
+
+        com.fasterxml.jackson.databind.JsonNode json =
+                new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(service.privacyAdministratorCount());
+
+        assertEquals("IDP_UNREGISTERED", json.path("reason").asText());
+        assertEquals(false, json.path("satisfied").asBoolean());
     }
 
     /**

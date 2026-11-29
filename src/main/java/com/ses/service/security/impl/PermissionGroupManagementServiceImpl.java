@@ -244,11 +244,12 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         PrivacyAdministratorCounter counter = privacyAdministratorCounterProvider == null ? null
                 : privacyAdministratorCounterProvider.getIfAvailable();
         if (counter == null) {
-            return new PrivacyAdministratorCountDto(false, false, 0, 0, false);
+            return new PrivacyAdministratorCountDto(false, false, 0, 0, false, null);
         }
         AdministratorConditionCheck check = counter.currentPrivacyAdministrators();
         return new PrivacyAdministratorCountDto(true, check.verifiable(), check.count(), check.required(),
-                check.verifiable() && check.satisfied());
+                check.verifiable() && check.satisfied(),
+                check.evaluated() ? null : PrivacyAdministratorCountDto.IDP_UNREGISTERED);
     }
 
     /** privacy-admin の人数を数える部品（本番だけ）。手動構築のテストと本番以外の環境では無い。 */

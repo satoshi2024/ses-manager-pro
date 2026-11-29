@@ -8,7 +8,10 @@ package com.ses.dto.user;
  * @param count      今の人数（数えられない時は 0）
  * @param required   個人情報の機能を開くのに要る人数
  * @param satisfied  足りているか
+ * @param reason     数えられない理由（IDP_UNREGISTERED: シングルサインオンの接続が未登録）。数えた時は null
  */
 public record PrivacyAdministratorCountDto(boolean available, boolean verifiable, int count, int required,
-                                           boolean satisfied) {
+                                           boolean satisfied, String reason) {
+
+    public static final String IDP_UNREGISTERED = "IDP_UNREGISTERED";
 }

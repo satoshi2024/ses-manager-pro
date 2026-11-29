@@ -396,6 +396,10 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         if (missing.contains(UNVERIFIABLE_PRIVACY_ADMINS)) {
             return AdministratorConditionCheck.unverifiable(condition, MIN_PRIVACY_ADMINISTRATORS);
         }
+        if (administrators < 0) {
+            // シングルサインオンの接続（有効な OIDC の IdP）が未登録で数えられない。0 名として返すと、画面が理由を示せない。
+            return AdministratorConditionCheck.notEvaluated(condition, MIN_PRIVACY_ADMINISTRATORS);
+        }
         return AdministratorConditionCheck.evaluated(condition, administrators, MIN_PRIVACY_ADMINISTRATORS,
                 missing.isEmpty());
     }

@@ -79,6 +79,17 @@ class EnterpriseAdminScreensJsTest {
                 """);
     }
 
+    /** P3-1: 数えられない理由が分かっている時は「0 名」ではなく理由を出す。 */
+    @Test
+    void 割当ての画面は人数を数えられない理由を示す() throws Exception {
+        run("user-permission-groups.js", """
+                fire('#permission-groups-tab', 'shown.bs.tab');
+                respond(find('GET', '/api/permission-groups/privacy-administrators'),
+                    {available: true, verifiable: true, count: 0, required: 2, satisfied: false, reason: 'IDP_UNREGISTERED'});
+                assert.strictEqual(node('#privacyAdministratorCount').text, 'permissionGroup.privacy.idpUnregistered');
+                """);
+    }
+
     private void run(String module, String scenario) throws IOException, InterruptedException {
         boolean nodeAvailable = false;
         try {

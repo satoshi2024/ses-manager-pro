@@ -72,6 +72,8 @@
             box.addClass('alert-secondary').text(t('permissionGroup.privacy.unavailable'));
         } else if (!data.verifiable) {
             box.addClass('alert-warning').text(t('permissionGroup.privacy.unverifiable'));
+        } else if (data.reason === 'IDP_UNREGISTERED') {
+            box.addClass('alert-warning').text(t('permissionGroup.privacy.idpUnregistered'));
         } else {
             box.addClass(data.satisfied ? 'alert-success' : 'alert-warning')
                 .text(SES.i18n.t('permissionGroup.privacy.count', [data.count, data.required]));

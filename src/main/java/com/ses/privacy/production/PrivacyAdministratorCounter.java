@@ -10,6 +10,9 @@ import com.ses.config.AdministratorConditionCheck;
  */
 public interface PrivacyAdministratorCounter {
 
-    /** 今の人数と、要る人数。照会に失敗したら {@code verifiable=false}。DB へは書かない。 */
+    /**
+     * 今の人数と、要る人数。照会に失敗したら {@code verifiable=false}、シングルサインオンの接続が未登録で数えられない時は
+     * {@code evaluated=false}（0 名ではない）。DB へは書かない。
+     */
     AdministratorConditionCheck currentPrivacyAdministrators();
 }
