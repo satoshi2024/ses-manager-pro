@@ -108,6 +108,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         sysUser.setStatus(1);
         // 初回パスワード変更要求は配備時の初期adminと本人の変更だけが扱う。入力値は使わず列の既定値(0)にする。
         sysUser.setPasswordChangeRequired(null);
+        clearLockState(sysUser);
         boolean saved = save(sysUser);
         if (!saved) {
             throw BusinessException.of("error.user.saveFailed");
@@ -150,6 +151,9 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         sysUser.setStatus(null);
         // 初回パスワード変更要求は汎用updateで変更させない（null は not_null 戦略で更新対象外）。
         sysUser.setPasswordChangeRequired(null);
+        // 作成/更新日時・論理削除も入力から書かせない（更新日時は自動で入る）
+        com.ses.common.util.EntityProtectUtil.protectForUpdate(sysUser);
+        clearLockState(sysUser);
         if (StringUtils.hasText(sysUser.getUsername())) {
             long duplicated = baseMapper.countUsernameIncludingDeleted(sysUser.getUsername(), id);
             if (duplicated > 0) {
@@ -279,6 +283,16 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         if (!success) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
+    }
+
+    /**
+     * 失敗回数・lockの解除日時は {@code AccountLockService} だけが書く。利用者APIの入力は {@code SysUser} をそのまま受けるため、
+     * 入力値を消してから保存する（null は not_null 戦略で書かれない）。消さないと、管理者が入力の {@code lockedUntil} で他の管理者を
+     * 締め出せる（管理者の継続性guardはlockを見ない）。
+     */
+    private static void clearLockState(SysUser sysUser) {
+        sysUser.setFailedCount(null);
+        sysUser.setLockedUntil(null);
     }
 
     private AdministratorContinuityGuard.Snapshot lockAdministratorContinuity(String operation, Long targetUserId) {
