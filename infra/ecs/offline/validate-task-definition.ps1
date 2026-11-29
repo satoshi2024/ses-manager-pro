@@ -191,6 +191,41 @@ $c = @($td.containerDefinitions | Where-Object { $_.name -eq $AppContainer })[0]
 $scanner = @($td.containerDefinitions | Where-Object { $_.name -eq $ScannerContainer })[0]
 Ok 'containers ses-manager and clamav, nothing else'
 
+# ECS API and Fargate limits (ENT-AWS-P01): RegisterTaskDefinition refuses the definition when a value is outside them, or
+# the field does not exist on Fargate. Ranges from the AWS documents API_HealthCheck, API_ContainerDefinition,
+# API_ContainerRestartPolicy and fargate-tasks-services, read on 2026-11-29. An absent value takes the ECS default.
+function Assert-EcsRange([string]$what, [object]$owner, [string]$field, [long]$min, [long]$max) {
+  $value = $owner.$field
+  if ($null -eq $value) { return }
+  if (-not ($value -is [int] -or $value -is [long]) -or $value -lt $min -or $value -gt $max) {
+    Fail "$what $field must be a whole number from $min to $max; anything else is refused by ECS"
+  }
+}
+function Test-Given([object]$value) { $null -ne $value -and $value -ne $false -and @($value).Count -gt 0 }
+foreach ($cd in @($c, $scanner)) {
+  $name = [string]$cd.name
+  if ($null -ne $cd.healthCheck) {
+    Assert-EcsRange "$name healthCheck" $cd.healthCheck 'startPeriod' 0 300
+    Assert-EcsRange "$name healthCheck" $cd.healthCheck 'interval' 5 300
+    Assert-EcsRange "$name healthCheck" $cd.healthCheck 'timeout' 2 60
+    Assert-EcsRange "$name healthCheck" $cd.healthCheck 'retries' 1 10
+    if (@('CMD', 'CMD-SHELL') -cnotcontains [string](@($cd.healthCheck.command)[0])) { Fail "$name healthCheck command must start with CMD or CMD-SHELL" }
+  }
+  Assert-EcsRange $name $cd 'stopTimeout' 2 120
+  Assert-EcsRange $name $cd 'startTimeout' 2 120
+  foreach ($field in @('privileged', 'disableNetworking', 'dnsSearchDomains', 'dnsServers', 'dockerSecurityOptions', 'extraHosts', 'links')) {
+    if (Test-Given $cd.$field) { Fail "not supported on Fargate: $name $field" }
+  }
+  foreach ($field in @('tmpfs', 'sharedMemorySize', 'devices', 'maxSwap', 'swappiness')) {
+    if (Test-Given $cd.linuxParameters.$field) { Fail "not supported on Fargate: $name linuxParameters.$field (writable paths are volumes)" }
+  }
+}
+foreach ($v in @($td.volumes)) {
+  if (Test-Given $v.host.sourcePath) { Fail "not supported on Fargate: volume $($v.name) host.sourcePath" }
+  if (Test-Given $v.dockerVolumeConfiguration) { Fail "not supported on Fargate: volume $($v.name) dockerVolumeConfiguration" }
+}
+Ok 'health check, stopTimeout and startTimeout within the ECS limits; no field that Fargate does not support'
+
 if (-not $c.essential) { Fail 'essential' } else { Ok 'essential=true' }
 if (-not $c.readonlyRootFilesystem) { Fail 'readonlyRootFilesystem' } else { Ok 'readonlyRootFilesystem=true' }
 if (-not $c.linuxParameters.initProcessEnabled) { Fail 'initProcessEnabled' } else { Ok 'initProcessEnabled=true' }

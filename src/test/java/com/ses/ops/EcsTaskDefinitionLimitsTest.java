@@ -1,0 +1,185 @@
+package com.ses.ops;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.stream.IntStream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * task definition の雛形が、ECS の API と Fargate が受け付ける範囲に収まることの静的検査（Docker・AWS 不要。ENT-AWS-P01）。
+ *
+ * <p>範囲の外の値は {@code RegisterTaskDefinition} が拒むため、配備の日まで誰も気付かない（ClamAV の {@code startPeriod} は
+ * 600 のまま雛形に残っていた）。範囲は AWS の文書（API_HealthCheck・API_ContainerDefinition・API_ContainerRestartPolicy・
+ * API_LogConfiguration・fargate-tasks-services）で 2026-11-29 に確かめた値。{@code validate-task-definition.ps1} の同じ検査は
+ * CI で動かないため、雛形の分をここで固定する。
+ */
+class EcsTaskDefinitionLimitsTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Path PRODUCTION = Path.of("infra", "ecs", "task-definition.prod.json");
+    private static final Path LOCAL = Path.of("infra", "local-aws", "ecs", "task-definition.local.json");
+    private static final Path VALIDATOR = Path.of("infra", "ecs", "offline", "validate-task-definition.ps1");
+
+    @Test
+    void 本番とlocal検証用の雛形はECSのAPIとFargateの範囲に収まる() throws IOException {
+        assertThat(problems(read(PRODUCTION))).isEmpty();
+        assertThat(problems(read(LOCAL))).isEmpty();
+    }
+
+    /**
+     * ClamAV は署名を取り終えるまで健康でない。{@code startPeriod} の上限は 300 秒なので、それより長く掛かる分は
+     * {@code retries}（最大 10）と {@code interval} で吸収する（以前の雛形の意図は 600 秒＋3 回 × 60 秒 = 780 秒）。
+     */
+    @Test
+    void ClamAVの起動の猶予はstartPeriodとretriesの合計で署名の取得を待つ() throws IOException {
+        JsonNode health = container(read(PRODUCTION), "clamav").path("healthCheck");
+
+        assertThat(health.path("startPeriod").asInt()).isLessThanOrEqualTo(300);
+        assertThat(health.path("startPeriod").asInt() + health.path("retries").asInt() * health.path("interval").asInt())
+                .as("unhealthy と判定されるまでの時間").isGreaterThanOrEqualTo(780);
+        assertThat(read(PRODUCTION).path("_offlineAcceptanceNotes").path("CLAMAV_HEALTH").asText())
+                .as("clamd が healthy になるのが遅れても app は使える（non-essential）ことを雛形に書く")
+                .contains("non-essential").contains("startPeriod");
+    }
+
+    /** {@code validate-task-definition.ps1} は CI で動かないため、範囲の検査と大きさの検査が消える回帰をここで止める。 */
+    @Test
+    void validatorはECSの範囲とFargateの大きさを検査する() throws IOException {
+        String validator = Files.readString(VALIDATOR, StandardCharsets.UTF_8);
+
+        assertThat(validator)
+                .contains("'startPeriod' 0 300").contains("'interval' 5 300").contains("'timeout' 2 60").contains("'retries' 1 10")
+                .contains("'stopTimeout' 2 120").contains("'startTimeout' 2 120");
+    }
+
+    // ---- 検査そのものが範囲の外を拾うこと
+
+    @Test
+    void 検査はECSの上下限の外を拾い境界の値は通す() throws IOException {
+        for (String name : List.of("ses-manager", "clamav")) {
+            for (Object[] bad : new Object[][]{{"startPeriod", -1}, {"startPeriod", 301}, {"interval", 4}, {"interval", 301},
+                    {"timeout", 1}, {"timeout", 61}, {"retries", 0}, {"retries", 11}}) {
+                assertThat(problems(changed(container -> health(container).put((String) bad[0], (int) bad[1]), name)))
+                        .as("%s %s=%s", name, bad[0], bad[1]).hasSize(1);
+            }
+            for (Object[] good : new Object[][]{{"startPeriod", 0}, {"startPeriod", 300}, {"interval", 5}, {"interval", 300},
+                    {"timeout", 2}, {"timeout", 60}, {"retries", 1}, {"retries", 10}}) {
+                assertThat(problems(changed(container -> health(container).put((String) good[0], (int) good[1]), name)))
+                        .as("%s %s=%s", name, good[0], good[1]).isEmpty();
+            }
+            assertThat(problems(changed(container -> health(container).put("startPeriod", "300"), name))).as("文字列").hasSize(1);
+            assertThat(problems(changed(container -> container.put("stopTimeout", 121), name))).hasSize(1);
+            assertThat(problems(changed(container -> container.put("stopTimeout", 1), name))).hasSize(1);
+            assertThat(problems(changed(container -> container.put("startTimeout", 121), name))).hasSize(1);
+        }
+    }
+
+    @Test
+    void Fargateの大きさの組合せはAWSの表と一致する() {
+        assertThat(fargateSize(1024, 2048)).isTrue();
+        assertThat(fargateSize(1024, 8192)).isTrue();
+        assertThat(fargateSize(1024, 9216)).isFalse();
+        assertThat(fargateSize(2048, 4096)).isTrue();
+        assertThat(fargateSize(2048, 6144)).isTrue();
+        assertThat(fargateSize(2048, 16384)).isTrue();
+        assertThat(fargateSize(2048, 17408)).isFalse();
+        assertThat(fargateSize(2048, 6000)).isFalse();
+        assertThat(fargateSize(4096, 7168)).isFalse();
+        assertThat(fargateSize(4096, 30720)).isTrue();
+        assertThat(fargateSize(8192, 16384)).isTrue();
+        assertThat(fargateSize(8192, 18432)).isFalse();
+        assertThat(fargateSize(16384, 122880)).isTrue();
+        assertThat(fargateSize(32768, 249856)).isTrue();
+        assertThat(fargateSize(3072, 6144)).isFalse();
+    }
+
+    static List<String> problems(JsonNode taskDefinition) {
+        List<String> problems = new ArrayList<>();
+        if (!fargateSize(taskDefinition.path("cpu").asInt(), taskDefinition.path("memory").asInt())) {
+            problems.add("task の cpu/memory が Fargate の組合せに無い");
+        }
+        for (JsonNode container : taskDefinition.path("containerDefinitions")) {
+            String name = container.path("name").asText();
+            JsonNode health = container.path("healthCheck");
+            range(problems, name, health, "startPeriod", 0, 300);
+            range(problems, name, health, "interval", 5, 300);
+            range(problems, name, health, "timeout", 2, 60);
+            range(problems, name, health, "retries", 1, 10);
+            range(problems, name, container, "stopTimeout", 2, 120);
+            range(problems, name, container, "startTimeout", 2, 120);
+            range(problems, name, container.path("restartPolicy"), "restartAttemptPeriod", 60, 1800);
+            if (container.path("restartPolicy").path("ignoredExitCodes").size() > 50) {
+                problems.add(name + " restartPolicy.ignoredExitCodes は最大 50");
+            }
+            if (!container.path("linuxParameters").path("tmpfs").isEmpty()) {
+                problems.add(name + " linuxParameters.tmpfs は Fargate では使えない");
+            }
+        }
+        return problems;
+    }
+
+    /** 値が無ければ ECS の既定が使われる。整数でない値（文字列を含む）は ECS が拒む。 */
+    private static void range(List<String> problems, String name, JsonNode owner, String field, int min, int max) {
+        JsonNode value = owner.path(field);
+        if (value.isMissingNode() || value.isNull()) {
+            return;
+        }
+        if (!value.isIntegralNumber() || value.asLong() < min || value.asLong() > max) {
+            problems.add(name + " " + field + " は " + min + "〜" + max);
+        }
+    }
+
+    /** AWS の文書の表（task の CPU と memory の有効な組合せ）。 */
+    static boolean fargateSize(int cpu, int memory) {
+        return switch (cpu) {
+            case 256 -> memory == 512 || memory == 1024 || memory == 2048;
+            case 512 -> memory >= 1024 && memory <= 4096 && memory % 1024 == 0;
+            case 1024 -> memory >= 2048 && memory <= 8192 && memory % 1024 == 0;
+            case 2048 -> memory >= 4096 && memory <= 16384 && memory % 1024 == 0;
+            case 4096 -> memory >= 8192 && memory <= 30720 && memory % 1024 == 0;
+            case 8192 -> memory >= 16384 && memory <= 61440 && memory % 4096 == 0;
+            case 16384 -> memory >= 32768 && memory <= 122880 && memory % 8192 == 0;
+            case 32768 -> memory == 61440 || memory == 122880 || memory == 249856;
+            default -> false;
+        };
+    }
+
+    private static JsonNode changed(Consumer<ObjectNode> change, String containerName) throws IOException {
+        JsonNode taskDefinition = read(PRODUCTION);
+        change.accept((ObjectNode) container(taskDefinition, containerName));
+        return taskDefinition;
+    }
+
+    private static ObjectNode health(ObjectNode container) {
+        return (ObjectNode) container.path("healthCheck");
+    }
+
+    private static ObjectNode policy(ObjectNode container) {
+        return container.withObject("/restartPolicy");
+    }
+
+    private static JsonNode container(JsonNode taskDefinition, String name) {
+        for (JsonNode container : taskDefinition.path("containerDefinitions")) {
+            if (name.equals(container.path("name").asText())) {
+                return container;
+            }
+        }
+        throw new AssertionError("container " + name + " が task definition に無い");
+    }
+
+    private static JsonNode read(Path path) throws IOException {
+        return JSON.readTree(Files.readString(path, StandardCharsets.UTF_8));
+    }
+}

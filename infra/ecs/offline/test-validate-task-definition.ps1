@@ -164,6 +164,58 @@ try {
   Case 'actual, JAVA_TOOL_OPTIONS with the time zone and a heap option' $Initial 'PASS' {
     $td = New-Initial; Set-Env (App $td) 'JAVA_TOOL_OPTIONS' '-Duser.timezone=Asia/Tokyo -XX:MaxRAMPercentage=75'; $td }
 
+  # ---- ECS API and Fargate limits (ENT-AWS-P01): a value outside them is refused at RegisterTaskDefinition
+  $EcsRange = 'is refused by ECS'
+  Case 'ECS limits: lower bounds of the clamav health check' $Initial 'PASS' {
+    $td = New-Initial; $h = (Scanner $td).healthCheck
+    Set-Prop $h 'startPeriod' 0; Set-Prop $h 'interval' 5; Set-Prop $h 'timeout' 2; Set-Prop $h 'retries' 1; $td }
+  Case 'ECS limits: upper bounds of the clamav health check' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; $h = (Scanner $td).healthCheck
+    Set-Prop $h 'startPeriod' 300; Set-Prop $h 'interval' 300; Set-Prop $h 'timeout' 60; Set-Prop $h 'retries' 10; $td }
+  Case 'ECS limits: health check with the ECS defaults (values absent)' $Initial 'PASS' {
+    $td = New-Initial; Set-Prop (Scanner $td) 'healthCheck' ([pscustomobject]@{ command = @('CMD-SHELL', 'clamdcheck.sh || exit 1') }); $td }
+  Case 'ECS limits: app startPeriod 300 and stopTimeout 120' $Initial 'PASS' {
+    $td = New-Initial; (App $td).healthCheck.startPeriod = 300; (App $td).stopTimeout = 120; $td }
+  Case 'ECS limits: clamav stopTimeout 2 and startTimeout 120' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'stopTimeout' 2; Set-Prop (Scanner $td) 'startTimeout' 120; $td }
+  Case 'ECS limits: clamav startPeriod 600 in the template (the value before ENT-AWS-P01)' @() "clamav healthCheck startPeriod .* $EcsRange" {
+    $td = Read-Template; Set-Prop (Scanner $td).healthCheck 'startPeriod' 600; $td }
+  foreach ($bad in @(@('startPeriod', -1), @('startPeriod', 301), @('interval', 4), @('interval', 301), @('timeout', 1), @('timeout', 61), @('retries', 0), @('retries', 11))) {
+    $badField = [string]$bad[0]; $badValue = [int]$bad[1]
+    Case "ECS limits: clamav healthCheck $badField $badValue" $Initial "clamav healthCheck $badField .* $EcsRange" {
+      $td = New-Initial; Set-Prop (Scanner $td).healthCheck $badField $badValue; $td }
+    Case "ECS limits: ses-manager healthCheck $badField $badValue" $SteadyOn "ses-manager healthCheck $badField .* $EcsRange" {
+      $td = New-Steady 'true'; Set-Prop (App $td).healthCheck $badField $badValue; $td }
+  }
+  Case 'ECS limits: startPeriod as a string' $Initial "clamav healthCheck startPeriod .* $EcsRange" {
+    $td = New-Initial; Set-Prop (Scanner $td).healthCheck 'startPeriod' '300'; $td }
+  Case 'ECS limits: interval with a fraction' $Initial "clamav healthCheck interval .* $EcsRange" {
+    $td = New-Initial; Set-Prop (Scanner $td).healthCheck 'interval' 30.5; $td }
+  Case 'ECS limits: ses-manager stopTimeout 121' $Initial "ses-manager stopTimeout .* $EcsRange" {
+    $td = New-Initial; (App $td).stopTimeout = 121; $td }
+  Case 'ECS limits: clamav stopTimeout 1' $Initial "clamav stopTimeout .* $EcsRange" {
+    $td = New-Initial; Set-Prop (Scanner $td) 'stopTimeout' 1; $td }
+  Case 'ECS limits: clamav stopTimeout 121' $SteadyOn "clamav stopTimeout .* $EcsRange" {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'stopTimeout' 121; $td }
+  Case 'ECS limits: ses-manager startTimeout 121' $Initial "ses-manager startTimeout .* $EcsRange" {
+    $td = New-Initial; Set-Prop (App $td) 'startTimeout' 121; $td }
+  Case 'ECS limits: health check command without CMD or CMD-SHELL' $Initial 'clamav healthCheck command must start with CMD or CMD-SHELL' {
+    $td = New-Initial; (Scanner $td).healthCheck.command = @('clamdcheck.sh'); $td }
+  Case 'Fargate: linuxParameters.tmpfs' $Initial 'not supported on Fargate: ses-manager linuxParameters.tmpfs' {
+    $td = New-Initial; Set-Prop (App $td).linuxParameters 'tmpfs' @([pscustomobject]@{ containerPath = '/tmp'; size = 256 }); $td }
+  Case 'Fargate: linuxParameters.sharedMemorySize of clamav' $SteadyOn 'not supported on Fargate: clamav linuxParameters.sharedMemorySize' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'linuxParameters' ([pscustomobject]@{ sharedMemorySize = 64 }); $td }
+  Case 'Fargate: privileged container' $Initial 'not supported on Fargate: ses-manager privileged' {
+    $td = New-Initial; Set-Prop (App $td) 'privileged' $true; $td }
+  Case 'Fargate: privileged false and empty lists (describe-task-definition)' $Initial 'PASS' {
+    $td = New-Initial; Set-Prop (App $td) 'privileged' $false; Set-Prop (App $td) 'links' @(); Set-Prop (App $td) 'dnsServers' @(); $td }
+  Case 'Fargate: host path of the tmp volume' $Initial 'not supported on Fargate: volume tmp host.sourcePath' {
+    $td = New-Initial; Set-Prop (Vol $td 'tmp') 'host' ([pscustomobject]@{ sourcePath = '/mnt/tmp' }); $td }
+  Case 'Fargate: empty host of the tmp volume (describe-task-definition)' $Initial 'PASS' {
+    $td = New-Initial; Set-Prop (Vol $td 'tmp') 'host' ([pscustomobject]@{}); $td }
+  Case 'Fargate: dockerVolumeConfiguration' $Initial 'not supported on Fargate: volume clamav-tmp dockerVolumeConfiguration' {
+    $td = New-Initial; Set-Prop (Vol $td 'clamav-tmp') 'dockerVolumeConfiguration' ([pscustomobject]@{ scope = 'task' }); $td }
+
   # ---- negative cases added for the e8dcf83c review (P3-2 to P3-6), EFS IAM rule, and FE-E01 legacy settings
   Case 'profile PROD (upper case)' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'PROD'; $td }
