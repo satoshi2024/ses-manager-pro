@@ -314,3 +314,34 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  # ENT-AWS-P5: 企業へ納品する CloudFormation（infra/aws/cloudformation）の静的検査のうち、展開した task definition を既存の照合 script
+  # （validate-task-definition.ps1・validate-migrator-task-definition.ps1）に通す部分。template の試験は fast-test でも動く。
+  # 照合 script は、期限の日時を読むため Windows PowerShell 5.1 か PowerShell 7.5 以上を要する。runner の pwsh の版に依らないよう、
+  # Windows の runner の Windows PowerShell 5.1 で動かす。AWS・Docker は使わない。
+  cloudformation-guard:
+    name: CloudFormation guard (rendered task definitions)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Check the templates and render the task definitions
+        shell: pwsh
+        run: mvn -B test "-Dtest=CloudFormation*Test"
+
+      - name: Validate the rendered task definitions
+        shell: powershell
+        run: |
+          ./scripts/release/validate-rendered-task-definitions.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
