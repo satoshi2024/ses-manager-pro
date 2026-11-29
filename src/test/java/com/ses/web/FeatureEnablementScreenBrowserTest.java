@@ -42,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>管理者 A が1名で開く（内容の確認 → 理由と確認の印が無ければ送らない → 実行。実 Tomcat 上で対象機能 URL の遮断が外れる）</li>
  *   <li>別の管理者 B が閉じる（再び 404・画面と履歴は業務の言葉だけ）</li>
  *   <li>管理者 B が1名で設定を変える（範囲を広げる変更は目立つ警告と確認の印を要する）</li>
+ *   <li>個人情報の機能の設定と履歴は、個人情報の管理者でなければ値と理由を出さず、変える button も出さない（ENT-FE-C3）</li>
  *   <li>足りない条件の案内は、直す画面の名前とシステムの管理担当に伝える番号を出す。開いた・閉じた・設定を変えた理由は履歴に残る（ENT-FE-C1b）</li>
  *   <li>375px 幅での開く dialog（理由・確認の印・確定の button が幅に収まり、理由が無ければ送らない。ENT-FE-C1b の P3-16）</li>
  *   <li>375px 幅（スマートフォン相当）での履歴タブ {@code #searchForm} の折りたたみ（{@code SES.filterPanel}）と横はみ出し 0・console error 0</li>
@@ -261,6 +262,60 @@ class FeatureEnablementScreenBrowserTest {
                     Duration.ofSeconds(30)), "[adminB] 登録した名単が表示される");
             waitPopupClosed(browserB, "adminB 名単の確認を閉じる");
 
+            // 5-3. 個人情報の機能の設定は、個人情報の管理者だけが値を見て変えられる（ENT-FE-C3）
+            String dueDays = "nf07.dsar.due-days";
+            assertTrue(browserB.waitForStrict(
+                    "document.getElementById('featureEnablementSettings').textContent.indexOf("
+                            + "'未設定（個人情報の管理者だけが設定できます）') !== -1"
+                            + " && document.querySelector('#featureEnablementSettings [data-fe-action=\"settingChange\"]"
+                            + "[data-key=\"" + dueDays + "\"]') === null",
+                    Duration.ofSeconds(20)), "[adminB] 個人情報の管理者でなければ、設定済みか否かだけを出し、変える button を出さない");
+            grantPrivacyAdmin(ADMIN_B);
+            browserB.navigate(baseUrl + "/feature-enablement");
+            assertTrue(browserB.waitForStrict("document.readyState === 'complete'"
+                            + " && document.querySelectorAll('#featureEnablementUnits tr').length === 13",
+                    Duration.ofSeconds(30)), "[adminB] 画面を開き直す");
+            browserB.evaluateStrict("document.getElementById('fe-settings-tab').click(); true");
+            assertTrue(browserB.waitForStrict(
+                    "document.querySelector('#featureEnablementSettings [data-fe-action=\"settingChange\"][data-key=\""
+                            + dueDays + "\"]') !== null", Duration.ofSeconds(20)), "[adminB] 個人情報の管理者は変えられる");
+            clickAction(browserB, "featureEnablementSettings", "settingChange", dueDays);
+            assertTrue(browserB.waitForStrict(popupWith("popup.querySelector('#feSettingValue') !== null"),
+                    Duration.ofSeconds(20)), "[adminB] 日数の入力が開く");
+            browserB.evaluateStrict("document.getElementById('feSettingValue').value='30';"
+                    + "document.querySelector('.swal2-popup .swal2-confirm').click(); true");
+            assertTrue(browserB.waitForStrict(popupWith("popup.querySelector('#feSettingReason') !== null"
+                            + " && popup.textContent.indexOf('30 日') !== -1"),
+                    Duration.ofSeconds(20)), "[adminB] 変更前・変更後の日数を確かめる");
+            browserB.evaluateStrict("document.getElementById('feSettingReason').value='ブラウザ試験での日数の設定';"
+                    + "document.getElementById('feSettingAck').click();"
+                    + "document.querySelector('.swal2-popup .swal2-confirm').click(); true");
+            assertTrue(browserB.waitForStrict(
+                    "document.getElementById('featureEnablementSettings').textContent.indexOf('30 日') !== -1",
+                    Duration.ofSeconds(30)), "[adminB] 設定した日数が表示される");
+            waitPopupClosed(browserB, "adminB 日数の確認を閉じる");
+            assertBusinessWords(browserB, "featureEnablementSettings", "adminB 設定");
+            Files.write(evidenceDir.resolve("05-setting-privacy.png"), browserB.screenshot());
+            browserA.navigate(baseUrl + "/feature-enablement");
+            assertTrue(browserA.waitForStrict("document.readyState === 'complete'"
+                            + " && document.querySelectorAll('#featureEnablementUnits tr').length === 13",
+                    Duration.ofSeconds(30)), "[adminA] 画面を開き直す");
+            browserA.evaluateStrict("document.getElementById('fe-settings-tab').click(); true");
+            assertTrue(browserA.waitForStrict(
+                    "document.getElementById('featureEnablementSettings').textContent.indexOf('設定済み（値は、個人情報の管理者だけが"
+                            + "見られます）') !== -1 && document.getElementById('featureEnablementSettings').textContent.indexOf("
+                            + "'30 日') === -1",
+                    Duration.ofSeconds(20)), "[adminA] 個人情報の管理者でない管理者には値を出さない");
+            browserA.evaluateStrict("document.getElementById('fe-events-tab').click();"
+                    + "document.getElementById('featureEnablementReload').click(); true");
+            assertTrue(browserA.waitForStrict(
+                    "document.getElementById('featureEnablementEvents').textContent.indexOf('請求への回答の日数') !== -1"
+                            + " && document.getElementById('featureEnablementEvents').textContent.indexOf("
+                            + "'内容は、個人情報の管理者だけが見られます') !== -1"
+                            + " && document.getElementById('featureEnablementEvents').textContent.indexOf("
+                            + "'ブラウザ試験での日数の設定') === -1",
+                    Duration.ofSeconds(20)), "[adminA] 履歴も値と理由を出さない");
+
             // 6. 履歴は機能の名前とできごとを業務の言葉で出す
             browserB.evaluateStrict("document.getElementById('fe-events-tab').click();"
                     + "document.getElementById('featureEnablementReload').click(); true");
@@ -472,7 +527,21 @@ class FeatureEnablementScreenBrowserTest {
         }
     }
 
+    /** 個人情報の管理者のグループに入れる（グループが無ければ作る）。 */
+    private void grantPrivacyAdmin(String username) {
+        Integer groups = jdbc.queryForObject("SELECT COUNT(*) FROM m_permission_group WHERE tenant_id = 'default' "
+                + "AND group_key = 'privacy-admin' AND deleted_flag = 0", Integer.class);
+        if (groups == null || groups == 0) {
+            jdbc.update("INSERT INTO m_permission_group (tenant_id, group_key, group_name, enabled, deleted_flag) "
+                    + "VALUES ('default', 'privacy-admin', 'privacy-admin', 1, 0)");
+        }
+        jdbc.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_by, deleted_flag) "
+                + "SELECT 'default', u.id, g.id, 1, 0 FROM sys_user u, m_permission_group g WHERE u.username = ? "
+                + "AND g.tenant_id = 'default' AND g.group_key = 'privacy-admin' AND g.deleted_flag = 0", username);
+    }
+
     private void cleanFeatureEnablementTables() {
+        jdbc.update("DELETE FROM t_user_permission_group WHERE user_id IN (SELECT id FROM sys_user WHERE username = ?)", ADMIN_B);
         jdbc.update("DELETE FROM t_feature_sign_off_bundle_member");
         jdbc.update("DELETE FROM t_feature_sign_off_extension");
         jdbc.update("DELETE FROM t_feature_enablement_state");
