@@ -383,6 +383,8 @@ class ExternalIdentityProvisioningServiceTest {
         user.setUsername(username);
         user.setRole(role);
         user.setStatus(1);
+        // local login は設定の tenant と sys_user.tenant_id（NOT NULL）の一致を要求する
+        user.setTenantId("tenant-a");
         return user;
     }
 }

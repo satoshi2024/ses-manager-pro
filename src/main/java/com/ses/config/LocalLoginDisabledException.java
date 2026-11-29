@@ -4,7 +4,12 @@ import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.core.AuthenticationException;
 
 /**
- * local login が許されていない利用者（通常 local login 無効で、break-glass・bootstrap のどちらでもない）への拒否。
+ * local login が許されていない利用者への拒否。次のどれか（ENT-AUTH-A で 2・3 を足した）。
+ * <ol>
+ *   <li>通常 local login が無効で、break-glass・bootstrap のどちらの許可も無い。</li>
+ *   <li>break-glass の口座・本番の初期管理者 {@code admin} で、それぞれの許可が無い（通常 local login の有効・無効に依らない）。</li>
+ *   <li>{@code sys_user.tenant_id} が設定の tenant（{@code OIDC_TENANT_ID}）と違う。</li>
+ * </ol>
  *
  * <p>{@link CustomUserDetailsService#loadUserByUsername} がパスワード照合より前に投げるため、この拒否は
  * パスワードの当否を一切判定していない。{@link LoginFailureHandler} はこの拒否を失敗回数に数えない
