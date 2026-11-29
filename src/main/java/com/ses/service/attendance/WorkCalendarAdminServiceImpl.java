@@ -235,8 +235,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         current.setValidFrom(request.validFrom());
         current.setValidTo(request.validTo());
         audit("WORK_CALENDAR_UPDATED", current, before, state(current) + impactState(impact));
-        impact.setMissingDays(ChronoUnit.DAYS.between(request.validFrom(), request.validTo()) + 1
-                - adminMapper.countDaysBetween(id, request.validFrom(), request.validTo()));
+        impact.setMissingDays(missingDays(current));
         return saved(impact, patch.getVersion(), 0);
     }
 
@@ -276,6 +275,9 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         requireUpdated(workCalendarMapper.updateById(patch));
         current.setStatus(request.status());
         audit("WORK_CALENDAR_STATUS_CHANGED", current, before, state(current) + impactState(impact));
+        if (activate) {
+            impact.setMissingDays(missingDays(current));
+        }
         return saved(impact, patch.getVersion(), 0);
     }
 
@@ -353,6 +355,12 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         result.setSkippedHolidays(skipped);
         result.setInvalidHolidayLines(holidays.invalidLines());
         return result;
+    }
+
+    /** 有効期間の中の、日が未登録の日数（未登録の日は、勤怠を入力できず、休暇は0分になる）。 */
+    private long missingDays(WorkCalendar calendar) {
+        return ChronoUnit.DAYS.between(calendar.getValidFrom(), calendar.getValidTo()) + 1
+                - adminMapper.countDaysBetween(calendar.getId(), calendar.getValidFrom(), calendar.getValidTo());
     }
 
     // ---------------------------------------------------------------- 日の書込み

@@ -151,6 +151,47 @@ class EnterpriseAdminScreensJsTest {
                 """);
     }
 
+    /** ENT-UI-C P3-10: 1回に保存できる日数（400 日）を超える前に止め、保存してから進んでもらう（超えると全て捨てるしかない）。 */
+    @Test
+    void 休日の画面は一度に保存できる日数を超える前に止める() throws Exception {
+        run("work-calendar.js", """
+                openCalendar({id: 5, name: 'x', validFrom: '2026-01-01', validTo: '2028-12-31', version: 0, scopeType: 'COMPANY'},
+                    [], '2026-01');
+                let month = 0;
+                let blocked = null;
+                for (; month < 24 && blocked === null; month++) {
+                    const year = 2026 + Math.floor(month / 12);
+                    const number = month % 12 + 1;
+                    const prefix = year + '-' + String(number).padStart(2, '0');
+                    const days = new Date(year, number, 0).getDate();
+                    lists['#workCalendarDaysBody tr[data-date]'] = Array.from({length: days}, (_, index) =>
+                        dayRowOf(prefix + '-' + String(index + 1).padStart(2, '0'), '所定休日', '', ''));
+                    const next = month + 1;
+                    node('#daysMonth').value = (2026 + Math.floor(next / 12)) + '-' + String(next % 12 + 1).padStart(2, '0');
+                    fire('#daysMonth', 'change');
+                    if (toasts.some(toast => toast.includes('workCalendar.days.tooManyDrafts'))) { blocked = prefix; }
+                }
+                assert.strictEqual(blocked, '2027-01', 'blocked before the limit can be exceeded: ' + blocked);
+                assert.strictEqual(node('#daysMonth').value, blocked, 'stays on the month');
+                fire('#saveWorkCalendarDays', 'click');
+                const saved = payload(find('PUT', '/api/work-calendars/5/days'));
+                assert.ok(saved.days.length <= 400, 'can be saved: ' + saved.days.length);
+                assert.strictEqual(saved.days.length, 365 + 31);
+                """);
+    }
+
+    /** ENT-UI-C P3-10: 日の足りない表を有効に戻した時も、足りない日を知らせる。 */
+    @Test
+    void 休日の画面は有効に戻した表の足りない日を示す() throws Exception {
+        run("work-calendar.js", """
+                respond(find('GET', '/api/work-calendars'), {records: [{id: 5, name: 'x', scopeType: 'COMPANY',
+                    validFrom: '2027-04-01', validTo: '2028-03-31', status: '無効', version: 0}], total: 1, current: 1});
+                fire('#workCalendarTableBody', 'click', {attrs: {'data-id': '5', 'data-action': 'toggle'}});
+                respond(find('PUT', '/api/work-calendars/5/status'), {saved: true, missingDays: 3});
+                assert.ok(toasts.some(toast => toast.includes('workCalendar.missingDays[3]')), 'missing days: ' + toasts);
+                """);
+    }
+
     /** P3-8: 範囲を素早く切り替えても、遅れて届いた前の範囲の候補で上書きしない（法人の番号を要員の ID として送らない）。 */
     @Test
     void 休日の画面は遅れて届いた前の範囲の候補で上書きしない() throws Exception {

@@ -327,6 +327,20 @@ class WorkCalendarAdminServiceH2Test {
                 "WORK_CALENDAR_STATUS_CHANGED");
     }
 
+    /** ENT-UI-C P3-10: 日の足りない表を有効に戻した時も、足りない日の件数を返す（無効の間に期間を延ばした表など）。 */
+    @Test
+    void 日の足りない表を有効に戻すと足りない日の件数を返す() {
+        Long id = service.create(company("2027年度", FROM, TO, null)).getId();
+        service.changeStatus(id, new WorkCalendarStatusRequest("無効", 0, true));
+        service.update(id, new WorkCalendarUpdateRequest("延ばす", FROM, TO.plusDays(3), 1, true));
+
+        WorkCalendarSaveResult activated = service.changeStatus(id, new WorkCalendarStatusRequest("有効", 2, true));
+
+        assertThat(activated.isSaved()).isTrue();
+        assertThat(activated.getMissingDays()).isEqualTo(3);
+        assertThat(service.changeStatus(id, new WorkCalendarStatusRequest("無効", 3, true)).getMissingDays()).isZero();
+    }
+
     /** ENT-UI-B P3-7: 法人の番号が付け替えられた後に、前の番号の表を有効に戻せない。 */
     @Test
     void 使われていない番号の法人の表は有効に戻せない() {

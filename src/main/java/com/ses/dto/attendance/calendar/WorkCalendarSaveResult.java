@@ -29,7 +29,7 @@ public class WorkCalendarSaveResult {
     private boolean companyWideUncovered;
     /** 保存すると、この範囲（法人・組織・個人）の今日を含む有効な暦が無くなる。 */
     private boolean scopeUncovered;
-    /** 期間を変えた後の、日が未登録の日数（未登録の日は、勤怠を入力できず、休暇は0分になる）。 */
+    /** 期間を変えた後・有効にした後の、日が未登録の日数（未登録の日は、勤怠を入力できず、休暇は0分になる）。 */
     private long missingDays;
     /** 祝日の一覧のうち、暦の有効期間の外で使わなかった件数。 */
     private int skippedHolidays;

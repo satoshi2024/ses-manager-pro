@@ -5,12 +5,15 @@
     var PAGE_SIZE = 20;
     /** 日の編集を開いた時に読み込む日数（終わりの日の無い表。サーバーの1つの表の期間の上限と同じ）。 */
     var LOADED_DAYS = 1096;
+    /** 1回に保存できる日数の上限（サーバーの上限と同じ）。超える前に、保存してから次の月へ進んでもらう。 */
+    var MAX_DAYS_PER_SAVE = 400;
+    var MAX_DAYS_PER_MONTH = 31;
     var currentPage = 1;
     var rows = {};
     var editing = null;      // 名称・期間を変えている表
     /**
      * 日を編集している表（calendar, days: {日付: 登録済みの日}, drafts: {日付: 変えたが保存していない日}, loadedTo: 読み込んだ最後の日,
-     * months: 後から読み込んだ月）。月を切り替えても変えた日を失わないよう、画面の行ではなく drafts に持つ。
+     * months: 後から読み込んだ月, month: 表示している月）。月を切り替えても変えた日を失わないよう、画面の行ではなく drafts に持つ。
      */
     var dayEditor = null;
     var closingDays = false;
@@ -323,11 +326,16 @@
         }, function (result) {
             bootstrap.Modal.getOrCreateInstance(document.getElementById('workCalendarEditModal')).hide();
             Toast.success(t('workCalendar.saved'));
-            if (result.missingDays > 0) {
-                Toast.warning(SES.i18n.t('workCalendar.missingDays', [result.missingDays]));
-            }
+            notifyMissingDays(result);
             load(currentPage);
         });
+    }
+
+    /** 期間を変えた後・有効にした後に、日が未登録の日があれば知らせる。 */
+    function notifyMissingDays(result) {
+        if (result.missingDays > 0) {
+            Toast.warning(SES.i18n.t('workCalendar.missingDays', [result.missingDays]));
+        }
     }
 
     function toggle(row) {
@@ -342,8 +350,9 @@
         }).then(function (answer) {
             if (!answer.isConfirmed) { return; }
             save('PUT', '/api/work-calendars/' + row.id + '/status',
-                {status: activate ? '有効' : '無効', version: row.version}, function () {
+                {status: activate ? '有効' : '無効', version: row.version}, function (result) {
                     Toast.success(t('workCalendar.saved'));
+                    notifyMissingDays(result);
                     load(currentPage);
                 });
         });
@@ -389,6 +398,7 @@
     function showMonth() {
         var month = $('#daysMonth').val();
         var editor = dayEditor;
+        if (editor) { editor.month = month; }
         if (!editor || !/^\d{4}-\d{2}$/.test(month || '')) { renderDays(); return; }
         var from = month + '-01';
         var to = month + '-' + pad(new Date(Number(month.substring(0, 4)), Number(month.substring(5, 7)), 0).getDate());
@@ -485,8 +495,19 @@
         });
     }
 
+    /**
+     * 月を切り替える。変えた日は月をまたいで持つが、1回に保存できる日数を次の月で超え得る時は、切り替えずに先に保存してもらう
+     * （超えてからでは、保存できず全て捨てるしかない）。
+     */
     function changeMonth() {
-        if (dayEditor && editable()) { collectDrafts(); }
+        if (dayEditor && editable()) {
+            collectDrafts();
+            if (Object.keys(dayEditor.drafts).length > MAX_DAYS_PER_SAVE - MAX_DAYS_PER_MONTH) {
+                $('#daysMonth').val(dayEditor.month);
+                Toast.warning(SES.i18n.t('workCalendar.days.tooManyDrafts', [Object.keys(dayEditor.drafts).length]));
+                return;
+            }
+        }
         showMonth();
     }
 
