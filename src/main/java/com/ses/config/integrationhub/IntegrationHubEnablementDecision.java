@@ -345,8 +345,10 @@ public final class IntegrationHubEnablementDecision {
     }
 
     /**
-     * 現在の配備の設定から計算した承認内容の digest（画面の DG-05 の一致・不一致の表示。FE-A06 の残り。値は返さず一致だけを返す呼出しで
-     * 使う）。tenant・truststore が digest の形式に合わなければ null。
+     * 現在の配備の設定から計算した承認内容の digest。tenant・truststore が digest の形式に合わなければ null。署名の登録の応答で DG-05 の
+     * digest の一致・不一致を返すことは実装しない（統括の決定 2026-11-29。FE-A06）。一致・不一致は開放単位の評価の check
+     * （{@code nf05.<方向>.approvalDigest.mismatch}）で画面に出し、食い違う間は開けない。main の code はこの method を呼ばず、試験が署名の
+     * 値を作るために使う。
      */
     public static String currentDigest(Feature feature, IntegrationHubExternalApiProperties properties, String decisionId,
                                        byte[] truststoreContent) {

@@ -303,7 +303,7 @@ public final class FeatureEnablementCatalog {
                 List.of("tenantId", "capabilities", "approvalDigest"), BUNDLE_NF07_DECISION_BINDING, true, "D09_SIGNER");
         b.unit(Feature.NF07_RETENTION, false, true, true, journalKeys,
                 List.of("PrivacyProductionConfigurationValidator.validate", "PrivacyJournalStartupVerifier.enforce",
-                        "FS 4.7.2 の表の 1〜4", "署名表の NF07_RETENTION の行"),
+                        "FS 4.7.2 の表の 1〜4・6", "署名表の NF07_RETENTION の行"),
                 d01, d09, privacyEvidence("NF07_BRIDGE", "TECH_LEAD"));
         b.subgate(new Subgate("HOLD_START", Feature.NF07_RETENTION, List.of("NF07_D05", "NF07_D05_OWNER_ACCEPTANCE")),
                 privacyDecision("NF07_D05", "D05_OWNER"), privacyEvidence("NF07_D05_OWNER_ACCEPTANCE", "D05_OWNER"));
@@ -318,7 +318,7 @@ public final class FeatureEnablementCatalog {
         SignOffKind d06 = kind("NF07_D06", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF07_DECISION,
                 List.of("dueDays", "packageMaxAge"), BUNDLE_NF07_DECISION_BINDING, true, "D06_OWNER");
         b.unit(Feature.NF07_DSAR, false, true, true, List.of(),
-                List.of("PrivacyProductionConfigurationValidator.validateDsarPrerequisites", "FS 4.7.2 の表の 5",
+                List.of("PrivacyProductionConfigurationValidator.validateDsarPrerequisites", "FS 4.7.2 の表の 1〜5",
                         "署名表の NF07_DSAR の行"),
                 d01, d06, d09,
                 privacyEvidence("NF07_DSAR_HOLD_ACCEPTANCE", "D05_OWNER", "D06_OWNER"),
