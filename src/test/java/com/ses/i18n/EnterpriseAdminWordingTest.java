@@ -42,6 +42,16 @@ class EnterpriseAdminWordingTest {
                 .contains("個人、組織、法人の順").contains("全社の表は使いません");
     }
 
+    @Test
+    void 休暇への影響の文は4言語にある() throws IOException {
+        for (Map.Entry<String, Properties> bundle : bundles().entrySet()) {
+            for (String key : List.of("workCalendar.confirm.leave", "workCalendar.confirm.leaveNote",
+                    "workCalendar.confirm.scopeUncovered", "workCalendar.missingDays", "workCalendar.days.unsaved")) {
+                assertThat(bundle.getValue().getProperty(key)).as(bundle.getKey() + " " + key).isNotBlank();
+            }
+        }
+    }
+
     /** 組織の番号を決めても、既に登録した記録には付かない。 */
     @Test
     void 会計連携の文は既に登録した記録には番号が付かないことを書く() throws IOException {

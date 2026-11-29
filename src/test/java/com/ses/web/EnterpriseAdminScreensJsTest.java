@@ -79,6 +79,76 @@ class EnterpriseAdminScreensJsTest {
                 """);
     }
 
+    /** P3-8: 月を切り替えても、前の月で変えた日を失わない。 */
+    @Test
+    void 休日の画面は月を切り替えても変えた日を失わない() throws Exception {
+        run("work-calendar.js", """
+                openCalendar({id: 5, name: 'x', validFrom: '2027-04-01', validTo: '2028-03-31', version: 0, scopeType: 'COMPANY'},
+                    [{date: '2027-04-05', dayType: '通常', scheduledMinutes: 480},
+                     {date: '2027-05-06', dayType: '通常', scheduledMinutes: 480}], '2027-04');
+                rowsOf('2027-04-05', '所定休日', '', '創立記念日');
+                node('#daysMonth').value = '2027-05';
+                fire('#daysMonth', 'change');
+                rowsOf('2027-05-06', '通常', '480', '');
+                fire('#saveWorkCalendarDays', 'click');
+                const saved = payload(find('PUT', '/api/work-calendars/5/days'));
+                assert.deepStrictEqual(saved.days, [{date: '2027-04-05', dayType: '所定休日', scheduledMinutes: null,
+                    dayName: '創立記念日'}]);
+                """);
+    }
+
+    /** P3-8: 変えた日を保存せずに閉じる時は確認する。 */
+    @Test
+    void 休日の画面は変えた日を保存せずに閉じる時に確認する() throws Exception {
+        run("work-calendar.js", """
+                openCalendar({id: 5, name: 'x', validFrom: '2027-04-01', validTo: '2028-03-31', version: 0, scopeType: 'COMPANY'},
+                    [{date: '2027-04-05', dayType: '通常', scheduledMinutes: 480}], '2027-04');
+                rowsOf('2027-04-05', '通常', '480', '');
+                let prevented = 0;
+                fire('#workCalendarDaysModal', 'hide.bs.modal', null, {preventDefault: () => { prevented++; }});
+                assert.strictEqual(prevented, 0, 'no change: closes');
+                rowsOf('2027-04-05', '所定休日', '', '');
+                answer = false;
+                fire('#workCalendarDaysModal', 'hide.bs.modal', null, {preventDefault: () => { prevented++; }});
+                assert.strictEqual(prevented, 1, 'changed: asks');
+                assert.ok(JSON.stringify(dialogs[dialogs.length - 1]).includes('workCalendar.days.unsaved'), 'text');
+                """);
+    }
+
+    /** P3-8: 範囲を素早く切り替えても、遅れて届いた前の範囲の候補で上書きしない（法人の番号を要員の ID として送らない）。 */
+    @Test
+    void 休日の画面は遅れて届いた前の範囲の候補で上書きしない() throws Exception {
+        run("work-calendar.js", """
+                node('#createScope').value = 'LEGAL_ENTITY';
+                fire('#createScope', 'change');
+                const legal = find('GET', '/api/autocomplete/legal-entities');
+                node('#createScope').value = 'ENGINEER';
+                fire('#createScope', 'change');
+                const engineers = find('GET', '/api/engineers/options');
+                respond(engineers, [{id: 70, name: '要員'}]);
+                respond(legal, [{id: 1, name: '法人'}]);
+                assert.ok(node('#createScopeTarget').html.includes('value="70"'), 'engineer options stay');
+                """);
+    }
+
+    /** P3-8: 終わりの日の無い表は、読み込んだ範囲の外の月を開いた時にその月の日を読む（「未登録」と出さない）。 */
+    @Test
+    void 終わりの日の無い表は読んでいない月を開いた時に読み直す() throws Exception {
+        run("work-calendar.js", """
+                openCalendar({id: 6, name: 'x', validFrom: '2020-04-01', validTo: null, version: 0, scopeType: 'LEGAL_ENTITY'},
+                    [{date: '2020-04-01', dayType: '通常', scheduledMinutes: 480}], '2020-04');
+                node('#daysMonth').value = '2035-05';
+                fire('#daysMonth', 'change');
+                const month = find('GET', '/api/work-calendars/6');
+                assert.deepStrictEqual(month.options.data, {from: '2035-05-01', to: '2035-05-31'});
+                respond(month, {calendar: {id: 6, name: 'x', validFrom: '2020-04-01', validTo: null, version: 0},
+                    days: [{date: '2035-05-01', dayType: '通常', scheduledMinutes: 480}], attendanceDays: 0});
+                assert.ok(node('#workCalendarDaysBody').html.includes('data-date="2035-05-01"'), 'rendered');
+                assert.ok(!node('#workCalendarDaysBody').html.split('data-date="2035-05-02"')[0].includes('workCalendar.days.missing'),
+                    'loaded day is not missing');
+                """);
+    }
+
     /** P3-9・P2-1: 期間を延ばした後の足りない日、確認の休暇の件数を出す。 */
     @Test
     void 休日の画面は休暇への影響と足りない日を示す() throws Exception {
@@ -144,7 +214,7 @@ class EnterpriseAdminScreensJsTest {
     private static final String HARNESS = """
             const assert = require('assert');
             const nodes = {};
-            const lists = {};
+            const lists = {'#workCalendarDaysBody tr[data-date]': []};
             const requests = [];
             const dialogs = [];
             const toasts = [];
@@ -180,7 +250,8 @@ class EnterpriseAdminScreensJsTest {
                     closest: () => api,
                     empty: () => { n.html = ''; n.text = ''; return api; },
                     toggleClass: () => api, addClass: () => api, removeClass: () => api, css: () => api,
-                    map: fn => list([n]).map(fn)
+                    map: fn => list([n]).map(fn),
+                    each: fn => { fn.call(n, 0, n); return api; }
                 };
                 return api;
             }

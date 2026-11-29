@@ -3,10 +3,18 @@
     'use strict';
 
     var PAGE_SIZE = 20;
+    /** 日の編集を開いた時に読み込む日数（終わりの日の無い表。サーバーの1つの表の期間の上限と同じ）。 */
+    var LOADED_DAYS = 1096;
     var currentPage = 1;
     var rows = {};
     var editing = null;      // 名称・期間を変えている表
-    var dayEditor = null;    // 日を編集している表（calendar, days: {日付: 日}）
+    /**
+     * 日を編集している表（calendar, days: {日付: 登録済みの日}, drafts: {日付: 変えたが保存していない日}, loadedTo: 読み込んだ最後の日,
+     * months: 後から読み込んだ月）。月を切り替えても変えた日を失わないよう、画面の行ではなく drafts に持つ。
+     */
+    var dayEditor = null;
+    var closingDays = false;
+    var scopeRequest = 0;    // 範囲の候補の要求の番号（遅れて届いた前の範囲の候補を使わない）
 
     var DAY_TYPES = [
         {value: '通常', key: 'workCalendar.dayType.working'},
@@ -229,6 +237,7 @@
 
     function loadScopeTargets(source) {
         var scope = $('#createScope').val();
+        var token = ++scopeRequest;
         var target = $('#createScopeTarget').empty();
         $('#createScopeTargetColumn').toggleClass('d-none', scope === 'COMPANY');
         var urls = {
@@ -238,6 +247,7 @@
         };
         if (!urls[scope]) { return; }
         request('GET', urls[scope], {}, function (items) {
+            if (token !== scopeRequest) { return; }
             target.html((items || []).map(function (item) {
                 var label = scope === 'LEGAL_ENTITY' ? item.id + ' ' + item.name : item.name;
                 return '<option value="' + item.id + '">' + esc(label) + '</option>';
@@ -338,7 +348,8 @@
         request('GET', '/api/work-calendars/' + id, {}, function (detail) {
             var days = {};
             (detail.days || []).forEach(function (day) { days[day.date] = day; });
-            dayEditor = {calendar: detail.calendar, days: days};
+            dayEditor = {calendar: detail.calendar, days: days, drafts: {}, months: {},
+                loadedTo: detail.calendar.validTo || plusDays(detail.calendar.validFrom, LOADED_DAYS - 1)};
             $('#workCalendarDaysTitle').text(detail.calendar.name);
             $('#workCalendarDaysUsed').toggleClass('d-none', !(detail.attendanceDays > 0))
                 .text(detail.attendanceDays > 0 ? SES.i18n.t('workCalendar.days.used', [detail.attendanceDays]) : '');
@@ -357,8 +368,30 @@
             renderWeekRules('#generateWeekRules');
             $('#workCalendarDayTools').toggleClass('d-none', !editable());
             $('#saveWorkCalendarDays').toggleClass('d-none', !editable());
-            renderDays();
+            closingDays = false;
+            $('#workCalendarDaysBody').empty();
+            showMonth();
             bootstrap.Modal.getOrCreateInstance(document.getElementById('workCalendarDaysModal')).show();
+        });
+    }
+
+    function plusDays(date, days) {
+        var value = new Date(Number(date.substring(0, 4)), Number(date.substring(5, 7)) - 1, Number(date.substring(8, 10)) + days);
+        return value.getFullYear() + '-' + pad(value.getMonth() + 1) + '-' + pad(value.getDate());
+    }
+
+    /** 選んだ月を出す。終わりの日の無い表は、最初に読み込んだ範囲の外の月をその時に読む（未登録と出さない）。 */
+    function showMonth() {
+        var month = $('#daysMonth').val();
+        var editor = dayEditor;
+        if (!editor || !/^\d{4}-\d{2}$/.test(month || '')) { renderDays(); return; }
+        var from = month + '-01';
+        var to = month + '-' + pad(new Date(Number(month.substring(0, 4)), Number(month.substring(5, 7)), 0).getDate());
+        if (to <= editor.loadedTo || editor.calendar.validTo || editor.months[month]) { renderDays(); return; }
+        request('GET', '/api/work-calendars/' + editor.calendar.id, {from: from, to: to}, function (detail) {
+            (detail.days || []).forEach(function (day) { editor.days[day.date] = day; });
+            editor.months[month] = true;
+            if (dayEditor === editor && $('#daysMonth').val() === month) { renderDays(); }
         });
     }
 
@@ -385,7 +418,7 @@
             var date = month + '-' + pad(day);
             if (date < dayEditor.calendar.validFrom
                 || (dayEditor.calendar.validTo && date > dayEditor.calendar.validTo)) { continue; }
-            html += dayRow(date, new Date(year, number - 1, day).getDay(), dayEditor.days[date]);
+            html += dayRow(date, new Date(year, number - 1, day).getDay(), dayEditor.drafts[date] || dayEditor.days[date]);
         }
         body.html(html || '<tr><td colspan="4" class="text-center text-muted">' + esc(t('workCalendar.days.outside')) + '</td></tr>');
     }
@@ -406,21 +439,50 @@
             + esc(label + ' ' + t('workCalendar.days.name')) + '" value="' + esc(day && day.dayName ? day.dayName : '') + '"' + readonly + '></td></tr>';
     }
 
-    /** 画面で変えた日だけを集める。 */
-    function changedDays() {
-        return $('#workCalendarDaysBody tr[data-date]').map(function () {
+    /** 画面の月の行を読み、登録済みの日と違う日を drafts に入れる（同じに戻した日は外す）。 */
+    function collectDrafts() {
+        $('#workCalendarDaysBody tr[data-date]').each(function () {
             var date = $(this).attr('data-date');
             var before = dayEditor.days[date];
             var type = $(this).find('.day-type').val();
-            if (!type) { return null; }
+            if (!type) { return; }
             var minutes = type === '通常' ? numberOrNull($(this).find('.day-minutes').val()) : null;
             var name = String($(this).find('.day-name').val() || '').trim() || null;
             if (before && before.dayType === type && (before.dayName || null) === name
                 && (type !== '通常' || (before.scheduledMinutes == null ? null : before.scheduledMinutes) === minutes)) {
-                return null;
+                delete dayEditor.drafts[date];
+                return;
             }
-            return {date: date, dayType: type, scheduledMinutes: minutes, dayName: name};
-        }).get();
+            dayEditor.drafts[date] = {date: date, dayType: type, scheduledMinutes: minutes, dayName: name};
+        });
+    }
+
+    /** 変えた日（他の月で変えた日も含む）。 */
+    function changedDays() {
+        if (!dayEditor || !editable()) { return []; }
+        collectDrafts();
+        return Object.keys(dayEditor.drafts).sort().map(function (date) { return dayEditor.drafts[date]; });
+    }
+
+    /** 変えたが保存していない日があれば、捨ててよいか確かめてから続ける。 */
+    function confirmDiscard(callback) {
+        var count = changedDays().length;
+        if (!count) { callback(); return; }
+        Swal.fire({
+            title: t('workCalendar.days.unsaved.title'),
+            text: SES.i18n.t('workCalendar.days.unsaved', [count]),
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: t('workCalendar.days.unsaved.discard'),
+            cancelButtonText: t('common.btn.cancel')
+        }).then(function (answer) {
+            if (answer.isConfirmed) { dayEditor.drafts = {}; callback(); }
+        });
+    }
+
+    function changeMonth() {
+        if (dayEditor && editable()) { collectDrafts(); }
+        showMonth();
     }
 
     function afterDaysSaved(result) {
@@ -438,6 +500,10 @@
     }
 
     function generateDays() {
+        confirmDiscard(executeGenerate);
+    }
+
+    function executeGenerate() {
         save('POST', '/api/work-calendars/' + dayEditor.calendar.id + '/days/generate', {
             from: $('#generateFrom').val() || null,
             to: $('#generateTo').val() || null,
@@ -448,6 +514,10 @@
     }
 
     function applyHolidays() {
+        confirmDiscard(executeApplyHolidays);
+    }
+
+    function executeApplyHolidays() {
         save('POST', '/api/work-calendars/' + dayEditor.calendar.id + '/holidays', {
             csv: $('#holidayCsv').val(), dayType: $('#holidayType').val(), version: dayEditor.calendar.version
         }, afterDaysSaved);
@@ -478,7 +548,15 @@
         $('#saveWorkCalendarDays').on('click', saveDays);
         $('#generateDays').on('click', generateDays);
         $('#applyHolidays').on('click', applyHolidays);
-        $('#daysMonth').on('change', renderDays);
+        $('#daysMonth').on('change', changeMonth);
+        $('#workCalendarDaysModal').on('hide.bs.modal', function (e) {
+            if (closingDays || !changedDays().length) { return; }
+            e.preventDefault();
+            confirmDiscard(function () {
+                closingDays = true;
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('workCalendarDaysModal')).hide();
+            });
+        });
         $('#createHolidayFile').on('change', function () { readHolidayFile(this, '#createHolidayCsv'); });
         $('#holidayFile').on('change', function () { readHolidayFile(this, '#holidayCsv'); });
         $(document).on('change', '.rule-type', function () { syncMinutes(this, $(this).closest('tr').find('.rule-minutes')); });
