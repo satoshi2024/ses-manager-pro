@@ -189,10 +189,15 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         log.info("[privacy] NF07の開放の条件を確認しました: capabilities={} privacyAdmins={}",
                 flagNames(report.enabled()), report.administrators());
         if (report.enabled().contains(Capability.DSAR)) {
-            // 値は法的な期間で秘密値ではない（画面「機能の開放」の設定と同じ値）
+            // 値は個人情報の管理者だけに見せるため、log には設定済みか否かだけを出す（ENT-FE-C3b の P3-4）
             PrivacyDsarSettings settings = dsarSettings == null ? PrivacyDsarSettings.NONE : dsarSettings.current();
-            log.info("[privacy] DSARの設定値: dueDays={} packageMaxAge={}", settings.dueDays(), settings.packageMaxAge());
+            log.info("[privacy] DSARの設定: dueDays={} packageMaxAge={} identityRule={}", setOrNot(settings.dueDays()),
+                    setOrNot(settings.packageMaxAge()), setOrNot(settings.identityRuleRef()));
         }
+    }
+
+    private static String setOrNot(Object value) {
+        return value == null ? "未設定" : "設定済み";
     }
 
     /**

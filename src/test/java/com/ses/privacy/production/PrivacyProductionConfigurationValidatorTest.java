@@ -348,6 +348,27 @@ class PrivacyProductionConfigurationValidatorTest {
         assertTrue(validator.report().satisfied(), () -> validator.report().message());
     }
 
+    /** 設定の値は個人情報の管理者だけに見せるため、起動の log にも値を出さない（設定済みか否かだけ。ENT-FE-C3b の P3-4）。 */
+    @Test
+    void 起動のlogに本人請求の設定の値を出さない() {
+        twoPrivacyAdmins();
+        PrivacyProductionConfigurationValidator validator =
+                dsarValidator(dsarFlags(123, Duration.ofDays(77)), registryWithProvider());
+        Logger logger = (Logger) LoggerFactory.getLogger(PrivacyProductionConfigurationValidator.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            validator.validate();
+        } finally {
+            logger.detachAppender(appender);
+        }
+        List<String> messages = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        assertTrue(messages.stream().anyMatch(message -> message.contains("設定済み")), messages::toString);
+        assertTrue(messages.stream().noneMatch(message -> message.contains("123") || message.contains("77")
+                || message.contains("PT1848H")), messages::toString);
+    }
+
     @Test
     void dsarは設定とF2_providerのどれかが欠ければそれぞれの固定コードで開放の条件を満たさない() {
         twoPrivacyAdmins();
