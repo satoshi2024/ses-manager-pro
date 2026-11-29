@@ -229,6 +229,10 @@ public class AuthorizationServiceImpl implements AuthorizationService {
                 || actionKey.startsWith("system-config.")
                 // 機能の開放は管理者だけ（FE-RQ-012。group の無い利用者の legacyRoleAllows でも管理者以外を拒否する）
                 || actionKey.startsWith("feature-enablement.")
+                // 全ての組織への法人の割当て（候補・件数の確認を含む）は管理者だけ
+                || actionKey.startsWith("organization.legal-entity.")
+                // 隔離中のファイル（V210）は管理者だけ
+                || actionKey.startsWith("file-quarantine.")
                 // 休日の設定（V210）の登録・変更は管理者だけ。参照（view）だけを HR の group（work-calendar.*）と menu に任せる
                 || (actionKey.startsWith("work-calendar.") && !"work-calendar.view".equals(actionKey));
     }

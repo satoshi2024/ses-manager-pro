@@ -44,3 +44,16 @@ WHERE group_key = 'role-manager' AND group_name = 'マネージャー既定権�
 
 UPDATE m_permission_group SET group_name = '要員（標準）', description = '要員本人の操作'
 WHERE group_key = 'role-member' AND group_name = '要員既定権限';
+
+-- ------------------------------------------------------------
+-- 3. 隔離中のファイル（検査できなかった file の一覧と再検査）の menu。管理者だけ。role-admin は '*' を持つため action の行は足さない。
+-- ------------------------------------------------------------
+INSERT INTO m_menu (menu_key, menu_name, path_prefix, api_prefix, sort_order)
+SELECT 'file-quarantine', '隔離中のファイル', '/file-quarantine', '/api/file-quarantine', 265
+WHERE NOT EXISTS (SELECT 1 FROM m_menu WHERE menu_key = 'file-quarantine');
+
+INSERT INTO t_role_menu (role, menu_id)
+SELECT '管理者', m.id
+FROM m_menu m
+WHERE m.menu_key = 'file-quarantine'
+  AND NOT EXISTS (SELECT 1 FROM t_role_menu r WHERE r.role = '管理者' AND r.menu_id = m.id);

@@ -285,6 +285,11 @@ public class SecurityConfig {
                     "/feature-enablement/**",
                     "/api/feature-enablement",
                     "/api/feature-enablement/**",
+                    // 隔離中のファイルの一覧と再検査は管理者だけ（共通の /api/files とは root を分ける）。
+                    "/file-quarantine",
+                    "/file-quarantine/**",
+                    "/api/file-quarantine",
+                    "/api/file-quarantine/**",
                     // 全ての組織へ同じ法人を割り当てる操作は管理者だけ（組織の menu は営業・HR・マネージャーにも付与できる）。
                     "/api/organizations/legal-entity",
                     "/api/organizations/legal-entity/**"

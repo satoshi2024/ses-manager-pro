@@ -403,9 +403,15 @@ public class FileStorageServiceImpl implements FileStorageService {
             result = FileScanResult.unavailable("file validation failed");
         }
         if (result == null || result.status() != FileScanResult.Status.CLEAN) {
-            updateMetadata(metadata, "QUARANTINED",
+            String reason = result == null ? "scanner returned no result" : result.reason();
+            int updated = metadataMapper.updateRescanRejected(metadata.getId(),
                     result == null ? FileScanResult.Status.UNAVAILABLE.name() : result.status().name(),
-                    result, result == null ? "scanner returned no result" : result.reason());
+                    LocalDateTime.now(), result == null ? null : result.scannerVersion(),
+                    reason == null ? null : reason.substring(0, Math.min(reason.length(), 500)));
+            if (updated != 1) {
+                // 同時に動いた別の再検査が先に公開した（この判定で隔離へ戻さない）
+                throw BusinessException.of(409, "error.file.rescanConflict");
+            }
             return false;
         }
         assertUploadsWritable("file-storage.rescan");

@@ -238,6 +238,46 @@ class ActionPermissionMatrixTest {
         }
     }
 
+    /**
+     * ENT-UI-A: 全ての組織への法人の割当ては、組織の登録とは別の action で、{@code organization.*} を持つ group でも管理者以外に許可しない。
+     * 組織の他の操作の action は変わらない。
+     */
+    @Test
+    void 全ての組織への法人の割当ては組織のwildcardを持つgroupでも管理者だけに許可される() {
+        assertEquals("organization.legal-entity.view",
+                ActionPermissionResolver.resolve("GET", "/api/organizations/legal-entity/preview"));
+        assertEquals("organization.legal-entity.manage",
+                ActionPermissionResolver.resolve("POST", "/api/organizations/legal-entity/assign"));
+        assertEquals("organization.create", ActionPermissionResolver.resolve("POST", "/api/organizations"));
+        assertEquals("organization.view", ActionPermissionResolver.resolve("GET", "/api/organizations/12"));
+        for (String action : List.of("organization.legal-entity.view", "organization.legal-entity.manage")) {
+            assertTrue(authorizationService.isAllowed(authenticate(9000L, "管理者"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9001L, "営業"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9002L, "HR"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9003L, "マネージャー"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9999L, "営業"), action), action);
+        }
+        assertTrue(authorizationService.isAllowed(authenticate(9003L, "マネージャー"), "organization.create"));
+    }
+
+    /** ENT-UI-A: 隔離中のファイルは管理者だけ。誤って {@code file.*} や '*' を持つ group でも開かない。 */
+    @Test
+    void 隔離中のファイルは管理者だけに許可される() {
+        assertEquals("file-quarantine.view", ActionPermissionResolver.resolve("GET", "/api/file-quarantine/targets"));
+        assertEquals("file-quarantine.create", ActionPermissionResolver.resolve("POST", "/api/file-quarantine/rescan"));
+        assertEquals("file-quarantine.view", ActionPermissionResolver.resolve("GET", "/file-quarantine"));
+        jdbcTemplate.update("INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) "
+                + "VALUES ('default', 2, 'file-quarantine.*', 0, 0)");
+        for (String action : List.of("file-quarantine.view", "file-quarantine.create")) {
+            assertTrue(authorizationService.isAllowed(authenticate(9000L, "管理者"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9001L, "営業"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9002L, "HR"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9003L, "マネージャー"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9004L, "要員"), action), action);
+            assertFalse(authorizationService.isAllowed(authenticate(9999L, "営業"), action), action);
+        }
+    }
+
     @Test
     void 要員は本人向け経路だけ実行できる() {
         Authentication member = authenticate(9004L, "要員");

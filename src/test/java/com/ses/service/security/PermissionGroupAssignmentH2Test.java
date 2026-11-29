@@ -109,7 +109,10 @@ class PermissionGroupAssignmentH2Test {
                         .andExpect(status().isForbidden());
             }
         }
-        mockMvc.perform(get("/api/permission-groups/assignments")).andExpect(status().isUnauthorized());
+        TenantTestSecurity.clear();
+        mockMvc.perform(get("/api/permission-groups/assignments")
+                        .with(SecurityMockMvcRequestPostProcessors.anonymous()))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

@@ -8,6 +8,7 @@ import com.ses.dto.attendance.calendar.WorkCalendarSaveResult;
 import com.ses.dto.attendance.calendar.WorkCalendarWeekRule;
 import com.ses.dto.organization.LegalEntityAssignmentPreview;
 import com.ses.dto.organization.LegalEntityAssignmentRequest;
+import com.ses.mapper.FileSecurityMetadataMapper;
 import com.ses.service.OrganizationLegalEntityService;
 import com.ses.service.attendance.WorkCalendarAdminService;
 import com.ses.service.security.ActionPermissionResolver;
@@ -29,6 +30,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -48,7 +50,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *   <li>休日の設定: 同じ範囲の期間の重なる暦は、行が1件も無い範囲でも同時に2つ登録できない（片方は 409 か deadlock の 409）。</li>
  *   <li>休日の設定: 同じ版からの日の変更は片方だけが通る。</li>
  *   <li>組織の法人: 違う番号の一括の割当てが同時に来ても、lock の後の照合で片方が 409 になり、全ての組織が同じ番号になる。</li>
- *   <li>V210: menu・role・HR の group の行と、日の名称の列。</li>
+ *   <li>隔離中のファイル: 公開済みの行を、後から終わった再検査の結果で隔離へ戻さない。</li>
+ *   <li>V210: menu・role・HR の group の行・group の名称と、日の名称の列。</li>
  * </ul>
  */
 @SpringBootTest
@@ -81,6 +84,8 @@ class EnterpriseSettingsConcurrencyMySqlTest {
     private WorkCalendarAdminService workCalendarService;
     @Autowired
     private OrganizationLegalEntityService legalEntityService;
+    @Autowired
+    private FileSecurityMetadataMapper metadataMapper;
     @Autowired
     private JdbcTemplate jdbc;
 
@@ -184,6 +189,37 @@ class EnterpriseSettingsConcurrencyMySqlTest {
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM m_organization_unit WHERE legal_entity_id = 21",
                 Integer.class)).as("割当てごと rollback する").isZero();
+    }
+
+    /** 公開済みの行を、後から終わった再検査の結果で隔離へ戻さない（条件付きの更新）。 */
+    @Test
+    void 公開済みの行は再検査の後の結果で隔離へ戻らない() {
+        String name = "entui-" + System.nanoTime() + ".txt";
+        jdbc.update("INSERT INTO t_file_security_metadata (tenant_id, stored_name, file_kind, storage_state, scan_status) "
+                + "VALUES ('default', ?, 'PROJECT_EMAIL', 'PUBLISHED', 'CLEAN')", name);
+        Long id = jdbc.queryForObject("SELECT id FROM t_file_security_metadata WHERE stored_name = ?", Long.class, name);
+
+        assertThat(metadataMapper.updateRescanRejected(id, "UNAVAILABLE", LocalDateTime.now(), null, "late")).isZero();
+        assertThat(jdbc.queryForObject("SELECT storage_state FROM t_file_security_metadata WHERE id = ?", String.class, id))
+                .isEqualTo("PUBLISHED");
+        jdbc.update("UPDATE t_file_security_metadata SET storage_state = 'QUARANTINED', scan_status = 'PENDING' WHERE id = ?", id);
+        assertThat(metadataMapper.updateRescanRejected(id, "INFECTED", LocalDateTime.now(), "v1", "x")).isEqualTo(1);
+        jdbc.update("DELETE FROM t_file_security_metadata WHERE id = ?", id);
+    }
+
+    @Test
+    void V210は隔離中のファイルのmenuを管理者だけに付け既定のgroupの名称を業務の言葉に直す() {
+        assertThat(jdbc.queryForList("SELECT CONCAT(menu_key, ':', sort_order, ':', path_prefix, ':', api_prefix) "
+                + "FROM m_menu WHERE menu_key = 'file-quarantine'", String.class))
+                .containsExactly("file-quarantine:265:/file-quarantine:/api/file-quarantine");
+        assertThat(jdbc.queryForList("SELECT r.role FROM t_role_menu r JOIN m_menu m ON m.id = r.menu_id "
+                + "WHERE m.menu_key = 'file-quarantine'", String.class)).containsExactly("管理者");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_permission_group_action WHERE action_key LIKE 'file-quarantine%'",
+                Integer.class)).isZero();
+        assertThat(jdbc.queryForList("SELECT CONCAT(group_key, '=', group_name) FROM m_permission_group "
+                + "WHERE tenant_id = 'default' ORDER BY group_key", String.class)).containsExactlyInAnyOrder(
+                "privacy-admin=個人情報の管理（管理者専用）", "role-admin=管理者（標準）", "role-hr=HR（標準）",
+                "role-manager=マネージャー（標準）", "role-member=要員（標準）", "role-sales=営業（標準）");
     }
 
     @Test

@@ -44,6 +44,7 @@ public class GlobalControllerAdvice {
             new NavRoute("/portal-admin", "/portal-admin"),
             new NavRoute("/work-record/attendance", "/work-record/attendance"),
             new NavRoute("/work-calendar", "/work-calendar"),
+            new NavRoute("/file-quarantine", "/file-quarantine"),
             new NavRoute("/approval/routes", "/approval/routes"),
             new NavRoute("/crm/leads", "/crm/leads"),
             new NavRoute("/crm/opportunities", "/crm/opportunities"),

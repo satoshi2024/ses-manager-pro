@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{fileQuarantine.title} + ' - ' + #{app.name}">隔離中のファイル - SES Manager Pro</title>
+</head>
+<body>
+<div layout:fragment="content" class="container-fluid py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h2 class="h3 mb-0 text-light"><i class="bi bi-file-earmark-lock me-2 text-info"></i><span th:text="#{fileQuarantine.title}">隔離中のファイル</span></h2>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button" id="rescanSelected" class="btn btn-outline-info" disabled><i class="bi bi-check2-square me-1"></i><span th:text="#{fileQuarantine.rescanSelected}">選んだものを再検査</span></button>
+            <button type="button" id="rescanAll" class="btn btn-info text-white" disabled><i class="bi bi-arrow-repeat me-1"></i><span th:text="#{fileQuarantine.rescanAll}">全て再検査</span></button>
+        </div>
+    </div>
+
+    <div class="alert alert-info small">
+        <div th:text="#{fileQuarantine.guide.what}">ウイルスの検査ができない間に上げられたファイルは、誰も開けない場所に隔離されます。検査が復旧した後に再検査してください。</div>
+        <div th:text="#{fileQuarantine.guide.after}">検査できなかったファイルは、画面での登録が完了していません。安全と確認できた後、上げた人にもう一度上げるよう伝えてください（結果は本人にも通知します）。</div>
+    </div>
+    <div id="quarantineSummary" class="alert alert-secondary py-2 small" aria-live="polite"></div>
+    <div id="rescanProgress" class="d-none mb-3">
+        <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" th:aria-label="#{fileQuarantine.progress.label}"><div id="rescanProgressBar" class="progress-bar" style="width: 0%"></div></div>
+        <div class="d-flex justify-content-between small mt-1"><span id="rescanProgressText" aria-live="polite"></span><button type="button" id="rescanStop" class="btn btn-sm btn-outline-secondary" th:text="#{fileQuarantine.stop}">止める</button></div>
+    </div>
+
+    <div class="card bg-card border-dark shadow-sm mb-3">
+        <div class="card-body">
+            <form id="searchForm">
+                <div class="row g-3 align-items-end">
+                    <div class="col-md-4">
+                        <label for="searchStatus" class="form-label text-muted small" th:text="#{fileQuarantine.status}">状態</label>
+                        <select id="searchStatus" class="form-select bg-dark border-secondary text-light">
+                            <option value="" th:text="#{common.label.all}">すべて</option>
+                            <option value="UNAVAILABLE" th:text="#{fileQuarantine.status.unavailable}">検査できなかった</option>
+                            <option value="WAITING" th:text="#{fileQuarantine.status.waiting}">検査待ち</option>
+                            <option value="CHECKING" th:text="#{fileQuarantine.status.checking}">検査中</option>
+                            <option value="INFECTED" th:text="#{fileQuarantine.status.infected}">ウイルスの疑い</option>
+                            <option value="REJECTED" th:text="#{fileQuarantine.status.rejected}">拒否</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label for="searchKind" class="form-label text-muted small" th:text="#{fileQuarantine.kind}">種別</label>
+                        <select id="searchKind" class="form-select bg-dark border-secondary text-light">
+                            <option value="" th:text="#{common.label.all}">すべて</option>
+                            <option value="SKILL_SHEET" th:text="#{fileQuarantine.kind.skillSheet}">スキルシート・履歴書</option>
+                            <option value="PHOTO" th:text="#{fileQuarantine.kind.photo}">顔写真</option>
+                            <option value="PROJECT_EMAIL" th:text="#{fileQuarantine.kind.projectEmail}">案件のメール</option>
+                            <option value="BP_EMAIL" th:text="#{fileQuarantine.kind.bpEmail}">協力会社のメール</option>
+                            <option value="CONTRACT_PDF" th:text="#{fileQuarantine.kind.contractPdf}">契約書</option>
+                            <option value="IMPORT" th:text="#{fileQuarantine.kind.importFile}">取込のファイル</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <button type="submit" class="btn btn-outline-info w-100"><i class="bi bi-search me-1"></i><span th:text="#{common.search}">検索</span></button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="card bg-card border-dark shadow-sm">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-dark table-hover align-middle mb-0">
+                    <thead><tr>
+                        <th class="ps-3"><input type="checkbox" id="selectPage" class="form-check-input" th:aria-label="#{fileQuarantine.selectPage}"></th>
+                        <th th:text="#{fileQuarantine.kind}">種別</th>
+                        <th th:text="#{fileQuarantine.uploader}">上げた人</th>
+                        <th th:text="#{fileQuarantine.uploadedAt}">上げた日時</th>
+                        <th th:text="#{fileQuarantine.status}">状態</th>
+                        <th th:text="#{fileQuarantine.scannedAt}">最後に検査した日時</th>
+                    </tr></thead>
+                    <tbody id="quarantineTableBody"></tbody>
+                </table>
+            </div>
+            <div id="quarantinePagination" class="card-footer border-dark bg-transparent py-3 d-flex flex-wrap justify-content-between align-items-center gap-2"></div>
+        </div>
+    </div>
+</div>
+<th:block layout:fragment="page-js"><script th:src="@{/js/modules/file-quarantine.js}"></script></th:block>
+</body>
+</html>
