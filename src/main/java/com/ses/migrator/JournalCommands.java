@@ -76,6 +76,8 @@ final class JournalCommands {
             Access access = Access.of(context);
 
             MigrationRun.History before;
+            MigrationMark markBefore = null;
+            String latest;
             JournalRecords records = null;
             Connection connection = null;
             try {
@@ -85,14 +87,15 @@ final class JournalCommands {
                 if (mode == MigrationMode.FRESH) {
                     checks.empty();
                 } else {
-                    checks.finished();
+                    markBefore = checks.finished();
                     checks.upgradable(access.target, access.user, access.password, fromVersion);
                 }
                 DatabaseChecks.requirePassed(evidence, MigratorExit.TARGET_MISMATCH, "DB の変更の前の条件に合いません。何も変えていません");
                 checks.unlocked();
                 before = MigrationRun.History.read(connection, KIND.historyTable());
+                latest = checks.latest(access.target, access.user, access.password);
                 if (mode == MigrationMode.UPGRADE) {
-                    records = JournalRecords.read(connection);
+                    records = records(connection);
                     evidence.schema("journalBefore", records.toMap());
                 }
             } catch (SQLException failure) {
@@ -103,18 +106,19 @@ final class JournalCommands {
             }
 
             JournalRecords expected = records;
-            MigrationGate gate = GateSteps.gate(access.target, access.user, access.password, KIND, mode, fromVersion, before,
-                    context.shutdown(), readOnly -> {
-                        if (expected != null && !expected.equals(JournalRecords.read(readOnly))) {
+            MigrationGate gate = GateSteps.gate(access.target, access.user, access.password, KIND, mode, fromVersion, latest, before,
+                    markBefore, context.shutdown(), readOnly -> {
+                        if (expected != null && !expected.equals(records(readOnly))) {
                             throw new MigratorException(MigratorExit.TARGET_MISMATCH, "検査の後、変更を始める前に、保全の記録が増えました。app が動いています。"
                                     + "全ての task を止め、snapshot を取り直してから実行し直してください。この実行では何も変えていません");
                         }
                     });
             Flyway flyway = FlywayJob.migration(KIND, access.target, access.user, access.password, null, gate);
-            try (MigratorLock ignored = MigratorLock.acquire(access.target, access.user, access.password, KIND.lockName())) {
+            try (MigratorLock lock = MigratorLock.acquire(access.target, access.user, access.password, KIND.lockName())) {
                 context.shutdown().beginChanges();
                 log.info("DB の変更を始めます（終わるまで task を止めないでください）");
-                new MigrationRun(access.target, access.user, access.password, KIND, mode, evidence).migrate(flyway, before, gate);
+                MigrationRun.Probe probe = MigrationRun.Probe.of(access.target, access.user, access.password, KIND, lock.connectionId());
+                new MigrationRun(probe, KIND, mode, evidence).migrate(flyway, before, markBefore, gate);
             } catch (MigratorException failure) {
                 if (mode == MigrationMode.UPGRADE) {
                     access.recordsAfter();
@@ -124,9 +128,21 @@ final class JournalCommands {
             try {
                 access.verify(mode);
             } catch (MigratorException failure) {
-                throw MigrateCommand.verificationFailed(evidence, gate, "journal verify", failure);
+                throw MigrateCommand.verificationFailed(evidence, gate, KIND, mode, failure);
+            } catch (RuntimeException | Error failure) {
+                throw MigrateCommand.verificationFailed(evidence, gate, KIND, mode, MigrateCommand.unexpected(failure));
             }
             return "保全の記録の DB の変更と事後の確認が終わりました";
+        }
+
+        /** 保全の記録の数。読めないのは接続が切れた時だけではない（表・列が想定と違う）ので、分けて言う。 */
+        private static JournalRecords records(Connection connection) throws MigratorException {
+            try {
+                return JournalRecords.read(connection);
+            } catch (SQLException failure) {
+                throw new MigratorException(MigratorExit.TARGET_MISMATCH, "保全の記録の数を読めません（" + SafeFailure.describe(failure)
+                        + "）。何も変えていません。この schema を削除せず、証拠の行を製品の提供元へ送ってください");
+            }
         }
     }
 
@@ -240,20 +256,20 @@ final class JournalCommands {
         }
 
         void verify(MigrationMode mode) throws MigratorException {
-            log.info("事後の確認を始めます（読取りだけ）");
+            log.info("事後の確認を始めます（合格した時に作業の印を消すほかは、読取りだけ）");
             evidence.phase(MigratorEvidence.AFTER);
-            boolean marked = false;
+            MigrationMark marked = null;
             Connection connection = null;
             try {
                 connection = open();
                 DatabaseChecks checks = check(connection);
                 SchemaFacts facts = checks.facts();
-                checks.applied(facts);
-                marked = facts.mark() != null;
-                if (!facts.historyTable()) {
+                MigrationPlan plan = facts.historyTable() ? MigrationPlan.read(FlywayJob.inspection(KIND, target, user, password), null) : null;
+                checks.applied(facts, mode, plan);
+                marked = facts.mark();
+                if (plan == null) {
                     evidence.check(SchemaVerification.RECORDS, "適用の記録の表がある", false, "無い");
                 } else {
-                    MigrationPlan plan = MigrationPlan.read(FlywayJob.inspection(KIND, target, user, password), null);
                     evidence.check(SchemaVerification.RECORDS, "適用の記録が製品の JAR の内容と一致し、未適用の変更が無い",
                             plan.problems().isEmpty() && plan.pending().isEmpty(),
                             plan.problems().isEmpty() ? "最新の版 " + plan.current() + "、未適用 " + plan.pending().size() + " 件"
@@ -274,8 +290,8 @@ final class JournalCommands {
                 MigratorConnections.closeQuietly(connection);
             }
             DatabaseChecks.requirePassed(evidence, MigratorExit.VERIFICATION_FAILED, "事後の確認が期待と違います");
-            if (marked) {
-                MigrationMark.clear(target, user, password, KIND);
+            if (marked != null) {
+                MigrationMark.clear(target, user, password, KIND, marked);
             }
             log.info("事後の確認が全て合格しました（{} 項目）", evidence.passedChecks());
         }

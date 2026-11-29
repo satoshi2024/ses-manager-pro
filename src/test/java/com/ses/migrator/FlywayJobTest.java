@@ -23,7 +23,7 @@ class FlywayJobTest {
     private static final JdbcTarget TARGET = new JdbcTarget("jdbc:mysql://db.example/ses_manager_db?sslMode=VERIFY_IDENTITY",
             "db.example", "ses_manager_db", null);
     private static final String HASH = "$2a$10$" + "a".repeat(53);
-    private static final MigrationGate GATE = new MigrationGate(new MigratorShutdown(), connection -> {
+    private static final MigrationGate GATE = new MigrationGate(new MigratorShutdown(), connection -> 1L, connection -> {
     }, connection -> {
     }, connection -> {
     });

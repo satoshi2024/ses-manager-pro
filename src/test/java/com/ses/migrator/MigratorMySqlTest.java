@@ -137,7 +137,7 @@ class MigratorMySqlTest {
     // ---- 作成・事後の確認・更新
 
     @Test
-    @Timeout(value = 1100, unit = TimeUnit.SECONDS)
+    @Timeout(value = 1500, unit = TimeUnit.SECONDS)
     void 初回の作成と事後の確認と更新を本番と同じ条件で行い失敗の条件を全て拒む() throws Exception {
         Target target = target("ses_main", APPLICATION_CHARSET, PRIVILEGES);
         root(MYSQL, "CREATE USER 'app_ses_main'@'%' IDENTIFIED BY '" + appPassword + "' REQUIRE SSL",
@@ -223,6 +223,8 @@ class MigratorMySqlTest {
         failedVerifications(target, latest);
         unfinishedMarks(target, latest);
         lostConnection(target, latest);
+        lostLock(target, latest);
+        busyHistoryAtTheEnd(target, latest);
         failedUpgrade(target, latest);
     }
 
@@ -245,16 +247,11 @@ class MigratorMySqlTest {
                 "DELETE FROM " + history + " WHERE installed_rank = 90001", () -> {
                     refused(3, target.hash(hash), "migrate", "--mode=upgrade", from);
                     root(MYSQL, "UPDATE " + history + " SET success = 0 WHERE installed_rank = 90001");
-                    // 失敗の記録があり、app が一度も動いていない（data が無いと証明できる）時だけ、作り直しを案内する
-                    MigratorProcess.Result unused = refused(3, target.hash(hash), "migrate", "--mode=upgrade", from);
-                    assertThat(unused.evidence().path("recovery").path("recreateSchema").asBoolean()).isTrue();
-                    around(MYSQL, "UPDATE ses_main.sys_user SET password_change_required = 0 WHERE username = 'admin'",
-                            "UPDATE ses_main.sys_user SET password_change_required = 1 WHERE username = 'admin'", () -> {
-                                MigratorProcess.Result used = refused(3, target.hash(hash), "migrate", "--mode=upgrade", from);
-                                assertThat(used.evidence().path("recovery").path("recreateSchema").asBoolean(true)).isFalse();
-                                assertThat(used.evidence().path("recovery").path("next").asText()).contains("snapshot から DB を戻して");
-                                assertThat(used.output()).doesNotContain("schema を削除し、");
-                            });
+                    // 印の無い失敗の記録（この image の外の道具の跡）では、data が無いと証明できても、作り直しを案内しない
+                    MigratorProcess.Result foreign = refused(3, target.hash(hash), "migrate", "--mode=upgrade", from);
+                    assertThat(foreign.evidence().path("recovery").path("recreateSchema").asBoolean(true)).isFalse();
+                    assertThat(foreign.evidence().path("recovery").path("next").asText()).contains("snapshot から DB を戻して");
+                    assertThat(foreign.output()).doesNotContain("schema を削除し、", "作り直し");
                 });
 
         // 版の抜け（適用済みの最新より前に、適用されていない変更がある）
@@ -303,13 +300,32 @@ class MigratorMySqlTest {
             assertThat(failedTitles(refused(7, target, "verify", "--mode=upgrade"))).containsExactly("作業用の procedure が残っていない");
             // 更新の後の確認の不合格: 変更は終わっているので、直して verify を合格させるまで次の更新を始めない。snapshot からは戻させない
             MigratorProcess.Result unverified = refused(7, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest);
-            assertThat(unverified.evidence().path("recovery").path("next").asText()).contains("verify を実行し直し").contains("schema を削除しないで");
+            assertThat(unverified.evidence().path("recovery").path("next").asText()).contains("verify --mode=upgrade を実行し直し")
+                    .contains("schema を削除せず、snapshot からも戻さないで");
             assertThat(comment("ses_main")).startsWith("SES_MIGRATOR|upgrade|APPLIED|" + latest);
-            MigratorProcess.Result blocked = refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest);
+            // 作成済みの DB への fresh は、確認を先に求める（削除・復元へ誘わない）
+            MigratorProcess.Result blocked = refused(3, target.hash(hash), "migrate", "--mode=fresh");
             assertThat(blocked.evidence().path("recovery").path("next").asText()).contains("verify").contains("snapshot からも戻さず");
+            // 弱い確認（形の違い）では印を消さない
+            MigratorProcess.Result wrong = refused(7, target, "verify", "--mode=fresh");
+            assertThat(wrong.evidence().path("recovery").path("next").asText()).contains("--mode=upgrade");
+            assertThat(comment("ses_main")).startsWith("SES_MIGRATOR|upgrade|APPLIED|" + latest);
         });
         assertExit(0, run(target, "verify", "--mode=upgrade"));
         assertThat(comment("ses_main")).as("事後の確認が合格したら印を消す").isEmpty();
+
+        // 確認が合格しないまま（適用の終わりの印）からも、更新は続けられる（確認の誤りを直すのに新しい変更が要る時に、進めなくならない）
+        around(MYSQL, "ALTER TABLE ses_main.flyway_schema_history COMMENT = 'SES_MIGRATOR|upgrade|APPLIED|1|" + latest + "|元の注記'",
+                "ALTER TABLE ses_main.flyway_schema_history COMMENT = ''", () -> {
+                    refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=1");
+                    Path next = extraMigrations("next", Map.of("V99980__next.sql", "SELECT 1;\n"));
+                    MigratorProcess.Result upgraded = process(target.hash(hash)).classPath(next)
+                            .run(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
+                    assertExit(0, upgraded);
+                    assertThat(upgraded.evidence().path("schema").path("appliedVersioned").asInt()).isEqualTo(1);
+                    assertThat(comment("ses_main")).as("元の comment を保つ").isEqualTo("元の注記");
+                });
+        root(MYSQL, "DELETE FROM ses_main.flyway_schema_history WHERE version = '99980'");
 
         // 変更に使う利用者の外が作った trigger
         around(MYSQL, "CREATE TRIGGER ses_main.foreign_definer BEFORE INSERT ON ses_main.m_customer FOR EACH ROW SET @x = 1",
@@ -327,7 +343,7 @@ class MigratorMySqlTest {
 
     /** 強制終了（失敗の行が残らない）の跡: 印だけが残る。更新も事後の確認も合格させず、snapshot から戻すことだけを案内する。 */
     private void unfinishedMarks(Target target, String latest) throws Exception {
-        around(MYSQL, "ALTER TABLE ses_main.flyway_schema_history COMMENT = 'SES_MIGRATOR|upgrade|APPLYING|1|元の注記'",
+        around(MYSQL, "ALTER TABLE ses_main.flyway_schema_history COMMENT = 'SES_MIGRATOR|upgrade|APPLYING|1|99999|元の注記'",
                 "ALTER TABLE ses_main.flyway_schema_history COMMENT = ''", () -> {
                     for (String[] args : new String[][]{{"migrate", "--mode=upgrade", "--from-version=" + latest}, {"migrate", "--mode=fresh"}}) {
                         MigratorProcess.Result result = refused(3, target.hash(hash), args);
@@ -338,13 +354,16 @@ class MigratorMySqlTest {
                         assertThat(result.output()).doesNotContain("schema を削除し、", "同じ命令を実行し直");
                     }
                     MigratorProcess.Result verified = refused(7, target, "verify", "--mode=upgrade");
-                    assertThat(failedTitles(verified)).containsExactly("DB の変更が途中で終わっていない");
+                    assertThat(failedTitles(verified)).containsExactly("DB の変更が途中で終わっておらず、この製品の版まで適用されている");
+                    assertThat(verified.evidence().path("recovery").path("next").asText()).contains("snapshot から DB を戻して");
                     assertThat(comment("ses_main")).as("途中の印は、確認では消さない").startsWith("SES_MIGRATOR|upgrade|APPLYING");
                 });
         // 適用が終わった印は、事後の確認の合格で、元の comment へ戻す
-        around(MYSQL, "ALTER TABLE ses_main.flyway_schema_history COMMENT = 'SES_MIGRATOR|fresh|APPLIED||元の ''注記'' | \\\\ 2'",
+        around(MYSQL, "ALTER TABLE ses_main.flyway_schema_history COMMENT = 'SES_MIGRATOR|fresh|APPLIED||" + latest + "|元の ''注記'' | \\\\ 2'",
                 "ALTER TABLE ses_main.flyway_schema_history COMMENT = ''", () -> {
-                    assertExit(0, run(target, "verify", "--mode=upgrade"));
+                    // 初回の作成の印は、app をまだ起動していなければ、厳しい確認（fresh）だけで消す
+                    refused(7, target, "verify", "--mode=upgrade");
+                    assertExit(0, run(target, "verify", "--mode=fresh"));
                     assertThat(comment("ses_main")).isEqualTo("元の '注記' | \\ 2");
                     // 元の comment は、更新の印の後でも保つ
                     assertExit(0, run(target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest));
@@ -416,6 +435,76 @@ class MigratorMySqlTest {
             assertThat(again.evidence().path("recovery").path("next").asText()).contains("snapshot から DB を戻して");
         } finally {
             root(MYSQL, "DROP TABLE IF EXISTS ses_main.migrator_kill", "ALTER TABLE ses_main.flyway_schema_history COMMENT = ''");
+        }
+    }
+
+    /** DDL の lock の接続だけが切れる: 実行中の変更は終わり、次の変更を始めずに止める（backup や別の作業が始められる状態で続けない）。 */
+    private void lostLock(Target target, String latest) throws Exception {
+        Path slow = extraMigrations("lost-lock", Map.of("V99990__slow.sql", "SELECT SLEEP(20);\n",
+                "V99991__next.sql", "CREATE TABLE migrator_next (id INT);\n"));
+        MigratorProcess process = process(target.hash(hash)).classPath(slow);
+        Process running = process.start(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
+        CompletableFuture<String> output = process.read(running);
+        Roles roles = roles(process, running, output);
+        root(MYSQL, "KILL " + roles.freezeLock());
+
+        MigratorProcess.Result lost = process.await(running, output);
+
+        try {
+            assertExit(6, lost);
+            assertThat(lost.evidence().path("message").asText()).contains("lock を途中で失ったため、次の変更を始めずに止めました");
+            assertThat(lost.evidence().path("schema").path("appliedVersioned").asInt()).as("実行中の変更は終わる").isEqualTo(1);
+            assertThat(count("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'ses_main' AND table_name = 'migrator_next'"))
+                    .as("次の変更は始めない").isZero();
+            assertThat(count("SELECT COUNT(*) FROM ses_main.flyway_schema_history WHERE success = 0")).as("失敗の行も書かない").isZero();
+            assertThat(lost.evidence().path("recovery").path("rerunAsIs").asBoolean(true)).isFalse();
+            assertThat(lost.evidence().path("recovery").path("next").asText()).contains("snapshot");
+            assertThat(comment("ses_main")).startsWith("SES_MIGRATOR|upgrade|APPLYING|" + latest + "|99991|");
+        } finally {
+            root(MYSQL, "DELETE FROM ses_main.flyway_schema_history WHERE version = '99990'",
+                    "ALTER TABLE ses_main.flyway_schema_history COMMENT = ''");
+        }
+    }
+
+    /**
+     * 変更の間に、別の接続が履歴表を transaction の中で読んだままになる（DBA が進み具合を見た等）。終わりの印を書けないまま止まり続けず、
+     * 「全て適用済み・印だけ未更新」と言い、確認で続けられる。
+     */
+    private void busyHistoryAtTheEnd(Target target, String latest) throws Exception {
+        Path slow = extraMigrations("busy-end", Map.of("V99990__slow.sql", "SELECT SLEEP(20);\n"));
+        MigratorProcess process = process(target.hash(hash)).classPath(slow);
+        Process running = process.start(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
+        CompletableFuture<String> output = process.read(running);
+        try {
+            roles(process, running, output);
+            MigratorProcess.Result busy;
+            try (Connection reader = connect(MYSQL); Statement statement = reader.createStatement()) {
+                reader.setAutoCommit(false);
+                statement.executeQuery("SELECT COUNT(*) FROM ses_main.flyway_schema_history").close();
+                busy = process.await(running, output);
+                reader.rollback();
+            }
+            assertExit(7, busy);
+            assertThat(busy.evidence().path("message").asText()).contains("全て適用しましたが、作業の印を更新できません").contains("1205");
+            JsonNode recovery = busy.evidence().path("recovery");
+            assertThat(recovery.path("changedByThisRun").asBoolean()).isTrue();
+            assertThat(recovery.path("recreateSchema").asBoolean(true)).isFalse();
+            assertThat(recovery.path("rerunAsIs").asBoolean(true)).isFalse();
+            assertThat(recovery.path("next").asText()).contains("全て適用済み").contains("snapshot から戻さず").contains("verify --mode=upgrade");
+            assertThat(count("SELECT COUNT(*) FROM ses_main.flyway_schema_history WHERE version = '99990' AND success = 1")).isEqualTo(1);
+            assertThat(comment("ses_main")).startsWith("SES_MIGRATOR|upgrade|APPLYING|" + latest + "|99990|");
+            // 次の更新は、確認を先に求める（snapshot から戻させない）。変更に使った版でない image では、確認も合格させない
+            MigratorProcess.Result next = process(target.hash(hash)).classPath(slow).run(target.args("migrate", "--mode=upgrade", "--from-version=99990"));
+            assertExit(3, next);
+            assertThat(next.evidence().path("recovery").path("next").asText()).contains("verify").contains("snapshot からも戻さず");
+            MigratorProcess.Result other = refused(7, target, "verify", "--mode=upgrade");
+            assertThat(other.evidence().path("recovery").path("next").asText()).contains("変更に使った版の image で verify");
+            MigratorProcess.Result verified = process(target).classPath(slow).run(target.args("verify", "--mode=upgrade"));
+            assertExit(0, verified);
+            assertThat(comment("ses_main")).as("確認が合格したら、印を消す").isEmpty();
+        } finally {
+            root(MYSQL, "DELETE FROM ses_main.flyway_schema_history WHERE version = '99990'",
+                    "ALTER TABLE ses_main.flyway_schema_history COMMENT = ''");
         }
     }
 
@@ -621,7 +710,89 @@ class MigratorMySqlTest {
         assertExit(6, process(other.plain(plain)).classPath(extra).run(other.args("migrate", "--mode=fresh")));
     }
 
+    /** 版のある変更の途中（利用者の表はあるが、初回の login の前を示す列がまだ無い）で終わった初回の作成も、作り直しを案内できる。 */
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    void 早い版で終わった初回の作成も利用者のdataが無いと証明して作り直しを案内する() throws Exception {
+        Path extra = extraMigrations("early", Map.of("V2_5__broken.sql", "SELECT * FROM migrator_no_such_table;\n"));
+        Target target = target("ses_early", APPLICATION_CHARSET, PRIVILEGES);
+        assertExit(6, process(target.hash(hash)).classPath(extra).run(target.args("migrate", "--mode=fresh")));
+        assertThat(count("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'ses_early' AND table_name = 'sys_user' "
+                + "AND column_name = 'password_change_required'")).as("列がまだ無い版").isZero();
+        assertThat(count("SELECT COUNT(*) FROM ses_early.sys_user WHERE username = 'admin' AND password = 'admin123'")).isEqualTo(1);
+
+        MigratorProcess.Result again = refused(3, target.hash(hash), "migrate", "--mode=fresh");
+        assertThat(again.evidence().path("recovery").path("recreateSchema").asBoolean()).isTrue();
+        MigratorProcess.Result verified = refused(7, target, "verify", "--mode=fresh");
+        assertThat(verified.evidence().path("recovery").path("recreateSchema").asBoolean()).as("まず確認を実行しても同じ案内").isTrue();
+        // 強制終了（失敗の行が残らない）でも同じ
+        root(MYSQL, "DELETE FROM ses_early.flyway_schema_history WHERE success = 0");
+        assertThat(refused(3, target.hash(hash), "migrate", "--mode=fresh").evidence().path("recovery").path("recreateSchema").asBoolean()).isTrue();
+        // 利用者が増えていれば、削除を言わない
+        around(MYSQL, "INSERT INTO ses_early.sys_user (username, password, real_name, role, email, status) VALUES ('user1', 'x', 'x', '営業', 'x@example.com', 1)",
+                "DELETE FROM ses_early.sys_user WHERE username = 'user1'", () -> {
+                    MigratorProcess.Result used = refused(3, target.hash(hash), "migrate", "--mode=fresh");
+                    assertThat(used.evidence().path("recovery").path("recreateSchema").asBoolean(true)).isFalse();
+                    assertThat(used.output()).doesNotContain("schema を削除し、", "作り直し");
+                });
+    }
+
+    /** 2つの task を同時に実行しても、片方だけが作成し、もう片方は、動いている作業の schema の削除・復元を案内しない。 */
+    @Test
+    @Timeout(value = 900, unit = TimeUnit.SECONDS)
+    void 二つの初回の作成を同時に実行しても片方だけが作成しもう片方は削除を案内しない() throws Exception {
+        Target target = target("ses_concurrent", APPLICATION_CHARSET, PRIVILEGES).hash(hash);
+        List<MigratorProcess> processes = List.of(process(target), process(target));
+        List<Process> running = new ArrayList<>();
+        List<CompletableFuture<String>> outputs = new ArrayList<>();
+        for (MigratorProcess process : processes) {
+            Process started = process.start(target.args("migrate", "--mode=fresh"));
+            running.add(started);
+            outputs.add(process.read(started));
+        }
+        List<MigratorProcess.Result> results = new ArrayList<>();
+        for (int index = 0; index < processes.size(); index++) {
+            results.add(processes.get(index).await(running.get(index), outputs.get(index)));
+        }
+        String both = results.get(0).output() + "\n----\n" + results.get(1).output();
+        assertThat(results.stream().filter(result -> result.exitCode() == 0)).as(both).hasSize(1);
+        MigratorProcess.Result loser = results.stream().filter(result -> result.exitCode() != 0).findFirst().orElseThrow();
+        assertThat(loser.exitCode()).as(both).isIn(3, 5, 6);
+        assertThat(loser.evidence().path("recovery").path("recreateSchema").asBoolean(true)).as(both).isFalse();
+        assertThat(loser.evidence().path("recovery").path("rerunAsIs").asBoolean(true)).as(both).isFalse();
+        assertThat(loser.output()).doesNotContain("schema を削除し、", "作り直し");
+        assertClean(loser);
+        assertThat(comment("ses_concurrent")).isEmpty();
+        assertExit(0, run(target, "verify", "--mode=fresh"));
+    }
+
     // ---- 保全の記録の DB（Journal）
+
+    /** 変更の前に、別の接続が履歴表を transaction の中で読んだまま: 止まり続けず、始めていないと確かめて終わる（そのまま実行し直せる）。 */
+    @Test
+    @Timeout(value = 500, unit = TimeUnit.SECONDS)
+    void 始めの印を書けない時は止まり続けず変更を始めずに終わる() throws Exception {
+        Target target = target(JOURNAL, "journal_busy", JOURNAL_CHARSET, JOURNAL_PRIVILEGES);
+        String app = "--app-server-uuid=" + text("SELECT @@server_uuid");
+        String appHost = "--app-db-host=app-db.example";
+        assertExit(0, run(target, "journal", "migrate", "--mode=fresh", app, appHost));
+        String[] upgrade = {"journal", "migrate", "--mode=upgrade", "--from-version=1", app, appHost};
+        try (Connection reader = connect(JOURNAL); Statement statement = reader.createStatement()) {
+            reader.setAutoCommit(false);
+            statement.executeQuery("SELECT COUNT(*) FROM journal_busy.flyway_schema_history_privacy_journal").close();
+
+            MigratorProcess.Result busy = refused(5, target, upgrade);
+
+            assertThat(busy.evidence().path("message").asText()).contains("適用の記録の表を他の接続が使っている").contains("変更を始めませんでした");
+            assertThat(busy.output()).contains("（1 / 3 回目）").contains("（2 / 3 回目）");
+            assertThat(busy.evidence().path("recovery").path("changedByThisRun").asBoolean(true)).isFalse();
+            assertThat(busy.evidence().path("recovery").path("rerunAsIs").asBoolean()).isTrue();
+            assertThat(text(JOURNAL, "SELECT table_comment FROM information_schema.tables WHERE table_schema = 'journal_busy' "
+                    + "AND table_name = 'flyway_schema_history_privacy_journal'")).as("印を書いていない").isEmpty();
+            reader.rollback();
+        }
+        assertExit(0, run(target, upgrade));
+    }
 
     @Test
     @Timeout(value = 400, unit = TimeUnit.SECONDS)
@@ -686,7 +857,7 @@ class MigratorMySqlTest {
         MigratorProcess.Result broken = process(target).classPath(extra)
                 .run(target.args("journal", "migrate", "--mode=upgrade", "--from-version=1", app, appHost));
         assertExit(6, broken);
-        assertThat(broken.evidence().path("recovery").path("next").asText()).contains("保全の記録が増えていないこと").contains("増えていれば戻さずに");
+        assertThat(broken.evidence().path("recovery").path("next").asText()).contains("保全の記録が増えていないこと").contains("戻さずに");
         assertThat(broken.evidence().path("schema").path("journalAfter")).isEqualTo(broken.evidence().path("schema").path("journalBefore"));
         assertThat(journalComment()).startsWith("SES_MIGRATOR|upgrade|APPLYING|1");
         refused(3, target, "journal", "migrate", "--mode=upgrade", "--from-version=1", app, appHost);

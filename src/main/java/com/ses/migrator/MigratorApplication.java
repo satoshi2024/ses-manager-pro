@@ -90,10 +90,9 @@ final class MigratorApplication {
     private void defaultRecovery(MigratorExit exit, MigratorEvidence evidence) {
         if (shutdown.changesStarted()) {
             // 変更を始めた後の想定していない失敗。どこまで変わったか確かめられていない
-            evidence.recovery(null, MigrationMode.FRESH.word().equals(evidence.mode()), false,
-                    "DB の変更を始めた後に、想定していない失敗が起きました。途中まで変わっている可能性があります。そのまま再実行せず、初回の作成なら schema を空で"
-                            + "作り直し、更新なら作業の前に取った snapshot から DB を戻して（保全の記録の DB は、作業の間に記録が増えていないことを先に確かめます）、"
-                            + "証拠の行を製品の提供元へ送ってください");
+            evidence.recovery(null, false, false, "DB の変更を始めた後に、想定していない失敗が起きました。途中まで変わっている可能性があります。そのまま再実行せず、"
+                    + "schema を削除せず、まず verify（保全の記録の DB は journal verify）で状態を確かめ、その案内に従ってください。verify も失敗する時は、"
+                    + "証拠の行を製品の提供元へ送ってください");
         } else if (exit == MigratorExit.USAGE) {
             evidence.recovery(false, false, false, "この実行では DB を変えていません。引数と環境変数を直して、実行してください");
         } else if (exit == MigratorExit.LOCKED) {

@@ -7,6 +7,7 @@ import org.flywaydb.core.api.callback.Event;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.Objects;
 
 /**
  * migrator 自身の Flyway の callback。既存の callback（{@code ops/flyway/flyway-prod.conf}）に足して登録する。
@@ -15,12 +16,14 @@ import java.sql.SQLException;
  *   <li>{@code BEFORE_MIGRATE}: DDL の lock を取った後（既存の {@code BackupDdlFreezeLock} の次）、補償の DDL を行い得る
  *       {@code LegacyDatabaseFlywayCallback} の前に、検査の内容を読み直す（検査から lock までの間に別の作業が DB を変えていれば止める）。
  *       合えば、変更を始める印（{@link MigrationMark}）を DB に書く。</li>
- *   <li>{@code BEFORE_EACH_MIGRATE}: 停止の信号を受けていれば、次の変更を始めない（Flyway はこの event の失敗で失敗の行を書かない）。</li>
+ *   <li>{@code BEFORE_EACH_MIGRATE}: 停止の信号を受けた・lock を失った時は、次の変更を始めない（Flyway はこの event の失敗で失敗の行を
+ *       書かない）。</li>
  *   <li>{@code AFTER_MIGRATE}: lock を返す前に、適用が終わった印に替える（{@link #applied()}）。</li>
  * </ul>
  *
- * <p>「この実行で DB を変え得たか」（{@link #begun()}）は、適用の記録の件数ではなく、ここを通ったかで決める。記録を書く接続が切れると、
- * 変更は確定しているのに成功の行も失敗の行も残らないため。</p>
+ * <p>「この実行で DB を変え得たか」（{@link #begun()}）は、適用の記録の件数ではなく、ここを通ったかで決める。通常の MySQL（RDS を含む）では、
+ * Flyway は変更の実行と適用の記録を<b>同じ接続</b>で行う（{@code MySQLDatabase#useSingleConnection}。別の接続になるのは Percona XtraDB
+ * Cluster の strict mode だけ）。その接続が変更の途中で切れると、DDL は確定しているのに、成功の行も失敗の行も残らないため。</p>
  */
 final class MigrationGate implements Callback {
 
@@ -34,34 +37,54 @@ final class MigrationGate implements Callback {
         void run(Connection connection) throws MigratorException, SQLException;
     }
 
+    /** DB の変更の lock を持つ接続の番号（誰も持っていなければ {@code null}）。 */
+    interface LockHolder {
+        Long read(Connection connection) throws SQLException;
+    }
+
     private final MigratorShutdown shutdown;
+    private final LockHolder lockHolder;
     private final Step recheck;
     private final Step begin;
     private final Step end;
+    private Long holder;
     private boolean begun;
+    private boolean finished;
     private int started;
     private MigratorException refusal;
 
     /**
-     * @param recheck lock を取った後の読み直し（合わなければ {@link MigratorException}）
-     * @param begin   変更を始める印を書く
-     * @param end     適用が終わった印に替える
+     * @param lockHolder lock を持つ接続
+     * @param recheck    lock を取った後の読み直し（合わなければ {@link MigratorException}）
+     * @param begin      変更を始める印を書く
+     * @param end        適用が終わった印に替える
      */
-    MigrationGate(MigratorShutdown shutdown, Step recheck, Step begin, Step end) {
+    MigrationGate(MigratorShutdown shutdown, LockHolder lockHolder, Step recheck, Step begin, Step end) {
         this.shutdown = shutdown;
+        this.lockHolder = lockHolder;
         this.recheck = recheck;
         this.begin = begin;
         this.end = end;
     }
 
-    /** この実行で DB を変え得たか（変更を始める印を書こうとした時から {@code true}）。 */
+    /** この実行で DB を変え得たか（変更を始める印を書こうとした時から {@code true}。書けていないと確かめられた時だけ戻す）。 */
     boolean begun() {
         return begun;
+    }
+
+    /** 全ての変更の適用が終わったか（残りは、適用が終わった印と事後の確認だけ）。 */
+    boolean finished() {
+        return finished;
     }
 
     /** 始めた変更の数。 */
     int started() {
         return started;
+    }
+
+    /** この実行の lock を持つ接続（取っていなければ {@code null}）。 */
+    Long holder() {
+        return holder;
     }
 
     /** ここで止めた理由（止めていなければ {@code null}）。 */
@@ -82,16 +105,50 @@ final class MigrationGate implements Callback {
     @Override
     public void handle(Event event, Context context) {
         if (event == Event.BEFORE_MIGRATE) {
-            run(recheck, context);
-            begun = true;
-            run(begin, context);
+            before(context.getConnection());
         } else if (event == Event.BEFORE_EACH_MIGRATE) {
-            if (shutdown.stopping()) {
-                refuse(new MigratorException(MigratorExit.MIGRATION_FAILED,
-                        "停止の信号を受けたため、次の変更を始めずに止めました（" + started + " 件の変更を始めた後）"));
-            }
-            started++;
+            beforeEach(context.getConnection());
         }
+    }
+
+    private void before(Connection connection) {
+        run(current -> {
+            holder = lockHolder.read(current);
+            if (holder == null) {
+                throw new MigratorException(MigratorExit.CONNECTION_FAILED,
+                        "DB の変更の lock を持っていることを確かめられないため、変更を始めませんでした");
+            }
+            recheck.run(current);
+        }, connection);
+        if (shutdown.stopping()) {
+            refuse(new MigratorException(MigratorExit.MIGRATION_FAILED,
+                    "停止の信号を受けたため、DB の変更を始めずに終わります。この実行では何も変えていません"));
+        }
+        begun = true;
+        run(current -> {
+            try {
+                begin.run(current);
+            } catch (MigrationMark.NotWritten busy) {
+                begun = false;
+                throw new MigratorException(MigratorExit.LOCKED, "適用の記録の表を他の接続が使っている（transaction の中で読んだまま等）ため、作業の印を"
+                        + "書けず、変更を始めませんでした。その接続を終わらせてください");
+            }
+        }, connection);
+    }
+
+    private void beforeEach(Connection connection) {
+        if (shutdown.stopping()) {
+            refuse(new MigratorException(MigratorExit.MIGRATION_FAILED,
+                    "停止の信号を受けたため、次の変更を始めずに止めました（" + started + " 件の変更を始めた後）"));
+        }
+        run(current -> {
+            if (!Objects.equals(holder, lockHolder.read(current))) {
+                throw new MigratorException(MigratorExit.MIGRATION_FAILED,
+                        "DB の変更の lock を途中で失ったため、次の変更を始めずに止めました（" + started + " 件の変更を始めた後）。DB への接続を途中で切るものが"
+                                + "ないことを確かめてください");
+            }
+        }, connection);
+        started++;
     }
 
     @Override
@@ -125,7 +182,8 @@ final class MigrationGate implements Callback {
 
         @Override
         public void handle(Event event, Context context) {
-            gate.run(gate.end, context);
+            gate.finished = true;
+            gate.run(gate.end, context.getConnection());
         }
 
         @Override
@@ -134,14 +192,20 @@ final class MigrationGate implements Callback {
         }
     }
 
-    private void run(Step step, Context context) {
+    private void run(Step step, Connection connection) {
         try {
-            step.run(context.getConnection());
+            step.run(connection);
         } catch (MigratorException refused) {
             refuse(refused);
         } catch (SQLException failure) {
-            refuse(new MigratorException(begun ? MigratorExit.MIGRATION_FAILED : MigratorExit.TARGET_MISMATCH,
-                    "DB の状態を読み直せない、または作業の印を書けません（" + SafeFailure.describe(failure) + "）"));
+            refuse(finished
+                    ? new MigratorException(MigratorExit.VERIFICATION_FAILED, "DB の変更は全て適用しましたが、作業の印を更新できません（"
+                    + SafeFailure.describe(failure) + "）")
+                    : begun
+                    ? new MigratorException(MigratorExit.MIGRATION_FAILED, "作業の印か、DB の変更の lock を確かめられません（"
+                    + SafeFailure.describe(failure) + "）")
+                    : new MigratorException(MigratorExit.CONNECTION_FAILED, "DB の変更の lock を取った後に、DB の状態を読み直せないため、変更を始めませんでした（"
+                    + SafeFailure.describe(failure) + "）"));
         }
     }
 

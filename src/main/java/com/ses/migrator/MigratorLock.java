@@ -11,10 +11,17 @@ final class MigratorLock implements AutoCloseable {
 
     private final Connection connection;
     private final String name;
+    private final long connectionId;
 
-    private MigratorLock(Connection connection, String name) {
+    private MigratorLock(Connection connection, String name, long connectionId) {
         this.connection = connection;
         this.name = name;
+        this.connectionId = connectionId;
+    }
+
+    /** lock を持つ接続の番号。 */
+    long connectionId() {
+        return connectionId;
     }
 
     /** 待たずに取る。取れなければ {@link MigratorExit#LOCKED}。 */
@@ -22,7 +29,7 @@ final class MigratorLock implements AutoCloseable {
         Connection connection = MigratorConnections.openForMark(target, user, password);
         try {
             if (MigratorConnections.count(connection, "SELECT GET_LOCK('" + name + "', 0)") == 1) {
-                return new MigratorLock(connection, name);
+                return new MigratorLock(connection, name, MigratorConnections.count(connection, "SELECT CONNECTION_ID()"));
             }
         } catch (SQLException | RuntimeException failure) {
             MigratorConnections.closeQuietly(connection);

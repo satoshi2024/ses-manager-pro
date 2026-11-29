@@ -28,6 +28,8 @@ final class DatabaseChecks {
 
     private static final Logger log = LoggerFactory.getLogger(DatabaseChecks.class);
     private static final int MAX_TITLES = 10;
+    /** 作り直しを案内する前に、状態と lock をもう一度確かめるまでの時間。 */
+    private static final long SETTLE_MILLIS = 5_000;
     private static final String UNLOCKED_TITLE = "DB の変更を止めている他の作業が無い";
 
     private final Connection connection;
@@ -125,27 +127,60 @@ final class DatabaseChecks {
 
     /** {@code fresh}: 何も無い schema か。何かある時は、その状態に合う案内だけを出す。 */
     void empty() throws MigratorException {
-        SchemaSituation situation = settled(SchemaSituation.fresh(facts()));
+        SchemaFacts facts = facts();
+        SchemaSituation situation = settled(facts, SchemaSituation.fresh(facts));
+        if (situation.recreateSchema()) {
+            // 別の task が今始めたところ（履歴表を作り、lock を取る直前）を「終わらなかった作成」と見ない
+            facts = factsAgain();
+            situation = settled(facts, SchemaSituation.fresh(facts));
+        }
         evidence.check(SHAPE, "schema に何も無い（" + kind.seen() + " が 0）", situation.ok(), situation.observed(), situation.fix());
         unseen();
         guide(situation);
     }
 
-    /** 前の変更が終わっているか（{@code upgrade} の前）。 */
-    void finished() throws MigratorException {
-        SchemaSituation situation = settled(SchemaSituation.unfinished(facts()));
+    /** 前の変更が終わっているか（{@code upgrade} の前）。今の印を返す（無ければ {@code null}）。 */
+    MigrationMark finished() throws MigratorException {
+        SchemaFacts facts = facts();
+        SchemaSituation situation = settled(facts, SchemaSituation.upgrade(facts));
         evidence.check(SHAPE, "前の DB の変更が終わっている", situation.ok(), situation.observed(), situation.fix());
+        guide(situation);
+        return facts.mark();
+    }
+
+    /** 事後の確認: 変更が途中で終わっておらず、この製品の版まで適用されているか（確認だけが残っている時は、この確認で終わらせるので合格）。 */
+    void applied(SchemaFacts facts, MigrationMode mode, MigrationPlan plan) throws MigratorException {
+        SchemaFacts current = facts;
+        SchemaSituation situation = settled(current, SchemaSituation.verify(current, mode, plan));
+        if (situation.recreateSchema()) {
+            current = factsAgain();
+            situation = settled(current, SchemaSituation.verify(current, mode, plan));
+        }
+        evidence.check(SHAPE, "DB の変更が途中で終わっておらず、この製品の版まで適用されている", situation.ok(), situation.observed(), situation.fix());
         guide(situation);
     }
 
-    /** 事後の確認: 前の変更が途中で終わっていないか（適用が終わり、確認だけが残っている時は、この確認で終わらせるので合格）。 */
-    void applied(SchemaFacts facts) throws MigratorException {
-        SchemaSituation situation = settled(SchemaSituation.unfinished(facts));
-        boolean ok = situation.ok() || SchemaSituation.VERIFY_FIRST.equals(situation.fix());
-        evidence.check(SHAPE, "DB の変更が途中で終わっていない", ok, situation.observed(), situation.fix());
-        if (!ok) {
-            guide(situation);
+    private SchemaFacts factsAgain() throws MigratorException {
+        try {
+            Thread.sleep(SETTLE_MILLIS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
+        return facts();
+    }
+
+    /** 製品の JAR の最新の版（この変更で最後に適用する版）。 */
+    String latest(JdbcTarget target, String user, String password) throws MigratorException {
+        String latest;
+        try {
+            latest = MigrationPlan.latest(FlywayJob.inspection(kind, target, user, password));
+        } catch (RuntimeException failure) {
+            throw unreadable(SHAPE, failure);
+        }
+        if (latest == null) {
+            throw new MigratorException(MigratorExit.TARGET_MISMATCH, "製品の JAR に変更がありません（JAR が壊れています）。何も変えていません");
+        }
+        return latest;
     }
 
     /** 見る権限が無い物は、合格とも 0 件とも書かない。 */
@@ -153,9 +188,10 @@ final class DatabaseChecks {
         evidence.observe(SHAPE, "確かめていない物", kind.unseen() + "（この利用者には見る権限が無い。DB の管理者の接続で確かめる）");
     }
 
-    /** 他の作業が動いている時の途中の状態では、何も案内せずに止める。 */
-    private SchemaSituation settled(SchemaSituation situation) throws MigratorException {
-        if (!situation.ok() && busy) {
+    /** 他の作業が動いている時の途中の状態では、何も案内せず、合格ともせずに止める。 */
+    private SchemaSituation settled(SchemaFacts facts, SchemaSituation situation) throws MigratorException {
+        boolean changing = facts.mark() != null && facts.mark().state() == MigrationMark.State.APPLYING;
+        if (busy && (changing || !situation.ok())) {
             throw locked();
         }
         return situation;

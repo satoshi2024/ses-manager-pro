@@ -65,7 +65,8 @@ final class FlywayJob {
     static Flyway migration(DatabaseKind kind, JdbcTarget target, String user, String password, String adminHash, MigrationGate gate) {
         return configure(load(kind.resource()), kind.resource(), target, user, password, adminHash)
                 .callbacks(gate, gate.applied())
-                // 変更の間、適用の記録を書く接続は使われない。server が切ると、変更は確定しているのに記録が残らないため、この接続だけ長くする
+                // Flyway の接続（変更の実行と適用の記録は同じ接続）は、DDL の lock・作業の印を待つ間は使われない。その間に server が切ると、
+                // 変更を始める直前に失敗するため、この接続だけ長くする
                 .initSql("SET SESSION wait_timeout = " + SESSION_WAIT_TIMEOUT_SECONDS)
                 .load();
     }

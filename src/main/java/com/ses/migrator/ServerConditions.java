@@ -28,7 +28,10 @@ final class ServerConditions {
     static final Set<String> SQL_MODE = Set.of("ONLY_FULL_GROUP_BY", "STRICT_TRANS_TABLES", "NO_ZERO_IN_DATE", "NO_ZERO_DATE",
             "ERROR_FOR_DIVISION_BY_ZERO", "NO_ENGINE_SUBSTITUTION");
     static final int TOKYO_OFFSET_MINUTES = 540;
-    /** 使われていない接続を server が切るまでの秒数の下限（長い変更の間、適用の記録を書く接続は使われない）。 */
+    /**
+     * 使われていない接続を server が切るまでの秒数の下限（MySQL の既定）。変更の間、DDL の lock の接続は使われず、変更の接続も lock を待つ間は
+     * 使われない。どちらの接続も session では長くするが、短い server では、その前の検査の接続や app の接続も切られる。
+     */
     static final long MIN_WAIT_TIMEOUT_SECONDS = 28_800;
     /** 試験に使った既定と、手順書の schema の照合順序。 */
     static final Set<String> SERVER_COLLATIONS = Set.of("utf8mb4_0900_ai_ci", "utf8mb4_unicode_ci");
@@ -168,7 +171,7 @@ final class ServerConditions {
                 GROUP + "sql_require_primary_key を 0 にしてください（作業用の一時的な表に primary key がありません）"));
         findings.add(new Finding("使われていない接続を短い時間で切らない", number(values.get("wait_timeout")) >= MIN_WAIT_TIMEOUT_SECONDS,
                 "wait_timeout=" + values.get("wait_timeout"), GROUP + "wait_timeout を " + MIN_WAIT_TIMEOUT_SECONDS
-                + " 以上にしてください（変更の間に、適用の記録を書く接続が切られるのを防ぎます）"));
+                + " 以上にしてください（変更の間や lock を待つ間に、使われていない接続が切られるのを防ぎます）"));
         findings.add(new Finding("全ての SQL を書き出す log（general log）が無効", !on(values.get("general_log")),
                 "general_log=" + values.get("general_log"),
                 GROUP + "general_log を 0 にしてください（有効だと初期管理者の password の hash が log に残ります）"));

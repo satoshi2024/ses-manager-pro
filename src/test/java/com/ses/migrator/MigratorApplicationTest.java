@@ -152,9 +152,9 @@ class MigratorApplicationTest {
             assertThat(run.exit).isEqualTo(MigratorExit.MIGRATION_FAILED);
             JsonNode recovery = run.evidence().path("recovery");
             assertThat(recovery.path("changedByThisRun").isNull()).as("確かめられない").isTrue();
-            assertThat(recovery.path("recreateSchema").asBoolean()).isEqualTo(mode.equals("fresh"));
+            assertThat(recovery.path("recreateSchema").asBoolean(true)).as("形だけを見て、削除を案内しない").isFalse();
             assertThat(recovery.path("rerunAsIs").asBoolean(true)).isFalse();
-            assertThat(recovery.path("next").asText()).contains("snapshot から DB を戻し").doesNotContain("変えていません");
+            assertThat(recovery.path("next").asText()).contains("verify").contains("schema を削除せず").doesNotContain("変えていません", "作り直し");
         }
     }
 

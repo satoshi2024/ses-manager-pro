@@ -53,18 +53,19 @@ final class SchemaVerification {
      * @param adminBefore password を渡さない更新の前の、初期管理者の hash の指紋（照合しない時は {@code null}）
      */
     void verify(MigrationMode mode, AppUser app, String adminBefore) throws MigratorException {
-        log.info("事後の確認を始めます（読取りだけ）");
+        log.info("事後の確認を始めます（合格した時に作業の印を消すほかは、読取りだけ）");
         evidence.phase(MigratorEvidence.AFTER);
-        boolean marked = false;
+        MigrationMark marked = null;
         Connection connection = null;
         try {
             connection = MigratorConnections.openReadOnly(target, user, password);
             DatabaseChecks checks = DatabaseChecks.open(connection, KIND, evidence);
             checks.environment(target);
             SchemaFacts facts = checks.facts();
-            checks.applied(facts);
-            marked = facts.mark() != null;
-            records(connection);
+            MigrationPlan plan = facts.historyTable() ? MigrationPlan.read(FlywayJob.inspection(KIND, target, user, password), null) : null;
+            checks.applied(facts, mode, plan);
+            marked = facts.mark();
+            records(plan);
             VerificationChecks.run(connection, VerificationChecks.load(VerificationChecks.RESOURCE), mode, artifactValues(),
                     evidence, CONTENT);
             scalar(connection, USERS, "全ての利用者の password が hash で保存されている", UNHASHED_PASSWORD_SQL);
@@ -91,20 +92,19 @@ final class SchemaVerification {
             DatabaseChecks.applicationUser(app, target, evidence);
         }
         DatabaseChecks.requirePassed(evidence, MigratorExit.VERIFICATION_FAILED, "事後の確認が期待と違います");
-        if (marked) {
-            MigrationMark.clear(target, user, password, KIND);
+        if (marked != null) {
+            MigrationMark.clear(target, user, password, KIND, marked);
         }
         log.info("事後の確認が全て合格しました（{} 項目）", evidence.passedChecks());
     }
 
     /** 適用の記録と製品の JAR の一致（app が起動の時に行う照合と、適用済みの内容の照合）。 */
-    private void records(Connection connection) throws SQLException {
-        if (!DatabaseChecks.tableExists(connection, KIND.historyTable())) {
+    private void records(MigrationPlan plan) {
+        if (plan == null) {
             evidence.check(RECORDS, "適用の記録の表がある", false, "無い");
             return;
         }
         Flyway inspection = FlywayJob.inspection(KIND, target, user, password);
-        MigrationPlan plan = MigrationPlan.read(inspection, null);
         evidence.check(RECORDS, "適用の記録が製品の JAR の内容と一致し、未適用の変更が無い",
                 plan.problems().isEmpty() && plan.pending().isEmpty(),
                 plan.problems().isEmpty() ? "最新の版 " + plan.current() + "、未適用 " + plan.pending().size() + " 件"

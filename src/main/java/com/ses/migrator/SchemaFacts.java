@@ -51,22 +51,40 @@ record SchemaFacts(Objects objects, boolean historyTable, long applied, long fai
         }
         MigrationRun.History records = MigrationRun.History.read(connection, history);
         MigrationMark mark = MigrationMark.parse(MigrationMark.read(connection, history));
-        long applied = records.versioned() + records.repeatable();
-        boolean onlyEmptyHistory = applied == 0 && records.failed() == 0 && objects.total() == 1 && objects.tables() == 1;
-        return new SchemaFacts(objects, true, applied, records.failed(), records.latest(), mark,
-                onlyEmptyHistory || noData(connection, kind));
+        SchemaFacts facts = new SchemaFacts(objects, true, records.versioned() + records.repeatable(), records.failed(), records.latest(),
+                mark, false);
+        return new SchemaFacts(objects, true, facts.applied, facts.failed, facts.latest, mark,
+                facts.onlyEmptyHistory() || noData(connection, kind));
+    }
+
+    /** 空の適用の記録の表だけがある（変更を1件も始めず、印も書いていない）。 */
+    boolean onlyEmptyHistory() {
+        return historyTable && applied == 0 && failed == 0 && mark == null && objects.total() == 1 && objects.tables() == 1;
+    }
+
+    /** 印のある変更の、版のある変更が最後まで記録されている（失敗の記録も無い）。 */
+    boolean reachedTarget() {
+        return mark != null && failed == 0 && !mark.to().isEmpty() && mark.to().equals(latest);
     }
 
     /** 利用者の data が無いと証明できるか。読めない時は証明できない（{@code false}）。 */
-    private static boolean noData(Connection connection, DatabaseKind kind) {
+    static boolean noData(Connection connection, DatabaseKind kind) {
         try {
             if (kind == DatabaseKind.JOURNAL) {
                 return empty(connection, "pj_head") && empty(connection, "pj_event");
             }
             // app が一度も動いておらず（起動のたびに instance の記録を書く）、利用者が初期管理者だけで、初回の login の前であること
-            return empty(connection, BackupQuiesceRunningInstances.TABLE) && (!DatabaseChecks.tableExists(connection, "sys_user")
-                    || MigratorConnections.count(connection, "SELECT COUNT(*) FROM sys_user WHERE NOT (username = 'admin' "
-                    + "AND (password_change_required = 1 OR password = 'admin123'))") == 0);
+            if (!empty(connection, BackupQuiesceRunningInstances.TABLE)) {
+                return false;
+            }
+            if (!DatabaseChecks.tableExists(connection, "sys_user")) {
+                return true;
+            }
+            // 「初回の login の前」の列は後の版（V186）で加わる。それまでの初期管理者は、公開されている初期の password のまま
+            boolean flag = MigratorConnections.count(connection, "SELECT COUNT(*) FROM information_schema.columns "
+                    + "WHERE table_schema = DATABASE() AND table_name = 'sys_user' AND column_name = 'password_change_required'") > 0;
+            return MigratorConnections.count(connection, "SELECT COUNT(*) FROM sys_user WHERE NOT (COALESCE(username, '') = 'admin' AND "
+                    + (flag ? "(COALESCE(password_change_required, 0) = 1 OR " : "(") + "COALESCE(password, '') = 'admin123'))") == 0;
         } catch (SQLException | RuntimeException unreadable) {
             return false;
         }
