@@ -230,12 +230,6 @@ class PrivacyContinuityLockOrderMySqlTest {
                     new PrivacyDsarSettingSource.Database(holder), oidc, permissionGroupMapper, userPermissionGroupMapper,
                     identityProviderMapper, registry);
             validator.setEnablementStateReader(reader);
-            PrivacyJournalStartupVerifier journal = mock(PrivacyJournalStartupVerifier.class);
-            PrivacyJournalStartupVerifier.Result available = new PrivacyJournalStartupVerifier.Result(
-                    PrivacyJournalStartupVerifier.Availability.AVAILABLE, List.of());
-            when(journal.reverify()).thenReturn(available);
-            when(journal.enablementResult()).thenReturn(available);
-            validator.setJournalVerifier(journal);
             return validator;
         }
 
@@ -257,6 +251,13 @@ class PrivacyContinuityLockOrderMySqlTest {
         lenient().when(legalEntityContextService.requireTenantId()).thenReturn(TENANT);
         lenient().when(providerClient.requestRevoke(any())).thenReturn(true);
         doReturn(true).when(guard).isActive();
+        // bean の生成の後に注入される実物（Journal は未設定）を差し替える
+        PrivacyJournalStartupVerifier journal = mock(PrivacyJournalStartupVerifier.class);
+        PrivacyJournalStartupVerifier.Result available = new PrivacyJournalStartupVerifier.Result(
+                PrivacyJournalStartupVerifier.Availability.AVAILABLE, List.of());
+        when(journal.reverify()).thenReturn(available);
+        when(journal.enablementResult()).thenReturn(available);
+        validator.setJournalVerifier(journal);
         fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
         Long provider = jdbc.query("SELECT id FROM m_identity_provider WHERE tenant_id = ? AND issuer_uri = ?",
                 rs -> rs.next() ? rs.getLong(1) : null, TENANT, ISSUER);
