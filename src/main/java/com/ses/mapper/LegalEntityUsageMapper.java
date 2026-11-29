@@ -13,6 +13,9 @@ import java.util.List;
  * <p>法人のマスタは無く、{@code m_organization_unit.legal_entity_id} が番号の正本である。組織の番号を付け替えると、付替えの前の
  * 番号を持つ記録（顧客・要員・勤怠・連携等）は法人の境界で見えなくなる（{@code LEGAL_ENTITY_MISMATCH}）ため、全ての組織へ同じ番号を
  * 割り当てる操作（{@code OrganizationLegalEntityService}）が、別の番号の記録が残っていないことをここで確かめる。</p>
+ *
+ * <p>番号の列を持つ表を migration で足した時は、{@code countOtherLegalEntity} に足すか、数えない理由を
+ * {@code LegalEntityUsageInventoryTest} に書く（試験が migration を走査して突き合わせる）。</p>
  */
 @Mapper
 public interface LegalEntityUsageMapper {
@@ -69,6 +72,16 @@ public interface LegalEntityUsageMapper {
                WHERE legal_entity_id <> #{legalEntityId}
               UNION ALL SELECT 'ACCOUNT', COUNT(*) FROM t_external_account_reference
                WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'ASSET', COUNT(*) FROM m_asset
+               WHERE deleted_flag = 0 AND owner_company_id <> #{legalEntityId}
+              UNION ALL SELECT 'DOCUMENT', COUNT(*) FROM t_document
+               WHERE deleted_flag = 0 AND legal_entity_id <> '' AND legal_entity_id <> CONCAT('', #{legalEntityId})
+              UNION ALL SELECT 'IMPORT', COUNT(*) FROM t_import_job
+               WHERE legal_entity_id <> '' AND legal_entity_id <> CONCAT('', #{legalEntityId})
+              UNION ALL SELECT 'AI', COUNT(*) FROM t_ai_recommendation_run
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'RETENTION', COUNT(*) FROM m_retention_policy
+               WHERE status IN ('CANDIDATE', 'CURRENT') AND legal_entity_id <> #{legalEntityId}
             ) usages
             GROUP BY category
             HAVING SUM(record_count) > 0

@@ -164,6 +164,28 @@ class OrganizationLegalEntityServiceH2Test {
         assertThat(legalEntityOf("m_organization_unit", child.getId())).isEqualTo(1L);
     }
 
+    /** ENT-UI-B P2-3: 資産の所有法人・文書（文字の番号）も「別の番号の記録」に数える。 */
+    @Test
+    void 資産と文書に別の番号が付いていれば割り当てられない() {
+        jdbc.update("INSERT INTO m_asset (asset_tag, asset_name, category, owner_company_id) VALUES (?, '別法人の資産', 'PC', 7)",
+                "ENTUIB-" + System.nanoTime());
+        jdbc.update("INSERT INTO t_document (tenant_id, legal_entity_id, document_type, direction) "
+                + "VALUES ('default', '7', 'CONTRACT', 'IN')");
+        jdbc.update("INSERT INTO t_document (tenant_id, legal_entity_id, document_type, direction) "
+                + "VALUES ('default', '1', 'CONTRACT', 'IN')");
+
+        LegalEntityAssignmentPreview preview = service.preview(1L);
+
+        assertThat(preview.otherRecords()).anySatisfy(row -> {
+            assertThat(row.getCategory()).isEqualTo("ASSET");
+            assertThat(row.getRecordCount()).isEqualTo(1L);
+        }).anySatisfy(row -> {
+            assertThat(row.getCategory()).isEqualTo("DOCUMENT");
+            assertThat(row.getRecordCount()).isEqualTo(1L);
+        });
+        assertCode(() -> service.assign(request(preview)), 409, "error.organization.legalEntity.inUse");
+    }
+
     @Test
     void 同じ番号にするとコードと期間が重なる組織があれば割り当てられない() {
         organizationService.save(organization("HQ", null, 5L));

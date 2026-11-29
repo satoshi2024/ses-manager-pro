@@ -181,7 +181,12 @@
             ATTENDANCE: 'organization.legalEntity.record.attendance',
             CALENDAR: 'organization.legalEntity.record.calendar',
             INTEGRATION: 'organization.legalEntity.record.integration',
-            ACCOUNT: 'organization.legalEntity.record.account'
+            ACCOUNT: 'organization.legalEntity.record.account',
+            ASSET: 'organization.legalEntity.record.asset',
+            DOCUMENT: 'organization.legalEntity.record.document',
+            IMPORT: 'organization.legalEntity.record.importJob',
+            AI: 'organization.legalEntity.record.ai',
+            RETENTION: 'organization.legalEntity.record.retention'
         };
         return message(keys[category] || 'organization.legalEntity.record.other', category);
     }
