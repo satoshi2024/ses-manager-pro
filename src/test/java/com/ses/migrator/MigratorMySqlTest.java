@@ -1,8 +1,6 @@
 package com.ses.migrator;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.ses.test.MySQLContainer;
 import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.BeforeAll;
@@ -31,14 +29,15 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 移行用の image の main を class から別の process で動かし、実 MySQL で確かめる。server は本番（RDS）と同じ条件にする: binlog 有効・
- * {@code log_bin_trust_function_creators=1}・日本時間・root でない 14 の権限の利用者・{@code sslMode=VERIFY_IDENTITY}
- * （他の実 MySQL の試験は root・{@code --skip-log-bin} で、この条件を確かめていなかった）。
+ * {@code log_bin_trust_function_creators=1}・日本時間・{@code require_secure_transport}・root でない 14 の権限の利用者・
+ * {@code sslMode=VERIFY_IDENTITY}（他の実 MySQL の試験は root・{@code --skip-log-bin} で、この条件を確かめていなかった）。
  *
  * <p>全ての実行の出力に、hash・平文・接続の password が、値・base64・URL・16進のどの形でも出ないことを確かめる。
  * 納品する JAR そのもの（JAR の中の JAR から Java の変更を見つけること・SIGTERM）は、CI の {@code release-artifact-guard} の
@@ -53,6 +52,7 @@ class MigratorMySqlTest {
     private static final String JOURNAL_PRIVILEGES = "CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE";
     private static final String APPLICATION_CHARSET = "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci";
     private static final String JOURNAL_CHARSET = "CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin";
+    private static final String EMPTY_TITLE = "schema に何も無い（table・view・trigger・routine が 0）";
     private static final BCryptPasswordEncoder BCRYPT = new BCryptPasswordEncoder();
 
     private static final MigratorTestTls TLS = tls();
@@ -95,7 +95,7 @@ class MigratorMySqlTest {
                     .withCopyToContainer(Transferable.of(TLS.serverCertificate(), 0644), "/ses-tls/server-cert.pem")
                     .withCopyToContainer(Transferable.of(TLS.serverKey(), 0644), "/ses-tls/server-key.pem")
                     .withCommand("--log-bin=ses-bin", "--log-bin-trust-function-creators=1", "--innodb-flush-log-at-trx-commit=1",
-                            "--sync-binlog=1", "--innodb-doublewrite=OFF", "--ssl-ca=/ses-tls/ca.pem",
+                            "--sync-binlog=1", "--innodb-doublewrite=OFF", "--innodb-print-all-deadlocks=1", "--ssl-ca=/ses-tls/ca.pem",
                             "--ssl-cert=/ses-tls/server-cert.pem", "--ssl-key=/ses-tls/server-key.pem")
                     .withStartupTimeout(Duration.ofMinutes(10))
                     .withStartupAttempts(3);
@@ -105,24 +105,31 @@ class MigratorMySqlTest {
     }
 
     @BeforeAll
-    static void 日本時間にする() throws Exception {
-        // 時刻帯の表は初期化の後に入るため、起動の引数ではなく後から設定する
-        root(MYSQL, "SET GLOBAL time_zone = 'Asia/Tokyo'");
-        root(JOURNAL, "SET GLOBAL time_zone = 'Asia/Tokyo'");
+    static void 本番と同じserverの設定にする() throws Exception {
+        for (MySQLContainer<?> server : List.of(MYSQL, JOURNAL)) {
+            // 時刻帯の表は初期化の後に入り、Testcontainers の起動の確認は TLS を使わないため、起動の引数ではなく後から設定する
+            root(server, "SET GLOBAL time_zone = 'Asia/Tokyo'", "SET GLOBAL require_secure_transport = ON");
+        }
     }
 
     // ---- 作成・事後の確認・更新
 
     @Test
-    @Timeout(value = 900, unit = TimeUnit.SECONDS)
+    @Timeout(value = 1100, unit = TimeUnit.SECONDS)
     void 初回の作成と事後の確認と更新を本番と同じ条件で行い失敗の条件を全て拒む() throws Exception {
         Target target = target("ses_main", APPLICATION_CHARSET, PRIVILEGES);
         root(MYSQL, "CREATE USER 'app_ses_main'@'%' IDENTIFIED BY '" + appPassword + "' REQUIRE SSL",
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON ses_main.* TO 'app_ses_main'@'%'");
+        Target withApp = target.plain(plain).with(MigratorEnvironment.APP_PASSWORD, appPassword);
+
+        // app 用の利用者の誤りは、取り消せない変更の前に見つける
+        for (Target wrong : List.of(withApp.with(MigratorEnvironment.APP_PASSWORD, MigratorApplicationTest.secret()))) {
+            refused(3, wrong, "migrate", "--mode=fresh", "--app-user=app_ses_main");
+            assertEmpty("ses_main");
+        }
 
         // 初回の作成（平文の password を渡す）
-        MigratorProcess.Result created = run(target.plain(plain).with(MigratorEnvironment.APP_PASSWORD, appPassword),
-                "migrate", "--mode=fresh", "--app-user=app_ses_main");
+        MigratorProcess.Result created = run(withApp, "migrate", "--mode=fresh", "--app-user=app_ses_main");
         assertExit(0, created);
         JsonNode evidence = created.evidence();
         long versioned = count("SELECT COUNT(*) FROM ses_main.flyway_schema_history WHERE version IS NOT NULL AND success = 1");
@@ -142,7 +149,13 @@ class MigratorMySqlTest {
         assertThat(evidence.path("schema").path("tables").asLong()).isGreaterThan(100);
         assertThat(evidence.path("schema").path("routines").asLong()).isZero();
         assertThat(evidence.path("schema").path("views").asLong()).isZero();
-        assertThat(phases(evidence)).contains("before", "after");
+        assertThat(MigratorProcess.checks(created.output())).as("検査は1項目1行").hasSizeGreaterThan(80)
+                .anyMatch(check -> check.path("phase").asText().equals("before")).anyMatch(check -> check.path("phase").asText().equals("after"))
+                .noneMatch(check -> check.path("ok").asBoolean(false) && check.path("title").asText().contains("event"));
+        assertThat(created.evidence().path("checks").path("total").asInt()).isEqualTo(MigratorProcess.checks(created.output()).size());
+        assertThat(created.output().lines().mapToInt(line -> line.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).max().orElseThrow())
+                .as("log の基盤が切る長さの行が無い").isLessThan(16_000);
+        assertThat(comment("ses_main")).as("事後の確認まで合格したら、作業の印を消して元に戻す").isEmpty();
         assertThat(count("SELECT COUNT(*) FROM ses_main.flyway_schema_history WHERE version = '74.3' AND type = 'JDBC' AND success = 1"))
                 .as("Java の変更").isEqualTo(1);
         assertThat(BCRYPT.matches(plain, text("SELECT password FROM ses_main.sys_user WHERE username = 'admin'")))
@@ -150,87 +163,215 @@ class MigratorMySqlTest {
         assertThat(text("SELECT password_change_required FROM ses_main.sys_user WHERE username = 'admin'")).isIn("1", "true");
         assertThat(text("SELECT GROUP_CONCAT(DISTINCT definer) FROM information_schema.triggers WHERE trigger_schema = 'ses_main'"))
                 .isEqualTo("mig_ses_main@%");
+        assertExit(0, run(withApp, "verify", "--mode=fresh", "--app-user=app_ses_main"));
 
-        // 事後の確認だけ・2回目の初回の作成
-        assertExit(0, run(target.plain(plain).with(MigratorEnvironment.APP_PASSWORD, appPassword), "verify", "--mode=fresh",
-                "--app-user=app_ses_main"));
-        MigratorProcess.Result again = run(target.hash(hash), "migrate", "--mode=fresh");
-        assertExit(3, again);
-        assertThat(failedTitles(again)).containsExactly("schema に何も無い（table・view・trigger・routine・event が 0）");
-        assertThat(again.evidence().path("recovery").path("changedByThisRun").asBoolean(true)).isFalse();
+        // 作成済みの DB への誤った初回の作成: 削除へ誘わない
+        MigratorProcess.Result again = refused(3, target.hash(hash), "migrate", "--mode=fresh");
+        assertThat(failedTitles(again)).containsExactly(EMPTY_TITLE);
+        JsonNode recovery = again.evidence().path("recovery");
+        assertThat(recovery.path("changedByThisRun").asBoolean(true)).isFalse();
+        assertThat(recovery.path("recreateSchema").asBoolean(true)).isFalse();
+        assertThat(recovery.path("rerunAsIs").asBoolean(true)).isFalse();
+        assertThat(recovery.path("next").asText()).contains("作成済みです。削除しないでください").contains("--from-version=" + latest);
+        assertThat(again.output()).doesNotContain("schema を削除し、", "同じ命令を実行し直");
 
-        // app 用の利用者の権限の過不足は事後の確認で不合格
+        // app 用の利用者の権限の過不足は事後の確認でも不合格
         root(MYSQL, "GRANT CREATE ON ses_main.* TO 'app_ses_main'@'%'");
-        assertExit(7, run(target.plain(plain).with(MigratorEnvironment.APP_PASSWORD, appPassword), "verify", "--mode=fresh",
-                "--app-user=app_ses_main"));
-        root(MYSQL, "REVOKE CREATE ON ses_main.* FROM 'app_ses_main'@'%'");
-        assertExit(7, run(target.plain(plain).with(MigratorEnvironment.APP_PASSWORD, MigratorApplicationTest.secret()), "verify",
-                "--mode=fresh", "--app-user=app_ses_main"));
+        try {
+            refused(7, withApp, "verify", "--mode=fresh", "--app-user=app_ses_main");
+        } finally {
+            root(MYSQL, "REVOKE CREATE ON ses_main.* FROM 'app_ses_main'@'%'");
+        }
 
         // 更新: 適用するものが無い更新は 0 件で成功し、初期管理者を変えない（hash を渡す・平文を渡す・何も渡さない）
         String adminHash = text("SELECT password FROM ses_main.sys_user WHERE username = 'admin'");
-        for (Map<String, String> environment : List.of(target.hash(hash).values(), target.plain(plain).values(), target.values())) {
+        for (Target environment : List.of(target.hash(hash), target.plain(plain), target)) {
             MigratorProcess.Result upgraded = run(environment, "migrate", "--mode=upgrade", "--from-version=" + latest);
             assertExit(0, upgraded);
             assertThat(upgraded.evidence().path("schema").path("appliedVersioned").asLong()).isZero();
             assertThat(text("SELECT password FROM ses_main.sys_user WHERE username = 'admin'")).isEqualTo(adminHash);
+            assertThat(comment("ses_main")).isEmpty();
         }
-        MigratorProcess.Result same = run(target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest);
-        assertExit(0, same);
+        assertExit(0, run(target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest));
         MigratorProcess.Result idempotent = run(target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest);
         assertExit(0, idempotent);
         assertThat(idempotent.evidence().path("schema").path("appliedRepeatable").asLong()).as("同じ hash なら 0 件").isZero();
 
         refusedUpgrades(target, latest);
-        failedVerifications(target);
+        failedVerifications(target, latest);
+        unfinishedMarks(target, latest);
+        lostConnection(target, latest);
         failedUpgrade(target, latest);
     }
 
     /** 更新の前の条件: 版の違い・記録の異常・app の稼働・初期管理者の初期の状態。どれも何も変えない。 */
     private void refusedUpgrades(Target target, String latest) throws Exception {
-        assertExit(3, run(target.hash(hash), "migrate", "--mode=upgrade", "--from-version=1"));
+        String from = "--from-version=" + latest;
+        MigratorProcess.Result newer = refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=1");
+        assertThat(newer.evidence().path("recovery").path("rerunAsIs").asBoolean(true)).isFalse();
+        assertThat(newer.evidence().path("recovery").path("next").asText()).contains("--from-version を DB に合わせて書き換えて続けず");
 
-        root(MYSQL, "UPDATE ses_main.flyway_schema_history SET checksum = checksum + 1 WHERE version = '2'");
-        assertThat(failedTitles(refused(3, target.hash(hash).values(), "migrate", "--mode=upgrade", "--from-version=" + latest)))
-                .singleElement().asString().startsWith("適用の記録が成功だけで");
-        assertExit(7, run(target.values(), "verify", "--mode=upgrade"));
-        root(MYSQL, "UPDATE ses_main.flyway_schema_history SET checksum = checksum - 1 WHERE version = '2'");
-
-        root(MYSQL, "INSERT INTO ses_main.flyway_schema_history (installed_rank, version, description, type, script, checksum, installed_by, "
-                + "execution_time, success) VALUES (90001, '9998', 'x', 'SQL', 'V9998__x.sql', 1, 'x', 1, 1)");
-        refused(3, target.hash(hash).values(), "migrate", "--mode=upgrade", "--from-version=" + latest);
-        root(MYSQL, "UPDATE ses_main.flyway_schema_history SET success = 0 WHERE installed_rank = 90001");
-        refused(3, target.hash(hash).values(), "migrate", "--mode=upgrade", "--from-version=" + latest);
-        root(MYSQL, "DELETE FROM ses_main.flyway_schema_history WHERE installed_rank = 90001");
+        String history = "ses_main.flyway_schema_history";
+        around(MYSQL, "UPDATE " + history + " SET checksum = checksum + 1 WHERE version = '2'",
+                "UPDATE " + history + " SET checksum = checksum - 1 WHERE version = '2'", () -> {
+                    assertThat(failedTitles(refused(3, target.hash(hash), "migrate", "--mode=upgrade", from)))
+                            .singleElement().asString().startsWith("適用の記録が成功だけで");
+                    refused(7, target, "verify", "--mode=upgrade");
+                });
+        around(MYSQL, "INSERT INTO " + history + " (installed_rank, version, description, type, script, checksum, installed_by, "
+                + "execution_time, success) VALUES (90001, '9998', 'x', 'SQL', 'V9998__x.sql', 1, 'x', 1, 1)",
+                "DELETE FROM " + history + " WHERE installed_rank = 90001", () -> {
+                    refused(3, target.hash(hash), "migrate", "--mode=upgrade", from);
+                    root(MYSQL, "UPDATE " + history + " SET success = 0 WHERE installed_rank = 90001");
+                    // 失敗の記録があり、app が一度も動いていない（data が無いと証明できる）時だけ、作り直しを案内する
+                    MigratorProcess.Result unused = refused(3, target.hash(hash), "migrate", "--mode=upgrade", from);
+                    assertThat(unused.evidence().path("recovery").path("recreateSchema").asBoolean()).isTrue();
+                    around(MYSQL, "UPDATE ses_main.sys_user SET password_change_required = 0 WHERE username = 'admin'",
+                            "UPDATE ses_main.sys_user SET password_change_required = 1 WHERE username = 'admin'", () -> {
+                                MigratorProcess.Result used = refused(3, target.hash(hash), "migrate", "--mode=upgrade", from);
+                                assertThat(used.evidence().path("recovery").path("recreateSchema").asBoolean(true)).isFalse();
+                                assertThat(used.evidence().path("recovery").path("next").asText()).contains("snapshot から DB を戻して");
+                                assertThat(used.output()).doesNotContain("schema を削除し、");
+                            });
+                });
 
         // 版の抜け（適用済みの最新より前に、適用されていない変更がある）
         Path gap = extraMigrations("gap", Map.of("V50_5__gap.sql", "CREATE TABLE migrator_gap (id INT);\n"));
-        assertExit(3, process(target.hash(hash).values()).classPath(gap).run("migrate", "--mode=upgrade", "--from-version=" + latest));
+        assertExit(3, process(target.hash(hash)).classPath(gap).run(target.args("migrate", "--mode=upgrade", from)));
         assertThat(count("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'ses_main' "
                 + "AND table_name = 'migrator_gap'")).as("何も変えない").isZero();
 
         // app の稼働
-        String instance = "INSERT INTO ses_main.sys_backup_quiesce_instance (instance_id, host_name, db_client_host, db_connection_id, "
+        String instances = "ses_main.sys_backup_quiesce_instance";
+        around(MYSQL, "INSERT INTO " + instances + " (instance_id, host_name, db_client_host, db_connection_id, "
                 + "app_commit, protocol_version, poll_interval_ms, heartbeat_interval_ms, fence_after_ms, max_hold_checkpoint_ms, "
                 + "max_hold_full_ms, scheduling_enabled, status, gate_state, started_at, last_beat_at) VALUES "
-                + "('00000000-0000-0000-0000-000000000001', 'h', 'h', 1, 'x', 1, 1, 1, 1, 1, 1, 1, 'RUNNING', 'OPEN', UTC_TIMESTAMP(6), ";
-        root(MYSQL, instance + "UTC_TIMESTAMP(6))");
-        assertThat(failedTitles(refused(3, target.hash(hash).values(), "migrate", "--mode=upgrade", "--from-version=" + latest)))
-                .containsExactly("app の全ての instance が止まっている");
-        root(MYSQL, "UPDATE ses_main.sys_backup_quiesce_instance SET gate_state = 'DISABLED'");
-        refused(3, target.hash(hash).values(), "migrate", "--mode=upgrade", "--from-version=" + latest);
-        root(MYSQL, "UPDATE ses_main.sys_backup_quiesce_instance SET status = 'STOPPED', gate_state = 'SHUTDOWN'");
-        assertExit(0, run(target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest));
-        root(MYSQL, "UPDATE ses_main.sys_backup_quiesce_instance SET status = 'RUNNING', "
-                + "last_beat_at = UTC_TIMESTAMP(6) - INTERVAL 301 SECOND");
-        assertExit(0, run(target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest));
-        root(MYSQL, "DELETE FROM ses_main.sys_backup_quiesce_instance");
+                + "('00000000-0000-0000-0000-000000000001', 'h', 'h', 1, 'x', 1, 1, 1, 1, 1, 1, 1, 'RUNNING', 'OPEN', UTC_TIMESTAMP(6), "
+                + "UTC_TIMESTAMP(6))", "DELETE FROM " + instances, () -> {
+                    assertThat(failedTitles(refused(3, target.hash(hash), "migrate", "--mode=upgrade", from)))
+                            .containsExactly("app の全ての instance が止まっている");
+                    root(MYSQL, "UPDATE " + instances + " SET gate_state = 'DISABLED', last_beat_at = UTC_TIMESTAMP(6)");
+                    refused(3, target.hash(hash), "migrate", "--mode=upgrade", from);
+                    root(MYSQL, "UPDATE " + instances + " SET status = 'STOPPED', gate_state = 'SHUTDOWN'");
+                    assertExit(0, run(target.hash(hash), "migrate", "--mode=upgrade", from));
+                    root(MYSQL, "UPDATE " + instances + " SET status = 'RUNNING', last_beat_at = UTC_TIMESTAMP(6) - INTERVAL 301 SECOND");
+                    assertExit(0, run(target.hash(hash), "migrate", "--mode=upgrade", from));
+                });
 
         // 初期管理者が初期の状態なら、password を渡さない更新は拒む
         String adminHash = text("SELECT password FROM ses_main.sys_user WHERE username = 'admin'");
-        root(MYSQL, "UPDATE ses_main.sys_user SET password = 'admin123' WHERE username = 'admin'");
-        refused(4, target.values(), "migrate", "--mode=upgrade", "--from-version=" + latest);
-        root(MYSQL, "UPDATE ses_main.sys_user SET password = '" + adminHash + "' WHERE username = 'admin'");
+        around(MYSQL, "UPDATE ses_main.sys_user SET password = 'admin123' WHERE username = 'admin'",
+                "UPDATE ses_main.sys_user SET password = '" + adminHash + "' WHERE username = 'admin'",
+                () -> refused(4, target, "migrate", "--mode=upgrade", from));
+    }
+
+    /** 事後の確認: 1つでも違えば 7。実測に秘密の値を出さない。 */
+    private void failedVerifications(Target target, String latest) throws Exception {
+        String adminHash = text("SELECT password FROM ses_main.sys_user WHERE username = 'admin'");
+        String restore = "UPDATE ses_main.sys_user SET password = '" + adminHash + "' WHERE username = 'admin'";
+        around(MYSQL, "UPDATE ses_main.sys_user SET password = 'admin123' WHERE username = 'admin'", restore, () -> {
+            MigratorProcess.Result published = refused(7, target, "verify", "--mode=upgrade");
+            assertThat(failedTitles(published)).contains("公開されている初期の password を持つ利用者がいない",
+                    "全ての利用者の password が hash で保存されている");
+            String plaintext = MigratorApplicationTest.secret();
+            root(MYSQL, "UPDATE ses_main.sys_user SET password = '" + plaintext + "' WHERE username = 'admin'");
+            MigratorApplicationTest.assertNoSecret(refused(7, target, "verify", "--mode=fresh").output(), plaintext);
+        });
+        around(MYSQL, "CREATE PROCEDURE ses_main.leftover() SELECT 1", "DROP PROCEDURE ses_main.leftover", () -> {
+            assertThat(failedTitles(refused(7, target, "verify", "--mode=upgrade"))).containsExactly("作業用の procedure が残っていない");
+            // 更新の後の確認の不合格: 変更は終わっているので、直して verify を合格させるまで次の更新を始めない。snapshot からは戻させない
+            MigratorProcess.Result unverified = refused(7, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest);
+            assertThat(unverified.evidence().path("recovery").path("next").asText()).contains("verify を実行し直し").contains("schema を削除しないで");
+            assertThat(comment("ses_main")).startsWith("SES_MIGRATOR|upgrade|APPLIED|" + latest);
+            MigratorProcess.Result blocked = refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest);
+            assertThat(blocked.evidence().path("recovery").path("next").asText()).contains("verify").contains("snapshot からも戻さず");
+        });
+        assertExit(0, run(target, "verify", "--mode=upgrade"));
+        assertThat(comment("ses_main")).as("事後の確認が合格したら印を消す").isEmpty();
+
+        // 変更に使う利用者の外が作った trigger
+        around(MYSQL, "CREATE TRIGGER ses_main.foreign_definer BEFORE INSERT ON ses_main.m_customer FOR EACH ROW SET @x = 1",
+                "DROP TRIGGER ses_main.foreign_definer", () -> assertThat(failedTitles(refused(7, target, "verify", "--mode=upgrade")))
+                        .contains("trigger の件数がこの製品の件数と同じ", "全ての trigger の所有者が、変更に使う利用者と同じ"));
+
+        // 業務の data は、初回の確認（fresh）では不合格、更新の後の確認（upgrade）では問わない
+        around(MYSQL, "UPDATE ses_main.m_organization_unit SET code = 'CHANGED' WHERE code = 'LEGACY'",
+                "UPDATE ses_main.m_organization_unit SET code = 'LEGACY' WHERE code = 'CHANGED'", () -> {
+                    assertThat(failedTitles(refused(7, target, "verify", "--mode=fresh"))).containsExactly("組織は既存 data の移行用の1件だけ");
+                    assertExit(0, run(target, "verify", "--mode=upgrade"));
+                });
+        assertExit(0, run(target, "verify", "--mode=upgrade"));
+    }
+
+    /** 強制終了（失敗の行が残らない）の跡: 印だけが残る。更新も事後の確認も合格させず、snapshot から戻すことだけを案内する。 */
+    private void unfinishedMarks(Target target, String latest) throws Exception {
+        around(MYSQL, "ALTER TABLE ses_main.flyway_schema_history COMMENT = 'SES_MIGRATOR|upgrade|APPLYING|1|元の注記'",
+                "ALTER TABLE ses_main.flyway_schema_history COMMENT = ''", () -> {
+                    for (String[] args : new String[][]{{"migrate", "--mode=upgrade", "--from-version=" + latest}, {"migrate", "--mode=fresh"}}) {
+                        MigratorProcess.Result result = refused(3, target.hash(hash), args);
+                        JsonNode recovery = result.evidence().path("recovery");
+                        assertThat(recovery.path("next").asText()).contains("前の更新が終わっていません").contains("snapshot から DB を戻して");
+                        assertThat(recovery.path("rerunAsIs").asBoolean(true)).isFalse();
+                        assertThat(recovery.path("recreateSchema").asBoolean(true)).isFalse();
+                        assertThat(result.output()).doesNotContain("schema を削除し、", "同じ命令を実行し直");
+                    }
+                    MigratorProcess.Result verified = refused(7, target, "verify", "--mode=upgrade");
+                    assertThat(failedTitles(verified)).containsExactly("DB の変更が途中で終わっていない");
+                    assertThat(comment("ses_main")).as("途中の印は、確認では消さない").startsWith("SES_MIGRATOR|upgrade|APPLYING");
+                });
+        // 適用が終わった印は、事後の確認の合格で、元の comment へ戻す
+        around(MYSQL, "ALTER TABLE ses_main.flyway_schema_history COMMENT = 'SES_MIGRATOR|fresh|APPLIED||元の ''注記'' | \\\\ 2'",
+                "ALTER TABLE ses_main.flyway_schema_history COMMENT = ''", () -> {
+                    assertExit(0, run(target, "verify", "--mode=upgrade"));
+                    assertThat(comment("ses_main")).isEqualTo("元の '注記' | \\ 2");
+                    // 元の comment は、更新の印の後でも保つ
+                    assertExit(0, run(target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest));
+                    assertThat(comment("ses_main")).isEqualTo("元の '注記' | \\ 2");
+                });
+    }
+
+    /**
+     * 更新の途中で、適用の記録を書く接続が切れる（root から KILL する）。変更（DDL）は確定しているのに、成功の行も失敗の行も残らない。
+     * 「変わっていない」「同じ命令を実行し直す」と言わず、印が残って次の更新を止める。
+     */
+    private void lostConnection(Target target, String latest) throws Exception {
+        Path slow = extraMigrations("slow", Map.of("V99990__slow.sql", "CREATE TABLE migrator_kill (id INT);\nSELECT SLEEP(20);\n"));
+        MigratorProcess process = process(target.hash(hash)).classPath(slow);
+        Process running = process.start(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
+        CompletableFuture<String> output = process.read(running);
+        String sleeping = "SELECT COUNT(*) FROM information_schema.processlist WHERE user = 'mig_ses_main' AND info LIKE 'SELECT SLEEP%'";
+        for (int attempt = 0; attempt < 600 && count(sleeping) == 0 && running.isAlive(); attempt++) {
+            Thread.sleep(100);
+        }
+        assertThat(count(sleeping)).as("変更の実行中\n" + (running.isAlive() ? "" : output.join())).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM performance_schema.variables_by_thread v JOIN performance_schema.threads t "
+                + "ON t.thread_id = v.thread_id WHERE t.processlist_user = 'mig_ses_main' AND v.variable_name = 'wait_timeout' "
+                + "AND v.variable_value <> '86400'")).as("変更の間の接続は、server に切られないように長くしてある").isZero();
+        List<String> idle = column("SELECT id FROM information_schema.processlist WHERE user = 'mig_ses_main' AND command = 'Sleep'");
+        assertThat(idle).as("適用の記録を書く接続と lock の接続").hasSizeGreaterThanOrEqualTo(2);
+        for (String id : idle) {
+            root(MYSQL, "KILL " + id);
+        }
+
+        MigratorProcess.Result lost = process.await(running, output);
+
+        try {
+            assertExit(6, lost);
+            assertThat(count("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'ses_main' "
+                    + "AND table_name = 'migrator_kill'")).as("変更は確定している").isEqualTo(1);
+            assertThat(count("SELECT COUNT(*) FROM ses_main.flyway_schema_history WHERE version = '99990'")).as("記録は残らない").isZero();
+            JsonNode recovery = lost.evidence().path("recovery");
+            assertThat(recovery.path("changedByThisRun").isNull()).isTrue();
+            assertThat(recovery.path("rerunAsIs").asBoolean(true)).isFalse();
+            assertThat(recovery.path("recreateSchema").asBoolean(true)).isFalse();
+            assertThat(recovery.path("startedMigrations").asInt()).isEqualTo(1);
+            assertThat(recovery.path("next").asText()).contains("snapshot");
+            assertThat(comment("ses_main")).startsWith("SES_MIGRATOR|upgrade|APPLYING|" + latest);
+            MigratorProcess.Result again = refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest);
+            assertThat(again.evidence().path("recovery").path("next").asText()).contains("snapshot から DB を戻して");
+        } finally {
+            root(MYSQL, "DROP TABLE IF EXISTS ses_main.migrator_kill", "ALTER TABLE ses_main.flyway_schema_history COMMENT = ''");
+        }
     }
 
     /** 更新の途中の失敗: 作り直しでもそのままの再実行でもなく、snapshot から戻す。 */
@@ -238,8 +379,8 @@ class MigratorMySqlTest {
         Path extra = extraMigrations("late", Map.of("V99998__late.sql", "CREATE TABLE migrator_late (id INT);\n",
                 "V99999__broken.sql", "SELECT * FROM migrator_no_such_table;\n"));
 
-        MigratorProcess.Result broken = process(target.hash(hash).values()).classPath(extra)
-                .run("migrate", "--mode=upgrade", "--from-version=" + latest);
+        MigratorProcess.Result broken = process(target.hash(hash)).classPath(extra)
+                .run(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
 
         assertExit(6, broken);
         JsonNode recovery = broken.evidence().path("recovery");
@@ -247,48 +388,20 @@ class MigratorMySqlTest {
         assertThat(recovery.path("recreateSchema").asBoolean(true)).isFalse();
         assertThat(recovery.path("rerunAsIs").asBoolean(true)).isFalse();
         assertThat(recovery.path("failedScript").asText()).isEqualTo("V99999__broken.sql");
-        assertThat(recovery.path("next").asText()).contains("snapshot から DB を戻し");
+        assertThat(recovery.path("next").asText()).contains("作業の前に取った snapshot から DB を戻し");
         assertThat(broken.evidence().path("schema").path("appliedVersioned").asInt()).isEqualTo(1);
         assertThat(broken.evidence().path("schema").path("latestVersion").asText()).isEqualTo("99998");
-        // 失敗の記録が残るので、そのままの再実行は拒む
-        refused(3, target.hash(hash).values(), "migrate", "--mode=upgrade", "--from-version=99998");
-    }
-
-    /** 事後の確認: 1つでも違えば 7。実測に秘密の値を出さない。 */
-    private void failedVerifications(Target target) throws Exception {
-        String adminHash = text("SELECT password FROM ses_main.sys_user WHERE username = 'admin'");
-        root(MYSQL, "UPDATE ses_main.sys_user SET password = 'admin123' WHERE username = 'admin'");
-        MigratorProcess.Result published = refused(7, target.values(), "verify", "--mode=upgrade");
-        assertThat(failedTitles(published)).contains("公開されている初期の password を持つ利用者がいない",
-                "全ての利用者の password が hash で保存されている");
-        String plaintext = MigratorApplicationTest.secret();
-        root(MYSQL, "UPDATE ses_main.sys_user SET password = '" + plaintext + "' WHERE username = 'admin'");
-        MigratorProcess.Result unhashed = refused(7, target.values(), "verify", "--mode=fresh");
-        MigratorApplicationTest.assertNoSecret(unhashed.output(), plaintext);
-        root(MYSQL, "UPDATE ses_main.sys_user SET password = '" + adminHash + "' WHERE username = 'admin'");
-
-        root(MYSQL, "CREATE PROCEDURE ses_main.leftover() SELECT 1");
-        assertThat(failedTitles(refused(7, target.values(), "verify", "--mode=upgrade"))).containsExactly("作業用の procedure が残っていない");
-        root(MYSQL, "DROP PROCEDURE ses_main.leftover");
-
-        // 変更に使う利用者の外が作った trigger
-        root(MYSQL, "CREATE TRIGGER ses_main.foreign_definer BEFORE INSERT ON ses_main.m_customer FOR EACH ROW SET @x = 1");
-        assertThat(failedTitles(refused(7, target.values(), "verify", "--mode=upgrade")))
-                .contains("trigger の件数がこの製品の件数と同じ", "全ての trigger の所有者が、変更に使う利用者と同じ");
-        root(MYSQL, "DROP TRIGGER ses_main.foreign_definer");
-
-        // 業務の data は、初回の確認（fresh）では不合格、更新の後の確認（upgrade）では問わない
-        root(MYSQL, "UPDATE ses_main.m_organization_unit SET code = 'CHANGED' WHERE code = 'LEGACY'");
-        assertThat(failedTitles(refused(7, target.values(), "verify", "--mode=fresh"))).containsExactly("組織は既存 data の移行用の1件だけ");
-        assertExit(0, run(target.values(), "verify", "--mode=upgrade"));
-        root(MYSQL, "UPDATE ses_main.m_organization_unit SET code = 'LEGACY' WHERE code = 'CHANGED'");
-        assertExit(0, run(target.values(), "verify", "--mode=upgrade"));
+        assertThat(comment("ses_main")).startsWith("SES_MIGRATOR|upgrade|APPLYING|" + latest);
+        // 失敗の記録と印が残るので、そのままの再実行も、版を書き換えた再実行も拒む
+        for (String from : List.of(latest, "99998")) {
+            refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + from);
+        }
     }
 
     // ---- 変更の前の条件（空の schema。どれも何も変えない）
 
     @Test
-    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    @Timeout(value = 400, unit = TimeUnit.SECONDS)
     void 利用者の権限の過不足とroleと管理用の利用者を拒む() throws Exception {
         Target target = target("ses_grants", APPLICATION_CHARSET, PRIVILEGES);
         String user = "'mig_ses_grants'@'%'";
@@ -307,25 +420,29 @@ class MigratorMySqlTest {
                         "DROP ROLE 'ses_migrator_role'"}}) {
             int apply = change[0].startsWith("CREATE ROLE") ? 2 : 1;
             root(MYSQL, Arrays.copyOfRange(change, 0, apply));
-            MigratorProcess.Result result = refused(3, target.hash(hash).values(), "migrate", "--mode=fresh");
-            assertThat(failedTitles(result)).as(change[apply - 1])
-                    .containsExactly("変更に使う利用者の権限が、決めた 14 の権限とちょうど同じ");
-            root(MYSQL, Arrays.copyOfRange(change, apply, change.length));
+            try {
+                MigratorProcess.Result result = refused(3, target.hash(hash), "migrate", "--mode=fresh");
+                assertThat(failedTitles(result)).as(change[apply - 1])
+                        .containsExactly("変更に使う利用者の権限が、決めた 14 の権限とちょうど同じ");
+                assertThat(failed(result).get(0).path("fix").asText()).as("利用者を消させない（trigger の所有者）").contains("削除・作り直し・改名しないで");
+            } finally {
+                root(MYSQL, Arrays.copyOfRange(change, apply, change.length));
+            }
         }
         // 全ての権限を持つ管理用の利用者（RDS の master に当たる）・app 用の利用者
         root(MYSQL, "CREATE USER 'master_ses_grants'@'%' IDENTIFIED BY '" + appPassword + "'",
                 "GRANT ALL PRIVILEGES ON *.* TO 'master_ses_grants'@'%' WITH GRANT OPTION");
-        refused(3, target.hash(hash).with(MigratorEnvironment.USER, "master_ses_grants").with(MigratorEnvironment.PASSWORD, appPassword)
-                .values(), "migrate", "--mode=fresh");
+        refused(3, target.hash(hash).with(MigratorEnvironment.USER, "master_ses_grants").with(MigratorEnvironment.PASSWORD, appPassword),
+                "migrate", "--mode=fresh");
         root(MYSQL, "CREATE USER 'app_ses_grants'@'%' IDENTIFIED BY '" + appPassword + "'",
                 "GRANT SELECT, INSERT, UPDATE, DELETE ON ses_grants.* TO 'app_ses_grants'@'%'");
-        refused(3, target.hash(hash).with(MigratorEnvironment.USER, "app_ses_grants").with(MigratorEnvironment.PASSWORD, appPassword)
-                .values(), "migrate", "--mode=fresh");
+        refused(3, target.hash(hash).with(MigratorEnvironment.USER, "app_ses_grants").with(MigratorEnvironment.PASSWORD, appPassword),
+                "migrate", "--mode=fresh");
         assertEmpty("ses_grants");
     }
 
     @Test
-    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    @Timeout(value = 400, unit = TimeUnit.SECONDS)
     void 不正なserverの設定と文字集合と空でないschemaを拒み直し方を出す() throws Exception {
         Target target = target("ses_server", APPLICATION_CHARSET, PRIVILEGES);
         String sqlMode = text("SELECT @@GLOBAL.sql_mode");
@@ -334,35 +451,36 @@ class MigratorMySqlTest {
                 {"SET GLOBAL binlog_format = 'MIXED'", "SET GLOBAL binlog_format = 'ROW'", "binlog_format を ROW"},
                 {"SET GLOBAL general_log = 1", "SET GLOBAL general_log = 0", "general_log を 0"},
                 {"SET GLOBAL time_zone = '+00:00'", "SET GLOBAL time_zone = 'Asia/Tokyo'", "time_zone を Asia/Tokyo"},
+                {"SET GLOBAL character_set_server = 'latin1'", "SET GLOBAL character_set_server = 'utf8mb4'", "collation_server を"},
+                {"SET GLOBAL innodb_print_all_deadlocks = 0", "SET GLOBAL innodb_print_all_deadlocks = 1", "innodb_print_all_deadlocks を 1"},
+                {"SET GLOBAL require_secure_transport = 0", "SET GLOBAL require_secure_transport = 1", "require_secure_transport を 1"},
+                {"SET GLOBAL wait_timeout = 600", "SET GLOBAL wait_timeout = 28800", "wait_timeout を 28800"},
+                {"SET GLOBAL sql_require_primary_key = 1", "SET GLOBAL sql_require_primary_key = 0", "sql_require_primary_key を 0"},
+                {"SET GLOBAL init_connect = 'SET SESSION sort_buffer_size = 262144'", "SET GLOBAL init_connect = ''", "init_connect を空"},
                 {"SET GLOBAL sql_mode = 'NO_ENGINE_SUBSTITUTION'", "SET GLOBAL sql_mode = '" + sqlMode + "'", "sql_mode を"},
-                {"SET GLOBAL character_set_server = 'latin1'", "SET GLOBAL character_set_server = 'utf8mb4'", "character_set_server を utf8mb4"},
                 {"SET GLOBAL read_only = 1", "SET GLOBAL read_only = 0", "read replica ではなく"},
                 {"ALTER DATABASE ses_server CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci", "ALTER DATABASE ses_server " + APPLICATION_CHARSET,
                         "COLLATE utf8mb4_unicode_ci"}}) {
-            root(MYSQL, change[0]);
-            try {
-                MigratorProcess.Result result = refused(3, target.hash(hash).values(), "migrate", "--mode=fresh");
-                JsonNode failed = failed(result);
-                assertThat(failed).as(change[0]).hasSize(1);
-                assertThat(failed.get(0).path("fix").asText()).contains(change[2]);
-            } finally {
-                root(MYSQL, change[1]);
-            }
+            around(MYSQL, change[0], change[1], () -> {
+                MigratorProcess.Result result = refused(3, target.hash(hash), "migrate", "--mode=fresh");
+                assertThat(failed(result)).as(change[0]).anyMatch(check -> check.path("fix").asText().contains(change[2]))
+                        .hasSizeLessThanOrEqualTo(2);
+            });
         }
         for (String[] object : new String[][]{
                 {"CREATE TABLE ses_server.left_over (id INT)", "DROP TABLE ses_server.left_over"},
                 {"CREATE VIEW ses_server.left_over AS SELECT 1 AS x", "DROP VIEW ses_server.left_over"},
-                {"CREATE PROCEDURE ses_server.left_over() SELECT 1", "DROP PROCEDURE ses_server.left_over"},
-                {"CREATE TABLE ses_server.flyway_schema_history (installed_rank INT)", "DROP TABLE ses_server.flyway_schema_history"}}) {
-            root(MYSQL, object[0]);
-            MigratorProcess.Result result = refused(3, target.hash(hash).values(), "migrate", "--mode=fresh");
-            assertThat(failedTitles(result)).as(object[0]).containsExactly("schema に何も無い（table・view・trigger・routine・event が 0）");
-            root(MYSQL, object[1]);
+                {"CREATE PROCEDURE ses_server.left_over() SELECT 1", "DROP PROCEDURE ses_server.left_over"}}) {
+            around(MYSQL, object[0], object[1], () -> {
+                MigratorProcess.Result result = refused(3, target.hash(hash), "migrate", "--mode=fresh");
+                assertThat(failedTitles(result)).as(object[0]).containsExactly(EMPTY_TITLE);
+                assertThat(result.evidence().path("recovery").path("next").asText()).contains("削除しないでください").contains("接続先");
+                assertThat(result.evidence().path("recovery").path("recreateSchema").asBoolean(true)).isFalse();
+            });
         }
         // 履歴表の無い schema の更新・空でない schema を「適用済み」と見なさないこと
-        root(MYSQL, "CREATE TABLE ses_server.some_table (id INT)");
-        refused(3, target.hash(hash).values(), "migrate", "--mode=upgrade", "--from-version=9");
-        root(MYSQL, "DROP TABLE ses_server.some_table");
+        around(MYSQL, "CREATE TABLE ses_server.some_table (id INT)", "DROP TABLE ses_server.some_table",
+                () -> refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=9"));
         assertEmpty("ses_server");
     }
 
@@ -370,23 +488,40 @@ class MigratorMySqlTest {
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     void 接続とTLSの失敗と他の作業のlockを拒む() throws Exception {
         Target target = target("ses_connect", APPLICATION_CHARSET, PRIVILEGES);
-        assertExit(8, run(target.hash(hash).with(MigratorEnvironment.PASSWORD, MigratorApplicationTest.secret()), "migrate", "--mode=fresh"));
+        refused(8, target.hash(hash).with(MigratorEnvironment.PASSWORD, MigratorApplicationTest.secret()), "migrate", "--mode=fresh");
         String url = target.values().get(MigratorEnvironment.URL);
-        MigratorProcess.Result untrusted = run(target.hash(hash).with(MigratorEnvironment.URL, url.substring(0, url.indexOf('&'))),
+        MigratorProcess.Result untrusted = refused(8, target.hash(hash).with(MigratorEnvironment.URL, url.substring(0, url.indexOf('&'))),
                 "migrate", "--mode=fresh");
-        assertExit(8, untrusted);
         assertThat(untrusted.evidence().path("message").asText()).contains("通信の暗号化の検証に失敗しました");
-        root(MYSQL, "CREATE DATABASE ses_connect_other");
-        assertExit(8, run(target.hash(hash).with(MigratorEnvironment.URL, url.replace("/ses_connect?", "/ses_connect_other?"))
-                .with(MigratorEnvironment.EXPECTED_SCHEMA, "ses_connect_other"), "migrate", "--mode=fresh"));
-        root(MYSQL, "DROP DATABASE ses_connect_other");
+        // この利用者に見えない schema（host の名前が証明書と違う接続は、CI の verify-migrator-image.sh が確かめる）
+        around(MYSQL, "CREATE DATABASE ses_connect_other", "DROP DATABASE ses_connect_other",
+                () -> refused(8, target.hash(hash).with(MigratorEnvironment.URL, url.replace("/ses_connect?", "/ses_connect_other?"))
+                        .schema("ses_connect_other"), "migrate", "--mode=fresh"));
 
         try (Connection holder = connect(MYSQL); Statement statement = holder.createStatement()) {
             statement.execute("SELECT GET_LOCK('ses_backup_ddl_freeze', 0)");
-            MigratorProcess.Result locked = refused(5, target.hash(hash).values(), "migrate", "--mode=fresh");
+            MigratorProcess.Result locked = refused(5, target.hash(hash), "migrate", "--mode=fresh");
             assertThat(locked.evidence().path("recovery").path("changedByThisRun").asBoolean(true)).isFalse();
+            assertThat(locked.evidence().path("recovery").path("recreateSchema").asBoolean(true)).isFalse();
         }
         assertEmpty("ses_connect");
+
+        // 別の task が初回の作成を実行中（印があり、lock を持っている）。途中の状態を見て、その schema の削除を案内しない
+        around(MYSQL, "CREATE TABLE ses_connect.flyway_schema_history (installed_rank INT PRIMARY KEY, version VARCHAR(50), description VARCHAR(200), "
+                + "type VARCHAR(20), script VARCHAR(1000), checksum INT, installed_by VARCHAR(100), installed_on TIMESTAMP, execution_time INT, "
+                + "success BOOL) COMMENT = 'SES_MIGRATOR|fresh|APPLYING||'", "DROP TABLE ses_connect.flyway_schema_history", () -> {
+                    try (Connection holder = connect(MYSQL); Statement statement = holder.createStatement()) {
+                        statement.execute("SELECT GET_LOCK('ses_backup_ddl_freeze', 0)");
+                        for (String command : List.of("migrate", "verify")) {
+                            MigratorProcess.Result running = refused(5, target.hash(hash), command, "--mode=fresh");
+                            assertThat(running.evidence().path("recovery").path("recreateSchema").asBoolean(true)).isFalse();
+                            assertThat(running.output()).doesNotContain("schema を削除し、", "作り直し");
+                        }
+                    }
+                    // 実行中でなければ（lock が空いている）、終わらなかった初回の作成
+                    assertThat(refused(3, target.hash(hash), "migrate", "--mode=fresh").evidence().path("recovery").path("recreateSchema").asBoolean())
+                            .isTrue();
+                });
     }
 
     // ---- 途中の失敗
@@ -400,7 +535,7 @@ class MigratorMySqlTest {
                         + "INSERT INTO migrator_no_such_table (value) VALUES ('${admin_initial_password_hash}');\n"));
         Target target = target("ses_broken", APPLICATION_CHARSET, PRIVILEGES);
 
-        MigratorProcess.Result broken = process(target.hash(hash).values()).classPath(extra).run("migrate", "--mode=fresh");
+        MigratorProcess.Result broken = process(target.hash(hash)).classPath(extra).run(target.args("migrate", "--mode=fresh"));
 
         assertExit(6, broken);
         JsonNode evidence = broken.evidence();
@@ -416,76 +551,124 @@ class MigratorMySqlTest {
         assertThat(evidence.path("message").asText()).contains("V0_5__broken.sql").contains("code 1146");
         assertThat(broken.output()).doesNotContain("migrator_no_such_table", "INSERT INTO");
         assertClean(broken);
+        assertThat(comment("ses_broken")).startsWith("SES_MIGRATOR|fresh|APPLYING|");
 
-        // そのままの再実行は拒む（空でない）
-        refused(3, target.hash(hash).values(), "migrate", "--mode=fresh");
+        // そのままの再実行は拒む。利用者の data が無いと証明できるので、作り直しを案内する
+        MigratorProcess.Result again = refused(3, target.hash(hash), "migrate", "--mode=fresh");
+        assertThat(again.evidence().path("recovery").path("recreateSchema").asBoolean()).isTrue();
+        assertThat(again.evidence().path("recovery").path("next").asText()).contains("利用者の data はまだ無いので、schema を削除し");
+        // 途中の初回の作成を、更新で続けさせない
+        refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=0.1");
+        // 利用者の data が無いと証明できなければ、同じ形でも削除を言わない（app の instance の記録・初期管理者でない利用者）
+        for (String[] data : new String[][]{
+                {"CREATE TABLE ses_broken.sys_backup_quiesce_instance AS SELECT 1 AS instance_id", "DROP TABLE ses_broken.sys_backup_quiesce_instance"},
+                {"CREATE TABLE ses_broken.sys_user AS SELECT 'user1' AS username, 'x' AS password, 0 AS password_change_required",
+                        "DROP TABLE ses_broken.sys_user"}}) {
+            around(MYSQL, data[0], data[1], () -> {
+                MigratorProcess.Result unknown = refused(3, target.hash(hash), "migrate", "--mode=fresh");
+                assertThat(unknown.evidence().path("recovery").path("recreateSchema").asBoolean(true)).isFalse();
+                assertThat(unknown.output()).doesNotContain("schema を削除し、");
+            });
+        }
 
         // 平文を渡した場合も、process の中で作った hash を含む文の失敗で値を出さない
         Target other = target("ses_broken_plain", APPLICATION_CHARSET, PRIVILEGES);
-        MigratorProcess.Result brokenPlain = process(other.plain(plain).values()).classPath(extra).run("migrate", "--mode=fresh");
-        assertExit(6, brokenPlain);
+        assertExit(6, process(other.plain(plain)).classPath(extra).run(other.args("migrate", "--mode=fresh")));
     }
 
     // ---- 保全の記録の DB（Journal）
 
     @Test
-    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    @Timeout(value = 400, unit = TimeUnit.SECONDS)
     void 保全の記録のDBを別のinstanceに作り条件に合わなければ拒む() throws Exception {
-        Target target = journal("privacy_journal", JOURNAL_PRIVILEGES);
+        Target target = target(JOURNAL, "privacy_journal", JOURNAL_CHARSET, JOURNAL_PRIVILEGES);
         String app = "--app-server-uuid=" + text("SELECT @@server_uuid");
         String own = "--app-server-uuid=" + text(JOURNAL, "SELECT @@server_uuid");
+        String appHost = "--app-db-host=app-db.example";
 
         // 業務の DB と同じ instance・業務の schema・権限の過不足・server の設定
-        assertThat(failedTitles(refused(3, target.values(), "journal", "migrate", "--mode=fresh", own)))
+        assertThat(failedTitles(refused(3, target, "journal", "migrate", "--mode=fresh", own, appHost)))
                 .containsExactly("業務の DB とは別の DB instance");
-        root(JOURNAL, "CREATE TABLE privacy_journal.sys_user (id INT)");
-        assertThat(failedTitles(refused(3, target.values(), "journal", "migrate", "--mode=fresh", app)))
-                .contains("schema に業務の表が無い");
-        root(JOURNAL, "DROP TABLE privacy_journal.sys_user", "GRANT TRIGGER ON privacy_journal.* TO 'mig_privacy_journal'@'%'");
-        refused(3, target.values(), "journal", "migrate", "--mode=fresh", app);
-        root(JOURNAL, "REVOKE TRIGGER ON privacy_journal.* FROM 'mig_privacy_journal'@'%'", "SET GLOBAL sync_binlog = 0");
-        assertThat(failed(refused(3, target.values(), "journal", "migrate", "--mode=fresh", app)).get(0).path("fix").asText())
-                .contains("sync_binlog を 1");
-        root(JOURNAL, "SET GLOBAL sync_binlog = 1", "SET GLOBAL innodb_flush_log_at_trx_commit = 2");
-        refused(3, target.values(), "journal", "migrate", "--mode=fresh", app);
-        root(JOURNAL, "SET GLOBAL innodb_flush_log_at_trx_commit = 1");
-        refused(7, target.values(), "journal", "verify", "--mode=fresh", app);
+        refused(3, target, "journal", "migrate", "--mode=fresh", app, "--app-db-host=" + JOURNAL.getHost());
+        around(JOURNAL, "CREATE TABLE privacy_journal.sys_user (id INT)", "DROP TABLE privacy_journal.sys_user",
+                () -> assertThat(failedTitles(refused(3, target, "journal", "migrate", "--mode=fresh", app, appHost)))
+                        .contains("schema に業務の表が無い"));
+        for (String[] change : new String[][]{
+                {"GRANT TRIGGER ON privacy_journal.* TO 'mig_privacy_journal'@'%'", "REVOKE TRIGGER ON privacy_journal.* FROM 'mig_privacy_journal'@'%'",
+                        "GRANT と REVOKE"},
+                {"SET GLOBAL sync_binlog = 0", "SET GLOBAL sync_binlog = 1", "sync_binlog を 1"},
+                {"SET GLOBAL innodb_flush_log_at_trx_commit = 2", "SET GLOBAL innodb_flush_log_at_trx_commit = 1", "innodb_flush_log_at_trx_commit を 1"}}) {
+            around(JOURNAL, change[0], change[1], () -> assertThat(failed(refused(3, target, "journal", "migrate", "--mode=fresh", app, appHost)))
+                    .singleElement().satisfies(check -> assertThat(check.path("fix").asText()).contains(change[2])));
+        }
+        refused(7, target, "journal", "verify", "--mode=fresh", app, appHost);
         // 業務の命令は、保全の記録の利用者・schema では動かない
-        refused(3, target.hash(hash).values(), "migrate", "--mode=fresh");
+        refused(3, target.hash(hash), "migrate", "--mode=fresh");
 
-        MigratorProcess.Result created = run(target.values(), "journal", "migrate", "--mode=fresh", app);
+        MigratorProcess.Result created = run(target, "journal", "migrate", "--mode=fresh", app, appHost);
         assertExit(0, created);
         assertThat(created.evidence().path("schema").path("latestVersion").asText()).isEqualTo("1");
         assertThat(created.evidence().path("schema").path("tables").asLong()).isEqualTo(6);
+        assertThat(journalComment()).isEmpty();
         assertThat(text(JOURNAL, "SELECT GROUP_CONCAT(table_name ORDER BY table_name) FROM information_schema.tables "
                 + "WHERE table_schema = 'privacy_journal'"))
                 .isEqualTo("flyway_schema_history_privacy_journal,pj_action,pj_command,pj_event,pj_head,pj_lease");
 
-        assertExit(0, run(target.values(), "journal", "verify", "--mode=fresh", app));
-        refused(3, target.values(), "journal", "migrate", "--mode=fresh", app);
-        MigratorProcess.Result upgraded = run(target.values(), "journal", "migrate", "--mode=upgrade", "--from-version=1", app);
+        assertExit(0, run(target, "journal", "verify", "--mode=fresh", app, appHost));
+        refused(3, target, "journal", "migrate", "--mode=fresh", app, appHost);
+        MigratorProcess.Result upgraded = run(target, "journal", "migrate", "--mode=upgrade", "--from-version=1", app, appHost);
         assertExit(0, upgraded);
         assertThat(upgraded.evidence().path("schema").path("appliedVersioned").asLong()).isZero();
+        assertThat(upgraded.evidence().path("schema").path("journalBefore").path("heads").asText()).isEqualTo("0");
+        assertThat(journalComment()).isEmpty();
 
-        root(JOURNAL, "CREATE TABLE privacy_journal.unexpected (id INT)");
-        refused(7, target.values(), "journal", "verify", "--mode=upgrade", app);
-        root(JOURNAL, "DROP TABLE privacy_journal.unexpected");
-        // 記録を始めた後: 初回の確認は不合格、更新の後の確認は問わない
+        around(JOURNAL, "CREATE TABLE privacy_journal.unexpected (id INT)", "DROP TABLE privacy_journal.unexpected",
+                () -> refused(7, target, "journal", "verify", "--mode=upgrade", app, appHost));
+        // 決めた 9 権限では trigger が見えない。在っても「trigger が無い」と合格にせず、確かめていないと書く
+        around(JOURNAL, "CREATE TRIGGER privacy_journal.unseen BEFORE INSERT ON privacy_journal.pj_event FOR EACH ROW SET @x = 1",
+                "DROP TRIGGER privacy_journal.unseen", () -> {
+                    MigratorProcess.Result verified = run(target, "journal", "verify", "--mode=upgrade", app, appHost);
+                    assertExit(0, verified);
+                    List<JsonNode> checks = MigratorProcess.checks(verified.output());
+                    assertThat(checks).noneMatch(check -> check.path("ok").asBoolean(false) && check.toString().contains("trigger"));
+                    assertThat(checks).anyMatch(check -> check.path("ok").isNull() && check.path("observed").asText().contains("trigger・routine・event"));
+                    assertThat(verified.evidence().path("schema").has("triggers")).isFalse();
+                });
+        // 途中の更新の失敗: 戻す前に、記録が増えていないことを確かめさせる
+        Path extra = work.resolve("extra-journal");
+        Files.createDirectories(extra.resolve("db/privacy-journal"));
+        Files.writeString(extra.resolve("db/privacy-journal/V99999__broken.sql"), "SELECT * FROM migrator_no_such_table;\n");
+        MigratorProcess.Result broken = process(target).classPath(extra)
+                .run(target.args("journal", "migrate", "--mode=upgrade", "--from-version=1", app, appHost));
+        assertExit(6, broken);
+        assertThat(broken.evidence().path("recovery").path("next").asText()).contains("保全の記録が増えていないこと").contains("増えていれば戻さずに");
+        assertThat(broken.evidence().path("schema").path("journalAfter")).isEqualTo(broken.evidence().path("schema").path("journalBefore"));
+        assertThat(journalComment()).startsWith("SES_MIGRATOR|upgrade|APPLYING|1");
+        refused(3, target, "journal", "migrate", "--mode=upgrade", "--from-version=1", app, appHost);
+        root(JOURNAL, "DELETE FROM privacy_journal.flyway_schema_history_privacy_journal WHERE success = 0",
+                "ALTER TABLE privacy_journal.flyway_schema_history_privacy_journal COMMENT = ''");
+        // 記録を始めた後: 初回の確認は不合格、更新の後の確認は問わない。失敗した初回の作成とは見なさない
         root(JOURNAL, "INSERT INTO privacy_journal.pj_head (tenant_id, subject_ref, revision, event_hash, held, lease_generation) "
                 + "VALUES ('default', 'x', 1, REPEAT('0', 64), 0, 0)");
-        refused(7, target.values(), "journal", "verify", "--mode=fresh", app);
-        assertExit(0, run(target.values(), "journal", "verify", "--mode=upgrade", app));
+        refused(7, target, "journal", "verify", "--mode=fresh", app, appHost);
+        assertExit(0, run(target, "journal", "verify", "--mode=upgrade", app, appHost));
+        assertThat(refused(3, target, "journal", "migrate", "--mode=fresh", app, appHost).evidence().path("recovery").path("next").asText())
+                .contains("作成済みです。削除しないでください");
     }
 
     // ---- 部品
 
-    /** 接続先と環境変数（変えずに写しを作る）。 */
-    private record Target(Map<String, String> values) {
+    /** 接続先の環境変数と引数（変えずに写しを作る）。 */
+    private record Target(Map<String, String> values, String host, String schema) {
 
         Target with(String name, String value) {
             Map<String, String> copy = new LinkedHashMap<>(values);
             copy.put(name, value);
-            return new Target(copy);
+            return new Target(copy, host, schema);
+        }
+
+        Target schema(String other) {
+            return new Target(values, host, other);
         }
 
         Target hash(String hash) {
@@ -495,14 +678,32 @@ class MigratorMySqlTest {
         Target plain(String plain) {
             return with(MigratorEnvironment.ADMIN_PASSWORD, plain);
         }
+
+        /** 接続するつもりの DB の引数を足す。 */
+        String[] args(String... args) {
+            List<String> all = new ArrayList<>(List.of(args));
+            all.add("--expect-host=" + host);
+            all.add("--expect-schema=" + schema);
+            return all.toArray(String[]::new);
+        }
+    }
+
+    private interface Body {
+        void run() throws Exception;
+    }
+
+    /** 状態を変えて確かめ、失敗しても必ず元へ戻す（順序は乱数なので、他の試験へ残さない）。 */
+    private static void around(MySQLContainer<?> server, String apply, String restore, Body body) throws Exception {
+        root(server, apply);
+        try {
+            body.run();
+        } finally {
+            root(server, restore);
+        }
     }
 
     private Target target(String schema, String charset, String privileges) throws Exception {
         return target(MYSQL, schema, charset, privileges);
-    }
-
-    private Target journal(String schema, String privileges) throws Exception {
-        return target(JOURNAL, schema, JOURNAL_CHARSET, privileges);
     }
 
     private Target target(MySQLContainer<?> server, String schema, String charset, String privileges) throws Exception {
@@ -510,39 +711,24 @@ class MigratorMySqlTest {
                 "CREATE USER 'mig_" + schema + "'@'%' IDENTIFIED BY '" + dbPassword + "' REQUIRE SSL",
                 "GRANT " + privileges + " ON " + schema + ".* TO 'mig_" + schema + "'@'%'");
         Map<String, String> values = new LinkedHashMap<>();
-        values.put(MigratorEnvironment.URL, "jdbc:mysql://" + server.getHost() + ":" + server.getFirstMappedPort() + "/" + schema
-                + "?sslMode=VERIFY_IDENTITY" + TLS.trustParameters() + "&serverTimezone=Asia/Tokyo");
+        String host = server.getHost() + ":" + server.getFirstMappedPort();
+        values.put(MigratorEnvironment.URL, "jdbc:mysql://" + host + "/" + schema + "?sslMode=VERIFY_IDENTITY" + TLS.trustParameters()
+                + "&serverTimezone=Asia/Tokyo");
         values.put(MigratorEnvironment.USER, "mig_" + schema);
         values.put(MigratorEnvironment.PASSWORD, dbPassword);
-        values.put(MigratorEnvironment.EXPECTED_HOST, server.getHost());
-        values.put(MigratorEnvironment.EXPECTED_SCHEMA, schema);
-        return new Target(values);
+        return new Target(values, host, schema);
     }
 
-    /** 製品の location と同じ名前の directory（class path に足す）。 */
-    private Path extraMigrations(String name, Map<String, String> scripts) throws IOException {
-        Path root = work.resolve("extra-" + name);
-        Path directory = Files.createDirectories(root.resolve("db/migration"));
-        for (Map.Entry<String, String> script : scripts.entrySet()) {
-            Files.writeString(directory.resolve(script.getKey()), script.getValue());
-        }
-        return root;
-    }
-
-    private MigratorProcess process(Map<String, String> environment) {
-        return new MigratorProcess(work.resolve("run-" + sequence++)).env(environment).timeoutSeconds(600);
+    private MigratorProcess process(Target target) {
+        return new MigratorProcess(work.resolve("run-" + sequence++)).env(target.values()).timeoutSeconds(600);
     }
 
     private MigratorProcess.Result run(Target target, String... args) throws Exception {
-        return run(target.values(), args);
+        return process(target).run(target.args(args));
     }
 
-    private MigratorProcess.Result run(Map<String, String> environment, String... args) throws Exception {
-        return process(environment).run(args);
-    }
-
-    private MigratorProcess.Result refused(int expected, Map<String, String> environment, String... args) throws Exception {
-        MigratorProcess.Result result = run(environment, args);
+    private MigratorProcess.Result refused(int expected, Target target, String... args) throws Exception {
+        MigratorProcess.Result result = run(target, args);
         assertExit(expected, result);
         return result;
     }
@@ -558,26 +744,34 @@ class MigratorMySqlTest {
         assertThat(result.output()).doesNotContain(" DEBUG ", " TRACE ", "\tat ", "$2a$", "runbook", ".kiro");
     }
 
-    private static JsonNode failed(MigratorProcess.Result result) {
-        ArrayNode failed = JsonNodeFactory.instance.arrayNode();
-        result.evidence().path("checks").forEach(check -> {
-            if (check.path("ok").isBoolean() && !check.path("ok").asBoolean()) {
-                failed.add(check);
-            }
-        });
-        return failed;
+    private static List<JsonNode> failed(MigratorProcess.Result result) {
+        return MigratorProcess.checks(result.output()).stream()
+                .filter(check -> check.path("ok").isBoolean() && !check.path("ok").asBoolean()).toList();
     }
 
     private static List<String> failedTitles(MigratorProcess.Result result) {
-        List<String> titles = new ArrayList<>();
-        failed(result).forEach(check -> titles.add(check.path("title").asText()));
-        return titles;
+        return failed(result).stream().map(check -> check.path("title").asText()).toList();
     }
 
-    private static List<String> phases(JsonNode evidence) {
-        List<String> phases = new ArrayList<>();
-        evidence.path("checks").forEach(check -> phases.add(check.path("phase").asText()));
-        return phases.stream().distinct().toList();
+    /** 適用の記録の表の comment（作業の印）。 */
+    private static String comment(String schema) throws SQLException {
+        return text("SELECT table_comment FROM information_schema.tables WHERE table_schema = '" + schema
+                + "' AND table_name = 'flyway_schema_history'");
+    }
+
+    private static String journalComment() throws SQLException {
+        return text(JOURNAL, "SELECT table_comment FROM information_schema.tables WHERE table_schema = 'privacy_journal' "
+                + "AND table_name = 'flyway_schema_history_privacy_journal'");
+    }
+
+    /** 製品の location と同じ名前の directory（class path に足す）。 */
+    private Path extraMigrations(String name, Map<String, String> scripts) throws IOException {
+        Path root = work.resolve("extra-" + name);
+        Path directory = Files.createDirectories(root.resolve("db/migration"));
+        for (Map.Entry<String, String> script : scripts.entrySet()) {
+            Files.writeString(directory.resolve(script.getKey()), script.getValue());
+        }
+        return root;
     }
 
     private static void assertEmpty(String schema) throws Exception {
@@ -608,6 +802,17 @@ class MigratorMySqlTest {
         try (Connection connection = connect(server); Statement statement = connection.createStatement();
              ResultSet result = statement.executeQuery(sql)) {
             return result.next() ? result.getString(1) : null;
+        }
+    }
+
+    private static List<String> column(String sql) throws SQLException {
+        try (Connection connection = connect(MYSQL); Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery(sql)) {
+            List<String> values = new ArrayList<>();
+            while (result.next()) {
+                values.add(result.getString(1));
+            }
+            return values;
         }
     }
 }

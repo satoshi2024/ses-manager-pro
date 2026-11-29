@@ -23,6 +23,10 @@ class FlywayJobTest {
     private static final JdbcTarget TARGET = new JdbcTarget("jdbc:mysql://db.example/ses_manager_db?sslMode=VERIFY_IDENTITY",
             "db.example", "ses_manager_db", null);
     private static final String HASH = "$2a$10$" + "a".repeat(53);
+    private static final MigrationGate GATE = new MigrationGate(new MigratorShutdown(), connection -> {
+    }, connection -> {
+    }, connection -> {
+    });
 
     @Test
     void JARの中の設定は原本と同じ内容である() throws IOException {
@@ -39,13 +43,18 @@ class FlywayJobTest {
 
     @Test
     void 適用の設定は専用jobと同じlocationとcallbackで空でないschemaを適用済みと見なさない() {
-        Configuration configuration = FlywayJob.migration(FlywayJob.APPLICATION, TARGET, "user", "password", HASH).getConfiguration();
+        Configuration configuration = FlywayJob.migration(DatabaseKind.APPLICATION, TARGET, "user", "password", HASH, GATE).getConfiguration();
 
         assertThat(Arrays.stream(configuration.getLocations()).map(Object::toString).toList())
                 .containsExactlyInAnyOrder("classpath:db/migration", "classpath:db/migration-prod");
         assertThat(Arrays.stream(configuration.getCallbacks()).map(callback -> callback.getClass().getName()).toList())
                 .containsExactlyInAnyOrder(ProductionAdminInitialPasswordFlywayCallback.class.getName(),
-                        ProductionBackupDdlFreezeFlywayCallback.class.getName(), LegacyDatabaseFlywayCallback.class.getName());
+                        ProductionBackupDdlFreezeFlywayCallback.class.getName(), LegacyDatabaseFlywayCallback.class.getName(),
+                        GATE.getClass().getName(), GATE.applied().getClass().getName());
+        assertThat(Arrays.stream(configuration.getCallbacks()).map(callback -> callback.getCallbackName()).sorted().toList())
+                .as("同じ event は名前の順に動く").containsExactly("AdminInitialPasswordHashCheck", "AppliedMark", "BackupDdlFreezeLock",
+                        "DatabaseRecheck", "LegacyDatabaseFlywayCallback");
+        assertThat(configuration.getInitSql()).as("記録を書く接続を server に切らせない").isEqualTo("SET SESSION wait_timeout = 86400");
         assertThat(FlywayJob.load(FlywayJob.APPLICATION)).as("設定 file の値は変えない").containsEntry("flyway.baselineOnMigrate", "true");
         assertThat(configuration.isBaselineOnMigrate()).isFalse();
         assertThat(configuration.isCleanDisabled()).isTrue();
@@ -59,7 +68,7 @@ class FlywayJobTest {
 
     @Test
     void 照合の設定はcallbackを持たず渡されたhashを使わない() {
-        Configuration configuration = FlywayJob.inspection(FlywayJob.APPLICATION, TARGET, "user", "password").getConfiguration();
+        Configuration configuration = FlywayJob.inspection(DatabaseKind.APPLICATION, TARGET, "user", "password").getConfiguration();
 
         assertThat(configuration.getCallbacks()).as("読取りだけの検査で補償の DDL や lock を動かさない").isEmpty();
         assertThat(configuration.isBaselineOnMigrate()).isFalse();
@@ -69,14 +78,16 @@ class FlywayJobTest {
 
     @Test
     void Journalの設定は独立の履歴表とlocationで業務の設定を持たない() {
-        Configuration configuration = FlywayJob.migration(FlywayJob.JOURNAL, TARGET, "user", "password", null).getConfiguration();
+        Configuration configuration = FlywayJob.migration(DatabaseKind.JOURNAL, TARGET, "user", "password", null, GATE).getConfiguration();
 
         assertThat(configuration.getTable()).isEqualTo(PrivacyJournalFlywayJobConfig.HISTORY_TABLE);
         assertThat(FlywayJob.historyTable(FlywayJob.JOURNAL)).isEqualTo(PrivacyJournalFlywayJobConfig.HISTORY_TABLE);
         assertThat(FlywayJob.historyTable(FlywayJob.APPLICATION)).isEqualTo("flyway_schema_history");
         assertThat(Arrays.stream(configuration.getLocations()).map(Object::toString).toList())
                 .containsExactly(PrivacyJournalFlywayJobConfig.LOCATION);
-        assertThat(configuration.getCallbacks()).isEmpty();
+        assertThat(Arrays.stream(configuration.getCallbacks()).map(callback -> callback.getCallbackName()))
+                .as("業務の callback を持たず、migrator 自身の callback だけ").containsExactlyInAnyOrder("DatabaseRecheck", "AppliedMark");
+        assertThat(configuration.getInitSql()).isEqualTo("SET SESSION wait_timeout = 86400");
         assertThat(configuration.getPlaceholders()).isEmpty();
         assertThat(configuration.isBaselineOnMigrate()).isFalse();
     }

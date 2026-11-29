@@ -1,7 +1,6 @@
 package com.ses.migrator;
 
 import com.ses.backup.quiesce.BackupQuiesceRunningInstances;
-import com.ses.config.ProductionBackupDdlFreezeFlywayCallback;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -12,8 +11,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 変更の前の検査（全て読取りだけ）。結果を証拠へ書き、1つでも不合格なら変更を始めない。途中の不合格で止めず、全てを調べてから
- * {@link #requirePassed} で止める（企業の IT が1回の実行で直す点を全て知れるようにする）。
+ * 変更の前の検査と、事後の確認の共通の部分（全て読取りだけ）。結果を証拠へ書き、1つでも不合格なら変更を始めない。途中の不合格で止めず、
+ * 全てを調べてから {@link #requirePassed} で止める（企業の IT が1回の実行で直す点を全て知れるようにする）。
  */
 final class DatabaseChecks {
 
@@ -28,38 +27,32 @@ final class DatabaseChecks {
     static final int APP_DEAD_SECONDS = BackupQuiesceRunningInstances.DEAD_SECONDS;
 
     private static final Logger log = LoggerFactory.getLogger(DatabaseChecks.class);
-
-    /** schema の中の物の数。 */
-    record Objects(long tables, long views, long triggers, long routines, long events) {
-
-        long total() {
-            return tables + views + triggers + routines + events;
-        }
-
-        String describe() {
-            return "table " + tables + "、view " + views + "、trigger " + triggers + "、routine " + routines + "、event " + events;
-        }
-    }
+    private static final int MAX_TITLES = 10;
+    private static final String UNLOCKED_TITLE = "DB の変更を止めている他の作業が無い";
 
     private final Connection connection;
+    private final DatabaseKind kind;
     private final MigratorEvidence evidence;
     private final Map<String, String> values;
+    /** {@link #facts} を読んだ時に、他の作業が変更の lock を持っていたか。 */
+    private boolean busy;
 
-    private DatabaseChecks(Connection connection, MigratorEvidence evidence, Map<String, String> values) {
+    private DatabaseChecks(Connection connection, DatabaseKind kind, MigratorEvidence evidence, Map<String, String> values) {
         this.connection = connection;
+        this.kind = kind;
         this.evidence = evidence;
         this.values = values;
     }
 
-    /** server の設定を読む。 */
-    static DatabaseChecks open(Connection connection, MigratorEvidence evidence) throws MigratorException {
+    /** server の設定を読み、証拠に server の記録を書く。 */
+    static DatabaseChecks open(Connection connection, DatabaseKind kind, MigratorEvidence evidence) throws MigratorException {
         try {
             Map<String, String> values = ServerConditions.read(connection);
             evidence.server("version", values.get("version"));
             evidence.server("serverUuid", values.get("server_uuid"));
             evidence.server("hostname", values.get("hostname"));
             evidence.server("timeZone", values.get("time_zone"));
-            return new DatabaseChecks(connection, evidence, values);
+            return new DatabaseChecks(connection, kind, evidence, values);
         } catch (SQLException | RuntimeException failure) {
             throw unreadable(SERVER, failure);
         }
@@ -69,68 +62,110 @@ final class DatabaseChecks {
         return values.get("server_uuid");
     }
 
-    /** 接続した schema が期待したものか。 */
-    void target(JdbcTarget target) {
+    /** 対象・権限・server の設定（変更の前と事後で同じ）。 */
+    void environment(JdbcTarget target) throws MigratorException {
         String database = values.get("database");
         evidence.check(TARGET, "接続した schema が期待した schema と同じ", target.schema().equals(database),
                 database.isEmpty() ? "（schema が選ばれていない）" : database, "接続先と期待の値を確かめてください");
+        privileges(connection, kind.privileges(), target, "変更に使う利用者の権限が、決めた " + kind.privileges().size()
+                + " の権限とちょうど同じ", values, evidence);
+        ServerConditions.of(kind, values)
+                .forEach(finding -> evidence.check(SERVER, finding.title(), finding.ok(), finding.observed(), finding.fix()));
+        ServerConditions.observations(values)
+                .forEach(observation -> evidence.observe(SERVER, observation.title(), observation.observed()));
     }
 
-    /** 接続した利用者の権限が期待と完全に一致するか。 */
-    void privileges(Set<String> expected, JdbcTarget target) throws MigratorException {
-        privileges(expected, target, "変更に使う利用者の権限が、決めた " + expected.size() + " の権限とちょうど同じ");
+    /**
+     * app 用の利用者で接続し、権限を確かめる（自分の権限しか読めないため、その利用者で接続する）。接続できない・権限が違えば不合格。
+     */
+    static void applicationUser(SchemaVerification.AppUser app, JdbcTarget target, MigratorEvidence evidence) throws MigratorException {
+        String title = "app 用の利用者の権限が、決めた " + DatabasePrivileges.APPLICATION.size() + " の権限とちょうど同じ";
+        Connection connection = null;
+        try {
+            connection = MigratorConnections.openReadOnly(target, app.name(), app.password());
+            privileges(connection, DatabasePrivileges.APPLICATION, target, title, ServerConditions.read(connection), evidence);
+        } catch (MigratorException refused) {
+            evidence.check(PRIVILEGES, title, false, refused.getMessage(), "app 用の利用者の名前と password を確かめてください");
+        } catch (SQLException | RuntimeException failure) {
+            throw unreadable(PRIVILEGES, failure);
+        } finally {
+            MigratorConnections.closeQuietly(connection);
+        }
     }
 
-    void privileges(Set<String> expected, JdbcTarget target, String title) throws MigratorException {
+    private static void privileges(Connection connection, Set<String> expected, JdbcTarget target, String title,
+                                   Map<String, String> values, MigratorEvidence evidence) throws MigratorException {
         try {
             List<String> grants = MigratorConnections.rows(connection, "SHOW GRANTS").stream().map(row -> row.get(0)).toList();
             List<String> problems = DatabasePrivileges.problems(expected, target.schema(), grants, values.get("current_user"),
                     values.get("current_role"), values.get("mandatory_roles"));
             evidence.check(PRIVILEGES, title, problems.isEmpty(),
                     problems.isEmpty() ? "一致（" + expected.size() + "）" : String.join("。", problems),
-                    "利用者を、手順書のとおりの権限で作り直してください");
+                    "DB の管理者が GRANT と REVOKE で直してください。利用者は削除・作り直し・改名しないでください（trigger の所有者がいなくなり、"
+                            + "業務の書込みが失敗します）");
         } catch (SQLException | RuntimeException failure) {
             throw unreadable(PRIVILEGES, failure);
         }
     }
 
-    /** server の設定の条件。 */
-    void server(List<ServerConditions.Finding> findings) {
-        findings.forEach(finding -> evidence.check(SERVER, finding.title(), finding.ok(), finding.observed(), finding.fix()));
-    }
-
-    Map<String, String> values() {
-        return values;
-    }
-
-    /** {@code fresh}: 何も無い schema か。 */
-    void empty() throws MigratorException {
-        Objects objects = objects();
-        evidence.check(SHAPE, "schema に何も無い（table・view・trigger・routine・event が 0）", objects.total() == 0, objects.describe(),
-                "初回の作成は空の schema にだけ行います。接続先の誤りでないことを確かめてください。前の初回の作成が失敗した後なら、schema を"
-                        + "削除し、同じ文字集合と照合順序で空で作り直してください");
-    }
-
-    /** schema の中の物の数。 */
-    Objects objects() throws MigratorException {
+    /**
+     * schema の今の状態。変更の lock が空いているかを、読む前と後に確かめる（他の作業が動いている間に読んだ途中の状態を「終わっていない」と
+     * 見なして、動いている作業の schema の削除や復元を案内しないため。{@link #settled} が止める）。
+     */
+    SchemaFacts facts() throws MigratorException {
         try {
-            return objects(connection);
+            boolean freeBefore = lockFree();
+            SchemaFacts facts = SchemaFacts.read(connection, kind);
+            busy = !freeBefore || !lockFree();
+            return facts;
         } catch (SQLException | RuntimeException failure) {
             throw unreadable(SHAPE, failure);
         }
     }
 
-    static Objects objects(Connection connection) throws SQLException {
-        return new Objects(
-                MigratorConnections.count(connection, "SELECT COUNT(*) FROM information_schema.tables "
-                        + "WHERE table_schema = DATABASE() AND table_type <> 'VIEW'"),
-                MigratorConnections.count(connection, "SELECT COUNT(*) FROM information_schema.views WHERE table_schema = DATABASE()"),
-                MigratorConnections.count(connection,
-                        "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()"),
-                MigratorConnections.count(connection,
-                        "SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE()"),
-                MigratorConnections.count(connection,
-                        "SELECT COUNT(*) FROM information_schema.events WHERE event_schema = DATABASE()"));
+    /** {@code fresh}: 何も無い schema か。何かある時は、その状態に合う案内だけを出す。 */
+    void empty() throws MigratorException {
+        SchemaSituation situation = settled(SchemaSituation.fresh(facts()));
+        evidence.check(SHAPE, "schema に何も無い（" + kind.seen() + " が 0）", situation.ok(), situation.observed(), situation.fix());
+        unseen();
+        guide(situation);
+    }
+
+    /** 前の変更が終わっているか（{@code upgrade} の前）。 */
+    void finished() throws MigratorException {
+        SchemaSituation situation = settled(SchemaSituation.unfinished(facts()));
+        evidence.check(SHAPE, "前の DB の変更が終わっている", situation.ok(), situation.observed(), situation.fix());
+        guide(situation);
+    }
+
+    /** 事後の確認: 前の変更が途中で終わっていないか（適用が終わり、確認だけが残っている時は、この確認で終わらせるので合格）。 */
+    void applied(SchemaFacts facts) throws MigratorException {
+        SchemaSituation situation = settled(SchemaSituation.unfinished(facts));
+        boolean ok = situation.ok() || SchemaSituation.VERIFY_FIRST.equals(situation.fix());
+        evidence.check(SHAPE, "DB の変更が途中で終わっていない", ok, situation.observed(), situation.fix());
+        if (!ok) {
+            guide(situation);
+        }
+    }
+
+    /** 見る権限が無い物は、合格とも 0 件とも書かない。 */
+    void unseen() {
+        evidence.observe(SHAPE, "確かめていない物", kind.unseen() + "（この利用者には見る権限が無い。DB の管理者の接続で確かめる）");
+    }
+
+    /** 他の作業が動いている時の途中の状態では、何も案内せずに止める。 */
+    private SchemaSituation settled(SchemaSituation situation) throws MigratorException {
+        if (!situation.ok() && busy) {
+            throw locked();
+        }
+        return situation;
+    }
+
+    /** 状態に合う「次にすること」を、通常の案内（直して実行し直す）の代わりに出す。 */
+    private void guide(SchemaSituation situation) {
+        if (!situation.ok()) {
+            evidence.recovery(false, situation.recreateSchema(), situation.rerunAsIs(), situation.fix());
+        }
     }
 
     /** 表が在るか（名前は code の定数だけを渡す）。 */
@@ -140,22 +175,23 @@ final class DatabaseChecks {
     }
 
     /** {@code upgrade}: 履歴表があり、記録と製品の JAR が続きの関係にあるか。 */
-    MigrationPlan upgradable(String resource, JdbcTarget target, String user, String password, String fromVersion)
-            throws MigratorException {
-        String history = FlywayJob.historyTable(resource);
+    void upgradable(JdbcTarget target, String user, String password, String fromVersion) throws MigratorException {
         try {
-            if (!tableExists(connection, history)) {
+            if (!tableExists(connection, kind.historyTable())) {
                 evidence.check(SHAPE, "適用の記録の表がある", false, "無い",
                         "更新は、初回の作成を終えた schema にだけ行います。接続先を確かめてください（初回なら --mode=fresh）");
-                return null;
+                return;
             }
-            MigrationPlan plan = MigrationPlan.read(FlywayJob.inspection(resource, target, user, password), fromVersion);
+            MigrationPlan plan = MigrationPlan.read(FlywayJob.inspection(kind, target, user, password), fromVersion);
             evidence.check(SHAPE, "適用の記録が成功だけで、--from-version と一致し、これから適用する変更が続きだけ",
                     plan.problems().isEmpty(),
                     plan.problems().isEmpty() ? "今の版 " + plan.current() + "、適用後の版 " + plan.latest() + "、適用する変更 "
                             + plan.pending().size() + " 件" : String.join("。", plan.problems()),
-                    "配備の記録と、今使っている製品の版を確かめてください。記録の表を手で直さないでください");
-            return plan;
+                    "配備の記録と、今使っている製品の版を確かめてください。記録の表を手で直さず、--from-version を DB に合わせて書き換えて続けないでください");
+            if (!plan.problems().isEmpty() && !evidence.hasRecovery()) {
+                evidence.recovery(false, false, false, "この実行では DB を変えていません。--from-version を DB に合わせて書き換えて続けず、前の更新の証拠と"
+                        + "配備の記録を確かめてください。前の更新が途中で切れていれば、作業の前に取った snapshot から戻します");
+            }
         } catch (SQLException | RuntimeException failure) {
             throw unreadable(SHAPE, failure);
         }
@@ -171,33 +207,43 @@ final class DatabaseChecks {
                 evidence.check(STOPPED, title, false, "instance の記録の表が無く、確かめられない", fix);
                 return;
             }
-            long running = MigratorConnections.count(connection, BackupQuiesceRunningInstances.COUNT_SQL);
+            long running = runningApplications(connection);
             evidence.check(STOPPED, title, running == 0, "動いている、または止まったと確かめられない instance " + running + " 件", fix);
         } catch (SQLException | RuntimeException failure) {
             throw unreadable(STOPPED, failure);
         }
     }
 
+    static long runningApplications(Connection connection) throws SQLException {
+        return MigratorConnections.count(connection, BackupQuiesceRunningInstances.COUNT_SQL);
+    }
+
     /**
-     * 変更を止めている他の作業（backup の静止、別の migrator）が無いか。読むだけで lock は取らない（取るのは変更の直前の既存の
-     * callback）。
+     * 変更を止めている他の作業（backup の静止、別の migrator）が無いか。読むだけで lock は取らない（取るのは変更の直前）。
      */
     void unlocked() throws MigratorException {
         try {
-            boolean free = MigratorConnections.count(connection,
-                    "SELECT IS_FREE_LOCK('" + ProductionBackupDdlFreezeFlywayCallback.LOCK_NAME + "')") == 1;
-            if (!free) {
-                evidence.check(LOCK, "DB の変更を止めている他の作業が無い", false, "他の作業が lock を持っている",
-                        "backup か、別の DB の変更の作業が終わってから実行し直してください");
-                throw new MigratorException(MigratorExit.LOCKED, "backup か別の DB の変更の作業が動いています。終わってから、同じ命令を実行し直してください");
+            if (!lockFree()) {
+                throw locked();
             }
-            evidence.check(LOCK, "DB の変更を止めている他の作業が無い", true, "無い");
+            evidence.check(LOCK, UNLOCKED_TITLE, true, "無い");
         } catch (SQLException | RuntimeException failure) {
             throw unreadable(LOCK, failure);
         }
     }
 
-    /** ここまでの検査に不合格があれば止める。 */
+    private boolean lockFree() throws SQLException {
+        return MigratorConnections.count(connection, "SELECT IS_FREE_LOCK('" + kind.lockName() + "')") == 1;
+    }
+
+    private MigratorException locked() {
+        evidence.check(LOCK, UNLOCKED_TITLE, false, "他の作業が lock を持っている",
+                "backup か、別の DB の変更の作業が終わってから、その結果を確かめてください");
+        evidence.recovery(false, false, false, MigratorEvidence.OTHERS);
+        return new MigratorException(MigratorExit.LOCKED, "backup か別の DB の変更の作業が動いています。終わってから、その結果を確かめてください");
+    }
+
+    /** ここまでの検査に不合格があれば止める（直し方は検査の行に出ている）。 */
     static void requirePassed(MigratorEvidence evidence, MigratorExit exit, String what) throws MigratorException {
         List<MigratorEvidence.Check> failed = evidence.failedChecks();
         if (failed.isEmpty()) {
@@ -207,8 +253,9 @@ final class DatabaseChecks {
             log.error("不合格 [{}] {} — 実測: {}{}", check.group(), check.title(), check.observed(),
                     check.fix() == null ? "" : " — 直し方: " + check.fix());
         }
-        throw new MigratorException(exit, what + "（不合格 " + failed.size() + " 件: "
-                + String.join("、", failed.stream().map(MigratorEvidence.Check::title).toList()) + "）");
+        throw new MigratorException(exit, what + "（不合格 " + failed.size() + " 件: " + String.join("、",
+                failed.stream().limit(MAX_TITLES).map(MigratorEvidence.Check::title).toList())
+                + (failed.size() > MAX_TITLES ? " ほか" : "") + "）");
     }
 
     private static MigratorException unreadable(String what, Exception failure) {

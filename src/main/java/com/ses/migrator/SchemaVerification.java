@@ -13,8 +13,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 業務の DB の事後の確認（全て読取りだけ）。適用の記録と製品の JAR の一致、schema の形、初期の data、権限、trigger の所有者、公開されている
- * 初期の password や開発用の data が無いことを確かめる。1つでも違えば {@link MigratorExit#VERIFICATION_FAILED}。
+ * 業務の DB の事後の確認（DB は読むだけ）。適用の記録と製品の JAR の一致、schema の形、初期の data、権限、trigger の所有者、公開されている
+ * 初期の password や開発用の data が無いことを確かめる。1つでも違えば {@link MigratorExit#VERIFICATION_FAILED}。全て合格した時だけ、
+ * 変更の作業の印（{@link MigrationMark}）を消す（これだけが書込み）。
  */
 final class SchemaVerification {
 
@@ -33,6 +34,7 @@ final class SchemaVerification {
             + "WHERE trigger_schema = DATABASE() AND definer <> CURRENT_USER()";
 
     private static final Logger log = LoggerFactory.getLogger(SchemaVerification.class);
+    private static final DatabaseKind KIND = DatabaseKind.APPLICATION;
 
     private final JdbcTarget target;
     private final String user;
@@ -47,29 +49,38 @@ final class SchemaVerification {
     }
 
     /**
-     * @param app app 用の利用者（指定が無ければ {@code null}。自分の権限しか読めないため、その利用者で接続して確かめる）
+     * @param app         app 用の利用者（指定が無ければ {@code null}）
+     * @param adminBefore password を渡さない更新の前の、初期管理者の hash の指紋（照合しない時は {@code null}）
      */
-    void verify(MigrationMode mode, AppUser app) throws MigratorException {
+    void verify(MigrationMode mode, AppUser app, String adminBefore) throws MigratorException {
         log.info("事後の確認を始めます（読取りだけ）");
         evidence.phase(MigratorEvidence.AFTER);
+        boolean marked = false;
         Connection connection = null;
         try {
             connection = MigratorConnections.openReadOnly(target, user, password);
-            DatabaseChecks checks = DatabaseChecks.open(connection, evidence);
-            checks.target(target);
-            checks.privileges(DatabasePrivileges.MIGRATOR, target);
-            checks.server(ServerConditions.application(checks.values()));
+            DatabaseChecks checks = DatabaseChecks.open(connection, KIND, evidence);
+            checks.environment(target);
+            SchemaFacts facts = checks.facts();
+            checks.applied(facts);
+            marked = facts.mark() != null;
             records(connection);
             VerificationChecks.run(connection, VerificationChecks.load(VerificationChecks.RESOURCE), mode, artifactValues(),
                     evidence, CONTENT);
             scalar(connection, USERS, "全ての利用者の password が hash で保存されている", UNHASHED_PASSWORD_SQL);
             scalar(connection, USERS, "開発用の見本の data が入っていない", DEVELOPMENT_SEED_SQL);
             scalar(connection, TRIGGERS, "全ての trigger の所有者が、変更に使う利用者と同じ", FOREIGN_DEFINER_SQL);
-            DatabaseChecks.Objects objects = checks.objects();
+            if (adminBefore != null) {
+                boolean same = adminBefore.equals(AdminInitialPassword.fingerprint(connection));
+                evidence.check(USERS, "password を渡さない更新で、初期管理者の password が変わっていない", same, same ? "同じ" : "変わった",
+                        "製品の提供元へ、証拠の行を送ってください");
+            }
+            SchemaFacts.Objects objects = facts.objects();
             evidence.schema("tables", objects.tables());
             evidence.schema("views", objects.views());
             evidence.schema("triggers", objects.triggers());
             evidence.schema("routines", objects.routines());
+            checks.unseen();
         } catch (SQLException | RuntimeException failure) {
             throw new MigratorException(MigratorExit.VERIFICATION_FAILED,
                     "事後の確認を終えられません（" + SafeFailure.describe(failure) + "）");
@@ -77,42 +88,38 @@ final class SchemaVerification {
             MigratorConnections.closeQuietly(connection);
         }
         if (app != null) {
-            application(app);
+            DatabaseChecks.applicationUser(app, target, evidence);
         }
         DatabaseChecks.requirePassed(evidence, MigratorExit.VERIFICATION_FAILED, "事後の確認が期待と違います");
+        if (marked) {
+            MigrationMark.clear(target, user, password, KIND);
+        }
         log.info("事後の確認が全て合格しました（{} 項目）", evidence.passedChecks());
     }
 
     /** 適用の記録と製品の JAR の一致（app が起動の時に行う照合と、適用済みの内容の照合）。 */
     private void records(Connection connection) throws SQLException {
-        Flyway inspection = FlywayJob.inspection(FlywayJob.APPLICATION, target, user, password);
-        if (!DatabaseChecks.tableExists(connection, FlywayJob.historyTable(FlywayJob.APPLICATION))) {
+        if (!DatabaseChecks.tableExists(connection, KIND.historyTable())) {
             evidence.check(RECORDS, "適用の記録の表がある", false, "無い");
             return;
         }
+        Flyway inspection = FlywayJob.inspection(KIND, target, user, password);
         MigrationPlan plan = MigrationPlan.read(inspection, null);
         evidence.check(RECORDS, "適用の記録が製品の JAR の内容と一致し、未適用の変更が無い",
                 plan.problems().isEmpty() && plan.pending().isEmpty(),
                 plan.problems().isEmpty() ? "最新の版 " + plan.current() + "、未適用 " + plan.pending().size() + " 件"
                         : String.join("。", plan.problems()));
-        boolean startable;
-        String observed;
-        try {
-            observed = "最新の版 " + new ProductionSchemaVersionGuard(inspection.getConfiguration().getDataSource(),
-                    FlywayJob.locations(FlywayJob.APPLICATION), false).verify();
-            startable = true;
-        } catch (IllegalStateException refused) {
-            observed = "app の起動の時の照合に合わない";
-            startable = false;
-        }
-        evidence.check(RECORDS, "app の起動の時の照合に合う", startable, observed);
+        // app の起動の時と同じ照合。結果だけを使う（起動を止める文は log に出さない）
+        List<String> problems = new ProductionSchemaVersionGuard(inspection.getConfiguration().getDataSource(),
+                FlywayJob.locations(KIND.resource()), false).problems();
+        evidence.check(RECORDS, "app の起動の時の照合に合う", problems.isEmpty(),
+                problems.isEmpty() ? "合う" : "合わない（" + problems.size() + " 件）");
         evidence.schema("latestVersion", plan.current());
     }
 
     /** 製品の JAR の最新の版と件数（期待の値に使う）。 */
     private Map<String, String> artifactValues() {
-        List<MigrationVersion> versions = Arrays.stream(
-                        FlywayJob.inspection(FlywayJob.APPLICATION, target, user, password).info().all())
+        List<MigrationVersion> versions = Arrays.stream(FlywayJob.inspection(KIND, target, user, password).info().all())
                 .filter(info -> info.getVersion() != null && info.getState().isResolved())
                 .map(info -> info.getVersion()).distinct().sorted().toList();
         return Map.of("latest", versions.isEmpty() ? "" : versions.get(versions.size() - 1).getVersion(),
@@ -125,23 +132,6 @@ final class SchemaVerification {
             evidence.check(group, title, count == 0, "該当 " + count + " 件");
         } catch (SQLException missing) {
             evidence.check(group, title, false, "読めない（" + SafeFailure.describe(missing) + "）");
-        }
-    }
-
-    private void application(AppUser app) throws MigratorException {
-        String title = "app 用の利用者の権限が、決めた " + DatabasePrivileges.APPLICATION.size() + " の権限とちょうど同じ";
-        Connection connection;
-        try {
-            connection = MigratorConnections.openReadOnly(target, app.name(), app.password());
-        } catch (MigratorException refused) {
-            evidence.check(DatabaseChecks.PRIVILEGES, title, false, refused.getMessage(), "app 用の利用者の名前と password を確かめてください");
-            return;
-        }
-        try {
-            // 別の利用者の接続なので、server の記録は上書きせず、権限だけを確かめる
-            DatabaseChecks.open(connection, evidence).privileges(DatabasePrivileges.APPLICATION, target, title);
-        } finally {
-            MigratorConnections.closeQuietly(connection);
         }
     }
 
@@ -167,7 +157,7 @@ final class SchemaVerification {
             if (name.equals(migratorUser)) {
                 throw new MigratorException(MigratorExit.USAGE, "app 用の利用者と、変更に使う利用者は分けてください");
             }
-            return new AppUser(name, password);
+            return new AppUser(name, context.environment().requiredPassword(MigratorEnvironment.APP_PASSWORD));
         }
 
         @Override

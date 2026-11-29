@@ -32,6 +32,9 @@ final class FlywayJob {
      */
     private static final String INSPECTION_HASH = "$2a$10$" + ".".repeat(53);
 
+    /** Flyway の接続の session の {@code wait_timeout}（秒。DDL の lock を持つ既存の callback と同じ 24 時間）。 */
+    static final int SESSION_WAIT_TIMEOUT_SECONDS = 86_400;
+
     private FlywayJob() {
     }
 
@@ -58,20 +61,24 @@ final class FlywayJob {
         return load(resource).getOrDefault("flyway.table", "flyway_schema_history");
     }
 
-    /** 適用に使う設定（callback を含む）。 */
-    static Flyway migration(String resource, JdbcTarget target, String user, String password, String adminHash) {
-        return configure(load(resource), resource, target, user, password, adminHash).load();
+    /** 適用に使う設定。設定 file の callback（class 名）に、migrator 自身の callback を足す。 */
+    static Flyway migration(DatabaseKind kind, JdbcTarget target, String user, String password, String adminHash, MigrationGate gate) {
+        return configure(load(kind.resource()), kind.resource(), target, user, password, adminHash)
+                .callbacks(gate, gate.applied())
+                // 変更の間、適用の記録を書く接続は使われない。server が切ると、変更は確定しているのに記録が残らないため、この接続だけ長くする
+                .initSql("SET SESSION wait_timeout = " + SESSION_WAIT_TIMEOUT_SECONDS)
+                .load();
     }
 
     /**
      * 記録と artifact の照合だけに使う設定。callback を持たない（既存の callback には DDL を行うものがあり、読取りだけの検査で
      * 動かさない）。
      */
-    static Flyway inspection(String resource, JdbcTarget target, String user, String password) {
-        Map<String, String> settings = new LinkedHashMap<>(load(resource));
+    static Flyway inspection(DatabaseKind kind, JdbcTarget target, String user, String password) {
+        Map<String, String> settings = new LinkedHashMap<>(load(kind.resource()));
         // class 名で書かれた callback は callbacks(...) では消えないため、設定から外す
         settings.remove("flyway.callbacks");
-        return configure(settings, resource, target, user, password, INSPECTION_HASH)
+        return configure(settings, kind.resource(), target, user, password, INSPECTION_HASH)
                 // 未適用は検査の対象（続きかどうか）なので、照合の失敗にしない。既定の「未来の変更は無視」は外す
                 .ignoreMigrationPatterns("*:pending")
                 .load();

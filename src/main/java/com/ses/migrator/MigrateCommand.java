@@ -17,6 +17,7 @@ import java.util.Set;
 final class MigrateCommand implements MigratorCommand {
 
     private static final Logger log = LoggerFactory.getLogger(MigrateCommand.class);
+    private static final DatabaseKind KIND = DatabaseKind.APPLICATION;
 
     @Override
     public String name() {
@@ -38,8 +39,10 @@ final class MigrateCommand implements MigratorCommand {
 
     @Override
     public String usage() {
-        return "migrate --mode=fresh [--app-user=<app 用の DB の利用者>]\n      空の schema に DB を作り、事後の確認を行う\n"
-                + "  migrate --mode=upgrade --from-version=<今の DB の版> [--app-user=<app 用の DB の利用者>]\n"
+        return "migrate --mode=fresh --expect-host=<DB の host> --expect-schema=<schema> [--app-user=<app 用の DB の利用者>]\n"
+                + "      空の schema に DB を作り、事後の確認を行う\n"
+                + "  migrate --mode=upgrade --from-version=<今の DB の版> --expect-host=<DB の host> --expect-schema=<schema>"
+                + " [--app-user=<app 用の DB の利用者>]\n"
                 + "      動いていた DB を、この製品の版へ更新し、事後の確認を行う";
     }
 
@@ -61,49 +64,63 @@ final class MigrateCommand implements MigratorCommand {
         }
 
         MigrationRun.History before;
-        try (Connection connection = MigratorConnections.openReadOnly(target, user, password)) {
+        String adminBefore = null;
+        Connection connection = null;
+        try {
+            connection = MigratorConnections.openReadOnly(target, user, password);
             log.info("DB の条件を確かめます（読取りだけ）");
-            DatabaseChecks checks = DatabaseChecks.open(connection, evidence);
-            checks.target(target);
-            checks.privileges(DatabasePrivileges.MIGRATOR, target);
-            checks.server(ServerConditions.application(checks.values()));
+            DatabaseChecks checks = DatabaseChecks.open(connection, KIND, evidence);
+            checks.environment(target);
+            if (app != null) {
+                // 変更は取り消せないので、app 用の利用者の誤りも変更の前に見つける
+                DatabaseChecks.applicationUser(app, target, evidence);
+            }
             if (mode == MigrationMode.FRESH) {
                 checks.empty();
             } else {
-                checks.upgradable(FlywayJob.APPLICATION, target, user, password, fromVersion);
+                checks.finished();
+                checks.upgradable(target, user, password, fromVersion);
                 checks.applicationsStopped();
             }
             DatabaseChecks.requirePassed(evidence, MigratorExit.TARGET_MISMATCH, "DB の変更の前の条件に合いません。何も変えていません");
             checks.unlocked();
             if (admin == null) {
                 admin = AdminInitialPassword.forUpgrade(connection, context.redactor());
+                adminBefore = AdminInitialPassword.fingerprint(connection);
             }
             evidence.observe("初期管理者", "password の渡し方", admin.source());
-            before = MigrationRun.History.read(connection, FlywayJob.historyTable(FlywayJob.APPLICATION));
+            before = MigrationRun.History.read(connection, KIND.historyTable());
         } catch (SQLException failure) {
             throw new MigratorException(MigratorExit.CONNECTION_FAILED,
                     "DB の条件を確かめる接続が切れました（" + SafeFailure.describe(failure) + "）。何も変えていません");
+        } finally {
+            MigratorConnections.closeQuietly(connection);
         }
 
-        Flyway flyway = FlywayJob.migration(FlywayJob.APPLICATION, target, user, password, admin.hash());
+        MigrationGate gate = GateSteps.gate(target, user, password, KIND, mode, fromVersion, before, context.shutdown(), readOnly -> {
+            if (mode == MigrationMode.UPGRADE && DatabaseChecks.runningApplications(readOnly) != 0) {
+                throw new MigratorException(MigratorExit.TARGET_MISMATCH,
+                        "検査の後、変更を始める前に、app が起動しました。app を止めてから実行し直してください。この実行では何も変えていません");
+            }
+        });
+        Flyway flyway = FlywayJob.migration(KIND, target, user, password, admin.hash(), gate);
         context.shutdown().beginChanges();
         log.info("DB の変更を始めます（終わるまで task を止めないでください）");
-        boolean changed = new MigrationRun(target, user, password, FlywayJob.APPLICATION, mode, evidence).migrate(flyway, before);
+        new MigrationRun(target, user, password, KIND, mode, evidence).migrate(flyway, before, gate);
         try {
-            new SchemaVerification(target, user, password, evidence).verify(mode, app);
+            new SchemaVerification(target, user, password, evidence).verify(mode, app, adminBefore);
         } catch (MigratorException failure) {
-            throw verificationFailed(evidence, changed, failure);
+            throw verificationFailed(evidence, gate, "verify", failure);
         }
         return "DB の変更と事後の確認が終わりました";
     }
 
     /** 変更は終わっている。やり直しではなく、何が違うかを調べる段階。 */
-    static MigratorException verificationFailed(MigratorEvidence evidence, boolean changed, MigratorException failure) {
-        evidence.recovery("changedByThisRun", changed);
-        evidence.recovery("recreateSchema", false);
-        evidence.recovery("rerunAsIs", false);
-        evidence.recovery("next", "DB の変更は終わりましたが、事後の確認が期待と違います。app を起動せず、不合格の項目を確かめてください。"
-                + "設定や権限の不合格は、直してから事後の確認（verify）を実行し直します。それ以外は、この証拠の行を製品の提供元へ送ってください");
+    static MigratorException verificationFailed(MigratorEvidence evidence, MigrationGate gate, String verify, MigratorException failure) {
+        evidence.recovery(gate.started() > 0 ? Boolean.TRUE : null, false, false,
+                "DB の変更は終わりましたが、事後の確認が合格していません。app を起動せず、不合格の項目を確かめてください。migrate を再実行せず、設定や権限の"
+                        + "不合格は直してから " + verify + " を実行し直し、合格させます（合格するまで、次の更新も始められません）。それ以外の不合格は、証拠の行を"
+                        + "製品の提供元へ送ってください。schema を削除しないでください");
         return failure.exit() == MigratorExit.VERIFICATION_FAILED ? failure
                 : new MigratorException(MigratorExit.VERIFICATION_FAILED, "事後の確認を終えられません。" + failure.getMessage());
     }
