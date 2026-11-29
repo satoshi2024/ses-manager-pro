@@ -27,6 +27,18 @@ public interface MfaService {
      */
     MfaSetupResponse enable(Long userId, String code, MfaChangeContext context);
 
+    /** 登録の途中の secret を作る（保存しない。設定コードの画面が、コードの行に置く）。 */
+    MfaSetupMaterial newSetupMaterial(Long userId);
+
+    /**
+     * 設定コードの完了。{@link #newSetupMaterial} の暗号文の secret の6桁を確かめて登録（し直し）し、回復コードを作り直す。呼出元の
+     * transaction の中で行う（監査・session の失効は呼出元）。
+     *
+     * @return 新しい回復コード
+     * @throws com.ses.common.exception.BusinessException 6桁が合わない場合
+     */
+    List<String> enrollFromActivation(Long userId, String encryptedSecret, String code, MfaEnrollmentOrigin origin);
+
     /** 登録の途中の secret の有効な長さ。 */
     Duration SETUP_LIFETIME = Duration.ofMinutes(30);
 

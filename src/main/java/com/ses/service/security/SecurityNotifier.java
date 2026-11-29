@@ -102,6 +102,21 @@ public class SecurityNotifier {
                 "AUTHENTICATOR_RESET_ADMIN:" + targetUserId + ":" + at);
     }
 
+    /** 管理者の口座（設定コードの発行・認証アプリの解除・停止の解除・role・権限 group・有効化）を別の管理者が変えた（本人と全ての管理者へ）。 */
+    public void administratorAccountChanged(Long targetUserId, AccountSecurityEventType event, LocalDateTime at) {
+        send(() -> List.of(targetUserId), "securityNotice.accountChanged.title", "securityNotice.accountChanged.message",
+                new Object[0], "ACCOUNT_" + event.name() + ":" + at);
+        send(() -> administratorsExcept(targetUserId), "securityNotice.accountChangedAdmin.title",
+                "securityNotice.accountChangedAdmin.message", new Object[]{String.valueOf(targetUserId)},
+                "ACCOUNT_ADMIN_" + event.name() + ":" + targetUserId + ":" + at);
+    }
+
+    /** 管理者がログインの停止を解除した（本人へ）。 */
+    public void loginStopReleased(Long userId, LocalDateTime at) {
+        send(() -> List.of(userId), "securityNotice.loginStopReleased.title", "securityNotice.loginStopReleased.message",
+                new Object[0], "LOGIN_STOP_RELEASED:" + at);
+    }
+
     private List<Long> administratorsExcept(Long userId) {
         List<Long> administrators = new ArrayList<>();
         for (SysUser administrator : sysUserMapper.selectActiveByRoleAndTenant(StatusConstants.ROLE_ADMIN, tenantId())) {

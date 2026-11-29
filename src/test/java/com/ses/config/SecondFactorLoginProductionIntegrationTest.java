@@ -13,6 +13,8 @@ import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecondFactorPending;
+import com.ses.service.security.UserActivationPurpose;
+import com.ses.service.security.UserActivationService;
 import com.ses.test.DisableDefaultTenantTestContext;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
@@ -117,6 +119,9 @@ class SecondFactorLoginProductionIntegrationTest {
     private static final String SALES = "ent-auth-sf-sales";
     private static final String BOOTSTRAP_ADMIN = ProductionBootstrapMode.BOOTSTRAP_USERNAME;
     private static final String PASSWORD = "Second-Factor-2026";
+    private static final String CREATED = "ent-auth-sf-created";
+    /** {@link #requireLocalUsers} が「一般の local の利用者」とする名前。 */
+    private static final java.util.Set<String> LOCAL_NAMES = java.util.Set.of(SALES, CREATED);
     /** incident で許した業務の API（緊急の口座が第二要素の後に使える）。 */
     private static final String BUSINESS_API = "/api/skill-tags";
     private static final AdvancingClock CLOCK = new AdvancingClock();
@@ -211,6 +216,10 @@ class SecondFactorLoginProductionIntegrationTest {
     @Autowired
     private LoginThrottleProperties loginThrottleProperties;
     @Autowired
+    private UserActivationService activationService;
+    @Autowired
+    private com.ses.service.SysUserService sysUserService;
+    @Autowired
     private MockMvc mockMvc;
     @Autowired
     private JdbcTemplate jdbc;
@@ -234,6 +243,10 @@ class SecondFactorLoginProductionIntegrationTest {
     @BeforeEach
     void seed() {
         cleanup();
+        // 管理者の継続性の条件は、起動検査の mock が「判定しない」と答える（この試験の対象ではない）
+        org.mockito.Mockito.when(productionSecurityConfigurationValidator.checkAdministratorConditions()).thenReturn(
+                java.util.Arrays.stream(AdministratorConditionCheck.Condition.values())
+                        .map(condition -> AdministratorConditionCheck.notEvaluated(condition, 0)).toList());
         String hash = new BCryptPasswordEncoder(4).encode(PASSWORD);
         for (String[] user : new String[][]{{BREAK_GLASS, "管理者"}, {SALES, "営業"}}) {
             jdbc.update("INSERT INTO sys_user (tenant_id, username, password, real_name, role, status, failed_count, "
@@ -261,6 +274,8 @@ class SecondFactorLoginProductionIntegrationTest {
                 "t_break_glass_incident", "t_notification_outbox", "t_notification_read", "t_notification", "t_audit_log")) {
             jdbc.update("DELETE FROM " + table);
         }
+        jdbc.update("DELETE FROM t_user_permission_group WHERE user_id IN (SELECT id FROM sys_user WHERE username LIKE 'ent-auth-sf-%')");
+        jdbc.update("DELETE FROM m_permission_group WHERE group_name = 'ENT-AUTH-E'");
         jdbc.update("DELETE FROM sys_user WHERE username LIKE 'ent-auth-sf-%'");
     }
 
@@ -453,16 +468,26 @@ class SecondFactorLoginProductionIntegrationTest {
         requireLocalUsers(LOCAL_USER);
         jdbc.update("UPDATE sys_user SET failed_count = 2 WHERE username = ?", SALES);
 
-        MockHttpSession session = login(SALES, "/mfa/setup");
-        assertThat(status(get(BUSINESS_API), session)).isEqualTo(403);
-        assertThat(redirect(get("/engineer/list"), session)).isEqualTo("/mfa/setup");
+        MockHttpSession unenrolled = login(SALES, "/mfa/setup");
+        assertThat(status(get(BUSINESS_API), unenrolled)).isEqualTo(403);
+        assertThat(redirect(get("/engineer/list"), unenrolled)).isEqualTo("/mfa/setup");
         assertThat(failedCount(SALES)).isEqualTo(2);
-        assertThat(sessionRow(session).get("SECOND_FACTOR_PENDING").toString()).isEqualTo("1");
+        assertThat(sessionRow(unenrolled).get("SECOND_FACTOR_PENDING").toString()).isEqualTo("1");
         assertThat(auditCodes()).contains("LOGIN_FIRST_FACTOR").doesNotContain("LOGIN_SUCCESS");
-        String secret = enrollAndReturnSecret(session);
+        // パスワードだけで認証アプリを登録する道は無い（B5）。設定コードの画面で登録する
+        assertThat(page("/mfa/setup", unenrolled)).contains("id=\"mfa-activation-required\"");
+        for (String step : List.of("setup", "enable")) {
+            MockHttpServletResponse refused = response(json(post("/api/security/mfa/" + step), body("123456")), unenrolled);
+            assertThat(refused.getStatus()).isEqualTo(403);
+            assertThat(json(refused).get("message").asText()).contains("設定コード");
+        }
+        String secret = enrolledSales();
+        assertThat(status(get(BUSINESS_API), unenrolled)).as("設定の前の session は失効する").isEqualTo(401);
+        MockHttpSession session = login(SALES, "/mfa/challenge");
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
         assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
         assertThat(failedCount(SALES)).isZero();
-        assertThat(auditCodes()).contains("MFA_ENABLED", "LOGIN_SUCCESS").doesNotContain("BREAK_GLASS_MFA_ENABLED",
+        assertThat(auditCodes()).contains("MFA_VERIFIED", "LOGIN_SUCCESS").doesNotContain("BREAK_GLASS_MFA_ENABLED",
                 "BOOTSTRAP_MFA_ENABLED");
         assertThat(page("/security/settings", session)).contains("id=\"security-sessions\"");
         assertThat(page("/engineer/list", session)).contains("href=\"/security/settings\"");
@@ -780,14 +805,17 @@ class SecondFactorLoginProductionIntegrationTest {
         assertRefused(inFlight(get(BUSINESS_API), session,
                 () -> changePassword(session, "Changed-Second-2026", "Changed-Third-2026")));
         assertThat(redirect(get("/engineer/list"), session)).isEqualTo("/mfa/setup");
-        // 締め出されず、登録すれば使える
-        enroll(session);
-        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+        // 変更の後も、パスワードだけでは登録できない（B5）。設定コードで設定すれば使える
+        assertThat(status(json(post("/api/security/mfa/setup"), "{}"), session)).isEqualTo(403);
+        String secret = enrolledSales();
+        MockHttpSession activated = login(SALES, "/mfa/challenge");
+        assertThat(verify(activated, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), activated)).isEqualTo(200);
     }
 
     /** B2: 判定の部品だけを替えた時の順序。未登録の人は「変更 → 登録」、登録済みの人は「確認 → 変更」。 */
     @Test
-    void 未登録の人は変更の後に登録し登録済みの人は確認の後に変更する() throws Exception {
+    void 未登録の人はパスワードだけでは登録できず登録済みの人は確認の後に変更する() throws Exception {
         requireLocalUsers(LOCAL_USER);
         jdbc.update("UPDATE sys_user SET password_change_required = 1 WHERE username = ?", SALES);
         MockHttpSession session = login(SALES, "/password/change");
@@ -800,10 +828,10 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(changePassword(session, PASSWORD, "Changed-Second-2026").getStatus()).isEqualTo(200);
         assertThat(status(get(BUSINESS_API), session)).isEqualTo(403);
         assertThat(redirect(get("/engineer/list"), session)).isEqualTo("/mfa/setup");
-        String secret = enrollAndReturnSecret(session);
-        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+        assertThat(status(json(post("/api/security/mfa/setup"), "{}"), session)).as("変更の後も登録は設定コードだけ（B5）").isEqualTo(403);
+        String secret = enrolledSales();
 
-        // 管理者がパスワードを設定し直した（次の login で変更が要る）。パスワードだけを知る人は、変更も登録もできない
+        // パスワードが別の値に設定し直され、次の login で変更が要る状態になった（次の login で変更が要る）。パスワードだけを知る人は、変更も登録もできない
         jdbc.update("UPDATE sys_user SET password = ?, password_change_required = 1 WHERE username = ?",
                 new BCryptPasswordEncoder(4).encode(PASSWORD), SALES);
         MockHttpSession known = login(SALES, "/mfa/challenge");
@@ -882,9 +910,9 @@ class SecondFactorLoginProductionIntegrationTest {
     @Test
     void 済んだsessionは回復コードを受けず回復コードの時刻は延びない() throws Exception {
         requireLocalUsers(LOCAL_USER);
-        MockHttpSession first = login(SALES, "/mfa/setup");
-        String secret = startSetup(first);
-        List<String> codes = codes(response(json(post("/api/security/mfa/enable"), body(nextCode(secret))), first));
+        Activated activated = activate(SALES);
+        String secret = activated.secret();
+        List<String> codes = activated.recoveryCodes();
         MockHttpSession totp = login(SALES, "/mfa/challenge");
         assertThat(verify(totp, nextCode(secret)).getStatus()).isEqualTo(200);
         CLOCK.advance(Duration.ofMinutes(16));
@@ -909,9 +937,11 @@ class SecondFactorLoginProductionIntegrationTest {
     @Test
     void 回復コードから登録し直した認証アプリは24時間step_upに使えない() throws Exception {
         requireLocalUsers(LOCAL_USER);
-        MockHttpSession first = login(SALES, "/mfa/setup");
-        List<String> codes = enroll(first);
+        Activated activated = activate(SALES);
+        List<String> codes = activated.recoveryCodes();
         assertThat(origin()).isEqualTo("INITIAL");
+        MockHttpSession first = login(SALES, "/mfa/challenge");
+        assertThat(verify(first, nextCode(activated.secret())).getStatus()).isEqualTo(200);
         JsonNode state = json(response(get("/api/security/mfa/status"), first)).get("data");
         assertThat(state.get("restrictedUntil").isNull()).isTrue();
 
@@ -1121,6 +1151,367 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(verify(next, nextCode(secret)).getStatus()).isEqualTo(200);
     }
 
+    // ---------------------------------------------------------------- ENT-AUTH-E A（設定コード）
+
+    /** A1〜A3: 管理者が発行 → 本人がパスワードと認証アプリを設定 → ログイン。コードは1回だけで、DB・監査・log に出ない。 */
+    @Test
+    void 設定コードで本人がパスワードと認証アプリを設定してログインする() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        MockHttpSession admin = bootstrapAdministrator();
+        MockHttpServletResponse issued = response(json(post("/api/users/" + userId(SALES) + "/security/activation"),
+                "{\"purpose\":\"INITIAL\"}"), admin);
+        assertThat(issued.getStatus()).as(issued.getContentAsString()).isEqualTo(200);
+        assertThat(issued.getHeader("Cache-Control")).contains("no-store");
+        String code = json(issued).get("data").get("code").asText();
+        assertThat(code).matches("[A-Z2-7]{4}(-[A-Z2-7]{4}){7}");
+        assertThat(json(issued).get("data").get("path").asText()).as("コードは fragment だけ").isEqualTo("/activate#" + code);
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM t_user_activation WHERE user_id = ?", userId(SALES));
+        assertThat(row.values().stream().map(String::valueOf)).noneMatch(value -> value.contains(code) || value.contains(code.replace("-", "")));
+        JsonNode state = json(response(get("/api/users/" + userId(SALES) + "/security"), admin)).get("data");
+        assertThat(state.get("managed").asBoolean()).isTrue();
+        assertThat(state.get("activations")).hasSize(1);
+        assertThat(state.toString()).doesNotContain(code);
+
+        JsonNode inspected = json(activation("inspect", Map.of("code", " " + code.toLowerCase().replace("-", " ")))).get("data");
+        assertThat(inspected.get("purpose").asText()).isEqualTo("INITIAL");
+        assertThat(inspected.get("needsNewPassword").asBoolean()).isTrue();
+        assertThat(inspected.get("needsEnrollment").asBoolean()).isTrue();
+        assertThat(inspected.get("needsCurrentPassword").asBoolean()).isFalse();
+        String secret = prepare(code);
+        // 規則に合わないパスワード・誤った確認コードでは、何も変わらず、コードも消費しない
+        for (String weak : List.of("Short-2026x", "my-ent-auth-sf-sales-2026", "Password-is-2026-long", "aaaaaaaaaaaaaaaa", "\u3042".repeat(25))) {
+            assertThat(complete(code, null, weak, nextCode(secret)).getStatus()).as(weak).isEqualTo(400);
+        }
+        assertThat(complete(code, null, "Correct-Horse-2026", wrongCode(secret)).getStatus()).isEqualTo(400);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_mfa WHERE user_id = ? AND enabled_at IS NOT NULL", Integer.class,
+                userId(SALES))).isZero();
+        assertThat(tryLogin(SALES, PASSWORD)).as("前のパスワードのまま").isEqualTo("/mfa/setup");
+        MockHttpServletResponse completed = complete(code, null, "Correct-Horse-2026", nextCode(secret));
+        assertThat(codes(completed)).hasSize(10);
+        assertThat(completed.getHeader("Cache-Control")).contains("no-store");
+        assertThat(complete(code, null, "Another-Horse-2026", nextCode(secret)).getStatus()).as("2回目").isEqualTo(404);
+        assertThat(activation("inspect", Map.of("code", code)).getStatus()).isEqualTo(404);
+        assertThat(tryLogin(SALES, PASSWORD)).as("前のパスワード").isEqualTo("/login?error");
+        MockHttpSession session = new MockHttpSession();
+        assertThat(redirect(post("/login").param("username", SALES).param("password", "Correct-Horse-2026").with(csrf()), session))
+                .isEqualTo("/mfa/challenge");
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+        assertThat(auditCodes()).contains("ACCOUNT_ACTIVATION_ISSUED", "ACCOUNT_ACTIVATION_USED");
+        assertThat(jdbc.queryForList("SELECT after_state FROM t_audit_log WHERE after_state IS NOT NULL", String.class))
+                .noneMatch(value -> value.contains(code) || value.contains("Horse"));
+        assertThat(page("/activate", new MockHttpSession())).contains("id=\"activation-code-form\"").doesNotContain("/js/common.js");
+    }
+
+    @Test
+    void 再発行と取消しと期限とroleの変更と停止で前のコードは使えない() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        String first = issue(SALES, UserActivationPurpose.INITIAL);
+        String second = issue(SALES, UserActivationPurpose.INITIAL);
+        assertUnusable(first);
+        assertUsable(second);
+        assertThat(activationService.revoke(userId(BOOTSTRAP_ADMIN), BOOTSTRAP_ADMIN, userId(SALES), UserActivationPurpose.INITIAL)).isTrue();
+        assertUnusable(second);
+        assertThat(activationService.revoke(userId(BOOTSTRAP_ADMIN), BOOTSTRAP_ADMIN, userId(SALES), UserActivationPurpose.INITIAL)).isFalse();
+
+        String expiring = issue(SALES, UserActivationPurpose.INITIAL);
+        CLOCK.advance(Duration.ofHours(72).minusSeconds(1));
+        assertUsable(expiring);
+        CLOCK.advance(Duration.ofSeconds(1));
+        assertUnusable(expiring);
+        assertThat(activationService.expireDue()).isEqualTo(1);
+        assertThat(activationService.expireDue()).isZero();
+        assertThat(auditCodes()).contains("ACCOUNT_ACTIVATION_REISSUED", "ACCOUNT_ACTIVATION_REVOKED", "ACCOUNT_ACTIVATION_EXPIRED");
+
+        for (String change : List.of("status = 0", "deleted_flag = 1", "tenant_id = 'other'")) {
+            String code = issue(SALES, UserActivationPurpose.INITIAL);
+            jdbc.update("UPDATE sys_user SET " + change + " WHERE username = ?", SALES);
+            assertUnusable(code);
+            assertThat(complete(code, null, "Correct-Horse-2026", "000000").getStatus()).as(change).isEqualTo(404);
+            jdbc.update("UPDATE sys_user SET status = 1, deleted_flag = 0, tenant_id = 'default' WHERE username = ?", SALES);
+            assertUsable(code);
+        }
+        // role を変えたら、前の role の時のコードで新しい role の口座を設定させない
+        defaultGroups();
+        String beforeRoleChange = issue(SALES, UserActivationPurpose.INITIAL);
+        com.ses.entity.SysUser change = new com.ses.entity.SysUser();
+        change.setRole("HR");
+        sysUserService.updateUser(userId(SALES), change, operator());
+        assertUnusable(beforeRoleChange);
+        String beforeDisable = issue(SALES, UserActivationPurpose.INITIAL);
+        sysUserService.updateUserStatus(userId(SALES), 0, operator());
+        sysUserService.updateUserStatus(userId(SALES), 1, operator());
+        assertUnusable(beforeDisable);
+        // 対照: 判定の部品が一般の利用者としない利用者（OIDC だけ・緊急の口座・初期管理者）には発行しない
+        for (String username : List.of(BREAK_GLASS, BOOTSTRAP_ADMIN)) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> issue(username, UserActivationPurpose.INITIAL))
+                    .hasMessage("error.activation.notLocalUser");
+        }
+    }
+
+    @Test
+    void パスワードの再設定は登録済みの認証アプリを認証アプリの再設定は今のパスワードを求める() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        String secret = enrolledSales();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> issue(SALES, UserActivationPurpose.INITIAL))
+                .as("設定済みの人に、コードだけで両方を替えられる初期設定を出さない").hasMessage("error.activation.alreadyEnrolled");
+        MockHttpSession active = login(SALES, "/mfa/challenge");
+        assertThat(verify(active, nextCode(secret)).getStatus()).isEqualTo(200);
+        jdbc.update("UPDATE sys_user SET locked_until = ?, failed_count = 3 WHERE username = ?",
+                LocalDateTime.now(CLOCK).plusMinutes(30), SALES);
+
+        String reset = issue(SALES, UserActivationPurpose.PASSWORD_RESET);
+        JsonNode state = json(activation("inspect", Map.of("code", reset))).get("data");
+        assertThat(state.get("needsConfirmationCode").asBoolean()).isTrue();
+        assertThat(state.get("needsEnrollment").asBoolean()).isFalse();
+        assertThat(activation("authenticator", Map.of("code", reset)).getStatus()).as("登録を替えさせない").isEqualTo(404);
+        assertThat(complete(reset, null, PASSWORD, wrongCode(secret)).getStatus()).as("今と同じかを照合の前に答えない").isEqualTo(401);
+        assertThat(complete(reset, null, "Reset-Horse-2026", wrongCode(secret)).getStatus()).isEqualTo(401);
+        // 規則に合わないパスワードは、試行を払う前に断る。照合の後の入力の誤りでは、払った分を戻す
+        assertThat(complete(reset, null, "short", wrongCode(secret)).getStatus()).isEqualTo(400);
+        assertThat(paidAttempts(SALES)).isEqualTo(2);
+        assertThat(complete(reset, null, PASSWORD, nextCode(secret)).getStatus()).as("今と同じパスワード").isEqualTo(400);
+        assertThat(paidAttempts(SALES)).isEqualTo(2);
+        assertThat(status(get(BUSINESS_API), active)).as("失敗では何も変わらない").isEqualTo(200);
+        assertThat(complete(reset, null, "Reset-Horse-2026", nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), active)).as("成功で全ての session が失効する").isEqualTo(401);
+        assertThat(failedCount(SALES)).isZero();
+        assertThat(jdbc.queryForObject("SELECT locked_until FROM sys_user WHERE username = ?", LocalDateTime.class, SALES)).isNull();
+
+        String mfaReset = issue(SALES, UserActivationPurpose.MFA_RESET);
+        assertThat(json(activation("inspect", Map.of("code", mfaReset))).get("data").get("needsCurrentPassword").asBoolean()).isTrue();
+        String replacement = prepare(mfaReset);
+        assertThat(complete(mfaReset, "wrong-password", null, nextCode(replacement)).getStatus()).isEqualTo(400);
+        // 今のパスワードの推測も、確認コードと同じ上限に数える（コードを持つ者が今のパスワードを当てられない）
+        assertThat(paidAttempts(SALES)).isEqualTo(1);
+        MockHttpSession unchanged = new MockHttpSession();
+        assertThat(redirect(post("/login").param("username", SALES).param("password", "Reset-Horse-2026").with(csrf()), unchanged))
+                .isEqualTo("/mfa/challenge");
+        assertThat(verify(unchanged, nextCode(secret)).getStatus()).as("今の認証アプリのまま").isEqualTo(200);
+        assertThat(codes(complete(mfaReset, "Reset-Horse-2026", null, nextCode(replacement)))).hasSize(10);
+        assertThat(origin()).isEqualTo("ADMIN_RESET");
+        MockHttpSession next = new MockHttpSession();
+        assertThat(redirect(post("/login").param("username", SALES).param("password", "Reset-Horse-2026").with(csrf()), next))
+                .isEqualTo("/mfa/challenge");
+        assertThat(verify(next, nextCode(secret)).getStatus()).as("前の認証アプリ").isEqualTo(401);
+        assertThat(verify(next, nextCode(replacement)).getStatus()).isEqualTo(200);
+    }
+
+    /** 半端な状態を残さない: 最後の段（session の失効）で失敗したら、パスワード・認証アプリ・コードの消費が全て取り消される。 */
+    @Test
+    void 設定の途中の失敗は全て取り消されコードも残る() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        String code = issue(SALES, UserActivationPurpose.INITIAL);
+        String secret = prepare(code);
+        doThrow(new IllegalStateException("DB の切替え中")).when(persistentSessionService).revokeAllForUser(any(), any());
+        assertThat(complete(code, null, "Correct-Horse-2026", nextCode(secret)).getStatus()).isEqualTo(500);
+        reset(persistentSessionService);
+        failAudit("ACCOUNT_ACTIVATION_USED");
+        doThrow(new IllegalStateException("監査を書けない")).when(auditLogService).recordDomainEventRequired(any());
+        assertThat(complete(code, null, "Correct-Horse-2026", nextCode(secret)).getStatus()).isEqualTo(500);
+        reset(auditLogService);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_mfa WHERE user_id = ? AND enabled_at IS NOT NULL", Integer.class,
+                userId(SALES))).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_mfa_recovery_code WHERE user_id = ?", Integer.class, userId(SALES))).isZero();
+        assertThat(tryLogin(SALES, "Correct-Horse-2026")).isEqualTo("/login?error");
+        assertThat(codes(complete(code, null, "Correct-Horse-2026", nextCode(secret)))).hasSize(10);
+    }
+
+    /** 並行: 同じコードの二重使用・使用と取消し・使用と再発行は、利用者行の lock で1つずつになり、片方だけが成立する。 */
+    @Test
+    void コードの二重使用と使用と並ぶ取消しと再発行は片方だけが成立する() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        Long sales = userId(SALES);
+        Long admin = userId(BOOTSTRAP_ADMIN);
+        Map<String, Action> rivals = new java.util.LinkedHashMap<>();
+        rivals.put("double", null);
+        rivals.put("revoke", () -> activationService.revoke(admin, BOOTSTRAP_ADMIN, sales, UserActivationPurpose.INITIAL));
+        rivals.put("reissue", () -> activationService.issue(admin, BOOTSTRAP_ADMIN, sales, UserActivationPurpose.INITIAL));
+        for (Map.Entry<String, Action> rival : rivals.entrySet()) {
+            jdbc.update("DELETE FROM t_user_mfa");
+            jdbc.update("DELETE FROM t_mfa_recovery_code");
+            jdbc.update("DELETE FROM t_user_activation");
+            jdbc.update("DELETE FROM t_login_throttle");
+            jdbc.update("UPDATE sys_user SET password = 'not-a-hash' WHERE id = ?", sales);
+            String code = issue(SALES, UserActivationPurpose.INITIAL);
+            String secret = prepare(code);
+            String confirmation = nextCode(secret);
+            AtomicReference<Object> other = new AtomicReference<>();
+            Action action = rival.getValue() != null ? rival.getValue() : () -> complete(code, null, "Second-Horse-2026", confirmation).getStatus();
+            Thread rivalThread = new Thread(() -> {
+                try {
+                    other.set(action.run());
+                } catch (Exception e) {
+                    other.set(e.getMessage());
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+            });
+            rivalThread.setDaemon(true);
+            AtomicInteger calls = new AtomicInteger();
+            doAnswer(call -> {
+                // 先の使用が利用者行を lock した後（コードの消費の前）に、後の操作を始め、行の lock を待つ所まで進める
+                if (calls.getAndIncrement() == 0) {
+                    rivalThread.start();
+                    awaitWaiting(rivalThread);
+                }
+                return call.callRealMethod();
+            }).when(mfaService).enrollFromActivation(any(), any(), any(), any());
+            assertThat(complete(code, null, "First-Horse-2026", confirmation).getStatus()).as(rival.getKey()).isEqualTo(200);
+            rivalThread.join(TimeUnit.SECONDS.toMillis(20));
+            assertThat(rivalThread.isAlive()).isFalse();
+            reset(mfaService);
+            Object expected = switch (rival.getKey()) {
+                case "double" -> 404;
+                case "revoke" -> false;
+                default -> "error.activation.alreadyEnrolled";
+            };
+            assertThat(other.get()).as(rival.getKey()).isEqualTo(expected);
+            assertThat(tryLogin(SALES, "First-Horse-2026")).as(rival.getKey()).isEqualTo("/mfa/challenge");
+            assertThat(tryLogin(SALES, "Second-Horse-2026")).isEqualTo("/login?error");
+        }
+    }
+
+    @Test
+    void 設定コードの入口は送信元ごとに照合の前に断り成功は数えない() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        String code = issue(SALES, UserActivationPurpose.INITIAL);
+        for (int i = 0; i < 40; i++) {
+            assertThat(activation("inspect", Map.of("code", code)).getStatus()).as("成功は数えない").isEqualTo(200);
+        }
+        for (int i = 0; i < 30; i++) {
+            assertThat(activation("inspect", Map.of("code", "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-" + String.format("H%03d", i)
+                    .replace('0', 'A').replace('1', 'B').replace('8', 'C').replace('9', 'D'))).getStatus()).isEqualTo(404);
+        }
+        assertThat(activation("inspect", Map.of("code", code)).getStatus()).as("正しいコードも照合の前に断る").isEqualTo(429);
+        CLOCK.advance(Duration.ofMinutes(15));
+        assertThat(activation("inspect", Map.of("code", code)).getStatus()).isEqualTo(200);
+    }
+
+    /** この browser に残っている session（第二要素の前・失効した session）に依らず、設定の画面と API は使える。 */
+    @Test
+    void 設定の画面は残っているsessionの状態で止まらない() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        MockHttpSession pending = login(SALES, "/mfa/setup");
+        assertThat(page("/activate", pending)).contains("id=\"activation-code-form\"");
+        String code = issue(SALES, UserActivationPurpose.INITIAL);
+        assertThat(status(json(post("/api/auth/activation/inspect"), "{\"code\":\"" + code + "\"}"), pending)).isEqualTo(200);
+        assertThat(status(get("/api/auth/activation/other"), pending)).as("他の path は従来どおり止まる").isIn(401, 403);
+    }
+
+    // ---------------------------------------------------------------- ENT-AUTH-E A5・B2・D
+
+    @Test
+    void 設定コードで管理する利用者のパスワードは管理者が決められない() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        defaultGroups();
+        MockHttpSession admin = bootstrapAdministrator();
+        String created = "{\"username\":\"" + CREATED + "\",\"realName\":\"作成\",\"role\":\"営業\"";
+        assertThat(status(json(post("/api/users"), created + ",\"password\":\"Admin-Chosen-2026\"}"), admin)).isEqualTo(400);
+        assertThat(status(json(post("/api/users"), created + "}"), admin)).isEqualTo(200);
+        MockHttpServletResponse refused = response(json(put("/api/users/" + userId(SALES)), "{\"username\":\"" + SALES
+                + "\",\"role\":\"営業\",\"password\":\"Admin-Chosen-2026\"}"), admin);
+        assertThat(refused.getStatus()).isEqualTo(400);
+        assertThat(json(refused).get("message").asText()).contains("設定コード");
+        assertThat(tryLogin(SALES, PASSWORD)).as("変わっていない").isEqualTo("/mfa/setup");
+        // 作った利用者は、設定コードで設定するまで誰も知らないパスワードを持つ
+        String secret = prepare(issueByAdministrator(admin, CREATED));
+        assertThat(secret).isNotBlank();
+        // 対照: 緊急の口座は今の手順のまま（管理者が設定できる）
+        assertThat(status(json(put("/api/users/" + userId(BREAK_GLASS)), "{\"username\":\"" + BREAK_GLASS
+                + "\",\"role\":\"管理者\",\"password\":\"Break-Glass-Chosen-2026\"}"), admin)).isEqualTo(200);
+    }
+
+    @Test
+    void 停止の解除は理由を求めloginと確認の停止を消して記録と通知を残す() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        String secret = enrolledSales();
+        jdbc.update("UPDATE sys_user SET locked_until = ?, failed_count = 0 WHERE username = ?",
+                LocalDateTime.now(CLOCK).plusMinutes(30), SALES);
+        assertThat(tryLogin(SALES, PASSWORD)).isEqualTo("/login?error");
+        MockHttpSession admin = bootstrapAdministrator();
+        String path = "/api/users/" + userId(SALES) + "/security/login-stop/release";
+        assertThat(status(json(post(path), "{\"reason\":\" \"}"), admin)).isEqualTo(400);
+        assertThat(status(json(post(path), "{\"reason\":\"本人から連絡があった\"}"), admin)).isEqualTo(200);
+        MockHttpSession session = login(SALES, "/mfa/challenge");
+        for (int i = 0; i < 5; i++) {
+            verify(session, wrongCode(secret));
+        }
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(429);
+        assertThat(json(response(get("/api/users/" + userId(SALES) + "/security"), admin)).get("data")
+                .get("confirmationStoppedUntil").isNull()).isFalse();
+        assertThat(status(json(post(path), "{\"reason\":\"本人から連絡があった\"}"), admin)).isEqualTo(200);
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
+        List<Map<String, Object>> events = jdbc.queryForList("SELECT * FROM t_account_security_event WHERE user_id = ?", userId(SALES));
+        assertThat(events).hasSize(2).allSatisfy(event -> {
+            assertThat(event.get("EVENT_TYPE")).isEqualTo("LOGIN_STOP_RELEASED");
+            assertThat(event.get("OPERATOR_USER_ID")).isEqualTo(userId(BOOTSTRAP_ADMIN));
+            assertThat(event.get("REASON")).isEqualTo("本人から連絡があった");
+            assertThat(String.valueOf(event.get("BOOTSTRAP"))).isEqualTo("1");
+        });
+        assertThat(auditCodes()).contains("ACCOUNT_LOGIN_STOP_RELEASED");
+        assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("ログインの停止が解除されました"));
+        assertThat(status(json(post("/api/users/" + userId(BOOTSTRAP_ADMIN) + "/security/login-stop/release"), "{\"reason\":\"自分\"}"),
+                admin)).as("自分の停止は解除できない").isEqualTo(403);
+    }
+
+    private MockHttpSession bootstrapAdministrator() throws Exception {
+        MockHttpSession session = login(BOOTSTRAP_ADMIN, "/mfa/setup");
+        enroll(session);
+        return session;
+    }
+
+    private String issueByAdministrator(MockHttpSession admin, String username) throws Exception {
+        MockHttpServletResponse issued = response(json(post("/api/users/" + userId(username) + "/security/activation"),
+                "{\"purpose\":\"INITIAL\"}"), admin);
+        assertThat(issued.getStatus()).as(issued.getContentAsString()).isEqualTo(200);
+        return json(issued).get("data").get("code").asText();
+    }
+
+    private void assertUsable(String code) throws Exception {
+        assertThat(activation("inspect", Map.of("code", code)).getStatus()).isEqualTo(200);
+    }
+
+    private void assertUnusable(String code) throws Exception {
+        assertThat(activation("inspect", Map.of("code", code)).getStatus()).isEqualTo(404);
+    }
+
+    private org.springframework.security.core.Authentication operator() {
+        com.ses.entity.SysUser user = new com.ses.entity.SysUser();
+        user.setId(userId(BOOTSTRAP_ADMIN));
+        user.setUsername(BOOTSTRAP_ADMIN);
+        user.setPassword("");
+        user.setRole("管理者");
+        List<org.springframework.security.core.authority.SimpleGrantedAuthority> authorities =
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_管理者"));
+        org.springframework.security.core.Authentication operator = org.springframework.security.authentication
+                .UsernamePasswordAuthenticationToken.authenticated(new LoginUser(user, authorities, "default"), null, authorities);
+        SecurityContextHolder.getContext().setAuthentication(operator);
+        return operator;
+    }
+
+    /** role の既定の権限 group（H2 の既定の data には無い）。cleanup で消す。 */
+    private void defaultGroups() {
+        for (String key : List.of("role-sales", "role-hr", "role-admin")) {
+            if (jdbc.queryForObject("SELECT COUNT(*) FROM m_permission_group WHERE tenant_id = 'default' AND group_key = ?",
+                    Integer.class, key) == 0) {
+                jdbc.update("INSERT INTO m_permission_group (tenant_id, group_key, group_name, enabled, deleted_flag) "
+                        + "VALUES ('default', ?, 'ENT-AUTH-E', 1, 0)", key);
+            }
+        }
+    }
+
+    /** 別の thread が（行の lock を）待つ所まで進むのを待つ。 */
+    private static void awaitWaiting(Thread thread) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(700);
+        int seen = 0;
+        while (seen < 20 && thread.isAlive() && System.nanoTime() < deadline) {
+            Thread.State state = thread.getState();
+            seen = state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING || state == Thread.State.BLOCKED ? seen + 1 : 0;
+            thread.join(5);
+        }
+    }
+
     // ---------------------------------------------------------------- helper（並行）
 
     private interface Action {
@@ -1324,16 +1715,51 @@ class SecondFactorLoginProductionIntegrationTest {
 
     /** 次の batch の形: 一般の local の利用者を必須にする。替えるのは「必須か」の判定だけ（本番の部品ではなく、試験の差替え）。 */
     private void requireLocalUsers(MfaRequirementPolicy.Requirement requirement) {
-        doAnswer(call -> SALES.equals(((org.springframework.security.core.Authentication) call.getArgument(0)).getName())
+        doAnswer(call -> LOCAL_NAMES.contains(((org.springframework.security.core.Authentication) call.getArgument(0)).getName())
                 ? requirement : call.callRealMethod()).when(requirementPolicy).requirementFor(any());
     }
 
-    /** 一般の利用者の認証アプリを登録し、その session を終えて secret を返す。 */
+    /** 設定コードで設定した結果。 */
+    private record Activated(String secret, List<String> recoveryCodes) {
+    }
+
+    /** 一般の利用者を、設定コード（初期設定）で設定して secret を返す。 */
     private String enrolledSales() throws Exception {
-        MockHttpSession session = login(SALES, "/mfa/setup");
-        String secret = enrollAndReturnSecret(session);
-        response(post("/logout").with(csrf()), session);
-        return secret;
+        return activate(SALES).secret();
+    }
+
+    private Activated activate(String username) throws Exception {
+        // 作ったばかりの利用者のパスワードは、誰も知らない乱数
+        jdbc.update("UPDATE sys_user SET password = 'not-a-hash' WHERE username = ?", username);
+        String code = issue(username, UserActivationPurpose.INITIAL);
+        String secret = prepare(code);
+        MockHttpServletResponse completed = complete(code, null, PASSWORD, nextCode(secret));
+        return new Activated(secret, codes(completed));
+    }
+
+    private String issue(String username, UserActivationPurpose purpose) {
+        return activationService.issue(userId(BOOTSTRAP_ADMIN), BOOTSTRAP_ADMIN, userId(username), purpose).code();
+    }
+
+    private String prepare(String code) throws Exception {
+        MockHttpServletResponse response = activation("authenticator", Map.of("code", code));
+        assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(200);
+        assertThat(response.getHeader("Cache-Control")).contains("no-store");
+        return json(response).get("data").get("secret").asText();
+    }
+
+    private MockHttpServletResponse complete(String code, String currentPassword, String newPassword, String confirmation)
+            throws Exception {
+        Map<String, Object> body = new java.util.HashMap<>();
+        body.put("code", code);
+        body.put("currentPassword", currentPassword);
+        body.put("newPassword", newPassword);
+        body.put("confirmationCode", confirmation);
+        return activation("complete", body);
+    }
+
+    private MockHttpServletResponse activation(String step, Map<String, ?> body) throws Exception {
+        return response(json(post("/api/auth/activation/" + step), objectMapper.writeValueAsString(body)), new MockHttpSession());
     }
 
     private void onRegister(org.mockito.stubbing.Answer<Object> answer) {
@@ -1356,6 +1782,13 @@ class SecondFactorLoginProductionIntegrationTest {
         List<String> codes = new ArrayList<>();
         json(enabled).get("data").get("recoveryCodes").forEach(code -> codes.add(code.asText()));
         return codes;
+    }
+
+    /** 長い窓で払った確認の試行。 */
+    private int paidAttempts(String username) {
+        Integer failed = jdbc.queryForObject("SELECT MAX(long_failed_count) FROM t_mfa_attempt_guard WHERE user_id = ?", Integer.class,
+                userId(username));
+        return failed == null ? 0 : failed;
     }
 
     private String origin() {

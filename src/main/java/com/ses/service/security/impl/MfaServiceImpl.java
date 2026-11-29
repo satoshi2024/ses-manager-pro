@@ -19,6 +19,7 @@ import com.ses.service.security.MfaEnrollmentOrigin;
 import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaOverview;
 import com.ses.service.security.MfaService;
+import com.ses.service.security.MfaSetupMaterial;
 import com.ses.service.security.MfaVerification;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SecurityNotifier;
@@ -196,6 +197,40 @@ public class MfaServiceImpl implements MfaService {
         auditLogService.recordRequired(context.operator(), "AUTH", ENABLE_URI, 200, context.auditCode(), true);
         securityNotifier.authenticatorRegistered(userId, now);
         return new MfaSetupResponse(true, null, null, recoveryCodes);
+    }
+
+    @Override
+    public MfaSetupMaterial newSetupMaterial(Long userId) {
+        SysUser user = requireActiveUser(userId);
+        String secret = TotpUtil.generateSecret();
+        Encrypted pending = keyMaterial.encrypt(secret, tenantId(), userId, Purpose.PENDING);
+        return new MfaSetupMaterial(secret, otpauthUri(user, secret), pending.value(), pending.keyVersion());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public List<String> enrollFromActivation(Long userId, String encryptedSecret, String code, MfaEnrollmentOrigin origin) {
+        String secret = keyMaterial.decrypt(encryptedSecret, tenantId(), userId, Purpose.PENDING);
+        long acceptedStep = matchingStep(secret, normalizeTotp(code), currentStep());
+        if (acceptedStep < 0) {
+            throw BusinessException.of("error.mfa.invalidCode");
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        UserMfa mfa = findMfa(userId);
+        if (mfa == null) {
+            mfa = new UserMfa();
+            mfa.setTenantId(tenantId());
+            mfa.setUserId(userId);
+            userMfaMapper.insert(mfa);
+        }
+        userMfaMapper.savePending(mfa.getId(), encryptedSecret, keyMaterial.currentKeyVersion(), now);
+        Encrypted active = keyMaterial.encrypt(secret, tenantId(), userId, Purpose.ACTIVE);
+        if (userMfaMapper.activatePending(mfa.getId(), encryptedSecret, active.value(), active.keyVersion(), now, acceptedStep,
+                origin.name()) != 1) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        securityNotifier.authenticatorRegistered(userId, now);
+        return issueRecoveryCodes(userId, now);
     }
 
     @Override

@@ -147,6 +147,9 @@
                 <i class="bi bi-box-arrow-in-right me-2"></i><span id="login-submit-label" th:text="#{login.button}">ログイン</span>
             </button>
         </form>
+        <p class="text-center small mt-3 mb-0" th:if="${localLoginEnabled}">
+            <a class="text-muted" th:href="@{/activate}" th:text="#{login.activation}">設定コードをお持ちの方</a>
+        </p>
 
         <div th:if="${oidcEnabled}" class="mt-3">
             <a class="btn btn-outline-secondary w-100 rounded-sm" th:href="@{/oauth2/authorization/{registrationId}(registrationId=${oidcRegistrationId})}">

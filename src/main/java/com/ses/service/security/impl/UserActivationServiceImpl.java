@@ -1,0 +1,422 @@
+package com.ses.service.security.impl;
+
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.ses.common.audit.ActorType;
+import com.ses.common.audit.ConfirmationSource;
+import com.ses.common.exception.BusinessException;
+import com.ses.common.util.PasswordPolicyValidator;
+import com.ses.common.util.TotpUtil;
+import com.ses.config.MfaSecurityProperties;
+import com.ses.config.MyBatisPlusConfig;
+import com.ses.config.OidcSecurityProperties;
+import com.ses.entity.AuditLog;
+import com.ses.entity.SysUser;
+import com.ses.entity.UserActivation;
+import com.ses.mapper.SysUserMapper;
+import com.ses.mapper.UserActivationMapper;
+import com.ses.service.AuditLogService;
+import com.ses.service.security.AccountLockService;
+import com.ses.service.security.LocalAccountPolicy;
+import com.ses.service.security.LoginThrottle;
+import com.ses.service.security.MfaAttemptLimit;
+import com.ses.service.security.MfaAttemptService;
+import com.ses.service.security.MfaEnrollmentOrigin;
+import com.ses.service.security.MfaService;
+import com.ses.service.security.MfaSetupMaterial;
+import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecurityNotifier;
+import com.ses.service.security.UserActivationPurpose;
+import com.ses.service.security.UserActivationService;
+import jakarta.servlet.http.HttpServletRequest;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
+
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** {@link UserActivationService} の実装。lock の順は常に「利用者行 → コードの行」。 */
+@Slf4j
+@Service
+public class UserActivationServiceImpl implements UserActivationService {
+
+    static final String SESSION_REVOKE_REASON = "ACTIVATION_COMPLETED";
+    private static final String AUDIT_METHOD = "ACTIVATION";
+    private static final String AUDIT_URI = "/api/users/activation";
+    private static final int EXPIRE_BATCH = 200;
+
+    private final UserActivationMapper activationMapper;
+    private final SysUserMapper sysUserMapper;
+    private final LocalAccountPolicy localAccountPolicy;
+    private final MfaService mfaService;
+    private final MfaAttemptService mfaAttemptService;
+    private final PasswordEncoder passwordEncoder;
+    private final PersistentSessionService persistentSessionService;
+    private final AccountLockService accountLockService;
+    private final SecurityNotifier securityNotifier;
+    private final LoginThrottle loginThrottle;
+    private final AuditLogService auditLogService;
+    private final OidcSecurityProperties oidcProperties;
+    private final PlatformTransactionManager transactionManager;
+    private final Clock clock;
+    private final MfaKeyMaterial keyMaterial;
+
+    public UserActivationServiceImpl(UserActivationMapper activationMapper, SysUserMapper sysUserMapper,
+                                     LocalAccountPolicy localAccountPolicy, MfaService mfaService,
+                                     MfaAttemptService mfaAttemptService, PasswordEncoder passwordEncoder,
+                                     PersistentSessionService persistentSessionService,
+                                     AccountLockService accountLockService, SecurityNotifier securityNotifier,
+                                     LoginThrottle loginThrottle, AuditLogService auditLogService,
+                                     OidcSecurityProperties oidcProperties,
+                                     MfaSecurityProperties mfaProperties, PlatformTransactionManager transactionManager,
+                                     Clock clock) {
+        this.activationMapper = activationMapper;
+        this.sysUserMapper = sysUserMapper;
+        this.localAccountPolicy = localAccountPolicy;
+        this.mfaService = mfaService;
+        this.mfaAttemptService = mfaAttemptService;
+        this.passwordEncoder = passwordEncoder;
+        this.persistentSessionService = persistentSessionService;
+        this.accountLockService = accountLockService;
+        this.securityNotifier = securityNotifier;
+        this.loginThrottle = loginThrottle;
+        this.auditLogService = auditLogService;
+        this.oidcProperties = oidcProperties;
+        this.transactionManager = transactionManager;
+        this.clock = clock;
+        this.keyMaterial = new MfaKeyMaterial(mfaProperties);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose) {
+        SysUser user = lockUser(userId);
+        if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
+            throw BusinessException.of(404, "error.user.notFound");
+        }
+        if (!localAccountPolicy.isManaged(user)) {
+            throw BusinessException.of(409, "error.activation.notLocalUser");
+        }
+        boolean enrolled = mfaService.isConfigured(userId);
+        // 設定済みの人に初めての設定のコードを出すと、コードだけでパスワードと認証アプリの両方を替えられる。再設定のコードは、残っている
+        // もう一方（認証アプリか今のパスワード）を求める
+        if (purpose == UserActivationPurpose.INITIAL && enrolled) {
+            throw BusinessException.of(409, "error.activation.alreadyEnrolled");
+        }
+        LocalDateTime now = now();
+        boolean reissued = closeActive(user, purpose, "REISSUED", operatorId, now);
+        String code = TotpUtil.generateActivationCode();
+        UserActivation activation = new UserActivation();
+        activation.setTenantId(tenantId());
+        activation.setUserId(userId);
+        activation.setPurpose(purpose.name());
+        activation.setActivePurpose(purpose.name());
+        activation.setHashKeyVersion(keyMaterial.currentKeyVersion());
+        activation.setCodeHash(keyMaterial.activationCodeHash(keyMaterial.currentKeyVersion(), tenantId(), normalize(code)));
+        activation.setIssuedBy(operatorId);
+        activation.setIssuedAt(now);
+        activation.setExpiresAt(now.plus(purpose.lifetime()));
+        try {
+            activationMapper.insert(activation);
+        } catch (DuplicateKeyException concurrent) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        audit(reissued ? "ACCOUNT_ACTIVATION_REISSUED" : "ACCOUNT_ACTIVATION_ISSUED", operatorId, operatorName, user, purpose, null, now);
+        return new Issued(code, purpose, activation.getExpiresAt());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public boolean revoke(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose) {
+        SysUser user = lockUser(userId);
+        if (user == null) {
+            throw BusinessException.of(404, "error.user.notFound");
+        }
+        LocalDateTime now = now();
+        if (!closeActive(user, purpose, "REVOKED", operatorId, now)) {
+            return false;
+        }
+        audit("ACCOUNT_ACTIVATION_REVOKED", operatorId, operatorName, user, purpose, null, now);
+        return true;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void revokeAll(Long operatorId, String operatorName, Long userId, String reason) {
+        LocalDateTime now = now();
+        for (UserActivation active : activationMapper.selectActive(tenantId(), userId)) {
+            if (activationMapper.close(active.getId(), "REVOKED", operatorId, now) == 1) {
+                SysUser user = new SysUser();
+                user.setId(userId);
+                audit("ACCOUNT_ACTIVATION_REVOKED", operatorId, operatorName, user,
+                        UserActivationPurpose.valueOf(active.getPurpose()), reason, now);
+            }
+        }
+    }
+
+    @Override
+    public List<Summary> active(Long userId) {
+        LocalDateTime now = now();
+        return activationMapper.selectActive(tenantId(), userId).stream().filter(row -> row.getExpiresAt().isAfter(now))
+                .map(row -> new Summary(UserActivationPurpose.valueOf(row.getPurpose()), row.getIssuedBy(), row.getIssuedAt(),
+                        row.getExpiresAt())).toList();
+    }
+
+    @Override
+    public State inspect(String code) {
+        UserActivation activation = findUsable(code);
+        requireUsableUser(sysUserMapper.selectByIdAndTenant(activation.getUserId(), tenantId()), activation);
+        return state(activation, mfaService.isConfigured(activation.getUserId()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public MfaSetupMaterial prepareAuthenticator(String code) {
+        UserActivation found = findUsable(code);
+        SysUser user = lockUser(found.getUserId());
+        UserActivation activation = requireUsable(activationMapper.selectByIdForUpdate(found.getId()));
+        requireUsableUser(user, activation);
+        if (!state(activation, mfaService.isConfigured(user.getId())).needsEnrollment()) {
+            throw invalid();
+        }
+        MfaSetupMaterial material = mfaService.newSetupMaterial(user.getId());
+        if (activationMapper.savePending(activation.getId(), material.encrypted(), material.keyVersion(), now()) != 1) {
+            throw invalid();
+        }
+        return material;
+    }
+
+    /**
+     * 本人が持つもう一方（今のパスワードか認証アプリ）の照合の試行は、主の transaction の前に払う（利用者行を lock したまま別の
+     * transaction で払うと、外部 key の lock で自分を待つ）。照合が済んだら、その後の入力の誤り（前と同じパスワード等）では払った分を戻す。
+     */
+    @Override
+    public List<String> complete(String code, String currentPassword, String newPassword, String confirmationCode,
+                                 HttpServletRequest request) {
+        UserActivation found = findUsable(code);
+        State expected = state(found, mfaService.isConfigured(found.getUserId()));
+        if (expected.needsNewPassword()) {
+            SysUser user = sysUserMapper.selectByIdAndTenant(found.getUserId(), tenantId());
+            requireUsableUser(user, found);
+            PasswordPolicyValidator.validateLocal(newPassword, user.getUsername());
+        }
+        boolean guarded = expected.needsConfirmationCode() || expected.needsCurrentPassword();
+        MfaAttemptLimit limit = guarded ? mfaAttemptService.reserve(found.getUserId(), request) : null;
+        AtomicBoolean proved = new AtomicBoolean();
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        try {
+            List<String> recoveryCodes = template.execute(status -> completeLocked(found.getId(), found.getUserId(),
+                    currentPassword, newPassword, confirmationCode, expected, proved));
+            afterwards(() -> mfaAttemptService.release(found.getUserId()));
+            return recoveryCodes;
+        } catch (InvalidProofException e) {
+            mfaAttemptService.recordFailure(found.getUserId(), request);
+            notifyLimit(found.getUserId(), limit);
+            throw expected.needsConfirmationCode() ? BusinessException.of(401, "error.mfa.invalidCode")
+                    : BusinessException.of("error.password.currentInvalid");
+        } finally {
+            if (guarded && proved.get()) {
+                afterwards(() -> mfaAttemptService.recordSuccess(found.getUserId(), request));
+            }
+        }
+    }
+
+    /** 設定が済んだ後の後始末。失敗しても、1回しか出せない回復コードを失わせない。 */
+    private static void afterwards(Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException e) {
+            log.warn("[設定コード] 確認の回数を戻せません: exceptionClass={}", e.getClass().getSimpleName());
+        }
+    }
+
+    private void notifyLimit(Long userId, MfaAttemptLimit limit) {
+        if (limit != null && limit.stopped()) {
+            securityNotifier.secondFactorStopped(userId, limit.until());
+        } else if (limit != null) {
+            securityNotifier.secondFactorLocked(userId, limit.until());
+        }
+    }
+
+    private List<String> completeLocked(Long activationId, Long userId, String currentPassword, String newPassword,
+                                        String confirmationCode, State expected, AtomicBoolean proved) {
+        SysUser user = lockUser(userId);
+        UserActivation activation = requireUsable(activationMapper.selectByIdForUpdate(activationId));
+        requireUsableUser(user, activation);
+        State state = state(activation, mfaService.isConfigured(userId));
+        if (!state.equals(expected)) {
+            // 払った試行の種類（登録の有無）が変わった。始めからやり直させる
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
+        // 本人が持つもう一方の照合を先に行う。前のパスワードと同じかの答えを、照合の前に返さない
+        if (state.needsCurrentPassword() && (currentPassword == null
+                || !passwordEncoder.matches(currentPassword, user.getPassword()))
+                || state.needsConfirmationCode() && !mfaService.verifyTotp(userId, confirmationCode)) {
+            throw new InvalidProofException();
+        }
+        proved.set(true);
+        if (state.needsNewPassword()) {
+            PasswordPolicyValidator.validateLocal(newPassword, user.getUsername());
+            if (passwordEncoder.matches(newPassword, user.getPassword())) {
+                throw BusinessException.of("error.password.sameAsCurrent");
+            }
+        }
+        LocalDateTime now = now();
+        List<String> recoveryCodes = List.of();
+        if (state.needsEnrollment()) {
+            if (!StringUtils.hasText(activation.getPendingTotpSecret()) || activation.getPendingCreatedAt() == null
+                    || !activation.getPendingCreatedAt().plus(MfaService.SETUP_LIFETIME).isAfter(now)) {
+                throw BusinessException.of("error.mfa.setupExpired");
+            }
+            recoveryCodes = mfaService.enrollFromActivation(userId, activation.getPendingTotpSecret(), confirmationCode,
+                    state.purpose() == UserActivationPurpose.INITIAL ? MfaEnrollmentOrigin.INITIAL : MfaEnrollmentOrigin.ADMIN_RESET);
+        }
+        // 認証アプリの確認まで成功して初めてコードを消費する。以降の失敗は、パスワード・認証アプリの切替えと一緒に取り消される
+        if (activationMapper.close(activation.getId(), "CONSUMED", null, now) != 1) {
+            throw invalid();
+        }
+        if (state.needsNewPassword()) {
+            // password・初回変更要求だけを書く列限定の更新（認可列ではないため epoch は進めない）
+            sysUserMapper.update(null, new UpdateWrapper<SysUser>().eq("id", userId)
+                    .set("password", passwordEncoder.encode(newPassword)).set("password_change_required", 0));
+        }
+        accountLockService.release(userId);
+        loginThrottle.forgetSources(userId);
+        persistentSessionService.revokeAllForUser(userId, SESSION_REVOKE_REASON);
+        audit("ACCOUNT_ACTIVATION_USED", userId, user.getUsername(), user, state.purpose(), null, now);
+        return recoveryCodes;
+    }
+
+    @Override
+    public Integer expireDue() {
+        int expired = 0;
+        for (UserActivation due : activationMapper.selectExpired(tenantId(), now(), EXPIRE_BATCH)) {
+            TransactionTemplate template = new TransactionTemplate(transactionManager);
+            template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+            expired += Boolean.TRUE.equals(template.execute(status -> {
+                SysUser user = lockUser(due.getUserId());
+                LocalDateTime now = now();
+                if (activationMapper.close(due.getId(), "EXPIRED", null, now) != 1) {
+                    return false;
+                }
+                SysUser target = user;
+                if (target == null) {
+                    target = new SysUser();
+                    target.setId(due.getUserId());
+                }
+                audit("ACCOUNT_ACTIVATION_EXPIRED", null, null, target, UserActivationPurpose.valueOf(due.getPurpose()), null, now);
+                return true;
+            })) ? 1 : 0;
+        }
+        return expired;
+    }
+
+    private boolean closeActive(SysUser user, UserActivationPurpose purpose, String reason, Long operatorId, LocalDateTime now) {
+        boolean closed = false;
+        for (UserActivation active : activationMapper.selectActive(tenantId(), user.getId())) {
+            if (purpose.name().equals(active.getPurpose())) {
+                closed |= activationMapper.close(active.getId(), reason, operatorId, now) == 1;
+            }
+        }
+        return closed;
+    }
+
+    private static State state(UserActivation activation, boolean enrolled) {
+        UserActivationPurpose purpose = UserActivationPurpose.valueOf(activation.getPurpose());
+        return switch (purpose) {
+            case INITIAL -> new State(purpose, false, true, true, false, activation.getExpiresAt());
+            // 認証アプリを登録済みの人は、その確認も求める。未登録の人は同じ画面で登録する（パスワードだけで登録する道を残さない）
+            case PASSWORD_RESET -> new State(purpose, false, true, !enrolled, enrolled, activation.getExpiresAt());
+            case MFA_RESET -> new State(purpose, true, false, true, false, activation.getExpiresAt());
+        };
+    }
+
+    private UserActivation findUsable(String code) {
+        String normalized = normalize(code);
+        if (normalized.length() < 16 || normalized.length() > 64) {
+            throw invalid();
+        }
+        for (String version : keyMaterial.keyVersions()) {
+            UserActivation found = activationMapper.selectByCodeHash(tenantId(),
+                    keyMaterial.activationCodeHash(version, tenantId(), normalized));
+            if (found != null) {
+                return requireUsable(found);
+            }
+        }
+        throw invalid();
+    }
+
+    private UserActivation requireUsable(UserActivation activation) {
+        if (activation == null || activation.getActivePurpose() == null || !activation.getExpiresAt().isAfter(now())) {
+            throw invalid();
+        }
+        return activation;
+    }
+
+    /** 停止中・削除済み・別 tenant・設定コードで管理しなくなった利用者のコードは使えない。設定済みになった人の初期設定も使えない。 */
+    private void requireUsableUser(SysUser user, UserActivation activation) {
+        if (user == null || !Integer.valueOf(1).equals(user.getStatus()) || !tenantId().equals(user.getTenantId())
+                || !localAccountPolicy.isManaged(user)
+                || UserActivationPurpose.INITIAL.name().equals(activation.getPurpose()) && mfaService.isConfigured(user.getId())) {
+            throw invalid();
+        }
+    }
+
+    private SysUser lockUser(Long userId) {
+        SysUser user = userId == null ? null : sysUserMapper.selectByIdForUpdate(userId);
+        return user != null && tenantId().equals(user.getTenantId()) ? user : null;
+    }
+
+    private void audit(String applicationCode, Long actorId, String actorName, SysUser target, UserActivationPurpose purpose,
+                       String reason, LocalDateTime now) {
+        AuditLog entry = new AuditLog();
+        entry.setUsername(actorName == null ? "SYSTEM" : actorName);
+        entry.setMethod(AUDIT_METHOD);
+        entry.setUri(AUDIT_URI);
+        entry.setStatus(200);
+        entry.setApplicationCode(applicationCode);
+        entry.setSuccessFlag(true);
+        entry.setReferenceType("SYS_USER");
+        entry.setReferenceId(target.getId());
+        entry.setActorType(actorId == null ? ActorType.SYSTEM.name() : ActorType.HUMAN.name());
+        entry.setConfirmationSource(actorId == null ? ConfirmationSource.SCHEDULER_POLL.name() : ConfirmationSource.MANUAL_API.name());
+        entry.setHumanUserId(actorId);
+        entry.setAfterState("{\"purpose\":\"" + purpose.name() + "\"" + (reason == null ? "" : ",\"cause\":\"" + reason + "\"") + "}");
+        entry.setCorrelationId(UUID.randomUUID().toString());
+        entry.setCreatedAt(MyBatisPlusConfig.AutoFillMetaObjectHandler.rowTimestamp(clock));
+        auditLogService.recordDomainEventRequired(entry);
+    }
+
+    private static BusinessException invalid() {
+        return BusinessException.of(404, "error.activation.invalid");
+    }
+
+    /** 空白・ハイフンを除き大文字で比べる。 */
+    private static String normalize(String code) {
+        return code == null ? "" : code.replaceAll("[\\s\\u3000-]", "").toUpperCase(Locale.ROOT);
+    }
+
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock);
+    }
+
+    private String tenantId() {
+        return StringUtils.hasText(oidcProperties.getTenantId()) ? oidcProperties.getTenantId() : "default";
+    }
+
+    private static final class InvalidProofException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+    }
+}

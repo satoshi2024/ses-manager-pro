@@ -1,0 +1,197 @@
+package com.ses.service.security;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ses.common.exception.BusinessException;
+import com.ses.config.LoginUser;
+import com.ses.config.OidcLoginUser;
+import com.ses.config.OidcSecurityProperties;
+import com.ses.config.ProductionBootstrapMode;
+import com.ses.entity.AuditLog;
+import com.ses.entity.SysUser;
+import com.ses.mapper.AccountSecurityEventMapper;
+import com.ses.mapper.SysUserMapper;
+import com.ses.service.AuditLogService;
+import com.ses.service.security.impl.SessionAuthenticationAssuranceResolver;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** ENT-AUTH-E D1・D2: 対象が管理者の操作の確認・理由・記録・通知と、二人の確認の2人目の冷却。 */
+class AdministratorOperationServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-30T01:00:00Z");
+    private static final List<SimpleGrantedAuthority> ADMIN = List.of(new SimpleGrantedAuthority("ROLE_管理者"));
+
+    private final SysUserMapper sysUserMapper = mock(SysUserMapper.class);
+    private final AccountSecurityEventMapper events = mock(AccountSecurityEventMapper.class);
+    private final MfaService mfaService = mock(MfaService.class);
+    private final AuditLogService audit = mock(AuditLogService.class);
+    private final SecurityNotifier notifier = mock(SecurityNotifier.class);
+    private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+    private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    private final Runnable change = mock(Runnable.class);
+    private MfaRequirementPolicy.Requirement requirement = MfaRequirementPolicy.Requirement.LOCAL_USER;
+    private AdministratorOperationService operations;
+    private MockHttpServletRequest request;
+
+    @BeforeEach
+    void setUp() {
+        SecondFactorAccess access = new SecondFactorAccess(subject -> requirement, mfaService, null, true);
+        operations = new AdministratorOperationService(sysUserMapper, events,
+                new StepUpService(new SessionAuthenticationAssuranceResolver(), mfaService, clock), access, audit, notifier,
+                new OidcSecurityProperties(), new ObjectMapper(), transactions, clock);
+        request = new MockHttpServletRequest();
+        request.getSession(true);
+    }
+
+    @Test
+    void 対象が管理者なら15分以内のTOTPと理由を求めて記録と監査と通知を残す() {
+        assertThatThrownBy(() -> run(local(), true, "退職者の後任")).as("証拠が無い").isInstanceOf(BusinessException.class);
+        prove(NOW.minusSeconds(901));
+        assertThatThrownBy(() -> run(local(), true, "退職者の後任")).isInstanceOf(StepUpRequiredException.class);
+        prove(NOW.minusSeconds(60));
+        assertThatThrownBy(() -> run(local(), true, " ")).isInstanceOf(OperationReasonRequiredException.class);
+        assertThatThrownBy(() -> run(local(), true, "a".repeat(201))).isInstanceOf(BusinessException.class);
+        verify(change, never()).run();
+
+        run(local(), true, " 退職者の後任 ");
+        InOrder order = inOrder(change, events, audit, notifier);
+        order.verify(change).run();
+        order.verify(events).insert("default", 9L, "ROLE_CHANGED", 1L, "退職者の後任", 0, LocalDateTime.of(2026, 11, 30, 1, 0));
+        ArgumentCaptor<AuditLog> entry = ArgumentCaptor.forClass(AuditLog.class);
+        order.verify(audit).recordDomainEventRequired(entry.capture());
+        assertThat(entry.getValue().getApplicationCode()).isEqualTo("ACCOUNT_ROLE_CHANGED");
+        assertThat(entry.getValue().getMethod()).hasSizeLessThanOrEqualTo(10);
+        order.verify(notifier).administratorAccountChanged(9L, AccountSecurityEventType.ROLE_CHANGED, LocalDateTime.of(2026, 11, 30, 1, 0));
+        verify(transactions).getTransaction(argThat(
+                definition -> definition.getIsolationLevel() == TransactionDefinition.ISOLATION_READ_COMMITTED));
+    }
+
+    @Test
+    void OIDCはIdPの保証で通り保証の無いOIDCと回復コードのsessionと24時間の制限の間は通らない() {
+        run(oidc(true), true, "理由");
+        verify(change).run();
+        assertThatThrownBy(() -> run(oidc(false), true, "理由")).isInstanceOf(BusinessException.class);
+        request.getSession().setAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new MfaSessionEvidence(1L, "default", MfaEvidenceMethod.RECOVERY_CODE, NOW));
+        assertThatThrownBy(() -> run(local(), true, "理由")).hasMessage("error.stepUp.recoverySession");
+        prove(NOW);
+        when(mfaService.restrictedUntil(1L)).thenReturn(LocalDateTime.of(2026, 12, 1, 0, 0));
+        assertThatThrownBy(() -> run(local(), true, "理由")).hasMessage("error.stepUp.restricted");
+    }
+
+    @Test
+    void 対象が管理者でなければ確認を求めず記録だけを残す() {
+        run(local(), false, null);
+        verify(change).run();
+        verify(events).insert(any(), any(), any(), any(), any(), anyInt(), any());
+        verify(notifier, never()).administratorAccountChanged(any(), any(), any());
+    }
+
+    @Test
+    void bootstrapのsessionは免除され冷却の対象外の印が付く() {
+        request.getSession().setAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE, Boolean.TRUE);
+        requirement = MfaRequirementPolicy.Requirement.BOOTSTRAP;
+        run(local(), true, null);
+        verify(events).insert("default", 9L, "ROLE_CHANGED", 1L, null, 1, LocalDateTime.of(2026, 11, 30, 1, 0));
+        // 対照: 第二要素が必須でない構成（dev・試験の既定）の local の session には、確かめる第二要素が無い
+        request.getSession().removeAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE);
+        requirement = MfaRequirementPolicy.Requirement.NONE;
+        run(local(), true, null);
+    }
+
+    /** 操作の間に対象が管理者になったら、確認と理由を求めていない変更を成立させない。取消し（止める側）は通す。 */
+    @Test
+    void 操作の間に管理者になった対象の変更は成立しない() {
+        SysUser promoted = new SysUser();
+        promoted.setRole("管理者");
+        when(sysUserMapper.selectByIdAndTenant(9L, "default")).thenReturn(promoted);
+        assertThatThrownBy(() -> run(local(), false, null)).hasMessage("error.common.optimisticLock");
+        verify(transactions).rollback(any());
+        verify(events, never()).insert(any(), any(), any(), any(), any(), anyInt(), any());
+        operations.run(AccountSecurityEventType.ACTIVATION_REVOKED, 9L, false, null, local(), request, () -> true);
+        verify(events).insert("default", 9L, "ACTIVATION_REVOKED", 1L, null, 0, LocalDateTime.of(2026, 11, 30, 1, 0));
+    }
+
+    @Test
+    void 記録か監査を書けなければ変更を取り消す() {
+        prove(NOW);
+        doThrow(new IllegalStateException("audit")).when(audit).recordDomainEventRequired(any());
+        assertThatThrownBy(() -> run(local(), true, "理由")).isInstanceOf(IllegalStateException.class);
+        verify(transactions).rollback(any());
+        verify(notifier, never()).administratorAccountChanged(any(), any(), any());
+    }
+
+    @Test
+    void 別の管理者に変えられてから24時間の管理者は二人の確認の2人目になれない() {
+        SensitiveActorPolicy policy = new SensitiveActorPolicy(events, new OidcSecurityProperties(), clock);
+        policy.requireSettled(1L);
+        verify(events).countChangesByOthers("default", 1L, LocalDateTime.of(2026, 11, 29, 1, 0), AccountSecurityEventType.coolingTypes());
+        when(events.countChangesByOthers(any(), any(), any(), any())).thenReturn(1);
+        assertThatThrownBy(() -> policy.requireSettled(1L)).hasMessage("error.sensitiveActor.cooling");
+        assertThatThrownBy(() -> policy.requireSettled(null)).isInstanceOf(BusinessException.class);
+        when(events.countChangesByOthers(any(), any(), any(), any())).thenThrow(new IllegalStateException("DB"));
+        assertThatThrownBy(() -> policy.requireSettled(1L)).isInstanceOf(IllegalStateException.class);
+        assertThat(AccountSecurityEventType.coolingTypes()).contains("ACTIVATION_ISSUED", "MFA_RESET", "LOGIN_STOP_RELEASED",
+                "ROLE_CHANGED", "PERMISSION_GROUP_CHANGED", "ENABLED", "PASSWORD_SET").doesNotContain("ACTIVATION_REVOKED");
+    }
+
+    private void run(Authentication authentication, boolean administrator, String reason) {
+        operations.run(AccountSecurityEventType.ROLE_CHANGED, 9L, administrator, reason, authentication, request, () -> {
+            change.run();
+            return true;
+        });
+    }
+
+    private void prove(Instant at) {
+        request.getSession().setAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new MfaSessionEvidence(1L, "default", MfaEvidenceMethod.TOTP, at));
+    }
+
+    private static Authentication local() {
+        return UsernamePasswordAuthenticationToken.authenticated(new LoginUser(user(), ADMIN, "default"), null, ADMIN);
+    }
+
+    private static Authentication oidc(boolean assured) {
+        OidcIdToken token = OidcIdToken.withTokenValue("t").subject("s").issuer("https://idp.invalid/t").issuedAt(NOW)
+                .expiresAt(NOW.plusSeconds(300)).build();
+        return new OAuth2AuthenticationToken(new OidcLoginUser(user(), new DefaultOidcUser(ADMIN, token), ADMIN, assured), ADMIN, "oidc");
+    }
+
+    private static SysUser user() {
+        SysUser user = new SysUser();
+        user.setId(1L);
+        user.setUsername("admin-a");
+        user.setRole("管理者");
+        user.setTenantId("default");
+        return user;
+    }
+}

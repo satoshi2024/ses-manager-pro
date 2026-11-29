@@ -14,7 +14,9 @@ import com.ses.dto.security.MfaSetupResponse;
 import com.ses.dto.security.MfaStatusResponse;
 import com.ses.dto.security.SessionSummary;
 import com.ses.service.AuditLogService;
+import com.ses.service.security.AccountSecurityEventType;
 import com.ses.service.security.AdministratorMfaResetService;
+import com.ses.service.security.AdministratorOperationService;
 import com.ses.service.security.AuthenticationAssuranceResolver;
 import com.ses.service.security.AuthenticationMetrics;
 import com.ses.service.security.AuthenticationMetrics.SecondFactorOperation;
@@ -24,6 +26,7 @@ import com.ses.service.security.MfaAttemptService;
 import com.ses.service.security.MfaChangeContext;
 import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaOverview;
+import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.MfaVerification;
@@ -67,6 +70,7 @@ public class SecuritySessionApiController {
     private final SecondFactorLoginService secondFactorLoginService;
     private final StepUpService stepUpService;
     private final AdministratorMfaResetService administratorMfaResetService;
+    private final AdministratorOperationService administratorOperations;
     private final SecurityNotifier securityNotifier;
     private final AuthenticationMetrics metrics;
 
@@ -208,7 +212,12 @@ public class SecuritySessionApiController {
         if (currentUserId.equals(userId)) {
             requireOwnReset(authentication, request);
         }
-        administratorMfaResetService.reset(currentUserId, authentication.getName(), userId, resetRequest.reason());
+        administratorOperations.run(AccountSecurityEventType.MFA_RESET, userId, administratorOperations.isAdministrator(userId),
+                resetRequest.reason(), authentication, request, () -> {
+                    administratorMfaResetService.reset(currentUserId, authentication.getName(), userId, resetRequest.reason(),
+                            resetRequest.confirmedRemaining());
+                    return true;
+                });
         return ApiResult.success(true);
     }
 
@@ -270,6 +279,10 @@ public class SecuritySessionApiController {
     private void requireEnrollmentAccess(Authentication authentication, HttpServletRequest request) {
         requireMfaUser(authentication, request);
         if (!mfaService.isConfigured(currentUserId())) {
+            // 設定コードで管理する利用者は、パスワードだけで認証アプリを登録できない（初期パスワードを知る者の先取りを止める。B5）
+            if (secondFactorAccess.requirementFor(authentication) == MfaRequirementPolicy.Requirement.LOCAL_USER) {
+                throw BusinessException.of(403, "error.activation.required");
+            }
             return;
         }
         if (AuthenticationSubjects.isFederated(authentication)) {

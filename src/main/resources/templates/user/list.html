@@ -6,6 +6,9 @@
     <title th:text="#{user.title}">ユーザー管理 - SES Manager Pro</title>
 </head>
 <body>
+<th:block layout:fragment="page-css">
+    <link th:href="@{/css/account-security.css}" rel="stylesheet">
+</th:block>
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-person-gear me-2 text-info"></i><th:block th:text="#{user.title}">ユーザー管理</th:block></h2>
@@ -136,6 +139,10 @@
                             <label for="mfa-reset-reason" class="form-label small"><th:block th:text="#{user.mfaReset.reason}">理由</th:block> <span class="text-danger">*</span></label>
                             <textarea id="mfa-reset-reason" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="200" required></textarea>
                         </div>
+                        <div class="mb-3 d-none" id="mfa-reset-remaining-group">
+                            <label for="mfa-reset-remaining" class="form-label small" th:text="#{user.mfaReset.remaining}">解除した後の、緊急用の管理者の登録済みの人数を入力してください</label>
+                            <input type="number" min="0" id="mfa-reset-remaining" class="form-control form-control-dark bg-secondary text-white border-dark" autocomplete="off">
+                        </div>
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" id="mfa-reset-confirm">
                             <label class="form-check-label small" for="mfa-reset-confirm" th:text="#{user.mfaReset.confirm}">本人であることを確かめました</label>
@@ -149,6 +156,41 @@
             </div>
         </div>
     </div>
+
+    <!-- 口座の安全（設定コードの発行・取消し、ログインの停止の解除。ENT-AUTH-E A2・B2） -->
+    <div class="modal fade" id="accountSecurityModal" tabindex="-1" aria-hidden="true" aria-labelledby="accountSecurityTitle">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content bg-card border-dark shadow-lg">
+                <div class="modal-header border-dark bg-dark">
+                    <h5 class="modal-title text-white fw-bold" id="accountSecurityTitle"><i class="bi bi-person-lock me-2 text-info"></i><th:block th:text="#{user.security.title}">口座の安全</th:block></h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <p class="mb-2"><span class="text-muted small" th:text="#{user.mfaReset.target}">対象の利用者</span>: <strong id="account-security-target"></strong></p>
+                    <div id="account-security-state" class="small mb-2" role="status"></div>
+                    <div id="account-security-message" class="small text-danger mb-2" role="alert" aria-live="polite"></div>
+                    <ul class="list-group mb-3" id="account-security-activations"></ul>
+                    <label for="account-security-reason" class="form-label small" th:text="#{user.mfaReset.reason}">理由</label>
+                    <textarea id="account-security-reason" class="form-control form-control-dark bg-secondary text-white border-dark mb-3" rows="2" maxlength="200"></textarea>
+                    <p class="small text-muted mb-2" th:text="#{user.security.issueDescription}">設定コードを発行し、本人に対面などで渡してください。コードは1回だけ使えます。</p>
+                    <div class="d-grid gap-2 mb-3">
+                        <button type="button" class="btn btn-outline-info btn-sm" id="account-security-issue-INITIAL" th:text="#{user.security.purpose.INITIAL}">初めての設定</button>
+                        <button type="button" class="btn btn-outline-info btn-sm" id="account-security-issue-PASSWORD_RESET" th:text="#{user.security.purpose.PASSWORD_RESET}">パスワードの再設定</button>
+                        <button type="button" class="btn btn-outline-info btn-sm" id="account-security-issue-MFA_RESET" th:text="#{user.security.purpose.MFA_RESET}">認証アプリの再設定</button>
+                    </div>
+                    <div id="account-security-issued" class="alert alert-warning d-none">
+                        <p class="small fw-bold mb-1" th:text="#{user.security.once}">この画面を閉じると、もう表示できません。</p>
+                        <div class="font-monospace small text-break" id="account-security-code" translate="no"></div>
+                        <button type="button" class="btn btn-outline-secondary btn-sm mt-1" id="account-security-copy-code" th:text="#{user.security.copyCode}">コードをコピー</button>
+                        <div class="font-monospace small text-break mt-2" id="account-security-url" translate="no"></div>
+                        <button type="button" class="btn btn-outline-secondary btn-sm mt-1" id="account-security-copy-url" th:text="#{user.security.copyUrl}">URLをコピー</button>
+                    </div>
+                    <button type="button" class="btn btn-outline-warning btn-sm w-100" id="account-security-release" disabled th:text="#{user.security.release}">ログインの停止を解除</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <dialog th:replace="~{security/fragments :: stepUp}"></dialog>
 
     <!-- User Registration Modal -->
     <div class="modal fade" id="userModal" tabindex="-1" aria-hidden="true">
@@ -202,6 +244,8 @@
 </div>
 
 <th:block layout:fragment="page-js">
+    <script th:src="@{/js/modules/security-common.js}"></script>
+    <script th:src="@{/js/modules/user-security.js}"></script>
     <script th:src="@{/js/modules/user.js}"></script>
     <script>
         document.getElementById('userModal').addEventListener('hidden.bs.modal', function () {

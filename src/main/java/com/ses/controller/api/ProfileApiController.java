@@ -26,6 +26,7 @@ public class ProfileApiController {
     private final SysUserService sysUserService;
     private final PasswordEncoder passwordEncoder;
     private final PasswordReauthenticationService passwordReauthenticationService;
+    private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.LocalAccountPolicy> localAccountPolicy;
 
     @PutMapping("/password")
     public ApiResult<Boolean> changePassword(@Valid @RequestBody PasswordChangeRequest req,
@@ -46,7 +47,13 @@ public class ProfileApiController {
             throw BusinessException.of("error.password.currentInvalid");
         if (passwordEncoder.matches(req.getNewPassword(), user.getPassword()))
             throw BusinessException.of("error.password.sameAsCurrent");
-        PasswordPolicyValidator.validate(req.getNewPassword());
+        // 設定コードで管理する local の利用者は、自分で替える時も同じ規則（既存のパスワードには遡らない。ENT-AUTH-E A3）
+        com.ses.service.security.LocalAccountPolicy policy = localAccountPolicy.getIfAvailable();
+        if (policy != null && policy.isManaged(user)) {
+            PasswordPolicyValidator.validateLocal(req.getNewPassword(), user.getUsername());
+        } else {
+            PasswordPolicyValidator.validate(req.getNewPassword());
+        }
         // 初回ログイン時のパスワード変更要求（配備時の初期admin）は、本人の変更が成功した時点で解除する。
         // password と変更要求の2列だけを書く専用メソッドを使う（継承した汎用更新をcontrollerから呼ばない。NF01計画 §4.1）。
         // 同じユーザーの他のsession（古いパスワードで入った別端末等）の失効も同じtransactionで行い、失効できなければ変更もしない。

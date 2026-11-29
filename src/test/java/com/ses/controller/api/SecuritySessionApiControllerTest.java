@@ -14,6 +14,7 @@ import com.ses.entity.SysUser;
 import com.ses.service.AuditLogService;
 import com.ses.service.security.AccountLockService;
 import com.ses.service.security.AdministratorMfaResetService;
+import com.ses.service.security.AdministratorOperationService;
 import com.ses.service.security.AuthenticationMetrics;
 import com.ses.service.security.MfaAttemptLimit;
 import com.ses.service.security.MfaAttemptService;
@@ -86,6 +87,8 @@ class SecuritySessionApiControllerTest {
     @Mock
     private AdministratorMfaResetService administratorMfaResetService;
     @Mock
+    private AdministratorOperationService administratorOperations;
+    @Mock
     private SecurityNotifier securityNotifier;
     @Mock
     private ObjectProvider<MeterRegistry> registries;
@@ -99,12 +102,15 @@ class SecuritySessionApiControllerTest {
     @BeforeEach
     void setUp() {
         lenient().when(registries.getIfAvailable()).thenReturn(registry);
+        // 確認・理由・記録・通知は AdministratorOperationServiceTest が見る。ここでは変更をそのまま実行する
+        lenient().when(administratorOperations.run(any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any(), any(), any()))
+                .thenAnswer(call -> ((java.util.function.Supplier<?>) call.getArgument(6)).get());
         SecondFactorAccess policy = new SecondFactorAccess(new DefaultMfaRequirementPolicy(mfaService, null), mfaService, null,
                 false);
         SessionAuthenticationAssuranceResolver resolver = new SessionAuthenticationAssuranceResolver();
         controller = new SecuritySessionApiController(mfaService, persistentSessionService, mfaAttemptService, auditLogService,
                 policy, resolver, new SecondFactorLoginService(persistentSessionService, accountLockService, policy, mfaService, clock),
-                new StepUpService(resolver, mfaService, clock), administratorMfaResetService, securityNotifier,
+                new StepUpService(resolver, mfaService, clock), administratorMfaResetService, administratorOperations, securityNotifier,
                 new AuthenticationMetrics(registries));
         request = new MockHttpServletRequest();
         response = new MockHttpServletResponse();
@@ -135,11 +141,11 @@ class SecuritySessionApiControllerTest {
 
         assertThrows(BusinessException.class,
                 () -> controller.reset(1L, new MfaResetRequest("紛失"), current(), request));
-        verify(administratorMfaResetService, never()).reset(any(), any(), any(), any());
+        verify(administratorMfaResetService, never()).reset(any(), any(), any(), any(), any());
 
         // 対照: 他人の解除は管理者の操作として通す（理由を渡す）
         controller.reset(2L, new MfaResetRequest("紛失"), current(), request);
-        verify(administratorMfaResetService).reset(1L, "admin", 2L, "紛失");
+        verify(administratorMfaResetService).reset(1L, "admin", 2L, "紛失", null);
     }
 
     @Test
@@ -353,12 +359,12 @@ class SecuritySessionApiControllerTest {
         when(mfaService.restrictedUntil(1L)).thenReturn(LocalDateTime.of(2026, 11, 30, 1, 0));
         assertThatThrownBy(() -> controller.reset(1L, new MfaResetRequest("紛失"), current(), request))
                 .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.restricted");
-        verify(administratorMfaResetService, never()).reset(any(), any(), any(), any());
+        verify(administratorMfaResetService, never()).reset(any(), any(), any(), any(), any());
 
         // 対照: 制限が無ければ、認証アプリで確かめた session で解除できる
         when(mfaService.restrictedUntil(1L)).thenReturn(null);
         controller.reset(1L, new MfaResetRequest("紛失"), current(), request);
-        verify(administratorMfaResetService).reset(1L, "admin", 1L, "紛失");
+        verify(administratorMfaResetService).reset(1L, "admin", 1L, "紛失", null);
     }
 
     /** P3-7: 第二要素を確かめるまでは、登録済みかと「第二要素の前」かだけを返し、登録の情報を照会もしない。 */

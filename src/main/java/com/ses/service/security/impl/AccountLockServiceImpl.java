@@ -93,4 +93,9 @@ public class AccountLockServiceImpl implements AccountLockService {
             sysUserMapper.updateLockState(user.getId(), 0, null);
         }
     }
+
+    @Override
+    public void release(Long userId) {
+        sysUserMapper.updateLockState(userId, 0, null);
+    }
 }

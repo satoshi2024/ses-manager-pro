@@ -4,7 +4,7 @@ $(document).ready(function() {
     loadUsers();
     loadMenus();
     $('#mfa-reset-confirm').on('change', updateMfaResetSubmit);
-    $('#mfa-reset-reason').on('input', updateMfaResetSubmit);
+    $('#mfa-reset-reason, #mfa-reset-remaining').on('input', updateMfaResetSubmit);
 });
 
 function loadUsers(page = 1) {
@@ -111,6 +111,7 @@ function renderUsers(records) {
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
                         <button type="button" class="btn btn-outline-info text-info border-info" onclick="editUser(${user.id})"><i class="bi bi-pencil"></i></button>
                         <button type="button" class="btn btn-outline-warning text-warning border-warning" onclick="toggleUserStatus(${user.id}, ${user.status})"><i class="bi bi-power"></i></button>
+                        <button type="button" class="btn btn-outline-light text-light border-secondary" data-username="${SES.escapeHtml(user.username)}" onclick="openAccountSecurity(${user.id}, this.dataset.username)" title="${SES.escapeHtml(SES.i18n.t('user.security.button'))}" aria-label="${SES.escapeHtml(SES.i18n.t('user.security.button'))}"><i class="bi bi-person-lock"></i></button>
                         ${mfaResetButton(user)}
                         <button type="button" class="btn btn-outline-danger text-danger border-danger" onclick="deleteUser(${user.id})"><i class="bi bi-trash"></i></button>
                     </div>
@@ -154,11 +155,8 @@ function saveUser() {
     }
 
     const id = $('#user-id').val();
+    // パスワードは server が要否を決める（設定コードで管理する利用者と SSO だけの利用者には不要）
     const password = $('#user-password').val();
-    if (!id && !password) {
-        Toast.error(SES.i18n.t('user.msg.passwordRequired'));
-        return;
-    }
 
     const data = {
         username: username,
@@ -173,48 +171,54 @@ function saveUser() {
         data.id = parseInt(id);
     }
 
-    $.ajax({
-        url: id ? '/api/users/' + id : '/api/users',
-        method: id ? 'PUT' : 'POST',
-        contentType: 'application/json',
-        data: JSON.stringify(data),
-        success: function(res) {
-            if (res.code === 200) {
-                Toast.success(id ? SES.i18n.t('user.msg.updateSuccess') : SES.i18n.t('user.msg.registerSuccess'));
-                bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).hide();
-                $('#user-form')[0].reset();
-                $('#user-id').val('');
-                loadUsers(1);
-            } else {
-                Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
-            }
-        },
-        error: function(err) {
-            console.error(err);
-            Toast.error(err.responseJSON && err.responseJSON.message ? err.responseJSON.message : '通信エラーが発生しました');
+    adminOperation(function (reason) {
+        return $.ajax({
+            url: id ? '/api/users/' + id : '/api/users',
+            method: id ? 'PUT' : 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify(reason ? Object.assign({}, data, { operationReason: reason }) : data)
+        });
+    }).then(function (res) {
+        if (!res) {
+            return;
         }
-    });
+        if (res.code === 200) {
+            Toast.success(id ? SES.i18n.t('user.msg.updateSuccess') : SES.i18n.t('user.msg.registerSuccess'));
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).hide();
+            $('#user-form')[0].reset();
+            $('#user-id').val('');
+            loadUsers(1);
+        } else {
+            Toast.error(res.message || SES.i18n.t('common.msg.saveFail'));
+        }
+    }, showUserError);
+}
+
+function showUserError(err) {
+    console.error(err);
+    Toast.error(err && err.responseJSON && err.responseJSON.message ? err.responseJSON.message : SES.i18n.t('common.msg.networkError'));
 }
 
 function toggleUserStatus(id, currentStatus) {
     const newStatus = currentStatus === 1 ? 0 : 1;
-    $.ajax({
-        url: '/api/users/' + id + '/status',
-        method: 'PUT',
-        data: { status: newStatus },
-        success: function(res) {
-            if (res.code === 200) {
-                Toast.success(newStatus === 1 ? SES.i18n.t('user.msg.activateSuccess') : SES.i18n.t('user.msg.deactivateSuccess'));
-                loadUsers();
-            } else {
-                Toast.error(res.message || SES.i18n.t('common.msg.updateFail'));
-            }
-        },
-        error: function(err) {
-            console.error(err);
-            Toast.error(err.responseJSON && err.responseJSON.message ? err.responseJSON.message : '通信エラーが発生しました');
+    adminOperation(function (reason) {
+        return $.ajax({
+            url: '/api/users/' + id + '/status?status=' + newStatus,
+            method: 'PUT',
+            contentType: 'application/json',
+            data: JSON.stringify({ operationReason: reason })
+        });
+    }).then(function (res) {
+        if (!res) {
+            return;
         }
-    });
+        if (res.code === 200) {
+            Toast.success(newStatus === 1 ? SES.i18n.t('user.msg.activateSuccess') : SES.i18n.t('user.msg.deactivateSuccess'));
+            loadUsers();
+        } else {
+            Toast.error(res.message || SES.i18n.t('common.msg.updateFail'));
+        }
+    }, showUserError);
 }
 
 // 認証アプリの登録の解除（ENT-AUTH-D D4）。bootstrap・緊急の口座の session では導線を出さない。
@@ -227,6 +231,8 @@ function mfaResetButton(user) {
 }
 
 let mfaResetConfigured = false;
+// 解除すると緊急用の管理者の条件を割る時の「解除した後の数」（割らない時は null）。管理者が画面で確かめて再入力する
+let mfaResetRemaining = null;
 
 function openMfaReset(id, username) {
     mfaResetConfigured = false;
@@ -255,6 +261,9 @@ function openMfaReset(id, username) {
 
 function renderMfaResetImpact(impact) {
     mfaResetConfigured = impact.configured;
+    mfaResetRemaining = impact.evaluated && impact.blocksStartup && impact.after < impact.before ? impact.after : null;
+    $('#mfa-reset-remaining').val('');
+    $('#mfa-reset-remaining-group').toggleClass('d-none', mfaResetRemaining === null);
     const state = [];
     if (!impact.configured) {
         state.push(SES.i18n.t('user.mfaReset.notConfigured'));
@@ -277,7 +286,8 @@ function renderMfaResetImpact(impact) {
 }
 
 function updateMfaResetSubmit() {
-    const ready = mfaResetConfigured && $('#mfa-reset-confirm').is(':checked') && $.trim($('#mfa-reset-reason').val()) !== '';
+    const ready = mfaResetConfigured && $('#mfa-reset-confirm').is(':checked') && $.trim($('#mfa-reset-reason').val()) !== ''
+        && (mfaResetRemaining === null || $('#mfa-reset-remaining').val() === String(mfaResetRemaining));
     $('#mfa-reset-submit').prop('disabled', !ready);
 }
 
@@ -288,24 +298,22 @@ function submitMfaReset() {
         return;
     }
     $('#mfa-reset-submit').prop('disabled', true);
-    $.ajax({
-        url: '/api/security/mfa/' + id + '/reset',
-        method: 'POST',
-        contentType: 'application/json',
-        data: JSON.stringify({ reason: reason }),
-        success: function(res) {
-            if (res.code === 200) {
-                bootstrap.Modal.getOrCreateInstance(document.getElementById('mfaResetModal')).hide();
-                Toast.success(SES.i18n.t('user.mfaReset.success'));
-            } else {
-                Toast.error(res.message || SES.i18n.t('common.msg.updateFail'));
-            }
-        },
-        error: function(err) {
-            Toast.error(err.responseJSON && err.responseJSON.message ? err.responseJSON.message : SES.i18n.t('common.msg.networkError'));
-        },
-        complete: updateMfaResetSubmit
-    });
+    adminOperation(function () {
+        return $.ajax({
+            url: '/api/security/mfa/' + id + '/reset',
+            method: 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify({ reason: reason, confirmedRemaining: mfaResetRemaining === null ? null
+                : Number($('#mfa-reset-remaining').val()) })
+        });
+    }).then(function (res) {
+        if (res && res.code === 200) {
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('mfaResetModal')).hide();
+            Toast.success(SES.i18n.t('user.mfaReset.success'));
+        } else if (res) {
+            Toast.error(res.message || SES.i18n.t('common.msg.updateFail'));
+        }
+    }, showUserError).then(updateMfaResetSubmit);
 }
 
 function deleteUser(id) {

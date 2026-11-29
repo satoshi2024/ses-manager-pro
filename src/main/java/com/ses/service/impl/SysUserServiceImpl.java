@@ -80,6 +80,21 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         this.localPasswordLoginPolicy = localPasswordLoginPolicy;
     }
 
+    /** 設定コードで管理する local の利用者の判定と、設定コード。手動構築のテストでは未配線で、従来どおり。 */
+    private com.ses.service.security.LocalAccountPolicy localAccountPolicy;
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.security.UserActivationService> userActivationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLocalAccountPolicy(com.ses.service.security.LocalAccountPolicy localAccountPolicy) {
+        this.localAccountPolicy = localAccountPolicy;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setUserActivationService(
+            org.springframework.beans.factory.ObjectProvider<com.ses.service.security.UserActivationService> userActivationService) {
+        this.userActivationService = userActivationService;
+    }
+
     /**
      * 管理者の role の付与の通知（機能の開放の二人の承認の残る穴への対策。feature-enablement-console design §11.1）。
      * 手動構築のテストでは未配線で、通知しない。
@@ -101,7 +116,14 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void createUser(SysUser sysUser, Authentication authentication) {
         com.ses.common.util.EntityProtectUtil.protectForCreate(sysUser);
-        if (!StringUtils.hasText(sysUser.getUsername()) || !StringUtils.hasText(sysUser.getPassword())) {
+        boolean managedLocal = localAccountPolicy != null && localAccountPolicy.isManaged(sysUser);
+        if (managedLocal) {
+            // 設定コードで管理する local の利用者は、パスワードを管理者が決めない（初期パスワードを人が運ばない。ENT-AUTH-E A5）
+            requireNoPassword(sysUser);
+        }
+        boolean withoutPassword = managedLocal || isOidcOnly(sysUser) && !StringUtils.hasText(sysUser.getPassword());
+        if (!StringUtils.hasText(sysUser.getUsername())
+                || !withoutPassword && !StringUtils.hasText(sysUser.getPassword())) {
             throw BusinessException.of("error.user.credentialsRequired");
         }
         AdministratorContinuityGuard.Snapshot continuity = lockAdministratorContinuity("USER_CREATE", null);
@@ -116,8 +138,13 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         if (duplicated > 0) {
             throw BusinessException.of("error.user.loginIdDuplicate");
         }
-        PasswordPolicyValidator.validate(sysUser.getPassword());
-        sysUser.setPassword(passwordEncoder.encode(sysUser.getPassword()));
+        if (withoutPassword) {
+            // 誰も知らない値（login に使えない）。本人は設定コードで、OIDC だけの利用者は IdP で入る
+            sysUser.setPassword(passwordEncoder.encode(java.util.UUID.randomUUID() + "-" + java.util.UUID.randomUUID()));
+        } else {
+            PasswordPolicyValidator.validate(sysUser.getPassword());
+            sysUser.setPassword(passwordEncoder.encode(sysUser.getPassword()));
+        }
         // MI-26: 作成時は常に有効（1）に強制する
         sysUser.setStatus(1);
         // 初回パスワード変更要求は配備時の初期adminと本人の変更だけが扱う。入力値は使わず列の既定値(0)にする。
@@ -185,6 +212,9 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
                 && !StatusConstants.ROLE_SALES.equals(sysUser.getRole())) {
             guardNoActiveSalesAssignments(id);
         }
+        if (localAccountPolicy != null && localAccountPolicy.isManaged(old)) {
+            requireNoPassword(sysUser);
+        }
         if (StringUtils.hasText(sysUser.getPassword())) {
             PasswordPolicyValidator.validate(sysUser.getPassword());
             sysUser.setPassword(passwordEncoder.encode(sysUser.getPassword()));
@@ -208,6 +238,8 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
             // 空集合は対象ユーザーの新roleに対応するdefault groupへのresetを表す。
             permissionGroupManagementService.replaceAssignments(id, java.util.Set.of(), authentication);
             invalidateScope();
+            // 前の role の時に発行した設定コードで、新しい role の口座を設定させない
+            revokeActivations(id, current, "ROLE_CHANGED");
         }
         // role変更（入れ子の割当置換を含む）・username変更の後の状態で起動時条件を判定し、割るならtransactionごと拒否する。
         verifyAdministratorContinuity(continuity);
@@ -253,6 +285,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         if (status != 1) {
             closeOrganizationAssignments(id);
             revokeUserSessions(id, "USER_DISABLED");
+            revokeActivations(id, currentUser(authentication), "USER_DISABLED");
         } else if (!Integer.valueOf(1).equals(old.getStatus()) && StatusConstants.ROLE_ADMIN.equals(old.getRole())) {
             // 無効の管理者を有効に戻すことも、管理者の能力を得ることとして通知する（feature-enablement-console design §11.1。
             // review rb-fe-a1 P3-8）。lock の解除は一時の状態の終わりで能力を新たに得ないため通知しない
@@ -288,6 +321,27 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         verifyAdministratorContinuity(continuity);
         closeOrganizationAssignments(id);
         revokeUserSessions(id, "USER_DELETED");
+        revokeActivations(id, currentUser(authentication), "USER_DELETED");
+    }
+
+    private void revokeActivations(Long userId, SysUser operator, String reason) {
+        com.ses.service.security.UserActivationService activations =
+                userActivationService == null ? null : userActivationService.getIfAvailable();
+        if (activations != null) {
+            activations.revokeAll(operator == null ? null : operator.getId(), operator == null ? null : operator.getUsername(),
+                    userId, reason);
+        }
+    }
+
+    private static void requireNoPassword(SysUser sysUser) {
+        if (StringUtils.hasText(sysUser.getPassword())) {
+            throw BusinessException.of(400, "error.user.passwordNotAccepted");
+        }
+    }
+
+    /** パスワードが login に使えない利用者（OIDC だけの構成の、緊急の口座・初期管理者でない利用者）か。 */
+    private boolean isOidcOnly(SysUser sysUser) {
+        return localPasswordLoginPolicy != null && !localPasswordLoginPolicy.isPasswordUsableForLogin(sysUser.getUsername());
     }
 
     /** ほかの利用者writerと同じくREAD_COMMITTED（review P3-5。REPEATABLE READ の失効のUPDATEが取るgap lockを広げない）。 */

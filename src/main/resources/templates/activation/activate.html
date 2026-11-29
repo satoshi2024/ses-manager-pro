@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html th:lang="${#locale.toLanguageTag()}" data-bs-theme="light" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{security/fragments :: head(#{activation.title})}">
+    <title>口座の設定</title>
+</head>
+<body class="account-security">
+<!-- 設定コードでの本人の設定（ENT-AUTH-E A3）。未認証で開く独立の画面。コードは URL の fragment か手入力で受け、server へは body だけで送る。 -->
+<main class="account-security-card" id="activation" th:attr="data-msg-network=#{error.networkError},data-msg-copied=#{mfaSetup.copied},
+      data-msg-mismatch=#{activation.passwordMismatch},data-title-initial=#{activation.purpose.INITIAL},
+      data-title-password=#{activation.purpose.PASSWORD_RESET},data-title-mfa=#{activation.purpose.MFA_RESET}">
+    <h1 class="h4 fw-bold mb-3">
+        <i class="bi bi-person-check me-2" aria-hidden="true"></i><span th:text="#{activation.title}">口座の設定</span>
+    </h1>
+    <div id="activation-message" class="small text-danger mb-3" role="alert" aria-live="polite"></div>
+
+    <form id="activation-code-form" novalidate>
+        <label for="activation-code" class="form-label small" th:text="#{activation.code.label}">管理者から受け取った設定コードを入力してください。</label>
+        <input id="activation-code" type="text" class="form-control font-monospace mb-3" autocomplete="off" autocapitalize="characters"
+               spellcheck="false" maxlength="64" required autofocus>
+        <button type="submit" class="btn btn-primary w-100" id="activation-code-submit" th:text="#{activation.code.submit}">進む</button>
+    </form>
+
+    <form id="activation-form" class="d-none" novalidate>
+        <p class="fw-bold" id="activation-purpose"></p>
+        <div id="activation-current" class="mb-3 d-none">
+            <label for="activation-current-password" class="form-label small" th:text="#{activation.currentPassword}">今のパスワード</label>
+            <input id="activation-current-password" type="password" class="form-control" autocomplete="current-password" maxlength="1024">
+        </div>
+        <div id="activation-new" class="mb-3 d-none">
+            <label for="activation-new-password" class="form-label small" th:text="#{activation.newPassword}">新しいパスワード</label>
+            <input id="activation-new-password" type="password" class="form-control mb-2" autocomplete="new-password" maxlength="72">
+            <label for="activation-new-password2" class="form-label small" th:text="#{activation.newPassword2}">新しいパスワード（確認）</label>
+            <input id="activation-new-password2" type="password" class="form-control" autocomplete="new-password" maxlength="72">
+            <p class="form-text mb-0" th:text="#{activation.passwordRule}">12文字以上。利用者名や、推測されやすい語を含めないでください。</p>
+        </div>
+        <div id="activation-enroll" class="mb-3 d-none">
+            <p class="small mb-2" th:text="#{mfaSetup.step2.description}">認証アプリの「追加」で、このQRコードを読み取ってください。</p>
+            <div id="activation-qr" class="account-security-qr" role="img" th:aria-label="#{mfaSetup.qr.label}"></div>
+            <details class="mb-2">
+                <summary class="small" th:text="#{mfaSetup.manual.summary}">QRコードを読めない場合（手で入力する）</summary>
+                <div id="activation-secret" class="account-security-key font-monospace mt-2" translate="no"></div>
+                <button type="button" class="btn btn-outline-secondary btn-sm mt-2" id="activation-secret-copy" th:text="#{mfaSetup.copy}">コピー</button>
+            </details>
+        </div>
+        <div id="activation-confirm" class="mb-3 d-none">
+            <label for="activation-confirmation-code" class="form-label small" th:text="#{mfaSetup.step3.description}">認証アプリに表示された6桁の確認コードを入力してください。</label>
+            <input id="activation-confirmation-code" type="text" class="form-control account-security-code" inputmode="numeric"
+                   autocomplete="one-time-code" maxlength="7">
+        </div>
+        <button type="submit" class="btn btn-primary w-100" id="activation-submit" th:text="#{activation.submit}">設定する</button>
+    </form>
+
+    <section th:replace="~{security/fragments :: recoveryCodes}"></section>
+    <p class="d-none mb-0" id="activation-done"><span th:text="#{activation.done}">設定が終わりました。</span>
+        <a th:href="@{/login}" th:text="#{activation.toLogin}">ログイン画面へ</a></p>
+</main>
+<footer class="account-security-footer d-print-none">
+    <nav class="small" th:aria-label="#{common.language.switch}">
+        <a href="?lang=ja" lang="ja">日本語</a>
+        <a href="?lang=en" lang="en">English</a>
+        <a href="?lang=zh-CN" lang="zh-CN">简体中文</a>
+        <a href="?lang=ko" lang="ko">한국어</a>
+    </nav>
+</footer>
+<script th:src="@{/js/modules/security-common.js}"></script>
+<script th:src="@{/js/modules/activation.js}"></script>
+</body>
+</html>

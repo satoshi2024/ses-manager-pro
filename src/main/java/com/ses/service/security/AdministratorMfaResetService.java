@@ -86,10 +86,34 @@ public class AdministratorMfaResetService {
     /** 解除する（監査を書けなければ解除しない）。対象の session は全て失効する。 */
     @Transactional(rollbackFor = Exception.class)
     public void reset(Long operatorUserId, String operatorUsername, Long targetUserId, String reason) {
+        reset(operatorUserId, operatorUsername, targetUserId, reason, null);
+    }
+
+    /**
+     * 解除する。解除すると緊急の口座の起動条件を割る時は、確かめた「解除した後の数」が一致した時だけ通す。緊急の口座の最後の1つと、条件を
+     * 確かめられない時は、確認でも通さない（再起動できなくなり、緊急の入口も無くなる。ENT-AUTH-E D3・B7）。
+     *
+     * @param confirmedRemaining 管理者が画面で確かめて再入力した「解除した後の数」
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void reset(Long operatorUserId, String operatorUsername, Long targetUserId, String reason,
+                      Integer confirmedRemaining) {
         if (!StringUtils.hasText(reason)) {
             throw BusinessException.of(400, "securitySettings.reset.reasonRequired");
         }
         SysUser target = requireTarget(targetUserId);
+        MfaResetImpactResponse impact = impact(targetUserId);
+        if (impact.unverifiable()) {
+            throw BusinessException.of(409, "error.mfaReset.unverifiable");
+        }
+        if (impact.evaluated() && impact.after() < impact.before() && impact.blocksStartup()) {
+            if (impact.after() == 0) {
+                throw BusinessException.of(409, "error.mfaReset.lastBreakGlass");
+            }
+            if (confirmedRemaining == null || confirmedRemaining != impact.after()) {
+                throw BusinessException.of(409, "error.mfaReset.confirmationRequired", impact.after());
+            }
+        }
         LocalDateTime now = LocalDateTime.now(clock);
         mfaService.reset(targetUserId, RESET_BY_ADMINISTRATOR);
         auditLogService.recordDomainEventRequired(audit(operatorUserId, operatorUsername, target, reason.trim(), now));

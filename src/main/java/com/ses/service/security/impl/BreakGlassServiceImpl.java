@@ -14,6 +14,7 @@ import com.ses.common.util.SecurityInfrastructureUtils;
 import com.ses.service.security.BreakGlassService;
 import com.ses.service.security.ActionPermissionResolver;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SensitiveActorPolicy;
 import com.ses.service.NotificationService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import jakarta.servlet.http.HttpServletRequest;
@@ -49,6 +50,14 @@ public class BreakGlassServiceImpl implements BreakGlassService {
     private final NotificationService notificationService;
     private final OidcSecurityProperties properties;
     private final Clock clock;
+
+    /** 二人の確認の冷却。単体の生成（試験等）では未配線で、判定しない。 */
+    private SensitiveActorPolicy sensitiveActorPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSensitiveActorPolicy(SensitiveActorPolicy sensitiveActorPolicy) {
+        this.sensitiveActorPolicy = sensitiveActorPolicy;
+    }
 
     @Override
     public boolean hasActiveIncident() {
@@ -121,6 +130,10 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         if (actorId.equals(incident.getRequestedBy())
                 || actorId.equals(incident.getApprovedBy1()) || actorId.equals(incident.getApprovedBy2())) {
             throw BusinessException.of(409, "error.breakGlass.distinctApproverRequired");
+        }
+        // 資格情報・権限を別の管理者に変えられてから24時間の管理者は、承認者になれない（ENT-AUTH-E D2）
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(actorId);
         }
         if (incident.getApprovedBy1() == null) {
             incident.setApprovedBy1(actorId);

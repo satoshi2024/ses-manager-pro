@@ -140,6 +140,26 @@ class AdministratorMfaResetServiceTest {
         assertThat(AccountingTenantContextHolder.getExplicitTenantId()).as("文脈を元へ戻す").isEqualTo(before);
     }
 
+    /** D3・B7: 解除で起動の条件を割る時は、確かめた「解除した後の数」が一致した時だけ通す。最後の1つと確かめられない時は通さない。 */
+    @Test
+    void 起動の条件を割る解除は確かめた数が一致した時だけ通し最後の1つは通さない() {
+        when(conditions.checkAdministratorConditions()).thenReturn(List.of(
+                AdministratorConditionCheck.evaluated(Condition.BREAK_GLASS_ADMINISTRATORS, 2, 2, true)));
+        for (Integer wrong : new Integer[]{null, 0, 2}) {
+            assertThatThrownBy(() -> service.reset(1L, "admin-a", 5L, "紛失", wrong)).hasMessage("error.mfaReset.confirmationRequired");
+        }
+        verify(mfaService, never()).reset(any(), anyString());
+        service.reset(1L, "admin-a", 5L, "紛失", 1);
+        verify(mfaService).reset(5L, "MFA_RESET_BY_ADMIN");
+
+        when(conditions.checkAdministratorConditions()).thenReturn(List.of(
+                AdministratorConditionCheck.evaluated(Condition.BREAK_GLASS_ADMINISTRATORS, 1, 2, true)));
+        assertThatThrownBy(() -> service.reset(1L, "admin-a", 5L, "紛失", 0)).hasMessage("error.mfaReset.lastBreakGlass");
+        when(conditions.checkAdministratorConditions()).thenThrow(new IllegalStateException("DB"));
+        assertThatThrownBy(() -> service.reset(1L, "admin-a", 5L, "紛失", 1)).hasMessage("error.mfaReset.unverifiable");
+        verify(mfaService, org.mockito.Mockito.times(1)).reset(any(), anyString());
+    }
+
     @Test
     void 影響は緊急の口座の登録済みの数の前後を示す() {
         when(conditions.checkAdministratorConditions()).thenReturn(List.of(

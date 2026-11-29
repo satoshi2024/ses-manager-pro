@@ -72,6 +72,13 @@ public final class TotpUtil {
                 encoded.substring(12, 16));
     }
 
+    /** 160 bit の設定コード（Base32 の32文字を4文字ずつハイフンで区切る）。 */
+    public static String generateActivationCode() {
+        byte[] bytes = new byte[20];
+        RANDOM.nextBytes(bytes);
+        return encodeBase32(bytes).replaceAll("(.{4})(?=.)", "$1-");
+    }
+
     private static String encodeBase32(byte[] bytes) {
         StringBuilder out = new StringBuilder((bytes.length * 8 + 4) / 5);
         int buffer = 0;

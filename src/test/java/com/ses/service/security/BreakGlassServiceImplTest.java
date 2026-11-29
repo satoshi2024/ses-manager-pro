@@ -78,6 +78,20 @@ class BreakGlassServiceImplTest {
         assertFalse(service.isLoginAllowed("BG-01"));
     }
 
+    /** ENT-AUTH-E D2: 資格情報・権限を別の管理者に変えられてから24時間の管理者は、承認者になれない。 */
+    @Test
+    void 冷却の間の管理者は承認者になれない() {
+        BreakGlassIncident incident = pending();
+        when(incidentMapper.selectByIdForUpdate("default", 10L)).thenReturn(incident);
+        SensitiveActorPolicy policy = org.mockito.Mockito.mock(SensitiveActorPolicy.class);
+        org.mockito.Mockito.doThrow(BusinessException.of(403, "error.sensitiveActor.cooling")).when(policy).requireSettled(1L);
+        service.setSensitiveActorPolicy(policy);
+        assertThrows(BusinessException.class, () -> service.approve(1L, 10L));
+        org.mockito.Mockito.verify(incidentMapper, org.mockito.Mockito.never()).updateById(org.mockito.ArgumentMatchers.<BreakGlassIncident>any());
+        // 対照: 冷却の外の管理者は承認できる
+        assertEquals("PENDING", service.approve(2L, 10L).getStatus());
+    }
+
     @Test
     void 二人の別管理者が承認した時だけactiveになる() {
         BreakGlassIncident incident = pending();
