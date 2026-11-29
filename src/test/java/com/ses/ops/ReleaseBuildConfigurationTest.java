@@ -86,6 +86,25 @@ class ReleaseBuildConfigurationTest {
         assertThat(plugin(defaultBuild, "maven-jar-plugin")).as("既定の JAR の作り方は変えない").isNull();
     }
 
+    /** {@code COPY} の対象を app の JAR だけに絞る。context に入れるのも JAR だけ。 */
+    @Test
+    void imageに入るのはreleaseのJARだけ() throws IOException {
+        List<String> dockerfile = ContainerWritablePathTest.instructions(Files.readString(Path.of("Dockerfile"), StandardCharsets.UTF_8));
+        assertThat(dockerfile.stream().filter(line -> line.startsWith("COPY ") || line.startsWith("ADD ")))
+                .containsExactly("COPY target/${APP_JAR} /app/app.jar");
+        assertThat(dockerfile).contains("ARG APP_JAR=ses-manager-pro-1.0.0-SNAPSHOT.jar");
+
+        List<String> ignore = Files.readString(Path.of(".dockerignore"), StandardCharsets.UTF_8).lines()
+                .map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#")).toList();
+        assertThat(ignore.get(0)).as("既定は全て除く（白名単）").isEqualTo("*");
+        assertThat(ignore.stream().filter(line -> line.startsWith("!"))).containsExactly("!target/ses-manager-pro-*.jar");
+        assertThat(ignore).as("verify-offline-sim.ps1 が確かめる名前と、repackage 前の JAR の除外")
+                .contains(".git", ".kiro", "target/*.jar.original");
+
+        assertThat(Files.readString(Path.of("infra", "ecs", "build-image.ps1"), StandardCharsets.UTF_8))
+                .as("image に入れる JAR は release の JAR").contains("-Prelease").contains("-Drelease.commit=");
+    }
+
     private static Element releaseBuild() throws Exception {
         return child(releaseProfile(), "build");
     }

@@ -1,20 +1,26 @@
+# app の image の context は白名単（ENT-AWS-P01）。Dockerfile が COPY するのは release の JAR だけなので、他は全て除く。
+# source・文書・秘密を含み得る file を daemon へ送らない。後の行が優先する。
+*
+!target/ses-manager-pro-*.jar
+
+# repackage の前の JAR と、JAR でない成果物
+target/*.jar.original
+target/*-sources.jar
+target/*-javadoc.jar
+
+# 白名単を広げた時にも除くもの（offline の検証 script が .git・.kiro の行を確かめる）
 .git
 .github
 .kiro
 .idea
 .vscode
-target/**
-!target/ses-manager-pro-*.jar
 apache-maven-3.9.6/
 uploads/
 evidence/
-**/*.log
-**/*.iml
-node_modules/
-terminals/
-agent-transcripts/
 infra/local-aws/
 infra/ecs/offline/data/
+node_modules/
+**/*.log
 **/.env
 **/*secret*
 **/*credential*

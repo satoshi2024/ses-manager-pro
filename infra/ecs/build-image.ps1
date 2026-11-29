@@ -25,8 +25,10 @@ try {
   $gitRevision = (git rev-parse HEAD).Trim()
 
   if (-not $SkipMaven) {
-    Write-Host '=== mvn package -DskipTests ==='
-    & mvn -B -q package -DskipTests
+    # The image carries the release JAR only (ENT-AWS-P01): no development seed SQL, no application-dev.yml, no H2, no pom.xml.
+    # clean: a JAR left in target by an earlier plain package must not be picked up below.
+    Write-Host '=== mvn clean package -Prelease -DskipTests ==='
+    & mvn -B -q clean package -Prelease -DskipTests "-Drelease.commit=$($gitRevision.Substring(0, 12))"
     if ($LASTEXITCODE -ne 0) { throw "mvn package failed exit=$LASTEXITCODE" }
   }
 
