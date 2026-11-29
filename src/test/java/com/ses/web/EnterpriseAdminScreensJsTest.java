@@ -169,6 +169,26 @@ class EnterpriseAdminScreensJsTest {
                 """);
     }
 
+    /** P2-2: 全社の表を編集する時に、同じ期間の法人の表があることを出す（無い時は出さない）。 */
+    @Test
+    void 休日の画面は全社の表の編集に同じ期間の法人の表があることを示す() throws Exception {
+        run("work-calendar.js", """
+                const company = {id: 5, name: 'x', scopeType: 'COMPANY', validFrom: '2027-04-01', validTo: '2028-03-31',
+                    status: '有効', version: 0, legalEntityCalendars: 2};
+                respond(find('GET', '/api/work-calendars'), {records: [company], total: 1, current: 1});
+                fire('#workCalendarTableBody', 'click', {attrs: {'data-id': '5', 'data-action': 'edit'}});
+                assert.strictEqual(node('#workCalendarEditOverridden').text, 'workCalendar.guide.overridden[2]');
+                fire('#workCalendarTableBody', 'click', {attrs: {'data-id': '5', 'data-action': 'days'}});
+                respond(find('GET', '/api/work-calendars/5'), {calendar: company, days: [], attendanceDays: 0,
+                    legalEntityCalendars: 2});
+                assert.strictEqual(node('#workCalendarDaysOverridden').text, 'workCalendar.guide.overridden[2]');
+                fire('#workCalendarTableBody', 'click', {attrs: {'data-id': '5', 'data-action': 'days'}});
+                respond(find('GET', '/api/work-calendars/5'), {calendar: company, days: [], attendanceDays: 0,
+                    legalEntityCalendars: 0});
+                assert.strictEqual(node('#workCalendarDaysOverridden').text, '');
+                """);
+    }
+
     /** P3-15: 検査の engine が使えないと分かったら全件の再検査を止め、時間の上限で残った分だけを続けて送る。 */
     @Test
     void 隔離の画面は検査が使えない時に止め残った分を続けて送る() throws Exception {

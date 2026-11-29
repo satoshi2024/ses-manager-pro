@@ -298,8 +298,15 @@
 
     // ---------- 名称・期間 ----------
 
+    /** 全社の表を編集する時に、同じ期間の有効な法人の表（お問い合わせの期限はそちらを使う）があることを出す。 */
+    function showOverridden(selector, count) {
+        $(selector).toggleClass('d-none', !(count > 0))
+            .text(count > 0 ? SES.i18n.t('workCalendar.guide.overridden', [count]) : '');
+    }
+
     function openEdit(row) {
         editing = row;
+        showOverridden('#workCalendarEditOverridden', row.legalEntityCalendars);
         $('#editName').val(row.name);
         $('#editValidFrom').val(row.validFrom);
         $('#editValidTo').val(row.validTo || '');
@@ -353,9 +360,7 @@
             $('#workCalendarDaysTitle').text(detail.calendar.name);
             $('#workCalendarDaysUsed').toggleClass('d-none', !(detail.attendanceDays > 0))
                 .text(detail.attendanceDays > 0 ? SES.i18n.t('workCalendar.days.used', [detail.attendanceDays]) : '');
-            $('#workCalendarDaysOverridden').toggleClass('d-none', !(detail.legalEntityCalendars > 0))
-                .text(detail.legalEntityCalendars > 0
-                    ? SES.i18n.t('workCalendar.guide.overridden', [detail.legalEntityCalendars]) : '');
+            showOverridden('#workCalendarDaysOverridden', detail.legalEntityCalendars);
             var from = detail.calendar.validFrom;
             $('#daysMonth').attr('min', from.substring(0, 7))
                 .attr('max', detail.calendar.validTo ? detail.calendar.validTo.substring(0, 7) : null)

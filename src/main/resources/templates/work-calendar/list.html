@@ -136,6 +136,7 @@
         <div class="modal-dialog"><div class="modal-content bg-card text-light border-secondary">
             <div class="modal-header border-secondary"><h5 class="modal-title" th:text="#{workCalendar.edit}">名称と期間を変える</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.cancel}"></button></div>
             <div class="modal-body">
+                <div id="workCalendarEditOverridden" class="alert alert-info small d-none"></div>
                 <div class="row g-3">
                     <div class="col-12"><label for="editName" class="form-label" th:text="#{workCalendar.name}">名称</label><input id="editName" type="text" maxlength="200" class="form-control bg-dark border-secondary text-light"></div>
                     <div class="col-sm-6"><label for="editValidFrom" class="form-label" th:text="#{workCalendar.validFrom}">開始日</label><input id="editValidFrom" type="date" class="form-control bg-dark border-secondary text-light"></div>
