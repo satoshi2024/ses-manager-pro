@@ -107,6 +107,8 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
         long total = metadataMapper.selectCount(rescannable(quarantined()));
         List<Long> ids = metadataMapper.selectList(rescannable(quarantined())
                         .select(FileSecurityMetadata::getId)
+                        // まだ検査していないものを先に、次に古い試みから（処理できない行が先頭に居続けないようにする）
+                        .orderByAsc(FileSecurityMetadata::getScannedAt)
                         .orderByAsc(FileSecurityMetadata::getId)
                         .last("LIMIT " + MAX_TARGETS))
                 .stream().map(FileSecurityMetadata::getId).toList();
@@ -147,11 +149,16 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
             // backup の静止中は、残りも検査せずに要求ごと 503 で返す（既定の handler に任せる）。
             throw e;
         } catch (BusinessException e) {
-            outcome = e.getCode() == 404 ? "MISSING" : "FAILED";
+            outcome = e.getCode() == 404 ? "MISSING"
+                    : "error.file.rescanConflict".equals(e.getMessageKey()) ? "CONFLICT" : "FAILED";
             log.warn("隔離中の file を再検査できません: id={} httpCode={} messageKey={}", id, e.getCode(), e.getMessageKey());
         } catch (RuntimeException e) {
             outcome = "FAILED";
             log.warn("隔離中の file の再検査に失敗しました: id={} exceptionClass={}", id, e.getClass().getSimpleName());
+        }
+        if ("MISSING".equals(outcome) || "FAILED".equals(outcome)) {
+            metadataMapper.markRescanAttempted(id, LocalDateTime.now(clock),
+                    "MISSING".equals(outcome) ? "file is missing" : "rescan failed");
         }
         boolean clean = "CLEAN".equals(outcome);
         auditLogService.record(SecurityUtils.currentUsername(), AUDIT_METHOD, auditUri(id), clean ? 200 : 409,
@@ -209,9 +216,18 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
         return Arrays.stream(FileKind.values()).filter(FileKind::isDedicatedPathOnly).map(FileKind::name).toList();
     }
 
-    /** 「全件の再検査」の対象: 検査できなかったものと、検査待ちのまま猶予を過ぎたもの。 */
+    /** 再検査できる種別（既知の種別のうち、専用の経路だけのものを除く）。 */
+    static List<String> rescannableKinds() {
+        return Arrays.stream(FileKind.values()).filter(kind -> !kind.isDedicatedPathOnly()).map(FileKind::name).toList();
+    }
+
+    /**
+     * 「全件の再検査」の対象: 再検査できる種別の、検査できなかったものと、検査待ちのまま猶予を過ぎたもの。契約書の移行の登録
+     * （{@code CONTRACT_DOCUMENT}。保存名に / を含み、隔離の directory に実体が無い）などの未知の種別は、再検査の経路が必ず拒むため
+     * 対象にしない。
+     */
     private LambdaQueryWrapper<FileSecurityMetadata> rescannable(LambdaQueryWrapper<FileSecurityMetadata> query) {
-        return query.and(w -> w.eq(FileSecurityMetadata::getScanStatus, UNAVAILABLE)
+        return query.in(FileSecurityMetadata::getFileKind, rescannableKinds()).and(w -> w.eq(FileSecurityMetadata::getScanStatus, UNAVAILABLE)
                 .or(inner -> inner.eq(FileSecurityMetadata::getScanStatus, PENDING)
                         .le(FileSecurityMetadata::getCreatedAt, checkingCutoff())));
     }
@@ -241,7 +257,7 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
     }
 
     private boolean isRescannable(FileSecurityMetadata row) {
-        return !CHECKING.equals(statusOf(row));
+        return rescannableKinds().contains(row.getFileKind()) && !CHECKING.equals(statusOf(row));
     }
 
     private QuarantinedFileDto toDto(FileSecurityMetadata row, Map<Long, String> uploaders) {

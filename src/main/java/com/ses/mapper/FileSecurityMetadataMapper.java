@@ -51,6 +51,16 @@ public interface FileSecurityMetadataMapper extends BaseMapper<FileSecurityMetad
                              @Param("rejectionReason") String rejectionReason);
 
     /**
+     * 再検査を始められなかった（実体が無い・処理できない）行に、試みた日時を書く。「全件の再検査」は古い試みから順に対象にするため、処理
+     * できない行が先頭に居続けて、後の行が上限からあふれ続けない。公開済みの行と、ウイルスの疑いの行（判定を消さない）には書かない。
+     */
+    @Update("UPDATE t_file_security_metadata SET scanned_at = #{scannedAt}, rejection_reason = #{reason}, "
+            + "updated_at = CURRENT_TIMESTAMP WHERE id = #{id} AND deleted_flag = 0 AND storage_state <> 'PUBLISHED' "
+            + "AND scan_status <> 'INFECTED'")
+    int markRescanAttempted(@Param("id") Long id, @Param("scannedAt") LocalDateTime scannedAt,
+                            @Param("reason") String reason);
+
+    /**
      * 再検査で安全と判定した file を公開する。検査を始めた時に読んだ行（{@code seenInfected}・{@code seenScannedAt}）の後で、同時に動いた
      * 別の再検査がウイルスの判定を書いていれば 0 件（古い定義の「安全」で、新しい定義の「ウイルス」を上書きしない）。
      */

@@ -2,6 +2,9 @@ package com.ses.service.impl;
 
 import com.ses.common.enums.FileKind;
 import com.ses.common.exception.BusinessException;
+import com.ses.dto.file.QuarantineRescanResult;
+import com.ses.dto.file.QuarantinedFileDto;
+import com.ses.service.FileQuarantineService;
 import com.ses.service.FileStorageService;
 import com.ses.service.security.FileScanResult;
 import com.ses.service.security.FileScanner;
@@ -25,6 +28,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -34,7 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
- * ENT-UI-B P2-6: 再検査の競合。検査の替身の中で「同時に動いた別の再検査」の
+ * ENT-UI-B P2-6・P3-14: 再検査の競合と、処理できない行の扱い。検査の替身の中で「同時に動いた別の再検査」の
  * 結果を書き、判定の前後が入れ替わっても、ウイルスの疑いのある file を公開したままにしないことを確かめる。
  */
 @SpringBootTest
@@ -54,6 +58,8 @@ class FileQuarantineRescanH2Test {
     private FileScanner scanner;
     @Autowired
     private FileStorageService storage;
+    @Autowired
+    private FileQuarantineService service;
     @Autowired
     private JdbcTemplate jdbc;
 
@@ -152,6 +158,63 @@ class FileQuarantineRescanH2Test {
         scan(invocation -> FileScanResult.clean("fixed-definition"));
         assertThat(storage.rescan(storedName(infected))).as("誤検知の定義が直った").isTrue();
         assertThat(state(infected)).isEqualTo("PUBLISHED/CLEAN");
+    }
+
+    /** P3-14: 既知の種別でない行（契約書の移行の登録。保存名に / を含む）は再検査できない。対象にも「全て」の件数にも含めない。 */
+    @Test
+    void 既知の種別でない行は再検査の対象にしない() {
+        jdbc.update("INSERT INTO t_file_security_metadata (tenant_id, stored_name, file_kind, storage_state, scan_status, "
+                + "created_at, deleted_flag) VALUES ('default', 'contracts/12/x.pdf', 'CONTRACT_DOCUMENT', 'QUARANTINED', "
+                + "'UNAVAILABLE', ?, 0)", Timestamp.valueOf(LocalDateTime.now().minusHours(1)));
+        Long id = jdbc.queryForObject("SELECT id FROM t_file_security_metadata WHERE file_kind = 'CONTRACT_DOCUMENT'", Long.class);
+
+        assertThat(service.page(1, 20, null, null).getRecords()).singleElement().satisfies(row -> {
+            assertThat(row.getId()).isEqualTo(id);
+            assertThat(row.isRescannable()).isFalse();
+        });
+        assertThat(service.summary().rescannable()).isZero();
+        assertThat(service.targets().ids()).isEmpty();
+        assertThat(service.rescan(List.of(id))).containsExactly(new QuarantineRescanResult(id, "SKIPPED"));
+    }
+
+    /** P3-14: 処理できない行（実体が無い）が対象の先頭に居続けて、後の行が上限からあふれ続けないようにする。 */
+    @Test
+    void 再検査できなかった行は次の全件の対象の最後へ回る() throws IOException {
+        long missing = file("UNAVAILABLE");
+        Files.delete(uploads.resolve("quarantine").resolve(storedName(missing)));
+        long second = file("UNAVAILABLE");
+        long third = file("PENDING");
+        assertThat(service.targets().ids()).containsExactly(missing, second, third);
+
+        assertThat(service.rescan(List.of(missing))).containsExactly(new QuarantineRescanResult(missing, "MISSING"));
+
+        assertThat(service.targets().ids()).containsExactly(second, third, missing);
+        assertThat(state(missing)).isEqualTo("QUARANTINED/UNAVAILABLE");
+    }
+
+    /** P3-14: 同時の別の再検査が先に終わった時は「処理できない」ではなく、競合として示す。 */
+    @Test
+    void 競合は処理の失敗と分けて示す() {
+        long id = file("UNAVAILABLE");
+        String name = storedName(id);
+        scan(invocation -> {
+            publishedByOther(id, name);
+            return FileScanResult.unavailable("file validation failed");
+        });
+
+        assertThat(service.rescan(List.of(id))).containsExactly(new QuarantineRescanResult(id, "CONFLICT"));
+    }
+
+    /** P3-14: 一覧は、消す必要がある時に担当へ伝える番号（ID）を持つ（保存名・元の名前は出さない）。 */
+    @Test
+    void 一覧は担当へ伝える番号を持ち保存名を持たない() {
+        long id = file("INFECTED");
+
+        List<QuarantinedFileDto> rows = service.page(1, 20, "INFECTED", null).getRecords();
+
+        assertThat(rows).singleElement().satisfies(row -> assertThat(row.getId()).isEqualTo(id));
+        assertThat(java.util.Arrays.stream(QuarantinedFileDto.class.getDeclaredFields()).map(java.lang.reflect.Field::getName))
+                .doesNotContain("storedName", "originalName");
     }
 
     private void scan(Answer<FileScanResult> answer) {

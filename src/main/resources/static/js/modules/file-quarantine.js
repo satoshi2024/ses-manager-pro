@@ -31,6 +31,7 @@
         REJECTED: 'fileQuarantine.outcome.rejected',
         MISSING: 'fileQuarantine.outcome.missing',
         SKIPPED: 'fileQuarantine.outcome.skipped',
+        CONFLICT: 'fileQuarantine.outcome.conflict',
         FAILED: 'fileQuarantine.outcome.failed'
     };
 
@@ -80,12 +81,13 @@
         var records = data.records || [];
         var body = $('#quarantineTableBody');
         if (!records.length) {
-            body.html('<tr><td colspan="6" class="text-center text-muted py-4">' + esc(t('fileQuarantine.empty')) + '</td></tr>');
+            body.html('<tr><td colspan="7" class="text-center text-muted py-4">' + esc(t('fileQuarantine.empty')) + '</td></tr>');
         } else {
             body.html(records.map(function (row) {
                 var status = STATUS[row.status] || STATUS.UNAVAILABLE;
                 return '<tr><td class="ps-3"><input type="checkbox" class="form-check-input quarantine-check" value="' + row.id + '"'
                     + (row.rescannable ? '' : ' disabled') + ' aria-label="' + esc(kindLabel(row) + ' ' + dateTime(row.uploadedAt)) + '"></td><td>'
+                    + esc(row.id) + '</td><td>'
                     + esc(kindLabel(row)) + '</td><td>' + esc(row.uploaderName || '-') + '</td><td class="text-nowrap">'
                     + esc(dateTime(row.uploadedAt)) + '</td><td><span class="badge ' + status.style + '">' + esc(t(status.key))
                     + '</span></td><td class="text-nowrap">' + esc(dateTime(row.scannedAt)) + '</td></tr>';
