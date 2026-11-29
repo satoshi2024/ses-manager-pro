@@ -871,7 +871,7 @@ async function runAll() {
 
   // MOD14-07
   await recordCase('MOD14-07', 'N,B,D', 'MOD-14', '組織作成、親子付替、user所属のvalid_from/to境界、merge/status変更を実行', async () => {
-    // 既に番号のある DB では、番号なし・別の番号の登録は確認（409）になる。今の組織の番号が1種類ならそれを送る（無ければ番号なし）。
+    // 既に番号のある DB では、番号なし・別の番号の登録は確認（409）になる。今の組織に付いている番号を送る（1つも無ければ番号なし）。
     const orgListRes = await adminClient.request('GET', '/api/organizations');
     const legalEntityIds = [...new Set((orgListRes.data?.data || []).map(o => o.legalEntityId).filter(v => v != null))];
     const createOrg = await adminClient.request('POST', '/api/organizations', {
