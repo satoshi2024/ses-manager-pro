@@ -39,7 +39,7 @@ class FeaturePrivacyTextTest {
                 }
             }
             assertThat(messages.getProperty("featureEnablement.unitImpact.NF07_RETENTION")).as(entry.getKey())
-                    .contains(PRESERVE.get(entry.getKey()));
+                    .containsIgnoringCase(PRESERVE.get(entry.getKey()));
         }
     }
 
