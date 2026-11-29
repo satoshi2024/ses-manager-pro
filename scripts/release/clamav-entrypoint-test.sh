@@ -17,7 +17,8 @@ shell="$(command -v dash || command -v sh)"
 leftovers() {
   local process
   for process in /proc/[0-9]*; do
-    if { tr '\0' '\n' < "$process/environ"; } 2> /dev/null | grep -qFx "STUB_LOG=$stub_log"; then
+    # pipe にしない: grep -q が先に終わると前段が SIGPIPE で落ち、pipefail で残りを見落とす（-z は NUL 区切りで読む）
+    if grep -qzFx "STUB_LOG=$stub_log" "$process/environ" 2> /dev/null; then
       echo "${process#/proc/}"
     fi
   done

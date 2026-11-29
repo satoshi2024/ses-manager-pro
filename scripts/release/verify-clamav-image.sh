@@ -54,7 +54,7 @@ if ! timeout 900 docker pull -q "$base"; then
 fi
 timeout 900 docker build -t "$image" "$context"
 expect 'image の USER' "$(dk image inspect --format '{{.Config.User}}' "$image")" 'clamav:clamav'
-expect 'image の VOLUME' "$(dk image inspect --format '{{range $path, $_ := .Config.Volumes}}{{println $path}}{{end}}' "$image" | sort | tr '\n' ' ' | sed 's/ *$//')" \
+expect 'image の VOLUME' "$(dk image inspect --format '{{range $path, $_ := .Config.Volumes}}{{println $path}}{{end}}' "$image" | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ *$//')" \
   '/run/clamav /tmp /var/lib/clamav /var/log/clamav'
 dk tag "$base" "ses-clamav-base:tag-only-$id"
 if timeout 300 docker build --progress=plain --no-cache --build-arg "CLAMAV_BASE=ses-clamav-base:tag-only-$id" "$context" > "$work/tag-only.txt" 2>&1; then
@@ -202,7 +202,8 @@ if [ "$age" -le $((168 * 3600)) ]; then
   echo "OK   同梱の署名（$((age / 3600)) 時間前。上限 168 時間以内）だけで、network 無しで起動する"
 else
   deadline=$(($(date +%s) + 600))
-  until dk logs "$c" 2>&1 | grep -qF '[ses-clamav] WARN daily'; do
+  # pipe にしない: grep -q が先に終わると docker logs が SIGPIPE で落ち、pipefail で「WARN が無い」と判定される
+  until dk logs "$c" > "$work/stale.txt" 2>&1 && grep -qF '[ses-clamav] WARN daily' "$work/stale.txt"; do
     running "$c" || failed_container "$c" '古い署名で待たずに終わった'
     [ "$(date +%s)" -lt "$deadline" ] || failed_container "$c" '古い署名の WARN が出ない'
     sleep 5
