@@ -76,7 +76,10 @@ class MigratorMySqlTest {
 
     private static MigratorTestTls tls() {
         try {
-            return MigratorTestTls.create(Files.createTempDirectory("ses-migrator-tls-"), DockerClientFactory.instance().dockerHostIpAddress());
+            // target の下に作る（URL に書ける path で、mvn clean で消える）
+            Path target = Files.createDirectories(Path.of("target")).toAbsolutePath();
+            return MigratorTestTls.create(Files.createTempDirectory(target, "ses-migrator-tls-"),
+                    DockerClientFactory.instance().dockerHostIpAddress());
         } catch (Exception failure) {
             throw new IllegalStateException("試験の TLS を作れません", failure);
         }
