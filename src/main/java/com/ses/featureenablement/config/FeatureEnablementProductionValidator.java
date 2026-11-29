@@ -40,7 +40,9 @@ import java.util.function.Supplier;
  *       値）が環境変数 {@code FEATURE_ENABLEMENT_ALLOWED} の値と同じでなければ、向きに依らず止める（環境変数が無い時の実効値は true。
  *       真偽の読み方は Spring の束縛と同じで、環境変数を真偽として読めない時も止める）。出処を1つずつ数えないため、system property・
  *       command line・{@code SPRING_APPLICATION_JSON}・追加の設定 file のどれで上書きしても、環境変数の {@code false}（緊急の閉鎖）が
- *       黙って開に変わることは無い（review rb-recheck-fix-code P2-1）。</li>
+ *       黙って開に変わることは無い（review rb-recheck-fix-code P2-1）。束縛済みの値（{@link FeatureEnablementProperties#isAllowed()}。
+ *       束縛の後に足された出処で実効値だけが変わることがある）と、process の環境変数（{@code System.getenv}。
+ *       {@code spring.getenv.ignore} で Environment からは見えなくなる）も同じに比べる（review rb-recheck-fix2-code P3-1）。</li>
  *   <li><b>源</b>（prod）: {@code app.feature-enablement.source} が {@code database} でなければ止める。</li>
  *   <li><b>運用値の上書き</b>（prod）: 環境変数・system property の名前を {@code validate-task-definition.ps1} の {@code NameKey}
  *       （大文字にして {@code _}・{@code .}・{@code -} を除く。ここでは英数字以外を全て除く）で正規化し、{@code APPFEATUREENABLEMENT}
@@ -210,19 +212,30 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
     }
 
     /**
-     * 総スイッチの実効値と環境変数の照合（prod）。総スイッチは環境変数で与える規則のため、実効値が環境変数の値（無ければ既定の true）と
+     * 総スイッチの実効値と環境変数の照合（prod）。総スイッチは環境変数で与える規則のため、次の4つ（どれも無ければ既定の true）が1つでも
      * 食い違えば、値がどの出処から来たか・どちらの向きかに依らず違反にする。message には設定の名前だけを出し、値を出さない。
+     * <ol>
+     *   <li>Environment の環境変数の源にある {@code FEATURE_ENABLEMENT_ALLOWED}</li>
+     *   <li>process の環境変数の {@code FEATURE_ENABLEMENT_ALLOWED}（通常は 1 と同じ。{@code spring.getenv.ignore} で 1 が空になっても
+     *       環境変数の {@code false} を見落とさない）</li>
+     *   <li>{@code app.feature-enablement.allowed} の実効値（この検査の時点の Environment）</li>
+     *   <li>束縛済みの値（app が実際に使う値。束縛の後に、優先の高い出処（servlet の context parameter 等）が足されて 3 だけが変わる
+     *       ことがある）</li>
+     * </ol>
      *
      * @param effective {@code app.feature-enablement.allowed} の実効値（どの出処にも無ければ null。既定の true として扱う）
      */
     private Optional<String> masterSwitchViolation(String effective) {
         String given = environmentVariable(ALLOWED_VARIABLE);
+        Map<String, String> process = systemEnvironment.get();
+        String processValue = process == null ? null : process.get(ALLOWED_VARIABLE);
         Boolean expected = given == null ? Boolean.TRUE : bindBoolean(given);
-        if (expected == null) {
+        Boolean inProcess = processValue == null ? Boolean.TRUE : bindBoolean(processValue);
+        if (expected == null || inProcess == null) {
             return Optional.of("環境変数 " + ALLOWED_VARIABLE + " の値を真偽として読めません");
         }
         Boolean actual = effective == null ? Boolean.TRUE : bindBoolean(effective);
-        if (!expected.equals(actual)) {
+        if (!expected.equals(inProcess) || !expected.equals(actual) || expected != properties.isAllowed()) {
             return Optional.of("総スイッチの環境変数 " + ALLOWED_VARIABLE + " と実効値 " + ALLOWED_PROPERTY
                     + " が食い違っています（総スイッチを与える場所は環境変数だけです。他の出処で上書きしないでください）");
         }
