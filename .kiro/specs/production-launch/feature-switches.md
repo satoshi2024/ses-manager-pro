@@ -80,7 +80,7 @@
 ### 3.1 操作できる主体と初回配備（go-live）の位置づけ
 
 - **操作できる主体（`FeatureEnablementActorPolicy`）**:
-  - prod では **IdP が MFA を保証した OIDC の session でログインした有効な `管理者`** に限る。break-glass の口座・break-glass incident の session・初回 bootstrap（再開を含む）の session・local の form login の session では使えない（403）。MFA の根拠は IdP の保証（login の時に、ID token と UserInfo を合わせた claim（同じ名前は ID token の値が優先）の `amr`／`acr` を設定の許可値と照合した結果。claim が読めない形なら「保証なし」。`OidcLoginUser.isMfaAssured`。許可値は `deploy-runbook.md` §1.0）で、SES の local の TOTP の登録・検証は要らない（local の TOTP を登録するのは break-glass の口座だけである）。判定の機構の正本は `feature-enablement-console/design.md` §11.2。
+  - prod では **IdP が MFA を保証した OIDC の session でログインした有効な `管理者`** に限る。break-glass の口座・break-glass incident の session・初回 bootstrap（再開を含む）の session・local の form login の session では使えない（403）。MFA の根拠は IdP の保証（login の時に、ID token と UserInfo を合わせた claim（同じ名前は ID token の値が優先）の `amr`／`acr` を設定の許可値と照合した結果。`amr` と `acr` は別々に判定し、読めない claim だけを無いものとして扱う。どちらも成り立たなければ「保証なし」。`OidcLoginUser.isMfaAssured`。許可値は `deploy-runbook.md` §1.0）で、SES の local の TOTP の登録・検証は要らない（local の TOTP を登録するのは break-glass の口座だけである）。判定の機構の正本は `feature-enablement-console/design.md` §11.2。
   - **`NF07_RETENTION`・`NF07_DSAR` の申請・承認・却下・取下げ・閉鎖と、NF07 の署名種別・組 `NF07_DECISION_BINDING` の登録・確認・却下・取消し・延長**は、上記に加えて有効な **`privacy-admin` group の所属者**に限る（最低 2 名、推奨は `deploy-runbook.md` §5.0 の OIDC 管理者 C〜E の 3 名全員）。
 - **初回配備（go-live）との関係（`deploy-runbook.md` §1.7）**:
   - 初回配備と初回 bootstrap（同 §3〜§5）は全 13 件の開放単位が `CLOSED` のまま完了し、**go-live（利用者への公開）の必須前提は「基盤・中核機能・常時有効の部分」だけ**である。
@@ -114,7 +114,7 @@
 
 - 画面 `/feature-enablement` や DB の書込み経路自体に問題があって画面から閉じられない緊急時、および **PITR（backup からの復元）の後の最初の起動**（`ops/backup/runbooks/restore-cutover.md` §4.7）にだけ、task definition の `FEATURE_ENABLEMENT_ALLOWED=false`（`deploy-runbook.md` §1.0 の 42）で全停止・再起動する。
 - 起動時に**開いていた（`OPEN` / `OPEN_PENDING_RESTART`）全ての開放単位が一括で `AUTO_CLOSED(MASTER_SWITCH_CLOSED)`** になり（元から閉じていた単位は閉のまま）、未決の申請は全て `CANCELLED`、NF-05 outbound の barrier も `OFF` に書き直される。`false` の間は開放・設定変更の申請と承認が全て 409 で拒否される（閲覧と署名・組の登録・確認・取消しは可能）。
-- **総スイッチを与える場所は環境変数だけ**: prod は、起動の時に `app.feature-enablement.allowed` の実効値が環境変数 `FEATURE_ENABLEMENT_ALLOWED` の値（無ければ `true`）と食い違うと、方向・出処（system property・command line・追加の設定 file 等）を問わず起動しない。`SPRING_APPLICATION_JSON` の同名の key は値を見ずに拒否する。そのため、環境変数に書いた `false` が他の出処の値で黙って開に変わることは無い（文言は `deploy-runbook.md` §1.0 の「42 の実効値の検査」）。
+- **総スイッチを与える場所は環境変数だけ**: prod は、起動の時に環境変数 `FEATURE_ENABLEMENT_ALLOWED`（Environment の環境変数の源の値）、process の環境変数の同じ変数、`app.feature-enablement.allowed` の実効値（Spring が全ての出処の優先順位で解決した値）、束縛済みの値（app が実際に使う値）の 4 つ（どれも無ければ `true`）が 1 つでも食い違うと、方向・出処（system property・command line・追加の設定 file 等）を問わず起動しない。`SPRING_APPLICATION_JSON` の同名の key は値を見ずに拒否する。そのため、環境変数に書いた `false` が他の出処の値で黙って開に変わることは無い（文言は `deploy-runbook.md` §1.0 の「42 の実効値の検査」）。
 - **`true` に戻す前の確認（省かない）**: DB の上で全ての開放単位が `OPEN`・`OPEN_PENDING_RESTART` でないことと、WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING` が止まっていることを確かめる（確認の SQL と、残っていた時の対処は `ops/backup/runbooks/restore-cutover.md` §4.7 の 3）。総スイッチの閉鎖を DB に書けなかった開放単位は、その instance の memory の上でだけ閉じ、DB の行は `OPEN`・`OPEN_PENDING_RESTART` のまま残る。**DB に書けていない間に `true` へ戻すと、DB の値のまま承認なしに開く**。DB の書込み経路の問題で総スイッチを使った時は、書けていないことがあるため、特に確かめる。
 - **誤って `false` にして起動したときの代償**: 閉鎖が DB に書かれていれば、`FEATURE_ENABLEMENT_ALLOWED=true` に戻して再起動しても、**閉じた開放単位は 1 件も自動では開かない**。開いていた全ての開放単位について二人承認（申請＋承認）をやり直す必要があり、NF-05 は承認の後にもう 1 回の再起動と outbound の隔離確認も要る。平時の task definition 更新では `FEATURE_ENABLEMENT_ALLOWED=true` を変えないこと。
 
@@ -354,7 +354,7 @@ SELECT t.id AS template_id, t.template_type, t.version_no, t.valid_from, t.valid
 |---|---|---|
 | `FeatureSwitchDefaultsTest` | Docker不要 | dev 既定 OFF、property 源での単一機能・親子 ON/OFF と不正真偽値の bind 失敗、test profile の既定、`application-prod.yml` が `source: database` で旧 placeholder を持たず prod で全 13 単位の旧変数が拒否されること |
 | `FeatureEnablementCatalogCoverageTest` | Docker不要 | 全 13 `Feature` の目録登録、署名種別・組・鍵・評価器の一貫性 |
-| `FeatureEnablementProductionValidatorTest` / `FeatureEnablementLegacySettingTest` | Docker不要 | prod での総スイッチ（原文の値と、実効値と環境変数の食い違い）・源・運用値上書き・全旧変数と移した承認設定の拒否、Java と `validate-task-definition.ps1` の拒否一覧の完全一致 |
+| `FeatureEnablementProductionValidatorTest` / `FeatureEnablementLegacySettingTest` | Docker不要 | prod での総スイッチ（原文の値と、環境変数・process の環境変数・実効値・束縛済みの値の食い違い）・源・運用値上書き・全旧変数と移した承認設定の拒否、Java と `validate-task-definition.ps1` の拒否一覧の完全一致 |
 | `ProductionTaskDefinitionTemplateTest` | Docker不要 | `task-definition.prod.json` と `validate-task-definition.ps1` の契約（`FEATURE_ENABLEMENT_ALLOWED`、`INTEGRATION_HUB_BOUND_TENANT_ID`、旧変数拒否、`privacy-trust` mount 制限） |
 | `FeatureEnablementServiceH2Test` / `FeatureSignOffServiceH2Test` / `FeatureSignOffBundleH2Test` / `FeatureSignOffExtensionH2Test` | Docker不要（H2） | 申請・別管理者承認・自己承認拒否・指紋不一致・手動閉鎖・親閉鎖による子の連動閉鎖・署名の登録/二人確認/取消し/延長・組 `NF07_DECISION_BINDING` の digest 検査 |
 | `FeatureEnablementEasyUnitsH2Test` / `FeatureEnablementNf02CalendarH2Test` | Docker不要（H2） | 7 単位および NF02 カレンダー条件・日の始まりの評価・失効自動閉鎖 |

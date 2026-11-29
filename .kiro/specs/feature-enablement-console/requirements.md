@@ -126,7 +126,7 @@
 - 二人の承認の残る穴（同じ人が 2 つの口座を持つ、管理者の role を 1 名で付与できるため、盗まれた管理者が自分の別の口座を管理者にして自分で承認する）を RB §5.6 に書く。利用者が管理者の role を得た時に、有効な管理者全員へ通知する。「承認者の管理者の role を申請者が付与した、または N 日以内に付与された」場合の拒否は、付与の記録が `sys_user` に無いため本 batch では行わない（`design.md` §11.1）。代わりに RB §5.6 に運用の規則「承認の前に、直近に管理者の role を得た利用者が承認者でないことを確かめる」を書き、付与の記録の DDL を go-live の後の backlog の 1 項目として記録する。
 - 申請・承認の時の条件の評価と指紋は、世代の行を lock した後に同じ transaction の中で DB から読み直した状態で行う（memory の snapshot を使わない）。
 - 申請・承認・却下を行う利用者は、その時点で有効な管理者とする: role `管理者`、`status=1`、未削除、lock 中でない、設定の tenant に属する（`SecurityContextCallerContextProvider.isCurrentActiveAccount` :130-139 と同じ判定）。
-- 申請・承認・却下に使う session は、prod では OIDC の session で、IdP が MFA を保証した login（ID token と UserInfo を合わせた claim の `amr`／`acr` が設定の許可値に一致。同じ名前は ID token の値が優先し、claim が読めない形なら「保証なし」。`OidcLoginUserService` が login の時に確かめ、結果を認証の主体 `OidcLoginUser` に持たせる。prod は起動時検査が `require-mfa-assurance` を必須にするため、成立した OIDC の login は全て保証を持つ）に限る。local の TOTP の検証済みの印（session の `SES_MFA_VERIFIED`）は要求しない: この印を立てられるのは break-glass の username と bootstrap の最中の session だけで、OIDC の管理者には立たない（独立再確認 A-P1-1 で、印を要求する以前の判定が prod で誰も通さないことを確かめて直した）。**break-glass の session と bootstrap の session は使えない**（推奨。理由は `design.md` §11.2。判断点 J-04）。break-glass の incident の許可 action に `feature-enablement.*` を入れることは拒否する。
+- 申請・承認・却下に使う session は、prod では OIDC の session で、IdP が MFA を保証した login（ID token と UserInfo を合わせた claim の `amr`／`acr` が設定の許可値に一致。同じ名前は ID token の値が優先し、`amr` と `acr` は別々に判定し、読めない claim だけを無いものとして扱い、どちらも成り立たなければ「保証なし」。`OidcLoginUserService` が login の時に確かめ、結果を認証の主体 `OidcLoginUser` に持たせる。prod は起動時検査が `require-mfa-assurance` を必須にするため、成立した OIDC の login は全て保証を持つ）に限る。local の TOTP の検証済みの印（session の `SES_MFA_VERIFIED`）は要求しない: この印を立てられるのは break-glass の username と bootstrap の最中の session だけで、OIDC の管理者には立たない（独立再確認 A-P1-1 で、印を要求する以前の判定が prod で誰も通さないことを確かめて直した）。**break-glass の session と bootstrap の session は使えない**（推奨。理由は `design.md` §11.2。判断点 J-04）。break-glass の incident の許可 action に `feature-enablement.*` を入れることは拒否する。
 - NF07 の開放単位（保持・保全、DSAR）は、申請者と承認者の両方が privacy-admin に所属する有効な管理者であることを加える（`design.md` §11.3。判断点 J-05）。
 - 同じ開放単位に同時に置ける未決の申請は 1 件だけとする（DB の一意索引で強制する）。
 - 承認の時に、条件を評価し直す。全ての条件が成り立たなければ承認を 409 で拒否し、理由の code を返す（申請は未決のまま）。申請の時に記録した条件の指紋（評価に使った署名の ID と版、設定の値）と承認の時の指紋が違えば、申請を `STALE`（陳腐化）として終え、申請し直させる（承認者が申請者と違う内容を承認しないため）。
@@ -212,7 +212,7 @@
 
 ### FE-RQ-007: 緊急の総スイッチと旧い設定
 
-- 配備の設定に総スイッチ `FEATURE_ENABLEMENT_ALLOWED`（property `app.feature-enablement.allowed`、既定 `true`）を置く。値は文字列の `true` / `false` だけで、それ以外（`yes`・`on`・`1` 等の Spring が真偽値として受け付ける値を含む）は起動を止める（設定の誤り。原文の文字列で検査する）。secret ではなく、task definition の `environment` に置く。総スイッチを与える場所は環境変数だけで、prod は、property の実効値（Spring が全ての出処の優先順位で解決した値）が環境変数の値（無ければ `true`）と食い違えば、方向・出処（system property・command line・追加の設定 file 等）を問わず起動を止める（`SPRING_APPLICATION_JSON` の同名の key は値を見ずに拒否する）。総スイッチ以外の `app.feature-enablement.*` の値（反映・評価の間隔、古さの上限、源）は既定値と範囲の検査を持ち、prod の配備の設定（正規名の環境変数・`SPRING_APPLICATION_JSON`・system property）では設定させない（D-5）。
+- 配備の設定に総スイッチ `FEATURE_ENABLEMENT_ALLOWED`（property `app.feature-enablement.allowed`、既定 `true`）を置く。値は文字列の `true` / `false` だけで、それ以外（`yes`・`on`・`1` 等の Spring が真偽値として受け付ける値を含む）は起動を止める（設定の誤り。原文の文字列で検査する）。secret ではなく、task definition の `environment` に置く。総スイッチを与える場所は環境変数だけで、prod は、環境変数の値・process の環境変数の値・property の実効値（Spring が全ての出処の優先順位で解決した値）・束縛済みの値の 4 つ（どれも無ければ `true`）が 1 つでも食い違えば、方向・出処（system property・command line・追加の設定 file 等）を問わず起動を止める（`SPRING_APPLICATION_JSON` の同名の key は値を見ずに拒否する）。総スイッチ以外の `app.feature-enablement.*` の値（反映・評価の間隔、古さの上限、源）は既定値と範囲の検査を持ち、prod の配備の設定（正規名の環境変数・`SPRING_APPLICATION_JSON`・system property）では設定させない（D-5）。
 - `false` で起動すると:
   - 最初の要求から全ての開放単位の実効値を閉じる（NF05 は起動時の値も閉じる）。
   - 起動時の処理で、開いている開放単位と再起動待ちを `AUTO_CLOSED`（`MASTER_SWITCH_CLOSED`）にし、未決の申請を `CANCELLED` で終え、監査し、ERROR log（`errorCode=FEATURE_ENABLEMENT_MASTER_CLOSED`）と gauge を出す。
@@ -227,7 +227,7 @@
 - **FE-AC-007-01** WHEN prod で `FEATURE_ENABLEMENT_ALLOWED=false` で起動する THEN 開いていた開放単位は全て実効値が閉じ、`AUTO_CLOSED`（`MASTER_SWITCH_CLOSED`）になり、申請と承認は 409、署名の登録はできる。
 - **FE-AC-007-02** WHEN prod で旧い変数（例: `FEATURE_NF02_ENABLED`、`PRIVACY_APPROVAL_D01_DECISION_ID`、`INTEGRATION_HUB_PUBLICAPI_ENABLED`）が 1 つでもある THEN 起動が止まり、message に変数名だけが出る。
 - **FE-AC-007-03** WHEN `validate-task-definition.ps1` で旧い変数を含む task definition を照合する THEN `-Phase Initial`・`-Phase Steady` のどちらでも FAIL になり、`FEATURE_ENABLEMENT_ALLOWED` を secret store に置いても FAIL になる。
-- **FE-AC-007-04** WHEN prod で、`app.feature-enablement.allowed` の実効値が環境変数 `FEATURE_ENABLEMENT_ALLOWED` の値（無ければ `true`）と食い違う（system property・command line・追加の設定 file 等での上書き。どちらの向きでも） THEN 起動が止まり、message に設定の名前だけが出て値は出ない。
+- **FE-AC-007-04** WHEN prod で、環境変数 `FEATURE_ENABLEMENT_ALLOWED`・process の環境変数・`app.feature-enablement.allowed` の実効値・束縛済みの値の 4 つ（どれも無ければ `true`）が 1 つでも食い違う（system property・command line・追加の設定 file 等での上書き。どちらの向きでも） THEN 起動が止まり、message に設定の名前だけが出て値は出ない。
 
 ### FE-RQ-008: NF05 は次の起動で開き、閉じるのは即時
 
