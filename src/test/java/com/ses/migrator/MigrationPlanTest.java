@@ -66,7 +66,10 @@ class MigrationPlanTest {
         assertThat(MigrationPlan.evaluate(List.of(success("1"), entry("2", MigrationState.PENDING), success("203")), "203").problems())
                 .as("適用済みの最新より前の未適用").isNotEmpty();
         assertThat(MigrationPlan.evaluate(List.of(success("1"), success("203")), "202").problems())
-                .singleElement().asString().contains("--from-version").contains("203");
+                .as("DB の方が新しい: 途中で切れた更新の可能性があるので、値を書き換えて続けさせない").singleElement().asString()
+                .contains("203").contains("途中で切れた").contains("--from-version を書き換えて続けず");
+        assertThat(MigrationPlan.evaluate(List.of(success("1"), success("203")), "204").problems())
+                .singleElement().asString().contains("古いです").doesNotContain("書き換え");
         assertThat(MigrationPlan.evaluate(List.of(success("74.3")), "74.30").problems()).isNotEmpty();
         assertThat(MigrationPlan.evaluate(List.of(entry("1", MigrationState.PENDING)), "1").problems())
                 .anyMatch(text -> text.contains("適用の記録がありません"));

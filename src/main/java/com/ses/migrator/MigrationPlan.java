@@ -91,8 +91,12 @@ record MigrationPlan(String current, String latest, List<String> pending, List<S
             if (pending.stream().anyMatch(version -> version.compareTo(applied) <= 0)) {
                 problems.add("適用済みの最新より前の変更が未適用です");
             }
-            if (fromVersion != null && MigrationVersion.fromVersion(fromVersion).compareTo(current) != 0) {
-                problems.add("--from-version が DB の最新の版（" + current.getVersion() + "）と違います。接続先と、今の版を確かめてください");
+            int difference = fromVersion == null ? 0 : current.compareTo(MigrationVersion.fromVersion(fromVersion));
+            if (difference > 0) {
+                problems.add("DB の最新の版（" + current.getVersion() + "）が --from-version より新しいです。前の更新が途中で切れたか、別の作業が更新した"
+                        + "可能性があります。--from-version を書き換えて続けず、前の更新の証拠と配備の記録を確かめてください");
+            } else if (difference < 0) {
+                problems.add("DB の最新の版（" + current.getVersion() + "）が --from-version より古いです。接続先と、今の版を確かめてください");
             }
         }
         if (latest == null) {
