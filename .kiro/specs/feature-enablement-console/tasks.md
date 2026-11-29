@@ -426,3 +426,20 @@
   - **企業の手順書に書く事実（P3-11。C4。code は変えない）:** (1) 版の更新で `batch-size` 等の既定の値か指紋の正規形の版が変わると、更新の後の最初の起動で NF05 は自動で閉じる（内容を確かめて開き直す）。(2) truststore の file を起動のたびに作る構成（PKCS12 は作るたびに byte 列が変わる）では outbound の指紋が毎回変わり、開いたままにできない。truststore は固定の file を配る。
   - **Automated test:** `IntegrationHubBootConditionsTest`・`IntegrationHubTruststoreDriftH2Test`（動いている間の truststore の差替え → 定期の評価 → 自動閉鎖）・`FeatureEnablementEventDetailTest`・`IntegrationHubEnablementConditionsTest`・`FeatureConditionGuideTest`・`FeatureEnablementServiceH2Test`・`FeatureEnablementSettingChangeH2Test`・`FeatureEnablementApiControllerTest`・`ImportCenterPageDatabaseSourceTest`・`WebhookNotifierTest`・`IntegrationHubFlagReadGuardTest`・`ApprovalValueReadGuardTest` ほか。MySQL は `FeatureEnablementConcurrencyMySqlTest`（名単の変更 × NF06 を開く）・`IntegrationHubEnablementRestartMySqlTest`（旧い process。実行は統括の Runner）。
   - **Demo:** NF05 outbound の確認画面で接続の内容を確かめて開き、履歴に同じ内容が残ることを見る（未実施）。
+
+- [ ] **ENT-FE-C3 — NF07（個人情報の保存期間と保全、本人からの請求）を管理者 1 名にする**
+  - **依存:** ENT-FE-C2b
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14、FE-RQ-005・FE-RQ-008・FE-RQ-010・FE-RQ-011・FE-RQ-013
+  - **Objective:** NF07 の 2 単位を、privacy-admin の管理者 1 名が、署名なしで、技術の条件と画面の設定だけで開閉できるようにする。業務の中の二人の確認と、hold・Journal・本人請求の既にある記録の約束は 1 つも変えない。
+  - **実装（2026-11-29）:**
+    - 先に守りを足した: `PrivacyHoldContractRegressionTest`・`PrivacyDsarContractRegressionTest`・`PrivacyTwoPersonRulesRegressionTest`（CHECK・二人の規則・request_hash V1・scope の hash・開示 JSON・期限と 409）を、撤去の前の code で通した。
+    - 撤去: `PrivacyDecisionBinding`・`PrivacyApprovalSource` と 2 つの実装・`PrivacyApprovalSourceConfiguration`・`PrivacyApprovalProperties`・`PrivacyDecisionBindingConsistencyCheck`・`PrivacySubgateSignOffs`・`PrivacyDecisionWindowMonitor`・`PrivacyDsarDecisionWindowCondition`、目録の NF07 の署名の種別と組。`businessDate` は `PrivacyBusinessDate` へ移した。
+    - 設定: `nf07.dsar.due-days`・`nf07.dsar.package-max-age`・`nf07.dsar.identity-rule-ref`（`PrivacyDsarRules`・`PrivacyDsarSettingSource`・`FeatureEnablementSettingRules`）。prod 以外の property の源は `privacy.dsar.*`。
+    - Journal の `request_hash`: 決定の ID の位置は残して null を渡し、`REQUEST_DOMAIN` を V2 に上げた（V1 の event の検証は変えない。V1 と V2 を混ぜた照合の試験）。監査の `d05=`・`RELEASE_DECISIONS` を無くした。
+    - 副入口: `SubgateMonitor` は技術の条件だけを見る。部品が無い副入口は閉。
+    - 競合（C1 の review の P3-5）: `AdministratorContinuityGuard` が NF07 の開放状態を読む前に、開く操作が最初に取る世代の行を排他 lock する（`PrivacyEnablementStateReader`）。
+    - 画面: NF07 の条件を直し方ごとの区分に分けた（`FeatureConditionGuide`）。確かめられなかった条件の文、NF06 の複数の違反、確認画面の今の状態（`FeatureOpeningInformation`）。NF07 の値と理由は privacy-admin だけに見せる。本人の請求・保全の画面の決定番号と文書名を業務の言葉にした（4 言語）。
+    - 守り（C1b・C2b の micro review の P3-7）: 3 つの ReadGuard に NF07 の設定の key を登録し、method 参照・nested type の wildcard import・`snapshot.settings()`・文字列の中の `//` の抜けを塞いだ。名前だけで走査するため、同じ名前の無関係の method が赤になる面は残す（今は 0 件。当たった時は名前を変える）。
+  - **残した約束:** `t_privacy_request.identity_rule_ref`・`due_date`・`scope_snapshot_hash`（key `d06.decision-id` を含む）、`t_privacy_export_package.purge_after`、開示 JSON の `identityRuleRef`、Journal の event の形と V1 の検証、全ての CHECK、hold の gate が開閉と独立に効くこと。
+  - **Automated test:** 上の回帰の 3 件のほか、`PrivacyDsarRulesTest`・`PrivacyDsarSettingSourceTest`・`FeatureEnablementPrivacySettingH2Test`・`FeatureEnablementNf07DemoH2Test`（prod の profile の通し）・`PrivacyBusinessDateTest`・`AiExternalSendApprovalRuleContractTest`（NF08 の規則を値で固定）・`FeatureConditionGuideTest`・`ImportCenterEnablementConditionsTest`・`ApprovalValueReadGuardTest` ほか。MySQL は `PrivacyAdministratorOpenRaceMySqlTest`・`PrivacyHoldProjectionReconcilerMySqlTest`（実行は統括の Runner）。
+  - **Demo:** dev（DB の源）で privacy-admin の管理者が 3 つの設定を入れ、確認画面の内容を確かめる。prod の profile で 2 単位を開き、hold の開始・本人請求の受付から開示まで通す（未実施）。
