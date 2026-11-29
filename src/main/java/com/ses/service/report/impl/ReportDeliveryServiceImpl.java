@@ -33,8 +33,8 @@ import com.ses.service.report.ReportDeliveryIssueService;
 import com.ses.service.report.ReportRecipientPreviewService;
 import com.ses.service.report.ReportSnapshotService;
 import com.ses.service.accounting.AccountingTimezoneResolver;
+import com.ses.service.security.PasswordReauthenticationService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -74,7 +74,7 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
     private final DocumentService documentService;
     private final DocumentMapper documentMapper;
     private final DocumentVersionMapper documentVersionMapper;
-    private final PasswordEncoder passwordEncoder;
+    private final PasswordReauthenticationService passwordReauthenticationService;
     private final ObjectMapper objectMapper;
     private final AccountingTimezoneResolver timezoneResolver;
     private final ReportReauthenticationGrant reauthenticationGrant;
@@ -181,7 +181,8 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
         if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
             throw BusinessException.of(403, "error.managementReport.reauthenticationRequired");
         }
-        if (!passwordEncoder.matches(password, user.getPassword())) {
+        // 失敗はloginと同じ失敗回数・lockに数える（この transaction の rollback に巻き込まれない）。lock中は照合せず、誤りと同じ応答にする
+        if (!passwordReauthenticationService.verify(user, password)) {
             throw BusinessException.of(403, "error.managementReport.reauthenticationFailed");
         }
         delivery.setReauthenticatedAt(now());

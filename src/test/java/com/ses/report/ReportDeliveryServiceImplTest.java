@@ -70,6 +70,8 @@ class ReportDeliveryServiceImplTest {
     private DocumentMapper documentMapper;
     private DocumentVersionMapper documentVersionMapper;
     private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
+    private final com.ses.service.security.PasswordReauthenticationFailureRecorder reauthenticationFailures =
+            mock(com.ses.service.security.PasswordReauthenticationFailureRecorder.class);
     private ReportReauthenticationGrant reauthenticationGrant;
     private MockHttpServletRequest servletRequest;
     private ReportDeliveryServiceImpl service;
@@ -108,7 +110,9 @@ class ReportDeliveryServiceImplTest {
         servletRequest.setSession(new MockHttpSession());
         service = new ReportDeliveryServiceImpl(runMapper, deliveryMapper, notificationOutboxMapper, userMapper, previewService,
                 snapshotService, documentService, documentRegistrar, deliveryIssueService, archiveService,
-                documentMapper, documentVersionMapper, passwordEncoder,
+                documentMapper, documentVersionMapper,
+                new com.ses.service.security.PasswordReauthenticationService(passwordEncoder, reauthenticationFailures,
+                        java.time.Clock.systemDefaultZone()),
                 new ObjectMapper(), timezoneResolver, reauthenticationGrant);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("1", "N/A",
@@ -326,6 +330,30 @@ class ReportDeliveryServiceImplTest {
         assertThat(delivery.getReauthenticatedAt()).isNotNull();
         reauthenticationGrant.require(servletRequest, "default", 1L, 7L, "recipient-scope");
         verify(deliveryMapper).update(eq(delivery), any());
+        verifyNoInteractions(reauthenticationFailures);
+    }
+
+    @Test
+    void wrongPasswordIsCountedAsLoginFailureAndDoesNotReauthenticate() {
+        ReportDelivery delivery = new ReportDelivery();
+        delivery.setId(7L);
+        delivery.setRecipientUserId(1L);
+        delivery.setTenantId("default");
+        delivery.setRecipientScopeHash("recipient-scope");
+        when(deliveryMapper.selectOne(any())).thenReturn(delivery);
+        SysUser user = new SysUser();
+        user.setId(1L);
+        user.setTenantId("default");
+        user.setPassword("encoded");
+        when(userMapper.selectByIdAndTenant(1L, "default")).thenReturn(user);
+        when(passwordEncoder.matches("wrong", "encoded")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.reauthenticate(7L, "wrong", servletRequest))
+                .hasMessageContaining("error.managementReport.reauthenticationFailed");
+
+        verify(reauthenticationFailures).record(1L, "default");
+        assertThat(delivery.getReauthenticatedAt()).isNull();
+        verify(deliveryMapper, org.mockito.Mockito.never()).update(any(), any());
     }
 
     @Test
