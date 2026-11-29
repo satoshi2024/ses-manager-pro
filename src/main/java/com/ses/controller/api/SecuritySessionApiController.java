@@ -112,7 +112,7 @@ public class SecuritySessionApiController {
             throw e;
         }
         auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/mfa/enable", 200,
-                mfaService.isRequired(authentication) ? "BREAK_GLASS_MFA_ENABLED" : "BOOTSTRAP_MFA_ENABLED", true);
+                auditCode(authentication, httpRequest, "MFA_ENABLED"), true);
         securityNotifier.authenticatorRegistered(userId, LocalDateTime.now(clock));
         mfaAttemptService.recordSuccess(userId, httpRequest);
         secondFactorLoginService.complete(httpRequest, httpResponse, authentication, MfaEvidenceMethod.TOTP);
@@ -137,7 +137,7 @@ public class SecuritySessionApiController {
             metrics.recoveryCodeUsed();
         }
         auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/mfa/verify", 200,
-                mfaService.isRequired(authentication) ? "BREAK_GLASS_MFA_VERIFIED" : "BOOTSTRAP_MFA_VERIFIED", true);
+                auditCode(authentication, httpRequest, "MFA_VERIFIED"), true);
         mfaAttemptService.recordSuccess(userId, httpRequest);
         secondFactorLoginService.complete(httpRequest, httpResponse, authentication, verification.method());
         return ApiResult.success(true);
@@ -265,6 +265,16 @@ public class SecuritySessionApiController {
             return;
         }
         stepUpService.requireForAuthenticatorChange(authentication, request);
+    }
+
+    /** 緊急の口座・bootstrap（の間の OIDC の管理者の登録を含む）・一般の local の利用者を区別した監査の code。 */
+    private String auditCode(Authentication authentication, HttpServletRequest request, String code) {
+        if (mfaService.isRequired(authentication)) {
+            return "BREAK_GLASS_" + code;
+        }
+        boolean bootstrap = AuthenticationSubjects.isFederated(authentication)
+                || assuranceResolver.resolve(authentication, request.getSession(false)).bootstrap();
+        return bootstrap ? "BOOTSTRAP_" + code : code;
     }
 
     private void recordFailure(Long userId, HttpServletRequest request, SecondFactorOperation operation) {

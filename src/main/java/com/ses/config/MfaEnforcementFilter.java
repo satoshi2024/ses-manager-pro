@@ -131,10 +131,8 @@ public class MfaEnforcementFilter extends OncePerRequestFilter {
         if (pending.isExpired(now())) {
             return Decision.EXPIRED;
         }
-        if (requirement == Requirement.BEFORE_PASSWORD_CHANGE) {
-            return isSecondFactorEndpoint(request) ? Decision.PASS : Decision.CHALLENGE;
-        }
-        if (PasswordChangeEnforcementFilter.isChangeOutstanding(session, authentication)) {
+        if (requirement == Requirement.AFTER_PASSWORD_CHANGE
+                && PasswordChangeEnforcementFilter.isChangeOutstanding(session, authentication)) {
             // 次の PasswordChangeEnforcementFilter が、変更の入口だけを通す（パスワードの変更 → 第二要素の順）
             return Decision.PASS;
         }

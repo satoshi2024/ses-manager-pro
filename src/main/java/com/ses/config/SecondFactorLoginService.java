@@ -54,6 +54,14 @@ public class SecondFactorLoginService {
     private final MfaRequirementPolicy requirementPolicy;
     private final Clock clock;
 
+    /** loginの成功の監査。未配線の場合もloginの処理は継続する（LoginSuccessHandlerと同じ）。 */
+    private com.ses.service.AuditLogService auditLogService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditLogService(com.ses.service.AuditLogService auditLogService) {
+        this.auditLogService = auditLogService;
+    }
+
     /**
      * @throws BusinessException 401 第一要素の login が既に使えない（失効・期限切れ・本人でない）場合
      */
@@ -101,6 +109,11 @@ public class SecondFactorLoginService {
         session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, userId);
         session.removeAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE);
         session.removeAttribute(SecondFactorPending.SESSION_ATTRIBUTE);
+        // 緊急の口座と bootstrap は専用の必須監査（BREAK_GLASS_*・BOOTSTRAP_*）で残すため、一般の主体だけを login の成功として残す
+        if (pending != null && auditLogService != null && !ProductionBootstrapMode.isBootstrapSession(session)
+                && session.getAttribute(com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE) == null) {
+            auditLogService.record(authentication.getName(), "AUTH", "/login", 200, "LOGIN_SUCCESS", true);
+        }
     }
 
     private void discard(HttpServletRequest request, HttpServletResponse response, Authentication authentication,

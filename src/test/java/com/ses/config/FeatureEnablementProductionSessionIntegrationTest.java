@@ -444,11 +444,14 @@ class FeatureEnablementProductionSessionIntegrationTest {
         return new UsernamePasswordAuthenticationToken(new LoginUser(user, authorities, TENANT), null, authorities);
     }
 
-    /** local の TOTP を検証した session（{@code SecuritySessionApiController} の {@code markVerified} が立てる印）。 */
+    /** local の TOTP を検証した session（{@code SecondFactorLoginService} が置く証拠と互換の印）。 */
     private static MockHttpSession localTotpVerifiedSession(Long userId) {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
         session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, userId);
+        session.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(userId, TENANT,
+                        com.ses.service.security.MfaEvidenceMethod.TOTP, java.time.Instant.now()));
         return session;
     }
 

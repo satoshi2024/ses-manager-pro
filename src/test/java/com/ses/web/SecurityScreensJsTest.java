@@ -1,0 +1,188 @@
+package com.ses.web;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * ENT-AUTH-D C・D: 認証アプリの画面の JS を、実物を Node.js で読み込んで確かめる（DOM・fetch は最小の替身）。
+ * <ul>
+ *   <li>403 の STEP_UP_REQUIRED では共通の dialog で確かめてから同じ操作をやり直し、誤った code では閉じず、取り消したら何も送らない。</li>
+ *   <li>回復コードは、保管の確認（checkbox）が付くまで完了できず、完了すると画面から消える。</li>
+ *   <li>手入力の key は4文字ずつ区切る。secret・回復コードを URL・title・storage に書かない。</li>
+ * </ul>
+ */
+class SecurityScreensJsTest {
+
+    private static final Path MODULES = Path.of("src/main/resources/static/js/modules");
+    private static final Path TEMPLATES = Path.of("src/main/resources/templates");
+
+    @Test
+    void stepUpは確かめてから同じ操作をやり直し回復コードは保管の確認まで完了できない() throws IOException, InterruptedException {
+        requireNode();
+        String common = Files.readString(MODULES.resolve("security-common.js"), StandardCharsets.UTF_8);
+        String script = """
+                const elements = {};
+                function el(id) {
+                    if (!elements[id]) {
+                        const listeners = {};
+                        elements[id] = { id: id, value: '', textContent: '', disabled: false, checked: false, children: [],
+                            dataset: { msgNetwork: 'NETWORK', done: 'COPIED' }, open: false,
+                            classes: new Set(['d-none']),
+                            addEventListener: (type, fn) => { listeners[type] = fn; },
+                            removeEventListener: (type) => { delete listeners[type]; },
+                            emit: (type) => listeners[type] && listeners[type]({ preventDefault: () => {} }),
+                            appendChild(child) { this.children.push(child); },
+                            showModal() { this.open = true; }, close() { this.open = false; },
+                            focus: () => {}, select: () => {}, scrollIntoView: () => {} };
+                        const classes = elements[id].classes;
+                        elements[id].classList = { add: (c) => classes.add(c), remove: (c) => classes.delete(c) };
+                        let text = '';
+                        Object.defineProperty(elements[id], 'textContent', { get: () => text,
+                            set: function (value) { text = value; if (value === '') { this.children.length = 0; } } });
+                    }
+                    return elements[id];
+                }
+                global.window = { print: () => {}, confirm: () => true };
+                global.document = { cookie: 'a=b; XSRF-TOKEN=token%2B1', getElementById: el,
+                    createElement: (tag) => ({ tagName: tag, textContent: '' }) };
+                const calls = [];
+                let responses = [];
+                global.fetch = (url, init) => {
+                    calls.push({ url: url, init: init });
+                    const next = responses.shift();
+                    return next === 'DOWN' ? Promise.reject(new Error('down'))
+                        : Promise.resolve({ json: () => Promise.resolve(next) });
+                };
+                function fail(message) { console.error(message); process.exit(1); }
+                function same(actual, expected, label) {
+                    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+                        fail(label + ': ' + JSON.stringify(actual) + ' != ' + JSON.stringify(expected));
+                    }
+                }
+                const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+                """ + common + """
+
+                (async () => {
+                    const api = window.SesSecurity;
+                    const required = { code: 403, message: 'm', data: 'STEP_UP_REQUIRED' };
+                    same(api.groupByFour('JBSWY3DPEHPK3PXP'), 'JBSW Y3DP EHPK 3PXP', 'groupByFour');
+                    same(api.groupByFour('ABCDE'), 'ABCD E', 'groupByFour short');
+
+                    // 1. 確かめてからやり直す（誤った code では閉じない）
+                    responses = [required, { code: 401, message: 'wrong' }, { code: 200, data: true }, { code: 200, data: 'DONE' }];
+                    const retried = api.callWithStepUp('POST', '/api/security/mfa/setup', { a: 1 });
+                    await tick(); await tick();
+                    const dialog = el('step-up-dialog');
+                    same(dialog.open, true, 'dialog open');
+                    el('step-up-code').value = '000000';
+                    el('step-up-form').emit('submit');
+                    await tick(); await tick();
+                    same(dialog.open, true, 'dialog stays open on wrong code');
+                    same(el('step-up-message').textContent, 'wrong', 'message');
+                    el('step-up-code').value = '123456';
+                    el('step-up-form').emit('submit');
+                    const result = await retried;
+                    same(dialog.open, false, 'dialog closed');
+                    same(result.data, 'DONE', 'retried result');
+                    same(el('step-up-code').value, '', 'code cleared');
+                    same(calls.map((c) => c.init.method + ' ' + c.url), ['POST /api/security/mfa/setup',
+                        'POST /api/security/step-up', 'POST /api/security/step-up', 'POST /api/security/mfa/setup'], 'calls');
+                    same(JSON.parse(calls[2].init.body), { code: '123456' }, 'step-up body');
+                    same(calls[0].init.headers['X-XSRF-TOKEN'], 'token+1', 'csrf header');
+                    same(calls[0].init.cache, 'no-store', 'no-store');
+
+                    // 2. 取り消したら送らない
+                    calls.length = 0;
+                    responses = [required];
+                    const cancelled = api.callWithStepUp('POST', '/api/security/mfa/recovery-codes', {});
+                    await tick(); await tick();
+                    el('step-up-cancel').emit('click');
+                    same(await cancelled, null, 'cancelled');
+                    same(calls.length, 1, 'no retry after cancel');
+
+                    // 3. 対照: 直前の確認が要らない応答はそのまま返し、通信できない時は code 0
+                    responses = [{ code: 403, message: 'denied', data: null }, 'DOWN'];
+                    same((await api.callWithStepUp('POST', '/x', {})).message, 'denied', 'plain 403');
+                    same((await api.call('GET', '/x')).code, 0, 'network');
+
+                    // 4. 回復コードは保管の確認まで完了できず、完了すると消える
+                    let done = 0;
+                    api.showRecoveryCodes(['AAAA-BBBB-CCCC-DDDD', 'EEEE-FFFF-GGGG-HHHH'], () => { done++; });
+                    same(el('recovery-codes-list').children.map((c) => c.textContent),
+                        ['AAAA-BBBB-CCCC-DDDD', 'EEEE-FFFF-GGGG-HHHH'], 'codes');
+                    same(el('recovery-codes-done').disabled, true, 'done disabled first');
+                    el('recovery-codes-saved').checked = true;
+                    el('recovery-codes-saved').onchange();
+                    same(el('recovery-codes-done').disabled, false, 'done enabled after confirm');
+                    el('recovery-codes-saved').checked = false;
+                    el('recovery-codes-saved').onchange();
+                    same(el('recovery-codes-done').disabled, true, 'done disabled again');
+                    el('recovery-codes-saved').checked = true;
+                    el('recovery-codes-saved').onchange();
+                    el('recovery-codes-done').onclick();
+                    same(el('recovery-codes-list').children.length, 0, 'codes removed');
+                    same(done, 1, 'callback');
+                    console.log('OK');
+                })().catch((error) => fail(String(error && error.stack || error)));
+                """;
+        Path file = Files.createTempFile("security-screens-", ".js");
+        try {
+            Files.writeString(file, script, StandardCharsets.UTF_8);
+            Process process = new ProcessBuilder("node", file.toString()).redirectErrorStream(true).start();
+            assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(process.exitValue()).as(output).isZero();
+            assertThat(output).contains("OK");
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    /** secret・回復コードを、URL・title・storage・log に書く code が無い。画面は layout/base を使わず、外部の host を参照しない。 */
+    @Test
+    void secretと回復コードをURLやtitleやstorageに書かない() throws IOException {
+        for (String name : List.of("security-common.js", "mfa.js", "security-settings.js")) {
+            String source = Files.readString(MODULES.resolve(name), StandardCharsets.UTF_8);
+            assertThat(source).as(name).doesNotContain("localStorage").doesNotContain("sessionStorage")
+                    .doesNotContain("document.title").doesNotContain("console.").doesNotContain("history.")
+                    .doesNotContain("innerHTML").doesNotContain("otpauth").doesNotContain("eval(");
+        }
+        String mfa = Files.readString(MODULES.resolve("mfa.js"), StandardCharsets.UTF_8);
+        assertThat(mfa.lines().filter(line -> line.contains("location")).toList())
+                .as("画面の遷移先は固定の path だけ").hasSize(2)
+                .allSatisfy(line -> assertThat(line).contains("window.location.href =").doesNotContain("secret")
+                        .doesNotContain("code.value").doesNotContain("+"));
+        for (String template : List.of("mfa/setup.html", "mfa/challenge.html", "security/settings.html",
+                "security/fragments.html")) {
+            String html = Files.readString(TEMPLATES.resolve(template), StandardCharsets.UTF_8);
+            assertThat(html).as(template).doesNotContain("layout:decorate").doesNotContain("/js/common.js")
+                    .doesNotContain("https://").doesNotContain("otpauth");
+        }
+    }
+
+    private static void requireNode() {
+        boolean available = false;
+        try {
+            Process check = new ProcessBuilder("node", "-v").start();
+            available = check.waitFor(5, TimeUnit.SECONDS) && check.exitValue() == 0;
+        } catch (Exception ignored) {
+            // Node.js が無い環境
+        }
+        if ("true".equals(System.getenv("CI"))) {
+            assertTrue(available, "CI環境では Node.js が必須です");
+        } else {
+            assumeTrue(available, "Node.js が利用できないため skip します");
+        }
+    }
+}

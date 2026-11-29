@@ -130,7 +130,8 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         }
         // 第二要素が必須の主体は、ここでは第一要素しか済んでいない。期限（10分）の印を先に置き、永続sessionは「第二要素の前」として
         // 登録する。失敗回数の消去と、同時sessionの上限への計上は、第二要素が済んだ時に行う（SecondFactorLoginService。ENT-AUTH-D A4）。
-        boolean secondFactorRequired = requirementPolicy().requirementFor(authentication).required();
+        MfaRequirementPolicy.Requirement requirement = requirementPolicy().requirementFor(authentication);
+        boolean secondFactorRequired = requirement.required();
         if (secondFactorRequired) {
             Long userId = principalUserId(authentication);
             if (userId == null) {
@@ -168,7 +169,7 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
                     PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE, Boolean.TRUE);
             targetUrl = PasswordChangeEnforcementFilter.CHANGE_PAGE;
         }
-        if (authentication instanceof UsernamePasswordAuthenticationToken && mfaService.isRequired(authentication)) {
+        if (requirement == MfaRequirementPolicy.Requirement.BEFORE_PASSWORD_CHANGE) {
             jakarta.servlet.http.HttpSession session = request.getSession(true);
             session.setAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE, Boolean.TRUE);
             targetUrl = mfaService.isConfigured(com.ses.common.util.SecurityUtils.currentUserId())
@@ -178,9 +179,11 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             targetUrl = mfaService.isConfigured(com.ses.common.util.SecurityUtils.currentUserId())
                     ? "/mfa/challenge" : "/mfa/setup";
         }
-        // session発行まで完了した認証だけを成功として監査する。
+        // session発行まで完了した認証だけを成功として監査する。第二要素が必須の主体は、第二要素が済んだ時に成功として残す
+        // （SecondFactorLoginService。緊急の口座とbootstrapは、上の必須監査と第二要素の必須監査で残す）。
         if (!breakGlass && !bootstrap && auditLogService != null) {
-            auditLogService.record(authentication.getName(), "AUTH", "/login", 200, "LOGIN_SUCCESS", true);
+            auditLogService.record(authentication.getName(), "AUTH", "/login", 200,
+                    secondFactorRequired ? "LOGIN_FIRST_FACTOR" : "LOGIN_SUCCESS", true);
         }
         return targetUrl;
     }

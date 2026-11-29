@@ -6,6 +6,7 @@ import com.ses.backup.quiesce.BackupQuiesceProductionValidator;
 import com.ses.common.util.TotpUtil;
 import com.ses.service.security.AuthorizationService;
 import com.ses.service.security.MfaEvidenceMethod;
+import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SecondFactorPending;
@@ -171,6 +172,10 @@ class SecondFactorLoginProductionIntegrationTest {
     @SpyBean
     private PersistentSessionService persistentSessionService;
 
+    /** 「必須か」の判定だけを替える試験のための spy。 */
+    @SpyBean
+    private MfaRequirementPolicy requirementPolicy;
+
     @Autowired
     private MockMvc mockMvc;
     @Autowired
@@ -214,7 +219,7 @@ class SecondFactorLoginProductionIntegrationTest {
 
     @AfterEach
     void cleanup() {
-        reset(authorizationService, persistentSessionService);
+        reset(authorizationService, persistentSessionService, requirementPolicy);
         SecurityContextHolder.clearContext();
         for (String table : List.of("t_mfa_attempt_guard", "t_mfa_recovery_code", "t_user_mfa", "t_user_session",
                 "t_break_glass_incident", "t_notification_outbox", "t_notification_read", "t_notification", "t_audit_log")) {
@@ -263,7 +268,7 @@ class SecondFactorLoginProductionIntegrationTest {
                 Duration.ofMinutes(10).plusSeconds(1));
         assertThat(status(get(BUSINESS_API), session)).isEqualTo(403);
         assertThat(status(get("/api/security/sessions"), session)).isEqualTo(403);
-        assertThat(redirect(get("/engineer/list"), session)).isEqualTo("/mfa/challenge");
+        assertThat(redirect(get("/engineer/list"), session)).as("登録の無い人は登録の画面へ").isEqualTo("/mfa/setup");
 
         String firstFactorId = session.getId();
         Object handle = session.getAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE);
@@ -399,6 +404,41 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(status(get("/security/settings").accept(MediaType.TEXT_HTML), session)).isEqualTo(404);
     }
 
+    /**
+     * 次の batch（{@code LOGIN_MODE}）の形: 一般の local の利用者を必須にするのに要るのは、{@code MfaRequirementPolicy} の判定だけ。login・
+     * filter・登録・確認・画面・安全の設定は、変えずに同じ流れで動く。
+     */
+    @Test
+    void 必須かの判定だけを変えれば一般の利用者も同じ流れで二要素になる() throws Exception {
+        doAnswer(call -> SALES.equals(((org.springframework.security.core.Authentication) call.getArgument(0)).getName())
+                ? MfaRequirementPolicy.Requirement.BEFORE_PASSWORD_CHANGE : call.callRealMethod())
+                .when(requirementPolicy).requirementFor(any());
+        doAnswer(call -> SALES.equals(((org.springframework.security.core.Authentication) call.getArgument(0)).getName())
+                ? Boolean.TRUE : call.callRealMethod()).when(requirementPolicy).mayUseTotp(any(), any());
+        jdbc.update("UPDATE sys_user SET failed_count = 2 WHERE username = ?", SALES);
+
+        MockHttpSession session = login(SALES, "/mfa/setup");
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(403);
+        assertThat(redirect(get("/engineer/list"), session)).isEqualTo("/mfa/setup");
+        assertThat(failedCount(SALES)).isEqualTo(2);
+        assertThat(sessionRow(session).get("SECOND_FACTOR_PENDING").toString()).isEqualTo("1");
+        assertThat(auditCodes()).contains("LOGIN_FIRST_FACTOR").doesNotContain("LOGIN_SUCCESS");
+        String secret = enrollAndReturnSecret(session);
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+        assertThat(failedCount(SALES)).isZero();
+        assertThat(auditCodes()).contains("MFA_ENABLED", "LOGIN_SUCCESS").doesNotContain("BREAK_GLASS_MFA_ENABLED",
+                "BOOTSTRAP_MFA_ENABLED");
+        assertThat(page("/security/settings", session)).contains("id=\"security-sessions\"");
+        assertThat(page("/engineer/list", session)).contains("href=\"/security/settings\"");
+
+        MockHttpSession next = login(SALES, "/mfa/challenge");
+        assertThat(verify(next, wrongCode(secret)).getStatus()).isEqualTo(401);
+        assertThat(status(get(BUSINESS_API), next)).isEqualTo(403);
+        assertRefused(during(get(BUSINESS_API), next, "completeSecondFactor", () -> verify(next, nextCode(secret))));
+        assertThat(status(get(BUSINESS_API), next)).isEqualTo(200);
+        assertThat(auditCodes()).contains("MFA_VERIFIED");
+    }
+
     // ---------------------------------------------------------------- B・C
 
     @Test
@@ -498,7 +538,7 @@ class SecondFactorLoginProductionIntegrationTest {
     @Test
     void 安全の設定は認証アプリを使える人だけに導線と画面を出す() throws Exception {
         MockHttpSession session = login(BREAK_GLASS, "/mfa/setup");
-        assertThat(redirect(get("/security/settings").accept(MediaType.TEXT_HTML), session)).as("第二要素の前").isEqualTo("/mfa/challenge");
+        assertThat(redirect(get("/security/settings").accept(MediaType.TEXT_HTML), session)).as("第二要素の前").isEqualTo("/mfa/setup");
         enroll(session);
         String settings = page("/security/settings", session);
         assertThat(settings).contains("自分の安全の設定").contains("id=\"security-sessions\"").contains("id=\"security-codes-reissue\"")

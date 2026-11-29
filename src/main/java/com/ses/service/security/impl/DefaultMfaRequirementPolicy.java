@@ -56,9 +56,11 @@ public class DefaultMfaRequirementPolicy implements MfaRequirementPolicy {
             return false;
         }
         MfaService service = mfaService.get();
-        if (service != null && service.isRequired(authentication)) {
+        if (service != null && service.isRequired(authentication)
+                || requirementFor(authentication) == Requirement.BEFORE_PASSWORD_CHANGE) {
             return true;
         }
+        // 変更の後に必須の主体（bootstrap）は、印が本人に結び付いた期限内の session だけ
         ProductionBootstrapMode mode = bootstrapMode.get();
         return mode != null && mode.allowsMfaEnrollment(authentication, request);
     }
