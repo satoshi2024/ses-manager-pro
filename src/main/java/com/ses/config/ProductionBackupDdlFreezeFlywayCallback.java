@@ -39,6 +39,11 @@ public class ProductionBackupDdlFreezeFlywayCallback implements Callback {
 
     /** backup の保持 process と同じ名前付き lock（{@code ops/backup} の provider と一致させる）。 */
     public static final String LOCK_NAME = "ses_backup_ddl_freeze";
+    /** {@link #busyMessage} の始まり（lock を他の作業が持っている）。移行用の image が終了 code を決めるのにも使う。 */
+    public static final String BUSY_PREFIX = "backup が実行中のため migration を始めません（" + LOCK_NAME + "）";
+    /** {@link #failureMessage} の始まり（lock を確かめられない）。 */
+    public static final String FAILURE_PREFIX =
+            "backup の DDL 凍結の lock（" + LOCK_NAME + "）を確かめられないため migration を始めません";
     /** lock を待つ上限（秒）。 */
     public static final int WAIT_SECONDS = 120;
     /** {@link #getCallbackName()}。{@code AdminInitialPasswordHashCheck} と {@code LegacyDatabaseFlywayCallback} の間に並ぶ。 */
@@ -211,11 +216,14 @@ public class ProductionBackupDdlFreezeFlywayCallback implements Callback {
         }
     }
 
-    /** 解放で lock を持ち続けていたと確かめられなかった時の WARN（lock を migration の途中で失った可能性）。 */
+    /**
+     * 解放で lock を持ち続けていたと確かめられなかった時の WARN（lock を migration の途中で失った可能性）。文は企業の IT も読む
+     * （移行用の image の log に出る）ため、repository の中の手順（deploy-runbook §3.5）は注釈にだけ書く。
+     */
     static String lockLostMessage(String detail) {
         return "errorCode=BACKUP_DDL_FREEZE_LOST migration の途中で DDL 凍結の lock（" + LOCK_NAME + "）が失われた可能性があります"
-                + "（" + detail + "）。lock の接続が migration の間に閉じられ、backup が静止区間を取った可能性があるため、"
-                + "deploy-runbook §3.5 の手順で migration の間の backup を確かめてください";
+                + "（" + detail + "）。lock の接続が migration の間に閉じられ、backup が静止区間を取った可能性があります。"
+                + "この作業の間に取られた backup・snapshot を復元に使わず、作業の後に取り直してください";
     }
 
     private static void closeQuietly(Connection connection) {
@@ -231,13 +239,12 @@ public class ProductionBackupDdlFreezeFlywayCallback implements Callback {
 
     /** lock が空かなかった（backup が持っている）時の message（design.md §8）。 */
     static String busyMessage(String reason) {
-        return "backup が実行中のため migration を始めません（" + LOCK_NAME + "）。backup の timer が止まっていることを確かめて"
-                + "再実行してください（deploy-runbook §2・§3.5）: " + reason + "。migration は1件も適用していません";
+        return BUSY_PREFIX + "。backup の timer が止まっていることを確かめて再実行してください: " + reason
+                + "。migration は1件も適用していません";
     }
 
     /** lock を確かめられなかった時の message（接続・SQL の失敗。fail-closed で migration を始めない）。 */
     static String failureMessage(String reason) {
-        return "backup の DDL 凍結の lock（" + LOCK_NAME + "）を確かめられないため migration を始めません: " + reason
-                + "。DB の接続を確かめて再実行してください（deploy-runbook §3.5）。migration は1件も適用していません";
+        return FAILURE_PREFIX + ": " + reason + "。DB の接続を確かめて再実行してください。migration は1件も適用していません";
     }
 }

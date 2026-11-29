@@ -69,8 +69,9 @@ public class ProductionSchemaVersionGuard implements SmartInitializingSingleton 
         try {
             entries = readMigrations();
         } catch (RuntimeException e) {
+            // 例外の message は接続先（JDBC URL）と利用者名を含み得るため、文言には型だけを出す（stack は log の設定に従う）
             String message = "[schema guard] flyway_schema_historyを確認できないため起動を中止します"
-                    + "（DB接続・権限・locationsを確認してください）: " + e.getMessage();
+                    + "（DB接続・権限・locationsを確認してください）: " + e.getClass().getSimpleName();
             log.error(message, e);
             throw new IllegalStateException(message, e);
         }
@@ -82,6 +83,14 @@ public class ProductionSchemaVersionGuard implements SmartInitializingSingleton 
         }
         log.info("[schema guard] DBのschemaはartifactの最新migration V{} と一致しています", result.expectedVersion());
         return result.expectedVersion();
+    }
+
+    /**
+     * 照合の結果だけを返す（log に出さず、起動を止める文も作らない）。移行用の image の事後の確認が、app の起動の時と同じ照合に使う。
+     * 読めない時は例外のまま（呼出し側が扱う）。
+     */
+    public List<String> problems() {
+        return evaluate(readMigrations()).problems();
     }
 
     private List<Entry> readMigrations() {

@@ -177,7 +177,11 @@ class ProductionBackupDdlFreezeFlywayCallbackTest {
         assertThat(ProductionBackupDdlFreezeFlywayCallback.lockLostMessage("RELEASE_LOCK=NULL（lock が無い）"))
                 .startsWith("errorCode=BACKUP_DDL_FREEZE_LOST")
                 .contains("migration の途中で DDL 凍結の lock（ses_backup_ddl_freeze）が失われた可能性")
-                .contains("RELEASE_LOCK=NULL").contains("deploy-runbook §3.5");
+                .contains("RELEASE_LOCK=NULL").contains("復元に使わず、作業の後に取り直してください").doesNotContain("runbook", "§");
+        for (String message : java.util.List.of(ProductionBackupDdlFreezeFlywayCallback.busyMessage("x"),
+                ProductionBackupDdlFreezeFlywayCallback.failureMessage("x"))) {
+            assertThat(message).doesNotContain("runbook", "§");
+        }
     }
 
     @Test
