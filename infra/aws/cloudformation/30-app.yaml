@@ -576,6 +576,7 @@ Conditions:
     - !Condition HasClamavAge
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
   HasTrustDocument: !Not [!Equals [!Ref PrivacyTrustAnchorFile, '']]
+  FeaturesAllowed: !Equals [!Ref FeatureEnablementAllowed, 'true']
   QuiesceDisabled: !Not [!Equals [!Ref QuiesceDisabledTicket, '']]
   GiveInitialAdminPassword: !Equals [!Ref IncludeInitialAdminPassword, 'true']
 
@@ -2006,7 +2007,7 @@ Resources:
     Properties:
       LogGroupName:
         Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
-      FilterPattern: '?"errorCode=FEATURE_AUTO_CLOSED" ?"errorCode=FEATURE_ENABLEMENT_MASTER_CLOSED"'
+      FilterPattern: '"errorCode=FEATURE_AUTO_CLOSED"'
       MetricTransformations:
         - MetricNamespace: !Sub SES/${AWS::StackName}
           MetricName: FeatureClosedCount
@@ -2028,12 +2029,42 @@ Resources:
       AlarmActions:
         - !Ref AlarmTopic
 
+  # 総スイッチで閉じている間は 5 分ごとに出る。自動の閉鎖（A06）と分け、総スイッチを自分で閉じている間は知らせない
+  FeatureMasterFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '"errorCode=FEATURE_ENABLEMENT_MASTER_CLOSED"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: FeatureMasterCount
+          MetricValue: '1'
+
+  FeatureMasterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A30-feature-master-switch
+      AlarmDescription: See A30 in the alarm table of the README
+      ActionsEnabled: !If [FeaturesAllowed, true, false]
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: FeatureMasterCount
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  # まれにしか出ない語（1 回だけ・1 日に 1 回・5 分に 1 回）は 1 件で知らせる
   FeatureStateFilter:
     Type: AWS::Logs::MetricFilter
     Properties:
       LogGroupName:
         Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
-      FilterPattern: '?"errorCode=FEATURE_ENABLEMENT_SNAPSHOT_STALE" ?"errorCode=FEATURE_ENABLEMENT_SNAPSHOT_LOAD_FAILED" ?"errorCode=FEATURE_ENABLEMENT_SNAPSHOT_POLL_FAILED" ?"errorCode=FEATURE_ENABLEMENT_EVALUATION_FAILED" ?"errorCode=FEATURE_ENABLEMENT_STARTUP_EVALUATION_FAILED" ?"errorCode=FEATURE_ENABLEMENT_DAY_START_FAILED"'
+      FilterPattern: '?"errorCode=FEATURE_ENABLEMENT_SNAPSHOT_STALE" ?"errorCode=FEATURE_ENABLEMENT_EVALUATION_FAILED" ?"errorCode=FEATURE_ENABLEMENT_STARTUP_EVALUATION_FAILED" ?"errorCode=FEATURE_ENABLEMENT_DAY_START_FAILED"'
       MetricTransformations:
         - MetricNamespace: !Sub SES/${AWS::StackName}
           MetricName: FeatureStateCount
@@ -2046,6 +2077,34 @@ Resources:
       AlarmDescription: See A07 in the alarm table of the README
       Namespace: !Sub SES/${AWS::StackName}
       MetricName: FeatureStateCount
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  # 短い間隔で読み直す処理の失敗は、続いた時に知らせる（1 回だけの失敗は次の読み直しで直る）
+  FeatureReadFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '?"errorCode=FEATURE_ENABLEMENT_SNAPSHOT_LOAD_FAILED" ?"errorCode=FEATURE_ENABLEMENT_SNAPSHOT_POLL_FAILED"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: FeatureReadCount
+          MetricValue: '1'
+
+  FeatureReadAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A29-feature-read
+      AlarmDescription: See A29 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: FeatureReadCount
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -2535,6 +2594,30 @@ Resources:
             - SERVICE_DEPLOYMENT_FAILED
             - SERVICE_TASK_START_IMPAIRED
             - SERVICE_TASK_PLACEMENT_FAILURE
+      State: ENABLED
+      Targets:
+        - Id: topic
+          Arn: !Ref AlarmTopic
+
+  # ---- container の memory の不足（A18 は task 全体の memory なので、container 1 つの不足は見えない） ----
+  OutOfMemoryRule:
+    Type: AWS::Events::Rule
+    DependsOn: AlarmTopicPolicy
+    Properties:
+      Description: A container ran out of memory (A31 in the alarm table of the README)
+      EventPattern:
+        source:
+          - aws.ecs
+        detail-type:
+          - ECS Task State Change
+        detail:
+          clusterArn:
+            - !GetAtt Cluster.Arn
+          lastStatus:
+            - STOPPED
+          containers:
+            reason:
+              - prefix: OutOfMemoryError
       State: ENABLED
       Targets:
         - Id: topic

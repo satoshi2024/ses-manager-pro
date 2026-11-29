@@ -16,6 +16,7 @@ final class CfnSchema {
             Map.entry("AWS::EC2::SecurityGroup", Set.of("GroupId")),
             Map.entry("AWS::EC2::Subnet", Set.of("CidrBlock")),
             Map.entry("AWS::ECR::Repository", Set.of("Arn", "RepositoryUri")),
+            Map.entry("AWS::ECS::Cluster", Set.of("Arn")),
             Map.entry("AWS::ECS::Service", Set.of("Name")),
             Map.entry("AWS::EFS::AccessPoint", Set.of("Arn")),
             Map.entry("AWS::EFS::FileSystem", Set.of("Arn")),

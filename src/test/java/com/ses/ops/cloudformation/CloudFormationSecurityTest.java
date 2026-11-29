@@ -748,6 +748,9 @@ class CloudFormationSecurityTest {
             assertThat(String.valueOf(alarm.get("AlarmDescription"))).as(id).isEqualTo("See " + number + " in the alarm table of the README");
             assertThat(numbers.add(number)).as(number).isTrue();
             assertThat(alarm.getOrDefault("ActionsEnabled", true)).as(id).isEqualTo(true);
+            // 総スイッチを自分で閉じている間は、そのことを知らせる警報だけを止める（自動の閉鎖の警報は止めない）
+            assertThat(CfnFixtures.app(with(steady(), "DesiredCount", "1", "FeatureEnablementAllowed", "false")).properties(id)
+                    .getOrDefault("ActionsEnabled", true)).as(id).isEqualTo(!id.equals("FeatureMasterAlarm"));
             assertThat(stopped.properties(id).getOrDefault("ActionsEnabled", true)).as(id).isEqualTo(!whileRunning.contains(id));
         }
         for (String id : running.template().ofType("AWS::Events::Rule")) {
@@ -757,7 +760,7 @@ class CloudFormationSecurityTest {
             assertThat(String.valueOf(running.properties(id).get("Targets"))).contains("ses-prod-app-alarms");
         }
         List<String> expected = new ArrayList<>();
-        for (int i = 1; i <= 28; i++) {
+        for (int i = 1; i <= 31; i++) {
             expected.add(String.format("A%02d", i));
         }
         assertThat(numbers).containsExactlyElementsOf(expected);
