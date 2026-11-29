@@ -87,7 +87,7 @@
 | `MFA_CURRENT_KEY_VERSION`（`app.security.mfa.current-key-version`） | 新しく登録する TOTP を暗号化する鍵の version | `v1`（既定）・`v2`・`v3`。`v2`・`v3` にするなら、その version の鍵も渡す | × | 同上 |
 
 - 手順: (1) 新しい鍵を `MFA_KEYRING_V2` として secret store から渡し、`MFA_CURRENT_KEY_VERSION=v2` にして配備する。(2) **`MFA_ENCRYPTION_KEY`（`v1`）は残す**: 登録済みの TOTP は登録した時の version の鍵で復号するため、外すとその利用者（break-glass 管理者を含む）の TOTP が検証できなくなる。(3) 全員が TOTP を登録し直し、`t_user_mfa.secret_key_version` に旧い version が残っていないことを確かめてから、旧い鍵を外す。ただし 13 の `MFA_ENCRYPTION_KEY` は §1.0 の必須項目（照合が名前の有無を見る）のため、外さずに新しい乱数へ替える。
-- 正名 `APP_SECURITY_MFA_KEYRING_*` は使わない（照合が拒否する）。照合（`validate-task-definition.ps1`）は、`MFA_KEYRING_*` を environment に置くと FAIL、secrets なら通す。`SPRING_APPLICATION_JSON` での指定と、`MFA_CURRENT_KEY_VERSION=v2`／`v3` なのにその version の鍵の名前が無いことも FAIL にする。
+- 正規名 `APP_SECURITY_MFA_KEYRING_*` は使わない（照合が拒否する）。照合（`validate-task-definition.ps1`）は、`MFA_KEYRING_*` を environment に置くと FAIL、secrets なら通す。`SPRING_APPLICATION_JSON` での指定と、`MFA_CURRENT_KEY_VERSION=v2`／`v3` なのにその version の鍵の名前が無いことも FAIL にする。
 
 **IdP が返す多要素の保証の値（`amr`／`acr`）の確認**（上の OIDC の行に付く人の確認事項。Security・SRE。**未取得**）
 
@@ -197,7 +197,7 @@
 **設定してはいけない値**（設定すると起動しない）:
 - `SPRING_FLYWAY_ENABLED=true`（§4）。
 - `LOCAL_LOGIN_ENABLED=true`、`OIDC_ENABLED=false`、`BREAK_GLASS_LOGIN_ENABLED=false`、`OIDC_REQUIRE_MFA_ASSURANCE=false`、`MFA_ENABLED=false`、`MFA_REQUIRED_FOR_BREAK_GLASS=false`、`ALLOW_UNTRACKED_SESSIONS=true`、`PERSISTENT_SESSION_ENABLED=false`（`ProductionSecurityConfigurationValidator.validate`。`PERSISTENT_SESSION_ENABLED` は永続 session の失効の照合（パスワードの変更・利用者の無効化・MFA の reset・break-glass の終了）を全て無くすため、bootstrap の起動でも拒否する）。
-- 与えた MFA の輪番の鍵（`MFA_KEYRING_V2`・`MFA_KEYRING_V3`）を 32 文字未満にする、または `MFA_CURRENT_KEY_VERSION` の version の鍵が無い（同 `validateMfaKeyring`。下の「MFA の鍵の輪番」）。
+- 与えた MFA の輪番の鍵（`MFA_KEYRING_V2`・`MFA_KEYRING_V3`）を 32 文字未満にする、または `MFA_CURRENT_KEY_VERSION` の version の鍵が無い（同 `validateMfaKeyring`。上の「MFA の鍵の輪番」）。
 - `OIDC_ACCEPTED_MFA_AMR` と `OIDC_ACCEPTED_MFA_ACR` の両方を空（空白・カンマだけを含む）にする（bootstrap の起動を含む。任意の設定で、`OIDC_ACCEPTED_MFA_AMR` を設定しなければ既定値があるため該当しない。`ProductionSecurityConfigurationValidator`。上の「IdP が返す多要素の保証の値」）。
 - `OIDC_ACCEPTED_MFA_AMR` に `pwd`・`pin`・`kba`・`user`・`rba`・`geo`・`wia`、`OIDC_ACCEPTED_MFA_ACR` に `0` を入れる（多要素を意味しない値。大文字小文字と前後の空白を問わない。bootstrap の起動を含む。同 `rejectNonMultiFactor`）。
 - 総スイッチの実効値（`app.feature-enablement.allowed`）または束縛済みの値を、system property・command line・追加の設定 file 等で、環境変数 `FEATURE_ENABLEMENT_ALLOWED` の値（無ければ `true`）と違う値にする（42。`FeatureEnablementProductionValidator`）。
