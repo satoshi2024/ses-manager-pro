@@ -62,7 +62,7 @@
 ## 納品する JAR と image
 
 - image に入れるのは release の JAR（`mvn -B clean package -Prelease -DskipTests -Drevision=<版> -Drelease.commit=<12桁の hash>`。`build-image.ps1` も `-Prelease` で作る）。開発の seed の SQL（`db/migration-dev`）・`application-dev.yml`・`pom.xml`・H2 を持たず、MANIFEST に `SES-Release-Artifact: true`・`SES-Product-Version`・`SES-Product-Commit` を持つ。この印を持つ JAR は `prod` 以外の profile（設定し忘れを含む）では、context を作る前に起動を拒む（`ReleaseArtifactProfileGuard`）。版の既定は `1.0.0-SNAPSHOT` のまま。
-- `.dockerignore` は白名単で、context に入るのは `target/ses-manager-pro-*.jar` だけである。
+- `.dockerignore` は既定で全て除き、context に入るのは `target/ses-manager-pro-*.jar` だけである。
 - CI の `release-artifact-guard` が JAR を開いて確かめ（`scripts/release/release-artifact-guard.sh`。自己検査は `release-artifact-guard-test.sh`）、image を build して、読取り専用の root filesystem・uid 10001・`/tmp` だけの volume で書けることと、`prod` 以外で起動しないことを実 container で確かめる（`verify-release-image.sh`）。実 Fargate の証拠ではない。
 - ClamAV の派生 image は `infra/ecs/clamav` を context に build する（base は `CLAMAV_BASE` に digest 付きで渡す）。CI では build していない。
 

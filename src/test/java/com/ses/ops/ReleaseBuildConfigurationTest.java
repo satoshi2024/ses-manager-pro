@@ -102,7 +102,7 @@ class ReleaseBuildConfigurationTest {
 
         List<String> ignore = Files.readString(Path.of(".dockerignore"), StandardCharsets.UTF_8).lines()
                 .map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#")).toList();
-        assertThat(ignore.get(0)).as("既定は全て除く（白名単）").isEqualTo("*");
+        assertThat(ignore.get(0)).as("既定は全て除く（許可する file だけを足す）").isEqualTo("*");
         assertThat(ignore.stream().filter(line -> line.startsWith("!"))).containsExactly("!target/ses-manager-pro-*.jar");
         assertThat(ignore).as("verify-offline-sim.ps1 が確かめる名前と、repackage 前の JAR の除外")
                 .contains(".git", ".kiro", "target/*.jar.original");
