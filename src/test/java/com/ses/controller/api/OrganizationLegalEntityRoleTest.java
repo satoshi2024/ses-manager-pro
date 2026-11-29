@@ -219,6 +219,35 @@ class OrganizationLegalEntityRoleTest {
         assertThat(legalEntityOf("m_organization_unit", prefix + "C")).isEqualTo(9L);
     }
 
+    /** ENT-UI-C P3-7: 更新で状態を省いたら今の状態のまま（無効の組織・原価部門を復活させない）。登録で省いたら有効。 */
+    @Test
+    void 更新で状態を省いたら今の状態のままにする() throws Exception {
+        Actor admin = actor("管理者", 1L);
+        jdbc.update("UPDATE m_organization_unit SET status = '無効' WHERE id = ?", child);
+        jdbc.update("UPDATE m_cost_center SET status = '無効' WHERE id = ?", costCenter);
+        for (String omitted : new String[]{"", "\"status\":null,", "\"status\":\"\","}) {
+            int version = number("SELECT version FROM m_organization_unit WHERE id = ?", child);
+            assertThat(status(put("/api/organizations/" + child), admin, versioned(org("C", root, null, null), version)
+                    .replace("\"status\":\"有効\",", omitted))).as(omitted).isEqualTo(200);
+            assertThat(jdbc.queryForObject("SELECT status FROM m_organization_unit WHERE id = ?", String.class, child))
+                    .as(omitted).isEqualTo("無効");
+            int centerVersion = number("SELECT version FROM m_cost_center WHERE id = ?", costCenter);
+            assertThat(status(put("/api/organizations/cost-centers/" + costCenter), admin,
+                    versioned(center("CC", child, null, null), centerVersion).replace("\"status\":\"有効\",", omitted)))
+                    .as(omitted).isEqualTo(200);
+            assertThat(jdbc.queryForObject("SELECT status FROM m_cost_center WHERE id = ?", String.class, costCenter))
+                    .as(omitted).isEqualTo("無効");
+        }
+        assertThat(status(post("/api/organizations"), admin, org("N", null, "1", null)
+                .replace("\"status\":\"有効\",", ""))).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT status FROM m_organization_unit WHERE code = ?", String.class, prefix + "N"))
+                .isEqualTo("有効");
+        // 送った状態はそのまま書く
+        int version = number("SELECT version FROM m_organization_unit WHERE id = ?", child);
+        assertThat(status(put("/api/organizations/" + child), admin, versioned(org("C", root, null, null), version))).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT status FROM m_organization_unit WHERE id = ?", String.class, child)).isEqualTo("有効");
+    }
+
     @Test
     void 番号がまだ1つも無い間の登録は確認を求めない() throws Exception {
         jdbc.update("UPDATE m_organization_unit SET legal_entity_id = NULL");
