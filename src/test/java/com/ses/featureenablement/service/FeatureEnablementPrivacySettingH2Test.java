@@ -202,7 +202,8 @@ class FeatureEnablementPrivacySettingH2Test {
             assertRejected(() -> settingChanges.preview(DUE, invalid, privacyAdmin), 400,
                     "error.featureEnablement.settingDaysInvalid");
         }
-        for (String invalid : List.of("0", "59m", "367", "30日")) {
+        // 画面で編集できない書き方（1時間単位でない期間）は受け付けない（編集の欄が空になり、未設定に戻す操作と取り違える。P3-8）
+        for (String invalid : List.of("0", "59m", "367", "30日", "PT90M", "90m", "PT1H30M", "PT1H1S")) {
             assertRejected(() -> settingChanges.preview(AGE, invalid, privacyAdmin), 400,
                     "error.featureEnablement.settingDurationInvalid");
         }
@@ -212,6 +213,10 @@ class FeatureEnablementPrivacySettingH2Test {
         }
         assertRejected(() -> settingChanges.preview(RULE, "手順書‮第3版", privacyAdmin), 400,
                 "error.featureEnablement.textInvalidCharacter");
+        for (String invisible : List.of("\u3164\u3164\u3164\u3164", "手順書\u3164第3版", "\u115F\u1160\uFFA0\u2800手順書")) {
+            assertRejected(() -> settingChanges.preview(RULE, invisible, privacyAdmin), 400,
+                    "error.featureEnablement.settingTextInvalid");
+        }
         assertRejected(() -> settingChanges.change(RULE, PROCEDURE, -1, " ", true, privacyAdmin), 400,
                 "error.featureEnablement.reasonRequired");
         assertRejected(() -> settingChanges.change(RULE, PROCEDURE, -1, REASON, false, privacyAdmin), 400,
@@ -222,8 +227,11 @@ class FeatureEnablementPrivacySettingH2Test {
 
     @Test
     void 変更の向きは長くする変更と手順書の変更をより目立つ警告にする() {
-        assertThat(settingChanges.preview(DUE, "30", privacyAdmin).direction()).isEqualTo("WIDEN");
+        assertThat(settingChanges.preview(DUE, "30", privacyAdmin).direction()).as("初めての設定").isEqualTo("SET");
+        assertThat(settingChanges.preview(AGE, "30", privacyAdmin).direction()).isEqualTo("SET");
+        assertThat(settingChanges.preview(RULE, PROCEDURE, privacyAdmin).direction()).isEqualTo("SET");
         settingChanges.change(DUE, "30", -1, REASON, true, privacyAdmin);
+        assertThat(settingChanges.preview(DUE, "", privacyAdmin).direction()).as("未設定に戻す").isEqualTo("CLEAR");
         assertThat(settingChanges.preview(DUE, "31", privacyAdmin).direction()).isEqualTo("WIDEN");
         assertThat(settingChanges.preview(DUE, "29", privacyAdmin).direction()).isEqualTo("NARROW");
         assertRejected(() -> settingChanges.preview(DUE, "030", privacyAdmin), 409, "error.featureEnablement.settingUnchanged");

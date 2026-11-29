@@ -640,7 +640,7 @@ const FeatureEnablement = (function () {
                 + codes.join(t('featureEnablement.listSeparator')) : t('featureEnablement.setting.codesUnset');
         }
         if (PERIOD_KINDS.indexOf(settingKind(key)) >= 0) {
-            return value ? periodText(String(value)) : t('featureEnablement.setting.unsetRequired');
+            return value ? periodText(settingKind(key), String(value)) : t('featureEnablement.setting.unsetRequired');
         }
         return visibleSinceText(value);
     }
@@ -651,10 +651,10 @@ const FeatureEnablement = (function () {
         return t(setting.set ? 'featureEnablement.setting.restrictedSet' : 'featureEnablement.setting.restrictedUnset');
     }
 
-    /** 日数・期間は単位を付け（「30」は日数、「12h」は時間数）、文はそのまま出す。 */
-    function periodText(value) {
-        if (/^\d+$/.test(value)) return t('featureEnablement.setting.days', value);
-        if (/^\d+h$/.test(value)) return t('featureEnablement.setting.hours', value.slice(0, -1));
+    /** 日数は「日」、期間は「日」か「時間」（「30」は日数、「12h」は時間数）を付け、文はそのまま出す（文の「2026」を日数にしない）。 */
+    function periodText(kind, value) {
+        if ((kind === 'DAYS' || kind === 'DURATION') && /^\d+$/.test(value)) return t('featureEnablement.setting.days', value);
+        if (kind === 'DURATION' && /^\d+h$/.test(value)) return t('featureEnablement.setting.hours', value.slice(0, -1));
         return value;
     }
 
@@ -747,13 +747,22 @@ const FeatureEnablement = (function () {
         dialog({
             titleText: t('featureEnablement.setting.changeTitle', t('featureEnablement.setting.label.' + setting.key)),
             html: '<p class="small text-start">' + esc(t('featureEnablement.settingHelp.' + setting.key)) + '</p>'
-                + '<label class="form-label small" for="feSettingValue">' + esc(t(label)) + '</label>' + input,
+                + '<label class="form-label small" for="feSettingValue">' + esc(t(label)) + '</label>' + input
+                + (setting.set ? '<div class="form-check mt-2 text-start"><input type="checkbox" class="form-check-input"'
+                    + ' id="feSettingClear"><label class="form-check-label small" for="feSettingClear">'
+                    + esc(t('featureEnablement.field.settingClear')) + '</label></div>' : ''),
             showCancelButton: true,
             confirmButtonText: t('featureEnablement.btn.next'),
             cancelButtonText: t('featureEnablement.btn.cancel'),
             preConfirm: function () {
+                // 未設定に戻すのは印を付けた時だけ（数値でない入力・画面で編集できない書き方の値は、欄の値が空になる）
+                if ($('#feSettingClear').prop('checked')) return {value: null};
                 const entered = ($('#feSettingValue').val() || '').trim();
-                return {value: entered ? entered + ($('#feSettingUnit').val() || '') : null};
+                if (!entered) {
+                    Swal.showValidationMessage(esc(t('featureEnablement.field.settingValueRequired')));
+                    return false;
+                }
+                return {value: entered + ($('#feSettingUnit').val() || '')};
             }
         }).then(function (result) {
             if (result.isConfirmed) previewSetting(setting.key, result.value.value);
@@ -835,12 +844,16 @@ const FeatureEnablement = (function () {
     }
 
     function confirmSetting(key, preview) {
-        const widen = preview.direction === 'WIDEN';
+        // 初めての設定と未設定に戻す変更は、長くする・短くするのどちらでもない（どちらも目立つ警告を出す）
+        const widen = ['WIDEN', 'SET', 'CLEAR'].indexOf(preview.direction) >= 0;
+        const texts = {SET: 'featureEnablement.settingSet', CLEAR: 'featureEnablement.settingClear'};
+        const warning = texts[preview.direction] ? t(texts[preview.direction]) : preview.direction === 'WIDEN'
+            ? t('featureEnablement.settingWiden.' + key) : t('featureEnablement.settingNarrow.' + key);
         dialog({
             titleText: t('featureEnablement.setting.confirmTitle', t('featureEnablement.setting.label.' + key)),
             icon: widen ? 'warning' : 'question',
             html: '<div class="alert ' + (widen ? 'alert-danger fw-bold' : 'alert-secondary') + ' text-start" data-fe-direction="'
-                + esc(preview.direction) + '">' + esc(widen ? t('featureEnablement.settingWiden.' + key) : t('featureEnablement.settingNarrow.' + key))
+                + esc(preview.direction) + '">' + esc(warning)
                 + '</div><dl class="row text-start mb-0"><dt class="col-4">' + esc(t('featureEnablement.setting.before'))
                 + '</dt><dd class="col-8">' + esc(settingText(key, preview.before)) + '</dd><dt class="col-4">'
                 + esc(t('featureEnablement.setting.after')) + '</dt><dd class="col-8">' + esc(settingText(key, preview.after)) + '</dd></dl>'

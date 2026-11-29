@@ -26,8 +26,9 @@ import java.util.TreeSet;
  *   <li>NF07 の本人請求（{@value FeatureEnablementCatalog#SETTING_NF07_DUE_DAYS}・
  *       {@value FeatureEnablementCatalog#SETTING_NF07_PACKAGE_MAX_AGE}・
  *       {@value FeatureEnablementCatalog#SETTING_NF07_IDENTITY_RULE}）: 値の規則は業務と同じ {@link PrivacyDsarRules}。既定の値は無く、
- *       本人請求が開いている間は未設定にできない。日数と期間は長くする変更を、手順書の名称は全ての変更を「広げる変更」として、より
- *       目立つ警告を出す（手順書を変えると、進行中の請求が進められなくなる）。</li>
+ *       本人請求が開いている間は未設定にできない。日数と期間は長くする変更を、手順書の名称は違う名称への変更を「広げる変更」として、より
+ *       目立つ警告を出す（手順書を変えると、進行中の請求が進められなくなる）。初めての設定と未設定に戻す変更は、長くする・短くするのどちらでも
+ *       ないため、別の警告を出す。</li>
  * </ul>
  */
 public final class FeatureEnablementSettingRules {
@@ -62,6 +63,10 @@ public final class FeatureEnablementSettingRules {
         WIDEN,
         /** 狭める。 */
         NARROW,
+        /** 未設定（または読めない値）から値を入れる（長くも短くもない。内容を確かめる警告を出す）。 */
+        SET,
+        /** 値を未設定に戻す（その機能を開けなくなる警告を出す）。 */
+        CLEAR,
         /** 同じ値。 */
         SAME
     }
@@ -143,13 +148,16 @@ public final class FeatureEnablementSettingRules {
         return days.toString();
     }
 
-    /** 本人に開示する資料を保存する期間（空は未設定。決まった書き方にそろえる）。 */
+    /**
+     * 本人に開示する資料を保存する期間（空は未設定。日数か時間数の決まった書き方にそろえる）。1時間単位でない期間は、画面の編集の欄に出せず、
+     * 未設定に戻す操作と取り違えるため受け付けない（既に DB にある値は読める）。
+     */
     private static String normalizeDuration(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }
         Duration maxAge = PrivacyDsarRules.parsePackageMaxAge(value.strip());
-        if (maxAge == null) {
+        if (maxAge == null || !maxAge.equals(Duration.ofHours(maxAge.toHours()))) {
             throw BusinessException.of(400, "error.featureEnablement.settingDurationInvalid",
                     PrivacyDsarRules.MAX_PACKAGE_MAX_AGE.toDays());
         }
@@ -169,18 +177,32 @@ public final class FeatureEnablementSettingRules {
         return rule;
     }
 
-    /** 長いほど広い値の変更の向き（未設定・読めない値からの変更と、未設定にする変更は広げる変更として扱う）。 */
+    /**
+     * 長いほど広い値の変更の向き。未設定・読めない値からの変更は {@link Direction#SET}、未設定に戻す変更は {@link Direction#CLEAR}（「今までより
+     * 遅く・長く」と書かない。どちらも目立つ警告を出す）。
+     */
     private static <T extends Comparable<T>> Direction longerIsWider(T from, T to, String before, String after) {
-        if (from == null || to == null) {
-            return Objects.equals(blankToNull(before), blankToNull(after)) ? Direction.SAME : Direction.WIDEN;
+        if (Objects.equals(blankToNull(before), blankToNull(after))) {
+            return Direction.SAME;
+        }
+        if (to == null) {
+            return Direction.CLEAR;
+        }
+        if (from == null) {
+            return Direction.SET;
         }
         int compared = from.compareTo(to);
         return compared == 0 ? Direction.SAME : compared < 0 ? Direction.WIDEN : Direction.NARROW;
     }
 
-    /** 文の変更の向き（違えば常に広げる変更として、目立つ警告を出す）。 */
+    /** 文の変更の向き（違う文への変更は広げる変更、初めての設定・未設定に戻す変更は別。どれも目立つ警告を出す）。 */
     private static Direction textDirection(String before, String after) {
-        return Objects.equals(blankToNull(before), blankToNull(after)) ? Direction.SAME : Direction.WIDEN;
+        String from = blankToNull(before);
+        String to = blankToNull(after);
+        if (Objects.equals(from, to)) {
+            return Direction.SAME;
+        }
+        return to == null ? Direction.CLEAR : from == null ? Direction.SET : Direction.WIDEN;
     }
 
     private static String blankToNull(String value) {
