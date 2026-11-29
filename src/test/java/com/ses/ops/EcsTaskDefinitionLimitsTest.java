@@ -65,6 +65,21 @@ class EcsTaskDefinitionLimitsTest {
         assertThat(policy.path("ignoredExitCodes").size()).as("終了 code によらず起こし直す").isZero();
     }
 
+    /**
+     * log group は task に作らせない。管理 policy {@code AmazonECSTaskExecutionRolePolicy} は {@code logs:CreateLogGroup} を含まず、
+     * 作れたとしても保存期間が無期限になる。IaC か手順で、保存期間を付けて先に作る。
+     */
+    @Test
+    void log_groupはtaskに作らせない() throws IOException {
+        JsonNode taskDefinition = read(PRODUCTION);
+        for (JsonNode container : taskDefinition.path("containerDefinitions")) {
+            assertThat(container.path("logConfiguration").path("options").path("awslogs-create-group").asText())
+                    .as("%s", container.path("name").asText()).isEqualTo("false");
+        }
+        assertThat(taskDefinition.path("_offlineAcceptanceNotes").path("LOG_GROUP").asText())
+                .contains("awslogs-create-group").contains("/ecs/ses-manager-prod").contains("retention");
+    }
+
     /** {@code validate-task-definition.ps1} は CI で動かないため、範囲の検査と大きさの検査が消える回帰をここで止める。 */
     @Test
     void validatorはECSの範囲とFargateの大きさを検査する() throws IOException {
@@ -73,7 +88,7 @@ class EcsTaskDefinitionLimitsTest {
         assertThat(validator)
                 .contains("'startPeriod' 0 300").contains("'interval' 5 300").contains("'timeout' 2 60").contains("'retries' 1 10")
                 .contains("'stopTimeout' 2 120").contains("'startTimeout' 2 120").contains("'restartAttemptPeriod' 60 1800")
-                ;
+                .contains("awslogs-create-group");
     }
 
     // ---- 検査そのものが範囲の外を拾うこと
@@ -99,7 +114,7 @@ class EcsTaskDefinitionLimitsTest {
     }
 
     @Test
-    void 検査はrestartPolicyの範囲の外とtmpfsを拾う() throws IOException {
+    void 検査はrestartPolicyの範囲の外とlog_groupの自動作成とtmpfsを拾う() throws IOException {
         for (int bad : new int[]{59, 1801}) {
             assertThat(problems(changed(container -> policy(container).put("restartAttemptPeriod", bad), "clamav")))
                     .as("restartAttemptPeriod=%s", bad).hasSize(1);
@@ -111,6 +126,8 @@ class EcsTaskDefinitionLimitsTest {
             ArrayNode codes = policy(container).putArray("ignoredExitCodes");
             IntStream.rangeClosed(1, 51).forEach(codes::add);
         }, "clamav"))).as("ignoredExitCodes は最大 50").hasSize(1);
+        assertThat(problems(changed(container -> ((ObjectNode) container.path("logConfiguration").path("options"))
+                .put("awslogs-create-group", "true"), "ses-manager"))).hasSize(1);
         assertThat(problems(changed(container -> container.putObject("linuxParameters").putArray("tmpfs").addObject()
                 .put("containerPath", "/tmp").put("size", 256), "ses-manager"))).as("Fargate は tmpfs に対応しない").hasSize(1);
     }
@@ -154,6 +171,9 @@ class EcsTaskDefinitionLimitsTest {
             }
             if (!container.path("linuxParameters").path("tmpfs").isEmpty()) {
                 problems.add(name + " linuxParameters.tmpfs は Fargate では使えない");
+            }
+            if ("true".equalsIgnoreCase(container.path("logConfiguration").path("options").path("awslogs-create-group").asText())) {
+                problems.add(name + " は log group を作らない");
             }
         }
         return problems;

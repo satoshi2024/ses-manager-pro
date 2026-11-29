@@ -143,7 +143,7 @@
           "awslogs-group": "/ecs/ses-manager-prod",
           "awslogs-region": "ap-northeast-1",
           "awslogs-stream-prefix": "ses",
-          "awslogs-create-group": "true"
+          "awslogs-create-group": "false"
         }
       },
       "healthCheck": {
@@ -180,7 +180,7 @@
           "awslogs-group": "/ecs/ses-manager-prod",
           "awslogs-region": "ap-northeast-1",
           "awslogs-stream-prefix": "clamav",
-          "awslogs-create-group": "true"
+          "awslogs-create-group": "false"
         }
       },
       "healthCheck": {
@@ -233,6 +233,7 @@
     "executionRoleArn": "PLACEHOLDER - OUT-OF-SCOPE until real IAM",
     "taskRoleArn": "PLACEHOLDER - OUT-OF-SCOPE until real IAM",
     "awslogs": "PLACEHOLDER - CloudWatch NOT verified offline",
+    "LOG_GROUP": "Create the log group (awslogs-group, /ecs/ses-manager-prod here) with a retention period BEFORE the task starts, by IaC or by the installation steps; awslogs-create-group is false, so the task does not create it. The managed policy AmazonECSTaskExecutionRolePolicy has no logs:CreateLogGroup, and a group created by the task would have no retention period. For the length of the retention see runbook SRE-12.",
     "secrets": "PLACEHOLDER ARNs - no plaintext DB/OIDC secrets in environment",
     "requiredSettings": "The canonical list of the settings prod refuses to start without is .kiro/specs/production-launch/deploy-runbook.md section 1.0 (rows 1-26 always; rows 27-30 only with FREEE_ENABLED=true); this template only carries their names. Every *_PLACEHOLDER value and ARN must be replaced; left unreplaced, the app or the task refuses to start. Key-version suffixes (_V1) must match the *_CURRENT_KEY_VERSION values. COMPLIANCE_GATE_FINGERPRINT_KEY_TENANTS lists the tenants whose fingerprint keys are read from the COMPLIANCE_GATE_FINGERPRINT_KEYS_<TENANT>_* variables. BREAK_GLASS_USERNAMES stays empty for the bootstrap start and gets exactly two names at runbook section 5.5. FREEE_ENABLED=false keeps freee off; to turn it on, set FREEE_ENABLED=true and add FREEE_CLIENT_ID, FREEE_CLIENT_SECRET, FREEE_TOKEN_ENCRYPTION_KEY (secrets) and FREEE_REDIRECT_URI (HTTPS), or the app refuses to start. TZ=Asia/Tokyo is required (runbook sections 1.0 and 4; the image also sets it and -Duser.timezone): without it the JVM runs in UTC, a 30-minute account lock lasts about 9.5 hours and timestamps shift by 9 hours. If you override JAVA_TOOL_OPTIONS, keep -Duser.timezone=Asia/Tokyo. RESUME_LEDGER_COPY_ALIGNMENT_ENABLED=false until the Privacy owner and document owner sign the V197 copy-disposal policy (runbook section 4.3); switch it to true after the signature.",
     "INTEGRATION_HUB_BOUND_TENANT_ID": "Not a secret. The deployment tenant, the same value from the first start on and at every later start (deploy-runbook section 1.0, the settings that do not stop the start, and SRE-10): default on a single-tenant deployment, like OIDC_TENANT_ID. The app starts without it, but then every start with NF05_OUTBOUND closed records the outbound OFF row with another fingerprint and NF05_OUTBOUND cannot be opened until a start with the right value. The validator therefore requires it in both phases, in environment and not empty; it does not compare it with OIDC_TENANT_ID.",

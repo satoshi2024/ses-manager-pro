@@ -845,6 +845,19 @@ foreach ($value in @(EnvValues 'JAVA_TOOL_OPTIONS')) {
 Ok 'JVM time zone Asia/Tokyo (TZ)'
 
 if ($c.logConfiguration.logDriver -ne 'awslogs') { Fail 'awslogs driver' } else { Ok 'awslogs placeholder present' }
+# The log group is created before the task, with a retention period (IaC or the installation steps; ENT-AWS-P01). The managed
+# policy AmazonECSTaskExecutionRolePolicy has no logs:CreateLogGroup, so with that policy alone a task cannot create it, and a
+# group created this way never expires. Refused in both modes: the offline compose and infra/local-aws do not read this
+# template (local-aws creates its log group itself), so no flow needs it. The other options are required on Fargate.
+foreach ($cd in @($c, $scanner)) {
+  $logOptions = $cd.logConfiguration.options
+  foreach ($option in @('awslogs-group', 'awslogs-region', 'awslogs-stream-prefix')) {
+    if (-not [string]$logOptions.$option) { Fail "$($cd.name) logConfiguration needs $option" }
+  }
+  $createGroup = $logOptions.'awslogs-create-group'
+  if ($null -ne $createGroup -and [string]$createGroup -cne 'false') { Fail "$($cd.name) must not create its log group: create it with a retention period first and set awslogs-create-group to false" }
+}
+Ok 'awslogs options present, the log group is not created by the task'
 if ($Mode -eq 'Template') {
   Ok 'CloudWatch-ACTUAL=DEFERRED (no log delivery verified)'
   Ok 'executionRoleArn/taskRoleArn=IAM placeholders (IAM-ACTUAL=DEFERRED)'

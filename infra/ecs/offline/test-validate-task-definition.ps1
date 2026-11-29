@@ -260,6 +260,20 @@ try {
   Case 'restartPolicy: ses-manager restartAttemptPeriod 30' $Initial "ses-manager restartPolicy restartAttemptPeriod .* $EcsRange" {
     $td = New-Initial; Set-Prop (App $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; restartAttemptPeriod = 30 }); $td }
 
+  # ---- awslogs (ENT-AWS-P01): the log group is created with a retention period before the task, not by the task
+  Case 'awslogs: awslogs-create-group absent (the ECS default is false)' $Initial 'PASS' {
+    $td = New-Initial; foreach ($cd in @((App $td), (Scanner $td))) { $null = $cd.logConfiguration.options.PSObject.Properties.Remove('awslogs-create-group') }; $td }
+  Case 'awslogs: ses-manager awslogs-create-group true' $Initial 'ses-manager must not create its log group' {
+    $td = New-Initial; Set-Prop (App $td).logConfiguration.options 'awslogs-create-group' 'true'; $td }
+  Case 'awslogs: clamav awslogs-create-group true in the template' @() 'clamav must not create its log group' {
+    $td = Read-Template; Set-Prop (Scanner $td).logConfiguration.options 'awslogs-create-group' 'true'; $td }
+  Case 'awslogs: clamav awslogs-create-group True (other spelling)' $SteadyOn 'clamav must not create its log group' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td).logConfiguration.options 'awslogs-create-group' 'True'; $td }
+  foreach ($logOption in @('awslogs-group', 'awslogs-region', 'awslogs-stream-prefix')) {
+    Case "awslogs: ses-manager without $logOption" $Initial "ses-manager logConfiguration needs $logOption" {
+      $td = New-Initial; $null = (App $td).logConfiguration.options.PSObject.Properties.Remove($logOption); $td }
+  }
+
   # ---- negative cases added for the e8dcf83c review (P3-2 to P3-6), EFS IAM rule, and FE-E01 legacy settings
   Case 'profile PROD (upper case)' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'PROD'; $td }
