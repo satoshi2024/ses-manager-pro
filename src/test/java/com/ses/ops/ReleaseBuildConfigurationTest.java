@@ -27,6 +27,9 @@ class ReleaseBuildConfigurationTest {
     private static final Path GUARD = Path.of("scripts", "release", "release-artifact-guard.sh");
     private static final Path GUARD_TEST = Path.of("scripts", "release", "release-artifact-guard-test.sh");
     private static final Path IMAGE_TEST = Path.of("scripts", "release", "verify-release-image.sh");
+    private static final Path CLAMAV_IMAGE_TEST = Path.of("scripts", "release", "verify-clamav-image.sh");
+    private static final Path ENTRYPOINT_TEST = Path.of("scripts", "release", "clamav-entrypoint-test.sh");
+    private static final Path ALLOWLIST = Path.of("scripts", "release", "release-artifact-allowlist.txt");
     private static final List<String> EXISTING_JOBS =
             List.of("fast-test", "mysql-test", "performance-test", "browser-test", "backup-integration");
 
@@ -90,58 +93,109 @@ class ReleaseBuildConfigurationTest {
         assertThat(property("revision")).isEqualTo("1.0.0-SNAPSHOT");
         Element defaultBuild = child(project(), "build");
         assertThat(plugin(defaultBuild, "maven-jar-plugin")).as("既定の JAR の作り方は変えない").isNull();
+        assertThat(child(defaultBuild, "finalName")).as("既定の JAR の名前は変えない").isNull();
+        assertThat(text(child(release, "build"), "finalName")).as("既定の package の JAR と名前で区別する")
+                .isEqualTo("${project.artifactId}-${project.version}-release");
+        assertThat(text(child(release, "properties"), "project.build.outputTimestamp")).as("JAR の中の時刻を固定する")
+                .matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z");
+        assertThat(property("project.build.outputTimestamp")).as("既定の package には付けない").isNull();
     }
 
     /** {@code COPY} の対象を app の JAR だけに絞る。context に入れるのも JAR だけ。 */
     @Test
-    void imageに入るのはreleaseのJARだけ() throws IOException {
+    void imageに入るのはreleaseのJARだけ() throws Exception {
         List<String> dockerfile = ContainerWritablePathTest.instructions(Files.readString(Path.of("Dockerfile"), StandardCharsets.UTF_8));
         assertThat(dockerfile.stream().filter(line -> line.startsWith("COPY ") || line.startsWith("ADD ")))
                 .containsExactly("COPY target/${APP_JAR} /app/app.jar");
-        assertThat(dockerfile).contains("ARG APP_JAR=ses-manager-pro-1.0.0-SNAPSHOT.jar");
+        assertThat(dockerfile).contains("ARG APP_JAR=ses-manager-pro-" + property("revision") + "-release.jar");
 
         List<String> ignore = Files.readString(Path.of(".dockerignore"), StandardCharsets.UTF_8).lines()
                 .map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#")).toList();
         assertThat(ignore.get(0)).as("既定は全て除く（許可する file だけを足す）").isEqualTo("*");
-        assertThat(ignore.stream().filter(line -> line.startsWith("!"))).containsExactly("!target/ses-manager-pro-*.jar");
+        assertThat(ignore.stream().filter(line -> line.startsWith("!"))).containsExactly("!target/ses-manager-pro-*-release.jar");
         assertThat(ignore).as("verify-offline-sim.ps1 が確かめる名前と、repackage 前の JAR の除外")
                 .contains(".git", ".kiro", "target/*.jar.original");
 
         assertThat(Files.readString(Path.of("infra", "ecs", "build-image.ps1"), StandardCharsets.UTF_8))
-                .as("image に入れる JAR は release の JAR").contains("-Prelease").contains("-Drelease.commit=");
+                .as("image に入れる JAR は release の JAR で、印を確かめ、dirty な worktree では作らない")
+                .contains("-Prelease").contains("-Drelease.commit=").contains("'ses-manager-pro-*-release.jar'")
+                .contains("assert-release-jar.ps1").contains("git status --porcelain").contains("worktreeDirty");
     }
 
     @Test
-    void CIはreleaseのJARを開いて確かめ既存のjobを残す() throws IOException {
+    void CIはreleaseのJARを開いて確かめ既存のjobを残す() throws Exception {
         String workflow = Files.readString(Path.of(".github", "workflows", "ci.yml"), StandardCharsets.UTF_8);
 
         for (String job : EXISTING_JOBS) {
             assertThat(workflow).contains("\n  " + job + ":\n");
         }
-        int start = workflow.indexOf("\n  release-artifact-guard:\n");
-        assertThat(start).as("release-artifact-guard の job").isPositive();
-        String job = workflow.substring(start);
+        String job = job(workflow, "release-artifact-guard");
         assertThat(job).contains("actions/checkout@v4").contains("actions/setup-java@v4").contains("java-version: '21'")
+                .contains("ses-manager-pro-" + property("revision") + "-release.jar")
                 .contains("cache: maven").contains("mvn -B clean package -Prelease -DskipTests")
                 .contains("bash scripts/release/release-artifact-guard-test.sh")
                 .contains("bash scripts/release/release-artifact-guard.sh")
                 .contains("bash scripts/release/verify-release-image.sh")
                 .contains("--commit").contains("-Drelease.commit=")
-                .doesNotContain("|| true").doesNotContain("continue-on-error").doesNotContain("RELEASE_GUARD_LIMIT");
+                .doesNotContain("|| true").doesNotContain("continue-on-error").doesNotContain("--allowlist");
         assertThat(GUARD).exists();
         assertThat(GUARD_TEST).exists();
         assertThat(IMAGE_TEST).exists();
+
+        // ClamAV の派生 image は、配布元に届くことが要るため別の job にする
+        String clamav = job(workflow, "clamav-image-guard");
+        assertThat(clamav).contains("actions/checkout@v4").contains("bash scripts/release/clamav-entrypoint-test.sh")
+                .contains("bash scripts/release/verify-clamav-image.sh").doesNotContain("|| true").doesNotContain("continue-on-error");
+        assertThat(CLAMAV_IMAGE_TEST).exists();
+        assertThat(ENTRYPOINT_TEST).exists();
+        for (String guarded : List.of(job, clamav)) {
+            assertThat(guarded).as("止まった job で待ち続けず、書込みの権限を持たない").containsPattern("\n    timeout-minutes: \\d+\n")
+                    .contains("\n    permissions:\n      contents: read\n").doesNotContain("write");
+        }
+    }
+
+    /** workflow の1つの job（次の job の手前まで）。 */
+    private static String job(String workflow, String name) {
+        int start = workflow.indexOf("\n  " + name + ":\n");
+        assertThat(start).as("%s の job", name).isPositive();
+        java.util.regex.Matcher next = java.util.regex.Pattern.compile("\n  (?:#|[a-z][a-z0-9-]*:\n)").matcher(workflow);
+        return next.find(start + 3) ? workflow.substring(start, next.start()) : workflow.substring(start);
+    }
+
+    /** 実 container の検査は止まった container で待ち続けない。確かめる項目が消える回帰も止める。 */
+    @Test
+    void 実containerの検査は上限時間を持ち確かめる項目を持つ() throws IOException {
+        String app = Files.readString(IMAGE_TEST, StandardCharsets.UTF_8);
+        String clamav = Files.readString(CLAMAV_IMAGE_TEST, StandardCharsets.UTF_8);
+
+        for (String script : List.of(app, clamav)) {
+            assertThat(script.lines().map(String::strip).filter(line -> !line.startsWith("#"))
+                    .filter(line -> line.matches(".*(?:^|[|&;(] *|if |! )docker (run|build|pull|exec|create|export|stop|wait|logs|inspect) .*"))
+                    .filter(line -> !line.contains("timeout "))).as("docker の呼出しには上限時間を付ける").isEmpty();
+        }
+        assertThat(app).as("prod の正例と、ちょうど prod でない時の負例").contains("start prod\n").contains("prod,staging")
+                .contains(":nocopy").contains("--read-only");
+        assertThat(clamav).contains("--read-only").contains("--network").contains("none").contains("clamdcheck.sh").contains("0100007F:0CEE")
+                .contains("zINSTREAM").contains("kill -KILL").contains("stop -t").contains(":nocopy")
+                .contains("CLAMAV_BASE must be pinned by digest").contains("ClamAV の base image を取得できない");
+        assertThat(clamav).as("EICAR の試験文字列は続けて書かない（手元のウイルス対策が file ごと隔離する）")
+                .doesNotContain("EICAR-STANDARD-" + "ANTIVIRUS");
     }
 
     @Test
     void JARの検査は開発用の資産と増加を拒む() throws IOException {
         String guard = Files.readString(GUARD, StandardCharsets.UTF_8);
 
-        for (String denied : List.of("db/migration-dev/", "application-dev\\.yml", "META-INF/maven/", "h2-", "spring-boot-devtools",
-                "\\.kiro", "\\.map$", "SES-Release-Artifact", "dev-only-change-this", "C:\\Users", ".kiro/")) {
+        for (String denied : List.of("db/migration-dev/", "(application|bootstrap)[^/]*", "META-INF/maven/", "h2-", "spring-boot-devtools",
+                "\\.kiro", "\\.map$", "SES-Release-Artifact", "dev-only-change-this", "'C:\\Users'", "'C:\\\\Users'", ".kiro/", "canary")) {
             assertThat(guard).as("検査 %s", denied).contains(denied);
         }
         assertThat(guard).doesNotContain("\r");
+        // 許可表の形（種類・件数・path）。C:\Users は1件も許可しない
+        List<String> rows = Files.readString(ALLOWLIST, StandardCharsets.UTF_8).lines().map(String::strip)
+                .filter(line -> !line.isEmpty() && !line.startsWith("#")).toList();
+        assertThat(rows).isNotEmpty().doesNotHaveDuplicates()
+                .allMatch(row -> row.matches("(kiro|dev-only) [1-9]\\d* BOOT-INF/classes/\\S+"));
     }
 
     private static Element releaseBuild() throws Exception {

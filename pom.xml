@@ -446,12 +446,18 @@
         <!-- 企業へ納品する JAR（ENT-AWS-P01）。実行: mvn -B clean package -Prelease -DskipTests -Drevision=<版> -Drelease.commit=<12桁の hash>
              開発用の資産（開発の seed の SQL・application-dev.yml・pom.xml・H2）を JAR に入れない。target/classes は変えないため、
              spring-boot:run・mvn test・既定の package には影響しない。
-             MANIFEST の SES-Release-Artifact は release の JAR の印で、この印を持つ JAR は prod 以外の profile で起動しない
+             MANIFEST の SES-Release-Artifact は release の JAR の印で、この印を持つ JAR は prod だけの profile でしか起動しない
              （ReleaseArtifactProfileGuard）。中身は CI の release-artifact-guard が開いて確かめる。
              commit は git-commit-id 等の plugin を使わず property で渡す（local repository に無い plugin・依存の download を要しない）。 -->
         <profile>
             <id>release</id>
+            <properties>
+                <!-- JAR の中の時刻を固定し、同じ source・同じ JDK から同じ byte 列の JAR を作れるようにする（再現できることの確認は未実施）。 -->
+                <project.build.outputTimestamp>2000-01-01T00:00:00Z</project.build.outputTimestamp>
+            </properties>
             <build>
+                <!-- 既定の package の JAR と名前で区別する（.dockerignore と Dockerfile はこの名前だけを受け取る）。 -->
+                <finalName>${project.artifactId}-${project.version}-release</finalName>
                 <plugins>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>

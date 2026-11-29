@@ -6,9 +6,10 @@
 ARG JRE_BASE=eclipse-temurin:21-jre-jammy@sha256:eebd356ad7358b7094758e5787a6726f332917cfd56feab6457c56dab895cdbf
 FROM ${JRE_BASE}
 
-# 入れるのは release の JAR（mvn -Prelease。開発用の資産を持たず、prod 以外の profile で起動しない）。既定の名前は開発の版で、
-# release の job は版を -Drevision で、JAR の名前を --build-arg APP_JAR で渡す。.dockerignore は JAR だけを context に入れる。
-ARG APP_JAR=ses-manager-pro-1.0.0-SNAPSHOT.jar
+# 入れるのは release の JAR（mvn -Prelease。開発用の資産を持たず、prod だけの profile でしか起動しない）。名前に -release が付き、
+# .dockerignore はその名前の JAR だけを context に入れるため、既定の package の JAR は COPY できない。既定は開発の版の名前で、
+# release の job は版を -Drevision で、JAR の名前を --build-arg APP_JAR で渡す。
+ARG APP_JAR=ses-manager-pro-1.0.0-SNAPSHOT-release.jar
 
 RUN groupadd --gid 10001 ses \
  && useradd --uid 10001 --gid ses --shell /usr/sbin/nologin --create-home ses \
