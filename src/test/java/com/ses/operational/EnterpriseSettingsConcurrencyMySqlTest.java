@@ -1,6 +1,7 @@
 package com.ses.operational;
 
 import com.ses.common.exception.BusinessException;
+import com.ses.config.UploadProperties;
 import com.ses.dto.attendance.calendar.WorkCalendarCreateRequest;
 import com.ses.dto.attendance.calendar.WorkCalendarDayInput;
 import com.ses.dto.attendance.calendar.WorkCalendarDaysRequest;
@@ -11,7 +12,12 @@ import com.ses.dto.organization.LegalEntityAssignmentRequest;
 import com.ses.mapper.FileSecurityMetadataMapper;
 import com.ses.service.OrganizationLegalEntityService;
 import com.ses.service.attendance.WorkCalendarAdminService;
+import com.ses.service.impl.FileStorageServiceImpl;
 import com.ses.service.security.ActionPermissionResolver;
+import com.ses.service.security.FileScanResult;
+import com.ses.service.security.FileScanner;
+import com.ses.service.security.PermissionGroupManagementService;
+import com.ses.service.security.impl.AuthorizationServiceImpl;
 import com.ses.test.MySQLContainer;
 import com.ses.test.MySqlTestImages;
 import com.ses.test.TenantTestSecurity;
@@ -19,21 +25,29 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,8 +64,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *   <li>休日の設定: 同じ範囲の期間の重なる暦は、行が1件も無い範囲でも同時に2つ登録できない（片方は 409 か deadlock の 409）。</li>
  *   <li>休日の設定: 同じ版からの日の変更は片方だけが通る。</li>
  *   <li>組織の法人: 違う番号の一括の割当てが同時に来ても、lock の後の照合で片方が 409 になり、全ての組織が同じ番号になる。</li>
- *   <li>隔離中のファイル: 公開済みの行を、後から終わった再検査の結果で隔離へ戻さない。</li>
- *   <li>V210: menu・role・HR の group の行・group の名称と、日の名称の列。</li>
+ *   <li>隔離中のファイル: 安全とウイルスの判定が同時に届いてもどの順でも公開せず、検査できない判定は公開済みの行を隔離へ戻さない。</li>
+ *   <li>権限グループ: 同じ割当からの変更は片方だけが通る。管理者以外の標準の group は管理者専用の許可の行を持たない。</li>
+ *   <li>V210: menu・role・HR の group の行・group の名称と、日の名称・承認した休暇の分の列。</li>
  * </ul>
  */
 @SpringBootTest
@@ -87,7 +102,11 @@ class EnterpriseSettingsConcurrencyMySqlTest {
     @Autowired
     private FileSecurityMetadataMapper metadataMapper;
     @Autowired
+    private PermissionGroupManagementService permissionGroupService;
+    @Autowired
     private JdbcTemplate jdbc;
+    @TempDir
+    Path uploads;
 
     @BeforeEach
     void setUp() {
@@ -191,20 +210,169 @@ class EnterpriseSettingsConcurrencyMySqlTest {
                 Integer.class)).as("割当てごと rollback する").isZero();
     }
 
-    /** 公開済みの行を、後から終わった再検査の結果で隔離へ戻さない（条件付きの更新）。 */
+    /**
+     * 同じ file の再検査が同時に動き、片方（古い定義）が安全、片方（新しい定義）がウイルスと判定した時、どの順で終わっても公開したままに
+     * しない。検査の替身は両方が揃ってから結果を返し、その後の行の更新と実体の移動を競わせる。
+     */
     @Test
-    void 公開済みの行は再検査の後の結果で隔離へ戻らない() {
-        String name = "entui-" + System.nanoTime() + ".txt";
-        jdbc.update("INSERT INTO t_file_security_metadata (tenant_id, stored_name, file_kind, storage_state, scan_status) "
-                + "VALUES ('default', ?, 'PROJECT_EMAIL', 'PUBLISHED', 'CLEAN')", name);
-        Long id = jdbc.queryForObject("SELECT id FROM t_file_security_metadata WHERE stored_name = ?", Long.class, name);
+    void 安全とウイルスの判定が同時に届いてもどの順でも公開しない() throws Exception {
+        UploadProperties properties = uploadProperties();
+        for (int round = 0; round < 20; round++) {
+            String name = quarantinedFile("UNAVAILABLE");
+            CyclicBarrier scanned = new CyclicBarrier(2);
+            FileStorageServiceImpl oldDefinition = storage(properties,
+                    (path, kind) -> after(scanned, FileScanResult.clean("old")));
+            FileStorageServiceImpl newDefinition = storage(properties,
+                    (path, kind) -> after(scanned, FileScanResult.infected("new")));
 
-        assertThat(metadataMapper.updateRescanRejected(id, "UNAVAILABLE", LocalDateTime.now(), null, "late")).isZero();
-        assertThat(jdbc.queryForObject("SELECT storage_state FROM t_file_security_metadata WHERE id = ?", String.class, id))
-                .isEqualTo("PUBLISHED");
-        jdbc.update("UPDATE t_file_security_metadata SET storage_state = 'QUARANTINED', scan_status = 'PENDING' WHERE id = ?", id);
-        assertThat(metadataMapper.updateRescanRejected(id, "INFECTED", LocalDateTime.now(), "v1", "x")).isEqualTo(1);
-        jdbc.update("DELETE FROM t_file_security_metadata WHERE id = ?", id);
+            List<Object> outcomes = race(() -> oldDefinition.rescan(name), () -> newDefinition.rescan(name));
+
+            assertThat(state(name)).as("round " + round + " " + outcomes).isEqualTo("QUARANTINED/INFECTED");
+            assertThat(uploads.resolve("published").resolve(name)).doesNotExist();
+            assertThat(uploads.resolve("quarantine").resolve(name)).exists();
+            assertThat(outcomes.get(1)).as("ウイルスの判定は必ず書ける").isEqualTo(false);
+        }
+    }
+
+    /** 先に終わった安全の判定で公開された後に、検査できなかった判定が終わっても、公開済みの行を隔離へ戻さない。 */
+    @Test
+    void 公開された後に終わった検査できない判定は隔離へ戻さない() throws Exception {
+        UploadProperties properties = uploadProperties();
+        String name = quarantinedFile("UNAVAILABLE");
+        CountDownLatch scanning = new CountDownLatch(1);
+        CountDownLatch published = new CountDownLatch(1);
+        FileStorageServiceImpl late = storage(properties, (path, kind) -> {
+            scanning.countDown();
+            await(published);
+            return FileScanResult.unavailable("scanner connection failed");
+        });
+        FileStorageServiceImpl first = storage(properties, (path, kind) -> FileScanResult.clean("v1"));
+
+        List<Object> outcomes = race(() -> late.rescan(name), () -> {
+            await(scanning);
+            boolean clean = first.rescan(name);
+            published.countDown();
+            return clean;
+        });
+
+        assertThat(outcomes.get(1)).isEqualTo(true);
+        assertThat(outcomes.get(0)).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getMessageKey()).isEqualTo("error.file.rescanConflict"));
+        assertThat(state(name)).isEqualTo("PUBLISHED/CLEAN");
+        assertThat(uploads.resolve("published").resolve(name)).exists();
+    }
+
+    @Test
+    void 再検査を試みた日時は公開済みとウイルスの疑いの行に書かない() throws Exception {
+        for (String[] row : new String[][]{{"QUARANTINED", "UNAVAILABLE", "1"}, {"QUARANTINED", "INFECTED", "0"},
+                {"PUBLISHED", "CLEAN", "0"}}) {
+            String name = quarantinedFile(row[1]);
+            jdbc.update("UPDATE t_file_security_metadata SET storage_state = ? WHERE stored_name = ?", row[0], name);
+            Long id = jdbc.queryForObject("SELECT id FROM t_file_security_metadata WHERE stored_name = ?", Long.class, name);
+            assertThat(metadataMapper.markRescanAttempted(id, LocalDateTime.now(), "file is missing"))
+                    .as(String.join("/", row)).isEqualTo(Integer.parseInt(row[2]));
+        }
+    }
+
+    /** 同じ割当を見て開いた2人の管理者の変更は、片方だけが通り、もう片方は 409 で何も書かない。 */
+    @Test
+    void 同じ割当からの権限グループの変更は片方だけが通る() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            String username = "entuib-" + System.nanoTime();
+            jdbc.update("INSERT INTO sys_user (username, password, real_name, role, status, tenant_id, deleted_flag) "
+                    + "VALUES (?, 'x', '並行の試験', '営業', 1, 'default', 0)", username);
+            Long target = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class, username);
+            Long sales = groupId("role-sales");
+            jdbc.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, deleted_flag) "
+                    + "VALUES ('default', ?, ?, NOW(), 0)", target, sales);
+            Long first = customGroup("a");
+            Long second = customGroup("b");
+            Authentication admin = TenantTestSecurity.authentication(1L, "admin", "default", "管理者");
+
+            List<Object> outcomes = race(
+                    () -> replace(target, Set.of(sales, first), Set.of(sales), admin),
+                    () -> replace(target, Set.of(sales, second), Set.of(sales), admin));
+
+            assertOneWinner(outcomes);
+            List<Long> assigned = jdbc.queryForList("SELECT group_id FROM t_user_permission_group WHERE user_id = ? "
+                    + "AND deleted_flag = 0", Long.class, target);
+            assertThat(assigned).contains(sales).hasSize(2);
+            assertThat(assigned).containsAnyOf(first, second);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code = "
+                    + "'PERMISSION_GROUP_CHANGED' AND reference_id = ?", Integer.class, target)).isEqualTo(1);
+        }
+    }
+
+    /** 管理者以外の標準の group は管理者専用の許可の行を持たない（持つと、利用者の登録・役割の変更が 400 で止まる）。 */
+    @Test
+    void 管理者以外の標準のgroupは管理者専用の許可の行を持たない() {
+        List<String> granting = jdbc.queryForList("SELECT CONCAT(g.group_key, ' ', a.action_key) "
+                        + "FROM t_permission_group_action a JOIN m_permission_group g ON g.id = a.group_id "
+                        + "WHERE g.tenant_id = 'default' AND a.deny_flag = 0 AND a.deleted_flag = 0", String.class).stream()
+                .filter(row -> AuthorizationServiceImpl.isAdministratorGrant(row.substring(row.indexOf(' ') + 1))).toList();
+        assertThat(granting).as("走査が空振りしていない").contains("role-admin *", "privacy-admin privacy.*");
+        assertThat(granting).allMatch(row -> row.startsWith("role-admin ") || row.startsWith("privacy-admin "));
+    }
+
+    /** 実 MySQL の方言で、文字の番号・所有法人の列の「別の番号の記録」を数える。 */
+    @Test
+    void 文書と資産と取込の別の番号の記録を数える() {
+        for (String table : List.of("m_organization_unit", "m_cost_center", "m_customer", "t_engineer", "t_project",
+                "t_contract", "t_invoice")) {
+            jdbc.update("UPDATE " + table + " SET legal_entity_id = NULL");
+        }
+        String tag = "ENTUIB-" + System.nanoTime();
+        jdbc.update("INSERT INTO m_asset (asset_tag, asset_name, category, owner_company_id) VALUES (?, '資産', 'PC', 7)", tag);
+        jdbc.update("INSERT INTO t_document (tenant_id, legal_entity_id, document_type, direction) "
+                + "VALUES ('default', '7', 'CONTRACT', 'INCOMING')");
+        Long document = jdbc.queryForObject("SELECT MAX(id) FROM t_document", Long.class);
+        try {
+            assertThat(legalEntityService.preview(7L).otherRecords()).as("同じ番号は数えない")
+                    .noneMatch(row -> List.of("ASSET", "DOCUMENT").contains(row.getCategory()));
+            assertThat(legalEntityService.preview(1L).otherRecords())
+                    .anyMatch(row -> "ASSET".equals(row.getCategory()) && row.getRecordCount() == 1L)
+                    .anyMatch(row -> "DOCUMENT".equals(row.getCategory()) && row.getRecordCount() == 1L);
+        } finally {
+            jdbc.update("DELETE FROM m_asset WHERE asset_tag = ?", tag);
+            jdbc.update("DELETE FROM t_document WHERE id = ?", document);
+        }
+    }
+
+    /** 休日の設定と休暇: 実 MySQL の方言で、範囲の休暇と計算済みの勤怠を数え、確認が無ければ何も書かない。 */
+    @Test
+    void 休暇のある期間の休日の表の登録は確認が無ければ書かない() {
+        String code = "ENTUIB-" + System.nanoTime();
+        jdbc.update("INSERT INTO m_organization_unit (legal_entity_id, code, name, type, valid_from, status, version, "
+                + "deleted_flag) VALUES (31, ?, '休暇の試験', '部', '2026-01-01', '有効', 0, 0)", code);
+        Long organizationId = jdbc.queryForObject("SELECT id FROM m_organization_unit WHERE code = ?", Long.class, code);
+        jdbc.update("INSERT INTO t_engineer (tenant_id, legal_entity_id, full_name, employment_type, status, organization_id) "
+                + "VALUES ('default', 31, ?, '正社員', 'Bench', ?)", code, organizationId);
+        Long engineerId = jdbc.queryForObject("SELECT id FROM t_engineer WHERE full_name = ?", Long.class, code);
+        jdbc.update("INSERT INTO t_leave_request (engineer_id, legal_entity_id, organization_id, leave_type, start_date, "
+                + "end_date, requested_minutes, status) VALUES (?, 31, ?, '有給', '2027-04-05', '2027-04-06', 960, '承認済')",
+                engineerId, organizationId);
+        jdbc.update("INSERT INTO t_employee_attendance (engineer_id, legal_entity_id, organization_id, work_date, status) "
+                + "VALUES (?, 31, ?, '2027-04-07', '入力中')", engineerId, organizationId);
+        try {
+            for (WorkCalendarCreateRequest request : List.of(
+                    new WorkCalendarCreateRequest("LEGAL_ENTITY", 31L, null, null, "法人", FROM, TO, weekRules(), null, null,
+                            null, null),
+                    new WorkCalendarCreateRequest("ORGANIZATION", null, organizationId, null, "組織", FROM, TO, weekRules(),
+                            null, null, null, null),
+                    new WorkCalendarCreateRequest("ENGINEER", null, null, engineerId, "個人", FROM, TO, weekRules(), null,
+                            null, null, null))) {
+                WorkCalendarSaveResult asked = workCalendarService.create(request);
+                assertThat(asked.isSaved()).as(request.scopeType()).isFalse();
+                assertThat(asked.getApprovedLeaves()).as(request.scopeType()).isEqualTo(1);
+                assertThat(asked.getAttendanceDays()).as(request.scopeType()).isEqualTo(1);
+            }
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM m_work_calendar", Integer.class)).isZero();
+        } finally {
+            jdbc.update("DELETE FROM t_employee_attendance WHERE engineer_id = ?", engineerId);
+            jdbc.update("DELETE FROM t_leave_request WHERE engineer_id = ?", engineerId);
+            jdbc.update("DELETE FROM t_engineer WHERE id = ?", engineerId);
+            jdbc.update("DELETE FROM m_organization_unit WHERE id = ?", organizationId);
+        }
     }
 
     @Test
@@ -235,6 +403,77 @@ class EnterpriseSettingsConcurrencyMySqlTest {
         assertThat(ActionPermissionResolver.resolve("GET", "/api/work-calendars")).isEqualTo("work-calendar.view");
         assertThat(jdbc.queryForObject("SELECT is_nullable FROM information_schema.columns WHERE table_schema = DATABASE() "
                 + "AND table_name = 'm_work_calendar_day' AND column_name = 'day_name'", String.class)).isEqualTo("YES");
+        assertThat(jdbc.queryForObject("SELECT CONCAT(is_nullable, ' ', column_type) FROM information_schema.columns "
+                + "WHERE table_schema = DATABASE() AND table_name = 't_leave_request' "
+                + "AND column_name = 'approved_month_minutes'", String.class)).isEqualTo("YES varchar(1000)");
+    }
+
+    private UploadProperties uploadProperties() throws IOException {
+        Files.createDirectories(uploads.resolve("quarantine"));
+        Files.createDirectories(uploads.resolve("published"));
+        UploadProperties properties = new UploadProperties();
+        properties.setBasePath(uploads.toString());
+        return properties;
+    }
+
+    /** 検査の替身を使う保存の service（行は実 MySQL の mapper で更新する）。 */
+    private FileStorageServiceImpl storage(UploadProperties properties, FileScanner scanner) {
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("scanner", scanner);
+        beans.addBean("metadataMapper", metadataMapper);
+        return new FileStorageServiceImpl(properties, beans.getBeanProvider(FileScanner.class),
+                beans.getBeanProvider(FileSecurityMetadataMapper.class));
+    }
+
+    private String quarantinedFile(String scanStatus) throws IOException {
+        String name = "entuib" + System.nanoTime() + ".txt";
+        Files.createDirectories(uploads.resolve("quarantine"));
+        Files.writeString(uploads.resolve("quarantine").resolve(name), "safe text");
+        jdbc.update("INSERT INTO t_file_security_metadata (tenant_id, stored_name, file_kind, storage_state, scan_status) "
+                + "VALUES ('default', ?, 'PROJECT_EMAIL', 'QUARANTINED', ?)", name, scanStatus);
+        return name;
+    }
+
+    private String state(String name) {
+        return jdbc.queryForObject("SELECT CONCAT(storage_state, '/', scan_status) FROM t_file_security_metadata "
+                + "WHERE stored_name = ?", String.class, name);
+    }
+
+    private Object replace(Long userId, Set<Long> groupIds, Set<Long> expected, Authentication authentication) {
+        permissionGroupService.replaceAssignments(userId, groupIds, expected, authentication);
+        return true;
+    }
+
+    private Long groupId(String key) {
+        return jdbc.queryForObject("SELECT id FROM m_permission_group WHERE tenant_id = 'default' AND group_key = ?",
+                Long.class, key);
+    }
+
+    private Long customGroup(String suffix) {
+        String key = "entuib-" + suffix + "-" + System.nanoTime();
+        jdbc.update("INSERT INTO m_permission_group (tenant_id, group_key, group_name, enabled, deleted_flag) "
+                + "VALUES ('default', ?, '並行の試験', 1, 0)", key);
+        return groupId(key);
+    }
+
+    private static FileScanResult after(CyclicBarrier barrier, FileScanResult result) {
+        try {
+            barrier.await(30, TimeUnit.SECONDS);
+            return result;
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(30, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("待ち時間を超えました");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     /** 2つの操作を同時に始め、それぞれの結果（戻り値か例外）を返す。 */

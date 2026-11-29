@@ -173,18 +173,28 @@ class FileQuarantineServiceH2Test {
         }
     }
 
+    /**
+     * 開示 package の行がある保存名は、metadata の種別が汎用でも再検査で開かない（{@code assertRescanAllowed}）。file の実体は同じ名前で
+     * 隔離の directory にあり、package の行の無い同じ内容の file は公開される（実体が無いために公開されないのではない。大文字小文字を
+     * 区別する file system でも成立する）。
+     */
     @Test
     void 開示packageとして登録された保存名は種別が汎用でも再検査で公開しない() {
+        long control = file(FileKind.PROJECT_EMAIL, "txt", "QUARANTINED", "UNAVAILABLE", 60, "default");
         long id = file(FileKind.PROJECT_EMAIL, "txt", "QUARANTINED", "UNAVAILABLE", 60, "default");
-        // 同じ保存名の開示 package の metadata（論理削除済みを含む）がある名前は、汎用の経路で開かない
-        jdbc.update("INSERT INTO t_file_security_metadata (tenant_id, stored_name, file_kind, storage_state, scan_status, "
-                + "deleted_flag) VALUES ('default', ?, 'PRIVACY_EXPORT', 'QUARANTINED', 'UNAVAILABLE', 1)",
-                storedName(id).toUpperCase(java.util.Locale.ROOT));
-        jdbc.update("UPDATE t_file_security_metadata SET stored_name = ? WHERE id = ?",
-                storedName(id).toUpperCase(java.util.Locale.ROOT) + ".", id);
+        String requestNo = "ENTUIB-" + System.nanoTime();
+        jdbc.update("INSERT INTO t_privacy_request (tenant_id, request_no, request_type, status, channel, received_at, "
+                + "intake_ticket_ref, created_by) VALUES ('default', ?, 'ACCESS', 'REQUESTED', 'EMAIL', CURRENT_TIMESTAMP, "
+                + "'TICKET-1', 1)", requestNo);
+        jdbc.update("INSERT INTO t_privacy_export_package (tenant_id, request_id, stored_name, content_sha256, size_bytes, "
+                + "status, purge_after, created_by) SELECT 'default', id, ?, ?, 9, 'DRAFT', CURRENT_TIMESTAMP, 1 "
+                + "FROM t_privacy_request WHERE request_no = ?", storedName(id), "c".repeat(64), requestNo);
 
-        assertThat(service.rescan(List.of(id))).singleElement()
-                .satisfies(result -> assertThat(result.outcome()).isNotEqualTo("CLEAN"));
+        assertThat(service.rescan(List.of(id, control))).containsExactly(
+                new QuarantineRescanResult(id, "FAILED"), new QuarantineRescanResult(control, "CLEAN"));
+
+        assertThat(uploads.resolve("quarantine").resolve(storedName(id))).exists();
+        assertThat(uploads.resolve("published").resolve(storedName(id))).doesNotExist();
     }
 
     @Test
