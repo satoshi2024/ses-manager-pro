@@ -39,7 +39,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -500,15 +499,20 @@ public class SecurityConfig {
      * その名前では認証させないよう、{@link BreakGlassBasicRejectingProvider} を先頭に残す。
      */
     private AuthenticationManager metricsAuthenticationManager() {
-        List<AuthenticationProvider> providers = new ArrayList<>();
-        providers.add(new BreakGlassBasicRejectingProvider(oidcSecurityProperties));
         // 専用providerは @Bean にしない（UserDetailsServiceの自動配線を壊し得るため、ここでだけ作る）
         AuthenticationProvider scraperProvider = MetricsScraperAuthConfig.createAuthenticationProvider(
                 metricsScraperProperties, passwordEncoder);
-        if (scraperProvider != null) {
-            providers.add(scraperProvider);
+        if (scraperProvider == null) {
+            // 資格情報が無ければ、どの名前も照合せずに401（未知の名前との時間の差も無い）
+            return new ProviderManager(List.of(new BreakGlassBasicRejectingProvider(oidcSecurityProperties)));
         }
-        return new ProviderManager(providers);
+        // scraper以外の名前は DaoAuthenticationProvider が時間合わせの照合を1回行う。照合の前に拒否する名前だけ速く返ると、
+        // 時間の差でbreak-glassの名前を見分けられるため、同じ回数の照合をしてから拒否する（review P3-1）
+        String timingGuardHash = passwordEncoder.encode("ses-metrics-timing-guard");
+        return new ProviderManager(List.of(
+                new BreakGlassBasicRejectingProvider(oidcSecurityProperties,
+                        () -> passwordEncoder.matches("ses-metrics-timing-guard", timingGuardHash)),
+                scraperProvider));
     }
 
     /**
@@ -583,9 +587,16 @@ public class SecurityConfig {
     static final class BreakGlassBasicRejectingProvider implements AuthenticationProvider {
 
         private final OidcSecurityProperties oidcSecurityProperties;
+        /** 拒否の前に行う時間合わせ（scraperの照合と同じ回数のencoderの計算）。 */
+        private final Runnable beforeReject;
 
         BreakGlassBasicRejectingProvider(OidcSecurityProperties oidcSecurityProperties) {
+            this(oidcSecurityProperties, () -> { });
+        }
+
+        BreakGlassBasicRejectingProvider(OidcSecurityProperties oidcSecurityProperties, Runnable beforeReject) {
             this.oidcSecurityProperties = oidcSecurityProperties;
+            this.beforeReject = beforeReject;
         }
 
         @Override
@@ -597,6 +608,7 @@ public class SecurityConfig {
             // DBの照合順序（大小文字・末尾空白を区別しない）で対象の行へ解決される表記揺れも止める
             String candidate = username.trim();
             if (ProductionBootstrapMode.BOOTSTRAP_USERNAME.equalsIgnoreCase(candidate)) {
+                beforeReject.run();
                 throw new DisabledException("bootstrap account cannot use HTTP Basic");
             }
             Set<String> breakGlassUsernames = oidcSecurityProperties.getBreakGlassUsernames();
@@ -606,6 +618,7 @@ public class SecurityConfig {
             boolean breakGlass = breakGlassUsernames.stream()
                     .anyMatch(name -> name != null && name.trim().equalsIgnoreCase(candidate));
             if (breakGlass) {
+                beforeReject.run();
                 throw new DisabledException("break-glass account cannot use HTTP Basic");
             }
             return null;

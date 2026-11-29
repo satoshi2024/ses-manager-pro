@@ -85,8 +85,15 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
                 rejectBreakGlass(request, "bootstrap loginの監査を永続化できません", e);
             }
         }
+        try {
+            persistentSessionService.register(request, authentication);
+        } catch (com.ses.service.security.StaleLoginCredentialException e) {
+            rejectStaleCredential(request, response, authentication);
+            return;
+        }
+        // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）
         accountLockService.onLoginSuccess(authentication.getName());
-        persistentSessionService.register(request, authentication);
+        syncUnlockedSnapshot(authentication);
         if (breakGlass && !breakGlassService.bindSession(request, authentication.getName())) {
             persistentSessionService.revokeCurrent(request, authentication, "BREAK_GLASS_INCIDENT_UNAVAILABLE");
             rejectBreakGlass(request, "break-glass incidentをsessionへ固定できません");
@@ -130,6 +137,33 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         }
         clearAuthenticationAttributes(request);
         getRedirectStrategy().sendRedirect(request, response, targetUrl);
+    }
+
+    /**
+     * 照合したパスワードが登録の前に変わっていたloginを、パスワードの誤りと同じ応答で成立させない（P2-4(a)）。認証filterは
+     * この処理の前に認証をsessionへ置いているため、sessionごと破棄する。照合は一致しているので失敗回数には数えない。
+     */
+    private void rejectStaleCredential(HttpServletRequest request, HttpServletResponse response,
+                                       Authentication authentication) throws IOException {
+        jakarta.servlet.http.HttpSession session = request.getSession(false);
+        if (session != null) {
+            session.invalidate();
+        }
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        recordBestEffort(authentication.getName(), 401, "LOGIN_CREDENTIAL_CHANGED");
+        getRedirectStrategy().sendRedirect(request, response, "/login?error");
+    }
+
+    /**
+     * loginがDBのlockを解いた後、principalが持つ（loginの前に読んだ）行のlockも揃える（review P2-2）。OIDCのloginはlockを見ずに
+     * 成立するため、揃えないとsnapshotに未来の {@code lockedUntil} が残り、snapshotを見る認可の判定（privacy・integration hub）が
+     * lockを解いた後もsessionの間ずっと本人を拒否する。
+     */
+    private static void syncUnlockedSnapshot(Authentication authentication) {
+        if (authentication.getPrincipal() instanceof LoginUser loginUser && loginUser.getSysUser() != null) {
+            loginUser.getSysUser().setFailedCount(0);
+            loginUser.getSysUser().setLockedUntil(null);
+        }
     }
 
     /** 前の認証主体から引き継いだ安全状態の属性を消す（既存sessionが無ければ何もしない）。 */

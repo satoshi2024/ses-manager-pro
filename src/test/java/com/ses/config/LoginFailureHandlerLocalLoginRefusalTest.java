@@ -336,11 +336,12 @@ class LoginFailureHandlerLocalLoginRefusalTest {
         properties.setLocalLoginEnabled(localLoginEnabled);
         properties.setTenantId(tenantId);
         properties.setBreakGlassUsernames(breakGlassUsernames);
-        CustomUserDetailsService userDetailsService =
-                new CustomUserDetailsService(sysUserMapper, properties, breakGlassService);
+        LocalPasswordLoginPolicy policy = new LocalPasswordLoginPolicy(properties);
         if (bootstrap != null) {
-            userDetailsService.setProductionBootstrapMode(bootstrap);
+            policy.setProductionBootstrapMode(bootstrap);
         }
+        CustomUserDetailsService userDetailsService = new CustomUserDetailsService(sysUserMapper, properties,
+                breakGlassService, policy, NoOpPasswordEncoder.getInstance());
         DaoAuthenticationProvider provider = new DaoAuthenticationProvider();
         provider.setUserDetailsService(userDetailsService);
         provider.setPasswordEncoder(NoOpPasswordEncoder.getInstance());

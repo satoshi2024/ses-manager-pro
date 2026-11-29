@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpHeaders;
@@ -35,6 +36,13 @@ import java.util.Base64;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -116,8 +124,14 @@ class ProductionLocalLoginHardeningIntegrationTest {
     private PersistentSessionProperties persistentSessionProperties;
     @Autowired
     private ProductionBootstrapMode productionBootstrapMode;
-    @Autowired
+    /** 照合の回数（時間）を数えるための spy（実物は BCrypt）。 */
+    @SpyBean
     private PasswordEncoder passwordEncoder;
+    /** 照合に使う hash を読んだ直後に、別の所でパスワードが変わる競合を作るための spy。 */
+    @SpyBean
+    private CustomUserDetailsService customUserDetailsService;
+    @Autowired
+    private com.ses.service.SysUserService sysUserService;
     @Autowired
     private Clock clock;
 
@@ -205,7 +219,101 @@ class ProductionLocalLoginHardeningIntegrationTest {
         assertThat(login(LOCAL_USER, PASSWORD)).isEqualTo(new LoginOutcome(302, "/", true));
     }
 
+    /**
+     * review P2-5: 照合の前に拒否する経路も、照合する経路と同じ回数（1回）だけ BCrypt を計算する。しないと、応答の時間だけで
+     * break-glass の名前・初期管理者・別 tenant・無効・lock 中の口座を見分けられる。
+     */
+    @Test
+    void loginのどの結果もBCryptの照合は1回だけ行う() throws Exception {
+        insertUser("ent-auth-disabled", "管理者", "default", hash());
+        jdbc.update("UPDATE sys_user SET status = 0 WHERE username = 'ent-auth-disabled'");
+        insertUser("ent-auth-locked", "管理者", "default", hash());
+        jdbc.update("UPDATE sys_user SET locked_until = ? WHERE username = 'ent-auth-locked'",
+                LocalDateTime.now().plusMinutes(20));
+        insertUser("ent-auth-tenant", "管理者", "other-tenant", hash());
+        login(LOCAL_USER, PASSWORD);
+
+        for (String username : List.of(LOCAL_USER, "ent-auth-unknown", BREAK_GLASS, BOOTSTRAP_ADMIN, "ent-auth-tenant",
+                "ent-auth-disabled", "ent-auth-locked")) {
+            for (String password : List.of(PASSWORD, "wrong-" + PASSWORD)) {
+                clearInvocations(passwordEncoder);
+                login(username, password);
+                verify(passwordEncoder, times(1).description(username)).matches(any(), any());
+            }
+        }
+    }
+
+    /** review P2-5・P3-1: metrics の Basic も、どの名前でも BCrypt の照合は1回（scraper・未知・DB 利用者・拒否する名前）。 */
+    @Test
+    void metricsのBasicのどの結果もBCryptの照合は1回だけ行う() throws Exception {
+        metrics(SCRAPER, "warm-up");
+        for (String username : List.of(SCRAPER, "ent-auth-unknown", LOCAL_USER, BREAK_GLASS, BOOTSTRAP_ADMIN)) {
+            clearInvocations(passwordEncoder);
+            assertThat(metrics(username, "wrong")).isEqualTo(401);
+            verify(passwordEncoder, times(1).description(username)).matches(any(), any());
+        }
+    }
+
+    /**
+     * review P2-4(a): 古いパスワードで照合を終えた login は、session を登録する前にパスワードが変わっていたら成立させない。
+     * 変更の時に失効させるのは登録済みの session だけなので、止めないと古いパスワードの session が残る。
+     */
+    @Test
+    void 照合の後にパスワードが変わったloginは成立せずsessionも残らない() throws Exception {
+        doAnswer(invocation -> {
+            Object loaded = invocation.callRealMethod();
+            // 照合に使う hash を読んだ後、照合と session の登録の前に、別の所でパスワードが変わる
+            jdbc.update("UPDATE sys_user SET password = ? WHERE username = ?",
+                    new BCryptPasswordEncoder(4).encode("Changed-Password-2026"), LOCAL_USER);
+            return loaded;
+        }).when(customUserDetailsService).loadUserByUsername(LOCAL_USER);
+
+        assertThat(login(LOCAL_USER, PASSWORD)).as("誤りと同じ応答").isEqualTo(new LoginOutcome(302, "/login?error", false));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_session WHERE user_id = ?", Integer.class,
+                userId(LOCAL_USER))).isZero();
+        assertThat(failedCount(LOCAL_USER)).as("照合は一致しているため数えない").isZero();
+
+        // 対照: 変わらなければ同じ構成で通る（新しいパスワードで）
+        reset(customUserDetailsService);
+        assertThat(login(LOCAL_USER, PASSWORD)).isEqualTo(new LoginOutcome(302, "/login?error", false));
+        assertThat(login(LOCAL_USER, "Changed-Password-2026")).isEqualTo(new LoginOutcome(302, "/", true));
+    }
+
+    /**
+     * P3-13: prod profile でも、管理者がパスワードを設定した利用者の session は失効する（本物の login で作った session）。管理者の継続性
+     * guard は READ_COMMITTED の transaction と起動時検査の判定を要するため、分離の水準を揃え、mock の検査は「判定しない」を返す。
+     */
+    @Test
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    void 管理者がパスワードを設定した利用者の本物のloginのsessionは失効する() throws Exception {
+        assertThat(login(LOCAL_USER, PASSWORD)).isEqualTo(new LoginOutcome(302, "/", true));
+        Long targetId = userId(LOCAL_USER);
+        insertUser("ent-auth-operator", "管理者", "default", hash());
+        when(productionSecurityConfigurationValidator.checkAdministratorConditions()).thenReturn(
+                java.util.Arrays.stream(AdministratorConditionCheck.Condition.values())
+                        .map(condition -> AdministratorConditionCheck.notEvaluated(condition, 0)).toList());
+        org.springframework.security.authentication.UsernamePasswordAuthenticationToken operator =
+                com.ses.test.TenantTestSecurity.authentication(userId("ent-auth-operator"), "ent-auth-operator", "default",
+                        "管理者");
+        SecurityContextHolder.getContext().setAuthentication(operator);
+        com.ses.entity.SysUser update = new com.ses.entity.SysUser();
+        update.setPassword("Administrator-Set-2026");
+        com.ses.service.accounting.AccountingTenantContextHolder.runWithTenant("default",
+                () -> sysUserService.updateUser(targetId, update, operator));
+        SecurityContextHolder.clearContext();
+
+        assertThat(jdbc.queryForList("SELECT revoke_reason FROM t_user_session WHERE user_id = ?", String.class, targetId))
+                .containsExactly("PASSWORD_SET_BY_ADMINISTRATOR");
+        assertThat(login(LOCAL_USER, PASSWORD)).isEqualTo(new LoginOutcome(302, "/login?error", false));
+        assertThat(login(LOCAL_USER, "Administrator-Set-2026")).isEqualTo(new LoginOutcome(302, "/", true));
+    }
+
     // ---------------------------------------------------------------- helper
+
+    private static String hash() {
+        return new BCryptPasswordEncoder(4).encode(PASSWORD);
+    }
 
     /** login の外から見える結果（応答の code・遷移先・session に認証が置かれたか）。 */
     private record LoginOutcome(int status, String redirect, boolean authenticated) {
