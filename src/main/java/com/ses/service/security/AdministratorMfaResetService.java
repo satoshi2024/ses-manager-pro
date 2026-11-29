@@ -34,8 +34,9 @@ import java.util.UUID;
 /**
  * 管理者による、利用者の認証アプリの登録の解除（ENT-AUTH-D D4）。理由を必須監査に残し、本人と有効な管理者全員へ通知する。
  *
- * <p>解除してよいかの条件は従来の API のまま（管理者だけ・自分の解除はこの session での確認が要る）。対象が管理者の時の冷却と承認は、
- * 次の変更で足す。本番の起動時検査への影響（緊急の口座の登録済みの数）は拒否せず、画面で示す。</p>
+ * <p>解除してよいかの条件は従来の API のまま（管理者だけ・自分の解除はこの session での確認が要る）。対象が管理者の時の確認・理由・記録・冷却は
+ * 呼出元の {@link AdministratorOperationService} が行う。解除で緊急の口座の登録が起動の条件を割る時は、残る件数の再入力を求め、最後の1つは
+ * 通さない（ENT-AUTH-E D3）。</p>
  */
 @Slf4j
 @Service
@@ -103,7 +104,9 @@ public class AdministratorMfaResetService {
             throw BusinessException.of(400, "securitySettings.reset.reasonRequired");
         }
         SysUser target = requireTarget(targetUserId);
-        lockBreakGlassAccounts();
+        if (oidcProperties.isBreakGlassUsername(target.getUsername())) {
+            lockBreakGlassAccounts();
+        }
         MfaResetImpactResponse impact = impact(targetUserId);
         if (impact.unverifiable()) {
             throw BusinessException.of(409, "error.mfaReset.unverifiable");

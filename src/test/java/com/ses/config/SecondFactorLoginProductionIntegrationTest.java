@@ -152,7 +152,8 @@ class SecondFactorLoginProductionIntegrationTest {
     /** 進められる時計（既定の zone。TOTP の区切りを1つずつ進め、期限の試験で先へ飛ばす）。 */
     static final class AdvancingClock extends Clock {
 
-        private final Instant initial = Instant.now();
+        /** 秒に揃える（DB の列の精度への丸めで、期限ちょうどの判定が実行ごとに変わらないように）。 */
+        private final Instant initial = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         private volatile Instant instant = initial;
 
         @Override
@@ -1334,6 +1335,7 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(status(get(BUSINESS_API), active)).as("失敗では何も変わらない").isEqualTo(200);
         assertThat(complete(reset, null, "Reset-Horse-2026", nextCode(secret)).getStatus()).isEqualTo(200);
         assertThat(status(get(BUSINESS_API), active)).as("成功で全ての session が失効する").isEqualTo(401);
+        assertThat(complete(reset, null, "Again-Horse-2026", nextCode(secret)).getStatus()).as("2回目").isEqualTo(404);
         assertThat(failedCount(SALES)).isZero();
         assertThat(jdbc.queryForObject("SELECT locked_until FROM sys_user WHERE username = ?", LocalDateTime.class, SALES)).isNull();
 
@@ -1349,6 +1351,8 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(verify(unchanged, nextCode(secret)).getStatus()).as("今の認証アプリのまま").isEqualTo(200);
         assertThat(codes(complete(mfaReset, "Reset-Horse-2026", null, nextCode(replacement)))).hasSize(10);
         assertThat(origin()).isEqualTo("ADMIN_RESET");
+        assertThat(activation("authenticator", Map.of("code", mfaReset)).getStatus()).as("2回目").isEqualTo(404);
+        assertThat(complete(mfaReset, "Reset-Horse-2026", null, nextCode(replacement)).getStatus()).isEqualTo(404);
         MockHttpSession next = new MockHttpSession();
         assertThat(redirect(post("/login").param("username", SALES).param("password", "Reset-Horse-2026").with(csrf()), next))
                 .isEqualTo("/mfa/challenge");
