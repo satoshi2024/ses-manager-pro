@@ -144,6 +144,54 @@ class ProductionBackupDdlFreezeFlywayCallbackTest {
         verify(getLock, never()).executeQuery();
     }
 
+    /** 移行用の image の変更が途中で終わった DB では、専用の Flyway job も続きを適用しない（lock は返す）。 */
+    @Test
+    void 前の変更が途中の印があれば始めずにlockを返す() throws SQLException {
+        for (String comment : new String[]{"SES_MIGRATOR|upgrade|APPLYING|203|204|", "SES_MIGRATOR|fresh|APPLYING||203|元の注記", "SES_MIGRATOR|"}) {
+            lockResult(1);
+            historyComment(comment);
+            ProductionBackupDdlFreezeFlywayCallback callback = new ProductionBackupDdlFreezeFlywayCallback();
+
+            assertThatThrownBy(() -> callback.handle(Event.BEFORE_MIGRATE, context)).as(comment).isInstanceOf(FlywayException.class)
+                    .hasMessageStartingWith(ProductionBackupDdlFreezeFlywayCallback.UNFINISHED_PREFIX)
+                    .hasMessageContaining("verify で状態を確かめ").hasMessageContaining("migration は1件も適用していません")
+                    .hasMessageNotContaining("runbook");
+            assertThat(callback.holdsLock()).isFalse();
+        }
+    }
+
+    @Test
+    void 印が無いか適用の終わりの印なら始め印を読めなければ始めない() throws SQLException {
+        for (String comment : new String[]{null, "", "運用の注記", "SES_MIGRATOR|upgrade|APPLIED|203|204|"}) {
+            lockResult(1);
+            historyComment(comment);
+            ProductionBackupDdlFreezeFlywayCallback callback = new ProductionBackupDdlFreezeFlywayCallback();
+            callback.handle(Event.BEFORE_MIGRATE, context);
+            assertThat(callback.holdsLock()).as(String.valueOf(comment)).isTrue();
+        }
+        lockResult(1);
+        when(context.getConfiguration().getTable()).thenReturn("flyway_schema_history");
+        PreparedStatement unreadable = mock(PreparedStatement.class);
+        when(connection.prepareStatement(org.mockito.ArgumentMatchers.contains("table_comment"))).thenReturn(unreadable);
+        when(unreadable.executeQuery()).thenThrow(new SQLException("x", "08S01", 0));
+        ProductionBackupDdlFreezeFlywayCallback callback = new ProductionBackupDdlFreezeFlywayCallback();
+        assertThatThrownBy(() -> callback.handle(Event.BEFORE_MIGRATE, context)).isInstanceOf(FlywayException.class)
+                .hasMessageStartingWith(ProductionBackupDdlFreezeFlywayCallback.FAILURE_PREFIX);
+        assertThat(callback.holdsLock()).isFalse();
+    }
+
+    /** 履歴表の comment（{@code null} は表が無い）。 */
+    private void historyComment(String comment) throws SQLException {
+        Configuration configuration = context.getConfiguration();
+        when(configuration.getTable()).thenReturn("flyway_schema_history");
+        PreparedStatement read = mock(PreparedStatement.class);
+        ResultSet row = mock(ResultSet.class);
+        when(connection.prepareStatement(org.mockito.ArgumentMatchers.contains("table_comment"))).thenReturn(read);
+        when(read.executeQuery()).thenReturn(row);
+        when(row.next()).thenReturn(comment != null);
+        when(row.getString(1)).thenReturn(comment);
+    }
+
     /**
      * 2c review P3-1: RELEASE_LOCK が 1 でない（0 = 他の session が持つ、NULL = lock が無い）なら、この接続は migration の途中で
      * lock を失っていた。例外にはせず（migration は終わっている）、WARN の文言で runbook §3.5 の確認を求める。

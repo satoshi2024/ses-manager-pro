@@ -44,6 +44,8 @@ public class ProductionBackupDdlFreezeFlywayCallback implements Callback {
     /** {@link #failureMessage} の始まり（lock を確かめられない）。 */
     public static final String FAILURE_PREFIX =
             "backup の DDL 凍結の lock（" + LOCK_NAME + "）を確かめられないため migration を始めません";
+    /** {@link #unfinishedMessage} の始まり（前の変更が途中で終わっている）。 */
+    public static final String UNFINISHED_PREFIX = "前の DB の変更が途中で終わっているため migration を始めません";
     /** lock を待つ上限（秒）。 */
     public static final int WAIT_SECONDS = 120;
     /** {@link #getCallbackName()}。{@code AdminInitialPasswordHashCheck} と {@code LegacyDatabaseFlywayCallback} の間に並ぶ。 */
@@ -94,6 +96,7 @@ public class ProductionBackupDdlFreezeFlywayCallback implements Callback {
     public synchronized void handle(Event event, Context context) {
         if (isAcquire(event)) {
             acquire(context.getConfiguration().getDataSource());
+            refuseUnfinished(context.getConfiguration().getTable());
         } else if (isRelease(event)) {
             release();
         }
@@ -161,6 +164,28 @@ public class ProductionBackupDdlFreezeFlywayCallback implements Callback {
         }
         lockConnection = connection;
         LOG.info("backup の DDL 凍結の lock（" + LOCK_NAME + "）を取りました。migration を始めます");
+    }
+
+    /**
+     * 移行用の image の変更が途中で終わった印（{@link DatabaseChangeMark}）があれば、lock を返して始めない。専用の Flyway job（Maven）で続きを
+     * 適用すると、半分だけ変わった schema の上で進むため。印を書くのは移行用の image だけで、この callback の後なので、自分の印は見ない。
+     */
+    private void refuseUnfinished(String historyTable) {
+        if (historyTable == null) {
+            return;
+        }
+        String comment;
+        try {
+            comment = DatabaseChangeMark.read(lockConnection, historyTable);
+        } catch (SQLException failure) {
+            release();
+            throw new FlywayException(failureMessage("前の変更の印を読む文が失敗した（SQLSTATE " + failure.getSQLState() + "、code "
+                    + failure.getErrorCode() + "）"));
+        }
+        if (DatabaseChangeMark.applying(comment)) {
+            release();
+            throw new FlywayException(unfinishedMessage());
+        }
     }
 
     private static Integer getLock(Connection connection, int waitSeconds) throws SQLException {
@@ -241,6 +266,12 @@ public class ProductionBackupDdlFreezeFlywayCallback implements Callback {
     static String busyMessage(String reason) {
         return BUSY_PREFIX + "。backup の timer が止まっていることを確かめて再実行してください: " + reason
                 + "。migration は1件も適用していません";
+    }
+
+    /** 前の変更が途中で終わっている時の message。 */
+    static String unfinishedMessage() {
+        return UNFINISHED_PREFIX + "（適用の記録の表に作業の印があります）。移行用の image の verify で状態を確かめ、その案内に従ってください。"
+                + "migration は1件も適用していません";
     }
 
     /** lock を確かめられなかった時の message（接続・SQL の失敗。fail-closed で migration を始めない）。 */
