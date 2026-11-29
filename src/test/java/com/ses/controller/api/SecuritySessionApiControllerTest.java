@@ -20,6 +20,7 @@ import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.MfaVerification;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecondFactorPending;
 import com.ses.service.security.SecurityNotifier;
 import com.ses.service.security.StepUpRequiredException;
@@ -95,7 +96,8 @@ class SecuritySessionApiControllerTest {
     @BeforeEach
     void setUp() {
         lenient().when(registries.getIfAvailable()).thenReturn(registry);
-        DefaultMfaRequirementPolicy policy = new DefaultMfaRequirementPolicy(mfaService, null);
+        SecondFactorAccess policy = new SecondFactorAccess(new DefaultMfaRequirementPolicy(mfaService, null), mfaService, null,
+                false);
         SessionAuthenticationAssuranceResolver resolver = new SessionAuthenticationAssuranceResolver();
         controller = new SecuritySessionApiController(mfaService, persistentSessionService, mfaAttemptService, auditLogService,
                 policy, resolver, new SecondFactorLoginService(persistentSessionService, accountLockService, policy, clock),
@@ -144,7 +146,11 @@ class SecuritySessionApiControllerTest {
 
         assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
 
-        verify(mfaAttemptService).recordFailure(1L, request);
+        // 照合の前に払う（並行する要求が、数える前に照合へ進まない。ENT-AUTH-D2 B4）
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(mfaAttemptService, mfaService);
+        order.verify(mfaAttemptService).reserve(1L, request);
+        order.verify(mfaService).authenticate(1L, "000000");
+        order.verify(mfaAttemptService).recordFailure(1L, request);
         verify(securityNotifier, never()).secondFactorLocked(any(), any());
         assertThat(registry.counter("ses.auth.second.factor.failures", "operation", "verify").count()).isEqualTo(1);
     }
@@ -155,7 +161,7 @@ class SecuritySessionApiControllerTest {
         LocalDateTime lockedUntil = LocalDateTime.of(2026, 11, 29, 1, 15);
         when(mfaService.isRequired(any())).thenReturn(true);
         when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
-        when(mfaAttemptService.recordFailure(1L, request)).thenReturn(lockedUntil);
+        when(mfaAttemptService.reserve(1L, request)).thenReturn(lockedUntil);
 
         assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
 

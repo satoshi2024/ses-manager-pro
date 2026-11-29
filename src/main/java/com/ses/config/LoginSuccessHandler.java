@@ -4,6 +4,7 @@ import com.ses.service.security.AccountLockService;
 import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecondFactorPending;
 import com.ses.service.security.impl.DefaultMfaRequirementPolicy;
 import jakarta.servlet.ServletException;
@@ -64,7 +65,7 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
 
     /** 第二要素が必須かの判定。単体で生成した場合（試験等）は、手元の協力者から同じ判定を作る。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private MfaRequirementPolicy mfaRequirementPolicy;
+    private SecondFactorAccess secondFactorAccess;
 
     /** 第二要素の前のsessionの期限の時計。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -130,7 +131,8 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         }
         // 第二要素が必須の主体は、ここでは第一要素しか済んでいない。期限（10分）の印を先に置き、永続sessionは「第二要素の前」として
         // 登録する。失敗回数の消去と、同時sessionの上限への計上は、第二要素が済んだ時に行う（SecondFactorLoginService。ENT-AUTH-D A4）。
-        MfaRequirementPolicy.Requirement requirement = requirementPolicy().requirementFor(authentication);
+        SecondFactorAccess access = secondFactorAccess();
+        MfaRequirementPolicy.Requirement requirement = access.requirementFor(authentication);
         boolean secondFactorRequired = requirement.required();
         if (secondFactorRequired) {
             Long userId = principalUserId(authentication);
@@ -170,7 +172,9 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
                     PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE, Boolean.TRUE);
             targetUrl = PasswordChangeEnforcementFilter.CHANGE_PAGE;
         }
-        if (requirement == MfaRequirementPolicy.Requirement.BEFORE_PASSWORD_CHANGE) {
+        if (secondFactorRequired && requirement != MfaRequirementPolicy.Requirement.BOOTSTRAP
+                && (!passwordChangeRequired || access.isSecondFactorFirst(requirement, authentication))) {
+            // 次に済ませるのが第二要素（変更を先に済ませる主体は、変更の後に MfaEnforcementFilter が登録の画面へ案内する）
             jakarta.servlet.http.HttpSession session = request.getSession(true);
             session.setAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE, Boolean.TRUE);
             targetUrl = mfaService.isConfigured(com.ses.common.util.SecurityUtils.currentUserId())
@@ -236,9 +240,10 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         }
     }
 
-    private MfaRequirementPolicy requirementPolicy() {
-        return mfaRequirementPolicy != null ? mfaRequirementPolicy
-                : new DefaultMfaRequirementPolicy(mfaService, productionBootstrapMode);
+    private SecondFactorAccess secondFactorAccess() {
+        return secondFactorAccess != null ? secondFactorAccess
+                : new SecondFactorAccess(new DefaultMfaRequirementPolicy(mfaService, productionBootstrapMode), mfaService,
+                productionBootstrapMode, true);
     }
 
     private Instant now() {

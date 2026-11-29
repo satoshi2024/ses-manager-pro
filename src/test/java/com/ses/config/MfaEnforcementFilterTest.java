@@ -5,6 +5,7 @@ import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
+import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecondFactorPending;
 import com.ses.service.security.impl.DefaultMfaRequirementPolicy;
 import jakarta.servlet.DispatcherType;
@@ -45,6 +46,7 @@ class MfaEnforcementFilterTest {
 
     private final MfaService mfaService = mock(MfaService.class);
     private final MfaEnforcementFilter filter = new MfaEnforcementFilter();
+    private ProductionBootstrapMode bootstrapMode;
 
     @BeforeEach
     void setUp() {
@@ -56,7 +58,13 @@ class MfaEnforcementFilterTest {
         ProductionBootstrapMode mode = new ProductionBootstrapMode(properties, true, Clock.fixed(NOW, ZoneOffset.UTC),
                 ProductionBootstrapModeTest.notCompletedLatch());
         mode.validateAtStartup();
-        filter.setCollaborators(provider(new DefaultMfaRequirementPolicy(mfaService, mode)), provider(mfaService),
+        bootstrapMode = mode;
+        use(new DefaultMfaRequirementPolicy(mfaService, mode));
+    }
+
+    /** 判定の部品だけを替える（順序・入口・確かめられない時の扱いは、本番と同じ SecondFactorAccess）。 */
+    private void use(MfaRequirementPolicy policy) {
+        filter.setCollaborators(provider(new SecondFactorAccess(policy, mfaService, bootstrapMode, true)),
                 provider(Clock.fixed(NOW, ZoneOffset.UTC)));
     }
 
@@ -152,7 +160,7 @@ class MfaEnforcementFilterTest {
         Authentication admin = local(1L, "admin");
         MockHttpSession changeRequired = pending(1L, NOW.plusSeconds(60));
         changeRequired.setAttribute(PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE, Boolean.TRUE);
-        assertPassed(run(admin, "PUT", "/api/profile/password", changeRequired));
+        assertOnlyTheChangeEntryPasses(admin, changeRequired);
 
         MockHttpSession changed = pending(1L, NOW.plusSeconds(60));
         assertThat(run(admin, "GET", "/user/list", changed).getRedirectedUrl()).isEqualTo("/mfa/setup");
@@ -174,16 +182,105 @@ class MfaEnforcementFilterTest {
         assertPassed(run(bare, local(1L, "bg-operator"), "GET", "/api/engineers", new MockHttpSession()));
     }
 
+    /**
+     * B1・B2: 判定の部品だけを「一般の利用者」に替えた時の順序。未登録の人は変更の入口だけ → 登録、登録済みの人は確認の入口だけ。登録の
+     * 有無を確かめられない人には、変更をさせない。
+     */
+    @Test
+    void 一般の利用者は登録の有無で順序が決まりどちらの間も業務へ通さない() throws Exception {
+        use(subject -> MfaRequirementPolicy.Requirement.LOCAL_USER);
+        Authentication user = local(3L, "operator");
+        MockHttpSession session = pending(3L, NOW.plusSeconds(60));
+        session.setAttribute(PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE, Boolean.TRUE);
+        assertOnlyTheChangeEntryPasses(user, session);
+
+        when(mfaService.isConfigured(3L)).thenReturn(true);
+        assertOnlyTheSecondFactorPasses(user, session, "/mfa/challenge");
+        when(mfaService.isConfigured(3L)).thenThrow(new IllegalStateException("DB"));
+        assertOnlyTheSecondFactorPasses(user, session, "/mfa/setup");
+
+        session.removeAttribute(PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE);
+        org.mockito.Mockito.doReturn(false).when(mfaService).isConfigured(3L);
+        assertOnlyTheSecondFactorPasses(user, session, "/mfa/setup");
+        // 本人の証拠があれば通り、変更が残っていれば次の filter が止める
+        assertPassed(run(user, "GET", "/api/engineers", withEvidence(session, 3L, "default")));
+        // 期限の印の無い session は、変更の入口も通さない
+        MockHttpSession unbound = new MockHttpSession();
+        unbound.setAttribute(PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE, Boolean.TRUE);
+        assertThat(run(user, "PUT", "/api/profile/password", unbound).getStatus()).isEqualTo(403);
+    }
+
+    /** B8: 判定の部品が答えない・主体が分からない・登録の部品が無い時は、必須でないとしない。 */
+    @Test
+    void 確かめられない主体は必須でないとしない() throws Exception {
+        use(subject -> null);
+        assertThat(run(local(3L, "operator"), "GET", "/api/engineers", new MockHttpSession()).getStatus()).isEqualTo(403);
+        use(subject -> MfaRequirementPolicy.Requirement.NONE);
+        Authentication unexpected = UsernamePasswordAuthenticationToken.authenticated("operator", null, ADMIN);
+        assertThat(run(unexpected, "GET", "/api/engineers", new MockHttpSession()).getStatus()).isEqualTo(403);
+        // 対照: 分かる主体で、部品が「必須でない」と答えれば通る
+        assertPassed(run(local(3L, "operator"), "GET", "/api/engineers", new MockHttpSession()));
+
+        use(new DefaultMfaRequirementPolicy((MfaService) null, null));
+        assertThat(run(local(3L, "operator"), "GET", "/api/engineers", new MockHttpSession()).getStatus()).isEqualTo(403);
+        use(null);
+        assertThat(run(local(3L, "operator"), "GET", "/api/engineers", new MockHttpSession()).getStatus()).isEqualTo(403);
+        assertPassed(run(oidc(3L, "operator"), "GET", "/api/engineers", new MockHttpSession()));
+    }
+
+    private void assertOnlyTheChangeEntryPasses(Authentication subject, MockHttpSession session) throws Exception {
+        for (String[] entry : new String[][]{{"PUT", "/api/profile/password"}, {"GET", "/password/change"},
+                {"HEAD", "/password/change"}, {"GET", "/logout"}, {"POST", "/logout"}, {"GET", "/login"}}) {
+            assertPassed(run(subject, entry[0], entry[1], session));
+        }
+        for (String[] entry : new String[][]{{"GET", "/api/engineers"}, {"POST", "/api/security/mfa/setup"},
+                {"POST", "/api/security/mfa/enable"}, {"POST", "/api/security/mfa/verify"}, {"GET", "/api/security/mfa/status"},
+                {"POST", "/api/profile/password"}, {"GET", "/api/profile/password"}}) {
+            MockHttpServletResponse refused = run(subject, entry[0], entry[1], session);
+            assertThat(refused.getStatus()).as("%s %s", entry[0], entry[1]).isEqualTo(403);
+            assertThat(refused.getContentAsString()).contains("パスワードの変更が必要です");
+        }
+        for (String uri : List.of("/dashboard", "/mfa/setup", "/mfa/challenge")) {
+            assertThat(run(subject, "GET", uri, session).getRedirectedUrl()).as(uri).isEqualTo("/password/change");
+        }
+    }
+
+    private void assertOnlyTheSecondFactorPasses(Authentication subject, MockHttpSession session, String page) throws Exception {
+        assertPassed(run(subject, "POST", "/api/security/mfa/verify", session));
+        assertPassed(run(subject, "GET", "/mfa/challenge", session));
+        assertPassed(run(subject, "POST", "/logout", session));
+        assertThat(run(subject, "PUT", "/api/profile/password", session).getStatus()).isEqualTo(403);
+        assertThat(run(subject, "GET", "/password/change", session).getRedirectedUrl()).isEqualTo(page);
+        assertThat(run(subject, "GET", "/api/engineers", session).getStatus()).isEqualTo(403);
+        assertThat(run(subject, "GET", "/dashboard", session).getRedirectedUrl()).isEqualTo(page);
+    }
+
+    /** B8: 本番で判定の部品・登録の状態を確かめられない時は、local の主体を通さない。OIDC と匿名は従来どおり。 */
+    @Test
+    void 本番で判定の部品が無ければlocalの主体を通さない() throws Exception {
+        MfaEnforcementFilter bare = new MfaEnforcementFilter();
+        bare.setEnvironment(new org.springframework.mock.env.MockEnvironment().withProperty("spring.profiles.active", "prod"));
+        assertThat(run(bare, local(3L, "operator"), "GET", "/api/engineers", new MockHttpSession()).getStatus()).isEqualTo(403);
+        assertPassed(run(bare, oidc(4L, "operator"), "GET", "/api/engineers", new MockHttpSession()));
+        assertPassed(run(bare, null, "GET", "/api/engineers", null));
+        // 対照: 本番でない構成（slice の試験）では、印のある session だけを止める
+        MfaEnforcementFilter slice = new MfaEnforcementFilter();
+        slice.setEnvironment(new org.springframework.mock.env.MockEnvironment());
+        assertPassed(run(slice, local(3L, "operator"), "GET", "/api/engineers", new MockHttpSession()));
+    }
+
     /** 必須かどうかは主体だけで決まる（1か所）。 */
     @Test
     void 必須の判定は緊急の口座とbootstrapのlocalの主体だけである() {
         MfaRequirementPolicy withoutBootstrap = new DefaultMfaRequirementPolicy(mfaService, null);
         assertThat(withoutBootstrap.requirementFor(local(1L, "bg-operator")))
-                .isEqualTo(MfaRequirementPolicy.Requirement.BEFORE_PASSWORD_CHANGE);
+                .isEqualTo(MfaRequirementPolicy.Requirement.BREAK_GLASS);
         assertThat(withoutBootstrap.requirementFor(local(1L, "admin"))).isEqualTo(MfaRequirementPolicy.Requirement.NONE);
         assertThat(withoutBootstrap.requirementFor(local(1L, "operator"))).isEqualTo(MfaRequirementPolicy.Requirement.NONE);
         assertThat(withoutBootstrap.requirementFor(oidc(1L, "bg-operator"))).isEqualTo(MfaRequirementPolicy.Requirement.NONE);
         assertThat(withoutBootstrap.requirementFor(null)).isEqualTo(MfaRequirementPolicy.Requirement.NONE);
+        assertThat(new DefaultMfaRequirementPolicy(mfaService, bootstrapMode).requirementFor(local(1L, "admin")))
+                .isEqualTo(MfaRequirementPolicy.Requirement.BOOTSTRAP);
     }
 
     private static final class BrokenSession extends MockHttpSession {

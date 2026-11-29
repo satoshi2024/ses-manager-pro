@@ -84,8 +84,9 @@ public class MfaServiceImpl implements MfaService {
 
     @Override
     public boolean isRequired(Authentication authentication) {
-        return properties.isEnabled() && properties.isRequiredForBreakGlass()
-                && oidcProperties.isBreakGlassLoginEnabled()
+        // MFA を切る設定（MFA_ENABLED・MFA_REQUIRED_FOR_BREAK_GLASS）は見ない。本番は起動も拒否するが、起動時の検査の前後や本番でない構成でも、
+        // 設定の誤り1つで緊急の口座が password だけで入れないようにする（ENT-AUTH-D2 B8）
+        return oidcProperties.isBreakGlassLoginEnabled()
                 && authentication != null && oidcProperties.isBreakGlassUsername(authentication.getName());
     }
 

@@ -7,6 +7,7 @@ import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecondFactorAlreadyCompletedException;
 import com.ses.service.security.SecondFactorPending;
 import com.ses.service.security.StaleLoginCredentialException;
@@ -60,7 +61,8 @@ class SecondFactorLoginServiceTest {
     private final AccountLockService accountLockService = mock(AccountLockService.class);
     private final MfaService mfaService = mock(MfaService.class);
     private final SecondFactorLoginService service = new SecondFactorLoginService(persistentSessionService,
-            accountLockService, new DefaultMfaRequirementPolicy(mfaService, null), Clock.fixed(NOW, ZoneOffset.UTC));
+            accountLockService, new SecondFactorAccess(new DefaultMfaRequirementPolicy(mfaService, null), mfaService, null, false),
+            Clock.fixed(NOW, ZoneOffset.UTC));
     private final SecurityContextRepository contextRepository = new DelegatingSecurityContextRepository(
             new RequestAttributeSecurityContextRepository(), new HttpSessionSecurityContextRepository());
 

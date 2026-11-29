@@ -3,9 +3,8 @@ package com.ses.config;
 import com.ses.common.util.RequestPaths;
 import com.ses.service.security.AuthenticationAssuranceResolver;
 import com.ses.service.security.AuthenticationSubjects;
-import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaRequirementPolicy.Requirement;
-import com.ses.service.security.MfaService;
+import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecondFactorPending;
 import com.ses.service.security.impl.SessionAuthenticationAssuranceResolver;
 import jakarta.servlet.FilterChain;
@@ -15,6 +14,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -28,14 +28,16 @@ import java.time.Instant;
  * 第二要素（TOTP）が必須の主体を、本人の検証済みの証拠があるまで通常の画面・API へ通さない（ENT-AUTH-D A2）。
  *
  * <ul>
- *   <li>判定は「印があれば止める」ではなく「必須の主体（{@link MfaRequirementPolicy}）に、本人の証拠
+ *   <li>判定は「印があれば止める」ではなく「必須の主体（{@link SecondFactorAccess}）に、本人の証拠
  *       （{@link AuthenticationAssuranceResolver}）が無ければ止める」。login の完了の途中の瞬間や、印の消えた session でも止まる。</li>
  *   <li>認証があるのに session が無い・判定の途中で破棄された要求は 401（A3 review N2）。</li>
  *   <li>第二要素の前の session は10分で切れる（{@link SecondFactorPending}）。期限の印の無い必須の主体の session は、login の完了の
  *       途中とみなして通さない（session は壊さない）。</li>
- *   <li>初回のパスワードの変更を先に済ませる主体（bootstrap）は、済むまで変更の入口・logout・login の画面だけを通す。</li>
+ *   <li>初回のパスワードの変更を先に済ませる主体（bootstrap と、未登録の一般の利用者）は、済むまで変更の入口・logout・login の画面だけを
+ *       通す。</li>
  * </ul>
- * 依存 bean の無い {@code @WebMvcTest} 等の slice では、{@value #MFA_PENDING_ATTRIBUTE} の印がある session だけを止める。
+ * 依存 bean の無い {@code @WebMvcTest} 等の slice では、{@value #MFA_PENDING_ATTRIBUTE} の印がある session だけを止める（本番の profile では、
+ * bean が無ければ local の主体を全て止める）。
  */
 @Component
 public class MfaEnforcementFilter extends OncePerRequestFilter {
@@ -57,15 +59,12 @@ public class MfaEnforcementFilter extends OncePerRequestFilter {
     private static final String LOGIN_PAGE = "/login";
 
     private final AuthenticationAssuranceResolver assuranceResolver = new SessionAuthenticationAssuranceResolver();
-    private ObjectProvider<MfaRequirementPolicy> requirementPolicy;
-    private ObjectProvider<MfaService> mfaService;
+    private ObjectProvider<SecondFactorAccess> secondFactorAccess;
     private ObjectProvider<Clock> clock;
 
     @Autowired
-    public void setCollaborators(ObjectProvider<MfaRequirementPolicy> requirementPolicy,
-                                 ObjectProvider<MfaService> mfaService, ObjectProvider<Clock> clock) {
-        this.requirementPolicy = requirementPolicy;
-        this.mfaService = mfaService;
+    public void setCollaborators(ObjectProvider<SecondFactorAccess> secondFactorAccess, ObjectProvider<Clock> clock) {
+        this.secondFactorAccess = secondFactorAccess;
         this.clock = clock;
     }
 
@@ -114,7 +113,10 @@ public class MfaEnforcementFilter extends OncePerRequestFilter {
     }
 
     private Decision decide(HttpServletRequest request, Authentication authentication, HttpSession session) {
-        Requirement requirement = requirementFor(authentication);
+        SecondFactorAccess access = secondFactorAccess == null ? null : secondFactorAccess.getIfAvailable();
+        Requirement requirement = access == null
+                ? SecondFactorAccess.withoutPolicy(authentication, getEnvironment().acceptsProfiles(Profiles.of("prod")))
+                : access.requirementFor(authentication);
         boolean pendingMark = Boolean.TRUE.equals(session.getAttribute(MFA_PENDING_ATTRIBUTE));
         if (!requirement.required() && !pendingMark) {
             return Decision.PASS;
@@ -132,32 +134,15 @@ public class MfaEnforcementFilter extends OncePerRequestFilter {
         if (pending.isExpired(now())) {
             return Decision.EXPIRED;
         }
-        if (requirement == Requirement.AFTER_PASSWORD_CHANGE
-                && PasswordChangeEnforcementFilter.isChangeOutstanding(session, authentication)) {
+        if (PasswordChangeEnforcementFilter.isChangeOutstanding(session, authentication)
+                && access != null && !access.isSecondFactorFirst(requirement, authentication)) {
             // パスワードの変更 → 第二要素の順。変更の入口だけを、この filter 自身が通す。次の PasswordChangeEnforcementFilter に任せると、
             // 2つの判定の間に同じ session の変更が済んだ要求が、どちらにも止められない（ENT-AUTH-D2 P3-1）
             return PasswordChangeEnforcementFilter.isChangeEntry(request) || SessionRefusals.isLoginPage(request)
                     ? Decision.PASS : Decision.PASSWORD_CHANGE;
         }
         return isSecondFactorEndpoint(request) ? Decision.PASS
-                : isConfigured(authentication) ? Decision.CHALLENGE : Decision.SETUP;
-    }
-
-    private Requirement requirementFor(Authentication authentication) {
-        MfaRequirementPolicy policy = requirementPolicy == null ? null : requirementPolicy.getIfAvailable();
-        return policy == null ? Requirement.NONE : policy.requirementFor(authentication);
-    }
-
-    /** 登録済みか（案内する画面を選ぶだけで、通すかどうかには使わない）。 */
-    private boolean isConfigured(Authentication authentication) {
-        MfaService service = mfaService == null ? null : mfaService.getIfAvailable();
-        Long userId = AuthenticationSubjects.userId(authentication);
-        try {
-            return service != null && userId != null && service.isConfigured(userId);
-        } catch (RuntimeException e) {
-            logger.warn("第二要素の登録の状態を確認できないため登録の画面へ案内します", e);
-            return false;
-        }
+                : access != null && access.isEnrolled(authentication) ? Decision.CHALLENGE : Decision.SETUP;
     }
 
     private Instant now() {

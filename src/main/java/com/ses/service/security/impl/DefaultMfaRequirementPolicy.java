@@ -5,7 +5,6 @@ import com.ses.config.ProductionBootstrapMode;
 import com.ses.service.security.AuthenticationSubjects;
 import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
@@ -39,29 +38,15 @@ public class DefaultMfaRequirementPolicy implements MfaRequirementPolicy {
             return Requirement.NONE;
         }
         MfaService service = mfaService.get();
-        if (service != null && service.isRequired(authentication)) {
-            return Requirement.BEFORE_PASSWORD_CHANGE;
+        if (service == null || service.isRequired(authentication)) {
+            // 緊急の口座かを確かめられない時は、必須でないとしない（ENT-AUTH-D2 B8）
+            return Requirement.BREAK_GLASS;
         }
         ProductionBootstrapMode mode = bootstrapMode.get();
         if (mode != null && mode.isRequested() && mode.isBootstrapReservedAccount(authentication.getName(),
                 authentication.getPrincipal() instanceof LoginUser principal ? principal.getSysUser() : null)) {
-            return Requirement.AFTER_PASSWORD_CHANGE;
+            return Requirement.BOOTSTRAP;
         }
         return Requirement.NONE;
-    }
-
-    @Override
-    public boolean mayUseTotp(Authentication authentication, HttpServletRequest request) {
-        if (!AuthenticationSubjects.isAuthenticated(authentication)) {
-            return false;
-        }
-        MfaService service = mfaService.get();
-        if (service != null && service.isRequired(authentication)
-                || requirementFor(authentication) == Requirement.BEFORE_PASSWORD_CHANGE) {
-            return true;
-        }
-        // 変更の後に必須の主体（bootstrap）は、印が本人に結び付いた期限内の session だけ
-        ProductionBootstrapMode mode = bootstrapMode.get();
-        return mode != null && mode.allowsMfaEnrollment(authentication, request);
     }
 }

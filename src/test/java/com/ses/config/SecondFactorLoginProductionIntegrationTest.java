@@ -11,6 +11,7 @@ import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecondFactorPending;
 import com.ses.test.DisableDefaultTenantTestContext;
 import jakarta.servlet.http.Cookie;
@@ -118,9 +119,7 @@ class SecondFactorLoginProductionIntegrationTest {
     private static final AdvancingClock CLOCK = new AdvancingClock();
     private static final String CSRF_TOKEN = "ent-auth-sf-csrf-token";
     /** 一般の local の利用者の「必須」（次の batch で判定の部品が返す値）。 */
-    private static final MfaRequirementPolicy.Requirement LOCAL_USER = MfaRequirementPolicy.Requirement.AFTER_PASSWORD_CHANGE;
-    private static final MfaRequirementPolicy.Requirement LOCAL_USER_SIMPLE =
-            MfaRequirementPolicy.Requirement.BEFORE_PASSWORD_CHANGE;
+    private static final MfaRequirementPolicy.Requirement LOCAL_USER = MfaRequirementPolicy.Requirement.LOCAL_USER;
 
     @TestConfiguration
     static class ClockConfiguration {
@@ -204,6 +203,8 @@ class SecondFactorLoginProductionIntegrationTest {
     @SpyBean
     private AuditLogService auditLogService;
 
+    @Autowired
+    private SecondFactorAccess secondFactorAccess;
     @Autowired
     private MockMvc mockMvc;
     @Autowired
@@ -439,11 +440,7 @@ class SecondFactorLoginProductionIntegrationTest {
      */
     @Test
     void 必須かの判定だけを変えれば一般の利用者も同じ流れで二要素になる() throws Exception {
-        doAnswer(call -> SALES.equals(((org.springframework.security.core.Authentication) call.getArgument(0)).getName())
-                ? MfaRequirementPolicy.Requirement.BEFORE_PASSWORD_CHANGE : call.callRealMethod())
-                .when(requirementPolicy).requirementFor(any());
-        doAnswer(call -> SALES.equals(((org.springframework.security.core.Authentication) call.getArgument(0)).getName())
-                ? Boolean.TRUE : call.callRealMethod()).when(requirementPolicy).mayUseTotp(any(), any());
+        requireLocalUsers(LOCAL_USER);
         jdbc.update("UPDATE sys_user SET failed_count = 2 WHERE username = ?", SALES);
 
         MockHttpSession session = login(SALES, "/mfa/setup");
@@ -703,7 +700,7 @@ class SecondFactorLoginProductionIntegrationTest {
     @Test
     void 確認の末尾と別の利用者の再loginが並んでも後のloginは第二要素の前のままになる() throws Exception {
         String secret = enrolledSecret();
-        requireLocalUsers(LOCAL_USER_SIMPLE);
+        requireLocalUsers(LOCAL_USER);
         String salesSecret = enrolledSales();
         MockHttpSession session = login(SALES, "/mfa/challenge");
         CountDownLatch completed = new CountDownLatch(1);
@@ -747,10 +744,131 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
     }
 
+    /**
+     * P3-1・B1: 第二要素の判定と初回の変更の判定の間に、同じ session の変更が済んでも、業務の応答を得ない（一般の利用者には
+     * {@link BootstrapSessionFilter} の歯止めが無い）。
+     */
+    @Test
+    void 初回の変更と並んだ業務の要求は2つの判定の間でも応答を得ない() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        jdbc.update("UPDATE sys_user SET password_change_required = 1 WHERE username = ?", SALES);
+        GapSession session = new GapSession();
+        assertThat(redirect(post("/login").param("username", SALES).param("password", PASSWORD).with(csrf()), session))
+                .isEqualTo("/password/change");
+        Worker worker = new Worker(get(BUSINESS_API), session);
+        session.holdBetweenTheChecksOf(worker);
+        worker.start();
+        session.awaitGapOrEnd(worker);
+        assertThat(changePassword(session, PASSWORD, "Changed-Second-2026").getStatus()).isEqualTo(200);
+        session.proceed.countDown();
+        assertRefused(worker.await());
+
+        // 第二要素の判定の前で止めた要求も、変更が済んだ後は登録を求めるだけで、業務の応答を得ない
+        assertRefused(inFlight(get(BUSINESS_API), session,
+                () -> changePassword(session, "Changed-Second-2026", "Changed-Third-2026")));
+        assertThat(redirect(get("/engineer/list"), session)).isEqualTo("/mfa/setup");
+        // 締め出されず、登録すれば使える
+        enroll(session);
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+    }
+
+    /** B2: 判定の部品だけを替えた時の順序。未登録の人は「変更 → 登録」、登録済みの人は「確認 → 変更」。 */
+    @Test
+    void 未登録の人は変更の後に登録し登録済みの人は確認の後に変更する() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        jdbc.update("UPDATE sys_user SET password_change_required = 1 WHERE username = ?", SALES);
+        MockHttpSession session = login(SALES, "/password/change");
+        assertThat(redirect(get("/engineer/list"), session)).isEqualTo("/password/change");
+        assertThat(page("/password/change", session)).isNotBlank();
+        for (MockHttpServletRequestBuilder refused : List.of(get(BUSINESS_API), json(post("/api/security/mfa/setup"), "{}"),
+                json(post("/api/security/mfa/verify"), body("000000")), get("/api/security/sessions"))) {
+            assertThat(status(refused, session)).isEqualTo(403);
+        }
+        assertThat(changePassword(session, PASSWORD, "Changed-Second-2026").getStatus()).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(403);
+        assertThat(redirect(get("/engineer/list"), session)).isEqualTo("/mfa/setup");
+        String secret = enrollAndReturnSecret(session);
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+
+        // 管理者がパスワードを設定し直した（次の login で変更が要る）。パスワードだけを知る人は、変更も登録もできない
+        jdbc.update("UPDATE sys_user SET password = ?, password_change_required = 1 WHERE username = ?",
+                new BCryptPasswordEncoder(4).encode(PASSWORD), SALES);
+        MockHttpSession known = login(SALES, "/mfa/challenge");
+        assertThat(changePassword(known, PASSWORD, "Attacker-Second-2026").getStatus()).isEqualTo(403);
+        assertThat(redirect(get("/password/change"), known)).isEqualTo("/mfa/challenge");
+        assertThat(status(json(post("/api/security/mfa/setup"), "{}"), known)).as("登録済みの登録の乗っ取り").isEqualTo(403);
+        assertThat(verify(known, wrongCode(secret)).getStatus()).isEqualTo(401);
+        // 本人は、確認 → 変更の順で使えるようになる
+        assertThat(verify(known, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), known)).as("変更が済むまで業務を使わせない").isEqualTo(403);
+        assertThat(redirect(get("/engineer/list"), known)).isEqualTo("/password/change");
+        assertThat(changePassword(known, PASSWORD, "Changed-Third-2026").getStatus()).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), known)).isEqualTo(200);
+    }
+
+    /** B8: 主体を確かめられない認証は、本番では「必須でない」としない。 */
+    @Test
+    void 本番では主体を確かめられない認証を必須でないとしない() {
+        var unexpected = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+                "someone", null, List.of());
+        assertThat(secondFactorAccess.requirementFor(unexpected).required()).isTrue();
+        assertThat(secondFactorAccess.requirementFor(new org.springframework.security.authentication.AnonymousAuthenticationToken(
+                "key", "anonymous", List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ANONYMOUS"))))
+                .required()).as("対照: 匿名").isFalse();
+    }
+
+    /** B4: 試行は照合の前に払う。並行しても、照合まで進めるのは上限の回数だけ。 */
+    @Test
+    void 並行の推測は上限の回数までしか照合に進めない() throws Exception {
+        String secret = enrolledSecret();
+        int parallel = 8;
+        List<MockHttpSession> sessions = new ArrayList<>();
+        for (int i = 0; i < parallel; i++) {
+            sessions.add(login(BREAK_GLASS, "/mfa/challenge"));
+        }
+        String wrong = wrongCode(secret);
+        CountDownLatch settled = new CountDownLatch(parallel);
+        CountDownLatch proceed = new CountDownLatch(1);
+        AtomicInteger checked = new AtomicInteger();
+        doAnswer(call -> {
+            checked.incrementAndGet();
+            settled.countDown();
+            assertThat(proceed.await(30, TimeUnit.SECONDS)).isTrue();
+            return call.callRealMethod();
+        }).when(mfaService).authenticate(any(), any());
+        List<Worker> workers = new ArrayList<>();
+        for (MockHttpSession session : sessions) {
+            Worker worker = new Worker(json(post("/api/security/mfa/verify"), body(wrong)), session);
+            worker.onEnd = settled::countDown;
+            workers.add(worker);
+            worker.start();
+        }
+        assertThat(settled.await(30, TimeUnit.SECONDS)).as("全員が照合に着くか、その前に断られる").isTrue();
+        proceed.countDown();
+        List<Integer> statuses = new ArrayList<>();
+        for (Worker worker : workers) {
+            statuses.add(worker.await().getStatus());
+        }
+        assertThat(checked.get()).as("照合まで進めた数: %s", statuses).isEqualTo(5);
+        assertThat(statuses).filteredOn(status -> status == 401).hasSize(5);
+        assertThat(statuses).filteredOn(status -> status == 429).hasSize(3);
+        reset(mfaService);
+        assertThat(verify(sessions.get(0), nextCode(secret)).getStatus()).as("止まっている間は正しい code も受けない").isEqualTo(429);
+        // 期限を過ぎれば、正しい code で成立し、払った分は戻る
+        CLOCK.advance(Duration.ofSeconds(901));
+        for (int round = 0; round < 2; round++) {
+            MockHttpSession again = login(BREAK_GLASS, "/mfa/challenge");
+            for (int i = 0; i < 4; i++) {
+                assertThat(verify(again, wrongCode(secret)).getStatus()).isEqualTo(401);
+            }
+            assertThat(verify(again, nextCode(secret)).getStatus()).isEqualTo(200);
+        }
+    }
+
     /** P3-6: 済んだ session は回復コードを受けず（強さを下げない）、回復コードで入った時刻は login の時のまま延びない。 */
     @Test
     void 済んだsessionは回復コードを受けず回復コードの時刻は延びない() throws Exception {
-        requireLocalUsers(LOCAL_USER_SIMPLE);
+        requireLocalUsers(LOCAL_USER);
         MockHttpSession first = login(SALES, "/mfa/setup");
         String secret = startSetup(first);
         List<String> codes = codes(response(json(post("/api/security/mfa/enable"), body(nextCode(secret))), first));

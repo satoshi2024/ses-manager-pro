@@ -4,9 +4,9 @@ import com.ses.common.exception.BusinessException;
 import com.ses.service.security.AccountLockService;
 import com.ses.service.security.AuthenticationSubjects;
 import com.ses.service.security.MfaEvidenceMethod;
-import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecondFactorAlreadyCompletedException;
 import com.ses.service.security.SecondFactorPending;
 import com.ses.service.security.StaleLoginCredentialException;
@@ -58,7 +58,7 @@ public class SecondFactorLoginService {
 
     private final PersistentSessionService persistentSessionService;
     private final AccountLockService accountLockService;
-    private final MfaRequirementPolicy requirementPolicy;
+    private final SecondFactorAccess secondFactorAccess;
     private final Clock clock;
 
     /** loginの成功の監査。未配線の場合もloginの処理は継続する（LoginSuccessHandlerと同じ）。 */
@@ -112,7 +112,7 @@ public class SecondFactorLoginService {
         SecondFactorPending pending = attempt.pending();
         MfaSessionEvidence existing = attempt.evidence();
         Instant now = Instant.now(clock);
-        if (pending == null && existing == null && requirementPolicy.requirementFor(authentication).required()
+        if (pending == null && existing == null && secondFactorAccess.requirementFor(authentication).required()
                 || pending != null && pending.isExpired(now)) {
             throw new StaleLoginCredentialException();
         }

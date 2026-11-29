@@ -14,7 +14,6 @@ import com.ses.entity.UserSession;
 import com.ses.entity.SysUser;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserSessionMapper;
-import com.ses.service.security.AuthenticationSubjects;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SecondFactorAlreadyCompletedException;
 import com.ses.service.security.SecondFactorPending;
@@ -155,7 +154,8 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         if (!properties.isEnabled()) {
             return;
         }
-        Long userId = AuthenticationSubjects.userId(authentication);
+        Long userId = authentication != null && authentication.getPrincipal() instanceof com.ses.config.LoginUser principal
+                && principal.getSysUser() != null ? principal.getSysUser().getId() : null;
         SysUser lockedUser = userId == null ? null : sysUserMapper.selectByIdForUpdate(userId);
         if (lockedUser == null || !Integer.valueOf(1).equals(lockedUser.getStatus()) || !StringUtils.hasText(sessionHash)) {
             throw new StaleLoginCredentialException();

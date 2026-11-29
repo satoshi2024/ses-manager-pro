@@ -127,6 +127,8 @@ class SecondFactorStorageMySqlTest {
     @Autowired
     private MfaService mfaService;
     @Autowired
+    private MfaAttemptService mfaAttemptService;
+    @Autowired
     private MfaSecurityProperties mfaProperties;
     @Autowired
     private SysUserService sysUserService;
@@ -266,6 +268,91 @@ class SecondFactorStorageMySqlTest {
         CLOCK.advance(Duration.ofMinutes(30).plusSeconds(1));
         assertThatThrownBy(() -> mfaService.enable(user.getId(), currentCode(setup.secret())))
                 .isInstanceOf(BusinessException.class).hasMessage("error.mfa.setupExpired");
+    }
+
+    /** ENT-AUTH-D2 B4: 試行は照合の前に払う。同じ本人の並行する試行は、上限の回数だけが払える（最初の試行が並んでも同じ）。 */
+    @Test
+    void 並行する試行は上限の回数だけ払え成功で戻り別の利用者の最初の試行とdeadlockしない() throws Exception {
+        int limit = mfaProperties.getMaxAttempts();
+        for (int round = 0; round < 5; round++) {
+            List<SysUser> users = List.of(insertUser(), insertUser(), insertUser());
+            int perUser = limit + 5;
+            ExecutorService executor = Executors.newFixedThreadPool(users.size() * perUser);
+            CountDownLatch start = new CountDownLatch(1);
+            try {
+                Map<Long, List<Future<Boolean>>> attempts = new java.util.LinkedHashMap<>();
+                for (int i = 0; i < perUser; i++) {
+                    int number = i;
+                    for (SysUser user : users) {
+                        attempts.computeIfAbsent(user.getId(), id -> new ArrayList<>()).add(executor.submit(() -> {
+                            await(start);
+                            return reserves(user.getId(), "192.0.2." + number);
+                        }));
+                    }
+                }
+                start.countDown();
+                for (Map.Entry<Long, List<Future<Boolean>>> entry : attempts.entrySet()) {
+                    int paid = 0;
+                    for (Future<Boolean> attempt : entry.getValue()) {
+                        paid += attempt.get(60, TimeUnit.SECONDS) ? 1 : 0;
+                    }
+                    assertThat(paid).as("払えた試行").isEqualTo(limit);
+                }
+            } finally {
+                start.countDown();
+                executor.shutdownNow();
+            }
+            SysUser user = users.get(0);
+            assertThat(reserves(user.getId(), "192.0.2.200")).as("止まっている間").isFalse();
+            mfaAttemptService.recordSuccess(user.getId(), attempt("192.0.2.200"));
+            assertThat(reserves(user.getId(), "192.0.2.200")).as("成功で、払った分と止めた期限が戻る").isTrue();
+        }
+    }
+
+    /** 失敗の計数（session・送信元ごとの行の作成）が並んでも、deadlock せず全て数える。 */
+    @Test
+    void 並行する失敗は全て数える() throws Exception {
+        SysUser user = insertUser();
+        assertThat(reserves(user.getId(), "192.0.2.1")).isTrue();
+        ExecutorService executor = Executors.newFixedThreadPool(4);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<?>> failures = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                failures.add(executor.submit(() -> {
+                    await(start);
+                    mfaAttemptService.recordFailure(user.getId(), attempt("192.0.2.1"));
+                }));
+            }
+            start.countDown();
+            for (Future<?> failure : failures) {
+                failure.get(60, TimeUnit.SECONDS);
+            }
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT MAX(failed_count) FROM t_mfa_attempt_guard WHERE user_id = ?", Integer.class,
+                user.getId())).as("同じ送信元の4回の失敗").isEqualTo(4);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_mfa_attempt_guard WHERE user_id = ?", Integer.class, user.getId()))
+                .as("本人1行・送信元1行・session 4行").isEqualTo(6);
+    }
+
+    private boolean reserves(Long userId, String remoteAddress) {
+        try {
+            mfaAttemptService.reserve(userId, attempt(remoteAddress));
+            return true;
+        } catch (BusinessException limited) {
+            assertThat(limited.getCode()).isEqualTo(429);
+            return false;
+        }
+    }
+
+    private static MockHttpServletRequest attempt(String remoteAddress) {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/security/mfa/verify");
+        request.setRemoteAddr(remoteAddress);
+        request.setSession(new MockHttpSession(null, "ent-auth-attempt-" + UUID.randomUUID()));
+        return request;
     }
 
     // ---------------------------------------------------------------- helper

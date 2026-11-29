@@ -3,8 +3,7 @@ package com.ses.config;
 import com.ses.common.util.RequestPaths;
 import com.ses.service.security.AuthenticationAssuranceResolver;
 import com.ses.service.security.AuthenticationSubjects;
-import com.ses.service.security.MfaRequirementPolicy;
-import com.ses.service.security.MfaRequirementPolicy.Requirement;
+import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.impl.SessionAuthenticationAssuranceResolver;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -33,7 +32,8 @@ import java.io.IOException;
  *   <li>画面: {@value #CHANGE_PAGE} へredirectする。</li>
  *   <li>API: 403のApiResult JSONを返す。</li>
  *   <li>通す: 変更画面のGET、変更APIのPUT、logout、静的リソース、ERRORディスパッチ。</li>
- *   <li>第二要素を先に済ませる主体（緊急の口座）は、済むまで第二要素の入口だけを通す（MFA → パスワード変更の順）。</li>
+ *   <li>第二要素を先に済ませる主体（緊急の口座と、登録済みの一般の利用者）は、済むまで第二要素の入口だけを通す（MFA → パスワード変更の
+ *       順。{@link SecondFactorAccess}）。</li>
  *   <li>bootstrap session（{@link ProductionBootstrapMode}）は、本filterが先にパスワード変更を強制し、変更後に
  *       {@link MfaEnforcementFilter} と {@link BootstrapSessionFilter} がMFAを強制する（パスワード変更 → MFAの順）。</li>
  * </ul>
@@ -47,11 +47,11 @@ public class PasswordChangeEnforcementFilter extends OncePerRequestFilter {
     static final String CHANGE_API = "/api/profile/password";
 
     private final AuthenticationAssuranceResolver assuranceResolver = new SessionAuthenticationAssuranceResolver();
-    private ObjectProvider<MfaRequirementPolicy> requirementPolicy;
+    private ObjectProvider<SecondFactorAccess> secondFactorAccess;
 
     @Autowired
-    public void setRequirementPolicy(ObjectProvider<MfaRequirementPolicy> requirementPolicy) {
-        this.requirementPolicy = requirementPolicy;
+    public void setSecondFactorAccess(ObjectProvider<SecondFactorAccess> secondFactorAccess) {
+        this.secondFactorAccess = secondFactorAccess;
     }
 
     @Override
@@ -115,9 +115,9 @@ public class PasswordChangeEnforcementFilter extends OncePerRequestFilter {
 
     /** パスワードの変更より先に済ませる第二要素が、まだ済んでいないか（{@link MfaEnforcementFilter} が先に止めている）。 */
     private boolean isSecondFactorFirst(HttpSession session, Authentication authentication) {
-        MfaRequirementPolicy policy = requirementPolicy == null ? null : requirementPolicy.getIfAvailable();
+        SecondFactorAccess access = secondFactorAccess == null ? null : secondFactorAccess.getIfAvailable();
         boolean first = Boolean.TRUE.equals(session.getAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE))
-                || policy != null && policy.requirementFor(authentication) == Requirement.BEFORE_PASSWORD_CHANGE;
+                || access != null && access.isSecondFactorFirst(access.requirementFor(authentication), authentication);
         return first && !assuranceResolver.resolve(authentication, session).localSecondFactorCompleted();
     }
 

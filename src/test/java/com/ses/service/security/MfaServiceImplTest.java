@@ -132,6 +132,18 @@ class MfaServiceImplTest {
         assertFalse(service.isRequired(ordinary));
     }
 
+    /** B8: 設定で MFA を切っても、緊急の口座を「必須でない」としない（本番は起動も拒否する）。 */
+    @Test
+    void MFAを無効にする設定でも緊急の口座は必須のままである() {
+        UsernamePasswordAuthenticationToken authentication =
+                new UsernamePasswordAuthenticationToken("admin", "n/a", List.of());
+        mfaProperties.setEnabled(false);
+        assertTrue(service.isRequired(authentication));
+        mfaProperties.setRequiredForBreakGlass(false);
+        assertTrue(service.isRequired(authentication));
+        assertFalse(service.isRequired(new UsernamePasswordAuthenticationToken("user", "n/a", List.of())));
+    }
+
     @Test
     void 無点のıを含む別口座はbreakGlassとしてMFA登録の対象にしない() {
         // DOC-FINAL delta review P3-c: SecuritySessionApiController の TOTP 登録は isRequired を許可条件にする。

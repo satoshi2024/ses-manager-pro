@@ -206,7 +206,7 @@ public class GlobalControllerAdvice {
 
     /** 第二要素の規則。スライスでは存在しないためObjectProvider経由で取得し、未取得時は導線を出さない。 */
     @org.springframework.beans.factory.annotation.Autowired
-    private ObjectProvider<com.ses.service.security.MfaRequirementPolicy> mfaRequirementPolicyProvider;
+    private ObjectProvider<com.ses.service.security.SecondFactorAccess> secondFactorAccessProvider;
 
     /**
      * 「自分の安全の設定」の導線を出すか（今、認証アプリを使える主体だけ。ENT-AUTH-D D3）。到達の可否そのものは
@@ -214,9 +214,9 @@ public class GlobalControllerAdvice {
      */
     @ModelAttribute("securitySettingsAvailable")
     public boolean securitySettingsAvailable(Authentication authentication, HttpServletRequest request) {
-        com.ses.service.security.MfaRequirementPolicy policy =
-                mfaRequirementPolicyProvider == null ? null : mfaRequirementPolicyProvider.getIfAvailable();
-        return policy != null && policy.mayUseTotp(authentication, request);
+        com.ses.service.security.SecondFactorAccess access =
+                secondFactorAccessProvider == null ? null : secondFactorAccessProvider.getIfAvailable();
+        return access != null && access.mayUseTotp(authentication, request);
     }
 
     private boolean privacyMenuAllowed(Authentication authentication, com.ses.config.feature.Feature feature,

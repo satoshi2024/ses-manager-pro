@@ -22,11 +22,11 @@ import com.ses.service.security.AuthenticationSubjects;
 import com.ses.service.security.MfaAttemptService;
 import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaOverview;
-import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.MfaVerification;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecurityNotifier;
 import com.ses.service.security.StepUpService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -61,7 +61,7 @@ public class SecuritySessionApiController {
     private final PersistentSessionService persistentSessionService;
     private final MfaAttemptService mfaAttemptService;
     private final AuditLogService auditLogService;
-    private final MfaRequirementPolicy requirementPolicy;
+    private final SecondFactorAccess secondFactorAccess;
     private final AuthenticationAssuranceResolver assuranceResolver;
     private final SecondFactorLoginService secondFactorLoginService;
     private final StepUpService stepUpService;
@@ -78,7 +78,7 @@ public class SecuritySessionApiController {
                 session.getAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE));
         MfaSessionEvidence evidence = assuranceResolver.localEvidence(authentication, session);
         MfaOverview overview = mfaService.overview(userId);
-        return ApiResult.success(new MfaStatusResponse(requirementPolicy.mayUseTotp(authentication, request),
+        return ApiResult.success(new MfaStatusResponse(secondFactorAccess.mayUseTotp(authentication, request),
                 overview != null ? overview.configured() : mfaService.isConfigured(userId), pending, evidence != null,
                 evidence == null ? null : evidence.method().name(),
                 overview == null ? null : overview.enabledAt(),
@@ -103,12 +103,12 @@ public class SecuritySessionApiController {
                                                                    HttpServletResponse httpResponse) {
         requireEnrollmentAccess(authentication, httpRequest);
         Long userId = currentUserId();
-        mfaAttemptService.assertAllowed(userId, httpRequest);
+        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
         MfaSetupResponse response;
         try {
             response = mfaService.enable(userId, request.code());
         } catch (BusinessException e) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.ENABLE);
+            recordFailure(userId, httpRequest, SecondFactorOperation.ENABLE, lockedUntil);
             throw e;
         }
         auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/mfa/enable", 200,
@@ -127,13 +127,13 @@ public class SecuritySessionApiController {
                                      HttpServletResponse httpResponse) {
         requireMfaUser(authentication, httpRequest);
         Long userId = currentUserId();
-        mfaAttemptService.assertAllowed(userId, httpRequest);
+        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
         // 済んだ session は認証アプリの6桁だけを受ける（回復コードで session の強さを替えさせない。ENT-AUTH-D2 P3-6）
         boolean completed = assuranceResolver.localEvidence(authentication, httpRequest.getSession(false)) != null;
         MfaVerification verification = !completed ? mfaService.authenticate(userId, request.code())
                 : mfaService.verifyTotp(userId, request.code()) ? MfaVerification.TOTP : MfaVerification.REJECTED;
         if (!verification.accepted()) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.VERIFY);
+            recordFailure(userId, httpRequest, SecondFactorOperation.VERIFY, lockedUntil);
             throw BusinessException.of(401, "error.mfa.invalidCode");
         }
         if (verification == MfaVerification.RECOVERY_CODE) {
@@ -162,9 +162,9 @@ public class SecuritySessionApiController {
             throw BusinessException.of(403, "error.stepUp.recoverySession");
         }
         Long userId = currentUserId();
-        mfaAttemptService.assertAllowed(userId, httpRequest);
+        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
         if (!mfaService.verifyTotp(userId, request.code())) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.STEP_UP);
+            recordFailure(userId, httpRequest, SecondFactorOperation.STEP_UP, lockedUntil);
             throw BusinessException.of(401, "error.mfa.invalidCode");
         }
         auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/step-up", 200,
@@ -250,7 +250,7 @@ public class SecuritySessionApiController {
      * （break-glass管理者として指定する前に登録を済ませ、起動時検査を満たすため）。
      */
     private void requireMfaUser(Authentication authentication, HttpServletRequest request) {
-        if (!requirementPolicy.mayUseTotp(authentication, request)) {
+        if (!secondFactorAccess.mayUseTotp(authentication, request)) {
             throw BusinessException.of(403, "error.mfa.notRequired");
         }
     }
@@ -280,9 +280,11 @@ public class SecuritySessionApiController {
         return bootstrap ? "BOOTSTRAP_" + code : code;
     }
 
-    private void recordFailure(Long userId, HttpServletRequest request, SecondFactorOperation operation) {
+    /** @param lockedUntil 先払いで上限に達した時の、本人の確認を止める期限（達していなければnull） */
+    private void recordFailure(Long userId, HttpServletRequest request, SecondFactorOperation operation,
+                               LocalDateTime lockedUntil) {
         metrics.secondFactorFailed(operation);
-        LocalDateTime lockedUntil = mfaAttemptService.recordFailure(userId, request);
+        mfaAttemptService.recordFailure(userId, request);
         if (lockedUntil != null) {
             metrics.locked(AuthenticationMetrics.LockKind.SECOND_FACTOR);
             // パスワードを知る他人が本人の確認を止め続けられるため、本人に知らせる（B4）

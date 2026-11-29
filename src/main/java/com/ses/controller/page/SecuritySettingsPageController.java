@@ -1,6 +1,6 @@
 package com.ses.controller.page;
 
-import com.ses.service.security.MfaRequirementPolicy;
+import com.ses.service.security.SecondFactorAccess;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
@@ -18,12 +18,12 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 public class SecuritySettingsPageController {
 
-    private final ObjectProvider<MfaRequirementPolicy> requirementPolicy;
+    private final ObjectProvider<SecondFactorAccess> secondFactorAccess;
 
     @GetMapping("/security/settings")
     public String settings(Authentication authentication, HttpServletRequest request) {
-        MfaRequirementPolicy policy = requirementPolicy.getIfAvailable();
-        if (policy == null || !policy.mayUseTotp(authentication, request)) {
+        SecondFactorAccess access = secondFactorAccess.getIfAvailable();
+        if (access == null || !access.mayUseTotp(authentication, request)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         return "security/settings";
