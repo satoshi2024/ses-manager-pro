@@ -41,7 +41,8 @@ import java.util.stream.Collectors;
  *   <li>変更の理由は必須（500 文字以内。個人名・連絡先を書かない案内を画面に出す）。変更前・変更後の値を履歴（{@code CHANGED} の
  *       {@code condition_summary}。JSON。1行に入らない名単は増減を {@code CHANGED_DETAIL} の行へ続ける）に、理由を履歴の
  *       {@code reason} に残し、監査（{@code FEATURE_SETTING_CHANGED} と
- *       {@code FEATURE_SETTING_REASON}。失敗すれば rollback）にも残して、全ての管理者へ通知する（値は秘密ではない。log には入れない）。</li>
+ *       {@code FEATURE_SETTING_REASON}。失敗すれば rollback）にも残して、全ての管理者へ通知する（log には入れない）。個人情報の機能の設定は、
+ *       値と理由を個人情報の管理者だけに見せるため、監査には設定済みか否かと「理由は履歴の行にある」の印だけ、通知には設定の名前だけを書く。</li>
  *   <li>DB の源で開閉している時だけ変えられる（property の源では、書いても動きは変わらないため 409）。</li>
  * </ul>
  */
@@ -193,7 +194,7 @@ public class FeatureEnablementSettingChangeService {
         boolean privacy = privacySetting(settingKey);
         write.audit(context, "FEATURE_SETTING_CHANGED", row.getId(), auditState(settingKey, before, privacy),
                 auditState(settingKey, after, privacy));
-        write.auditReason(context, "FEATURE_SETTING_REASON", row.getId(), "setting", settingKey, reasonText);
+        write.auditReason(context, "FEATURE_SETTING_REASON", row.getId(), unit, "setting", settingKey, reasonText);
         context.markChanged(unit);
         write.finish(context);
         Object label = FeatureEnablementNotifier.text("featureEnablement.setting.label." + settingKey);

@@ -51,7 +51,8 @@ import java.util.UUID;
  *       {@code openUntil} を過ぎた開いている開放単位を先に {@code AUTO_CLOSED(SIGN_OFF_EXPIRED)} にする（review P2-2 (b)）。</li>
  *   <li>遷移ごとに履歴（追記専用）・監査（{@code recordDomainEventRequired}。method {@code FEAT_EN}）・INFO log
  *       {@code FEATURE_ENABLEMENT_EVENT} を1件ずつ書く（氏名を含めない）。監査の失敗は遷移ごと rollback する。管理者が書いた理由（開いた・
- *       閉じた・設定を変えた）は履歴の {@code reason} を正とし、監査にも全文を残す（{@link #auditReason}）。log には入れない。</li>
+ *       閉じた・設定を変えた）は履歴の {@code reason} を正とし、監査にも全文を残す（個人情報の機能は、監査に正文を書かず履歴の行にあることの
+ *       印だけ。{@link #auditReason}）。log には入れない。</li>
  *   <li>何かを書いた transaction は世代を1つ上げ、commit の後に snapshot を読み直す。</li>
  * </ul>
  */
@@ -59,6 +60,8 @@ import java.util.UUID;
 @Component
 public class FeatureEnablementWriteSupport {
 
+    /** 個人情報の機能の理由の監査の本文（正文は履歴の行にある）。 */
+    static final String AUDIT_REASON_IN_HISTORY = "{\"reason\":\"HISTORY\"}";
     /** 監査の理由の1行の長さ（{@code t_audit_log.after_state} は VARCHAR(255)）。 */
     static final int AUDIT_REASON_PART = 250;
 
@@ -283,7 +286,7 @@ public class FeatureEnablementWriteSupport {
                 "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + row.getState() + "\"}",
                 "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + newState + "\",\"reason\":\"" + reasonCode + "\"}");
         if (note != null) {
-            auditReason(context, "FEATURE_CLOSED_REASON", row.getId(), "feature", feature.name(), note);
+            auditReason(context, "FEATURE_CLOSED_REASON", row.getId(), feature, "feature", feature.name(), note);
         }
         context.markChanged(feature);
         if (!manual) {
@@ -439,9 +442,19 @@ public class FeatureEnablementWriteSupport {
     /**
      * 管理者が書いた理由を監査に残す（{@code t_audit_log.after_state} は VARCHAR(255) のため、長い理由は {@value #AUDIT_REASON_PART}
      * 文字ごとの行に分けて全文を残す。{@code before_state} に対象と何番目かを書く）。
+     *
+     * <p>個人情報の機能（{@code privacyUnit}）の理由は正文を書かず、「理由は履歴の行にある」の印（{@value #AUDIT_REASON_IN_HISTORY}）だけを
+     * 書く。監査の一覧と CSV は全ての管理者が読めるが、個人情報の機能の理由は個人情報の管理者だけに見せるため（正文は追記専用の履歴の行）。</p>
+     *
+     * @param unit 対象の開放単位（設定なら、その設定が効く開放単位）
      */
-    public void auditReason(WriteContext context, String applicationCode, Long referenceId, String targetName,
+    public void auditReason(WriteContext context, String applicationCode, Long referenceId, Feature unit, String targetName,
                             String targetKey, String reason) {
+        if (catalog.unit(unit).privacyUnit()) {
+            audit(context, applicationCode, referenceId, "{\"" + targetName + "\":\"" + targetKey + "\"}",
+                    AUDIT_REASON_IN_HISTORY);
+            return;
+        }
         List<String> parts = FeatureEnablementText.parts(FeatureEnablementText.singleLine(reason), AUDIT_REASON_PART);
         for (int i = 0; i < parts.size(); i++) {
             audit(context, applicationCode, referenceId, "{\"" + targetName + "\":\"" + targetKey + "\",\"part\":\""

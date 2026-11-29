@@ -179,10 +179,12 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         }
         write.audit(context, "FEATURE_OPENED", rowId,
                 "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + before.state().name() + "\"}",
-                "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + newState + "\",\"operation\":\""
-                        + command.operationFingerprint() + (configuration == null ? "" : "\",\"config\":\""
-                        + configuration.value()) + "\"}");
-        write.auditReason(context, "FEATURE_OPENED_REASON", rowId, "feature", feature.name(), reason);
+                // 個人情報の機能の操作の指紋は、設定の値の SHA-256 から作るため監査に書かない（監査は全ての管理者が読める。値の候補が少なく、
+                // 総当たりで分かる）。照合は書込みの transaction の中で済んでいる
+                "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + newState + (unit.privacyUnit() ? ""
+                        : "\",\"operation\":\"" + command.operationFingerprint()) + (configuration == null ? ""
+                        : "\",\"config\":\"" + configuration.value()) + "\"}");
+        write.auditReason(context, "FEATURE_OPENED_REASON", rowId, feature, "feature", feature.name(), reason);
         context.markChanged(feature);
         write.finish(context);
         write.notifier().notifyAdministrators(unit.restartRequired() ? "openedPendingRestart" : "opened",
