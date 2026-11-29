@@ -432,7 +432,9 @@ Resources:
       FileSystemTags:
         - Key: Name
           Value: !Sub ${AWS::StackName}-files
-      # 許可（Allow）は書かない。mount できるのは、IAM で許された主体だけになる。
+      # 許可（Allow）は書かない。mount できるのは、IAM で EFS の client の権限を許された主体だけになる（匿名の mount は拒まれる）。
+      # 同じ account の中で EFS の全ての権限を持つ管理者までは、この policy では止まらない。届くのは、EFS の security group が許す app の
+      # task だけである。
       FileSystemPolicy:
         Version: '2012-10-17'
         Statement:
@@ -463,8 +465,8 @@ Resources:
             Principal:
               AWS: '*'
             Action: elasticfilesystem:ClientRootAccess
-          # 下の一覧に無い role は、管理者の権限を持っていても file を mount できない。
-          # 条件の値が要求に無い時に app まで止めないよう、値がある時だけ判定する（無い時も IAM の許可と上の 3 つは効く）。
+          # 補助。aws:PrincipalArn は、EFS が file の操作で判定すると AWS の文書に書かれている条件ではないため、これだけに頼らない
+          # （判定されない時に app まで止めないよう、値がある時だけ判定する）。
           - Sid: DenyOtherRoles
             Effect: Deny
             Principal:

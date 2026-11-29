@@ -223,11 +223,13 @@ class CloudFormationSecurityTest {
                         "elasticfilesystem:ClientWrite", "elasticfilesystem:ClientRootAccess");
             }
             assertThat(statements.get("DenyRootAccess")).containsEntry("Action", "elasticfilesystem:ClientRootAccess");
+            // 補助の拒否。AWS が判定すると書いている条件ではないため、template も手順書も「管理者でも mount できない」とは書かない
             List<Object> roles = new ArrayList<>(List.of(data.resolve(Map.of("Fn::GetAtt", List.of("AppTaskRole", "Arn")))));
             if (!writer.isEmpty()) {
                 roles.add(writer);
             }
             assertThat(asMap(asMap(statements.get("DenyOtherRoles").get("Condition")).get("ArnNotEquals"))).isEqualTo(Map.of("aws:PrincipalArn", roles));
+            assertThat(data.template().text()).doesNotContain("管理者の権限を持っていても");
             assertThat(data.created("PrivacyTrustWriterAccessPoint")).isEqualTo(!writer.isEmpty());
         }
         CfnStack data = CfnFixtures.data(Map.of());
