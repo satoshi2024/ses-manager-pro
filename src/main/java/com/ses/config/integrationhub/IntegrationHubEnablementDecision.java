@@ -37,7 +37,7 @@ import java.util.regex.Pattern;
  *       {@link IntegrationHubProductionEnablementPolicy#violationList}（開いた時に残した指紋との照合は {@link
  *       IntegrationHubStoredFingerprints}。開く操作と、閉じている開放単位の画面の再評価では照合しない。ENT-FE-C2）、outbound の
  *       barrier の行の tenant の指紋（継続の条件。phase は問わない）と、開放の遷移の前提（{@code barrier.offRecorded}: phase が
- *       {@code OFF} で {@code NF05_OUTBOUND_OFF} の監査がある。申請・承認・{@code BOOT_PENDING} だけ。review P1-1）。</li>
+ *       {@code OFF} で {@code NF05_OUTBOUND_OFF} の監査がある。開く操作と {@code BOOT_PENDING} だけ。review P1-1）。</li>
  *   <li>起動の判定（{@link #decide}）: 開放状態が {@code OPEN}・{@code OPEN_PENDING_RESTART} で、全ての check が成り立つ時だけ開。
  *       {@code OPEN} は {@code STARTUP}（指紋だけ）、{@code OPEN_PENDING_RESTART} は {@code BOOT_PENDING}（OFF の記録も要る）で判定する
  *       （既に開いている outbound の再起動で OFF を要求しない）。</li>
