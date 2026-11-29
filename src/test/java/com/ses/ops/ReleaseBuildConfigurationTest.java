@@ -1,0 +1,145 @@
+package com.ses.ops;
+
+import org.junit.jupiter.api.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 納品する JAR（{@code mvn -Prelease package}）の作り方の静的検査（ENT-AWS-P01）。JAR の中身そのものは CI の
+ * {@code release-artifact-guard}（{@code scripts/release/release-artifact-guard.sh}）が開いて確かめる。
+ */
+class ReleaseBuildConfigurationTest {
+
+    @Test
+    void release_profileは開発用の資産を外し識別の印とcommitをMANIFESTに書く() throws Exception {
+        Element jar = plugin(releaseBuild(), "maven-jar-plugin");
+        Element configuration = child(jar, "configuration");
+
+        assertThat(texts(child(configuration, "excludes"), "exclude"))
+                .containsExactlyInAnyOrder("db/migration-dev/**", "application-dev.yml");
+        Element archive = child(configuration, "archive");
+        assertThat(child(archive, "addMavenDescriptor").getTextContent().strip()).isEqualTo("false");
+        Element entries = child(archive, "manifestEntries");
+        assertThat(child(entries, "SES-Release-Artifact").getTextContent().strip()).isEqualTo("true");
+        assertThat(child(entries, "SES-Product-Version").getTextContent().strip()).isEqualTo("${project.version}");
+        assertThat(child(entries, "SES-Product-Commit").getTextContent().strip()).isEqualTo("${release.commit}");
+        assertThat(property("release.commit")).as("git が無くても build できる既定").isEqualTo("unknown");
+    }
+
+    /** H2 は試験と開発だけで使う。release の JAR からは外し、既定の除外（lombok）も残す。 */
+    @Test
+    void release_profileはH2を外し既定の除外に足す() throws Exception {
+        Element excludes = child(child(plugin(releaseBuild(), "spring-boot-maven-plugin"), "configuration"), "excludes");
+
+        assertThat(excludes.getAttribute("combine.children")).as("既定の除外（lombok）を消さずに足す").isEqualTo("append");
+        assertThat(children(excludes, "exclude").stream().map(e -> text(e, "groupId") + ":" + text(e, "artifactId")))
+                .containsExactly("com.h2database:h2");
+    }
+
+    /** 本番の code は H2 の class を参照しない（release の JAR から H2 を外せる根拠の1つ）。 */
+    @Test
+    void 本番のclassと設定はH2を参照しない() throws IOException {
+        List<String> offenders = new ArrayList<>();
+        int scanned = 0;
+        try (Stream<Path> paths = Files.walk(Path.of("target", "classes"))) {
+            for (Path file : paths.filter(p -> p.toString().endsWith(".class")).toList()) {
+                scanned++;
+                String bytes = new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1);
+                if (bytes.contains("org/h2/") || bytes.contains("org.h2.") || bytes.contains("jdbc:h2")) {
+                    offenders.add(file.toString());
+                }
+            }
+        }
+        for (String name : List.of("application.yml", "application-prod.yml")) {
+            String text = Files.readString(Path.of("src", "main", "resources", name), StandardCharsets.UTF_8);
+            if (text.contains("org.h2.") || text.contains("jdbc:h2")) {
+                offenders.add(name);
+            }
+        }
+        assertThat(scanned).as("target/classes を読めていること").isGreaterThan(100);
+        assertThat(offenders).isEmpty();
+    }
+
+    /** 既定（開発・試験・CI の既存の job）の package は変えない。版は {@code -Drevision} で上書きできるが、既定は変えない。 */
+    @Test
+    void release_profileは明示した時だけ効き版の既定は変えない() throws Exception {
+        Element release = releaseProfile();
+
+        assertThat(child(release, "activation")).as("自動では有効にしない").isNull();
+        assertThat(text(project(), "version")).isEqualTo("${revision}");
+        assertThat(property("revision")).isEqualTo("1.0.0-SNAPSHOT");
+        Element defaultBuild = child(project(), "build");
+        assertThat(plugin(defaultBuild, "maven-jar-plugin")).as("既定の JAR の作り方は変えない").isNull();
+    }
+
+    private static Element releaseBuild() throws Exception {
+        return child(releaseProfile(), "build");
+    }
+
+    private static Element releaseProfile() throws Exception {
+        for (Element profile : children(child(project(), "profiles"), "profile")) {
+            if ("release".equals(text(profile, "id"))) {
+                return profile;
+            }
+        }
+        throw new AssertionError("pom.xml に profile release が無い");
+    }
+
+    private static Element project() throws Exception {
+        Document pom = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new File("pom.xml"));
+        return pom.getDocumentElement();
+    }
+
+    private static String property(String name) throws Exception {
+        return text(child(project(), "properties"), name);
+    }
+
+    private static Element plugin(Element build, String artifactId) {
+        for (Element plugin : children(child(build, "plugins"), "plugin")) {
+            if (artifactId.equals(text(plugin, "artifactId"))) {
+                return plugin;
+            }
+        }
+        return null;
+    }
+
+    private static List<String> texts(Element parent, String name) {
+        return children(parent, name).stream().map(element -> element.getTextContent().strip()).toList();
+    }
+
+    private static String text(Element parent, String name) {
+        Element element = child(parent, name);
+        return element == null ? null : element.getTextContent().strip();
+    }
+
+    private static Element child(Element parent, String name) {
+        List<Element> found = children(parent, name);
+        return found.isEmpty() ? null : found.get(0);
+    }
+
+    private static List<Element> children(Element parent, String name) {
+        List<Element> elements = new ArrayList<>();
+        NodeList nodes = parent.getChildNodes();
+        for (int i = 0; i < nodes.getLength(); i++) {
+            Node node = nodes.item(i);
+            if (node instanceof Element element && element.getTagName().equals(name)) {
+                elements.add(element);
+            }
+        }
+        return elements;
+    }
+}
