@@ -91,7 +91,7 @@ class ProductionSchemaVersionGuardTest {
 
         assertThat(result.ok()).isFalse();
         assertThat(result.problems()).anyMatch(problem -> problem.contains("未適用") && problem.contains("V203"));
-        assertThat(result.message()).contains("V203").contains("V202").contains("deploy-runbook.md");
+        assertThat(result.message()).contains("V203").contains("V202").contains("移行用のimageの migrate");
     }
 
     @Test
@@ -104,6 +104,22 @@ class ProductionSchemaVersionGuardTest {
         assertThat(ProductionSchemaVersionGuard.evaluate(List.of(
                 entry("203", MigrationState.SUCCESS),
                 entry(null, MigrationState.FAILED))).ok()).isFalse();
+    }
+
+    /** 企業の IT が読む文。移行用の image を指し、repository の中の手順（Maven の job・文書の path）を書かない（ENT-AWS-P2）。 */
+    @Test
+    void 起動を止める文は移行用のimageを指し内部の手順を書かない() throws Exception {
+        ProductionSchemaVersionGuard.Result result = ProductionSchemaVersionGuard.evaluate(List.of(
+                new ProductionSchemaVersionGuard.Entry("1", MigrationState.PENDING, "V1__x.sql"),
+                new ProductionSchemaVersionGuard.Entry(null, MigrationState.PENDING, "R__x.sql")));
+
+        assertThat(result.message()).contains("移行用のimageの migrate を実行し").contains("移行用のimageの migrate が未実行")
+                .doesNotContain(".kiro", "runbook", "mvn", "Flyway job");
+        for (String name : List.of("ProductionSchemaVersionGuard", "ProductionSchemaGuardConfiguration")) {
+            String code = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/ses/config/" + name + ".java"))
+                    .replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("//[^\\n]*", "");
+            assertThat(code).as("log と例外の文（注釈を除く）").doesNotContain(".kiro", "runbook", "mvn ", "専用Flyway job");
+        }
     }
 
     @Test

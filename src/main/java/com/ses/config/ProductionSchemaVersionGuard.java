@@ -113,7 +113,10 @@ public class ProductionSchemaVersionGuard implements SmartInitializingSingleton 
         }
     }
 
-    /** 判定結果。{@code problems} が空なら起動してよい。 */
+    /**
+     * 判定結果。{@code problems} が空なら起動してよい。文言は企業の IT が読むため、移行用の image の命令を指し、repository の中の
+     * 手順（deploy-runbook・Maven の job）は書かない。
+     */
     record Result(List<String> problems, String expectedVersion, String appliedVersion) {
 
         boolean ok() {
@@ -122,7 +125,7 @@ public class ProductionSchemaVersionGuard implements SmartInitializingSingleton 
 
         String message() {
             StringBuilder text = new StringBuilder("[schema guard] DBのschemaがartifactと一致しないため起動を中止します。")
-                    .append("専用Flyway jobの実行結果を確認してください（.kiro/specs/production-launch/deploy-runbook.md）。")
+                    .append("移行用のimageの migrate を実行し、その結果を確認してください。")
                     .append(" artifactの最新versioned migration=").append(expectedVersion == null ? "なし" : "V" + expectedVersion)
                     .append(", DBの成功済み最新version=").append(appliedVersion == null ? "なし" : "V" + appliedVersion)
                     .append(", 問題").append(problems.size()).append("件: ");
@@ -167,7 +170,7 @@ public class ProductionSchemaVersionGuard implements SmartInitializingSingleton 
                 // 未適用を許し、一度も適用されていないRepeatable（jobのlocations漏れ・job未実行）は起動を止める（review P2-2）。
                 if (!state.isApplied() && !appliedRepeatables.contains(entry.script())) {
                     problems.add("artifactのRepeatable migrationが一度も適用されていません"
-                            + "（専用Flyway jobのlocations漏れ、またはjob未実行）: " + entry.label());
+                            + "（移行用のimageの migrate が未実行、またはappと違う版のimageで実行した）: " + entry.label());
                 }
                 continue;
             }
@@ -190,7 +193,7 @@ public class ProductionSchemaVersionGuard implements SmartInitializingSingleton 
             }
         }
         if (!anyApplied) {
-            problems.add(0, "flyway_schema_historyに適用履歴がありません（専用Flyway jobが未実行、または接続先DBの誤り）");
+            problems.add(0, "flyway_schema_historyに適用履歴がありません（移行用のimageの migrate が未実行、または接続先DBの誤り）");
         }
         if (expected == null) {
             problems.add("artifactにversioned migrationがありません（locationsの設定を確認してください）");

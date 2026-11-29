@@ -13,8 +13,6 @@ dev-only 1 BOOT-INF/classes/com/ses/service/pwa/PwaUserContextService.class
 # 設定の注釈
 kiro 8 BOOT-INF/classes/application.yml
 kiro 4 BOOT-INF/classes/application-prod.yml
-# 起動を拒む文言（手順書の場所）
-kiro 1 BOOT-INF/classes/com/ses/config/ProductionSchemaVersionGuard$Result.class
 # migration の注釈。適用後は変えられない（Flyway の checksum）ため残る
 kiro 1 BOOT-INF/classes/db/migration/V105__engineer_self_service_v2.sql
 kiro 1 BOOT-INF/classes/db/migration/V14__engineer_sales_and_commission.sql
