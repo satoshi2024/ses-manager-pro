@@ -21,6 +21,7 @@ import com.ses.mapper.privacy.RetentionPolicyMapper;
 import com.ses.privacy.production.PrivacyAccessGuard.Capability;
 import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
 import com.ses.privacy.production.dsar.PrivacyDsarSettings;
+import com.ses.privacy.production.retention.hold.PrivacyHoldDecisions;
 import com.ses.privacy.production.retention.hold.PrivacyJournalStartupVerifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -86,7 +87,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     private static final String OIDC_PROVIDER_TYPE = "OIDC";
     /** 確認画面に出す今の状態の文言の key（{@code featureEnablement.information.} の後に続く）。 */
     public static final List<String> INFORMATION_KEYS = List.of("privacyAdministrators", "privacyAdministratorsUnknown",
-            "retentionPolicies", "retentionPoliciesUnknown");
+            "retentionPolicies", "retentionPoliciesUnknown", "unknownStarterAccepted");
     /** 有効な保存期間の規則の状態（{@code PrivacyPolicyRegistrationService} の {@code CURRENT}）。 */
     private static final String POLICY_STATUS_CURRENT = "CURRENT";
 
@@ -101,6 +102,8 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     private volatile PrivacyJournalStartupVerifier journalVerifier;
     /** 登録済みの保存期間の規則の件数（確認画面に出す。無ければ出さない）。 */
     private volatile RetentionPolicyMapper retentionPolicyMapper;
+    /** 保全の解除の規則（確認画面に出す。無ければ出さない）。 */
+    private volatile PrivacyHoldDecisions holdDecisions;
     /** 継続性 guard が NF07 の開放状態を DB から読む部品（無ければ従来どおり常に判定する）。 */
     private volatile PrivacyEnablementStateReader enablementStateReader;
 
@@ -151,6 +154,11 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     @Autowired(required = false)
     public void setRetentionPolicyMapper(RetentionPolicyMapper retentionPolicyMapper) {
         this.retentionPolicyMapper = retentionPolicyMapper;
+    }
+
+    @Autowired(required = false)
+    public void setHoldDecisions(PrivacyHoldDecisions holdDecisions) {
+        this.holdDecisions = holdDecisions;
     }
 
     @Autowired(required = false)
@@ -314,7 +322,8 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
 
     /**
      * 確認画面に出す今の状態: 個人情報の管理者の人数（必要な人数を添える。数えられなければその旨）と、保持・保全は登録済みの保存期間の
-     * 規則の件数。人数は条件と同じ照会で数える。
+     * 規則の件数、開始者の分からない保全の解除を認める設定ならその旨（配備の設定だけで緩められるため、開く人が気付けるように出す）。人数は条件と
+     * 同じ照会で数える。
      */
     @Override
     public List<FeatureOpeningInformation> openingInformation(Feature feature, FeatureEvaluationContext context) {
@@ -327,6 +336,10 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         RetentionPolicyMapper policies = retentionPolicyMapper;
         if (feature == Feature.NF07_RETENTION && policies != null) {
             information.add(retentionPolicies(policies));
+        }
+        PrivacyHoldDecisions decisions = holdDecisions;
+        if (feature == Feature.NF07_RETENTION && decisions != null && decisions.unknownStarterAccepted()) {
+            information.add(new FeatureOpeningInformation("unknownStarterAccepted", List.of()));
         }
         return information;
     }

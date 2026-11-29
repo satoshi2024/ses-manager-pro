@@ -11,11 +11,14 @@ import com.ses.privacy.production.retention.trust.PrivacyTrustSource;
 import com.ses.privacy.production.retention.trust.PrivacyTrustStructureState;
 import com.ses.service.AuditLogService;
 import io.micrometer.core.instrument.MeterRegistry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -36,10 +39,27 @@ import java.time.Clock;
 @EnableConfigurationProperties({PrivacyHoldProperties.class, PrivacyClockProperties.class})
 public class PrivacyHoldConfiguration {
 
+    private static final Logger log = LoggerFactory.getLogger(PrivacyHoldConfiguration.class);
+    /** prod で、開始者との分離を緩める設定を使わなかったことを示す固定コード。 */
+    static final String LOG_CODE_SEPARATION_IGNORED = "PRIVACY_HOLD_STARTER_SEPARATION_IGNORED";
+    /** prod で、開始者の分からない hold の解除を認める設定であることを示す固定コード。 */
+    static final String LOG_CODE_UNKNOWN_STARTER = "PRIVACY_HOLD_UNKNOWN_STARTER_ACCEPTED";
+
     @Bean
     public PrivacyHoldDecisions privacyHoldDecisions(PrivacyHoldProperties holdProperties,
-                                                     PrivacyClockProperties clockProperties) {
-        return new PrivacyHoldDecisions(holdProperties, clockProperties);
+                                                     PrivacyClockProperties clockProperties, Environment environment) {
+        // 発行者・承認者と開始者の分離は業務の中の人の分離なので、prod では配備の設定で緩められない（ENT-FE-C3b の P2-5）。dev・test は設定のまま
+        boolean production = environment.acceptsProfiles(Profiles.of("prod"));
+        PrivacyHoldDecisions decisions = new PrivacyHoldDecisions(holdProperties, clockProperties, production);
+        if (decisions.starterSeparationSettingIgnored()) {
+            log.warn("[privacy-hold] 保全の解除で、発行者・承認者と開始者を分ける規則を緩める設定は、本番では使いません（常に分けます）: "
+                    + "errorCode={}", LOG_CODE_SEPARATION_IGNORED);
+        }
+        if (production && decisions.unknownStarterAccepted()) {
+            log.warn("[privacy-hold] 開始者の分からない保全を、開始者との分離を判定せずに解除できる設定です: errorCode={}",
+                    LOG_CODE_UNKNOWN_STARTER);
+        }
+        return decisions;
     }
 
     @Bean

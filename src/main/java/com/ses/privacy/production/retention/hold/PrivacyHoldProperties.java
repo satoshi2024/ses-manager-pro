@@ -38,7 +38,10 @@ public class PrivacyHoldProperties {
     @Setter
     public static class Release {
 
-        /** 開始者が分かっている hold で、発行者・承認者を開始者と別の主体にするか（{@code REQUIRED}（既定） / {@code NOT_REQUIRED}）。 */
+        /**
+         * 開始者が分かっている hold で、発行者・承認者を開始者と別の主体にするか（{@code REQUIRED}（既定） / {@code NOT_REQUIRED}）。
+         * dev・test だけに効く。prod は常に {@code REQUIRED} で、緩める値は使わない（{@link PrivacyHoldDecisions}）。
+         */
         private String starterSeparation = "REQUIRED";
 
         /**
