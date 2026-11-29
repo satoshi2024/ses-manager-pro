@@ -1,19 +1,29 @@
 /**
- * 画面「機能の開放」（feature-enablement-console design §15.2・FE-RQ-011）。
+ * 画面「機能の開放」（feature-enablement-console design §15.2・FE-RQ-011、requirements §2 の D-11〜D-14。ENT-FE-C1）。
  *
- * - 一覧は DB の状態と実効値（閉じている理由）を分けて出す。条件は最後の評価の結果で、「再評価」は1件だけをその場で評価する
- *   （状態は変えない。1分に1回まで）。
- * - 自分の申請に承認・却下の button を出さず（API も 403）、署名日が今日より後の署名に確認の button を出さない。
- * - 署名者の氏名は一覧に出さず、署名の詳細だけに出す。digest は先頭 16 文字だけ。
- * - 規約: SES.csrf.header()、res.code === 200、Toast、閉鎖・取消しは Swal.fire で確かめる。同梱の library だけを使う。
+ * - 開くのも閉じるのも設定を変えるのも管理者1名。開く前に「内容の確認」（条件の検査の結果・関係する設定の値）を読み直して見せ、理由と
+ *   確認の印を付けて実行する。確かめた内容（版・操作の指紋）と違えば API が 409 を返すので、最新の内容を見せ直す。
+ * - 画面は業務の言葉だけを出す。機能・条件・理由の key や code は出さず、区分（guide）ごとの文「何が足りないか」「誰が何をすればよいか」
+ *   を出す（区分は API が返す。FeatureConditionGuide）。
+ * - 署名の tab は、署名を要する機能が残る間だけ使う。自分で登録した署名に確認の button を出さない。署名者の氏名は一覧に出さない。
+ * - 規約: SES.csrf.header()、res.code === 200、Toast、Swal.fire。文字は全て esc() を通す（html に埋める値は text に限る）。
  */
 const FeatureEnablement = (function () {
     'use strict';
 
     const API = '/api/feature-enablement';
-    const state = {catalog: null, units: [], signOffs: [], bundles: [], settings: [], requestsPage: 1, eventsPage: 1};
+    const REASON_MAX = 500;
+    const state = {catalog: null, units: [], signOffs: [], bundles: [], extensions: [], settings: [], eventsPage: 1};
     const SIGN_OFF_REASONS = ['DOCUMENT_MISMATCH', 'ROLE_MISMATCH', 'DATE_MISMATCH', 'REFERENCE_MISMATCH', 'OTHER'];
     const REVOKE_REASONS = ['DECISION_WITHDRAWN', 'DOCUMENT_ERROR', 'SECURITY_CONCERN', 'OTHER'];
+    /** 履歴の事象のうち、画面に名前を持つもの（それ以外は「その他の記録」）。 */
+    const EVENT_TYPES = ['OPENED', 'CLOSED', 'AUTO_CLOSED', 'RESTART_APPLIED', 'EVALUATION_UNVERIFIABLE',
+        'EVALUATION_RECOVERED', 'CHANGED', 'SUBGATE_OPENED', 'SUBGATE_CLOSED', 'REGISTERED', 'CONFIRMED', 'REJECTED',
+        'REVOKED', 'SUPERSEDED', 'EXPIRED', 'EXTENDED', 'REQUESTED', 'WITHDRAWN', 'CANCELLED', 'STALE', 'PURGED', 'OTHER'];
+    /** 開いているのに今は使えない理由のうち、画面に名前を持つもの（それ以外は「その他」）。 */
+    const EFFECTIVE_REASONS = ['snapshot.stale', 'master.closed', 'signoff.window.closed', 'evaluation.unverifiable',
+        'property.disabled', 'source.missing', 'runtime.unverifiable', 'nf05.boot.readFailed', 'nf05.boot.closed',
+        'nf05.boot.unverifiable', 'nf05.boot.safetyNet', 'nf05.boot.notRestarted', 'overlay', 'state', 'parent', 'other'];
     /**
      * 署名・組の確認・却下・取下げ・取消しの dialog の題と本文の key（操作ごとの完全な key。接頭辞に変数を連結しないため、
      * ComposedMessageKeyCoverageTest が key の有無を確かめられる）。
@@ -52,13 +62,13 @@ const FeatureEnablement = (function () {
         return t(prefix + code, code);
     }
 
-    function unitName(key, fallback) {
-        return t('featureEnablement.unitName.' + key, fallback || key);
+    function unitName(key) {
+        return t('featureEnablement.unitName.' + key);
     }
 
     // ---------------------------------------------------------------- 通信
 
-    function request(method, url, body) {
+    function ajax(method, url, body) {
         return new Promise(function (resolve, reject) {
             $.ajax({
                 url: url,
@@ -71,14 +81,27 @@ const FeatureEnablement = (function () {
                 if (res && res.code === 200) {
                     resolve(res.data);
                 } else {
-                    Toast.error((res && res.message) || t('featureEnablement.error.failed'));
                     reject(res);
                 }
             }).fail(function (xhr) {
-                const res = xhr.responseJSON;
-                Toast.error((res && res.message) || t('featureEnablement.error.failed'));
-                reject(res);
+                reject(xhr.responseJSON);
             });
+        });
+    }
+
+    /** 確認の dialog（画面の theme に合わせる）。 */
+    function dialog(options) {
+        return Swal.fire(Object.assign({}, SES.swal.themeConfig(), options));
+    }
+
+    function failed(res) {
+        Toast.error((res && res.message) || t('featureEnablement.error.failed'));
+    }
+
+    function request(method, url, body) {
+        return ajax(method, url, body).catch(function (res) {
+            failed(res);
+            throw res;
         });
     }
 
@@ -96,13 +119,12 @@ const FeatureEnablement = (function () {
                 if (res && res.code === 200) {
                     resolve(res.data);
                 } else {
-                    Toast.error((res && res.message) || t('featureEnablement.error.failed'));
+                    failed(res);
                     reject(res);
                 }
             }).fail(function (xhr) {
-                const res = xhr.responseJSON;
-                Toast.error((res && res.message) || t('featureEnablement.error.failed'));
-                reject(res);
+                failed(xhr.responseJSON);
+                reject(xhr.responseJSON);
             });
         });
     }
@@ -112,76 +134,9 @@ const FeatureEnablement = (function () {
     function loadAll() {
         return request('GET', API + '/catalog').then(function (catalog) {
             state.catalog = catalog;
-            return Promise.all([loadUnits(), loadRequests(state.requestsPage), loadSignOffs(), loadEvents(state.eventsPage),
-                loadSettings()]);
+            fillEventUnits();
+            return Promise.all([loadUnits(), loadSignOffs(), loadEvents(state.eventsPage), loadSettings()]);
         }).catch(function () { /* Toast で通知済み */ });
-    }
-
-    // ---------------------------------------------------------------- 設定（段階 B の FE-B03。承認は「申請」tab）
-
-    function loadSettings() {
-        return request('GET', API + '/settings').then(function (settings) {
-            state.settings = settings || [];
-            renderSettings();
-        });
-    }
-
-    function settingValue(value) {
-        return value ? '<code>' + esc(value) + '</code>' : '<span class="text-muted">' + esc(t('featureEnablement.setting.unset'))
-            + '</span>';
-    }
-
-    function renderSettings() {
-        const body = $('#featureEnablementSettings');
-        if (!state.settings.length) {
-            body.html('<tr><td colspan="6" class="text-center text-muted py-4">' + esc(t('featureEnablement.empty')) + '</td></tr>');
-            return;
-        }
-        body.html(state.settings.map(function (s) {
-            const decision = s.decisionConfirmed ? settingValue(s.decisionValue)
-                : '<span class="badge bg-secondary">' + esc(t('featureEnablement.setting.decisionMissing')) + '</span>';
-            const inventory = '<span class="badge ' + (s.inventoryConfirmed ? 'bg-success' : 'bg-secondary') + '">'
-                + esc(t(s.inventoryConfirmed ? 'featureEnablement.setting.inventoryConfirmed'
-                    : 'featureEnablement.setting.inventoryMissing')) + '</span>';
-            const pending = s.pendingRequestId
-                ? '#' + esc(s.pendingRequestId) + ' ' + settingValue(s.pendingValue)
-                + (s.pendingMine ? ' ' + esc(t('featureEnablement.request.mine')) : '') : '-';
-            const button = !s.pendingRequestId && !masterClosed()
-                ? '<button type="button" class="btn btn-sm btn-primary" data-fe-action="settingChange" data-key="' + esc(s.key)
-                + '">' + esc(t('featureEnablement.btn.requestSettingChange')) + '</button>' : '';
-            // property の源（dev の既定）では承認しても portal は配備の設定の値のまま（復審 rb-fe-b P3-5）
-            const notEffective = s.effective ? '' : '<div class="small text-warning mt-1">'
-                + esc(t('featureEnablement.setting.notEffective')) + '</div>';
-            return '<tr><td class="ps-3"><div>' + esc(t('featureEnablement.setting.label.' + s.key, s.key))
-                + '</div><div class="small text-muted"><code>' + esc(s.key) + '</code></div>' + notEffective + '</td>'
-                + '<td>' + settingValue(s.value) + (s.approvedAt ? '<div class="small text-muted">' + dateTime(s.approvedAt)
-                    + '</div>' : '') + '</td>'
-                + '<td>' + decision + '</td><td>' + inventory + '</td><td>' + pending + '</td>'
-                + '<td class="text-end pe-3">' + button + '</td></tr>';
-        }).join(''));
-    }
-
-    function requestSettingChange(key) {
-        const setting = state.settings.find(function (s) { return s.key === key; }) || {};
-        Swal.fire({
-            titleText: t('featureEnablement.confirm.setting.title', t('featureEnablement.setting.label.' + key, key)),
-            text: t('featureEnablement.confirm.setting.text'),
-            input: 'text',
-            inputValue: setting.decisionConfirmed && setting.decisionValue ? setting.decisionValue : '',
-            inputPlaceholder: t('featureEnablement.field.settingValue'),
-            inputAttributes: {maxlength: '100'},
-            showCancelButton: true,
-            confirmButtonText: t('featureEnablement.btn.requestSettingChange'),
-            cancelButtonText: t('featureEnablement.btn.cancel')
-        }).then(function (result) {
-            if (!result.isConfirmed) return;
-            const value = (result.value || '').trim();
-            request('POST', API + '/requests', {type: 'SETTING_CHANGE', target: key, value: value || null, reason: null})
-                .then(function () {
-                    Toast.success(t('featureEnablement.toast.settingRequested'));
-                    return Promise.all([loadSettings(), loadRequests(1)]);
-                }).catch(function () {});
-        });
     }
 
     function loadUnits() {
@@ -191,101 +146,191 @@ const FeatureEnablement = (function () {
         });
     }
 
-    function loadRequests(page) {
-        state.requestsPage = page || 1;
-        return request('GET', API + '/requests?page=' + state.requestsPage + '&size=20').then(function (data) {
-            renderRequests(data);
+    function loadSettings() {
+        return request('GET', API + '/settings').then(function (settings) {
+            state.settings = settings || [];
+            renderSettings();
         });
     }
 
     function loadSignOffs() {
-        return Promise.all([request('GET', API + '/sign-offs'), request('GET', API + '/sign-off-bundles')])
+        return Promise.all([request('GET', API + '/sign-offs'), request('GET', API + '/sign-off-bundles'),
+            request('GET', API + '/sign-off-extensions')])
             .then(function (results) {
                 state.signOffs = results[0] || [];
                 state.bundles = results[1] || [];
+                state.extensions = results[2] || [];
                 renderSignOffs();
                 renderBundles();
+                renderExtensions();
             });
     }
 
     function loadEvents(page) {
         state.eventsPage = page || 1;
         const params = new URLSearchParams({page: String(state.eventsPage), size: '20'});
-        const subjectType = $('#feEventSubjectType').val();
-        const subjectKey = ($('#feEventSubjectKey').val() || '').trim();
+        const unit = $('#feEventUnit').val();
+        const subjectType = unit ? 'FEATURE' : $('#feEventSubjectType').val();
         const from = $('#feEventFrom').val();
         const to = $('#feEventTo').val();
         if (subjectType) params.set('subjectType', subjectType);
-        if (subjectKey) params.set('subjectKey', subjectKey);
+        if (unit) params.set('subjectKey', unit);
         if (from) params.set('from', from);
         if (to) params.set('to', to);
         return request('GET', API + '/events?' + params.toString()).then(renderEvents).catch(function () {});
     }
 
-    // ---------------------------------------------------------------- 開放単位
+    /** 操作の後の読み直し（1つの失敗で他の表示を止めない）。 */
+    function reloadViews() {
+        return Promise.all([loadUnits(), loadSettings(), loadEvents(1)]).catch(function () {});
+    }
 
-    function stateBadge(unit) {
+    // ---------------------------------------------------------------- 条件と理由（業務の言葉）
+
+    /** 条件を区分ごとにまとめる（同じ区分の中で一番悪い結果を採る。警告だけの条件は分ける）。 */
+    function groupedChecks(evaluation) {
+        const rank = {SATISFIED: 0, NOT_APPLICABLE: 0, UNVERIFIABLE: 1, UNSATISFIED: 2};
+        const groups = [];
+        ((evaluation && evaluation.checks) || []).forEach(function (check) {
+            if (check.status === 'NOT_APPLICABLE') return;
+            const advisory = check.category === 'ADVISORY';
+            let group = groups.find(function (g) {
+                return g.guide === check.guide && g.unit === (check.guideUnit || null) && g.advisory === advisory;
+            });
+            if (!group) {
+                group = {guide: check.guide, unit: check.guideUnit || null, advisory: advisory, status: 'SATISFIED', validUntil: null};
+                groups.push(group);
+            }
+            if (rank[check.status] > rank[group.status]) group.status = check.status;
+            if (check.validUntil && (!group.validUntil || check.validUntil < group.validUntil)) group.validUntil = check.validUntil;
+        });
+        return groups;
+    }
+
+    /** 条件の文（何が足りないか・誰が何をすればよいか）。 */
+    function conditionText(group) {
+        const name = group.unit ? unitName(group.unit) : '';
+        if (group.status === 'UNVERIFIABLE') {
+            return {missing: t('featureEnablement.condition.unverifiable'), action: t('featureEnablement.condition.unverifiableAction')};
+        }
+        return {
+            missing: t('featureEnablement.conditionMissing.' + group.guide, name),
+            action: t('featureEnablement.conditionAction.' + group.guide, name)
+        };
+    }
+
+    function conditionsHtml(evaluation) {
+        if (!evaluation) {
+            return '<p class="text-muted small">' + esc(t('featureEnablement.notEvaluated')) + '</p>';
+        }
+        const badges = {SATISFIED: 'bg-success', UNSATISFIED: 'bg-danger', UNVERIFIABLE: 'bg-warning text-dark'};
+        const rows = groupedChecks(evaluation).map(function (group) {
+            const ok = group.status === 'SATISFIED';
+            const text = ok ? null : conditionText(group);
+            return '<li class="border-bottom border-secondary py-2" data-fe-condition="' + esc(group.guide)
+                + '" data-fe-status="' + esc(group.status) + '"><span class="badge '
+                + (group.advisory && !ok ? 'bg-warning text-dark' : badges[group.status]) + ' me-2">'
+                + esc(group.advisory && !ok ? t('featureEnablement.condition.advisory')
+                    : label('featureEnablement.checkStatus.', group.status)) + '</span>'
+                + esc(t('featureEnablement.conditionLabel.' + group.guide))
+                + (group.unit ? '<span class="text-muted"> ' + esc(unitName(group.unit)) + '</span>' : '')
+                + (group.validUntil ? '<div class="small text-muted">' + esc(t('featureEnablement.condition.validUntil', group.validUntil))
+                    + '</div>' : '')
+                + (ok ? '' : '<div class="small mt-1">' + esc(text.missing) + '</div><div class="small text-info">' + esc(text.action)
+                    + '</div>') + '</li>';
+        }).join('');
+        return '<ul class="list-unstyled text-start mb-0">' + rows + '</ul>'
+            + '<div class="small text-muted mt-1">' + esc(t('featureEnablement.condition.checkedAt')) + ' '
+            + dateTime(localTime(evaluation.evaluatedAt)) + '</div>';
+    }
+
+    /** UTC の時刻を利用者の時刻で出す（読めなければそのまま）。 */
+    function localTime(value) {
+        const date = value ? new Date(value) : null;
+        if (!date || isNaN(date.getTime())) return value;
+        const pad = n => String(n).padStart(2, '0');
+        return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' + pad(date.getHours())
+            + ':' + pad(date.getMinutes());
+    }
+
+    /** 閉じている理由の文（条件の不成立なら、何が足りないかを続ける）。 */
+    function closedReasonText(reasonKey, guide) {
+        if (!reasonKey) return '';
+        const text = t('featureEnablement.closedReason.' + reasonKey);
+        return guide ? text + ' ' + t('featureEnablement.conditionLabel.' + guide) : text;
+    }
+
+    function effectiveReasonText(code) {
+        let key = code;
+        if (code.indexOf('overlay.') === 0) key = 'overlay';
+        if (code.indexOf('state.') === 0) key = 'state';
+        if (code.indexOf('parent.') === 0) key = 'parent';
+        if (EFFECTIVE_REASONS.indexOf(key) < 0) key = 'other';
+        return t('featureEnablement.reason.' + key);
+    }
+
+    // ---------------------------------------------------------------- 機能の一覧
+
+    function stateCell(unit) {
         const classes = {
             OPEN: 'bg-success', OPEN_PENDING_RESTART: 'bg-warning text-dark', AUTO_CLOSED: 'bg-danger',
             MANUALLY_CLOSED: 'bg-secondary', CLOSED: 'bg-dark border border-secondary'
         };
-        let html = '<span class="badge ' + (classes[unit.state] || 'bg-secondary') + '">'
-            + esc(label('featureEnablement.state.', unit.state)) + '</span>';
-        if (unit.closedReason) {
-            html += '<div class="small text-muted mt-1"><code>' + esc(unit.closedReason) + '</code></div>';
-        }
         if (!unit.databaseManaged) {
-            html += '<div class="small text-muted mt-1">' + esc(t('featureEnablement.unit.propertyManaged')) + '</div>';
+            return '<span class="badge ' + (unit.effectiveOpen ? 'bg-success' : 'bg-dark border border-secondary') + '">'
+                + esc(unit.effectiveOpen ? t('featureEnablement.state.OPEN') : t('featureEnablement.state.CLOSED')) + '</span>'
+                + '<div class="small text-muted mt-1">' + esc(t('featureEnablement.unit.propertyManaged')) + '</div>';
+        }
+        if (unit.state === 'OPEN' && !unit.effectiveOpen) {
+            const reasons = (unit.closedReasons || []).map(function (code) {
+                return '<li>' + esc(effectiveReasonText(code)) + '</li>';
+            }).join('');
+            return '<span class="badge bg-warning text-dark">' + esc(t('featureEnablement.effective.paused')) + '</span>'
+                + (reasons ? '<ul class="small text-muted mb-0 ps-3 mt-1">' + reasons + '</ul>' : '');
+        }
+        let html = '<span class="badge ' + (classes[unit.state] || 'bg-secondary') + '" data-fe-state="' + esc(unit.state) + '">'
+            + esc(label('featureEnablement.state.', unit.state)) + '</span>';
+        if (unit.state !== 'OPEN' && unit.state !== 'OPEN_PENDING_RESTART' && unit.closedReasonKey) {
+            html += '<div class="small text-muted mt-1">' + esc(closedReasonText(unit.closedReasonKey, unit.closedReasonGuide)) + '</div>';
+        }
+        if (unit.openUntil) {
+            html += '<div class="small text-muted mt-1">' + esc(t('featureEnablement.unit.openUntil', unit.openUntil,
+                unit.signOffDaysRemaining)) + '</div>';
         }
         return html;
     }
 
-    function reasonLabel(code) {
-        const prefixes = ['snapshot.stale', 'master.closed', 'signoff.window.closed', 'evaluation.unverifiable',
-            'property.disabled', 'source.missing', 'runtime.unverifiable'];
-        if (prefixes.indexOf(code) >= 0) {
-            return t('featureEnablement.reason.' + code, code);
-        }
-        if (code.indexOf('overlay.') === 0) {
-            return t('featureEnablement.reason.overlay', code) + ' (' + code.substring('overlay.'.length) + ')';
-        }
-        if (code.indexOf('state.') === 0) {
-            return t('featureEnablement.reason.state', code) + ' (' + code.substring('state.'.length) + ')';
-        }
-        if (code.indexOf('parent.') === 0) {
-            return t('featureEnablement.reason.parent', code) + ' (' + code.split('.')[1] + ')';
-        }
-        if (code.indexOf('nf05.boot.') === 0) {
-            // NF05 の「この起動では閉」（feature-enablement-console design §9.2・§9.6）
-            return t('featureEnablement.reason.' + code, code);
-        }
-        return code;
-    }
-
-    function effectiveBadge(unit) {
-        if (unit.effectiveOpen) {
-            return '<span class="badge bg-success">' + esc(t('featureEnablement.effective.open')) + '</span>';
-        }
-        const reasons = (unit.closedReasons || []).map(function (code) {
-            return '<li>' + esc(reasonLabel(code)) + '</li>';
-        }).join('');
-        return '<span class="badge bg-secondary">' + esc(t('featureEnablement.effective.closed')) + '</span>'
-            + (reasons ? '<ul class="small text-muted mb-0 ps-3 mt-1">' + reasons + '</ul>' : '');
-    }
-
-    function evaluationSummary(evaluation) {
+    function conditionSummary(evaluation) {
         if (!evaluation) {
             return '<span class="text-muted small">' + esc(t('featureEnablement.notEvaluated')) + '</span>';
         }
-        return '<span class="small">' + esc(t('featureEnablement.evaluation.summary', evaluation.satisfied,
-                evaluation.failing, label('featureEnablement.purpose.', evaluation.purpose))) + '</span>'
-            + '<div class="small text-muted">' + dateTime(evaluation.evaluatedAt) + '</div>';
+        const missing = groupedChecks(evaluation).filter(function (group) {
+            return !group.advisory && group.status !== 'SATISFIED';
+        }).length;
+        return '<span class="small">' + esc(missing ? t('featureEnablement.condition.missingCount', missing)
+            : t('featureEnablement.condition.allMet')) + '</span>'
+            + '<div class="small text-muted">' + dateTime(localTime(evaluation.evaluatedAt)) + '</div>';
     }
 
     function masterClosed() {
         return state.units.some(function (unit) {
             return (unit.closedReasons || []).indexOf('master.closed') >= 0;
         });
+    }
+
+    function unitOf(key) {
+        return state.units.find(function (unit) { return unit.key === key; }) || null;
+    }
+
+    function parentSentence(unit) {
+        const parent = unit.parentKey ? unitOf(unit.parentKey) : null;
+        return parent && parent.state !== 'OPEN' && unit.state !== 'OPEN'
+            ? t('featureEnablement.unit.openParentFirst', unitName(unit.parentKey)) : '';
+    }
+
+    function button(action, key, style, textKey) {
+        return '<button type="button" class="btn btn-sm ' + style + '" data-fe-action="' + action + '" data-key="' + esc(key) + '">'
+            + esc(t(textKey)) + '</button>';
     }
 
     function renderUnits() {
@@ -295,103 +340,71 @@ const FeatureEnablement = (function () {
             return unit.databaseManaged;
         }));
         if (!state.units.length) {
-            body.html('<tr><td colspan="7" class="text-center text-muted py-4">' + esc(t('featureEnablement.empty')) + '</td></tr>');
+            body.html('<tr><td colspan="4" class="text-center text-muted py-4">' + esc(t('featureEnablement.empty')) + '</td></tr>');
             return;
         }
         body.html(state.units.map(function (unit) {
-            const requestable = unit.databaseManaged && ['CLOSED', 'AUTO_CLOSED', 'MANUALLY_CLOSED'].indexOf(unit.state) >= 0
-                && !unit.pendingRequest && !masterClosed();
+            const openable = unit.databaseManaged && ['CLOSED', 'AUTO_CLOSED', 'MANUALLY_CLOSED'].indexOf(unit.state) >= 0
+                && !masterClosed();
             const closable = unit.databaseManaged && (unit.state === 'OPEN' || unit.state === 'OPEN_PENDING_RESTART');
-            const pending = unit.pendingRequest
-                ? '#' + esc(unit.pendingRequest.id) + (unit.pendingRequest.mine ? ' ' + esc(t('featureEnablement.request.mine')) : '')
-                : '-';
-            const openUntil = unit.openUntil
-                ? esc(unit.openUntil) + '<div class="small text-muted">' + esc(t('featureEnablement.daysRemaining',
-                unit.signOffDaysRemaining)) + '</div>' : '-';
-            const buttons = ['<button type="button" class="btn btn-sm btn-outline-info" data-fe-action="detail" data-key="'
-            + esc(unit.key) + '">' + esc(t('featureEnablement.btn.detail')) + '</button>'];
+            const parent = parentSentence(unit);
+            const buttons = [button('detail', unit.key, 'btn-outline-info', 'featureEnablement.btn.detail')];
             if (unit.databaseManaged) {
-                buttons.push('<button type="button" class="btn btn-sm btn-outline-light" data-fe-action="evaluate" data-key="'
-                    + esc(unit.key) + '">' + esc(t('featureEnablement.btn.evaluate')) + '</button>');
+                buttons.push(button('evaluate', unit.key, 'btn-outline-light', 'featureEnablement.btn.evaluate'));
             }
-            if (requestable) {
-                buttons.push('<button type="button" class="btn btn-sm btn-primary" data-fe-action="request" data-key="'
-                    + esc(unit.key) + '">' + esc(t('featureEnablement.btn.request')) + '</button>');
-            }
-            if (closable) {
-                buttons.push('<button type="button" class="btn btn-sm btn-outline-danger" data-fe-action="close" data-key="'
-                    + esc(unit.key) + '">' + esc(t('featureEnablement.btn.close')) + '</button>');
-            }
-            return '<tr>'
-                + '<td class="ps-3"><div>' + esc(unitName(unit.key, unit.displayName)) + '</div><div class="small text-muted"><code>'
-                + esc(unit.key) + '</code>' + (unit.parentKey ? ' ← ' + esc(unit.parentKey) : '') + '</div></td>'
-                + '<td>' + stateBadge(unit) + '</td>'
-                + '<td>' + effectiveBadge(unit) + '</td>'
-                + '<td>' + pending + '</td>'
-                + '<td>' + openUntil + '</td>'
-                + '<td>' + evaluationSummary(unit.lastEvaluation) + '</td>'
+            if (openable) buttons.push(button('open', unit.key, 'btn-primary', 'featureEnablement.btn.open'));
+            if (closable) buttons.push(button('close', unit.key, 'btn-outline-danger', 'featureEnablement.btn.close'));
+            return '<tr data-fe-unit="' + esc(unit.key) + '">'
+                + '<td class="ps-3"><div>' + esc(unitName(unit.key)) + '</div>'
+                + (parent ? '<div class="small text-muted">' + esc(parent) + '</div>' : '') + '</td>'
+                + '<td>' + stateCell(unit) + '</td>'
+                + '<td>' + conditionSummary(unit.lastEvaluation) + '</td>'
                 + '<td class="text-end pe-3"><div class="d-inline-flex flex-wrap gap-1 justify-content-end">' + buttons.join('')
                 + '</div></td></tr>';
         }).join(''));
     }
 
-    function checksTable(evaluation) {
-        if (!evaluation) {
-            return '<p class="text-muted small">' + esc(t('featureEnablement.notEvaluated')) + '</p>';
-        }
-        const marks = {SATISFIED: '✓', NOT_APPLICABLE: '–', UNSATISFIED: '✗', UNVERIFIABLE: '?'};
-        const rows = evaluation.checks.map(function (check) {
-            return '<tr><td>' + esc(marks[check.status] || '?') + ' ' + esc(label('featureEnablement.checkStatus.', check.status))
-                + '</td><td><code>' + esc(check.code) + '</code>' + (check.detailCodes && check.detailCodes.length
-                    ? '<div class="small text-muted">' + esc(check.detailCodes.join(', ')) + '</div>' : '') + '</td><td>'
-                + esc(label('featureEnablement.category.', check.category)) + '</td><td>'
-                + esc(label('featureEnablement.scope.', check.scope)) + '</td><td>' + esc(check.validUntil || '-') + '</td></tr>';
-        }).join('');
-        return '<div class="small text-muted mb-2">' + dateTime(evaluation.evaluatedAt) + ' / '
-            + esc(label('featureEnablement.purpose.', evaluation.purpose)) + '</div>'
-            + '<div class="table-responsive"><table class="table table-dark table-sm align-middle"><thead><tr class="small text-muted">'
-            + '<th>' + esc(t('featureEnablement.detail.status')) + '</th><th>' + esc(t('featureEnablement.detail.code')) + '</th><th>'
-            + esc(t('featureEnablement.detail.category')) + '</th><th>' + esc(t('featureEnablement.detail.scope')) + '</th><th>'
-            + esc(t('featureEnablement.detail.validUntil')) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    // ---------------------------------------------------------------- 機能の説明（詳細と確認画面で共用）
+
+    function settingsHtml(settings) {
+        if (!settings || !settings.length) return '';
+        return '<h6 class="mt-3">' + esc(t('featureEnablement.detail.settings')) + '</h6><ul class="small text-start mb-0">'
+            + settings.map(function (s) {
+                return '<li>' + esc(t('featureEnablement.setting.label.' + s.key)) + ': ' + esc(visibleSinceText(s.value)) + '</li>';
+            }).join('') + '</ul>';
+    }
+
+    function childrenHtml(children) {
+        return children && children.length ? '<p class="small text-start mb-1">' + esc(t('featureEnablement.detail.childrenText',
+            children.map(unitName).join(t('featureEnablement.listSeparator')))) + '</p>' : '';
+    }
+
+    function aboutHtml(key) {
+        return '<p class="text-start mb-1">' + esc(t('featureEnablement.unitAbout.' + key)) + '</p>'
+            + '<p class="small text-muted text-start mb-2">' + esc(t('featureEnablement.unitImpact.' + key)) + '</p>';
     }
 
     function showDetail(key) {
         request('GET', API + '/units/' + encodeURIComponent(key)).then(function (detail) {
             const unit = detail.unit;
-            const signOffs = detail.signOffs.map(function (signOff) {
-                return '<tr><td><code>' + esc(signOff.kindCode) + '</code></td><td>'
-                    + esc(label('featureEnablement.kindClass.', signOff.kindClass)) + '</td><td>'
-                    + esc(label('featureEnablement.requiredStatus.', signOff.status)) + '</td><td>'
-                    + esc(signOff.signedOn || '-') + ' 〜 ' + esc(signOff.expiresOn || '-') + '</td><td>'
-                    + (signOff.daysRemaining === null || signOff.daysRemaining === undefined ? '-'
-                        : esc(t('featureEnablement.daysRemaining', signOff.daysRemaining))) + '</td><td>'
-                    + esc(signOff.bundleKind || '') + (signOff.conditionSetting ? ' ' + esc(t('featureEnablement.detail.conditional',
-                        signOff.conditionSetting)) : '') + '</td></tr>';
-            }).join('');
-            const keys = detail.keys.map(function (k) {
-                const presence = k.present === true ? t('featureEnablement.key.present')
-                    : k.present === false ? t('featureEnablement.key.missing') : t('featureEnablement.key.unknown');
-                return '<li><code>' + esc(k.name) + '</code>: ' + esc(presence) + '</li>';
-            }).join('');
-            const requests = detail.requests.map(function (r) {
-                return '<li>#' + esc(r.id) + ' ' + esc(label('featureEnablement.requestStatus.', r.status)) + ' '
-                    + dateTime(r.requestedAt) + (r.mine ? ' ' + esc(t('featureEnablement.request.mine')) : '') + '</li>';
-            }).join('');
-            $('#featureEnablementDetailTitle').text(unitName(unit.key, unit.displayName) + ' (' + unit.key + ')');
-            $('#featureEnablementDetailBody').html(
-                '<div class="row g-3 mb-3"><div class="col-md-6">' + stateBadge(unit) + '</div><div class="col-md-6">'
-                + effectiveBadge(unit) + '</div></div>'
-                + '<h6>' + esc(t('featureEnablement.detail.conditions')) + '</h6>' + checksTable(unit.lastEvaluation)
-                + '<h6 class="mt-3">' + esc(t('featureEnablement.detail.signOffs')) + '</h6>'
-                + '<div class="table-responsive"><table class="table table-dark table-sm align-middle"><tbody>' + signOffs
-                + '</tbody></table></div>'
-                + (keys ? '<h6 class="mt-3">' + esc(t('featureEnablement.detail.keys')) + '</h6><ul class="small">' + keys + '</ul>' : '')
-                + (detail.children.length ? '<h6 class="mt-3">' + esc(t('featureEnablement.detail.children')) + '</h6><p class="small">'
-                    + esc(detail.children.join(', ')) + '</p>' : '')
-                + (detail.subgates.length ? '<h6 class="mt-3">' + esc(t('featureEnablement.detail.subgates')) + '</h6><p class="small">'
-                    + esc(detail.subgates.join(', ')) + '</p>' : '')
-                + '<h6 class="mt-3">' + esc(t('featureEnablement.detail.requests')) + '</h6><ul class="small">'
-                + (requests || '<li>' + esc(t('featureEnablement.empty')) + '</li>') + '</ul>');
+            const parent = parentSentence(unit);
+            const subgates = (detail.subgates || []).map(function (code) {
+                return t('featureEnablement.subgateName.' + code);
+            }).join(t('featureEnablement.listSeparator'));
+            $('#featureEnablementDetailTitle').text(unitName(unit.key));
+            $('#featureEnablementDetailBody').html(aboutHtml(unit.key)
+                + '<div class="mb-3">' + stateCell(unit) + '</div>'
+                + (parent ? '<p class="small">' + esc(parent) + '</p>' : '')
+                + (detail.opened ? '<p class="small text-muted mb-1">' + esc(t('featureEnablement.detail.opened', detail.opened.openedBy))
+                    + ' ' + dateTime(detail.opened.openedAt) + '</p>' + (detail.opened.reason
+                        ? '<p class="small text-muted">' + esc(t('featureEnablement.detail.openReason')) + ': ' + esc(detail.opened.reason)
+                        + '</p>' : '') : '')
+                + '<h6>' + esc(t('featureEnablement.detail.conditions')) + '</h6>' + conditionsHtml(unit.lastEvaluation)
+                + settingsHtml(detail.settings)
+                + (detail.children.length ? '<h6 class="mt-3">' + esc(t('featureEnablement.detail.children')) + '</h6>'
+                    + childrenHtml(detail.children) : '')
+                + (subgates ? '<h6 class="mt-3">' + esc(t('featureEnablement.detail.subgates')) + '</h6><p class="small">'
+                    + esc(subgates) + '</p>' : ''));
             bootstrap.Modal.getOrCreateInstance(document.getElementById('featureEnablementDetailModal')).show();
         }).catch(function () {});
     }
@@ -403,45 +416,115 @@ const FeatureEnablement = (function () {
         }).catch(function () {});
     }
 
-    function requestOpen(key) {
-        Swal.fire({
-            titleText: t('featureEnablement.confirm.request.title', unitName(key)),
-            text: t('featureEnablement.confirm.request.text'),
-            input: 'textarea',
-            inputPlaceholder: t('featureEnablement.field.reasonOptional'),
-            inputAttributes: {maxlength: '500'},
+    // ---------------------------------------------------------------- 開く（内容の確認 → 理由と確認の印 → 実行）
+
+    function openUnit(key, notice) {
+        request('POST', API + '/units/' + encodeURIComponent(key) + '/open-preview').then(function (preview) {
+            showOpenDialog(key, preview, notice);
+        }).catch(function () {});
+    }
+
+    function showOpenDialog(key, preview, notice) {
+        const html = (notice ? '<div class="alert alert-warning small text-start" data-fe-open-notice>' + esc(notice) + '</div>' : '')
+            + aboutHtml(key) + childrenHtml(preview.children)
+            + (preview.restartRequired ? '<p class="small text-warning text-start">'
+                + esc(t('featureEnablement.open.restartRequired')) + '</p>' : '')
+            + '<h6 class="text-start">' + esc(t('featureEnablement.detail.conditions')) + '</h6>' + conditionsHtml(preview.evaluation)
+            + settingsHtml(preview.settings);
+        if (!preview.allowed) {
+            dialog({
+                titleText: t('featureEnablement.open.notReadyTitle', unitName(key)),
+                html: '<div class="alert alert-secondary small text-start">' + esc(preview.openable
+                    ? t('featureEnablement.open.notReady') : t('featureEnablement.open.alreadyOpen')) + '</div>' + html,
+                width: 720,
+                showConfirmButton: false,
+                showCancelButton: true,
+                cancelButtonText: t('featureEnablement.btn.closeDialog')
+            }).then(reloadViews);
+            return;
+        }
+        dialog({
+            titleText: t('featureEnablement.confirm.open.title', unitName(key)),
+            html: html + '<div class="mt-3 text-start"><label class="form-label small" for="feOpenReason">'
+                + esc(t('featureEnablement.field.openReason')) + '</label><textarea id="feOpenReason" rows="2" maxlength="' + REASON_MAX
+                + '" class="form-control" placeholder="' + esc(t('featureEnablement.field.openReasonHint')) + '"></textarea>'
+                + '<div class="form-text">' + esc(t('featureEnablement.field.noPersonalData')) + '</div></div>'
+                + '<div class="form-check mt-2 text-start"><input type="checkbox" class="form-check-input" id="feOpenAck">'
+                + '<label class="form-check-label small" for="feOpenAck">' + esc(t('featureEnablement.field.openAck')) + '</label></div>',
+            width: 720,
             showCancelButton: true,
-            confirmButtonText: t('featureEnablement.btn.request'),
-            cancelButtonText: t('featureEnablement.btn.cancel')
+            confirmButtonText: t('featureEnablement.btn.open'),
+            cancelButtonText: t('featureEnablement.btn.cancel'),
+            preConfirm: function () {
+                const reason = ($('#feOpenReason').val() || '').trim();
+                if (!reason) {
+                    Swal.showValidationMessage(esc(t('featureEnablement.field.openReason')));
+                    return false;
+                }
+                if (!$('#feOpenAck').prop('checked')) {
+                    Swal.showValidationMessage(esc(t('featureEnablement.field.ackRequired')));
+                    return false;
+                }
+                return reason;
+            }
         }).then(function (result) {
             if (!result.isConfirmed) return;
-            request('POST', API + '/requests', {type: 'OPEN', target: key, reason: result.value || null}).then(function () {
-                Toast.success(t('featureEnablement.toast.requested'));
-                return Promise.all([loadUnits(), loadRequests(1)]);
-            }).catch(function () {});
+            executeOpen(key, preview, result.value);
         });
     }
+
+    function executeOpen(key, preview, reason) {
+        ajax('POST', API + '/units/' + encodeURIComponent(key) + '/open', {
+            expectedVersion: preview.version, operationFingerprint: preview.operationFingerprint, reason: reason, acknowledged: true
+        }).then(function (opened) {
+            const pending = opened && opened.state === 'OPEN_PENDING_RESTART';
+            dialog({
+                icon: 'success',
+                titleText: t('featureEnablement.open.doneTitle', unitName(key)),
+                text: pending ? t('featureEnablement.open.donePending') : t('featureEnablement.open.done'),
+                confirmButtonText: t('featureEnablement.btn.closeDialog')
+            });
+            return reloadViews();
+        }).catch(function (res) {
+            const kind = res && res.data ? res.data.kind : null;
+            if (kind === 'CONTENT_CHANGED') {
+                openUnit(key, t('featureEnablement.open.contentChanged'));
+            } else if (kind === 'CONDITIONS_UNSATISFIED') {
+                openUnit(key, t('featureEnablement.open.conditionsChanged'));
+            } else {
+                failed(res);
+            }
+            return reloadViews();
+        });
+    }
+
+    // ---------------------------------------------------------------- 閉じる
 
     function closeUnit(key) {
-        // 閉鎖の警告（例: NF01 二者確認は二者確認を含む有効な template の件数。FE-B01）は詳細の API から読む。読めなくても閉鎖はできる
+        // 閉鎖の警告（例: 二者確認を含む有効なテンプレートの件数）と、閉鎖に添える版は詳細の API から読む
         request('GET', API + '/units/' + encodeURIComponent(key)).then(function (detail) {
-            confirmClose(key, (detail && detail.closeWarnings) || []);
-        }).catch(function () {
-            confirmClose(key, []);
-        });
+            confirmClose(key, detail);
+        }).catch(function () {});
     }
 
-    function confirmClose(key, warnings) {
+    function confirmClose(key, detail) {
         const options = {};
         (state.catalog ? state.catalog.manualCloseReasons : []).forEach(function (code) {
             options[code] = label('featureEnablement.closeReason.', code);
         });
-        const warningText = warnings.map(function (warning) {
+        const warningText = (detail.closeWarnings || []).map(function (warning) {
             return t('featureEnablement.closeWarning.' + warning.code, warning.count);
         }).join(' ');
-        Swal.fire({
+        const openChildren = (detail.children || []).filter(function (child) {
+            const unit = unitOf(child);
+            return unit && (unit.state === 'OPEN' || unit.state === 'OPEN_PENDING_RESTART');
+        });
+        dialog({
             titleText: t('featureEnablement.confirm.close.title', unitName(key)),
-            text: t('featureEnablement.confirm.close.text') + (warningText ? ' ' + warningText : ''),
+            text: t('featureEnablement.confirm.close.text')
+                + (openChildren.length ? ' ' + t('featureEnablement.confirm.close.children',
+                    openChildren.map(unitName).join(t('featureEnablement.listSeparator'))) : '')
+                + (warningText ? ' ' + warningText : ''),
             icon: 'warning',
             input: 'select',
             inputOptions: options,
@@ -455,106 +538,161 @@ const FeatureEnablement = (function () {
             }
         }).then(function (result) {
             if (!result.isConfirmed) return;
-            request('POST', API + '/units/' + encodeURIComponent(key) + '/close', {reason: result.value}).then(function () {
+            request('POST', API + '/units/' + encodeURIComponent(key) + '/close',
+                {expectedVersion: detail.version, reason: result.value}).then(function () {
                 Toast.success(t('featureEnablement.toast.closed'));
-                return Promise.all([loadUnits(), loadRequests(1)]);
-            }).catch(function () {});
+            }).catch(function () {}).then(reloadViews);
         });
     }
 
-    // ---------------------------------------------------------------- 申請
+    // ---------------------------------------------------------------- 設定（管理者1名が値を確かめて変える）
 
-    function renderRequests(data) {
-        const body = $('#featureEnablementRequests');
-        const records = (data && data.records) || [];
-        if (!records.length) {
-            body.html('<tr><td colspan="9" class="text-center text-muted py-4">' + esc(t('featureEnablement.empty')) + '</td></tr>');
-        } else {
-            body.html(records.map(function (r) {
-                const buttons = [];
-                if (r.status === 'PENDING') {
-                    if (r.mine) {
-                        buttons.push('<button type="button" class="btn btn-sm btn-outline-secondary" data-fe-action="withdraw" data-id="'
-                            + esc(r.id) + '" data-version="' + esc(r.version) + '">' + esc(t('featureEnablement.btn.withdraw')) + '</button>');
-                    } else {
-                        buttons.push('<button type="button" class="btn btn-sm btn-success" data-fe-action="approve" data-id="'
-                            + esc(r.id) + '" data-version="' + esc(r.version) + '">' + esc(t('featureEnablement.btn.approve')) + '</button>');
-                        buttons.push('<button type="button" class="btn btn-sm btn-outline-danger" data-fe-action="reject" data-id="'
-                            + esc(r.id) + '" data-version="' + esc(r.version) + '">' + esc(t('featureEnablement.btn.reject')) + '</button>');
-                    }
-                }
-                return '<tr><td class="ps-3">#' + esc(r.id) + '</td><td>' + esc(label('featureEnablement.requestType.', r.type))
-                    + '</td><td><code>' + esc(r.target) + '</code>' + (r.proposedValue ? '<div class="small text-muted">'
-                        + esc(r.proposedValue) + '</div>' : '') + '</td><td>' + esc(label('featureEnablement.requestStatus.', r.status))
-                    + '</td><td>#' + esc(r.requestedBy) + (r.mine ? ' ' + esc(t('featureEnablement.request.mine')) : '') + '</td><td>'
-                    + dateTime(r.requestedAt) + '</td><td>' + dateTime(r.expiresAt) + '</td><td class="small text-muted text-break">'
-                    + esc(r.conditionSummary || '') + '</td><td class="text-end pe-3"><div class="d-inline-flex gap-1">'
-                    + buttons.join('') + '</div></td></tr>';
-            }).join(''));
+    /** 公開範囲の値（offset 付きの日時）を日本時間の表示にする（未設定・読めない値は文で出す）。 */
+    function visibleSinceText(value) {
+        if (!value) return t('featureEnablement.setting.unset');
+        const local = toJstInput(value);
+        return local ? t('featureEnablement.setting.jst', local.replace('T', ' ')) : t('featureEnablement.setting.unreadable');
+    }
+
+    /** offset 付きの日時 → 日本時間の入力欄の値（YYYY-MM-DDTHH:mm）。読めなければ空。 */
+    function toJstInput(value) {
+        const date = value ? new Date(value) : null;
+        if (!date || isNaN(date.getTime())) return '';
+        return new Date(date.getTime() + 9 * 60 * 60 * 1000).toISOString().substring(0, 16);
+    }
+
+    function renderSettings() {
+        const body = $('#featureEnablementSettings');
+        if (!state.settings.length) {
+            body.html('<tr><td colspan="4" class="text-center text-muted py-4">' + esc(t('featureEnablement.empty')) + '</td></tr>');
+            return;
         }
-        renderPager('#featureEnablementRequestsPager', data, 'requests');
+        body.html(state.settings.map(function (s) {
+            const changeButton = masterClosed() ? '' : button('settingChange', s.key, 'btn-primary',
+                'featureEnablement.btn.changeSetting');
+            // property の源（dev の既定）では変えても portal は配備の設定の値のまま（復審 rb-fe-b P3-5）
+            const notEffective = s.effective ? '' : '<div class="small text-warning mt-1">'
+                + esc(t('featureEnablement.setting.notEffective')) + '</div>';
+            return '<tr><td class="ps-3"><div>' + esc(t('featureEnablement.setting.label.' + s.key)) + '</div>'
+                + '<div class="small text-muted">' + esc(unitName(s.unitKey)) + '</div>' + notEffective + '</td>'
+                + '<td>' + esc(visibleSinceText(s.value)) + '</td>'
+                + '<td class="small text-muted">' + (s.changedAt ? dateTime(s.changedAt) + ' ' + esc(t('featureEnablement.actor.user',
+                    s.changedBy)) : '-') + '</td>'
+                + '<td class="text-end pe-3">' + changeButton + '</td></tr>';
+        }).join(''));
     }
 
-    function approve(id, version) {
-        Swal.fire({
-            titleText: t('featureEnablement.confirm.approve.title', id),
-            text: t('featureEnablement.confirm.approve.text'),
-            input: 'textarea',
-            inputPlaceholder: t('featureEnablement.field.reasonOptional'),
-            inputAttributes: {maxlength: '500'},
+    function changeSetting(key) {
+        const setting = state.settings.find(function (s) { return s.key === key; }) || {};
+        dialog({
+            titleText: t('featureEnablement.setting.changeTitle', t('featureEnablement.setting.label.' + key)),
+            html: '<p class="small text-start">' + esc(t('featureEnablement.setting.changeHelp')) + '</p>'
+                + '<label class="form-label small" for="feSettingValue">' + esc(t('featureEnablement.field.settingValue')) + '</label>'
+                + '<input type="datetime-local" id="feSettingValue" class="form-control" value="' + esc(toJstInput(setting.value)) + '">',
             showCancelButton: true,
-            confirmButtonText: t('featureEnablement.btn.approve'),
-            cancelButtonText: t('featureEnablement.btn.cancel')
-        }).then(function (result) {
-            if (!result.isConfirmed) return;
-            request('POST', API + '/requests/' + id + '/approve', {expectedVersion: version, reason: result.value || null})
-                .then(function () {
-                    Toast.success(t('featureEnablement.toast.approved'));
-                }).catch(function () {}).then(refreshAfterDecision);
-        });
-    }
-
-    function reject(id, version) {
-        Swal.fire({
-            titleText: t('featureEnablement.confirm.reject.title', id),
-            input: 'textarea',
-            inputPlaceholder: t('featureEnablement.field.rejectReason'),
-            inputAttributes: {maxlength: '500'},
-            showCancelButton: true,
-            confirmButtonColor: '#dc3545',
-            confirmButtonText: t('featureEnablement.btn.reject'),
+            confirmButtonText: t('featureEnablement.btn.next'),
             cancelButtonText: t('featureEnablement.btn.cancel'),
-            inputValidator: function (value) {
-                return value && value.trim() ? undefined : t('featureEnablement.field.rejectReason');
+            preConfirm: function () {
+                const value = ($('#feSettingValue').val() || '').trim();
+                return {value: value ? value.substring(0, 16) + ':00+09:00' : null};
             }
         }).then(function (result) {
             if (!result.isConfirmed) return;
-            request('POST', API + '/requests/' + id + '/reject', {expectedVersion: version, reason: result.value}).then(function () {
-                Toast.success(t('featureEnablement.toast.rejected'));
-            }).catch(function () {}).then(refreshAfterDecision);
+            request('POST', API + '/settings/' + encodeURIComponent(key) + '/preview', {value: result.value.value})
+                .then(function (preview) {
+                    confirmSetting(key, preview);
+                }).catch(function () {});
         });
     }
 
-    function withdraw(id, version) {
-        Swal.fire({
-            titleText: t('featureEnablement.confirm.withdraw.title', id),
+    function confirmSetting(key, preview) {
+        const widen = preview.direction === 'WIDEN';
+        dialog({
+            titleText: t('featureEnablement.setting.confirmTitle', t('featureEnablement.setting.label.' + key)),
+            icon: widen ? 'warning' : 'question',
+            html: '<div class="alert ' + (widen ? 'alert-danger fw-bold' : 'alert-secondary') + ' text-start" data-fe-direction="'
+                + esc(preview.direction) + '">' + esc(widen ? t('featureEnablement.setting.widen') : t('featureEnablement.setting.narrow'))
+                + '</div><dl class="row text-start mb-0"><dt class="col-4">' + esc(t('featureEnablement.setting.before'))
+                + '</dt><dd class="col-8">' + esc(visibleSinceText(preview.before)) + '</dd><dt class="col-4">'
+                + esc(t('featureEnablement.setting.after')) + '</dt><dd class="col-8">' + esc(visibleSinceText(preview.after)) + '</dd></dl>'
+                + '<div class="form-check mt-2 text-start"><input type="checkbox" class="form-check-input" id="feSettingAck">'
+                + '<label class="form-check-label small" for="feSettingAck">' + esc(t('featureEnablement.field.settingAck'))
+                + '</label></div>',
             showCancelButton: true,
-            confirmButtonText: t('featureEnablement.btn.withdraw'),
-            cancelButtonText: t('featureEnablement.btn.cancel')
+            confirmButtonColor: widen ? '#dc3545' : undefined,
+            confirmButtonText: t('featureEnablement.btn.changeSetting'),
+            cancelButtonText: t('featureEnablement.btn.cancel'),
+            preConfirm: function () {
+                if (!$('#feSettingAck').prop('checked')) {
+                    Swal.showValidationMessage(esc(t('featureEnablement.field.ackRequired')));
+                    return false;
+                }
+                return true;
+            }
         }).then(function (result) {
             if (!result.isConfirmed) return;
-            request('POST', API + '/requests/' + id + '/withdraw', {expectedVersion: version}).then(function () {
-                Toast.success(t('featureEnablement.toast.withdrawn'));
-            }).catch(function () {}).then(refreshAfterDecision);
+            request('PUT', API + '/settings/' + encodeURIComponent(key),
+                {expectedVersion: preview.version, value: preview.after, acknowledged: true}).then(function () {
+                Toast.success(t('featureEnablement.toast.settingChanged'));
+            }).catch(function () {}).then(reloadViews);
         });
     }
 
+    // ---------------------------------------------------------------- 署名・組・延長（署名を要する機能が残る間だけ）
+
     function refreshAfterDecision() {
-        return Promise.all([loadUnits(), loadRequests(state.requestsPage), loadSignOffs(), loadSettings()])
-            .catch(function () {});
+        return Promise.all([loadUnits(), loadSignOffs(), loadSettings()]).catch(function () {});
     }
 
-    // ---------------------------------------------------------------- 署名・組
+    function renderExtensions() {
+        const body = $('#featureEnablementExtensions');
+        if (!state.extensions.length) {
+            body.html('<tr><td colspan="6" class="text-center text-muted py-4">' + esc(t('featureEnablement.empty')) + '</td></tr>');
+            return;
+        }
+        body.html(state.extensions.map(function (r) {
+            const buttons = [];
+            if (r.status === 'PENDING') {
+                if (r.mine) {
+                    buttons.push(actionButton('extensionWithdraw', r, 'btn-outline-secondary', 'featureEnablement.btn.withdraw'));
+                } else {
+                    buttons.push(actionButton('extensionApprove', r, 'btn-success', 'featureEnablement.btn.approve'));
+                    buttons.push(actionButton('extensionReject', r, 'btn-outline-danger', 'featureEnablement.btn.reject'));
+                }
+            }
+            return '<tr><td class="ps-3">' + esc(r.target.replace('signoff:', '#')) + '</td><td>' + esc(r.proposedValue || '-') + '</td><td>'
+                + esc(label('featureEnablement.requestStatus.', r.status)) + '</td><td>' + esc(t('featureEnablement.actor.user', r.requestedBy))
+                + (r.mine ? ' ' + esc(t('featureEnablement.request.mine')) : '') + '</td><td>' + dateTime(r.expiresAt)
+                + '</td><td class="text-end pe-3"><div class="d-inline-flex gap-1">' + buttons.join('') + '</div></td></tr>';
+        }).join(''));
+    }
+
+    function decideExtension(action, id, version) {
+        const url = API + '/sign-off-extensions/' + id + '/';
+        const reject = action === 'extensionReject';
+        const approve = action === 'extensionApprove';
+        dialog({
+            titleText: approve ? t('featureEnablement.confirm.approve.title', id) : reject
+                ? t('featureEnablement.confirm.reject.title', id) : t('featureEnablement.confirm.withdraw.title', id),
+            input: reject ? 'textarea' : undefined,
+            inputPlaceholder: reject ? t('featureEnablement.field.rejectReason') : undefined,
+            inputAttributes: reject ? {maxlength: String(REASON_MAX)} : undefined,
+            showCancelButton: true,
+            confirmButtonText: approve ? t('featureEnablement.btn.approve') : reject ? t('featureEnablement.btn.reject')
+                : t('featureEnablement.btn.withdraw'),
+            cancelButtonText: t('featureEnablement.btn.cancel'),
+            inputValidator: reject ? function (value) {
+                return value && value.trim() ? undefined : t('featureEnablement.field.rejectReason');
+            } : undefined
+        }).then(function (result) {
+            if (!result.isConfirmed) return;
+            request('POST', url + (approve ? 'approve' : reject ? 'reject' : 'withdraw'),
+                {expectedVersion: version, reason: reject ? result.value : null}).then(function () {
+                Toast.success(approve ? t('featureEnablement.toast.approved') : reject ? t('featureEnablement.toast.reject')
+                    : t('featureEnablement.toast.withdraw'));
+            }).catch(function () {}).then(refreshAfterDecision);
+        });
+    }
 
     function kindOf(code) {
         return state.catalog ? state.catalog.kinds.find(function (kind) { return kind.code === code; }) : null;
@@ -691,7 +829,7 @@ const FeatureEnablement = (function () {
         (reasons || []).forEach(function (code) {
             options[code] = label('featureEnablement.signOffReason.', code);
         });
-        const dialog = {
+        const options_ = {
             titleText: t(dialogKeys.title, id),
             text: t(dialogKeys.text),
             icon: action === 'revoke' ? 'warning' : 'question',
@@ -700,15 +838,15 @@ const FeatureEnablement = (function () {
             cancelButtonText: t('featureEnablement.btn.cancel')
         };
         if (reasons) {
-            dialog.input = 'select';
-            dialog.inputOptions = options;
-            dialog.inputPlaceholder = t('featureEnablement.field.reasonCode');
-            dialog.inputValidator = function (value) {
+            options_.input = 'select';
+            options_.inputOptions = options;
+            options_.inputPlaceholder = t('featureEnablement.field.reasonCode');
+            options_.inputValidator = function (value) {
                 return value ? undefined : t('featureEnablement.field.reasonCode');
             };
-            dialog.confirmButtonColor = '#dc3545';
+            options_.confirmButtonColor = '#dc3545';
         }
-        Swal.fire(dialog).then(function (result) {
+        dialog(options_).then(function (result) {
             if (!result.isConfirmed) return;
             request('POST', API + base + id + '/' + action, {expectedVersion: version, reason: result.value || null})
                 .then(function () {
@@ -718,7 +856,7 @@ const FeatureEnablement = (function () {
     }
 
     function extend(id) {
-        Swal.fire({
+        dialog({
             titleText: t('featureEnablement.confirm.extend.title', id),
             text: t('featureEnablement.confirm.extend.text'),
             input: 'date',
@@ -732,7 +870,7 @@ const FeatureEnablement = (function () {
             if (!result.isConfirmed) return;
             request('POST', API + '/sign-offs/' + id + '/extend', {newExpiresOn: result.value}).then(function () {
                 Toast.success(t('featureEnablement.toast.extensionRequested'));
-                return loadRequests(1);
+                return loadSignOffs();
             }).catch(function () {});
         });
     }
@@ -889,20 +1027,47 @@ const FeatureEnablement = (function () {
 
     // ---------------------------------------------------------------- 履歴と頁
 
+    function fillEventUnits() {
+        const select = $('#feEventUnit');
+        if (!state.catalog || select.find('option').length > 1) return;
+        select.append(state.catalog.units.map(function (unit) {
+            return '<option value="' + esc(unit.key) + '">' + esc(unitName(unit.key)) + '</option>';
+        }).join(''));
+    }
+
+    function eventSubject(e) {
+        if (e.subjectType === 'FEATURE') return unitName(e.subjectKey);
+        if (e.subjectType === 'SETTING') return t('featureEnablement.setting.label.' + e.subjectKey);
+        if (e.subjectType === 'SUBGATE') return t('featureEnablement.subgateName.' + e.subjectKey);
+        return e.subjectId ? '#' + e.subjectId : '-';
+    }
+
+    function eventTransition(e) {
+        if (e.subjectType === 'SETTING' && e.detail) {
+            const change = /^before=(.*);after=(.*)$/.exec(e.detail);
+            return change ? visibleSinceText(change[1] === '-' ? null : change[1]) + ' → '
+                + visibleSinceText(change[2] === '-' ? null : change[2]) : '-';
+        }
+        if (e.subjectType !== 'FEATURE' && e.subjectType !== 'SUBGATE') return '-';
+        const from = e.fromState ? label('featureEnablement.state.', e.fromState) : '-';
+        return from + ' → ' + (e.toState ? label('featureEnablement.state.', e.toState) : '-');
+    }
+
     function renderEvents(data) {
         const body = $('#featureEnablementEvents');
         const records = (data && data.records) || [];
         body.html(records.length ? records.map(function (e) {
+            const type = EVENT_TYPES.indexOf(e.eventType) >= 0 ? e.eventType : 'OTHER';
             return '<tr><td class="ps-3 small">' + dateTime(e.occurredAt) + '</td><td>' + esc(label('featureEnablement.subject.',
-                    e.subjectType)) + '</td><td><code>' + esc(e.subjectKey) + '</code>' + (e.subjectId ? ' #' + esc(e.subjectId) : '')
-                + '</td><td><code>' + esc(e.eventType) + '</code></td><td class="small">' + esc(e.fromState || '-') + ' → '
-                + esc(e.toState || '-') + '</td><td class="small"><code>' + esc(e.reasonCode || '') + '</code></td><td class="small">'
-                + esc(e.actorType) + (e.actorUserId ? ' #' + esc(e.actorUserId) : '') + '</td></tr>';
+                    e.subjectType)) + '</td><td>' + esc(eventSubject(e)) + '</td><td>' + esc(t('featureEnablement.eventType.' + type))
+                + '</td><td class="small">' + esc(eventTransition(e)) + '</td><td class="small">'
+                + esc(closedReasonText(e.reasonKey, e.reasonGuide)) + '</td><td class="small">'
+                + esc(e.actorUserId ? t('featureEnablement.actor.user', e.actorUserId) : t('featureEnablement.actor.system')) + '</td></tr>';
         }).join('') : '<tr><td colspan="7" class="text-center text-muted py-4">' + esc(t('featureEnablement.empty')) + '</td></tr>');
-        renderPager('#featureEnablementEventsPager', data, 'events');
+        renderPager('#featureEnablementEventsPager', data);
     }
 
-    function renderPager(selector, data, kind) {
+    function renderPager(selector, data) {
         if (!data || !data.size) {
             $(selector).html('');
             return;
@@ -911,9 +1076,9 @@ const FeatureEnablement = (function () {
         const current = data.current;
         $(selector).html('<div class="d-flex justify-content-between align-items-center small text-muted"><span>'
             + esc(t('featureEnablement.pager', data.total, current, pages)) + '</span><div class="btn-group btn-group-sm">'
-            + '<button type="button" class="btn btn-outline-secondary" data-fe-page="' + kind + '" data-page="' + (current - 1) + '"'
+            + '<button type="button" class="btn btn-outline-secondary" data-fe-page data-page="' + (current - 1) + '"'
             + (current <= 1 ? ' disabled' : '') + '>&lsaquo;</button>'
-            + '<button type="button" class="btn btn-outline-secondary" data-fe-page="' + kind + '" data-page="' + (current + 1) + '"'
+            + '<button type="button" class="btn btn-outline-secondary" data-fe-page data-page="' + (current + 1) + '"'
             + (current >= pages ? ' disabled' : '') + '>&rsaquo;</button></div></div>');
     }
 
@@ -928,8 +1093,7 @@ const FeatureEnablement = (function () {
         $('#featureEnablementSignOffForm').on('submit', saveSignOff);
         $('#featureEnablementBundleForm').on('submit', saveBundle);
         $('#featureEnablementPage').on('click', '[data-fe-page]', function () {
-            const page = Number($(this).data('page'));
-            if ($(this).data('fe-page') === 'requests') loadRequests(page); else loadEvents(page);
+            loadEvents(Number($(this).data('page')));
         });
         $('#featureEnablementPage').on('click', '[data-fe-action]', function () {
             const action = $(this).data('fe-action');
@@ -939,15 +1103,15 @@ const FeatureEnablement = (function () {
             switch (action) {
                 case 'detail': showDetail(key); break;
                 case 'evaluate': evaluate(key); break;
-                case 'request': requestOpen(key); break;
+                case 'open': openUnit(key); break;
                 case 'close': closeUnit(key); break;
-                case 'approve': approve(id, version); break;
-                case 'reject': reject(id, version); break;
-                case 'withdraw': withdraw(id, version); break;
+                case 'settingChange': changeSetting(key); break;
+                case 'extensionApprove':
+                case 'extensionReject':
+                case 'extensionWithdraw': decideExtension(action, id, version); break;
                 case 'signOffDetail': signOffDetail(id); break;
                 case 'document': SES.download(API + '/sign-offs/' + id + '/document', 'sign-off-' + id + '.pdf'); break;
                 case 'signOffExtend': extend(id); break;
-                case 'settingChange': requestSettingChange(key); break;
                 default: decideSignOff(action, id, version);
             }
         });
