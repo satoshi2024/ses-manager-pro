@@ -38,6 +38,22 @@ class MigrationPlanTest {
         assertThat(plan.current()).isEqualTo("203");
         assertThat(plan.latest()).isEqualTo("205.1");
         assertThat(plan.pending()).containsExactly("204", "205.1");
+        assertThat(plan.repeatables()).as("これから適用する繰返しの変更").containsExactly(repeatable(MigrationState.PENDING).script());
+        assertThat(plan.complete()).isFalse();
+    }
+
+    /** 途中の印のまま記録が最後の版まである DB を「終わった」と言うのは、繰返しの変更まで終わっている時だけ。 */
+    @Test
+    void 全て適用済みと言えるのは未適用の版も繰返しの変更も問題も無い時だけ() {
+        Entry admin = new Entry(null, MigrationState.PENDING, AdminInitialPassword.SCRIPT);
+        Entry other = new Entry(null, MigrationState.PENDING, "R__other.sql");
+        assertThat(MigrationPlan.evaluate(List.of(success("1"), success("203")), null).complete()).isTrue();
+        assertThat(MigrationPlan.evaluate(List.of(success("203"), admin), null).complete())
+                .as("初期管理者の変更は、照合に本物の hash を使わないので常に内容が違って見える").isTrue();
+        assertThat(MigrationPlan.evaluate(List.of(success("203"), other), null).complete()).isFalse();
+        assertThat(MigrationPlan.evaluate(List.of(success("203"), admin, other), null).complete()).isFalse();
+        assertThat(MigrationPlan.evaluate(List.of(success("203"), entry("204", MigrationState.PENDING)), null).complete()).isFalse();
+        assertThat(MigrationPlan.evaluate(List.of(success("203"), entry("204", MigrationState.FAILED)), null).complete()).isFalse();
     }
 
     @Test
