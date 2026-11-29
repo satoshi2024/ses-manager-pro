@@ -353,6 +353,71 @@ class FeatureEnablementNf07DemoH2Test {
         assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("OPEN");
     }
 
+    /**
+     * 署名を無くした後も、技術の条件はどれが1つ欠けても開く操作を止める（起動時の検査だけでなく、開く操作が使う評価器で確かめる）: privacy-admin
+     * 以外の group の許可行、privacy-admin の group の拒否行、ログインの provider、Journal の設定・接続・検査の部品。
+     */
+    @Test
+    void 技術の条件はどれが1つ欠けても開けない() {
+        settings.change(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "30", -1, "社内の手順に合わせるため", true, first);
+        settings.change(FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE, "30", -1, "社内の手順に合わせるため", true, first);
+        settings.change(FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE, RULE, -1, "社内の手順に合わせるため", true, first);
+        assertThat(codes(Feature.NF07_RETENTION)).isEmpty();
+        assertThat(codes(Feature.NF07_DSAR)).isEmpty();
+
+        jdbc.update("INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) "
+                + "VALUES (?, 2, 'privacy.hold.view', 0, 0)", TENANT);
+        assertBlocked("privacyAllow.outsidePrivacyAdmin[role-sales]");
+        jdbc.update("DELETE FROM t_permission_group_action WHERE group_id = 2 AND action_key = 'privacy.hold.view'");
+
+        assertThat(jdbc.update("UPDATE t_permission_group_action SET deny_flag = 1 WHERE group_id = ? "
+                + "AND action_key = 'privacy.*' AND deleted_flag = 0", privacyAdminGroupId)).isEqualTo(1);
+        for (Feature feature : List.of(Feature.NF07_RETENTION, Feature.NF07_DSAR)) {
+            assertThat(evaluatedCodes(feature)).as(feature.name()).contains("privacyAdminGroup.notGrantingPrivacy");
+        }
+        jdbc.update("UPDATE t_permission_group_action SET deny_flag = 0 WHERE group_id = ? AND action_key = 'privacy.*'",
+                privacyAdminGroupId);
+
+        jdbc.update("UPDATE m_identity_provider SET enabled = 0 WHERE id = ?", providerId);
+        assertBlocked("privacyAdmins.oidcProviderUnavailable");
+        jdbc.update("UPDATE m_identity_provider SET enabled = 1 WHERE id = ?", providerId);
+
+        // Journal は保持・保全だけの条件（本人請求は開ける）。未設定・違反の記録の無い異常・検査の結果が無い時も開かない
+        for (PrivacyJournalStartupVerifier.Result result : new PrivacyJournalStartupVerifier.Result[]{
+                new PrivacyJournalStartupVerifier.Result(PrivacyJournalStartupVerifier.Availability.NOT_CONFIGURED, List.of()),
+                new PrivacyJournalStartupVerifier.Result(PrivacyJournalStartupVerifier.Availability.UNAVAILABLE, List.of()),
+                new PrivacyJournalStartupVerifier.Result(PrivacyJournalStartupVerifier.Availability.UNAVAILABLE,
+                        List.of("unreachable")), null}) {
+            when(journalVerifier.reverify()).thenReturn(result);
+            when(journalVerifier.enablementResult()).thenReturn(result);
+            assertThat(codes(Feature.NF07_RETENTION)).as(String.valueOf(result)).hasSize(1)
+                    .allMatch(code -> code.startsWith("journal."));
+            assertThat(FeatureEnablementOpening.attempt(previews, service, Feature.NF07_RETENTION, first).outcome())
+                    .isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+            assertThat(codes(Feature.NF07_DSAR)).isEmpty();
+        }
+        assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("CLOSED");
+        assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("CLOSED");
+    }
+
+    /** 2つの機能のどちらも、この1つの条件だけで開けない。 */
+    private void assertBlocked(String code) {
+        for (Feature feature : List.of(Feature.NF07_RETENTION, Feature.NF07_DSAR)) {
+            assertThat(codes(feature)).as(feature.name()).containsExactly(code);
+            assertThat(FeatureEnablementOpening.attempt(previews, service, feature, first).outcome()).as(feature.name())
+                    .isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+            assertThat(fixture.state(feature)).as(feature.name()).isEqualTo("CLOSED");
+        }
+    }
+
+    /** 行為者の判定を通さない評価（privacy-admin の拒否行は、開く操作の行為者も privacy-admin でなくすため）。 */
+    private List<String> evaluatedCodes(Feature feature) {
+        return context.getBean(com.ses.featureenablement.condition.FeatureConditionRegistry.class).evaluate(feature,
+                        new FeatureEvaluationContext(TENANT, FeatureEvaluationContext.businessDate(clock), clock, holder.get(),
+                                FeatureEvaluationContext.Purpose.OPEN, java.util.EnumSet.of(feature), false)).checks().stream()
+                .filter(check -> !check.passing()).map(check -> check.code()).toList();
+    }
+
     /** 開く前の確認画面は、条件に加えて、個人情報の管理者の人数・保存期間の規則の件数・設定の値・副入口の状態を業務の言葉で出せる。 */
     @Test
     void 確認画面は人数と規則の件数と設定の値と副入口の状態を出す() {
