@@ -3,9 +3,22 @@ package com.ses.featureenablement.config;
 import com.ses.config.feature.Feature;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.boot.env.SpringApplicationJsonEnvironmentPostProcessor;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.PropertiesPropertySource;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.env.SimpleCommandLinePropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.mock.env.MockEnvironment;
 
-import java.util.EnumSet;
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,8 +32,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * FE-A08（feature-enablement-console design §10、FE-RQ-007・016）: prod（{@code Environment.acceptsProfiles}。
  * {@code @ActiveProfiles("prod")} 相当の有効な profile）で、全ての開放単位の旧い変数（環境変数・system property・
  * {@code SPRING_APPLICATION_JSON} の各綴り）・運用値の上書き・{@code database} 以外の源で起動を止める。総スイッチは全 profile で原文の
- * {@code true}/{@code false} だけを受け、与えられるのは環境変数だけ（JSON の同名の key は環境変数の有無に依らず止める）。message は
- * 変数名だけで値を出さない。
+ * {@code true}/{@code false} だけを受け、prod では実効値が環境変数の値（無ければ true）と食い違えば出処と向きに依らず止める（JSON の
+ * 同名の key は値に依らず止める）。message は変数名だけで値を出さない。
  */
 class FeatureEnablementProductionValidatorTest {
 
@@ -95,8 +108,137 @@ class FeatureEnablementProductionValidatorTest {
         for (String value : List.of("true", "false")) {
             MockEnvironment prod = prod();
             prod.setProperty(FeatureEnablementProductionValidator.ALLOWED_PROPERTY, value);
+            prod.getPropertySources().addLast(systemEnvironment(Map.of("FEATURE_ENABLEMENT_ALLOWED", value)));
             assertThatCode(() -> validator(prod, Map.of(), new Properties()).validate()).doesNotThrowAnyException();
         }
+    }
+
+    /**
+     * review rb-recheck-fix-code P2-1: 総スイッチの実効値が環境変数の値と食い違えば、値の出処（同名の system property・command line・
+     * command line の JSON・追加の設定 file）と向きに依らず止める。出処を1つずつ数えないため、名前の検査が見ない出処も同じに止まる。
+     * message は食い違いと設定の名前だけで、値を出さない。
+     */
+    @Test
+    void 総スイッチの実効値が環境変数の値と食い違えば出処と向きに依らず止める() throws IOException {
+        Properties systemTrue = new Properties();
+        systemTrue.setProperty("FEATURE_ENABLEMENT_ALLOWED", "true");
+        Properties systemFalse = new Properties();
+        systemFalse.setProperty("FEATURE_ENABLEMENT_ALLOWED", "false");
+        Map<String, String> closed = Map.of("FEATURE_ENABLEMENT_ALLOWED", "false");
+        Map<String, String> open = Map.of("FEATURE_ENABLEMENT_ALLOWED", "true");
+        // 環境変数が false（緊急の閉鎖）なのに実効値が true
+        assertMismatch(closed, systemTrue, production(closed, systemTrue));
+        for (String argument : List.of("--FEATURE_ENABLEMENT_ALLOWED=true", "--app.feature-enablement.allowed=true",
+                "--app.featureEnablement.allowed=true",
+                "--spring.application.json={\"app\":{\"feature-enablement\":{\"allowed\":true}}}")) {
+            assertMismatch(closed, new Properties(), production(closed, new Properties(), argument));
+        }
+        assertMismatch(closed, new Properties(), withExtraFile(production(closed, new Properties()), "true"));
+        // 逆の向き（環境変数が true なのに実効値が false）も、総スイッチを与えた場所が環境変数ではないため止める
+        assertMismatch(open, systemFalse, production(open, systemFalse));
+        assertMismatch(open, new Properties(), production(open, new Properties(), "--FEATURE_ENABLEMENT_ALLOWED=false"));
+        assertMismatch(open, new Properties(), withExtraFile(production(open, new Properties()), "false"));
+        // 環境変数が無い時の実効値は true だけ
+        assertMismatch(Map.of(), systemFalse, production(Map.of(), systemFalse));
+        assertMismatch(Map.of(), new Properties(),
+                production(Map.of(), new Properties(), "--app.feature-enablement.allowed=false"));
+        MockEnvironment withoutSource = prod();
+        withoutSource.setProperty(FeatureEnablementProductionValidator.ALLOWED_PROPERTY, "false");
+        assertMismatch(Map.of(), new Properties(), withoutSource);
+
+        // prod 以外では照合しない（総スイッチの原文だけを検査する）
+        MockEnvironment dev = new MockEnvironment();
+        dev.setActiveProfiles("dev");
+        dev.setProperty(FeatureEnablementProductionValidator.ALLOWED_PROPERTY, "false");
+        assertThatCode(() -> validator(dev, Map.of(), new Properties()).validate()).doesNotThrowAnyException();
+    }
+
+    /** 環境変数だけで与えた総スイッチは起動し、束縛された値が環境変数のとおりになる（無ければ開）。同じ値の system property も通る。 */
+    @Test
+    void 総スイッチは環境変数だけなら起動しその値が効く() throws IOException {
+        assertStartsWithMasterSwitch(Map.of("FEATURE_ENABLEMENT_ALLOWED", "false"), new Properties(), false);
+        assertStartsWithMasterSwitch(Map.of("FEATURE_ENABLEMENT_ALLOWED", "true"), new Properties(), true);
+        assertStartsWithMasterSwitch(Map.of(), new Properties(), true);
+        Properties same = new Properties();
+        same.setProperty("FEATURE_ENABLEMENT_ALLOWED", "false");
+        assertStartsWithMasterSwitch(Map.of("FEATURE_ENABLEMENT_ALLOWED", "false"), same, false);
+    }
+
+    /**
+     * 実効値との照合の真偽の読み方は Spring の束縛と同じで、大文字小文字と前後の空白の違いは食い違いと数えない。ただし綴りの規則
+     * （FE-RQ-007: 原文の {@code true}/{@code false} だけ）は別の検査で、環境変数の {@code TRUE} は placeholder を通ってそのまま実効値の
+     * 原文になるため、その検査が起動を止める。真偽として読めない環境変数は、実効値が正しい綴りでも止める。
+     */
+    @Test
+    void 実効値との照合は大文字小文字と空白を問わず綴りの検査は別に働く() throws IOException {
+        for (String value : List.of("TRUE", " true")) {
+            Map<String, String> env = Map.of("FEATURE_ENABLEMENT_ALLOWED", value);
+            assertThat(validator(production(env, new Properties()), env, new Properties()).violations()).as(value)
+                    .singleElement().asString().contains("true か false で書いてください").doesNotContain("食い違");
+            MockEnvironment exactEffective = prod();
+            exactEffective.setProperty(FeatureEnablementProductionValidator.ALLOWED_PROPERTY, "true");
+            exactEffective.getPropertySources().addLast(systemEnvironment(env));
+            assertThat(validator(exactEffective, env, new Properties()).violations()).as(value).isEmpty();
+        }
+        for (String value : List.of(SECRET_LIKE_VALUE, "")) {
+            Map<String, String> env = Map.of("FEATURE_ENABLEMENT_ALLOWED", value);
+            ConfigurableEnvironment overridden = production(env, new Properties(), "--app.feature-enablement.allowed=true");
+            assertThatThrownBy(() -> validator(overridden, env, new Properties()).validate()).as(value)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("環境変数 FEATURE_ENABLEMENT_ALLOWED の値を真偽として読めません")
+                    .hasMessageNotContaining(SECRET_LIKE_VALUE);
+        }
+    }
+
+    private static void assertMismatch(Map<String, String> env, Properties systemProperties,
+                                       ConfigurableEnvironment environment) {
+        assertThatThrownBy(() -> validator(environment, env, systemProperties).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("総スイッチの環境変数 FEATURE_ENABLEMENT_ALLOWED と実効値 app.feature-enablement.allowed"
+                        + " が食い違っています")
+                .hasMessageNotContaining("true").hasMessageNotContaining("false");
+    }
+
+    private static void assertStartsWithMasterSwitch(Map<String, String> env, Properties systemProperties, boolean open)
+            throws IOException {
+        ConfigurableEnvironment environment = production(env, systemProperties);
+        assertThatCode(() -> validator(environment, env, systemProperties).validate()).doesNotThrowAnyException();
+        assertThat(Binder.get(environment).bind("app.feature-enablement", FeatureEnablementProperties.class).get()
+                .isAllowed()).as("%s %s", env, systemProperties).isEqualTo(open);
+    }
+
+    /**
+     * prod の起動と同じ優先の順の Environment（command line → JSON → system property → 環境変数 → application-prod.yml。yml と JSON の
+     * 読込みは Spring Boot の実物）。
+     */
+    private static ConfigurableEnvironment production(Map<String, String> env, Properties systemProperties,
+                                                      String... commandLine) throws IOException {
+        StandardEnvironment environment = new StandardEnvironment();
+        environment.setActiveProfiles("prod");
+        MutablePropertySources sources = environment.getPropertySources();
+        sources.replace(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME, new PropertiesPropertySource(
+                StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME, systemProperties));
+        sources.replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, systemEnvironment(env));
+        sources.addFirst(new SimpleCommandLinePropertySource(commandLine));
+        new SpringApplicationJsonEnvironmentPostProcessor().postProcessEnvironment(environment, null);
+        for (PropertySource<?> yml : new YamlPropertySourceLoader().load("application-prod.yml",
+                new ClassPathResource("application-prod.yml"))) {
+            sources.addLast(yml);
+        }
+        ConfigurationPropertySources.attach(environment);
+        return environment;
+    }
+
+    /** jar の中の application-prod.yml より優先される追加の設定 file（spring.config.additional-location 等）の値を足す。 */
+    private static ConfigurableEnvironment withExtraFile(ConfigurableEnvironment environment, String allowed) {
+        environment.getPropertySources().addAfter(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                new MapPropertySource("extra-file", Map.of("app.feature-enablement.allowed", allowed)));
+        return environment;
+    }
+
+    private static SystemEnvironmentPropertySource systemEnvironment(Map<String, String> env) {
+        return new SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                new LinkedHashMap<>(env));
     }
 
     @Test
@@ -128,22 +270,24 @@ class FeatureEnablementProductionValidatorTest {
      * 読まないため、{@code feature_enablement_allowed=false} 等は効かずに全開で起動する）。
      */
     @Test
-    void 総スイッチの綴りが完全に一致しない環境変数とsystem_propertyは上書きとして止める() {
+    void 総スイッチの綴りが完全に一致しない環境変数とsystem_propertyは上書きとして止める() throws IOException {
         assertStops(Map.of("feature_enablement_allowed", "false"), new Properties(), "feature_enablement_allowed");
         Properties dotted = new Properties();
         dotted.setProperty("feature.enablement.allowed", "false");
         assertStops(Map.of(), dotted, "feature.enablement.allowed");
+        // 綴りが完全に一致する名前は名前の検査を通り、値は実効値と環境変数の照合が見る（同じ値なら起動する）
         Properties exact = new Properties();
         exact.setProperty("FEATURE_ENABLEMENT_ALLOWED", "false");
-        assertThatCode(() -> validator(prod(), Map.of("FEATURE_ENABLEMENT_ALLOWED", "false"), exact).validate())
-                .doesNotThrowAnyException();
+        Map<String, String> env = Map.of("FEATURE_ENABLEMENT_ALLOWED", "false");
+        ConfigurableEnvironment sameValue = production(env, exact);
+        assertThatCode(() -> validator(sameValue, env, exact).validate()).doesNotThrowAnyException();
     }
 
     /**
-     * 独立再確認 fe-e-code P2-1: 総スイッチを与えられるのは環境変数だけで、{@code SPRING_APPLICATION_JSON} の同名の key は、環境変数に
-     * 総スイッチが有っても（実際の task definition には必ず有る）止める。Spring は JSON の値を環境変数より優先するため、名前で1つに
-     * まとめて環境変数の側だけを見ると、環境変数が {@code false}（緊急の閉鎖）でも JSON の {@code true} で開のまま起動する。
-     * 照合の {@code validate-task-definition.ps1} も JSON の同名の key を FAIL にする。
+     * 独立再確認 fe-e-code P2-1: {@code SPRING_APPLICATION_JSON} の総スイッチと同名の key は、環境変数に総スイッチが有っても（実際の
+     * task definition には必ず有る）値に依らず止める（環境変数と同じ値でも止める。他の出処は実効値が環境変数と食い違う時だけ止める）。
+     * Spring は JSON の値を環境変数より優先するため、名前で1つにまとめて環境変数の側だけを見ると、環境変数が {@code false}（緊急の
+     * 閉鎖）でも JSON の {@code true} で開のまま起動する。照合の {@code validate-task-definition.ps1} も JSON の同名の key を FAIL にする。
      */
     @Test
     void 総スイッチはJSONに同名のkeyがあれば環境変数の有無と値に依らず止める() {
@@ -480,8 +624,8 @@ class FeatureEnablementProductionValidatorTest {
                 .hasMessageNotContaining(SECRET_LIKE_VALUE);
     }
 
-    private static FeatureEnablementProductionValidator validator(MockEnvironment environment, Map<String, String> env,
-                                                                  Properties systemProperties) {
+    private static FeatureEnablementProductionValidator validator(ConfigurableEnvironment environment,
+                                                                  Map<String, String> env, Properties systemProperties) {
         FeatureEnablementProperties properties = new FeatureEnablementProperties();
         properties.setSource(FeatureEnablementProperties.Source.DATABASE);
         return new FeatureEnablementProductionValidator(environment, properties, catalog(), () -> env,
