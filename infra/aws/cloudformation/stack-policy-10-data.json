@@ -35,6 +35,28 @@
         "LogicalResourceId/SmtpSecret",
         "LogicalResourceId/FreeeSecret"
       ]
+    },
+    {
+      "Effect": "Deny",
+      "Action": "Update:*",
+      "Principal": "*",
+      "Resource": [
+        "LogicalResourceId/DataKey",
+        "LogicalResourceId/SecretsKey",
+        "LogicalResourceId/BatchTokenSecret",
+        "LogicalResourceId/SessionHashKeySecret",
+        "LogicalResourceId/MfaEncryptionKeySecret",
+        "LogicalResourceId/PwaContextSecret",
+        "LogicalResourceId/BpBankAccountKeySecret",
+        "LogicalResourceId/CertificationNumberKeySecret",
+        "LogicalResourceId/ComplianceCredentialKeySecret",
+        "LogicalResourceId/ComplianceFingerprintKeySecret",
+        "LogicalResourceId/MetricsScraperPasswordSecret",
+        "LogicalResourceId/FreeeTokenKeySecret",
+        "LogicalResourceId/AppDatabaseSecret",
+        "LogicalResourceId/MigratorDatabaseSecret",
+        "LogicalResourceId/InitialAdminSecret"
+      ]
     }
   ]
 }

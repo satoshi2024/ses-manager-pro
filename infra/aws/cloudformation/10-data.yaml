@@ -635,7 +635,8 @@ Resources:
 
   # ==== 秘密の値（Secrets Manager） ====
   # 1 つの secret で自動生成できる値は 1 つなので、自動で作る値は 1 つずつ別の secret にする。値は JSON の 1 つの key に入る。
-  # GenerateSecretString を変えると値が作り直される。作り直すと暗号化した data が読めなくなる値があるため、決して変えない。
+  # GenerateSecretString を変えると値が作り直される（置換ではなく「変更」になる）。作り直すと暗号化した data が読めなくなる値があるため、
+  # 決して変えない。stack-policy-10-data.json は、自動で作る値と鍵について、置換だけでなく全ての変更を拒む。
   # 自動で作る値は英数字だけ（PasswordLength は、app と移行用の image が求める長さを満たす）。
   BatchTokenSecret:
     Type: AWS::SecretsManager::Secret
