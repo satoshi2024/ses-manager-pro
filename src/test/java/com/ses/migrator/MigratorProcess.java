@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * 試験から {@link MigratorMain} を別の process で動かす（JAR ではなく class から）。log の固定・出力の差替え・終了 code・停止の信号は
@@ -65,6 +66,8 @@ final class MigratorProcess {
     private String mainClass = MigratorMain.class.getName();
     private boolean marked = true;
     private long timeoutSeconds = 60;
+    private Consumer<Process> started = process -> {
+    };
 
     MigratorProcess(Path work) {
         this.work = work;
@@ -107,6 +110,12 @@ final class MigratorProcess {
         return this;
     }
 
+    /** 起動した process を知らせる先（試験が失敗した時も、必ず終わらせるため）。 */
+    MigratorProcess onStart(Consumer<Process> listener) {
+        started = listener;
+        return this;
+    }
+
     Result run(String... args) throws IOException, InterruptedException {
         Process process = start(args);
         return await(process, read(process));
@@ -144,7 +153,9 @@ final class MigratorProcess {
             }
         }
         builder.environment().putAll(environment);
-        return builder.start();
+        Process process = builder.start();
+        started.accept(process);
+        return process;
     }
 
     CompletableFuture<String> read(Process process) {
@@ -159,7 +170,7 @@ final class MigratorProcess {
 
     Result await(Process process, CompletableFuture<String> output) throws InterruptedException {
         if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-            process.destroyForcibly();
+            process.destroyForcibly().waitFor(30, TimeUnit.SECONDS);
             throw new AssertionError("migrator が " + timeoutSeconds + " 秒で終わりません:\n" + output.join());
         }
         return new Result(process.exitValue(), output.join());

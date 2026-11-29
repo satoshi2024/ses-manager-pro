@@ -3,7 +3,9 @@ package com.ses.migrator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.ses.test.MySQLContainer;
 import com.ses.test.MySqlTestImages;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -26,6 +28,7 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +75,7 @@ class MigratorMySqlTest {
     private final String appPassword = MigratorApplicationTest.secret();
     private final String plain = MigratorApplicationTest.secret();
     private final String hash = BCRYPT.encode(plain);
+    private final List<Process> children = Collections.synchronizedList(new ArrayList<>());
     private int sequence;
 
     private static MigratorTestTls tls() {
@@ -109,6 +113,24 @@ class MigratorMySqlTest {
         for (MySQLContainer<?> server : List.of(MYSQL, JOURNAL)) {
             // 時刻帯の表は初期化の後に入り、Testcontainers の起動の確認は TLS を使わないため、起動の引数ではなく後から設定する
             root(server, "SET GLOBAL time_zone = 'Asia/Tokyo'", "SET GLOBAL require_secure_transport = ON");
+        }
+    }
+
+    /** 前の試験の lock が残っていれば（子の process が終わっていない）、空くまで待つ。空かなければ、持ち主を出して失敗する。 */
+    @BeforeEach
+    void 変更のlockが空くまで待つ() throws Exception {
+        free(MYSQL, "ses_backup_ddl_freeze");
+        free(JOURNAL, "ses_migrator_journal");
+    }
+
+    /** 失敗した試験でも、子の process を必ず終わらせ、終わるのを待つ（lock と、使用中の file を次の試験・片付けへ残さない）。 */
+    @AfterEach
+    void 子のprocessを終わらせる() throws Exception {
+        for (Process child : List.copyOf(children)) {
+            if (child.isAlive()) {
+                child.destroyForcibly();
+            }
+            assertThat(child.waitFor(60, TimeUnit.SECONDS)).as("子の process が終わる").isTrue();
         }
     }
 
@@ -330,28 +352,51 @@ class MigratorMySqlTest {
                 });
     }
 
+    /** 変更（{@code SELECT SLEEP}）の実行中の接続の番号。役割は、数ではなく持っている lock と実行中の文で決める。 */
+    private record Roles(long change, long flywayLock, long freezeLock) {
+    }
+
     /**
-     * 更新の途中で、適用の記録を書く接続が切れる（root から KILL する）。変更（DDL）は確定しているのに、成功の行も失敗の行も残らない。
-     * 「変わっていない」「同じ命令を実行し直す」と言わず、印が残って次の更新を止める。
+     * 変更の実行中まで待ち、接続を役割で特定する: 変更を実行中の接続、Flyway の lock を持つ接続（適用の記録を書く接続）、DDL の lock を持つ接続。
+     * そろわなければ、server の状態（接続の一覧と lock の持ち主）を出して失敗する。
+     */
+    private Roles roles(MigratorProcess process, Process running, CompletableFuture<String> output) throws Exception {
+        String change = null;
+        String flywayLock = null;
+        String freezeLock = null;
+        for (int attempt = 0; attempt < 1200 && running.isAlive(); attempt++) {
+            change = text("SELECT MAX(id) FROM information_schema.processlist WHERE user = 'mig_ses_main' AND info LIKE 'SELECT SLEEP%'");
+            flywayLock = text("SELECT MAX(t.processlist_id) FROM performance_schema.metadata_locks l JOIN performance_schema.threads t "
+                    + "ON t.thread_id = l.owner_thread_id WHERE l.object_type = 'USER LEVEL LOCK' AND LOWER(l.object_name) LIKE 'flyway-%' "
+                    + "AND l.lock_status = 'GRANTED' AND t.processlist_user = 'mig_ses_main'");
+            freezeLock = text("SELECT IS_USED_LOCK('ses_backup_ddl_freeze')");
+            if (change != null && flywayLock != null && freezeLock != null) {
+                return new Roles(Long.parseLong(change), Long.parseLong(flywayLock), Long.parseLong(freezeLock));
+            }
+            Thread.sleep(100);
+        }
+        String state = state(MYSQL);
+        throw new AssertionError("変更の実行中の接続がそろわない（変更 " + change + "、Flyway の lock " + flywayLock + "、DDL の lock " + freezeLock
+                + "）。server の状態:\n" + state + "\n" + (running.isAlive() ? "（process は実行中）" : process.await(running, output).output()));
+    }
+
+    /**
+     * 更新の途中で、変更の接続が切れる（root から KILL する）。変更（DDL）は確定しているのに、成功の行も失敗の行も残らない（Flyway は変更の実行と
+     * 適用の記録を同じ接続で行う）。「変わっていない」「同じ命令を実行し直す」と言わず、印が残って次の更新を止める。
      */
     private void lostConnection(Target target, String latest) throws Exception {
         Path slow = extraMigrations("slow", Map.of("V99990__slow.sql", "CREATE TABLE migrator_kill (id INT);\nSELECT SLEEP(20);\n"));
         MigratorProcess process = process(target.hash(hash)).classPath(slow);
         Process running = process.start(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
         CompletableFuture<String> output = process.read(running);
-        String sleeping = "SELECT COUNT(*) FROM information_schema.processlist WHERE user = 'mig_ses_main' AND info LIKE 'SELECT SLEEP%'";
-        for (int attempt = 0; attempt < 600 && count(sleeping) == 0 && running.isAlive(); attempt++) {
-            Thread.sleep(100);
-        }
-        assertThat(count(sleeping)).as("変更の実行中\n" + (running.isAlive() ? "" : output.join())).isEqualTo(1);
+        Roles roles = roles(process, running, output);
+        String state = state(MYSQL);
+        assertThat(roles.flywayLock()).as("変更の実行と適用の記録は同じ接続（別になるのは Percona の strict mode だけ）\n" + state).isEqualTo(roles.change());
+        assertThat(roles.freezeLock()).as("DDL の lock は専用の接続\n" + state).isNotEqualTo(roles.change());
         assertThat(count("SELECT COUNT(*) FROM performance_schema.variables_by_thread v JOIN performance_schema.threads t "
                 + "ON t.thread_id = v.thread_id WHERE t.processlist_user = 'mig_ses_main' AND v.variable_name = 'wait_timeout' "
                 + "AND v.variable_value <> '86400'")).as("変更の間の接続は、server に切られないように長くしてある").isZero();
-        List<String> idle = column("SELECT id FROM information_schema.processlist WHERE user = 'mig_ses_main' AND command = 'Sleep'");
-        assertThat(idle).as("適用の記録を書く接続と lock の接続").hasSizeGreaterThanOrEqualTo(2);
-        for (String id : idle) {
-            root(MYSQL, "KILL " + id);
-        }
+        root(MYSQL, "KILL " + roles.change());
 
         MigratorProcess.Result lost = process.await(running, output);
 
@@ -720,7 +765,7 @@ class MigratorMySqlTest {
     }
 
     private MigratorProcess process(Target target) {
-        return new MigratorProcess(work.resolve("run-" + sequence++)).env(target.values()).timeoutSeconds(600);
+        return new MigratorProcess(work.resolve("run-" + sequence++)).env(target.values()).timeoutSeconds(600).onStart(children::add);
     }
 
     private MigratorProcess.Result run(Target target, String... args) throws Exception {
@@ -805,14 +850,49 @@ class MigratorMySqlTest {
         }
     }
 
-    private static List<String> column(String sql) throws SQLException {
-        try (Connection connection = connect(MYSQL); Statement statement = connection.createStatement();
+    private static List<List<String>> rows(MySQLContainer<?> server, String sql) throws SQLException {
+        try (Connection connection = connect(server); Statement statement = connection.createStatement();
              ResultSet result = statement.executeQuery(sql)) {
-            List<String> values = new ArrayList<>();
+            List<List<String>> rows = new ArrayList<>();
             while (result.next()) {
-                values.add(result.getString(1));
+                List<String> row = new ArrayList<>();
+                for (int column = 1; column <= result.getMetaData().getColumnCount(); column++) {
+                    row.add(result.getString(column));
+                }
+                rows.add(row);
             }
-            return values;
+            return rows;
         }
+    }
+
+    /** 失敗の原因を1回の実行で分かるようにする server の状態: 全ての接続と、名前付き lock・履歴表の lock の持ち主。 */
+    private static String state(MySQLContainer<?> server) {
+        StringBuilder text = new StringBuilder();
+        for (String[] query : new String[][]{
+                {"接続（id・user・command・time・state・info）", "SELECT id, user, command, time, state, LEFT(COALESCE(info, ''), 160) "
+                        + "FROM information_schema.processlist ORDER BY id"},
+                {"lock（持ち主の接続・種類・schema・名前・型・状態）", "SELECT t.processlist_id, l.object_type, COALESCE(l.object_schema, ''), "
+                        + "COALESCE(l.object_name, ''), l.lock_type, l.lock_status FROM performance_schema.metadata_locks l "
+                        + "LEFT JOIN performance_schema.threads t ON t.thread_id = l.owner_thread_id "
+                        + "WHERE l.object_type = 'USER LEVEL LOCK' OR l.object_name LIKE 'flyway_schema_history%' ORDER BY 1"},
+                {"IS_USED_LOCK（DDL・Journal）", "SELECT IS_USED_LOCK('ses_backup_ddl_freeze'), IS_USED_LOCK('ses_migrator_journal')"}}) {
+            text.append(query[0]).append('\n');
+            try {
+                rows(server, query[1]).forEach(row -> text.append("  ").append(row).append('\n'));
+            } catch (SQLException failure) {
+                text.append("  （読めない: ").append(failure.getMessage()).append("）\n");
+            }
+        }
+        return text.toString();
+    }
+
+    private static void free(MySQLContainer<?> server, String lock) throws Exception {
+        for (int attempt = 0; attempt < 600; attempt++) {
+            if (text(server, "SELECT IS_USED_LOCK('" + lock + "')") == null) {
+                return;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("前の試験の lock " + lock + " が空かない。server の状態:\n" + state(server));
     }
 }
