@@ -57,7 +57,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.ScopeChangeInvalidator>
             scopeChangeInvalidatorProvider;
 
-    /** ロール・有効性・削除変更時に対象ユーザーの全sessionを失効する。未配線のsliceでは何もしない。 */
+    /** 有効性・削除・パスワードの変更時に対象ユーザーのsessionを失効する。無ければその操作を失敗させる。 */
     private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.PersistentSessionService>
             persistentSessionServiceProvider;
 
@@ -369,12 +369,12 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         return localPasswordLoginPolicy == null || localPasswordLoginPolicy.isPasswordUsableForLogin(username);
     }
 
-    /** パスワードの変更・設定に伴う失効の仕組み。無ければ変更・設定ごと失敗させる。 */
+    /** パスワードの変更・設定、利用者の無効化・削除に伴う失効の仕組み。無ければ操作ごと失敗させる。 */
     private com.ses.service.security.PersistentSessionService requireSessionService() {
         com.ses.service.security.PersistentSessionService sessionService =
                 persistentSessionServiceProvider.getIfAvailable();
         if (sessionService == null) {
-            throw new IllegalStateException("他のsessionを失効できないため、パスワードの変更を中止します");
+            throw new IllegalStateException("利用者のsessionを失効できないため、操作を中止します");
         }
         return sessionService;
     }
@@ -392,12 +392,9 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         }
     }
 
+    /** 無効化・削除した利用者のsessionを失効させる。失効の仕組みが無ければ、無効化・削除ごと失敗させる（micro review P3-7）。 */
     private void revokeUserSessions(Long userId, String reason) {
-        com.ses.service.security.PersistentSessionService sessionService =
-                persistentSessionServiceProvider.getIfAvailable();
-        if (sessionService != null) {
-            sessionService.revokeAllForUser(userId, reason);
-        }
+        requireSessionService().revokeAllForUser(userId, reason);
     }
 
     /**

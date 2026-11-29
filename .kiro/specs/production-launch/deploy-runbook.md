@@ -355,7 +355,7 @@ job実行環境へ渡す値は環境変数の次の4つだけ。POM・Maven prop
 
 - **jobでは `mvn -X` / `--debug` を使わない。`org.flywaydb` のlogもDEBUGにしない**（D1 review P3-1）。FlywayはDEBUGで実行SQLをそのままlogへ出すため、`R__update_admin_password_bcrypt.sql` の `SET @… = '<注入したhash>'` がjob logに残る。調査でdebugが必要な場合は、本番のsecretを使わない検証用DBと使い捨てのhashで再現する。
 - 初期管理者パスワードは、Securityが十分な長さの乱数で生成し、hashだけをsecret storeへ登録する。平文は初回ログイン担当者へ安全な経路で1回だけ渡す。
-- hashはBCryptの `$2a$` / `$2b$` / `$2y$`、cost 10以上に限る。未設定・空・BCrypt以外（平文を誤って入れた場合を含む）・旧scriptが書いていた admin123 の公開hashは、jobがmigrationを1件も実行する前に失敗する（`ProductionAdminInitialPasswordFlywayCallback`）。値はlogへ出さない。
+- hashはBCryptの `$2a$` / `$2b$` / `$2y$`、cost 10以上に限る。**costは10で作る**（アプリが作るhash・loginの時間合わせの照合と同じ強度。10以外にすると、login の応答時間の差で `admin` を他の口座と見分けられる。§5.1・§5.8で作り直すhashも同じ）。未設定・空・BCrypt以外（平文を誤って入れた場合を含む）・旧scriptが書いていた admin123 の公開hashは、jobがmigrationを1件も実行する前に失敗する（`ProductionAdminInitialPasswordFlywayCallback`）。値はlogへ出さない。
 - **hashは毎回のjob実行に必要**。placeholderがRepeatableのchecksumに入るため、以後のreleaseでも同じsecretを渡す。値を変えると初期管理者scriptが再実行されるが、adminが初期状態でなければ何もしない（初回適用後は上書きしない）。
 - 上の4つ以外の `FLYWAY_*` 環境変数は設定しない（`ops/flyway/flyway-prod.conf` の値より優先されるため）。`~/flyway.conf` もjob実行環境に置かない。
   ```bash
@@ -1604,7 +1604,7 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
    - 変更に成功すると、同じ `admin` の他のsession（例: 別の端末で初期パスワードでloginしたsession）は失効する（D1 review P3-e。他sessionは次の要求で401になる）。
    - 「現在のパスワードが正しくありません」と表示された場合は、初期パスワードを他者が先に変えた疑いがある。作業を止めて§5.8へ進む。
    - bootstrap sessionでのこの変更では、現在のパスワードの誤りを失敗回数に数えず、lockも見ない（打ち間違いで期限付きの初回作業を30分止めないため。入口はLBのアクセス元制限（§4.2）とbootstrapの期限で守る）。bootstrap以外のsessionの `PUT /api/profile/password` は、パスワードがloginに使える口座（break-glass・`admin`）では、誤りをloginと同じ失敗回数・lockに数える（5回で30分。lock中は正しくても同じ文言で拒否する）。OIDCだけの環境のOIDCの利用者は数えない。
-   - 「確認している間にパスワードが変更されました」（409）と表示された場合は、照合と更新の間に別の要求がパスワードを変えている。上と同じく他者の操作を疑い、作業を止めて§5.8へ進む。
+   - 「確認している間にパスワードが変更されました」（409）と表示された場合は、照合と更新の間に別の要求がパスワードを変えている。まず自分の二重送信（保存の連打・別タブ）でないことを確かめる（二重送信なら先の送信が成立しており、新しいパスワードでloginできる）。心当たりが無ければ、上と同じく他者の操作を疑い、作業を止めて§5.8へ進む。
 3. **次にMFA登録**。変更後は全画面が `/mfa/setup`（未登録）または `/mfa/challenge`（登録済み）へ、全APIが403（`MFA認証が必要です`）になる（`BootstrapSessionFilter`）。`/mfa/setup` でsecretを発行し、認証アプリへ登録して6桁コードで有効化する。表示されるrecovery codeを安全に保管する。
 4. 確認:
    ```sql
@@ -1776,6 +1776,8 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
    ORDER BY created_at;
   ```
 - **`BOOTSTRAP_REOPENED` とbootstrapのWARN logは再開の「試行」を示す**（D1 review N-4）。必須監査 `BOOTSTRAP_REOPENED` と WARN log（`[bootstrap] 完了済みのbootstrapを承認ticket ... で再開します`・`[bootstrap] 期限付きbootstrap modeが有効です（期限: ...）`）は `ProductionBootstrapMode` の初期化時（bean生成中）に出て、起動時schema guard（全singleton生成後）と `ProductionSecurityConfigurationValidator`（起動完了直前）はその後に動く。このため、ticketが正しくても後続の起動失敗（DBとartifactの不一致によるschema guardの停止、`BREAK_GLASS_USERNAMES` の空にし忘れによる validator の停止など）で、監査とlogだけが残りアプリは起動していないことがある。実際に再開したかは、同じ起動でreadinessがUPになり、起動失敗（`APPLICATION FAILED TO START`、schema guard・validatorの例外）が出ていないことで判断し、WARN logだけでは判断しない。アラートの扱い（承認済みticketが無ければsecurity incident）は変えない。拒否文言が `bootstrap再開の必須監査（BOOTSTRAP_REOPENED）を永続化できないため、bootstrap modeは起動しません` の場合は、真の原因（監査表とartifactのentityの列の不一致など）がcause chainにしか出ないため、先に§3.4の適用結果（`flyway_schema_history` とschema guardのlog）を確認する。
+- **`LOGIN_CREDENTIAL_CHANGED`**（監査。`AUTH`・`/login`・401・失敗）: パスワードの照合は一致したが、sessionを登録する前にそのパスワードが変わっていたため、成立させなかったlogin（応答は `/login?error`、失敗回数には数えない。A2）。古いパスワードを知る者のloginがパスワードの変更と競合した印なので、`admin`・break-glass名で出たらアラートの対象にし、変更した本人のものでなければsecurity incidentとして扱う。その直前に、同じloginの `BOOTSTRAP_LOGIN_SUCCESS` または `BREAK_GLASS_LOGIN_SUCCESS` が残る（sessionの登録より前に書く必須監査のため）。この2つは単独ではsessionの成立を示さない。
+- **永続sessionの失効理由 `LOGIN_ABORTED`**（`t_user_session.revoke_reason`）: loginの完了の途中（登録・失敗回数の消去・印の付与）で例外になり、sessionごと破棄したlogin（応答は500。A3）。app logに原因の例外が残る。DBの切替えや接続の枯渇以外で繰り返すなら調べる。
 - 監査（`t_audit_log`）に残るbootstrapのapplication code: `BOOTSTRAP_LOGIN_SUCCESS` / `BOOTSTRAP_LOGIN_FAILURE` / `BOOTSTRAP_LOGIN_LOCKED` / `BOOTSTRAP_LOGIN_EXPIRED`（期限切れ後のlogin拒否）/ `BOOTSTRAP_SESSION_EXPIRED`（期限切れsessionの失効）/ `BOOTSTRAP_SESSION_MISMATCH`（別の主体へ引き継がれた印の失効）/ `BOOTSTRAP_WRITE_ATTEMPT`・`BOOTSTRAP_WRITE`（bootstrap sessionの書込操作。実行前の必須監査と結果）/ `BOOTSTRAP_READ`（bootstrap sessionの参照）/ `BOOTSTRAP_SCOPE_DENIED`（入口外の要求）/ `BOOTSTRAP_MFA_ENABLED`・`BOOTSTRAP_MFA_VERIFIED` / `IDENTITY_PROVIDER_REGISTERED` / `BOOTSTRAP_COMPLETED`（完了marker）/ `BOOTSTRAP_COMPLETION_MARK_FAILED` / `BOOTSTRAP_REOPENED`（承認ticketでの再開）。起動時の監査（`BOOTSTRAP_COMPLETED` 等）は `method = 'STARTUP'`、`username` はNULLで、`uri` に `app.security.bootstrap;...` として詳細が入る。bootstrap終了後にSecurityが一覧を確認し、§5.0の口座の作成・link・MFA登録以外の操作が無いことを確かめる。
   ```sql
   SELECT created_at, username, method, uri, status, application_code FROM t_audit_log
