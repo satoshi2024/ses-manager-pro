@@ -60,13 +60,13 @@ public class PrivacyTrustStartupValidator implements SmartInitializingSingleton 
     public void validate() {
         if (!(privacyTrustSource instanceof KmsPrivacyTrustSource kms)) {
             structureState.record(List.of());
-            log.info("[privacy-trust] NF07のtrustは未設定です（D-03の方式のtrust文書なし。anchor 0件・失効状態UNKNOWN）");
+            log.info("[privacy-trust] NF07のtrustは未設定です（trust文書なし。anchor 0件・失効状態UNKNOWN）");
             return;
         }
         KmsPrivacyTrustSource.StartupReport report = kms.inspect();
         structureState.record(report.structural());
         if (!report.structural().isEmpty()) {
-            log.error("{}: NF07のtrust（D-03: AWS KMS）の設定・文書に構造的な不足があるため、hold解除とpolicyの登録・有効化の"
+            log.error("{}: NF07のtrust（AWS KMS）の設定・文書に構造的な不足があるため、hold解除とpolicyの登録・有効化の"
                     + "入口を閉じたまま起動します（保持・保全とholdの効力は閉じません）: {}", LOG_CODE_STRUCTURE,
                     report.structural());
             return;
