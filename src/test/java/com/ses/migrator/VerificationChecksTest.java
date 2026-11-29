@@ -1,5 +1,6 @@
 package com.ses.migrator;
 
+import com.ses.backup.quiesce.BackupQuiesceRunningInstances;
 import com.ses.migrator.VerificationChecks.Item;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
@@ -103,6 +104,17 @@ class VerificationChecksTest {
                 assertThat(item.freshOnly()).as(item.title()).isTrue();
             }
         }
+    }
+
+    /** 更新の前の「app が止まっている」の判定は、配備の手順書 §2 の4（信号表）と同じ条件である。 */
+    @Test
+    void appの停止の判定は手順書の信号表の条件と同じである() throws Exception {
+        String runbook = normalize(Files.readString(Path.of(".kiro/specs/production-launch/deploy-runbook.md")));
+        assertThat(runbook).contains("FROM " + BackupQuiesceRunningInstances.TABLE + " WHERE status <> 'STOPPED';")
+                .contains("行がある場合は beat_age_seconds が " + BackupQuiesceRunningInstances.DEAD_SECONDS + " を超えるまで待つ")
+                .contains("TIMESTAMPDIFF(SECOND, last_beat_at, UTC_TIMESTAMP(6)) AS beat_age_seconds");
+        assertThat(BackupQuiesceRunningInstances.COUNT_SQL).contains("WHERE status <> 'STOPPED'")
+                .contains("TIMESTAMPDIFF(SECOND, last_beat_at, UTC_TIMESTAMP(6)) <= " + BackupQuiesceRunningInstances.DEAD_SECONDS);
     }
 
     @Test

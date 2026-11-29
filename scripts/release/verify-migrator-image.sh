@@ -67,7 +67,7 @@ config() {
 expect 'image の USER' "$(config '{{.Config.User}}')" 'ses:ses'
 expect 'image の VOLUME' "$(config '{{range $path, $_ := .Config.Volumes}}{{println $path}}{{end}}' | tr -d '[:space:]')" '/tmp'
 expect 'image の HEALTHCHECK' "$(config '{{if .Config.Healthcheck}}有り{{else}}無し{{end}}')" '無し'
-expect 'image の port' "$(config '{{len .Config.ExposedPorts}}')" '0'
+expect 'image の port' "$(config '{{range $port, $_ := .Config.ExposedPorts}}{{println $port}}{{end}}' | tr -d '[:space:]')" ''
 expect 'image の既定の命令' "$(config '{{json .Config.Cmd}}')" '["help"]'
 expect 'image の ENTRYPOINT' "$(config '{{json .Config.Entrypoint}}')" \
   '["java","-XX:+UseContainerSupport","-XX:MaxRAMPercentage=75.0","-Duser.timezone=Asia/Tokyo","-Dfile.encoding=UTF-8","-Dloader.main=com.ses.migrator.MigratorMain","-cp","/app/app.jar","org.springframework.boot.loader.launch.PropertiesLauncher"]'

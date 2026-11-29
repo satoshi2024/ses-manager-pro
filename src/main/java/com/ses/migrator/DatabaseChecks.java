@@ -1,5 +1,6 @@
 package com.ses.migrator;
 
+import com.ses.backup.quiesce.BackupQuiesceRunningInstances;
 import com.ses.config.ProductionBackupDdlFreezeFlywayCallback;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,10 +25,7 @@ final class DatabaseChecks {
     static final String LOCK = "他の作業";
 
     /** app の instance が止まったと見なす、最後の生存の記録からの秒数（backup の静止と同じ）。 */
-    static final int APP_DEAD_SECONDS = 300;
-    /** 動いている app の instance の数。 */
-    static final String RUNNING_APPLICATIONS_SQL = "SELECT COUNT(*) FROM sys_backup_quiesce_instance WHERE status <> 'STOPPED' "
-            + "AND (last_beat_at IS NULL OR TIMESTAMPDIFF(SECOND, last_beat_at, UTC_TIMESTAMP(6)) <= " + APP_DEAD_SECONDS + ")";
+    static final int APP_DEAD_SECONDS = BackupQuiesceRunningInstances.DEAD_SECONDS;
 
     private static final Logger log = LoggerFactory.getLogger(DatabaseChecks.class);
 
@@ -169,11 +167,11 @@ final class DatabaseChecks {
         String fix = "ECS service の task 数を 0 にし、全ての task が止まってから実行してください（異常に止まった task は、最後の生存の記録から "
                 + APP_DEAD_SECONDS + " 秒を待ちます）";
         try {
-            if (!tableExists(connection, "sys_backup_quiesce_instance")) {
+            if (!tableExists(connection, BackupQuiesceRunningInstances.TABLE)) {
                 evidence.check(STOPPED, title, false, "instance の記録の表が無く、確かめられない", fix);
                 return;
             }
-            long running = MigratorConnections.count(connection, RUNNING_APPLICATIONS_SQL);
+            long running = MigratorConnections.count(connection, BackupQuiesceRunningInstances.COUNT_SQL);
             evidence.check(STOPPED, title, running == 0, "動いている、または止まったと確かめられない instance " + running + " 件", fix);
         } catch (SQLException | RuntimeException failure) {
             throw unreadable(STOPPED, failure);

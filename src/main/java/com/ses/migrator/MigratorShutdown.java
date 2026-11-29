@@ -33,6 +33,11 @@ final class MigratorShutdown {
         changing = true;
     }
 
+    /** DB の変更を始めたか（始めた後の想定外の失敗で「変えていない」と書かないため）。 */
+    synchronized boolean changesStarted() {
+        return changing;
+    }
+
     /** 処理が終わった。 */
     synchronized void finish(int code) {
         finished = true;

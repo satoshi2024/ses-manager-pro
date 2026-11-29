@@ -104,6 +104,63 @@ class MigratorApplicationTest {
     }
 
     @Test
+    void 変更を始めた後の想定外の失敗では変えていないと書かず再実行もさせない() throws Exception {
+        for (String mode : List.of("fresh", "upgrade")) {
+            Run run = run(true, Map.of(), command(context -> {
+                context.evidence().mode(mode);
+                context.shutdown().beginChanges();
+                throw new OutOfMemoryError("試験の失敗");
+            }), "probe");
+
+            assertThat(run.exit).isEqualTo(MigratorExit.MIGRATION_FAILED);
+            JsonNode recovery = run.evidence().path("recovery");
+            assertThat(recovery.path("changedByThisRun").isNull()).as("確かめられない").isTrue();
+            assertThat(recovery.path("recreateSchema").asBoolean()).isEqualTo(mode.equals("fresh"));
+            assertThat(recovery.path("rerunAsIs").asBoolean(true)).isFalse();
+            assertThat(recovery.path("next").asText()).contains("snapshot から DB を戻し").doesNotContain("変えていません");
+        }
+    }
+
+    /** 失敗の後の判断。どこまで変わったか分からない時は、変わったものとして扱う。 */
+    @Test
+    void 失敗の後の判断は変わったかどうかとschemaの状態で決まる() {
+        MigrationRun.History none = new MigrationRun.History(true, false, 0, 0, 0, null);
+        MigrationRun.History emptyTable = new MigrationRun.History(true, true, 0, 0, 0, null);
+        MigrationRun.History partly = new MigrationRun.History(true, true, 10, 0, 1, "10");
+        MigrationRun.History current = new MigrationRun.History(true, true, 202, 3, 0, "203");
+        MigrationRun.History failed = new MigrationRun.History(true, true, 202, 3, 1, "203");
+        MigrationRun.History next = new MigrationRun.History(true, true, 203, 3, 1, "204");
+        MigrationRun.History unknown = MigrationRun.History.UNKNOWN;
+
+        assertRecovery(MigrationMode.FRESH, none, none, false, false, true);
+        assertRecovery(MigrationMode.FRESH, none, emptyTable, false, true, false);
+        assertRecovery(MigrationMode.FRESH, none, partly, true, true, false);
+        assertRecovery(MigrationMode.FRESH, none, unknown, null, true, false);
+        assertRecovery(MigrationMode.UPGRADE, current, current, false, false, true);
+        assertRecovery(MigrationMode.UPGRADE, current, failed, true, false, false);
+        assertRecovery(MigrationMode.UPGRADE, current, next, true, false, false);
+        assertRecovery(MigrationMode.UPGRADE, current, unknown, null, false, false);
+        // lock で止まった時は、記録が増えていても（同時に動いた別の作業の変更）作り直しを勧めない
+        for (MigrationRun.History after : List.of(none, emptyTable, partly, unknown)) {
+            MigrationRun.Recovery locked = MigrationRun.Recovery.decide(MigrationMode.FRESH, none, after, true);
+            assertThat(locked.locked()).isTrue();
+            assertThat(locked.changed()).isFalse();
+            assertThat(locked.recreateSchema()).isFalse();
+            assertThat(locked.next()).contains("schema を削除しないでください");
+        }
+    }
+
+    private static void assertRecovery(MigrationMode mode, MigrationRun.History before, MigrationRun.History after,
+                                       Boolean changed, boolean recreate, boolean rerun) {
+        MigrationRun.Recovery recovery = MigrationRun.Recovery.decide(mode, before, after, false);
+        assertThat(recovery.changed()).isEqualTo(changed);
+        assertThat(recovery.recreateSchema()).isEqualTo(recreate);
+        assertThat(recovery.rerunAsIs()).isEqualTo(rerun);
+        assertThat(recovery.locked()).isFalse();
+        assertThat(recovery.next()).contains(recreate ? "schema を削除し" : rerun ? "1件も適用していません" : "snapshot から DB を戻し");
+    }
+
+    @Test
     void 印の無いJARと知らない命令と環境変数の誤りとdigestの誤りは命令を実行せずに2で終わる() throws Exception {
         MigratorCommand never = command(context -> {
             throw new AssertionError("実行してはいけない");

@@ -36,6 +36,40 @@ final class MigrationRun {
         }
     }
 
+    /**
+     * 失敗の後の判断（DB に触れない）。
+     *
+     * @param changed        この実行で変えたか。{@code null} は確かめられない
+     * @param recreateSchema 初回の作成で、schema を空で作り直すか
+     * @param rerunAsIs      原因を直した後、同じ命令をそのまま実行してよいか
+     */
+    record Recovery(Boolean changed, boolean recreateSchema, boolean rerunAsIs, boolean locked, String next) {
+
+        static Recovery decide(MigrationMode mode, History before, History after, boolean lockBusy) {
+            if (lockBusy) {
+                // lock を取れずに始めなかった。記録が増えていても、それは lock を持つ別の作業（同時に動かした migrator 等）の変更で、
+                // ここで作り直しを勧めると、動いている作業の schema を消させてしまう
+                return new Recovery(false, false, false, true, "この実行では何も変えていません。lock を持つ別の作業（backup、または同時に動かした DB の変更）が"
+                        + "終わるのを待ち、その結果を確かめてから、必要なら同じ命令を実行し直してください。動いている作業の schema を削除しないでください");
+            }
+            boolean changed = !after.known() || after.versioned() != before.versioned() || after.repeatable() != before.repeatable()
+                    || after.failed() != before.failed();
+            // fresh では、適用が0件でも空の記録の表が残り得る（Flyway が始めに作る）。空の schema から始め直す
+            boolean recreate = mode == MigrationMode.FRESH && (changed || after.tableExists());
+            String next;
+            if (recreate) {
+                next = "この schema にはまだ data が無いので、schema を削除し、同じ文字集合と照合順序で空で作り直し、原因を直してから --mode=fresh を実行し直してください。"
+                        + "記録の表を手で直さないでください";
+            } else if (changed) {
+                next = "途中まで変更されています。そのまま再実行せず、作業の前に取った snapshot から DB を戻し、この証拠の行を製品の提供元へ送ってください。"
+                        + "記録の表を手で直さないでください";
+            } else {
+                next = "変更は1件も適用していません。原因を直してから、同じ命令を実行し直してください";
+            }
+            return new Recovery(after.known() ? changed : null, recreate, !changed && !recreate, false, next);
+        }
+    }
+
     private final JdbcTarget target;
     private final String user;
     private final String password;
@@ -69,19 +103,15 @@ final class MigrationRun {
     private MigratorException failed(RuntimeException failure, History before) {
         History after = readHistory();
         write(before, after);
-        boolean changed = !after.known() || after.versioned() != before.versioned() || after.repeatable() != before.repeatable()
-                || after.failed() != before.failed();
-        // fresh では、適用が0件でも空の記録の表が残り得る（Flyway が始めに作る）。空の schema から始め直す
-        boolean leftover = !after.known() || after.tableExists();
-        boolean recreate = mode == MigrationMode.FRESH && (changed || leftover);
-        evidence.recovery("changedByThisRun", after.known() ? changed : null);
-        evidence.recovery("recreateSchema", recreate);
-        evidence.recovery("rerunAsIs", !changed && !recreate);
-        evidence.recovery("next", next(changed, recreate));
+        Recovery recovery = Recovery.decide(mode, before, after, lockBusy(failure));
+        evidence.recovery("changedByThisRun", recovery.changed());
+        evidence.recovery("recreateSchema", recovery.recreateSchema());
+        evidence.recovery("rerunAsIs", recovery.rerunAsIs());
+        evidence.recovery("next", recovery.next());
 
-        if (!changed && lockBusy(failure)) {
-            return new MigratorException(MigratorExit.LOCKED, "backup か別の DB の変更の作業が動いているため、変更を始めませんでした。"
-                    + "終わってから実行し直してください" + (recreate ? "（適用の記録の表だけが残ったので、schema を空で作り直します）" : ""));
+        if (recovery.locked()) {
+            return new MigratorException(MigratorExit.LOCKED,
+                    "backup か別の DB の変更の作業が動いているため、変更を始めませんでした。終わってから、その結果を確かめてください");
         }
         String script = SafeFailure.failedScript(failure);
         int line = SafeFailure.failedLine(failure);
@@ -96,18 +126,6 @@ final class MigrationRun {
                 + (script == null ? "" : "（" + script + (line > 0 ? " の " + line + " 行目の文" : "") + "）")
                 + (sql == null ? "" : "。SQLSTATE " + sql.getSQLState() + "、code " + sql.getErrorCode())
                 + "。" + SafeFailure.describe(failure));
-    }
-
-    private String next(boolean changed, boolean recreate) {
-        if (recreate) {
-            return "この schema にはまだ data が無いので、schema を削除し、同じ文字集合と照合順序で空で作り直し、原因を直してから --mode=fresh を実行し直してください。"
-                    + "記録の表を手で直さないでください";
-        }
-        if (changed) {
-            return "途中まで変更されています。そのまま再実行せず、作業の前に取った snapshot から DB を戻し、この証拠の行を製品の提供元へ送ってください。"
-                    + "記録の表を手で直さないでください";
-        }
-        return "変更は1件も適用していません。原因を直してから、同じ命令を実行し直してください";
     }
 
     private void write(History before, History after) {

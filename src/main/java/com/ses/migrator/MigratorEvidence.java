@@ -2,6 +2,8 @@ package com.ses.migrator;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -21,6 +23,7 @@ final class MigratorEvidence {
     static final String PREFIX = "SES_MIGRATOR_RESULT ";
     static final String FORMAT = "ses-migrator-result/1";
 
+    private static final Logger log = LoggerFactory.getLogger(MigratorEvidence.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final ZoneId ZONE = ZoneId.of("Asia/Tokyo");
 
@@ -63,6 +66,10 @@ final class MigratorEvidence {
         this.mode = name;
     }
 
+    String mode() {
+        return mode;
+    }
+
     /** これから足す検査の段階。 */
     void phase(String name) {
         this.phase = name;
@@ -93,11 +100,16 @@ final class MigratorEvidence {
 
     void check(String group, String title, boolean ok, String observed, String fix) {
         checks.add(new Check(phase, group, title, ok, observed, ok ? null : fix));
+        if (ok) {
+            // 不合格は、止める時（DatabaseChecks#requirePassed）に直し方と一緒にまとめて出す
+            log.info("合格 [{}] {} — 実測: {}", group, title, observed);
+        }
     }
 
     /** 合否を問わない記録。 */
     void observe(String group, String title, String observed) {
         checks.add(new Check(phase, group, title, null, observed, null));
+        log.info("記録 [{}] {} — {}", group, title, observed);
     }
 
     long passedChecks() {

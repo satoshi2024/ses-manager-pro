@@ -74,7 +74,14 @@ final class MigratorApplication {
             log.info("{}", message);
         } else {
             log.error("終了 code {}（{}）: {}", exit.code(), exit.label(), message);
-            if (!evidence.hasRecovery()) {
+            if (!evidence.hasRecovery() && shutdown.changesStarted()) {
+                // 変更を始めた後の想定していない失敗。どこまで変わったか確かめられていない
+                evidence.recovery("changedByThisRun", null);
+                evidence.recovery("recreateSchema", MigrationMode.FRESH.word().equals(evidence.mode()));
+                evidence.recovery("rerunAsIs", false);
+                evidence.recovery("next", "DB の変更を始めた後に、想定していない失敗が起きました。途中まで変わっている可能性があります。そのまま再実行せず、"
+                        + "初回の作成なら schema を空で作り直し、更新なら作業の前に取った snapshot から DB を戻して、この証拠の行を製品の提供元へ送ってください");
+            } else if (!evidence.hasRecovery()) {
                 // 変更を始める前に終わった
                 evidence.recovery("changedByThisRun", false);
                 evidence.recovery("recreateSchema", false);
