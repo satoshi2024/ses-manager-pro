@@ -126,7 +126,7 @@ class CloudFormationRulesTest {
             "BreakGlassUsernames|one", "BreakGlassUsernames|one,two,three", "BreakGlassUsernames|one, two", "BreakGlassUsernames|same,same",
             "BreakGlassUsernames|Same,sAME", "BreakGlassUsernames|one,",
             "AlbSubnetCidrs|0.0.0.0/0", "AlbSubnetCidrs|10.0.0.0/8", "AlbSubnetCidrs|127.0.0.1/32", "AlbSubnetCidrs|203.0.113.0/24",
-            "AlbSubnetCidrs|10.80.0.0/24, 10.80.1.0/24", "AlbSubnetCidrs|10.80.0.0/24,",
+            "AlbSubnetCidrs|10.80.0.0/24, 10.80.1.0/24", "AlbSubnetCidrs|10.80.0.0/24,", "AlbSubnetCidrs|10.80.0.0/28",
             "OidcIssuerUri|http://login.example.com", "OidcIssuerUri|https://user:pass@login.example.com", "OidcTokenUri|https://a b.example.com",
             "OidcIssuerUri|''", "OidcAcceptedMfaAmr|pwd", "OidcAcceptedMfaAmr|mfa,PWD", "OidcAcceptedMfaAmr|otp,wia,mfa", "OidcAcceptedMfaAcr|0",
             "OidcAcceptedMfaAcr|1,0", "MetricsScraperUsername|admin", "MetricsScraperUsername|Admin", "MetricsScraperCidr|0.0.0.0/0",
@@ -143,7 +143,7 @@ class CloudFormationRulesTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "BootstrapExpiresAt|2026-12-01T18:00:00+09:00", "BootstrapExpiresAt|2026-12-01T09:00:00Z", "BreakGlassUsernames|a.b,c_d",
-            "AlbSubnetCidrs|10.0.0.0/24", "AlbSubnetCidrs|100.64.0.0/20,172.31.0.0/16,192.168.10.0/28", "OidcAcceptedMfaAmr|mfa,otp,hwk",
+            "AlbSubnetCidrs|10.0.0.0/24", "AlbSubnetCidrs|100.64.0.0/20,172.31.0.0/16,192.168.10.0/27", "OidcAcceptedMfaAmr|mfa,otp,hwk",
             "OidcAcceptedMfaAcr|10", "OidcAcceptedMfaAcr|https://example.com/acr/mfa", "MetricsScraperUsername|administrator-metrics",
             "ClamavPrivateMirror|https://mirror.example.com", "ClamavMaxSignatureAgeHours|1", "ClamavMaxSignatureAgeHours|99",
             "ClamavMaxSignatureAgeHours|168", "OidcIssuerUri|https://login.example.com", "OidcIssuerUri|https://login.example.com:8443/a/b/",
