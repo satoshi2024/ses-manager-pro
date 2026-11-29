@@ -2,7 +2,6 @@ package com.ses.service.security;
 
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
-import com.ses.config.MfaEnforcementFilter;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.entity.BreakGlassIncident;
 import com.ses.entity.SysUser;
@@ -100,8 +99,8 @@ class RepairAuthorityResolverImplTest {
         authenticate(user(1L, "admin"));
         Object[] states = {null, Boolean.TRUE, evidence(2L, TENANT, MfaEvidenceMethod.TOTP),
                 evidence(1L, "other-tenant", MfaEvidenceMethod.TOTP), evidence(1L, TENANT, MfaEvidenceMethod.RECOVERY_CODE)};
-        request.getSession().setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-        request.getSession().setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, 1L);
+        request.getSession().setAttribute("SES_MFA_VERIFIED", Boolean.TRUE);
+        request.getSession().setAttribute("SES_MFA_VERIFIED_USER_ID", 1L);
         for (Object state : states) {
             request.getSession().setAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE, state);
             assertThatThrownBy(resolver::requireAuthority).as("%s", state).isInstanceOf(BusinessException.class);

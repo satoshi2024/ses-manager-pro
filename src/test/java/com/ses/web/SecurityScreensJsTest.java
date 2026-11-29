@@ -52,7 +52,7 @@ class SecurityScreensJsTest {
                     }
                     return elements[id];
                 }
-                global.window = { print: () => {}, confirm: () => true };
+                global.window = { print: () => {}, confirm: () => true, location: { href: '' } };
                 global.document = { cookie: 'a=b; XSRF-TOKEN=token%2B1', getElementById: el,
                     createElement: (tag) => ({ tagName: tag, textContent: '' }) };
                 const calls = [];
@@ -61,7 +61,8 @@ class SecurityScreensJsTest {
                     calls.push({ url: url, init: init });
                     const next = responses.shift();
                     return next === 'DOWN' ? Promise.reject(new Error('down'))
-                        : Promise.resolve({ json: () => Promise.resolve(next) });
+                        : Promise.resolve({ status: next.code, headers: { get: (name) => (next.headers || {})[name] || null },
+                            json: () => Promise.resolve(next) });
                 };
                 function fail(message) { console.error(message); process.exit(1); }
                 function same(actual, expected, label) {
@@ -115,6 +116,15 @@ class SecurityScreensJsTest {
                     responses = [{ code: 403, message: 'denied', data: null }, 'DOWN'];
                     same((await api.callWithStepUp('POST', '/x', {})).message, 'denied', 'plain 403');
                     same((await api.call('GET', '/x')).code, 0, 'network');
+
+                    // session が切れた 401 は login の画面へ戻し、確認コードの誤りの 401（上の 1）では戻さない
+                    same(window.location.href, '', 'no redirect on wrong code');
+                    responses = [{ code: 401, message: 'expired', headers: { 'X-SES-Error-Code': 'SESSION_EXPIRED' } }];
+                    let settled = false;
+                    api.call('POST', '/api/security/mfa/verify', { code: '123456' }).then(() => { settled = true; });
+                    await tick(); await tick(); await tick();
+                    same(window.location.href, '/login?sessionExpired', 'redirect to login');
+                    same(settled, false, 'nothing is shown while leaving');
 
                     // 4. 回復コードは保管の確認まで完了できず、完了すると消える
                     let done = 0;

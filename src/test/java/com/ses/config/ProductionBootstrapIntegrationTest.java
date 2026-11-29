@@ -181,7 +181,7 @@ class ProductionBootstrapIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"123456\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
-        assertThat(session.getAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE)).isEqualTo(Boolean.TRUE);
+        assertThat(session.getAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE)).isNotNull();
         verify(mfaService).setup(any());
         // 必須の監査は、登録の切替えと同じtransactionでMfaServiceが書く（ENT-AUTH-D2 P3-3。MfaServiceImplTest）
         verify(mfaService).enable(any(), eq("123456"), org.mockito.ArgumentMatchers.argThat(
@@ -381,7 +381,7 @@ class ProductionBootstrapIntegrationTest {
         mockMvc.perform(post("/api/security/mfa/enable").session(session).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"123456\"}"))
                 .andExpect(status().isOk());
-        assertThat(session.getAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE)).isEqualTo(Boolean.TRUE);
+        assertThat(session.getAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE)).isNotNull();
         return session;
     }
 }

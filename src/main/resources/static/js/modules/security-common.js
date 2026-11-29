@@ -4,6 +4,7 @@
     'use strict';
 
     var STEP_UP_REQUIRED = 'STEP_UP_REQUIRED';
+    var SESSION_EXPIRED = 'SESSION_EXPIRED';
 
     function csrfToken() {
         // CookieCsrfTokenRepository が発行する XSRF-TOKEN Cookie を X-XSRF-TOKEN ヘッダーへ複製する。
@@ -21,6 +22,11 @@
         }
         try {
             var response = await fetch(url, options);
+            // session が切れた（確認コードの誤りの 401 ではない）。login の画面からやり直す
+            if (response.status === 401 && response.headers.get('X-SES-Error-Code') === SESSION_EXPIRED) {
+                window.location.href = '/login?sessionExpired';
+                return new Promise(function () {});
+            }
             var result = await response.json();
             return { ok: result.code === 200, code: result.code, message: result.message, data: result.data };
         } catch (error) {

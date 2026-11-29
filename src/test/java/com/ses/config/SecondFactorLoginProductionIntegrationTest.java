@@ -738,6 +738,7 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(sessionRow(session).get("USER_ID").toString()).isEqualTo(String.valueOf(userId(BREAK_GLASS)));
         assertThat(sessionRow(session).get("SECOND_FACTOR_PENDING").toString()).as("後の login は第二要素の前の行").isEqualTo("1");
         assertThat(earlierResponse.getStatus()).as("後の login に置き換わった確認は成立しない").isEqualTo(401);
+        assertThat(earlierResponse.getHeader("X-SES-Error-Code")).isEqualTo("SESSION_EXPIRED");
         assertThat(evidence(session)).as("後の login の session に、先の利用者の証拠を置かない").isNull();
         assertThat(SecondFactorPending.of(session, userId(BREAK_GLASS))).isNotNull();
         assertThat(status(get(BUSINESS_API), session)).isEqualTo(403);
@@ -1014,6 +1015,41 @@ class SecondFactorLoginProductionIntegrationTest {
             assertThat(advance(id, (String) row.get("ENCRYPTED_TOTP_SECRET"), step)).as("対照: 変わっていない").isEqualTo(1);
             assertThat(secret).isNotBlank();
         }
+    }
+
+    /** P3-11: 登録に使える分数は、QR の30分と第二要素の前の login の残りの短い方を、画面の言語で示す。 */
+    @Test
+    void 登録の画面は実際の期限の分数を示す() throws Exception {
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/setup");
+        assertThat(page("/mfa/setup", session)).contains("あと約10分以内");
+        CLOCK.advance(Duration.ofMinutes(6).plusSeconds(30));
+        assertThat(page("/mfa/setup", session)).contains("あと約3分以内");
+        assertThat(page("/mfa/setup?lang=en", session)).contains("within about 3 minutes");
+        page("/mfa/setup?lang=ja", session);
+        enroll(session);
+        assertThat(page("/mfa/setup", session)).as("第二要素が済んだ session の登録し直し").contains("あと約30分以内");
+    }
+
+    /** P3-11: session が切れた 401 は、画面の言語の文言と、確認コードの誤りと区別できる code を返す。 */
+    @Test
+    void sessionが切れた401は画面の言語の文言と区別できるcodeを返す() throws Exception {
+        String secret = enrolledSecret();
+        Map<String, String> expected = Map.of("ja", "セッションが失効しました", "en", "Your session has expired",
+                "ko", "세션이 만료되었습니다", "zh-CN", "会话已失效");
+        for (Map.Entry<String, String> language : expected.entrySet()) {
+            MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+            CLOCK.advance(Duration.ofMinutes(10).plusSeconds(1));
+            MockHttpServletResponse expired = withToken(post("/api/security/mfa/verify")
+                            .cookie(new Cookie("SES_LOCALE", language.getKey())), session, new Cookie("XSRF-TOKEN", CSRF_TOKEN),
+                    body("000000"));
+            assertThat(expired.getStatus()).isEqualTo(401);
+            assertThat(expired.getHeader("X-SES-Error-Code")).isEqualTo("SESSION_EXPIRED");
+            assertThat(json(expired).get("message").asText()).as(language.getKey()).contains(language.getValue());
+        }
+        // 対照: 確認コードの誤りの 401 には付かない
+        MockHttpServletResponse wrong = verify(login(BREAK_GLASS, "/mfa/challenge"), wrongCode(secret));
+        assertThat(wrong.getStatus()).isEqualTo(401);
+        assertThat(wrong.getHeader("X-SES-Error-Code")).isNull();
     }
 
     // ---------------------------------------------------------------- helper（並行）

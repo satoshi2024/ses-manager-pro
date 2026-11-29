@@ -1,5 +1,6 @@
 package com.ses.config;
 
+import com.fasterxml.jackson.core.io.JsonStringEncoder;
 import com.ses.common.util.RequestPaths;
 import com.ses.common.util.SecurityInfrastructureUtils;
 import com.ses.service.security.AuthenticationSubjects;
@@ -8,8 +9,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.context.support.WebApplicationContextUtils;
+import org.springframework.web.servlet.LocaleResolver;
 
 import java.io.IOException;
+import java.util.Locale;
 
 /**
  * 認証の後の filter（MFA・初回のパスワード変更・bootstrap）が共有する、session を使えない要求の拒否（ENT-AUTH-D A2）。
@@ -18,6 +23,11 @@ import java.io.IOException;
  * session が破棄された要求）は、判定できないものとして拒む（A3 review N2）。</p>
  */
 final class SessionRefusals {
+
+    static final String ERROR_CODE_HEADER = "X-SES-Error-Code";
+
+    /** login からやり直す 401 の code（確認コードの誤りの 401 には付かない）。 */
+    static final String SESSION_EXPIRED = "SESSION_EXPIRED";
 
     private SessionRefusals() {
     }
@@ -37,16 +47,38 @@ final class SessionRefusals {
         return "GET".equals(request.getMethod()) && "/login".equals(RequestPaths.pathWithinApplication(request));
     }
 
-    /** 401（API）または login 画面への redirect（画面）。session は破棄しない（並行する login の session を壊さない）。 */
+    /**
+     * 401（API）または login 画面への redirect（画面）。session は破棄しない（並行する login の session を壊さない）。API の文言は画面と
+     * 同じ言語で返し、{@value #ERROR_CODE_HEADER} を付ける（画面の JS が、確認コードの誤りの 401 と区別して login へ戻す）。
+     */
     static void unauthorized(HttpServletRequest request, HttpServletResponse response) throws IOException {
         SecurityContextHolder.clearContext();
         if (RequestPaths.isApiPath(request)) {
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            response.setHeader(ERROR_CODE_HEADER, SESSION_EXPIRED);
             response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write("{\"code\":401,\"message\":\"sessionが失効しています\",\"data\":null}");
+            response.getWriter().write("{\"code\":401,\"message\":\""
+                    + new String(JsonStringEncoder.getInstance().quoteAsString(sessionExpiredMessage(request)))
+                    + "\",\"data\":null}");
         } else {
             response.sendRedirect(request.getContextPath() + "/login?sessionExpired");
         }
+    }
+
+    /** 画面と同じ locale の文言（filter は DispatcherServlet の前なので、locale を自分で決める）。決められなければ日本語。 */
+    private static String sessionExpiredMessage(HttpServletRequest request) {
+        try {
+            WebApplicationContext context = request.getServletContext() == null ? null
+                    : WebApplicationContextUtils.getWebApplicationContext(request.getServletContext());
+            if (context != null) {
+                LocaleResolver resolver = context.getBeanProvider(LocaleResolver.class).getIfUnique();
+                Locale locale = resolver == null ? null : resolver.resolveLocale(request);
+                return context.getMessage("login.sessionExpired", null, locale == null ? Locale.JAPANESE : locale);
+            }
+        } catch (RuntimeException unresolved) {
+            // 文言を決められなくても、拒否の応答自体は失敗させない
+        }
+        return "セッションが失効しました。再度ログインしてください";
     }
 
     /** session を破棄してから {@link #unauthorized}。 */

@@ -127,16 +127,10 @@ public class PersistentSessionFilter extends OncePerRequestFilter {
 
     private void revokeSessionAndRespond401(HttpServletRequest request, HttpServletResponse response) throws IOException {
         jakarta.servlet.http.HttpSession session = request.getSession(false);
-        if (session != null) {
-            session.invalidate();
-        }
-        SecurityContextHolder.clearContext();
-        if (RequestPaths.isApiPath(request)) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write("{\"code\":401,\"message\":\"sessionが失効しています\",\"data\":null}");
+        if (session == null) {
+            SessionRefusals.unauthorized(request, response);
         } else {
-            response.sendRedirect(request.getContextPath() + "/login?sessionExpired");
+            SessionRefusals.invalidateAndRefuse(request, response, session);
         }
     }
 }

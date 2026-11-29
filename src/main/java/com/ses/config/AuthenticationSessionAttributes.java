@@ -30,8 +30,6 @@ public final class AuthenticationSessionAttributes {
     public static final List<String> CLEARED_AT_LOGIN = List.of(
             // 第二要素の証拠と、第二要素の前の期限・印。証拠を最初に消す（印だけが消えて証拠が残る瞬間を作らない）
             MfaSessionEvidence.SESSION_ATTRIBUTE,
-            MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE,
-            MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE,
             SecondFactorPending.SESSION_ATTRIBUTE,
             MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE,
             // 再認証の許可（給与の本人照会・レポートの配信・PWA の下書きの復元）

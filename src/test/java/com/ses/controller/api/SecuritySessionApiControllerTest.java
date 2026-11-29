@@ -184,8 +184,6 @@ class SecuritySessionApiControllerTest {
         assertThrows(IllegalStateException.class,
                 () -> controller.verify(new MfaCodeRequest("123456"), current(), request, response));
 
-        org.junit.jupiter.api.Assertions.assertNull(request.getSession().getAttribute(
-                MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE));
         assertThat(request.getSession().getAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE)).isNull();
         verify(mfaAttemptService, never()).recordSuccess(1L, request);
     }
@@ -199,10 +197,6 @@ class SecuritySessionApiControllerTest {
 
         controller.verify(new MfaCodeRequest("123456"), current(), request, response);
 
-        org.junit.jupiter.api.Assertions.assertEquals(Boolean.TRUE,
-                request.getSession().getAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE));
-        org.junit.jupiter.api.Assertions.assertEquals(1L,
-                request.getSession().getAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE));
         assertThat(request.getSession().getAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE))
                 .isEqualTo(new MfaSessionEvidence(1L, "default", MfaEvidenceMethod.TOTP, NOW));
         assertThat(request.getSession().getId()).as("検証の後に session ID を替える").isNotEqualTo(before);
@@ -226,9 +220,9 @@ class SecuritySessionApiControllerTest {
         when(mfaService.isRequired(any())).thenReturn(true);
         when(mfaService.isConfigured(1L)).thenReturn(true);
         putEvidence(99L, MfaEvidenceMethod.TOTP, NOW);
-        // 互換の印だけを本人のものにしても、判定は変わらない
-        request.getSession().setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-        request.getSession().setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, 1L);
+        // 廃止した印を本人のものにしても、判定は変わらない
+        request.getSession().setAttribute("SES_MFA_VERIFIED", Boolean.TRUE);
+        request.getSession().setAttribute("SES_MFA_VERIFIED_USER_ID", 1L);
 
         assertThrows(BusinessException.class, () -> controller.setup(current(), request));
         verify(mfaService, never()).setup(1L);

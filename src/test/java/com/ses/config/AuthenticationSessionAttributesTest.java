@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * ENT-AUTH-D A5: 認証の主体に属する session の属性は1つの一覧にあり、login のたびに消える。main で新しい属性を session に置いたら、
- * どちらかの一覧に足すまで失敗する。互換の印（{@code SES_MFA_VERIFIED}）は判定に使わない。
+ * どちらかの一覧に足すまで失敗する。互換の印（{@code SES_MFA_VERIFIED}）は廃止した。
  */
 class AuthenticationSessionAttributesTest {
 
@@ -36,8 +36,6 @@ class AuthenticationSessionAttributesTest {
             Map.entry("MfaSessionEvidence.SESSION_ATTRIBUTE", MfaSessionEvidence.SESSION_ATTRIBUTE),
             Map.entry("SecondFactorPending.SESSION_ATTRIBUTE", SecondFactorPending.SESSION_ATTRIBUTE),
             Map.entry("MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE", MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE),
-            Map.entry("MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE", MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE),
-            Map.entry("MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE", MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE),
             Map.entry("ProductionBootstrapMode.SESSION_ATTRIBUTE", ProductionBootstrapMode.SESSION_ATTRIBUTE),
             Map.entry("ProductionBootstrapMode.SESSION_USER_ATTRIBUTE", ProductionBootstrapMode.SESSION_USER_ATTRIBUTE),
             Map.entry("PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE",
@@ -94,23 +92,13 @@ class AuthenticationSessionAttributesTest {
                 .isSameAs(AuthenticationSessionAttributes.CLEARED_AT_LOGIN);
     }
 
-    /** 互換の印は、置く所（第二要素の完了）と消す所（一覧）と定義だけが参照する。判定に使うと、証拠の無い session を認めてしまう。 */
+    /** 互換の印（{@code SES_MFA_VERIFIED}）は廃止した。印だけで「確かめた」と読む code を、また足さない。 */
     @Test
-    void 互換の検証済みの印を判定に使うmainのcodeは無い() throws IOException {
-        Set<String> users = new TreeSet<>();
+    void 廃止した検証済みの印を参照するmainのcodeは無い() throws IOException {
         for (Path file : sources()) {
-            String text = Files.readString(file);
-            if (text.contains("MFA_VERIFIED_ATTRIBUTE") || text.contains("MFA_VERIFIED_USER_ATTRIBUTE")
-                    || text.contains("\"SES_MFA_VERIFIED")) {
-                users.add(file.getFileName().toString());
-            }
+            assertThat(Files.readString(file)).as(file.toString()).doesNotContain("\"SES_MFA_VERIFIED", "MFA_VERIFIED_ATTRIBUTE",
+                    "MFA_VERIFIED_USER_ATTRIBUTE");
         }
-        assertThat(users).containsExactlyInAnyOrder("AuthenticationSessionAttributes.java", "MfaEnforcementFilter.java",
-                "SecondFactorLoginService.java");
-        assertThat(Files.readString(MAIN.resolve("com/ses/config/MfaEnforcementFilter.java")))
-                .doesNotContain("getAttribute(MFA_VERIFIED");
-        assertThat(Files.readString(MAIN.resolve("com/ses/config/SecondFactorLoginService.java")))
-                .doesNotContain("getAttribute(MfaEnforcementFilter.MFA_VERIFIED");
     }
 
     /** 証拠を置くのは第二要素の完了だけ（別の所が置くと、確認を飛ばした session を作れる）。 */

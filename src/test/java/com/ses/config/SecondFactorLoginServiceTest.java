@@ -169,11 +169,9 @@ class SecondFactorLoginServiceTest {
             newSession();
             pending(NOW.plusSeconds(600));
             SecondFactorPending later = new SecondFactorPending(laterUser, NOW.plusSeconds(600));
-            var row = new PersistentSessionService.CapturedRevocation("default", "hash-at-first-factor", 5L,
-                    LocalDateTime.of(2026, 11, 29, 1, 0), "SECOND_FACTOR_SUPERSEDED");
-            when(persistentSessionService.captureCurrent(any(), any(), eq("SECOND_FACTOR_SUPERSEDED"))).thenReturn(row);
             doAnswer(call -> {
                 session.setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, later);
+                session.setAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE, "hash-of-the-later-login");
                 return null;
             }).when(persistentSessionService).completeSecondFactor(any(), any());
 
@@ -184,7 +182,7 @@ class SecondFactorLoginServiceTest {
             assertThat(session.getAttribute(SecondFactorPending.SESSION_ATTRIBUTE)).isEqualTo(later);
             assertThat(session.getAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE)).isEqualTo(Boolean.TRUE);
             assertThat(evidence()).isNull();
-            verify(persistentSessionService).revokeCaptured(row);
+            verify(persistentSessionService).revokeLogin(authentication, "hash-at-first-factor", "SECOND_FACTOR_SUPERSEDED");
             verify(persistentSessionService, never()).revokeCurrent(any(), any(), any());
             assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
         }

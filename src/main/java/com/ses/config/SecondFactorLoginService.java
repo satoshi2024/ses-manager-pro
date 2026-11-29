@@ -77,29 +77,28 @@ public class SecondFactorLoginService {
         LoginUser principal = AuthenticationSubjects.loginUser(authentication);
         HttpSession session = request.getSession(false);
         if (principal == null || session == null) {
-            throw loginExpired();
+            throw loginExpired(response);
         }
         Attempt attempt;
         try {
-            attempt = Attempt.read(session, principal, () -> persistentSessionService.captureCurrent(request, authentication,
-                    SECOND_FACTOR_SUPERSEDED));
+            attempt = Attempt.read(session, principal);
         } catch (IllegalStateException invalidated) {
-            throw loginExpired();
+            throw loginExpired(response);
         }
         try {
             completeLogin(request, authentication, principal, session, method, attempt);
         } catch (SecondFactorAlreadyCompletedException e) {
             throw BusinessException.of(409, "error.mfa.alreadyCompleted");
         } catch (SupersededLoginException e) {
-            abandon(attempt);
-            throw loginExpired();
+            abandon(authentication, attempt);
+            throw loginExpired(response);
         } catch (StaleLoginCredentialException e) {
             if (attempt.isSuperseded(session, principal)) {
-                abandon(attempt);
-                throw loginExpired();
+                abandon(authentication, attempt);
+                throw loginExpired(response);
             }
             discard(request, response, authentication, session);
-            throw loginExpired();
+            throw loginExpired(response);
         } catch (RuntimeException | Error e) {
             discard(request, response, authentication, session);
             throw e;
@@ -130,8 +129,6 @@ public class SecondFactorLoginService {
                 throw new SupersededLoginException();
             }
             session.setAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE, evidence);
-            session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-            session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, userId);
             session.removeAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE);
             if (pending != null) {
                 session.removeAttribute(SecondFactorPending.SESSION_ATTRIBUTE);
@@ -154,26 +151,23 @@ public class SecondFactorLoginService {
     }
 
     /** 後の login に置き換わった確認の後始末（login の行だけを取り消す。session は後の login のもの）。 */
-    private void abandon(Attempt attempt) {
+    private void abandon(Authentication authentication, Attempt attempt) {
         SecurityContextHolder.clearContext();
         try {
-            persistentSessionService.revokeCaptured(attempt.row());
+            persistentSessionService.revokeLogin(authentication, attempt.sessionHash(), SECOND_FACTOR_SUPERSEDED);
         } catch (RuntimeException e) {
             log.warn("[login] 置き換わったloginの永続sessionを取り消せません", e);
         }
     }
 
     /** 確認を始めた時に読んだ、この login のもの（以後 session から読み直さない）。 */
-    private record Attempt(PersistentSessionService.CapturedRevocation row, String sessionHash, SecondFactorPending pending,
-                           MfaSessionEvidence evidence) {
+    private record Attempt(String sessionHash, SecondFactorPending pending, MfaSessionEvidence evidence) {
 
-        static Attempt read(HttpSession session, LoginUser principal,
-                            java.util.function.Supplier<PersistentSessionService.CapturedRevocation> row) {
+        static Attempt read(HttpSession session, LoginUser principal) {
             Long userId = principal.getSysUser().getId();
             // 行の handle を印より先に読む。login は「印を消す → 印を置く → handle を替える」の順なので、読んだ印と handle は同じ login のもの
-            PersistentSessionService.CapturedRevocation captured = row.get();
             String hash = (String) session.getAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE);
-            return new Attempt(captured, hash, SecondFactorPending.of(session, userId),
+            return new Attempt(hash, SecondFactorPending.of(session, userId),
                     MfaSessionEvidence.of(session, userId, principal.getTenantId()));
         }
 
@@ -219,7 +213,9 @@ public class SecondFactorLoginService {
         }
     }
 
-    private static BusinessException loginExpired() {
+    /** login からやり直す 401（画面の JS が、確認コードの誤りの 401 と区別して login の画面へ戻す）。 */
+    private static BusinessException loginExpired(HttpServletResponse response) {
+        response.setHeader(SessionRefusals.ERROR_CODE_HEADER, SessionRefusals.SESSION_EXPIRED);
         return BusinessException.of(401, "error.mfa.loginExpired");
     }
 }

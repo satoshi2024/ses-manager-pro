@@ -27,6 +27,9 @@ public interface MfaService {
      */
     MfaSetupResponse enable(Long userId, String code, MfaChangeContext context);
 
+    /** 登録の途中の secret の有効な長さ。 */
+    Duration SETUP_LIFETIME = Duration.ofMinutes(30);
+
     /** 回復コードから登録し直した登録を、権限の高い操作の確認に使えない長さ。 */
     Duration RECOVERY_ENROLLMENT_RESTRICTION = Duration.ofHours(24);
 

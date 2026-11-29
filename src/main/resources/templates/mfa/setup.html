@@ -41,7 +41,7 @@
                    autocomplete="one-time-code" maxlength="7" required>
             <button type="submit" class="btn btn-primary w-100" id="mfa-enable-button" th:text="#{mfaSetup.confirm}">確認して登録する</button>
         </form>
-        <p class="small text-muted mt-3 mb-0" th:text="#{mfaSetup.expires}">このQRコードは30分で使えなくなります。確認が終わるまでは、今までの認証アプリがそのまま使えます。</p>
+        <p class="small text-muted mt-3 mb-0" th:text="#{mfaSetup.expires(${setupMinutes})}">登録は、あと約10分以内に終えてください。確認が終わるまでは、今までの認証アプリがそのまま使えます。</p>
     </section>
 
     <section th:replace="~{security/fragments :: recoveryCodes}"></section>

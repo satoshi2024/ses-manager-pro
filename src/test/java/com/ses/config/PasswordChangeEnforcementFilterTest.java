@@ -70,7 +70,9 @@ class PasswordChangeEnforcementFilterTest {
         session.setAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE, Boolean.TRUE);
         assertPassed(run("GET", "/mfa/setup", session));
 
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
+        // 第二要素が済むと、印は消える（SecondFactorLoginService）
+        session.removeAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE);
+        assertThat(run("GET", "/mfa/setup", session).getRedirectedUrl()).isEqualTo("/password/change");
         assertThat(run("GET", "/dashboard", session).getRedirectedUrl())
                 .as("MFA完了後は変更画面へ誘導する").isEqualTo("/password/change");
     }

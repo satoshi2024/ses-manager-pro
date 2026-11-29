@@ -45,15 +45,6 @@ public class MfaEnforcementFilter extends OncePerRequestFilter {
     /** login の時に立てる「第二要素の前」の印（bootstrap では立てない）。印が無くても必須の主体は止まる。 */
     public static final String MFA_PENDING_ATTRIBUTE = "SES_MFA_PENDING";
 
-    /**
-     * 第二要素を確かめた時に立てる互換の印。<b>判定には使わない</b>（判定は {@link com.ses.service.security.MfaSessionEvidence} だけ。
-     * {@code MfaEvidenceMarkUsageGuardTest}）。
-     */
-    public static final String MFA_VERIFIED_ATTRIBUTE = "SES_MFA_VERIFIED";
-
-    /** {@link #MFA_VERIFIED_ATTRIBUTE} を立てた本人（{@code sys_user.id}）。判定には使わない。 */
-    public static final String MFA_VERIFIED_USER_ATTRIBUTE = "SES_MFA_VERIFIED_USER_ID";
-
     private static final String CHALLENGE_PAGE = "/mfa/challenge";
     private static final String SETUP_PAGE = "/mfa/setup";
     private static final String LOGIN_PAGE = "/login";

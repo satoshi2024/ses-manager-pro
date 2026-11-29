@@ -199,6 +199,22 @@ class PersistentSessionServiceImplTest {
         assertEquals(StaleLoginCredentialException.class, revoked.getClass());
     }
 
+    /** 置き換わった login の行だけを、本人のものなら失効させる（session の handle は読み直さない）。 */
+    @Test
+    void 指定のhandleの本人の行だけを失効させる() {
+        UserSession row = new UserSession();
+        row.setId(50L);
+        row.setUserId(7L);
+        when(userSessionMapper.selectBySessionHash("tenant-a", "first-factor-hash")).thenReturn(row);
+        service.revokeLogin(authentication, "first-factor-hash", "SECOND_FACTOR_SUPERSEDED");
+        verify(userSessionMapper).revoke(50L, LocalDateTime.of(2026, 1, 1, 0, 0), "SECOND_FACTOR_SUPERSEDED");
+
+        row.setUserId(8L);
+        service.revokeLogin(authentication, "first-factor-hash", "SECOND_FACTOR_SUPERSEDED");
+        service.revokeLogin(authentication, null, "SECOND_FACTOR_SUPERSEDED");
+        verify(userSessionMapper, org.mockito.Mockito.times(1)).revoke(any(), any(), anyString());
+    }
+
     @Test
     void 第二要素の完了は失効した行_別人の行_無効な利用者_追跡の無いsessionでは成立しない() {
         UserSession row = new UserSession();

@@ -202,6 +202,9 @@ class SchedulingDisabledDrainTest {
             "NF07 の Journal（application DB と別の MySQL instance）の権限と migration を読んで検査する（書込みなし）",
             "com.ses.privacy.production.retention.trust.PrivacyTrustStartupValidator:SmartInitializingSingleton",
             "prod profile だけ。NF07 の trust 文書の設定を検査する（DB 書込なし）",
+            // ENT-AUTH-D2: login・第二要素の counter の 0 での登録
+            "com.ses.service.security.AuthenticationMetrics:SmartInitializingSingleton",
+            "login と第二要素の counter を registry に 0 で登録する（memory だけ。DB・thread に触れない）",
             // FE-A08: 機能の開放の起動時検査（総スイッチの原文・prod の源・運用値の上書き・旧い変数）
             "com.ses.featureenablement.config.FeatureEnablementProductionValidator:SmartInitializingSingleton",
             "環境変数・system property・SPRING_APPLICATION_JSON の名前と総スイッチの原文を読んで検査する（設定を読むだけ。DB に"

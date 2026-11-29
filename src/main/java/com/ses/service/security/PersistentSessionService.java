@@ -50,6 +50,12 @@ public interface PersistentSessionService {
 
     void revokeAllForUser(Long userId, String reason);
 
+    /**
+     * 指定の本人のloginの行（{@link #SESSION_HASH_ATTRIBUTE} のhandle）を失効する。sessionからhandleを読み直さない（同じsessionの後の
+     * loginの行を失効させない。ENT-AUTH-D2 P3-2）。
+     */
+    void revokeLogin(Authentication authentication, String sessionHash, String reason);
+
     /** logout処理でHTTP session破棄前に現在行を失効する。 */
     void revokeCurrent(HttpServletRequest request, Authentication authentication, String reason);
 

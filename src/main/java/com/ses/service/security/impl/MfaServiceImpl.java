@@ -34,7 +34,6 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -52,8 +51,6 @@ import java.util.Set;
 @Service
 public class MfaServiceImpl implements MfaService {
 
-    /** 登録の途中の secret の有効な長さ。 */
-    static final Duration PENDING_LIFETIME = Duration.ofMinutes(30);
     static final String RECOVERY_CODE_USED = "MFA_RECOVERY_CODE_USED";
     private static final String LEGACY_RECOVERY_ALGORITHM = "SHA-256";
     private static final String VERIFY_URI = "/api/security/mfa/verify";
@@ -175,7 +172,7 @@ public class MfaServiceImpl implements MfaService {
             throw BusinessException.of("error.mfa.setupRequired");
         }
         LocalDateTime now = LocalDateTime.now(clock);
-        if (!mfa.getPendingCreatedAt().plus(PENDING_LIFETIME).isAfter(now)) {
+        if (!mfa.getPendingCreatedAt().plus(SETUP_LIFETIME).isAfter(now)) {
             throw BusinessException.of("error.mfa.setupExpired");
         }
         String secret = keyMaterial.decrypt(mfa.getPendingTotpSecret(), tenantId(), userId, Purpose.PENDING);

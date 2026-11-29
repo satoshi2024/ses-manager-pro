@@ -349,6 +349,20 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void revokeLogin(Authentication authentication, String sessionHash, String reason) {
+        if (!properties.isEnabled() || !StringUtils.hasText(sessionHash)) {
+            return;
+        }
+        UserSession row = userSessionMapper.selectBySessionHash(tenantId(), sessionHash);
+        Long userId = authentication != null && authentication.getPrincipal() instanceof com.ses.config.LoginUser principal
+                && principal.getSysUser() != null ? principal.getSysUser().getId() : null;
+        if (row != null && userId != null && userId.equals(row.getUserId())) {
+            userSessionMapper.revoke(row.getId(), LocalDateTime.now(clock), reason);
+        }
+    }
+
+    @Override
     public CapturedRevocation captureCurrent(HttpServletRequest request, Authentication authentication, String reason) {
         if (!properties.isEnabled() || request == null || authentication == null) {
             return null;

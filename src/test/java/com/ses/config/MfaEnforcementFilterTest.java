@@ -305,8 +305,8 @@ class MfaEnforcementFilterTest {
 
     private static MockHttpSession withLegacyMarks() {
         MockHttpSession session = new MockHttpSession();
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, 1L);
+        session.setAttribute("SES_MFA_VERIFIED", Boolean.TRUE);
+        session.setAttribute("SES_MFA_VERIFIED_USER_ID", 1L);
         return session;
     }
 
