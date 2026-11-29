@@ -40,10 +40,16 @@ class LegalEntityUsageInventoryTest {
             "t_digital_invoice_event", "親の t_digital_invoice を数える（同じ番号を写した履歴）",
             "t_api_read_snapshot", "外部 API の頁送りの短命な写し（期限で消える）。元の記録を数える");
 
+    private static final String COLUMN_NAME = "`?(\\w*legal_entity_id|owner_company_id)`?";
     private static final Pattern CREATE = Pattern.compile("(?i)CREATE TABLE\\s+(?:IF NOT EXISTS\\s+)?`?(\\w+)`?\\s*\\(");
     private static final Pattern ALTER = Pattern.compile("(?is)ALTER TABLE\\s+`?(\\w+)`?\\s+(.*?);");
-    private static final Pattern COLUMN = Pattern.compile("(?im)^\\s*`?(\\w*legal_entity_id|owner_company_id)`?\\s+(?:BIGINT|VARCHAR)");
-    private static final Pattern ADD_COLUMN = Pattern.compile("(?i)ADD COLUMN\\s+`?(\\w*legal_entity_id|owner_company_id)`?\\s");
+    /** 表の本体の1項目の先頭が列の名前で、型（どの型でも）が続く。索引・制約は先頭の語が違うため拾わない。 */
+    private static final Pattern COLUMN = Pattern.compile("(?i)^\\s*" + COLUMN_NAME + "\\s+[a-z]");
+    /** {@code ADD [COLUMN] 列 型}（括弧で囲んだ複数列は項目ごとに見る）、{@code CHANGE [COLUMN] 前 後 型}。 */
+    private static final Pattern ADD_COLUMN = Pattern.compile("(?i)\\bADD\\s+(?:COLUMN\\s+)?" + COLUMN_NAME + "\\s+[a-z]");
+    private static final Pattern ADD_COLUMNS = Pattern.compile("(?i)\\bADD\\s+(?:COLUMN\\s+)?\\(");
+    private static final Pattern CHANGE_COLUMN = Pattern.compile("(?i)\\bCHANGE\\s+(?:COLUMN\\s+)?`?\\w+`?\\s+" + COLUMN_NAME + "\\s+[a-z]");
+    private static final Pattern RENAME_COLUMN = Pattern.compile("(?i)\\bRENAME\\s+COLUMN\\s+`?\\w+`?\\s+TO\\s+" + COLUMN_NAME);
 
     @Test
     void 法人の番号の列を持つ表は数えるか理由つきで除く() throws IOException {
@@ -100,9 +106,25 @@ class LegalEntityUsageInventoryTest {
                 ALTER TABLE t_c
                   ADD COLUMN tenant_id VARCHAR(100) NULL,
                   ADD COLUMN legal_entity_id BIGINT NULL;
-                CREATE TABLE t_d (id BIGINT, note VARCHAR(10) COMMENT 'legal_entity_id は持たない');
+                CREATE TABLE t_d (id BIGINT, note VARCHAR(10) COMMENT 'legal_entity_id INT は, owner_company_id INT も持たない',
+                  KEY idx_d (id, note));
+                ALTER TABLE t_e ADD legal_entity_id BIGINT NULL;
+                ALTER TABLE t_f ADD COLUMN id BIGINT, ADD `candidate_legal_entity_id` INT UNSIGNED NULL;
+                CREATE TABLE t_g (id BIGINT, legal_entity_id INT NOT NULL, KEY idx_g (id, legal_entity_id));
+                CREATE TABLE t_h (legal_entity_id CHAR(36) NULL, id BIGINT);
+                ALTER TABLE t_i ADD COLUMN (tenant_id VARCHAR(100), owner_company_id DECIMAL(10,0) NULL);
+                ALTER TABLE t_j CHANGE COLUMN company_id legal_entity_id BIGINT NULL;
+                ALTER TABLE t_k RENAME COLUMN company_id TO legal_entity_id;
+                SET @sql = IF(@missing, 'ALTER TABLE t_l ADD COLUMN legal_entity_id BIGINT NULL AFTER id', 'SELECT 1');
+                ALTER TABLE t_m ADD INDEX idx_m (id, legal_entity_id), ADD COLUMN note VARCHAR(10);
+                CREATE TABLE t_n (id BIGINT, note VARCHAR(10), INDEX idx_n (note, legal_entity_id DESC));
+                /* CREATE TABLE t_o (legal_entity_id BIGINT); */
+                CREATE TABLE IF NOT EXISTS t_p (
+                  id BIGINT, legal_entity_id SMALLINT
+                );
                 """, columns);
-        assertThat(columns).containsOnlyKeys("t_a", "t_b", "t_c");
+        assertThat(columns.keySet()).containsExactlyInAnyOrder("t_a", "t_b", "t_c", "t_e", "t_f", "t_g", "t_h", "t_i", "t_j",
+                "t_k", "t_l", "t_p");
     }
 
     private static Map<String, Set<String>> columnsByTable() throws IOException {
@@ -119,21 +141,67 @@ class LegalEntityUsageInventoryTest {
     }
 
     private static void scan(String raw, Map<String, Set<String>> columns) {
-        String sql = raw.replaceAll("(?m)--.*$", "");
+        String sql = raw.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("(?m)--.*$", "");
         Matcher create = CREATE.matcher(sql);
         while (create.find()) {
-            int depth = 1;
-            int end = create.end();
-            while (end < sql.length() && depth > 0) {
-                char c = sql.charAt(end++);
-                depth += c == '(' ? 1 : c == ')' ? -1 : 0;
+            for (String item : items(body(sql, create.end()))) {
+                add(COLUMN.matcher(item), create.group(1), columns);
             }
-            add(COLUMN.matcher(sql.substring(create.end(), Math.max(create.end(), end - 1))), create.group(1), columns);
         }
+        // 動的な DDL（文字列の中の ALTER TABLE）も拾うため、ALTER は文字列を除かずに見る。
         Matcher alter = ALTER.matcher(sql);
         while (alter.find()) {
-            add(ADD_COLUMN.matcher(alter.group(2)), alter.group(1), columns);
+            String change = alter.group(2);
+            for (Pattern pattern : List.of(ADD_COLUMN, CHANGE_COLUMN, RENAME_COLUMN)) {
+                add(pattern.matcher(change), alter.group(1), columns);
+            }
+            Matcher several = ADD_COLUMNS.matcher(change);
+            while (several.find()) {
+                for (String item : items(body(change, several.end()))) {
+                    add(COLUMN.matcher(item), alter.group(1), columns);
+                }
+            }
         }
+    }
+
+    /** 開き括弧の直後から、対応する閉じ括弧の手前まで（文字列の中の括弧は数えない）。 */
+    private static String body(String sql, int start) {
+        int depth = 1;
+        boolean quoted = false;
+        for (int i = start; i < sql.length(); i++) {
+            char c = sql.charAt(i);
+            if (c == '\'') {
+                quoted = !quoted;
+            } else if (!quoted && c == '(') {
+                depth++;
+            } else if (!quoted && c == ')' && --depth == 0) {
+                return sql.substring(start, i);
+            }
+        }
+        return sql.substring(start);
+    }
+
+    /** 最も外側のコンマで分けた項目（文字列と括弧の中のコンマでは分けない）。 */
+    private static List<String> items(String body) {
+        List<String> items = new java.util.ArrayList<>();
+        int depth = 0;
+        boolean quoted = false;
+        int start = 0;
+        for (int i = 0; i < body.length(); i++) {
+            char c = body.charAt(i);
+            if (c == '\'') {
+                quoted = !quoted;
+            } else if (!quoted && c == '(') {
+                depth++;
+            } else if (!quoted && c == ')') {
+                depth--;
+            } else if (!quoted && c == ',' && depth == 0) {
+                items.add(body.substring(start, i));
+                start = i + 1;
+            }
+        }
+        items.add(body.substring(start));
+        return items;
     }
 
     private static void add(Matcher column, String table, Map<String, Set<String>> columns) {
