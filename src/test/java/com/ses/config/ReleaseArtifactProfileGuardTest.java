@@ -39,8 +39,9 @@ class ReleaseArtifactProfileGuardTest {
     private final ReleaseArtifactProfileGuard guard = new ReleaseArtifactProfileGuard();
 
     @ParameterizedTest
-    @ValueSource(strings = {"dev", "test", "prod,dev", "dev,prod", "test,staging", "staging", "production", "Prod", ""})
-    void releaseのJARはprod以外の起動とdevかtestを含む起動を拒む(String profiles) throws IOException {
+    @ValueSource(strings = {"dev", "test", "prod,dev", "dev,prod", "test,staging", "staging", "production", "Prod", "",
+            "prod,staging", "staging,prod"})
+    void releaseのJARはprodだけの起動でなければ拒む(String profiles) throws IOException {
         try (URLClassLoader release = release("true")) {
             assertThatThrownBy(() -> guard.postProcessEnvironment(environment(profiles), running(release)))
                     .isInstanceOf(IllegalStateException.class)
@@ -49,18 +50,22 @@ class ReleaseArtifactProfileGuardTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"prod", "prod,staging"})
-    void releaseのJARはprodならこの検査では止めない(String profiles) throws IOException {
+    @ValueSource(strings = {"prod", "prod,prod"})
+    void releaseのJARはprodだけなら止めない(String profiles) throws IOException {
         try (URLClassLoader release = release("true")) {
             assertThatCode(() -> guard.postProcessEnvironment(environment(profiles), running(release))).doesNotThrowAnyException();
         }
     }
 
-    /** {@code SPRING_PROFILES_DEFAULT=dev} は、有効な profile が無い時に {@code @Profile("dev")} を成立させる。 */
-    @Test
-    void releaseのJARは既定のprofileがdevでも拒む() throws IOException {
+    /**
+     * {@code SPRING_PROFILES_DEFAULT} は、有効な profile が無い時に {@code @Profile} を成立させる。{@code dev} はもちろん、{@code prod} でも
+     * 拒む（{@code getActiveProfiles()} が空のため、後の検査は prod と見なさず、{@code PasswordEncoderConfig} が DB に触れた後で止める）。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"dev", "prod"})
+    void releaseのJARは既定のprofileだけの起動を拒む(String defaults) throws IOException {
         MockEnvironment environment = new MockEnvironment();
-        environment.setDefaultProfiles("dev");
+        environment.setDefaultProfiles(defaults);
         try (URLClassLoader release = release("true")) {
             assertThatThrownBy(() -> guard.postProcessEnvironment(environment, running(release)))
                     .isInstanceOf(IllegalStateException.class);

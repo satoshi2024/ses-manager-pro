@@ -5,7 +5,6 @@ import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcesso
 import org.springframework.boot.env.EnvironmentPostProcessor;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.ConfigurableEnvironment;
-import org.springframework.core.env.Profiles;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,17 +12,17 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.util.Arrays;
 import java.util.Enumeration;
+import java.util.Set;
 import java.util.jar.Manifest;
 
 /**
- * 納品する JAR（{@code mvn -Prelease package}）を {@code prod} 以外の profile と、{@code dev}・{@code test} を含む profile で起動させない
- * （ENT-AWS-P01）。
+ * 納品する JAR（{@code mvn -Prelease package}）を、有効な profile がちょうど {@code prod} だけの時にしか起動させない（ENT-AWS-P01）。
  *
  * <p>{@code dev}・{@code test} では {@link PasswordEncoderConfig} が平文の password（{@code NoOpPasswordEncoder}）を使い、本番の起動時検査
  * （{@code @Profile("prod")}）も動かない。企業が誤って {@code SPRING_PROFILES_ACTIVE=dev} にした時に、そのまま動き出すのを防ぐ。
- * profile が無い・未知の profile は {@link PasswordEncoderConfig} も止めるが、それは bean を作る時で、その前に DB へ接続し始める
- * （{@code application.yml} の既定は起動時の Flyway が有効）。納品版では DB に触れる前に止める。{@code prod} と他の併用は従来どおり
- * {@link PasswordEncoderConfig} が止める。</p>
+ * profile が無い（{@code SPRING_PROFILES_DEFAULT} だけを含む）・未知の profile・{@code prod} と他の併用は {@link PasswordEncoderConfig}
+ * も止めるが、それは bean を作る時で、その前に DB へ接続し始める（{@code application.yml} の既定は起動時の Flyway が有効。{@code prod} を
+ * 含めば NF05 の起動前の読取りも DB を読む）。納品版では DB に触れる前に止める。</p>
  *
  * <ul>
  *   <li>対象: MANIFEST の main attribute {@value #MARKER} が {@code true} の JAR から起動した時だけ（{@code pom.xml} の profile
@@ -40,9 +39,7 @@ public class ReleaseArtifactProfileGuard implements EnvironmentPostProcessor, Or
     /** {@code ConfigDataEnvironmentPostProcessor} の直後（NF05 の起動前の DB の読取りより前）。 */
     public static final int ORDER = ConfigDataEnvironmentPostProcessor.ORDER + 1;
 
-    private static final Profiles PRODUCTION = Profiles.of(PasswordEncoderConfig.PROFILE_PROD);
-    private static final Profiles DEVELOPMENT =
-            Profiles.of(PasswordEncoderConfig.PROFILE_DEV, PasswordEncoderConfig.PROFILE_TEST);
+    private static final Set<String> PRODUCTION_ONLY = Set.of(PasswordEncoderConfig.PROFILE_PROD);
 
     @Override
     public int getOrder() {
@@ -51,8 +48,8 @@ public class ReleaseArtifactProfileGuard implements EnvironmentPostProcessor, Or
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
-        boolean production = environment.acceptsProfiles(PRODUCTION) && !environment.acceptsProfiles(DEVELOPMENT);
-        if (production || !isReleaseArtifact(application.getClassLoader())) {
+        boolean productionOnly = Set.copyOf(Arrays.asList(environment.getActiveProfiles())).equals(PRODUCTION_ONLY);
+        if (productionOnly || !isReleaseArtifact(application.getClassLoader())) {
             return;
         }
         throw new IllegalStateException("[release] 納品版は prod profile だけで起動します（dev・test は平文の password を使い、prod 以外では"
