@@ -24,6 +24,13 @@ public interface SysUserService extends IService<SysUser> {
     /**
      * 本人のパスワード変更。password（符号化済み）と初回パスワード変更要求（0へ戻す）の2列だけを更新する。
      * 認可列を書かないためactor epochは進めない（NF01計画 §4.1）。対象が無ければ404。
+     *
+     * <p>パスワードがloginに使える利用者（local loginが有効、またはbreak-glass・初期管理者の口座）とbootstrap sessionでは、今のsession
+     * 以外のsessionを同じtransactionで失効させる（古いパスワードで入ったsessionを残さない。失効できなければ変更もしない）。</p>
+     *
+     * @param currentSessionHash 今の永続sessionのhash（{@code PersistentSessionService.SESSION_HASH_ATTRIBUTE}）。追跡されていなければ
+     *                           null で、その利用者のsessionを全て失効させる
+     * @param bootstrapSession   本番初回bootstrap sessionの本人の変更か
      */
-    void changeOwnPassword(Long userId, String encodedPassword);
+    void changeOwnPassword(Long userId, String encodedPassword, String currentSessionHash, boolean bootstrapSession);
 }
