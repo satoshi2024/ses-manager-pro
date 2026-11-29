@@ -43,6 +43,18 @@ public interface OrganizationService extends IService<OrganizationUnit> {
      */
     boolean merge(Long organizationId, Long targetOrganizationId, Integer expectedVersion);
 
+    /**
+     * 全ての（論理削除されていない）組織の行を、ID昇順に排他 lock して返す（NF01 lock rank 6）。lock の後に組織が増えていれば
+     * 409 で止める。呼出し元の transaction の中でだけ呼ぶ。
+     */
+    List<OrganizationUnit> lockAllOrganizations();
+
+    /**
+     * lock 済みの組織（{@link #lockAllOrganizations}）の法人の番号を、違うものだけ書き換える（版番号の CAS）。番号は組織の部分木の
+     * 述語が読む列ではないため組織部分木epochは進めない。
+     */
+    void assignLegalEntity(List<OrganizationUnit> lockedOrganizations, Long legalEntityId);
+
     /** 所属の異動は旧行を閉じて新行を追加する。{@code expectedVersion} は閉じる対象の版番号として検査する。 */
     UserOrganization transferUser(UserOrganization assignment, Integer expectedVersion);
 

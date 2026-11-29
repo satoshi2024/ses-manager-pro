@@ -83,6 +83,10 @@ public class OrganizationApiController {
         OrganizationUnit unit = toEntity(request);
         unit.setId(id);
         assertParentScope(unit.getParentId());
+        assertLegalEntityUnchangedUnlessFullAccess(request.legalEntityId(), () -> {
+            OrganizationUnit existing = organizationService.getById(id);
+            return existing == null ? null : existing.getLegalEntityId();
+        });
         EntityProtectUtil.protectForUpdate(unit);
         if (request.version() == null) {
             throw BusinessException.of(400, "error.organization.versionRequired");
@@ -219,6 +223,7 @@ public class OrganizationApiController {
         }
         assertOrganizationScope(existing.getOrganizationId());
         assertOrganizationScope(request.organizationId());
+        assertLegalEntityUnchangedUnlessFullAccess(request.legalEntityId(), existing::getLegalEntityId);
         if (request.version() == null) {
             throw BusinessException.of(400, "error.organization.versionRequired");
         }
@@ -242,6 +247,19 @@ public class OrganizationApiController {
             throw BusinessException.of(404, "error.scope.notFound");
         }
         return ApiResult.success(true);
+    }
+
+    /**
+     * 法人の変更は全社を見られる者（管理者）だけにする。法人は会計連携・外部連携・取込の開閉に効くため、組織の menu を持つ
+     * 部門責任者の編集では変えさせない（空と、今と同じ値は通す）。
+     */
+    private void assertLegalEntityUnchangedUnlessFullAccess(Long requested, java.util.function.Supplier<Long> current) {
+        if (requested == null || organizationScopeService.hasFullAccess()) {
+            return;
+        }
+        if (!java.util.Objects.equals(requested, current.get())) {
+            throw BusinessException.of(403, "error.organization.legalEntity.adminOnly");
+        }
     }
 
     private void assertParentScope(Long parentId) {

@@ -1,0 +1,106 @@
+package com.ses.mapper;
+
+import com.ses.dto.organization.LegalEntityUsageCount;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+import java.util.List;
+
+/**
+ * 業務の記録に付いている法人の番号の照会（読取りだけ）。
+ *
+ * <p>法人のマスタは無く、{@code m_organization_unit.legal_entity_id} が番号の正本である。組織の番号を付け替えると、付替えの前の
+ * 番号を持つ記録（顧客・要員・勤怠・連携等）は法人の境界で見えなくなる（{@code LEGAL_ENTITY_MISMATCH}）ため、全ての組織へ同じ番号を
+ * 割り当てる操作（{@code OrganizationLegalEntityService}）が、別の番号の記録が残っていないことをここで確かめる。</p>
+ */
+@Mapper
+public interface LegalEntityUsageMapper {
+
+    /** 指定した番号と違う法人の番号を持つ記録の件数を区分ごとに返す（番号の無い記録は数えない）。 */
+    @Select("""
+            SELECT category, SUM(record_count) AS recordCount
+            FROM (
+              SELECT 'CUSTOMER' AS category, COUNT(*) AS record_count FROM m_customer
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'ENGINEER', COUNT(*) FROM t_engineer
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'PROJECT', COUNT(*) FROM t_project
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'CONTRACT', COUNT(*) FROM t_contract
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'INVOICE', COUNT(*) FROM t_invoice
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'SALES', COUNT(*) FROM t_lead
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'SALES', COUNT(*) FROM t_opportunity
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'SALES', COUNT(*) FROM t_sales_order
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'INTAKE', COUNT(*) FROM t_resume_ingestion
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'INTAKE', COUNT(*) FROM t_project_ingestion
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'INTAKE', COUNT(*) FROM t_bp_availability
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'INTAKE', COUNT(*) FROM t_bp_availability_ingestion
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'ATTENDANCE', COUNT(*) FROM t_employee_attendance
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'ATTENDANCE', COUNT(*) FROM t_attendance_month
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'ATTENDANCE', COUNT(*) FROM t_leave_request
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'ATTENDANCE', COUNT(*) FROM t_leave_ledger
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'ATTENDANCE', COUNT(*) FROM m_overtime_agreement
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'CALENDAR', COUNT(*) FROM m_work_calendar
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'INTEGRATION', COUNT(*) FROM m_integration_connection
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'INTEGRATION', COUNT(*) FROM t_integration_job
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'INTEGRATION', COUNT(*) FROM t_digital_invoice
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'INTEGRATION', COUNT(*) FROM t_peppol_participant
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'INTEGRATION', COUNT(*) FROM m_api_client
+               WHERE legal_entity_id <> #{legalEntityId}
+              UNION ALL SELECT 'ACCOUNT', COUNT(*) FROM t_external_account_reference
+               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+            ) usages
+            GROUP BY category
+            HAVING SUM(record_count) > 0
+            ORDER BY category
+            """)
+    List<LegalEntityUsageCount> countOtherLegalEntity(@Param("legalEntityId") Long legalEntityId);
+
+    /** 法人の番号がまだ無い記録の件数を区分ごとに返す（割当ての画面の案内。この操作は埋めない）。 */
+    @Select("""
+            SELECT category, SUM(record_count) AS recordCount
+            FROM (
+              SELECT 'CUSTOMER' AS category, COUNT(*) AS record_count FROM m_customer
+               WHERE deleted_flag = 0 AND legal_entity_id IS NULL
+              UNION ALL SELECT 'ENGINEER', COUNT(*) FROM t_engineer WHERE deleted_flag = 0 AND legal_entity_id IS NULL
+              UNION ALL SELECT 'PROJECT', COUNT(*) FROM t_project WHERE deleted_flag = 0 AND legal_entity_id IS NULL
+              UNION ALL SELECT 'CONTRACT', COUNT(*) FROM t_contract WHERE deleted_flag = 0 AND legal_entity_id IS NULL
+              UNION ALL SELECT 'INVOICE', COUNT(*) FROM t_invoice WHERE deleted_flag = 0 AND legal_entity_id IS NULL
+            ) usages
+            GROUP BY category
+            HAVING SUM(record_count) > 0
+            ORDER BY category
+            """)
+    List<LegalEntityUsageCount> countWithoutLegalEntity();
+
+    /** 既に使われている法人の番号（組織・原価部門・顧客・要員）。入力欄の候補に使う。 */
+    @Select("""
+            SELECT legal_entity_id FROM m_organization_unit WHERE deleted_flag = 0 AND legal_entity_id IS NOT NULL
+            UNION SELECT legal_entity_id FROM m_cost_center WHERE deleted_flag = 0 AND legal_entity_id IS NOT NULL
+            UNION SELECT legal_entity_id FROM m_customer WHERE deleted_flag = 0 AND legal_entity_id IS NOT NULL
+            UNION SELECT legal_entity_id FROM t_engineer WHERE deleted_flag = 0 AND legal_entity_id IS NOT NULL
+            ORDER BY legal_entity_id
+            LIMIT 100
+            """)
+    List<Long> selectUsedLegalEntityIds();
+}

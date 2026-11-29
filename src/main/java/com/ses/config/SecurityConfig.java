@@ -284,7 +284,10 @@ public class SecurityConfig {
                     "/feature-enablement",
                     "/feature-enablement/**",
                     "/api/feature-enablement",
-                    "/api/feature-enablement/**"
+                    "/api/feature-enablement/**",
+                    // 全ての組織へ同じ法人を割り当てる操作は管理者だけ（組織の menu は営業・HR・マネージャーにも付与できる）。
+                    "/api/organizations/legal-entity",
+                    "/api/organizations/legal-entity/**"
                 ).hasRole("管理者")
                 .requestMatchers("/api/management-reports/schedules/*/enable",
                         "/api/management-reports/schedules/*/disable")
