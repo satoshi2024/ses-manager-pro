@@ -260,15 +260,16 @@ class CloudFormationSecurityTest {
     }
 
     @Test
-    void backupはfileだけを1時間ごとと日次で取り35日残す() {
+    void backupはfileだけを1時間ごとに取り35日残す() {
         CfnStack data = CfnFixtures.data(Map.of());
         List<Object> rules = asList(asMap(data.properties("BackupPlan").get("BackupPlan")).get("BackupPlanRule"));
 
-        assertThat(rules).hasSize(2).allSatisfy(rule -> {
+        // 時間帯の重なる規則を足さない（重なると、AWS Backup は片方だけを取り、1 時間ごとの backup が欠ける）
+        assertThat(rules).hasSize(1).allSatisfy(rule -> {
             assertThat(asMap(rule)).containsEntry("Lifecycle", Map.of("DeleteAfterDays", 35));
             assertThat(asMap(rule).get("TargetBackupVault")).isEqualTo("ses-prod-data-files");
         });
-        assertThat(rules).extracting(rule -> asMap(rule).get("ScheduleExpression")).containsExactly("cron(0 * * * ? *)", "cron(30 17 * * ? *)");
+        assertThat(rules).extracting(rule -> asMap(rule).get("ScheduleExpression")).containsExactly("cron(0 * * * ? *)");
         assertThat(asMap(data.properties("BackupSelection").get("BackupSelection")).get("Resources"))
                 .isEqualTo(List.of(data.resolve(Map.of("Fn::GetAtt", List.of("FileSystem", "Arn")))));
         assertThat(data.properties("BackupVault")).containsKey("EncryptionKeyArn");

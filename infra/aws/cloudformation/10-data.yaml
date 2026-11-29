@@ -547,7 +547,8 @@ Resources:
           OwnerGid: !FindInMap [Files, Fixed, Gid]
           Permissions: !FindInMap [Files, Fixed, DirectoryMode]
 
-  # ==== file の backup（AWS Backup。1 時間ごとと日次） ====
+  # ==== file の backup（AWS Backup。1 時間ごと） ====
+  # 規則は 1 つだけにする。時間帯の重なる規則があると、AWS Backup は片方だけを取るため、1 時間ごとの backup が欠けることがある。
   # DB は RDS の自動 backup を使うため、ここには入れない（両方を使うと、RDS の backup の設定を変えられなくなる）
   BackupVault:
     Type: AWS::Backup::BackupVault
@@ -584,14 +585,6 @@ Resources:
           - RuleName: hourly
             TargetBackupVault: !Ref BackupVault
             ScheduleExpression: cron(0 * * * ? *)
-            StartWindowMinutes: 60
-            CompletionWindowMinutes: 180
-            Lifecycle:
-              DeleteAfterDays: !FindInMap [Retention, Days, Files]
-          # 日本時間の 02:30（DB の自動 backup の後）
-          - RuleName: daily
-            TargetBackupVault: !Ref BackupVault
-            ScheduleExpression: cron(30 17 * * ? *)
             StartWindowMinutes: 60
             CompletionWindowMinutes: 180
             Lifecycle:
