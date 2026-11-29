@@ -392,3 +392,17 @@
     - 設定の変更の理由（必須・500 字）を履歴（JSON）・監査（`FEATURE_SETTING_REASON`。長い理由は複数の行）・通知に残す。
   - **Automated test:** `ImportAdmissionPortTest`・`ImportCenterEnablementConditionsTest`・`IntegrationHubConfigFingerprintTest`・`IntegrationHubEnablementDecisionTest`・`IntegrationHubEnablementBootResolverTest`・`IntegrationHubEnablementConditionsTest`・`IntegrationHubProductionEnablementPolicyTest`・`FeatureEnablementSettingChangeH2Test`・`FeatureEnablementServiceH2Test`・`ApprovalValueReadGuardTest`・`IntegrationHubFlagReadGuardTest` ほか。MySQL は `IntegrationHubEnablementRestartMySqlTest`（配備の設定を変えた再起動で閉じる負例を含む）・`FeatureEnablementConcurrencyMySqlTest`・`ImportValidationRunRealMySqlTest`、browser は `FeatureEnablementScreenBrowserTest`（test-compile まで。実行は統括の Runner）。
   - **Demo:** 画面で名単を 1 件足して NF06 を開き、NF05 outbound を接続の内容を確かめて開いて再起動で反映し、送信先を変えた再起動で自動で閉じることを見る（未実施）。
+
+- [ ] **ENT-FE-C1b — ENT-FE-C1 の独立 review の指摘の修正**
+  - **依存:** ENT-FE-C1・ENT-FE-C2
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14、FE-RQ-011・FE-RQ-013
+  - **Objective:** 案内の文を実際に直せる行動にし、運用側が足りない条件を追えるようにし、理由を履歴に残す。ほかの P3 を直す。
+  - **実装（2026-11-29）:**
+    - 案内の文（P2-1）: `FeatureConditionGuide` の区分ごとに「直す画面」（`FeatureConditionScreen`。実在する画面だけ）を持ち、文は `{1}` で画面を指す。画面の無い条件（全社の休日・取り込みの権限・法人・個人情報の管理者）は「システムの管理担当に依頼」にした。画面ができた時に直すのは、この enum と 4 言語の文だけ。手続きのテンプレートの証跡種別は、旧い版も案件の作成（`templateId` の指定）で選べるため数え方を変えず、画面では解消できないことを書いた。
+    - 運用側の手掛かり（P2-2）: 内容の確認・開くのを拒んだ時・詳細に足りない条件がある時に、INFO log `FEATURE_ENABLEMENT_CONDITION`（操作・開放単位・結果・成り立たない条件の code・番号）を 1 行出す（`FeatureConditionTrace`）。番号は要求の correlation id で、画面に「システムの管理担当に伝える番号」として出す。NF05・NF06 の区分を条件の code とほぼ 1 対 1 に分けた（NF07 は C3）。
+    - 理由の履歴（P3-1）: V204 で `t_feature_enablement_event.reason` を足し、開いた・閉じた（任意）・設定を変えた理由を残す。
+    - 文字の検査（P3-2。`FeatureEnablementText`）、公開範囲の年の範囲 2000〜2100（P3-3）、開く操作と設定の変更の源の検査（P3-4）、内容の確認の結果は開ける状態の時だけ一覧に記録（P3-7）、詳細に DB の状態も返し、一覧と違えば閉じる前に読み直す（P3-8）、理由の区分の追加と通知の日時（P3-9・P3-15）、`MigrationScriptIntegrityTest` の作り直しの許可表（P3-10）、旧い語（P3-12）、設定の確認の privacy-admin の検査（P3-17）。
+  - **書込み待ちの自動閉鎖の旧い理由（P3-6）の影響と対処:** 影響は、自動閉鎖を DB に書けない間（DB の一時の失敗）に管理者がその機能を閉じて開き直した時だけ、次の周期（既定 5 分以内）に旧い理由で一度だけ閉じること（閉じる側に倒れるので、条件の足りない機能が開くことはない。履歴・監査・通知に残る）。対処は、log の `errorCode=FEATURE_AUTO_CLOSE_PENDING` が止まった後に管理者がもう一度開くこと（書込み待ちは閉じた時に外れ、以後は条件だけで判定する）。
+  - **直さないもの:** P3-5（NF07 の人数と開く操作の競合）は C3。P3-11（V204 の途中失敗）は、MySQL の DDL が transaction にならず、DROP と CREATE を 1 文にできないため。新規導入では 2 表とも空で、途中で止まった DB は作り直す（既に起動した環境では backup から戻して適用し直す）。P3-13（409 の例外で先行の閉鎖が rollback しても WARN と metric が出る）は、閉鎖の WARN が commit の前に出る既存の形で、次の周期に同じ閉鎖を書くため実害が無い。P3-14（旧い OPEN・SETTING_CHANGE の未決の行）は、新規導入では行が無く、既存の環境でも日の始まりの処理が期限（7 日）で終える。
+  - **Automated test:** `FeatureEnablementTextTest`・`FeatureConditionTraceTest`・`FeatureEnablementNotifierTest`・`FeatureConditionGuideTest`（画面の許可表）・`FeatureEnablementServiceH2Test`・`FeatureEnablementServiceRemoteCheckOrderTest`・`FeatureEnablementSettingChangeH2Test`・`FeatureEnablementConditionSchedulerH2Test`・`FeatureEnablementApiControllerTest`・`MigrationScriptIntegrityTest`・`FeatureEnablementSchemaContractTest` ほか。MySQL は `FeatureEnablementSchemaMySqlTest`・`IntegrationHubEnablementRestartMySqlTest`（開く操作自身の `refreshRemote`）、browser は `FeatureEnablementScreenBrowserTest`（375px の開く dialog・番号・理由の履歴。実行は統括の Runner）。
+  - **Demo:** 足りない条件のある機能の「開く」で番号が出て、その番号で log の `FEATURE_ENABLEMENT_CONDITION` を引けること、履歴に 3 種類の理由が残ることを見る（未実施）。
