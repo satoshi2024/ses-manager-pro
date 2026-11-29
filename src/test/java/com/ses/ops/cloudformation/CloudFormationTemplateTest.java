@@ -252,6 +252,13 @@ class CloudFormationTemplateTest {
         }
     }
 
+    /** resource の間の参照（Ref・GetAtt・Sub・DependsOn）が循環しない（循環すると、CloudFormation は作成も更新も受け付けない）。 */
+    @ParameterizedTest
+    @MethodSource("templates")
+    void resourceの参照は循環しない(CfnTemplate template) {
+        assertThat(cycle(template)).isEmpty();
+    }
+
     /** 検査の部品そのものが、書き間違いを見逃さないこと。 */
     @Test
     void 参照の誤りを見つける() {
@@ -270,6 +277,9 @@ class CloudFormationTemplateTest {
                 "  A: {Type: AWS::SNS::Topic, Properties: {TopicName: !Split [',', a]}}")) {
             assertThat(problems(CfnTemplate.parse("broken", head + broken))).as(broken).isNotEmpty();
         }
+        assertThat(cycle(CfnTemplate.parse("cycle", "Resources:\n  A: {Type: AWS::SNS::Topic, Properties: {TopicName: !Sub '${B}'}}\n"
+                + "  B: {Type: AWS::SNS::Topic, DependsOn: [C]}\n  C: {Type: AWS::IAM::Role, Properties: {Description: !GetAtt A.Arn}}\n")))
+                .contains("A", "B", "C");
         assertThatThrownBy(() -> CfnTemplate.parse("dup", "Resources: {A: {Type: x}, A: {Type: y}}")).hasMessageContaining("duplicate");
         // 作られない resource を、条件の無い所から参照している
         CfnTemplate conditional = CfnTemplate.parse("conditional", "Parameters: {P: {Type: String, Default: b}}\n"
@@ -385,6 +395,55 @@ class CloudFormationTemplateTest {
         if (!template.resources().containsKey(logicalId) || !CfnSchema.hasAttribute(template.type(logicalId), attribute)) {
             problems.add("GetAtt " + logicalId + "." + attribute);
         }
+    }
+
+    /** 循環した参照の道筋（無ければ空）。 */
+    private static List<String> cycle(CfnTemplate template) {
+        Map<String, Set<String>> edges = new LinkedHashMap<>();
+        template.resources().forEach((id, value) -> {
+            Set<String> targets = new LinkedHashSet<>();
+            walk(value, (function, argument) -> {
+                switch (function) {
+                    case "Ref" -> targets.add(String.valueOf(argument));
+                    case "Fn::GetAtt" -> targets.add(String.valueOf(asList(argument).get(0)));
+                    case "Fn::Sub" -> variables(argument).forEach(variable -> targets.add(variable.replaceFirst("\\..*", "")));
+                    default -> { }
+                }
+            });
+            Object dependsOn = asMap(value).get("DependsOn");
+            if (dependsOn != null) {
+                (dependsOn instanceof List<?> ? asList(dependsOn) : List.of(dependsOn)).forEach(each -> targets.add(String.valueOf(each)));
+            }
+            targets.retainAll(template.resources().keySet());
+            edges.put(id, targets);
+        });
+        Set<String> done = new LinkedHashSet<>();
+        for (String id : edges.keySet()) {
+            List<String> found = visit(id, edges, new ArrayList<>(), done);
+            if (!found.isEmpty()) {
+                return found;
+            }
+        }
+        return List.of();
+    }
+
+    private static List<String> visit(String id, Map<String, Set<String>> edges, List<String> path, Set<String> done) {
+        if (path.contains(id)) {
+            return new ArrayList<>(path);
+        }
+        if (done.contains(id)) {
+            return List.of();
+        }
+        path.add(id);
+        for (String next : edges.get(id)) {
+            List<String> found = visit(next, edges, path, done);
+            if (!found.isEmpty()) {
+                return found;
+            }
+        }
+        path.remove(path.size() - 1);
+        done.add(id);
+        return List.of();
     }
 
     static Set<String> variables(Object argument) {

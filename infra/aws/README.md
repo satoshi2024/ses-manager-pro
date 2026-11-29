@@ -304,6 +304,8 @@ DB の版（8.4.13）は、製品の新しい版で確かめた後に、製品�
 - 製品を新しい版にする時: (1) 新しい image を 20-registry の置き場所へ写す → (2) `DesiredCount` を `0` にして更新 → (3) DB の snapshot を手で
   取る → (4) 30-app を新しい template と digest で更新（`DesiredCount` は `0` のまま）→ (5) 移行用の task で `migrate --mode=upgrade` →
   (6) `DesiredCount` を `1` にして更新。(5) の後に旧い版の app は起動できません（戻すには (3) の snapshot から戻します）。
+- DB の容量が自動で増えた後に 10-data を更新する時は、先に `DbAllocatedStorageGiB` を RDS の画面の今の大きさに合わせます（小さい値のままだと、
+  容量を減らす変更と見なされて失敗することがあります）。
 - **app の起動に失敗しても、旧い版へは自動で戻りません**。ECS は失敗として止まり、警報が出ます。log を見て原因を直し、もう一度更新します。
 
 ## 8. 警報の一覧
@@ -451,3 +453,4 @@ template は静的に検査してありますが、次の点は実際の AWS で
 | B21 | 初めて ECS・ALB・RDS・AWS Backup を使う account で、AWS の service 用の role が自動で作られる | 作成に失敗する（もう一度更新すると通ることがある） |
 | B22 | ECS の service の作成・更新が、`DesiredCount` が 0 の時にすぐ終わり、1 の時は起動の成功を待つ | stack の更新が終わらない |
 | B23 | EFS の mount target と RDS の security group の規則が、app の起動より前にできている | 最初の起動だけ失敗する |
+| B24 | DB の容量が自動で増えた後の 10-data の更新が、容量を減らす変更と見なされない | 更新に失敗する（7 章） |

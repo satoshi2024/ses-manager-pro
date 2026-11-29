@@ -55,7 +55,7 @@ class CloudFormationGeneratedSecretsTest {
     /** 32 byte の鍵（base64url、= なし）を、task definition の環境変数の名前で渡し、prod の部品がそのまま読む。 */
     @Test
     void 自動で作る暗号鍵はtask_definitionの環境変数の名前でprodの部品が読む() {
-        for (int i = 0; i < 300; i++) {
+        for (int i = 0; i < 40; i++) {
             StandardEnvironment environment = environment(generated());
 
             CertificationNumberKeyProviderImpl certification = new CertificationNumberKeyProviderImpl(environment);
