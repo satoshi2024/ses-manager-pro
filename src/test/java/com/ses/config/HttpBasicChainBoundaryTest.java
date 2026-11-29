@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -41,14 +42,18 @@ import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestBuilders.formLogin;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.response.SecurityMockMvcResultMatchers.unauthenticated;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -65,7 +70,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>修正前はBasic要求が業務APIへ到達するため、本classの401/302/構造検証は失敗する。</p>
  */
-@SpringBootTest(properties = "app.security.oidc.break-glass-usernames=basic-bg-01")
+@SpringBootTest(properties = {
+        "app.security.oidc.break-glass-usernames=basic-bg-01",
+        "app.metrics.scraper.enabled=true",
+        "app.metrics.scraper.username=" + HttpBasicChainBoundaryTest.SCRAPER_USER,
+        "app.metrics.scraper.password=" + HttpBasicChainBoundaryTest.SCRAPER_PASS
+})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Transactional
@@ -78,6 +88,8 @@ class HttpBasicChainBoundaryTest {
     private static final String ADMIN_PASS = "basic-admin-pass";
     private static final String BREAK_GLASS_USER = "basic-bg-01";
     private static final String BREAK_GLASS_PASS = "basic-bg-pass";
+    static final String SCRAPER_USER = "basic-scraper";
+    static final String SCRAPER_PASS = "basic-scraper-pass";
 
     @Autowired
     private MockMvc mockMvc;
@@ -91,6 +103,10 @@ class HttpBasicChainBoundaryTest {
     /** 管理者が対象roleのaction権限を剥奪した状態（全actionをdeny）を再現する。 */
     @MockBean
     private AuthorizationService authorizationService;
+
+    /** DB利用者の認証がmetrics経路で一切呼ばれないこと（利用者の読込み＝パスワード照合の前段）を見る。 */
+    @SpyBean
+    private CustomUserDetailsService customUserDetailsService;
 
     @BeforeEach
     void seedUsers() {
@@ -149,19 +165,42 @@ class HttpBasicChainBoundaryTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    /**
+     * ENT-AUTH-A: metrics経路のBasicはscraper口座だけを照合する。DB利用者（管理者を含む）のパスワードを照合すると、失敗回数・lock・
+     * 監査・MFAのどれも伴わない推測の口になる（以前は親AuthenticationManagerへ委譲し、通常の管理者は200になっていた）。
+     */
     @Test
-    void breakGlass主体はmetrics経路でもBasic認証できず通常の管理者は従来どおりscrapeできる() throws Exception {
-        // 修正前: 業務chainのBasicで管理者として200になっていた（MFA・incident/scope検証なし）
+    void metrics経路のBasicはscraperだけが通りDB利用者は正しいパスワードでも照合されず401になる() throws Exception {
         mockMvc.perform(get("/actuator/prometheus")
-                        .header(HttpHeaders.AUTHORIZATION, basic(BREAK_GLASS_USER, BREAK_GLASS_PASS)))
-                .andExpect(status().isUnauthorized())
-                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, containsString("SES Metrics")));
-
-        mockMvc.perform(get("/actuator/prometheus")
-                        .header(HttpHeaders.AUTHORIZATION, basic(ADMIN_USER, ADMIN_PASS)))
+                        .header(HttpHeaders.AUTHORIZATION, basic(SCRAPER_USER, SCRAPER_PASS)))
                 .andExpect(status().isOk())
                 .andExpect(content().string(anyOf(
                         containsString("# HELP"), containsString("# TYPE"), containsString("jvm_"))));
+        assertMetricsUnauthorized(SCRAPER_USER, "wrong-" + SCRAPER_PASS);
+
+        for (String[] user : new String[][] {{ADMIN_USER, ADMIN_PASS}, {SALES_USER, SALES_PASS},
+                {BREAK_GLASS_USER, BREAK_GLASS_PASS}}) {
+            assertMetricsUnauthorized(user[0], user[1]);
+            assertMetricsUnauthorized(user[0], "wrong-" + user[1]);
+        }
+        verify(customUserDetailsService, never()).loadUserByUsername(any());
+    }
+
+    /** scraperの資格情報は業務chainのform loginでは照合されない（lockを伴わない推測の口を作らない）。 */
+    @Test
+    void scraperの名前はformLoginで正しいパスワードでも通らず誤りと区別できない() throws Exception {
+        mockMvc.perform(get("/actuator/prometheus")
+                        .header(HttpHeaders.AUTHORIZATION, basic(SCRAPER_USER, SCRAPER_PASS)))
+                .andExpect(status().isOk());
+
+        for (String password : List.of(SCRAPER_PASS, "wrong-" + SCRAPER_PASS)) {
+            mockMvc.perform(formLogin("/login").user(SCRAPER_USER).password(password))
+                    .andExpect(redirectedUrl("/login?error"))
+                    .andExpect(unauthenticated());
+        }
+        // 対照: 業務chainのform loginそのものは使える（DB利用者は通る）
+        mockMvc.perform(formLogin("/login").user(ADMIN_USER).password(ADMIN_PASS))
+                .andExpect(redirectedUrl("/"));
     }
 
     @Test
@@ -174,7 +213,7 @@ class HttpBasicChainBoundaryTest {
         assertThatThrownBy(() -> provider.authenticate(
                 UsernamePasswordAuthenticationToken.unauthenticated(" bg-01 ", "secret")))
                 .isInstanceOf(DisabledException.class);
-        // break-glass以外は判定せず、scraper/DB利用者の通常の認証へ委ねる
+        // break-glass以外は判定せず、scraperの認証へ委ねる
         assertThat(provider.authenticate(
                 UsernamePasswordAuthenticationToken.unauthenticated(ADMIN_USER, "secret"))).isNull();
     }
@@ -198,7 +237,7 @@ class HttpBasicChainBoundaryTest {
                         .as("%s / breakGlass=%s", variant, breakGlassUsernames)
                         .isInstanceOf(DisabledException.class);
             }
-            // bootstrap名でもbreak-glass名でもない管理者は判定せず、scraper/DB利用者の通常の認証へ委ねる
+            // bootstrap名でもbreak-glass名でもない名前は判定せず、scraperの認証へ委ねる
             assertThat(provider.authenticate(
                     UsernamePasswordAuthenticationToken.unauthenticated(ADMIN_USER, "secret"))).isNull();
             assertThat(provider.authenticate(
@@ -216,9 +255,10 @@ class HttpBasicChainBoundaryTest {
                     .andExpect(status().isUnauthorized())
                     .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, containsString("SES Metrics")));
         }
-        // 初期管理者以外の管理者は従来どおりscrapeできる（既存の防護・経路を狭めない）
+        verify(customUserDetailsService, never()).loadUserByUsername(any());
+        // 対照: scraper口座は従来どおりscrapeできる（経路そのものは生きている）
         mockMvc.perform(get("/actuator/prometheus")
-                        .header(HttpHeaders.AUTHORIZATION, basic(ADMIN_USER, ADMIN_PASS)))
+                        .header(HttpHeaders.AUTHORIZATION, basic(SCRAPER_USER, SCRAPER_PASS)))
                 .andExpect(status().isOk());
     }
 
@@ -262,6 +302,12 @@ class HttpBasicChainBoundaryTest {
         assertThat(metricsChain.matches(request("/actuator/prometheus", null))).isFalse();
         assertThat(metricsChain.matches(request("/api/skill-tags", basic(SALES_USER, SALES_PASS)))).isFalse();
         assertThat(metricsChain.matches(request("/engineer/list", basic(ADMIN_USER, ADMIN_PASS)))).isFalse();
+    }
+
+    private void assertMetricsUnauthorized(String username, String password) throws Exception {
+        mockMvc.perform(get("/actuator/prometheus").header(HttpHeaders.AUTHORIZATION, basic(username, password)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, containsString("SES Metrics")));
     }
 
     private static List<Class<? extends Filter>> boundaryFilterTypes() {

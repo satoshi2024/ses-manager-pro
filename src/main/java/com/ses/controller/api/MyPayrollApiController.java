@@ -13,12 +13,12 @@ import com.ses.service.AuditLogService;
 import com.ses.service.EngineerAccountLinkService;
 import com.ses.service.FreeeIntegrationService;
 import com.ses.service.security.BreakGlassService;
+import com.ses.service.security.PasswordReauthenticationService;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -48,8 +48,11 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class MyPayrollApiController {
 
-    /** 再認証完了時刻（epoch millis）を保持するsession attribute。 */
-    static final String SESSION_REAUTH_AT = "payrollReauthAt";
+    /**
+     * 再認証完了時刻（epoch millis）を保持するsession attribute。本人の再認証なので、別の主体がloginしたsessionへ引き継がせない
+     * （{@code LoginSuccessHandler.AUTHENTICATION_SCOPED_ATTRIBUTES} がlogin時に消す）。
+     */
+    public static final String SESSION_REAUTH_AT = "payrollReauthAt";
     /** 再認証の有効時間（分）。 */
     static final int REAUTH_WINDOW_MINUTES = 10;
 
@@ -59,7 +62,7 @@ public class MyPayrollApiController {
     private final FreeeIntegrationService freeeService;
     private final FreeeEmployeeLinkMapper freeeEmployeeLinkMapper;
     private final SysUserMapper sysUserMapper;
-    private final PasswordEncoder passwordEncoder;
+    private final PasswordReauthenticationService passwordReauthenticationService;
     private final AuditLogService auditLogService;
 
     /** 本人のengineerIdをlinkから解決する（未紐付けは403。MyTimesheetApiControllerと同じ）。 */
@@ -133,7 +136,8 @@ public class MyPayrollApiController {
         Long userId = SecurityUtils.currentUserId();
         SysUser user = userId == null ? null : sysUserMapper.selectById(userId);
         String input = (req == null || req.getPassword() == null) ? "" : req.getPassword();
-        if (user == null || user.getPassword() == null || !passwordEncoder.matches(input, user.getPassword())) {
+        // 失敗はloginと同じ失敗回数・lockに数える。lock中は照合せず、誤りと同じ応答にする（当否を区別させない）
+        if (!passwordReauthenticationService.verify(user, input)) {
             throw BusinessException.of(400, "error.my.payroll.badPassword");
         }
         session.setAttribute(SESSION_REAUTH_AT, System.currentTimeMillis());

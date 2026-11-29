@@ -143,6 +143,8 @@ class LoginSuccessHandlerBootstrapTest {
         session.setAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE, Boolean.TRUE);
         session.setAttribute(PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE, Boolean.TRUE);
         session.setAttribute(com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE, 5L);
+        // 給与の本人照会の再認証（MyPayrollApiController）。前の人の再認証で次の人が明細を見られないようにする
+        session.setAttribute("payrollReauthAt", System.currentTimeMillis());
         request.setSession(session);
         DefaultOAuth2User oidcUser = new DefaultOAuth2User(
                 List.of(new SimpleGrantedAuthority("ROLE_管理者")), Map.of("sub", "second-admin"), "sub");
@@ -158,7 +160,7 @@ class LoginSuccessHandlerBootstrapTest {
                 MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE,
                 MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE,
                 PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE,
-                com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE);
+                com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE, "payrollReauthAt");
     }
 
     // ---------------------------------------------------------------- helper

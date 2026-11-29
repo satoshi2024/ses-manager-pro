@@ -336,7 +336,9 @@ class ExternalIdentityProvisioningServiceTest {
         com.ses.service.security.BreakGlassService breakGlassService =
                 org.mockito.Mockito.mock(com.ses.service.security.BreakGlassService.class);
         com.ses.config.CustomUserDetailsService service =
-                new com.ses.config.CustomUserDetailsService(sysUserMapper, properties, breakGlassService);
+                new com.ses.config.CustomUserDetailsService(sysUserMapper, properties, breakGlassService,
+                        new com.ses.config.LocalPasswordLoginPolicy(properties),
+                        org.springframework.security.crypto.password.NoOpPasswordEncoder.getInstance());
         when(sysUserMapper.selectByUsername("alice")).thenReturn(user(99L, "alice", "営業"));
 
         assertThrows(org.springframework.security.authentication.DisabledException.class,
@@ -383,6 +385,8 @@ class ExternalIdentityProvisioningServiceTest {
         user.setUsername(username);
         user.setRole(role);
         user.setStatus(1);
+        // local login は設定の tenant と sys_user.tenant_id（NOT NULL）の一致を要求する
+        user.setTenantId("tenant-a");
         return user;
     }
 }

@@ -55,7 +55,8 @@ class WriterIsolationPolicyTest {
      */
     private static final Map<Class<?>, List<String>> READ_COMMITTED_WRITERS = Map.ofEntries(
             Map.entry(PortalEngineerLinkServiceImpl.class, List.of("register")),
-            Map.entry(SysUserServiceImpl.class, List.of("createUser", "updateUser", "updateUserStatus", "deleteUser")),
+            Map.entry(SysUserServiceImpl.class, List.of("createUser", "updateUser", "updateUserStatus", "deleteUser",
+                    "changeOwnPassword")),
             Map.entry(PermissionGroupManagementServiceImpl.class, List.of("replaceAssignments")),
             Map.entry(RoleMenuServiceImpl.class, List.of("replaceMenus")),
             Map.entry(SystemConfigServiceImpl.class, List.of("updateAll")),

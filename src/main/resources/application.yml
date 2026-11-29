@@ -304,7 +304,11 @@ app:
       clock-skew-steps: ${MFA_CLOCK_SKEW_STEPS:1}
       recovery-code-count: ${MFA_RECOVERY_CODE_COUNT:10}
       current-key-version: ${MFA_CURRENT_KEY_VERSION:v1}
-      # rotation時はMFA_KEYRING_<VERSION>等をアプリ設定へ安全に注入し、旧versionも一定期間保持する。
+      # 鍵の輪番: 新しい鍵を MFA_KEYRING_V2（次は V3）で渡し、MFA_CURRENT_KEY_VERSION=v2 にする。空は「無い」と同じ。
+      # 登録済みのTOTPは登録した時のversionの鍵で復号するため、旧version（v1 は encryption-key）も残す（deploy-runbook §1.0）。
+      keyring:
+        v2: ${MFA_KEYRING_V2:}
+        v3: ${MFA_KEYRING_V3:}
       encryption-key: ${MFA_ENCRYPTION_KEY:dev-only-change-this-mfa-key}
     session:
       enabled: ${PERSISTENT_SESSION_ENABLED:true}

@@ -13,7 +13,8 @@ import org.springframework.security.provisioning.InMemoryUserDetailsManager;
  * <p>username / password が両方とも非空のときだけ {@link AuthenticationProvider} を生成する。
  * {@code AuthenticationProvider} を Spring {@code @Bean} として公開すると
  * {@link CustomUserDetailsService} の自動配線が欠落し得るため、
- * {@link SecurityConfig} から {@code HttpSecurity#authenticationProvider} へ明示登録する。
+ * {@link SecurityConfig} の metrics chain 専用の {@code AuthenticationManager} だけに入れる
+ * （業務chainへは登録しない。登録すると scraper の名前で {@code /login} のパスワードを試せる）。
  * ロールは {@code ROLE_METRICS_SCRAPER} のみ（業務ロールは付与しない）。
  */
 public final class MetricsScraperAuthConfig {

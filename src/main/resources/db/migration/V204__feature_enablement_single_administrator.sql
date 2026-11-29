@@ -1,5 +1,5 @@
 -- ============================================================
--- V204: 機能の開放を管理者1名の操作にする（ENT-FE-C1。.kiro/specs/feature-enablement-console/requirements.md §2 の D-11〜D-14）
+-- V204: 機能の開放を管理者1名の操作にする（ENT-FE-C1）
 --
 -- 開放状態（t_feature_enablement_state）と設定（t_feature_enablement_setting）から、申請の参照・申請者と承認者の別の CHECK・
 -- 申請の行への複合 FK を外し、開いた（変えた）管理者1名だけを持つ形に作り直す。
