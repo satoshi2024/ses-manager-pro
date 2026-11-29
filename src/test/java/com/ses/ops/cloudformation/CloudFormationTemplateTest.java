@@ -211,7 +211,8 @@ class CloudFormationTemplateTest {
             render(CfnFixtures.network(Map.of("NatGatewayMode", nat)));
         }
         render(CfnFixtures.data(Map.of()));
-        render(CfnFixtures.data(Map.of("TrustDocumentWriterRoleArn", "arn:aws:iam::123456789012:role/trust-writer", "DbMultiAz", "false")));
+        render(CfnFixtures.data(Map.of("TrustDocumentWriterRoleArn", "arn:aws:iam::123456789012:role/trust-writer",
+                "TrustDocumentWriterSecurityGroupId", "sg-0123456789abcdef0", "DbMultiAz", "false")));
         render(CfnFixtures.registry());
         for (Map<String, String> parameters : List.of(bootstrap(), steady())) {
             render(CfnFixtures.app(parameters));

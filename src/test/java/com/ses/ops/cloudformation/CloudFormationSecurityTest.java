@@ -209,7 +209,17 @@ class CloudFormationSecurityTest {
     @Test
     void fileはTLSとaccess_pointを必須にしappのroleはuploadsだけに書ける() {
         for (String writer : List.of("", "arn:aws:iam::123456789012:role/trust-writer")) {
-            CfnStack data = CfnFixtures.data(Map.of("TrustDocumentWriterRoleArn", writer));
+            CfnStack data = CfnFixtures.data(Map.of("TrustDocumentWriterRoleArn", writer,
+                    "TrustDocumentWriterSecurityGroupId", writer.isEmpty() ? "" : "sg-0123456789abcdef0"));
+            assertThat(data.ruleViolations()).isEmpty();
+            assertThat(data.created("FileSystemFromTrustWriter")).isEqualTo(!writer.isEmpty());
+            if (!writer.isEmpty()) {
+                assertThat(data.properties("FileSystemFromTrustWriter")).containsEntry("SourceSecurityGroupId", "sg-0123456789abcdef0")
+                        .containsEntry("FromPort", 2049).containsEntry("ToPort", 2049);
+                // 口だけ（role だけ・security group だけ）の組は、届かないか届きすぎるため拒む
+                assertThat(CfnFixtures.data(Map.of("TrustDocumentWriterRoleArn", writer)).ruleViolations()).hasSize(1);
+                assertThat(CfnFixtures.data(Map.of("TrustDocumentWriterSecurityGroupId", "sg-0123456789abcdef0")).ruleViolations()).hasSize(1);
+            }
             Map<String, Object> fileSystem = data.properties("FileSystem");
             assertThat(fileSystem).containsEntry("Encrypted", true).containsEntry("BackupPolicy", Map.of("Status", "DISABLED")).containsKey("KmsKeyId");
             Map<String, Map<String, Object>> statements = statements(fileSystem.get("FileSystemPolicy"));
@@ -382,7 +392,7 @@ class CloudFormationSecurityTest {
                 assertThat(group).as("%s: 書かないと全て許す", id).containsKey("SecurityGroupEgress");
             }
             for (String type : List.of("SecurityGroupIngress", "SecurityGroupEgress")) {
-                for (String id : stack.template().ofType("AWS::EC2::" + type)) {
+                for (String id : stack.template().ofType("AWS::EC2::" + type).stream().filter(stack::created).toList()) {
                     Map<String, Object> rule = stack.properties(id);
                     rule(actual, groups.get(rule.get("GroupId")), type, rule, groups);
                 }

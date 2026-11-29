@@ -32,6 +32,7 @@ Metadata:
           default: 使う時だけ
         Parameters:
           - TrustDocumentWriterRoleArn
+          - TrustDocumentWriterSecurityGroupId
       - Label:
           default: 運用
         Parameters:
@@ -107,6 +108,12 @@ Parameters:
     AllowedPattern: ^$|^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$
     ConstraintDescription: IAM role の ARN を書くか、空のままにしてください。
     Description: 個人情報の保全の解除を使う時だけ。信頼文書を書く担当者の role。app とは別の role にします。空なら書込みの口を作りません。
+  TrustDocumentWriterSecurityGroupId:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^sg-[0-9a-f]{8,17}$
+    ConstraintDescription: security group の ID を書くか、空のままにしてください。
+    Description: 信頼文書を書く端末（EC2 等）の security group。TrustDocumentWriterRoleArn と一緒に書きます。この端末だけが EFS に届きます。
   LogRetentionDays:
     Type: Number
     Default: 400
@@ -155,6 +162,17 @@ Rules:
                 - DbSubnetB
                 - AvailabilityZone
         AssertDescription: DbSubnetA と DbSubnetB は、別の AZ の subnet にしてください。
+
+  TrustDocumentWriterSettings:
+    Assertions:
+      - Assert: !Or
+          - !And
+            - !Equals [!Ref TrustDocumentWriterRoleArn, '']
+            - !Equals [!Ref TrustDocumentWriterSecurityGroupId, '']
+          - !And
+            - !Not [!Equals [!Ref TrustDocumentWriterRoleArn, '']]
+            - !Not [!Equals [!Ref TrustDocumentWriterSecurityGroupId, '']]
+        AssertDescription: TrustDocumentWriterRoleArn と TrustDocumentWriterSecurityGroupId は、両方を書くか、両方を空にしてください。
 
 Mappings:
   # 作った後に変えない値。EngineVersion だけは、製品の新しい版に合わせて製品の提供元がこの file ごと替える（値だけを書き換えない）。
@@ -416,6 +434,17 @@ Resources:
         - IpProtocol: '-1'
           CidrIp: 127.0.0.1/32
           Description: No outbound traffic
+
+  FileSystemFromTrustWriter:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasTrustDocumentWriter
+    Properties:
+      GroupId: !GetAtt FileSystemSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 2049
+      ToPort: 2049
+      SourceSecurityGroupId: !Ref TrustDocumentWriterSecurityGroupId
+      Description: Writer of the trust documents
 
   FileSystem:
     Type: AWS::EFS::FileSystem
