@@ -14,10 +14,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
@@ -99,12 +96,38 @@ class AdminInitialPasswordTest {
     @Test
     void 初期の状態の条件は変更のSQLの条件と同じである() throws Exception {
         String script = Files.readString(Path.of("src/main/resources/db/migration-prod/" + AdminInitialPassword.SCRIPT));
-        Matcher where = Pattern.compile("WHERE username = 'admin'\\s+AND \\((.*?)\\);", Pattern.DOTALL).matcher(script);
-        assertThat(where.find()).isTrue();
+        assertThat(condition(AdminInitialPassword.INITIAL_STATE_SQL)).isEqualTo(condition(script))
+                .startsWith("username = 'admin' AND (password IS NULL OR password = 'admin123' OR ");
+        // 検査に検出力があること: 引用符の中の値が同じでも、条件が増えれば違う（増えた条件で初期管理者が書き換わるのを見逃さない）
+        for (String extra : List.of(" OR password_change_required = 1", " OR failed_count > 0", " OR 1 = 1")) {
+            assertThat(condition(script.replaceFirst("\\);\\R\\s*END", java.util.regex.Matcher.quoteReplacement(extra + ");\nEND"))))
+                    .as(extra).isNotEqualTo(condition(AdminInitialPassword.INITIAL_STATE_SQL));
+        }
+    }
 
-        assertThat(literals(AdminInitialPassword.INITIAL_STATE_SQL)).isEqualTo(literals("'admin' " + where.group(1)));
-        assertThat(where.group(1)).contains("password IS NULL");
-        assertThat(AdminInitialPassword.INITIAL_STATE_SQL).contains("password IS NULL");
+    /** 初期の状態の条件（WHERE の全文）。注釈と空白の違いだけを除く。 */
+    private static String condition(String sql) {
+        String plain = sql.replaceAll("--[^\\n]*", "").replaceAll("\\s+", " ");
+        int start = plain.indexOf("username = 'admin'");
+        int end = plain.indexOf(';', start);
+        return (end < 0 ? plain.substring(start) : plain.substring(start, end)).strip().replace("( ", "(").replace(" )", ")");
+    }
+
+    @Test
+    void 初期管理者の指紋は値が変わった時だけ変わり値を含まない() throws Exception {
+        String first = fingerprint(BCRYPT.encode("a"));
+        String second = fingerprint(BCRYPT.encode("a"));
+        assertThat(first).hasSize(64).doesNotContain("$").isNotEqualTo(second);
+        assertThat(fingerprint("same")).isEqualTo(fingerprint("same"));
+    }
+
+    private static String fingerprint(String password) throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:migrator-finger-" + UUID.randomUUID() + ";MODE=MySQL");
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE sys_user (username VARCHAR(20), password VARCHAR(100))");
+            statement.execute("INSERT INTO sys_user VALUES ('admin', '" + password + "')");
+            return AdminInitialPassword.fingerprint(connection);
+        }
     }
 
     @Test
@@ -145,14 +168,5 @@ class AdminInitialPasswordTest {
     private static MigratorException failure(Map<String, String> values) {
         return catchThrowableOfType(() -> AdminInitialPassword.fromEnvironment(environment(values), new SecretRedactor()),
                 MigratorException.class);
-    }
-
-    private static Set<String> literals(String sql) {
-        Set<String> literals = new HashSet<>();
-        Matcher matcher = Pattern.compile("'([^']*)'").matcher(sql.replaceAll("--[^\\n]*", ""));
-        while (matcher.find()) {
-            literals.add(matcher.group(1));
-        }
-        return literals;
     }
 }
