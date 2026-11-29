@@ -129,12 +129,17 @@ public class OrganizationLegalEntityServiceImpl implements OrganizationLegalEnti
         return new LegalEntityAssignmentPreview(legalEntityId, organizations.size(), unset, different,
                 unset + different, costCenters.size(), costCenterChange, List.copyOf(currentIds), other,
                 legalEntityUsageMapper.countWithoutLegalEntity(), conflicts, other.isEmpty() && conflicts.isEmpty(),
-                fingerprint(organizations, costCenters));
+                fingerprint(legalEntityId, organizations, costCenters));
     }
 
-    /** 対象の組織・原価部門の ID・版・番号の SHA-256（ID昇順。内容は画面へ出ない）。 */
-    private static String fingerprint(List<OrganizationUnit> organizations, List<CostCenter> costCenters) {
+    /**
+     * 割り当てる番号と、対象の組織・原価部門の ID・版・番号の SHA-256（ID昇順。内容は画面へ出ない）。番号を含めるのは、ある番号の件数の
+     * 確認を、別の番号の割当てに使えないようにするため。
+     */
+    private static String fingerprint(Long legalEntityId, List<OrganizationUnit> organizations,
+                                      List<CostCenter> costCenters) {
         TreeMap<String, String> rows = new TreeMap<>();
+        rows.put("N", String.valueOf(legalEntityId));
         organizations.forEach(unit -> rows.put("O" + unit.getId(), unit.getVersion() + ":" + unit.getLegalEntityId()));
         costCenters.forEach(center -> rows.put("C" + center.getId(), center.getVersion() + ":" + center.getLegalEntityId()));
         try {

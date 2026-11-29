@@ -186,6 +186,17 @@ class OrganizationLegalEntityServiceH2Test {
         assertCode(() -> service.assign(request(preview)), 409, "error.organization.legalEntity.inUse");
     }
 
+    /** ENT-UI-B P3-4: 件数を確認した番号と違う番号には、その確認（指紋）を使えない。 */
+    @Test
+    void 別の番号の確認では割り当てられない() {
+        LegalEntityAssignmentPreview confirmed = service.preview(1L);
+
+        assertCode(() -> service.assign(new LegalEntityAssignmentRequest(2L, confirmed.fingerprint())), 409,
+                "error.organization.legalEntity.stale");
+
+        assertThat(legalEntityOf("m_organization_unit", root.getId())).isNull();
+    }
+
     /** ENT-UI-B P3-2: 商談などの番号の無い記録も案内に数える（外部連携の開放の条件と同じ表）。 */
     @Test
     void 商談の番号の無い記録も案内に数える() {
