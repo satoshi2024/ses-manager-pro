@@ -590,7 +590,7 @@ PR #130 は起動時検査（`ProductionSecurityConfigurationValidator`・`Priva
 | `NF01_DUAL_PRIVACY` | 参照が `LifecycleDualConfirmationReleaseGate.acceptable`（:86-97） |
 | `NF07_D01`・`NF07_D02`・`NF07_D03`・`NF07_D05`・`NF07_D06`・`NF07_D09` | 決定 ID・日付の規則（`PrivacyDecisionBinding` の `readDecision` :407-427 等。NF08 と同じ規則）。D-09 の構造化された値: `tenantId`（設定の tenant と一致）・`capabilities`（`retention`/`dsar`）・`approvalDigest`（`PrivacyDecisionBinding.computeDigest` :305-311 の値と一致）。D-06: `dueDays`（1〜366）・`packageMaxAge`（1 時間〜366 日） |
 | `NF06_ADMISSION` | 構造化された値（`decisionId`・`tenantId`・`sourceCodes`・`approvalDigest`）と行の日付を `ImportAdmissionApprovalProperties` に写して `ImportAdmissionApproval.evaluate`（:78）。構造的な不足（`structuralViolations` :106）があれば拒否 |
-| `NF05_DG05_IN`・`NF05_DG05_OUT` | 決定 ID が `DG-05-IN-[0-9]{8}-[0-9]{2}`・`DG-05-OUT-[0-9]{8}-[0-9]{2}`（`IntegrationHubProductionEnablementPolicy:27,29`）。digest は小文字 hex 64 桁。登録・確認の時は形式だけを検査し、現在の配備の設定の topology と登録の値から `IntegrationHubApprovalDigest.canonicalInbound`・`canonicalOutbound` で計算した値との一致・不一致を画面に出す（配備の設定を承認の後・再起動の前に変える運用を妨げないため。一致の判定は評価の時。要件 FE-RQ-004。review P3-18） |
+| `NF05_DG05_IN`・`NF05_DG05_OUT` | 決定 ID が `DG-05-IN-[0-9]{8}-[0-9]{2}`・`DG-05-OUT-[0-9]{8}-[0-9]{2}`（`IntegrationHubProductionEnablementPolicy:27,29`）。digest は小文字 hex 64 桁。登録・確認の時は形式だけを検査する（配備の設定を承認の後・再起動の前に変える運用を妨げないため）。現在の配備の設定の topology と登録の値から `IntegrationHubApprovalDigest.canonicalInbound`・`canonicalOutbound` で計算した値との一致は開放単位の評価の時に判定し、不一致は check `nf05.<方向>.approvalDigest.mismatch` として画面に出て、その間は開けない。登録の応答では一致・不一致を返さない（統括の決定 2026-11-29。要件 FE-RQ-004。review P3-18。§9.6） |
 | `NF02_PORTAL_VISIBLE_SINCE_DECISION` | `visibleSince` が空か offset 付き ISO-8601 |
 | その他 | 参照が英数字で始まる 4〜128 文字（`._:/#-`）。placeholder の語を含まない（`LifecycleDualConfirmationReleaseGate` の placeholder の規則を共通の部品に移して使う） |
 
@@ -875,7 +875,7 @@ NF05 の bean の有無は `@Conditional`（要件 §1）が bean の定義の�
 
 **評価器と旧い変数（FE-D05）**
 
-- `IntegrationHubEnablementConditions`（NF05 の2件の固有の評価器）。barrier の行・OFF の監査は mapper で読み（読めなければ `state=STATE_IO_ERROR`。監査は `reference_type='NF05'` を付ける。P3-N8）、truststore は外部への検査を許す評価だけ読み、lock を持つ transaction の中は最後に読んだ内容（無ければ `nf05.outbound.truststore.unverifiable`）。承認の値は DB の源では確認済みの署名、property の源では配備の設定。DG-05 の digest が現在の配備の設定と合わなければ `nf05.<方向>.approvalDigest.mismatch` の check になり、画面の最後の評価に出る（署名の登録の応答に一致・不一致を返す FE-A06 の残りは未実装。段階 E で画面と合わせて判断する）。
+- `IntegrationHubEnablementConditions`（NF05 の2件の固有の評価器）。barrier の行・OFF の監査は mapper で読み（読めなければ `state=STATE_IO_ERROR`。監査は `reference_type='NF05'` を付ける。P3-N8）、truststore は外部への検査を許す評価だけ読み、lock を持つ transaction の中は最後に読んだ内容（無ければ `nf05.outbound.truststore.unverifiable`）。承認の値は DB の源では確認済みの署名、property の源では配備の設定。DG-05 の digest が現在の配備の設定と合わなければ `nf05.<方向>.approvalDigest.mismatch` の check になり、画面の最後の評価に出る（署名の登録の応答で一致・不一致を返すことは実装しない。統括の決定 2026-11-29。食い違う間は開けない。登録の時の表示は go-live の後の改善の候補。FE-A06）。
 - prod の起動時検査は、NF05 を DB 管理にした目録で、開閉の旧い変数に加え `INTEGRATION_HUB_(INBOUND|OUTBOUND)_(DECISION_ID|APPROVAL_DIGEST)` と `integration.hub.(public-api|external-transport).approval.(decision-id|approval-digest)` の全ての綴りを止める（`SPRING_APPLICATION_JSON` を含む）。許可する送信元・送信先の一覧（`allowed-client-cidrs`・`allowed-destinations`）は digest の内容で配備の設定に残すため止めない（§10 の「`integration.hub.*.approval` があれば拒否」はこの2つの key に限った）。段階 D は開閉の変数と同じ完全一致の一覧に置いたが、段階の整合 M1 で `LEGACY_SETTING_RULES`（前方一致）の行へ移した（この4つの名前で始まる運用値は無い）。
 
 **実装の独立 review（rb-fe-d 8aadee14）で直した所**
@@ -899,7 +899,7 @@ NF05 の bean の有無は `@Conditional`（要件 §1）が bean の定義の�
 
 - `FEATURE_ENABLEMENT_ALLOWED`（`app.feature-enablement.allowed`、既定 `true`）。`application.yml`・`application-prod.yml` に `${FEATURE_ENABLEMENT_ALLOWED:true}`。値は原文の文字列で検査し、`true` / `false` 以外（Spring の bind が受け付ける `yes`・`on`・`1` 等を含む）は起動しない（設定の誤り。機能の条件ではない。review P3-13）。
 - 総スイッチ以外の `app.feature-enablement.*`（`source`・`refresh-interval`・`max-staleness`・`evaluation-interval`・`journal-reverify-interval`）は `@Validated` で範囲を検査する（§3.3・§7.2・§8.5 の 3）。prod の配備の設定でこれらを上書きすることは拒否する（環境変数 `APP_FEATURE_ENABLEMENT_*`・`FEATURE_ENABLEMENT_*`（`ALLOWED` を除く）・`SPRING_APPLICATION_JSON` の `app.feature-enablement`・system property。D-5: 配備の設定は鍵と総スイッチだけ。`max-staleness` を大きくして fail-closed を外すことも防ぐ）。
-- 閉の時（要件 FE-RQ-007）: snapshot の `masterAllowed=false`（最初の要求から閉）、boot resolver は NF05 を閉、`FeatureEnablementStartupEvaluator` が全てを `AUTO_CLOSED(MASTER_SWITCH_CLOSED)`・未決を `CANCELLED`、申請・承認は 409、署名の登録・確認・閲覧は可。ERROR log と gauge `ses_feature_enablement_master_allowed=0`。開に戻しても自動では開かない（§18 J-11）。
+- 閉の時（要件 FE-RQ-007）: snapshot の `masterAllowed=false`（最初の要求から閉）、boot resolver は NF05 を閉、`FeatureEnablementStartupEvaluator` が全てを `AUTO_CLOSED(MASTER_SWITCH_CLOSED)`・未決を `CANCELLED`、申請・承認は 409、署名の登録・確認・閲覧は可。ERROR log と gauge `ses_feature_enablement_master_allowed=0`。閉鎖が DB に書かれていれば、開に戻しても自動では開かない（§18 J-11）。書けなかった開放単位は書込み待ち（WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING`）で DB の行が `OPEN`・`OPEN_PENDING_RESTART` のまま残り、その間に開に戻すと承認なしに開く。開に戻す前の確認は `ops/backup/runbooks/restore-cutover.md` §4.7 の 3。
 - 閉じる方向の操作のため、ticket を要求しない（`BACKUP_QUIESCE_DISABLED_TICKET` は保護を外す方向のため ticket を要求している。向きが逆）。配備の記録に理由を残す運用を RB に書く。
 - 「即時に閉じる」は、配備の設定の変更が再起動を伴うため、再起動の後の最初の要求から閉じることを指す。実行中に 1 つの機能を即時に閉じるのは画面の閉鎖（管理者 1 名）で行う。
 
@@ -1002,7 +1002,7 @@ NF05 の bean の有無は `@Conditional`（要件 §1）が bean の定義の�
 
 1. `ops/backup/runbooks/restore-cutover.md` に手順を足す: 復旧の後の **最初の起動は `FEATURE_ENABLEMENT_ALLOWED=false`** で行う。restore の必須の checklist に「次の起動の task definition は `FEATURE_ENABLEMENT_ALLOWED=false`」を入れる（`cutover.sh` に確認の prompt を足せるかは RB-W の担当が判断する。人の手順だけに頼る点は残る。review P3-N4）。起動時の評価が全ての開放単位を `AUTO_CLOSED(MASTER_SWITCH_CLOSED)` にし、未決の申請を `CANCELLED` にし、boot resolver が NF05 を閉にし、barrier は OFF の起動で `v1|OFF|0|<指紋>` に書き直される（次に開く起動で隔離が走る）。
 2. 復旧の時点より後の `FEATURE_ENABLEMENT_EVENT`（CloudWatch Logs。DB の外に残る。§2.7）を、復旧した DB の履歴と照合し、(a) 復旧の時点より後に取り消した署名・組と、(b) 復旧の時点より後に手動・自動で閉じた開放単位とその理由を一覧にする。(a) は取り消し直し（`REVOKED`）、(b) は理由が今も当てはまらないことを確かめてからでないと、開き直しを申請しない。照合の手順と Logs Insights の query の例を restore-cutover に書く。CloudWatch Logs の log group の保存期間は、PITR で戻れる期間（binlog の保存期間）以上にする（review P3-N4。SRE の設定項目として RB に書く）。
-3. 総スイッチを `true` に戻して再起動し、各開放単位を二人で開き直す（J-11。誤って `false` にした場合と同じく、13 件の再承認が要る。RB に書く）。
+3. DB の上で全ての開放単位が `OPEN`・`OPEN_PENDING_RESTART` でないことと、WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING` が止まっていることを確かめてから（確認の SQL と対処は restore-cutover §4.7 の 3。閉鎖が DB に書けていない間に戻すと、DB の値のまま承認なしに開く）、総スイッチを `true` に戻して再起動し、各開放単位を二人で開き直す（J-11。誤って `false` にした場合と同じく、13 件の再承認が要る。RB に書く）。
 4. `.kiro/specs/production-launch/dba-prelaunch-draft.md` §1 の `CONTENT_HASH_TABLES` の候補 B に `t_feature_enablement_state`・`t_feature_sign_off`・`t_feature_sign_off_extension`・`t_feature_sign_off_bundle`・`t_feature_sign_off_bundle_member` を足す（小さな表で、復旧の誤りが黙って機能を開く方向に働くため）。
 
 自動の検出（復旧の印を DB に書いて起動時に閉じる）は採らない: 復旧の道具が書く印も同じ DB の復旧で消え得るうえ、印の書込みは手作業の DB の変更（RR-10）になる。配備の設定の総スイッチは DB の復旧に影響されない。
@@ -1054,10 +1054,10 @@ NF05 の bean の有無は `@Conditional`（要件 §1）が bean の定義の�
 - `templates/feature-enablement/list.html`（`layout:fragment="content"`・`page-js`）と `static/js/modules/feature-enablement.js`。tab: 「開放単位」「申請」「署名・受理」「設定」「履歴」。
 - 開放単位の tab: 状態の badge（未開放・申請中・開放中・再起動待ち・自動閉鎖（理由）・手動閉鎖・この起動では閉）と、**実効値の badge**（開・閉と閉じている理由: 評価できない・snapshot が古い・期限が過ぎて自動閉鎖の書込みの前・この起動では閉。DB の状態が「開放中」でも利用者に 404 が出ている状態を管理者が見分けられるようにする。review P3-10）、条件の ✓/✗（種類と scope ごと）、`openUntil`、操作の button（申請・閉鎖・再評価）。詳細は modal。
 - 申請の tab: 未決の申請（申請者・時刻・条件の要約・期限）と承認・却下・取下げ。自分の申請には承認の button を出さない（API も 403）。
-- 署名・受理の tab: 種別ごとの現在の署名（状態・類・期間・残り日数・登録者・確認者）、登録の modal（種別を選ぶと役割の選択肢と構造化された値の入力欄が変わる。digest を持つ種別は system の計算値の先頭 16 文字を出し、文書の値と照合させる。NF05 の DG-05 は現在の配備の設定から計算した値との一致・不一致を出す）、署名の組の登録の modal（NF07 の D-01・D-09（・D-06）を 1 画面で、変わらない署名は「引き継ぐ」を選ぶ）、確認・却下・取消し・延長（証拠の類だけ）。署名日が今日より後の署名は確認の button を出さず、署名日を示す。
+- 署名・受理の tab: 種別ごとの現在の署名（状態・類・期間・残り日数・登録者・確認者）、登録の modal（種別を選ぶと役割の選択肢と構造化された値の入力欄が変わる。digest を持つ種別は system の計算値の先頭 16 文字を出し、文書の値と照合させる。NF05 の DG-05 は形式の検査だけで、現在の配備の設定との一致・不一致は登録の modal には出さず、開放単位の評価の check に出る。統括の決定 2026-11-29）、署名の組の登録の modal（NF07 の D-01・D-09（・D-06）を 1 画面で、変わらない署名は「引き継ぐ」を選ぶ）、確認・却下・取消し・延長（証拠の類だけ）。署名日が今日より後の署名は確認の button を出さず、署名日を示す。
 - 履歴の tab: `.card > .card-body > form#searchForm` の構造で絞込みを置く（`SES.filterPanel` が phone で畳む）。
 - 規約: `SES.csrf.header()`、`res.code === 200`、`Toast`、閉鎖・取消しは `Swal.fire` で確認、`/lib/...` の同梱の library だけ。
-- 実装で決めた細部（FE-A10）: 「設定」tab は公開範囲の変更（FE-B03）と一緒に足す（段階 A では置かない）。署名の却下・取消しの理由は code の列（`^[A-Z][A-Z0-9_]{0,63}$`）のため、画面は区分の選択肢（却下: `DOCUMENT_MISMATCH`・`ROLE_MISMATCH`・`DATE_MISMATCH`・`REFERENCE_MISMATCH`・`OTHER`、取消し: `DECISION_WITHDRAWN`・`DOCUMENT_ERROR`・`SECURITY_CONCERN`・`OTHER`）を出す。申請の却下の理由は自由記述（必須）。自分の登録した署名・組には確認・却下の button を出さず取下げだけを出す。組に属する種別の1件ずつの署名には確認の button を出さない（API も 409）。NF05 の DG-05 の一致・不一致の表示（FE-D05）と NF01 二者確認の閉鎖の警告の DUAL template の件数（FE-B01）は各段階で足す。
+- 実装で決めた細部（FE-A10）: 「設定」tab は公開範囲の変更（FE-B03）と一緒に足す（段階 A では置かない）。署名の却下・取消しの理由は code の列（`^[A-Z][A-Z0-9_]{0,63}$`）のため、画面は区分の選択肢（却下: `DOCUMENT_MISMATCH`・`ROLE_MISMATCH`・`DATE_MISMATCH`・`REFERENCE_MISMATCH`・`OTHER`、取消し: `DECISION_WITHDRAWN`・`DOCUMENT_ERROR`・`SECURITY_CONCERN`・`OTHER`）を出す。申請の却下の理由は自由記述（必須）。自分の登録した署名・組には確認・却下の button を出さず取下げだけを出す。組に属する種別の1件ずつの署名には確認の button を出さない（API も 409）。NF05 の DG-05 の一致・不一致の表示（FE-D05。開放単位の評価の check として出す）と NF01 二者確認の閉鎖の警告の DUAL template の件数（FE-B01）は各段階で足す。
 
 ## 16. 試験の方針
 
@@ -1115,7 +1115,7 @@ NF05 の bean の有無は `@Conditional`（要件 §1）が bean の定義の�
 | J-08 | 署名の有効期限の上限 | (a) 全種別 366 日。(b) 類ごと（決定 366 日、受理・実測・review の証拠 3 年、二人の再確認で延長） | **統括の決定（2026-11-22）: (b)**。**暫定で、最終は各 owner と Privacy が確認する**。決定の類（NF07 の D-xx、NF06 の admission、DG-05 等）は 366 日、証拠の類は 1,095 日で、同じ文書・同じ署名日のまま二人の再確認で延長できる（§6.5）。理由（独立 review）: 全て 366 日だと 50 余りの種別が毎年同じ時期に一斉に再署名・自動閉鎖になる |
 | J-09 | 時間要因の扱いの変更 | 2026-11-14 の「失効は OFF 扱いで起動、署名日前は署名日に自動で開く」を D-4 で置き換え、自動では開かない。NF06 の期間外は「upload だけ 403」から「NF06 を閉じる（404）」に変わる | **決定済み（2026-11-22、利用者）: 新しい規則に置き換える**（D-4 の帰結）。署名の失効でその開放単位を自動閉鎖して警告し、NF06 の期間外は NF06 全体を閉じる（404）。署名日前の署名では開かず、署名日以降に管理者の申請と承認で開く。2026-11-14 の時間要因の規則（失効・署名日前は起動を止めず OFF 扱い、署名日に自動で開く。FS 4.7.2.1・`ImportAdmissionStartupValidator:75`）をこれで置き換える |
 | J-10 | 評価できない時 | (a) 直ちに一時の閉鎖、3 回続けば自動閉鎖。(b) 直ちに自動閉鎖。(c) 一時の閉鎖のまま | **統括の決定（2026-11-22）: (a) に 3 項を加える**: ① 既存の検査が違反 code に変えて返す照会の失敗を「評価できない類」として分類する（§4.2）。② 自動閉鎖を DB に書けない時は、条件が戻っても一時の閉鎖を外さず書込みを再試行する（§3.5・§7.4）。③ 評価できない状態を `unverifiable_since` で DB に持ち、全 instance で一致させる（再起動・ShedLock の持ち主の移動で数え直しにならない。§7.4） |
-| J-11 | 総スイッチを開に戻した後 | (a) 自動では開かない（申請と承認）。(b) 戻せば元どおり | 推奨 (a)。**独立 review で同意（2026-11-22）**。D-4 と同じ扱いで、緊急停止の後に各機能を確かめ直す。誤って `false` にした代償（13 件の再承認）と PITR の後の使い方（§13.1）を RB に書く |
+| J-11 | 総スイッチを開に戻した後 | (a) 自動では開かない（申請と承認）。(b) 戻せば元どおり | 推奨 (a)。**独立 review で同意（2026-11-22）**。(a) が成り立つのは閉鎖が DB に書かれている時で、戻す前にそれを確かめる（§13.1 の 3、restore-cutover §4.7 の 3）。D-4 と同じ扱いで、緊急停止の後に各機能を確かめ直す。誤って `false` にした代償（13 件の再承認）と PITR の後の使い方（§13.1）を RB に書く |
 | J-12 | prod の旧い変数 | (a) 起動を止める。(b) WARN で無視 | 推奨 (a)。**独立 review で同意（2026-11-22）**。無視すると運用者が開閉を誤解する。新規構築のため移行の負担は無い。system property も見て、総スイッチは原文の文字列で検査する（§10。review P3-13） |
 | J-13 | 画面の閲覧者 | (a) 管理者だけ。(b) マネージャーにも参照 | 推奨 (a)。**独立 review で同意（2026-11-22）**。条件と署名の参照は安全上の構成を表す。必要になれば `feature-enablement.view` の seed を足す |
 | J-14 | 署名者の氏名と文書の保存期間 | 失効・取消し・差替えから 3 年 / 5 年 / 無期限 | 推奨 3 年（暫定）。**独立 review で同意（2026-11-22）**。法務・Privacy の確認が要る。元の file 名も消す（§6.6。review P3-4）。開放の根拠の証拠に 3 年を超える法定の保存が要るかを確認の時に合わせて確かめる |

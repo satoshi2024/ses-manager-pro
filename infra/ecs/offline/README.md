@@ -32,7 +32,7 @@ pwsh infra/ecs/offline/verify-offline-sim.ps1
 
 ## MySQL image
 
-- 既定は本番と同じ MySQL 8.4 LTS の 8.4.13 を digest で固定した `mysql:8.4.13@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902`（Docker Hub の tag `8.4.13` は 2026-11-24 に 8.4.13.1 の build へ付け替えられたため、tag だけでは指定しない。`docker-compose.yml` と `verify-offline-sim.ps1` の補助imageの両方。test の既定値 `src/test/java/com/ses/test/MySqlTestImages.java` と揃える）。
+- 既定は本番と同じ MySQL 8.4 LTS の 8.4.13 を digest で固定した `mysql:8.4.13@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902`（Docker Hub の tag `8.4.13` は 2026-11-24 に別の build へ付け替えられた（`deploy-runbook.md` §1.1）ため、tag だけでは指定しない。`docker-compose.yml` と `verify-offline-sim.ps1` の補助imageの両方。test の既定値 `src/test/java/com/ses/test/MySqlTestImages.java` と揃える）。
 - 本機に 8.4 のimageが無く、新たに取得しない（downloadしない）場合は、実行前に `SES_OFFLINE_MYSQL_IMAGE=mysql:8.0.36` を設定する。設定しないと compose が既定の digest の image を pull しにいく。
 
 ```powershell

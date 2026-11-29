@@ -152,7 +152,7 @@
 - **署名の組**（目録が定める。現在は NF07 の決定の束縛 D-01・D-06・D-09）は、組として登録し、組ごとに 1 回確認する。確認の transaction で、旧い組の差し替わる署名を `SUPERSEDED`、新しい組の署名を `CONFIRMED` にしてから評価する。組の一部だけの確認は受け付けず、組の中で digest が一致しない（例: D-09 の digest が同じ組の D-01・D-06 の ID・日付と合わない）組は確認を 400 で拒否する。変わらない署名は新しい組へ引き継げる（文書の再 upload は要らない）。
 - 組の種類の決定の束縛（digest と構造）の入力は、**現在 `CONFIRMED` の組の全ての member** の参照・日付・構造化された値とし、member の行の状態（`EXPIRED`・`REVOKED`、`PURGED` の後も残る参照と日付）に依らない。member の有効性（期間・取消し）は、その決定を要する開放単位の署名の条件だけが判定する（P1-2 の「開放単位が要る決定だけ」のまま）。組の member を 1 件だけ取り消しても組は `CONFIRMED` のままで、その種別を要する開放単位だけを閉じる（例: D-06 の取消しで DSAR だけが閉じ、保持・保全は開いたまま）。
 - **署名日が今日より後の署名は確認できない**（登録はできる）。確認は署名日の当日から行え、その時に旧い署名を差し替える（D-8 により署名日に自動で開くことはない）。
-- 署名の参照・構造化された値は、種別ごとに現在の起動時検査と同じ規則で登録の時に検査する（例: NF01 二者確認の参照は `LifecycleDualConfirmationReleaseGate.acceptable` :86-97、NF07 の決定は `PrivacyDecisionBinding` の規則、NF06 の admission は `ImportAdmissionApproval.evaluate` :78、NF05 の決定 ID は `DG-05-IN-[0-9]{8}-[0-9]{2}` 等）。digest の内容が署名の中で閉じている種別（NF07 の組、NF06 の admission）は、system が正規形から計算した値と文書に記載された値（登録者が入力する）の一致を登録・確認の時に要する。NF05 の DG-05 の digest は配備の設定の topology を含むため、登録の時は形式だけを検査し、現在の配備の設定から計算した値との一致・不一致を画面に出す（一致の判定は評価の時）。
+- 署名の参照・構造化された値は、種別ごとに現在の起動時検査と同じ規則で登録の時に検査する（例: NF01 二者確認の参照は `LifecycleDualConfirmationReleaseGate.acceptable` :86-97、NF07 の決定は `PrivacyDecisionBinding` の規則、NF06 の admission は `ImportAdmissionApproval.evaluate` :78、NF05 の決定 ID は `DG-05-IN-[0-9]{8}-[0-9]{2}` 等）。digest の内容が署名の中で閉じている種別（NF07 の組、NF06 の admission）は、system が正規形から計算した値と文書に記載された値（登録者が入力する）の一致を登録・確認の時に要する。NF05 の DG-05 の digest は配備の設定の topology を含むため、登録・確認の時は形式だけを検査する。現在の配備の設定から計算した値との一致・不一致は開放単位の評価の時に判定し、不一致は評価の結果の check（`nf05.<方向>.approvalDigest.mismatch`）として画面に出る。食い違う間は開けない（fail-closed）。登録の応答では一致・不一致を返さない（統括の決定 2026-11-29。登録の時の表示は go-live の後の改善の候補）。
 - 有効期限は全ての種別で必須とする。上限は種別の類で分ける（J-08。統括の決定で (b)。**暫定で、最終は各 owner と Privacy が確認する**）: 決定の類（NF07 の D-xx、NF06 の admission、NF05 の DG-05 等、署名者の決定そのもの）は 366 日。証拠の類（受理・実測・review の PASS・手動の確認）は 3 年（1,095 日）。証拠の類は、二人の再確認で延長できる: **同じ行の有効期限を更新し**（新しい行を作らない。文書・保存名・署名日は変えない）、申請者・確認者・旧い期限・新しい期限を追記専用の延長の記録に残す。延長は申請（`SIGN_OFF_EXTENSION`）と、申請者と別の管理者の確認で行い、新しい期限の上限は確認の日から 1,095 日。消去の判定はその行の最後の状態と期限で行う。
 - 有効期限の当日（JST 0:00）から署名は無効になり、それを要する開いている開放単位は自動閉鎖する（FE-RQ-005）。署名日前の署名は条件を満たさない（署名日に自動で開くことはせず、署名日以降に管理者の申請と承認で開く。2026-11-14 の時間要因の規則を D-8 が置き換える。`design.md` §18 J-09、決定済み）。
 - 失効の既定 30 日前から、毎日 1 回、管理者へ通知する（日数は `/system-config` の設定。`privacy.approval.expiry-warning-days` の役割を引き継ぐ）。
@@ -169,7 +169,7 @@
 - **FE-AC-004-05** WHEN 開いている開放単位の署名を新しい署名に差し替えて確認する THEN 開放単位は開いたままで、再起動なしに新しい署名の有効期限で判定される。WHEN 開いている NF07 保持・保全・DSAR の D-01 を更新した組（D-01′・D-09′、D-06 は引き継ぐ）を確認する THEN 両方とも開いたままである。WHEN D-01′ だけを確認しようとする THEN 400 になる。
 - **FE-AC-004-08** WHEN 署名日が明日の署名を確認する THEN 400 になり、旧い署名は `CONFIRMED` のままである。
 - **FE-AC-004-09** WHEN scheduler を止めている間に失効した署名を差し替えて確認する THEN それを要する開放単位は `AUTO_CLOSED`（`SIGN_OFF_EXPIRED`）になり、開き直すには申請と承認が要る。
-- **FE-AC-004-06** WHEN digest の内容が署名の中で閉じている種別（NF07 の組・NF06 の admission）で、正規形から計算した値と入力した値が違う THEN 登録・確認は 400 で拒否される。NF05 の DG-05 は登録の時に不一致を画面に出し、評価の時に不成立とする。
+- **FE-AC-004-06** WHEN digest の内容が署名の中で閉じている種別（NF07 の組・NF06 の admission）で、正規形から計算した値と入力した値が違う THEN 登録・確認は 400 で拒否される。NF05 の DG-05 は登録の時に形式だけを検査し、現在の配備の設定との不一致は評価の時に不成立として画面に出す（統括の決定 2026-11-29）。
 - **FE-AC-004-07** WHEN 新しい `FileKind` を `/api/files` で upload する THEN 400 で拒否される。
 
 ### FE-RQ-005: 条件の継続評価と自動閉鎖
@@ -217,7 +217,7 @@
   - 最初の要求から全ての開放単位の実効値を閉じる（NF05 は起動時の値も閉じる）。
   - 起動時の処理で、開いている開放単位と再起動待ちを `AUTO_CLOSED`（`MASTER_SWITCH_CLOSED`）にし、未決の申請を `CANCELLED` で終え、監査し、ERROR log（`errorCode=FEATURE_ENABLEMENT_MASTER_CLOSED`）と gauge を出す。
   - 申請・承認を 409 で拒否する。署名の登録・確認・閲覧はできる（再開の準備のため）。
-  - `true` に戻して再起動しても自動では開かない。各開放単位を申請と承認で開き直す（D-4 と同じ扱い。判断点 J-11）。
+  - 閉鎖が DB に書かれていれば、`true` に戻して再起動しても自動では開かない。各開放単位を申請と承認で開き直す（D-4 と同じ扱い。判断点 J-11）。閉鎖を DB に書けなかった開放単位（書込み待ち。WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING`）は DB の行が `OPEN`・`OPEN_PENDING_RESTART` のままで、その間に `true` に戻すと承認なしに開く。そのため、`true` に戻す前に DB の上で全て閉じていることと WARN が止まっていることを確かめることを運用の必須の手順とする（`ops/backup/runbooks/restore-cutover.md` §4.7 の 3）。
 - 配備の設定から次を廃止する（D-5）: 機能スイッチの変数（`FEATURE_NF*_ENABLED`、`PRIVACY_RETENTION_ENABLED`、`PRIVACY_DSAR_ENABLED`、`INTEGRATION_HUB_PUBLIC_API_ENABLED`・`INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED` とその綴りの変種）、署名の値（`FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF`、`PRIVACY_APPROVAL_*`、`IMPORT_ADMISSION_*`、`INTEGRATION_HUB_INBOUND_DECISION_ID`・`INTEGRATION_HUB_OUTBOUND_DECISION_ID`・`INTEGRATION_HUB_INBOUND_APPROVAL_DIGEST`・`INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST`、`PRIVACY_DSAR_DUE_DAYS`・`PRIVACY_DSAR_PACKAGE_MAX_AGE`）、公開範囲（`FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE`）。Spring の正規名（`APP_FEATURES_*` 等）と `SPRING_APPLICATION_JSON` での指定も含む。
 - prod で旧い変数が 1 つでもあれば起動を止める（変数名だけを出し、値は出さない。環境変数・`SPRING_APPLICATION_JSON`・system property を見る）。黙って無視すると、運用者が機能の開閉を誤解するためである（推奨。判断点 J-12）。prod は新規構築で、旧い値を移す処理は作らない。
 - dev・test の profile は、従来の property を開放状態の源として残す（FE-RQ-016）。
@@ -346,7 +346,7 @@
 - 性能: filter・ControllerAdvice の判定は memory だけで行う（FE-AC-006-02）。世代の poll は 1 行の照会を既定 5 秒ごと。定期の評価は既定 5 分ごとで、評価器ごとの照会の数を設計に書く（`design.md` §7.3）。
 - 既存の OFF の挙動を変えない（FE-RQ-006）。
 - 単一 instance を前提にするが、複数 instance でも安全側（閉）へ倒れる（snapshot の古さで閉じる。評価できない状態は `unverifiable_since` で共有する）。自動閉鎖の書込み待ちの一時の閉鎖だけは instance の memory にあり、DB に書けない間は他の instance へ伝わらない（同じ DB に書けないため、他の instance でも開く遷移はできない）。
-- **PITR（backup からの復旧）の後**: 開放状態・署名・barrier の行が復旧の時点へ戻るため、復旧の後の最初の起動は総スイッチを閉（`FEATURE_ENABLEMENT_ALLOWED=false`）で行い（restore の必須の checklist の項目にする）、全ての開放単位を `AUTO_CLOSED`（`MASTER_SWITCH_CLOSED`）にし、NF05 outbound の barrier を OFF の起動で OFF にする。復旧の時点より後の署名の取消しと、手動・自動の閉鎖（開放単位と理由）を、DB の外に出した履歴の log（`FEATURE_ENABLEMENT_EVENT`）から一覧にして確かめ、取消しを取り消し直してから、総スイッチを開に戻し、各開放単位を二人で開き直す（安全のための閉鎖を承認なしに戻さない）。この log の保存期間は PITR で戻れる期間以上にする。
+- **PITR（backup からの復旧）の後**: 開放状態・署名・barrier の行が復旧の時点へ戻るため、復旧の後の最初の起動は総スイッチを閉（`FEATURE_ENABLEMENT_ALLOWED=false`）で行い（restore の必須の checklist の項目にする）、全ての開放単位を `AUTO_CLOSED`（`MASTER_SWITCH_CLOSED`）にし、NF05 outbound の barrier を OFF の起動で OFF にする。復旧の時点より後の署名の取消しと、手動・自動の閉鎖（開放単位と理由）を、DB の外に出した履歴の log（`FEATURE_ENABLEMENT_EVENT`）から一覧にして確かめ、取消しを取り消し直し、DB の上で全ての開放単位が `OPEN`・`OPEN_PENDING_RESTART` でないことと書込み待ちの WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING` が止まっていることを確かめてから、総スイッチを開に戻し、各開放単位を二人で開き直す（安全のための閉鎖を承認なしに戻さない。DB に書けていない間に戻すと、DB の値のまま承認なしに開く）。この log の保存期間は PITR で戻れる期間以上にする。
 - 時刻: JST の業務日で有効期限を判定する（`Clock` を注入する）。DB の時刻の列は JVM の時計で書く（`AutoFillMetaObjectHandler.rowTimestamp(clock)`）。
 
 ### FE-RQ-016: dev・test の profile と既存の試験
