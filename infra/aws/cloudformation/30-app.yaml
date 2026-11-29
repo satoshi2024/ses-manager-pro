@@ -105,16 +105,14 @@ Parameters:
   # ---- 先に作った stack ----
   DataStackName:
     Type: String
-    Default: ses-prod-data
     AllowedPattern: ^[a-zA-Z][a-zA-Z0-9-]{0,127}$
     ConstraintDescription: stack の名前を書いてください。
-    Description: 10-data を作った時の stack の名前。
+    Description: 10-data を作った時の stack の名前（例 ses-prod-data）。1 つの 10-data に作れる 30-app は 1 つだけです。作った後は変えません。
   RegistryStackName:
     Type: String
-    Default: ses-prod-registry
     AllowedPattern: ^[a-zA-Z][a-zA-Z0-9-]{0,127}$
     ConstraintDescription: stack の名前を書いてください。
-    Description: 20-registry を作った時の stack の名前。
+    Description: 20-registry を作った時の stack の名前（例 ses-prod-registry）。
 
   # ---- network ----
   VpcId:
@@ -2563,6 +2561,13 @@ Resources:
         - !Ref AlarmTopic
 
 Outputs:
+  # 同じ 10-data に 2 つ目の 30-app を作らせないための鍵。出力（Export）の名前は account と region の中で 1 つだけなので、2 つ目は作成に
+  # 失敗する（DesiredCount が 0 でも）。app は 1 つだけ動く前提で、2 つ動くと data を壊すことがある
+  AppStackLock:
+    Description: この 10-data を使う 30-app の名前（2 つ目の 30-app を作らせないための鍵）
+    Value: !Ref AWS::StackName
+    Export:
+      Name: !Sub ${DataStackName}-app-stack-lock
   AlbDnsName:
     Description: DNS の向き先（PublicHostName の CNAME または ALIAS に設定する）
     Value: !GetAtt LoadBalancer.DNSName
