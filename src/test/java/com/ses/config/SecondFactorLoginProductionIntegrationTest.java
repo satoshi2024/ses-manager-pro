@@ -1,0 +1,899 @@
+package com.ses.config;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ses.backup.quiesce.BackupQuiesceProductionValidator;
+import com.ses.common.util.TotpUtil;
+import com.ses.service.security.AuthorizationService;
+import com.ses.service.security.MfaEvidenceMethod;
+import com.ses.service.security.MfaSessionEvidence;
+import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorPending;
+import com.ses.test.DisableDefaultTenantTestContext;
+import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.reset;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+
+/**
+ * ENT-AUTH-D: {@code prod} profile の実際の filter の鎖・DB・BCrypt・TOTP で、緊急の口座と bootstrap の二要素の login を通す。第二要素の
+ * 印は手で立てず、全て {@code POST /login} → {@code POST /api/security/mfa/*} の本物の code で作る。
+ *
+ * <p>login・検証・logout・失効の途中と並んで走る要求（A3 review N2）は、別の thread の要求を「永続 session の検査の後・第二要素の判定の前」
+ * （action 権限の判定）で止め、順序を latch で固定して確かめる（sleep に頼らない）。commit した行を別の thread が読むため class の
+ * transaction を持たず、専用の H2 と {@code @AfterEach} の削除で隔離する。</p>
+ */
+@SpringBootTest(properties = {
+        "spring.config.import=optional:classpath:application-test.yml",
+        "spring.flyway.enabled=false",
+        "spring.datasource.url=jdbc:h2:mem:ent_auth_second_factor;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE;MODE=MySQL",
+        "app.backup-quiesce.enabled=false",
+        "app.security.oidc.enabled=false",
+        "app.security.oidc.local-login-enabled=true",
+        "app.security.oidc.break-glass-login-enabled=true",
+        "app.security.oidc.tenant-id=default",
+        "app.security.oidc.break-glass-usernames=" + SecondFactorLoginProductionIntegrationTest.BREAK_GLASS + ",ent-auth-sf-bg-2",
+        "app.security.mfa.encryption-key=test-production-mfa-encryption-key-0001",
+        "app.security.session.enabled=true",
+        "app.security.session.allow-untracked-sessions=false",
+        "app.security.session.hash-key=test-production-session-hash-key-0001",
+        "app.security.session.max-concurrent-sessions=5",
+        "app.security.trusted-proxies=10.0.0.0/24",
+        "app.digital-invoice.provider=none",
+        "app.batch.token-secret=test-batch-token-hmac-secret",
+        "compliance.gate.credential-crypto.current-key-version=v1",
+        "compliance.gate.credential-crypto.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE",
+        "compliance.gate.fingerprint-keys.default.current-key-version=v1",
+        "compliance.gate.fingerprint-keys.default.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE",
+        "certification.number-crypto.current-key-version=v1",
+        "certification.number-crypto.keys.v1=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE"
+})
+@AutoConfigureMockMvc
+@ActiveProfiles("prod")
+@DisableDefaultTenantTestContext
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@Import(SecondFactorLoginProductionIntegrationTest.ClockConfiguration.class)
+class SecondFactorLoginProductionIntegrationTest {
+
+    static final String BREAK_GLASS = "ent-auth-sf-bg-1";
+    private static final String SALES = "ent-auth-sf-sales";
+    private static final String BOOTSTRAP_ADMIN = ProductionBootstrapMode.BOOTSTRAP_USERNAME;
+    private static final String PASSWORD = "Second-Factor-2026";
+    /** incident で許した業務の API（緊急の口座が第二要素の後に使える）。 */
+    private static final String BUSINESS_API = "/api/skill-tags";
+    private static final AdvancingClock CLOCK = new AdvancingClock();
+    private static final String CSRF_TOKEN = "ent-auth-sf-csrf-token";
+
+    @TestConfiguration
+    static class ClockConfiguration {
+
+        @Bean
+        @Primary
+        Clock secondFactorTestClock() {
+            return CLOCK;
+        }
+
+        /** 期限内の初回 bootstrap（完了 marker 無し）。 */
+        @Bean
+        @Primary
+        ProductionBootstrapMode activeProductionBootstrapMode() {
+            ProductionBootstrapProperties properties = new ProductionBootstrapProperties();
+            properties.setEnabled(true);
+            properties.setExpiresAt(OffsetDateTime.ofInstant(CLOCK.instant().plus(Duration.ofHours(20)), CLOCK.getZone()).toString());
+            return new ProductionBootstrapMode(properties, true, CLOCK, ProductionBootstrapModeTest.notCompletedLatch());
+        }
+    }
+
+    /** 進められる時計（既定の zone。TOTP の区切りを1つずつ進め、期限の試験で先へ飛ばす）。 */
+    static final class AdvancingClock extends Clock {
+
+        private volatile Instant instant = Instant.now();
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneId.systemDefault();
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return Clock.fixed(instant, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
+
+        void advance(Duration duration) {
+            instant = instant.plus(duration);
+        }
+    }
+
+    @MockBean
+    private ClientRegistrationRepository clientRegistrationRepository;
+    @MockBean
+    private ProductionSecurityConfigurationValidator productionSecurityConfigurationValidator;
+    @MockBean
+    private ProductionSchemaVersionGuard productionSchemaVersionGuard;
+    @MockBean
+    private BackupQuiesceProductionValidator backupQuiesceProductionValidator;
+    /** 要求を「永続 session の検査の後・第二要素の判定の前」で止めるための spy。 */
+    @SpyBean
+    private AuthorizationService authorizationService;
+    /** login・検証の完了の途中で止めるための spy。 */
+    @SpyBean
+    private PersistentSessionService persistentSessionService;
+
+    @Autowired
+    private MockMvc mockMvc;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private Environment environment;
+    @Autowired
+    private OidcSecurityProperties oidcSecurityProperties;
+    @Autowired
+    private PersistentSessionProperties persistentSessionProperties;
+    @Autowired
+    private MfaSecurityProperties mfaSecurityProperties;
+    @Autowired
+    private ProductionBootstrapMode productionBootstrapMode;
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+    @Autowired
+    private Clock clock;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @BeforeEach
+    void seed() {
+        cleanup();
+        String hash = new BCryptPasswordEncoder(4).encode(PASSWORD);
+        for (String[] user : new String[][]{{BREAK_GLASS, "管理者"}, {SALES, "営業"}}) {
+            jdbc.update("INSERT INTO sys_user (tenant_id, username, password, real_name, role, status, failed_count, "
+                    + "password_change_required, deleted_flag) VALUES ('default', ?, ?, ?, ?, 1, 0, 0, 0)", user[0], hash,
+                    user[0], user[1]);
+        }
+        assertThat(jdbc.update("UPDATE sys_user SET password = ?, failed_count = 0, locked_until = NULL, status = 1, "
+                + "tenant_id = 'default', password_change_required = 0 WHERE username = ?", hash, BOOTSTRAP_ADMIN)).isEqualTo(1);
+        LocalDateTime now = LocalDateTime.now(CLOCK);
+        jdbc.update("INSERT INTO t_break_glass_incident (tenant_id, incident_key, status, reason, idp_outage_confirmed, "
+                        + "correlation_id, allowed_actions, requested_by, approved_by_1, approved_at_1, approved_by_2, "
+                        + "approved_at_2, enabled_from, enabled_until, deleted_flag) "
+                        + "VALUES ('default', 'ENT-AUTH-D', 'ACTIVE', '試験', 1, 'ENT-AUTH-D', 'skill-tag.view,engineer.view', "
+                        + "?, ?, ?, ?, ?, ?, ?, 0)", userId(SALES), userId(BOOTSTRAP_ADMIN), now, userId(BREAK_GLASS), now,
+                now.minusMinutes(1), now.plusHours(2));
+    }
+
+    @AfterEach
+    void cleanup() {
+        reset(authorizationService, persistentSessionService);
+        SecurityContextHolder.clearContext();
+        for (String table : List.of("t_mfa_attempt_guard", "t_mfa_recovery_code", "t_user_mfa", "t_user_session",
+                "t_break_glass_incident", "t_notification_outbox", "t_notification_read", "t_notification", "t_audit_log")) {
+            jdbc.update("DELETE FROM " + table);
+        }
+        jdbc.update("DELETE FROM sys_user WHERE username LIKE 'ent-auth-sf-%'");
+    }
+
+    @Test
+    void prodの構成は明示した値になっている() {
+        assertThat(environment.acceptsProfiles(Profiles.of("prod"))).isTrue();
+        assertThat(environment.acceptsProfiles(Profiles.of("test"))).isFalse();
+        assertThat(passwordEncoder).isInstanceOf(BCryptPasswordEncoder.class);
+        assertThat(clock).isSameAs(CLOCK);
+        assertThat(oidcSecurityProperties.isEnabled()).isFalse();
+        assertThat(oidcSecurityProperties.isLocalLoginEnabled()).isTrue();
+        assertThat(oidcSecurityProperties.isBreakGlassLoginEnabled()).isTrue();
+        assertThat(oidcSecurityProperties.getTenantId()).isEqualTo("default");
+        assertThat(oidcSecurityProperties.isBreakGlassUsername(BREAK_GLASS)).isTrue();
+        assertThat(mfaSecurityProperties.isEnabled()).isTrue();
+        assertThat(mfaSecurityProperties.isRequiredForBreakGlass()).isTrue();
+        assertThat(mfaSecurityProperties.getRecoveryCodeCount()).isEqualTo(10);
+        assertThat(persistentSessionProperties.isEnabled()).isTrue();
+        assertThat(persistentSessionProperties.isAllowUntrackedSessions()).isFalse();
+        assertThat(persistentSessionProperties.getMaxConcurrentSessions()).isEqualTo(5);
+        assertThat(productionBootstrapMode.isActive()).isTrue();
+    }
+
+    // ---------------------------------------------------------------- A4・A5
+
+    @Test
+    void 緊急の口座は第一要素だけでは何も使えず失敗回数も消えず第二要素の後に成立する() throws Exception {
+        List<Long> active = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            active.add(insertActiveSession(BREAK_GLASS, i));
+        }
+        jdbc.update("UPDATE sys_user SET failed_count = 3 WHERE username = ?", BREAK_GLASS);
+
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/setup");
+        assertThat(failedCount(BREAK_GLASS)).as("第一要素の成功だけでは消さない").isEqualTo(3);
+        assertThat(activeSessions(BREAK_GLASS)).as("第一要素だけの login は、本人の session を押し出さない").containsExactlyInAnyOrderElementsOf(active);
+        Map<String, Object> pendingRow = sessionRow(session);
+        assertThat(pendingRow.get("SECOND_FACTOR_PENDING").toString()).isEqualTo("1");
+        LocalDateTime expiresAt = ((java.sql.Timestamp) pendingRow.get("EXPIRES_AT")).toLocalDateTime();
+        assertThat(Duration.between(LocalDateTime.now(CLOCK), expiresAt)).isBetween(Duration.ofMinutes(10).minusSeconds(1),
+                Duration.ofMinutes(10).plusSeconds(1));
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(403);
+        assertThat(status(get("/api/security/sessions"), session)).isEqualTo(403);
+        assertThat(redirect(get("/engineer/list"), session)).isEqualTo("/mfa/challenge");
+
+        String firstFactorId = session.getId();
+        Object handle = session.getAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE);
+        enroll(session);
+
+        assertThat(session.getId()).as("検証の後に session ID を替える").isNotEqualTo(firstFactorId);
+        assertThat(session.getAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE)).isEqualTo(handle);
+        assertThat(failedCount(BREAK_GLASS)).isZero();
+        assertThat(sessionRow(session).get("SECOND_FACTOR_PENDING").toString()).isEqualTo("0");
+        assertThat(activeSessions(BREAK_GLASS)).as("第二要素の後に数え、上限を超えた古い1つを押し出す").hasSize(5)
+                .doesNotContain(active.get(4));
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+        assertThat(auditCodes()).contains("BREAK_GLASS_LOGIN_SUCCESS", "BREAK_GLASS_MFA_ENABLED");
+        // 済んだ session は10分で切れない
+        CLOCK.advance(Duration.ofMinutes(11));
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+        // logout は替えた後の session の行を失効させ、同じ session は使えない
+        mockMvc.perform(post("/logout").session(session).with(viaAlb()).with(csrf())).andReturn();
+        assertThat(session.isInvalid()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT revoke_reason FROM t_user_session WHERE session_id_hash = ?", String.class, handle))
+                .isEqualTo("LOGOUT");
+    }
+
+    @Test
+    void 登録済みの緊急の口座は本物の確認コードで入り誤りや使い回しでは入れない() throws Exception {
+        String secret = enrolledSecret();
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(session, wrongCode(secret)).getStatus()).isEqualTo(401);
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(403);
+        String code = nextCode(secret);
+        assertThat(verify(session, code).getStatus()).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+
+        MockHttpSession replay = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(replay, code).getStatus()).as("同じ code の使い回し").isEqualTo(401);
+        assertThat(status(get(BUSINESS_API), replay)).isEqualTo(403);
+        assertThat(auditCodes()).contains("BREAK_GLASS_MFA_VERIFIED");
+    }
+
+    @Test
+    void 第二要素の前のsessionは10分で切れ行も数えない() throws Exception {
+        String secret = enrolledSecret();
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+        CLOCK.advance(Duration.ofMinutes(10).plusSeconds(1));
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(401);
+        assertThat(session.isInvalid()).isTrue();
+
+        // 対照: 期限の内なら成立する
+        MockHttpSession inTime = login(BREAK_GLASS, "/mfa/challenge");
+        CLOCK.advance(Duration.ofMinutes(9));
+        assertThat(verify(inTime, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), inTime)).isEqualTo(200);
+    }
+
+    @Test
+    void 第一要素の後に失効させられたloginは第二要素を済ませても成立しない() throws Exception {
+        String secret = enrolledSecret();
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+        // filter の後・完了の前に失効した（パスワードの変更・無効化・管理者の失効と並んだ）
+        doAnswer(call -> {
+            jdbc.update("UPDATE t_user_session SET revoked_at = ?, revoke_reason = 'PASSWORD_CHANGED' WHERE session_id_hash = ?",
+                    LocalDateTime.now(CLOCK), session.getAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE));
+            return call.callRealMethod();
+        }).when(persistentSessionService).completeSecondFactor(any(), any());
+
+        MockHttpServletResponse response = verify(session, nextCode(secret));
+
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(json(response).get("message").asText()).contains("もう一度ログインしてください");
+        assertThat(session.isInvalid()).isTrue();
+        // 対照: 失効していなければ同じ構成で成立する
+        reset(persistentSessionService);
+        MockHttpSession again = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(again, nextCode(secret)).getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void csrfTokenは検証でsession_IDを替えた後もそのまま使える() throws Exception {
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/setup");
+        Cookie token = new Cookie("XSRF-TOKEN", java.util.UUID.randomUUID().toString());
+        MockHttpServletResponse setup = withToken(post("/api/security/mfa/setup"), session, token, "{}");
+        String secret = json(setup).get("data").get("secret").asText();
+        String before = session.getId();
+        MockHttpServletResponse enabled = withToken(post("/api/security/mfa/enable"), session, token, body(nextCode(secret)));
+        assertThat(enabled.getStatus()).isEqualTo(200);
+        assertThat(session.getId()).isNotEqualTo(before);
+        assertThat(enabled.getCookie("XSRF-TOKEN")).as("検証で token を替えない（画面の次の要求が 403 にならない）").isNull();
+        assertThat(withToken(post("/api/security/sessions/revoke-others"), session, token, "{}").getStatus()).isEqualTo(200);
+        // 対照: token が違えば拒否する
+        assertThat(withToken(post("/api/security/sessions/revoke-others"), session, new Cookie("XSRF-TOKEN", "other"), token.getValue(),
+                "{}").getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    void bootstrapはパスワードの変更の後に本物の確認コードで成立し入口だけを使える() throws Exception {
+        jdbc.update("UPDATE sys_user SET password_change_required = 1, failed_count = 2 WHERE username = ?", BOOTSTRAP_ADMIN);
+        MockHttpSession session = login(BOOTSTRAP_ADMIN, "/password/change");
+        assertThat(status(post("/api/security/mfa/setup").with(csrf()), session)).isEqualTo(403);
+        assertThat(mockMvc.perform(put("/api/profile/password").session(session).with(viaAlb()).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentPassword\":\"" + PASSWORD + "\",\"newPassword\":\"Changed-Second-2026\"}"))
+                .andReturn().getResponse().getStatus()).isEqualTo(200);
+        assertThat(status(get("/api/users"), session)).isEqualTo(403);
+        assertThat(redirect(get("/user/list"), session)).isEqualTo("/mfa/setup");
+        assertThat(failedCount(BOOTSTRAP_ADMIN)).as("第二要素の前は失敗回数を消さない").isEqualTo(2);
+
+        enroll(session);
+
+        assertThat(failedCount(BOOTSTRAP_ADMIN)).isZero();
+        assertThat(status(get("/api/users"), session)).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), session)).as("入口の外").isEqualTo(403);
+        assertThat(auditCodes()).contains("BOOTSTRAP_LOGIN_SUCCESS", "BOOTSTRAP_MFA_ENABLED");
+        // 同じ口座の次の login は登録済みの確認へ進む（失敗回数・session の登録は第二要素の後）
+        jdbc.update("UPDATE sys_user SET failed_count = 1 WHERE username = ?", BOOTSTRAP_ADMIN);
+        MockHttpSession next = new MockHttpSession();
+        assertThat(redirect(post("/login").param("username", BOOTSTRAP_ADMIN).param("password", "Changed-Second-2026").with(csrf()),
+                next)).isEqualTo("/mfa/challenge");
+        assertThat(failedCount(BOOTSTRAP_ADMIN)).isEqualTo(1);
+    }
+
+    @Test
+    void 必須でない利用者のloginは従来どおり第一要素で成立し失敗回数を消す() throws Exception {
+        jdbc.update("UPDATE sys_user SET failed_count = 2 WHERE username = ?", SALES);
+        MockHttpSession session = login(SALES, "/");
+        assertThat(failedCount(SALES)).isZero();
+        assertThat(sessionRow(session).get("SECOND_FACTOR_PENDING").toString()).isEqualTo("0");
+        assertThat(session.getAttribute(SecondFactorPending.SESSION_ATTRIBUTE)).isNull();
+        assertThat(status(get("/api/notifications"), session)).isEqualTo(200);
+        // 認証アプリの入口と安全の設定は開かない（到達できるのは今使える人だけ）
+        assertThat(status(post("/api/security/mfa/setup").with(csrf()), session)).isEqualTo(403);
+        assertThat(status(post("/api/security/step-up").contentType(MediaType.APPLICATION_JSON).content(body("000000")).with(csrf()),
+                session)).isEqualTo(403);
+        assertThat(status(get("/security/settings").accept(MediaType.TEXT_HTML), session)).isEqualTo(404);
+    }
+
+    // ---------------------------------------------------------------- B・C
+
+    @Test
+    void 回復コードで入ると監査と通知が残り登録し直しだけができ同じcodeは使えない() throws Exception {
+        MockHttpSession first = login(BREAK_GLASS, "/mfa/setup");
+        List<String> codes = enroll(first);
+        assertThat(codes).hasSize(10);
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+
+        assertThat(verify(session, codes.get(3).toLowerCase()).getStatus()).isEqualTo(200);
+
+        assertThat(evidence(session).method()).isEqualTo(MfaEvidenceMethod.RECOVERY_CODE);
+        assertThat(auditCodes()).contains("MFA_RECOVERY_CODE_USED");
+        assertThat(jdbc.queryForList("SELECT message FROM t_notification WHERE recipient_user_id = ? AND type = 'ACCOUNT_SECURITY'",
+                String.class, userId(BREAK_GLASS))).anySatisfy(message -> assertThat(message).contains("残り 9 個"));
+        JsonNode state = json(response(get("/api/security/mfa/status"), session)).get("data");
+        assertThat(state.get("method").asText()).isEqualTo("RECOVERY_CODE");
+        assertThat(state.get("remainingRecoveryCodes").asInt()).isEqualTo(9);
+        assertThat(state.get("reenrollRecommended").asBoolean()).isTrue();
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+        assertThat(status(post("/api/security/mfa/recovery-codes").with(csrf()), session)).isEqualTo(403);
+        assertThat(status(json(post("/api/security/step-up"), body("000000")), session)).isEqualTo(403);
+
+        MockHttpSession reuse = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(reuse, codes.get(3)).getStatus()).isEqualTo(401);
+
+        // 登録し直せて、その session は回復コードで入ったまま。入り直せば TOTP の session になる
+        enroll(session);
+        assertThat(evidence(session).method()).isEqualTo(MfaEvidenceMethod.RECOVERY_CODE);
+        assertThat(verify(reuse, codes.get(4)).getStatus()).as("前の回復コードは全て無効").isEqualTo(401);
+    }
+
+    @Test
+    void 登録し直しの途中も今の認証アプリが使えstep_upは15分で切れる() throws Exception {
+        String secret = enrolledSecret();
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
+        MockHttpServletResponse setup = response(json(post("/api/security/mfa/setup"), "{}"), session);
+        assertThat(setup.getStatus()).isEqualTo(200);
+        assertThat(setup.getHeader("Cache-Control")).contains("no-store");
+        String replacement = json(setup).get("data").get("secret").asText();
+
+        MockHttpSession other = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(other, nextCode(replacement)).getStatus()).as("確認の前の新しい認証アプリ").isEqualTo(401);
+        assertThat(verify(other, nextCode(secret)).getStatus()).as("今の認証アプリ").isEqualTo(200);
+
+        CLOCK.advance(Duration.ofMinutes(15).plusSeconds(1));
+        MockHttpServletResponse stepUp = response(json(post("/api/security/mfa/enable"), body(nextCode(replacement))), session);
+        assertThat(stepUp.getStatus()).isEqualTo(403);
+        assertThat(stepUp.getHeader("X-SES-Error-Code")).isEqualTo("STEP_UP_REQUIRED");
+        assertThat(json(stepUp).get("data").asText()).isEqualTo("STEP_UP_REQUIRED");
+        assertThat(json(stepUp).get("message").asText()).contains("確認コード");
+        String before = session.getId();
+        assertThat(status(json(post("/api/security/step-up"), body(nextCode(secret))), session)).isEqualTo(200);
+        assertThat(session.getId()).isNotEqualTo(before);
+        assertThat(status(json(post("/api/security/mfa/enable"), body(nextCode(replacement))), session)).isEqualTo(200);
+
+        MockHttpSession last = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(last, nextCode(secret)).getStatus()).as("切り替えた後の前の認証アプリ").isEqualTo(401);
+        assertThat(verify(last, nextCode(replacement)).getStatus()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT encrypted_totp_secret FROM t_user_mfa WHERE user_id = ?", String.class,
+                userId(BREAK_GLASS))).startsWith("a1:v1:").doesNotContain(replacement);
+    }
+
+    @Test
+    void 確認コードの誤りが続くと確認が止まり本人へ通知される() throws Exception {
+        String secret = enrolledSecret();
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+        for (int i = 0; i < 5; i++) {
+            assertThat(verify(session, wrongCode(secret)).getStatus()).isEqualTo(401);
+        }
+        assertThat(verify(session, nextCode(secret)).getStatus()).as("止まっている間は正しい code も受けない").isEqualTo(429);
+        assertThat(jdbc.queryForList("SELECT title FROM t_notification WHERE recipient_user_id = ?", String.class,
+                userId(BREAK_GLASS))).filteredOn(title -> title.contains("一時的に止まりました")).hasSize(1);
+    }
+
+    // ---------------------------------------------------------------- D
+
+    @Test
+    void 第二要素の画面は独立のlayoutで4言語とnoStoreを持つ() throws Exception {
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/setup");
+        Map<String, String> titles = Map.of("ja", "認証アプリの登録", "en", "Register an authenticator app", "ko", "인증 앱 등록",
+                "zh-CN", "注册身份验证应用");
+        for (Map.Entry<String, String> title : titles.entrySet()) {
+            String html = page("/mfa/setup?lang=" + title.getKey(), session);
+            assertThat(html).contains(title.getValue()).contains("id=\"mfa-qr\"").contains("id=\"recovery-codes-saved\"")
+                    .contains("id=\"step-up-dialog\"").contains("?lang=ko").doesNotContain("/js/common.js")
+                    .doesNotContain("id=\"notification-list\"").doesNotContain("??").doesNotContain("otpauth");
+        }
+        assertThat(page("/mfa/challenge?lang=en", session)).contains("Enter the confirmation code")
+                .contains("id=\"mfa-recovery-code\"").doesNotContain("/js/common.js");
+        MockHttpServletResponse response = response(get("/mfa/setup").accept(MediaType.TEXT_HTML), session);
+        assertThat(response.getHeader("Cache-Control")).contains("no-store");
+        page("/mfa/setup?lang=ja", session);
+    }
+
+    @Test
+    void 安全の設定は認証アプリを使える人だけに導線と画面を出す() throws Exception {
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/setup");
+        assertThat(redirect(get("/security/settings").accept(MediaType.TEXT_HTML), session)).as("第二要素の前").isEqualTo("/mfa/challenge");
+        enroll(session);
+        String settings = page("/security/settings", session);
+        assertThat(settings).contains("自分の安全の設定").contains("id=\"security-sessions\"").contains("id=\"security-codes-reissue\"")
+                .doesNotContain("/js/common.js");
+        assertThat(page("/engineer/list", session)).contains("href=\"/security/settings\"");
+
+        MockHttpSession sales = login(SALES, "/");
+        assertThat(page("/engineer/list", sales)).doesNotContain("/security/settings");
+
+        // 自分の session の一覧と失効
+        JsonNode sessions = json(response(get("/api/security/sessions"), session)).get("data");
+        assertThat(sessions).hasSize(1);
+        long another = insertActiveSession(BREAK_GLASS, 1);
+        assertThat(status(delete("/api/security/sessions/" + another).with(csrf()), session)).isEqualTo(200);
+        assertThat(activeSessions(BREAK_GLASS)).doesNotContain(another);
+    }
+
+    // ---------------------------------------------------------------- A3 review N2（並行）
+
+    @Test
+    void logoutと並んだ要求は第二要素の前でも後でも業務の応答を得ない() throws Exception {
+        MockHttpSession pending = login(BREAK_GLASS, "/mfa/setup");
+        assertRefused(inFlight(get(BUSINESS_API), pending, () -> response(post("/logout").with(csrf()), pending)));
+        assertThat(pending.isInvalid()).isTrue();
+
+        MockHttpSession completed = login(BREAK_GLASS, "/mfa/setup");
+        enroll(completed);
+        assertThat(inFlight(get(BUSINESS_API), completed, () -> null).getStatus()).as("対照: 何も並ばなければ通る").isEqualTo(200);
+        assertRefused(inFlight(get(BUSINESS_API), completed, () -> response(post("/logout").with(csrf()), completed)));
+    }
+
+    @Test
+    void 全sessionの失効と並んだ要求は業務の応答を得ない() throws Exception {
+        MockHttpSession completed = login(BREAK_GLASS, "/mfa/setup");
+        enroll(completed);
+        assertRefused(inFlight(get(BUSINESS_API), completed,
+                () -> response(post("/api/security/sessions/revoke-all").with(csrf()), completed)));
+        assertThat(completed.isInvalid()).isTrue();
+    }
+
+    @Test
+    void 検証の完了の途中と並んだ要求は業務の応答を得ず完了の後は得る() throws Exception {
+        String secret = enrolledSecret();
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+        assertRefused(during(get(BUSINESS_API), session, "completeSecondFactor", () -> verify(session, nextCode(secret))));
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+    }
+
+    @Test
+    void 別の利用者のsessionでの緊急の口座のloginの途中に始まった要求は業務の応答を得ない() throws Exception {
+        String secret = enrolledSecret();
+        MockHttpSession session = login(SALES, "/");
+        assertThat(status(get("/api/notifications"), session)).isEqualTo(200);
+        // login の完了の途中（session には新しい認証があり、印・証拠はまだ無い）に始まった要求
+        AtomicReference<Object> loginResult = new AtomicReference<>();
+        MockHttpServletResponse during = startedDuring(get(BUSINESS_API), session, "register", () -> {
+            try {
+                loginResult.set(relogin(session, BREAK_GLASS));
+            } catch (Exception sessionInvalidated) {
+                loginResult.set(sessionInvalidated);
+            }
+            return loginResult.get();
+        });
+        assertRefused(during);
+        // 途中の要求が session を壊したなら login も成立しない。どちらでも、第二要素の前に業務の応答は得られない
+        assertThat(status(get(BUSINESS_API), session)).isIn(401, 403);
+
+        // 対照: 並ばなければ、別の利用者の session からの login も第二要素で成立し、前の利用者の印を引き継がない
+        MockHttpSession alone = login(SALES, "/");
+        assertThat(relogin(alone, BREAK_GLASS)).isEqualTo("/mfa/challenge");
+        assertThat(status(get(BUSINESS_API), alone)).isEqualTo(403);
+        assertThat(verify(alone, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), alone)).isEqualTo(200);
+        // 緊急の口座の session での再 login は incident の scope の外（login の処理の前に 403）。証拠も session も変わらない
+        assertThat(status(post("/login").param("username", BREAK_GLASS).param("password", PASSWORD).with(csrf()), alone))
+                .isEqualTo(403);
+        assertThat(status(get(BUSINESS_API), alone)).isEqualTo(200);
+    }
+
+    @Test
+    void bootstrapの再loginの途中と並んだ要求は入口の外も中も業務の応答を得ない() throws Exception {
+        MockHttpSession session = login(BOOTSTRAP_ADMIN, "/mfa/setup");
+        String secret = enrollAndReturnSecret(session);
+        assertThat(status(get("/api/users"), session)).isEqualTo(200);
+        for (String uri : List.of("/api/users", BUSINESS_API)) {
+            assertRefused(during(get(uri), session, "register", () -> relogin(session, BOOTSTRAP_ADMIN)));
+            assertRefused(startedDuring(get(uri), session, "register", () -> relogin(session, BOOTSTRAP_ADMIN)));
+        }
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(status(get("/api/users"), session)).isEqualTo(200);
+        assertRefused(inFlight(get("/api/users"), session, () -> response(post("/logout").with(csrf()), session)));
+    }
+
+    // ---------------------------------------------------------------- helper（並行）
+
+    private interface Action {
+        Object run() throws Exception;
+    }
+
+    /** 要求を第二要素の判定の前で止め、その間に action を終えてから続ける。 */
+    private MockHttpServletResponse inFlight(MockHttpServletRequestBuilder request, MockHttpSession session, Action action)
+            throws Exception {
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        Worker worker = new Worker(request, session);
+        holdAtAuthorization(worker, reached, proceed);
+        worker.start();
+        assertThat(reached.await(20, TimeUnit.SECONDS)).as("要求が第二要素の判定の前に着く").isTrue();
+        try {
+            action.run();
+        } finally {
+            proceed.countDown();
+        }
+        MockHttpServletResponse response = worker.await();
+        reset(authorizationService);
+        return response;
+    }
+
+    /** 要求を第二要素の判定の前で止め、action の途中（{@code method} に入った所）で要求を終わらせてから action を続ける。 */
+    private MockHttpServletResponse during(MockHttpServletRequestBuilder request, MockHttpSession session, String method,
+                                           Action action) throws Exception {
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        Worker worker = new Worker(request, session);
+        holdAtAuthorization(worker, reached, proceed);
+        worker.start();
+        assertThat(reached.await(20, TimeUnit.SECONDS)).as("要求が第二要素の判定の前に着く").isTrue();
+        AtomicInteger entered = new AtomicInteger();
+        at(method, () -> {
+            entered.incrementAndGet();
+            proceed.countDown();
+            worker.await();
+            return null;
+        });
+        Object result;
+        try {
+            result = action.run();
+        } finally {
+            proceed.countDown();
+        }
+        assertThat(entered.get()).as("%s の途中で要求を終わらせた（結果 %s、監査 %s）", method, result, auditCodes()).isEqualTo(1);
+        reset(authorizationService, persistentSessionService);
+        return worker.await();
+    }
+
+    /** action の途中（{@code method} に入った所）で、別の thread の要求を始めて終わらせてから action を続ける。 */
+    private MockHttpServletResponse startedDuring(MockHttpServletRequestBuilder request, MockHttpSession session, String method,
+                                                  Action action) throws Exception {
+        Worker worker = new Worker(request, session);
+        AtomicInteger entered = new AtomicInteger();
+        at(method, () -> {
+            entered.incrementAndGet();
+            worker.start();
+            worker.await();
+            return null;
+        });
+        Object result = action.run();
+        assertThat(entered.get()).as("%s の途中で要求を始めた（結果 %s、監査 %s）", method, result, auditCodes()).isEqualTo(1);
+        reset(persistentSessionService);
+        return worker.await();
+    }
+
+    private void at(String method, Action hook) {
+        AtomicInteger calls = new AtomicInteger();
+        org.mockito.stubbing.Answer<Object> answer = call -> {
+            if (calls.getAndIncrement() == 0) {
+                hook.run();
+            }
+            return call.callRealMethod();
+        };
+        if (method.equals("register")) {
+            doAnswer(answer).when(persistentSessionService).register(any(), any());
+        } else {
+            doAnswer(answer).when(persistentSessionService).completeSecondFactor(any(), any());
+        }
+    }
+
+    /** action 権限の判定（永続 session の検査の後・第二要素の判定の前）で、指定の thread だけを止める。 */
+    private void holdAtAuthorization(Thread worker, CountDownLatch reached, CountDownLatch proceed) {
+        AtomicInteger calls = new AtomicInteger();
+        doAnswer(call -> {
+            if (Thread.currentThread() == worker && calls.getAndIncrement() == 0) {
+                reached.countDown();
+                assertThat(proceed.await(20, TimeUnit.SECONDS)).isTrue();
+            }
+            return call.callRealMethod();
+        }).when(authorizationService).isAllowed(any(), any());
+    }
+
+    private final class Worker extends Thread {
+
+        private final MockHttpServletRequestBuilder request;
+        private final MockHttpSession session;
+        private final AtomicReference<MockHttpServletResponse> response = new AtomicReference<>();
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        Worker(MockHttpServletRequestBuilder request, MockHttpSession session) {
+            this.request = request;
+            this.session = session;
+            setDaemon(true);
+        }
+
+        @Override
+        public void run() {
+            try {
+                response.set(mockMvc.perform(request.session(session).with(viaAlb())).andReturn().getResponse());
+            } catch (Throwable e) {
+                failure.set(e);
+            } finally {
+                SecurityContextHolder.clearContext();
+            }
+        }
+
+        MockHttpServletResponse await() throws InterruptedException {
+            join(TimeUnit.SECONDS.toMillis(30));
+            assertThat(isAlive()).as("並行の要求が終わらない").isFalse();
+            assertThat(failure.get()).isNull();
+            assertThat(response.get()).as("並行の要求の応答").isNotNull();
+            return response.get();
+        }
+    }
+
+    private static void assertRefused(MockHttpServletResponse response) throws Exception {
+        assertThat(response.getStatus()).as("業務の応答を得ない: %s", response.getContentAsString()).isIn(401, 403);
+    }
+
+    // ---------------------------------------------------------------- helper
+
+    private MockHttpSession login(String username, String expectedRedirect) throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        assertThat(redirect(post("/login").param("username", username).param("password", PASSWORD).with(csrf()), session))
+                .isEqualTo(expectedRedirect);
+        return session;
+    }
+
+    private Object relogin(MockHttpSession session, String username) throws Exception {
+        return redirect(post("/login").param("username", username).param("password", PASSWORD).with(csrf()), session);
+    }
+
+    /** 認証アプリを登録し（登録し直し）、回復コードを返す。 */
+    private List<String> enroll(MockHttpSession session) throws Exception {
+        String secret = startSetup(session);
+        MockHttpServletResponse enabled = response(json(post("/api/security/mfa/enable"), body(nextCode(secret))), session);
+        assertThat(enabled.getStatus()).as(enabled.getContentAsString()).isEqualTo(200);
+        List<String> codes = new ArrayList<>();
+        json(enabled).get("data").get("recoveryCodes").forEach(code -> codes.add(code.asText()));
+        return codes;
+    }
+
+    private String enrollAndReturnSecret(MockHttpSession session) throws Exception {
+        String secret = startSetup(session);
+        assertThat(status(json(post("/api/security/mfa/enable"), body(nextCode(secret))), session)).isEqualTo(200);
+        return secret;
+    }
+
+    private String startSetup(MockHttpSession session) throws Exception {
+        MockHttpServletResponse setup = response(json(post("/api/security/mfa/setup"), "{}"), session);
+        assertThat(setup.getStatus()).as(setup.getContentAsString()).isEqualTo(200);
+        JsonNode data = json(setup).get("data");
+        assertThat(data.get("qrSvg").asText()).startsWith("<svg ").doesNotContain(data.get("secret").asText());
+        assertThat(data.has("otpauthUri")).isFalse();
+        return data.get("secret").asText();
+    }
+
+    /** 緊急の口座の認証アプリを登録し、その session を終えて secret を返す。 */
+    private String enrolledSecret() throws Exception {
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/setup");
+        String secret = enrollAndReturnSecret(session);
+        response(post("/logout").with(csrf()), session);
+        return secret;
+    }
+
+    /** 時計を1区切り進め、その区切りの本物の code を返す（前に使った区切りと重ならない）。 */
+    private static String nextCode(String secret) {
+        CLOCK.advance(Duration.ofSeconds(30));
+        return TotpUtil.code(secret, CLOCK.instant().getEpochSecond() / 30, 6);
+    }
+
+    /** どの許容の区切りとも一致しない6桁。 */
+    private static String wrongCode(String secret) {
+        long step = CLOCK.instant().getEpochSecond() / 30;
+        for (int candidate = 0; candidate < 1000; candidate++) {
+            String code = String.format("%06d", candidate);
+            if (java.util.stream.LongStream.rangeClosed(step - 2, step + 2)
+                    .noneMatch(value -> TotpUtil.code(secret, value, 6).equals(code))) {
+                return code;
+            }
+        }
+        throw new AssertionError();
+    }
+
+    private MockHttpServletResponse verify(MockHttpSession session, String code) throws Exception {
+        return response(json(post("/api/security/mfa/verify"), body(code)), session);
+    }
+
+    private static MfaSessionEvidence evidence(MockHttpSession session) {
+        return (MfaSessionEvidence) session.getAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE);
+    }
+
+    private static String body(String code) {
+        return "{\"code\":\"" + code + "\"}";
+    }
+
+    private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder request, String body) {
+        return request.contentType(MediaType.APPLICATION_JSON).content(body).with(csrf());
+    }
+
+    private JsonNode json(MockHttpServletResponse response) throws Exception {
+        return objectMapper.readTree(response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private MockHttpServletResponse response(MockHttpServletRequestBuilder request, MockHttpSession session) throws Exception {
+        MvcResult result = mockMvc.perform(request.session(session).with(viaAlb())).andReturn();
+        SecurityContextHolder.clearContext();
+        return result.getResponse();
+    }
+
+    private int status(MockHttpServletRequestBuilder request, MockHttpSession session) throws Exception {
+        return response(request, session).getStatus();
+    }
+
+    private String redirect(MockHttpServletRequestBuilder request, MockHttpSession session) throws Exception {
+        String redirect = response(request, session).getRedirectedUrl();
+        return redirect == null ? null : redirect.replaceFirst("^https://localhost", "");
+    }
+
+    private String page(String uri, MockHttpSession session) throws Exception {
+        MockHttpServletResponse response = response(get(uri).accept(MediaType.TEXT_HTML), session);
+        assertThat(response.getStatus()).as(uri).isEqualTo(200);
+        return response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private MockHttpServletResponse withToken(MockHttpServletRequestBuilder request, MockHttpSession session, Cookie cookie,
+                                              String body) throws Exception {
+        return withToken(request, session, cookie, cookie.getValue(), body);
+    }
+
+    private MockHttpServletResponse withToken(MockHttpServletRequestBuilder request, MockHttpSession session, Cookie cookie,
+                                              String header, String body) throws Exception {
+        return response(request.cookie(cookie).header("X-XSRF-TOKEN", header).contentType(MediaType.APPLICATION_JSON)
+                .content(body), session);
+    }
+
+    private long insertActiveSession(String username, int minutesAgo) {
+        LocalDateTime now = LocalDateTime.now(CLOCK);
+        String hash = "ent-auth-sf-" + username + "-" + minutesAgo + "-" + System.nanoTime();
+        jdbc.update("INSERT INTO t_user_session (tenant_id, session_id_hash, user_id, issued_at, last_seen_at, idle_expires_at, "
+                + "expires_at, second_factor_pending, deleted_flag) VALUES ('default', ?, ?, ?, ?, ?, ?, 0, 0)", hash,
+                userId(username), now.minusMinutes(minutesAgo + 1), now, now.plusMinutes(30), now.plusHours(1));
+        Long id = jdbc.queryForObject("SELECT id FROM t_user_session WHERE session_id_hash = ?", Long.class, hash);
+        return id == null ? -1 : id;
+    }
+
+    private List<Long> activeSessions(String username) {
+        return jdbc.queryForList("SELECT id FROM t_user_session WHERE user_id = ? AND revoked_at IS NULL "
+                + "AND second_factor_pending = 0", Long.class, userId(username));
+    }
+
+    private Map<String, Object> sessionRow(MockHttpSession session) {
+        return jdbc.queryForMap("SELECT * FROM t_user_session WHERE session_id_hash = ?",
+                session.getAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE));
+    }
+
+    private List<String> auditCodes() {
+        return jdbc.queryForList("SELECT application_code FROM t_audit_log", String.class);
+    }
+
+    private int failedCount(String username) {
+        Integer count = jdbc.queryForObject("SELECT COALESCE(failed_count, 0) FROM sys_user WHERE username = ?", Integer.class,
+                username);
+        return count == null ? -1 : count;
+    }
+
+    private Long userId(String username) {
+        return jdbc.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class, username);
+    }
+
+    /**
+     * 本番と同じ、cookie の token を header へ写す方式（試験用の {@code csrf()} は chain の repository を session 方式へ替えてしまい、
+     * 本番の方式を確かめられないため使わない）。
+     */
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor csrf() {
+        return request -> {
+            request.setCookies(new Cookie("XSRF-TOKEN", CSRF_TOKEN));
+            request.addHeader("X-XSRF-TOKEN", CSRF_TOKEN);
+            return request;
+        };
+    }
+
+    /** ALB（信頼する proxy）経由の HTTPS の要求。 */
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor viaAlb() {
+        return request -> {
+            request.setRemoteAddr("10.0.0.5");
+            request.addHeader("X-Forwarded-Proto", "https");
+            return request;
+        };
+    }
+}

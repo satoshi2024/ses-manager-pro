@@ -1,0 +1,396 @@
+package com.ses.service.security;
+
+import com.ses.common.exception.BusinessException;
+import com.ses.common.util.TotpUtil;
+import com.ses.config.LoginUser;
+import com.ses.config.MfaSecurityProperties;
+import com.ses.dto.security.MfaSetupResponse;
+import com.ses.entity.SysUser;
+import com.ses.mapper.SysUserMapper;
+import com.ses.service.SysUserService;
+import com.ses.test.InnoDbRecordLockWaits;
+import com.ses.test.MySQLContainer;
+import com.ses.test.MySqlTestImages;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * ENT-AUTH-D B・A4: 第二要素の保存の並行（実 MySQL）。
+ * <ul>
+ *   <li>登録の途中の切替え（pending の CAS）は、同じ pending の2つの確認の片方だけが成立する。作り直した後の古い確認は成立しない。</li>
+ *   <li>回復コードは、並行して使っても1回だけ成立する。TOTP の同じ区切りも1回だけ。</li>
+ *   <li>旧い形式の書き直し（CAS）は、並行する登録し直しを上書きしない。</li>
+ *   <li>第二要素の完了は、利用者行の lock の下でパスワードの変更と直列になり、先に変更が commit すれば成立しない。</li>
+ * </ul>
+ */
+@SpringBootTest(properties = {"app.security.oidc.local-login-enabled=true",
+        "app.security.mfa.encryption-key=mysql-test-mfa-encryption-key-000001"})
+@ActiveProfiles("test")
+@Tag("mysql")
+@Testcontainers(disabledWithoutDocker = true)
+@Import(SecondFactorStorageMySqlTest.ClockConfiguration.class)
+class SecondFactorStorageMySqlTest {
+
+    @Container
+    @SuppressWarnings("resource")
+    static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImages.image())
+            .withDatabaseName("ses_manager_db")
+            .withUsername("root")
+            .withPassword("ses");
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
+        registry.add("spring.datasource.username", MYSQL::getUsername);
+        registry.add("spring.datasource.password", MYSQL::getPassword);
+        registry.add("spring.datasource.driver-class-name", MYSQL::getDriverClassName);
+        registry.add("spring.flyway.enabled", () -> "true");
+        registry.add("spring.sql.init.mode", () -> "never");
+    }
+
+    private static final TestClock CLOCK = new TestClock();
+    private static final String OLD = "OldPassword2026x";
+    private static final String NEW = "NewPassword2026x";
+
+    @TestConfiguration
+    static class ClockConfiguration {
+        @Bean
+        @Primary
+        Clock secondFactorMySqlTestClock() {
+            return CLOCK;
+        }
+    }
+
+    private static final class TestClock extends Clock {
+        private volatile Instant instant = Instant.now();
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneId.systemDefault();
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return Clock.fixed(instant, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
+
+        void advance(Duration duration) {
+            instant = instant.plus(duration);
+        }
+    }
+
+    @Autowired
+    private MfaService mfaService;
+    @Autowired
+    private MfaSecurityProperties mfaProperties;
+    @Autowired
+    private SysUserService sysUserService;
+    @Autowired
+    private PersistentSessionService persistentSessionService;
+    @Autowired
+    private SysUserMapper sysUserMapper;
+    @Autowired
+    private com.ses.mapper.UserMfaMapper userMfaMapper;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void 同じ登録の確認は並行しても片方だけが切り替え作り直した後の古い確認は成立しない() throws Exception {
+        SysUser user = insertUser();
+        MfaSetupResponse setup = mfaService.setup(user.getId());
+        String code = currentCode(setup.secret());
+        List<Object> results = together(() -> enable(user, code), () -> enable(user, code));
+        assertThat(results.stream().filter(Boolean.TRUE::equals)).hasSize(1);
+        Map<String, Object> row = mfaRow(user);
+        assertThat(row.get("pending_totp_secret")).isNull();
+        assertThat(row.get("enabled_at")).isNotNull();
+        assertThat(availableCodes(user)).as("回復コードは成立した側の10個だけ").isEqualTo(mfaProperties.getRecoveryCodeCount());
+
+        MfaSetupResponse stale = mfaService.setup(user.getId());
+        MfaSetupResponse latest = mfaService.setup(user.getId());
+        assertThat(mfaService.isConfigured(user.getId())).isTrue();
+        assertThat(enable(user, nextCode(stale.secret()))).isEqualTo(false);
+        assertThat(enable(user, currentCode(latest.secret()))).isEqualTo(true);
+    }
+
+    @Test
+    void 回復コードは並行して使っても1回だけ成立し監査も1件だけ残る() throws Exception {
+        SysUser user = insertUser();
+        MfaSetupResponse setup = mfaService.setup(user.getId());
+        List<String> codes = mfaService.enable(user.getId(), currentCode(setup.secret())).recoveryCodes();
+        Callable<Object> use = () -> mfaService.authenticate(user.getId(), codes.get(0));
+        List<Object> results = together(use, use);
+        assertThat(results).containsExactlyInAnyOrder(MfaVerification.RECOVERY_CODE, MfaVerification.REJECTED);
+        assertThat(availableCodes(user)).isEqualTo(codes.size() - 1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE username = ? "
+                + "AND application_code = 'MFA_RECOVERY_CODE_USED'", Integer.class, user.getUsername())).isEqualTo(1);
+        // 対照: 別の code は使える
+        assertThat(mfaService.authenticate(user.getId(), codes.get(1))).isEqualTo(MfaVerification.RECOVERY_CODE);
+    }
+
+    @Test
+    void 同じ確認コードは並行して使っても1回だけ成立する() throws Exception {
+        SysUser user = insertUser();
+        MfaSetupResponse setup = mfaService.setup(user.getId());
+        mfaService.enable(user.getId(), currentCode(setup.secret()));
+        String code = nextCode(setup.secret());
+        Callable<Object> use = () -> mfaService.authenticate(user.getId(), code);
+        assertThat(together(use, use)).containsExactlyInAnyOrder(MfaVerification.TOTP, MfaVerification.REJECTED);
+    }
+
+    @Test
+    void 書き直しのCASは読んだ後に登録し直された値を上書きしない() {
+        SysUser user = insertUser();
+        MfaSetupResponse setup = mfaService.setup(user.getId());
+        mfaService.enable(user.getId(), currentCode(setup.secret()));
+        Map<String, Object> before = mfaRow(user);
+        MfaSetupResponse again = mfaService.setup(user.getId());
+        mfaService.enable(user.getId(), nextCode(again.secret()));
+        Map<String, Object> after = mfaRow(user);
+        Long id = ((Number) before.get("id")).longValue();
+        assertThat(userMfaMapper.rewriteSecret(id, (String) before.get("encrypted_totp_secret"), "a1:v1:stale:stale", "v1"))
+                .isZero();
+        assertThat(mfaRow(user).get("encrypted_totp_secret")).isEqualTo(after.get("encrypted_totp_secret"));
+        assertThat(userMfaMapper.rewriteSecret(id, (String) after.get("encrypted_totp_secret"),
+                (String) after.get("encrypted_totp_secret"), "v1")).isEqualTo(1);
+    }
+
+    @Test
+    void パスワードの変更のcommitを待っていた第二要素の完了は成立しない() throws Exception {
+        SysUser user = insertUser();
+        LoginUser principal = LoginUser.forPasswordLogin(user, List.of(new SimpleGrantedAuthority("ROLE_営業")), "default");
+        MockHttpSession session = firstFactor(principal, user.getId());
+        assertThat(activeSessions(user)).as("第二要素の前は数えない").isZero();
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch changed = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        AtomicLong changeConnection = new AtomicLong();
+        TransactionTemplate readCommitted = new TransactionTemplate(transactionManager);
+        readCommitted.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        try {
+            Future<?> change = executor.submit(() -> readCommitted.executeWithoutResult(status -> {
+                changeConnection.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
+                sysUserService.changeOwnPassword(user.getId(), OLD, NEW, null, false);
+                changed.countDown();
+                await(commit);
+            }));
+            assertThat(changed.await(30, TimeUnit.SECONDS)).isTrue();
+            Future<Boolean> completion = executor.submit(() -> completes(principal, session));
+            awaitUserRowWait(changeConnection.get(), completion);
+            commit.countDown();
+            change.get(30, TimeUnit.SECONDS);
+            assertThat(completion.get(30, TimeUnit.SECONDS)).as("失効した第二要素の前の行は成立しない").isFalse();
+        } finally {
+            commit.countDown();
+            executor.shutdownNow();
+        }
+        assertThat(activeSessions(user)).isZero();
+
+        // 対照: 変更が無ければ、第二要素の完了で数えるようになる（2回目の完了は成立しない）
+        SysUser current = sysUserMapper.selectById(user.getId());
+        LoginUser again = LoginUser.forPasswordLogin(current, List.of(new SimpleGrantedAuthority("ROLE_営業")), "default");
+        MockHttpSession fresh = firstFactor(again, user.getId());
+        assertThat(completes(again, fresh)).isTrue();
+        assertThat(activeSessions(user)).isEqualTo(1);
+        assertThat(completes(again, fresh)).isFalse();
+    }
+
+    @Test
+    void 期限を過ぎた第二要素の前の行は成立しない() {
+        SysUser user = insertUser();
+        LoginUser principal = LoginUser.forPasswordLogin(user, List.of(new SimpleGrantedAuthority("ROLE_営業")), "default");
+        MockHttpSession session = firstFactor(principal, user.getId());
+        CLOCK.advance(SecondFactorPending.LIFETIME.plusSeconds(1));
+        assertThat(completes(principal, session)).isFalse();
+        assertThat(activeSessions(user)).isZero();
+    }
+
+    @Test
+    void 登録の無い利用者の確認と期限切れの登録は成立しない() {
+        SysUser user = insertUser();
+        assertThat(mfaService.authenticate(user.getId(), "123456")).isEqualTo(MfaVerification.REJECTED);
+        MfaSetupResponse setup = mfaService.setup(user.getId());
+        assertThat(mfaService.authenticate(user.getId(), currentCode(setup.secret()))).isEqualTo(MfaVerification.REJECTED);
+        CLOCK.advance(Duration.ofMinutes(30).plusSeconds(1));
+        assertThatThrownBy(() -> mfaService.enable(user.getId(), currentCode(setup.secret())))
+                .isInstanceOf(BusinessException.class).hasMessage("error.mfa.setupExpired");
+    }
+
+    // ---------------------------------------------------------------- helper
+
+    private Object enable(SysUser user, String code) {
+        try {
+            return mfaService.enable(user.getId(), code).enabled();
+        } catch (BusinessException e) {
+            return false;
+        }
+    }
+
+    private static List<Object> together(Callable<Object> first, Callable<Object> second) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<Object>> futures = new ArrayList<>();
+            for (Callable<Object> action : List.of(first, second)) {
+                futures.add(executor.submit(() -> {
+                    await(start);
+                    return action.call();
+                }));
+            }
+            start.countDown();
+            List<Object> results = new ArrayList<>();
+            for (Future<Object> future : futures) {
+                results.add(future.get(30, TimeUnit.SECONDS));
+            }
+            return results;
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private MockHttpSession firstFactor(LoginUser principal, Long userId) {
+        MockHttpSession session = new MockHttpSession(null, "ent-auth-sf-" + UUID.randomUUID());
+        session.setAttribute(SecondFactorPending.SESSION_ATTRIBUTE,
+                new SecondFactorPending(userId, CLOCK.instant().plus(SecondFactorPending.LIFETIME)));
+        withRequest(principal, session, request -> {
+            persistentSessionService.register(request, SecurityContextHolder.getContext().getAuthentication());
+            return true;
+        });
+        return session;
+    }
+
+    private boolean completes(LoginUser principal, MockHttpSession session) {
+        return withRequest(principal, session, request -> {
+            try {
+                persistentSessionService.completeSecondFactor(request, SecurityContextHolder.getContext().getAuthentication());
+                return true;
+            } catch (StaleLoginCredentialException e) {
+                return false;
+            }
+        });
+    }
+
+    private static boolean withRequest(LoginUser principal, MockHttpSession session,
+                                       java.util.function.Predicate<MockHttpServletRequest> action) {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities()));
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/security/mfa/verify");
+        request.setSession(session);
+        try {
+            return action.test(request);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    /** 完了が、変更の transaction が持つ利用者行の lock を待つまで待つ。 */
+    private void awaitUserRowWait(long blockerConnection, Future<?> waiter) {
+        List<InnoDbRecordLockWaits.WaitEdge> edges = List.of();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (edges.isEmpty() && System.nanoTime() < deadline) {
+            assertThat(waiter.isDone()).as("完了は変更の commit の前に終わらない").isFalse();
+            edges = InnoDbRecordLockWaits.waitEdgesOwnedBy(jdbc, blockerConnection, "sys_user", null);
+            if (edges.isEmpty()) {
+                java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+            }
+        }
+        assertThat(edges).as("完了が利用者行の lock を待つ").isNotEmpty();
+    }
+
+    private Map<String, Object> mfaRow(SysUser user) {
+        return jdbc.queryForMap("SELECT * FROM t_user_mfa WHERE user_id = ?", user.getId());
+    }
+
+    private int availableCodes(SysUser user) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM t_mfa_recovery_code WHERE user_id = ? AND used_at IS NULL "
+                + "AND revoked_at IS NULL", Integer.class, user.getId());
+        return count == null ? -1 : count;
+    }
+
+    private int activeSessions(SysUser user) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM t_user_session WHERE user_id = ? AND revoked_at IS NULL "
+                + "AND second_factor_pending = 0", Integer.class, user.getId());
+        return count == null ? -1 : count;
+    }
+
+    private static String currentCode(String secret) {
+        return TotpUtil.code(secret, CLOCK.instant().getEpochSecond() / 30, 6);
+    }
+
+    private static String nextCode(String secret) {
+        CLOCK.advance(Duration.ofSeconds(30));
+        return currentCode(secret);
+    }
+
+    private SysUser insertUser() {
+        SysUser user = new SysUser();
+        user.setUsername("sfrace-" + UUID.randomUUID().toString().substring(0, 12));
+        user.setPassword(OLD);
+        user.setRealName("第二要素の保存の並行");
+        user.setRole("営業");
+        user.setStatus(1);
+        sysUserMapper.insert(user);
+        return sysUserMapper.selectById(user.getId());
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+}
