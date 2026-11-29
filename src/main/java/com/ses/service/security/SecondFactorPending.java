@@ -19,8 +19,9 @@ import java.util.UUID;
  * @param userId   login した本人（{@code sys_user.id}）
  * @param deadline 第二要素を済ませる期限
  * @param loginId  この login の識別子
+ * @param sessionHash 登録した行の handle（登録の後に入れる。登録へ渡す時は null）
  */
-public record SecondFactorPending(Long userId, Instant deadline, String loginId) implements Serializable {
+public record SecondFactorPending(Long userId, Instant deadline, String loginId, String sessionHash) implements Serializable {
 
     public static final String SESSION_ATTRIBUTE = "SES_SECOND_FACTOR_PENDING";
 
@@ -34,7 +35,12 @@ public record SecondFactorPending(Long userId, Instant deadline, String loginId)
     }
 
     public SecondFactorPending(Long userId, Instant deadline) {
-        this(userId, deadline, UUID.randomUUID().toString());
+        this(userId, deadline, UUID.randomUUID().toString(), null);
+    }
+
+    /** 登録した行の handle を入れた、session へ置く印。 */
+    public SecondFactorPending withSessionHash(String hash) {
+        return new SecondFactorPending(userId, deadline, loginId, hash);
     }
 
     /** 指定の本人の印（無い・別の本人のなら null）。session が無効なら {@link IllegalStateException}。 */

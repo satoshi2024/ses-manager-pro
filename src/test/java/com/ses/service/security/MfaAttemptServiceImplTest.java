@@ -80,9 +80,13 @@ class MfaAttemptServiceImplTest {
         verify(mapper).store(10L, 5, user.getWindowStartedAt(), now.plusSeconds(900));
 
         user.setLockedUntil(now.plusSeconds(900));
+        org.mockito.Mockito.clearInvocations(mapper, transactionManager);
         BusinessException refused = assertThrows(BusinessException.class, () -> service.reserve(7L, request));
         assertEquals(429, refused.getCode());
-        verify(mapper, org.mockito.Mockito.times(1)).store(anyLong(), anyInt(), any(), any());
+        // 止まっている間の要求は、行の lock も transaction も取らずに断る（接続を1行の待ちで埋めない。ENT-AUTH-E N5）
+        verify(mapper, never()).selectByIdForUpdate(any());
+        verify(transactionManager, never()).getTransaction(any());
+        verify(mapper, never()).store(anyLong(), anyInt(), any(), any());
     }
 
     @Test

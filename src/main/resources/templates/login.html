@@ -116,12 +116,6 @@
             <span th:text="#{login.error}">ユーザーIDまたはパスワードが正しくありません</span>
         </div>
 
-        <!-- Locked Message -->
-        <div th:if="${param.locked}" class="alert alert-warning bg-warning bg-opacity-10 border border-warning text-warning py-2 px-3 small d-flex align-items-center mb-4 rounded-sm">
-            <i class="bi bi-lock-fill me-2"></i>
-            <span th:text="#{login.locked}">アカウントがロックされています。しばらくしてから再度お試しください。</span>
-        </div>
-
         <!-- OIDC Error Message -->
         <div th:if="${param.oidcError}" class="alert alert-danger bg-danger bg-opacity-10 border border-danger text-danger py-2 px-3 small d-flex align-items-center mb-4 rounded-sm">
             <i class="bi bi-shield-exclamation me-2"></i>

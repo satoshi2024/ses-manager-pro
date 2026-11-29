@@ -296,6 +296,7 @@ app:
       accepted-mfa-acr: ${OIDC_ACCEPTED_MFA_ACR:}
       break-glass-usernames: ${BREAK_GLASS_USERNAMES:}
     mfa:
+      # この2つは第二要素の判定には使わない（false でも緊急の口座は必須のまま）。prod の起動時検査が false を拒否するためだけに残す
       enabled: ${MFA_ENABLED:true}
       required-for-break-glass: ${MFA_REQUIRED_FOR_BREAK_GLASS:true}
       issuer: ${MFA_ISSUER:SES Manager Pro}

@@ -40,7 +40,7 @@ import java.util.Objects;
  *   <li>local の TOTP の検証済みの印（session の {@code SES_MFA_VERIFIED}）は見ない。この印を立てられるのは break-glass の username と
  *       bootstrap の最中の session だけ（{@code SecuritySessionApiController} の {@code requireMfaUser}）で、どちらも上の規則で拒否
  *       する。OIDC の主体にこの印を要求すると、prod では誰も行為者になれない（独立再確認 A-P1-1）。</li>
- *   <li>有効な管理者: 要求ごとに DB から読み直す（role {@code 管理者}・{@code status=1}・未削除・lock 中でない・設定の tenant。
+ *   <li>有効な管理者: 要求ごとに DB から読み直す（role {@code 管理者}・{@code status=1}・未削除・設定の tenant。
  *       {@code SecurityContextCallerContextProvider.isCurrentActiveAccount} と同じ判定）。</li>
  *   <li>NF07 の開放単位（申請・承認・却下・取下げ・閉鎖）と、NF07 の署名の種別・組の登録・確認・却下・取消し・延長の行為者は、
  *       有効な privacy-admin group の所属者に限る（J-05・design §11.3。FE-C05）。所属は要求ごとに DB から読み直す（照会できなければ
@@ -177,14 +177,12 @@ public class FeatureEnablementActorPolicy {
     }
 
     private boolean activeAdministrator(SysUser user) {
-        if (user == null || user.getId() == null || !Integer.valueOf(1).equals(user.getStatus())
-                || !Integer.valueOf(0).equals(user.getDeletedFlag())
-                || !StatusConstants.ROLE_ADMIN.equals(user.getRole())
-                || !tenant.tenantId().equals(user.getTenantId())) {
-            return false;
-        }
-        LocalDateTime lockedUntil = user.getLockedUntil();
-        return lockedUntil == null || !lockedUntil.isAfter(LocalDateTime.ofInstant(clock.instant(), ZoneId.systemDefault()));
+        // ログインの失敗による停止（locked_until）は見ない。未認証の他人が起こせるため、見るとログイン済みの本人の授権を外から止められる
+        // （ENT-AUTH-E B1）。管理者による停止（status）・削除は見る
+        return user != null && user.getId() != null && Integer.valueOf(1).equals(user.getStatus())
+                && Integer.valueOf(0).equals(user.getDeletedFlag())
+                && StatusConstants.ROLE_ADMIN.equals(user.getRole())
+                && tenant.tenantId().equals(user.getTenantId());
     }
 
     private static BusinessException denied() {

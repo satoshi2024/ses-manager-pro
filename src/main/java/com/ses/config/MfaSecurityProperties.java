@@ -14,7 +14,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "app.security.mfa")
 public class MfaSecurityProperties {
 
+    /** 判定には使わない（{@code MfaService.isRequired}）。prod の起動時検査が false を拒否するためだけに残す。 */
     private boolean enabled = true;
+    /** {@link #enabled} と同じ。 */
     private boolean requiredForBreakGlass = true;
     private String issuer = "SES Manager Pro";
     private int digits = 6;

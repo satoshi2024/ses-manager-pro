@@ -272,8 +272,13 @@ public class SecuritySessionApiController {
             return;
         }
         if (AuthenticationSubjects.isFederated(authentication)) {
-            if (assuranceResolver.localEvidence(authentication, request.getSession(false)) == null) {
+            MfaSessionEvidence evidence = assuranceResolver.localEvidence(authentication, request.getSession(false));
+            if (evidence == null) {
                 throw BusinessException.of(403, "error.mfa.reauthenticationRequired");
+            }
+            // 回復コードから登録し直した認証アプリで確かめ直すだけで、24時間の制限を外せないようにする（ENT-AUTH-E N4）
+            if (evidence.method() == MfaEvidenceMethod.TOTP) {
+                stepUpService.requireUnrestricted(authentication);
             }
             return;
         }

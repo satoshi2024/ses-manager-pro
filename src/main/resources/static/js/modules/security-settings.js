@@ -122,7 +122,11 @@ document.addEventListener('DOMContentLoaded', function () {
             showError(result);
             return;
         }
-        api.showRecoveryCodes(result.data.recoveryCodes, loadStatus);
+        // 作り直しで他の端末のログインは切れている。一覧も読み直す
+        api.showRecoveryCodes(result.data.recoveryCodes, function () {
+            loadStatus();
+            loadSessions();
+        });
     });
 
     others.addEventListener('click', async function () {

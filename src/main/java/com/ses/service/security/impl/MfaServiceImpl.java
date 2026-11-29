@@ -24,6 +24,7 @@ import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SecurityNotifier;
 import com.ses.service.security.impl.MfaKeyMaterial.Encrypted;
 import com.ses.service.security.impl.MfaKeyMaterial.Purpose;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -48,6 +49,7 @@ import java.util.Set;
  *   <li>回復コードは登録・再発行の時に全て作り直し、使うと必須監査と本人への通知を残す（監査を書けなければ使わせない）。</li>
  * </ul>
  */
+@Slf4j
 @Service
 public class MfaServiceImpl implements MfaService {
 
@@ -251,7 +253,15 @@ public class MfaServiceImpl implements MfaService {
     }
 
     private TotpMatch matchTotp(UserMfa mfa, Long userId, String code) {
-        String secret = keyMaterial.decrypt(mfa.getEncryptedTotpSecret(), tenantId(), userId, Purpose.ACTIVE);
+        String secret;
+        try {
+            secret = keyMaterial.decrypt(mfa.getEncryptedTotpSecret(), tenantId(), userId, Purpose.ACTIVE);
+        } catch (IllegalStateException unreadable) {
+            // 鍵が無い・違う・行が置き換えられた。500 にせず一致しないものとし、回復コードで入れるようにする（ENT-AUTH-E N1。起動時の
+            // 鍵と登録の照合は MfaKeyInventory）
+            log.error("認証アプリの登録を復号できません: userId={} keyVersion={}", userId, mfa.getSecretKeyVersion());
+            return TotpMatch.NO_MATCH;
+        }
         long acceptedStep = matchingStep(secret, normalizeTotp(code), currentStep());
         if (acceptedStep < 0) {
             return TotpMatch.NO_MATCH;

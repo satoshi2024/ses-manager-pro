@@ -102,7 +102,7 @@ class SecuritySessionApiControllerTest {
                 false);
         SessionAuthenticationAssuranceResolver resolver = new SessionAuthenticationAssuranceResolver();
         controller = new SecuritySessionApiController(mfaService, persistentSessionService, mfaAttemptService, auditLogService,
-                policy, resolver, new SecondFactorLoginService(persistentSessionService, accountLockService, policy, clock),
+                policy, resolver, new SecondFactorLoginService(persistentSessionService, accountLockService, policy, mfaService, clock),
                 new StepUpService(resolver, mfaService, clock), administratorMfaResetService, securityNotifier,
                 new AuthenticationMetrics(registries));
         request = new MockHttpServletRequest();
@@ -381,6 +381,12 @@ class SecuritySessionApiControllerTest {
         assertThatThrownBy(() -> controller.setup(current(), request))
                 .isInstanceOf(BusinessException.class).hasMessage("error.mfa.reauthenticationRequired");
         putEvidence(1L, MfaEvidenceMethod.TOTP, NOW.minus(Duration.ofHours(1)));
+        // 回復コードから登録し直した認証アプリで確かめた OIDC の session からの登録し直しで、24時間の制限を外せない（ENT-AUTH-E N4）
+        when(mfaService.restrictedUntil(1L)).thenReturn(LocalDateTime.of(2026, 11, 30, 1, 0));
+        assertThatThrownBy(() -> controller.setup(current(), request))
+                .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.restricted");
+        verify(mfaService, never()).setup(1L);
+        when(mfaService.restrictedUntil(1L)).thenReturn(null);
         controller.setup(current(), request);
         verify(mfaService).setup(1L);
         assertThat(new SessionAuthenticationAssuranceResolver().resolve(current(), request.getSession()).level())

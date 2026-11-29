@@ -1,6 +1,7 @@
 package com.ses.config;
 
 import com.ses.service.security.AccountLockService;
+import com.ses.service.security.AuthenticationSubjects;
 import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.PersistentSessionService;
@@ -141,13 +142,20 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             }
             // 行の種類は、ここで作った印を引数で渡して決める（sessionの印は、並んだ別のloginの確認の末尾が消しうる。D2 P3-2）
             SecondFactorPending pending = new SecondFactorPending(userId, now().plus(SecondFactorPending.LIFETIME));
-            request.getSession(true).setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, pending);
             persistentSessionService.register(request, authentication, pending);
+            // 登録した行のhandleを印に入れてから置く。確認は印だけを読み、同じsessionの後のloginのhandleと取り違えない（それまでの間は、
+            // 印の無い必須の主体としてMfaEnforcementFilterが止める。ENT-AUTH-E N3）
+            jakarta.servlet.http.HttpSession session = request.getSession(true);
+            session.setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, pending.withSessionHash((String) session.getAttribute(
+                    PersistentSessionService.SESSION_HASH_ATTRIBUTE)));
         } else {
             persistentSessionService.register(request, authentication);
-            // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）
-            accountLockService.onLoginSuccess(authentication.getName());
-            syncUnlockedSnapshot(authentication);
+            // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）。OIDCのloginは、localの
+            // パスワードの失敗回数・停止に触れない（OIDCで入れることは、推測が本人の誤りだった証拠にならない。ENT-AUTH-E B3）
+            if (!AuthenticationSubjects.isFederated(authentication)) {
+                accountLockService.onLoginSuccess(authentication.getName());
+                syncUnlockedSnapshot(authentication);
+            }
         }
         if (breakGlass && !breakGlassService.bindSession(request, authentication.getName())) {
             persistentSessionService.revokeCurrent(request, authentication, "BREAK_GLASS_INCIDENT_UNAVAILABLE");
@@ -228,11 +236,7 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         }
     }
 
-    /**
-     * loginがDBのlockを解いた後、principalが持つ（loginの前に読んだ）行のlockも揃える（review P2-2）。OIDCのloginはlockを見ずに
-     * 成立するため、揃えないとsnapshotに未来の {@code lockedUntil} が残り、snapshotを見る認可の判定（privacy・integration hub）が
-     * lockを解いた後もsessionの間ずっと本人を拒否する。
-     */
+    /** loginがDBの失敗回数・停止を消した後、principalが持つ（loginの前に読んだ）行の値も揃える（review P2-2）。 */
     private static void syncUnlockedSnapshot(Authentication authentication) {
         if (authentication.getPrincipal() instanceof LoginUser loginUser && loginUser.getSysUser() != null) {
             loginUser.getSysUser().setFailedCount(0);

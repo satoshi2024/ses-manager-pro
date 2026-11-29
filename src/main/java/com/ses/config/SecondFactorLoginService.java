@@ -4,6 +4,7 @@ import com.ses.common.exception.BusinessException;
 import com.ses.service.security.AccountLockService;
 import com.ses.service.security.AuthenticationSubjects;
 import com.ses.service.security.MfaEvidenceMethod;
+import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SecondFactorAccess;
@@ -27,15 +28,16 @@ import org.springframework.web.util.WebUtils;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 
 /**
  * 第二要素の確認が済んだ後の処理（ENT-AUTH-D A4・A5）。第一要素だけの login を成立させ、本人の証拠を session に置く。
  *
  * <ol>
- *   <li>session ID を替える（第二要素の前の ID を知る者に、済んだ後の session を使わせない）。永続 session の行との対応
- *       （{@code SESSION_HASH_ATTRIBUTE}）は ID と独立の handle なので変えない。</li>
  *   <li>第一要素だけの login なら、永続 session の行を「第二要素まで済んだ」にし（失効・期限切れなら成立させない）、同時 session の上限に
  *       数え、失敗回数・lock を消す。</li>
+ *   <li>session ID を替える（第二要素の前の ID を知る者に、済んだ後の session を使わせない）。永続 session の行との対応
+ *       （{@code SESSION_HASH_ATTRIBUTE}）は ID と独立の handle なので変えない。</li>
  *   <li>証拠を置いてから、第二要素の前の印を消す（この順なら、どの瞬間に読んでも「必須なのに証拠も期限も無い」状態にならない）。
  *       同じ session で後から別の login が行われていれば（印が、始めに読んだものでなければ）、証拠を置かず、後の login の印も消さない。</li>
  * </ol>
@@ -59,6 +61,7 @@ public class SecondFactorLoginService {
     private final PersistentSessionService persistentSessionService;
     private final AccountLockService accountLockService;
     private final SecondFactorAccess secondFactorAccess;
+    private final MfaService mfaService;
     private final Clock clock;
 
     /** loginの成功の監査。未配線の場合もloginの処理は継続する（LoginSuccessHandlerと同じ）。 */
@@ -115,14 +118,21 @@ public class SecondFactorLoginService {
                 || pending != null && pending.isExpired(now)) {
             throw new StaleLoginCredentialException();
         }
-        request.changeSessionId();
         if (pending != null) {
             persistentSessionService.completeSecondFactor(authentication, attempt.sessionHash());
             accountLockService.onLoginSuccess(authentication.getName());
             principal.getSysUser().setFailedCount(0);
             principal.getSysUser().setLockedUntil(null);
         }
-        MfaSessionEvidence evidence = nextEvidence(existing, new MfaSessionEvidence(userId, principal.getTenantId(), method, now));
+        LocalDateTime restrictedUntil = mfaService.restrictedUntil(userId);
+        MfaSessionEvidence evidence = nextEvidence(existing, new MfaSessionEvidence(userId, principal.getTenantId(), method, now,
+                restrictedUntil == null ? null : restrictedUntil.atZone(clock.getZone()).toInstant()));
+        if (attempt.isSuperseded(session, principal)) {
+            throw new SupersededLoginException();
+        }
+        // 成立が確かになってから session ID を替える。断る確認が ID を替えると、応答の届く順によって、成立した側の cookie が無効になる
+        // （ENT-AUTH-E N2）。証拠を置く前なので、前の ID の session に証拠が載ることは無い
+        request.changeSessionId();
         synchronized (WebUtils.getSessionMutex(session)) {
             // 照合から印の消去までを1つにまとめる（照合の後に置かれた後の login の印を消さない）
             if (attempt.isSuperseded(session, principal)) {
@@ -165,10 +175,11 @@ public class SecondFactorLoginService {
 
         static Attempt read(HttpSession session, LoginUser principal) {
             Long userId = principal.getSysUser().getId();
-            // 行の handle を印より先に読む。login は「印を消す → 印を置く → handle を替える」の順なので、読んだ印と handle は同じ login のもの
-            String hash = (String) session.getAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE);
-            return new Attempt(hash, SecondFactorPending.of(session, userId),
-                    MfaSessionEvidence.of(session, userId, principal.getTenantId()));
+            // 行の handle は、印に入っているもの（同じ login のもの）を使う。印の無い session（済んだ session の確認）は session のもの
+            SecondFactorPending pending = SecondFactorPending.of(session, userId);
+            String hash = pending != null && pending.sessionHash() != null ? pending.sessionHash()
+                    : (String) session.getAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE);
+            return new Attempt(hash, pending, MfaSessionEvidence.of(session, userId, principal.getTenantId()));
         }
 
         /** 同じ session で、この確認の後に別の login が行われた（印が、読んだものでない）か。 */

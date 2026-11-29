@@ -15,7 +15,7 @@ import java.io.IOException;
 
 /**
  * ログイン失敗ハンドラー。
- * 認証情報誤りの場合は失敗回数を加算し、ロック中の場合はロックメッセージへ遷移する。
+ * 認証情報誤りの場合は失敗回数を加算する。応答は、誤り・停止中・拒否のどれでも同じにする。
  */
 @Component
 @RequiredArgsConstructor
@@ -56,17 +56,12 @@ public class LoginFailureHandler extends SimpleUrlAuthenticationFailureHandler {
             authenticationMetrics.loginFailed(locked ? com.ses.service.security.AuthenticationMetrics.LoginFailure.LOCKED
                     : com.ses.service.security.AuthenticationMetrics.LoginFailure.BAD_CREDENTIALS);
         }
-        String target;
-        if (exception instanceof LockedException) {
-            target = "/login?locked";
-        } else {
-            // local login が許されていない利用者への拒否はパスワード照合前なので数えない（D-P3-1）。
-            // 遷移先は他の失敗と同じにし、利用者の種別を外から区別させない。
-            if (StringUtils.hasText(username) && !refused) {
-                accountLockService.onLoginFailure(username);
-            }
-            target = "/login?error";
+        // local login が許されていない利用者への拒否と停止中は、パスワード照合前なので数えない（D-P3-1）。
+        if (!locked && StringUtils.hasText(username) && !refused) {
+            accountLockService.onLoginFailure(username);
         }
+        // 遷移先は全ての失敗で同じにし、利用者の種別も、停止中かどうかも、外から区別させない（ENT-AUTH-E C1）。
+        String target = "/login?error";
         // 遷移先は要求ごとに決める。setDefaultFailureUrl はこの handler（singleton）の field を書き換えるため、同時に失敗した
         // 別の利用者の遷移先（ロックの表示）と混ざる。
         saveException(request, exception);

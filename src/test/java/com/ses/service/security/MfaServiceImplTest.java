@@ -373,8 +373,12 @@ class MfaServiceImplTest {
         assertThat(rewritten.getValue()).startsWith("a1:v2:");
 
         mfaProperties.setEncryptionKey("rotated-away");
-        assertThatThrownBy(() -> service.authenticate(1L, TotpUtil.code(secret, CURRENT_STEP, 6)))
-                .as("旧い鍵を外すと、書き直していない値は読めない").isInstanceOf(IllegalStateException.class);
+        assertThat(service.authenticate(1L, TotpUtil.code(secret, CURRENT_STEP, 6)))
+                .as("旧い鍵を外すと、書き直していない値は読めない").isEqualTo(MfaVerification.REJECTED);
+        // 復号できなくても、回復コードは照合する（ENT-AUTH-E N1）
+        when(recoveryCodeMapper.selectAvailable(TENANT, 1L)).thenReturn(List.of(legacyCode(22L, "ABCD-1234")));
+        when(recoveryCodeMapper.markUsed(eq(22L), any())).thenReturn(1);
+        assertThat(service.authenticate(1L, "ABCD-1234")).isEqualTo(MfaVerification.RECOVERY_CODE);
         mfa.setEncryptedTotpSecret(rewritten.getValue());
         assertThat(service.authenticate(1L, TotpUtil.code(secret, CURRENT_STEP, 6))).isEqualTo(MfaVerification.TOTP);
     }
@@ -385,14 +389,15 @@ class MfaServiceImplTest {
         String secret = enroll();
         String mine = mfa.getEncryptedTotpSecret();
         mfa.setUserId(2L);
-        assertThatThrownBy(() -> service.authenticate(2L, TotpUtil.code(secret, CURRENT_STEP, 6)))
-                .as("別の利用者の行へ移した暗号文").isInstanceOf(IllegalStateException.class);
+        assertThat(service.authenticate(2L, TotpUtil.code(secret, CURRENT_STEP, 6)))
+                .as("別の利用者の行へ移した暗号文").isEqualTo(MfaVerification.REJECTED);
         mfa.setUserId(1L);
 
         MfaSetupResponse pending = service.setup(1L);
         mfa.setEncryptedTotpSecret(mfa.getPendingTotpSecret());
-        assertThatThrownBy(() -> service.authenticate(1L, TotpUtil.code(pending.secret(), CURRENT_STEP, 6)))
-                .as("登録の途中の暗号文を本番の列へ移した").isInstanceOf(IllegalStateException.class);
+        assertThat(service.authenticate(1L, TotpUtil.code(pending.secret(), CURRENT_STEP, 6)))
+                .as("登録の途中の暗号文を本番の列へ移した").isEqualTo(MfaVerification.REJECTED);
+        assertThat(service.verifyTotp(1L, TotpUtil.code(pending.secret(), CURRENT_STEP, 6))).isFalse();
         mfa.setEncryptedTotpSecret(mine);
         mfa.setPendingTotpSecret(mine);
         assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(secret, CURRENT_STEP, 6), CONTEXT))

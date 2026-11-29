@@ -336,8 +336,8 @@ class PwaRestoreAuthorizationServiceTest {
         when(identityService.load(7L, "tenant-a")).thenReturn(new CurrentIdentity(7L, "user-a", "tenant-a",
                 "要員", "pw", java.time.LocalDateTime.ofInstant(NOW.plusSeconds(1800), ZoneOffset.UTC),
                 44L, 9L, identity.linkedAt(), true));
-        assertThatThrownBy(() -> service.confirm(confirm(lockProof.proof(), nonce(19), "scope-v2"),
-                session, authentication)).hasMessage("error.pwa.restore.rejected");
+        // 再認証の後に他人の誤りで起きた停止は、確認済みの本人の復元を止めない（ENT-AUTH-E B1）
+        service.confirm(confirm(lockProof.proof(), nonce(19), "scope-v2"), session, authentication);
     }
 
     @Test

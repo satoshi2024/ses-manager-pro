@@ -212,7 +212,7 @@ public class PwaRestoreAuthorizationService {
 
         try {
             CurrentIdentity current = loadIdentity(entry.userId, entry.tenantId);
-            if (!sameBinding(entry, current) || current.locked()
+            if (!sameBinding(entry, current)
                     || !constantTimeEquals(entry.passwordFingerprint, digest(current.passwordHash()))
                     || !isCurrentAuthentication(authentication, current)) reject();
             userContextService.assertRestoreScope(request.getUserScope(), entry.tenantId, entry.userId,
@@ -323,8 +323,7 @@ public class PwaRestoreAuthorizationService {
     private static boolean sameIdentity(CurrentIdentity first, CurrentIdentity second) {
         return first != null && sameBinding(first.userId(), first.tenantId(), first.role(), first.engineerId(),
                 first.linkId(), first.linkedAt(), second)
-                && constantTimeEquals(digest(first.passwordHash()), digest(second.passwordHash()))
-                && first.locked() == second.locked();
+                && constantTimeEquals(digest(first.passwordHash()), digest(second.passwordHash()));
     }
 
     private static boolean sameBinding(ProofEntry entry, CurrentIdentity current) {

@@ -129,9 +129,7 @@ class FeatureEnablementActorPolicyTest {
     }
 
     @Test
-    void lock中と無効と削除済みと管理者以外と別tenantは不可() {
-        SysUser locked = user(1L, "管理者");
-        locked.setLockedUntil(LocalDateTime.ofInstant(NOW, ZoneId.systemDefault()).plusMinutes(5));
+    void 無効と削除済みと管理者以外と別tenantは不可でログインの失敗による停止は見ない() {
         SysUser disabled = user(2L, "管理者");
         disabled.setStatus(0);
         SysUser deleted = user(3L, "管理者");
@@ -139,17 +137,17 @@ class FeatureEnablementActorPolicyTest {
         SysUser sales = user(4L, "営業");
         SysUser otherTenant = user(5L, "管理者");
         otherTenant.setTenantId("tenant-x");
-        for (SysUser user : List.of(locked, disabled, deleted, sales, otherTenant)) {
+        for (SysUser user : List.of(disabled, deleted, sales, otherTenant)) {
             when(mapper.selectByIdAndTenant(user.getId(), TENANT)).thenReturn(user);
             assertDenied(() -> policy().requireActiveAdministrator(user.getId()));
         }
         assertDenied(() -> policy().requireActiveAdministrator(9L));
         assertDenied(() -> policy().requireActiveAdministrator(null));
 
-        // lock の期限を過ぎていれば可
-        SysUser unlocked = user(6L, "管理者");
-        unlocked.setLockedUntil(LocalDateTime.ofInstant(NOW, ZoneId.systemDefault()).minusMinutes(1));
-        when(mapper.selectByIdAndTenant(6L, TENANT)).thenReturn(unlocked);
+        // 他人がパスワードを誤り続けて起こせる停止は、ログイン済みの本人の授権を止めない（ENT-AUTH-E B1）
+        SysUser locked = user(6L, "管理者");
+        locked.setLockedUntil(LocalDateTime.ofInstant(NOW, ZoneId.systemDefault()).plusMinutes(5));
+        when(mapper.selectByIdAndTenant(6L, TENANT)).thenReturn(locked);
         assertThat(policy().requireActiveAdministrator(6L).userId()).isEqualTo(6L);
     }
 
@@ -214,7 +212,10 @@ class FeatureEnablementActorPolicyTest {
         SysUser locked = user(2L, "管理者");
         locked.setLockedUntil(LocalDateTime.ofInstant(NOW, ZoneId.systemDefault()).plusHours(1));
         when(mapper.selectActiveByRoleAndTenant("管理者", TENANT)).thenReturn(List.of(active, locked));
-        assertThat(policy().activeAdministratorIds()).containsExactly(1L);
+        SysUser disabled = user(3L, "管理者");
+        disabled.setStatus(0);
+        when(mapper.selectActiveByRoleAndTenant("管理者", TENANT)).thenReturn(List.of(active, locked, disabled));
+        assertThat(policy().activeAdministratorIds()).as("ログインの失敗による停止の間も届く").containsExactly(1L, 2L);
     }
 
     // ---------------------------------------------------------------- helper

@@ -46,8 +46,8 @@ public interface UserPermissionGroupMapper extends BaseMapper<UserPermissionGrou
      *
      * <p>アカウントロック（{@code locked_until}）は条件にしない。ロックは未認証者がlogin失敗で起こせる一時的な状態で、
      * 起動時の人数に含めないと外部からアプリ全体の起動を止められるため（W3-14b review P2-1。既存の
-     * {@code ProductionSecurityConfigurationValidator#validateOidcAdministrators} も見ない）。ロック中の利用者は
-     * 実行時に {@code SecurityContextCallerContextProvider} が要求ごとに拒否する。
+     * {@code ProductionSecurityConfigurationValidator#validateOidcAdministrators} も見ない）。実行時の授権の判定
+     * （{@code SecurityContextCallerContextProvider}）も同じ理由で見ない（ENT-AUTH-E B1。新しい login だけを止める）。
      *
      * <p>拒否行の扱いは実行時の判定（{@code AuthorizationServiceImpl}）と次のとおり揃える（A1H-1 delta review P3-N3・P3-N4）。
      * (1) 無効（{@code enabled = 0}）・論理削除の group、論理削除の所属行・拒否行は、実行時も許可・拒否のどちらにも使わないため、

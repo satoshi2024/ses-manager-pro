@@ -56,7 +56,10 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
 
     @Override
     public LocalDateTime reserve(Long userId, HttpServletRequest request) {
-        Long userRow = ensureUserRow(userId);
+        MfaAttemptGuard row = ensureUserRow(userId);
+        // 止まっていることが既に分かる要求は、行の lock を待たずに断る（並行の要求が1行の待ちで接続を埋めない。ENT-AUTH-E N5）
+        rejectIfLocked(row, LocalDateTime.now(clock));
+        Long userRow = row.getId();
         return ownTransaction().execute(status -> {
             LocalDateTime now = LocalDateTime.now(clock);
             // 本人全体の行を先に lock する。同じ本人の試行は、ここから commit まで1つずつになる
@@ -71,7 +74,7 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
 
     @Override
     public void recordFailure(Long userId, HttpServletRequest request) {
-        Long userRow = ensureUserRow(userId);
+        Long userRow = ensureUserRow(userId).getId();
         ownTransaction().executeWithoutResult(status -> {
             lockUserRow(userRow);
             LocalDateTime now = LocalDateTime.now(clock);
@@ -122,8 +125,8 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
         }
     }
 
-    /** 本人全体の行（1人に1つ）の ID。無ければ先に commit して作る（lock の対象を必ず「既にある行」にする）。 */
-    private Long ensureUserRow(Long userId) {
+    /** 本人全体の行（1人に1つ）。無ければ先に commit して作る（lock の対象を必ず「既にある行」にする）。 */
+    private MfaAttemptGuard ensureUserRow(Long userId) {
         MfaAttemptGuard existing = select(userId, userScope());
         if (existing == null) {
             try {
@@ -136,7 +139,7 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
         if (existing == null) {
             throw new IllegalStateException("第二要素の試行の行を用意できません");
         }
-        return existing.getId();
+        return existing;
     }
 
     private MfaAttemptGuard lockUserRow(Long id) {
