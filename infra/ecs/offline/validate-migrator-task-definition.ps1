@@ -10,8 +10,9 @@
 #     because the execution role reads the secrets: the app must not be able to read the password of the migrator.
 #
 # The task definition of the app is checked by validate-task-definition.ps1, which refuses command and entryPoint: only this
-# definition may set command, and only to the known words and options of the migrator. A failure names settings and states what was
-# expected; it never prints the value of a setting. Exit code 0 = pass, 1 = fail.
+# definition may set command, and only to help. The real command carries the database that the person means (--expect-host and
+# --expect-schema) and is given at run-task: in the definition, both would be wrong together when a definition is copied. A failure
+# names settings and states what was expected; it never prints the value of a setting. Exit code 0 = pass, 1 = fail.
 param(
   [ValidateSet('Template', 'Actual')][string]$Mode = 'Template',
   [ValidateSet('Application', 'Journal')][string]$Purpose = 'Application',
@@ -102,7 +103,7 @@ foreach ($field in @('tmpfs', 'devices', 'sharedMemorySize', 'maxSwap', 'swappin
 if (@($c.linuxParameters.capabilities.add | Where-Object { $_ }).Count -gt 0) { Fail 'container linuxParameters.capabilities.add must not be set' }
 Ok 'container: image user, read-only root, init process, stopTimeout 120, no port, no health check, no entryPoint'
 
-# ---- command: only the words and options of the migrator (no JVM option, nothing after the options)
+# ---- command: help only. The examples of the template are checked with the words and options of the migrator.
 $hostPattern = '[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?'
 $optionPatterns = @{
   'mode' = '(fresh|upgrade)'; 'from-version' = '[0-9]{1,9}(\.[0-9]{1,9}){0,3}'; 'expect-host' = $hostPattern; 'expect-schema' = '[A-Za-z0-9_]{1,64}'
@@ -142,10 +143,8 @@ function Read-Command([object[]]$words, [string]$purpose) {
   return $result
 }
 $command = @($c.command | Where-Object { $null -ne $_ })
-$parsed = Read-Command $command $Purpose
-if ($null -eq $parsed) { Fail 'command must be a known command of the migrator (help, migrate, verify; journal migrate, journal verify for -Purpose Journal) with its options' }
-if ($Mode -eq 'Template' -and ($command -join ' ') -cne 'help') { Fail 'the template command must be help (the real command is given at run-task)' }
-Ok 'command: a known command of the migrator'
+if ($command.Count -ne 1 -or [string]$command[0] -cne 'help') { Fail 'command must be help: the real command, with the database that the person means, is given at run-task' }
+Ok 'command: help'
 
 # ---- environment and secrets: only the names of the migrator
 $environment = @{}
@@ -179,26 +178,14 @@ foreach ($name in @('FLYWAY_USER', 'FLYWAY_PASSWORD')) {
 if ($secrets.ContainsKey('ADMIN_INITIAL_PASSWORD') -and $secrets.ContainsKey('FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH')) {
   Fail 'give either ADMIN_INITIAL_PASSWORD or FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH, not both'
 }
-if ($parsed['command'] -ceq 'migrate' -and $parsed['mode'] -ceq 'fresh' -and -not ($secrets.ContainsKey('ADMIN_INITIAL_PASSWORD') -or $secrets.ContainsKey('FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH'))) {
-  Fail 'migrate --mode=fresh needs ADMIN_INITIAL_PASSWORD or FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH'
-}
-if ($parsed.ContainsKey('app-user') -and -not $secrets.ContainsKey('APP_DB_PASSWORD')) { Fail '--app-user needs the secret APP_DB_PASSWORD' }
 if ($environment.ContainsKey('SES_MIGRATOR_IMAGE_DIGEST') -and $Mode -eq 'Actual' -and -not ([string]$c.image).EndsWith('@' + $environment['SES_MIGRATOR_IMAGE_DIGEST'])) {
   Fail 'SES_MIGRATOR_IMAGE_DIGEST must be the digest of the image'
 }
 Ok 'environment and secrets: only the names of the migrator'
 
-# ---- the connection: one host, the expected schema, verified TLS
+# ---- the connection: one host, verified TLS
 $url = [regex]::Match($environment['FLYWAY_URL'], '\Ajdbc:mysql://([A-Za-z0-9._-]+)(:[0-9]{1,5})?/([A-Za-z0-9_]{1,64})\?([A-Za-z0-9_=&.:/~-]+)\z')
 if (-not $url.Success) { Fail 'FLYWAY_URL must be jdbc:mysql://<host>:3306/<schema>?sslMode=VERIFY_IDENTITY... (one host, no user, no #, no % and no +)' }
-# The expected database is given as arguments at run-task by the person who runs it. When a definition already carries them, they must fit.
-if ($parsed.ContainsKey('expect-host')) {
-  $expected = if ($parsed['expect-host'] -match ':') { $parsed['expect-host'] } else { "$($parsed['expect-host']):3306" }
-  $actual = if ($url.Groups[2].Value) { "$($url.Groups[1].Value)$($url.Groups[2].Value)" } else { "$($url.Groups[1].Value):3306" }
-  if ($actual -ine $expected) { Fail 'the host and port of FLYWAY_URL must be --expect-host' }
-  if ($url.Groups[3].Value -cne $parsed['expect-schema']) { Fail 'the schema of FLYWAY_URL must be --expect-schema' }
-  if ($parsed.ContainsKey('app-db-host') -and (($parsed['app-db-host'] -split ':')[0] -ieq $url.Groups[1].Value)) { Fail 'the hold record database must not be on the host of the business database' }
-}
 $allowedParameters = @('sslMode', 'trustCertificateKeyStoreUrl', 'trustCertificateKeyStoreType', 'trustCertificateKeyStorePassword', 'serverTimezone', 'connectionTimeZone',
   'useUnicode', 'characterEncoding', 'connectTimeout', 'tcpKeepAlive')
 $seen = @{}
@@ -209,7 +196,7 @@ foreach ($pair in $url.Groups[4].Value.Split('&')) {
   $seen[$name] = $pair.Substring([Math]::Min($name.Length + 1, $pair.Length))
 }
 if ($seen['sslMode'] -cne 'VERIFY_IDENTITY') { Fail 'FLYWAY_URL needs sslMode=VERIFY_IDENTITY' }
-Ok 'connection: one host, the expected schema, sslMode=VERIFY_IDENTITY'
+Ok 'connection: one host, sslMode=VERIFY_IDENTITY'
 
 # ---- storage and log: the writable /tmp only, no EFS
 $volumes = @($td.volumes | Where-Object { $_ })

@@ -60,7 +60,7 @@
 
 DB の作成・更新・事後の確認を行う one-off task（`Dockerfile` の target `migrator`。企業の IT 向けの手順は `ops/migrator/README.md`）の雛形は `task-definition.migrator.json` で、app の task definition とは family・executionRole・secret を分ける（app の `command`・`entryPoint` の上書きは従来どおり禁じる。`command` を持てるのはこの雛形だけ）。
 
-- `offline/validate-migrator-task-definition.ps1`（`-Mode Template`／`-Mode Actual -TaskDefinitionPath <file>`。保全の記録の DB 用は `-Purpose Journal`）が、container が1つ・読取り専用の root・書込みは `/tmp` だけ・EFS と port と health check が無い・`stopTimeout` 120・`entryPoint` の上書きが無い・`command` が既知の命令だけ・環境変数と secret の名前が移行用のものだけ・`FLYWAY_URL` が `sslMode=VERIFY_IDENTITY` で許す属性だけ（command に接続するつもりの host・port・schema があれば一致も）・task role が無く executionRole が app（`-Mode Actual` では `-AppExecutionRoleArn` で渡す ARN）と別・log が `non-blocking` で `max-buffer-size` 25m、を確かめる。
+- `offline/validate-migrator-task-definition.ps1`（`-Mode Template`／`-Mode Actual -TaskDefinitionPath <file>`。保全の記録の DB 用は `-Purpose Journal`）が、container が1つ・読取り専用の root・書込みは `/tmp` だけ・EFS と port と health check が無い・`stopTimeout` 120・`entryPoint` の上書きが無い・`command` が `help` だけ（接続するつもりの DB は run-task の command で渡し、task definition に書かない。雛形の `_commandExamples` は既知の命令と引数だけ）・環境変数と secret の名前が移行用のものだけ・`FLYWAY_URL` が `sslMode=VERIFY_IDENTITY` で許す属性だけ・task role が無く executionRole が app（`-Mode Actual` では `-AppExecutionRoleArn` で渡す ARN）と別・log が `non-blocking` で `max-buffer-size` 25m、を確かめる。
 - 変えた時は `offline/test-validate-migrator-task-definition.ps1` を pwsh と Windows PowerShell 5.1 の両方で流す（CI の `release-artifact-guard` も pwsh で流す）。
 
 ## Probe 規約

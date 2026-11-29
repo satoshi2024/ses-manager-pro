@@ -48,7 +48,7 @@ function New-Actual {
   Set-Env $td 'FLYWAY_URL' 'jdbc:mysql://ses-db.abc.ap-northeast-1.rds.amazonaws.com:3306/ses_manager_db?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo'
   return $td
 }
-# The database that the person means (arguments of the command, not of the task definition).
+# The database that the person means (arguments of the command at run-task, never of the task definition).
 $Expect = @('--expect-host=ses-db.abc.ap-northeast-1.rds.amazonaws.com', '--expect-schema=ses_manager_db')
 $JournalExpect = @('--expect-host=ses-db.abc.ap-northeast-1.rds.amazonaws.com', '--expect-schema=privacy_journal', '--app-db-host=app-db.example',
   '--app-server-uuid=3e11fa47-71ca-11e1-9e33-c80aa9429562')
@@ -94,14 +94,14 @@ try {
   Pass 'actual' (New-Actual)
   Pass 'journal' (New-Journal) 'Actual' 'Journal'
   foreach ($words in @(@('help'), (@('migrate', '--mode=fresh') + $Expect), (@('migrate') + $Expect + @('--from-version=74.3', '--mode=upgrade')),
-      (@('verify', '--mode=upgrade') + $Expect), @('verify', '--mode=upgrade', '--expect-host=ses-db.abc.ap-northeast-1.rds.amazonaws.com:3306', '--expect-schema=ses_manager_db'))) {
-    $td = New-Actual; Set-Command $td $words; Pass "command $($words -join ' ')" $td
+      (@('verify', '--mode=upgrade') + $Expect), @('verify', '--mode=upgrade', '--expect-host=ses-db.abc.ap-northeast-1.rds.amazonaws.com:3306', '--expect-schema=ses_manager_db'),
+      (@('migrate', '--mode=fresh', '--app-user=ses_app') + $Expect), (@('journal', 'migrate', '--mode=fresh') + $JournalExpect))) {
+    $td = Read-Template; $td._commandExamples = @(, $words); Pass "example $($words -join ' ')" $td 'Template'
   }
-  $td = New-Actual; Set-Command $td (@('migrate', '--mode=fresh', '--app-user=ses_app') + $Expect); Add-Secret $td 'APP_DB_PASSWORD'; Pass 'command with the app user' $td
-  $td = New-Actual; Remove-Secret $td 'ADMIN_INITIAL_PASSWORD'; Set-Command $td (@('migrate', '--mode=upgrade', '--from-version=203') + $Expect); Pass 'upgrade without the initial password' $td
-  $td = New-Actual; Remove-Secret $td 'ADMIN_INITIAL_PASSWORD'; Add-Secret $td 'FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH'; Set-Command $td (@('migrate', '--mode=fresh') + $Expect); Pass 'initial password as a hash' $td
+  $td = New-Actual; Add-Secret $td 'APP_DB_PASSWORD'; Pass 'password of the app user' $td
+  $td = New-Actual; Remove-Secret $td 'ADMIN_INITIAL_PASSWORD'; Pass 'without the initial password' $td
+  $td = New-Actual; Remove-Secret $td 'ADMIN_INITIAL_PASSWORD'; Add-Secret $td 'FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH'; Pass 'initial password as a hash' $td
   $td = New-Actual; Set-Env $td 'SES_MIGRATOR_IMAGE_DIGEST' ('sha256:' + ('a' * 64)); Pass 'image digest' $td
-  $td = New-Journal; Set-Command $td (@('journal', 'migrate', '--mode=fresh') + $JournalExpect); Pass 'journal migrate' $td 'Actual' 'Journal'
   $td = [pscustomobject]@{ taskDefinition = (New-Actual) }; Pass 'describe-task-definition output' $td
   $td = New-Actual; Set-Prop (App $td) 'portMappings' @(); Set-Prop (App $td) 'privileged' $false; Set-Prop (App $td) 'entryPoint' @(); Pass 'empty values filled in by describe-task-definition' $td
 
@@ -141,22 +141,20 @@ try {
   Refuse 'capability' 'capabilities.add must not be set' { param($td) Set-Prop (App $td).linuxParameters 'capabilities' ([pscustomobject]@{ add = @('SYS_PTRACE') }) }
   Refuse 'tmpfs' 'linuxParameters.tmpfs must not be set' { param($td) Set-Prop (App $td).linuxParameters 'tmpfs' @([pscustomobject]@{ containerPath = '/x'; size = 1 }) }
 
-  # ---- negative: command
+  # ---- negative: command (help only, in the definition) and the examples of the template
+  foreach ($words in @((@('migrate', '--mode=fresh') + $Expect), (@('verify', '--mode=upgrade') + $Expect), @('unknown'), @('help', 'extra'), @('help ', ''), @('-Dx=y', 'help'))) {
+    Refuse "command $($words -join '_')" 'command must be help' { param($td) Set-Command $td $words }.GetNewClosure()
+  }
+  Refuse 'no command' 'command must be help' { param($td) $null = (App $td).PSObject.Properties.Remove('command') }
+  Refuse 'journal command' 'command must be help' { param($td) Set-Command $td (@('journal', 'verify', '--mode=upgrade') + $JournalExpect) }.GetNewClosure() 'Actual' 'Journal'
+  Refuse 'template command' 'command must be help' { param($td) Set-Command $td (@('migrate', '--mode=fresh') + $Expect) }.GetNewClosure() 'Template'
   foreach ($words in @(@('unknown'), @('migrate'), @('migrate', '--mode=fresh'), (@('migrate', '--mode=auto') + $Expect), (@('migrate', '--mode=fresh', '--skip-verify=true') + $Expect),
       (@('migrate', '--mode=upgrade') + $Expect), (@('migrate', '--mode=fresh', '--from-version=203') + $Expect), @('migrate --mode=fresh'), @('-Dx=y', 'help'),
       (@('migrate', '--mode=fresh') + $Expect + @('--mode=fresh')), (@('migrate', '--mode=fresh') + $Expect + @('extra')), @('migrate', '--mode=fresh', '--expect-schema=ses_manager_db'),
-      (@('journal', 'verify', '--mode=fresh') + $JournalExpect))) {
-    Refuse "command $($words -join '_')" 'command must be a known command' { param($td) Set-Command $td $words }.GetNewClosure()
+      (@('journal', 'migrate', '--mode=fresh') + @($JournalExpect | Where-Object { $_ -notlike '--app-db-host=*' })))) {
+    Refuse "example $($words -join '_')" 'a command example' { param($td) $td._commandExamples = @(, $words) }.GetNewClosure() 'Template'
   }
-  Refuse 'no command' 'command must be a known command' { param($td) $null = (App $td).PSObject.Properties.Remove('command') }
-  Refuse 'application command in the journal task' 'command must be a known command' { param($td) Set-Command $td (@('migrate', '--mode=fresh') + $Expect) }.GetNewClosure() 'Actual' 'Journal'
-  Refuse 'journal command without the host of the business database' 'command must be a known command' { param($td) Set-Command $td (@('journal', 'migrate', '--mode=fresh') + @($JournalExpect | Where-Object { $_ -notlike '--app-db-host=*' })) }.GetNewClosure() 'Actual' 'Journal'
-  Refuse 'journal on the host of the business database' 'must not be on the host of the business database' { param($td) Set-Command $td (@('journal', 'migrate', '--mode=fresh') + @($JournalExpect | Where-Object { $_ -notlike '--app-db-host=*' }) + @('--app-db-host=SES-DB.abc.ap-northeast-1.rds.amazonaws.com')) }.GetNewClosure() 'Actual' 'Journal'
-  Refuse 'expected host' 'the host and port of FLYWAY_URL must be --expect-host' { param($td) Set-Command $td @('verify', '--mode=fresh', '--expect-host=other.example', '--expect-schema=ses_manager_db') }
-  Refuse 'expected port' 'the host and port of FLYWAY_URL must be --expect-host' { param($td) Set-Command $td @('verify', '--mode=fresh', '--expect-host=ses-db.abc.ap-northeast-1.rds.amazonaws.com:3307', '--expect-schema=ses_manager_db') }
-  Refuse 'expected schema' 'the schema of FLYWAY_URL must be --expect-schema' { param($td) Set-Command $td @('verify', '--mode=fresh', '--expect-host=ses-db.abc.ap-northeast-1.rds.amazonaws.com', '--expect-schema=other') }
-  Refuse 'template command' 'the template command must be help' { param($td) Set-Command $td (@('migrate', '--mode=fresh') + $Expect) }.GetNewClosure() 'Template'
-  Refuse 'template example' 'a command example' { param($td) $td._commandExamples = @(, @('migrate', '--mode=auto')) } 'Template'
+  Refuse 'no example' 'the template needs _commandExamples' { param($td) $td._commandExamples = @() } 'Template'
 
   # ---- negative: environment and secrets
   foreach ($name in @('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LOADER_PATH', 'SPRING_PROFILES_ACTIVE', 'FLYWAY_LOCATIONS', 'FLYWAY_PASSWORD', 'ADMIN_INITIAL_PASSWORD', 'DB_PASSWORD', 'TZ', 'EXPECTED_DB_HOST', 'EXPECTED_SCHEMA')) {
@@ -169,8 +167,6 @@ try {
     Refuse "journal secret $name" "secret $name must not be given" { param($td) Add-Secret $td $name }.GetNewClosure() 'Actual' 'Journal'
   }
   Refuse 'both forms of the initial password' 'not both' { param($td) Add-Secret $td 'FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH' }
-  Refuse 'fresh without the initial password' 'migrate --mode=fresh needs' { param($td) Remove-Secret $td 'ADMIN_INITIAL_PASSWORD'; Set-Command $td (@('migrate', '--mode=fresh') + $Expect) }.GetNewClosure()
-  Refuse 'app user without the password' '--app-user needs' { param($td) Set-Command $td (@('verify', '--mode=fresh', '--app-user=ses_app') + $Expect) }.GetNewClosure()
   Refuse 'secret ARN' 'must be the ARN' { param($td) @((App $td).secrets)[0].valueFrom = 'plain-value' }
   Refuse 'secret twice' 'appears twice' { param($td) Add-Secret $td 'FLYWAY_USER' }
   Refuse 'environment FLYWAY_URL missing' 'environment FLYWAY_URL is required' { param($td) Remove-Env $td 'FLYWAY_URL' }
