@@ -6,6 +6,7 @@ import java.util.Set;
 /**
  * この製品の template が使う resource の種類と、{@code Fn::GetAtt} で読む属性・使う property の一覧。AWS の公開の定義を写した物では
  * なく、template に書いた物を1つずつ書き出した許可表（書き間違いと、審査していない種類の追加を止める。実 AWS の証拠ではない）。
+ * 内側の property は {@link CfnNestedSchema}。
  */
 final class CfnSchema {
 
@@ -55,7 +56,7 @@ final class CfnSchema {
             Map.entry("AWS::ECS::Cluster", Set.of("ClusterName")),
             Map.entry("AWS::ECS::Service", Set.of("Cluster", "TaskDefinition", "LaunchType", "PlatformVersion", "DesiredCount",
                     "AvailabilityZoneRebalancing", "DeploymentConfiguration", "HealthCheckGracePeriodSeconds", "EnableExecuteCommand",
-                    "PropagateTags", "NetworkConfiguration", "LoadBalancers")),
+                    "PropagateTags", "NetworkConfiguration", "LoadBalancers", "ForceNewDeployment")),
             Map.entry("AWS::ECS::TaskDefinition", Set.of("Family", "NetworkMode", "RequiresCompatibilities", "RuntimePlatform", "Cpu",
                     "Memory", "ExecutionRoleArn", "TaskRoleArn", "ContainerDefinitions", "Volumes")),
             Map.entry("AWS::EFS::AccessPoint", Set.of("FileSystemId", "PosixUser", "RootDirectory")),
@@ -112,7 +113,7 @@ final class CfnSchema {
 
     /** 内側の property の書き間違い。 */
     static java.util.List<String> nestedProblems(String type, Map<String, Object> properties) {
-        return java.util.List.of();
+        return CfnNestedSchema.problems(type, properties);
     }
 
     static boolean hasAttribute(String type, String attribute) {

@@ -265,6 +265,7 @@ class CloudFormationTemplateTest {
     /** CloudFormation が知らない綴りは、ECS の API の綴りに直せてしまっても通さない。 */
     @Test
     void 内側の書き間違いを見つける() {
+        assertThat(CfnNestedSchema.unreachable()).as("許可表の消し忘れ").isEmpty();
         assertThat(CfnSchema.nestedProblems("AWS::WAFv2::WebACL", Map.of("Rules", List.of(Map.of("Statement",
                 Map.of("ByteMatchStatement", Map.of("SearchStrings", "x"))))))).isNotEmpty();
         assertThat(CfnSchema.nestedProblems("AWS::CloudWatch::Alarm", Map.of("Dimensions", List.of(Map.of("Names", "x"))))).isNotEmpty();

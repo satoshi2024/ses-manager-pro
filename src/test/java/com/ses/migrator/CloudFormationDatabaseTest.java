@@ -4,6 +4,7 @@ import com.ses.ops.cloudformation.CfnFixtures;
 import com.ses.ops.cloudformation.CfnStack;
 import com.ses.ops.cloudformation.CfnTemplate;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -43,7 +44,10 @@ class CloudFormationDatabaseTest {
     /** 移行用の image が合否を問う parameter（必ず不合格になる）。 */
     private static final Set<String> CHECKED = Set.of("time_zone", "log_bin_trust_function_creators", "binlog_format", "sql_mode",
             "character_set_server", "general_log");
-    /** 検査に足している途中の parameter（足す前は合格のまま、足した後は不合格になる）。 */
+    /**
+     * 移行用の image の検査に足している途中の parameter。{@link ServerConditions} が {@code require_secure_transport} を読むように
+     * なったら（5 つは一緒に足される）、{@link #CHECKED} と同じく必ず不合格になることを求める。どちらでも通る形にはしない。
+     */
     private static final Set<String> CHECKED_LATER = Set.of("collation_server", "require_secure_transport", "innodb_print_all_deadlocks",
             "wait_timeout", "sql_require_primary_key");
     /** 移行用の image は問わないが、業務の要件で決めた値（確定した変更を失わない・SQL の文を log に残さない）。 */
@@ -66,8 +70,10 @@ class CloudFormationDatabaseTest {
         assertThat(parameters().keySet()).as("過不足が無い").containsExactlyInAnyOrderElementsOf(all);
         for (String name : parameters().keySet()) {
             long failed = failed(server(changed(parameters(), name, WRONG.get(name)))).size();
-            if (CHECKED.contains(name)) {
+            if (CHECKED.contains(name) || CHECKED_LATER.contains(name) && checksLater()) {
                 assertThat(failed).as(name).isPositive();
+            } else if (CHECKED_LATER.contains(name)) {
+                assertThat(failed).as("%s: 検査に足されたら CHECKED へ移す", name).isZero();
             } else if (NOT_CHECKED.containsKey(name)) {
                 assertThat(failed).as(name).isZero();
                 assertThat(parameters()).containsEntry(name, NOT_CHECKED.get(name));
@@ -140,6 +146,13 @@ class CloudFormationDatabaseTest {
         for (String id : List.of("MigratorDatabaseSecret", "AppDatabaseSecret")) {
             assertThat(CfnFixtures.generate(data, id, random)).matches("[A-Za-z0-9]{12,72}");
         }
+    }
+
+    /** 移行用の image が、足している途中の検査をもう持つか。 */
+    @SuppressWarnings("unchecked")
+    private static boolean checksLater() {
+        Map<String, String> read = (Map<String, String>) ReflectionTestUtils.getField(ServerConditions.class, "VARIABLES");
+        return read.containsKey("require_secure_transport");
     }
 
     private static Map<String, String> parameters() {
