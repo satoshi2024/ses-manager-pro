@@ -213,6 +213,31 @@ class ActionPermissionMatrixTest {
         assertFalse(authorizationService.isAllowed(authenticate(9003L, "マネージャー"), "system-config.view"));
     }
 
+    /**
+     * ENT-UI-A: 休日の設定（V210）。参照は管理者と HR、登録・変更は管理者だけ。HR の group は {@code work-calendar.*} を持つが、
+     * 登録・変更は code（isAdminOnlyAction）が group の行に関係なく拒む。group の無い HR・営業も同じ結論になる。
+     */
+    @Test
+    void 休日の設定は参照だけをHRに開き登録と変更は管理者だけにする() {
+        assertEquals("work-calendar.view", ActionPermissionResolver.resolve("GET", "/api/work-calendars/1"));
+        assertEquals("work-calendar.create", ActionPermissionResolver.resolve("POST", "/api/work-calendars"));
+        assertEquals("work-calendar.update", ActionPermissionResolver.resolve("PUT", "/api/work-calendars/1/days"));
+        assertTrue(authorizationService.isAllowed(authenticate(9002L, "HR"), "work-calendar.view"));
+        assertFalse(authorizationService.isAllowed(authenticate(9001L, "営業"), "work-calendar.view"));
+        assertFalse(authorizationService.isAllowed(authenticate(9003L, "マネージャー"), "work-calendar.view"));
+        assertFalse(authorizationService.isAllowed(authenticate(9004L, "要員"), "work-calendar.view"));
+        for (String action : List.of("work-calendar.create", "work-calendar.update", "work-calendar.delete",
+                "work-calendar.unknown")) {
+            assertTrue(authorizationService.isAllowed(authenticate(9000L, "管理者"), action), action);
+            for (Authentication other : List.of(authenticate(9001L, "営業"), authenticate(9002L, "HR"),
+                    authenticate(9003L, "マネージャー"), authenticate(9004L, "要員"), authenticate(9997L, "HR"),
+                    authenticate(9999L, "営業"))) {
+                SecurityContextHolder.getContext().setAuthentication(other);
+                assertFalse(authorizationService.isAllowed(other, action), action);
+            }
+        }
+    }
+
     @Test
     void 要員は本人向け経路だけ実行できる() {
         Authentication member = authenticate(9004L, "要員");

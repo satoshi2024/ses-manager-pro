@@ -36,8 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 class OrganizationLegalEntityApiSecurityTest {
 
-    private static final String BODY =
-            "{\"legalEntityId\":1,\"organizationCount\":999999,\"organizationChange\":0,\"costCenterChange\":0}";
+    private static final String BODY = "{\"legalEntityId\":1,\"fingerprint\":\"確認していない値\"}";
 
     @Autowired
     private MockMvc mockMvc;
@@ -59,7 +58,7 @@ class OrganizationLegalEntityApiSecurityTest {
     }
 
     @Test
-    void 管理者は候補と件数を読めて件数の合わない割当ては409になる() throws Exception {
+    void 管理者は候補と件数を読めて確認していない割当ては409になる() throws Exception {
         mockMvc.perform(get("/api/organizations/legal-entity/candidates").with(as("管理者")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
         mockMvc.perform(get("/api/organizations/legal-entity/preview").param("legalEntityId", "1").with(as("管理者")))

@@ -21,10 +21,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 
@@ -35,7 +40,8 @@ import java.util.UUID;
  * 法人でなければならない。組織が使われ始めた後に法人を決める・入力の誤りを直す道がこの操作である。</p>
  *
  * <ul>
- *   <li>組織の行（NF01 lock rank 6）をID昇順に排他 lock し、lock の後に数え直す。件数が確認画面と違えば 409 で何も書かない。</li>
+ *   <li>組織の行（NF01 lock rank 6）をID昇順に排他 lock し、lock の後に数え直す。対象が確認画面から変わっていれば（増減・版・
+ *       番号）409 で何も書かない。違う番号の割当てが同時に来ても、後の方はここで止まる。</li>
  *   <li>別の番号が付いた業務の記録が1件でもあれば 409 にする（付け替えると、その記録が法人の境界で見えなくなる）。</li>
  *   <li>割り当てた結果、同じコードで期間の重なる組織・原価部門ができるなら 409 にする。</li>
  *   <li>法人の番号は組織の部分木の述語が読む列ではないため、組織部分木epochは進めない。管理者の人数・割当にも触れない
@@ -80,24 +86,21 @@ public class OrganizationLegalEntityServiceImpl implements OrganizationLegalEnti
         List<OrganizationUnit> organizations = organizationService.lockAllOrganizations();
         List<CostCenter> costCenters = costCenterService.list();
         LegalEntityAssignmentPreview current = count(legalEntityId, organizations, costCenters);
-        if (current.organizationCount() != request.organizationCount()
-                || current.organizationChange() != request.organizationChange()
-                || current.costCenterChange() != request.costCenterChange()) {
+        if (!current.fingerprint().equals(request.fingerprint())) {
             throw BusinessException.of(409, "error.organization.legalEntity.stale");
         }
         if (!current.otherRecords().isEmpty()) {
             throw BusinessException.of(409, "error.organization.legalEntity.inUse");
         }
         if (!current.codeConflicts().isEmpty()) {
-            throw BusinessException.of(409, "error.organization.legalEntity.codeConflict",
-                    String.join(", ", current.codeConflicts()));
+            throw BusinessException.of(409, "error.organization.legalEntity.codeConflict");
         }
         try {
             organizationService.assignLegalEntity(organizations, legalEntityId);
             costCenterService.assignLegalEntity(costCenters, legalEntityId);
         } catch (DuplicateKeyException e) {
             // 論理削除された組織が同じコード・同じ開始日で残っている（一意索引は削除済みの行も数える）。
-            throw BusinessException.of(409, "error.organization.legalEntity.codeConflict", "-");
+            throw BusinessException.of(409, "error.organization.legalEntity.codeConflict");
         }
         audit(current);
         return current;
@@ -125,7 +128,21 @@ public class OrganizationLegalEntityServiceImpl implements OrganizationLegalEnti
         List<String> conflicts = codeConflicts(organizations, costCenters);
         return new LegalEntityAssignmentPreview(legalEntityId, organizations.size(), unset, different,
                 unset + different, costCenters.size(), costCenterChange, List.copyOf(currentIds), other,
-                legalEntityUsageMapper.countWithoutLegalEntity(), conflicts, other.isEmpty() && conflicts.isEmpty());
+                legalEntityUsageMapper.countWithoutLegalEntity(), conflicts, other.isEmpty() && conflicts.isEmpty(),
+                fingerprint(organizations, costCenters));
+    }
+
+    /** 対象の組織・原価部門の ID・版・番号の SHA-256（ID昇順。内容は画面へ出ない）。 */
+    private static String fingerprint(List<OrganizationUnit> organizations, List<CostCenter> costCenters) {
+        TreeMap<String, String> rows = new TreeMap<>();
+        organizations.forEach(unit -> rows.put("O" + unit.getId(), unit.getVersion() + ":" + unit.getLegalEntityId()));
+        costCenters.forEach(center -> rows.put("C" + center.getId(), center.getVersion() + ":" + center.getLegalEntityId()));
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(rows.toString().getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** 同じ番号にすると、同じコードで期間が重なる組織・原価部門のコード。 */

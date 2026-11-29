@@ -237,9 +237,7 @@
                 url: '/api/organizations/legal-entity/assign', method: 'POST', contentType: 'application/json',
                 data: JSON.stringify({
                     legalEntityId: preview.legalEntityId,
-                    organizationCount: preview.organizationCount,
-                    organizationChange: preview.organizationChange,
-                    costCenterChange: preview.costCenterChange
+                    fingerprint: preview.fingerprint
                 })
             }).done(function (res) {
                 if (res.code !== 200) { showError(res.message); return; }

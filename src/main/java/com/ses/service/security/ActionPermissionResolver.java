@@ -110,6 +110,9 @@ public final class ActionPermissionResolver {
             Map.entry("system-configs", "system-config"),
             Map.entry("users", "user"),
             Map.entry("work-records", "work-record"),
+            // 休日の設定（V210）。m_menu・HR の work-calendar.* の seed と対にする（未登録だと管理者を含む全roleで403になる）。
+            // 参照は管理者と HR、登録・変更は管理者だけ（AuthorizationServiceImpl.isAdminOnlyAction）。
+            Map.entry("work-calendars", "work-calendar"),
             Map.entry("search", "search"),
             Map.entry("tasks", "task"),
             Map.entry("saved-views", "saved-view"),
@@ -479,7 +482,9 @@ public final class ActionPermissionResolver {
                 Map.entry("/ai", "ai"),
                 Map.entry("/lifecycle", "lifecycle"),
                 // 機能の開放（FE-RQ-012。V203 の m_menu feature-enablement と対）
-                Map.entry("/feature-enablement", "feature-enablement"));
+                Map.entry("/feature-enablement", "feature-enablement"),
+                // 休日の設定（V210 の m_menu work-calendar と対）
+                Map.entry("/work-calendar", "work-calendar"));
         return pages.entrySet().stream()
                 .filter(entry -> uri.equals(entry.getKey()) || uri.startsWith(entry.getKey() + "/"))
                 .map(Map.Entry::getValue)

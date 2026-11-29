@@ -33,6 +33,7 @@ CREATE TABLE m_work_calendar_day (
   calendar_date DATE NOT NULL,
   day_type VARCHAR(30) NOT NULL,
   scheduled_minutes INT,
+  day_name VARCHAR(100),
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uk_work_calendar_day UNIQUE (calendar_id, calendar_date),

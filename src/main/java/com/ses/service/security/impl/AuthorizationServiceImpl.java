@@ -228,7 +228,9 @@ public class AuthorizationServiceImpl implements AuthorizationService {
                 || actionKey.startsWith("identity-provider.")
                 || actionKey.startsWith("system-config.")
                 // 機能の開放は管理者だけ（FE-RQ-012。group の無い利用者の legacyRoleAllows でも管理者以外を拒否する）
-                || actionKey.startsWith("feature-enablement.");
+                || actionKey.startsWith("feature-enablement.")
+                // 休日の設定（V210）の登録・変更は管理者だけ。参照（view）だけを HR の group（work-calendar.*）と menu に任せる
+                || (actionKey.startsWith("work-calendar.") && !"work-calendar.view".equals(actionKey));
     }
 
     private boolean matches(Set<Long> enabledGroupIds, Set<String> candidates, int denyFlag) {

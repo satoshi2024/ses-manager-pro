@@ -123,6 +123,17 @@ class OrganizationLegalEntityServiceH2Test {
                 + "WHERE application_code = 'ORGANIZATION_LEGAL_ENTITY_ASSIGNED'", Integer.class)).isZero();
     }
 
+    /** 件数が同じでも、確認の後に別の番号が割り当てられていれば止める（件数だけを比べると後の割当てが通ってしまう）。 */
+    @Test
+    void 確認の後に別の番号が割り当てられていれば409で書き換えない() {
+        LegalEntityAssignmentPreview late = service.preview(2L);
+        service.assign(request(service.preview(1L)));
+
+        assertCode(() -> service.assign(request(late)), 409, "error.organization.legalEntity.stale");
+
+        assertThat(legalEntityOf("m_organization_unit", root.getId())).isEqualTo(1L);
+    }
+
     @Test
     void 別の番号が付いた業務の記録があれば割り当てられない() {
         jdbc.update("INSERT INTO m_customer (company_name, legal_entity_id, deleted_flag) VALUES ('別法人の顧客', 7, 0)");
@@ -183,7 +194,7 @@ class OrganizationLegalEntityServiceH2Test {
     void 番号は1から9桁までだけを受け付ける() {
         for (Long invalid : new Long[]{null, 0L, -1L, 1_000_000_000L}) {
             assertCode(() -> service.preview(invalid), 400, "error.organization.legalEntity.invalid");
-            assertCode(() -> service.assign(new LegalEntityAssignmentRequest(invalid, 2, 2, 1)),
+            assertCode(() -> service.assign(new LegalEntityAssignmentRequest(invalid, "x")),
                     400, "error.organization.legalEntity.invalid");
         }
         assertThat(service.preview(999_999_999L).assignable()).isTrue();
@@ -233,8 +244,7 @@ class OrganizationLegalEntityServiceH2Test {
     }
 
     private static LegalEntityAssignmentRequest request(LegalEntityAssignmentPreview preview) {
-        return new LegalEntityAssignmentRequest(preview.legalEntityId(), preview.organizationCount(),
-                preview.organizationChange(), preview.costCenterChange());
+        return new LegalEntityAssignmentRequest(preview.legalEntityId(), preview.fingerprint());
     }
 
     private static OrganizationUnit organization(String code, Long parentId, Long legalEntityId) {

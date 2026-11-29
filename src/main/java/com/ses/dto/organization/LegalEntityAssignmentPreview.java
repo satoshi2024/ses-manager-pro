@@ -17,6 +17,7 @@ import java.util.List;
  * @param recordsWithoutLegalEntity  番号の無い業務の記録（割り当てても埋まらない。案内だけ）
  * @param codeConflicts              割り当てるとコードと期間が重なる組織・原価部門のコード（1件でもあれば割り当てられない）
  * @param assignable                 割り当てられるか
+ * @param fingerprint                対象の組織・原価部門の ID・版・番号から作る値（確認の後の変化の検出）
  */
 public record LegalEntityAssignmentPreview(
         Long legalEntityId,
@@ -30,5 +31,6 @@ public record LegalEntityAssignmentPreview(
         List<LegalEntityUsageCount> otherRecords,
         List<LegalEntityUsageCount> recordsWithoutLegalEntity,
         List<String> codeConflicts,
-        boolean assignable) {
+        boolean assignable,
+        String fingerprint) {
 }
