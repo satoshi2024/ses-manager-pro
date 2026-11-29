@@ -8,6 +8,8 @@ import com.ses.featureenablement.state.EnablementState;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
 import com.ses.mapper.FeatureEnablementGenerationMapper;
 import com.ses.mapper.FeatureEnablementStateMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -25,8 +27,13 @@ import java.util.Objects;
  * 操作と NF07 を開く操作は、この行で直列になる: 開く操作が先なら、減らす操作は commit を待ってから開いた状態を読み、2名未満にする変更を
  * 拒否する。減らす操作が先なら、開く操作は commit を待ってから減った人数を数え、開かない。lock を取らないと、互いの commit の前の状態
  * （閉じている・2名いる）を見て両方が通り、1名のまま開く。lock の順は sys_user の行 → 世代の行で、機能の開放の書込みは世代の行を持った
- * まま sys_user の行を lock しないため、deadlock しない。lock は呼出側の transaction の終わりまで持つ。transaction の外（起動時の検査と
- * 試験）では lock せずに読む。</p>
+ * まま sys_user の行を lock しない。guard は、lock した対象に管理者がいる時だけ本部品を呼ぶ（管理者でない連携ユーザーの退社の完了が、所属の行を
+ * 持ったまま世代の行を待つと、上長の停止と循環待ちになるため。ENT-FE-C3b の P2-1）。lock は呼出側の transaction の終わりまで持つ。
+ * transaction の外（起動時の検査と試験）では lock せずに読む。</p>
+ *
+ * <p>本番で DB の源を使う間は、NF07 が開いているかに関わらず、管理者を含む利用者の変更のたびに取る（閉じている間の変更と、開く操作の競合も
+ * 同じ lock で直列にするため）。その変更が所属・要員の行を待つ間、画面の開く・閉じる操作は最長で {@code innodb_lock_wait_timeout} 待つ。
+ * 自動閉鎖は先に overlay に記録し、緊急の総スイッチはこの行を使わないため、閉じる側は遅れない。</p>
  */
 @Component
 public class PrivacyEnablementStateReader {
@@ -42,6 +49,10 @@ public class PrivacyEnablementStateReader {
         /** NF07 を DB の開放状態で管理していない（従来どおり常に判定する）。 */
         NOT_DATABASE_MANAGED
     }
+
+    private static final Logger log = LoggerFactory.getLogger(PrivacyEnablementStateReader.class);
+    /** 開放状態を読めなかったこと（lock の失敗を含む）を示す固定コード（監視の log 検索用）。 */
+    static final String LOG_CODE_UNREADABLE = "PRIVACY_ENABLEMENT_STATE_UNREADABLE";
 
     private final FeatureEnablementProperties properties;
     private final FeatureEnablementStateMapper stateMapper;
@@ -80,6 +91,9 @@ public class PrivacyEnablementStateReader {
             }
             return Result.INACTIVE;
         } catch (RuntimeException e) {
+            // 呼出側は理由なしの 409 にするため、lock 待ちの timeout・deadlock・表の欠落を log で区別できるようにする（値・行の内容は出さない）
+            log.warn("[privacy] NF07の開放状態を読めないため、管理者を含む利用者の変更を拒否します: errorCode={} exceptionClass={}",
+                    LOG_CODE_UNREADABLE, e.getClass().getSimpleName());
             return Result.UNREADABLE;
         }
     }

@@ -122,7 +122,23 @@ class PrivacyEnablementStateReaderH2Test {
     void lockを取れなければUNREADABLEでtransactionの外ではlockしない() {
         FeatureEnablementGenerationMapper broken = mock(FeatureEnablementGenerationMapper.class);
         when(broken.lockRow(any(), any())).thenThrow(new org.springframework.dao.CannotAcquireLockException("timeout"));
-        assertThat(reader(properties, stateMapper, broken).read()).isEqualTo(PrivacyEnablementStateReader.Result.UNREADABLE);
+        // 呼出側は理由なしの 409 にするので、log に固定の code と例外の種類だけを残す（例外の文は出さない。ENT-FE-C3b の P3-1）
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(
+                PrivacyEnablementStateReader.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertThat(reader(properties, stateMapper, broken).read()).isEqualTo(PrivacyEnablementStateReader.Result.UNREADABLE);
+        } finally {
+            logger.detachAppender(appender);
+        }
+        assertThat(appender.list).singleElement().satisfies(event -> {
+            assertThat(event.getLevel()).isEqualTo(ch.qos.logback.classic.Level.WARN);
+            assertThat(event.getFormattedMessage()).contains("errorCode=" + PrivacyEnablementStateReader.LOG_CODE_UNREADABLE)
+                    .contains("exceptionClass=CannotAcquireLockException").doesNotContain("timeout");
+        });
 
         org.springframework.transaction.support.TransactionTemplate suspended =
                 new org.springframework.transaction.support.TransactionTemplate(transactionManager);
