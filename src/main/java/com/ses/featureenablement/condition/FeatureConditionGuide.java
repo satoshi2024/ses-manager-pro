@@ -47,7 +47,8 @@ public enum FeatureConditionGuide {
     EXTERNAL_CERTIFICATE_PASSWORD("externalCertificatePassword", null, "secret.INTEGRATION_HUB_TRUSTSTORE_PASSWORD."),
     EXTERNAL_CERTIFICATE_UNREADABLE("externalCertificateUnreadable", null, "nf05.outbound.truststore."),
     // NF06
-    IMPORT_KEY("importKey", null, "secret.IMPORT_ROW_REFERENCE_HMAC_KEY.", "importCenter.rowReferenceKey."),
+    IMPORT_KEY("importKey", null, "secret.IMPORT_ROW_REFERENCE_HMAC_KEY."),
+    IMPORT_KEY_UNUSABLE("importKeyUnusable", null, "importCenter.rowReferenceKey."),
     SECRET_KEY("secretKey", null, "secret.", "nf05.credential."),
     IMPORT_SOURCES_FORMAT("importSourcesFormat", FeatureConditionScreen.SETTINGS, "importCenter.admission.sourceCodes.format"),
     IMPORT_SOURCES_LIMIT("importSourcesLimit", FeatureConditionScreen.SETTINGS, "importCenter.admission.sourceCodes.tooMany"),
@@ -55,6 +56,7 @@ public enum FeatureConditionGuide {
     IMPORT_SOURCES("importSources", FeatureConditionScreen.SETTINGS, "importCenter.admission."),
     /** 権限の割当ての画面はまだ無い（ENT-UI で作る）。 */
     IMPORT_PERMISSION_OTHERS("importPermissionOthers", null, "importCenter.permission.otherGroupAllowed"),
+    IMPORT_PERMISSION_GROUP("importPermissionGroup", null, "importCenter.permission.adminGroup.missing"),
     IMPORT_PERMISSION("importPermission", null, "importCenter.permission."),
     /** 法人の設定の画面はまだ無い（ENT-UI で作る）。 */
     LEGAL_ENTITY("legalEntity", null, "importCenter.legalEntity."),
@@ -76,10 +78,12 @@ public enum FeatureConditionGuide {
     EXTERNAL_FORWARDED("externalForwarded", null, "nf05.inbound.forwardedHeader"),
     EXTERNAL_DESTINATIONS("externalDestinations", null, "nf05.outbound.allowedDestinations.missing"),
     EXTERNAL_DESTINATIONS_INVALID("externalDestinationsInvalid", null, "nf05.outbound.allowedDestinations."),
-    EXTERNAL_SEND_MODE("externalSendMode", null, "nf05.outbound.providerMode", "nf05.providerMode."),
-    EXTERNAL_TEST_PORTS("externalTestPorts", null, "nf05.loopbackPorts", "nf05.boundary.loopbackPorts"),
-    EXTERNAL_ENVIRONMENT("externalEnvironment", null, "nf05.boundary.topology", "nf05.inbound.boundTenant.",
-            "nf05.outbound.boundTenant."),
+    EXTERNAL_SEND_MODE("externalSendMode", null, "nf05.outbound.providerMode"),
+    EXTERNAL_SEND_MODE_TEST("externalSendModeTest", null, "nf05.providerMode."),
+    EXTERNAL_TEST_PORTS("externalTestPorts", null, "nf05.loopbackPorts"),
+    EXTERNAL_TEST_PORTS_MISSING("externalTestPortsMissing", null, "nf05.boundary.loopbackPorts"),
+    EXTERNAL_TOPOLOGY("externalTopology", null, "nf05.boundary.topology"),
+    EXTERNAL_ENVIRONMENT("externalEnvironment", null, "nf05.inbound.boundTenant.", "nf05.outbound.boundTenant."),
     EXTERNAL_SETTINGS("externalSettings", null, "nf05."),
     // NF07（条件ごとの文は ENT-FE-C3 で分ける）
     PRIVACY_DECISION("privacyDecision", FeatureConditionScreen.SIGN_OFFS, "decisionBinding."),
@@ -87,6 +91,8 @@ public enum FeatureConditionGuide {
     /** 個人情報の管理者の割当ての画面はまだ無い（ENT-UI で作る）。 */
     PRIVACY_ADMINISTRATORS("privacyAdministrators", null, "privacyAdmins.", "privacyAdminGroup.", "privacyAllow."),
     JOURNAL("journal", null, "journal."),
+    /** 確認画面に出す接続の内容を作れない（開く操作・内容の確認だけ）。 */
+    CONFIGURATION_UNAVAILABLE("configurationUnavailable", null, "configuration."),
     EVALUATOR("evaluator", null, "evaluator."),
     OTHER("other", null);
 

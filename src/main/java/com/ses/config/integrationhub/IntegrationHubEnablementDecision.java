@@ -4,6 +4,7 @@ import com.ses.config.feature.Feature;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConfigFingerprint;
+import com.ses.featureenablement.condition.FeatureConfiguration;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.condition.MasterSwitchConditionEvaluator;
 import com.ses.featureenablement.condition.SecretPresenceConditionEvaluator;
@@ -265,9 +266,9 @@ public final class IntegrationHubEnablementDecision {
         String prefix = inbound ? "nf05.inbound" : "nf05.outbound";
         for (IntegrationHubProductionEnablementPolicy.Violation violation : violations) {
             // truststore を読まなかった・読めなかった（file の一時の失敗を含む）は評価できない類（review rb-fe-d P3-3）
-            if (!inbound && "nf05.outbound.truststore.unreadable".equals(violation.code())) {
-                checks.add(FeatureConditionCheck.unverifiable(CODE_TRUSTSTORE_UNVERIFIABLE,
-                        FeatureConditionCheck.Category.AUTO));
+            Optional<String> unverifiable = unverifiableViolation(violation.code());
+            if (unverifiable.isPresent()) {
+                checks.add(FeatureConditionCheck.unverifiable(unverifiable.get(), FeatureConditionCheck.Category.AUTO));
                 continue;
             }
             checks.add(FeatureConditionCheck.unsatisfied(violation.code(), FeatureConditionCheck.Category.AUTO, false));
@@ -335,6 +336,15 @@ public final class IntegrationHubEnablementDecision {
     }
 
     /**
+     * 境界の検査の違反のうち、評価できない類（truststore の file の一時の失敗）なら、その条件の code。起動の前の判定・定期の評価・起動の境界の
+     * 検査の安全網が同じ規則で扱う（状態を変えず、その起動だけ閉じる。ENT-FE-C2b の P3-10）。
+     */
+    public static Optional<String> unverifiableViolation(String violationCode) {
+        return "nf05.outbound.truststore.unreadable".equals(violationCode) ? Optional.of(CODE_TRUSTSTORE_UNVERIFIABLE)
+                : Optional.empty();
+    }
+
+    /**
      * 現在の配備の設定の指紋（開く操作が開放状態の行に残し、確認画面の操作の指紋にも入れる）。tenant が正規形の形式に合わない、または
      * outbound の truststore を読めていなければ空。
      *
@@ -343,11 +353,30 @@ public final class IntegrationHubEnablementDecision {
     public static Optional<FeatureConfigFingerprint> currentFingerprint(Feature feature,
                                                                         IntegrationHubExternalApiProperties properties,
                                                                         byte[] truststoreContent) {
+        return fingerprint(feature, properties, IntegrationHubConfigFingerprint.sha256Hex(truststoreContent));
+    }
+
+    /**
+     * 現在の配備の設定（確認画面に出す内容と指紋）。同じ byte 列の要約1つから両方を作る（見せた内容と残す指紋が食い違わない。ENT-FE-C2b）。
+     * 指紋を作れなければ空。
+     *
+     * @param truststoreContent outbound の truststore の byte 列（lock の前に読んだもの。inbound は使わない）
+     */
+    public static Optional<FeatureConfiguration> currentConfiguration(Feature feature,
+                                                                      IntegrationHubExternalApiProperties properties,
+                                                                      byte[] truststoreContent) {
+        String truststoreSha256 = IntegrationHubConfigFingerprint.sha256Hex(truststoreContent);
+        return fingerprint(feature, properties, truststoreSha256).map(fingerprint -> new FeatureConfiguration(fingerprint,
+                IntegrationHubConfigurationItems.items(feature, properties, truststoreSha256)));
+    }
+
+    private static Optional<FeatureConfigFingerprint> fingerprint(Feature feature,
+                                                                  IntegrationHubExternalApiProperties properties,
+                                                                  String truststoreSha256) {
         requireNf05(feature);
         boolean inbound = feature == Feature.NF05_INBOUND;
         String canonical = inbound ? IntegrationHubConfigFingerprint.canonicalInbound(properties)
-                : IntegrationHubConfigFingerprint.canonicalOutbound(properties,
-                        IntegrationHubConfigFingerprint.sha256Hex(truststoreContent));
+                : IntegrationHubConfigFingerprint.canonicalOutbound(properties, truststoreSha256);
         return canonical == null ? Optional.empty() : Optional.of(new FeatureConfigFingerprint(
                 inbound ? IntegrationHubConfigFingerprint.INBOUND_FORMAT_VERSION
                         : IntegrationHubConfigFingerprint.OUTBOUND_FORMAT_VERSION,

@@ -79,6 +79,9 @@ class FeatureConditionCodeClassificationTest {
             "importCenter.permission.adminGroup.notAllowed[group=privacy-admin]",
             "importCenter.permission.otherGroupAllowed[count=2]", "importCenter.legalEntity.single",
             "importCenter.legalEntity.notSingle",
+            // 開く操作・内容の確認だけの条件と、旧い process が判定しない印（ENT-FE-C2b）
+            FeatureConditionRegistry.CODE_CONFIGURATION_UNAVAILABLE,
+            com.ses.featureenablement.nf05.IntegrationHubEnablementConditions.CODE_OTHER_OPENING,
             // NF02 顧客ポータルの公開範囲の設定を解釈できるか（ENT-FE-C1）
             PortalVisibleSinceConditionEvaluator.CODE_READABLE, PortalVisibleSinceConditionEvaluator.CODE_UNREADABLE,
             // FE-C05: NF07 の評価器の不成立（成立の code を含む）

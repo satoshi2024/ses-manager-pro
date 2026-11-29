@@ -32,7 +32,8 @@ import java.util.List;
  *   <li>法人の未解決（{@code LegalEntityReadinessStartupValidator} の NF05 の部分を移した。port を開く前。review P3-5）: 起動時の値で
  *       開いた方向があり、未解決の行があれば例外にせず開いている方向を {@code AUTO_CLOSED(LEGAL_ENTITY_UNRESOLVED)} にする。判定できない
  *       時は状態を変えず、この instance の評価できない状態で閉じる（定期の評価が判定し直す）。</li>
- *   <li>起動の後に分かった安全網（{@code validateBoundaries} が閉じた方向）は {@code AUTO_CLOSED(<違反の code>)}。</li>
+ *   <li>起動の後に分かった安全網（{@code validateBoundaries} が閉じた方向）は {@code AUTO_CLOSED(<違反の code>)}。評価できない違反
+ *       （truststore の file の一時の失敗）だけなら、起動の前の読取りと同じく状態を変えず {@code BOOT_UNVERIFIABLE}（ENT-FE-C2b）。</li>
  *   <li>{@code RESTART_APPLIED} を書けなければ自動閉鎖の書込み待ち（{@code NF05_RESTART_NOT_APPLIED}。review rb-fe-d P3-2）。</li>
  * </ul>
  * 読んだ後に別の instance が変えた行は上書きしない（版の比較）。書けなければ自動閉鎖の書込み待ち（sticky）で閉じ、定期の評価が再試行する
@@ -138,6 +139,13 @@ public class IntegrationHubBootDecisionRecorder implements SmartLifecycle {
                 if (!runtimeSwitch.bootOpen(feature)) {
                     // 起動の境界の検査の安全網が閉じた（boot resolver と同じ関数のため通常は起きない）
                     String code = integrationHub.bootClosureCode(feature == Feature.NF05_INBOUND);
+                    java.util.Optional<String> unverifiable = IntegrationHubEnablementDecision.unverifiableViolation(code);
+                    if (unverifiable.isPresent()) {
+                        // 起動の前の読取りと同じ扱い: 評価できない（truststore の file の一時の失敗）だけなら状態を変えず、この起動だけ
+                        // 閉じる（次の起動で判定し直す。ENT-FE-C2b の P3-10）
+                        writer.recordBootUnverifiable(feature, unverifiable.get());
+                        return "OPENED->UNVERIFIABLE:" + unverifiable.get();
+                    }
                     return "OPENED->" + close(feature, readState, -1, code == null ? "nf05.boot.safetyNet" : code);
                 }
                 if ("OPEN_PENDING_RESTART".equals(readState)) {

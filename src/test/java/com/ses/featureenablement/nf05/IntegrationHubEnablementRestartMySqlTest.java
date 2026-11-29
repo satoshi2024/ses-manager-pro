@@ -243,6 +243,34 @@ class IntegrationHubEnablementRestartMySqlTest {
         }
     }
 
+    /**
+     * ENT-FE-C2b（P3-9）: 動いている process の起動の後に、開放状態の行の指紋が別の内容になった（閉じて、別の内容で開き直され、他の process が
+     * 反映した）時は、この process の実効値だけが閉じる。行は変えず、producer は outbox へ積み続ける（送るのは新しい内容の process）。自分の
+     * 設定で再起動すると、行の指紋と合わず閉じる。
+     */
+    @Test
+    void 起動の後に別の内容で開き直された旧いprocessは自分の実効値だけを閉じ行を変えない() {
+        FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
+        reset();
+        restart();
+        approvePendingRestart(fixture);
+        Process running = restart();
+        assertThat(running.runtime().outboundClosure()).isEqualTo(IntegrationHubRuntimeSwitch.Closure.NONE);
+
+        jdbc.update("UPDATE t_feature_enablement_state SET config_fingerprint = ? WHERE tenant_id = 'default' "
+                + "AND feature_key = 'NF05_OUTBOUND'", "b".repeat(64));
+        holder.reload();
+        assertThat(running.runtime().outboundClosure()).as("自分の分だけを閉じる")
+                .isEqualTo(IntegrationHubRuntimeSwitch.Closure.TRANSIENT);
+        assertThat(running.runtime().outboundProducerOpen()).isTrue();
+        assertThat(running.switches().closedReasons(Feature.NF05_OUTBOUND)).contains("nf05.boot.superseded");
+        assertThat(state()).as("開放状態の行は変えない").isEqualTo("OPEN");
+
+        assertThat(restart().values().get("app.feature-enablement.nf05-boot.outbound.result"))
+                .isEqualTo("CLOSED:nf05.outbound.configFingerprint.mismatch");
+        assertThat(state()).isEqualTo("AUTO_CLOSED");
+    }
+
     @Test
     void continueRecoveryと閉鎖の並行でdeadlockしない() throws Exception {
         FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
@@ -433,8 +461,8 @@ class IntegrationHubEnablementRestartMySqlTest {
         FeatureSwitches switches = new FeatureSwitches(stateSource);
         IntegrationHubBootConditions bootConditions = new IntegrationHubBootConditions();
         switches.setRuntimeConditions(java.util.List.of(
-                bootConditions.integrationHubInboundBootCondition(properties, environment),
-                bootConditions.integrationHubOutboundBootCondition(properties, environment)));
+                bootConditions.integrationHubInboundBootCondition(properties, environment, provider(holder)),
+                bootConditions.integrationHubOutboundBootCondition(properties, environment, provider(holder))));
         IntegrationHubRuntimeSwitch runtime = new IntegrationHubRuntimeSwitch(properties, provider(switches), provider(holder),
                 provider(overlay), provider(featureProperties));
         IntegrationHubOutboundStartupBarrier barrier = barrier(properties, runtime);

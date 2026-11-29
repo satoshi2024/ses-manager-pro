@@ -32,10 +32,10 @@ public final class IntegrationHubConfigurationItems {
     /**
      * 1つの方向の接続の内容。
      *
-     * @param truststoreContent outbound の truststore の byte 列（読めていなければ null。要約を空にする）
+     * @param truststoreSha256 outbound の truststore の SHA-256（指紋の正規形に入れるものと同じ値。読めていなければ null。要約を空にする）
      */
-    public static List<FeatureConfigurationItem> items(Feature feature, IntegrationHubExternalApiProperties properties,
-                                                       byte[] truststoreContent) {
+    static List<FeatureConfigurationItem> items(Feature feature, IntegrationHubExternalApiProperties properties,
+                                                String truststoreSha256) {
         String tenant = IntegrationHubConfigFingerprint.tenant(properties);
         FeatureConfigurationItem environmentId = item("environmentId", tenant == null ? "" : tenant);
         if (feature == Feature.NF05_INBOUND) {
@@ -57,13 +57,12 @@ public final class IntegrationHubConfigurationItems {
         IntegrationHubExternalApiProperties.ExternalTransport transport = properties.getExternalTransport();
         IntegrationHubExternalApiProperties.OutboundApproval approval = transport.getApproval();
         IntegrationHubExternalApiProperties.ProviderMode mode = properties.getProvider().getMode();
-        String digest = IntegrationHubConfigFingerprint.sha256Hex(truststoreContent);
         return List.of(environmentId,
                 item("sendMode", mode == null ? "" : mode.name()),
                 new FeatureConfigurationItem("destinations", IntegrationHubConfigFingerprint.normalizedList(
                         approval == null ? null : approval.getAllowedDestinations(), true)),
                 item("certificateType", transport.getTruststoreType() == null ? "" : transport.getTruststoreType().trim()),
-                item("certificateDigest", digest == null ? "" : digest),
+                item("certificateDigest", truststoreSha256 == null ? "" : truststoreSha256),
                 item("batchSize", Integer.toString(transport.getBatchSize())),
                 item("sendInterval", Long.toString(transport.getFixedDelayMs())));
     }

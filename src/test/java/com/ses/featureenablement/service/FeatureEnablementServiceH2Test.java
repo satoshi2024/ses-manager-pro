@@ -34,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -323,6 +324,8 @@ class FeatureEnablementServiceH2Test {
                 new AtomicReference<>(FeatureConditionCheck.Status.UNSATISFIED);
         AtomicReference<FeatureConfigFingerprint> configuration = new AtomicReference<>(
                 new FeatureConfigFingerprint("nf05-integration-hub-outbound-v2", "a".repeat(64)));
+        AtomicReference<List<FeatureConfigurationItem>> items = new AtomicReference<>(List.of(
+                new FeatureConfigurationItem("destinations", List.of("hooks.partner-a.example:443"))));
         FeatureConditionEvaluator evaluator = new FeatureConditionEvaluator() {
             @Override
             public Set<Feature> features() {
@@ -336,14 +339,9 @@ class FeatureEnablementServiceH2Test {
             }
 
             @Override
-            public java.util.Optional<FeatureConfigFingerprint> configFingerprint(Feature feature,
-                                                                                 FeatureEvaluationContext context) {
-                return java.util.Optional.ofNullable(configuration.get());
-            }
-
-            @Override
-            public List<FeatureConfigurationItem> configuration(Feature feature, FeatureEvaluationContext context) {
-                return List.of(new FeatureConfigurationItem("destinations", List.of("hooks.partner-a.example:443")));
+            public Opening evaluateOpening(Feature feature, FeatureEvaluationContext context) {
+                return new Opening(evaluate(feature, context), configuration.get() == null ? null
+                        : new com.ses.featureenablement.condition.FeatureConfiguration(configuration.get(), items.get()));
             }
         };
         // 前提だけを見るため、固有の評価器1つだけの registry で組み立てる（NF05 の鍵・接続の内容は別の試験が確かめる）
@@ -385,8 +383,31 @@ class FeatureEnablementServiceH2Test {
         configuration.set(null);
         FeatureEnablementOpenPreviewService.Preview noFingerprint = localPreviews.preview(Feature.NF05_OUTBOUND, admin);
         assertThat(noFingerprint.allowed()).isFalse();
-        assertThat(local.open(Feature.NF05_OUTBOUND, FeatureEnablementOpening.command(noFingerprint), admin).outcome())
-                .isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+        assertThat(noFingerprint.configuration()).isEmpty();
+        assertThat(noFingerprint.evaluation().checks()).extracting(FeatureEnablementQueryService.CheckView::guide)
+                .as("開けない理由を画面に出す").contains("configurationUnavailable");
+        FeatureEnablementOpenResult unavailable = local.open(Feature.NF05_OUTBOUND,
+                FeatureEnablementOpening.command(noFingerprint), admin);
+        assertThat(unavailable.outcome()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+        assertThat(unavailable.failing()).extracting(FeatureConditionCheck::code)
+                .containsExactly(FeatureConditionRegistry.CODE_CONFIGURATION_UNAVAILABLE);
+        // 内容の生成に失敗しても（指紋は作れても内容が空でも）開かない（ENT-FE-C2b の P3-2）
+        configuration.set(reviewed);
+        for (List<FeatureConfigurationItem> broken : List.<List<FeatureConfigurationItem>>of(List.of(),
+                List.of(new FeatureConfigurationItem("destinations", List.of())))) {
+            items.set(broken);
+            FeatureEnablementOpenPreviewService.Preview empty = localPreviews.preview(Feature.NF05_OUTBOUND, admin);
+            assertThat(empty.allowed()).isFalse();
+            assertThat(empty.configuration()).isEmpty();
+            assertThat(local.open(Feature.NF05_OUTBOUND, FeatureEnablementOpening.command(empty), admin).failing())
+                    .extracting(FeatureConditionCheck::code)
+                    .contains(FeatureConditionRegistry.CODE_CONFIGURATION_UNAVAILABLE);
+        }
+        List<String> destinations = java.util.stream.IntStream.rangeClosed(1, 60)
+                .mapToObj(i -> "hooks-" + i + "." + "a".repeat(40) + ".example:443").toList();
+        items.set(List.of(new FeatureConfigurationItem("sendMode", List.of("HTTPS")),
+                new FeatureConfigurationItem("destinations", destinations),
+                new FeatureConfigurationItem("certificateDigest", List.of("c".repeat(64)))));
         assertThat(fixture.state(Feature.NF05_OUTBOUND)).isEqualTo("CLOSED");
         configuration.set(reviewed);
 
@@ -401,6 +422,24 @@ class FeatureEnablementServiceH2Test {
                 + "AND after_state LIKE '%NF05_OUTBOUND%'", String.class)).contains("\"config\":\"" + "a".repeat(64) + "\"")
                 .hasSizeLessThanOrEqualTo(255);
         assertThat(fixture.state(Feature.NF05_OUTBOUND)).isEqualTo("OPEN_PENDING_RESTART");
+        // 開いた時に確かめた接続の内容は、OPENED に続く履歴の行に（長ければ複数の行に分けて）全て残る（ENT-FE-C2b の P3-3）
+        List<String> rows = jdbc.queryForList("SELECT condition_summary FROM t_feature_enablement_event WHERE tenant_id = "
+                + "'default' AND event_type = 'OPENED_CONFIGURATION' ORDER BY id", String.class);
+        assertThat(rows).hasSizeGreaterThan(1).allSatisfy(row -> assertThat(row).hasSizeLessThanOrEqualTo(2000));
+        List<String> restored = new ArrayList<>();
+        for (int i = 0; i < rows.size(); i++) {
+            com.fasterxml.jackson.databind.JsonNode detail = readJson(rows.get(i));
+            assertThat(detail.get("part").asInt()).isEqualTo(i + 1);
+            assertThat(detail.get("parts").asInt()).isEqualTo(rows.size());
+            detail.path("items").path("destinations").forEach(value -> restored.add(value.asText()));
+        }
+        assertThat(restored).isEqualTo(destinations);
+        assertThat(readJson(rows.get(0)).path("items").path("sendMode").get(0).asText()).isEqualTo("HTTPS");
+        assertThat(readJson(rows.get(rows.size() - 1)).path("items").path("certificateDigest").get(0).asText())
+                .isEqualTo("c".repeat(64));
+        assertThat(jdbc.queryForList("SELECT DISTINCT correlation_id FROM t_feature_enablement_event WHERE tenant_id = "
+                + "'default' AND subject_key = 'NF05_OUTBOUND' AND event_type IN ('OPENED', 'OPENED_CONFIGURATION')",
+                String.class)).as("同じ操作の行").hasSize(1);
         FeatureEnablementH2Fixture.runAfterCommit();
         assertThat(switches.isEnabled(Feature.NF05_OUTBOUND)).as("次の再起動まで実効値は閉").isFalse();
         assertThat(FeatureEnablementH2Fixture.countNotices(other.userId(), "openedPendingRestart")).isEqualTo(1);
@@ -495,6 +534,14 @@ class FeatureEnablementServiceH2Test {
         assertThat(parts.get(1) + parts.get(0)).as("監査にも全文を残す").isEqualTo(longReason.replace('\n', ' '));
         assertThat(jdbc.queryForList("SELECT after_state FROM t_audit_log WHERE application_code = 'FEATURE_CLOSED_REASON'",
                 String.class)).containsExactly("年度の切替えの 作業のため");
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode readJson(String text) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().readTree(text);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(text, e);
+        }
     }
 
     private void openWith(Feature feature, String reason) {

@@ -10,7 +10,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 
 /**
  * 全ての評価器を集め、開放単位ごとに共通の評価器（総スイッチ・親・署名・鍵）と固有の評価器の結果を並べる（design §4.2）。
@@ -32,6 +31,8 @@ import java.util.Optional;
 public class FeatureConditionRegistry {
 
     public static final String CODE_EVALUATOR_MISSING = "evaluator.missing";
+    /** 確認画面に出す配備の設定（NF05 の接続の内容）を作れない（開く操作・内容の確認だけ。空の内容を確かめて開かせない）。 */
+    public static final String CODE_CONFIGURATION_UNAVAILABLE = "configuration.unavailable";
 
     private final FeatureEnablementCatalog catalog;
     private final List<FeatureConditionEvaluator> common;
@@ -83,43 +84,10 @@ public class FeatureConditionRegistry {
         }
     }
 
-    /**
-     * 開放単位の今の配備の設定の指紋（{@link FeatureConditionEvaluator#configFingerprint}）。持たない・計算できない・評価器の例外は空
-     * （開く操作は、指紋を要する開放単位なら空の時に開かない）。
-     */
-    public Optional<FeatureConfigFingerprint> configFingerprint(Feature feature, FeatureEvaluationContext context) {
-        for (FeatureConditionEvaluator evaluator : specific) {
-            if (!evaluator.features().contains(feature)) {
-                continue;
-            }
-            try {
-                Optional<FeatureConfigFingerprint> fingerprint = evaluator.configFingerprint(feature, context);
-                if (fingerprint != null && fingerprint.isPresent()) {
-                    return fingerprint;
-                }
-            } catch (RuntimeException e) {
-                log.warn("[機能の開放] 配備の設定の指紋を計算できません: feature={} evaluator={} exceptionClass={}", feature.name(),
-                        evaluator.evaluatorName(), e.getClass().getSimpleName());
-            }
-        }
-        return Optional.empty();
-    }
-
-    /** 開く前の確認画面に出す配備の設定（評価器の例外は空。値を log に出さない）。 */
-    public List<FeatureConfigurationItem> configuration(Feature feature, FeatureEvaluationContext context) {
-        List<FeatureConfigurationItem> items = new ArrayList<>();
-        for (FeatureConditionEvaluator evaluator : specific) {
-            if (!evaluator.features().contains(feature)) {
-                continue;
-            }
-            try {
-                items.addAll(evaluator.configuration(feature, context));
-            } catch (RuntimeException e) {
-                log.warn("[機能の開放] 配備の設定の表示の内容を作れません: feature={} evaluator={} exceptionClass={}",
-                        feature.name(), evaluator.evaluatorName(), e.getClass().getSimpleName());
-            }
-        }
-        return List.copyOf(items);
+    /** 開いている開放単位を、この process では判定せず他の process に任せるか（{@link FeatureConditionEvaluator#judgedElsewhere}）。 */
+    public boolean judgedElsewhere(Feature feature, FeatureEvaluationContext context) {
+        return specific.stream().anyMatch(evaluator -> evaluator.features().contains(feature)
+                && evaluator.judgedElsewhere(feature, context));
     }
 
     /** 1つの開放単位を評価する。DB へは書かない。 */
@@ -130,14 +98,29 @@ public class FeatureConditionRegistry {
             checks.addAll(run(evaluator, feature, context));
         }
         boolean anySpecific = false;
+        // 指紋を持つ開放単位（NF05）の開く操作・内容の確認は、条件・確認の内容・指紋を1回の読取りから作る（ENT-FE-C2b）
+        boolean opening = context.purpose() == FeatureEvaluationContext.Purpose.OPEN
+                && FeatureEnablementCatalog.hasConfigFingerprint(feature);
+        FeatureConfiguration configuration = null;
         for (FeatureConditionEvaluator evaluator : specific) {
             if (evaluator.features().contains(feature)) {
                 anySpecific = true;
-                checks.addAll(run(evaluator, feature, context));
+                if (opening) {
+                    FeatureConditionEvaluator.Opening result = runOpening(evaluator, feature, context);
+                    checks.addAll(result.checks());
+                    configuration = configuration == null ? result.configuration() : configuration;
+                } else {
+                    checks.addAll(run(evaluator, feature, context));
+                }
             }
         }
         if (unit.specificEvaluatorRequired() && !anySpecific) {
             checks.add(FeatureConditionCheck.unverifiable(CODE_EVALUATOR_MISSING, FeatureConditionCheck.Category.AUTO));
+        }
+        if (opening && configuration == null) {
+            // 確かめる内容が無いまま開かない（理由を画面に出す）
+            checks.add(FeatureConditionCheck.unsatisfied(CODE_CONFIGURATION_UNAVAILABLE, FeatureConditionCheck.Category.AUTO,
+                    false));
         }
         List<FeatureConditionCheck> normalized = new ArrayList<>();
         for (FeatureConditionCheck check : checks) {
@@ -152,7 +135,7 @@ public class FeatureConditionRegistry {
             }
             normalized.add(scoped);
         }
-        return new FeatureEvaluation(feature, context.purpose(), normalized, context.clock().instant());
+        return new FeatureEvaluation(feature, context.purpose(), normalized, context.clock().instant(), configuration);
     }
 
     private List<FeatureConditionCheck> run(FeatureConditionEvaluator evaluator, Feature feature,
@@ -164,6 +147,19 @@ public class FeatureConditionRegistry {
             log.warn("[機能の開放] 条件の評価器が例外を投げたため評価できない状態として扱います: feature={} evaluator={} exceptionClass={}",
                     feature.name(), evaluator.evaluatorName(), e.getClass().getSimpleName());
             return List.of(unverifiable(evaluator));
+        }
+    }
+
+    private FeatureConditionEvaluator.Opening runOpening(FeatureConditionEvaluator evaluator, Feature feature,
+                                                         FeatureEvaluationContext context) {
+        try {
+            FeatureConditionEvaluator.Opening result = evaluator.evaluateOpening(feature, context);
+            return result == null || result.checks() == null
+                    ? new FeatureConditionEvaluator.Opening(List.of(unverifiable(evaluator)), null) : result;
+        } catch (RuntimeException e) {
+            log.warn("[機能の開放] 条件の評価器が例外を投げたため評価できない状態として扱います: feature={} evaluator={} exceptionClass={}",
+                    feature.name(), evaluator.evaluatorName(), e.getClass().getSimpleName());
+            return new FeatureConditionEvaluator.Opening(List.of(unverifiable(evaluator)), null);
         }
     }
 

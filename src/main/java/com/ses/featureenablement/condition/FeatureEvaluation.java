@@ -15,15 +15,28 @@ import java.util.stream.Collectors;
  * @param purpose     評価の目的
  * @param checks      条件の結果（開放の遷移の前提は、判定する目的の時だけ含む）
  * @param evaluatedAt 評価の時刻
+ * @param configuration 条件と同じ1回の読取りから作った配備の設定（開く操作・内容の確認の評価で、指紋を持つ開放単位だけ。無ければ null）
  */
 public record FeatureEvaluation(Feature feature, FeatureEvaluationContext.Purpose purpose,
-                                List<FeatureConditionCheck> checks, Instant evaluatedAt) {
+                                List<FeatureConditionCheck> checks, Instant evaluatedAt,
+                                FeatureConfiguration configuration) {
 
     /** 条件の要約の長さの上限（{@code condition_summary} の列幅）。 */
     public static final int SUMMARY_MAX_LENGTH = 2000;
 
     public FeatureEvaluation {
         checks = List.copyOf(checks);
+    }
+
+    /** 配備の設定を持たない評価。 */
+    public FeatureEvaluation(Feature feature, FeatureEvaluationContext.Purpose purpose,
+                             List<FeatureConditionCheck> checks, Instant evaluatedAt) {
+        this(feature, purpose, checks, evaluatedAt, null);
+    }
+
+    /** 配備の設定の指紋（無ければ null）。 */
+    public FeatureConfigFingerprint configFingerprint() {
+        return configuration == null ? null : configuration.fingerprint();
     }
 
     /** 開く遷移を妨げる条件（ADVISORY を除き、成り立たない・評価できない条件。全ての scope を含む）。 */

@@ -3,7 +3,6 @@ package com.ses.featureenablement.condition;
 import com.ses.config.feature.Feature;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -29,17 +28,29 @@ public interface FeatureConditionEvaluator {
     }
 
     /**
-     * 開放単位の今の配備の設定の指紋（{@code FeatureEnablementCatalog.hasConfigFingerprint} の開放単位の評価器だけ。ENT-FE-C2）。
-     * {@link #evaluate} と同じ入力（lock を持つ transaction の中では、lock の前の {@link #refreshRemote} で読んだもの）から計算する。
-     * 計算できなければ空（{@link #evaluate} もその条件を成り立たないものとする）。
+     * 開く操作・内容の確認の評価（{@code FeatureEnablementCatalog.hasConfigFingerprint} の開放単位の評価器だけ。ENT-FE-C2・C2b）。条件・
+     * 確認画面に出す配備の設定・その指紋を、同じ1回の読取り（外部への検査を許さない評価では、lock の前の {@link #refreshRemote} で読んだ
+     * もの）から作る。配備の設定を作れなければ {@link Opening#configuration()} は null（registry がその条件を成り立たないものとする）。
      */
-    default Optional<FeatureConfigFingerprint> configFingerprint(Feature feature, FeatureEvaluationContext context) {
-        return Optional.empty();
+    default Opening evaluateOpening(Feature feature, FeatureEvaluationContext context) {
+        return new Opening(evaluate(feature, context), null);
     }
 
-    /** 開く前の確認画面に出す配備の設定（秘密値を入れない。無ければ空）。{@link #configFingerprint} と同じ入力から作る。 */
-    default List<FeatureConfigurationItem> configuration(Feature feature, FeatureEvaluationContext context) {
-        return List.of();
+    /**
+     * 開く操作・内容の確認の評価の結果。
+     *
+     * @param checks        条件
+     * @param configuration 配備の設定（作れない・持たないなら null）
+     */
+    record Opening(List<FeatureConditionCheck> checks, FeatureConfiguration configuration) {
+    }
+
+    /**
+     * この process では判定せず、他の process に任せる開放単位か（開いている間の評価だけ）。true の間、この process は自動閉鎖・評価できない
+     * 状態の記録・回復のどれも書かない（自分の旧い配備の設定で、全ての process が共有する開放状態を変えない。ENT-FE-C2b の P3-9）。
+     */
+    default boolean judgedElsewhere(Feature feature, FeatureEvaluationContext context) {
+        return false;
     }
 
     /** 理由の code に使う評価器の名前（固定の文字列。既定は class の単純名）。 */

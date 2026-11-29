@@ -52,6 +52,8 @@ class ImportCenterPageDatabaseSourceTest {
     private FeatureEnablementOverlay overlay;
     @Autowired
     private FeatureEnablementTestConfiguration.MutableTestClock clock;
+    @Autowired
+    private com.ses.featureenablement.evaluation.FeatureEnablementEvaluationService evaluation;
 
     private FeatureEnablementH2Fixture fixture;
 
@@ -87,10 +89,12 @@ class ImportCenterPageDatabaseSourceTest {
                 .andExpect(status().isOk())
                 .andExpect(view().name("import-center/index"));
 
-        jdbc.update("UPDATE t_feature_enablement_state SET state = 'AUTO_CLOSED', closed_reason = "
-                + "'importCenter.admission.sourceCodes.missing', closed_at = opened_at WHERE tenant_id = 'default' "
-                + "AND feature_key = 'NF06'");
-        holder.reload();
+        // 実際の自動閉鎖の経路（NF06 の評価器 → 定期の評価 → 自動閉鎖の書込み）。名単が無いため閉じる
+        evaluation.evaluateOpenUnits(com.ses.featureenablement.condition.FeatureEvaluationContext.Purpose.PERIODIC, false);
+        assertThat(fixture.state(Feature.NF06)).isEqualTo("AUTO_CLOSED");
+        assertThat(fixture.closedReason(Feature.NF06)).isEqualTo("importCenter.admission.sourceCodes.missing");
+        assertThat(fixture.countEvents("FEATURE", "AUTO_CLOSED")).isEqualTo(1);
+        assertThat(fixture.countAudit("FEATURE_AUTO_CLOSED")).isEqualTo(1);
         mockMvc.perform(get("/import-center")).andExpect(status().isNotFound());
         mockMvc.perform(get("/api/import-center/sources")).andExpect(status().isNotFound());
     }

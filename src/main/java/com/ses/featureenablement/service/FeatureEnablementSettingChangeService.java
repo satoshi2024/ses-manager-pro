@@ -1,8 +1,6 @@
 package com.ses.featureenablement.service;
 
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.feature.Feature;
 import com.ses.entity.FeatureEnablementSetting;
@@ -41,7 +39,8 @@ import java.util.stream.Collectors;
  *   <li>開いている間は未設定にできない設定（NF06 の名単）を、開いている間に空にする変更は 409（{@link
  *       FeatureEnablementSettingRules#requiredWhileOpen}）。</li>
  *   <li>変更の理由は必須（500 文字以内。個人名・連絡先を書かない案内を画面に出す）。変更前・変更後の値を履歴（{@code CHANGED} の
- *       {@code condition_summary}。JSON）に、理由を履歴の {@code reason} に残し、監査（{@code FEATURE_SETTING_CHANGED} と
+ *       {@code condition_summary}。JSON。1行に入らない名単は増減を {@code CHANGED_DETAIL} の行へ続ける）に、理由を履歴の
+ *       {@code reason} に残し、監査（{@code FEATURE_SETTING_CHANGED} と
  *       {@code FEATURE_SETTING_REASON}。失敗すれば rollback）にも残して、全ての管理者へ通知する（値は秘密ではない。log には入れない）。</li>
  *   <li>DB の源で開閉している時だけ変えられる（property の源では、書いても動きは変わらないため 409）。</li>
  * </ul>
@@ -51,8 +50,8 @@ public class FeatureEnablementSettingChangeService {
 
     /** 監査の値の長さの上限（{@code t_audit_log.before_state}・{@code after_state} は VARCHAR(255)。超える値は SHA-256 を書く）。 */
     static final int AUDIT_VALUE_MAX = 120;
-    /** 履歴の本文の長さの上限（{@code t_feature_enablement_event.condition_summary} は VARCHAR(2000)）。 */
-    static final int EVENT_DETAIL_MAX = 2000;
+    /** 1行に入らない変更の履歴の続き（{@code CHANGED} と同じ操作の行）。 */
+    static final String EVENT_CHANGED_DETAIL = "CHANGED_DETAIL";
     /** 通知に出す値・理由の長さの上限（{@code t_notification.message} は VARCHAR(500)。全文は履歴）。 */
     static final int NOTICE_VALUE_MAX = 80;
     static final int NOTICE_REASON_MAX = 100;
@@ -60,7 +59,6 @@ public class FeatureEnablementSettingChangeService {
     /** 通知に出す日時の形（日本時間）。 */
     private static final DateTimeFormatter NOTICE_DATETIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm");
     private static final ZoneId JST = ZoneId.of("Asia/Tokyo");
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final FeatureEnablementWriteSupport write;
     private final FeatureEnablementActorPolicy actorPolicy;
@@ -185,8 +183,11 @@ public class FeatureEnablementSettingChangeService {
             row.setChangedBy(checked.userId());
             row.setChangedAt(context.now());
         }
-        write.event(context, "SETTING", settingKey, row.getId(), "CHANGED", null, null, null,
-                eventDetail(before, after), reasonText);
+        List<String> details = eventDetails(before, after);
+        for (int i = 0; i < details.size(); i++) {
+            write.event(context, "SETTING", settingKey, row.getId(), i == 0 ? "CHANGED" : EVENT_CHANGED_DETAIL, null, null, null,
+                    details.get(i), i == 0 ? reasonText : null);
+        }
         write.audit(context, "FEATURE_SETTING_CHANGED", row.getId(), auditState(settingKey, before),
                 auditState(settingKey, after));
         write.auditReason(context, "FEATURE_SETTING_REASON", row.getId(), "setting", settingKey, reasonText);
@@ -250,40 +251,22 @@ public class FeatureEnablementSettingChangeService {
     }
 
     /**
-     * 履歴の本文（JSON。変更前・変更後の値。理由は {@code reason} の列）。名単が長くて入らなければ、増えた code と減った code
-     * （{@code added}・{@code removed}）にし、それでも入らなければ値の SHA-256 と件数にする（今の値は設定の行にある）。
+     * 履歴の本文（JSON。1行以上。理由は {@code reason} の列）。変更前・変更後の値が1行に入ればその2つ、入らない長い名単は、増えた code と
+     * 減った code を何番目かの付いた行に分ける（{@link FeatureEnablementEventDetail}）。値の要約（SHA-256・件数）にしないため、今の値と履歴を
+     * 順にたどれば、どの時点の名単も復元できる。
      */
-    static String eventDetail(String before, String after) {
+    static List<String> eventDetails(String before, String after) {
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("before", before);
         detail.put("after", after);
-        String json = json(detail);
-        if (json.length() <= EVENT_DETAIL_MAX) {
-            return json;
+        String json = FeatureEnablementEventDetail.json(detail);
+        if (json.length() <= FeatureEnablementEventDetail.MAX) {
+            return List.of(json);
         }
         Set<String> from = FeatureEnablementSettingRules.codes(before);
         Set<String> to = FeatureEnablementSettingRules.codes(after);
-        detail.clear();
-        detail.put("added", to.stream().filter(code -> !from.contains(code)).collect(Collectors.joining(",")));
-        detail.put("removed", from.stream().filter(code -> !to.contains(code)).collect(Collectors.joining(",")));
-        json = json(detail);
-        if (json.length() <= EVENT_DETAIL_MAX) {
-            return json;
-        }
-        detail.clear();
-        detail.put("beforeSha256", before == null ? null : FeatureOpenFingerprint.sha256(before));
-        detail.put("afterSha256", after == null ? null : FeatureOpenFingerprint.sha256(after));
-        detail.put("beforeCount", from.size());
-        detail.put("afterCount", to.size());
-        return json(detail);
-    }
-
-    private static String json(Map<String, Object> detail) {
-        try {
-            return JSON.writeValueAsString(detail);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("設定の変更の履歴を作れません", e);
-        }
+        return FeatureEnablementEventDetail.codes(to.stream().filter(code -> !from.contains(code)).toList(),
+                from.stream().filter(code -> !to.contains(code)).toList());
     }
 
     /** 監査の本文（設定の key と値。長い値は SHA-256。JSON の文字列として壊れない形にする）。 */

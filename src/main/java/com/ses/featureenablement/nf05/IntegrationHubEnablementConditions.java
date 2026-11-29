@@ -2,27 +2,25 @@ package com.ses.featureenablement.nf05;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.ses.config.feature.Feature;
-import com.ses.config.integrationhub.IntegrationHubConfigurationItems;
 import com.ses.config.integrationhub.IntegrationHubEnablementDecision;
 import com.ses.config.integrationhub.IntegrationHubExternalApiProperties;
 import com.ses.entity.AuditLog;
 import com.ses.entity.SystemConfig;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConditionEvaluator;
-import com.ses.featureenablement.condition.FeatureConfigFingerprint;
-import com.ses.featureenablement.condition.FeatureConfigurationItem;
+import com.ses.featureenablement.condition.FeatureConfiguration;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
 import com.ses.mapper.AuditLogMapper;
 import com.ses.mapper.SystemConfigMapper;
 import com.ses.service.security.LegalEntityReadinessService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -33,7 +31,8 @@ import java.util.Set;
  * <ul>
  *   <li>境界と指紋の検査（{@code nf05.*}）: 開いた時に開放状態の行へ残した指紋（snapshot の開放状態。ENT-FE-C2）と、今の配備の設定から
  *       計算した値を照合する。無い・合わなければ {@code nf05.<方向>.configFingerprint.missing}・{@code .mismatch}（その方向を閉じる。
- *       配備の設定を戻すか、画面で内容を確かめて開き直す）。開く操作では照合せず、{@link #configFingerprint} の値を行に残す。</li>
+ *       配備の設定を戻すか、画面で内容を確かめて開き直す）。開く操作では照合せず、条件と同じ読取りから作った指紋を行に残す
+ *       （{@link #evaluateOpening}）。起動の後に別の内容で開き直された旧い process は判定しない（{@link #CODE_OTHER_OPENING}）。</li>
  *   <li>outbound の barrier: 継続の条件は行の tenant の指紋（{@code barrier.tenantFingerprint}。phase は問わない。{@code QUARANTINING}・
  *       {@code ON} でも成り立つ）。開放の遷移の前提（{@code barrier.offRecorded}）は開く操作だけ（{@code OPEN_TRANSITION}）。行・監査を
  *       読めなければ {@code state=STATE_IO_ERROR}（評価できない類）。OFF の監査の照会は {@code reference_type='NF05'} を付けて
@@ -43,12 +42,15 @@ import java.util.Set;
  *   <li>法人の未解決（{@code legalEntity.unresolved}。判定できなければ {@code legalEntity.unverifiable}）。</li>
  * </ul>
  */
+@Slf4j
 @Component
 public class IntegrationHubEnablementConditions implements FeatureConditionEvaluator {
 
     public static final String CODE_LEGAL_ENTITY = "legalEntity.resolved";
     public static final String CODE_LEGAL_ENTITY_UNRESOLVED = "legalEntity.unresolved";
     public static final String CODE_LEGAL_ENTITY_UNVERIFIABLE = "legalEntity.unverifiable";
+    /** この process は別の接続の内容で開き直される前の起動のもので、接続の条件を判定しない（成り立つ側に数える）。 */
+    public static final String CODE_OTHER_OPENING = "nf05.boot.otherOpening";
 
     private final IntegrationHubExternalApiProperties properties;
     private final Environment environment;
@@ -87,12 +89,45 @@ public class IntegrationHubEnablementConditions implements FeatureConditionEvalu
 
     @Override
     public List<FeatureConditionCheck> evaluate(Feature feature, FeatureEvaluationContext context) {
+        if (judgedElsewhere(feature, context)) {
+            // この process は、起動の後に別の接続の内容で開き直された旧い process。自分の配備の設定は今の開放状態の内容ではないため、
+            // 接続の条件を判定しない（判定すると、他の process のために開いた状態を自分の旧い設定で閉じてしまう）。この process の実効値は
+            // IntegrationHubBootConditions が閉じる（ENT-FE-C2b の P3-9）
+            return List.of(FeatureConditionCheck.notApplicable(CODE_OTHER_OPENING, FeatureConditionCheck.Category.AUTO),
+                    legalEntity(context));
+        }
+        return checks(feature, context, truststoreFor(feature, context));
+    }
+
+    @Override
+    public boolean judgedElsewhere(Feature feature, FeatureEvaluationContext context) {
+        return context.purpose() != FeatureEvaluationContext.Purpose.OPEN
+                && IntegrationHubBootFingerprints.superseded(environment, feature, context.snapshot().unit(feature));
+    }
+
+    /** 条件・接続の内容・指紋を、1回だけ読んだ同じ truststore から作る（ENT-FE-C2b の P3-1・2）。 */
+    @Override
+    public Opening evaluateOpening(Feature feature, FeatureEvaluationContext context) {
+        IntegrationHubEnablementDecision.TruststoreRead truststore = truststoreFor(feature, context);
+        return new Opening(checks(feature, context, truststore), configuration(feature, truststore.content()));
+    }
+
+    private FeatureConfiguration configuration(Feature feature, byte[] truststoreContent) {
+        try {
+            return IntegrationHubEnablementDecision.currentConfiguration(feature, properties, truststoreContent).orElse(null);
+        } catch (RuntimeException e) {
+            log.warn("[機能の開放] 接続の内容を作れません（開く操作を受け付けません）: feature={} exceptionClass={}", feature.name(),
+                    e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private List<FeatureConditionCheck> checks(Feature feature, FeatureEvaluationContext context,
+                                               IntegrationHubEnablementDecision.TruststoreRead truststore) {
         boolean outbound = feature == Feature.NF05_OUTBOUND;
         IntegrationHubEnablementDecision.BarrierRead barrier = outbound ? readBarrier()
                 : IntegrationHubEnablementDecision.BarrierRead.unreadable();
         Boolean offAudit = outbound && context.purpose().judgesOpenTransition() ? readOffAudit() : null;
-        IntegrationHubEnablementDecision.TruststoreRead truststore = outbound ? truststore(context.remoteChecksAllowed())
-                : IntegrationHubEnablementDecision.TruststoreRead.notAttempted();
         IntegrationHubEnablementDecision.BootInputs inputs = new IntegrationHubEnablementDecision.BootInputs(
                 context.tenantId(), context.businessDate(), context.snapshot().masterAllowed(),
                 direction(Feature.NF05_INBOUND, context), direction(Feature.NF05_OUTBOUND, context), barrier, offAudit, false,
@@ -103,19 +138,10 @@ public class IntegrationHubEnablementConditions implements FeatureConditionEvalu
         return checks;
     }
 
-    @Override
-    public Optional<FeatureConfigFingerprint> configFingerprint(Feature feature, FeatureEvaluationContext context) {
-        return IntegrationHubEnablementDecision.currentFingerprint(feature, properties, truststoreContent(feature, context));
-    }
-
-    @Override
-    public List<FeatureConfigurationItem> configuration(Feature feature, FeatureEvaluationContext context) {
-        return IntegrationHubConfigurationItems.items(feature, properties, truststoreContent(feature, context));
-    }
-
-    /** outbound の truststore の byte 列（読めていなければ null。inbound は使わない）。 */
-    private byte[] truststoreContent(Feature feature, FeatureEvaluationContext context) {
-        return feature == Feature.NF05_OUTBOUND ? truststore(context.remoteChecksAllowed()).content() : null;
+    /** 1回の評価が使う truststore の読取り（inbound は使わない）。 */
+    private IntegrationHubEnablementDecision.TruststoreRead truststoreFor(Feature feature, FeatureEvaluationContext context) {
+        return feature == Feature.NF05_OUTBOUND ? truststore(context.remoteChecksAllowed())
+                : IntegrationHubEnablementDecision.TruststoreRead.notAttempted();
     }
 
     /** 開放状態と、開いた時に残した指紋。 */

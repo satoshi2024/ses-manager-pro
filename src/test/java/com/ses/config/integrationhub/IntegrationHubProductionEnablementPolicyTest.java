@@ -450,6 +450,45 @@ class IntegrationHubProductionEnablementPolicyTest {
         assertThrows(IllegalStateException.class, stub::validateBoundaries, "flag に依らない違反は止める");
     }
 
+    /**
+     * ENT-FE-C2b（P3-10）: truststore を読めない失敗は、起動の前の読取り（{@code UNVERIFIABLE}）と起動の境界の検査の安全網で同じ扱い
+     * （評価できない類）にする。ほかの違反が一緒にあれば、どちらも確定の違反が理由になる。
+     */
+    @Test
+    void truststoreを読めない失敗は起動の境界の検査でも評価できない類のcodeになりほかの違反があればそれが理由になる() throws IOException {
+        assertEquals(java.util.Optional.of("nf05.outbound.truststore.unverifiable"),
+                IntegrationHubEnablementDecision.unverifiableViolation("nf05.outbound.truststore.unreadable"));
+        assertEquals(java.util.Optional.empty(),
+                IntegrationHubEnablementDecision.unverifiableViolation("nf05.outbound.configFingerprint.mismatch"));
+        assertEquals(java.util.Optional.empty(), IntegrationHubEnablementDecision.unverifiableViolation(null));
+        var properties = base(false, true);
+        httpsOutbound(properties);
+        MockEnvironment boot = prodEnvironment(true);
+        boot.setProperty("app.feature-enablement.source", "database");
+        boot.setProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + "outbound.config-fingerprint", "a".repeat(64));
+        boot.setProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + "outbound.config-fingerprint-format",
+                "nf05-integration-hub-outbound-v2");
+        properties.setEnvironment(boot);
+        properties.getExternalTransport().setTruststorePath(properties.getExternalTransport().getTruststorePath() + ".gone");
+        assertDoesNotThrow(properties::validateBoundaries);
+        assertFalse(properties.getExternalTransport().getEnabled(), "この起動では閉じる");
+        assertEquals("nf05.outbound.truststore.unreadable", properties.bootClosureCode(false));
+
+        var other = base(false, true);
+        httpsOutbound(other);
+        other.setEnvironment(boot);
+        other.getExternalTransport().setTruststorePath(other.getExternalTransport().getTruststorePath() + ".gone");
+        other.getExternalTransport().getApproval().getAllowedDestinations().clear();
+        assertDoesNotThrow(other::validateBoundaries);
+        assertEquals("nf05.outbound.allowedDestinations.missing", other.bootClosureCode(false));
+    }
+
+    private void httpsOutbound(IntegrationHubExternalApiProperties properties) {
+        properties.getProvider().setMode(IntegrationHubExternalApiProperties.ProviderMode.HTTPS);
+        properties.getExternalTransport().setTruststoreType("PKCS12");
+        approveOutbound(properties);
+    }
+
     private static List<String> codes(List<IntegrationHubProductionEnablementPolicy.Violation> violations) {
         return violations.stream().map(IntegrationHubProductionEnablementPolicy.Violation::code).toList();
     }

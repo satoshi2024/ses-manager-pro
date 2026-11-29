@@ -34,7 +34,9 @@ class FeatureConditionGuideTest {
                 Map.entry("signoff.NF05_SRE_LOAD.missing", FeatureConditionGuide.SIGN_OFF),
                 Map.entry("secret.PRIVACY_JOURNAL_DATASOURCE_URL.missing", FeatureConditionGuide.SECRET_KEY),
                 Map.entry("secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing", FeatureConditionGuide.IMPORT_KEY),
-                Map.entry("importCenter.rowReferenceKey.notUsable", FeatureConditionGuide.IMPORT_KEY),
+                Map.entry("importCenter.rowReferenceKey.notUsable", FeatureConditionGuide.IMPORT_KEY_UNUSABLE),
+                Map.entry(FeatureConditionRegistry.CODE_CONFIGURATION_UNAVAILABLE,
+                        FeatureConditionGuide.CONFIGURATION_UNAVAILABLE),
                 Map.entry("secret.INTEGRATION_HUB_PUBLIC_ID_KEY.missing", FeatureConditionGuide.PUBLIC_ID_KEY),
                 Map.entry("nf05.boundary.publicIdKey", FeatureConditionGuide.PUBLIC_ID_KEY),
                 Map.entry("secret.INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION.missing", FeatureConditionGuide.CRYPTO_KEY),
@@ -63,10 +65,12 @@ class FeatureConditionGuideTest {
                 Map.entry("nf05.inbound.configFingerprint.mismatch", FeatureConditionGuide.CONFIGURATION_CHANGED),
                 Map.entry("nf05.outbound.configFingerprint.missing", FeatureConditionGuide.CONFIGURATION_MISSING),
                 Map.entry("nf05.inbound.boundTenant.format", FeatureConditionGuide.EXTERNAL_ENVIRONMENT),
-                Map.entry("nf05.boundary.topology", FeatureConditionGuide.EXTERNAL_ENVIRONMENT),
+                Map.entry("nf05.boundary.topology", FeatureConditionGuide.EXTERNAL_TOPOLOGY),
                 Map.entry("importCenter.permission.otherGroupAllowed[count=2]",
                         FeatureConditionGuide.IMPORT_PERMISSION_OTHERS),
                 Map.entry("importCenter.permission.adminGroup.missing[group=role-admin]",
+                        FeatureConditionGuide.IMPORT_PERMISSION_GROUP),
+                Map.entry("importCenter.permission.adminGroup.notAllowed[group=privacy-admin]",
                         FeatureConditionGuide.IMPORT_PERMISSION),
                 Map.entry("importCenter.permission.adminOnly", FeatureConditionGuide.IMPORT_PERMISSION),
                 Map.entry("importCenter.legalEntity.notSingle", FeatureConditionGuide.LEGAL_ENTITY),
@@ -85,8 +89,9 @@ class FeatureConditionGuideTest {
                 Map.entry("nf05.outbound.allowedDestinations.invalid",
                         FeatureConditionGuide.EXTERNAL_DESTINATIONS_INVALID),
                 Map.entry("nf05.outbound.providerMode", FeatureConditionGuide.EXTERNAL_SEND_MODE),
-                Map.entry("nf05.providerMode.devOnly", FeatureConditionGuide.EXTERNAL_SEND_MODE),
+                Map.entry("nf05.providerMode.devOnly", FeatureConditionGuide.EXTERNAL_SEND_MODE_TEST),
                 Map.entry("nf05.loopbackPorts", FeatureConditionGuide.EXTERNAL_TEST_PORTS),
+                Map.entry("nf05.boundary.loopbackPorts", FeatureConditionGuide.EXTERNAL_TEST_PORTS_MISSING),
                 Map.entry("nf05.inbound.policy", FeatureConditionGuide.EXTERNAL_SETTINGS),
                 Map.entry("decisionBinding.d01.expiresOn.expired", FeatureConditionGuide.PRIVACY_DECISION),
                 Map.entry("dsar.dueDaysUnset", FeatureConditionGuide.PRIVACY_DSAR),
@@ -117,13 +122,66 @@ class FeatureConditionGuideTest {
             }
         }
         assertThat(codes).hasSizeGreaterThanOrEqualTo(20);
+        Map<FeatureConditionGuide, java.util.Set<String>> byGuide = new java.util.EnumMap<>(FeatureConditionGuide.class);
         for (String code : codes) {
             assertThat(FeatureConditionGuide.of(code)).as(code).isNotIn(FeatureConditionGuide.EXTERNAL_SETTINGS,
                     FeatureConditionGuide.SECRET_KEY, FeatureConditionGuide.OTHER);
+            byGuide.computeIfAbsent(FeatureConditionGuide.of(code), guide -> new java.util.TreeSet<>()).add(code);
         }
+        // 1つの文にまとめるのは、直し方が同じもの（inbound と outbound の同じ検査、試験用の方式の2つの検査）だけ（ENT-FE-C2b の P2-2）
+        byGuide.values().removeIf(shared -> shared.size() == 1);
+        assertThat(byGuide).containsExactlyInAnyOrderEntriesOf(Map.of(
+                FeatureConditionGuide.CONFIGURATION_MISSING, java.util.Set.of("nf05.inbound.configFingerprint.missing",
+                        "nf05.outbound.configFingerprint.missing"),
+                FeatureConditionGuide.CONFIGURATION_CHANGED, java.util.Set.of("nf05.inbound.configFingerprint.mismatch",
+                        "nf05.outbound.configFingerprint.mismatch"),
+                FeatureConditionGuide.EXTERNAL_ENVIRONMENT, java.util.Set.of("nf05.inbound.boundTenant.format",
+                        "nf05.outbound.boundTenant.format"),
+                FeatureConditionGuide.EXTERNAL_SEND_MODE_TEST, java.util.Set.of("nf05.providerMode.closedOutbound",
+                        "nf05.providerMode.devOnly")));
         for (Feature feature : List.of(Feature.NF05_INBOUND, Feature.NF05_OUTBOUND, Feature.NF06)) {
             FeatureEnablementCatalog.standard().unit(feature).keys().forEach(key -> assertThat(FeatureConditionGuide.of(
                     "secret." + key.name() + ".missing")).as(key.name()).isNotEqualTo(FeatureConditionGuide.SECRET_KEY));
+        }
+    }
+
+    /**
+     * NF05 の条件の文は「何が・どこを・誰が」を1つずつ持つ: 名前と「何が足りないか」は区分ごとに違い、直す設定の名前（「」で括る）を文で
+     * 指す。取込元のコードの説明は、先に名単へ登録し、開いた後に取込センターで登録する順番を書く（閉じている間は取込センターを開けない。
+     * ENT-FE-C2b の P2-1・P2-2）。
+     */
+    @Test
+    void NF05の条件の文は区分ごとに違い直す設定の名前を指し名単の説明は実際にできる順番を書く() throws IOException {
+        Properties ja = load("messages.properties");
+        for (String kind : List.of("Label", "Missing")) {
+            for (String bundle : BUNDLES) {
+                Properties messages = load(bundle);
+                List<String> texts = new ArrayList<>();
+                for (FeatureConditionGuide guide : FeatureConditionGuide.values()) {
+                    if (guide.name().startsWith("EXTERNAL_") || guide.name().startsWith("IMPORT_")) {
+                        texts.add(messages.getProperty("featureEnablement.condition" + kind + "." + guide.key()));
+                    }
+                }
+                assertThat(texts).as(bundle + ": " + kind).doesNotHaveDuplicates();
+            }
+        }
+        for (FeatureConditionGuide guide : FeatureConditionGuide.values()) {
+            if (guide.name().startsWith("EXTERNAL_") && guide != FeatureConditionGuide.EXTERNAL_SETTINGS
+                    && !guide.name().startsWith("EXTERNAL_STOP")) {
+                assertThat(ja.getProperty("featureEnablement.conditionAction." + guide.key())).as(guide.name())
+                        .startsWith("システムの管理担当に、接続の設定の「").contains("」").endsWith("依頼してください。");
+            }
+        }
+        String help = ja.getProperty("featureEnablement.settingHelp." + FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES);
+        assertThat(help).contains("先にここで決めて登録").contains("この機能を開いた後に、取込センターで、同じコードで")
+                .doesNotContain("登録した時に決めた値");
+        assertThat(help.indexOf("先にここで")).isLessThan(help.indexOf("開いた後に"));
+        for (Map.Entry<String, List<String>> wrong : Map.of("messages_en.properties", List.of("value set when"),
+                "messages_ko.properties", List.of("등록할 때 정한 값"), "messages_zh_CN.properties",
+                List.of("登记来源系统时设定的值")).entrySet()) {
+            String text = load(wrong.getKey()).getProperty("featureEnablement.settingHelp."
+                    + FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES);
+            assertThat(text).as(wrong.getKey()).doesNotContain(wrong.getValue().get(0));
         }
     }
 

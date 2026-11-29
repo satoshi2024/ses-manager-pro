@@ -37,7 +37,8 @@ import java.util.regex.Pattern;
  *       rollback）→ commit の後に全ての管理者へ通知。版・指紋の不一致と条件の不成立は結果の値で返す（失効の先行の閉鎖は commit する）。
  *       条件は開く遷移の目的（{@code Purpose.OPEN}）で評価し、開く遷移の前提（NF05 outbound の {@code barrier.offRecorded}）も含む。
  *       NF05 は OPEN_PENDING_RESTART にし、確認画面に出した接続の内容の指紋（{@code config_fingerprint}）を行に残す（以後、配備の
- *       設定と合わなければ自動で閉じる。ENT-FE-C2）。</li>
+ *       設定と合わなければ自動で閉じる。ENT-FE-C2）。確かめた内容そのもの（秘密でない値）は、{@code OPENED} に続く履歴
+ *       {@code OPENED_CONFIGURATION}（1行以上）に残す（ENT-FE-C2b）。</li>
  *   <li>閉鎖は管理者1名で版と理由の区分（code）が必須、自由記述の理由は任意。子を AUTO_CLOSED(PARENT_CLOSED) にし、全ての管理者へ通知
  *       する。</li>
  *   <li>開いた・閉じた理由は履歴の行（{@code t_feature_enablement_event.reason}）と監査に残る（開放状態の {@code open_reason} は最後の
@@ -51,6 +52,8 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
 
     /** 閉鎖の理由の code の形（{@code closed_reason} は VARCHAR(64)。自由記述は書かない）。 */
     static final Pattern REASON_CODE = Pattern.compile("^[A-Z][A-Z0-9_]{0,63}$");
+    /** 開いた時に確かめた接続の内容の履歴（{@code OPENED} と同じ操作の行。NF05 だけ）。 */
+    public static final String EVENT_OPENED_CONFIGURATION = "OPENED_CONFIGURATION";
     /** 行の無い開放単位・設定の版（{@code FeatureEnablementSnapshot.UnitView} の CLOSED と同じ）。 */
     public static final int VERSION_NONE = -1;
 
@@ -112,9 +115,9 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         FeatureEvaluationContext evaluationContext = new FeatureEvaluationContext(context.tenantId(), context.today(),
                 write.clock(), snapshot, FeatureEvaluationContext.Purpose.OPEN, EnumSet.of(feature), false);
         FeatureEvaluation evaluation = registry.evaluate(feature, evaluationContext);
-        // 配備の設定の指紋（NF05）。lock の前の refreshRemote で読んだ同じ byte 列から計算し、操作の指紋の照合と行に残す値に同じ値を使う
-        FeatureConfigFingerprint configuration = configured
-                ? registry.configFingerprint(feature, evaluationContext).orElse(null) : null;
+        // 配備の設定の指紋（NF05）。lock の前の refreshRemote で読んだ同じ byte 列から、条件・内容と一緒に1回で作った値を、操作の指紋の照合と
+        // 行に残す値に使う（作れなければ条件 configuration.unavailable が成り立たず開かない）
+        FeatureConfigFingerprint configuration = evaluation.configFingerprint();
         if (before.version() != command.expectedVersion()
                 || !FeatureOpenFingerprint.of(catalog, feature, snapshot, evaluation, configuration)
                         .equals(command.operationFingerprint())) {
@@ -168,6 +171,12 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         }
         write.event(context, "FEATURE", feature.name(), rowId, "OPENED", before.state().name(), newState, null,
                 evaluation.summary(), reason);
+        if (evaluation.configuration() != null) {
+            // 何を確かめて開いたかを、後で配備の記録に頼らずに分かるように残す（秘密値・path を含まない。長ければ複数の行）
+            for (String detail : FeatureEnablementEventDetail.configuration(evaluation.configuration().items())) {
+                write.event(context, "FEATURE", feature.name(), rowId, EVENT_OPENED_CONFIGURATION, null, null, null, detail);
+            }
+        }
         write.audit(context, "FEATURE_OPENED", rowId,
                 "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + before.state().name() + "\"}",
                 "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + newState + "\",\"operation\":\""

@@ -167,6 +167,24 @@ class IntegrationHubBootDecisionRecorderTest {
         verify(writer).closeAtBoot(Feature.NF05_OUTBOUND, "OPEN", -1, "nf05.boot.safetyNet");
     }
 
+    /**
+     * ENT-FE-C2b（P3-10）: 起動の前の読取りは開いたのに、起動の境界の検査で truststore を読めなかった（file の一時の失敗）時は、起動の前の
+     * 読取りと同じく状態を変えず、この起動だけ閉じる（確定の閉鎖にしない）。
+     */
+    @Test
+    void 起動の境界の検査でtruststoreを読めない時は状態を変えずこの起動だけ閉じる() {
+        boot("outbound", "OPENED", "OPEN", 5);
+        when(runtimeSwitch.bootOpen(Feature.NF05_OUTBOUND)).thenReturn(false);
+        org.springframework.test.util.ReflectionTestUtils.setField(integrationHub, "outboundBootClosure",
+                "nf05.outbound.truststore.unreadable");
+
+        recorder.record();
+
+        verify(writer).recordBootUnverifiable(Feature.NF05_OUTBOUND, "nf05.outbound.truststore.unverifiable");
+        verify(writer, never()).closeAtBoot(any(), any(), anyInt(), anyString());
+        assertThat(overlay.has(Feature.NF05_OUTBOUND, FeatureEnablementOverlay.AUTO_CLOSE_PENDING)).isFalse();
+    }
+
     @Test
     void propertyの源では何も書かず反映の完了だけを伝える() {
         properties.setSource(FeatureEnablementProperties.Source.PROPERTIES);

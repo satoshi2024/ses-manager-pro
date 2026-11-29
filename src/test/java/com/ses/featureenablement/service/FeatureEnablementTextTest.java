@@ -55,6 +55,27 @@ class FeatureEnablementTextTest {
         assertThat(tooLong.getMessageKey()).isEqualTo("error.featureEnablement.reasonTooLong");
     }
 
+    /** ENT-FE-C2b（P3-6）: 前後を除くと空になる理由（制御文字だけ・空白だけ）は、必須の検査を通らない。 */
+    @Test
+    void 前後を除くと空になる理由は通らない() {
+        for (String text : List.of("\u0001", "\u001F ", " \u0000 ")) {
+            BusinessException rejected = catchThrowableOfType(() -> FeatureEnablementText.requiredReason(text),
+                    BusinessException.class);
+            assertThat(rejected).isNotNull();
+            assertThat(rejected.getMessageKey()).isEqualTo("error.featureEnablement.textInvalidCharacter");
+        }
+        for (int codePoint = 0; codePoint <= 0xFFFF; codePoint++) {
+            String text = String.valueOf((char) codePoint);
+            String stored;
+            try {
+                stored = FeatureEnablementText.requiredReason(text);
+            } catch (BusinessException rejected) {
+                continue;
+            }
+            assertThat(stored.trim()).as("U+%04X", codePoint).isNotEmpty();
+        }
+    }
+
     @Test
     void 長い文は文字を分割せずに分ける() {
         String text = "\uD83D\uDC4D".repeat(251);

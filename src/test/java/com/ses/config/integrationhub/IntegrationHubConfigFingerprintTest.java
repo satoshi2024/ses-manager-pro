@@ -147,7 +147,7 @@ class IntegrationHubConfigFingerprintTest {
         properties.getExternalTransport().setTruststorePassword("synthetic-truststore-password");
         properties.getPublicApi().setPublicIdKey("synthetic-public-id-key");
         List<FeatureConfigurationItem> outbound = IntegrationHubConfigurationItems.items(Feature.NF05_OUTBOUND, properties,
-                Files.readAllBytes(file));
+                SYNTHETIC_TRUSTSTORE_SHA256);
         assertEquals("""
                 nf05-integration-hub-outbound-v2
                 bound-tenant-id=%s

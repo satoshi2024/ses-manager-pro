@@ -168,8 +168,8 @@ public class FeatureEnablementQueryService {
     }
 
     /**
-     * 履歴の1件（{@code reasonKey}・{@code reasonGuide} は開放単位の履歴の理由の区分、{@code detail} は設定の変更前・変更後の値、{@code reason}
-     * は管理者が書いた理由。設定以外の履歴は条件の要約を返さない）。
+     * 履歴の1件（{@code reasonKey}・{@code reasonGuide} は開放単位の履歴の理由の区分、{@code detail} は設定の変更前・変更後の値と、開いた時に
+     * 確かめた接続の内容、{@code reason} は管理者が書いた理由。ほかの履歴は条件の要約を返さない）。
      */
     public record EventView(long id, String subjectType, String subjectKey, Long subjectId, String eventType,
                             String fromState, String toState, String reasonCode, String reasonKey, String reasonGuide,
@@ -475,7 +475,9 @@ public class FeatureEnablementQueryService {
         return new EventView(event.getId(), event.getSubjectType(), event.getSubjectKey(), event.getSubjectId(),
                 event.getEventType(), event.getFromState(), event.getToState(), event.getReasonCode(),
                 reasonKey, reasonGuide(reasonKey, event.getReasonCode()),
-                "SETTING".equals(event.getSubjectType()) ? event.getConditionSummary() : null, event.getReason(),
+                "SETTING".equals(event.getSubjectType())
+                        || FeatureEnablementServiceImpl.EVENT_OPENED_CONFIGURATION.equals(event.getEventType())
+                        ? event.getConditionSummary() : null, event.getReason(),
                 event.getActorType(), event.getActorUserId(), event.getGeneration(), event.getOccurredAt());
     }
 

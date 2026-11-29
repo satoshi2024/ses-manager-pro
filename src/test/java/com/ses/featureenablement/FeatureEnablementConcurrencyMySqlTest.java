@@ -105,6 +105,16 @@ class FeatureEnablementConcurrencyMySqlTest {
     @Autowired
     private org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired
+    private com.ses.featureenablement.service.FeatureEnablementWriteSupport write;
+    @Autowired
+    private com.ses.featureenablement.service.FeatureEnablementActorPolicy actorPolicy;
+    @Autowired
+    private com.ses.mapper.FeatureEnablementStateMapper stateMapper;
+    @Autowired
+    private com.ses.featureenablement.state.FeatureEnablementStateSource stateSource;
+    @Autowired
+    private com.ses.featureenablement.config.FeatureEnablementProperties featureProperties;
+    @Autowired
     private JdbcTemplate jdbc;
     @Autowired
     private FeatureEnablementCatalog catalog;
@@ -261,6 +271,82 @@ class FeatureEnablementConcurrencyMySqlTest {
                     .isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
             assertThat(fixture.state(Feature.NF02_CUSTOMER_PORTAL)).isEqualTo("CLOSED");
         }
+    }
+
+    /**
+     * ENT-FE-C2b（P3-15）: 取込元の名単を空にする変更 × NF06 を開く。どちらの順でも「開いているのに名単が空」にならない: 開く方が先なら
+     * 空にする変更は 409、変更が先なら確かめた名単と違うので開かない。NF06 のほかの条件（鍵・権限・法人）に依らないよう、名単の条件だけの
+     * 評価器で組み立てた開く操作を、実際の transaction（READ COMMITTED）で流す。
+     */
+    @Test
+    void 取込元の名単を空にする変更とNF06を開く操作の並行はどちらの順でも名単の無いまま開かない() throws Exception {
+        FeatureEnablementActor opener = fixture.admin();
+        FeatureEnablementActor changer = fixture.admin();
+        String key = FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES;
+        com.ses.importcenter.metadata.ImportAdmissionSettingSource.Database source =
+                new com.ses.importcenter.metadata.ImportAdmissionSettingSource.Database(holder,
+                        com.ses.featureenablement.state.FeatureEnablementTenant.fixed("default"));
+        com.ses.featureenablement.condition.FeatureConditionEvaluator codesOnly =
+                new com.ses.featureenablement.condition.FeatureConditionEvaluator() {
+                    @Override
+                    public java.util.Set<Feature> features() {
+                        return java.util.Set.of(Feature.NF06);
+                    }
+
+                    @Override
+                    public List<com.ses.featureenablement.condition.FeatureConditionCheck> evaluate(Feature feature,
+                            com.ses.featureenablement.condition.FeatureEvaluationContext context) {
+                        boolean complete = source.fromSnapshot(context.snapshot()).complete();
+                        com.ses.featureenablement.condition.FeatureConditionCheck.Category category =
+                                com.ses.featureenablement.condition.FeatureConditionCheck.Category.SETTING;
+                        return List.of(complete ? com.ses.featureenablement.condition.FeatureConditionCheck.satisfied(
+                                "importCenter.admission.complete", category, null)
+                                : com.ses.featureenablement.condition.FeatureConditionCheck.unsatisfied(
+                                "importCenter.admission.sourceCodes.missing", category, false));
+                    }
+                };
+        com.ses.featureenablement.condition.FeatureConditionRegistry registry =
+                new com.ses.featureenablement.condition.FeatureConditionRegistry(catalog, List.of(codesOnly));
+        com.ses.featureenablement.service.FeatureEnablementServiceImpl opening =
+                new com.ses.featureenablement.service.FeatureEnablementServiceImpl(write, actorPolicy, registry, catalog,
+                        stateMapper, stateSource, featureProperties);
+        FeatureEnablementOpenPreviewService openingPreviews = new FeatureEnablementOpenPreviewService(actorPolicy, registry,
+                catalog, loader, stateSource, new com.ses.featureenablement.evaluation.FeatureEnablementEvaluationResults(),
+                com.ses.featureenablement.state.FeatureEnablementTenant.fixed("default"), featureProperties, clock);
+        org.springframework.transaction.support.TransactionTemplate readCommitted =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        readCommitted.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+        for (int round = 0; round < 5; round++) {
+            ensureClosed(Feature.NF06, changer);
+            FeatureEnablementSettingChangeService.SettingView before = settingChanges.settings(changer).get(1);
+            assertThat(before.key()).isEqualTo(key);
+            int version = before.value() != null ? before.version()
+                    : settingChanges.change(key, "crm-legacy", before.version(), "並行の試験の準備", true, changer).version();
+            FeatureEnablementOpenPreviewService.Preview preview = openingPreviews.preview(Feature.NF06, opener);
+            assertThat(preview.allowed()).as("並行の前は開ける").isTrue();
+
+            List<Object> outcomes = race(
+                    () -> readCommitted.execute(status -> opening.open(Feature.NF06,
+                            FeatureEnablementOpening.command(preview), opener)),
+                    () -> settingChanges.change(key, "", version, "並行の試験のため", true, changer));
+
+            assertNoLockFailure(outcomes);
+            FeatureEnablementOpenResult opened = (FeatureEnablementOpenResult) outcomes.get(0);
+            String value = settingChanges.settings(changer).get(1).value();
+            if (opened.opened()) {
+                assertThat(((BusinessException) outcomes.get(1)).getMessageKey())
+                        .as("開いた後は空にできない").isEqualTo("error.featureEnablement.settingRequiredWhileOpen");
+                assertThat(fixture.state(Feature.NF06)).isEqualTo("OPEN");
+                assertThat(value).isEqualTo("crm-legacy");
+            } else {
+                assertThat(opened.outcome()).as("確かめた名単と違うので開かない")
+                        .isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
+                assertThat(outcomes.get(1)).isInstanceOf(FeatureEnablementSettingChangeService.SettingView.class);
+                assertThat(fixture.state(Feature.NF06)).isNotEqualTo("OPEN");
+                assertThat(value).isNull();
+            }
+        }
+        ensureClosed(Feature.NF06, changer);
     }
 
     /** 設定の変更 × 設定の変更: 同じ版を確かめた2人のうち1件だけが成功する。 */

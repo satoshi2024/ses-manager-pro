@@ -40,7 +40,7 @@ class FeatureEnablementNotifierTest {
                 FeatureEnablementNotifier.reason(IntegrationHubBootDecisionRecorder.RESTART_NOT_APPLIED)))
                 .contains("再起動で反映したことを記録できなかったため").doesNotContain("NF05");
         assertThat(body("autoClosed", Feature.NF05_OUTBOUND,
-                FeatureEnablementNotifier.reason("nf05.outbound.allowedDestinations.missing"))).contains("（送り先）");
+                FeatureEnablementNotifier.reason("nf05.outbound.allowedDestinations.missing"))).contains("（送信先）");
         assertThat(body("autoClosed", Feature.NF05_OUTBOUND, FeatureEnablementNotifier.reason("CONDITION_UNSATISFIED")))
                 .contains("必要な条件が足りなくなったため");
         assertThat(body("autoClosed", Feature.NF03_CERTIFICATION_PII, FeatureEnablementNotifier.reason("PARENT_CLOSED")))

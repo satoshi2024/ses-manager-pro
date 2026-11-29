@@ -303,7 +303,7 @@ class FeatureEnablementSettingChangeH2Test {
         assertThat(settingChanges.change(KEY, "", 0, REASON, true, admin).value()).isNull();
     }
 
-    /** 長い理由は、履歴・監査（複数の行に分けて全文）に残し、通知には先頭だけを出す。長い名単の履歴は増減か SHA-256 にする。 */
+    /** 長い理由は、履歴・監査（複数の行に分けて全文）に残し、通知には先頭だけを出す。長い名単の履歴は増減を複数の行に全て残す。 */
     @Test
     void 長い理由と名単は列の幅に収めて残す() throws Exception {
         String reason = "\"引用符\"と改行\nを含む理由".repeat(25) + "終";
@@ -322,16 +322,41 @@ class FeatureEnablementSettingChangeH2Test {
                 .mapToObj(i -> "a" + "b".repeat(61) + i).toList());
         String replaced = longCodes.replace("ab", "cb");
         assertThat(longCodes).hasSize(50 * 64 + 49);
+        // 1行に入る変更は変更前・変更後、入らない名単は増減を全て複数の行に残す（要約にしない。ENT-FE-C2b の P3-7）
+        assertThat(FeatureEnablementSettingChangeService.eventDetails("crm", "crm,sfa"))
+                .containsExactly("{\"before\":\"crm\",\"after\":\"crm,sfa\"}");
         for (String[] change : new String[][]{{null, longCodes}, {longCodes, replaced}, {longCodes, longCodes + ",x"},
-                {"crm", "crm,sfa"}}) {
-            String text = FeatureEnablementSettingChangeService.eventDetail(change[0], change[1]);
-            assertThat(text).hasSizeLessThanOrEqualTo(2000);
-            assertThat(new com.fasterxml.jackson.databind.ObjectMapper().readTree(text).isObject()).isTrue();
+                {longCodes, null}}) {
+            List<String> rows = FeatureEnablementSettingChangeService.eventDetails(change[0], change[1]);
+            java.util.Set<String> codes = new java.util.TreeSet<>(FeatureEnablementSettingRules.codes(change[0]));
+            for (int i = 0; i < rows.size(); i++) {
+                assertThat(rows.get(i)).hasSizeLessThanOrEqualTo(2000);
+                com.fasterxml.jackson.databind.JsonNode detail =
+                        new com.fasterxml.jackson.databind.ObjectMapper().readTree(rows.get(i));
+                assertThat(detail.get("part").asInt()).isEqualTo(i + 1);
+                assertThat(detail.get("parts").asInt()).isEqualTo(rows.size());
+                detail.path("items").path("removed").forEach(code -> codes.remove(code.asText()));
+                detail.path("items").path("added").forEach(code -> codes.add(code.asText()));
+            }
+            assertThat(codes).as("変更前の名単と増減から変更後を復元できる")
+                    .isEqualTo(FeatureEnablementSettingRules.codes(change[1]));
         }
-        assertThat(FeatureEnablementSettingChangeService.eventDetail(longCodes, longCodes + ",x"))
-                .isEqualTo("{\"added\":\"x\",\"removed\":\"\"}");
-        assertThat(FeatureEnablementSettingChangeService.eventDetail(longCodes, replaced))
-                .contains("\"beforeSha256\":").contains("\"beforeCount\":50").contains("\"afterCount\":50");
+        // 最初の登録（50件）は CHANGED と、その続きの CHANGED_DETAIL の行になり、理由は最初の行だけが持つ
+        settingChanges.change(CODES, longCodes, -1, "名単の登録のため", true, admin);
+        List<Map<String, Object>> events = jdbc.queryForList("SELECT event_type, reason, condition_summary, correlation_id FROM "
+                + "t_feature_enablement_event WHERE subject_key = ? ORDER BY id", CODES);
+        assertThat(events).hasSizeGreaterThan(1);
+        assertThat(events).extracting(event -> event.get("EVENT_TYPE")).startsWith("CHANGED", "CHANGED_DETAIL")
+                .containsOnlyOnce("CHANGED");
+        assertThat(events).extracting(event -> event.get("REASON")).startsWith("名単の登録のため", null)
+                .containsOnlyOnce("名単の登録のため");
+        assertThat(events).extracting(event -> event.get("CORRELATION_ID")).containsOnly(events.get(0).get("CORRELATION_ID"));
+        java.util.Set<String> restored = new java.util.TreeSet<>();
+        for (Map<String, Object> event : events) {
+            new com.fasterxml.jackson.databind.ObjectMapper().readTree(String.valueOf(event.get("CONDITION_SUMMARY")))
+                    .path("items").path("added").forEach(code -> restored.add(code.asText()));
+        }
+        assertThat(restored).isEqualTo(FeatureEnablementSettingRules.codes(longCodes));
     }
 
     /** ENT-FE-C1b（P3-4）: property の源では、変える前の確認も変更も 409（書いても動きが変わらない）。 */

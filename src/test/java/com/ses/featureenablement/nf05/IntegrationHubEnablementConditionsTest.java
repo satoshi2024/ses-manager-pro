@@ -161,25 +161,131 @@ class IntegrationHubEnablementConditionsTest {
                 .contains("nf05.inbound.configFingerprint.missing:UNSATISFIED");
     }
 
-    /** 開く操作が残す指紋と確認画面の内容は、lock の前に読んだ同じ truststore の byte 列から作る。 */
+    /**
+     * 開く操作が残す指紋と確認画面の内容は、条件と同じ1回の読取り（lock の前に読んだ truststore）から作る。読んでいなければ指紋も内容も無く、
+     * 開けない（ENT-FE-C2・C2b の P3-1・2）。
+     */
     @Test
-    void 指紋と確認画面の内容はlockの前に読んだtruststoreから作る() throws Exception {
+    void 指紋と確認画面の内容はlockの前に読んだ同じtruststoreから作る() throws Exception {
         IntegrationHubEnablementConditions conditions = conditions();
         FeatureEvaluationContext locked = context(FeatureEvaluationContext.Purpose.OPEN, false);
-        assertThat(conditions.configFingerprint(Feature.NF05_OUTBOUND, locked)).as("まだ読んでいない").isEmpty();
-        assertThat(conditions.configFingerprint(Feature.NF05_INBOUND, locked))
-                .contains(Nf05EnablementFixtures.fingerprint(Feature.NF05_INBOUND, properties, null));
+        assertThat(conditions.evaluateOpening(Feature.NF05_OUTBOUND, locked).configuration()).as("まだ読んでいない").isNull();
+        assertThat(conditions.evaluateOpening(Feature.NF05_INBOUND, locked).configuration().fingerprint())
+                .isEqualTo(Nf05EnablementFixtures.fingerprint(Feature.NF05_INBOUND, properties, null));
 
         conditions.refreshRemote(Feature.NF05_OUTBOUND);
         Files.writeString(Path.of(properties.getExternalTransport().getTruststorePath()), "replaced after refresh");
-        assertThat(conditions.configFingerprint(Feature.NF05_OUTBOUND, locked)).as("file を読み直さない")
-                .contains(Nf05EnablementFixtures.fingerprint(Feature.NF05_OUTBOUND, properties, truststore));
-        assertThat(conditions.configuration(Feature.NF05_OUTBOUND, locked))
-                .extracting(com.ses.featureenablement.condition.FeatureConfigurationItem::key)
+        com.ses.featureenablement.condition.FeatureConfiguration reviewed =
+                conditions.evaluateOpening(Feature.NF05_OUTBOUND, locked).configuration();
+        assertThat(reviewed.fingerprint()).as("file を読み直さない")
+                .isEqualTo(Nf05EnablementFixtures.fingerprint(Feature.NF05_OUTBOUND, properties, truststore));
+        assertThat(reviewed.items()).extracting(com.ses.featureenablement.condition.FeatureConfigurationItem::key)
                 .contains("destinations", "certificateDigest", "batchSize");
+        assertThat(digest(reviewed)).isEqualTo(sha256(truststore));
+        assertThat(reviewed.items().toString()).as("秘密と path を出さない")
+                .doesNotContain(properties.getExternalTransport().getTruststorePath()).doesNotContain(
+                        properties.getExternalTransport().getTruststorePassword()).doesNotContain(Nf05EnablementFixtures.PUBLIC_ID_KEY);
         conditions.refreshRemote(Feature.NF05_OUTBOUND);
-        assertThat(conditions.configFingerprint(Feature.NF05_OUTBOUND, locked).orElseThrow().value())
-                .isNotEqualTo(Nf05EnablementFixtures.fingerprint(Feature.NF05_OUTBOUND, properties, truststore).value());
+        assertThat(conditions.evaluateOpening(Feature.NF05_OUTBOUND, locked).configuration().fingerprint().value())
+                .isNotEqualTo(reviewed.fingerprint().value());
+    }
+
+    /**
+     * 外部への検査を許す評価が、条件・内容・指紋の間で truststore を読み直さないこと。barrier の照会（条件の評価の途中）で file を差し替えても、
+     * 見せる要約と残す指紋は同じ内容から作る（別々に読むと、見せた内容 A と残す指紋 B が食い違う）。
+     */
+    @Test
+    void 評価の途中でtruststoreが差し替わっても見せる内容と残す指紋は同じ1回の読取りから作る() {
+        when(configs.selectById(IntegrationHubEnablementDecision.BARRIER_CONFIG_KEY)).thenAnswer(invocation -> {
+            Files.writeString(Path.of(properties.getExternalTransport().getTruststorePath()), "replaced during evaluation");
+            return new SystemConfig(IntegrationHubEnablementDecision.BARRIER_CONFIG_KEY,
+                    Nf05EnablementFixtures.barrier("OFF", Nf05EnablementFixtures.BOUND_TENANT), "synthetic");
+        });
+        com.ses.featureenablement.condition.FeatureConfiguration reviewed = conditions().evaluateOpening(Feature.NF05_OUTBOUND,
+                context(FeatureEvaluationContext.Purpose.OPEN, true)).configuration();
+        assertThat(reviewed.fingerprint())
+                .isEqualTo(Nf05EnablementFixtures.fingerprint(Feature.NF05_OUTBOUND, properties, truststore));
+        assertThat(digest(reviewed)).isEqualTo(sha256(truststore));
+
+        // registry は1回の評価の結果（条件・内容・指紋）を1つの FeatureEvaluation で返す
+        com.ses.featureenablement.condition.FeatureEvaluation evaluation =
+                new com.ses.featureenablement.condition.FeatureConditionRegistry(
+                        com.ses.featureenablement.catalog.FeatureEnablementCatalog.standard(), List.of(conditions()))
+                        .evaluate(Feature.NF05_OUTBOUND, context(FeatureEvaluationContext.Purpose.OPEN, true));
+        assertThat(digest(evaluation.configuration())).isEqualTo(sha256("replaced during evaluation".getBytes(
+                java.nio.charset.StandardCharsets.UTF_8)));
+        assertThat(evaluation.configFingerprint()).isEqualTo(evaluation.configuration().fingerprint());
+        assertThat(codes(evaluation.checks())).noneMatch(code -> code.startsWith("configuration."));
+    }
+
+    /** 確認の内容を作れなければ、開く操作の評価に「接続の内容」の条件の不成立を足す（空の内容を確かめて開かせない。P3-2）。 */
+    @Test
+    void 確認の内容を作れなければ開く評価は不成立で継続の評価には足さない() throws Exception {
+        com.ses.featureenablement.condition.FeatureConditionRegistry registry =
+                new com.ses.featureenablement.condition.FeatureConditionRegistry(
+                        com.ses.featureenablement.catalog.FeatureEnablementCatalog.standard(), List.of(conditions()));
+        Files.delete(Path.of(properties.getExternalTransport().getTruststorePath()));
+        com.ses.featureenablement.condition.FeatureEvaluation opening = registry.evaluate(Feature.NF05_OUTBOUND,
+                context(FeatureEvaluationContext.Purpose.OPEN, true));
+        assertThat(opening.configuration()).isNull();
+        assertThat(codes(opening.checks())).contains("configuration.unavailable:UNSATISFIED",
+                "nf05.outbound.truststore.unverifiable:UNVERIFIABLE");
+        assertThat(opening.openingAllowed()).isFalse();
+        com.ses.featureenablement.condition.FeatureEvaluation periodic = registry.evaluate(Feature.NF05_OUTBOUND,
+                context(FeatureEvaluationContext.Purpose.PERIODIC, true));
+        assertThat(codes(periodic.checks())).noneMatch(code -> code.startsWith("configuration."));
+        assertThat(periodic.closingUnsatisfied()).as("読めないだけでは閉じない").isEmpty();
+    }
+
+    /**
+     * ENT-FE-C2b（P3-9）: 起動の後に別の内容で開き直された旧い process は、開いている間の評価で接続の条件を判定しない（自分の旧い設定で共有の
+     * 開放状態を閉じない）。起動の時の指紋と同じなら従来どおり判定し、開く操作の評価は自分の設定で判定する。
+     */
+    @Test
+    void 起動の後に別の内容で開き直された旧いprocessは接続の条件を判定しない() {
+        FeatureEvaluationContext reopened = context(FeatureEvaluationContext.Purpose.PERIODIC, true);
+        properties.getExternalTransport().setBatchSize(16);
+        IntegrationHubEnablementConditions conditions = conditions();
+        assertThat(codes(conditions.evaluate(Feature.NF05_OUTBOUND, reopened))).as("起動の時に開いていない process は判定する")
+                .contains("nf05.outbound.configFingerprint.mismatch:UNSATISFIED");
+        assertThat(conditions.judgedElsewhere(Feature.NF05_OUTBOUND, reopened)).isFalse();
+
+        // 起動の時は別の内容（今の自分の設定）で開いていた
+        boot(Nf05EnablementFixtures.fingerprint(Feature.NF05_OUTBOUND, properties, truststore));
+        assertThat(conditions.judgedElsewhere(Feature.NF05_OUTBOUND, reopened)).isTrue();
+        assertThat(codes(conditions.evaluate(Feature.NF05_OUTBOUND, reopened)))
+                .containsExactly("nf05.boot.otherOpening:NOT_APPLICABLE", "legalEntity.resolved:SATISFIED");
+        assertThat(conditions.judgedElsewhere(Feature.NF05_OUTBOUND, context(FeatureEvaluationContext.Purpose.OPEN, true)))
+                .as("開く操作は自分の設定で判定する").isFalse();
+        assertThat(conditions.judgedElsewhere(Feature.NF05_INBOUND, reopened)).as("方向ごとに判定する").isFalse();
+
+        // 起動の時の指紋が今の開放状態と同じ process は、file の差替え等の変化を従来どおり検出する
+        FeatureEnablementSnapshot.UnitView unit = reopened.snapshot().unit(Feature.NF05_OUTBOUND);
+        boot(new com.ses.featureenablement.condition.FeatureConfigFingerprint(unit.configFingerprintFormat(),
+                unit.configFingerprint()));
+        assertThat(conditions.judgedElsewhere(Feature.NF05_OUTBOUND, reopened)).isFalse();
+        assertThat(codes(conditions.evaluate(Feature.NF05_OUTBOUND, reopened)))
+                .contains("nf05.outbound.configFingerprint.mismatch:UNSATISFIED");
+    }
+
+    private void boot(com.ses.featureenablement.condition.FeatureConfigFingerprint fingerprint) {
+        String prefix = com.ses.config.integrationhub.IntegrationHubStoredFingerprints.BOOT_PREFIX + "outbound";
+        environment.setProperty(prefix + ".result", "OPENED");
+        environment.setProperty(prefix + ".config-fingerprint", fingerprint.value());
+        environment.setProperty(prefix + ".config-fingerprint-format", fingerprint.format());
+    }
+
+    private static String digest(com.ses.featureenablement.condition.FeatureConfiguration configuration) {
+        return configuration.items().stream().filter(item -> item.key().equals("certificateDigest"))
+                .flatMap(item -> item.values().stream()).findFirst().orElse(null);
+    }
+
+    private static String sha256(byte[] content) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

@@ -118,8 +118,8 @@ public class FeatureEnablementOpenPreviewService {
                 FeatureEvaluationContext.businessDate(clock), clock, snapshot, FeatureEvaluationContext.Purpose.OPEN,
                 EnumSet.of(feature), false);
         FeatureEvaluation evaluation = registry.evaluate(feature, context);
-        FeatureConfigFingerprint configuration = FeatureEnablementCatalog.hasConfigFingerprint(feature)
-                ? registry.configFingerprint(feature, context).orElse(null) : null;
+        // 見せる内容と指紋は、条件と同じ1回の読取りから作った組（作れなければ条件 configuration.unavailable が成り立たない）
+        FeatureConfigFingerprint configuration = evaluation.configFingerprint();
         FeatureEnablementSnapshot.UnitView view = snapshot.unit(feature);
         boolean openable = view.state().openable();
         if (openable) {
@@ -138,8 +138,8 @@ public class FeatureEnablementOpenPreviewService {
                 FeatureOpenFingerprint.of(catalog, feature, snapshot, evaluation, configuration),
                 FeatureEnablementQueryService.evaluationView(evaluation), List.copyOf(settings),
                 catalog.children(feature).stream().map(Feature::name).toList(),
-                FeatureEnablementCatalog.hasConfigFingerprint(feature), registry.configuration(feature, context),
-                reference);
+                FeatureEnablementCatalog.hasConfigFingerprint(feature),
+                evaluation.configuration() == null ? List.of() : evaluation.configuration().items(), reference);
     }
 
     private boolean remoteRefreshDue(Feature feature) {

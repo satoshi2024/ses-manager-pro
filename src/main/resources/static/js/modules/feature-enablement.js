@@ -20,13 +20,15 @@ const FeatureEnablement = (function () {
     const REVOKE_REASONS = ['DECISION_WITHDRAWN', 'DOCUMENT_ERROR', 'SECURITY_CONCERN', 'OTHER'];
     /** 履歴の事象のうち、画面に名前を持つもの（それ以外は「その他の記録」）。 */
     const EVENT_TYPES = ['OPENED', 'CLOSED', 'AUTO_CLOSED', 'RESTART_APPLIED', 'EVALUATION_UNVERIFIABLE',
-        'EVALUATION_RECOVERED', 'BOOT_READ_FAILED', 'BOOT_UNVERIFIABLE', 'CHANGED', 'SUBGATE_OPENED', 'SUBGATE_CLOSED',
+        'EVALUATION_RECOVERED', 'BOOT_READ_FAILED', 'BOOT_UNVERIFIABLE', 'OPENED_CONFIGURATION', 'CHANGED', 'CHANGED_DETAIL',
+        'SUBGATE_OPENED', 'SUBGATE_CLOSED',
         'REGISTERED', 'CONFIRMED', 'REJECTED', 'REVOKED', 'SUPERSEDED', 'EXPIRED', 'EXTENDED', 'REQUESTED', 'WITHDRAWN',
         'CANCELLED', 'STALE', 'PURGED', 'OTHER'];
     /** 開いているのに今は使えない理由のうち、画面に名前を持つもの（それ以外は「その他」）。 */
     const EFFECTIVE_REASONS = ['snapshot.stale', 'master.closed', 'signoff.window.closed', 'evaluation.unverifiable',
         'property.disabled', 'source.missing', 'runtime.unverifiable', 'nf05.boot.readFailed', 'nf05.boot.closed',
-        'nf05.boot.unverifiable', 'nf05.boot.safetyNet', 'nf05.boot.notRestarted', 'overlay', 'state', 'parent', 'other'];
+        'nf05.boot.unverifiable', 'nf05.boot.safetyNet', 'nf05.boot.superseded', 'nf05.boot.notRestarted', 'overlay', 'state',
+        'parent', 'other'];
     /**
      * 署名・組の確認・却下・取下げ・取消しの dialog の題と本文の key（操作ごとの完全な key。接頭辞に変数を連結しないため、
      * ComposedMessageKeyCoverageTest が key の有無を確かめられる）。
@@ -1208,24 +1210,47 @@ const FeatureEnablement = (function () {
         return e.subjectId ? '#' + e.subjectId : '-';
     }
 
-    /** 設定の変更の履歴（JSON。値・増減。読めなければ空）。理由は履歴の reason。 */
-    function settingChangeText(key, detail) {
-        let change = null;
+    /** 履歴の本文（JSON。読めなければ null）。 */
+    function eventDetail(detail) {
         try {
-            change = JSON.parse(detail);
+            return JSON.parse(detail);
         } catch (e) {
-            return '-';
+            return null;
         }
+    }
+
+    /** 複数の行に分けた本文の何番目か（1行だけなら何も付けない）。 */
+    function partText(detail) {
+        return detail.parts > 1 ? ' ' + t('featureEnablement.event.part', detail.part, detail.parts) : '';
+    }
+
+    /** 開いた時に確かめた接続の内容（項目ごとに1行）。 */
+    function configurationText(detail) {
+        const content = eventDetail(detail);
+        if (!content || !content.items) return '-';
+        return Object.keys(content.items).map(function (key) {
+            const values = content.items[key] || [];
+            return t('featureEnablement.configItem.' + key) + ': ' + (values.length
+                ? values.join(t('featureEnablement.listSeparator')) : t('featureEnablement.configItemEmpty'));
+        }).join('\n') + partText(content);
+    }
+
+    /** 設定の変更の履歴（変更前・変更後、または名単の増減。理由は履歴の reason）。 */
+    function settingChangeText(key, detail) {
+        const change = eventDetail(detail);
+        if (!change) return '-';
         if (change.before !== undefined || change.after !== undefined) {
             return settingText(key, change.before) + ' → ' + settingText(key, change.after);
         }
-        if (change.added !== undefined) {
-            return t('featureEnablement.setting.codesDiff', change.added || '-', change.removed || '-');
-        }
-        return t('featureEnablement.setting.codes', change.beforeCount) + ' → ' + t('featureEnablement.setting.codes', change.afterCount);
+        const items = change.items || {};
+        const list = function (codes) {
+            return codes && codes.length ? codes.join(t('featureEnablement.listSeparator')) : '-';
+        };
+        return t('featureEnablement.setting.codesDiff', list(items.added), list(items.removed)) + partText(change);
     }
 
     function eventTransition(e) {
+        if (e.eventType === 'OPENED_CONFIGURATION') return configurationText(e.detail);
         if (e.subjectType === 'SETTING' && e.detail) return settingChangeText(e.subjectKey, e.detail);
         if (e.subjectType !== 'FEATURE' && e.subjectType !== 'SUBGATE') return '-';
         const from = e.fromState ? label('featureEnablement.state.', e.fromState) : '-';
@@ -1246,7 +1271,7 @@ const FeatureEnablement = (function () {
             const type = EVENT_TYPES.indexOf(e.eventType) >= 0 ? e.eventType : 'OTHER';
             return '<tr><td class="ps-3 small">' + dateTime(e.occurredAt) + '</td><td>' + esc(label('featureEnablement.subject.',
                     e.subjectType)) + '</td><td>' + esc(eventSubject(e)) + '</td><td>' + esc(t('featureEnablement.eventType.' + type))
-                + '</td><td class="small">' + esc(eventTransition(e)) + '</td><td class="small">'
+                + '</td><td class="small text-break" style="white-space: pre-line">' + esc(eventTransition(e)) + '</td><td class="small">'
                 + eventReasonHtml(e) + '</td><td class="small">'
                 + esc(e.actorUserId ? t('featureEnablement.actor.user', e.actorUserId) : t('featureEnablement.actor.system')) + '</td></tr>';
         }).join('') : '<tr><td colspan="7" class="text-center text-muted py-4">' + esc(t('featureEnablement.empty')) + '</td></tr>');

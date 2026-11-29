@@ -182,8 +182,15 @@ public class FeatureEnablementEvaluationService {
 
     private void evaluateOpen(Feature feature, FeatureEvaluationContext.Purpose purpose, boolean startup) {
         FeatureEnablementSnapshot snapshot = holder.get();
-        FeatureEvaluation evaluation = registry.evaluate(feature, new FeatureEvaluationContext(tenant.tenantId(),
-                FeatureEvaluationContext.businessDate(clock), clock, snapshot, purpose, Set.of(), true));
+        FeatureEvaluationContext context = new FeatureEvaluationContext(tenant.tenantId(),
+                FeatureEvaluationContext.businessDate(clock), clock, snapshot, purpose, Set.of(), true);
+        if (registry.judgedElsewhere(feature, context)) {
+            // 別の内容で開き直される前に起動した旧い process: 共有の開放状態を変えず、自分の実効値だけを閉じる（P3-9）
+            log.info("[機能の開放] この process の起動の後に別の内容で開き直されたため、条件の判定を他の process に任せます: feature={}",
+                    feature.name());
+            return;
+        }
+        FeatureEvaluation evaluation = registry.evaluate(feature, context);
         FeatureEnablementEvaluationResults store = results;
         if (store != null) {
             store.record(evaluation);
