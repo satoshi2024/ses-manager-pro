@@ -14,8 +14,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 class MigratorInputTest {
 
     private static final Set<String> ACCEPTED = Set.of(MigratorEnvironment.URL, MigratorEnvironment.USER,
-            MigratorEnvironment.PASSWORD, MigratorEnvironment.EXPECTED_HOST, MigratorEnvironment.EXPECTED_SCHEMA,
-            MigratorEnvironment.ADMIN_HASH, MigratorEnvironment.ADMIN_PASSWORD);
+            MigratorEnvironment.PASSWORD, MigratorEnvironment.ADMIN_HASH, MigratorEnvironment.ADMIN_PASSWORD);
 
     @Test
     void 命令と引数を読む() throws Exception {
@@ -64,7 +63,6 @@ class MigratorInputTest {
 
         assertThat(environment.required(MigratorEnvironment.URL)).isEqualTo("u");
         assertThat(environment.optional(MigratorEnvironment.ADMIN_PASSWORD)).as("空白だけの値は無いものとして扱う").isNull();
-        assertThat(environment.present(MigratorEnvironment.ADMIN_PASSWORD)).isTrue();
     }
 
     @ParameterizedTest
@@ -72,7 +70,7 @@ class MigratorInputTest {
             "FLYWAY_LOCATIONS", "FLYWAY_BASELINE_ON_MIGRATE", "FLYWAY_PLACEHOLDERS_OTHER", "FLYWAY_CONFIG_FILES",
             "flyway_locations", "flyway.locations", "SPRING_PROFILES_ACTIVE", "SPRING_FLYWAY_ENABLED", "spring.profiles.active",
             "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH", "LOADER_PATH", "LOADER_MAIN", "loader.path",
-            "loader_path", "LOGGING_LEVEL_ROOT", "LOGBACK_CONFIGURATIONFILE", "logging.level.root",
+            "loader_path", "EXPECTED_DB_HOST", "EXPECTED_SCHEMA", "LOGGING_LEVEL_ROOT", "LOGBACK_CONFIGURATIONFILE", "logging.level.root",
             // 知っている名前でも、この命令が使わないものは拒む
             "APP_DB_PASSWORD"})
     void 動きを変え得る環境変数は在るだけで終了code2で拒み値を出さない(String name) {
@@ -82,6 +80,21 @@ class MigratorInputTest {
         assertThat(failure).as(name).isNotNull();
         assertThat(failure.exit()).isEqualTo(MigratorExit.USAGE);
         assertThat(failure.getMessage()).contains(name).doesNotContain("secret-value");
+    }
+
+    /** 短い password は、出力から消す処理が証拠の行まで壊す。 */
+    @Test
+    void 接続のpasswordは12文字以上だけを受け付け値を出さない() throws Exception {
+        String shortest = "Abcdef123456";
+        assertThat(MigratorEnvironment.checked(Map.of(MigratorEnvironment.PASSWORD, shortest), ACCEPTED)
+                .requiredPassword(MigratorEnvironment.PASSWORD)).isEqualTo(shortest);
+        for (String value : new String[]{"ses", "Abcdef12345", ""}) {
+            MigratorException failure = catchThrowableOfType(() -> MigratorEnvironment.checked(
+                    Map.of(MigratorEnvironment.PASSWORD, value), ACCEPTED).requiredPassword(MigratorEnvironment.PASSWORD), MigratorException.class);
+            assertThat(failure.exit()).isEqualTo(MigratorExit.USAGE);
+            assertThat(failure.getMessage()).contains(MigratorEnvironment.PASSWORD);
+            assertThat(value.isEmpty() || !failure.getMessage().contains(value)).isTrue();
+        }
     }
 
     @Test

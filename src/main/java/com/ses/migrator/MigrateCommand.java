@@ -25,7 +25,8 @@ final class MigrateCommand implements MigratorCommand {
 
     @Override
     public Set<String> options() {
-        return Set.of(MigrationMode.OPTION, MigrationMode.FROM_VERSION, SchemaVerification.AppUser.OPTION);
+        return Set.of(MigrationMode.OPTION, MigrationMode.FROM_VERSION, JdbcTarget.EXPECT_HOST, JdbcTarget.EXPECT_SCHEMA,
+                SchemaVerification.AppUser.OPTION);
     }
 
     @Override
@@ -50,11 +51,9 @@ final class MigrateCommand implements MigratorCommand {
         evidence.mode(mode.word());
         String fromVersion = mode.fromVersion(context.arguments());
 
-        JdbcTarget target = JdbcTarget.parse(environment.required(MigratorEnvironment.URL),
-                environment.required(MigratorEnvironment.EXPECTED_HOST), environment.required(MigratorEnvironment.EXPECTED_SCHEMA));
-        context.redactor().register(target.trustStorePassword());
+        JdbcTarget target = JdbcTarget.of(context);
         String user = environment.required(MigratorEnvironment.USER);
-        String password = environment.required(MigratorEnvironment.PASSWORD);
+        String password = environment.requiredPassword(MigratorEnvironment.PASSWORD);
         SchemaVerification.AppUser app = SchemaVerification.AppUser.of(context, user);
         AdminInitialPassword admin = AdminInitialPassword.fromEnvironment(environment, context.redactor());
         if (admin == null && mode == MigrationMode.FRESH) {

@@ -10,6 +10,9 @@ import java.util.TreeSet;
  * 環境変数。値を使う名前を決め、それ以外で動きを変え得る名前（Flyway・Spring・JVM・起動用の launcher・log）を1つでも見つければ
  * {@link MigratorExit#USAGE} で拒む。Flyway の {@code envVars()} は使わない（未知の {@code FLYWAY_*} が設定 file の値を黙って
  * 上書きするのを防ぐ）。message に値を出さない。
+ *
+ * <p>接続するつもりの host と schema は環境変数ではなく引数（{@code --expect-host}・{@code --expect-schema}）で受ける。接続の URL と同じ
+ * task definition に書くと、丸ごと貼り間違えた時に両方が一緒に間違い、照合の意味が無くなるため。</p>
  */
 final class MigratorEnvironment {
 
@@ -20,23 +23,23 @@ final class MigratorEnvironment {
     static final String ADMIN_HASH = "FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH";
     /** 初期管理者の password の平文（Secrets Manager から渡す）。 */
     static final String ADMIN_PASSWORD = "ADMIN_INITIAL_PASSWORD";
-    static final String EXPECTED_HOST = "EXPECTED_DB_HOST";
-    static final String EXPECTED_SCHEMA = "EXPECTED_SCHEMA";
     /** app 用の DB の利用者の password（{@code --app-user} を渡した時だけ）。 */
     static final String APP_PASSWORD = "APP_DB_PASSWORD";
     /** 実行した image の digest（任意。image の中からは確かめられないので、証拠に「検証できない値」として写すだけ）。 */
     static final String IMAGE_DIGEST = "SES_MIGRATOR_IMAGE_DIGEST";
 
     /** 接続に使う名前。 */
-    static final Set<String> CONNECTION = Set.of(URL, USER, PASSWORD, EXPECTED_HOST, EXPECTED_SCHEMA);
+    static final Set<String> CONNECTION = Set.of(URL, USER, PASSWORD);
+    /** 接続の password の下限（短い値は、出力から消す処理が証拠の行まで壊すため）。 */
+    static final int MIN_PASSWORD_LENGTH = 12;
 
-    private static final Set<String> KNOWN = Set.of(URL, USER, PASSWORD, ADMIN_HASH, ADMIN_PASSWORD, EXPECTED_HOST,
-            EXPECTED_SCHEMA, APP_PASSWORD, IMAGE_DIGEST);
+    private static final Set<String> KNOWN =
+            Set.of(URL, USER, PASSWORD, ADMIN_HASH, ADMIN_PASSWORD, APP_PASSWORD, IMAGE_DIGEST);
     private static final Set<String> ALWAYS_ACCEPTED = Set.of(IMAGE_DIGEST);
 
-    /** 在るだけで拒む名前（JVM と起動用の launcher が、main の前に読むもの）。 */
-    private static final Set<String> REFUSED_NAMES =
-            Set.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH");
+    /** 在るだけで拒む名前（JVM と起動用の launcher が、main の前に読むものと、引数へ移した名前）。 */
+    private static final Set<String> REFUSED_NAMES = Set.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH",
+            "EXPECTED_DB_HOST", "EXPECTED_SCHEMA");
     /** 在るだけで拒む接頭辞。{@code FLYWAY_} は受け付ける名前だけを除く。 */
     private static final List<String> REFUSED_PREFIXES = List.of("FLYWAY_", "SPRING_", "LOADER_", "LOGGING_", "LOGBACK_");
 
@@ -65,7 +68,8 @@ final class MigratorEnvironment {
         }
         if (!refused.isEmpty()) {
             throw new MigratorException(MigratorExit.USAGE, "この命令で使わない環境変数があります。task definition から外してください: "
-                    + String.join("・", refused));
+                    + String.join("・", refused) + (refused.stream().anyMatch(name -> name.startsWith("EXPECTED_"))
+                    ? "（接続するつもりの DB は、引数 --expect-host と --expect-schema で渡します）" : ""));
         }
         return new MigratorEnvironment(values);
     }
@@ -82,14 +86,19 @@ final class MigratorEnvironment {
         return value;
     }
 
+    /** 接続の password。{@value #MIN_PASSWORD_LENGTH} 文字以上。 */
+    String requiredPassword(String name) throws MigratorException {
+        String value = required(name);
+        if (value.length() < MIN_PASSWORD_LENGTH) {
+            throw new MigratorException(MigratorExit.USAGE, "環境変数 " + name + " が短すぎます。DB の利用者の password は "
+                    + MIN_PASSWORD_LENGTH + " 文字以上の、無作為に生成した値にしてください");
+        }
+        return value;
+    }
+
     /** 任意の値。空（空白だけを含む）は無いものとして扱う。 */
     String optional(String name) {
         String value = values.get(name);
         return value == null || value.isBlank() ? null : value;
-    }
-
-    /** 名前が在るか（空の値でも在る）。 */
-    boolean present(String name) {
-        return values.containsKey(name);
     }
 }

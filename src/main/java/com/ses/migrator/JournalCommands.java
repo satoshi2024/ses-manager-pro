@@ -43,7 +43,8 @@ final class JournalCommands {
 
         @Override
         public Set<String> options() {
-            return Set.of(MigrationMode.OPTION, MigrationMode.FROM_VERSION, APP_SERVER_UUID);
+            return Set.of(MigrationMode.OPTION, MigrationMode.FROM_VERSION, JdbcTarget.EXPECT_HOST, JdbcTarget.EXPECT_SCHEMA,
+                    APP_SERVER_UUID);
         }
 
         @Override
@@ -111,7 +112,7 @@ final class JournalCommands {
 
         @Override
         public Set<String> options() {
-            return Set.of(MigrationMode.OPTION, APP_SERVER_UUID);
+            return Set.of(MigrationMode.OPTION, JdbcTarget.EXPECT_HOST, JdbcTarget.EXPECT_SCHEMA, APP_SERVER_UUID);
         }
 
         @Override
@@ -158,11 +159,9 @@ final class JournalCommands {
                 throw new MigratorException(MigratorExit.USAGE, "--" + APP_SERVER_UUID
                         + " は、業務の DB の migrate か verify の証拠に出る server.serverUuid の値です");
             }
-            JdbcTarget target = JdbcTarget.parse(environment.required(MigratorEnvironment.URL),
-                    environment.required(MigratorEnvironment.EXPECTED_HOST), environment.required(MigratorEnvironment.EXPECTED_SCHEMA));
-            context.redactor().register(target.trustStorePassword());
+            JdbcTarget target = JdbcTarget.of(context);
             return new Access(target, environment.required(MigratorEnvironment.USER),
-                    environment.required(MigratorEnvironment.PASSWORD), uuid, context.evidence());
+                    environment.requiredPassword(MigratorEnvironment.PASSWORD), uuid, context.evidence());
         }
 
         Connection open() throws MigratorException {

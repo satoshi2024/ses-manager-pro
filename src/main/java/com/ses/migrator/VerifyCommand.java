@@ -14,7 +14,7 @@ final class VerifyCommand implements MigratorCommand {
 
     @Override
     public Set<String> options() {
-        return Set.of(MigrationMode.OPTION, SchemaVerification.AppUser.OPTION);
+        return Set.of(MigrationMode.OPTION, JdbcTarget.EXPECT_HOST, JdbcTarget.EXPECT_SCHEMA, SchemaVerification.AppUser.OPTION);
     }
 
     @Override
@@ -36,11 +36,9 @@ final class VerifyCommand implements MigratorCommand {
         MigratorEnvironment environment = context.environment();
         MigrationMode mode = MigrationMode.of(context.arguments());
         context.evidence().mode(mode.word());
-        JdbcTarget target = JdbcTarget.parse(environment.required(MigratorEnvironment.URL),
-                environment.required(MigratorEnvironment.EXPECTED_HOST), environment.required(MigratorEnvironment.EXPECTED_SCHEMA));
-        context.redactor().register(target.trustStorePassword());
+        JdbcTarget target = JdbcTarget.of(context);
         String user = environment.required(MigratorEnvironment.USER);
-        String password = environment.required(MigratorEnvironment.PASSWORD);
+        String password = environment.requiredPassword(MigratorEnvironment.PASSWORD);
         SchemaVerification.AppUser app = SchemaVerification.AppUser.of(context, user);
         new SchemaVerification(target, user, password, context.evidence()).verify(mode, app);
         return "事後の確認が全て合格しました";
