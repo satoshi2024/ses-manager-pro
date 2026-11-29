@@ -211,6 +211,7 @@ CREATE TABLE IF NOT EXISTS t_feature_enablement_event (
     correlation_id    VARCHAR(64)   NULL,
     generation        BIGINT        NOT NULL,
     occurred_at       DATETIME(6)   NOT NULL,
+    reason            VARCHAR(500)  NULL,
     PRIMARY KEY (id)
 );
 CREATE INDEX IF NOT EXISTS idx_fe_event_subject ON t_feature_enablement_event (tenant_id, subject_type, subject_key, id);

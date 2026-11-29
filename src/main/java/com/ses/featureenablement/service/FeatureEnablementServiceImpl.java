@@ -14,6 +14,7 @@ import com.ses.featureenablement.condition.FeatureOpenFingerprint;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.featureenablement.state.EnablementState;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
+import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import com.ses.mapper.FeatureEnablementStateMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -37,7 +38,10 @@ import java.util.regex.Pattern;
  *       条件は開く遷移の目的（{@code Purpose.OPEN}）で評価し、開く遷移の前提（NF05 outbound の {@code barrier.offRecorded}）も含む。
  *       NF05 は OPEN_PENDING_RESTART にし、確認画面に出した接続の内容の指紋（{@code config_fingerprint}）を行に残す（以後、配備の
  *       設定と合わなければ自動で閉じる。ENT-FE-C2）。</li>
- *   <li>閉鎖は管理者1名で版と理由の code が必須、子を AUTO_CLOSED(PARENT_CLOSED) にし、全ての管理者へ通知する。</li>
+ *   <li>閉鎖は管理者1名で版と理由の区分（code）が必須、自由記述の理由は任意。子を AUTO_CLOSED(PARENT_CLOSED) にし、全ての管理者へ通知
+ *       する。</li>
+ *   <li>開いた・閉じた理由は履歴の行（{@code t_feature_enablement_event.reason}）と監査に残る（開放状態の {@code open_reason} は最後の
+ *       1回だけ）。開くのを拒んだ時は、成り立たない条件の code を INFO log に1行残す（{@link FeatureConditionTrace}）。</li>
  *   <li>NF07 の行為者は privacy-admin（{@link FeatureEnablementActorPolicy#PRIVACY_ADMIN_RULE_ENABLED}）。権限の規則で、二人目の確認では
  *       ない。閉鎖の hook は {@link FeatureEnablementClosureHook}。</li>
  * </ul>
@@ -47,7 +51,6 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
 
     /** 閉鎖の理由の code の形（{@code closed_reason} は VARCHAR(64)。自由記述は書かない）。 */
     static final Pattern REASON_CODE = Pattern.compile("^[A-Z][A-Z0-9_]{0,63}$");
-    static final int REASON_TEXT_MAX = 500;
     /** 行の無い開放単位・設定の版（{@code FeatureEnablementSnapshot.UnitView} の CLOSED と同じ）。 */
     public static final int VERSION_NONE = -1;
 
@@ -56,17 +59,20 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
     private final FeatureConditionRegistry registry;
     private final FeatureEnablementCatalog catalog;
     private final FeatureEnablementStateMapper stateMapper;
+    private final FeatureEnablementStateSource stateSource;
     private final FeatureEnablementProperties properties;
 
     public FeatureEnablementServiceImpl(FeatureEnablementWriteSupport write, FeatureEnablementActorPolicy actorPolicy,
                                         FeatureConditionRegistry registry, FeatureEnablementCatalog catalog,
                                         FeatureEnablementStateMapper stateMapper,
+                                        FeatureEnablementStateSource stateSource,
                                         FeatureEnablementProperties properties) {
         this.write = write;
         this.actorPolicy = actorPolicy;
         this.registry = registry;
         this.catalog = catalog;
         this.stateMapper = stateMapper;
+        this.stateSource = stateSource;
         this.properties = properties;
     }
 
@@ -78,8 +84,9 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         FeatureEnablementActor checked = actorPolicy.requireActiveAdministrator(actor == null ? null : actor.userId());
         UnitDefinition unit = catalog.unit(feature);
         actorPolicy.requirePrivacyAdminIfRequired(unit.privacyUnit(), checked);
+        requireDatabaseSource();
         requireMasterAllowed();
-        String reason = requiredReason(command == null ? null : command.reason());
+        String reason = FeatureEnablementText.requiredReason(command == null ? null : command.reason());
         if (!command.acknowledged()) {
             throw BusinessException.of(400, "error.featureEnablement.acknowledgementRequired");
         }
@@ -111,11 +118,13 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
                         .equals(command.operationFingerprint())) {
             // 画面で確かめた内容と違う（失効の先行の閉鎖は commit する）
             write.finish(context);
-            return FeatureEnablementOpenResult.contentChanged();
+            return FeatureEnablementOpenResult.contentChanged(FeatureConditionTrace.record("open", feature,
+                    FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED.name(), evaluation));
         }
         if (!evaluation.openingAllowed() || (configured && configuration == null)) {
             write.finish(context);
-            return FeatureEnablementOpenResult.unsatisfied(evaluation.blocking());
+            return FeatureEnablementOpenResult.unsatisfied(evaluation.blocking(), FeatureConditionTrace.record("open",
+                    feature, FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED.name(), evaluation));
         }
 
         String newState = unit.restartRequired() ? EnablementState.OPEN_PENDING_RESTART.name()
@@ -156,13 +165,13 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
             rowId = row.getId();
         }
         write.event(context, "FEATURE", feature.name(), rowId, "OPENED", before.state().name(), newState, null,
-                evaluation.summary());
-        // 自由記述の理由は開放状態の行だけに置く（監査・履歴・log に入れない。design §11.4）
+                evaluation.summary(), reason);
         write.audit(context, "FEATURE_OPENED", rowId,
                 "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + before.state().name() + "\"}",
                 "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + newState + "\",\"operation\":\""
                         + command.operationFingerprint() + (configuration == null ? "" : "\",\"config\":\""
                         + configuration.value()) + "\"}");
+        write.auditReason(context, "FEATURE_OPENED_REASON", rowId, "feature", feature.name(), reason);
         context.markChanged(feature);
         write.finish(context);
         write.notifier().notifyAdministrators(unit.restartRequired() ? "openedPendingRestart" : "opened",
@@ -173,7 +182,7 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
 
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    public void close(Feature feature, int expectedVersion, String reason, FeatureEnablementActor actor) {
+    public void close(Feature feature, int expectedVersion, String reason, String note, FeatureEnablementActor actor) {
         requireFeature(feature);
         FeatureEnablementActor checked = actorPolicy.requireActiveAdministrator(actor == null ? null : actor.userId());
         actorPolicy.requirePrivacyAdminIfRequired(catalog.unit(feature).privacyUnit(), checked);
@@ -181,6 +190,7 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         if (!FeatureEnablementCatalog.MANUAL_CLOSE_REASONS.contains(reasonCode)) {
             throw BusinessException.of(400, "error.featureEnablement.reasonCodeInvalid");
         }
+        String noteText = FeatureEnablementText.optionalReason(note);
         FeatureEnablementWriteSupport.WriteContext context = write.begin(FeatureEnablementWriteSupport.Actor.of(checked));
         Set<Feature> affected = EnumSet.of(feature);
         affected.addAll(catalog.children(feature));
@@ -192,7 +202,7 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         if (current.version() != expectedVersion) {
             throw BusinessException.of(409, "error.featureEnablement.contentChanged");
         }
-        if (!write.closeUnit(context, feature, reasonCode, checked.userId())) {
+        if (!write.closeUnit(context, feature, reasonCode, checked.userId(), noteText)) {
             throw BusinessException.of(409, "error.featureEnablement.stateNotOpen");
         }
         write.finish(context);
@@ -217,6 +227,13 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
 
     // ---------------------------------------------------------------- helper
 
+    /** DB の源で開閉している時だけ開く（property の源では、書いても動きは変わらない）。 */
+    private void requireDatabaseSource() {
+        if (stateSource == null || !stateSource.database()) {
+            throw BusinessException.of(409, "error.featureEnablement.notDatabaseManaged");
+        }
+    }
+
     private void requireMasterAllowed() {
         if (properties == null || !properties.isAllowed()) {
             throw BusinessException.of(409, "error.featureEnablement.masterClosed");
@@ -235,18 +252,6 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         if (feature == null) {
             throw BusinessException.of(400, "error.featureEnablement.unknownUnit");
         }
-    }
-
-    /** 開く理由（必須。前後の空白を除いて 500 文字以内）。 */
-    static String requiredReason(String text) {
-        if (text == null || text.isBlank()) {
-            throw BusinessException.of(400, "error.featureEnablement.reasonRequired");
-        }
-        String value = text.trim();
-        if (value.length() > REASON_TEXT_MAX) {
-            throw BusinessException.of(400, "error.featureEnablement.reasonTooLong", REASON_TEXT_MAX);
-        }
-        return value;
     }
 
     /** 閉鎖の理由の code（必須。{@code closed_reason} は code の列で、自由記述を書かない）。 */

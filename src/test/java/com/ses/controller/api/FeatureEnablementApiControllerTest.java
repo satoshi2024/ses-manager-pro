@@ -120,6 +120,7 @@ class FeatureEnablementApiControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.unit.key").value("NF04"))
                 .andExpect(jsonPath("$.data.version").value(1))
+                .andExpect(jsonPath("$.data.state").value("OPEN"))
                 .andExpect(jsonPath("$.data.opened.openedBy").value(admin.userId()))
                 .andExpect(jsonPath("$.data.opened.reason").value("fixture"))
                 .andExpect(jsonPath("$.data.signOffs[0].status").value("CONFIRMED"));
@@ -333,7 +334,12 @@ class FeatureEnablementApiControllerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.data.kind").value("CONDITIONS_UNSATISFIED"))
                 .andExpect(jsonPath("$.data.conditions[0].guide").value("parent"))
-                .andExpect(jsonPath("$.data.conditions[0].guideUnit").value("NF03"));
+                .andExpect(jsonPath("$.data.conditions[0].guideUnit").value("NF03"))
+                .andExpect(jsonPath("$.data.conditions[0].guideScreen").value("units"))
+                .andExpect(result -> assertThat((String) com.jayway.jsonpath.JsonPath.read(result.getResponse()
+                        .getContentAsString(StandardCharsets.UTF_8), "$.data.reference"))
+                        .as("応答の番号は要求の correlation id（log から条件の code を追える）")
+                        .isEqualTo(result.getResponse().getHeader("X-Correlation-ID")));
 
         mockMvc.perform(post("/api/feature-enablement/units/NF03/open").with(as(admin, "管理者")).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(openBody(-1, fingerprint, "試験のため", true)))
@@ -355,7 +361,7 @@ class FeatureEnablementApiControllerTest {
                 .andExpect(status().isConflict());
         mockMvc.perform(post("/api/feature-enablement/units/NF03/close").with(as(otherAdmin, "管理者")).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"expectedVersion\":0,\"reason\":\"MANUAL_OTHER\"}"))
+                        .content("{\"expectedVersion\":0,\"reason\":\"MANUAL_OTHER\",\"note\":\"作業の切替えのため\"}"))
                 .andExpect(status().isOk());
         assertThat(fixture.state(Feature.NF03)).isEqualTo("MANUALLY_CLOSED");
         // 試験の transaction は commit しないので、snapshot を読み直す（本番では commit の後に読み直す）
@@ -364,7 +370,19 @@ class FeatureEnablementApiControllerTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("\"closedReasonKey\":\"MANUAL_OTHER\"")));
         mockMvc.perform(get("/api/feature-enablement/events").param("subjectType", "FEATURE").with(as(admin, "管理者")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.records[0].reasonKey").value("MANUAL_OTHER"));
+                .andExpect(jsonPath("$.data.records[0].reasonKey").value("MANUAL_OTHER"))
+                .andExpect(jsonPath("$.data.records[0].reason").value("作業の切替えのため"))
+                .andExpect(jsonPath("$.data.records[1].reason").value("試験のため"));
+        mockMvc.perform(get("/api/feature-enablement/units/NF03").with(as(admin, "管理者")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.state").value("MANUALLY_CLOSED"));
+        // 履歴の事象のうち閉鎖ではないものは、「足りなくなった」ではなく事象に合う区分で返す（P3-9）
+        jdbc.update("INSERT INTO t_feature_enablement_event (tenant_id, subject_type, subject_key, event_type, reason_code, "
+                + "actor_type, generation, occurred_at) VALUES ('default', 'FEATURE', 'NF03', 'EVALUATION_UNVERIFIABLE', "
+                + "'legalEntity.unverifiable', 'SYSTEM', 99, TIMESTAMP '2026-11-23 10:00:00')");
+        mockMvc.perform(get("/api/feature-enablement/events").param("subjectType", "FEATURE").with(as(admin, "管理者")))
+                .andExpect(jsonPath("$.data.records[0].reasonKey").value("UNVERIFIABLE"))
+                .andExpect(jsonPath("$.data.records[0].reasonGuide").value("legalEntityUnresolved"));
 
         // 申請の API は無い（開く操作は申請を経ない）
         for (String gone : List.of("/api/feature-enablement/requests", "/api/feature-enablement/requests/1/approve")) {

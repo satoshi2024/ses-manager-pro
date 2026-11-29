@@ -16,7 +16,7 @@ import java.util.TreeSet;
  * <ul>
  *   <li>NF02 の公開範囲（{@value FeatureEnablementCatalog#SETTING_NF02_VISIBLE_SINCE}）: offset 付き ISO-8601
  *       （{@code PortalServiceRequestVisibilityPolicy} の解釈と同じ）か未設定（{@code null}。portal 起票の問い合わせだけを見せる、最も狭い
- *       範囲）。</li>
+ *       範囲）。年は {@value #YEAR_MIN}〜{@value #YEAR_MAX}（DB が扱えない年を portal の照会へ渡さない）。</li>
  *   <li>NF06 の取り込みを許す元のシステム（{@value FeatureEnablementCatalog#SETTING_NF06_SOURCE_CODES}）: source code の名単
  *       （1〜50件。カンマか改行で区切る。小文字にそろえ、重複を除いて昇順のカンマ区切りで持つ）か未設定。NF06 が開いている間は空に
  *       できない（{@link #requiredWhileOpen}）。</li>
@@ -30,6 +30,9 @@ public final class FeatureEnablementSettingRules {
             FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES);
     /** 公開範囲の値の長さの上限。 */
     static final int VISIBLE_SINCE_MAX = 100;
+    /** 公開範囲の値の年の範囲（offset を含む値の年）。 */
+    static final int YEAR_MIN = 2000;
+    static final int YEAR_MAX = 2100;
 
     /** 値の種類（画面の入力と表示の形）。 */
     public enum Kind {
@@ -84,9 +87,10 @@ public final class FeatureEnablementSettingRules {
         throw BusinessException.of(400, "error.featureEnablement.settingUnknown");
     }
 
-    /** 設定の種類に合わせて値を正規化する（形が違えば 400。値そのものは返さない）。 */
+    /** 設定の種類に合わせて値を正規化する（形・使えない文字は 400。値そのものは返さない）。 */
     public static String normalize(String key, String value) {
-        return kind(key) == Kind.CODE_LIST ? normalizeCodes(value) : normalize(value);
+        String checked = FeatureEnablementText.checked(value);
+        return kind(key) == Kind.CODE_LIST ? normalizeCodes(checked) : normalize(checked);
     }
 
     /** 設定の種類に合わせた変更の向き。 */
@@ -175,9 +179,11 @@ public final class FeatureEnablementSettingRules {
         return to.toInstant().isAfter(from.toInstant()) ? Direction.NARROW : Direction.WIDEN;
     }
 
-    private static OffsetDateTime parse(String value) {
+    /** 公開範囲の値の日時（読めない・年の範囲外は null）。 */
+    public static OffsetDateTime parse(String value) {
         try {
-            return OffsetDateTime.parse(value);
+            OffsetDateTime parsed = OffsetDateTime.parse(value);
+            return parsed.getYear() < YEAR_MIN || parsed.getYear() > YEAR_MAX ? null : parsed;
         } catch (DateTimeParseException | NullPointerException invalid) {
             return null;
         }

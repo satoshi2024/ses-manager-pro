@@ -60,6 +60,7 @@ class FeatureEnablementSchemaContractTest {
         assertThat(recreated.keySet()).as("V204 が作り直す表").containsExactly("t_feature_enablement_state",
                 "t_feature_enablement_setting");
         mysql.putAll(recreated);
+        addEventReason(mysql.get("t_feature_enablement_event").columns());
         Map<String, BackupQuiesceSchemaContractTest.TableShape> h2 =
                 BackupQuiesceSchemaContractTest.parse(read(H2_VARIANT));
         Map<String, BackupQuiesceSchemaContractTest.TableShape> engineer =
@@ -101,6 +102,8 @@ class FeatureEnablementSchemaContractTest {
                 + "OR(OPENED_BYISNOTNULLANDOPENED_ATISNOTNULL))");
         assertThat(state.checks().keySet()).containsExactlyInAnyOrder("ck_fe_state_key", "ck_fe_state_value",
                 "ck_fe_state_open", "ck_fe_state_restart", "ck_fe_state_closed", "ck_fe_state_manual");
+        // ENT-FE-C1b: 開いた・閉じた・設定を変えた理由は履歴の行に残る（最後の1回で上書きしない）
+        assertThat(mysql.get("t_feature_enablement_event").columns().get("reason").type()).isEqualTo("VARCHAR(500)");
         BackupQuiesceSchemaContractTest.TableShape setting = mysql.get("t_feature_enablement_setting");
         assertThat(setting.foreignKeys()).isEmpty();
         assertThat(setting.checks().keySet()).containsExactly("ck_fe_setting_key");
@@ -155,6 +158,7 @@ class FeatureEnablementSchemaContractTest {
         String sql = withoutComments(read(V204));
         String upper = sql.toUpperCase(Locale.ROOT);
         List<String> order = List.of("INSERT INTO t_feature_enablement_generation", "INSERT INTO t_feature_enablement_event",
+                "ALTER TABLE t_feature_enablement_event",
                 "DROP TABLE t_feature_enablement_state;", "CREATE TABLE t_feature_enablement_state",
                 "ALTER TABLE t_feature_enablement_setting",
                 "RENAME TABLE t_feature_enablement_setting TO t_feature_enablement_setting_v203;",
@@ -166,7 +170,7 @@ class FeatureEnablementSchemaContractTest {
             assertThat(position).as("V204 の文の順: " + statement).isGreaterThan(previous);
             previous = position;
         }
-        assertThat(countMatches(sql, ";")).as("文は9件だけ").isEqualTo(order.size());
+        assertThat(countMatches(sql, ";")).as("文は10件だけ").isEqualTo(order.size());
         assertThat(sql).contains("'AUTO_CLOSED', s.state, 'AUTO_CLOSED',").contains("'SCHEMA_V204'")
                 .contains("WHERE s.state IN ('OPEN', 'OPEN_PENDING_RESTART')")
                 .contains("generation = t_feature_enablement_generation.generation + 1");
@@ -336,6 +340,16 @@ class FeatureEnablementSchemaContractTest {
 
     private static String withoutComments(String sql) {
         return Pattern.compile("--[^\\n]*").matcher(sql).replaceAll("");
+    }
+
+    /** V204 の履歴の列の追加を、V203 の定義に重ねる（表の末尾。{@code parse} は CREATE TABLE だけを読む）。 */
+    private static void addEventReason(Map<String, BackupQuiesceSchemaContractTest.Column> columns) throws Exception {
+        Matcher added = Pattern.compile("ALTER TABLE t_feature_enablement_event\\s+ADD COLUMN (\\w+) (VARCHAR\\(\\d+\\)) NULL "
+                + "COMMENT '[^']+';").matcher(withoutComments(read(V204)));
+        assertThat(added.find()).as("V204 は履歴に理由の列だけを足す").isTrue();
+        assertThat(columns.put(added.group(1), new BackupQuiesceSchemaContractTest.Column(added.group(2), true, null, false)))
+                .as("V203 に無い列").isNull();
+        assertThat(added.find()).isFalse();
     }
 
     private static int countMatches(String text, String regex) {

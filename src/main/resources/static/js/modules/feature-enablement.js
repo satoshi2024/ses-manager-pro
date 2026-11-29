@@ -4,7 +4,8 @@
  * - 開くのも閉じるのも設定を変えるのも管理者1名。開く前に「内容の確認」（条件の検査の結果・関係する設定の値）を読み直して見せ、理由と
  *   確認の印を付けて実行する。確かめた内容（版・操作の指紋）と違えば API が 409 を返すので、最新の内容を見せ直す。
  * - 画面は業務の言葉だけを出す。機能・条件・理由の key や code は出さず、区分（guide）ごとの文「何が足りないか」「誰が何をすればよいか」
- *   を出す（区分は API が返す。FeatureConditionGuide）。
+ *   を出す（区分は API が返す。FeatureConditionGuide）。直す画面の名前も API が返した key から出す（文に画面の名前を直接書かない）。
+ *   code の代わりに「システムの管理担当に伝える番号」を出し、管理担当が log から code を追う（FeatureConditionTrace）。
  * - 署名の tab は、署名を要する機能が残る間だけ使う。自分で登録した署名に確認の button を出さない。署名者の氏名は一覧に出さない。
  * - 規約: SES.csrf.header()、res.code === 200、Toast、Swal.fire。文字は全て esc() を通す（html に埋める値は text に限る）。
  */
@@ -19,8 +20,9 @@ const FeatureEnablement = (function () {
     const REVOKE_REASONS = ['DECISION_WITHDRAWN', 'DOCUMENT_ERROR', 'SECURITY_CONCERN', 'OTHER'];
     /** 履歴の事象のうち、画面に名前を持つもの（それ以外は「その他の記録」）。 */
     const EVENT_TYPES = ['OPENED', 'CLOSED', 'AUTO_CLOSED', 'RESTART_APPLIED', 'EVALUATION_UNVERIFIABLE',
-        'EVALUATION_RECOVERED', 'CHANGED', 'SUBGATE_OPENED', 'SUBGATE_CLOSED', 'REGISTERED', 'CONFIRMED', 'REJECTED',
-        'REVOKED', 'SUPERSEDED', 'EXPIRED', 'EXTENDED', 'REQUESTED', 'WITHDRAWN', 'CANCELLED', 'STALE', 'PURGED', 'OTHER'];
+        'EVALUATION_RECOVERED', 'BOOT_READ_FAILED', 'BOOT_UNVERIFIABLE', 'CHANGED', 'SUBGATE_OPENED', 'SUBGATE_CLOSED',
+        'REGISTERED', 'CONFIRMED', 'REJECTED', 'REVOKED', 'SUPERSEDED', 'EXPIRED', 'EXTENDED', 'REQUESTED', 'WITHDRAWN',
+        'CANCELLED', 'STALE', 'PURGED', 'OTHER'];
     /** 開いているのに今は使えない理由のうち、画面に名前を持つもの（それ以外は「その他」）。 */
     const EFFECTIVE_REASONS = ['snapshot.stale', 'master.closed', 'signoff.window.closed', 'evaluation.unverifiable',
         'property.disabled', 'source.missing', 'runtime.unverifiable', 'nf05.boot.readFailed', 'nf05.boot.closed',
@@ -85,7 +87,7 @@ const FeatureEnablement = (function () {
                     reject(res);
                 }
             }).fail(function (xhr) {
-                reject(xhr.responseJSON);
+                reject(failure(xhr));
             });
         });
     }
@@ -95,8 +97,15 @@ const FeatureEnablement = (function () {
         return Swal.fire(Object.assign({}, SES.swal.themeConfig(), options));
     }
 
+    /** 失敗した応答（システムの失敗は、管理担当が log から追える番号を添える）。 */
+    function failure(xhr) {
+        return xhr.status >= 500 ? Object.assign({}, xhr.responseJSON, {reference: xhr.getResponseHeader('X-Correlation-ID')})
+            : xhr.responseJSON;
+    }
+
     function failed(res) {
-        Toast.error((res && res.message) || t('featureEnablement.error.failed'));
+        const text = (res && res.message) || t('featureEnablement.error.failed');
+        Toast.error(res && res.reference ? text + ' ' + t('featureEnablement.reference', res.reference) : text);
     }
 
     function request(method, url, body) {
@@ -124,8 +133,8 @@ const FeatureEnablement = (function () {
                     reject(res);
                 }
             }).fail(function (xhr) {
-                failed(xhr.responseJSON);
-                reject(xhr.responseJSON);
+                failed(failure(xhr));
+                reject(failure(xhr));
             });
         });
     }
@@ -202,7 +211,8 @@ const FeatureEnablement = (function () {
                 return g.guide === check.guide && g.unit === (check.guideUnit || null) && g.advisory === advisory;
             });
             if (!group) {
-                group = {guide: check.guide, unit: check.guideUnit || null, advisory: advisory, status: 'SATISFIED', validUntil: null};
+                group = {guide: check.guide, unit: check.guideUnit || null, screen: check.guideScreen || null, advisory: advisory,
+                    status: 'SATISFIED', validUntil: null};
                 groups.push(group);
             }
             if (rank[check.status] > rank[group.status]) group.status = check.status;
@@ -214,12 +224,13 @@ const FeatureEnablement = (function () {
     /** 条件の文（何が足りないか・誰が何をすればよいか）。 */
     function conditionText(group) {
         const name = group.unit ? unitName(group.unit) : '';
+        const screen = group.screen ? t('featureEnablement.screen.' + group.screen) : '';
         if (group.status === 'UNVERIFIABLE') {
             return {missing: t('featureEnablement.condition.unverifiable'), action: t('featureEnablement.condition.unverifiableAction')};
         }
         return {
             missing: t('featureEnablement.conditionMissing.' + group.guide, name),
-            action: t('featureEnablement.conditionAction.' + group.guide, name)
+            action: t('featureEnablement.conditionAction.' + group.guide, name, screen)
         };
     }
 
@@ -246,6 +257,18 @@ const FeatureEnablement = (function () {
         return '<ul class="list-unstyled text-start mb-0">' + rows + '</ul>'
             + '<div class="small text-muted mt-1">' + esc(t('featureEnablement.condition.checkedAt')) + ' '
             + dateTime(localTime(evaluation.evaluatedAt)) + '</div>';
+    }
+
+    /** システムの管理担当に伝える番号（log の条件の code を追える番号。無ければ何も出さない）。 */
+    function referenceHtml(reference) {
+        return reference ? '<p class="small text-muted text-start mt-2 mb-0 text-break" data-fe-reference>'
+            + esc(t('featureEnablement.reference', reference)) + '</p>' : '';
+    }
+
+    /** 足りない条件がある時だけ、番号を出す。 */
+    function missingReferenceHtml(evaluation, reference) {
+        return groupedChecks(evaluation).some(function (group) { return group.status !== 'SATISFIED'; })
+            ? referenceHtml(reference) : '';
     }
 
     /** UTC の時刻を利用者の時刻で出す（読めなければそのまま）。 */
@@ -414,6 +437,7 @@ const FeatureEnablement = (function () {
                         ? '<p class="small text-muted">' + esc(t('featureEnablement.detail.openReason')) + ': ' + esc(detail.opened.reason)
                         + '</p>' : '') : '')
                 + '<h6>' + esc(t('featureEnablement.detail.conditions')) + '</h6>' + conditionsHtml(unit.lastEvaluation)
+                + referenceHtml(detail.reference)
                 + settingsHtml(detail.settings)
                 + (detail.children.length ? '<h6 class="mt-3">' + esc(t('featureEnablement.detail.children')) + '</h6>'
                     + childrenHtml(detail.children) : '')
@@ -444,6 +468,7 @@ const FeatureEnablement = (function () {
             + (preview.restartRequired ? '<p class="small text-warning text-start">'
                 + esc(t('featureEnablement.open.restartRequired')) + '</p>' : '')
             + '<h6 class="text-start">' + esc(t('featureEnablement.detail.conditions')) + '</h6>' + conditionsHtml(preview.evaluation)
+            + missingReferenceHtml(preview.evaluation, preview.reference)
             + configurationHtml(preview.configuration) + settingsHtml(preview.settings);
         if (!preview.allowed) {
             dialog({
@@ -525,7 +550,13 @@ const FeatureEnablement = (function () {
     function closeUnit(key) {
         // 閉鎖の警告（例: 二者確認を含む有効なテンプレートの件数）と、閉鎖に添える版は詳細の API から読む
         request('GET', API + '/units/' + encodeURIComponent(key)).then(function (detail) {
-            confirmClose(key, detail);
+            const shown = unitOf(key);
+            if (shown && detail.state !== shown.state) {
+                // 一覧に見せている状態と DB の状態が違う（別の管理者が先に変えた等）: 読み直した内容を見てからやり直す
+                Toast.error(t('featureEnablement.close.stateChanged'));
+                return loadUnits();
+            }
+            return confirmClose(key, detail);
         }).catch(function () {});
     }
 
@@ -543,10 +574,13 @@ const FeatureEnablement = (function () {
         });
         dialog({
             titleText: t('featureEnablement.confirm.close.title', unitName(key)),
-            text: t('featureEnablement.confirm.close.text')
+            html: '<p>' + esc(t('featureEnablement.confirm.close.text')
                 + (openChildren.length ? ' ' + t('featureEnablement.confirm.close.children',
                     openChildren.map(unitName).join(t('featureEnablement.listSeparator'))) : '')
-                + (warningText ? ' ' + warningText : ''),
+                + (warningText ? ' ' + warningText : '')) + '</p><div class="text-start"><label class="form-label small" for="feCloseNote">'
+                + esc(t('featureEnablement.field.closeNote')) + '</label><textarea id="feCloseNote" rows="2" maxlength="' + REASON_MAX
+                + '" class="form-control"></textarea><div class="form-text">' + esc(t('featureEnablement.field.noPersonalData'))
+                + '</div></div>',
             icon: 'warning',
             input: 'select',
             inputOptions: options,
@@ -557,11 +591,14 @@ const FeatureEnablement = (function () {
             cancelButtonText: t('featureEnablement.btn.cancel'),
             inputValidator: function (value) {
                 return value ? undefined : t('featureEnablement.field.reasonCode');
+            },
+            preConfirm: function (value) {
+                return {reason: value, note: ($('#feCloseNote').val() || '').trim() || null};
             }
         }).then(function (result) {
             if (!result.isConfirmed) return;
             request('POST', API + '/units/' + encodeURIComponent(key) + '/close',
-                {expectedVersion: detail.version, reason: result.value}).then(function () {
+                {expectedVersion: detail.version, reason: result.value.reason, note: result.value.note}).then(function () {
                 Toast.success(t('featureEnablement.toast.closed'));
             }).catch(function () {}).then(reloadViews);
         });
@@ -611,9 +648,9 @@ const FeatureEnablement = (function () {
             return;
         }
         body.html(state.settings.map(function (s) {
-            const changeButton = masterClosed() ? '' : button('settingChange', s.key, 'btn-primary',
+            const changeButton = masterClosed() || !s.effective ? '' : button('settingChange', s.key, 'btn-primary',
                 'featureEnablement.btn.changeSetting');
-            // property の源（dev の既定）では変えても portal は配備の設定の値のまま（復審 rb-fe-b P3-5）
+            // property の源（dev の既定）では配備の設定の値で動くため、ここでは変えられない（API も 409）
             const notEffective = s.effective ? '' : '<div class="small text-warning mt-1">'
                 + esc(t('featureEnablement.setting.notEffective')) + '</div>';
             return '<tr><td class="ps-3"><div>' + esc(t('featureEnablement.setting.label.' + s.key)) + '</div>'
@@ -1168,7 +1205,7 @@ const FeatureEnablement = (function () {
         return e.subjectId ? '#' + e.subjectId : '-';
     }
 
-    /** 設定の変更の履歴（JSON。値・増減・理由。読めなければ空）。 */
+    /** 設定の変更の履歴（JSON。値・増減。読めなければ空）。理由は履歴の reason。 */
     function settingChangeText(key, detail) {
         let change = null;
         try {
@@ -1176,15 +1213,13 @@ const FeatureEnablement = (function () {
         } catch (e) {
             return '-';
         }
-        let text;
         if (change.before !== undefined || change.after !== undefined) {
-            text = settingText(key, change.before) + ' → ' + settingText(key, change.after);
-        } else if (change.added !== undefined) {
-            text = t('featureEnablement.setting.codesDiff', change.added || '-', change.removed || '-');
-        } else {
-            text = t('featureEnablement.setting.codes', change.beforeCount) + ' → ' + t('featureEnablement.setting.codes', change.afterCount);
+            return settingText(key, change.before) + ' → ' + settingText(key, change.after);
         }
-        return change.reason ? text + ' ' + t('featureEnablement.setting.changeReason', change.reason) : text;
+        if (change.added !== undefined) {
+            return t('featureEnablement.setting.codesDiff', change.added || '-', change.removed || '-');
+        }
+        return t('featureEnablement.setting.codes', change.beforeCount) + ' → ' + t('featureEnablement.setting.codes', change.afterCount);
     }
 
     function eventTransition(e) {
@@ -1192,6 +1227,13 @@ const FeatureEnablement = (function () {
         if (e.subjectType !== 'FEATURE' && e.subjectType !== 'SUBGATE') return '-';
         const from = e.fromState ? label('featureEnablement.state.', e.fromState) : '-';
         return from + ' → ' + (e.toState ? label('featureEnablement.state.', e.toState) : '-');
+    }
+
+    /** 履歴の理由（区分の文と、管理者が書いた理由）。 */
+    function eventReasonHtml(e) {
+        return [closedReasonText(e.reasonKey, e.reasonGuide), e.reason || ''].filter(Boolean).map(function (text) {
+            return '<div class="text-break" style="white-space: pre-line">' + esc(text) + '</div>';
+        }).join('');
     }
 
     function renderEvents(data) {
@@ -1202,7 +1244,7 @@ const FeatureEnablement = (function () {
             return '<tr><td class="ps-3 small">' + dateTime(e.occurredAt) + '</td><td>' + esc(label('featureEnablement.subject.',
                     e.subjectType)) + '</td><td>' + esc(eventSubject(e)) + '</td><td>' + esc(t('featureEnablement.eventType.' + type))
                 + '</td><td class="small">' + esc(eventTransition(e)) + '</td><td class="small">'
-                + esc(closedReasonText(e.reasonKey, e.reasonGuide)) + '</td><td class="small">'
+                + eventReasonHtml(e) + '</td><td class="small">'
                 + esc(e.actorUserId ? t('featureEnablement.actor.user', e.actorUserId) : t('featureEnablement.actor.system')) + '</td></tr>';
         }).join('') : '<tr><td colspan="7" class="text-center text-muted py-4">' + esc(t('featureEnablement.empty')) + '</td></tr>');
         renderPager('#featureEnablementEventsPager', data);

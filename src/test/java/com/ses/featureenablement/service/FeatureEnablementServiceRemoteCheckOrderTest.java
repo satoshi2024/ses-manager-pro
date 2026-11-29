@@ -63,12 +63,14 @@ class FeatureEnablementServiceRemoteCheckOrderTest {
     private final FeatureEvaluation unsatisfied = new FeatureEvaluation(Feature.NF04, FeatureEvaluationContext.Purpose.OPEN,
             List.of(FeatureConditionCheck.unsatisfied("fixture.unsatisfied", FeatureConditionCheck.Category.AUTO, false)),
             NOW);
+    private final FeatureEnablementStateSource databaseSource = mock(FeatureEnablementStateSource.class);
     private FeatureEnablementServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new FeatureEnablementServiceImpl(write, actorPolicy, registry, catalog,
-                mock(FeatureEnablementStateMapper.class), new FeatureEnablementProperties());
+                mock(FeatureEnablementStateMapper.class), databaseSource, new FeatureEnablementProperties());
+        when(databaseSource.database()).thenReturn(true);
         when(actorPolicy.requireActiveAdministrator(any())).thenReturn(admin);
         when(write.begin(any())).thenReturn(context);
         when(write.clock()).thenReturn(Clock.fixed(NOW, ZoneOffset.UTC));
@@ -94,7 +96,7 @@ class FeatureEnablementServiceRemoteCheckOrderTest {
         order.verify(registry).evaluate(eq(Feature.NF04), argThat(evaluation -> !evaluation.remoteChecksAllowed()
                 && evaluation.purpose() == FeatureEvaluationContext.Purpose.OPEN && evaluation.snapshot() == snapshot));
         order.verify(write).finish(context);
-        verify(write, never()).event(any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(write, never()).event(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -106,9 +108,40 @@ class FeatureEnablementServiceRemoteCheckOrderTest {
             FeatureEnablementOpenResult result = service.open(Feature.NF04, stale, admin);
             assertThat(result.outcome()).as(stale.reason()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
             assertThat(result.failing()).isEmpty();
+            assertThat(result.reference()).as("拒んだ理由を log から追える番号").startsWith("corr-");
         }
-        verify(write, never()).event(any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(write, never()).event(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         verify(write, times(2)).finish(context);
+    }
+
+    /** ENT-FE-C1b（P3-4）: property の源では、確認の応答を持っていても開かない（外部への検査も lock もしない）。 */
+    @Test
+    void propertyの源では開く操作を409にし外部への検査もlockもしない() {
+        when(databaseSource.database()).thenReturn(false);
+        com.ses.common.exception.BusinessException rejected = org.assertj.core.api.Assertions.catchThrowableOfType(
+                () -> service.open(Feature.NF04, new FeatureEnablementOpenCommand(-1, FeatureOpenFingerprint.of(catalog,
+                        Feature.NF04, snapshot, unsatisfied), "property の源", true), admin),
+                com.ses.common.exception.BusinessException.class);
+        assertThat(rejected.getCode()).isEqualTo(409);
+        assertThat(rejected.getMessageKey()).isEqualTo("error.featureEnablement.notDatabaseManaged");
+        verify(registry, never()).refreshRemote(any());
+        verify(write, never()).begin(any());
+    }
+
+    /** ENT-FE-C1b（P3-7）: 開いている開放単位の内容の確認（開く遷移の前提を含む評価）は、一覧に出す最後の結果にしない。 */
+    @Test
+    void 開ける状態でない時の内容の確認は一覧に出す最後の結果に記録しない() {
+        FeatureEnablementEvaluationResults results = new FeatureEnablementEvaluationResults();
+        FeatureEnablementSnapshotLoader loader = mock(FeatureEnablementSnapshotLoader.class);
+        FeatureEnablementOpenPreviewService previews = new FeatureEnablementOpenPreviewService(actorPolicy, registry, catalog,
+                loader, databaseSource, results, FeatureEnablementTenant.fixed("default"),
+                new FeatureEnablementProperties(), Clock.fixed(NOW, ZoneOffset.UTC));
+        when(loader.load("default")).thenReturn(FeatureEnablementTestSnapshots.builder(NOW).open(Feature.NF04).build());
+        assertThat(previews.preview(Feature.NF04, admin).openable()).isFalse();
+        assertThat(results.latest(Feature.NF04)).isEmpty();
+        when(loader.load("default")).thenReturn(snapshot);
+        assertThat(previews.preview(Feature.NF04, admin).openable()).isTrue();
+        assertThat(results.latest(Feature.NF04)).contains(unsatisfied);
     }
 
     @Test

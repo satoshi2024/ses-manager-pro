@@ -64,6 +64,14 @@ class FeatureEnablementSettingChangeH2Test {
     @Autowired
     private FeatureEnablementOpenPreviewService previews;
     @Autowired
+    private FeatureEnablementWriteSupport write;
+    @Autowired
+    private FeatureEnablementActorPolicy actorPolicy;
+    @Autowired
+    private com.ses.mapper.FeatureEnablementSettingMapper settingMapper;
+    @Autowired
+    private com.ses.mapper.FeatureEnablementStateMapper stateMapper;
+    @Autowired
     private FeatureEnablementEvaluationService evaluation;
     @Autowired
     private FeatureEnablementStateSource stateSource;
@@ -138,7 +146,10 @@ class FeatureEnablementSettingChangeH2Test {
         assertThat(row.get("CHANGED_AT")).isNotNull();
         assertThat(jdbc.queryForObject("SELECT condition_summary FROM t_feature_enablement_event WHERE tenant_id = 'default' "
                 + "AND subject_type = 'SETTING' AND event_type = 'CHANGED'", String.class))
-                .isEqualTo("{\"before\":null,\"after\":\"" + V1 + "\",\"reason\":\"" + REASON + "\"}");
+                .isEqualTo("{\"before\":null,\"after\":\"" + V1 + "\"}");
+        assertThat(jdbc.queryForObject("SELECT reason FROM t_feature_enablement_event WHERE tenant_id = 'default' "
+                + "AND subject_type = 'SETTING' AND event_type = 'CHANGED'", String.class)).as("理由は履歴の列に残す")
+                .isEqualTo(REASON);
         assertThat(jdbc.queryForMap("SELECT before_state, after_state FROM t_audit_log WHERE application_code = "
                 + "'FEATURE_SETTING_REASON' AND method = 'FEAT_EN'")).as("理由も監査に残す")
                 .containsEntry("BEFORE_STATE", "{\"setting\":\"" + KEY + "\",\"part\":\"1/1\"}")
@@ -151,7 +162,8 @@ class FeatureEnablementSettingChangeH2Test {
             assertThat(FeatureEnablementH2Fixture.countNotices(recipient.userId(), "settingChanged")).isEqualTo(1);
         }
         assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().equals("settingChanged"))
-                .singleElement().satisfies(notice -> assertThat(notice.args()[2]).as("変更後の値").isEqualTo(V1))
+                .singleElement().satisfies(notice -> assertThat(notice.args()[2]).as("変更後の値（日本時間の読める形）")
+                        .isEqualTo(FeatureEnablementNotifier.text("featureEnablement.setting.jst", "2027-04-01 00:00")))
                 .satisfies(notice -> assertThat(notice.args()[3]).as("理由").isEqualTo(REASON));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = 'default'",
                 Long.class)).as("申請の行を作らない").isZero();
@@ -189,6 +201,23 @@ class FeatureEnablementSettingChangeH2Test {
                 "error.featureEnablement.reasonRequired");
         assertRejected(() -> settingChanges.change(KEY, V1, -1, "あ".repeat(501), true, admin), 400,
                 "error.featureEnablement.reasonTooLong");
+        // DB が扱えない年を portal の照会へ渡さない（年の範囲。ENT-FE-C1b の P3-3）
+        for (String year : List.of("+999999999-12-31T23:59:59+09:00", "1999-12-31T23:59:59+09:00",
+                "2101-01-01T00:00:00+09:00", "-0001-01-01T00:00:00Z")) {
+            assertRejected(() -> settingChanges.change(KEY, year, -1, REASON, true, admin), 400,
+                    "error.featureEnablement.settingValueInvalid");
+            assertThat(FeatureEnablementSettingRules.readable(year)).as(year).isFalse();
+        }
+        for (String year : List.of("2000-01-01T00:00:00+09:00", "2100-12-31T23:59:59+09:00")) {
+            assertThat(settingChanges.preview(KEY, year, admin).after()).isEqualTo(year);
+        }
+        // 値と理由の使えない文字（零幅・双方向・制御文字。P3-2）
+        for (String invalid : List.of(V1 + "\u200B", "\u202E" + V1, V1 + "\u0000")) {
+            assertRejected(() -> settingChanges.preview(KEY, invalid, admin), 400,
+                    "error.featureEnablement.textInvalidCharacter");
+        }
+        assertRejected(() -> settingChanges.change(KEY, V1, -1, "理由\u2069", true, admin), 400,
+                "error.featureEnablement.textInvalidCharacter");
         // V204 の CHECK が許す NF07 の key も、変更の規則が無い間は変えられない
         for (String key : List.of("nf02.other", "nf07.dsar.due-days")) {
             assertRejected(() -> settingChanges.change(key, V1, -1, REASON, true, admin), 400,
@@ -197,6 +226,7 @@ class FeatureEnablementSettingChangeH2Test {
         FeatureEnablementActor sales = fixture.user("営業");
         assertRejected(() -> settingChanges.change(KEY, V1, -1, REASON, true, sales), 403,
                 FeatureEnablementActorPolicy.ACTOR_NOT_ALLOWED);
+        assertRejected(() -> settingChanges.preview(KEY, V1, sales), 403, FeatureEnablementActorPolicy.ACTOR_NOT_ALLOWED);
         properties.setAllowed(false);
         assertRejected(() -> settingChanges.change(KEY, V1, -1, REASON, true, admin), 409, "error.featureEnablement.masterClosed");
         properties.setAllowed(true);
@@ -236,7 +266,7 @@ class FeatureEnablementSettingChangeH2Test {
         settingChanges.change(CODES, "crm-legacy", 0, REASON, true, other);
         assertThat(jdbc.queryForObject("SELECT condition_summary FROM t_feature_enablement_event WHERE subject_key = ? "
                 + "ORDER BY id DESC LIMIT 1", String.class, CODES)).isEqualTo("{\"before\":\"crm-legacy,sfa_2\",\"after\":"
-                + "\"crm-legacy\",\"reason\":\"" + REASON + "\"}");
+                + "\"crm-legacy\"}");
         assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().equals("settingChanged"))
                 .last().satisfies(notice -> {
                     assertThat(notice.args()[1]).isEqualTo("crm-legacy, sfa_2 (2)");
@@ -279,10 +309,8 @@ class FeatureEnablementSettingChangeH2Test {
         String reason = "\"引用符\"と改行\nを含む理由".repeat(25) + "終";
         String stored = reason.replace('\n', ' ');
         settingChanges.change(KEY, V1, -1, reason, true, admin);
-        com.fasterxml.jackson.databind.JsonNode detail = new com.fasterxml.jackson.databind.ObjectMapper().readTree(
-                jdbc.queryForObject("SELECT condition_summary FROM t_feature_enablement_event WHERE subject_type = 'SETTING'",
-                        String.class));
-        assertThat(detail.get("reason").asText()).isEqualTo(stored);
+        assertThat(jdbc.queryForObject("SELECT reason FROM t_feature_enablement_event WHERE subject_type = 'SETTING'",
+                String.class)).as("履歴は改行も含めて全文").isEqualTo(reason);
         List<String> parts = jdbc.queryForList("SELECT after_state FROM t_audit_log WHERE application_code = "
                 + "'FEATURE_SETTING_REASON' ORDER BY id", String.class);
         assertThat(String.join("", parts)).isEqualTo(stored);
@@ -290,22 +318,35 @@ class FeatureEnablementSettingChangeH2Test {
         assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().equals("settingChanged"))
                 .singleElement().satisfies(notice -> assertThat(String.valueOf(notice.args()[3])).hasSize(101).endsWith("…"));
 
-        String maxReason = "\"".repeat(500);
         String longCodes = String.join(",", java.util.stream.IntStream.rangeClosed(10, 59)
                 .mapToObj(i -> "a" + "b".repeat(61) + i).toList());
         String replaced = longCodes.replace("ab", "cb");
         assertThat(longCodes).hasSize(50 * 64 + 49);
         for (String[] change : new String[][]{{null, longCodes}, {longCodes, replaced}, {longCodes, longCodes + ",x"},
                 {"crm", "crm,sfa"}}) {
-            String text = FeatureEnablementSettingChangeService.eventDetail(CODES, change[0], change[1], maxReason);
+            String text = FeatureEnablementSettingChangeService.eventDetail(change[0], change[1]);
             assertThat(text).hasSizeLessThanOrEqualTo(2000);
-            assertThat(new com.fasterxml.jackson.databind.ObjectMapper().readTree(text).get("reason").asText())
-                    .isEqualTo(maxReason);
+            assertThat(new com.fasterxml.jackson.databind.ObjectMapper().readTree(text).isObject()).isTrue();
         }
-        assertThat(FeatureEnablementSettingChangeService.eventDetail(CODES, longCodes, longCodes + ",x", "理由"))
-                .isEqualTo("{\"added\":\"x\",\"removed\":\"\",\"reason\":\"理由\"}");
-        assertThat(FeatureEnablementSettingChangeService.eventDetail(CODES, longCodes, replaced, "理由"))
+        assertThat(FeatureEnablementSettingChangeService.eventDetail(longCodes, longCodes + ",x"))
+                .isEqualTo("{\"added\":\"x\",\"removed\":\"\"}");
+        assertThat(FeatureEnablementSettingChangeService.eventDetail(longCodes, replaced))
                 .contains("\"beforeSha256\":").contains("\"beforeCount\":50").contains("\"afterCount\":50");
+    }
+
+    /** ENT-FE-C1b（P3-4）: property の源では、変える前の確認も変更も 409（書いても動きが変わらない）。 */
+    @Test
+    void propertyの源では設定の確認も変更も拒む() {
+        FeatureEnablementStateSource propertySource = org.mockito.Mockito.mock(FeatureEnablementStateSource.class);
+        FeatureEnablementSettingChangeService local = new FeatureEnablementSettingChangeService(write, actorPolicy,
+                settingMapper, stateMapper, com.ses.featureenablement.state.FeatureEnablementTenant.fixed("default"),
+                properties, propertySource, catalog);
+        assertRejected(() -> local.preview(KEY, V1, admin), 409, "error.featureEnablement.notDatabaseManaged");
+        assertRejected(() -> local.change(KEY, V1, -1, REASON, true, admin), 409,
+                "error.featureEnablement.notDatabaseManaged");
+        assertThat(local.settings(admin)).allSatisfy(view -> assertThat(view.effective()).isFalse());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_setting WHERE tenant_id = 'default'",
+                Long.class)).isZero();
     }
 
     @Test

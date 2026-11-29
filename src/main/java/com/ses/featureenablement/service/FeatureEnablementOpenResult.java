@@ -12,8 +12,10 @@ import java.util.List;
  * @param state   開いた後の開放状態（{@code OPENED} の時。NF05 は {@code OPEN_PENDING_RESTART}）
  * @param version 開いた後の版（{@code OPENED} の時）
  * @param failing 成り立たない条件（{@code CONDITIONS_UNSATISFIED} の時）
+ * @param reference 開けなかった時の、log の条件の code を追える番号（{@link FeatureConditionTrace}。開いた時は null）
  */
-public record FeatureEnablementOpenResult(Outcome outcome, String state, int version, List<FeatureConditionCheck> failing) {
+public record FeatureEnablementOpenResult(Outcome outcome, String state, int version, List<FeatureConditionCheck> failing,
+                                          String reference) {
 
     public FeatureEnablementOpenResult {
         failing = failing == null ? List.of() : List.copyOf(failing);
@@ -39,15 +41,15 @@ public record FeatureEnablementOpenResult(Outcome outcome, String state, int ver
     }
 
     static FeatureEnablementOpenResult openedAs(String state, int version) {
-        return new FeatureEnablementOpenResult(Outcome.OPENED, state, version, List.of());
+        return new FeatureEnablementOpenResult(Outcome.OPENED, state, version, List.of(), null);
     }
 
-    static FeatureEnablementOpenResult contentChanged() {
-        return new FeatureEnablementOpenResult(Outcome.CONTENT_CHANGED, null, 0, List.of());
+    static FeatureEnablementOpenResult contentChanged(String reference) {
+        return new FeatureEnablementOpenResult(Outcome.CONTENT_CHANGED, null, 0, List.of(), reference);
     }
 
-    static FeatureEnablementOpenResult unsatisfied(List<FeatureConditionCheck> failing) {
-        return new FeatureEnablementOpenResult(Outcome.CONDITIONS_UNSATISFIED, null, 0, failing);
+    static FeatureEnablementOpenResult unsatisfied(List<FeatureConditionCheck> failing, String reference) {
+        return new FeatureEnablementOpenResult(Outcome.CONDITIONS_UNSATISFIED, null, 0, failing, reference);
     }
 
     public boolean opened() {

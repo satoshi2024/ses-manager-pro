@@ -234,6 +234,28 @@ class FeatureEnablementConditionSchedulerH2Test {
         assertThat(localOverlay.has(Feature.NF04, FeatureEnablementOverlay.AUTO_CLOSE_PENDING)).isFalse();
     }
 
+    /**
+     * ENT-FE-C1b（P3-6）: 自動閉鎖を書けない間に管理者が閉じて開き直した機能は、次の周期に、その時の判定ではなく書込み待ちの理由で一度
+     * 閉じる（閉じる側に倒す）。書込み待ちはそこで外れ、もう一度開けば、条件が成り立つ限り閉じない。
+     */
+    @Test
+    void 書込み待ちの間に閉じて開き直した機能は次の周期に旧い理由で一度閉じその後は閉じない() {
+        FeatureEnablementOverlay localOverlay = new FeatureEnablementOverlay();
+        FeatureEnablementEvaluationService local = local(null, service, localOverlay);
+        localOverlay.markAutoClosePending(Feature.NF10, "master.closed");
+        open(Feature.NF10);
+
+        local.evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
+        assertThat(fixture.state(Feature.NF10)).isEqualTo("AUTO_CLOSED");
+        assertThat(fixture.closedReason(Feature.NF10)).as("書込み待ちの時の理由").isEqualTo("master.closed");
+        assertThat(localOverlay.has(Feature.NF10, FeatureEnablementOverlay.AUTO_CLOSE_PENDING)).isFalse();
+
+        com.ses.featureenablement.FeatureEnablementOpening.open(previews, service, Feature.NF10, requester);
+        holder.reload();
+        local.evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
+        assertThat(fixture.state(Feature.NF10)).as("開き直した後は条件だけで判定する").isEqualTo("OPEN");
+    }
+
     @Test
     void 失効日の0時の後の最初の評価で閉じ日の始まりに署名をEXPIREDにして期限切れの申請を終える() {
         fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);

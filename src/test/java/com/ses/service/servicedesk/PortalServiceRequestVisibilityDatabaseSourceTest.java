@@ -106,6 +106,16 @@ class PortalServiceRequestVisibilityDatabaseSourceTest {
         assertThat(portalIds()).as("未設定へ戻した次の一覧から社内登録を出さない").containsExactly(portalRequest.getId());
     }
 
+    /** ENT-FE-C1b（P3-3）: DB を直接変えた扱えない年の値は、照会へ渡さず portal 起票だけにする（一覧を失敗させない）。 */
+    @Test
+    void 扱えない年の公開範囲はportal起票だけになり一覧は失敗しない() {
+        FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
+        fixture.settingDirectly(KEY, "-999999999-01-01T00:00:00+18:00", fixture.admin());
+        holder.reload();
+        assertThat(policy.visibleSince()).isEmpty();
+        assertThat(portalIds()).containsExactly(portalRequest.getId());
+    }
+
     private java.util.List<Long> portalIds() {
         Page<PortalServiceRequestDto> page = serviceRequestService.searchPortalRequests(1, 50, null, null, customer.getId());
         return page.getRecords().stream().map(PortalServiceRequestDto::getId).toList();

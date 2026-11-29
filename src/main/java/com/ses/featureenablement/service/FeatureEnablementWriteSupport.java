@@ -50,13 +50,17 @@ import java.util.UUID;
  *   <li>世代の行を lock した直後に同じ transaction の中で snapshot を読み直し（memory の snapshot を使わない。READ COMMITTED）、
  *       {@code openUntil} を過ぎた開いている開放単位を先に {@code AUTO_CLOSED(SIGN_OFF_EXPIRED)} にする（review P2-2 (b)）。</li>
  *   <li>遷移ごとに履歴（追記専用）・監査（{@code recordDomainEventRequired}。method {@code FEAT_EN}）・INFO log
- *       {@code FEATURE_ENABLEMENT_EVENT} を1件ずつ書く（氏名と自由記述を含めない）。監査の失敗は遷移ごと rollback する。</li>
+ *       {@code FEATURE_ENABLEMENT_EVENT} を1件ずつ書く（氏名を含めない）。監査の失敗は遷移ごと rollback する。管理者が書いた理由（開いた・
+ *       閉じた・設定を変えた）は履歴の {@code reason} を正とし、監査にも全文を残す（{@link #auditReason}）。log には入れない。</li>
  *   <li>何かを書いた transaction は世代を1つ上げ、commit の後に snapshot を読み直す。</li>
  * </ul>
  */
 @Slf4j
 @Component
 public class FeatureEnablementWriteSupport {
+
+    /** 監査の理由の1行の長さ（{@code t_audit_log.after_state} は VARCHAR(255)）。 */
+    static final int AUDIT_REASON_PART = 250;
 
     /** 監査の method（{@code t_audit_log.method} は VARCHAR(10)。{@code AuditLogMethodLengthGuardTest}）。 */
     public static final String AUDIT_METHOD = "FEAT_EN";
@@ -246,13 +250,19 @@ public class FeatureEnablementWriteSupport {
         return stateMapper.selectByKeyForUpdate(context.tenantId, feature.name());
     }
 
+    /** 自由記述の理由の無い閉鎖（自動閉鎖）。 */
+    public boolean closeUnit(WriteContext context, Feature feature, String reasonCode, Long manualCloser) {
+        return closeUnit(context, feature, reasonCode, manualCloser, null);
+    }
+
     /**
      * 開いている開放単位（{@code OPEN}・{@code OPEN_PENDING_RESTART}）を閉じる。開いた子も {@code AUTO_CLOSED(PARENT_CLOSED)} にし
      * （J-18）、閉鎖の hook を呼ぶ。開いていなければ何もしない（false）。
      *
      * @param manualCloser 手動の閉鎖の管理者（自動閉鎖は null）
+     * @param note         管理者が書いた理由（履歴と監査に残す。無ければ null。子の閉鎖には写さない）
      */
-    public boolean closeUnit(WriteContext context, Feature feature, String reasonCode, Long manualCloser) {
+    public boolean closeUnit(WriteContext context, Feature feature, String reasonCode, Long manualCloser, String note) {
         FeatureEnablementState row = stateMapper.selectByKeyForUpdate(context.tenantId, feature.name());
         if (row == null || !EnablementState.of(row.getState()).openLike()) {
             return false;
@@ -268,10 +278,13 @@ public class FeatureEnablementWriteSupport {
         }
         boolean manual = manualCloser != null;
         event(context, "FEATURE", feature.name(), row.getId(), manual ? "CLOSED" : "AUTO_CLOSED", row.getState(),
-                newState, reasonCode, null);
+                newState, reasonCode, null, note);
         audit(context, manual ? "FEATURE_CLOSED" : "FEATURE_AUTO_CLOSED", row.getId(),
                 "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + row.getState() + "\"}",
                 "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + newState + "\",\"reason\":\"" + reasonCode + "\"}");
+        if (note != null) {
+            auditReason(context, "FEATURE_CLOSED_REASON", row.getId(), "feature", feature.name(), note);
+        }
         context.markChanged(feature);
         if (!manual) {
             log.warn("[機能の開放] 開放単位を自動閉鎖しました: errorCode=FEATURE_AUTO_CLOSED feature={} reason={}",
@@ -360,9 +373,19 @@ public class FeatureEnablementWriteSupport {
 
     // ---------------------------------------------------------------- 履歴・監査
 
-    /** 履歴を1行追記し、同じ内容を INFO log {@code FEATURE_ENABLEMENT_EVENT} に出す（氏名と自由記述を含めない）。 */
+    /** 自由記述の理由の無い履歴。 */
     public void event(WriteContext context, String subjectType, String subjectKey, Long subjectId, String eventType,
                       String fromState, String toState, String reasonCode, String conditionSummary) {
+        event(context, subjectType, subjectKey, subjectId, eventType, fromState, toState, reasonCode, conditionSummary,
+                null);
+    }
+
+    /**
+     * 履歴を1行追記し、同じ内容を INFO log {@code FEATURE_ENABLEMENT_EVENT} に出す（氏名を含めない。管理者が書いた理由 {@code reason} は
+     * 履歴の行だけに置き、log に出さない）。
+     */
+    public void event(WriteContext context, String subjectType, String subjectKey, Long subjectId, String eventType,
+                      String fromState, String toState, String reasonCode, String conditionSummary, String reason) {
         FeatureEnablementEvent event = new FeatureEnablementEvent();
         event.setTenantId(context.tenantId);
         event.setSubjectType(subjectType);
@@ -378,6 +401,7 @@ public class FeatureEnablementWriteSupport {
         event.setCorrelationId(context.correlationId);
         event.setGeneration(context.nextGeneration());
         event.setOccurredAt(context.now);
+        event.setReason(reason);
         if (eventMapper.insert(event) != 1) {
             throw new IllegalStateException("機能の開放の履歴を書けません");
         }
@@ -410,6 +434,19 @@ public class FeatureEnablementWriteSupport {
         entry.setCorrelationId(context.correlationId);
         entry.setCreatedAt(context.now);
         auditLogService.recordDomainEventRequired(entry);
+    }
+
+    /**
+     * 管理者が書いた理由を監査に残す（{@code t_audit_log.after_state} は VARCHAR(255) のため、長い理由は {@value #AUDIT_REASON_PART}
+     * 文字ごとの行に分けて全文を残す。{@code before_state} に対象と何番目かを書く）。
+     */
+    public void auditReason(WriteContext context, String applicationCode, Long referenceId, String targetName,
+                            String targetKey, String reason) {
+        List<String> parts = FeatureEnablementText.parts(FeatureEnablementText.singleLine(reason), AUDIT_REASON_PART);
+        for (int i = 0; i < parts.size(); i++) {
+            audit(context, applicationCode, referenceId, "{\"" + targetName + "\":\"" + targetKey + "\",\"part\":\""
+                    + (i + 1) + "/" + parts.size() + "\"}", parts.get(i));
+        }
     }
 
     /**

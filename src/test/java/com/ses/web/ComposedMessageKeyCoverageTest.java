@@ -295,6 +295,13 @@ class ComposedMessageKeyCoverageTest {
             registry.put(fe + prefix, Entry.domainWith(FeatureConditionGuide.keys(),
                     "FeatureConditionGuide。第2引数は fallback ではなく文言の {0}（親の機能の名前）", "name"));
         }
+        // ENT-FE-C1b: 案内の文の {1} に入る画面の名前（実在する画面だけ。FeatureConditionGuideTest）
+        Set<String> screens = new TreeSet<>();
+        for (com.ses.featureenablement.condition.FeatureConditionScreen screen
+                : com.ses.featureenablement.condition.FeatureConditionScreen.values()) {
+            screens.add(screen.key());
+        }
+        registry.put(fe + "screen.", Entry.domain(screens, "FeatureConditionScreen"));
         // ENT-FE-C2: 接続の内容の項目（NF05）と、変えられる設定ごとの説明・警告
         registry.put(fe + "configItem.", Entry.domain(IntegrationHubConfigurationItems.keys(),
                 "IntegrationHubConfigurationItems.keys（open-preview の configuration の key）"));

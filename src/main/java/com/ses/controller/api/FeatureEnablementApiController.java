@@ -118,12 +118,12 @@ public class FeatureEnablementApiController {
     public record Opened(String key, String state, int version) {
     }
 
-    /** 開けなかった理由（409 の {@code data}。{@code conditions} は成り立たない条件）。 */
-    public record OpenRejected(String kind, List<FeatureEnablementQueryService.CheckView> conditions) {
+    /** 開けなかった理由（409 の {@code data}。{@code conditions} は成り立たない条件、{@code reference} はシステムの管理担当に伝える番号）。 */
+    public record OpenRejected(String kind, List<FeatureEnablementQueryService.CheckView> conditions, String reference) {
     }
 
-    /** 閉鎖（版と理由の区分。{@code MANUAL_*}）。 */
-    public record CloseBody(Integer expectedVersion, String reason) {
+    /** 閉鎖（版と理由の区分 {@code MANUAL_*}。{@code note} は自由記述の理由で任意、500文字以内）。 */
+    public record CloseBody(Integer expectedVersion, String reason, String note) {
     }
 
     /** 設定の変更の確認（新しい値。null・空は未設定へ戻す）。 */
@@ -206,7 +206,8 @@ public class FeatureEnablementApiController {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiResult<>(HttpStatus.CONFLICT.value(),
                     messageSource.getMessage(result.outcome().messageKey(), null, locale),
                     new OpenRejected(result.outcome().name(),
-                            result.failing().stream().map(FeatureEnablementQueryService::checkView).toList())));
+                            result.failing().stream().map(FeatureEnablementQueryService::checkView).toList(),
+                            result.reference())));
         }
         return ResponseEntity.ok(ApiResult.success(new Opened(feature.name(), result.state(), result.version())));
     }
@@ -215,7 +216,8 @@ public class FeatureEnablementApiController {
     public ApiResult<Void> close(@PathVariable String key, @RequestBody CloseBody body, Authentication authentication,
                                  HttpSession session) {
         FeatureEnablementActor actor = actor(authentication, session);
-        service.close(feature(key), rowVersion(body == null ? null : body.expectedVersion()), body.reason(), actor);
+        service.close(feature(key), rowVersion(body == null ? null : body.expectedVersion()), body.reason(), body.note(),
+                actor);
         return ApiResult.success(null);
     }
 

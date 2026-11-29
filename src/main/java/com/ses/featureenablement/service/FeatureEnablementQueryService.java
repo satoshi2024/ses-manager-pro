@@ -24,6 +24,7 @@ import com.ses.featureenablement.condition.FeatureEvaluation;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.condition.SignOffRequirements;
 import com.ses.featureenablement.evaluation.FeatureEnablementEvaluationResults;
+import com.ses.featureenablement.state.EnablementState;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
 import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
 import com.ses.featureenablement.state.FeatureEnablementStateSource;
@@ -122,19 +123,23 @@ public class FeatureEnablementQueryService {
 
     /**
      * 条件の1件。{@code guide} は業務の言葉の区分（{@link FeatureConditionGuide#key()}）、{@code guideUnit} は文に入れる開放単位の key
-     * （親の条件だけ）。
+     * （親の条件だけ）、{@code guideScreen} は直す画面の key（{@link FeatureConditionGuide#screen()}。画面で直せなければ null）。
      */
     public record CheckView(String code, String category, String scope, String status, boolean temporal,
-                            LocalDate validUntil, List<String> detailCodes, String guide, String guideUnit) {
+                            LocalDate validUntil, List<String> detailCodes, String guide, String guideUnit,
+                            String guideScreen) {
     }
 
     /**
-     * 開放単位の詳細（{@code version} は DB から読み直した版で、閉鎖の {@code expectedVersion} に使う。{@code closeWarnings} は閉鎖の確認の
-     * dialog に出す警告の件数。design §5.5）。
+     * 開放単位の詳細（{@code version}・{@code state} は DB から読み直した版と状態で、{@code version} は閉鎖の {@code expectedVersion} に
+     * 使う。画面が見せている状態（{@code unit.state}。memory の snapshot）と違えば、画面は読み直してから操作させる。{@code closeWarnings} は
+     * 閉鎖の確認の dialog に出す警告の件数。design §5.5。{@code reference} は足りない条件・使えない理由がある時の、log の code を追える番号
+     * （無ければ null））。
      */
-    public record UnitDetail(UnitSummary unit, int version, Opened opened, List<RequiredSignOff> signOffs,
+    public record UnitDetail(UnitSummary unit, int version, String state, Opened opened, List<RequiredSignOff> signOffs,
                              List<KeyView> keys, List<SettingValueView> settings, List<String> children,
-                             List<String> subgates, List<FeatureEnablementCloseWarningSource.CloseWarning> closeWarnings) {
+                             List<String> subgates, List<FeatureEnablementCloseWarningSource.CloseWarning> closeWarnings,
+                             String reference) {
     }
 
     /** 最後に開いた操作（開いた管理者・時刻・理由。一度も開いていなければ null）。 */
@@ -163,12 +168,12 @@ public class FeatureEnablementQueryService {
     }
 
     /**
-     * 履歴の1件（{@code reasonKey}・{@code reasonGuide} は開放単位の履歴の理由の区分、{@code detail} は設定の変更前・変更後の値。設定以外の
-     * 履歴は条件の要約を返さない）。
+     * 履歴の1件（{@code reasonKey}・{@code reasonGuide} は開放単位の履歴の理由の区分、{@code detail} は設定の変更前・変更後の値、{@code reason}
+     * は管理者が書いた理由。設定以外の履歴は条件の要約を返さない）。
      */
     public record EventView(long id, String subjectType, String subjectKey, Long subjectId, String eventType,
                             String fromState, String toState, String reasonCode, String reasonKey, String reasonGuide,
-                            String detail, String actorType, Long actorUserId, Long generation,
+                            String detail, String reason, String actorType, Long actorUserId, Long generation,
                             LocalDateTime occurredAt) {
     }
 
@@ -247,11 +252,22 @@ public class FeatureEnablementQueryService {
         }
         List<String> subgates = unit.subgates().stream().map(subgate -> subgate.code()).toList();
         FeatureEnablementState row = stateMapper.selectByKey(tenant.tenantId(), feature.name());
-        return new UnitDetail(summary(unit, snapshot), row == null || row.getVersion() == null
-                ? FeatureEnablementServiceImpl.VERSION_NONE : row.getVersion(),
+        UnitSummary summary = summary(unit, snapshot);
+        return new UnitDetail(summary, row == null || row.getVersion() == null
+                ? FeatureEnablementServiceImpl.VERSION_NONE : row.getVersion(), EnablementState.of(row == null ? null
+                : row.getState()).name(),
                 row == null || row.getOpenedAt() == null ? null
                         : new Opened(row.getOpenedBy(), row.getOpenedAt(), row.getOpenReason()),
-                signOffs, keys, List.copyOf(settings), children, subgates, closeWarnings(feature, snapshot));
+                signOffs, keys, List.copyOf(settings), children, subgates, closeWarnings(feature, snapshot),
+                reference(summary, feature, evaluation));
+    }
+
+    /** 画面に出す条件・理由に足りないものがあれば、その code を log に残して番号を返す。 */
+    private static String reference(UnitSummary summary, Feature feature, FeatureEvaluation evaluation) {
+        List<FeatureConditionCheck> failing = evaluation == null ? List.of() : evaluation.blocking();
+        List<String> reasons = "OPEN".equals(summary.state()) ? summary.closedReasons() : List.of();
+        return failing.isEmpty() && reasons.isEmpty() ? null
+                : FeatureConditionTrace.record("detail", feature, summary.state(), failing, reasons);
     }
 
     /**
@@ -399,18 +415,19 @@ public class FeatureEnablementQueryService {
                 ? view.openUntil() : null;
         Long daysRemaining = openUntil == null ? null
                 : ChronoUnit.DAYS.between(FeatureEvaluationContext.businessDate(clock), openUntil);
+        String closedReasonKey = FeatureConditionGuide.closedReasonKey(view.closedReason());
         return new UnitSummary(feature.name(), feature.displayName(), feature.parent().map(Feature::name).orElse(null),
                 managed, unit.restartRequired(), unit.privacyUnit(), view.state().name(), view.closedReason(),
-                FeatureConditionGuide.closedReasonKey(view.closedReason()), reasonGuide(view.closedReason()),
+                closedReasonKey, reasonGuide(closedReasonKey, view.closedReason()),
                 view.version(), view.restartPending(), openUntil, effective,
                 effective ? List.of() : switches.closedReasons(feature),
                 results.latest(feature).map(FeatureEnablementQueryService::evaluationView).orElse(null), daysRemaining);
     }
 
-    /** 条件の不成立で閉じた理由の区分（それ以外は null）。 */
-    private static String reasonGuide(String reasonCode) {
-        return FeatureConditionGuide.REASON_CONDITION.equals(FeatureConditionGuide.closedReasonKey(reasonCode))
-                ? FeatureConditionGuide.of(reasonCode).key() : null;
+    /** 理由の文に続ける条件の区分（条件の名前を続けない理由は null）。 */
+    private static String reasonGuide(String reasonKey, String reasonCode) {
+        FeatureConditionGuide condition = FeatureConditionGuide.reasonCondition(reasonKey, reasonCode);
+        return condition == null ? null : condition.key();
     }
 
     private static Boolean keyPresence(FeatureEvaluation evaluation, String name) {
@@ -437,9 +454,10 @@ public class FeatureEnablementQueryService {
     /** 条件の1件（業務の言葉の区分を添える）。 */
     public static CheckView checkView(FeatureConditionCheck check) {
         Feature parent = FeatureConditionGuide.parentOf(check.code());
+        FeatureConditionGuide guide = FeatureConditionGuide.of(check.code());
         return new CheckView(check.code(), check.category().name(), check.scope().name(), check.status().name(),
-                check.temporal(), check.validUntil(), check.detailCodes(), FeatureConditionGuide.of(check.code()).key(),
-                parent == null ? null : parent.name());
+                check.temporal(), check.validUntil(), check.detailCodes(), guide.key(),
+                parent == null ? null : parent.name(), guide.screen() == null ? null : guide.screen().key());
     }
 
     private static RequestView requestView(FeatureEnablementRequest request, FeatureEnablementActor actor) {
@@ -452,11 +470,12 @@ public class FeatureEnablementQueryService {
 
     private static EventView eventView(FeatureEnablementEvent event) {
         boolean feature = "FEATURE".equals(event.getSubjectType());
+        String reasonKey = feature
+                ? FeatureConditionGuide.eventReasonKey(event.getEventType(), event.getReasonCode()) : null;
         return new EventView(event.getId(), event.getSubjectType(), event.getSubjectKey(), event.getSubjectId(),
                 event.getEventType(), event.getFromState(), event.getToState(), event.getReasonCode(),
-                feature ? FeatureConditionGuide.closedReasonKey(event.getReasonCode()) : null,
-                feature ? reasonGuide(event.getReasonCode()) : null,
-                "SETTING".equals(event.getSubjectType()) ? event.getConditionSummary() : null,
+                reasonKey, reasonGuide(reasonKey, event.getReasonCode()),
+                "SETTING".equals(event.getSubjectType()) ? event.getConditionSummary() : null, event.getReason(),
                 event.getActorType(), event.getActorUserId(), event.getGeneration(), event.getOccurredAt());
     }
 

@@ -212,11 +212,7 @@ public class FeatureSignOffServiceImpl implements FeatureSignOffService {
         FeatureSignOff found = find(id);
         SignOffKind kind = kindOf(found);
         actorPolicy.requirePrivacyAdminIfRequired(kind.privacy(), checked);
-        String reasonText = reason == null || reason.isBlank() ? null : reason.trim();
-        if (reasonText != null && reasonText.length() > FeatureEnablementServiceImpl.REASON_TEXT_MAX) {
-            throw BusinessException.of(400, "error.featureEnablement.reasonTooLong",
-                    FeatureEnablementServiceImpl.REASON_TEXT_MAX);
-        }
+        String reasonText = FeatureEnablementText.optionalReason(reason);
         FeatureEnablementWriteSupport.WriteContext context = write.begin(FeatureEnablementWriteSupport.Actor.of(checked));
         String target = EXTENSION_TARGET_PREFIX + id;
         write.expirePending(context, target);

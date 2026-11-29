@@ -43,31 +43,35 @@ public class FeatureEnablementNotifier {
     public static final String LINK = "/feature-enablement";
     public static final String MENU_KEY = "feature-enablement";
 
-    /** 文言の key で渡す引数（送る時に文言へ直す）。 */
-    public record NoticeText(String messageKey) {
+    /** 文言の key で渡す引数（送る時に文言へ直す）。{@code args} は文言の引数。 */
+    public record NoticeText(String messageKey, List<Object> args) {
+
+        public NoticeText {
+            args = args == null ? List.of() : List.copyOf(args);
+        }
     }
 
-    /** 文言の引数（message key）。 */
-    public static NoticeText text(String messageKey) {
-        return new NoticeText(messageKey);
+    /** 文言の引数（message key と、その引数）。 */
+    public static NoticeText text(String messageKey, Object... args) {
+        return new NoticeText(messageKey, List.of(args));
     }
 
     /** 閉鎖の理由の code を業務の言葉にする引数（条件の不成立なら、何が足りないか）。 */
     public static NoticeText reason(String reasonCode) {
         String key = FeatureConditionGuide.closedReasonKey(reasonCode);
-        return FeatureConditionGuide.REASON_CONDITION.equals(key)
-                ? new NoticeText("featureEnablement.conditionLabel." + FeatureConditionGuide.of(reasonCode).key())
-                : new NoticeText("featureEnablement.closedReason." + key);
+        FeatureConditionGuide condition = FeatureConditionGuide.reasonCondition(key, reasonCode);
+        return condition == null ? text("featureEnablement.closedReason." + key)
+                : text("featureEnablement.conditionLabel." + condition.key());
     }
 
     /** 条件の code を業務の言葉にする引数。 */
     public static NoticeText condition(String conditionCode) {
-        return new NoticeText("featureEnablement.conditionLabel." + FeatureConditionGuide.of(conditionCode).key());
+        return text("featureEnablement.conditionLabel." + FeatureConditionGuide.of(conditionCode).key());
     }
 
     /** 副入口の code を業務の言葉にする引数。 */
     public static NoticeText subgate(String subgateCode) {
-        return new NoticeText("featureEnablement.subgateName." + subgateCode);
+        return text("featureEnablement.subgateName." + subgateCode);
     }
 
     /** commit の後に送る通知（宛先は遷移の transaction の中で決めた値）。 */
@@ -220,7 +224,8 @@ public class FeatureEnablementNotifier {
             return messageSource.getMessage("featureEnablement.unitName." + feature.name(), null, Locale.JAPANESE);
         }
         if (arg instanceof NoticeText text) {
-            return messageSource.getMessage(text.messageKey(), null, Locale.JAPANESE);
+            return messageSource.getMessage(text.messageKey(), text.args().stream().map(this::resolve).toArray(),
+                    Locale.JAPANESE);
         }
         if (arg instanceof Number) {
             // 利用者の番号等を桁区切りにしない（MessageFormat の既定の数の書式を使わない）

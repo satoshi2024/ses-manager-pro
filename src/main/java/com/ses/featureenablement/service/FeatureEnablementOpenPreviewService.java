@@ -36,6 +36,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>条件は開く遷移の目的（{@code Purpose.OPEN}）で評価する（開く遷移の前提を含む）。外部への検査は評価の前に新しくし、開放単位ごとに
  *       {@link #REMOTE_REFRESH_INTERVAL} に1回まで（それより早ければ最後の結果で評価する）。</li>
  *   <li>行為者は開く操作と同じ（有効な管理者。NF07 は privacy-admin）。総スイッチが閉じていても見られる（条件として出る）。</li>
+ *   <li>確かめるたびに、成り立たない条件の code を INFO log に1行残し、その番号（{@code reference}）を返す（{@link
+ *       FeatureConditionTrace}。画面は code の代わりに番号を出し、システムの管理担当が log を引く）。</li>
+ *   <li>一覧の「条件の検査」に出す最後の結果には、開ける状態の時だけ記録する（開く遷移の前提は、開いた後の条件ではない）。</li>
  * </ul>
  */
 @Service
@@ -87,12 +90,13 @@ public class FeatureEnablementOpenPreviewService {
      * @param children             この機能を親に持つ開放単位の key
      * @param configurationRequired 配備の設定の内容を見せ、「この内容で開く」の印を要するか（NF05）
      * @param configuration        配備の設定の内容（秘密値を含まない。無ければ空）
+     * @param reference            log の条件の code を追える番号（システムの管理担当に伝える番号）
      */
     public record Preview(String key, String parentKey, String state, int version, boolean openable, boolean allowed,
                           boolean restartRequired, String operationFingerprint,
                           FeatureEnablementQueryService.EvaluationView evaluation, List<FeatureEnablementQueryService.SettingValueView> settings,
                           List<String> children, boolean configurationRequired,
-                          List<FeatureConfigurationItem> configuration) {
+                          List<FeatureConfigurationItem> configuration, String reference) {
     }
 
     /** 内容を確かめる（状態を変えない）。 */
@@ -116,20 +120,26 @@ public class FeatureEnablementOpenPreviewService {
         FeatureEvaluation evaluation = registry.evaluate(feature, context);
         FeatureConfigFingerprint configuration = FeatureEnablementCatalog.hasConfigFingerprint(feature)
                 ? registry.configFingerprint(feature, context).orElse(null) : null;
-        results.record(evaluation);
         FeatureEnablementSnapshot.UnitView view = snapshot.unit(feature);
         boolean openable = view.state().openable();
+        if (openable) {
+            results.record(evaluation);
+        }
+        boolean allowed = openable && evaluation.openingAllowed() && properties.isAllowed()
+                && (configuration != null || !FeatureEnablementCatalog.hasConfigFingerprint(feature));
+        String reference = FeatureConditionTrace.record("preview", feature,
+                allowed ? "ALLOWED" : openable ? "CONDITIONS_UNSATISFIED" : "NOT_OPENABLE", evaluation);
         List<FeatureEnablementQueryService.SettingValueView> settings = new ArrayList<>();
         for (String key : FeatureEnablementCatalog.settingsOf(feature)) {
             settings.add(new FeatureEnablementQueryService.SettingValueView(key, snapshot.setting(key).orElse(null)));
         }
         return new Preview(feature.name(), feature.parent().map(Feature::name).orElse(null), view.state().name(),
-                view.version(), openable, openable && evaluation.openingAllowed() && properties.isAllowed()
-                && (configuration != null || !FeatureEnablementCatalog.hasConfigFingerprint(feature)),
-                unit.restartRequired(), FeatureOpenFingerprint.of(catalog, feature, snapshot, evaluation, configuration),
+                view.version(), openable, allowed, unit.restartRequired(),
+                FeatureOpenFingerprint.of(catalog, feature, snapshot, evaluation, configuration),
                 FeatureEnablementQueryService.evaluationView(evaluation), List.copyOf(settings),
                 catalog.children(feature).stream().map(Feature::name).toList(),
-                FeatureEnablementCatalog.hasConfigFingerprint(feature), registry.configuration(feature, context));
+                FeatureEnablementCatalog.hasConfigFingerprint(feature), registry.configuration(feature, context),
+                reference);
     }
 
     private boolean remoteRefreshDue(Feature feature) {

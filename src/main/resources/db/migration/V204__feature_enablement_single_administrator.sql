@@ -7,6 +7,8 @@
 --     （open_condition_summary）・設定の指紋（config_fingerprint・config_fingerprint_format）を持つ。
 --   - 設定: request_id・requested_by・approved_by・approved_at を無くし、変えた管理者（changed_by）と時刻（changed_at）を持つ。
 --     値は VARCHAR(4000)。key の CHECK は NF06・NF07 の設定を含める（値を書く経路は後の変更で足す）。
+--   - 履歴（t_feature_enablement_event）: 開いた・閉じた・設定を変えた理由の列（reason）を足す。開放状態の open_reason は最後に開いた
+--     理由だけを持ち、開き直すと上書きするため、理由の履歴の正はこの列（監査にも同じ本文を残す。ENT-FE-C1b）。
 --
 -- 規則:
 --   - 開いている行（OPEN・OPEN_PENDING_RESTART）は引き継がない（二人の承認で開いた状態を、1名の操作の規則で開いたことにしない）。
@@ -16,7 +18,7 @@
 --     （MySQL の DDL は暗黙に commit する）。
 --   - 設定の値は移す（旧い表の CHECK と FK を外して名前を変え、新しい表へ写してから消す。途中で止まっても値は残る）。
 --   - 新規導入では2表とも空のため、どの文も行を書かない。
---   - 申請・署名・署名の延長・署名の組・履歴の表と trigger は変えない（trigger の件数は変わらない）。
+--   - 申請・署名・署名の延長・署名の組の表と trigger は変えない（trigger の件数は変わらない。履歴に足す列も追記専用の trigger の対象）。
 --   - 時刻の列に DEFAULT を付けない。FK を持たない（参照動作も無い）。
 -- 規約（決定XB-6）: V1・V203 へ書き戻さない。H2 の schema-feature-enablement-h2.sql と engineer-schema-h2.sql は V203 と本 migration を
 -- 重ねた結果の定義を持ち、FeatureEnablementSchemaContractTest が一致を固定する。
@@ -38,7 +40,11 @@ JOIN t_feature_enablement_generation g ON g.tenant_id = s.tenant_id
 WHERE s.state IN ('OPEN', 'OPEN_PENDING_RESTART')
 ORDER BY s.id;
 
--- 2. 開放状態を作り直す
+-- 2. 履歴に理由の列を足す
+ALTER TABLE t_feature_enablement_event
+    ADD COLUMN reason VARCHAR(500) NULL COMMENT '管理者が書いた理由（開いた・閉じた・設定を変えた。個人名・連絡先を書かない）';
+
+-- 3. 開放状態を作り直す
 DROP TABLE t_feature_enablement_state;
 
 CREATE TABLE t_feature_enablement_state (
@@ -76,7 +82,7 @@ CREATE TABLE t_feature_enablement_state (
     CONSTRAINT ck_fe_state_manual CHECK (state <> 'MANUALLY_CLOSED' OR closed_by IS NOT NULL)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='機能の開放状態';
 
--- 3. 設定を作り直し、値を移す（CHECK と FK の名前は schema で一意のため、旧い表から先に外す）
+-- 4. 設定を作り直し、値を移す（CHECK と FK の名前は schema で一意のため、旧い表から先に外す）
 ALTER TABLE t_feature_enablement_setting
     DROP FOREIGN KEY fk_fe_setting_request,
     DROP CHECK ck_fe_setting_key,

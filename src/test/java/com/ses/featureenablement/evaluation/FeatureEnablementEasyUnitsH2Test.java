@@ -134,8 +134,8 @@ class FeatureEnablementEasyUnitsH2Test {
         holder.reload();
         assertThat(database.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).isTrue();
 
-        service.close(Feature.NF02, fixture.stateVersion(Feature.NF02), "MANUAL_VERIFICATION", requester);
-        service.close(Feature.NF03, fixture.stateVersion(Feature.NF03), "MANUAL_VERIFICATION", requester);
+        service.close(Feature.NF02, fixture.stateVersion(Feature.NF02), "MANUAL_VERIFICATION", null, requester);
+        service.close(Feature.NF03, fixture.stateVersion(Feature.NF03), "MANUAL_VERIFICATION", null, requester);
         FeatureEnablementH2Fixture.runAfterCommit();
         holder.reload();
 

@@ -20,6 +20,9 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,9 +40,10 @@ import java.util.stream.Collectors;
  *   <li>世代の行を lock し、設定の行の版が画面の見せた版（行が無ければ {@code -1}）と同じ時だけ書く（違えば 409）。</li>
  *   <li>開いている間は未設定にできない設定（NF06 の名単）を、開いている間に空にする変更は 409（{@link
  *       FeatureEnablementSettingRules#requiredWhileOpen}）。</li>
- *   <li>変更の理由は必須（500 文字以内。個人名・連絡先を書かない案内を画面に出す）。変更前・変更後の値と理由を履歴（{@code CHANGED} の
- *       {@code condition_summary}。JSON）・監査（{@code FEATURE_SETTING_CHANGED} と {@code FEATURE_SETTING_REASON}。失敗すれば rollback）に
- *       残し、全ての管理者へ通知する（値は秘密ではない。log には入れない）。</li>
+ *   <li>変更の理由は必須（500 文字以内。個人名・連絡先を書かない案内を画面に出す）。変更前・変更後の値を履歴（{@code CHANGED} の
+ *       {@code condition_summary}。JSON）に、理由を履歴の {@code reason} に残し、監査（{@code FEATURE_SETTING_CHANGED} と
+ *       {@code FEATURE_SETTING_REASON}。失敗すれば rollback）にも残して、全ての管理者へ通知する（値は秘密ではない。log には入れない）。</li>
+ *   <li>DB の源で開閉している時だけ変えられる（property の源では、書いても動きは変わらないため 409）。</li>
  * </ul>
  */
 @Service
@@ -47,14 +51,15 @@ public class FeatureEnablementSettingChangeService {
 
     /** 監査の値の長さの上限（{@code t_audit_log.before_state}・{@code after_state} は VARCHAR(255)。超える値は SHA-256 を書く）。 */
     static final int AUDIT_VALUE_MAX = 120;
-    /** 監査の理由の1行の長さ（{@code t_audit_log.after_state} は VARCHAR(255)。長い理由は複数の行に分けて全文を残す）。 */
-    static final int AUDIT_REASON_PART = 250;
     /** 履歴の本文の長さの上限（{@code t_feature_enablement_event.condition_summary} は VARCHAR(2000)）。 */
     static final int EVENT_DETAIL_MAX = 2000;
     /** 通知に出す値・理由の長さの上限（{@code t_notification.message} は VARCHAR(500)。全文は履歴）。 */
     static final int NOTICE_VALUE_MAX = 80;
     static final int NOTICE_REASON_MAX = 100;
 
+    /** 通知に出す日時の形（日本時間）。 */
+    private static final DateTimeFormatter NOTICE_DATETIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm");
+    private static final ZoneId JST = ZoneId.of("Asia/Tokyo");
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final FeatureEnablementWriteSupport write;
@@ -110,14 +115,16 @@ public class FeatureEnablementSettingChangeService {
 
     /** 変える前の確認（状態を変えない。値の形が違えば 400、同じ値は 409）。 */
     public ChangePreview preview(String settingKey, String value, FeatureEnablementActor actor) {
-        requireActor(actor);
+        FeatureEnablementActor checked = actorPolicy.requireActiveAdministrator(actor == null ? null : actor.userId());
         FeatureEnablementSettingRules.requireChangeable(settingKey);
+        Feature unit = FeatureEnablementSettingRules.unitOf(settingKey);
+        actorPolicy.requirePrivacyAdminIfRequired(catalog.unit(unit).privacyUnit(), checked);
+        requireDatabaseSource();
         String after = FeatureEnablementSettingRules.normalize(settingKey, value);
         FeatureEnablementSetting row = settingMapper.selectByTenant(tenant.tenantId()).stream()
                 .filter(setting -> settingKey.equals(setting.getSettingKey())).findFirst().orElse(null);
         String before = row == null ? null : row.getSettingValue();
         FeatureEnablementSettingRules.Direction direction = requireDifferent(settingKey, before, after);
-        Feature unit = FeatureEnablementSettingRules.unitOf(settingKey);
         FeatureEnablementState state = stateMapper.selectByKey(tenant.tenantId(), unit.name());
         requireValueWhileOpen(settingKey, after, state != null && EnablementState.of(state.getState()).openLike());
         return new ChangePreview(settingKey, unit.name(), version(row), before, after, direction.name());
@@ -137,8 +144,9 @@ public class FeatureEnablementSettingChangeService {
         FeatureEnablementSettingRules.requireChangeable(settingKey);
         Feature unit = FeatureEnablementSettingRules.unitOf(settingKey);
         actorPolicy.requirePrivacyAdminIfRequired(catalog.unit(unit).privacyUnit(), checked);
+        requireDatabaseSource();
         String after = FeatureEnablementSettingRules.normalize(settingKey, value);
-        String reasonText = FeatureEnablementServiceImpl.requiredReason(reason).replaceAll("\\p{Cntrl}", " ");
+        String reasonText = FeatureEnablementText.requiredReason(reason);
         if (!acknowledged) {
             throw BusinessException.of(400, "error.featureEnablement.acknowledgementRequired");
         }
@@ -178,20 +186,16 @@ public class FeatureEnablementSettingChangeService {
             row.setChangedAt(context.now());
         }
         write.event(context, "SETTING", settingKey, row.getId(), "CHANGED", null, null, null,
-                eventDetail(settingKey, before, after, reasonText));
+                eventDetail(before, after), reasonText);
         write.audit(context, "FEATURE_SETTING_CHANGED", row.getId(), auditState(settingKey, before),
                 auditState(settingKey, after));
-        List<String> reasonParts = parts(reasonText, AUDIT_REASON_PART);
-        for (int i = 0; i < reasonParts.size(); i++) {
-            write.audit(context, "FEATURE_SETTING_REASON", row.getId(), "{\"setting\":\"" + settingKey + "\",\"part\":\""
-                    + (i + 1) + "/" + reasonParts.size() + "\"}", reasonParts.get(i));
-        }
+        write.auditReason(context, "FEATURE_SETTING_REASON", row.getId(), "setting", settingKey, reasonText);
         context.markChanged(unit);
         write.finish(context);
         write.notifier().notifyAdministrators("settingChanged", new Object[]{
                         FeatureEnablementNotifier.text("featureEnablement.setting.label." + settingKey),
                         noticeValue(settingKey, before), noticeValue(settingKey, after),
-                        shorten(reasonText, NOTICE_REASON_MAX)},
+                        shorten(FeatureEnablementText.singleLine(reasonText), NOTICE_REASON_MAX)},
                 "FEATURE_ENABLEMENT:SETTING_CHANGED:" + settingKey + ":" + context.correlationId(), List.of());
         return view(settingKey, row);
     }
@@ -225,7 +229,7 @@ public class FeatureEnablementSettingChangeService {
         }
     }
 
-    /** 通知に出す値（名単は件数を添え、長い値は先頭だけ。全文は履歴）。 */
+    /** 通知に出す値（日時は日本時間の読める形、名単は件数を添え、長い値は先頭だけ。全文は履歴）。 */
     private static Object noticeValue(String key, String value) {
         if (value == null || value.isBlank()) {
             return FeatureEnablementNotifier.text("featureEnablement.setting.unsetShort");
@@ -234,7 +238,10 @@ public class FeatureEnablementSettingChangeService {
             Set<String> codes = FeatureEnablementSettingRules.codes(value);
             return shorten(String.join(", ", codes), NOTICE_VALUE_MAX) + " (" + codes.size() + ")";
         }
-        return shorten(value, NOTICE_VALUE_MAX);
+        OffsetDateTime since = FeatureEnablementSettingRules.parse(value.trim());
+        return since == null ? shorten(value, NOTICE_VALUE_MAX)
+                : FeatureEnablementNotifier.text("featureEnablement.setting.jst",
+                        NOTICE_DATETIME.format(since.atZoneSameInstant(JST)));
     }
 
     private static String shorten(String text, int max) {
@@ -242,28 +249,14 @@ public class FeatureEnablementSettingChangeService {
                 : text.substring(0, text.offsetByCodePoints(0, max)) + "…";
     }
 
-    /** 長い文字列を、文字を分割せずに max 文字ごとに分ける。 */
-    static List<String> parts(String text, int max) {
-        List<String> parts = new ArrayList<>();
-        int from = 0;
-        while (from < text.length()) {
-            int remaining = text.codePointCount(from, text.length());
-            int to = text.offsetByCodePoints(from, Math.min(max, remaining));
-            parts.add(text.substring(from, to));
-            from = to;
-        }
-        return parts;
-    }
-
     /**
-     * 履歴の本文（JSON）。変更前・変更後の値と理由。名単が長くて入らなければ、増えた code と減った code（{@code added}・
-     * {@code removed}）にし、それでも入らなければ値の SHA-256 と件数にする（今の値は設定の行にある）。
+     * 履歴の本文（JSON。変更前・変更後の値。理由は {@code reason} の列）。名単が長くて入らなければ、増えた code と減った code
+     * （{@code added}・{@code removed}）にし、それでも入らなければ値の SHA-256 と件数にする（今の値は設定の行にある）。
      */
-    static String eventDetail(String key, String before, String after, String reason) {
+    static String eventDetail(String before, String after) {
         Map<String, Object> detail = new LinkedHashMap<>();
         detail.put("before", before);
         detail.put("after", after);
-        detail.put("reason", reason);
         String json = json(detail);
         if (json.length() <= EVENT_DETAIL_MAX) {
             return json;
@@ -273,7 +266,6 @@ public class FeatureEnablementSettingChangeService {
         detail.clear();
         detail.put("added", to.stream().filter(code -> !from.contains(code)).collect(Collectors.joining(",")));
         detail.put("removed", from.stream().filter(code -> !to.contains(code)).collect(Collectors.joining(",")));
-        detail.put("reason", reason);
         json = json(detail);
         if (json.length() <= EVENT_DETAIL_MAX) {
             return json;
@@ -283,7 +275,6 @@ public class FeatureEnablementSettingChangeService {
         detail.put("afterSha256", after == null ? null : FeatureOpenFingerprint.sha256(after));
         detail.put("beforeCount", from.size());
         detail.put("afterCount", to.size());
-        detail.put("reason", reason);
         return json(detail);
     }
 
@@ -303,6 +294,12 @@ public class FeatureEnablementSettingChangeService {
         String escaped = value.replace("\\", "\\\\").replace("\"", "\\\"").replaceAll("\\p{Cntrl}", " ");
         String shown = escaped.length() > AUDIT_VALUE_MAX ? "sha256:" + FeatureOpenFingerprint.sha256(value) : escaped;
         return "{\"setting\":\"" + settingKey + "\",\"value\":\"" + shown + "\"}";
+    }
+
+    private void requireDatabaseSource() {
+        if (stateSource == null || !stateSource.database()) {
+            throw BusinessException.of(409, "error.featureEnablement.notDatabaseManaged");
+        }
     }
 
     private static void requireActor(FeatureEnablementActor actor) {

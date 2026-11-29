@@ -135,6 +135,9 @@ public class FeatureEnablementEvaluationService {
             FeatureEnablementSnapshot.UnitView unit = holder.get().unit(feature);
             boolean pending = overlay.has(feature, FeatureEnablementOverlay.AUTO_CLOSE_PENDING);
             if (pending) {
+                // 書込み待ちは条件も版も見ずに、残した理由で書く（書けるまで閉じたままにする規則）。DB の失敗の間に管理者が閉じて開き直して
+                // いても、次の周期に一度だけ旧い理由で閉じる（閉じる側に倒す。通知と履歴が出る）。書込み待ちはここで外れるため、管理者が
+                // もう一度開けば、以後は条件だけで判定する（ENT-FE-C1b の P3-6）
                 String reason = overlay.pendingAutoCloseReason(feature).orElse(EVALUATION_UNVERIFIABLE);
                 log.warn("[機能の開放] 自動閉鎖の書込み待ちです（書けるまで閉じたまま）: errorCode=FEATURE_AUTO_CLOSE_PENDING "
                         + "feature={} reason={}", feature.name(), reason);

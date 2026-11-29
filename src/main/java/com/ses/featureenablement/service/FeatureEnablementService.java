@@ -18,8 +18,10 @@ public interface FeatureEnablementService {
      * 閉じる（管理者1名。理由の code が必須。子を AUTO_CLOSED(PARENT_CLOSED) にし、全ての管理者へ通知）。
      *
      * @param expectedVersion 画面が見せた開放状態の版
+     * @param reason          理由の区分の code（{@code MANUAL_*}）
+     * @param note            自由記述の理由（任意。500文字以内。履歴と監査に残す。個人名・連絡先を書かない）
      */
-    void close(Feature feature, int expectedVersion, String reason, FeatureEnablementActor actor);
+    void close(Feature feature, int expectedVersion, String reason, String note, FeatureEnablementActor actor);
 
     /**
      * system が自動閉鎖する（起動時・定期の評価。開いていなければ何もしない）。

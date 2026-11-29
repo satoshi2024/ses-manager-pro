@@ -142,7 +142,13 @@ class FeatureEnablementServiceH2Test {
         assertThat(fixture.countAudit("FEATURE_OPENED")).isEqualTo(1);
         assertThat(String.valueOf(jdbc.queryForObject("SELECT CONCAT(before_state, after_state) FROM t_audit_log "
                 + "WHERE application_code = 'FEATURE_OPENED' AND method = 'FEAT_EN'", String.class)))
-                .as("監査に自由記述の理由を入れない").contains(preview.operationFingerprint()).doesNotContain("月次の報告");
+                .contains(preview.operationFingerprint());
+        assertThat(jdbc.queryForMap("SELECT before_state, after_state FROM t_audit_log WHERE application_code = "
+                + "'FEATURE_OPENED_REASON' AND method = 'FEAT_EN'")).as("理由は監査にも残す")
+                .containsEntry("BEFORE_STATE", "{\"feature\":\"NF10\",\"part\":\"1/1\"}")
+                .containsEntry("AFTER_STATE", "月次の報告を自動にするため");
+        assertThat(jdbc.queryForObject("SELECT reason FROM t_feature_enablement_event WHERE tenant_id = 'default' "
+                + "AND event_type = 'OPENED'", String.class)).as("理由は履歴の行に残す").isEqualTo("月次の報告を自動にするため");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = 'default'",
                 Long.class)).as("申請の行を作らない").isZero();
         assertThat(switches.isEnabled(Feature.NF10)).as("commit の前は差し替えない").isFalse();
@@ -181,7 +187,7 @@ class FeatureEnablementServiceH2Test {
 
         // 確かめた後に別の管理者が開いて閉じた（版が進んだ）→ 開かない。確かめ直せば開ける
         FeatureEnablementOpening.open(previews, service, Feature.NF10, other);
-        service.close(Feature.NF10, fixture.stateVersion(Feature.NF10), "MANUAL_OPERATION_ERROR", other);
+        service.close(Feature.NF10, fixture.stateVersion(Feature.NF10), "MANUAL_OPERATION_ERROR", null, other);
         assertThat(service.open(Feature.NF10, FeatureEnablementOpening.command(preview), admin).outcome())
                 .isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
         assertThat(fixture.state(Feature.NF10)).isEqualTo("MANUALLY_CLOSED");
@@ -204,6 +210,13 @@ class FeatureEnablementServiceH2Test {
                 "error.featureEnablement.acknowledgementRequired");
         assertBadRequest(new FeatureEnablementOpenCommand(-1, " ", "理由", true), "error.featureEnablement.previewRequired");
         assertBadRequest(null, "error.featureEnablement.reasonRequired");
+        // 見えない文字だけの理由は入力なし、制御文字・零幅文字・双方向の制御文字を含む理由は 400（ENT-FE-C1b の P3-2）
+        assertBadRequest(new FeatureEnablementOpenCommand(-1, fingerprint, "\u00A0\u3000\u3164", true),
+                "error.featureEnablement.reasonRequired");
+        for (String invalid : List.of("理由\u0007", "理\u200B由", "理由\u202E", "\u2066理由\u2069", "理由\tです", "理由\u2028")) {
+            assertBadRequest(new FeatureEnablementOpenCommand(-1, fingerprint, invalid, true),
+                    "error.featureEnablement.textInvalidCharacter");
+        }
         assertThat(fixture.state(Feature.NF10)).isEqualTo("CLOSED");
         // 500 文字ちょうどは受け付ける
         assertThat(service.open(Feature.NF10, new FeatureEnablementOpenCommand(-1, fingerprint, "あ".repeat(500), true), admin)
@@ -213,7 +226,7 @@ class FeatureEnablementServiceH2Test {
         for (org.assertj.core.api.ThrowableAssert.ThrowingCallable call : List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(
                 () -> previews.preview(Feature.NF03, sales),
                 () -> service.open(Feature.NF03, FeatureEnablementOpening.command(previews.preview(Feature.NF03, admin)), sales),
-                () -> service.close(Feature.NF10, 0, "MANUAL_OTHER", sales))) {
+                () -> service.close(Feature.NF10, 0, "MANUAL_OTHER", null, sales))) {
             BusinessException denied = catchThrowableOfType(call, BusinessException.class);
             assertThat(denied).isNotNull();
             assertThat(denied.getCode()).isEqualTo(403);
@@ -311,7 +324,7 @@ class FeatureEnablementServiceH2Test {
         // 前提だけを見るため、固有の評価器1つだけの registry で組み立てる（NF05 の鍵・接続の内容は別の試験が確かめる）
         FeatureConditionRegistry registry = new FeatureConditionRegistry(catalog, List.of(evaluator));
         FeatureEnablementServiceImpl local = new FeatureEnablementServiceImpl(write, actorPolicy, registry, catalog,
-                stateMapper, properties);
+                stateMapper, stateSource, properties);
         FeatureEnablementOpenPreviewService localPreviews = new FeatureEnablementOpenPreviewService(actorPolicy, registry,
                 catalog, loader, stateSource, new FeatureEnablementEvaluationResults(),
                 FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT), properties, clock);
@@ -422,7 +435,47 @@ class FeatureEnablementServiceH2Test {
                 .singleElement().satisfies(check -> {
                     assertThat(check.guide()).isEqualTo("parent");
                     assertThat(check.guideUnit()).isEqualTo("NF03");
+                    assertThat(check.guideScreen()).isEqualTo("units");
                 });
+    }
+
+    /**
+     * ENT-FE-C1b（P3-1。主控の裁定）: 開いた・閉じた理由は、開き直した後も履歴の行に全て残る（開放状態の行は最後の1回だけ）。閉じる理由の
+     * 説明は任意で、子の自動閉鎖には写さない。500 文字の理由も履歴と監査に全文が残る。
+     */
+    @Test
+    void 開いた理由と閉じた理由は開き直した後も履歴に全て残る() {
+        String longReason = "理由の全文。\n" + "長".repeat(492) + "終";
+        assertThat(longReason).hasSize(500);
+        openWith(Feature.NF03, "一度目の理由");
+        openWith(Feature.NF03_CERTIFICATION_PII, "子を開く理由");
+        service.close(Feature.NF03, fixture.stateVersion(Feature.NF03), "MANUAL_OTHER", "　年度の切替えの\r\n作業のため　", other);
+        openWith(Feature.NF03, longReason);
+        service.close(Feature.NF03, fixture.stateVersion(Feature.NF03), "MANUAL_VERIFICATION", " ", other);
+        BusinessException tooLong = catchThrowableOfType(() -> service.close(Feature.NF03, 0, "MANUAL_OTHER", "あ".repeat(501),
+                other), BusinessException.class);
+        assertThat(tooLong.getMessageKey()).isEqualTo("error.featureEnablement.reasonTooLong");
+        BusinessException invalid = catchThrowableOfType(() -> service.close(Feature.NF03, 0, "MANUAL_OTHER", "理\u200B由",
+                other), BusinessException.class);
+        assertThat(invalid.getMessageKey()).isEqualTo("error.featureEnablement.textInvalidCharacter");
+
+        assertThat(jdbc.queryForList("SELECT CONCAT_WS('|', event_type, subject_key, reason_code, reason) FROM "
+                + "t_feature_enablement_event WHERE tenant_id = 'default' ORDER BY id", String.class)).containsExactly(
+                "OPENED|NF03|一度目の理由", "OPENED|NF03_CERTIFICATION_PII|子を開く理由",
+                "CLOSED|NF03|MANUAL_OTHER|年度の切替えの\n作業のため", "AUTO_CLOSED|NF03_CERTIFICATION_PII|PARENT_CLOSED",
+                "OPENED|NF03|" + longReason, "CLOSED|NF03|MANUAL_VERIFICATION");
+        assertThat(row(Feature.NF03)).containsEntry("OPEN_REASON", longReason);
+        List<String> parts = jdbc.queryForList("SELECT after_state FROM t_audit_log WHERE application_code = "
+                + "'FEATURE_OPENED_REASON' ORDER BY id DESC LIMIT 2", String.class);
+        assertThat(parts.get(1) + parts.get(0)).as("監査にも全文を残す").isEqualTo(longReason.replace('\n', ' '));
+        assertThat(jdbc.queryForList("SELECT after_state FROM t_audit_log WHERE application_code = 'FEATURE_CLOSED_REASON'",
+                String.class)).containsExactly("年度の切替えの 作業のため");
+    }
+
+    private void openWith(Feature feature, String reason) {
+        FeatureEnablementOpenPreviewService.Preview preview = previews.preview(feature, admin);
+        assertThat(service.open(feature, new FeatureEnablementOpenCommand(preview.version(), preview.operationFingerprint(),
+                reason, true), admin).opened()).isTrue();
     }
 
     // ---------------------------------------------------------------- 閉じる
@@ -433,19 +486,19 @@ class FeatureEnablementServiceH2Test {
         FeatureEnablementOpening.open(previews, service, Feature.NF03_CERTIFICATION_PII, admin);
         int version = fixture.stateVersion(Feature.NF03);
 
-        assertConflict(() -> service.close(Feature.NF03, version + 1, "MANUAL_SECURITY_INCIDENT", other),
+        assertConflict(() -> service.close(Feature.NF03, version + 1, "MANUAL_SECURITY_INCIDENT", null, other),
                 "error.featureEnablement.contentChanged");
-        assertConflict(() -> service.close(Feature.NF03, -1, "MANUAL_SECURITY_INCIDENT", other),
+        assertConflict(() -> service.close(Feature.NF03, -1, "MANUAL_SECURITY_INCIDENT", null, other),
                 "error.featureEnablement.contentChanged");
         // 閉鎖の理由は目録の区分だけ（自由記述と system の理由の code を書かせない。review rb-fe-a1 P3-4）
         for (String reason : new String[]{"誤って開いた", "SIGN_OFF_REVOKED", "", null}) {
-            BusinessException invalid = catchThrowableOfType(() -> service.close(Feature.NF03, version, reason, other),
+            BusinessException invalid = catchThrowableOfType(() -> service.close(Feature.NF03, version, reason, null, other),
                     BusinessException.class);
             assertThat(invalid.getCode()).as(String.valueOf(reason)).isEqualTo(400);
         }
         assertThat(fixture.state(Feature.NF03)).isEqualTo("OPEN");
 
-        service.close(Feature.NF03, version, "MANUAL_SECURITY_INCIDENT", other);
+        service.close(Feature.NF03, version, "MANUAL_SECURITY_INCIDENT", null, other);
 
         assertThat(fixture.state(Feature.NF03)).isEqualTo("MANUALLY_CLOSED");
         assertThat(fixture.closedReason(Feature.NF03)).isEqualTo("MANUAL_SECURITY_INCIDENT");
@@ -455,9 +508,9 @@ class FeatureEnablementServiceH2Test {
         FeatureEnablementH2Fixture.runAfterCommit();
         assertThat(FeatureEnablementH2Fixture.countNotices(admin.userId(), "closed")).as("手動の閉鎖は全ての管理者へ")
                 .isEqualTo(1);
-        assertConflict(() -> service.close(Feature.NF03, fixture.stateVersion(Feature.NF03), "MANUAL_OTHER", other),
+        assertConflict(() -> service.close(Feature.NF03, fixture.stateVersion(Feature.NF03), "MANUAL_OTHER", null, other),
                 "error.featureEnablement.stateNotOpen");
-        assertConflict(() -> service.close(Feature.NF10, -1, "MANUAL_OTHER", other), "error.featureEnablement.stateNotOpen");
+        assertConflict(() -> service.close(Feature.NF10, -1, "MANUAL_OTHER", null, other), "error.featureEnablement.stateNotOpen");
 
         FeatureEnablementOpening.open(previews, service, Feature.NF03, admin);
         assertThat(fixture.state(Feature.NF03)).isEqualTo("OPEN");

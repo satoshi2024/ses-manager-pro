@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -30,10 +32,23 @@ class FeatureConditionGuideTest {
                 Map.entry("master.closed", FeatureConditionGuide.MASTER),
                 Map.entry("parent.NF02.closed", FeatureConditionGuide.PARENT),
                 Map.entry("signoff.NF05_SRE_LOAD.missing", FeatureConditionGuide.SIGN_OFF),
-                Map.entry("secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing", FeatureConditionGuide.SECRET_KEY),
-                Map.entry("nf05.credential.pepper", FeatureConditionGuide.SECRET_KEY),
-                Map.entry("nf05.boundary.publicIdKey", FeatureConditionGuide.SECRET_KEY),
-                Map.entry("importCenter.rowReferenceKey.notUsable", FeatureConditionGuide.SECRET_KEY),
+                Map.entry("secret.PRIVACY_JOURNAL_DATASOURCE_URL.missing", FeatureConditionGuide.SECRET_KEY),
+                Map.entry("secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing", FeatureConditionGuide.IMPORT_KEY),
+                Map.entry("importCenter.rowReferenceKey.notUsable", FeatureConditionGuide.IMPORT_KEY),
+                Map.entry("secret.INTEGRATION_HUB_PUBLIC_ID_KEY.missing", FeatureConditionGuide.PUBLIC_ID_KEY),
+                Map.entry("nf05.boundary.publicIdKey", FeatureConditionGuide.PUBLIC_ID_KEY),
+                Map.entry("secret.INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION.missing", FeatureConditionGuide.CRYPTO_KEY),
+                Map.entry("nf05.credential.cryptoKey", FeatureConditionGuide.CRYPTO_KEY),
+                Map.entry("secret.INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER.missing",
+                        FeatureConditionGuide.CREDENTIAL_KEY),
+                Map.entry("nf05.credential.pepper", FeatureConditionGuide.CREDENTIAL_KEY),
+                Map.entry("nf05.credential.pepperReused", FeatureConditionGuide.CREDENTIAL_KEY_REUSED),
+                Map.entry("secret.INTEGRATION_HUB_TRUSTSTORE_PATH.missing", FeatureConditionGuide.EXTERNAL_CERTIFICATE),
+                Map.entry("nf05.boundary.truststore", FeatureConditionGuide.EXTERNAL_CERTIFICATE),
+                Map.entry("secret.INTEGRATION_HUB_TRUSTSTORE_PASSWORD.missing",
+                        FeatureConditionGuide.EXTERNAL_CERTIFICATE_PASSWORD),
+                Map.entry("nf05.outbound.truststore.unverifiable",
+                        FeatureConditionGuide.EXTERNAL_CERTIFICATE_UNREADABLE),
                 Map.entry(FeatureEnablementCatalog.CODE_NF02_CALENDAR, FeatureConditionGuide.CALENDAR),
                 Map.entry(FeatureEnablementCatalog.CODE_NF02_CALENDAR_UNVERIFIABLE,
                         FeatureConditionGuide.CALENDAR_UNVERIFIABLE),
@@ -41,17 +56,38 @@ class FeatureConditionGuideTest {
                 Map.entry("dualConfirmation.evidenceTypes.outsideAllowed", FeatureConditionGuide.DUAL_EVIDENCE),
                 Map.entry(PortalVisibleSinceConditionEvaluator.CODE_UNREADABLE, FeatureConditionGuide.VISIBLE_SINCE),
                 Map.entry("importCenter.admission.sourceCodes.missing", FeatureConditionGuide.IMPORT_SOURCES),
+                Map.entry("importCenter.admission.complete", FeatureConditionGuide.IMPORT_SOURCES),
+                Map.entry("importCenter.admission.sourceCodes.format", FeatureConditionGuide.IMPORT_SOURCES_FORMAT),
+                Map.entry("importCenter.admission.sourceCodes.tooMany", FeatureConditionGuide.IMPORT_SOURCES_LIMIT),
+                Map.entry("importCenter.admission.tenantId.format", FeatureConditionGuide.IMPORT_ENVIRONMENT),
                 Map.entry("nf05.inbound.configFingerprint.mismatch", FeatureConditionGuide.CONFIGURATION_CHANGED),
-                Map.entry("nf05.outbound.configFingerprint.missing", FeatureConditionGuide.CONFIGURATION_CHANGED),
-                Map.entry("nf05.inbound.boundTenant.format", FeatureConditionGuide.EXTERNAL_SETTINGS),
-                Map.entry("importCenter.permission.otherGroupAllowed[count=2]", FeatureConditionGuide.IMPORT_PERMISSION),
+                Map.entry("nf05.outbound.configFingerprint.missing", FeatureConditionGuide.CONFIGURATION_MISSING),
+                Map.entry("nf05.inbound.boundTenant.format", FeatureConditionGuide.EXTERNAL_ENVIRONMENT),
+                Map.entry("nf05.boundary.topology", FeatureConditionGuide.EXTERNAL_ENVIRONMENT),
+                Map.entry("importCenter.permission.otherGroupAllowed[count=2]",
+                        FeatureConditionGuide.IMPORT_PERMISSION_OTHERS),
+                Map.entry("importCenter.permission.adminGroup.missing[group=role-admin]",
+                        FeatureConditionGuide.IMPORT_PERMISSION),
+                Map.entry("importCenter.permission.adminOnly", FeatureConditionGuide.IMPORT_PERMISSION),
                 Map.entry("importCenter.legalEntity.notSingle", FeatureConditionGuide.LEGAL_ENTITY),
-                Map.entry("legalEntity.unresolved", FeatureConditionGuide.LEGAL_ENTITY),
+                Map.entry("legalEntity.unresolved", FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED),
+                Map.entry("LEGAL_ENTITY_UNRESOLVED", FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED),
                 Map.entry(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF, FeatureConditionGuide.EXTERNAL_STOP),
-                Map.entry("barrier.tenantFingerprint.mismatch", FeatureConditionGuide.EXTERNAL_STOP),
-                Map.entry("state=STATE_IO_ERROR", FeatureConditionGuide.EXTERNAL_STOP),
-                Map.entry("nf05.inbound.allowedClientCidrs.missing", FeatureConditionGuide.EXTERNAL_SETTINGS),
-                Map.entry("nf05.outbound.truststore.unverifiable", FeatureConditionGuide.EXTERNAL_SETTINGS),
+                Map.entry("barrier.tenantFingerprint.mismatch", FeatureConditionGuide.EXTERNAL_STOP_RECORD),
+                Map.entry("state=STATE_IO_ERROR", FeatureConditionGuide.EXTERNAL_STOP_UNREADABLE),
+                Map.entry("nf05.inbound.allowedClientCidrs.missing", FeatureConditionGuide.EXTERNAL_CLIENTS),
+                Map.entry("nf05.inbound.allowedClientCidrs.tooWide", FeatureConditionGuide.EXTERNAL_CLIENTS_WIDE),
+                Map.entry("nf05.inbound.trustedProxies.missing", FeatureConditionGuide.EXTERNAL_PROXIES),
+                Map.entry("nf05.inbound.trustedProxy.tooWide", FeatureConditionGuide.EXTERNAL_PROXIES_WIDE),
+                Map.entry("nf05.inbound.trustedProxy.overlap", FeatureConditionGuide.EXTERNAL_PROXIES_OVERLAP),
+                Map.entry("nf05.inbound.forwardedHeader", FeatureConditionGuide.EXTERNAL_FORWARDED),
+                Map.entry("nf05.outbound.allowedDestinations.missing", FeatureConditionGuide.EXTERNAL_DESTINATIONS),
+                Map.entry("nf05.outbound.allowedDestinations.invalid",
+                        FeatureConditionGuide.EXTERNAL_DESTINATIONS_INVALID),
+                Map.entry("nf05.outbound.providerMode", FeatureConditionGuide.EXTERNAL_SEND_MODE),
+                Map.entry("nf05.providerMode.devOnly", FeatureConditionGuide.EXTERNAL_SEND_MODE),
+                Map.entry("nf05.loopbackPorts", FeatureConditionGuide.EXTERNAL_TEST_PORTS),
+                Map.entry("nf05.inbound.policy", FeatureConditionGuide.EXTERNAL_SETTINGS),
                 Map.entry("decisionBinding.d01.expiresOn.expired", FeatureConditionGuide.PRIVACY_DECISION),
                 Map.entry("dsar.dueDaysUnset", FeatureConditionGuide.PRIVACY_DSAR),
                 Map.entry("privacyAdmins.insufficient[current=1;required=2]", FeatureConditionGuide.PRIVACY_ADMINISTRATORS),
@@ -68,6 +104,105 @@ class FeatureConditionGuideTest {
         assertThat(FeatureConditionGuide.keys()).hasSize(FeatureConditionGuide.values().length);
     }
 
+    /** NF05 の検査（production の規則と境界の検査）が返す code は、どれも「そのほかの設定」ではない1つの区分を持つ（ENT-FE-C1b）。 */
+    @Test
+    void NF05の検査が返すcodeはどれも固有の区分を持つ() throws IOException {
+        java.util.Set<String> codes = new java.util.TreeSet<>();
+        for (String file : List.of("IntegrationHubProductionEnablementPolicy", "IntegrationHubExternalApiProperties")) {
+            java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("Violation\\(\\s*\"(nf05\\.[A-Za-z0-9.]+)\"")
+                    .matcher(Files.readString(Path.of("src/main/java/com/ses/config/integrationhub", file + ".java"),
+                            StandardCharsets.UTF_8));
+            while (matcher.find()) {
+                codes.add(matcher.group(1));
+            }
+        }
+        assertThat(codes).hasSizeGreaterThanOrEqualTo(20);
+        for (String code : codes) {
+            assertThat(FeatureConditionGuide.of(code)).as(code).isNotIn(FeatureConditionGuide.EXTERNAL_SETTINGS,
+                    FeatureConditionGuide.SECRET_KEY, FeatureConditionGuide.OTHER);
+        }
+        for (Feature feature : List.of(Feature.NF05_INBOUND, Feature.NF05_OUTBOUND, Feature.NF06)) {
+            FeatureEnablementCatalog.standard().unit(feature).keys().forEach(key -> assertThat(FeatureConditionGuide.of(
+                    "secret." + key.name() + ".missing")).as(key.name()).isNotEqualTo(FeatureConditionGuide.SECRET_KEY));
+        }
+    }
+
+    /** 案内が指してよい画面（{@link FeatureConditionScreen}）と、実在する template・URL・tab の id・画面の題と tab の名前。 */
+    private record Screen(String template, String controller, String path, String elementId, String titleKey,
+                          String labelKey) {
+    }
+
+    private static Screen tab(String elementId, String labelKey) {
+        return new Screen("src/main/resources/templates/feature-enablement/list.html",
+                "src/main/java/com/ses/controller/page/FeatureEnablementPageController.java", "/feature-enablement",
+                elementId, "featureEnablement.title", labelKey);
+    }
+
+    private static final Map<FeatureConditionScreen, Screen> SCREENS = Map.of(
+            FeatureConditionScreen.UNITS, tab("fe-units-tab", "featureEnablement.tab.units"),
+            FeatureConditionScreen.SETTINGS, tab("fe-settings-tab", "featureEnablement.tab.settings"),
+            FeatureConditionScreen.SIGN_OFFS, tab("fe-signoffs-tab", "featureEnablement.tab.signOffs"));
+
+    /** 許可表の画面は実在する（template・URL・tab の id があり、文の画面の名前は画面の題と tab の名前そのもの）。 */
+    @Test
+    void 案内が指す画面は実在するtemplateとURLとtabだけ() throws IOException {
+        assertThat(SCREENS.keySet()).as("画面を足した時は、この許可表に実在する path を書く")
+                .containsExactlyInAnyOrder(FeatureConditionScreen.values());
+        for (Map.Entry<FeatureConditionScreen, Screen> entry : SCREENS.entrySet()) {
+            Screen screen = entry.getValue();
+            String template = Files.readString(Path.of(screen.template()), StandardCharsets.UTF_8);
+            assertThat(template).as(entry.getKey().name()).contains("id=\"" + screen.elementId() + "\"")
+                    .containsPattern("id=\"" + screen.elementId() + "\"[^>]*\\{" + java.util.regex.Pattern.quote(screen.labelKey())
+                            + "\\}");
+            String controller = Files.readString(Path.of(screen.controller()), StandardCharsets.UTF_8);
+            assertThat(controller).contains("\"" + screen.path() + "\"").contains("\"" + screen.template()
+                    .replace("src/main/resources/templates/", "").replace(".html", "") + "\"");
+            for (String bundle : BUNDLES) {
+                Properties messages = load(bundle);
+                assertThat(messages.getProperty("featureEnablement.screen." + entry.getKey().key()))
+                        .as(bundle + ": " + entry.getKey())
+                        .contains(messages.getProperty(screen.titleKey())).contains(messages.getProperty(screen.labelKey()));
+            }
+        }
+    }
+
+    /**
+     * 「誰が何をすればよいか」は、直す画面を持つ区分だけが画面を指し（文の {@code {1}}）、画面の名前を文に直接書かない。画面で直せない区分は
+     * システムの管理担当を案内する（存在しない画面・直らない操作を指さない。ENT-FE-C1b の P2-1）。
+     */
+    @Test
+    void 案内の文は画面の名前を直接書かず画面で直せない条件はシステムの管理担当を案内する() throws IOException {
+        Map<String, List<String>> screenWords = Map.of("messages.properties", List.of("画面", "タブ", "メニュー"),
+                "messages_en.properties", List.of("screen", " tab", "menu", "page"),
+                "messages_ko.properties", List.of("화면", "탭", "메뉴"),
+                "messages_zh_CN.properties", List.of("画面", "页面", "菜单", "标签页"));
+        Map<String, String> operator = Map.of("messages.properties", "システムの管理担当", "messages_en.properties",
+                "system operator", "messages_ko.properties", "시스템 관리 담당자", "messages_zh_CN.properties", "系统管理负责人");
+        for (String bundle : BUNDLES) {
+            Properties messages = load(bundle);
+            for (FeatureConditionGuide guide : FeatureConditionGuide.values()) {
+                String action = messages.getProperty("featureEnablement.conditionAction." + guide.key());
+                String missing = messages.getProperty("featureEnablement.conditionMissing." + guide.key());
+                String where = bundle + ": " + guide;
+                assertThat(action.contains("{1}")).as(where + " は画面を持つ時だけ {1} で指す").isEqualTo(guide.screen() != null);
+                for (String word : screenWords.get(bundle)) {
+                    assertThat(action.toLowerCase(java.util.Locale.ROOT)).as(where + " は画面の名前を直接書かない")
+                            .doesNotContain(word);
+                    assertThat(missing.toLowerCase(java.util.Locale.ROOT)).as(where).doesNotContain(word);
+                }
+                assertThat(missing).as(where).doesNotContain("{1}");
+                if (guide.screen() == null) {
+                    assertThat(action).as(where + " は画面で直せない").containsIgnoringCase(operator.get(bundle));
+                }
+            }
+        }
+        // まだ無い画面（ENT-UI で作る）を指さない
+        assertThat(List.of(FeatureConditionGuide.CALENDAR, FeatureConditionGuide.IMPORT_PERMISSION,
+                FeatureConditionGuide.IMPORT_PERMISSION_OTHERS, FeatureConditionGuide.LEGAL_ENTITY,
+                FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED, FeatureConditionGuide.PRIVACY_ADMINISTRATORS,
+                FeatureConditionGuide.DUAL_EVIDENCE)).allSatisfy(guide -> assertThat(guide.screen()).isNull());
+    }
+
     @Test
     void 閉鎖の理由のcodeは区分になり条件の不成立はCONDITIONになる() {
         assertThat(FeatureConditionGuide.closedReasonKey("MANUAL_OTHER")).isEqualTo("MANUAL_OTHER");
@@ -76,6 +211,32 @@ class FeatureConditionGuideTest {
         assertThat(FeatureConditionGuide.closedReasonKey("SIGN_OFF_REPLACED_INVALID")).isEqualTo("SIGN_OFF");
         assertThat(FeatureConditionGuide.closedReasonKey("importCenter.admission.complete")).isEqualTo("CONDITION");
         assertThat(FeatureConditionGuide.closedReasonKey(null)).isNull();
+        // 条件の code ではない理由を「次の条件が足りなくなった」にしない（ENT-FE-C1b の P3-9）
+        assertThat(FeatureConditionGuide.closedReasonKey("CONDITION_UNSATISFIED")).isEqualTo("CONDITION_UNKNOWN");
+        assertThat(FeatureConditionGuide.closedReasonKey(
+                com.ses.featureenablement.nf05.IntegrationHubBootDecisionRecorder.RESTART_NOT_APPLIED))
+                .isEqualTo("RESTART_NOT_APPLIED");
+        assertThat(FeatureConditionGuide.closedReasonKey("state.NONE")).isEqualTo("BOOT_STATE");
+        assertThat(FeatureConditionGuide.closedReasonKey("nf05.boot.safetyNet")).isEqualTo("BOOT_SAFETY");
+        assertThat(FeatureConditionGuide.closedReasonKey("LEGAL_ENTITY_UNRESOLVED")).isEqualTo("CONDITION");
+        assertThat(FeatureConditionGuide.eventReasonKey("EVALUATION_UNVERIFIABLE", "legalEntity.unverifiable"))
+                .isEqualTo("UNVERIFIABLE");
+        assertThat(FeatureConditionGuide.eventReasonKey("EVALUATION_RECOVERED", "legalEntity.unverifiable"))
+                .isEqualTo("RECOVERED");
+        assertThat(FeatureConditionGuide.eventReasonKey("BOOT_UNVERIFIABLE", "LEGAL_ENTITY_UNVERIFIABLE"))
+                .isEqualTo("BOOT_UNVERIFIABLE");
+        assertThat(FeatureConditionGuide.eventReasonKey("BOOT_READ_FAILED", "NF05_BOOT_READ_FAILED"))
+                .isEqualTo("BOOT_READ_FAILED");
+        assertThat(FeatureConditionGuide.eventReasonKey("AUTO_CLOSED", "PARENT_CLOSED")).isEqualTo("PARENT_CLOSED");
+        assertThat(FeatureConditionGuide.eventReasonKey("OPENED", null)).isNull();
+        for (String withCondition : List.of("CONDITION", "UNVERIFIABLE", "RECOVERED", "BOOT_UNVERIFIABLE")) {
+            assertThat(FeatureConditionGuide.reasonCondition(withCondition, "legalEntity.unverifiable")).as(withCondition)
+                    .isEqualTo(FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED);
+        }
+        for (String without : List.of("PARENT_CLOSED", "CONDITION_UNKNOWN", "RESTART_NOT_APPLIED", "BOOT_READ_FAILED")) {
+            assertThat(FeatureConditionGuide.reasonCondition(without, "legalEntity.unverifiable")).as(without).isNull();
+        }
+        assertThat(FeatureConditionGuide.reasonCondition("CONDITION", null)).isNull();
         assertThat(FeatureConditionGuide.closedReasonKeys()).containsAll(FeatureEnablementCatalog.MANUAL_CLOSE_REASONS)
                 .contains("PARENT_CLOSED", "MASTER_SWITCH_CLOSED", "EVALUATION_UNVERIFIABLE", "SCHEMA_V204", "SIGN_OFF",
                         "CONDITION");
@@ -108,6 +269,9 @@ class FeatureConditionGuideTest {
         }
         for (String subgate : List.of("HOLD_START", "REL", "REG")) {
             keys.add("featureEnablement.subgateName." + subgate);
+        }
+        for (FeatureConditionScreen screen : FeatureConditionScreen.values()) {
+            keys.add("featureEnablement.screen." + screen.key());
         }
         for (String event : List.of("opened", "openedPendingRestart", "closed", "autoClosed", "adminGranted",
                 "settingChanged", "openConditionExpiring", "openConditionLost", "openConditionUnverifiable", "subgateOpened",

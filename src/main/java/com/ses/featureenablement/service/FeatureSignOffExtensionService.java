@@ -89,7 +89,7 @@ public class FeatureSignOffExtensionService {
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void reject(long requestId, int expectedVersion, String reason, FeatureEnablementActor actor) {
         FeatureEnablementActor checked = actorPolicy.requireActiveAdministrator(actor == null ? null : actor.userId());
-        String reasonText = FeatureEnablementServiceImpl.requiredReason(reason);
+        String reasonText = FeatureEnablementText.requiredReason(reason);
         FeatureEnablementWriteSupport.WriteContext context = write.begin(FeatureEnablementWriteSupport.Actor.of(checked));
         FeatureEnablementRequest request = lockPendingRequest(context, requestId, expectedVersion);
         if (checked.userId().equals(request.getRequestedBy())) {
@@ -164,6 +164,6 @@ public class FeatureSignOffExtensionService {
     }
 
     private static String optionalText(String text) {
-        return text == null || text.isBlank() ? null : FeatureEnablementServiceImpl.requiredReason(text);
+        return text == null || text.isBlank() ? null : FeatureEnablementText.requiredReason(text);
     }
 }

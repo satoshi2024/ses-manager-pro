@@ -59,7 +59,7 @@ class IntegrationHubOutboundClosureHookH2Test {
         fixture.openDirectly(Feature.NF05_OUTBOUND, requester);
         long before = offAudits();
 
-        service.close(Feature.NF05_OUTBOUND, fixture.stateVersion(Feature.NF05_OUTBOUND), "MANUAL_SECURITY_INCIDENT", requester);
+        service.close(Feature.NF05_OUTBOUND, fixture.stateVersion(Feature.NF05_OUTBOUND), "MANUAL_SECURITY_INCIDENT", null, requester);
 
         assertThat(barrier()).isEqualTo("v1|OFF|0|" + IntegrationHubDigest.sha256Hex("default"));
         assertThat(offAudits()).isEqualTo(before + 1);
@@ -70,7 +70,7 @@ class IntegrationHubOutboundClosureHookH2Test {
         FeatureEnablementActor requester = fixture.admin();
         FeatureEnablementActor approver = fixture.admin();
         fixture.openDirectly(Feature.NF04, requester);
-        service.close(Feature.NF04, fixture.stateVersion(Feature.NF04), "MANUAL_VERIFICATION", requester);
+        service.close(Feature.NF04, fixture.stateVersion(Feature.NF04), "MANUAL_VERIFICATION", null, requester);
         assertThat(barrier()).as("NF05 outbound 以外は行を変えない").startsWith("v1|ON|");
 
         fixture.openDirectly(Feature.NF05_OUTBOUND, requester);
