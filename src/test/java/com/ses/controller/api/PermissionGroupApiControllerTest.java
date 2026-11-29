@@ -67,4 +67,18 @@ class PermissionGroupApiControllerTest {
         verify(permissionGroupManagementService).replaceAssignments(
                 org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.eq(Set.of(10L)), any());
     }
+
+    /** ENT-UI-A 3: 割当の画面は編集の元の割当を送り、照合する方の置換を呼ぶ。 */
+    @Test
+    @WithMockUser(username = "admin", roles = "管理者")
+    void 編集の元の割当があれば照合する置換を呼ぶ() throws Exception {
+        mockMvc.perform(put("/api/permission-groups/users/7").with(csrf())
+                        .contentType("application/json")
+                        .content("{\"groupIds\":[10],\"expectedGroupIds\":[20]}"))
+                .andExpect(status().isOk());
+
+        verify(permissionGroupManagementService).replaceAssignments(
+                org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.eq(Set.of(10L)),
+                org.mockito.ArgumentMatchers.eq(Set.of(20L)), any());
+    }
 }

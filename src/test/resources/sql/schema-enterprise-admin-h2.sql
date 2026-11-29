@@ -20,3 +20,27 @@ FROM m_permission_group g
 WHERE g.group_key = 'role-hr'
   AND NOT EXISTS (SELECT 1 FROM t_permission_group_action x
                   WHERE x.tenant_id = g.tenant_id AND x.group_id = g.id AND x.action_key = 'work-calendar.*');
+
+-- ------------------------------------------------------------
+-- 2. 権限グループの割当の画面: 既定の group の名称・説明を業務の言葉に直す（seed の文言のままの行だけ。group_key と権限の行は
+--    変えない。画面の4言語の表示名は group_key から引く）。
+-- ------------------------------------------------------------
+UPDATE m_permission_group
+SET group_name = '個人情報の管理（管理者専用）',
+    description = '個人情報の保全と本人からの請求を扱う管理者に、管理者（標準）の代わりに割り当てる'
+WHERE group_key = 'privacy-admin' AND group_name = 'プライバシー管理（管理者専用）';
+
+UPDATE m_permission_group SET group_name = '管理者（標準）', description = '管理者の全ての操作'
+WHERE group_key = 'role-admin' AND group_name = '管理者既定権限';
+
+UPDATE m_permission_group SET group_name = '営業（標準）', description = '営業の標準の操作'
+WHERE group_key = 'role-sales' AND group_name = '営業既定権限';
+
+UPDATE m_permission_group SET group_name = 'HR（標準）', description = 'HR の標準の操作'
+WHERE group_key = 'role-hr' AND group_name = 'HR既定権限';
+
+UPDATE m_permission_group SET group_name = 'マネージャー（標準）', description = 'マネージャーの標準の操作'
+WHERE group_key = 'role-manager' AND group_name = 'マネージャー既定権限';
+
+UPDATE m_permission_group SET group_name = '要員（標準）', description = '要員本人の操作'
+WHERE group_key = 'role-member' AND group_name = '要員既定権限';

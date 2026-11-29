@@ -63,7 +63,7 @@ import java.util.TreeSet;
 @Component
 @Profile("prod")
 public class PrivacyProductionConfigurationValidator implements SmartInitializingSingleton,
-        AdministratorStartupConditions, FeatureConditionEvaluator {
+        AdministratorStartupConditions, FeatureConditionEvaluator, PrivacyAdministratorCounter {
 
     private static final Logger log = LoggerFactory.getLogger(PrivacyProductionConfigurationValidator.class);
 
@@ -382,6 +382,22 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         }
         return List.of(AdministratorConditionCheck.evaluated(condition, administrators, MIN_PRIVACY_ADMINISTRATORS,
                 missing.isEmpty()));
+    }
+
+    /**
+     * 権限グループの割当の画面向け: 開放の条件と同じ照会（{@code validatePrivacyAdministrators}）で、NF07 の開閉に関わらず今の人数を
+     * 数える（{@link #checkAdministratorConditions} は NF07 が閉じて未決の申請も無い間は判定しないため、開く前の案内に使えない）。
+     */
+    @Override
+    public AdministratorConditionCheck currentPrivacyAdministrators() {
+        List<String> missing = new ArrayList<>();
+        int administrators = validatePrivacyAdministrators(authorizationTenantId(), missing);
+        AdministratorConditionCheck.Condition condition = AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS;
+        if (missing.contains(UNVERIFIABLE_PRIVACY_ADMINS)) {
+            return AdministratorConditionCheck.unverifiable(condition, MIN_PRIVACY_ADMINISTRATORS);
+        }
+        return AdministratorConditionCheck.evaluated(condition, administrators, MIN_PRIVACY_ADMINISTRATORS,
+                missing.isEmpty());
     }
 
     /**

@@ -1,0 +1,200 @@
+// 利用者管理の「権限グループの割当て」タブ（管理者だけ）
+(function (window, $) {
+    'use strict';
+
+    var PAGE_SIZE = 20;
+    var currentPage = 1;
+    var loaded = false;
+    var groups = [];
+    var rows = {};
+    var editing = null;
+
+    /** 既定の権限グループの表示名（4言語）。DB の名称は日本語だけなので、画面では key から引く。 */
+    var GROUP_NAME_KEYS = {
+        'role-admin': 'permissionGroup.name.admin',
+        'role-sales': 'permissionGroup.name.sales',
+        'role-hr': 'permissionGroup.name.hr',
+        'role-manager': 'permissionGroup.name.manager',
+        'role-member': 'permissionGroup.name.member',
+        'privacy-admin': 'permissionGroup.name.privacyAdmin'
+    };
+    /** 役割ごとの既定の権限グループ。 */
+    var DEFAULT_GROUP_KEYS = {
+        '管理者': 'role-admin', '営業': 'role-sales', 'HR': 'role-hr', 'マネージャー': 'role-manager', '要員': 'role-member'
+    };
+    var PRIVACY_ADMIN = 'privacy-admin';
+
+    function t(key) {
+        return SES.i18n.t(key);
+    }
+
+    function esc(value) {
+        return SES.escapeHtml(value);
+    }
+
+    function failed(xhr) {
+        Toast.error((xhr && xhr.responseJSON && xhr.responseJSON.message) || t('common.msg.networkError'));
+    }
+
+    function groupName(group) {
+        return GROUP_NAME_KEYS[group.groupKey] ? t(GROUP_NAME_KEYS[group.groupKey]) : (group.groupName || group.groupKey);
+    }
+
+    function groupById(id) {
+        return groups.find(function (group) { return String(group.id) === String(id); });
+    }
+
+    function names(ids) {
+        return (ids || []).map(function (id) {
+            var group = groupById(id);
+            return group ? groupName(group) : t('permissionGroup.unknown');
+        });
+    }
+
+    // ---------- 一覧 ----------
+
+    function loadGroups() {
+        return $.get('/api/permission-groups').done(function (res) {
+            if (res.code === 200) { groups = res.data || []; }
+        }).fail(failed);
+    }
+
+    function loadCount() {
+        $.get('/api/permission-groups/privacy-administrators').done(function (res) {
+            if (res.code !== 200) { return; }
+            renderCount(res.data);
+        }).fail(failed);
+    }
+
+    function renderCount(data) {
+        var box = $('#privacyAdministratorCount').removeClass('alert-secondary alert-success alert-warning');
+        if (!data.available) {
+            box.addClass('alert-secondary').text(t('permissionGroup.privacy.unavailable'));
+        } else if (!data.verifiable) {
+            box.addClass('alert-warning').text(t('permissionGroup.privacy.unverifiable'));
+        } else {
+            box.addClass(data.satisfied ? 'alert-success' : 'alert-warning')
+                .text(SES.i18n.t('permissionGroup.privacy.count', [data.count, data.required]));
+        }
+    }
+
+    function load(page) {
+        currentPage = page || 1;
+        $.get('/api/permission-groups/assignments', {
+            current: currentPage, size: PAGE_SIZE,
+            keyword: $('#permissionGroupKeyword').val(), role: $('#permissionGroupRole').val()
+        }).done(function (res) {
+            if (res.code !== 200) { Toast.error(res.message); return; }
+            render(res.data);
+        }).fail(failed);
+    }
+
+    function render(data) {
+        rows = {};
+        var records = data.records || [];
+        var body = $('#permissionGroupTableBody');
+        if (!records.length) {
+            body.html('<tr><td colspan="5" class="text-center text-muted py-4">' + esc(t('common.msg.noData')) + '</td></tr>');
+        } else {
+            body.html(records.map(function (row) {
+                rows[row.userId] = row;
+                var assigned = names(row.groupIds).map(function (name) {
+                    return '<span class="badge bg-secondary me-1">' + esc(name) + '</span>';
+                }).join('') || '<span class="text-warning">' + esc(t('permissionGroup.none')) + '</span>';
+                var inactive = row.status === 1 ? '' : ' <span class="badge bg-dark">' + esc(t('user.status.inactive')) + '</span>';
+                var action = row.self
+                    ? '<span class="small text-muted">' + esc(t('permissionGroup.self')) + '</span>'
+                    : '<button type="button" class="btn btn-sm btn-outline-info" data-user-id="' + row.userId + '">'
+                        + '<i class="bi bi-pencil me-1"></i>' + esc(t('permissionGroup.change')) + '</button>';
+                return '<tr><td class="ps-4">' + esc(row.username) + inactive + '</td><td>' + esc(row.realName || '-') + '</td><td>'
+                    + esc(SES.i18n.e('userRole', row.role)) + '</td><td>' + assigned + '</td><td class="text-end pe-4">' + action + '</td></tr>';
+            }).join(''));
+        }
+        var total = Number(data.total || 0);
+        $('#permissionGroupPagination').html('<div class="text-muted small ps-2">' + esc(SES.i18n.t('permissionGroup.total', [total]))
+            + '</div><nav id="permissionGroupPages"></nav>');
+        SES.pagination.render('permissionGroupPages', Number(data.current || 1), Math.max(1, Math.ceil(total / PAGE_SIZE)), load);
+    }
+
+    // ---------- 変更 ----------
+
+    /** この役割の利用者に選べるか。役割の既定のグループと、管理者の「個人情報の管理」、独自に作ったグループだけ。 */
+    function selectable(group, role) {
+        if (group.groupKey === PRIVACY_ADMIN) { return role === '管理者'; }
+        return !GROUP_NAME_KEYS[group.groupKey] || DEFAULT_GROUP_KEYS[role] === group.groupKey;
+    }
+
+    function openEdit(row) {
+        editing = row;
+        $('#permissionGroupUser').text((row.realName || '') + ' (' + row.username + ') / ' + SES.i18n.e('userRole', row.role));
+        $('#permissionGroupOptions').html(groups.map(function (group) {
+            var assigned = (row.groupIds || []).some(function (id) { return String(id) === String(group.id); });
+            // 選べないグループでも、今割り当てられているものは外せるように出す。
+            var enabled = selectable(group, row.role) || assigned;
+            if (!enabled) { return ''; }
+            var isDefault = DEFAULT_GROUP_KEYS[row.role] === group.groupKey;
+            return '<div class="form-check"><input class="form-check-input permission-group-option" type="checkbox" id="permissionGroup-'
+                + group.id + '" value="' + group.id + '" data-group-key="' + esc(group.groupKey) + '"' + (assigned ? ' checked' : '') + '>'
+                + '<label class="form-check-label" for="permissionGroup-' + group.id + '">' + esc(groupName(group))
+                + (isDefault ? ' <span class="badge bg-info text-dark">' + esc(t('permissionGroup.default')) + '</span>' : '')
+                + '</label></div>';
+        }).join(''));
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('permissionGroupModal')).show();
+    }
+
+    function selected() {
+        return $('.permission-group-option:checked').map(function () { return Number($(this).val()); }).get();
+    }
+
+    function save() {
+        if (!editing) { return; }
+        var row = editing;
+        var ids = selected();
+        if (!ids.length) { Toast.error(t('permissionGroup.required')); return; }
+        Swal.fire({
+            title: t('permissionGroup.confirm.title'),
+            html: '<div class="text-start"><p>' + esc(row.realName || row.username) + '</p><p>'
+                + esc(SES.i18n.t('permissionGroup.confirm.before', [names(row.groupIds).join(', ') || t('permissionGroup.none')])) + '</p><p>'
+                + esc(SES.i18n.t('permissionGroup.confirm.after', [names(ids).join(', ')])) + '</p><p>'
+                + esc(t('permissionGroup.help.logout')) + '</p></div>',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: t('common.btn.save'),
+            cancelButtonText: t('common.btn.cancel')
+        }).then(function (answer) {
+            if (!answer.isConfirmed) { return; }
+            $.ajax({
+                url: '/api/permission-groups/users/' + row.userId, method: 'PUT', contentType: 'application/json',
+                data: JSON.stringify({groupIds: ids, expectedGroupIds: row.groupIds || []})
+            }).done(function (res) {
+                if (res.code !== 200) { Toast.error(res.message); return; }
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('permissionGroupModal')).hide();
+                Toast.success(t('permissionGroup.saved'));
+                load(currentPage);
+                loadCount();
+            }).fail(failed);
+        });
+    }
+
+    $(function () {
+        $('#permission-groups-tab').on('shown.bs.tab', function () {
+            if (loaded) { return; }
+            loaded = true;
+            loadCount();
+            loadGroups().always(function () { load(1); });
+        });
+        $('#permissionGroupSearchForm').on('submit', function (e) { e.preventDefault(); load(1); });
+        $('#permissionGroupTableBody').on('click', 'button[data-user-id]', function () {
+            var row = rows[$(this).attr('data-user-id')];
+            if (row && !row.self) { openEdit(row); }
+        });
+        $('#permissionGroupOptions').on('change', '.permission-group-option', function () {
+            // 「個人情報の管理」と「管理者（標準）」は同時に割り当てられないため、選んだ方だけを残す。
+            if (!this.checked) { return; }
+            var key = $(this).attr('data-group-key');
+            var opposite = key === PRIVACY_ADMIN ? 'role-admin' : (key === 'role-admin' ? PRIVACY_ADMIN : null);
+            if (opposite) { $('.permission-group-option[data-group-key="' + opposite + '"]').prop('checked', false); }
+        });
+        $('#permissionGroupSave').on('click', save);
+    });
+}(window, jQuery));

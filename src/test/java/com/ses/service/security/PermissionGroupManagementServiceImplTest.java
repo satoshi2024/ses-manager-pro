@@ -101,6 +101,81 @@ class PermissionGroupManagementServiceImplTest {
     }
 
     /**
+     * ENT-UI-A 3: 割当の画面は編集の元の割当を送り、lock の後の割当と違えば 409 で何も書かない（他の管理者が先に変えた割当を、
+     * 見ていないまま上書きしない）。同じなら従来どおり置き換える。
+     */
+    @Test
+    void 編集の元の割当と違えば409で何も書かず同じなら置き換える() {
+        SysUser target = new SysUser();
+        target.setId(7L);
+        target.setTenantId("tenant-a");
+        target.setRole("営業");
+        PermissionGroup group = new PermissionGroup();
+        group.setId(10L);
+        group.setTenantId("tenant-a");
+        group.setGroupKey("role-sales");
+        group.setEnabled(1);
+        UserPermissionGroup current = new UserPermissionGroup();
+        current.setUserId(7L);
+        current.setGroupId(20L);
+        when(sysUserMapper.selectByIdForUpdate(7L)).thenReturn(target);
+        when(permissionGroupMapper.selectList(any())).thenReturn(List.of(group));
+        when(userPermissionGroupMapper.selectList(any())).thenReturn(List.of(current));
+
+        BusinessException stale = assertThrows(BusinessException.class,
+                () -> service.replaceAssignments(7L, Set.of(10L), Set.of(10L), authentication));
+
+        assertEquals(409, stale.getCode());
+        assertEquals("error.permission.stale", stale.getMessageKey());
+        verify(userPermissionGroupMapper, never()).deleteAllForUser(any(), any());
+        verify(persistentSessionService, never()).revokeAllForUser(any(), any());
+
+        when(userPermissionGroupMapper.insert(any(UserPermissionGroup.class))).thenReturn(1);
+        when(auditLogMapper.insert(any(AuditLog.class))).thenReturn(1);
+        service.replaceAssignments(7L, Set.of(10L), Set.of(20L), authentication);
+        verify(userPermissionGroupMapper).deleteAllForUser("tenant-a", 7L);
+    }
+
+    /** ENT-UI-A 3: 自分の割当は、編集の元の割当を送っても変えられない。 */
+    @Test
+    void 自分自身のgroup変更は編集の元の割当を送っても拒否する() {
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.replaceAssignments(1L, Set.of(10L), Set.of(10L), authentication));
+        assertEquals("error.permission.selfChange", error.getMessageKey());
+        verify(userPermissionGroupMapper, never()).deleteAllForUser(any(), any());
+    }
+
+    /** ENT-UI-A 3: 人数は本番の開放の条件と同じ部品に数えさせ、部品の無い環境では数えない。 */
+    @Test
+    void 個人情報の管理の担当の人数は部品の結果をそのまま返し部品が無ければ数えない() {
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(false, false, 0, 0, false),
+                service.privacyAdministratorCount());
+
+        com.ses.config.AdministratorConditionCheck.Condition condition =
+                com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS;
+        com.ses.privacy.production.PrivacyAdministratorCounter counter =
+                org.mockito.Mockito.mock(com.ses.privacy.production.PrivacyAdministratorCounter.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<com.ses.privacy.production.PrivacyAdministratorCounter> provider =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(counter);
+        service.setPrivacyAdministratorCounterProvider(provider);
+
+        when(counter.currentPrivacyAdministrators())
+                .thenReturn(com.ses.config.AdministratorConditionCheck.evaluated(condition, 1, 2, false));
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 1, 2, false),
+                service.privacyAdministratorCount());
+        when(counter.currentPrivacyAdministrators())
+                .thenReturn(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 2, true));
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 2, 2, true),
+                service.privacyAdministratorCount());
+        when(counter.currentPrivacyAdministrators())
+                .thenReturn(com.ses.config.AdministratorConditionCheck.unverifiable(condition, 2));
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, false, 0, 2, false),
+                service.privacyAdministratorCount());
+    }
+
+    /**
      * RB-ADMIN-GUARD review P3-1: 管理者の継続性guardのlock（全管理者と対象の行）は対象の行のlockより前に取り、
      * 変更後の判定は割当の書込みの後・session失効と監査の前に行う。拒否なら失効と監査を行わない。
      */

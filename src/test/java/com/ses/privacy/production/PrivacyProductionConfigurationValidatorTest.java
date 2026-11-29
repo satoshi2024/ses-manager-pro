@@ -688,6 +688,35 @@ class PrivacyProductionConfigurationValidatorTest {
                 validator.checkAdministratorConditions());
     }
 
+    /** ENT-UI-A 3: 割当の画面向けの人数は、NF07 が閉じていて継続性 guard が判定しない間も、開放の条件と同じ照会で数える。 */
+    @Test
+    void 割当の画面向けの人数はNF07の開閉に関わらず開放の条件と同じ照会で数える() {
+        long first = admin("nf07b-ops-d");
+        member(first, privacyAdminGroupId);
+        member(admin("nf07b-ops-e"), privacyAdminGroupId);
+        PrivacyProductionConfigurationValidator validator = validator(approval());
+        PrivacyEnablementStateReader reader = mock(PrivacyEnablementStateReader.class);
+        when(reader.read()).thenReturn(PrivacyEnablementStateReader.Result.INACTIVE);
+        validator.setEnablementStateReader(reader);
+        com.ses.config.AdministratorConditionCheck.Condition condition =
+                com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS;
+
+        assertEquals(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 2, true),
+                validator.currentPrivacyAdministrators());
+
+        jdbcTemplate.update("UPDATE t_user_permission_group SET deleted_flag = 1 WHERE user_id = ? AND group_id = ?",
+                first, privacyAdminGroupId);
+        assertEquals(com.ses.config.AdministratorConditionCheck.evaluated(condition, 1, 2, false),
+                validator.currentPrivacyAdministrators());
+
+        UserPermissionGroupMapper broken = mock(UserPermissionGroupMapper.class);
+        when(broken.selectEffectivePrivacyAdminUsernames(any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("secret-sql-7"));
+        assertEquals(com.ses.config.AdministratorConditionCheck.unverifiable(condition, 2),
+                new PrivacyProductionConfigurationValidator(flags(false, false), approval(), oidc(Set.of()),
+                        permissionGroupMapper, broken, identityProviderMapper, CLOCK).currentPrivacyAdministrators());
+    }
+
     private static com.ses.featureenablement.condition.FeatureEvaluationContext context() {
         return new com.ses.featureenablement.condition.FeatureEvaluationContext("default",
                 PrivacyDecisionBinding.businessDate(CLOCK), CLOCK,
