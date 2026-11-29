@@ -129,6 +129,20 @@ class EnterpriseAdminWordingTest {
         }
     }
 
+    /** ENT-UI-C P3-11: 割当ての通知は、画面のグループの名称で書く。 */
+    @Test
+    void 割当ての通知は画面のグループの名称で書く() throws IOException {
+        for (Map.Entry<String, Properties> bundle : bundles().entrySet()) {
+            String group = bundle.getValue().getProperty("permissionGroup.name.privacyAdmin").replaceAll("[（(].*", "").trim();
+            for (String key : List.of("notification.msg.PRIVACY_ADMIN_GRANTED_TITLE",
+                    "notification.msg.PRIVACY_ADMIN_REVOKED_TITLE")) {
+                assertThat(bundle.getValue().getProperty(key)).as(bundle.getKey() + " " + key).isNotBlank()
+                        .containsIgnoringCase(group).doesNotContain("プライバシー管理者");
+            }
+            assertThat(bundle.getValue().getProperty("notification.msg.PRIVACY_ADMIN_CHANGED")).as(bundle.getKey()).isNotBlank();
+        }
+    }
+
     /** ウイルスの疑いのある file の扱い（開けない・この画面では消せない・消す時に伝える番号）を書く。 */
     @Test
     void 隔離の画面は感染したファイルの扱いを書く() throws IOException {

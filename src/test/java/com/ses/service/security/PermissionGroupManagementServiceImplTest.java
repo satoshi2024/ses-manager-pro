@@ -46,6 +46,9 @@ class PermissionGroupManagementServiceImplTest {
     @Mock private com.ses.service.NotificationService notificationService;
     @Mock private com.ses.service.security.epoch.AuthorizationEpochFence authorizationEpochFence;
 
+    /** 本文は見る人の言語で出す（題名は通知の作り方に合わせ、bundle から引く。ENT-UI-C P3-11）。 */
+    private static final String PRIVACY_ADMIN_MESSAGE = "[\"notification.msg.PRIVACY_ADMIN_CHANGED\"]";
+
     private PermissionGroupManagementServiceImpl service;
     private Authentication authentication;
 
@@ -64,6 +67,10 @@ class PermissionGroupManagementServiceImplTest {
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();
+    }
+
+    private static String title(String change) {
+        return com.ses.common.util.MessageUtils.getMessage("notification.msg.PRIVACY_ADMIN_" + change + "_TITLE");
     }
 
     @Test
@@ -292,7 +299,7 @@ class PermissionGroupManagementServiceImplTest {
         assertEquals("groups=privacy-admin", privacyAudit.getAfterState());
         for (Long recipient : List.of(3L, 4L)) {
             verify(notificationService).publishToUser(eq(recipient), eq("PRIVACY_ADMIN_CHANGED"),
-                    eq("プライバシー管理者の割当が追加されました"), any(), eq("/audit-log"), any(), eq("audit-log"));
+                    eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
         }
     }
 
@@ -315,7 +322,7 @@ class PermissionGroupManagementServiceImplTest {
         assertEquals("groups=privacy-admin", audits.getAllValues().get(1).getBeforeState());
         assertEquals("groups=role-sales", audits.getAllValues().get(1).getAfterState());
         verify(notificationService).publishToUser(eq(3L), eq("PRIVACY_ADMIN_CHANGED"),
-                eq("プライバシー管理者の割当が解除されました"), any(), eq("/audit-log"), any(), eq("audit-log"));
+                eq(title("REVOKED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
     }
 
     @Test
@@ -401,7 +408,7 @@ class PermissionGroupManagementServiceImplTest {
 
         for (Long recipient : List.of(1L, 5L)) {
             verify(notificationService).publishToUser(eq(recipient), eq("PRIVACY_ADMIN_CHANGED"),
-                    eq("プライバシー管理者の割当が追加されました"), any(), eq("/audit-log"), any(), eq("audit-log"));
+                    eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
         }
         verify(notificationService, never()).publishToUser(eq(7L), any(), any(), any(), any(), any(), any());
     }
@@ -423,7 +430,7 @@ class PermissionGroupManagementServiceImplTest {
 
         for (Long recipient : List.of(7L, 1L)) {
             verify(notificationService).publishToUser(eq(recipient), eq("PRIVACY_ADMIN_CHANGED"),
-                    eq("プライバシー管理者の割当が解除されました"), any(), eq("/audit-log"), any(), eq("audit-log"));
+                    eq(title("REVOKED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
         }
     }
 
@@ -442,7 +449,7 @@ class PermissionGroupManagementServiceImplTest {
 
         verify(sysUserMapper, never()).selectActiveByRoleAndTenant(any(), any());
         verify(notificationService).publishToUser(eq(3L), eq("PRIVACY_ADMIN_CHANGED"),
-                eq("プライバシー管理者の割当が追加されました"), any(), eq("/audit-log"), any(), eq("audit-log"));
+                eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
     }
 
     private static SysUser target(Long id, String role) {

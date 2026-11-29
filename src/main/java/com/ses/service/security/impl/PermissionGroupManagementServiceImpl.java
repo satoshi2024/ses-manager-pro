@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.util.MessageUtils;
 import com.ses.common.util.PageUtils;
 import com.ses.common.util.SecurityUtils;
 import com.ses.config.AdministratorConditionCheck;
@@ -412,8 +413,10 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         if (recipients.isEmpty()) {
             return;
         }
-        String title = granted ? "プライバシー管理者の割当が追加されました" : "プライバシー管理者の割当が解除されました";
-        String message = "監査ログ（" + PRIVACY_ADMIN_AUDIT_CODE + "）で変更内容を確認してください";
+        // 題名は保存する時に決まる（受け手の言語は持たない）。本文は key で保存し、見る人の言語で出す（既存の通知と同じ作り方）。
+        String title = MessageUtils.getMessage(granted ? "notification.msg.PRIVACY_ADMIN_GRANTED_TITLE"
+                : "notification.msg.PRIVACY_ADMIN_REVOKED_TITLE");
+        String message = "[\"notification.msg.PRIVACY_ADMIN_CHANGED\"]";
         String change = granted ? "grant" : "revoke";
         for (Long recipient : recipients) {
             notificationService.publishToUser(recipient, PRIVACY_ADMIN_NOTIFICATION_TYPE, title, message,
