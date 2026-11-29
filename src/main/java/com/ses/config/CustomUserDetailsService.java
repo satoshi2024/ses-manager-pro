@@ -49,6 +49,14 @@ public class CustomUserDetailsService implements UserDetailsService {
         this.timingGuardHash = passwordEncoder.encode(TIMING_GUARD_INPUT);
     }
 
+    /** 知っている送信元の判定。未配線（単体の生成）なら、停止を常に見る。 */
+    private com.ses.service.security.LoginThrottle loginThrottle;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginThrottle(com.ses.service.security.LoginThrottle loginThrottle) {
+        this.loginThrottle = loginThrottle;
+    }
+
     private static final String TIMING_GUARD_INPUT = "ses-login-timing-guard";
 
     /**
@@ -73,6 +81,14 @@ public class CustomUserDetailsService implements UserDetailsService {
             equalizeTiming();
             // パスワード照合前の拒否なので、LoginFailureHandler は失敗回数に数えない（D-P3-1）。
             throw new LocalLoginDisabledException();
+        }
+
+        // 他の送信元からの誤りによる停止に、以前にログインに成功した送信元の本人を巻き込まない（ENT-AUTH-E B11）。この送信元からの誤りは
+        // 送信元×口座の節流が数える。緊急の口座と初期管理者の停止は今のまま
+        if (sysUser.getLockedUntil() != null && loginThrottle != null
+                && !LocalPasswordLoginPolicy.isReservedAccount(oidcSecurityProperties, sysUser.getUsername())
+                && loginThrottle.isKnownSource(sysUser.getId())) {
+            sysUser.setLockedUntil(null);
         }
 
         // ロールをSpring SecurityのGrantedAuthorityにマッピング（ROLE_プレフィックス付き）

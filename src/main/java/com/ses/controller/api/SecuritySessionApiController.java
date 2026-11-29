@@ -19,6 +19,7 @@ import com.ses.service.security.AuthenticationAssuranceResolver;
 import com.ses.service.security.AuthenticationMetrics;
 import com.ses.service.security.AuthenticationMetrics.SecondFactorOperation;
 import com.ses.service.security.AuthenticationSubjects;
+import com.ses.service.security.MfaAttemptLimit;
 import com.ses.service.security.MfaAttemptService;
 import com.ses.service.security.MfaChangeContext;
 import com.ses.service.security.MfaEvidenceMethod;
@@ -102,13 +103,13 @@ public class SecuritySessionApiController {
                                                                    HttpServletResponse httpResponse) {
         requireEnrollmentAccess(authentication, httpRequest);
         Long userId = currentUserId();
-        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
+        MfaAttemptLimit limit = mfaAttemptService.reserve(userId, httpRequest);
         MfaSetupResponse response;
         try {
             response = mfaService.enable(userId, request.code(),
                     change(authentication, httpRequest, auditCode(authentication, httpRequest, "MFA_ENABLED")));
         } catch (BusinessException e) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.ENABLE, lockedUntil);
+            recordFailure(userId, httpRequest, SecondFactorOperation.ENABLE, limit);
             throw e;
         }
         mfaAttemptService.recordSuccess(userId, httpRequest);
@@ -124,13 +125,13 @@ public class SecuritySessionApiController {
                                      HttpServletResponse httpResponse) {
         requireMfaUser(authentication, httpRequest);
         Long userId = currentUserId();
-        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
+        MfaAttemptLimit limit = mfaAttemptService.reserve(userId, httpRequest);
         // 済んだ session は認証アプリの6桁だけを受ける（回復コードで session の強さを替えさせない。ENT-AUTH-D2 P3-6）
         boolean completed = assuranceResolver.localEvidence(authentication, httpRequest.getSession(false)) != null;
         MfaVerification verification = !completed ? mfaService.authenticate(userId, request.code())
                 : mfaService.verifyTotp(userId, request.code()) ? MfaVerification.TOTP : MfaVerification.REJECTED;
         if (!verification.accepted()) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.VERIFY, lockedUntil);
+            recordFailure(userId, httpRequest, SecondFactorOperation.VERIFY, limit);
             throw BusinessException.of(401, "error.mfa.invalidCode");
         }
         if (verification == MfaVerification.RECOVERY_CODE) {
@@ -160,9 +161,9 @@ public class SecuritySessionApiController {
         }
         stepUpService.requireUnrestricted(authentication);
         Long userId = currentUserId();
-        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
+        MfaAttemptLimit limit = mfaAttemptService.reserve(userId, httpRequest);
         if (!mfaService.verifyTotp(userId, request.code())) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.STEP_UP, lockedUntil);
+            recordFailure(userId, httpRequest, SecondFactorOperation.STEP_UP, limit);
             throw BusinessException.of(401, "error.mfa.invalidCode");
         }
         auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/step-up", 200,
@@ -301,15 +302,21 @@ public class SecuritySessionApiController {
         return bootstrap ? "BOOTSTRAP_" + code : code;
     }
 
-    /** @param lockedUntil 先払いで上限に達した時の、本人の確認を止める期限（達していなければnull） */
+    /** @param limit 先払いで上限に達した時の、本人の確認を止める期限（達していなければnull） */
     private void recordFailure(Long userId, HttpServletRequest request, SecondFactorOperation operation,
-                               LocalDateTime lockedUntil) {
+                               MfaAttemptLimit limit) {
         metrics.secondFactorFailed(operation);
         mfaAttemptService.recordFailure(userId, request);
-        if (lockedUntil != null) {
-            metrics.locked(AuthenticationMetrics.LockKind.SECOND_FACTOR);
+        if (limit == null) {
+            return;
+        }
+        metrics.locked(AuthenticationMetrics.LockKind.SECOND_FACTOR);
+        if (limit.stopped()) {
+            // 長い窓の上限。本人と全ての管理者に知らせ、管理者が解除できるようにする（ENT-AUTH-E B16）
+            securityNotifier.secondFactorStopped(userId, limit.until());
+        } else {
             // パスワードを知る他人が本人の確認を止め続けられるため、本人に知らせる（B4）
-            securityNotifier.secondFactorLocked(userId, lockedUntil);
+            securityNotifier.secondFactorLocked(userId, limit.until());
         }
     }
 

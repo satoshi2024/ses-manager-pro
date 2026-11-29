@@ -21,7 +21,10 @@ import java.io.IOException;
 @RequiredArgsConstructor
 public class LoginFailureHandler extends SimpleUrlAuthenticationFailureHandler {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(LoginFailureHandler.class);
+
     private final AccountLockService accountLockService;
+    private final ThinnedWarnings warnings = new ThinnedWarnings();
 
     /** 認証失敗イベント監査。失敗したusername以外の認証情報は記録しない。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -59,6 +62,15 @@ public class LoginFailureHandler extends SimpleUrlAuthenticationFailureHandler {
         // local login が許されていない利用者への拒否と停止中は、パスワード照合前なので数えない（D-P3-1）。
         if (!locked && StringUtils.hasText(username) && !refused) {
             accountLockService.onLoginFailure(username);
+        }
+        if (exception instanceof org.springframework.security.authentication.InternalAuthenticationServiceException) {
+            // filter 自身の log（stack つきの ERROR）は止めている（application.yml）。照合の前の拒否は外から好きなだけ起こせるため、
+            // 間引いた1行の WARN にし、それ以外（DB の障害等）は ERROR で残す
+            if (refused) {
+                warnings.warn(log, "local-login-refused", "[login] パスワードで入れない口座への試行を、照合の前に断りました");
+            } else {
+                log.error("[login] 認証の処理に失敗しました", exception);
+            }
         }
         // 遷移先は全ての失敗で同じにし、利用者の種別も、停止中かどうかも、外から区別させない（ENT-AUTH-E C1）。
         String target = "/login?error";

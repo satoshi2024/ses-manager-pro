@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
  * 起動の時に全ての種類を 0 で登録する（ENT-AUTH-D2 P3-9）。
  *
  * <ul>
- *   <li>{@code ses.auth.login.failures{reason}}: login の失敗（{@code bad_credentials}・{@code locked}・{@code oidc}）。local login を
+ *   <li>{@code ses.auth.login.failures{reason}}: login の失敗（{@code bad_credentials}・{@code locked}・{@code oidc}・{@code throttled}）。local login を
  *       許していない利用者への拒否は {@code bad_credentials} に含める（分けると、増分から利用者名の有無が分かる）</li>
  *   <li>{@code ses.auth.locks{kind}}: lock した回数（{@code password}・{@code second_factor}）</li>
  *   <li>{@code ses.auth.second.factor.failures{operation}}: 第二要素の確認の失敗（{@code verify}・{@code enable}・{@code step_up}）</li>
@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 public class AuthenticationMetrics implements SmartInitializingSingleton {
 
     /** login の失敗の種類。 */
-    public enum LoginFailure { BAD_CREDENTIALS, LOCKED, OIDC }
+    public enum LoginFailure { BAD_CREDENTIALS, LOCKED, OIDC, THROTTLED }
 
     /** lock の種類。 */
     public enum LockKind { PASSWORD, SECOND_FACTOR }

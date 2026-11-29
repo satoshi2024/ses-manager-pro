@@ -15,6 +15,7 @@ import com.ses.service.AuditLogService;
 import com.ses.service.security.AccountLockService;
 import com.ses.service.security.AdministratorMfaResetService;
 import com.ses.service.security.AuthenticationMetrics;
+import com.ses.service.security.MfaAttemptLimit;
 import com.ses.service.security.MfaAttemptService;
 import com.ses.service.security.MfaChangeContext;
 import com.ses.service.security.MfaEvidenceMethod;
@@ -163,12 +164,26 @@ class SecuritySessionApiControllerTest {
         LocalDateTime lockedUntil = LocalDateTime.of(2026, 11, 29, 1, 15);
         when(mfaService.isRequired(any())).thenReturn(true);
         when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
-        when(mfaAttemptService.reserve(1L, request)).thenReturn(lockedUntil);
+        when(mfaAttemptService.reserve(1L, request)).thenReturn(new MfaAttemptLimit(lockedUntil, false));
 
         assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
 
         verify(securityNotifier).secondFactorLocked(1L, lockedUntil);
         assertThat(registry.counter("ses.auth.locks", "kind", "second_factor").count()).isEqualTo(1);
+    }
+
+    /** B16: 1日の上限に達したら、本人と全ての管理者へ知らせる。 */
+    @Test
+    void 一日の上限に達したら本人と管理者へ知らせる() {
+        LocalDateTime until = LocalDateTime.of(2026, 11, 30, 1, 0);
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
+        when(mfaAttemptService.reserve(1L, request)).thenReturn(new MfaAttemptLimit(until, true));
+
+        assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
+
+        verify(securityNotifier).secondFactorStopped(1L, until);
+        verify(securityNotifier, never()).secondFactorLocked(any(), any());
     }
 
     @Test

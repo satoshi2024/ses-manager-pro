@@ -18,4 +18,7 @@ public class MfaAttemptGuard extends BaseEntity {
     private Integer failedCount;
     private LocalDateTime windowStartedAt;
     private LocalDateTime lockedUntil;
+    /** 長い窓（24時間）の開始と、その中の失敗回数（V207）。 */
+    private LocalDateTime longWindowStartedAt;
+    private Integer longFailedCount;
 }

@@ -77,6 +77,7 @@ class AuthenticationMetricsTest {
         }
         assertThat(registered).containsExactlyInAnyOrder(
                 "ses.auth.login.failures[bad_credentials]", "ses.auth.login.failures[locked]", "ses.auth.login.failures[oidc]",
+                "ses.auth.login.failures[throttled]",
                 "ses.auth.locks[password]", "ses.auth.locks[second_factor]",
                 "ses.auth.second.factor.failures[verify]", "ses.auth.second.factor.failures[enable]",
                 "ses.auth.second.factor.failures[step_up]", "ses.auth.recovery.code.used[]");

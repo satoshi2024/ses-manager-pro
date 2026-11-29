@@ -43,6 +43,11 @@ public class LocalPasswordLoginPolicy {
                 || ProductionBootstrapMode.namesBootstrapAccount(username);
     }
 
+    /** 緊急の口座か初期管理者の名前か（手順と停止の扱いを、一般の local の利用者と分ける）。 */
+    public static boolean isReservedAccount(OidcSecurityProperties oidcSecurityProperties, String username) {
+        return oidcSecurityProperties.isBreakGlassUsername(username) || ProductionBootstrapMode.namesBootstrapAccount(username);
+    }
+
     /**
      * login の入口で、今パスワードの照合へ進んでよいか。break-glass の口座と本番の初期管理者 {@code admin} は、通常の local login が
      * 有効かに依らず、それぞれの許可（有効な incident・期限内の bootstrap）がある時だけ照合する（ENT-AUTH-A）。許可の無いまま照合すると、

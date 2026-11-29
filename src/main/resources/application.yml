@@ -221,6 +221,8 @@ logging:
     root: INFO
     com.ses: DEBUG
     com.baomidou.mybatisplus: DEBUG
+    # 照合の前の拒否を stack つきの ERROR で出す（外から好きなだけ増やせる）。LoginFailureHandler が間引いた WARN か ERROR で出す
+    org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter: "OFF"
 
 # ===== アプリ固有設定 =====
 app:

@@ -3,6 +3,7 @@ package com.ses.config;
 import com.ses.common.exception.BusinessException;
 import com.ses.service.security.AccountLockService;
 import com.ses.service.security.AuthenticationSubjects;
+import com.ses.service.security.LoginThrottle;
 import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
@@ -70,6 +71,20 @@ public class SecondFactorLoginService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setAuditLogService(com.ses.service.AuditLogService auditLogService) {
         this.auditLogService = auditLogService;
+    }
+
+    /** 成立した login の送信元を覚える節流。未配線の場合（単体の生成）は何もしない。 */
+    private LoginThrottle loginThrottle;
+    private OidcSecurityProperties oidcSecurityProperties;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginThrottle(LoginThrottle loginThrottle) {
+        this.loginThrottle = loginThrottle;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOidcSecurityProperties(OidcSecurityProperties oidcSecurityProperties) {
+        this.oidcSecurityProperties = oidcSecurityProperties;
     }
 
     /**
@@ -143,6 +158,10 @@ public class SecondFactorLoginService {
             if (pending != null) {
                 session.removeAttribute(SecondFactorPending.SESSION_ATTRIBUTE);
             }
+        }
+        if (pending != null && loginThrottle != null && oidcSecurityProperties != null
+                && !LocalPasswordLoginPolicy.isReservedAccount(oidcSecurityProperties, authentication.getName())) {
+            loginThrottle.rememberSource(userId, request);
         }
         // 緊急の口座と bootstrap は専用の必須監査（BREAK_GLASS_*・BOOTSTRAP_*）で残すため、一般の主体だけを login の成功として残す
         if (pending != null && auditLogService != null && !ProductionBootstrapMode.isBootstrapSession(session)

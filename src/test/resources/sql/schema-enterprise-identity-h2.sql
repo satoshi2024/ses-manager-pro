@@ -207,6 +207,8 @@ CREATE TABLE t_mfa_attempt_guard (
   failed_count INT NOT NULL DEFAULT 0,
   window_started_at TIMESTAMP,
   locked_until TIMESTAMP,
+  long_window_started_at TIMESTAMP,
+  long_failed_count INT NOT NULL DEFAULT 0,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   deleted_flag TINYINT NOT NULL DEFAULT 0,

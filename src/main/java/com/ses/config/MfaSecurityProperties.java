@@ -27,6 +27,9 @@ public class MfaSecurityProperties {
     private int maxAttempts = 5;
     private int attemptWindowSeconds = 300;
     private int lockSeconds = 900;
+    /** 長い窓（24時間）の失敗の上限。短い窓で止まらない速さの推測を止める（ENT-AUTH-E B16）。 */
+    private int longWindowMaxAttempts = 20;
+    public static final java.time.Duration LONG_WINDOW = java.time.Duration.ofHours(24);
     /** 新規暗号化に使う鍵version。既存payloadのversionとは独立にrotationできる。 */
     private String currentKeyVersion = "v1";
     /**

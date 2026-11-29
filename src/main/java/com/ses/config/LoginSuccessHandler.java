@@ -68,6 +68,10 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SecondFactorAccess secondFactorAccess;
 
+    /** 照合の前の節流。sliceで未配線の場合は何もしない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.LoginThrottle loginThrottle;
+
     /** 第二要素の前のsessionの期限の時計。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private Clock clock;
@@ -90,6 +94,10 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             // 追跡済みのsessionが同じcookieで使えてしまう。
             discardSession(request, response, authentication);
             throw e;
+        }
+        // 照合の前に払った試行を戻す（パスワードは正しかった）
+        if (loginThrottle != null && !AuthenticationSubjects.isFederated(authentication)) {
+            loginThrottle.succeed(com.ses.service.security.LoginThrottle.Kind.LOGIN, request.getParameter("username"), request);
         }
         clearAuthenticationAttributes(request);
         getRedirectStrategy().sendRedirect(request, response, targetUrl);

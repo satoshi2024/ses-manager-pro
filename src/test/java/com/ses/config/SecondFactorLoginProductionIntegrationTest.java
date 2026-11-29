@@ -93,6 +93,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
         "app.security.session.allow-untracked-sessions=false",
         "app.security.session.hash-key=test-production-session-hash-key-0001",
         "app.security.session.max-concurrent-sessions=5",
+        "app.security.login-throttle.account-per-source=10",
+        "app.security.login-throttle.per-source=300",
+        "app.security.login-throttle.per-source-restricted=30",
         "app.security.trusted-proxies=10.0.0.0/24",
         "app.digital-invoice.provider=none",
         "app.batch.token-secret=test-batch-token-hmac-secret",
@@ -206,6 +209,8 @@ class SecondFactorLoginProductionIntegrationTest {
     @Autowired
     private SecondFactorAccess secondFactorAccess;
     @Autowired
+    private LoginThrottleProperties loginThrottleProperties;
+    @Autowired
     private MockMvc mockMvc;
     @Autowired
     private JdbcTemplate jdbc;
@@ -251,7 +256,8 @@ class SecondFactorLoginProductionIntegrationTest {
         reset(authorizationService, persistentSessionService, requirementPolicy, mfaService, auditLogService, accountLockService);
         SecurityContextHolder.clearContext();
         CLOCK.restore();
-        for (String table : List.of("t_mfa_attempt_guard", "t_mfa_recovery_code", "t_user_mfa", "t_user_session",
+        for (String table : List.of("t_login_throttle", "t_login_known_source", "t_account_security_event", "t_user_activation",
+                "t_mfa_attempt_guard", "t_mfa_recovery_code", "t_user_mfa", "t_user_session",
                 "t_break_glass_incident", "t_notification_outbox", "t_notification_read", "t_notification", "t_audit_log")) {
             jdbc.update("DELETE FROM " + table);
         }
@@ -276,6 +282,10 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(persistentSessionProperties.isAllowUntrackedSessions()).isFalse();
         assertThat(persistentSessionProperties.getMaxConcurrentSessions()).isEqualTo(5);
         assertThat(productionBootstrapMode.isActive()).isTrue();
+        LoginThrottleProperties defaults = new LoginThrottleProperties();
+        assertThat(List.of(loginThrottleProperties.getAccountPerSource(), loginThrottleProperties.getPerSource(),
+                loginThrottleProperties.getPerSourceRestricted())).isEqualTo(List.of(defaults.getAccountPerSource(),
+                defaults.getPerSource(), defaults.getPerSourceRestricted()));
     }
 
     // ---------------------------------------------------------------- A4・A5
@@ -1052,6 +1062,65 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(wrong.getHeader("X-SES-Error-Code")).isNull();
     }
 
+    // ---------------------------------------------------------------- ENT-AUTH-E（節流・停止の分離）
+
+    /** C1: 上限に達したら、正しいパスワードでも照合の前に断る。応答は誤りと同じで、存在しない名前も同じ回数で同じ応答になる。 */
+    @Test
+    void 送信元と口座の組の上限で照合の前に断り応答は誤りや存在しない名前と同じ() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        for (String username : List.of(SALES, "ent-auth-sf-nobody")) {
+            for (int i = 0; i < 10; i++) {
+                jdbc.update("UPDATE sys_user SET failed_count = 0, locked_until = NULL WHERE username = ?", SALES);
+                assertThat(tryLogin(username, "wrong-password")).isEqualTo("/login?error");
+            }
+            jdbc.update("UPDATE sys_user SET failed_count = 0, locked_until = NULL WHERE username = ?", SALES);
+            assertThat(tryLogin(username, PASSWORD)).as("上限の後は照合しない").isEqualTo("/login?error");
+            assertThat(tryLogin(username.toUpperCase(), PASSWORD)).isEqualTo("/login?error");
+        }
+        assertThat(failedCount(SALES)).as("断った試行は口座の失敗に数えない").isZero();
+        // 対照: 別の口座と、期限を過ぎた同じ口座は入れる
+        login(BREAK_GLASS, "/mfa/setup");
+        CLOCK.advance(Duration.ofMinutes(15));
+        assertThat(tryLogin(SALES, PASSWORD)).isEqualTo("/mfa/setup");
+    }
+
+    /** B11: 他の送信元からの誤りで停止しても、以前にログインに成功した送信元の本人は入れる。緊急の口座は今のまま巻き込まれる。 */
+    @Test
+    void 知っている送信元の本人は他の送信元からの誤りによる停止に巻き込まれない() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        String secret = enrolledSales();
+        MockHttpSession known = login(SALES, "/mfa/challenge");
+        assertThat(verify(known, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_login_known_source WHERE user_id = ?", Integer.class, userId(SALES)))
+                .isEqualTo(1);
+        LocalDateTime lockedUntil = LocalDateTime.now(CLOCK).plusMinutes(30);
+        jdbc.update("UPDATE sys_user SET locked_until = ? WHERE username IN (?, ?)", lockedUntil, SALES, BREAK_GLASS);
+        assertThat(tryLogin(SALES, PASSWORD)).as("知っている送信元").isEqualTo("/mfa/challenge");
+        assertThat(tryLogin(BREAK_GLASS, PASSWORD)).as("緊急の口座").isEqualTo("/login?error");
+        jdbc.update("UPDATE sys_user SET locked_until = ? WHERE username = ?", lockedUntil, SALES);
+        jdbc.update("DELETE FROM t_login_known_source");
+        assertThat(tryLogin(SALES, PASSWORD)).as("知らない送信元").isEqualTo("/login?error");
+    }
+
+    /** B16: 短い窓で止まらない速さの誤りも、24時間で20回で止まり、本人と管理者へ知らせる。 */
+    @Test
+    void 短い窓で止まらない誤りも1日の上限で止まり本人と管理者へ知らせる() throws Exception {
+        String secret = enrolledSecret();
+        for (int i = 0; i < 20; i++) {
+            MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+            assertThat(verify(session, wrongCode(secret)).getStatus()).as("%d回目", i + 1).isEqualTo(401);
+            CLOCK.advance(Duration.ofMinutes(5).plusSeconds(1));
+        }
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(session, nextCode(secret)).getStatus()).as("止まっている間は正しい code も受けない").isEqualTo(429);
+        assertThat(notificationTitles(BREAK_GLASS)).anyMatch(title -> title.contains("確認コードの入力を止めました"));
+        assertThat(notificationTitles(BOOTSTRAP_ADMIN)).anyMatch(title -> title.contains("利用者の確認コードの入力が止まりました"));
+        CLOCK.advance(Duration.ofHours(24));
+        renewIncident();
+        MockHttpSession next = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(next, nextCode(secret)).getStatus()).isEqualTo(200);
+    }
+
     // ---------------------------------------------------------------- helper（並行）
 
     private interface Action {
@@ -1237,6 +1306,20 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(redirect(post("/login").param("username", username).param("password", PASSWORD).with(csrf()), session))
                 .isEqualTo(expectedRedirect);
         return session;
+    }
+
+    private String tryLogin(String username, String password) throws Exception {
+        return redirect(post("/login").param("username", username).param("password", password).with(csrf()), new MockHttpSession());
+    }
+
+    private List<String> notificationTitles(String username) {
+        return jdbc.queryForList("SELECT title FROM t_notification WHERE recipient_user_id = ?", String.class, userId(username));
+    }
+
+    /** 緊急の口座の incident を、今の時刻で有効にする。 */
+    private void renewIncident() {
+        LocalDateTime now = LocalDateTime.now(CLOCK);
+        jdbc.update("UPDATE t_break_glass_incident SET enabled_from = ?, enabled_until = ?", now.minusMinutes(1), now.plusHours(2));
     }
 
     /** 次の batch の形: 一般の local の利用者を必須にする。替えるのは「必須か」の判定だけ（本番の部品ではなく、試験の差替え）。 */

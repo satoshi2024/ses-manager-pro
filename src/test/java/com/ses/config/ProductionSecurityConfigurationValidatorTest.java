@@ -121,16 +121,19 @@ class ProductionSecurityConfigurationValidatorTest {
         settings.put("app.security.mfa.max-attempts", MfaSecurityProperties::setMaxAttempts);
         settings.put("app.security.mfa.attempt-window-seconds", MfaSecurityProperties::setAttemptWindowSeconds);
         settings.put("app.security.mfa.lock-seconds", MfaSecurityProperties::setLockSeconds);
+        settings.put("app.security.mfa.long-window-max-attempts", MfaSecurityProperties::setLongWindowMaxAttempts);
         java.util.Map<String, int[]> accepted = java.util.Map.of("MFA_DIGITS", new int[]{6},
                 "MFA_PERIOD_SECONDS", new int[]{30, 60}, "MFA_CLOCK_SKEW_STEPS", new int[]{0, 1},
                 "MFA_RECOVERY_CODE_COUNT", new int[]{5, 20}, "app.security.mfa.max-attempts", new int[]{1, 10},
-                "app.security.mfa.attempt-window-seconds", new int[]{60, 3600}, "app.security.mfa.lock-seconds", new int[]{300, 86400});
+                "app.security.mfa.attempt-window-seconds", new int[]{60, 3600}, "app.security.mfa.lock-seconds", new int[]{300, 86400},
+                "app.security.mfa.long-window-max-attempts", new int[]{5, 50});
         java.util.Map<String, int[]> refused = java.util.Map.of("MFA_DIGITS", new int[]{0, 5, 7, 8},
                 "MFA_PERIOD_SECONDS", new int[]{0, 29, 61}, "MFA_CLOCK_SKEW_STEPS", new int[]{-1, 2},
                 "MFA_RECOVERY_CODE_COUNT", new int[]{0, 4, 21}, "app.security.mfa.max-attempts", new int[]{0, -1, 11},
-                "app.security.mfa.attempt-window-seconds", new int[]{0, 59, 3601}, "app.security.mfa.lock-seconds", new int[]{0, 299, 86401});
+                "app.security.mfa.attempt-window-seconds", new int[]{0, 59, 3601}, "app.security.mfa.lock-seconds", new int[]{0, 299, 86401},
+                "app.security.mfa.long-window-max-attempts", new int[]{0, 4, 51});
         int[] defaults = {mfa.getDigits(), mfa.getPeriodSeconds(), mfa.getClockSkewSteps(), mfa.getRecoveryCodeCount(),
-                mfa.getMaxAttempts(), mfa.getAttemptWindowSeconds(), mfa.getLockSeconds()};
+                mfa.getMaxAttempts(), mfa.getAttemptWindowSeconds(), mfa.getLockSeconds(), mfa.getLongWindowMaxAttempts()};
         int index = 0;
         for (var setting : settings.entrySet()) {
             for (int value : accepted.get(setting.getKey())) {

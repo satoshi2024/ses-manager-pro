@@ -74,6 +74,7 @@ public class SecurityConfig {
     private final PasswordChangeEnforcementFilter passwordChangeEnforcementFilter;
     private final BootstrapSessionFilter bootstrapSessionFilter;
     private final PersistentSessionFilter persistentSessionFilter;
+    private final LoginThrottleFilter loginThrottleFilter;
     private final InternalTenantContextFilter internalTenantContextFilter;
     private final ImportRawBodyTransportGuardFilter importRawBodyTransportGuardFilter;
     private final com.ses.service.AuditLogService auditLogService;
@@ -165,6 +166,14 @@ public class SecurityConfig {
         return registrationBean;
     }
 
+    /** 節流 filter のServletコンテナへの自動登録を無効化する（chain の中だけで動かす）。 */
+    @Bean
+    public FilterRegistrationBean<LoginThrottleFilter> disableLoginThrottleAutoRegistration(LoginThrottleFilter filter) {
+        FilterRegistrationBean<LoginThrottleFilter> registrationBean = new FilterRegistrationBean<>(filter);
+        registrationBean.setEnabled(false);
+        return registrationBean;
+    }
+
     /** 内部tenant context filterのServletコンテナへの自動登録を無効化する。 */
     @Bean
     public FilterRegistrationBean<InternalTenantContextFilter> disableInternalTenantAutoRegistration(
@@ -194,6 +203,8 @@ public class SecurityConfig {
         // HttpBasicChainBoundaryTest がこの不変条件を固定する。
         http
             .addFilterBefore(importRawBodyTransportGuardFilter, CsrfFilter.class)
+            // パスワードの照合の前の節流（POST /login だけ。CSRF の検査の後）
+            .addFilterBefore(loginThrottleFilter, UsernamePasswordAuthenticationFilter.class)
             // 認証済みLoginUserのtenantを以降の内部Security/業務チェーン全体へ固定する
             .addFilterAfter(internalTenantContextFilter, UsernamePasswordAuthenticationFilter.class)
             // break-glassを認証主体・incident tenantで再検証してから、業務tenantを固定する。
@@ -483,6 +494,8 @@ public class SecurityConfig {
             // authenticationManagerを明示し、親AuthenticationManager（DB利用者の照合）を持たせない
             .authenticationManager(metricsAuthenticationManager())
             .httpBasic(basic -> basic.authenticationEntryPoint(entryPoint))
+            .addFilterBefore(loginThrottleFilter.forMetrics(),
+                    org.springframework.security.web.authentication.www.BasicAuthenticationFilter.class)
             .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))

@@ -84,6 +84,15 @@ public class SecurityNotifier {
                 new Object[0], "SECOND_FACTOR_LOCKED:" + lockedUntil);
     }
 
+    /** 確認コードの誤りが1日の上限に達して、確認を止めた（本人と、有効な管理者全員へ。管理者が解除できる）。 */
+    public void secondFactorStopped(Long userId, LocalDateTime until) {
+        send(() -> List.of(userId), "securityNotice.secondFactorStopped.title", "securityNotice.secondFactorStopped.message",
+                new Object[0], "SECOND_FACTOR_STOPPED:" + until);
+        send(() -> administratorsExcept(userId), "securityNotice.secondFactorStoppedAdmin.title",
+                "securityNotice.secondFactorStoppedAdmin.message", new Object[]{String.valueOf(userId)},
+                "SECOND_FACTOR_STOPPED_ADMIN:" + userId + ":" + until);
+    }
+
     /** 管理者が利用者の認証アプリの登録を解除した（本人と、有効な管理者全員へ）。 */
     public void authenticatorResetByAdministrator(Long targetUserId, LocalDateTime at) {
         send(() -> List.of(targetUserId), "securityNotice.authenticatorReset.title", "securityNotice.authenticatorReset.message",

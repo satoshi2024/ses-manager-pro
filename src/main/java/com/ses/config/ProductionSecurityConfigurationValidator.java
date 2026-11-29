@@ -383,6 +383,11 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         requireRange(errors, "app.security.mfa.max-attempts", mfaProperties.getMaxAttempts(), 1, 10);
         requireRange(errors, "app.security.mfa.attempt-window-seconds", mfaProperties.getAttemptWindowSeconds(), 60, 3600);
         requireRange(errors, "app.security.mfa.lock-seconds", mfaProperties.getLockSeconds(), 300, 86400);
+        // 1日に試せる回数は長い窓で決まる（短い窓の値の組合せに依らない。ENT-AUTH-E N9・B16）
+        requireRange(errors, "app.security.mfa.long-window-max-attempts", mfaProperties.getLongWindowMaxAttempts(), 5, 50);
+        if (mfaProperties.getMaxAttempts() > mfaProperties.getLongWindowMaxAttempts()) {
+            errors.add("MFAの設定 app.security.mfa.max-attempts は long-window-max-attempts 以下にしてください");
+        }
     }
 
     private static void requireRange(List<String> errors, String name, int value, int minimum, int maximum) {

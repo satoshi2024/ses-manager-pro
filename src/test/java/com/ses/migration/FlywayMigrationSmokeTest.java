@@ -356,6 +356,12 @@ class FlywayMigrationSmokeTest {
             assertColumnExists(st, "t_user_mfa", "enrollment_origin_at");
             assertColumnExists(st, "t_mfa_recovery_code", "hash_key_version");
             assertColumnExists(st, "t_user_session", "second_factor_pending");
+            // local の口座の発行・再設定と節流(V207)
+            assertColumnExists(st, "t_user_activation", "active_purpose");
+            assertColumnExists(st, "t_login_throttle", "blocked_until");
+            assertColumnExists(st, "t_login_known_source", "last_success_at");
+            assertColumnExists(st, "t_account_security_event", "event_type");
+            assertColumnExists(st, "t_mfa_attempt_guard", "long_failed_count");
             assertColumnExists(st, "t_break_glass_incident", "allowed_actions");
             assertColumnExists(st, "t_permission_group_action", "action_key");
             assertColumnExists(st, "t_file_security_metadata", "scan_status");
