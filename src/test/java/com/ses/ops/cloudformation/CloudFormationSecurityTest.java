@@ -458,7 +458,9 @@ class CloudFormationSecurityTest {
             for (String id : stack.template().ofType("AWS::IAM::Role")) {
                 Map<String, Object> trust = asMap(asList(asMap(stack.properties(id).get("AssumeRolePolicyDocument")).get("Statement")).get(0));
                 assertThat(asMap(trust.get("Principal")).get("Service")).as(id).isIn("ecs-tasks.amazonaws.com", "backup.amazonaws.com");
-                assertThat(condition(trust, "StringEquals")).as(id).isEqualTo(Map.of("aws:SourceAccount", "123456789012"));
+                // ECS は aws:SourceAccount を渡す。AWS Backup は渡すと文書に書かれていないため、条件を付けない（渡されないと 10-data が作れない）
+                assertThat(trust.get("Condition") == null ? Map.of() : condition(trust, "StringEquals")).as(id)
+                        .isEqualTo(id.equals("BackupRole") ? Map.of() : Map.of("aws:SourceAccount", "123456789012"));
             }
         }
     }

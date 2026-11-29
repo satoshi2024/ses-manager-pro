@@ -562,6 +562,8 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       Description: Role that AWS Backup uses for the file system
+      # AWS Backup が role を引き受ける時に aws:SourceAccount を渡すことは AWS の文書に書かれていないため、条件を付けない
+      # （渡されなければ、backup の割当ての作成に失敗し、この stack 全体が作れない）
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -569,9 +571,6 @@ Resources:
             Principal:
               Service: backup.amazonaws.com
             Action: sts:AssumeRole
-            Condition:
-              StringEquals:
-                aws:SourceAccount: !Ref AWS::AccountId
       ManagedPolicyArns:
         - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup
         - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores
