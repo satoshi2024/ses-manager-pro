@@ -7,6 +7,8 @@ import com.ses.dto.file.QuarantineRescanResult;
 import com.ses.dto.file.QuarantineTargetsDto;
 import com.ses.dto.file.QuarantinedFileDto;
 import com.ses.service.FileQuarantineService;
+import com.ses.service.security.FileScanResult;
+import com.ses.service.security.FileScanner;
 import com.ses.test.TenantTestSecurity;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -31,6 +34,9 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 
 /**
  * ENT-UI-A 4: 隔離中の file の一覧と再検査。tenant の境界、専用の経路だけの種別（開示 package・署名の文書）を出さない・操作させない
@@ -52,6 +58,8 @@ class FileQuarantineServiceH2Test {
 
     @Autowired
     private FileQuarantineService service;
+    @SpyBean
+    private FileScanner scanner;
     @Autowired
     private JdbcTemplate jdbc;
 
@@ -141,8 +149,9 @@ class FileQuarantineServiceH2Test {
     @Test
     void ウイルスの疑いのあるfileは隔離したままで1件の失敗は残りを止めない() throws IOException {
         long infected = file(FileKind.PROJECT_EMAIL, "txt", "QUARANTINED", "UNAVAILABLE", 60, "default");
-        Files.writeString(uploads.resolve("quarantine").resolve(storedName(infected)),
-                "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*", StandardCharsets.US_ASCII);
+        // 検査用の感染の文字列を file に書くと、手元のウイルス対策が file ごと持ち去る（結果が環境で変わる）ため、検査の結果だけを差し替える
+        Path infectedFile = uploads.resolve("quarantine").resolve(storedName(infected));
+        doReturn(FileScanResult.infected("test")).when(scanner).scan(eq(infectedFile), any());
         long missing = file(FileKind.PROJECT_EMAIL, "txt", "QUARANTINED", "UNAVAILABLE", 60, "default");
         Files.delete(uploads.resolve("quarantine").resolve(storedName(missing)));
         long clean = file(FileKind.PROJECT_EMAIL, "txt", "QUARANTINED", "PENDING", 60, "default");
