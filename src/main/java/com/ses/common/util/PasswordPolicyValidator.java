@@ -34,7 +34,8 @@ public final class PasswordPolicyValidator {
             throw BusinessException.of("error.passwordPolicy.tooLong");
         }
         String lower = java.text.Normalizer.normalize(password, java.text.Normalizer.Form.NFKC).toLowerCase(java.util.Locale.ROOT);
-        String name = username == null ? "" : username.trim().toLowerCase(java.util.Locale.ROOT);
+        String name = username == null ? "" : java.text.Normalizer.normalize(username, java.text.Normalizer.Form.NFKC).trim()
+                .toLowerCase(java.util.Locale.ROOT);
         if (name.length() >= 3 && lower.contains(name) || WEAK_WORDS.stream().anyMatch(lower::contains)
                 || lower.codePoints().distinct().count() < 5) {
             throw BusinessException.of("error.passwordPolicy.localWeak");

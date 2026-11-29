@@ -19,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -84,7 +85,7 @@ public class AdministratorMfaResetService {
     }
 
     /** 解除する（監査を書けなければ解除しない）。対象の session は全て失効する。 */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void reset(Long operatorUserId, String operatorUsername, Long targetUserId, String reason) {
         reset(operatorUserId, operatorUsername, targetUserId, reason, null);
     }
@@ -95,13 +96,14 @@ public class AdministratorMfaResetService {
      *
      * @param confirmedRemaining 管理者が画面で確かめて再入力した「解除した後の数」
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void reset(Long operatorUserId, String operatorUsername, Long targetUserId, String reason,
                       Integer confirmedRemaining) {
         if (!StringUtils.hasText(reason)) {
             throw BusinessException.of(400, "securitySettings.reset.reasonRequired");
         }
         SysUser target = requireTarget(targetUserId);
+        lockBreakGlassAccounts();
         MfaResetImpactResponse impact = impact(targetUserId);
         if (impact.unverifiable()) {
             throw BusinessException.of(409, "error.mfaReset.unverifiable");
@@ -118,6 +120,16 @@ public class AdministratorMfaResetService {
         mfaService.reset(targetUserId, RESET_BY_ADMINISTRATOR);
         auditLogService.recordDomainEventRequired(audit(operatorUserId, operatorUsername, target, reason.trim(), now));
         securityNotifier.authenticatorResetByAdministrator(targetUserId, now);
+    }
+
+    /**
+     * 緊急の口座の行を id の昇順で lock する（管理者の継続性の guard と同じ順）。2つの口座の解除が並んでも、後の解除は先の commit の後の
+     * 数で判定する（両方が「あと1つ残る」と見て、緊急の口座が1つも無くならないようにする）。
+     */
+    private void lockBreakGlassAccounts() {
+        oidcProperties.getBreakGlassUsernames().stream().map(sysUserMapper::selectByUsername)
+                .filter(user -> user != null && user.getId() != null).map(SysUser::getId).sorted()
+                .forEach(sysUserMapper::selectByIdForUpdate);
     }
 
     private AuditLog audit(Long operatorUserId, String operatorUsername, SysUser target, String reason, LocalDateTime now) {

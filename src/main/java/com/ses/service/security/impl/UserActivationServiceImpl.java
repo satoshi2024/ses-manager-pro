@@ -16,6 +16,8 @@ import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserActivationMapper;
 import com.ses.service.AuditLogService;
 import com.ses.service.security.AccountLockService;
+import com.ses.service.security.AuthenticationMetrics;
+import com.ses.service.security.AuthenticationMetrics.SecondFactorOperation;
 import com.ses.service.security.LocalAccountPolicy;
 import com.ses.service.security.LoginThrottle;
 import com.ses.service.security.MfaAttemptLimit;
@@ -65,6 +67,7 @@ public class UserActivationServiceImpl implements UserActivationService {
     private final PersistentSessionService persistentSessionService;
     private final AccountLockService accountLockService;
     private final SecurityNotifier securityNotifier;
+    private final AuthenticationMetrics authenticationMetrics;
     private final LoginThrottle loginThrottle;
     private final AuditLogService auditLogService;
     private final OidcSecurityProperties oidcProperties;
@@ -77,7 +80,8 @@ public class UserActivationServiceImpl implements UserActivationService {
                                      MfaAttemptService mfaAttemptService, PasswordEncoder passwordEncoder,
                                      PersistentSessionService persistentSessionService,
                                      AccountLockService accountLockService, SecurityNotifier securityNotifier,
-                                     LoginThrottle loginThrottle, AuditLogService auditLogService,
+                                     AuthenticationMetrics authenticationMetrics, LoginThrottle loginThrottle,
+                                     AuditLogService auditLogService,
                                      OidcSecurityProperties oidcProperties,
                                      MfaSecurityProperties mfaProperties, PlatformTransactionManager transactionManager,
                                      Clock clock) {
@@ -90,6 +94,7 @@ public class UserActivationServiceImpl implements UserActivationService {
         this.persistentSessionService = persistentSessionService;
         this.accountLockService = accountLockService;
         this.securityNotifier = securityNotifier;
+        this.authenticationMetrics = authenticationMetrics;
         this.loginThrottle = loginThrottle;
         this.auditLogService = auditLogService;
         this.oidcProperties = oidcProperties;
@@ -243,6 +248,10 @@ public class UserActivationServiceImpl implements UserActivationService {
     }
 
     private void notifyLimit(Long userId, MfaAttemptLimit limit) {
+        authenticationMetrics.secondFactorFailed(SecondFactorOperation.VERIFY);
+        if (limit != null) {
+            authenticationMetrics.locked(AuthenticationMetrics.LockKind.SECOND_FACTOR);
+        }
         if (limit != null && limit.stopped()) {
             securityNotifier.secondFactorStopped(userId, limit.until());
         } else if (limit != null) {

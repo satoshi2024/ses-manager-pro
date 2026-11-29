@@ -1,15 +1,19 @@
 package com.ses.service.security;
 
 import com.ses.common.util.ClientIpResolver;
+import com.ses.config.LoginThrottleFilter;
 import com.ses.config.LoginThrottleProperties;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.config.PersistentSessionProperties;
 import com.ses.mapper.LoginKnownSourceMapper;
 import com.ses.mapper.LoginThrottleMapper;
 import com.ses.mapper.LoginThrottleMapper.Row;
+import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Clock;
@@ -27,6 +31,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** ENT-AUTH-E C1: 送信元と送信元×口座の節流（先払い・成功で戻す・口座の有無に依らない）。 */
@@ -123,6 +129,48 @@ class LoginThrottleTest {
         assertThat(login("user-a", "192.0.2.1")).isTrue();
     }
 
+    /** metrics は DB を使わない（DB の障害・接続の枯渇・backup の静止の間も採れる）。成功は1つ戻す。 */
+    @Test
+    void metricsの節流はDBを使わず成功で戻る() {
+        when(mapper.select(anyString(), anyString(), anyString(), anyString())).thenThrow(new IllegalStateException("DB"));
+        for (int i = 0; i < 100; i++) {
+            assertThat(throttle.tryAcquire(LoginThrottle.Kind.METRICS, null, request("192.0.2.9"))).isTrue();
+            throttle.succeed(LoginThrottle.Kind.METRICS, null, request("192.0.2.9"));
+        }
+        for (int i = 0; i < 30; i++) {
+            assertThat(throttle.tryAcquire(LoginThrottle.Kind.METRICS, null, request("192.0.2.9"))).isTrue();
+        }
+        assertThat(throttle.tryAcquire(LoginThrottle.Kind.METRICS, null, request("192.0.2.9"))).isFalse();
+        assertThat(throttle.tryAcquire(LoginThrottle.Kind.METRICS, null, request("192.0.2.10"))).isTrue();
+        now = now.plus(Duration.ofMinutes(15));
+        assertThat(throttle.tryAcquire(LoginThrottle.Kind.METRICS, null, request("192.0.2.9"))).isTrue();
+        assertThat(rows).isEmpty();
+    }
+
+    /** 入口: 上限の login は照合（chain）へ進まず、誤りと同じ応答。login の画面は数えない。 */
+    @Test
+    void 上限のloginは照合へ進まない() throws Exception {
+        AuthenticationMetrics metrics = mock(AuthenticationMetrics.class);
+        LoginThrottleFilter filter = new LoginThrottleFilter(provider(throttle), provider(metrics));
+        int[] checked = {0};
+        FilterChain chain = (request, response) -> checked[0]++;
+        for (int i = 0; i < 12; i++) {
+            MockHttpServletRequest login = request("192.0.2.30");
+            login.setServletPath("/login");
+            login.addParameter("username", "user-a");
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            filter.doFilter(login, response, chain);
+            assertThat(response.getRedirectedUrl()).isEqualTo(i < 10 ? null : "/login?error");
+        }
+        assertThat(checked[0]).isEqualTo(10);
+        verify(metrics, times(2)).loginFailed(AuthenticationMetrics.LoginFailure.THROTTLED);
+        MockHttpServletRequest page = new MockHttpServletRequest("GET", "/login");
+        page.setServletPath("/login");
+        page.setRemoteAddr("192.0.2.30");
+        filter.doFilter(page, new MockHttpServletResponse(), chain);
+        assertThat(checked[0]).as("login の画面は数えない").isEqualTo(11);
+    }
+
     @Test
     void 信頼するproxyの設定が無い時は転送の見出しで送信元を替えられない() {
         for (int i = 0; i < 10; i++) {
@@ -143,6 +191,13 @@ class LoginThrottleTest {
         assertThat(throttle.isKnownSource(1L, request("192.0.2.77"))).isTrue();
         assertThat(throttle.isKnownSource(1L, null)).isFalse();
         assertThat(throttle.isKnownSource(null, request("192.0.2.77"))).isFalse();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
     }
 
     private boolean login(String account, String source) {

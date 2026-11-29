@@ -606,7 +606,7 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 | SRE-10 | **§1.0 の1〜26を全て設定する**（secretはsecret storeから）。freeeを使う場合（`FREEE_ENABLED=true`）は27〜30も設定する。あわせて初回の起動から全ての起動で同じ `INTEGRATION_HUB_BOUND_TENANT_ID`（雛形に入っている。単一 tenant では `OIDC_TENANT_ID` と同じ `default`）を設定する（§1.0「起動は止めないが運用で設定するもの」）。実際に使う IdP が多要素の時だけ返す `amr`／`acr` の値を Security と SRE が確かめ、許可値を決める（§1.0 の「IdP が返す多要素の保証の値」。**未取得**） | 1〜26 は1つでも欠けると初回起動が必ず失敗する。`INTEGRATION_HUB_BOUND_TENANT_ID` は欠けても app は起動するが、照合が FAIL にする（無い・形式の外の値・secrets への配置・正規名や `SPRING_APPLICATION_JSON` での指定。§1.0）。`OIDC_TENANT_ID` との一致は照合しないため、値を目で確かめる。登録する task definition を起動の前に `infra/ecs/offline/validate-task-definition.ps1 -Mode Actual` で照合する（§4） | 本書 §1.0、`infra/ecs/task-definition.prod.json` |
 | SRE-11 | **job実行環境（Maven・JDK・依存の取得経路）を決め、local repositoryを揃える** | 別の機械・別の `.m2` で job を動かすと、片方にだけ無い artifact で job が止まる。推奨は build と同じ機械・同じ `.m2`。要決定（§1.6 の4） | 本書 §1.5・§1.6 の4 |
 | SRE-12 | **CloudWatch Logs（`/ecs/ses-manager-prod`）の保持期間を、PITR で戻り得る binlog の保持期間以上にする**（**未取得**） | PITR の後は DB の履歴表が復旧点に戻るため、復旧点より後に取り消された署名や閉鎖された開放単位を外部ログの `FEATURE_ENABLEMENT_EVENT` から照合する（review P3-N4） | `ops/backup/runbooks/restore-cutover.md` §4.7、`.kiro/specs/feature-enablement-console/design.md` §13.1 |
-| SRE-13 | **login・lock・第二要素（認証アプリ）の監視とalert** | `GET /actuator/prometheus` の counter `ses.auth.login.failures`（tag `reason`＝`bad_credentials`/`locked`/`oidc`。local login を許していない利用者への拒否は `bad_credentials` に含める）、`ses.auth.locks`（tag `kind`＝`password`/`second_factor`）、`ses.auth.second.factor.failures`（tag `operation`＝`verify`/`enable`/`step_up`）、`ses.auth.recovery.code.used` を採る（Prometheus の名前は `.` が `_` になり末尾に `_total` が付く。利用者名・ID・送信元は載せない）。alert の目安: `ses.auth.locks` の増加（`second_factor` はパスワードを知る者が確認コードを試している印）、`ses.auth.recovery.code.used` の1件以上（本人へアプリ内の通知も出る。心当たりを本人に確かめる）、`ses.auth.login.failures{reason="bad_credentials"}` と `{reason="oidc"}` の平常の数倍。全ての種類を起動の時に 0 で登録するので、`increase()` は最初の1回から増分を返す（系列が無い時は、アプリが metric を出せていない）。誰の口座かは `t_audit_log`（`LOGIN_FAILURE`・`LOGIN_LOCKED`・`MFA_RECOVERY_CODE_USED`・`MFA_RESET_BY_ADMIN`・`MFA_RECOVERY_CODES_REISSUED`）で辿る | `AuthenticationMetrics`、`AuthenticationMetricsTest` |
+| SRE-13 | **login・lock・第二要素（認証アプリ）の監視とalert** | `GET /actuator/prometheus` の counter `ses.auth.login.failures`（tag `reason`＝`bad_credentials`/`locked`/`throttled`/`oidc`。local login を許していない利用者への拒否は `bad_credentials` に含める。`throttled` は、送信元・送信元×口座の上限で照合の前に断ったもの。ENT-AUTH-E）、`ses.auth.locks`（tag `kind`＝`password`/`second_factor`）、`ses.auth.second.factor.failures`（tag `operation`＝`verify`/`enable`/`step_up`）、`ses.auth.recovery.code.used` を採る（Prometheus の名前は `.` が `_` になり末尾に `_total` が付く。利用者名・ID・送信元は載せない）。alert の目安: `ses.auth.locks` の増加（`second_factor` はパスワードを知る者が確認コードを試している印）、`ses.auth.recovery.code.used` の1件以上（本人へアプリ内の通知も出る。心当たりを本人に確かめる）、`ses.auth.login.failures{reason="bad_credentials"}` と `{reason="oidc"}` の平常の数倍、`{reason="throttled"}` の増加（1つの送信元からの推測か、NAT の内側の多数の誤り。app log の間引いた WARN で種類を確かめる）、`ses.auth.second.factor.failures` の1時間あたり5件以上が続くこと（短い窓で止まらない速さの推測。24時間で20回で止まり、本人と全管理者へ通知が出る）。全ての種類を起動の時に 0 で登録するので、`increase()` は最初の1回から増分を返す（系列が無い時は、アプリが metric を出せていない）。誰の口座かは `t_audit_log`（`LOGIN_FAILURE`・`LOGIN_LOCKED`・`MFA_RECOVERY_CODE_USED`・`MFA_RESET_BY_ADMIN`・`MFA_RECOVERY_CODES_REISSUED`）で辿る | `AuthenticationMetrics`、`AuthenticationMetricsTest` |
 
 **DBA の前提**（番号は署名一覧の DBA-1〜DBA-6 と同じ）
 - **DBA-1**: migrator accountのtrigger権限は §1.2 にある。binlogが有効なときの `log_bin_trust_function_creators`・SUPER相当の扱いと、DEFINERとmigrator accountを残すことを含む。
@@ -1262,6 +1262,7 @@ held な本人・element の実体は、論理削除・却下・link の削除�
 | `EngineerChangeRequestApprovalAdapter.applyCareers` | 承認した変更申請による `t_engineer_career` の置換 | 対象外（本人の申請による現在値の訂正で、保持期限による消去ではない）。hold 中の訂正の扱いは DSAR（訂正請求、A2）と合わせて D-05 で決める |
 | 業務 CRUD の明細・対応表の物理削除・置換（勤怠の休憩、作業実績の日次、請求明細、権限・スキルの対応 等） | 現在値の編集 | 対象外（業務上の編集で保持期限による消去ではない。主要 entity は論理削除で行が残り、F2 provider が論理削除済みを含めて返す） |
 | MFA・portal の資格情報の初期化（列の NULL 化） | secret | 対象外（保持する個人データではない） |
+| `LoginProtectionCleanupScheduler`（毎日 04:20 JST） | `t_login_throttle` の使われていない行の物理削除、期限を過ぎた設定コード（`t_user_activation`）を終わらせる（行は消さない） | 対象外。節流の行は鍵付きの hash と回数だけで、本人を特定できず、業務 record でもない（catalog に element が無い）。`t_user_activation`・`t_login_known_source`・`t_account_security_event` は消さない（ENT-AUTH-E） |
 | `db/migration-prod/R__remove_v2_sample_data.sql` | V2 の見本行 | 対象外（初回・FRESH の状態でだけ動き、hold の対象のデータが存在する前） |
 
 **D14: DSAR の開示 package の削除（NF07-A2b。gate に接続しない＝対象外）**
@@ -1782,7 +1783,7 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
   ```
 - **`BOOTSTRAP_REOPENED` とbootstrapのWARN logは再開の「試行」を示す**（D1 review N-4）。必須監査 `BOOTSTRAP_REOPENED` と WARN log（`[bootstrap] 完了済みのbootstrapを承認ticket ... で再開します`・`[bootstrap] 期限付きbootstrap modeが有効です（期限: ...）`）は `ProductionBootstrapMode` の初期化時（bean生成中）に出て、起動時schema guard（全singleton生成後）と `ProductionSecurityConfigurationValidator`（起動完了直前）はその後に動く。このため、ticketが正しくても後続の起動失敗（DBとartifactの不一致によるschema guardの停止、`BREAK_GLASS_USERNAMES` の空にし忘れによる validator の停止など）で、監査とlogだけが残りアプリは起動していないことがある。実際に再開したかは、同じ起動でreadinessがUPになり、起動失敗（`APPLICATION FAILED TO START`、schema guard・validatorの例外）が出ていないことで判断し、WARN logだけでは判断しない。アラートの扱い（承認済みticketが無ければsecurity incident）は変えない。拒否文言が `bootstrap再開の必須監査（BOOTSTRAP_REOPENED）を永続化できないため、bootstrap modeは起動しません` の場合は、真の原因（監査表とartifactのentityの列の不一致など）がcause chainにしか出ないため、先に§3.4の適用結果（`flyway_schema_history` とschema guardのlog）を確認する。
 - **`LOGIN_CREDENTIAL_CHANGED`**（監査。`AUTH`・`/login`・401・失敗）: パスワードの照合は一致したが、sessionを登録する前にそのパスワードが変わっていたため、成立させなかったlogin（応答は `/login?error`、失敗回数には数えない。A2）。古いパスワードを知る者のloginがパスワードの変更と競合した印なので、`admin`・break-glass名で出たらアラートの対象にし、変更した本人のものでなければsecurity incidentとして扱う。その直前に、同じloginの `BOOTSTRAP_LOGIN_SUCCESS` または `BREAK_GLASS_LOGIN_SUCCESS` が残る（sessionの登録より前に書く必須監査のため）。この2つは単独ではsessionの成立を示さない。
-- **永続sessionの失効理由 `LOGIN_ABORTED`**（`t_user_session.revoke_reason`）: loginの完了の途中（登録・失敗回数の消去・印の付与）で例外になり、sessionごと破棄したlogin（応答は500。A3）。app logに原因の例外が残る。DBの切替えや接続の枯渇以外で繰り返すなら調べる。`SECOND_FACTOR_ABORTED` は、第二要素の確認の後の処理（第二要素の前の行の完了・失敗回数の消去）の途中の失敗で破棄したもの（同じ扱い。ENT-AUTH-D）。`SECOND_FACTOR_SUPERSEDED` は、確認の途中で同じブラウザの後のloginに置き換わったもの（後のloginはそのまま続けられる）。`MFA_REENROLLED`・`MFA_RECOVERY_CODES_REISSUED` は、本人が認証アプリを登録し直した・回復コードを作り直した時に、その他のsessionを失効させたもの（ENT-AUTH-D2）。
+- **永続sessionの失効理由 `LOGIN_ABORTED`**（`t_user_session.revoke_reason`）: loginの完了の途中（登録・失敗回数の消去・印の付与）で例外になり、sessionごと破棄したlogin（応答は500。A3）。app logに原因の例外が残る。DBの切替えや接続の枯渇以外で繰り返すなら調べる。`SECOND_FACTOR_ABORTED` は、第二要素の確認の後の処理（第二要素の前の行の完了・失敗回数の消去）の途中の失敗で破棄したもの（同じ扱い。ENT-AUTH-D）。`SECOND_FACTOR_SUPERSEDED` は、確認の途中で同じブラウザの後のloginに置き換わったもの（後のloginはそのまま続けられる）。`ACTIVATION_COMPLETED`・`SECOND_FACTOR_LIMIT`・`SECOND_FACTOR_EXPIRED` は§5.10。`MFA_REENROLLED`・`MFA_RECOVERY_CODES_REISSUED` は、本人が認証アプリを登録し直した・回復コードを作り直した時に、その他のsessionを失効させたもの（ENT-AUTH-D2）。
   ```sql
   SELECT s.revoked_at, s.revoke_reason, u.username FROM t_user_session s JOIN sys_user u ON u.id = s.user_id
    WHERE s.revoke_reason IN ('LOGIN_ABORTED', 'SECOND_FACTOR_ABORTED') AND s.revoked_at >= ?   -- 前回確認時刻
@@ -1857,6 +1858,7 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
 
 **adminのlock（5回失敗で30分）**:
 - 30分待つ（JVMのタイムゾーンが固定されていること。§4）。
+- 別の管理者がログインできるなら、利用者管理の画面の「口座の安全」で、理由を入れて停止を解除できる（§5.10）。
 - 急ぐ場合、またはタイムゾーンが未固定でlockが延びている場合は、DBAが解除する。
   ```sql
   UPDATE sys_user SET failed_count = 0, locked_until = NULL WHERE username = 'admin';
@@ -1883,6 +1885,22 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
 ### 5.9 break-glass sessionでの初回パスワード変更
 
 break-glass管理者のlocal passwordに初回変更要求（`password_change_required = 1`、またはsessionの変更要求）がある場合だけ、break-glass sessionでも `GET /password/change` と `PUT /api/profile/password`（とその画面の静的資源）をincidentのscope外で使える（D1 review P2-1）。それ以外の要求は従来どおりincidentのscopeで判定し、変更要求が無いsessionではこの2つもscopeで判定する（変更画面はaction keyを持たないため、scopeへ入れても通らない）。MFA認証後の `/` はincidentのscopeに `dashboard.view` が無いと403になるため、その場合は `/password/change` を直接開く。
+
+### 5.10 local の口座の発行・再設定・停止の解除（ENT-AUTH-E）
+
+この版では、本番の local のログインは開かない（`LOCAL_LOGIN_ENABLED=true` は起動しない。§1.0）。本番の設定では、次の「設定コード」で管理する利用者は居ない（利用者管理の画面の「口座の安全」は、停止の状態と解除だけが使える）。§5.1〜§5.9 の `admin`・緊急の口座の手順は変わらない。
+
+- **設定コード**: 管理者が、利用者管理の画面の「口座の安全」で発行し、画面に1回だけ出るコード（または `/activate#<コード>` の URL）を、本人へ直接渡す。mail は送らない。初期設定（72時間）・パスワードの再設定（24時間。登録済みなら認証アプリの確認も要る）・認証アプリの再設定（24時間。今のパスワードも要る）の3種。1人の1つの目的に有効なコードは1つで、再発行すると前のコードは使えない。role の変更・無効化・削除で全て取り消される。DB に残るのは HMAC だけ（鍵は MFA の鍵から導出する。新しい設定は無い）で、server・proxy の log にも出ない（URL の fragment は送られない）。
+- **パスワードと認証アプリの両方を失った利用者**: コードだけで両方を替える道は、初めての設定（認証アプリが未登録）だけにある。(1) 管理者が「認証アプリの登録を解除」し（理由が要る）、(2) 初期設定のコードを発行する。本人確認は別の経路で行う。
+- **停止の解除**: 「口座の安全」に、ログインの失敗による停止（5回で30分）と確認コードの停止（5分で5回 → 15分、24時間で20回 → 24時間）の期限が出る。理由を入れて解除する（監査 `ACCOUNT_LOGIN_STOP_RELEASED`、本人へ通知）。自分の停止は解除できない。`admin`・緊急の口座の停止も、別の管理者が解除できる（§5.8 の DBA の SQL は、操作できる管理者が居ない時に使う）。停止はログインだけを止め、ログイン済みの人の権限を変えない。
+- **1日の停止と知っている送信元**: 確認コードの24時間の停止は、第二要素まで済ませたログインをした送信元（90日）からの本人には及ばない。パスワードの停止も同じ。緊急の口座と `admin` は、どの送信元でも停止する。
+- **節流**: 送信元×口座（15分に10回）と送信元（15分に300回。設定コードの入口と metrics は30回）を、照合の前に数える。応答は誤りと同じ文で、口座の有無では変わらない。値は property `app.security.login-throttle.*` の既定で、環境変数では渡さない（変える時は、`application-prod.yml` の変更として review する）。LB・proxy の `TRUSTED_PROXIES` が誤っていると、全ての要求が proxy の1つの送信元になり、送信元の上限（300）に達すると全員のログインが15分止まる（緩む側ではなく、止まる側に倒れる）。`reason="throttled"` が急に増えたら、まず `TRUSTED_PROXIES` を確かめる。
+- **対象が管理者の操作**: 設定コードの発行・認証アプリの解除・停止の解除・role の付与と変更・権限groupの変更・有効化・（緊急の口座の）パスワードの設定は、直前の確認（15分以内の認証アプリ。OIDC は IdP の多要素の保証）と理由を求め、本人と全ての管理者へ通知し、`t_account_security_event` と監査 `ACCOUNT_*`（`ACCOUNT_ACTIVATION_ISSUED`・`ACCOUNT_ACTIVATION_REVOKED`・`ACCOUNT_MFA_RESET`・`ACCOUNT_LOGIN_STOP_RELEASED`・`ACCOUNT_ROLE_CHANGED`・`ACCOUNT_PERMISSION_GROUP_CHANGED`・`ACCOUNT_ENABLED`・`ACCOUNT_PASSWORD_SET`。method は `SECURITY`）に残す。bootstrap の session（§5.1〜§5.5）は、認証アプリの登録の前の作業があるため確認と理由を求めず、記録に bootstrap の印を付ける。
+- **冷却**: 別の管理者に変えられた管理者は、24時間は break-glass incident の承認の2人目になれない（403 `error.sensitiveActor.cooling`。bootstrap の間の変更は数えない）。通知で心当たりの無い変更に気付くための時間で、待てない時は別の管理者が承認する。
+- **起動条件を割る認証アプリの解除**（§5.8 の緊急の口座の交代・喪失）: 解除で緊急の口座の登録が起動条件（2件）を下回る時は、解除の後に残る件数の再入力と理由を求める。緊急の口座の最後の1つは、確認しても解除できない（先にもう1つの口座を登録する）。解除から再登録までの間は再起動しない（§5.6）。
+- **失効の理由**（`t_user_session.revoke_reason`）: `ACTIVATION_COMPLETED`（設定コードの完了で、本人の全ての session を失効させた）・`SECOND_FACTOR_LIMIT`（第二要素の前のログインが5つを超えたため、古いものを失効させた。パスワードを知る者が繰り返している疑い）・`SECOND_FACTOR_EXPIRED`（期限の10分を過ぎた第二要素の前のログイン）。
+- **MFA の鍵と登録の照合**（起動の時）: `t_user_mfa.secret_key_version` と使っていない回復コードの `hash_key_version` の鍵が設定に無い時と、鍵の値が登録した時と違う時（版ごとに新しい20行まで復号し、1行も復号できない）は、起動を止める（文言に version と直し方が出る。鍵と secret は出ない）。**直し方**: 登録した時の鍵を、同じ version の名前（`v1` は `MFA_ENCRYPTION_KEY`、`v2`・`v3` は `MFA_KEYRING_V2`・`MFA_KEYRING_V3`）に戻す。鍵を失った時は、DBA が §5.8 の SQL で該当の登録と回復コードを解除してから起動し、本人が登録し直す。
+- **旧い形式**: AAD の無い TOTP の暗号文と、鍵の無い回復コードの hash は、本番の既定で読まない（新規の DB には無い）。読む必要がある時だけ `MFA_LEGACY_FORMATS_READABLE=true` を一時的に渡し、全員が確認して書き直されたら外す。
 
 ## 6. ロールバック
 

@@ -109,10 +109,12 @@ public class CustomUserDetailsService implements UserDetailsService {
     /**
      * 照合の前に拒否する経路でも、照合する経路と同じ回数（1回）だけ encoder の照合を行う（review P2-5）。しないと、BCrypt の時間の
      * 有無だけで、break-glass の名前・初期管理者・別 tenant・無効・lock 中の口座を外から見分けられる。未知の利用者は
-     * {@code DaoAuthenticationProvider} が同じ目的の照合を1回行うため、ここでは行わない。
+     * {@code DaoAuthenticationProvider} が同じ目的の照合を1回行うため、ここでは行わない。数える失敗が行う利用者行の lock の照会も1回行い、
+     * 数えない拒否（停止中・local login を許していない口座）との往復の差を縮める（ENT-AUTH-E C3。空の名前の行は無い）。
      */
     private void equalizeTiming() {
         passwordEncoder.matches(TIMING_GUARD_INPUT, timingGuardHash);
+        sysUserMapper.selectByUsernameForUpdate("");
     }
 
     /**

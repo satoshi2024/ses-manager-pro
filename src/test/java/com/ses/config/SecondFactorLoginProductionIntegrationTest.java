@@ -220,6 +220,8 @@ class SecondFactorLoginProductionIntegrationTest {
     @Autowired
     private UserActivationService activationService;
     @Autowired
+    private com.ses.service.security.AdministratorMfaResetService mfaResetService;
+    @Autowired
     private com.ses.service.SysUserService sysUserService;
     @Autowired
     private MockMvc mockMvc;
@@ -296,6 +298,8 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(mfaSecurityProperties.isEnabled()).isTrue();
         assertThat(mfaSecurityProperties.isRequiredForBreakGlass()).isTrue();
         assertThat(mfaSecurityProperties.getRecoveryCodeCount()).isEqualTo(10);
+        assertThat(mfaSecurityProperties.isLegacyFormatsReadable()).as("prod は旧い形式を読まない（B12）").isFalse();
+        assertThat(mfaSecurityProperties.getLongWindowMaxAttempts()).isEqualTo(20);
         assertThat(persistentSessionProperties.isEnabled()).isTrue();
         assertThat(persistentSessionProperties.isAllowUntrackedSessions()).isFalse();
         assertThat(persistentSessionProperties.getMaxConcurrentSessions()).isEqualTo(5);
@@ -1511,6 +1515,48 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(response(get("/api/notifications"), session).getContentAsString()).contains("あなたのログインの停止を解除しました");
         assertThat(status(json(post("/api/users/" + userId(BOOTSTRAP_ADMIN) + "/security/login-stop/release"), "{\"reason\":\"自分\"}"),
                 admin)).as("自分の停止は解除できない").isEqualTo(403);
+    }
+
+    /** D3・B7: 2つの緊急の口座の解除が並んでも、最後の1つは解除できない（後の解除は、先の commit の後の数で判定する）。 */
+    @Test
+    void 並行する2つの緊急の口座の解除は最後の1つを残す() throws Exception {
+        String second = "ent-auth-sf-bg-2";
+        jdbc.update("INSERT INTO sys_user (tenant_id, username, password, real_name, role, status, failed_count, "
+                + "password_change_required, deleted_flag) VALUES ('default', ?, 'x', ?, '管理者', 1, 0, 0, 0)", second, second);
+        for (String username : List.of(BREAK_GLASS, second)) {
+            jdbc.update("INSERT INTO t_user_mfa (tenant_id, user_id, encrypted_totp_secret, secret_key_version, enabled_at, deleted_flag) "
+                    + "VALUES ('default', ?, 'a1:v1:x:x', 'v1', ?, 0)", userId(username), LocalDateTime.now(CLOCK));
+        }
+        org.mockito.Mockito.when(productionSecurityConfigurationValidator.checkAdministratorConditions()).thenAnswer(call -> {
+            int count = jdbc.queryForObject("SELECT COUNT(*) FROM t_user_mfa WHERE enabled_at IS NOT NULL", Integer.class);
+            return List.of(AdministratorConditionCheck.evaluated(
+                    AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS, count, 2, count == 2));
+        });
+        Long operator = userId(BOOTSTRAP_ADMIN);
+        AtomicReference<String> later = new AtomicReference<>();
+        Thread rival = new Thread(() -> {
+            try {
+                mfaResetService.reset(operator, BOOTSTRAP_ADMIN, userId(second), "交代", 1);
+                later.set("OK");
+            } catch (Exception e) {
+                later.set(e.getMessage());
+            }
+        });
+        rival.setDaemon(true);
+        AtomicInteger calls = new AtomicInteger();
+        doAnswer(call -> {
+            Object result = call.callRealMethod();
+            if (calls.getAndIncrement() == 0) {
+                rival.start();
+                awaitWaiting(rival);
+            }
+            return result;
+        }).when(mfaService).reset(any(), any());
+        mfaResetService.reset(operator, BOOTSTRAP_ADMIN, userId(BREAK_GLASS), "交代", 1);
+        rival.join(TimeUnit.SECONDS.toMillis(20));
+        assertThat(rival.isAlive()).isFalse();
+        assertThat(later.get()).isEqualTo("error.mfaReset.lastBreakGlass");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_mfa WHERE enabled_at IS NOT NULL", Integer.class)).isEqualTo(1);
     }
 
     private MockHttpSession bootstrapAdministrator() throws Exception {

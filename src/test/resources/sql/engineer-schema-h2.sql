@@ -3710,6 +3710,69 @@ ALTER TABLE t_lifecycle_dual_idempotency ADD CONSTRAINT IF NOT EXISTS fk_dual_id
 ALTER TABLE t_lifecycle_dual_idempotency ADD CONSTRAINT IF NOT EXISTS fk_dual_idem_actor
     FOREIGN KEY (tenant_id, actor_user_id) REFERENCES sys_user (tenant_id, id);
 
+-- V207 の H2 変種（ENGINE・COMMENT・索引を除く。V203 の節は file の末尾までを契約の試験が読むため、その前に置く）。
+DROP TABLE IF EXISTS t_user_activation;
+DROP TABLE IF EXISTS t_login_throttle;
+DROP TABLE IF EXISTS t_login_known_source;
+DROP TABLE IF EXISTS t_account_security_event;
+
+CREATE TABLE t_user_activation (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
+  user_id BIGINT NOT NULL,
+  purpose VARCHAR(20) NOT NULL,
+  active_purpose VARCHAR(20),
+  code_hash CHAR(64) NOT NULL,
+  hash_key_version VARCHAR(64) NOT NULL,
+  issued_by BIGINT NOT NULL,
+  issued_at TIMESTAMP NOT NULL,
+  expires_at TIMESTAMP NOT NULL,
+  closed_at TIMESTAMP,
+  closed_reason VARCHAR(20),
+  closed_by BIGINT,
+  pending_totp_secret VARCHAR(1024),
+  pending_key_version VARCHAR(64),
+  pending_created_at TIMESTAMP,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  deleted_flag TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_user_activation_active UNIQUE (tenant_id, user_id, active_purpose),
+  CONSTRAINT uk_user_activation_code UNIQUE (code_hash)
+);
+
+CREATE TABLE t_login_throttle (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
+  kind VARCHAR(20) NOT NULL,
+  account_hash CHAR(64) NOT NULL,
+  source_hash CHAR(64) NOT NULL,
+  window_started_at TIMESTAMP,
+  attempt_count INT NOT NULL DEFAULT 0,
+  blocked_until TIMESTAMP,
+  touched_at TIMESTAMP NOT NULL,
+  CONSTRAINT uk_login_throttle_scope UNIQUE (tenant_id, kind, account_hash, source_hash)
+);
+
+CREATE TABLE t_login_known_source (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
+  user_id BIGINT NOT NULL,
+  source_hash CHAR(64) NOT NULL,
+  last_success_at TIMESTAMP NOT NULL,
+  CONSTRAINT uk_login_known_source UNIQUE (tenant_id, user_id, source_hash)
+);
+
+CREATE TABLE t_account_security_event (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
+  user_id BIGINT NOT NULL,
+  event_type VARCHAR(40) NOT NULL,
+  operator_user_id BIGINT,
+  reason VARCHAR(200),
+  bootstrap TINYINT NOT NULL DEFAULT 0,
+  occurred_at TIMESTAMP NOT NULL
+);
+
 -- V201（NF07 F1 の状態・区分の列の CHECK）。schema-privacy-status-check-h2.sql と同じ定義（共有H2での再実行に備え IF NOT EXISTS）。
 ALTER TABLE t_privacy_request ADD CONSTRAINT IF NOT EXISTS chk_privacy_request_status
   CHECK (status IN ('REQUESTED', 'IDENTITY_VERIFIED', 'SCOPED', 'PREVIEWED', 'APPROVAL_PENDING', 'APPROVED', 'CLAIMED',
@@ -4026,66 +4089,3 @@ CREATE TABLE t_feature_enablement_event (
 );
 CREATE INDEX idx_fe_event_subject ON t_feature_enablement_event (tenant_id, subject_type, subject_key, id);
 CREATE INDEX idx_fe_event_time ON t_feature_enablement_event (tenant_id, occurred_at);
-
--- V207 の H2 変種（ENGINE・COMMENT・索引を除く）。
-DROP TABLE IF EXISTS t_user_activation;
-DROP TABLE IF EXISTS t_login_throttle;
-DROP TABLE IF EXISTS t_login_known_source;
-DROP TABLE IF EXISTS t_account_security_event;
-
-CREATE TABLE t_user_activation (
-  id BIGINT AUTO_INCREMENT PRIMARY KEY,
-  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
-  user_id BIGINT NOT NULL,
-  purpose VARCHAR(20) NOT NULL,
-  active_purpose VARCHAR(20),
-  code_hash CHAR(64) NOT NULL,
-  hash_key_version VARCHAR(64) NOT NULL,
-  issued_by BIGINT NOT NULL,
-  issued_at TIMESTAMP NOT NULL,
-  expires_at TIMESTAMP NOT NULL,
-  closed_at TIMESTAMP,
-  closed_reason VARCHAR(20),
-  closed_by BIGINT,
-  pending_totp_secret VARCHAR(1024),
-  pending_key_version VARCHAR(64),
-  pending_created_at TIMESTAMP,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  deleted_flag TINYINT NOT NULL DEFAULT 0,
-  CONSTRAINT uk_user_activation_active UNIQUE (tenant_id, user_id, active_purpose),
-  CONSTRAINT uk_user_activation_code UNIQUE (code_hash)
-);
-
-CREATE TABLE t_login_throttle (
-  id BIGINT AUTO_INCREMENT PRIMARY KEY,
-  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
-  kind VARCHAR(20) NOT NULL,
-  account_hash CHAR(64) NOT NULL,
-  source_hash CHAR(64) NOT NULL,
-  window_started_at TIMESTAMP,
-  attempt_count INT NOT NULL DEFAULT 0,
-  blocked_until TIMESTAMP,
-  touched_at TIMESTAMP NOT NULL,
-  CONSTRAINT uk_login_throttle_scope UNIQUE (tenant_id, kind, account_hash, source_hash)
-);
-
-CREATE TABLE t_login_known_source (
-  id BIGINT AUTO_INCREMENT PRIMARY KEY,
-  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
-  user_id BIGINT NOT NULL,
-  source_hash CHAR(64) NOT NULL,
-  last_success_at TIMESTAMP NOT NULL,
-  CONSTRAINT uk_login_known_source UNIQUE (tenant_id, user_id, source_hash)
-);
-
-CREATE TABLE t_account_security_event (
-  id BIGINT AUTO_INCREMENT PRIMARY KEY,
-  tenant_id VARCHAR(100) NOT NULL DEFAULT 'default',
-  user_id BIGINT NOT NULL,
-  event_type VARCHAR(40) NOT NULL,
-  operator_user_id BIGINT,
-  reason VARCHAR(200),
-  bootstrap TINYINT NOT NULL DEFAULT 0,
-  occurred_at TIMESTAMP NOT NULL
-);

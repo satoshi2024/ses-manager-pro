@@ -153,6 +153,21 @@ class ProductionSecurityConfigurationValidatorTest {
 
     // ---------------------------------------------------------------- NF07 W-5（§3.1.3）
 
+    /** ENT-AUTH-E B17: 登録の鍵が設定に無い・値が違う時は、直し方を出して起動を止める。 */
+    @Test
+    void MFAの鍵と登録が合わなければ直し方を出して起動を拒否する() {
+        com.ses.mapper.PermissionGroupMapper permissionGroupMapper = mock(com.ses.mapper.PermissionGroupMapper.class);
+        when(permissionGroupMapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
+        com.ses.service.security.impl.MfaKeyInventory inventory = mock(com.ses.service.security.impl.MfaKeyInventory.class);
+        ProductionSecurityConfigurationValidator validator = validProductionValidator(permissionGroupMapper);
+        validator.setMfaKeyInventory(inventory);
+        when(inventory.problems()).thenReturn(java.util.List.of("認証アプリの登録の鍵（version v1）が設定にありません。戻してください"));
+        IllegalStateException refused = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, validator::validate);
+        org.junit.jupiter.api.Assertions.assertTrue(refused.getMessage().contains("version v1"), refused.getMessage());
+        when(inventory.problems()).thenReturn(java.util.List.of());
+        assertDoesNotThrow(validator::validate);
+    }
+
     @Test
     void 全体baselineを持つgroupが全てprivacyの拒否行を持てば起動を受理する() {
         com.ses.mapper.PermissionGroupMapper permissionGroupMapper = mock(com.ses.mapper.PermissionGroupMapper.class);
