@@ -1365,7 +1365,9 @@ Resources:
   # 同時に動かせる app は 1 つだけ（login の状態を memory に持つため。新旧も重ねない）。そのため入替えの間は短く止まる。
   # 起動に失敗した時に、旧い task definition へ自動で戻さない（Rollback を false にする）。DB を更新した後に旧い版を起動すると、app が
   # DB と版の不一致で起動を拒み続けるだけで、原因も見えなくなるため。失敗したら止まったままにし、人が原因を見て決める。
-  # 同じ理由で、stack の更新の画面でも「失敗した時に、正常に作成された resource を保持する」を選ぶ。
+  #
+  # CloudFormation の更新の失敗は別で、stack 全体を 1 つ前の値へ戻す（task definition も前の物になる）。そのため更新は 2 段階で行う:
+  # (a) DesiredCount を 0 にして設定を変える (b) DesiredCount だけを 1 にする。(b) が失敗しても、戻る先は「新しい設定で 0」になる。
   Service:
     Type: AWS::ECS::Service
     DependsOn:
@@ -1381,6 +1383,11 @@ Resources:
       LaunchType: FARGATE
       PlatformVersion: 1.4.0
       DesiredCount: !Ref DesiredCount
+      # 数だけの変更（0 から 1）は、ECS の入替え（deployment）にならず、起動の失敗を circuit breaker が判定しない（終わらずに待ち続ける）。
+      # 数を変えるたびに印を変え、新しい入替えにする
+      ForceNewDeployment:
+        EnableForceNewDeployment: true
+        ForceNewDeploymentNonce: !Sub desired-${DesiredCount}
       AvailabilityZoneRebalancing: DISABLED
       DeploymentConfiguration:
         MinimumHealthyPercent: 0
