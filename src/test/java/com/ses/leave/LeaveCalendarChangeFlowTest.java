@@ -215,6 +215,32 @@ class LeaveCalendarChangeFlowTest {
         assertThat(monthMinutes()).isEqualTo(960);
     }
 
+    /** P3-1: 却下・取下げは engine が承認の行だけを変え、休暇の行は申請中のままにする。確認の件数には数えない。 */
+    @Test
+    void 確認の申請中の件数は却下と取下げを数えず差戻しを数える() {
+        LeaveApplicationResult rejected = apply("有給", TUESDAY, TUESDAY);
+        reject(rejected);
+        LeaveApplicationResult withdrawn = apply("有給", TUESDAY, TUESDAY);
+        as(applicantId, "要員");
+        approvalEngineService.withdraw(withdrawn.approvalRequestId(), applicantId);
+        assertThat(leaveStatus(rejected)).isEqualTo("申請中");
+        assertThat(leaveStatus(withdrawn)).isEqualTo("申請中");
+
+        as(1L, "管理者");
+        WorkCalendarSaveResult saved = days(TUESDAY, "所定休日", null, 0, null);
+        assertThat(saved.isSaved()).as("却下と取下げだけなら確認を求めない").isTrue();
+        assertThat(saved.getPendingLeaves()).isZero();
+        assertThat(days(TUESDAY, "通常", 480, 1, null).isSaved()).isTrue();
+
+        LeaveApplicationResult returned = apply("有給", TUESDAY, TUESDAY);
+        sendBack(returned);
+        as(1L, "管理者");
+        WorkCalendarSaveResult asked = days(TUESDAY, "所定休日", null, 2, null);
+        assertThat(asked.isSaved()).isFalse();
+        assertThat(asked.getPendingLeaves()).isEqualTo(1);
+        assertThat(asked.getApprovedLeaves()).isZero();
+    }
+
     private LeaveApplicationResult apply(String type, LocalDate from, LocalDate to) {
         LeaveApplyRequest request = new LeaveApplyRequest();
         request.setLeaveType(type);

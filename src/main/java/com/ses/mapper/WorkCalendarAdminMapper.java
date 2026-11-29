@@ -102,12 +102,16 @@ public interface WorkCalendarAdminMapper {
     /**
      * 期間に掛かる、この範囲の要員の申請中・差戻し・承認済みの休暇。休暇の分の計算は申請の行の要員・組織・法人で暦を引く
      * （個人 → 組織 → 法人の順。全社の暦は使わない）。休暇の期間の全てを上の範囲の有効な暦が覆うものは、この範囲の暦を読まないため除く。
+     * 却下・取下げは承認の行だけが変わり、休暇の行は「申請中」のまま残るため、承認の行を見て除く（重複の検査
+     * {@code LeaveServiceImpl} と同じ扱い）。差戻しも承認の行だけが変わり、再提出できるため数える。
      */
     @Select("""
             <script>
             SELECT l.start_date AS startDate, l.end_date AS endDate, l.status AS status
             FROM t_leave_request l
+            LEFT JOIN t_approval_request a ON a.id = l.approval_request_id
             WHERE l.deleted_flag = 0 AND l.status IN ('申請中', '差戻し', '承認済')
+              AND (l.status = '承認済' OR a.id IS NULL OR a.status NOT IN ('rejected', 'withdrawn'))
               AND l.start_date &lt;= #{to} AND l.end_date &gt;= #{from}
             <choose>
               <when test='engineerId != null'>AND l.engineer_id = #{engineerId}</when>
