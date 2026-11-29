@@ -38,7 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
- * ENT-UI-B P2-6・P3-14・P3-15: 再検査の競合と、処理できない行・検査の停止の扱い。検査の替身の中で「同時に動いた別の再検査」の
+ * ENT-UI-B P2-6・P3-14・P3-15、ENT-UI-C P3-2: 再検査の競合と、処理できない行・検査の停止の扱い。検査の替身の中で「同時に動いた別の再検査」の
  * 結果を書き、判定の前後が入れ替わっても、ウイルスの疑いのある file を公開したままにしないことを確かめる。
  */
 @SpringBootTest
@@ -60,6 +60,8 @@ class FileQuarantineRescanH2Test {
     private FileStorageService storage;
     @Autowired
     private FileQuarantineService service;
+    @Autowired
+    private com.ses.mapper.FileSecurityMetadataMapper metadataMapper;
     @Autowired
     private JdbcTemplate jdbc;
 
@@ -158,6 +160,91 @@ class FileQuarantineRescanH2Test {
         scan(invocation -> FileScanResult.clean("fixed-definition"));
         assertThat(storage.rescan(storedName(infected))).as("誤検知の定義が直った").isTrue();
         assertThat(state(infected)).isEqualTo("PUBLISHED/CLEAN");
+    }
+
+    /**
+     * ENT-UI-C P3-2: 3つの再検査の結果（安全・ウイルス・検査できない）の書込みがどの順で届いても、ウイルスの判定が消えず、公開されない。
+     * 3つとも検査を始めた時の行（UNAVAILABLE）を見ており、書込みの順だけが違う。
+     */
+    @Test
+    void 三つの再検査の結果がどの順で届いてもウイルスの判定は消えず公開されない() {
+        for (String order : List.of("CIU", "CUI", "ICU", "IUC", "UCI", "UIC")) {
+            long id = file("UNAVAILABLE");
+            for (char step : order.toCharArray()) {
+                switch (step) {
+                    case 'C' -> metadataMapper.publishAfterRescan(id, false, null, LocalDateTime.now(), "old");
+                    case 'I' -> metadataMapper.updateScanResult(id, "QUARANTINED", "INFECTED", LocalDateTime.now(), "new",
+                            "malware signature detected");
+                    default -> metadataMapper.updateRescanRejected(id, "UNAVAILABLE", LocalDateTime.now(), null,
+                            "file validation failed");
+                }
+            }
+            assertThat(state(id)).as(order).isEqualTo("QUARANTINED/INFECTED");
+        }
+    }
+
+    /**
+     * ENT-UI-C P3-2: 実際の順序の再現。A（古い定義）が検査している間に B がウイルスと書き、A が実体を移した直後に、実体を読めなかった C が
+     * 「検査できない」を書く。A の公開は通らず、実体は隔離に戻る。
+     */
+    @Test
+    void ウイルスの判定の後に検査できない判定が割り込んでも公開しない() {
+        long id = file("UNAVAILABLE");
+        String name = storedName(id);
+        com.ses.mapper.FileSecurityMetadataMapper interleaved = (com.ses.mapper.FileSecurityMetadataMapper)
+                java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[]{com.ses.mapper.FileSecurityMetadataMapper.class}, (proxy, method, args) -> {
+                            if ("publishAfterRescan".equals(method.getName())) {
+                                assertThat(uploads.resolve("published").resolve(name)).as("A は実体を移した").exists();
+                                metadataMapper.updateRescanRejected(id, "UNAVAILABLE", LocalDateTime.now(), null,
+                                        "file validation failed");
+                            }
+                            try {
+                                return method.invoke(metadataMapper, args);
+                            } catch (java.lang.reflect.InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+        com.ses.config.UploadProperties properties = new com.ses.config.UploadProperties();
+        properties.setBasePath(uploads.toString());
+        FileStorageServiceImpl a = new FileStorageServiceImpl(properties, (path, kind) -> {
+            infectedByOther(id);
+            return FileScanResult.clean("old-definition");
+        }, interleaved);
+
+        assertThatThrownBy(() -> a.rescan(name)).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getMessageKey()).isEqualTo("error.file.rescanConflict"));
+
+        assertThat(state(id)).isEqualTo("QUARANTINED/INFECTED");
+        assertThat(uploads.resolve("published").resolve(name)).doesNotExist();
+        assertThat(uploads.resolve("quarantine").resolve(name)).exists();
+    }
+
+    /** ENT-UI-C P3-2: 検査の engine が止まっている時に感染の行を手動で再検査しても、感染の判定を消さない（「全て」の対象にもならない）。 */
+    @Test
+    void 検査が使えない間に感染の行を再検査しても感染の判定は消えない() {
+        long id = file("INFECTED");
+        scan(invocation -> FileScanResult.unavailable("scanner connection failed"));
+
+        assertThat(service.rescan(List.of(id))).containsExactly(new QuarantineRescanResult(id, "ENGINE_UNAVAILABLE"));
+
+        assertThat(state(id)).isEqualTo("QUARANTINED/INFECTED");
+        assertThat(service.targets().ids()).isEmpty();
+        assertThat(service.summary().infected()).isEqualTo(1);
+    }
+
+    /** ENT-UI-C P3-2: 検査している間に別の再検査が感染と判定したら、検査できなかった方は公開済みの競合にせず、感染のまま残す。 */
+    @Test
+    void 検査できない間に別の再検査が感染と判定したら感染のまま残す() {
+        long id = file("UNAVAILABLE");
+        scan(invocation -> {
+            infectedByOther(id);
+            return FileScanResult.unavailable("file validation failed");
+        });
+
+        assertThat(storage.rescan(storedName(id))).isFalse();
+
+        assertThat(state(id)).isEqualTo("QUARANTINED/INFECTED");
     }
 
     /** P3-14: 既知の種別でない行（契約書の移行の登録。保存名に / を含む）は再検査できない。対象にも「全て」の件数にも含めない。 */

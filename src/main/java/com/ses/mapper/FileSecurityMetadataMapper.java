@@ -38,12 +38,14 @@ public interface FileSecurityMetadataMapper extends BaseMapper<FileSecurityMetad
     /**
      * 再検査で<b>検査できなかった</b>（UNAVAILABLE）結果を、まだ公開されていない行にだけ書く。同じ file の再検査が同時に動き、先に CLEAN で
      * 公開した後で後の方が「file が無い」ために UNAVAILABLE と判定すると、公開済みの行を隔離へ戻してしまう（file は published にあるのに
-     * 誰も読めない）。0 件なら、先に公開されている。ウイルスの判定（INFECTED）には使わない（{@link #updateScanResult} で無条件に隔離へ戻す）。
+     * 誰も読めない）。ウイルスの疑いの行にも書かない（検査できなかったことで感染の判定を消すと、先に始まった古い定義の「安全」が公開でき、
+     * 「全件の再検査」の対象にもなる）。0 件なら、公開されているか感染の判定がある（呼ぶ側が読み直して分ける）。ウイルスの判定（INFECTED）
+     * には使わない（{@link #updateScanResult} で無条件に隔離へ戻す）。
      */
     @Update("UPDATE t_file_security_metadata SET storage_state = 'QUARANTINED', "
             + "scan_status = #{scanStatus}, scanned_at = #{scannedAt}, scanner_version = #{scannerVersion}, "
             + "rejection_reason = #{rejectionReason}, updated_at = CURRENT_TIMESTAMP "
-            + "WHERE id = #{id} AND deleted_flag = 0 AND storage_state <> 'PUBLISHED'")
+            + "WHERE id = #{id} AND deleted_flag = 0 AND storage_state <> 'PUBLISHED' AND scan_status <> 'INFECTED'")
     int updateRescanRejected(@Param("id") Long id,
                              @Param("scanStatus") String scanStatus,
                              @Param("scannedAt") LocalDateTime scannedAt,

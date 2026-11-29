@@ -162,7 +162,7 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
         try {
             // 専用の経路だけの file（開示 package・署名の文書）は、種別の絞込みに加えて保存名でも拒む。
             fileScopeValidationService.assertRescanAllowed(metadata.getStoredName());
-            outcome = fileStorageService.rescan(metadata.getStoredName()) ? "CLEAN" : currentStatus(id);
+            outcome = outcomeOf(fileStorageService.rescanWithResult(metadata.getStoredName()));
         } catch (BackupWriteQuiescedException e) {
             // backup の静止中は、残りも検査せずに要求ごと 503 で返す（既定の handler に任せる）。
             throw e;
@@ -186,16 +186,14 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
     }
 
     /**
-     * 再検査の後の行の状態（CLEAN にならなかった時）。検査できなかった理由が file の側の問題（大きさ・内容と拡張子の不一致）でなければ、
-     * 検査の engine が使えないものとして、残りの検査を止める。
+     * 今回の検査の結果。検査できなかった理由が file の側の問題（大きさ・内容と拡張子の不一致）でなければ、検査の engine が使えないものと
+     * して、残りの検査を止める。行の状態は見ない（感染の判定のある行は、検査できなくても感染のまま残る）。
      */
-    private String currentStatus(Long id) {
-        FileSecurityMetadata row = metadataMapper.selectById(id);
-        if (row == null || row.getScanStatus() == null || PENDING.equals(row.getScanStatus())
-                || UNAVAILABLE.equals(row.getScanStatus())) {
-            return row != null && FileScanResult.isFileReason(row.getRejectionReason()) ? UNAVAILABLE : ENGINE_UNAVAILABLE;
+    private static String outcomeOf(FileScanResult result) {
+        if (result.status() != FileScanResult.Status.UNAVAILABLE) {
+            return result.status().name();
         }
-        return row.getScanStatus();
+        return FileScanResult.isFileReason(result.reason()) ? UNAVAILABLE : ENGINE_UNAVAILABLE;
     }
 
     /**

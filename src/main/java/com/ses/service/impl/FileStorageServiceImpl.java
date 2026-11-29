@@ -357,6 +357,11 @@ public class FileStorageServiceImpl implements FileStorageService {
 
     @Override
     public boolean rescan(String storedName) {
+        return rescanWithResult(storedName).status() == FileScanResult.Status.CLEAN;
+    }
+
+    @Override
+    public FileScanResult rescanWithResult(String storedName) {
         validateStoredName(storedName);
         if (metadataMapper == null) {
             throw BusinessException.of(403, "error.file.scanNotReady");
@@ -404,17 +409,16 @@ public class FileStorageServiceImpl implements FileStorageService {
         }
         if (result != null && result.status() == FileScanResult.Status.INFECTED) {
             quarantineInfected(metadata, result, quarantine, published);
-            return false;
+            return result;
         }
         if (result == null || result.status() != FileScanResult.Status.CLEAN) {
-            int updated = metadataMapper.updateRescanRejected(metadata.getId(),
-                    FileScanResult.Status.UNAVAILABLE.name(), LocalDateTime.now(), null,
-                    limitedReason(result == null ? "scanner returned no result" : result.reason()));
-            if (updated != 1) {
-                // 同時に動いた別の再検査が先に公開した（この判定で隔離へ戻さない）
-                throw BusinessException.of(409, "error.file.rescanConflict");
+            FileScanResult unavailable = result == null
+                    ? FileScanResult.unavailable("scanner returned no result") : result;
+            if (metadataMapper.updateRescanRejected(metadata.getId(), FileScanResult.Status.UNAVAILABLE.name(),
+                    LocalDateTime.now(), null, limitedReason(unavailable.reason())) != 1) {
+                requireStillInfected(metadata.getId());
             }
-            return false;
+            return unavailable;
         }
         assertUploadsWritable("file-storage.rescan");
         try {
@@ -437,7 +441,19 @@ public class FileStorageServiceImpl implements FileStorageService {
             // 同時に動いた別の再検査がウイルスの疑いと判定した（この判定で公開しない）
             throw BusinessException.of(409, "error.file.rescanConflict");
         }
-        return true;
+        return result;
+    }
+
+    /**
+     * 検査できなかった結果を書けなかった時の読み直し。感染の判定がある行（始めから、または同時に動いた別の再検査の判定）は、その判定の
+     * まま残す。公開されている（同時に動いた別の再検査が先に公開した）・行が無い時は 409 にし、この判定で隔離へ戻さない。
+     */
+    private void requireStillInfected(Long metadataId) {
+        FileSecurityMetadata row = metadataMapper.selectById(metadataId);
+        if (row == null || "PUBLISHED".equals(row.getStorageState())
+                || !FileScanResult.Status.INFECTED.name().equals(row.getScanStatus())) {
+            throw BusinessException.of(409, "error.file.rescanConflict");
+        }
     }
 
     /**
