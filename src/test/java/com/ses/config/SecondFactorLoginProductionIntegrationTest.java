@@ -494,7 +494,9 @@ class SecondFactorLoginProductionIntegrationTest {
         // 登録し直せて、その session は回復コードで入ったまま。入り直せば TOTP の session になる
         enroll(session);
         assertThat(evidence(session).method()).isEqualTo(MfaEvidenceMethod.RECOVERY_CODE);
-        assertThat(verify(reuse, codes.get(4)).getStatus()).as("前の回復コードは全て無効").isEqualTo(401);
+        assertThat(reuse.isInvalid() || verify(reuse, codes.get(4)).getStatus() == 401).as("登録し直した session 以外は失効").isTrue();
+        MockHttpSession after = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(after, codes.get(4)).getStatus()).as("前の回復コードは全て無効").isEqualTo(401);
     }
 
     @Test
@@ -890,6 +892,68 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(evidence(recovery).verifiedAt()).as("login の時のまま").isEqualTo(provedAt);
         CLOCK.advance(Duration.ofMinutes(1));
         assertThat(status(json(post("/api/security/mfa/setup"), "{}"), recovery)).as("login から15分を過ぎた登録し直し").isEqualTo(403);
+    }
+
+    /** P3-3: 登録の切替えの必須の監査を書けなければ、切替えも回復コードの作り直しも起きない。 */
+    @Test
+    void 必須の監査を書けなければ登録も回復コードの作り直しも起きない() throws Exception {
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/setup");
+        String secret = startSetup(session);
+        failAudit("BREAK_GLASS_MFA_ENABLED");
+        assertThat(status(json(post("/api/security/mfa/enable"), body(nextCode(secret))), session)).isEqualTo(500);
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM t_user_mfa WHERE user_id = ?", userId(BREAK_GLASS));
+        assertThat(row.get("ENABLED_AT")).isNull();
+        assertThat(row.get("PENDING_TOTP_SECRET")).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_mfa_recovery_code", Integer.class)).isZero();
+        reset(auditLogService);
+        // 対照: 書ければ、同じ登録の途中からそのまま登録できる
+        List<String> codes = codes(response(json(post("/api/security/mfa/enable"), body(nextCode(secret))), session));
+
+        failAudit("MFA_RECOVERY_CODES_REISSUED");
+        assertThat(status(json(post("/api/security/mfa/recovery-codes"), "{}"), session)).isEqualTo(500);
+        reset(auditLogService);
+        MockHttpSession recovery = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(recovery, codes.get(0)).getStatus()).as("前の回復コードがそのまま使える").isEqualTo(200);
+    }
+
+    /** P3-5: 登録済みの人の登録し直し・回復コードの作り直しが成功したら、他の session は使えなくなる。初めての登録では変えない。 */
+    @Test
+    void 登録し直しと回復コードの作り直しは他のsessionを失効させる() throws Exception {
+        long untouched = insertActiveSession(BREAK_GLASS, 1);
+        String secret = enrolledSecret();
+        assertThat(activeSessions(BREAK_GLASS)).as("初めての登録は、他の session を失効させない").contains(untouched);
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
+        String replacement = enrollAndReturnSecret(session);
+        assertThat(activeSessions(BREAK_GLASS)).as("登録し直した session だけが残る").hasSize(1).doesNotContain(untouched);
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+
+        MockHttpSession other = login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(verify(other, nextCode(replacement)).getStatus()).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), other)).isEqualTo(200);
+        assertThat(status(json(post("/api/security/mfa/recovery-codes"), "{}"), session)).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), other)).as("作り直した後の他の session").isEqualTo(401);
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+    }
+
+    /** P3-7: パスワードだけを知る人に、登録の日時・回復コードの残数・使用の有無を見せない。 */
+    @Test
+    void 第二要素の前の状態の照会は登録済みかどうかだけを返す() throws Exception {
+        String secret = enrolledSecret();
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+        JsonNode before = json(response(get("/api/security/mfa/status"), session)).get("data");
+        assertThat(before.get("configured").asBoolean()).isTrue();
+        assertThat(before.get("pending").asBoolean()).isTrue();
+        assertThat(before.get("verified").asBoolean()).isFalse();
+        for (String hidden : List.of("required", "method", "enabledAt", "remainingRecoveryCodes", "reenrollRecommended",
+                "restrictedUntil")) {
+            assertThat(before.get(hidden) == null || before.get(hidden).isNull()).as(hidden).isTrue();
+        }
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
+        JsonNode verified = json(response(get("/api/security/mfa/status"), session)).get("data");
+        assertThat(verified.get("required").asBoolean()).isTrue();
+        assertThat(verified.get("remainingRecoveryCodes").asInt()).isEqualTo(10);
+        assertThat(verified.get("enabledAt").isNull()).isFalse();
     }
 
     /** P3-4: 読んだ後に登録し直された・解除された行は、旧い secret の code で進めない。 */

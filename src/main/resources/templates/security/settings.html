@@ -7,6 +7,7 @@
 <main class="account-security-card account-security-wide" id="security-settings"
       th:attr="data-msg-network=#{error.networkError},data-locale=${#locale.toLanguageTag()},
                data-app-on=#{securitySettings.app.on},data-app-off=#{securitySettings.app.off},
+               data-app-registered=#{securitySettings.app.registered},
                data-codes-remaining=#{securitySettings.codes.remaining},data-session-current=#{securitySettings.sessions.current},
                data-session-revoke=#{securitySettings.sessions.revoke},data-session-last=#{securitySettings.sessions.lastSeen},
                data-session-unknown=#{securitySettings.sessions.unknownDevice},data-sessions-empty=#{securitySettings.sessions.empty},

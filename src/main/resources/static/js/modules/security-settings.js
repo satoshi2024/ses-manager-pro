@@ -30,10 +30,12 @@ document.addEventListener('DOMContentLoaded', function () {
             return;
         }
         var status = result.data;
-        document.getElementById('security-app-state').textContent = status.configured
-            ? (root.dataset.appOn || '').replace('{0}', formatTime(status.enabledAt)) : (root.dataset.appOff || '');
-        document.getElementById('security-codes-state').textContent =
-            (root.dataset.codesRemaining || '').replace('{0}', status.remainingRecoveryCodes);
+        // このsessionで確かめるまでは、登録の日時と回復コードの残数は返らない
+        document.getElementById('security-app-state').textContent = !status.configured ? (root.dataset.appOff || '')
+            : status.enabledAt ? (root.dataset.appOn || '').replace('{0}', formatTime(status.enabledAt))
+                : (root.dataset.appRegistered || '');
+        document.getElementById('security-codes-state').textContent = status.verified
+            ? (root.dataset.codesRemaining || '').replace('{0}', status.remainingRecoveryCodes) : '';
         document.getElementById('security-reenroll').classList.toggle('d-none',
             !(status.reenrollRecommended || status.method === 'RECOVERY_CODE'));
         reissue.disabled = !status.configured || status.method !== 'TOTP';

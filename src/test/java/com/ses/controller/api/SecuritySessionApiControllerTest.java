@@ -9,12 +9,14 @@ import com.ses.dto.security.MfaCodeRequest;
 import com.ses.dto.security.MfaEnrollmentResponse;
 import com.ses.dto.security.MfaResetRequest;
 import com.ses.dto.security.MfaSetupResponse;
+import com.ses.dto.security.MfaStatusResponse;
 import com.ses.entity.SysUser;
 import com.ses.service.AuditLogService;
 import com.ses.service.security.AccountLockService;
 import com.ses.service.security.AdministratorMfaResetService;
 import com.ses.service.security.AuthenticationMetrics;
 import com.ses.service.security.MfaAttemptService;
+import com.ses.service.security.MfaChangeContext;
 import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
@@ -102,7 +104,7 @@ class SecuritySessionApiControllerTest {
         controller = new SecuritySessionApiController(mfaService, persistentSessionService, mfaAttemptService, auditLogService,
                 policy, resolver, new SecondFactorLoginService(persistentSessionService, accountLockService, policy, clock),
                 new StepUpService(resolver, clock), administratorMfaResetService, securityNotifier,
-                new AuthenticationMetrics(registries), clock);
+                new AuthenticationMetrics(registries));
         request = new MockHttpServletRequest();
         response = new MockHttpServletResponse();
         authenticate(new UsernamePasswordAuthenticationToken(new LoginUser(user(), authorities(), "default"), "n/a", authorities()));
@@ -248,7 +250,7 @@ class SecuritySessionApiControllerTest {
         assertThrows(StepUpRequiredException.class, () -> controller.enable(new MfaCodeRequest("123456"), current(), request, response));
         assertThrows(StepUpRequiredException.class, () -> controller.reissueRecoveryCodes(current(), request));
         verify(mfaService, never()).setup(1L);
-        verify(mfaService, never()).reissueRecoveryCodes(1L);
+        verify(mfaService, never()).reissueRecoveryCodes(any(), any());
 
         when(mfaService.verifyTotp(1L, "000000")).thenReturn(false);
         assertThrows(BusinessException.class, () -> controller.stepUp(new MfaCodeRequest("000000"), current(), request, response));
@@ -260,12 +262,13 @@ class SecuritySessionApiControllerTest {
 
         controller.setup(current(), request);
         verify(mfaService).setup(1L);
-        when(mfaService.reissueRecoveryCodes(1L)).thenReturn(List.of("A", "B"));
+        // 必須の監査・他の session の失効・通知は、service が作り直しと同じ transaction で行う（MfaServiceImplTest）
+        MfaChangeContext expected = new MfaChangeContext("admin", "MFA_RECOVERY_CODES_REISSUED", MfaEvidenceMethod.TOTP, "row-hash");
+        request.getSession().setAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE, "row-hash");
+        when(mfaService.reissueRecoveryCodes(1L, expected)).thenReturn(List.of("A", "B"));
         ResponseEntity<?> reissued = controller.reissueRecoveryCodes(current(), request);
         assertThat(reissued.getHeaders().getCacheControl()).isEqualTo("no-store");
-        verify(auditLogService).recordRequired("admin", "AUTH", "/api/security/mfa/recovery-codes", 200,
-                "MFA_RECOVERY_CODES_REISSUED", true);
-        verify(securityNotifier).recoveryCodesReissued(1L, LocalDateTime.now(clock));
+        verify(mfaService).reissueRecoveryCodes(1L, expected);
     }
 
     @Test
@@ -282,7 +285,8 @@ class SecuritySessionApiControllerTest {
 
         controller.setup(current(), request);
         verify(mfaService).setup(1L);
-        when(mfaService.enable(1L, "123456")).thenReturn(new MfaSetupResponse(true, null, null, List.of("A")));
+        when(mfaService.enable(1L, "123456", new MfaChangeContext("admin", "BREAK_GLASS_MFA_ENABLED",
+                MfaEvidenceMethod.RECOVERY_CODE, null))).thenReturn(new MfaSetupResponse(true, null, null, List.of("A")));
         controller.enable(new MfaCodeRequest("123456"), current(), request, response);
         assertThat(evidence().method()).as("登録し直しても、この session は回復コードで入ったまま")
                 .isEqualTo(MfaEvidenceMethod.RECOVERY_CODE);
@@ -306,6 +310,16 @@ class SecuritySessionApiControllerTest {
         assertThat(data.secret()).isEqualTo("JBSWY3DPEHPK3PXP");
         assertThat(data.qrSvg()).startsWith("<svg ").doesNotContain("JBSWY3DPEHPK3PXP").doesNotContain("otpauth");
         assertThat(data.toString()).doesNotContain("JBSWY3DPEHPK3PXP").doesNotContain("svg");
+    }
+
+    /** P3-7: 第二要素を確かめるまでは、登録済みかと「第二要素の前」かだけを返し、登録の情報を照会もしない。 */
+    @Test
+    void 第二要素を確かめるまでは状態の詳細を返さない() {
+        pendingLogin();
+        when(mfaService.isConfigured(1L)).thenReturn(true);
+        assertThat(controller.mfaStatus(current(), request).getData())
+                .isEqualTo(new MfaStatusResponse(null, true, true, false, null, null, null, null));
+        verify(mfaService, never()).overview(any());
     }
 
     /** P3-8: 確認コードは文字列表現（log・例外の文言）に出さず、長い値は照合の前に拒む。 */

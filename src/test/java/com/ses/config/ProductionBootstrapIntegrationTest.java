@@ -183,9 +183,9 @@ class ProductionBootstrapIntegrationTest {
                 .andExpect(jsonPath("$.code").value(200));
         assertThat(session.getAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE)).isEqualTo(Boolean.TRUE);
         verify(mfaService).setup(any());
-        verify(mfaService).enable(any(), eq("123456"));
-        verify(auditLogService).recordRequired(eq("admin"), eq("AUTH"), eq("/api/security/mfa/enable"), eq(200),
-                eq("BOOTSTRAP_MFA_ENABLED"), eq(true));
+        // 必須の監査は、登録の切替えと同じtransactionでMfaServiceが書く（ENT-AUTH-D2 P3-3。MfaServiceImplTest）
+        verify(mfaService).enable(any(), eq("123456"), org.mockito.ArgumentMatchers.argThat(
+                context -> "admin".equals(context.operator()) && "BOOTSTRAP_MFA_ENABLED".equals(context.auditCode())));
 
         // 4. 完了後: bootstrap用の入口だけ
         mockMvc.perform(get("/").session(session))

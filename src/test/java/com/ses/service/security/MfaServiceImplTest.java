@@ -59,6 +59,7 @@ class MfaServiceImplTest {
 
     private static final long CURRENT_STEP = 1_700_000_000L / 30L;
     private static final String TENANT = "tenant-a";
+    private static final MfaChangeContext CONTEXT = new MfaChangeContext("admin", "BREAK_GLASS_MFA_ENABLED", null, "current-hash");
 
     @Mock
     private UserMfaMapper userMfaMapper;
@@ -166,7 +167,7 @@ class MfaServiceImplTest {
         assertThat(setup.otpauthUri()).startsWith("otpauth://totp/SES%20Manager%20Pro%3Aadmin?secret=" + setup.secret()
                 + "&issuer=SES%20Manager%20Pro&");
 
-        MfaSetupResponse enabled = service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6));
+        MfaSetupResponse enabled = service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6), CONTEXT);
 
         assertTrue(enabled.enabled());
         assertNotNull(enabled.recoveryCodes());
@@ -174,7 +175,7 @@ class MfaServiceImplTest {
         assertThat(mfa.getEncryptedTotpSecret()).startsWith("a1:v1:").doesNotContain(setup.secret());
         assertThat(mfa.getLastUsedStep()).isEqualTo(CURRENT_STEP);
         // 同じ確認の code で、もう一度は切り替えられない
-        assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6)))
+        assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6), CONTEXT))
                 .isInstanceOf(BusinessException.class).hasMessage("error.mfa.setupRequired");
     }
 
@@ -192,7 +193,7 @@ class MfaServiceImplTest {
             assertThat(setup.toString()).doesNotContain(setup.secret()).doesNotContain("otpauth");
         }
         MfaSetupResponse setup = service.setup(1L);
-        MfaSetupResponse enabled = service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6));
+        MfaSetupResponse enabled = service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6), CONTEXT);
         assertThat(enabled.toString()).doesNotContain(enabled.recoveryCodes().get(0));
     }
 
@@ -209,11 +210,11 @@ class MfaServiceImplTest {
         assertThat(service.authenticate(1L, TotpUtil.code(first, CURRENT_STEP, 6))).isEqualTo(MfaVerification.TOTP);
         assertThat(service.authenticate(1L, TotpUtil.code(again.secret(), CURRENT_STEP, 6)))
                 .as("確認の前の新しい secret は認証に使えない").isEqualTo(MfaVerification.REJECTED);
-        assertThatThrownBy(() -> service.enable(1L, wrongCode(again.secret())))
+        assertThatThrownBy(() -> service.enable(1L, wrongCode(again.secret()), CONTEXT))
                 .isInstanceOf(BusinessException.class).hasMessage("error.mfa.invalidCode");
         assertThat(service.authenticate(1L, TotpUtil.code(first, CURRENT_STEP, 6))).isEqualTo(MfaVerification.TOTP);
 
-        service.enable(1L, TotpUtil.code(again.secret(), CURRENT_STEP, 6));
+        service.enable(1L, TotpUtil.code(again.secret(), CURRENT_STEP, 6), CONTEXT);
         assertThat(service.authenticate(1L, TotpUtil.code(again.secret(), CURRENT_STEP, 6))).isEqualTo(MfaVerification.TOTP);
         assertThat(service.authenticate(1L, TotpUtil.code(first, CURRENT_STEP, 6))).isEqualTo(MfaVerification.REJECTED);
     }
@@ -222,19 +223,19 @@ class MfaServiceImplTest {
     void 登録の途中のsecretは30分で無効になる() {
         MfaSetupResponse setup = service.setup(1L);
         mfa.setPendingCreatedAt(LocalDateTime.now(clock).minusMinutes(30));
-        assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6)))
+        assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6), CONTEXT))
                 .isInstanceOf(BusinessException.class).hasMessage("error.mfa.setupExpired");
         assertThat(mfa.getEnabledAt()).isNull();
         // 対照: 30分になる前なら登録できる
         mfa.setPendingCreatedAt(LocalDateTime.now(clock).minusMinutes(30).plusSeconds(1));
-        assertTrue(service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6)).enabled());
+        assertTrue(service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6), CONTEXT).enabled());
     }
 
     @Test
     void 並行する作り直しの後は古い登録の確認で切り替えない() {
         MfaSetupResponse first = service.setup(1L);
         when(userMfaMapper.activatePending(eq(10L), anyString(), anyString(), anyString(), any(), anyLong())).thenReturn(0);
-        assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(first.secret(), CURRENT_STEP, 6)))
+        assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(first.secret(), CURRENT_STEP, 6), CONTEXT))
                 .isInstanceOf(BusinessException.class).hasMessage("error.mfa.invalidCode");
         verify(recoveryCodeMapper, never()).insert(any(MfaRecoveryCode.class));
     }
@@ -279,7 +280,7 @@ class MfaServiceImplTest {
             return 1;
         });
         MfaSetupResponse setup = service.setup(1L);
-        List<String> codes = service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6)).recoveryCodes();
+        List<String> codes = service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6), CONTEXT).recoveryCodes();
 
         assertThat(codes).hasSize(3).doesNotHaveDuplicates()
                 .allSatisfy(code -> assertThat(code).matches("[A-Z2-7]{4}(-[A-Z2-7]{4}){3}"));
@@ -293,8 +294,15 @@ class MfaServiceImplTest {
                 .isNotEqualTo(SecurityHashUtil.sha256(codes.get(0).replace("-", "")));
 
         when(recoveryCodeMapper.selectAvailable(TENANT, 1L)).thenReturn(stored);
-        when(recoveryCodeMapper.markUsed(anyLong(), any())).thenReturn(1);
-        when(recoveryCodeMapper.countAvailable(TENANT, 1L)).thenReturn(2);
+        // 使った code は次の照会で残っていない。鍵を外した code（v9）は、残っていても使えない
+        MfaRecoveryCode unusable = new MfaRecoveryCode();
+        unusable.setId(199L);
+        unusable.setHashAlgorithm("HMAC-SHA256");
+        unusable.setHashKeyVersion("v9");
+        when(recoveryCodeMapper.markUsed(anyLong(), any())).thenAnswer(call -> {
+            when(recoveryCodeMapper.selectAvailable(TENANT, 1L)).thenReturn(List.of(stored.get(0), stored.get(2), unusable));
+            return 1;
+        });
         assertFalse(service.verifyTotp(1L, codes.get(1)));
         // 小文字・空白・ハイフンの有無は問わない
         assertThat(service.authenticate(1L, " " + codes.get(1).toLowerCase().replace("-", " ")))
@@ -385,10 +393,10 @@ class MfaServiceImplTest {
                 .as("登録の途中の暗号文を本番の列へ移した").isInstanceOf(IllegalStateException.class);
         mfa.setEncryptedTotpSecret(mine);
         mfa.setPendingTotpSecret(mine);
-        assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(secret, CURRENT_STEP, 6)))
+        assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(secret, CURRENT_STEP, 6), CONTEXT))
                 .as("本番の暗号文を登録の途中の列へ移した").isInstanceOf(IllegalStateException.class);
         mfa.setPendingTotpSecret(legacyCipher("v1", "test-only-mfa-key", secret));
-        assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(secret, CURRENT_STEP, 6)))
+        assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(secret, CURRENT_STEP, 6), CONTEXT))
                 .as("登録の途中の列に旧い形式は認めない").isInstanceOf(IllegalStateException.class);
         // 対照: 元の列の値のままなら確認できる
         assertThat(service.authenticate(1L, TotpUtil.code(secret, CURRENT_STEP, 6))).isEqualTo(MfaVerification.TOTP);
@@ -398,7 +406,13 @@ class MfaServiceImplTest {
     void 概要は登録と残数と登録し直しの勧めを返す() {
         assertThat(service.overview(1L)).isEqualTo(new MfaOverview(false, null, 0, false));
         enroll();
-        when(recoveryCodeMapper.countAvailable(TENANT, 1L)).thenReturn(2);
+        MfaRecoveryCode removedKey = new MfaRecoveryCode();
+        removedKey.setHashAlgorithm("HMAC-SHA256");
+        removedKey.setHashKeyVersion("v9");
+        MfaRecoveryCode currentKey = new MfaRecoveryCode();
+        currentKey.setHashAlgorithm("HMAC-SHA256");
+        currentKey.setHashKeyVersion("v1");
+        when(recoveryCodeMapper.selectAvailable(TENANT, 1L)).thenReturn(List.of(currentKey, removedKey, legacyCode(22L, "ABCD-1234")));
         when(recoveryCodeMapper.countUsedSince(eq(TENANT), eq(1L), any())).thenReturn(0).thenReturn(1);
         assertThat(service.overview(1L)).isEqualTo(new MfaOverview(true, LocalDateTime.now(clock), 2, false));
         assertThat(service.overview(1L).reenrollRecommended()).isTrue();
@@ -406,15 +420,49 @@ class MfaServiceImplTest {
 
     @Test
     void 回復コードの作り直しは登録済みの時だけで前のcodeを無効にする() {
-        assertThatThrownBy(() -> service.reissueRecoveryCodes(1L)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.reissueRecoveryCodes(1L, CONTEXT)).isInstanceOf(BusinessException.class);
         enroll();
-        assertThat(service.reissueRecoveryCodes(1L)).hasSize(3);
+        assertThat(service.reissueRecoveryCodes(1L, CONTEXT)).hasSize(3);
         verify(recoveryCodeMapper, org.mockito.Mockito.times(2)).revokeAvailable(eq(TENANT), eq(1L), any());
+    }
+
+    /** P3-3・P3-5: 監査・他の session の失効・通知は、切替えと同じ所で行う。初めての登録では他の session を失効させない。 */
+    @Test
+    void 登録し直しと作り直しは他のsessionを失効させ必須の監査と通知を残す() {
+        enroll();
+        verify(persistentSessionService, never()).revokeOthers(any(), any(), any());
+        verify(auditLogService).recordRequired("admin", "AUTH", "/api/security/mfa/enable", 200, "BREAK_GLASS_MFA_ENABLED", true);
+        verify(securityNotifier).authenticatorRegistered(1L, LocalDateTime.now(clock));
+
+        enroll();
+        verify(persistentSessionService).revokeOthers(1L, "current-hash", "MFA_REENROLLED");
+        service.reissueRecoveryCodes(1L, new MfaChangeContext("admin", "MFA_RECOVERY_CODES_REISSUED", MfaEvidenceMethod.TOTP,
+                "current-hash"));
+        verify(persistentSessionService).revokeOthers(1L, "current-hash", "MFA_RECOVERY_CODES_REISSUED");
+        verify(auditLogService).recordRequired("admin", "AUTH", "/api/security/mfa/recovery-codes", 200,
+                "MFA_RECOVERY_CODES_REISSUED", true);
+        verify(securityNotifier).recoveryCodesReissued(1L, LocalDateTime.now(clock));
+        // 追跡されていない session からの作り直しは、全ての session を失効させる
+        service.reissueRecoveryCodes(1L, new MfaChangeContext("admin", "MFA_RECOVERY_CODES_REISSUED", MfaEvidenceMethod.TOTP, null));
+        verify(persistentSessionService).revokeAllForUser(1L, "MFA_RECOVERY_CODES_REISSUED");
+    }
+
+    @Test
+    void 必須の監査を書けない切替えと作り直しは例外にして通知しない() {
+        MfaSetupResponse setup = service.setup(1L);
+        doThrow(new IllegalStateException("audit unavailable")).when(auditLogService).recordRequired(anyString(), anyString(),
+                anyString(), anyInt(), anyString(), anyBoolean());
+        assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6), CONTEXT))
+                .isInstanceOf(IllegalStateException.class);
+        verify(securityNotifier, never()).authenticatorRegistered(any(), any());
+        mfa.setEnabledAt(LocalDateTime.now(clock));
+        assertThatThrownBy(() -> service.reissueRecoveryCodes(1L, CONTEXT)).isInstanceOf(IllegalStateException.class);
+        verify(securityNotifier, never()).recoveryCodesReissued(any(), any());
     }
 
     private String enroll() {
         MfaSetupResponse setup = service.setup(1L);
-        service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6));
+        service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6), CONTEXT);
         return setup.secret();
     }
 

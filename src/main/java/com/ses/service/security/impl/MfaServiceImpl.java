@@ -14,6 +14,7 @@ import com.ses.mapper.MfaRecoveryCodeMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserMfaMapper;
 import com.ses.service.AuditLogService;
+import com.ses.service.security.MfaChangeContext;
 import com.ses.service.security.MfaOverview;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaVerification;
@@ -53,6 +54,9 @@ public class MfaServiceImpl implements MfaService {
     static final String RECOVERY_CODE_USED = "MFA_RECOVERY_CODE_USED";
     private static final String LEGACY_RECOVERY_ALGORITHM = "SHA-256";
     private static final String VERIFY_URI = "/api/security/mfa/verify";
+    private static final String ENABLE_URI = "/api/security/mfa/enable";
+    private static final String RECOVERY_CODES_URI = "/api/security/mfa/recovery-codes";
+    private static final String REENROLLED = "MFA_REENROLLED";
     private static final int MAX_LABEL_LENGTH = 400;
 
     private final UserMfaMapper userMfaMapper;
@@ -101,7 +105,7 @@ public class MfaServiceImpl implements MfaService {
         if (!isConfigured(mfa)) {
             return new MfaOverview(false, null, 0, false);
         }
-        return new MfaOverview(true, mfa.getEnabledAt(), recoveryCodeMapper.countAvailable(tenantId(), userId),
+        return new MfaOverview(true, mfa.getEnabledAt(), remainingRecoveryCodes(userId),
                 recoveryCodeMapper.countUsedSince(tenantId(), userId, mfa.getEnabledAt()) > 0);
     }
 
@@ -134,8 +138,9 @@ public class MfaServiceImpl implements MfaService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public MfaSetupResponse enable(Long userId, String code) {
+    public MfaSetupResponse enable(Long userId, String code, MfaChangeContext context) {
         UserMfa mfa = findMfa(userId);
+        boolean reenrollment = isConfigured(mfa);
         if (mfa == null || !StringUtils.hasText(mfa.getPendingTotpSecret()) || mfa.getPendingCreatedAt() == null) {
             throw BusinessException.of("error.mfa.setupRequired");
         }
@@ -154,7 +159,14 @@ public class MfaServiceImpl implements MfaService {
                 now, acceptedStep) != 1) {
             throw BusinessException.of("error.mfa.invalidCode");
         }
-        return new MfaSetupResponse(true, null, null, issueRecoveryCodes(userId, now));
+        List<String> recoveryCodes = issueRecoveryCodes(userId, now);
+        if (reenrollment) {
+            revokeOtherSessions(userId, context, REENROLLED);
+        }
+        // 同じ transaction の必須監査。書けなければ切替えも取り消す（替わったのに記録・通知・新しい回復コードの表示の無い登録を作らない）
+        auditLogService.recordRequired(context.operator(), "AUTH", ENABLE_URI, 200, context.auditCode(), true);
+        securityNotifier.authenticatorRegistered(userId, now);
+        return new MfaSetupResponse(true, null, null, recoveryCodes);
     }
 
     @Override
@@ -180,11 +192,16 @@ public class MfaServiceImpl implements MfaService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public List<String> reissueRecoveryCodes(Long userId) {
+    public List<String> reissueRecoveryCodes(Long userId, MfaChangeContext context) {
         if (!isConfigured(findMfa(userId))) {
             throw BusinessException.of("error.mfa.setupRequired");
         }
-        return issueRecoveryCodes(userId, LocalDateTime.now(clock));
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<String> recoveryCodes = issueRecoveryCodes(userId, now);
+        revokeOtherSessions(userId, context, context.auditCode());
+        auditLogService.recordRequired(context.operator(), "AUTH", RECOVERY_CODES_URI, 200, context.auditCode(), true);
+        securityNotifier.recoveryCodesReissued(userId, now);
+        return recoveryCodes;
     }
 
     @Override
@@ -243,25 +260,38 @@ public class MfaServiceImpl implements MfaService {
         // 同じ transaction の必須監査。書けなければ使用も取り消す（使われたのに記録の無い code を作らない）
         auditLogService.recordRequired(user == null ? null : user.getUsername(), "AUTH", VERIFY_URI, 200,
                 RECOVERY_CODE_USED, true);
-        securityNotifier.recoveryCodeUsed(userId, recoveryCodeMapper.countAvailable(tenantId(), userId), matched.getId());
+        securityNotifier.recoveryCodeUsed(userId, remainingRecoveryCodes(userId), matched.getId());
         return true;
     }
 
-    private boolean matches(MfaRecoveryCode candidate, Long userId, String code) {
-        String expected = candidate.getCodeHash();
-        String actual;
-        if (StringUtils.hasText(candidate.getHashKeyVersion())) {
-            if (!MfaKeyMaterial.RECOVERY_CODE_ALGORITHM.equals(candidate.getHashAlgorithm())
-                    || !keyMaterial.hasKey(candidate.getHashKeyVersion())) {
-                return false;
-            }
-            actual = keyMaterial.recoveryCodeHash(candidate.getHashKeyVersion(), tenantId(), userId,
-                    normalizeRecoveryCode(code));
-        } else if (LEGACY_RECOVERY_ALGORITHM.equals(candidate.getHashAlgorithm())) {
-            actual = SecurityHashUtil.sha256(normalizeLegacyRecoveryCode(code));
+    /** 使っていない回復コードのうち、今の鍵で照合できる物の数（鍵を外した後に、使えない code を「残っている」と見せない）。 */
+    private int remainingRecoveryCodes(Long userId) {
+        return (int) recoveryCodeMapper.selectAvailable(tenantId(), userId).stream().filter(this::isVerifiable).count();
+    }
+
+    private boolean isVerifiable(MfaRecoveryCode candidate) {
+        return StringUtils.hasText(candidate.getHashKeyVersion())
+                ? MfaKeyMaterial.RECOVERY_CODE_ALGORITHM.equals(candidate.getHashAlgorithm())
+                && keyMaterial.hasKey(candidate.getHashKeyVersion())
+                : LEGACY_RECOVERY_ALGORITHM.equals(candidate.getHashAlgorithm());
+    }
+
+    private void revokeOtherSessions(Long userId, MfaChangeContext context, String reason) {
+        if (StringUtils.hasText(context.sessionHash())) {
+            persistentSessionService.revokeOthers(userId, context.sessionHash(), reason);
         } else {
+            persistentSessionService.revokeAllForUser(userId, reason);
+        }
+    }
+
+    private boolean matches(MfaRecoveryCode candidate, Long userId, String code) {
+        if (!isVerifiable(candidate)) {
             return false;
         }
+        String expected = candidate.getCodeHash();
+        String actual = StringUtils.hasText(candidate.getHashKeyVersion())
+                ? keyMaterial.recoveryCodeHash(candidate.getHashKeyVersion(), tenantId(), userId, normalizeRecoveryCode(code))
+                : SecurityHashUtil.sha256(normalizeLegacyRecoveryCode(code));
         return expected != null && MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),
                 actual.getBytes(StandardCharsets.US_ASCII));
     }

@@ -18,10 +18,6 @@ public interface MfaRecoveryCodeMapper extends BaseMapper<MfaRecoveryCode> {
     List<MfaRecoveryCode> selectAvailable(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
     @Select("SELECT COUNT(*) FROM t_mfa_recovery_code WHERE tenant_id = #{tenantId} AND user_id = #{userId} "
-            + "AND used_at IS NULL AND revoked_at IS NULL AND deleted_flag = 0")
-    int countAvailable(@Param("tenantId") String tenantId, @Param("userId") Long userId);
-
-    @Select("SELECT COUNT(*) FROM t_mfa_recovery_code WHERE tenant_id = #{tenantId} AND user_id = #{userId} "
             + "AND used_at >= #{since} AND deleted_flag = 0")
     int countUsedSince(@Param("tenantId") String tenantId, @Param("userId") Long userId,
                        @Param("since") LocalDateTime since);

@@ -20,6 +20,7 @@ import com.ses.service.security.AuthenticationMetrics;
 import com.ses.service.security.AuthenticationMetrics.SecondFactorOperation;
 import com.ses.service.security.AuthenticationSubjects;
 import com.ses.service.security.MfaAttemptService;
+import com.ses.service.security.MfaChangeContext;
 import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaOverview;
 import com.ses.service.security.MfaService;
@@ -47,7 +48,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -68,7 +68,6 @@ public class SecuritySessionApiController {
     private final AdministratorMfaResetService administratorMfaResetService;
     private final SecurityNotifier securityNotifier;
     private final AuthenticationMetrics metrics;
-    private final Clock clock;
 
     @GetMapping("/mfa/status")
     public ApiResult<MfaStatusResponse> mfaStatus(Authentication authentication, HttpServletRequest request) {
@@ -77,13 +76,13 @@ public class SecuritySessionApiController {
         boolean pending = session != null && Boolean.TRUE.equals(
                 session.getAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE));
         MfaSessionEvidence evidence = assuranceResolver.localEvidence(authentication, session);
+        if (evidence == null) {
+            return ApiResult.success(MfaStatusResponse.beforeSecondFactor(mfaService.isConfigured(userId), pending));
+        }
         MfaOverview overview = mfaService.overview(userId);
         return ApiResult.success(new MfaStatusResponse(secondFactorAccess.mayUseTotp(authentication, request),
-                overview != null ? overview.configured() : mfaService.isConfigured(userId), pending, evidence != null,
-                evidence == null ? null : evidence.method().name(),
-                overview == null ? null : overview.enabledAt(),
-                overview == null ? 0 : overview.remainingRecoveryCodes(),
-                overview != null && overview.reenrollRecommended()));
+                overview.configured(), pending, true, evidence.method().name(), overview.enabledAt(),
+                overview.remainingRecoveryCodes(), overview.reenrollRecommended()));
     }
 
     /** 登録（し直し）を始める。secret と QR はこの応答だけに載せる（URL・log・title に出さない）。 */
@@ -106,14 +105,12 @@ public class SecuritySessionApiController {
         LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
         MfaSetupResponse response;
         try {
-            response = mfaService.enable(userId, request.code());
+            response = mfaService.enable(userId, request.code(),
+                    change(authentication, httpRequest, auditCode(authentication, httpRequest, "MFA_ENABLED")));
         } catch (BusinessException e) {
             recordFailure(userId, httpRequest, SecondFactorOperation.ENABLE, lockedUntil);
             throw e;
         }
-        auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/mfa/enable", 200,
-                auditCode(authentication, httpRequest, "MFA_ENABLED"), true);
-        securityNotifier.authenticatorRegistered(userId, LocalDateTime.now(clock));
         mfaAttemptService.recordSuccess(userId, httpRequest);
         secondFactorLoginService.complete(httpRequest, httpResponse, authentication, MfaEvidenceMethod.TOTP);
         return noStore(response == null ? null : new MfaEnrollmentResponse(response.enabled(), null, null,
@@ -187,11 +184,8 @@ public class SecuritySessionApiController {
         } else {
             stepUpService.requireRecentTotp(authentication, httpRequest);
         }
-        Long userId = currentUserId();
-        auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/mfa/recovery-codes", 200,
-                "MFA_RECOVERY_CODES_REISSUED", true);
-        List<String> codes = mfaService.reissueRecoveryCodes(userId);
-        securityNotifier.recoveryCodesReissued(userId, LocalDateTime.now(clock));
+        List<String> codes = mfaService.reissueRecoveryCodes(currentUserId(),
+                change(authentication, httpRequest, "MFA_RECOVERY_CODES_REISSUED"));
         return noStore(new MfaEnrollmentResponse(true, null, null, codes));
     }
 
@@ -268,6 +262,12 @@ public class SecuritySessionApiController {
             return;
         }
         stepUpService.requireForAuthenticatorChange(authentication, request);
+    }
+
+    private MfaChangeContext change(Authentication authentication, HttpServletRequest request, String auditCode) {
+        MfaSessionEvidence evidence = assuranceResolver.localEvidence(authentication, request.getSession(false));
+        return new MfaChangeContext(authentication.getName(), auditCode, evidence == null ? null : evidence.method(),
+                currentHash(request));
     }
 
     /** 緊急の口座・bootstrap（の間の OIDC の管理者の登録を含む）・一般の local の利用者を区別した監査の code。 */

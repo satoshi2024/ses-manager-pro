@@ -171,7 +171,7 @@ class SecondFactorStorageMySqlTest {
     void 回復コードは並行して使っても1回だけ成立し監査も1件だけ残る() throws Exception {
         SysUser user = insertUser();
         MfaSetupResponse setup = mfaService.setup(user.getId());
-        List<String> codes = mfaService.enable(user.getId(), currentCode(setup.secret())).recoveryCodes();
+        List<String> codes = mfaService.enable(user.getId(), currentCode(setup.secret()), change(user)).recoveryCodes();
         Callable<Object> use = () -> mfaService.authenticate(user.getId(), codes.get(0));
         List<Object> results = together(use, use);
         assertThat(results).containsExactlyInAnyOrder(MfaVerification.RECOVERY_CODE, MfaVerification.REJECTED);
@@ -186,7 +186,7 @@ class SecondFactorStorageMySqlTest {
     void 同じ確認コードは並行して使っても1回だけ成立する() throws Exception {
         SysUser user = insertUser();
         MfaSetupResponse setup = mfaService.setup(user.getId());
-        mfaService.enable(user.getId(), currentCode(setup.secret()));
+        mfaService.enable(user.getId(), currentCode(setup.secret()), change(user));
         String code = nextCode(setup.secret());
         Callable<Object> use = () -> mfaService.authenticate(user.getId(), code);
         assertThat(together(use, use)).containsExactlyInAnyOrder(MfaVerification.TOTP, MfaVerification.REJECTED);
@@ -196,10 +196,10 @@ class SecondFactorStorageMySqlTest {
     void 書き直しのCASは読んだ後に登録し直された値を上書きしない() {
         SysUser user = insertUser();
         MfaSetupResponse setup = mfaService.setup(user.getId());
-        mfaService.enable(user.getId(), currentCode(setup.secret()));
+        mfaService.enable(user.getId(), currentCode(setup.secret()), change(user));
         Map<String, Object> before = mfaRow(user);
         MfaSetupResponse again = mfaService.setup(user.getId());
-        mfaService.enable(user.getId(), nextCode(again.secret()));
+        mfaService.enable(user.getId(), nextCode(again.secret()), change(user));
         Map<String, Object> after = mfaRow(user);
         Long id = ((Number) before.get("id")).longValue();
         assertThat(userMfaMapper.rewriteSecret(id, (String) before.get("encrypted_totp_secret"), "a1:v1:stale:stale", "v1"))
@@ -266,7 +266,7 @@ class SecondFactorStorageMySqlTest {
         MfaSetupResponse setup = mfaService.setup(user.getId());
         assertThat(mfaService.authenticate(user.getId(), currentCode(setup.secret()))).isEqualTo(MfaVerification.REJECTED);
         CLOCK.advance(Duration.ofMinutes(30).plusSeconds(1));
-        assertThatThrownBy(() -> mfaService.enable(user.getId(), currentCode(setup.secret())))
+        assertThatThrownBy(() -> mfaService.enable(user.getId(), currentCode(setup.secret()), change(user)))
                 .isInstanceOf(BusinessException.class).hasMessage("error.mfa.setupExpired");
     }
 
@@ -357,9 +357,13 @@ class SecondFactorStorageMySqlTest {
 
     // ---------------------------------------------------------------- helper
 
+    private static MfaChangeContext change(SysUser user) {
+        return new MfaChangeContext(user.getUsername(), "MFA_ENABLED", MfaEvidenceMethod.TOTP, "mysql-session-hash");
+    }
+
     private Object enable(SysUser user, String code) {
         try {
-            return mfaService.enable(user.getId(), code).enabled();
+            return mfaService.enable(user.getId(), code, change(user)).enabled();
         } catch (BusinessException e) {
             return false;
         }

@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * 口座の安全に関わる出来事のアプリ内の通知（ENT-AUTH-D B3・B4・D4）。本人（と、管理者の操作なら全管理者）へ送る。
@@ -61,50 +62,50 @@ public class SecurityNotifier {
 
     /** 回復コードを使った（本人へ）。 */
     public void recoveryCodeUsed(Long userId, int remaining, Long recoveryCodeId) {
-        send(List.of(userId), "securityNotice.recoveryCodeUsed.title", "securityNotice.recoveryCodeUsed.message",
+        send(() -> List.of(userId), "securityNotice.recoveryCodeUsed.title", "securityNotice.recoveryCodeUsed.message",
                 new Object[]{remaining}, "RECOVERY_CODE_USED:" + recoveryCodeId);
     }
 
     /** 回復コードを作り直した（本人へ）。 */
     public void recoveryCodesReissued(Long userId, LocalDateTime at) {
-        send(List.of(userId), "securityNotice.recoveryCodesReissued.title",
+        send(() -> List.of(userId), "securityNotice.recoveryCodesReissued.title",
                 "securityNotice.recoveryCodesReissued.message", new Object[0], "RECOVERY_CODES_REISSUED:" + at);
     }
 
     /** 認証アプリを登録した・登録し直した（本人へ）。 */
     public void authenticatorRegistered(Long userId, LocalDateTime at) {
-        send(List.of(userId), "securityNotice.authenticatorRegistered.title",
+        send(() -> List.of(userId), "securityNotice.authenticatorRegistered.title",
                 "securityNotice.authenticatorRegistered.message", new Object[0], "AUTHENTICATOR_REGISTERED:" + at);
     }
 
     /** 確認コードの誤りが続いて、確認を一時的に止めた（本人へ。パスワードを知る他人が試している可能性）。 */
     public void secondFactorLocked(Long userId, LocalDateTime lockedUntil) {
-        send(List.of(userId), "securityNotice.secondFactorLocked.title", "securityNotice.secondFactorLocked.message",
+        send(() -> List.of(userId), "securityNotice.secondFactorLocked.title", "securityNotice.secondFactorLocked.message",
                 new Object[0], "SECOND_FACTOR_LOCKED:" + lockedUntil);
     }
 
     /** 管理者が利用者の認証アプリの登録を解除した（本人と、有効な管理者全員へ）。 */
     public void authenticatorResetByAdministrator(Long targetUserId, LocalDateTime at) {
-        send(List.of(targetUserId), "securityNotice.authenticatorReset.title", "securityNotice.authenticatorReset.message",
+        send(() -> List.of(targetUserId), "securityNotice.authenticatorReset.title", "securityNotice.authenticatorReset.message",
                 new Object[0], "AUTHENTICATOR_RESET:" + at);
-        List<Long> administrators = new ArrayList<>();
-        for (SysUser administrator : sysUserMapper.selectActiveByRoleAndTenant(StatusConstants.ROLE_ADMIN, tenantId())) {
-            if (administrator != null && administrator.getId() != null && !administrator.getId().equals(targetUserId)) {
-                administrators.add(administrator.getId());
-            }
-        }
-        send(administrators, "securityNotice.authenticatorResetAdmin.title",
+        send(() -> administratorsExcept(targetUserId), "securityNotice.authenticatorResetAdmin.title",
                 "securityNotice.authenticatorResetAdmin.message", new Object[]{String.valueOf(targetUserId)},
                 "AUTHENTICATOR_RESET_ADMIN:" + targetUserId + ":" + at);
     }
 
-    private void send(List<Long> recipients, String titleKey, String messageKey, Object[] args, String dedupeKey) {
-        Set<Long> targets = new LinkedHashSet<>(recipients);
-        targets.removeIf(Objects::isNull);
-        if (targets.isEmpty()) {
-            return;
+    private List<Long> administratorsExcept(Long userId) {
+        List<Long> administrators = new ArrayList<>();
+        for (SysUser administrator : sysUserMapper.selectActiveByRoleAndTenant(StatusConstants.ROLE_ADMIN, tenantId())) {
+            if (administrator != null && administrator.getId() != null && !administrator.getId().equals(userId)) {
+                administrators.add(administrator.getId());
+            }
         }
-        Runnable delivery = () -> deliver(targets, titleKey, messageKey, args, dedupeKey);
+        return administrators;
+    }
+
+    /** @param recipients 宛先（送る時に照会する。照会の失敗も通知の失敗として扱い、操作を取り消さない） */
+    private void send(Supplier<List<Long>> recipients, String titleKey, String messageKey, Object[] args, String dedupeKey) {
+        Runnable delivery = () -> deliver(recipients, titleKey, messageKey, args, dedupeKey);
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
@@ -117,9 +118,17 @@ public class SecurityNotifier {
         }
     }
 
-    private void deliver(Set<Long> recipients, String titleKey, String messageKey, Object[] args, String dedupeKey) {
+    private void deliver(Supplier<List<Long>> recipientLookup, String titleKey, String messageKey, Object[] args, String dedupeKey) {
         NotificationService notifications = notificationService.getIfAvailable();
         if (notifications == null) {
+            return;
+        }
+        Set<Long> recipients = new LinkedHashSet<>();
+        try {
+            inNewTransaction(() -> recipients.addAll(recipientLookup.get()));
+            recipients.removeIf(Objects::isNull);
+        } catch (RuntimeException e) {
+            log.warn("[口座の安全] 通知の宛先を照会できません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
             return;
         }
         String title = message(titleKey, args);
