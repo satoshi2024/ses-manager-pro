@@ -42,6 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>管理者 A が1名で開く（内容の確認 → 理由と確認の印が無ければ送らない → 実行。実 Tomcat 上で対象機能 URL の遮断が外れる）</li>
  *   <li>別の管理者 B が閉じる（再び 404・画面と履歴は業務の言葉だけ）</li>
  *   <li>管理者 B が1名で設定を変える（範囲を広げる変更は目立つ警告と確認の印を要する）</li>
+ *   <li>足りない条件の案内は、直す画面の名前とシステムの管理担当に伝える番号を出す。開いた・閉じた・設定を変えた理由は履歴に残る（ENT-FE-C1b）</li>
+ *   <li>375px 幅での開く dialog（理由・確認の印・確定の button が幅に収まり、理由が無ければ送らない。ENT-FE-C1b の P3-16）</li>
  *   <li>375px 幅（スマートフォン相当）での履歴タブ {@code #searchForm} の折りたたみ（{@code SES.filterPanel}）と横はみ出し 0・console error 0</li>
  * </ul>
  */
@@ -141,8 +143,11 @@ class FeatureEnablementScreenBrowserTest {
             assertTrue(browserA.waitForStrict(popupWith("popup.querySelector('[data-fe-condition=\"parent\"]"
                             + "[data-fe-status=\"UNSATISFIED\"]') !== null"
                             + " && getComputedStyle(popup.querySelector('.swal2-confirm')).display === 'none'"
-                            + " && popup.textContent.indexOf('資格・学習・不足スキルの管理') !== -1"),
-                    Duration.ofSeconds(20)), "[adminA] 子は足りない条件の案内だけが出る");
+                            + " && popup.textContent.indexOf('資格・学習・不足スキルの管理') !== -1"
+                            + " && popup.textContent.indexOf('画面「機能の開放」の「機能」') !== -1"
+                            + " && popup.querySelector('[data-fe-reference]') !== null"
+                            + " && popup.querySelector('[data-fe-reference]').textContent.indexOf('corr-') !== -1"),
+                    Duration.ofSeconds(20)), "[adminA] 子は足りない条件の案内・直す画面・番号だけが出る");
             Files.write(evidenceDir.resolve("02-missing-condition.png"), browserA.screenshot());
             browserA.evaluateStrict("document.querySelector('.swal2-popup .swal2-cancel').click(); true");
             waitPopupClosed(browserA, "adminA 案内を閉じる");
@@ -185,6 +190,9 @@ class FeatureEnablementScreenBrowserTest {
                     "document.querySelector('#featureEnablementUnits [data-fe-action=\"close\"][data-key=\"NF03\"]') !== null",
                     Duration.ofSeconds(30)), "[adminB] NF03 の閉じる button が表示される");
             clickAction(browserB, "featureEnablementUnits", "close", "NF03");
+            assertTrue(browserB.waitForStrict(popupWith("popup.querySelector('#feCloseNote') !== null"),
+                    Duration.ofSeconds(20)), "[adminB] 閉じる理由の説明の欄が出る");
+            browserB.evaluateStrict("document.getElementById('feCloseNote').value='ブラウザ試験での閉鎖'; true");
             confirmSwal(browserB, ".swal2-select", "MANUAL_VERIFICATION", "adminB close");
             assertTrue(browserB.waitForStrict(
                     "document.querySelector('#featureEnablementUnits tr[data-fe-unit=\"NF03\"] [data-fe-state=\"MANUALLY_CLOSED\"]') !== null"
@@ -261,6 +269,11 @@ class FeatureEnablementScreenBrowserTest {
                             + " && document.getElementById('featureEnablementEvents').textContent.indexOf('資格・学習・不足スキルの管理') !== -1"
                             + " && document.getElementById('featureEnablementEvents').textContent.indexOf('顧客に見せるお問い合わせの範囲') !== -1",
                     Duration.ofSeconds(20)), "[adminB] 履歴タブに開閉と設定の変更が表示される");
+            for (String reason : new String[]{"ブラウザ試験での開放", "ブラウザ試験での閉鎖", "ブラウザ試験での設定の変更",
+                    "ブラウザ試験での名単の登録"}) {
+                assertTrue(browserB.waitForStrict("document.getElementById('featureEnablementEvents').textContent.indexOf('"
+                        + reason + "') !== -1", Duration.ofSeconds(20)), "[adminB] 理由が履歴に残る: " + reason);
+            }
             assertBusinessWords(browserB, "featureEnablementEvents", "adminB 履歴");
             Files.write(evidenceDir.resolve("06-events-history.png"), browserB.screenshot());
 
@@ -280,6 +293,31 @@ class FeatureEnablementScreenBrowserTest {
                     "document.readyState === 'complete'"
                             + " && document.querySelectorAll('#featureEnablementUnits tr').length === 13",
                     Duration.ofSeconds(30)), "[mobile375] 一覧が読み込まれる");
+            // 375px の開く dialog: 理由・印・button が幅に収まり、横にはみ出さず、理由が無ければ送らない。開くと一覧が使える状態になる
+            clickAction(mobile, "featureEnablementUnits", "open", "NF03");
+            assertTrue(mobile.waitForStrict(popupWith("popup.querySelector('#feOpenReason') !== null"
+                            + " && popup.querySelector('#feOpenAck') !== null"), Duration.ofSeconds(20)),
+                    "[mobile375] 内容の確認の画面が開く");
+            assertEquals("", mobile.evaluateStrict("(function(){var popup=document.querySelector('.swal2-popup');"
+                    + "var out=[];if(popup.scrollWidth>popup.clientWidth+1){out.push('popup');}"
+                    + "['.swal2-confirm','.swal2-cancel','#feOpenReason','#feOpenAck','[data-fe-condition]'].forEach(function(s){"
+                    + "popup.querySelectorAll(s).forEach(function(e){var r=e.getBoundingClientRect();"
+                    + "if(r.width===0||r.left<0||r.right>window.innerWidth+1){out.push(s);}});});"
+                    + "return out.join(',');})()").asText("?"), "[mobile375] 開く dialog が幅に収まる");
+            mobile.evaluateStrict("document.querySelector('.swal2-popup .swal2-confirm').click(); true");
+            assertTrue(mobile.waitForStrict(validationMessageShown(), Duration.ofSeconds(10)),
+                    "[mobile375] 理由が無ければ送らない");
+            Files.write(evidenceDir.resolve("07-mobile375-open-dialog.png"), mobile.screenshot());
+            mobile.evaluateStrict("document.getElementById('feOpenReason').value='ブラウザ試験での開放（375px）';"
+                    + "document.getElementById('feOpenAck').click();"
+                    + "document.querySelector('.swal2-popup .swal2-confirm').click(); true");
+            assertTrue(mobile.waitForStrict(popupWith("popup.classList.contains('swal2-icon-success')"),
+                    Duration.ofSeconds(30)), "[mobile375] 開いたことを知らせる");
+            mobile.evaluateStrict("document.querySelector('.swal2-popup .swal2-confirm').click(); true");
+            waitPopupClosed(mobile, "mobile375 完了の知らせを閉じる");
+            assertTrue(mobile.waitForStrict("document.querySelector('#featureEnablementUnits tr[data-fe-unit=\"NF03\"] "
+                    + "[data-fe-state=\"OPEN\"]') !== null", Duration.ofSeconds(30)), "[mobile375] NF03 が使える状態になる");
+
             mobile.evaluateStrict("document.getElementById('fe-events-tab').click(); true");
             assertTrue(mobile.waitForStrict(
                     "document.getElementById('fe-events-pane').classList.contains('active')",

@@ -156,7 +156,7 @@ class FeatureEnablementConcurrencyMySqlTest {
         List<Object> outcomes = race(
                 () -> service.open(Feature.NF03_CERTIFICATION_PII, child, opener),
                 () -> {
-                    service.close(Feature.NF03, parentVersion, "MANUAL_OWNER_DECISION", closer);
+                    service.close(Feature.NF03, parentVersion, "MANUAL_OWNER_DECISION", null, closer);
                     return "closed";
                 });
 
@@ -187,7 +187,7 @@ class FeatureEnablementConcurrencyMySqlTest {
         List<Object> outcomes = race(
                 () -> service.open(Feature.NF10, command, opener),
                 () -> {
-                    service.close(Feature.NF10, closedVersion + 1, "MANUAL_OPERATION_ERROR", closer);
+                    service.close(Feature.NF10, closedVersion + 1, "MANUAL_OPERATION_ERROR", null, closer);
                     return "closed";
                 });
 
@@ -220,7 +220,7 @@ class FeatureEnablementConcurrencyMySqlTest {
         List<Object> outcomes = race(
                 () -> service.open(Feature.NF01, nf01, opener),
                 () -> {
-                    service.close(Feature.NF10, nf10Version, "MANUAL_OWNER_DECISION", closer);
+                    service.close(Feature.NF10, nf10Version, "MANUAL_OWNER_DECISION", null, closer);
                     return "closed";
                 },
                 () -> extensions.expirePendingRequests(),
@@ -487,7 +487,7 @@ class FeatureEnablementConcurrencyMySqlTest {
     /** 開いていれば閉じる（前の test の状態を持ち越さない）。 */
     private void ensureClosed(Feature feature, FeatureEnablementActor closer) {
         if ("OPEN".equals(fixture.state(feature))) {
-            service.close(feature, fixture.stateVersion(feature), "MANUAL_VERIFICATION", closer);
+            service.close(feature, fixture.stateVersion(feature), "MANUAL_VERIFICATION", null, closer);
         }
     }
 

@@ -173,6 +173,8 @@ class FeatureEnablementSchemaMySqlTest {
                 "tenant-a|FEATURE|NF04|AUTO_CLOSED|OPEN|AUTO_CLOSED|SCHEMA_V204|SYSTEM|8",
                 "tenant-a|FEATURE|NF05_INBOUND|AUTO_CLOSED|OPEN_PENDING_RESTART|AUTO_CLOSED|SCHEMA_V204|SYSTEM|8",
                 "tenant-b|FEATURE|NF01|AUTO_CLOSED|OPEN|AUTO_CLOSED|SCHEMA_V204|SYSTEM|4");
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_event WHERE reason IS NOT NULL", Long.class))
+                .as("V204 が残す履歴に管理者の理由は無い").isZero();
         assertThat(old.queryForList("SELECT CONCAT_WS('|', tenant_id, generation) FROM t_feature_enablement_generation "
                 + "ORDER BY tenant_id", String.class)).containsExactly("tenant-a|8", "tenant-b|4", "tenant-c|5");
         assertThat(old.queryForList("SELECT CONCAT_WS('|', tenant_id, setting_key, setting_value, version, changed_by, "
@@ -253,7 +255,11 @@ class FeatureEnablementSchemaMySqlTest {
     void 履歴は追記専用で更新と削除がtriggerで拒否される() {
         String tenant = tenant();
         jdbc.update("INSERT INTO t_feature_enablement_event (tenant_id, subject_type, subject_key, event_type, actor_type, "
-                + "generation, occurred_at) VALUES (?, 'FEATURE', 'NF01', 'REQUESTED', 'USER', 1, NOW(6))", tenant);
+                + "generation, occurred_at, reason) VALUES (?, 'FEATURE', 'NF01', 'OPENED', 'USER', 1, NOW(6), ?)", tenant,
+                "理".repeat(500));
+        // ENT-FE-C1b: V204 で足した理由の列も追記専用（書き換えられない）
+        MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("UPDATE t_feature_enablement_event SET reason = 'X' "
+                + "WHERE tenant_id = ?", tenant), SIGNAL, "t_feature_enablement_event is append-only");
         MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("UPDATE t_feature_enablement_event SET reason_code = 'X' "
                 + "WHERE tenant_id = ?", tenant), SIGNAL, "t_feature_enablement_event is append-only");
         MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("DELETE FROM t_feature_enablement_event "

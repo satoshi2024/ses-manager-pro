@@ -285,7 +285,9 @@ class IntegrationHubEnablementRestartMySqlTest {
      *
      * <p>開く前の truststore の読取り（{@code refreshRemote}）の回帰をこの case だけで検出できるよう、最初に評価器の truststore の
      * 記憶を未読へ戻す。評価器は context の singleton で、定期の評価を行う別の case（{@code 承認から…}）が先に走ると記憶が埋まり、
-     * {@code refreshRemote} が無くても通ってしまうため（実行順に依らないようにする。P3-135-2）。
+     * {@code refreshRemote} が無くても通ってしまうため（実行順に依らないようにする。P3-135-2）。内容の確認（preview）も読み直して記憶を
+     * 埋めるため、確認の後にもう一度未読へ戻し、開く操作自身の {@code refreshRemote} が無ければ開けないことで確かめる（ENT-FE-C1b の
+     * P3-16）。
      */
     @Test
     void 起動の判定だけprodの環境でoutboundを開き再起動2回のlogと画面OPENおよびbound_tenant_id変更後の開き直しを確かめる() {
@@ -298,8 +300,11 @@ class IntegrationHubEnablementRestartMySqlTest {
         Process off = restart();
         assertThat(off.values().get("app.feature-enablement.nf05-boot.outbound.result")).isEqualTo("CLOSED:state.NONE");
 
-        assertThat(com.ses.featureenablement.FeatureEnablementOpening.open(previews, service, Feature.NF05_OUTBOUND, requester)
-                .state()).isEqualTo("OPEN_PENDING_RESTART");
+        com.ses.featureenablement.service.FeatureEnablementOpenCommand reviewed =
+                com.ses.featureenablement.FeatureEnablementOpening.command(previews.preview(Feature.NF05_OUTBOUND, requester));
+        org.springframework.test.util.ReflectionTestUtils.setField(conditions, "lastTruststore",
+                IntegrationHubEnablementDecision.TruststoreRead.notAttempted());
+        assertThat(service.open(Feature.NF05_OUTBOUND, reviewed, requester).state()).isEqualTo("OPEN_PENDING_RESTART");
         assertThat(jdbc.queryForMap("SELECT config_fingerprint, config_fingerprint_format FROM t_feature_enablement_state "
                 + "WHERE tenant_id = 'default' AND feature_key = 'NF05_OUTBOUND'"))
                 .as("開く操作が配備の設定の指紋を残す")
@@ -327,7 +332,7 @@ class IntegrationHubEnablementRestartMySqlTest {
         assertThat(unitView(second, requester).state()).isEqualTo("OPEN");
         assertThat(unitView(second, requester).effectiveOpen()).isTrue();
 
-        service.close(Feature.NF05_OUTBOUND, fixture.stateVersion(Feature.NF05_OUTBOUND), "MANUAL_VERIFICATION", requester);
+        service.close(Feature.NF05_OUTBOUND, fixture.stateVersion(Feature.NF05_OUTBOUND), "MANUAL_VERIFICATION", null, requester);
         holder.reload();
         assertThat(barrierRow()).startsWith("v1|OFF|0|");
 
