@@ -78,6 +78,11 @@ public final class FeatureEnablementText {
         return parts;
     }
 
+    /** 見た目に何も出ない文字（分類は文字・記号）か。設定の文（本人確認の手順書の名称）も同じ集合を使う。 */
+    public static boolean isInvisible(int codePoint) {
+        return INVISIBLE.indexOf(codePoint) >= 0;
+    }
+
     private static boolean allowed(int codePoint) {
         return switch (Character.getType(codePoint)) {
             case Character.CONTROL -> codePoint == '\n' || codePoint == '\r';
@@ -88,7 +93,7 @@ public final class FeatureEnablementText {
 
     private static boolean hasVisible(String text) {
         return text.codePoints().anyMatch(codePoint -> !Character.isWhitespace(codePoint)
-                && !Character.isSpaceChar(codePoint) && INVISIBLE.indexOf(codePoint) < 0
+                && !Character.isSpaceChar(codePoint) && !isInvisible(codePoint)
                 && Character.getType(codePoint) != Character.NON_SPACING_MARK
                 && Character.getType(codePoint) != Character.ENCLOSING_MARK);
     }

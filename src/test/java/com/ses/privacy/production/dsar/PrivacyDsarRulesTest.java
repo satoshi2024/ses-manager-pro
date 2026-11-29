@@ -67,6 +67,33 @@ class PrivacyDsarRulesTest {
         }
     }
 
+    /** 見た目に何も出ない文字は、理由の検査（FeatureEnablementText）と同じ集合で拒む（開示する資料に「見えない名称」を載せない）。 */
+    @Test
+    void 手順書の名称は見えない文字を含めば拒む() {
+        for (String invisible : new String[]{"\u115F", "\u1160", "\u3164", "\uFFA0", "\u2800"}) {
+            assertThat(com.ses.featureenablement.service.FeatureEnablementText.isInvisible(invisible.codePointAt(0))).isTrue();
+            assertThat(PrivacyDsarRules.identityRule(invisible.repeat(4))).isNull();
+            assertThat(PrivacyDsarRules.identityRule("手順書" + invisible + "第3版")).isNull();
+        }
+        assertThat(com.ses.featureenablement.service.FeatureEnablementText.isInvisible('版')).isFalse();
+    }
+
+    /** 見た目が同じ名称を「変わった」と扱わない（NFC にそろえる。分解した濁点の入力・DB の値も同じ値になる）。 */
+    @Test
+    void 手順書の名称はNFCにそろえる() {
+        String composed = "本人確認ガイド 第3版";
+        String decomposed = java.text.Normalizer.normalize(composed, java.text.Normalizer.Form.NFD);
+        assertThat(decomposed).isNotEqualTo(composed);
+        assertThat(PrivacyDsarRules.identityRule(decomposed)).isEqualTo(composed);
+        assertThat(PrivacyDsarRules.identityRule(composed)).isEqualTo(composed);
+        assertThat(new PrivacyDsarSettings(decomposed, 30, Duration.ofDays(30)))
+                .isEqualTo(new PrivacyDsarSettings(composed, 30, Duration.ofDays(30)));
+        assertThat(PrivacyDsarRules.identityRule("が".repeat(64))).hasSize(64);
+        assertThat(PrivacyDsarRules.identityRule(java.text.Normalizer.normalize("が".repeat(64), java.text.Normalizer.Form.NFD)))
+                .as("文字数は NFC にそろえた後で数える").hasSize(64);
+        assertThat(PrivacyDsarRules.identityRule("手順書１")).as("全角の数字は NFC では変わらない").isEqualTo("手順書１");
+    }
+
     @Test
     void 使えない値は設定の組に入らず未設定になる() {
         PrivacyDsarSettings settings = new PrivacyDsarSettings("手順書 TBD", 0, Duration.ofMinutes(1));
