@@ -154,6 +154,7 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         if (expectedGroupIds != null && !new TreeSet<>(expectedGroupIds).equals(new TreeSet<>(beforeGroupIds))) {
             throw BusinessException.of(409, "error.permission.stale");
         }
+        guardAdministratorGrants(target, requested, beforeGroupIds);
         Set<String> beforeKeys = groupKeysOf(beforeGroupIds);
         boolean privacyAdminChanged = beforeKeys.contains(PRIVACY_ADMIN_GROUP_KEY)
                 != requestedKeys.contains(PRIVACY_ADMIN_GROUP_KEY);
@@ -289,6 +290,32 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
                 .in(PermissionGroupAction::getActionKey, List.of(PRIVACY_WILDCARD, "*")));
         if (denying == null || denying > 0) {
             throw BusinessException.of(409, "error.permission.privacyGroupConflict");
+        }
+    }
+
+    /**
+     * role が管理者でない利用者へ、管理者専用の権限の行（許可の {@code '*'}・{@code user.*}・{@code permission.manage} など）を持つ group を
+     * 新しく割り当てない（400）。group の key ではなく行の action で判定するため、自分で作った group も対象になる。標準の group を外して
+     * {@code '*'} の group に替えると、標準の group の拒否の行（{@code contract.cost.view} など）も一緒に消えるため。
+     *
+     * <p>判定するのは今回足す group だけにする。既に誤って割り当てられた group を外す変更（片方ずつ外す変更を含む）は拒まない。</p>
+     */
+    private void guardAdministratorGrants(SysUser target, Set<Long> requested, Set<Long> before) {
+        if (ADMIN_ROLE.equals(target.getRole())) {
+            return;
+        }
+        Set<Long> added = new LinkedHashSet<>(requested);
+        added.removeAll(before);
+        if (added.isEmpty()) {
+            return;
+        }
+        boolean administrator = permissionGroupActionMapper.selectList(new LambdaQueryWrapper<PermissionGroupAction>()
+                        .eq(PermissionGroupAction::getTenantId, tenantId())
+                        .in(PermissionGroupAction::getGroupId, added)
+                        .eq(PermissionGroupAction::getDenyFlag, 0))
+                .stream().anyMatch(row -> AuthorizationServiceImpl.isAdministratorGrant(row.getActionKey()));
+        if (administrator) {
+            throw BusinessException.of(400, "error.permission.administratorOnlyActions");
         }
     }
 
