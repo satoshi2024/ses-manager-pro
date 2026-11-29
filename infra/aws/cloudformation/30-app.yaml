@@ -2333,7 +2333,8 @@ Resources:
       EvaluationPeriods: 5
       Threshold: 1
       ComparisonOperator: LessThanThreshold
-      TreatMissingData: breaching
+      # 止めている間（0）に「異常」へ入ると、起動に失敗した時に状態が変わらず、通知が出ない
+      TreatMissingData: !If [Running, breaching, notBreaching]
       AlarmActions:
         - !Ref AlarmTopic
 
@@ -2356,7 +2357,8 @@ Resources:
       EvaluationPeriods: 5
       Threshold: 1
       ComparisonOperator: LessThanThreshold
-      TreatMissingData: breaching
+      # 止めている間（0）に「異常」へ入ると、起動に失敗した時に状態が変わらず、通知が出ない
+      TreatMissingData: !If [Running, breaching, notBreaching]
       AlarmActions:
         - !Ref AlarmTopic
 
