@@ -24,6 +24,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class ReleaseBuildConfigurationTest {
 
+    private static final Path GUARD = Path.of("scripts", "release", "release-artifact-guard.sh");
+    private static final Path GUARD_TEST = Path.of("scripts", "release", "release-artifact-guard-test.sh");
+    private static final Path IMAGE_TEST = Path.of("scripts", "release", "verify-release-image.sh");
+    private static final List<String> EXISTING_JOBS =
+            List.of("fast-test", "mysql-test", "performance-test", "browser-test", "backup-integration");
+
     @Test
     void release_profileは開発用の資産を外し識別の印とcommitをMANIFESTに書く() throws Exception {
         Element jar = plugin(releaseBuild(), "maven-jar-plugin");
@@ -103,6 +109,39 @@ class ReleaseBuildConfigurationTest {
 
         assertThat(Files.readString(Path.of("infra", "ecs", "build-image.ps1"), StandardCharsets.UTF_8))
                 .as("image に入れる JAR は release の JAR").contains("-Prelease").contains("-Drelease.commit=");
+    }
+
+    @Test
+    void CIはreleaseのJARを開いて確かめ既存のjobを残す() throws IOException {
+        String workflow = Files.readString(Path.of(".github", "workflows", "ci.yml"), StandardCharsets.UTF_8);
+
+        for (String job : EXISTING_JOBS) {
+            assertThat(workflow).contains("\n  " + job + ":\n");
+        }
+        int start = workflow.indexOf("\n  release-artifact-guard:\n");
+        assertThat(start).as("release-artifact-guard の job").isPositive();
+        String job = workflow.substring(start);
+        assertThat(job).contains("actions/checkout@v4").contains("actions/setup-java@v4").contains("java-version: '21'")
+                .contains("cache: maven").contains("mvn -B clean package -Prelease -DskipTests")
+                .contains("bash scripts/release/release-artifact-guard-test.sh")
+                .contains("bash scripts/release/release-artifact-guard.sh")
+                .contains("bash scripts/release/verify-release-image.sh")
+                .contains("--commit").contains("-Drelease.commit=")
+                .doesNotContain("|| true").doesNotContain("continue-on-error").doesNotContain("RELEASE_GUARD_LIMIT");
+        assertThat(GUARD).exists();
+        assertThat(GUARD_TEST).exists();
+        assertThat(IMAGE_TEST).exists();
+    }
+
+    @Test
+    void JARの検査は開発用の資産と増加を拒む() throws IOException {
+        String guard = Files.readString(GUARD, StandardCharsets.UTF_8);
+
+        for (String denied : List.of("db/migration-dev/", "application-dev\\.yml", "META-INF/maven/", "h2-", "spring-boot-devtools",
+                "\\.kiro", "\\.map$", "SES-Release-Artifact", "dev-only-change-this", "C:\\Users", ".kiro/")) {
+            assertThat(guard).as("検査 %s", denied).contains(denied);
+        }
+        assertThat(guard).doesNotContain("\r");
     }
 
     private static Element releaseBuild() throws Exception {
