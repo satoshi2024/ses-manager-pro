@@ -26,12 +26,13 @@ import static org.mockito.Mockito.when;
  * 試験が OIDC の主体（{@link OidcLoginUser}）を、実際の login と同じ経路（{@link OidcLoginUserService#loadUser}）で作るための補助。
  *
  * <p>主体を {@code mock(OidcLoginUser.class)} や構築子で直接作ると、IdP の MFA の保証（{@link OidcLoginUser#isMfaAssured}）を
- * 試験が好きに決められ、login の実際の成立ち（ID token の amr／acr を設定の許可値と照合する）から外れる。独立再確認 A-P1-1 は、
+ * 試験が好きに決められ、login の実際の成立ち（claim の amr／acr を設定の許可値と照合する）から外れる。独立再確認 A-P1-1 は、
  * 単体試験が session に local の MFA の印を手で立てていたために、prod で誰も行為者になれない欠陥を見逃した。行為者の判定の試験は
  * ここを通して主体を作る。
  *
  * <p>実物でない部分: IdP との往復（認可の redirect・code と token の交換・ID token の署名の検証）は行わない。client registration に
- * userinfo endpoint を置かないため、{@link OidcUserService} は ID token の claim だけから主体を作り、外部へ通信しない。
+ * userinfo endpoint を置かないため、{@link OidcUserService} は ID token の claim だけから主体を作り、外部へ通信しない（本番の
+ * registration は userinfo endpoint を持ち、主体の claim は ID token と UserInfo を合わせたものになる）。
  */
 public final class OidcLoginTestSupport {
 

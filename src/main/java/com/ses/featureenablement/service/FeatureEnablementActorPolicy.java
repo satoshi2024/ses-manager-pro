@@ -30,7 +30,8 @@ import java.util.Objects;
  *
  * <ul>
  *   <li>session: prod は OIDC の session（{@code OidcLoginUser}）で、IdP が MFA を保証した login（{@link OidcLoginUser#isMfaAssured}。
- *       ID token の amr／acr が設定の許可値に一致。{@code OidcLoginUserService} が login の時に確かめて主体に持たせる）だけ。
+ *       ID token と UserInfo を合わせた claim の amr／acr が設定の許可値に一致。{@code OidcLoginUserService} が login の時に確かめて
+ *       主体に持たせる）だけ。
  *       prod は起動時検査が {@code require-mfa-assurance} を必須にするため、成立した OIDC の login は全て保証を持つ。prod 以外は
  *       local の form login（{@code LoginUser}）も許す。break-glass の incident の属性（{@link BreakGlassService#INCIDENT_ID_ATTRIBUTE}）・
  *       bootstrap の session（{@link ProductionBootstrapMode#isBootstrapSession}）・break-glass の username の session は使えない

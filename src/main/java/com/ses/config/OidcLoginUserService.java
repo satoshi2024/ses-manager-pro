@@ -6,6 +6,7 @@ import com.ses.entity.UserExternalIdentity;
 import com.ses.mapper.IdentityProviderMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserExternalIdentityMapper;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
@@ -23,6 +24,7 @@ import java.util.Collections;
  * OIDC login時のprovider検証、subject解決、内部role付与を行う。
  * emailだけではlinkせず、明示的に登録済みの外部identityだけを許可する。
  */
+@Slf4j
 @Service
 public class OidcLoginUserService implements OAuth2UserService<OidcUserRequest, OidcUser> {
 
@@ -73,7 +75,7 @@ public class OidcLoginUserService implements OAuth2UserService<OidcUserRequest, 
                     new OAuth2Error("oidc_provider_unavailable"), "OIDC providerへ接続できません", e);
         }
 
-        // IdP の MFA の保証（amr／acr）は要求の有無に関わらず確かめ、結果を主体に持たせる。機能の開放の行為者の判定
+        // IdP の MFA の保証（amr／acr の claim）は要求の有無に関わらず確かめ、結果を主体に持たせる。機能の開放の行為者の判定
         // （FeatureEnablementActorPolicy）がこの値を見る。local の TOTP の検証済みの印は OIDC の login では立たない
         boolean mfaAssured = hasMfaAssurance(oidcUser);
         if (properties.isEnabled() && properties.isRequireMfaAssurance() && !mfaAssured) {
@@ -110,7 +112,26 @@ public class OidcLoginUserService implements OAuth2UserService<OidcUserRequest, 
         return new OidcLoginUser(user, oidcUser, Collections.singletonList(authority), mfaAssured);
     }
 
+    /**
+     * IdP の MFA の保証があるか。claim の形が異常で読めない時（{@code "amr": null} 等。Spring Security の変換が例外を投げる）は
+     * 「保証なし」として扱う: 保証を要求する設定（prod は必須）では認証の失敗になり、例外のまま 500 にしない（fail-closed）。
+     */
     private boolean hasMfaAssurance(OidcUser oidcUser) {
+        try {
+            return acceptedMfaClaim(oidcUser);
+        } catch (RuntimeException e) {
+            // claim の値は log に出さない
+            log.warn("OIDC の amr／acr の claim を読めないため、MFA の保証なしとして扱います: {}", e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /**
+     * {@code amr}・{@code acr} の claim が設定の許可値に一致するか。読む claim は {@link OidcUser#getClaims()}、つまり ID token と
+     * UserInfo を合わせたもの（{@code DefaultOidcUser}。同じ名前は ID token の値が優先し、ID token に無い名前は UserInfo の値になる）で、
+     * ID token だけではない。どちらも同じ IdP から TLS で受け取り、信頼の境界は同じ。
+     */
+    private boolean acceptedMfaClaim(OidcUser oidcUser) {
         java.util.List<String> amr = oidcUser.getClaimAsStringList("amr");
         if (amr != null && properties.getAcceptedMfaAmr() != null
                 && amr.stream().anyMatch(value -> properties.getAcceptedMfaAmr().contains(value))) {

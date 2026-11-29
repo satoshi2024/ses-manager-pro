@@ -22,7 +22,7 @@ import com.ses.entity.SysUser;
 public class OidcLoginUser extends LoginUser implements OidcUser {
 
     private final OidcUser delegate;
-    /** IdP の MFA の保証（ID token の amr／acr が設定の許可値に一致）を login の時に確かめたか。 */
+    /** IdP の MFA の保証（ID token と UserInfo を合わせた claim の amr／acr が設定の許可値に一致）を login の時に確かめたか。 */
     private final boolean mfaAssured;
 
     /** IdP の MFA の保証を確かめていない主体を作る（保証なし。試験と、保証を問わない経路のため）。 */
@@ -32,8 +32,8 @@ public class OidcLoginUser extends LoginUser implements OidcUser {
     }
 
     /**
-     * @param mfaAssured IdP が MFA を保証した login か。{@link OidcLoginUserService} が ID token の amr／acr を設定の許可値と
-     *                   照合した結果だけを渡す
+     * @param mfaAssured IdP が MFA を保証した login か。{@link OidcLoginUserService} が ID token と UserInfo を合わせた claim の
+     *                   amr／acr を設定の許可値と照合した結果だけを渡す
      */
     public OidcLoginUser(SysUser sysUser, OidcUser delegate,
                          Collection<? extends GrantedAuthority> authorities, boolean mfaAssured) {
