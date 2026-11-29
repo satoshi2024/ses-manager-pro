@@ -86,7 +86,7 @@ Full Feature / Production Gateは `BLOCKED` のままであり、F1-M、実PII�
 
 ### 変更記録
 
-- **日付**: 2026-11-14。依頼者の「第3波決定」Q-1（段階化）と Q-8（署名前実装）。B-NF07-1 / B-NF07-2（2026-11-13）と Q-7（F1 DDL 承認）を前提とする。決定記録の所在は control repo `ses-claude-control-20261112-r1/reports/launch-decisions-20261113.md`（本repo外）。
+- **日付**: 2026-11-14。依頼者の「第3波決定」Q-1（段階化）と Q-8（署名前実装）。B-NF07-1 / B-NF07-2（2026-11-13）と Q-7（F1 DDL 承認）を前提とする。決定の記録は本repo外にある。
 - **変更前**: 見出し「F1〜M（DG-07完了まで実装禁止）」と、各行の「…がPASSになるまで着手しない」。
 - **変更後**: 実装着手は署名を待たない。条件は (1) 法的な値はUNKNOWNのまま（コード・migration・設定の既定値に保持期間等を書かない）、(2) `privacy.retention.enabled` / `privacy.dsar.enabled` は既定OFF、(3) 未知（決定ID欠落、policy UNKNOWN、provider未登録、journal不達、trust anchor不明）は一律拒否。本番開放（flag ON、実PIIの処理、処分、DSAR成果物の交付、外部送信）の停止条件は変えず、各行の「本番開放条件」として残す。
 - **範囲**: 第1期は F1・PERM・F2・A1（hold開始）・A2（半手動）。B1 自動処分と B2 recovery は着手も署名後（Q-1）。Q-8 は B1/B2 を前倒しする許可ではない。

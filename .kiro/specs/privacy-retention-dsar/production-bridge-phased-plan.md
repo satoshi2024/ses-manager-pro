@@ -5,7 +5,7 @@
 
 改訂記録:
 
-- R1（commit `3d59ffae`）: 初版。独立 Plan Review は REQUEST CHANGES（外部記録の転記）（P1×2、P2×8、P3×12。報告は control repo `ses-claude-control-20261112-r1/reviews/nf07-plan-3d59ffae-review.md`、本repo外）。W-5 の方向と N7-2 は成立と判定された。
+- R1（commit `3d59ffae`）: 初版。独立 Plan Review は REQUEST CHANGES（外部記録の転記）（P1×2、P2×8、P3×12。報告は本repo外の記録）。W-5 の方向と N7-2 は成立と判定された。
 - R2（本版）: 指摘を反映した。対応箇所は下表のとおり。
 
 | 指摘 | 内容 | 本版の対応箇所 |
@@ -22,7 +22,7 @@
 | P2-8 | NF08 依存の書き方が不統一 | §0、§2、§4、§8、§9 R-14、§10 |
 | P3-1〜P3-12 | resolver の全 method、tenant 一致、CLAUDE.md、生成列、複合 FK、警告と競合、A1J の配置、列 allow-list、監査・通知、共有 file、用語、privacy-admin の割当 | 各節（§3.1.4 の実装上の注意に集約） |
 
-入力となった依頼者の決定（記録の所在は control repo `ses-claude-control-20261112-r1/reports/launch-decisions-20261113.md`、本repo外）:
+入力となった依頼者の決定（決定の記録は本repo外）:
 
 | 決定 | 内容 |
 |---|---|

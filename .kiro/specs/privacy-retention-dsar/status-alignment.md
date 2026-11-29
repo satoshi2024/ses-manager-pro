@@ -1,9 +1,9 @@
 # NF07 状態文書の整合一覧（N7-2 / S-1、2026-11-14）
 
 状態: **整合済み（文書のみ）。テストの再実行、Review verdict の記録、承認状態の変更は行っていない。**
-2026-11-14 追記: R1（`3d59ffae`）に対する独立 Plan Review の結果は外部記録（control repo の review 報告）にあり、本書には転記しない。R2 では X-3 の訳語だけを改めた。
+2026-11-14 追記: R1（`3d59ffae`）に対する独立 Plan Review の結果は外部記録（本repo外の review 報告）にあり、本書には転記しない。R2 では X-3 の訳語だけを改めた。
 基準: `1be03bea`。`.kiro/specs/privacy-retention-dsar/` と `src/{main,test}/java/com/ses/privacy/` は `73aa7000` から無変更（`git diff --quiet 73aa7000 1be03bea -- <path>` で確認）。
-入力: control repo の調査報告 `ses-claude-control-20261112-r1/reports/nf07-privacy-readiness.md` §4（2026-11-12、基準 `73aa7000`）が挙げた C-01〜C-21。各箇所を基準 `1be03bea` で grep し直して位置と文言を確認した。報告と行番号が違ったものは本表の値が正しい（例: C-21 の `prod-wiring-decision-contract.md` は `:38` と `:286`）。下表の行番号は整合前（`1be03bea`）の行である。
+入力: 本repo外の調査報告（NF07 の privacy readiness）の §4（2026-11-12、基準 `73aa7000`）が挙げた C-01〜C-21。各箇所を基準 `1be03bea` で grep し直して位置と文言を確認した。報告と行番号が違ったものは本表の値が正しい（例: C-21 の `prod-wiring-decision-contract.md` は `:38` と `:286`）。下表の行番号は整合前（`1be03bea`）の行である。
 
 ## 1. 現在の事実の決め方（以後の状態記述にも適用する）
 
