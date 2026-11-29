@@ -270,6 +270,25 @@ class SecondFactorStorageMySqlTest {
                 .isInstanceOf(BusinessException.class).hasMessage("error.mfa.setupExpired");
     }
 
+    /** ENT-AUTH-D2 B3: 登録の由来と日時は、切替えと同じ文で書き、管理者の解除の後の登録にも残る。 */
+    @Test
+    void 登録の由来と日時を切替えと解除で記録する() {
+        SysUser user = insertUser();
+        mfaService.enable(user.getId(), currentCode(mfaService.setup(user.getId()).secret()), change(user));
+        assertThat(mfaRow(user).get("enrollment_origin")).isEqualTo("INITIAL");
+        assertThat(mfaRow(user).get("enrollment_origin_at")).isEqualTo(mfaRow(user).get("enabled_at"));
+        mfaService.enable(user.getId(), nextCode(mfaService.setup(user.getId()).secret()), new MfaChangeContext(user.getUsername(),
+                "MFA_ENABLED", MfaEvidenceMethod.RECOVERY_CODE, "mysql-session-hash"));
+        assertThat(mfaRow(user).get("enrollment_origin")).isEqualTo("RECOVERY_CODE");
+        assertThat(mfaService.restrictedUntil(user.getId())).isNotNull();
+        mfaService.reset(user.getId(), "MFA_RESET_BY_ADMIN");
+        assertThat(mfaRow(user).get("enrollment_origin")).isEqualTo("ADMIN_RESET");
+        assertThat(mfaRow(user).get("enrollment_origin_at")).isNotNull();
+        mfaService.enable(user.getId(), nextCode(mfaService.setup(user.getId()).secret()), change(user));
+        assertThat(mfaRow(user).get("enrollment_origin")).isEqualTo("ADMIN_RESET");
+        assertThat(mfaService.restrictedUntil(user.getId())).isNull();
+    }
+
     /** ENT-AUTH-D2 B4: 試行は照合の前に払う。同じ本人の並行する試行は、上限の回数だけが払える（最初の試行が並んでも同じ）。 */
     @Test
     void 並行する試行は上限の回数だけ払え成功で戻り別の利用者の最初の試行とdeadlockしない() throws Exception {

@@ -8,6 +8,7 @@
       th:attr="data-msg-network=#{error.networkError},data-locale=${#locale.toLanguageTag()},
                data-app-on=#{securitySettings.app.on},data-app-off=#{securitySettings.app.off},
                data-app-registered=#{securitySettings.app.registered},
+               data-restricted=#{securitySettings.restricted},
                data-codes-remaining=#{securitySettings.codes.remaining},data-session-current=#{securitySettings.sessions.current},
                data-session-revoke=#{securitySettings.sessions.revoke},data-session-last=#{securitySettings.sessions.lastSeen},
                data-session-unknown=#{securitySettings.sessions.unknownDevice},data-sessions-empty=#{securitySettings.sessions.empty},
@@ -19,6 +20,7 @@
     <div id="security-message" class="small text-danger mb-3" role="alert" aria-live="polite"></div>
     <div id="security-notice" class="small text-success mb-3" role="status" aria-live="polite"></div>
     <div id="security-reenroll" class="alert alert-warning small d-none" th:text="#{securitySettings.reenroll}">回復コードを使ってログインしました。スマートフォンを替えた・無くした場合は、認証アプリを登録し直してください。</div>
+    <div id="security-restricted" class="alert alert-warning small d-none" role="status"></div>
 
     <section class="mb-4" aria-labelledby="security-app-title">
         <h2 class="h6 fw-bold" id="security-app-title" th:text="#{securitySettings.app.title}">認証アプリ</h2>

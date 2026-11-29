@@ -3,6 +3,8 @@ package com.ses.service.security;
 import com.ses.dto.security.MfaSetupResponse;
 import org.springframework.security.core.Authentication;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /** local の認証アプリ（TOTP）と回復コードの service。 */
@@ -24,6 +26,15 @@ public interface MfaService {
      * 残さない）。
      */
     MfaSetupResponse enable(Long userId, String code, MfaChangeContext context);
+
+    /** 回復コードから登録し直した登録を、権限の高い操作の確認に使えない長さ。 */
+    Duration RECOVERY_ENROLLMENT_RESTRICTION = Duration.ofHours(24);
+
+    /**
+     * 今の登録を権限の高い操作の確認（step-up・修理権限）に使えるようになる日時（制限が無ければ null）。回復コードで入った session から
+     * 登録し直した登録は、登録から {@link #RECOVERY_ENROLLMENT_RESTRICTION} の間は使えない。login と業務は制限しない。
+     */
+    LocalDateTime restrictedUntil(Long userId);
 
     /** 認証アプリの6桁か、未使用の回復コード（使用済みにする）を確かめる。 */
     MfaVerification authenticate(Long userId, String code);

@@ -894,6 +894,47 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(status(json(post("/api/security/mfa/setup"), "{}"), recovery)).as("login から15分を過ぎた登録し直し").isEqualTo(403);
     }
 
+    /** B3: 回復コードから登録し直した認証アプリは、24時間は step-up に使えず、画面の状態にも出る。 */
+    @Test
+    void 回復コードから登録し直した認証アプリは24時間step_upに使えない() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        MockHttpSession first = login(SALES, "/mfa/setup");
+        List<String> codes = enroll(first);
+        assertThat(origin()).isEqualTo("INITIAL");
+        JsonNode state = json(response(get("/api/security/mfa/status"), first)).get("data");
+        assertThat(state.get("restrictedUntil").isNull()).isTrue();
+
+        MockHttpSession recovery = login(SALES, "/mfa/challenge");
+        assertThat(verify(recovery, codes.get(0)).getStatus()).isEqualTo(200);
+        String secret = enrollAndReturnSecret(recovery);
+        assertThat(origin()).isEqualTo("RECOVERY_CODE");
+        LocalDateTime enrolledAt = LocalDateTime.now(CLOCK);
+        MockHttpSession session = login(SALES, "/mfa/challenge");
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(evidence(session).method()).isEqualTo(MfaEvidenceMethod.TOTP);
+        assertThat(status(get(BUSINESS_API), session)).as("業務は使える").isEqualTo(200);
+        for (MockHttpServletRequestBuilder sensitive : List.of(json(post("/api/security/step-up"), body(nextCode(secret))),
+                json(post("/api/security/mfa/setup"), "{}"), json(post("/api/security/mfa/recovery-codes"), "{}"))) {
+            MockHttpServletResponse refused = response(sensitive, session);
+            assertThat(refused.getStatus()).isEqualTo(403);
+            assertThat(json(refused).get("message").asText()).contains("24時間");
+        }
+        state = json(response(get("/api/security/mfa/status"), session)).get("data");
+        assertThat(state.get("restrictedUntil").asText()).startsWith(enrolledAt.plusHours(24).toString().substring(0, 16));
+        assertThat(page("/security/settings", session)).contains("id=\"security-restricted\"");
+
+        // 対照: 24時間を過ぎれば使える
+        CLOCK.advance(Duration.ofHours(24));
+        MockHttpSession next = login(SALES, "/mfa/challenge");
+        assertThat(verify(next, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(status(json(post("/api/security/step-up"), body(nextCode(secret))), next)).isEqualTo(200);
+        assertThat(json(response(get("/api/security/mfa/status"), next)).get("data").get("restrictedUntil").isNull()).isTrue();
+        // 認証アプリから登録し直した登録には制限が無い
+        String replaced = enrollAndReturnSecret(next);
+        assertThat(origin()).isEqualTo("TOTP");
+        assertThat(status(json(post("/api/security/step-up"), body(nextCode(replaced))), next)).isEqualTo(200);
+    }
+
     /** P3-3: 登録の切替えの必須の監査を書けなければ、切替えも回復コードの作り直しも起きない。 */
     @Test
     void 必須の監査を書けなければ登録も回復コードの作り直しも起きない() throws Exception {

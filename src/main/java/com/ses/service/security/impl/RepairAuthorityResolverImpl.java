@@ -11,6 +11,7 @@ import com.ses.service.security.ActionPermissionResolver;
 import com.ses.service.security.AuthenticationAssurance;
 import com.ses.service.security.AuthenticationAssuranceResolver;
 import com.ses.service.security.BreakGlassService;
+import com.ses.service.security.MfaService;
 import com.ses.service.security.RepairAuthorityResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -37,6 +38,7 @@ public class RepairAuthorityResolverImpl implements RepairAuthorityResolver {
     private final BreakGlassIncidentMapper incidentMapper;
     private final OidcSecurityProperties oidcProperties;
     private final Clock clock;
+    private final MfaService mfaService;
     private final AuthenticationAssuranceResolver assuranceResolver = new SessionAuthenticationAssuranceResolver();
 
     @Override
@@ -65,6 +67,10 @@ public class RepairAuthorityResolverImpl implements RepairAuthorityResolver {
         // 本人（user id・tenant）に結び付いたTOTPの証拠だけを認める（同じsessionの別の主体の証拠・回復コードで入ったsessionは数えない）
         if (request == null || assuranceResolver.resolve(authentication, session).level()
                 != AuthenticationAssurance.Level.LOCAL_TOTP) {
+            throw denied();
+        }
+        // 回復コードから登録し直して24時間に満たない認証アプリは、修理権限に使えない（ENT-AUTH-D2 B3）
+        if (mfaService.restrictedUntil(user.getId()) != null) {
             throw denied();
         }
         if (breakGlassService.validateBoundSession(request, authentication)

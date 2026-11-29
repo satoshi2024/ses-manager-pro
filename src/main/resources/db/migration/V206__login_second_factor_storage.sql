@@ -10,6 +10,13 @@ ALTER TABLE t_user_mfa
   ADD COLUMN pending_key_version VARCHAR(64) NULL COMMENT '登録の途中のsecretの暗号鍵version',
   ADD COLUMN pending_created_at DATETIME NULL COMMENT '登録の途中のsecretを作った日時（30分で無効）';
 
+-- 今の登録の由来と、その日時。回復コードで入った session から登録し直した登録は、24 時間は権限の高い操作の確認に使えない
+-- （パスワードと回復コード1つを知る者が、登録し直して入り直すだけで制限を外せないようにする）。判定はアプリ。
+-- ADMIN_RESET は管理者が登録を解除した印で、次の登録までは secret が無い。NULL は由来を記録する前の登録。
+ALTER TABLE t_user_mfa
+  ADD COLUMN enrollment_origin VARCHAR(20) NULL COMMENT '登録の由来（INITIAL/TOTP/RECOVERY_CODE/ADMIN_RESET）',
+  ADD COLUMN enrollment_origin_at DATETIME NULL COMMENT '登録の由来を記録した日時';
+
 -- 回復コードの hash に使う鍵（MFA の鍵から導出）の version。NULL は旧い形式（鍵なしの SHA-256）。
 ALTER TABLE t_mfa_recovery_code
   ADD COLUMN hash_key_version VARCHAR(64) NULL COMMENT 'hashの鍵のversion（旧い形式はNULL）';

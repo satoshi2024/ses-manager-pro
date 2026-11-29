@@ -82,7 +82,7 @@ public class SecuritySessionApiController {
         MfaOverview overview = mfaService.overview(userId);
         return ApiResult.success(new MfaStatusResponse(secondFactorAccess.mayUseTotp(authentication, request),
                 overview.configured(), pending, true, evidence.method().name(), overview.enabledAt(),
-                overview.remainingRecoveryCodes(), overview.reenrollRecommended()));
+                overview.remainingRecoveryCodes(), overview.reenrollRecommended(), overview.restrictedUntil()));
     }
 
     /** 登録（し直し）を始める。secret と QR はこの応答だけに載せる（URL・log・title に出さない）。 */
@@ -158,6 +158,7 @@ public class SecuritySessionApiController {
         if (evidence.method() != MfaEvidenceMethod.TOTP) {
             throw BusinessException.of(403, "error.stepUp.recoverySession");
         }
+        stepUpService.requireUnrestricted(authentication);
         Long userId = currentUserId();
         LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
         if (!mfaService.verifyTotp(userId, request.code())) {
@@ -181,6 +182,7 @@ public class SecuritySessionApiController {
             if (evidence == null || evidence.method() != MfaEvidenceMethod.TOTP) {
                 throw BusinessException.of(403, "error.mfa.reauthenticationRequired");
             }
+            stepUpService.requireUnrestricted(authentication);
         } else {
             stepUpService.requireRecentTotp(authentication, httpRequest);
         }
@@ -202,9 +204,8 @@ public class SecuritySessionApiController {
     public ApiResult<Boolean> reset(@PathVariable Long userId, @Valid @RequestBody MfaResetRequest resetRequest,
                                     Authentication authentication, HttpServletRequest request) {
         Long currentUserId = currentUserId();
-        if (currentUserId.equals(userId)
-                && assuranceResolver.localEvidence(authentication, request.getSession(false)) == null) {
-            throw BusinessException.of(403, "error.mfa.reauthenticationRequired");
+        if (currentUserId.equals(userId)) {
+            requireOwnReset(authentication, request);
         }
         administratorMfaResetService.reset(currentUserId, authentication.getName(), userId, resetRequest.reason());
         return ApiResult.success(true);
@@ -247,6 +248,21 @@ public class SecuritySessionApiController {
         if (!secondFactorAccess.mayUseTotp(authentication, request)) {
             throw BusinessException.of(403, "error.mfa.notRequired");
         }
+    }
+
+    /**
+     * 自分の登録の解除は、認証アプリで確かめたsessionだけ。回復コードで入ったsessionや、回復コードから登録し直して24時間に満たない登録で
+     * 解除できると、「解除 → 登録し直し」で、回復コードからの登録し直しの制限を外せる（登録し直しなら解除は要らない）。
+     */
+    private void requireOwnReset(Authentication authentication, HttpServletRequest request) {
+        MfaSessionEvidence evidence = assuranceResolver.localEvidence(authentication, request.getSession(false));
+        if (evidence == null) {
+            throw BusinessException.of(403, "error.mfa.reauthenticationRequired");
+        }
+        if (evidence.method() != MfaEvidenceMethod.TOTP) {
+            throw BusinessException.of(403, "error.stepUp.recoverySession");
+        }
+        stepUpService.requireUnrestricted(authentication);
     }
 
     /** 登録済みの人が登録し直す時は、本人の確認（localは15分以内のstep-up、OIDCはこのsessionでの確認）を求める。 */

@@ -352,6 +352,8 @@ class FlywayMigrationSmokeTest {
             assertColumnExists(st, "t_user_mfa", "pending_totp_secret");
             assertColumnExists(st, "t_user_mfa", "pending_key_version");
             assertColumnExists(st, "t_user_mfa", "pending_created_at");
+            assertColumnExists(st, "t_user_mfa", "enrollment_origin");
+            assertColumnExists(st, "t_user_mfa", "enrollment_origin_at");
             assertColumnExists(st, "t_mfa_recovery_code", "hash_key_version");
             assertColumnExists(st, "t_user_session", "second_factor_pending");
             assertColumnExists(st, "t_break_glass_incident", "allowed_actions");

@@ -14,6 +14,7 @@ import java.time.LocalDateTime;
  * @param enabledAt              登録した日時（確かめるまではnull）
  * @param remainingRecoveryCodes 使える回復コードの数（確かめるまではnull）
  * @param reenrollRecommended    今の登録の後に回復コードを使った（登録し直しを勧める）か（確かめるまではnull）
+ * @param restrictedUntil        権限の高い操作の確認に使えるようになる日時（制限が無い・確かめるまではnull）
  */
 public record MfaStatusResponse(
         Boolean required,
@@ -23,10 +24,11 @@ public record MfaStatusResponse(
         String method,
         LocalDateTime enabledAt,
         Integer remainingRecoveryCodes,
-        Boolean reenrollRecommended) {
+        Boolean reenrollRecommended,
+        LocalDateTime restrictedUntil) {
 
     /** 第二要素を確かめる前の応答。 */
     public static MfaStatusResponse beforeSecondFactor(boolean configured, boolean pending) {
-        return new MfaStatusResponse(null, configured, pending, false, null, null, null, null);
+        return new MfaStatusResponse(null, configured, pending, false, null, null, null, null, null);
     }
 }

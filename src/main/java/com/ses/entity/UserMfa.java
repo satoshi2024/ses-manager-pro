@@ -22,4 +22,7 @@ public class UserMfa extends BaseEntity {
     private String pendingTotpSecret;
     private String pendingKeyVersion;
     private LocalDateTime pendingCreatedAt;
+    /** 今の登録の由来（{@code MfaEnrollmentOrigin} の名前。V206）と、記録した日時。 */
+    private String enrollmentOrigin;
+    private LocalDateTime enrollmentOriginAt;
 }

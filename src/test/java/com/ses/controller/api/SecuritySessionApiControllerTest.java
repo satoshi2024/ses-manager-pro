@@ -103,7 +103,7 @@ class SecuritySessionApiControllerTest {
         SessionAuthenticationAssuranceResolver resolver = new SessionAuthenticationAssuranceResolver();
         controller = new SecuritySessionApiController(mfaService, persistentSessionService, mfaAttemptService, auditLogService,
                 policy, resolver, new SecondFactorLoginService(persistentSessionService, accountLockService, policy, clock),
-                new StepUpService(resolver, clock), administratorMfaResetService, securityNotifier,
+                new StepUpService(resolver, mfaService, clock), administratorMfaResetService, securityNotifier,
                 new AuthenticationMetrics(registries));
         request = new MockHttpServletRequest();
         response = new MockHttpServletResponse();
@@ -312,13 +312,53 @@ class SecuritySessionApiControllerTest {
         assertThat(data.toString()).doesNotContain("JBSWY3DPEHPK3PXP").doesNotContain("svg");
     }
 
+    /** B3: 回復コードから登録し直して24時間に満たない認証アプリでは、step-up もその先の操作もできない（試行も払わない）。 */
+    @Test
+    void 回復コードから登録し直した認証アプリは24時間stepUpに使えない() {
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.isConfigured(1L)).thenReturn(true);
+        putEvidence(1L, MfaEvidenceMethod.TOTP, NOW);
+        when(mfaService.restrictedUntil(1L)).thenReturn(LocalDateTime.of(2026, 11, 30, 1, 0));
+        assertThatThrownBy(() -> controller.stepUp(new MfaCodeRequest("123456"), current(), request, response))
+                .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.restricted");
+        assertThatThrownBy(() -> controller.reissueRecoveryCodes(current(), request))
+                .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.restricted");
+        assertThatThrownBy(() -> controller.setup(current(), request))
+                .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.restricted");
+        verify(mfaAttemptService, never()).reserve(any(), any());
+        verify(mfaService, never()).setup(any());
+
+        // 対照: 制限が無ければ（24時間を過ぎれば）できる
+        when(mfaService.restrictedUntil(1L)).thenReturn(null);
+        controller.setup(current(), request);
+        verify(mfaService).setup(1L);
+    }
+
+    /** B3: 自分の登録の解除 → 登録し直しで、回復コードからの登録し直しの制限を外せない。 */
+    @Test
+    void 自分の登録の解除は認証アプリで確かめたsessionで制限の無い登録だけができる() {
+        putEvidence(1L, MfaEvidenceMethod.RECOVERY_CODE, NOW);
+        assertThatThrownBy(() -> controller.reset(1L, new MfaResetRequest("紛失"), current(), request))
+                .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.recoverySession");
+        putEvidence(1L, MfaEvidenceMethod.TOTP, NOW);
+        when(mfaService.restrictedUntil(1L)).thenReturn(LocalDateTime.of(2026, 11, 30, 1, 0));
+        assertThatThrownBy(() -> controller.reset(1L, new MfaResetRequest("紛失"), current(), request))
+                .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.restricted");
+        verify(administratorMfaResetService, never()).reset(any(), any(), any(), any());
+
+        // 対照: 制限が無ければ、認証アプリで確かめた session で解除できる
+        when(mfaService.restrictedUntil(1L)).thenReturn(null);
+        controller.reset(1L, new MfaResetRequest("紛失"), current(), request);
+        verify(administratorMfaResetService).reset(1L, "admin", 1L, "紛失");
+    }
+
     /** P3-7: 第二要素を確かめるまでは、登録済みかと「第二要素の前」かだけを返し、登録の情報を照会もしない。 */
     @Test
     void 第二要素を確かめるまでは状態の詳細を返さない() {
         pendingLogin();
         when(mfaService.isConfigured(1L)).thenReturn(true);
         assertThat(controller.mfaStatus(current(), request).getData())
-                .isEqualTo(new MfaStatusResponse(null, true, true, false, null, null, null, null));
+                .isEqualTo(new MfaStatusResponse(null, true, true, false, null, null, null, null, null));
         verify(mfaService, never()).overview(any());
     }
 

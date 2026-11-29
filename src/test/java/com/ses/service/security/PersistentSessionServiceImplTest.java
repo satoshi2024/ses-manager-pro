@@ -179,7 +179,8 @@ class PersistentSessionServiceImplTest {
         when(userSessionMapper.selectBySessionHash("tenant-a", "first-factor-hash")).thenReturn(pending);
         when(userSessionMapper.selectActiveByUser(eq("tenant-a"), eq(7L), any())).thenReturn(List.of(newer, older));
         LocalDateTime now = LocalDateTime.of(2026, 1, 1, 0, 0);
-        when(userSessionMapper.completeSecondFactor(50L, 7L, now, now.plusMinutes(30), now.plusHours(12))).thenReturn(1);
+        when(userSessionMapper.completeSecondFactor(50L, 7L, now, now.plusMinutes(30), now.plusHours(12)))
+                .thenReturn(1).thenReturn(0);
 
         service.completeSecondFactor(authentication, "first-factor-hash");
 

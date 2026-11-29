@@ -43,6 +43,7 @@ class RepairAuthorityResolverImplTest {
     private static final String TENANT = "default";
     private final BreakGlassService breakGlassService = mock(BreakGlassService.class);
     private final BreakGlassIncidentMapper incidentMapper = mock(BreakGlassIncidentMapper.class);
+    private final MfaService mfaService = mock(MfaService.class);
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-16T03:00:00Z"), ZoneOffset.UTC);
     private RepairAuthorityResolverImpl resolver;
     private MockHttpServletRequest request;
@@ -52,7 +53,7 @@ class RepairAuthorityResolverImplTest {
         OidcSecurityProperties properties = new OidcSecurityProperties();
         properties.setTenantId(TENANT);
         properties.setBreakGlassUsernames(Set.of("admin", "bg-second"));
-        resolver = new RepairAuthorityResolverImpl(breakGlassService, incidentMapper, properties, clock);
+        resolver = new RepairAuthorityResolverImpl(breakGlassService, incidentMapper, properties, clock, mfaService);
         AccountingTenantContextHolder.setTenantId(TENANT);
 
         request = new MockHttpServletRequest("POST", "/api/ownership-repairs");
@@ -109,6 +110,22 @@ class RepairAuthorityResolverImplTest {
 
         // 対照: 本人の TOTP の証拠に戻せば得られる
         request.getSession().setAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE, evidence(1L, TENANT, MfaEvidenceMethod.TOTP));
+        assertThat(resolver.requireAuthority().actorId()).isEqualTo(1L);
+    }
+
+    /** ENT-AUTH-D2 B3: 回復コードから登録し直して24時間に満たない認証アプリの証拠では、修理権限を得ない。 */
+    @Test
+    void 回復コードから登録し直した認証アプリは24時間修理権限を得ない() {
+        authenticate(user(1L, "admin"));
+        when(mfaService.restrictedUntil(1L)).thenReturn(java.time.LocalDateTime.of(2026, 11, 17, 3, 0));
+        assertThatThrownBy(resolver::requireAuthority).isInstanceOf(BusinessException.class);
+        verifyNoInteractions(breakGlassService, incidentMapper);
+        // 登録の状態を確かめられない時も得ない
+        when(mfaService.restrictedUntil(1L)).thenThrow(new IllegalStateException("DB"));
+        assertThatThrownBy(resolver::requireAuthority).isInstanceOf(IllegalStateException.class);
+
+        // 対照: 制限が無ければ得られる
+        org.mockito.Mockito.doReturn(null).when(mfaService).restrictedUntil(1L);
         assertThat(resolver.requireAuthority().actorId()).isEqualTo(1L);
     }
 

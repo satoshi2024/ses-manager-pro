@@ -32,7 +32,8 @@ public interface UserMfaMapper extends BaseMapper<UserMfa> {
 
     /** 登録の途中の secret を本番へ切り替える。読んだ pending のままの時だけ（並行する切替え・作り直しは 0 行）。 */
     @Update("UPDATE t_user_mfa SET encrypted_totp_secret = #{encryptedSecret}, secret_key_version = #{keyVersion}, "
-            + "enabled_at = #{enabledAt}, last_used_step = #{step}, pending_totp_secret = NULL, "
+            + "enabled_at = #{enabledAt}, last_used_step = #{step}, enrollment_origin = #{origin}, "
+            + "enrollment_origin_at = #{enabledAt}, pending_totp_secret = NULL, "
             + "pending_key_version = NULL, pending_created_at = NULL, updated_at = CURRENT_TIMESTAMP "
             + "WHERE id = #{id} AND pending_totp_secret = #{pendingSecret} AND deleted_flag = 0")
     int activatePending(@Param("id") Long id,
@@ -40,7 +41,8 @@ public interface UserMfaMapper extends BaseMapper<UserMfa> {
                         @Param("encryptedSecret") String encryptedSecret,
                         @Param("keyVersion") String keyVersion,
                         @Param("enabledAt") java.time.LocalDateTime enabledAt,
-                        @Param("step") long step);
+                        @Param("step") long step,
+                        @Param("origin") String origin);
 
     /** 同じ secret を今の形式・鍵で書き直す。読んだ暗号文のままの時だけ（並行する登録し直しを上書きしない）。 */
     @Update("UPDATE t_user_mfa SET encrypted_totp_secret = #{encryptedSecret}, secret_key_version = #{keyVersion}, "
@@ -51,9 +53,10 @@ public interface UserMfaMapper extends BaseMapper<UserMfa> {
                       @Param("encryptedSecret") String encryptedSecret,
                       @Param("keyVersion") String keyVersion);
 
+    /** 管理者の解除。次の登録が「解除の後」であることを残す。 */
     @Update("UPDATE t_user_mfa SET encrypted_totp_secret = NULL, secret_key_version = NULL, "
             + "enabled_at = NULL, last_used_step = NULL, pending_totp_secret = NULL, pending_key_version = NULL, "
-            + "pending_created_at = NULL, updated_at = CURRENT_TIMESTAMP "
-            + "WHERE id = #{id} AND deleted_flag = 0")
-    int clear(@Param("id") Long id);
+            + "pending_created_at = NULL, enrollment_origin = 'ADMIN_RESET', enrollment_origin_at = #{clearedAt}, "
+            + "updated_at = CURRENT_TIMESTAMP WHERE id = #{id} AND deleted_flag = 0")
+    int clear(@Param("id") Long id, @Param("clearedAt") java.time.LocalDateTime clearedAt);
 }

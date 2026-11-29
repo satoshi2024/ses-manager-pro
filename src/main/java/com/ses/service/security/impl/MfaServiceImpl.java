@@ -15,6 +15,8 @@ import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserMfaMapper;
 import com.ses.service.AuditLogService;
 import com.ses.service.security.MfaChangeContext;
+import com.ses.service.security.MfaEnrollmentOrigin;
+import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaOverview;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaVerification;
@@ -37,6 +39,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * local の認証アプリ（TOTP）と回復コード。
@@ -58,6 +61,8 @@ public class MfaServiceImpl implements MfaService {
     private static final String RECOVERY_CODES_URI = "/api/security/mfa/recovery-codes";
     private static final String REENROLLED = "MFA_REENROLLED";
     private static final int MAX_LABEL_LENGTH = 400;
+    private static final Set<String> UNRESTRICTED_ORIGINS = Set.of(MfaEnrollmentOrigin.INITIAL.name(),
+            MfaEnrollmentOrigin.TOTP.name(), MfaEnrollmentOrigin.ADMIN_RESET.name());
 
     private final UserMfaMapper userMfaMapper;
     private final MfaRecoveryCodeMapper recoveryCodeMapper;
@@ -103,10 +108,35 @@ public class MfaServiceImpl implements MfaService {
     public MfaOverview overview(Long userId) {
         UserMfa mfa = findMfa(userId);
         if (!isConfigured(mfa)) {
-            return new MfaOverview(false, null, 0, false);
+            return new MfaOverview(false, null, 0, false, null);
         }
         return new MfaOverview(true, mfa.getEnabledAt(), remainingRecoveryCodes(userId),
-                recoveryCodeMapper.countUsedSince(tenantId(), userId, mfa.getEnabledAt()) > 0);
+                recoveryCodeMapper.countUsedSince(tenantId(), userId, mfa.getEnabledAt()) > 0, restrictedUntil(mfa));
+    }
+
+    @Override
+    public LocalDateTime restrictedUntil(Long userId) {
+        return restrictedUntil(findMfa(userId));
+    }
+
+    /** 由来を記録する前の登録（null）には制限が無い。知らない由来は、確かめられないものとして制限する。 */
+    private LocalDateTime restrictedUntil(UserMfa mfa) {
+        if (!isConfigured(mfa) || mfa.getEnrollmentOrigin() == null
+                || UNRESTRICTED_ORIGINS.contains(mfa.getEnrollmentOrigin())) {
+            return null;
+        }
+        LocalDateTime since = mfa.getEnrollmentOriginAt() == null ? mfa.getEnabledAt() : mfa.getEnrollmentOriginAt();
+        LocalDateTime until = since.plus(RECOVERY_ENROLLMENT_RESTRICTION);
+        return until.isAfter(LocalDateTime.now(clock)) ? until : null;
+    }
+
+    /** 今の登録に記録する由来。登録し直しは、この session で確かめた方法（分からなければ制限のある回復コードとして扱う）。 */
+    private static MfaEnrollmentOrigin origin(UserMfa mfa, MfaChangeContext context) {
+        if (isConfigured(mfa)) {
+            return context.provedBy() == MfaEvidenceMethod.TOTP ? MfaEnrollmentOrigin.TOTP : MfaEnrollmentOrigin.RECOVERY_CODE;
+        }
+        return MfaEnrollmentOrigin.ADMIN_RESET.name().equals(mfa.getEnrollmentOrigin())
+                ? MfaEnrollmentOrigin.ADMIN_RESET : MfaEnrollmentOrigin.INITIAL;
     }
 
     @Override
@@ -156,7 +186,7 @@ public class MfaServiceImpl implements MfaService {
         Encrypted active = keyMaterial.encrypt(secret, tenantId(), userId, Purpose.ACTIVE);
         // 読んだ pending のままの時だけ切り替える（別の画面が先に切り替えた・作り直した登録を上書きしない）
         if (userMfaMapper.activatePending(mfa.getId(), mfa.getPendingTotpSecret(), active.value(), active.keyVersion(),
-                now, acceptedStep) != 1) {
+                now, acceptedStep, origin(mfa, context).name()) != 1) {
             throw BusinessException.of("error.mfa.invalidCode");
         }
         List<String> recoveryCodes = issueRecoveryCodes(userId, now);
@@ -209,7 +239,7 @@ public class MfaServiceImpl implements MfaService {
     public void reset(Long userId, String reason) {
         UserMfa mfa = findMfa(userId);
         if (mfa != null) {
-            userMfaMapper.clear(mfa.getId());
+            userMfaMapper.clear(mfa.getId(), LocalDateTime.now(clock));
         }
         recoveryCodeMapper.revokeAvailable(tenantId(), userId, LocalDateTime.now(clock));
         persistentSessionService.revokeAllForUser(userId, reason == null ? "MFA_RESET" : reason);

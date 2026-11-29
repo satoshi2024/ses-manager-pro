@@ -578,13 +578,15 @@ class FlywayProdFreshInstallMySqlTest {
     /** V206（ENT-AUTH-D）: 登録し直しの pending・回復コードの hash の鍵・第二要素の前の session の列（型・NULL 可否・既定値）。 */
     private void assertLoginSecondFactorColumns(Statement st) throws Exception {
         assertEquals(List.of("t_mfa_recovery_code|hash_key_version|varchar(64)|YES|NULL",
+                        "t_user_mfa|enrollment_origin|varchar(20)|YES|NULL",
+                        "t_user_mfa|enrollment_origin_at|datetime|YES|NULL",
                         "t_user_mfa|pending_created_at|datetime|YES|NULL",
                         "t_user_mfa|pending_key_version|varchar(64)|YES|NULL",
                         "t_user_mfa|pending_totp_secret|varchar(1024)|YES|NULL",
                         "t_user_session|second_factor_pending|tinyint|NO|0"),
                 rows(st, "SELECT CONCAT_WS('|', table_name, column_name, column_type, is_nullable, "
                         + "COALESCE(column_default, 'NULL')) FROM information_schema.columns "
-                        + "WHERE table_schema = DATABASE() AND ((table_name = 't_user_mfa' AND column_name LIKE 'pending%') "
+                        + "WHERE table_schema = DATABASE() AND ((table_name = 't_user_mfa' AND (column_name LIKE 'pending%' OR column_name LIKE 'enrollment%')) "
                         + "OR (table_name = 't_mfa_recovery_code' AND column_name = 'hash_key_version') "
                         + "OR (table_name = 't_user_session' AND column_name = 'second_factor_pending')) "
                         + "ORDER BY table_name, column_name"), "V206 の列");

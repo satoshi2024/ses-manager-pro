@@ -38,7 +38,12 @@ document.addEventListener('DOMContentLoaded', function () {
             ? (root.dataset.codesRemaining || '').replace('{0}', status.remainingRecoveryCodes) : '';
         document.getElementById('security-reenroll').classList.toggle('d-none',
             !(status.reenrollRecommended || status.method === 'RECOVERY_CODE'));
-        reissue.disabled = !status.configured || status.method !== 'TOTP';
+        // 回復コードから登録し直した登録は、しばらく権限の高い操作の確認に使えない
+        var restricted = document.getElementById('security-restricted');
+        restricted.textContent = status.restrictedUntil
+            ? (root.dataset.restricted || '').replace('{0}', formatTime(status.restrictedUntil)) : '';
+        restricted.classList.toggle('d-none', !status.restrictedUntil);
+        reissue.disabled = !status.configured || status.method !== 'TOTP' || !!status.restrictedUntil;
     }
 
     function sessionItem(session) {
