@@ -27,6 +27,7 @@ class ReleaseBuildConfigurationTest {
     private static final Path GUARD = Path.of("scripts", "release", "release-artifact-guard.sh");
     private static final Path GUARD_TEST = Path.of("scripts", "release", "release-artifact-guard-test.sh");
     private static final Path IMAGE_TEST = Path.of("scripts", "release", "verify-release-image.sh");
+    private static final Path MIGRATOR_IMAGE_TEST = Path.of("scripts", "release", "verify-migrator-image.sh");
     private static final Path CLAMAV_IMAGE_TEST = Path.of("scripts", "release", "verify-clamav-image.sh");
     private static final Path ENTRYPOINT_TEST = Path.of("scripts", "release", "clamav-entrypoint-test.sh");
     private static final Path CLAMAV_WORKFLOW = Path.of(".github", "workflows", "clamav-image.yml");
@@ -105,10 +106,15 @@ class ReleaseBuildConfigurationTest {
     /** {@code COPY} の対象を app の JAR だけに絞る。context に入れるのも JAR だけ。 */
     @Test
     void imageに入るのはreleaseのJARだけ() throws Exception {
-        List<String> dockerfile = ContainerWritablePathTest.instructions(Files.readString(Path.of("Dockerfile"), StandardCharsets.UTF_8));
-        assertThat(dockerfile.stream().filter(line -> line.startsWith("COPY ") || line.startsWith("ADD ")))
-                .containsExactly("COPY target/${APP_JAR} /app/app.jar");
-        assertThat(dockerfile).contains("ARG APP_JAR=ses-manager-pro-" + property("revision") + "-release.jar");
+        String dockerfile = Files.readString(Path.of("Dockerfile"), StandardCharsets.UTF_8);
+        for (String target : List.of("app", "migrator")) {
+            List<String> stage = ContainerWritablePathTest.stage(dockerfile, target);
+            assertThat(stage.stream().filter(line -> line.startsWith("COPY ") || line.startsWith("ADD "))).as(target)
+                    .containsExactly("COPY target/${APP_JAR} /app/app.jar");
+            assertThat(stage).as(target).contains("ARG APP_JAR=ses-manager-pro-" + property("revision") + "-release.jar");
+        }
+        assertThat(ContainerWritablePathTest.instructions(dockerfile).stream()
+                .filter(line -> line.startsWith("COPY ") || line.startsWith("ADD "))).as("段の外に COPY を置かない").hasSize(2);
 
         List<String> ignore = Files.readString(Path.of(".dockerignore"), StandardCharsets.UTF_8).lines()
                 .map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#")).toList();
@@ -138,6 +144,7 @@ class ReleaseBuildConfigurationTest {
                 .contains("bash scripts/release/release-artifact-guard-test.sh")
                 .contains("bash scripts/release/release-artifact-guard.sh")
                 .contains("bash scripts/release/verify-release-image.sh")
+                .contains("bash scripts/release/verify-migrator-image.sh")
                 .contains("--commit").contains("-Drelease.commit=")
                 .doesNotContain("|| true").doesNotContain("continue-on-error").doesNotContain("--allowlist");
         assertThat(GUARD).exists();
@@ -177,8 +184,9 @@ class ReleaseBuildConfigurationTest {
     void 実containerの検査は上限時間を持ち確かめる項目を持つ() throws IOException {
         String app = Files.readString(IMAGE_TEST, StandardCharsets.UTF_8);
         String clamav = Files.readString(CLAMAV_IMAGE_TEST, StandardCharsets.UTF_8);
+        String migrator = Files.readString(MIGRATOR_IMAGE_TEST, StandardCharsets.UTF_8);
 
-        for (String script : List.of(app, clamav)) {
+        for (String script : List.of(app, clamav, migrator)) {
             assertThat(script.lines().map(String::strip).filter(line -> !line.startsWith("#"))
                     .filter(line -> line.matches(".*(?:^|[|&;(] *|if |! )docker (run|build|pull|exec|create|export|stop|wait|logs|inspect) .*"))
                     .filter(line -> !line.contains("timeout "))).as("docker の呼出しには上限時間を付ける").isEmpty();
@@ -194,6 +202,31 @@ class ReleaseBuildConfigurationTest {
         assertThat(clamav.split("updater_alive \"", -1)).as("network のある起動と無い起動の両方で daemon を見る").hasSize(3);
         assertThat(clamav).as("EICAR の試験文字列は続けて書かない（手元のウイルス対策が file ごと隔離する）")
                 .doesNotContain("EICAR-STANDARD-" + "ANTIVIRUS");
+    }
+
+    /** 移行用の image の ENTRYPOINT は JVM の設定を固定し、環境変数・命令の引数から JVM の設定を渡せない。 */
+    @Test
+    void 移行用のimageは専用のmainをexecの形で起動する() throws IOException {
+        List<String> stage = ContainerWritablePathTest.stage(Files.readString(Path.of("Dockerfile"), StandardCharsets.UTF_8), "migrator");
+
+        List<String> entryPoint = stage.stream().filter(line -> line.startsWith("ENTRYPOINT ")).toList();
+        assertThat(entryPoint).hasSize(1);
+        assertThat(entryPoint.get(0)).startsWith("ENTRYPOINT [\"java\", ")
+                .contains("\"-Dloader.main=" + com.ses.migrator.MigratorMain.class.getName() + "\"")
+                .contains("\"-Duser.timezone=Asia/Tokyo\"")
+                .endsWith("\"-cp\", \"/app/app.jar\", \"org.springframework.boot.loader.launch.PropertiesLauncher\"]")
+                .as("試験用の抜け道や log の level を渡さない").doesNotContain("-Dses", "-Dlogging", "-Dlogback", "loader.path", "-agentlib", "-javaagent");
+        assertThat(stage).contains("CMD [\"help\"]").noneMatch(line -> line.startsWith("HEALTHCHECK") || line.startsWith("EXPOSE"));
+        assertThat(stage.stream().filter(line -> line.startsWith("ENV "))).as("JAVA_TOOL_OPTIONS 等は migrator が拒む")
+                .containsExactly("ENV TZ=Asia/Tokyo");
+
+        String script = Files.readString(MIGRATOR_IMAGE_TEST, StandardCharsets.UTF_8);
+        assertThat(script).as("確かめる項目が消える回帰も止める").contains("--target migrator").contains("--read-only")
+                .contains("'74.3'").contains("type = 'JDBC'").contains("migrate --mode=fresh").contains("verify --mode=fresh")
+                .contains("--mode=upgrade --from-version=").contains("jarSha256").contains("VERIFY_IDENTITY")
+                .contains("--log-bin-trust-function-creators=1").contains("no_secret").contains("JAVA_TOOL_OPTIONS")
+                .contains("JDK_JAVA_OPTIONS").contains("FLYWAY_LOCATIONS").contains("SPRING_PROFILES_ACTIVE").contains("LOADER_PATH")
+                .contains("journal migrate").contains("image=\"" + com.ses.test.MySqlTestImages.DEFAULT_IMAGE + "\"");
     }
 
     @Test

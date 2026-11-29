@@ -4,7 +4,34 @@
 # Does NOT push ECR. LOCAL_IMAGE_ID is not an ECR registry digest.
 # ECS container HEALTHCHECK = liveness; ALB TG must use /actuator/health/readiness.
 ARG JRE_BASE=eclipse-temurin:21-jre-jammy@sha256:eebd356ad7358b7094758e5787a6726f332917cfd56feab6457c56dab895cdbf
-FROM ${JRE_BASE}
+
+# ==== target: migrator（移行用の image。DB の作成・更新・事後の確認を ECS の one-off task で行う。ops/migrator/README.md）====
+# docker build --target migrator で作る。既定の target は最後の app。app と同じ release の JAR を、専用の main で起動する。
+# app の段と層を共有しない（app の image の中身を変えない。curl も入れない）。
+FROM ${JRE_BASE} AS migrator
+ARG APP_JAR=ses-manager-pro-1.0.0-SNAPSHOT-release.jar
+
+RUN groupadd --gid 10001 ses \
+ && useradd --uid 10001 --gid ses --shell /usr/sbin/nologin --no-create-home ses
+
+WORKDIR /app
+COPY target/${APP_JAR} /app/app.jar
+RUN chmod 0444 /app/app.jar
+
+# 書込み先は /tmp だけ（app と同じ。VOLUME の宣言の前に owner を付ける）。
+RUN chown ses:ses /tmp && chmod 1777 /tmp
+VOLUME ["/tmp"]
+
+USER ses:ses
+ENV TZ=Asia/Tokyo
+
+# JVM の設定は ENTRYPOINT だけに書く（JAVA_TOOL_OPTIONS 等の環境変数が在れば migrator は拒む。命令の引数からは JVM の設定を渡せない）。
+# 常駐しないので HEALTHCHECK は付けない。port も開けない。
+ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=75.0", "-Duser.timezone=Asia/Tokyo", "-Dfile.encoding=UTF-8", "-Dloader.main=com.ses.migrator.MigratorMain", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
+CMD ["help"]
+
+# ==== target: app（既定。最後の段のまま動かさない）====
+FROM ${JRE_BASE} AS app
 
 # 入れるのは release の JAR（mvn -Prelease。開発用の資産を持たず、prod だけの profile でしか起動しない）。名前に -release が付き、
 # .dockerignore はその名前の JAR だけを context に入れるため、既定の package の JAR は COPY できない。既定は開発の版の名前で、
