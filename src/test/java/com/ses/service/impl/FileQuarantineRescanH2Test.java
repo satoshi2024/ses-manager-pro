@@ -35,7 +35,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doAnswer;
 
 /**
  * ENT-UI-B P2-6・P3-14・P3-15、ENT-UI-C P3-2・P3-5: 再検査の競合と、処理できない行・検査の停止の扱い。検査の替身の中で「同時に動いた別の再検査」の
@@ -380,7 +380,7 @@ class FileQuarantineRescanH2Test {
     }
 
     private void scan(Answer<FileScanResult> answer) {
-        when(scanner.scan(any(), any())).thenAnswer(answer);
+        doAnswer(answer).when(scanner).scan(any(), any());
     }
 
     private void assertConflict(String name) {
