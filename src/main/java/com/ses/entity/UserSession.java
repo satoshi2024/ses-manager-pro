@@ -23,4 +23,6 @@ public class UserSession extends BaseEntity {
     private String userAgent;
     private LocalDateTime revokedAt;
     private String revokeReason;
+    /** 1: 第一要素（パスワード）だけが済んだ session（V206）。 */
+    private Integer secondFactorPending;
 }

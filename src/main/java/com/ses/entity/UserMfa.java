@@ -18,4 +18,8 @@ public class UserMfa extends BaseEntity {
     private String secretKeyVersion;
     private LocalDateTime enabledAt;
     private Long lastUsedStep;
+    /** 登録（し直し）の途中の secret。確認が済むまで認証には使わない（V206）。 */
+    private String pendingTotpSecret;
+    private String pendingKeyVersion;
+    private LocalDateTime pendingCreatedAt;
 }
