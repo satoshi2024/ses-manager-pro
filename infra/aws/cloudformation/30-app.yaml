@@ -466,6 +466,16 @@ Rules:
         AssertDescription: FreeeEnabled が true の時は、FreeeClientId を書いてください。
       - Assert: !Not [!Equals [!Ref FreeeRedirectUri, '']]
         AssertDescription: FreeeEnabled が true の時は、FreeeRedirectUri を書いてください。
+  ClientRangesAreDifferent:
+    Assertions:
+      - Assert: !Not
+          - !Or
+            - !Equals [!Ref ClientCidr, !Ref ClientCidr2]
+            - !Equals [!Ref ClientCidr, !Ref ClientCidr3]
+            - !And
+              - !Not [!Equals [!Ref ClientCidr2, '']]
+              - !Equals [!Ref ClientCidr2, !Ref ClientCidr3]
+        AssertDescription: ClientCidr・ClientCidr2・ClientCidr3 には、別々の範囲を書いてください（同じ範囲を 2 回書くと作成・更新に失敗します）。
   ClamavProxySettings:
     Assertions:
       - Assert: !Or
@@ -574,6 +584,21 @@ Conditions:
     - !Condition HasClamavMirror
     - !Condition HasClamavProxy
     - !Condition HasClamavAge
+  AddScraperIngress: !And
+    - !Condition HasScraper
+    - !Not [!Equals [!Ref MetricsScraperCidr, !Ref ClientCidr]]
+    - !Not [!Equals [!Ref MetricsScraperCidr, !Ref ClientCidr2]]
+    - !Not [!Equals [!Ref MetricsScraperCidr, !Ref ClientCidr3]]
+  AddSmtpEgress: !And
+    - !Condition UseMail
+    - !Not [!Equals [!Ref SmtpPort, '443']]
+  SameMailAndProxyPort: !And
+    - !Condition UseMail
+    - !Equals [!Ref SmtpPort, !Ref ClamavProxyPort]
+  AddClamavProxyEgress: !And
+    - !Condition HasClamavProxy
+    - !Not [!Equals [!Ref ClamavProxyPort, '443']]
+    - !Not [!Condition SameMailAndProxyPort]
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
   HasTrustDocument: !Not [!Equals [!Ref PrivacyTrustAnchorFile, '']]
   FeaturesAllowed: !Equals [!Ref FeatureEnablementAllowed, 'true']
@@ -608,6 +633,14 @@ Resources:
             Description: HTTPS
           - !Ref AWS::NoValue
         - !If
+          - HasClientCidr2
+          - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            CidrIp: !Ref ClientCidr2
+            Description: HTTP (redirect only)
+          - !Ref AWS::NoValue
+        - !If
           - HasClientCidr3
           - IpProtocol: tcp
             FromPort: 443
@@ -616,7 +649,16 @@ Resources:
             Description: HTTPS
           - !Ref AWS::NoValue
         - !If
-          - HasScraper
+          - HasClientCidr3
+          - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            CidrIp: !Ref ClientCidr3
+            Description: HTTP (redirect only)
+          - !Ref AWS::NoValue
+        # 同じ許可を 2 回書くと EC2 が拒むため、利用者の範囲と同じ時は足さない（計測の server と利用者が同じ出口から来る時）
+        - !If
+          - AddScraperIngress
           - IpProtocol: tcp
             FromPort: 443
             ToPort: 443
@@ -669,8 +711,9 @@ Resources:
           DestinationSecurityGroupId:
             Fn::ImportValue: !Sub ${DataStackName}-FileSystemSecurityGroupId
           Description: File system
+        # 同じ許可を 2 回書くと EC2 が拒むため、443 番と、mail と同じ番号の proxy は足さない
         - !If
-          - UseMail
+          - AddSmtpEgress
           - IpProtocol: tcp
             FromPort: !Ref SmtpPort
             ToPort: !Ref SmtpPort
@@ -678,7 +721,7 @@ Resources:
             Description: Mail server
           - !Ref AWS::NoValue
         - !If
-          - HasClamavProxy
+          - AddClamavProxyEgress
           - IpProtocol: tcp
             FromPort: !Ref ClamavProxyPort
             ToPort: !Ref ClamavProxyPort

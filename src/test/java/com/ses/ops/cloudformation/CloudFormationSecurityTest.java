@@ -314,7 +314,8 @@ class CloudFormationSecurityTest {
         collectRules(data, app, actual);
         assertThat(actual).containsExactlyInAnyOrder(
                 "AlbSecurityGroup <- 443 0.0.0.0/0", "AlbSecurityGroup <- 80 0.0.0.0/0", "AlbSecurityGroup <- 443 203.0.113.20/32",
-                "AlbSecurityGroup <- 443 203.0.113.30/32", "AlbSecurityGroup <- 443 198.51.100.8/32",
+                "AlbSecurityGroup <- 80 203.0.113.20/32", "AlbSecurityGroup <- 443 203.0.113.30/32", "AlbSecurityGroup <- 80 203.0.113.30/32",
+                "AlbSecurityGroup <- 443 198.51.100.8/32",
                 "AlbSecurityGroup -> all 127.0.0.1/32", "AlbSecurityGroup -> 8080 AppSecurityGroup",
                 "AppSecurityGroup <- 8080 AlbSecurityGroup",
                 // 相手の address が決まらない外への通信（IdP・freee・ClamAV の署名・AWS の API）。443 と、使う時だけの mail・proxy の port

@@ -188,7 +188,7 @@ class CloudFormationRulesTest {
     void 全てのassertionが実際に拒む組を持つ() {
         List<String> observed = new ArrayList<>();
         for (Map<String, String> wrong : List.of(with(steady(), "Phase", "Bootstrap", "SchedulerEnabled", "true", "PrivacyTrustAnchorFile",
-                        "/app/privacy-trust/trust.json", "ClamavProxyPort", "3128", "MailEnabled", "true", "FreeeEnabled", "true",
+                        "/app/privacy-trust/trust.json", "ClientCidr2", "0.0.0.0/0", "ClamavProxyPort", "3128", "MailEnabled", "true", "FreeeEnabled", "true",
                         "AlbSubnetB", CfnFixtures.ALB_A, "AppSubnetA", CfnFixtures.ALB_A, "AppSubnetB", CfnFixtures.ALB_A),
                 with(bootstrap(), "Phase", "Steady"))) {
             CfnStack stack = CfnFixtures.app(wrong);
