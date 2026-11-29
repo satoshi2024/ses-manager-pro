@@ -443,3 +443,18 @@
   - **残した約束:** `t_privacy_request.identity_rule_ref`・`due_date`・`scope_snapshot_hash`（key `d06.decision-id` を含む）、`t_privacy_export_package.purge_after`、開示 JSON の `identityRuleRef`、Journal の event の形と V1 の検証、全ての CHECK、hold の gate が開閉と独立に効くこと。
   - **Automated test:** 上の回帰の 3 件のほか、`PrivacyDsarRulesTest`・`PrivacyDsarSettingSourceTest`・`FeatureEnablementPrivacySettingH2Test`・`FeatureEnablementNf07DemoH2Test`（prod の profile の通し）・`PrivacyBusinessDateTest`・`AiExternalSendApprovalRuleContractTest`（NF08 の規則を値で固定）・`FeatureConditionGuideTest`・`ImportCenterEnablementConditionsTest`・`ApprovalValueReadGuardTest` ほか。MySQL は `PrivacyAdministratorOpenRaceMySqlTest`・`PrivacyHoldProjectionReconcilerMySqlTest`（実行は統括の Runner）。
   - **Demo:** dev（DB の源）で privacy-admin の管理者が 3 つの設定を入れ、確認画面の内容を確かめる。prod の profile で 2 単位を開き、hold の開始・本人請求の受付から開示まで通す（未実施）。
+
+- [ ] **ENT-FE-C3b — ENT-FE-C3 の独立 review の指摘の修正**
+  - **依存:** ENT-FE-C3
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14、FE-RQ-011・FE-RQ-013
+  - **Objective:** 管理者の継続性 guard の lock が作る循環待ちを無くし、個人情報の機能の理由・値が全ての管理者に届く経路を塞ぎ、業務の中の人の分離を配備の設定で緩められないようにし、事実と違う説明を直す。
+  - **実装（2026-11-30）:**
+    - lock（P2-1）: guard は、lock した対象に管理者がいる時だけ判定し、世代の行を取る（`AdministratorContinuityGuard#captureLocked` は lock 済みの利用者の行を受け取る。`lockAndCapture` も同じ）。3 つの条件が管理者だけを数えることを実 SQL の試験で固定した。判定できない時の WARN（`PRIVACY_ENABLEMENT_STATE_UNREADABLE`。P3-1）と、契約・説明の文（P3-2・3）。
+    - 監査（P2-2・P3-5）: NF07 の開く・閉じる・設定の変更の理由は「理由は履歴の行にある」の印だけ（正文は追記専用の履歴の行）、`FEATURE_OPENED` に操作の指紋を書かない。起動の log に設定の値を出さない（P3-4）。
+    - 説明（P2-4）: 保存期間の規則が消去に効く・規則が無ければ処分しないという文（4 言語。C1 の `unitImpact.NF07_RETENTION` を含む）を直した。
+    - 解除の規則（P2-5）: 開始者との分離を prod で固定。開始者不明の扱いは残し、起動の WARN と確認画面に出す。
+    - 設定（P3-6〜9）: 表示・入力・警告の取り違え、1 時間単位でない期間の拒否、見えない文字の拒否と NFC。旧い変数 `PRIVACY_DSAR_IDENTITY_RULE_REF` の拒否（P3-10。Java と ps1 の名簿）。
+    - 試験（P2-3・P3-13・14）: 開く操作の競合の MySQL の試験（減らす操作 4 種 × 2 機能）、退社の完了との並行（`PrivacyContinuityLockOrderMySqlTest`）、409・変数の bind、NF07 の開く確認画面の browser の試験。
+  - **企業の手順書に書く事実（P3-11。C4。code は変えない）:** app を 2 つ以上で動かす間は、本人確認の手順書を変えた後の数秒、別の process が前の名称で本人確認を記録し得る。その請求は後の段階で 409 になり、終了の記録と受付け直しが要る（安全側）。手順書は、本人確認を行っていない時間に変える。
+  - **Automated test:** `AdministratorContinuityGuardTest`・`AdministratorContinuityGuardH2Test`・`FeatureEnablementPrivacyAuditApiTest`・`FeaturePrivacyTextTest`・`PrivacyHoldReleaseRulesTest`・`FeatureEnablementSettingScriptTest`（Node.js）・`PrivacyDsarRulesTest`・`FeatureEnablementPrivacySettingH2Test`・`FeatureEnablementProductionValidatorTest`・`FeatureEnablementLegacySettingTest`・`PrivacyEnablementStateReaderH2Test` ほか。MySQL は `PrivacyAdministratorOpenRaceMySqlTest`・`PrivacyContinuityLockOrderMySqlTest`、browser は `FeatureEnablementScreenBrowserTest`（実行は統括の Runner）。
+  - **Demo:** なし（試験の結果。ENT-FE-C3 の Demo に含める）。
