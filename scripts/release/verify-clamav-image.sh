@@ -101,7 +101,7 @@ c="ses-clamav-$id-first"
 start first a bridge
 wait_healthy "$c" 900
 expect '入口（PID 1）の uid が 0 でない' "$(dk exec "$c" sh -c "awk '/^Uid:/ { print (\$2 == 0 ? \"root\" : \"non-root\") }' /proc/1/status")" 'non-root'
-expect 'clamd の uid が 0 でない' "$(dk exec "$c" sh -c "awk '/^Uid:/ { print (\$2 == 0 ? \"root\" : \"non-root\") }' /proc/\$(cat /run/clamav/clamd.pid)/status")" 'non-root'
+expect 'clamd の uid が 0 でない' "$(dk exec "$c" sh -c "awk '/^Uid:/ { print (\$2 == 0 ? \"root\" : \"non-root\") }' /proc/\$(pidof clamd)/status")" 'non-root'
 for path in /var/lib/clamav /run/clamav /var/log/clamav /tmp; do
   expect "$path の owner" "$(dk exec "$c" stat -c '%U:%G' "$path")" 'clamav:clamav'
 done
@@ -151,7 +151,7 @@ grep -qF 'WARN freshclam' "$work/offline.txt" || failed_container "$c" '配布�
 echo 'OK   network が無くても署名が新しければ起動し、WARN を出す'
 
 # 5. clamd が落ちたら container が 1 で終わる（restartPolicy が働く条件）
-dk exec "$c" sh -c 'kill -KILL "$(cat /run/clamav/clamd.pid)"'
+dk exec "$c" sh -c 'kill -KILL "$(pidof clamd)"'
 expect 'clamd を殺した後の container の終了 code' "$(exited "$c" 200)" '1'
 dk rm -v "$c" > /dev/null
 
