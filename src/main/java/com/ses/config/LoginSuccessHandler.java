@@ -7,9 +7,17 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.Authentication;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationSuccessHandler;
+import org.springframework.security.web.context.DelegatingSecurityContextRepository;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -21,6 +29,15 @@ import java.io.IOException;
 @Component
 @RequiredArgsConstructor
 public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(LoginSuccessHandler.class);
+
+    /** 成立させなかったloginの永続sessionを取り消した理由（{@code t_user_session.revoke_reason}）。 */
+    static final String LOGIN_ABORTED = "LOGIN_ABORTED";
+
+    /** 認証filterが認証を置く先（Spring Securityの既定と同じ）。成立させないloginの後始末に使う。 */
+    private static final SecurityContextRepository SECURITY_CONTEXT_REPOSITORY = new DelegatingSecurityContextRepository(
+            new RequestAttributeSecurityContextRepository(), new HttpSessionSecurityContextRepository());
 
     private final AccountLockService accountLockService;
     private final MfaService mfaService;
@@ -57,6 +74,33 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
     @Override
     public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response,
                                         Authentication authentication) throws IOException, ServletException {
+        String targetUrl;
+        try {
+            targetUrl = establishSession(request, authentication);
+        } catch (com.ses.service.security.StaleLoginCredentialException e) {
+            // 照合したパスワードが登録の前に変わっていたlogin（P2-4(a)）。パスワードの誤りと同じ応答にし、成立させない。
+            // 照合は一致しているので失敗回数には数えない。
+            discardSession(request, response, authentication);
+            recordBestEffort(authentication.getName(), 401, "LOGIN_CREDENTIAL_CHANGED");
+            targetUrl = "/login?error";
+        } catch (ServletException | RuntimeException | Error e) {
+            // 完了の途中で失敗したloginのsessionを残さない（fail-closed。A3 micro review N1）。認証filterはこの処理の前に認証を
+            // sessionへ置いており、登録の後・印（bootstrap・初回変更・MFA）の前に失敗すると、応答は500でも、制限されない
+            // 追跡済みのsessionが同じcookieで使えてしまう。
+            discardSession(request, response, authentication);
+            throw e;
+        }
+        clearAuthenticationAttributes(request);
+        getRedirectStrategy().sendRedirect(request, response, targetUrl);
+    }
+
+    /**
+     * 前の主体の印を消し、監査・永続sessionの登録・lockの解除・印（bootstrap・break-glass・初回変更・MFA）までを行う。途中で例外に
+     * なったsessionは、呼出元が使えない状態にする（全ての印を立て終えるまで、このsessionを成立させない）。
+     *
+     * @return 遷移先
+     */
+    private String establishSession(HttpServletRequest request, Authentication authentication) throws ServletException {
         clearAuthenticationScopedAttributes(request);
         boolean breakGlass = authentication instanceof UsernamePasswordAuthenticationToken
                 && oidcSecurityProperties.isBreakGlassUsername(authentication.getName());
@@ -85,12 +129,7 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
                 rejectBreakGlass(request, "bootstrap loginの監査を永続化できません", e);
             }
         }
-        try {
-            persistentSessionService.register(request, authentication);
-        } catch (com.ses.service.security.StaleLoginCredentialException e) {
-            rejectStaleCredential(request, response, authentication);
-            return;
-        }
+        persistentSessionService.register(request, authentication);
         // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）
         accountLockService.onLoginSuccess(authentication.getName());
         syncUnlockedSnapshot(authentication);
@@ -135,23 +174,42 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         if (!breakGlass && !bootstrap && auditLogService != null) {
             auditLogService.record(authentication.getName(), "AUTH", "/login", 200, "LOGIN_SUCCESS", true);
         }
-        clearAuthenticationAttributes(request);
-        getRedirectStrategy().sendRedirect(request, response, targetUrl);
+        return targetUrl;
     }
 
     /**
-     * 照合したパスワードが登録の前に変わっていたloginを、パスワードの誤りと同じ応答で成立させない（P2-4(a)）。認証filterは
-     * この処理の前に認証をsessionへ置いているため、sessionごと破棄する。照合は一致しているので失敗回数には数えない。
+     * 成立させないloginのsessionと認証を、次の要求でも（500のerror dispatchでも）使えない状態にする。まず認証を消し（thread・request・
+     * session）、登録した永続sessionの取り消し（DB。best-effort）を試み、その成否に関わらずsessionを破棄する。どの後始末の失敗も、
+     * 呼出元が投げる元の例外を隠さない。
      */
-    private void rejectStaleCredential(HttpServletRequest request, HttpServletResponse response,
-                                       Authentication authentication) throws IOException {
+    private void discardSession(HttpServletRequest request, HttpServletResponse response, Authentication authentication) {
         jakarta.servlet.http.HttpSession session = request.getSession(false);
-        if (session != null) {
-            session.invalidate();
+        SecurityContext empty = SecurityContextHolder.createEmptyContext();
+        SecurityContextHolder.clearContext();
+        try {
+            // 認証filterが置いた認証を、sessionだけでなくrequestの属性からも消す（error dispatchは同じrequestで読み直す）
+            SECURITY_CONTEXT_REPOSITORY.saveContext(empty, request, response);
+        } catch (RuntimeException e) {
+            log.warn("[login] 成立させないloginの認証を消せません（sessionは破棄します）", e);
         }
-        org.springframework.security.core.context.SecurityContextHolder.clearContext();
-        recordBestEffort(authentication.getName(), 401, "LOGIN_CREDENTIAL_CHANGED");
-        getRedirectStrategy().sendRedirect(request, response, "/login?error");
+        try {
+            persistentSessionService.revokeCurrent(request, authentication, LOGIN_ABORTED);
+        } catch (RuntimeException | Error e) {
+            log.warn("[login] 成立させないloginの永続sessionを取り消せません（cookieのsessionは破棄します）", e);
+        } finally {
+            invalidate(session);
+        }
+    }
+
+    private static void invalidate(jakarta.servlet.http.HttpSession session) {
+        if (session == null) {
+            return;
+        }
+        try {
+            session.invalidate();
+        } catch (IllegalStateException alreadyInvalidated) {
+            log.debug("[login] sessionは既に破棄されています", alreadyInvalidated);
+        }
     }
 
     /**
