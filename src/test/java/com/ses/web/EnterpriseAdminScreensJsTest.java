@@ -79,6 +79,26 @@ class EnterpriseAdminScreensJsTest {
                 """);
     }
 
+    /** P3-9・P2-1: 期間を延ばした後の足りない日、確認の休暇の件数を出す。 */
+    @Test
+    void 休日の画面は休暇への影響と足りない日を示す() throws Exception {
+        run("work-calendar.js", """
+                respond(find('GET', '/api/work-calendars'), {records: [{id: 5, name: 'x', scopeType: 'LEGAL_ENTITY', legalEntityId: 1,
+                    validFrom: '2027-04-01', validTo: '2028-03-31', status: '有効', version: 0}], total: 1, current: 1});
+                fire('#workCalendarTableBody', 'click', {attrs: {'data-id': '5', 'data-action': 'edit'}});
+                fire('#editWorkCalendarSave', 'click');
+                answer = false;
+                respond(find('PUT', '/api/work-calendars/5'), {saved: false, attendanceDays: 0, pendingLeaves: 2,
+                    approvedLeaves: 3, scopeUncovered: true});
+                const text = JSON.stringify(dialogs[dialogs.length - 1]);
+                assert.ok(text.includes('workCalendar.confirm.leave[2|3]'), 'leave counts: ' + text);
+                assert.ok(text.includes('workCalendar.confirm.scopeUncovered'), 'uncovered');
+                fire('#editWorkCalendarSave', 'click');
+                respond(find('PUT', '/api/work-calendars/5'), {saved: true, missingDays: 10});
+                assert.ok(toasts.some(toast => toast.includes('workCalendar.missingDays[10]')), 'missing days: ' + toasts);
+                """);
+    }
+
     /** P3-1: 数えられない理由が分かっている時は「0 名」ではなく理由を出す。 */
     @Test
     void 割当ての画面は人数を数えられない理由を示す() throws Exception {

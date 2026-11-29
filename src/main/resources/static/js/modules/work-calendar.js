@@ -303,9 +303,12 @@
             validFrom: $('#editValidFrom').val() || null,
             validTo: $('#editValidTo').val() || null,
             version: editing.version
-        }, function () {
+        }, function (result) {
             bootstrap.Modal.getOrCreateInstance(document.getElementById('workCalendarEditModal')).hide();
             Toast.success(t('workCalendar.saved'));
+            if (result.missingDays > 0) {
+                Toast.warning(SES.i18n.t('workCalendar.missingDays', [result.missingDays]));
+            }
             load(currentPage);
         });
     }

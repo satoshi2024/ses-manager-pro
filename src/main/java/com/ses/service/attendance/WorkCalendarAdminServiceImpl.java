@@ -234,6 +234,8 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         current.setValidFrom(request.validFrom());
         current.setValidTo(request.validTo());
         audit("WORK_CALENDAR_UPDATED", current, before, state(current) + impactState(impact));
+        impact.setMissingDays(ChronoUnit.DAYS.between(request.validFrom(), request.validTo()) + 1
+                - adminMapper.countDaysBetween(id, request.validFrom(), request.validTo()));
         return saved(impact, patch.getVersion(), 0);
     }
 

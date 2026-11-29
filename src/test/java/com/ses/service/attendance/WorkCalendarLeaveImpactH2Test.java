@@ -22,9 +22,9 @@ import java.time.LocalDate;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * ENT-UI-B P2-1・P2-2: 休日の設定の変更が休暇に及ぼす影響。休暇の分数は承認・取消の時に休日の表から計算するため、変わる日に
+ * ENT-UI-B P2-1・P2-2・P3-9: 休日の設定の変更が休暇に及ぼす影響。休暇の分数は承認・取消の時に休日の表から計算するため、変わる日に
  * 申請中・承認済みの休暇があれば、登録・有効化・無効化・期間の変更を含めて確認を求め、確認が無ければ何も書かない。全社の表には、
- * 同じ期間の法人の表（お問い合わせの期限はそちらを使う）を示す。
+ * 同じ期間の法人の表（お問い合わせの期限はそちらを使う）を示す。期間を延ばした時は足りない日の件数を返す。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -147,6 +147,15 @@ class WorkCalendarLeaveImpactH2Test {
         assertThat(update(today.plusDays(1).toString(), today.plusDays(5).toString(), 0, null)
                 .path("scopeUncovered").asBoolean()).isTrue();
         assertThat(update(today.toString(), today.plusDays(5).toString(), 0, null).path("saved").asBoolean()).isTrue();
+    }
+
+    @Test
+    void 期間を延ばすと足りない日の件数を返す() throws Exception {
+        JsonNode extended = update("2027-04-01", "2028-04-10", 0, null);
+
+        assertThat(extended.path("saved").asBoolean()).isTrue();
+        assertThat(extended.path("missingDays").asLong()).isEqualTo(10);
+        assertThat(update("2027-04-01", "2028-03-31", 1, null).path("missingDays").asLong()).isZero();
     }
 
     @Test

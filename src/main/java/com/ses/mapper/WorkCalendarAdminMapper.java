@@ -66,6 +66,11 @@ public interface WorkCalendarAdminMapper {
             """)
     List<WorkCalendarDayCount> countDays(@Param("ids") List<Long> ids);
 
+    /** 期間の中の、登録済みの日の件数。 */
+    @Select("SELECT COUNT(*) FROM m_work_calendar_day WHERE calendar_id = #{calendarId} "
+            + "AND calendar_date >= #{from} AND calendar_date <= #{to}")
+    long countDaysBetween(@Param("calendarId") Long calendarId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
     /** この暦で計算済みの勤怠の日数。 */
     @Select("SELECT COUNT(*) FROM t_employee_attendance WHERE work_calendar_id = #{calendarId} AND deleted_flag = 0")
     long countAttendance(@Param("calendarId") Long calendarId);
