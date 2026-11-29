@@ -6,9 +6,14 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.entity.IdentityProvider;
+import com.ses.featureenablement.FeatureEnablementTestSnapshots;
+import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
+import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
+import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import com.ses.mapper.IdentityProviderMapper;
 import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
+import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
 import com.ses.privacy.production.provider.PrivacyRecord;
 import com.ses.privacy.production.provider.PrivacySubjectRef;
 import com.ses.privacy.production.provider.PrivacySubjectType;
@@ -17,7 +22,6 @@ import com.ses.privacy.production.provider.ProviderDataElement;
 import com.ses.privacy.production.provider.ProviderTable;
 import com.ses.privacy.production.provider.SubjectLink;
 import com.ses.privacy.production.retention.catalog.SubjectAttribution;
-import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -95,12 +99,12 @@ class PrivacyProductionConfigurationValidatorTest {
     // ---------------------------------------------------------------- flag OFF
 
     @Test
-    void flagが全てOFFなら承認設定もDBも見ずに起動を止めない() {
+    void flagが全てOFFならDBを見ずに起動を止めない() {
         PermissionGroupMapper groups = mock(PermissionGroupMapper.class);
         UserPermissionGroupMapper members = mock(UserPermissionGroupMapper.class);
         IdentityProviderMapper providers = mock(IdentityProviderMapper.class);
         PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(
-                flags(false, false), new PrivacyApprovalProperties(), oidc(), groups, members, providers, CLOCK);
+                flags(false, false), oidc(), groups, members, providers, null);
 
         assertDoesNotThrow(validator::validate);
         assertDoesNotThrow(validator::afterSingletonsInstantiated);
@@ -110,146 +114,35 @@ class PrivacyProductionConfigurationValidatorTest {
     // ---------------------------------------------------------------- flag ON
 
     @Test
-    void 束縛とprivacy_admin2名が揃えば起動を受理する() {
+    void 署名が1件も無くてもprivacy_admin2名が揃えば条件を満たす() {
         member(admin("nf07b-ops-d"), privacyAdminGroupId);
         member(admin("nf07b-ops-e"), privacyAdminGroupId);
 
-        assertDoesNotThrow(validator(approval())::validate);
-        assertDoesNotThrow(validator(approval())::afterSingletonsInstantiated);
+        assertDoesNotThrow(validator()::validate);
+        assertDoesNotThrow(validator()::afterSingletonsInstantiated);
+        assertTrue(validator().report().satisfied(), () -> validator().report().message());
     }
 
+    /** 起動は止めず（log だけ）、条件を満たさないことを固定のコードで WARN に出す（username・設定値は出さない）。 */
     @Test
-    void 決定ID束縛が未設定なら開放の条件を満たさず欠けた項目を固定コードで列挙する() {
-        twoPrivacyAdmins();
+    void 条件を満たさなければ起動を止めずに固定コードのWARNを出す() {
+        member(admin("nf07b-ops-d"), privacyAdminGroupId);
 
-        IllegalStateException error = blocked(validator(new PrivacyApprovalProperties()));
-
-        assertContainsAll(error, "privacy.retention.enabled", "decisionBinding.tenantId.missing",
-                "decisionBinding.capabilities.missing", "decisionBinding.approvalDigest.missing");
-    }
-
-    @Test
-    void 必要な束縛項目が1つでも欠ければそれぞれの欠落コードで開放の条件を満たさない() {
-        twoPrivacyAdmins();
-        List<String> fields = List.of("tenantId", "capabilities", "approvalDigest",
-                "d01.decisionId", "d01.signedOn", "d01.expiresOn", "d09.decisionId", "d09.signedOn", "d09.expiresOn");
-        for (String field : fields) {
-            PrivacyApprovalProperties approval = approval();
-            clear(approval, field);
-
-            IllegalStateException error = blocked(validator(approval));
-
-            assertContainsAll(error, "decisionBinding." + field + ".missing");
-        }
-    }
-
-    // ---------------------------------------------------------------- 時間要因（NF06・NF08 と同じく起動は止めない）
-
-    @Test
-    void 決定の失効日以降は起動を止めずNF07を閉じたままWARNを出す() {
-        twoPrivacyAdmins();
-        PrivacyApprovalProperties expired = approval();
-        expired.getD09().setSignedOn("2025-11-15");
-        expired.getD09().setExpiresOn("2026-11-14");
-        expired.setApprovalDigest(PrivacyDecisionBinding.computeDigest(expired));
-
-        List<ILoggingEvent> warnings = captureWarnings(() -> assertDoesNotThrow(validator(expired)::validate));
+        List<ILoggingEvent> warnings = captureWarnings(() -> assertDoesNotThrow(validator()::validate));
 
         assertTrue(warnings.stream().anyMatch(event -> event.getFormattedMessage().contains(
                         PrivacyProductionConfigurationValidator.LOG_CODE_STOPPED)
-                        && event.getFormattedMessage().contains("decisionBinding.d09.expiresOn.expired")),
+                        && event.getFormattedMessage().contains("privacyAdmins.insufficient[current=1;required=2]")),
                 "起動時にWARNを出す");
-        assertTrue(warnings.stream().noneMatch(event -> event.getFormattedMessage().contains("D09-NF07")),
-                "決定IDをWARNへ出さない");
-        assertFalse(monitor(expired).satisfied(), "入口はOFFと同じ扱い");
-    }
-
-    @Test
-    void 署名日前の決定は起動を止めずNF07を閉じたままWARNを出す() {
-        twoPrivacyAdmins();
-        PrivacyApprovalProperties notYet = approval();
-        notYet.getD09().setSignedOn("2026-11-15");
-        notYet.setApprovalDigest(PrivacyDecisionBinding.computeDigest(notYet));
-
-        List<ILoggingEvent> warnings = captureWarnings(() -> assertDoesNotThrow(validator(notYet)::validate));
-
-        assertTrue(warnings.stream().anyMatch(event -> event.getFormattedMessage().contains(
-                        PrivacyProductionConfigurationValidator.LOG_CODE_STOPPED)
-                        && event.getFormattedMessage().contains("decisionBinding.d09.signedOn.future")));
-        assertFalse(monitor(notYet).satisfied(), "入口はOFFと同じ扱い");
-    }
-
-    @Test
-    void 失効と構造的な不足が同時なら開放の条件を満たさない() {
-        twoPrivacyAdmins();
-        PrivacyApprovalProperties expiredAndTampered = approval();
-        expiredAndTampered.getD09().setSignedOn("2025-11-15");
-        expiredAndTampered.getD09().setExpiresOn("2026-11-14");
-        expiredAndTampered.setApprovalDigest(PrivacyDecisionBinding.computeDigest(expiredAndTampered));
-        expiredAndTampered.getD01().setDecisionId("D01-NF07-2026-7777");
-
-        IllegalStateException tampered = blocked(validator(expiredAndTampered));
-        assertContainsAll(tampered, "decisionBinding." + PrivacyDecisionBinding.VIOLATION_DIGEST_MISMATCH,
-                "decisionBinding.d09.expiresOn.expired");
-
-        PrivacyApprovalProperties expired = approval();
-        expired.getD09().setSignedOn("2025-11-15");
-        expired.getD09().setExpiresOn("2026-11-14");
-        expired.setApprovalDigest(PrivacyDecisionBinding.computeDigest(expired));
-        // privacy-admin の条件は時間要因と同時でも起動を止める（mapperは0件・空・providerなしを返す）
-        IllegalStateException noAdmins = blocked(new PrivacyProductionConfigurationValidator(flags(true, false), expired, oidc(Set.of()),
-                        mock(PermissionGroupMapper.class), mock(UserPermissionGroupMapper.class),
-                        mock(IdentityProviderMapper.class), CLOCK));
-        assertContainsAll(noAdmins, "privacyAdminGroup.notGrantingPrivacy", "privacyAdmins.oidcProviderUnavailable",
-                "decisionBinding.d09.expiresOn.expired");
-    }
-
-    @Test
-    void ONのcapabilityが承認capabilityに無ければ開放の条件を満たさない() {
-        twoPrivacyAdmins();
-        PrivacyApprovalProperties dsarOnly = approval();
-        dsarOnly.setCapabilities(new ArrayList<>(List.of("dsar")));
-        dsarOnly.getD06().setDecisionId("D06-NF07-2026-0006");
-        dsarOnly.getD06().setSignedOn("2026-11-05");
-        dsarOnly.getD06().setExpiresOn("2027-11-04");
-        dsarOnly.setApprovalDigest(PrivacyDecisionBinding.computeDigest(dsarOnly));
-
-        IllegalStateException error = blocked(validator(dsarOnly));
-
-        assertContainsAll(error, "decisionBinding.capabilities.retention.notApproved");
-    }
-
-    @Test
-    void 承認tenantが設定tenantと異なれば開放の条件を満たさない() {
-        twoPrivacyAdmins();
-        PrivacyApprovalProperties otherTenant = approval();
-        otherTenant.setTenantId("default");
-        otherTenant.setApprovalDigest(PrivacyDecisionBinding.computeDigest(otherTenant));
-
-        IllegalStateException error = blocked(validator(otherTenant));
-
-        assertContainsAll(error, "decisionBinding.tenantId.mismatch");
-    }
-
-    @Test
-    void digestを改竄した束縛は開放の条件を満たさず設定値を出さない() {
-        twoPrivacyAdmins();
-        PrivacyApprovalProperties tampered = approval();
-        tampered.getD01().setDecisionId("D01-NF07-2026-7777");
-
-        IllegalStateException error = blocked(validator(tampered));
-
-        assertContainsAll(error, "decisionBinding." + PrivacyDecisionBinding.VIOLATION_DIGEST_MISMATCH);
-        assertFalse(error.getMessage().contains("D01-NF07-2026-7777"), "決定IDを出さない");
-        assertFalse(error.getMessage().contains(tampered.getApprovalDigest()), "digestを出さない");
-        assertFalse(error.getMessage().contains("nf07b-"), "usernameを出さない");
+        assertTrue(warnings.stream().noneMatch(event -> event.getFormattedMessage().contains("nf07b-ops")),
+                "usernameをWARNへ出さない");
     }
 
     @Test
     void privacy_adminが1名だけなら開放の条件を満たさない() {
         member(admin("nf07b-ops-d"), privacyAdminGroupId);
 
-        IllegalStateException error = blocked(validator(approval()));
+        IllegalStateException error = blocked(validator());
 
         assertContainsAll(error, "privacyAdmins.insufficient[current=1;required=2]");
         assertFalse(error.getMessage().contains("nf07b-ops-d"), "usernameを出さない");
@@ -277,7 +170,7 @@ class PrivacyProductionConfigurationValidatorTest {
                 LocalDateTime.of(2026, 11, 14, 12, 30), locked);
         member(locked, privacyAdminGroupId);
 
-        assertDoesNotThrow(validator(approval())::validate);
+        assertDoesNotThrow(validator()::validate);
     }
 
     @Test
@@ -308,7 +201,7 @@ class PrivacyProductionConfigurationValidatorTest {
         twoPrivacyAdmins();
         jdbcTemplate.update("UPDATE m_identity_provider SET enabled = 0 WHERE id = ?", providerId);
 
-        IllegalStateException disabled = blocked(validator(approval()));
+        IllegalStateException disabled = blocked(validator());
 
         assertContainsAll(disabled, "privacyAdmins.oidcProviderUnavailable");
         assertFalse(disabled.getMessage().contains("privacyAdmins.insufficient"), "人数は数えない");
@@ -320,8 +213,8 @@ class PrivacyProductionConfigurationValidatorTest {
         OidcSecurityProperties withoutIssuer = oidc(Set.of());
         withoutIssuer.setIssuerUri(" ");
 
-        IllegalStateException error = blocked(new PrivacyProductionConfigurationValidator(flags(true, false), approval(), withoutIssuer,
-                        permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, CLOCK));
+        IllegalStateException error = blocked(new PrivacyProductionConfigurationValidator(flags(true, false), withoutIssuer,
+                        permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, null));
 
         assertContainsAll(error, "privacyAdmins.oidcProviderUnavailable");
     }
@@ -343,7 +236,7 @@ class PrivacyProductionConfigurationValidatorTest {
         member(admin("nf07b-ops-d"), privacyAdminGroupId);
         member(admin("nf07b-bg-second"), privacyAdminGroupId);
 
-        IllegalStateException error = blocked(validator(approval(), Set.of(" NF07B-BG-Second ")));
+        IllegalStateException error = blocked(validator(Set.of(" NF07B-BG-Second ")));
 
         assertContainsAll(error, "privacyAdmins.insufficient[current=1;required=2]");
     }
@@ -379,7 +272,7 @@ class PrivacyProductionConfigurationValidatorTest {
         member(both, roleAdminGroupId);
         member(admin("nf07b-bg-second"), privacyAdminGroupId);
 
-        IllegalStateException error = blocked(validator(approval(), Set.of("admin", "nf07b-bg-second")));
+        IllegalStateException error = blocked(validator(Set.of("admin", "nf07b-bg-second")));
 
         assertContainsAll(error, "privacyAdmins.insufficient[current=1;required=2]");
     }
@@ -390,7 +283,7 @@ class PrivacyProductionConfigurationValidatorTest {
         jdbcTemplate.update("UPDATE t_permission_group_action SET deleted_flag = 1 WHERE group_id = ? AND action_key = ?",
                 privacyAdminGroupId, "privacy.*");
 
-        IllegalStateException error = blocked(validator(approval()));
+        IllegalStateException error = blocked(validator());
 
         assertContainsAll(error, "privacyAdminGroup.notGrantingPrivacy");
     }
@@ -400,7 +293,7 @@ class PrivacyProductionConfigurationValidatorTest {
         twoPrivacyAdmins();
         deny(privacyAdminGroupId, "privacy.policy.view");
 
-        IllegalStateException error = blocked(validator(approval()));
+        IllegalStateException error = blocked(validator());
 
         assertContainsAll(error, "privacyAdminGroup.notGrantingPrivacy");
     }
@@ -410,7 +303,7 @@ class PrivacyProductionConfigurationValidatorTest {
         twoPrivacyAdmins();
         jdbcTemplate.update("UPDATE m_permission_group SET enabled = 0 WHERE id = ?", privacyAdminGroupId);
 
-        IllegalStateException error = blocked(validator(approval()));
+        IllegalStateException error = blocked(validator());
 
         assertContainsAll(error, "privacyAdminGroup.notGrantingPrivacy", "privacyAdmins.insufficient[current=0;required=2]");
     }
@@ -423,7 +316,7 @@ class PrivacyProductionConfigurationValidatorTest {
         long narrow = insertGroup("custom-policy-viewer", 1);
         allow(narrow, "privacy.policy.view");
 
-        IllegalStateException error = blocked(validator(approval()));
+        IllegalStateException error = blocked(validator());
 
         assertContainsAll(error, "privacyAllow.outsidePrivacyAdmin[custom-policy-viewer;custom-privacy-copy]");
     }
@@ -441,53 +334,67 @@ class PrivacyProductionConfigurationValidatorTest {
         long similar = insertGroup("custom-privacy-like", 1);
         allow(similar, "privacy-retention.view");
 
-        assertDoesNotThrow(validator(approval())::validate);
+        assertDoesNotThrow(validator()::validate);
     }
 
-    /**
-     * NF07-A2b: dsar の起動時検査は実検査（§5.1）。D-01・D-06・D-09 の束縛、期限規則、package の最長保存期間、F2 provider 1件以上が
-     * 揃えば ON で起動し、どれかが欠ければ固定コードで起動を止める（以前の {@code dsar.prerequisitesNotImplemented} は返さない）。
-     */
+    /** NF07-A2b・ENT-FE-C3: dsar の検査は、画面で管理者が入れる3つの設定と F2 provider 1件以上。署名の登録は要らない。 */
     @Test
-    void dsarは束縛と期限規則とpackage保存期間とF2_providerが揃えばONで起動する() {
+    void dsarは期限日数と開示の保存期間と手順書とF2_providerが揃えば条件を満たす() {
         twoPrivacyAdmins();
-        PrivacyFeatureProperties flags = dsarFlags(30, Duration.ofDays(30));
+        PrivacyProductionConfigurationValidator validator =
+                dsarValidator(dsarFlags(30, Duration.ofDays(30)), registryWithProvider());
 
-        assertDoesNotThrow(dsarValidator(flags, dsarApproval(), registryWithProvider())::validate);
+        assertDoesNotThrow(validator::validate);
+        assertTrue(validator.report().satisfied(), () -> validator.report().message());
     }
 
     @Test
-    void dsarは期限規則とpackage保存期間とF2_providerのどれかが欠ければそれぞれの固定コードで開放の条件を満たさない() {
+    void dsarは設定とF2_providerのどれかが欠ければそれぞれの固定コードで開放の条件を満たさない() {
         twoPrivacyAdmins();
-        PrivacyApprovalProperties approval = dsarApproval();
 
-        IllegalStateException missingAll = blocked(dsarValidator(dsarFlags(null, null), approval, new ProductionPrivacyProviderRegistry(List.of())));
+        PrivacyFeatureProperties none = dsarFlags(null, null);
+        none.getDsar().setIdentityRuleRef(null);
+        IllegalStateException missingAll = blocked(dsarValidator(none, new ProductionPrivacyProviderRegistry(List.of())));
         assertContainsAll(missingAll, "privacy.dsar.enabled", "dsar.dueDaysUnset", "dsar.packageMaxAgeUnset",
-                "dsar.providersUnregistered");
-        assertFalse(missingAll.getMessage().contains("prerequisitesNotImplemented"));
-        assertFalse(missingAll.getMessage().contains("decisionBinding."), "束縛自体は揃っている");
+                "dsar.identityRuleUnset", "dsar.providersUnregistered");
+        assertFalse(missingAll.getMessage().contains("decisionBinding."), "決定の束縛は条件ではない");
 
-        IllegalStateException outOfRange = blocked(dsarValidator(dsarFlags(367, Duration.ofMinutes(30)), approval, registryWithProvider()));
-        assertContainsAll(outOfRange, "dsar.dueDaysUnset", "dsar.packageMaxAgeUnset");
+        PrivacyFeatureProperties invalid = dsarFlags(367, Duration.ofMinutes(30));
+        invalid.getDsar().setIdentityRuleRef("手順書 TBD");
+        IllegalStateException outOfRange = blocked(dsarValidator(invalid, registryWithProvider()));
+        assertContainsAll(outOfRange, "dsar.dueDaysUnset", "dsar.packageMaxAgeUnset", "dsar.identityRuleUnset");
         assertFalse(outOfRange.getMessage().contains("dsar.providersUnregistered"));
+        assertFalse(outOfRange.getMessage().contains("手順書"), "設定の値を出さない");
 
-        IllegalStateException withoutRegistry = blocked(new PrivacyProductionConfigurationValidator(dsarFlags(30, Duration.ofDays(30)), approval, oidc(Set.of()),
-                        permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, CLOCK));
+        IllegalStateException withoutRegistry = blocked(dsarValidator(dsarFlags(30, Duration.ofDays(30)), null));
         assertContainsAll(withoutRegistry, "dsar.providersUnregistered");
     }
 
+    /** 評価器は渡された snapshot の設定で判定する（書込みの transaction の中では読み直した値）。 */
     @Test
-    void dsarはD06の決定ID束縛が欠ければ他の前提が揃っても開放の条件を満たさない() {
+    void 評価器はDBの源では渡されたsnapshotの設定で本人請求の条件を判定する() {
         twoPrivacyAdmins();
-        PrivacyApprovalProperties withoutD06 = dsarApproval();
-        withoutD06.getD06().setDecisionId(" ");
-        withoutD06.setApprovalDigest(PrivacyDecisionBinding.computeDigest(withoutD06));
+        FeatureEnablementSnapshotHolder holder = mock(FeatureEnablementSnapshotHolder.class);
+        PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(
+                mock(FeatureEnablementStateSource.class), new PrivacyDsarSettingSource.Database(holder),
+                oidc(Set.of("admin", "bg-second")), permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper,
+                registryWithProvider());
+        FeatureEnablementTestSnapshots.Builder builder = FeatureEnablementTestSnapshots.builder(CLOCK.instant());
+        assertEquals(List.of("dsar.dueDaysUnset", "dsar.packageMaxAgeUnset", "dsar.identityRuleUnset"),
+                dsarCodes(validator, builder.build()));
+        builder.setting(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "30")
+                .setting(FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE, "12h");
+        assertEquals(List.of("dsar.identityRuleUnset"), dsarCodes(validator, builder.build()));
+        builder.setting(FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE, "本人確認手順書 第3版");
+        assertEquals(List.of("dsar.prerequisites"), dsarCodes(validator, builder.build()));
+        verifyNoInteractions(holder);
+    }
 
-        IllegalStateException error = blocked(dsarValidator(dsarFlags(30, Duration.ofDays(30)), withoutD06, registryWithProvider()));
-
-        assertContainsAll(error, "privacy.dsar.enabled", "decisionBinding.");
-        assertTrue(PrivacyDecisionBinding.requiredDecisions(PrivacyAccessGuard.Capability.DSAR)
-                .contains(PrivacyDecisionBinding.Decision.D06), "DSAR は D-06 の束縛を要する");
+    private static List<String> dsarCodes(PrivacyProductionConfigurationValidator validator,
+                                          com.ses.featureenablement.state.FeatureEnablementSnapshot snapshot) {
+        return validator.evaluate(com.ses.config.feature.Feature.NF07_DSAR, context(snapshot)).stream()
+                .map(com.ses.featureenablement.condition.FeatureConditionCheck::code)
+                .filter(code -> code.startsWith("dsar.")).toList();
     }
 
     @Test
@@ -505,7 +412,7 @@ class PrivacyProductionConfigurationValidatorTest {
         when(members.selectEffectivePrivacyAdminUsernames(any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("secret-sql-3"));
         PrivacyProductionConfigurationValidator validator = new PrivacyProductionConfigurationValidator(
-                flags(true, false), approval(), oidc(Set.of()), groups, members, providers, CLOCK);
+                flags(true, false), oidc(Set.of()), groups, members, providers, null);
 
         IllegalStateException error = blocked(validator);
 
@@ -516,9 +423,8 @@ class PrivacyProductionConfigurationValidatorTest {
         IdentityProviderMapper brokenProviders = mock(IdentityProviderMapper.class);
         when(brokenProviders.selectEnabledByTenantAndIssuer(any(), any()))
                 .thenThrow(new IllegalStateException("secret-sql-4"));
-        IllegalStateException providerError = blocked(new PrivacyProductionConfigurationValidator(flags(true, false), approval(), oidc(Set.of()),
-                        mock(PermissionGroupMapper.class), mock(UserPermissionGroupMapper.class),
-                        brokenProviders, CLOCK));
+        IllegalStateException providerError = blocked(new PrivacyProductionConfigurationValidator(flags(true, false), oidc(Set.of()),
+                        mock(PermissionGroupMapper.class), mock(UserPermissionGroupMapper.class), brokenProviders, null));
         assertContainsAll(providerError, "privacyAdmins.unverifiable");
         assertFalse(providerError.getMessage().contains("secret-sql"), "例外の本文を出さない");
     }
@@ -544,11 +450,6 @@ class PrivacyProductionConfigurationValidatorTest {
         return appender.list.stream().filter(event -> event.getLevel() == Level.WARN).toList();
     }
 
-    /** 起動後の入口の判定（PrivacyDecisionWindowMonitor）を同じ設定・同じ時刻で作る。 */
-    private static PrivacyDecisionWindowMonitor monitor(PrivacyApprovalProperties approval) {
-        return new PrivacyDecisionWindowMonitor(flags(true, false), approval, oidc(), CLOCK, (MeterRegistry) null);
-    }
-
     // ---------------------------------------------------------------- 管理者の継続性guard（RB-ADMIN-GUARD）
 
     @Test
@@ -557,13 +458,13 @@ class PrivacyProductionConfigurationValidatorTest {
         member(first, privacyAdminGroupId);
         member(admin("nf07b-ops-e"), privacyAdminGroupId);
         PrivacyProductionConfigurationValidator flagsOff = new PrivacyProductionConfigurationValidator(
-                flags(false, false), approval(), oidc(Set.of("admin", "bg-second")), permissionGroupMapper,
-                userPermissionGroupMapper, identityProviderMapper, CLOCK);
+                flags(false, false), oidc(Set.of("admin", "bg-second")), permissionGroupMapper,
+                userPermissionGroupMapper, identityProviderMapper, null);
 
         org.junit.jupiter.api.Assertions.assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(
                         com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2, 2, true)),
                 flagsOff.checkAdministratorConditions());
-        assertDoesNotThrow(validator(approval())::validate);
+        assertDoesNotThrow(validator()::validate);
 
         jdbcTemplate.update("UPDATE t_user_permission_group SET deleted_flag = 1 WHERE user_id = ? AND group_id = ?",
                 first, privacyAdminGroupId);
@@ -585,10 +486,10 @@ class PrivacyProductionConfigurationValidatorTest {
                 com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2);
 
         for (PrivacyProductionConfigurationValidator broken : List.of(
-                new PrivacyProductionConfigurationValidator(flags(true, false), approval(), oidc(Set.of()),
-                        permissionGroupMapper, brokenMembers, identityProviderMapper, CLOCK),
-                new PrivacyProductionConfigurationValidator(flags(true, false), approval(), oidc(Set.of()),
-                        permissionGroupMapper, userPermissionGroupMapper, brokenProviders, CLOCK))) {
+                new PrivacyProductionConfigurationValidator(flags(true, false), oidc(Set.of()),
+                        permissionGroupMapper, brokenMembers, identityProviderMapper, null),
+                new PrivacyProductionConfigurationValidator(flags(true, false), oidc(Set.of()),
+                        permissionGroupMapper, userPermissionGroupMapper, brokenProviders, null))) {
             org.junit.jupiter.api.Assertions.assertEquals(List.of(unverifiable), broken.checkAdministratorConditions());
             // 起動時の検査でも privacyAdmins.unverifiable（評価できない類。起動は止めない。FE-C05）。
             assertContainsAll(blocked(broken), "privacyAdmins.unverifiable");
@@ -598,8 +499,8 @@ class PrivacyProductionConfigurationValidatorTest {
         OidcSecurityProperties issuerUnset = oidc(Set.of());
         issuerUnset.setIssuerUri(" ");
         PrivacyProductionConfigurationValidator withoutIssuer = new PrivacyProductionConfigurationValidator(
-                flags(false, false), approval(), issuerUnset, permissionGroupMapper, userPermissionGroupMapper,
-                identityProviderMapper, CLOCK);
+                flags(false, false), issuerUnset, permissionGroupMapper, userPermissionGroupMapper,
+                identityProviderMapper, null);
         org.junit.jupiter.api.Assertions.assertEquals(List.of(com.ses.config.AdministratorConditionCheck.evaluated(
                         com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 0, 2, false)),
                 withoutIssuer.checkAdministratorConditions());
@@ -611,9 +512,7 @@ class PrivacyProductionConfigurationValidatorTest {
     @Test
     void 評価器の違反codeは起動時検査と同じで照会の失敗は評価できない類になる() {
         member(admin("nf07b-ops-d"), privacyAdminGroupId);
-        PrivacyApprovalProperties tampered = approval();
-        tampered.getD01().setDecisionId("D01-NF07-2026-7777");
-        PrivacyProductionConfigurationValidator validator = validator(tampered);
+        PrivacyProductionConfigurationValidator validator = validator();
         List<String> startup = validator.report().violations();
 
         List<com.ses.featureenablement.condition.FeatureConditionCheck> checks =
@@ -630,8 +529,7 @@ class PrivacyProductionConfigurationValidatorTest {
         when(broken.selectEffectivePrivacyAdminUsernames(any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("secret-sql-7"));
         PrivacyProductionConfigurationValidator unverifiable = new PrivacyProductionConfigurationValidator(
-                flags(true, false), approval(), oidc(Set.of()), permissionGroupMapper, broken, identityProviderMapper,
-                CLOCK);
+                flags(true, false), oidc(Set.of()), permissionGroupMapper, broken, identityProviderMapper, null);
         com.ses.featureenablement.condition.FeatureEvaluation evaluation =
                 new com.ses.featureenablement.condition.FeatureConditionRegistry(
                         com.ses.featureenablement.catalog.FeatureEnablementCatalog.standard(), List.of(unverifiable))
@@ -641,34 +539,25 @@ class PrivacyProductionConfigurationValidatorTest {
                 "privacyAdmins.unverifiable は評価できない類");
     }
 
-    /** review P1-2: D-06 の失効は DSAR の評価だけを不成立（時間要因）にし、保持・保全の束縛は成り立つ。 */
+    /** 署名（決定の束縛）の条件を1つも出さない（登録が無くても足りないとは言わない。ENT-FE-C3）。 */
     @Test
-    void 評価器はD06の失効をDSARだけの時間要因の不成立にする() {
+    void 評価器は署名の条件を1つも出さない() {
         twoPrivacyAdmins();
-        PrivacyApprovalProperties shortD06 = dsarApproval();
-        shortD06.getD06().setSignedOn("2025-11-14");
-        shortD06.getD06().setExpiresOn("2026-11-14");
-        shortD06.setApprovalDigest(PrivacyDecisionBinding.computeDigest(shortD06));
-        PrivacyProductionConfigurationValidator validator = dsarValidator(dsarFlags(30, Duration.ofDays(30)), shortD06,
-                registryWithProvider());
-
-        List<com.ses.featureenablement.condition.FeatureConditionCheck> dsar =
-                validator.evaluate(com.ses.config.feature.Feature.NF07_DSAR, context());
-        List<com.ses.featureenablement.condition.FeatureConditionCheck> retention =
-                validator.evaluate(com.ses.config.feature.Feature.NF07_RETENTION, context());
-
-        assertTrue(dsar.stream().anyMatch(check -> check.code().equals("decisionBinding.d06.expiresOn.expired")
-                && check.temporal()));
-        assertTrue(retention.stream().anyMatch(check -> check.code().equals("decisionBinding.valid") && check.passing()),
-                "保持・保全は D-06 の失効で閉じない");
-        assertTrue(retention.stream().noneMatch(check -> check.code().startsWith("decisionBinding.d06")));
+        for (com.ses.config.feature.Feature feature : List.of(com.ses.config.feature.Feature.NF07_RETENTION,
+                com.ses.config.feature.Feature.NF07_DSAR)) {
+            List<com.ses.featureenablement.condition.FeatureConditionCheck> checks =
+                    dsarValidator(dsarFlags(30, Duration.ofDays(30)), registryWithProvider()).evaluate(feature, context());
+            assertTrue(checks.stream().noneMatch(check -> check.code().startsWith("decisionBinding.")
+                    || check.code().startsWith("signoff.")), feature.name());
+            assertTrue(checks.stream().anyMatch(check -> check.code().equals("privacyAdmins.valid")), feature.name());
+        }
     }
 
     /** J-17（design §14）: NF07 を DB で管理する間、閉じていて未決の申請も無ければ privacy-admin の人数を判定しない。 */
     @Test
     void 継続性guard向けの判定はNF07が閉じていれば判定せず開いていれば判定し読めなければ確認できない() {
         twoPrivacyAdmins();
-        PrivacyProductionConfigurationValidator validator = validator(approval());
+        PrivacyProductionConfigurationValidator validator = validator();
         PrivacyEnablementStateReader reader = mock(PrivacyEnablementStateReader.class);
         validator.setEnablementStateReader(reader);
         com.ses.config.AdministratorConditionCheck.Condition condition =
@@ -689,9 +578,13 @@ class PrivacyProductionConfigurationValidatorTest {
     }
 
     private static com.ses.featureenablement.condition.FeatureEvaluationContext context() {
+        return context(FeatureEnablementTestSnapshots.builder(CLOCK.instant()).build());
+    }
+
+    private static com.ses.featureenablement.condition.FeatureEvaluationContext context(
+            com.ses.featureenablement.state.FeatureEnablementSnapshot snapshot) {
         return new com.ses.featureenablement.condition.FeatureEvaluationContext("default",
-                PrivacyDecisionBinding.businessDate(CLOCK), CLOCK,
-                com.ses.featureenablement.FeatureEnablementTestSnapshots.builder(CLOCK.instant()).build(),
+                PrivacyBusinessDate.businessDate(CLOCK), CLOCK, snapshot,
                 com.ses.featureenablement.condition.FeatureEvaluationContext.Purpose.PERIODIC, Set.of(), false);
     }
     private void twoPrivacyAdmins() {
@@ -700,7 +593,7 @@ class PrivacyProductionConfigurationValidatorTest {
     }
 
     private void assertInsufficient(int current) {
-        IllegalStateException error = blocked(validator(approval()));
+        IllegalStateException error = blocked(validator());
         assertContainsAll(error, "privacyAdmins.insufficient[current=" + current + ";required=2]");
     }
 
@@ -721,21 +614,19 @@ class PrivacyProductionConfigurationValidatorTest {
         }
     }
 
-    private PrivacyProductionConfigurationValidator validator(PrivacyApprovalProperties approval) {
-        return validator(approval, Set.of("admin", "bg-second"));
+    private PrivacyProductionConfigurationValidator validator() {
+        return validator(Set.of("admin", "bg-second"));
     }
 
-    private PrivacyProductionConfigurationValidator validator(PrivacyApprovalProperties approval,
-                                                              Set<String> breakGlassUsernames) {
-        return new PrivacyProductionConfigurationValidator(flags(true, false), approval, oidc(breakGlassUsernames),
-                permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, CLOCK);
+    private PrivacyProductionConfigurationValidator validator(Set<String> breakGlassUsernames) {
+        return new PrivacyProductionConfigurationValidator(flags(true, false), oidc(breakGlassUsernames),
+                permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, null);
     }
 
     private PrivacyProductionConfigurationValidator dsarValidator(PrivacyFeatureProperties flags,
-                                                                  PrivacyApprovalProperties approval,
                                                                   ProductionPrivacyProviderRegistry registry) {
-        return new PrivacyProductionConfigurationValidator(flags, approval, oidc(Set.of()), permissionGroupMapper,
-                userPermissionGroupMapper, identityProviderMapper, registry, CLOCK);
+        return new PrivacyProductionConfigurationValidator(flags, oidc(Set.of()), permissionGroupMapper,
+                userPermissionGroupMapper, identityProviderMapper, registry);
     }
 
     private static PrivacyFeatureProperties dsarFlags(Integer dueDays, Duration packageMaxAge) {
@@ -744,17 +635,6 @@ class PrivacyProductionConfigurationValidatorTest {
         properties.getDsar().setPackageMaxAge(packageMaxAge);
         properties.getDsar().setIdentityRuleRef("本人確認手順書 第3版");
         return properties;
-    }
-
-    /** retention と dsar の束縛（D-01・D-06・D-09）。 */
-    private static PrivacyApprovalProperties dsarApproval() {
-        PrivacyApprovalProperties both = approval();
-        both.setCapabilities(new ArrayList<>(List.of("retention", "dsar")));
-        both.getD06().setDecisionId("D06-NF07-2026-0006");
-        both.getD06().setSignedOn("2026-11-05");
-        both.getD06().setExpiresOn("2027-11-04");
-        both.setApprovalDigest(PrivacyDecisionBinding.computeDigest(both));
-        return both;
     }
 
     /** 1件の F2 provider を登録した registry（DB には触れない fixture）。 */
@@ -800,36 +680,6 @@ class PrivacyProductionConfigurationValidatorTest {
         properties.setIssuerUri(ISSUER);
         properties.setBreakGlassUsernames(new LinkedHashSet<>(breakGlassUsernames));
         return properties;
-    }
-
-    /** 専用 tenant 向けの完全な束縛（retention、D-01・D-09）。 */
-    private static PrivacyApprovalProperties approval() {
-        PrivacyApprovalProperties approval = new PrivacyApprovalProperties();
-        approval.setTenantId(TENANT);
-        approval.setCapabilities(new ArrayList<>(List.of("retention")));
-        approval.getD01().setDecisionId("D01-NF07-2026-0001");
-        approval.getD01().setSignedOn("2026-11-01");
-        approval.getD01().setExpiresOn("2027-10-31");
-        approval.getD09().setDecisionId("D09-NF07-2026-0009");
-        approval.getD09().setSignedOn("2026-11-10");
-        approval.getD09().setExpiresOn("2027-05-31");
-        approval.setApprovalDigest(PrivacyDecisionBinding.computeDigest(approval));
-        return approval;
-    }
-
-    private static void clear(PrivacyApprovalProperties approval, String field) {
-        switch (field) {
-            case "tenantId" -> approval.setTenantId(" ");
-            case "capabilities" -> approval.setCapabilities(new ArrayList<>());
-            case "approvalDigest" -> approval.setApprovalDigest(" ");
-            case "d01.decisionId" -> approval.getD01().setDecisionId(" ");
-            case "d01.signedOn" -> approval.getD01().setSignedOn(" ");
-            case "d01.expiresOn" -> approval.getD01().setExpiresOn(" ");
-            case "d09.decisionId" -> approval.getD09().setDecisionId(" ");
-            case "d09.signedOn" -> approval.getD09().setSignedOn(" ");
-            case "d09.expiresOn" -> approval.getD09().setExpiresOn(" ");
-            default -> throw new IllegalArgumentException(field);
-        }
     }
 
     private long insertGroup(String groupKey, int enabled) {

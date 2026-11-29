@@ -1,6 +1,7 @@
 package com.ses.featureenablement.condition;
 
 import com.ses.config.feature.Feature;
+import com.ses.featureenablement.FeatureEnablementTestConfiguration;
 import com.ses.featureenablement.FeatureEnablementTestSnapshots;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
@@ -72,7 +73,8 @@ class SignOffConditionEvaluatorTest {
         FeatureEnablementSnapshot empty = FeatureEnablementTestSnapshots.builder(clock.instant()).build();
         FeatureEnablementCatalog standard = FeatureEnablementCatalog.standard();
         for (Feature feature : List.of(Feature.NF01, Feature.NF01_DUAL_CONFIRMATION, Feature.NF02,
-                Feature.NF02_CUSTOMER_PORTAL, Feature.NF03, Feature.NF03_CERTIFICATION_PII, Feature.NF04, Feature.NF10)) {
+                Feature.NF02_CUSTOMER_PORTAL, Feature.NF03, Feature.NF03_CERTIFICATION_PII, Feature.NF04, Feature.NF05_INBOUND,
+                Feature.NF05_OUTBOUND, Feature.NF06, Feature.NF07_RETENTION, Feature.NF07_DSAR, Feature.NF10)) {
             assertThat(new SignOffConditionEvaluator(standard).evaluate(feature, context(empty, clock))).as(feature.name())
                     .isEmpty();
             assertThat(SignOffRequirements.openUntil(standard, feature, empty.signOffs(), empty.bundles(),
@@ -87,22 +89,23 @@ class SignOffConditionEvaluatorTest {
         LocalDate signed = LocalDate.of(2026, 11, 1);
         LocalDate expires = LocalDate.of(2027, 11, 1);
         FeatureEnablementTestSnapshots.Builder builder = FeatureEnablementTestSnapshots.builder(clock.instant())
-                .signOff("NF07_D01", 11, 0, signed, expires).signOff("NF07_D09", 12, 0, signed, expires);
+                .signOff("NF04_BUNDLE_A", 11, 0, signed, expires).signOff("NF04_BUNDLE_B", 12, 0, signed, expires);
 
-        assertThat(code(builder.build(), clock, "NF07_D01")).isEqualTo("signoff.NF07_D01.bundle.missing");
+        assertThat(code(builder.build(), clock, "NF04_BUNDLE_A")).isEqualTo("signoff.NF04_BUNDLE_A.bundle.missing");
 
-        builder.bundle(FeatureEnablementCatalog.BUNDLE_NF07_DECISION_BINDING, 5, 0,
-                Map.of("NF07_D01", 11L, "NF07_D09", 99L));
-        assertThat(code(builder.build(), clock, "NF07_D01")).isEqualTo("signoff.NF07_D01.valid");
-        assertThat(code(builder.build(), clock, "NF07_D09")).as("組の member が別の署名").isEqualTo(
-                "signoff.NF07_D09.bundle.missing");
+        builder.bundle(FeatureEnablementTestConfiguration.TEST_BUNDLE, 5, 0,
+                Map.of("NF04_BUNDLE_A", 11L, "NF04_BUNDLE_B", 99L));
+        assertThat(code(builder.build(), clock, "NF04_BUNDLE_A")).isEqualTo("signoff.NF04_BUNDLE_A.valid");
+        assertThat(code(builder.build(), clock, "NF04_BUNDLE_B")).as("組の member が別の署名").isEqualTo(
+                "signoff.NF04_BUNDLE_B.bundle.missing");
         // openUntil も同じ規則（要る署名が組の member でなければ閉）
-        assertThat(SignOffRequirements.openUntil(catalog, Feature.NF07_RETENTION, builder.build().signOffs(),
-                builder.build().bundles(), Map.of())).isEqualTo(LocalDate.MIN);
+        assertThat(SignOffRequirements.openUntil(FeatureEnablementTestConfiguration.testCatalog(), Feature.NF04,
+                builder.build().signOffs(), builder.build().bundles(), Map.of())).isEqualTo(LocalDate.MIN);
     }
 
     private String code(FeatureEnablementSnapshot snapshot, Clock clock, String kind) {
-        return evaluator.evaluate(Feature.NF07_RETENTION, context(snapshot, clock)).stream()
+        return new SignOffConditionEvaluator(FeatureEnablementTestConfiguration.testCatalog())
+                .evaluate(Feature.NF04, context(snapshot, clock)).stream()
                 .filter(check -> check.code().startsWith("signoff." + kind + "."))
                 .map(FeatureConditionCheck::code).findFirst().orElseThrow();
     }

@@ -10,7 +10,7 @@ import java.util.List;
 /**
  * hold 開始の設定（{@code privacy.hold.*}、production-bridge-phased-plan.md §3.4.3 の6）。
  *
- * <p>既定値は持たない（I-1）。D-05 の署名後に運用者が設定する。application.yml にも書かず、環境変数
+ * <p>既定値は持たない（I-1）。保全の種類と権限者を社内で決めた後に運用者が設定する。application.yml にも書かず、環境変数
  * （{@code PRIVACY_HOLD_ALLOWEDTARGETTYPES=SUBJECT,DATA_ELEMENT} 等）で与える。未設定・形式不正なら hold 開始を
  * {@code DECISION_UNKNOWN} で拒否する（{@link PrivacyHoldDecisions}）。
  */
@@ -19,10 +19,10 @@ import java.util.List;
 @ConfigurationProperties(prefix = "privacy.hold")
 public class PrivacyHoldProperties {
 
-    /** D-05 で許可した hold の対象種別（{@code SUBJECT} / {@code DATA_ELEMENT}）。空なら hold 開始を拒否する。 */
+    /** 社内で許可した hold の対象種別（{@code SUBJECT} / {@code DATA_ELEMENT}）。空なら hold 開始を拒否する。 */
     private List<String> allowedTargetTypes = new ArrayList<>();
 
-    /** hold 解除（NF07-REL）の D-05「解除の承認者規則」（{@code privacy.hold.release.*}）。 */
+    /** hold 解除（NF07-REL）の「解除の承認者規則」（{@code privacy.hold.release.*}）。 */
     private Release release = new Release();
 
     @Override
@@ -31,8 +31,8 @@ public class PrivacyHoldProperties {
     }
 
     /**
-     * D-05「解除の承認者規則」。既定は最も厳しい側（開始者と分離、開始者が不明なら拒否）で、解釈できない値も厳しい側に倒す。
-     * D-05 の署名で緩める場合だけ運用者が設定する。
+     * 「解除の承認者規則」。既定は最も厳しい側（開始者と分離、開始者が不明なら拒否）で、解釈できない値も厳しい側に倒す。発行者と
+     * 承認者の2つの claim は、この設定では緩められない。
      */
     @Getter
     @Setter

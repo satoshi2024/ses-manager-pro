@@ -5,8 +5,6 @@ import com.ses.privacy.foundation.HoldReleaseTrustRegistry;
 import com.ses.privacy.foundation.HoldReleaseVerifier;
 import com.ses.privacy.foundation.ProductionPrivacyComponents;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalSource;
-import com.ses.privacy.production.PrivacySubgateSignOffs;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
 import com.ses.privacy.production.retention.policy.UnknownRevocationStatusProvider;
 import com.ses.privacy.production.retention.trust.PrivacyTrustSource;
@@ -39,11 +37,9 @@ import java.time.Clock;
 public class PrivacyHoldConfiguration {
 
     @Bean
-    public PrivacyHoldDecisions privacyHoldDecisions(PrivacyApprovalSource approvalSource,
-                                                     PrivacyHoldProperties holdProperties,
-                                                     PrivacyClockProperties clockProperties,
-                                                     ObjectProvider<Clock> clock) {
-        return new PrivacyHoldDecisions(approvalSource, holdProperties, clockProperties, clockOf(clock));
+    public PrivacyHoldDecisions privacyHoldDecisions(PrivacyHoldProperties holdProperties,
+                                                     PrivacyClockProperties clockProperties) {
+        return new PrivacyHoldDecisions(holdProperties, clockProperties);
     }
 
     @Bean
@@ -103,8 +99,7 @@ public class PrivacyHoldConfiguration {
                                                  AuditLogService auditLogService,
                                                  PlatformTransactionManager transactionManager,
                                                  ObjectProvider<Clock> clock,
-                                                 ObjectProvider<PrivacyHoldReleaseService> releaseService,
-                                                 ObjectProvider<PrivacySubgateSignOffs> subgateSignOffs) {
+                                                 ObjectProvider<PrivacyHoldReleaseService> releaseService) {
         PrivacyHoldProjectionStore store = new PrivacyHoldProjectionStore(jdbcTemplate);
         TransactionTemplate requiresNew = requiresNew(transactionManager);
         PrivacyHoldAudit audit = new PrivacyHoldAudit(auditLogService);
@@ -115,11 +110,11 @@ public class PrivacyHoldConfiguration {
                 requiresNew, resolvedClock, null, () -> {
                     PrivacyHoldReleaseService service = releaseService.getIfAvailable();
                     return service != null && service.isOpen();
-                }, () -> subgateSignOffsValid(subgateSignOffs, PrivacySubgateSignOffs.HOLD_START));
+                });
     }
 
     /**
-     * hold 解除 authority の trust anchor（NF07-REL）。参照のたびに {@link PrivacyTrustSource} から取る（第1期は空。D-03 の方式の adapter は
+     * hold 解除 authority の trust anchor（NF07-REL）。参照のたびに {@link PrivacyTrustSource} から取る（第1期は空。KMS の方式の adapter は
      * {@code PrivacyTrustSource} の Bean を差し替える）。
      */
     @Bean
@@ -130,7 +125,7 @@ public class PrivacyHoldConfiguration {
     /**
      * hold の解除（NF07-REL）。verifier は prod profile でだけ生成し（{@code ProductionPrivacyComponents.holdReleaseVerifier}）、
      * 失効状態は {@link PrivacyTrustSource} の provider（第1期は常に UNKNOWN の {@link UnknownRevocationStatusProvider}）。prod 以外・
-     * D-03 と D-05 の署名前・trust anchor 未登録・失効状態を ACTIVE と確認できない間は、解除の入口は存在しない URL と同じ404になる
+     * trust anchor 未登録・失効状態を ACTIVE と確認できない間は、解除の入口は存在しない URL と同じ404になる
      * （{@link PrivacyHoldReleaseService#isOpen()}）。
      */
     @Bean
@@ -146,8 +141,7 @@ public class PrivacyHoldConfiguration {
                                                                HoldReleaseTrustRegistry privacyHoldReleaseTrustRegistry,
                                                                Environment environment,
                                                                PrivacyTrustSource privacyTrustSource,
-                                                               ObjectProvider<PrivacyTrustStructureState> trustStructure,
-                                                               ObjectProvider<PrivacySubgateSignOffs> subgateSignOffs) {
+                                                               ObjectProvider<PrivacyTrustStructureState> trustStructure) {
         PrivacyHoldProjectionStore store = new PrivacyHoldProjectionStore(jdbcTemplate);
         TransactionTemplate requiresNew = requiresNew(transactionManager);
         PrivacyHoldAudit audit = new PrivacyHoldAudit(auditLogService);
@@ -162,11 +156,9 @@ public class PrivacyHoldConfiguration {
                 privacyHoldJournal, store, holdSubjectResolver,
                 new PrivacyHoldProjector(store, privacyHoldJournal, requiresNew, audit, resolvedClock), audit,
                 requiresNew, resolvedClock, null, verifier, privacyHoldReleaseTrustRegistry, () -> {
-                    // trust 文書の構造の不足（起動時に flag と関係なく検査した結果。FE-C04）と、REL の署名（証拠の類を含む）の
-                    // 取消し・失効（review rb-fe-c P2-1）でも閉じる
+                    // trust 文書の構造の不足（起動時に flag と関係なく検査した結果。FE-C04）でも閉じる
                     PrivacyTrustStructureState state = trustStructure.getIfAvailable();
-                    return (state == null || state.sound())
-                            && subgateSignOffsValid(subgateSignOffs, PrivacySubgateSignOffs.RELEASE);
+                    return state == null || state.sound();
                 });
     }
 
@@ -187,12 +179,6 @@ public class PrivacyHoldConfiguration {
                 new PrivacyHoldProjector(store, privacyHoldJournal, requiresNew, audit, resolvedClock),
                 privacyHoldDecisions, audit, requiresNew, resolvedClock, meterRegistry,
                 new PrivacyHoldStarterLookup(jdbcTemplate));
-    }
-
-    /** 副入口の署名（部品が無い試験の context では判定しない）。 */
-    static boolean subgateSignOffsValid(ObjectProvider<PrivacySubgateSignOffs> subgateSignOffs, String subgateCode) {
-        PrivacySubgateSignOffs signOffs = subgateSignOffs == null ? null : subgateSignOffs.getIfAvailable();
-        return signOffs == null || signOffs.valid(subgateCode);
     }
 
     static TransactionTemplate requiresNew(PlatformTransactionManager transactionManager) {

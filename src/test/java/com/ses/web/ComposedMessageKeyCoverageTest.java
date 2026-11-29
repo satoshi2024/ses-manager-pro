@@ -258,8 +258,8 @@ class ComposedMessageKeyCoverageTest {
         registry.put("privacy-holds.js|privacyHold.journal.", Entry.domain(
                 enumNames(PrivacyHoldJournal.Availability.values()), "PrivacyHoldJournal.Availability（overview.journalAvailability）"));
         registry.put("privacy-holds.js|privacyHold.prereq.", Entry.domain(holdPrerequisiteCodes(),
-                "PrivacyHoldDecisions.evaluate() の REASON_D05 / REASON_TARGET_TYPES / REASON_MAX_SKEW と"
-                        + " PrivacyHoldService の journal（画面は最初の '.' を '_' へ置換する）"));
+                "PrivacyHoldDecisions.evaluate() の REASON_TARGET_TYPES / REASON_MAX_SKEW と"
+                        + " PrivacyHoldService の missing.add（画面は最初の '.' を '_' へ置換する）"));
         registry.put("privacy-holds.js|privacyHold.target.", Entry.domain(enumNames(PrivacyHoldTargetType.values()),
                 "PrivacyHoldTargetType（hold.targetType・overview.allowedTargetTypes）"));
         registry.put("privacy-holds.js|privacyHold.status.", Entry.domain(checkValues("chk_legal_hold_status"),
@@ -326,9 +326,7 @@ class ComposedMessageKeyCoverageTest {
                 "FeatureConditionCheck.Status"));
         registry.put(fe + "closeReason.", Entry.domain(new TreeSet<>(FeatureEnablementCatalog.MANUAL_CLOSE_REASONS),
                 "FeatureEnablementCatalog.MANUAL_CLOSE_REASONS（catalog の manualCloseReasons）"));
-        Set<String> signerRoles = new TreeSet<>();
-        FeatureEnablementCatalog.standard().kinds().forEach(kind -> signerRoles.addAll(kind.signerRoles()));
-        registry.put(fe + "role.", Entry.domain(signerRoles, "本番の目録の署名の種別の signerRoles の和"));
+        registry.put(fe + "role.", Entry.fallback("本番の目録に署名の種別は無い（署名の土台は後の変更で撤去する）。codeへfallbackする"));
         Set<String> signOffReasons = new TreeSet<>(jsArray("feature-enablement.js", "SIGN_OFF_REASONS"));
         signOffReasons.addAll(jsArray("feature-enablement.js", "REVOKE_REASONS"));
         registry.put(fe + "signOffReason.", Entry.domain(signOffReasons,
@@ -786,14 +784,21 @@ class ComposedMessageKeyCoverageTest {
     }
 
     /** 保全hold画面の前提code（画面は最初の '.' を '_' へ置換して key にする）。 */
-    private static Set<String> holdPrerequisiteCodes() throws ReflectiveOperationException {
+    private static Set<String> holdPrerequisiteCodes() throws ReflectiveOperationException, IOException {
         Set<String> codes = new TreeSet<>();
-        for (String field : List.of("REASON_D05", "REASON_TARGET_TYPES", "REASON_MAX_SKEW")) {
+        for (String field : List.of("REASON_TARGET_TYPES", "REASON_MAX_SKEW")) {
             Field declared = PrivacyHoldDecisions.class.getDeclaredField(field);
             declared.setAccessible(true);
             codes.add(((String) declared.get(null)).replaceFirst("\\.", "_"));
         }
-        codes.add("journal");
+        // service が足す前提（code を足した時に、文言の無い key を画面に出さない。以前は subgateSignOffs の文言が無かった）
+        Matcher added = Pattern.compile("missing[.]add[(]\"([^\"]+)\"[)]").matcher(Files.readString(
+                Path.of("src/main/java/com/ses/privacy/production/retention/hold/PrivacyHoldService.java"),
+                StandardCharsets.UTF_8));
+        while (added.find()) {
+            codes.add(added.group(1).replaceFirst("[.]", "_"));
+        }
+        assertThat(codes).contains("journal");
         return codes;
     }
 

@@ -47,7 +47,7 @@ public class PrivacyEnablementStateReader {
 
     /** NF07 の開放状態を読む。 */
     public Result read() {
-        if (!PrivacyApprovalSourceConfiguration.databaseManaged(properties)) {
+        if (properties == null || !properties.databaseSource()) {
             return Result.NOT_DATABASE_MANAGED;
         }
         String tenantId = tenant.tenantId();

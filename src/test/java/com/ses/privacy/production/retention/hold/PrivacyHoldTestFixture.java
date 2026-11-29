@@ -1,7 +1,6 @@
 package com.ses.privacy.production.retention.hold;
 
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalProperties;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
 import com.ses.service.AuditLogService;
 import org.springframework.beans.factory.ObjectProvider;
@@ -47,7 +46,6 @@ final class PrivacyHoldTestFixture {
     final CountingDataSource dataSource;
     final JdbcTemplate jdbc;
     final InMemoryHoldJournal journal = new InMemoryHoldJournal(clock);
-    final PrivacyApprovalProperties approval = new PrivacyApprovalProperties();
     final PrivacyHoldProperties holdProperties = new PrivacyHoldProperties();
     final PrivacyClockProperties clockProperties = new PrivacyClockProperties();
     final PrivacyAccessGuard guard = mock(PrivacyAccessGuard.class);
@@ -58,8 +56,6 @@ final class PrivacyHoldTestFixture {
     volatile Duration pendingTimeout = Duration.ofMinutes(2);
     /** 開放の条件の結果（appender の権限。null なら hold の効力の結果と同じ）。FE-C03 の試験が reader の principal を模す。 */
     volatile PrivacyJournalStartupVerifier.Result enablementResult;
-    /** 副入口「hold 開始」の署名が有効か（review rb-fe-c P2-1 の試験が取消しを模す）。 */
-    volatile boolean startSignOffsValid = true;
     volatile PrivacyHoldService.Actor actor = new PrivacyHoldService.Actor(TENANT, 1L, "privacy-admin-a");
     /** application DB の {@code @@server_uuid}（H2 には無いため差し替える。Journal と同じ値なら同じ instance の扱い）。 */
     volatile java.util.function.Supplier<String> applicationServerUuid = () -> "application-server-uuid";
@@ -84,9 +80,6 @@ final class PrivacyHoldTestFixture {
         this.dataSource = new CountingDataSource(h2);
         this.jdbc = new JdbcTemplate(dataSource);
         createSchema();
-        approval.getD05().setDecisionId("D05-NF07-TEST-001");
-        approval.getD05().setSignedOn("2026-11-01");
-        approval.getD05().setExpiresOn("2027-06-01");
         holdProperties.setAllowedTargetTypes(new java.util.ArrayList<>(List.of("SUBJECT", "DATA_ELEMENT")));
         clockProperties.setMaxSkew(Duration.ofSeconds(1));
         doAnswer(invocation -> {
@@ -111,14 +104,14 @@ final class PrivacyHoldTestFixture {
             }
         };
         this.resolver = new HoldSubjectResolver(jdbc, new ProductionPrivacyProviderRegistry(providers));
-        this.decisions = new PrivacyHoldDecisions(approval, holdProperties, clockProperties, clock);
+        this.decisions = new PrivacyHoldDecisions(holdProperties, clockProperties);
         ObjectProvider<io.micrometer.core.instrument.MeterRegistry> noMetrics = emptyProvider();
         this.gate = new PrivacyHoldGate(store, holdJournal, resolver, noMetrics);
         this.independent = PrivacyHoldConfiguration.requiresNew(new DataSourceTransactionManager(dataSource));
         this.audit = new PrivacyHoldAudit(auditLog);
         this.projector = new PrivacyHoldProjector(store, holdJournal, independent, audit, clock);
         this.service = new PrivacyHoldService(guard, null, decisions, holdJournal, store, resolver, gate, projector, audit,
-                independent, clock, () -> actor, null, () -> startSignOffsValid);
+                independent, clock, () -> actor);
         this.reconciler = new PrivacyHoldProjectionReconciler(holdJournal, store, projector, decisions, audit,
                 independent, clock, noMetrics, new PrivacyHoldStarterLookup(jdbc));
     }

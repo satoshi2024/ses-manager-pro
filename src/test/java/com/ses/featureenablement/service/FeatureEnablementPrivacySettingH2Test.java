@@ -153,7 +153,6 @@ class FeatureEnablementPrivacySettingH2Test {
         settingChanges.change(DUE, "30", -1, REASON, true, privacyAdmin);
         settingChanges.change(AGE, "30", -1, REASON, true, privacyAdmin);
         settingChanges.change(RULE, PROCEDURE, -1, REASON, true, privacyAdmin);
-        fixture.confirmedSignOffs(Feature.NF07_DSAR, java.time.LocalDate.of(2026, 11, 1), java.time.LocalDate.of(2027, 10, 1));
         fixture.openDirectly(Feature.NF07_DSAR, privacyAdmin);
         for (String key : List.of(DUE, AGE, RULE)) {
             assertRejected(() -> settingChanges.preview(key, " ", privacyAdmin), 409,

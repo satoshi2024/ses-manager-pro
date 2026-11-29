@@ -135,9 +135,6 @@ class PrivacyHoldReleaseMySqlTest {
         components = new PrivacyHoldMySqlComponents(tenant, appPool, production, appenderPool, JOURNAL_ID,
                 Duration.ofMinutes(2), CLOCK);
         components.seedCatalog();
-        components.approval.getD03().setDecisionId("D03-NF07-MYSQL-001");
-        components.approval.getD03().setSignedOn("2026-11-01");
-        components.approval.getD03().setExpiresOn("2027-06-01");
         authorities = new HoldReleaseTestAuthorities();
         authorities.register(ISSUER, "sys_user:20", tenant);
         authorities.register(APPROVER, "sys_user:30", tenant);

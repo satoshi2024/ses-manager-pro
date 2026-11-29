@@ -54,12 +54,12 @@ class FeatureConditionCodeClassificationTest {
 
     /** 条件の不成立を表す code（評価できない類であってはならない）。 */
     private static final List<String> UNSATISFIED = List.of(
-            "master.closed", "parent.NF02.closed", "signoff.NF04_SRE.missing", "signoff.NF07_D01.bundle.missing",
+            "master.closed", "parent.NF02.closed", "signoff.NF04_SRE.missing", "signoff.NF04_BUNDLE_A.bundle.missing",
             "signoff.NF04_SRE.signedOn.future", "signoff.NF04_SRE.expiresOn.expired",
             "secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing",
             // 段階 C・D の既存の違反 code（design §4.2 の例）
-            "decisionBinding.d01.expiresOn.expired", "privacyAdmins.insufficient[current=1;required=2]",
-            "dsar.dueDaysUnset", "state=MISSING", FeatureEnablementCatalog.CODE_NF02_CALENDAR,
+            "privacyAdmins.insufficient[current=1;required=2]",
+            "dsar.dueDaysUnset", "dsar.packageMaxAgeUnset", "dsar.identityRuleUnset", "state=MISSING", FeatureEnablementCatalog.CODE_NF02_CALENDAR,
             FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF,
             // FE-A11: NF10 の scheduler の状態（警告だけ）
             SchedulingConditionEvaluator.CODE_DISABLED, SchedulingConditionEvaluator.CODE_ENABLED,
@@ -85,7 +85,6 @@ class FeatureConditionCodeClassificationTest {
             // NF02 顧客ポータルの公開範囲の設定を解釈できるか（ENT-FE-C1）
             PortalVisibleSinceConditionEvaluator.CODE_READABLE, PortalVisibleSinceConditionEvaluator.CODE_UNREADABLE,
             // FE-C05: NF07 の評価器の不成立（成立の code を含む）
-            "decisionBinding.valid", "decisionBinding.approvalDigest.mismatch", "decisionBinding.d06.expiresOn.expired",
             "privacyAdmins.oidcProviderUnavailable", "privacyAdminGroup.notGrantingPrivacy", "privacyAdmins.valid",
             "privacyAllow.outsidePrivacyAdmin[custom-policy-viewer]", "dsar.prerequisites", "dsar.providersUnregistered",
             "journal.appender", "journal.notConfigured", "journal.privilege.missing:pj_head.INSERT",
@@ -108,7 +107,7 @@ class FeatureConditionCodeClassificationTest {
         FeatureEnablementSnapshot future = FeatureEnablementTestSnapshots.builder(NOW)
                 .signOff("NF04_SRE", 1, 0, TODAY.plusDays(1), TODAY.plusDays(30))
                 .signOff("NF04_PRIVACY", 2, 0, TODAY.minusDays(30), TODAY)
-                .signOff("NF07_D01", 3, 0, TODAY.minusDays(1), TODAY.plusDays(30)).build();
+                .signOff("NF04_BUNDLE_A", 3, 0, TODAY.minusDays(1), TODAY.plusDays(30)).build();
         for (Environment environment : List.of(new MockEnvironment(), failing)) {
             List<FeatureConditionEvaluator> evaluators = List.of(new MasterSwitchConditionEvaluator(),
                     new ParentConditionEvaluator(), new SignOffConditionEvaluator(catalog),
@@ -135,7 +134,7 @@ class FeatureConditionCodeClassificationTest {
             }
         });
         assertThat(emitted).containsKeys("master.closed", "parent.NF02.closed", "signoff.NF04_SRE.signedOn.future",
-                "signoff.NF04_PRIVACY.expiresOn.expired", "signoff.NF07_D01.bundle.missing",
+                "signoff.NF04_PRIVACY.expiresOn.expired", "signoff.NF04_BUNDLE_A.bundle.missing",
                 "secret.INTEGRATION_HUB_PUBLIC_ID_KEY.unverifiable");
     }
 }

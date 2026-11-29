@@ -4,11 +4,13 @@ import com.ses.config.AdministratorConditionCheck;
 import com.ses.config.AdministratorStartupConditions;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.config.feature.Feature;
+import com.ses.config.feature.FeatureSwitchProperties;
 import com.ses.entity.IdentityProvider;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConditionEvaluator;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.state.FeatureEnablementStateSource;
+import com.ses.featureenablement.state.PropertyFeatureEnablementStateSource;
 import com.ses.mapper.IdentityProviderMapper;
 import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
@@ -24,7 +26,6 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-import java.time.Clock;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
@@ -35,17 +36,16 @@ import java.util.TreeSet;
 
 /**
  * 本番の NF07（保持・保全・DSAR）の開放の条件の検査と、その評価器（W3-14b、production-bridge-phased-plan.md §3.1.1・§5.1、
- * feature-enablement-console design §4.4・§8.5 の 6。FE-C05）。
+ * feature-enablement-console design §4.4・§8.5 の 6。FE-C05・ENT-FE-C3）。署名の登録は条件にしない（requirements §2 の D-12）。機能の
+ * 開閉は privacy-admin の管理者1名で行い、業務の中の二人の確認（解除の2つの claim・規則の登録者と有効化者・開示の作成者と承認者）は
+ * それぞれの業務の側で変わらずに守る。
  *
  * <p>検査の内容（固定の違反コードだけを列挙し、設定値・username は出さない）:</p>
  * <ol>
- *   <li>決定ID束縛（{@link PrivacyDecisionBinding}。値は承認の値の源 {@link PrivacyApprovalSource}）: 承認tenantが設定tenantと一致、
- *       開く capability が承認済み、必要な決定（retention は D-01・D-09、dsar は D-01・D-06・D-09）が形式・placeholder・重複・
- *       有効期間の上限の規則を満たし、approval digest が一致し、開放単位が要る決定が有効期間内（D-06 の失効は DSAR だけ。review P1-2）。</li>
  *   <li>{@code privacy-admin} group が有効で {@code privacy.*} を許可し、privacy の拒否行を持たない。</li>
  *   <li>{@code privacy-admin} の有効な管理者（{@link UserPermissionGroupMapper#selectEffectivePrivacyAdminUsernames}。
  *       OIDC でログインできる管理者だけを数え、break-glass username は大文字小文字を区別せず除く）が
- *       {@value #MIN_PRIVACY_ADMINISTRATORS} 名以上。アカウントロックは数え方に影響しない（review P2-1）。</li>
+ *       {@value #MIN_PRIVACY_ADMINISTRATORS} 名以上（業務の中の二人の確認の前提）。アカウントロックは数え方に影響しない（review P2-1）。</li>
  *   <li>{@code privacy-admin} 以外の有効な group が {@code privacy.} 接頭辞の許可行を持たない（review P3-2）。</li>
  *   <li>{@code dsar}: 画面で管理者が入れる設定（{@code PrivacyDsarRules}）: 請求への回答の日数が 1〜366（{@code dsar.dueDaysUnset}）、
  *       開示する資料を保存する期間が1時間〜366日（{@code dsar.packageMaxAgeUnset}）、本人確認の手順書の名称と版
@@ -54,13 +54,13 @@ import java.util.TreeSet;
  * </ol>
  *
  * <p>評価器（{@link FeatureConditionEvaluator}。NF07 の2件）は {@link #validate} と同じ method を呼ぶ（条件の写しを作らない。PR #130 の形）。
- * 照会の失敗（{@code *.unverifiable}・{@code journal.unreachable}）は評価できない類で、一度の失敗では閉じない（review P2-1）。
- * 時間要因（{@code *.signedOn.future}・{@code *.expiresOn.expired}）は {@code temporal=true}。</p>
+ * 照会の失敗（{@code *.unverifiable}・{@code journal.unreachable}）は評価できない類で、一度の失敗では閉じない（review P2-1）。</p>
  *
  * <p>起動時の {@link #validate} は prod でも機能の条件では起動を止めない（log だけ。開いている NF07 の開放単位を閉じるのは
  * {@code FeatureEnablementStartupEvaluator} の起動時の評価）。開いている capability は開放状態の源から読む。</p>
  *
- * <p>{@link SmartInitializingSingleton} で全 singleton 生成後・Tomcat の connector 開始前に実行する。読むだけで DB へは書かない。</p>
+ * <p>{@link SmartInitializingSingleton} で全 singleton 生成後・Tomcat の connector 開始前に実行する。読むだけで DB へは書かない
+ * （継続性 guard の判定だけは、開放状態を読む前に機能の開放の世代の行を lock する。{@link PrivacyEnablementStateReader}）。</p>
  */
 @Component
 @Profile("prod")
@@ -82,70 +82,54 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     private static final String OIDC_PROVIDER_TYPE = "OIDC";
 
     private final FeatureEnablementStateSource stateSource;
-    private final PrivacyApprovalSource approvalSource;
     private final PrivacyDsarSettingSource dsarSettings;
     private final OidcSecurityProperties oidcProperties;
     private final PermissionGroupMapper permissionGroupMapper;
     private final UserPermissionGroupMapper userPermissionGroupMapper;
     private final IdentityProviderMapper identityProviderMapper;
     private final ProductionPrivacyProviderRegistry providerRegistry;
-    private final Clock clock;
     /** Journal の起動時検査（保持・保全の開放の条件。無ければ評価できない）。 */
     private volatile PrivacyJournalStartupVerifier journalVerifier;
     /** 継続性 guard が NF07 の開放状態を DB から読む部品（無ければ従来どおり常に判定する）。 */
     private volatile PrivacyEnablementStateReader enablementStateReader;
 
-    /** F2 provider の registry を持たない生成（DSAR を ON にすると {@code dsar.providersUnregistered} で止まる）。 */
+    /** property の源（{@code privacy.*}）で包む（既存の試験のため）。 */
     public PrivacyProductionConfigurationValidator(PrivacyFeatureProperties featureProperties,
-                                                   PrivacyApprovalProperties approvalProperties,
                                                    OidcSecurityProperties oidcProperties,
                                                    PermissionGroupMapper permissionGroupMapper,
                                                    UserPermissionGroupMapper userPermissionGroupMapper,
                                                    IdentityProviderMapper identityProviderMapper,
-                                                   Clock clock) {
-        this(featureProperties, approvalProperties, oidcProperties, permissionGroupMapper, userPermissionGroupMapper,
-                identityProviderMapper, null, clock);
-    }
-
-    /** property の源で包む（既存の試験のため）。 */
-    public PrivacyProductionConfigurationValidator(PrivacyFeatureProperties featureProperties,
-                                                   PrivacyApprovalProperties approvalProperties,
-                                                   OidcSecurityProperties oidcProperties,
-                                                   PermissionGroupMapper permissionGroupMapper,
-                                                   UserPermissionGroupMapper userPermissionGroupMapper,
-                                                   IdentityProviderMapper identityProviderMapper,
-                                                   ProductionPrivacyProviderRegistry providerRegistry,
-                                                   Clock clock) {
-        this(PrivacyDecisionWindowMonitor.propertyStateSource(featureProperties),
-                PrivacyApprovalSource.properties(approvalProperties, featureProperties),
-                new PrivacyDsarSettingSource.Property(featureProperties), oidcProperties,
-                permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, providerRegistry, clock);
+                                                   ProductionPrivacyProviderRegistry providerRegistry) {
+        this(propertyStateSource(featureProperties), new PrivacyDsarSettingSource.Property(featureProperties), oidcProperties,
+                permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, providerRegistry);
     }
 
     /**
-     * @param stateSource    開放状態の源（NF07 の開いている capability を読む。{@code FeatureSwitches} を経由しない）
-     * @param approvalSource 承認の値の源
-     * @param dsarSettings   本人請求の設定の源
+     * @param stateSource  開放状態の源（NF07 の開いている capability を読む。{@code FeatureSwitches} を経由しない）
+     * @param dsarSettings 本人請求の設定の源
      */
     @Autowired
     public PrivacyProductionConfigurationValidator(FeatureEnablementStateSource stateSource,
-                                                   PrivacyApprovalSource approvalSource,
                                                    PrivacyDsarSettingSource dsarSettings,
                                                    OidcSecurityProperties oidcProperties,
                                                    PermissionGroupMapper permissionGroupMapper,
                                                    UserPermissionGroupMapper userPermissionGroupMapper,
                                                    IdentityProviderMapper identityProviderMapper,
-                                                   ProductionPrivacyProviderRegistry providerRegistry,
-                                                   Clock clock) {
+                                                   ProductionPrivacyProviderRegistry providerRegistry) {
         this.stateSource = stateSource;
-        this.approvalSource = approvalSource;
         this.dsarSettings = dsarSettings;
         this.oidcProperties = oidcProperties;
         this.permissionGroupMapper = permissionGroupMapper;
         this.userPermissionGroupMapper = userPermissionGroupMapper;
         this.identityProviderMapper = identityProviderMapper;
         this.providerRegistry = providerRegistry;
-        this.clock = clock == null ? Clock.system(PrivacyDecisionBinding.BUSINESS_ZONE) : clock;
+    }
+
+    /** {@code privacy.*} の flag を property の開放状態の源で読む（{@code FeatureSwitchProperties#toggle} と同じ値）。 */
+    private static FeatureEnablementStateSource propertyStateSource(PrivacyFeatureProperties featureProperties) {
+        FeatureSwitchProperties properties = new FeatureSwitchProperties();
+        properties.usePrivacyFeatureProperties(featureProperties);
+        return new PropertyFeatureEnablementStateSource(properties);
     }
 
     @Autowired(required = false)
@@ -170,7 +154,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     public void validate() {
         Report report = report();
         if (report.enabled().isEmpty()) {
-            log.info("[privacy] NF07の保持・保全・DSARが開いていないため、決定ID束縛とprivacy-adminの起動検査を行いません");
+            log.info("[privacy] NF07の保持・保全・DSARが開いていないため、privacy-adminの起動検査を行いません");
             return;
         }
         if (!report.satisfied()) {
@@ -178,8 +162,8 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
                     report.message(), report.administrators());
             return;
         }
-        log.info("[privacy] NF07の開放の条件を確認しました: capabilities={} decisionIds={} privacyAdmins={}",
-                flagNames(report.enabled()), report.decisionIds(), report.administrators());
+        log.info("[privacy] NF07の開放の条件を確認しました: capabilities={} privacyAdmins={}",
+                flagNames(report.enabled()), report.administrators());
         if (report.enabled().contains(Capability.DSAR)) {
             // 値は法的な期間で秘密値ではない（画面「機能の開放」の設定と同じ値）
             PrivacyDsarSettings settings = dsarSettings == null ? PrivacyDsarSettings.NONE : dsarSettings.current();
@@ -188,47 +172,36 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     }
 
     /**
-     * 開いている capability の条件の検査の結果（起動時の log と試験）。開いていなければ違反は空。違反は構造・時間要因・
-     * 照会の失敗の全て（以前は構造の違反で起動を止めた）。
+     * 開いている capability の条件の検査の結果（起動時の log と試験）。開いていなければ違反は空。違反は条件の不足と照会の失敗の全て。
      */
     public Report report() {
         Set<Capability> enabled = enabledCapabilities();
         if (enabled.isEmpty()) {
-            return new Report(enabled, List.of(), -1, List.of());
+            return new Report(enabled, List.of(), -1);
         }
         String tenantId = authorizationTenantId();
-        PrivacyApprovalSource values = approvalSource == null ? null : approvalSource.resolve();
         List<String> violations = new ArrayList<>();
-        PrivacyDecisionBinding.Evaluation binding = PrivacyDecisionBinding.evaluate(values, enabled, tenantId,
-                PrivacyDecisionBinding.businessDate(clock), enabled);
-        PrivacyDecisionBinding.structuralViolations(binding).forEach(code -> violations.add("decisionBinding." + code));
         if (enabled.contains(Capability.DSAR)) {
             validateDsarPrerequisites(dsarSettings == null ? null : dsarSettings.current(), violations);
         }
         validatePrivacyAdminGroup(tenantId, violations);
         int administrators = validatePrivacyAdministrators(tenantId, violations);
         validateNoPrivacyAllowOutsidePrivacyAdmin(tenantId, violations);
-        PrivacyDecisionBinding.temporalViolations(binding).forEach(code -> violations.add("decisionBinding." + code));
-        List<String> decisionIds = binding.complete()
-                ? List.copyOf(binding.snapshot().decisionIds().values()) : List.of();
-        return new Report(enabled, violations, administrators, decisionIds);
+        return new Report(enabled, violations, administrators);
     }
 
     /**
      * 起動時の検査の結果。
      *
      * @param enabled        開いている capability
-     * @param violations     違反の固定コード（構造・照会の失敗の後に時間要因）
+     * @param violations     違反の固定コード
      * @param administrators privacy-admin の有効な管理者の人数（数えていなければ -1）
-     * @param decisionIds    束縛が完全な場合の決定ID（log 用。決定書の公開識別子）
      */
-    public record Report(Set<Capability> enabled, List<String> violations, int administrators,
-                         List<String> decisionIds) {
+    public record Report(Set<Capability> enabled, List<String> violations, int administrators) {
 
         public Report {
             enabled = Set.copyOf(enabled);
             violations = List.copyOf(violations);
-            decisionIds = List.copyOf(decisionIds);
         }
 
         /** 開いている capability の条件を全て満たすか。 */
@@ -250,29 +223,14 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     }
 
     /**
-     * NF07 の開放単位の条件（requirements §6.11・§6.12）。開放単位ごとに、自分の capability だけを開く束縛として評価し、期間も自分が
-     * 要る決定だけで判定する（D-06 の失効で保持・保全を閉じない）。承認の値は評価に渡された snapshot から読む（書込みの transaction の
+     * NF07 の開放単位の条件（requirements §6.11・§6.12）。本人請求の設定は評価に渡された snapshot から読む（書込みの transaction の
      * 中では読み直した snapshot。design §3.2）。Journal は {@code remoteChecksAllowed} なら再検査し、そうでなければ最後の結果を使う。
      */
     @Override
     public List<FeatureConditionCheck> evaluate(Feature feature, FeatureEvaluationContext context) {
         Capability capability = feature == Feature.NF07_DSAR ? Capability.DSAR : Capability.RETENTION;
-        Set<Capability> own = EnumSet.of(capability);
         String tenantId = authorizationTenantId();
-        PrivacyApprovalSource values = approvalSource == null ? null
-                : approvalSource.forSnapshot(context.snapshot()).resolve();
         List<FeatureConditionCheck> checks = new ArrayList<>();
-
-        PrivacyDecisionBinding.Evaluation binding = PrivacyDecisionBinding.evaluate(values, own, tenantId,
-                context.businessDate(), own);
-        if (binding.complete()) {
-            checks.add(FeatureConditionCheck.satisfied("decisionBinding.valid", FeatureConditionCheck.Category.AUTO, null));
-        } else {
-            for (String code : binding.violations()) {
-                checks.add(FeatureConditionCheck.unsatisfied("decisionBinding." + code,
-                        FeatureConditionCheck.Category.AUTO, PrivacyDecisionBinding.isTemporalViolation(code)));
-            }
-        }
         if (capability == Capability.DSAR) {
             List<String> dsar = new ArrayList<>();
             validateDsarPrerequisites(dsarSettings == null ? null : dsarSettings.fromSnapshot(context.snapshot()), dsar);
@@ -498,8 +456,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     }
 
     /**
-     * 開いている capability（開放状態の源を直接読む。feature-enablement-console design §8.5 の 2。{@code FeatureSwitches#isEnabled} は
-     * {@code PrivacyDecisionWindowMonitor} の実行時条件を掛けるため使わない）。
+     * 開いている capability（開放状態の源を直接読む。feature-enablement-console design §8.5 の 2）。
      */
     private Set<Capability> enabledCapabilities() {
         Set<Capability> enabled = EnumSet.noneOf(Capability.class);
@@ -540,7 +497,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     private static String flagNames(Set<Capability> enabled) {
         List<String> names = new ArrayList<>();
         for (Capability capability : enabled) {
-            names.add("privacy." + PrivacyDecisionBinding.capabilityKey(capability) + ".enabled");
+            names.add("privacy." + capability.name().toLowerCase(Locale.ROOT) + ".enabled");
         }
         return String.join(",", names);
     }

@@ -136,7 +136,7 @@ class ProductionSecurityConfigurationTest {
     }
 
     /**
-     * FE-C06（requirements §7「機能を閉じる」）: NF07 保持・保全が DB で開いていて、その条件（決定ID束縛・privacy-admin・Journal・鍵）を
+     * FE-C06（requirements §7「機能を閉じる」）: NF07 保持・保全が DB で開いていて、その条件（privacy-admin・Journal・鍵）を
      * 満たさなくても、prod の完全な context は起動する（NF07 の3つの起動時検査 validator・Journal・trust は起動を止めない）。
      * 起動時の評価が保持・保全を {@code AUTO_CLOSED} にする。
      */
@@ -153,8 +153,9 @@ class ProductionSecurityConfigurationTest {
                 .filter(check -> !check.passing())
                 .map(com.ses.featureenablement.condition.FeatureConditionCheck::code).toList();
         org.assertj.core.api.Assertions.assertThat(codes)
-                .contains("journal.notConfigured")
-                .anyMatch(code -> code.startsWith("decisionBinding."))
+                .contains("journal.notConfigured", "privacyAdminGroup.notGrantingPrivacy")
+                // 署名（決定の束縛）の不足では閉じない（ENT-FE-C3）
+                .noneMatch(code -> code.startsWith("decisionBinding.") || code.startsWith("signoff."))
                 .doesNotContain(com.ses.featureenablement.condition.FeatureConditionRegistry.CODE_EVALUATOR_MISSING);
         org.assertj.core.api.Assertions.assertThatCode(privacyProductionConfigurationValidator::validate)
                 .doesNotThrowAnyException();

@@ -35,8 +35,6 @@ public final class FeatureEnablementCatalog {
     public static final String SETTING_NF07_PACKAGE_MAX_AGE = "nf07.dsar.package-max-age";
     /** 本人確認の手順書の名称と版の設定の key。 */
     public static final String SETTING_NF07_IDENTITY_RULE = "nf07.dsar.identity-rule-ref";
-    /** NF07 の決定の束縛の組の種類（D-01・D-09 と、D-09 が dsar を承認する時の D-06。design §2.6.1）。 */
-    public static final String BUNDLE_NF07_DECISION_BINDING = "NF07_DECISION_BINDING";
     /** NF02 の全社共通カレンダー（開放の時だけの条件。D-9）。評価器は {@code WorkCalendarConditionEvaluator}（FE-A11）。 */
     public static final String CODE_NF02_CALENDAR = "calendar.companyWide";
     /**
@@ -260,44 +258,23 @@ public final class FeatureEnablementCatalog {
                 List.of(new KeyRequirement("IMPORT_ROW_REFERENCE_HMAC_KEY", "app.import-center.row-reference.hmac-key")),
                 List.of("ImportAdmissionPolicy.evaluate・ImportSourceRowReference.state", "FS 4.8"));
 
-        // NF07 保持・保全（§6.11）。D-01・D-09 は組「NF07 の決定の束縛」。副入口の条件の署名は開放単位の条件ではない。評価器は
-        // PrivacyProductionConfigurationValidator（prod だけ。FE-C05）
+        // NF07 保持・保全（§6.11）。評価器は PrivacyProductionConfigurationValidator（prod だけ。FE-C05）。副入口（hold の開始・解除、保存
+        // 期間の規則の登録と有効化）は、それぞれの入口の技術の条件だけで要求ごとに開閉する（署名を持たない。ENT-FE-C3）
         List<KeyRequirement> journalKeys = List.of(
                 new KeyRequirement("PRIVACY_JOURNAL_DATASOURCE_URL", "privacy.journal.datasource.url"),
                 new KeyRequirement("PRIVACY_JOURNAL_DATASOURCE_USERNAME", "privacy.journal.datasource.username"),
                 new KeyRequirement("PRIVACY_JOURNAL_DATASOURCE_PASSWORD", "privacy.journal.datasource.password"),
                 new KeyRequirement("PRIVACY_JOURNAL_JOURNALID", "privacy.journal.journal-id"));
-        SignOffKind d01 = kind("NF07_D01", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF07_DECISION,
-                List.of(), BUNDLE_NF07_DECISION_BINDING, true, "PRIVACY_OWNER");
-        SignOffKind d09 = kind("NF07_D09", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF07_DECISION,
-                List.of("tenantId", "capabilities", "approvalDigest"), BUNDLE_NF07_DECISION_BINDING, true, "D09_SIGNER");
         b.unit(Feature.NF07_RETENTION, false, true, true, journalKeys,
                 List.of("PrivacyProductionConfigurationValidator.validate", "PrivacyJournalStartupVerifier.enforce",
-                        "FS 4.7.2 の表の 1〜4・6", "署名表の NF07_RETENTION の行"),
-                d01, d09, privacyEvidence("NF07_BRIDGE", "TECH_LEAD"));
-        b.subgate(new Subgate("HOLD_START", Feature.NF07_RETENTION, List.of("NF07_D05", "NF07_D05_OWNER_ACCEPTANCE")),
-                privacyDecision("NF07_D05", "D05_OWNER"), privacyEvidence("NF07_D05_OWNER_ACCEPTANCE", "D05_OWNER"));
-        b.subgate(new Subgate("REL", Feature.NF07_RETENTION,
-                        List.of("NF07_D03", "NF07_D05", "NF07_TRUST_KMS", "NF07_TRUST_STAGING")),
-                privacyDecision("NF07_D03", "D03_OWNER"), privacyEvidence("NF07_TRUST_KMS", "SECURITY", "D03_OWNER"),
-                privacyEvidence("NF07_TRUST_STAGING", "SRE"));
-        b.subgate(new Subgate("REG", Feature.NF07_RETENTION, List.of("NF07_D01", "NF07_D02", "NF07_D03")),
-                privacyDecision("NF07_D02", "D02_OWNER"));
+                        "FS 4.7.2 の表の 2〜4・6"));
+        for (String code : List.of("HOLD_START", "REL", "REG")) {
+            b.subgate(new Subgate(code, Feature.NF07_RETENTION));
+        }
 
-        // NF07 本人請求（§6.12）。D-06 も組に含める
-        SignOffKind d06 = kind("NF07_D06", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF07_DECISION,
-                List.of("dueDays", "packageMaxAge"), BUNDLE_NF07_DECISION_BINDING, true, "D06_OWNER");
+        // NF07 本人請求（§6.12）。期限日数・開示の保存期間・本人確認の手順書は画面で変える設定
         b.unit(Feature.NF07_DSAR, false, true, true, List.of(),
-                List.of("PrivacyProductionConfigurationValidator.validateDsarPrerequisites", "FS 4.7.2 の表の 1〜5",
-                        "署名表の NF07_DSAR の行"),
-                d01, d06, d09,
-                privacyEvidence("NF07_DSAR_HOLD_ACCEPTANCE", "D05_OWNER", "D06_OWNER"),
-                privacyEvidence("NF07_DSAR_SELF_DELIVERY", "D06_OWNER"),
-                privacyEvidence("NF07_DSAR_I10", "PRIVACY"),
-                privacyEvidence("NF07_DSAR_REDACTION", "D06_OWNER"));
-        // D-09 の digest の整合の検査（FE-C01）を要する。実装が無い間は組の確認を拒む
-        b.bundle(new BundleKind(BUNDLE_NF07_DECISION_BINDING, List.of("NF07_D01", "NF07_D09"), List.of("NF07_D06"), true,
-                true));
+                List.of("PrivacyProductionConfigurationValidator.validateDsarPrerequisites", "FS 4.7.2 の表の 2〜5"));
 
         // NF10（§6.13）。scheduler 無効は警告だけ（ADVISORY。評価器は SchedulingConditionEvaluator。FE-A11）
         b.unit(Feature.NF10, false, false, false, List.of(), List.of("FS 4.5"));
@@ -305,34 +282,13 @@ public final class FeatureEnablementCatalog {
         return b.build();
     }
 
-    private static SignOffKind privacyDecision(String code, String... roles) {
-        return kind(code, SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF07_DECISION, List.of(), null, true, roles);
-    }
-
-    private static SignOffKind privacyEvidence(String code, String... roles) {
-        return kind(code, SignOffKindClass.EVIDENCE, SignOffKind.ReferenceRule.GENERIC, List.of(), null, true, roles);
-    }
-
-    private static SignOffKind kind(String code, SignOffKindClass kindClass, SignOffKind.ReferenceRule rule,
-                                    List<String> fields, String bundle, boolean privacy, String... roles) {
-        return new SignOffKind(code, kindClass, List.of(roles), rule, fields, bundle, privacy);
-    }
-
-    /** 目録の組立て（同じ種別を共用する開放単位は同じ定義を使う）。 */
+    /** 目録の組立て（全ての開放単位が署名を要しない。requirements §2 の D-12）。 */
     private static final class Builder {
 
         private final Map<Feature, UnitDefinition> units = new EnumMap<>(Feature.class);
-        private final Map<String, SignOffKind> kinds = new LinkedHashMap<>();
-        private final Map<String, BundleKind> bundles = new LinkedHashMap<>();
-
         void unit(Feature feature, boolean restartRequired, boolean privacyUnit, boolean specificEvaluatorRequired,
-                  List<KeyRequirement> keys, List<String> sources, SignOffKind... required) {
-            List<SignOffRequirement> requirements = new ArrayList<>();
-            for (SignOffKind kind : required) {
-                register(kind);
-                requirements.add(SignOffRequirement.always(kind.code()));
-            }
-            units.put(feature, new UnitDefinition(feature, restartRequired, privacyUnit, requirements, keys,
+                  List<KeyRequirement> keys, List<String> sources) {
+            units.put(feature, new UnitDefinition(feature, restartRequired, privacyUnit, List.of(), keys,
                     specificEvaluatorRequired, Set.of(), Set.of(), List.of(), sources));
         }
 
@@ -350,18 +306,11 @@ public final class FeatureEnablementCatalog {
             replace(unit, unit.signOffs(), unit.openOnlyCodes(), codes, unit.subgates());
         }
 
-        void subgate(Subgate subgate, SignOffKind... newKinds) {
-            for (SignOffKind kind : newKinds) {
-                register(kind);
-            }
+        void subgate(Subgate subgate) {
             UnitDefinition unit = units.get(subgate.unit());
             List<Subgate> subgates = new ArrayList<>(unit.subgates());
             subgates.add(subgate);
             replace(unit, unit.signOffs(), unit.openOnlyCodes(), unit.openTransitionCodes(), subgates);
-        }
-
-        void bundle(BundleKind bundle) {
-            bundles.put(bundle.code(), bundle);
         }
 
         private void replace(UnitDefinition unit, List<SignOffRequirement> requirements, Set<String> openOnly,
@@ -371,15 +320,8 @@ public final class FeatureEnablementCatalog {
                     openTransition, subgates, unit.sources()));
         }
 
-        private void register(SignOffKind kind) {
-            SignOffKind existing = kinds.putIfAbsent(kind.code(), kind);
-            if (existing != null && !existing.equals(kind)) {
-                throw new IllegalStateException("署名の種別の定義が食い違う: " + kind.code());
-            }
-        }
-
         FeatureEnablementCatalog build() {
-            return new FeatureEnablementCatalog(units, kinds, bundles);
+            return new FeatureEnablementCatalog(units, Map.of(), Map.of());
         }
     }
 }
