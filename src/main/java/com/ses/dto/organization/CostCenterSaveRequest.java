@@ -7,7 +7,11 @@ import jakarta.validation.constraints.Positive;
 
 import java.time.LocalDate;
 
-/** 原価部門の登録・更新リクエスト。 */
+/**
+ * 原価部門の登録・更新リクエスト。
+ *
+ * <p>{@code confirmed} は、法人の番号が混ざる（今の唯一の番号と違う）・空のままになる保存を、影響を見たうえで行うか。</p>
+ */
 public record CostCenterSaveRequest(
         @Positive @Max(999_999_999L) Long legalEntityId,
         @NotBlank(message = "{validation.costCenter.code.required}") String code,
@@ -16,5 +20,6 @@ public record CostCenterSaveRequest(
         @NotNull(message = "{validation.organization.validFrom.required}") LocalDate validFrom,
         LocalDate validTo,
         String status,
-        Integer version) {
+        Integer version,
+        Boolean confirmed) {
 }

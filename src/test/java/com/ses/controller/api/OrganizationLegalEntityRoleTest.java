@@ -1,5 +1,6 @@
 package com.ses.controller.api;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.exception.BusinessException;
 import com.ses.dto.organization.CostCenterSaveRequest;
@@ -29,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -40,9 +42,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 /**
- * ENT-UI-B P1-1: 法人の番号を決める・変えるのは role が管理者の利用者だけ（組織の menu と {@code organization.*} を持つ HR・営業・
+ * ENT-UI-B P1-1・P2-4: 法人の番号を決める・変えるのは role が管理者の利用者だけ（組織の menu と {@code organization.*} を持つ HR・営業・
  * マネージャーは、group の有無に関係なく、登録・更新・一括のどれでも変えられない。break-glass の session も変えられない）。親のある組織と
- * 組織のある原価部門は、番号を受け継ぐ。
+ * 組織のある原価部門は、番号を受け継ぐ。番号が混ざる登録・更新は、確認（{@code confirmed}）が無ければ何も書かない。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -157,6 +159,54 @@ class OrganizationLegalEntityRoleTest {
         assertThat(status(post("/api/organizations"), hr, org("two", null, "2", true))).isEqualTo(403);
     }
 
+    /** P2-4: 登録・更新で、番号が混ざる・空のままになる時は、確認が無ければ 409 で何も書かず、確認に要る値を返す。 */
+    @Test
+    void 番号が混ざる登録と更新は確認が無ければ何も書かない() throws Exception {
+        Actor admin = actor("管理者", 1L);
+        long before = count("m_organization_unit");
+
+        for (String legal : new String[]{"2", null}) {
+            MvcResult refused = perform(post("/api/organizations"), admin, org("mix" + legal, null, legal, null));
+            assertThat(refused.getResponse().getStatus()).as("root に " + legal).isEqualTo(409);
+            JsonNode data = objectMapper.readTree(refused.getResponse().getContentAsString(StandardCharsets.UTF_8)).get("data");
+            assertThat(data.path("confirmationRequired").asBoolean()).isTrue();
+            assertThat(data.path("currentLegalEntityIds").toString()).isEqualTo("[1]");
+            assertThat(count("m_organization_unit")).isEqualTo(before);
+        }
+        assertThat(status(put("/api/organizations/" + root), admin, org("R", null, "2", null))).isEqualTo(409);
+        assertThat(status(post("/api/organizations/cost-centers"), admin, center("mixcc", null, "2", null))).isEqualTo(409);
+        assertThat(status(put("/api/organizations/cost-centers/" + costCenter), admin, center("CC", null, "2", null)))
+                .as("組織の無い原価部門への変更").isIn(400, 409);
+        assertThat(numbers()).containsOnly(1L);
+
+        // 同じ番号・番号に触れない編集には確認を求めない
+        assertThat(status(post("/api/organizations"), admin, org("same", null, "1", null))).isEqualTo(200);
+        assertThat(status(put("/api/organizations/" + child), admin, org("C", root, null, null))).isEqualTo(200);
+        // 確認すれば書ける
+        assertThat(status(post("/api/organizations"), admin, org("confirmed", null, "2", true))).isEqualTo(200);
+        assertThat(legalEntityOf("m_organization_unit", prefix + "confirmed")).isEqualTo(2L);
+    }
+
+    @Test
+    void 番号の無い組織を空のまま編集する時も確認を求める() throws Exception {
+        Actor admin = actor("管理者", 1L);
+        long unset = organization("U", null, null);
+
+        assertThat(status(put("/api/organizations/" + unset), admin, org("U", null, null, null))).isEqualTo(409);
+        assertThat(status(put("/api/organizations/" + unset), admin, org("U", null, "1", null)))
+                .as("既存の唯一の番号を付けるのは確認が要らない").isEqualTo(200);
+        assertThat(legalEntityOf("m_organization_unit", prefix + "U")).isEqualTo(1L);
+    }
+
+    @Test
+    void 番号がまだ1つも無い間の登録は確認を求めない() throws Exception {
+        jdbc.update("UPDATE m_organization_unit SET legal_entity_id = NULL");
+        Actor admin = actor("管理者", 1L);
+
+        assertThat(status(post("/api/organizations"), admin, org("first", null, "1", null))).isEqualTo(200);
+        assertThat(legalEntityOf("m_organization_unit", prefix + "first")).isEqualTo(1L);
+    }
+
     /** filter の許可（incident の action）を通った後でも、break-glass の session では番号を変えられない。 */
     @Test
     void breakGlassのsessionでは登録でも更新でも一括でも番号を変えられない() throws Exception {
@@ -255,6 +305,11 @@ class OrganizationLegalEntityRoleTest {
 
     private Long legalEntityOf(String table, String code) {
         return jdbc.queryForObject("SELECT legal_entity_id FROM " + table + " WHERE code = ?", Long.class, code);
+    }
+
+    private long count(String table) {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE deleted_flag = 0", Long.class);
+        return count == null ? 0L : count;
     }
 
     /** 今の組織と原価部門に付いている番号（null は含めない）。 */

@@ -50,6 +50,35 @@ class EnterpriseAdminScreensJsTest {
                 """);
     }
 
+    /** P2-4: server が確認を求めたら、影響の説明を出して、確認した時だけ confirmed を付けて送り直す。 */
+    @Test
+    void 法人の番号が混ざる保存は影響を示して確認した時だけ送り直す() throws Exception {
+        run("organization.js", """
+                respond(find('GET', '/api/organizations'), []);
+                window.openOrganizationModal();
+                window.saveOrganization();
+                const first = find('POST', '/api/organizations');
+                assert.ok(!payload(first).confirmed, 'first without confirmation');
+                answer = false;
+                reject(first, 409, {code: 409, message: 'x', data: {confirmationRequired: true, legalEntityId: 2,
+                    currentLegalEntityIds: [1]}});
+                assert.strictEqual(dialogs.length, 1, 'dialog');
+                assert.ok(JSON.stringify(dialogs[0]).includes('organization.legalEntity.mixed'), 'impact text');
+                assert.strictEqual(pending('POST', '/api/organizations').length, 0, 'not resent when cancelled');
+
+                answer = true;
+                window.saveOrganization();
+                reject(find('POST', '/api/organizations'), 409, {code: 409, message: 'x', data: {confirmationRequired: true,
+                    legalEntityId: null, currentLegalEntityIds: [1]}});
+                const resent = find('POST', '/api/organizations');
+                assert.strictEqual(payload(resent).confirmed, true, 'resent with confirmation');
+                // 確認と関係のない 409 は従来どおり文を出すだけ
+                reject(resent, 409, {code: 409, message: '版の競合', data: null});
+                assert.ok(toasts.includes('error:版の競合'), 'plain conflict');
+                assert.strictEqual(dialogs.length, 2, 'no more dialogs');
+                """);
+    }
+
     private void run(String module, String scenario) throws IOException, InterruptedException {
         boolean nodeAvailable = false;
         try {

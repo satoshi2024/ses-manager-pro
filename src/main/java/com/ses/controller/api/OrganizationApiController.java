@@ -71,7 +71,8 @@ public class OrganizationApiController {
             throw BusinessException.of("error.organization.rootNotAllowed");
         }
         assertParentScope(unit.getParentId());
-        unit.setLegalEntityId(organizationLegalEntityGuard.forNewOrganization(request.legalEntityId(), unit.getParentId()));
+        unit.setLegalEntityId(organizationLegalEntityGuard.forNewOrganization(request.legalEntityId(), unit.getParentId(),
+                request.confirmed()));
         EntityProtectUtil.protectForCreate(unit);
         if (!organizationService.save(unit)) {
             throw BusinessException.of("error.organization.saveFailed");
@@ -88,7 +89,7 @@ public class OrganizationApiController {
         assertParentScope(unit.getParentId());
         OrganizationUnit existing = organizationService.getById(id);
         unit.setLegalEntityId(organizationLegalEntityGuard.forUpdate(request.legalEntityId(),
-                existing == null ? null : existing.getLegalEntityId()));
+                existing == null ? null : existing.getLegalEntityId(), request.confirmed()));
         EntityProtectUtil.protectForUpdate(unit);
         if (request.version() == null) {
             throw BusinessException.of(400, "error.organization.versionRequired");
@@ -210,7 +211,7 @@ public class OrganizationApiController {
         assertOrganizationScope(request.organizationId());
         CostCenter center = toCostCenter(request);
         center.setLegalEntityId(organizationLegalEntityGuard.forNewCostCenter(request.legalEntityId(),
-                request.organizationId()));
+                request.organizationId(), request.confirmed()));
         EntityProtectUtil.protectForCreate(center);
         if (!costCenterService.save(center)) {
             throw BusinessException.of("error.organization.saveFailed");
@@ -227,7 +228,8 @@ public class OrganizationApiController {
         }
         assertOrganizationScope(existing.getOrganizationId());
         assertOrganizationScope(request.organizationId());
-        Long legalEntityId = organizationLegalEntityGuard.forUpdate(request.legalEntityId(), existing.getLegalEntityId());
+        Long legalEntityId = organizationLegalEntityGuard.forUpdate(request.legalEntityId(), existing.getLegalEntityId(),
+                request.confirmed());
         if (request.version() == null) {
             throw BusinessException.of(400, "error.organization.versionRequired");
         }

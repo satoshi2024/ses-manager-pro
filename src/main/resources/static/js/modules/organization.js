@@ -525,7 +525,38 @@
                 Toast.success(message('common.saveSuccess', '保存しました'));
                 onSuccess();
             })
-            .fail(function (xhr) { showError(errorText(xhr, failKey, failFallback)); });
+            .fail(function (xhr) {
+                var data = xhr && xhr.responseJSON && xhr.responseJSON.data;
+                if (xhr && xhr.status === 409 && data && data.confirmationRequired) {
+                    confirmLegalEntity(data, function () {
+                        send(url, method, $.extend({}, payload, {confirmed: true}), modalId, failKey, failFallback, onSuccess);
+                    });
+                    return;
+                }
+                showError(errorText(xhr, failKey, failFallback));
+            });
+    }
+
+    /** 法人の番号が混ざる・空のままになる保存。影響を示し、続ける時だけ送り直す（判断はサーバー）。 */
+    function confirmLegalEntity(data, callback) {
+        var unset = message('organization.legalEntity.unset', '未設定');
+        var lines = [
+            SES.i18n.t('organization.legalEntity.mixed.numbers', [(data.currentLegalEntityIds || []).join(', '),
+                data.legalEntityId == null ? unset : data.legalEntityId]),
+            message('organization.legalEntity.mixed.impact', '組織の法人が2種類以上になると、登録が止まります'),
+            message('organization.legalEntity.assign.impact.feature', 'データの取込が自動で閉じることがあります'),
+            message('organization.legalEntity.mixed.fix', '全ての組織の番号は「全ての組織に法人を割り当てる」で揃えられます')
+        ];
+        Swal.fire({
+            title: message('organization.legalEntity.mixed.title', '法人の番号を確認してください'),
+            html: '<div class="text-start">' + lines.map(function (line) { return '<p>' + escapeHtml(line) + '</p>'; }).join('') + '</div>',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: message('organization.legalEntity.mixed.continue', 'この番号で保存する'),
+            cancelButtonText: message('common.cancel', 'キャンセル')
+        }).then(function (result) {
+            if (result.isConfirmed) { callback(); }
+        });
     }
 
     function confirmThen(text, callback) {

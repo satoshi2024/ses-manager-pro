@@ -1,7 +1,9 @@
 package com.ses.service.security;
 
 import com.ses.common.exception.BusinessException;
+import com.ses.common.exception.LegalEntityConfirmationRequiredException;
 import com.ses.common.util.SecurityUtils;
+import com.ses.dto.organization.LegalEntityConfirmation;
 import com.ses.entity.OrganizationUnit;
 import com.ses.mapper.LegalEntityUsageMapper;
 import com.ses.mapper.OrganizationUnitMapper;
@@ -13,6 +15,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 組織・原価部門の法人の番号を、誰がどの値にできるか。
@@ -25,6 +28,9 @@ import java.util.List;
  *   <li>親のある組織は親の番号を、組織のある原価部門は組織の番号を受け継ぐ。違う番号は、管理者なら従来の検査（親との不一致）、
  *       管理者以外なら 403 にする。</li>
  *   <li>親の無い組織・組織の無い原価部門の登録で、管理者以外が送れるのは、番号なしか、今の組織に付いている唯一の番号だけ。</li>
+ *   <li>保存の後の番号が、今の組織に付いている番号のどれとも違う・空のままになる（既に番号がある）時は、確認
+ *       （{@code confirmed}）が無ければ何も書かない。番号が2種類以上になると、管理者とポータルの登録が全て止まり、データの取込が
+ *       自動で閉じる。番号がまだ1つも無い時と、番号に触れない編集（既に付いている番号のまま）には求めない。</li>
  * </ul>
  */
 @Service
@@ -44,21 +50,35 @@ public class OrganizationLegalEntityGuard {
     }
 
     /** 登録する組織の番号。 */
-    public Long forNewOrganization(Long requested, Long parentId) {
-        return forNew(requested, parentId);
+    public Long forNewOrganization(Long requested, Long parentId, Boolean confirmed) {
+        return confirmed(forNew(requested, parentId), confirmed);
     }
 
     /** 登録する原価部門の番号。 */
-    public Long forNewCostCenter(Long requested, Long organizationId) {
-        return forNew(requested, organizationId);
+    public Long forNewCostCenter(Long requested, Long organizationId, Boolean confirmed) {
+        return confirmed(forNew(requested, organizationId), confirmed);
     }
 
     /** 更新する番号（空は「変更しない」。今と同じ値は誰でも送れる）。 */
-    public Long forUpdate(Long requested, Long current) {
+    public Long forUpdate(Long requested, Long current, Boolean confirmed) {
         if (requested != null && !requested.equals(current)) {
             requireEditor();
         }
+        Long saved = requested == null ? current : requested;
+        if (saved == null || !Objects.equals(saved, current)) {
+            confirmed(saved, confirmed);
+        }
         return requested;
+    }
+
+    private Long confirmed(Long saved, Boolean confirmed) {
+        if (!Boolean.TRUE.equals(confirmed)) {
+            List<Long> used = legalEntityUsageMapper.selectOrganizationLegalEntityIds();
+            if (!used.isEmpty() && (saved == null || !used.contains(saved))) {
+                throw new LegalEntityConfirmationRequiredException(new LegalEntityConfirmation(true, saved, used));
+            }
+        }
+        return saved;
     }
 
     private Long forNew(Long requested, Long ownerOrganizationId) {
