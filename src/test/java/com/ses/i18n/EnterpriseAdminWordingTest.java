@@ -26,6 +26,22 @@ class EnterpriseAdminWordingTest {
     private static final Map<String, String> ALREADY = Map.of("messages.properties", "既に登録",
             "messages_en.properties", "already", "messages_ko.properties", "이미", "messages_zh_CN.properties", "已经");
 
+    /** お問い合わせの期限は法人の表、全社の表の順に使う（全社の表だけを直しても、法人の表があれば期限は変わらない）。 */
+    @Test
+    void 全社の表の案内は法人の表が優先されることを書く() throws IOException {
+        for (Map.Entry<String, Properties> bundle : bundles().entrySet()) {
+            for (String key : List.of("workCalendar.guide.company", "workCalendar.confirm.uncovered",
+                    "workCalendar.guide.overridden")) {
+                assertThat(bundle.getValue().getProperty(key)).as(bundle.getKey() + " " + key).isNotBlank()
+                        .containsIgnoringCase(LEGAL_ENTITY.get(bundle.getKey()));
+            }
+            assertThat(bundle.getValue().getProperty("workCalendar.confirm.uncovered"))
+                    .as("土日だけと言い切らない").doesNotContain("土日だけを休日として計算し、");
+        }
+        assertThat(bundles().get("messages.properties").getProperty("workCalendar.guide.attendance"))
+                .contains("個人、組織、法人の順").contains("全社の表は使いません");
+    }
+
     /** 組織の番号を決めても、既に登録した記録には付かない。 */
     @Test
     void 会計連携の文は既に登録した記録には番号が付かないことを書く() throws IOException {

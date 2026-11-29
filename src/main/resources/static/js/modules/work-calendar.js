@@ -271,6 +271,7 @@
         }, function (result) {
             bootstrap.Modal.getOrCreateInstance(document.getElementById('workCalendarCreateModal')).hide();
             Toast.success(SES.i18n.t('workCalendar.created', [result.changedDays]));
+            if (scope === 'LEGAL_ENTITY') { Toast.info(t('workCalendar.guide.legalEntityCreated')); }
             notifyHolidays(result);
             load(1);
         });
@@ -338,6 +339,9 @@
             $('#workCalendarDaysTitle').text(detail.calendar.name);
             $('#workCalendarDaysUsed').toggleClass('d-none', !(detail.attendanceDays > 0))
                 .text(detail.attendanceDays > 0 ? SES.i18n.t('workCalendar.days.used', [detail.attendanceDays]) : '');
+            $('#workCalendarDaysOverridden').toggleClass('d-none', !(detail.legalEntityCalendars > 0))
+                .text(detail.legalEntityCalendars > 0
+                    ? SES.i18n.t('workCalendar.guide.overridden', [detail.legalEntityCalendars]) : '');
             var from = detail.calendar.validFrom;
             $('#daysMonth').attr('min', from.substring(0, 7))
                 .attr('max', detail.calendar.validTo ? detail.calendar.validTo.substring(0, 7) : null)

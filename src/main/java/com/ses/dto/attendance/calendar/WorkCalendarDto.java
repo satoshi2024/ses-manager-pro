@@ -24,6 +24,8 @@ public class WorkCalendarDto {
     private long dayCount;
     /** そのうち休日の件数。 */
     private long holidayCount;
+    /** 全社の暦の時: 同じ期間に掛かる有効な法人の暦の件数（お問い合わせの期限は法人の暦を先に使う）。 */
+    private long legalEntityCalendars;
     /** 今日が有効期間の中で、有効な暦か。 */
     private boolean current;
 }

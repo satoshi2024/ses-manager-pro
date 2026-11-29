@@ -22,8 +22,9 @@ import java.time.LocalDate;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * ENT-UI-B P2-1: 休日の設定の変更が休暇に及ぼす影響。休暇の分数は承認・取消の時に休日の表から計算するため、変わる日に
- * 申請中・承認済みの休暇があれば、登録・有効化・無効化・期間の変更を含めて確認を求め、確認が無ければ何も書かない。
+ * ENT-UI-B P2-1・P2-2: 休日の設定の変更が休暇に及ぼす影響。休暇の分数は承認・取消の時に休日の表から計算するため、変わる日に
+ * 申請中・承認済みの休暇があれば、登録・有効化・無効化・期間の変更を含めて確認を求め、確認が無ければ何も書かない。全社の表には、
+ * 同じ期間の法人の表（お問い合わせの期限はそちらを使う）を示す。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -146,6 +147,21 @@ class WorkCalendarLeaveImpactH2Test {
         assertThat(update(today.plusDays(1).toString(), today.plusDays(5).toString(), 0, null)
                 .path("scopeUncovered").asBoolean()).isTrue();
         assertThat(update(today.toString(), today.plusDays(5).toString(), 0, null).path("saved").asBoolean()).isTrue();
+    }
+
+    @Test
+    void 全社の表には同じ期間の有効な法人の表を示す() throws Exception {
+        JsonNode company = create("COMPANY", null, "2027-04-01", "2028-03-31", null);
+        assertThat(company.path("saved").asBoolean()).isTrue();
+
+        JsonNode detail = objectMapper.valueToTree(service.detail(company.path("id").asLong(), null, null));
+        assertThat(detail.path("legalEntityCalendars").asLong()).isEqualTo(1);
+        assertThat(objectMapper.valueToTree(service.detail(legalCalendar, null, null)).path("legalEntityCalendars").asLong())
+                .as("法人の表には出さない").isZero();
+
+        assertThat(status("無効", 0, true).path("saved").asBoolean()).isTrue();
+        assertThat(objectMapper.valueToTree(service.detail(company.path("id").asLong(), null, null))
+                .path("legalEntityCalendars").asLong()).as("無効の表は使われない").isZero();
     }
 
     private JsonNode create(String scope, String target, String from, String to, Boolean confirmed) throws Exception {

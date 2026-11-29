@@ -149,6 +149,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         dto.setCalendar(toDtos(List.of(calendar)).get(0));
         dto.setDays(days(id, start, end).values().stream().map(WorkCalendarAdminServiceImpl::toDayDto).toList());
         dto.setAttendanceDays(adminMapper.countAttendance(id));
+        dto.setLegalEntityCalendars(dto.getCalendar().getLegalEntityCalendars());
         return dto;
     }
 
@@ -839,6 +840,8 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
                 engineers.put(engineerId, engineer.getFullName());
             }
         }
+        List<WorkCalendar> legalEntityCalendars = calendars.stream().anyMatch(calendar ->
+                COMPANY.equals(scopeTypeOf(calendar))) ? activeLegalEntityCalendars() : List.of();
         LocalDate today = LocalDate.now(clock);
         List<WorkCalendarDto> result = new ArrayList<>();
         for (WorkCalendar calendar : calendars) {
@@ -859,9 +862,22 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
             dto.setDayCount(count == null || count.getDayCount() == null ? 0 : count.getDayCount());
             dto.setHolidayCount(count == null || count.getHolidayCount() == null ? 0 : count.getHolidayCount());
             dto.setCurrent(isActive(calendar) && inside(calendar, today));
+            if (COMPANY.equals(dto.getScopeType())) {
+                Period period = new Period(calendar.getValidFrom(), end(calendar));
+                dto.setLegalEntityCalendars(legalEntityCalendars.stream()
+                        .filter(other -> period.overlaps(other.getValidFrom(), end(other))).count());
+            }
             result.add(dto);
         }
         return result;
+    }
+
+    /** お問い合わせの期限は、法人の暦、全社の暦の順に使う（法人の暦がある期間は、全社の暦だけを変えても期限は変わらない）。 */
+    private List<WorkCalendar> activeLegalEntityCalendars() {
+        return workCalendarMapper.selectList(new LambdaQueryWrapper<WorkCalendar>()
+                        .isNotNull(WorkCalendar::getLegalEntityId).isNull(WorkCalendar::getOrganizationId)
+                        .isNull(WorkCalendar::getEngineerId))
+                .stream().filter(WorkCalendarAdminServiceImpl::isActive).toList();
     }
 
     private static WorkCalendarDayDto toDayDto(WorkCalendarDay day) {
