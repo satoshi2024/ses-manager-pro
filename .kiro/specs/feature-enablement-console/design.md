@@ -551,7 +551,7 @@ PR #130 は起動時検査（`ProductionSecurityConfigurationValidator`・`Priva
  理由は `closed_reason`（code の列）に入る区分で、目録の `MANUAL_CLOSE_REASONS`（`MANUAL_OWNER_DECISION`・`MANUAL_SECURITY_INCIDENT`・`MANUAL_CONDITION_DOUBT`・`MANUAL_OPERATION_ERROR`・`MANUAL_VERIFICATION`・`MANUAL_OTHER`）だけを受ける（system の理由の code と混ぜない。自由記述は受けない。画面は選択肢で出す。実装 review rb-fe-a1 P3-4）。
 - 有効な管理者 1 名で行える（閉じる方向は安全側。§18 J-19）。理由が必須。break-glass・bootstrap の session は不可（§11.2）。
 - 開放状態を `MANUALLY_CLOSED` にし、開いている子を `AUTO_CLOSED`（`PARENT_CLOSED`）にし（§18 J-18）、未決の申請があれば `CANCELLED` にする。NF05 outbound は barrier の行を OFF に書き直す（§9.3）。
-- NF01 二者確認の閉鎖では、確認の dialog に「二者確認を含む有効な template の件数」（FS 4.9.5 の (3)）を出す。
+- NF01 二者確認の閉鎖では、確認の dialog に「二者確認を含む有効な template の件数」（FS 4.9.1 の (3)）を出す。
 - 手動の閉鎖は、有効な管理者全員へ通知する（1 名でできる操作のため、気づけるようにする。review P3-9）。
 
 ### 5.6 設定の変更（`SETTING_CHANGE`）
@@ -599,7 +599,7 @@ PR #130 は起動時検査（`ProductionSecurityConfigurationValidator`・`Priva
 
 ### 6.4 登録にも二人の確認を求める理由（推奨）
 
-- 署名の登録は、現在の「署名の後に人が環境変数へ転記し、digest を二人がそれぞれ正規形から計算して照合する」（FS 4.7.4 の3、4.8.2 の #1、DG-05 草案 §1.1）の置き換えである。二人の照合を落とさないため。
+- 署名の登録は、現在の「署名の後に人が環境変数へ転記し、digest を二人がそれぞれ正規形から計算して照合する」（当時の FS 4.7.4 の 3・4.8.2 の #1。今の FS 4.7.3・4.7.4 の 3・4.8。DG-05 草案 §1.1）の置き換えである。二人の照合を落とさないため。
 - 開いている開放単位の署名を差し替える時は、開放の承認を経ない（D-5: 差替えに再起動も開き直しも要らない）。登録を 1 名でできると、1 名で有効期限を延ばしたり内容を変えたりできてしまう。
 - 確認者は文書と、system が正規形から計算した digest（画面に先頭 16 文字を出す）を、文書の記載と照合する。
 - 互いに束縛し合う署名（NF07 の D-01・D-06・D-09）は組で確認する（§2.6.1）。1 件ずつの差替えでは、途中の状態で digest が必ず食い違い、開いている NF07 が自動閉鎖して再承認が要る（review P1-2）。組なら二人の確認は 1 回で、差替えは原子的になる。
@@ -707,8 +707,8 @@ writeAutoClose(f, reason):
 ### 8.2 NF01 二者確認
 
 - `LifecycleDualConfirmationReleaseGate`（`@Profile("prod")`、`@PostConstruct validate` :68-80）: 例外で起動を止める処理を削除する。`acceptable` は profile に依らない `LifecycleDualConfirmationEnablementConditions`（評価器）から使う。property の `privacy-sign-off-ref` は dev・test の property の源でだけ使う。
-- 評価器: (a) 署名 `NF01_DUAL_PRIVACY` の参照が `acceptable`。(b) 証跡種別の許可値の外の行が 0 件（FS 4.9.5 の (1)(2)）。`m_lifecycle_template_task`・`t_lifecycle_task` の mapper に件数の method を足す。照合順序で揺れを同一視しないよう、MySQL では `CAST(... AS BINARY)` と同じ比較を行う。H2 で同じ SQL が動かない場合は、`HEX` の値の一覧を Java で許可値と照合する（実装の着手時に両方で確かめる）。
-- 閉鎖の dialog の警告（§5.5）のため、有効な DUAL template の件数（FS 4.9.5 の (3)）を詳細の API で返す。
+- 評価器: (a) 署名 `NF01_DUAL_PRIVACY` の参照が `acceptable`。(b) 証跡種別の許可値の外の行が 0 件（FS 4.9.1 の (1)(2)）。`m_lifecycle_template_task`・`t_lifecycle_task` の mapper に件数の method を足す。照合順序で揺れを同一視しないよう、MySQL では `CAST(... AS BINARY)` と同じ比較を行う。H2 で同じ SQL が動かない場合は、`HEX` の値の一覧を Java で許可値と照合する（実装の着手時に両方で確かめる）。
+- 閉鎖の dialog の警告（§5.5）のため、有効な DUAL template の件数（FS 4.9.1 の (3)）を詳細の API で返す。
 - 実行時の gate（`LifecycleDualConfirmationCoordinator:660`、`LifecycleTemplateServiceImpl:316`）は変えない。
 - 実装で決めた細部（FE-B01）:
   - バイト列の比較は `CAST(CONCAT(evidence_type, '|') AS BINARY(128)) NOT IN (CAST('NONE|' AS BINARY(128)), …)` で、MySQL と H2 の同じ SQL で動く（H2 に `HEX` は無く、長さの無い `CAST(... AS BINARY)` は H2 で `BINARY(1)` になるため長さを付ける。`BINARY(N)` は短い値を 0x00 で埋めるため、末尾に区切りの `'|'` を付けて末尾の NUL も検出する。`VARCHAR(30)` の utf8mb4 は最大 120 byte）。条件の文は `LifecycleTemplateTaskMapper.EVIDENCE_TYPE_OUTSIDE_ALLOWED` の1箇所で、`LifecycleTaskMapper` も同じ文を使う。許可値は `LifecycleTemplateServiceImpl.EVIDENCE_TYPES`（public にした）と同じで、`LifecycleDualConfirmationEnablementConditionsTest` が全ての許可値で0件を確かめる。照会の失敗は `dualConfirmation.evidenceTypes.unverifiable`（評価できない類）。
@@ -825,7 +825,7 @@ NF05 の bean の有無は `@Conditional`（要件 §1）が bean の定義の�
 
 ### 9.4 outbound の barrier と RB の関係
 
-- 規則は変えない: 初回の起動から全ての起動で同じ `INTEGRATION_HUB_BOUND_TENANT_ID` を設定する（RB §1.7 の「ON の起動までの順序と準備」の 1）。承認の前の process は outbound が閉のため、起動のたびに barrier が OFF の記録を書く。
+- 規則は変えない: 初回の起動から全ての起動で同じ `INTEGRATION_HUB_BOUND_TENANT_ID` を設定する（RB §1.7 の基本方針と、§1.7 B「対象機能を開く前に整える基盤・DB の準備」の「NF05 outbound の OFF の記録」）。承認の前の process は outbound が閉のため、起動のたびに barrier が OFF の記録を書く。
 - RB §1.7 で DBA・SRE が SQL で確かめていた「状態の行 `v1|OFF|0|<指紋>` と監査 `NF05_OUTBOUND_OFF`」は、2 つの条件に分けて自動検査に置き換わる（review P1-1）:
   - **継続の条件**: 行の tenant の指紋 = `sha256(現在の bound-tenant-id)`（phase は問わない）。開いた後の `QUARANTINING`・`ON` でも成り立つ。値を変えて再起動すると、boot resolver の検査（同じ比較）で閉じたまま起動し、`AUTO_CLOSED(TENANT_STATE_MISMATCH)` になる。
   - **開放の遷移の前提**（`Scope.OPEN_TRANSITION`）: phase が `OFF` で `NF05_OUTBOUND_OFF` の監査がある。申請・承認と、`OPEN_PENDING_RESTART` を反映する起動（`BOOT_PENDING`）でだけ判定する。既に `OPEN` の再起動は OFF を要求しない（開いている outbound の再起動は ON→ON で、queue を保つ）。
@@ -917,7 +917,7 @@ NF05 の bean の有無は `@Conditional`（要件 §1）が bean の定義の�
 - 検査は `SmartInitializingSingleton`（port を開く前、`FeatureEnablementStartupEvaluator` の起動時の評価より前）で1回だけ行う。総スイッチの原文の検査は全 profile、源・運用値・旧い変数は prod だけ（`Environment.acceptsProfiles`）。
 - 名前の正規化は ps1 の `NameKey` を広げた形（大文字にして英数字以外を全て除く。`app.features[nf01].enabled` のような綴りも同じ key になる）。
 - 旧い変数は2種類で判定する（段階の整合 M1・FE-E02）: 開閉の変数は目録の全 13 開放単位から自動で作る一覧と完全一致で比べ（`legacyKeys`）、開閉以外の旧い変数（署名・設定へ移した承認の値）は `LEGACY_SETTING_RULES` の1つの表（正規化した名前の前方一致で拒否）で比べる。段階 B・C・D が別々に足した3つの仕組み（開放単位ごとの名前・開放単位の集合と接頭辞・NF05 の完全一致）をこの表にまとめ、FE-E02 で段階の印を外した。配備の設定に残る運用値（`PRIVACY_DSAR_DEADLINE_WARNING_DAYS`・Journal・trust・行参照の鍵・NF05 の許可の一覧等）は、どの行の名前でも始まらないように行の名前を選ぶ。`application.yml`・`application-prod.yml` の placeholder のうち規則に当たるものが移した値だけであることを `FeatureEnablementProductionValidatorTest` が確かめる（運用値を規則で拒否すると、prod はその運用値で起動しなくなる）。
-- 運用値の上書き: 環境変数と system property は `APPFEATUREENABLEMENT` で始まる名前（総スイッチの正規名 `APP_FEATURE_ENABLEMENT_ALLOWED` を含む）と、`FEATUREENABLEMENTALLOWED` 以外の `FEATUREENABLEMENT` で始まる名前を拒否する。`SPRING_APPLICATION_JSON`（環境変数）と `spring.application.json`（system property）の key は総スイッチを含めて全て拒否する（総スイッチは task definition の environment に置く）。system property の `FEATURE_ENABLEMENT_ALLOWED`（綴りが完全に一致するもの）は名前の検査を通すが、値が環境変数と違えば、上の実効値の検査（`masterSwitchViolation`）が止める。command line 等、名前を数えない出処も同じ検査が止める。
+- 運用値の上書き: 環境変数と system property は `APPFEATUREENABLEMENT` で始まる名前（総スイッチの正規名 `APP_FEATURE_ENABLEMENT_ALLOWED` を含む）と、`FEATUREENABLEMENT` で始まる名前のうち綴りが `FEATURE_ENABLEMENT_ALLOWED` と完全に一致するもの以外（`feature_enablement_allowed` 等の別の綴りを含む）を拒否する。`SPRING_APPLICATION_JSON`（環境変数）と `spring.application.json`（system property）の key は総スイッチを含めて全て拒否する（総スイッチは task definition の environment に置く）。system property の `FEATURE_ENABLEMENT_ALLOWED`（綴りが完全に一致するもの）は名前の検査を通すが、値が環境変数と違えば、上の実効値の検査（`masterSwitchViolation`）が止める。command line 等、名前を数えない出処も同じ検査が止める。
 - 照合（`validate-task-definition.ps1`）は、`FEATURE_ENABLEMENT_ALLOWED` が environment に1つあり原文で `true`/`false`（雛形・実値の両 mode、両 phase）、運用値の名前が無く、`SPRING_APPLICATION_JSON` に `app.feature-enablement`・`FEATURE_ENABLEMENT_*`・`app.features`・`app.import-center` 等が無いことを見る。段階 A〜D の間は旧い変数を照合は通し起動時検査だけが止めていたが（実装統合 review rb-fe-int P3-2）、段階 E（FE-E01）で全 13 開放単位の開閉の変数（`$legacySwitchKeys`）と移した承認の値（`$legacySettingPrefixes`）を `Initial`・`Steady` の両 phase（`environment`・`secrets`・`SPRING_APPLICATION_JSON`）で FAIL にし、Java の一覧との完全一致を `FeatureEnablementLegacySettingTest` で固定した。あわせて `privacy-trust` の `containerPath` が `/`・`/app`・`/app/config*`・`/app/uploads*` を覆わないことも検査する（A2 N1・N2）。
 
 ## 11. 安全
@@ -1093,7 +1093,7 @@ NF05 の bean の有無は `@Conditional`（要件 §1）が bean の定義の�
 ## 17. 文書・運用の更新箇所
 
 - FS: 1 の一覧（環境変数の列を「配備の設定には無い。画面で開く」に、test profile の列は残す）、1 の「値は起動時に1回だけ読む」等の記述（:32・:131 の「必ず再起動」）を改める、3 の手順を画面の手順へ（3.1〜3.4）、4 の各機能の「ONの条件」「ONにする手順」を「開放の条件（画面の表示）と署名の種別」へ、4.1 に scheduler 無効の時の制約、5 の「新しい入口を追加するとき」に目録の登録を足す、6 の試験の表。
-- RB: 冒頭の NO-GO の条件（機能の ON を go-live の前提から外す）、§1.0（総スイッチと、`FEATURE_ENABLEMENT_*`・`APP_FEATURE_ENABLEMENT_*` の運用値を配備の設定に置かないこと・旧い変数の「設定してはいけない値」・NF05 の起動前の DB の読取り）、trigger と表の件数が出る全ての箇所（§1.2・§1.7 の DBA-1・W-1 の行・§3.4 等）、総スイッチを誤って `false` にした代償（13 件の再承認）、NF05 の truststore 等の差替えの流れ（§9.4。再起動 2 回）、DSAR が閉じている間の法定の期限の扱い、「ONにした時だけ必須になる設定」を鍵と基盤の設定だけに、§1.2（起動前の読取りの受理）、§1.7（go-live の前提は基盤と中核、署名表は「system の中で開く前提」、ON の起動の準備のうち自動検査に置き換わる行）、§1.7.1（二者確認の手動確認は署名 `NF01_DUAL_MANUAL_CHECK` として登録）、§3.4（V203 の確認と trigger 数）、§4.4（D17: 署名の消去）、§4.2（bootstrap の間は本画面を使えない）、§5.5 の後（開放の手順）、§5.6（二人の承認と同一人物の複数口座の限界）。
+- RB: 冒頭の NO-GO の条件（機能の ON を go-live の前提から外す）、§1.0（総スイッチと、`FEATURE_ENABLEMENT_*`・`APP_FEATURE_ENABLEMENT_*` の運用値を配備の設定に置かないこと・旧い変数の「設定してはいけない値」・NF05 の起動前の DB の読取り）、trigger と表の件数が出る全ての箇所（§1.2・§1.7 の DBA-1・W-1 の行・§3.4 等）、総スイッチを誤って `false` にした代償（13 件の再承認）、NF05 の truststore 等の差替えの流れ（§9.4。再起動 2 回）、DSAR が閉じている間の法定の期限の扱い、「ONにした時だけ必須になる設定」（今の「画面「機能の開放」で対象機能を開く時だけ必須になる配備設定」）を鍵と基盤の設定だけに、§1.2（起動前の読取りの受理）、§1.7（go-live の前提は基盤と中核、署名表は「system の中で開く前提」、ON の起動の準備のうち自動検査に置き換わる行）、§1.7.1（二者確認の手動確認は署名 `NF01_DUAL_MANUAL_CHECK` として登録）、§3.4（V203 の確認と trigger 数）、§4.4（D17: 署名の消去）、§4.2（bootstrap の間は本画面を使えない）、§5.5 の後（開放の手順）、§5.6（二人の承認と同一人物の複数口座の限界）。
 - `infra/ecs/task-definition.prod.json`: `FEATURE_ENABLEMENT_ALLOWED=true`、注記の機能スイッチの記述を改める。
 - `infra/ecs/offline/validate-task-definition.ps1`: :316-321 の機能スイッチの名前の照合を旧い変数の拒否（両 phase）に、:576・:589 以降の Initial phase の機能スイッチの検査を削除、`FEATURE_ENABLEMENT_ALLOWED` を `mustBeVisible` に。
 - 各 spec の「ONにする手順」を参照している文書（`engineer-lifecycle-workflow/runbook.md`、`privacy-retention-dsar/production-bridge-phased-plan.md`、`integration-hub-public-api/dg-05-enablement-decision-draft.md`、`ops/security/runbooks/integration-hub-public-api.md`、`data-migration-import-center/a1a-ingress-operations.md`）は段階 E で参照先を本 spec と FS に改める。
@@ -1114,7 +1114,7 @@ NF05 の bean の有無は `@Conditional`（要件 §1）が bean の定義の�
 | J-06 | 署名の登録に二人の確認を求めるか | (a) 求める。(b) 1 名で登録、開放の承認でだけ二人 | 推奨 (a)。**独立 review で同意（2026-11-22）**。§6.4（差替えは開放の承認を経ないため）。互いに束縛し合う署名は組で 1 回確認する（§2.6.1。review P1-2） |
 | J-07 | 未決の申請の期限 | 7 日 / 30 日 / 無期限 | 推奨 7 日。**独立 review で同意（2026-11-22）**。古い条件で承認させない。申請の時に遅延で期限切れにする（§5.2。review P3-7） |
 | J-08 | 署名の有効期限の上限 | (a) 全種別 366 日。(b) 類ごと（決定 366 日、受理・実測・review の証拠 3 年、二人の再確認で延長） | **統括の決定（2026-11-22）: (b)**。**暫定で、最終は各 owner と Privacy が確認する**。決定の類（NF07 の D-xx、NF06 の admission、DG-05 等）は 366 日、証拠の類は 1,095 日で、同じ文書・同じ署名日のまま二人の再確認で延長できる（§6.5）。理由（独立 review）: 全て 366 日だと 50 余りの種別が毎年同じ時期に一斉に再署名・自動閉鎖になる |
-| J-09 | 時間要因の扱いの変更 | 2026-11-14 の「失効は OFF 扱いで起動、署名日前は署名日に自動で開く」を D-4 で置き換え、自動では開かない。NF06 の期間外は「upload だけ 403」から「NF06 を閉じる（404）」に変わる | **決定済み（2026-11-22、利用者）: 新しい規則に置き換える**（D-4 の帰結）。署名の失効でその開放単位を自動閉鎖して警告し、NF06 の期間外は NF06 全体を閉じる（404）。署名日前の署名では開かず、署名日以降に管理者の申請と承認で開く。2026-11-14 の時間要因の規則（失効・署名日前は起動を止めず OFF 扱い、署名日に自動で開く。FS 4.7.2.1・`ImportAdmissionStartupValidator:75`）をこれで置き換える |
+| J-09 | 時間要因の扱いの変更 | 2026-11-14 の「失効は OFF 扱いで起動、署名日前は署名日に自動で開く」を D-4 で置き換え、自動では開かない。NF06 の期間外は「upload だけ 403」から「NF06 を閉じる（404）」に変わる | **決定済み（2026-11-22、利用者）: 新しい規則に置き換える**（D-4 の帰結）。署名の失効でその開放単位を自動閉鎖して警告し、NF06 の期間外は NF06 全体を閉じる（404）。署名日前の署名では開かず、署名日以降に管理者の申請と承認で開く。2026-11-14 の時間要因の規則（失効・署名日前は起動を止めず OFF 扱い、署名日に自動で開く。当時の FS 4.7.2.1（今の FS には無い）・`ImportAdmissionStartupValidator:75`）をこれで置き換える |
 | J-10 | 評価できない時 | (a) 直ちに一時の閉鎖、3 回続けば自動閉鎖。(b) 直ちに自動閉鎖。(c) 一時の閉鎖のまま | **統括の決定（2026-11-22）: (a) に 3 項を加える**: ① 既存の検査が違反 code に変えて返す照会の失敗を「評価できない類」として分類する（§4.2）。② 自動閉鎖を DB に書けない時は、条件が戻っても一時の閉鎖を外さず書込みを再試行する（§3.5・§7.4）。③ 評価できない状態を `unverifiable_since` で DB に持ち、全 instance で一致させる（再起動・ShedLock の持ち主の移動で数え直しにならない。§7.4） |
 | J-11 | 総スイッチを開に戻した後 | (a) 自動では開かない（申請と承認）。(b) 戻せば元どおり | 推奨 (a)。**独立 review で同意（2026-11-22）**。(a) が成り立つのは閉鎖が DB に書かれている時で、戻す前にそれを確かめる（§13.1 の 3、restore-cutover §4.7 の 3）。D-4 と同じ扱いで、緊急停止の後に各機能を確かめ直す。誤って `false` にした代償（13 件の再承認）と PITR の後の使い方（§13.1）を RB に書く |
 | J-12 | prod の旧い変数 | (a) 起動を止める。(b) WARN で無視 | 推奨 (a)。**独立 review で同意（2026-11-22）**。無視すると運用者が開閉を誤解する。新規構築のため移行の負担は無い。system property も見て、総スイッチは原文の文字列で検査する（§10。review P3-13） |
