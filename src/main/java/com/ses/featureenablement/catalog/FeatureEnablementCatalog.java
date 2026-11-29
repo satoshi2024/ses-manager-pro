@@ -172,13 +172,16 @@ public final class FeatureEnablementCatalog {
 
     // ---------------------------------------------------------------- 正本
 
-    /** 本番の目録（全 13 件。NF08 は含めない。D-6）。 */
+    /**
+     * 本番の目録（全 13 件。NF08 は含めない。D-6）。出処の「RB」は {@code deploy-runbook.md}、「FS」は {@code feature-switches.md}、
+     * 「署名表」は RB §1.7 B の「開放単位・副入口ごとの署名種別と開く前に要る事項」の表（行は開放単位の名前）。
+     */
     public static FeatureEnablementCatalog standard() {
         Builder b = new Builder();
 
         // NF01 本体（requirements §6.1）
         b.unit(Feature.NF01, false, false, false, List.of(),
-                List.of("RB §1.7「初回リリースのスイッチ」の NF01 本体の行", "署名表の NF01 本体の行 (1)〜(4)"),
+                List.of("FS 4.2", "署名表の NF01 本体の行"),
                 decision("NF01_PLAN_SECURITY", "IDENTITY_SECURITY"),
                 decision("NF01_PLAN_SRE", "SRE"),
                 decision("NF01_PLAN_DOCUMENT_OWNER", "DOCUMENT_OWNER"),
@@ -189,8 +192,8 @@ public final class FeatureEnablementCatalog {
 
         // NF01 二者確認（§6.2）。証跡種別の検査と Privacy 署名の参照の検査は LifecycleDualConfirmationEnablementConditions（FE-B01）
         b.unit(Feature.NF01_DUAL_CONFIRMATION, false, false, true, List.of(),
-                List.of("LifecycleDualConfirmationReleaseGate.acceptable（旧い起動時検査の判定）", "FS 4.9.2・4.9.5",
-                        "署名表の NF01 二者確認の行 (1)〜(7)"),
+                List.of("LifecycleDualConfirmationReleaseGate.acceptable（旧い起動時検査の判定）", "FS 4.9・4.9.1",
+                        "署名表の NF01_DUAL_CONFIRMATION の行"),
                 kind("NF01_DUAL_PRIVACY", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF01_DUAL_PRIVACY,
                         List.of(), null, false, "PRIVACY_OWNER"),
                 evidence("NF01_DUAL_MANUAL_CHECK", "PRODUCTION_OWNER"),
@@ -200,14 +203,14 @@ public final class FeatureEnablementCatalog {
 
         // NF02 本体（§6.3）。全社共通カレンダーは開放の時だけの条件（D-9）。評価器は FE-A11
         b.unit(Feature.NF02, false, false, true, List.of(),
-                List.of("ServiceSlaCalculator.findCalendarForScope の4段目", "FS 4.3", "署名表の NF02 の行"),
+                List.of("ServiceSlaCalculator.findCalendarForScope の4段目", "FS 4.3", "署名表の NF02 本体の行"),
                 decision("NF02_DG02", "CS_OWNER"));
         b.openOnly(Feature.NF02, CODE_NF02_CALENDAR);
         b.openOnly(Feature.NF02, CODE_NF02_CALENDAR_UNVERIFIABLE);
 
         // NF02 顧客ポータルの問い合わせ（§6.4）
         b.unit(Feature.NF02_CUSTOMER_PORTAL, false, false, false, List.of(),
-                List.of("FS 3.4・4.3.1", "署名表の NF02 の行"),
+                List.of("FS 4.3.1", "署名表の NF02_CUSTOMER_PORTAL の行"),
                 decision("NF02_PORTAL_PUBLICATION", "PUBLICATION_OWNER"),
                 decision("NF02_PORTAL_DG02_AC", "CS_OWNER"),
                 kind("NF02_PORTAL_VISIBLE_SINCE_DECISION", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.GENERIC,
@@ -218,18 +221,18 @@ public final class FeatureEnablementCatalog {
 
         // NF03 本体（§6.5）。資格番号の暗号鍵は常時（起動時に必須）で条件にしない
         b.unit(Feature.NF03, false, false, false, List.of(),
-                List.of("RB §1.7 の NF03 の行", "FS 3.2"),
+                List.of("FS 4.6", "署名表の NF03 本体の行"),
                 decision("NF03_BUSINESS_OWNER", "BUSINESS_OWNER"));
 
         // NF03 資格番号（§6.6）
         b.unit(Feature.NF03_CERTIFICATION_PII, false, false, false, List.of(),
-                List.of("FS 3.4・4.6.1", "署名表の NF03 の行"),
+                List.of("FS 4.6", "署名表の NF03_CERTIFICATION_PII の行"),
                 decision("NF03_DG07", "PRIVACY", "BUSINESS_OWNER"),
                 evidence("NF03_EVIDENCE_PRIVACY", "PRIVACY"));
 
         // NF04（§6.7）。PWA_CONTEXT_SECRET は常時
         b.unit(Feature.NF04, false, false, false, List.of(),
-                List.of("RB §1.7 の NF04 の行", "署名表の NF04 の行"),
+                List.of("FS 4.4", "署名表の NF04 の行"),
                 decision("NF04_BUSINESS_OWNER", "BUSINESS_OWNER"),
                 evidence("NF04_SRE", "SRE"),
                 evidence("NF04_PRIVACY", "PRIVACY"),
@@ -248,7 +251,8 @@ public final class FeatureEnablementCatalog {
         SignOffKind digestRule = decision("NF05_DIGEST_RULE_DECISION", "SECURITY", "NF05_OWNER");
         b.unit(Feature.NF05_INBOUND, true, false, true, nf05Keys,
                 List.of("IntegrationHubProductionEnablementPolicy（credential・inbound の検査）",
-                        "IntegrationHubExternalApiProperties.validateBoundaries", "RB §1.0 の NF05", "署名表の NF05 の行 (a)〜(h)"),
+                        "IntegrationHubExternalApiProperties.validateBoundaries", "RB §1.0 の NF05", "FS 4.10",
+                        "署名表の NF05_INBOUND の行"),
                 kind("NF05_DG05_IN", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF05_DG05_IN,
                         List.of("approvalDigest"), null, false, "NF05_OWNER"),
                 evidence("NF05_IN_SRE_WAF", "SRE"),
@@ -265,7 +269,8 @@ public final class FeatureEnablementCatalog {
                 "integration.hub.external-transport.truststore-password"));
         b.unit(Feature.NF05_OUTBOUND, true, false, true, outboundKeys,
                 List.of("IntegrationHubProductionEnablementPolicy（credential・outbound の検査）",
-                        "IntegrationHubOutboundStartupBarrier", "RB §1.7「ON の起動までの順序と準備」", "署名表の NF05 の行"),
+                        "IntegrationHubOutboundStartupBarrier", "RB §1.7 B「NF05 outbound の OFF の記録」", "FS 4.10",
+                        "署名表の NF05_OUTBOUND の行"),
                 kind("NF05_DG05_OUT", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF05_DG05_OUT,
                         List.of("approvalDigest"), null, false, "NF05_OWNER"),
                 evidence("NF05_OUT_G3R", "NF05_OWNER"),
@@ -277,7 +282,7 @@ public final class FeatureEnablementCatalog {
         b.unit(Feature.NF06, false, false, true,
                 List.of(new KeyRequirement("IMPORT_ROW_REFERENCE_HMAC_KEY", "app.import-center.row-reference.hmac-key")),
                 List.of("ImportAdmissionApproval.evaluate・ImportSourceRowReference.state（旧い起動時検査の判定）",
-                        "FS 4.8.2 の #1〜#10", "署名表の NF06 の行"),
+                        "FS 4.8", "署名表の NF06 の行"),
                 kind("NF06_ADMISSION", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF06_ADMISSION,
                         List.of("decisionId", "tenantId", "sourceCodes", "approvalDigest"), null, false, "DATA_OWNER"),
                 evidence("NF06_PRIVACY_RAW_CSV", "PRIVACY"),
@@ -298,7 +303,7 @@ public final class FeatureEnablementCatalog {
                 List.of("tenantId", "capabilities", "approvalDigest"), BUNDLE_NF07_DECISION_BINDING, true, "D09_SIGNER");
         b.unit(Feature.NF07_RETENTION, false, true, true, journalKeys,
                 List.of("PrivacyProductionConfigurationValidator.validate", "PrivacyJournalStartupVerifier.enforce",
-                        "FS 4.7.2 の表の 1〜4", "署名表の NF07 保持・保全の行 (a)〜(e)"),
+                        "FS 4.7.2 の表の 1〜4", "署名表の NF07_RETENTION の行"),
                 d01, d09, privacyEvidence("NF07_BRIDGE", "TECH_LEAD"));
         b.subgate(new Subgate("HOLD_START", Feature.NF07_RETENTION, List.of("NF07_D05", "NF07_D05_OWNER_ACCEPTANCE")),
                 privacyDecision("NF07_D05", "D05_OWNER"), privacyEvidence("NF07_D05_OWNER_ACCEPTANCE", "D05_OWNER"));
@@ -314,7 +319,7 @@ public final class FeatureEnablementCatalog {
                 List.of("dueDays", "packageMaxAge"), BUNDLE_NF07_DECISION_BINDING, true, "D06_OWNER");
         b.unit(Feature.NF07_DSAR, false, true, true, List.of(),
                 List.of("PrivacyProductionConfigurationValidator.validateDsarPrerequisites", "FS 4.7.2 の表の 5",
-                        "署名表の NF07 本人請求の行"),
+                        "署名表の NF07_DSAR の行"),
                 d01, d06, d09,
                 privacyEvidence("NF07_DSAR_HOLD_ACCEPTANCE", "D05_OWNER", "D06_OWNER"),
                 privacyEvidence("NF07_DSAR_SELF_DELIVERY", "D06_OWNER"),
@@ -326,7 +331,7 @@ public final class FeatureEnablementCatalog {
 
         // NF10（§6.13）。scheduler 無効は警告だけ（ADVISORY。評価器は SchedulingConditionEvaluator。FE-A11）
         b.unit(Feature.NF10, false, false, false, List.of(),
-                List.of("RB §1.7 の NF10 の行", "FS 4.5.1 の #1〜#8", "署名表の NF10 の行"),
+                List.of("FS 4.5", "署名表の NF10 の行"),
                 decision("NF10_REPORT_OWNER", "REPORT_OWNER"),
                 decision("NF10_SRE", "SRE"),
                 decision("NF10_TZ_POLICY", "REPORT_OWNER", "SRE"),
