@@ -1450,15 +1450,18 @@ Resources:
       HealthCheckEnabled: true
       HealthCheckProtocol: HTTP
       HealthCheckPath: /actuator/health/readiness
-      HealthCheckIntervalSeconds: 15
+      # 不健康と判定された task は ECS が止めて作り直し、全員の login が切れる。DB の切替え（60〜120 秒ほど）で止めないよう、
+      # 判定まで 300 秒待つ（30 秒 × 10 回）
+      HealthCheckIntervalSeconds: 30
       HealthCheckTimeoutSeconds: 5
       HealthyThresholdCount: 2
-      UnhealthyThresholdCount: 4
+      UnhealthyThresholdCount: 10
       Matcher:
         HttpCode: '200'
       TargetGroupAttributes:
+        # 停止の時に、処理中の長い要求（最長 120 秒）を待つ
         - Key: deregistration_delay.timeout_seconds
-          Value: '60'
+          Value: '120'
 
   # 80 は https への転送だけ（app へは渡さない）
   HttpListener:

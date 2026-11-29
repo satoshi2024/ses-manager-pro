@@ -532,6 +532,10 @@ class CloudFormationSecurityTest {
         Map<String, Object> target = stack.properties("TargetGroup");
         assertThat(target).containsEntry("HealthCheckPath", "/actuator/health/readiness").containsEntry("Matcher", Map.of("HttpCode", "200"))
                 .containsEntry("TargetType", "ip").containsEntry("Port", 8080).containsEntry("Protocol", "HTTP");
+        // DB の切替え（60〜120 秒ほど）の間に task を止めない。判定まで 300 秒以上（回数の上限は 10）
+        assertThat((Integer) target.get("HealthCheckIntervalSeconds") * (Integer) target.get("UnhealthyThresholdCount")).isGreaterThanOrEqualTo(300);
+        assertThat((Integer) target.get("UnhealthyThresholdCount")).isLessThanOrEqualTo(10);
+        assertThat(String.valueOf(target.get("TargetGroupAttributes"))).contains("deregistration_delay.timeout_seconds, Value=120");
     }
 
     @Test
