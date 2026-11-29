@@ -89,7 +89,11 @@ public interface LegalEntityUsageMapper {
             """)
     List<LegalEntityUsageCount> countOtherLegalEntity(@Param("legalEntityId") Long legalEntityId);
 
-    /** 法人の番号がまだ無い記録の件数を区分ごとに返す（割当ての画面の案内。この操作は埋めない）。 */
+    /**
+     * 法人の番号がまだ無い記録の件数を区分ごとに返す（割当ての画面の案内。この操作は埋めない）。外部システムとの連携の開放の条件
+     * （{@code LegalEntityReadinessService}）が見る表を全て数える。表どうしの番号の不一致は、全ての組織へ同じ番号を割り当てる操作では
+     * 「別の番号の記録」（{@link #countOtherLegalEntity}）と「番号の無い記録」のどちらかに必ず現れる。
+     */
     @Select("""
             SELECT category, SUM(record_count) AS recordCount
             FROM (
@@ -99,6 +103,16 @@ public interface LegalEntityUsageMapper {
               UNION ALL SELECT 'PROJECT', COUNT(*) FROM t_project WHERE deleted_flag = 0 AND legal_entity_id IS NULL
               UNION ALL SELECT 'CONTRACT', COUNT(*) FROM t_contract WHERE deleted_flag = 0 AND legal_entity_id IS NULL
               UNION ALL SELECT 'INVOICE', COUNT(*) FROM t_invoice WHERE deleted_flag = 0 AND legal_entity_id IS NULL
+              UNION ALL SELECT 'SALES', COUNT(*) FROM t_lead WHERE deleted_flag = 0 AND legal_entity_id IS NULL
+              UNION ALL SELECT 'SALES', COUNT(*) FROM t_opportunity WHERE deleted_flag = 0 AND legal_entity_id IS NULL
+              UNION ALL SELECT 'INTAKE', COUNT(*) FROM t_resume_ingestion
+               WHERE deleted_flag = 0 AND legal_entity_id IS NULL
+              UNION ALL SELECT 'INTAKE', COUNT(*) FROM t_project_ingestion
+               WHERE deleted_flag = 0 AND legal_entity_id IS NULL
+              UNION ALL SELECT 'INTAKE', COUNT(*) FROM t_bp_availability
+               WHERE deleted_flag = 0 AND legal_entity_id IS NULL
+              UNION ALL SELECT 'INTAKE', COUNT(*) FROM t_bp_availability_ingestion
+               WHERE deleted_flag = 0 AND legal_entity_id IS NULL
             ) usages
             GROUP BY category
             HAVING SUM(record_count) > 0

@@ -186,6 +186,17 @@ class OrganizationLegalEntityServiceH2Test {
         assertCode(() -> service.assign(request(preview)), 409, "error.organization.legalEntity.inUse");
     }
 
+    /** ENT-UI-B P3-2: 商談などの番号の無い記録も案内に数える（外部連携の開放の条件と同じ表）。 */
+    @Test
+    void 商談の番号の無い記録も案内に数える() {
+        jdbc.update("INSERT INTO m_customer (company_name, legal_entity_id, deleted_flag) VALUES ('番号あり', 1, 0)");
+        Long customerId = jdbc.queryForObject("SELECT MAX(id) FROM m_customer", Long.class);
+        jdbc.update("INSERT INTO t_opportunity (customer_id, title, deleted_flag) VALUES (?, '番号なしの商談', 0)", customerId);
+
+        assertThat(service.preview(1L).recordsWithoutLegalEntity()).anySatisfy(row ->
+                assertThat(row.getCategory()).isEqualTo("SALES"));
+    }
+
     @Test
     void 同じ番号にするとコードと期間が重なる組織があれば割り当てられない() {
         organizationService.save(organization("HQ", null, 5L));

@@ -1,0 +1,64 @@
+package com.ses.i18n;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * ENT-UI-B P2-2・P3-2・P3-3・P3-13・P3-14: 企業の管理者の画面の文が、server の事実と合い、行き止まりと内部の用語を含まないこと
+ * （4言語とも）。
+ */
+class EnterpriseAdminWordingTest {
+
+    /** 言語 → その言語で「法人」「既に登録した」を表す語。 */
+    private static final Map<String, String> LEGAL_ENTITY = Map.of("messages.properties", "法人",
+            "messages_en.properties", "legal entity", "messages_ko.properties", "법인", "messages_zh_CN.properties", "法人");
+    private static final Map<String, String> ALREADY = Map.of("messages.properties", "既に登録",
+            "messages_en.properties", "already", "messages_ko.properties", "이미", "messages_zh_CN.properties", "已经");
+
+    /** 組織の番号を決めても、既に登録した記録には付かない。 */
+    @Test
+    void 会計連携の文は既に登録した記録には番号が付かないことを書く() throws IOException {
+        for (Map.Entry<String, Properties> bundle : bundles().entrySet()) {
+            for (String key : List.of("error.accounting.legalEntityMissing", "accounting.preview.legalEntityMissing")) {
+                assertThat(bundle.getValue().getProperty(key)).as(bundle.getKey() + " " + key)
+                        .containsIgnoringCase(ALREADY.get(bundle.getKey()))
+                        .doesNotContain("NF05").doesNotContainIgnoringCase("backfill");
+            }
+        }
+    }
+
+    /** 番号の無い記録の案内は、管理者本人に「システムの管理担当に相談」と言う行き止まりにしない。 */
+    @Test
+    void 番号の無い記録の案内は自分で確かめる操作を書く() throws IOException {
+        for (Map.Entry<String, Properties> bundle : bundles().entrySet()) {
+            assertThat(bundle.getValue().getProperty("organization.legalEntity.assign.recordsWithout"))
+                    .as(bundle.getKey()).isNotBlank().doesNotContain("システムの管理担当")
+                    .doesNotContainIgnoringCase("system administrator").doesNotContain("시스템 관리 담당")
+                    .doesNotContain("系统管理");
+        }
+    }
+
+    private static Map<String, Properties> bundles() throws IOException {
+        Map<String, Properties> bundles = new LinkedHashMap<>();
+        for (String name : List.of("messages.properties", "messages_en.properties", "messages_ko.properties",
+                "messages_zh_CN.properties")) {
+            Properties properties = new Properties();
+            try (Reader reader = Files.newBufferedReader(Path.of("src/main/resources", name), StandardCharsets.UTF_8)) {
+                properties.load(reader);
+            }
+            bundles.put(name, properties);
+        }
+        return bundles;
+    }
+}

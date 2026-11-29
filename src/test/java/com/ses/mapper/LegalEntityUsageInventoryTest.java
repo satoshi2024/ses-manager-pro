@@ -68,6 +68,21 @@ class LegalEntityUsageInventoryTest {
         EXCLUDED.forEach((table, reason) -> assertThat(reason).as(table).isNotBlank());
     }
 
+    /** P3-2: 番号の無い記録の案内は、外部連携の開放の条件（LegalEntityReadinessService）が見る表を全て数える。 */
+    @Test
+    void 番号の無い記録の案内は開放の条件が見る表を全て数える() throws IOException {
+        String readiness = Files.readString(Path.of(
+                "src/main/java/com/ses/service/security/LegalEntityReadinessService.java"), StandardCharsets.UTF_8);
+        Set<String> required = new TreeSet<>();
+        Matcher matcher = Pattern.compile("FROM (\\w+) WHERE deleted_flag = 0 AND legal_entity_id IS NULL").matcher(readiness);
+        while (matcher.find()) {
+            required.add(matcher.group(1));
+        }
+        assertThat(required).as("走査が空振りしていない").contains("m_customer", "t_lead", "t_bp_availability_ingestion");
+
+        assertThat(tablesOf("countWithoutLegalEntity")).containsAll(required);
+    }
+
     /** 走査の規則の mutation: 書き方を変えた DDL でも列を拾い、comment と写しの列名は拾わない。 */
     @Test
     void 走査の規則は書き方の違うDDLを拾う() {
