@@ -20,7 +20,6 @@ import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -31,7 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * FE-B02（feature-enablement-console design §8.3）: DB の源で、NF06 の開放状態が閉なら取込センターの画面・API・
  * サイドバー導線は管理者にも出ず（{@link ImportCenterPageFeatureOffTest} の property の源と同じ 404）、開けば画面が出る
- * （{@link ImportCenterPageControllerTest} と同じ）。期間の外で NF06 を閉じると upload だけでなく NF06 全体が 404 になる（D-8・J-09）。
+ * （{@link ImportCenterPageControllerTest} と同じ）。自動で閉じた時も upload だけでなく NF06 全体が 404 になる。
  * 開放状態の行は試験の transaction の中で入れ、rollback で消す。
  */
 @SpringBootTest(properties = "app.feature-enablement.source=database")
@@ -40,9 +39,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(FeatureEnablementTestConfiguration.class)
 @Transactional
 class ImportCenterPageDatabaseSourceTest {
-
-    private static final LocalDate SIGNED = LocalDate.of(2026, 11, 1);
-    private static final LocalDate EXPIRES = LocalDate.of(2027, 10, 1);
 
     @Autowired
     private MockMvc mockMvc;
@@ -75,7 +71,7 @@ class ImportCenterPageDatabaseSourceTest {
 
     @Test
     @WithMockUser(username = "nf06-db-admin", roles = "管理者")
-    void NF06が閉なら管理者でも画面とAPIが404で開けば画面が出て期間の外では全体が404になる() throws Exception {
+    void NF06が閉なら管理者でも画面とAPIが404で開けば画面が出て自動で閉じると全体が404になる() throws Exception {
         holder.reload();
         mockMvc.perform(get("/import-center")).andExpect(status().isNotFound());
         mockMvc.perform(get("/api/import-center/sources"))
@@ -85,16 +81,15 @@ class ImportCenterPageDatabaseSourceTest {
                 .getContentAsString()).doesNotContain("href=\"/import-center\"");
 
         FeatureEnablementActor requester = fixture.admin();
-        fixture.confirmedSignOffs(Feature.NF06, SIGNED, EXPIRES);
         fixture.openDirectly(Feature.NF06, requester);
         holder.reload();
         mockMvc.perform(get("/import-center"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("import-center/index"));
 
-        // admission の署名の失効日の当日から、自動閉鎖の書込みの前でも実効値は閉じ、画面・API とも 404（upload だけの 403 ではない）
-        jdbc.update("UPDATE t_feature_sign_off SET expires_on = ? WHERE tenant_id = 'default' AND kind_code = 'NF06_ADMISSION' "
-                + "AND status = 'CONFIRMED'", LocalDate.of(2026, 11, 23));
+        jdbc.update("UPDATE t_feature_enablement_state SET state = 'AUTO_CLOSED', closed_reason = "
+                + "'importCenter.admission.sourceCodes.missing', closed_at = opened_at WHERE tenant_id = 'default' "
+                + "AND feature_key = 'NF06'");
         holder.reload();
         mockMvc.perform(get("/import-center")).andExpect(status().isNotFound());
         mockMvc.perform(get("/api/import-center/sources")).andExpect(status().isNotFound());

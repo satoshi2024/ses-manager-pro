@@ -21,7 +21,8 @@ public final class FeatureEnablementOpening {
 
     /** 内容の確認の応答から、実行の入力を作る。 */
     public static FeatureEnablementOpenCommand command(FeatureEnablementOpenPreviewService.Preview preview) {
-        return new FeatureEnablementOpenCommand(preview.version(), preview.operationFingerprint(), REASON, true);
+        return new FeatureEnablementOpenCommand(preview.version(), preview.operationFingerprint(), REASON, true,
+                preview.configurationRequired());
     }
 
     /** 内容を確かめて開く（結果を返す。条件が成り立たなければ CONDITIONS_UNSATISFIED）。 */

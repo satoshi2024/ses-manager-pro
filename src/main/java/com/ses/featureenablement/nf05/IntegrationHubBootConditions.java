@@ -2,9 +2,9 @@ package com.ses.featureenablement.nf05;
 
 import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureRuntimeCondition;
-import com.ses.config.integrationhub.IntegrationHubApprovals;
 import com.ses.config.integrationhub.IntegrationHubEnablementDecision;
 import com.ses.config.integrationhub.IntegrationHubExternalApiProperties;
+import com.ses.config.integrationhub.IntegrationHubStoredFingerprints;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -71,7 +71,7 @@ public class IntegrationHubBootConditions {
                 return Optional.of("nf05.boot.safetyNet");
             }
             String result = environment == null ? null
-                    : environment.getProperty(IntegrationHubApprovals.BOOT_PREFIX + direction + ".result");
+                    : environment.getProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + direction + ".result");
             if (IntegrationHubEnablementDecision.RESULT_READ_FAILED.equals(result)) {
                 return Optional.of("nf05.boot.readFailed");
             }

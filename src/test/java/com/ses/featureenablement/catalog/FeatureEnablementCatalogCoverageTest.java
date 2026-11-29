@@ -31,17 +31,20 @@ class FeatureEnablementCatalogCoverageTest {
         for (UnitDefinition unit : catalog.units()) {
             assertThat(unit.sources()).as("%s は出処を持つ", unit.feature()).isNotEmpty();
         }
-        // ENT-FE-C1（requirements §2 の D-12）: 署名を要するのは NF05・NF06・NF07 だけ（後の変更で無くす）
+        // ENT-FE-C1・C2（requirements §2 の D-12）: 署名を要するのは NF07 だけ（後の変更で無くす）
         assertThat(catalog.units().stream().filter(unit -> !unit.signOffs().isEmpty()).map(UnitDefinition::feature))
-                .containsExactlyInAnyOrder(Feature.NF05_INBOUND, Feature.NF05_OUTBOUND, Feature.NF06,
-                        Feature.NF07_RETENTION, Feature.NF07_DSAR);
+                .containsExactlyInAnyOrder(Feature.NF07_RETENTION, Feature.NF07_DSAR);
         assertThat(catalog.kinds()).extracting(SignOffKind::code).as("要る開放単位の無くなった種別を目録に残さない")
-                .allMatch(code -> code.startsWith("NF05_") || code.startsWith("NF06_") || code.startsWith("NF07_"));
-        // 関係する設定（確認画面に出し、操作の指紋に値を含める）は NF02 の公開範囲だけ
+                .allMatch(code -> code.startsWith("NF07_"));
+        // 関係する設定（確認画面に出し、操作の指紋に値を含める）は NF02 の公開範囲と NF06 の名単だけ
         for (Feature feature : Feature.values()) {
             assertThat(FeatureEnablementCatalog.settingsOf(feature)).as(feature.name()).isEqualTo(
-                    feature == Feature.NF02_CUSTOMER_PORTAL
-                            ? List.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE) : List.of());
+                    feature == Feature.NF02_CUSTOMER_PORTAL ? List.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE)
+                            : feature == Feature.NF06 ? List.of(FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES)
+                            : List.of());
+            // 配備の設定の指紋（開く操作が残し、確認画面に内容を出す）は NF05 だけ
+            assertThat(FeatureEnablementCatalog.hasConfigFingerprint(feature)).as(feature.name())
+                    .isEqualTo(feature == Feature.NF05_INBOUND || feature == Feature.NF05_OUTBOUND);
         }
     }
 
@@ -70,11 +73,11 @@ class FeatureEnablementCatalogCoverageTest {
         assertThat(SignOffKindClass.DECISION.extendable()).isFalse();
         assertThat(SignOffKindClass.EVIDENCE.extendable()).isTrue();
         // 決定 ID・digest を持つ種別は決定の類
-        for (String code : List.of("NF05_DG05_IN", "NF05_DG05_OUT", "NF06_ADMISSION", "NF07_D01", "NF07_D06", "NF07_D09")) {
+        for (String code : List.of("NF07_D01", "NF07_D06", "NF07_D09")) {
             assertThat(catalog.kind(code)).as(code).get().extracting(SignOffKind::kindClass)
                     .isEqualTo(SignOffKindClass.DECISION);
         }
-        for (String code : List.of("NF05_SRE_LOAD", "NF06_SRE_LB", "NF07_BRIDGE")) {
+        for (String code : List.of("NF07_BRIDGE")) {
             assertThat(catalog.kind(code)).as(code).get().extracting(SignOffKind::kindClass)
                     .isEqualTo(SignOffKindClass.EVIDENCE);
         }
@@ -135,8 +138,6 @@ class FeatureEnablementCatalogCoverageTest {
         // 副入口の条件の署名（D-05 等）は開放単位の条件ではない（review P3-16）
         assertThat(catalog.unitsRequiring("NF07_D05")).isEmpty();
         // 共用の種別
-        assertThat(catalog.unitsRequiring("NF05_SRE_LOAD")).containsExactlyInAnyOrder(Feature.NF05_INBOUND,
-                Feature.NF05_OUTBOUND);
         assertThat(catalog.unitsRequiring("NF07_D01")).containsExactlyInAnyOrder(Feature.NF07_RETENTION,
                 Feature.NF07_DSAR);
     }

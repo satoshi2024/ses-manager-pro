@@ -107,9 +107,11 @@ public class FeatureEnablementApiController {
     // ---------------------------------------------------------------- 要求の形
 
     /**
-     * 開く操作（{@code expectedVersion} と {@code operationFingerprint} は「内容の確認」の応答の値。行の無い開放単位の版は {@code -1}）。
+     * 開く操作（{@code expectedVersion} と {@code operationFingerprint} は「内容の確認」の応答の値。行の無い開放単位の版は {@code -1}。
+     * {@code configurationAcknowledged} は「この内容で開く」の印で、接続の内容を出す開放単位だけ必須）。
      */
-    public record OpenBody(Integer expectedVersion, String operationFingerprint, String reason, Boolean acknowledged) {
+    public record OpenBody(Integer expectedVersion, String operationFingerprint, String reason, Boolean acknowledged,
+                           Boolean configurationAcknowledged) {
     }
 
     /** 開いた結果（{@code state} が {@code OPEN_PENDING_RESTART} なら次の再起動で反映する）。 */
@@ -128,8 +130,8 @@ public class FeatureEnablementApiController {
     public record SettingPreviewBody(String value) {
     }
 
-    /** 設定の変更（{@code expectedVersion} は確認の応答の版。行が無ければ {@code -1}）。 */
-    public record SettingChangeBody(Integer expectedVersion, String value, Boolean acknowledged) {
+    /** 設定の変更（{@code expectedVersion} は確認の応答の版。行が無ければ {@code -1}。理由は必須で500文字以内）。 */
+    public record SettingChangeBody(Integer expectedVersion, String value, String reason, Boolean acknowledged) {
     }
 
     /** 署名・延長の承認・却下・取下げ・確認・取消し（版と理由）。 */
@@ -199,7 +201,7 @@ public class FeatureEnablementApiController {
         Feature feature = feature(key);
         FeatureEnablementOpenResult result = service.open(feature, new FeatureEnablementOpenCommand(
                 rowVersion(body == null ? null : body.expectedVersion()), body.operationFingerprint(), body.reason(),
-                Boolean.TRUE.equals(body.acknowledged())), actor);
+                Boolean.TRUE.equals(body.acknowledged()), Boolean.TRUE.equals(body.configurationAcknowledged())), actor);
         if (!result.opened()) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiResult<>(HttpStatus.CONFLICT.value(),
                     messageSource.getMessage(result.outcome().messageKey(), null, locale),
@@ -242,8 +244,8 @@ public class FeatureEnablementApiController {
             HttpSession session) {
         FeatureEnablementActor actor = actor(authentication, session);
         return ApiResult.success(settingChanges.change(key, body == null ? null : body.value(),
-                rowVersion(body == null ? null : body.expectedVersion()),
-                body != null && Boolean.TRUE.equals(body.acknowledged()), actor));
+                rowVersion(body == null ? null : body.expectedVersion()), body.reason(),
+                Boolean.TRUE.equals(body.acknowledged()), actor));
     }
 
     // ---------------------------------------------------------------- 署名の延長の申請（署名の基盤と一緒に消す）

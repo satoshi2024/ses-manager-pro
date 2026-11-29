@@ -66,11 +66,14 @@ class FeatureConditionCodeClassificationTest {
             // 段階 B（FE-B01）: NF01 二者確認の証跡種別
             "dualConfirmation.evidenceTypes.outsideAllowed",
             "dualConfirmation.evidenceTypes.allowed",
-            // 段階 B（FE-B02）: NF06 の admission・行参照の鍵・権限・単一法人（admission の違反 code は ImportAdmissionApproval の値）
-            "importCenter.admission.complete", "importCenter.admission.approval.unavailable",
-            "importCenter.admission.decisionId.missing", "importCenter.admission.approvalDigest.mismatch",
-            "importCenter.admission.signedOn.future", "importCenter.admission.expiresOn.expired",
-            "importCenter.admission.tenant.notApproved", "importCenter.rowReferenceKey.available",
+            // NF06 の取込元の名単・行参照の鍵・権限・単一法人（名単の違反 code は ImportAdmissionPolicy の値。ENT-FE-C2）
+            "importCenter.admission.complete", "importCenter.admission.sourceCodes.missing",
+            "importCenter.admission.sourceCodes.format", "importCenter.admission.sourceCodes.tooMany",
+            "importCenter.admission.tenantId.format", "importCenter.rowReferenceKey.available",
+            // NF05 の配備の設定の指紋（ENT-FE-C2）
+            "nf05.inbound.configFingerprint.missing", "nf05.inbound.configFingerprint.mismatch",
+            "nf05.outbound.configFingerprint.missing", "nf05.outbound.configFingerprint.mismatch",
+            "nf05.inbound.boundTenant.format", "nf05.outbound.boundTenant.format",
             "importCenter.rowReferenceKey.notUsable", "importCenter.permission.adminOnly",
             "importCenter.permission.adminGroup.missing[group=role-admin]",
             "importCenter.permission.adminGroup.notAllowed[group=privacy-admin]",

@@ -52,7 +52,9 @@ import static org.mockito.Mockito.doThrow;
 class FeatureEnablementSettingChangeH2Test {
 
     private static final String KEY = FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE;
+    private static final String CODES = FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES;
     private static final String V1 = "2027-04-01T00:00:00+09:00";
+    private static final String REASON = "顧客への案内に合わせるため";
     private static final String V2 = "2027-05-01T00:00:00+09:00";
 
     @Autowired
@@ -108,8 +110,11 @@ class FeatureEnablementSettingChangeH2Test {
         PortalServiceRequestVisibilityPolicy policy = new PortalServiceRequestVisibilityPolicy(stateSource);
         holder.reload();
         assertThat(policy.visibleSince()).as("変える前は未設定（portal 起票だけ）").isEmpty();
-        assertThat(settingChanges.settings(admin)).singleElement().satisfies(view -> {
+        assertThat(settingChanges.settings(admin)).extracting(FeatureEnablementSettingChangeService.SettingView::key)
+                .containsExactly(KEY, CODES);
+        assertThat(settingChanges.settings(admin).get(0)).satisfies(view -> {
             assertThat(view.key()).isEqualTo(KEY);
+            assertThat(view.kind()).isEqualTo("DATETIME");
             assertThat(view.value()).isNull();
             assertThat(view.version()).as("行の無い設定の版").isEqualTo(-1);
             assertThat(view.unitKey()).isEqualTo("NF02_CUSTOMER_PORTAL");
@@ -123,7 +128,7 @@ class FeatureEnablementSettingChangeH2Test {
         assertThat(preview.direction()).as("未設定からの変更は広げる変更").isEqualTo("WIDEN");
         assertThat(fixture.countEvents("SETTING", "CHANGED")).as("確認は変えない").isZero();
 
-        FeatureEnablementSettingChangeService.SettingView changed = settingChanges.change(KEY, V1, -1, true, admin);
+        FeatureEnablementSettingChangeService.SettingView changed = settingChanges.change(KEY, V1, -1, REASON, true, admin);
 
         assertThat(changed.value()).isEqualTo(V1);
         assertThat(changed.version()).isZero();
@@ -133,7 +138,11 @@ class FeatureEnablementSettingChangeH2Test {
         assertThat(row.get("CHANGED_AT")).isNotNull();
         assertThat(jdbc.queryForObject("SELECT condition_summary FROM t_feature_enablement_event WHERE tenant_id = 'default' "
                 + "AND subject_type = 'SETTING' AND event_type = 'CHANGED'", String.class))
-                .isEqualTo("before=-;after=" + V1);
+                .isEqualTo("{\"before\":null,\"after\":\"" + V1 + "\",\"reason\":\"" + REASON + "\"}");
+        assertThat(jdbc.queryForMap("SELECT before_state, after_state FROM t_audit_log WHERE application_code = "
+                + "'FEATURE_SETTING_REASON' AND method = 'FEAT_EN'")).as("理由も監査に残す")
+                .containsEntry("BEFORE_STATE", "{\"setting\":\"" + KEY + "\",\"part\":\"1/1\"}")
+                .containsEntry("AFTER_STATE", REASON);
         assertThat(jdbc.queryForMap("SELECT before_state, after_state FROM t_audit_log WHERE application_code = "
                 + "'FEATURE_SETTING_CHANGED' AND method = 'FEAT_EN'"))
                 .containsEntry("BEFORE_STATE", "{\"setting\":\"" + KEY + "\",\"value\":null}")
@@ -142,7 +151,8 @@ class FeatureEnablementSettingChangeH2Test {
             assertThat(FeatureEnablementH2Fixture.countNotices(recipient.userId(), "settingChanged")).isEqualTo(1);
         }
         assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().equals("settingChanged"))
-                .singleElement().satisfies(notice -> assertThat(notice.args()[2]).as("変更後の値").isEqualTo(V1));
+                .singleElement().satisfies(notice -> assertThat(notice.args()[2]).as("変更後の値").isEqualTo(V1))
+                .satisfies(notice -> assertThat(notice.args()[3]).as("理由").isEqualTo(REASON));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = 'default'",
                 Long.class)).as("申請の行を作らない").isZero();
         holder.reload();
@@ -150,10 +160,10 @@ class FeatureEnablementSettingChangeH2Test {
 
         // 別の管理者が狭める（日時を後にする）。続けて未設定へ戻す
         assertThat(settingChanges.preview(KEY, V2, other).direction()).isEqualTo("NARROW");
-        assertThat(settingChanges.change(KEY, V2, 0, true, other).version()).isEqualTo(1);
+        assertThat(settingChanges.change(KEY, V2, 0, REASON, true, other).version()).isEqualTo(1);
         assertThat(settingChanges.preview(KEY, V1, other).direction()).as("日時を前にすると広げる変更").isEqualTo("WIDEN");
         assertThat(settingChanges.preview(KEY, "", other).direction()).isEqualTo("NARROW");
-        assertThat(settingChanges.change(KEY, "", 1, true, admin).value()).isNull();
+        assertThat(settingChanges.change(KEY, "", 1, REASON, true, admin).value()).isNull();
         assertThat(jdbc.queryForObject("SELECT setting_value FROM t_feature_enablement_setting WHERE tenant_id = 'default' "
                 + "AND setting_key = ?", String.class, KEY)).isNull();
         holder.reload();
@@ -163,42 +173,145 @@ class FeatureEnablementSettingChangeH2Test {
 
     @Test
     void 形の違う値と同じ値と印なしと版の不一致と総スイッチと管理者以外は拒み行を書かない() {
-        assertRejected(() -> settingChanges.change(KEY, "2027-04-01T00:00:00", -1, true, admin), 400,
+        assertRejected(() -> settingChanges.change(KEY, "2027-04-01T00:00:00", -1, REASON, true, admin), 400,
                 "error.featureEnablement.settingValueInvalid");
         assertRejected(() -> settingChanges.preview(KEY, "2027-04-01", admin), 400,
                 "error.featureEnablement.settingValueInvalid");
-        assertRejected(() -> settingChanges.change(KEY, "1".repeat(101), -1, true, admin), 400,
+        assertRejected(() -> settingChanges.change(KEY, "1".repeat(101), -1, REASON, true, admin), 400,
                 "error.featureEnablement.settingValueInvalid");
-        assertRejected(() -> settingChanges.change(KEY, "", -1, true, admin), 409, "error.featureEnablement.settingUnchanged");
-        assertRejected(() -> settingChanges.change(KEY, V1, -1, false, admin), 400,
+        assertRejected(() -> settingChanges.change(KEY, "", -1, REASON, true, admin), 409, "error.featureEnablement.settingUnchanged");
+        assertRejected(() -> settingChanges.change(KEY, V1, -1, REASON, false, admin), 400,
                 "error.featureEnablement.acknowledgementRequired");
-        assertRejected(() -> settingChanges.change(KEY, V1, 0, true, admin), 409, "error.featureEnablement.contentChanged");
-        // V204 の CHECK が許す NF06・NF07 の key も、変更の規則が無い間は変えられない
-        for (String key : List.of("nf02.other", "nf06.import-admission.source-codes", "nf07.dsar.due-days")) {
-            assertRejected(() -> settingChanges.change(key, V1, -1, true, admin), 400,
+        assertRejected(() -> settingChanges.change(KEY, V1, 0, REASON, true, admin), 409, "error.featureEnablement.contentChanged");
+        // 理由は必須で500文字まで
+        assertRejected(() -> settingChanges.change(KEY, V1, -1, " ", true, admin), 400, "error.featureEnablement.reasonRequired");
+        assertRejected(() -> settingChanges.change(KEY, V1, -1, null, true, admin), 400,
+                "error.featureEnablement.reasonRequired");
+        assertRejected(() -> settingChanges.change(KEY, V1, -1, "あ".repeat(501), true, admin), 400,
+                "error.featureEnablement.reasonTooLong");
+        // V204 の CHECK が許す NF07 の key も、変更の規則が無い間は変えられない
+        for (String key : List.of("nf02.other", "nf07.dsar.due-days")) {
+            assertRejected(() -> settingChanges.change(key, V1, -1, REASON, true, admin), 400,
                     "error.featureEnablement.settingUnknown");
         }
         FeatureEnablementActor sales = fixture.user("営業");
-        assertRejected(() -> settingChanges.change(KEY, V1, -1, true, sales), 403,
+        assertRejected(() -> settingChanges.change(KEY, V1, -1, REASON, true, sales), 403,
                 FeatureEnablementActorPolicy.ACTOR_NOT_ALLOWED);
         properties.setAllowed(false);
-        assertRejected(() -> settingChanges.change(KEY, V1, -1, true, admin), 409, "error.featureEnablement.masterClosed");
+        assertRejected(() -> settingChanges.change(KEY, V1, -1, REASON, true, admin), 409, "error.featureEnablement.masterClosed");
         properties.setAllowed(true);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_setting WHERE tenant_id = 'default'",
                 Long.class)).isZero();
 
-        settingChanges.change(KEY, V1, -1, true, admin);
+        settingChanges.change(KEY, V1, -1, REASON, true, admin);
         // 同じ時点（offset の書き方だけが違う）は同じ値
-        assertRejected(() -> settingChanges.change(KEY, "2027-03-31T15:00:00Z", 0, true, admin), 409,
+        assertRejected(() -> settingChanges.change(KEY, "2027-03-31T15:00:00Z", 0, REASON, true, admin), 409,
                 "error.featureEnablement.settingUnchanged");
-        assertRejected(() -> settingChanges.change(KEY, V1, 0, true, admin), 409, "error.featureEnablement.settingUnchanged");
-        assertRejected(() -> settingChanges.change(KEY, V2, -1, true, other), 409, "error.featureEnablement.contentChanged");
+        assertRejected(() -> settingChanges.change(KEY, V1, 0, REASON, true, admin), 409, "error.featureEnablement.settingUnchanged");
+        assertRejected(() -> settingChanges.change(KEY, V2, -1, REASON, true, other), 409, "error.featureEnablement.contentChanged");
+    }
+
+    /** ENT-FE-C2: NF06 の取り込みを許す元のシステムの名単（追加・削除・正規化・空・51件・不正な code）。 */
+    @Test
+    void 取込元の名単を追加し減らし正規化し不正な値と51件を拒む() {
+        FeatureEnablementSettingChangeService.ChangePreview first = settingChanges.preview(CODES, "SFA_2\n crm-legacy ,\n", admin);
+        assertThat(first.after()).as("小文字にそろえ重複と空を除いて昇順").isEqualTo("crm-legacy,sfa_2");
+        assertThat(first.direction()).isEqualTo("WIDEN");
+        assertThat(first.unitKey()).isEqualTo("NF06");
+        settingChanges.change(CODES, "SFA_2,crm-legacy,CRM-legacy", -1, REASON, true, admin);
+        assertThat(settingChanges.settings(admin).get(1)).satisfies(view -> {
+            assertThat(view.kind()).isEqualTo("CODE_LIST");
+            assertThat(view.value()).isEqualTo("crm-legacy,sfa_2");
+            assertThat(view.version()).isZero();
+        });
+        holder.reload();
+        assertThat(holder.get().setting(CODES)).contains("crm-legacy,sfa_2");
+
+        // 追加は広げる変更、削除は狭める変更、入替えは広げる変更、順序と大小だけの違いは同じ値
+        assertThat(settingChanges.preview(CODES, "crm-legacy,sfa_2,new", admin).direction()).isEqualTo("WIDEN");
+        assertThat(settingChanges.preview(CODES, "crm-legacy", admin).direction()).isEqualTo("NARROW");
+        assertThat(settingChanges.preview(CODES, "other", admin).direction()).isEqualTo("WIDEN");
+        assertRejected(() -> settingChanges.change(CODES, "sfa_2,CRM-LEGACY", 0, REASON, true, admin), 409,
+                "error.featureEnablement.settingUnchanged");
+        settingChanges.change(CODES, "crm-legacy", 0, REASON, true, other);
+        assertThat(jdbc.queryForObject("SELECT condition_summary FROM t_feature_enablement_event WHERE subject_key = ? "
+                + "ORDER BY id DESC LIMIT 1", String.class, CODES)).isEqualTo("{\"before\":\"crm-legacy,sfa_2\",\"after\":"
+                + "\"crm-legacy\",\"reason\":\"" + REASON + "\"}");
+        assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().equals("settingChanged"))
+                .last().satisfies(notice -> {
+                    assertThat(notice.args()[1]).isEqualTo("crm-legacy, sfa_2 (2)");
+                    assertThat(notice.args()[2]).isEqualTo("crm-legacy (1)");
+                });
+
+        for (String invalid : List.of("9crm", "crm legacy", "crm;sfa", "取引", "a" + "b".repeat(64))) {
+            assertRejected(() -> settingChanges.change(CODES, "crm-legacy," + invalid, 1, REASON, true, admin), 400,
+                    "error.featureEnablement.settingCodeInvalid");
+        }
+        String fifty = String.join(",", java.util.stream.IntStream.rangeClosed(1, 50).mapToObj(i -> "src-" + i).toList());
+        assertRejected(() -> settingChanges.change(CODES, fifty + ",src-51", 1, REASON, true, admin), 400,
+                "error.featureEnablement.settingTooManyCodes");
+        assertThat(settingChanges.change(CODES, fifty, 1, REASON, true, admin).version()).isEqualTo(2);
+        // NF06 が閉じている間は空（未設定）に戻せる
+        assertThat(settingChanges.preview(CODES, "", admin).direction()).isEqualTo("NARROW");
+        assertThat(settingChanges.change(CODES, "", 2, REASON, true, admin).value()).isNull();
+    }
+
+    /** 開いている間に名単を空にする変更は、確認でも実行でも拒む（減らす・増やすのはできる）。 */
+    @Test
+    void 開いている間は取込元の名単を空にできない() {
+        settingChanges.change(CODES, "crm-legacy,sfa_2", -1, REASON, true, admin);
+        fixture.openDirectly(Feature.NF06, admin);
+        assertRejected(() -> settingChanges.preview(CODES, "", admin), 409,
+                "error.featureEnablement.settingRequiredWhileOpen");
+        assertRejected(() -> settingChanges.change(CODES, " , ", 0, REASON, true, admin), 409,
+                "error.featureEnablement.settingRequiredWhileOpen");
+        assertThat(settingChanges.change(CODES, "crm-legacy", 0, REASON, true, admin).value()).isEqualTo("crm-legacy");
+        // 公開範囲は、開いている間も未設定へ戻せる（最も狭い範囲）
+        fixture.openDirectly(Feature.NF02, admin);
+        fixture.openDirectly(Feature.NF02_CUSTOMER_PORTAL, admin);
+        settingChanges.change(KEY, V1, -1, REASON, true, admin);
+        assertThat(settingChanges.change(KEY, "", 0, REASON, true, admin).value()).isNull();
+    }
+
+    /** 長い理由は、履歴・監査（複数の行に分けて全文）に残し、通知には先頭だけを出す。長い名単の履歴は増減か SHA-256 にする。 */
+    @Test
+    void 長い理由と名単は列の幅に収めて残す() throws Exception {
+        String reason = "\"引用符\"と改行\nを含む理由".repeat(25) + "終";
+        String stored = reason.replace('\n', ' ');
+        settingChanges.change(KEY, V1, -1, reason, true, admin);
+        com.fasterxml.jackson.databind.JsonNode detail = new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                jdbc.queryForObject("SELECT condition_summary FROM t_feature_enablement_event WHERE subject_type = 'SETTING'",
+                        String.class));
+        assertThat(detail.get("reason").asText()).isEqualTo(stored);
+        List<String> parts = jdbc.queryForList("SELECT after_state FROM t_audit_log WHERE application_code = "
+                + "'FEATURE_SETTING_REASON' ORDER BY id", String.class);
+        assertThat(String.join("", parts)).isEqualTo(stored);
+        assertThat(parts).hasSizeGreaterThan(1).allSatisfy(part -> assertThat(part).hasSizeLessThanOrEqualTo(255));
+        assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().equals("settingChanged"))
+                .singleElement().satisfies(notice -> assertThat(String.valueOf(notice.args()[3])).hasSize(101).endsWith("…"));
+
+        String maxReason = "\"".repeat(500);
+        String longCodes = String.join(",", java.util.stream.IntStream.rangeClosed(10, 59)
+                .mapToObj(i -> "a" + "b".repeat(61) + i).toList());
+        String replaced = longCodes.replace("ab", "cb");
+        assertThat(longCodes).hasSize(50 * 64 + 49);
+        for (String[] change : new String[][]{{null, longCodes}, {longCodes, replaced}, {longCodes, longCodes + ",x"},
+                {"crm", "crm,sfa"}}) {
+            String text = FeatureEnablementSettingChangeService.eventDetail(CODES, change[0], change[1], maxReason);
+            assertThat(text).hasSizeLessThanOrEqualTo(2000);
+            assertThat(new com.fasterxml.jackson.databind.ObjectMapper().readTree(text).get("reason").asText())
+                    .isEqualTo(maxReason);
+        }
+        assertThat(FeatureEnablementSettingChangeService.eventDetail(CODES, longCodes, longCodes + ",x", "理由"))
+                .isEqualTo("{\"added\":\"x\",\"removed\":\"\",\"reason\":\"理由\"}");
+        assertThat(FeatureEnablementSettingChangeService.eventDetail(CODES, longCodes, replaced, "理由"))
+                .contains("\"beforeSha256\":").contains("\"beforeCount\":50").contains("\"afterCount\":50");
     }
 
     @Test
     void 監査を書けなければ設定の変更のtransactionはrollbackになる() {
         doThrow(new IllegalStateException("audit")).when(auditLogService).recordDomainEventRequired(any());
-        assertThat(catchThrowableOfType(() -> settingChanges.change(KEY, V1, -1, true, admin), IllegalStateException.class))
+        assertThat(catchThrowableOfType(() -> settingChanges.change(KEY, V1, -1, REASON, true, admin), IllegalStateException.class))
                 .isNotNull();
         org.springframework.transaction.TransactionStatus status = transactionManager.getTransaction(
                 new org.springframework.transaction.support.DefaultTransactionDefinition());
@@ -210,14 +323,14 @@ class FeatureEnablementSettingChangeH2Test {
     @Test
     void 顧客ポータルは確かめた後に公開範囲が変わると開かず確かめ直せば開ける() {
         fixture.openDirectly(Feature.NF02, admin);
-        settingChanges.change(KEY, V1, -1, true, admin);
+        settingChanges.change(KEY, V1, -1, REASON, true, admin);
         FeatureEnablementOpenPreviewService.Preview preview = previews.preview(Feature.NF02_CUSTOMER_PORTAL, admin);
         assertThat(preview.settings()).singleElement().satisfies(setting -> {
             assertThat(setting.key()).isEqualTo(KEY);
             assertThat(setting.value()).isEqualTo(V1);
         });
 
-        settingChanges.change(KEY, V2, 0, true, other);
+        settingChanges.change(KEY, V2, 0, REASON, true, other);
         assertThat(service.open(Feature.NF02_CUSTOMER_PORTAL, FeatureEnablementOpening.command(preview), admin).outcome())
                 .isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
         assertThat(fixture.state(Feature.NF02_CUSTOMER_PORTAL)).isEqualTo("CLOSED");

@@ -45,8 +45,7 @@ class IntegrationHubOutboundClosureHookH2Test {
     void setUp() {
         clock.reset();
         fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
-        // 要る署名が無いと書込みの transaction の先行の閉鎖（SIGN_OFF_MISSING）が先に閉じるため、確認済みの署名を入れる
-        fixture.confirmedSignOffs(Feature.NF05_OUTBOUND, java.time.LocalDate.of(2026, 11, 1), java.time.LocalDate.of(2027, 6, 1));
+        // NF04（試験の目録は署名を要する）は、要る署名が無いと書込みの transaction の先行の閉鎖（SIGN_OFF_MISSING）が先に閉じる
         fixture.confirmedSignOffs(Feature.NF04, java.time.LocalDate.of(2026, 11, 1), java.time.LocalDate.of(2027, 6, 1));
         jdbc.update("DELETE FROM m_system_config WHERE config_key = ?", IntegrationHubOutboundStartupBarrier.CONFIG_KEY);
         jdbc.update("INSERT INTO m_system_config (config_key, config_value) VALUES (?, ?)",

@@ -20,18 +20,17 @@ import static org.assertj.core.api.Assertions.assertThat;
  * FE-D03（feature-enablement-console design §9.3・review P3-15）: NF05 の開閉の flag（{@code getPublicApi().getEnabled()}・
  * {@code getExternalTransport().getEnabled()}）は起動時の値で、実行時の判定は {@code IntegrationHubRuntimeSwitch}（起動時の値 AND
  * 実効値）だけが読む。flag を直接読めるのは、{@code @Conditional} の条件（property 名を Binder で読む）・起動時の検査・runtime switch・
- * property の源の開閉の値だけに固定する（file ごとの件数）。承認の値（決定 ID・digest）の getter は {@code IntegrationHubApprovals}
- * だけが呼ぶ（DB の源では properties の決定 ID が空のため）。
+ * property の源の開閉の値だけに固定する（file ごとの件数）。開いた時に残した指紋の property 名は
+ * {@code IntegrationHubStoredFingerprints}（と、写す側の起動の前の読取り）だけが書く（ENT-FE-C2。決定 ID・承認 digest の設定は無い）。
  */
 class IntegrationHubFlagReadGuardTest {
 
     private static final Path MAIN = Path.of("src", "main", "java");
     private static final Pattern FLAG_READ = Pattern.compile(
             "getPublicApi\\(\\)\\s*\\.\\s*getEnabled\\(\\)|getExternalTransport\\(\\)\\s*\\.\\s*getEnabled\\(\\)");
-    private static final Pattern APPROVAL_READ = Pattern.compile("\\.getDecisionId\\(\\)|\\.getApprovalDigest\\(\\)");
-    private static final Pattern NF05_APPROVAL_TYPE = Pattern.compile(
-            "InboundApproval|OutboundApproval|getPublicApi\\(\\)\\s*\\.\\s*getApproval\\(\\)"
-                    + "|getExternalTransport\\(\\)\\s*\\.\\s*getApproval\\(\\)");
+    /** 無くした承認の値の getter と、開いた時に残した指紋の property 名。 */
+    private static final Pattern APPROVAL_MEMBER = Pattern.compile("\\b(decisionId|approvalDigest)\\b");
+    private static final Pattern FINGERPRINT_LITERAL = Pattern.compile("nf05-boot\\.|\\.config-fingerprint");
 
     /** flag を直接読んでよい file と件数（理由）。 */
     private static final Map<String, Integer> ALLOWED_FLAG_READS = Map.of(
@@ -39,7 +38,7 @@ class IntegrationHubFlagReadGuardTest {
             "com/ses/featureenablement/nf05/IntegrationHubRuntimeSwitch.java", 2,
             // property の源の開閉の値（{@code FeatureSwitches} の property の源。DB の源では使わない）
             "com/ses/config/feature/FeatureSwitchProperties.java", 2,
-            // 起動時の検査（property の源の承認の照合）
+            // 起動時の検査（起動の前の読取りが写した指紋との照合）
             "com/ses/config/integrationhub/IntegrationHubProductionEnablementPolicy.java", 2,
             // 起動時の connector の構成（Tomcat の connector は起動の時に1回だけ作る）
             "com/ses/config/integrationhub/ExternalApiTomcatConfiguration.java", 2,
@@ -115,19 +114,23 @@ class IntegrationHubFlagReadGuardTest {
     }
 
     @Test
-    void NF05の承認の値のgetterを呼ぶのはIntegrationHubApprovalsだけ() throws IOException {
-        List<String> violations = new ArrayList<>();
+    void NF05は決定IDと承認digestを持たず残した指紋のproperty名を書くのは1つのclassだけ() throws IOException {
+        List<String> approval = new ArrayList<>();
+        List<String> literals = new ArrayList<>();
         for (Path file : javaFiles()) {
-            String source = read(file);
-            if (!NF05_APPROVAL_TYPE.matcher(source).find() || !APPROVAL_READ.matcher(source).find()) {
-                continue;
-            }
+            String source = read(file).replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("//[^\\n]*", " ");
             String name = relative(file);
-            if (!name.equals("com/ses/config/integrationhub/IntegrationHubApprovals.java")) {
-                violations.add(name);
+            if ((name.startsWith("com/ses/config/integrationhub/") || name.startsWith("com/ses/featureenablement/nf05/"))
+                    && APPROVAL_MEMBER.matcher(source).find()) {
+                approval.add(name);
+            }
+            if (FINGERPRINT_LITERAL.matcher(source).find()
+                    && !name.equals("com/ses/config/integrationhub/IntegrationHubStoredFingerprints.java")) {
+                literals.add(name);
             }
         }
-        assertThat(violations).as("承認の値は IntegrationHubApprovals を通す（review P3-15）").isEmpty();
+        assertThat(approval).as("NF05 の承認の値（決定 ID・承認 digest）は無い").isEmpty();
+        assertThat(literals).as("残した指紋は IntegrationHubStoredFingerprints を通す").isEmpty();
     }
 
     private static List<Path> javaFiles() throws IOException {

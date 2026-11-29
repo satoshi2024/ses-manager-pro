@@ -25,11 +25,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * src/main を走査し、守る型ごとに、その型で宣言した変数・field・引数（{@code 型 名前}）の getter と method 参照を呼んでよい file を
  * 固定する。DSAR の期限規則・保存期間の getter は名前で探す（{@code PrivacyFeatureProperties.Dsar} の getter。他の型に同名が無い）。</p>
  *
- * <p>守る型の行は段階ごとに足す（各段階の property の源だけを許す）。NF06 の {@code ImportAdmissionApprovalProperties}（段階 B）は
- * 段階の整合 M5 で足した: getter を呼べるのは property 自身・property の源（{@code ImportAdmissionApprovalSource.Property}）と、
- * 源が返した値を解釈する純粋な関数 {@code ImportAdmissionApproval} だけで、読む側は {@code ImportAdmissionApprovalSource} を経る。
- * NF05 の approval の {@code decision-id}・{@code approval-digest}（段階 D）は {@code IntegrationHubFlagReadGuardTest} が守る
- * （{@code IntegrationHubApprovals} だけが getter を呼ぶ）。</p>
+ * <p>NF06 の取込元の許可の名単（{@code ImportAdmissionProperties}）も守る（ENT-FE-C2）: prod の名単は画面で変える設定で、配備の設定の
+ * 名単は dev・test の property の源だけが使う。getter を呼べるのは property 自身と property の源
+ * （{@code ImportAdmissionSettingSource.Property}）だけで、読む側は {@code ImportAdmissionSettingSource} を経る。NF05 は承認の値を持たず、
+ * 開いた時に残した指紋は {@code IntegrationHubStoredFingerprints} だけを経る（{@code IntegrationHubFlagReadGuardTest}）。</p>
  */
 class ApprovalValueReadGuardTest {
 
@@ -40,11 +39,10 @@ class ApprovalValueReadGuardTest {
             new GuardedType("PrivacyApprovalProperties", "get\\w+|reference",
                     Set.of("com/ses/privacy/production/PrivacyApprovalProperties.java",
                             "com/ses/privacy/production/PropertyPrivacyApprovalSource.java")),
-            // 段階 B（FE-B02）の NF06 の admission の承認（決定 ID・tenant・署名日・失効日・source code・approval digest）
-            new GuardedType("ImportAdmissionApprovalProperties", "get\\w+",
-                    Set.of("com/ses/importcenter/metadata/ImportAdmissionApprovalProperties.java",
-                            "com/ses/importcenter/metadata/ImportAdmissionApprovalSource.java",
-                            "com/ses/importcenter/metadata/ImportAdmissionApproval.java")));
+            // NF06 の取込元の許可の名単（配備の設定の値は dev・test の property の源だけ。ENT-FE-C2）
+            new GuardedType("ImportAdmissionProperties", "get\\w+",
+                    Set.of("com/ses/importcenter/metadata/ImportAdmissionProperties.java",
+                            "com/ses/importcenter/metadata/ImportAdmissionSettingSource.java")));
 
     /** DSAR の期限規則・保存期間の getter（D-06 の署名の構造化された値に移した。§18 J-15）。 */
     private static final Pattern DSAR_VALUE_GETTER = Pattern.compile("\\.\\s*(getDueDays|getPackageMaxAge)\\s*\\(");
@@ -63,7 +61,8 @@ class ApprovalValueReadGuardTest {
      * DSAR の期限規則・保存期間。review rb-fe-c P3-5）。{@code @ConfigurationProperties(prefix = …)} は数えない。
      */
     static final Pattern PROPERTY_READ = Pattern.compile("(?:@Value\\s*\\(\\s*\"\\$\\{\\s*|getProperty\\s*\\(\\s*\")"
-            + "(privacy\\.(?:approval\\.|dsar\\.due-days|dsar\\.package-max-age)[\\w.-]*)");
+            + "(privacy\\.(?:approval\\.|dsar\\.due-days|dsar\\.package-max-age)[\\w.-]*"
+            + "|app\\.import-center\\.admission\\.[\\w.-]*)");
 
     @Test
     void 承認の値のpropertiesのgetterを呼ぶのはpropertyの源だけである() throws IOException {
@@ -151,6 +150,7 @@ class ApprovalValueReadGuardTest {
         assertThat(PROPERTY_READ.matcher("environment.getProperty(\"privacy.approval.approval-digest\")").find()).isTrue();
         assertThat(PROPERTY_READ.matcher("env.getProperty(\"privacy.dsar.due-days\", Integer.class)").find()).isTrue();
         assertThat(PROPERTY_READ.matcher("@ConfigurationProperties(prefix = \"privacy.approval\")").find()).isFalse();
+        assertThat(PROPERTY_READ.matcher("env.getProperty(\"app.import-center.admission.source-codes\")").find()).isTrue();
     }
 
     /** {@code ObjectProvider<型> 名前}・{@code Optional<型> 名前} など、型を1つだけ包む generic で宣言した名前。 */

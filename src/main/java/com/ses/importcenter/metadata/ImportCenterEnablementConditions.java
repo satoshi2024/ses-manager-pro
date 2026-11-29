@@ -23,13 +23,12 @@ import java.util.stream.Collectors;
 
 /**
  * NF-06（{@link Feature#NF06}）の開放の条件（feature-enablement-console design §8.3、requirements §6.10。FE-B02）。profile に依らない
- * 評価器で、起動を止めていた2つの起動時検査の判定（{@link ImportAdmissionApproval#evaluate}・{@link ImportSourceRowReference#state()}）を
+ * 評価器で、起動を止めていた2つの起動時検査の判定（{@link ImportAdmissionPolicy#evaluate}・{@link ImportSourceRowReference#state()}）を
  * そのまま使う（条件の写しを持たない。design §4.4）。
  *
  * <ul>
- *   <li>(a) {@value #CODE_ADMISSION}: 評価に使う snapshot の確認済みの署名 {@code NF06_ADMISSION} の構造化された値（property の源は
- *       {@code app.import-center.admission.*}）を {@link ImportAdmissionApprovalProperties} に写して評価し、構造的な不足が無く期間の内で、
- *       承認 tenant が設定の tenant と一致する。署名日前・失効は {@code temporal=true}（D-8: 期間の外は NF06 全体を閉じる）。</li>
+ *   <li>(a) {@value #CODE_ADMISSION}: 評価に使う snapshot の設定「取り込みを許す元のシステム」（property の源は
+ *       {@code app.import-center.admission.source-codes}）が有効（1〜50件・形式が正しい。ENT-FE-C2）。</li>
  *   <li>(b) {@value #CODE_ROW_REFERENCE_KEY}: 行参照の HMAC 鍵が使える（{@code state=AVAILABLE}）。</li>
  *   <li>(c) {@value #CODE_PERMISSION}: {@code import.metadata.manage} を管理者専用の group（{@code role-admin}・{@code privacy-admin}）
  *       が明示の許可行で許可し、それ以外の有効な group には group の許可・拒否を評価した結果として実効の許可が無い
@@ -38,7 +37,7 @@ import java.util.stream.Collectors;
  *   <li>(d) {@value #CODE_LEGAL_ENTITY}: 単一法人（{@link LegalEntityContextService#administratorLegalEntityCount()} がちょうど1）。</li>
  * </ul>
  * 照会の失敗は評価できない類の code（{@code *.unverifiable}。一度の失敗で閉じない。review P2-1）。code は固定の文字列と件数だけで、
- * 決定 ID・digest・source code を含めない。
+ * source code を含めない。
  */
 @Slf4j
 @Component
@@ -52,17 +51,17 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
     static final String ADMIN_GROUP = "role-admin";
     static final String PRIVACY_ADMIN_GROUP = "privacy-admin";
 
-    private final ImportAdmissionApprovalSource approvalSource;
+    private final ImportAdmissionSettingSource settingSource;
     private final ImportSourceRowReference rowReference;
     private final PermissionGroupMapper groupMapper;
     private final PermissionGroupActionMapper actionMapper;
     private final LegalEntityContextService legalEntityContextService;
 
-    public ImportCenterEnablementConditions(ImportAdmissionApprovalSource approvalSource,
+    public ImportCenterEnablementConditions(ImportAdmissionSettingSource settingSource,
                                             ImportSourceRowReference rowReference, PermissionGroupMapper groupMapper,
                                             PermissionGroupActionMapper actionMapper,
                                             LegalEntityContextService legalEntityContextService) {
-        this.approvalSource = Objects.requireNonNull(approvalSource, "approvalSource");
+        this.settingSource = Objects.requireNonNull(settingSource, "settingSource");
         this.rowReference = Objects.requireNonNull(rowReference, "rowReference");
         this.groupMapper = Objects.requireNonNull(groupMapper, "groupMapper");
         this.actionMapper = Objects.requireNonNull(actionMapper, "actionMapper");
@@ -79,24 +78,15 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
         return List.of(admission(context), rowReferenceKey(), permission(context.tenantId()), legalEntity());
     }
 
-    /** (a) admission の決定。 */
+    /** (a) 取り込みを許す元のシステムの名単。 */
     FeatureConditionCheck admission(FeatureEvaluationContext context) {
-        ImportAdmissionApproval.Evaluation evaluation = ImportAdmissionApproval.evaluate(
-                approvalSource.fromSnapshot(context.snapshot()), context.businessDate());
+        ImportAdmissionPolicy.Evaluation evaluation = settingSource.fromSnapshot(context.snapshot());
         if (!evaluation.complete()) {
             List<String> violations = evaluation.violations();
-            List<String> structural = ImportAdmissionApproval.structuralViolations(evaluation);
-            String first = structural.isEmpty() ? violations.get(0) : structural.get(0);
-            return new FeatureConditionCheck(CODE_ADMISSION + "." + first, FeatureConditionCheck.Category.AUTO,
-                    FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, structural.isEmpty(),
-                    null, violations);
+            return new FeatureConditionCheck(CODE_ADMISSION + "." + violations.get(0), FeatureConditionCheck.Category.SETTING,
+                    FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, false, null, violations);
         }
-        if (!evaluation.snapshot().tenantId().equals(context.tenantId())) {
-            return FeatureConditionCheck.unsatisfied(CODE_ADMISSION + ".tenant.notApproved",
-                    FeatureConditionCheck.Category.AUTO, false);
-        }
-        return FeatureConditionCheck.satisfied(CODE_ADMISSION + ".complete", FeatureConditionCheck.Category.AUTO,
-                evaluation.snapshot().expiresOn());
+        return FeatureConditionCheck.satisfied(CODE_ADMISSION + ".complete", FeatureConditionCheck.Category.SETTING, null);
     }
 
     /** (b) 行参照の鍵。 */

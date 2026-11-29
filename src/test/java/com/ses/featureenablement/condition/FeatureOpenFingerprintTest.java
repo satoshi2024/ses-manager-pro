@@ -43,11 +43,11 @@ class FeatureOpenFingerprintTest {
         FeatureEvaluation evaluation = evaluation(Feature.NF10,
                 FeatureConditionCheck.unsatisfied("scheduling.disabled", FeatureConditionCheck.Category.ADVISORY, false),
                 FeatureConditionCheck.satisfied("master.allowed", FeatureConditionCheck.Category.MASTER, null));
-        assertThat(FeatureOpenFingerprint.canonical(catalog, Feature.NF10, empty, evaluation)).isEqualTo(NF10_CANONICAL);
+        assertThat(FeatureOpenFingerprint.canonical(catalog, Feature.NF10, empty, evaluation, null)).isEqualTo(NF10_CANONICAL);
         assertThat(FeatureOpenFingerprint.of(catalog, Feature.NF10, empty, evaluation)).isEqualTo(NF10_DIGEST);
 
         assertThat(FeatureOpenFingerprint.canonical(catalog, Feature.NF02_CUSTOMER_PORTAL, portal(4, 0, VISIBLE_SINCE),
-                portalEvaluation())).isEqualTo(PORTAL_CANONICAL);
+                portalEvaluation(), null)).isEqualTo(PORTAL_CANONICAL);
         assertThat(portalFingerprint(portal(4, 0, VISIBLE_SINCE), portalEvaluation())).isEqualTo(PORTAL_DIGEST);
     }
 
@@ -90,13 +90,33 @@ class FeatureOpenFingerprintTest {
         LocalDate expires = LocalDate.of(2027, 11, 1);
         FeatureEnablementSnapshot first = FeatureEnablementTestSnapshots.builder(NOW).signOff("NF03_A", 11, 0, signed, expires)
                 .build();
-        assertThat(FeatureOpenFingerprint.canonical(required, Feature.NF03, first, evaluation))
+        assertThat(FeatureOpenFingerprint.canonical(required, Feature.NF03, first, evaluation, null))
                 .contains("signoff.NF03_A=11:0\n");
         String digest = FeatureOpenFingerprint.of(required, Feature.NF03, first, evaluation);
         assertThat(FeatureOpenFingerprint.of(required, Feature.NF03, FeatureEnablementTestSnapshots.builder(NOW)
                 .signOff("NF03_A", 12, 0, signed, expires).build(), evaluation)).isNotEqualTo(digest);
         assertThat(FeatureOpenFingerprint.canonical(required, Feature.NF03,
-                FeatureEnablementTestSnapshots.builder(NOW).build(), evaluation)).contains("signoff.NF03_A=-\n");
+                FeatureEnablementTestSnapshots.builder(NOW).build(), evaluation, null)).contains("signoff.NF03_A=-\n");
+    }
+
+    /** ENT-FE-C2: 配備の設定の指紋を持つ開放単位（NF05）だけ、その版と値を指紋に含める（計算できない時は -）。 */
+    @Test
+    void NF05は配備の設定の指紋を含み変われば指紋が変わる() {
+        FeatureEnablementSnapshot empty = FeatureEnablementTestSnapshots.builder(NOW).build();
+        FeatureEvaluation evaluation = evaluation(Feature.NF05_INBOUND,
+                FeatureConditionCheck.satisfied("master.allowed", FeatureConditionCheck.Category.MASTER, null));
+        FeatureConfigFingerprint first = new FeatureConfigFingerprint("nf05-integration-hub-inbound-v2", "a".repeat(64));
+        assertThat(FeatureOpenFingerprint.canonical(catalog, Feature.NF05_INBOUND, empty, evaluation, first)).isEqualTo(
+                "fe-open-v1\nunit=NF05_INBOUND\nversion=-1\nstate=CLOSED\nconfig=nf05-integration-hub-inbound-v2:"
+                        + "a".repeat(64) + "\ncheck=master.allowed\tSATISFIED\n");
+        assertThat(FeatureOpenFingerprint.canonical(catalog, Feature.NF05_INBOUND, empty, evaluation, null))
+                .contains("\nconfig=-\n");
+        assertThat(FeatureOpenFingerprint.of(catalog, Feature.NF05_INBOUND, empty, evaluation, first))
+                .isNotEqualTo(FeatureOpenFingerprint.of(catalog, Feature.NF05_INBOUND, empty, evaluation,
+                        new FeatureConfigFingerprint("nf05-integration-hub-inbound-v2", "b".repeat(64))))
+                .isNotEqualTo(FeatureOpenFingerprint.of(catalog, Feature.NF05_INBOUND, empty, evaluation));
+        assertThat(FeatureOpenFingerprint.canonical(catalog, Feature.NF10, empty, evaluation(Feature.NF10), first))
+                .as("持たない開放単位には入れない").doesNotContain("config=");
     }
 
     private String portalFingerprint(FeatureEnablementSnapshot snapshot, FeatureEvaluation evaluation) {

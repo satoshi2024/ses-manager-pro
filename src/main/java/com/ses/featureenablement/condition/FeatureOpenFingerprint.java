@@ -24,6 +24,7 @@ import java.util.TreeMap;
  * setting.&lt;key&gt;=&lt;値の SHA-256。未設定は -&gt;   … 関係する設定の key の昇順
  * signoff.&lt;種別&gt;=&lt;id&gt;:&lt;version&gt;        … 要る署名の種別の昇順（無ければ -。署名を無くすまで）
  * bundle.&lt;種類&gt;=&lt;id&gt;:&lt;version&gt;         … 要る組の種類の昇順（無ければ -。署名を無くすまで）
+ * config=&lt;正規形の版&gt;:&lt;配備の設定の指紋&gt;      … 指紋を持つ開放単位だけ（計算できなければ -）
  * check=&lt;code&gt;&lt;TAB&gt;&lt;成否&gt;                 … 条件の code の昇順
  * </pre>
  *
@@ -41,13 +42,19 @@ public final class FeatureOpenFingerprint {
 
     /** 状態（書込みの transaction の中で読み直した snapshot）と、同じ状態での評価の結果から指紋を計算する。 */
     public static String of(FeatureEnablementCatalog catalog, Feature feature, FeatureEnablementSnapshot snapshot,
+                            FeatureEvaluation evaluation, FeatureConfigFingerprint configuration) {
+        return sha256(canonical(catalog, feature, snapshot, evaluation, configuration));
+    }
+
+    /** 配備の設定の指紋を持たない開放単位の指紋。 */
+    public static String of(FeatureEnablementCatalog catalog, Feature feature, FeatureEnablementSnapshot snapshot,
                             FeatureEvaluation evaluation) {
-        return sha256(canonical(catalog, feature, snapshot, evaluation));
+        return of(catalog, feature, snapshot, evaluation, null);
     }
 
     /** 正規形（試験の golden vector と同じ規則）。 */
     public static String canonical(FeatureEnablementCatalog catalog, Feature feature, FeatureEnablementSnapshot snapshot,
-                                   FeatureEvaluation evaluation) {
+                                   FeatureEvaluation evaluation, FeatureConfigFingerprint configuration) {
         FeatureEnablementSnapshot.UnitView unit = snapshot.unit(feature);
         StringBuilder text = new StringBuilder();
         text.append(VERSION).append(LF);
@@ -74,6 +81,10 @@ public final class FeatureOpenFingerprint {
             bundles.put(bundleKind, bundle == null ? "-" : bundle.id() + ":" + bundle.version());
         }
         bundles.forEach((kind, ref) -> text.append("bundle.").append(kind).append('=').append(ref).append(LF));
+        if (FeatureEnablementCatalog.hasConfigFingerprint(feature)) {
+            text.append("config=").append(configuration == null ? "-"
+                    : configuration.format() + ":" + configuration.value()).append(LF);
+        }
         List<String> checks = evaluation.checks().stream()
                 .map(check -> check.code() + "\t" + check.status().name()).sorted().toList();
         checks.forEach(check -> text.append("check=").append(check).append(LF));

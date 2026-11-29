@@ -88,7 +88,7 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
      * placeholder のうち規則に当たるものが移した値だけであることを {@code FeatureEnablementProductionValidatorTest} が確かめる）。
      * <ul>
      *   <li>FE-B01: NF01 二者確認の Privacy 署名の参照（署名 {@code NF01_DUAL_PRIVACY} へ移した）。</li>
-     *   <li>FE-B02: NF06 の admission の承認（{@code IMPORT_ADMISSION_*} の6項目。署名 {@code NF06_ADMISSION} へ移した）。行参照の鍵
+     *   <li>FE-B02: NF06 の admission の承認（{@code IMPORT_ADMISSION_*} の6項目。名単は画面の設定へ移し、他は無くした）。行参照の鍵
      *       {@code IMPORT_ROW_REFERENCE_HMAC_KEY} は鍵として配備の設定に残る。</li>
      *   <li>FE-B03: NF02 顧客ポータルの公開範囲（承認で変える設定 {@code nf02-customer-portal.visible-since} へ移した。空の値も拒否する）。</li>
      *   <li>FE-C05: NF07 の {@code PRIVACY_APPROVAL_*}（決定 ID の束縛・D-02・D-03・D-05 は署名の組と署名へ、失効の警告の日数は system 設定

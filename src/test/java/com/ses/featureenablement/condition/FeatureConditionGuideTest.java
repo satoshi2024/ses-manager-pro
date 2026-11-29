@@ -40,7 +40,10 @@ class FeatureConditionGuideTest {
                 Map.entry("scheduling.disabled", FeatureConditionGuide.SCHEDULING),
                 Map.entry("dualConfirmation.evidenceTypes.outsideAllowed", FeatureConditionGuide.DUAL_EVIDENCE),
                 Map.entry(PortalVisibleSinceConditionEvaluator.CODE_UNREADABLE, FeatureConditionGuide.VISIBLE_SINCE),
-                Map.entry("importCenter.admission.decisionId.missing", FeatureConditionGuide.IMPORT_SOURCES),
+                Map.entry("importCenter.admission.sourceCodes.missing", FeatureConditionGuide.IMPORT_SOURCES),
+                Map.entry("nf05.inbound.configFingerprint.mismatch", FeatureConditionGuide.CONFIGURATION_CHANGED),
+                Map.entry("nf05.outbound.configFingerprint.missing", FeatureConditionGuide.CONFIGURATION_CHANGED),
+                Map.entry("nf05.inbound.boundTenant.format", FeatureConditionGuide.EXTERNAL_SETTINGS),
                 Map.entry("importCenter.permission.otherGroupAllowed[count=2]", FeatureConditionGuide.IMPORT_PERMISSION),
                 Map.entry("importCenter.legalEntity.notSingle", FeatureConditionGuide.LEGAL_ENTITY),
                 Map.entry("legalEntity.unresolved", FeatureConditionGuide.LEGAL_ENTITY),
@@ -93,6 +96,16 @@ class FeatureConditionGuideTest {
             keys.add("featureEnablement.unitAbout." + feature.name());
             keys.add("featureEnablement.unitImpact." + feature.name());
         }
+        // 接続の内容の項目・設定の説明と警告も同じ（ENT-FE-C2。「admission」「approval」も出さない）
+        com.ses.config.integrationhub.IntegrationHubConfigurationItems.keys()
+                .forEach(item -> keys.add("featureEnablement.configItem." + item));
+        for (String setting : List.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE,
+                FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES)) {
+            keys.add("featureEnablement.settingHelp." + setting);
+            keys.add("featureEnablement.settingWiden." + setting);
+            keys.add("featureEnablement.settingNarrow." + setting);
+            keys.add("featureEnablement.setting.label." + setting);
+        }
         for (String subgate : List.of("HOLD_START", "REL", "REG")) {
             keys.add("featureEnablement.subgateName." + subgate);
         }
@@ -103,7 +116,7 @@ class FeatureConditionGuideTest {
             keys.add("featureEnablement.notice." + event + ".message");
         }
         List<String> forbidden = List.of("NF0", "NF1", "D-0", "DG-", "deploy-runbook", ".kiro", "FEATURE_", "bundle",
-                "digest", "barrier", "snapshot", "OPEN_", "SIGN_OFF");
+                "digest", "barrier", "snapshot", "OPEN_", "SIGN_OFF", "admission", "approval");
         for (String bundle : BUNDLES) {
             Properties messages = load(bundle);
             for (String key : keys) {

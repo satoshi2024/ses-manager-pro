@@ -248,7 +248,7 @@ class FeatureEnablementConcurrencyMySqlTest {
 
         List<Object> outcomes = race(
                 () -> service.open(Feature.NF02_CUSTOMER_PORTAL, command, opener),
-                () -> settingChanges.change(key, "2027-04-01T00:00:00+09:00", settingVersion, true, changer));
+                () -> settingChanges.change(key, "2027-04-01T00:00:00+09:00", settingVersion, "並行の試験のため", true, changer));
 
         assertNoLockFailure(outcomes);
         assertThat(outcomes.get(1)).as("設定の変更は必ず成功する")
@@ -272,8 +272,8 @@ class FeatureEnablementConcurrencyMySqlTest {
         int version = settingChanges.settings(first).get(0).version();
 
         List<Object> outcomes = race(
-                () -> settingChanges.change(key, "2028-01-01T00:00:00+09:00", version, true, first),
-                () -> settingChanges.change(key, "2028-02-01T00:00:00+09:00", version, true, second));
+                () -> settingChanges.change(key, "2028-01-01T00:00:00+09:00", version, "並行の試験のため", true, first),
+                () -> settingChanges.change(key, "2028-02-01T00:00:00+09:00", version, "並行の試験のため", true, second));
 
         assertNoLockFailure(outcomes);
         assertThat(outcomes.stream().filter(FeatureEnablementSettingChangeService.SettingView.class::isInstance).count())

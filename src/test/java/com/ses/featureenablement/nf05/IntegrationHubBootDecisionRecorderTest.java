@@ -154,7 +154,7 @@ class IntegrationHubBootDecisionRecorderTest {
 
     @Test
     void 書けなければ自動閉鎖の書込み待ちで閉じ安全網のcodeで閉じる() {
-        boot("inbound", "CLOSED:nf05.inbound.approvalDigest.mismatch", "OPEN", 4);
+        boot("inbound", "CLOSED:nf05.inbound.configFingerprint.mismatch", "OPEN", 4);
         boot("outbound", "OPENED", "OPEN", 5);
         when(runtimeSwitch.bootOpen(Feature.NF05_OUTBOUND)).thenReturn(false);
         when(writer.closeAtBoot(eq(Feature.NF05_INBOUND), any(), anyInt(), anyString()))
@@ -163,7 +163,7 @@ class IntegrationHubBootDecisionRecorderTest {
         recorder.record();
 
         assertThat(overlay.has(Feature.NF05_INBOUND, FeatureEnablementOverlay.AUTO_CLOSE_PENDING)).isTrue();
-        assertThat(overlay.pendingAutoCloseReason(Feature.NF05_INBOUND)).contains("nf05.inbound.approvalDigest.mismatch");
+        assertThat(overlay.pendingAutoCloseReason(Feature.NF05_INBOUND)).contains("nf05.inbound.configFingerprint.mismatch");
         verify(writer).closeAtBoot(Feature.NF05_OUTBOUND, "OPEN", -1, "nf05.boot.safetyNet");
     }
 

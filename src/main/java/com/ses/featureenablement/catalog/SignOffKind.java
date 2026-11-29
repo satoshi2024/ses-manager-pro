@@ -40,12 +40,6 @@ public record SignOffKind(String code, SignOffKindClass kindClass, List<String> 
         /** NF01 二者確認の Privacy 署名の参照（英字と数字を含む。FE-B01。今の目録には要る開放単位が無い）。 */
         NF01_DUAL_PRIVACY,
         /** NF07 の決定 ID（{@code PrivacyDecisionBinding} の規則）。段階 C で検査を足す。 */
-        NF07_DECISION,
-        /** NF06 の admission の決定（参照は共通の規則、構造化された値は {@code ImportAdmissionApproval.evaluate}。FE-B02）。 */
-        NF06_ADMISSION,
-        /** DG-05-IN の決定 ID（{@code DG-05-IN-[0-9]{8}-[0-9]{2}}）。 */
-        NF05_DG05_IN,
-        /** DG-05-OUT の決定 ID（{@code DG-05-OUT-[0-9]{8}-[0-9]{2}}）。 */
-        NF05_DG05_OUT
+        NF07_DECISION
     }
 }

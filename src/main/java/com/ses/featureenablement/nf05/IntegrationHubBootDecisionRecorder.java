@@ -1,9 +1,9 @@
 package com.ses.featureenablement.nf05;
 
 import com.ses.config.feature.Feature;
-import com.ses.config.integrationhub.IntegrationHubApprovals;
 import com.ses.config.integrationhub.IntegrationHubEnablementDecision;
 import com.ses.config.integrationhub.IntegrationHubExternalApiProperties;
+import com.ses.config.integrationhub.IntegrationHubStoredFingerprints;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.featureenablement.state.FeatureEnablementOverlay;
 import com.ses.service.security.LegalEntityReadinessService;
@@ -123,9 +123,9 @@ public class IntegrationHubBootDecisionRecorder implements SmartLifecycle {
 
     private String apply(Feature feature) {
         String direction = feature == Feature.NF05_INBOUND ? "inbound" : "outbound";
-        String result = environment.getProperty(IntegrationHubApprovals.BOOT_PREFIX + direction + ".result");
-        String readState = environment.getProperty(IntegrationHubApprovals.BOOT_PREFIX + direction + ".state", "NONE");
-        int readVersion = parseVersion(environment.getProperty(IntegrationHubApprovals.BOOT_PREFIX + direction + ".version"));
+        String result = environment.getProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + direction + ".result");
+        String readState = environment.getProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + direction + ".state", "NONE");
+        int readVersion = parseVersion(environment.getProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + direction + ".version"));
         if (result == null) {
             return "NOT_READ";
         }

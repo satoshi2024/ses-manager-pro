@@ -7,6 +7,7 @@ import com.ses.entity.FeatureEnablementState;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.catalog.UnitDefinition;
 import com.ses.featureenablement.condition.FeatureConditionRegistry;
+import com.ses.featureenablement.condition.FeatureConfigFingerprint;
 import com.ses.featureenablement.condition.FeatureEvaluation;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.condition.FeatureOpenFingerprint;
@@ -34,7 +35,8 @@ import java.util.regex.Pattern;
  *       → 版と操作の指紋の照合 → 条件の成否 → 開放状態の行 → 履歴 {@code OPENED}・監査 {@code FEATURE_OPENED}（監査の失敗は全体を
  *       rollback）→ commit の後に全ての管理者へ通知。版・指紋の不一致と条件の不成立は結果の値で返す（失効の先行の閉鎖は commit する）。
  *       条件は開く遷移の目的（{@code Purpose.OPEN}）で評価し、開く遷移の前提（NF05 outbound の {@code barrier.offRecorded}）も含む。
- *       NF05 は OPEN_PENDING_RESTART にする。</li>
+ *       NF05 は OPEN_PENDING_RESTART にし、確認画面に出した接続の内容の指紋（{@code config_fingerprint}）を行に残す（以後、配備の
+ *       設定と合わなければ自動で閉じる。ENT-FE-C2）。</li>
  *   <li>閉鎖は管理者1名で版と理由の code が必須、子を AUTO_CLOSED(PARENT_CLOSED) にし、全ての管理者へ通知する。</li>
  *   <li>NF07 の行為者は privacy-admin（{@link FeatureEnablementActorPolicy#PRIVACY_ADMIN_RULE_ENABLED}）。権限の規則で、二人目の確認では
  *       ない。閉鎖の hook は {@link FeatureEnablementClosureHook}。</li>
@@ -81,6 +83,10 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         if (!command.acknowledged()) {
             throw BusinessException.of(400, "error.featureEnablement.acknowledgementRequired");
         }
+        boolean configured = FeatureEnablementCatalog.hasConfigFingerprint(feature);
+        if (configured && !command.configurationAcknowledged()) {
+            throw BusinessException.of(400, "error.featureEnablement.configurationNotAcknowledged");
+        }
         if (command.operationFingerprint() == null || command.operationFingerprint().isBlank()) {
             throw BusinessException.of(400, "error.featureEnablement.previewRequired");
         }
@@ -94,16 +100,20 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         if (!before.state().openable()) {
             throw BusinessException.of(409, "error.featureEnablement.stateNotOpenable");
         }
-        FeatureEvaluation evaluation = registry.evaluate(feature, new FeatureEvaluationContext(context.tenantId(),
-                context.today(), write.clock(), snapshot, FeatureEvaluationContext.Purpose.OPEN, EnumSet.of(feature), false));
+        FeatureEvaluationContext evaluationContext = new FeatureEvaluationContext(context.tenantId(), context.today(),
+                write.clock(), snapshot, FeatureEvaluationContext.Purpose.OPEN, EnumSet.of(feature), false);
+        FeatureEvaluation evaluation = registry.evaluate(feature, evaluationContext);
+        // 配備の設定の指紋（NF05）。lock の前の refreshRemote で読んだ同じ byte 列から計算し、操作の指紋の照合と行に残す値に同じ値を使う
+        FeatureConfigFingerprint configuration = configured
+                ? registry.configFingerprint(feature, evaluationContext).orElse(null) : null;
         if (before.version() != command.expectedVersion()
-                || !FeatureOpenFingerprint.of(catalog, feature, snapshot, evaluation)
+                || !FeatureOpenFingerprint.of(catalog, feature, snapshot, evaluation, configuration)
                         .equals(command.operationFingerprint())) {
             // 画面で確かめた内容と違う（失効の先行の閉鎖は commit する）
             write.finish(context);
             return FeatureEnablementOpenResult.contentChanged();
         }
-        if (!evaluation.openingAllowed()) {
+        if (!evaluation.openingAllowed() || (configured && configuration == null)) {
             write.finish(context);
             return FeatureEnablementOpenResult.unsatisfied(evaluation.blocking());
         }
@@ -123,6 +133,8 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
             created.setOpenedAt(context.now());
             created.setOpenReason(reason);
             created.setOpenConditionSummary(evaluation.summary());
+            created.setConfigFingerprint(configuration == null ? null : configuration.value());
+            created.setConfigFingerprintFormat(configuration == null ? null : configuration.format());
             created.setUpdatedAt(context.now());
             stateMapper.insert(created);
             rowId = created.getId();
@@ -133,7 +145,8 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
             update.eq("id", row.getId()).eq("version", row.getVersion())
                     .set("state", newState).set("opened_by", checked.userId()).set("opened_at", context.now())
                     .set("open_reason", reason).set("open_condition_summary", evaluation.summary())
-                    .set("config_fingerprint", null).set("config_fingerprint_format", null)
+                    .set("config_fingerprint", configuration == null ? null : configuration.value())
+                    .set("config_fingerprint_format", configuration == null ? null : configuration.format())
                     .set("restart_applied_at", null).set("closed_reason", null)
                     .set("closed_by", null).set("closed_at", null).set("unverifiable_since", null)
                     .set("unverifiable_reason", null).set("version", version).set("updated_at", context.now());
@@ -148,7 +161,8 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         write.audit(context, "FEATURE_OPENED", rowId,
                 "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + before.state().name() + "\"}",
                 "{\"feature\":\"" + feature.name() + "\",\"state\":\"" + newState + "\",\"operation\":\""
-                        + command.operationFingerprint() + "\"}");
+                        + command.operationFingerprint() + (configuration == null ? "" : "\",\"config\":\""
+                        + configuration.value()) + "\"}");
         context.markChanged(feature);
         write.finish(context);
         write.notifier().notifyAdministrators(unit.restartRequired() ? "openedPendingRestart" : "opened",

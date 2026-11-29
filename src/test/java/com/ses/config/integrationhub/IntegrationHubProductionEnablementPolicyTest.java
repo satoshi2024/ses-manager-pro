@@ -1,5 +1,7 @@
 package com.ses.config.integrationhub;
 
+import com.ses.config.feature.Feature;
+import com.ses.featureenablement.condition.FeatureConfigFingerprint;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -29,7 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * N5-P2-3 / Q-12: productionのNF-05開放はinbound・outboundを方向ごとに独立して判定する。
- * 片方向の承認でもう片方向を開けず、STUB/LOOPBACKは常に拒否し、既定（OFF+MOCK）は承認なしで通る。
+ * 片方向の開放でもう片方向を開けず、STUB/LOOPBACKは常に拒否し、既定（OFF+MOCK）は常に通る。開いている方向は、開いた時に残した
+ * 指紋（起動の前の読取りが写した値）と今の配備の設定が一致しなければ止める（ENT-FE-C2）。
  */
 class IntegrationHubProductionEnablementPolicyTest {
     @org.junit.jupiter.api.Test
@@ -39,9 +42,6 @@ class IntegrationHubProductionEnablementPolicyTest {
             org.junit.jupiter.api.Assertions.assertFalse(com.ses.service.integrationhub.IntegrationHubHttpsEndpointGuard.validDestination(invalid));
         }
     }
-
-    private static final String INBOUND_DECISION = "DG-05-IN-20261201-01";
-    private static final String OUTBOUND_DECISION = "DG-05-OUT-20261201-01";
 
     @org.junit.jupiter.api.io.TempDir
     Path directory;
@@ -58,7 +58,7 @@ class IntegrationHubProductionEnablementPolicyTest {
         IntegrationHubExternalApiProperties properties = base(true, false);
         approveInbound(properties);
 
-        assertEquals(List.of(), IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true)));
+        assertEquals(List.of(), violations(properties));
         assertDoesNotThrow(properties::validateBoundaries);
         assertFalse(properties.getExternalTransport().getEnabled());
     }
@@ -68,12 +68,12 @@ class IntegrationHubProductionEnablementPolicyTest {
         IntegrationHubExternalApiProperties properties = base(false, true);
         approveOutbound(properties);
 
-        assertEquals(List.of(), IntegrationHubProductionEnablementPolicy.outboundViolations(properties).stream()
+        assertEquals(List.of(), outboundViolations(properties).stream()
                 .filter(violation -> !violation.contains("provider.mode=HTTPS")).toList());
-        List<String> violations = IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true));
+        List<String> violations = violations(properties);
         assertEquals(1, violations.size(), violations.toString());
         assertTrue(violations.get(0).contains("provider.mode=HTTPS"), violations.toString());
-        // inbound側の承認項目（決定ID・送信元CIDR・trusted proxy）は一切要求されない。
+        // inbound側の項目（送信元CIDR・trusted proxy・指紋）は一切要求されない。
         assertTrue(violations.stream().noneMatch(violation -> violation.contains("inbound")), violations.toString());
         assertMessage("provider.mode=HTTPS", properties);
     }
@@ -83,8 +83,9 @@ class IntegrationHubProductionEnablementPolicyTest {
         IntegrationHubExternalApiProperties properties = base(true, true);
         approveOutbound(properties);
 
-        List<String> violations = IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true));
-        assertTrue(violations.stream().anyMatch(violation -> violation.contains("DG-05-IN")), violations.toString());
+        List<String> violations = violations(properties);
+        assertTrue(violations.stream().anyMatch(violation -> violation.contains("inboundを開いた時の接続の内容の記録")),
+                violations.toString());
         assertTrue(violations.stream().anyMatch(violation -> violation.contains("allowed-client-cidrs")),
                 violations.toString());
         assertTrue(violations.stream().anyMatch(violation -> violation.contains("trusted-proxies")),
@@ -97,25 +98,27 @@ class IntegrationHubProductionEnablementPolicyTest {
         approveInbound(properties);
         approveOutbound(properties);
 
-        List<String> violations = IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true));
+        List<String> violations = violations(properties);
         // 両方向の承認が揃っても、HTTPS以外のmodeは開けない。
         assertEquals(1, violations.size(), violations.toString());
         assertTrue(violations.get(0).contains("provider.mode=HTTPS"));
 
-        // 決定IDを方向間で取り違えると両方とも拒否される。
-        properties.getPublicApi().getApproval().setDecisionId(OUTBOUND_DECISION);
-        properties.getExternalTransport().getApproval().setDecisionId(INBOUND_DECISION);
-        List<String> swapped = IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true));
-        assertTrue(swapped.stream().anyMatch(violation -> violation.contains("DG-05-IN-YYYYMMDD-NN")), swapped.toString());
-        assertTrue(swapped.stream().anyMatch(violation -> violation.contains("DG-05-OUT-YYYYMMDD-NN")), swapped.toString());
+        // 指紋を方向間で取り違えると両方とも拒否される（方向ごとに版と正規形が違う）。
+        FeatureConfigFingerprint inbound = inboundFingerprint(properties);
+        FeatureConfigFingerprint outbound = outboundFingerprint(properties);
+        store(properties, "inbound", outbound);
+        store(properties, "outbound", inbound);
+        List<String> swapped = violations(properties);
+        assertTrue(swapped.stream().anyMatch(violation -> violation.contains("現行のinbound")), swapped.toString());
+        assertTrue(swapped.stream().anyMatch(violation -> violation.contains("現行のoutbound")), swapped.toString());
     }
 
     @Test
     void incompleteInboundApprovalIsRejectedItemByItem() {
         IntegrationHubExternalApiProperties properties = base(true, false);
         approveInbound(properties);
-        properties.getPublicApi().getApproval().setDecisionId("DG-05-IN-2026-12-01");
-        assertMessage("DG-05-IN-YYYYMMDD-NN", properties);
+        store(properties, "inbound", null);
+        assertMessage("inboundを開いた時の接続の内容の記録", properties);
 
         approveInbound(properties);
         properties.getPublicApi().getApproval().getAllowedClientCidrs().clear();
@@ -142,13 +145,13 @@ class IntegrationHubProductionEnablementPolicyTest {
     void incompleteOutboundApprovalIsRejectedItemByItem() {
         IntegrationHubExternalApiProperties properties = base(false, true);
         approveOutbound(properties);
-        properties.getExternalTransport().getApproval().setDecisionId(null);
-        assertTrue(IntegrationHubProductionEnablementPolicy.outboundViolations(properties).stream()
-                .anyMatch(violation -> violation.contains("DG-05-OUT-YYYYMMDD-NN")));
+        store(properties, "outbound", null);
+        assertTrue(outboundViolations(properties).stream()
+                .anyMatch(violation -> violation.contains("outboundを開いた時の接続の内容の記録")));
 
         approveOutbound(properties);
         properties.getExternalTransport().getApproval().getAllowedDestinations().clear();
-        assertTrue(IntegrationHubProductionEnablementPolicy.outboundViolations(properties).stream()
+        assertTrue(outboundViolations(properties).stream()
                 .anyMatch(violation -> violation.contains("allowed-destinations")));
 
         for (String invalid : List.of("10.0.0.5:443", "localhost:443", "api.partner.localhost:443",
@@ -196,27 +199,28 @@ class IntegrationHubProductionEnablementPolicyTest {
     }
 
     @Test
-    void HTTPSは署名済みoutbound承認でinboundを要求せず有効化できる() {
+    void HTTPSはoutboundの指紋だけでinboundを要求せず有効化できる() {
         var properties = base(false, true);
         properties.getProvider().setMode(IntegrationHubExternalApiProperties.ProviderMode.HTTPS);
         approveOutbound(properties);
-        assertEquals(List.of(), IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true)));
+        assertEquals(List.of(), violations(properties));
         assertDoesNotThrow(properties::validateBoundaries);
     }
 
-    /** b-13: 決定IDは承認内容のdigestへ束縛され、決定書と違う承認値・未転記・形式不正では開かない。 */
+    /** ENT-FE-C2（旧 b-13）: 開いた後に接続の内容を変えた設定・指紋の欠落・版の違いでは開かない。 */
     @Test
-    void inboundは承認digestの未設定と形式不正と承認値の変更を拒否する() {
+    void inboundは指紋の欠落と版の違いと接続の内容の変更を拒否する() {
         var properties = base(true, false);
         approveInbound(properties);
-        assertEquals(List.of(), IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true)));
+        assertEquals(List.of(), violations(properties));
 
-        properties.getPublicApi().getApproval().setApprovalDigest(null);
-        assertMessage("public-api.approval.approval-digest", properties);
-        properties.getPublicApi().getApproval().setApprovalDigest("TBD");
-        assertMessage("public-api.approval.approval-digest", properties);
+        store(properties, "inbound", null);
+        assertMessage("inboundを開いた時の接続の内容の記録", properties);
+        approveInbound(properties);
+        FeatureConfigFingerprint current = inboundFingerprint(properties);
+        store(properties, "inbound", new FeatureConfigFingerprint("nf05-integration-hub-inbound-v1", current.value()));
+        assertMessage("一致しません", properties);
 
-        // 決定IDを取り直さずに送信元CIDRを足す・trusted proxyやproviderを変える設定は、digestの不一致で止まる。
         for (java.util.function.Consumer<IntegrationHubExternalApiProperties> change : List.<java.util.function.Consumer<IntegrationHubExternalApiProperties>>of(
                 p -> p.getPublicApi().getApproval().getAllowedClientCidrs().add("198.51.100.0/24"),
                 p -> p.getSecurity().getTrustedProxies().set(0, "10.0.1.0/24"),
@@ -224,42 +228,35 @@ class IntegrationHubProductionEnablementPolicyTest {
                 p -> p.getTopology().setBoundTenantId("tenant-b"))) {
             approveInbound(properties);
             change.accept(properties);
-            List<String> violations = IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true));
+            List<String> violations = violations(properties);
             assertEquals(1, violations.size(), violations.toString());
             assertTrue(violations.get(0).contains("一致しません"), violations.toString());
-            assertFalse(violations.get(0).contains(properties.getPublicApi().getApproval().getApprovalDigest()),
-                    "違反文言へdigestを出さない");
+            assertFalse(violations.get(0).matches(".*[0-9a-f]{16}.*"), "違反文言へ指紋を出さない");
         }
 
         approveInbound(properties);
-        String digest = properties.getPublicApi().getApproval().getApprovalDigest();
-        properties.getPublicApi().getApproval().setApprovalDigest(" " + digest.toUpperCase(java.util.Locale.ROOT) + " ");
-        assertEquals(List.of(), IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true)),
-                "決定書の大文字・前後空白の転記は小文字化して照合する");
         properties.getTopology().setBoundTenantId("tenant a");
-        assertTrue(IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true)).stream()
-                .anyMatch(violation -> violation.contains("bound-tenant-id")));
+        assertTrue(violations(properties).stream().anyMatch(violation -> violation.contains("bound-tenant-id")));
     }
 
     @Test
-    void outboundは承認digestとtruststoreの内容を照合し読めないtruststoreを拒否する() throws IOException {
+    void outboundは指紋とtruststoreの内容を照合し読めないtruststoreを拒否する() throws IOException {
         var properties = base(false, true);
         properties.getProvider().setMode(IntegrationHubExternalApiProperties.ProviderMode.HTTPS);
         approveOutbound(properties);
-        assertEquals(List.of(), IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true)));
+        assertEquals(List.of(), violations(properties));
         // FE-D01: 検査そのものは副作用を持たない（記録は起動時の値が開の時の validateBoundaries だけ）。
         assertNull(properties.getExternalTransport().approvedTruststoreContent(), "検査は truststore を記録しない");
-        // review P3-6: 照合でdigestを計算したbyte列を記録し、transportはそれを読む（fileを読み直さない）。
+        // review P3-6: 照合で指紋を計算したbyte列を記録し、transportはそれを読む（fileを読み直さない）。
         assertDoesNotThrow(properties::validateBoundaries);
         Path approvedFile = Path.of(properties.getExternalTransport().getTruststorePath());
         assertArrayEquals(Files.readAllBytes(approvedFile), properties.getExternalTransport().approvedTruststoreContent());
 
-        // pathを変えずにtruststoreの中身（信頼する発行者）を差し替えると、承認内容が変わったものとして止まる。
+        // pathを変えずにtruststoreの中身（信頼する発行者）を差し替えると、接続の内容が変わったものとして止まる。
         Files.write(Path.of(properties.getExternalTransport().getTruststorePath()),
                 "nf05-replaced-truststore".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-        assertTrue(IntegrationHubProductionEnablementPolicy.outboundViolations(properties).stream()
-                .anyMatch(violation -> violation.contains("external-transport.approval.approval-digest")
-                        && violation.contains("一致しません")));
+        assertTrue(outboundViolations(properties).stream().anyMatch(violation -> violation.contains("現行のoutbound")
+                && violation.contains("一致しません")));
         Files.delete(Path.of(properties.getExternalTransport().getTruststorePath()));
 
         approveOutbound(properties);
@@ -271,18 +268,17 @@ class IntegrationHubProductionEnablementPolicyTest {
         assertMessage("一致しません", properties);
 
         approveOutbound(properties);
-        assertEquals(List.of(), IntegrationHubProductionEnablementPolicy.outboundViolations(properties));
+        assertEquals(List.of(), outboundViolations(properties));
         properties.getExternalTransport().setTruststorePath(directory.resolve("missing.p12").toString());
         assertNull(properties.getExternalTransport().approvedTruststoreContent(),
                 "照合後にpathが変われば記録したbyte列を使わない");
-        assertTrue(IntegrationHubProductionEnablementPolicy.outboundViolations(properties).stream()
-                .anyMatch(violation -> violation.contains("truststore-path")));
+        assertTrue(outboundViolations(properties).stream().anyMatch(violation -> violation.contains("truststore-path")));
         assertNull(properties.getExternalTransport().approvedTruststoreContent(), "読めないtruststoreは記録しない");
 
         approveOutbound(properties);
-        properties.getExternalTransport().getApproval().setApprovalDigest(null);
-        assertTrue(IntegrationHubProductionEnablementPolicy.outboundViolations(properties).stream()
-                .anyMatch(violation -> violation.contains("external-transport.approval.approval-digest")));
+        store(properties, "outbound", null);
+        assertTrue(outboundViolations(properties).stream()
+                .anyMatch(violation -> violation.contains("outboundを開いた時の接続の内容の記録")));
     }
 
     /** N5-P3-2: credential hashのpepperは開放時に必須で、暗号鍵と同じ値・形式外を拒否する。 */
@@ -290,11 +286,13 @@ class IntegrationHubProductionEnablementPolicyTest {
     void credentialHashのpepperが無いか暗号鍵と同じなら開放しない() {
         var properties = base(true, false);
         approveInbound(properties);
+        FeatureConfigFingerprint opened = inboundFingerprint(properties);
         MockEnvironment withoutPepper = new MockEnvironment();
         withoutPepper.setActiveProfiles("prod");
         withoutPepper.setProperty("integration.hub.crypto.current-key-version", "test-key-v1");
         withoutPepper.setProperty("integration.hub.crypto.keys.test-key-v1", SYNTHETIC_PEPPER);
         properties.setEnvironment(withoutPepper);
+        store(properties, "inbound", opened);
         assertMessage("credential-hash-pepper", properties);
 
         for (String invalid : List.of("short", SYNTHETIC_PEPPER + "=", SYNTHETIC_PEPPER + "AAAA", "c3ludGhl dGlj")) {
@@ -329,8 +327,8 @@ class IntegrationHubProductionEnablementPolicyTest {
         assertMessage("暗号鍵（全version）と別の値", properties);
 
         rotated.setProperty("integration.hub.crypto.keys.test-key-v1", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
-        assertEquals(List.of(), IntegrationHubProductionEnablementPolicy.violations(properties, rotated),
-                "全versionの鍵とbyte列が違えば通す");
+        store(properties, "inbound", inboundFingerprint(properties));
+        assertEquals(List.of(), violations(properties), "全versionの鍵とbyte列が違えば通す");
     }
 
     @Test
@@ -351,37 +349,48 @@ class IntegrationHubProductionEnablementPolicyTest {
     void 検査する方向を引数で受けflagを読まない() {
         IntegrationHubExternalApiProperties properties = base(false, false);
         assertEquals(List.of(), IntegrationHubProductionEnablementPolicy.violations(properties, prodEnvironment(true)),
-                "property の源の呼出しは flag を見る（両方向とも閉なら承認を要求しない）");
+                "起動時検査の呼出しは flag を見る（両方向とも閉なら何も要求しない）");
         List<String> inboundOnly = codes(IntegrationHubProductionEnablementPolicy.violationList(properties,
-                prodEnvironment(true), true, false, IntegrationHubApprovals.none(), null));
-        assertTrue(inboundOnly.contains("nf05.inbound.decisionId"), inboundOnly.toString());
+                prodEnvironment(true), true, false, IntegrationHubStoredFingerprints.missing(), null));
+        assertTrue(inboundOnly.contains("nf05.inbound.configFingerprint.missing"), inboundOnly.toString());
         assertTrue(inboundOnly.stream().noneMatch(code -> code.startsWith("nf05.outbound")), inboundOnly.toString());
         List<String> outboundOnly = codes(IntegrationHubProductionEnablementPolicy.violationList(properties,
-                prodEnvironment(true), false, true, IntegrationHubApprovals.none(), null));
-        assertTrue(outboundOnly.contains("nf05.outbound.decisionId"), outboundOnly.toString());
+                prodEnvironment(true), false, true, IntegrationHubStoredFingerprints.missing(), null));
+        assertTrue(outboundOnly.contains("nf05.outbound.configFingerprint.missing"), outboundOnly.toString());
         assertTrue(outboundOnly.stream().noneMatch(code -> code.startsWith("nf05.inbound")), outboundOnly.toString());
         assertFalse(properties.getPublicApi().getEnabled());
         assertFalse(properties.getExternalTransport().getEnabled());
     }
 
-    /** FE-D01・review P3-15: 承認の値（決定 ID・digest）は引数で受け、配備の設定の決定 ID が空でも照合できる。 */
+    /** ENT-FE-C2: 開く操作の評価は残した指紋と照合しないが、技術の検査（CIDR・proxy・mode・truststore の読取り等）は全て行う。 */
     @Test
-    void 承認の値を引数で受け配備の設定の決定IDが空でも照合する() {
+    void 照合しない評価でも技術の検査は全て行う() {
         var properties = base(true, true);
         properties.getProvider().setMode(IntegrationHubExternalApiProperties.ProviderMode.HTTPS);
         approveInbound(properties);
         approveOutbound(properties);
-        IntegrationHubApprovals approvals = IntegrationHubApprovals.fromProperties(properties);
-        properties.getPublicApi().getApproval().setDecisionId(null);
-        properties.getPublicApi().getApproval().setApprovalDigest(null);
-        properties.getExternalTransport().getApproval().setDecisionId(null);
-        properties.getExternalTransport().getApproval().setApprovalDigest(null);
-        byte[] truststore = IntegrationHubApprovalDigest.readTruststore(properties.getExternalTransport().getTruststorePath());
+        byte[] truststore = IntegrationHubConfigFingerprint.readTruststore(properties.getExternalTransport().getTruststorePath());
+        IntegrationHubStoredFingerprints notCompared = new IntegrationHubStoredFingerprints(
+                IntegrationHubStoredFingerprints.Fingerprint.NOT_COMPARED,
+                IntegrationHubStoredFingerprints.Fingerprint.NOT_COMPARED);
         assertEquals(List.of(), IntegrationHubProductionEnablementPolicy.violationList(properties, prodEnvironment(true),
-                true, true, approvals, truststore));
-        assertTrue(codes(IntegrationHubProductionEnablementPolicy.violationList(properties, prodEnvironment(true), true,
-                true, IntegrationHubApprovals.fromProperties(properties), truststore)).contains("nf05.inbound.decisionId"));
+                true, true, notCompared, truststore));
         assertNull(properties.getExternalTransport().approvedTruststoreContent(), "検査は truststore を記録しない");
+        properties.getPublicApi().getApproval().getAllowedClientCidrs().set(0, "0.0.0.0/0");
+        properties.getSecurity().getTrustedProxies().clear();
+        properties.getExternalTransport().getApproval().getAllowedDestinations().clear();
+        properties.getProvider().setMode(IntegrationHubExternalApiProperties.ProviderMode.MOCK);
+        assertEquals(List.of("nf05.credential.cryptoKey", "nf05.credential.pepper",
+                        "nf05.inbound.allowedClientCidrs.tooWide", "nf05.inbound.trustedProxies.missing",
+                        "nf05.outbound.allowedDestinations.missing", "nf05.outbound.providerMode",
+                        "nf05.outbound.truststore.unreadable"),
+                codes(IntegrationHubProductionEnablementPolicy.violationList(properties, prodEnvironment(false), true, true,
+                        notCompared, null)));
+        properties.getTopology().setBoundTenantId("tenant a");
+        List<String> tenant = codes(IntegrationHubProductionEnablementPolicy.violationList(properties, prodEnvironment(true),
+                true, true, notCompared, truststore));
+        assertTrue(tenant.contains("nf05.inbound.boundTenant.format") && tenant.contains("nf05.outbound.boundTenant.format"),
+                tenant.toString());
     }
 
     /** FE-D01（requirements FE-RQ-008）: outbound が閉じている間の mode は MOCK か HTTPS（承認の前に HTTPS と承認の内容を入れる）。 */
@@ -396,35 +405,38 @@ class IntegrationHubProductionEnablementPolicyTest {
     }
 
     /**
-     * FE-D01（design §9.5）: DB の源の prod では、起動時の値が開でも違反のある方向は例外にせず閉じて code を残す（安全網）。承認の値は
-     * 起動の前の読取りが写した値。flag に依らない違反は従来どおり起動を止める。
+     * FE-D01（design §9.5）: DB の源の prod では、起動時の値が開でも違反のある方向は例外にせず閉じて code を残す（安全網）。指紋は
+     * 起動の前の読取りが開放状態の行から写した値。flag に依らない違反は従来どおり起動を止める。
      */
     @Test
     void DBの源のprodでは違反のある方向を閉じて起動を止めない() {
         var properties = base(true, false);
         approveInbound(properties);
-        IntegrationHubApprovals approvals = IntegrationHubApprovals.fromProperties(properties);
-        properties.getPublicApi().getApproval().setDecisionId(null);
-        properties.getPublicApi().getApproval().setApprovalDigest(null);
+        FeatureConfigFingerprint opened = inboundFingerprint(properties);
         MockEnvironment environment = prodEnvironment(true);
         environment.setProperty("app.feature-enablement.source", "database");
         properties.setEnvironment(environment);
         assertDoesNotThrow(properties::validateBoundaries);
-        assertFalse(properties.getPublicApi().getEnabled(), "承認の値が無ければ inbound を閉じる");
-        assertEquals("nf05.inbound.decisionId", properties.bootClosureCode(true));
+        assertFalse(properties.getPublicApi().getEnabled(), "開いた時の指紋が無ければ inbound を閉じる");
+        assertEquals("nf05.inbound.configFingerprint.missing", properties.bootClosureCode(true));
 
         var approved = base(true, false);
         approveInbound(approved);
-        approved.getPublicApi().getApproval().setDecisionId(null);
-        approved.getPublicApi().getApproval().setApprovalDigest(null);
         MockEnvironment boot = prodEnvironment(true);
         boot.setProperty("app.feature-enablement.source", "database");
-        boot.setProperty(IntegrationHubApprovals.BOOT_PREFIX + "inbound.decision-id", approvals.inbound().decisionId());
-        boot.setProperty(IntegrationHubApprovals.BOOT_PREFIX + "inbound.approval-digest", approvals.inbound().approvalDigest());
+        boot.setProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + "inbound.config-fingerprint", opened.value());
+        boot.setProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + "inbound.config-fingerprint-format", opened.format());
         approved.setEnvironment(boot);
         assertDoesNotThrow(approved::validateBoundaries);
-        assertTrue(approved.getPublicApi().getEnabled(), "確認済みの署名の承認の値なら開いたまま");
+        assertTrue(approved.getPublicApi().getEnabled(), "開いた時の指紋と一致すれば開いたまま");
         assertNull(approved.bootClosureCode(true));
+
+        var changed = base(true, false);
+        approveInbound(changed);
+        changed.getPublicApi().getApproval().getAllowedClientCidrs().add("198.51.100.0/24");
+        changed.setEnvironment(boot);
+        assertDoesNotThrow(changed::validateBoundaries);
+        assertEquals("nf05.inbound.configFingerprint.mismatch", changed.bootClosureCode(true));
 
         var shortKey = base(true, false);
         shortKey.getPublicApi().setPublicIdKey("short");
@@ -443,7 +455,7 @@ class IntegrationHubProductionEnablementPolicyTest {
     }
 
     @Test
-    void nonProductionProfilesDoNotRequireDecisionIds() {
+    void nonProductionProfilesDoNotRequireFingerprints() {
         IntegrationHubExternalApiProperties properties = base(true, true);
         properties.setEnvironment(new MockEnvironment());
         assertDoesNotThrow(properties::validateBoundaries);
@@ -465,14 +477,14 @@ class IntegrationHubProductionEnablementPolicyTest {
         properties.setEnvironment(environment);
         assertDoesNotThrow(properties::validateBoundaries);
 
-        // 環境変数でinboundだけを開けても、承認値が無ければproductionは起動しない。
+        // 環境変数でinboundだけを開けても、開いた時の指紋が無ければproductionは起動しない。
         IntegrationHubExternalApiProperties inboundOnly = bindShipped(Map.of(
                 "INTEGRATION_HUB_PUBLIC_API_ENABLED", "true",
                 "INTEGRATION_HUB_PUBLIC_ID_KEY", "test-integration-hub-public-id-key-at-least-32-bytes",
                 "INTEGRATION_HUB_BOUND_TENANT_ID", "tenant-a"));
         assertTrue(inboundOnly.getPublicApi().getEnabled());
         inboundOnly.setEnvironment(prodEnvironment(true));
-        assertMessage("DG-05-IN-YYYYMMDD-NN", inboundOnly);
+        assertMessage("allowed-client-cidrs", inboundOnly);
     }
 
     @Test
@@ -496,28 +508,62 @@ class IntegrationHubProductionEnablementPolicyTest {
         return properties;
     }
 
-    /** 署名済みinbound承認の転記。決定書のdigestは、全ての承認値を設定した後の正規形から作る（決定書に記載された値）。 */
+    /** inboundの接続の内容と、開いた時に残した指紋（起動の前の読取りが写した値）。指紋は全ての値を設定した後の正規形から作る。 */
     private static void approveInbound(IntegrationHubExternalApiProperties properties) {
-        properties.getPublicApi().getApproval().setDecisionId(INBOUND_DECISION);
         properties.getPublicApi().getApproval().getAllowedClientCidrs().clear();
         properties.getPublicApi().getApproval().getAllowedClientCidrs().add("203.0.113.0/24");
         properties.getSecurity().getTrustedProxies().clear();
         properties.getSecurity().getTrustedProxies().add("10.0.0.0/24");
+        FeatureConfigFingerprint outbound = stored(properties, "outbound");
         properties.setEnvironment(prodEnvironment(true));
-        properties.getPublicApi().getApproval().setApprovalDigest(
-                IntegrationHubApprovalDigest.digest(IntegrationHubApprovalDigest.canonicalInbound(properties)));
+        store(properties, "outbound", outbound);
+        store(properties, "inbound", inboundFingerprint(properties));
     }
 
-    /** 署名済みoutbound承認の転記。truststoreは合成file（内容だけをdigestへ含める）。digestは最後に作る。 */
+    /** outboundの接続の内容と、開いた時に残した指紋。truststoreは合成file（内容だけを指紋へ含める）。 */
     private void approveOutbound(IntegrationHubExternalApiProperties properties) {
-        properties.getExternalTransport().getApproval().setDecisionId(OUTBOUND_DECISION);
         properties.getExternalTransport().getApproval().getAllowedDestinations().clear();
         properties.getExternalTransport().getApproval().getAllowedDestinations().add("hooks.partner-a.example:443");
         properties.getExternalTransport().setTruststorePath(syntheticTruststore().toString());
-        properties.getExternalTransport().getApproval().setApprovalDigest(
-                IntegrationHubApprovalDigest.digest(IntegrationHubApprovalDigest.canonicalOutbound(properties,
-                        IntegrationHubApprovalDigest.truststoreSha256(
-                                properties.getExternalTransport().getTruststorePath()))));
+        store(properties, "outbound", outboundFingerprint(properties));
+    }
+
+    private static FeatureConfigFingerprint inboundFingerprint(IntegrationHubExternalApiProperties properties) {
+        return IntegrationHubEnablementDecision.currentFingerprint(Feature.NF05_INBOUND, properties, null).orElseThrow();
+    }
+
+    private static FeatureConfigFingerprint outboundFingerprint(IntegrationHubExternalApiProperties properties) {
+        return IntegrationHubEnablementDecision.currentFingerprint(Feature.NF05_OUTBOUND, properties,
+                IntegrationHubConfigFingerprint.readTruststore(properties.getExternalTransport().getTruststorePath()))
+                .orElseThrow();
+    }
+
+    private static FeatureConfigFingerprint stored(IntegrationHubExternalApiProperties properties, String direction) {
+        IntegrationHubStoredFingerprints all = IntegrationHubStoredFingerprints.fromBootProperties(properties.getEnvironment());
+        IntegrationHubStoredFingerprints.Fingerprint one = "inbound".equals(direction) ? all.inbound() : all.outbound();
+        return one.value() == null ? null : new FeatureConfigFingerprint(one.format(), one.value());
+    }
+
+    /** 起動の前の読取りが写す property を書く（null は欠落）。 */
+    private static void store(IntegrationHubExternalApiProperties properties, String direction,
+                              FeatureConfigFingerprint fingerprint) {
+        MockEnvironment environment = (MockEnvironment) properties.getEnvironment();
+        environment.setProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + direction
+                + IntegrationHubStoredFingerprints.BOOT_FINGERPRINT, fingerprint == null ? "" : fingerprint.value());
+        environment.setProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + direction
+                + IntegrationHubStoredFingerprints.BOOT_FINGERPRINT_FORMAT, fingerprint == null ? "" : fingerprint.format());
+    }
+
+    private static List<String> violations(IntegrationHubExternalApiProperties properties) {
+        return IntegrationHubProductionEnablementPolicy.violations(properties, properties.getEnvironment());
+    }
+
+    private static List<String> outboundViolations(IntegrationHubExternalApiProperties properties) {
+        return IntegrationHubProductionEnablementPolicy.messages(
+                IntegrationHubProductionEnablementPolicy.outboundViolationList(properties,
+                        IntegrationHubStoredFingerprints.fromBootProperties(properties.getEnvironment()).outbound(),
+                        IntegrationHubConfigFingerprint.readTruststore(
+                                properties.getExternalTransport().getTruststorePath())));
     }
 
     private Path syntheticTruststore() {

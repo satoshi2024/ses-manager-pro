@@ -10,6 +10,8 @@ import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConditionEvaluator;
 import com.ses.featureenablement.condition.FeatureConditionRegistry;
+import com.ses.featureenablement.condition.FeatureConfigFingerprint;
+import com.ses.featureenablement.condition.FeatureConfigurationItem;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.condition.FeatureOpenFingerprint;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
@@ -281,6 +283,8 @@ class FeatureEnablementServiceH2Test {
     void NF05_outboundは停止の記録が無ければ開かず成り立てば次の再起動で開く状態になる() {
         AtomicReference<FeatureConditionCheck.Status> barrier =
                 new AtomicReference<>(FeatureConditionCheck.Status.UNSATISFIED);
+        AtomicReference<FeatureConfigFingerprint> configuration = new AtomicReference<>(
+                new FeatureConfigFingerprint("nf05-integration-hub-outbound-v2", "a".repeat(64)));
         FeatureConditionEvaluator evaluator = new FeatureConditionEvaluator() {
             @Override
             public Set<Feature> features() {
@@ -292,8 +296,19 @@ class FeatureEnablementServiceH2Test {
                 return List.of(new FeatureConditionCheck(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF,
                         FeatureConditionCheck.Category.AUTO, null, barrier.get(), false, null, List.of()));
             }
+
+            @Override
+            public java.util.Optional<FeatureConfigFingerprint> configFingerprint(Feature feature,
+                                                                                 FeatureEvaluationContext context) {
+                return java.util.Optional.ofNullable(configuration.get());
+            }
+
+            @Override
+            public List<FeatureConfigurationItem> configuration(Feature feature, FeatureEvaluationContext context) {
+                return List.of(new FeatureConfigurationItem("destinations", List.of("hooks.partner-a.example:443")));
+            }
         };
-        // 前提だけを見るため、固有の評価器1つだけの registry で組み立てる（NF05 の鍵・署名は別の試験が確かめる）
+        // 前提だけを見るため、固有の評価器1つだけの registry で組み立てる（NF05 の鍵・接続の内容は別の試験が確かめる）
         FeatureConditionRegistry registry = new FeatureConditionRegistry(catalog, List.of(evaluator));
         FeatureEnablementServiceImpl local = new FeatureEnablementServiceImpl(write, actorPolicy, registry, catalog,
                 stateMapper, properties);
@@ -312,9 +327,41 @@ class FeatureEnablementServiceH2Test {
         assertThat(fixture.state(Feature.NF05_OUTBOUND)).isEqualTo("CLOSED");
 
         barrier.set(FeatureConditionCheck.Status.SATISFIED);
+        FeatureEnablementOpenPreviewService.Preview satisfied = localPreviews.preview(Feature.NF05_OUTBOUND, admin);
+        assertThat(satisfied.allowed()).isTrue();
+        assertThat(satisfied.configurationRequired()).as("接続の内容を出し「この内容で開く」の印を要する").isTrue();
+        assertThat(satisfied.configuration()).containsExactly(new FeatureConfigurationItem("destinations",
+                List.of("hooks.partner-a.example:443")));
+        // 「この内容で開く」の印が無ければ 400
+        BusinessException notAcknowledged = catchThrowableOfType(() -> local.open(Feature.NF05_OUTBOUND,
+                new FeatureEnablementOpenCommand(satisfied.version(), satisfied.operationFingerprint(), "理由", true), admin),
+                BusinessException.class);
+        assertThat(notAcknowledged.getCode()).isEqualTo(400);
+        assertThat(notAcknowledged.getMessageKey()).isEqualTo("error.featureEnablement.configurationNotAcknowledged");
+        // 確かめた後に接続の内容が変われば（truststore の差替え等）開かない
+        FeatureConfigFingerprint reviewed = configuration.get();
+        configuration.set(new FeatureConfigFingerprint("nf05-integration-hub-outbound-v2", "b".repeat(64)));
+        assertThat(local.open(Feature.NF05_OUTBOUND, FeatureEnablementOpening.command(satisfied), admin).outcome())
+                .isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
+        // 指紋を計算できなければ、条件が成り立っていても開かない（画面でも開けない）
+        configuration.set(null);
+        FeatureEnablementOpenPreviewService.Preview noFingerprint = localPreviews.preview(Feature.NF05_OUTBOUND, admin);
+        assertThat(noFingerprint.allowed()).isFalse();
+        assertThat(local.open(Feature.NF05_OUTBOUND, FeatureEnablementOpening.command(noFingerprint), admin).outcome())
+                .isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+        assertThat(fixture.state(Feature.NF05_OUTBOUND)).isEqualTo("CLOSED");
+        configuration.set(reviewed);
+
         FeatureEnablementOpenResult opened = local.open(Feature.NF05_OUTBOUND,
                 FeatureEnablementOpening.command(localPreviews.preview(Feature.NF05_OUTBOUND, admin)), admin);
         assertThat(opened.state()).isEqualTo("OPEN_PENDING_RESTART");
+        assertThat(jdbc.queryForMap("SELECT config_fingerprint, config_fingerprint_format FROM t_feature_enablement_state "
+                + "WHERE tenant_id = 'default' AND feature_key = 'NF05_OUTBOUND'"))
+                .containsEntry("CONFIG_FINGERPRINT", "a".repeat(64))
+                .containsEntry("CONFIG_FINGERPRINT_FORMAT", "nf05-integration-hub-outbound-v2");
+        assertThat(jdbc.queryForObject("SELECT after_state FROM t_audit_log WHERE application_code = 'FEATURE_OPENED' "
+                + "AND after_state LIKE '%NF05_OUTBOUND%'", String.class)).contains("\"config\":\"" + "a".repeat(64) + "\"")
+                .hasSizeLessThanOrEqualTo(255);
         assertThat(fixture.state(Feature.NF05_OUTBOUND)).isEqualTo("OPEN_PENDING_RESTART");
         FeatureEnablementH2Fixture.runAfterCommit();
         assertThat(switches.isEnabled(Feature.NF05_OUTBOUND)).as("次の再起動まで実効値は閉").isFalse();

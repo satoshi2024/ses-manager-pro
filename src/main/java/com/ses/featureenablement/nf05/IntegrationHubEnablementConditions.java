@@ -2,15 +2,17 @@ package com.ses.featureenablement.nf05;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.ses.config.feature.Feature;
-import com.ses.config.integrationhub.IntegrationHubApprovals;
+import com.ses.config.integrationhub.IntegrationHubConfigurationItems;
 import com.ses.config.integrationhub.IntegrationHubEnablementDecision;
 import com.ses.config.integrationhub.IntegrationHubExternalApiProperties;
 import com.ses.entity.AuditLog;
 import com.ses.entity.SystemConfig;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConditionEvaluator;
+import com.ses.featureenablement.condition.FeatureConfigFingerprint;
+import com.ses.featureenablement.condition.FeatureConfigurationItem;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
-import com.ses.featureenablement.config.FeatureEnablementProperties;
+import com.ses.featureenablement.state.FeatureEnablementSnapshot;
 import com.ses.mapper.AuditLogMapper;
 import com.ses.mapper.SystemConfigMapper;
 import com.ses.service.security.LegalEntityReadinessService;
@@ -20,17 +22,18 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
  * NF05 inbound・outbound の固有の評価器（feature-enablement-console design §9.4・§9.5、requirements §6.8・6.9。FE-D05）。開く操作と
  * 起動時・定期の評価で、起動の前の読取りと同じ純粋な関数（{@link IntegrationHubEnablementDecision#specificChecks}）を mapper と snapshot
- * で作った入力で呼ぶ（判定の写しを持たない）。総スイッチ・署名・鍵は共通の評価器が判定する。
+ * で作った入力で呼ぶ（判定の写しを持たない）。総スイッチ・鍵は共通の評価器が判定する。
  *
  * <ul>
- *   <li>境界と承認の検査（{@code nf05.*}）: 承認の値は、DB の源では確認済みの署名（{@code NF05_DG05_IN}・{@code NF05_DG05_OUT}）、
- *       property の源では配備の設定。digest が現在の配備の設定と合わなければ {@code nf05.<方向>.approvalDigest.mismatch}（画面の
- *       DG-05 の一致・不一致はこの code で出る）。</li>
+ *   <li>境界と指紋の検査（{@code nf05.*}）: 開いた時に開放状態の行へ残した指紋（snapshot の開放状態。ENT-FE-C2）と、今の配備の設定から
+ *       計算した値を照合する。無い・合わなければ {@code nf05.<方向>.configFingerprint.missing}・{@code .mismatch}（その方向を閉じる。
+ *       配備の設定を戻すか、画面で内容を確かめて開き直す）。開く操作では照合せず、{@link #configFingerprint} の値を行に残す。</li>
  *   <li>outbound の barrier: 継続の条件は行の tenant の指紋（{@code barrier.tenantFingerprint}。phase は問わない。{@code QUARANTINING}・
  *       {@code ON} でも成り立つ）。開放の遷移の前提（{@code barrier.offRecorded}）は開く操作だけ（{@code OPEN_TRANSITION}）。行・監査を
  *       読めなければ {@code state=STATE_IO_ERROR}（評価できない類）。OFF の監査の照会は {@code reference_type='NF05'} を付けて
@@ -51,7 +54,6 @@ public class IntegrationHubEnablementConditions implements FeatureConditionEvalu
     private final Environment environment;
     private final SystemConfigMapper configs;
     private final AuditLogMapper audits;
-    private final ObjectProvider<FeatureEnablementProperties> featureProperties;
     private final ObjectProvider<LegalEntityReadinessService> readiness;
     /** 最後に読んだ truststore（lock を持つ transaction の中の評価が使う）。 */
     private volatile IntegrationHubEnablementDecision.TruststoreRead lastTruststore =
@@ -59,13 +61,11 @@ public class IntegrationHubEnablementConditions implements FeatureConditionEvalu
 
     public IntegrationHubEnablementConditions(IntegrationHubExternalApiProperties properties, Environment environment,
                                               SystemConfigMapper configs, AuditLogMapper audits,
-                                              ObjectProvider<FeatureEnablementProperties> featureProperties,
                                               ObjectProvider<LegalEntityReadinessService> readiness) {
         this.properties = properties;
         this.environment = environment;
         this.configs = configs;
         this.audits = audits;
-        this.featureProperties = featureProperties;
         this.readiness = readiness;
     }
 
@@ -94,22 +94,36 @@ public class IntegrationHubEnablementConditions implements FeatureConditionEvalu
         IntegrationHubEnablementDecision.TruststoreRead truststore = outbound ? truststore(context.remoteChecksAllowed())
                 : IntegrationHubEnablementDecision.TruststoreRead.notAttempted();
         IntegrationHubEnablementDecision.BootInputs inputs = new IntegrationHubEnablementDecision.BootInputs(
-                context.tenantId(), context.businessDate(), context.snapshot().masterAllowed(), null, null,
-                context.snapshot().signOffs(), barrier, offAudit, false, properties, environment, approvals(context),
-                truststore);
+                context.tenantId(), context.businessDate(), context.snapshot().masterAllowed(),
+                direction(Feature.NF05_INBOUND, context), direction(Feature.NF05_OUTBOUND, context), barrier, offAudit, false,
+                properties, environment, truststore);
         List<FeatureConditionCheck> checks = new ArrayList<>(
                 IntegrationHubEnablementDecision.specificChecks(feature, inputs, context.purpose()));
         checks.add(legalEntity(context));
         return checks;
     }
 
-    /** 承認の値（DB の源は確認済みの署名、property の源は配備の設定）。 */
-    private IntegrationHubApprovals approvals(FeatureEvaluationContext context) {
-        FeatureEnablementProperties settings = featureProperties.getIfAvailable();
-        if (settings != null && settings.databaseSource()) {
-            return IntegrationHubEnablementDecision.approvalsFromSignOffs(context.snapshot().signOffs());
-        }
-        return IntegrationHubApprovals.fromProperties(properties);
+    @Override
+    public Optional<FeatureConfigFingerprint> configFingerprint(Feature feature, FeatureEvaluationContext context) {
+        return IntegrationHubEnablementDecision.currentFingerprint(feature, properties, truststoreContent(feature, context));
+    }
+
+    @Override
+    public List<FeatureConfigurationItem> configuration(Feature feature, FeatureEvaluationContext context) {
+        return IntegrationHubConfigurationItems.items(feature, properties, truststoreContent(feature, context));
+    }
+
+    /** outbound の truststore の byte 列（読めていなければ null。inbound は使わない）。 */
+    private byte[] truststoreContent(Feature feature, FeatureEvaluationContext context) {
+        return feature == Feature.NF05_OUTBOUND ? truststore(context.remoteChecksAllowed()).content() : null;
+    }
+
+    /** 開放状態と、開いた時に残した指紋。 */
+    private static IntegrationHubEnablementDecision.DirectionState direction(Feature feature,
+                                                                             FeatureEvaluationContext context) {
+        FeatureEnablementSnapshot.UnitView unit = context.snapshot().unit(feature);
+        return new IntegrationHubEnablementDecision.DirectionState(unit.state().name(), unit.version(), false,
+                unit.configFingerprintFormat(), unit.configFingerprint());
     }
 
     private IntegrationHubEnablementDecision.BarrierRead readBarrier() {

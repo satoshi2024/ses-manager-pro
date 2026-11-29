@@ -115,7 +115,8 @@ public class FeatureEnablementSnapshotLoader {
             units.put(feature, new FeatureEnablementSnapshot.UnitView(EnablementState.of(row.getState()),
                     row.getVersion() == null ? 0 : row.getVersion(),
                     SignOffRequirements.openUntil(catalog, feature, signOffs, bundles, settings),
-                    toInstant(row.getUnverifiableSince()), row.getClosedReason()));
+                    toInstant(row.getUnverifiableSince()), row.getClosedReason(), row.getConfigFingerprintFormat(),
+                    row.getConfigFingerprint()));
         }
         return new FeatureEnablementSnapshot(generation, now, now, properties == null || properties.isAllowed(), units,
                 settings, signOffs, bundles);

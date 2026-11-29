@@ -3,6 +3,7 @@ package com.ses.featureenablement.condition;
 import com.ses.config.feature.Feature;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -25,6 +26,20 @@ public interface FeatureConditionEvaluator {
      * ここで行い、{@link #evaluate} の中で lock を持ったまま外部を待たない。例外は呼出し側が無視する（評価が最後の結果で判定する）。
      */
     default void refreshRemote(Feature feature) {
+    }
+
+    /**
+     * 開放単位の今の配備の設定の指紋（{@code FeatureEnablementCatalog.hasConfigFingerprint} の開放単位の評価器だけ。ENT-FE-C2）。
+     * {@link #evaluate} と同じ入力（lock を持つ transaction の中では、lock の前の {@link #refreshRemote} で読んだもの）から計算する。
+     * 計算できなければ空（{@link #evaluate} もその条件を成り立たないものとする）。
+     */
+    default Optional<FeatureConfigFingerprint> configFingerprint(Feature feature, FeatureEvaluationContext context) {
+        return Optional.empty();
+    }
+
+    /** 開く前の確認画面に出す配備の設定（秘密値を入れない。無ければ空）。{@link #configFingerprint} と同じ入力から作る。 */
+    default List<FeatureConfigurationItem> configuration(Feature feature, FeatureEvaluationContext context) {
+        return List.of();
     }
 
     /** 理由の code に使う評価器の名前（固定の文字列。既定は class の単純名）。 */

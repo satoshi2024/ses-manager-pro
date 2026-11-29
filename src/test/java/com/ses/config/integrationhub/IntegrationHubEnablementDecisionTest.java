@@ -63,30 +63,69 @@ class IntegrationHubEnablementDecisionTest {
     }
 
     @Test
-    void 総スイッチと開いていない状態と署名の失効と欠落は閉じる() {
+    void 総スイッチと開いていない状態は閉じ署名を要しない() {
         IntegrationHubEnablementDecision.BootInputs base = Nf05EnablementFixtures.inputs(directory, "OPEN", "AUTO_CLOSED",
                 "ON", null);
         assertThat(IntegrationHubEnablementDecision.decide(base, catalog).outbound().propertyValue())
                 .isEqualTo("CLOSED:state.AUTO_CLOSED");
-        assertThat(IntegrationHubEnablementDecision.decide(Nf05EnablementFixtures.with(base, base.signOffs(), false, false),
-                catalog).inbound().propertyValue()).isEqualTo("CLOSED:MASTER_SWITCH_CLOSED");
-        var expired = Nf05EnablementFixtures.replace(base.signOffs(), "NF05_IN_SRE_WAF",
-                Nf05EnablementFixtures.TODAY.minusDays(400), Nf05EnablementFixtures.TODAY);
-        assertThat(IntegrationHubEnablementDecision.decide(Nf05EnablementFixtures.with(base, expired, true, false), catalog)
-                .inbound().propertyValue()).isEqualTo("CLOSED:signoff.NF05_IN_SRE_WAF.expiresOn.expired");
-        var missing = Nf05EnablementFixtures.replace(base.signOffs(), "NF05_CLIENT_NOTICE", null, null);
-        assertThat(IntegrationHubEnablementDecision.decide(Nf05EnablementFixtures.with(base, missing, true, false), catalog)
-                .inbound().propertyValue()).isEqualTo("CLOSED:signoff.NF05_CLIENT_NOTICE.missing");
+        assertThat(IntegrationHubEnablementDecision.decide(Nf05EnablementFixtures.with(base, base.inbound(), base.outbound(),
+                false, false), catalog).inbound().propertyValue()).isEqualTo("CLOSED:MASTER_SWITCH_CLOSED");
+        assertThat(IntegrationHubEnablementDecision.checks(Feature.NF05_INBOUND, base,
+                FeatureEvaluationContext.Purpose.STARTUP, catalog)).noneMatch(check -> check.code().startsWith("signoff."));
+    }
+
+    /** ENT-FE-C2: 開いた後に接続の内容を変えて再起動すると閉じる（CIDR・proxy・provider・送信先・truststore・送信量・tenant）。 */
+    @Test
+    void 開いた後に配備の設定が変われば再起動で閉じ変わらなければ開いたまま() throws Exception {
+        for (String state : List.of("OPEN", "OPEN_PENDING_RESTART")) {
+            assertThat(decide(state, properties -> { })).as(state).isEqualTo("OPENED/OPENED");
+            for (java.util.function.Consumer<IntegrationHubExternalApiProperties> change
+                    : List.<java.util.function.Consumer<IntegrationHubExternalApiProperties>>of(
+                    properties -> properties.getPublicApi().getApproval().getAllowedClientCidrs().add("198.51.100.0/24"),
+                    properties -> properties.getSecurity().getTrustedProxies().set(0, "10.0.1.0/24"),
+                    properties -> properties.getProvider().getApprovedInboundProviders().add("provider-z"),
+                    properties -> properties.getPublicApi().setUnauthenticatedAuditMaxPerMinute(59))) {
+                assertThat(decide(state, change)).as(state)
+                        .isEqualTo("CLOSED:nf05.inbound.configFingerprint.mismatch/OPENED");
+            }
+            for (java.util.function.Consumer<IntegrationHubExternalApiProperties> change
+                    : List.<java.util.function.Consumer<IntegrationHubExternalApiProperties>>of(
+                    properties -> properties.getExternalTransport().getApproval().getAllowedDestinations()
+                            .add("new.partner-b.example:443"),
+                    properties -> properties.getExternalTransport().setBatchSize(16),
+                    properties -> properties.getExternalTransport().setFixedDelayMs(5_000L),
+                    properties -> properties.getExternalTransport().setTruststoreType("JKS"))) {
+                assertThat(decide(state, change)).as(state)
+                        .isEqualTo("OPENED/CLOSED:nf05.outbound.configFingerprint.mismatch");
+            }
+        }
+        // truststore の中身だけの差替え（path と他の設定は同じ）
+        IntegrationHubEnablementDecision.BootInputs base = Nf05EnablementFixtures.inputs(directory, null, "OPEN", "ON", null);
+        assertThat(IntegrationHubEnablementDecision.decide(withTruststore(base,
+                new IntegrationHubEnablementDecision.TruststoreRead(true, "replaced".getBytes(
+                        java.nio.charset.StandardCharsets.US_ASCII))), catalog).outbound().propertyValue())
+                .isEqualTo("CLOSED:nf05.outbound.configFingerprint.mismatch");
     }
 
     @Test
-    void digestが現在の配備の設定と合わなければ閉じ鍵の欠落も閉じる() {
+    void 残した指紋が無いか版が違えば閉じ鍵の欠落も閉じる() {
         IntegrationHubEnablementDecision.BootInputs base = Nf05EnablementFixtures.inputs(directory, "OPEN", "OPEN", "ON", null);
-        base.properties().getPublicApi().getApproval().getAllowedClientCidrs().add("198.51.100.0/24");
-        base.properties().getExternalTransport().setBatchSize(16);
-        IntegrationHubEnablementDecision.Decision decision = IntegrationHubEnablementDecision.decide(base, catalog);
-        assertThat(decision.inbound().propertyValue()).isEqualTo("CLOSED:nf05.inbound.approvalDigest.mismatch");
-        assertThat(decision.outbound().propertyValue()).isEqualTo("CLOSED:nf05.outbound.approvalDigest.mismatch");
+        IntegrationHubEnablementDecision.DirectionState none = Nf05EnablementFixtures.direction("OPEN", 3, null);
+        IntegrationHubEnablementDecision.Decision missing = IntegrationHubEnablementDecision.decide(
+                Nf05EnablementFixtures.with(base, none, none, true, false), catalog);
+        assertThat(missing.inbound().propertyValue()).isEqualTo("CLOSED:nf05.inbound.configFingerprint.missing");
+        assertThat(missing.outbound().propertyValue()).isEqualTo("CLOSED:nf05.outbound.configFingerprint.missing");
+
+        IntegrationHubEnablementDecision.DirectionState older = new IntegrationHubEnablementDecision.DirectionState("OPEN", 3,
+                true, "nf05-integration-hub-inbound-v1", base.inbound().fingerprint());
+        assertThat(IntegrationHubEnablementDecision.decide(Nf05EnablementFixtures.with(base, older, base.outbound(), true,
+                false), catalog).inbound().propertyValue()).as("版の違う行は照合できない")
+                .isEqualTo("CLOSED:nf05.inbound.configFingerprint.mismatch");
+        IntegrationHubEnablementDecision.DirectionState swapped = new IntegrationHubEnablementDecision.DirectionState("OPEN",
+                3, true, base.outbound().fingerprintFormat(), base.outbound().fingerprint());
+        assertThat(IntegrationHubEnablementDecision.decide(Nf05EnablementFixtures.with(base, swapped, base.outbound(), true,
+                false), catalog).inbound().propertyValue()).as("もう一方の方向の指紋では開かない")
+                .isEqualTo("CLOSED:nf05.inbound.configFingerprint.mismatch");
 
         IntegrationHubEnablementDecision.BootInputs fresh = Nf05EnablementFixtures.inputs(directory, "OPEN", null, "ON", null);
         ((org.springframework.mock.env.MockEnvironment) fresh.environment())
@@ -95,20 +134,61 @@ class IntegrationHubEnablementDecisionTest {
                 .isEqualTo("CLOSED:secret.INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER.missing");
     }
 
+    /** 開く操作は残した値がまだ無いため照合せず、画面の再評価は開いている時だけ照合する。 */
+    @Test
+    void 指紋の照合は開く操作と閉じている開放単位の画面の再評価では行わない() {
+        IntegrationHubEnablementDecision.BootInputs base = Nf05EnablementFixtures.inputs(directory, "MANUALLY_CLOSED", null,
+                "OFF", true);
+        IntegrationHubEnablementDecision.BootInputs none = Nf05EnablementFixtures.with(base,
+                Nf05EnablementFixtures.direction("MANUALLY_CLOSED", 3, null),
+                Nf05EnablementFixtures.direction("CLOSED", -1, null), true, false);
+        for (Feature feature : List.of(Feature.NF05_INBOUND, Feature.NF05_OUTBOUND)) {
+            String policy = feature == Feature.NF05_INBOUND ? "nf05.inbound" : "nf05.outbound";
+            for (FeatureEvaluationContext.Purpose purpose : FeatureEvaluationContext.Purpose.values()) {
+                List<String> codes = codes(feature, none, purpose);
+                if (purpose == FeatureEvaluationContext.Purpose.OPEN || purpose == FeatureEvaluationContext.Purpose.DISPLAY) {
+                    assertThat(codes).as(purpose.name()).contains(policy + ".policy:SATISFIED");
+                } else {
+                    assertThat(codes).as(purpose.name()).contains(policy + ".configFingerprint.missing:UNSATISFIED");
+                }
+            }
+        }
+        IntegrationHubEnablementDecision.BootInputs open = Nf05EnablementFixtures.with(base,
+                Nf05EnablementFixtures.direction("OPEN", 3, null), base.outbound(), true, false);
+        assertThat(codes(Feature.NF05_INBOUND, open, FeatureEvaluationContext.Purpose.DISPLAY))
+                .as("開いている時の画面の再評価は照合する").contains("nf05.inbound.configFingerprint.missing:UNSATISFIED");
+    }
+
+    /** truststore を読めない時は、開く操作でも照合の時でも評価できない類（不成立にしない。指紋の欠落だけは不成立）。 */
+    @Test
+    void truststoreを読めない時は評価できない類で指紋の欠落は不成立() {
+        IntegrationHubEnablementDecision.BootInputs base = Nf05EnablementFixtures.inputs(directory, null, "OPEN", "ON", null);
+        IntegrationHubEnablementDecision.BootInputs unreadable = withTruststore(base,
+                IntegrationHubEnablementDecision.TruststoreRead.notAttempted());
+        for (FeatureEvaluationContext.Purpose purpose : FeatureEvaluationContext.Purpose.values()) {
+            assertThat(codes(Feature.NF05_OUTBOUND, unreadable, purpose)).as(purpose.name())
+                    .contains("nf05.outbound.truststore.unverifiable:UNVERIFIABLE")
+                    .noneMatch(code -> code.startsWith("nf05.outbound.configFingerprint"));
+        }
+        IntegrationHubEnablementDecision.BootInputs missing = Nf05EnablementFixtures.with(unreadable, unreadable.inbound(),
+                Nf05EnablementFixtures.direction("OPEN", 4, null), true, false);
+        assertThat(codes(Feature.NF05_OUTBOUND, missing, FeatureEvaluationContext.Purpose.PERIODIC))
+                .contains("nf05.outbound.configFingerprint.missing:UNSATISFIED");
+    }
+
     @Test
     void purgeのpropertyは一度でも開いたか対象の表に行があれば開く() {
         IntegrationHubEnablementDecision.BootInputs never = new IntegrationHubEnablementDecision.BootInputs("default",
-                Nf05EnablementFixtures.TODAY, true, new IntegrationHubEnablementDecision.DirectionState("AUTO_CLOSED", 2,
-                false), null, null, null, null, false, new IntegrationHubExternalApiProperties(), null, null, null);
+                Nf05EnablementFixtures.TODAY, true, Nf05EnablementFixtures.direction(null, 2,
+                null), null, null, null, false, new IntegrationHubExternalApiProperties(), null, null);
         assertThat(IntegrationHubEnablementDecision.purgeEnabled(never)).isFalse();
         IntegrationHubEnablementDecision.BootInputs closedAfterOpen = new IntegrationHubEnablementDecision.BootInputs(
-                "default", Nf05EnablementFixtures.TODAY, true, new IntegrationHubEnablementDecision.DirectionState(
-                "AUTO_CLOSED", 2, true), null, null, null, null, false, new IntegrationHubExternalApiProperties(), null,
-                null, null);
+                "default", Nf05EnablementFixtures.TODAY, true, Nf05EnablementFixtures.direction(
+                "AUTO_CLOSED", 2, null), null, null, null, false, new IntegrationHubExternalApiProperties(), null, null);
         assertThat(IntegrationHubEnablementDecision.purgeEnabled(closedAfterOpen)).as("AUTO_CLOSED の後も開く").isTrue();
         IntegrationHubEnablementDecision.BootInputs rows = new IntegrationHubEnablementDecision.BootInputs("default",
-                Nf05EnablementFixtures.TODAY, true, null, null, null, null, null, true,
-                new IntegrationHubExternalApiProperties(), null, null, null);
+                Nf05EnablementFixtures.TODAY, true, null, null, null, null, true,
+                new IntegrationHubExternalApiProperties(), null, null);
         assertThat(IntegrationHubEnablementDecision.purgeEnabled(rows)).isTrue();
     }
 
@@ -126,9 +206,7 @@ class IntegrationHubEnablementDecisionTest {
                 .contains("state=STATE_IO_ERROR:UNVERIFIABLE");
         assertThat(FeatureEnablementCatalog.isUnverifiableCode(IntegrationHubEnablementDecision.CODE_STATE_IO_ERROR)).isTrue();
 
-        IntegrationHubEnablementDecision.BootInputs noTruststore = new IntegrationHubEnablementDecision.BootInputs(
-                base.tenantId(), base.today(), true, base.inbound(), base.outbound(), base.signOffs(), base.barrier(),
-                base.offAuditRecorded(), false, base.properties(), base.environment(), null,
+        IntegrationHubEnablementDecision.BootInputs noTruststore = withTruststore(base,
                 IntegrationHubEnablementDecision.TruststoreRead.notAttempted());
         assertThat(codes(Feature.NF05_OUTBOUND, noTruststore, FeatureEvaluationContext.Purpose.CHANGE))
                 .contains("nf05.outbound.truststore.unverifiable:UNVERIFIABLE");
@@ -139,17 +217,6 @@ class IntegrationHubEnablementDecisionTest {
                 .contains("nf05.inbound.policy:SATISFIED");
     }
 
-    @Test
-    void 承認の値は確認済みの署名から作り配備の設定の決定IDを読まない() {
-        IntegrationHubEnablementDecision.BootInputs base = Nf05EnablementFixtures.inputs(directory, "OPEN", null, "ON", null);
-        assertThat(base.properties().getPublicApi().getApproval().getDecisionId()).isNull();
-        IntegrationHubApprovals approvals = IntegrationHubEnablementDecision.approvalsFromSignOffs(base.signOffs());
-        assertThat(approvals.inbound().decisionId()).isEqualTo(Nf05EnablementFixtures.INBOUND_DECISION);
-        assertThat(approvals.inbound().approvalDigest()).matches("[0-9a-f]{64}");
-        assertThat(approvals.outbound().decisionId()).isEqualTo(Nf05EnablementFixtures.OUTBOUND_DECISION);
-        assertThat(IntegrationHubEnablementDecision.decide(base, catalog).inbound().open()).isTrue();
-    }
-
     /**
      * review rb-fe-d P3-3: 起動の時に評価できない条件だけ（truststore の file の一時の読取りの失敗等）なら、状態を変えずにこの起動だけ閉
      * （{@code UNVERIFIABLE:<code>}）。成り立たない条件があれば従来どおり {@code CLOSED:<code>}。
@@ -157,20 +224,15 @@ class IntegrationHubEnablementDecisionTest {
     @Test
     void 起動の時に評価できない条件だけならこの起動だけ閉で成り立たない条件があれば閉() {
         IntegrationHubEnablementDecision.BootInputs base = Nf05EnablementFixtures.inputs(directory, null, "OPEN", "ON", null);
-        IntegrationHubEnablementDecision.BootInputs unreadable = new IntegrationHubEnablementDecision.BootInputs(
-                base.tenantId(), base.today(), true, base.inbound(), base.outbound(), base.signOffs(), base.barrier(),
-                null, false, base.properties(), base.environment(), null,
+        IntegrationHubEnablementDecision.BootInputs unreadable = withTruststore(base,
                 new IntegrationHubEnablementDecision.TruststoreRead(true, null));
         IntegrationHubEnablementDecision.Result result = IntegrationHubEnablementDecision.decide(unreadable, catalog).outbound();
         assertThat(result.open()).isFalse();
         assertThat(result.unverifiable()).isTrue();
         assertThat(result.propertyValue()).isEqualTo("UNVERIFIABLE:nf05.outbound.truststore.unverifiable");
 
-        IntegrationHubEnablementDecision.BootInputs mismatch = new IntegrationHubEnablementDecision.BootInputs(
-                base.tenantId(), base.today(), true, base.inbound(), base.outbound(), base.signOffs(),
-                new IntegrationHubEnablementDecision.BarrierRead(true, Nf05EnablementFixtures.barrier("ON", "tenant-b")),
-                null, false, base.properties(), base.environment(), null,
-                new IntegrationHubEnablementDecision.TruststoreRead(true, null));
+        IntegrationHubEnablementDecision.BootInputs mismatch = withBarrier(unreadable,
+                new IntegrationHubEnablementDecision.BarrierRead(true, Nf05EnablementFixtures.barrier("ON", "tenant-b")));
         assertThat(IntegrationHubEnablementDecision.decide(mismatch, catalog).outbound().propertyValue())
                 .as("成り立たない条件があれば閉").isEqualTo("CLOSED:barrier.tenantFingerprint.mismatch");
     }
@@ -189,7 +251,22 @@ class IntegrationHubEnablementDecisionTest {
     private static IntegrationHubEnablementDecision.BootInputs withBarrier(IntegrationHubEnablementDecision.BootInputs base,
                                                                            IntegrationHubEnablementDecision.BarrierRead barrier) {
         return new IntegrationHubEnablementDecision.BootInputs(base.tenantId(), base.today(), base.masterAllowed(),
-                base.inbound(), base.outbound(), base.signOffs(), barrier, base.offAuditRecorded(), false, base.properties(),
-                base.environment(), base.approvals(), base.truststore());
+                base.inbound(), base.outbound(), barrier, base.offAuditRecorded(), false, base.properties(),
+                base.environment(), base.truststore());
+    }
+
+    private static IntegrationHubEnablementDecision.BootInputs withTruststore(
+            IntegrationHubEnablementDecision.BootInputs base, IntegrationHubEnablementDecision.TruststoreRead truststore) {
+        return new IntegrationHubEnablementDecision.BootInputs(base.tenantId(), base.today(), base.masterAllowed(),
+                base.inbound(), base.outbound(), base.barrier(), base.offAuditRecorded(), false, base.properties(),
+                base.environment(), truststore);
+    }
+
+    /** 全ての条件が成り立つ入力の配備の設定だけを変えて判定する（inbound/outbound）。 */
+    private String decide(String state, java.util.function.Consumer<IntegrationHubExternalApiProperties> change) {
+        IntegrationHubEnablementDecision.BootInputs inputs = Nf05EnablementFixtures.inputs(directory, state, state, "OFF", true);
+        change.accept(inputs.properties());
+        IntegrationHubEnablementDecision.Decision decision = IntegrationHubEnablementDecision.decide(inputs, catalog);
+        return decision.inbound().propertyValue() + "/" + decision.outbound().propertyValue();
     }
 }

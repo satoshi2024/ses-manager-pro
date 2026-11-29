@@ -324,20 +324,13 @@ app:
     scanner-read-timeout-ms: ${FILE_SCANNER_READ_TIMEOUT_MS:10000}
     legacy-migration-enabled: ${LEGACY_MIGRATION_ENABLED:true}
     contract-backfill-enabled: ${CONTRACT_BACKFILL_ENABLED:true}
-  # ===== NF-06 取込センターの本番admission（Q-5） =====
-  # 値は署名済みData Owner決定書の転記（秘密値を置かない）。既定は全て未設定＝全sourceの取込を拒否する。
-  # dev・test の property の源の値。prod は確認済みの署名 NF06_ADMISSION から読み（IMPORT_ADMISSION_* を設定すると prod は起動しない）、不備・期間の外は NF-06 を閉じる（起動は止めない。FE-B02）。
-  # 手順・digestの正規形: .kiro/specs/data-migration-import-center/a1a-ingress-operations.md §10
+  # ===== NF-06 取込センターの取込元の許可（Q-5） =====
+  # dev・test の property の源の値。既定は未設定＝全sourceの取込を拒否する。prod は画面「機能の開放」の設定「取り込みを許す元のシステム」
+  # から読み（IMPORT_ADMISSION_* を設定すると prod は起動しない）、名単が無ければ NF-06 を閉じる（起動は止めない）。
   import-center:
     admission:
-      decision-id: ${IMPORT_ADMISSION_DECISION_ID:}
-      tenant-id: ${IMPORT_ADMISSION_TENANT_ID:}
-      signed-on: ${IMPORT_ADMISSION_SIGNED_ON:}
-      expires-on: ${IMPORT_ADMISSION_EXPIRES_ON:}
-      # 承認済みsource code（カンマ区切り。比較は小文字）
+      # 取り込みを許すsource code（カンマ区切り。比較は小文字）
       source-codes: ${IMPORT_ADMISSION_SOURCE_CODES:}
-      # 決定書に記載された承認内容のSHA-256（小文字hex 64桁）
-      approval-digest: ${IMPORT_ADMISSION_APPROVAL_DIGEST:}
     # preview・error exportへ返す行参照の鍵付きHMAC（W3-12）。Base64で復号後32 byte以上。
     # 既定値は開発用（prodでは使えない）。本番は IMPORT_ROW_REFERENCE_HMAC_KEY を secret store から注入する。
     row-reference:
@@ -448,7 +441,7 @@ app:
     # NF-04 要員PWAシェル（Service Worker・manifest）。日次入力queue・offline下書き復元は対象外（常時有効）
     nf04:
       enabled: ${FEATURE_NF04_ENABLED:false}
-    # NF-06 データ移行・取込センター（画面・API。apply系は含まない）。開くには admission の承認（prod は署名 NF06_ADMISSION）と
+    # NF-06 データ移行・取込センター（画面・API。apply系は含まない）。開くには取り込みを許す元のシステムの名単（prod は画面の設定）と
     # 使える行参照鍵（import-center.row-reference.hmac-key）が要る（不備は NF-06 を閉じる。起動は止めない。FE-B02）
     nf06:
       enabled: ${FEATURE_NF06_ENABLED:false}
@@ -593,7 +586,7 @@ integration:
   hub:
     # NF-05 F2はdefault-off。値を省略せず、起動validatorでfail-closedにする。
     # inbound（public-api）とoutbound（external-transport）は独立に開放する（Q-12）。
-    # productionの承認項目は .kiro/specs/integration-hub-public-api/dg-05-enablement-decision-draft.md。
+    # productionでは、画面「機能の開放」で接続の内容を確かめて開いた時の指紋と配備の設定が一致する間だけ開く。
     public-api:
       enabled: false
       # outbound payloadのbindingにも使うため、どちらかの方向を開けるときに必須。
@@ -609,10 +602,7 @@ integration:
       # 有効時に未認証rejectを監査tableへ書く1分あたりの上限（node単位）。超過分はmetricだけに残す。
       unauthenticated-audit-max-per-minute: 60
       approval:
-        decision-id: ${INTEGRATION_HUB_INBOUND_DECISION_ID:}
         allowed-client-cidrs: []
-        # 決定書に記載されたinbound承認内容のSHA-256（正規形はDG-05草案 §1.1）。prodのinbound有効時は必須（b-13）。
-        approval-digest: ${INTEGRATION_HUB_INBOUND_APPROVAL_DIGEST:}
     external-transport:
       enabled: false
       batch-size: 32
@@ -625,10 +615,7 @@ integration:
       truststore-password: ${INTEGRATION_HUB_TRUSTSTORE_PASSWORD:}
       truststore-type: PKCS12
       approval:
-        decision-id: ${INTEGRATION_HUB_OUTBOUND_DECISION_ID:}
         allowed-destinations: []
-        # 決定書に記載されたoutbound承認内容（truststoreの内容を含む）のSHA-256。prodのoutbound有効時は必須（b-13）。
-        approval-digest: ${INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST:}
     provider:
       mode: MOCK
     security:

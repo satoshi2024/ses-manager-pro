@@ -31,6 +31,8 @@ public enum FeatureConditionGuide {
     IMPORT_PERMISSION("importPermission", "importCenter.permission."),
     LEGAL_ENTITY("legalEntity", "importCenter.legalEntity.", "legalEntity."),
     EXTERNAL_STOP("externalStop", "barrier.", "state="),
+    /** 開いた時から配備の設定が変わった（{@link #EXTERNAL_SETTINGS} より先に判定する）。 */
+    CONFIGURATION_CHANGED("configurationChanged", "nf05.inbound.configFingerprint.", "nf05.outbound.configFingerprint."),
     EXTERNAL_SETTINGS("externalSettings", "nf05."),
     PRIVACY_DECISION("privacyDecision", "decisionBinding."),
     PRIVACY_DSAR("privacyDsar", "dsar."),

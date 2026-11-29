@@ -27,6 +27,8 @@ public final class FeatureEnablementCatalog {
 
     /** NF02 の公開範囲の設定の key（{@code t_feature_enablement_setting.setting_key}）。 */
     public static final String SETTING_NF02_VISIBLE_SINCE = "nf02-customer-portal.visible-since";
+    /** NF06 の取り込みを許す元のシステムの名単の設定の key（カンマ区切りの source code）。 */
+    public static final String SETTING_NF06_SOURCE_CODES = "nf06.import-admission.source-codes";
     /** NF07 の決定の束縛の組の種類（D-01・D-09 と、D-09 が dsar を承認する時の D-06。design §2.6.1）。 */
     public static final String BUNDLE_NF07_DECISION_BINDING = "NF07_DECISION_BINDING";
     /** NF02 の全社共通カレンダー（開放の時だけの条件。D-9）。評価器は {@code WorkCalendarConditionEvaluator}（FE-A11）。 */
@@ -139,7 +141,19 @@ public final class FeatureEnablementCatalog {
      * 開放単位に関係する設定の key（確認画面に今の値を出し、操作の指紋に値を含める。ENT-FE-C1）。
      */
     public static List<String> settingsOf(Feature feature) {
-        return feature == Feature.NF02_CUSTOMER_PORTAL ? List.of(SETTING_NF02_VISIBLE_SINCE) : List.of();
+        return switch (feature) {
+            case NF02_CUSTOMER_PORTAL -> List.of(SETTING_NF02_VISIBLE_SINCE);
+            case NF06 -> List.of(SETTING_NF06_SOURCE_CODES);
+            default -> List.of();
+        };
+    }
+
+    /**
+     * 配備の設定の指紋を持つ開放単位か（NF05。開く操作が開放状態の行に残し、以後の評価が今の設定と照合する。確認画面に設定の内容を出し、
+     * 「この内容で開く」の印を要する。ENT-FE-C2）。
+     */
+    public static boolean hasConfigFingerprint(Feature feature) {
+        return feature == Feature.NF05_INBOUND || feature == Feature.NF05_OUTBOUND;
     }
 
     /** 「評価できない類」の code か（design §4.2）。 */
@@ -186,8 +200,8 @@ public final class FeatureEnablementCatalog {
     public static FeatureEnablementCatalog standard() {
         Builder b = new Builder();
 
-        // ENT-FE-C1（requirements §2 の D-12）: NF01・NF02・NF03・NF04・NF10 と、その子は署名を要しない（signOffs を空にすると openUntil は
-        // 失効なしになる。SignOffRequirements.openUntil）。総スイッチ・親と、下の各単位の技術の条件だけで開閉する
+        // ENT-FE-C1・C2（requirements §2 の D-12）: NF07 以外は署名を要しない（signOffs を空にすると openUntil は失効なしになる。
+        // SignOffRequirements.openUntil）。総スイッチ・親と、下の各単位の技術の条件だけで開閉する
         // NF01 本体（requirements §6.1）
         b.unit(Feature.NF01, false, false, false, List.of(), List.of("FS 4.2"));
 
@@ -219,20 +233,9 @@ public final class FeatureEnablementCatalog {
                 new KeyRequirement("INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION", "integration.hub.crypto.current-key-version"),
                 new KeyRequirement("INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER",
                         "integration.hub.crypto.credential-hash-pepper"));
-        SignOffKind sreLoad = evidence("NF05_SRE_LOAD", "SRE");
-        SignOffKind stagingWire = evidence("NF05_STAGING_WIRE", "SRE");
-        SignOffKind digestRule = decision("NF05_DIGEST_RULE_DECISION", "SECURITY", "NF05_OWNER");
         b.unit(Feature.NF05_INBOUND, true, false, true, nf05Keys,
-                List.of("IntegrationHubProductionEnablementPolicy（credential・inbound の検査）",
-                        "IntegrationHubExternalApiProperties.validateBoundaries", "RB §1.0 の NF05", "FS 4.10",
-                        "署名表の NF05_INBOUND の行"),
-                kind("NF05_DG05_IN", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF05_DG05_IN,
-                        List.of("approvalDigest"), null, false, "NF05_OWNER"),
-                evidence("NF05_IN_SRE_WAF", "SRE"),
-                sreLoad, stagingWire,
-                evidence("NF05_QUIESCE_ACCEPTANCE", "NF05_OWNER"),
-                evidence("NF05_CLIENT_NOTICE", "NF05_OWNER"),
-                digestRule);
+                List.of("IntegrationHubProductionEnablementPolicy（credential・inbound・指紋の検査）",
+                        "IntegrationHubExternalApiProperties.validateBoundaries", "RB §1.0 の NF05", "FS 4.10"));
 
         // NF05 outbound（§6.9）。barrier の OFF の記録は開放の遷移の前提
         List<KeyRequirement> outboundKeys = new ArrayList<>(nf05Keys);
@@ -241,27 +244,14 @@ public final class FeatureEnablementCatalog {
         outboundKeys.add(new KeyRequirement("INTEGRATION_HUB_TRUSTSTORE_PASSWORD",
                 "integration.hub.external-transport.truststore-password"));
         b.unit(Feature.NF05_OUTBOUND, true, false, true, outboundKeys,
-                List.of("IntegrationHubProductionEnablementPolicy（credential・outbound の検査）",
-                        "IntegrationHubOutboundStartupBarrier", "RB §1.7 B「NF05 outbound の OFF の記録」", "FS 4.10",
-                        "署名表の NF05_OUTBOUND の行"),
-                kind("NF05_DG05_OUT", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF05_DG05_OUT,
-                        List.of("approvalDigest"), null, false, "NF05_OWNER"),
-                evidence("NF05_OUT_G3R", "NF05_OWNER"),
-                evidence("NF05_OUT_CHANGE_ACCEPTANCE", "NF05_OWNER", "SRE"),
-                sreLoad, stagingWire, digestRule);
+                List.of("IntegrationHubProductionEnablementPolicy（credential・outbound・指紋の検査）",
+                        "IntegrationHubOutboundStartupBarrier", "RB §1.7 B「NF05 outbound の OFF の記録」", "FS 4.10"));
         b.openTransition(Feature.NF05_OUTBOUND, CODE_NF05_BARRIER_OFF);
 
         // NF06（§6.10）。評価器は ImportCenterEnablementConditions（FE-B02）
         b.unit(Feature.NF06, false, false, true,
                 List.of(new KeyRequirement("IMPORT_ROW_REFERENCE_HMAC_KEY", "app.import-center.row-reference.hmac-key")),
-                List.of("ImportAdmissionApproval.evaluate・ImportSourceRowReference.state（旧い起動時検査の判定）",
-                        "FS 4.8", "署名表の NF06 の行"),
-                kind("NF06_ADMISSION", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF06_ADMISSION,
-                        List.of("decisionId", "tenantId", "sourceCodes", "approvalDigest"), null, false, "DATA_OWNER"),
-                evidence("NF06_PRIVACY_RAW_CSV", "PRIVACY"),
-                evidence("NF06_SRE_LB", "SRE"),
-                evidence("NF06_DBA_ACCOUNT", "DBA"),
-                evidence("NF06_STAGING_CHECK", "PRODUCTION_OWNER"));
+                List.of("ImportAdmissionPolicy.evaluate・ImportSourceRowReference.state", "FS 4.8"));
 
         // NF07 保持・保全（§6.11）。D-01・D-09 は組「NF07 の決定の束縛」。副入口の条件の署名は開放単位の条件ではない。評価器は
         // PrivacyProductionConfigurationValidator（prod だけ。FE-C05）
@@ -306,14 +296,6 @@ public final class FeatureEnablementCatalog {
         b.unit(Feature.NF10, false, false, false, List.of(), List.of("FS 4.5"));
 
         return b.build();
-    }
-
-    private static SignOffKind decision(String code, String... roles) {
-        return kind(code, SignOffKindClass.DECISION, SignOffKind.ReferenceRule.GENERIC, List.of(), null, false, roles);
-    }
-
-    private static SignOffKind evidence(String code, String... roles) {
-        return kind(code, SignOffKindClass.EVIDENCE, SignOffKind.ReferenceRule.GENERIC, List.of(), null, false, roles);
     }
 
     private static SignOffKind privacyDecision(String code, String... roles) {

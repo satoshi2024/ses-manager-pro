@@ -107,6 +107,12 @@ public final class FeatureEnablementH2Fixture {
                 TENANT, feature.name(), opener.userId());
     }
 
+    /** 開いた時に残した配備の設定の指紋を行に書く（NF05 の継続評価・再起動の試験用）。 */
+    public void configFingerprint(Feature feature, com.ses.featureenablement.condition.FeatureConfigFingerprint fingerprint) {
+        jdbc.update("UPDATE t_feature_enablement_state SET config_fingerprint = ?, config_fingerprint_format = ? "
+                + "WHERE tenant_id = ? AND feature_key = ?", fingerprint.value(), fingerprint.format(), TENANT, feature.name());
+    }
+
     /** 開放状態の行の版（行が無ければ -1。開く・閉じる操作の expectedVersion）。 */
     public int stateVersion(Feature feature) {
         List<Integer> versions = jdbc.queryForList("SELECT version FROM t_feature_enablement_state WHERE tenant_id = ? "

@@ -61,9 +61,17 @@ public record FeatureEnablementSnapshot(long generation, Instant loadedAt, Insta
      *                          {@link LocalDate#MAX}（失効なし））
      * @param unverifiableSince 評価できない状態の始まり（非 NULL なら閉）
      * @param closedReason      閉鎖の理由の code
+     * @param configFingerprintFormat 開いた時に残した配備の設定の指紋の正規形の版（持たない開放単位は null）
+     * @param configFingerprint 開いた時に残した配備の設定の指紋（持たない開放単位は null）
      */
     public record UnitView(EnablementState state, int version, LocalDate openUntil, Instant unverifiableSince,
-                           String closedReason) {
+                           String closedReason, String configFingerprintFormat, String configFingerprint) {
+
+        /** 指紋を持たない開放単位。 */
+        public UnitView(EnablementState state, int version, LocalDate openUntil, Instant unverifiableSince,
+                        String closedReason) {
+            this(state, version, openUntil, unverifiableSince, closedReason, null, null);
+        }
 
         static UnitView closed() {
             return new UnitView(EnablementState.CLOSED, -1, LocalDate.MIN, null, null);

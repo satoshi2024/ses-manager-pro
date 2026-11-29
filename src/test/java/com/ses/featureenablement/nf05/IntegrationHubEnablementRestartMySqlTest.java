@@ -7,14 +7,11 @@ import com.ses.config.integrationhub.IntegrationHubExternalApiProperties;
 import com.ses.config.integrationhub.Nf05EnablementFixtures;
 import com.ses.featureenablement.FeatureEnablementH2Fixture;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
-import com.ses.featureenablement.catalog.SignOffKind;
-import com.ses.featureenablement.catalog.SignOffRequirement;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.featureenablement.evaluation.FeatureEnablementEvaluationService;
 import com.ses.featureenablement.service.FeatureEnablementActor;
 import com.ses.featureenablement.service.FeatureEnablementService;
-import com.ses.featureenablement.service.FeatureSignOffRegistrar;
 import com.ses.featureenablement.state.DatabaseFeatureEnablementStateSource;
 import com.ses.featureenablement.state.FeatureEnablementOverlay;
 import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
@@ -53,7 +50,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
-import java.time.LocalDate;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -156,7 +152,6 @@ class IntegrationHubEnablementRestartMySqlTest {
     void 承認から再起動でOPENになり定期の評価と次の再起動でもOPENで隔離が走らず閉鎖の後はpurgeを開き開き直しは隔離を経る()
             throws Exception {
         FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
-        insertOutboundSignOffs();
         reset();
         long reopenBefore = audits("NF05_OUTBOUND_REOPEN");
         long appliedBefore = events("RESTART_APPLIED");
@@ -205,10 +200,52 @@ class IntegrationHubEnablementRestartMySqlTest {
         assertThat(audits("NF05_OUTBOUND_REOPEN")).as("開き直しの起動は隔離を経る").isEqualTo(reopenBefore + 2);
     }
 
+    /**
+     * ENT-FE-C2: 開いた後に配備の設定（送信先・送信量・truststore の中身）を変えて再起動すると閉じ、変えなければ開いたまま。truststore を
+     * 読めない起動はこの起動だけ閉（状態は変えない）。
+     */
+    @Test
+    void 開いた後に配備の設定を変えて再起動すると自動で閉じ変えなければ開いたまま() throws Exception {
+        FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
+        byte[] original = Files.readAllBytes(Path.of(TRUSTSTORE));
+        for (String[] change : new String[][]{
+                {"integration.hub.external-transport.approval.allowed-destinations[1]", "new.partner-b.example:443"},
+                {"integration.hub.external-transport.batch-size", "16"},
+                {"integration.hub.external-transport.fixed-delay-ms", "5000"}}) {
+            reset();
+            restart();
+            approvePendingRestart(fixture);
+            assertThat(restart().values().get("app.feature-enablement.nf05-boot.outbound.result")).isEqualTo("OPENED");
+            assertThat(restart().values().get("app.feature-enablement.nf05-boot.outbound.result"))
+                    .as("変えなければ開いたまま").isEqualTo("OPENED");
+            assertThat(restart(Nf05EnablementFixtures.BOUND_TENANT, false, Map.of(change[0], change[1])).values()
+                    .get("app.feature-enablement.nf05-boot.outbound.result")).as(change[0])
+                    .isEqualTo("CLOSED:nf05.outbound.configFingerprint.mismatch");
+            assertThat(state()).isEqualTo("AUTO_CLOSED");
+            assertThat(jdbc.queryForObject("SELECT closed_reason FROM t_feature_enablement_state WHERE tenant_id = 'default' "
+                    + "AND feature_key = 'NF05_OUTBOUND'", String.class)).isEqualTo("nf05.outbound.configFingerprint.mismatch");
+        }
+        reset();
+        restart();
+        approvePendingRestart(fixture);
+        assertThat(restart().values().get("app.feature-enablement.nf05-boot.outbound.result")).isEqualTo("OPENED");
+        try {
+            Files.delete(Path.of(TRUSTSTORE));
+            assertThat(restart().values().get("app.feature-enablement.nf05-boot.outbound.result"))
+                    .isEqualTo("UNVERIFIABLE:nf05.outbound.truststore.unverifiable");
+            assertThat(state()).as("評価できないだけでは状態を変えない").isEqualTo("OPEN");
+            Files.write(Path.of(TRUSTSTORE), "replaced truststore".getBytes(StandardCharsets.US_ASCII));
+            assertThat(restart().values().get("app.feature-enablement.nf05-boot.outbound.result"))
+                    .isEqualTo("CLOSED:nf05.outbound.configFingerprint.mismatch");
+            assertThat(state()).isEqualTo("AUTO_CLOSED");
+        } finally {
+            Files.write(Path.of(TRUSTSTORE), original);
+        }
+    }
+
     @Test
     void continueRecoveryと閉鎖の並行でdeadlockしない() throws Exception {
         FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
-        insertOutboundSignOffs();
         reset();
         restart();
         approvePendingRestart(fixture);
@@ -238,23 +275,22 @@ class IntegrationHubEnablementRestartMySqlTest {
 
     /**
      * FE-D02・FE-D05 の Demo: Spring の context は {@code test} の profile のまま、起動の前の判定（boot resolver・recorder）へ渡す環境
-     * だけを {@code prod} にした構成で（申請・承認の service は {@code test} の profile の context で動く。独立再確認 pr134-136
-     * P3-135-1）、outbound を申請・承認（{@code OPEN_PENDING_RESTART}）→ 再起動 1 回目で起動の
+     * だけを {@code prod} にした構成で（開く操作の service は {@code test} の profile の context で動く。独立再確認 pr134-136
+     * P3-135-1）、outbound を開く（{@code OPEN_PENDING_RESTART}）→ 再起動 1 回目で起動の
      * log に {@code outbound=OPENED}・{@code NF05_OUTBOUND=OPENED(APPLIED)}（履歴は {@code RESTART_APPLIED}）が出て画面の一覧で
      * {@code OPEN}（実効値も開）になり、もう一度再起動しても {@code OPEN} のまま保たれること、さらに {@code bound-tenant-id} を変えた
-     * 起動の後に outbound を申請すると条件の不成立（409・{@code nf05.outbound.approvalDigest.mismatch}、以前の tenant の OFF 行のまま
-     * なら {@code barrier.tenantFingerprint.mismatch} も含む）になることを確かめる。2 回目の再起動は適用をやり直さない
+     * 環境では、以前の tenant の OFF の行が残る間は開けず（409・{@code barrier.tenantFingerprint.mismatch}）、新しい tenant の OFF の
+     * 起動の後は、接続の内容を確かめれば新しい指紋で開けることを確かめる。2 回目の再起動は適用をやり直さない
      * （履歴 {@code RESTART_APPLIED} は増えず、起動の後の反映は {@code OPENED(APPLIED)} にならない）。
      *
-     * <p>申請の前の truststore の読取り（{@code refreshRemote}）の回帰をこの case だけで検出できるよう、最初に評価器の truststore の
+     * <p>開く前の truststore の読取り（{@code refreshRemote}）の回帰をこの case だけで検出できるよう、最初に評価器の truststore の
      * 記憶を未読へ戻す。評価器は context の singleton で、定期の評価を行う別の case（{@code 承認から…}）が先に走ると記憶が埋まり、
      * {@code refreshRemote} が無くても通ってしまうため（実行順に依らないようにする。P3-135-2）。
      */
     @Test
-    void 起動の判定だけprodの環境でoutboundを承認し再起動2回のlogと画面OPENおよびbound_tenant_id変更後の申請拒否を確かめる() {
+    void 起動の判定だけprodの環境でoutboundを開き再起動2回のlogと画面OPENおよびbound_tenant_id変更後の開き直しを確かめる() {
         FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
         FeatureEnablementActor requester = fixture.admin();
-        insertOutboundSignOffs();
         reset();
         org.springframework.test.util.ReflectionTestUtils.setField(conditions, "lastTruststore",
                 IntegrationHubEnablementDecision.TruststoreRead.notAttempted());
@@ -264,6 +300,12 @@ class IntegrationHubEnablementRestartMySqlTest {
 
         assertThat(com.ses.featureenablement.FeatureEnablementOpening.open(previews, service, Feature.NF05_OUTBOUND, requester)
                 .state()).isEqualTo("OPEN_PENDING_RESTART");
+        assertThat(jdbc.queryForMap("SELECT config_fingerprint, config_fingerprint_format FROM t_feature_enablement_state "
+                + "WHERE tenant_id = 'default' AND feature_key = 'NF05_OUTBOUND'"))
+                .as("開く操作が配備の設定の指紋を残す")
+                .containsEntry("config_fingerprint", Nf05EnablementFixtures.fingerprint(Feature.NF05_OUTBOUND,
+                        contextProperties, IntegrationHubEnablementDecision.readTruststore(TRUSTSTORE)).value())
+                .containsEntry("config_fingerprint_format", "nf05-integration-hub-outbound-v2");
         holder.reload();
         assertThat(unitView(off, requester).state()).isEqualTo("OPEN_PENDING_RESTART");
         assertThat(unitView(off, requester).effectiveOpen()).as("再起動の前は実効値は閉").isFalse();
@@ -292,7 +334,7 @@ class IntegrationHubEnablementRestartMySqlTest {
         String originalBoundTenant = contextProperties.getTopology().getBoundTenantId();
         try {
             contextProperties.getTopology().setBoundTenantId("tenant-changed");
-            // 1. 以前の tenant の barrier 行が残っている間は指紋の不一致と承認 digest の不一致の両方で拒否される
+            // 1. 以前の tenant の barrier 行が残っている間は、barrier の tenant の指紋の不一致で開けない
             com.ses.featureenablement.service.FeatureEnablementOpenResult beforeBootRejected =
                     com.ses.featureenablement.FeatureEnablementOpening.attempt(previews, service, Feature.NF05_OUTBOUND,
                             requester);
@@ -300,21 +342,22 @@ class IntegrationHubEnablementRestartMySqlTest {
                     com.ses.featureenablement.service.FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
             assertThat(beforeBootRejected.failing())
                     .extracting(com.ses.featureenablement.condition.FeatureConditionCheck::code)
-                    .contains("barrier.tenantFingerprint.mismatch", "nf05.outbound.approvalDigest.mismatch");
+                    .contains("barrier.tenantFingerprint.mismatch");
 
-            // 2. bound-tenant-id を変えて再起動した後（barrier が新 tenant の OFF を書いた後）も承認 digest の不一致で拒否される
+            // 2. bound-tenant-id を変えて再起動した後（barrier が新 tenant の OFF を書いた後）は、接続の内容を確かめれば新しい指紋で開ける
             Process mismatchedBoot = restart("tenant-changed", true);
             assertThat(mismatchedBoot.values().get("app.feature-enablement.nf05-boot.outbound.result"))
                     .isEqualTo("CLOSED:state.MANUALLY_CLOSED");
 
-            com.ses.featureenablement.service.FeatureEnablementOpenResult afterBootRejected =
-                    com.ses.featureenablement.FeatureEnablementOpening.attempt(previews, service, Feature.NF05_OUTBOUND,
+            com.ses.featureenablement.service.FeatureEnablementOpenResult reopened =
+                    com.ses.featureenablement.FeatureEnablementOpening.open(previews, service, Feature.NF05_OUTBOUND,
                             requester);
-            assertThat(afterBootRejected.outcome()).isEqualTo(
-                    com.ses.featureenablement.service.FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
-            assertThat(afterBootRejected.failing())
-                    .extracting(com.ses.featureenablement.condition.FeatureConditionCheck::code)
-                    .contains("nf05.outbound.approvalDigest.mismatch");
+            assertThat(reopened.state()).isEqualTo("OPEN_PENDING_RESTART");
+            // 元の tenant の設定のまま再起動すると、残した指紋と合わず閉じる（barrier の行の不一致より先に指紋の不一致が理由になる）
+            Process mismatched = restart(originalBoundTenant, true);
+            assertThat(String.valueOf(mismatched.values().get("app.feature-enablement.nf05-boot.outbound.result")))
+                    .isEqualTo("CLOSED:nf05.outbound.configFingerprint.mismatch");
+            assertThat(state()).isEqualTo("AUTO_CLOSED");
         } finally {
             contextProperties.getTopology().setBoundTenantId(originalBoundTenant);
         }
@@ -345,6 +388,10 @@ class IntegrationHubEnablementRestartMySqlTest {
     }
 
     private Process restart(String boundTenantId, boolean prodProfile) {
+        return restart(boundTenantId, prodProfile, Map.of());
+    }
+
+    private Process restart(String boundTenantId, boolean prodProfile, Map<String, String> changed) {
         MockEnvironment environment = Nf05EnablementFixtures.environment(Path.of(TRUSTSTORE));
         if (prodProfile) {
             environment.setActiveProfiles("prod");
@@ -358,6 +405,7 @@ class IntegrationHubEnablementRestartMySqlTest {
         environment.setProperty("integration.hub.external-transport.approval.allowed-destinations[0]",
                 "hooks.partner-a.example:443");
         environment.setProperty("integration.hub.external-transport.truststore-type", "PKCS12");
+        changed.forEach(environment::setProperty);
         java.util.List<String> bootLogs = new java.util.concurrent.CopyOnWriteArrayList<>();
         Log logCollector = (Log) java.lang.reflect.Proxy.newProxyInstance(
                 Log.class.getClassLoader(),
@@ -421,33 +469,8 @@ class IntegrationHubEnablementRestartMySqlTest {
         fixture.openDirectly(Feature.NF05_OUTBOUND, requester);
         jdbc.update("UPDATE t_feature_enablement_state SET state = 'OPEN_PENDING_RESTART' WHERE tenant_id = 'default' "
                 + "AND feature_key = 'NF05_OUTBOUND'");
-        holder.reload();
-    }
-
-    /** NF05 outbound が要する確認済みの署名（DG-05-OUT は試験の context の配備の設定の digest）。 */
-    private void insertOutboundSignOffs() {
-        if (jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_sign_off WHERE kind_code = 'NF05_DG05_OUT' "
-                + "AND status = 'CONFIRMED'", Long.class) > 0) {
-            return;
-        }
-        byte[] truststore = IntegrationHubEnablementDecision.readTruststore(TRUSTSTORE);
-        for (SignOffRequirement requirement : catalog.unit(Feature.NF05_OUTBOUND).signOffs()) {
-            SignOffKind kind = catalog.kind(requirement.kindCode()).orElseThrow();
-            String reference = "REF-" + kind.code();
-            String structured = null;
-            if ("NF05_DG05_OUT".equals(kind.code())) {
-                reference = Nf05EnablementFixtures.OUTBOUND_DECISION;
-                structured = FeatureSignOffRegistrar.structuredJson(Map.of("approvalDigest",
-                        IntegrationHubEnablementDecision.currentDigest(Feature.NF05_OUTBOUND, contextProperties,
-                                reference, truststore)));
-            }
-            jdbc.update("INSERT INTO t_feature_sign_off (tenant_id, kind_code, reference, signer_role, signed_on, expires_on, "
-                            + "structured_values, kind_class, content_sha256, size_bytes, stored_name, status, registered_by, "
-                            + "registered_at, confirmed_by, confirmed_at) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, 10, ?, "
-                            + "'CONFIRMED', 990001, CURRENT_TIMESTAMP(6), 990002, CURRENT_TIMESTAMP(6))", kind.code(), reference,
-                    kind.signerRoles().get(0), LocalDate.of(2026, 11, 1), LocalDate.of(2027, 10, 1), structured,
-                    kind.kindClass().name(), "a".repeat(64), "nf05-restart-" + kind.code() + ".pdf");
-        }
+        fixture.configFingerprint(Feature.NF05_OUTBOUND, Nf05EnablementFixtures.fingerprint(Feature.NF05_OUTBOUND,
+                contextProperties, IntegrationHubEnablementDecision.readTruststore(TRUSTSTORE)));
         holder.reload();
     }
 

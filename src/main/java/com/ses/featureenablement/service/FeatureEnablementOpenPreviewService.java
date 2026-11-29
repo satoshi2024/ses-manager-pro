@@ -5,6 +5,8 @@ import com.ses.config.feature.Feature;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.catalog.UnitDefinition;
 import com.ses.featureenablement.condition.FeatureConditionRegistry;
+import com.ses.featureenablement.condition.FeatureConfigFingerprint;
+import com.ses.featureenablement.condition.FeatureConfigurationItem;
 import com.ses.featureenablement.condition.FeatureEvaluation;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.condition.FeatureOpenFingerprint;
@@ -83,11 +85,14 @@ public class FeatureEnablementOpenPreviewService {
      * @param evaluation           条件の検査の結果
      * @param settings             関係する設定の今の値（未設定は null。秘密値ではない）
      * @param children             この機能を親に持つ開放単位の key
+     * @param configurationRequired 配備の設定の内容を見せ、「この内容で開く」の印を要するか（NF05）
+     * @param configuration        配備の設定の内容（秘密値を含まない。無ければ空）
      */
     public record Preview(String key, String parentKey, String state, int version, boolean openable, boolean allowed,
                           boolean restartRequired, String operationFingerprint,
                           FeatureEnablementQueryService.EvaluationView evaluation, List<FeatureEnablementQueryService.SettingValueView> settings,
-                          List<String> children) {
+                          List<String> children, boolean configurationRequired,
+                          List<FeatureConfigurationItem> configuration) {
     }
 
     /** 内容を確かめる（状態を変えない）。 */
@@ -105,9 +110,12 @@ public class FeatureEnablementOpenPreviewService {
             registry.refreshRemote(feature);
         }
         FeatureEnablementSnapshot snapshot = loader.load(tenant.tenantId());
-        FeatureEvaluation evaluation = registry.evaluate(feature, new FeatureEvaluationContext(tenant.tenantId(),
+        FeatureEvaluationContext context = new FeatureEvaluationContext(tenant.tenantId(),
                 FeatureEvaluationContext.businessDate(clock), clock, snapshot, FeatureEvaluationContext.Purpose.OPEN,
-                EnumSet.of(feature), false));
+                EnumSet.of(feature), false);
+        FeatureEvaluation evaluation = registry.evaluate(feature, context);
+        FeatureConfigFingerprint configuration = FeatureEnablementCatalog.hasConfigFingerprint(feature)
+                ? registry.configFingerprint(feature, context).orElse(null) : null;
         results.record(evaluation);
         FeatureEnablementSnapshot.UnitView view = snapshot.unit(feature);
         boolean openable = view.state().openable();
@@ -116,10 +124,12 @@ public class FeatureEnablementOpenPreviewService {
             settings.add(new FeatureEnablementQueryService.SettingValueView(key, snapshot.setting(key).orElse(null)));
         }
         return new Preview(feature.name(), feature.parent().map(Feature::name).orElse(null), view.state().name(),
-                view.version(), openable, openable && evaluation.openingAllowed() && properties.isAllowed(),
-                unit.restartRequired(), FeatureOpenFingerprint.of(catalog, feature, snapshot, evaluation),
+                view.version(), openable, openable && evaluation.openingAllowed() && properties.isAllowed()
+                && (configuration != null || !FeatureEnablementCatalog.hasConfigFingerprint(feature)),
+                unit.restartRequired(), FeatureOpenFingerprint.of(catalog, feature, snapshot, evaluation, configuration),
                 FeatureEnablementQueryService.evaluationView(evaluation), List.copyOf(settings),
-                catalog.children(feature).stream().map(Feature::name).toList());
+                catalog.children(feature).stream().map(Feature::name).toList(),
+                FeatureEnablementCatalog.hasConfigFingerprint(feature), registry.configuration(feature, context));
     }
 
     private boolean remoteRefreshDue(Feature feature) {

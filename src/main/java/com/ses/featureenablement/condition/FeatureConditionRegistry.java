@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * 全ての評価器を集め、開放単位ごとに共通の評価器（総スイッチ・親・署名・鍵）と固有の評価器の結果を並べる（design §4.2）。
@@ -80,6 +81,45 @@ public class FeatureConditionRegistry {
                         + "exceptionClass={}", feature.name(), evaluator.evaluatorName(), e.getClass().getSimpleName());
             }
         }
+    }
+
+    /**
+     * 開放単位の今の配備の設定の指紋（{@link FeatureConditionEvaluator#configFingerprint}）。持たない・計算できない・評価器の例外は空
+     * （開く操作は、指紋を要する開放単位なら空の時に開かない）。
+     */
+    public Optional<FeatureConfigFingerprint> configFingerprint(Feature feature, FeatureEvaluationContext context) {
+        for (FeatureConditionEvaluator evaluator : specific) {
+            if (!evaluator.features().contains(feature)) {
+                continue;
+            }
+            try {
+                Optional<FeatureConfigFingerprint> fingerprint = evaluator.configFingerprint(feature, context);
+                if (fingerprint != null && fingerprint.isPresent()) {
+                    return fingerprint;
+                }
+            } catch (RuntimeException e) {
+                log.warn("[機能の開放] 配備の設定の指紋を計算できません: feature={} evaluator={} exceptionClass={}", feature.name(),
+                        evaluator.evaluatorName(), e.getClass().getSimpleName());
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** 開く前の確認画面に出す配備の設定（評価器の例外は空。値を log に出さない）。 */
+    public List<FeatureConfigurationItem> configuration(Feature feature, FeatureEvaluationContext context) {
+        List<FeatureConfigurationItem> items = new ArrayList<>();
+        for (FeatureConditionEvaluator evaluator : specific) {
+            if (!evaluator.features().contains(feature)) {
+                continue;
+            }
+            try {
+                items.addAll(evaluator.configuration(feature, context));
+            } catch (RuntimeException e) {
+                log.warn("[機能の開放] 配備の設定の表示の内容を作れません: feature={} evaluator={} exceptionClass={}",
+                        feature.name(), evaluator.evaluatorName(), e.getClass().getSimpleName());
+            }
+        }
+        return List.copyOf(items);
     }
 
     /** 1つの開放単位を評価する。DB へは書かない。 */

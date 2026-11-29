@@ -198,7 +198,8 @@ class FeatureEnablementApiControllerTest {
     @Test
     void 設定の一覧と変更も管理者だけでCSRFが要り管理者1名で確かめて変えられる() throws Exception {
         String url = "/api/feature-enablement/settings/nf02-customer-portal.visible-since";
-        String body = "{\"expectedVersion\":-1,\"value\":\"2027-04-01T00:00:00+09:00\",\"acknowledged\":true}";
+        String body = "{\"expectedVersion\":-1,\"value\":\"2027-04-01T00:00:00+09:00\",\"reason\":\"試験のため\","
+                + "\"acknowledged\":true}";
         long copiedAdminGroup = copiedAdminGroup();
         for (String role : List.of("営業", "HR", "マネージャー")) {
             FeatureEnablementActor withoutGroup = fixture.user(role);
@@ -236,6 +237,9 @@ class FeatureEnablementApiControllerTest {
                 .andExpect(jsonPath("$.data.after").value("2027-04-01T00:00:00+09:00"));
         mockMvc.perform(put(url).with(as(admin, "管理者")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(body.replace("\"acknowledged\":true", "\"acknowledged\":false")))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(put(url).with(as(admin, "管理者")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(body.replace("試験のため", " ")))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(put(url).with(as(admin, "管理者")).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(body))
