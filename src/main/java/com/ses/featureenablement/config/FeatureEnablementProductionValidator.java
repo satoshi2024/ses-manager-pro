@@ -205,7 +205,7 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
                     + ALLOWED_VARIABLE + " だけです）: " + String.join(",", overrides));
         }
         if (!legacy.isEmpty()) {
-            violations.add("system の中で開閉する機能の旧い変数を設定しないでください（画面の申請と二人の承認で開きます）: "
+            violations.add("system の中で開閉する機能の旧い変数を設定しないでください（管理者が画面「機能の開放」で開きます）: "
                     + String.join(",", legacy));
         }
         return violations;

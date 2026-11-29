@@ -16,7 +16,7 @@ import java.util.Optional;
  * @param verifiedAt    最後に DB を読めた時刻（世代が変わらず読み直さなかった poll でも更新する。古さの判定に使う）
  * @param masterAllowed 総スイッチ（{@code FEATURE_ENABLEMENT_ALLOWED}）が許可か
  * @param units         開放単位ごとの開放状態と {@code openUntil}（行の無い開放単位は含めない）
- * @param settings      承認で変える設定（値のある key だけ。未設定は含めない）
+ * @param settings      管理者が画面で変える設定（値のある key だけ。未設定は含めない）
  * @param signOffs      確認済みの署名（種別 → 内容）
  * @param bundles       確認済みの組（種類 → 全ての member の参照・日付・値と各 member の状態）
  */
@@ -57,7 +57,8 @@ public record FeatureEnablementSnapshot(long generation, Instant loadedAt, Insta
      *
      * @param state             開放状態
      * @param version           行の版（行が無ければ -1）
-     * @param openUntil         要る署名の最も早い失効日（排他。要る署名が1つでも無ければ {@link LocalDate#MIN}）
+     * @param openUntil         要る署名の最も早い失効日（排他。要る署名が1つでも無ければ {@link LocalDate#MIN}、署名を要しない開放単位は
+     *                          {@link LocalDate#MAX}（失効なし））
      * @param unverifiableSince 評価できない状態の始まり（非 NULL なら閉）
      * @param closedReason      閉鎖の理由の code
      */

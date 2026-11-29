@@ -40,9 +40,8 @@ public enum Feature {
      * <p>遮断するURLは持たない（{@link #NF03_CERTIFICATION_PII} と同じ形）。二者確認のAPI
      * （{@code /api/lifecycle/tasks/{id}/dual-confirmation/**}、{@code /api/my/lifecycle/tasks/{id}/dual-confirmation/**}）は
      * 親のNF-01の遮断表に属し、本スイッチがOFFの間はservice層（{@code LifecycleDualConfirmationCoordinator}）が
-     * 400 {@code error.lifecycle.dualConfirmationDisabled} で拒否する。業務commentを書き込む経路であるため、
-     * Privacyの署名（計画 §10・§12 O-8）が確認されていなければ開けない（機能の開放の条件
-     * {@code LifecycleDualConfirmationEnablementConditions}。起動は止めず、この開放単位だけを閉じる。FE-B01）。</p>
+     * 400 {@code error.lifecycle.dualConfirmationDisabled} で拒否する。開放の条件は
+     * {@code LifecycleDualConfirmationEnablementConditions}（起動は止めず、この開放単位だけを閉じる。FE-B01）。</p>
      */
     NF01_DUAL_CONFIRMATION(NF01, "二者確認（DUAL_CONFIRMATION）の提出・確認",
             List.of(),
@@ -84,9 +83,8 @@ public enum Feature {
      * NF-03の子: 資格番号（retention class {@code CERTIFICATION_PII}）の入力。
      *
      * <p>遮断するURLは持たない。OFFの間は資格申請・再申請で資格番号を受け付けず（service層で拒否）、
-     * 本人画面の資格番号入力欄を出さない。既定はOFFで、初回リリースでは DG-07（保持年数・破棄）の承認を前提に開く
-     * （2026-11-22 利用者決定で B-NF03-1 の「DG-07 承認まで本番はOFF」を変更。feature-switches.md 3.4。prod は環境変数では
-     * なく画面「機能の開放」で、DG-07 の署名の確認の後に開く）。
+     * 本人画面の資格番号入力欄を出さない。既定はOFFで、prod は環境変数では
+     * なく画面「機能の開放」で管理者が開く（2026-11-29 の D-11・D-12）。
      * 資格の取得日・期限・証憑、学習計画、skill gap等の非PII部分はNF-03本体のスイッチに従う。
      */
     NF03_CERTIFICATION_PII(NF03, "資格番号（CERTIFICATION_PII）の入力",

@@ -18,11 +18,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * FE-A03: 署名の評価器（design §4.3）。JST の業務日の境（失効日の当日の JST 0:00 から無効）・署名日前（D-8: 署名日前の署名では
- * 開かない）・条件付きの種別（公開範囲を設定する時だけ要る棚卸し）・組の member（組に属する種別は確認済みの組の member であること）。
+ * 開かない）・組の member（組に属する種別は確認済みの組の member であること）。
  */
 class SignOffConditionEvaluatorTest {
 
-    private final FeatureEnablementCatalog catalog = FeatureEnablementCatalog.standard();
+    /** 本番の目録で NF03 は署名を要しない（ENT-FE-C1）ため、期間の境は1つ要する試験の目録で確かめる。 */
+    private final FeatureEnablementCatalog catalog = com.ses.featureenablement.FeatureEnablementTestConfiguration
+            .catalogRequiring(Feature.NF03, "NF03_BUSINESS_OWNER");
     private final SignOffConditionEvaluator evaluator = new SignOffConditionEvaluator(catalog);
 
     @Test
@@ -63,26 +65,20 @@ class SignOffConditionEvaluatorTest {
         assertThat(missing.temporal()).isFalse();
     }
 
+    /** ENT-FE-C1（D-12）: 署名を要しない開放単位は署名の条件を1つも出さず、openUntil は失効なし。 */
     @Test
-    void 条件付きの種別は公開範囲を設定する時だけ要る() {
+    void 署名を要しない開放単位は署名の条件を出さずopenUntilは失効なし() {
         Clock clock = Clock.fixed(Instant.parse("2026-11-23T01:00:00Z"), ZoneOffset.UTC);
-        FeatureEnablementTestSnapshots.Builder builder = FeatureEnablementTestSnapshots.builder(clock.instant());
-        for (String kind : List.of("NF02_PORTAL_PUBLICATION", "NF02_PORTAL_DG02_AC", "NF02_PORTAL_VISIBLE_SINCE_DECISION",
-                "NF02_PORTAL_BROWSER_CHECK")) {
-            builder.signOff(kind, kind.hashCode() & 0xffff, 0, LocalDate.of(2026, 11, 1), LocalDate.of(2027, 11, 1));
+        FeatureEnablementSnapshot empty = FeatureEnablementTestSnapshots.builder(clock.instant()).build();
+        FeatureEnablementCatalog standard = FeatureEnablementCatalog.standard();
+        for (Feature feature : List.of(Feature.NF01, Feature.NF01_DUAL_CONFIRMATION, Feature.NF02,
+                Feature.NF02_CUSTOMER_PORTAL, Feature.NF03, Feature.NF03_CERTIFICATION_PII, Feature.NF04, Feature.NF10)) {
+            assertThat(new SignOffConditionEvaluator(standard).evaluate(feature, context(empty, clock))).as(feature.name())
+                    .isEmpty();
+            assertThat(SignOffRequirements.openUntil(standard, feature, empty.signOffs(), empty.bundles(),
+                    Map.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE, "2027-04-01T00:00:00+09:00")))
+                    .as(feature.name()).isEqualTo(LocalDate.MAX);
         }
-        List<FeatureConditionCheck> unset = evaluator.evaluate(Feature.NF02_CUSTOMER_PORTAL,
-                context(builder.build(), clock));
-        assertThat(unset).filteredOn(check -> check.code().startsWith("signoff.NF02_PORTAL_INVENTORY"))
-                .singleElement().satisfies(check -> {
-                    assertThat(check.status()).isEqualTo(FeatureConditionCheck.Status.NOT_APPLICABLE);
-                    assertThat(check.passing()).isTrue();
-                });
-        assertThat(unset).allMatch(FeatureConditionCheck::passing);
-
-        builder.setting(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE, "2027-04-01T00:00:00+09:00");
-        List<FeatureConditionCheck> set = evaluator.evaluate(Feature.NF02_CUSTOMER_PORTAL, context(builder.build(), clock));
-        assertThat(set).extracting(FeatureConditionCheck::code).contains("signoff.NF02_PORTAL_INVENTORY.missing");
     }
 
     @Test

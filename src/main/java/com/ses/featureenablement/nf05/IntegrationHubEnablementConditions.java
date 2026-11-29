@@ -23,7 +23,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * NF05 inbound・outbound の固有の評価器（feature-enablement-console design §9.4・§9.5、requirements §6.8・6.9。FE-D05）。申請・承認と
+ * NF05 inbound・outbound の固有の評価器（feature-enablement-console design §9.4・§9.5、requirements §6.8・6.9。FE-D05）。開く操作と
  * 起動時・定期の評価で、起動の前の読取りと同じ純粋な関数（{@link IntegrationHubEnablementDecision#specificChecks}）を mapper と snapshot
  * で作った入力で呼ぶ（判定の写しを持たない）。総スイッチ・署名・鍵は共通の評価器が判定する。
  *
@@ -32,7 +32,7 @@ import java.util.Set;
  *       property の源では配備の設定。digest が現在の配備の設定と合わなければ {@code nf05.<方向>.approvalDigest.mismatch}（画面の
  *       DG-05 の一致・不一致はこの code で出る）。</li>
  *   <li>outbound の barrier: 継続の条件は行の tenant の指紋（{@code barrier.tenantFingerprint}。phase は問わない。{@code QUARANTINING}・
- *       {@code ON} でも成り立つ）。開放の遷移の前提（{@code barrier.offRecorded}）は申請・承認だけ（{@code OPEN_TRANSITION}）。行・監査を
+ *       {@code ON} でも成り立つ）。開放の遷移の前提（{@code barrier.offRecorded}）は開く操作だけ（{@code OPEN_TRANSITION}）。行・監査を
  *       読めなければ {@code state=STATE_IO_ERROR}（評価できない類）。OFF の監査の照会は {@code reference_type='NF05'} を付けて
  *       {@code idx_auditlog_reference} を使う（review P3-N8）。</li>
  *   <li>truststore: 外部への検査を許す評価だけ file を読み、lock を持つ transaction の中（{@code remoteChecksAllowed=false}）は最後に読んだ
@@ -75,7 +75,7 @@ public class IntegrationHubEnablementConditions implements FeatureConditionEvalu
     }
 
     /**
-     * 申請・承認の世代の行の lock の前に truststore を読み直す（lock の中の評価は最後の結果を読む。review rb-fe-c P2-6）。
+     * 開く操作の世代の行の lock の前に truststore を読み直す（lock の中の評価は最後の結果を読む。review rb-fe-c P2-6）。
      * outbound だけ。
      */
     @Override
@@ -145,9 +145,9 @@ public class IntegrationHubEnablementConditions implements FeatureConditionEvalu
 
     /**
      * 法人の未解決。{@code LegalEntityReadinessService} は約20本の照会のため、結果を {@value #LEGAL_ENTITY_CACHE_SECONDS} 秒だけ両方向で
-     * 共用する（定期の評価の1回の2方向・画面の再評価・申請と承認（世代の lock の中）で照会を繰り返さない。review rb-fe-d P3-4）。
+     * 共用する（定期の評価の1回の2方向・画面の再評価・開く操作（世代の lock の中）で照会を繰り返さない。review rb-fe-d P3-4）。
      * 判定できなかった結果は持たない（次の評価で照会し直す）。開く変更は次の起動で反映し、起動の後の反映が port を開く前に照会し直す
-     * ため、承認で古い結果を使っても未解決のまま開くことは無い。
+     * ため、開く操作で古い結果を使っても未解決のまま開くことは無い。
      */
     private FeatureConditionCheck legalEntity(FeatureEvaluationContext context) {
         java.time.Instant now = context.clock().instant();

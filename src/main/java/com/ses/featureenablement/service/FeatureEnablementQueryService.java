@@ -8,6 +8,7 @@ import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitches;
 import com.ses.entity.FeatureEnablementEvent;
 import com.ses.entity.FeatureEnablementRequest;
+import com.ses.entity.FeatureEnablementState;
 import com.ses.entity.FeatureSignOffBundle;
 import com.ses.entity.FeatureSignOffBundleMember;
 import com.ses.featureenablement.catalog.BundleKind;
@@ -17,6 +18,7 @@ import com.ses.featureenablement.catalog.SignOffKind;
 import com.ses.featureenablement.catalog.SignOffRequirement;
 import com.ses.featureenablement.catalog.UnitDefinition;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
+import com.ses.featureenablement.condition.FeatureConditionGuide;
 import com.ses.featureenablement.condition.FeatureConditionRegistry;
 import com.ses.featureenablement.condition.FeatureEvaluation;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
@@ -27,7 +29,7 @@ import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
 import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
 import com.ses.mapper.FeatureEnablementEventMapper;
-import com.ses.mapper.FeatureEnablementRequestMapper;
+import com.ses.mapper.FeatureEnablementStateMapper;
 import com.ses.mapper.FeatureSignOffBundleMapper;
 import com.ses.mapper.FeatureSignOffBundleMemberMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -41,7 +43,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,7 +53,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 画面「機能の開放」の読取り（feature-enablement-console design §15.1・FE-RQ-011）。DB の状態に加えて実効値と閉じている理由を返し、
  * 条件は最後の評価の結果（memory）を出す。「再評価」は1件だけを {@code Purpose.DISPLAY} で評価し、状態を遷移させない（1分に1回まで。
- * review P3-20）。応答に署名者の氏名・元の file 名・保存名・鍵の値・digest の全体を含めない（FE-AC-011-02）。
+ * review P3-20）。条件と閉鎖の理由には、画面が業務の言葉で出すための区分（{@link FeatureConditionGuide}）を添える（ENT-FE-C1）。応答に
+ * 署名者の氏名・元の file 名・保存名・鍵の値・digest の全体を含めない（FE-AC-011-02）。
  */
 @Slf4j
 @Service
@@ -70,7 +72,7 @@ public class FeatureEnablementQueryService {
     private final FeatureEnablementStateSource stateSource;
     private final FeatureConditionRegistry registry;
     private final FeatureEnablementEvaluationResults results;
-    private final FeatureEnablementRequestMapper requestMapper;
+    private final FeatureEnablementStateMapper stateMapper;
     private final FeatureEnablementEventMapper eventMapper;
     private final FeatureSignOffBundleMapper bundleMapper;
     private final FeatureSignOffBundleMemberMapper memberMapper;
@@ -83,7 +85,7 @@ public class FeatureEnablementQueryService {
     public FeatureEnablementQueryService(FeatureEnablementCatalog catalog, FeatureEnablementSnapshotHolder holder,
                                          FeatureSwitches switches, FeatureEnablementStateSource stateSource,
                                          FeatureConditionRegistry registry, FeatureEnablementEvaluationResults results,
-                                         FeatureEnablementRequestMapper requestMapper,
+                                         FeatureEnablementStateMapper stateMapper,
                                          FeatureEnablementEventMapper eventMapper, FeatureSignOffBundleMapper bundleMapper,
                                          FeatureSignOffBundleMemberMapper memberMapper, FeatureEnablementTenant tenant,
                                          Clock clock, ObjectProvider<FeatureEnablementCloseWarningSource> closeWarningSources) {
@@ -94,7 +96,7 @@ public class FeatureEnablementQueryService {
         this.stateSource = stateSource;
         this.registry = registry;
         this.results = results;
-        this.requestMapper = requestMapper;
+        this.stateMapper = stateMapper;
         this.eventMapper = eventMapper;
         this.bundleMapper = bundleMapper;
         this.memberMapper = memberMapper;
@@ -104,32 +106,43 @@ public class FeatureEnablementQueryService {
 
     // ---------------------------------------------------------------- 応答の形（値・氏名を含めない）
 
-    /** 開放単位の一覧の1行。 */
+    /**
+     * 開放単位の一覧の1行。{@code closedReasonKey}・{@code closedReasonGuide} は閉鎖の理由の区分（画面は code でなく文で出す）。
+     */
     public record UnitSummary(String key, String displayName, String parentKey, boolean databaseManaged,
                               boolean restartRequired, boolean privacyUnit, String state, String closedReason,
-                              int version, boolean restartPending, LocalDate openUntil, boolean effectiveOpen,
-                              List<String> closedReasons, PendingRequest pendingRequest, EvaluationView lastEvaluation,
-                              Long signOffDaysRemaining) {
-    }
-
-    /** 未決の申請の要約。 */
-    public record PendingRequest(long id, String type, Long requestedBy, boolean mine, LocalDateTime requestedAt,
-                                 LocalDateTime expiresAt, int version) {
+                              String closedReasonKey, String closedReasonGuide, int version, boolean restartPending,
+                              LocalDate openUntil, boolean effectiveOpen, List<String> closedReasons,
+                              EvaluationView lastEvaluation, Long signOffDaysRemaining) {
     }
 
     /** 評価の結果（code と成否だけ）。 */
     public record EvaluationView(Instant evaluatedAt, String purpose, int satisfied, int failing, List<CheckView> checks) {
     }
 
-    /** 条件の1件。 */
+    /**
+     * 条件の1件。{@code guide} は業務の言葉の区分（{@link FeatureConditionGuide#key()}）、{@code guideUnit} は文に入れる開放単位の key
+     * （親の条件だけ）。
+     */
     public record CheckView(String code, String category, String scope, String status, boolean temporal,
-                            LocalDate validUntil, List<String> detailCodes) {
+                            LocalDate validUntil, List<String> detailCodes, String guide, String guideUnit) {
     }
 
-    /** 開放単位の詳細（{@code closeWarnings} は閉鎖の確認の dialog に出す警告の件数。design §5.5）。 */
-    public record UnitDetail(UnitSummary unit, List<RequiredSignOff> signOffs, List<KeyView> keys, List<String> children,
-                             List<RequestView> requests, List<String> subgates,
-                             List<FeatureEnablementCloseWarningSource.CloseWarning> closeWarnings) {
+    /**
+     * 開放単位の詳細（{@code version} は DB から読み直した版で、閉鎖の {@code expectedVersion} に使う。{@code closeWarnings} は閉鎖の確認の
+     * dialog に出す警告の件数。design §5.5）。
+     */
+    public record UnitDetail(UnitSummary unit, int version, Opened opened, List<RequiredSignOff> signOffs,
+                             List<KeyView> keys, List<SettingValueView> settings, List<String> children,
+                             List<String> subgates, List<FeatureEnablementCloseWarningSource.CloseWarning> closeWarnings) {
+    }
+
+    /** 最後に開いた操作（開いた管理者・時刻・理由。一度も開いていなければ null）。 */
+    public record Opened(Long openedBy, LocalDateTime openedAt, String reason) {
+    }
+
+    /** 関係する設定の今の値（未設定は null）。 */
+    public record SettingValueView(String key, String value) {
     }
 
     /** 開放単位が要する署名の種別と現在の確認済みの署名（氏名を含めない）。 */
@@ -142,17 +155,21 @@ public class FeatureEnablementQueryService {
     public record KeyView(String name, Boolean present) {
     }
 
-    /** 申請（一覧・詳細）。 */
+    /** 署名の延長の申請（一覧・応答）。 */
     public record RequestView(long id, String type, String target, String proposedValue, String status, Long requestedBy,
                               boolean mine, LocalDateTime requestedAt, LocalDateTime expiresAt, Long decidedBy,
                               LocalDateTime decidedAt, int version, String conditionSummary, String reason,
                               String decisionReason) {
     }
 
-    /** 履歴の1件。 */
+    /**
+     * 履歴の1件（{@code reasonKey}・{@code reasonGuide} は開放単位の履歴の理由の区分、{@code detail} は設定の変更前・変更後の値。設定以外の
+     * 履歴は条件の要約を返さない）。
+     */
     public record EventView(long id, String subjectType, String subjectKey, Long subjectId, String eventType,
-                            String fromState, String toState, String reasonCode, String actorType, Long actorUserId,
-                            Long generation, LocalDateTime occurredAt) {
+                            String fromState, String toState, String reasonCode, String reasonKey, String reasonGuide,
+                            String detail, String actorType, Long actorUserId, Long generation,
+                            LocalDateTime occurredAt) {
     }
 
     /** 一覧の頁。 */
@@ -188,10 +205,9 @@ public class FeatureEnablementQueryService {
     public List<UnitSummary> units(FeatureEnablementActor actor) {
         requireActor(actor);
         FeatureEnablementSnapshot snapshot = holder.get();
-        Map<Feature, FeatureEnablementRequest> pending = pendingByFeature();
         List<UnitSummary> list = new ArrayList<>();
         for (UnitDefinition unit : catalog.units()) {
-            list.add(summary(unit, snapshot, pending.get(unit.feature()), actor));
+            list.add(summary(unit, snapshot));
         }
         return list;
     }
@@ -225,16 +241,17 @@ public class FeatureEnablementQueryService {
             keys.add(new KeyView(requirement.name(), keyPresence(evaluation, requirement.name())));
         }
         List<String> children = catalog.children(feature).stream().map(Feature::name).toList();
-        List<FeatureEnablementRequest> recent = requestMapper.selectList(new LambdaQueryWrapper<FeatureEnablementRequest>()
-                .eq(FeatureEnablementRequest::getTenantId, tenant.tenantId())
-                .eq(FeatureEnablementRequest::getTargetKey, feature.name())
-                .orderByDesc(FeatureEnablementRequest::getId).last("LIMIT 10"));
-        FeatureEnablementRequest pendingRequest = recent.stream().filter(request -> "PENDING".equals(request.getStatus()))
-                .findFirst().orElse(null);
-        List<RequestView> requests = recent.stream().map(request -> requestView(request, actor)).toList();
+        List<SettingValueView> settings = new ArrayList<>();
+        for (String settingKey : FeatureEnablementCatalog.settingsOf(feature)) {
+            settings.add(new SettingValueView(settingKey, snapshot.setting(settingKey).orElse(null)));
+        }
         List<String> subgates = unit.subgates().stream().map(subgate -> subgate.code()).toList();
-        return new UnitDetail(summary(unit, snapshot, pendingRequest, actor), signOffs, keys, children, requests,
-                subgates, closeWarnings(feature, snapshot));
+        FeatureEnablementState row = stateMapper.selectByKey(tenant.tenantId(), feature.name());
+        return new UnitDetail(summary(unit, snapshot), row == null || row.getVersion() == null
+                ? FeatureEnablementServiceImpl.VERSION_NONE : row.getVersion(),
+                row == null || row.getOpenedAt() == null ? null
+                        : new Opened(row.getOpenedBy(), row.getOpenedAt(), row.getOpenReason()),
+                signOffs, keys, List.copyOf(settings), children, subgates, closeWarnings(feature, snapshot));
     }
 
     /**
@@ -298,20 +315,6 @@ public class FeatureEnablementQueryService {
                 Set.of(feature), true));
         results.record(evaluation);
         return evaluationView(evaluation);
-    }
-
-    /** 未決と最近の申請（新しい順）。 */
-    public PageView<RequestView> requests(long current, long size, String status, FeatureEnablementActor actor) {
-        requireActor(actor);
-        Page<FeatureEnablementRequest> page = PageUtils.safePage(current, size, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
-        LambdaQueryWrapper<FeatureEnablementRequest> wrapper = new LambdaQueryWrapper<FeatureEnablementRequest>()
-                .eq(FeatureEnablementRequest::getTenantId, tenant.tenantId())
-                .eq(status != null && !status.isBlank(), FeatureEnablementRequest::getStatus,
-                        status == null ? null : status.trim())
-                .orderByDesc(FeatureEnablementRequest::getId);
-        Page<FeatureEnablementRequest> result = requestMapper.selectPage(page, wrapper);
-        return new PageView<>(result.getRecords().stream().map(request -> requestView(request, actor)).toList(),
-                result.getTotal(), result.getCurrent(), result.getSize());
     }
 
     /** 履歴（新しい順。subject の種類・key・期間で絞る）。 */
@@ -379,7 +382,7 @@ public class FeatureEnablementQueryService {
         return new CatalogView(units, kinds, bundles, FeatureEnablementCatalog.MANUAL_CLOSE_REASONS, actor.userId());
     }
 
-    /** 書いた申請の応答の形（申請・延長の申請の応答）。 */
+    /** 署名の延長の申請の応答の形。 */
     public RequestView view(FeatureEnablementRequest request, FeatureEnablementActor actor) {
         requireActor(actor);
         return requestView(request, actor);
@@ -387,8 +390,7 @@ public class FeatureEnablementQueryService {
 
     // ---------------------------------------------------------------- helper
 
-    private UnitSummary summary(UnitDefinition unit, FeatureEnablementSnapshot snapshot, FeatureEnablementRequest pending,
-                                FeatureEnablementActor actor) {
+    private UnitSummary summary(UnitDefinition unit, FeatureEnablementSnapshot snapshot) {
         Feature feature = unit.feature();
         boolean managed = stateSource.database();
         FeatureEnablementSnapshot.UnitView view = snapshot.unit(feature);
@@ -399,27 +401,16 @@ public class FeatureEnablementQueryService {
                 : ChronoUnit.DAYS.between(FeatureEvaluationContext.businessDate(clock), openUntil);
         return new UnitSummary(feature.name(), feature.displayName(), feature.parent().map(Feature::name).orElse(null),
                 managed, unit.restartRequired(), unit.privacyUnit(), view.state().name(), view.closedReason(),
+                FeatureConditionGuide.closedReasonKey(view.closedReason()), reasonGuide(view.closedReason()),
                 view.version(), view.restartPending(), openUntil, effective,
                 effective ? List.of() : switches.closedReasons(feature),
-                pending == null ? null : new PendingRequest(pending.getId(), pending.getRequestType(),
-                        pending.getRequestedBy(), Objects.equals(pending.getRequestedBy(), actor.userId()),
-                        pending.getRequestedAt(), pending.getExpiresAt(),
-                        pending.getVersion() == null ? 0 : pending.getVersion()),
                 results.latest(feature).map(FeatureEnablementQueryService::evaluationView).orElse(null), daysRemaining);
     }
 
-    /** 開放の未決の申請（開放単位ごとに高々1件。延長・設定の申請は対象を開放単位にしない）。 */
-    private Map<Feature, FeatureEnablementRequest> pendingByFeature() {
-        Map<Feature, FeatureEnablementRequest> pending = new EnumMap<>(Feature.class);
-        for (FeatureEnablementRequest request : requestMapper.selectList(new LambdaQueryWrapper<FeatureEnablementRequest>()
-                .eq(FeatureEnablementRequest::getTenantId, tenant.tenantId())
-                .eq(FeatureEnablementRequest::getStatus, "PENDING"))) {
-            Feature feature = featureOrNull(request.getTargetKey());
-            if (feature != null) {
-                pending.putIfAbsent(feature, request);
-            }
-        }
-        return pending;
+    /** 条件の不成立で閉じた理由の区分（それ以外は null）。 */
+    private static String reasonGuide(String reasonCode) {
+        return FeatureConditionGuide.REASON_CONDITION.equals(FeatureConditionGuide.closedReasonKey(reasonCode))
+                ? FeatureConditionGuide.of(reasonCode).key() : null;
     }
 
     private static Boolean keyPresence(FeatureEvaluation evaluation, String name) {
@@ -437,13 +428,18 @@ public class FeatureEnablementQueryService {
     }
 
     static EvaluationView evaluationView(FeatureEvaluation evaluation) {
-        List<CheckView> checks = evaluation.checks().stream()
-                .map(check -> new CheckView(check.code(), check.category().name(), check.scope().name(),
-                        check.status().name(), check.temporal(), check.validUntil(), check.detailCodes()))
-                .toList();
+        List<CheckView> checks = evaluation.checks().stream().map(FeatureEnablementQueryService::checkView).toList();
         int satisfied = (int) evaluation.checks().stream().filter(FeatureConditionCheck::passing).count();
         return new EvaluationView(evaluation.evaluatedAt(), evaluation.purpose().name(), satisfied,
                 evaluation.checks().size() - satisfied, checks);
+    }
+
+    /** 条件の1件（業務の言葉の区分を添える）。 */
+    public static CheckView checkView(FeatureConditionCheck check) {
+        Feature parent = FeatureConditionGuide.parentOf(check.code());
+        return new CheckView(check.code(), check.category().name(), check.scope().name(), check.status().name(),
+                check.temporal(), check.validUntil(), check.detailCodes(), FeatureConditionGuide.of(check.code()).key(),
+                parent == null ? null : parent.name());
     }
 
     private static RequestView requestView(FeatureEnablementRequest request, FeatureEnablementActor actor) {
@@ -455,8 +451,12 @@ public class FeatureEnablementQueryService {
     }
 
     private static EventView eventView(FeatureEnablementEvent event) {
+        boolean feature = "FEATURE".equals(event.getSubjectType());
         return new EventView(event.getId(), event.getSubjectType(), event.getSubjectKey(), event.getSubjectId(),
                 event.getEventType(), event.getFromState(), event.getToState(), event.getReasonCode(),
+                feature ? FeatureConditionGuide.closedReasonKey(event.getReasonCode()) : null,
+                feature ? reasonGuide(event.getReasonCode()) : null,
+                "SETTING".equals(event.getSubjectType()) ? event.getConditionSummary() : null,
                 event.getActorType(), event.getActorUserId(), event.getGeneration(), event.getOccurredAt());
     }
 

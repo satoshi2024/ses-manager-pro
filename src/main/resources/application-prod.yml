@@ -127,8 +127,8 @@ app:
     # prod 既定は mock 禁止。実 AP 配線まで none（FailClosedDigitalInvoiceProvider）。
     provider: ${DIGITAL_INVOICE_PROVIDER:none}
     webhook-hmac-secret: ${DIGITAL_INVOICE_WEBHOOK_HMAC_SECRET:}
-  # 機能の開放（feature-enablement-console design §3.1・FE-E02）。prod の開閉の源は DB（全 13 件の開放単位を画面「機能の開放」の申請と
-  # 二人の承認で開閉する）。prod では database 以外を起動時に拒否する（FE-A08）。総スイッチ FEATURE_ENABLEMENT_ALLOWED は緊急の閉鎖と
+  # 機能の開放（feature-enablement-console design §3.1・FE-E02）。prod の開閉の源は DB（全 13 件の開放単位を、管理者 1 名が画面
+  # 「機能の開放」で開閉する）。prod では database 以外を起動時に拒否する（FE-A08）。総スイッチ FEATURE_ENABLEMENT_ALLOWED は緊急の閉鎖と
   # PITR の後の最初の起動だけに使う（原文の true/false。既定 true）。
   feature-enablement:
     source: database

@@ -32,7 +32,7 @@ class FeatureSignOffKindValidationTest {
             assertThat(SignOffReferenceRules.generic(invalid)).as(invalid).isFalse();
         }
         assertThat(SignOffReferenceRules.generic(null)).isFalse();
-        // NF01 二者確認の Privacy 署名は英字と数字の両方を要する（起動時検査と同じ部品）
+        // NF01 二者確認の Privacy 署名は英字と数字の両方を要する（以前の起動時検査と同じ部品）
         assertThat(SignOffReferenceRules.withLetterAndDigit("PRIV-2026-01")).isTrue();
         assertThat(SignOffReferenceRules.withLetterAndDigit("PRIVACYREF")).isFalse();
         assertThat(SignOffReferenceRules.withLetterAndDigit("2026-0101")).isFalse();

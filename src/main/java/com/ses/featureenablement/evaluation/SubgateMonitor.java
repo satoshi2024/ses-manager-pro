@@ -107,7 +107,7 @@ public class SubgateMonitor {
                 if (notifier != null) {
                     try {
                         notifier.notifyAdministrators(open ? "subgateOpened" : "subgateClosed",
-                                new Object[]{subgate.code(), subgate.unit().displayName()},
+                                new Object[]{FeatureEnablementNotifier.subgate(subgate.code()), subgate.unit()},
                                 "FEATURE_ENABLEMENT:SUBGATE:" + subgate.code() + ":" + open + ":" + today, List.of());
                     } catch (RuntimeException e) {
                         // 1件の通知の失敗で残りの副入口の評価を止めない（review rb-fe-c P3-11）

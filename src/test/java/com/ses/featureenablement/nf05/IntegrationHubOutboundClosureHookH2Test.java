@@ -57,10 +57,10 @@ class IntegrationHubOutboundClosureHookH2Test {
     void 手動の閉鎖はbarrierの行をOFFに書き直しOFFを監査する() {
         FeatureEnablementActor requester = fixture.admin();
         FeatureEnablementActor approver = fixture.admin();
-        fixture.openDirectly(Feature.NF05_OUTBOUND, requester, approver);
+        fixture.openDirectly(Feature.NF05_OUTBOUND, requester);
         long before = offAudits();
 
-        service.close(Feature.NF05_OUTBOUND, "MANUAL_SECURITY_INCIDENT", requester);
+        service.close(Feature.NF05_OUTBOUND, fixture.stateVersion(Feature.NF05_OUTBOUND), "MANUAL_SECURITY_INCIDENT", requester);
 
         assertThat(barrier()).isEqualTo("v1|OFF|0|" + IntegrationHubDigest.sha256Hex("default"));
         assertThat(offAudits()).isEqualTo(before + 1);
@@ -70,11 +70,11 @@ class IntegrationHubOutboundClosureHookH2Test {
     void 自動閉鎖もbarrierの行をOFFにし他の開放単位の閉鎖では変えない() {
         FeatureEnablementActor requester = fixture.admin();
         FeatureEnablementActor approver = fixture.admin();
-        fixture.openDirectly(Feature.NF04, requester, approver);
-        service.close(Feature.NF04, "MANUAL_VERIFICATION", requester);
+        fixture.openDirectly(Feature.NF04, requester);
+        service.close(Feature.NF04, fixture.stateVersion(Feature.NF04), "MANUAL_VERIFICATION", requester);
         assertThat(barrier()).as("NF05 outbound 以外は行を変えない").startsWith("v1|ON|");
 
-        fixture.openDirectly(Feature.NF05_OUTBOUND, requester, approver);
+        fixture.openDirectly(Feature.NF05_OUTBOUND, requester);
         assertThat(service.autoClose(Feature.NF05_OUTBOUND, "TEST_AUTO_CLOSE", false)).isTrue();
         assertThat(barrier()).startsWith("v1|OFF|0|");
         assertThat(fixture.state(Feature.NF05_OUTBOUND)).isEqualTo("AUTO_CLOSED");

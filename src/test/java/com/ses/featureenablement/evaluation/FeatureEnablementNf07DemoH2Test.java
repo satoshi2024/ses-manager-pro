@@ -1,5 +1,7 @@
 package com.ses.featureenablement.evaluation;
 
+import com.ses.featureenablement.service.FeatureEnablementOpenPreviewService;
+import com.ses.featureenablement.FeatureEnablementOpening;
 import com.ses.backup.quiesce.BackupQuiesceProductionValidator;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.AdministratorConditionCheck;
@@ -8,7 +10,6 @@ import com.ses.config.ProductionSchemaVersionGuard;
 import com.ses.config.ProductionSecurityConfigurationValidator;
 import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitches;
-import com.ses.entity.FeatureEnablementRequest;
 import com.ses.entity.FeatureSignOffBundle;
 import com.ses.entity.SysUser;
 import com.ses.featureenablement.FeatureEnablementH2Fixture;
@@ -162,6 +163,8 @@ class FeatureEnablementNf07DemoH2Test {
     private FeatureSignOffService signOffs;
     @Autowired
     private FeatureEnablementService service;
+    @Autowired
+    private FeatureEnablementOpenPreviewService previews;
     @Autowired
     private FeatureEnablementEvaluationService evaluation;
     @Autowired
@@ -359,8 +362,7 @@ class FeatureEnablementNf07DemoH2Test {
     }
 
     private void open(Feature feature) {
-        FeatureEnablementRequest req = service.requestOpen(feature, null, first);
-        assertThat(service.approve(req.getId(), 0, null, second).approved()).isTrue();
+        FeatureEnablementOpening.open(previews, service, feature, first);
         FeatureEnablementH2Fixture.runAfterCommit();
         holder.reload();
     }

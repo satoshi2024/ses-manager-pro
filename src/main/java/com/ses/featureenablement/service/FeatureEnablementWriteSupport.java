@@ -42,7 +42,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 機能の開放の書込みの共通部品（申請・承認・閉鎖・自動閉鎖・署名の遷移が同じ規則で書く。design §5.1・§2.7・§11.4）。
+ * 機能の開放の書込みの共通部品（開く・閉じる・自動閉鎖・設定の変更・署名の遷移が同じ規則で書く。design §5.1・§2.7・§11.4）。
  *
  * <ul>
  *   <li>lock の順: (1) 世代の行（最初の書込みで作る）、(2) 開放状態の行（親→子、同じ階層は key の昇順）、(3) 申請の行、(4) 署名の行
@@ -281,7 +281,7 @@ public class FeatureEnablementWriteSupport {
                 meter.autoClosed(feature, reasonCode);
             }
             // 自動閉鎖は経路（定期の評価・失効の先行の閉鎖・取消し・差替え・親の閉鎖）に依らずここで通知する（commit の後）
-            notifier.notifyAdministrators("autoClosed", new Object[]{feature.name(), feature.displayName(), reasonCode},
+            notifier.notifyAdministrators("autoClosed", new Object[]{feature, FeatureEnablementNotifier.reason(reasonCode)},
                     "FEATURE_ENABLEMENT:AUTO_CLOSED:" + feature.name() + ":" + context.correlationId, List.of());
         }
         closureHooks.orderedStream().forEach(hook -> hook.onClosed(context.tenantId, feature, newState, reasonCode));

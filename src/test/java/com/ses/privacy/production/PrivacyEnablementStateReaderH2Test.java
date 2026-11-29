@@ -7,7 +7,6 @@ import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.featureenablement.service.FeatureEnablementActor;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
-import com.ses.mapper.FeatureEnablementRequestMapper;
 import com.ses.mapper.FeatureEnablementStateMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,8 +41,6 @@ class PrivacyEnablementStateReaderH2Test {
     private FeatureEnablementProperties properties;
     @Autowired
     private FeatureEnablementStateMapper stateMapper;
-    @Autowired
-    private FeatureEnablementRequestMapper requestMapper;
 
     private FeatureEnablementH2Fixture fixture;
     private PrivacyEnablementStateReader reader;
@@ -51,7 +48,7 @@ class PrivacyEnablementStateReaderH2Test {
     @BeforeEach
     void setUp() {
         fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
-        reader = new PrivacyEnablementStateReader(properties, stateMapper, requestMapper,
+        reader = new PrivacyEnablementStateReader(properties, stateMapper,
                 FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT));
     }
 
@@ -59,15 +56,15 @@ class PrivacyEnablementStateReaderH2Test {
     void NF07が閉じていればINACTIVEで開いていればACTIVE() {
         assertThat(reader.read()).isEqualTo(PrivacyEnablementStateReader.Result.INACTIVE);
 
-        fixture.openDirectly(Feature.NF04, fixture.admin(), fixture.admin());
+        fixture.openDirectly(Feature.NF04, fixture.admin());
         assertThat(reader.read()).as("NF07 以外の開放は数えない").isEqualTo(PrivacyEnablementStateReader.Result.INACTIVE);
 
-        fixture.openDirectly(Feature.NF07_DSAR, fixture.admin(), fixture.admin());
+        fixture.openDirectly(Feature.NF07_DSAR, fixture.admin());
         assertThat(reader.read()).isEqualTo(PrivacyEnablementStateReader.Result.ACTIVE);
     }
 
     @Test
-    void 未決の申請があればACTIVE() {
+    void 申請の行があってもNF07が閉じていればINACTIVEで開いている時だけACTIVE() {
         FeatureEnablementActor requester = fixture.admin();
         jdbc.update("INSERT INTO t_feature_enablement_request (tenant_id, request_type, target_key, status, "
                         + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at, version) VALUES "
@@ -75,19 +72,26 @@ class PrivacyEnablementStateReaderH2Test {
                         + "TIMESTAMP '2026-11-30 09:00:00', 0)", FeatureEnablementH2Fixture.TENANT, "e".repeat(64),
                 requester.userId());
 
+        // 開く操作は申請を経ない（ENT-FE-C1）。旧い版で残った申請の行は、管理者の人数の判定に数えない
+        assertThat(reader.read()).isEqualTo(PrivacyEnablementStateReader.Result.INACTIVE);
+        fixture.openDirectly(Feature.NF07_RETENTION, requester);
         assertThat(reader.read()).isEqualTo(PrivacyEnablementStateReader.Result.ACTIVE);
+        jdbc.update("UPDATE t_feature_enablement_state SET state = 'AUTO_CLOSED', closed_reason = 'EVALUATION_UNVERIFIABLE', "
+                + "closed_at = TIMESTAMP '2026-11-23 10:00:00' WHERE tenant_id = ? AND feature_key = 'NF07_RETENTION'",
+                FeatureEnablementH2Fixture.TENANT);
+        assertThat(reader.read()).as("自動で閉じた後は数えない").isEqualTo(PrivacyEnablementStateReader.Result.INACTIVE);
     }
 
     @Test
     void 表を読めなければUNREADABLEでpropertyの源ならNOT_DATABASE_MANAGED() {
         FeatureEnablementStateMapper broken = mock(FeatureEnablementStateMapper.class);
         when(broken.selectByTenant(any())).thenThrow(new IllegalStateException("io"));
-        assertThat(new PrivacyEnablementStateReader(properties, broken, requestMapper,
+        assertThat(new PrivacyEnablementStateReader(properties, broken,
                 FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT)).read())
                 .isEqualTo(PrivacyEnablementStateReader.Result.UNREADABLE);
 
         FeatureEnablementProperties propertyManaged = new FeatureEnablementProperties();
-        assertThat(new PrivacyEnablementStateReader(propertyManaged, stateMapper, requestMapper,
+        assertThat(new PrivacyEnablementStateReader(propertyManaged, stateMapper,
                 FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT)).read())
                 .isEqualTo(PrivacyEnablementStateReader.Result.NOT_DATABASE_MANAGED);
     }

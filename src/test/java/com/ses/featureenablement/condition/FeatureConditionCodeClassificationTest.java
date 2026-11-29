@@ -32,7 +32,7 @@ class FeatureConditionCodeClassificationTest {
     private static final Instant NOW = Instant.parse("2026-11-23T01:00:00Z");
     private static final LocalDate TODAY = LocalDate.of(2026, 11, 23);
 
-    private final FeatureEnablementCatalog catalog = FeatureEnablementCatalog.standard();
+    private final FeatureEnablementCatalog catalog = com.ses.featureenablement.FeatureEnablementTestConfiguration.testCatalog();
 
     /** 評価できない類であるべき code（既存の検査が照会の失敗を違反 code に変えて返すものを含む。design §4.2）。 */
     private static final List<String> UNVERIFIABLE = List.of(
@@ -63,9 +63,8 @@ class FeatureConditionCodeClassificationTest {
             FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF,
             // FE-A11: NF10 の scheduler の状態（警告だけ）
             SchedulingConditionEvaluator.CODE_DISABLED, SchedulingConditionEvaluator.CODE_ENABLED,
-            // 段階 B（FE-B01）: NF01 二者確認の Privacy 署名の参照と証跡種別
-            "dualConfirmation.privacySignOff.missing", "dualConfirmation.privacySignOff.invalid",
-            "dualConfirmation.privacySignOff.valid", "dualConfirmation.evidenceTypes.outsideAllowed",
+            // 段階 B（FE-B01）: NF01 二者確認の証跡種別
+            "dualConfirmation.evidenceTypes.outsideAllowed",
             "dualConfirmation.evidenceTypes.allowed",
             // 段階 B（FE-B02）: NF06 の admission・行参照の鍵・権限・単一法人（admission の違反 code は ImportAdmissionApproval の値）
             "importCenter.admission.complete", "importCenter.admission.approval.unavailable",
@@ -77,8 +76,8 @@ class FeatureConditionCodeClassificationTest {
             "importCenter.permission.adminGroup.notAllowed[group=privacy-admin]",
             "importCenter.permission.otherGroupAllowed[count=2]", "importCenter.legalEntity.single",
             "importCenter.legalEntity.notSingle",
-            // 段階 B（復審 rb-fe-b P3-1）: NF02 顧客ポータルの公開範囲の設定が決定の範囲の内か
-            PortalVisibleSinceConditionEvaluator.CODE_WITHIN, PortalVisibleSinceConditionEvaluator.CODE_OUTSIDE,
+            // NF02 顧客ポータルの公開範囲の設定を解釈できるか（ENT-FE-C1）
+            PortalVisibleSinceConditionEvaluator.CODE_READABLE, PortalVisibleSinceConditionEvaluator.CODE_UNREADABLE,
             // FE-C05: NF07 の評価器の不成立（成立の code を含む）
             "decisionBinding.valid", "decisionBinding.approvalDigest.mismatch", "decisionBinding.d06.expiresOn.expired",
             "privacyAdmins.oidcProviderUnavailable", "privacyAdminGroup.notGrantingPrivacy", "privacyAdmins.valid",
@@ -111,7 +110,7 @@ class FeatureConditionCodeClassificationTest {
             for (FeatureEnablementSnapshot snapshot : List.of(empty, future)) {
                 for (Feature feature : Feature.values()) {
                     FeatureEvaluationContext context = new FeatureEvaluationContext("default", TODAY,
-                            Clock.fixed(NOW, ZoneOffset.UTC), snapshot, FeatureEvaluationContext.Purpose.REQUEST, Set.of(),
+                            Clock.fixed(NOW, ZoneOffset.UTC), snapshot, FeatureEvaluationContext.Purpose.OPEN, Set.of(),
                             true);
                     for (FeatureConditionEvaluator evaluator : evaluators) {
                         for (FeatureConditionCheck check : evaluator.evaluate(feature, context)) {

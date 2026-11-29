@@ -135,9 +135,10 @@ class IntegrationHubEnablementRestartMySqlTest {
     @Autowired private PropertyFeatureEnablementStateSource propertySource;
     @Autowired private FeatureEnablementEvaluationService evaluation;
     @Autowired private FeatureEnablementService service;
+    @Autowired private com.ses.featureenablement.service.FeatureEnablementOpenPreviewService previews;
     @Autowired private com.ses.featureenablement.condition.FeatureConditionRegistry registry;
     @Autowired private com.ses.featureenablement.evaluation.FeatureEnablementEvaluationResults results;
-    @Autowired private com.ses.mapper.FeatureEnablementRequestMapper requestMapper;
+    @Autowired private com.ses.mapper.FeatureEnablementStateMapper stateMapper;
     @Autowired private com.ses.mapper.FeatureEnablementEventMapper eventMapper;
     @Autowired private com.ses.mapper.FeatureSignOffBundleMapper bundleMapper;
     @Autowired private com.ses.mapper.FeatureSignOffBundleMemberMapper memberMapper;
@@ -253,7 +254,6 @@ class IntegrationHubEnablementRestartMySqlTest {
     void 起動の判定だけprodの環境でoutboundを承認し再起動2回のlogと画面OPENおよびbound_tenant_id変更後の申請拒否を確かめる() {
         FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
         FeatureEnablementActor requester = fixture.admin();
-        FeatureEnablementActor approver = fixture.admin();
         insertOutboundSignOffs();
         reset();
         org.springframework.test.util.ReflectionTestUtils.setField(conditions, "lastTruststore",
@@ -262,8 +262,8 @@ class IntegrationHubEnablementRestartMySqlTest {
         Process off = restart();
         assertThat(off.values().get("app.feature-enablement.nf05-boot.outbound.result")).isEqualTo("CLOSED:state.NONE");
 
-        com.ses.entity.FeatureEnablementRequest openRequest = service.requestOpen(Feature.NF05_OUTBOUND, null, requester);
-        assertThat(service.approve(openRequest.getId(), 0, null, approver).approved()).isTrue();
+        assertThat(com.ses.featureenablement.FeatureEnablementOpening.open(previews, service, Feature.NF05_OUTBOUND, requester)
+                .state()).isEqualTo("OPEN_PENDING_RESTART");
         holder.reload();
         assertThat(unitView(off, requester).state()).isEqualTo("OPEN_PENDING_RESTART");
         assertThat(unitView(off, requester).effectiveOpen()).as("再起動の前は実効値は閉").isFalse();
@@ -285,7 +285,7 @@ class IntegrationHubEnablementRestartMySqlTest {
         assertThat(unitView(second, requester).state()).isEqualTo("OPEN");
         assertThat(unitView(second, requester).effectiveOpen()).isTrue();
 
-        service.close(Feature.NF05_OUTBOUND, "MANUAL_VERIFICATION", requester);
+        service.close(Feature.NF05_OUTBOUND, fixture.stateVersion(Feature.NF05_OUTBOUND), "MANUAL_VERIFICATION", requester);
         holder.reload();
         assertThat(barrierRow()).startsWith("v1|OFF|0|");
 
@@ -293,27 +293,27 @@ class IntegrationHubEnablementRestartMySqlTest {
         try {
             contextProperties.getTopology().setBoundTenantId("tenant-changed");
             // 1. 以前の tenant の barrier 行が残っている間は指紋の不一致と承認 digest の不一致の両方で拒否される
-            com.ses.common.exception.BusinessException beforeBootRejected = org.assertj.core.api.Assertions.catchThrowableOfType(
-                    () -> service.requestOpen(Feature.NF05_OUTBOUND, null, requester),
-                    com.ses.common.exception.BusinessException.class);
-            assertThat(beforeBootRejected).isNotNull();
-            assertThat(beforeBootRejected.getCode()).isEqualTo(409);
-            assertThat(String.valueOf(java.util.List.of(beforeBootRejected.getArgs())))
-                    .contains("barrier.tenantFingerprint.mismatch")
-                    .contains("nf05.outbound.approvalDigest.mismatch");
+            com.ses.featureenablement.service.FeatureEnablementOpenResult beforeBootRejected =
+                    com.ses.featureenablement.FeatureEnablementOpening.attempt(previews, service, Feature.NF05_OUTBOUND,
+                            requester);
+            assertThat(beforeBootRejected.outcome()).isEqualTo(
+                    com.ses.featureenablement.service.FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+            assertThat(beforeBootRejected.failing())
+                    .extracting(com.ses.featureenablement.condition.FeatureConditionCheck::code)
+                    .contains("barrier.tenantFingerprint.mismatch", "nf05.outbound.approvalDigest.mismatch");
 
             // 2. bound-tenant-id を変えて再起動した後（barrier が新 tenant の OFF を書いた後）も承認 digest の不一致で拒否される
             Process mismatchedBoot = restart("tenant-changed", true);
             assertThat(mismatchedBoot.values().get("app.feature-enablement.nf05-boot.outbound.result"))
                     .isEqualTo("CLOSED:state.MANUALLY_CLOSED");
 
-            com.ses.common.exception.BusinessException afterBootRejected = org.assertj.core.api.Assertions.catchThrowableOfType(
-                    () -> service.requestOpen(Feature.NF05_OUTBOUND, null, requester),
-                    com.ses.common.exception.BusinessException.class);
-            assertThat(afterBootRejected).isNotNull();
-            assertThat(afterBootRejected.getCode()).isEqualTo(409);
-            assertThat(afterBootRejected.getMessageKey()).isEqualTo("error.featureEnablement.conditionsUnsatisfied");
-            assertThat(String.valueOf(java.util.List.of(afterBootRejected.getArgs())))
+            com.ses.featureenablement.service.FeatureEnablementOpenResult afterBootRejected =
+                    com.ses.featureenablement.FeatureEnablementOpening.attempt(previews, service, Feature.NF05_OUTBOUND,
+                            requester);
+            assertThat(afterBootRejected.outcome()).isEqualTo(
+                    com.ses.featureenablement.service.FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+            assertThat(afterBootRejected.failing())
+                    .extracting(com.ses.featureenablement.condition.FeatureConditionCheck::code)
                     .contains("nf05.outbound.approvalDigest.mismatch");
         } finally {
             contextProperties.getTopology().setBoundTenantId(originalBoundTenant);
@@ -324,7 +324,7 @@ class IntegrationHubEnablementRestartMySqlTest {
             Process process, FeatureEnablementActor actor) {
         com.ses.featureenablement.service.FeatureEnablementQueryService processQuery =
                 new com.ses.featureenablement.service.FeatureEnablementQueryService(catalog, holder, process.switches(),
-                        process.stateSource(), registry, results, requestMapper, eventMapper, bundleMapper, memberMapper,
+                        process.stateSource(), registry, results, stateMapper, eventMapper, bundleMapper, memberMapper,
                         tenant, Clock.systemUTC(), closeWarningSources);
         return processQuery.units(actor).stream()
                 .filter(unit -> Feature.NF05_OUTBOUND.name().equals(unit.key()))
@@ -414,12 +414,11 @@ class IntegrationHubEnablementRestartMySqlTest {
         return barrier;
     }
 
-    /** 承認した申請と {@code OPEN_PENDING_RESTART} の行（承認の流れそのものは FeatureEnablementServiceH2Test が確かめる）。 */
+    /** {@code OPEN_PENDING_RESTART} の行（開く操作そのものは FeatureEnablementServiceH2Test が確かめる）。 */
     private void approvePendingRestart(FeatureEnablementH2Fixture fixture) {
         jdbc.update("DELETE FROM t_feature_enablement_state WHERE tenant_id = 'default' AND feature_key = 'NF05_OUTBOUND'");
         FeatureEnablementActor requester = fixture.admin();
-        FeatureEnablementActor approver = fixture.admin();
-        fixture.openDirectly(Feature.NF05_OUTBOUND, requester, approver);
+        fixture.openDirectly(Feature.NF05_OUTBOUND, requester);
         jdbc.update("UPDATE t_feature_enablement_state SET state = 'OPEN_PENDING_RESTART' WHERE tenant_id = 'default' "
                 + "AND feature_key = 'NF05_OUTBOUND'");
         holder.reload();

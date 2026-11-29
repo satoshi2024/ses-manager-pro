@@ -34,7 +34,7 @@ public record FeatureEvaluation(Feature feature, FeatureEvaluationContext.Purpos
                 .toList();
     }
 
-    /** 申請・承認で開いてよいか（全ての条件が成り立つ。ADVISORY を除く）。 */
+    /** 開いてよいか（全ての条件が成り立つ。ADVISORY を除く）。 */
     public boolean openingAllowed() {
         return blocking().isEmpty();
     }

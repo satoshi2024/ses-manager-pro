@@ -1,24 +1,19 @@
 package com.ses.featureenablement.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.ses.common.exception.BusinessException;
-import com.ses.entity.FeatureEnablementRequest;
+import com.ses.config.feature.Feature;
 import com.ses.entity.FeatureEnablementSetting;
-import com.ses.featureenablement.condition.FeatureConditionCheck;
-import com.ses.featureenablement.condition.FeatureEvaluationContext;
+import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
+import com.ses.featureenablement.condition.FeatureOpenFingerprint;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
-import com.ses.featureenablement.state.FeatureEnablementSnapshot;
-import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
 import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
-import com.ses.mapper.FeatureEnablementRequestMapper;
 import com.ses.mapper.FeatureEnablementSettingMapper;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Clock;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,163 +22,189 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 設定の変更の申請（{@code SETTING_CHANGE}。feature-enablement-console design §5.6・§8.4、FE-RQ-010。FE-B03）と、画面「設定」tab の
- * 読取り。承認は申請の種類の拡張点 {@link FeatureEnablementSettingChangeApprover}（{@link FeatureEnablementService#approve} が呼ぶ）、
- * 却下・取下げは {@link FeatureEnablementService} の共通の処理で行う（{@link FeatureEnablementServiceImpl} は変えない）。
+ * 画面で変える設定の変更と読取り（ENT-FE-C1。requirements §2 の D-14、FE-RQ-010）。管理者1名で変える。
  *
  * <ul>
- *   <li>行為者は有効な管理者（{@link FeatureEnablementActorPolicy}）。総スイッチが閉なら 409。</li>
- *   <li>値は offset 付き ISO-8601 か未設定（空）。それ以外は 400。今の値と同じ値は 409。</li>
- *   <li>世代の行を lock して読み直した状態で、決定の署名の値との一致（と値を設定する時の棚卸し）を確かめ、成り立たなければ 409。
- *       同じ設定の期限切れの未決を先に EXPIRED にし、未決は1件だけ（{@code pending_slot}）。</li>
+ *   <li>行為者は有効な管理者（{@link FeatureEnablementActorPolicy}。NF07 の設定は privacy-admin）。総スイッチが閉なら 409。</li>
+ *   <li>値の形は {@link FeatureEnablementSettingRules}（形が違えば 400）。今の値と同じ値は 409。確認の印が無ければ 400。</li>
+ *   <li>世代の行を lock し、設定の行の版が画面の見せた版（行が無ければ {@code -1}）と同じ時だけ書く（違えば 409）。</li>
+ *   <li>変更前・変更後の値を履歴（{@code CHANGED}）・監査（{@code FEATURE_SETTING_CHANGED}。失敗すれば rollback）に残し、全ての管理者へ
+ *       通知する（値は秘密ではない）。</li>
  * </ul>
  */
 @Service
 public class FeatureEnablementSettingChangeService {
 
+    /** 監査の値の長さの上限（{@code t_audit_log.before_state}・{@code after_state} は VARCHAR(255)。超える値は SHA-256 を書く）。 */
+    static final int AUDIT_VALUE_MAX = 120;
+
     private final FeatureEnablementWriteSupport write;
     private final FeatureEnablementActorPolicy actorPolicy;
-    private final FeatureEnablementRequestMapper requestMapper;
     private final FeatureEnablementSettingMapper settingMapper;
-    private final FeatureEnablementSnapshotHolder holder;
     private final FeatureEnablementTenant tenant;
     private final FeatureEnablementProperties properties;
-    private final Clock clock;
     private final FeatureEnablementStateSource stateSource;
+    private final FeatureEnablementCatalog catalog;
 
     public FeatureEnablementSettingChangeService(FeatureEnablementWriteSupport write,
                                                  FeatureEnablementActorPolicy actorPolicy,
-                                                 FeatureEnablementRequestMapper requestMapper,
                                                  FeatureEnablementSettingMapper settingMapper,
-                                                 FeatureEnablementSnapshotHolder holder, FeatureEnablementTenant tenant,
-                                                 FeatureEnablementProperties properties, Clock clock,
-                                                 FeatureEnablementStateSource stateSource) {
+                                                 FeatureEnablementTenant tenant, FeatureEnablementProperties properties,
+                                                 FeatureEnablementStateSource stateSource,
+                                                 FeatureEnablementCatalog catalog) {
         this.write = write;
         this.actorPolicy = actorPolicy;
-        this.requestMapper = requestMapper;
         this.settingMapper = settingMapper;
-        this.holder = holder;
         this.tenant = tenant;
         this.properties = properties;
-        this.clock = clock;
         this.stateSource = stateSource;
+        this.catalog = catalog;
     }
 
     /**
-     * 画面「設定」tab の1行（値は秘密ではない。署名者の氏名を含めない）。{@code effective} は承認した設定が portal の判定に効く源か
-     * （{@code source=database} のとき {@code true}。{@code source=properties}（dev の既定）では承認しても portal は property の値のまま。
+     * 画面「設定」tab の1行（値は秘密ではない）。{@code version} は行が無ければ {@code -1}。{@code effective} は変えた設定が判定に効く源か
+     * （{@code source=database} のとき {@code true}。{@code source=properties}（dev の既定）では変えても portal は property の値のまま。
      * review rb-fe-b-656d71b8 の P3-5・FE-E02）。
      */
-    public record SettingView(String key, String value, Integer version, Long requestId, Long requestedBy, Long approvedBy,
-                              LocalDateTime approvedAt, boolean decisionConfirmed, String decisionValue,
-                              LocalDate decisionExpiresOn, boolean inventoryConfirmed, Long pendingRequestId,
-                              String pendingValue, boolean pendingMine, boolean effective) {
+    public record SettingView(String key, String value, int version, Long changedBy, LocalDateTime changedAt,
+                              String unitKey, boolean effective) {
     }
 
-    /** 設定の変更を申請する（値は null・空で未設定へ戻す）。 */
-    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    public FeatureEnablementRequest request(String settingKey, String value, String reason, FeatureEnablementActor actor) {
-        FeatureEnablementActor checked = actorPolicy.requireActiveAdministrator(actor == null ? null : actor.userId());
-        if (settingKey == null || !FeatureEnablementSettingChangeApprover.SETTING_KEYS.contains(settingKey)) {
-            throw BusinessException.of(400, "error.featureEnablement.settingUnknown");
-        }
-        String normalized = FeatureEnablementSettingChangeApprover.normalize(value);
-        if (properties == null || !properties.isAllowed()) {
-            throw BusinessException.of(409, "error.featureEnablement.masterClosed");
-        }
-        String reasonText = reason == null || reason.isBlank() ? null : reason.trim();
-        if (reasonText != null && reasonText.length() > FeatureEnablementServiceImpl.REASON_TEXT_MAX) {
-            throw BusinessException.of(400, "error.featureEnablement.reasonTooLong",
-                    FeatureEnablementServiceImpl.REASON_TEXT_MAX);
-        }
-
-        FeatureEnablementWriteSupport.WriteContext context = write.begin(FeatureEnablementWriteSupport.Actor.of(checked));
-        write.expirePending(context, settingKey);
-        FeatureEnablementSnapshot snapshot = context.reread();
-        if (FeatureEnablementSettingChangeApprover.sameValue(snapshot.setting(settingKey).orElse(null), normalized)) {
-            throw BusinessException.of(409, "error.featureEnablement.settingUnchanged");
-        }
-        List<FeatureConditionCheck> checks = FeatureEnablementSettingChangeApprover.conditions(snapshot, normalized,
-                context.today());
-        List<String> failing = checks.stream().filter(check -> !check.passing()).map(FeatureConditionCheck::code).toList();
-        if (!failing.isEmpty()) {
-            throw BusinessException.of(409, "error.featureEnablement.conditionsUnsatisfied", String.join(",", failing));
-        }
-
-        FeatureEnablementRequest request = new FeatureEnablementRequest();
-        request.setTenantId(context.tenantId());
-        request.setRequestType(FeatureEnablementSettingChangeApprover.REQUEST_TYPE);
-        request.setTargetKey(settingKey);
-        request.setProposedValue(normalized);
-        request.setStatus("PENDING");
-        request.setConditionFingerprint(FeatureEnablementSettingChangeApprover.fingerprint(snapshot, settingKey,
-                normalized));
-        request.setConditionSummary(FeatureEnablementSettingChangeApprover.summary(checks));
-        request.setReason(reasonText);
-        request.setRequestedBy(checked.userId());
-        request.setRequestedAt(context.now());
-        request.setExpiresAt(context.now().plus(FeatureEnablementService.REQUEST_TTL));
-        request.setVersion(0);
-        try {
-            requestMapper.insert(request);
-        } catch (DuplicateKeyException duplicate) {
-            throw BusinessException.of(409, "error.featureEnablement.pendingExists");
-        }
-        write.event(context, "REQUEST", settingKey, request.getId(), "REQUESTED", null, "PENDING", null,
-                request.getConditionSummary());
-        write.audit(context, "FEATURE_SETTING_REQUESTED", request.getId(), null,
-                "{\"setting\":\"" + settingKey + "\",\"request\":" + request.getId() + ",\"status\":\"PENDING\"}");
-        context.markChanged(null);
-        write.finish(context);
-        write.notifier().notifyAdministrators("settingChangeRequested", new Object[]{settingKey},
-                "FEATURE_ENABLEMENT:SETTING_CHANGE_REQUESTED:" + settingKey + ":" + request.getId(),
-                List.of(checked.userId()));
-        return request;
+    /** 変える前の確認（正規化した値・変更前の値・向き）。 */
+    public record ChangePreview(String key, String unitKey, int version, String before, String after, String direction) {
     }
 
-    /** 画面「設定」tab の一覧（承認で変える設定の全て。今の値・決定の署名の値・未決の申請）。 */
+    /** 設定の一覧（変えられる設定の全て。key の昇順）。 */
     public List<SettingView> settings(FeatureEnablementActor actor) {
-        if (actor == null) {
-            throw BusinessException.of(403, FeatureEnablementActorPolicy.ACTOR_NOT_ALLOWED);
-        }
-        String tenantId = tenant.tenantId();
-        Map<String, FeatureEnablementSetting> rows = settingMapper.selectByTenant(tenantId).stream()
+        requireActor(actor);
+        Map<String, FeatureEnablementSetting> rows = settingMapper.selectByTenant(tenant.tenantId()).stream()
                 .collect(Collectors.toMap(FeatureEnablementSetting::getSettingKey, Function.identity(), (a, b) -> a));
-        FeatureEnablementSnapshot snapshot = holder.get();
-        LocalDate today = FeatureEvaluationContext.businessDate(clock);
-        FeatureEnablementSnapshot.ConfirmedSignOff decision =
-                snapshot.signOffs().get(FeatureEnablementSettingChangeApprover.KIND_DECISION);
-        FeatureEnablementSnapshot.ConfirmedSignOff inventory =
-                snapshot.signOffs().get(FeatureEnablementSettingChangeApprover.KIND_INVENTORY);
-        String decisionValue = null;
-        if (decision != null) {
-            try {
-                decisionValue = FeatureSignOffRegistrar.structuredMap(decision.structuredValues()).get("visibleSince");
-            } catch (RuntimeException unreadable) {
-                decisionValue = null;
-            }
-        }
         List<SettingView> views = new ArrayList<>();
-        for (String key : new java.util.TreeSet<>(FeatureEnablementSettingChangeApprover.SETTING_KEYS)) {
-            FeatureEnablementSetting row = rows.get(key);
-            FeatureEnablementRequest pending = requestMapper.selectPendingByTarget(tenantId, key);
-            views.add(new SettingView(key, row == null ? null : row.getSettingValue(), row == null ? null : row.getVersion(),
-                    row == null ? null : row.getRequestId(), row == null ? null : row.getRequestedBy(),
-                    row == null ? null : row.getApprovedBy(), row == null ? null : row.getApprovedAt(),
-                    valid(decision, today), decisionValue == null || decisionValue.isBlank() ? null : decisionValue,
-                    decision == null ? null : decision.expiresOn(), valid(inventory, today),
-                    pending == null ? null : pending.getId(), pending == null ? null : pending.getProposedValue(),
-                    pending != null && actor.userId().equals(pending.getRequestedBy()), effective()));
+        for (String key : FeatureEnablementSettingRules.keys()) {
+            views.add(view(key, rows.get(key)));
         }
         return List.copyOf(views);
     }
 
-    /** 承認した設定が portal の判定に効く源か（DB の源）。 */
-    private boolean effective() {
-        return stateSource != null && stateSource.database();
+    /** 変える前の確認（状態を変えない。値の形が違えば 400、同じ値は 409）。 */
+    public ChangePreview preview(String settingKey, String value, FeatureEnablementActor actor) {
+        requireActor(actor);
+        FeatureEnablementSettingRules.requireChangeable(settingKey);
+        String after = FeatureEnablementSettingRules.normalize(value);
+        FeatureEnablementSetting row = settingMapper.selectByTenant(tenant.tenantId()).stream()
+                .filter(setting -> settingKey.equals(setting.getSettingKey())).findFirst().orElse(null);
+        String before = row == null ? null : row.getSettingValue();
+        FeatureEnablementSettingRules.Direction direction = requireDifferent(before, after);
+        return new ChangePreview(settingKey, FeatureEnablementSettingRules.unitOf(settingKey).name(), version(row), before,
+                after, direction.name());
     }
 
-    private static boolean valid(FeatureEnablementSnapshot.ConfirmedSignOff signOff, LocalDate today) {
-        return signOff != null && !signOff.signedOn().isAfter(today) && today.isBefore(signOff.expiresOn());
+    /**
+     * 設定を変える（値は null・空で未設定へ戻す）。
+     *
+     * @param expectedVersion 画面が見せた設定の版（行が無ければ {@code -1}）
+     * @param acknowledged    変更前・変更後の値を確かめた印（必須）
+     */
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public SettingView change(String settingKey, String value, int expectedVersion, boolean acknowledged,
+                              FeatureEnablementActor actor) {
+        FeatureEnablementActor checked = actorPolicy.requireActiveAdministrator(actor == null ? null : actor.userId());
+        FeatureEnablementSettingRules.requireChangeable(settingKey);
+        Feature unit = FeatureEnablementSettingRules.unitOf(settingKey);
+        actorPolicy.requirePrivacyAdminIfRequired(catalog.unit(unit).privacyUnit(), checked);
+        String after = FeatureEnablementSettingRules.normalize(value);
+        if (!acknowledged) {
+            throw BusinessException.of(400, "error.featureEnablement.acknowledgementRequired");
+        }
+        if (properties == null || !properties.isAllowed()) {
+            throw BusinessException.of(409, "error.featureEnablement.masterClosed");
+        }
+
+        FeatureEnablementWriteSupport.WriteContext context = write.begin(FeatureEnablementWriteSupport.Actor.of(checked));
+        FeatureEnablementSetting row = settingMapper.selectByKeyForUpdate(context.tenantId(), settingKey);
+        if (version(row) != expectedVersion) {
+            throw BusinessException.of(409, "error.featureEnablement.contentChanged");
+        }
+        String before = row == null ? null : row.getSettingValue();
+        requireDifferent(before, after);
+        if (row == null) {
+            FeatureEnablementSetting created = new FeatureEnablementSetting();
+            created.setTenantId(context.tenantId());
+            created.setSettingKey(settingKey);
+            created.setSettingValue(after);
+            created.setVersion(0);
+            created.setChangedBy(checked.userId());
+            created.setChangedAt(context.now());
+            settingMapper.insert(created);
+            row = created;
+        } else {
+            UpdateWrapper<FeatureEnablementSetting> update = new UpdateWrapper<>();
+            update.eq("id", row.getId()).eq("version", row.getVersion())
+                    .set("setting_value", after).set("version", row.getVersion() + 1)
+                    .set("changed_by", checked.userId()).set("changed_at", context.now());
+            if (settingMapper.update(null, update) != 1) {
+                throw BusinessException.of(409, "error.featureEnablement.concurrentChange");
+            }
+            row.setSettingValue(after);
+            row.setVersion(row.getVersion() + 1);
+            row.setChangedBy(checked.userId());
+            row.setChangedAt(context.now());
+        }
+        write.event(context, "SETTING", settingKey, row.getId(), "CHANGED", null, null, null,
+                "before=" + shown(before) + ";after=" + shown(after));
+        write.audit(context, "FEATURE_SETTING_CHANGED", row.getId(), auditState(settingKey, before),
+                auditState(settingKey, after));
+        context.markChanged(unit);
+        write.finish(context);
+        write.notifier().notifyAdministrators("settingChanged", new Object[]{
+                        FeatureEnablementNotifier.text("featureEnablement.setting.label." + settingKey),
+                        noticeValue(before), noticeValue(after)},
+                "FEATURE_ENABLEMENT:SETTING_CHANGED:" + settingKey + ":" + context.correlationId(), List.of());
+        return view(settingKey, row);
+    }
+
+    // ---------------------------------------------------------------- helper
+
+    private SettingView view(String key, FeatureEnablementSetting row) {
+        return new SettingView(key, row == null ? null : row.getSettingValue(), version(row),
+                row == null ? null : row.getChangedBy(), row == null ? null : row.getChangedAt(),
+                FeatureEnablementSettingRules.unitOf(key).name(), stateSource != null && stateSource.database());
+    }
+
+    private static int version(FeatureEnablementSetting row) {
+        return row == null || row.getVersion() == null ? FeatureEnablementServiceImpl.VERSION_NONE : row.getVersion();
+    }
+
+    private static FeatureEnablementSettingRules.Direction requireDifferent(String before, String after) {
+        FeatureEnablementSettingRules.Direction direction = FeatureEnablementSettingRules.direction(before, after);
+        if (direction == FeatureEnablementSettingRules.Direction.SAME) {
+            throw BusinessException.of(409, "error.featureEnablement.settingUnchanged");
+        }
+        return direction;
+    }
+
+    private static Object noticeValue(String value) {
+        return value == null || value.isBlank() ? FeatureEnablementNotifier.text("featureEnablement.setting.unsetShort")
+                : value;
+    }
+
+    private static String shown(String value) {
+        return value == null ? "-" : value;
+    }
+
+    /** 監査の本文（設定の key と値。長い値は SHA-256。JSON の文字列として壊れない形にする）。 */
+    static String auditState(String settingKey, String value) {
+        if (value == null) {
+            return "{\"setting\":\"" + settingKey + "\",\"value\":null}";
+        }
+        String escaped = value.replace("\\", "\\\\").replace("\"", "\\\"").replaceAll("\\p{Cntrl}", " ");
+        String shown = escaped.length() > AUDIT_VALUE_MAX ? "sha256:" + FeatureOpenFingerprint.sha256(value) : escaped;
+        return "{\"setting\":\"" + settingKey + "\",\"value\":\"" + shown + "\"}";
+    }
+
+    private static void requireActor(FeatureEnablementActor actor) {
+        if (actor == null) {
+            throw BusinessException.of(403, FeatureEnablementActorPolicy.ACTOR_NOT_ALLOWED);
+        }
     }
 }

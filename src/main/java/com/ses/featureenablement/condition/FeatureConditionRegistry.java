@@ -18,12 +18,12 @@ import java.util.Objects;
  *   <li>評価器の例外は、その評価器の全ての check を {@code UNVERIFIABLE}（code {@code evaluator.unverifiable[<評価器の名前>]}）にする
  *       （例外の本文は log にも出さない）。</li>
  *   <li>固有の評価器を要する開放単位（目録の {@code specificEvaluatorRequired}）に固有の評価器が無ければ {@code evaluator.missing} の
- *       {@code UNVERIFIABLE} にする（申請・承認は 409。開いていれば起動時の評価で閉じる）。</li>
+ *       {@code UNVERIFIABLE} にする（開く操作は 409。開いていれば起動時の評価で閉じる）。</li>
  *   <li>評価器が {@code UNSATISFIED} で返した check でも、code が「評価できない類」（{@link FeatureEnablementCatalog#isUnverifiableCode}）
  *       なら {@code UNVERIFIABLE} に直す（一度の通信の失敗で自動閉鎖しない。review P2-1）。</li>
  *   <li>scope は目録の宣言で決め直す: 目録が開放の時だけの条件・開放の遷移の前提と宣言した code だけがその scope になり、他は全て
  *       {@code CONTINUOUS}（評価器が scope を誤っても自動閉鎖を逃れない）。</li>
- *   <li>開放の遷移の前提は、申請・承認・{@code BOOT_PENDING} の目的でだけ結果に含める（他の目的では評価もしない。review P1-1）。</li>
+ *   <li>開放の遷移の前提は、開く操作（{@code OPEN}）・{@code BOOT_PENDING} の目的でだけ結果に含める（他の目的では評価もしない。review P1-1）。</li>
  * </ul>
  */
 @Slf4j
@@ -65,7 +65,7 @@ public class FeatureConditionRegistry {
     }
 
     /**
-     * 開放単位の固有の評価器の外部への検査の結果を新しくする（申請・承認の lock の前。{@link FeatureConditionEvaluator#refreshRemote}。
+     * 開放単位の固有の評価器の外部への検査の結果を新しくする（開く操作の lock の前。{@link FeatureConditionEvaluator#refreshRemote}。
      * review rb-fe-c P2-6）。例外は log に出して続ける（評価は最後の結果で判定する）。
      */
     public void refreshRemote(Feature feature) {

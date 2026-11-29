@@ -33,7 +33,7 @@ public final class FeatureEnablementCatalog {
     public static final String CODE_NF02_CALENDAR = "calendar.companyWide";
     /**
      * NF02 の暦を照会できない時の code（評価できない類。開放の時だけの条件のまま扱い、照会の失敗で NF02 を自動閉鎖しない。D-9。
-     * 申請・承認では評価できない条件として 409）。
+     * 開く操作では評価できない条件として 409）。
      */
     public static final String CODE_NF02_CALENDAR_UNVERIFIABLE = "calendar.companyWide.unverifiable";
     /** NF05 outbound の barrier の OFF の記録（開放の遷移の前提）。評価器は {@code IntegrationHubEnablementConditions}（FE-D05）。 */
@@ -135,6 +135,13 @@ public final class FeatureEnablementCatalog {
         return List.copyOf(result);
     }
 
+    /**
+     * 開放単位に関係する設定の key（確認画面に今の値を出し、操作の指紋に値を含める。ENT-FE-C1）。
+     */
+    public static List<String> settingsOf(Feature feature) {
+        return feature == Feature.NF02_CUSTOMER_PORTAL ? List.of(SETTING_NF02_VISIBLE_SINCE) : List.of();
+    }
+
     /** 「評価できない類」の code か（design §4.2）。 */
     public static boolean isUnverifiableCode(String code) {
         if (code == null) {
@@ -179,65 +186,31 @@ public final class FeatureEnablementCatalog {
     public static FeatureEnablementCatalog standard() {
         Builder b = new Builder();
 
+        // ENT-FE-C1（requirements §2 の D-12）: NF01・NF02・NF03・NF04・NF10 と、その子は署名を要しない（signOffs を空にすると openUntil は
+        // 失効なしになる。SignOffRequirements.openUntil）。総スイッチ・親と、下の各単位の技術の条件だけで開閉する
         // NF01 本体（requirements §6.1）
-        b.unit(Feature.NF01, false, false, false, List.of(),
-                List.of("FS 4.2", "署名表の NF01 本体の行"),
-                decision("NF01_PLAN_SECURITY", "IDENTITY_SECURITY"),
-                decision("NF01_PLAN_SRE", "SRE"),
-                decision("NF01_PLAN_DOCUMENT_OWNER", "DOCUMENT_OWNER"),
-                decision("NF01_PLAN_HR", "HR"),
-                decision("NF01_PLAN_DBA", "DBA"),
-                evidence("NF01_STAGING_VERIFICATION", "PRODUCTION_OWNER"),
-                evidence("NF01_RUNNER_EVIDENCE", "TECH_LEAD"));
+        b.unit(Feature.NF01, false, false, false, List.of(), List.of("FS 4.2"));
 
-        // NF01 二者確認（§6.2）。証跡種別の検査と Privacy 署名の参照の検査は LifecycleDualConfirmationEnablementConditions（FE-B01）
-        b.unit(Feature.NF01_DUAL_CONFIRMATION, false, false, true, List.of(),
-                List.of("LifecycleDualConfirmationReleaseGate.acceptable（旧い起動時検査の判定）", "FS 4.9・4.9.1",
-                        "署名表の NF01_DUAL_CONFIRMATION の行"),
-                kind("NF01_DUAL_PRIVACY", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.NF01_DUAL_PRIVACY,
-                        List.of(), null, false, "PRIVACY_OWNER"),
-                evidence("NF01_DUAL_MANUAL_CHECK", "PRODUCTION_OWNER"),
-                decision("NF01_DUAL_BREAK_GLASS_DECISION", "SECURITY"),
-                evidence("NF01_DUAL_RUNNER_EVIDENCE", "TECH_LEAD"),
-                evidence("NF01_DUAL_REVIEW_PASS", "TECH_LEAD"));
+        // NF01 二者確認（§6.2）。証跡種別の検査は LifecycleDualConfirmationEnablementConditions（FE-B01）
+        b.unit(Feature.NF01_DUAL_CONFIRMATION, false, false, true, List.of(), List.of("FS 4.9・4.9.5"));
 
         // NF02 本体（§6.3）。全社共通カレンダーは開放の時だけの条件（D-9）。評価器は FE-A11
         b.unit(Feature.NF02, false, false, true, List.of(),
-                List.of("ServiceSlaCalculator.findCalendarForScope の4段目", "FS 4.3", "署名表の NF02 本体の行"),
-                decision("NF02_DG02", "CS_OWNER"));
+                List.of("ServiceSlaCalculator.findCalendarForScope の4段目", "FS 4.3"));
         b.openOnly(Feature.NF02, CODE_NF02_CALENDAR);
         b.openOnly(Feature.NF02, CODE_NF02_CALENDAR_UNVERIFIABLE);
 
-        // NF02 顧客ポータルの問い合わせ（§6.4）
-        b.unit(Feature.NF02_CUSTOMER_PORTAL, false, false, false, List.of(),
-                List.of("FS 4.3.1", "署名表の NF02_CUSTOMER_PORTAL の行"),
-                decision("NF02_PORTAL_PUBLICATION", "PUBLICATION_OWNER"),
-                decision("NF02_PORTAL_DG02_AC", "CS_OWNER"),
-                kind("NF02_PORTAL_VISIBLE_SINCE_DECISION", SignOffKindClass.DECISION, SignOffKind.ReferenceRule.GENERIC,
-                        List.of("visibleSince"), null, false, "CS_OWNER"),
-                evidence("NF02_PORTAL_BROWSER_CHECK", "PRODUCTION_OWNER"));
-        b.conditional(Feature.NF02_CUSTOMER_PORTAL, evidence("NF02_PORTAL_INVENTORY", "CS_OWNER"),
-                SETTING_NF02_VISIBLE_SINCE);
+        // NF02 顧客ポータルの問い合わせ（§6.4）。公開範囲の値の形の検査は PortalVisibleSinceConditionEvaluator
+        b.unit(Feature.NF02_CUSTOMER_PORTAL, false, false, false, List.of(), List.of("FS 4.3.1"));
 
         // NF03 本体（§6.5）。資格番号の暗号鍵は常時（起動時に必須）で条件にしない
-        b.unit(Feature.NF03, false, false, false, List.of(),
-                List.of("FS 4.6", "署名表の NF03 本体の行"),
-                decision("NF03_BUSINESS_OWNER", "BUSINESS_OWNER"));
+        b.unit(Feature.NF03, false, false, false, List.of(), List.of("FS 4.6"));
 
         // NF03 資格番号（§6.6）
-        b.unit(Feature.NF03_CERTIFICATION_PII, false, false, false, List.of(),
-                List.of("FS 4.6", "署名表の NF03_CERTIFICATION_PII の行"),
-                decision("NF03_DG07", "PRIVACY", "BUSINESS_OWNER"),
-                evidence("NF03_EVIDENCE_PRIVACY", "PRIVACY"));
+        b.unit(Feature.NF03_CERTIFICATION_PII, false, false, false, List.of(), List.of("FS 4.6"));
 
         // NF04（§6.7）。PWA_CONTEXT_SECRET は常時
-        b.unit(Feature.NF04, false, false, false, List.of(),
-                List.of("FS 4.4", "署名表の NF04 の行"),
-                decision("NF04_BUSINESS_OWNER", "BUSINESS_OWNER"),
-                evidence("NF04_SRE", "SRE"),
-                evidence("NF04_PRIVACY", "PRIVACY"),
-                decision("NF04_SECURITY", "SECURITY", "BUSINESS_OWNER"),
-                evidence("NF04_DEVICE_ACCEPTANCE", "ACCEPTANCE_OWNER"));
+        b.unit(Feature.NF04, false, false, false, List.of(), List.of("FS 4.4"));
 
         // NF05 inbound（§6.8）。開くのは次の起動。評価器は IntegrationHubEnablementConditions（FE-D05。評価できない類の code は
         // state=STATE_IO_ERROR・nf05.outbound.truststore.unverifiable・legalEntity.unverifiable）
@@ -330,12 +303,7 @@ public final class FeatureEnablementCatalog {
                 true));
 
         // NF10（§6.13）。scheduler 無効は警告だけ（ADVISORY。評価器は SchedulingConditionEvaluator。FE-A11）
-        b.unit(Feature.NF10, false, false, false, List.of(),
-                List.of("FS 4.5", "署名表の NF10 の行"),
-                decision("NF10_REPORT_OWNER", "REPORT_OWNER"),
-                decision("NF10_SRE", "SRE"),
-                decision("NF10_TZ_POLICY", "REPORT_OWNER", "SRE"),
-                decision("NF10_DRAIN_APPROVAL", "SRE", "DBA"));
+        b.unit(Feature.NF10, false, false, false, List.of(), List.of("FS 4.5"));
 
         return b.build();
     }
@@ -377,14 +345,6 @@ public final class FeatureEnablementCatalog {
             }
             units.put(feature, new UnitDefinition(feature, restartRequired, privacyUnit, requirements, keys,
                     specificEvaluatorRequired, Set.of(), Set.of(), List.of(), sources));
-        }
-
-        void conditional(Feature feature, SignOffKind kind, String settingKey) {
-            register(kind);
-            UnitDefinition unit = units.get(feature);
-            List<SignOffRequirement> requirements = new ArrayList<>(unit.signOffs());
-            requirements.add(SignOffRequirement.whenSet(kind.code(), settingKey));
-            replace(unit, requirements, unit.openOnlyCodes(), unit.openTransitionCodes(), unit.subgates());
         }
 
         void openOnly(Feature feature, String code) {

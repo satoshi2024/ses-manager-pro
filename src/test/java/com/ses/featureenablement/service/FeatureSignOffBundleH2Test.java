@@ -1,8 +1,8 @@
 package com.ses.featureenablement.service;
 
+import com.ses.featureenablement.FeatureEnablementOpening;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.feature.Feature;
-import com.ses.entity.FeatureEnablementRequest;
 import com.ses.entity.FeatureSignOff;
 import com.ses.entity.FeatureSignOffBundle;
 import com.ses.featureenablement.FeatureEnablementH2Fixture;
@@ -58,6 +58,8 @@ class FeatureSignOffBundleH2Test {
     private FeatureSignOffService signOffs;
     @Autowired
     private FeatureEnablementService service;
+    @Autowired
+    private FeatureEnablementOpenPreviewService previews;
     @Autowired
     private FeatureEnablementWriteSupport write;
     @Autowired
@@ -317,8 +319,8 @@ class FeatureSignOffBundleH2Test {
         bundles.confirm(bundle.getId(), 0, second);
         fixture.confirmedSignOffs(Feature.NF07_RETENTION, SIGNED, EXPIRES);
         fixture.confirmedSignOffs(Feature.NF07_DSAR, SIGNED, EXPIRES);
-        fixture.openDirectly(Feature.NF07_RETENTION, first, second);
-        fixture.openDirectly(Feature.NF07_DSAR, first, second);
+        fixture.openDirectly(Feature.NF07_RETENTION, first);
+        fixture.openDirectly(Feature.NF07_DSAR, first);
         long d06 = fixture.confirmedId("NF07_D06");
 
         BusinessException notPrivacyAdmin = catchThrowableOfType(() -> signOffs.revoke(d06, version(d06),
@@ -428,9 +430,7 @@ class FeatureSignOffBundleH2Test {
 
     private void open(Feature feature) {
         FeatureEnablementActor requester = fixture.admin();
-        FeatureEnablementActor approver = fixture.admin();
-        FeatureEnablementRequest request = service.requestOpen(feature, null, requester);
-        assertThat(service.approve(request.getId(), 0, null, approver).approved()).isTrue();
+        FeatureEnablementOpening.open(previews, service, feature, requester);
         FeatureEnablementH2Fixture.runAfterCommit();
         holder.reload();
     }

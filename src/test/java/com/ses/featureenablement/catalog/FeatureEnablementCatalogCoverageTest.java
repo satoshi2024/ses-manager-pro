@@ -29,8 +29,19 @@ class FeatureEnablementCatalogCoverageTest {
         assertThat(Arrays.stream(Feature.values()).map(Enum::name)).noneMatch(name -> name.startsWith("NF08"));
         assertThat(catalog.kinds()).extracting(SignOffKind::code).noneMatch(code -> code.startsWith("NF08"));
         for (UnitDefinition unit : catalog.units()) {
-            assertThat(unit.signOffs()).as("%s は要る署名を持つ", unit.feature()).isNotEmpty();
             assertThat(unit.sources()).as("%s は出処を持つ", unit.feature()).isNotEmpty();
+        }
+        // ENT-FE-C1（requirements §2 の D-12）: 署名を要するのは NF05・NF06・NF07 だけ（後の変更で無くす）
+        assertThat(catalog.units().stream().filter(unit -> !unit.signOffs().isEmpty()).map(UnitDefinition::feature))
+                .containsExactlyInAnyOrder(Feature.NF05_INBOUND, Feature.NF05_OUTBOUND, Feature.NF06,
+                        Feature.NF07_RETENTION, Feature.NF07_DSAR);
+        assertThat(catalog.kinds()).extracting(SignOffKind::code).as("要る開放単位の無くなった種別を目録に残さない")
+                .allMatch(code -> code.startsWith("NF05_") || code.startsWith("NF06_") || code.startsWith("NF07_"));
+        // 関係する設定（確認画面に出し、操作の指紋に値を含める）は NF02 の公開範囲だけ
+        for (Feature feature : Feature.values()) {
+            assertThat(FeatureEnablementCatalog.settingsOf(feature)).as(feature.name()).isEqualTo(
+                    feature == Feature.NF02_CUSTOMER_PORTAL
+                            ? List.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE) : List.of());
         }
     }
 
@@ -59,13 +70,11 @@ class FeatureEnablementCatalogCoverageTest {
         assertThat(SignOffKindClass.DECISION.extendable()).isFalse();
         assertThat(SignOffKindClass.EVIDENCE.extendable()).isTrue();
         // 決定 ID・digest を持つ種別は決定の類
-        for (String code : List.of("NF05_DG05_IN", "NF05_DG05_OUT", "NF06_ADMISSION", "NF07_D01", "NF07_D06", "NF07_D09",
-                "NF01_DUAL_PRIVACY", "NF02_PORTAL_VISIBLE_SINCE_DECISION")) {
+        for (String code : List.of("NF05_DG05_IN", "NF05_DG05_OUT", "NF06_ADMISSION", "NF07_D01", "NF07_D06", "NF07_D09")) {
             assertThat(catalog.kind(code)).as(code).get().extracting(SignOffKind::kindClass)
                     .isEqualTo(SignOffKindClass.DECISION);
         }
-        for (String code : List.of("NF01_STAGING_VERIFICATION", "NF04_DEVICE_ACCEPTANCE", "NF02_PORTAL_INVENTORY",
-                "NF05_SRE_LOAD", "NF07_BRIDGE")) {
+        for (String code : List.of("NF05_SRE_LOAD", "NF06_SRE_LB", "NF07_BRIDGE")) {
             assertThat(catalog.kind(code)).as(code).get().extracting(SignOffKind::kindClass)
                     .isEqualTo(SignOffKindClass.EVIDENCE);
         }
@@ -118,7 +127,7 @@ class FeatureEnablementCatalogCoverageTest {
                         Feature.NF05_OUTBOUND, Feature.NF06, Feature.NF07_RETENTION, Feature.NF07_DSAR);
         List<String> conditional = catalog.units().stream().flatMap(unit -> unit.signOffs().stream())
                 .filter(SignOffRequirement::conditional).map(SignOffRequirement::kindCode).toList();
-        assertThat(conditional).containsExactly("NF02_PORTAL_INVENTORY");
+        assertThat(conditional).isEmpty();
         assertThat(catalog.unit(Feature.NF07_RETENTION).subgates()).extracting(Subgate::code)
                 .containsExactly("HOLD_START", "REL", "REG");
         assertThat(catalog.units().stream().filter(unit -> !unit.subgates().isEmpty()).map(UnitDefinition::feature))

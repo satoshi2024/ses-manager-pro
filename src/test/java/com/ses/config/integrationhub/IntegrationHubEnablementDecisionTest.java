@@ -117,7 +117,7 @@ class IntegrationHubEnablementDecisionTest {
         IntegrationHubEnablementDecision.BootInputs base = Nf05EnablementFixtures.inputs(directory, null, "OPEN", "ON", true);
         assertThat(codes(Feature.NF05_OUTBOUND, base, FeatureEvaluationContext.Purpose.PERIODIC))
                 .noneMatch(code -> code.startsWith(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF));
-        assertThat(codes(Feature.NF05_OUTBOUND, base, FeatureEvaluationContext.Purpose.APPROVAL))
+        assertThat(codes(Feature.NF05_OUTBOUND, base, FeatureEvaluationContext.Purpose.OPEN))
                 .contains("barrier.offRecorded:UNSATISFIED");
 
         IntegrationHubEnablementDecision.BootInputs unreadable = withBarrier(base,
@@ -134,7 +134,7 @@ class IntegrationHubEnablementDecisionTest {
                 .contains("nf05.outbound.truststore.unverifiable:UNVERIFIABLE");
         assertThat(FeatureEnablementCatalog.isUnverifiableCode(IntegrationHubEnablementDecision.CODE_TRUSTSTORE_UNVERIFIABLE))
                 .isTrue();
-        assertThat(codes(Feature.NF05_INBOUND, base, FeatureEvaluationContext.Purpose.APPROVAL))
+        assertThat(codes(Feature.NF05_INBOUND, base, FeatureEvaluationContext.Purpose.OPEN))
                 .as("inbound は barrier を見ない").noneMatch(code -> code.startsWith("barrier."))
                 .contains("nf05.inbound.policy:SATISFIED");
     }

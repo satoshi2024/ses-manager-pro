@@ -12,22 +12,29 @@ import com.ses.entity.FeatureSignOffBundle;
 import com.ses.featureenablement.service.FeatureEnablementActor;
 import com.ses.featureenablement.service.FeatureEnablementActorPolicy;
 import com.ses.featureenablement.service.FeatureEnablementApprovalResult;
+import com.ses.featureenablement.service.FeatureEnablementOpenCommand;
+import com.ses.featureenablement.service.FeatureEnablementOpenPreviewService;
+import com.ses.featureenablement.service.FeatureEnablementOpenResult;
 import com.ses.featureenablement.service.FeatureEnablementQueryService;
 import com.ses.featureenablement.service.FeatureEnablementService;
-import com.ses.featureenablement.service.FeatureEnablementSettingChangeApprover;
+import com.ses.featureenablement.service.FeatureEnablementServiceImpl;
 import com.ses.featureenablement.service.FeatureEnablementSettingChangeService;
 import com.ses.featureenablement.service.FeatureSignOffBundleService;
+import com.ses.featureenablement.service.FeatureSignOffExtensionService;
 import com.ses.featureenablement.service.FeatureSignOffService;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.context.MessageSource;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -42,6 +49,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -50,10 +58,13 @@ import java.util.Map;
  * <ul>
  *   <li>管理者だけ: {@code SecurityConfig} が {@code hasRole("管理者")}、{@code MenuPermissionFilter} が {@code feature-enablement.*}
  *       （非管理者の group へ seed しない。{@code isAdminOnlyAction}）。行為者の細かな規則（OIDC＋IdP の MFA の保証、break-glass・bootstrap の
- *       session の拒否、有効な管理者の読直し、申請者≠承認者、NF07 の privacy-admin）は {@link FeatureEnablementActorPolicy} と
+ *       session の拒否、有効な管理者の読直し、NF07 の privacy-admin）は {@link FeatureEnablementActorPolicy} と
  *       service が判定する。閲覧も同じ行為者の規則にする（J-13。条件と署名の参照は安全上の構成を表す）。</li>
- *   <li>承認の結果が {@code STALE}・{@code EXPIRED}・{@code CONDITIONS_UNSATISFIED} の時は、service の transaction の commit の後に
- *       409 にする（申請の終了と監査を残す。design §5.3 の review P3-8）。</li>
+ *   <li>開く操作（{@code POST /units/{key}/open}）は管理者1名で行う（ENT-FE-C1）。先に「内容の確認」（{@code .../open-preview}）で版と
+ *       操作の指紋を受け取り、理由と確認の印を付けて送る。内容が変わった・条件が成り立たない時は、service の transaction の commit の後に
+ *       409 にし、応答の {@code data} に種類と成り立たない条件を添える。</li>
+ *   <li>署名の延長の承認の結果が {@code STALE}・{@code EXPIRED}・{@code CONDITIONS_UNSATISFIED} の時も、commit の後に 409 にする
+ *       （申請の終了と監査を残す。design §5.3 の review P3-8）。</li>
  *   <li>一覧に署名者の氏名・元の file 名・保存名・digest の全体を返さない（氏名は署名の詳細だけ。FE-AC-011-02）。</li>
  * </ul>
  */
@@ -70,13 +81,17 @@ public class FeatureEnablementApiController {
     private final FeatureSignOffBundleService bundles;
     private final FeatureEnablementQueryService query;
     private final ObjectMapper objectMapper;
-    /** 設定の変更（{@code SETTING_CHANGE}。FE-B03）。 */
     private final FeatureEnablementSettingChangeService settingChanges;
+    private final FeatureEnablementOpenPreviewService previews;
+    private final FeatureSignOffExtensionService extensions;
+    private final MessageSource messageSource;
 
     public FeatureEnablementApiController(FeatureEnablementActorPolicy actorPolicy, FeatureEnablementService service,
                                           FeatureSignOffService signOffs, FeatureSignOffBundleService bundles,
                                           FeatureEnablementQueryService query, ObjectMapper objectMapper,
-                                          FeatureEnablementSettingChangeService settingChanges) {
+                                          FeatureEnablementSettingChangeService settingChanges,
+                                          FeatureEnablementOpenPreviewService previews,
+                                          FeatureSignOffExtensionService extensions, MessageSource messageSource) {
         this.actorPolicy = actorPolicy;
         this.service = service;
         this.signOffs = signOffs;
@@ -84,23 +99,41 @@ public class FeatureEnablementApiController {
         this.query = query;
         this.objectMapper = objectMapper;
         this.settingChanges = settingChanges;
+        this.previews = previews;
+        this.extensions = extensions;
+        this.messageSource = messageSource;
     }
 
     // ---------------------------------------------------------------- 要求の形
 
     /**
-     * 申請（{@code type}: {@code OPEN}・{@code SIGN_OFF_EXTENSION}・{@code SETTING_CHANGE}。設定の変更は {@code target} が設定の key、
-     * {@code value} が新しい値（null・空は未設定へ戻す）。FE-B03）。
+     * 開く操作（{@code expectedVersion} と {@code operationFingerprint} は「内容の確認」の応答の値。行の無い開放単位の版は {@code -1}）。
      */
-    public record OpenRequestBody(String type, String target, String value, String reason) {
+    public record OpenBody(Integer expectedVersion, String operationFingerprint, String reason, Boolean acknowledged) {
     }
 
-    /** 承認・却下・取下げ・確認・取消し（版と理由）。 */
+    /** 開いた結果（{@code state} が {@code OPEN_PENDING_RESTART} なら次の再起動で反映する）。 */
+    public record Opened(String key, String state, int version) {
+    }
+
+    /** 開けなかった理由（409 の {@code data}。{@code conditions} は成り立たない条件）。 */
+    public record OpenRejected(String kind, List<FeatureEnablementQueryService.CheckView> conditions) {
+    }
+
+    /** 閉鎖（版と理由の区分。{@code MANUAL_*}）。 */
+    public record CloseBody(Integer expectedVersion, String reason) {
+    }
+
+    /** 設定の変更の確認（新しい値。null・空は未設定へ戻す）。 */
+    public record SettingPreviewBody(String value) {
+    }
+
+    /** 設定の変更（{@code expectedVersion} は確認の応答の版。行が無ければ {@code -1}）。 */
+    public record SettingChangeBody(Integer expectedVersion, String value, Boolean acknowledged) {
+    }
+
+    /** 署名・延長の承認・却下・取下げ・確認・取消し（版と理由）。 */
     public record DecisionBody(Integer expectedVersion, String reason) {
-    }
-
-    /** 閉鎖（理由の区分。{@code MANUAL_*}）。 */
-    public record CloseBody(String reason) {
     }
 
     /** 証拠の類の延長の申請。 */
@@ -150,71 +183,101 @@ public class FeatureEnablementApiController {
         return ApiResult.success(query.evaluate(key, actor(authentication, session)));
     }
 
+    /** 開く前の「内容の確認」（状態を変えない。版と操作の指紋を返す）。 */
+    @PostMapping("/units/{key}/open-preview")
+    public ApiResult<FeatureEnablementOpenPreviewService.Preview> openPreview(@PathVariable String key,
+                                                                             Authentication authentication,
+                                                                             HttpSession session) {
+        return ApiResult.success(previews.preview(feature(key), actor(authentication, session)));
+    }
+
+    /** 開く（管理者1名）。内容が変わった・条件が成り立たなければ 409（失効の先行の閉鎖は commit 済み）。 */
+    @PostMapping("/units/{key}/open")
+    public ResponseEntity<ApiResult<Object>> open(@PathVariable String key, @RequestBody OpenBody body,
+                                                  Authentication authentication, HttpSession session, Locale locale) {
+        FeatureEnablementActor actor = actor(authentication, session);
+        Feature feature = feature(key);
+        FeatureEnablementOpenResult result = service.open(feature, new FeatureEnablementOpenCommand(
+                rowVersion(body == null ? null : body.expectedVersion()), body.operationFingerprint(), body.reason(),
+                Boolean.TRUE.equals(body.acknowledged())), actor);
+        if (!result.opened()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiResult<>(HttpStatus.CONFLICT.value(),
+                    messageSource.getMessage(result.outcome().messageKey(), null, locale),
+                    new OpenRejected(result.outcome().name(),
+                            result.failing().stream().map(FeatureEnablementQueryService::checkView).toList())));
+        }
+        return ResponseEntity.ok(ApiResult.success(new Opened(feature.name(), result.state(), result.version())));
+    }
+
     @PostMapping("/units/{key}/close")
     public ApiResult<Void> close(@PathVariable String key, @RequestBody CloseBody body, Authentication authentication,
                                  HttpSession session) {
-        service.close(feature(key), body == null ? null : body.reason(), actor(authentication, session));
+        FeatureEnablementActor actor = actor(authentication, session);
+        service.close(feature(key), rowVersion(body == null ? null : body.expectedVersion()), body.reason(), actor);
         return ApiResult.success(null);
     }
 
-    // ---------------------------------------------------------------- 申請
+    // ---------------------------------------------------------------- 設定
 
-    @GetMapping("/requests")
-    public ApiResult<FeatureEnablementQueryService.PageView<FeatureEnablementQueryService.RequestView>> requests(
-            @RequestParam(defaultValue = "1") long page, @RequestParam(defaultValue = "20") long size,
-            @RequestParam(required = false) String status, Authentication authentication, HttpSession session) {
-        return ApiResult.success(query.requests(page, size, status, actor(authentication, session)));
-    }
-
-    @PostMapping("/requests")
-    public ApiResult<FeatureEnablementQueryService.RequestView> request(@RequestBody OpenRequestBody body,
-                                                                        Authentication authentication,
-                                                                        HttpSession session) {
-        FeatureEnablementActor actor = actor(authentication, session);
-        if (body == null || body.type() == null) {
-            throw BusinessException.of(400, "error.featureEnablement.requestTypeUnsupported");
-        }
-        FeatureEnablementRequest created = switch (body.type()) {
-            case "OPEN" -> service.requestOpen(feature(body.target()), body.reason(), actor);
-            case FeatureSignOffService.REQUEST_TYPE_EXTENSION -> signOffs.requestExtension(extensionTarget(body.target()),
-                    date(body.value()), body.reason(), actor);
-            case FeatureEnablementSettingChangeApprover.REQUEST_TYPE -> settingChanges.request(body.target(), body.value(),
-                    body.reason(), actor);
-            default -> throw BusinessException.of(400, "error.featureEnablement.requestTypeUnsupported");
-        };
-        return ApiResult.success(query.view(created, actor));
-    }
-
-    /** 承認で変える設定（画面「設定」tab。今の値・決定の署名の値・未決の申請。FE-B03）。 */
+    /** 画面で変える設定（画面「設定」tab。今の値・変えた管理者・時刻）。 */
     @GetMapping("/settings")
     public ApiResult<List<FeatureEnablementSettingChangeService.SettingView>> settings(Authentication authentication,
                                                                                       HttpSession session) {
         return ApiResult.success(settingChanges.settings(actor(authentication, session)));
     }
 
+    /** 変える前の確認（状態を変えない。変更前・変更後の値と向きを返す）。 */
+    @PostMapping("/settings/{key}/preview")
+    public ApiResult<FeatureEnablementSettingChangeService.ChangePreview> previewSetting(
+            @PathVariable String key, @RequestBody SettingPreviewBody body, Authentication authentication,
+            HttpSession session) {
+        return ApiResult.success(settingChanges.preview(key, body == null ? null : body.value(),
+                actor(authentication, session)));
+    }
+
+    /** 設定を変える（管理者1名）。 */
+    @PutMapping("/settings/{key}")
+    public ApiResult<FeatureEnablementSettingChangeService.SettingView> changeSetting(
+            @PathVariable String key, @RequestBody SettingChangeBody body, Authentication authentication,
+            HttpSession session) {
+        FeatureEnablementActor actor = actor(authentication, session);
+        return ApiResult.success(settingChanges.change(key, body == null ? null : body.value(),
+                rowVersion(body == null ? null : body.expectedVersion()),
+                body != null && Boolean.TRUE.equals(body.acknowledged()), actor));
+    }
+
+    // ---------------------------------------------------------------- 署名の延長の申請（署名の基盤と一緒に消す）
+
+    @GetMapping("/sign-off-extensions")
+    public ApiResult<List<FeatureEnablementQueryService.RequestView>> extensions(Authentication authentication,
+                                                                                HttpSession session) {
+        FeatureEnablementActor actor = actor(authentication, session);
+        return ApiResult.success(extensions.list(actor).stream().map(request -> query.view(request, actor)).toList());
+    }
+
     /** 承認する。結果が承認でなければ（申請の終了・監査は commit 済み）409。 */
-    @PostMapping("/requests/{id}/approve")
-    public ApiResult<Ref> approve(@PathVariable long id, @RequestBody DecisionBody body, Authentication authentication,
-                                  HttpSession session) {
-        FeatureEnablementApprovalResult result = service.approve(id, expectedVersion(body), reason(body),
+    @PostMapping("/sign-off-extensions/{id}/approve")
+    public ApiResult<Ref> approveExtension(@PathVariable long id, @RequestBody DecisionBody body,
+                                           Authentication authentication, HttpSession session) {
+        FeatureEnablementApprovalResult result = extensions.approve(id, expectedVersion(body), reason(body),
                 actor(authentication, session));
         if (!result.approved()) {
-            throw BusinessException.of(409, result.outcome().messageKey(), String.join(",", result.codes()));
+            throw BusinessException.of(409, result.outcome().messageKey());
         }
         return ApiResult.success(new Ref(id, expectedVersion(body) + 1, "APPROVED"));
     }
 
-    @PostMapping("/requests/{id}/reject")
-    public ApiResult<Void> reject(@PathVariable long id, @RequestBody DecisionBody body, Authentication authentication,
-                                  HttpSession session) {
-        service.reject(id, expectedVersion(body), reason(body), actor(authentication, session));
+    @PostMapping("/sign-off-extensions/{id}/reject")
+    public ApiResult<Void> rejectExtension(@PathVariable long id, @RequestBody DecisionBody body,
+                                           Authentication authentication, HttpSession session) {
+        extensions.reject(id, expectedVersion(body), reason(body), actor(authentication, session));
         return ApiResult.success(null);
     }
 
-    @PostMapping("/requests/{id}/withdraw")
-    public ApiResult<Void> withdraw(@PathVariable long id, @RequestBody DecisionBody body,
-                                    Authentication authentication, HttpSession session) {
-        service.withdraw(id, expectedVersion(body), actor(authentication, session));
+    @PostMapping("/sign-off-extensions/{id}/withdraw")
+    public ApiResult<Void> withdrawExtension(@PathVariable long id, @RequestBody DecisionBody body,
+                                             Authentication authentication, HttpSession session) {
+        extensions.withdraw(id, expectedVersion(body), actor(authentication, session));
         return ApiResult.success(null);
     }
 
@@ -403,24 +466,12 @@ public class FeatureEnablementApiController {
         }
     }
 
-    private static long extensionTarget(String target) {
-        String prefix = FeatureSignOffService.EXTENSION_TARGET_PREFIX;
-        if (target == null || !target.startsWith(prefix)) {
-            throw BusinessException.of(400, "error.featureEnablement.signOffNotFound");
+    /** 行の版（行の無い開放単位・設定は {@code -1}。それ以外の負の値と欠落は 400）。 */
+    private static int rowVersion(Integer version) {
+        if (version == null || version < FeatureEnablementServiceImpl.VERSION_NONE) {
+            throw BusinessException.of(400, "error.featureEnablement.previewRequired");
         }
-        try {
-            return Long.parseLong(target.substring(prefix.length()));
-        } catch (NumberFormatException e) {
-            throw BusinessException.of(400, "error.featureEnablement.signOffNotFound");
-        }
-    }
-
-    private static LocalDate date(String value) {
-        try {
-            return value == null ? null : LocalDate.parse(value.trim());
-        } catch (java.time.format.DateTimeParseException e) {
-            throw BusinessException.of(400, "error.featureEnablement.signOffExtensionInvalid", 1095);
-        }
+        return version;
     }
 
     private static int expectedVersion(DecisionBody body) {
@@ -476,7 +527,7 @@ public class FeatureEnablementApiController {
                 if (parsed != null) {
                     // digest の全体を応答に出さない（先頭 16 文字だけ。design §15.2）
                     parsed.forEach((field, value) -> values.put(field,
-                            field.toLowerCase(java.util.Locale.ROOT).endsWith("digest") ? prefix(value) : value));
+                            field.toLowerCase(Locale.ROOT).endsWith("digest") ? prefix(value) : value));
                 }
             } catch (JsonProcessingException e) {
                 values.put("_", "unreadable");

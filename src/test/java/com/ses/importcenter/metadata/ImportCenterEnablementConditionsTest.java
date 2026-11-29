@@ -224,7 +224,7 @@ class ImportCenterEnablementConditionsTest {
 
     private static FeatureEvaluationContext context(FeatureEnablementSnapshot snapshot, String tenantId, LocalDate today) {
         return new FeatureEvaluationContext(tenantId, today, Clock.fixed(NOW, ZoneOffset.UTC), snapshot,
-                FeatureEvaluationContext.Purpose.APPROVAL, Set.of(Feature.NF06), true);
+                FeatureEvaluationContext.Purpose.OPEN, Set.of(Feature.NF06), true);
     }
 
     private static FeatureEnablementSnapshot snapshot(String json, LocalDate signedOn, LocalDate expiresOn) {

@@ -20,7 +20,7 @@ public interface FeatureConditionEvaluator {
 
     /**
      * 外部への検査（Journal の権限の再検査・truststore の読取り等）の結果を、世代の行の lock を取る前に新しくする（review rb-fe-c
-     * P2-6。design §4.2 の {@code remoteChecksAllowed}）。申請・承認は lock の前にこれを呼び、lock を持つ transaction の中では
+     * P2-6。design §4.2 の {@code remoteChecksAllowed}）。開く操作は lock の前にこれを呼び、lock を持つ transaction の中では
      * {@code remoteChecksAllowed=false} で最後の結果だけを読む。外部の検査を持つ評価器（段階 C の NF07、段階 D の NF05 等）は必ず
      * ここで行い、{@link #evaluate} の中で lock を持ったまま外部を待たない。例外は呼出し側が無視する（評価が最後の結果で判定する）。
      */

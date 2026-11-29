@@ -11,6 +11,7 @@ import com.ses.featureenablement.condition.SignOffRequirements;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.featureenablement.service.FeatureEnablementNotifier;
 import com.ses.featureenablement.service.FeatureEnablementService;
+import com.ses.featureenablement.service.FeatureSignOffExtensionService;
 import com.ses.featureenablement.state.FeatureEnablementOverlay;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
 import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
@@ -66,6 +67,8 @@ public class FeatureEnablementEvaluationService {
     private final FeatureEnablementCatalog catalog;
     private final FeatureEnablementOverlay overlay;
     private final FeatureEnablementService service;
+    /** 残った申請（署名の延長）の期限切れ。署名の基盤と一緒に消す。 */
+    private final FeatureSignOffExtensionService extensions;
     private final FeatureEnablementEvaluationWriter writer;
     private final FeatureEnablementNotifier notifier;
     private final ObjectProvider<SystemConfigService> systemConfig;
@@ -93,6 +96,7 @@ public class FeatureEnablementEvaluationService {
     public FeatureEnablementEvaluationService(FeatureEnablementProperties properties, FeatureEnablementSnapshotHolder holder,
                                               FeatureConditionRegistry registry, FeatureEnablementCatalog catalog,
                                               FeatureEnablementOverlay overlay, FeatureEnablementService service,
+                                              FeatureSignOffExtensionService extensions,
                                               FeatureEnablementEvaluationWriter writer, FeatureEnablementNotifier notifier,
                                               ObjectProvider<SystemConfigService> systemConfig,
                                               ObjectProvider<FeatureEnablementDayStartHook> dayStartHooks,
@@ -103,6 +107,7 @@ public class FeatureEnablementEvaluationService {
         this.catalog = catalog;
         this.overlay = overlay;
         this.service = service;
+        this.extensions = extensions;
         this.writer = writer;
         this.notifier = notifier;
         this.systemConfig = systemConfig;
@@ -153,7 +158,7 @@ public class FeatureEnablementEvaluationService {
         }
         evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
         runSafely("署名の失効の反映", writer::markExpiredSignOffs);
-        runSafely("申請の期限切れ", service::expirePendingRequests);
+        runSafely("申請の期限切れ", extensions::expirePendingRequests);
         holder.reload();
         FeatureEnablementSnapshot snapshot = holder.get();
         LocalDate today = FeatureEvaluationContext.businessDate(clock);
@@ -288,9 +293,8 @@ public class FeatureEnablementEvaluationService {
                 if (days > 0 && days <= warningDays) {
                     log.warn("[機能の開放] 署名の失効が近づいています: errorCode=FEATURE_SIGN_OFF_EXPIRING feature={} kind={} "
                             + "expiresOn={}", feature.name(), kind, signOff.expiresOn());
-                    notifier.notifyAdministrators("expiryWarning", new Object[]{feature.name(), feature.displayName(), kind,
-                            signOff.expiresOn()}, "FEATURE_ENABLEMENT:EXPIRY_WARNING:" + feature.name() + ":" + kind + ":"
-                            + today, List.of());
+                    notifier.notifyAdministrators("expiryWarning", new Object[]{feature, signOff.expiresOn()},
+                            "FEATURE_ENABLEMENT:EXPIRY_WARNING:" + feature.name() + ":" + kind + ":" + today, List.of());
                 }
             }
         }
@@ -332,7 +336,7 @@ public class FeatureEnablementEvaluationService {
                 runSafely("開放の時だけの条件の警告の監査",
                         () -> writer.recordOpenConditionWarning(feature, check.code(), auditCode));
                 notifier.notifyAdministrators(noticeKey,
-                        new Object[]{feature.name(), feature.displayName(), check.code()},
+                        new Object[]{feature, FeatureEnablementNotifier.condition(check.code())},
                         "FEATURE_ENABLEMENT:OPEN_CONDITION_" + event + ":" + feature.name() + ":" + check.code() + ":"
                                 + today, List.of());
             }

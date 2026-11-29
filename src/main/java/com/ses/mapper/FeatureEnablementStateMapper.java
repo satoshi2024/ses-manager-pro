@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.Select;
 import java.util.List;
 
 /**
- * 開放単位の開放状態（V203）。状態の遷移は version の CAS で、列を名指しした {@code UpdateWrapper} で行う（NULL に戻す列は
+ * 開放単位の開放状態（V203・V204）。状態の遷移は version の CAS で、列を名指しした {@code UpdateWrapper} で行う（NULL に戻す列は
  * {@code set(col, null)}。{@code FieldStrategy.ALWAYS} を使わない）。lock の順は世代の行の後、親→子・同じ階層は key の昇順
  * （design §5.1 の (2)）。
  */
@@ -25,4 +25,8 @@ public interface FeatureEnablementStateMapper extends BaseMapper<FeatureEnableme
             + "FOR UPDATE")
     FeatureEnablementState selectByKeyForUpdate(@Param("tenantId") String tenantId,
                                                 @Param("featureKey") String featureKey);
+
+    /** 1件の開放状態を lock せずに読む（画面の詳細。行が無ければ null）。 */
+    @Select("SELECT * FROM t_feature_enablement_state WHERE tenant_id = #{tenantId} AND feature_key = #{featureKey}")
+    FeatureEnablementState selectByKey(@Param("tenantId") String tenantId, @Param("featureKey") String featureKey);
 }

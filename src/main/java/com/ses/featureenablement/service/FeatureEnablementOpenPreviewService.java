@@ -1,0 +1,138 @@
+package com.ses.featureenablement.service;
+
+import com.ses.common.exception.BusinessException;
+import com.ses.config.feature.Feature;
+import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
+import com.ses.featureenablement.catalog.UnitDefinition;
+import com.ses.featureenablement.condition.FeatureConditionRegistry;
+import com.ses.featureenablement.condition.FeatureEvaluation;
+import com.ses.featureenablement.condition.FeatureEvaluationContext;
+import com.ses.featureenablement.condition.FeatureOpenFingerprint;
+import com.ses.featureenablement.config.FeatureEnablementProperties;
+import com.ses.featureenablement.evaluation.FeatureEnablementEvaluationResults;
+import com.ses.featureenablement.state.FeatureEnablementSnapshot;
+import com.ses.featureenablement.state.FeatureEnablementSnapshotLoader;
+import com.ses.featureenablement.state.FeatureEnablementStateSource;
+import com.ses.featureenablement.state.FeatureEnablementTenant;
+import org.springframework.stereotype.Service;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 開く前の「内容の確認」（ENT-FE-C1。requirements §2 の D-11）。状態を変えず、確認画面に出す内容（状態・条件の検査の結果・関係する設定の
+ * 値）と、その内容の操作の指紋を返す。実行（{@link FeatureEnablementService#open}）は lock の後に同じ規則で計算し直した指紋と照合する。
+ *
+ * <ul>
+ *   <li>memory の snapshot ではなく DB を読み直す（別の instance の変更の直後でも、実行の時と同じ内容を見せる）。</li>
+ *   <li>条件は開く遷移の目的（{@code Purpose.OPEN}）で評価する（開く遷移の前提を含む）。外部への検査は評価の前に新しくし、開放単位ごとに
+ *       {@link #REMOTE_REFRESH_INTERVAL} に1回まで（それより早ければ最後の結果で評価する）。</li>
+ *   <li>行為者は開く操作と同じ（有効な管理者。NF07 は privacy-admin）。総スイッチが閉じていても見られる（条件として出る）。</li>
+ * </ul>
+ */
+@Service
+public class FeatureEnablementOpenPreviewService {
+
+    /** 外部への検査をやり直す間隔の下限（開放単位ごと）。 */
+    public static final Duration REMOTE_REFRESH_INTERVAL = Duration.ofSeconds(10);
+
+    private final FeatureEnablementActorPolicy actorPolicy;
+    private final FeatureConditionRegistry registry;
+    private final FeatureEnablementCatalog catalog;
+    private final FeatureEnablementSnapshotLoader loader;
+    private final FeatureEnablementStateSource stateSource;
+    private final FeatureEnablementEvaluationResults results;
+    private final FeatureEnablementTenant tenant;
+    private final FeatureEnablementProperties properties;
+    private final Clock clock;
+    private final Map<Feature, Instant> lastRemoteRefresh = new ConcurrentHashMap<>();
+
+    public FeatureEnablementOpenPreviewService(FeatureEnablementActorPolicy actorPolicy, FeatureConditionRegistry registry,
+                                               FeatureEnablementCatalog catalog, FeatureEnablementSnapshotLoader loader,
+                                               FeatureEnablementStateSource stateSource,
+                                               FeatureEnablementEvaluationResults results, FeatureEnablementTenant tenant,
+                                               FeatureEnablementProperties properties, Clock clock) {
+        this.actorPolicy = actorPolicy;
+        this.registry = registry;
+        this.catalog = catalog;
+        this.loader = loader;
+        this.stateSource = stateSource;
+        this.results = results;
+        this.tenant = tenant;
+        this.properties = properties;
+        this.clock = clock;
+    }
+
+    /**
+     * 確認画面の内容。
+     *
+     * @param key                  開放単位の key
+     * @param parentKey            親の開放単位の key（無ければ null）
+     * @param state                開放状態
+     * @param version              開放状態の版（行が無ければ {@code -1}。実行の {@code expectedVersion}）
+     * @param openable             開く操作を受け付ける状態か（既に開いていれば false）
+     * @param allowed              条件が全て成り立ち、今の内容で開けるか
+     * @param restartRequired      次の再起動で開くか
+     * @param operationFingerprint 操作の指紋（実行の {@code operationFingerprint}）
+     * @param evaluation           条件の検査の結果
+     * @param settings             関係する設定の今の値（未設定は null。秘密値ではない）
+     * @param children             この機能を親に持つ開放単位の key
+     */
+    public record Preview(String key, String parentKey, String state, int version, boolean openable, boolean allowed,
+                          boolean restartRequired, String operationFingerprint,
+                          FeatureEnablementQueryService.EvaluationView evaluation, List<FeatureEnablementQueryService.SettingValueView> settings,
+                          List<String> children) {
+    }
+
+    /** 内容を確かめる（状態を変えない）。 */
+    public Preview preview(Feature feature, FeatureEnablementActor actor) {
+        if (feature == null) {
+            throw BusinessException.of(404, "error.featureEnablement.unknownUnit");
+        }
+        FeatureEnablementActor checked = actorPolicy.requireActiveAdministrator(actor == null ? null : actor.userId());
+        UnitDefinition unit = catalog.unit(feature);
+        actorPolicy.requirePrivacyAdminIfRequired(unit.privacyUnit(), checked);
+        if (!stateSource.database()) {
+            throw BusinessException.of(409, "error.featureEnablement.notDatabaseManaged");
+        }
+        if (remoteRefreshDue(feature)) {
+            registry.refreshRemote(feature);
+        }
+        FeatureEnablementSnapshot snapshot = loader.load(tenant.tenantId());
+        FeatureEvaluation evaluation = registry.evaluate(feature, new FeatureEvaluationContext(tenant.tenantId(),
+                FeatureEvaluationContext.businessDate(clock), clock, snapshot, FeatureEvaluationContext.Purpose.OPEN,
+                EnumSet.of(feature), false));
+        results.record(evaluation);
+        FeatureEnablementSnapshot.UnitView view = snapshot.unit(feature);
+        boolean openable = view.state().openable();
+        List<FeatureEnablementQueryService.SettingValueView> settings = new ArrayList<>();
+        for (String key : FeatureEnablementCatalog.settingsOf(feature)) {
+            settings.add(new FeatureEnablementQueryService.SettingValueView(key, snapshot.setting(key).orElse(null)));
+        }
+        return new Preview(feature.name(), feature.parent().map(Feature::name).orElse(null), view.state().name(),
+                view.version(), openable, openable && evaluation.openingAllowed() && properties.isAllowed(),
+                unit.restartRequired(), FeatureOpenFingerprint.of(catalog, feature, snapshot, evaluation),
+                FeatureEnablementQueryService.evaluationView(evaluation), List.copyOf(settings),
+                catalog.children(feature).stream().map(Feature::name).toList());
+    }
+
+    private boolean remoteRefreshDue(Feature feature) {
+        Instant now = clock.instant();
+        boolean[] due = {false};
+        lastRemoteRefresh.compute(feature, (unit, last) -> {
+            // 時計が戻った時もやり直す（古い結果を長く使わない）
+            if (last == null || now.isBefore(last) || !now.isBefore(last.plus(REMOTE_REFRESH_INTERVAL))) {
+                due[0] = true;
+                return now;
+            }
+            return last;
+        });
+        return due[0];
+    }
+}

@@ -85,9 +85,8 @@ class ImportCenterPageDatabaseSourceTest {
                 .getContentAsString()).doesNotContain("href=\"/import-center\"");
 
         FeatureEnablementActor requester = fixture.admin();
-        FeatureEnablementActor approver = fixture.admin();
         fixture.confirmedSignOffs(Feature.NF06, SIGNED, EXPIRES);
-        fixture.openDirectly(Feature.NF06, requester, approver);
+        fixture.openDirectly(Feature.NF06, requester);
         holder.reload();
         mockMvc.perform(get("/import-center"))
                 .andExpect(status().isOk())

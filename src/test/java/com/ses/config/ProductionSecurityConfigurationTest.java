@@ -115,8 +115,8 @@ class ProductionSecurityConfigurationTest {
 
     /**
      * FE-B01・FE-B02（requirements §7「機能を閉じる」、復審 rb-fe-b-656d71b8 の P3-4）: NF01 二者確認と NF06 が DB で開いていて
-     * （要る署名は有効期間の内で起動の時点の実効値は開）、固有の条件（Privacy 署名の参照・admission の値と行参照の鍵）を満たさなくても、
-     * prod の完全な context は起動する（以前は {@code LifecycleDualConfirmationReleaseGate}・{@code ImportAdmissionStartupValidator}・
+     * （起動の時点の実効値は開）、固有の条件（証跡種別の許可値・admission の値と行参照の鍵）を満たさなくても、
+     * prod の完全な context は起動する（以前は NF01 二者確認の起動時検査・{@code ImportAdmissionStartupValidator}・
      * {@code ImportRowReferenceKeyStartupValidator} が起動を止めた）。起動時の評価が二者確認と NF06 だけを {@code AUTO_CLOSED} にし、
      * 条件を満たす親の NF01 本体は開いたまま（D-4）。seed は {@code sql/production-security-nf01-nf06-open-h2.sql}。
      */
@@ -128,7 +128,7 @@ class ProductionSecurityConfigurationTest {
                 .forEach(row -> states.put(String.valueOf(row.get("FEATURE_KEY")), row));
         org.assertj.core.api.Assertions.assertThat(states.get("NF01_DUAL_CONFIRMATION"))
                 .containsEntry("STATE", "AUTO_CLOSED")
-                .containsEntry("CLOSED_REASON", "dualConfirmation.privacySignOff.invalid");
+                .containsEntry("CLOSED_REASON", "dualConfirmation.evidenceTypes.outsideAllowed");
         org.assertj.core.api.Assertions.assertThat(states.get("NF06")).containsEntry("STATE", "AUTO_CLOSED");
         org.assertj.core.api.Assertions.assertThat(String.valueOf(states.get("NF06").get("CLOSED_REASON")))
                 .startsWith("importCenter.");

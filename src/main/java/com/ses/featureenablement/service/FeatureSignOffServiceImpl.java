@@ -198,7 +198,7 @@ public class FeatureSignOffServiceImpl implements FeatureSignOffService {
         transitions.endSignOff(context, row, "REVOKED", checked.userId(), reason, null);
         List<Feature> closed = transitions.closeDependents(context, List.of(kind.code()), "SIGN_OFF_REVOKED");
         write.finish(context);
-        write.notifier().notifyAdministrators("signOffRevoked", new Object[]{kind.code()},
+        write.notifier().notifyAdministrators("signOffRevoked", new Object[0],
                 "FEATURE_ENABLEMENT:SIGN_OFF_REVOKED:" + row.getId(), List.of());
     }
 
@@ -242,7 +242,7 @@ public class FeatureSignOffServiceImpl implements FeatureSignOffService {
         request.setReason(reasonText);
         request.setRequestedBy(checked.userId());
         request.setRequestedAt(context.now());
-        request.setExpiresAt(context.now().plus(FeatureEnablementService.REQUEST_TTL));
+        request.setExpiresAt(context.now().plus(FeatureSignOffExtensionService.REQUEST_TTL));
         request.setVersion(0);
         try {
             requestMapper.insert(request);
@@ -255,7 +255,7 @@ public class FeatureSignOffServiceImpl implements FeatureSignOffService {
                 "{\"signOff\":" + id + ",\"request\":" + request.getId() + ",\"newExpiresOn\":\"" + newExpiresOn + "\"}");
         context.markChanged(null);
         write.finish(context);
-        write.notifier().notifyAdministrators("extensionRequested", new Object[]{row.getKindCode(), newExpiresOn},
+        write.notifier().notifyAdministrators("extensionRequested", new Object[]{newExpiresOn},
                 "FEATURE_ENABLEMENT:EXTENSION_REQUESTED:" + id + ":" + request.getId(), List.of(checked.userId()));
         return request;
     }

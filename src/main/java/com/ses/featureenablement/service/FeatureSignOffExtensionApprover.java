@@ -26,7 +26,7 @@ import java.util.List;
  * 証拠の類の署名の延長の申請（{@code SIGN_OFF_EXTENSION}）の承認（feature-enablement-console design §2.6.2・§6.5。review P2-N2）。
  *
  * <ul>
- *   <li>{@link FeatureEnablementServiceImpl#approve} が世代・申請の行を lock し、申請者本人の承認を 403 にした後に呼ぶ。続けて署名の
+ *   <li>{@link FeatureSignOffExtensionService#approve} が世代・申請の行を lock し、申請者本人の承認を 403 にした後に呼ぶ。続けて署名の
  *       行を lock する（lock の順 (3) → (4)）。</li>
  *   <li>承認の時の指紋は対象の署名の {@code id:version}・状態・類・失効日と新しい失効日から計算し、申請の時の指紋と違えば申請を
  *       STALE で終える（spec の micro review P3-M1）。署名がまだ {@code CONFIRMED} で証拠の類であることも確かめる。</li>
@@ -37,7 +37,7 @@ import java.util.List;
  * </ul>
  */
 @Component
-public class FeatureSignOffExtensionApprover implements FeatureEnablementRequestApprover {
+public class FeatureSignOffExtensionApprover {
 
     /** 指紋の版（入力の並びを変えたら上げる）。 */
     static final String FINGERPRINT_VERSION = "fe-extension-v1";
@@ -61,15 +61,10 @@ public class FeatureSignOffExtensionApprover implements FeatureEnablementRequest
         this.requestMapper = requestMapper;
     }
 
-    @Override
-    public String requestType() {
-        return FeatureSignOffService.REQUEST_TYPE_EXTENSION;
-    }
-
-    @Override
-    public FeatureEnablementApprovalResult approveLocked(FeatureEnablementWriteSupport.WriteContext context,
-                                                         FeatureEnablementRequest request, FeatureEnablementActor approver,
-                                                         String decisionReason) {
+    /** 承認する（lock 済みの未決の延長の申請。同じ transaction の中で呼ぶ）。 */
+    FeatureEnablementApprovalResult approveLocked(FeatureEnablementWriteSupport.WriteContext context,
+                                                  FeatureEnablementRequest request, FeatureEnablementActor approver,
+                                                  String decisionReason) {
         long signOffId = signOffId(request.getTargetKey());
         LocalDate newExpiresOn = parseDate(request.getProposedValue());
         FeatureSignOff row = signOffMapper.selectByIdForUpdate(signOffId);

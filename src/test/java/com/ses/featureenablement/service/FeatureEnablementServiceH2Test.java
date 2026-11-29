@@ -3,12 +3,22 @@ package com.ses.featureenablement.service;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitches;
-import com.ses.entity.FeatureEnablementRequest;
 import com.ses.featureenablement.FeatureEnablementH2Fixture;
+import com.ses.featureenablement.FeatureEnablementOpening;
 import com.ses.featureenablement.FeatureEnablementTestConfiguration;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
+import com.ses.featureenablement.condition.FeatureConditionCheck;
+import com.ses.featureenablement.condition.FeatureConditionEvaluator;
+import com.ses.featureenablement.condition.FeatureConditionRegistry;
+import com.ses.featureenablement.condition.FeatureEvaluationContext;
+import com.ses.featureenablement.condition.FeatureOpenFingerprint;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
+import com.ses.featureenablement.evaluation.FeatureEnablementEvaluationResults;
 import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
+import com.ses.featureenablement.state.FeatureEnablementSnapshotLoader;
+import com.ses.featureenablement.state.FeatureEnablementStateSource;
+import com.ses.featureenablement.state.FeatureEnablementTenant;
+import com.ses.mapper.FeatureEnablementStateMapper;
 import com.ses.service.AuditLogService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,11 +27,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
@@ -29,10 +43,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 
 /**
- * FE-A05（design §5、FE-RQ-002・003・013）: 申請・承認・却下・取下げ・閉鎖・期限切れ・陳腐化・cascade・監査と履歴を H2 で確かめる。
- * 試験の transaction の中で入れた行だけを読み、rollback で消す（{@code TestIsolationAuditTest}）。commit の後の通知と snapshot の
- * 読直しは {@link FeatureEnablementH2Fixture#runAfterCommit()} で同じ transaction の中から呼ぶ。STALE が commit されてから 409 が
- * 返ることは実 MySQL の並行の試験（{@code FeatureEnablementConcurrencyMySqlTest}）が確かめる。
+ * ENT-FE-C1（feature-enablement-console requirements §2 の D-11、FE-RQ-002・003・013）: 管理者1名が開く・閉じる操作を H2 で確かめる。
+ * 「内容の確認」（版と操作の指紋）→ 理由と確認の印を付けた実行、版・指紋の不一致、理由・印なし、総スイッチ、親子、NF05 の開く遷移の
+ * 前提、条件の不成立、監査の失敗、通知、閉鎖の版と理由。試験の transaction の中で入れた行だけを読み、rollback で消す
+ * （{@code TestIsolationAuditTest}）。commit の後の通知と snapshot の読直しは {@link FeatureEnablementH2Fixture#runAfterCommit()} で同じ
+ * transaction の中から呼ぶ。実際の並行は {@code FeatureEnablementConcurrencyMySqlTest}（mysql shard 1）が確かめる。
  */
 @SpringBootTest(properties = "app.feature-enablement.source=database")
 @ActiveProfiles("test")
@@ -46,6 +61,8 @@ class FeatureEnablementServiceH2Test {
     @Autowired
     private FeatureEnablementService service;
     @Autowired
+    private FeatureEnablementOpenPreviewService previews;
+    @Autowired
     private JdbcTemplate jdbc;
     @Autowired
     private FeatureEnablementCatalog catalog;
@@ -53,6 +70,16 @@ class FeatureEnablementServiceH2Test {
     private FeatureEnablementTestConfiguration.MutableTestClock clock;
     @Autowired
     private FeatureEnablementSnapshotHolder holder;
+    @Autowired
+    private FeatureEnablementSnapshotLoader loader;
+    @Autowired
+    private FeatureEnablementStateSource stateSource;
+    @Autowired
+    private FeatureEnablementWriteSupport write;
+    @Autowired
+    private FeatureEnablementActorPolicy actorPolicy;
+    @Autowired
+    private FeatureEnablementStateMapper stateMapper;
     @Autowired
     private FeatureSwitches switches;
     @Autowired
@@ -63,239 +90,341 @@ class FeatureEnablementServiceH2Test {
     private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     private FeatureEnablementH2Fixture fixture;
-    private FeatureEnablementActor requester;
-    private FeatureEnablementActor approver;
-    private FeatureEnablementActor third;
+    private FeatureEnablementActor admin;
+    private FeatureEnablementActor other;
 
     @BeforeEach
     void setUp() {
         clock.reset();
         fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
-        requester = fixture.admin();
-        approver = fixture.admin();
-        third = fixture.admin();
-        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
+        admin = fixture.admin();
+        other = fixture.admin();
     }
 
-    @Test
-    void 申請と別の管理者の承認で開き実効値はcommitの後の読直しで開き監査と履歴は1件ずつ() {
-        FeatureEnablementRequest request = service.requestOpen(Feature.NF04, "利用者向けの文言の確認", requester);
-
-        assertThat(fixture.requestStatus(request.getId())).isEqualTo("PENDING");
-        assertThat(fixture.countEvents("REQUEST", "REQUESTED")).isEqualTo(1);
-        assertThat(fixture.countAudit("FEATURE_OPEN_REQUESTED")).isEqualTo(1);
-        assertThat(request.getConditionFingerprint()).hasSize(64);
-        assertThat(request.getConditionSummary()).contains("signoff.NF04_SRE.valid=SATISFIED")
-                .doesNotContain(requester.username());
-        assertThat(request.getExpiresAt()).isEqualTo(request.getRequestedAt().plusDays(7));
-        FeatureEnablementH2Fixture.runAfterCommit();
-        assertThat(FeatureEnablementH2Fixture.countNotices(approver.userId(), "requested")).as("申請者以外の管理者へ承認の依頼")
-                .isEqualTo(1);
-        assertThat(FeatureEnablementH2Fixture.countNotices(requester.userId(), "requested")).as("申請者には送らない").isZero();
-
-        FeatureEnablementApprovalResult result = service.approve(request.getId(), 0, null, approver);
-
-        assertThat(result.approved()).isTrue();
-        assertThat(fixture.requestStatus(request.getId())).isEqualTo("APPROVED");
-        assertThat(fixture.state(Feature.NF04)).isEqualTo("OPEN");
-        assertThat(jdbc.queryForMap("SELECT opened_by, approved_by, open_request_id FROM t_feature_enablement_state "
-                + "WHERE tenant_id = 'default' AND feature_key = 'NF04'"))
-                .containsEntry("OPENED_BY", requester.userId()).containsEntry("APPROVED_BY", approver.userId())
-                .containsEntry("OPEN_REQUEST_ID", request.getId());
-        assertThat(fixture.countEvents("FEATURE", "APPROVED")).isEqualTo(1);
-        assertThat(fixture.countAudit("FEATURE_OPEN_APPROVED")).isEqualTo(1);
-        assertThat(switches.isEnabled(Feature.NF04)).as("commit の前は差し替えない").isFalse();
-        FeatureEnablementH2Fixture.runAfterCommit();
-        assertThat(switches.isEnabled(Feature.NF04)).as("commit の後の読直しで開く").isTrue();
-
-        // 開いている間の申請は 409（許さない遷移）
-        assertConflict(() -> service.requestOpen(Feature.NF04, null, third), "error.featureEnablement.stateNotRequestable");
+    @AfterTransaction
+    void restoreSharedState() {
+        properties.setAllowed(true);
+        clock.reset();
+        holder.reload();
     }
 
-    @Test
-    void 申請者による承認と却下は403で同じ対象の2件目の未決は409で許さない遷移は409() {
-        FeatureEnablementRequest request = service.requestOpen(Feature.NF04, null, requester);
-
-        assertForbidden(() -> service.approve(request.getId(), 0, null, requester), "error.featureEnablement.selfDecision");
-        assertForbidden(() -> service.reject(request.getId(), 0, "不要", requester), "error.featureEnablement.selfDecision");
-        assertConflict(() -> service.requestOpen(Feature.NF04, null, approver), "error.featureEnablement.pendingExists");
-        assertConflict(() -> service.approve(request.getId(), 5, null, approver),
-                "error.featureEnablement.requestVersionMismatch");
-        assertConflict(() -> service.close(Feature.NF04, "MANUAL_OTHER", approver), "error.featureEnablement.stateNotOpen");
-        assertThat(fixture.requestStatus(request.getId())).isEqualTo("PENDING");
-        assertThat(fixture.countEvents("FEATURE", "CLOSED")).isZero();
-
-        // 管理者以外は申請も承認もできない
-        FeatureEnablementActor sales = fixture.user("営業");
-        BusinessException denied = catchThrowableOfType(() -> service.approve(request.getId(), 0, null, sales),
-                BusinessException.class);
-        assertThat(denied.getCode()).isEqualTo(403);
-    }
+    // ---------------------------------------------------------------- 開く
 
     @Test
-    void 却下は申請者以外で理由が必須で取下げは申請者だけ() {
-        FeatureEnablementRequest first = service.requestOpen(Feature.NF04, null, requester);
-        BusinessException noReason = catchThrowableOfType(() -> service.reject(first.getId(), 0, " ", approver),
-                BusinessException.class);
-        assertThat(noReason.getCode()).isEqualTo(400);
-        service.reject(first.getId(), 0, "署名の内容を確かめ直す", approver);
-        assertThat(fixture.requestStatus(first.getId())).isEqualTo("REJECTED");
-        assertThat(fixture.countAudit("FEATURE_OPEN_REJECTED")).isEqualTo(1);
-        assertThat(fixture.state(Feature.NF04)).as("開放状態は変えない").isEqualTo("CLOSED");
+    void 管理者1名が内容を確かめて開け実効値はcommitの後の読直しで開き監査と履歴は1件ずつで申請の行を作らない() {
+        FeatureEnablementOpenPreviewService.Preview preview = previews.preview(Feature.NF10, admin);
+        assertThat(preview.version()).as("行の無い開放単位の版").isEqualTo(-1);
+        assertThat(preview.openable()).isTrue();
+        assertThat(preview.allowed()).isTrue();
+        assertThat(preview.restartRequired()).isFalse();
+        assertThat(preview.operationFingerprint()).matches("[0-9a-f]{64}");
+        assertThat(fixture.countEvents("FEATURE", "OPENED")).as("確認は状態を変えない").isZero();
 
-        FeatureEnablementRequest second = service.requestOpen(Feature.NF04, null, requester);
-        assertForbidden(() -> service.withdraw(second.getId(), 0, approver),
-                "error.featureEnablement.withdrawOnlyRequester");
-        service.withdraw(second.getId(), 0, requester);
-        assertThat(fixture.requestStatus(second.getId())).isEqualTo("WITHDRAWN");
-        assertThat(jdbc.queryForObject("SELECT decided_by FROM t_feature_enablement_request WHERE id = ?", Long.class,
-                second.getId())).isEqualTo(requester.userId());
-    }
+        FeatureEnablementOpenResult result = service.open(Feature.NF10, new FeatureEnablementOpenCommand(preview.version(),
+                preview.operationFingerprint(), "  月次の報告を自動にするため  ", true), admin);
 
-    @Test
-    void 期限を過ぎた申請の承認はEXPIREDで終わり新しい申請の時に期限切れの未決を先に終える() {
-        FeatureEnablementRequest stale = service.requestOpen(Feature.NF04, null, requester);
-        clock.advance(Duration.ofDays(7).plusSeconds(1));
-
-        FeatureEnablementApprovalResult expired = service.approve(stale.getId(), 0, null, approver);
-        assertThat(expired.outcome()).isEqualTo(FeatureEnablementApprovalResult.Outcome.EXPIRED);
-        assertThat(fixture.requestStatus(stale.getId())).isEqualTo("EXPIRED");
-
-        FeatureEnablementRequest pending = service.requestOpen(Feature.NF04, null, requester);
-        clock.advance(Duration.ofDays(8));
-        FeatureEnablementRequest renewed = service.requestOpen(Feature.NF04, null, approver);
-        assertThat(fixture.requestStatus(pending.getId())).as("申請の時の遅延の期限切れ").isEqualTo("EXPIRED");
-        assertThat(fixture.requestStatus(renewed.getId())).isEqualTo("PENDING");
-        assertThat(fixture.countAudit("FEATURE_OPEN_EXPIRED")).isEqualTo(2);
-    }
-
-    @Test
-    void 申請の後に署名が差し替わればSTALEで終わり失効や取消しなら承認は409で未決のまま() {
-        FeatureEnablementRequest request = service.requestOpen(Feature.NF04, null, requester);
-        long old = fixture.confirmedId("NF04_SRE");
-        jdbc.update("UPDATE t_feature_sign_off SET status = 'SUPERSEDED' WHERE id = ?", old);
-        fixture.signOff("NF04_SRE", "CONFIRMED", SIGNED, EXPIRES);
-
-        FeatureEnablementApprovalResult stale = service.approve(request.getId(), 0, null, approver);
-        assertThat(stale.outcome()).isEqualTo(FeatureEnablementApprovalResult.Outcome.STALE);
-        assertThat(fixture.requestStatus(request.getId())).isEqualTo("STALE");
-        assertThat(fixture.countAudit("FEATURE_OPEN_STALE")).isEqualTo(1);
-        assertThat(fixture.state(Feature.NF04)).isEqualTo("CLOSED");
-
-        FeatureEnablementRequest second = service.requestOpen(Feature.NF04, null, requester);
-        jdbc.update("UPDATE t_feature_sign_off SET status = 'REVOKED', ended_by = 990003, ended_at = TIMESTAMP "
-                + "'2026-11-23 10:00:00', end_reason = 'TEST' WHERE id = ?", fixture.confirmedId("NF04_PRIVACY"));
-        FeatureEnablementApprovalResult unsatisfied = service.approve(second.getId(), 0, null, approver);
-        assertThat(unsatisfied.outcome()).isEqualTo(FeatureEnablementApprovalResult.Outcome.CONDITIONS_UNSATISFIED);
-        assertThat(unsatisfied.codes()).contains("signoff.NF04_PRIVACY.missing");
-        assertThat(fixture.requestStatus(second.getId())).as("申請は未決のまま").isEqualTo("PENDING");
-        assertThat(fixture.state(Feature.NF04)).isEqualTo("CLOSED");
-    }
-
-    @Test
-    void 要る署名が無ければ申請は409で行は増えない() {
-        BusinessException unsatisfied = catchThrowableOfType(() -> service.requestOpen(Feature.NF10, null, requester),
-                BusinessException.class);
-        assertThat(unsatisfied.getCode()).isEqualTo(409);
-        assertThat(unsatisfied.getMessageKey()).isEqualTo("error.featureEnablement.conditionsUnsatisfied");
-        assertThat(String.valueOf(unsatisfied.getArgs()[0])).contains("signoff.NF10_REPORT_OWNER.missing");
-        // 固有の評価器を要する開放単位は評価器が無ければ申請できない（FE-AC-001-02）。評価器が prod だけにある NF07 本人請求
-        // （PrivacyProductionConfigurationValidator は @Profile("prod")。鍵の条件が無く、署名を満たせば evaluator.missing だけが不成立になる。
-        // review rb-fe-int P3-1）で、test の profile の context で確かめる。NF07 の申請者は privacy-admin に限るため、所属させた管理者で申請する
-        fixture.confirmedSignOffs(Feature.NF07_DSAR, SIGNED, EXPIRES);
-        FeatureEnablementActor privacyAdmin = privacyAdmin();
-        BusinessException missing = catchThrowableOfType(() -> service.requestOpen(Feature.NF07_DSAR, null,
-                privacyAdmin), BusinessException.class);
-        assertThat(missing.getCode()).isEqualTo(409);
-        assertThat(String.valueOf(missing.getArgs()[0])).isEqualTo("evaluator.missing");
+        assertThat(result.opened()).isTrue();
+        assertThat(result.state()).isEqualTo("OPEN");
+        assertThat(result.version()).isZero();
+        Map<String, Object> row = row(Feature.NF10);
+        assertThat(row).containsEntry("STATE", "OPEN").containsEntry("OPENED_BY", admin.userId())
+                .containsEntry("OPEN_REASON", "月次の報告を自動にするため").containsEntry("VERSION", 0);
+        assertThat(row.get("OPENED_AT")).isNotNull();
+        assertThat(String.valueOf(row.get("OPEN_CONDITION_SUMMARY"))).contains("master.allowed=SATISFIED")
+                .doesNotContain(admin.username());
+        assertThat(row.get("CONFIG_FINGERPRINT")).isNull();
+        assertThat(jdbc.queryForMap("SELECT from_state, to_state, actor_user_id, reason_code FROM "
+                + "t_feature_enablement_event WHERE tenant_id = 'default' AND event_type = 'OPENED'"))
+                .containsEntry("FROM_STATE", "CLOSED").containsEntry("TO_STATE", "OPEN")
+                .containsEntry("ACTOR_USER_ID", admin.userId()).containsEntry("REASON_CODE", null);
+        assertThat(fixture.countAudit("FEATURE_OPENED")).isEqualTo(1);
+        assertThat(String.valueOf(jdbc.queryForObject("SELECT CONCAT(before_state, after_state) FROM t_audit_log "
+                + "WHERE application_code = 'FEATURE_OPENED' AND method = 'FEAT_EN'", String.class)))
+                .as("監査に自由記述の理由を入れない").contains(preview.operationFingerprint()).doesNotContain("月次の報告");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = 'default'",
-                Long.class)).isZero();
+                Long.class)).as("申請の行を作らない").isZero();
+        assertThat(switches.isEnabled(Feature.NF10)).as("commit の前は差し替えない").isFalse();
+        FeatureEnablementH2Fixture.runAfterCommit();
+        assertThat(switches.isEnabled(Feature.NF10)).as("commit の後の読直しで開く").isTrue();
+        for (FeatureEnablementActor recipient : List.of(admin, other)) {
+            assertThat(FeatureEnablementH2Fixture.countNotices(recipient.userId(), "opened")).as("全ての管理者へ通知")
+                    .isEqualTo(1);
+        }
+
+        // 開いている間の実行は 409（内容の確認は「開ける状態ではない」を返す）
+        assertConflict(() -> service.open(Feature.NF10, FeatureEnablementOpening.command(preview), other),
+                "error.featureEnablement.stateNotOpenable");
+        assertThat(previews.preview(Feature.NF10, other)).satisfies(again -> {
+            assertThat(again.openable()).isFalse();
+            assertThat(again.allowed()).isFalse();
+            assertThat(again.version()).isZero();
+        });
     }
 
     @Test
-    void 変更のtransactionの最初に失効した開放単位を自動閉鎖する() {
+    void 版か操作の指紋が違えば開かず最新の内容を確かめれば開ける() {
+        FeatureEnablementOpenPreviewService.Preview preview = previews.preview(Feature.NF10, admin);
+        for (FeatureEnablementOpenCommand stale : List.of(
+                new FeatureEnablementOpenCommand(0, preview.operationFingerprint(), "版が違う", true),
+                new FeatureEnablementOpenCommand(-1, "0".repeat(64), "指紋が違う", true))) {
+            FeatureEnablementOpenResult result = service.open(Feature.NF10, stale, admin);
+            assertThat(result.outcome()).as(stale.reason()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
+        }
+        assertThat(fixture.state(Feature.NF10)).isEqualTo("CLOSED");
+        assertThat(fixture.stateVersion(Feature.NF10)).isEqualTo(-1);
+
+        // 別の開放単位の内容の指紋では開けない
+        assertThat(service.open(Feature.NF10, FeatureEnablementOpening.command(previews.preview(Feature.NF03, admin)), admin)
+                .outcome()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
+
+        // 確かめた後に別の管理者が開いて閉じた（版が進んだ）→ 開かない。確かめ直せば開ける
+        FeatureEnablementOpening.open(previews, service, Feature.NF10, other);
+        service.close(Feature.NF10, fixture.stateVersion(Feature.NF10), "MANUAL_OPERATION_ERROR", other);
+        assertThat(service.open(Feature.NF10, FeatureEnablementOpening.command(preview), admin).outcome())
+                .isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
+        assertThat(fixture.state(Feature.NF10)).isEqualTo("MANUALLY_CLOSED");
+        FeatureEnablementOpenResult reopened = FeatureEnablementOpening.open(previews, service, Feature.NF10, admin);
+        assertThat(reopened.version()).as("開き直すと版が進む").isEqualTo(2);
+        assertThat(row(Feature.NF10)).containsEntry("OPENED_BY", admin.userId()).containsEntry("CLOSED_REASON", null)
+                .containsEntry("CLOSED_BY", null);
+        assertThat(fixture.countAudit("FEATURE_OPENED")).isEqualTo(2);
+    }
+
+    @Test
+    void 理由と確認の印と内容の確認の無い操作は400で管理者以外は403() {
+        FeatureEnablementOpenPreviewService.Preview preview = previews.preview(Feature.NF10, admin);
+        String fingerprint = preview.operationFingerprint();
+        assertBadRequest(new FeatureEnablementOpenCommand(-1, fingerprint, null, true), "error.featureEnablement.reasonRequired");
+        assertBadRequest(new FeatureEnablementOpenCommand(-1, fingerprint, "  ", true), "error.featureEnablement.reasonRequired");
+        assertBadRequest(new FeatureEnablementOpenCommand(-1, fingerprint, "あ".repeat(501), true),
+                "error.featureEnablement.reasonTooLong");
+        assertBadRequest(new FeatureEnablementOpenCommand(-1, fingerprint, "理由", false),
+                "error.featureEnablement.acknowledgementRequired");
+        assertBadRequest(new FeatureEnablementOpenCommand(-1, " ", "理由", true), "error.featureEnablement.previewRequired");
+        assertBadRequest(null, "error.featureEnablement.reasonRequired");
+        assertThat(fixture.state(Feature.NF10)).isEqualTo("CLOSED");
+        // 500 文字ちょうどは受け付ける
+        assertThat(service.open(Feature.NF10, new FeatureEnablementOpenCommand(-1, fingerprint, "あ".repeat(500), true), admin)
+                .opened()).isTrue();
+
+        FeatureEnablementActor sales = fixture.user("営業");
+        for (org.assertj.core.api.ThrowableAssert.ThrowingCallable call : List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(
+                () -> previews.preview(Feature.NF03, sales),
+                () -> service.open(Feature.NF03, FeatureEnablementOpening.command(previews.preview(Feature.NF03, admin)), sales),
+                () -> service.close(Feature.NF10, 0, "MANUAL_OTHER", sales))) {
+            BusinessException denied = catchThrowableOfType(call, BusinessException.class);
+            assertThat(denied).isNotNull();
+            assertThat(denied.getCode()).isEqualTo(403);
+        }
+        assertThat(fixture.state(Feature.NF03)).isEqualTo("CLOSED");
+    }
+
+    @Test
+    void 総スイッチが閉じていれば開く操作は409で内容の確認は開けないと返す() {
+        FeatureEnablementOpenCommand command = FeatureEnablementOpening.command(previews.preview(Feature.NF10, admin));
+        properties.setAllowed(false);
+        try {
+            assertConflict(() -> service.open(Feature.NF10, command, admin), "error.featureEnablement.masterClosed");
+            assertThat(previews.preview(Feature.NF10, admin).allowed()).isFalse();
+        } finally {
+            properties.setAllowed(true);
+        }
+        assertThat(fixture.state(Feature.NF10)).isEqualTo("CLOSED");
+        assertThat(fixture.countAudit("FEATURE_OPENED")).isZero();
+    }
+
+    @Test
+    void 子は親が開いていなければ開けず親を開いた後は確かめ直して開く() {
+        FeatureEnablementOpenPreviewService.Preview before = previews.preview(Feature.NF03_CERTIFICATION_PII, admin);
+        assertThat(before.parentKey()).isEqualTo("NF03");
+        assertThat(before.allowed()).isFalse();
+        FeatureEnablementOpenResult closedParent = service.open(Feature.NF03_CERTIFICATION_PII,
+                FeatureEnablementOpening.command(before), admin);
+        assertThat(closedParent.outcome()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+        assertThat(closedParent.failing()).extracting(FeatureConditionCheck::code).containsExactly("parent.NF03.closed");
+
+        FeatureEnablementOpening.open(previews, service, Feature.NF03, admin);
+        assertThat(service.open(Feature.NF03_CERTIFICATION_PII, FeatureEnablementOpening.command(before), admin).outcome())
+                .as("親の状態が変わった後に、前の確認の内容では開かない")
+                .isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
+        FeatureEnablementOpening.open(previews, service, Feature.NF03_CERTIFICATION_PII, admin);
+        assertThat(fixture.state(Feature.NF03_CERTIFICATION_PII)).isEqualTo("OPEN");
+    }
+
+    @Test
+    void 条件が成り立たなければ開かず成り立たない条件を返しNF07はprivacy_adminだけ() {
+        // 試験の目録の NF04 は署名を要する（署名の基盤の試験用）
+        FeatureEnablementOpenResult missing = FeatureEnablementOpening.attempt(previews, service, Feature.NF04, admin);
+        assertThat(missing.outcome()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+        assertThat(missing.failing()).extracting(FeatureConditionCheck::code).contains("signoff.NF04_SRE.missing");
+        assertThat(fixture.stateVersion(Feature.NF04)).as("行を作らない").isEqualTo(-1);
+
+        // 固有の評価器を要する開放単位は評価器が無ければ開けない（FE-AC-001-02）。評価器が prod だけにある NF07 本人請求で確かめる。
+        // NF07 を開閉できるのは privacy-admin の管理者だけ（権限の規則）
+        fixture.confirmedSignOffs(Feature.NF07_DSAR, SIGNED, EXPIRES);
+        assertForbidden(() -> previews.preview(Feature.NF07_DSAR, admin));
+        assertForbidden(() -> service.open(Feature.NF07_DSAR, new FeatureEnablementOpenCommand(-1, "0".repeat(64), "理由",
+                true), admin));
+        FeatureEnablementActor privacyAdmin = privacyAdmin();
+        FeatureEnablementOpenResult noEvaluator = FeatureEnablementOpening.attempt(previews, service, Feature.NF07_DSAR,
+                privacyAdmin);
+        assertThat(noEvaluator.failing()).extracting(FeatureConditionCheck::code)
+                .containsExactly(FeatureConditionRegistry.CODE_EVALUATOR_MISSING);
+        assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("CLOSED");
+    }
+
+    /**
+     * NF05 outbound の開く遷移の前提（{@code barrier.offRecorded}）は開く操作で必ず判定する（REQUEST・APPROVAL を OPEN に統合しても
+     * 漏れない）。成り立てば次の再起動で反映する状態（{@code OPEN_PENDING_RESTART}）になり、実効値は閉のまま。
+     */
+    @Test
+    void NF05_outboundは停止の記録が無ければ開かず成り立てば次の再起動で開く状態になる() {
+        AtomicReference<FeatureConditionCheck.Status> barrier =
+                new AtomicReference<>(FeatureConditionCheck.Status.UNSATISFIED);
+        FeatureConditionEvaluator evaluator = new FeatureConditionEvaluator() {
+            @Override
+            public Set<Feature> features() {
+                return Set.of(Feature.NF05_OUTBOUND);
+            }
+
+            @Override
+            public List<FeatureConditionCheck> evaluate(Feature feature, FeatureEvaluationContext context) {
+                return List.of(new FeatureConditionCheck(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF,
+                        FeatureConditionCheck.Category.AUTO, null, barrier.get(), false, null, List.of()));
+            }
+        };
+        // 前提だけを見るため、固有の評価器1つだけの registry で組み立てる（NF05 の鍵・署名は別の試験が確かめる）
+        FeatureConditionRegistry registry = new FeatureConditionRegistry(catalog, List.of(evaluator));
+        FeatureEnablementServiceImpl local = new FeatureEnablementServiceImpl(write, actorPolicy, registry, catalog,
+                stateMapper, properties);
+        FeatureEnablementOpenPreviewService localPreviews = new FeatureEnablementOpenPreviewService(actorPolicy, registry,
+                catalog, loader, stateSource, new FeatureEnablementEvaluationResults(),
+                FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT), properties, clock);
+
+        FeatureEnablementOpenPreviewService.Preview preview = localPreviews.preview(Feature.NF05_OUTBOUND, admin);
+        assertThat(preview.restartRequired()).isTrue();
+        assertThat(preview.allowed()).isFalse();
+        FeatureEnablementOpenResult blocked = local.open(Feature.NF05_OUTBOUND, FeatureEnablementOpening.command(preview),
+                admin);
+        assertThat(blocked.outcome()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+        assertThat(blocked.failing()).extracting(FeatureConditionCheck::code)
+                .containsExactly(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF);
+        assertThat(fixture.state(Feature.NF05_OUTBOUND)).isEqualTo("CLOSED");
+
+        barrier.set(FeatureConditionCheck.Status.SATISFIED);
+        FeatureEnablementOpenResult opened = local.open(Feature.NF05_OUTBOUND,
+                FeatureEnablementOpening.command(localPreviews.preview(Feature.NF05_OUTBOUND, admin)), admin);
+        assertThat(opened.state()).isEqualTo("OPEN_PENDING_RESTART");
+        assertThat(fixture.state(Feature.NF05_OUTBOUND)).isEqualTo("OPEN_PENDING_RESTART");
+        FeatureEnablementH2Fixture.runAfterCommit();
+        assertThat(switches.isEnabled(Feature.NF05_OUTBOUND)).as("次の再起動まで実効値は閉").isFalse();
+        assertThat(FeatureEnablementH2Fixture.countNotices(other.userId(), "openedPendingRestart")).isEqualTo(1);
+    }
+
+    @Test
+    void 監査を書けなければ開く操作のtransactionはrollbackになる() {
+        FeatureEnablementOpenCommand command = FeatureEnablementOpening.command(previews.preview(Feature.NF10, admin));
+        doThrow(new IllegalStateException("audit")).when(auditLogService).recordDomainEventRequired(any());
+
+        assertThat(catchThrowableOfType(() -> service.open(Feature.NF10, command, admin), IllegalStateException.class))
+                .isNotNull();
+
+        // 試験の transaction に参加した開く操作の transaction が rollback-only にした（commit されない。実 commit は MySQL の試験）
+        org.springframework.transaction.TransactionStatus status = transactionManager.getTransaction(
+                new org.springframework.transaction.support.DefaultTransactionDefinition());
+        assertThat(status.isRollbackOnly()).isTrue();
+        transactionManager.commit(status);
+        assertThat(FeatureEnablementH2Fixture.countNotices(other.userId(), "opened")).as("通知を登録しない").isZero();
+    }
+
+    /** 世代の lock の直後の失効の先行の閉鎖は、開く操作が結果の値で拒む時も commit される（例外にしない）。 */
+    @Test
+    void 開く操作の最初に失効した開放単位を自動閉鎖し開く操作を拒んでもその閉鎖は残る() {
+        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
         jdbc.update("UPDATE t_feature_sign_off SET expires_on = ? WHERE tenant_id = 'default' AND kind_code = 'NF04_SRE'",
                 LocalDate.of(2026, 11, 25));
-        open(Feature.NF04);
+        FeatureEnablementOpening.open(previews, service, Feature.NF04, admin);
         clock.advance(Duration.ofDays(3));
 
-        service.expirePendingRequests();
+        FeatureEnablementOpenResult rejected = service.open(Feature.NF10, new FeatureEnablementOpenCommand(-1,
+                "0".repeat(64), "指紋が違う", true), admin);
 
+        assertThat(rejected.outcome()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
         assertThat(fixture.state(Feature.NF04)).isEqualTo("AUTO_CLOSED");
         assertThat(fixture.closedReason(Feature.NF04)).isEqualTo("SIGN_OFF_EXPIRED");
         assertThat(fixture.countAudit("FEATURE_AUTO_CLOSED")).isEqualTo(1);
     }
 
+    /** 画面の内容の確認と実行は同じ規則の指紋を使う（評価・状態から計算し直した値と一致する）。 */
     @Test
-    void 親の閉鎖で子も自動閉鎖し未決を取り消し親を開き直しても子は閉じたまま() {
-        fixture.confirmedSignOffs(Feature.NF03, SIGNED, EXPIRES);
-        fixture.confirmedSignOffs(Feature.NF03_CERTIFICATION_PII, SIGNED, EXPIRES);
-        open(Feature.NF03);
-        open(Feature.NF03_CERTIFICATION_PII);
-        FeatureEnablementRequest pendingNf04 = service.requestOpen(Feature.NF04, null, requester);
+    void 内容の確認の指紋は読み直した状態と評価から計算し直した値と一致する() {
+        FeatureEnablementOpening.open(previews, service, Feature.NF03, admin);
+        FeatureEnablementOpenPreviewService.Preview preview = previews.preview(Feature.NF03_CERTIFICATION_PII, admin);
+        List<FeatureConditionCheck> checks = preview.evaluation().checks().stream()
+                .map(check -> new FeatureConditionCheck(check.code(),
+                        FeatureConditionCheck.Category.valueOf(check.category()),
+                        FeatureConditionCheck.Scope.valueOf(check.scope()),
+                        FeatureConditionCheck.Status.valueOf(check.status()), check.temporal(), check.validUntil(),
+                        check.detailCodes())).toList();
+        assertThat(preview.operationFingerprint()).isEqualTo(FeatureOpenFingerprint.of(catalog,
+                Feature.NF03_CERTIFICATION_PII, loader.load(FeatureEnablementH2Fixture.TENANT),
+                new com.ses.featureenablement.condition.FeatureEvaluation(Feature.NF03_CERTIFICATION_PII,
+                        FeatureEvaluationContext.Purpose.OPEN, checks, clock.instant())));
+        assertThat(preview.evaluation().purpose()).isEqualTo("OPEN");
+        assertThat(preview.evaluation().checks()).filteredOn(check -> check.code().startsWith("parent."))
+                .singleElement().satisfies(check -> {
+                    assertThat(check.guide()).isEqualTo("parent");
+                    assertThat(check.guideUnit()).isEqualTo("NF03");
+                });
+    }
 
-        service.close(Feature.NF03, "MANUAL_SECURITY_INCIDENT", third);
+    // ---------------------------------------------------------------- 閉じる
+
+    @Test
+    void 閉鎖は版と目録の理由の区分が必須で全ての管理者へ通知し子を自動閉鎖し開き直しても子は閉じたまま() {
+        FeatureEnablementOpening.open(previews, service, Feature.NF03, admin);
+        FeatureEnablementOpening.open(previews, service, Feature.NF03_CERTIFICATION_PII, admin);
+        int version = fixture.stateVersion(Feature.NF03);
+
+        assertConflict(() -> service.close(Feature.NF03, version + 1, "MANUAL_SECURITY_INCIDENT", other),
+                "error.featureEnablement.contentChanged");
+        assertConflict(() -> service.close(Feature.NF03, -1, "MANUAL_SECURITY_INCIDENT", other),
+                "error.featureEnablement.contentChanged");
+        // 閉鎖の理由は目録の区分だけ（自由記述と system の理由の code を書かせない。review rb-fe-a1 P3-4）
+        for (String reason : new String[]{"誤って開いた", "SIGN_OFF_REVOKED", "", null}) {
+            BusinessException invalid = catchThrowableOfType(() -> service.close(Feature.NF03, version, reason, other),
+                    BusinessException.class);
+            assertThat(invalid.getCode()).as(String.valueOf(reason)).isEqualTo(400);
+        }
+        assertThat(fixture.state(Feature.NF03)).isEqualTo("OPEN");
+
+        service.close(Feature.NF03, version, "MANUAL_SECURITY_INCIDENT", other);
 
         assertThat(fixture.state(Feature.NF03)).isEqualTo("MANUALLY_CLOSED");
         assertThat(fixture.closedReason(Feature.NF03)).isEqualTo("MANUAL_SECURITY_INCIDENT");
+        assertThat(row(Feature.NF03)).containsEntry("CLOSED_BY", other.userId());
         assertThat(fixture.state(Feature.NF03_CERTIFICATION_PII)).isEqualTo("AUTO_CLOSED");
         assertThat(fixture.closedReason(Feature.NF03_CERTIFICATION_PII)).isEqualTo("PARENT_CLOSED");
-        assertThat(fixture.requestStatus(pendingNf04.getId())).as("他の開放単位の未決は残す").isEqualTo("PENDING");
         FeatureEnablementH2Fixture.runAfterCommit();
-        assertThat(FeatureEnablementH2Fixture.countNotices(requester.userId(), "closed")).as("手動の閉鎖は全ての管理者へ")
+        assertThat(FeatureEnablementH2Fixture.countNotices(admin.userId(), "closed")).as("手動の閉鎖は全ての管理者へ")
                 .isEqualTo(1);
+        assertConflict(() -> service.close(Feature.NF03, fixture.stateVersion(Feature.NF03), "MANUAL_OTHER", other),
+                "error.featureEnablement.stateNotOpen");
+        assertConflict(() -> service.close(Feature.NF10, -1, "MANUAL_OTHER", other), "error.featureEnablement.stateNotOpen");
 
-        open(Feature.NF03);
+        FeatureEnablementOpening.open(previews, service, Feature.NF03, admin);
         assertThat(fixture.state(Feature.NF03)).isEqualTo("OPEN");
         assertThat(fixture.state(Feature.NF03_CERTIFICATION_PII)).as("子は開き直すまで閉じたまま").isEqualTo("AUTO_CLOSED");
-
-        // 閉鎖の理由は code だけ（自由記述を書かない）
-        BusinessException invalid = catchThrowableOfType(() -> service.close(Feature.NF03, "誤って開いた", third),
-                BusinessException.class);
-        assertThat(invalid.getCode()).isEqualTo(400);
-        // 手動の閉鎖の理由は目録の区分だけ（system の理由の code を書かせない。review rb-fe-a1 P3-4）
-        BusinessException systemReason = catchThrowableOfType(() -> service.close(Feature.NF03, "SIGN_OFF_REVOKED", third),
-                BusinessException.class);
-        assertThat(systemReason.getCode()).isEqualTo(400);
-        assertThat(systemReason.getMessageKey()).isEqualTo("error.featureEnablement.reasonCodeInvalid");
-    }
-
-    @Test
-    void 監査を書けなければ遷移のtransactionはrollbackになる() {
-        doThrow(new IllegalStateException("audit")).when(auditLogService).recordDomainEventRequired(any());
-
-        assertThat(catchThrowableOfType(() -> service.requestOpen(Feature.NF04, null, requester),
-                IllegalStateException.class)).isNotNull();
-
-        // 試験の transaction に参加した遷移の transaction が rollback-only にした（commit されない。実 commit は MySQL の試験）
-        org.springframework.transaction.TransactionStatus status = transactionManager.getTransaction(
-                new org.springframework.transaction.support.DefaultTransactionDefinition());
-        assertThat(status.isRollbackOnly()).isTrue();
-        transactionManager.commit(status);
-    }
-
-    @Test
-    void 総スイッチが閉じていれば申請と承認は409() {
-        FeatureEnablementRequest request = service.requestOpen(Feature.NF04, null, requester);
-        properties.setAllowed(false);
-        try {
-            assertConflict(() -> service.approve(request.getId(), 0, null, approver),
-                    "error.featureEnablement.masterClosed");
-            assertConflict(() -> service.requestOpen(Feature.NF03, null, approver), "error.featureEnablement.masterClosed");
-        } finally {
-            properties.setAllowed(true);
-        }
-        assertThat(fixture.requestStatus(request.getId())).isEqualTo("PENDING");
     }
 
     // ---------------------------------------------------------------- helper
 
-    private void open(Feature feature) {
-        FeatureEnablementRequest request = service.requestOpen(feature, null, requester);
-        assertThat(service.approve(request.getId(), fixture.requestVersion(request.getId()), null, approver).approved())
-                .isTrue();
-        FeatureEnablementH2Fixture.runAfterCommit();
-        holder.reload();
+    private void assertBadRequest(FeatureEnablementOpenCommand command, String messageKey) {
+        BusinessException rejected = catchThrowableOfType(() -> service.open(Feature.NF10, command, admin),
+                BusinessException.class);
+        assertThat(rejected).as(messageKey).isNotNull();
+        assertThat(rejected.getCode()).isEqualTo(400);
+        assertThat(rejected.getMessageKey()).isEqualTo(messageKey);
     }
 
     private static void assertConflict(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, String messageKey) {
@@ -305,11 +434,11 @@ class FeatureEnablementServiceH2Test {
         assertThat(conflict.getMessageKey()).isEqualTo(messageKey);
     }
 
-    private static void assertForbidden(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, String messageKey) {
+    private static void assertForbidden(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
         BusinessException forbidden = catchThrowableOfType(call, BusinessException.class);
-        assertThat(forbidden).as(messageKey).isNotNull();
+        assertThat(forbidden).isNotNull();
         assertThat(forbidden.getCode()).isEqualTo(403);
-        assertThat(forbidden.getMessageKey()).isEqualTo(messageKey);
+        assertThat(forbidden.getMessageKey()).isEqualTo(FeatureEnablementActorPolicy.ACTOR_NOT_ALLOWED);
     }
 
     /** privacy-admin group に所属させた有効な管理者（NF07 の行為者。{@code FeatureSignOffBundleH2Test} と同じ形）。 */
@@ -329,8 +458,7 @@ class FeatureEnablementServiceH2Test {
         return actor;
     }
 
-    @SuppressWarnings("unused")
-    private Map<String, Object> state(Feature feature) {
+    private Map<String, Object> row(Feature feature) {
         return jdbc.queryForMap("SELECT * FROM t_feature_enablement_state WHERE tenant_id = 'default' AND feature_key = ?",
                 feature.name());
     }

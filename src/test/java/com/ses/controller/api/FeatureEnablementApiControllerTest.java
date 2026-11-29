@@ -37,6 +37,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -95,7 +96,7 @@ class FeatureEnablementApiControllerTest {
     @Test
     void 管理者の一覧は実効値と閉じている理由を返し署名者の氏名は詳細だけに出す() throws Exception {
         fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
-        fixture.openDirectly(Feature.NF04, admin, otherAdmin);
+        fixture.openDirectly(Feature.NF04, admin);
         jdbc.update("UPDATE t_feature_sign_off SET signer_name = ? WHERE tenant_id = 'default' AND kind_code = 'NF04_SRE' "
                 + "AND status = 'CONFIRMED'", SIGNER_NAME);
         Long signOffId = fixture.confirmedId("NF04_SRE");
@@ -118,6 +119,9 @@ class FeatureEnablementApiControllerTest {
         mockMvc.perform(get("/api/feature-enablement/units/NF04").with(as(admin, "管理者")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.unit.key").value("NF04"))
+                .andExpect(jsonPath("$.data.version").value(1))
+                .andExpect(jsonPath("$.data.opened.openedBy").value(admin.userId()))
+                .andExpect(jsonPath("$.data.opened.reason").value("fixture"))
                 .andExpect(jsonPath("$.data.signOffs[0].status").value("CONFIRMED"));
         mockMvc.perform(get("/api/feature-enablement/catalog").with(as(admin, "管理者")))
                 .andExpect(status().isOk())
@@ -151,7 +155,7 @@ class FeatureEnablementApiControllerTest {
         mockMvc.perform(get("/api/feature-enablement/units/NF01").with(as(admin, "管理者")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.closeWarnings").isEmpty());
-        fixture.openDirectly(Feature.NF01_DUAL_CONFIRMATION, admin, otherAdmin);
+        fixture.openDirectly(Feature.NF01_DUAL_CONFIRMATION, admin);
         holder.reload();
         mockMvc.perform(get("/api/feature-enablement/units/NF01").with(as(admin, "管理者")))
                 .andExpect(status().isOk())
@@ -170,26 +174,31 @@ class FeatureEnablementApiControllerTest {
             for (FeatureEnablementActor user : List.of(withoutGroup, withGroup)) {
                 mockMvc.perform(get("/api/feature-enablement/units").with(as(user, role)))
                         .andExpect(status().isForbidden());
-                mockMvc.perform(post("/api/feature-enablement/requests").with(as(user, role)).with(csrf())
+                mockMvc.perform(post("/api/feature-enablement/units/NF03/open-preview").with(as(user, role)).with(csrf()))
+                        .andExpect(status().isForbidden());
+                mockMvc.perform(post("/api/feature-enablement/units/NF03/open").with(as(user, role)).with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"type\":\"OPEN\",\"target\":\"NF03\"}"))
+                                .content(openBody(-1, "0".repeat(64), "試験", true)))
+                        .andExpect(status().isForbidden());
+                mockMvc.perform(post("/api/feature-enablement/units/NF03/close").with(as(user, role)).with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"expectedVersion\":0,\"reason\":\"MANUAL_OTHER\"}"))
                         .andExpect(status().isForbidden());
                 mockMvc.perform(get("/feature-enablement").with(as(user, role))).andExpect(status().isForbidden());
             }
         }
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = 'default' "
-                + "AND target_key = 'NF03'", Long.class)).isZero();
+        assertThat(fixture.state(Feature.NF03)).isEqualTo("CLOSED");
     }
 
     /**
-     * FE-B03（復審 rb-fe-b-656d71b8 の P3-4）: 設定の一覧（{@code GET /settings}）と設定の変更の申請（{@code SETTING_CHANGE}）も、
-     * 営業・HR・マネージャーは group の有無に関わらず 403、CSRF の無い POST は管理者でも 403、未認証は 401。管理者の一覧は 200 で、
-     * 承認した値が portal に効く源かを返す。
+     * FE-B03（復審 rb-fe-b-656d71b8 の P3-4）・ENT-FE-C1: 設定の一覧（{@code GET /settings}）と変更（{@code PUT /settings/{key}}）も、
+     * 営業・HR・マネージャーは group の有無に関わらず 403、CSRF の無い変更は管理者でも 403、未認証は 401。管理者は1名で確かめて変えられ、
+     * 一覧は変えた値が portal に効く源かを返す。
      */
     @Test
-    void 設定の一覧と設定の変更の申請も管理者だけでCSRFが要る() throws Exception {
-        String body = "{\"type\":\"SETTING_CHANGE\",\"target\":\"nf02-customer-portal.visible-since\","
-                + "\"value\":\"2027-04-01T00:00:00+09:00\"}";
+    void 設定の一覧と変更も管理者だけでCSRFが要り管理者1名で確かめて変えられる() throws Exception {
+        String url = "/api/feature-enablement/settings/nf02-customer-portal.visible-since";
+        String body = "{\"expectedVersion\":-1,\"value\":\"2027-04-01T00:00:00+09:00\",\"acknowledged\":true}";
         long copiedAdminGroup = copiedAdminGroup();
         for (String role : List.of("営業", "HR", "マネージャー")) {
             FeatureEnablementActor withoutGroup = fixture.user(role);
@@ -199,21 +208,43 @@ class FeatureEnablementApiControllerTest {
             for (FeatureEnablementActor user : List.of(withoutGroup, withGroup)) {
                 mockMvc.perform(get("/api/feature-enablement/settings").with(as(user, role)))
                         .andExpect(status().isForbidden());
-                mockMvc.perform(post("/api/feature-enablement/requests").with(as(user, role)).with(csrf())
+                mockMvc.perform(post(url + "/preview").with(as(user, role)).with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON).content(body))
+                        .andExpect(status().isForbidden());
+                mockMvc.perform(put(url).with(as(user, role)).with(csrf())
                                 .contentType(MediaType.APPLICATION_JSON).content(body))
                         .andExpect(status().isForbidden());
             }
         }
         mockMvc.perform(get("/api/feature-enablement/settings")).andExpect(status().isUnauthorized());
-        mockMvc.perform(post("/api/feature-enablement/requests").with(as(admin, "管理者"))
+        mockMvc.perform(put(url).with(as(admin, "管理者"))
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/feature-enablement/settings").with(as(admin, "管理者")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].key").value("nf02-customer-portal.visible-since"))
+                .andExpect(jsonPath("$.data[0].version").value(-1))
                 .andExpect(jsonPath("$.data[0].effective").value(true));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = 'default' "
-                + "AND request_type = 'SETTING_CHANGE'", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_setting WHERE tenant_id = 'default'",
+                Long.class)).isZero();
+
+        mockMvc.perform(post(url + "/preview").with(as(admin, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.direction").value("WIDEN"))
+                .andExpect(jsonPath("$.data.before").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.after").value("2027-04-01T00:00:00+09:00"));
+        mockMvc.perform(put(url).with(as(admin, "管理者")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(body.replace("\"acknowledged\":true", "\"acknowledged\":false")))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(put(url).with(as(admin, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.version").value(0))
+                .andExpect(jsonPath("$.data.changedBy").value(admin.userId()));
+        mockMvc.perform(put(url).with(as(otherAdmin, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(body.replace("2027-04", "2027-05")))
+                .andExpect(status().isConflict());
     }
 
     @Test
@@ -228,7 +259,7 @@ class FeatureEnablementApiControllerTest {
     @Test
     void 再評価は結果を返すだけで状態を遷移させず1分に1回まで() throws Exception {
         fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
-        fixture.openDirectly(Feature.NF04, admin, otherAdmin);
+        fixture.openDirectly(Feature.NF04, admin);
         jdbc.update("UPDATE t_feature_sign_off SET status = 'REVOKED', ended_by = ?, ended_at = TIMESTAMP "
                 + "'2026-11-23 09:00:00', end_reason = 'TEST' WHERE tenant_id = 'default' AND kind_code = 'NF04_PRIVACY' "
                 + "AND status = 'CONFIRMED'", otherAdmin.userId());
@@ -252,28 +283,97 @@ class FeatureEnablementApiControllerTest {
                 .andExpect(status().isOk());
     }
 
+    /**
+     * ENT-FE-C1: 画面と同じ順序（内容の確認 → 理由と確認の印を付けて実行）で、管理者1名が開ける。内容が変わった・条件が成り立たない時は
+     * 409 で、応答の data に種類と成り立たない条件（業務の言葉の区分）を返す。申請の API は無い。
+     */
     @Test
-    void 申請者本人の承認は403で別の管理者が承認し署名の登録と確認と文書の取得ができる() throws Exception {
-        fixture.confirmedSignOffs(Feature.NF03, SIGNED, EXPIRES);
-        MvcResult requested = mockMvc.perform(post("/api/feature-enablement/requests").with(as(admin, "管理者"))
-                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"type\":\"OPEN\",\"target\":\"NF03\",\"reason\":\"試験\"}"))
+    void 管理者1名が内容を確かめて開き内容の変化と条件の不成立は409で種類と条件を返す() throws Exception {
+        String preview = mockMvc.perform(post("/api/feature-enablement/units/NF03/open-preview").with(as(admin, "管理者"))
+                        .with(csrf()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("PENDING"))
-                .andExpect(jsonPath("$.data.mine").value(true))
-                .andReturn();
-        Number requestId = com.jayway.jsonpath.JsonPath.read(requested.getResponse().getContentAsString(
-                StandardCharsets.UTF_8), "$.data.id");
+                .andExpect(jsonPath("$.data.version").value(-1))
+                .andExpect(jsonPath("$.data.openable").value(true))
+                .andExpect(jsonPath("$.data.allowed").value(true))
+                .andExpect(jsonPath("$.data.evaluation.checks[0].guide").value("master"))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String fingerprint = com.jayway.jsonpath.JsonPath.read(preview, "$.data.operationFingerprint");
+        // 版・理由・印の欠落は 400
+        for (String invalid : List.of(openBody(-1, fingerprint, "", true), openBody(-1, fingerprint, "試験", false),
+                openBody(-2, fingerprint, "試験", true), "{\"operationFingerprint\":\"" + fingerprint
+                        + "\",\"reason\":\"試験\",\"acknowledged\":true}")) {
+            mockMvc.perform(post("/api/feature-enablement/units/NF03/open").with(as(admin, "管理者")).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content(invalid))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(400));
+        }
+        mockMvc.perform(post("/api/feature-enablement/units/NF03/open").with(as(admin, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(openBody(-1, "0".repeat(64), "試験", true)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(409))
+                .andExpect(jsonPath("$.data.kind").value("CONTENT_CHANGED"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("error."))));
+        mockMvc.perform(post("/api/feature-enablement/units/NF03/open").with(as(admin, "管理者"))
+                        .contentType(MediaType.APPLICATION_JSON).content(openBody(-1, fingerprint, "試験", true)))
+                .andExpect(status().isForbidden());
+        assertThat(fixture.state(Feature.NF03)).isEqualTo("CLOSED");
 
-        mockMvc.perform(post("/api/feature-enablement/requests/" + requestId + "/approve").with(as(admin, "管理者"))
-                        .with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0}"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value(403));
-        mockMvc.perform(post("/api/feature-enablement/requests/" + requestId + "/approve").with(as(otherAdmin, "管理者"))
-                        .with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0}"))
-                .andExpect(status().isOk());
+        // 条件の不成立（親が閉じている）は 409 で、成り立たない条件を業務の言葉の区分と一緒に返す
+        String child = mockMvc.perform(post("/api/feature-enablement/units/NF03_CERTIFICATION_PII/open-preview")
+                        .with(as(admin, "管理者")).with(csrf()))
+                .andExpect(jsonPath("$.data.allowed").value(false))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        mockMvc.perform(post("/api/feature-enablement/units/NF03_CERTIFICATION_PII/open").with(as(admin, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(openBody(-1,
+                                com.jayway.jsonpath.JsonPath.read(child, "$.data.operationFingerprint"), "試験", true)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.data.kind").value("CONDITIONS_UNSATISFIED"))
+                .andExpect(jsonPath("$.data.conditions[0].guide").value("parent"))
+                .andExpect(jsonPath("$.data.conditions[0].guideUnit").value("NF03"));
+
+        mockMvc.perform(post("/api/feature-enablement/units/NF03/open").with(as(admin, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(openBody(-1, fingerprint, "試験のため", true)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.state").value("OPEN"))
+                .andExpect(jsonPath("$.data.version").value(0));
         assertThat(fixture.state(Feature.NF03)).isEqualTo("OPEN");
+        mockMvc.perform(post("/api/feature-enablement/units/NF03/open").with(as(otherAdmin, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(openBody(-1, fingerprint, "試験のため", true)))
+                .andExpect(status().isConflict());
 
+        // 閉鎖も版が要る
+        mockMvc.perform(post("/api/feature-enablement/units/NF03/close").with(as(otherAdmin, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"MANUAL_OTHER\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/feature-enablement/units/NF03/close").with(as(otherAdmin, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":9,\"reason\":\"MANUAL_OTHER\"}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/feature-enablement/units/NF03/close").with(as(otherAdmin, "管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":0,\"reason\":\"MANUAL_OTHER\"}"))
+                .andExpect(status().isOk());
+        assertThat(fixture.state(Feature.NF03)).isEqualTo("MANUALLY_CLOSED");
+        // 試験の transaction は commit しないので、snapshot を読み直す（本番では commit の後に読み直す）
+        holder.reload();
+        mockMvc.perform(get("/api/feature-enablement/units").with(as(admin, "管理者")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"closedReasonKey\":\"MANUAL_OTHER\"")));
+        mockMvc.perform(get("/api/feature-enablement/events").param("subjectType", "FEATURE").with(as(admin, "管理者")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].reasonKey").value("MANUAL_OTHER"));
+
+        // 申請の API は無い（開く操作は申請を経ない）
+        for (String gone : List.of("/api/feature-enablement/requests", "/api/feature-enablement/requests/1/approve")) {
+            mockMvc.perform(post(gone).with(as(admin, "管理者")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"type\":\"OPEN\",\"target\":\"NF03\",\"expectedVersion\":0}"))
+                    .andExpect(status().isNotFound());
+        }
+        mockMvc.perform(get("/api/feature-enablement/sign-off-extensions").with(as(admin, "管理者")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    void 署名の登録と確認と文書の取得ができる() throws Exception {
         byte[] pdf = "%PDF-1.7\n1 0 obj<<>>endobj\n% api\n%%EOF\n".getBytes(StandardCharsets.US_ASCII);
         MvcResult registered = mockMvc.perform(multipart("/api/feature-enablement/sign-offs")
                         .file(new MockMultipartFile("file", "sre.pdf", "application/pdf", pdf))
@@ -310,6 +410,11 @@ class FeatureEnablementApiControllerTest {
                 .andExpect(jsonPath("$.message").value("署名の文書（PDF）を添付してください"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_sign_off WHERE tenant_id = ?", Integer.class,
                 FeatureEnablementH2Fixture.TENANT)).isEqualTo(before);
+    }
+
+    private static String openBody(int version, String fingerprint, String reason, boolean acknowledged) {
+        return "{\"expectedVersion\":" + version + ",\"operationFingerprint\":\"" + fingerprint + "\",\"reason\":\""
+                + reason + "\",\"acknowledged\":" + acknowledged + "}";
     }
 
     /** 管理者の '*' を誤って複製した group（非管理者に付けても SecurityConfig と isAdminOnlyAction が拒否する）。 */

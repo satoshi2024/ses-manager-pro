@@ -1,8 +1,8 @@
 package com.ses.featureenablement.state;
 
 /**
- * 開放単位の開放状態（{@code t_feature_enablement_state.state}。requirements FE-RQ-002）。「申請中」は未決の申請があることを表す
- * 表示上の状態で、この値ではない。行の無い開放単位は {@link #CLOSED}。
+ * 開放単位の開放状態（{@code t_feature_enablement_state.state}。requirements FE-RQ-002）。行の無い開放単位は
+ * {@link #CLOSED}。
  */
 public enum EnablementState {
 
@@ -22,8 +22,8 @@ public enum EnablementState {
         return this == OPEN || this == OPEN_PENDING_RESTART;
     }
 
-    /** 申請を受け付ける状態か（FE-RQ-002）。 */
-    public boolean requestable() {
+    /** 開く操作を受け付ける状態か（FE-RQ-002）。 */
+    public boolean openable() {
         return this == CLOSED || this == AUTO_CLOSED || this == MANUALLY_CLOSED;
     }
 

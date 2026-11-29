@@ -415,7 +415,7 @@ app:
   # ここの値と環境変数（FEATURE_NF01_ENABLED 等）が効くのは property の源（dev・test。app.feature-enablement.source=properties）
   # だけ。property の源では1機能ずつ環境変数でONにし、切替はアプリ再起動で反映する。真偽値として解釈できない値（例: ture）は
   # 起動失敗になる。
-  # prod は DB の源で、全ての機能を画面「機能の開放」（/feature-enablement。申請と二人の承認）で開閉する。prod の配備の設定に
+  # prod は DB の源で、全ての機能を画面「機能の開放」（/feature-enablement。管理者 1 名）で開閉する。prod の配備の設定に
   # これらの環境変数・設定キーがあると、値に依らず起動を中止する（FeatureEnablementProductionValidator。deploy-runbook §1.0）。
   # 運用手順: .kiro/specs/production-launch/feature-switches.md
   features:
@@ -423,7 +423,7 @@ app:
     nf01:
       enabled: ${FEATURE_NF01_ENABLED:false}
     # NF-01の子: 二者確認（DUAL_CONFIRMATION）の提出・確認・差戻し。NF-01がOFFなら本値に関係なくOFF。
-    # 業務commentを保存するため、Privacy署名（計画 §10・§12 O-8）が確認されていなければ開けない（prod は画面の署名。privacy-sign-off-ref は dev・test の property の源だけ。FE-B01）
+    # privacy-sign-off-ref は条件に使わない（Privacy 署名の参照の検査は 2026-11-29 の D-12 で無くした。prod は従来どおり設定すると起動しない）
     nf01-dual-confirmation:
       enabled: ${FEATURE_NF01_DUAL_CONFIRMATION_ENABLED:false}
       privacy-sign-off-ref: ${FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF:}
@@ -432,7 +432,7 @@ app:
       enabled: ${FEATURE_NF02_ENABLED:false}
     # NF-02の子: 顧客ポータルの問い合わせ（起票・返信・CSAT）。NF-02がOFFなら本値に関係なくOFF。既定はOFF。
     # 初回リリースで開く方針（2026-11-22 利用者決定。feature-switches.md 3.1・3.4）は、prod では task definition の変数ではなく
-    # 画面「機能の開放」の申請と承認で行う（prod の task definition にこの変数を置くと起動を中止する）
+    # 画面「機能の開放」で管理者が行う（prod の task definition にこの変数を置くと起動を中止する）
     nf02-customer-portal:
       enabled: ${FEATURE_NF02_CUSTOMER_PORTAL_ENABLED:false}
       # portalへ出す問い合わせの公開開始時刻（offset付きISO-8601。例: 2027-04-01T00:00:00+09:00）。
