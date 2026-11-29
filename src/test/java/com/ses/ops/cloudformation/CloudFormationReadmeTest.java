@@ -1,0 +1,150 @@
+package com.ses.ops.cloudformation;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static com.ses.ops.cloudformation.CfnTemplate.asMap;
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** 企業の IT が読む手順書（{@code infra/aws/README.md}）が template と食い違わないこと。 */
+class CloudFormationReadmeTest {
+
+    private static final Path README = Path.of("infra", "aws", "README.md");
+
+    @Test
+    void parameterの表はtemplateの全てのparameterを既定まで同じに載せる() throws IOException {
+        for (String name : List.of("00-network", "10-data", "30-app")) {
+            Map<String, String> documented = new LinkedHashMap<>();
+            Matcher row = Pattern.compile("(?m)^\\| `([A-Za-z0-9]+)` \\| ([^|]+) \\| [^|]+ \\|$").matcher(section(name));
+            while (row.find()) {
+                assertThat(documented.put(row.group(1), row.group(2).trim())).as(row.group(1)).isNull();
+            }
+            Map<String, String> expected = new LinkedHashMap<>();
+            CfnTemplate.load(name).section("Parameters").forEach((parameter, value) -> {
+                Object defaultValue = asMap(value).get("Default");
+                expected.put(parameter, defaultValue == null ? "必須" : String.valueOf(defaultValue).isEmpty() ? "空" : "`" + defaultValue + "`");
+            });
+            assertThat(documented).as(name).isEqualTo(expected);
+        }
+        assertThat(CfnTemplate.load("20-registry").section("Parameters")).isEmpty();
+        assertThat(section("20-registry")).contains("parameter はありません");
+    }
+
+    @Test
+    void 秘密の値の表はtemplateの全てのsecretを作り方とkeyまで載せる() throws IOException {
+        CfnStack data = CfnFixtures.data(Map.of());
+        Map<String, String> expected = new LinkedHashMap<>();
+        for (String id : data.template().ofType("AWS::SecretsManager::Secret")) {
+            Map<String, Object> properties = data.properties(id);
+            expected.put(String.valueOf(properties.get("Name")).replace("ses-prod-data/", ""),
+                    properties.containsKey("GenerateSecretString") || properties.containsKey("SecretString") ? "自動" : "人が入れる");
+        }
+        Map<String, String> documented = new LinkedHashMap<>();
+        Matcher row = Pattern.compile("(?m)^\\| `([A-Za-z0-9_/-]+)` \\| (?:\\*\\*)?(自動|人が入れる)[^|]* \\| (`[^|]+`) \\|$").matcher(text());
+        while (row.find()) {
+            documented.put(row.group(1), row.group(2));
+            String id = data.template().ofType("AWS::SecretsManager::Secret").stream()
+                    .filter(each -> String.valueOf(data.properties(each).get("Name")).equals("ses-prod-data/" + row.group(1))).findFirst().orElseThrow();
+            Object generate = data.properties(id).get("GenerateSecretString");
+            if (generate != null) {
+                assertThat(row.group(3)).as(row.group(1)).contains("`" + asMap(generate).get("GenerateStringKey") + "`");
+            }
+        }
+        assertThat(documented).isEqualTo(expected);
+        assertThat(text()).contains("Secrets Manager（17 個と、DB の管理者の 1 個）").contains("自動の 13 個に値があり");
+    }
+
+    @Test
+    void 警報の表は全ての警報の番号を1行ずつ載せる() throws IOException {
+        List<String> documented = new ArrayList<>();
+        Matcher row = Pattern.compile("(?m)^\\| (A[0-9]{2}) \\| [^|]+ \\| [^|]+ \\|$").matcher(text());
+        while (row.find()) {
+            documented.add(row.group(1));
+        }
+        Set<String> expected = new TreeSet<>();
+        Matcher number = Pattern.compile("\\b(A[0-9]{2})\\b(?:-[a-z0-9-]+| in the alarm table)").matcher(CfnTemplate.load("30-app").text());
+        while (number.find()) {
+            expected.add(number.group(1));
+        }
+        assertThat(documented).containsExactlyElementsOf(expected).hasSize(28);
+        assertThat(text()).contains("CloudWatch の警報（" + CfnTemplate.load("30-app").ofType("AWS::CloudWatch::Alarm").size() + " 個）");
+        // 止めている間に鳴らさない警報の範囲
+        CfnStack stopped = CfnFixtures.app(CfnFixtures.steady());
+        Set<String> silent = new TreeSet<>();
+        stopped.template().ofType("AWS::CloudWatch::Alarm").stream().filter(id -> Boolean.FALSE.equals(stopped.properties(id).get("ActionsEnabled")))
+                .forEach(id -> silent.add(String.valueOf(stopped.properties(id).get("AlarmDescription")).substring(4, 7)));
+        assertThat(silent).containsExactly("A13", "A14", "A15", "A16", "A17", "A18");
+    }
+
+    @Test
+    void 変えると作り直しになる物と残る物と作る順番を書いている() throws IOException {
+        String text = text();
+        for (String expected : List.of("Db", "FileSystem", "UploadsAccessPoint", "PrivacyTrustAccessPoint", "DataKey", "SecretsKey", "BackupVault",
+                "AppLogGroup", "GenerateSecretString", "VpcCidr")) {
+            assertThat(chapter("## 6.", "## 7.")).as(expected).contains("`" + expected + "`");
+        }
+        assertThat(text).contains("stack-policy-10-data.json", "stack-policy-20-registry.json", "正常にプロビジョニングされたリソースを保持する",
+                "確認の mail", "削除保護", "--expect-host", "--expect-schema=ses_manager_db", "DbParameterGroupName", "X-Forwarded-Ssl");
+        int previous = -1;
+        for (String heading : List.of("### 3.2 00-network", "### 3.3 10-data", "### 3.4 20-registry", "### 3.5 30-app", "### 3.6 DB を作る",
+                "### 3.7 初回の起動", "### 3.8 初回の準備を終える", "### 3.9 入口の確認", "## 4.", "## 5.", "## 6.", "## 7.", "## 8.", "## 9.",
+                "## 10.", "## 11.", "## 12. 付録A", "## 13. 付録B")) {
+            assertThat(text.indexOf("\n" + heading)).as(heading).isGreaterThan(previous);
+            previous = text.indexOf("\n" + heading);
+        }
+        // 目次の章と本文の章が一致する
+        List<String> contents = new ArrayList<>();
+        Matcher item = Pattern.compile("(?m)^([0-9]+)\\. (.+)$").matcher(chapter("## 目次", "## 1."));
+        while (item.find()) {
+            contents.add(item.group(1) + ". " + item.group(2));
+        }
+        List<String> chapters = new ArrayList<>();
+        Matcher heading = Pattern.compile("(?m)^## ([0-9]+\\. .+)$").matcher(text);
+        while (heading.find()) {
+            chapters.add(heading.group(1));
+        }
+        assertThat(contents).isEqualTo(chapters);
+    }
+
+    /** 手順が触れる出力は、実際に template が出す。 */
+    @Test
+    void 手順が触れる出力はtemplateにある() throws IOException {
+        Set<String> outputs = new TreeSet<>();
+        CloudFormationTemplateTest.templates().forEach(template -> outputs.addAll(template.section("Outputs").keySet()));
+        for (String output : List.of("AlbSubnetCidrs", "NatPublicIps", "DbHost", "DbMasterSecretArn", "AlbDnsName", "JobSecurityGroupId",
+                "ClusterName", "MigratorTaskDefinitionArn", "MigratorNetworkConfiguration", "MigratorLogGroupName", "WafLogGroupName",
+                "DbParameterGroupName", "DbSubnetGroupName", "DbSecurityGroupId", "AppLogGroupName")) {
+            assertThat(text()).contains(output);
+            assertThat(outputs).contains(output);
+        }
+        assertThat(String.valueOf(asMap(CfnFixtures.app(CfnFixtures.steady()).outputs().get("MigratorNetworkConfiguration")).get("Value")))
+                .matches("awsvpcConfiguration=\\{subnets=\\[subnet-[0-9a-f]+,subnet-[0-9a-f]+],securityGroups=\\[sg-[0-9a-f]+],assignPublicIp=DISABLED}");
+    }
+
+    private static String section(String stack) throws IOException {
+        Matcher start = Pattern.compile("(?m)^### 4\\.[0-9] " + Pattern.quote(stack) + "$").matcher(text());
+        assertThat(start.find()).as(stack).isTrue();
+        Matcher end = Pattern.compile("(?m)^##").matcher(text());
+        return text().substring(start.end(), end.find(start.end()) ? end.start() : text().length());
+    }
+
+    private static String chapter(String from, String to) throws IOException {
+        return text().substring(text().indexOf("\n" + from), text().indexOf("\n" + to));
+    }
+
+    private static String text() throws IOException {
+        return Files.readString(README, StandardCharsets.UTF_8);
+    }
+}
