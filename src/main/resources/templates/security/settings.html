@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html th:lang="${#locale.toLanguageTag()}" data-bs-theme="light" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{security/fragments :: head(#{securitySettings.title})}">
+    <title>自分の安全の設定</title>
+</head>
+<body class="account-security">
+<main class="account-security-card account-security-wide" id="security-settings"
+      th:attr="data-msg-network=#{error.networkError},data-locale=${#locale.toLanguageTag()},
+               data-app-on=#{securitySettings.app.on},data-app-off=#{securitySettings.app.off},
+               data-codes-remaining=#{securitySettings.codes.remaining},data-session-current=#{securitySettings.sessions.current},
+               data-session-revoke=#{securitySettings.sessions.revoke},data-session-last=#{securitySettings.sessions.lastSeen},
+               data-session-unknown=#{securitySettings.sessions.unknownDevice},data-sessions-empty=#{securitySettings.sessions.empty},
+               data-confirm-others=#{securitySettings.sessions.confirmOthers},data-confirm-reissue=#{securitySettings.codes.confirmReissue},
+               data-done-sessions=#{securitySettings.sessions.revoked}">
+    <h1 class="h4 fw-bold mb-3">
+        <i class="bi bi-shield-check me-2" aria-hidden="true"></i><span th:text="#{securitySettings.title}">自分の安全の設定</span>
+    </h1>
+    <div id="security-message" class="small text-danger mb-3" role="alert" aria-live="polite"></div>
+    <div id="security-notice" class="small text-success mb-3" role="status" aria-live="polite"></div>
+    <div id="security-reenroll" class="alert alert-warning small d-none" th:text="#{securitySettings.reenroll}">回復コードを使ってログインしました。スマートフォンを替えた・無くした場合は、認証アプリを登録し直してください。</div>
+
+    <section class="mb-4" aria-labelledby="security-app-title">
+        <h2 class="h6 fw-bold" id="security-app-title" th:text="#{securitySettings.app.title}">認証アプリ</h2>
+        <p class="mb-1" id="security-app-state"></p>
+        <a class="btn btn-outline-primary btn-sm" th:href="@{/mfa/setup}" th:text="#{securitySettings.app.change}">認証アプリを登録し直す</a>
+    </section>
+
+    <section class="mb-4" aria-labelledby="security-codes-title">
+        <h2 class="h6 fw-bold" id="security-codes-title" th:text="#{securitySettings.codes.title}">回復コード</h2>
+        <p class="mb-1" id="security-codes-state"></p>
+        <p class="small text-muted mb-2" th:text="#{securitySettings.codes.description}">認証アプリを使えない時に、1つのコードで1回だけログインできます。作り直すと、前のコードは全て使えなくなります。</p>
+        <button type="button" class="btn btn-outline-primary btn-sm" id="security-codes-reissue" th:text="#{securitySettings.codes.reissue}">回復コードを作り直す</button>
+    </section>
+
+    <section th:replace="~{security/fragments :: recoveryCodes}"></section>
+
+    <section class="mb-3" aria-labelledby="security-sessions-title">
+        <h2 class="h6 fw-bold" id="security-sessions-title" th:text="#{securitySettings.sessions.title}">ログイン中の端末</h2>
+        <ul class="list-group mb-2" id="security-sessions"></ul>
+        <button type="button" class="btn btn-outline-danger btn-sm" id="security-sessions-others" th:text="#{securitySettings.sessions.revokeOthers}">この端末以外を全てログアウトする</button>
+    </section>
+
+    <a class="btn btn-link px-0" href="/" th:text="#{securitySettings.back}">元の画面へ戻る</a>
+</main>
+<footer th:replace="~{security/fragments :: footer}"></footer>
+<dialog th:replace="~{security/fragments :: stepUp}"></dialog>
+<script th:src="@{/js/modules/security-common.js}"></script>
+<script th:src="@{/js/modules/security-settings.js}"></script>
+</body>
+</html>

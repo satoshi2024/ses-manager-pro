@@ -1,42 +1,54 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org"
-      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
-      layout:decorate="~{layout/base}">
-<head>
-    <title>MFA登録 - SES Manager Pro</title>
+<html th:lang="${#locale.toLanguageTag()}" data-bs-theme="light" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{security/fragments :: head(#{mfaSetup.title})}">
+    <title>認証アプリの登録</title>
 </head>
-<body>
-<div layout:fragment="content" class="container-fluid py-4">
-    <div class="row justify-content-center">
-        <div class="col-lg-7 col-xl-6">
-            <div class="card bg-card border-dark shadow-sm">
-                <div class="card-body p-4">
-                    <h2 class="h4 text-light mb-3"><i class="bi bi-shield-lock me-2 text-warning"></i>MFA登録</h2>
-                    <p class="text-muted">認証アプリで下記のsecretを登録し、表示された6桁コードを入力してください。登録完了まで通常画面へは移動できません。</p>
-                    <button id="mfa-setup-button" class="btn btn-primary mb-3">secretを発行</button>
-                    <div id="mfa-setup-result" class="d-none">
-                        <label class="form-label text-muted">Secret</label>
-                        <div id="mfa-secret" class="form-control bg-dark text-light mb-2 user-select-all"></div>
-                        <label class="form-label text-muted">otpauth URI</label>
-                        <textarea id="mfa-uri" class="form-control bg-dark text-light mb-3" rows="3" readonly></textarea>
-                        <div class="input-group mb-3">
-                            <input id="mfa-enable-code" class="form-control bg-dark border-secondary text-light" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6桁コード">
-                            <button id="mfa-enable-button" class="btn btn-success">有効化</button>
-                        </div>
-                    </div>
-                    <div id="mfa-recovery-result" class="alert alert-warning d-none">
-                        <strong>Recovery code（今回だけ表示）</strong>
-                        <div id="mfa-recovery-codes" class="font-monospace mt-2"></div>
-                        <a class="btn btn-warning btn-sm mt-3" href="/">完了して移動</a>
-                    </div>
-                    <div id="mfa-message" class="small text-danger mt-2"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-<th:block layout:fragment="page-js">
-    <script th:src="@{/js/modules/mfa.js}"></script>
-</th:block>
+<body class="account-security">
+<main class="account-security-card" id="mfa-setup"
+      th:attr="data-msg-network=#{error.networkError},data-msg-copied=#{mfaSetup.copied},data-msg-verify-first=#{mfaSetup.verifyFirst}">
+    <h1 class="h4 fw-bold mb-3">
+        <i class="bi bi-shield-lock me-2" aria-hidden="true"></i><span th:text="#{mfaSetup.title}">認証アプリの登録</span>
+    </h1>
+    <ol class="account-security-steps" id="mfa-setup-steps">
+        <li data-step="1" aria-current="step" th:text="#{mfaSetup.step1}">1. アプリを入れる</li>
+        <li data-step="2" th:text="#{mfaSetup.step2}">2. QRコードを読む</li>
+        <li data-step="3" th:text="#{mfaSetup.step3}">3. 6桁を入れる</li>
+        <li data-step="4" th:text="#{mfaSetup.step4}">4. 回復コード</li>
+    </ol>
+    <div id="mfa-message" class="small text-danger mb-3" role="alert" aria-live="polite"></div>
+
+    <section id="mfa-step-1">
+        <p th:text="#{mfaSetup.step1.description}">ログインの時に、パスワードに加えて、スマートフォンの認証アプリが表示する6桁の確認コードを入力します。</p>
+        <p class="small text-muted" th:text="#{mfaSetup.step1.apps}">認証アプリが無い場合は、会社が指定するアプリ（Microsoft Authenticator、Google Authenticator など）を先に入れてください。</p>
+        <button type="button" class="btn btn-primary w-100" id="mfa-setup-button" th:text="#{mfaSetup.start}">アプリの用意ができたので進む</button>
+        <p class="small mt-3 d-none" id="mfa-setup-challenge">
+            <a th:href="@{/mfa/challenge}" th:text="#{mfaSetup.toChallenge}">登録済みの認証アプリで確認する</a>
+        </p>
+    </section>
+
+    <section id="mfa-step-2" class="d-none">
+        <p th:text="#{mfaSetup.step2.description}">認証アプリの「追加」で、このQRコードを読み取ってください。</p>
+        <div id="mfa-qr" class="account-security-qr" role="img" th:aria-label="#{mfaSetup.qr.label}"></div>
+        <details class="mb-3">
+            <summary class="small" th:text="#{mfaSetup.manual.summary}">QRコードを読めない場合（手で入力する）</summary>
+            <p class="small text-muted mt-2 mb-1" th:text="#{mfaSetup.manual.description}">認証アプリの「手動で入力」を選び、次のキーを入力してください（時間ベース）。</p>
+            <div id="mfa-secret" class="account-security-key font-monospace" translate="no"></div>
+            <button type="button" class="btn btn-outline-secondary btn-sm mt-2" id="mfa-secret-copy" th:text="#{mfaSetup.copy}">コピー</button>
+        </details>
+        <form id="mfa-enable-form" novalidate>
+            <label for="mfa-enable-code" class="form-label small" th:text="#{mfaSetup.step3.description}">認証アプリに表示された6桁の確認コードを入力してください。</label>
+            <input id="mfa-enable-code" type="text" class="form-control account-security-code mb-3" inputmode="numeric"
+                   autocomplete="one-time-code" maxlength="7" required>
+            <button type="submit" class="btn btn-primary w-100" id="mfa-enable-button" th:text="#{mfaSetup.confirm}">確認して登録する</button>
+        </form>
+        <p class="small text-muted mt-3 mb-0" th:text="#{mfaSetup.expires}">このQRコードは30分で使えなくなります。確認が終わるまでは、今までの認証アプリがそのまま使えます。</p>
+    </section>
+
+    <section th:replace="~{security/fragments :: recoveryCodes}"></section>
+</main>
+<footer th:replace="~{security/fragments :: footer}"></footer>
+<dialog th:replace="~{security/fragments :: stepUp}"></dialog>
+<script th:src="@{/js/modules/security-common.js}"></script>
+<script th:src="@{/js/modules/mfa.js}"></script>
 </body>
 </html>
