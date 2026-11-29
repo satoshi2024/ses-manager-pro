@@ -44,7 +44,10 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -107,17 +110,58 @@ class EnterpriseSettingsConcurrencyMySqlTest {
     private JdbcTemplate jdbc;
     @TempDir
     Path uploads;
+    /** 試験が変えた表の、元の番号（表 → 行 → 番号）。 */
+    private final Map<String, Map<Long, Long>> originalNumbers = new LinkedHashMap<>();
 
     @BeforeEach
     void setUp() {
         TenantTestSecurity.bindAs(1L, "admin", "default", "管理者");
-        jdbc.update("DELETE FROM m_work_calendar_day");
-        jdbc.update("DELETE FROM m_work_calendar");
+        cleanUp();
     }
 
     @AfterEach
     void tearDown() {
-        TenantTestSecurity.clear();
+        try {
+            cleanUp();
+        } finally {
+            TenantTestSecurity.clear();
+        }
+    }
+
+    /**
+     * この試験が作った行を消し、変えた法人の番号を戻す。各 method は自分の transaction で commit するため、消さないと method の順に依る
+     * （例: 自分で作った group が残ると、V210 の group が6件であることの照合が落ちる）。
+     */
+    private void cleanUp() {
+        jdbc.update("DELETE FROM m_work_calendar_day");
+        jdbc.update("DELETE FROM m_work_calendar");
+        jdbc.update("DELETE FROM t_user_permission_group WHERE user_id IN (SELECT id FROM sys_user WHERE username LIKE 'entui-%')");
+        jdbc.update("DELETE FROM t_user_permission_group WHERE group_id IN "
+                + "(SELECT id FROM m_permission_group WHERE group_key LIKE 'entui-%')");
+        jdbc.update("DELETE FROM m_permission_group WHERE group_key LIKE 'entui-%'");
+        jdbc.update("DELETE FROM sys_user WHERE username LIKE 'entui-%'");
+        jdbc.update("DELETE FROM t_file_security_metadata WHERE stored_name LIKE 'entui%'");
+        jdbc.update("DELETE FROM t_employee_attendance WHERE engineer_id IN (SELECT id FROM t_engineer WHERE full_name LIKE 'ENTUI%')");
+        jdbc.update("DELETE FROM t_leave_request WHERE engineer_id IN (SELECT id FROM t_engineer WHERE full_name LIKE 'ENTUI%')");
+        jdbc.update("DELETE FROM t_engineer WHERE full_name LIKE 'ENTUI%'");
+        jdbc.update("DELETE FROM m_asset WHERE asset_tag LIKE 'ENTUI%'");
+        jdbc.update("DELETE FROM t_document WHERE document_no LIKE 'ENTUI%'");
+        jdbc.update("DELETE FROM m_organization_unit WHERE code LIKE 'ENTUI%'");
+        for (Map.Entry<String, Map<Long, Long>> table : originalNumbers.entrySet()) {
+            table.getValue().forEach((id, number) -> jdbc.update(
+                    "UPDATE " + table.getKey() + " SET legal_entity_id = ? WHERE id = ?", number, id));
+        }
+        originalNumbers.clear();
+    }
+
+    /** 全ての行の番号を消す（前の値は後始末で戻す）。 */
+    private void clearNumbers(String... tables) {
+        for (String table : tables) {
+            Map<Long, Long> numbers = originalNumbers.computeIfAbsent(table, key -> new HashMap<>());
+            jdbc.queryForList("SELECT id, legal_entity_id FROM " + table).forEach(row -> numbers.putIfAbsent(
+                    ((Number) row.get("id")).longValue(), (Long) row.get("legal_entity_id")));
+            jdbc.update("UPDATE " + table + " SET legal_entity_id = NULL");
+        }
     }
 
     @Test
@@ -168,11 +212,7 @@ class EnterpriseSettingsConcurrencyMySqlTest {
 
     @Test
     void 違う法人の番号の同時の割当ては片方だけが通り全ての組織が同じ番号になる() throws Exception {
-        jdbc.update("UPDATE m_organization_unit SET legal_entity_id = NULL");
-        jdbc.update("UPDATE m_cost_center SET legal_entity_id = NULL");
-        for (String table : List.of("m_customer", "t_engineer", "t_project", "t_contract", "t_invoice")) {
-            jdbc.update("UPDATE " + table + " SET legal_entity_id = NULL");
-        }
+        clearNumbers("m_organization_unit", "m_cost_center", "m_customer", "t_engineer", "t_project", "t_contract", "t_invoice");
         jdbc.update("INSERT INTO m_organization_unit (code, name, type, valid_from, status, version, deleted_flag) "
                 + "VALUES (?, '並行の試験', '部', '2026-01-01', '有効', 0, 0)", "ENTUI-" + System.nanoTime());
         LegalEntityAssignmentPreview first = legalEntityService.preview(11L);
@@ -192,10 +232,7 @@ class EnterpriseSettingsConcurrencyMySqlTest {
 
     @Test
     void 監査が書けない時は一括の割当てを丸ごと取り消す() {
-        for (String table : List.of("m_organization_unit", "m_cost_center", "m_customer", "t_engineer", "t_project",
-                "t_contract", "t_invoice")) {
-            jdbc.update("UPDATE " + table + " SET legal_entity_id = NULL");
-        }
+        clearNumbers("m_organization_unit", "m_cost_center", "m_customer", "t_engineer", "t_project", "t_contract", "t_invoice");
         LegalEntityAssignmentPreview preview = legalEntityService.preview(21L);
         assertThat(preview.assignable()).isTrue();
         jdbc.execute("CREATE TRIGGER trg_entui_audit_reject BEFORE INSERT ON t_audit_log FOR EACH ROW "
@@ -317,25 +354,16 @@ class EnterpriseSettingsConcurrencyMySqlTest {
     /** 実 MySQL の方言で、文字の番号・所有法人の列の「別の番号の記録」を数える。 */
     @Test
     void 文書と資産と取込の別の番号の記録を数える() {
-        for (String table : List.of("m_organization_unit", "m_cost_center", "m_customer", "t_engineer", "t_project",
-                "t_contract", "t_invoice")) {
-            jdbc.update("UPDATE " + table + " SET legal_entity_id = NULL");
-        }
+        clearNumbers("m_organization_unit", "m_cost_center", "m_customer", "t_engineer", "t_project", "t_contract", "t_invoice");
         String tag = "ENTUIB-" + System.nanoTime();
         jdbc.update("INSERT INTO m_asset (asset_tag, asset_name, category, owner_company_id) VALUES (?, '資産', 'PC', 7)", tag);
-        jdbc.update("INSERT INTO t_document (tenant_id, legal_entity_id, document_type, direction) "
-                + "VALUES ('default', '7', 'CONTRACT', 'INCOMING')");
-        Long document = jdbc.queryForObject("SELECT MAX(id) FROM t_document", Long.class);
-        try {
-            assertThat(legalEntityService.preview(7L).otherRecords()).as("同じ番号は数えない")
-                    .noneMatch(row -> List.of("ASSET", "DOCUMENT").contains(row.getCategory()));
-            assertThat(legalEntityService.preview(1L).otherRecords())
-                    .anyMatch(row -> "ASSET".equals(row.getCategory()) && row.getRecordCount() == 1L)
-                    .anyMatch(row -> "DOCUMENT".equals(row.getCategory()) && row.getRecordCount() == 1L);
-        } finally {
-            jdbc.update("DELETE FROM m_asset WHERE asset_tag = ?", tag);
-            jdbc.update("DELETE FROM t_document WHERE id = ?", document);
-        }
+        jdbc.update("INSERT INTO t_document (tenant_id, legal_entity_id, document_type, document_no, direction) "
+                + "VALUES ('default', '7', 'CONTRACT', ?, 'INCOMING')", tag);
+        assertThat(legalEntityService.preview(7L).otherRecords()).as("同じ番号は数えない")
+                .noneMatch(row -> List.of("ASSET", "DOCUMENT").contains(row.getCategory()));
+        assertThat(legalEntityService.preview(1L).otherRecords())
+                .anyMatch(row -> "ASSET".equals(row.getCategory()) && row.getRecordCount() == 1L)
+                .anyMatch(row -> "DOCUMENT".equals(row.getCategory()) && row.getRecordCount() == 1L);
     }
 
     /** 休日の設定と休暇: 実 MySQL の方言で、範囲の休暇と計算済みの勤怠を数え、確認が無ければ何も書かない。 */
@@ -353,26 +381,19 @@ class EnterpriseSettingsConcurrencyMySqlTest {
                 engineerId, organizationId);
         jdbc.update("INSERT INTO t_employee_attendance (engineer_id, legal_entity_id, organization_id, work_date, status) "
                 + "VALUES (?, 31, ?, '2027-04-07', '入力中')", engineerId, organizationId);
-        try {
-            for (WorkCalendarCreateRequest request : List.of(
-                    new WorkCalendarCreateRequest("LEGAL_ENTITY", 31L, null, null, "法人", FROM, TO, weekRules(), null, null,
-                            null, null),
-                    new WorkCalendarCreateRequest("ORGANIZATION", null, organizationId, null, "組織", FROM, TO, weekRules(),
-                            null, null, null, null),
-                    new WorkCalendarCreateRequest("ENGINEER", null, null, engineerId, "個人", FROM, TO, weekRules(), null,
-                            null, null, null))) {
-                WorkCalendarSaveResult asked = workCalendarService.create(request);
-                assertThat(asked.isSaved()).as(request.scopeType()).isFalse();
-                assertThat(asked.getApprovedLeaves()).as(request.scopeType()).isEqualTo(1);
-                assertThat(asked.getAttendanceDays()).as(request.scopeType()).isEqualTo(1);
-            }
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM m_work_calendar", Integer.class)).isZero();
-        } finally {
-            jdbc.update("DELETE FROM t_employee_attendance WHERE engineer_id = ?", engineerId);
-            jdbc.update("DELETE FROM t_leave_request WHERE engineer_id = ?", engineerId);
-            jdbc.update("DELETE FROM t_engineer WHERE id = ?", engineerId);
-            jdbc.update("DELETE FROM m_organization_unit WHERE id = ?", organizationId);
+        for (WorkCalendarCreateRequest request : List.of(
+                new WorkCalendarCreateRequest("LEGAL_ENTITY", 31L, null, null, "法人", FROM, TO, weekRules(), null, null,
+                        null, null),
+                new WorkCalendarCreateRequest("ORGANIZATION", null, organizationId, null, "組織", FROM, TO, weekRules(),
+                        null, null, null, null),
+                new WorkCalendarCreateRequest("ENGINEER", null, null, engineerId, "個人", FROM, TO, weekRules(), null,
+                        null, null, null))) {
+            WorkCalendarSaveResult asked = workCalendarService.create(request);
+            assertThat(asked.isSaved()).as(request.scopeType()).isFalse();
+            assertThat(asked.getApprovedLeaves()).as(request.scopeType()).isEqualTo(1);
+            assertThat(asked.getAttendanceDays()).as(request.scopeType()).isEqualTo(1);
         }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM m_work_calendar", Integer.class)).isZero();
     }
 
     @Test
