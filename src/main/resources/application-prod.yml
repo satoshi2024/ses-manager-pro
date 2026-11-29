@@ -80,6 +80,9 @@ app:
       local-login-enabled: ${LOCAL_LOGIN_ENABLED:false}
       break-glass-login-enabled: ${BREAK_GLASS_LOGIN_ENABLED:true}
       require-mfa-assurance: ${OIDC_REQUIRE_MFA_ASSURANCE:true}
+      # IdPのMFA assuranceとして受ける amr／acr の値（application.yml と同じ。両方が空なら起動を拒否する）。
+      accepted-mfa-amr: ${OIDC_ACCEPTED_MFA_AMR:mfa,otp,fido,fido2}
+      accepted-mfa-acr: ${OIDC_ACCEPTED_MFA_ACR:}
       break-glass-usernames: ${BREAK_GLASS_USERNAMES:}
       issuer-uri: ${OIDC_ISSUER_URI:}
       authorization-uri: ${OIDC_AUTHORIZATION_URI:}

@@ -152,6 +152,11 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         if (!oidcProperties.isRequireMfaAssurance()) {
             errors.add("OIDCのMFA assurance claim検証を有効化してください");
         }
+        // 許可値が amr・acr とも空だと、IdPがMFAを確かめたloginも全て保証なしになり、誰もOIDCでログインできない。
+        // bootstrapの間に作る管理者もOIDCでログインするため、bootstrapの起動でも検査する。
+        if (!hasAcceptedValue(oidcProperties.getAcceptedMfaAmr()) && !hasAcceptedValue(oidcProperties.getAcceptedMfaAcr())) {
+            errors.add("OIDCのMFA assurance claimの許可値（OIDC_ACCEPTED_MFA_AMRかOIDC_ACCEPTED_MFA_ACR）を1つ以上設定してください");
+        }
         if (sessionProperties.isAllowUntrackedSessions()) {
             errors.add("本番では未追跡sessionを許可しないでください");
         }
@@ -244,6 +249,11 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         }
         return AdministratorConditionCheck.evaluated(condition, administrators.size(), MIN_OIDC_ADMINISTRATORS,
                 satisfied);
+    }
+
+    /** 空白以外の値を1つでも持つか（カンマの連続・末尾のカンマは空の値として束縛される）。 */
+    private static boolean hasAcceptedValue(Set<String> values) {
+        return values != null && values.stream().anyMatch(StringUtils::hasText);
     }
 
     private static String trimmed(String value) {

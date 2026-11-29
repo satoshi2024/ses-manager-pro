@@ -43,6 +43,11 @@ public class OidcSecurityProperties {
     private Set<String> breakGlassUsernames = new LinkedHashSet<>();
     /** IdP側でMFA assurance claimを要求する。prodではtrueを維持する。 */
     private boolean requireMfaAssurance = true;
+    /**
+     * MFA assuranceとして受ける {@code amr}・{@code acr} の値（環境変数 {@code OIDC_ACCEPTED_MFA_AMR}・{@code OIDC_ACCEPTED_MFA_ACR}。
+     * 指定すると既定の値と置き換わる）。prodは両方に空白以外の値が1つも無ければ起動を拒否する
+     * （{@code ProductionSecurityConfigurationValidator}）。
+     */
     private Set<String> acceptedMfaAmr = new LinkedHashSet<>(Set.of("mfa", "otp", "fido", "fido2"));
     private Set<String> acceptedMfaAcr = new LinkedHashSet<>();
 

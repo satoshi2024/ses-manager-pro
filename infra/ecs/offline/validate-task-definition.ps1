@@ -383,7 +383,7 @@ $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY
   'METRICS_SCRAPER_ENABLED', 'METRICS_SCRAPER_USERNAME', 'PRIVACY_TRUST_KMS_ANCHOR_FILE', 'FREEE_ENABLED', 'CLOUDSIGN_ENABLED',
   'LOCAL_LOGIN_ENABLED', 'OIDC_ENABLED', 'BREAK_GLASS_LOGIN_ENABLED', 'OIDC_REQUIRE_MFA_ASSURANCE', 'MFA_ENABLED',
   'MFA_REQUIRED_FOR_BREAK_GLASS', 'ALLOW_UNTRACKED_SESSIONS', 'AI_EXTERNAL_SEND_ENABLED', 'UPLOAD_BASE_PATH', 'SHUTDOWN_TIMEOUT',
-  'FEATURE_ENABLEMENT_ALLOWED', 'INTEGRATION_HUB_BOUND_TENANT_ID')
+  'FEATURE_ENABLEMENT_ALLOWED', 'INTEGRATION_HUB_BOUND_TENANT_ID', 'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR')
 $visibleKeys = @($mustBeVisible | ForEach-Object { NameKey $_ })
 # BACKUP_QUIESCE_* (deploy-runbook 1.0 rows 31-41) are all judged by value.
 $hidden = @($secretNames | Where-Object { $k = NameKey $_; $visibleKeys -contains $k -or $k.StartsWith('BACKUPQUIESCE') })
@@ -532,6 +532,22 @@ if (((EnvValues 'CLOUDSIGN_ENABLED') | ForEach-Object { $_.ToLowerInvariant() })
 }
 Ok 'no value that deploy-runbook 1.0 forbids'
 
+# The amr / acr claim values that the app accepts as the MFA assurance of the IdP. Both names are optional: unset, the app
+# uses the defaults of application.yml (amr mfa, otp, fido, fido2 and no acr). An empty OIDC_ACCEPTED_MFA_AMR turns the amr
+# values off, so OIDC_ACCEPTED_MFA_ACR must then give one; with neither, nobody could log in and the app refuses to start.
+# Commas alone count as empty. Another spelling is not read by the app (or only on some hosts), so it is refused.
+$mfaClaimNames = @('OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR')
+$mfaClaimKeys = @($mfaClaimNames | ForEach-Object { NameKey $_ })
+$mfaClaimOdd = @($allNames | Where-Object { $mfaClaimKeys -contains (NameKey $_) -and $mfaClaimNames -cnotcontains $_ })
+if ($mfaClaimOdd.Count -gt 0) { Fail ('the accepted MFA claim values must be spelt exactly OIDC_ACCEPTED_MFA_AMR and OIDC_ACCEPTED_MFA_ACR: ' + ($mfaClaimOdd -join ',')) }
+function Test-ClaimValueGiven([string]$name) {
+  @(EnvValues $name | ForEach-Object { $_ -split ',' } | Where-Object { $_.Trim() -ne '' }).Count -gt 0
+}
+if ($envNames -ccontains 'OIDC_ACCEPTED_MFA_AMR' -and -not (Test-ClaimValueGiven 'OIDC_ACCEPTED_MFA_AMR') -and -not (Test-ClaimValueGiven 'OIDC_ACCEPTED_MFA_ACR')) {
+  Fail 'OIDC_ACCEPTED_MFA_AMR is empty and OIDC_ACCEPTED_MFA_ACR gives no value: no OIDC login could carry the MFA assurance and the app refuses to start (deploy-runbook 1.0)'
+}
+Ok 'accepted MFA claim values: defaults, or at least one value given'
+
 # Backup write quiesce (deploy-runbook 1.0 rows 31-41; .kiro/specs/backup-write-quiesce design 12.1-12.3). The app checks the
 # same ranges when it binds them and refuses BACKUP_QUIESCE_ENABLED=false without a change ticket (U-7); checked here so that
 # the definition fails before it is registered. Durations must be written as <number><unit> (ms, s, m, h, d): Spring would
@@ -636,7 +652,7 @@ if ($secretNames -contains 'SPRING_APPLICATION_JSON') {
 $guarded = @('app.scheduling', 'app.security', 'spring.flyway', 'spring.profiles', 'feature', 'app.features',
   'app.importcenter', 'privacy', 'ai', 'server.forwardheadersstrategy', 'integration.hub', 'cloudsign', 'freee',
   'management', 'spring.config', 'spring.main', 'compliance', 'app.upload', 'app.backupquiesce', 'spring.lifecycle',
-  'app.featureenablement')
+  'app.featureenablement', 'oidcacceptedmfaamr', 'oidcacceptedmfaacr')
 # The feature-enablement settings, the master switch included, never come through SPRING_APPLICATION_JSON (deploy-runbook
 # 1.0 row 42): app.feature-enablement.* and the FEATURE_ENABLEMENT_ALLOWED placeholder name in any spelling.
 function Test-EnablementJsonKey([string]$k) {

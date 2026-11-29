@@ -290,6 +290,10 @@ app:
       client-id: ${OIDC_CLIENT_ID:}
       client-secret: ${OIDC_CLIENT_SECRET:}
       require-mfa-assurance: ${OIDC_REQUIRE_MFA_ASSURANCE:true}
+      # IdPのMFA assuranceとして受ける amr／acr の値（カンマ区切り。指定すると既定の値と置き換わる。空はその claim では受けない）。
+      # 既定は OidcSecurityProperties の既定と同じ。IdPが返す値に合わせて変える。prodは両方が空なら起動を拒否する。
+      accepted-mfa-amr: ${OIDC_ACCEPTED_MFA_AMR:mfa,otp,fido,fido2}
+      accepted-mfa-acr: ${OIDC_ACCEPTED_MFA_ACR:}
       break-glass-usernames: ${BREAK_GLASS_USERNAMES:}
     mfa:
       enabled: ${MFA_ENABLED:true}

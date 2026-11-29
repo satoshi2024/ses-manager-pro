@@ -163,6 +163,54 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
         verify(completionLatch, never()).markCompletedIfAbsent();
     }
 
+    // ---------------------------------------------------------------- MFA assurance の許可値
+
+    /**
+     * amr・acr の許可値がどちらも空（空白だけ・カンマだけの束縛結果を含む）なら、誰もOIDCでログインできないため、bootstrap中も完全な検査でも
+     * 起動しない。片方に1つでも値があれば通る。値の強さ（狭めるか）は検査しない。文言に値を出さない。
+     */
+    @Test
+    void MFA_assuranceの許可値がamrもacrも空ならbootstrap中も完全な検査でも起動しない() {
+        stubFreshInstall();
+        String expected = "OIDCのMFA assurance claimの許可値（OIDC_ACCEPTED_MFA_AMRかOIDC_ACCEPTED_MFA_ACR）を1つ以上設定してください";
+        for (Set<String> blank : java.util.Arrays.asList(null, Set.<String>of(), Set.of(""), Set.of("", "  "))) {
+            OidcSecurityProperties bootstrapOidc = productionOidc();
+            bootstrapOidc.setAcceptedMfaAmr(blank);
+            bootstrapOidc.setAcceptedMfaAcr(blank);
+            assertThatThrownBy(validator(bootstrapOidc, bootstrapMode(true))::validate)
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining(expected);
+
+            OidcSecurityProperties fullOidc = productionOidc();
+            stubCompletedBootstrapUsers(fullOidc);
+            fullOidc.setAcceptedMfaAmr(blank);
+            fullOidc.setAcceptedMfaAcr(blank);
+            assertThatThrownBy(validator(fullOidc, bootstrapMode(false))::validate)
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining(expected);
+        }
+        verify(completionLatch, never()).markCompletedIfAbsent();
+    }
+
+    @Test
+    void MFA_assuranceの許可値はamrかacrのどちらかに値があれば起動する() {
+        stubFreshInstall();
+        OidcSecurityProperties acrOnly = productionOidc();
+        stubCompletedBootstrapUsers(acrOnly);
+        acrOnly.setAcceptedMfaAmr(Set.of());
+        acrOnly.setAcceptedMfaAcr(Set.of("http://schemas.openid.net/pape/policies/2007/06/multi-factor"));
+        assertThatCode(validator(acrOnly, bootstrapMode(false))::validate).doesNotThrowAnyException();
+
+        OidcSecurityProperties amrOnly = productionOidc();
+        stubCompletedBootstrapUsers(amrOnly);
+        amrOnly.setAcceptedMfaAmr(Set.of("", "hwk"));
+        amrOnly.setAcceptedMfaAcr(Set.of());
+        assertThatCode(validator(amrOnly, bootstrapMode(false))::validate).doesNotThrowAnyException();
+
+        OidcSecurityProperties bootstrapAcrOnly = productionOidc();
+        bootstrapAcrOnly.setAcceptedMfaAmr(Set.of());
+        bootstrapAcrOnly.setAcceptedMfaAcr(Set.of("urn:example:acr:mfa"));
+        assertThatCode(validator(bootstrapAcrOnly, bootstrapMode(true))::validate).doesNotThrowAnyException();
+    }
+
     // ---------------------------------------------------------------- OIDC管理者の人数
 
     @Test

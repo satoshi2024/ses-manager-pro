@@ -255,6 +255,21 @@ class OidcLoginUserServiceTest {
         assertFalse(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
     }
 
+    /** 許可値に空の値が混ざっても（{@code OIDC_ACCEPTED_MFA_AMR=mfa,} 等）、空の amr を保証と数えない。 */
+    @Test
+    void 許可値に空の値が混ざっても空のamrは保証にならない() {
+        properties.setEnabled(true);
+        properties.setRequireMfaAssurance(true);
+        properties.setAcceptedMfaAmr(new java.util.LinkedHashSet<>(List.of("mfa", "")));
+        when(delegate.loadUser(request))
+                .thenReturn(oidcUser("subject-1", provider.getIssuerUri(), Map.of("amr", List.of("pwd", ""))));
+
+        OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
+                () -> service().loadUser(request));
+
+        assertEquals("oidc_mfa_assurance_missing", exception.getError().getErrorCode());
+    }
+
     /**
      * review rb-recheck-fix-code P3-1: 判定が読むのは ID token と UserInfo を合わせた claim（同じ名前は ID token の値が優先する）。
      * 注釈の記述がこの事実からずれないように固定する。

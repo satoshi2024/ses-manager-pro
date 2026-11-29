@@ -250,6 +250,15 @@ class ProductionTaskDefinitionTemplateTest {
                 .contains("bound-tenant-id: ${INTEGRATION_HUB_BOUND_TENANT_ID:}");
     }
 
+    /** MFA assurance の許可値は任意の項目（既定で足りる時は置かない）ため、雛形には置かない。secret にも置かない。 */
+    @Test
+    void 雛形はMFA_assuranceの許可値を持たない() throws IOException {
+        JsonNode app = appContainer();
+
+        assertThat(names(app.path("environment"))).doesNotContain("OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR");
+        assertThat(names(app.path("secrets"))).doesNotContain("OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR");
+    }
+
     @Test
     void APP_SCHEDULING_ENABLEDはschedulerの条件propertyへ束縛される() {
         SystemEnvironmentPropertySource env = new SystemEnvironmentPropertySource("env",
@@ -271,7 +280,7 @@ class ProductionTaskDefinitionTemplateTest {
                 "BACKUP_QUIESCE_DISABLED_TICKET", "BACKUP_QUIESCE_STARTUP_WAIT_MAX", "SHUTDOWN_TIMEOUT", "APPBACKUPQUIESCE",
                 "app.backupquiesce", "FEATURE_ENABLEMENT_ALLOWED", "APPFEATUREENABLEMENT", "FEATUREENABLEMENT",
                 "app.featureenablement", "app.features", "app.importcenter", "INTEGRATION_HUB_BOUND_TENANT_ID",
-                "INTEGRATIONHUBTOPOLOGYBOUNDTENANTID")) {
+                "INTEGRATIONHUBTOPOLOGYBOUNDTENANTID", "OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR")) {
             assertThat(validator).as("validate-task-definition.ps1 が %s を検査する", name).contains("'" + name + "'");
         }
         assertThat(validator).contains("$legacySwitchKeys").contains("$legacySettingPrefixes")

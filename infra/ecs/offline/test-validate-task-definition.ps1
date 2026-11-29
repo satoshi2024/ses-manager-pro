@@ -313,6 +313,34 @@ try {
   Case 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID (canonical name)' $SteadyOn 'the NF05 deployment tenant must be given only as INTEGRATION_HUB_BOUND_TENANT_ID' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID' 'tenant-a'; $td }
 
+  # ---- accepted MFA claim values OIDC_ACCEPTED_MFA_AMR / OIDC_ACCEPTED_MFA_ACR (both optional; deploy-runbook 1.0)
+  Case 'OIDC_ACCEPTED_MFA_AMR and OIDC_ACCEPTED_MFA_ACR given' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; $app = App $td
+    Set-Env $app 'OIDC_ACCEPTED_MFA_AMR' 'mfa, hwk'
+    Set-Env $app 'OIDC_ACCEPTED_MFA_ACR' 'http://schemas.openid.net/pape/policies/2007/06/multi-factor'; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR empty with OIDC_ACCEPTED_MFA_ACR given' $Initial 'PASS' {
+    $td = New-Initial; $app = App $td; Set-Env $app 'OIDC_ACCEPTED_MFA_AMR' ''; Set-Env $app 'OIDC_ACCEPTED_MFA_ACR' 'urn:example:acr:mfa'; $td }
+  Case 'OIDC_ACCEPTED_MFA_ACR empty with the default amr values' $Initial 'PASS' {
+    $td = New-Initial; Set-Env (App $td) 'OIDC_ACCEPTED_MFA_ACR' ''; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR empty without OIDC_ACCEPTED_MFA_ACR' $Initial 'OIDC_ACCEPTED_MFA_AMR is empty and OIDC_ACCEPTED_MFA_ACR gives no value' {
+    $td = New-Initial; Set-Env (App $td) 'OIDC_ACCEPTED_MFA_AMR' ''; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR and OIDC_ACCEPTED_MFA_ACR both empty' $SteadyOn 'OIDC_ACCEPTED_MFA_AMR is empty and OIDC_ACCEPTED_MFA_ACR gives no value' {
+    $td = New-Steady 'true'; $app = App $td; Set-Env $app 'OIDC_ACCEPTED_MFA_AMR' ''; Set-Env $app 'OIDC_ACCEPTED_MFA_ACR' ' '; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR with commas and spaces only' $Initial 'OIDC_ACCEPTED_MFA_AMR is empty and OIDC_ACCEPTED_MFA_ACR gives no value' {
+    $td = New-Initial; Set-Env (App $td) 'OIDC_ACCEPTED_MFA_AMR' ' , '; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR from the secret store' $Initial 'settings checked by value must be in environment' {
+    $td = New-Initial; Add-Secret (App $td) 'OIDC_ACCEPTED_MFA_AMR'; $td }
+  Case 'OIDC_ACCEPTED_MFA_ACR from the secret store' $SteadyOn 'settings checked by value must be in environment' {
+    $td = New-Steady 'true'; Add-Secret (App $td) 'OIDC_ACCEPTED_MFA_ACR'; $td }
+  Case 'oidc_accepted_mfa_acr in lower case' $Initial 'the accepted MFA claim values must be spelt exactly' {
+    $td = New-Initial; $app = App $td; Set-Env $app 'OIDC_ACCEPTED_MFA_AMR' ''; Set-Env $app 'oidc_accepted_mfa_acr' 'urn:example:acr:mfa'; $td }
+  Case 'APP_SECURITY_OIDC_ACCEPTED_MFA_AMR (canonical name)' $Initial 'guarded property trees must use the short names' {
+    $td = New-Initial; Set-Env (App $td) 'APP_SECURITY_OIDC_ACCEPTED_MFA_AMR' 'pwd'; $td }
+  Case 'APP_SECURITY_OIDC_ACCEPTEDMFAACR (canonical name)' $SteadyOn 'guarded property trees must use the short names' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'APP_SECURITY_OIDC_ACCEPTEDMFAACR' 'urn:example:acr:any'; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR in the environment SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
+    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"OIDC_ACCEPTED_MFA_AMR":"pwd"}'; $td }
+
   # ---- backup write quiesce (RB-QUIESCE BWQ-007; deploy-runbook 1.0 rows 31-41, backup-write-quiesce design 12.3)
   Case 'actual, backup quiesce emergency stop with a change ticket' $SteadyOn 'PASS' {
     $td = New-Steady 'true'; Set-Env (App $td) 'BACKUP_QUIESCE_ENABLED' 'false'; Set-Env (App $td) 'BACKUP_QUIESCE_DISABLED_TICKET' 'CHG-1234'; $td }

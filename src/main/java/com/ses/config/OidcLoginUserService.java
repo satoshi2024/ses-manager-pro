@@ -134,7 +134,8 @@ public class OidcLoginUserService implements OAuth2UserService<OidcUserRequest, 
     private boolean acceptedMfaClaim(OidcUser oidcUser) {
         java.util.List<String> amr = oidcUser.getClaimAsStringList("amr");
         if (amr != null && properties.getAcceptedMfaAmr() != null
-                && amr.stream().anyMatch(value -> properties.getAcceptedMfaAmr().contains(value))) {
+                && amr.stream().anyMatch(value -> StringUtils.hasText(value)
+                        && properties.getAcceptedMfaAmr().contains(value))) {
             return true;
         }
         String acr = oidcUser.getClaimAsString("acr");
