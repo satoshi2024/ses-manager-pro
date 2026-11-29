@@ -322,6 +322,68 @@ class AdministratorContinuityGuardH2Test {
         assertEquals(AdministratorContinuityGuard.UNVERIFIABLE_MESSAGE_KEY, rejected.getMessageKey());
     }
 
+    /**
+     * ENT-FE-C3b の P2-1: 3つの条件（OIDC の管理者・break-glass の管理者・privacy-admin）は、どれも role が管理者の利用者だけを数える。
+     * 管理者でない利用者の停止で判定を省く根拠なので、実 SQL で固定する（条件が管理者以外も数えるようになれば、判定の省略が漏れになる）。
+     */
+    @Test
+    void 三つの条件はどれも管理者だけを数え管理者でない利用者の停止で変わらない() {
+        linkedAdmin("count-a", PRIVACY_ADMIN_GROUP);
+        linkedAdmin("count-b", PRIVACY_ADMIN_GROUP);
+        breakGlassAdmin(BREAK_GLASS_A);
+        long breakGlass = breakGlassAdmin(BREAK_GLASS_B);
+        long other = linkedAdmin("count-c", PRIVACY_ADMIN_GROUP);
+        java.util.Map<String, Integer> all = counts();
+        assertEquals(java.util.Map.of("OIDC_ADMINISTRATORS", 3, "BREAK_GLASS_ADMINISTRATORS", 2, "PRIVACY_ADMINISTRATORS", 3),
+                all);
+        for (String role : List.of("要員", "営業", "HR", "マネージャー")) {
+            jdbc.update("UPDATE sys_user SET role = ? WHERE id IN (?, ?)", role, other, breakGlass);
+            java.util.Map<String, Integer> active = counts();
+            assertEquals(java.util.Map.of("OIDC_ADMINISTRATORS", 2, "BREAK_GLASS_ADMINISTRATORS", 1,
+                    "PRIVACY_ADMINISTRATORS", 2), active, role + " は OIDC の連携・MFA・privacy-admin の所属があっても数えない");
+            jdbc.update("UPDATE sys_user SET status = 0 WHERE id IN (?, ?)", other, breakGlass);
+            assertEquals(active, counts(), role + " の停止で人数は変わらない");
+            jdbc.update("UPDATE sys_user SET status = 1 WHERE id IN (?, ?)", other, breakGlass);
+        }
+    }
+
+    /** 管理者でない利用者の停止・権限 group の置換は、NF07 の世代の行を lock しない（行も作らない）。管理者の変更は lock する。 */
+    @Test
+    void 世代の行をlockするのは対象に管理者がいる時だけ() {
+        STATE_READER.set(databaseReader(featureStateMapper));
+        jdbc.update("DELETE FROM t_feature_enablement_generation WHERE tenant_id = ?", TENANT);
+        long member = user("rb-guard-h2-sales", "営業");
+        member(member, 2L);
+        assertDoesNotThrow(() -> sysUserService.updateUserStatus(member, 0, authentication()));
+        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(member, Set.of(), authentication()));
+        SysUser created = new SysUser();
+        created.setUsername("rb-guard-h2-created2");
+        created.setPassword("Passw0rd123");
+        created.setRealName("作成");
+        created.setRole("営業");
+        assertDoesNotThrow(() -> sysUserService.createUser(created, authentication()));
+        assertEquals(0, generations(), "管理者を含まない変更は世代の行に触れない");
+
+        long admin = linkedAdmin("lock-a");
+        assertDoesNotThrow(() -> sysUserService.updateUserStatus(admin, 0, authentication()));
+        assertEquals(1, generations(), "管理者の停止は世代の行を lock する（無ければ作る）");
+    }
+
+    private int generations() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_generation WHERE tenant_id = ?", Integer.class,
+                TENANT);
+    }
+
+    @Autowired
+    private List<AdministratorStartupConditions> startupConditions;
+
+    private java.util.Map<String, Integer> counts() {
+        java.util.Map<String, Integer> counts = new java.util.TreeMap<>();
+        startupConditions.forEach(source -> source.checkAdministratorConditions()
+                .forEach(check -> counts.put(check.condition().name(), check.count())));
+        return counts;
+    }
+
     /** NF07 を DB の源で読む部品。 */
     private com.ses.privacy.production.PrivacyEnablementStateReader databaseReader(
             com.ses.mapper.FeatureEnablementStateMapper stateMapper) {

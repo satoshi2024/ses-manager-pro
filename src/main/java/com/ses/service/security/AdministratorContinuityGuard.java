@@ -26,11 +26,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 
@@ -63,8 +62,12 @@ import java.util.stream.Collectors;
  *       メソッドに宣言しても外側の REPEATABLE READ のtransactionへ参加すると無視されるため、実際のtransactionの分離レベルを
  *       実行時に確かめる）。2名の管理者が同時に別々の管理者を無効化しても、後の操作は先のcommitを待ってから数え直す。</li>
  *   <li>{@link #captureLocked} は、変更する利用者の行を呼出側が既にX lockしている経路（要員の削除・退社案件の完了による
- *       連携ユーザーの無効化。NF01のlock計画を変えない）で、追加のlockを取らずに変更前の判定を取る。この経路どうしの
- *       同時の変更は直列化しない（{@link #lockAndCapture} の経路とは対象の行のlockで直列化される）。</li>
+ *       連携ユーザーの無効化。NF01のlock計画を変えない）で、利用者の行のlockを足さずに変更前の判定を取る。この経路どうしの
+ *       同時の変更は利用者の行では直列化しない（{@link #lockAndCapture} の経路とは対象の行のlockで直列化される）。</li>
+ *   <li><b>管理者を含まない変更は判定しない</b>: 3つの条件はどれも管理者だけを数える（実 SQL の試験で固定）。lockした対象に管理者が
+ *       いなければ、判定の源を呼ばない（ENT-FE-C3b の P2-1）。判定の源のうち NF07 の条件は、開放状態を読む前に機能の開放の世代の行をX lock
+ *       する（行が無ければ作る。{@code PrivacyEnablementStateReader}）。管理者を含む変更は、NF07 が開いているかに関わらず本番では常に取り、
+ *       transactionの終わりまで持つ。</li>
  *   <li>同じtransactionで入れ子に呼ばれた場合（利用者の更新から権限groupの再割当）は外側の判定に任せる。</li>
  *   <li><b>拒否</b>: {@link BusinessException}（400。既存の自己lockout防止と同じ）で、どの条件か・変更後の人数・必要な人数を
  *       返す。transactionをrollback-onlyにしてから投げ、rollback後に独立transactionで監査
@@ -135,26 +138,32 @@ public class AdministratorContinuityGuard {
         }
         List<Long> targets = normalizedTargets(targetUserIds);
         requireReadCommitted(operation, targets);
-        Set<Long> locked = lockAdministratorsAndTargets(targets);
+        Map<Long, SysUser> locked = lockAdministratorsAndTargets(targets);
         // lock後の発見（READ_COMMITTED の新しい読取）。lockしていない管理者が増えていれば、その管理者の変更とは
         // 直列化できていないため、lockを途中で足さず（rank順を崩さず）409で止める。
         for (SysUser current : sysUserMapper.selectAdministratorContinuityLockTargets(ADMIN_ROLE, targets)) {
-            if (current != null && current.getId() != null && !locked.contains(current.getId())) {
+            if (current != null && current.getId() != null && !locked.containsKey(current.getId())) {
                 log.info("[admin-continuity] lockの間に管理者が増えたため操作を中断します: operation={} userId={}",
                         operation, current.getId());
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
         }
-        return open(operation, targets);
+        return includesAdministrator(targets, locked) ? open(operation, targets) : openWithoutChecks(operation, targets);
     }
 
     /**
-     * 変更する利用者の行を呼出側が既にX lockしている経路で、追加のlockを取らずに変更前の判定を取る
+     * 変更する利用者の行を呼出側が既にX lockしている経路で、利用者の行のlockを足さずに変更前の判定を取る
      * （要員の削除・退社案件の完了による連携ユーザーの無効化。NF01のlock計画を変えない）。
      *
+     * <p>利用者が管理者でなければ判定しない（{@link Snapshot#inactive}）。3つの条件はどれも管理者だけを数えるため漏れは無く、NF07の世代の行
+     * （{@code PrivacyEnablementStateReader}）を待たない。待つと、所属の行を先に持つ退社の完了と、世代の行を持って所属の行を待つ上長の停止が
+     * 循環待ちになる（ENT-FE-C3b の P2-1）。管理者なら世代の行を取るが、{@link #lockAndCapture} は世代の行より先に全管理者の行をlockするため、
+     * どちらかが利用者の行で待ち、循環しない。</p>
+     *
+     * @param lockedUser 呼出側がX lockして読んだ利用者の行（role はlockの間変わらない）
      * @throws BusinessException 409 起動時条件を確認できない場合
      */
-    public Snapshot captureLocked(String operation, Long lockedUserId) {
+    public Snapshot captureLocked(String operation, SysUser lockedUser) {
         if (!isActive()) {
             return Snapshot.inactive();
         }
@@ -162,7 +171,11 @@ public class AdministratorContinuityGuard {
         if (TransactionSynchronizationManager.hasResource(TRANSACTION_RESOURCE_KEY)) {
             return Snapshot.nested();
         }
-        List<Long> targets = normalizedTargets(lockedUserId == null ? List.of() : List.of(lockedUserId));
+        if (lockedUser != null && !ADMIN_ROLE.equals(lockedUser.getRole())) {
+            return Snapshot.inactive();
+        }
+        List<Long> targets = normalizedTargets(lockedUser == null || lockedUser.getId() == null ? List.of()
+                : List.of(lockedUser.getId()));
         requireReadCommitted(operation, targets);
         return open(operation, targets);
     }
@@ -175,6 +188,11 @@ public class AdministratorContinuityGuard {
      */
     public void verify(Snapshot snapshot) {
         if (snapshot == null || !snapshot.owner()) {
+            return;
+        }
+        if (snapshot.before().isEmpty()) {
+            // 管理者を含まない変更（判定していない）。続く別の操作を入れ子と取り違えないよう、印だけを外す
+            TransactionSynchronizationManager.unbindResourceIfPossible(TRANSACTION_RESOURCE_KEY);
             return;
         }
         try {
@@ -199,7 +217,24 @@ public class AdministratorContinuityGuard {
     }
 
     private Snapshot open(String operation, List<Long> targets) {
-        List<AdministratorConditionCheck> before = evaluateOrReject(operation, targets);
+        return bind(operation, targets, evaluateOrReject(operation, targets));
+    }
+
+    /**
+     * 判定せずに開く（対象に管理者がいない変更・利用者の作成）。3つの条件は管理者だけを数え、対象はlock済みで役割が変わらないため、満たしていた
+     * 条件を割ることが無い（管理者でない利用者を管理者にする変更・管理者の作成は人数を増やすだけ）。同じtransactionの入れ子（権限groupの再割当）は
+     * 外側に任せる。NF07の世代の行をlockしない。
+     */
+    private Snapshot openWithoutChecks(String operation, List<Long> targets) {
+        return bind(operation, targets, List.of());
+    }
+
+    /** 対象（lockした行）に管理者がいるか。行を読めなかった対象は、管理者かもしれないものとして判定する側に倒す。 */
+    private static boolean includesAdministrator(List<Long> targets, Map<Long, SysUser> locked) {
+        return targets.stream().map(locked::get).anyMatch(row -> row == null || ADMIN_ROLE.equals(row.getRole()));
+    }
+
+    private Snapshot bind(String operation, List<Long> targets, List<AdministratorConditionCheck> before) {
         TransactionSynchronizationManager.bindResource(TRANSACTION_RESOURCE_KEY, Boolean.TRUE);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
@@ -211,7 +246,7 @@ public class AdministratorContinuityGuard {
     }
 
     /** 発見した管理者と対象を {@code (tenant_id, id)} 昇順で1行ずつX lockする（lock rank 3 の同rank昇順。NF01 §3.5 規則3）。 */
-    private Set<Long> lockAdministratorsAndTargets(List<Long> targets) {
+    private Map<Long, SysUser> lockAdministratorsAndTargets(List<Long> targets) {
         List<SysUser> ordered = new ArrayList<>();
         for (SysUser candidate : sysUserMapper.selectAdministratorContinuityLockTargets(ADMIN_ROLE, targets)) {
             if (candidate != null && candidate.getId() != null) {
@@ -220,10 +255,10 @@ public class AdministratorContinuityGuard {
         }
         ordered.sort(Comparator.comparing((SysUser user) -> user.getTenantId() == null ? "" : user.getTenantId())
                 .thenComparing(SysUser::getId));
-        Set<Long> locked = new LinkedHashSet<>();
+        Map<Long, SysUser> locked = new LinkedHashMap<>();
         for (SysUser candidate : ordered) {
-            if (locked.add(candidate.getId())) {
-                sysUserMapper.selectByIdForUpdateIncludingDeleted(candidate.getId());
+            if (!locked.containsKey(candidate.getId())) {
+                locked.put(candidate.getId(), sysUserMapper.selectByIdForUpdateIncludingDeleted(candidate.getId()));
             }
         }
         return locked;

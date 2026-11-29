@@ -184,13 +184,13 @@ class EngineerServiceImplTest {
         com.ses.service.security.AdministratorContinuityGuard.Snapshot snapshot =
                 new com.ses.service.security.AdministratorContinuityGuard.Snapshot("ENGINEER_DELETE",
                         java.util.List.of(3L), java.util.List.of(), true);
-        when(guard.captureLocked("ENGINEER_DELETE", 3L)).thenReturn(snapshot);
         doThrow(BusinessException.of(400, "error.user.adminContinuity.oidcAdministrators", 2, 3))
                 .when(guard).verify(snapshot);
         service.setAdministratorContinuityGuard(guard);
         Engineer current = engineerWithLe(1L, 10L, 0);
         SysUser linked = linkedUser(3L, 1);
         linked.setRole("管理者");
+        when(guard.captureLocked("ENGINEER_DELETE", linked)).thenReturn(snapshot);
         when(tenantOwnershipResolver.selectEngineer("default", 1L)).thenReturn(current);
         when(engineerAccountLinkService.findByEngineerId(1L)).thenReturn(link(3L));
         when(sysUserMapper.selectByIdAndTenantForUpdate(3L, "default")).thenReturn(linked);
@@ -203,7 +203,7 @@ class EngineerServiceImplTest {
         assertEquals("error.user.adminContinuity.oidcAdministrators", ex.getMessageKey());
         InOrder order = inOrder(sysUserMapper, guard, authorizationEpochFence);
         order.verify(sysUserMapper).selectByIdAndTenantForUpdate(3L, "default");
-        order.verify(guard).captureLocked("ENGINEER_DELETE", 3L);
+        order.verify(guard).captureLocked("ENGINEER_DELETE", linked);
         order.verify(sysUserMapper).update(isNull(), any());
         order.verify(authorizationEpochFence).advanceIfChanged(AuthorizationEpochAnchor.actor("default", 3L), 1, 0);
         order.verify(guard).verify(snapshot);
