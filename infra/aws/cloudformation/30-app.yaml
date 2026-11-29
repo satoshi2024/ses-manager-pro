@@ -1649,6 +1649,7 @@ Resources:
       Addresses:
         - !Ref MetricsScraperCidr
 
+  # 標本の要求（SampledRequests）は、log の伏せ字が効かず、cookie・認証・query がそのまま見えるため、取らない。
   # 大文字・符号化・「..」の書き方を揃えてから比べる（ALB の規則は書き方の違いを揃えないため、両方で止める）
   WebAcl:
     Type: AWS::WAFv2::WebACL
@@ -1657,7 +1658,7 @@ Resources:
       DefaultAction:
         Allow: {}
       VisibilityConfig:
-        SampledRequestsEnabled: true
+        SampledRequestsEnabled: false
         CloudWatchMetricsEnabled: true
         MetricName: web-acl
       Rules:
@@ -1666,7 +1667,7 @@ Resources:
           Action:
             Block: {}
           VisibilityConfig:
-            SampledRequestsEnabled: true
+            SampledRequestsEnabled: false
             CloudWatchMetricsEnabled: true
             MetricName: deny-external-api
           Statement:
@@ -1687,7 +1688,7 @@ Resources:
           Action:
             Block: {}
           VisibilityConfig:
-            SampledRequestsEnabled: true
+            SampledRequestsEnabled: false
             CloudWatchMetricsEnabled: true
             MetricName: deny-actuator
           Statement: !If
@@ -1740,7 +1741,7 @@ Resources:
             - Block: {}
             - Count: {}
           VisibilityConfig:
-            SampledRequestsEnabled: true
+            SampledRequestsEnabled: false
             CloudWatchMetricsEnabled: true
             MetricName: header-x-forwarded-prefix
           Statement:
@@ -1760,7 +1761,7 @@ Resources:
             - Block: {}
             - Count: {}
           VisibilityConfig:
-            SampledRequestsEnabled: true
+            SampledRequestsEnabled: false
             CloudWatchMetricsEnabled: true
             MetricName: header-x-forwarded-host
           Statement:
@@ -1780,7 +1781,7 @@ Resources:
             - Block: {}
             - Count: {}
           VisibilityConfig:
-            SampledRequestsEnabled: true
+            SampledRequestsEnabled: false
             CloudWatchMetricsEnabled: true
             MetricName: header-forwarded
           Statement:
@@ -1800,7 +1801,7 @@ Resources:
             - Block: {}
             - Count: {}
           VisibilityConfig:
-            SampledRequestsEnabled: true
+            SampledRequestsEnabled: false
             CloudWatchMetricsEnabled: true
             MetricName: header-x-forwarded-ssl
           Statement:
@@ -1818,7 +1819,7 @@ Resources:
           Action:
             Block: {}
           VisibilityConfig:
-            SampledRequestsEnabled: true
+            SampledRequestsEnabled: false
             CloudWatchMetricsEnabled: true
             MetricName: rate-limit
           Statement:

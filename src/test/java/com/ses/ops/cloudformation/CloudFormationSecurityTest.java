@@ -548,6 +548,9 @@ class CloudFormationSecurityTest {
             assertThat(rules.keySet()).containsExactly("deny-external-api", "deny-actuator", "header-x-forwarded-prefix", "header-x-forwarded-host",
                     "header-forwarded", "header-x-forwarded-ssl", "rate-limit");
             assertThat(rules.values()).extracting(rule -> rule.get("Priority")).containsExactly(0, 1, 2, 3, 4, 5, 6);
+            // 標本の要求には伏せ字が効かない（cookie・認証・query がそのまま見える）
+            assertThat(String.valueOf(stack.properties("WebAcl"))).doesNotContain("SampledRequestsEnabled=true");
+            assertThat(asMap(stack.properties("WebAcl").get("VisibilityConfig"))).containsEntry("SampledRequestsEnabled", false);
             assertThat(asMap(rules.get("deny-external-api").get("Action"))).containsKey("Block");
             assertThat(asMap(rules.get("deny-actuator").get("Action"))).containsKey("Block");
             assertThat(asMap(rules.get("rate-limit").get("Action"))).containsKey("Block");
