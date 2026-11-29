@@ -34,7 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
  * </ul>
  * 照会の action は {@code privacy.policy.view}、登録・有効化・取下げは {@code privacy.policy.manage}（どちらも privacy-admin だけが
  * 許可）。公開スイッチが OFF なら {@code FeatureSwitchFilter} と service 層の {@link PrivacyAccessGuard} がどちらも同じ本文の
- * 404を返す。登録・有効化・取下げは D-01・D-02・D-03 の署名と trust anchor の登録が揃うまで、service が存在しない URL と同じ404を
+ * 404を返す。登録・有効化・取下げは trust anchor の登録など技術の条件が揃うまで、service が存在しない URL と同じ404を
  * 返す。
  * 説明照会は policy が未知・未承認・検証不能なら {@code APPROVED_ACTIVE} 以外を返し（fail-closed）、実行認可は付与しない。
  */

@@ -199,13 +199,12 @@ public final class FeatureEnablementCatalog {
     // ---------------------------------------------------------------- 正本
 
     /**
-     * 本番の目録（全 13 件。NF08 は含めない。D-6）。出処の「RB」は {@code deploy-runbook.md}、「FS」は {@code feature-switches.md}、
-     * 「署名表」は RB §1.7 B の「開放単位・副入口ごとの署名種別と開く前に要る事項」の表（行は開放単位の名前）。
+     * 本番の目録（全 13 件。NF08 は含めない。D-6）。出処の「RB」は {@code deploy-runbook.md}、「FS」は {@code feature-switches.md}。
      */
     public static FeatureEnablementCatalog standard() {
         Builder b = new Builder();
 
-        // ENT-FE-C1・C2（requirements §2 の D-12）: NF07 以外は署名を要しない（signOffs を空にすると openUntil は失効なしになる。
+        // ENT-FE-C1〜C3（requirements §2 の D-12）: どの開放単位も署名を要しない（signOffs を空にすると openUntil は失効なしになる。
         // SignOffRequirements.openUntil）。総スイッチ・親と、下の各単位の技術の条件だけで開閉する
         // NF01 本体（requirements §6.1）
         b.unit(Feature.NF01, false, false, false, List.of(), List.of("FS 4.2"));

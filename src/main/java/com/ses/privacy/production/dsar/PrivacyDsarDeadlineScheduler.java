@@ -29,7 +29,7 @@ import java.util.Objects;
  * <p>機能スイッチ {@code NF07_DSAR} が OFF なら何もしない（{@code FeatureSwitchRouteCoverageTest} の gated scheduler）。
  * test profile は {@code app.scheduling.enabled=false} で定期実行そのものが止まる。対象は権限評価の設定 tenant の、期限を追う状態
  * （{@link PrivacyDsarVocabulary#DEADLINE_TRACKED_STATES}）で期限日が「今日 + 通知日数」以内の case。期限日の無い case は
- * 対象にしない（D-06 の期限規則が未設定のまま受け付けた case は、本人確認を記録する時に期限日を補う）。
+ * 対象にしない（回答の日数が未設定のまま受け付けた case は、本人確認を記録する時に期限日を補う）。
  *
  * <p>宛先は {@link PrivacyDsarRecipientResolver}（{@code privacy-admin} group の所属者のうち {@code privacy.dsar.view} を持つ者）で、
  * 管理者 role の全員には送らない。本文は受付番号と期限日だけで、subject 参照・氏名・ticket を入れない。同じ case・期限日・段階

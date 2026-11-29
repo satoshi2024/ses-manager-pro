@@ -54,8 +54,8 @@ import java.util.regex.Pattern;
  *
  * <p>状態遷移（開示請求 ACCESS だけ。訂正・削除・利用停止・異議は A2a の終了の記録だけ）:
  * <ol>
- *   <li>草案（SCOPED → PREVIEWED、{@link #preview}）: D-01・D-06 が有効で、package の最長保存期間（{@code privacy.dsar.package-max-age}）が
- *       設定され、本人確認で適用した D-06 が現在と同じで、範囲 snapshot を DB の値だけで再計算して一致するときだけ作る。
+ *   <li>草案（SCOPED → PREVIEWED、{@link #preview}）: 本人確認の手順書と、package の最長保存期間（開示する資料を保存する期間）が
+ *       設定され、本人確認で適用した手順書が現在と同じで、範囲 snapshot を DB の値だけで再計算して一致するときだけ作る。
  *       {@link PrivacySearchService} で F2 provider を検索し、{@link ThirdPartyRedactor} を通した package（{@link PrivacyExportPackageContent}）を
  *       {@link FileStorageService}（quarantine → scan → published）へ保存し、DRAFT の package 行と検索・要手動確認の
  *       {@code t_privacy_action} 行を書く。作成者は {@code prepared_by} と package の {@code created_by}。期限切れの package しか
@@ -280,7 +280,7 @@ public class PrivacyExportPackageService {
 
     /**
      * 承認者による承認前の草案の確認（{@code GET /api/privacy/dsar/{id}/approve/preview}、{@code privacy.dsar.approve}。review P2-3）。
-     * D-06 の規則で自動交付の値が入った草案を、承認者が値を見たうえで承認できるようにする。条件: case が PREVIEWED（承認待ち）、
+     * 第三者の情報の規則で自動交付の値が入った草案を、承認者が値を見たうえで承認できるようにする。条件: case が PREVIEWED（承認待ち）、
      * 要求の package id と内容 hash が最新の DRAFT と一致し期限内、保存実体の hash と大きさが一致。草案の作成者（request の
      * {@code prepared_by}・package の {@code created_by}）は確認できない（403。承認前に値を見られるのを独立の承認者に限る。作成者は
      * 承認後に専用ダウンロードで取得する）。確認は監査に必須記録する（{@value PrivacyDsarAudit#DRAFT_REVIEWED}）。状態は変えない。
