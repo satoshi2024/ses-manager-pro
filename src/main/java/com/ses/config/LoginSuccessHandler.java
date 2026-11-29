@@ -40,7 +40,7 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
      * 前の認証主体のsessionから引き継いではならない安全状態の属性（review P3-a）。
      * session fixation対策（{@code ChangeSessionIdAuthenticationStrategy}）はsession IDだけを替えて属性を残すため、
      * 同じブラウザでbootstrap session等から別の主体（例: OIDCの管理者）がloginすると、bootstrapの印・MFA検証済み・
-     * 初回パスワード変更要求がそのまま新しい主体へ引き継がれる。loginのたびに消し、必要なものだけを以下で立て直す。
+     * 初回パスワード変更要求・給与の再認証がそのまま新しい主体へ引き継がれる。loginのたびに消し、必要なものだけを以下で立て直す。
      */
     static final java.util.List<String> AUTHENTICATION_SCOPED_ATTRIBUTES = java.util.List.of(
             ProductionBootstrapMode.SESSION_ATTRIBUTE,
@@ -50,7 +50,9 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE,
             PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE,
             // break-glassのincident束縛（break-glass loginでは下のbindSessionで立て直す。W3-09 R2-P3-2）
-            com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE);
+            com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE,
+            // 給与の本人照会の再認証（前の人の再認証で次の人が明細を見られないようにする。ENT-AUTH-A）
+            com.ses.controller.api.MyPayrollApiController.SESSION_REAUTH_AT);
 
     @Override
     public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response,
