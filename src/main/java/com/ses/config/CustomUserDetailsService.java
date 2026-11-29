@@ -7,7 +7,9 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.Collections;
 
@@ -21,28 +23,33 @@ public class CustomUserDetailsService implements UserDetailsService {
     private final SysUserMapper sysUserMapper;
     private final OidcSecurityProperties oidcSecurityProperties;
     private final com.ses.service.security.BreakGlassService breakGlassService;
+    private final LocalPasswordLoginPolicy localPasswordLoginPolicy;
+    private final PasswordEncoder passwordEncoder;
+    /** 照合の前に拒否する時の、時間合わせの照合に使うhash（どの利用者のものでもない。encoderと同じ強度）。 */
+    private final String timingGuardHash;
 
     /**
      * コンストラクタインジェクション
      *
      * @param sysUserMapper ユーザーマッパー
      * @param oidcSecurityProperties OIDC/local login設定
+     * @param localPasswordLoginPolicy パスワードの照合へ進んでよいかの判定
+     * @param passwordEncoder 時間合わせの照合に使うencoder（照合そのものは DaoAuthenticationProvider が行う）
      */
     public CustomUserDetailsService(SysUserMapper sysUserMapper,
                                     OidcSecurityProperties oidcSecurityProperties,
-                                    com.ses.service.security.BreakGlassService breakGlassService) {
+                                    com.ses.service.security.BreakGlassService breakGlassService,
+                                    LocalPasswordLoginPolicy localPasswordLoginPolicy,
+                                    PasswordEncoder passwordEncoder) {
         this.sysUserMapper = sysUserMapper;
         this.oidcSecurityProperties = oidcSecurityProperties;
         this.breakGlassService = breakGlassService;
+        this.localPasswordLoginPolicy = localPasswordLoginPolicy;
+        this.passwordEncoder = passwordEncoder;
+        this.timingGuardHash = passwordEncoder.encode(TIMING_GUARD_INPUT);
     }
 
-    /** 本番初回の期限付きbootstrap mode。slice等で不在なら従来どおり（bootstrap loginを許さない）。 */
-    private ProductionBootstrapMode productionBootstrapMode;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setProductionBootstrapMode(ProductionBootstrapMode productionBootstrapMode) {
-        this.productionBootstrapMode = productionBootstrapMode;
-    }
+    private static final String TIMING_GUARD_INPUT = "ses-login-timing-guard";
 
     /**
      * ユーザー名でユーザー情報を読み込む
@@ -60,25 +67,49 @@ public class CustomUserDetailsService implements UserDetailsService {
         if (sysUser == null) {
             throw new UsernameNotFoundException("ユーザーが見つかりません: " + username);
         }
-        boolean breakGlassLogin = breakGlassService.isLoginAllowed(username);
-        // 本番初回の期限付きbootstrap中だけ、初期管理者adminのlocal loginを許す（他のユーザーは引き続き拒否）。
-        boolean bootstrapLogin = !breakGlassLogin && productionBootstrapMode != null
-                && productionBootstrapMode.isBootstrapLoginAllowed(username, sysUser);
-        if (!oidcSecurityProperties.isLocalLoginEnabled() && !breakGlassLogin && !bootstrapLogin) {
-            // IdP障害時の無制限local fallbackを防ぎ、明示されたbreak-glassだけを残す。
+        boolean breakGlassAllowed = breakGlassService.isLoginAllowed(username);
+        if (!isConfiguredTenant(sysUser)
+                || !localPasswordLoginPolicy.isLoginPermitted(username, sysUser, breakGlassAllowed)) {
+            equalizeTiming();
             // パスワード照合前の拒否なので、LoginFailureHandler は失敗回数に数えない（D-P3-1）。
             throw new LocalLoginDisabledException();
         }
 
-        // ユーザーステータスの確認は LoginUser の isEnabled() で行われます
-
         // ロールをSpring SecurityのGrantedAuthorityにマッピング（ROLE_プレフィックス付き）
         SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + sysUser.getRole());
 
-        return new LoginUser(
+        LoginUser loginUser = LoginUser.forPasswordLogin(
             sysUser,
             Collections.singletonList(authority),
             oidcSecurityProperties.getTenantId()
         );
+        // 無効・lock中の利用者は、DaoAuthenticationProvider が照合の前に拒否する（isEnabled・isAccountNonLocked）
+        if (!loginUser.isEnabled() || !loginUser.isAccountNonLocked()) {
+            equalizeTiming();
+        }
+        return loginUser;
+    }
+
+    /**
+     * 照合の前に拒否する経路でも、照合する経路と同じ回数（1回）だけ encoder の照合を行う（review P2-5）。しないと、BCrypt の時間の
+     * 有無だけで、break-glass の名前・初期管理者・別 tenant・無効・lock 中の口座を外から見分けられる。未知の利用者は
+     * {@code DaoAuthenticationProvider} が同じ目的の照合を1回行うため、ここでは行わない。
+     */
+    private void equalizeTiming() {
+        passwordEncoder.matches(TIMING_GUARD_INPUT, timingGuardHash);
+    }
+
+    /**
+     * 設定の tenant（{@code OIDC_TENANT_ID}）の利用者か。local login の主体の tenant は設定値で束縛するため、行の tenant が違う
+     * 利用者を通すと、別 tenant の利用者が設定の tenant として扱われる（OIDC の主体は行の tenant を持ち、
+     * {@link InternalTenantContextFilter} が設定値との不一致を拒否する）。{@code sys_user.tenant_id} は {@code NOT NULL}（V163。
+     * 既定 {@code default}）のため、空の行は無い。設定が無い構成（prod は起動しない）では照合できないので従来どおり進める。
+     */
+    private boolean isConfiguredTenant(SysUser sysUser) {
+        String configured = oidcSecurityProperties.getTenantId();
+        if (!StringUtils.hasText(configured)) {
+            return true;
+        }
+        return StringUtils.hasText(sysUser.getTenantId()) && configured.trim().equals(sysUser.getTenantId().trim());
     }
 }

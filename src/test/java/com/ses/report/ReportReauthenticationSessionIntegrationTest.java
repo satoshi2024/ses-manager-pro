@@ -159,11 +159,59 @@ class ReportReauthenticationSessionIntegrationTest {
         download(session, auth).andExpect(status().isForbidden());
     }
 
+    /**
+     * ENT-AUTH-A: 再認証のパスワードの失敗を login と同じ失敗回数・lock に数える。再認証は例外で rollback されるため、失敗の記録は別の
+     * transaction で確定する。lock 中はパスワードを照合せず、正しいパスワードでも誤りと同じ応答になる。
+     */
+    @Test
+    void 再認証の失敗はloginと同じ回数でlockしlock中は正しいパスワードも照合しない() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        Authentication auth = auth("lockout-user");
+        when(passwordEncoder.matches(org.mockito.ArgumentMatchers.startsWith("wrong"), anyString())).thenReturn(false);
+
+        int max = com.ses.service.security.AccountLockService.MAX_FAILED;
+        for (int attempt = 1; attempt < max; attempt++) {
+            reauthenticate(session, auth, "wrong-" + attempt).andExpect(status().isForbidden());
+            org.assertj.core.api.Assertions.assertThat(failedCount()).as("rollback されずに数える").isEqualTo(attempt);
+        }
+        // 対照: lock の前は正しいパスワードで通る
+        reauthenticate(session, auth).andExpect(status().isOk());
+
+        String wrong = reauthenticate(session, auth, "wrong-last").andExpect(status().isForbidden())
+                .andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(lockedUntil()).as("login と同じ回数で lock する").isNotNull();
+
+        org.mockito.Mockito.clearInvocations(passwordEncoder);
+        String correct = reauthenticate(new MockHttpSession(), auth).andExpect(status().isForbidden())
+                .andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(correct).as("lock 中は当否を区別できない").isEqualTo(wrong);
+        org.mockito.Mockito.verify(passwordEncoder, org.mockito.Mockito.never()).matches(anyString(), anyString());
+
+        // 対照: lock が解ければ通る
+        jdbc.update("UPDATE sys_user SET locked_until = NULL, failed_count = 0 WHERE id = ?", userId);
+        reauthenticate(session, auth).andExpect(status().isOk());
+    }
+
+    private int failedCount() {
+        Integer count = jdbc.queryForObject("SELECT COALESCE(failed_count, 0) FROM sys_user WHERE id = ?", Integer.class,
+                userId);
+        return count == null ? 0 : count;
+    }
+
+    private LocalDateTime lockedUntil() {
+        return jdbc.queryForObject("SELECT locked_until FROM sys_user WHERE id = ?", LocalDateTime.class, userId);
+    }
+
     private org.springframework.test.web.servlet.ResultActions reauthenticate(MockHttpSession session,
                                                                                Authentication authentication) throws Exception {
+        return reauthenticate(session, authentication, "correct");
+    }
+
+    private org.springframework.test.web.servlet.ResultActions reauthenticate(MockHttpSession session,
+            Authentication authentication, String password) throws Exception {
         return mockMvc.perform(post("/api/management-reports/deliveries/{id}/reauthenticate", deliveryId)
                 .session(session).with(authentication(authentication)).with(csrf())
-                .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"correct\"}"));
+                .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"" + password + "\"}"));
     }
 
     private org.springframework.test.web.servlet.ResultActions download(MockHttpSession session,

@@ -300,6 +300,25 @@ public class ProductionBootstrapMode implements ApplicationRunner {
     }
 
     /**
+     * 本番で、bootstrapの許可（{@link #isBootstrapLoginAllowed}）が無ければlocal loginさせない初期管理者の口座か（ENT-AUTH-A）。
+     * bootstrapの有効・無効に依らず、入力usernameか解決した行のusernameが {@value #BOOTSTRAP_USERNAME}（前後の空白と
+     * 大文字小文字を区別しない）ならtrue。prod以外の {@value #BOOTSTRAP_USERNAME} は通常の利用者なので常にfalse。
+     */
+    public boolean isBootstrapReservedAccount(String username, SysUser user) {
+        return production && (namesBootstrapAccount(username)
+                || user != null && namesBootstrapAccount(user.getUsername()));
+    }
+
+    /**
+     * 初期管理者の名前か（前後の空白と大文字小文字を区別しない。prodかは問わない。{@link LocalPasswordLoginPolicy}）。
+     * {@code equalsIgnoreCase} は使わない: 無点の {@code ı}（U+0131）を {@code I} と同一視し、DBでは別の行になる {@code admın} を
+     * 初期管理者として扱ってしまう（{@link OidcSecurityProperties#isBreakGlassUsername} と同じ。DOC-FINAL review P2-1）。
+     */
+    static boolean namesBootstrapAccount(String username) {
+        return username != null && BOOTSTRAP_USERNAME.equals(username.trim().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    /**
      * bootstrap期間中に、MFA（TOTP）の登録・検証APIを使ってよいか。
      * bootstrap session本人（印が現在の認証主体に結び付いているもの）、またはOIDC等でログインした有効な管理者
      * （break-glass管理者の事前登録）に限る。

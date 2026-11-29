@@ -639,6 +639,63 @@ try {
     Set-Env $app 'OIDC_ACCEPTED_MFA_AMR' 'mfa,otp,fido,fido2,hwk,swk,sms'
     Set-Env $app 'OIDC_ACCEPTED_MFA_ACR' '1,00,urn:example:acr:0,pwd'; $td }
 
+  # ---- persistent sessions and MFA key rotation (ENT-AUTH-A; deploy-runbook 1.0)
+  Case 'PERSISTENT_SESSION_ENABLED=true' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'PERSISTENT_SESSION_ENABLED' 'true'; $td }
+  Case 'PERSISTENT_SESSION_ENABLED=TRUE (upper case)' $Initial 'PASS' {
+    $td = New-Initial; Set-Env (App $td) 'PERSISTENT_SESSION_ENABLED' 'TRUE'; $td }
+  foreach ($disabledSession in @('no', 'off', '0', 'No', 'false ', ' false', 'n', '', 'disabled')) {
+    Case "PERSISTENT_SESSION_ENABLED='$disabledSession'" $SteadyOn 'PERSISTENT_SESSION_ENABLED(=false stops the prod start| must be true when it is given)' {
+      $td = New-Steady 'true'; Set-Env (App $td) 'PERSISTENT_SESSION_ENABLED' $disabledSession; $td }
+  }
+  Case 'persistent_session_enabled=off in lower case' $Initial 'PERSISTENT_SESSION_ENABLED must be true when it is given' {
+    $td = New-Initial; Set-Env (App $td) 'persistent_session_enabled' 'off'; $td }
+  Case 'PERSISTENT_SESSION_ENABLED=false at the first start' $Initial 'PERSISTENT_SESSION_ENABLED=false stops the prod start' {
+    $td = New-Initial; Set-Env (App $td) 'PERSISTENT_SESSION_ENABLED' 'false'; $td }
+  Case 'PERSISTENT_SESSION_ENABLED=FALSE after bootstrap (steady)' $SteadyOn 'PERSISTENT_SESSION_ENABLED=false stops the prod start' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'PERSISTENT_SESSION_ENABLED' 'FALSE'; $td }
+  Case 'PERSISTENT_SESSION_ENABLED=false in the template' @() 'PERSISTENT_SESSION_ENABLED=false stops the prod start' {
+    $td = Read-Template; Set-Env (App $td) 'PERSISTENT_SESSION_ENABLED' 'false'; $td }
+  Case 'PERSISTENT_SESSION_ENABLED from the secret store' $Initial 'settings checked by value must be in environment' {
+    $td = New-Initial; Add-Secret (App $td) 'PERSISTENT_SESSION_ENABLED'; $td }
+  Case 'APP_SECURITY_SESSION_ENABLED (canonical name)' $SteadyOn 'guarded property trees must use the short names' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'APP_SECURITY_SESSION_ENABLED' 'false'; $td }
+  Case 'PERSISTENT_SESSION_ENABLED in the environment SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
+    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"PERSISTENT_SESSION_ENABLED":"false"}'; $td }
+  Case 'MFA key rotation: MFA_KEYRING_V2 in secrets, current version v2' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; $app = App $td; Add-Secret $app 'MFA_KEYRING_V2'; Set-Env $app 'MFA_CURRENT_KEY_VERSION' 'v2'; $td }
+  Case 'MFA key rotation: MFA_KEYRING_V3 in secrets, current version v3' $Initial 'PASS' {
+    $td = New-Initial; $app = App $td; Add-Secret $app 'MFA_KEYRING_V2'; Add-Secret $app 'MFA_KEYRING_V3'
+    Set-Env $app 'MFA_CURRENT_KEY_VERSION' 'v3'; $td }
+  Case 'MFA_KEYRING_V2 in secrets before the switch of the current version' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Add-Secret (App $td) 'MFA_KEYRING_V2'; $td }
+  Case 'MFA_KEYRING_V2 in environment' $Initial 'secrets in environment \(use the secret store\): MFA_KEYRING_V2' {
+    $td = New-Initial; Set-Env (App $td) 'MFA_KEYRING_V2' ('k' * 40); $td }
+  Case 'MFA_KEYRING_V3 in environment' $SteadyOn 'secrets in environment \(use the secret store\): MFA_KEYRING_V3' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'MFA_KEYRING_V3' ('k' * 40); $td }
+  Case 'MFA_KEYRING_V4 in environment (no such setting, still a secret)' $Initial 'names that look like secrets must come from the secret store' {
+    $td = New-Initial; Set-Env (App $td) 'MFA_KEYRING_V4' ('k' * 40); $td }
+  Case 'APP_SECURITY_MFA_KEYRING_V2 in secrets (canonical name)' $SteadyOn 'guarded property trees must use the short names' {
+    $td = New-Steady 'true'; Add-Secret (App $td) 'APP_SECURITY_MFA_KEYRING_V2'; $td }
+  Case 'MFA_KEYRING_V2 in the environment SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
+    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"MFA_KEYRING_V2":"plain-text"}'; $td }
+  Case 'MFA_CURRENT_KEY_VERSION=v2 without MFA_KEYRING_V2' $SteadyOn 'MFA_CURRENT_KEY_VERSION must be v1, v2 or v3 with its key in secrets' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'MFA_CURRENT_KEY_VERSION' 'v2'; $td }
+  Case 'MFA_CURRENT_KEY_VERSION=v3 with MFA_KEYRING_V2 only' $Initial 'MFA_CURRENT_KEY_VERSION must be v1, v2 or v3 with its key in secrets' {
+    $td = New-Initial; $app = App $td; Add-Secret $app 'MFA_KEYRING_V2'; Set-Env $app 'MFA_CURRENT_KEY_VERSION' 'v3'; $td }
+  Case 'MFA_CURRENT_KEY_VERSION=v4 (no key name)' $SteadyOn 'MFA_CURRENT_KEY_VERSION must be v1, v2 or v3 with its key in secrets' {
+    $td = New-Steady 'true'; $app = App $td; Add-Secret $app 'MFA_KEYRING_V2'; Set-Env $app 'MFA_CURRENT_KEY_VERSION' 'v4'; $td }
+  Case 'MFA_CURRENT_KEY_VERSION=V2 (upper case)' $Initial 'MFA_CURRENT_KEY_VERSION must be v1, v2 or v3 with its key in secrets' {
+    $td = New-Initial; $app = App $td; Add-Secret $app 'MFA_KEYRING_V2'; Set-Env $app 'MFA_CURRENT_KEY_VERSION' 'V2'; $td }
+  foreach ($spacedVersion in @(' v2', 'v2 ', ' ', ' v1')) {
+    Case "MFA_CURRENT_KEY_VERSION='$spacedVersion' (space around the value)" $SteadyOn 'MFA_CURRENT_KEY_VERSION must be v1, v2 or v3 with its key in secrets' {
+      $td = New-Steady 'true'; $app = App $td; Add-Secret $app 'MFA_KEYRING_V2'; Set-Env $app 'MFA_CURRENT_KEY_VERSION' $spacedVersion; $td }
+  }
+  Case 'MFA_CURRENT_KEY_VERSION empty (the default v1)' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'MFA_CURRENT_KEY_VERSION' ''; $td }
+  Case 'MFA_CURRENT_KEY_VERSION from the secret store' $SteadyOn 'settings checked by value must be in environment' {
+    $td = New-Steady 'true'; Add-Secret (App $td) 'MFA_CURRENT_KEY_VERSION'; $td }
+
   # ---- backup write quiesce (RB-QUIESCE BWQ-007; deploy-runbook 1.0 rows 31-41, backup-write-quiesce design 12.3)
   Case 'actual, backup quiesce emergency stop with a change ticket' $SteadyOn 'PASS' {
     $td = New-Steady 'true'; Set-Env (App $td) 'BACKUP_QUIESCE_ENABLED' 'false'; Set-Env (App $td) 'BACKUP_QUIESCE_DISABLED_TICKET' 'CHG-1234'; $td }

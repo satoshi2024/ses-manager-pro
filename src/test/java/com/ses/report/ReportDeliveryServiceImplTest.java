@@ -70,6 +70,13 @@ class ReportDeliveryServiceImplTest {
     private DocumentMapper documentMapper;
     private DocumentVersionMapper documentVersionMapper;
     private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
+    private final com.ses.service.security.AccountLockService accountLockService =
+            mock(com.ses.service.security.AccountLockService.class);
+    /** 既定は local login 有効（パスワードが login に使える＝失敗を数える）。 */
+    private final com.ses.config.OidcSecurityProperties oidcSecurityProperties =
+            new com.ses.config.OidcSecurityProperties();
+    private final org.springframework.transaction.PlatformTransactionManager transactionManager =
+            mock(org.springframework.transaction.PlatformTransactionManager.class);
     private ReportReauthenticationGrant reauthenticationGrant;
     private MockHttpServletRequest servletRequest;
     private ReportDeliveryServiceImpl service;
@@ -108,8 +115,11 @@ class ReportDeliveryServiceImplTest {
         servletRequest.setSession(new MockHttpSession());
         service = new ReportDeliveryServiceImpl(runMapper, deliveryMapper, notificationOutboxMapper, userMapper, previewService,
                 snapshotService, documentService, documentRegistrar, deliveryIssueService, archiveService,
-                documentMapper, documentVersionMapper, passwordEncoder,
-                new ObjectMapper(), timezoneResolver, reauthenticationGrant);
+                documentMapper, documentVersionMapper,
+                new com.ses.service.security.PasswordReauthenticationService(passwordEncoder, accountLockService,
+                        new com.ses.config.LocalPasswordLoginPolicy(oidcSecurityProperties),
+                        java.time.Clock.systemDefaultZone()),
+                new ObjectMapper(), timezoneResolver, reauthenticationGrant, transactionManager);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("1", "N/A",
                         List.of(new SimpleGrantedAuthority("ROLE_管理者"))));
@@ -315,17 +325,101 @@ class ReportDeliveryServiceImplTest {
         delivery.setTenantId("default");
         delivery.setRecipientScopeHash("recipient-scope");
         when(deliveryMapper.selectOne(any())).thenReturn(delivery);
+        // 更新は、照合の後の transaction で行を lock して読み直した値に対して行う
+        when(deliveryMapper.selectByIdForReplay("default", 7L)).thenReturn(delivery);
+        SysUser user = new SysUser();
+        user.setId(1L);
+        user.setPassword("encoded");
+        when(userMapper.selectByIdAndTenant(1L, "default")).thenReturn(user);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(passwordEncoder, transactionManager, deliveryMapper);
+        when(passwordEncoder.matches("pass", "encoded")).thenReturn(true);
+
+        service.reauthenticate(7L, "pass", servletRequest);
+
+        // review P2-1: 照合は transaction（接続）を始める前に終える
+        order.verify(passwordEncoder).matches("pass", "encoded");
+        order.verify(transactionManager).getTransaction(any());
+        order.verify(deliveryMapper).selectByIdForReplay("default", 7L);
+        order.verify(transactionManager).commit(any());
+
+        assertThat(delivery.getReauthenticatedAt()).isNotNull();
+        reauthenticationGrant.require(servletRequest, "default", 1L, 7L, "recipient-scope");
+        verify(deliveryMapper).update(eq(delivery), any());
+        verifyNoInteractions(accountLockService);
+    }
+
+    @Test
+    void wrongPasswordIsCountedAsLoginFailureAndDoesNotReauthenticate() {
+        ReportDelivery delivery = new ReportDelivery();
+        delivery.setId(7L);
+        delivery.setRecipientUserId(1L);
+        delivery.setTenantId("default");
+        delivery.setRecipientScopeHash("recipient-scope");
+        when(deliveryMapper.selectOne(any())).thenReturn(delivery);
+        SysUser user = new SysUser();
+        user.setId(1L);
+        user.setTenantId("default");
+        user.setPassword("encoded");
+        when(userMapper.selectByIdAndTenant(1L, "default")).thenReturn(user);
+        when(passwordEncoder.matches("wrong", "encoded")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.reauthenticate(7L, "wrong", servletRequest))
+                .hasMessageContaining("error.managementReport.reauthenticationFailed");
+
+        verify(accountLockService).onLoginFailure(1L, "default");
+        assertThat(delivery.getReauthenticatedAt()).isNull();
+        verify(deliveryMapper, org.mockito.Mockito.never()).update(any(), any());
+        verifyNoInteractions(transactionManager);
+    }
+
+    /** review P2-2: パスワードが login に使えない環境（OIDC だけ）では、誤りを数えない（拒否は従来どおり）。 */
+    @Test
+    void wrongPasswordIsNotCountedWhenThePasswordCannotLogIn() {
+        oidcSecurityProperties.setLocalLoginEnabled(false);
+        ReportDelivery delivery = new ReportDelivery();
+        delivery.setId(7L);
+        delivery.setRecipientUserId(1L);
+        delivery.setTenantId("default");
+        when(deliveryMapper.selectOne(any())).thenReturn(delivery);
+        SysUser user = new SysUser();
+        user.setId(1L);
+        user.setUsername("oidc-user");
+        user.setTenantId("default");
+        user.setPassword("encoded");
+        when(userMapper.selectByIdAndTenant(1L, "default")).thenReturn(user);
+        when(passwordEncoder.matches("wrong", "encoded")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.reauthenticate(7L, "wrong", servletRequest))
+                .hasMessageContaining("error.managementReport.reauthenticationFailed");
+
+        verifyNoInteractions(accountLockService);
+    }
+
+    /** 照合の間に配布の受取人が変わっていたら、再認証を記録しない。 */
+    @Test
+    void reauthenticationIsRefusedWhenTheRecipientChangedDuringTheVerification() {
+        ReportDelivery delivery = new ReportDelivery();
+        delivery.setId(7L);
+        delivery.setRecipientUserId(1L);
+        delivery.setTenantId("default");
+        delivery.setRecipientScopeHash("recipient-scope");
+        when(deliveryMapper.selectOne(any())).thenReturn(delivery);
+        ReportDelivery reassigned = new ReportDelivery();
+        reassigned.setId(7L);
+        reassigned.setRecipientUserId(2L);
+        reassigned.setTenantId("default");
+        when(deliveryMapper.selectByIdForReplay("default", 7L)).thenReturn(reassigned);
         SysUser user = new SysUser();
         user.setId(1L);
         user.setPassword("encoded");
         when(userMapper.selectByIdAndTenant(1L, "default")).thenReturn(user);
         when(passwordEncoder.matches("pass", "encoded")).thenReturn(true);
 
-        service.reauthenticate(7L, "pass", servletRequest);
+        assertThatThrownBy(() -> service.reauthenticate(7L, "pass", servletRequest))
+                .hasMessageContaining("error.managementReport.reauthenticationRequired");
 
-        assertThat(delivery.getReauthenticatedAt()).isNotNull();
-        reauthenticationGrant.require(servletRequest, "default", 1L, 7L, "recipient-scope");
-        verify(deliveryMapper).update(eq(delivery), any());
+        verify(deliveryMapper, org.mockito.Mockito.never()).update(any(), any());
+        verify(transactionManager).rollback(any());
     }
 
     @Test

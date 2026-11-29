@@ -78,6 +78,44 @@ class LoginFailureHandlerUsernameNormalizationTest {
         verify(audit).record("admin", "AUTH", "/login", 401, "BOOTSTRAP_LOGIN_EXPIRED", false);
     }
 
+    /**
+     * 遷移先は要求ごとに決める（handler は singleton）。1件目の処理の途中（例外を session へ保存する時）に2件目のロック拒否を
+     * 割り込ませても、1件目は自分の遷移先になる。
+     */
+    @Test
+    void 同時に処理する失敗の遷移先は要求ごとに決まり混ざらない() throws Exception {
+        LoginFailureHandler handler = new LoginFailureHandler(accountLockService);
+        MockHttpServletResponse interleavedResponse = new MockHttpServletResponse();
+        MockHttpServletRequest first = new MockHttpServletRequest("POST", "/login") {
+            private boolean interleaved;
+
+            @Override
+            public jakarta.servlet.http.HttpSession getSession(boolean create) {
+                if (!interleaved) {
+                    interleaved = true;
+                    try {
+                        handler.onAuthenticationFailure(loginRequest("locked-user"), interleavedResponse,
+                                new LockedException("locked"));
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+                return super.getSession(create);
+            }
+        };
+        first.setParameter("username", "normal-user");
+        MockHttpServletResponse firstResponse = new MockHttpServletResponse();
+
+        BadCredentialsException failure = new BadCredentialsException("bad credentials");
+        handler.onAuthenticationFailure(first, firstResponse, failure);
+
+        org.assertj.core.api.Assertions.assertThat(interleavedResponse.getRedirectedUrl()).isEqualTo("/login?locked");
+        org.assertj.core.api.Assertions.assertThat(firstResponse.getRedirectedUrl()).isEqualTo("/login?error");
+        // 既存の挙動: 失敗の例外は従来どおり session に保存される
+        org.assertj.core.api.Assertions.assertThat(first.getSession().getAttribute(
+                org.springframework.security.web.WebAttributes.AUTHENTICATION_EXCEPTION)).isSameAs(failure);
+    }
+
     private static MockHttpServletRequest loginRequest(String username) {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/login");
         request.setParameter("username", username);
