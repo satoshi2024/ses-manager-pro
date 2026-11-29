@@ -90,7 +90,8 @@ class ProductionTaskDefinitionTemplateTest {
         assertThat(taskDefinition.path("memory").asText()).isEqualTo("6144");
         assertThat(app.path("cpu").asInt()).isEqualTo(1024);
         assertThat(app.path("memory").asInt()).as("app の hard limit（従来の task と同じ 2048）").isEqualTo(2048);
-        assertThat(scanner.path("memory").asInt()).isPositive();
+        assertThat(scanner.path("cpu").asInt()).isEqualTo(1024);
+        assertThat(scanner.path("memory").asInt()).as("ClamAV の文書の推奨（4 GiB）").isEqualTo(4096);
         assertThat(app.path("memory").asInt() + scanner.path("memory").asInt())
                 .as("container の memory の合計は task の memory 以内").isLessThanOrEqualTo(taskDefinition.path("memory").asInt());
         assertThat(scanner.path("image").asText()).as("ClamAV の image も registry digest で固定する").endsWith("@sha256:CLAMAV_IMAGE_DIGEST");
