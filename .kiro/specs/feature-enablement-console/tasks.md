@@ -381,3 +381,14 @@
     - E（画面）: 申請の tab を無くし、一覧・詳細・確認・履歴・設定を業務の言葉にした（`FeatureConditionGuide`。4 言語）。
   - **Automated test:** `FeatureEnablementServiceH2Test`・`FeatureEnablementSettingChangeH2Test`・`FeatureOpenFingerprintTest`・`FeatureConditionGuideTest`・`FeatureEnablementApiControllerTest`・`FeatureEnablementTemplateRenderingTest`・`ComposedMessageKeyCoverageTest` ほか。MySQL は `FeatureEnablementSchemaMySqlTest`（V203 → V204 の移行を含む）・`FeatureEnablementConcurrencyMySqlTest`（shard の一覧は変えない）、browser は `FeatureEnablementScreenBrowserTest`（どちらも書き直して test-compile まで。実行は統括の Runner）。
   - **Demo:** 画面で管理者 1 名が NF03 を開き（理由と確認の印）、別の管理者が閉じ、公開範囲を変える（未実施。Runner の browser の試験と、FE-E05 の staging の Demo で確かめる）。FE-E05・FE-E04 の Demo の手順のうち「申請・承認」「二人で開き直す」は「管理者 1 名が開く」と読む。
+
+- [ ] **ENT-FE-C2 — NF06（データの一括取込）と NF05（外部システム）の署名を無くす**
+  - **依存:** ENT-FE-C1
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14、FE-RQ-008・FE-RQ-010
+  - **Objective:** NF06 の取込元の許可の名単を画面の設定に、NF05 の DG-05 の署名（決定 ID・承認 digest）を「開いた時に残す配備の設定の指紋」に置き換える。設定の変更に理由を必須にする。
+  - **実装（2026-11-29）:**
+    - A（NF06）: 設定 `nf06.import-admission.source-codes`（1〜50 件。小文字・昇順。開いている間は空にできない）。`ImportAdmissionPolicy`（名単の評価と指紋。旧 `ImportAdmissionApproval` の決定 ID・digest・日付・期間は無くした）・`ImportAdmissionSettingSource`（prod は設定、dev・test は property）・`ApprovedSourceImportAdmissionPort`（token は名単の指紋の先頭 16 桁へ束縛し、2 段の間に名単が変われば 403。監査の uri は `sources=<指紋の先頭16桁>`）。鍵・権限・単一法人の条件は変えない。
+    - B（NF05）: `IntegrationHubConfigFingerprint`（正規形 v2。決定 ID を除いた）・`IntegrationHubStoredFingerprints`（開放状態の行の指紋。起動の前の読取りが `nf05-boot.<方向>.config-fingerprint` に写す）。開く操作が指紋を行に残し、操作の指紋にも含める。起動の前の読取りは `t_feature_sign_off` を読まない。決定 ID の様式の検査は無い。CIDR の幅・proxy・mode・送信先・credential・truststore・barrier・法人の検査は残した。確認画面に接続の内容（`IntegrationHubConfigurationItems`）を出し、「この内容で開く」の印を必須にした。
+    - 設定の変更の理由（必須・500 字）を履歴（JSON）・監査（`FEATURE_SETTING_REASON`。長い理由は複数の行）・通知に残す。
+  - **Automated test:** `ImportAdmissionPortTest`・`ImportCenterEnablementConditionsTest`・`IntegrationHubConfigFingerprintTest`・`IntegrationHubEnablementDecisionTest`・`IntegrationHubEnablementBootResolverTest`・`IntegrationHubEnablementConditionsTest`・`IntegrationHubProductionEnablementPolicyTest`・`FeatureEnablementSettingChangeH2Test`・`FeatureEnablementServiceH2Test`・`ApprovalValueReadGuardTest`・`IntegrationHubFlagReadGuardTest` ほか。MySQL は `IntegrationHubEnablementRestartMySqlTest`（配備の設定を変えた再起動で閉じる負例を含む）・`FeatureEnablementConcurrencyMySqlTest`・`ImportValidationRunRealMySqlTest`、browser は `FeatureEnablementScreenBrowserTest`（test-compile まで。実行は統括の Runner）。
+  - **Demo:** 画面で名単を 1 件足して NF06 を開き、NF05 outbound を接続の内容を確かめて開いて再起動で反映し、送信先を変えた再起動で自動で閉じることを見る（未実施）。
