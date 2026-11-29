@@ -12,7 +12,7 @@ param([string]$Filter = '')
 
 $ErrorActionPreference = 'Stop'
 $Validator = (Resolve-Path (Join-Path $PSScriptRoot 'validate-migrator-task-definition.ps1')).Path
-$TemplatePath = (Resolve-Path (Join-Path $PSScriptRoot '..\task-definition.migrator.json')).Path
+$TemplatePath = (Resolve-Path (Join-Path $PSScriptRoot '../task-definition.migrator.json')).Path
 $Self = (Get-Process -Id $PID).Path
 $Utf8 = New-Object System.Text.UTF8Encoding $false
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ('ses-migrator-td-selftest-' + [guid]::NewGuid().ToString('N').Substring(0, 8))

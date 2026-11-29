@@ -17,7 +17,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$TemplatePath = (Resolve-Path (Join-Path $PSScriptRoot '..\task-definition.migrator.json')).Path
+$TemplatePath = (Resolve-Path (Join-Path $PSScriptRoot '../task-definition.migrator.json')).Path
 $TdPath = if ($TaskDefinitionPath) { (Resolve-Path $TaskDefinitionPath).Path } else { $TemplatePath }
 $Container = 'ses-migrator'
 

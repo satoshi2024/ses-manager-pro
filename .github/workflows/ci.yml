@@ -309,5 +309,8 @@ jobs:
       - name: Validate the migrator task definition template
         shell: pwsh
         run: |
+          # pwsh の step は最後の終了 code しか見ないため、1つ目の失敗もここで止める
           ./infra/ecs/offline/test-validate-migrator-task-definition.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template
+          if ($LASTEXITCODE -ne 0) { exit 1 }
