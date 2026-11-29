@@ -17,9 +17,10 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * FE-A01（tasks.md の MySQL の試験。P3-M3 を含む）: 実 MySQL 8.4 の空 DB へ V1 から V203 まで適用し、機能の開放の9表の CHECK・
- * 一意索引・複合 FK と、追記専用の3表（履歴・組の member・延長の記録）の trigger が、二人の承認・二人の確認・1件の枠を DB で
- * 強制することを確かめる。CHECK の違反（3819）は SQLState が HY000 のため {@link MySqlConstraintRejections} で error code と制約名で
+ * FE-A01（tasks.md の MySQL の試験。P3-M3 を含む）・ENT-FE-C1: 実 MySQL 8.4 の空 DB へ V1 から最新まで適用し、機能の開放の9表の
+ * CHECK・一意索引・複合 FK と、追記専用の3表（履歴・組の member・延長の記録）の trigger が、署名の二人の確認・1件の枠・開いた管理者の
+ * 記録を DB で強制することを確かめる。V203 の時点で開いていた行と設定の値の V204 での扱いは、別の database に V203 まで適用した後で
+ * 確かめる。CHECK の違反（3819）は SQLState が HY000 のため {@link MySqlConstraintRejections} で error code と制約名で
  * 判定する。MySQL は CHECK を FK より先に評価するため、CHECK と複合 FK の両方に当たる入力（申請者＝承認者の開放状態等）は CHECK の
  * 名前で拒否される。H2 の上での同じ負例と定義の一致は {@code FeatureEnablementSchemaContractTest} が確かめる。
  */
@@ -47,9 +48,11 @@ class FeatureEnablementSchemaMySqlTest {
     }
 
     @Test
-    void V203まで適用され9表とtrigger6件がある() {
-        assertThat(jdbc.queryForObject("SELECT success FROM flyway_schema_history WHERE version = '203'", Integer.class))
-                .isEqualTo(1);
+    void V204まで適用され9表とtrigger6件がある() {
+        for (String version : new String[]{"203", "204"}) {
+            assertThat(jdbc.queryForObject("SELECT success FROM flyway_schema_history WHERE version = ?", Integer.class,
+                    version)).isEqualTo(1);
+        }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() "
                 + "AND table_name LIKE 't\\_feature\\_%'", Integer.class)).isEqualTo(9);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() "
@@ -57,8 +60,8 @@ class FeatureEnablementSchemaMySqlTest {
     }
 
     /**
-     * review rb-fe-a1 P3-11: MySQL 8.4 の既定（{@code restrict_fk_on_non_standard_key=ON}）の下で V203 を適用でき、3つの複合 FK は
-     * {@code uk_fe_request_actors}（申請の id・申請者・決定者の UNIQUE の全ての列）を参照する。8.0 の image で流す回帰の確認では
+     * review rb-fe-a1 P3-11: MySQL 8.4 の既定（{@code restrict_fk_on_non_standard_key=ON}）の下で V203 を適用でき、複合 FK は
+     * {@code uk_fe_request_actors}（申請の id・申請者・決定者の UNIQUE の全ての列）を参照する。V204 の後に残るのは延長の記録だけ。8.0 の image で流す回帰の確認では
      * 変数が無いため、版が 8.4 以上の時だけ変数を確かめる（skip しない）。
      */
     @Test
@@ -74,7 +77,7 @@ class FeatureEnablementSchemaMySqlTest {
         assertThat(jdbc.queryForList("SELECT constraint_name FROM information_schema.referential_constraints "
                 + "WHERE constraint_schema = DATABASE() AND unique_constraint_name = 'uk_fe_request_actors' "
                 + "ORDER BY constraint_name", String.class))
-                .containsExactly("fk_fe_extension_request", "fk_fe_setting_request", "fk_fe_state_request");
+                .containsExactly("fk_fe_extension_request");
         assertThat(jdbc.queryForObject("SELECT success FROM flyway_schema_history WHERE version = '203'", Integer.class))
                 .isEqualTo(1);
     }
@@ -99,32 +102,90 @@ class FeatureEnablementSchemaMySqlTest {
     }
 
     @Test
-    void 開放状態は申請の行と申請者と承認者が一致しなければならずNF05以外は再起動待ちにできない() {
+    void 開いている行は開いた管理者と時刻が要りNF05以外は再起動待ちにできず申請の行は要らない() {
         String tenant = tenant();
-        long id = approvedRequest(tenant, "NF01", 10, 20);
-        MySqlConstraintRejections.assertRejectedBy(() -> state(tenant, "NF01", "OPEN", id, 10, 10),
+        MySqlConstraintRejections.assertRejectedBy(() -> state(tenant, "NF01", "OPEN", null, true),
                 MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_state_open");
-        MySqlConstraintRejections.assertRejectedBy(() -> state(tenant, "NF01", "OPEN", id, 10, 30),
-                MySqlConstraintRejections.FOREIGN_KEY_VIOLATION, "fk_fe_state_request");
-        MySqlConstraintRejections.assertRejectedBy(() -> state(tenant, "NF01", "OPEN", id, 20, 10),
-                MySqlConstraintRejections.FOREIGN_KEY_VIOLATION, "fk_fe_state_request");
-        long other = approvedRequest(tenant, "NF02", 10, 20);
-        MySqlConstraintRejections.assertRejectedBy(() -> state(tenant, "NF02", "OPEN_PENDING_RESTART", other, 10, 20),
+        MySqlConstraintRejections.assertRejectedBy(() -> state(tenant, "NF01", "OPEN", 10L, false),
+                MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_state_open");
+        MySqlConstraintRejections.assertRejectedBy(() -> state(tenant, "NF02", "OPEN_PENDING_RESTART", 10L, true),
                 MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_state_restart");
-        assertThat(state(tenant, "NF01", "OPEN", id, 10, 20)).isEqualTo(1);
-        long inbound = approvedRequest(tenant, "NF05_INBOUND", 10, 20);
-        assertThat(state(tenant, "NF05_INBOUND", "OPEN_PENDING_RESTART", inbound, 10, 20)).isEqualTo(1);
+        assertThat(state(tenant, "NF01", "OPEN", 10L, true)).isEqualTo(1);
+        assertThat(state(tenant, "NF05_INBOUND", "OPEN_PENDING_RESTART", 10L, true)).isEqualTo(1);
+        MySqlConstraintRejections.assertRejectedBy(() -> state(tenant, "NF01", "OPEN", 20L, true), DUPLICATE, "uk_fe_state");
     }
 
     @Test
-    void 設定の行の申請者と承認者は別人で申請の行と一致しなければならない() {
+    void 設定の行は変えた管理者1名を持ちkeyはCHECKの値だけ() {
         String tenant = tenant();
-        long id = approvedRequest(tenant, "nf02-customer-portal.visible-since", 10, 20);
-        MySqlConstraintRejections.assertRejectedBy(() -> setting(tenant, id, 10, 10),
-                MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_setting_separation");
-        MySqlConstraintRejections.assertRejectedBy(() -> setting(tenant, id, 20, 10),
-                MySqlConstraintRejections.FOREIGN_KEY_VIOLATION, "fk_fe_setting_request");
-        assertThat(setting(tenant, id, 10, 20)).isEqualTo(1);
+        assertThat(setting(tenant, "nf02-customer-portal.visible-since", "2027-04-01T00:00:00+09:00")).isEqualTo(1);
+        assertThat(setting(tenant, "nf06.import-admission.source-codes", "S".repeat(4000))).isEqualTo(1);
+        MySqlConstraintRejections.assertRejectedBy(() -> setting(tenant, "nf02.other", null),
+                MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_setting_key");
+        MySqlConstraintRejections.assertRejectedBy(() -> setting(tenant, "nf02-customer-portal.visible-since", null),
+                DUPLICATE, "uk_fe_setting");
+    }
+
+    /**
+     * ENT-FE-C1: V203 の時点で開いていた行（OPEN・OPEN_PENDING_RESTART）は引き継がず、履歴に {@code AUTO_CLOSED}（{@code SCHEMA_V204}）を
+     * 残して tenant の世代を1つ上げる。閉じている行は履歴を足さない。設定の値・版・変えた管理者と時刻は移る。
+     */
+    @Test
+    void V204は開いていた行を履歴へ残して世代を上げ設定の値を移す() {
+        String database = "ses_fe_v203_" + UUID.randomUUID().toString().substring(0, 8);
+        jdbc.execute("CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        DriverManagerDataSource source = new DriverManagerDataSource(MYSQL.getJdbcUrl().replace(
+                "/ses_feature_enablement_schema", "/" + database), MYSQL.getUsername(), MYSQL.getPassword());
+        JdbcTemplate old = new JdbcTemplate(source);
+        Flyway.configure().dataSource(source).locations("classpath:db/migration").target("203").load().migrate();
+        old.update("INSERT INTO t_feature_enablement_generation (tenant_id, generation, updated_at) VALUES "
+                + "('tenant-a', 7, NOW(6)), ('tenant-b', 3, NOW(6)), ('tenant-c', 5, NOW(6))");
+        for (String[] row : new String[][]{{"tenant-a", "NF04", "OPEN"}, {"tenant-a", "NF05_INBOUND", "OPEN_PENDING_RESTART"},
+                {"tenant-a", "NF10", "AUTO_CLOSED"}, {"tenant-b", "NF01", "OPEN"}}) {
+            old.update("INSERT INTO t_feature_enablement_request (tenant_id, request_type, target_key, status, "
+                    + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at, decided_by, decided_at) "
+                    + "VALUES (?, 'OPEN', ?, 'APPROVED', ?, 'ok', 10, NOW(6), NOW(6), 20, NOW(6))", row[0], row[1],
+                    "0".repeat(64));
+            Long request = old.queryForObject("SELECT MAX(id) FROM t_feature_enablement_request", Long.class);
+            boolean closed = "AUTO_CLOSED".equals(row[2]);
+            old.update("INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, version, open_request_id, "
+                    + "opened_by, approved_by, opened_at, closed_reason, closed_at, updated_at) VALUES (?, ?, ?, 4, ?, 10, 20, "
+                    + "NOW(6), ?, ?, NOW(6))", row[0], row[1], row[2], request, closed ? "PARENT_CLOSED" : null,
+                    closed ? java.time.LocalDateTime.now() : null);
+        }
+        old.update("INSERT INTO t_feature_enablement_request (tenant_id, request_type, target_key, proposed_value, status, "
+                + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at, decided_by, decided_at) "
+                + "VALUES ('tenant-a', 'SETTING_CHANGE', 'nf02-customer-portal.visible-since', '2027-04-01T00:00:00+09:00', "
+                + "'APPROVED', ?, 'ok', 10, NOW(6), NOW(6), 20, NOW(6))", "0".repeat(64));
+        Long settingRequest = old.queryForObject("SELECT MAX(id) FROM t_feature_enablement_request", Long.class);
+        old.update("INSERT INTO t_feature_enablement_setting (tenant_id, setting_key, setting_value, version, request_id, "
+                + "requested_by, approved_by, approved_at) VALUES ('tenant-a', 'nf02-customer-portal.visible-since', "
+                + "'2027-04-01T00:00:00+09:00', 3, ?, 10, 20, '2026-11-20 10:00:00')", settingRequest);
+        long requests = old.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request", Long.class);
+
+        Flyway.configure().dataSource(source).locations("classpath:db/migration").target("204").load().migrate();
+
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_state", Long.class))
+                .as("開放状態の行は引き継がない（行の無い開放単位は CLOSED）").isZero();
+        assertThat(old.queryForList("SELECT CONCAT_WS('|', tenant_id, subject_type, subject_key, event_type, from_state, "
+                + "to_state, reason_code, actor_type, generation) FROM t_feature_enablement_event ORDER BY tenant_id, "
+                + "subject_key", String.class)).containsExactly(
+                "tenant-a|FEATURE|NF04|AUTO_CLOSED|OPEN|AUTO_CLOSED|SCHEMA_V204|SYSTEM|8",
+                "tenant-a|FEATURE|NF05_INBOUND|AUTO_CLOSED|OPEN_PENDING_RESTART|AUTO_CLOSED|SCHEMA_V204|SYSTEM|8",
+                "tenant-b|FEATURE|NF01|AUTO_CLOSED|OPEN|AUTO_CLOSED|SCHEMA_V204|SYSTEM|4");
+        assertThat(old.queryForList("SELECT CONCAT_WS('|', tenant_id, generation) FROM t_feature_enablement_generation "
+                + "ORDER BY tenant_id", String.class)).containsExactly("tenant-a|8", "tenant-b|4", "tenant-c|5");
+        assertThat(old.queryForList("SELECT CONCAT_WS('|', tenant_id, setting_key, setting_value, version, changed_by, "
+                + "DATE_FORMAT(changed_at, '%Y-%m-%d %H:%i:%s')) FROM t_feature_enablement_setting", String.class))
+                .containsExactly("tenant-a|nf02-customer-portal.visible-since|2027-04-01T00:00:00+09:00|3|20|"
+                        + "2026-11-20 10:00:00");
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request", Long.class))
+                .as("申請の行は触らない").isEqualTo(requests);
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() "
+                + "AND table_name LIKE 't\\_feature\\_%'", Integer.class)).as("旧い設定の表を残さない").isEqualTo(9);
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() "
+                + "AND event_object_table LIKE 't\\_feature\\_%'", Integer.class)).isEqualTo(6);
+        jdbc.execute("DROP DATABASE " + database);
     }
 
     @Test
@@ -222,16 +283,15 @@ class FeatureEnablementSchemaMySqlTest {
         return id;
     }
 
-    private static int state(String tenant, String feature, String value, long requestId, long openedBy, long approvedBy) {
-        return jdbc.update("INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, open_request_id, "
-                + "opened_by, approved_by, opened_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(6), NOW(6))", tenant, feature,
-                value, requestId, openedBy, approvedBy);
+    private static int state(String tenant, String feature, String value, Long openedBy, boolean openedAt) {
+        return jdbc.update("INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, opened_by, opened_at, "
+                + "updated_at) VALUES (?, ?, ?, ?, ?, NOW(6))", tenant, feature, value, openedBy,
+                openedAt ? java.time.LocalDateTime.now() : null);
     }
 
-    private static int setting(String tenant, long requestId, long requestedBy, long approvedBy) {
-        return jdbc.update("INSERT INTO t_feature_enablement_setting (tenant_id, setting_key, setting_value, request_id, "
-                + "requested_by, approved_by, approved_at) VALUES (?, 'nf02-customer-portal.visible-since', NULL, ?, ?, ?, "
-                + "NOW(6))", tenant, requestId, requestedBy, approvedBy);
+    private static int setting(String tenant, String key, String value) {
+        return jdbc.update("INSERT INTO t_feature_enablement_setting (tenant_id, setting_key, setting_value, changed_by, "
+                + "changed_at) VALUES (?, ?, ?, 10, NOW(6))", tenant, key, value);
     }
 
     private static long signOff(String tenant, String kind, String status, long registeredBy, Long confirmedBy) {

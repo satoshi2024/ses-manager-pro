@@ -3,7 +3,8 @@
 -- 生成式・主キー・一意 key・索引・CHECK・FK（複合 FK を含む）と、menu・data element の seed を置く（trigger は作らない。
 -- 追記専用の3表の更新・削除は AppendOnlyMapper だけが拒否する）。
 -- 共有H2（DB_CLOSE_DELAY=-1）は context ごとに schema-locations を再実行するため、表・索引・seed とも IF NOT EXISTS・NOT EXISTS で
--- 冪等にする。engineer-schema-h2.sql も同じ定義を持つ。V203 との一致は FeatureEnablementSchemaContractTest が固定する。
+-- 冪等にする。engineer-schema-h2.sql も同じ定義を持つ。開放状態と設定の2表は V204 で作り直した後の定義（V204 は旧い表の DROP・RENAME と
+-- 値の移行を含むため H2 では流さない）。V203 と V204 を重ねた結果との一致は FeatureEnablementSchemaContractTest が固定する。
 CREATE TABLE IF NOT EXISTS t_feature_enablement_generation (
     tenant_id   VARCHAR(100) NOT NULL,
     generation  BIGINT       NOT NULL,
@@ -45,22 +46,24 @@ CREATE TABLE IF NOT EXISTS t_feature_enablement_request (
 CREATE INDEX IF NOT EXISTS idx_fe_request_status ON t_feature_enablement_request (tenant_id, status, expires_at);
 
 CREATE TABLE IF NOT EXISTS t_feature_enablement_state (
-    id                  BIGINT       NOT NULL AUTO_INCREMENT,
-    tenant_id           VARCHAR(100) NOT NULL,
-    feature_key         VARCHAR(64)  NOT NULL,
-    state               VARCHAR(30)  NOT NULL,
-    version             INT          NOT NULL DEFAULT 0,
-    open_request_id     BIGINT       NULL,
-    opened_by           BIGINT       NULL,
-    approved_by         BIGINT       NULL,
-    opened_at           DATETIME(6)  NULL,
-    restart_applied_at  DATETIME(6)  NULL,
-    closed_reason       VARCHAR(64)  NULL,
-    closed_by           BIGINT       NULL,
-    closed_at           DATETIME(6)  NULL,
-    unverifiable_since  DATETIME(6)  NULL,
-    unverifiable_reason VARCHAR(64)  NULL,
-    updated_at          DATETIME(6)  NOT NULL,
+    id                        BIGINT        NOT NULL AUTO_INCREMENT,
+    tenant_id                 VARCHAR(100)  NOT NULL,
+    feature_key               VARCHAR(64)   NOT NULL,
+    state                     VARCHAR(30)   NOT NULL,
+    version                   INT           NOT NULL DEFAULT 0,
+    opened_by                 BIGINT        NULL,
+    opened_at                 DATETIME(6)   NULL,
+    open_reason               VARCHAR(500)  NULL,
+    open_condition_summary    VARCHAR(2000) NULL,
+    config_fingerprint        CHAR(64)      NULL,
+    config_fingerprint_format VARCHAR(64)   NULL,
+    restart_applied_at        DATETIME(6)   NULL,
+    closed_reason             VARCHAR(64)   NULL,
+    closed_by                 BIGINT        NULL,
+    closed_at                 DATETIME(6)   NULL,
+    unverifiable_since        DATETIME(6)   NULL,
+    unverifiable_reason       VARCHAR(64)   NULL,
+    updated_at                DATETIME(6)   NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT uk_fe_state UNIQUE (tenant_id, feature_key),
     CONSTRAINT ck_fe_state_key CHECK (feature_key IN ('NF01', 'NF01_DUAL_CONFIRMATION', 'NF02', 'NF02_CUSTOMER_PORTAL',
@@ -69,33 +72,27 @@ CREATE TABLE IF NOT EXISTS t_feature_enablement_state (
     CONSTRAINT ck_fe_state_value CHECK (state IN ('CLOSED', 'OPEN', 'OPEN_PENDING_RESTART', 'AUTO_CLOSED',
         'MANUALLY_CLOSED')),
     CONSTRAINT ck_fe_state_open CHECK (state NOT IN ('OPEN', 'OPEN_PENDING_RESTART')
-        OR (open_request_id IS NOT NULL AND opened_by IS NOT NULL AND approved_by IS NOT NULL
-            AND opened_by <> approved_by AND opened_at IS NOT NULL)),
+        OR (opened_by IS NOT NULL AND opened_at IS NOT NULL)),
     CONSTRAINT ck_fe_state_restart CHECK (state <> 'OPEN_PENDING_RESTART' OR feature_key IN ('NF05_INBOUND',
         'NF05_OUTBOUND')),
     CONSTRAINT ck_fe_state_closed CHECK (state NOT IN ('AUTO_CLOSED', 'MANUALLY_CLOSED')
         OR (closed_reason IS NOT NULL AND closed_at IS NOT NULL)),
-    CONSTRAINT ck_fe_state_manual CHECK (state <> 'MANUALLY_CLOSED' OR closed_by IS NOT NULL),
-    CONSTRAINT fk_fe_state_request FOREIGN KEY (open_request_id, opened_by, approved_by)
-        REFERENCES t_feature_enablement_request (id, requested_by, decided_by)
+    CONSTRAINT ck_fe_state_manual CHECK (state <> 'MANUALLY_CLOSED' OR closed_by IS NOT NULL)
 );
 
 CREATE TABLE IF NOT EXISTS t_feature_enablement_setting (
-    id            BIGINT       NOT NULL AUTO_INCREMENT,
-    tenant_id     VARCHAR(100) NOT NULL,
-    setting_key   VARCHAR(64)  NOT NULL,
-    setting_value VARCHAR(100) NULL,
-    version       INT          NOT NULL DEFAULT 0,
-    request_id    BIGINT       NOT NULL,
-    requested_by  BIGINT       NOT NULL,
-    approved_by   BIGINT       NOT NULL,
-    approved_at   DATETIME(6)  NOT NULL,
+    id            BIGINT        NOT NULL AUTO_INCREMENT,
+    tenant_id     VARCHAR(100)  NOT NULL,
+    setting_key   VARCHAR(64)   NOT NULL,
+    setting_value VARCHAR(4000) NULL,
+    version       INT           NOT NULL DEFAULT 0,
+    changed_by    BIGINT        NOT NULL,
+    changed_at    DATETIME(6)   NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT uk_fe_setting UNIQUE (tenant_id, setting_key),
-    CONSTRAINT ck_fe_setting_key CHECK (setting_key IN ('nf02-customer-portal.visible-since')),
-    CONSTRAINT ck_fe_setting_separation CHECK (requested_by <> approved_by),
-    CONSTRAINT fk_fe_setting_request FOREIGN KEY (request_id, requested_by, approved_by)
-        REFERENCES t_feature_enablement_request (id, requested_by, decided_by)
+    CONSTRAINT ck_fe_setting_key CHECK (setting_key IN ('nf02-customer-portal.visible-since',
+        'nf06.import-admission.source-codes', 'nf07.dsar.due-days', 'nf07.dsar.package-max-age',
+        'nf07.dsar.identity-rule-ref'))
 );
 
 CREATE TABLE IF NOT EXISTS t_feature_sign_off (
