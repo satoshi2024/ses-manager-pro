@@ -18,13 +18,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * ENT-UI-B P2-1・P2-2・P3-9: 休日の設定の変更が休暇に及ぼす影響。休暇の分数は承認・取消の時に休日の表から計算するため、変わる日に
+ * ENT-UI-B P2-1・P2-2・P3-9・P3-10: 休日の設定の変更が休暇に及ぼす影響。休暇の分数は承認・取消の時に休日の表から計算するため、変わる日に
  * 申請中・承認済みの休暇があれば、登録・有効化・無効化・期間の変更を含めて確認を求め、確認が無ければ何も書かない。全社の表には、
- * 同じ期間の法人の表（お問い合わせの期限はそちらを使う）を示す。期間を延ばした時は足りない日の件数を返す。
+ * 同じ期間の法人の表（お問い合わせの期限はそちらを使う）を示す。期間を延ばした時は足りない日の件数を返し、監査には変えた日の前後を残す。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -173,6 +175,42 @@ class WorkCalendarLeaveImpactH2Test {
                 .path("legalEntityCalendars").asLong()).as("無効の表は使われない").isZero();
     }
 
+    /** P3-10: 変えた日の前後を監査に残す。列の長さを超える件数は、行を分けて全て残す。 */
+    @Test
+    void 変えた日の前後を監査に全て残す() throws Exception {
+        assertThat(days(0, null, MONDAY, MONDAY.plusDays(1)).path("saved").asBoolean()).isTrue();
+
+        List<Map<String, Object>> rows = audits("WORK_CALENDAR_DAYS_CHANGED");
+        assertThat(rows).singleElement().satisfies(row -> {
+            assertThat(String.valueOf(row.get("before_state"))).contains("2027-04-05=通常/480", "2027-04-06=通常/480");
+            assertThat(String.valueOf(row.get("after_state"))).contains("2027-04-05=所定休日", "2027-04-06=所定休日");
+        });
+
+        LocalDate[] many = new LocalDate[60];
+        for (int i = 0; i < many.length; i++) {
+            many[i] = LocalDate.of(2027, 6, 1).plusDays(i);
+        }
+        assertThat(days(1, null, many).path("saved").asBoolean()).isTrue();
+        List<Map<String, Object>> all = audits("WORK_CALENDAR_DAYS_CHANGED");
+        String after = all.stream().map(row -> String.valueOf(row.get("after_state")))
+                .collect(java.util.stream.Collectors.joining(";"));
+        String before = all.stream().map(row -> String.valueOf(row.get("before_state")))
+                .collect(java.util.stream.Collectors.joining(";"));
+        for (LocalDate date : many) {
+            // 土日は既に休日（区分が同じ日は変わった日に入らない）
+            if (date.getDayOfWeek().getValue() <= 5) {
+                assertThat(after).contains(date + "=所定休日");
+                assertThat(before).contains(date + "=通常/480");
+            }
+        }
+        assertThat(all).allSatisfy(row -> {
+            assertThat(String.valueOf(row.get("before_state")).length()).isLessThanOrEqualTo(255);
+            assertThat(String.valueOf(row.get("after_state")).length()).isLessThanOrEqualTo(255);
+        });
+        assertThat(all.stream().skip(1).map(row -> row.get("correlation_id")).distinct())
+                .as("同じ操作の行は同じ相関ID").hasSize(1);
+    }
+
     private JsonNode create(String scope, String target, String from, String to, Boolean confirmed) throws Exception {
         StringBuilder rules = new StringBuilder();
         for (int day = 1; day <= 7; day++) {
@@ -220,5 +258,10 @@ class WorkCalendarLeaveImpactH2Test {
     private long calendars(String where) {
         Long count = jdbc.queryForObject("SELECT COUNT(*) FROM m_work_calendar WHERE " + where, Long.class);
         return count == null ? 0L : count;
+    }
+
+    private List<Map<String, Object>> audits(String code) {
+        return jdbc.queryForList("SELECT before_state, after_state, correlation_id FROM t_audit_log "
+                + "WHERE application_code = ? AND reference_id = ? ORDER BY id", code, legalCalendar);
     }
 }

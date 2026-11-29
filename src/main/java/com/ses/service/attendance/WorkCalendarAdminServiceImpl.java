@@ -93,6 +93,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
     private static final String LEAVE_APPROVED = "承認済";
     private static final String AUDIT_METHOD = "WORK_CAL";
     private static final int AUDIT_STATE_MAX_LENGTH = 255;
+    private static final int AUDIT_DAY_NAME_MAX_LENGTH = 30;
 
     private final WorkCalendarMapper workCalendarMapper;
     private final WorkCalendarDayMapper workCalendarDayMapper;
@@ -383,8 +384,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         patch.setVersion(calendar.getVersion());
         patch.setName(calendar.getName());
         requireUpdated(workCalendarMapper.updateById(patch));
-        LocalDate first = wanted.keySet().iterator().next();
-        audit(auditCode, calendar, impactState(impact), "days=" + wanted.size() + ";first=" + first);
+        auditDays(auditCode, calendar, existing, wanted, impactState(impact));
         return saved(impact, patch.getVersion(), wanted.size());
     }
 
@@ -898,8 +898,46 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
                 + ";status=" + calendar.getStatus();
     }
 
-    /** 登録・変更と同じ transaction の必須の監査（書けなければ rollback する）。 */
+    /**
+     * 変えた日の前後を全て残す（列は 255 文字なので、入りきらない分は同じ相関ID の次の行へ続ける。日が無かった時は「未登録」）。
+     * 影響を確認して続けた時は、その件数を最初の行の前に付ける。
+     */
+    private void auditDays(String code, WorkCalendar calendar, Map<LocalDate, WorkCalendarDay> existing,
+                           Map<LocalDate, WorkCalendarDay> wanted, String impactState) {
+        String correlationId = UUID.randomUUID().toString();
+        StringBuilder before = new StringBuilder(impactState.isEmpty() ? "" : impactState.substring(1));
+        StringBuilder after = new StringBuilder();
+        for (Map.Entry<LocalDate, WorkCalendarDay> day : wanted.entrySet()) {
+            String from = day.getKey() + "=" + dayState(existing.get(day.getKey()));
+            String to = day.getKey() + "=" + dayState(day.getValue());
+            if (after.length() > 0 && (before.length() + from.length() + 1 > AUDIT_STATE_MAX_LENGTH
+                    || after.length() + to.length() + 1 > AUDIT_STATE_MAX_LENGTH)) {
+                audit(code, calendar, before.toString(), after.toString(), correlationId);
+                before.setLength(0);
+                after.setLength(0);
+            }
+            before.append(before.length() == 0 ? "" : ";").append(from);
+            after.append(after.length() == 0 ? "" : ";").append(to);
+        }
+        audit(code, calendar, before.toString(), after.toString(), correlationId);
+    }
+
+    /** 監査に残す日の状態（区分/所定時間[名称]）。名称は一部だけにして、1日分が列の半分を超えないようにする。 */
+    private static String dayState(WorkCalendarDay day) {
+        if (day == null) {
+            return "未登録";
+        }
+        String name = day.getDayName() == null ? "" : "[" + (day.getDayName().length() <= AUDIT_DAY_NAME_MAX_LENGTH
+                ? day.getDayName() : day.getDayName().substring(0, AUDIT_DAY_NAME_MAX_LENGTH)) + "]";
+        return day.getDayType() + (day.getScheduledMinutes() == null ? "" : "/" + day.getScheduledMinutes()) + name;
+    }
+
     private void audit(String code, WorkCalendar calendar, String before, String after) {
+        audit(code, calendar, before, after, UUID.randomUUID().toString());
+    }
+
+    /** 登録・変更と同じ transaction の必須の監査（書けなければ rollback する）。 */
+    private void audit(String code, WorkCalendar calendar, String before, String after, String correlationId) {
         AuditLog entry = new AuditLog();
         entry.setUsername(SecurityUtils.currentUsername());
         entry.setMethod(AUDIT_METHOD);
@@ -912,7 +950,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         entry.setActorType(ActorType.HUMAN.name());
         entry.setConfirmationSource(ConfirmationSource.MANUAL_API.name());
         entry.setHumanUserId(SecurityUtils.currentUserId());
-        entry.setCorrelationId(UUID.randomUUID().toString());
+        entry.setCorrelationId(correlationId);
         entry.setBeforeState(limit(before));
         entry.setAfterState(limit(after));
         auditLogService.recordDomainEventRequired(entry);
