@@ -211,14 +211,47 @@ class FeatureEnablementScreenBrowserTest {
                     Duration.ofSeconds(20)), "[adminB] 範囲を広げる変更の警告と、変更前・変更後の値が出る");
             browserB.evaluateStrict("document.querySelector('.swal2-popup .swal2-confirm').click(); true");
             assertTrue(browserB.waitForStrict(validationMessageShown(), Duration.ofSeconds(10)),
-                    "[adminB] 確認の印が無ければ変えない");
+                    "[adminB] 理由が無ければ変えない");
             Files.write(evidenceDir.resolve("05-setting-widen.png"), browserB.screenshot());
+            browserB.evaluateStrict("document.getElementById('feSettingReason').value='ブラウザ試験での設定の変更'; true");
+            browserB.evaluateStrict("document.querySelector('.swal2-popup .swal2-confirm').click(); true");
+            assertTrue(browserB.waitForStrict(validationMessageShown()
+                            + " && document.querySelector('.swal2-validation-message').textContent.indexOf('印') !== -1",
+                    Duration.ofSeconds(10)), "[adminB] 理由だけでは変えない");
             browserB.evaluateStrict("document.getElementById('feSettingAck').click();"
                     + "document.querySelector('.swal2-popup .swal2-confirm').click(); true");
             assertTrue(browserB.waitForStrict(
                     "document.getElementById('featureEnablementSettings').textContent.indexOf('2026-11-01 09:00') !== -1",
                     Duration.ofSeconds(30)), "[adminB] 変えた値が日本時間で表示される");
             waitPopupClosed(browserB, "adminB 設定の確認を閉じる");
+
+            // 5-2. 取り込みを許す元のシステムの名単（1行1コード。追加・削除・形の検査）
+            clickAction(browserB, "featureEnablementSettings", "settingChange", "nf06.import-admission.source-codes");
+            assertTrue(browserB.waitForStrict(popupWith("popup.querySelector('#feCodeInput') !== null"),
+                    Duration.ofSeconds(20)), "[adminB] 名単の入力が開く");
+            browserB.evaluateStrict("document.getElementById('feCodeInput').value='9broken';"
+                    + "document.getElementById('feCodeAdd').click(); true");
+            assertTrue(browserB.waitForStrict(validationMessageShown(), Duration.ofSeconds(10)),
+                    "[adminB] 形の違うコードを足さない");
+            for (String code : new String[]{"CRM-legacy", "sfa_2"}) {
+                browserB.evaluateStrict("document.getElementById('feCodeInput').value='" + code + "';"
+                        + "document.getElementById('feCodeAdd').click(); true");
+            }
+            assertEquals("crm-legacy,sfa_2", browserB.evaluateStrict("Array.from(document.querySelectorAll("
+                            + "'#feCodeRows [data-fe-code]')).map(function(e){return e.textContent;}).join(',')").asText(""),
+                    "[adminB] 1行1コードで並ぶ");
+            browserB.evaluateStrict("document.querySelector('#feCodeRows [data-fe-code-remove=\"sfa_2\"]').click();"
+                    + "document.querySelector('.swal2-popup .swal2-confirm').click(); true");
+            assertTrue(browserB.waitForStrict(popupWith("popup.querySelector('#feSettingReason') !== null"
+                            + " && popup.textContent.indexOf('crm-legacy') !== -1 && popup.textContent.indexOf('sfa_2') === -1"),
+                    Duration.ofSeconds(20)), "[adminB] 変更前・変更後の名単を確かめる");
+            browserB.evaluateStrict("document.getElementById('feSettingReason').value='ブラウザ試験での名単の登録';"
+                    + "document.getElementById('feSettingAck').click();"
+                    + "document.querySelector('.swal2-popup .swal2-confirm').click(); true");
+            assertTrue(browserB.waitForStrict(
+                    "document.getElementById('featureEnablementSettings').textContent.indexOf('crm-legacy') !== -1",
+                    Duration.ofSeconds(30)), "[adminB] 登録した名単が表示される");
+            waitPopupClosed(browserB, "adminB 名単の確認を閉じる");
 
             // 6. 履歴は機能の名前とできごとを業務の言葉で出す
             browserB.evaluateStrict("document.getElementById('fe-events-tab').click();"

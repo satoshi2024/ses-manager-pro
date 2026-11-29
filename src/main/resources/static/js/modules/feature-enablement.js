@@ -13,6 +13,7 @@ const FeatureEnablement = (function () {
 
     const API = '/api/feature-enablement';
     const REASON_MAX = 500;
+    const CODE_LIST_MAX = 50;
     const state = {catalog: null, units: [], signOffs: [], bundles: [], extensions: [], settings: [], eventsPage: 1};
     const SIGN_OFF_REASONS = ['DOCUMENT_MISMATCH', 'ROLE_MISMATCH', 'DATE_MISMATCH', 'REFERENCE_MISMATCH', 'OTHER'];
     const REVOKE_REASONS = ['DECISION_WITHDRAWN', 'DOCUMENT_ERROR', 'SECURITY_CONCERN', 'OTHER'];
@@ -135,7 +136,10 @@ const FeatureEnablement = (function () {
         return request('GET', API + '/catalog').then(function (catalog) {
             state.catalog = catalog;
             fillEventUnits();
-            return Promise.all([loadUnits(), loadSignOffs(), loadEvents(state.eventsPage), loadSettings()]);
+            // 設定の種類（日時・名単）は一覧・履歴の表示でも使うので、先に読む
+            return loadSettings();
+        }).then(function () {
+            return Promise.all([loadUnits(), loadSignOffs(), loadEvents(state.eventsPage)]);
         }).catch(function () { /* Toast で通知済み */ });
     }
 
@@ -370,8 +374,18 @@ const FeatureEnablement = (function () {
         if (!settings || !settings.length) return '';
         return '<h6 class="mt-3">' + esc(t('featureEnablement.detail.settings')) + '</h6><ul class="small text-start mb-0">'
             + settings.map(function (s) {
-                return '<li>' + esc(t('featureEnablement.setting.label.' + s.key)) + ': ' + esc(visibleSinceText(s.value)) + '</li>';
+                return '<li>' + esc(t('featureEnablement.setting.label.' + s.key)) + ': ' + esc(settingText(s.key, s.value)) + '</li>';
             }).join('') + '</ul>';
+    }
+
+    /** 配備の設定の内容（NF05。管理者だけの API が返す。鍵と password は含まない）。 */
+    function configurationHtml(items) {
+        if (!items || !items.length) return '';
+        return '<h6 class="mt-3 text-start">' + esc(t('featureEnablement.detail.configuration')) + '</h6>'
+            + '<dl class="row small text-start mb-1" data-fe-configuration>' + items.map(function (item) {
+                return '<dt class="col-sm-5">' + esc(t('featureEnablement.configItem.' + item.key)) + '</dt><dd class="col-sm-7 text-break">'
+                    + (item.values.length ? item.values.map(esc).join('<br>') : esc(t('featureEnablement.configItemEmpty'))) + '</dd>';
+            }).join('') + '</dl><p class="small text-warning text-start">' + esc(t('featureEnablement.open.configurationNote')) + '</p>';
     }
 
     function childrenHtml(children) {
@@ -430,7 +444,7 @@ const FeatureEnablement = (function () {
             + (preview.restartRequired ? '<p class="small text-warning text-start">'
                 + esc(t('featureEnablement.open.restartRequired')) + '</p>' : '')
             + '<h6 class="text-start">' + esc(t('featureEnablement.detail.conditions')) + '</h6>' + conditionsHtml(preview.evaluation)
-            + settingsHtml(preview.settings);
+            + configurationHtml(preview.configuration) + settingsHtml(preview.settings);
         if (!preview.allowed) {
             dialog({
                 titleText: t('featureEnablement.open.notReadyTitle', unitName(key)),
@@ -450,7 +464,10 @@ const FeatureEnablement = (function () {
                 + '" class="form-control" placeholder="' + esc(t('featureEnablement.field.openReasonHint')) + '"></textarea>'
                 + '<div class="form-text">' + esc(t('featureEnablement.field.noPersonalData')) + '</div></div>'
                 + '<div class="form-check mt-2 text-start"><input type="checkbox" class="form-check-input" id="feOpenAck">'
-                + '<label class="form-check-label small" for="feOpenAck">' + esc(t('featureEnablement.field.openAck')) + '</label></div>',
+                + '<label class="form-check-label small" for="feOpenAck">' + esc(t('featureEnablement.field.openAck')) + '</label></div>'
+                + (preview.configurationRequired ? '<div class="form-check mt-2 text-start"><input type="checkbox" class="form-check-input"'
+                    + ' id="feOpenConfigurationAck"><label class="form-check-label small" for="feOpenConfigurationAck">'
+                    + esc(t('featureEnablement.field.openConfigurationAck')) + '</label></div>' : ''),
             width: 720,
             showCancelButton: true,
             confirmButtonText: t('featureEnablement.btn.open'),
@@ -465,6 +482,10 @@ const FeatureEnablement = (function () {
                     Swal.showValidationMessage(esc(t('featureEnablement.field.ackRequired')));
                     return false;
                 }
+                if (preview.configurationRequired && !$('#feOpenConfigurationAck').prop('checked')) {
+                    Swal.showValidationMessage(esc(t('featureEnablement.field.configurationAckRequired')));
+                    return false;
+                }
                 return reason;
             }
         }).then(function (result) {
@@ -475,7 +496,8 @@ const FeatureEnablement = (function () {
 
     function executeOpen(key, preview, reason) {
         ajax('POST', API + '/units/' + encodeURIComponent(key) + '/open', {
-            expectedVersion: preview.version, operationFingerprint: preview.operationFingerprint, reason: reason, acknowledged: true
+            expectedVersion: preview.version, operationFingerprint: preview.operationFingerprint, reason: reason, acknowledged: true,
+            configurationAcknowledged: !!preview.configurationRequired
         }).then(function (opened) {
             const pending = opened && opened.state === 'OPEN_PENDING_RESTART';
             dialog({
@@ -547,6 +569,27 @@ const FeatureEnablement = (function () {
 
     // ---------------------------------------------------------------- 設定（管理者1名が値を確かめて変える）
 
+    /** 設定の値の種類（DATETIME / CODE_LIST）。 */
+    function settingKind(key) {
+        const setting = state.settings.find(function (s) { return s.key === key; });
+        return setting ? setting.kind : '';
+    }
+
+    /** 設定の値の表示（種類ごと。未設定・読めない値は文で出す）。 */
+    function settingText(key, value) {
+        if (settingKind(key) === 'CODE_LIST') {
+            const codes = codeList(value);
+            return codes.length ? t('featureEnablement.setting.codes', codes.length) + ' '
+                + codes.join(t('featureEnablement.listSeparator')) : t('featureEnablement.setting.codesUnset');
+        }
+        return visibleSinceText(value);
+    }
+
+    /** 名単の値（カンマ区切り）→ code の一覧。 */
+    function codeList(value) {
+        return value ? String(value).split(',').map(function (code) { return code.trim(); }).filter(Boolean) : [];
+    }
+
     /** 公開範囲の値（offset 付きの日時）を日本時間の表示にする（未設定・読めない値は文で出す）。 */
     function visibleSinceText(value) {
         if (!value) return t('featureEnablement.setting.unset');
@@ -575,7 +618,7 @@ const FeatureEnablement = (function () {
                 + esc(t('featureEnablement.setting.notEffective')) + '</div>';
             return '<tr><td class="ps-3"><div>' + esc(t('featureEnablement.setting.label.' + s.key)) + '</div>'
                 + '<div class="small text-muted">' + esc(unitName(s.unitKey)) + '</div>' + notEffective + '</td>'
-                + '<td>' + esc(visibleSinceText(s.value)) + '</td>'
+                + '<td class="text-break">' + esc(settingText(s.key, s.value)) + '</td>'
                 + '<td class="small text-muted">' + (s.changedAt ? dateTime(s.changedAt) + ' ' + esc(t('featureEnablement.actor.user',
                     s.changedBy)) : '-') + '</td>'
                 + '<td class="text-end pe-3">' + changeButton + '</td></tr>';
@@ -584,9 +627,13 @@ const FeatureEnablement = (function () {
 
     function changeSetting(key) {
         const setting = state.settings.find(function (s) { return s.key === key; }) || {};
+        if (setting.kind === 'CODE_LIST') {
+            changeCodeList(setting);
+            return;
+        }
         dialog({
             titleText: t('featureEnablement.setting.changeTitle', t('featureEnablement.setting.label.' + key)),
-            html: '<p class="small text-start">' + esc(t('featureEnablement.setting.changeHelp')) + '</p>'
+            html: '<p class="small text-start">' + esc(t('featureEnablement.settingHelp.' + key)) + '</p>'
                 + '<label class="form-label small" for="feSettingValue">' + esc(t('featureEnablement.field.settingValue')) + '</label>'
                 + '<input type="datetime-local" id="feSettingValue" class="form-control" value="' + esc(toJstInput(setting.value)) + '">',
             showCancelButton: true,
@@ -597,12 +644,82 @@ const FeatureEnablement = (function () {
                 return {value: value ? value.substring(0, 16) + ':00+09:00' : null};
             }
         }).then(function (result) {
-            if (!result.isConfirmed) return;
-            request('POST', API + '/settings/' + encodeURIComponent(key) + '/preview', {value: result.value.value})
-                .then(function (preview) {
-                    confirmSetting(key, preview);
-                }).catch(function () {});
+            if (result.isConfirmed) previewSetting(key, result.value.value);
         });
+    }
+
+    /** 名単の設定（1行1 code。追加・削除。空にもできるが、その機能が開いている間は API が拒む）。 */
+    function changeCodeList(setting) {
+        let codes = codeList(setting.value);
+        const render = function () {
+            $('#feCodeRows').html(codes.length ? codes.map(function (code) {
+                return '<li class="d-flex justify-content-between align-items-center border-bottom border-secondary py-1">'
+                    + '<span class="text-break" data-fe-code>' + esc(code) + '</span><button type="button" class="btn btn-sm btn-outline-danger"'
+                    + ' data-fe-code-remove="' + esc(code) + '">' + esc(t('featureEnablement.btn.removeCode')) + '</button></li>';
+            }).join('') : '<li class="text-muted small py-1">' + esc(t('featureEnablement.setting.codesUnset')) + '</li>');
+            $('#feCodeCount').text(t('featureEnablement.setting.codes', codes.length));
+        };
+        const add = function () {
+            const code = ($('#feCodeInput').val() || '').trim().toLowerCase();
+            if (!code) return true;
+            if (!/^[a-z][a-z0-9_-]{0,63}$/.test(code)) {
+                Swal.showValidationMessage(esc(t('featureEnablement.setting.codeInvalid')));
+                return false;
+            }
+            if (codes.indexOf(code) < 0) {
+                if (codes.length >= CODE_LIST_MAX) {
+                    Swal.showValidationMessage(esc(t('featureEnablement.setting.codesTooMany', CODE_LIST_MAX)));
+                    return false;
+                }
+                codes = codes.concat([code]).sort();
+            }
+            Swal.resetValidationMessage();
+            $('#feCodeInput').val('');
+            render();
+            return true;
+        };
+        dialog({
+            titleText: t('featureEnablement.setting.changeTitle', t('featureEnablement.setting.label.' + setting.key)),
+            html: '<p class="small text-start">' + esc(t('featureEnablement.settingHelp.' + setting.key)) + '</p>'
+                + '<div class="d-flex gap-2 mb-2"><input type="text" id="feCodeInput" class="form-control" maxlength="64" autocomplete="off"'
+                + ' aria-label="' + esc(t('featureEnablement.field.settingCode')) + '" placeholder="'
+                + esc(t('featureEnablement.field.settingCode')) + '"><button type="button" class="btn btn-outline-info text-nowrap"'
+                + ' id="feCodeAdd">' + esc(t('featureEnablement.btn.addCode')) + '</button></div>'
+                + '<div class="small text-muted text-start" id="feCodeCount"></div>'
+                + '<ul class="list-unstyled text-start mb-0" id="feCodeRows" style="max-height: 16rem; overflow-y: auto;"></ul>',
+            showCancelButton: true,
+            confirmButtonText: t('featureEnablement.btn.next'),
+            cancelButtonText: t('featureEnablement.btn.cancel'),
+            didOpen: function () {
+                render();
+                $('#feCodeAdd').on('click', add);
+                $('#feCodeInput').on('keydown', function (event) {
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        add();
+                    }
+                });
+                $('#feCodeRows').on('click', '[data-fe-code-remove]', function () {
+                    const code = String($(this).attr('data-fe-code-remove'));
+                    codes = codes.filter(function (each) { return each !== code; });
+                    render();
+                });
+            },
+            preConfirm: function () {
+                // 入力欄に残っている code も足してから進む
+                return add() ? {value: codes.length ? codes.join(',') : null} : false;
+            }
+        }).then(function (result) {
+            if (result.isConfirmed) previewSetting(setting.key, result.value.value);
+        });
+    }
+
+    function previewSetting(key, value) {
+        request('POST', API + '/settings/' + encodeURIComponent(key) + '/preview', {value: value})
+            .then(function (preview) {
+                confirmSetting(key, preview);
+            }).catch(function () {});
     }
 
     function confirmSetting(key, preview) {
@@ -611,10 +728,14 @@ const FeatureEnablement = (function () {
             titleText: t('featureEnablement.setting.confirmTitle', t('featureEnablement.setting.label.' + key)),
             icon: widen ? 'warning' : 'question',
             html: '<div class="alert ' + (widen ? 'alert-danger fw-bold' : 'alert-secondary') + ' text-start" data-fe-direction="'
-                + esc(preview.direction) + '">' + esc(widen ? t('featureEnablement.setting.widen') : t('featureEnablement.setting.narrow'))
+                + esc(preview.direction) + '">' + esc(widen ? t('featureEnablement.settingWiden.' + key) : t('featureEnablement.settingNarrow.' + key))
                 + '</div><dl class="row text-start mb-0"><dt class="col-4">' + esc(t('featureEnablement.setting.before'))
-                + '</dt><dd class="col-8">' + esc(visibleSinceText(preview.before)) + '</dd><dt class="col-4">'
-                + esc(t('featureEnablement.setting.after')) + '</dt><dd class="col-8">' + esc(visibleSinceText(preview.after)) + '</dd></dl>'
+                + '</dt><dd class="col-8">' + esc(settingText(key, preview.before)) + '</dd><dt class="col-4">'
+                + esc(t('featureEnablement.setting.after')) + '</dt><dd class="col-8">' + esc(settingText(key, preview.after)) + '</dd></dl>'
+                + '<div class="mt-2 text-start"><label class="form-label small" for="feSettingReason">'
+                + esc(t('featureEnablement.field.settingReason')) + '</label><textarea id="feSettingReason" rows="2" maxlength="' + REASON_MAX
+                + '" class="form-control"></textarea><div class="form-text">' + esc(t('featureEnablement.field.noPersonalData'))
+                + '</div></div>'
                 + '<div class="form-check mt-2 text-start"><input type="checkbox" class="form-check-input" id="feSettingAck">'
                 + '<label class="form-check-label small" for="feSettingAck">' + esc(t('featureEnablement.field.settingAck'))
                 + '</label></div>',
@@ -623,16 +744,21 @@ const FeatureEnablement = (function () {
             confirmButtonText: t('featureEnablement.btn.changeSetting'),
             cancelButtonText: t('featureEnablement.btn.cancel'),
             preConfirm: function () {
+                const reason = ($('#feSettingReason').val() || '').trim();
+                if (!reason) {
+                    Swal.showValidationMessage(esc(t('featureEnablement.field.settingReason')));
+                    return false;
+                }
                 if (!$('#feSettingAck').prop('checked')) {
                     Swal.showValidationMessage(esc(t('featureEnablement.field.ackRequired')));
                     return false;
                 }
-                return true;
+                return reason;
             }
         }).then(function (result) {
             if (!result.isConfirmed) return;
             request('PUT', API + '/settings/' + encodeURIComponent(key),
-                {expectedVersion: preview.version, value: preview.after, acknowledged: true}).then(function () {
+                {expectedVersion: preview.version, value: preview.after, reason: result.value, acknowledged: true}).then(function () {
                 Toast.success(t('featureEnablement.toast.settingChanged'));
             }).catch(function () {}).then(reloadViews);
         });
@@ -1042,12 +1168,27 @@ const FeatureEnablement = (function () {
         return e.subjectId ? '#' + e.subjectId : '-';
     }
 
-    function eventTransition(e) {
-        if (e.subjectType === 'SETTING' && e.detail) {
-            const change = /^before=(.*);after=(.*)$/.exec(e.detail);
-            return change ? visibleSinceText(change[1] === '-' ? null : change[1]) + ' → '
-                + visibleSinceText(change[2] === '-' ? null : change[2]) : '-';
+    /** 設定の変更の履歴（JSON。値・増減・理由。読めなければ空）。 */
+    function settingChangeText(key, detail) {
+        let change = null;
+        try {
+            change = JSON.parse(detail);
+        } catch (e) {
+            return '-';
         }
+        let text;
+        if (change.before !== undefined || change.after !== undefined) {
+            text = settingText(key, change.before) + ' → ' + settingText(key, change.after);
+        } else if (change.added !== undefined) {
+            text = t('featureEnablement.setting.codesDiff', change.added || '-', change.removed || '-');
+        } else {
+            text = t('featureEnablement.setting.codes', change.beforeCount) + ' → ' + t('featureEnablement.setting.codes', change.afterCount);
+        }
+        return change.reason ? text + ' ' + t('featureEnablement.setting.changeReason', change.reason) : text;
+    }
+
+    function eventTransition(e) {
+        if (e.subjectType === 'SETTING' && e.detail) return settingChangeText(e.subjectKey, e.detail);
         if (e.subjectType !== 'FEATURE' && e.subjectType !== 'SUBGATE') return '-';
         const from = e.fromState ? label('featureEnablement.state.', e.fromState) : '-';
         return from + ' → ' + (e.toState ? label('featureEnablement.state.', e.toState) : '-');

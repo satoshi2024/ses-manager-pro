@@ -1,10 +1,12 @@
 package com.ses.web;
 
 import com.ses.config.feature.Feature;
+import com.ses.config.integrationhub.IntegrationHubConfigurationItems;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.catalog.SignOffKindClass;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConditionGuide;
+import com.ses.featureenablement.service.FeatureEnablementSettingRules;
 import com.ses.privacy.production.retention.hold.PrivacyHoldDecisions;
 import com.ses.privacy.production.retention.hold.PrivacyHoldGate;
 import com.ses.privacy.production.retention.hold.PrivacyHoldJournal;
@@ -292,6 +294,13 @@ class ComposedMessageKeyCoverageTest {
         for (String prefix : List.of("conditionMissing.", "conditionAction.")) {
             registry.put(fe + prefix, Entry.domainWith(FeatureConditionGuide.keys(),
                     "FeatureConditionGuide。第2引数は fallback ではなく文言の {0}（親の機能の名前）", "name"));
+        }
+        // ENT-FE-C2: 接続の内容の項目（NF05）と、変えられる設定ごとの説明・警告
+        registry.put(fe + "configItem.", Entry.domain(IntegrationHubConfigurationItems.keys(),
+                "IntegrationHubConfigurationItems.keys（open-preview の configuration の key）"));
+        for (String prefix : List.of("settingHelp.", "settingWiden.", "settingNarrow.")) {
+            registry.put(fe + prefix, Entry.domain(FeatureEnablementSettingRules.keys(),
+                    "FeatureEnablementSettingRules.keys（画面で変えられる設定）"));
         }
         registry.put(fe + "closedReason.", Entry.domain(FeatureConditionGuide.closedReasonKeys(),
                 "FeatureConditionGuide.closedReasonKeys（状態と履歴の理由の区分）"));
