@@ -4,6 +4,16 @@
 source code・build の道具・Terraform 等は要りません。template は自社の審査のために全て読める形にしてあり、Lambda・macro・入れ子の stack は
 使っていません。
 
+**この版ではまだ行えない作業** があります（読み進める前に確かめてください）。準備ができた版で、この手順書に足します。
+
+| 作業 | 章 | 理由 |
+|---|---|---|
+| DB の schema と利用者の作成 | 3.6 の 1 | CloudShell に DB の client が無く、作るための道具がまだありません |
+| app・移行用の task から DB への接続 | 3.6 の 2 以降 | 納品の image が、RDS の証明書の認証局をまだ信頼していません |
+| file の置き場所の初期化 | 3.6 の 5 | 初期化の道具がまだありません |
+| image を自社の置き場所へ写す命令 | 3.4 | 納品の一式の手順書に書きます |
+| DB を戻す作業と、その演習 | 9 | 復元の手順書がまだありません |
+
 ## 目次
 
 1. 全体の形
@@ -31,7 +41,11 @@ source code・build の道具・Terraform 等は要りません。template は�
 
 - app は ECS Fargate の task 1 つで動きます（同時に 2 つは動かせません。入替えの間は短く止まります）。同じ task の中で、受け取った file を検査する
   ClamAV が動きます。
+- **1 つの 10-data に作れる 30-app は 1 つだけです**。2 つ目は、出力の名前が重なって作成に失敗します（2 つの app が同じ DB と file を使うと、
+  業務の data を壊すことがあるためです）。
 - DB は RDS for MySQL 8.4.13（2 つの AZ）、file は EFS です。DB の表は app ではなく、移行用の image（1 回だけ動く task）が作り、更新します。
+- RDS の 8.4.13 の標準のサポートは **2027-11-17 まで** です（AWS の公表。2026-11-30 に確認）。その前に、製品の新しい版で DB の版を上げます。
+  期限を過ぎると、AWS が版を上げることがあります。
 - 30-app は 10-data と 20-registry の出力を読みます。30-app がある間、読まれている出力は変えられず、10-data と 20-registry は削除できません。
 
 ## 2. 始める前に決めること・用意する物
@@ -39,33 +53,49 @@ source code・build の道具・Terraform 等は要りません。template は�
 | 物 | 内容 |
 |---|---|
 | AWS account と region | 1 つの account・region に 1 組。検証用は別の account を推奨します |
-| 作業する人の権限 | CloudFormation と、上の表の物を作る権限（IAM role の作成を含む）。作成の画面で「IAM リソースを作成する場合があることを承認」に印を付けます |
+| 作業する人の権限 | CloudFormation と、上の表の物を作る権限（下の一覧を含む）。作成の画面で「IAM リソースを作成する場合があることを承認」に印を付けます |
 | host 名と証明書 | 利用者が開く host 名（例 `ses.example.com`）と、同じ region の ACM の証明書（DNS での検証なら自動で更新されます） |
 | single sign-on（OIDC） | IdP に登録した client の id と secret、5 つの URL（issuer・authorization・token・jwks・userinfo）。IdP が二段階認証を必須にしていること |
 | 納品された image | app・移行用・ClamAV の 3 つと、その digest の一覧 |
 | 警報を受ける mail address | 運用の担当者に届く address（group の address を推奨） |
 | network | 新しい VPC を作るか、既にある VPC を使うか（下） |
 
+作業する人の権限のうち、忘れやすい物:
+
+- IAM role の作成と、**作った role を ECS に渡す権限（`iam:PassRole`）**。移行用の task を実行する人にも、30-app の出力の `MigratorExecutionRoleArn` への
+  `iam:PassRole` が要ります。
+- WAF の log を CloudWatch Logs へ出す権限: `wafv2:PutLoggingConfiguration`・`logs:CreateLogDelivery`・`logs:DeleteLogDelivery`・
+  `logs:PutResourcePolicy`・`logs:DescribeResourcePolicies`・`logs:DescribeLogGroups`。
+- AWS が service のために使う role（service-linked role）の作成: `iam:CreateServiceLinkedRole`（その account で初めて使う時）。
+- 鍵（KMS）の作成と、その鍵での許可（grant）の作成。
+
 既にある VPC を使う時の条件:
 
 - VPC と ALB の subnet の範囲が、10.0.0.0/8・172.16.0.0/12・192.168.0.0/16・100.64.0.0/10 の中にある。
-- **ALB 専用の subnet が 2 つ**（別々の AZ。他の物を置かない）。app が「経路のヘッダーを信頼する範囲」になるためです。
-- app 用の subnet が 2 つ（別々の AZ。NAT 等で外の 443 番へ出られる）。出る先は IdP・AWS の API（ECR・Secrets Manager・CloudWatch Logs）・
-  ClamAV の署名の配布元・freee（使う時）・mail の server（使う時）です。
+- **ALB 専用の subnet が 2 つ**（別々の AZ。/27 以上。他の物を置かない）。app が「経路のヘッダーを信頼する範囲」になるためです。
+- app 用の subnet が 2 つ（別々の AZ で、**ALB の 2 つの subnet と同じ AZ**。NAT 等で外の 443 番へ出られる）。出る先は IdP・AWS の API（ECR・
+  Secrets Manager・CloudWatch Logs）・ClamAV の署名の配布元・freee（使う時）・mail の server（使う時）です。
 - DB 用の subnet が 2 つ（別々の AZ。外へ出る経路が無い）。
 - VPC の DNS の 2 つの設定（DNS 解決・DNS ホスト名）が有効。
+
+自社の基準で足す物（この template は作りません）: ALB の access log、VPC の flow log、CloudTrail、AWS Backup の vault lock（消せなくする設定）、
+AWS の管理する WAF の規則、AWS Config 等。
 
 ## 3. 作る順番
 
 ### 3.1 どの stack にも共通の注意
 
 - 画面の「テンプレートファイルのアップロード」で作ります（30-app は大きいので、CLI で直接渡すことはできません）。
-- **stack の名前は後から変えられません**。英小文字・数字・hyphen だけで付けます（例 `ses-prod-network`・`ses-prod-data`・`ses-prod-registry`・
-  `ses-prod-app`）。DB・log・image の置き場所・秘密の値の名前は、stack の名前から作られます。
-- 「スタックの失敗オプション」は、**「正常にプロビジョニングされたリソースを保持する」** を選びます。失敗した時に自動で取り消させず、原因を直して
-  続けるためです（DB の作成には時間が掛かり、削除の保護も付いています。30-app では、取消しで旧い版の app が起動するのを防ぎます）。
+- **stack の名前は後から変えられません**。英小文字で始め、英小文字・数字・hyphen だけで、**40 文字まで** で付けます。hyphen を続けて書かず、
+  最後を hyphen にしません（DB と backup の置き場所の名前の決まりのため。合わないと、作成の途中で失敗します）。例 `ses-prod-network`・
+  `ses-prod-data`・`ses-prod-registry`・`ses-prod-app`。DB・log・image の置き場所・秘密の値の名前は、stack の名前から作られます。
+- **初回の作成の時だけ**、「スタックの失敗オプション」で「正常にプロビジョニングされたリソースを保持する」を選びます。失敗した時に、時間の掛かる
+  DB などを取り消させず、原因を直して続けるためです。失敗したら、stack の画面の「イベント」で最初の失敗の理由を読み、
+  parameter や template の外の原因（権限・上限・証明書など）を直して「再試行」、parameter の誤りなら「更新」（直した値で）を押します。
+  **作った後の更新では選びません**（7 章。task definition を変える更新は、この指定では必ず失敗します）。
 - 10-data と 20-registry は、作成の画面の「スタックポリシー」に `stack-policy-10-data.json`・`stack-policy-20-registry.json` の中身を貼ります。
-  作り直しと削除になる変更を、CloudFormation が拒むようになります。
+  作り直しと削除になる変更を、CloudFormation が拒むようになります。自動で作る秘密の値と鍵は、**全ての変更** を拒みます。
+- 10-data の stack のタグは、作る時に決めて後から変えません（タグの変更も秘密の値と鍵の変更になり、拒まれて更新が失敗します）。
 - 作成の後に「削除保護」を有効にします（00-network・10-data・20-registry・30-app の全て）。
 
 ### 3.2 00-network（既にある VPC を使うなら飛ばす）
@@ -82,48 +112,71 @@ source code・build の道具・Terraform 等は要りません。template は�
 ### 3.4 20-registry
 
 1. 作ります（parameter はありません）。
-2. 納品された 3 つの image を、**digest を変えずに** 出力の 3 つの置き場所へ写します。写した後、ECR の画面の digest が納品の一覧と同じことを
-   確かめます（tag を付け直して push すると digest が変わることがあります）。
+2. 納品された 3 つの image を、**digest を変えずに** 出力の 3 つの置き場所へ写します（命令は、納品の一式の手順書）。写した後、置き場所の digest が
+   納品の一覧と同じことを確かめます（tag を付け直して push すると digest が変わることがあります）。
+
+   ```bash
+   for r in app migrator clamav; do
+     aws ecr describe-images --repository-name <20-registry の名前>/$r --query 'imageDetails[].[imageDigest,imageTags]' --output text
+   done
+   ```
 
 ### 3.5 30-app（止めたまま作る）
 
-1. `Phase` を `Bootstrap`、`DesiredCount` を `0`、`BootstrapExpiresAt` をとりあえず明日の時刻、`ClientCidr` を作業する端末の address（`/32`）にします。
-2. 作った後、警報の mail address に **AWS からの確認の mail** が届きます。mail の中の link を開くまで、警報は届きません。
-3. 出力の `AlbDnsName` を、社内の DNS に host 名（`PublicHostName`）の CNAME として登録します。
+1. `DataStackName`・`RegistryStackName` に、3.3 と 3.4 の stack の名前を書きます。
+2. `Phase` を `Bootstrap`、`DesiredCount` を `0`、`BootstrapExpiresAt` をとりあえず明日の時刻、`BootstrapClientCidr` を作業する端末の address
+   （`/32`）にします。Bootstrap の間は、`ClientCidr` に何を書いても、ここからだけ開けます。
+3. 作った後、警報の mail address に **AWS からの確認の mail** が届きます。mail の中の link を開くまで、警報は届きません。
+4. 出力の `AlbDnsName` を、社内の DNS に host 名（`PublicHostName`）の CNAME として登録します。
 
 ### 3.6 DB を作る
 
 1. DB の schema と 2 つの利用者（`ses_migrator`・`ses_app`）を、DB の管理者（出力 `DbMasterSecretArn` の secret）で作ります。SQL は
    `ops/migrator/README.md` の 2.1 です。2 つの利用者の password は、Secrets Manager の `<10-data の名前>/db-migrator`・`<10-data の名前>/db-app` の
-   値を使います。接続元には、app 用の subnet と、30-app の出力の `JobSecurityGroupId` を使います。
+   値を使います。**この版では、CloudShell からこの SQL を実行する手段がありません**（冒頭の表）。
 2. 移行用の image で表を作ります（手順・終了 code・証拠は `ops/migrator/README.md`）。値は 30-app の出力から取りますが、**`--expect-host` は
    RDS の画面で確かめた host 名を、人が書きます**（接続先の取違えを見つけるため）。
 
    ```bash
-   aws ecs run-task --cluster <ClusterName> --launch-type FARGATE --task-definition <MigratorTaskDefinitionArn> \
+   TASK=$(aws ecs run-task --cluster <ClusterName> --launch-type FARGATE --task-definition <MigratorTaskDefinitionArn> \
      --network-configuration '<MigratorNetworkConfiguration>' \
-     --overrides '{"containerOverrides":[{"name":"ses-migrator","command":["migrate","--mode=fresh","--expect-host=<RDS の画面の host 名>","--expect-schema=ses_manager_db"]}]}'
+     --overrides '{"containerOverrides":[{"name":"ses-migrator","command":["migrate","--mode=fresh","--expect-host=<RDS の画面の host 名>","--expect-schema=ses_manager_db"]}]}' \
+     --query 'tasks[0].taskArn' --output text)
+   # 終わるのを待つ（10 分で待つのをやめるので、終わっていなければもう一度実行する。task は止めない）
+   aws ecs wait tasks-stopped --cluster <ClusterName> --tasks "$TASK"
+   # 終了 code（0 が成功）と、止まった理由
+   aws ecs describe-tasks --cluster <ClusterName> --tasks "$TASK" --query 'tasks[0].[stoppedReason,containers[0].exitCode,containers[0].reason]'
+   # 証拠（最後の行）
+   aws logs tail <MigratorLogGroupName> --since 1h --format short | tail -n 20
    ```
 
-3. 終了 code が 0 であることを確かめ、log（出力の `MigratorLogGroupName`）の最後の行（証拠）を保存します。
-4. **すぐに DB の snapshot を手で取ります**（RDS の画面の「スナップショットの取得」）。
-5. file の置き場所（EFS）の最初の directory を、製品の手順書の「file の置き場所の初期化」に従って作ります。**作らずに app を起動しないでください**。
+3. 終了 code が 0 であることを確かめ、log の最後の行（証拠）を保存します。0 でない時は `ops/migrator/README.md` の表に従います。
+4. 作られた DB を、もう一度確かめます（上と同じ形で、命令だけを替えて実行し、終了 code を確かめます）。
+
+   ```json
+   "command":["verify","--mode=fresh","--expect-host=<RDS の画面の host 名>","--expect-schema=ses_manager_db"]
+   ```
+
+   終了 code が 0 なら、**すぐに DB の snapshot を手で取ります**（RDS の画面の「スナップショットの取得」）。
+5. file の置き場所（EFS）の最初の directory を作ります。**作らずに app を起動しないでください**（この版では作る道具がありません。冒頭の表）。
 
 ### 3.7 初回の起動
 
-1. `BootstrapExpiresAt` を、これから 24 時間以内の時刻に書き直し、`DesiredCount` を `1` にして stack を更新します。
-2. 作業する端末から `https://<PublicHostName>/login` を開き、初期管理者で login します。password は Secrets Manager の
+1. `BootstrapExpiresAt` を、これから 24 時間以内の時刻に書き直して更新します（`DesiredCount` は `0` のまま）。
+2. `DesiredCount` だけを `1` にして更新します。
+3. 作業する端末から `https://<PublicHostName>/login` を開き、初期管理者で login します。password は Secrets Manager の
    `<10-data の名前>/initial-admin` の値です。最初の login で変更を求められます。
-3. 製品の手順書に従って、管理者の登録・二段階認証・IdP の登録と結び付けを行います。
-4. 期限までに終わらなければ、新しい期限を書いて stack を更新します（app が起動し直します）。
+4. 製品の手順書に従って、管理者の登録・二段階認証・IdP の登録と結び付けを行います。
+5. 期限までに終わらなければ、7.1 の 2 段階で、新しい期限に変えます。
 
 ### 3.8 初回の準備を終える
 
-1. `Phase` を `Steady`、`BootstrapExpiresAt` を空、`BreakGlassUsernames` を緊急用の管理者 2 名、`ClientCidr` を利用者の範囲にして更新します。
+1. 7.1 の 2 段階で更新します: (a) `DesiredCount` を `0`、`Phase` を `Steady`、`BootstrapExpiresAt` を空、`BreakGlassUsernames` を緊急用の管理者
+   2 名、`ClientCidr` を利用者の範囲に → (b) `DesiredCount` だけを `1` に。
 2. single sign-on で login できることを確かめます。
 3. 定期の処理を始める前に、DB の「最新の復元可能時刻」が 10 分以内であることと、AWS Backup の画面に file の復旧ポイントが 1 つ以上あることを
-   確かめ、`SchedulerEnabled` を `true` にして更新します。
-4. 初期管理者の password を変えた後は、`IncludeInitialAdminPassword` を `false` にできます。
+   確かめ、7.1 の 2 段階で `SchedulerEnabled` を `true` にします。
+4. 初期管理者の password を変えた後は、`IncludeInitialAdminPassword` を `false` にできます（app は変わらないので、そのまま更新できます）。
 
 `Steady` から `Bootstrap` へは戻しません（戻しても app は起動しません）。
 
@@ -137,10 +190,11 @@ curl -s -o /dev/null -w '%{http_code}\n' http://<host>/login                    
 curl -s -o /dev/null -w '%{http_code}\n' https://<host>/external-api/v1/ping        # 403 か 404
 curl -s -o /dev/null -w '%{http_code}\n' https://<host>/actuator/health             # 403 か 404
 curl -s -o /dev/null -w '%{http_code}\n' https://<host>/actuator/prometheus         # 403 か 404
+curl -s -o /dev/null -w '%{redirect_url}\n' -H 'X-Forwarded-Proto: http' https://<host>/   # https:// の転送先（偽りの値が使われない）
 ```
 
-数日の間、WAF の log（出力の `WafLogGroupName`）で、正規の利用者の要求が 4 つのヘッダーの規則（`header-…`）に当たっていないことを確かめてから、
-`ForwardedHeaderRuleAction` を `BLOCK` にします。その後は、次の 4 つが 403 になります。
+数日の間、WAF の log（10-data の出力の `WafLogGroupName`）で、正規の利用者の要求が 4 つのヘッダーの規則（`header-…`）に当たっていないことを
+確かめてから、`ForwardedHeaderRuleAction` を `BLOCK` にします（app は変わらないので、そのまま更新できます）。その後は、次の 4 つが 403 になります。
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-Prefix: /x' https://<host>/login
@@ -165,7 +219,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-Ssl: on' https://<host>
 | parameter | 既定 | 意味 |
 |---|---|---|
 | `VpcId` | 必須 | DB と file を置く VPC。**作った後に変えない** |
-| `AppSubnetA` | 必須 | app を動かす subnet（EFS の口もここに作る） |
+| `AppSubnetA` | 必須 | app を動かす subnet（EFS の口もここに作る）。30-app も同じ物でなければ作れない |
 | `AppSubnetB` | 必須 | 同じ。別の AZ |
 | `DbSubnetA` | 必須 | DB を置く subnet |
 | `DbSubnetB` | 必須 | 同じ。別の AZ |
@@ -174,6 +228,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-Ssl: on' https://<host>
 | `DbMaxAllocatedStorageGiB` | `500` | 容量を自動で増やす上限 |
 | `DbMultiAz` | `true` | 2 つの AZ に置く。本番は `true` のまま |
 | `TrustDocumentWriterRoleArn` | 空 | 個人情報の保全の解除を使う時だけ、信頼文書を書く担当者の IAM role。その role には、出力の access point への mount と書込みの許可を自社で付ける |
+| `TrustDocumentWriterSecurityGroupId` | 空 | 上の担当者の端末（EC2 等）の security group。role と一緒に書く |
 | `LogRetentionDays` | `400` | app・移行用の task・WAF・DB の log を残す日数。DB を戻した後の照合に使うため、戻せる範囲（35 日）より長くする |
 
 ### 4.3 20-registry
@@ -184,23 +239,24 @@ parameter はありません。
 
 | parameter | 既定 | 意味 |
 |---|---|---|
-| `DataStackName` | `ses-prod-data` | 10-data の stack の名前 |
-| `RegistryStackName` | `ses-prod-registry` | 20-registry の stack の名前 |
+| `DataStackName` | 必須 | 10-data の stack の名前。**取り違えると別の業務の data に繋がる** ため、既定はない。作った後は変えない |
+| `RegistryStackName` | 必須 | 20-registry の stack の名前 |
 | `VpcId` | 必須 | 10-data と同じ VPC |
-| `AlbSubnetA` | 必須 | ALB 専用の subnet |
+| `AlbSubnetA` | 必須 | ALB 専用の subnet（/27 以上） |
 | `AlbSubnetB` | 必須 | 同じ。別の AZ |
 | `AlbSubnetCidrs` | 必須 | 上の 2 つの subnet の範囲（例 `10.80.0.0/24,10.80.1.0/24`）。00-network の出力を写す。**間違えると login の画面が表示されない**。subnet の範囲をそのまま書く（途中の address を書くと app が起動しない） |
-| `AppSubnetA` | 必須 | 10-data と同じ物 |
-| `AppSubnetB` | 必須 | 10-data と同じ物 |
+| `AppSubnetA` | 必須 | 10-data と同じ物（違う物では作れない）。ALB の subnet と同じ AZ |
+| `AppSubnetB` | 必須 | 同じ。別の AZ |
 | `PublicHostName` | 必須 | 利用者が開く host 名。他の host 名の要求は 404 になる |
 | `CertificateArn` | 必須 | 上の host 名の証明書（ACM、同じ region） |
-| `AlbScheme` | `internet-facing` | `internal` は社内の network からだけ使う時。変えると ALB が作り直しになり、DNS の登録も変わる |
-| `ClientCidr` | 必須 | 画面を開ける送信元の範囲。Bootstrap の間は作業する端末だけ |
-| `ClientCidr2` | 空 | 同じ（2 つ目） |
-| `ClientCidr3` | 空 | 同じ（3 つ目） |
+| `AlbScheme` | `internet-facing` | `internal` は社内の network からだけ使う時。**作った後は変えられない**（変えるには 30-app を削除して作り直す） |
+| `BootstrapClientCidr` | 空 | Bootstrap の時だけ。作業する端末の範囲（/24〜/32。/32 を推奨）。Bootstrap の間はここからだけ開けられる |
+| `ClientCidr` | 空 | Steady の時に必須。利用者が画面を開ける送信元の範囲（先頭の address で書く） |
+| `ClientCidr2` | 空 | 同じ（2 つ目。別の範囲を書く） |
+| `ClientCidr3` | 空 | 同じ（3 つ目。別の範囲を書く） |
 | `ForwardedHeaderRuleAction` | `COUNT` | 経路を偽る 4 種類のヘッダーの扱い（3.9） |
 | `RateLimitPerFiveMinutes` | `20000` | 同じ送信元からの 5 分間の要求の上限。超えた送信元は 403 になる |
-| `MetricsScraperCidr` | 空 | 監視の server から計測値を読む時だけ、その送信元。空なら外から誰も読めない |
+| `MetricsScraperCidr` | 空 | 監視の server から計測値を読む時だけ、その送信元。空なら外から誰も読めない。Steady の時だけ効く |
 | `MetricsScraperUsername` | `metrics-scraper` | 計測値を読む機械用の利用者名（password は自動で作られる） |
 | `AppImageDigest` | 必須 | app の image の digest（`sha256:` と 64 桁） |
 | `MigratorImageDigest` | 必須 | 移行用の image の digest |
@@ -231,12 +287,12 @@ parameter はありません。
 | `ClamavMaxSignatureAgeHours` | 空 | 署名の古さの上限（時間）。空なら 120 |
 | `TaskSize` | `Standard` | `Standard`（2 vCPU・6 GiB）か `Large`（4 vCPU・14 GiB） |
 | `AlarmEmail` | 空 | 警報を送る mail address |
-| `DbFreeStorageAlarmGiB` | `20` | DB の空きがこれを下回ったら警報（GiB） |
+| `DbFreeStorageAlarmGiB` | `20` | DB の空きがこれを下回ったら警報（GiB）。容量の自動の拡張は空きが 1 割ほどになってから始まるため、先に鳴ることがある |
 | `DbConnectionsAlarm` | `60` | DB の接続の数がこれを超えたら警報 |
 | `ResumeLedgerCopyAlignmentEnabled` | `false` | 経歴書の取込みの控えを、文書の保存の規則に合わせて処分の対象にするか。規則を決めるまで `false` |
 | `PrivacyTrustAnchorFile` | 空 | 個人情報の保全の解除を使う時だけ。信頼文書の file |
 | `PrivacyTrustMaxDocumentAge` | 空 | 信頼文書の有効な期間（5 分〜31 日。例 `7d`） |
-| `FeatureEnablementAllowed` | `true` | 追加の機能の緊急の総スイッチ。`false` で起動すると、開いている追加の機能が全て閉じる |
+| `FeatureEnablementAllowed` | `true` | 追加の機能の緊急の総スイッチ。`false` で起動すると、開いている追加の機能が全て閉じる（7.3） |
 | `QuiesceDisabledTicket` | 空 | 更新の一時停止の仕組みの不具合の時だけ、承認された変更の番号（`CHG-1234` の形） |
 
 社内の proxy について: app 自身（IdP・freee・mail への通信）は proxy を使えません。app 用の subnet から直接外へ出られるようにしてください。
@@ -278,10 +334,35 @@ proxy を使えるのは ClamAV の署名の取得だけです。
 - CloudShell で値を入れる時は、命令の履歴に値を残さないよう、画面から入れることを勧めます。
 - DB の管理者（master）の password は、RDS が別の secret（出力の `DbMasterSecretArn`）で自動で管理し、定期に変わります。
 
+### 自動で作られた値が変わってしまった時（前の値に戻す）
+
+自動で作る規則（長さなど）を変えて更新すると、値が作り直されます。3.1 の stack policy を貼ってあれば拒まれますが、貼り忘れや画面の操作で
+変わった時は、**前の値が 1 つだけ** Secrets Manager に残っています（AWSPREVIOUS）。もう一度変わると前の値も失われるので、他の操作をする前に戻します。
+
+1. app を止めます（7.3 の「緊急に止める」）。
+2. 版の一覧を見て、AWSCURRENT（今の値）と AWSPREVIOUS（前の値）の版の ID を控えます。
+
+   ```bash
+   aws secretsmanager describe-secret --secret-id <10-data の名前>/app/<名前> --query VersionIdsToStages
+   ```
+
+3. 前の値の版を、今の値に戻します。
+
+   ```bash
+   aws secretsmanager update-secret-version-stage --secret-id <10-data の名前>/app/<名前> --version-stage AWSCURRENT \
+     --move-to-version-id <前の値の版の ID> --remove-from-version-id <今の値の版の ID>
+   ```
+
+4. もう一度 2 を実行して入れ替わったことを確かめ、app を起動します。DB の利用者の password（`db-app`・`db-migrator`）も同じ方法で戻します。
+
 ## 6. 変えると作り直しになる物
 
 次の物は、変えると AWS が **別の物を作り直します**。parameter にせず、template の中で固定するか、stack の名前から作っています。template の値を
-書き換えないでください。3.1 の stack policy を貼ってあれば、誤って変えても CloudFormation が拒みます。
+書き換えないでください。
+
+3.1 の stack policy は、次の物の **作り直しと削除** を拒みます。自動で作る秘密の値と鍵は、**変更も** 拒みます（長さなどを変えるだけで値が作り直され、
+それは AWS では「置換」ではなく「変更」になるためです）。それ以外の変更（DB の大きさなど）は拒みません。**10-data を更新する時は、必ず変更セットを
+見てください**（7.2）。
 
 | 物 | 変えてはいけない値 | 作り直すとどうなるか |
 |---|---|---|
@@ -290,7 +371,7 @@ proxy を使えるのは ClamAV の署名の取得だけです。
 | access point（`UploadsAccessPoint`・`PrivacyTrustAccessPoint`） | 置き場所・uid・gid | 別の directory を指す |
 | 鍵（`DataKey`・`SecretsKey`） | 消さない・無効にしない | その鍵で暗号化した物が全て読めなくなる |
 | backup の置き場所（`BackupVault`） | 名前・鍵 | 以前の backup が別の所に残る |
-| 秘密の値 | 名前・自動で作る規則（`GenerateSecretString`） | 値が変わり、暗号化した data が読めなくなる。DB に接続できなくなる |
+| 秘密の値 | 名前・自動で作る規則（`GenerateSecretString`） | 値が変わり、暗号化した data が読めなくなる。DB に接続できなくなる（5 章の「前の値に戻す」） |
 | log（`AppLogGroup` 等） | 名前 | 以後の log が別の所に出る |
 | image の置き場所 | 名前・暗号化の方式 | 空になる |
 | VPC | `VpcCidr` | 中の物が全て作り直しになる（使われている間は失敗する） |
@@ -299,14 +380,70 @@ DB の版（8.4.13）は、製品の新しい版で確かめた後に、製品�
 
 ## 7. 更新と設定の変更
 
-- 設定を変える時は、stack の「更新」で parameter を変えます。ECS や RDS の画面で直接変えないでください（次の更新で戻ります）。
-- 更新の前に「変更セット」を作り、**「置換」が True の resource が無いこと**（30-app の task definition と、その入替え以外）を確かめます。
-- 製品を新しい版にする時: (1) 新しい image を 20-registry の置き場所へ写す → (2) `DesiredCount` を `0` にして更新 → (3) DB の snapshot を手で
-  取る → (4) 30-app を新しい template と digest で更新（`DesiredCount` は `0` のまま）→ (5) 移行用の task で `migrate --mode=upgrade` →
-  (6) `DesiredCount` を `1` にして更新。(5) の後に旧い版の app は起動できません（戻すには (3) の snapshot から戻します）。
+設定を変える時は、stack の「更新」で parameter を変えます。ECS や RDS の画面で直接変えないでください（次の更新で戻ります。7.3 の緊急の停止を除く）。
+
+### 7.1 app の設定の変更（30-app）は 2 段階で行う
+
+更新が失敗すると、CloudFormation は stack 全体を **1 つ前の値** へ戻します。app を動かしたまま設定を変えて起動に失敗すると、旧い設定の app が
+もう一度起動します。それを避けるため、app に関わる変更は次の 2 段階で行います。
+
+- (a) 設定を変え、一緒に `DesiredCount` を `0` にして更新する（app が止まる。必要ならここで DB を更新する）。
+- (b) `DesiredCount` だけを `1` にして更新する。起動に失敗したら、戻る先は「新しい設定で 0」なので、旧い設定の app は起動しません。
+
+「スタックの失敗オプション」は、既定の「すべてのスタックリソースをロールバックする」を選びます。
+
+- (b) の起動の失敗は、数分の間に ECS が判定し、更新が失敗して戻ります（警報 A09・A27）。log を見て原因を直し、(a) からやり直します。
+- (b) がいつまでも終わらない時は、stack の画面の「更新のキャンセル」を押します（`DesiredCount` が `0` に戻ります）。
+- app に関わらない変更（警報・WAF の規則・送信元の範囲・`IncludeInitialAdminPassword`）は、app を止めずに 1 回で更新できます。変更セットに
+  `AppTaskDefinition` と `Service` が出ないことを確かめます。
+
+### 7.2 変更セットを見る
+
+更新は必ず「変更セットの作成」で中身を見てから実行します。
+
+- 30-app: 「置換」が True になってよいのは `AppTaskDefinition`・`MigratorTaskDefinition` だけです。
+- **10-data**: 「置換」が True の物が 1 つでもあれば中止します。**「変更」（Modify）だけでも、秘密の値（名前の最後が `Secret` の物。
+  `AppDatabaseUrlSecret` を除く）や鍵（`DataKey`・`SecretsKey`）が出たら中止** し、製品の提供元へ問い合わせます。
 - DB の容量が自動で増えた後に 10-data を更新する時は、先に `DbAllocatedStorageGiB` を RDS の画面の今の大きさに合わせます（小さい値のままだと、
   容量を減らす変更と見なされて失敗することがあります）。
-- **app の起動に失敗しても、旧い版へは自動で戻りません**。ECS は失敗として止まり、警報が出ます。log を見て原因を直し、もう一度更新します。
+
+### 7.3 緊急に止める・緊急に閉じる
+
+**緊急に止める**（最も速い）: CloudShell で次を実行するか、ECS の画面で service の「必要なタスク」を 0 にします。
+
+```bash
+aws ecs update-service --cluster <ClusterName> --service <ServiceName> --desired-count 0
+```
+
+落ち着いたら、30-app を `DesiredCount` だけを `0` にして更新し、template の値とそろえます（そろえる前に他の更新をすると、app が起動することが
+あります）。
+
+**追加の機能を緊急に閉じる**（総スイッチ）: 途中で失敗しても旧い設定の app（機能が開いたままの app）が起動しないよう、必ずこの順で行います。
+
+1. 30-app を、`DesiredCount` だけを `0` にして更新します。ここで失敗しても、設定は変わりません（急ぐ時は、先に上の「緊急に止める」を行います）。
+2. `DesiredCount` が `0` のまま、`FeatureEnablementAllowed` を `false` にして更新します。失敗しても、戻る先は「止まったまま」です。
+3. `DesiredCount` だけを `1` にして更新します。失敗しても、戻る先は「閉じる設定で止まったまま」です。
+
+開け直す時は、原因を直した後、同じ順で `true` に戻します。
+
+### 7.4 製品を新しい版にする
+
+1. 新しい image を 20-registry の置き場所へ写し、digest を確かめます（3.4）。
+2. 30-app を、`DesiredCount` だけを `0` にして更新します。app が止まったことは DB の中の記録で確かめられるため、止めてから **300 秒ほど** 待ちます
+   （異常に止まった記録が残っている時も、この時間が過ぎれば次へ進めます）。
+3. **DB の snapshot を手で取ります**（失敗した時に戻す先）。
+4. 30-app を新しい template と digest で更新します（`DesiredCount` は `0` のまま）。
+5. 移行用の task で DB を更新します。`--from-version` は、前の実行の証拠の `schema.latestVersion` の値です。実行・待ち・終了 code の確かめ方は
+   3.6 の 2 と同じで、命令だけを替えます。
+
+   ```json
+   "command":["migrate","--mode=upgrade","--from-version=<前の証拠の schema.latestVersion>","--expect-host=<RDS の画面の host 名>","--expect-schema=ses_manager_db"]
+   ```
+
+6. 終了 code が 0 であることを確かめ、**もう一度 DB の snapshot を手で取ります**。
+7. `DesiredCount` だけを `1` にして更新します。
+
+5 の後に旧い版の app は起動できません（DB と版が合わないため、起動を拒みます）。
 
 ## 8. 警報の一覧
 
@@ -320,7 +457,7 @@ DB の版（8.4.13）は、製品の新しい版で確かめた後に、製品�
 | A04 | 更新の一時停止の仕組みの警告 | app の log の `errorCode=BACKUP_QUIESCE_…` |
 | A05 | 追加の機能を閉じる記録を DB に書けない | **app を再起動せず**、DB の状態を直す |
 | A06 | 追加の機能が自動で閉じた | 画面「機能の開放」の理由 |
-| A07 | 追加の機能の状態を読めない・評価できない | DB の状態。続くなら製品の提供元へ |
+| A07 | 追加の機能の状態が古すぎて全て閉じた、または定期の評価・起動の時の評価に失敗した（1 件で鳴る） | app の log の `errorCode=FEATURE_ENABLEMENT_…`。DB の状態。続くなら製品の提供元へ |
 | A08 | 初回の準備の mode の記録が出た（Steady の間） | **身に覚えが無ければ、侵入を疑う**。承認した再開か確かめる |
 | A09 | app が起動に失敗した | app の log の最後の ERROR（設定の誤り・DB の版の不一致など） |
 | A10 | app の memory が足りない | `TaskSize` を `Large` にする。続くなら製品の提供元へ |
@@ -328,11 +465,11 @@ DB の版（8.4.13）は、製品の新しい版で確かめた後に、製品�
 | A12 | ClamAV の署名の取得・起動の警告が続く | app の log の `[ses-clamav] WARN`。その間、受け取った file は検査を待つ |
 | A13 | 入口（ALB）の 5xx が多い | app が動いているか（A15〜A17） |
 | A14 | app の 5xx が多い | app の log |
-| A15 | app の状態の判定が不健康 | app の log・DB の状態 |
+| A15 | app の状態の判定が不健康（5 分ほど続いた） | app の log・DB の状態。DB の切替えなら自動で戻る |
 | A16 | 健康な app が無い | ECS の service の event |
 | A17 | 動いている task が無い | ECS の service の event（image・秘密の値・起動の失敗） |
-| A18 | task の memory が 90% を超えた | `TaskSize` を `Large` にする |
-| A19 | DB の空きが少ない | `DbMaxAllocatedStorageGiB` |
+| A18 | task 全体の memory が 90% を超えた（container 1 つの不足は A10・A31） | `TaskSize` を `Large` にする |
+| A19 | DB の空きが少ない | 自動の拡張を待つ（空きが 1 割ほどになると始まる）。戻らなければ `DbMaxAllocatedStorageGiB` に達していないか |
 | A20 | DB の CPU が高い | `DbInstanceClass`、遅い処理 |
 | A21 | DB の接続が多い | 接続元。手作業の接続が残っていないか |
 | A22 | DB の memory が少ない | `DbInstanceClass` |
@@ -340,28 +477,32 @@ DB の版（8.4.13）は、製品の新しい版で確かめた後に、製品�
 | A24 | DB の disk の通信の余裕が少ない | `DbInstanceClass` |
 | A25 | 3 時間の間、file の backup が 1 つも終わっていない | AWS Backup の画面。作った直後は、最初の backup が終わるまで出る |
 | A26 | file の backup が失敗した | AWS Backup の job の理由 |
-| A27 | app の入替えに失敗した | ECS の service の event・app の log |
+| A27 | app の入替え（起動）に失敗した | ECS の service の event・app の log |
 | A28 | 証明書の期限まで 30 日を切った | ACM の画面（自動の更新が止まっていないか） |
+| A29 | 追加の機能の状態を読み直す処理の失敗が続いている（5 分に 3 回以上） | DB の状態 |
+| A30 | 緊急の総スイッチで、開いている追加の機能を全て閉じた（総スイッチを `false` にしている間は通知しない） | 総スイッチを変えた覚えが無ければ、`FeatureEnablementAllowed` と変更の履歴 |
+| A31 | container が memory の不足で止められた | `TaskSize` を `Large` にする。続くなら製品の提供元へ |
 
-このほか、DB の event（切替え・停止・保守・復旧・容量）も同じ宛先に届きます。A01〜A04 と A09・A14 は、log に出る固定の語で数えます。
+このほか、DB の event（切替え・停止・保守・復旧・容量）も同じ宛先に届きます。A01〜A12 と A29・A30 は、log に出る固定の語で数えます。
+追加の機能を閉じた理由の内、取引先との連携の起動の失敗などの一部は警報になりません。画面「機能の開放」も定期に確かめてください。
 
 ## 9. backup と、DB を戻す時の注意
 
 | 対象 | 方法 | 戻せる範囲 |
 |---|---|---|
 | DB | RDS の自動 backup（35 日） | 5 分ほど前までの、任意の時点 |
-| file | AWS Backup（1 時間ごとと、毎日 02:30。35 日） | 最後の backup まで（最大で 1 時間ほど前） |
+| file | AWS Backup（1 時間ごと。35 日） | 最後の backup まで。開始の幅（1 時間）を含め、最大で 2 時間ほど前 |
 
-DB を戻す時の手順は製品の手順書に従います。ここでは、間違えると取り返しが付かない点だけを書きます。
+**この版では、DB を戻す作業も、その演習も行いません**（復元の手順書ができるまで）。戻す必要が起きたら、まず 7.3 で app を止め、何も消さずに製品の
+提供元へ連絡してください。自分で戻すと、次の所で取り返しが付かなくなることがあります。
 
-1. 先に `DesiredCount` を `0` にします。
-2. 戻す DB には、**10-data の出力の `DbParameterGroupName`・`DbSubnetGroupName`・`DbSecurityGroupId` を必ず指定します**。parameter group を
-   指定し忘れると、時刻が UTC になり、業務の日時が 9 時間ずれます。
-3. 元の DB を別の名前に変えてから、戻した DB に元の名前を付けます（接続先が変わらないため、他の設定を直さずに済みます）。
-4. **file は DB と一緒に戻しません**。戻した後に、DB から参照されているのに無くなった file だけを AWS Backup から取り出します。
-5. 最初の起動は、`FeatureEnablementAllowed` を `false`、`SchedulerEnabled` を `false` にします。定期の処理を先に動かすと、戻した時点より後に受け取った
-   file が「どこからも参照されていない」として消されます。
-6. log（`AppLogGroupName`）で、戻した時点より後に行われた機能の開閉と、個人情報の削除を確かめ、必要ならやり直します。
+- 10-data を別の名前でもう一度作っても、戻した DB は使えません。DB の利用者の password・鍵が新しく作られるため、接続できず、暗号化した data
+  （二段階認証・口座番号・資格の番号）も読めません。元の 10-data の秘密の値と鍵を使う必要があります。
+- 戻す DB には、parameter group（出力の `DbParameterGroupName`）・subnet group（`DbSubnetGroupName`）・security group（`DbSecurityGroupId`）だけで
+  なく、2 つの AZ・削除の保護・自動 backup 35 日・error log の出力・容量の上限・管理者の password の管理も、元と同じに指定する必要があります。
+  parameter group を指定し忘れると、時刻が UTC になり、業務の日時が 9 時間ずれます。
+- file は DB と一緒に戻しません。定期の処理を先に動かすと、戻した時点より後に受け取った file が「どこからも参照されていない」として消されます。
+- 戻した時点より後に行われた機能の開閉と、個人情報の削除を、log で確かめてやり直す必要があります。
 
 ## 10. 消す時の注意
 
@@ -378,7 +519,7 @@ DB を戻す時の手順は製品の手順書に従います。ここでは、�
 ## 11. 費用の注意
 
 使っていなくても掛かる主な費用: RDS（2 つの AZ で 2 台分）と storage、NAT gateway（`PerAz` は 2 つ）、Fargate の task、ALB、WAF、EFS と backup、
-Secrets Manager（17 個と、DB の管理者の 1 個）、KMS の鍵（3 つ）、CloudWatch の警報（26 個）と log の保存。金額は AWS の見積りの道具で確かめてください。
+Secrets Manager（17 個と、DB の管理者の 1 個）、KMS の鍵（3 つ）、CloudWatch の警報（28 個）と log の保存。金額は AWS の見積りの道具で確かめてください。
 
 - 検証の環境では、`DbMultiAz` を `false`、`NatGatewayMode` を `Single`、`DbInstanceClass` を小さくすると下がります（本番では使わない）。
 - 検証が終わったら、10 章の「残る物」まで消さないと費用が続きます。
@@ -386,7 +527,8 @@ Secrets Manager（17 個と、DB の管理者の 1 個）、KMS の鍵（3 つ�
 
 ## 12. 付録A 検証用の account での確認の手順
 
-本番で使う前に、検証用の account で一度通して確かめます。CloudShell だけで行えます（region は本番と同じにします）。
+本番で使う前に、検証用の account で一度通して確かめます。CloudShell だけで行えます（region は本番と同じにします）。「この版ではまだ行えない作業」
+（冒頭の表）に当たる所は、行えるようになった版で確かめます。
 
 ### A.1 作る前（AWS による template の検査）
 
@@ -397,6 +539,10 @@ for t in 00-network 10-data 20-registry 30-app; do
   aws s3 cp $t.yaml s3://<検査用の bucket の名前>/$t.yaml
   aws cloudformation validate-template --template-url https://<検査用の bucket の名前>.s3.<region>.amazonaws.com/$t.yaml
 done
+# DB の instance class・版・証明書の認証局が、この region で使えること
+aws rds describe-orderable-db-instance-options --engine mysql --engine-version 8.4.13 --db-instance-class db.m7g.large \
+  --query 'OrderableDBInstanceOptions[].[EngineVersion,DBInstanceClass,StorageType,MultiAZCapable]' --output text
+aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
 ```
 
 エラーが無く、parameter の説明と一覧が日本語で読めることを確かめます。
@@ -404,25 +550,34 @@ done
 ### A.2 変更セットで確かめる（作らずに見る）
 
 1. 画面で stack を作る最後の所で「変更セットの作成」を選び、作られる物の一覧が 1 章と合うことを確かめます。
-2. わざと誤った組合せ（例: `Phase` が `Bootstrap` で `SchedulerEnabled` が `true`、別の VPC の subnet）を書き、作る前に日本語の理由で拒まれることを
-   確かめます。
+2. わざと誤った組合せ（例: `Phase` が `Bootstrap` で `SchedulerEnabled` が `true`、別の VPC の subnet、ALB と違う AZ の app の subnet）を書き、
+   作る前に日本語の理由で拒まれることを確かめます。
 
 ### A.3 作って確かめる
 
-3 章の順に作り、次を確かめます。
+3 章の順に作り、次を確かめます（番号の順が、先に確かめたい順です）。
 
-1. RDS の画面: parameter group が「同期中」、版が 8.4.13、公開なし、暗号化あり、自動 backup 35 日、削除の保護あり。
-2. Secrets Manager の画面: 自動の 13 個に値があり、`oidc`・`smtp`・`freee` に値が無い。
-3. 移行用の task: `help` → `migrate --mode=fresh` → `verify --mode=fresh` が終了 code 0。
-4. ECS の画面: task の 2 つの container が動き、app が HEALTHY。`/tmp`・ClamAV の書込み先の権限の error が無い。EFS の mount に成功している。
-5. 3.9 の入口の確認。host 名を変えた要求（`curl -k https://<AlbDnsName>/login`）が 404。
-6. 警報: mail の確認が届く。SNS の画面の「メッセージの発行」で届く。`DesiredCount` が 1 の間に task を手で止め、A17 か A16 が届き、task が自動で
-   起動し直す。
-7. AWS Backup の画面: 1 時間以内に復旧ポイントができ、A25 が解ける。
-8. 起動の失敗: `BootstrapExpiresAt` を過去の時刻にして更新し、旧い task へ戻らずに止まり、A09・A27 が届く。直して更新すると起動する。
-9. 作り直しの保護: 10-data の stack の更新で `DbSubnetA` と `DbSubnetB` を入れ替えて変更セットを作り、DB が「置換」にならないことを確かめる（実行はしない）。
-10. DB を任意の時点に戻し、9 章の点を確かめ、掛かった時間を記録する。
-11. 最後に 10 章の順で消し、残った物が一覧のとおりであることを確かめる。
+1. 10-data: 作成が通る。RDS の画面で、parameter group が「同期中」、版が 8.4.13、公開なし、暗号化あり、自動 backup 35 日、削除の保護あり。
+   AWS Backup の割当てができている。Secrets Manager の画面で、自動の 13 個に値があり、`oidc`・`smtp`・`freee` に値が無い。
+2. 更新の 2 段階: (a)(b) の順で設定の変更ができる。`BootstrapExpiresAt` を過去の時刻にして (a) の後に (b) を行うと、数分で失敗し、
+   `DesiredCount` が 0 に戻り、**旧い設定の app が起動しない**。A09・A27 が届く。「更新のキャンセル」で 0 に戻せる。
+3. stack policy: 10-data の template の `PasswordLength` を 1 つ変えた変更セットを作り、実行が **拒まれる** ことを確かめる（変更セットに secret の
+   「変更」が出ることも見る）。`DbSubnetA` と `DbSubnetB` を入れ替えた変更セットで、DB が「置換」にならないことを見る（実行はしない）。
+4. 2 つ目の 30-app: 同じ `DataStackName` でもう 1 つ作ろうとして、`DesiredCount` が 0 でも拒まれる。
+5. 移行用の task: `help` → `migrate --mode=fresh` → `verify --mode=fresh` が終了 code 0。
+6. ECS: task の 2 つの container が動き、app が HEALTHY。`/tmp`・ClamAV の書込み先の権限の error が無い。EFS の mount に成功している。
+7. EFS: app の task 以外から届かない（security group）。同じ VPC の中に試験用の EC2 を作って EFS の security group を一時的に開き、
+   (1) IAM を使わない mount が拒まれる (2) EFS の権限の無い role で拒まれる (3) `elasticfilesystem:*` を持つ別の role で **mount できるか** を記録する
+   （できても想定のとおり。補助の拒否が効いていれば拒まれる）。終わったら EC2 と規則を消す。
+8. DB の切替え: RDS の画面の「再起動」で「フェイルオーバーし再起動」を選び、app の task が作り直されず、login が切れないことを確かめる。
+9. 3.9 の入口の確認。host 名を変えた要求（`curl -k https://<AlbDnsName>/login`）が 404。WAF の log に cookie・認証・query が出ない。
+10. 警報: mail の確認が届く。SNS の画面の「メッセージの発行」で届く。`DesiredCount` が 1 の間に task を手で止め、task が自動で起動し直す。
+    `DesiredCount` を 0 にして数十分置いた後、起動に失敗する設定で (b) を行い、A16・A17 か A27 が届く。
+11. AWS Backup: 1 時間ほどで復旧ポイントができ、A25 が解ける。**24 時間置いて、復旧ポイントの間隔** を記録する（最大 2 時間ほどの想定）。
+12. BackupRole の信頼関係に `aws:SourceAccount` の条件を足して backup が続くかを試し、結果を製品の提供元へ知らせる（続けば次の版で足す）。
+13. 最後に 10 章の順で消し、残った物が一覧のとおりであることを確かめる。
+
+**DB を任意の時点に戻す確認は、この版では行いません**（9 章）。
 
 ## 13. 付録B 実際の AWS で確かめる点
 
@@ -431,26 +586,25 @@ template は静的に検査してありますが、次の点は実際の AWS で
 | # | 確かめる点 | 違っていた時 |
 |---|---|---|
 | B1 | parameter・出力の日本語の説明と、`Rules` の日本語の理由が、画面で化けない | 表示だけの問題。動きは変わらない |
-| B2 | parameter の形の検査（先読み・大文字小文字を区別しない指定）が、AWS でも同じに働く | 誤った値が通っても、app が起動を拒む |
-| B3 | 自動で作る秘密の値が、英数字だけ・決めた長さ・1 つの key の JSON になる | 起動の時に、鍵の形の error で止まる |
-| B4 | 空の値の環境変数（`BREAK_GLASS_USERNAMES` など）を ECS が受け付ける | task definition の登録で失敗する |
-| B5 | parameter group の全ての値を RDS が受け付け、`time_zone`・`log_bin_trust_function_creators`・`require_secure_transport` が効く | 移行用の image が検査で拒む |
-| B6 | RDS に版 8.4.13 があり、`db.m7g.large` と `rds-ca-rsa2048-g1` が region で使える | 作成で失敗する |
-| B7 | EFS の policy に許可（Allow）が無くても、task role の許可だけで mount できる。条件 `aws:PrincipalArn` が評価される | app が EFS を mount できない／一覧に無い role も IAM の許可があれば mount できる |
-| B8 | EFS の access point の親の directory（`/ses-manager/files` など）が自動で作られる | mount で失敗する |
-| B9 | Fargate で、書込み先（`/tmp` と ClamAV の 4 つ）の owner が image の指定のとおりになる | app・ClamAV が起動しない |
-| B10 | AWS Backup が、直接指定した EFS を「サービスのオプトイン」の設定に依らず取る。metric `NumberOfBackupJobsCompleted` に vault の次元がある | A25 が鳴り続ける |
-| B11 | WAF の「ヘッダーの長さが 0 以上」が、ヘッダーのある要求だけに当たる | 全ての要求が当たる／当たらない（`COUNT` の間に log で分かる） |
-| B12 | WAF の log を CloudWatch Logs へ書く許可が自動で付く | WAF の log の作成で失敗する |
-| B13 | 暗号化した SNS topic に、CloudWatch・EventBridge・RDS の通知が届く | 警報の mail が届かない |
-| B14 | `AWS/ECS` の `CPUUtilization` の件数が、task が 0 の時に途切れる（A17） | A17 が鳴らない（A16 で分かる） |
-| B15 | ALB の削除と作り直し・`Scheme` の変更の動き | 手で消す必要がある |
-| B16 | 最初の作成に失敗した時、`RetainExceptOnCreate` の物が残らない（DB は削除の保護で残る） | 残った物を手で消してから作り直す |
-| B17 | stack policy が、作り直しと削除を実際に拒む | 変更セットの「置換」を必ず見る |
-| B18 | app・移行用の image が、RDS の証明書の認証局を信頼して接続できる | 移行用の task が終了 code 8 で終わる |
-| B19 | AWS Backup が、EFS と backup の置き場所の鍵を使える（EFS の policy の拒否が backup を妨げない） | A25・A26 が鳴る |
-| B20 | log の語の検索（「どれか」の `?` と、除く `-`）が働く。検証用の app の log に語を出して A01 等が鳴る | 警報が鳴らない／鳴り続ける |
-| B21 | 初めて ECS・ALB・RDS・AWS Backup を使う account で、AWS の service 用の role が自動で作られる | 作成に失敗する（もう一度更新すると通ることがある） |
-| B22 | ECS の service の作成・更新が、`DesiredCount` が 0 の時にすぐ終わり、1 の時は起動の成功を待つ | stack の更新が終わらない |
-| B23 | EFS の mount target と RDS の security group の規則が、app の起動より前にできている | 最初の起動だけ失敗する |
-| B24 | DB の容量が自動で増えた後の 10-data の更新が、容量を減らす変更と見なされない | 更新に失敗する（7 章） |
+| B2 | 自動で作る秘密の値が、英数字だけ・決めた長さ・1 つの key の JSON になる | 起動の時に、鍵の形の error で止まる |
+| B3 | 空の値の環境変数（`BREAK_GLASS_USERNAMES` など）を ECS が受け付ける | task definition の登録で失敗する（捨てられても app の既定は空なので困らない） |
+| B4 | parameter group の全ての値を RDS が受け付け、`time_zone`・`log_bin_trust_function_creators` が効く | 移行用の image が検査で拒む |
+| B5 | `db.m7g.large` と `rds-ca-rsa2048-g1` が region で使える | 作成で失敗する |
+| B6 | EFS の補助の拒否（`aws:PrincipalArn`）が判定されるか（AWS の文書では判定されない見込み） | 判定されなくても、匿名の拒否・IAM の許可・security group で守る（A.3 の 7） |
+| B7 | EFS の access point の途中の directory（`/ses-manager/files`）の持ち主 | app が書けない |
+| B8 | Fargate で、書込み先（`/tmp` と ClamAV の 4 つ）の owner が image の指定のとおりになる（文書では確認済み） | app・ClamAV が起動しない |
+| B9 | metric `NumberOfBackupJobsCompleted` に vault の次元がある | A25 が鳴り続ける |
+| B10 | 暗号化した SNS topic に、CloudWatch・EventBridge・RDS の通知が届く（鍵の条件 `aws:SourceAccount` を含む） | 警報の mail が届かない |
+| B11 | `AWS/ECS` の `CPUUtilization` の件数が、task が 0 の時に途切れる（A17） | A17 が鳴らない（A16 で分かる） |
+| B12 | 最初の作成に失敗した時、`RetainExceptOnCreate` の物が残らない（DB は削除の保護で残る） | 残った物を手で消してから作り直す |
+| B13 | stack policy が、作り直し・削除と、秘密の値・鍵の変更を実際に拒む | 変更セットを必ず見る |
+| B14 | app・移行用の image が、RDS の証明書の認証局を信頼して接続できる | 移行用の task が終了 code 8 で終わる |
+| B15 | log の語の検索の、除く指定（A12 の `-"signature-age"`）が働く | A12 が鳴り続ける |
+| B16 | 初めて ECS・ALB・RDS・AWS Backup を使う account で、AWS の service 用の role が自動で作られる | 作成に失敗する（もう一度更新すると通ることがある） |
+| B17 | `DesiredCount` を 0 から 1 にした時、`ForceNewDeployment` の印の変更で新しい入替えが始まり、起動の失敗を ECS が判定する | 更新が終わらず、A27 が鳴らない（「更新のキャンセル」で戻す） |
+| B18 | (b) の失敗で、`DesiredCount` が 0 の状態に戻る（旧い task definition の app が起動しない） | 7.3 の「緊急に止める」を行い、製品の提供元へ |
+| B19 | 2 つ目の 30-app が、出力の名前の重なりで作成を拒まれる | 手順で防ぐ（`DataStackName` を必ず確かめる） |
+| B20 | DB の容量が自動で増えた後の 10-data の更新が、容量を減らす変更と見なされない | 更新に失敗する（7.2） |
+| B21 | DB の切替え（60〜120 秒ほど）の間に、ALB の判定で task が止められない | 全員の login が切れる |
+| B22 | ALB が、利用者の付けた `X-Forwarded-Proto` を上書きする | 転送先が http になる |
+| B23 | ECS の event の `containers.reason` が `OutOfMemoryError` で始まる（A31） | A31 が鳴らない（A10・A16 で分かる） |

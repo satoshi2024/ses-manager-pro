@@ -78,7 +78,7 @@ class CloudFormationReadmeTest {
         while (number.find()) {
             expected.add(number.group(1));
         }
-        assertThat(documented).containsExactlyElementsOf(expected).hasSize(28);
+        assertThat(documented).containsExactlyElementsOf(expected).hasSize(31);
         assertThat(text()).contains("CloudWatch の警報（" + CfnTemplate.load("30-app").ofType("AWS::CloudWatch::Alarm").size() + " 個）");
         // 止めている間に鳴らさない警報の範囲
         CfnStack stopped = CfnFixtures.app(CfnFixtures.steady());
@@ -131,13 +131,64 @@ class CloudFormationReadmeTest {
         assertThat(emergency.indexOf("`FeatureEnablementAllowed` を `false`")).isLessThan(emergency.indexOf("`DesiredCount` だけを `1`"));
     }
 
+    /** 手順に書いた移行用の命令は、そのまま実行できる形（必須の引数が全てあり、知らない引数が無い）。 */
+    @Test
+    void 移行用の命令は必須の引数を全て持つ() throws IOException {
+        List<String> commands = new ArrayList<>();
+        Matcher command = Pattern.compile("\"command\":\\[([^\\]]+)]").matcher(text());
+        while (command.find()) {
+            List<String> words = new ArrayList<>();
+            Matcher word = Pattern.compile("\"([^\"]+)\"").matcher(command.group(1));
+            while (word.find()) {
+                words.add(word.group(1));
+            }
+            Map<String, String> options = new LinkedHashMap<>();
+            words.subList(1, words.size()).forEach(option -> {
+                assertThat(option).matches("--[a-z-]+=.+");
+                assertThat(options.put(option.substring(2, option.indexOf('=')), option.substring(option.indexOf('=') + 1))).isNull();
+            });
+            boolean upgrade = "upgrade".equals(options.get("mode"));
+            assertThat(options.keySet()).as(words.toString()).containsExactlyInAnyOrderElementsOf(upgrade && words.get(0).equals("migrate")
+                    ? Set.of("mode", "from-version", "expect-host", "expect-schema") : Set.of("mode", "expect-host", "expect-schema"));
+            assertThat(options).containsEntry("expect-schema", "ses_manager_db");
+            commands.add(words.get(0) + " " + options.get("mode"));
+        }
+        assertThat(commands).containsExactly("migrate fresh", "verify fresh", "migrate upgrade");
+        assertThat(text()).contains("aws ecs wait tasks-stopped", "aws ecs describe-tasks", "300 秒");
+        // 更新は、変更の前と後に snapshot を取る
+        assertThat(Pattern.compile("snapshot を手で取ります").matcher(chapter("## 7.", "## 8.")).results().count()).isEqualTo(2);
+    }
+
+    /** 復元の手順書ができるまで、DB を戻す作業と演習を手順として書かない。 */
+    @Test
+    void この版で行えない作業を書き復元の演習を実行できる形で残さない() throws IOException {
+        assertThat(text().substring(0, text().indexOf("## 目次"))).contains("この版ではまだ行えない作業", "DB の schema と利用者の作成", "file の置き場所の初期化",
+                "RDS の証明書の認証局", "DB を戻す作業と、その演習");
+        assertThat(chapter("## 9.", "## 10.")).contains("この版では、DB を戻す作業も、その演習も行いません").contains("最大で 2 時間ほど");
+        assertThat(chapter("## 12.", "## 13.")).contains("DB を任意の時点に戻す確認は、この版では行いません");
+        assertThat(text()).doesNotContain("restore-db-instance", "毎日 02:30");
+    }
+
+    /** 秘密の値の作り直しへの備え（変更セットの見方と、前の値への戻し方）を書く。 */
+    @Test
+    void 秘密の値が変わった時の戻し方と変更セットの見方を書く() throws IOException {
+        assertThat(chapter("## 5.", "## 6.")).contains("AWSPREVIOUS", "update-secret-version-stage", "--move-to-version-id", "--remove-from-version-id");
+        String update = chapter("## 7.", "## 8.");
+        assertThat(update).contains("「変更」（Modify）だけでも、秘密の値").contains("中止");
+        assertThat(chapter("## 3. 作る順番", "### 3.2")).contains("40 文字まで", "hyphen を続けて書かず", "**全ての変更**", "タグ");
+        assertThat(chapter("## 1.", "## 2.")).contains("2027-11-17", "1 つの 10-data に作れる 30-app は 1 つだけ");
+        assertThat(chapter("## 2.", "## 3.")).contains("iam:PassRole", "logs:CreateLogDelivery", "logs:PutResourcePolicy", "flow log", "CloudTrail", "vault lock");
+        // 守れていない事を、守れていると書かない
+        assertThat(text()).doesNotContain("管理者の権限を持っていても");
+    }
+
     /** 手順が触れる出力は、実際に template が出す。 */
     @Test
     void 手順が触れる出力はtemplateにある() throws IOException {
         Set<String> outputs = new TreeSet<>();
         CloudFormationTemplateTest.templates().forEach(template -> outputs.addAll(template.section("Outputs").keySet()));
         for (String output : List.of("AlbSubnetCidrs", "NatPublicIps", "DbHost", "DbMasterSecretArn", "AlbDnsName", "JobSecurityGroupId",
-                "ClusterName", "MigratorTaskDefinitionArn", "MigratorNetworkConfiguration", "MigratorLogGroupName", "WafLogGroupName",
+                "ClusterName", "MigratorTaskDefinitionArn", "MigratorNetworkConfiguration", "MigratorLogGroupName", "WafLogGroupName", "ServiceName", "MigratorExecutionRoleArn",
                 "DbParameterGroupName", "DbSubnetGroupName", "DbSecurityGroupId", "AppLogGroupName")) {
             assertThat(text()).contains(output);
             assertThat(outputs).contains(output);
