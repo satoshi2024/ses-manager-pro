@@ -42,6 +42,30 @@ class EnterpriseAdminWordingTest {
                 .contains("個人、組織、法人の順").contains("全社の表は使いません");
     }
 
+    /**
+     * ENT-UI-C P2-1: 申請中の休暇の案内は、実際に通る手順（却下して新しく申請。{@code LeaveCalendarChangeFlowTest}）を、承認の画面の
+     * 操作の言葉で書く。差戻し（再提出しても時間が変わらない）を勧めない。
+     */
+    @Test
+    void 申請中の休暇の案内は却下して新しく申請する手順を承認の画面の言葉で書く() throws IOException {
+        for (Map.Entry<String, Properties> bundle : bundles().entrySet()) {
+            String note = bundle.getValue().getProperty("workCalendar.confirm.leaveNote");
+            String error = bundle.getValue().getProperty("error.leave.minutesChanged");
+            String reject = bundle.getValue().getProperty("approval.action.reject");
+            assertThat(note).as(bundle.getKey()).containsIgnoringCase(reject);
+            assertThat(error).as(bundle.getKey()).isNotBlank().containsIgnoringCase(reject);
+        }
+        Map<String, String> sendBackAdvice = Map.of("messages.properties", "差し戻して申請し直", "messages_en.properties",
+                "return it and ask", "messages_ko.properties", "반려하고", "messages_zh_CN.properties", "退回并让");
+        sendBackAdvice.forEach((bundle, advice) -> {
+            try {
+                assertThat(bundles().get(bundle).getProperty("workCalendar.confirm.leaveNote")).as(bundle).doesNotContain(advice);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+    }
+
     @Test
     void 休暇への影響の文は4言語にある() throws IOException {
         for (Map.Entry<String, Properties> bundle : bundles().entrySet()) {

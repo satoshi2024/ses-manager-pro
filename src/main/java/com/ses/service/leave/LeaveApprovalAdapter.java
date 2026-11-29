@@ -36,7 +36,8 @@ import java.util.stream.Collectors;
  *
  * <p>承認は、その時の休日の表で分を計算して月へ加え、加えた分を申請の行（{@code approved_month_minutes}）に残す。取消は残した分を
  * 戻す（今の休日の表で計算し直さない。承認の後に表が変わると、戻す分が合わず月に残るか、負になる・表が見つからないために
- * 取り消せなくなる）。分が残っていない V210 より前の承認だけ、取消の時に計算する。</p>
+ * 取り消せなくなる）。分が残っていない V210 より前の承認だけ、取消の時に計算する。申請の後に表が変わって申請した時間と違う時は、
+ * 承認しない（{@link #assertMinutesUnchanged}）。</p>
  */
 @Component
 @RequiredArgsConstructor
@@ -119,9 +120,10 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
             throw BusinessException.of(400, "error.leave.invalidTransition", leave.getStatus(), APPROVED);
         }
         assertBalanceAtApproval(leave);
+        Map<LocalDate, Integer> byMonth = monthMinutes(leave);
+        assertMinutesUnchanged(leave, byMonth);
         casStatus(leave, APPROVED);
         insertConsume(leave);
-        Map<LocalDate, Integer> byMonth = monthMinutes(leave);
         applyMonths(leave, byMonth, true);
         rememberApproved(leave, byMonth);
         notifySalesRep(leave);
@@ -207,6 +209,24 @@ public class LeaveApprovalAdapter implements ApprovalTargetAdapter {
                 continue;
             }
             applyMonth(leave, entry.getKey(), entry.getValue(), add);
+        }
+    }
+
+    /**
+     * 申請した時間（残数の消化に使う）と、今の休日の表で計算した時間（月へ加える）が違えば、承認を止める。申請の後に休日の設定が変わると
+     * 違いが生じ、止めないと残数と月の分が食い違ったまま残る。承認は transaction ごと戻り承認待ちのままなので、却下し、新しく申請して
+     * もらう（差戻しの後の再提出は申請した時間を計算し直さない）。
+     *
+     * <p>申請の時間は同じ計算（{@link LeaveMinutesCalculator}）と同じ行の要員・組織・法人・日付から求めるため、表が変わらない限り全日・
+     * 半休・差戻し後の再提出では必ず一致する。時間休は時刻の差だけで決まり、休日の表を使わないため比べない。</p>
+     */
+    private static void assertMinutesUnchanged(LeaveRequest leave, Map<LocalDate, Integer> byMonth) {
+        if (LeaveMinutesCalculator.HOURLY.equals(LeaveMinutesCalculator.allocationType(leave.getLeaveType()))) {
+            return;
+        }
+        int calculated = byMonth.values().stream().mapToInt(Integer::intValue).sum();
+        if (leave.getRequestedMinutes() == null || leave.getRequestedMinutes() != calculated) {
+            throw BusinessException.of(409, "error.leave.minutesChanged", leave.getRequestedMinutes(), calculated);
         }
     }
 
