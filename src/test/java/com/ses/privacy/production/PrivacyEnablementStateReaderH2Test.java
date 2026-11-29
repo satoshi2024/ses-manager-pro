@@ -7,6 +7,7 @@ import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.featureenablement.service.FeatureEnablementActor;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
+import com.ses.mapper.FeatureEnablementGenerationMapper;
 import com.ses.mapper.FeatureEnablementStateMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,10 @@ class PrivacyEnablementStateReaderH2Test {
     private FeatureEnablementProperties properties;
     @Autowired
     private FeatureEnablementStateMapper stateMapper;
+    @Autowired
+    private FeatureEnablementGenerationMapper generationMapper;
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     private FeatureEnablementH2Fixture fixture;
     private PrivacyEnablementStateReader reader;
@@ -48,8 +53,7 @@ class PrivacyEnablementStateReaderH2Test {
     @BeforeEach
     void setUp() {
         fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
-        reader = new PrivacyEnablementStateReader(properties, stateMapper,
-                FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT));
+        reader = reader(properties, stateMapper, generationMapper);
     }
 
     @Test
@@ -86,13 +90,54 @@ class PrivacyEnablementStateReaderH2Test {
     void 表を読めなければUNREADABLEでpropertyの源ならNOT_DATABASE_MANAGED() {
         FeatureEnablementStateMapper broken = mock(FeatureEnablementStateMapper.class);
         when(broken.selectByTenant(any())).thenThrow(new IllegalStateException("io"));
-        assertThat(new PrivacyEnablementStateReader(properties, broken,
-                FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT)).read())
+        assertThat(reader(properties, broken, generationMapper).read())
                 .isEqualTo(PrivacyEnablementStateReader.Result.UNREADABLE);
 
         FeatureEnablementProperties propertyManaged = new FeatureEnablementProperties();
-        assertThat(new PrivacyEnablementStateReader(propertyManaged, stateMapper,
-                FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT)).read())
+        assertThat(reader(propertyManaged, stateMapper, generationMapper).read())
                 .isEqualTo(PrivacyEnablementStateReader.Result.NOT_DATABASE_MANAGED);
+    }
+
+    /** ENT-FE-C3（C1 の P3-5）: transaction の中では、開放状態を読む前に、開く操作と同じ世代の行を lock する（値は変えない）。 */
+    @Test
+    void transactionの中では開放状態を読む前に世代の行をlockし行が無ければ作り値は変えない() {
+        FeatureEnablementGenerationMapper generations = mock(FeatureEnablementGenerationMapper.class);
+        FeatureEnablementStateMapper states = mock(FeatureEnablementStateMapper.class);
+        reader(properties, states, generations).read();
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(generations, states);
+        order.verify(generations).lockRow(org.mockito.ArgumentMatchers.eq(FeatureEnablementH2Fixture.TENANT), any());
+        order.verify(states).selectByTenant(FeatureEnablementH2Fixture.TENANT);
+
+        jdbc.update("DELETE FROM t_feature_enablement_generation WHERE tenant_id = ?", FeatureEnablementH2Fixture.TENANT);
+        assertThat(reader.read()).isEqualTo(PrivacyEnablementStateReader.Result.INACTIVE);
+        assertThat(generationMapper.selectGeneration(FeatureEnablementH2Fixture.TENANT)).isZero();
+        jdbc.update("UPDATE t_feature_enablement_generation SET generation = 7 WHERE tenant_id = ?",
+                FeatureEnablementH2Fixture.TENANT);
+        reader.read();
+        assertThat(generationMapper.selectGeneration(FeatureEnablementH2Fixture.TENANT)).isEqualTo(7L);
+    }
+
+    /** lock を取れなければ判定できないもの（guard は全て拒否する）とし、transaction の外では lock せずに読む。 */
+    @Test
+    void lockを取れなければUNREADABLEでtransactionの外ではlockしない() {
+        FeatureEnablementGenerationMapper broken = mock(FeatureEnablementGenerationMapper.class);
+        when(broken.lockRow(any(), any())).thenThrow(new org.springframework.dao.CannotAcquireLockException("timeout"));
+        assertThat(reader(properties, stateMapper, broken).read()).isEqualTo(PrivacyEnablementStateReader.Result.UNREADABLE);
+
+        org.springframework.transaction.support.TransactionTemplate suspended =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        suspended.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+        FeatureEnablementGenerationMapper generations = mock(FeatureEnablementGenerationMapper.class);
+        FeatureEnablementStateMapper states = mock(FeatureEnablementStateMapper.class);
+        suspended.executeWithoutResult(status -> assertThat(reader(properties, states, generations).read())
+                .isEqualTo(PrivacyEnablementStateReader.Result.INACTIVE));
+        org.mockito.Mockito.verifyNoInteractions(generations);
+    }
+
+    private static PrivacyEnablementStateReader reader(FeatureEnablementProperties properties,
+                                                       FeatureEnablementStateMapper states,
+                                                       FeatureEnablementGenerationMapper generations) {
+        return new PrivacyEnablementStateReader(properties, states, generations,
+                FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT), java.time.Clock.systemUTC());
     }
 }

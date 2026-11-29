@@ -99,6 +99,8 @@ class AdministratorContinuityGuardH2Test {
 
     @Autowired
     private com.ses.mapper.FeatureEnablementStateMapper featureStateMapper;
+    @Autowired
+    private com.ses.mapper.FeatureEnablementGenerationMapper featureGenerationMapper;
 
     @TestConfiguration
     static class StartupConditionsConfiguration {
@@ -326,8 +328,8 @@ class AdministratorContinuityGuardH2Test {
         com.ses.featureenablement.config.FeatureEnablementProperties properties =
                 new com.ses.featureenablement.config.FeatureEnablementProperties();
         properties.setSource(com.ses.featureenablement.config.FeatureEnablementProperties.Source.DATABASE);
-        return new com.ses.privacy.production.PrivacyEnablementStateReader(properties, stateMapper,
-                com.ses.featureenablement.state.FeatureEnablementTenant.fixed(TENANT));
+        return new com.ses.privacy.production.PrivacyEnablementStateReader(properties, stateMapper, featureGenerationMapper,
+                com.ses.featureenablement.state.FeatureEnablementTenant.fixed(TENANT), java.time.Clock.systemUTC());
     }
 
     /** NF07 の開放単位を DB で開く（開放状態の行）。 */
