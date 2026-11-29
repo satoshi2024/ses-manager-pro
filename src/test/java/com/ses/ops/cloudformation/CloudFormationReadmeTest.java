@@ -126,9 +126,17 @@ class CloudFormationReadmeTest {
         assertThat(update).contains("すべてのスタックリソースをロールバックする").contains("2 段階").contains("`DesiredCount` だけを `1`")
                 .contains("更新のキャンセル").contains("緊急に止める").contains("FeatureEnablementAllowed");
         // 緊急の閉鎖は、止める → 設定を変える → 起動する の順
-        String emergency = update.substring(update.indexOf("緊急に閉じる"));
-        assertThat(emergency.indexOf("`DesiredCount` だけを `0`")).isPositive().isLessThan(emergency.indexOf("`FeatureEnablementAllowed` を `false`"));
-        assertThat(emergency.indexOf("`FeatureEnablementAllowed` を `false`")).isLessThan(emergency.indexOf("`DesiredCount` だけを `1`"));
+        int start = update.indexOf("**追加の機能を緊急に閉じる**");
+        String emergency = update.substring(start, update.indexOf("### 7.4", start));
+        List<String> steps = new ArrayList<>();
+        Matcher step = Pattern.compile("(?m)^[0-9]\\. (.+)$").matcher(emergency);
+        while (step.find()) {
+            steps.add(step.group(1));
+        }
+        assertThat(steps).hasSize(3).allMatch(text -> text.contains("失敗しても"));
+        assertThat(steps.get(0)).contains("`DesiredCount` だけを `0`").doesNotContain("`FeatureEnablementAllowed`");
+        assertThat(steps.get(1)).contains("`DesiredCount` が `0` のまま").contains("`FeatureEnablementAllowed` を `false`");
+        assertThat(steps.get(2)).contains("`DesiredCount` だけを `1`").doesNotContain("`FeatureEnablementAllowed`");
     }
 
     /** 手順に書いた移行用の命令は、そのまま実行できる形（必須の引数が全てあり、知らない引数が無い）。 */
