@@ -1061,8 +1061,12 @@ class MigrationScriptIntegrityTest {
      * {@code IF NOT EXISTS} 付きの出現は末尾に {@code (guarded)} を付ける。
      */
     private Map<String, List<String>> createTableOccurrences() throws Exception {
-        Pattern create = Pattern.compile(
-                "CREATE\\s+(?:TEMPORARY\\s+)?TABLE\\s+(IF\\s+NOT\\s+EXISTS\\s+)?`?([a-zA-Z_][a-zA-Z0-9_]*)`?",
+        // 作り直し（V204）も正しく数える: 同じ script の中で先に DROP・RENAME した表の CREATE は、空DBでも既存DBでも ERROR 1050 に
+        // ならないので guarded と同じ扱いにする。RENAME TABLE の新しい名前は、その script が作る表として数える。
+        Pattern ddl = Pattern.compile(
+                "CREATE\\s+(?:TEMPORARY\\s+)?TABLE\\s+(?<guard>IF\\s+NOT\\s+EXISTS\\s+)?`?(?<created>[a-zA-Z_][a-zA-Z0-9_]*)`?"
+                        + "|\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?`?(?<dropped>[a-zA-Z_][a-zA-Z0-9_]*)`?"
+                        + "|\\bRENAME\\s+TABLE\\s+`?(?<from>[a-zA-Z_][a-zA-Z0-9_]*)`?\\s+TO\\s+`?(?<to>[a-zA-Z_][a-zA-Z0-9_]*)`?",
                 Pattern.CASE_INSENSITIVE);
 
         // ファイル名の辞書順ではなくFlywayの適用順（バージョン昇順）で走査する。
@@ -1075,11 +1079,20 @@ class MigrationScriptIntegrityTest {
         for (Resource resource : ordered) {
             String fileName = String.valueOf(resource.getFilename());
             String sql = stripComments(resource.getContentAsString(StandardCharsets.UTF_8));
-            Matcher m = create.matcher(sql);
+            Set<String> removed = new java.util.HashSet<>();
+            Matcher m = ddl.matcher(sql);
             while (m.find()) {
-                String table = m.group(2).toLowerCase(java.util.Locale.ROOT);
-                String occurrence = fileName + (m.group(1) != null ? " (guarded)" : "");
-                tables.computeIfAbsent(table, k -> new ArrayList<>()).add(occurrence);
+                if (m.group("dropped") != null) {
+                    removed.add(m.group("dropped").toLowerCase(java.util.Locale.ROOT));
+                    continue;
+                }
+                if (m.group("from") != null) {
+                    removed.add(m.group("from").toLowerCase(java.util.Locale.ROOT));
+                }
+                String created = m.group("created") != null ? m.group("created") : m.group("to");
+                String table = created.toLowerCase(java.util.Locale.ROOT);
+                boolean guarded = m.group("guard") != null || removed.remove(table);
+                tables.computeIfAbsent(table, k -> new ArrayList<>()).add(fileName + (guarded ? " (guarded)" : ""));
             }
         }
         return tables;
