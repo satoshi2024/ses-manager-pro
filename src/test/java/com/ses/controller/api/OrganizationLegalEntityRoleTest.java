@@ -106,8 +106,9 @@ class OrganizationLegalEntityRoleTest {
             assertThat(status(post("/api/organizations"), actor, org("ok" + actor.userId(), child, "1", null)))
                     .as(actor + " 親と同じ番号の登録").isEqualTo(200);
 
+            // マネージャーは組織 scope のため、番号に関係なく root を作れない（従来の 400）
             assertThat(status(post("/api/organizations"), actor, org("root" + actor.userId(), null, "2", true)))
-                    .as(actor + " root に別の番号").isEqualTo(403);
+                    .as(actor + " root に別の番号").isEqualTo("マネージャー".equals(actor.role()) ? 400 : 403);
             assertThat(status(post("/api/organizations"), actor, org("child" + actor.userId(), root, "2", true)))
                     .as(actor + " 親と違う番号").isEqualTo(403);
             assertThat(status(put("/api/organizations/" + child), actor, org("C", root, "2", true)))
