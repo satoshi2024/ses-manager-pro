@@ -406,3 +406,23 @@
   - **直さないもの:** P3-5（NF07 の人数と開く操作の競合）は C3。P3-11（V204 の途中失敗）は、MySQL の DDL が transaction にならず、DROP と CREATE を 1 文にできないため。新規導入では 2 表とも空で、途中で止まった DB は作り直す（既に起動した環境では backup から戻して適用し直す）。P3-13（409 の例外で先行の閉鎖が rollback しても WARN と metric が出る）は、閉鎖の WARN が commit の前に出る既存の形で、次の周期に同じ閉鎖を書くため実害が無い。P3-14（旧い OPEN・SETTING_CHANGE の未決の行）は、新規導入では行が無く、既存の環境でも日の始まりの処理が期限（7 日）で終える。
   - **Automated test:** `FeatureEnablementTextTest`・`FeatureConditionTraceTest`・`FeatureEnablementNotifierTest`・`FeatureConditionGuideTest`（画面の許可表）・`FeatureEnablementServiceH2Test`・`FeatureEnablementServiceRemoteCheckOrderTest`・`FeatureEnablementSettingChangeH2Test`・`FeatureEnablementConditionSchedulerH2Test`・`FeatureEnablementApiControllerTest`・`MigrationScriptIntegrityTest`・`FeatureEnablementSchemaContractTest` ほか。MySQL は `FeatureEnablementSchemaMySqlTest`・`IntegrationHubEnablementRestartMySqlTest`（開く操作自身の `refreshRemote`）、browser は `FeatureEnablementScreenBrowserTest`（375px の開く dialog・番号・理由の履歴。実行は統括の Runner）。
   - **Demo:** 足りない条件のある機能の「開く」で番号が出て、その番号で log の `FEATURE_ENABLEMENT_CONDITION` を引けること、履歴に 3 種類の理由が残ることを見る（未実施）。
+
+- [ ] **ENT-FE-C2b — ENT-FE-C2 の独立 review の指摘の修正**
+  - **依存:** ENT-FE-C1b
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14、FE-RQ-008・FE-RQ-011・FE-RQ-013
+  - **Objective:** 企業の管理者が画面のとおりにして止まる箇所を無くし、NF05 の確かめた内容と残す指紋を同じ読取りから作り、旧い process の判定を他へ及ぼさない。
+  - **実装（2026-11-29）:**
+    - 名単の説明（P2-1）: 先にここで code を決めて登録し、NF06 を開いた後に取込センターで同じ code の元のシステムを登録する順番にした（閉じている間は取込センターを開けない）。
+    - 条件の文（P2-2・P3-13）: NF05・NF06 の条件を code ごとに分け、「何が」「どこを（接続の設定の項目の名前）」「誰が」を書いた。まとめるのは直し方が同じもの（inbound と outbound の同じ検査・試験用の方式の2つ）だけ。項目の名前は確認画面の接続の内容と同じ。
+    - 確認の内容と指紋（P3-1・2）: `FeatureConditionEvaluator#evaluateOpening` が、条件・内容・指紋を1回の読取り（truststore を1度だけ読む）から作り、`FeatureEvaluation#configuration` で返す。内容を作れない・空なら条件 `configuration.unavailable` が成り立たず開けない（409。理由を画面に出す）。
+    - 開いた時の接続の内容（P3-3）: 履歴 `OPENED_CONFIGURATION`（1 行以上）。鍵・password・truststore の path は残さない。監査は従来どおり。
+    - 名単の大きな変更（P3-7）: 増減を `CHANGED`・`CHANGED_DETAIL` の行に分けて全て残す（SHA と件数だけにしない）。
+    - 理由の検査（P3-6）: ENT-FE-C1b の `FeatureEnablementText` が、前後を除いて空になる理由と制御文字を拒む（試験で全ての BMP の1文字を確かめた）。
+    - webhook（P3-8）: `FEATURE_ENABLEMENT` は題と案内だけ（`WebhookNotifier`）。
+    - 旧い process（P3-9）: 起動の時に開いた process の指紋と開放状態の行の指紋が違えば、その process の実効値だけを閉じる（`IntegrationHubBootConditions`、理由 `nf05.boot.superseded`）。その process の定期の評価は、自動閉鎖・評価できない状態の記録・回復のどれも書かない（`judgedElsewhere`）。
+    - truststore の一時の失敗（P3-10）: 起動の境界の検査の安全網も、起動の前の読取りと同じく状態を変えず、その起動だけ閉じる（`IntegrationHubEnablementDecision#unverifiableViolation`）。
+    - 守り（P3-13・14）: 公開の定数・getter・method 参照・列名・源の実装の型の注入を検出する。
+    - 開いている開放単位の内容の確認を共有の評価結果に書かないこと（P3-5）は ENT-FE-C1b で直した。
+  - **企業の手順書に書く事実（P3-11。C4。code は変えない）:** (1) 版の更新で `batch-size` 等の既定の値か指紋の正規形の版が変わると、更新の後の最初の起動で NF05 は自動で閉じる（内容を確かめて開き直す）。(2) truststore の file を起動のたびに作る構成（PKCS12 は作るたびに byte 列が変わる）では outbound の指紋が毎回変わり、開いたままにできない。truststore は固定の file を配る。
+  - **Automated test:** `IntegrationHubBootConditionsTest`・`IntegrationHubTruststoreDriftH2Test`（動いている間の truststore の差替え → 定期の評価 → 自動閉鎖）・`FeatureEnablementEventDetailTest`・`IntegrationHubEnablementConditionsTest`・`FeatureConditionGuideTest`・`FeatureEnablementServiceH2Test`・`FeatureEnablementSettingChangeH2Test`・`FeatureEnablementApiControllerTest`・`ImportCenterPageDatabaseSourceTest`・`WebhookNotifierTest`・`IntegrationHubFlagReadGuardTest`・`ApprovalValueReadGuardTest` ほか。MySQL は `FeatureEnablementConcurrencyMySqlTest`（名単の変更 × NF06 を開く）・`IntegrationHubEnablementRestartMySqlTest`（旧い process。実行は統括の Runner）。
+  - **Demo:** NF05 outbound の確認画面で接続の内容を確かめて開き、履歴に同じ内容が残ることを見る（未実施）。

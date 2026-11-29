@@ -351,7 +351,7 @@
 
 ### FE-RQ-013: 監査と履歴
 
-> 2026-11-29 の D-11・D-14 で変更: 開いた時の履歴は `OPENED`・監査は `FEATURE_OPENED`、設定の変更は履歴 `CHANGED` と監査に変更前・変更後の値を残す。開いた・閉じた・設定を変えた理由の本文（自由記述。閉じる理由の説明は任意）は、履歴の行の `reason`（VARCHAR(500)、V204）に残し、監査（`FEATURE_OPENED_REASON`・`FEATURE_CLOSED_REASON`・`FEATURE_SETTING_REASON`。255 文字の列に収まるよう 250 文字ごとの行に分けて全文）にも残す。履歴を正とする（開放状態の `open_reason` は最後に開いた理由だけ）。設定の変更の理由は通知にも出す。どの理由も log には入れない（ENT-FE-C1b）。申請・承認の遷移の記録は新しく作らない（過去の行は残る）。
+> 2026-11-29 の D-11・D-14 で変更: 開いた時の履歴は `OPENED`・監査は `FEATURE_OPENED`、設定の変更は履歴 `CHANGED` と監査に変更前・変更後の値を残す。開いた・閉じた・設定を変えた理由の本文（自由記述。閉じる理由の説明は任意）は、履歴の行の `reason`（VARCHAR(500)、V204）に残し、監査（`FEATURE_OPENED_REASON`・`FEATURE_CLOSED_REASON`・`FEATURE_SETTING_REASON`。255 文字の列に収まるよう 250 文字ごとの行に分けて全文）にも残す。履歴を正とする（開放状態の `open_reason` は最後に開いた理由だけ）。設定の変更の理由は通知にも出す。どの理由も log には入れない（ENT-FE-C1b）。NF05 を開いた時は、確かめた接続の内容（秘密でない値）を `OPENED` に続く履歴 `OPENED_CONFIGURATION` に残し、名単の大きな変更は増えた code と減った code を `CHANGED` と続きの `CHANGED_DETAIL` に残す（どちらも列の幅を超える時は何番目かを付けた複数の行にし、要約にしない）。webhook（外部への通知）には、種別を設定しても題と案内だけを送り、理由と取込元のコードを載せない（ENT-FE-C2b）。申請・承認の遷移の記録は新しく作らない（過去の行は残る）。
 
 - 開放状態・申請・署名・設定の全ての遷移を、同じ transaction の `AuditLogService.recordDomainEventRequired`（:41）で監査する。`method` は 10 文字以下（`FEAT_EN`。`AuditLogMethodLengthGuardTest`）。監査の本文は ID・開放単位・状態・理由の code だけで、鍵・digest の全体・氏名・文書の内容を含めない。
 - 同じ内容（ID・開放単位・遷移・理由の code・世代・時刻。氏名と自由記述は含めない）を INFO log `FEATURE_ENABLEMENT_EVENT` にも出し、DB の外（CloudWatch Logs）に残す。PITR の後に、復旧の時点より後の取消し・閉鎖を照合するために使う（FE-RQ-015）。
