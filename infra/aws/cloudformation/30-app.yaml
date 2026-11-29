@@ -131,10 +131,10 @@ Parameters:
     Description: AlbSubnetA と AlbSubnetB の CIDR（例 10.80.0.0/24,10.80.1.0/24）。app が転送ヘッダーを信頼する範囲になります。間違えると login の画面が表示されません。
   AppSubnetA:
     Type: AWS::EC2::Subnet::Id
-    Description: app を動かす subnet。10-data と同じ物を選びます。
+    Description: app を動かす subnet。10-data と同じ物を選びます（違う物では作れません）。
   AppSubnetB:
     Type: AWS::EC2::Subnet::Id
-    Description: app を動かす subnet。10-data と同じ物を選びます。
+    Description: app を動かす subnet。10-data と同じ物を選びます（違う物では作れません）。
 
   # ---- 入口 ----
   PublicHostName:
@@ -499,11 +499,11 @@ Rules:
   SubnetsBelongToTheVpc:
     Assertions:
       - Assert:
-          Fn::EachMemberIn:
+          Fn::EachMemberEquals:
             - Fn::ValueOfAll:
                 - AWS::EC2::Subnet::Id
                 - VpcId
-            - Fn::RefAll: AWS::EC2::VPC::Id
+            - !Ref VpcId
         AssertDescription: 4 つの subnet は、全て VpcId に選んだ VPC の物にしてください。
   SubnetsAreInDifferentZones:
     Assertions:
@@ -525,6 +525,32 @@ Rules:
                 - AppSubnetB
                 - AvailabilityZone
         AssertDescription: AppSubnetA と AppSubnetB は、別の AZ の subnet にしてください。
+  AppZonesAreInTheAlbZones:
+    Assertions:
+      - Assert:
+          Fn::Contains:
+            - - Fn::ValueOf:
+                  - AlbSubnetA
+                  - AvailabilityZone
+              - Fn::ValueOf:
+                  - AlbSubnetB
+                  - AvailabilityZone
+            - Fn::ValueOf:
+                - AppSubnetA
+                - AvailabilityZone
+        AssertDescription: AppSubnetA は、ALB の subnet と同じ AZ の物にしてください（ALB が無い AZ の app には入口から届きません）。
+      - Assert:
+          Fn::Contains:
+            - - Fn::ValueOf:
+                  - AlbSubnetA
+                  - AvailabilityZone
+              - Fn::ValueOf:
+                  - AlbSubnetB
+                  - AvailabilityZone
+            - Fn::ValueOf:
+                - AppSubnetB
+                - AvailabilityZone
+        AssertDescription: AppSubnetB は、ALB の subnet と同じ AZ の物にしてください（ALB が無い AZ の app には入口から届きません）。
   AlbAndAppSubnetsAreSeparate:
     Assertions:
       - Assert: !Not
@@ -1444,9 +1470,10 @@ Resources:
       NetworkConfiguration:
         AwsvpcConfiguration:
           AssignPublicIp: DISABLED
+          # 10-data の出力の名前に subnet の ID が入っている。10-data と違う subnet（EFS の口が無い）を選ぶと、出力が無くて作れない
           Subnets:
-            - !Ref AppSubnetA
-            - !Ref AppSubnetB
+            - Fn::ImportValue: !Sub ${DataStackName}-app-subnet-${AppSubnetA}
+            - Fn::ImportValue: !Sub ${DataStackName}-app-subnet-${AppSubnetB}
           SecurityGroups:
             - !GetAtt AppSecurityGroup.GroupId
       LoadBalancers:

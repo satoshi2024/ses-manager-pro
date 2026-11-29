@@ -64,10 +64,16 @@ class CloudFormationRulesTest {
             "PrivacyTrustAnchorFile=/app/privacy-trust/trust.json|両方を書くか、両方を空",
             "PrivacyTrustMaxDocumentAge=7d|両方を書くか、両方を空",
             "FreeeEnabled=true;FreeeClientId=client|FreeeRedirectUri を書いて",
-            "AlbSubnetB=subnet-0a3b00000000000a1|AlbSubnetA と AlbSubnetB は、別の AZ",
             "AppSubnetB=subnet-0a3b00000000000a1|AppSubnetA と AppSubnetB は、別の AZ"})
     void 通常の運用の誤った組は拒む(String changes, String message) {
         assertThat(CfnFixtures.app(changed(steady(), changes)).ruleViolations()).hasSize(1).first().asString().contains(message);
+    }
+
+    /** ALB の 2 つの subnet が同じ AZ だと、もう片方の AZ の app に届かないことも一緒に示す。 */
+    @Test
+    void ALBの2つのsubnetが同じAZの組は拒む() {
+        assertThat(CfnFixtures.app(with(steady(), "AlbSubnetB", CfnFixtures.DB_A)).ruleViolations()).hasSize(2)
+                .anyMatch(text -> text.contains("AlbSubnetA と AlbSubnetB は、別の AZ")).anyMatch(text -> text.contains("ALB の subnet と同じ AZ"));
     }
 
     @Test

@@ -129,11 +129,11 @@ Rules:
   SubnetsBelongToTheVpc:
     Assertions:
       - Assert:
-          Fn::EachMemberIn:
+          Fn::EachMemberEquals:
             - Fn::ValueOfAll:
                 - AWS::EC2::Subnet::Id
                 - VpcId
-            - Fn::RefAll: AWS::EC2::VPC::Id
+            - !Ref VpcId
         AssertDescription: 4 つの subnet は、全て VpcId に選んだ VPC の物にしてください。
   SubnetsAreInDifferentZones:
     Assertions:
@@ -903,6 +903,16 @@ Outputs:
     Value: !Ref VpcId
     Export:
       Name: !Sub ${AWS::StackName}-VpcId
+  AppSubnetA:
+    Description: app を動かす subnet（30-app が別の subnet を選べないよう、名前に ID を含める）
+    Value: !Ref AppSubnetA
+    Export:
+      Name: !Sub ${AWS::StackName}-app-subnet-${AppSubnetA}
+  AppSubnetB:
+    Description: app を動かす subnet（同じ）
+    Value: !Ref AppSubnetB
+    Export:
+      Name: !Sub ${AWS::StackName}-app-subnet-${AppSubnetB}
   FileSystemId:
     Description: file を置く EFS
     Value: !Ref FileSystem

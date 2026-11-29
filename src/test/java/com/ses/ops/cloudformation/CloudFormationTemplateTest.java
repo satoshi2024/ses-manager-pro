@@ -40,7 +40,7 @@ class CloudFormationTemplateTest {
     private static final Set<String> FUNCTIONS = Set.of("Fn::GetAtt", "Fn::Sub", "Fn::Join", "Fn::Select", "Fn::GetAZs", "Fn::Cidr",
             "Fn::FindInMap", "Fn::If", "Fn::ImportValue", "Fn::Equals", "Fn::Not", "Fn::And", "Fn::Or");
     private static final Set<String> RULE_FUNCTIONS = Set.of("Ref", "Fn::Equals", "Fn::Not", "Fn::And", "Fn::Or", "Fn::Contains",
-            "Fn::EachMemberEquals", "Fn::EachMemberIn", "Fn::RefAll", "Fn::ValueOf", "Fn::ValueOfAll");
+            "Fn::EachMemberEquals", "Fn::ValueOf", "Fn::ValueOfAll");
     private static final Set<String> PSEUDO = Set.of("AWS::NoValue", "AWS::Region", "AWS::AccountId", "AWS::Partition",
             "AWS::URLSuffix", "AWS::StackName");
     private static final Pattern VARIABLE = Pattern.compile("\\$\\{([^!{}][^{}]*)}");
