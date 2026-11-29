@@ -265,6 +265,8 @@ echo "OK   途中で止まった: $applied / $total 件"
 # 途中の初回の作成は、そのままの再実行も、更新での続行も拒む。利用者の data が無いので作り直しを案内する
 migrator 3 '途中の初回の作成の再実行' "$net" "$work/no-app.env" migrate --mode=fresh "${expect[@]}"
 expect '途中の初回の作成の案内' "$(result 'r["recovery"]["recreateSchema"]')" 'True'
+migrator 7 '途中の初回の作成の確認（まず確認を実行した時も同じ案内）' "$net" "$work/no-app.env" verify --mode=fresh "${expect[@]}"
+expect '途中の初回の作成の確認の案内' "$(result 'r["recovery"]["recreateSchema"]')" 'True'
 stopped="$(echo 'SELECT version FROM ses_manager_db.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1;' | sql ses-db)"
 migrator 3 '途中の初回の作成を更新で続ける' "$net" "$work/no-app.env" migrate --mode=upgrade "--from-version=$stopped" "${expect[@]}"
 sql ses-db << SQL

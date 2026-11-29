@@ -8,7 +8,8 @@ app の起動の時に「DB が製品の版と一致しない」と出た時も�
 
 > **schema を削除してよいのは、証拠の `recovery.recreateSchema` が `true` の時だけです**（失敗した初回の作成で、業務の data が無いと
 > 分かった時だけ `true` になります）。それ以外では、失敗しても schema を削除しないでください。**`recovery.rerunAsIs` が `false` の時は、同じ命令を
-> もう一度実行しないでください**（6 章）。
+> もう一度実行しないでください**（6 章）。証拠の最後の行が無い時・どうすればよいか分からない時は、**まず `verify` を実行して**状態を確かめます
+> （合格した時に作業の印を消すほかは、DB を変えません）。
 
 ## 1. 命令
 
@@ -50,7 +51,7 @@ DB parameter group（family `mysql8.4`）に次を設定し、DB instance に関
 | `collation_server` | `utf8mb4_unicode_ci` | 照合順序（MySQL 8.4 の既定の `utf8mb4_0900_ai_ci` でもよい） |
 | `require_secure_transport` | `1` | 暗号化していない接続を受け付けない |
 | `innodb_print_all_deadlocks` | `1` | 行の待合いの行き詰まりを error log に残す（原因の調査に使う） |
-| `wait_timeout` | `28800` 以上 | 長い変更の間に、適用の記録を書く接続が切られるのを防ぐ |
+| `wait_timeout` | `28800` 以上 | 変更の間や lock を待つ間に、使われていない接続が切られるのを防ぐ |
 | `sql_require_primary_key` | `0` | 作業用の一時的な表に primary key が無い |
 | `init_connect` | 空 | 接続のたびに設定を変えない |
 | `general_log` | `0` | 有効にすると、初期管理者の password の hash が log に残る |
@@ -89,7 +90,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'%';
 
 雛形は `infra/ecs/task-definition.migrator.json` です。app とは別の family・別の executionRole・別の secret にします。
 
-- image は digest で指定します。entryPoint は変えません。command は `help` のままにし、実行の時に上書きします。
+- image は digest で指定します。entryPoint は変えません。**command は `help` のまま登録し**、実行の時に上書きします（接続するつもりの DB を
+  task definition に書くと、丸ごと貼り間違えた時に気付けません）。
 - `stopTimeout` は 120（上限）、書込みのできる path は `/tmp` だけ、port・health check・EFS は使いません。
 - log の `mode` は `non-blocking`、`max-buffer-size` は `25m` です（log の基盤が遅くても、DB の変更を待たせないため）。
 - 登録の前に、値の誤りを確かめられます。
@@ -138,6 +140,7 @@ aws ecs wait tasks-stopped --cluster <cluster> --tasks <task の ARN>
 aws ecs describe-tasks --cluster <cluster> --tasks <task の ARN> --query 'tasks[0].containers[0].[exitCode,reason]'
 ```
 
+   上書きするのは `command` だけです。**`environment` を上書きしないでください**（接続先が、確かめた task definition と変わります）。
 4. 終了 code が 0 であることと、log の証拠（5 章）を確かめ、保存する。
 5. **成功したら、すぐに DB の snapshot を手で取る**（作業の間に一時的な表を使うため、ある時点への復元は次の snapshot から後だけを使います）。
 6. app の ECS service を起動する。
@@ -149,6 +152,9 @@ aws ecs describe-tasks --cluster <cluster> --tasks <task の ARN> --query 'tasks
 3. `"command":["migrate","--mode=upgrade","--from-version=<今の DB の版>","--expect-host=…","--expect-schema=…"]` で実行する。
 4. 終了 code が 0 であることと証拠を確かめ、もう一度 snapshot を取ってから、新しい版の app を起動する。
 
+**作業の間、適用の記録の表（`flyway_schema_history`）を transaction の中で読まないでください**（進み具合は log で見ます。読んだままの接続があると、
+作業の印を書けずに止まります。始める前なら終了 code 5 で何も変えず、終わりなら終了 code 7 で「全て適用済み・印だけ未更新」と出ます）。
+
 app が止まっていることは、DB の中の instance の記録で確かめます（検査の時と、変更を始める直前の 2 回）。異常に止まった task の記録が残っている
 時は、最後の生存の記録から 300 秒を待ってから実行し直してください。
 
@@ -157,11 +163,12 @@ app が止まっていることは、DB の中の instance の記録で確かめ
 DB の変更（表の追加など）は取り消せません。1つの変更の途中で process を切ると、途中までの変更が残ります。
 
 - task の停止（SIGTERM）を受けたら、**実行中の1つの変更が終わるのを待ち、次の変更を始めずに止めます**（終了 code 6 と証拠）。変更を始める前なら
-  変更せずに終わり、全ての変更が終わった後なら事後の確認まで行います。止めた後は 6 章に従います（続きから再開はできません）。
+  変更せずに終わり、全ての変更が終わった後なら事後の確認まで行います。止めた後は 6 章に従います。**変更の境目で止まった更新も、続きから再開
+  できず、snapshot から戻します**（境目で止まったことを後から確かめられないため。分かった上でそうしています）。
 - ECS は停止の指示から `stopTimeout`（Fargate の上限は 120 秒）の後に強制終了します。1つの変更がそれより長ければ途中で切れます（終了 code 137、
   証拠の最後の行が出ない）。**`migrate` の実行中に task を止めず、deploy や cluster の作業と重ねないでください**。
-- 強制終了した時は、**次の実行が必ず止まります**（変更の前に DB に書いた作業の印が残るため）。初回の作成なら schema を作り直し、更新なら
-  snapshot から戻します（6 章）。
+- 強制終了した時は、**まず `verify` を実行して状態を確かめ**、その `recovery.next` に従います（6 章）。変更の途中なら、DB に残った作業の印が、
+  次の `migrate`・製品の app の起動・別の手段での DB の更新を止めます。
 - 2 つの task を同時に実行しないでください。後の task は、検査か、lock を取った後の読み直しで拒まれ（終了 code 3 か 5）、先の task の続きを
   行うことはありません。その時に、動いている task の schema を削除しないでください。先の task の結果を確かめます。
 
@@ -171,15 +178,19 @@ DB の変更（表の追加など）は取り消せません。1つの変更の�
 |---|---|---|
 | 0 | 成功 | 証拠を保存し、snapshot を取る |
 | 2 | 引数または環境変数の誤り | 表示された名前を直す。DB は変えていない |
-| 3 | 対象の DB・DB の利用者・DB の設定が条件に合わない | DB は変えていない。**証拠の `recovery.next` に従う**。設定・権限・app の停止の不合格は「直し方」のとおりに直す。「作成済み」「前の更新が終わっていない」「確認が合格していない」と出た時は、schema を削除せず、その案内だけに従う |
+| 3 | 対象の DB・DB の利用者・DB の設定が条件に合わない | DB は変えていない。**証拠の `recovery.next` に従う**。設定・権限・app の停止の不合格は「直し方」のとおりに直す。「作成済み」「前の更新が終わっていない」「確認が合格していない」と出た時は、その案内だけに従う |
 | 4 | 初期管理者の password の指定が使えない | どちらか一方だけを渡しているか、長さ・文字・広く知られた語を確かめる。DB は変えていない |
-| 5 | 別の作業が DB の変更を止めている | backup か別の DB の変更が終わるのを待ち、その結果を確かめる。schema を削除しない |
+| 5 | 別の作業が DB の変更を止めている | backup か別の DB の変更が終わるのを待ち、その結果を確かめる（「適用の記録の表を他の接続が使っている」と出た時は、その接続を終わらせる）。schema を削除しない |
 | 6 | DB の変更が完了しなかった | 6 章。証拠の `recovery` に、次の行動が出る。そのまま再実行しない |
-| 7 | 事後の確認が期待と違う | app を起動しない。不合格の項目を確かめる。設定・権限の不合格は直して `verify` を実行し直し、それ以外は証拠を製品の提供元へ送る |
+| 7 | 事後の確認が期待と違う | app を起動しない。証拠の `recovery.next` に従う。設定・権限の不合格は直して `verify` を実行し直し（`--mode` は下）、それ以外は証拠を製品の提供元へ送る |
 | 8 | DB へ接続できない、または通信の暗号化の検証に失敗した | DB の起動・host・port・security group・利用者と password・証明書の認証局を確かめる。DB は変えていない |
 
+`verify` の `--mode`: 初回の作成の後で、app をまだ起動していなければ `fresh`、それ以外（更新の後・app を起動した後）は `upgrade` です。合わない形では
+合格しません（どちらを使うかが `recovery.next` に出ます）。
+
 これ以外の code（1・137・139・143 など）は、task が起動できなかったか強制終了しました。ECS の停止の理由と log を確かめ、証拠の最後の行が
-無ければ 6 章の「強制終了」として扱います。
+無ければ 6 章の「強制終了」として扱います。code が 0・3・7 なのに最後の行が無い時は、log の行だけが失われています。強制終了とは扱わず、`verify` で
+状態を確かめます（合格すれば、そのまま進めます）。
 
 log に `errorCode=BACKUP_DDL_FREEZE_LOST` の WARN が出た時は、作業の途中で DB の変更の lock が失われた可能性があります（作業の結果は終了 code の
 とおりです）。**この作業の間に取られた backup・snapshot を復元に使わず、作業の後に取り直してください**。DB の接続を途中で切る中継が無いことも
@@ -216,7 +227,7 @@ log に `errorCode=BACKUP_DDL_FREEZE_LOST` の WARN が出た時は、作業の�
 | `schema.appliedVersioned`・`schema.appliedRepeatable` | この実行で適用した変更の件数（版のある変更・繰返しの変更）。読めなければ空 |
 | `schema.totalVersioned`・`schema.failedRecords` | 適用済みの変更の件数と、失敗の記録の件数 |
 | `schema.tables`・`schema.views`・`schema.triggers`・`schema.routines` | 事後の確認の時の件数（見る権限の無い物は出さない） |
-| `schema.journalBefore`・`schema.journalAfter` | 保全の記録の DB の更新の、前と失敗の後の記録の数 |
+| `schema.journalBefore`・`schema.journalAfter` | 保全の記録の DB の更新の、前と失敗の後の記録の数（空は読めなかった） |
 | `checks` | 検査の件数（`total`・`passed`・`failed`・`recorded`）と、不合格の題名 |
 | `recovery` | 失敗した時だけ（下の表） |
 
@@ -242,10 +253,16 @@ log に `errorCode=BACKUP_DDL_FREEZE_LOST` の WARN が出た時は、作業の�
     空で作り直します（利用者はそのまま）。原因を直してから `--mode=fresh` を実行します。
   - 更新: 作業の前に取った snapshot から戻し（uploads も同じ時点に揃える）、前の版の app を起動します。証拠の行を製品の提供元へ送ってください。
     **戻すまで、新しい版の app も前の版の app も起動しません**（起動して data が増えると、戻せなくなります）。
-- **終了 code 7**: DB の変更は終わっています。snapshot から戻さず、schema も削除しません。不合格の項目を直して、変更に使った版の image で
-  `verify` を合格させます。合格するまで app を起動せず、次の更新も始められません。
-- **強制終了（証拠の最後の行が無い）**: どこまで変わったか分かりません。次の実行は、残った作業の印で必ず止まり、初回の作成なら作り直し、更新なら
-  snapshot から戻すことを案内します。`--from-version` を変えても続けられません。
+- **`migrate` の終了 code 7**: DB の変更は終わっています。snapshot から戻さず、schema も削除しません。不合格の項目を直して、変更に使った版の image で
+  `verify` を合格させます。合格するまで app を起動しません。どうしても合格しない時は証拠を製品の提供元へ送り、直した新しい版の image を受け取って、
+  **このまま `migrate --mode=upgrade` で更新します**（作り直しも復元も要りません。更新の後の確認が、全体を確かめます）。
+- **強制終了（証拠の最後の行が無い）**: **まず、同じ image で `verify` を実行します**（`--mode` は 4 章）。
+  - 合格: DB の変更は全て終わっていて、作業の印も消えました。作り直しも復元も要りません。
+  - 終了 code 7: `recovery.next` に従います。変更の途中なら、初回の作成は作り直し、更新は snapshot から戻します。変更が始まっていなければ
+    （途中で切れた跡が無ければ）、`migrate` を実行します。
+  - 終了 code 5: まだ別の task が動いています。終わるのを待ちます。
+- 変更の途中で終わった DB では、`--from-version` を変えても続けられません。新しい版の app も、前の版の app も起動しません（起動の時に「DB の更新が
+  途中で終わっている」と出て止まります）。
 - **`next` が「製品の提供元へ」と案内した時**: 作り直しも復元もせず、証拠の行を送ってください。
 
 適用するものが無い更新は 0 件で成功します。`--mode=fresh` は空の schema にだけ動き、作成済みの DB では終了 code 3 で「削除しないでください」と出ます。
@@ -277,5 +294,5 @@ GRANT CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE ON 
 2. **全ての task が止まった後に**、この DB の snapshot を手で取る。
 3. `journal migrate --mode=upgrade …` を実行する。検査の後・変更の直前に記録が増えていれば、app が動いているとして止まります。
 4. 失敗した時は、`schema.journalBefore` と `schema.journalAfter` が同じこと（作業の間に記録が増えていないこと）を確かめてから、snapshot から戻します。
-   **増えていれば戻さず**、証拠の行を製品の提供元へ送ってください。
+   **増えていれば戻さず**、証拠の行を製品の提供元へ送ってください。**`journalAfter` が空（読めなかった）の時も戻さず**、製品の提供元へ送ります。
 5. 保全の記録を1件でも始めた後は、この DB を作り直しません。
