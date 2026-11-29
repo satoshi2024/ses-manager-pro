@@ -503,7 +503,7 @@ aws ecs update-service --cluster <ClusterName> --service <ServiceName> --desired
   なく、2 つの AZ・削除の保護・自動 backup 35 日・error log の出力・容量の上限・管理者の password の管理も、元と同じに指定する必要があります。
   parameter group を指定し忘れると、時刻が UTC になり、業務の日時が 9 時間ずれます。
 - file は DB と一緒に戻しません。定期の処理を先に動かすと、戻した時点より後に受け取った file が「どこからも参照されていない」として消されます。
-- 戻した時点より後に行われた機能の開閉と、個人情報の削除を、log で確かめてやり直す必要があります。
+- 戻した時点より後に行われた機能の開閉と、個人情報の削除を、log（10-data の出力の `AppLogGroupName`）で確かめてやり直す必要があります。
 
 ## 10. 消す時の注意
 

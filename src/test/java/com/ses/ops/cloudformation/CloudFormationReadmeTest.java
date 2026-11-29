@@ -188,7 +188,8 @@ class CloudFormationReadmeTest {
         Set<String> outputs = new TreeSet<>();
         CloudFormationTemplateTest.templates().forEach(template -> outputs.addAll(template.section("Outputs").keySet()));
         for (String output : List.of("AlbSubnetCidrs", "NatPublicIps", "DbHost", "DbMasterSecretArn", "AlbDnsName", "JobSecurityGroupId",
-                "ClusterName", "MigratorTaskDefinitionArn", "MigratorNetworkConfiguration", "MigratorLogGroupName", "WafLogGroupName", "ServiceName", "MigratorExecutionRoleArn",
+                "ClusterName", "MigratorTaskDefinitionArn", "MigratorNetworkConfiguration", "MigratorLogGroupName", "WafLogGroupName",
+                "ServiceName", "MigratorExecutionRoleArn",
                 "DbParameterGroupName", "DbSubnetGroupName", "DbSecurityGroupId", "AppLogGroupName")) {
             assertThat(text()).contains(output);
             assertThat(outputs).contains(output);
