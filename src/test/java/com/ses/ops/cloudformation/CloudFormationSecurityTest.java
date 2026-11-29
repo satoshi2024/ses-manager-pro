@@ -360,16 +360,18 @@ class CloudFormationSecurityTest {
                         "ClamavProxyServer", "proxy.example.com", "ClamavProxyPort", "3128"},
                 {"MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com", "SmtpPort", "443",
                         "ClamavProxyServer", "proxy.example.com", "ClamavProxyPort", "443"}};
+        List<String> duplicated = new ArrayList<>();
         for (String[] combination : combinations) {
             CfnStack app = CfnFixtures.app(with(steady(), combination));
             List<String> rules = new ArrayList<>();
             collectRules(CfnFixtures.data(Map.of()), app, rules);
-            if (app.ruleViolations().isEmpty()) {
-                assertThat(rules).as(String.join(" ", combination)).doesNotHaveDuplicates();
+            if (app.ruleViolations().isEmpty() && new TreeSet<>(rules).size() != rules.size()) {
+                duplicated.add(String.join(" ", combination));
             }
             // 使う port と送信元は、重なっていても必ず 1 回は開いている
             assertThat(rules).contains("AppSecurityGroup -> 443 0.0.0.0/0");
         }
+        assertThat(duplicated).as("同じ許可を 2 回書く組").isEmpty();
         // 計測の server と利用者が同じ送信元（社内の 1 つの出口）なのは正しい組で、拒まない
         assertThat(CfnFixtures.app(with(steady(), "MetricsScraperCidr", "203.0.113.40/32", "ClientCidr", "203.0.113.40/32")).ruleViolations()).isEmpty();
         assertThat(CfnFixtures.app(with(steady(), "ClientCidr", "203.0.113.40/32", "ClientCidr2", "203.0.113.40/32")).ruleViolations()).hasSize(1);

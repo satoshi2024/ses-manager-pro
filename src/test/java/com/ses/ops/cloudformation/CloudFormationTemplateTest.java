@@ -259,8 +259,11 @@ class CloudFormationTemplateTest {
     @ParameterizedTest
     @MethodSource("templates")
     void 内側のpropertyと決まった値の綴りは許可表の物だけ(CfnTemplate template) {
-        template.resources().keySet().forEach(id ->
-                assertThat(CfnSchema.nestedProblems(template.type(id), template.properties(id))).as("%s %s", template.name(), id).isEmpty());
+        // 全ての resource の誤りをまとめて示す（1 つ目で止めると、他の誤りが隠れる）
+        Map<String, List<String>> problems = new LinkedHashMap<>();
+        template.resources().keySet().forEach(id -> problems.put(id, CfnSchema.nestedProblems(template.type(id), template.properties(id))));
+        problems.values().removeIf(List::isEmpty);
+        assertThat(problems).as(template.name()).isEmpty();
     }
 
     /** CloudFormation が知らない綴りは、ECS の API の綴りに直せてしまっても通さない。 */
