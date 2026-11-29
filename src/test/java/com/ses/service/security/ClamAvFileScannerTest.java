@@ -46,6 +46,69 @@ class ClamAvFileScannerTest {
                 new ClamAvFileScanner(properties).scan(file, FileKind.SKILL_SHEET).status());
     }
 
+    /** ENT-UI-C P3-5: 大きさの超過などの、その file だけの応答は、engine の停止と分ける。 */
+    @Test
+    void 一つのfileだけの失敗の応答はengineの失敗と分ける() throws Exception {
+        for (String response : new String[]{"INSTREAM size limit exceeded. ERROR\0", "stream: Heuristic limit ERROR\0"}) {
+            FileScanResult result = scanWithResponse(response);
+            assertEquals(FileScanResult.Status.UNAVAILABLE, result.status());
+            assertEquals("scanner could not scan this file", result.reason(), response);
+        }
+    }
+
+    /** ENT-UI-C P3-5: clamd は大きさの超過を送信の途中で答えて切る。送信の失敗でも、届いた応答で file の側の失敗と分かる。 */
+    @Test
+    void 送信の途中で大きさの超過を答えて切られてもfileの側の失敗とする() throws Exception {
+        try (ServerSocket server = new ServerSocket(0)) {
+            CompletableFuture<Void> daemon = CompletableFuture.runAsync(() -> {
+                try (Socket socket = server.accept()) {
+                    socket.getInputStream().readNBytes(64);
+                    socket.getOutputStream().write("INSTREAM size limit exceeded. ERROR\0".getBytes(StandardCharsets.US_ASCII));
+                    socket.getOutputStream().flush();
+                    socket.shutdownOutput();
+                    socket.getInputStream().transferTo(java.io.OutputStream.nullOutputStream());
+                } catch (java.net.SocketException closedByClient) {
+                    // client は応答を読んだところで切る
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            Path file = tempDir.resolve("large.pdf");
+            Files.write(file, new byte[32 * 1024 * 1024]);
+
+            FileScanResult result = new ClamAvFileScanner(properties(server.getLocalPort())).scan(file, FileKind.SKILL_SHEET);
+
+            daemon.get(5, TimeUnit.SECONDS);
+            assertEquals(FileScanResult.Status.UNAVAILABLE, result.status());
+            assertEquals("scanner could not scan this file", result.reason());
+        }
+    }
+
+    @Test
+    void 応答せずに切られた場合と時間切れと接続の失敗はengineの失敗とする() throws Exception {
+        assertEquals("scanner did not respond", scanWithResponse("").reason());
+
+        try (ServerSocket silent = new ServerSocket(0)) {
+            Path file = Files.writeString(tempDir.resolve("silent.pdf"), "sample");
+            assertEquals("scanner connection failed",
+                    new ClamAvFileScanner(properties(silent.getLocalPort())).scan(file, FileKind.SKILL_SHEET).reason(), "timeout");
+        }
+        int unusedPort;
+        try (ServerSocket server = new ServerSocket(0)) {
+            unusedPort = server.getLocalPort();
+        }
+        Path file = Files.writeString(tempDir.resolve("refused.pdf"), "sample");
+        assertEquals("scanner connection failed",
+                new ClamAvFileScanner(properties(unusedPort)).scan(file, FileKind.SKILL_SHEET).reason(), "refused");
+    }
+
+    /** ENT-UI-C P3-5: 読めない file は、engine に接続せずに file の側の失敗とする。 */
+    @Test
+    void 読めないfileはfileの側の失敗とする() {
+        assertEquals("file validation failed", new ClamAvFileScanner(properties(1)).scan(tempDir.resolve("missing.pdf"),
+                FileKind.SKILL_SHEET).reason());
+    }
+
     private FileScanResult scanWithResponse(String response) throws Exception {
         try (ServerSocket server = new ServerSocket(0)) {
             CompletableFuture<Void> daemon = CompletableFuture.runAsync(() -> respond(server, response));

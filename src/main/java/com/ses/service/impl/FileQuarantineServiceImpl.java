@@ -186,14 +186,15 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
     }
 
     /**
-     * 今回の検査の結果。検査できなかった理由が file の側の問題（大きさ・内容と拡張子の不一致）でなければ、検査の engine が使えないものと
-     * して、残りの検査を止める。行の状態は見ない（感染の判定のある行は、検査できなくても感染のまま残る）。
+     * 今回の検査の結果。検査できなかった理由が engine の側（接続の失敗・timeout・応答なし・設定なし）の時だけ、残りの検査を止める。
+     * その file だけが検査できない時（大きさの超過など）は、残りを続ける。行の状態は見ない（感染の判定のある行は、検査できなくても感染の
+     * まま残る）。
      */
     private static String outcomeOf(FileScanResult result) {
         if (result.status() != FileScanResult.Status.UNAVAILABLE) {
             return result.status().name();
         }
-        return FileScanResult.isFileReason(result.reason()) ? UNAVAILABLE : ENGINE_UNAVAILABLE;
+        return FileScanResult.isEngineReason(result.reason()) ? ENGINE_UNAVAILABLE : UNAVAILABLE;
     }
 
     /**

@@ -38,7 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
- * ENT-UI-B P2-6・P3-14・P3-15、ENT-UI-C P3-2: 再検査の競合と、処理できない行・検査の停止の扱い。検査の替身の中で「同時に動いた別の再検査」の
+ * ENT-UI-B P2-6・P3-14・P3-15、ENT-UI-C P3-2・P3-5: 再検査の競合と、処理できない行・検査の停止の扱い。検査の替身の中で「同時に動いた別の再検査」の
  * 結果を書き、判定の前後が入れ替わっても、ウイルスの疑いのある file を公開したままにしないことを確かめる。
  */
 @SpringBootTest
@@ -245,6 +245,31 @@ class FileQuarantineRescanH2Test {
         assertThat(storage.rescan(storedName(id))).isFalse();
 
         assertThat(state(id)).isEqualTo("QUARANTINED/INFECTED");
+    }
+
+    /**
+     * ENT-UI-C P3-5: engine は動いているが、その file だけ検査できない応答（大きさの超過など）では、その file を「検査できません」にして
+     * 残りを続ける。engine が使えないとするのは、接続の失敗・timeout・応答なしだけ。
+     */
+    @Test
+    void 一つのfileだけの失敗では止めずengineの失敗だけで止める() {
+        for (String reason : List.of("scanner could not scan this file", "scanner returned an unknown response",
+                "scanner failed", "file validation failed")) {
+            long first = file("UNAVAILABLE");
+            long second = file("UNAVAILABLE");
+            String name = storedName(first);
+            scan(invocation -> invocation.getArgument(0, Path.class).endsWith(name)
+                    ? FileScanResult.unavailable(reason) : FileScanResult.clean("v1"));
+            assertThat(service.rescan(List.of(first, second))).as(reason).containsExactly(
+                    new QuarantineRescanResult(first, "UNAVAILABLE"), new QuarantineRescanResult(second, "CLEAN"));
+        }
+        for (String reason : List.of("scanner connection failed", "scanner is not configured", "scanner did not respond")) {
+            long first = file("UNAVAILABLE");
+            long second = file("UNAVAILABLE");
+            scan(invocation -> FileScanResult.unavailable(reason));
+            assertThat(service.rescan(List.of(first, second))).as(reason).containsExactly(
+                    new QuarantineRescanResult(first, "ENGINE_UNAVAILABLE"), new QuarantineRescanResult(second, "NOT_RUN"));
+        }
     }
 
     /** P3-14: 既知の種別でない行（契約書の移行の登録。保存名に / を含む）は再検査できない。対象にも「全て」の件数にも含めない。 */
