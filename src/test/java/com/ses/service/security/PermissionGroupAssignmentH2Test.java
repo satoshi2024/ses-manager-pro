@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * ENT-UI-A 3: 権限グループの割当の一覧（設定 tenant の利用者だけ・絞込み・件数の上限・本人の印）と、利用者管理の画面の tab、
- * V210 の group の名称の直し（seed の文言のままの行だけ）を確かめる。
+ * V210 の group の名称の直し（seed の文言のままの行だけ。説明は変えない）を確かめる。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -142,10 +142,11 @@ class PermissionGroupAssignmentH2Test {
         assertThat(rows).extracting(row -> row.get("group_key") + "=" + row.get("group_name")).containsExactly(
                 "role-admin=管理者（標準）", "role-sales=独自の名称", "role-hr=HR（標準）", "role-manager=マネージャー（標準）",
                 "role-member=要員（標準）", "privacy-admin=個人情報の管理（管理者専用）");
-        // MySQL の本体（V210）と H2 の変種の文が同じである
+        // MySQL の本体（V210）と H2 の変種の文が同じである。説明（description）は変えない（運用で書き足した内容を消さない）
         String migration = new String(getClass().getResourceAsStream(
                 "/db/migration/V210__enterprise_admin_screens.sql").readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(updates(migration)).isEqualTo(updates(script)).hasSize(6);
+        assertThat(updates(migration)).isEqualTo(updates(script)).hasSize(6)
+                .noneMatch(statement -> statement.contains("description"));
     }
 
     private static List<String> updates(String script) {
