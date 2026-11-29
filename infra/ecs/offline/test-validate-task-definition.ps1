@@ -164,6 +164,276 @@ try {
   Case 'actual, JAVA_TOOL_OPTIONS with the time zone and a heap option' $Initial 'PASS' {
     $td = New-Initial; Set-Env (App $td) 'JAVA_TOOL_OPTIONS' '-Duser.timezone=Asia/Tokyo -XX:MaxRAMPercentage=75'; $td }
 
+  # ---- ECS API and Fargate limits (ENT-AWS-P01): a value outside them is refused at RegisterTaskDefinition
+  $EcsRange = 'is refused by ECS'
+  Case 'ECS limits: lower bounds of the clamav health check' $Initial 'PASS' {
+    $td = New-Initial; $h = (Scanner $td).healthCheck
+    Set-Prop $h 'startPeriod' 0; Set-Prop $h 'interval' 5; Set-Prop $h 'timeout' 2; Set-Prop $h 'retries' 1; $td }
+  Case 'ECS limits: upper bounds of the clamav health check' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; $h = (Scanner $td).healthCheck
+    Set-Prop $h 'startPeriod' 300; Set-Prop $h 'interval' 300; Set-Prop $h 'timeout' 60; Set-Prop $h 'retries' 10; $td }
+  Case 'ECS limits: health check with the ECS defaults (values absent)' $Initial 'PASS' {
+    $td = New-Initial; Set-Prop (Scanner $td) 'healthCheck' ([pscustomobject]@{ command = @('CMD-SHELL', 'clamdcheck.sh || exit 1') }); $td }
+  Case 'ECS limits: app startPeriod 300 and stopTimeout 120' $Initial 'PASS' {
+    $td = New-Initial; (App $td).healthCheck.startPeriod = 300; (App $td).stopTimeout = 120; $td }
+  Case 'ECS limits: clamav stopTimeout 2 and startTimeout 120' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'stopTimeout' 2; Set-Prop (Scanner $td) 'startTimeout' 120; $td }
+  Case 'ECS limits: clamav startPeriod 600 in the template (the value before ENT-AWS-P01)' @() "clamav healthCheck startPeriod .* $EcsRange" {
+    $td = Read-Template; Set-Prop (Scanner $td).healthCheck 'startPeriod' 600; $td }
+  foreach ($bad in @(@('startPeriod', -1), @('startPeriod', 301), @('interval', 4), @('interval', 301), @('timeout', 1), @('timeout', 61), @('retries', 0), @('retries', 11))) {
+    $badField = [string]$bad[0]; $badValue = [int]$bad[1]
+    Case "ECS limits: clamav healthCheck $badField $badValue" $Initial "clamav healthCheck $badField .* $EcsRange" {
+      $td = New-Initial; Set-Prop (Scanner $td).healthCheck $badField $badValue; $td }
+    Case "ECS limits: ses-manager healthCheck $badField $badValue" $SteadyOn "ses-manager healthCheck $badField .* $EcsRange" {
+      $td = New-Steady 'true'; Set-Prop (App $td).healthCheck $badField $badValue; $td }
+  }
+  Case 'ECS limits: startPeriod as a string' $Initial "clamav healthCheck startPeriod .* $EcsRange" {
+    $td = New-Initial; Set-Prop (Scanner $td).healthCheck 'startPeriod' '300'; $td }
+  Case 'ECS limits: interval with a fraction' $Initial "clamav healthCheck interval .* $EcsRange" {
+    $td = New-Initial; Set-Prop (Scanner $td).healthCheck 'interval' 30.5; $td }
+  Case 'ECS limits: ses-manager stopTimeout 121' $Initial "ses-manager stopTimeout .* $EcsRange" {
+    $td = New-Initial; (App $td).stopTimeout = 121; $td }
+  Case 'ECS limits: clamav stopTimeout 1' $Initial "clamav stopTimeout .* $EcsRange" {
+    $td = New-Initial; Set-Prop (Scanner $td) 'stopTimeout' 1; $td }
+  Case 'ECS limits: clamav stopTimeout 121' $SteadyOn "clamav stopTimeout .* $EcsRange" {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'stopTimeout' 121; $td }
+  Case 'ECS limits: ses-manager startTimeout 121' $Initial "ses-manager startTimeout .* $EcsRange" {
+    $td = New-Initial; Set-Prop (App $td) 'startTimeout' 121; $td }
+  Case 'ECS limits: health check command without CMD or CMD-SHELL' $Initial 'clamav healthCheck command must start with CMD or CMD-SHELL' {
+    $td = New-Initial; (Scanner $td).healthCheck.command = @('clamdcheck.sh'); $td }
+  foreach ($cdName in @('ses-manager', 'clamav')) {
+    Case "Fargate: linuxParameters.tmpfs of $cdName (refused as a product decision, Fargate supports it)" $Initial "$cdName must not use linuxParameters.tmpfs: this product mounts bind volumes" {
+      $td = New-Initial; $cd = if ($cdName -eq 'clamav') { Scanner $td } else { App $td }
+      Set-Prop $cd 'linuxParameters' ([pscustomobject]@{ tmpfs = @([pscustomobject]@{ containerPath = '/tmp'; size = 256; mountOptions = @('uid=10001', 'mode=1777') }) }); $td }
+    foreach ($entry in @(@('privileged', $true), @('disableNetworking', $true), @('dnsSearchDomains', @('example.invalid')), @('dnsServers', @('10.0.0.2')),
+        @('dockerSecurityOptions', @('no-new-privileges')), @('extraHosts', @([pscustomobject]@{ hostname = 'a'; ipAddress = '10.0.0.3' })), @('links', @('a:b')), @('hostname', 'app'))) {
+      $field = [string]$entry[0]
+      Case "Fargate: $field of $cdName" $Initial "not supported on Fargate: $cdName $field" {
+        $td = New-Initial; $cd = if ($cdName -eq 'clamav') { Scanner $td } else { App $td }
+        Set-Prop $cd $field $entry[1]; $td }
+    }
+    foreach ($entry in @(@('sharedMemorySize', 64), @('devices', @([pscustomobject]@{ hostPath = '/dev/fuse' })), @('maxSwap', 128), @('maxSwap', 0), @('swappiness', 60), @('swappiness', 0))) {
+      $field = [string]$entry[0]
+      Case "Fargate: linuxParameters.$field $($entry[1]) of $cdName" $SteadyOn "not supported on Fargate: $cdName linuxParameters.$field" {
+        $td = New-Steady 'true'; $cd = if ($cdName -eq 'clamav') { Scanner $td } else { App $td }
+        if ($null -eq $cd.linuxParameters) { Set-Prop $cd 'linuxParameters' ([pscustomobject]@{}) }
+        Set-Prop $cd.linuxParameters $field $entry[1]; $td }
+    }
+    Case "Fargate: GPU of $cdName" $Initial "not supported on Fargate: $cdName resourceRequirements" {
+      $td = New-Initial; $cd = if ($cdName -eq 'clamav') { Scanner $td } else { App $td }
+      Set-Prop $cd 'resourceRequirements' @([pscustomobject]@{ type = 'GPU'; value = '1' }); $td }
+    Case "Fargate: capability NET_ADMIN of $cdName" $Initial "not supported on Fargate: $cdName linuxParameters.capabilities.add NET_ADMIN" {
+      $td = New-Initial; $cd = if ($cdName -eq 'clamav') { Scanner $td } else { App $td }
+      if ($null -eq $cd.linuxParameters) { Set-Prop $cd 'linuxParameters' ([pscustomobject]@{}) }
+      Set-Prop $cd.linuxParameters 'capabilities' ([pscustomobject]@{ add = @('SYS_PTRACE', 'NET_ADMIN') }); $td }
+    Case "dependsOn of $cdName" $Initial "$cdName must not use dependsOn" {
+      $td = New-Initial; $cd = if ($cdName -eq 'clamav') { Scanner $td } else { App $td }
+      Set-Prop $cd 'dependsOn' @([pscustomobject]@{ containerName = 'clamav'; condition = 'HEALTHY' }); $td }
+  }
+  Case 'Fargate: empty and default values (describe-task-definition)' $Initial 'PASS' {
+    $td = New-Initial; Set-Prop $td 'placementConstraints' @()
+    foreach ($cd in @((App $td), (Scanner $td))) {
+      Set-Prop $cd 'privileged' $false; Set-Prop $cd 'links' @(); Set-Prop $cd 'dnsServers' @(); Set-Prop $cd 'dependsOn' @(); Set-Prop $cd 'command' @()
+      Set-Prop $cd 'resourceRequirements' @(); Set-Prop $cd 'hostname' ''
+      if ($null -eq $cd.linuxParameters) { Set-Prop $cd 'linuxParameters' ([pscustomobject]@{}) }
+      Set-Prop $cd.linuxParameters 'tmpfs' @(); Set-Prop $cd.linuxParameters 'devices' @()
+      Set-Prop $cd.linuxParameters 'capabilities' ([pscustomobject]@{ add = @(); drop = @() })
+    }; $td }
+  Case 'Fargate: capability SYS_PTRACE and dropped capabilities' $Initial 'PASS' {
+    $td = New-Initial; Set-Prop (App $td).linuxParameters 'capabilities' ([pscustomobject]@{ add = @('SYS_PTRACE'); drop = @('ALL') }); $td }
+  foreach ($entry in @(@('ipcMode', 'host'), @('pidMode', 'task'), @('placementConstraints', @([pscustomobject]@{ type = 'memberOf'; expression = 'attribute:ecs.os-type == linux' })))) {
+    $field = [string]$entry[0]
+    Case "Fargate: task $field" $Initial "task $field must not be set" { $td = New-Initial; Set-Prop $td $field $entry[1]; $td }
+  }
+  foreach ($size in @(21, 200)) {
+    Case "ephemeralStorage $size GiB" $Initial 'PASS' { $td = New-Initial; Set-Prop $td 'ephemeralStorage' ([pscustomobject]@{ sizeInGiB = $size }); $td }
+  }
+  Case 'ephemeralStorage without sizeInGiB (required by ECS)' $Initial 'ephemeralStorage needs sizeInGiB' {
+    $td = New-Initial; Set-Prop $td 'ephemeralStorage' ([pscustomobject]@{}); $td }
+  Case 'runtimePlatform LINUX X86_64' $Initial 'PASS' {
+    $td = New-Initial; Set-Prop $td 'runtimePlatform' ([pscustomobject]@{ cpuArchitecture = 'X86_64'; operatingSystemFamily = 'LINUX' }); $td }
+  Case 'runtimePlatform empty' $SteadyOn 'PASS' { $td = New-Steady 'true'; Set-Prop $td 'runtimePlatform' ([pscustomobject]@{}); $td }
+  foreach ($platform in @(@('ARM64', 'LINUX'), @('X86_64', 'WINDOWS_SERVER_2022_CORE'), @('arm64', ''))) {
+    Case "runtimePlatform $($platform -join '/')" $Initial 'runtimePlatform must be LINUX on X86_64' {
+      $td = New-Initial; Set-Prop $td 'runtimePlatform' ([pscustomobject]@{ cpuArchitecture = $platform[0]; operatingSystemFamily = $platform[1] }); $td }
+  }
+  foreach ($size in @(20, 201)) {
+    Case "ephemeralStorage $size GiB" $SteadyOn "ephemeralStorage sizeInGiB .* $EcsRange" { $td = New-Steady 'true'; Set-Prop $td 'ephemeralStorage' ([pscustomobject]@{ sizeInGiB = $size }); $td }
+  }
+  Case 'Fargate: host path of the tmp volume' $Initial 'not supported on Fargate: volume tmp host.sourcePath' {
+    $td = New-Initial; Set-Prop (Vol $td 'tmp') 'host' ([pscustomobject]@{ sourcePath = '/mnt/tmp' }); $td }
+  Case 'Fargate: empty host of the tmp volume (describe-task-definition)' $Initial 'PASS' {
+    $td = New-Initial; Set-Prop (Vol $td 'tmp') 'host' ([pscustomobject]@{}); $td }
+  Case 'Fargate: dockerVolumeConfiguration' $Initial 'not supported on Fargate: volume clamav-tmp dockerVolumeConfiguration' {
+    $td = New-Initial; Set-Prop (Vol $td 'clamav-tmp') 'dockerVolumeConfiguration' ([pscustomobject]@{ scope = 'task' }); $td }
+
+  # ---- writable paths (ENT-AWS-P01): a Fargate bind volume belongs to root (0755) unless the image declares the path as a
+  # VOLUME and sets its owner, so only those paths are writable and the container must keep the user of the image
+  $OwnedPaths = 'bind volumes must be mounted read-write at exactly'
+  Case 'writable paths: ses-manager without the /tmp mount' $Initial "ses-manager $OwnedPaths /tmp" {
+    $td = New-Initial; $app = App $td; Set-Prop $app 'mountPoints' @($app.mountPoints | Where-Object { $_.sourceVolume -ne 'tmp' }); $td }
+  Case 'writable paths: ses-manager without the /tmp mount in the template' @() "ses-manager $OwnedPaths /tmp" {
+    $td = Read-Template; $app = App $td; Set-Prop $app 'mountPoints' @($app.mountPoints | Where-Object { $_.sourceVolume -ne 'tmp' }); $td }
+  Case 'writable paths: ses-manager /tmp read-only' $SteadyOn "ses-manager $OwnedPaths /tmp" {
+    $td = New-Steady 'true'; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'tmp' })[0]).readOnly = $true; $td }
+  Case 'writable paths: ses-manager bind volume at a path the image does not declare' $Initial "ses-manager $OwnedPaths /tmp" {
+    $td = New-Initial; $app = App $td
+    Set-Prop $td 'volumes' (@($td.volumes) + [pscustomobject]@{ name = 'extra' })
+    Set-Prop $app 'mountPoints' (@($app.mountPoints) + [pscustomobject]@{ sourceVolume = 'extra'; containerPath = '/app/work'; readOnly = $false }); $td }
+  Case 'writable paths: clamav without /run/clamav' $Initial "clamav $OwnedPaths /run/clamav" {
+    $td = New-Initial; $scan = Scanner $td; Set-Prop $scan 'mountPoints' @($scan.mountPoints | Where-Object { $_.sourceVolume -ne 'clamav-run' }); $td }
+  Case 'writable paths: clamav database at another path' $SteadyOn "clamav $OwnedPaths /run/clamav" {
+    $td = New-Steady 'true'; (@((Scanner $td).mountPoints | Where-Object { $_.sourceVolume -eq 'clamav-db' })[0]).containerPath = '/var/clamav'; $td }
+  Case 'writable paths: user override of ses-manager' $Initial 'ses-manager must keep the user of the image' {
+    $td = New-Initial; Set-Prop (App $td) 'user' '0'; $td }
+  Case 'writable paths: user override of clamav' $SteadyOn 'clamav must keep the user of the image' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'user' 'root'; $td }
+
+  # ---- restartPolicy (ENT-AWS-P01): ECS does not restart a non-essential container without it
+  foreach ($goodPeriod in @(60, 89)) {
+    Case "restartPolicy: clamav restartAttemptPeriod $goodPeriod and an empty ignoredExitCodes" $Initial 'PASS' {
+      $td = New-Initial; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; restartAttemptPeriod = $goodPeriod; ignoredExitCodes = @() }); $td }
+  }
+  $PeriodRule = 'clamav restartPolicy restartAttemptPeriod must be given and from 60 to 89'
+  foreach ($longPeriod in @(90, 300, 1800)) {
+    Case "restartPolicy: clamav restartAttemptPeriod $longPeriod (the entrypoint guarantees 90 seconds only)" $Initial $PeriodRule {
+      $td = New-Initial; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; restartAttemptPeriod = $longPeriod }); $td }
+  }
+  Case 'restartPolicy: clamav restartAttemptPeriod absent (the ECS default is 300)' $SteadyOn $PeriodRule {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true }); $td }
+  Case 'restartPolicy: clamav restartAttemptPeriod absent in the template' @() $PeriodRule {
+    $td = Read-Template; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true }); $td }
+  Case 'restartPolicy: clamav without it' $Initial 'clamav must have restartPolicy.enabled=true' {
+    $td = New-Initial; $null = (Scanner $td).PSObject.Properties.Remove('restartPolicy'); $td }
+  Case 'restartPolicy: clamav without it in the template' @() 'clamav must have restartPolicy.enabled=true' {
+    $td = Read-Template; $null = (Scanner $td).PSObject.Properties.Remove('restartPolicy'); $td }
+  Case 'restartPolicy: clamav disabled' $SteadyOn 'clamav must have restartPolicy.enabled=true' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $false }); $td }
+  Case 'restartPolicy: clamav enabled as a string' $Initial 'clamav must have restartPolicy.enabled=true' {
+    $td = New-Initial; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = 'true' }); $td }
+  Case 'restartPolicy: clamav with ignored exit codes' $Initial 'clamav restartPolicy must not ignore exit codes' {
+    $td = New-Initial; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; restartAttemptPeriod = 60; ignoredExitCodes = @(0, 1) }); $td }
+  foreach ($badPeriod in @(59, 1801)) {
+    Case "restartPolicy: clamav restartAttemptPeriod $badPeriod" $Initial "clamav restartPolicy restartAttemptPeriod .* $EcsRange" {
+      $td = New-Initial; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; restartAttemptPeriod = $badPeriod }); $td }
+  }
+  Case 'restartPolicy: ses-manager with it' $Initial 'ses-manager must not have a restartPolicy' {
+    $td = New-Initial; Set-Prop (App $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; restartAttemptPeriod = 60 }); $td }
+  Case 'restartPolicy: ses-manager without enabled (required by ECS)' $Initial 'ses-manager must not have a restartPolicy' {
+    $td = New-Initial; Set-Prop (App $td) 'restartPolicy' ([pscustomobject]@{ restartAttemptPeriod = 60 }); $td }
+  Case 'restartPolicy: ses-manager enabled as a string' $Initial 'ses-manager must not have a restartPolicy' {
+    $td = New-Initial; Set-Prop (App $td) 'restartPolicy' ([pscustomobject]@{ enabled = 'false' }); $td }
+  Case 'restartPolicy: clamav without enabled (required by ECS)' $SteadyOn 'clamav must have restartPolicy.enabled=true' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ restartAttemptPeriod = 60 }); $td }
+  Case 'restartPolicy: ses-manager with it disabled' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Prop (App $td) 'restartPolicy' ([pscustomobject]@{ enabled = $false }); $td }
+
+  # ---- the entrypoint and the settings of the derived ClamAV image (ENT-AWS-P01b)
+  foreach ($entry in @(@('command', @('clamd')), @('entryPoint', @('/init')), @('workingDirectory', '/tmp'))) {
+    $field = [string]$entry[0]
+    Case "clamav $field override" $Initial "clamav must keep the image $field" { $td = New-Initial; Set-Prop (Scanner $td) $field $entry[1]; $td }
+  }
+  function New-ScannerEnv([hashtable]$values) {
+    $td = New-Initial
+    Set-Prop (Scanner $td) 'environment' @($values.Keys | ForEach-Object { [pscustomobject]@{ name = $_; value = $values[$_] } })
+    $td
+  }
+  foreach ($hours in @('1', '48', '168')) {
+    Case "clamav CLAMAV_MAX_SIGNATURE_AGE_HOURS=$hours" $Initial 'PASS' { New-ScannerEnv @{ CLAMAV_MAX_SIGNATURE_AGE_HOURS = $hours } }
+  }
+  foreach ($hours in @('', '0', '169', '048', '4.5', '-1', '48h', ' 48')) {
+    Case "clamav CLAMAV_MAX_SIGNATURE_AGE_HOURS='$hours'" $Initial 'CLAMAV_MAX_SIGNATURE_AGE_HOURS must be a whole number from 1 to 168' {
+      New-ScannerEnv @{ CLAMAV_MAX_SIGNATURE_AGE_HOURS = $hours } }
+  }
+  Case 'clamav private mirror and proxy' $Initial 'PASS' {
+    New-ScannerEnv @{ CLAMAV_PRIVATE_MIRROR = 'https://mirror.example.invalid:8443'; CLAMAV_HTTP_PROXY_SERVER = 'http://proxy.example.invalid'; CLAMAV_HTTP_PROXY_PORT = '3128' } }
+  foreach ($mirror in @('database.clamav.net', 'https://DB.ClamAV.NET', 'db.jp.clamav.net:443')) {
+    Case "clamav CLAMAV_PRIVATE_MIRROR $mirror (freshclam refuses it)" $Initial 'CLAMAV_PRIVATE_MIRROR must not be an official server' {
+      New-ScannerEnv @{ CLAMAV_PRIVATE_MIRROR = $mirror } }
+  }
+  Case 'clamav CLAMAV_PRIVATE_MIRROR with a name that only resembles the official one' $Initial 'PASS' {
+    New-ScannerEnv @{ CLAMAV_PRIVATE_MIRROR = 'myclamav.network.example' } }
+  foreach ($mirror in @('', 'mirror example', "mirror.example`nUser root", 'user:pass@mirror.example', 'https://mirror.example/path', '-mirror')) {
+    Case ('clamav CLAMAV_PRIVATE_MIRROR that is not a host: ' + ($mirror -replace '\s', '_')) $Initial 'CLAMAV_PRIVATE_MIRROR must be a host name' {
+      New-ScannerEnv @{ CLAMAV_PRIVATE_MIRROR = $mirror } }
+  }
+  Case 'clamav proxy with credentials' $Initial 'CLAMAV_HTTP_PROXY_SERVER must be a host name' {
+    New-ScannerEnv @{ CLAMAV_HTTP_PROXY_SERVER = 'http://user:pass@proxy.example.invalid'; CLAMAV_HTTP_PROXY_PORT = '3128' } }
+  foreach ($port in @('', '0', '65536', '31x')) {
+    Case "clamav CLAMAV_HTTP_PROXY_PORT='$port'" $Initial 'CLAMAV_HTTP_PROXY_PORT must be a port number' {
+      New-ScannerEnv @{ CLAMAV_HTTP_PROXY_SERVER = 'proxy.example.invalid'; CLAMAV_HTTP_PROXY_PORT = $port } }
+  }
+  Case 'clamav proxy server without the port' $Initial 'CLAMAV_HTTP_PROXY_SERVER and CLAMAV_HTTP_PROXY_PORT must be given together' {
+    New-ScannerEnv @{ CLAMAV_HTTP_PROXY_SERVER = 'proxy.example.invalid' } }
+  Case 'clamav proxy port without the server' $Initial 'CLAMAV_HTTP_PROXY_SERVER and CLAMAV_HTTP_PROXY_PORT must be given together' {
+    New-ScannerEnv @{ CLAMAV_HTTP_PROXY_PORT = '3128' } }
+  Case 'clamav setting that the entrypoint does not read' $Initial 'clamav environment may hold only' { New-ScannerEnv @{ CLAMAV_NO_CLAMD = 'true' } }
+  Case 'clamav setting given twice' $Initial 'clamav environment may hold only' {
+    $td = New-Initial
+    Set-Prop (Scanner $td) 'environment' @([pscustomobject]@{ name = 'CLAMAV_MAX_SIGNATURE_AGE_HOURS'; value = '48' }, [pscustomobject]@{ name = 'CLAMAV_MAX_SIGNATURE_AGE_HOURS'; value = '168' }); $td }
+
+  # ---- awslogs (ENT-AWS-P01): the log group is created with a retention period before the task, not by the task
+  Case 'awslogs: awslogs-create-group absent (the ECS default is false)' $Initial 'PASS' {
+    $td = New-Initial; foreach ($cd in @((App $td), (Scanner $td))) { $null = $cd.logConfiguration.options.PSObject.Properties.Remove('awslogs-create-group') }; $td }
+  Case 'awslogs: ses-manager awslogs-create-group true' $Initial 'ses-manager must not create its log group' {
+    $td = New-Initial; Set-Prop (App $td).logConfiguration.options 'awslogs-create-group' 'true'; $td }
+  Case 'awslogs: clamav awslogs-create-group true in the template' @() 'clamav must not create its log group' {
+    $td = Read-Template; Set-Prop (Scanner $td).logConfiguration.options 'awslogs-create-group' 'true'; $td }
+  Case 'awslogs: clamav awslogs-create-group True (other spelling)' $SteadyOn 'clamav must not create its log group' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td).logConfiguration.options 'awslogs-create-group' 'True'; $td }
+  foreach ($logOption in @('awslogs-group', 'awslogs-region', 'awslogs-stream-prefix')) {
+    Case "awslogs: ses-manager without $logOption" $Initial "ses-manager logConfiguration needs $logOption" {
+      $td = New-Initial; $null = (App $td).logConfiguration.options.PSObject.Properties.Remove($logOption); $td }
+    Case "awslogs: clamav without $logOption" $SteadyOn "clamav logConfiguration needs $logOption" {
+      $td = New-Steady 'true'; $null = (Scanner $td).logConfiguration.options.PSObject.Properties.Remove($logOption); $td }
+  }
+
+  # ---- task and container sizes (ENT-AWS-P01): the template keeps its values; a definition with real values may use any
+  # Fargate combination that leaves the app and clamd their minimum
+  function Set-Size($td, [string]$taskCpu, [string]$taskMemory, $appCpu, $appMemory, $scanCpu, $scanMemory) {
+    Set-Prop $td 'cpu' $taskCpu; Set-Prop $td 'memory' $taskMemory
+    Set-Prop (App $td) 'cpu' $appCpu; Set-Prop (App $td) 'memory' $appMemory
+    Set-Prop (Scanner $td) 'cpu' $scanCpu; Set-Prop (Scanner $td) 'memory' $scanMemory
+  }
+  $goodSizes = @(
+    @('1024', '6144', 512, 2048, 512, 4096), @('1024', '8192', 768, 4096, 256, 4096), @('2048', '5120', 1024, 2048, 1024, 3072),
+    @('2048', '16384', 1024, 12288, 1024, 4096), @('4096', '8192', 3072, 4096, 1024, 4096), @('4096', '30720', 2048, 16384, 2048, 4096),
+    @('8192', '16384', 6144, 12288, 2048, 4096), @('16384', '32768', 12288, 24576, 4096, 8192))
+  foreach ($size in $goodSizes) {
+    Case "size: $($size -join '/')" $Initial 'PASS' { $td = New-Initial; Set-Size $td @size; $td }
+  }
+  $badSizes = @(
+    @('2048', '6000', 1024, 2048, 1024, 3072), @('2048', '17408', 1024, 2048, 1024, 4096), @('1024', '9216', 512, 2048, 512, 4096),
+    @('3072', '8192', 1024, 2048, 1024, 4096), @('4096', '7168', 1024, 2048, 1024, 4096), @('8192', '18432', 1024, 2048, 1024, 4096),
+    @('2 vCPU', '6144', 1024, 2048, 1024, 4096), @('2048', '6 GB', 1024, 2048, 1024, 4096), @('512', '6144', 256, 2048, 256, 4096))
+  foreach ($size in $badSizes) {
+    Case "size: $($size -join '/') is refused" $Initial 'task cpu/memory must be a Fargate combination' { $td = New-Initial; Set-Size $td @size; $td }
+  }
+  Case 'size: another valid size in the template' @() 'must be the template values 2048/6144' {
+    $td = Read-Template; Set-Size $td '4096' '8192' 2048 4096 2048 4096; $td }
+  Case 'size: another clamav size in the template' @() 'clamav container cpu/memory must be 1024/4096' {
+    $td = Read-Template; Set-Size $td '2048' '6144' 1024 2048 1024 3584; $td }
+  Case 'size: another clamav cpu in the template' @() 'clamav container cpu/memory must be 1024/4096' {
+    $td = Read-Template; Set-Size $td '2048' '6144' 1024 2048 512 4096; $td }
+  Case 'size: another app size in the template' @() 'ses-manager container cpu/memory must be 1024/2048' {
+    $td = Read-Template; Set-Size $td '2048' '6144' 1024 2560 1024 3584; $td }
+  Case 'size: app memory below 2048' $Initial 'ses-manager needs a container memory hard limit of at least 2048' {
+    $td = New-Initial; Set-Size $td '2048' '6144' 1024 1024 1024 4096; $td }
+  Case 'size: app without a memory hard limit' $SteadyOn 'ses-manager needs a container memory hard limit of at least 2048' {
+    $td = New-Steady 'true'; $null = (App $td).PSObject.Properties.Remove('memory'); $td }
+  Case 'size: app memory as a string' $Initial 'ses-manager needs a container memory hard limit of at least 2048' {
+    $td = New-Initial; Set-Prop (App $td) 'memory' '2048'; $td }
+  Case 'size: app without cpu' $Initial 'ses-manager needs a container cpu of at least 256' {
+    $td = New-Initial; $null = (App $td).PSObject.Properties.Remove('cpu'); $td }
+  Case 'size: clamav memory below 3072' $Initial 'clamav needs a container memory hard limit of at least 3072' {
+    $td = New-Initial; Set-Size $td '2048' '6144' 1024 2048 1024 2048; $td }
+  Case 'size: clamav cpu below 256' $SteadyOn 'clamav needs a container cpu of at least 256' {
+    $td = New-Steady 'true'; Set-Size $td '2048' '6144' 1024 2048 128 4096; $td }
+  Case 'size: container memory above the task memory' $Initial 'container memory limits exceed the task memory' {
+    $td = New-Initial; Set-Size $td '2048' '6144' 1024 3072 1024 4096; $td }
+  Case 'size: container cpu above the task cpu' $Initial 'container cpu exceeds the task cpu' {
+    $td = New-Initial; Set-Size $td '2048' '6144' 1536 2048 1024 4096; $td }
+
   # ---- negative cases added for the e8dcf83c review (P3-2 to P3-6), EFS IAM rule, and FE-E01 legacy settings
   Case 'profile PROD (upper case)' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'PROD'; $td }

@@ -15,6 +15,7 @@ import com.ses.privacy.foundation.PolicyFailureReason;
 import com.ses.privacy.foundation.PolicyReadonlyQueryPort;
 import com.ses.privacy.production.PrivacyAccessGuard;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -47,6 +48,17 @@ class PrivacyPolicyExplanationServiceTest {
     private ObjectProvider<PolicyReadonlyQueryPort> portProvider;
     private RetentionPolicyMapper mapper;
     private PrivacyPolicyExplanationService service;
+
+    /** LambdaQueryWrapper の列指定は MyBatis-Plus の表情報を要する（他の test が先に動いたかどうかに依存させない）。 */
+    @BeforeAll
+    static void initTableInfo() {
+        // 先に動いた Spring の test の表情報（論理削除などの設定を含む）は置き換えない
+        if (com.baomidou.mybatisplus.core.metadata.TableInfoHelper.getTableInfo(RetentionPolicy.class) == null) {
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                    new org.apache.ibatis.builder.MapperBuilderAssistant(
+                            new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""), RetentionPolicy.class);
+        }
+    }
 
     @BeforeEach
     @SuppressWarnings("unchecked")
