@@ -66,7 +66,7 @@ class AdministratorMfaResetServiceTest {
         messages.setDefaultEncoding("UTF-8");
         messages.setFallbackToSystemLocale(false);
         SecurityNotifier notifier = new SecurityNotifier(provider(notificationService),
-                provider((PlatformTransactionManager) null), sysUserMapper, oidcProperties, messages);
+                provider((PlatformTransactionManager) null), sysUserMapper, oidcProperties, messages, null);
         service = new AdministratorMfaResetService(mfaService, sysUserMapper, oidcProperties, auditLogService, notifier,
                 streamProvider(conditions), new ObjectMapper(), clock);
         SysUser target = user(5L, "bg-1", "管理者");

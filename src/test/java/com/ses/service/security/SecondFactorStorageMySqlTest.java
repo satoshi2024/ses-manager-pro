@@ -61,10 +61,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *   <li>回復コードは、並行して使っても1回だけ成立する。TOTP の同じ区切りも1回だけ。</li>
  *   <li>旧い形式の書き直し（CAS）は、並行する登録し直しを上書きしない。</li>
  *   <li>第二要素の完了は、利用者行の lock の下でパスワードの変更と直列になり、先に変更が commit すれば成立しない。</li>
+ *   <li>設定コードは、並行して使っても1回だけ成立し、取消し・再発行と並んでも片方だけが成立する。節流の先払いは上限の回数だけ
+ *       （ENT-AUTH-E。長い窓・停止の解除も同じ本人の行の lock で直列になる）。</li>
  * </ul>
  */
 @SpringBootTest(properties = {"app.security.oidc.local-login-enabled=true",
-        "app.security.mfa.encryption-key=mysql-test-mfa-encryption-key-000001"})
+        "app.security.mfa.encryption-key=mysql-test-mfa-encryption-key-000001",
+        "app.security.login-throttle.account-per-source=10"})
 @ActiveProfiles("test")
 @Tag("mysql")
 @Testcontainers(disabledWithoutDocker = true)
@@ -99,6 +102,13 @@ class SecondFactorStorageMySqlTest {
         Clock secondFactorMySqlTestClock() {
             return CLOCK;
         }
+
+        /** 一般の local の利用者（次の batch で判定の部品が返す値）。 */
+        @Bean
+        @Primary
+        MfaRequirementPolicy localUserRequirementPolicy() {
+            return authentication -> MfaRequirementPolicy.Requirement.LOCAL_USER;
+        }
     }
 
     private static final class TestClock extends Clock {
@@ -128,6 +138,10 @@ class SecondFactorStorageMySqlTest {
     private MfaService mfaService;
     @Autowired
     private MfaAttemptService mfaAttemptService;
+    @Autowired
+    private UserActivationService activationService;
+    @Autowired
+    private LoginThrottle loginThrottle;
     @Autowired
     private MfaSecurityProperties mfaProperties;
     @Autowired
@@ -355,6 +369,159 @@ class SecondFactorStorageMySqlTest {
                 user.getId())).as("同じ送信元の4回の失敗").isEqualTo(4);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_mfa_attempt_guard WHERE user_id = ?", Integer.class, user.getId()))
                 .as("本人1行・送信元1行・session 4行").isEqualTo(6);
+    }
+
+    // ---------------------------------------------------------------- ENT-AUTH-E
+
+    /** 設定コードの二重使用: 片方だけが成立し、パスワード・認証アプリ・回復コードは成立した側のものになる。 */
+    @Test
+    void 設定コードは並行して使っても1回だけ成立する() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            SysUser user = insertUser();
+            String code = issue(user);
+            String secret = activationService.prepareAuthenticator(code).secret();
+            String confirmation = nextCode(secret);
+            List<Object> results = together(() -> completes(code, "First-Horse-2026", confirmation),
+                    () -> completes(code, "Second-Horse-2026", confirmation));
+            assertThat(results).containsExactlyInAnyOrder("OK", "error.activation.invalid");
+            assertThat(sysUserMapper.selectById(user.getId()).getPassword())
+                    .isEqualTo("OK".equals(results.get(0)) ? "First-Horse-2026" : "Second-Horse-2026");
+            assertThat(availableCodes(user)).isEqualTo(mfaProperties.getRecoveryCodeCount());
+            assertThat(activationRow(user).get("closed_reason")).isEqualTo("CONSUMED");
+            assertThat(activationRow(user).get("active_purpose")).isNull();
+            assertThat(activationRow(user).get("pending_totp_secret")).isNull();
+        }
+    }
+
+    /** 使用と並ぶ取消し・再発行: 使用が先なら後の操作は成立せず、後の操作が先なら使用は成立しない（どちらも片方だけ）。 */
+    @Test
+    void 設定コードの使用と並ぶ取消しと再発行は片方だけが成立する() throws Exception {
+        for (int round = 0; round < 6; round++) {
+            boolean reissue = round % 2 == 0;
+            SysUser user = insertUser();
+            String code = issue(user);
+            String secret = activationService.prepareAuthenticator(code).secret();
+            String confirmation = nextCode(secret);
+            List<Object> results = together(() -> completes(code, "First-Horse-2026", confirmation), () -> {
+                try {
+                    return reissue ? (Object) issue(user).length()
+                            : activationService.revoke(user.getId(), "admin", user.getId(), UserActivationPurpose.INITIAL);
+                } catch (BusinessException e) {
+                    return e.getMessage();
+                }
+            });
+            boolean used = "OK".equals(results.get(0));
+            if (!used) {
+                assertThat(results.get(0)).isEqualTo("error.activation.invalid");
+                assertThat(mfaService.isConfigured(user.getId())).isFalse();
+                assertThat(sysUserMapper.selectById(user.getId()).getPassword()).isEqualTo(OLD);
+            }
+            assertThat(results.get(1)).isEqualTo(reissue ? used ? "error.activation.alreadyEnrolled" : (Object) 39 : !used);
+        }
+    }
+
+    /** 1人の1つの目的に有効なコードは1つ（並行する発行でも、後のものだけが有効）。 */
+    @Test
+    void 並行する発行でも有効なコードは1つだけになる() throws Exception {
+        SysUser user = insertUser();
+        List<Object> codes = together(() -> issue(user), () -> issue(user));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_activation WHERE user_id = ? AND active_purpose = 'INITIAL'",
+                Integer.class, user.getId())).isEqualTo(1);
+        assertThat(codes.stream().filter(code -> {
+            try {
+                return activationService.inspect((String) code) != null;
+            } catch (BusinessException invalid) {
+                return false;
+            }
+        })).hasSize(1);
+    }
+
+    /** 節流の先払い: 並行しても上限の回数だけが払え、deadlock しない（最初の試行が並んでも同じ）。成功で口座の分が戻る。 */
+    @Test
+    void 並行するloginの試行は上限の回数だけ払え成功で戻る() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            String account = "throttle-" + UUID.randomUUID();
+            MockHttpServletRequest request = attempt("198.51.100." + round);
+            ExecutorService executor = Executors.newFixedThreadPool(16);
+            CountDownLatch start = new CountDownLatch(1);
+            try {
+                List<Future<Boolean>> attempts = new ArrayList<>();
+                for (int i = 0; i < 16; i++) {
+                    attempts.add(executor.submit(() -> {
+                        await(start);
+                        return loginThrottle.tryAcquire(LoginThrottle.Kind.LOGIN, account, request);
+                    }));
+                }
+                start.countDown();
+                int paid = 0;
+                for (Future<Boolean> attempt : attempts) {
+                    paid += attempt.get(60, TimeUnit.SECONDS) ? 1 : 0;
+                }
+                assertThat(paid).isEqualTo(10);
+            } finally {
+                start.countDown();
+                executor.shutdownNow();
+            }
+            assertThat(loginThrottle.tryAcquire(LoginThrottle.Kind.LOGIN, account, request)).isFalse();
+            loginThrottle.succeed(LoginThrottle.Kind.LOGIN, account, request);
+            assertThat(loginThrottle.tryAcquire(LoginThrottle.Kind.LOGIN, account, request)).isTrue();
+        }
+    }
+
+    /** 停止と解除: 解除は、数えている試行の commit を待ち、その結果の停止も消す（停止の途中に割り込んで消し損ねない）。 */
+    @Test
+    void 解除は数えている試行のcommitを待ってその停止も消す() throws Exception {
+        SysUser user = insertUser();
+        assertThat(reserves(user.getId(), "192.0.2.1")).isTrue();
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch counted = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        AtomicLong counting = new AtomicLong();
+        try {
+            Future<?> stop = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                counting.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
+                jdbc.queryForList("SELECT id FROM t_mfa_attempt_guard WHERE user_id = ? FOR UPDATE", user.getId());
+                jdbc.update("UPDATE t_mfa_attempt_guard SET failed_count = 5, long_failed_count = 20, locked_until = ? "
+                        + "WHERE user_id = ?", java.time.LocalDateTime.now(CLOCK).plusHours(24), user.getId());
+                counted.countDown();
+                await(commit);
+            }));
+            assertThat(counted.await(30, TimeUnit.SECONDS)).isTrue();
+            Future<?> release = executor.submit(() -> mfaAttemptService.release(user.getId()));
+            List<InnoDbRecordLockWaits.WaitEdge> edges = List.of();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (edges.isEmpty() && System.nanoTime() < deadline) {
+                assertThat(release.isDone()).isFalse();
+                edges = InnoDbRecordLockWaits.waitEdgesOwnedBy(jdbc, counting.get(), "t_mfa_attempt_guard", null);
+                java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+            }
+            assertThat(edges).as("解除が行の lock を待つ").isNotEmpty();
+            commit.countDown();
+            stop.get(30, TimeUnit.SECONDS);
+            release.get(30, TimeUnit.SECONDS);
+        } finally {
+            commit.countDown();
+            executor.shutdownNow();
+        }
+        assertThat(mfaAttemptService.lockedUntil(user.getId())).isNull();
+        assertThat(reserves(user.getId(), "192.0.2.1")).isTrue();
+    }
+
+    private String issue(SysUser user) {
+        return activationService.issue(user.getId(), "admin", user.getId(), UserActivationPurpose.INITIAL).code();
+    }
+
+    private Object completes(String code, String password, String confirmation) {
+        try {
+            activationService.complete(code, null, password, confirmation, attempt("192.0.2.9"));
+            return "OK";
+        } catch (BusinessException e) {
+            return e.getMessage();
+        }
+    }
+
+    private Map<String, Object> activationRow(SysUser user) {
+        return jdbc.queryForMap("SELECT * FROM t_user_activation WHERE user_id = ?", user.getId());
     }
 
     private boolean reserves(Long userId, String remoteAddress) {

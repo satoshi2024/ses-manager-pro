@@ -306,6 +306,8 @@ app:
       period-seconds: ${MFA_PERIOD_SECONDS:30}
       clock-skew-steps: ${MFA_CLOCK_SKEW_STEPS:1}
       recovery-code-count: ${MFA_RECOVERY_CODE_COUNT:10}
+      # 旧い形式の TOTP・回復コードの hash を読むか（prod の既定は読まない）
+      legacy-formats-readable: ${MFA_LEGACY_FORMATS_READABLE:true}
       current-key-version: ${MFA_CURRENT_KEY_VERSION:v1}
       # 鍵の輪番: 新しい鍵を MFA_KEYRING_V2（次は V3）で渡し、MFA_CURRENT_KEY_VERSION=v2 にする。空は「無い」と同じ。
       # 登録済みのTOTPは登録した時のversionの鍵で復号するため、旧version（v1 は encryption-key）も残す（deploy-runbook §1.0）。

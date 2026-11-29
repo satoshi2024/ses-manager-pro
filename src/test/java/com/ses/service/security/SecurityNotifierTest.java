@@ -8,16 +8,20 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.support.StaticMessageSource;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -36,7 +40,7 @@ class SecurityNotifierTest {
     @BeforeEach
     void setUp() {
         notifier = new SecurityNotifier(provider(notifications), provider(transactionManager), sysUserMapper,
-                new OidcSecurityProperties(), new StaticMessageSource());
+                new OidcSecurityProperties(), new StaticMessageSource(), null);
     }
 
     @Test
@@ -69,6 +73,34 @@ class SecurityNotifierTest {
             TransactionSynchronizationManager.clearSynchronization();
         }
         verifySent(5L);
+    }
+
+    /** B18: 要求の thread では送らず、executor に渡す。渡せなくても・満杯で戻されても、要求の thread で送らず、操作を失敗させない。 */
+    @Test
+    void 送るのは要求と別のthreadで渡せなくても操作を失敗させない() {
+        List<Runnable> queued = new ArrayList<>();
+        dispatchingTo(queued::add).recoveryCodesReissued(5L, AT);
+        verify(notifications, never()).publishToUser(any(), any(), any(), any(), any(), any(), any());
+        queued.forEach(Runnable::run);
+        verifySent(5L);
+        assertThatCode(() -> dispatchingTo(task -> {
+            throw new TaskRejectedException("停止");
+        }).recoveryCodesReissued(6L, AT)).doesNotThrowAnyException();
+        dispatchingTo(Runnable::run).recoveryCodesReissued(7L, AT);
+        verify(notifications, never()).publishToUser(eq(6L), any(), any(), any(), any(), any(), any());
+        verify(notifications, never()).publishToUser(eq(7L), any(), any(), any(), any(), any(), any());
+    }
+
+    /** B13: 本人宛は menu に結ばない（menu の無い role にも届く）。 */
+    @Test
+    void 本人宛の通知はmenuに結ばない() {
+        notifier.recoveryCodesReissued(5L, AT);
+        verify(notifications).publishToUser(eq(5L), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), isNull());
+    }
+
+    private SecurityNotifier dispatchingTo(TaskExecutor executor) {
+        return new SecurityNotifier(provider(notifications), provider(transactionManager), sysUserMapper,
+                new OidcSecurityProperties(), new StaticMessageSource(), provider(executor));
     }
 
     private void verifySent(Long userId) {

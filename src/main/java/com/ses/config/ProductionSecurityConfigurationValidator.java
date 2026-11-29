@@ -115,6 +115,14 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         this.userExternalIdentityMapper = userExternalIdentityMapper;
     }
 
+    /** 鍵と登録の照合（ENT-AUTH-E B17）。単体の生成（試験等）では未配線で、照合しない。 */
+    private com.ses.service.security.impl.MfaKeyInventory mfaKeyInventory;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMfaKeyInventory(com.ses.service.security.impl.MfaKeyInventory mfaKeyInventory) {
+        this.mfaKeyInventory = mfaKeyInventory;
+    }
+
     @Override
     public void run(ApplicationArguments args) {
         validate();
@@ -178,6 +186,9 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         }
         validateMfaKeyring(errors);
         validateMfaRanges(errors);
+        if (mfaKeyInventory != null) {
+            errors.addAll(mfaKeyInventory.problems());
+        }
         validateSecret(errors, sessionProperties.getHashKey(), DEFAULT_SESSION_KEY, "session hash key");
         validateAiApiUrl(errors);
         if (!errors.isEmpty()) {

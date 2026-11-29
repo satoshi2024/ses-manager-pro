@@ -96,6 +96,8 @@ app:
     mfa:
       enabled: ${MFA_ENABLED:true}
       required-for-break-glass: ${MFA_REQUIRED_FOR_BREAK_GLASS:true}
+      # 新規の DB には旧い形式の行が無い。旧い形式は別の利用者の行へ移せるため、読まない
+      legacy-formats-readable: ${MFA_LEGACY_FORMATS_READABLE:false}
       current-key-version: ${MFA_CURRENT_KEY_VERSION:v1}
       # 鍵の輪番の鍵（secret store から。application.yml と同じ。空は「無い」と同じ）
       keyring:

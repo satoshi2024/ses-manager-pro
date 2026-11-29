@@ -359,6 +359,23 @@ class MfaServiceImplTest {
         verify(userMfaMapper, org.mockito.Mockito.times(1)).rewriteSecret(anyLong(), anyString(), anyString(), anyString());
     }
 
+    /** ENT-AUTH-E B12: 旧い形式を読まない構成（prod の既定）では、旧い形式の TOTP・回復コードは使えない。 */
+    @Test
+    void 旧い形式を読まない構成では旧い形式の登録と回復コードを認めない() {
+        String secret = TotpUtil.generateSecret();
+        mfa.setEncryptedTotpSecret(legacyCipher("v1", "test-only-mfa-key", secret));
+        mfa.setEnabledAt(LocalDateTime.now(clock));
+        when(recoveryCodeMapper.selectAvailable(TENANT, 1L)).thenReturn(List.of(legacyCode(22L, "ABCD-1234")));
+        lenient().when(recoveryCodeMapper.markUsed(eq(22L), any())).thenReturn(1);
+        mfaProperties.setLegacyFormatsReadable(false);
+        assertThat(service.authenticate(1L, TotpUtil.code(secret, CURRENT_STEP, 6))).isEqualTo(MfaVerification.REJECTED);
+        assertThat(service.authenticate(1L, "ABCD-1234")).isEqualTo(MfaVerification.REJECTED);
+        assertThat(service.overview(1L).remainingRecoveryCodes()).isZero();
+        // 対照: 読む構成では使える
+        mfaProperties.setLegacyFormatsReadable(true);
+        assertThat(service.authenticate(1L, "ABCD-1234")).isEqualTo(MfaVerification.RECOVERY_CODE);
+    }
+
     /** B2: 鍵の輪番。旧い鍵が残っていれば読めて新しい鍵で書き直し、旧い鍵を外した後も書き直した値は読める。 */
     @Test
     void 鍵を替えた後は検証に成功した時に新しい鍵で書き直し旧い鍵が無ければ復号しない() {

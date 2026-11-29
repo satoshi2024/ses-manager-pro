@@ -56,6 +56,9 @@ public interface PersistentSessionService {
      */
     void revokeLogin(Authentication authentication, String sessionHash, String reason);
 
+    /** 第二要素の前のlogin（パスワードだけが済んだ）の今の件数（本人の安全の設定に出す）。 */
+    int countPendingLogins(Long userId);
+
     /** logout処理でHTTP session破棄前に現在行を失効する。 */
     void revokeCurrent(HttpServletRequest request, Authentication authentication, String reason);
 

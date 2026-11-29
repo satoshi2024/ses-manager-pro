@@ -37,6 +37,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class PersistentSessionServiceImpl implements PersistentSessionService {
 
+    /** 本人ごとの、第二要素の前の行の上限。 */
+    static final int MAX_PENDING_LOGINS = 5;
+
     private final UserSessionMapper userSessionMapper;
     private final SysUserMapper sysUserMapper;
     private final PersistentSessionProperties properties;
@@ -135,6 +138,7 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         LocalDateTime maxExpiry = now.plusHours(Math.max(1, properties.getMaxLifetimeHours()));
         LocalDateTime idleExpiry = now.plusMinutes(Math.max(1, properties.getIdleTimeoutMinutes()));
         if (pending != null) {
+            limitPendingLogins(userId, now);
             LocalDateTime deadline = LocalDateTime.ofInstant(pending.deadline(), clock.getZone());
             insertSession(request, userId, sessionHash, now, earlier(idleExpiry, deadline), earlier(maxExpiry, deadline), 1);
             session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
@@ -176,6 +180,25 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         if (activated != 1) {
             throw new StaleLoginCredentialException();
         }
+    }
+
+    /**
+     * 第二要素の前の行は、本人ごとに上限までにする（超えたら古いものを失効させる。新しい方を断ると、パスワードだけを知る者が枠を埋めて本人を
+     * 締め出せる）。パスワードだけを知る者が、行を際限なく作れないようにする（ENT-AUTH-E B9）。呼出元が利用者行をlockしている。
+     */
+    private void limitPendingLogins(Long userId, LocalDateTime now) {
+        userSessionMapper.expirePending(tenantId(), userId, now);
+        List<UserSession> pending = userSessionMapper.selectPendingByUser(tenantId(), userId, now);
+        int excess = pending == null ? 0 : pending.size() - MAX_PENDING_LOGINS + 1;
+        for (int i = 0; i < excess; i++) {
+            userSessionMapper.revoke(pending.get(i).getId(), now, "SECOND_FACTOR_LIMIT");
+        }
+    }
+
+    @Override
+    public int countPendingLogins(Long userId) {
+        List<UserSession> pending = userSessionMapper.selectPendingByUser(tenantId(), userId, LocalDateTime.now(clock));
+        return pending == null ? 0 : pending.size();
     }
 
     /** 同時sessionの上限を超える古い（第二要素まで済んだ）sessionを失効させる。呼出元が利用者行をlockしている。 */

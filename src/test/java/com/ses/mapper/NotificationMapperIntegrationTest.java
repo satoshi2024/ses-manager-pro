@@ -98,4 +98,42 @@ class NotificationMapperIntegrationTest {
 
         assertEquals(1L, notificationMapper.countUnread(2L), "ユーザー2はまだ未読のまま");
     }
+
+    /** ENT-AUTH-E B13: 口座の安全の本人宛は、menu の無い role にも出る。他人宛と、宛先の無いもの・他の種類は出ない。 */
+    @Test
+    void 口座の安全の本人宛はmenuの無いroleにも一覧と件数に出て既読にできる() {
+        SysUser user = new SysUser();
+        user.setUsername("notification_no_menu");
+        user.setPassword("password");
+        user.setRealName("menu の無い role");
+        user.setRole("menuの無いrole");
+        user.setStatus(1);
+        sysUserMapper.insert(user);
+        Long mine = insertAccountSecurity("as1", user.getId(), "ACCOUNT_SECURITY");
+        insertAccountSecurity("as2", 1L, "ACCOUNT_SECURITY");
+        insertAccountSecurity("as3", null, "ACCOUNT_SECURITY");
+        insertAccountSecurity("as4", user.getId(), "CONTRACT_END");
+        String tenant = notificationMapper.selectById(mine).getTenantId();
+
+        assertEquals(1L, notificationMapper.countUnread(user.getId()));
+        assertEquals(1L, notificationMapper.countUnreadByTenant(tenant, user.getId()));
+        assertEquals(1L, notificationMapper.countUnreadScopedByTenant(tenant, user.getId(), false, java.util.List.of()));
+        assertEquals(java.util.List.of(mine), notificationMapper.selectPageForUserScopedByTenant(tenant, user.getId(), null, true,
+                10, 0, false, java.util.List.of()).stream().map(com.ses.dto.notification.NotificationDto::getId).toList());
+        assertEquals(1L, notificationMapper.countVisibleByTenant(tenant, mine, user.getId()));
+        assertEquals(1, notificationMapper.markAllReadForUserByTenant(tenant, user.getId()));
+        assertEquals(0L, notificationMapper.countUnread(user.getId()));
+    }
+
+    private Long insertAccountSecurity(String dedupeKey, Long recipientUserId, String type) {
+        Notification n = new Notification();
+        n.setType(type);
+        n.setRecipientUserId(recipientUserId);
+        n.setTitle("title");
+        n.setMessage("message");
+        n.setDedupeKey(dedupeKey);
+        n.setCreatedAt(LocalDateTime.now());
+        notificationMapper.insert(n);
+        return n.getId();
+    }
 }

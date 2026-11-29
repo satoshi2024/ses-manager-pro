@@ -95,8 +95,9 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             discardSession(request, response, authentication);
             throw e;
         }
-        // 照合の前に払った試行を戻す（パスワードは正しかった）
-        if (loginThrottle != null && !AuthenticationSubjects.isFederated(authentication)) {
+        // 照合の前に払った試行を戻す。第二要素が残っている login では戻さず、済んだ時に戻す（SecondFactorLoginService）。パスワードだけを
+        // 知る者が login を繰り返して、本人の第二要素の前の行を押し出し続けられないようにする（ENT-AUTH-E B9）
+        if (loginThrottle != null && !AuthenticationSubjects.isFederated(authentication) && !awaitsSecondFactor(request)) {
             loginThrottle.succeed(com.ses.service.security.LoginThrottle.Kind.LOGIN, request.getParameter("username"), request);
         }
         clearAuthenticationAttributes(request);
@@ -207,6 +208,11 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
                     secondFactorRequired ? "LOGIN_FIRST_FACTOR" : "LOGIN_SUCCESS", true);
         }
         return targetUrl;
+    }
+
+    private static boolean awaitsSecondFactor(HttpServletRequest request) {
+        jakarta.servlet.http.HttpSession session = request.getSession(false);
+        return session != null && session.getAttribute(SecondFactorPending.SESSION_ATTRIBUTE) != null;
     }
 
     /**

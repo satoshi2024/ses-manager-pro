@@ -214,6 +214,8 @@ class SecondFactorLoginProductionIntegrationTest {
     @Autowired
     private SecondFactorAccess secondFactorAccess;
     @Autowired
+    private org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor taskExecutor;
+    @Autowired
     private LoginThrottleProperties loginThrottleProperties;
     @Autowired
     private UserActivationService activationService;
@@ -266,6 +268,7 @@ class SecondFactorLoginProductionIntegrationTest {
 
     @AfterEach
     void cleanup() {
+        awaitNotifications();
         reset(authorizationService, persistentSessionService, requirementPolicy, mfaService, auditLogService, accountLockService);
         SecurityContextHolder.clearContext();
         CLOCK.restore();
@@ -513,6 +516,7 @@ class SecondFactorLoginProductionIntegrationTest {
 
         assertThat(evidence(session).method()).isEqualTo(MfaEvidenceMethod.RECOVERY_CODE);
         assertThat(auditCodes()).contains("MFA_RECOVERY_CODE_USED");
+        awaitNotifications();
         assertThat(jdbc.queryForList("SELECT message FROM t_notification WHERE recipient_user_id = ? AND type = 'ACCOUNT_SECURITY'",
                 String.class, userId(BREAK_GLASS))).anySatisfy(message -> assertThat(message).contains("残り 9 個"));
         JsonNode state = json(response(get("/api/security/mfa/status"), session)).get("data");
@@ -574,6 +578,7 @@ class SecondFactorLoginProductionIntegrationTest {
             assertThat(verify(session, wrongCode(secret)).getStatus()).isEqualTo(401);
         }
         assertThat(verify(session, nextCode(secret)).getStatus()).as("止まっている間は正しい code も受けない").isEqualTo(429);
+        awaitNotifications();
         assertThat(jdbc.queryForList("SELECT title FROM t_notification WHERE recipient_user_id = ?", String.class,
                 userId(BREAK_GLASS))).filteredOn(title -> title.contains("一時的に止まりました")).hasSize(1);
     }
@@ -863,9 +868,10 @@ class SecondFactorLoginProductionIntegrationTest {
     void 並行の推測は上限の回数までしか照合に進めない() throws Exception {
         String secret = enrolledSecret();
         int parallel = 8;
+        // 第二要素の前の session は本人ごとに5つまで（ENT-AUTH-E B9）なので、残りの要求は同じ session から並べる
         List<MockHttpSession> sessions = new ArrayList<>();
         for (int i = 0; i < parallel; i++) {
-            sessions.add(login(BREAK_GLASS, "/mfa/challenge"));
+            sessions.add(i < 5 ? login(BREAK_GLASS, "/mfa/challenge") : sessions.get(i - 5));
         }
         String wrong = wrongCode(secret);
         CountDownLatch settled = new CountDownLatch(parallel);
@@ -1149,6 +1155,55 @@ class SecondFactorLoginProductionIntegrationTest {
         renewIncident();
         MockHttpSession next = login(BREAK_GLASS, "/mfa/challenge");
         assertThat(verify(next, nextCode(secret)).getStatus()).isEqualTo(200);
+    }
+
+    /** B9・E3: 第二要素の前の行は5つまでで、古いものから失効する。本人の安全の設定に、件数と最近の出来事が出る（本人の分だけ）。 */
+    @Test
+    void 第二要素の前の行は5つまでで本人の安全の設定に件数と最近の出来事が出る() throws Exception {
+        String secret = enrolledSecret();
+        List<MockHttpSession> pending = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            pending.add(login(BREAK_GLASS, "/mfa/challenge"));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_session WHERE user_id = ? AND second_factor_pending = 1 "
+                + "AND revoked_at IS NULL", Integer.class, userId(BREAK_GLASS))).isEqualTo(5);
+        assertThat(sessionRow(pending.get(0)).get("REVOKE_REASON")).isEqualTo("SECOND_FACTOR_LIMIT");
+        assertThat(verify(pending.get(0), nextCode(secret)).getStatus()).as("追い出された login").isEqualTo(401);
+        MockHttpSession session = pending.get(6);
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
+        tryLogin(SALES, "wrong-password");
+        JsonNode activity = json(response(get("/api/security/activity"), session)).get("data");
+        assertThat(activity.get("pendingLogins").asInt()).isEqualTo(4);
+        List<String> kinds = new ArrayList<>();
+        activity.get("events").forEach(event -> kinds.add(event.get("kind").asText()));
+        assertThat(kinds).contains("SIGNED_IN", "PASSWORD_CONFIRMED", "AUTHENTICATOR_REGISTERED").as("他人の失敗は出ない")
+                .doesNotContain("FAILED");
+        assertThat(activity.toString()).as("監査の code・URI・送信元を出さない").doesNotContain("BREAK_GLASS", "/login", "127.0.0.1");
+        String settings = page("/security/settings", session);
+        for (com.ses.dto.security.AccountActivityResponse.Kind kind : com.ses.dto.security.AccountActivityResponse.Kind.values()) {
+            assertThat(settings).contains("data-kind=\"" + kind + "\"");
+        }
+        assertThat(status(get("/api/security/activity"), pending.get(5))).as("第二要素の前には見せない").isEqualTo(403);
+        CLOCK.advance(Duration.ofMinutes(10).plusSeconds(1));
+        login(BREAK_GLASS, "/mfa/challenge");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_session WHERE revoke_reason = 'SECOND_FACTOR_EXPIRED'",
+                Integer.class)).isEqualTo(4);
+    }
+
+    /** B9: パスワードだけの login を繰り返しても、節流の上限で止まる（第二要素が済んだ時だけ戻す）。 */
+    @Test
+    void パスワードだけのloginの繰返しは節流で止まり第二要素が済めば戻る() throws Exception {
+        String secret = enrolledSecret();
+        for (int round = 0; round < 2; round++) {
+            for (int i = 0; i < 9; i++) {
+                login(BREAK_GLASS, "/mfa/challenge");
+            }
+            assertThat(verify(login(BREAK_GLASS, "/mfa/challenge"), nextCode(secret)).getStatus()).as("10回目で済ませる").isEqualTo(200);
+        }
+        for (int i = 0; i < 10; i++) {
+            login(BREAK_GLASS, "/mfa/challenge");
+        }
+        assertThat(tryLogin(BREAK_GLASS, PASSWORD)).as("上限の後").isEqualTo("/login?error");
     }
 
     // ---------------------------------------------------------------- ENT-AUTH-E A（設定コード）
@@ -1451,6 +1506,9 @@ class SecondFactorLoginProductionIntegrationTest {
         });
         assertThat(auditCodes()).contains("ACCOUNT_LOGIN_STOP_RELEASED");
         assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("ログインの停止が解除されました"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_notification WHERE recipient_user_id = ? AND menu_key IS NOT NULL",
+                Integer.class, userId(SALES))).as("menu に結ばない").isZero();
+        assertThat(response(get("/api/notifications"), session).getContentAsString()).contains("あなたのログインの停止を解除しました");
         assertThat(status(json(post("/api/users/" + userId(BOOTSTRAP_ADMIN) + "/security/login-stop/release"), "{\"reason\":\"自分\"}"),
                 admin)).as("自分の停止は解除できない").isEqualTo(403);
     }
@@ -1703,7 +1761,18 @@ class SecondFactorLoginProductionIntegrationTest {
         return redirect(post("/login").param("username", username).param("password", password).with(csrf()), new MockHttpSession());
     }
 
+    /** 通知は別の thread で送る。送り終えるまで待つ（queue から取り出す途中の隙間を見落とさないよう、続けて2回空であることを確かめる）。 */
+    private void awaitNotifications() {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        int idle = 0;
+        while (idle < 2 && System.nanoTime() < deadline) {
+            idle = taskExecutor.getActiveCount() > 0 || taskExecutor.getQueueSize() > 0 ? 0 : idle + 1;
+            java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
+        }
+    }
+
     private List<String> notificationTitles(String username) {
+        awaitNotifications();
         return jdbc.queryForList("SELECT title FROM t_notification WHERE recipient_user_id = ?", String.class, userId(username));
     }
 

@@ -30,6 +30,11 @@ public class MfaSecurityProperties {
     /** 長い窓（24時間）の失敗の上限。短い窓で止まらない速さの推測を止める（ENT-AUTH-E B16）。 */
     private int longWindowMaxAttempts = 20;
     public static final java.time.Duration LONG_WINDOW = java.time.Duration.ofHours(24);
+    /**
+     * 旧い形式（AAD の無い TOTP の暗号文・鍵の無い回復コードの hash）を読むか。旧い形式は、DB を書ける者が別の利用者の行へ移したり自分で
+     * 作ったりできる。prod は新規の DB で旧い行が無いため、既定で読まない（ENT-AUTH-E B12）。
+     */
+    private boolean legacyFormatsReadable = true;
     /** 新規暗号化に使う鍵version。既存payloadのversionとは独立にrotationできる。 */
     private String currentKeyVersion = "v1";
     /**

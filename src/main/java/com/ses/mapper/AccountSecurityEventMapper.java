@@ -1,5 +1,6 @@
 package com.ses.mapper;
 
+import com.ses.dto.security.AccountActivityRow;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -7,6 +8,7 @@ import org.apache.ibatis.annotations.Select;
 
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.List;
 
 /** 口座の安全の記録（{@code t_account_security_event}。V207）。追記だけ（更新・削除の文を持たない）。 */
 @Mapper
@@ -24,4 +26,10 @@ public interface AccountSecurityEventMapper {
             + "AND event_type IN <foreach collection='types' item='type' open='(' separator=',' close=')'>#{type}</foreach></script>")
     int countChangesByOthers(@Param("tenantId") String tenantId, @Param("userId") Long userId,
                              @Param("since") LocalDateTime since, @Param("types") Collection<String> types);
+
+    /** 本人の口座を管理者が変えた最近の出来事（新しい順）。 */
+    @Select("SELECT event_type AS code, occurred_at FROM t_account_security_event WHERE tenant_id = #{tenantId} "
+            + "AND user_id = #{userId} AND occurred_at >= #{since} ORDER BY id DESC LIMIT #{limit}")
+    List<AccountActivityRow> selectRecent(@Param("tenantId") String tenantId, @Param("userId") Long userId,
+                                          @Param("since") LocalDateTime since, @Param("limit") int limit);
 }

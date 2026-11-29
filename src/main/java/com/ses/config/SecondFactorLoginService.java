@@ -159,6 +159,10 @@ public class SecondFactorLoginService {
                 session.removeAttribute(SecondFactorPending.SESSION_ATTRIBUTE);
             }
         }
+        if (pending != null && loginThrottle != null && !AuthenticationSubjects.isFederated(authentication)) {
+            // 第一要素の時に払ったままの試行を戻す
+            loginThrottle.succeed(LoginThrottle.Kind.LOGIN, authentication.getName(), request);
+        }
         if (pending != null && loginThrottle != null && oidcSecurityProperties != null
                 && !LocalPasswordLoginPolicy.isReservedAccount(oidcSecurityProperties, authentication.getName())) {
             loginThrottle.rememberSource(userId, request);

@@ -122,7 +122,7 @@
     };
 
     // 対象が管理者の作成・role の変更・有効化・権限 group の変更: server が求めたら、確認と理由を入れて同じ操作をやり直す。
-    // send(reason) は $.ajax の promise を返す。取り消したら何もしない。
+    // send(reason) は通信の promise を返す。取り消したら何もしない。
     window.adminOperation = async function (send) {
         let operationReason = null;
         for (let attempt = 0; attempt < 4; attempt++) {

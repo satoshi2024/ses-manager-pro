@@ -345,7 +345,7 @@ public class MfaServiceImpl implements MfaService {
         return StringUtils.hasText(candidate.getHashKeyVersion())
                 ? MfaKeyMaterial.RECOVERY_CODE_ALGORITHM.equals(candidate.getHashAlgorithm())
                 && keyMaterial.hasKey(candidate.getHashKeyVersion())
-                : LEGACY_RECOVERY_ALGORITHM.equals(candidate.getHashAlgorithm());
+                : properties.isLegacyFormatsReadable() && LEGACY_RECOVERY_ALGORITHM.equals(candidate.getHashAlgorithm());
     }
 
     private void revokeOtherSessions(Long userId, MfaChangeContext context, String reason) {

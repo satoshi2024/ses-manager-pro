@@ -143,6 +143,7 @@ class FlywayProdFreshInstallMySqlTest {
             assertBackupQuiesceSignalTables(st);
             assertFeatureEnablementFreshInstall(st);
             assertLoginSecondFactorColumns(st);
+            assertLocalAccountLifecycle(st);
             assertEquals(List.of(), rows(st, "SELECT routine_name FROM information_schema.routines "
                             + "WHERE routine_schema = DATABASE() ORDER BY routine_name"),
                     "migration用のhelper procedure（V102_1の残置分・admin scriptの一時procedureを含む）が残らないこと");
@@ -590,6 +591,24 @@ class FlywayProdFreshInstallMySqlTest {
                         + "OR (table_name = 't_mfa_recovery_code' AND column_name = 'hash_key_version') "
                         + "OR (table_name = 't_user_session' AND column_name = 'second_factor_pending')) "
                         + "ORDER BY table_name, column_name"), "V206 の列");
+    }
+
+    /** V207（ENT-AUTH-E）: 設定コード・節流・知っている送信元・口座の安全の記録の4表（空・unique）と、第二要素の長い窓の列。 */
+    private void assertLocalAccountLifecycle(Statement st) throws Exception {
+        for (String table : List.of("t_user_activation", "t_login_throttle", "t_login_known_source", "t_account_security_event")) {
+            assertEquals(List.of("0"), rows(st, "SELECT COUNT(*) FROM " + table), table);
+        }
+        assertEquals(List.of("uk_login_known_source|tenant_id,user_id,source_hash",
+                        "uk_login_throttle_scope|tenant_id,kind,account_hash,source_hash",
+                        "uk_user_activation_active|tenant_id,user_id,active_purpose", "uk_user_activation_code|code_hash"),
+                rows(st, "SELECT CONCAT(index_name, '|', GROUP_CONCAT(column_name ORDER BY seq_in_index)) "
+                        + "FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name LIKE 'uk\\_%' "
+                        + "AND table_name IN ('t_user_activation', 't_login_throttle', 't_login_known_source') "
+                        + "GROUP BY index_name ORDER BY index_name"), "V207 の unique");
+        assertEquals(List.of("long_failed_count|int|NO|0", "long_window_started_at|datetime|YES|NULL"),
+                rows(st, "SELECT CONCAT_WS('|', column_name, column_type, is_nullable, COALESCE(column_default, 'NULL')) "
+                        + "FROM information_schema.columns WHERE table_schema = DATABASE() "
+                        + "AND table_name = 't_mfa_attempt_guard' AND column_name LIKE 'long%' ORDER BY column_name"), "V207 の列");
     }
 
     /**
