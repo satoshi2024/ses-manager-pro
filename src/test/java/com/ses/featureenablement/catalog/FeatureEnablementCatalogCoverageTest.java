@@ -36,11 +36,14 @@ class FeatureEnablementCatalogCoverageTest {
                 .containsExactlyInAnyOrder(Feature.NF07_RETENTION, Feature.NF07_DSAR);
         assertThat(catalog.kinds()).extracting(SignOffKind::code).as("要る開放単位の無くなった種別を目録に残さない")
                 .allMatch(code -> code.startsWith("NF07_"));
-        // 関係する設定（確認画面に出し、操作の指紋に値を含める）は NF02 の公開範囲と NF06 の名単だけ
+        // 関係する設定（確認画面に出し、操作の指紋に値を含める）は NF02 の公開範囲・NF06 の名単・NF07 の本人請求の3件だけ
         for (Feature feature : Feature.values()) {
             assertThat(FeatureEnablementCatalog.settingsOf(feature)).as(feature.name()).isEqualTo(
                     feature == Feature.NF02_CUSTOMER_PORTAL ? List.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE)
                             : feature == Feature.NF06 ? List.of(FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES)
+                            : feature == Feature.NF07_DSAR ? List.of(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
+                                    FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE,
+                                    FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE)
                             : List.of());
             // 配備の設定の指紋（開く操作が残し、確認画面に内容を出す）は NF05 だけ
             assertThat(FeatureEnablementCatalog.hasConfigFingerprint(feature)).as(feature.name())

@@ -10,12 +10,8 @@ import com.ses.featureenablement.condition.SignOffConditionEvaluator;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
 import com.ses.privacy.production.PrivacyAccessGuard.Capability;
 import com.ses.privacy.production.PrivacyDecisionBinding.Decision;
-import com.ses.privacy.production.dsar.PrivacyDsarDecisions;
-import com.ses.privacy.production.provider.DsarDeliveryClass;
-import com.ses.privacy.production.redaction.ThirdPartyRedactor;
 import com.ses.privacy.production.retention.hold.PrivacyHoldDecisions;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -31,8 +27,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /**
  * FE-C01（feature-enablement-console design §8.5 の 1・§2.6.1。review P1-2・P2-N1）: NF07 の承認の値の源。
@@ -147,12 +141,6 @@ class PrivacyApprovalSourceTest {
                 DatabasePrivacyApprovalSource.of(snapshot(dsarMembers(), Map.of()), 30));
         PrivacyApprovalSource switching = new SwitchingSource(current);
 
-        PrivacyDsarDecisions dsar = new PrivacyDsarDecisions(switching, new PrivacyFeatureProperties(), CLOCK);
-        assertThat(dsar.evaluate().ready()).isTrue();
-        assertThat(dsar.evaluate().dueDays()).isEqualTo(30);
-        assertThat(dsar.packageMaxAge()).isEqualTo(Duration.ofDays(30));
-        ThirdPartyRedactor redactor = new ThirdPartyRedactor(rulesProvider("D06-NF07-2026-0006"), switching);
-        assertThat(redactor.redact(DsarDeliveryClass.SELF, List.of()).reason()).isEqualTo(ThirdPartyRedactor.RULES_APPLIED);
         PrivacyHoldDecisions hold = new PrivacyHoldDecisions(switching, null, null, CLOCK);
         assertThat(hold.releaseReadiness().missing()).containsExactlyInAnyOrder("d03", "d05");
 
@@ -165,10 +153,6 @@ class PrivacyApprovalSourceTest {
                 "NF07_D05", confirmed(22, "NF07_D05", "D05-NF07-2026-0005"));
         current.set(DatabasePrivacyApprovalSource.of(snapshot(replaced, standalone), 30));
 
-        assertThat(dsar.evaluate().dueDays()).isEqualTo(14);
-        assertThat(dsar.packageMaxAge()).isEqualTo(Duration.ofHours(12));
-        assertThat(redactor.redact(DsarDeliveryClass.SELF, List.of()).reason()).as("D-06 の決定 ID が変われば規則は使わない")
-                .isEqualTo(ThirdPartyRedactor.RULES_UNSET);
         assertThat(hold.releaseReadiness().ready()).isTrue();
         assertThat(hold.releaseReadiness().d03DecisionId()).isEqualTo("D03-NF07-2026-0003");
     }
@@ -268,13 +252,6 @@ class PrivacyApprovalSourceTest {
         assertThat(error.getCode()).isEqualTo(400);
         assertThat(error.getMessageKey()).isEqualTo(PrivacyDecisionBindingConsistencyCheck.MESSAGE_KEY);
         assertThat(error.getArgs()).containsExactly(code);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static ObjectProvider<ThirdPartyRedactor.Rules> rulesProvider(String decisionId) {
-        ObjectProvider<ThirdPartyRedactor.Rules> provider = mock(ObjectProvider.class);
-        when(provider.getIfUnique()).thenReturn(new ThirdPartyRedactor.Rules(decisionId, Set.of()));
-        return provider;
     }
 
     /** 呼出しごとに現在の源へ委ねる（組の差替えを模す）。 */

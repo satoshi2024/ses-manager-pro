@@ -11,7 +11,7 @@ import com.ses.featureenablement.evaluation.FeatureEnablementDayStartHook;
 import com.ses.featureenablement.service.FeatureEnablementNotifier;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
 import com.ses.mapper.privacy.PrivacyRequestMapper;
-import com.ses.privacy.production.PrivacyDecisionBinding;
+import com.ses.privacy.production.PrivacyBusinessDate;
 import com.ses.service.NotificationService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import org.slf4j.Logger;
@@ -66,7 +66,7 @@ public class PrivacyDsarClosedNotifier implements FeatureEnablementDayStartHook 
     /** 閉じている間の未完了の請求を通知する。送信を試みた件数（宛先ごと）を返す。 */
     int notifyPending(LocalDate today) {
         String tenantId = authorizationTenantId();
-        return AccountingTenantContextHolder.runWithTenant(tenantId, PrivacyDecisionBinding.BUSINESS_ZONE,
+        return AccountingTenantContextHolder.runWithTenant(tenantId, PrivacyBusinessDate.BUSINESS_ZONE,
                 () -> notifyTenant(tenantId, today));
     }
 

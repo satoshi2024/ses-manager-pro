@@ -306,7 +306,7 @@ class FeatureEnablementServiceH2Test {
         assertForbidden(() -> previews.preview(Feature.NF07_DSAR, admin));
         assertForbidden(() -> service.open(Feature.NF07_DSAR, new FeatureEnablementOpenCommand(-1, "0".repeat(64), "理由",
                 true), admin));
-        FeatureEnablementActor privacyAdmin = privacyAdmin();
+        FeatureEnablementActor privacyAdmin = fixture.privacyAdmin();
         FeatureEnablementOpenResult noEvaluator = FeatureEnablementOpening.attempt(previews, service, Feature.NF07_DSAR,
                 privacyAdmin);
         assertThat(noEvaluator.failing()).extracting(FeatureConditionCheck::code)
@@ -611,23 +611,6 @@ class FeatureEnablementServiceH2Test {
         assertThat(forbidden).isNotNull();
         assertThat(forbidden.getCode()).isEqualTo(403);
         assertThat(forbidden.getMessageKey()).isEqualTo(FeatureEnablementActorPolicy.ACTOR_NOT_ALLOWED);
-    }
-
-    /** privacy-admin group に所属させた有効な管理者（NF07 の行為者。{@code FeatureSignOffBundleH2Test} と同じ形）。 */
-    private FeatureEnablementActor privacyAdmin() {
-        FeatureEnablementActor actor = fixture.admin();
-        Long group = jdbc.queryForList("SELECT id FROM m_permission_group WHERE tenant_id = ? AND group_key = "
-                + "'privacy-admin' AND enabled = 1 AND deleted_flag = 0", Long.class, FeatureEnablementH2Fixture.TENANT)
-                .stream().findFirst().orElse(null);
-        if (group == null) {
-            jdbc.update("INSERT INTO m_permission_group (tenant_id, group_key, group_name, enabled, deleted_flag) "
-                    + "VALUES (?, 'privacy-admin', 'privacy-admin', 1, 0)", FeatureEnablementH2Fixture.TENANT);
-            group = jdbc.queryForObject("SELECT id FROM m_permission_group WHERE tenant_id = ? AND group_key = "
-                    + "'privacy-admin'", Long.class, FeatureEnablementH2Fixture.TENANT);
-        }
-        jdbc.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_by, deleted_flag) "
-                + "VALUES (?, ?, ?, 1, 0)", FeatureEnablementH2Fixture.TENANT, actor.userId(), group);
-        return actor;
     }
 
     private Map<String, Object> row(Feature feature) {

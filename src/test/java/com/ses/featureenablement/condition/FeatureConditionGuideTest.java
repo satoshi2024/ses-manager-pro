@@ -318,8 +318,7 @@ class FeatureConditionGuideTest {
         // 接続の内容の項目・設定の説明と警告も同じ（ENT-FE-C2。「admission」「approval」も出さない）
         com.ses.config.integrationhub.IntegrationHubConfigurationItems.keys()
                 .forEach(item -> keys.add("featureEnablement.configItem." + item));
-        for (String setting : List.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE,
-                FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES)) {
+        for (String setting : com.ses.featureenablement.service.FeatureEnablementSettingRules.keys()) {
             keys.add("featureEnablement.settingHelp." + setting);
             keys.add("featureEnablement.settingWiden." + setting);
             keys.add("featureEnablement.settingNarrow." + setting);

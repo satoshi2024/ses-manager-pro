@@ -277,6 +277,9 @@ class FeatureEnablementNf07DemoH2Test {
         registerAndConfirmEvidence("NF07_DSAR_SELF_DELIVERY", "D06_OWNER");
         registerAndConfirmEvidence("NF07_DSAR_I10", "PRIVACY");
         registerAndConfirmEvidence("NF07_DSAR_REDACTION", "D06_OWNER");
+        fixture.settingDirectly(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "30", first);
+        fixture.settingDirectly(FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE, "30", first);
+        fixture.settingDirectly(FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE, "本人確認手順書 第3版", first);
         holder.reload();
 
         // 2. privacy-admin 2 名で保持・保全と DSAR を申請・承認して開く

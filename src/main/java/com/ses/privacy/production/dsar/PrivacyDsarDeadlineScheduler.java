@@ -8,7 +8,7 @@ import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitches;
 import com.ses.entity.privacy.PrivacyRequest;
 import com.ses.mapper.privacy.PrivacyRequestMapper;
-import com.ses.privacy.production.PrivacyDecisionBinding;
+import com.ses.privacy.production.PrivacyBusinessDate;
 import com.ses.service.NotificationService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -86,7 +86,7 @@ public class PrivacyDsarDeadlineScheduler {
             log.debug("[機能スイッチ] NF07_DSARがOFFのためDSARの期限通知をスキップしました");
             return;
         }
-        int attempted = dispatch(PrivacyDecisionBinding.businessDate(clock));
+        int attempted = dispatch(PrivacyBusinessDate.businessDate(clock));
         if (attempted > 0) {
             log.info("[privacy-dsar] 期限通知を登録しました: attempted={}", attempted);
         }
@@ -95,7 +95,7 @@ public class PrivacyDsarDeadlineScheduler {
     /** {@code today}（JST 業務日）時点の通知を送る。送信を試みた件数（宛先ごと）を返す。 */
     public int dispatch(LocalDate today) {
         String tenantId = authorizationTenantId();
-        return AccountingTenantContextHolder.runWithTenant(tenantId, PrivacyDecisionBinding.BUSINESS_ZONE,
+        return AccountingTenantContextHolder.runWithTenant(tenantId, PrivacyBusinessDate.BUSINESS_ZONE,
                 () -> dispatchTenant(tenantId, today));
     }
 

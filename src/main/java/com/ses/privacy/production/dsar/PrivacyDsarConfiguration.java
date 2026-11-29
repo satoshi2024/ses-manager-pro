@@ -8,7 +8,6 @@ import com.ses.mapper.privacy.PrivacyExportPackageMapper;
 import com.ses.mapper.privacy.PrivacyRequestMapper;
 import com.ses.mapper.privacy.PrivacyRequestSubjectLinkMapper;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalSource;
 import com.ses.privacy.production.PrivacyFeatureProperties;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
 import com.ses.privacy.production.redaction.ThirdPartyRedactor;
@@ -39,10 +38,9 @@ import java.time.Clock;
 public class PrivacyDsarConfiguration {
 
     @Bean
-    public PrivacyDsarDecisions privacyDsarDecisions(PrivacyApprovalSource approvalSource,
-                                                     PrivacyFeatureProperties featureProperties,
-                                                     ObjectProvider<Clock> clock) {
-        return new PrivacyDsarDecisions(approvalSource, featureProperties, clockOf(clock));
+    public PrivacyDsarDecisions privacyDsarDecisions(PrivacyDsarSettingSource privacyDsarSettingSource,
+                                                     PrivacyFeatureProperties featureProperties) {
+        return new PrivacyDsarDecisions(privacyDsarSettingSource, featureProperties);
     }
 
     @Bean

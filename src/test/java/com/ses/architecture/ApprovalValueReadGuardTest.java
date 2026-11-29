@@ -48,7 +48,8 @@ class ApprovalValueReadGuardTest {
     private static final Pattern DSAR_VALUE_GETTER = Pattern.compile("\\.\\s*(getDueDays|getPackageMaxAge)\\s*\\(");
     private static final Set<String> DSAR_VALUE_READERS = Set.of(
             "com/ses/privacy/production/PrivacyFeatureProperties.java",
-            "com/ses/privacy/production/PropertyPrivacyApprovalSource.java");
+            "com/ses/privacy/production/PropertyPrivacyApprovalSource.java",
+            "com/ses/privacy/production/dsar/PrivacyDsarSettingSource.java");
 
     /**
      * 決定の参照の getter（{@code getD01()}〜{@code getD09()}。{@code PrivacyApprovalProperties} の外に同名が無い）は名前で探す。宣言を

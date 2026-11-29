@@ -742,6 +742,7 @@ class PrivacyProductionConfigurationValidatorTest {
         PrivacyFeatureProperties properties = flags(true, true);
         properties.getDsar().setDueDays(dueDays);
         properties.getDsar().setPackageMaxAge(packageMaxAge);
+        properties.getDsar().setIdentityRuleRef("本人確認手順書 第3版");
         return properties;
     }
 

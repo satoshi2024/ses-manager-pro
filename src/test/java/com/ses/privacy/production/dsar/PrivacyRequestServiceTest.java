@@ -13,7 +13,6 @@ import com.ses.mapper.privacy.PrivacyActionMapper;
 import com.ses.mapper.privacy.PrivacyRequestMapper;
 import com.ses.mapper.privacy.PrivacyRequestSubjectLinkMapper;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalProperties;
 import com.ses.privacy.production.PrivacyFeatureProperties;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
 import com.ses.privacy.production.provider.DsarDeliveryClass;
@@ -71,7 +70,7 @@ class PrivacyRequestServiceTest {
     /** JST 2026-11-16 10:00。 */
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-16T01:00:00Z"), ZoneId.of("Asia/Tokyo"));
     private static final long ADMIN_ID = 1_516_001L;
-    private static final String D06_ID = "D06-NF07-2026-0006";
+    private static final String RULE = "本人確認手順書 第3版";
     private static final String SAME_NAME = "山田 太郎";
     private static final String EMAIL_101 = "taro.yamada.101@example.invalid";
     private static final String EMAIL_102 = "taro.yamada.102@example.invalid";
@@ -91,7 +90,6 @@ class PrivacyRequestServiceTest {
 
     private PrivacyAccessGuard guard;
     private CapturingAuditLogService auditLog;
-    private PrivacyApprovalProperties approval;
     private PrivacyFeatureProperties features;
     private SameNameEngineerProvider provider;
     private ProductionPrivacyProviderRegistry registry;
@@ -101,9 +99,9 @@ class PrivacyRequestServiceTest {
     void setUp() {
         guard = mock(PrivacyAccessGuard.class);
         auditLog = new CapturingAuditLogService();
-        approval = decisions(D06_ID);
         features = new PrivacyFeatureProperties();
         features.getDsar().setDueDays(30);
+        features.getDsar().setIdentityRuleRef(RULE);
         provider = new SameNameEngineerProvider();
         registry = new ProductionPrivacyProviderRegistry(List.of(provider));
         service = service(TENANT);
@@ -112,7 +110,7 @@ class PrivacyRequestServiceTest {
     // ---------------------------------------------------------------- 受付
 
     @Test
-    void 受付はticket参照だけを保存しD06の期限規則から期限日を計算する() {
+    void 受付はticket参照だけを保存し回答の日数の設定から期限日を計算する() {
         PrivacyDsarViews.Transition result = service.intake(intake("TICKET-2026-0001", null));
 
         PrivacyRequest row = requestMapper.selectById(result.requestId());
@@ -151,14 +149,14 @@ class PrivacyRequestServiceTest {
         assertThat(auditLog.codes).containsExactly("NF07_DSAR_INTAKE_RECORDED");
     }
 
-    // ---------------------------------------------------------------- D-06 の決定
+    // ---------------------------------------------------------------- 本人確認の手順書の設定
 
     @Test
-    void D06の決定IDが無いと受付は記録するが期限日は計算せず本人確認以降はDECISION_UNKNOWNで進めない() {
-        approval.getD06().setDecisionId("");
-        long id = service.intake(intake("T-NO-D06", null)).requestId();
+    void 手順書の設定が無いと受付は記録するが期限日は計算せず本人確認以降はDECISION_UNKNOWNで進めない() {
+        features.getDsar().setIdentityRuleRef("");
+        long id = service.intake(intake("T-NO-RULE", null)).requestId();
         PrivacyRequest row = requestMapper.selectById(id);
-        assertThat(row.getDueDate()).as("規則の決定が無い間は期限日を計算しない").isNull();
+        assertThat(row.getDueDate()).as("手順書の設定が無い間は期限日を計算しない").isNull();
 
         assertDecisionUnknown(() -> service.verifyIdentity(id, new PrivacyDsarCommands.IdentityVerification(0L, "EV-1")));
         assertDecisionUnknown(() -> service.addCandidate(id, new PrivacyDsarCommands.CandidateAddition(0L,
@@ -167,10 +165,9 @@ class PrivacyRequestServiceTest {
                 new PrivacyDsarCommands.CandidateResolution(0L, "SELECTED", null)));
         assertDecisionUnknown(() -> service.scope(id, new PrivacyDsarCommands.ScopeConfirmation(0L)));
 
-        approval.getD06().setDecisionId("D06-TBD-0001");
+        features.getDsar().setIdentityRuleRef("本人確認手順書 TBD");
         assertDecisionUnknown(() -> service.verifyIdentity(id, new PrivacyDsarCommands.IdentityVerification(0L, "EV-1")));
-        approval.getD06().setDecisionId(D06_ID);
-        approval.getD01().setExpiresOn("2026-11-16");
+        features.getDsar().setIdentityRuleRef("短い");
         assertDecisionUnknown(() -> service.verifyIdentity(id, new PrivacyDsarCommands.IdentityVerification(0L, "EV-1")));
 
         row = requestMapper.selectById(id);
@@ -189,10 +186,28 @@ class PrivacyRequestServiceTest {
         assertThat(requestMapper.selectById(service.intake(intake("T-DUE-NULL", null)).requestId()).getDueDate()).isNull();
     }
 
+    @Test
+    void 日数の設定の変更は新しい請求から効き進行中の請求の期限日は変わらない() {
+        long before = service.intake(intake("T-DUE-BEFORE", null)).requestId();
+        assertThat(requestMapper.selectById(before).getDueDate()).isEqualTo(LocalDate.of(2026, 12, 16));
+
+        features.getDsar().setDueDays(10);
+        long after = service.intake(intake("T-DUE-AFTER", null)).requestId();
+        assertThat(requestMapper.selectById(after).getDueDate()).isEqualTo(LocalDate.of(2026, 11, 26));
+
+        // 受付の後の各段階（本人確認・候補・範囲確定）でも、受付の時に決まった期限日を書き換えない
+        service.verifyIdentity(before, new PrivacyDsarCommands.IdentityVerification(0L, "EV-DUE"));
+        service.addCandidate(before, new PrivacyDsarCommands.CandidateAddition(1L, "ENGINEER:101"));
+        service.resolveCandidate(before, linkId(before, "ENGINEER:101"),
+                new PrivacyDsarCommands.CandidateResolution(2L, "SELECTED", null));
+        service.scope(before, new PrivacyDsarCommands.ScopeConfirmation(3L));
+        assertThat(requestMapper.selectById(before).getDueDate()).isEqualTo(LocalDate.of(2026, 12, 16));
+    }
+
     // ---------------------------------------------------------------- 本人確認
 
     @Test
-    void 本人確認は証跡の参照と適用したD06の決定IDを記録しREQUESTED以外からは進めない() {
+    void 本人確認は証跡の参照と適用した手順書の名称を記録しREQUESTED以外からは進めない() {
         long id = service.intake(intake("T-IDV", null)).requestId();
 
         assertConflict(() -> service.verifyIdentity(id, new PrivacyDsarCommands.IdentityVerification(5L, "EV-1")));
@@ -207,14 +222,14 @@ class PrivacyRequestServiceTest {
         PrivacyRequest row = requestMapper.selectById(id);
         assertThat(row.getIdentityState()).isEqualTo("VERIFIED");
         assertThat(row.getIdentityEvidenceRef()).isEqualTo("IDV-EVIDENCE-0001");
-        assertThat(row.getIdentityRuleRef()).isEqualTo(D06_ID);
+        assertThat(row.getIdentityRuleRef()).isEqualTo(RULE);
         assertThat(row.getIdentityVerifiedBy()).isEqualTo(ADMIN_ID);
         assertThat(row.getIdentityVerifiedAt()).isEqualTo(LocalDateTime.of(2026, 11, 16, 10, 0));
         assertThat(row.getRowVersion()).isEqualTo(1L);
 
         assertConflict(() -> service.verifyIdentity(id, new PrivacyDsarCommands.IdentityVerification(1L, "EV-2")));
         assertThat(auditLog.codes).containsExactly("NF07_DSAR_INTAKE_RECORDED", "NF07_DSAR_IDENTITY_VERIFIED");
-        assertThat(auditLog.uris.get(1)).doesNotContain("IDV-EVIDENCE-0001").doesNotContain(D06_ID);
+        assertThat(auditLog.uris.get(1)).doesNotContain("IDV-EVIDENCE-0001").doesNotContain(RULE);
     }
 
     // ---------------------------------------------------------------- 名寄せ・範囲確定
@@ -266,7 +281,7 @@ class PrivacyRequestServiceTest {
         assertThat(scope.getResultHash()).isEqualTo(row.getScopeSnapshotHash());
         assertThat(scope.getResultCount()).isEqualTo(2);
         assertThat(scope.getIdempotencyKey()).isEqualTo("DSAR-SCOPE:" + id + ":7");
-        // 再計算は DB の値だけで行う（D-06 は本人確認時の identity_rule_ref。review P2-1）
+        // 再計算は DB の値だけで行う（手順書は本人確認時の identity_rule_ref。review P2-1）
         PrivacyDsarScopeSnapshot.Snapshot recomputed = PrivacyDsarScopeSnapshot.of(row.getTenantId(), id,
                 linkMapper.selectById(first).getSubjectRef(), row.getIdentityRuleRef(), scope.getCreatedAt(),
                 registry.providers());
@@ -285,13 +300,13 @@ class PrivacyRequestServiceTest {
     }
 
     @Test
-    void 本人確認の後にD06が差し替わると範囲を確定せず元の決定に戻れば確定する() {
-        long id = verifiedRequest("T-D06-CHANGED");
+    void 本人確認の後に手順書の設定が変わると範囲を確定せず元の設定に戻れば確定する() {
+        long id = verifiedRequest("T-RULE-CHANGED");
         service.addCandidate(id, new PrivacyDsarCommands.CandidateAddition(1L, "ENGINEER:101"));
         service.resolveCandidate(id, linkId(id, "ENGINEER:101"),
                 new PrivacyDsarCommands.CandidateResolution(2L, "SELECTED", null));
 
-        approval.getD06().setDecisionId("D06-NF07-2026-0016");
+        features.getDsar().setIdentityRuleRef("本人確認手順書 第4版");
         assertThatThrownBy(() -> service.scope(id, new PrivacyDsarCommands.ScopeConfirmation(3L)))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.getCode()).isEqualTo(409);
@@ -300,10 +315,10 @@ class PrivacyRequestServiceTest {
         PrivacyRequest row = requestMapper.selectById(id);
         assertThat(row.getStatus()).isEqualTo("IDENTITY_VERIFIED");
         assertThat(row.getScopeSnapshotHash()).isNull();
-        assertThat(row.getIdentityRuleRef()).isEqualTo(D06_ID);
+        assertThat(row.getIdentityRuleRef()).isEqualTo(RULE);
         assertThat(actions(id)).isEmpty();
 
-        approval.getD06().setDecisionId(D06_ID);
+        features.getDsar().setIdentityRuleRef(RULE);
         service.scope(id, new PrivacyDsarCommands.ScopeConfirmation(3L));
         row = requestMapper.selectById(id);
         PrivacyAction scope = actions(id).get(0);
@@ -313,12 +328,12 @@ class PrivacyRequestServiceTest {
 
     /** NF07-A2b（delta review D-4）: D-06 が差し替わった後は候補の登録・裁定の時点で止め、範囲確定まで作業を続けさせない。 */
     @Test
-    void 本人確認の後にD06が差し替わると候補の登録と裁定も409で止め記録を読まない() {
-        long id = verifiedRequest("T-D06-EARLY");
+    void 本人確認の後に手順書の設定が変わると候補の登録と裁定も409で止め記録を読まない() {
+        long id = verifiedRequest("T-RULE-EARLY");
         service.addCandidate(id, new PrivacyDsarCommands.CandidateAddition(1L, "ENGINEER:101"));
         provider.calls.clear();
 
-        approval.getD06().setDecisionId("D06-NF07-2026-0016");
+        features.getDsar().setIdentityRuleRef("本人確認手順書 第4版");
         assertThatThrownBy(() -> service.addCandidate(id, new PrivacyDsarCommands.CandidateAddition(2L, "ENGINEER:102")))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getMessageKey()).isEqualTo("error.privacy.dsarDecisionChanged"));
@@ -367,12 +382,12 @@ class PrivacyRequestServiceTest {
                 new PrivacyDsarCommands.ManualResolution(4L, "DELETED", "SCOPE_SNAPSHOT")));
         assertConflict(() -> service.recordManualResolution(id,
                 new PrivacyDsarCommands.ManualResolution(3L, "DELETED", "ANS-1")));
-        approval.getD06().setDecisionId("D06-NF07-2026-0016");
+        features.getDsar().setIdentityRuleRef("本人確認手順書 第4版");
         assertThatThrownBy(() -> service.recordManualResolution(id,
                 new PrivacyDsarCommands.ManualResolution(4L, "DELETED", "ANS-1")))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getMessageKey()).isEqualTo("error.privacy.dsarDecisionChanged"));
-        approval.getD06().setDecisionId(D06_ID);
+        features.getDsar().setIdentityRuleRef(RULE);
         assertThat(requestMapper.selectById(id).getStatus()).isEqualTo("SCOPED");
 
         PrivacyDsarViews.Transition done = service.recordManualResolution(id,
@@ -465,12 +480,12 @@ class PrivacyRequestServiceTest {
 
     @Test
     void 期限規則が無いまま受け付けたcaseは本人確認の時点の規則で受付日から期限日を補う() {
-        approval.getD06().setDecisionId("");
+        features.getDsar().setIdentityRuleRef("");
         long id = service.intake(new PrivacyDsarCommands.Intake("ACCESS", "EMAIL", "2026-11-10T09:00", "T-BACKFILL",
                 null)).requestId();
         assertThat(requestMapper.selectById(id).getDueDate()).isNull();
 
-        approval.getD06().setDecisionId(D06_ID);
+        features.getDsar().setIdentityRuleRef(RULE);
         service.verifyIdentity(id, new PrivacyDsarCommands.IdentityVerification(0L, "EV-BACKFILL"));
 
         assertThat(requestMapper.selectById(id).getDueDate()).isEqualTo(LocalDate.of(2026, 12, 10));
@@ -622,7 +637,7 @@ class PrivacyRequestServiceTest {
             assertThat(uri).startsWith("/api/privacy/dsar#").contains("requestNo=DSAR-")
                     .doesNotContain("ENGINEER").doesNotContain(SAME_NAME).doesNotContain(EMAIL_101)
                     .doesNotContain("TICKET-SECRET-REF").doesNotContain("EVIDENCE-SECRET").doesNotContain("EV-")
-                    .doesNotContain(hash).doesNotContain(D06_ID);
+                    .doesNotContain(hash).doesNotContain(RULE);
         }
         assertThat(auditLog.uris.get(3)).contains("linkFrom=CANDIDATE").contains("linkTo=SELECTED");
         assertThat(auditLog.uris.get(6)).contains("from=REQUESTED").contains("to=CANCELLED");
@@ -656,8 +671,8 @@ class PrivacyRequestServiceTest {
         assertConflict(() -> service.scope(id, new PrivacyDsarCommands.ScopeConfirmation(2L)));
         assertConflict(() -> service.cancel(id, new PrivacyDsarCommands.Closure(2L, "WITHDRAWN", null)));
 
-        // 決定が無くても取下げは記録できる（受付日時と同じく止めない）
-        approval.getD06().setDecisionId("");
+        // 手順書の設定が無くても取下げは記録できる（受付日時と同じく止めない）
+        features.getDsar().setIdentityRuleRef("");
         long withdrawn = service.intake(intake("T-WITHDRAW", null)).requestId();
         assertThat(service.cancel(withdrawn, new PrivacyDsarCommands.Closure(0L, "WITHDRAWN", null)).status())
                 .isEqualTo("CANCELLED");
@@ -789,7 +804,7 @@ class PrivacyRequestServiceTest {
         oidc.setTenantId(TENANT);
         TransactionTemplate nested = new TransactionTemplate(transactionManager);
         nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
-        return new PrivacyRequestService(guard, oidc, new PrivacyDsarDecisions(approval, features, CLOCK), requestMapper,
+        return new PrivacyRequestService(guard, oidc, new PrivacyDsarDecisions(new PrivacyDsarSettingSource.Property(features), features), requestMapper,
                 linkMapper, actionMapper, registry, audit, nested, CLOCK,
                 () -> new PrivacyRequestService.Actor(actorTenant, ADMIN_ID, "privacy-admin-a"));
     }
@@ -866,18 +881,6 @@ class PrivacyRequestServiceTest {
             assertThat(e.getCode()).isEqualTo(409);
             assertThat(e.getMessageKey()).isEqualTo("error.privacy.dsarSubjectNotUnique");
         });
-    }
-
-    /** D-01（2026-11-01〜2027-10-31）と D-06（2026-11-05〜2027-11-04）の試験用決定。 */
-    private static PrivacyApprovalProperties decisions(String d06Id) {
-        PrivacyApprovalProperties approval = new PrivacyApprovalProperties();
-        approval.getD01().setDecisionId("D01-NF07-2026-0001");
-        approval.getD01().setSignedOn("2026-11-01");
-        approval.getD01().setExpiresOn("2027-10-31");
-        approval.getD06().setDecisionId(d06Id);
-        approval.getD06().setSignedOn("2026-11-05");
-        approval.getD06().setExpiresOn("2027-11-04");
-        return approval;
     }
 
     /** 同姓同名の要員2名（ENGINEER:101・ENGINEER:102）の記録を返す fixture provider（行の値に氏名・連絡先を持つ）。 */

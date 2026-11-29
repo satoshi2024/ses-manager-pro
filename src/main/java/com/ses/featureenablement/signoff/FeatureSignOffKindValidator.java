@@ -5,7 +5,7 @@ import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.catalog.SignOffKind;
 import com.ses.privacy.production.PrivacyApprovalSource;
 import com.ses.privacy.production.PrivacyDecisionBinding;
-import com.ses.privacy.production.dsar.PrivacyDsarDecisions;
+import com.ses.privacy.production.dsar.PrivacyDsarRules;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -104,10 +104,10 @@ public final class FeatureSignOffKindValidator {
             throw BusinessException.of(400, "error.featureEnablement.signOffStructuredInvalid", "capabilities");
         }
         if (kind.structuredFields().contains("dueDays")
-                && !PrivacyDsarDecisions.isValidDueDays(PrivacyApprovalSource.parseDueDays(values.get("dueDays")))) {
+                && !PrivacyDsarRules.isValidDueDays(PrivacyApprovalSource.parseDueDays(values.get("dueDays")))) {
             throw BusinessException.of(400, "error.featureEnablement.signOffStructuredInvalid", "dueDays");
         }
-        if (kind.structuredFields().contains("packageMaxAge") && !PrivacyDsarDecisions.isValidPackageMaxAge(
+        if (kind.structuredFields().contains("packageMaxAge") && !PrivacyDsarRules.isValidPackageMaxAge(
                 PrivacyApprovalSource.parsePackageMaxAge(values.get("packageMaxAge")))) {
             throw BusinessException.of(400, "error.featureEnablement.signOffStructuredInvalid", "packageMaxAge");
         }

@@ -16,7 +16,7 @@ import com.ses.mapper.privacy.PrivacyRequestMapper;
 import com.ses.mapper.privacy.PrivacyRequestSubjectLinkMapper;
 import com.ses.privacy.foundation.PrivacyCaseState;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyDecisionBinding;
+import com.ses.privacy.production.PrivacyBusinessDate;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
 import com.ses.privacy.production.provider.PrivacyRecord;
 import com.ses.privacy.production.provider.PrivacySubjectRef;
@@ -191,7 +191,7 @@ public class PrivacyExportPackageService {
         PrivacyDsarDecisions.Readiness readiness = decisions.evaluate();
         boolean packageRule = decisions.packageMaxAge() != null;
         boolean decisionChanged = readiness.ready() && request.getIdentityRuleRef() != null
-                && !request.getIdentityRuleRef().equals(readiness.d06DecisionId())
+                && !request.getIdentityRuleRef().equals(readiness.identityRuleRef())
                 && state != null && !PrivacyDsarVocabulary.TERMINAL_STATES.contains(state);
         boolean access = PrivacyDsarVocabulary.RequestType.ACCESS.name().equals(request.getRequestType());
         LocalDateTime now = now();
@@ -322,7 +322,7 @@ public class PrivacyExportPackageService {
         PrivacyDsarDecisions.Readiness readiness = requireDecisions();
         Duration maxAge = decisions.packageMaxAge();
         if (maxAge == null) {
-            // D-06 の最長保存期間が無ければ草案を作らない（§5.2）
+            // 開示する資料を保存する期間の設定が無ければ草案を作らない（§5.2）
             throw BusinessException.of(409, ERROR_PACKAGE_RULE_UNSET);
         }
         long version = requireVersion(command == null ? null : command.rowVersion());
@@ -513,7 +513,7 @@ public class PrivacyExportPackageService {
             }
             try {
                 Boolean done = AccountingTenantContextHolder.runWithTenant(target.getTenantId(),
-                        PrivacyDecisionBinding.BUSINESS_ZONE, () -> purgeOne(target, at));
+                        PrivacyBusinessDate.BUSINESS_ZONE, () -> purgeOne(target, at));
                 if (Boolean.TRUE.equals(done)) {
                     purged++;
                 }
@@ -554,7 +554,7 @@ public class PrivacyExportPackageService {
                 continue;
             }
             try {
-                AccountingTenantContextHolder.runWithTenant(orphan.getTenantId(), PrivacyDecisionBinding.BUSINESS_ZONE,
+                AccountingTenantContextHolder.runWithTenant(orphan.getTenantId(), PrivacyBusinessDate.BUSINESS_ZONE,
                         () -> fileStorage.delete(orphan.getStoredName()));
                 removed++;
             } catch (RuntimeException e) {
@@ -1150,7 +1150,7 @@ public class PrivacyExportPackageService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.now(clock.withZone(PrivacyDecisionBinding.BUSINESS_ZONE));
+        return LocalDateTime.now(clock.withZone(PrivacyBusinessDate.BUSINESS_ZONE));
     }
 
     private static long requireVersion(Long version) {

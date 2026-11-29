@@ -14,6 +14,8 @@ const FeatureEnablement = (function () {
 
     const API = '/api/feature-enablement';
     const REASON_MAX = 500;
+    /** 単位の付く値と1行の文の設定（未設定ではその機能を開けない）。 */
+    const PERIOD_KINDS = ['DAYS', 'DURATION', 'TEXT'];
     const CODE_LIST_MAX = 50;
     const state = {catalog: null, units: [], signOffs: [], bundles: [], extensions: [], settings: [], eventsPage: 1};
     const SIGN_OFF_REASONS = ['DOCUMENT_MISMATCH', 'ROLE_MISMATCH', 'DATE_MISMATCH', 'REFERENCE_MISMATCH', 'OTHER'];
@@ -611,7 +613,7 @@ const FeatureEnablement = (function () {
 
     // ---------------------------------------------------------------- 設定（管理者1名が値を確かめて変える）
 
-    /** 設定の値の種類（DATETIME / CODE_LIST）。 */
+    /** 設定の値の種類（DATETIME / CODE_LIST / DAYS / DURATION / TEXT）。 */
     function settingKind(key) {
         const setting = state.settings.find(function (s) { return s.key === key; });
         return setting ? setting.kind : '';
@@ -624,7 +626,17 @@ const FeatureEnablement = (function () {
             return codes.length ? t('featureEnablement.setting.codes', codes.length) + ' '
                 + codes.join(t('featureEnablement.listSeparator')) : t('featureEnablement.setting.codesUnset');
         }
+        if (PERIOD_KINDS.indexOf(settingKind(key)) >= 0) {
+            return value ? periodText(String(value)) : t('featureEnablement.setting.unsetRequired');
+        }
         return visibleSinceText(value);
+    }
+
+    /** 日数・期間は単位を付け（「30」は日数、「12h」は時間数）、文はそのまま出す。 */
+    function periodText(value) {
+        if (/^\d+$/.test(value)) return t('featureEnablement.setting.days', value);
+        if (/^\d+h$/.test(value)) return t('featureEnablement.setting.hours', value.slice(0, -1));
+        return value;
     }
 
     /** 名単の値（カンマ区切り）→ code の一覧。 */
@@ -673,6 +685,10 @@ const FeatureEnablement = (function () {
             changeCodeList(setting);
             return;
         }
+        if (PERIOD_KINDS.indexOf(setting.kind) >= 0) {
+            changePeriodOrText(setting);
+            return;
+        }
         dialog({
             titleText: t('featureEnablement.setting.changeTitle', t('featureEnablement.setting.label.' + key)),
             html: '<p class="small text-start">' + esc(t('featureEnablement.settingHelp.' + key)) + '</p>'
@@ -687,6 +703,41 @@ const FeatureEnablement = (function () {
             }
         }).then(function (result) {
             if (result.isConfirmed) previewSetting(key, result.value.value);
+        });
+    }
+
+    /** 日数・期間・文の設定（値の形は API が検査する）。空にもできるが、その機能が開いている間は API が拒む。 */
+    function changePeriodOrText(setting) {
+        const value = setting.value ? String(setting.value) : '';
+        const hours = /^\d+h$/.test(value);
+        const number = /^\d+h?$/.test(value) ? value.replace('h', '') : '';
+        let label = 'featureEnablement.field.settingText';
+        let input = '<input type="text" id="feSettingValue" class="form-control" maxlength="64" autocomplete="off" value="'
+            + esc(value) + '">';
+        if (setting.kind === 'DAYS') {
+            label = 'featureEnablement.field.settingDays';
+            input = '<input type="number" id="feSettingValue" class="form-control" min="1" max="366" step="1" value="' + esc(number) + '">';
+        } else if (setting.kind === 'DURATION') {
+            label = 'featureEnablement.field.settingDuration';
+            input = '<div class="input-group"><input type="number" id="feSettingValue" class="form-control" min="1" step="1" value="'
+                + esc(number) + '"><select id="feSettingUnit" class="form-select" aria-label="'
+                + esc(t('featureEnablement.setting.unitLabel')) + '"><option value="">' + esc(t('featureEnablement.setting.unitDays'))
+                + '</option><option value="h"' + (hours ? ' selected' : '') + '>' + esc(t('featureEnablement.setting.unitHours'))
+                + '</option></select></div>';
+        }
+        dialog({
+            titleText: t('featureEnablement.setting.changeTitle', t('featureEnablement.setting.label.' + setting.key)),
+            html: '<p class="small text-start">' + esc(t('featureEnablement.settingHelp.' + setting.key)) + '</p>'
+                + '<label class="form-label small" for="feSettingValue">' + esc(t(label)) + '</label>' + input,
+            showCancelButton: true,
+            confirmButtonText: t('featureEnablement.btn.next'),
+            cancelButtonText: t('featureEnablement.btn.cancel'),
+            preConfirm: function () {
+                const entered = ($('#feSettingValue').val() || '').trim();
+                return {value: entered ? entered + ($('#feSettingUnit').val() || '') : null};
+            }
+        }).then(function (result) {
+            if (result.isConfirmed) previewSetting(setting.key, result.value.value);
         });
     }
 

@@ -29,6 +29,12 @@ public final class FeatureEnablementCatalog {
     public static final String SETTING_NF02_VISIBLE_SINCE = "nf02-customer-portal.visible-since";
     /** NF06 の取り込みを許す元のシステムの名単の設定の key（カンマ区切りの source code）。 */
     public static final String SETTING_NF06_SOURCE_CODES = "nf06.import-admission.source-codes";
+    /** 本人請求への回答の日数の設定の key（受付日からの暦日数）。 */
+    public static final String SETTING_NF07_DUE_DAYS = "nf07.dsar.due-days";
+    /** 本人に開示する資料を保存する期間の設定の key。 */
+    public static final String SETTING_NF07_PACKAGE_MAX_AGE = "nf07.dsar.package-max-age";
+    /** 本人確認の手順書の名称と版の設定の key。 */
+    public static final String SETTING_NF07_IDENTITY_RULE = "nf07.dsar.identity-rule-ref";
     /** NF07 の決定の束縛の組の種類（D-01・D-09 と、D-09 が dsar を承認する時の D-06。design §2.6.1）。 */
     public static final String BUNDLE_NF07_DECISION_BINDING = "NF07_DECISION_BINDING";
     /** NF02 の全社共通カレンダー（開放の時だけの条件。D-9）。評価器は {@code WorkCalendarConditionEvaluator}（FE-A11）。 */
@@ -144,6 +150,7 @@ public final class FeatureEnablementCatalog {
         return switch (feature) {
             case NF02_CUSTOMER_PORTAL -> List.of(SETTING_NF02_VISIBLE_SINCE);
             case NF06 -> List.of(SETTING_NF06_SOURCE_CODES);
+            case NF07_DSAR -> List.of(SETTING_NF07_DUE_DAYS, SETTING_NF07_PACKAGE_MAX_AGE, SETTING_NF07_IDENTITY_RULE);
             default -> List.of();
         };
     }

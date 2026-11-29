@@ -119,7 +119,9 @@ class FeatureEnablementSettingChangeH2Test {
         holder.reload();
         assertThat(policy.visibleSince()).as("変える前は未設定（portal 起票だけ）").isEmpty();
         assertThat(settingChanges.settings(admin)).extracting(FeatureEnablementSettingChangeService.SettingView::key)
-                .containsExactly(KEY, CODES);
+                .containsExactly(KEY, CODES, FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS,
+                        FeatureEnablementCatalog.SETTING_NF07_IDENTITY_RULE,
+                        FeatureEnablementCatalog.SETTING_NF07_PACKAGE_MAX_AGE);
         assertThat(settingChanges.settings(admin).get(0)).satisfies(view -> {
             assertThat(view.key()).isEqualTo(KEY);
             assertThat(view.kind()).isEqualTo("DATETIME");
@@ -218,8 +220,8 @@ class FeatureEnablementSettingChangeH2Test {
         }
         assertRejected(() -> settingChanges.change(KEY, V1, -1, "理由\u2069", true, admin), 400,
                 "error.featureEnablement.textInvalidCharacter");
-        // V204 の CHECK が許す NF07 の key も、変更の規則が無い間は変えられない
-        for (String key : List.of("nf02.other", "nf07.dsar.due-days")) {
+        // 変更の規則が無い key は変えられない
+        for (String key : List.of("nf02.other", "nf07.dsar.other")) {
             assertRejected(() -> settingChanges.change(key, V1, -1, REASON, true, admin), 400,
                     "error.featureEnablement.settingUnknown");
         }

@@ -239,10 +239,31 @@ public class FeatureEnablementSettingChangeService {
             Set<String> codes = FeatureEnablementSettingRules.codes(value);
             return shorten(String.join(", ", codes), NOTICE_VALUE_MAX) + " (" + codes.size() + ")";
         }
+        if (FeatureEnablementSettingRules.kind(key) != FeatureEnablementSettingRules.Kind.DATETIME) {
+            return periodNotice(key, value);
+        }
         OffsetDateTime since = FeatureEnablementSettingRules.parse(value.trim());
         return since == null ? shorten(value, NOTICE_VALUE_MAX)
                 : FeatureEnablementNotifier.text("featureEnablement.setting.jst",
                         NOTICE_DATETIME.format(since.atZoneSameInstant(JST)));
+    }
+
+    /** 日数・期間は単位の付いた形、文はそのまま（長ければ先頭だけ）。 */
+    private static Object periodNotice(String key, String value) {
+        String trimmed = value.trim();
+        switch (FeatureEnablementSettingRules.kind(key)) {
+            case DAYS -> {
+                return FeatureEnablementNotifier.text("featureEnablement.setting.days", trimmed);
+            }
+            case DURATION -> {
+                return trimmed.matches("[0-9]+") ? FeatureEnablementNotifier.text("featureEnablement.setting.days", trimmed)
+                        : trimmed.matches("[0-9]+h") ? FeatureEnablementNotifier.text("featureEnablement.setting.hours",
+                                trimmed.substring(0, trimmed.length() - 1)) : shorten(trimmed, NOTICE_VALUE_MAX);
+            }
+            default -> {
+                return shorten(trimmed, NOTICE_VALUE_MAX);
+            }
+        }
     }
 
     private static String shorten(String text, int max) {

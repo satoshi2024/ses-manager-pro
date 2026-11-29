@@ -13,7 +13,8 @@ import com.ses.mapper.IdentityProviderMapper;
 import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
 import com.ses.privacy.production.PrivacyAccessGuard.Capability;
-import com.ses.privacy.production.dsar.PrivacyDsarDecisions;
+import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
+import com.ses.privacy.production.dsar.PrivacyDsarSettings;
 import com.ses.privacy.production.retention.hold.PrivacyJournalStartupVerifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,8 +47,9 @@ import java.util.TreeSet;
  *       OIDC でログインできる管理者だけを数え、break-glass username は大文字小文字を区別せず除く）が
  *       {@value #MIN_PRIVACY_ADMINISTRATORS} 名以上。アカウントロックは数え方に影響しない（review P2-1）。</li>
  *   <li>{@code privacy-admin} 以外の有効な group が {@code privacy.} 接頭辞の許可行を持たない（review P3-2）。</li>
- *   <li>{@code dsar}: D-06 の期限規則 {@code dueDays} が 1〜366（{@code dsar.dueDaysUnset}）、package の最長保存期間が1時間〜366日
- *       （{@code dsar.packageMaxAgeUnset}）、F2 provider が1件以上（{@code dsar.providersUnregistered}）。</li>
+ *   <li>{@code dsar}: 画面で管理者が入れる設定（{@code PrivacyDsarRules}）: 請求への回答の日数が 1〜366（{@code dsar.dueDaysUnset}）、
+ *       開示する資料を保存する期間が1時間〜366日（{@code dsar.packageMaxAgeUnset}）、本人確認の手順書の名称と版
+ *       （{@code dsar.identityRuleUnset}）。F2 provider が1件以上（{@code dsar.providersUnregistered}）。</li>
  *   <li>{@code retention}: Journal の開放の条件の結果（appender の権限。{@link PrivacyJournalStartupVerifier#enablementResult}）。</li>
  * </ol>
  *
@@ -81,6 +83,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
 
     private final FeatureEnablementStateSource stateSource;
     private final PrivacyApprovalSource approvalSource;
+    private final PrivacyDsarSettingSource dsarSettings;
     private final OidcSecurityProperties oidcProperties;
     private final PermissionGroupMapper permissionGroupMapper;
     private final UserPermissionGroupMapper userPermissionGroupMapper;
@@ -114,17 +117,20 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
                                                    ProductionPrivacyProviderRegistry providerRegistry,
                                                    Clock clock) {
         this(PrivacyDecisionWindowMonitor.propertyStateSource(featureProperties),
-                PrivacyApprovalSource.properties(approvalProperties, featureProperties), oidcProperties,
+                PrivacyApprovalSource.properties(approvalProperties, featureProperties),
+                new PrivacyDsarSettingSource.Property(featureProperties), oidcProperties,
                 permissionGroupMapper, userPermissionGroupMapper, identityProviderMapper, providerRegistry, clock);
     }
 
     /**
      * @param stateSource    開放状態の源（NF07 の開いている capability を読む。{@code FeatureSwitches} を経由しない）
      * @param approvalSource 承認の値の源
+     * @param dsarSettings   本人請求の設定の源
      */
     @Autowired
     public PrivacyProductionConfigurationValidator(FeatureEnablementStateSource stateSource,
                                                    PrivacyApprovalSource approvalSource,
+                                                   PrivacyDsarSettingSource dsarSettings,
                                                    OidcSecurityProperties oidcProperties,
                                                    PermissionGroupMapper permissionGroupMapper,
                                                    UserPermissionGroupMapper userPermissionGroupMapper,
@@ -133,6 +139,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
                                                    Clock clock) {
         this.stateSource = stateSource;
         this.approvalSource = approvalSource;
+        this.dsarSettings = dsarSettings;
         this.oidcProperties = oidcProperties;
         this.permissionGroupMapper = permissionGroupMapper;
         this.userPermissionGroupMapper = userPermissionGroupMapper;
@@ -174,11 +181,9 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         log.info("[privacy] NF07の開放の条件を確認しました: capabilities={} decisionIds={} privacyAdmins={}",
                 flagNames(report.enabled()), report.decisionIds(), report.administrators());
         if (report.enabled().contains(Capability.DSAR)) {
-            // 期限規則と package の最長保存期間は approval digest に入らない（review P3-6）。D-06 の決定書の値とこの log（画面は
-            // D-06 の署名の構造化された値）を人が照合する（feature-switches.md 4.7）。値は法的な期間で秘密値ではない
-            PrivacyApprovalSource values = approvalSource == null ? null : approvalSource.resolve();
-            log.info("[privacy] DSARの設定値（D-06 の決定書と照合する）: dueDays={} packageMaxAge={}",
-                    values == null ? null : values.dsarDueDays(), values == null ? null : values.dsarPackageMaxAge());
+            // 値は法的な期間で秘密値ではない（画面「機能の開放」の設定と同じ値）
+            PrivacyDsarSettings settings = dsarSettings == null ? PrivacyDsarSettings.NONE : dsarSettings.current();
+            log.info("[privacy] DSARの設定値: dueDays={} packageMaxAge={}", settings.dueDays(), settings.packageMaxAge());
         }
     }
 
@@ -198,7 +203,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
                 PrivacyDecisionBinding.businessDate(clock), enabled);
         PrivacyDecisionBinding.structuralViolations(binding).forEach(code -> violations.add("decisionBinding." + code));
         if (enabled.contains(Capability.DSAR)) {
-            validateDsarPrerequisites(values, violations);
+            validateDsarPrerequisites(dsarSettings == null ? null : dsarSettings.current(), violations);
         }
         validatePrivacyAdminGroup(tenantId, violations);
         int administrators = validatePrivacyAdministrators(tenantId, violations);
@@ -270,7 +275,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         }
         if (capability == Capability.DSAR) {
             List<String> dsar = new ArrayList<>();
-            validateDsarPrerequisites(values, dsar);
+            validateDsarPrerequisites(dsarSettings == null ? null : dsarSettings.fromSnapshot(context.snapshot()), dsar);
             addAll(checks, dsar, "dsar.prerequisites");
         }
         List<String> administrators = new ArrayList<>();
@@ -385,16 +390,18 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     }
 
     /**
-     * DSAR を ON にする追加の前提（§5.1 の表。NF07-A2b）。D-06 の決定ID（本人確認基準・期限規則・package の最長保存期間の根拠）は
-     * {@link PrivacyDecisionBinding#requiredDecisions} が DSAR に要求し、欠落・placeholder・digest 不一致は {@code decisionBinding.*}
-     * として既に数える。ここでは決定書に従って設定する値と F2 provider の登録を確かめる。
+     * DSAR を開く追加の前提（§5.1 の表。NF07-A2b・ENT-FE-C3）: 画面で管理者が入れる設定（回答の日数・開示する資料を保存する期間・本人
+     * 確認の手順書の名称と版。既定の値は無い。未設定・使えない値は不足）と F2 provider の登録。
      */
-    private void validateDsarPrerequisites(PrivacyApprovalSource values, List<String> missing) {
-        if (values == null || !PrivacyDsarDecisions.isValidDueDays(values.dsarDueDays())) {
+    private void validateDsarPrerequisites(PrivacyDsarSettings values, List<String> missing) {
+        if (values == null || values.dueDays() == null) {
             missing.add("dsar.dueDaysUnset");
         }
-        if (values == null || !PrivacyDsarDecisions.isValidPackageMaxAge(values.dsarPackageMaxAge())) {
+        if (values == null || values.packageMaxAge() == null) {
             missing.add("dsar.packageMaxAgeUnset");
+        }
+        if (values == null || values.identityRuleRef() == null) {
+            missing.add("dsar.identityRuleUnset");
         }
         int providers;
         try {

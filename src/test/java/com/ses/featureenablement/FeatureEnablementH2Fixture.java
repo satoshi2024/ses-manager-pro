@@ -47,6 +47,22 @@ public final class FeatureEnablementH2Fixture {
         return com.ses.featureenablement.service.FeatureEnablementActors.of(id, username);
     }
 
+    /** privacy-admin の group に所属させた有効な管理者を作る（NF07 の行為者）。 */
+    public FeatureEnablementActor privacyAdmin() {
+        FeatureEnablementActor actor = admin();
+        List<Long> groups = jdbc.queryForList("SELECT id FROM m_permission_group WHERE tenant_id = ? AND group_key = "
+                + "'privacy-admin' AND enabled = 1 AND deleted_flag = 0", Long.class, TENANT);
+        if (groups.isEmpty()) {
+            jdbc.update("INSERT INTO m_permission_group (tenant_id, group_key, group_name, enabled, deleted_flag) "
+                    + "VALUES (?, 'privacy-admin', 'privacy-admin', 1, 0)", TENANT);
+            groups = jdbc.queryForList("SELECT id FROM m_permission_group WHERE tenant_id = ? AND group_key = "
+                    + "'privacy-admin'", Long.class, TENANT);
+        }
+        jdbc.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_by, deleted_flag) "
+                + "VALUES (?, ?, ?, 1, 0)", TENANT, actor.userId(), groups.get(0));
+        return actor;
+    }
+
     /**
      * 開放単位が要する全ての種別の確認済みの署名を入れる（組に属する種別は確認済みの組も作る）。種別 → 署名 ID を返す。
      */
