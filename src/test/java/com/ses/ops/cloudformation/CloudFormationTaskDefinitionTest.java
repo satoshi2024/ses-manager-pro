@@ -44,8 +44,6 @@ class CloudFormationTaskDefinitionTest {
     private static final Path MIGRATOR_TEMPLATE = Path.of("infra", "ecs", "task-definition.migrator.json");
     private static final Path RUNBOOK = Path.of(".kiro", "specs", "production-launch", "deploy-runbook.md");
     private static final String SITE = "<site>";
-    /** 雛形では SSM を指すが、Secrets Manager に統一した物（JSON の key は環境変数の名前）。 */
-    private static final Set<String> FORMERLY_SSM = Set.of("SESSION_HASH_KEY", "MFA_ENCRYPTION_KEY");
 
     /** 展開して照合 script に通す組。 */
     private record Scenario(String file, String kind, String phase, String scheduler, Map<String, String> parameters) {
@@ -118,12 +116,10 @@ class CloudFormationTaskDefinitionTest {
 
         assertThat(actual.keySet()).containsExactlyElementsOf(secrets(template).keySet());
         secrets(template).forEach((name, reference) -> {
-            String key = FORMERLY_SSM.contains(name) ? name : reference.split(":")[7];
+            assertThat(reference).as(name).startsWith("arn:aws:secretsmanager:");
+            String key = reference.split(":")[7];
             assertThat(actual.get(name)).as(name).matches("arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:ses-prod-data/"
                     + "[A-Za-z0-9_/-]+-[A-Za-z0-9]{6}:" + Pattern.quote(key) + "::");
-            if (FORMERLY_SSM.contains(name)) {
-                assertThat(reference).as("雛形が Secrets Manager に変わったら FORMERLY_SSM から外す").contains(":ssm:");
-            }
         });
         // secret の JSON の中に、参照した key がある（自動で作る値の key か、利用者名などの固定の値）
         CfnStack data = CfnFixtures.data(Map.of());
