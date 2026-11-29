@@ -287,7 +287,8 @@ class ProductionTaskDefinitionTemplateTest {
                 "BACKUP_QUIESCE_DISABLED_TICKET", "BACKUP_QUIESCE_STARTUP_WAIT_MAX", "SHUTDOWN_TIMEOUT", "APPBACKUPQUIESCE",
                 "app.backupquiesce", "FEATURE_ENABLEMENT_ALLOWED", "APPFEATUREENABLEMENT", "FEATUREENABLEMENT",
                 "app.featureenablement", "app.features", "app.importcenter", "INTEGRATION_HUB_BOUND_TENANT_ID",
-                "INTEGRATIONHUBTOPOLOGYBOUNDTENANTID", "OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR")) {
+                "INTEGRATIONHUBTOPOLOGYBOUNDTENANTID", "OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR",
+                "PERSISTENT_SESSION_ENABLED", "MFA_CURRENT_KEY_VERSION", "MFA_KEYRING_V2", "MFA_KEYRING_V3")) {
             assertThat(validator).as("validate-task-definition.ps1 が %s を検査する", name).contains("'" + name + "'");
         }
         assertThat(validator).contains("$legacySwitchKeys").contains("$legacySettingPrefixes")
@@ -296,6 +297,10 @@ class ProductionTaskDefinitionTemplateTest {
         assertThat(validator).contains("$nonMultiFactorAmr = @('pwd', 'pin', 'kba', 'user', 'rba', 'geo', 'wia')")
                 .contains("$nonMultiFactorAcr = @('0')").contains("'integrationhubboundtenantid'")
                 .contains("'oidcacceptedmfaamr'").contains("'oidcacceptedmfaacr'");
+        // ENT-AUTH-A: 永続 session の無効化の禁止と、MFA の輪番の鍵を secret として扱うこと
+        assertThat(validator).contains("'PERSISTENT_SESSION_ENABLED' = 'false'")
+                .contains("'MFA_KEYRING_V2' = 'app.security.mfa.keyring.v2'")
+                .contains("'MFA_KEYRING_V3' = 'app.security.mfa.keyring.v3'");
         assertThat((java.util.Set<?>) ReflectionTestUtils.getField(ProductionSecurityConfigurationValidator.class,
                 "NON_MULTI_FACTOR_AMR")).isEqualTo(java.util.Set.of("pwd", "pin", "kba", "user", "rba", "geo", "wia"));
         assertThat((java.util.Set<?>) ReflectionTestUtils.getField(ProductionSecurityConfigurationValidator.class,

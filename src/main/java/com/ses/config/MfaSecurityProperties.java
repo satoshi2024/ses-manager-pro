@@ -27,7 +27,9 @@ public class MfaSecurityProperties {
     private int lockSeconds = 900;
     /** 新規暗号化に使う鍵version。既存payloadのversionとは独立にrotationできる。 */
     private String currentKeyVersion = "v1";
-    /** version→原文鍵。設定値・ログ・DBへsecretを出力しない。 */
+    /**
+     * version→原文鍵（{@code MFA_KEYRING_V2}・{@code MFA_KEYRING_V3}。空の値は「無い」と同じ）。設定値・ログ・DBへsecretを出力しない。
+     */
     private Map<String, String> keyring = new LinkedHashMap<>();
     private String encryptionKey = "dev-only-change-this-mfa-key";
 }

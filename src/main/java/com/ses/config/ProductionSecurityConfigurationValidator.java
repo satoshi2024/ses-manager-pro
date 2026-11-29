@@ -171,6 +171,11 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         if (sessionProperties.isAllowUntrackedSessions()) {
             errors.add("本番では未追跡sessionを許可しないでください");
         }
+        // 永続sessionが無効だと、全ての要求が失効の照合なしで通る（PersistentSessionServiceImpl.validateAndTouch）。パスワードの変更・
+        // 利用者の無効化・MFAのreset・break-glassの終了によるsessionの失効が全て効かなくなるため、bootstrapの起動でも拒否する。
+        if (!sessionProperties.isEnabled()) {
+            errors.add("永続session（PERSISTENT_SESSION_ENABLED）を無効にしないでください");
+        }
         validateMfaKeyring(errors);
         validateSecret(errors, sessionProperties.getHashKey(), DEFAULT_SESSION_KEY, "session hash key");
         validateAiApiUrl(errors);
@@ -343,6 +348,11 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         }
     }
 
+    /**
+     * MFAの鍵の検査。現行version（{@code MFA_CURRENT_KEY_VERSION}。既定 {@code v1}）の鍵は必須で、輪番の鍵（{@code MFA_KEYRING_V2}・
+     * {@code MFA_KEYRING_V3}）は与えられたversionだけを検査する。空の値は「無い」と同じに扱う（placeholderの既定が空のため。
+     * {@code MfaServiceImpl} も空の鍵を使わない）。
+     */
     private void validateMfaKeyring(List<String> errors) {
         String version = StringUtils.hasText(mfaProperties.getCurrentKeyVersion())
                 ? mfaProperties.getCurrentKeyVersion() : "v1";
@@ -353,7 +363,7 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         validateSecret(errors, currentKey, DEFAULT_MFA_KEY, "MFA current encryption key");
         if (mfaProperties.getKeyring() != null) {
             mfaProperties.getKeyring().forEach((keyVersion, key) -> {
-                if (!StringUtils.hasText(keyVersion) || !StringUtils.hasText(key) || key.length() < 32) {
+                if (StringUtils.hasText(key) && (!StringUtils.hasText(keyVersion) || key.length() < 32)) {
                     errors.add("MFA keyringの各versionは32文字以上の鍵が必要です");
                 }
             });
