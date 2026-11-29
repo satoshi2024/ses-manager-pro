@@ -302,6 +302,10 @@ class ComposedMessageKeyCoverageTest {
             screens.add(screen.key());
         }
         registry.put(fe + "screen.", Entry.domain(screens, "FeatureConditionScreen"));
+        registry.put(fe + "information.", Entry.domainWith(new TreeSet<>(
+                com.ses.privacy.production.PrivacyProductionConfigurationValidator.INFORMATION_KEYS),
+                "PrivacyProductionConfigurationValidator.INFORMATION_KEYS（open-preview の information の key）。第2引数は fallback では"
+                        + "なく文言の {0} の値", "item.args[0]"));
         // ENT-FE-C2: 接続の内容の項目（NF05）と、変えられる設定ごとの説明・警告
         registry.put(fe + "configItem.", Entry.domain(IntegrationHubConfigurationItems.keys(),
                 "IntegrationHubConfigurationItems.keys（open-preview の configuration の key）"));

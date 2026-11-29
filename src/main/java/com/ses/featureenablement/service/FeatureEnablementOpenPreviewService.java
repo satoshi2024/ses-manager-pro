@@ -9,13 +9,16 @@ import com.ses.featureenablement.condition.FeatureConfigFingerprint;
 import com.ses.featureenablement.condition.FeatureConfigurationItem;
 import com.ses.featureenablement.condition.FeatureEvaluation;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
+import com.ses.featureenablement.condition.FeatureOpeningInformation;
 import com.ses.featureenablement.condition.FeatureOpenFingerprint;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.featureenablement.evaluation.FeatureEnablementEvaluationResults;
+import com.ses.featureenablement.evaluation.SubgateMonitor;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
 import com.ses.featureenablement.state.FeatureEnablementSnapshotLoader;
 import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -56,13 +59,26 @@ public class FeatureEnablementOpenPreviewService {
     private final FeatureEnablementTenant tenant;
     private final FeatureEnablementProperties properties;
     private final Clock clock;
+    /** 副入口の技術の条件（NF07 保持・保全。無ければ副入口を出さない）。 */
+    private final SubgateMonitor subgates;
     private final Map<Feature, Instant> lastRemoteRefresh = new ConcurrentHashMap<>();
 
+    /** 副入口の監視を持たない生成（試験のため）。 */
     public FeatureEnablementOpenPreviewService(FeatureEnablementActorPolicy actorPolicy, FeatureConditionRegistry registry,
                                                FeatureEnablementCatalog catalog, FeatureEnablementSnapshotLoader loader,
                                                FeatureEnablementStateSource stateSource,
                                                FeatureEnablementEvaluationResults results, FeatureEnablementTenant tenant,
                                                FeatureEnablementProperties properties, Clock clock) {
+        this(actorPolicy, registry, catalog, loader, stateSource, results, tenant, properties, clock, null);
+    }
+
+    @Autowired
+    public FeatureEnablementOpenPreviewService(FeatureEnablementActorPolicy actorPolicy, FeatureConditionRegistry registry,
+                                               FeatureEnablementCatalog catalog, FeatureEnablementSnapshotLoader loader,
+                                               FeatureEnablementStateSource stateSource,
+                                               FeatureEnablementEvaluationResults results, FeatureEnablementTenant tenant,
+                                               FeatureEnablementProperties properties, Clock clock, SubgateMonitor subgates) {
+        this.subgates = subgates;
         this.actorPolicy = actorPolicy;
         this.registry = registry;
         this.catalog = catalog;
@@ -91,12 +107,19 @@ public class FeatureEnablementOpenPreviewService {
      * @param configurationRequired 配備の設定の内容を見せ、「この内容で開く」の印を要するか（NF05）
      * @param configuration        配備の設定の内容（秘密値を含まない。無ければ空）
      * @param reference            log の条件の code を追える番号（システムの管理担当に伝える番号）
+     * @param information          条件ではない今の状態（個人情報の管理者の人数等。操作の指紋に含めない）
+     * @param subgates             この機能の中の操作と、その技術の条件が揃っているか（操作の指紋に含めない）
      */
     public record Preview(String key, String parentKey, String state, int version, boolean openable, boolean allowed,
                           boolean restartRequired, String operationFingerprint,
                           FeatureEnablementQueryService.EvaluationView evaluation, List<FeatureEnablementQueryService.SettingValueView> settings,
                           List<String> children, boolean configurationRequired,
-                          List<FeatureConfigurationItem> configuration, String reference) {
+                          List<FeatureConfigurationItem> configuration, String reference,
+                          List<FeatureOpeningInformation> information, List<SubgateView> subgates) {
+    }
+
+    /** この機能の中の操作（副入口）と、その技術の条件が揃っているか。 */
+    public record SubgateView(String code, boolean ready) {
     }
 
     /** 内容を確かめる（状態を変えない）。 */
@@ -131,7 +154,7 @@ public class FeatureEnablementOpenPreviewService {
                 allowed ? "ALLOWED" : openable ? "CONDITIONS_UNSATISFIED" : "NOT_OPENABLE", evaluation);
         List<FeatureEnablementQueryService.SettingValueView> settings = new ArrayList<>();
         for (String key : FeatureEnablementCatalog.settingsOf(feature)) {
-            settings.add(new FeatureEnablementQueryService.SettingValueView(key, snapshot.setting(key).orElse(null)));
+            settings.add(FeatureEnablementQueryService.SettingValueView.visible(key, snapshot.setting(key).orElse(null)));
         }
         return new Preview(feature.name(), feature.parent().map(Feature::name).orElse(null), view.state().name(),
                 view.version(), openable, allowed, unit.restartRequired(),
@@ -139,7 +162,13 @@ public class FeatureEnablementOpenPreviewService {
                 FeatureEnablementQueryService.evaluationView(evaluation), List.copyOf(settings),
                 catalog.children(feature).stream().map(Feature::name).toList(),
                 FeatureEnablementCatalog.hasConfigFingerprint(feature),
-                evaluation.configuration() == null ? List.of() : evaluation.configuration().items(), reference);
+                evaluation.configuration() == null ? List.of() : evaluation.configuration().items(), reference,
+                registry.openingInformation(feature, context), subgates(unit));
+    }
+
+    private List<SubgateView> subgates(UnitDefinition unit) {
+        return subgates == null ? List.of() : unit.subgates().stream()
+                .map(subgate -> new SubgateView(subgate.code(), subgates.ready(subgate))).toList();
     }
 
     private boolean remoteRefreshDue(Feature feature) {

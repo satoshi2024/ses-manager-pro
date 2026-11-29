@@ -14,8 +14,10 @@ import java.util.TreeSet;
  * {@code conditionMissing.}・{@code conditionAction.} の後に {@link #key()}）に持つ。
  *
  * <ul>
- *   <li>区分は条件の code とほぼ1対1にする（NF05・NF06 の細かい設定も1つずつ。どれが足りないかが画面で分かる。ENT-FE-C1b）。評価器が新しい
- *       code を足した時は、ここへ区分を足す（どれにも当たらない code は {@link #OTHER}）。</li>
+ *   <li>区分は条件の code とほぼ1対1にする（NF05・NF06・NF07 の細かい設定も1つずつ。どれが足りないかが画面で分かる。ENT-FE-C1b・C3）。
+ *       評価器が新しい code を足した時は、ここへ区分を足す（どれにも当たらない code は {@link #OTHER}）。</li>
+ *   <li>確かめられなかった条件（{@code UNVERIFIABLE}）も同じ区分の文を出し、その後に「少し待って…」を足す（画面）。文が食い違わないよう、
+ *       確かめられない code は、条件の不成立の code と区分を分ける（{@code FeatureConditionGuideTest}）。</li>
  *   <li>「誰が何をすればよいか」は、画面で直せる時だけ {@link #screen()} の画面を指す（文の {@code {1}}）。画面で直せない条件は
  *       {@code null} で、文は「システムの管理担当に」依頼・連絡する形にし、存在しない画面や、直らない操作を指さない。画面を新しく作った
  *       時に直すのは、この表の画面と4言語の文だけ（{@code FeatureConditionGuideTest}）。</li>
@@ -36,6 +38,7 @@ public enum FeatureConditionGuide {
      * （{@code LifecycleTemplateTaskMapper#countEvidenceTypesOutsideAllowed}）。画面で保存し直しても新しい版ができるだけで旧い版は
      * 残るので、画面の操作を案内しない。
      */
+    DUAL_EVIDENCE_UNREADABLE("dualEvidenceUnreadable", null, "dualConfirmation.evidenceTypes.unverifiable"),
     DUAL_EVIDENCE("dualEvidence", null, "dualConfirmation."),
     VISIBLE_SINCE("visibleSince", FeatureConditionScreen.SETTINGS, "setting.visibleSince."),
     // NF05 の鍵と証明書
@@ -49,6 +52,8 @@ public enum FeatureConditionGuide {
     // NF06
     IMPORT_KEY("importKey", null, "secret.IMPORT_ROW_REFERENCE_HMAC_KEY."),
     IMPORT_KEY_UNUSABLE("importKeyUnusable", null, "importCenter.rowReferenceKey."),
+    // NF07 の保全の記録の保存先（Journal）の接続の設定と鍵
+    JOURNAL_SETTINGS("journalSettings", null, "secret.PRIVACY_JOURNAL_"),
     SECRET_KEY("secretKey", null, "secret.", "nf05.credential."),
     IMPORT_SOURCES_FORMAT("importSourcesFormat", FeatureConditionScreen.SETTINGS, "importCenter.admission.sourceCodes.format"),
     IMPORT_SOURCES_LIMIT("importSourcesLimit", FeatureConditionScreen.SETTINGS, "importCenter.admission.sourceCodes.tooMany"),
@@ -57,9 +62,13 @@ public enum FeatureConditionGuide {
     /** 権限の割当ての画面はまだ無い（ENT-UI で作る）。 */
     IMPORT_PERMISSION_OTHERS("importPermissionOthers", null, "importCenter.permission.otherGroupAllowed"),
     IMPORT_PERMISSION_GROUP("importPermissionGroup", null, "importCenter.permission.adminGroup.missing"),
+    IMPORT_PERMISSION_UNREADABLE("importPermissionUnreadable", null, "importCenter.permission.unverifiable"),
     IMPORT_PERMISSION("importPermission", null, "importCenter.permission."),
+    LEGAL_ENTITY_UNREADABLE("legalEntityUnreadable", null, "importCenter.legalEntity.unverifiable"),
     /** 法人の設定の画面はまだ無い（ENT-UI で作る）。 */
     LEGAL_ENTITY("legalEntity", null, "importCenter.legalEntity."),
+    LEGAL_ENTITY_UNRESOLVED_UNREADABLE("legalEntityUnresolvedUnreadable", null, "legalEntity.unverifiable",
+            "LEGAL_ENTITY_UNVERIFIABLE"),
     LEGAL_ENTITY_UNRESOLVED("legalEntityUnresolved", null, "legalEntity.", "LEGAL_ENTITY_"),
     // NF05 の接続の設定
     EXTERNAL_STOP_RECORD("externalStopRecord", null, "barrier.tenantFingerprint"),
@@ -85,11 +94,33 @@ public enum FeatureConditionGuide {
     EXTERNAL_TOPOLOGY("externalTopology", null, "nf05.boundary.topology"),
     EXTERNAL_ENVIRONMENT("externalEnvironment", null, "nf05.inbound.boundTenant.", "nf05.outbound.boundTenant."),
     EXTERNAL_SETTINGS("externalSettings", null, "nf05."),
-    // NF07（条件ごとの文は ENT-FE-C3 で分ける）
-    PRIVACY_DECISION("privacyDecision", FeatureConditionScreen.SIGN_OFFS, "decisionBinding."),
+    // NF07 の本人請求の設定（個人情報の管理者が画面で入れる）と、本人の記録の検索元
+    PRIVACY_DSAR_DUE_DAYS("dsarDueDays", FeatureConditionScreen.SETTINGS, "dsar.dueDays"),
+    PRIVACY_DSAR_PACKAGE_MAX_AGE("dsarPackageMaxAge", FeatureConditionScreen.SETTINGS, "dsar.packageMaxAge"),
+    PRIVACY_DSAR_IDENTITY_RULE("dsarIdentityRule", FeatureConditionScreen.SETTINGS, "dsar.identityRule"),
+    PRIVACY_DSAR_PROVIDERS("dsarProviders", null, "dsar.providers"),
     PRIVACY_DSAR("privacyDsar", null, "dsar."),
-    /** 個人情報の管理者の割当ての画面はまだ無い（ENT-UI で作る）。 */
-    PRIVACY_ADMINISTRATORS("privacyAdministrators", null, "privacyAdmins.", "privacyAdminGroup.", "privacyAllow."),
+    // NF07 の個人情報の管理者（割当て・権限の画面はまだ無い。ENT-UI で作る）
+    PRIVACY_ADMINISTRATORS_UNREADABLE("privacyAdministratorsUnreadable", null, "privacyAdmins.unverifiable",
+            "privacyAdminGroup.unverifiable", "privacyAllow.unverifiable"),
+    PRIVACY_LOGIN("privacyLogin", null, "privacyAdmins.oidcProviderUnavailable"),
+    PRIVACY_ADMINISTRATORS("privacyAdministrators", null, "privacyAdmins."),
+    PRIVACY_PERMISSION_GROUP("privacyPermissionGroup", null, "privacyAdminGroup."),
+    PRIVACY_PERMISSION_OTHERS("privacyPermissionOthers", null, "privacyAllow."),
+    // NF07 の保全の記録の保存先（Journal）。直し方（誰が何を直すか）ごとに分ける
+    JOURNAL_UNREADABLE("journalUnreadable", null, "journal.unreachable", "journal.timeout", "journal.verifier.unverifiable",
+            "journal.unverifiable", "journal.instance.unverifiable", "journal.instance.serverUuid.unverifiable",
+            "journal.privilege.unverifiable", "journal.schema.unverifiable", "journal.flyway.history.unverifiable",
+            "journal.projection.unverifiable"),
+    JOURNAL_NOT_CONFIGURED("journalNotConfigured", null, "journal.notConfigured"),
+    JOURNAL_SAME_SERVER("journalSameServer", null, "journal.instance.sameServerAsApplication"),
+    JOURNAL_READ_ONLY("journalReadOnly", null, "journal.instance.readOnly", "journal.instance.superReadOnly"),
+    JOURNAL_PERMISSION("journalPermission", null, "journal.privilege."),
+    JOURNAL_DURABILITY("journalDurability", null, "journal.durability."),
+    /** 接続の設定が違う・別の保存先につながっている（{@link #JOURNAL_SCHEMA} より先に判定する）。 */
+    JOURNAL_CONNECTION("journalConnection", null, "journal.contract.", "journal.session.", "journal.instance.",
+            "journal.schema.databaseMismatch", "journal.projection."),
+    JOURNAL_SCHEMA("journalSchema", null, "journal.schema.", "journal.flyway."),
     JOURNAL("journal", null, "journal."),
     /** 確認画面に出す接続の内容を作れない（開く操作・内容の確認だけ）。 */
     CONFIGURATION_UNAVAILABLE("configurationUnavailable", null, "configuration."),

@@ -231,12 +231,11 @@ const FeatureEnablement = (function () {
     function conditionText(group) {
         const name = group.unit ? unitName(group.unit) : '';
         const screen = group.screen ? t('featureEnablement.screen.' + group.screen) : '';
-        if (group.status === 'UNVERIFIABLE') {
-            return {missing: t('featureEnablement.condition.unverifiable'), action: t('featureEnablement.condition.unverifiableAction')};
-        }
+        const action = t('featureEnablement.conditionAction.' + group.guide, name, screen);
         return {
             missing: t('featureEnablement.conditionMissing.' + group.guide, name),
-            action: t('featureEnablement.conditionAction.' + group.guide, name, screen)
+            // 確かめられなかった条件も区分ごとの文を出し、その後に確かめ直し方を足す
+            action: group.status === 'UNVERIFIABLE' ? action + ' ' + t('featureEnablement.condition.unverifiableAction') : action
         };
     }
 
@@ -403,7 +402,7 @@ const FeatureEnablement = (function () {
         if (!settings || !settings.length) return '';
         return '<h6 class="mt-3">' + esc(t('featureEnablement.detail.settings')) + '</h6><ul class="small text-start mb-0">'
             + settings.map(function (s) {
-                return '<li>' + esc(t('featureEnablement.setting.label.' + s.key)) + ': ' + esc(settingText(s.key, s.value)) + '</li>';
+                return '<li>' + esc(t('featureEnablement.setting.label.' + s.key)) + ': ' + esc(settingValueText(s)) + '</li>';
             }).join('') + '</ul>';
     }
 
@@ -420,6 +419,20 @@ const FeatureEnablement = (function () {
     function childrenHtml(children) {
         return children && children.length ? '<p class="small text-start mb-1">' + esc(t('featureEnablement.detail.childrenText',
             children.map(unitName).join(t('featureEnablement.listSeparator')))) + '</p>' : '';
+    }
+
+    /** 条件ではない今の状態（個人情報の管理者の人数等）と、この機能の中の操作が使える状態か。 */
+    function informationHtml(preview) {
+        const items = (preview.information || []).map(function (item) {
+            return t('featureEnablement.information.' + item.key, item.args[0], item.args[1]);
+        }).concat((preview.subgates || []).map(function (subgate) {
+            return t(subgate.ready ? 'featureEnablement.subgateReady' : 'featureEnablement.subgateNotReady',
+                t('featureEnablement.subgateName.' + subgate.code));
+        }));
+        return items.length ? '<h6 class="mt-3 text-start">' + esc(t('featureEnablement.detail.information'))
+            + '</h6><ul class="small text-start mb-0" data-fe-information>' + items.map(function (text) {
+                return '<li>' + esc(text) + '</li>';
+            }).join('') + '</ul>' : '';
     }
 
     function aboutHtml(key) {
@@ -439,9 +452,9 @@ const FeatureEnablement = (function () {
                 + '<div class="mb-3">' + stateCell(unit) + '</div>'
                 + (parent ? '<p class="small">' + esc(parent) + '</p>' : '')
                 + (detail.opened ? '<p class="small text-muted mb-1">' + esc(t('featureEnablement.detail.opened', detail.opened.openedBy))
-                    + ' ' + dateTime(detail.opened.openedAt) + '</p>' + (detail.opened.reason
-                        ? '<p class="small text-muted">' + esc(t('featureEnablement.detail.openReason')) + ': ' + esc(detail.opened.reason)
-                        + '</p>' : '') : '')
+                    + ' ' + dateTime(detail.opened.openedAt) + '</p>' + (detail.opened.reason || detail.opened.restricted
+                        ? '<p class="small text-muted">' + esc(t('featureEnablement.detail.openReason')) + ': '
+                        + esc(detail.opened.restricted ? t('featureEnablement.event.restricted') : detail.opened.reason) + '</p>' : '') : '')
                 + '<h6>' + esc(t('featureEnablement.detail.conditions')) + '</h6>' + conditionsHtml(unit.lastEvaluation)
                 + referenceHtml(detail.reference)
                 + settingsHtml(detail.settings)
@@ -475,7 +488,7 @@ const FeatureEnablement = (function () {
                 + esc(t('featureEnablement.open.restartRequired')) + '</p>' : '')
             + '<h6 class="text-start">' + esc(t('featureEnablement.detail.conditions')) + '</h6>' + conditionsHtml(preview.evaluation)
             + missingReferenceHtml(preview.evaluation, preview.reference)
-            + configurationHtml(preview.configuration) + settingsHtml(preview.settings);
+            + configurationHtml(preview.configuration) + settingsHtml(preview.settings) + informationHtml(preview);
         if (!preview.allowed) {
             dialog({
                 titleText: t('featureEnablement.open.notReadyTitle', unitName(key)),
@@ -632,6 +645,12 @@ const FeatureEnablement = (function () {
         return visibleSinceText(value);
     }
 
+    /** 設定の今の値の表示（個人情報の機能の設定は、個人情報の管理者でなければ設定済みか否かだけ）。 */
+    function settingValueText(setting) {
+        if (!setting.restricted) return settingText(setting.key, setting.value);
+        return t(setting.set ? 'featureEnablement.setting.restrictedSet' : 'featureEnablement.setting.restrictedUnset');
+    }
+
     /** 日数・期間は単位を付け（「30」は日数、「12h」は時間数）、文はそのまま出す。 */
     function periodText(value) {
         if (/^\d+$/.test(value)) return t('featureEnablement.setting.days', value);
@@ -665,14 +684,14 @@ const FeatureEnablement = (function () {
             return;
         }
         body.html(state.settings.map(function (s) {
-            const changeButton = masterClosed() || !s.effective ? '' : button('settingChange', s.key, 'btn-primary',
+            const changeButton = masterClosed() || !s.effective || s.restricted ? '' : button('settingChange', s.key, 'btn-primary',
                 'featureEnablement.btn.changeSetting');
             // property の源（dev の既定）では配備の設定の値で動くため、ここでは変えられない（API も 409）
             const notEffective = s.effective ? '' : '<div class="small text-warning mt-1">'
                 + esc(t('featureEnablement.setting.notEffective')) + '</div>';
             return '<tr><td class="ps-3"><div>' + esc(t('featureEnablement.setting.label.' + s.key)) + '</div>'
                 + '<div class="small text-muted">' + esc(unitName(s.unitKey)) + '</div>' + notEffective + '</td>'
-                + '<td class="text-break">' + esc(settingText(s.key, s.value)) + '</td>'
+                + '<td class="text-break">' + esc(settingValueText(s)) + '</td>'
                 + '<td class="small text-muted">' + (s.changedAt ? dateTime(s.changedAt) + ' ' + esc(t('featureEnablement.actor.user',
                     s.changedBy)) : '-') + '</td>'
                 + '<td class="text-end pe-3">' + changeButton + '</td></tr>';
@@ -1301,6 +1320,8 @@ const FeatureEnablement = (function () {
     }
 
     function eventTransition(e) {
+        // 個人情報の機能の値と理由は、個人情報の管理者だけが見られる
+        if (e.restricted && e.subjectType === 'SETTING') return t('featureEnablement.event.restricted');
         if (e.eventType === 'OPENED_CONFIGURATION') return configurationText(e.detail);
         if (e.subjectType === 'SETTING' && e.detail) return settingChangeText(e.subjectKey, e.detail);
         if (e.subjectType !== 'FEATURE' && e.subjectType !== 'SUBGATE') return '-';
@@ -1310,7 +1331,8 @@ const FeatureEnablement = (function () {
 
     /** 履歴の理由（区分の文と、管理者が書いた理由）。 */
     function eventReasonHtml(e) {
-        return [closedReasonText(e.reasonKey, e.reasonGuide), e.reason || ''].filter(Boolean).map(function (text) {
+        const written = e.restricted && e.subjectType !== 'SETTING' ? t('featureEnablement.event.restricted') : e.reason || '';
+        return [closedReasonText(e.reasonKey, e.reasonGuide), written].filter(Boolean).map(function (text) {
             return '<div class="text-break" style="white-space: pre-line">' + esc(text) + '</div>';
         }).join('');
     }

@@ -45,6 +45,11 @@ public interface FeatureConditionEvaluator {
     record Opening(List<FeatureConditionCheck> checks, FeatureConfiguration configuration) {
     }
 
+    /** 開く前の確認画面に出す今の状態（条件ではない。DB へは書かない。例外は registry が無視する）。 */
+    default List<FeatureOpeningInformation> openingInformation(Feature feature, FeatureEvaluationContext context) {
+        return List.of();
+    }
+
     /**
      * この process では判定せず、他の process に任せる開放単位か（開いている間の評価だけ）。true の間、この process は自動閉鎖・評価できない
      * 状態の記録・回復のどれも書かない（自分の旧い配備の設定で、全ての process が共有する開放状態を変えない。ENT-FE-C2b の P3-9）。

@@ -382,7 +382,7 @@ class FeatureEnablementApiControllerTest {
                 + "'legalEntity.unverifiable', 'SYSTEM', 99, TIMESTAMP '2026-11-23 10:00:00')");
         mockMvc.perform(get("/api/feature-enablement/events").param("subjectType", "FEATURE").with(as(admin, "管理者")))
                 .andExpect(jsonPath("$.data.records[0].reasonKey").value("UNVERIFIABLE"))
-                .andExpect(jsonPath("$.data.records[0].reasonGuide").value("legalEntityUnresolved"));
+                .andExpect(jsonPath("$.data.records[0].reasonGuide").value("legalEntityUnresolvedUnreadable"));
 
         // 申請の API は無い（開く操作は申請を経ない）
         for (String gone : List.of("/api/feature-enablement/requests", "/api/feature-enablement/requests/1/approve")) {

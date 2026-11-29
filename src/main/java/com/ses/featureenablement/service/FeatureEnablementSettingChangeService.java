@@ -89,10 +89,11 @@ public class FeatureEnablementSettingChangeService {
     /**
      * 画面「設定」tab の1行（値は秘密ではない）。{@code version} は行が無ければ {@code -1}。{@code effective} は変えた設定が判定に効く源か
      * （{@code source=database} のとき {@code true}。{@code source=properties}（dev の既定）では変えても portal は property の値のまま。
-     * review rb-fe-b-656d71b8 の P3-5・FE-E02）。{@code kind} は値の種類（{@link FeatureEnablementSettingRules.Kind}）。
+     * review rb-fe-b-656d71b8 の P3-5・FE-E02）。{@code kind} は値の種類（{@link FeatureEnablementSettingRules.Kind}）。{@code set} は設定済みか、
+     * {@code restricted} は個人情報の機能の設定のため値を出さないか（個人情報の管理者だけが値を見て変えられる。ENT-FE-C3）。
      */
     public record SettingView(String key, String kind, String value, int version, Long changedBy, LocalDateTime changedAt,
-                              String unitKey, boolean effective) {
+                              String unitKey, boolean effective, boolean set, boolean restricted) {
     }
 
     /** 変える前の確認（正規化した値・変更前の値・向き）。 */
@@ -105,8 +106,9 @@ public class FeatureEnablementSettingChangeService {
         Map<String, FeatureEnablementSetting> rows = settingMapper.selectByTenant(tenant.tenantId()).stream()
                 .collect(Collectors.toMap(FeatureEnablementSetting::getSettingKey, Function.identity(), (a, b) -> a));
         List<SettingView> views = new ArrayList<>();
+        boolean privacyAdmin = actorPolicy.isPrivacyAdmin(actor);
         for (String key : FeatureEnablementSettingRules.keys()) {
-            views.add(view(key, rows.get(key)));
+            views.add(view(key, rows.get(key), !privacyAdmin && privacySetting(key)));
         }
         return List.copyOf(views);
     }
@@ -188,26 +190,34 @@ public class FeatureEnablementSettingChangeService {
             write.event(context, "SETTING", settingKey, row.getId(), i == 0 ? "CHANGED" : EVENT_CHANGED_DETAIL, null, null, null,
                     details.get(i), i == 0 ? reasonText : null);
         }
-        write.audit(context, "FEATURE_SETTING_CHANGED", row.getId(), auditState(settingKey, before),
-                auditState(settingKey, after));
+        boolean privacy = privacySetting(settingKey);
+        write.audit(context, "FEATURE_SETTING_CHANGED", row.getId(), auditState(settingKey, before, privacy),
+                auditState(settingKey, after, privacy));
         write.auditReason(context, "FEATURE_SETTING_REASON", row.getId(), "setting", settingKey, reasonText);
         context.markChanged(unit);
         write.finish(context);
-        write.notifier().notifyAdministrators("settingChanged", new Object[]{
-                        FeatureEnablementNotifier.text("featureEnablement.setting.label." + settingKey),
-                        noticeValue(settingKey, before), noticeValue(settingKey, after),
+        Object label = FeatureEnablementNotifier.text("featureEnablement.setting.label." + settingKey);
+        // 通知は全ての管理者に届くため、個人情報の機能の設定は値と理由を入れない（個人情報の管理者が画面の履歴で確かめる）
+        write.notifier().notifyAdministrators(privacy ? "settingChangedPrivate" : "settingChanged", privacy ? new Object[]{label}
+                        : new Object[]{label, noticeValue(settingKey, before), noticeValue(settingKey, after),
                         shorten(FeatureEnablementText.singleLine(reasonText), NOTICE_REASON_MAX)},
                 "FEATURE_ENABLEMENT:SETTING_CHANGED:" + settingKey + ":" + context.correlationId(), List.of());
-        return view(settingKey, row);
+        return view(settingKey, row, false);
     }
 
     // ---------------------------------------------------------------- helper
 
-    private SettingView view(String key, FeatureEnablementSetting row) {
-        return new SettingView(key, FeatureEnablementSettingRules.kind(key).name(),
-                row == null ? null : row.getSettingValue(), version(row),
+    private SettingView view(String key, FeatureEnablementSetting row, boolean restricted) {
+        String value = row == null ? null : row.getSettingValue();
+        return new SettingView(key, FeatureEnablementSettingRules.kind(key).name(), restricted ? null : value, version(row),
                 row == null ? null : row.getChangedBy(), row == null ? null : row.getChangedAt(),
-                FeatureEnablementSettingRules.unitOf(key).name(), stateSource != null && stateSource.database());
+                FeatureEnablementSettingRules.unitOf(key).name(), stateSource != null && stateSource.database(),
+                value != null && !value.isBlank(), restricted);
+    }
+
+    /** 個人情報の機能の設定か（値は個人情報の管理者だけに見せる）。 */
+    private boolean privacySetting(String key) {
+        return catalog.unit(FeatureEnablementSettingRules.unitOf(key)).privacyUnit();
     }
 
     private static int version(FeatureEnablementSetting row) {
@@ -239,31 +249,10 @@ public class FeatureEnablementSettingChangeService {
             Set<String> codes = FeatureEnablementSettingRules.codes(value);
             return shorten(String.join(", ", codes), NOTICE_VALUE_MAX) + " (" + codes.size() + ")";
         }
-        if (FeatureEnablementSettingRules.kind(key) != FeatureEnablementSettingRules.Kind.DATETIME) {
-            return periodNotice(key, value);
-        }
         OffsetDateTime since = FeatureEnablementSettingRules.parse(value.trim());
         return since == null ? shorten(value, NOTICE_VALUE_MAX)
                 : FeatureEnablementNotifier.text("featureEnablement.setting.jst",
                         NOTICE_DATETIME.format(since.atZoneSameInstant(JST)));
-    }
-
-    /** 日数・期間は単位の付いた形、文はそのまま（長ければ先頭だけ）。 */
-    private static Object periodNotice(String key, String value) {
-        String trimmed = value.trim();
-        switch (FeatureEnablementSettingRules.kind(key)) {
-            case DAYS -> {
-                return FeatureEnablementNotifier.text("featureEnablement.setting.days", trimmed);
-            }
-            case DURATION -> {
-                return trimmed.matches("[0-9]+") ? FeatureEnablementNotifier.text("featureEnablement.setting.days", trimmed)
-                        : trimmed.matches("[0-9]+h") ? FeatureEnablementNotifier.text("featureEnablement.setting.hours",
-                                trimmed.substring(0, trimmed.length() - 1)) : shorten(trimmed, NOTICE_VALUE_MAX);
-            }
-            default -> {
-                return shorten(trimmed, NOTICE_VALUE_MAX);
-            }
-        }
     }
 
     private static String shorten(String text, int max) {
@@ -288,6 +277,14 @@ public class FeatureEnablementSettingChangeService {
         Set<String> to = FeatureEnablementSettingRules.codes(after);
         return FeatureEnablementEventDetail.codes(to.stream().filter(code -> !from.contains(code)).toList(),
                 from.stream().filter(code -> !to.contains(code)).toList());
+    }
+
+    /**
+     * 監査の本文。個人情報の機能の設定は、監査の一覧を全ての管理者が読めるため、設定済みか否かだけを書く（値の全文は履歴の行）。
+     */
+    static String auditState(String settingKey, String value, boolean privacy) {
+        return privacy ? "{\"setting\":\"" + settingKey + "\",\"set\":" + (value != null && !value.isBlank()) + "}"
+                : auditState(settingKey, value);
     }
 
     /** 監査の本文（設定の key と値。長い値は SHA-256。JSON の文字列として壊れない形にする）。 */

@@ -109,6 +109,25 @@ class ImportCenterEnablementConditionsTest {
         });
     }
 
+    /** 違反が2つ以上ある時は、1つを直した後に次が出るのではなく、全て別の条件として出す（ENT-FE-C2b の micro review P3-2）。 */
+    @Test
+    void 同時に起きた違反は1つずつの条件として全て出る() {
+        groups.removeIf(group -> "role-admin".equals(group.getGroupKey()));
+        allow(group("custom-importer"), "import.*");
+        ImportCenterEnablementConditions conditions = new ImportCenterEnablementConditions(
+                new ImportAdmissionSettingSource.Database(holder(snapshot(CODES)), FeatureEnablementTenant.fixed("bad tenant")),
+                new ImportSourceRowReference(PRODUCTION_LIKE_KEY, true), groupMapper, actionMapper, legalEntities);
+        List<FeatureConditionCheck> checks = conditions.evaluate(Feature.NF06, context(snapshot("9broken")));
+        assertThat(checks).extracting(FeatureConditionCheck::code).containsExactlyInAnyOrder(
+                "importCenter.admission.tenantId.format", "importCenter.admission.sourceCodes.format",
+                "importCenter.rowReferenceKey.available", "importCenter.permission.adminGroup.missing[group=role-admin]",
+                "importCenter.permission.otherGroupAllowed[count=1]", "importCenter.legalEntity.single");
+        assertThat(checks).filteredOn(check -> !check.passing()).hasSize(4)
+                .allSatisfy(check -> assertThat(check.detailCodes()).hasSize(1));
+        assertThat(checks.stream().map(check -> com.ses.featureenablement.condition.FeatureConditionGuide.of(check.code()))
+                .distinct()).as("画面の区分も別になる").hasSize(6);
+    }
+
     @Test
     void 行参照の鍵はAVAILABLEの時だけ成立する() {
         assertThat(conditions(PRODUCTION_LIKE_KEY).rowReferenceKey().passing()).isTrue();

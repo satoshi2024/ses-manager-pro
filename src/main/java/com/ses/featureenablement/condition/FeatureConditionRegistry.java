@@ -84,6 +84,23 @@ public class FeatureConditionRegistry {
         }
     }
 
+    /** 開く前の確認画面に出す今の状態（固有の評価器の順。例外の評価器は飛ばす。開く判断は条件だけで決まる）。 */
+    public List<FeatureOpeningInformation> openingInformation(Feature feature, FeatureEvaluationContext context) {
+        List<FeatureOpeningInformation> information = new ArrayList<>();
+        for (FeatureConditionEvaluator evaluator : specific) {
+            if (!evaluator.features().contains(feature)) {
+                continue;
+            }
+            try {
+                information.addAll(evaluator.openingInformation(feature, context));
+            } catch (RuntimeException e) {
+                log.warn("[機能の開放] 確認画面の今の状態を読めません（出さずに続けます）: feature={} evaluator={} exceptionClass={}",
+                        feature.name(), evaluator.evaluatorName(), e.getClass().getSimpleName());
+            }
+        }
+        return List.copyOf(information);
+    }
+
     /** 開いている開放単位を、この process では判定せず他の process に任せるか（{@link FeatureConditionEvaluator#judgedElsewhere}）。 */
     public boolean judgedElsewhere(Feature feature, FeatureEvaluationContext context) {
         return specific.stream().anyMatch(evaluator -> evaluator.features().contains(feature)

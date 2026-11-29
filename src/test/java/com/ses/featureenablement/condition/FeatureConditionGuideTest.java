@@ -32,7 +32,8 @@ class FeatureConditionGuideTest {
                 Map.entry("master.closed", FeatureConditionGuide.MASTER),
                 Map.entry("parent.NF02.closed", FeatureConditionGuide.PARENT),
                 Map.entry("signoff.NF05_SRE_LOAD.missing", FeatureConditionGuide.SIGN_OFF),
-                Map.entry("secret.PRIVACY_JOURNAL_DATASOURCE_URL.missing", FeatureConditionGuide.SECRET_KEY),
+                Map.entry("secret.PRIVACY_JOURNAL_DATASOURCE_URL.missing", FeatureConditionGuide.JOURNAL_SETTINGS),
+                Map.entry("secret.SOMETHING_NEW.missing", FeatureConditionGuide.SECRET_KEY),
                 Map.entry("secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing", FeatureConditionGuide.IMPORT_KEY),
                 Map.entry("importCenter.rowReferenceKey.notUsable", FeatureConditionGuide.IMPORT_KEY_UNUSABLE),
                 Map.entry(FeatureConditionRegistry.CODE_CONFIGURATION_UNAVAILABLE,
@@ -93,12 +94,28 @@ class FeatureConditionGuideTest {
                 Map.entry("nf05.loopbackPorts", FeatureConditionGuide.EXTERNAL_TEST_PORTS),
                 Map.entry("nf05.boundary.loopbackPorts", FeatureConditionGuide.EXTERNAL_TEST_PORTS_MISSING),
                 Map.entry("nf05.inbound.policy", FeatureConditionGuide.EXTERNAL_SETTINGS),
-                Map.entry("decisionBinding.d01.expiresOn.expired", FeatureConditionGuide.PRIVACY_DECISION),
-                Map.entry("dsar.dueDaysUnset", FeatureConditionGuide.PRIVACY_DSAR),
+                Map.entry("dsar.dueDaysUnset", FeatureConditionGuide.PRIVACY_DSAR_DUE_DAYS),
+                Map.entry("dsar.packageMaxAgeUnset", FeatureConditionGuide.PRIVACY_DSAR_PACKAGE_MAX_AGE),
+                Map.entry("dsar.identityRuleUnset", FeatureConditionGuide.PRIVACY_DSAR_IDENTITY_RULE),
+                Map.entry("dsar.prerequisites", FeatureConditionGuide.PRIVACY_DSAR),
                 Map.entry("privacyAdmins.insufficient[current=1;required=2]", FeatureConditionGuide.PRIVACY_ADMINISTRATORS),
-                Map.entry("privacyAdminGroup.notGrantingPrivacy", FeatureConditionGuide.PRIVACY_ADMINISTRATORS),
-                Map.entry("privacyAllow.outsidePrivacyAdmin[custom]", FeatureConditionGuide.PRIVACY_ADMINISTRATORS),
-                Map.entry("journal.unreachable", FeatureConditionGuide.JOURNAL),
+                Map.entry("privacyAdmins.oidcProviderUnavailable", FeatureConditionGuide.PRIVACY_LOGIN),
+                Map.entry("privacyAdmins.unverifiable", FeatureConditionGuide.PRIVACY_ADMINISTRATORS_UNREADABLE),
+                Map.entry("privacyAdminGroup.unverifiable", FeatureConditionGuide.PRIVACY_ADMINISTRATORS_UNREADABLE),
+                Map.entry("privacyAllow.unverifiable", FeatureConditionGuide.PRIVACY_ADMINISTRATORS_UNREADABLE),
+                Map.entry("privacyAdminGroup.notGrantingPrivacy", FeatureConditionGuide.PRIVACY_PERMISSION_GROUP),
+                Map.entry("privacyAllow.outsidePrivacyAdmin[custom]", FeatureConditionGuide.PRIVACY_PERMISSION_OTHERS),
+                Map.entry("journal.unreachable", FeatureConditionGuide.JOURNAL_UNREADABLE),
+                Map.entry("journal.privilege.unverifiable", FeatureConditionGuide.JOURNAL_UNREADABLE),
+                Map.entry("journal.privilege.missing:pj_head.INSERT", FeatureConditionGuide.JOURNAL_PERMISSION),
+                Map.entry("journal.notConfigured", FeatureConditionGuide.JOURNAL_NOT_CONFIGURED),
+                Map.entry("journal.instance.sameServerAsApplication", FeatureConditionGuide.JOURNAL_SAME_SERVER),
+                Map.entry("journal.appender", FeatureConditionGuide.JOURNAL),
+                Map.entry("dualConfirmation.evidenceTypes.unverifiable", FeatureConditionGuide.DUAL_EVIDENCE_UNREADABLE),
+                Map.entry("importCenter.permission.unverifiable", FeatureConditionGuide.IMPORT_PERMISSION_UNREADABLE),
+                Map.entry("importCenter.legalEntity.unverifiable", FeatureConditionGuide.LEGAL_ENTITY_UNREADABLE),
+                Map.entry("legalEntity.unverifiable", FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED_UNREADABLE),
+                Map.entry("LEGAL_ENTITY_UNVERIFIABLE", FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED_UNREADABLE),
                 Map.entry("evaluator.missing", FeatureConditionGuide.EVALUATOR),
                 Map.entry("something.new", FeatureConditionGuide.OTHER));
         expected.forEach((code, guide) -> assertThat(FeatureConditionGuide.of(code)).as(code).isEqualTo(guide));
@@ -139,9 +156,96 @@ class FeatureConditionGuideTest {
                         "nf05.outbound.boundTenant.format"),
                 FeatureConditionGuide.EXTERNAL_SEND_MODE_TEST, java.util.Set.of("nf05.providerMode.closedOutbound",
                         "nf05.providerMode.devOnly")));
-        for (Feature feature : List.of(Feature.NF05_INBOUND, Feature.NF05_OUTBOUND, Feature.NF06)) {
+        for (Feature feature : List.of(Feature.NF05_INBOUND, Feature.NF05_OUTBOUND, Feature.NF06, Feature.NF07_RETENTION,
+                Feature.NF07_DSAR)) {
             FeatureEnablementCatalog.standard().unit(feature).keys().forEach(key -> assertThat(FeatureConditionGuide.of(
                     "secret." + key.name() + ".missing")).as(key.name()).isNotEqualTo(FeatureConditionGuide.SECRET_KEY));
+        }
+    }
+
+    /**
+     * NF07 の検査（{@code PrivacyProductionConfigurationValidator} と Journal の検査）が返す code は、どれも「そのほか」ではない区分を持つ
+     * （ENT-FE-C3）。code の一覧は検査の原文から読む（検査を足した時に、区分の無い code を見逃さない）。
+     */
+    @Test
+    void NF07の検査が返すcodeはどれも固有の区分を持つ() throws IOException {
+        java.util.Set<String> codes = new java.util.TreeSet<>();
+        java.util.regex.Matcher privacy = java.util.regex.Pattern.compile("\"((?:dsar|privacyAdmins|privacyAdminGroup|privacyAllow)"
+                + "\\.[A-Za-z]+)").matcher(source("privacy/production/PrivacyProductionConfigurationValidator"));
+        while (privacy.find()) {
+            codes.add(privacy.group(1));
+        }
+        java.util.regex.Matcher journal = java.util.regex.Pattern.compile("violations\\.add\\(\"([A-Za-z.]+)")
+                .matcher(source("privacy/production/retention/hold/PrivacyJournalStartupVerifier"));
+        while (journal.find()) {
+            codes.add(journal.group(1).startsWith("journal.") ? journal.group(1) : "journal." + journal.group(1));
+        }
+        codes.removeAll(List.of("dsar.prerequisites", "privacyAdmins.valid", "privacyAdmins.insufficient"));
+        codes.add("privacyAdmins.insufficient[current=1;required=2]");
+        assertThat(codes).hasSizeGreaterThanOrEqualTo(25);
+        for (String code : codes) {
+            assertThat(FeatureConditionGuide.of(code)).as(code).isNotIn(FeatureConditionGuide.PRIVACY_DSAR,
+                    FeatureConditionGuide.JOURNAL, FeatureConditionGuide.OTHER);
+        }
+    }
+
+    private static String source(String path) throws IOException {
+        return Files.readString(Path.of("src/main/java/com/ses", path + ".java"), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * 確かめられなかった条件の文は、条件の不成立（「〜が足りない」）の文と分ける。確かめられない code が不成立の code と同じ区分になると、
+     * 画面が、確かめていないことを足りないと言ってしまう（ENT-FE-C3。鍵の有無と評価器の有無だけは、どちらの時も同じ文でよい）。
+     */
+    @Test
+    void 確かめられない条件の区分は条件の不成立の区分と分かれている() {
+        List<String> unverifiable = List.of("privacyAdmins.unverifiable", "privacyAdminGroup.unverifiable",
+                "privacyAllow.unverifiable", "journal.unreachable", "journal.timeout", "journal.unverifiable",
+                "journal.verifier.unverifiable", "journal.privilege.unverifiable", "journal.schema.unverifiable",
+                "journal.instance.unverifiable", "journal.instance.serverUuid.unverifiable",
+                "journal.flyway.history.unverifiable", "journal.projection.unverifiable", "state=STATE_IO_ERROR",
+                FeatureEnablementCatalog.CODE_NF02_CALENDAR_UNVERIFIABLE, "dualConfirmation.evidenceTypes.unverifiable",
+                "importCenter.permission.unverifiable", "importCenter.legalEntity.unverifiable", "legalEntity.unverifiable",
+                "nf05.outbound.truststore.unverifiable");
+        List<String> unsatisfied = List.of("privacyAdmins.insufficient[current=1;required=2]",
+                "privacyAdmins.oidcProviderUnavailable", "privacyAdminGroup.notGrantingPrivacy",
+                "privacyAllow.outsidePrivacyAdmin[custom]", "journal.notConfigured", "journal.privilege.missing:pj_head.INSERT",
+                "journal.schema.databaseMismatch", "journal.instance.readOnly", "journal.instance.sameServerAsApplication",
+                "journal.flyway.pending:1", "journal.projection.journalIdMismatch", FeatureEnablementCatalog.CODE_NF02_CALENDAR,
+                "dualConfirmation.evidenceTypes.outsideAllowed", "importCenter.permission.adminGroup.missing[group=role-admin]",
+                "importCenter.permission.otherGroupAllowed[count=1]", "importCenter.legalEntity.notSingle",
+                "legalEntity.unresolved", "nf05.boundary.truststore");
+        java.util.Set<FeatureConditionGuide> missing = java.util.EnumSet.noneOf(FeatureConditionGuide.class);
+        unsatisfied.forEach(code -> missing.add(FeatureConditionGuide.of(code)));
+        for (String code : unverifiable) {
+            assertThat(FeatureEnablementCatalog.isUnverifiableCode(code)).as(code).isTrue();
+            assertThat(missing).as(code).doesNotContain(FeatureConditionGuide.of(code));
+            assertThat(FeatureConditionGuide.of(code)).as(code).isNotIn(FeatureConditionGuide.OTHER);
+        }
+    }
+
+    /**
+     * 画面の経路: {@code feature-enablement.js} の条件の文は、確かめられなかった条件でも区分ごとの文（{@code conditionMissing}・
+     * {@code conditionAction}）を出し、その後に確かめ直し方を足す（一律の文に置き換えない。ENT-FE-C3）。
+     */
+    @Test
+    void 画面は確かめられない条件にも区分ごとの文を出して確かめ直し方を足す() throws IOException {
+        String script = Files.readString(Path.of("src/main/resources/static/js/modules/feature-enablement.js"),
+                StandardCharsets.UTF_8);
+        int start = script.indexOf("function conditionText(group)");
+        assertThat(start).isPositive();
+        String body = script.substring(start, script.indexOf("\n    }\n", start));
+        assertThat(body.split("return ", -1)).as("文を返すのは1箇所だけ（状態で別の文に分かれない）").hasSize(2);
+        assertThat(body).contains("missing: t('featureEnablement.conditionMissing.' + group.guide, name)")
+                .contains("t('featureEnablement.conditionAction.' + group.guide, name, screen)")
+                .containsPattern("group\\.status === 'UNVERIFIABLE' \\? action \\+ ' ' \\+ "
+                        + "t\\('featureEnablement\\.condition\\.unverifiableAction'\\) : action");
+        assertThat(script).as("条件の文はこの関数だけで作る").containsOnlyOnce("featureEnablement.conditionMissing.")
+                .containsOnlyOnce("featureEnablement.conditionAction.");
+        for (String bundle : BUNDLES) {
+            Properties messages = load(bundle);
+            assertThat(messages.getProperty("featureEnablement.condition.unverifiableAction")).as(bundle).isNotBlank();
+            assertThat(messages.getProperty("featureEnablement.condition.unverifiable")).as(bundle + ": 一律の文は無い").isNull();
         }
     }
 
@@ -158,7 +262,8 @@ class FeatureConditionGuideTest {
                 Properties messages = load(bundle);
                 List<String> texts = new ArrayList<>();
                 for (FeatureConditionGuide guide : FeatureConditionGuide.values()) {
-                    if (guide.name().startsWith("EXTERNAL_") || guide.name().startsWith("IMPORT_")) {
+                    if (guide.name().startsWith("EXTERNAL_") || guide.name().startsWith("IMPORT_")
+                            || guide.name().startsWith("PRIVACY_") || guide.name().startsWith("JOURNAL")) {
                         texts.add(messages.getProperty("featureEnablement.condition" + kind + "." + guide.key()));
                     }
                 }
@@ -258,6 +363,7 @@ class FeatureConditionGuideTest {
         assertThat(List.of(FeatureConditionGuide.CALENDAR, FeatureConditionGuide.IMPORT_PERMISSION,
                 FeatureConditionGuide.IMPORT_PERMISSION_OTHERS, FeatureConditionGuide.LEGAL_ENTITY,
                 FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED, FeatureConditionGuide.PRIVACY_ADMINISTRATORS,
+                FeatureConditionGuide.PRIVACY_PERMISSION_GROUP, FeatureConditionGuide.PRIVACY_PERMISSION_OTHERS,
                 FeatureConditionGuide.DUAL_EVIDENCE)).allSatisfy(guide -> assertThat(guide.screen()).isNull());
     }
 
@@ -289,7 +395,7 @@ class FeatureConditionGuideTest {
         assertThat(FeatureConditionGuide.eventReasonKey("OPENED", null)).isNull();
         for (String withCondition : List.of("CONDITION", "UNVERIFIABLE", "RECOVERED", "BOOT_UNVERIFIABLE")) {
             assertThat(FeatureConditionGuide.reasonCondition(withCondition, "legalEntity.unverifiable")).as(withCondition)
-                    .isEqualTo(FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED);
+                    .isEqualTo(FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED_UNREADABLE);
         }
         for (String without : List.of("PARENT_CLOSED", "CONDITION_UNKNOWN", "RESTART_NOT_APPLIED", "BOOT_READ_FAILED")) {
             assertThat(FeatureConditionGuide.reasonCondition(without, "legalEntity.unverifiable")).as(without).isNull();
@@ -330,8 +436,14 @@ class FeatureConditionGuideTest {
         for (FeatureConditionScreen screen : FeatureConditionScreen.values()) {
             keys.add("featureEnablement.screen." + screen.key());
         }
+        // 確認画面の今の状態と、個人情報の管理者でない管理者に出す文（ENT-FE-C3）
+        com.ses.privacy.production.PrivacyProductionConfigurationValidator.INFORMATION_KEYS
+                .forEach(information -> keys.add("featureEnablement.information." + information));
+        keys.addAll(List.of("featureEnablement.detail.information", "featureEnablement.subgateReady",
+                "featureEnablement.subgateNotReady", "featureEnablement.setting.restrictedSet",
+                "featureEnablement.setting.restrictedUnset", "featureEnablement.event.restricted"));
         for (String event : List.of("opened", "openedPendingRestart", "closed", "autoClosed", "adminGranted",
-                "settingChanged", "openConditionExpiring", "openConditionLost", "openConditionUnverifiable", "subgateOpened",
+                "settingChanged", "settingChangedPrivate", "openConditionExpiring", "openConditionLost", "openConditionUnverifiable", "subgateOpened",
                 "subgateClosed")) {
             keys.add("featureEnablement.notice." + event + ".title");
             keys.add("featureEnablement.notice." + event + ".message");

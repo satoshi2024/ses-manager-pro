@@ -353,6 +353,33 @@ class FeatureEnablementNf07DemoH2Test {
         assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("OPEN");
     }
 
+    /** 開く前の確認画面は、条件に加えて、個人情報の管理者の人数・保存期間の規則の件数・設定の値・副入口の状態を業務の言葉で出せる。 */
+    @Test
+    void 確認画面は人数と規則の件数と設定の値と副入口の状態を出す() {
+        settings.change(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, "30", -1, "社内の手順に合わせるため", true, first);
+        FeatureEnablementOpenPreviewService.Preview retention = previews.preview(Feature.NF07_RETENTION, first);
+        assertThat(retention.information()).extracting(item -> item.key() + item.args())
+                .containsExactly("privacyAdministrators[2, 2]", "retentionPolicies[0]");
+        assertThat(retention.subgates()).extracting(subgate -> subgate.code()).containsExactlyInAnyOrder("HOLD_START", "REL",
+                "REG");
+        assertThat(retention.subgates()).as("trust の登録が無ければ解除と規則の登録は使えない").filteredOn(
+                subgate -> !"HOLD_START".equals(subgate.code())).allMatch(subgate -> !subgate.ready());
+        FeatureEnablementOpenPreviewService.Preview dsar = previews.preview(Feature.NF07_DSAR, first);
+        assertThat(dsar.information()).extracting(item -> item.key()).containsExactly("privacyAdministrators");
+        assertThat(dsar.subgates()).isEmpty();
+        assertThat(dsar.settings()).filteredOn(value -> value.key().equals(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS))
+                .singleElement().satisfies(value -> {
+                    assertThat(value.value()).isEqualTo("30");
+                    assertThat(value.restricted()).isFalse();
+                });
+        // 今の状態は操作の指紋に含めない（人数が変わっても、条件が成り立つ限り同じ内容）
+        String fingerprint = retention.operationFingerprint();
+        linkedPrivacyAdmin("fe-nf07-pa-3");
+        FeatureEnablementOpenPreviewService.Preview more = previews.preview(Feature.NF07_RETENTION, first);
+        assertThat(more.information().get(0).args()).containsExactly("3", "2");
+        assertThat(more.operationFingerprint()).isEqualTo(fingerprint);
+    }
+
     /** 決定の期間の監視（実行時条件）と署名の部品が context に残っていない（残ると DB が OPEN でも実効値が閉になる）。 */
     @Test
     void NF07の実行時条件と署名の部品は残っていない() {

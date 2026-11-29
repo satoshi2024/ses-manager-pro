@@ -1,19 +1,23 @@
 package com.ses.privacy.production;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.config.AdministratorConditionCheck;
 import com.ses.config.AdministratorStartupConditions;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitchProperties;
 import com.ses.entity.IdentityProvider;
+import com.ses.entity.privacy.RetentionPolicy;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConditionEvaluator;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
+import com.ses.featureenablement.condition.FeatureOpeningInformation;
 import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import com.ses.featureenablement.state.PropertyFeatureEnablementStateSource;
 import com.ses.mapper.IdentityProviderMapper;
 import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
+import com.ses.mapper.privacy.RetentionPolicyMapper;
 import com.ses.privacy.production.PrivacyAccessGuard.Capability;
 import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
 import com.ses.privacy.production.dsar.PrivacyDsarSettings;
@@ -80,6 +84,11 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
 
     private static final String ADMIN_ROLE = "管理者";
     private static final String OIDC_PROVIDER_TYPE = "OIDC";
+    /** 確認画面に出す今の状態の文言の key（{@code featureEnablement.information.} の後に続く）。 */
+    public static final List<String> INFORMATION_KEYS = List.of("privacyAdministrators", "privacyAdministratorsUnknown",
+            "retentionPolicies", "retentionPoliciesUnknown");
+    /** 有効な保存期間の規則の状態（{@code PrivacyPolicyRegistrationService} の {@code CURRENT}）。 */
+    private static final String POLICY_STATUS_CURRENT = "CURRENT";
 
     private final FeatureEnablementStateSource stateSource;
     private final PrivacyDsarSettingSource dsarSettings;
@@ -90,6 +99,8 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     private final ProductionPrivacyProviderRegistry providerRegistry;
     /** Journal の起動時検査（保持・保全の開放の条件。無ければ評価できない）。 */
     private volatile PrivacyJournalStartupVerifier journalVerifier;
+    /** 登録済みの保存期間の規則の件数（確認画面に出す。無ければ出さない）。 */
+    private volatile RetentionPolicyMapper retentionPolicyMapper;
     /** 継続性 guard が NF07 の開放状態を DB から読む部品（無ければ従来どおり常に判定する）。 */
     private volatile PrivacyEnablementStateReader enablementStateReader;
 
@@ -135,6 +146,11 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     @Autowired(required = false)
     public void setJournalVerifier(PrivacyJournalStartupVerifier journalVerifier) {
         this.journalVerifier = journalVerifier;
+    }
+
+    @Autowired(required = false)
+    public void setRetentionPolicyMapper(RetentionPolicyMapper retentionPolicyMapper) {
+        this.retentionPolicyMapper = retentionPolicyMapper;
     }
 
     @Autowired(required = false)
@@ -294,6 +310,37 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
                 yield checks;
             }
         };
+    }
+
+    /**
+     * 確認画面に出す今の状態: 個人情報の管理者の人数（必要な人数を添える。数えられなければその旨）と、保持・保全は登録済みの保存期間の
+     * 規則の件数。人数は条件と同じ照会で数える。
+     */
+    @Override
+    public List<FeatureOpeningInformation> openingInformation(Feature feature, FeatureEvaluationContext context) {
+        List<FeatureOpeningInformation> information = new ArrayList<>();
+        int administrators = validatePrivacyAdministrators(authorizationTenantId(), new ArrayList<>());
+        String required = Integer.toString(MIN_PRIVACY_ADMINISTRATORS);
+        information.add(administrators < 0
+                ? new FeatureOpeningInformation("privacyAdministratorsUnknown", List.of(required))
+                : new FeatureOpeningInformation("privacyAdministrators", List.of(Integer.toString(administrators), required)));
+        RetentionPolicyMapper policies = retentionPolicyMapper;
+        if (feature == Feature.NF07_RETENTION && policies != null) {
+            information.add(retentionPolicies(policies));
+        }
+        return information;
+    }
+
+    private FeatureOpeningInformation retentionPolicies(RetentionPolicyMapper policies) {
+        try {
+            Long current = policies.selectCount(new LambdaQueryWrapper<RetentionPolicy>()
+                    .eq(RetentionPolicy::getTenantId, authorizationTenantId())
+                    .eq(RetentionPolicy::getStatus, POLICY_STATUS_CURRENT));
+            return new FeatureOpeningInformation("retentionPolicies", List.of(Long.toString(current == null ? 0L : current)));
+        } catch (RuntimeException e) {
+            log.warn("[privacy] 保存期間の規則の件数を照会できません: exceptionClass={}", e.getClass().getSimpleName());
+            return new FeatureOpeningInformation("retentionPoliciesUnknown", List.of());
+        }
     }
 
     private static void addAll(List<FeatureConditionCheck> checks, List<String> violations, String satisfiedCode) {

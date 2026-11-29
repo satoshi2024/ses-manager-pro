@@ -79,6 +79,7 @@ public class FeatureEnablementQueryService {
     private final FeatureSignOffBundleMemberMapper memberMapper;
     private final FeatureEnablementTenant tenant;
     private final Clock clock;
+    private final FeatureEnablementActorPolicy actorPolicy;
     /** 閉鎖の警告の件数（拡張点。FE-B01 の NF01 二者確認の DUAL template の件数）。 */
     private final ObjectProvider<FeatureEnablementCloseWarningSource> closeWarningSources;
     private final Map<Feature, Instant> lastDisplayEvaluation = new ConcurrentHashMap<>();
@@ -89,8 +90,10 @@ public class FeatureEnablementQueryService {
                                          FeatureEnablementStateMapper stateMapper,
                                          FeatureEnablementEventMapper eventMapper, FeatureSignOffBundleMapper bundleMapper,
                                          FeatureSignOffBundleMemberMapper memberMapper, FeatureEnablementTenant tenant,
-                                         Clock clock, ObjectProvider<FeatureEnablementCloseWarningSource> closeWarningSources) {
+                                         Clock clock, FeatureEnablementActorPolicy actorPolicy,
+                                         ObjectProvider<FeatureEnablementCloseWarningSource> closeWarningSources) {
         this.closeWarningSources = closeWarningSources;
+        this.actorPolicy = actorPolicy;
         this.catalog = catalog;
         this.holder = holder;
         this.switches = switches;
@@ -143,11 +146,22 @@ public class FeatureEnablementQueryService {
     }
 
     /** 最後に開いた操作（開いた管理者・時刻・理由。一度も開いていなければ null）。 */
-    public record Opened(Long openedBy, LocalDateTime openedAt, String reason) {
+    public record Opened(Long openedBy, LocalDateTime openedAt, String reason, boolean restricted) {
     }
 
-    /** 関係する設定の今の値（未設定は null）。 */
-    public record SettingValueView(String key, String value) {
+    /**
+     * 関係する設定の今の値（未設定は null）。{@code restricted} は、個人情報の機能の設定のため値を出さない（個人情報の管理者だけが見られる。
+     * {@code set} で設定済みか否かだけを出す）。
+     */
+    public record SettingValueView(String key, String value, boolean set, boolean restricted) {
+
+        static SettingValueView visible(String key, String value) {
+            return new SettingValueView(key, value, value != null && !value.isBlank(), false);
+        }
+
+        static SettingValueView restricted(String key, String value) {
+            return new SettingValueView(key, null, value != null && !value.isBlank(), true);
+        }
     }
 
     /** 開放単位が要する署名の種別と現在の確認済みの署名（氏名を含めない）。 */
@@ -169,12 +183,13 @@ public class FeatureEnablementQueryService {
 
     /**
      * 履歴の1件（{@code reasonKey}・{@code reasonGuide} は開放単位の履歴の理由の区分、{@code detail} は設定の変更前・変更後の値と、開いた時に
-     * 確かめた接続の内容、{@code reason} は管理者が書いた理由。ほかの履歴は条件の要約を返さない）。
+     * 確かめた接続の内容、{@code reason} は管理者が書いた理由。ほかの履歴は条件の要約を返さない）。{@code restricted} は、個人情報の機能の
+     * 履歴のため、ある {@code detail}・{@code reason} を出していない（個人情報の管理者だけが見られる）。
      */
     public record EventView(long id, String subjectType, String subjectKey, Long subjectId, String eventType,
                             String fromState, String toState, String reasonCode, String reasonKey, String reasonGuide,
                             String detail, String reason, String actorType, Long actorUserId, Long generation,
-                            LocalDateTime occurredAt) {
+                            LocalDateTime occurredAt, boolean restricted) {
     }
 
     /** 一覧の頁。 */
@@ -246,9 +261,12 @@ public class FeatureEnablementQueryService {
             keys.add(new KeyView(requirement.name(), keyPresence(evaluation, requirement.name())));
         }
         List<String> children = catalog.children(feature).stream().map(Feature::name).toList();
+        boolean restricted = restricted(unit, actor);
         List<SettingValueView> settings = new ArrayList<>();
         for (String settingKey : FeatureEnablementCatalog.settingsOf(feature)) {
-            settings.add(new SettingValueView(settingKey, snapshot.setting(settingKey).orElse(null)));
+            String value = snapshot.setting(settingKey).orElse(null);
+            settings.add(restricted ? SettingValueView.restricted(settingKey, value)
+                    : SettingValueView.visible(settingKey, value));
         }
         List<String> subgates = unit.subgates().stream().map(subgate -> subgate.code()).toList();
         FeatureEnablementState row = stateMapper.selectByKey(tenant.tenantId(), feature.name());
@@ -257,7 +275,8 @@ public class FeatureEnablementQueryService {
                 ? FeatureEnablementServiceImpl.VERSION_NONE : row.getVersion(), EnablementState.of(row == null ? null
                 : row.getState()).name(),
                 row == null || row.getOpenedAt() == null ? null
-                        : new Opened(row.getOpenedBy(), row.getOpenedAt(), row.getOpenReason()),
+                        : new Opened(row.getOpenedBy(), row.getOpenedAt(), restricted ? null : row.getOpenReason(),
+                                restricted && row.getOpenReason() != null),
                 signOffs, keys, List.copyOf(settings), children, subgates, closeWarnings(feature, snapshot),
                 reference(summary, feature, evaluation));
     }
@@ -348,7 +367,9 @@ public class FeatureEnablementQueryService {
                 .lt(to != null, FeatureEnablementEvent::getOccurredAt, to == null ? null : to.plusDays(1).atStartOfDay())
                 .orderByDesc(FeatureEnablementEvent::getId);
         Page<FeatureEnablementEvent> result = eventMapper.selectPage(page, wrapper);
-        return new PageView<>(result.getRecords().stream().map(FeatureEnablementQueryService::eventView).toList(),
+        boolean privacyAdmin = actorPolicy.isPrivacyAdmin(actor);
+        return new PageView<>(result.getRecords().stream()
+                .map(event -> eventView(event, !privacyAdmin && privacyEvent(event))).toList(),
                 result.getTotal(), result.getCurrent(), result.getSize());
     }
 
@@ -468,17 +489,35 @@ public class FeatureEnablementQueryService {
                 request.getConditionSummary(), request.getReason(), request.getDecisionReason());
     }
 
-    private static EventView eventView(FeatureEnablementEvent event) {
+    /** 個人情報の機能の値・開いた時の内容を、個人情報の管理者でない管理者に出さないか（設定の名前と設定済みか否かまで）。 */
+    private boolean restricted(UnitDefinition unit, FeatureEnablementActor actor) {
+        return unit.privacyUnit() && !actorPolicy.isPrivacyAdmin(actor);
+    }
+
+    /** 個人情報の機能（開放単位・設定）の履歴か。 */
+    private boolean privacyEvent(FeatureEnablementEvent event) {
+        for (UnitDefinition unit : catalog.units()) {
+            if (unit.privacyUnit() && (unit.feature().name().equals(event.getSubjectKey())
+                    || FeatureEnablementCatalog.settingsOf(unit.feature()).contains(event.getSubjectKey()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static EventView eventView(FeatureEnablementEvent event, boolean restricted) {
+        String detail = "SETTING".equals(event.getSubjectType())
+                || FeatureEnablementServiceImpl.EVENT_OPENED_CONFIGURATION.equals(event.getEventType())
+                ? event.getConditionSummary() : null;
         boolean feature = "FEATURE".equals(event.getSubjectType());
         String reasonKey = feature
                 ? FeatureConditionGuide.eventReasonKey(event.getEventType(), event.getReasonCode()) : null;
         return new EventView(event.getId(), event.getSubjectType(), event.getSubjectKey(), event.getSubjectId(),
                 event.getEventType(), event.getFromState(), event.getToState(), event.getReasonCode(),
                 reasonKey, reasonGuide(reasonKey, event.getReasonCode()),
-                "SETTING".equals(event.getSubjectType())
-                        || FeatureEnablementServiceImpl.EVENT_OPENED_CONFIGURATION.equals(event.getEventType())
-                        ? event.getConditionSummary() : null, event.getReason(),
-                event.getActorType(), event.getActorUserId(), event.getGeneration(), event.getOccurredAt());
+                restricted ? null : detail, restricted ? null : event.getReason(),
+                event.getActorType(), event.getActorUserId(), event.getGeneration(), event.getOccurredAt(),
+                restricted && (detail != null || event.getReason() != null));
     }
 
     private Feature feature(String key) {

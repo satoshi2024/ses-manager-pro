@@ -75,7 +75,20 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
 
     @Override
     public List<FeatureConditionCheck> evaluate(Feature feature, FeatureEvaluationContext context) {
-        return List.of(admission(context), rowReferenceKey(), permission(context.tenantId()), legalEntity());
+        List<FeatureConditionCheck> checks = new ArrayList<>(each(admission(context), CODE_ADMISSION + "."));
+        checks.add(rowReferenceKey());
+        checks.addAll(each(permission(context.tenantId()), ""));
+        checks.add(legalEntity());
+        return List.copyOf(checks);
+    }
+
+    /** 違反が2つ以上ある条件は、1つずつの条件にする（1つを直した後に次が出るのでは、何が足りないか分からない。ENT-FE-C3）。 */
+    private static List<FeatureConditionCheck> each(FeatureConditionCheck check, String prefix) {
+        if (check.status() != FeatureConditionCheck.Status.UNSATISFIED || check.detailCodes().size() < 2) {
+            return List.of(check);
+        }
+        return check.detailCodes().stream().map(violation -> new FeatureConditionCheck(prefix + violation, check.category(),
+                check.scope(), check.status(), check.temporal(), check.validUntil(), List.of(violation))).toList();
     }
 
     /** (a) 取り込みを許す元のシステムの名単。 */

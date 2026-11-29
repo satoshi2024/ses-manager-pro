@@ -44,6 +44,8 @@ class FeatureEnablementPrivacySettingH2Test {
     @Autowired
     private FeatureEnablementSettingChangeService settingChanges;
     @Autowired
+    private FeatureEnablementQueryService queries;
+    @Autowired
     private PrivacyDsarSettingSource dsarSettings;
     @Autowired
     private JdbcTemplate jdbc;
@@ -90,9 +92,96 @@ class FeatureEnablementPrivacySettingH2Test {
         assertThat(dsarSettings.current()).isEqualTo(new PrivacyDsarSettings(PROCEDURE, 30, Duration.ofDays(30)));
         assertThat(jdbc.queryForObject("SELECT reason FROM t_feature_enablement_event WHERE subject_key = ? "
                 + "AND event_type = 'CHANGED'", String.class, RULE)).isEqualTo(REASON);
-        assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().equals("settingChanged"))
-                .extracting(notice -> notice.args()[2]).contains(PROCEDURE,
-                        FeatureEnablementNotifier.text("featureEnablement.setting.days", "30"));
+    }
+
+    /**
+     * 値と理由は個人情報の管理者だけが見られる（ENT-FE-C2b の micro review の判断 (b)）。全ての管理者に届く通知と、全ての管理者が読める監査には、
+     * 設定の名前と設定済みか否かだけを書く。値と理由の全文は履歴の行に残る。
+     */
+    @Test
+    void 通知と監査には値を書かず値の全文は履歴の行に残る() {
+        settingChanges.change(RULE, PROCEDURE, -1, REASON, true, privacyAdmin);
+        assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().startsWith("settingChanged"))
+                .singleElement().satisfies(notice -> {
+                    assertThat(notice.eventKey()).isEqualTo("settingChangedPrivate");
+                    assertThat(notice.args()).containsExactly(
+                            FeatureEnablementNotifier.text("featureEnablement.setting.label." + RULE));
+                });
+        assertThat(jdbc.queryForList("SELECT before_state, after_state FROM t_audit_log "
+                + "WHERE application_code = 'FEATURE_SETTING_CHANGED'")).singleElement().satisfies(row -> {
+                    assertThat(row.get("BEFORE_STATE")).isEqualTo("{\"setting\":\"" + RULE + "\",\"set\":false}");
+                    assertThat(row.get("AFTER_STATE")).isEqualTo("{\"setting\":\"" + RULE + "\",\"set\":true}");
+                });
+        assertThat(jdbc.queryForObject("SELECT condition_summary FROM t_feature_enablement_event WHERE subject_key = ? "
+                + "AND event_type = 'CHANGED'", String.class, RULE)).contains(PROCEDURE);
+    }
+
+    @Test
+    void 個人情報の管理者でない管理者には設定の名前と設定済みか否かまでを見せる() {
+        settingChanges.change(RULE, PROCEDURE, -1, REASON, true, privacyAdmin);
+        fixture.openDirectly(Feature.NF07_DSAR, privacyAdmin);
+        fixture.openDirectly(Feature.NF03, privacyAdmin);
+        holder.reload();
+
+        FeatureEnablementSettingChangeService.SettingView hidden = setting(RULE, admin);
+        assertThat(hidden.value()).isNull();
+        assertThat(hidden.set()).isTrue();
+        assertThat(hidden.restricted()).isTrue();
+        assertThat(hidden.version()).isZero();
+        assertThat(setting(DUE, admin).set()).isFalse();
+        assertThat(setting(DUE, admin).restricted()).isTrue();
+        assertThat(setting(FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES, admin).restricted())
+                .as("個人情報の機能でない設定は従来どおり").isFalse();
+        assertThat(setting(RULE, privacyAdmin).value()).isEqualTo(PROCEDURE);
+        assertThat(setting(RULE, privacyAdmin).restricted()).isFalse();
+
+        FeatureEnablementQueryService.UnitDetail unit = queries.unit("NF07_DSAR", admin);
+        assertThat(unit.settings()).extracting(FeatureEnablementQueryService.SettingValueView::value).containsOnlyNulls();
+        assertThat(unit.settings()).extracting(FeatureEnablementQueryService.SettingValueView::set)
+                .containsExactlyInAnyOrder(false, false, true);
+        assertThat(unit.opened().reason()).isNull();
+        assertThat(unit.opened().restricted()).isTrue();
+        assertThat(queries.unit("NF07_DSAR", privacyAdmin).opened().reason()).isEqualTo("fixture");
+        assertThat(queries.unit("NF07_DSAR", privacyAdmin).settings())
+                .extracting(FeatureEnablementQueryService.SettingValueView::value).contains(PROCEDURE);
+        assertThat(queries.unit("NF03", admin).opened().reason()).as("個人情報の機能でない機能は従来どおり").isEqualTo("fixture");
+    }
+
+    @Test
+    void 個人情報の機能の履歴は個人情報の管理者でなければ値と理由を出さない() {
+        settingChanges.change(RULE, PROCEDURE, -1, REASON, true, privacyAdmin);
+        jdbc.update("INSERT INTO t_feature_enablement_event (tenant_id, subject_type, subject_key, event_type, reason, "
+                + "actor_type, actor_user_id, generation, occurred_at) VALUES ('default', 'FEATURE', 'NF07_RETENTION', 'OPENED', "
+                + "'保全の運用を始めるため', 'HUMAN', ?, 97, TIMESTAMP '2026-11-23 10:00:00')", privacyAdmin.userId());
+        jdbc.update("INSERT INTO t_feature_enablement_event (tenant_id, subject_type, subject_key, event_type, reason_code, "
+                + "actor_type, generation, occurred_at) VALUES ('default', 'FEATURE', 'NF07_RETENTION', 'AUTO_CLOSED', "
+                + "'journal.notConfigured', 'SYSTEM', 98, TIMESTAMP '2026-11-23 10:00:00')");
+
+        FeatureEnablementQueryService.EventView changed = event("CHANGED", admin);
+        assertThat(changed.subjectKey()).isEqualTo(RULE);
+        assertThat(changed.detail()).isNull();
+        assertThat(changed.reason()).isNull();
+        assertThat(changed.restricted()).isTrue();
+        assertThat(changed.actorUserId()).as("誰がいつ変えたかは見せる").isEqualTo(privacyAdmin.userId());
+        assertThat(event("OPENED", admin).reason()).isNull();
+        assertThat(event("OPENED", admin).restricted()).isTrue();
+        FeatureEnablementQueryService.EventView closed = event("AUTO_CLOSED", admin);
+        assertThat(closed.reasonKey()).as("閉じた理由の区分は全ての管理者に要る").isEqualTo("CONDITION");
+        assertThat(closed.restricted()).as("隠した内容が無ければ印を付けない").isFalse();
+
+        assertThat(event("CHANGED", privacyAdmin).detail()).contains(PROCEDURE);
+        assertThat(event("CHANGED", privacyAdmin).reason()).isEqualTo(REASON);
+        assertThat(event("CHANGED", privacyAdmin).restricted()).isFalse();
+        assertThat(event("OPENED", privacyAdmin).reason()).isEqualTo("保全の運用を始めるため");
+    }
+
+    private FeatureEnablementSettingChangeService.SettingView setting(String key, FeatureEnablementActor actor) {
+        return settingChanges.settings(actor).stream().filter(view -> view.key().equals(key)).findFirst().orElseThrow();
+    }
+
+    private FeatureEnablementQueryService.EventView event(String type, FeatureEnablementActor actor) {
+        return queries.events(1, 50, null, null, null, null, actor).records().stream()
+                .filter(view -> view.eventType().equals(type)).findFirst().orElseThrow();
     }
 
     @Test
