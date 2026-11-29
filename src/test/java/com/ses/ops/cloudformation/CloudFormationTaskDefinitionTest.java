@@ -34,8 +34,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>展開した JSON は {@code target/cloudformation-rendered} に書き出す。既存の照合 script
  * （{@code validate-task-definition.ps1}・{@code validate-migrator-task-definition.ps1}）に通すのは
- * {@code scripts/release/validate-rendered-task-definitions.ps1}（CI の job {@code cloudformation-guard}）で、この試験は script を
- * 動かさない。</p>
+ * {@code scripts/release/validate-rendered-task-definitions.ps1}（CI の job {@code cloudformation-guard}。fast-test が書き出した
+ * JSON を artifact で受け取る）で、この試験は script を動かさない。</p>
  */
 class CloudFormationTaskDefinitionTest {
 

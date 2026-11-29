@@ -51,7 +51,7 @@ public final class CfnFixtures {
         Map<String, String> parameters = common();
         parameters.put("Phase", "Bootstrap");
         parameters.put("BootstrapClientCidr", "203.0.113.10/32");
-        parameters.put("BootstrapExpiresAt", inHours(12));
+        parameters.put("BootstrapExpiresAt", inHours(20));
         return parameters;
     }
 

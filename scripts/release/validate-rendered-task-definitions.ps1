@@ -2,8 +2,8 @@
 # Runs the task definition validators on the task definitions that CloudFormationTaskDefinitionTest renders from
 # infra/aws/cloudformation/30-app.yaml (no AWS API calls). Render them first:
 #   mvn -B test "-Dtest=CloudFormationTaskDefinitionTest"
-# It writes target/cloudformation-rendered/index.json and one JSON per parameter set. The first-start definitions carry a
-# deadline 12 hours ahead of the test run, so validate them on the same day.
+# It writes target/cloudformation-rendered/index.json and one JSON per parameter set (CI passes them from the fast-test job). The
+# first-start definitions carry a deadline 20 hours ahead of the test run, so validate them before that.
 #
 # Run it with Windows PowerShell 5.1, or PowerShell 7.5 or later (validate-task-definition.ps1 needs it for the deadline).
 # Exit code 0 = every definition passed, 1 = one failed or nothing was validated.
