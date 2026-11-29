@@ -71,7 +71,7 @@
 
 | # | 環境変数（property） | 用途 | 形式・条件 | secret | 出処 |
 |---|---|---|---|---|---|
-| 5 | `OIDC_TENANT_ID`（`app.security.oidc.tenant-id`） | OIDC login・外部identity・MFA・sessionの照合tenant | `default`（SRE-1） | × | `application.yml`、`ProductionSecurityConfigurationValidator.validate` |
+| 5 | `OIDC_TENANT_ID`（`app.security.oidc.tenant-id`） | OIDC login・外部identity・MFA・session・local loginの照合tenant | `default`（SRE-1）。bootstrap中の起動（§4.2）では、初期管理者 `admin` の `sys_user.tenant_id`（V163 の既定 `default`）と一致しなければ起動しない（一致しない利用者は、local loginを照合の前に拒否するため） | × | `application.yml`、`ProductionSecurityConfigurationValidator.validate`・`validateBootstrap` |
 | 6〜10 | `OIDC_ISSUER_URI`・`OIDC_AUTHORIZATION_URI`・`OIDC_TOKEN_URI`・`OIDC_JWK_SET_URI`・`OIDC_USER_INFO_URI` | IdPの固定metadata（5項目）。IdPが返す多要素の保証の値（`amr`／`acr`）の確認は表の下の注記（**未取得**） | どれもHTTPS、hostがあり、userinfo（`user:pass@`）を含まない | × | `application-prod.yml`、同 `validateOidcMetadata`・`validateHttpsUri` |
 | 11 | `OIDC_CLIENT_ID` | OIDC client | 空でない | × | `application-prod.yml`、同 `validateOidcMetadata` |
 | 12 | `OIDC_CLIENT_SECRET` | 同上 | 空でない | 〇 | `application-prod.yml`、同 `validateOidcMetadata` |
@@ -87,7 +87,7 @@
 | `MFA_CURRENT_KEY_VERSION`（`app.security.mfa.current-key-version`） | 新しく登録する TOTP を暗号化する鍵の version | `v1`（既定）・`v2`・`v3`。`v2`・`v3` にするなら、その version の鍵も渡す | × | 同上 |
 
 - 手順: (1) 新しい鍵を `MFA_KEYRING_V2` として secret store から渡し、`MFA_CURRENT_KEY_VERSION=v2` にして配備する。(2) **`MFA_ENCRYPTION_KEY`（`v1`）は残す**: 登録済みの TOTP は登録した時の version の鍵で復号するため、外すとその利用者（break-glass 管理者を含む）の TOTP が検証できなくなる。(3) 全員が TOTP を登録し直し、`t_user_mfa.secret_key_version` に旧い version が残っていないことを確かめてから、旧い鍵を外す。ただし 13 の `MFA_ENCRYPTION_KEY` は §1.0 の必須項目（照合が名前の有無を見る）のため、外さずに新しい乱数へ替える。
-- 正規名 `APP_SECURITY_MFA_KEYRING_*` は使わない（照合が拒否する）。照合（`validate-task-definition.ps1`）は、`MFA_KEYRING_*` を environment に置くと FAIL、secrets なら通す。`SPRING_APPLICATION_JSON` での指定と、`MFA_CURRENT_KEY_VERSION=v2`／`v3` なのにその version の鍵の名前が無いことも FAIL にする。
+- 正規名 `APP_SECURITY_MFA_KEYRING_*` は使わない（照合が拒否する）。照合（`validate-task-definition.ps1`）は、`MFA_KEYRING_*` を environment に置くと FAIL、secrets なら通す。`SPRING_APPLICATION_JSON` での指定と、`MFA_CURRENT_KEY_VERSION=v2`／`v3` なのにその version の鍵の名前が無いこと、`MFA_CURRENT_KEY_VERSION` の前後の空白も FAIL にする（アプリは空白を除かない）。
 
 **IdP が返す多要素の保証の値（`amr`／`acr`）の確認**（上の OIDC の行に付く人の確認事項。Security・SRE。**未取得**）
 
@@ -196,7 +196,7 @@
 
 **設定してはいけない値**（設定すると起動しない）:
 - `SPRING_FLYWAY_ENABLED=true`（§4）。
-- `LOCAL_LOGIN_ENABLED=true`、`OIDC_ENABLED=false`、`BREAK_GLASS_LOGIN_ENABLED=false`、`OIDC_REQUIRE_MFA_ASSURANCE=false`、`MFA_ENABLED=false`、`MFA_REQUIRED_FOR_BREAK_GLASS=false`、`ALLOW_UNTRACKED_SESSIONS=true`、`PERSISTENT_SESSION_ENABLED=false`（`ProductionSecurityConfigurationValidator.validate`。`PERSISTENT_SESSION_ENABLED` は永続 session の失効の照合（パスワードの変更・利用者の無効化・MFA の reset・break-glass の終了）を全て無くすため、bootstrap の起動でも拒否する）。
+- `LOCAL_LOGIN_ENABLED=true`、`OIDC_ENABLED=false`、`BREAK_GLASS_LOGIN_ENABLED=false`、`OIDC_REQUIRE_MFA_ASSURANCE=false`、`MFA_ENABLED=false`、`MFA_REQUIRED_FOR_BREAK_GLASS=false`、`ALLOW_UNTRACKED_SESSIONS=true`、`PERSISTENT_SESSION_ENABLED=false`（`ProductionSecurityConfigurationValidator.validate`。`PERSISTENT_SESSION_ENABLED` は、与えるなら `true` だけ（照合は `no`・`off`・`0`・前後の空白も FAIL にする）。無効にすると永続 session の失効の照合（パスワードの変更・利用者の無効化・MFA の reset・break-glass の終了）が全て無くなるため、bootstrap の起動でも拒否する）。
 - 与えた MFA の輪番の鍵（`MFA_KEYRING_V2`・`MFA_KEYRING_V3`）を 32 文字未満にする、または `MFA_CURRENT_KEY_VERSION` の version の鍵が無い（同 `validateMfaKeyring`。上の「MFA の鍵の輪番」）。
 - `OIDC_ACCEPTED_MFA_AMR` と `OIDC_ACCEPTED_MFA_ACR` の両方を空（空白・カンマだけを含む）にする（bootstrap の起動を含む。任意の設定で、`OIDC_ACCEPTED_MFA_AMR` を設定しなければ既定値があるため該当しない。`ProductionSecurityConfigurationValidator`。上の「IdP が返す多要素の保証の値」）。
 - `OIDC_ACCEPTED_MFA_AMR` に `pwd`・`pin`・`kba`・`user`・`rba`・`geo`・`wia`、`OIDC_ACCEPTED_MFA_ACR` に `0` を入れる（多要素を意味しない値。大文字小文字と前後の空白を問わない。bootstrap の起動を含む。同 `rejectNonMultiFactor`）。
@@ -1603,6 +1603,8 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
 2. **パスワード変更が先**。全画面が `/password/change` へ、全APIが403（`パスワードの変更が必要です`）になる（`PasswordChangeEnforcementFilter`。通るのは変更画面・`PUT /api/profile/password`・logout・静的資源だけ）。現在のパスワード（初期パスワード）と新しいパスワード（8文字以上で英字と数字を含み、UTF-8で72バイト以内）を入力して保存する。
    - 変更に成功すると、同じ `admin` の他のsession（例: 別の端末で初期パスワードでloginしたsession）は失効する（D1 review P3-e。他sessionは次の要求で401になる）。
    - 「現在のパスワードが正しくありません」と表示された場合は、初期パスワードを他者が先に変えた疑いがある。作業を止めて§5.8へ進む。
+   - bootstrap sessionでのこの変更では、現在のパスワードの誤りを失敗回数に数えず、lockも見ない（打ち間違いで期限付きの初回作業を30分止めないため。入口はLBのアクセス元制限（§4.2）とbootstrapの期限で守る）。bootstrap以外のsessionの `PUT /api/profile/password` は、パスワードがloginに使える口座（break-glass・`admin`）では、誤りをloginと同じ失敗回数・lockに数える（5回で30分。lock中は正しくても同じ文言で拒否する）。OIDCだけの環境のOIDCの利用者は数えない。
+   - 「確認している間にパスワードが変更されました」（409）と表示された場合は、照合と更新の間に別の要求がパスワードを変えている。上と同じく他者の操作を疑い、作業を止めて§5.8へ進む。
 3. **次にMFA登録**。変更後は全画面が `/mfa/setup`（未登録）または `/mfa/challenge`（登録済み）へ、全APIが403（`MFA認証が必要です`）になる（`BootstrapSessionFilter`）。`/mfa/setup` でsecretを発行し、認証アプリへ登録して6桁コードで有効化する。表示されるrecovery codeを安全に保管する。
 4. 確認:
    ```sql
@@ -1634,6 +1636,7 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
 | 画面の静的資源・i18n | `/css/**`、`/js/**`（`/js/i18n.js` を含む）、`/lib/**`、`/img/**`、`/favicon.ico` |
 
 - `user.*` には、管理者の作成のほか、更新（他ユーザーのパスワード設定・role変更を含む）・状態変更・論理削除も含まれる。空DBではadmin以外のユーザーが居ないため許容しているが、bootstrap中は§5.0の口座の作成以外を行わない（監査で確認する。§5.6）。自分自身のrole変更・削除・無効化は既存の制御で拒否される。
+- **利用者管理（`PUT /api/users/{id}`）でパスワードを設定すると、その口座のパスワードがloginに使える場合（break-glass・`admin`。通常local loginを有効にした環境では全員）は、その口座の全てのsessionが失効する**。自分自身に設定した時は今のsession（bootstrap sessionを含む）も失効するため、bootstrapの `admin` のパスワードは利用者管理ではなく `/password/change` で変える（今のsessionだけが残る）。OIDCだけの利用者（§5.0のC〜E）のOIDCのsessionは失効しない。sessionを失効できない時は、パスワードも変えずに失敗する。
 - role別menuの全置換（`PUT /api/role-menus`）と権限groupの割当替え（`PUT /api/permission-groups/users/*`）は、bootstrap sessionでは403になる（D1 review P3-b）。管理者を作成するとroleの既定権限group（`role-admin`）がserver側で割り当たるため、bootstrapに権限の書込は要らない。
 - bootstrap sessionの要求は、書込（`BOOTSTRAP_WRITE_ATTEMPT`・`BOOTSTRAP_WRITE`）に加えて参照（`BOOTSTRAP_READ`）も監査に残る。
 - bootstrap sessionの印はbootstrap loginの本人（`admin` の `sys_user.id`）に結び付いており、同じブラウザで別の口座がloginすると、印・MFA検証済みの状態・初回変更要求は引き継がれない（D1 review P3-a）。それでも混乱を避けるため、OIDCでのlogin確認（§5.3の5・§5.4）はbootstrap sessionと別のブラウザ（またはprivate window）で行う。

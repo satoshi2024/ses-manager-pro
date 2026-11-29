@@ -372,6 +372,14 @@ try {
   # ---- persistent sessions and MFA key rotation (ENT-AUTH-A; deploy-runbook 1.0)
   Case 'PERSISTENT_SESSION_ENABLED=true' $SteadyOn 'PASS' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PERSISTENT_SESSION_ENABLED' 'true'; $td }
+  Case 'PERSISTENT_SESSION_ENABLED=TRUE (upper case)' $Initial 'PASS' {
+    $td = New-Initial; Set-Env (App $td) 'PERSISTENT_SESSION_ENABLED' 'TRUE'; $td }
+  foreach ($disabledSession in @('no', 'off', '0', 'No', 'false ', ' false', 'n', '', 'disabled')) {
+    Case "PERSISTENT_SESSION_ENABLED='$disabledSession'" $SteadyOn 'PERSISTENT_SESSION_ENABLED(=false stops the prod start| must be true when it is given)' {
+      $td = New-Steady 'true'; Set-Env (App $td) 'PERSISTENT_SESSION_ENABLED' $disabledSession; $td }
+  }
+  Case 'persistent_session_enabled=off in lower case' $Initial 'PERSISTENT_SESSION_ENABLED must be true when it is given' {
+    $td = New-Initial; Set-Env (App $td) 'persistent_session_enabled' 'off'; $td }
   Case 'PERSISTENT_SESSION_ENABLED=false at the first start' $Initial 'PERSISTENT_SESSION_ENABLED=false stops the prod start' {
     $td = New-Initial; Set-Env (App $td) 'PERSISTENT_SESSION_ENABLED' 'false'; $td }
   Case 'PERSISTENT_SESSION_ENABLED=FALSE after bootstrap (steady)' $SteadyOn 'PERSISTENT_SESSION_ENABLED=false stops the prod start' {
@@ -409,6 +417,12 @@ try {
     $td = New-Steady 'true'; $app = App $td; Add-Secret $app 'MFA_KEYRING_V2'; Set-Env $app 'MFA_CURRENT_KEY_VERSION' 'v4'; $td }
   Case 'MFA_CURRENT_KEY_VERSION=V2 (upper case)' $Initial 'MFA_CURRENT_KEY_VERSION must be v1, v2 or v3 with its key in secrets' {
     $td = New-Initial; $app = App $td; Add-Secret $app 'MFA_KEYRING_V2'; Set-Env $app 'MFA_CURRENT_KEY_VERSION' 'V2'; $td }
+  foreach ($spacedVersion in @(' v2', 'v2 ', ' ', ' v1')) {
+    Case "MFA_CURRENT_KEY_VERSION='$spacedVersion' (space around the value)" $SteadyOn 'MFA_CURRENT_KEY_VERSION must be v1, v2 or v3 with its key in secrets' {
+      $td = New-Steady 'true'; $app = App $td; Add-Secret $app 'MFA_KEYRING_V2'; Set-Env $app 'MFA_CURRENT_KEY_VERSION' $spacedVersion; $td }
+  }
+  Case 'MFA_CURRENT_KEY_VERSION empty (the default v1)' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'MFA_CURRENT_KEY_VERSION' ''; $td }
   Case 'MFA_CURRENT_KEY_VERSION from the secret store' $SteadyOn 'settings checked by value must be in environment' {
     $td = New-Steady 'true'; Add-Secret (App $td) 'MFA_CURRENT_KEY_VERSION'; $td }
 

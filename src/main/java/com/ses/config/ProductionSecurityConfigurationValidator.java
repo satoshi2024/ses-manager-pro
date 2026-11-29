@@ -376,7 +376,7 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
      *   <li>break-glass usernameは未設定であること（初期管理者のbootstrap loginがbreak-glass扱いになる衝突と、
      *       OIDCでMFAを登録する予定の管理者のsessionがincident未束縛として失効させられることを防ぐ。
      *       break-glass usernameはbootstrapを無効にする再起動で設定する）</li>
-     *   <li>bootstrap用の初期管理者が有効な管理者として存在すること</li>
+     *   <li>bootstrap用の初期管理者が、設定tenantの有効な管理者として存在すること</li>
      * </ul>
      * を要求する。
      */
@@ -392,6 +392,14 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
                 || !ADMIN_ROLE.equals(bootstrapUser.getRole()) || !Integer.valueOf(1).equals(bootstrapUser.getStatus())) {
             errors.add("bootstrap用の初期管理者(" + ProductionBootstrapMode.BOOTSTRAP_USERNAME
                     + ")が有効な管理者として存在しません");
+            return;
+        }
+        // local loginは設定tenantと違う利用者を照合の前に拒否する（CustomUserDetailsService）。bootstrapのloginは /login?error しか
+        // 出さず原因を辿れないため、起動時に検出する（tenant-idの未設定は別の検査でエラーにしている）。
+        String tenantId = trimmed(oidcProperties.getTenantId());
+        if (tenantId != null && !tenantId.equals(trimmed(bootstrapUser.getTenantId()))) {
+            errors.add("bootstrap用の初期管理者(" + ProductionBootstrapMode.BOOTSTRAP_USERNAME
+                    + ")のtenant_idがOIDC_TENANT_IDと一致しません（一致しない利用者はbootstrapでもloginできません）");
         }
     }
 

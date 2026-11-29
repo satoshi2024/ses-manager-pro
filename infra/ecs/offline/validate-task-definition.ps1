@@ -534,13 +534,18 @@ foreach ($name in $forbidden.Keys) {
 if (((EnvValues 'CLOUDSIGN_ENABLED') | ForEach-Object { $_.ToLowerInvariant() }) -contains 'true' -and $allNames -notcontains 'CLOUDSIGN_CLIENT_ID') {
   Fail 'CLOUDSIGN_ENABLED=true without CLOUDSIGN_CLIENT_ID stops the prod start (deploy-runbook 1.0)'
 }
+# Spring also binds no, off and 0 as false, so the only value accepted for the persistent sessions is true (any case, no space).
+$persistentSession = @($c.environment | Where-Object { (NameKey ([string]$_.name)) -eq 'PERSISTENTSESSIONENABLED' } | ForEach-Object { [string]$_.value })
+if (@($persistentSession | Where-Object { $_ -ne 'true' }).Count -gt 0) { Fail 'PERSISTENT_SESSION_ENABLED must be true when it is given: no, off, 0 and other values disable the persistent sessions or stop the prod start (deploy-runbook 1.0)' }
 Ok 'no value that deploy-runbook 1.0 forbids'
 
 # MFA key rotation (deploy-runbook 1.0): a current version other than v1 needs its own key, given only as MFA_KEYRING_V2 or
 # MFA_KEYRING_V3 from the secret store. v1 is MFA_ENCRYPTION_KEY, which is always required. The app refuses to start without
 # the key of the current version, so a version without a key name (v4, V2) stops the start as well.
 $mfaKeyNames = [ordered]@{ 'v1' = 'MFA_ENCRYPTION_KEY'; 'v2' = 'MFA_KEYRING_V2'; 'v3' = 'MFA_KEYRING_V3' }
-foreach ($mfaVersion in @(EnvValues 'MFA_CURRENT_KEY_VERSION' | Where-Object { $_ -ne '' })) {
+# The raw value is compared: the app does not trim it, so a space around it would name a version without a key.
+$mfaVersions = @($c.environment | Where-Object { (NameKey ([string]$_.name)) -eq 'MFACURRENTKEYVERSION' } | ForEach-Object { [string]$_.value })
+foreach ($mfaVersion in @($mfaVersions | Where-Object { $_ -ne '' })) {
   $mfaKeyName = $null
   foreach ($known in $mfaKeyNames.Keys) { if ($known -ceq $mfaVersion) { $mfaKeyName = $mfaKeyNames[$known] } }
   if ($null -eq $mfaKeyName -or $secretNames -cnotcontains $mfaKeyName) {
