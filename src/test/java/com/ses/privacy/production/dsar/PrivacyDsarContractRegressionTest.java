@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
@@ -79,8 +80,20 @@ class PrivacyDsarContractRegressionTest {
                     assertThat(e.getCode()).isEqualTo(409);
                     assertThat(e.getMessageKey()).isEqualTo("error.privacy.dsarDecisionChanged");
                 });
+        // 今の設定が別の値・未設定なら 409、同じ値なら通る（値の比較そのもの）
+        PrivacyDsarDecisions.Readiness same = readiness("D06-NF07-2026-0006");
+        assertThatCode(() -> PrivacyRequestService.requireSameIdentityRule(request, same)).doesNotThrowAnyException();
+        for (String changed : new String[]{"D06-NF07-2026-0007", "d06-nf07-2026-0006", null}) {
+            assertThatThrownBy(() -> PrivacyRequestService.requireSameIdentityRule(request, readiness(changed))).as("%s", changed)
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo(409);
+                        assertThat(e.getMessageKey()).isEqualTo("error.privacy.dsarDecisionChanged");
+                    });
+        }
         request.setIdentityRuleRef(null);
         assertThatThrownBy(() -> PrivacyRequestService.requireSameIdentityRule(request, null))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> PrivacyRequestService.requireSameIdentityRule(request, same))
                 .isInstanceOf(BusinessException.class);
     }
 
@@ -100,6 +113,10 @@ class PrivacyDsarContractRegressionTest {
         // 規則の Bean が無い今の本番は、基準の名称に関係なく全て要手動確認
         assertThat(redactor(null, "本人確認手順書 第3版").redact(DsarDeliveryClass.SELF, List.of(phone)).autoReleased())
                 .isEmpty();
+    }
+
+    private static PrivacyDsarDecisions.Readiness readiness(String identityRule) {
+        return new PrivacyDsarDecisions.Readiness(identityRule != null, List.of(), identityRule, 30);
     }
 
     private static PrivacyDsarScopeSnapshot.Snapshot snapshot(String identityRule) {

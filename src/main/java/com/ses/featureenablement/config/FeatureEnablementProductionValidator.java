@@ -91,9 +91,10 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
      *   <li>FE-B02: NF06 の取込元の許可（{@code IMPORT_ADMISSION_*} の6項目。名単は画面の設定へ移し、他は無くした）。行参照の鍵
      *       {@code IMPORT_ROW_REFERENCE_HMAC_KEY} は鍵として配備の設定に残る。</li>
      *   <li>FE-B03: NF02 顧客ポータルの公開範囲（画面で変える設定 {@code nf02-customer-portal.visible-since} へ移した。空の値も拒否する）。</li>
-     *   <li>FE-C05: NF07 の {@code PRIVACY_APPROVAL_*}（決定 ID の束縛・D-02・D-03・D-05 は署名の組と署名へ、失効の警告の日数は system 設定
-     *       {@code feature-enablement.expiry-warning-days} へ移した。review rb-fe-c P3-4）と、D-06 の {@code PRIVACY_DSAR_DUE_DAYS}・
-     *       {@code PRIVACY_DSAR_PACKAGE_MAX_AGE}（D-06 の構造化された値へ移した。§18 J-15）。</li>
+     *   <li>FE-C05・ENT-FE-C3: NF07 の {@code PRIVACY_APPROVAL_*}（決定 ID の束縛。署名ごと廃止した。失効の警告の日数は system 設定
+     *       {@code feature-enablement.expiry-warning-days}）と、本人請求の {@code PRIVACY_DSAR_DUE_DAYS}・
+     *       {@code PRIVACY_DSAR_PACKAGE_MAX_AGE}・{@code PRIVACY_DSAR_IDENTITY_RULE_REF}（画面で変える設定へ移した。黙って無視すると、設定した
+     *       つもりの値が効かないことに気付けない。ENT-FE-C3b の P3-10）。</li>
      *   <li>FE-D05: NF05 の決定 ID と approval digest（D-12 で廃止した。開いた時の接続の内容の指紋を開放状態の行に持つ）。許可する送信元・
      *       送信先の一覧（{@code allowed-client-cidrs}・{@code allowed-destinations}）は配備の設定に残すため含めない。</li>
      * </ul>
@@ -107,7 +108,8 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
                     "FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE", "app.features.nf02-customer-portal.visible-since")),
             new LegacySettingRule(Set.of(Feature.NF07_RETENTION, Feature.NF07_DSAR), List.of(
                     "PRIVACY_APPROVAL_", "PRIVACY_DSAR_DUE_DAYS", "PRIVACY_DSAR_PACKAGE_MAX_AGE",
-                    "privacy.approval.", "privacy.dsar.due-days", "privacy.dsar.package-max-age")),
+                    "PRIVACY_DSAR_IDENTITY_RULE_REF", "privacy.approval.", "privacy.dsar.due-days",
+                    "privacy.dsar.package-max-age", "privacy.dsar.identity-rule-ref")),
             new LegacySettingRule(Set.of(Feature.NF05_INBOUND), List.of(
                     "INTEGRATION_HUB_INBOUND_DECISION_ID", "INTEGRATION_HUB_INBOUND_APPROVAL_DIGEST",
                     "integration.hub.public-api.approval.decision-id",

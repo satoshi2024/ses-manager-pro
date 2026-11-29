@@ -645,7 +645,7 @@ integration:
 # ここの enabled・due-days・package-max-age・identity-rule-ref が効くのは property の源（dev・test）だけ。prod は DB の源で、NF07 の
 # 2つの開放単位（保持・保全、本人請求）を画面「機能の開放」で開閉し、期限日数・開示の保存期間・本人確認の手順書の名称は同じ画面の設定
 # から読む。prod の配備の設定に PRIVACY_RETENTION_ENABLED・PRIVACY_DSAR_ENABLED・PRIVACY_APPROVAL_*（廃止）・PRIVACY_DSAR_DUE_DAYS・
-# PRIVACY_DSAR_PACKAGE_MAX_AGE があると起動を中止する（FeatureEnablementProductionValidator）。
+# PRIVACY_DSAR_PACKAGE_MAX_AGE・PRIVACY_DSAR_IDENTITY_RULE_REF があると起動を中止する（FeatureEnablementProductionValidator）。
 # 開放の条件（privacy-admin の有効な管理者2名以上、privacy-admin 以外のgroupに privacy.* 系の許可行が無いこと、保持・保全は Journal の
 # appender、DSAR は上の3つの設定と F2 provider 1件以上）は PrivacyProductionConfigurationValidator が評価する。prod では満たさなくても
 # 起動は止めず、その開放単位だけを閉じる（手順: .kiro/specs/production-launch/feature-switches.md 4.7）。

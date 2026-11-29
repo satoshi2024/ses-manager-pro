@@ -133,7 +133,7 @@ class FeatureSwitchDefaultsTest {
                 java.nio.charset.StandardCharsets.UTF_8);
         assertThat(prodYml).contains("source: database").contains("allowed: ${FEATURE_ENABLEMENT_ALLOWED:true}");
         assertThat(prodYml).doesNotContain("${FEATURE_NF", "${PRIVACY_RETENTION_ENABLED", "${PRIVACY_DSAR_ENABLED",
-                "${PRIVACY_APPROVAL_", "${PRIVACY_DSAR_DUE_DAYS", "${PRIVACY_DSAR_PACKAGE_MAX_AGE",
+                "${PRIVACY_APPROVAL_", "${PRIVACY_DSAR_DUE_DAYS", "${PRIVACY_DSAR_PACKAGE_MAX_AGE", "${PRIVACY_DSAR_IDENTITY_RULE_REF",
                 "${IMPORT_ADMISSION_", "${INTEGRATION_HUB_PUBLIC_API_ENABLED",
                 "${INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED", "${INTEGRATION_HUB_INBOUND_DECISION_ID",
                 "${INTEGRATION_HUB_INBOUND_APPROVAL_DIGEST", "${INTEGRATION_HUB_OUTBOUND_DECISION_ID",
@@ -331,6 +331,16 @@ class FeatureSwitchDefaultsTest {
         assertThatThrownBy(() -> bindPrivacy(Map.of("PRIVACY_DSAR_PACKAGE_MAX_AGE", "3O"),
                 "application.yml"))
                 .as("期間として解釈できない値は起動を止める").isInstanceOf(BindException.class);
+    }
+
+    /** 本人確認の手順書の名称と版も既定値を持たず、dev・test の property の源だけに効く（ENT-FE-C3b の P3-13）。 */
+    @Test
+    void propertyの源では本人確認の手順書の名称は既定値を持たず変数で与えられる() throws IOException {
+        assertThat(bindPrivacy(Map.of(), "application.yml").getDsar().getIdentityRuleRef()).isNullOrEmpty();
+        assertThat(bindPrivacy(Map.of("PRIVACY_DSAR_IDENTITY_RULE_REF", "本人確認手順書 第3版"), "application.yml")
+                .getDsar().getIdentityRuleRef()).isEqualTo("本人確認手順書 第3版");
+        assertThat(bindPrivacy(Map.of(), "application.yml", "application-prod.yml").getDsar().getIdentityRuleRef())
+                .as("prod は既定値を持たない").isNullOrEmpty();
     }
 
     @Test
