@@ -32,15 +32,21 @@ import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
 import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
+import com.ses.privacy.production.retention.hold.PrivacyJournalStartupVerifier;
+import com.ses.service.SysUserService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.security.AdministratorContinuityGuard;
 import com.ses.service.security.PermissionGroupManagementService;
 import com.ses.test.InnoDbRecordLockWaits;
+import com.ses.test.MySQLContainer;
 import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -58,7 +64,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -76,6 +81,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
@@ -89,14 +95,16 @@ import static org.mockito.Mockito.when;
  * 確認（hold の解除の2つの claim・規則の登録者と有効化者・開示の作成者と承認者）は privacy-admin が2名以上いることを前提にするため、どちらの
  * 順でも「開いているのに2名未満」にならない。
  *
+ * <p>減らす操作は、権限 group の置換・停止・削除・role の変更（どれも管理者の継続性 guard の対象）を、保持・保全と本人請求の2つの機能で
+ * 確かめる（ENT-FE-C3b の P3-13。退社の完了は {@code PrivacyContinuityLockOrderMySqlTest}）。</p>
  * <ul>
- *   <li>開く操作が先: 減らす操作（権限 group の置換。管理者の継続性 guard）は世代の行の lock で開く操作の commit を待ち、開いた状態を読んで
- *       2名未満になる変更を拒否する（400）。</li>
+ *   <li>開く操作が先: 減らす操作は世代の行の lock で開く操作の commit を待ち、開いた状態を読んで 2名未満になる変更を拒否する（400）。</li>
  *   <li>減らす操作が先: 開く操作は世代の行の lock で待ち、減った人数を数えて開かない。</li>
  *   <li>同時: 何度繰り返しても「OPEN かつ 2名未満」にならず、deadlock も lock 待ちの timeout も起きない。</li>
  * </ul>
  * <p>評価器・継続性 guard が呼ぶ判定・開放状態の読取りは本番の実装（{@code PrivacyProductionConfigurationValidator}・
- * {@code PrivacyEnablementStateReader}）で、prod の判定だけを {@code isActive} の差替えで有効にする。本人請求（Journal に依らない）で確かめる。</p>
+ * {@code PrivacyEnablementStateReader}）で、prod の判定だけを {@code isActive} の差替えで有効にする。保持・保全の Journal の検査の結果は
+ * 差替えで AVAILABLE にする（Journal は本 test の対象外）。</p>
  */
 @SpringBootTest(properties = "app.feature-enablement.source=database")
 @ActiveProfiles("test")
@@ -130,6 +138,8 @@ class PrivacyAdministratorOpenRaceMySqlTest {
     private AdministratorContinuityGuard guard;
     @Autowired
     private PermissionGroupManagementService permissionGroups;
+    @Autowired
+    private SysUserService users;
     @Autowired
     private PrivacyProductionConfigurationValidator validator;
     @Autowired
@@ -186,6 +196,12 @@ class PrivacyAdministratorOpenRaceMySqlTest {
                     new PrivacyDsarSettingSource.Database(holder), oidc, permissionGroupMapper, userPermissionGroupMapper,
                     identityProviderMapper, registry);
             validator.setEnablementStateReader(reader);
+            PrivacyJournalStartupVerifier journal = mock(PrivacyJournalStartupVerifier.class);
+            PrivacyJournalStartupVerifier.Result available = new PrivacyJournalStartupVerifier.Result(
+                    PrivacyJournalStartupVerifier.Availability.AVAILABLE, List.of());
+            when(journal.reverify()).thenReturn(available);
+            when(journal.enablementResult()).thenReturn(available);
+            validator.setJournalVerifier(journal);
             return validator;
         }
 
@@ -242,9 +258,18 @@ class PrivacyAdministratorOpenRaceMySqlTest {
                 privacyAdminGroupId);
     }
 
-    @Test
-    void 開く操作が先なら減らす操作は世代の行で待ち開いた状態を読んで拒否する() throws Exception {
-        FeatureEnablementOpenCommand command = command();
+    /** privacy-admin を1名減らす操作。 */
+    enum Reduction { GROUP, STATUS, DELETE, ROLE }
+
+    static Stream<Arguments> reductions() {
+        return Stream.of(Feature.NF07_DSAR, Feature.NF07_RETENTION).flatMap(feature -> Stream.of(Reduction.values())
+                .map(reduction -> Arguments.of(feature, reduction)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("reductions")
+    void 開く操作が先なら減らす操作は世代の行で待ち開いた状態を読んで拒否する(Feature feature, Reduction reduction) throws Exception {
+        FeatureEnablementOpenCommand command = command(feature);
         CountDownLatch opened = new CountDownLatch(1);
         CountDownLatch commit = new CountDownLatch(1);
         AtomicLong openConnection = new AtomicLong();
@@ -252,14 +277,14 @@ class PrivacyAdministratorOpenRaceMySqlTest {
         try {
             Future<FeatureEnablementOpenResult> open = pool.submit(() -> readCommitted().execute(status -> {
                 openConnection.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
-                FeatureEnablementOpenResult result = opening.open(Feature.NF07_DSAR, command, opener);
+                FeatureEnablementOpenResult result = opening.open(feature, command, opener);
                 opened.countDown();
                 await(commit);
                 return result;
             }));
             assertThat(opened.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
             Future<?> reduce = pool.submit(() -> {
-                reduce();
+                reduce(reduction);
                 return null;
             });
             awaitWaitOnGeneration(openConnection.get(), reduce);
@@ -277,13 +302,14 @@ class PrivacyAdministratorOpenRaceMySqlTest {
             commit.countDown();
             shutdown(pool);
         }
-        assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("OPEN");
+        assertThat(fixture.state(feature)).isEqualTo("OPEN");
         assertThat(privacyAdministrators()).isEqualTo(2);
     }
 
-    @Test
-    void 減らす操作が先なら開く操作は世代の行で待ち減った人数を数えて開かない() throws Exception {
-        FeatureEnablementOpenCommand command = command();
+    @ParameterizedTest
+    @MethodSource("reductions")
+    void 減らす操作が先なら開く操作は世代の行で待ち減った人数を数えて開かない(Feature feature, Reduction reduction) throws Exception {
+        FeatureEnablementOpenCommand command = command(feature);
         CountDownLatch reduced = new CountDownLatch(1);
         CountDownLatch commit = new CountDownLatch(1);
         AtomicLong reduceConnection = new AtomicLong();
@@ -292,7 +318,7 @@ class PrivacyAdministratorOpenRaceMySqlTest {
             Future<?> reduce = pool.submit(() -> {
                 readCommitted().executeWithoutResult(status -> {
                     reduceConnection.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
-                    reduce();
+                    reduce(reduction);
                     reduced.countDown();
                     await(commit);
                 });
@@ -300,7 +326,7 @@ class PrivacyAdministratorOpenRaceMySqlTest {
             });
             assertThat(reduced.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
             Future<FeatureEnablementOpenResult> open = pool.submit(() -> readCommitted().execute(
-                    status -> opening.open(Feature.NF07_DSAR, command, opener)));
+                    status -> opening.open(feature, command, opener)));
             awaitWaitOnGeneration(reduceConnection.get(), open);
             commit.countDown();
 
@@ -311,10 +337,11 @@ class PrivacyAdministratorOpenRaceMySqlTest {
             commit.countDown();
             shutdown(pool);
         }
-        assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("CLOSED");
+        assertThat(fixture.state(feature)).isEqualTo("CLOSED");
         assertThat(privacyAdministrators()).isEqualTo(1);
-        assertThat(FeatureEnablementOpening.attempt(previews, opening, Feature.NF07_DSAR, opener).outcome())
-                .as("確かめ直しても開けない").isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+        // opening は proxy の無い実体なので、transaction の中で呼ぶ（本番は proxy の @Transactional）
+        assertThat(readCommitted().execute(status -> FeatureEnablementOpening.attempt(previews, opening, feature, opener))
+                .outcome()).as("確かめ直しても開けない").isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
     }
 
     @Test
@@ -325,10 +352,10 @@ class PrivacyAdministratorOpenRaceMySqlTest {
             jdbc.update("INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_by, deleted_flag) "
                     + "VALUES (?, ?, ?, 1, 0)", TENANT, leaving.userId(), privacyAdminGroupId);
             holder.reload();
-            FeatureEnablementOpenCommand command = command();
+            FeatureEnablementOpenCommand command = command(Feature.NF07_DSAR);
             List<Object> outcomes = race(() -> readCommitted().execute(
                     status -> opening.open(Feature.NF07_DSAR, command, opener)), () -> {
-                reduce();
+                reduce(Reduction.GROUP);
                 return "reduced";
             });
 
@@ -346,18 +373,27 @@ class PrivacyAdministratorOpenRaceMySqlTest {
         }
     }
 
-    private FeatureEnablementOpenCommand command() {
-        FeatureEnablementOpenPreviewService.Preview preview = previews.preview(Feature.NF07_DSAR, opener);
+    private FeatureEnablementOpenCommand command(Feature feature) {
+        FeatureEnablementOpenPreviewService.Preview preview = previews.preview(feature, opener);
         assertThat(preview.allowed()).as("並行の前は開ける: %s", preview.evaluation()).isTrue();
         return FeatureEnablementOpening.command(preview);
     }
 
-    /** privacy-admin の1名を、開く人が別の group へ移す（継続性 guard の対象の操作）。 */
-    private void reduce() {
+    /** privacy-admin の1名を、開く人が減らす（継続性 guard の対象の操作）。 */
+    private void reduce(Reduction reduction) {
         bind(opener);
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         try {
-            permissionGroups.replaceAssignments(leaving.userId(), Set.of(roleAdminGroupId),
-                    SecurityContextHolder.getContext().getAuthentication());
+            switch (reduction) {
+                case GROUP -> permissionGroups.replaceAssignments(leaving.userId(), Set.of(roleAdminGroupId), authentication);
+                case STATUS -> users.updateUserStatus(leaving.userId(), 0, authentication);
+                case DELETE -> users.deleteUser(leaving.userId(), authentication);
+                case ROLE -> {
+                    SysUser body = new SysUser();
+                    body.setRole("マネージャー");
+                    users.updateUser(leaving.userId(), body, authentication);
+                }
+            }
         } finally {
             SecurityContextHolder.clearContext();
             AccountingTenantContextHolder.clear();
@@ -403,7 +439,7 @@ class PrivacyAdministratorOpenRaceMySqlTest {
     private int privacyAdministrators() {
         return jdbc.queryForObject("SELECT COUNT(DISTINCT u.id) FROM t_user_permission_group g JOIN sys_user u ON u.id = "
                         + "g.user_id WHERE g.tenant_id = ? AND g.group_id = ? AND g.deleted_flag = 0 AND u.deleted_flag = 0 "
-                        + "AND u.status = 1", Integer.class, TENANT, privacyAdminGroupId);
+                        + "AND u.status = 1 AND u.role = '管理者'", Integer.class, TENANT, privacyAdminGroupId);
     }
 
     private FeatureEnablementActor privacyAdmin() {
