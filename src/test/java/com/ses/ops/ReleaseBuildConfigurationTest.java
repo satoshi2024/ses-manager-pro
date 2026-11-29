@@ -226,6 +226,9 @@ class ReleaseBuildConfigurationTest {
                 .contains("--mode=upgrade --from-version=").contains("jarSha256").contains("VERIFY_IDENTITY")
                 .contains("--log-bin-trust-function-creators=1").contains("no_secret").contains("JAVA_TOOL_OPTIONS")
                 .contains("JDK_JAVA_OPTIONS").contains("FLYWAY_LOCATIONS").contains("SPRING_PROFILES_ACTIVE").contains("LOADER_PATH")
+                .contains("次の変更を始めずに止めました").contains("expect_message '証明書の名前と違う host")
+                .contains("'通信の暗号化の検証に失敗しました'").contains("expect_message '信頼していない認証局の証明書'")
+                .contains("途中の初回の作成を更新で続ける").contains("作成済みの DB を削除させない").contains("--require-secure-transport=ON")
                 .contains("journal migrate").contains("image=\"" + com.ses.test.MySqlTestImages.DEFAULT_IMAGE + "\"");
     }
 
