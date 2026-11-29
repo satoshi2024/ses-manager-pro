@@ -167,7 +167,7 @@ public class IntegrationHubBootDecisionRecorder implements SmartLifecycle {
     /**
      * {@code OPEN_PENDING_RESTART} を {@code OPEN} にする。書けなければ自動閉鎖の書込み待ち（{@value #RESTART_NOT_APPLIED}）にし、定期の
      * 評価が理由を付けて {@code AUTO_CLOSED} を書き、閉鎖の hook が barrier を OFF に書き直す（この起動で barrier を QUARANTINING・ON に
-     * 進めたまま行が再起動待ちで残ると、次の起動が OFF の記録を満たせず再承認が要るため、理由の分かる閉鎖にする。review rb-fe-d P3-2）。
+     * 進めたまま行が再起動待ちで残ると、次の起動が OFF の記録を満たせず管理者の開き直しが要るため、理由の分かる閉鎖にする。review rb-fe-d P3-2）。
      */
     private String applyRestart(Feature feature, int readVersion) {
         try {

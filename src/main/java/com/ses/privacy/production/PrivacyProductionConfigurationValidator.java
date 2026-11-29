@@ -89,7 +89,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     private final Clock clock;
     /** Journal の起動時検査（保持・保全の開放の条件。無ければ評価できない）。 */
     private volatile PrivacyJournalStartupVerifier journalVerifier;
-    /** 継続性 guard が NF07 の開放状態・未決の申請を DB から読む部品（無ければ従来どおり常に判定する）。 */
+    /** 継続性 guard が NF07 の開放状態を DB から読む部品（無ければ従来どおり常に判定する）。 */
     private volatile PrivacyEnablementStateReader enablementStateReader;
 
     /** F2 provider の registry を持たない生成（DSAR を ON にすると {@code dsar.providersUnregistered} で止まる）。 */
@@ -285,7 +285,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     }
 
     /**
-     * 申請・承認の世代の行の lock の前に Journal を再検査する（間隔の下限は再検査の側が守る。lock の中の評価は最後の結果を読む。
+     * 開く操作の世代の行の lock の前に Journal を再検査する（間隔の下限は再検査の側が守る。lock の中の評価は最後の結果を読む。
      * review rb-fe-c P2-6）。保持・保全だけ。
      */
     @Override
@@ -298,7 +298,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
 
     /**
      * Journal の開放の条件の結果（appender の権限。requirements §6.11 の (e)）。外部への検査（再検査）は {@code remoteChecksAllowed}
-     * の評価（起動時・定期・画面の再評価。lock を持たない）だけで行い、申請・承認（lock の中）は {@link #refreshRemote} の後の最後の
+     * の評価（起動時・定期・画面の再評価。lock を持たない）だけで行い、開く操作（lock の中）は {@link #refreshRemote} の後の最後の
      * 結果を読む。
      */
     private List<FeatureConditionCheck> journalChecks(boolean remoteChecksAllowed) {
@@ -347,7 +347,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
      * （{@code validatePrivacyAdministrators}）で privacy-admin の有効な管理者を数える。
      *
      * <p>NF07 を DB の開放状態で管理する間（feature-enablement-console design §14。J-17）は、NF07 保持・保全か DSAR が開いている
-     * （{@code OPEN}）か未決の申請がある時だけ判定し、それ以外は {@link AdministratorConditionCheck#notEvaluated}（privacy-admin の人数は
+     * （{@code OPEN}）時だけ判定し、それ以外は {@link AdministratorConditionCheck#notEvaluated}（privacy-admin の人数は
      * 起動を止める条件ではなく NF07 の開放の条件になったため、閉じている間に人数を割っても NF07 が閉じたままになるだけ）。開放状態を
      * DB から読めなければ {@link AdministratorConditionCheck#unverifiable}（guard は利用者の管理の変更を全て拒否する）。NF07 を DB で
      * 管理していない間は、従来どおり開閉に関わらず判定する。</p>
@@ -370,7 +370,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
                     return List.of(AdministratorConditionCheck.unverifiable(privacyCondition, MIN_PRIVACY_ADMINISTRATORS));
                 }
                 default -> {
-                    // ACTIVE（開いている・未決の申請あり）と NOT_DATABASE_MANAGED は判定する
+                    // ACTIVE（開いている）と NOT_DATABASE_MANAGED は判定する
                 }
             }
         }
