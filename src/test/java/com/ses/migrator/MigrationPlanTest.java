@@ -1,0 +1,149 @@
+package com.ses.migrator;
+
+import com.ses.migrator.MigrationPlan.Entry;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationState;
+import org.flywaydb.core.api.configuration.FluentConfiguration;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** 更新の前の、適用の記録と製品の JAR の照合。判定と、Flyway の実際の照合（H2）の両方で確かめる。 */
+class MigrationPlanTest {
+
+    @TempDir
+    Path work;
+
+    // ---- 判定
+
+    @Test
+    void 記録が成功だけで続きだけが未適用なら通る() {
+        MigrationPlan plan = MigrationPlan.evaluate(List.of(success("1"), success("74.3"), success("203"),
+                entry("204", MigrationState.PENDING), entry("205.1", MigrationState.PENDING),
+                repeatable(MigrationState.SUCCESS), repeatable(MigrationState.OUTDATED), repeatable(MigrationState.SUPERSEDED),
+                repeatable(MigrationState.PENDING)), "203");
+
+        assertThat(plan.problems()).isEmpty();
+        assertThat(plan.current()).isEqualTo("203");
+        assertThat(plan.latest()).isEqualTo("205.1");
+        assertThat(plan.pending()).containsExactly("204", "205.1");
+    }
+
+    @Test
+    void 何も適用するものが無い更新も通る() {
+        MigrationPlan plan = MigrationPlan.evaluate(List.of(success("1"), success("203")), "203");
+
+        assertThat(plan.problems()).isEmpty();
+        assertThat(plan.pending()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MigrationState.class, names = {"SUCCESS", "PENDING"}, mode = EnumSource.Mode.EXCLUDE)
+    void 成功と未適用の外の状態の版は1件でも拒む(MigrationState state) {
+        assertThat(MigrationPlan.evaluate(List.of(success("1"), entry("2", state), success("203")), "203").problems())
+                .as(state.name()).isNotEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MigrationState.class, names = {"SUCCESS", "PENDING", "OUTDATED", "SUPERSEDED"}, mode = EnumSource.Mode.EXCLUDE)
+    void 繰返しの変更も想定の外の状態を拒む(MigrationState state) {
+        assertThat(MigrationPlan.evaluate(List.of(success("203"), repeatable(state)), "203").problems()).as(state.name()).isNotEmpty();
+    }
+
+    @Test
+    void 抜けと版の違いと空の記録と空のJARを拒む() {
+        assertThat(MigrationPlan.evaluate(List.of(success("1"), entry("2", MigrationState.PENDING), success("203")), "203").problems())
+                .as("適用済みの最新より前の未適用").isNotEmpty();
+        assertThat(MigrationPlan.evaluate(List.of(success("1"), success("203")), "202").problems())
+                .singleElement().asString().contains("--from-version").contains("203");
+        assertThat(MigrationPlan.evaluate(List.of(success("74.3")), "74.30").problems()).isNotEmpty();
+        assertThat(MigrationPlan.evaluate(List.of(entry("1", MigrationState.PENDING)), "1").problems())
+                .anyMatch(text -> text.contains("適用の記録がありません"));
+        assertThat(MigrationPlan.evaluate(List.of(), "1").problems()).isNotEmpty();
+        List<Entry> many = new ArrayList<>(List.of(success("203")));
+        for (int version = 1; version <= 30; version++) {
+            many.add(entry(String.valueOf(version), MigrationState.FAILED));
+        }
+        assertThat(MigrationPlan.evaluate(many, "203").problems()).hasSize(11).last().asString().isEqualTo("ほか 20 件");
+    }
+
+    // ---- Flyway の実際の照合（H2）
+
+    @Test
+    void 実際の記録と照合する() throws Exception {
+        Path artifact = location("artifact", Map.of("V1__a.sql", "CREATE TABLE a (id INT)", "V2__b.sql", "CREATE TABLE b (id INT)",
+                "R__view.sql", "SELECT 1"));
+        String url = "jdbc:h2:mem:migrator-plan-" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1";
+        flyway(url, artifact, false).migrate();
+
+        assertThat(MigrationPlan.read(flyway(url, artifact, true), "2").problems()).as("同じ JAR").isEmpty();
+        assertThat(MigrationPlan.read(flyway(url, artifact, true), "1").problems()).as("版の違い").isNotEmpty();
+
+        Path newer = location("newer", Map.of("V1__a.sql", "CREATE TABLE a (id INT)", "V2__b.sql", "CREATE TABLE b (id INT)",
+                "V3__c.sql", "CREATE TABLE c (id INT)", "R__view.sql", "SELECT 2"));
+        MigrationPlan next = MigrationPlan.read(flyway(url, newer, true), "2");
+        assertThat(next.problems()).as("続きの変更と、内容の変わった繰返しの変更").isEmpty();
+        assertThat(next.pending()).containsExactly("3");
+
+        Path changed = location("changed", Map.of("V1__a.sql", "CREATE TABLE a (id INT, x INT)", "V2__b.sql",
+                "CREATE TABLE b (id INT)", "R__view.sql", "SELECT 1"));
+        assertThat(MigrationPlan.read(flyway(url, changed, true), "2").problems()).as("適用済みの変更の内容の違い")
+                .singleElement().asString().contains("内容が、この製品の JAR と違います").contains("版 1");
+
+        Path gap = location("gap", Map.of("V1__a.sql", "CREATE TABLE a (id INT)", "V1_5__gap.sql", "CREATE TABLE g (id INT)",
+                "V2__b.sql", "CREATE TABLE b (id INT)", "R__view.sql", "SELECT 1"));
+        assertThat(MigrationPlan.read(flyway(url, gap, true), "2").problems()).as("抜け").isNotEmpty();
+
+        Path older = location("older", Map.of("V1__a.sql", "CREATE TABLE a (id INT)", "R__view.sql", "SELECT 1"));
+        assertThat(MigrationPlan.read(flyway(url, older, true), "2").problems()).as("DB が JAR より新しい")
+                .anyMatch(text -> text.contains("この製品の JAR に無い変更"));
+
+        Path broken = location("broken", Map.of("V1__a.sql", "CREATE TABLE a (id INT)", "V2__b.sql", "CREATE TABLE b (id INT)",
+                "V3__bad.sql", "CREATE TABL x (id INT)", "R__view.sql", "SELECT 1"));
+        try {
+            flyway(url, broken, false).migrate();
+        } catch (RuntimeException expected) {
+            assertThat(SafeFailure.failedScript(expected)).isEqualTo("V3__bad.sql");
+            assertThat(SafeFailure.describe(expected)).doesNotContain("TABL x");
+        }
+        assertThat(MigrationPlan.read(flyway(url, newer, true), "2").problems()).as("失敗の記録")
+                .anyMatch(text -> text.startsWith("失敗した変更の記録が残っています（版 3）"));
+    }
+
+    private Path location(String name, Map<String, String> scripts) throws IOException {
+        Path directory = Files.createDirectories(work.resolve(name));
+        for (Map.Entry<String, String> script : scripts.entrySet()) {
+            Files.writeString(directory.resolve(script.getKey()), script.getValue() + ";\n");
+        }
+        return directory;
+    }
+
+    private static Flyway flyway(String url, Path location, boolean inspection) {
+        FluentConfiguration configuration = Flyway.configure().dataSource(url, "sa", "")
+                .locations("filesystem:" + location);
+        return (inspection ? configuration.ignoreMigrationPatterns("*:pending") : configuration).load();
+    }
+
+    private static Entry success(String version) {
+        return entry(version, MigrationState.SUCCESS);
+    }
+
+    private static Entry entry(String version, MigrationState state) {
+        return new Entry(version, state, "V" + version + "__x.sql");
+    }
+
+    private static Entry repeatable(MigrationState state) {
+        return new Entry(null, state, "R__x.sql");
+    }
+}

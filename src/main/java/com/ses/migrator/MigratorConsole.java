@@ -1,7 +1,5 @@
 package com.ses.migrator;
 
-import java.io.FileDescriptor;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -24,7 +22,7 @@ final class MigratorConsole {
 
     /** process の stdout・stderr をこの出力に替える。 */
     static MigratorConsole install(SecretRedactor redactor) {
-        MigratorConsole console = new MigratorConsole(new FileOutputStream(FileDescriptor.out), redactor);
+        MigratorConsole console = new MigratorConsole(System.out, redactor);
         System.setOut(console.out);
         System.setErr(console.out);
         return console;

@@ -24,8 +24,8 @@ final class MigratorEvidence {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final ZoneId ZONE = ZoneId.of("Asia/Tokyo");
 
-    /** 検査の結果。{@code ok} が {@code null} は記録だけ（合否を問わない）。 */
-    record Check(String group, String title, Boolean ok, String observed) {
+    /** 検査の結果。{@code ok} が {@code null} は記録だけ（合否を問わない）。{@code fix} は不合格の時の直し方。 */
+    record Check(String group, String title, Boolean ok, String observed, String fix) {
     }
 
     private final Clock clock;
@@ -74,12 +74,16 @@ final class MigratorEvidence {
     }
 
     void check(String group, String title, boolean ok, String observed) {
-        checks.add(new Check(group, title, ok, observed));
+        check(group, title, ok, observed, null);
+    }
+
+    void check(String group, String title, boolean ok, String observed, String fix) {
+        checks.add(new Check(group, title, ok, observed, ok ? null : fix));
     }
 
     /** 合否を問わない記録。 */
     void observe(String group, String title, String observed) {
-        checks.add(new Check(group, title, null, observed));
+        checks.add(new Check(group, title, null, observed, null));
     }
 
     List<Check> failedChecks() {
@@ -130,6 +134,9 @@ final class MigratorEvidence {
         map.put("title", check.title());
         map.put("ok", check.ok());
         map.put("observed", check.observed());
+        if (check.fix() != null) {
+            map.put("fix", check.fix());
+        }
         return map;
     }
 

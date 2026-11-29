@@ -1,0 +1,118 @@
+package com.ses.migrator;
+
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.ErrorCode;
+import org.flywaydb.core.api.MigrationInfo;
+import org.flywaydb.core.api.MigrationState;
+import org.flywaydb.core.api.MigrationVersion;
+import org.flywaydb.core.api.output.ValidateOutput;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * {@code upgrade} の前の、DB の適用の記録と製品の JAR の変更の照合。適用の記録が成功だけで、{@code --from-version} が実際の最新と一致し、
+ * これから適用する変更が続きだけ（抜け・余分・内容の違いが無い）の時だけ通す。
+ *
+ * @param current  適用済みの最新の版（無ければ {@code null}）
+ * @param latest   製品の JAR の最新の版（無ければ {@code null}）
+ * @param pending  これから適用する版（昇順）
+ * @param problems 通さない理由（空なら通す）
+ */
+record MigrationPlan(String current, String latest, List<String> pending, List<String> problems) {
+
+    private static final int MAX_LISTED = 10;
+
+    /** 照合に使う項目だけの写し（{@code version} は Repeatable では {@code null}）。 */
+    record Entry(String version, MigrationState state, String script) {
+    }
+
+    static MigrationPlan read(Flyway inspection, String fromVersion) {
+        List<Entry> entries = Arrays.stream(inspection.info().all()).map(MigrationPlan::entry).toList();
+        MigrationPlan plan = evaluate(entries, fromVersion);
+        List<String> problems = new ArrayList<>(plan.problems());
+        for (ValidateOutput invalid : inspection.validateWithResult().invalidMigrations) {
+            ErrorCode code = invalid.errorDetails == null ? null : invalid.errorDetails.errorCode;
+            // Repeatable の未適用・内容の変更は、適用の対象（初期管理者の hash を変えた時を含む）なので照合の失敗にしない
+            if (code == ErrorCode.OUTDATED_REPEATABLE_MIGRATION
+                    || code == ErrorCode.RESOLVED_REPEATABLE_MIGRATION_NOT_APPLIED) {
+                continue;
+            }
+            String version = invalid.version == null || invalid.version.isEmpty() ? "" : "（版 " + invalid.version + "）";
+            problems.add("適用済みの変更の内容が、この製品の JAR と違います" + version);
+        }
+        return new MigrationPlan(plan.current(), plan.latest(), plan.pending(), limit(problems));
+    }
+
+    private static Entry entry(MigrationInfo info) {
+        return new Entry(info.getVersion() == null ? null : info.getVersion().getVersion(), info.getState(), info.getScript());
+    }
+
+    static MigrationPlan evaluate(List<Entry> entries, String fromVersion) {
+        List<String> problems = new ArrayList<>();
+        List<MigrationVersion> pending = new ArrayList<>();
+        MigrationVersion current = null;
+        MigrationVersion latest = null;
+        for (Entry entry : entries) {
+            MigrationState state = entry.state();
+            if (state.isFailed()) {
+                problems.add("失敗した変更の記録が残っています" + label(entry));
+                continue;
+            }
+            if (entry.version() == null) {
+                switch (state) {
+                    case SUCCESS, OUTDATED, SUPERSEDED, PENDING -> {
+                        // 適用済み、またはこれから適用し直すもの
+                    }
+                    case MISSING_SUCCESS, FUTURE_SUCCESS ->
+                            problems.add("この製品の JAR に無い変更が適用されています" + label(entry));
+                    default -> problems.add("適用の記録の状態が想定と違います" + label(entry));
+                }
+                continue;
+            }
+            MigrationVersion version = MigrationVersion.fromVersion(entry.version());
+            if (state.isResolved() && (latest == null || version.compareTo(latest) > 0)) {
+                latest = version;
+            }
+            switch (state) {
+                case SUCCESS -> current = current == null || version.compareTo(current) > 0 ? version : current;
+                case PENDING -> pending.add(version);
+                case IGNORED -> problems.add("適用済みの最新より前に、適用されていない変更（抜け）があります" + label(entry));
+                case MISSING_SUCCESS, FUTURE_SUCCESS ->
+                        problems.add("この製品の JAR に無い変更が適用されています（DB がより新しい版で更新されている等）" + label(entry));
+                default -> problems.add("適用の記録の状態が想定と違います" + label(entry));
+            }
+        }
+        if (current == null) {
+            problems.add("適用の記録がありません（更新ではなく初回の作成の対象です）");
+        } else {
+            MigrationVersion applied = current;
+            if (pending.stream().anyMatch(version -> version.compareTo(applied) <= 0)) {
+                problems.add("適用済みの最新より前の変更が未適用です");
+            }
+            if (fromVersion != null && MigrationVersion.fromVersion(fromVersion).compareTo(current) != 0) {
+                problems.add("--from-version が DB の最新の版（" + current.getVersion() + "）と違います。接続先と、今の版を確かめてください");
+            }
+        }
+        if (latest == null) {
+            problems.add("製品の JAR に変更がありません（JAR が壊れています）");
+        }
+        pending.sort(null);
+        return new MigrationPlan(current == null ? null : current.getVersion(), latest == null ? null : latest.getVersion(),
+                pending.stream().map(MigrationVersion::getVersion).toList(), limit(problems));
+    }
+
+    private static List<String> limit(List<String> problems) {
+        if (problems.size() <= MAX_LISTED) {
+            return List.copyOf(problems);
+        }
+        List<String> listed = new ArrayList<>(problems.subList(0, MAX_LISTED));
+        listed.add("ほか " + (problems.size() - MAX_LISTED) + " 件");
+        return List.copyOf(listed);
+    }
+
+    private static String label(Entry entry) {
+        return "（" + (entry.version() == null ? entry.script() : "版 " + entry.version()) + "）";
+    }
+}

@@ -274,7 +274,9 @@ class MigratorApplicationTest {
         Files.writeString(debugConfig, "<configuration><appender name=\"E\" class=\"ch.qos.logback.core.ConsoleAppender\">"
                 + "<target>System.err</target><encoder><pattern>CUSTOM %msg%n</pattern></encoder></appender>"
                 + "<root level=\"TRACE\"><appender-ref ref=\"E\"/></root></configuration>");
+        String secret = secret();
         MigratorProcess.Result result = new MigratorProcess(work.resolve("probe")).mainClass(MigratorLogProbe.class)
+                .env(MigratorEnvironment.PASSWORD, secret)
                 .jvm("-Dlogback.configurationFile=" + debugConfig.toUri())
                 .jvm("-Dlogging.level.root=TRACE").jvm("-Dlogging.level.org.flywaydb=TRACE")
                 .jvm("-Dorg.slf4j.simpleLogger.defaultLogLevel=trace")
@@ -282,7 +284,9 @@ class MigratorApplicationTest {
 
         assertThat(result.exitCode()).as(result.output()).isZero();
         assertThat(result.output()).contains("INFO  probe-info").contains("probe-flyway-info").contains("probe-error")
-                .doesNotContain("probe-debug", "probe-trace", "CUSTOM", "probe-stack-message", "\tat ");
+                .doesNotContain("probe-debug", "probe-trace", "CUSTOM", "probe-stack-message", "\tat ")
+                .contains("probe-log-secret *** end", "probe-out-secret *** end", "probe-err-secret *** end");
+        assertNoSecret(result.output(), secret);
     }
 
     @Test
