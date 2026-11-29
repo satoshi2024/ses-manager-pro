@@ -13,11 +13,20 @@ public interface PersistentSessionService {
     String SESSION_HASH_ATTRIBUTE = "SES_SESSION_HASH";
 
     /**
-     * loginの成立時に永続sessionを登録する（利用者行のlockの下）。
+     * loginの成立時に永続sessionを登録する（利用者行のlockの下）。本人の {@link SecondFactorPending} の印があれば「第二要素の前」として
+     * 登録し（印の期限で切れ、同時sessionの上限に数えない）、{@link #completeSecondFactor} で通常のsessionにする。
      *
      * @throws StaleLoginCredentialException パスワードの照合の後に、その利用者のパスワードが変わっていた場合
      */
     void register(HttpServletRequest request, Authentication authentication);
+
+    /**
+     * 第一要素だけで登録したsession（{@link SecondFactorPending} の印のあるlogin）を、第二要素が済んだsessionにする（利用者行のlockの下）。
+     * ここで初めて同時sessionの上限に数え、有効期間を通常の長さにする。
+     *
+     * @throws StaleLoginCredentialException 登録した行が失効・期限切れ・別の利用者のもの、または利用者が無効になっている場合
+     */
+    void completeSecondFactor(HttpServletRequest request, Authentication authentication);
 
     boolean validateAndTouch(HttpServletRequest request, Authentication authentication);
 

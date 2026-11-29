@@ -94,6 +94,10 @@ class LoginSuccessHandlerFailClosedTest {
         failures.put("mfa.isRequired", failure -> doThrow(failure).when(mfaService).isRequired(any()));
         for (String username : List.of("admin", "ops-user", "bg-operator")) {
             for (Map.Entry<String, Consumer<RuntimeException>> entry : failures.entrySet()) {
+                if (entry.getKey().equals("onLoginSuccess") && !username.equals("ops-user")) {
+                    // 第二要素が必須の主体は、第一要素の成功だけでは失敗回数を消さない（SecondFactorLoginServiceTest が完了の側を見る）
+                    continue;
+                }
                 assertFailsClosed(username + "/" + entry.getKey(), localLogin(username, 1), entry.getValue());
             }
         }
@@ -118,7 +122,7 @@ class LoginSuccessHandlerFailClosedTest {
         doThrow(revoke).when(persistentSessionService).revokeCurrent(any(), any(), any());
         MockHttpSession session = new MockHttpSession();
 
-        Throwable thrown = catchThrowable(() -> login(session, localLogin("admin", 1)));
+        Throwable thrown = catchThrowable(() -> login(session, localLogin("ops-user", 1)));
 
         assertThat(thrown).isSameAs(original);
         assertThat(session.isInvalid()).isTrue();
@@ -133,7 +137,7 @@ class LoginSuccessHandlerFailClosedTest {
         doThrow(new NoClassDefFoundError("revoke")).when(persistentSessionService).revokeCurrent(any(), any(), any());
         MockHttpSession session = new MockHttpSession();
 
-        assertThat(catchThrowable(() -> login(session, localLogin("admin", 1)))).isSameAs(original);
+        assertThat(catchThrowable(() -> login(session, localLogin("ops-user", 1)))).isSameAs(original);
         assertThat(session.isInvalid()).isTrue();
     }
 
@@ -142,7 +146,7 @@ class LoginSuccessHandlerFailClosedTest {
     void 取り消しを試みる時には認証は既に消えている() {
         MockHttpSession session = new MockHttpSession();
         MockHttpServletRequest request = request(session);
-        Authentication authentication = localLogin("admin", 1);
+        Authentication authentication = localLogin("ops-user", 1);
         saveContext(request, authentication);
         doThrow(new IllegalStateException("onLoginSuccess failed")).when(accountLockService).onLoginSuccess(anyString());
         boolean[] checked = new boolean[1];
@@ -214,6 +218,11 @@ class LoginSuccessHandlerFailClosedTest {
             assertThat(session.isInvalid()).isFalse();
             assertThat(contextRepository.loadDeferredContext(request).get().getAuthentication()).isSameAs(entry.getValue());
             verify(persistentSessionService, never()).revokeCurrent(any(), any(), any());
+            boolean secondFactorFirst = entry.getKey().equals("/password/change") || entry.getKey().equals("/mfa/setup");
+            // 第一要素の成功だけで失敗回数を消さない（第二要素の必須の主体）。それ以外と OIDC は従来どおり消す
+            verify(accountLockService, secondFactorFirst ? never() : org.mockito.Mockito.times(1)).onLoginSuccess(anyString());
+            assertThat(session.getAttribute(com.ses.service.security.SecondFactorPending.SESSION_ATTRIBUTE) != null)
+                    .as(entry.getKey()).isEqualTo(secondFactorFirst);
             if (entry.getKey().equals("/password/change")) {
                 assertThat(session.getAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE)).isEqualTo(Boolean.TRUE);
                 assertThat(session.getAttribute(PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE))

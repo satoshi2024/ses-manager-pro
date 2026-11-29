@@ -59,14 +59,21 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void recordFailure(Long userId, HttpServletRequest request) {
+    public LocalDateTime recordFailure(Long userId, HttpServletRequest request) {
         LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime userWideLock = null;
+        boolean userWide = true;
         for (Scope scope : scopes(request)) {
-            recordFailure(userId, scope, now);
+            LocalDateTime lockedUntil = recordFailure(userId, scope, now);
+            // 先頭は session・送信元を問わない、本人全体の scope
+            userWideLock = userWide ? lockedUntil : userWideLock;
+            userWide = false;
         }
+        return userWideLock;
     }
 
-    private void recordFailure(Long userId, Scope scope, LocalDateTime now) {
+    /** @return この失敗で止めた期限（止めていなければ null） */
+    private LocalDateTime recordFailure(Long userId, Scope scope, LocalDateTime now) {
         MfaAttemptGuard guard = select(userId, scope);
         if (guard == null) {
             guard = new MfaAttemptGuard();
@@ -85,7 +92,7 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
                 // 同一scopeの並行失敗は回数を過少計上せず、安全側で一時拒否する。
                 throw BusinessException.of(429, "error.mfa.rateLimited");
             }
-            return;
+            return guard.getLockedUntil();
         }
         boolean newWindow = guard.getWindowStartedAt() == null
                 || !guard.getWindowStartedAt().plusSeconds(properties.getAttemptWindowSeconds()).isAfter(now);
@@ -96,6 +103,7 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
             guard.setLockedUntil(now.plusSeconds(properties.getLockSeconds()));
         }
         mapper.updateById(guard);
+        return failed >= properties.getMaxAttempts() ? guard.getLockedUntil() : null;
     }
 
     @Override

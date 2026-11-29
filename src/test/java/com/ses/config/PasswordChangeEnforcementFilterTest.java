@@ -79,13 +79,61 @@ class PasswordChangeEnforcementFilterTest {
     void 遮断属性が無いsessionや未認証は通す() throws Exception {
         authenticate();
         assertPassed(run("GET", "/dashboard", new MockHttpSession()));
-        assertPassed(run("GET", "/dashboard", null));
 
         SecurityContextHolder.clearContext();
         assertPassed(run("GET", "/dashboard", requiredSession()));
         SecurityContextHolder.getContext().setAuthentication(new AnonymousAuthenticationToken(
                 "key", "anonymous", List.of(new SimpleGrantedAuthority("ROLE_ANONYMOUS"))));
         assertPassed(run("GET", "/dashboard", requiredSession()));
+    }
+
+    /** ENT-AUTH-D A2（A3 review N2）: 認証を読んだ後にsessionが破棄された要求は、判定できないものとして拒む。 */
+    @Test
+    void 認証があるのにsessionが無い要求は401にする() throws Exception {
+        authenticate();
+        assertThat(run("GET", "/api/engineers", null).getStatus()).isEqualTo(401);
+        authenticate();
+        assertThat(run("GET", "/dashboard", null).getRedirectedUrl()).isEqualTo("/login?sessionExpired");
+        // 対照: 静的資源はsessionの値で判定しない
+        authenticate();
+        assertPassed(run("GET", "/css/common.css", null));
+    }
+
+    /** ENT-AUTH-D A2: 印を立てる前（loginの完了の途中）でも、login時に読んだ変更要求のある主体は変更の入口だけを通す。 */
+    @Test
+    void 印が無くても変更要求のあるlocalの主体は止まり変更済みの主体とOIDCの主体は通る() throws Exception {
+        authenticateLocal(1);
+        assertThat(run("GET", "/api/engineers", new MockHttpSession()).getStatus()).isEqualTo(403);
+        authenticateLocal(1);
+        assertPassed(run("PUT", "/api/profile/password", new MockHttpSession()));
+        authenticateLocal(0);
+        assertPassed(run("GET", "/api/engineers", new MockHttpSession()));
+
+        com.ses.entity.SysUser user = localUser(1);
+        var authorities = List.of(new SimpleGrantedAuthority("ROLE_管理者"));
+        var idToken = org.springframework.security.oauth2.core.oidc.OidcIdToken.withTokenValue("t").subject("s")
+                .issuer("https://idp.invalid/t").issuedAt(java.time.Instant.now())
+                .expiresAt(java.time.Instant.now().plusSeconds(60)).build();
+        OidcLoginUser oidc = new OidcLoginUser(user,
+                new org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser(authorities, idToken), authorities);
+        SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken(oidc, authorities, "oidc"));
+        assertPassed(run("GET", "/api/engineers", new MockHttpSession()));
+    }
+
+    private static com.ses.entity.SysUser localUser(int passwordChangeRequired) {
+        com.ses.entity.SysUser user = new com.ses.entity.SysUser();
+        user.setId(7L);
+        user.setUsername("local-user");
+        user.setTenantId("default");
+        user.setPasswordChangeRequired(passwordChangeRequired);
+        return user;
+    }
+
+    private void authenticateLocal(int passwordChangeRequired) {
+        var authorities = List.of(new SimpleGrantedAuthority("ROLE_管理者"));
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                new LoginUser(localUser(passwordChangeRequired), authorities, "default"), null, authorities));
     }
 
     private void authenticate() {

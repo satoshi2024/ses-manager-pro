@@ -1,0 +1,130 @@
+package com.ses.config;
+
+import com.ses.service.security.AccountLockService;
+import com.ses.service.security.AuthenticationMetrics;
+import com.ses.entity.SysUser;
+import com.ses.mapper.SysUserMapper;
+import com.ses.service.security.impl.AccountLockServiceImpl;
+import io.micrometer.core.instrument.Meter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tag;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.InternalAuthenticationServiceException;
+import org.springframework.security.authentication.LockedException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.Clock;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/** ENT-AUTH-D E: login と第二要素の metric。tag は種類の code だけで、利用者名・ID を持たない。 */
+class AuthenticationMetricsTest {
+
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    private final AuthenticationMetrics metrics = new AuthenticationMetrics(provider(registry));
+
+    @Test
+    void loginの失敗は種類ごとに数え利用者名をtagに載せない() throws Exception {
+        LoginFailureHandler handler = new LoginFailureHandler(mock(AccountLockService.class));
+        ReflectionTestUtils.setField(handler, "authenticationMetrics", metrics);
+        for (AuthenticationException failure : List.of(new BadCredentialsException("x"), new LockedException("x"),
+                new InternalAuthenticationServiceException("x", new LocalLoginDisabledException()))) {
+            MockHttpServletRequest request = new MockHttpServletRequest("POST", "/login");
+            request.addParameter("username", "secret-user-name");
+            handler.onAuthenticationFailure(request, new MockHttpServletResponse(), failure);
+        }
+        assertThat(count("ses.auth.login.failures", "reason", "bad_credentials")).isEqualTo(1);
+        assertThat(count("ses.auth.login.failures", "reason", "locked")).isEqualTo(1);
+        assertThat(count("ses.auth.login.failures", "reason", "refused")).isEqualTo(1);
+        assertNoPersonalTags();
+    }
+
+    @Test
+    void lockした時だけ数える() {
+        SysUserMapper mapper = mock(SysUserMapper.class);
+        SysUser user = new SysUser();
+        user.setId(987654L);
+        user.setFailedCount(AccountLockService.MAX_FAILED - 2);
+        when(mapper.selectByUsernameForUpdate(anyString())).thenReturn(user);
+        AccountLockServiceImpl service = new AccountLockServiceImpl(mapper, Clock.systemDefaultZone());
+        service.setAuthenticationMetrics(metrics);
+        service.onLoginFailure("secret-user-name");
+        assertThat(registry.find("ses.auth.locks").counter()).isNull();
+        user.setFailedCount(AccountLockService.MAX_FAILED - 1);
+        service.onLoginFailure("secret-user-name");
+        assertThat(count("ses.auth.locks", "kind", "password")).isEqualTo(1);
+        assertNoPersonalTags();
+    }
+
+    @Test
+    void 第二要素の失敗とlockと回復コードの使用を数える() {
+        for (AuthenticationMetrics.SecondFactorOperation operation : AuthenticationMetrics.SecondFactorOperation.values()) {
+            metrics.secondFactorFailed(operation);
+        }
+        metrics.locked(AuthenticationMetrics.LockKind.SECOND_FACTOR);
+        metrics.recoveryCodeUsed();
+        assertThat(count("ses.auth.second.factor.failures", "operation", "verify")).isEqualTo(1);
+        assertThat(count("ses.auth.second.factor.failures", "operation", "enable")).isEqualTo(1);
+        assertThat(count("ses.auth.second.factor.failures", "operation", "step_up")).isEqualTo(1);
+        assertThat(count("ses.auth.locks", "kind", "second_factor")).isEqualTo(1);
+        assertThat(registry.counter("ses.auth.recovery.code.used").count()).isEqualTo(1);
+        assertNoPersonalTags();
+    }
+
+    @Test
+    void registryの無いcontextでは何もしない() {
+        AuthenticationMetrics without = new AuthenticationMetrics(provider(null));
+        without.loginFailed(AuthenticationMetrics.LoginFailure.LOCKED);
+        without.locked(AuthenticationMetrics.LockKind.PASSWORD);
+        without.secondFactorFailed(AuthenticationMetrics.SecondFactorOperation.VERIFY);
+        without.recoveryCodeUsed();
+        assertThat(registry.getMeters()).isEmpty();
+    }
+
+    /** runbook の監視の表に、この class の全ての metric の名前がある。 */
+    @Test
+    void 全てのmetricの名前が運用の手順書にある() throws Exception {
+        String runbook = java.nio.file.Files.readString(
+                java.nio.file.Path.of(".kiro/specs/production-launch/deploy-runbook.md"));
+        assertThat(runbook).contains("ses.auth.login.failures").contains("ses.auth.locks")
+                .contains("ses.auth.second.factor.failures").contains("ses.auth.recovery.code.used");
+    }
+
+    private void assertNoPersonalTags() {
+        Map<String, Set<String>> allowed = Map.of(
+                "ses.auth.login.failures", Set.of("reason"), "ses.auth.locks", Set.of("kind"),
+                "ses.auth.second.factor.failures", Set.of("operation"), "ses.auth.recovery.code.used", Set.of());
+        for (Meter meter : registry.getMeters()) {
+            Set<String> keys = new TreeSet<>();
+            for (Tag tag : meter.getId().getTags()) {
+                keys.add(tag.getKey());
+                assertThat(tag.getValue()).matches("[a-z_]+").doesNotContain("secret");
+            }
+            assertThat(keys).as(meter.getId().getName()).isEqualTo(allowed.get(meter.getId().getName()));
+        }
+    }
+
+    private double count(String name, String tag, String value) {
+        return registry.counter(name, tag, value).count();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ObjectProvider<MeterRegistry> provider(MeterRegistry value) {
+        ObjectProvider<MeterRegistry> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+}

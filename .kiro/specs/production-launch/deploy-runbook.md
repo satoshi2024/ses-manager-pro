@@ -87,7 +87,7 @@
 | `MFA_KEYRING_V2`・`MFA_KEYRING_V3`（`app.security.mfa.keyring.v2`・`.v3`） | MFA secret の暗号鍵の次の version | 32文字以上で、開発用の既定値でない。空は「無い」と同じ | 〇 | `application.yml`・`application-prod.yml`、`ProductionSecurityConfigurationValidator.validateMfaKeyring`、`MfaServiceImpl` |
 | `MFA_CURRENT_KEY_VERSION`（`app.security.mfa.current-key-version`） | 新しく登録する TOTP を暗号化する鍵の version | `v1`（既定）・`v2`・`v3`。`v2`・`v3` にするなら、その version の鍵も渡す | × | 同上 |
 
-- 手順: (1) 新しい鍵を `MFA_KEYRING_V2` として secret store から渡し、`MFA_CURRENT_KEY_VERSION=v2` にして配備する。(2) **`MFA_ENCRYPTION_KEY`（`v1`）は残す**: 登録済みの TOTP は登録した時の version の鍵で復号するため、外すとその利用者（break-glass 管理者を含む）の TOTP が検証できなくなる。(3) 全員が TOTP を登録し直し、`t_user_mfa.secret_key_version` に旧い version が残っていないことを確かめてから、旧い鍵を外す。ただし 13 の `MFA_ENCRYPTION_KEY` は §1.0 の必須項目（照合が名前の有無を見る）のため、外さずに新しい乱数へ替える。
+- 手順: (1) 新しい鍵を `MFA_KEYRING_V2` として secret store から渡し、`MFA_CURRENT_KEY_VERSION=v2` にして配備する。(2) **`MFA_ENCRYPTION_KEY`（`v1`）は残す**: 登録済みの TOTP は登録した時の version の鍵で復号するため、外すとその利用者（break-glass 管理者を含む）の TOTP が検証できなくなる。(3) 登録済みの TOTP は、本人が確認コードの確認に成功した時に新しい鍵（と新しい形式 `a1:`）で書き直される（登録し直しは要らない）。`t_user_mfa.secret_key_version` に旧い version が残っていないこと（残る人は1回確認するか登録し直す）と、使っていない回復コード（`t_mfa_recovery_code.hash_key_version`、`used_at`・`revoked_at` が NULL）に旧い version が残っていないこと（残る人は「自分の安全の設定」で作り直す。鍵を外すとその回復コードは使えなくなる）を確かめてから、旧い鍵を外す。登録の途中（`pending_key_version`）は30分で無効になるので待てばよい。ただし 13 の `MFA_ENCRYPTION_KEY` は §1.0 の必須項目（照合が名前の有無を見る）のため、外さずに新しい乱数へ替える。
 - 正規名 `APP_SECURITY_MFA_KEYRING_*` は使わない（照合が拒否する）。照合（`validate-task-definition.ps1`）は、`MFA_KEYRING_*` を environment に置くと FAIL、secrets なら通す。`SPRING_APPLICATION_JSON` での指定と、`MFA_CURRENT_KEY_VERSION=v2`／`v3` なのにその version の鍵の名前が無いこと、`MFA_CURRENT_KEY_VERSION` の前後の空白も FAIL にする（アプリは空白を除かない）。
 
 **IdP が返す多要素の保証の値（`amr`／`acr`）の確認**（上の OIDC の行に付く人の確認事項。Security・SRE。**未取得**）
@@ -603,6 +603,7 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 | SRE-10 | **§1.0 の1〜26を全て設定する**（secretはsecret storeから）。freeeを使う場合（`FREEE_ENABLED=true`）は27〜30も設定する。あわせて初回の起動から全ての起動で同じ `INTEGRATION_HUB_BOUND_TENANT_ID`（雛形に入っている。単一 tenant では `OIDC_TENANT_ID` と同じ `default`）を設定する（§1.0「起動は止めないが運用で設定するもの」）。実際に使う IdP が多要素の時だけ返す `amr`／`acr` の値を Security と SRE が確かめ、許可値を決める（§1.0 の「IdP が返す多要素の保証の値」。**未取得**） | 1〜26 は1つでも欠けると初回起動が必ず失敗する。`INTEGRATION_HUB_BOUND_TENANT_ID` は欠けても app は起動するが、照合が FAIL にする（無い・形式の外の値・secrets への配置・正規名や `SPRING_APPLICATION_JSON` での指定。§1.0）。`OIDC_TENANT_ID` との一致は照合しないため、値を目で確かめる。登録する task definition を起動の前に `infra/ecs/offline/validate-task-definition.ps1 -Mode Actual` で照合する（§4） | 本書 §1.0、`infra/ecs/task-definition.prod.json` |
 | SRE-11 | **job実行環境（Maven・JDK・依存の取得経路）を決め、local repositoryを揃える** | 別の機械・別の `.m2` で job を動かすと、片方にだけ無い artifact で job が止まる。推奨は build と同じ機械・同じ `.m2`。要決定（§1.6 の4） | 本書 §1.5・§1.6 の4 |
 | SRE-12 | **CloudWatch Logs（`/ecs/ses-manager-prod`）の保持期間を、PITR で戻り得る binlog の保持期間以上にする**（**未取得**） | PITR の後は DB の履歴表が復旧点に戻るため、復旧点より後に取り消された署名や閉鎖された開放単位を外部ログの `FEATURE_ENABLEMENT_EVENT` から照合する（review P3-N4） | `ops/backup/runbooks/restore-cutover.md` §4.7、`.kiro/specs/feature-enablement-console/design.md` §13.1 |
+| SRE-13 | **login・lock・第二要素（認証アプリ）の監視とalert** | `GET /actuator/prometheus` の counter `ses.auth.login.failures`（tag `reason`＝`bad_credentials`/`locked`/`refused`）、`ses.auth.locks`（tag `kind`＝`password`/`second_factor`）、`ses.auth.second.factor.failures`（tag `operation`＝`verify`/`enable`/`step_up`）、`ses.auth.recovery.code.used` を採る（Prometheus の名前は `.` が `_` になり末尾に `_total` が付く。利用者名・ID・送信元は載せない）。alert の目安: `ses.auth.locks` の増加（`second_factor` はパスワードを知る者が確認コードを試している印）、`ses.auth.recovery.code.used` の1件以上（本人へアプリ内の通知も出る。心当たりを本人に確かめる）、`ses.auth.login.failures{reason="bad_credentials"}` の平常の数倍。誰の口座かは `t_audit_log`（`LOGIN_FAILURE`・`LOGIN_LOCKED`・`MFA_RECOVERY_CODE_USED`・`MFA_RESET_BY_ADMIN`・`MFA_RECOVERY_CODES_REISSUED`）で辿る | `AuthenticationMetrics`、`AuthenticationMetricsTest` |
 
 **DBA の前提**（番号は署名一覧の DBA-1〜DBA-6 と同じ）
 - **DBA-1**: migrator accountのtrigger権限は §1.2 にある。binlogが有効なときの `log_bin_trust_function_creators`・SUPER相当の扱いと、DEFINERとmigrator accountを残すことを含む。
@@ -1606,7 +1607,7 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
    - 「現在のパスワードが正しくありません」と表示された場合は、初期パスワードを他者が先に変えた疑いがある。作業を止めて§5.8へ進む。
    - bootstrap sessionでのこの変更では、現在のパスワードの誤りを失敗回数に数えず、lockも見ない（打ち間違いで期限付きの初回作業を30分止めないため。入口はLBのアクセス元制限（§4.2）とbootstrapの期限で守る）。bootstrap以外のsessionの `PUT /api/profile/password` は、パスワードがloginに使える口座（break-glass・`admin`）では、誤りをloginと同じ失敗回数・lockに数える（5回で30分。lock中は正しくても同じ文言で拒否する）。OIDCだけの環境のOIDCの利用者は数えない。
    - 「確認している間にパスワードが変更されました」（409）と表示された場合は、照合と更新の間に別の要求がパスワードを変えている。まず自分の二重送信（保存の連打・別タブ）でないことを確かめる（二重送信なら先の送信が成立しており、新しいパスワードでloginできる）。心当たりが無ければ、上と同じく他者の操作を疑い、作業を止めて§5.8へ進む。
-3. **次にMFA登録**。変更後は全画面が `/mfa/setup`（未登録）または `/mfa/challenge`（登録済み）へ、全APIが403（`MFA認証が必要です`）になる（`BootstrapSessionFilter`）。`/mfa/setup` でsecretを発行し、認証アプリへ登録して6桁コードで有効化する。表示されるrecovery codeを安全に保管する。
+3. **次にMFA登録**。変更後は全画面が `/mfa/setup`（未登録）または `/mfa/challenge`（登録済み）へ、全APIが403（`MFA認証が必要です`）になる（`BootstrapSessionFilter`）。`/mfa/setup`（認証アプリの登録）の手順どおりに、QRコードを認証アプリで読み（読めなければ4文字区切りのキーを手で入力し）、6桁の確認コードで登録する。最後に表示される回復コード10個を印刷か会社の定めた場所に保管し、「保管しました」に印を付けて完了する（もう表示できない）。**login から第二要素の完了までは10分**（パスワードの変更を含む）。過ぎたら login からやり直す（変更したパスワードはそのまま使える）。
 4. 確認:
    ```sql
    SELECT password_change_required FROM sys_user WHERE username = 'admin';                            -- 0
@@ -1632,7 +1633,7 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
 | 管理者の作成・状態変更（ユーザー管理画面） | `user.*`（`/user/list`、`/api/users/**`）、`GET /api/autocomplete/users` |
 | 権限group・role別menuの**参照だけ** | `permission.manage` のGET（`GET /api/permission-groups/**`、`GET /api/role-menus/**`） |
 | IdPと外部identity link | `identity-provider.*`（`/api/identity-providers`、`/api/identity-providers/{id}/external-identities`） |
-| MFA・本人session・logout | `/mfa/setup`、`/mfa/challenge`、`/api/security/mfa/{status,setup,enable,verify}`、`/api/security/sessions/**`、`POST /logout` |
+| MFA・本人session・logout | `/mfa/setup`、`/mfa/challenge`、`/security/settings`、`/api/security/mfa/{status,setup,enable,verify,recovery-codes}`、`/api/security/step-up`、`/api/security/sessions/**`、`POST /logout` |
 | パスワード変更 | `GET /password/change`、`PUT /api/profile/password` |
 | 画面の静的資源・i18n | `/css/**`、`/js/**`（`/js/i18n.js` を含む）、`/lib/**`、`/img/**`、`/favicon.ico` |
 
@@ -1765,7 +1766,7 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
     - 並行: ユーザー管理の各操作と権限groupの割当替えは、全tenantの未削除の管理者と対象ユーザーの `sys_user` 行を `(tenant_id, id)` の昇順でX lockしてから数える（READ_COMMITTED。NF01 lock rank 3 の昇順。実際のtransactionが READ_COMMITTED でない呼出しは、lock後の照会が古い値を読み得るため、確認できないとして409で拒否する）。2名の管理者が同時に別々の管理者を無効化しても、後の操作は先の操作のcommitを待ってから数え直すため、両方が通って人数を割ることはない。lockを待つ間に別の操作が管理者を増やして（role変更・作成）commitした場合は、lockしていない管理者が居るため409（`error.common.optimisticLock`）で止める。何も変わらないため、再度実行すればよい。lockはcommitまで保持するため、その間（本番だけ、通常は1回のユーザー管理の処理の間）、ほかの管理者のloginの記録（失敗回数・lockの更新、sessionの登録）、取込の書込み（`ImportMetadataAuthorizationService` が操作者である管理者の行をlockする）、管理者の行を外部キーで参照する書込みは、その行のlockの解放を待つ。要員の削除・退社案件の完了は、NF01のlock計画を変えないため、既にX lockしている連携ユーザーの行だけで数える（ユーザー管理の操作とは連携ユーザーの行で直列化されるが、この2つの経路どうしが同時に別々の管理者を無効化する競合は直列化しない。管理者が要員に連携されているのは誤設定の場合だけ）。
     - 拒否の監査: `t_audit_log.application_code = 'ADMIN_CONTINUITY_DENIED'`（`method = 'SECURITY'`、`uri` に操作名・対象のid・条件ごとの変更前後の人数と必要な人数）。rollbackの後に独立transactionで書く（best-effort。書けない場合はapp logのWARN `[admin-continuity]` だけが残る）。
     - 対象外（アプリからは止めない・止められない）: IdP側のaccountの停止、DBの直接変更、`m_permission_group`・`t_permission_group_action` の変更（アプリに書込みの入口が無い）。これらによる減少はアプリが拒否できないため、上の定期集計は続ける。
-    - **break-glass管理者のMFAのresetと再登録はguardの対象外**（`POST /api/security/mfa/{userId}/reset`・`/mfa/setup`）。§5.8の「TOTPの喪失」（recovery codeで検証して `/mfa/setup` で登録し直す、OIDC管理者がresetして本人がbreak-glass loginで登録し直す）と「break-glass保持者の交代」の案B（OIDC管理者がresetし、後任がbreak-glass loginで登録する）の手順が、resetと登録し直しを前提にするため。resetの後、または `/mfa/setup` で新しいsecretを発行した後（6桁コードで有効化するまでは登録済みとして数えない）、本人の再登録が終わるまでに再起動すると、起動時検査（`break-glass usernameはMFA enrollment完了済みでなければなりません`）で止まる。§5.8の手順の中では再起動せず、resetから再登録までを同じ作業枠で行う（止まった場合は§5.7の再開で登録する）。
+    - **break-glass管理者のMFAのresetと再登録はguardの対象外**（`POST /api/security/mfa/{userId}/reset`・`/mfa/setup`）。§5.8の「TOTPの喪失」（recovery codeで検証して `/mfa/setup` で登録し直す、OIDC管理者がresetして本人がbreak-glass loginで登録し直す）と「break-glass保持者の交代」の案B（OIDC管理者がresetし、後任がbreak-glass loginで登録する）の手順が、resetと登録し直しを前提にするため。`/mfa/setup` での登録し直しの途中は、6桁コードで確認するまで今の登録が残るため登録済みとして数える（ENT-AUTH-D）。resetの後、本人の再登録が終わるまでに再起動すると、起動時検査（`break-glass usernameはMFA enrollment完了済みでなければなりません`）で止まる。§5.8の手順の中では再起動せず、resetから再登録までを同じ作業枠で行う（止まった場合は§5.7の再開で登録する）。
 - **機能の開放における二人の承認の既知の限界と運用規則（Security が確認する。`feature-enablement-console` design §11.1、review P3-N10）**:
   - アプリと DB（CHECK・複合 FK）は「申請者と承認者（署名は登録者と確認者）が同じ `sys_user.id` であること」を拒否するが、次の 2 点は DB の制約だけでは防げない既知の残余リスクである: (1) 同じ自然人が 2 つの OIDC 口座を持つ場合（口座管理と IdP 側の統制に委ねる）、(2) 管理者の作成・role 付与・再有効化は管理者 1 名で行えるため、侵害された管理者口座が別の OIDC 口座に `管理者` role を与えて自分で承認する場合。
   - (2) の緩和として、利用者の作成・role 変更で新たに `管理者` になった時と、無効だった `管理者` を有効に戻した時は、有効な管理者全員へ通知を送る（`SysUserServiceImpl`）。運用では必ず **「承認（および署名・組の確認）の前に、直近に管理者の role を得た利用者が承認者・確認者でないことを確かめる（全ての管理者への通知と監査ログで確認する）」** を守る。
@@ -1778,8 +1779,13 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
   ```
 - **`BOOTSTRAP_REOPENED` とbootstrapのWARN logは再開の「試行」を示す**（D1 review N-4）。必須監査 `BOOTSTRAP_REOPENED` と WARN log（`[bootstrap] 完了済みのbootstrapを承認ticket ... で再開します`・`[bootstrap] 期限付きbootstrap modeが有効です（期限: ...）`）は `ProductionBootstrapMode` の初期化時（bean生成中）に出て、起動時schema guard（全singleton生成後）と `ProductionSecurityConfigurationValidator`（起動完了直前）はその後に動く。このため、ticketが正しくても後続の起動失敗（DBとartifactの不一致によるschema guardの停止、`BREAK_GLASS_USERNAMES` の空にし忘れによる validator の停止など）で、監査とlogだけが残りアプリは起動していないことがある。実際に再開したかは、同じ起動でreadinessがUPになり、起動失敗（`APPLICATION FAILED TO START`、schema guard・validatorの例外）が出ていないことで判断し、WARN logだけでは判断しない。アラートの扱い（承認済みticketが無ければsecurity incident）は変えない。拒否文言が `bootstrap再開の必須監査（BOOTSTRAP_REOPENED）を永続化できないため、bootstrap modeは起動しません` の場合は、真の原因（監査表とartifactのentityの列の不一致など）がcause chainにしか出ないため、先に§3.4の適用結果（`flyway_schema_history` とschema guardのlog）を確認する。
 - **`LOGIN_CREDENTIAL_CHANGED`**（監査。`AUTH`・`/login`・401・失敗）: パスワードの照合は一致したが、sessionを登録する前にそのパスワードが変わっていたため、成立させなかったlogin（応答は `/login?error`、失敗回数には数えない。A2）。古いパスワードを知る者のloginがパスワードの変更と競合した印なので、`admin`・break-glass名で出たらアラートの対象にし、変更した本人のものでなければsecurity incidentとして扱う。その直前に、同じloginの `BOOTSTRAP_LOGIN_SUCCESS` または `BREAK_GLASS_LOGIN_SUCCESS` が残る（sessionの登録より前に書く必須監査のため）。この2つは単独ではsessionの成立を示さない。
-- **永続sessionの失効理由 `LOGIN_ABORTED`**（`t_user_session.revoke_reason`）: loginの完了の途中（登録・失敗回数の消去・印の付与）で例外になり、sessionごと破棄したlogin（応答は500。A3）。app logに原因の例外が残る。DBの切替えや接続の枯渇以外で繰り返すなら調べる。
-- 監査（`t_audit_log`）に残るbootstrapのapplication code: `BOOTSTRAP_LOGIN_SUCCESS` / `BOOTSTRAP_LOGIN_FAILURE` / `BOOTSTRAP_LOGIN_LOCKED` / `BOOTSTRAP_LOGIN_EXPIRED`（期限切れ後のlogin拒否）/ `BOOTSTRAP_SESSION_EXPIRED`（期限切れsessionの失効）/ `BOOTSTRAP_SESSION_MISMATCH`（別の主体へ引き継がれた印の失効）/ `BOOTSTRAP_WRITE_ATTEMPT`・`BOOTSTRAP_WRITE`（bootstrap sessionの書込操作。実行前の必須監査と結果）/ `BOOTSTRAP_READ`（bootstrap sessionの参照）/ `BOOTSTRAP_SCOPE_DENIED`（入口外の要求）/ `BOOTSTRAP_MFA_ENABLED`・`BOOTSTRAP_MFA_VERIFIED` / `IDENTITY_PROVIDER_REGISTERED` / `BOOTSTRAP_COMPLETED`（完了marker）/ `BOOTSTRAP_COMPLETION_MARK_FAILED` / `BOOTSTRAP_REOPENED`（承認ticketでの再開）。起動時の監査（`BOOTSTRAP_COMPLETED` 等）は `method = 'STARTUP'`、`username` はNULLで、`uri` に `app.security.bootstrap;...` として詳細が入る。bootstrap終了後にSecurityが一覧を確認し、§5.0の口座の作成・link・MFA登録以外の操作が無いことを確かめる。
+- **永続sessionの失効理由 `LOGIN_ABORTED`**（`t_user_session.revoke_reason`）: loginの完了の途中（登録・失敗回数の消去・印の付与）で例外になり、sessionごと破棄したlogin（応答は500。A3）。app logに原因の例外が残る。DBの切替えや接続の枯渇以外で繰り返すなら調べる。`SECOND_FACTOR_ABORTED` は、第二要素の確認の後の処理（第二要素の前の行の完了・失敗回数の消去）の途中の失敗で破棄したもの（同じ扱い。ENT-AUTH-D）。
+  ```sql
+  SELECT s.revoked_at, s.revoke_reason, u.username FROM t_user_session s JOIN sys_user u ON u.id = s.user_id
+   WHERE s.revoke_reason IN ('LOGIN_ABORTED', 'SECOND_FACTOR_ABORTED') AND s.revoked_at >= ?   -- 前回確認時刻
+   ORDER BY s.revoked_at;
+  ```
+- 監査（`t_audit_log`）に残るbootstrapのapplication code: `BOOTSTRAP_LOGIN_SUCCESS` / `BOOTSTRAP_LOGIN_FAILURE` / `BOOTSTRAP_LOGIN_LOCKED` / `BOOTSTRAP_LOGIN_EXPIRED`（期限切れ後のlogin拒否）/ `BOOTSTRAP_SESSION_EXPIRED`（期限切れsessionの失効）/ `BOOTSTRAP_SESSION_MISMATCH`（別の主体へ引き継がれた印の失効）/ `BOOTSTRAP_SESSION_UNBOUND`（印の無いsessionでの初期管理者の要求の拒否。loginの完了の途中・破棄の途中と並んだ要求）/ `BOOTSTRAP_WRITE_ATTEMPT`・`BOOTSTRAP_WRITE`（bootstrap sessionの書込操作。実行前の必須監査と結果）/ `BOOTSTRAP_READ`（bootstrap sessionの参照）/ `BOOTSTRAP_SCOPE_DENIED`（入口外の要求）/ `BOOTSTRAP_MFA_ENABLED`・`BOOTSTRAP_MFA_VERIFIED` / `IDENTITY_PROVIDER_REGISTERED` / `BOOTSTRAP_COMPLETED`（完了marker）/ `BOOTSTRAP_COMPLETION_MARK_FAILED` / `BOOTSTRAP_REOPENED`（承認ticketでの再開）。起動時の監査（`BOOTSTRAP_COMPLETED` 等）は `method = 'STARTUP'`、`username` はNULLで、`uri` に `app.security.bootstrap;...` として詳細が入る。bootstrap終了後にSecurityが一覧を確認し、§5.0の口座の作成・link・MFA登録以外の操作が無いことを確かめる。
   ```sql
   SELECT created_at, username, method, uri, status, application_code FROM t_audit_log
    WHERE application_code LIKE 'BOOTSTRAP%' OR application_code IN ('IDENTITY_PROVIDER_REGISTERED', 'OIDC_BINDING_APPROVED')
@@ -1821,7 +1827,8 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
           failed_count = 0, locked_until = NULL WHERE username = 'admin';
    -- 対象ユーザー（admin等）のTOTP・未使用recovery code・永続sessionの解除（MfaService.resetと同じ内容）
    UPDATE t_user_mfa SET encrypted_totp_secret = NULL, secret_key_version = NULL, enabled_at = NULL,
-          last_used_step = NULL, updated_at = CURRENT_TIMESTAMP
+          last_used_step = NULL, pending_totp_secret = NULL, pending_key_version = NULL, pending_created_at = NULL,
+          updated_at = CURRENT_TIMESTAMP
     WHERE tenant_id = 'default' AND user_id = <対象のid> AND deleted_flag = 0;
    UPDATE t_mfa_recovery_code SET revoked_at = NOW(), updated_at = CURRENT_TIMESTAMP
     WHERE tenant_id = 'default' AND user_id = <対象のid> AND used_at IS NULL AND revoked_at IS NULL AND deleted_flag = 0;
@@ -1834,12 +1841,12 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
 4. 原因（初期パスワードの漏洩経路、LB制限の不備等）を調べて直してから、新しい期限で§5.1からやり直す。完了markerが書かれる前なら承認ticketは不要、書かれた後なら§5.7の承認が要る。
 
 **TOTPの喪失**:
-- recovery codeが有る: `/mfa/challenge` でrecovery codeを入力して検証し、`/mfa/setup` で登録し直す（新しいsecretとrecovery codeが発行される）。
+- recovery codeが有る: `/mfa/challenge` の「認証アプリを使えない場合」でrecovery codeを入力して検証し、**15分以内に** `/mfa/setup` で登録し直す（新しいsecretとrecovery codeが発行される）。recovery codeで入ったsessionは、登録し直した後も「回復コードで入った」ままで、回復コードの作り直し・修理権限（break-glass）などの権限の高い操作に使えない。登録し直したら一度logoutし、認証アプリで入り直す。
 - recovery codeも無い（bootstrap中）:
-  - OIDC管理者（C〜E）が既にloginできる場合: その管理者のsession（bootstrap sessionではない）のconsoleで `await SES.api.post('/api/security/mfa/<対象のsys_user.id>/reset', {})` を実行する（管理者だけが使える既存API。対象の全sessionも失効する）。その後、本人が登録し直す（Aはbootstrap loginから、BはOIDC sessionから）。
+  - OIDC管理者（C〜E）が既にloginできる場合: その管理者のsession（bootstrap sessionではない）で、ユーザー管理画面の対象の行の「認証アプリの登録を解除」を押し、起動条件への影響を確かめ、理由を入れて解除する（管理者だけ。理由は監査 `MFA_RESET_BY_ADMIN` に残り、本人と他の管理者全員へアプリ内の通知が出る。対象の全sessionも失効する）。その後、本人が登録し直す（Aはbootstrap loginから、BはOIDC sessionから）。
   - まだadminしか居ない場合: DBAが上の `t_user_mfa`・`t_mfa_recovery_code`・`t_user_session` のSQLでadminの登録を解除し、adminが再loginして `/mfa/setup` で登録し直す。
 - bootstrap終了後にbreak-glass管理者がTOTPとrecovery codeを両方失った場合: OIDC管理者が上のresetを行い、break-glass incident（起票C・承認D/E）を有効化して、本人がbreak-glass loginし `/mfa/setup` で登録し直す（未登録のbreak-glass loginはMFA登録へ進む既存の流れ）。再登録が済む前に再起動すると起動時検査（MFA enrollment完了済み）で止まるため、resetから再登録までを同じ作業枠で行う。止まった場合は§5.7の再開で登録する。
-- bootstrap終了後に、TOTPを登録済みのbreak-glassでないOIDC管理者（bootstrap中に登録した人、またはbreak-glassの指定から外れた人）のTOTPをresetする場合: **想定外の登録（§5.4の3で、AとB以外の登録が見つかった等）なら、resetより先に本節の「侵害の疑い」の手順で調べる**。想定どおりの登録なら、次のとおり。本人が自分のresetを実行しても403（`error.mfa.reauthenticationRequired`。自分のresetにはそのsessionでのTOTPの検証済みの印が要る）になり、印を立てる `/mfa/verify` もbreak-glass usernameだけのため403（`error.mfa.notRequired`）で、自分では進めない。**別の管理者が同じresetのAPI（`POST /api/security/mfa/<対象のsys_user.id>/reset`）を実行する**（対象の全sessionも失効する）。IdPのMFAの保証は、SESのTOTPを持っていることの代わりにはならない。
+- bootstrap終了後に、TOTPを登録済みのbreak-glassでないOIDC管理者（bootstrap中に登録した人、またはbreak-glassの指定から外れた人）のTOTPをresetする場合: **想定外の登録（§5.4の3で、AとB以外の登録が見つかった等）なら、resetより先に本節の「侵害の疑い」の手順で調べる**。想定どおりの登録なら、次のとおり。本人が自分のresetを実行しても403（`error.mfa.reauthenticationRequired`。自分のresetにはそのsessionでのTOTPの検証済みの印が要る）になり、印を立てる `/mfa/verify` もbreak-glass usernameだけのため403（`error.mfa.notRequired`）で、自分では進めない。**別の管理者が、ユーザー管理画面の「認証アプリの登録を解除」（`POST /api/security/mfa/<対象のsys_user.id>/reset`。理由が必須）を実行する**（対象の全sessionも失効する）。IdPのMFAの保証は、SESのTOTPを持っていることの代わりにはならない。
 
 **adminのlock（5回失敗で30分）**:
 - 30分待つ（JVMのタイムゾーンが固定されていること。§4）。
@@ -1857,12 +1864,12 @@ break-glass incidentは、起票者1名と、起票者以外の互いに異な�
   1. 通常運用中に、OIDC管理者（C〜E）のsessionで後任の口座（例 `bg-third`、role `管理者`）を作成する。初期パスワードはSecurityが生成して後任だけに渡す。続けて後任のIdPの `sub` で外部identity linkを登録・承認する（§5.3の4と同じAPI）。
   2. §5.7の承認flowでbootstrapを再開する（`BREAK_GLASS_USERNAMES` を空にする）。
   3. 後任がOIDCでログインし、`/mfa/setup` でTOTPを登録し、local passwordを本人が変更する（§5.4の1・2）。
-  4. OIDC管理者のsessionで旧Bの口座を無効化し、`POST /api/security/mfa/<旧Bのsys_user.id>/reset` でTOTPとsessionを解除する。旧Bの外部identity linkは、DBAが上の `review_status = 'QUARANTINED'` のSQLで隔離する。
+  4. OIDC管理者のsessionで旧Bの口座を無効化し、ユーザー管理画面の「認証アプリの登録を解除」でTOTPとsessionを解除する。旧Bの外部identity linkは、DBAが上の `review_status = 'QUARANTINED'` のSQLで隔離する。
   5. Securityが§5.4の3のSQLで、TOTPの登録者が `admin` と後任だけになったことを確かめる。
   6. `SECURITY_BOOTSTRAP_*` を外し、`BREAK_GLASS_USERNAMES=admin,bg-third`（§5.5の1のとおりDBの表記どおり）で再起動し、§5.5の3の完全な起動検査が通ることを確かめる。
   7. Securityが§5.6の監査SQLで、期間中の操作がticketの範囲と一致することを確かめてticketを閉じる。
 - **案B（同じ口座を後任へ引き継ぐ）**: 上の「bootstrap終了後にbreak-glass管理者がTOTPとrecovery codeを両方失った場合」と同じ経路を使う。
-  1. OIDC管理者のsessionで、ユーザー管理画面から旧Bの口座（`bg-second`）に新しいパスワード（Securityが生成し後任だけに渡す）を設定し、`POST /api/security/mfa/<id>/reset` でTOTPとsessionを解除する。
+  1. OIDC管理者のsessionで、ユーザー管理画面から旧Bの口座（`bg-second`）に新しいパスワード（Securityが生成し後任だけに渡す）を設定し、ユーザー管理画面の「認証アプリの登録を解除」でTOTPとsessionを解除する。
   2. 同じ作業枠でbreak-glass incident（起票C・承認D/E）を有効化し、後任がbreak-glass loginして `/mfa/setup` で登録し、local passwordを本人が変更する。resetから再登録までの間に再起動すると、起動時検査（MFA enrollment完了済み）で止まる。
   3. 注意: incidentの起票はIdP障害の確認（`idpOutageConfirmed`）を必須とする。IdP障害が無い交代でこの経路を使うのは手続上の例外であり、Owner/Securityが事前に認め、incidentの理由欄にその旨を記す。旧Bの外部identity linkが残る場合は案Aの4と同じく隔離する。
 

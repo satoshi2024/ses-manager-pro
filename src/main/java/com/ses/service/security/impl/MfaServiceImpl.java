@@ -13,33 +13,46 @@ import com.ses.entity.UserMfa;
 import com.ses.mapper.MfaRecoveryCodeMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserMfaMapper;
+import com.ses.service.AuditLogService;
+import com.ses.service.security.MfaOverview;
 import com.ses.service.security.MfaService;
+import com.ses.service.security.MfaVerification;
 import com.ses.service.security.PersistentSessionService;
-import lombok.RequiredArgsConstructor;
+import com.ses.service.security.SecurityNotifier;
+import com.ses.service.security.impl.MfaKeyMaterial.Encrypted;
+import com.ses.service.security.impl.MfaKeyMaterial.Purpose;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
+import java.security.MessageDigest;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 
-/** ローカルbreak-glassのTOTPとrecovery codeを管理する。 */
+/**
+ * local の認証アプリ（TOTP）と回復コード。
+ *
+ * <ul>
+ *   <li>登録（し直し）は pending に置き、新しい認証アプリの6桁を確かめた時だけ本番へ切り替える（途中で今の TOTP は使える。30分で無効）。</li>
+ *   <li>回復コードは登録・再発行の時に全て作り直し、使うと必須監査と本人への通知を残す（監査を書けなければ使わせない）。</li>
+ * </ul>
+ */
 @Service
-@RequiredArgsConstructor
 public class MfaServiceImpl implements MfaService {
 
-    private static final String AES_TRANSFORMATION = "AES/GCM/NoPadding";
-    private static final int GCM_TAG_BITS = 128;
+    /** 登録の途中の secret の有効な長さ。 */
+    static final Duration PENDING_LIFETIME = Duration.ofMinutes(30);
+    static final String RECOVERY_CODE_USED = "MFA_RECOVERY_CODE_USED";
+    private static final String LEGACY_RECOVERY_ALGORITHM = "SHA-256";
+    private static final String VERIFY_URI = "/api/security/mfa/verify";
 
     private final UserMfaMapper userMfaMapper;
     private final MfaRecoveryCodeMapper recoveryCodeMapper;
@@ -47,8 +60,26 @@ public class MfaServiceImpl implements MfaService {
     private final MfaSecurityProperties properties;
     private final OidcSecurityProperties oidcProperties;
     private final PersistentSessionService persistentSessionService;
+    private final AuditLogService auditLogService;
+    private final SecurityNotifier securityNotifier;
     private final Clock clock;
-    private final SecureRandom secureRandom = new SecureRandom();
+    private final MfaKeyMaterial keyMaterial;
+
+    public MfaServiceImpl(UserMfaMapper userMfaMapper, MfaRecoveryCodeMapper recoveryCodeMapper,
+                          SysUserMapper sysUserMapper, MfaSecurityProperties properties,
+                          OidcSecurityProperties oidcProperties, PersistentSessionService persistentSessionService,
+                          AuditLogService auditLogService, SecurityNotifier securityNotifier, Clock clock) {
+        this.userMfaMapper = userMfaMapper;
+        this.recoveryCodeMapper = recoveryCodeMapper;
+        this.sysUserMapper = sysUserMapper;
+        this.properties = properties;
+        this.oidcProperties = oidcProperties;
+        this.persistentSessionService = persistentSessionService;
+        this.auditLogService = auditLogService;
+        this.securityNotifier = securityNotifier;
+        this.clock = clock;
+        this.keyMaterial = new MfaKeyMaterial(properties);
+    }
 
     @Override
     public boolean isRequired(Authentication authentication) {
@@ -59,72 +90,99 @@ public class MfaServiceImpl implements MfaService {
 
     @Override
     public boolean isConfigured(Long userId) {
+        return isConfigured(findMfa(userId));
+    }
+
+    @Override
+    public MfaOverview overview(Long userId) {
         UserMfa mfa = findMfa(userId);
-        return mfa != null && mfa.getEnabledAt() != null && StringUtils.hasText(mfa.getEncryptedTotpSecret());
+        if (!isConfigured(mfa)) {
+            return new MfaOverview(false, null, 0, false);
+        }
+        return new MfaOverview(true, mfa.getEnabledAt(), recoveryCodeMapper.countAvailable(tenantId(), userId),
+                recoveryCodeMapper.countUsedSince(tenantId(), userId, mfa.getEnabledAt()) > 0);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public MfaSetupResponse setup(Long userId) {
-        requireActiveUser(userId);
+        SysUser user = requireActiveUser(userId);
         String secret = TotpUtil.generateSecret();
+        Encrypted pending = keyMaterial.encrypt(secret, tenantId(), userId, Purpose.PENDING);
+        LocalDateTime now = LocalDateTime.now(clock);
         UserMfa mfa = findMfa(userId);
-        String encrypted = encrypt(secret);
         if (mfa == null) {
             mfa = new UserMfa();
             mfa.setTenantId(tenantId());
             mfa.setUserId(userId);
-            mfa.setEncryptedTotpSecret(encrypted);
-            mfa.setSecretKeyVersion(currentKeyVersion());
-            userMfaMapper.insert(mfa);
+            mfa.setPendingTotpSecret(pending.value());
+            mfa.setPendingKeyVersion(pending.keyVersion());
+            mfa.setPendingCreatedAt(now);
+            try {
+                userMfaMapper.insert(mfa);
+            } catch (DuplicateKeyException e) {
+                // 同じ本人の登録が並んだ。後から来た方をやり直させる（どちらの QR を読んだか分からなくしない）
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
         } else {
-            userMfaMapper.prepareSetup(mfa.getId(), encrypted, currentKeyVersion());
+            userMfaMapper.savePending(mfa.getId(), pending.value(), pending.keyVersion(), now);
         }
-        recoveryCodeMapper.revokeAvailable(tenantId(), userId, LocalDateTime.now(clock));
-        SysUser user = sysUserMapper.selectById(userId);
-        String uri = otpauthUri(user.getUsername(), secret);
-        return new MfaSetupResponse(false, secret, uri, List.of());
+        return new MfaSetupResponse(false, secret, otpauthUri(user.getUsername(), secret), List.of());
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public MfaSetupResponse enable(Long userId, String code) {
         UserMfa mfa = findMfa(userId);
-        if (mfa == null || !StringUtils.hasText(mfa.getEncryptedTotpSecret())) {
+        if (mfa == null || !StringUtils.hasText(mfa.getPendingTotpSecret()) || mfa.getPendingCreatedAt() == null) {
             throw BusinessException.of("error.mfa.setupRequired");
         }
-        String secret = decrypt(mfa.getEncryptedTotpSecret());
-        long currentStep = currentStep();
-        long acceptedStep = matchingStep(secret, code, currentStep);
-        if (acceptedStep < 0 || userMfaMapper.advanceLastUsedStep(mfa.getId(), acceptedStep) != 1) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (!mfa.getPendingCreatedAt().plus(PENDING_LIFETIME).isAfter(now)) {
+            throw BusinessException.of("error.mfa.setupExpired");
+        }
+        String secret = keyMaterial.decrypt(mfa.getPendingTotpSecret(), tenantId(), userId, Purpose.PENDING);
+        long acceptedStep = matchingStep(secret, normalizeTotp(code), currentStep());
+        if (acceptedStep < 0) {
             throw BusinessException.of("error.mfa.invalidCode");
         }
-        userMfaMapper.enable(mfa.getId(), LocalDateTime.now(clock));
-        List<String> recoveryCodes = issueRecoveryCodes(userId);
-        return new MfaSetupResponse(true, null, null, recoveryCodes);
+        Encrypted active = keyMaterial.encrypt(secret, tenantId(), userId, Purpose.ACTIVE);
+        // 読んだ pending のままの時だけ切り替える（別の画面が先に切り替えた・作り直した登録を上書きしない）
+        if (userMfaMapper.activatePending(mfa.getId(), mfa.getPendingTotpSecret(), active.value(), active.keyVersion(),
+                now, acceptedStep) != 1) {
+            throw BusinessException.of("error.mfa.invalidCode");
+        }
+        return new MfaSetupResponse(true, null, null, issueRecoveryCodes(userId, now));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public boolean verify(Long userId, String code) {
+    public MfaVerification authenticate(Long userId, String code) {
         UserMfa mfa = findMfa(userId);
-        if (mfa == null || mfa.getEnabledAt() == null) {
-            return false;
+        if (!isConfigured(mfa) || !StringUtils.hasText(code)) {
+            return MfaVerification.REJECTED;
         }
-        String normalizedCode = normalizeCode(code);
-        String secret = decrypt(mfa.getEncryptedTotpSecret());
-        long currentStep = currentStep();
-        long acceptedStep = matchingStep(secret, normalizedCode, currentStep);
-        if (acceptedStep >= 0) {
-            return userMfaMapper.advanceLastUsedStep(mfa.getId(), acceptedStep) == 1;
+        TotpMatch match = matchTotp(mfa, userId, code);
+        if (match != TotpMatch.NO_MATCH) {
+            return match == TotpMatch.ACCEPTED ? MfaVerification.TOTP : MfaVerification.REJECTED;
         }
-        if (!StringUtils.hasText(normalizedCode)) {
-            return false;
+        return useRecoveryCode(userId, code) ? MfaVerification.RECOVERY_CODE : MfaVerification.REJECTED;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean verifyTotp(Long userId, String code) {
+        UserMfa mfa = findMfa(userId);
+        return isConfigured(mfa) && StringUtils.hasText(code) && matchTotp(mfa, userId, code) == TotpMatch.ACCEPTED;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public List<String> reissueRecoveryCodes(Long userId) {
+        if (!isConfigured(findMfa(userId))) {
+            throw BusinessException.of("error.mfa.setupRequired");
         }
-        MfaRecoveryCode recoveryCode = recoveryCodeMapper.selectAvailable(
-                tenantId(), userId, SecurityHashUtil.sha256(normalizedCode));
-        return recoveryCode != null
-                && recoveryCodeMapper.markUsed(recoveryCode.getId(), LocalDateTime.now(clock)) == 1;
+        return issueRecoveryCodes(userId, LocalDateTime.now(clock));
     }
 
     @Override
@@ -138,17 +196,86 @@ public class MfaServiceImpl implements MfaService {
         persistentSessionService.revokeAllForUser(userId, reason == null ? "MFA_RESET" : reason);
     }
 
-    private List<String> issueRecoveryCodes(Long userId) {
-        LocalDateTime now = LocalDateTime.now(clock);
+    private enum TotpMatch {
+        /** 一致し、この時間の区切りを使用済みにした。 */
+        ACCEPTED,
+        /** 一致したが、同じ時間の区切りを既に使った（使い回し）。 */
+        REPLAYED,
+        NO_MATCH
+    }
+
+    private TotpMatch matchTotp(UserMfa mfa, Long userId, String code) {
+        String secret = keyMaterial.decrypt(mfa.getEncryptedTotpSecret(), tenantId(), userId, Purpose.ACTIVE);
+        long acceptedStep = matchingStep(secret, normalizeTotp(code), currentStep());
+        if (acceptedStep < 0) {
+            return TotpMatch.NO_MATCH;
+        }
+        if (userMfaMapper.advanceLastUsedStep(mfa.getId(), acceptedStep) != 1) {
+            return TotpMatch.REPLAYED;
+        }
+        rewriteIfNeeded(mfa, userId, secret);
+        return TotpMatch.ACCEPTED;
+    }
+
+    /** 旧い形式・旧い鍵の暗号文を、今の形式・鍵で書き直す（読んだ値のままの時だけ。書けなくても検証の結果は変えない）。 */
+    private void rewriteIfNeeded(UserMfa mfa, Long userId, String secret) {
+        if (keyMaterial.needsRewrite(mfa.getEncryptedTotpSecret())) {
+            Encrypted rewritten = keyMaterial.encrypt(secret, tenantId(), userId, Purpose.ACTIVE);
+            userMfaMapper.rewriteSecret(mfa.getId(), mfa.getEncryptedTotpSecret(), rewritten.value(),
+                    rewritten.keyVersion());
+        }
+    }
+
+    private boolean useRecoveryCode(Long userId, String code) {
+        MfaRecoveryCode matched = null;
+        for (MfaRecoveryCode candidate : recoveryCodeMapper.selectAvailable(tenantId(), userId)) {
+            // 一致しても最後まで比べる（何番目の code かを時間で区別させない）
+            if (matches(candidate, userId, code) && matched == null) {
+                matched = candidate;
+            }
+        }
+        if (matched == null || recoveryCodeMapper.markUsed(matched.getId(), LocalDateTime.now(clock)) != 1) {
+            return false;
+        }
+        SysUser user = sysUserMapper.selectById(userId);
+        // 同じ transaction の必須監査。書けなければ使用も取り消す（使われたのに記録の無い code を作らない）
+        auditLogService.recordRequired(user == null ? null : user.getUsername(), "AUTH", VERIFY_URI, 200,
+                RECOVERY_CODE_USED, true);
+        securityNotifier.recoveryCodeUsed(userId, recoveryCodeMapper.countAvailable(tenantId(), userId), matched.getId());
+        return true;
+    }
+
+    private boolean matches(MfaRecoveryCode candidate, Long userId, String code) {
+        String expected = candidate.getCodeHash();
+        String actual;
+        if (StringUtils.hasText(candidate.getHashKeyVersion())) {
+            if (!MfaKeyMaterial.RECOVERY_CODE_ALGORITHM.equals(candidate.getHashAlgorithm())
+                    || !keyMaterial.hasKey(candidate.getHashKeyVersion())) {
+                return false;
+            }
+            actual = keyMaterial.recoveryCodeHash(candidate.getHashKeyVersion(), tenantId(), userId,
+                    normalizeRecoveryCode(code));
+        } else if (LEGACY_RECOVERY_ALGORITHM.equals(candidate.getHashAlgorithm())) {
+            actual = SecurityHashUtil.sha256(normalizeLegacyRecoveryCode(code));
+        } else {
+            return false;
+        }
+        return expected != null && MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),
+                actual.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private List<String> issueRecoveryCodes(Long userId, LocalDateTime now) {
         recoveryCodeMapper.revokeAvailable(tenantId(), userId, now);
+        String keyVersion = keyMaterial.currentKeyVersion();
         List<String> codes = new ArrayList<>();
         for (int i = 0; i < properties.getRecoveryCodeCount(); i++) {
-            String code = TotpUtil.randomRecoveryCode();
+            String code = TotpUtil.randomRecoveryCode80();
             MfaRecoveryCode entity = new MfaRecoveryCode();
             entity.setTenantId(tenantId());
             entity.setUserId(userId);
-            entity.setCodeHash(SecurityHashUtil.sha256(normalizeCode(code)));
-            entity.setHashAlgorithm("SHA-256");
+            entity.setCodeHash(keyMaterial.recoveryCodeHash(keyVersion, tenantId(), userId, normalizeRecoveryCode(code)));
+            entity.setHashAlgorithm(MfaKeyMaterial.RECOVERY_CODE_ALGORITHM);
+            entity.setHashKeyVersion(keyVersion);
             recoveryCodeMapper.insert(entity);
             codes.add(code);
         }
@@ -166,6 +293,10 @@ public class MfaServiceImpl implements MfaService {
             }
         }
         return -1;
+    }
+
+    private static boolean isConfigured(UserMfa mfa) {
+        return mfa != null && mfa.getEnabledAt() != null && StringUtils.hasText(mfa.getEncryptedTotpSecret());
     }
 
     private UserMfa findMfa(Long userId) {
@@ -190,59 +321,19 @@ public class MfaServiceImpl implements MfaService {
         return java.time.Instant.now(clock).getEpochSecond() / properties.getPeriodSeconds();
     }
 
-    private String normalizeCode(String code) {
-        return code == null ? null : code.trim().replace(" ", "").toUpperCase(java.util.Locale.ROOT);
+    /** 6桁の入力の空白を除く（認証アプリは「123 456」と表示する）。 */
+    private static String normalizeTotp(String code) {
+        return code == null ? null : code.replaceAll("[\\s\\u3000]", "");
     }
 
-    private String encrypt(String secret) {
-        try {
-            String keyVersion = currentKeyVersion();
-            byte[] iv = new byte[12];
-            secureRandom.nextBytes(iv);
-            Cipher cipher = Cipher.getInstance(AES_TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, key(keyVersion), new GCMParameterSpec(GCM_TAG_BITS, iv));
-            byte[] encrypted = cipher.doFinal(secret.getBytes(StandardCharsets.UTF_8));
-            return keyVersion + ":" + Base64.getUrlEncoder().withoutPadding().encodeToString(iv)
-                    + ":" + Base64.getUrlEncoder().withoutPadding().encodeToString(encrypted);
-        } catch (Exception e) {
-            throw new IllegalStateException("MFA secretの暗号化に失敗しました", e);
-        }
+    /** 回復コードは空白とハイフンを除いて大文字で比べる。 */
+    private static String normalizeRecoveryCode(String code) {
+        return code == null ? "" : code.replaceAll("[\\s\\u3000-]", "").toUpperCase(Locale.ROOT);
     }
 
-    private String decrypt(String value) {
-        try {
-            String[] parts = value.split(":", 3);
-            if (parts.length != 3 || !StringUtils.hasText(parts[0])) {
-                throw new IllegalArgumentException("MFA secretのkey versionが不正です");
-            }
-            Cipher cipher = Cipher.getInstance(AES_TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, key(parts[0]), new GCMParameterSpec(GCM_TAG_BITS,
-                    Base64.getUrlDecoder().decode(parts[1])));
-            return new String(cipher.doFinal(Base64.getUrlDecoder().decode(parts[2])), StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            throw new IllegalStateException("MFA secretの復号に失敗しました", e);
-        }
-    }
-
-    private SecretKeySpec key(String version) {
-        try {
-            String configured = properties.getKeyring() == null ? null : properties.getKeyring().get(version);
-            if (!StringUtils.hasText(configured) && "v1".equals(version)) {
-                configured = properties.getEncryptionKey();
-            }
-            if (!StringUtils.hasText(configured)) {
-                throw new IllegalArgumentException("MFA secretのkey versionが設定されていません");
-            }
-            byte[] bytes = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(configured.getBytes(StandardCharsets.UTF_8));
-            return new SecretKeySpec(bytes, "AES");
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256が利用できません", e);
-        }
-    }
-
-    private String currentKeyVersion() {
-        return StringUtils.hasText(properties.getCurrentKeyVersion()) ? properties.getCurrentKeyVersion() : "v1";
+    /** 旧い形式の code（{@code 1234-ABCDEF12}）の、登録した時と同じ正規化。 */
+    private static String normalizeLegacyRecoveryCode(String code) {
+        return code == null ? "" : code.trim().replace(" ", "").toUpperCase(Locale.ROOT);
     }
 
     private String otpauthUri(String username, String secret) {
@@ -253,7 +344,8 @@ public class MfaServiceImpl implements MfaService {
                 + "&period=" + properties.getPeriodSeconds();
     }
 
-    private String encode(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    /** URI の百分率の表記（空白は {@code %20}。form の {@code +} は認証アプリがそのまま表示する）。 */
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 }

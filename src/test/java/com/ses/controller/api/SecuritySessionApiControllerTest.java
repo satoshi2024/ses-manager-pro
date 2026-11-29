@@ -3,9 +3,31 @@ package com.ses.controller.api;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
 import com.ses.config.MfaEnforcementFilter;
+import com.ses.config.OidcLoginUser;
+import com.ses.config.SecondFactorLoginService;
+import com.ses.dto.security.MfaCodeRequest;
+import com.ses.dto.security.MfaEnrollmentResponse;
+import com.ses.dto.security.MfaResetRequest;
+import com.ses.dto.security.MfaSetupResponse;
 import com.ses.entity.SysUser;
+import com.ses.service.AuditLogService;
+import com.ses.service.security.AccountLockService;
+import com.ses.service.security.AdministratorMfaResetService;
+import com.ses.service.security.AuthenticationMetrics;
+import com.ses.service.security.MfaAttemptService;
+import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaService;
+import com.ses.service.security.MfaSessionEvidence;
+import com.ses.service.security.MfaVerification;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorPending;
+import com.ses.service.security.SecurityNotifier;
+import com.ses.service.security.StepUpRequiredException;
+import com.ses.service.security.StepUpService;
+import com.ses.service.security.impl.DefaultMfaRequirementPolicy;
+import com.ses.service.security.impl.SessionAuthenticationAssuranceResolver;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,46 +35,75 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class SecuritySessionApiControllerTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-29T01:00:00Z");
 
     @Mock
     private MfaService mfaService;
     @Mock
     private PersistentSessionService persistentSessionService;
     @Mock
-    private com.ses.service.security.MfaAttemptService mfaAttemptService;
+    private MfaAttemptService mfaAttemptService;
     @Mock
-    private com.ses.service.AuditLogService auditLogService;
+    private AuditLogService auditLogService;
+    @Mock
+    private AccountLockService accountLockService;
+    @Mock
+    private AdministratorMfaResetService administratorMfaResetService;
+    @Mock
+    private SecurityNotifier securityNotifier;
+    @Mock
+    private ObjectProvider<MeterRegistry> registries;
 
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     private SecuritySessionApiController controller;
     private MockHttpServletRequest request;
+    private MockHttpServletResponse response;
 
     @BeforeEach
     void setUp() {
-        controller = new SecuritySessionApiController(mfaService, persistentSessionService,
-                mfaAttemptService, auditLogService);
+        lenient().when(registries.getIfAvailable()).thenReturn(registry);
+        DefaultMfaRequirementPolicy policy = new DefaultMfaRequirementPolicy(mfaService, null);
+        SessionAuthenticationAssuranceResolver resolver = new SessionAuthenticationAssuranceResolver();
+        controller = new SecuritySessionApiController(mfaService, persistentSessionService, mfaAttemptService, auditLogService,
+                policy, resolver, new SecondFactorLoginService(persistentSessionService, accountLockService, policy, clock),
+                new StepUpService(resolver, clock), administratorMfaResetService, securityNotifier,
+                new AuthenticationMetrics(registries), clock);
         request = new MockHttpServletRequest();
-        SysUser user = new SysUser();
-        user.setId(1L);
-        user.setUsername("admin");
-        user.setRole("管理者");
-        user.setStatus(1);
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(
-                        new LoginUser(user, List.of(() -> "ROLE_管理者")), "n/a", List.of(() -> "ROLE_管理者")));
+        response = new MockHttpServletResponse();
+        authenticate(new UsernamePasswordAuthenticationToken(new LoginUser(user(), authorities(), "default"), "n/a", authorities()));
     }
 
     @AfterEach
@@ -62,13 +113,14 @@ class SecuritySessionApiControllerTest {
 
     @Test
     void pending中の既存MFAユーザーはsetupでsecretを置換できない() {
-        when(mfaService.isRequired(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        when(mfaService.isRequired(any())).thenReturn(true);
         when(mfaService.isConfigured(1L)).thenReturn(true);
         HttpSession session = request.getSession(true);
         session.setAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE, Boolean.TRUE);
+        session.setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, new SecondFactorPending(1L, NOW.plusSeconds(60)));
 
-        assertThrows(BusinessException.class, () -> controller.setup(
-                SecurityContextHolder.getContext().getAuthentication(), request));
+        assertThrows(BusinessException.class, () -> controller.setup(current(), request));
+        verify(mfaService, never()).setup(1L);
     }
 
     @Test
@@ -76,69 +128,233 @@ class SecuritySessionApiControllerTest {
         HttpSession session = request.getSession(true);
         session.setAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE, Boolean.TRUE);
 
-        assertThrows(BusinessException.class, () -> controller.reset(1L, request));
+        assertThrows(BusinessException.class,
+                () -> controller.reset(1L, new MfaResetRequest("紛失"), current(), request));
+        verify(administratorMfaResetService, never()).reset(any(), any(), any(), any());
+
+        // 対照: 他人の解除は管理者の操作として通す（理由を渡す）
+        controller.reset(2L, new MfaResetRequest("紛失"), current(), request);
+        verify(administratorMfaResetService).reset(1L, "admin", 2L, "紛失");
     }
 
     @Test
     void MFA失敗はuserSessionSourceの試行guardへ記録する() {
-        when(mfaService.isRequired(org.mockito.ArgumentMatchers.any())).thenReturn(true);
-        when(mfaService.verify(1L, "000000")).thenReturn(false);
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
 
-        assertThrows(BusinessException.class, () -> controller.verify(
-                new com.ses.dto.security.MfaCodeRequest("000000"),
-                SecurityContextHolder.getContext().getAuthentication(), request));
+        assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
 
         verify(mfaAttemptService).recordFailure(1L, request);
+        verify(securityNotifier, never()).secondFactorLocked(any(), any());
+        assertThat(registry.counter("ses.auth.second.factor.failures", "operation", "verify").count()).isEqualTo(1);
+    }
+
+    /** B4: 誤りで確認が止まったら本人へ知らせる（パスワードを知る他人が止め続けられるため）。 */
+    @Test
+    void 確認が止まったら本人へ通知し計数する() {
+        LocalDateTime lockedUntil = LocalDateTime.of(2026, 11, 29, 1, 15);
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
+        when(mfaAttemptService.recordFailure(1L, request)).thenReturn(lockedUntil);
+
+        assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
+
+        verify(securityNotifier).secondFactorLocked(1L, lockedUntil);
+        assertThat(registry.counter("ses.auth.locks", "kind", "second_factor").count()).isEqualTo(1);
     }
 
     @Test
     void 重要監査が保存できなければMFA完了にしない() {
-        when(mfaService.isRequired(org.mockito.ArgumentMatchers.any())).thenReturn(true);
-        when(mfaService.verify(1L, "123456")).thenReturn(true);
+        pendingLogin();
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.authenticate(1L, "123456")).thenReturn(MfaVerification.TOTP);
         doThrow(new IllegalStateException("audit unavailable")).when(auditLogService).recordRequired(
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt(),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyBoolean());
 
-        assertThrows(IllegalStateException.class, () -> controller.verify(
-                new com.ses.dto.security.MfaCodeRequest("123456"),
-                SecurityContextHolder.getContext().getAuthentication(), request));
+        assertThrows(IllegalStateException.class,
+                () -> controller.verify(new MfaCodeRequest("123456"), current(), request, response));
 
         org.junit.jupiter.api.Assertions.assertNull(request.getSession().getAttribute(
                 MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE));
+        assertThat(request.getSession().getAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE)).isNull();
         verify(mfaAttemptService, never()).recordSuccess(1L, request);
     }
 
     @Test
     void MFA検証の成功は検証済みの印を本人のuserIdへ結び付ける() {
-        when(mfaService.isRequired(org.mockito.ArgumentMatchers.any())).thenReturn(true);
-        when(mfaService.verify(1L, "123456")).thenReturn(true);
+        pendingLogin();
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.authenticate(1L, "123456")).thenReturn(MfaVerification.TOTP);
+        String before = request.getSession().getId();
 
-        controller.verify(new com.ses.dto.security.MfaCodeRequest("123456"),
-                SecurityContextHolder.getContext().getAuthentication(), request);
+        controller.verify(new MfaCodeRequest("123456"), current(), request, response);
 
         org.junit.jupiter.api.Assertions.assertEquals(Boolean.TRUE,
                 request.getSession().getAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE));
         org.junit.jupiter.api.Assertions.assertEquals(1L,
                 request.getSession().getAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE));
+        assertThat(request.getSession().getAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE))
+                .isEqualTo(new MfaSessionEvidence(1L, "default", MfaEvidenceMethod.TOTP, NOW));
+        assertThat(request.getSession().getId()).as("検証の後に session ID を替える").isNotEqualTo(before);
+    }
+
+    @Test
+    void 回復コードで入ったsessionは回復コードの証拠になり使用を計数する() {
+        pendingLogin();
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.authenticate(1L, "ABCD-EFGH-IJKL-MNOP")).thenReturn(MfaVerification.RECOVERY_CODE);
+
+        controller.verify(new MfaCodeRequest("ABCD-EFGH-IJKL-MNOP"), current(), request, response);
+
+        assertThat(evidence().method()).isEqualTo(MfaEvidenceMethod.RECOVERY_CODE);
+        assertThat(registry.counter("ses.auth.recovery.code.used").count()).isEqualTo(1);
     }
 
     @Test
     void 別の主体のMFA検証済みの印ではTOTPを再登録できない() {
-        // review P3-a: 同じブラウザで別の主体が検証した印を引き継いでも、本人の検証が済むまで既存TOTPを置き換えさせない
-        when(mfaService.isRequired(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        // review P3-a: 同じブラウザで別の主体が検証した証拠を引き継いでも、本人の検証が済むまで既存TOTPを置き換えさせない
+        when(mfaService.isRequired(any())).thenReturn(true);
         when(mfaService.isConfigured(1L)).thenReturn(true);
-        HttpSession session = request.getSession(true);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, 99L);
+        putEvidence(99L, MfaEvidenceMethod.TOTP, NOW);
+        // 互換の印だけを本人のものにしても、判定は変わらない
+        request.getSession().setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
+        request.getSession().setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, 1L);
 
-        assertThrows(BusinessException.class, () -> controller.setup(
-                SecurityContextHolder.getContext().getAuthentication(), request));
+        assertThrows(BusinessException.class, () -> controller.setup(current(), request));
         verify(mfaService, never()).setup(1L);
 
-        // 本人（user id 1）が検証した印なら再登録できる
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, 1L);
-        controller.setup(SecurityContextHolder.getContext().getAuthentication(), request);
+        // 本人（user id 1）が検証した証拠なら再登録できる
+        putEvidence(1L, MfaEvidenceMethod.TOTP, NOW);
+        controller.setup(current(), request);
         verify(mfaService).setup(1L);
+    }
+
+    /** C: 登録し直しは15分以内の確認が要る。確認し直せば同じ操作ができる。回復コードで入った session は登録し直しだけできる。 */
+    @Test
+    void 登録し直しは15分以内の確認を求め確認し直せばできる() {
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.isConfigured(1L)).thenReturn(true);
+        putEvidence(1L, MfaEvidenceMethod.TOTP, NOW.minus(Duration.ofMinutes(15)).minusSeconds(1));
+
+        assertThrows(StepUpRequiredException.class, () -> controller.setup(current(), request));
+        assertThrows(StepUpRequiredException.class, () -> controller.enable(new MfaCodeRequest("123456"), current(), request, response));
+        assertThrows(StepUpRequiredException.class, () -> controller.reissueRecoveryCodes(current(), request));
+        verify(mfaService, never()).setup(1L);
+        verify(mfaService, never()).reissueRecoveryCodes(1L);
+
+        when(mfaService.verifyTotp(1L, "000000")).thenReturn(false);
+        assertThrows(BusinessException.class, () -> controller.stepUp(new MfaCodeRequest("000000"), current(), request, response));
+        assertThrows(StepUpRequiredException.class, () -> controller.setup(current(), request));
+        when(mfaService.verifyTotp(1L, "123456")).thenReturn(true);
+        controller.stepUp(new MfaCodeRequest("123456"), current(), request, response);
+        verify(auditLogService).recordRequired("admin", "AUTH", "/api/security/step-up", 200, "MFA_STEP_UP_VERIFIED", true);
+        assertThat(evidence().verifiedAt()).isEqualTo(NOW);
+
+        controller.setup(current(), request);
+        verify(mfaService).setup(1L);
+        when(mfaService.reissueRecoveryCodes(1L)).thenReturn(List.of("A", "B"));
+        ResponseEntity<?> reissued = controller.reissueRecoveryCodes(current(), request);
+        assertThat(reissued.getHeaders().getCacheControl()).isEqualTo("no-store");
+        verify(auditLogService).recordRequired("admin", "AUTH", "/api/security/mfa/recovery-codes", 200,
+                "MFA_RECOVERY_CODES_REISSUED", true);
+        verify(securityNotifier).recoveryCodesReissued(1L, LocalDateTime.now(clock));
+    }
+
+    @Test
+    void 回復コードで入ったsessionは登録し直しだけができstepUpと作り直しはできない() {
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.isConfigured(1L)).thenReturn(true);
+        putEvidence(1L, MfaEvidenceMethod.RECOVERY_CODE, NOW.minusSeconds(60));
+
+        assertThatThrownBy(() -> controller.stepUp(new MfaCodeRequest("123456"), current(), request, response))
+                .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.recoverySession");
+        assertThatThrownBy(() -> controller.reissueRecoveryCodes(current(), request))
+                .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.recoverySession");
+        verify(mfaService, never()).verifyTotp(any(), any());
+
+        controller.setup(current(), request);
+        verify(mfaService).setup(1L);
+        when(mfaService.enable(1L, "123456")).thenReturn(new MfaSetupResponse(true, null, null, List.of("A")));
+        controller.enable(new MfaCodeRequest("123456"), current(), request, response);
+        assertThat(evidence().method()).as("登録し直しても、この session は回復コードで入ったまま")
+                .isEqualTo(MfaEvidenceMethod.RECOVERY_CODE);
+
+        putEvidence(1L, MfaEvidenceMethod.RECOVERY_CODE, NOW.minus(Duration.ofMinutes(15)).minusSeconds(1));
+        assertThatThrownBy(() -> controller.setup(current(), request))
+                .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.recoverySession");
+    }
+
+    /** D2: secret と QR は保存させない応答だけに載せ、文字列表現（log）に出さない。 */
+    @Test
+    void 登録の応答はno_storeでQRを含み文字列表現にsecretを出さない() {
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.setup(1L)).thenReturn(new MfaSetupResponse(false, "JBSWY3DPEHPK3PXP",
+                "otpauth://totp/SES%3Aadmin?secret=JBSWY3DPEHPK3PXP&issuer=SES", List.of()));
+
+        ResponseEntity<com.ses.common.result.ApiResult<MfaEnrollmentResponse>> result = controller.setup(current(), request);
+
+        assertThat(result.getHeaders().getCacheControl()).isEqualTo("no-store");
+        MfaEnrollmentResponse data = result.getBody().getData();
+        assertThat(data.secret()).isEqualTo("JBSWY3DPEHPK3PXP");
+        assertThat(data.qrSvg()).startsWith("<svg ").doesNotContain("JBSWY3DPEHPK3PXP").doesNotContain("otpauth");
+        assertThat(data.toString()).doesNotContain("JBSWY3DPEHPK3PXP").doesNotContain("svg");
+    }
+
+    /** OIDC の主体は step-up の対象外で、従来どおりこの session での確認（と、確認した本人であること）を求める。 */
+    @Test
+    void OIDCの主体はTOTPの証拠で強さを代用せず登録し直しにこのsessionでの確認を求める() {
+        var idToken = OidcIdToken.withTokenValue("t").subject("s").issuer("https://idp.invalid/t")
+                .issuedAt(NOW.minusSeconds(7200)).expiresAt(NOW.plusSeconds(60)).build();
+        OidcLoginUser oidc = new OidcLoginUser(user(), new DefaultOidcUser(authorities(), idToken), authorities(), true);
+        authenticate(new OAuth2AuthenticationToken(oidc, authorities(), "oidc"));
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.isConfigured(1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> controller.setup(current(), request))
+                .isInstanceOf(BusinessException.class).hasMessage("error.mfa.reauthenticationRequired");
+        putEvidence(1L, MfaEvidenceMethod.TOTP, NOW.minus(Duration.ofHours(1)));
+        controller.setup(current(), request);
+        verify(mfaService).setup(1L);
+        assertThat(new SessionAuthenticationAssuranceResolver().resolve(current(), request.getSession()).level())
+                .isEqualTo(com.ses.service.security.AuthenticationAssurance.Level.IDP_MFA);
+    }
+
+    private void pendingLogin() {
+        HttpSession session = request.getSession(true);
+        session.setAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE, Boolean.TRUE);
+        session.setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, new SecondFactorPending(1L, NOW.plusSeconds(60)));
+    }
+
+    private void putEvidence(Long userId, MfaEvidenceMethod method, Instant at) {
+        request.getSession(true).setAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new MfaSessionEvidence(userId, "default", method, at));
+    }
+
+    private MfaSessionEvidence evidence() {
+        return (MfaSessionEvidence) request.getSession().getAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE);
+    }
+
+    private static Authentication current() {
+        return SecurityContextHolder.getContext().getAuthentication();
+    }
+
+    private static void authenticate(Authentication authentication) {
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+    }
+
+    private static SysUser user() {
+        SysUser user = new SysUser();
+        user.setId(1L);
+        user.setUsername("admin");
+        user.setRole("管理者");
+        user.setStatus(1);
+        user.setTenantId("default");
+        return user;
+    }
+
+    private static List<SimpleGrantedAuthority> authorities() {
+        return List.of(new SimpleGrantedAuthority("ROLE_管理者"));
     }
 }

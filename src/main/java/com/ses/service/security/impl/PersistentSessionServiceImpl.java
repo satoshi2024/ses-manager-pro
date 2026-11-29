@@ -15,6 +15,7 @@ import com.ses.entity.SysUser;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserSessionMapper;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorPending;
 import com.ses.service.security.StaleLoginCredentialException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -103,11 +104,65 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         LocalDateTime now = LocalDateTime.now(clock);
         UserSession existing = userSessionMapper.selectBySessionHash(tenantId(), sessionHash);
         if (existing != null && existing.getRevokedAt() == null) {
+            if (Integer.valueOf(1).equals(existing.getSecondFactorPending())
+                    != (SecondFactorPending.of(session, userId) != null)) {
+                // 第二要素の前の行を、済んだloginの行として使い回さない（逆も）。session IDはloginのたびに替わるため通常は来ない
+                throw new BusinessException("sessionの状態が一致しないためsessionを発行できません");
+            }
             session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
             session.setAttribute(TRACKED_ATTRIBUTE, Boolean.TRUE);
             return;
         }
 
+        // 第一要素だけが済んだlogin（第二要素が必須の主体）。期限の短い「第二要素の前」の行にし、同時sessionの上限に数えない
+        // （数えると、パスワードだけを知る者が本人の正規のsessionを押し出せる。ENT-AUTH-D A4）。
+        SecondFactorPending pending = SecondFactorPending.of(session, userId);
+        LocalDateTime maxExpiry = now.plusHours(Math.max(1, properties.getMaxLifetimeHours()));
+        LocalDateTime idleExpiry = now.plusMinutes(Math.max(1, properties.getIdleTimeoutMinutes()));
+        if (pending != null) {
+            LocalDateTime deadline = LocalDateTime.ofInstant(pending.deadline(), clock.getZone());
+            insertSession(request, userId, sessionHash, now, earlier(idleExpiry, deadline), earlier(maxExpiry, deadline), 1);
+            session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
+            session.setAttribute(TRACKED_ATTRIBUTE, Boolean.TRUE);
+            return;
+        }
+
+        revokeBeyondLimit(userId, now);
+        insertSession(request, userId, sessionHash, now, idleExpiry, maxExpiry, 0);
+        session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
+        session.setAttribute(TRACKED_ATTRIBUTE, Boolean.TRUE);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void completeSecondFactor(HttpServletRequest request, Authentication authentication) {
+        if (!properties.isEnabled()) {
+            return;
+        }
+        Long userId = SecurityUtils.currentUserId();
+        HttpSession session = request.getSession(false);
+        String hash = session == null ? null : (String) session.getAttribute(SESSION_HASH_ATTRIBUTE);
+        SysUser lockedUser = userId == null ? null : sysUserMapper.selectByIdForUpdate(userId);
+        if (lockedUser == null || !Integer.valueOf(1).equals(lockedUser.getStatus()) || !StringUtils.hasText(hash)) {
+            throw new StaleLoginCredentialException();
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        UserSession row = userSessionMapper.selectBySessionHash(tenantId(), hash);
+        if (row == null || !userId.equals(row.getUserId())) {
+            throw new StaleLoginCredentialException();
+        }
+        revokeBeyondLimit(userId, now);
+        // パスワードの変更・無効化・失効は同じ利用者行のlockの下で第二要素の前の行も失効させるので、ここで1行にならなければ成立させない
+        int activated = userSessionMapper.completeSecondFactor(row.getId(), userId, now,
+                now.plusMinutes(Math.max(1, properties.getIdleTimeoutMinutes())),
+                now.plusHours(Math.max(1, properties.getMaxLifetimeHours())));
+        if (activated != 1) {
+            throw new StaleLoginCredentialException();
+        }
+    }
+
+    /** 同時sessionの上限を超える古い（第二要素まで済んだ）sessionを失効させる。呼出元が利用者行をlockしている。 */
+    private void revokeBeyondLimit(Long userId, LocalDateTime now) {
         // 同一userのquery→revoke→insertは上のsys_user行lockで直列化済み。
         // sessionが0件のuserにFOR UPDATEを使うとInnoDBのgap lockが異なるuser間でも
         // 競合するため、ここでは通常の参照queryを使用する。
@@ -120,20 +175,26 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         for (int i = active.size() - 1; i >= 0 && toRevoke > 0; i--, toRevoke--) {
             userSessionMapper.revoke(active.get(i).getId(), now, "MAX_CONCURRENT");
         }
+    }
 
+    private void insertSession(HttpServletRequest request, Long userId, String sessionHash, LocalDateTime now,
+                               LocalDateTime idleExpiresAt, LocalDateTime expiresAt, int secondFactorPending) {
         UserSession entity = new UserSession();
         entity.setTenantId(tenantId());
         entity.setSessionIdHash(sessionHash);
         entity.setUserId(userId);
         entity.setIssuedAt(now);
         entity.setLastSeenAt(now);
-        entity.setIdleExpiresAt(now.plusMinutes(Math.max(1, properties.getIdleTimeoutMinutes())));
-        entity.setExpiresAt(now.plusHours(Math.max(1, properties.getMaxLifetimeHours())));
+        entity.setIdleExpiresAt(idleExpiresAt);
+        entity.setExpiresAt(expiresAt);
         entity.setIpHash(metadataHash(clientIpResolver.resolve(request)));
         entity.setUserAgent(truncate(request.getHeader("User-Agent"), 512));
+        entity.setSecondFactorPending(secondFactorPending);
         userSessionMapper.insert(entity);
-        session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
-        session.setAttribute(TRACKED_ATTRIBUTE, Boolean.TRUE);
+    }
+
+    private static LocalDateTime earlier(LocalDateTime left, LocalDateTime right) {
+        return left.isBefore(right) ? left : right;
     }
 
     @Override

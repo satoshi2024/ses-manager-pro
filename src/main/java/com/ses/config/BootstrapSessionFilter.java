@@ -5,7 +5,10 @@ import com.ses.common.util.SecurityInfrastructureUtils;
 import com.ses.common.util.SecurityUtils;
 import com.ses.service.AuditLogService;
 import com.ses.service.security.ActionPermissionResolver;
+import com.ses.service.security.AuthenticationAssuranceResolver;
+import com.ses.service.security.AuthenticationSubjects;
 import com.ses.service.security.MfaService;
+import com.ses.service.security.impl.SessionAuthenticationAssuranceResolver;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -14,7 +17,6 @@ import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -44,7 +46,8 @@ import java.util.Set;
  * 結び付いていない場合も、別の主体へ引き継がれた印として401で失効させる（review P3-a）。
  *
  * <p>依存beanは {@link ObjectProvider} で取得する（{@code @WebMvcTest} 等のsliceでは不在のため）。
- * bootstrap sessionの印が無い要求は何もせず通す。
+ * bootstrap sessionの印が無い要求は、初期管理者のlocal loginの主体（prodでbootstrapが有効化されている間）なら401、それ以外は何もせず
+ * 通す。認証があるのにsessionが無い要求は401（ENT-AUTH-D A2・A3 review N2）。
  */
 @Slf4j
 @Component
@@ -75,6 +78,7 @@ public class BootstrapSessionFilter extends OncePerRequestFilter {
     /** ユーザー一覧画面の検索候補（ユーザー管理画面が使う管理者専用の候補API）。 */
     private static final String USER_SUGGEST_API = "/api/autocomplete/users";
 
+    private final AuthenticationAssuranceResolver assuranceResolver = new SessionAuthenticationAssuranceResolver();
     private final ObjectProvider<ProductionBootstrapMode> bootstrapModeProvider;
     private final ObjectProvider<MfaService> mfaServiceProvider;
     private final ObjectProvider<AuditLogService> auditLogServiceProvider;
@@ -82,17 +86,34 @@ public class BootstrapSessionFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
-        HttpSession session = request.getSession(false);
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (!ProductionBootstrapMode.isBootstrapSession(session) || authentication == null
-                || !authentication.isAuthenticated() || authentication instanceof AnonymousAuthenticationToken
-                || SecurityInfrastructureUtils.isStaticResource(request)
-                || SecurityInfrastructureUtils.isErrorDispatch(request)) {
+        if (!SessionRefusals.isSubjectToSessionChecks(request, authentication)) {
             filterChain.doFilter(request, response);
             return;
         }
-
+        HttpSession session = request.getSession(false);
+        if (session == null) {
+            // 認証を読んだ後に破棄されたsessionの要求（A3 review N2）
+            SessionRefusals.unauthorized(request, response);
+            return;
+        }
         ProductionBootstrapMode mode = bootstrapModeProvider.getIfAvailable();
+        try {
+            if (!ProductionBootstrapMode.isBootstrapSession(session)) {
+                if (isUnboundBootstrapSubject(mode, authentication)) {
+                    // 印が無い初期管理者のlocal login（loginの完了の途中・破棄の途中）。印が無いことを「制限しない」と読まない
+                    audit(request, HttpServletResponse.SC_UNAUTHORIZED, "BOOTSTRAP_SESSION_UNBOUND");
+                    SessionRefusals.unauthorized(request, response);
+                    return;
+                }
+                filterChain.doFilter(request, response);
+                return;
+            }
+        } catch (IllegalStateException invalidated) {
+            SessionRefusals.unauthorized(request, response);
+            return;
+        }
+
         if (mode == null || !mode.isActive()) {
             rejectSession(request, response, session, "BOOTSTRAP_SESSION_EXPIRED", "bootstrapの期限が過ぎています");
             return;
@@ -108,11 +129,11 @@ public class BootstrapSessionFilter extends OncePerRequestFilter {
         String method = request.getMethod() == null ? "" : request.getMethod().toUpperCase(Locale.ROOT);
         // 到達範囲（allow-list）はX-Forwarded-Prefix・context pathを含まないアプリ内pathで判定する（FWD-SANITIZE）。
         String uri = RequestPaths.pathWithinApplication(request);
-        boolean passwordChangeRequired = PasswordChangeEnforcementFilter.isChangeRequired(session);
-        boolean mfaVerified = MfaEnforcementFilter.isVerifiedFor(session, SecurityUtils.currentUserId());
+        boolean passwordChangeRequired = PasswordChangeEnforcementFilter.isChangeOutstanding(session, authentication);
+        boolean mfaVerified = assuranceResolver.resolve(authentication, session).localSecondFactorCompleted();
 
         // パスワード変更 → MFAの順。パスワード変更前は PasswordChangeEnforcementFilter が既に変更経路以外を止めている。
-        if (!passwordChangeRequired && !mfaVerified && !isMfaFlow(method, uri)) {
+        if (!passwordChangeRequired && !mfaVerified && !MfaEnforcementFilter.isSecondFactorEndpoint(request)) {
             requireMfa(request, response);
             return;
         }
@@ -155,13 +176,13 @@ public class BootstrapSessionFilter extends OncePerRequestFilter {
         return BOOTSTRAP_RESOURCES.contains(resource);
     }
 
-    /** MFA完了前に通すMFA登録・検証の経路（{@link MfaEnforcementFilter} と同じ範囲）。 */
-    private static boolean isMfaFlow(String method, String uri) {
-        if ("GET".equals(method)) {
-            return uri.equals("/mfa/setup") || uri.equals("/mfa/challenge") || uri.equals("/api/security/mfa/status");
-        }
-        return "POST".equals(method) && (uri.equals("/logout") || uri.equals("/api/security/mfa/setup")
-                || uri.equals("/api/security/mfa/enable") || uri.equals("/api/security/mfa/verify"));
+    /**
+     * 本番でbootstrapが有効化されている間の、初期管理者のlocal loginの主体か（印の無いsessionでは使わせない）。OIDCで入った主体は対象外。
+     */
+    private static boolean isUnboundBootstrapSubject(ProductionBootstrapMode mode, Authentication authentication) {
+        return mode != null && mode.isRequested() && !AuthenticationSubjects.isFederated(authentication)
+                && mode.isBootstrapReservedAccount(authentication.getName(),
+                authentication.getPrincipal() instanceof LoginUser principal ? principal.getSysUser() : null);
     }
 
     private void requireMfa(HttpServletRequest request, HttpServletResponse response) throws IOException {

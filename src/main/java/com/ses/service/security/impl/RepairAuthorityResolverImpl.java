@@ -2,13 +2,14 @@ package com.ses.service.security.impl;
 
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
-import com.ses.config.MfaEnforcementFilter;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.entity.BreakGlassIncident;
 import com.ses.entity.SysUser;
 import com.ses.mapper.BreakGlassIncidentMapper;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.security.ActionPermissionResolver;
+import com.ses.service.security.AuthenticationAssurance;
+import com.ses.service.security.AuthenticationAssuranceResolver;
 import com.ses.service.security.BreakGlassService;
 import com.ses.service.security.RepairAuthorityResolver;
 import jakarta.servlet.http.HttpServletRequest;
@@ -36,6 +37,7 @@ public class RepairAuthorityResolverImpl implements RepairAuthorityResolver {
     private final BreakGlassIncidentMapper incidentMapper;
     private final OidcSecurityProperties oidcProperties;
     private final Clock clock;
+    private final AuthenticationAssuranceResolver assuranceResolver = new SessionAuthenticationAssuranceResolver();
 
     @Override
     public RepairAuthority requireAuthority() {
@@ -60,8 +62,9 @@ public class RepairAuthorityResolverImpl implements RepairAuthorityResolver {
         }
         HttpServletRequest request = attributes.getRequest();
         HttpSession session = request == null ? null : request.getSession(false);
-        // 検証済みの印だけでなく、その印がこの利用者の検証で立てられたことまで確かめる（同じsessionの別の主体の印を数えない）
-        if (request == null || !MfaEnforcementFilter.isVerifiedFor(session, user.getId())) {
+        // 本人（user id・tenant）に結び付いたTOTPの証拠だけを認める（同じsessionの別の主体の証拠・回復コードで入ったsessionは数えない）
+        if (request == null || assuranceResolver.resolve(authentication, session).level()
+                != AuthenticationAssurance.Level.LOCAL_TOTP) {
             throw denied();
         }
         if (breakGlassService.validateBoundSession(request, authentication)

@@ -584,7 +584,7 @@ class FlywayProdFreshInstallMySqlTest {
                         "t_user_session|second_factor_pending|tinyint|NO|0"),
                 rows(st, "SELECT CONCAT_WS('|', table_name, column_name, column_type, is_nullable, "
                         + "COALESCE(column_default, 'NULL')) FROM information_schema.columns "
-                        + "WHERE table_schema = DATABASE() AND ((table_name = 't_user_mfa' AND column_name LIKE 'pending\_%') "
+                        + "WHERE table_schema = DATABASE() AND ((table_name = 't_user_mfa' AND column_name LIKE 'pending%') "
                         + "OR (table_name = 't_mfa_recovery_code' AND column_name = 'hash_key_version') "
                         + "OR (table_name = 't_user_session' AND column_name = 'second_factor_pending')) "
                         + "ORDER BY table_name, column_name"), "V206 の列");

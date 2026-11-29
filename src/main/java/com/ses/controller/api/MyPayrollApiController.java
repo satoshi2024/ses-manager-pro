@@ -50,7 +50,7 @@ public class MyPayrollApiController {
 
     /**
      * 再認証完了時刻（epoch millis）を保持するsession attribute。本人の再認証なので、別の主体がloginしたsessionへ引き継がせない
-     * （{@code LoginSuccessHandler.AUTHENTICATION_SCOPED_ATTRIBUTES} がlogin時に消す）。
+     * （{@code AuthenticationSessionAttributes.CLEARED_AT_LOGIN} がlogin時に消す）。
      */
     public static final String SESSION_REAUTH_AT = "payrollReauthAt";
     /** 再認証の有効時間（分）。 */
