@@ -75,6 +75,10 @@ final class ServerConditions {
     /** 業務の DB の条件。 */
     static List<Finding> application(Map<String, String> values) {
         List<Finding> findings = new ArrayList<>(common(values));
+        findings.add(new Finding("時刻が日本時間（UTC との差が9時間）",
+                String.valueOf(TOKYO_OFFSET_MINUTES).equals(values.get("offset_minutes")),
+                "差 " + values.get("offset_minutes") + " 分、time_zone=" + values.get("time_zone"),
+                GROUP + "time_zone を Asia/Tokyo にしてください（snapshot から戻した直後は UTC に戻ることがあります）"));
         boolean binlog = on(values.get("log_bin"));
         findings.add(new Finding("変更の記録（binlog）を取る server で trigger を作れる", !binlog
                 || on(values.get("log_bin_trust_function_creators")),
@@ -87,7 +91,7 @@ final class ServerConditions {
         return findings;
     }
 
-    /** 保全の記録の DB（Journal）の条件。記録を失わない設定を求める。 */
+    /** 保全の記録の DB（Journal）の条件。記録を失わない設定を求める（時刻帯は接続の側が決めるため問わない）。 */
     static List<Finding> journal(Map<String, String> values) {
         List<Finding> findings = new ArrayList<>(common(values));
         findings.add(new Finding("変更の記録（binlog）を取る", on(values.get("log_bin")), "log_bin=" + values.get("log_bin"),
@@ -111,10 +115,6 @@ final class ServerConditions {
         String version = values.get("version");
         findings.add(new Finding("DB の版が MySQL 8.4 系列", version.matches("8\\.4\\.[0-9]+.*"), version,
                 "RDS for MySQL の engine の版を 8.4 系列にしてください（手順書の版に合わせます）"));
-        findings.add(new Finding("時刻が日本時間（UTC との差が9時間）",
-                String.valueOf(TOKYO_OFFSET_MINUTES).equals(values.get("offset_minutes")),
-                "差 " + values.get("offset_minutes") + " 分、time_zone=" + values.get("time_zone"),
-                GROUP + "time_zone を Asia/Tokyo にしてください（snapshot から戻した直後は UTC に戻ることがあります）"));
         Set<String> mode = new TreeSet<>(List.of(values.get("sql_mode").split(",")));
         findings.add(new Finding("SQL の検査の設定（sql_mode）が MySQL 8.4 の既定の全て", mode.equals(new TreeSet<>(SQL_MODE)),
                 "sql_mode=" + values.get("sql_mode"),

@@ -3,6 +3,8 @@ package com.ses.migrator;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -10,7 +12,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * 事後の確認の一覧（{@value #RESOURCE}）の読取りと判定。一覧の書き方は resource の冒頭にある。形の誤りは実行の失敗にする
+ * 事後の確認の一覧（{@value #RESOURCE} 等）の読取りと判定。一覧の書き方は resource の冒頭にある。形の誤りは実行の失敗にする
  * （読めない項目を黙って飛ばさない）。
  */
 final class VerificationChecks {
@@ -67,8 +69,9 @@ final class VerificationChecks {
     private VerificationChecks() {
     }
 
-    static List<Item> load() {
-        InputStream in = VerificationChecks.class.getClassLoader().getResourceAsStream(RESOURCE);
+    /** 一覧を読む（業務の DB は {@link #RESOURCE}）。 */
+    static List<Item> load(String resource) {
+        InputStream in = VerificationChecks.class.getClassLoader().getResourceAsStream(resource);
         if (in == null) {
             throw new IllegalStateException("事後の確認の一覧が製品の JAR にありません");
         }
@@ -114,6 +117,28 @@ final class VerificationChecks {
         require(current == null, "最後の項目の SQL の文が終わっていません");
         require(!items.isEmpty(), "項目がありません");
         return List.copyOf(items);
+    }
+
+    /** 一覧を実行し、結果を証拠へ書く。1つの項目が読めなくても（表が無い等）、残りの確認を止めない。 */
+    static void run(Connection connection, List<Item> items, MigrationMode mode, Map<String, String> values,
+                    MigratorEvidence evidence, String group) {
+        for (Item item : items) {
+            if (!item.appliesTo(mode)) {
+                continue;
+            }
+            List<List<String>> actual;
+            try {
+                actual = MigratorConnections.rows(connection, item.sql());
+            } catch (SQLException missing) {
+                evidence.check(group, item.title(), false, "読めない（" + SafeFailure.describe(missing) + "）");
+                continue;
+            }
+            if (item.recordOnly()) {
+                evidence.observe(group, item.title(), item.observed(actual));
+            } else {
+                evidence.check(group, item.title(), item.matches(actual, values), item.observed(actual));
+            }
+        }
     }
 
     private static boolean rowMatches(String expected, List<String> actual, Map<String, String> values) {

@@ -29,7 +29,7 @@ class VerificationChecksTest {
     @Test
     void 一覧は配備の手順書の確認のSQLと文も順序も期待の値も同じである() throws Exception {
         List<Documented> documented = documented();
-        List<Item> items = VerificationChecks.load();
+        List<Item> items = VerificationChecks.load(VerificationChecks.RESOURCE);
         List<MigrationVersion> versions = versions();
 
         assertThat(items.stream().map(item -> normalize(item.sql())).toList())
@@ -73,7 +73,7 @@ class VerificationChecksTest {
 
     @Test
     void 記録だけの項目は最後の1つで値を隠すのは利用者の一覧だけである() {
-        List<Item> items = VerificationChecks.load();
+        List<Item> items = VerificationChecks.load(VerificationChecks.RESOURCE);
 
         assertThat(items.stream().filter(Item::recordOnly).map(Item::title)).containsExactly("表ごとの trigger の件数");
         assertThat(items.stream().filter(Item::masked).map(Item::sql)).singleElement().asString().contains("LEFT(password, 7)");
@@ -88,15 +88,15 @@ class VerificationChecksTest {
     @Test
     void 題名は業務の言葉で内部の番号や文書名を含まない() {
         Pattern internal = Pattern.compile("NF-?[0-9]|\\bV[0-9]{2,}|RB-|DBA-|§|runbook|\\.kiro|B0|F1|F2|epoch");
-        for (Item item : VerificationChecks.load()) {
+        for (Item item : VerificationChecks.load(VerificationChecks.RESOURCE)) {
             assertThat(internal.matcher(item.title()).find()).as(item.title()).isFalse();
         }
-        assertThat(VerificationChecks.load().stream().map(Item::title).distinct().count()).isEqualTo(VerificationChecks.load().size());
+        assertThat(VerificationChecks.load(VerificationChecks.RESOURCE).stream().map(Item::title).distinct().count()).isEqualTo(VerificationChecks.load(VerificationChecks.RESOURCE).size());
     }
 
     @Test
     void 更新の後に業務のdataで変わる項目は初回だけの確認にする() {
-        for (Item item : VerificationChecks.load()) {
+        for (Item item : VerificationChecks.load(VerificationChecks.RESOURCE)) {
             boolean structure = item.sql().contains("information_schema.") || item.sql().contains("FROM flyway_schema_history")
                     || item.sql().contains("password IN ('admin123'");
             if (!structure) {
@@ -138,7 +138,7 @@ class VerificationChecksTest {
 
     @Test
     void 初期管理者の項目は平文と弱いcostのhashを不合格にする() {
-        Item admin = VerificationChecks.load().stream().filter(Item::masked).findFirst().orElseThrow();
+        Item admin = VerificationChecks.load(VerificationChecks.RESOURCE).stream().filter(Item::masked).findFirst().orElseThrow();
         assertThat(admin.matches(List.of(Arrays.asList("admin", "$2a$10$", "1", "0", null)), Map.of())).isTrue();
         assertThat(admin.matches(List.of(Arrays.asList("admin", "admin12", "1", "0", null)), Map.of())).isFalse();
         assertThat(admin.matches(List.of(Arrays.asList("admin", "$2a$09$", "1", "0", null)), Map.of())).isFalse();

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * migrator の枠。引数 → 環境変数 → 納品する JAR の印の順に確かめ、命令を実行し、最後に証拠の1行を出して終了 code を返す。
@@ -39,7 +40,7 @@ final class MigratorApplication {
 
     /** 納品する命令の一覧（後の版はここへ足す）。 */
     static List<MigratorCommand> commands() {
-        return List.of(new MigrateCommand(), new VerifyCommand());
+        return Stream.concat(Stream.of(new MigrateCommand(), new VerifyCommand()), JournalCommands.all().stream()).toList();
     }
 
     /** 実行し、証拠の1行を最後に出して、終了 code を返す。 */

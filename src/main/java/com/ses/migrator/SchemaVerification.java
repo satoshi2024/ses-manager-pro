@@ -60,7 +60,8 @@ final class SchemaVerification {
             checks.privileges(DatabasePrivileges.MIGRATOR, target);
             checks.server(ServerConditions.application(checks.values()));
             records(connection);
-            items(connection, mode);
+            VerificationChecks.run(connection, VerificationChecks.load(VerificationChecks.RESOURCE), mode, artifactValues(),
+                    evidence, CONTENT);
             scalar(connection, USERS, "全ての利用者の password が hash で保存されている", UNHASHED_PASSWORD_SQL);
             scalar(connection, USERS, "開発用の見本の data が入っていない", DEVELOPMENT_SEED_SQL);
             scalar(connection, TRIGGERS, "全ての trigger の所有者が、変更に使う利用者と同じ", FOREIGN_DEFINER_SQL);
@@ -106,28 +107,6 @@ final class SchemaVerification {
         }
         evidence.check(RECORDS, "app の起動の時の照合に合う", startable, observed);
         evidence.schema("latestVersion", plan.current());
-    }
-
-    private void items(Connection connection, MigrationMode mode) throws SQLException {
-        Map<String, String> values = artifactValues();
-        for (VerificationChecks.Item item : VerificationChecks.load()) {
-            if (!item.appliesTo(mode)) {
-                continue;
-            }
-            List<List<String>> actual;
-            try {
-                actual = MigratorConnections.rows(connection, item.sql());
-            } catch (SQLException missing) {
-                // 表が無い等。1つの項目の失敗で残りの確認を止めない
-                evidence.check(CONTENT, item.title(), false, "読めない（" + SafeFailure.describe(missing) + "）");
-                continue;
-            }
-            if (item.recordOnly()) {
-                evidence.observe(CONTENT, item.title(), item.observed(actual));
-            } else {
-                evidence.check(CONTENT, item.title(), item.matches(actual, values), item.observed(actual));
-            }
-        }
     }
 
     /** 製品の JAR の最新の版と件数（期待の値に使う）。 */

@@ -93,15 +93,19 @@ final class MigrateCommand implements MigratorCommand {
         try {
             new SchemaVerification(target, user, password, evidence).verify(mode, app);
         } catch (MigratorException failure) {
-            // 変更は終わっている。やり直しではなく、何が違うかを調べる段階
-            evidence.recovery("changedByThisRun", changed);
-            evidence.recovery("recreateSchema", false);
-            evidence.recovery("rerunAsIs", false);
-            evidence.recovery("next", "DB の変更は終わりましたが、事後の確認が期待と違います。app を起動せず、不合格の項目を確かめてください。"
-                    + "設定や権限の不合格は、直してから verify を実行し直します。それ以外は、この証拠の行を製品の提供元へ送ってください");
-            throw failure.exit() == MigratorExit.VERIFICATION_FAILED ? failure
-                    : new MigratorException(MigratorExit.VERIFICATION_FAILED, "事後の確認を終えられません。" + failure.getMessage());
+            throw verificationFailed(evidence, changed, failure);
         }
         return "DB の変更と事後の確認が終わりました";
+    }
+
+    /** 変更は終わっている。やり直しではなく、何が違うかを調べる段階。 */
+    static MigratorException verificationFailed(MigratorEvidence evidence, boolean changed, MigratorException failure) {
+        evidence.recovery("changedByThisRun", changed);
+        evidence.recovery("recreateSchema", false);
+        evidence.recovery("rerunAsIs", false);
+        evidence.recovery("next", "DB の変更は終わりましたが、事後の確認が期待と違います。app を起動せず、不合格の項目を確かめてください。"
+                + "設定や権限の不合格は、直してから事後の確認（verify）を実行し直します。それ以外は、この証拠の行を製品の提供元へ送ってください");
+        return failure.exit() == MigratorExit.VERIFICATION_FAILED ? failure
+                : new MigratorException(MigratorExit.VERIFICATION_FAILED, "事後の確認を終えられません。" + failure.getMessage());
     }
 }

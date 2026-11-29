@@ -100,7 +100,7 @@ final class MigrationRun {
 
     private String next(boolean changed, boolean recreate) {
         if (recreate) {
-            return "業務の data はまだ無いので、schema を削除し、同じ文字集合と照合順序で空で作り直し、原因を直してから --mode=fresh を実行し直してください。"
+            return "この schema にはまだ data が無いので、schema を削除し、同じ文字集合と照合順序で空で作り直し、原因を直してから --mode=fresh を実行し直してください。"
                     + "記録の表を手で直さないでください";
         }
         if (changed) {

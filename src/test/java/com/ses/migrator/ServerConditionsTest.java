@@ -19,6 +19,9 @@ class ServerConditionsTest {
                 .hasSizeGreaterThanOrEqualTo(10);
         assertThat(ServerConditions.journal(journal())).allSatisfy(finding -> assertThat(finding.ok()).as(finding.title()).isTrue())
                 .hasSizeGreaterThanOrEqualTo(12);
+        Map<String, String> utc = journal();
+        utc.put("offset_minutes", "0");
+        assertThat(ServerConditions.journal(utc)).as("Journal は時刻帯を問わない").allMatch(ServerConditions.Finding::ok);
     }
 
     @ParameterizedTest
@@ -45,7 +48,7 @@ class ServerConditionsTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {"log_bin|0", "innodb_flush_log_at_trx_commit|2", "sync_binlog|0", "read_only|1",
             "super_read_only|1", "default_storage_engine|MyISAM", "binlog_format|STATEMENT", "schema_collation|utf8mb4_unicode_ci",
-            "version|8.0.36", "offset_minutes|0", "general_log|1"})
+            "version|8.0.36", "general_log|1"})
     void Journalの条件は1つでも違えばその項目だけが不合格になる(String name, String value) {
         Map<String, String> values = journal();
         values.put(name, value);
