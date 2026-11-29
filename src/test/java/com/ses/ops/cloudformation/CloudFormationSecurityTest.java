@@ -422,7 +422,7 @@ class CloudFormationSecurityTest {
     private static final Set<String> WILDCARD_RESOURCES = Set.of(
             // 鍵の policy の * は、その鍵だけを指す
             "10-data DataKey EnableIamPolicies", "10-data SecretsKey EnableIamPolicies",
-            "30-app TopicKey EnableIamPolicies", "30-app TopicKey AllowNotifications",
+            "30-app TopicKey EnableIamPolicies", "30-app TopicKey AllowNotifications", "30-app TopicKey AllowEventRules",
             // GetAuthorizationToken は repository を指定できない
             "30-app AppExecutionRole RegistryLogin", "30-app MigratorExecutionRole RegistryLogin");
 
@@ -456,6 +456,9 @@ class CloudFormationSecurityTest {
             }
         }
         assertThat(wildcard).containsExactlyInAnyOrderElementsOf(WILDCARD_RESOURCES);
+        Map<String, Map<String, Object>> topicKey = statements(CfnFixtures.app(steady()).properties("TopicKey").get("KeyPolicy"));
+        assertThat(condition(topicKey.get("AllowNotifications"), "StringEquals")).isEqualTo(Map.of("aws:SourceAccount", "123456789012"));
+        assertThat(asMap(topicKey.get("AllowEventRules").get("Principal"))).isEqualTo(Map.of("Service", "events.amazonaws.com"));
         // 管理 policy は AWS Backup の 2 つだけ
         List<String> managed = new ArrayList<>();
         for (CfnTemplate template : CloudFormationTemplateTest.templates()) {

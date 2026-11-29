@@ -1893,14 +1893,25 @@ Resources:
               AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
             Action: kms:*
             Resource: '*'
-          # AWS の service が、暗号化した通知を送れるようにする
+          # AWS の service が、暗号化した通知を送れるようにする（この account の警報と DB の event だけ）
           - Sid: AllowNotifications
             Effect: Allow
             Principal:
               Service:
                 - cloudwatch.amazonaws.com
-                - events.amazonaws.com
                 - events.rds.amazonaws.com
+            Action:
+              - kms:Decrypt
+              - kms:GenerateDataKey*
+            Resource: '*'
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+          # EventBridge は、条件を付けない形だけが AWS の文書にある
+          - Sid: AllowEventRules
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
             Action:
               - kms:Decrypt
               - kms:GenerateDataKey*
