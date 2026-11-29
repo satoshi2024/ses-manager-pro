@@ -1,6 +1,7 @@
 package com.ses.mapper;
 
 import com.ses.dto.attendance.calendar.WorkCalendarDayCount;
+import com.ses.dto.attendance.calendar.WorkCalendarLeaveRow;
 import com.ses.entity.WorkCalendar;
 import com.ses.entity.WorkCalendarDay;
 import org.apache.ibatis.annotations.Insert;
@@ -92,6 +93,61 @@ public interface WorkCalendarAdminMapper {
             </script>
             """)
     long countConfirmedAttendanceOn(@Param("calendarId") Long calendarId, @Param("dates") List<LocalDate> dates);
+
+    /**
+     * 期間に掛かる、この範囲の要員の申請中・差戻し・承認済みの休暇。休暇の分の計算は申請の行の要員・組織・法人で暦を引く
+     * （個人 → 組織 → 法人の順。全社の暦は使わない）。休暇の期間の全てを上の範囲の有効な暦が覆うものは、この範囲の暦を読まないため除く。
+     */
+    @Select("""
+            <script>
+            SELECT l.start_date AS startDate, l.end_date AS endDate, l.status AS status
+            FROM t_leave_request l
+            WHERE l.deleted_flag = 0 AND l.status IN ('申請中', '差戻し', '承認済')
+              AND l.start_date &lt;= #{to} AND l.end_date &gt;= #{from}
+            <choose>
+              <when test='engineerId != null'>AND l.engineer_id = #{engineerId}</when>
+              <when test='organizationId != null'>AND l.organization_id = #{organizationId}
+                AND NOT EXISTS (SELECT 1 FROM m_work_calendar c WHERE c.deleted_flag = 0 AND c.status = '有効'
+                  AND c.engineer_id = l.engineer_id
+                  AND c.valid_from &lt;= l.start_date AND (c.valid_to IS NULL OR c.valid_to &gt;= l.end_date))</when>
+              <otherwise>AND l.legal_entity_id = #{legalEntityId}
+                AND NOT EXISTS (SELECT 1 FROM m_work_calendar c WHERE c.deleted_flag = 0 AND c.status = '有効'
+                  AND (c.engineer_id = l.engineer_id
+                    OR (c.organization_id = l.organization_id AND c.engineer_id IS NULL))
+                  AND c.valid_from &lt;= l.start_date AND (c.valid_to IS NULL OR c.valid_to &gt;= l.end_date))</otherwise>
+            </choose>
+            </script>
+            """)
+    List<WorkCalendarLeaveRow> selectLeaves(@Param("legalEntityId") Long legalEntityId,
+                                            @Param("organizationId") Long organizationId,
+                                            @Param("engineerId") Long engineerId,
+                                            @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /**
+     * この範囲の要員の、期間の中の計算済みの勤怠の件数（新しく覆う期間の影響。上の範囲の暦で計算したものは除く）。{@code confirmedOnly} は
+     * 月が提出済み・承認済み・締め済みのものだけ。
+     */
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM t_employee_attendance a
+            LEFT JOIN m_work_calendar c ON c.id = a.work_calendar_id
+            WHERE a.deleted_flag = 0 AND a.work_date &gt;= #{from} AND a.work_date &lt;= #{to}
+            <choose>
+              <when test='engineerId != null'>AND a.engineer_id = #{engineerId}</when>
+              <when test='organizationId != null'>AND a.organization_id = #{organizationId} AND c.engineer_id IS NULL</when>
+              <otherwise>AND a.legal_entity_id = #{legalEntityId} AND c.engineer_id IS NULL AND c.organization_id IS NULL</otherwise>
+            </choose>
+            <if test='confirmedOnly'>
+              AND EXISTS (SELECT 1 FROM t_attendance_month m
+                          WHERE m.engineer_id = a.engineer_id AND m.deleted_flag = 0
+                            AND m.status IN ('提出済', '承認済', '締め済')
+                            AND YEAR(m.work_month) = YEAR(a.work_date) AND MONTH(m.work_month) = MONTH(a.work_date))
+            </if>
+            </script>
+            """)
+    long countScopeAttendance(@Param("legalEntityId") Long legalEntityId, @Param("organizationId") Long organizationId,
+                              @Param("engineerId") Long engineerId, @Param("from") LocalDate from,
+                              @Param("to") LocalDate to, @Param("confirmedOnly") boolean confirmedOnly);
 
     /** 有効期間の外（始まりより前か終わりより後）に出る、計算済みの勤怠の日。 */
     @Select("""

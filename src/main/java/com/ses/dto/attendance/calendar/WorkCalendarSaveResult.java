@@ -18,8 +18,17 @@ public class WorkCalendarSaveResult {
     private long attendanceDays;
     /** そのうち、提出済み・承認済み・締め済みの月の件数。 */
     private long confirmedAttendanceDays;
+    /**
+     * 変わる日に掛かる、この範囲の申請中・差戻しの休暇の件数（上の範囲の暦が優先される分を除いた上限）。承認の時に、変わった後の暦で
+     * 休暇の分を計算する。
+     */
+    private long pendingLeaves;
+    /** 同じく承認済みの休暇の件数。月へ加えた分は変わらない（取消は承認した時の分を戻す）。 */
+    private long approvedLeaves;
     /** 保存すると、今日を含む有効な全社の暦が無くなる。 */
     private boolean companyWideUncovered;
+    /** 保存すると、この範囲（法人・組織・個人）の今日を含む有効な暦が無くなる。 */
+    private boolean scopeUncovered;
     /** 祝日の一覧のうち、暦の有効期間の外で使わなかった件数。 */
     private int skippedHolidays;
     /** 祝日の一覧の読めなかった行（行番号）。 */

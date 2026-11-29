@@ -79,8 +79,15 @@
             lines.push(SES.i18n.t('workCalendar.confirm.attendance', [result.attendanceDays, result.confirmedAttendanceDays]));
             lines.push(t('workCalendar.confirm.attendanceNote'));
         }
+        if (result.pendingLeaves > 0 || result.approvedLeaves > 0) {
+            lines.push(SES.i18n.t('workCalendar.confirm.leave', [result.pendingLeaves, result.approvedLeaves]));
+            lines.push(t('workCalendar.confirm.leaveNote'));
+        }
         if (result.companyWideUncovered) {
             lines.push(t('workCalendar.confirm.uncovered'));
+        }
+        if (result.scopeUncovered) {
+            lines.push(t('workCalendar.confirm.scopeUncovered'));
         }
         return '<div class="text-start">' + lines.map(function (line) { return '<p>' + esc(line) + '</p>'; }).join('') + '</div>';
     }

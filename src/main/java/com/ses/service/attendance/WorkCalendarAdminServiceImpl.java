@@ -17,6 +17,7 @@ import com.ses.dto.attendance.calendar.WorkCalendarDetailDto;
 import com.ses.dto.attendance.calendar.WorkCalendarDto;
 import com.ses.dto.attendance.calendar.WorkCalendarGenerateRequest;
 import com.ses.dto.attendance.calendar.WorkCalendarHolidayRequest;
+import com.ses.dto.attendance.calendar.WorkCalendarLeaveRow;
 import com.ses.dto.attendance.calendar.WorkCalendarSaveResult;
 import com.ses.dto.attendance.calendar.WorkCalendarStatusRequest;
 import com.ses.dto.attendance.calendar.WorkCalendarUpdateRequest;
@@ -59,9 +60,14 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li>同じ範囲（全社・法人・組織・個人）で有効期間の重なる有効な暦を拒む。検査と登録は、範囲の行の排他 lock で直列にする。</li>
  *   <li>計算済みの勤怠（{@code t_employee_attendance} の分）は、暦を後から変えても書き換わらない（計算の結果を行に保存している）。
- *       書き換わり得るのは、入力中・差戻しの月で日を保存し直した時の値と、その月の所定時間の合計だけ。変わる日に計算済みの勤怠が
- *       あれば、件数を返して確認（{@code confirmed}）を求め、確認が無ければ何も書かない。</li>
- *   <li>今日を含む有効な全社の暦が無くなる変更も、確認を求める（機能「お問い合わせ管理と顧客満足度」の開放の条件）。</li>
+ *       入力中・差戻しの月は、日を保存し直した時に新しい内容で計算する（その月の所定時間の合計も変わる）。</li>
+ *   <li>休暇の分は、申請・承認の時にその時の暦で計算する。申請中の休暇は、承認の時に変わった後の暦で月へ加わるため、申請の時に見せた
+ *       残数の分と合わなくなることがある。承認済みの休暇の月の分は変わらない（取消は承認した時の分を戻す。
+ *       {@code LeaveApprovalAdapter}）。暦が無くなった範囲では、勤怠の入力も休暇の申請・承認もできない。</li>
+ *   <li>変わる日・覆う期間に、計算済みの勤怠か休暇（申請中・差戻し・承認済み）があれば、件数を返して確認（{@code confirmed}）を求め、
+ *       確認が無ければ何も書かない。登録・有効化・無効化・期間の変更・日の変更の全てで行う。</li>
+ *   <li>今日を含む有効な暦がその範囲から無くなる変更も、確認を求める（全社は機能「お問い合わせ管理と顧客満足度」の開放の条件、法人は
+ *       勤怠と休暇の計算の最後のよりどころ）。</li>
  * </ul>
  */
 @Service
@@ -84,6 +90,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
     private static final int MAX_MINUTES = 24 * 60;
     private static final int INSERT_CHUNK = 200;
     private static final long MAX_PAGE_SIZE = 100L;
+    private static final String LEAVE_APPROVED = "承認済";
     private static final String AUDIT_METHOD = "WORK_CAL";
     private static final int AUDIT_STATE_MAX_LENGTH = 255;
 
@@ -172,12 +179,18 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
             days.putAll(copied(request.copyFromId(), calendar.getValidFrom(), calendar.getValidTo()));
         }
         int skipped = overlay(days, holidays, request.holidayDayType());
+        WorkCalendarSaveResult impact = result(calendar);
+        addCovered(impact, calendar, calendar.getValidFrom(), calendar.getValidTo());
+        if (needsConfirmation(impact) && !Boolean.TRUE.equals(request.confirmed())) {
+            return impact;
+        }
         if (workCalendarMapper.insert(calendar) != 1) {
             throw BusinessException.of(409, "error.workCalendar.versionConflict");
         }
         writeDays(calendar.getId(), new ArrayList<>(days.values()));
-        audit("WORK_CALENDAR_CREATED", calendar, null, state(calendar) + ";days=" + days.size());
-        WorkCalendarSaveResult result = saved(calendar, days.size());
+        audit("WORK_CALENDAR_CREATED", calendar, null, state(calendar) + ";days=" + days.size() + impactState(impact));
+        impact.setId(calendar.getId());
+        WorkCalendarSaveResult result = saved(impact, calendar.getVersion(), days.size());
         result.setSkippedHolidays(skipped);
         result.setInvalidHolidayLines(holidays.invalidLines());
         return result;
@@ -196,10 +209,15 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         if (isActive(current)) {
             requireNoOverlap(locked.scope(), id, request.validFrom(), request.validTo());
         }
-        WorkCalendarSaveResult impact = impact(current,
-                isActive(current) ? adminMapper.selectAttendanceDatesOutside(id, request.validFrom(), request.validTo())
-                        : List.of(),
-                isActive(current) && uncoversToday(locked.scope(), current, request.validFrom(), request.validTo()));
+        WorkCalendarSaveResult impact = result(current);
+        if (isActive(current)) {
+            addChanged(impact, current,
+                    adminMapper.selectAttendanceDatesOutside(id, request.validFrom(), request.validTo()));
+            // 期間から外れる日と、新しく入る日（日が未登録なら勤怠は入力できず、休暇は0分になる）の休暇
+            addLeaves(impact, current, outside(current, request.validFrom(), request.validTo()));
+            addNewlyCoveredAttendance(impact, current, request.validFrom(), request.validTo());
+            uncovered(impact, current, uncoversToday(locked.scope(), current, request.validFrom(), request.validTo()));
+        }
         if (needsConfirmation(impact) && !Boolean.TRUE.equals(request.confirmed())) {
             return impact;
         }
@@ -214,7 +232,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         current.setName(name);
         current.setValidFrom(request.validFrom());
         current.setValidTo(request.validTo());
-        audit("WORK_CALENDAR_UPDATED", current, before, state(current));
+        audit("WORK_CALENDAR_UPDATED", current, before, state(current) + impactState(impact));
         return saved(impact, patch.getVersion(), 0);
     }
 
@@ -235,10 +253,13 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
             requireNoOverlap(locked.scope(), id, current.getValidFrom(), current.getValidTo());
             requireKnownLegalEntity(current);
         }
-        WorkCalendarSaveResult impact = impact(current, List.of(),
-                !activate && uncoversToday(locked.scope(), current, null, null));
-        if (!activate) {
+        WorkCalendarSaveResult impact = result(current);
+        if (activate) {
+            addCovered(impact, current, current.getValidFrom(), current.getValidTo());
+        } else {
             impact.setAttendanceDays(adminMapper.countAttendance(id));
+            addLeaves(impact, current, List.of(new Period(current.getValidFrom(), end(current))));
+            uncovered(impact, current, uncoversToday(locked.scope(), current, null, null));
         }
         if (needsConfirmation(impact) && !Boolean.TRUE.equals(request.confirmed())) {
             return impact;
@@ -250,7 +271,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         patch.setVersion(current.getVersion());
         requireUpdated(workCalendarMapper.updateById(patch));
         current.setStatus(request.status());
-        audit("WORK_CALENDAR_STATUS_CHANGED", current, before, state(current));
+        audit("WORK_CALENDAR_STATUS_CHANGED", current, before, state(current) + impactState(impact));
         return saved(impact, patch.getVersion(), 0);
     }
 
@@ -339,7 +360,11 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         List<LocalDate> affected = wanted.entrySet().stream()
                 .filter(entry -> calculationDiffers(existing.get(entry.getKey()), entry.getValue()))
                 .map(Map.Entry::getKey).toList();
-        WorkCalendarSaveResult impact = impact(calendar, affected, false);
+        WorkCalendarSaveResult impact = result(calendar);
+        addChanged(impact, calendar, affected);
+        if (isActive(calendar)) {
+            addLeaves(impact, calendar, affected.stream().map(date -> new Period(date, date)).toList());
+        }
         impact.setChangedDays(wanted.size());
         if (needsConfirmation(impact) && !Boolean.TRUE.equals(confirmed)) {
             return impact;
@@ -356,9 +381,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         patch.setName(calendar.getName());
         requireUpdated(workCalendarMapper.updateById(patch));
         LocalDate first = wanted.keySet().iterator().next();
-        audit(auditCode, calendar, "attendanceDays=" + impact.getAttendanceDays()
-                + ";confirmedAttendanceDays=" + impact.getConfirmedAttendanceDays(),
-                "days=" + wanted.size() + ";first=" + first);
+        audit(auditCode, calendar, impactState(impact), "days=" + wanted.size() + ";first=" + first);
         return saved(impact, patch.getVersion(), wanted.size());
     }
 
@@ -634,30 +657,128 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
 
     // ---------------------------------------------------------------- 影響
 
-    private WorkCalendarSaveResult impact(WorkCalendar calendar, List<LocalDate> affectedDates, boolean uncovered) {
+    /** 期間（両端を含む）。 */
+    private record Period(LocalDate from, LocalDate to) {
+        private boolean overlaps(LocalDate start, LocalDate end) {
+            return !start.isAfter(to) && !end.isBefore(from);
+        }
+    }
+
+    private static final LocalDate OPEN_END = LocalDate.of(9999, 12, 31);
+
+    private static LocalDate end(WorkCalendar calendar) {
+        return calendar.getValidTo() == null ? OPEN_END : calendar.getValidTo();
+    }
+
+    private static WorkCalendarSaveResult result(WorkCalendar calendar) {
         WorkCalendarSaveResult result = new WorkCalendarSaveResult();
         result.setId(calendar.getId());
         result.setVersion(calendar.getVersion());
-        result.setCompanyWideUncovered(uncovered);
+        return result;
+    }
+
+    /** この暦で計算済みの勤怠のうち、変わる日のもの。 */
+    private void addChanged(WorkCalendarSaveResult result, WorkCalendar calendar, List<LocalDate> affectedDates) {
         if (!affectedDates.isEmpty()) {
             result.setAttendanceDays(adminMapper.countAttendanceOn(calendar.getId(), affectedDates));
             result.setConfirmedAttendanceDays(adminMapper.countConfirmedAttendanceOn(calendar.getId(), affectedDates));
         }
-        return result;
+    }
+
+    /** 登録・有効化: 覆う期間の、この範囲の計算済みの勤怠と休暇（全社の暦は勤怠・休暇の計算に使わない）。 */
+    private void addCovered(WorkCalendarSaveResult result, WorkCalendar calendar, LocalDate from, LocalDate to) {
+        LocalDate end = to == null ? OPEN_END : to;
+        addScopeAttendance(result, calendar, from, end);
+        addLeaves(result, calendar, List.of(new Period(from, end)));
+    }
+
+    /** 期間の変更で新しく覆う日の、この範囲の計算済みの勤怠。 */
+    private void addNewlyCoveredAttendance(WorkCalendarSaveResult result, WorkCalendar calendar, LocalDate from, LocalDate to) {
+        if (from.isBefore(calendar.getValidFrom())) {
+            addScopeAttendance(result, calendar, from, earlier(to, calendar.getValidFrom().minusDays(1)));
+        }
+        if (to.isAfter(end(calendar))) {
+            addScopeAttendance(result, calendar, later(from, end(calendar).plusDays(1)), to);
+        }
+    }
+
+    private void addScopeAttendance(WorkCalendarSaveResult result, WorkCalendar calendar, LocalDate from, LocalDate to) {
+        if (COMPANY.equals(scopeTypeOf(calendar))) {
+            return;
+        }
+        result.setAttendanceDays(result.getAttendanceDays() + adminMapper.countScopeAttendance(calendar.getLegalEntityId(),
+                calendar.getOrganizationId(), calendar.getEngineerId(), from, to, false));
+        result.setConfirmedAttendanceDays(result.getConfirmedAttendanceDays() + adminMapper.countScopeAttendance(
+                calendar.getLegalEntityId(), calendar.getOrganizationId(), calendar.getEngineerId(), from, to, true));
+    }
+
+    /** 期間の変更で、今の期間と新しい期間の片方だけに入る日。 */
+    private static List<Period> outside(WorkCalendar calendar, LocalDate from, LocalDate to) {
+        List<Period> periods = new ArrayList<>();
+        addPeriod(periods, earlier(from, calendar.getValidFrom()), later(from, calendar.getValidFrom()).minusDays(1));
+        addPeriod(periods, earlier(to, end(calendar)).plusDays(1), later(to, end(calendar)));
+        return periods;
+    }
+
+    private static void addPeriod(List<Period> periods, LocalDate from, LocalDate to) {
+        if (!from.isAfter(to)) {
+            periods.add(new Period(from, to));
+        }
+    }
+
+    private static LocalDate earlier(LocalDate left, LocalDate right) {
+        return left.isBefore(right) ? left : right;
+    }
+
+    private static LocalDate later(LocalDate left, LocalDate right) {
+        return left.isAfter(right) ? left : right;
+    }
+
+    /** 期間のどれかに掛かる、この範囲の申請中・差戻し・承認済みの休暇。 */
+    private void addLeaves(WorkCalendarSaveResult result, WorkCalendar calendar, List<Period> periods) {
+        if (periods.isEmpty() || COMPANY.equals(scopeTypeOf(calendar))) {
+            return;
+        }
+        LocalDate from = periods.stream().map(Period::from).min(LocalDate::compareTo).orElseThrow();
+        LocalDate to = periods.stream().map(Period::to).max(LocalDate::compareTo).orElseThrow();
+        for (WorkCalendarLeaveRow leave : adminMapper.selectLeaves(calendar.getLegalEntityId(), calendar.getOrganizationId(),
+                calendar.getEngineerId(), from, to)) {
+            if (periods.stream().noneMatch(period -> period.overlaps(leave.getStartDate(), leave.getEndDate()))) {
+                continue;
+            }
+            if (LEAVE_APPROVED.equals(leave.getStatus())) {
+                result.setApprovedLeaves(result.getApprovedLeaves() + 1);
+            } else {
+                result.setPendingLeaves(result.getPendingLeaves() + 1);
+            }
+        }
+    }
+
+    private static void uncovered(WorkCalendarSaveResult result, WorkCalendar calendar, boolean uncovered) {
+        if (COMPANY.equals(scopeTypeOf(calendar))) {
+            result.setCompanyWideUncovered(uncovered);
+        } else {
+            result.setScopeUncovered(uncovered);
+        }
     }
 
     private static boolean needsConfirmation(WorkCalendarSaveResult impact) {
-        return impact.getAttendanceDays() > 0 || impact.isCompanyWideUncovered();
+        return impact.getAttendanceDays() > 0 || impact.getPendingLeaves() > 0 || impact.getApprovedLeaves() > 0
+                || impact.isCompanyWideUncovered() || impact.isScopeUncovered();
+    }
+
+    /** 監査に残す影響（確認して続けた時だけ）。 */
+    private static String impactState(WorkCalendarSaveResult impact) {
+        return needsConfirmation(impact) ? ";attendanceDays=" + impact.getAttendanceDays() + ";confirmedAttendanceDays="
+                + impact.getConfirmedAttendanceDays() + ";pendingLeaves=" + impact.getPendingLeaves() + ";approvedLeaves="
+                + impact.getApprovedLeaves() : "";
     }
 
     /**
-     * この暦の変更の後、今日を含む有効な全社の暦が無くなるか（今は有る場合だけ）。{@code from}・{@code to} は変更の後の期間
+     * この暦の変更の後、同じ範囲の今日を含む有効な暦が無くなるか（今は有る場合だけ）。{@code from}・{@code to} は変更の後の期間
      * （無効にする時は null）。
      */
     private boolean uncoversToday(List<WorkCalendar> scope, WorkCalendar calendar, LocalDate from, LocalDate to) {
-        if (!COMPANY.equals(scopeTypeOf(calendar))) {
-            return false;
-        }
         LocalDate today = LocalDate.now(clock);
         if (!inside(calendar, today)) {
             return false;
@@ -674,15 +795,6 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
     private static boolean calculationDiffers(WorkCalendarDay before, WorkCalendarDay after) {
         return before == null || !Objects.equals(before.getDayType(), after.getDayType())
                 || !Objects.equals(before.getScheduledMinutes(), after.getScheduledMinutes());
-    }
-
-    private static WorkCalendarSaveResult saved(WorkCalendar calendar, int changedDays) {
-        WorkCalendarSaveResult result = new WorkCalendarSaveResult();
-        result.setSaved(true);
-        result.setId(calendar.getId());
-        result.setVersion(calendar.getVersion());
-        result.setChangedDays(changedDays);
-        return result;
     }
 
     private static WorkCalendarSaveResult saved(WorkCalendarSaveResult impact, Integer version, int changedDays) {

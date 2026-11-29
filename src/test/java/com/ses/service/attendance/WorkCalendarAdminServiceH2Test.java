@@ -123,7 +123,7 @@ class WorkCalendarAdminServiceH2Test {
         Long source = service.create(company("2027年度", FROM, TO, "2027-04-29,昭和の日")).getId();
 
         WorkCalendarSaveResult copy = service.create(new WorkCalendarCreateRequest("LEGAL_ENTITY", 1L, null, null,
-                "2027年度 法人", FROM, TO, weekRules(), null, null, source));
+                "2027年度 法人", FROM, TO, weekRules(), null, null, source, null));
 
         assertThat(days(copy.getId()).get(LocalDate.of(2027, 4, 29)).getDayName()).isEqualTo("昭和の日");
         assertThat(attendanceCalculator.calculate(LocalDate.of(2027, 4, 29), engineerId, 1L, organizationId,
@@ -138,13 +138,13 @@ class WorkCalendarAdminServiceH2Test {
         jdbc.update("UPDATE m_work_calendar_day SET day_type = '所定日' WHERE calendar_id = ? AND calendar_date = ?",
                 source, MONDAY);
         Long copied = service.create(new WorkCalendarCreateRequest("ORGANIZATION", null, organizationId, null, "写し",
-                FROM, TO, weekRules(), null, null, source)).getId();
+                FROM, TO, weekRules(), null, null, source, null)).getId();
         assertThat(days(copied).get(MONDAY).getDayType()).isEqualTo("通常");
 
         jdbc.update("UPDATE m_work_calendar_day SET day_type = '平日' WHERE calendar_id = ? AND calendar_date = ?",
                 source, MONDAY);
         assertError(() -> service.create(new WorkCalendarCreateRequest("ENGINEER", null, null, engineerId, "写し",
-                FROM, TO, weekRules(), null, null, source)), 400, "error.workCalendar.copyTypeUnsupported");
+                FROM, TO, weekRules(), null, null, source, null)), 400, "error.workCalendar.copyTypeUnsupported");
     }
 
     @Test
@@ -155,11 +155,11 @@ class WorkCalendarAdminServiceH2Test {
                 "error.workCalendar.periodOverlap");
         service.create(company("2028年度", TO.plusDays(1), TO.plusDays(30), null));
         service.create(new WorkCalendarCreateRequest("LEGAL_ENTITY", 1L, null, null, "法人", FROM, TO, weekRules(),
-                null, null, null));
+                null, null, null, null));
         service.create(new WorkCalendarCreateRequest("ORGANIZATION", null, organizationId, null, "組織", FROM, TO,
-                weekRules(), null, null, null));
+                weekRules(), null, null, null, null));
         service.create(new WorkCalendarCreateRequest("ENGINEER", null, null, engineerId, "個人", FROM, TO, weekRules(),
-                null, null, null));
+                null, null, null, null));
 
         // 無効にすると同じ期間で作れ、戻す時にまた重なりを確かめる
         service.changeStatus(first, new WorkCalendarStatusRequest("無効", 0, true));
@@ -177,7 +177,7 @@ class WorkCalendarAdminServiceH2Test {
                 + "VALUES (1, ?, '以前の暦', '2027-01-01', NULL, '有効')", organizationId);
 
         assertError(() -> service.create(new WorkCalendarCreateRequest("ORGANIZATION", null, organizationId, null,
-                "組織", FROM, TO, weekRules(), null, null, null)), 409, "error.workCalendar.periodOverlap");
+                "組織", FROM, TO, weekRules(), null, null, null, null)), 409, "error.workCalendar.periodOverlap");
     }
 
     @Test
@@ -190,15 +190,15 @@ class WorkCalendarAdminServiceH2Test {
         assertError(() -> service.create(company("x", FROM, FROM.plusDays(1096), null)), 400,
                 "error.workCalendar.periodTooLong");
         assertError(() -> service.create(new WorkCalendarCreateRequest("COMPANY", 1L, null, null, "x", FROM, TO,
-                weekRules(), null, null, null)), 400, "error.workCalendar.scopeInvalid");
+                weekRules(), null, null, null, null)), 400, "error.workCalendar.scopeInvalid");
         assertError(() -> service.create(new WorkCalendarCreateRequest("DEPARTMENT", null, null, null, "x", FROM, TO,
-                weekRules(), null, null, null)), 400, "error.workCalendar.scopeInvalid");
+                weekRules(), null, null, null, null)), 400, "error.workCalendar.scopeInvalid");
         assertError(() -> service.create(new WorkCalendarCreateRequest("LEGAL_ENTITY", 987654321L, null, null, "x", FROM,
-                TO, weekRules(), null, null, null)), 400, "error.workCalendar.legalEntityUnknown");
+                TO, weekRules(), null, null, null, null)), 400, "error.workCalendar.legalEntityUnknown");
         assertError(() -> service.create(new WorkCalendarCreateRequest("ORGANIZATION", null, -1L, null, "x", FROM, TO,
-                weekRules(), null, null, null)), 400, "error.workCalendar.organizationUnknown");
+                weekRules(), null, null, null, null)), 400, "error.workCalendar.organizationUnknown");
         assertError(() -> service.create(new WorkCalendarCreateRequest("ENGINEER", null, null, -1L, "x", FROM, TO,
-                weekRules(), null, null, null)), 400, "error.workCalendar.engineerUnknown");
+                weekRules(), null, null, null, null)), 400, "error.workCalendar.engineerUnknown");
         List<WorkCalendarWeekRule> sixDays = new ArrayList<>(weekRules());
         sixDays.remove(0);
         List<WorkCalendarWeekRule> unsupported = new ArrayList<>(weekRules());
@@ -212,10 +212,10 @@ class WorkCalendarAdminServiceH2Test {
         for (List<WorkCalendarWeekRule> rules : List.of(sixDays, unsupported, noMinutes, allHolidays,
                 List.<WorkCalendarWeekRule>of())) {
             assertError(() -> service.create(new WorkCalendarCreateRequest("COMPANY", null, null, null, "x", FROM, TO,
-                    rules, null, null, null)), 400, "error.workCalendar.weekRuleInvalid");
+                    rules, null, null, null, null)), 400, "error.workCalendar.weekRuleInvalid");
         }
         assertError(() -> service.create(new WorkCalendarCreateRequest("COMPANY", null, null, null, "x", FROM, TO,
-                weekRules(), "2027-04-29,昭和の日", "通常", null)), 400, "error.workCalendar.holidayTypeInvalid");
+                weekRules(), "2027-04-29,昭和の日", "通常", null, null)), 400, "error.workCalendar.holidayTypeInvalid");
         assertError(() -> service.create(company("x", FROM, TO, "見出しだけ")), 400, "error.workCalendar.holidayEmpty");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM m_work_calendar", Integer.class)).isZero();
     }
@@ -282,7 +282,7 @@ class WorkCalendarAdminServiceH2Test {
     @Test
     void 計算済みの勤怠がある日の変更は確認が無ければ何も書かず確認しても計算済みの値は変わらない() {
         Long id = service.create(new WorkCalendarCreateRequest("LEGAL_ENTITY", 1L, null, null, "法人", FROM, TO,
-                weekRules(), null, null, null)).getId();
+                weekRules(), null, null, null, null)).getId();
         attendance(id, MONDAY, "締め済");
         attendance(id, MONDAY.plusDays(1), null);
         WorkCalendarDaysRequest change = new WorkCalendarDaysRequest(List.of(
@@ -312,7 +312,7 @@ class WorkCalendarAdminServiceH2Test {
     @Test
     void 期間を縮めて計算済みの勤怠が外に出る時と無効にする時も確認を求める() {
         Long id = service.create(new WorkCalendarCreateRequest("LEGAL_ENTITY", 1L, null, null, "法人", FROM, TO,
-                weekRules(), null, null, null)).getId();
+                weekRules(), null, null, null, null)).getId();
         attendance(id, MONDAY, "入力中");
 
         WorkCalendarUpdateRequest shrink = new WorkCalendarUpdateRequest("法人", MONDAY.plusDays(1), TO, 0, null);
@@ -350,18 +350,21 @@ class WorkCalendarAdminServiceH2Test {
                 null)).isCompanyWideUncovered()).isTrue();
         assertThat(service.update(id, new WorkCalendarUpdateRequest("今日は含む", today, today.plusDays(10), 0, null))
                 .isSaved()).isTrue();
-        // 法人の暦は機能の開放の条件に使わないため、今日を含んでいても確認を求めない
+        // 法人の暦は勤怠と休暇の計算の最後のよりどころなので、今日を含む暦が無くなる時は確認を求める（ENT-UI-B P2-1）
         Long legal = service.create(new WorkCalendarCreateRequest("LEGAL_ENTITY", 1L, null, null, "法人",
-                today.minusDays(1), today.plusDays(1), weekRules(), null, null, null)).getId();
-        assertThat(service.changeStatus(legal, new WorkCalendarStatusRequest("無効", 0, null)).isSaved()).isTrue();
+                today.minusDays(1), today.plusDays(1), weekRules(), null, null, null, null)).getId();
+        WorkCalendarSaveResult legalAsked = service.changeStatus(legal, new WorkCalendarStatusRequest("無効", 0, null));
+        assertThat(legalAsked.isSaved()).isFalse();
+        assertThat(legalAsked.isCompanyWideUncovered()).as("全社の暦ではない").isFalse();
+        assertThat(service.changeStatus(legal, new WorkCalendarStatusRequest("無効", 0, true)).isSaved()).isTrue();
     }
 
     @Test
     void 一覧は全社の暦を先に出し範囲と状態と名称で絞り件数の上限を守る() {
         service.create(new WorkCalendarCreateRequest("ENGINEER", null, null, engineerId, "個人の表", FROM, TO, weekRules(),
-                null, null, null));
+                null, null, null, null));
         service.create(new WorkCalendarCreateRequest("ORGANIZATION", null, organizationId, null, "組織の表", FROM, TO,
-                weekRules(), null, null, null));
+                weekRules(), null, null, null, null));
         Long company = service.create(company("全社の表", FROM, TO, null)).getId();
 
         IPage<WorkCalendarDto> all = service.page(1, 20, null, null, null);
@@ -406,7 +409,7 @@ class WorkCalendarAdminServiceH2Test {
 
     private static WorkCalendarCreateRequest company(String name, LocalDate from, LocalDate to, String holidays) {
         return new WorkCalendarCreateRequest("COMPANY", null, null, null, name, from, to, weekRules(), holidays,
-                "所定休日", null);
+                "所定休日", null, null);
     }
 
     static List<WorkCalendarWeekRule> weekRules() {

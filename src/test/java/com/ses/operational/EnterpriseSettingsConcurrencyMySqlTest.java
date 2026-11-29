@@ -120,7 +120,7 @@ class EnterpriseSettingsConcurrencyMySqlTest {
     @Test
     void 既に暦のある範囲でも期間の重なる暦は同時に1つしか登録できない() throws Exception {
         workCalendarService.create(new WorkCalendarCreateRequest("COMPANY", null, null, null, "前の期間",
-                FROM.minusDays(30), FROM.minusDays(1), weekRules(), null, null, null));
+                FROM.minusDays(30), FROM.minusDays(1), weekRules(), null, null, null, null));
 
         assertOneWinner(race(() -> workCalendarService.create(company("A")),
                 () -> workCalendarService.create(company("B"))));
@@ -284,7 +284,7 @@ class EnterpriseSettingsConcurrencyMySqlTest {
     }
 
     private static WorkCalendarCreateRequest company(String name) {
-        return new WorkCalendarCreateRequest("COMPANY", null, null, null, name, FROM, TO, weekRules(), null, null, null);
+        return new WorkCalendarCreateRequest("COMPANY", null, null, null, name, FROM, TO, weekRules(), null, null, null, null);
     }
 
     private static List<WorkCalendarWeekRule> weekRules() {
