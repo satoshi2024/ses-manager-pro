@@ -4,8 +4,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * 停止の信号（SIGTERM・SIGINT）の扱い。DB の変更（MySQL の DDL は取り消せない）の途中で process を終わらせないため、信号を受けても
- * 実行中の処理が終わるまで待ち、その結果の終了 code で終わる。変更を始める前に信号を受けた時は、変更を始めずに終わる。
+ * 停止の信号（SIGTERM・SIGINT）の扱い。DB の変更（MySQL の DDL は取り消せない）の1つの途中で process を終わらせないため、信号を受けたら、
+ * 実行中の1つの変更が終わるのを待ち、<b>次の変更を始めずに</b>止め（{@link MigrationGate}）、証拠を出して終わる。変更を始める前に信号を
+ * 受けた時は、変更を始めずに終わる。全ての変更が終わった後なら、事後の確認まで行う。
  *
  * <p>ECS は task の停止で SIGTERM を送り、{@code stopTimeout}（Fargate の上限は 120 秒）の後に SIGKILL で終わらせる。それまでに変更が
  * 終わらなければ途中で切れるため、実行中の task は止めない（手順書）。</p>
@@ -33,6 +34,11 @@ final class MigratorShutdown {
         changing = true;
     }
 
+    /** 停止の信号を受けたか（次の変更を始めないため）。 */
+    synchronized boolean stopping() {
+        return stopping;
+    }
+
     /** DB の変更を始めたか（始めた後の想定外の失敗で「変えていない」と書かないため）。 */
     synchronized boolean changesStarted() {
         return changing;
@@ -50,7 +56,7 @@ final class MigratorShutdown {
         stopping = true;
         if (!finished) {
             log.warn(changing
-                    ? "停止の信号を受けました。DB の変更の途中なので、終わるまで待ちます（強制終了しないでください）"
+                    ? "停止の信号を受けました。実行中の変更が終わったら、次の変更を始めずに止めます（それまで強制終了しないでください）"
                     : "停止の信号を受けました。DB の変更を始めずに終わります");
         }
         while (!finished) {

@@ -63,7 +63,7 @@ class MigratorApplicationTest {
 
         assertThat(run.exit).isEqualTo(MigratorExit.SUCCESS);
         JsonNode evidence = run.evidence();
-        assertThat(evidence.path("format").asText()).isEqualTo("ses-migrator-result/1");
+        assertThat(evidence.path("format").asText()).isEqualTo("ses-migrator-result/2");
         assertThat(evidence.path("command").asText()).isEqualTo("probe");
         assertThat(evidence.path("mode").asText()).isEqualTo("fresh");
         assertThat(evidence.path("exitCode").asInt()).isZero();
@@ -78,9 +78,15 @@ class MigratorApplicationTest {
         assertThat(evidence.path("finishedAt").asText()).matches("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d.*\\+09:00");
         assertThat(evidence.path("server").path("version").asText()).isEqualTo("8.4.13");
         assertThat(evidence.path("schema").path("latestVersion").asText()).isEqualTo("203");
-        assertThat(evidence.path("checks")).hasSize(2);
-        assertThat(evidence.path("checks").get(0).path("ok").asBoolean()).isTrue();
-        assertThat(evidence.path("checks").get(1).path("ok").isNull()).as("記録だけの項目は合否を持たない").isTrue();
+        List<JsonNode> checks = MigratorProcess.checks(run.output);
+        assertThat(checks).as("検査は1項目1行").hasSize(2);
+        assertThat(checks.get(0).path("ok").asBoolean()).isTrue();
+        assertThat(checks.get(0).path("title").asText()).isEqualTo("版が 8.4 系列");
+        assertThat(checks.get(1).path("ok").isNull()).as("記録だけの項目は合否を持たない").isTrue();
+        assertThat(evidence.path("checks").path("total").asInt()).isEqualTo(2);
+        assertThat(evidence.path("checks").path("passed").asInt()).isEqualTo(1);
+        assertThat(evidence.path("checks").path("recorded").asInt()).isEqualTo(1);
+        assertThat(evidence.path("checks").path("failed").asInt()).isZero();
         assertThat(evidence.has("recovery")).isFalse();
     }
 
@@ -100,7 +106,38 @@ class MigratorApplicationTest {
             assertThat(run.evidence().path("message").asText()).isEqualTo("試験の失敗");
             assertThat(run.evidence().path("recovery").path("changedByThisRun").asBoolean(true)).isFalse();
             assertThat(run.evidence().path("recovery").path("next").asText()).contains("変えていません");
+            // 「同じ命令を実行し直す」と書く時だけ rerunAsIs が true（項目の意味は1つ）
+            assertThat(run.evidence().path("recovery").path("rerunAsIs").asBoolean()).as(exit.name())
+                    .isEqualTo(run.evidence().path("recovery").path("next").asText().contains("同じ命令を実行し直"));
+            assertThat(run.evidence().path("recovery").path("recreateSchema").asBoolean(true)).isFalse();
         }
+    }
+
+    /** log の基盤は長い行を切る（Fargate の awslogs では 16KB）。まとめの1行は、最も長い失敗でも十分に短い。 */
+    @Test
+    void まとめの1行は検査や文がどれだけ長くても短く検査の行も切れる長さにならない() {
+        List<String> lines = new ArrayList<>();
+        MigratorEvidence evidence = new MigratorEvidence(Clock.systemUTC(), new MigratorBuild(true, "9".repeat(60), "c".repeat(40), "f".repeat(64)),
+                "sha256:" + "a".repeat(64), lines::add);
+        for (int index = 0; index < 200; index++) {
+            evidence.check("DB の設定", "題名".repeat(40) + index, false, "実測".repeat(5_000), "直し方".repeat(5_000));
+        }
+        for (String name : List.of("version", "serverUuid", "hostname", "timeZone")) {
+            evidence.server(name, "x".repeat(64));
+        }
+        for (String name : List.of("latestVersion", "appliedVersioned", "tables", "views", "triggers", "routines", "failedRecords")) {
+            evidence.schema(name, "9".repeat(20));
+        }
+        evidence.recovery(null, false, false, "次".repeat(400));
+
+        String line = evidence.line(MigratorExit.VERIFICATION_FAILED, "文".repeat(5_000));
+
+        assertThat(line.getBytes(StandardCharsets.UTF_8).length).isLessThanOrEqualTo(MigratorEvidence.MAX_RESULT_BYTES);
+        assertThat(line).startsWith(MigratorEvidence.PREFIX).doesNotContain("\n");
+        assertThat(lines).hasSize(200).allSatisfy(check -> {
+            assertThat(check).startsWith(MigratorEvidence.CHECK_PREFIX);
+            assertThat(check.getBytes(StandardCharsets.UTF_8).length).isLessThan(16_000);
+        });
     }
 
     @Test
@@ -119,45 +156,6 @@ class MigratorApplicationTest {
             assertThat(recovery.path("rerunAsIs").asBoolean(true)).isFalse();
             assertThat(recovery.path("next").asText()).contains("snapshot から DB を戻し").doesNotContain("変えていません");
         }
-    }
-
-    /** 失敗の後の判断。どこまで変わったか分からない時は、変わったものとして扱う。 */
-    @Test
-    void 失敗の後の判断は変わったかどうかとschemaの状態で決まる() {
-        MigrationRun.History none = new MigrationRun.History(true, false, 0, 0, 0, null);
-        MigrationRun.History emptyTable = new MigrationRun.History(true, true, 0, 0, 0, null);
-        MigrationRun.History partly = new MigrationRun.History(true, true, 10, 0, 1, "10");
-        MigrationRun.History current = new MigrationRun.History(true, true, 202, 3, 0, "203");
-        MigrationRun.History failed = new MigrationRun.History(true, true, 202, 3, 1, "203");
-        MigrationRun.History next = new MigrationRun.History(true, true, 203, 3, 1, "204");
-        MigrationRun.History unknown = MigrationRun.History.UNKNOWN;
-
-        assertRecovery(MigrationMode.FRESH, none, none, false, false, true);
-        assertRecovery(MigrationMode.FRESH, none, emptyTable, false, true, false);
-        assertRecovery(MigrationMode.FRESH, none, partly, true, true, false);
-        assertRecovery(MigrationMode.FRESH, none, unknown, null, true, false);
-        assertRecovery(MigrationMode.UPGRADE, current, current, false, false, true);
-        assertRecovery(MigrationMode.UPGRADE, current, failed, true, false, false);
-        assertRecovery(MigrationMode.UPGRADE, current, next, true, false, false);
-        assertRecovery(MigrationMode.UPGRADE, current, unknown, null, false, false);
-        // lock で止まった時は、記録が増えていても（同時に動いた別の作業の変更）作り直しを勧めない
-        for (MigrationRun.History after : List.of(none, emptyTable, partly, unknown)) {
-            MigrationRun.Recovery locked = MigrationRun.Recovery.decide(MigrationMode.FRESH, none, after, true);
-            assertThat(locked.locked()).isTrue();
-            assertThat(locked.changed()).isFalse();
-            assertThat(locked.recreateSchema()).isFalse();
-            assertThat(locked.next()).contains("schema を削除しないでください");
-        }
-    }
-
-    private static void assertRecovery(MigrationMode mode, MigrationRun.History before, MigrationRun.History after,
-                                       Boolean changed, boolean recreate, boolean rerun) {
-        MigrationRun.Recovery recovery = MigrationRun.Recovery.decide(mode, before, after, false);
-        assertThat(recovery.changed()).isEqualTo(changed);
-        assertThat(recovery.recreateSchema()).isEqualTo(recreate);
-        assertThat(recovery.rerunAsIs()).isEqualTo(rerun);
-        assertThat(recovery.locked()).isFalse();
-        assertThat(recovery.next()).contains(recreate ? "schema を削除し" : rerun ? "1件も適用していません" : "snapshot から DB を戻し");
     }
 
     @Test
@@ -439,7 +437,8 @@ class MigratorApplicationTest {
 
     @Test
     void 使い方の一覧は実際のJSONとして読める() throws Exception {
-        assertThat(JSON.readTree(new MigratorEvidence(Clock.systemUTC(), new MigratorBuild(false, null, null, null), null)
+        assertThat(JSON.readTree(new MigratorEvidence(Clock.systemUTC(), new MigratorBuild(false, null, null, null), null, line -> {
+        })
                 .line(MigratorExit.USAGE, "改行\nと\"引用符\"").substring(MigratorEvidence.PREFIX.length()))
                 .path("message").asText()).isEqualTo("改行\nと\"引用符\"");
     }

@@ -45,6 +45,19 @@ final class MigratorProcess {
         }
     }
 
+    /** 検査の行（1項目1行）。 */
+    static List<JsonNode> checks(String output) {
+        List<JsonNode> checks = new ArrayList<>();
+        output.lines().filter(line -> line.startsWith(MigratorEvidence.CHECK_PREFIX)).forEach(line -> {
+            try {
+                checks.add(JSON.readTree(line.substring(MigratorEvidence.CHECK_PREFIX.length())));
+            } catch (IOException malformed) {
+                throw new AssertionError("検査の行を読めません: " + line);
+            }
+        });
+        return checks;
+    }
+
     private final Path work;
     private final Map<String, String> environment = new LinkedHashMap<>();
     private final List<String> jvmOptions = new ArrayList<>();
