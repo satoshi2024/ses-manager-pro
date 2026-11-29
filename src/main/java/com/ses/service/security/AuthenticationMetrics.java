@@ -3,23 +3,26 @@ package com.ses.service.security;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.stereotype.Component;
 
 /**
- * login と第二要素の metric（ENT-AUTH-D E）。tag に利用者名・ID・送信元を載せない（種類の code だけ）。
+ * login と第二要素の metric（ENT-AUTH-D E）。tag に利用者名・ID・送信元を載せない（種類の code だけ）。最初の1回から増分が見えるよう、
+ * 起動の時に全ての種類を 0 で登録する（ENT-AUTH-D2 P3-9）。
  *
  * <ul>
- *   <li>{@code ses.auth.login.failures{reason}}: login の失敗（{@code bad_credentials}・{@code locked}・{@code refused}）</li>
+ *   <li>{@code ses.auth.login.failures{reason}}: login の失敗（{@code bad_credentials}・{@code locked}・{@code oidc}）。local login を
+ *       許していない利用者への拒否は {@code bad_credentials} に含める（分けると、増分から利用者名の有無が分かる）</li>
  *   <li>{@code ses.auth.locks{kind}}: lock した回数（{@code password}・{@code second_factor}）</li>
  *   <li>{@code ses.auth.second.factor.failures{operation}}: 第二要素の確認の失敗（{@code verify}・{@code enable}・{@code step_up}）</li>
  *   <li>{@code ses.auth.recovery.code.used}: 回復コードの使用</li>
  * </ul>
  */
 @Component
-public class AuthenticationMetrics {
+public class AuthenticationMetrics implements SmartInitializingSingleton {
 
     /** login の失敗の種類。 */
-    public enum LoginFailure { BAD_CREDENTIALS, LOCKED, REFUSED }
+    public enum LoginFailure { BAD_CREDENTIALS, LOCKED, OIDC }
 
     /** lock の種類。 */
     public enum LockKind { PASSWORD, SECOND_FACTOR }
@@ -27,39 +30,69 @@ public class AuthenticationMetrics {
     /** 第二要素の確認の種類。 */
     public enum SecondFactorOperation { VERIFY, ENABLE, STEP_UP }
 
+    private static final String LOGIN_FAILURES = "ses.auth.login.failures";
+    private static final String LOCKS = "ses.auth.locks";
+    private static final String SECOND_FACTOR_FAILURES = "ses.auth.second.factor.failures";
+
     private final ObjectProvider<MeterRegistry> registryProvider;
 
     public AuthenticationMetrics(ObjectProvider<MeterRegistry> registryProvider) {
         this.registryProvider = registryProvider;
     }
 
+    @Override
+    public void afterSingletonsInstantiated() {
+        MeterRegistry registry = registry();
+        if (registry == null) {
+            return;
+        }
+        for (LoginFailure reason : LoginFailure.values()) {
+            counter(registry, LOGIN_FAILURES, "reason", reason);
+        }
+        for (LockKind kind : LockKind.values()) {
+            counter(registry, LOCKS, "kind", kind);
+        }
+        for (SecondFactorOperation operation : SecondFactorOperation.values()) {
+            counter(registry, SECOND_FACTOR_FAILURES, "operation", operation);
+        }
+        recoveryCodeUsed(registry);
+    }
+
     public void loginFailed(LoginFailure reason) {
-        increment("ses.auth.login.failures", "reason", tag(reason));
+        increment(LOGIN_FAILURES, "reason", reason);
     }
 
     public void locked(LockKind kind) {
-        increment("ses.auth.locks", "kind", tag(kind));
+        increment(LOCKS, "kind", kind);
     }
 
     public void secondFactorFailed(SecondFactorOperation operation) {
-        increment("ses.auth.second.factor.failures", "operation", tag(operation));
+        increment(SECOND_FACTOR_FAILURES, "operation", operation);
     }
 
     public void recoveryCodeUsed() {
-        MeterRegistry registry = registryProvider == null ? null : registryProvider.getIfAvailable();
+        MeterRegistry registry = registry();
         if (registry != null) {
-            Counter.builder("ses.auth.recovery.code.used").register(registry).increment();
+            recoveryCodeUsed(registry).increment();
         }
     }
 
-    private void increment(String name, String tagName, String tagValue) {
-        MeterRegistry registry = registryProvider == null ? null : registryProvider.getIfAvailable();
+    private void increment(String name, String tagName, Enum<?> value) {
+        MeterRegistry registry = registry();
         if (registry != null) {
-            Counter.builder(name).tag(tagName, tagValue).register(registry).increment();
+            counter(registry, name, tagName, value).increment();
         }
     }
 
-    private static String tag(Enum<?> value) {
-        return value.name().toLowerCase(java.util.Locale.ROOT);
+    private MeterRegistry registry() {
+        return registryProvider == null ? null : registryProvider.getIfAvailable();
+    }
+
+    private static Counter counter(MeterRegistry registry, String name, String tagName, Enum<?> value) {
+        return Counter.builder(name).tag(tagName, value.name().toLowerCase(java.util.Locale.ROOT)).register(registry);
+    }
+
+    private static Counter recoveryCodeUsed(MeterRegistry registry) {
+        return Counter.builder("ses.auth.recovery.code.used").register(registry);
     }
 }

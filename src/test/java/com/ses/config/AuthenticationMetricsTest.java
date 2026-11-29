@@ -46,9 +46,40 @@ class AuthenticationMetricsTest {
             request.addParameter("username", "secret-user-name");
             handler.onAuthenticationFailure(request, new MockHttpServletResponse(), failure);
         }
-        assertThat(count("ses.auth.login.failures", "reason", "bad_credentials")).isEqualTo(1);
+        // local login を許していない利用者への拒否も、パスワードの誤りと同じ種類で数える（利用者名の有無を計数から読ませない）
+        assertThat(count("ses.auth.login.failures", "reason", "bad_credentials")).isEqualTo(2);
         assertThat(count("ses.auth.login.failures", "reason", "locked")).isEqualTo(1);
-        assertThat(count("ses.auth.login.failures", "reason", "refused")).isEqualTo(1);
+        assertThat(registry.find("ses.auth.login.failures").tag("reason", "refused").counter()).isNull();
+        assertNoPersonalTags();
+    }
+
+    /** P3-9: OIDC の login の失敗も数える（本番の login はほぼ全て OIDC）。 */
+    @Test
+    void OIDCのloginの失敗を数える() throws Exception {
+        OidcAuthenticationFailureHandler handler = new OidcAuthenticationFailureHandler();
+        ReflectionTestUtils.setField(handler, "authenticationMetrics", metrics);
+        handler.onAuthenticationFailure(new MockHttpServletRequest("GET", "/login/oauth2/code/enterprise"),
+                new MockHttpServletResponse(), new BadCredentialsException("x"));
+        assertThat(count("ses.auth.login.failures", "reason", "oidc")).isEqualTo(1);
+        assertNoPersonalTags();
+    }
+
+    /** P3-9: 最初の1回から増分が見えるよう、起動の時に全ての種類を 0 で登録する。 */
+    @Test
+    void 起動の時に全ての種類を0で登録する() {
+        assertThat(registry.getMeters()).isEmpty();
+        assertThat((Object) metrics).isInstanceOf(org.springframework.beans.factory.SmartInitializingSingleton.class);
+        ((org.springframework.beans.factory.SmartInitializingSingleton) (Object) metrics).afterSingletonsInstantiated();
+        Set<String> registered = new TreeSet<>();
+        for (Meter meter : registry.getMeters()) {
+            registered.add(meter.getId().getName() + meter.getId().getTags().stream().map(Tag::getValue).toList());
+            assertThat(((io.micrometer.core.instrument.Counter) meter).count()).isZero();
+        }
+        assertThat(registered).containsExactlyInAnyOrder(
+                "ses.auth.login.failures[bad_credentials]", "ses.auth.login.failures[locked]", "ses.auth.login.failures[oidc]",
+                "ses.auth.locks[password]", "ses.auth.locks[second_factor]",
+                "ses.auth.second.factor.failures[verify]", "ses.auth.second.factor.failures[enable]",
+                "ses.auth.second.factor.failures[step_up]", "ses.auth.recovery.code.used[]");
         assertNoPersonalTags();
     }
 
