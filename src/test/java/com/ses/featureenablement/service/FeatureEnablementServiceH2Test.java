@@ -91,6 +91,10 @@ class FeatureEnablementServiceH2Test {
     @Autowired
     private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
+    private final ch.qos.logback.classic.Logger traceLogger =
+            (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(FeatureConditionTrace.class);
+    private final ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> traceLog =
+            new ch.qos.logback.core.read.ListAppender<>();
     private FeatureEnablementH2Fixture fixture;
     private FeatureEnablementActor admin;
     private FeatureEnablementActor other;
@@ -101,6 +105,18 @@ class FeatureEnablementServiceH2Test {
         fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
         admin = fixture.admin();
         other = fixture.admin();
+        traceLog.start();
+        traceLogger.addAppender(traceLog);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void detachTraceLog() {
+        traceLogger.detachAppender(traceLog);
+    }
+
+    /** 条件の確認の log（{@link FeatureConditionTrace}）の行。 */
+    private List<String> traces() {
+        return traceLog.list.stream().map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).toList();
     }
 
     @AfterTransaction
@@ -162,6 +178,10 @@ class FeatureEnablementServiceH2Test {
         // 開いている間の実行は 409（内容の確認は「開ける状態ではない」を返す）
         assertConflict(() -> service.open(Feature.NF10, FeatureEnablementOpening.command(preview), other),
                 "error.featureEnablement.stateNotOpenable");
+        assertThat(traces()).last().asString().contains("outcome=STATE_NOT_OPENABLE failing=[] reasons=[state.OPEN]");
+        assertThat(traces()).as("内容の確認も1行。理由の本文を log に入れない").first().asString()
+                .contains("operation=preview feature=NF10 outcome=ALLOWED failing=[]");
+        assertThat(traces()).allSatisfy(line -> assertThat(line).doesNotContain("月次の報告"));
         assertThat(previews.preview(Feature.NF10, other)).satisfies(again -> {
             assertThat(again.openable()).isFalse();
             assertThat(again.allowed()).isFalse();
@@ -240,6 +260,8 @@ class FeatureEnablementServiceH2Test {
         properties.setAllowed(false);
         try {
             assertConflict(() -> service.open(Feature.NF10, command, admin), "error.featureEnablement.masterClosed");
+            assertThat(traces()).as("拒んだ理由を log から追える").last().asString()
+                    .contains("operation=open feature=NF10 outcome=MASTER_CLOSED failing=[] reasons=[master.closed] reference=corr-");
             assertThat(previews.preview(Feature.NF10, admin).allowed()).isFalse();
         } finally {
             properties.setAllowed(true);
@@ -257,6 +279,9 @@ class FeatureEnablementServiceH2Test {
                 FeatureEnablementOpening.command(before), admin);
         assertThat(closedParent.outcome()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
         assertThat(closedParent.failing()).extracting(FeatureConditionCheck::code).containsExactly("parent.NF03.closed");
+        assertThat(traces()).last().asString().contains("operation=open feature=NF03_CERTIFICATION_PII "
+                + "outcome=CONDITIONS_UNSATISFIED failing=[parent.NF03.closed=UNSATISFIED]")
+                .endsWith("reference=" + closedParent.reference());
 
         FeatureEnablementOpening.open(previews, service, Feature.NF03, admin);
         assertThat(service.open(Feature.NF03_CERTIFICATION_PII, FeatureEnablementOpening.command(before), admin).outcome())

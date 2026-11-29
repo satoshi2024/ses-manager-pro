@@ -97,10 +97,12 @@ const FeatureEnablement = (function () {
         return Swal.fire(Object.assign({}, SES.swal.themeConfig(), options));
     }
 
-    /** 失敗した応答（システムの失敗は、管理担当が log から追える番号を添える）。 */
+    /**
+     * 失敗した応答。管理担当が log から追える番号（応答の header）を correlation に持ち、システムの失敗（5xx）は画面にも出す（reference）。
+     */
     function failure(xhr) {
-        return xhr.status >= 500 ? Object.assign({}, xhr.responseJSON, {reference: xhr.getResponseHeader('X-Correlation-ID')})
-            : xhr.responseJSON;
+        const correlation = xhr.getResponseHeader('X-Correlation-ID');
+        return Object.assign({}, xhr.responseJSON, {correlation: correlation, reference: xhr.status >= 500 ? correlation : null});
     }
 
     function failed(res) {
@@ -539,7 +541,8 @@ const FeatureEnablement = (function () {
             } else if (kind === 'CONDITIONS_UNSATISFIED') {
                 openUnit(key, t('featureEnablement.open.conditionsChanged'));
             } else {
-                failed(res);
+                // 緊急の総スイッチ等で開けない: 管理担当に伝える番号を添える
+                failed(Object.assign({}, res, {reference: res ? res.correlation : null}));
             }
             return reloadViews();
         });

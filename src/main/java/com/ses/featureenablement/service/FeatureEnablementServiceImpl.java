@@ -85,7 +85,7 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         UnitDefinition unit = catalog.unit(feature);
         actorPolicy.requirePrivacyAdminIfRequired(unit.privacyUnit(), checked);
         requireDatabaseSource();
-        requireMasterAllowed();
+        requireMasterAllowed(feature);
         String reason = FeatureEnablementText.requiredReason(command == null ? null : command.reason());
         if (!command.acknowledged()) {
             throw BusinessException.of(400, "error.featureEnablement.acknowledgementRequired");
@@ -105,6 +105,8 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         FeatureEnablementSnapshot snapshot = context.reread();
         FeatureEnablementSnapshot.UnitView before = snapshot.unit(feature);
         if (!before.state().openable()) {
+            FeatureConditionTrace.record("open", feature, "STATE_NOT_OPENABLE", List.of(),
+                    List.of("state." + before.state().name()));
             throw BusinessException.of(409, "error.featureEnablement.stateNotOpenable");
         }
         FeatureEvaluationContext evaluationContext = new FeatureEvaluationContext(context.tenantId(), context.today(),
@@ -234,8 +236,9 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         }
     }
 
-    private void requireMasterAllowed() {
+    private void requireMasterAllowed(Feature feature) {
         if (properties == null || !properties.isAllowed()) {
+            FeatureConditionTrace.record("open", feature, "MASTER_CLOSED", List.of(), List.of("master.closed"));
             throw BusinessException.of(409, "error.featureEnablement.masterClosed");
         }
     }
