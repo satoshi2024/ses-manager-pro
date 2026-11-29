@@ -47,6 +47,11 @@ docker build --build-arg "APP_JAR=$jar_name" -t "$image" "$root"
 expect 'image の USER' "$(docker image inspect --format '{{.Config.User}}' "$image")" 'ses:ses'
 expect 'image の VOLUME' "$(docker image inspect --format '{{range $path, $_ := .Config.Volumes}}{{println $path}}{{end}}' "$image" | tr -d '[:space:]')" '/tmp'
 expect '/app の中身' "$(docker run --rm --entrypoint ls "$image" -A /app | tr '\n' ' ' | sed 's/ $//')" 'app.jar'
+# 層の中の /tmp（VOLUME を宣言した path は run では必ず volume になるため、container を作るだけで export して見る）
+container="$(docker create "$image")"
+docker export "$container" | tar -tvf - --numeric-owner tmp/ > "$work/tmp.txt" || { docker rm -fv "$container" > /dev/null; fail 'image の /tmp を読めない'; }
+docker rm -fv "$container" > /dev/null
+expect 'image の層の /tmp の mode と owner' "$(awk '$NF == "tmp/" { print $1, $2 }' "$work/tmp.txt")" 'drwxrwxrwt 10001/10001'
 expect 'image の JAR' "$(docker run --rm --entrypoint sha256sum "$image" /app/app.jar | cut -d' ' -f1)" "$(sha256sum "$root/target/$jar_name" | cut -d' ' -f1)"
 
 # Fargate と同じ形: 読取り専用の root filesystem と、image の user、/tmp だけの volume
@@ -59,7 +64,9 @@ run_tmp() {
 # 2. 空の volume に image の owner と mode が写り、uid 10001 が書ける
 docker volume create "$volume" > /dev/null
 expect 'container の uid:gid' "$(run_tmp "$volume:/tmp" --entrypoint id "$image" -u):$(run_tmp "$volume:/tmp" --entrypoint id "$image" -g)" '10001:10001'
-expect '/tmp の owner と mode' "$(run_tmp "$volume:/tmp" --entrypoint stat "$image" -c '%u:%g %a' /tmp)" '10001:10001 1777'
+expect '/tmp の owner' "$(run_tmp "$volume:/tmp" --entrypoint stat "$image" -c '%u:%g' /tmp)" '10001:10001'
+# volume へ写る mode の sticky bit は engine の実装によるため、記録だけする（owner が 10001 なら書ける）
+echo "     /tmp の mode（記録）: $(run_tmp "$volume:/tmp" --entrypoint stat "$image" -c '%a' /tmp)"
 run_tmp "$volume:/tmp" --entrypoint sh "$image" -c 'd=$(mktemp -d /tmp/tomcat.XXXXXX) && echo x > "$d/file" && rm -rf "$d"' \
   || fail '/tmp に書けない（image の VOLUME と owner を確かめる）'
 echo 'OK   読取り専用の root filesystem で /tmp に書ける'
