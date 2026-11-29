@@ -132,17 +132,27 @@ class CloudFormationSecurityTest {
             JsonNode policy = EcsTaskDefinitionJson.JSON.readTree(Files.readString(
                     CfnTemplate.DIRECTORY.resolve("stack-policy-" + name + ".json"), StandardCharsets.UTF_8));
             Set<String> denied = new TreeSet<>();
+            Set<String> frozen = new TreeSet<>();
             for (JsonNode statement : policy.path("Statement")) {
                 assertThat(statement.path("Principal").asText()).isEqualTo("*");
                 if (statement.path("Effect").asText().equals("Deny")) {
-                    assertThat(statement.path("Action").toString()).isEqualTo("[\"Update:Replace\",\"Update:Delete\"]");
-                    statement.path("Resource").forEach(resource -> denied.add(resource.asText()));
+                    boolean everything = statement.path("Action").asText().equals("Update:*");
+                    if (!everything) {
+                        assertThat(statement.path("Action").toString()).isEqualTo("[\"Update:Replace\",\"Update:Delete\"]");
+                    }
+                    statement.path("Resource").forEach(resource -> (everything ? frozen : denied).add(resource.asText()));
                 } else {
                     assertThat(statement.path("Action").asText()).isEqualTo("Update:*");
                     assertThat(statement.path("Resource").asText()).isEqualTo("*");
                 }
             }
             assertThat(denied).as(name).isEqualTo(expected);
+            // 自動で作る秘密の値は、規則（長さ等）を変えるだけで作り直される（置換ではなく変更なので、上の拒否では止まらない）。鍵も同じく固める
+            Set<String> expectedFrozen = new TreeSet<>();
+            template.resources().keySet().stream().filter(id -> template.type(id).equals("AWS::KMS::Key")
+                            || template.properties(id).containsKey("GenerateSecretString"))
+                    .forEach(id -> expectedFrozen.add("LogicalResourceId/" + id));
+            assertThat(frozen).as("%s の変更も拒む物", name).isEqualTo(expectedFrozen).hasSize(name.equals("10-data") ? 15 : 0);
         }
     }
 
@@ -293,11 +303,64 @@ class CloudFormationSecurityTest {
 
     @Test
     void 通信の許可は許可表の物だけで全体への公開はALBの443と80だけ() {
-        Map<String, String> actual = new TreeMap<>();
+        List<String> actual = new ArrayList<>();
         CfnStack data = CfnFixtures.data(Map.of());
         CfnStack app = CfnFixtures.app(with(steady(), "ClientCidr2", "203.0.113.20/32", "ClientCidr3", "203.0.113.30/32",
                 "MetricsScraperCidr", "198.51.100.8/32", "MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com",
                 "ClamavProxyServer", "proxy.example.com", "ClamavProxyPort", "3128"));
+        collectRules(data, app, actual);
+        assertThat(actual).containsExactlyInAnyOrder(
+                "AlbSecurityGroup <- 443 0.0.0.0/0", "AlbSecurityGroup <- 80 0.0.0.0/0", "AlbSecurityGroup <- 443 203.0.113.20/32",
+                "AlbSecurityGroup <- 443 203.0.113.30/32", "AlbSecurityGroup <- 443 198.51.100.8/32",
+                "AlbSecurityGroup -> all 127.0.0.1/32", "AlbSecurityGroup -> 8080 AppSecurityGroup",
+                "AppSecurityGroup <- 8080 AlbSecurityGroup",
+                // 相手の address が決まらない外への通信（IdP・freee・ClamAV の署名・AWS の API）。443 と、使う時だけの mail・proxy の port
+                "AppSecurityGroup -> 443 0.0.0.0/0", "AppSecurityGroup -> 587 0.0.0.0/0", "AppSecurityGroup -> 3128 0.0.0.0/0",
+                "AppSecurityGroup -> 3306 DbSecurityGroup", "AppSecurityGroup -> 2049 FileSystemSecurityGroup",
+                "JobSecurityGroup -> 443 0.0.0.0/0", "JobSecurityGroup -> 3306 DbSecurityGroup",
+                "DbSecurityGroup <- 3306 AppSecurityGroup", "DbSecurityGroup <- 3306 JobSecurityGroup", "DbSecurityGroup -> all 127.0.0.1/32",
+                "FileSystemSecurityGroup <- 2049 AppSecurityGroup", "FileSystemSecurityGroup -> all 127.0.0.1/32");
+        // 既定（mail・proxy・計測を使わない）では、その port は開かない
+        Map<String, Object> defaultApp = CfnFixtures.app(steady()).properties("AppSecurityGroup");
+        assertThat(asList(defaultApp.get("SecurityGroupEgress"))).extracting(rule -> String.valueOf(asMap(rule).get("FromPort")))
+                .containsExactly("443", "3306", "2049");
+        // 初回の準備の間は、全体へ公開する規則が 1 つも無い
+        assertThat(asList(CfnFixtures.app(bootstrap()).properties("AlbSecurityGroup").get("SecurityGroupIngress")))
+                .extracting(rule -> asMap(rule).get("CidrIp")).containsOnly("203.0.113.10/32");
+    }
+
+    /** 同じ許可を 2 回書くと、EC2 が重複として作成・更新を拒む。port や範囲が重なる組でも、書くのは 1 回だけ（か、先に Rules が拒む）。 */
+    @Test
+    void 同じ通信の許可を2回書かない() {
+        String[][] combinations = {
+                {"MetricsScraperCidr", "203.0.113.40/32", "ClientCidr", "203.0.113.40/32"},
+                {"MetricsScraperCidr", "203.0.113.40/32", "ClientCidr2", "203.0.113.40/32"},
+                {"MetricsScraperCidr", "203.0.113.40/32", "ClientCidr3", "203.0.113.40/32"},
+                {"ClientCidr", "203.0.113.40/32", "ClientCidr2", "203.0.113.40/32"},
+                {"ClientCidr", "203.0.113.40/32", "ClientCidr3", "203.0.113.40/32"},
+                {"ClientCidr2", "203.0.113.40/32", "ClientCidr3", "203.0.113.40/32"},
+                {"ClamavProxyServer", "proxy.example.com", "ClamavProxyPort", "443"},
+                {"MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com", "SmtpPort", "443"},
+                {"MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com", "SmtpPort", "3128",
+                        "ClamavProxyServer", "proxy.example.com", "ClamavProxyPort", "3128"},
+                {"MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com", "SmtpPort", "443",
+                        "ClamavProxyServer", "proxy.example.com", "ClamavProxyPort", "443"}};
+        for (String[] combination : combinations) {
+            CfnStack app = CfnFixtures.app(with(steady(), combination));
+            List<String> rules = new ArrayList<>();
+            collectRules(CfnFixtures.data(Map.of()), app, rules);
+            if (app.ruleViolations().isEmpty()) {
+                assertThat(rules).as(String.join(" ", combination)).doesNotHaveDuplicates();
+            }
+            // 使う port と送信元は、重なっていても必ず 1 回は開いている
+            assertThat(rules).contains("AppSecurityGroup -> 443 0.0.0.0/0");
+        }
+        // 計測の server と利用者が同じ送信元（社内の 1 つの出口）なのは正しい組で、拒まない
+        assertThat(CfnFixtures.app(with(steady(), "MetricsScraperCidr", "203.0.113.40/32", "ClientCidr", "203.0.113.40/32")).ruleViolations()).isEmpty();
+        assertThat(CfnFixtures.app(with(steady(), "ClientCidr", "203.0.113.40/32", "ClientCidr2", "203.0.113.40/32")).ruleViolations()).hasSize(1);
+    }
+
+    private static void collectRules(CfnStack data, CfnStack app, List<String> actual) {
         Map<Object, String> groups = new LinkedHashMap<>();
         for (CfnStack stack : List.of(data, app)) {
             stack.template().ofType("AWS::EC2::SecurityGroup").forEach(id -> groups.put(stack.resolve(Map.of("Ref", id)), id));
@@ -320,27 +383,9 @@ class CloudFormationSecurityTest {
                 }
             }
         }
-        assertThat(actual.keySet()).containsExactlyInAnyOrder(
-                "AlbSecurityGroup <- 443 0.0.0.0/0", "AlbSecurityGroup <- 80 0.0.0.0/0", "AlbSecurityGroup <- 443 203.0.113.20/32",
-                "AlbSecurityGroup <- 443 203.0.113.30/32", "AlbSecurityGroup <- 443 198.51.100.8/32",
-                "AlbSecurityGroup -> all 127.0.0.1/32", "AlbSecurityGroup -> 8080 AppSecurityGroup",
-                "AppSecurityGroup <- 8080 AlbSecurityGroup",
-                // 相手の address が決まらない外への通信（IdP・freee・ClamAV の署名・AWS の API）。443 と、使う時だけの mail・proxy の port
-                "AppSecurityGroup -> 443 0.0.0.0/0", "AppSecurityGroup -> 587 0.0.0.0/0", "AppSecurityGroup -> 3128 0.0.0.0/0",
-                "AppSecurityGroup -> 3306 DbSecurityGroup", "AppSecurityGroup -> 2049 FileSystemSecurityGroup",
-                "JobSecurityGroup -> 443 0.0.0.0/0", "JobSecurityGroup -> 3306 DbSecurityGroup",
-                "DbSecurityGroup <- 3306 AppSecurityGroup", "DbSecurityGroup <- 3306 JobSecurityGroup", "DbSecurityGroup -> all 127.0.0.1/32",
-                "FileSystemSecurityGroup <- 2049 AppSecurityGroup", "FileSystemSecurityGroup -> all 127.0.0.1/32");
-        // 既定（mail・proxy・計測を使わない）では、その port は開かない
-        Map<String, Object> defaultApp = CfnFixtures.app(steady()).properties("AppSecurityGroup");
-        assertThat(asList(defaultApp.get("SecurityGroupEgress"))).extracting(rule -> String.valueOf(asMap(rule).get("FromPort")))
-                .containsExactly("443", "3306", "2049");
-        // 初回の準備の間は、全体へ公開する規則が 1 つも無い
-        assertThat(asList(CfnFixtures.app(bootstrap()).properties("AlbSecurityGroup").get("SecurityGroupIngress")))
-                .extracting(rule -> asMap(rule).get("CidrIp")).containsOnly("203.0.113.10/32");
     }
 
-    private static void rule(Map<String, String> actual, String group, String direction, Map<String, Object> rule, Map<Object, String> groups) {
+    private static void rule(List<String> actual, String group, String direction, Map<String, Object> rule, Map<Object, String> groups) {
         String port = "-1".equals(String.valueOf(rule.get("IpProtocol"))) ? "all" : String.valueOf(rule.get("FromPort"));
         if (!port.equals("all")) {
             assertThat(rule).containsEntry("IpProtocol", "tcp");
@@ -353,7 +398,7 @@ class CloudFormationSecurityTest {
         }
         assertThat(rule).doesNotContainKeys("CidrIpv6", "SourcePrefixListId", "DestinationPrefixListId");
         assertThat(String.valueOf(rule.get("Description"))).matches("[a-zA-Z0-9. _\\-:/()#,@\\[\\]+=&;{}!$*]{1,255}");
-        actual.put(group + (direction.endsWith("Ingress") ? " <- " : " -> ") + port + " " + peer, "");
+        actual.add(group + (direction.endsWith("Ingress") ? " <- " : " -> ") + port + " " + peer);
     }
 
     // ---- (d) IAM
@@ -514,6 +559,22 @@ class CloudFormationSecurityTest {
         assertThat(String.valueOf(logging.get("RedactedFields"))).contains("authorization").contains("cookie").contains("QueryString");
     }
 
+    /** 同じ data に 2 つ目の 30-app を作ると、出力（Export）の名前が重なって作成の時に止まる。接続先の data は必ず人が書く。 */
+    @Test
+    void 同じdataに2つ目の30appを作れず接続先のdataは必ず書かせる() {
+        CfnTemplate template = CfnTemplate.load("30-app");
+        for (String name : List.of("DataStackName", "RegistryStackName")) {
+            assertThat(asMap(template.section("Parameters").get(name))).as(name).doesNotContainKey("Default");
+        }
+        List<Object> names = new ArrayList<>();
+        template.section("Outputs").values().stream().filter(output -> asMap(output).containsKey("Export"))
+                .forEach(output -> {
+                    names.add(asMap(asMap(output).get("Export")).get("Name"));
+                    assertThat(asMap(output)).as("どの条件でも作る").doesNotContainKey("Condition");
+                });
+        assertThat(names).containsExactly(Map.of("Fn::Sub", "${DataStackName}-app-stack-lock"));
+    }
+
     @Test
     void serviceは1つだけ動かし旧い版へ自動で戻さない() {
         CfnStack stack = CfnFixtures.app(steady());
@@ -529,9 +590,67 @@ class CloudFormationSecurityTest {
                 .containsEntry("Default", 0);
         assertThat(asList(stack.template().resource("Service").get("DependsOn"))).contains("WebAclAssociation", "ForwardRule", "DbFromApp", "FileSystemFromApp");
         assertThat(stack.template().ofType("AWS::ECS::Service")).as("移行用の task は service にしない").containsExactly("Service");
-        assertThat(stack.template().text()).contains("旧い task definition へ自動で戻さない");
-        // readiness が通るまでの猶予が、container の health check の猶予より短くない
-        assertThat(stack.template().text()).contains("失敗した時に、正常に作成された resource を保持する");
+        // 数だけの変更は ECS の入替え（deployment）にならない。0 から 1 への変更も入替えにして、起動の失敗を ECS の判定と警報に乗せる
+        for (String desired : List.of("0", "1")) {
+            assertThat(CfnFixtures.app(with(steady(), "DesiredCount", desired)).properties("Service")).containsEntry("ForceNewDeployment",
+                    Map.of("EnableForceNewDeployment", true, "ForceNewDeploymentNonce", "desired-" + desired));
+        }
+        // task definition は変えると作り直しになるため、更新で「保持する」は使えない（AWS が受け付けない）
+        assertThat(stack.template().text()).contains("旧い task definition へ自動で戻さない").doesNotContain("resource を保持する");
+    }
+
+    /**
+     * 設定の変更は「止めたまま設定を変える → 数だけを 1 にする」で行う。更新が失敗すると CloudFormation は 1 つ前の値へ戻すため、
+     * どの段で失敗しても旧い設定の app が起動しないことを、段ごとに展開した template の差で確かめる。
+     */
+    @Test
+    void 緊急の閉鎖は段ごとに止めて行い途中で失敗しても旧い設定のappが起動しない() {
+        Map<String, String> running = with(steady(), "DesiredCount", "1", "SchedulerEnabled", "true");
+        Map<String, String> stopped = with(running, "DesiredCount", "0");
+        Map<String, String> changed = with(stopped, "FeatureEnablementAllowed", "false");
+        Map<String, String> restarted = with(changed, "DesiredCount", "1");
+        Set<String> numberOnly = new TreeSet<>(Set.of("Service.DesiredCount", "Service.ForceNewDeployment", "NoHealthyAlarm.TreatMissingData",
+                "NoTaskAlarm.TreatMissingData"));
+        List.of("AlbErrorAlarm", "AppErrorAlarm", "UnhealthyAlarm", "NoHealthyAlarm", "NoTaskAlarm", "AppMemoryAlarm")
+                .forEach(id -> numberOnly.add(id + ".ActionsEnabled"));
+
+        // 1. 数だけを 0 に（失敗しても、動いている app がそのまま。task definition は変わらない）
+        assertThat(differences(running, stopped)).isEqualTo(numberOnly);
+        // 2. 0 のまま設定を変える（失敗しても、戻る先は 0）
+        assertThat(differences(stopped, changed)).contains("AppTaskDefinition.ContainerDefinitions").doesNotContainAnyElementsOf(numberOnly);
+        // 3. 数だけを 1 に（失敗したら、戻る先は「新しい設定で 0」。旧い設定には戻らない）
+        assertThat(differences(changed, restarted)).isEqualTo(numberOnly);
+        for (Map<String, String> rollbackTarget : List.of(stopped, changed)) {
+            assertThat(CfnFixtures.app(rollbackTarget).properties("Service")).containsEntry("DesiredCount", "0");
+        }
+        assertThat(allowed(running)).isEqualTo("true");
+        assertThat(allowed(changed)).isEqualTo("false");
+        assertThat(allowed(restarted)).isEqualTo("false");
+    }
+
+    /** 2 つの組で展開した時に違う property（{@code 論理ID.property}）。 */
+    private static Set<String> differences(Map<String, String> before, Map<String, String> after) {
+        CfnStack first = CfnFixtures.app(before);
+        CfnStack second = CfnFixtures.app(after);
+        Set<String> found = new TreeSet<>();
+        for (String id : first.template().resources().keySet()) {
+            Map<String, Object> left = first.created(id) ? first.properties(id) : Map.of();
+            Map<String, Object> right = second.created(id) ? second.properties(id) : Map.of();
+            Set<String> names = new TreeSet<>(left.keySet());
+            names.addAll(right.keySet());
+            names.stream().filter(name -> !java.util.Objects.equals(left.get(name), right.get(name))).forEach(name -> found.add(id + "." + name));
+        }
+        return found;
+    }
+
+    private static String allowed(Map<String, String> parameters) {
+        for (JsonNode entry : EcsTaskDefinitionJson.render(CfnFixtures.app(parameters).properties("AppTaskDefinition"))
+                .path("containerDefinitions").get(0).path("environment")) {
+            if (entry.path("name").asText().equals("FEATURE_ENABLEMENT_ALLOWED")) {
+                return entry.path("value").asText();
+            }
+        }
+        return null;
     }
 
     // ---- 警報
@@ -586,6 +705,30 @@ class CloudFormationSecurityTest {
         assertThat(required).hasSizeGreaterThanOrEqualTo(13).allSatisfy(word -> assertThat(all.toString()).contains("\"" + word + "\""));
     }
 
+    /** 1 回（または 1 日に 1 回・5 分に 1 回）しか出ない語は、1 件で知らせる。何度も出る語だけ、続いた時に知らせる。 */
+    @Test
+    void まれにしか出ない語は1件で知らせる() {
+        CfnStack stack = CfnFixtures.app(with(steady(), "DesiredCount", "1"));
+        Map<String, Integer> thresholds = new LinkedHashMap<>();
+        for (String id : stack.template().ofType("AWS::Logs::MetricFilter")) {
+            Object metric = asMap(asList(stack.properties(id).get("MetricTransformations")).get(0)).get("MetricName");
+            List<Object> alarms = stack.template().ofType("AWS::CloudWatch::Alarm").stream().map(stack::properties)
+                    .filter(alarm -> metric.equals(alarm.get("MetricName"))).map(alarm -> alarm.get("Threshold")).toList();
+            assertThat(alarms).as(id).hasSize(1);
+            Matcher word = Pattern.compile("\"errorCode=([A-Z_]+)\"").matcher(String.valueOf(stack.properties(id).get("FilterPattern")));
+            while (word.find()) {
+                assertThat(thresholds.put(word.group(1), (Integer) alarms.get(0))).as("1 つの語を 2 つの警報で数えない").isNull();
+            }
+        }
+        for (String rare : List.of("FEATURE_ENABLEMENT_SNAPSHOT_STALE", "FEATURE_ENABLEMENT_DAY_START_FAILED",
+                "FEATURE_ENABLEMENT_STARTUP_EVALUATION_FAILED", "FEATURE_ENABLEMENT_EVALUATION_FAILED", "FEATURE_AUTO_CLOSED",
+                "FEATURE_ENABLEMENT_MASTER_CLOSED", "FEATURE_AUTO_CLOSE_PENDING", "BACKUP_QUIESCE_FENCED", "BACKUP_QUIESCE_STARTUP_ABORT")) {
+            assertThat(thresholds).as(rare).containsEntry(rare, 1);
+        }
+        assertThat(thresholds).containsEntry("FEATURE_ENABLEMENT_SNAPSHOT_LOAD_FAILED", 3).containsEntry("FEATURE_ENABLEMENT_SNAPSHOT_POLL_FAILED", 3)
+                .containsEntry("LOCK_CONFLICT", 5).containsEntry("BACKUP_QUIESCE_REFUSED", 2);
+    }
+
     @Test
     void 警報は全て通知先を持ち止めている間は鳴らさない() {
         CfnStack running = CfnFixtures.app(with(steady(), "DesiredCount", "1"));
@@ -625,7 +768,11 @@ class CloudFormationSecurityTest {
         // 初回の準備の間は、その間に出て当然の語で鳴らさない
         assertThat(CfnFixtures.app(bootstrap()).properties("BootstrapAlarm")).containsEntry("ActionsEnabled", false);
         assertThat(running.properties("LockConflictAlarm")).containsEntry("Threshold", 5).containsEntry("Period", 300).containsEntry("Statistic", "Sum");
-        assertThat(running.properties("NoTaskAlarm")).containsEntry("TreatMissingData", "breaching");
+        // 止めている間に「異常」の状態へ入ったままにしない（状態が変わらないと、次の起動の失敗で通知が出ない）
+        for (String id : List.of("NoTaskAlarm", "NoHealthyAlarm")) {
+            assertThat(running.properties(id)).as(id).containsEntry("TreatMissingData", "breaching");
+            assertThat(stopped.properties(id)).as(id).containsEntry("TreatMissingData", "notBreaching");
+        }
         assertThat(running.properties("BackupMissingAlarm")).containsEntry("TreatMissingData", "breaching");
         // mail を書いた時だけ購読を作る
         assertThat(running.created("AlarmSubscription")).isFalse();

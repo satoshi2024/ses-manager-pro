@@ -17,6 +17,7 @@ import static com.ses.ops.cloudformation.CfnFixtures.steady;
 import static com.ses.ops.cloudformation.CfnFixtures.with;
 import static com.ses.ops.cloudformation.CfnTemplate.asMap;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * template の {@code Rules}（作成・更新の前の assertion）と parameter の制約が、正しい組を通し、誤った組を拒むこと。
@@ -87,6 +88,26 @@ class CloudFormationRulesTest {
         assertThat(data.ruleViolations()).hasSize(1).first().asString().contains("VpcId に選んだ VPC");
         assertThat(CfnFixtures.data(Map.of("DbSubnetB", CfnFixtures.DB_A)).ruleViolations()).hasSize(1).first().asString().contains("別の AZ");
         assertThat(CfnFixtures.data(Map.of("AppSubnetB", CfnFixtures.APP_A)).ruleViolations()).hasSize(1).first().asString().contains("別の AZ");
+    }
+
+    /** ALB の AZ に無い AZ の app は、入口から届かず不健康のままになる。app の subnet は、EFS の口がある 10-data の物だけ。 */
+    @Test
+    void appのAZはALBのAZに含まれ10dataのsubnetだけを使う() {
+        for (String subnet : List.of(CfnFixtures.APP_A, CfnFixtures.APP_B)) {
+            CfnStack stack = CfnFixtures.app(steady());
+            stack.awsAttribute(subnet, "AvailabilityZone", "ap-northeast-1d");
+            assertThat(stack.ruleViolations()).hasSize(1).first().asString().contains("ALB の subnet と同じ AZ");
+        }
+        CfnStack other = CfnFixtures.app(with(steady(), "AppSubnetA", CfnFixtures.DB_A));
+        assertThat(other.ruleViolations()).isEmpty();
+        assertThatThrownBy(() -> other.properties("Service")).as("10-data と違う subnet は、出力が無いので作れない").hasMessageContaining("export");
+    }
+
+    /** ALB の Scheme は、変えると target group が 2 つの ALB に付くことになり失敗する。 */
+    @Test
+    void 作った後に変えられないparameterは説明に書く() {
+        Map<String, Object> app = CfnTemplate.load("30-app").section("Parameters");
+        assertThat(String.valueOf(asMap(app.get("AlbScheme")).get("Description"))).contains("作った後は変えられません").doesNotContain("変えると ALB が作り直し");
     }
 
     @ParameterizedTest

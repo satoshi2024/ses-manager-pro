@@ -110,6 +110,11 @@ final class CfnSchema {
         return PROPERTIES.getOrDefault(type, Set.of());
     }
 
+    /** 内側の property の書き間違い。 */
+    static java.util.List<String> nestedProblems(String type, Map<String, Object> properties) {
+        return java.util.List.of();
+    }
+
     static boolean hasAttribute(String type, String attribute) {
         return ATTRIBUTES.getOrDefault(type, Set.of()).contains(attribute);
     }

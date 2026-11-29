@@ -95,8 +95,7 @@ class CloudFormationReadmeTest {
                 "AppLogGroup", "GenerateSecretString", "VpcCidr")) {
             assertThat(chapter("## 6.", "## 7.")).as(expected).contains("`" + expected + "`");
         }
-        assertThat(text).contains("stack-policy-10-data.json", "stack-policy-20-registry.json", "正常にプロビジョニングされたリソースを保持する",
-                "確認の mail", "削除保護", "--expect-host", "--expect-schema=ses_manager_db", "DbParameterGroupName", "X-Forwarded-Ssl");
+        assertThat(text).contains("stack-policy-10-data.json", "stack-policy-20-registry.json", "確認の mail", "削除保護", "--expect-host", "--expect-schema=ses_manager_db", "DbParameterGroupName", "X-Forwarded-Ssl");
         int previous = -1;
         for (String heading : List.of("### 3.2 00-network", "### 3.3 10-data", "### 3.4 20-registry", "### 3.5 30-app", "### 3.6 DB を作る",
                 "### 3.7 初回の起動", "### 3.8 初回の準備を終える", "### 3.9 入口の確認", "## 4.", "## 5.", "## 6.", "## 7.", "## 8.", "## 9.",
@@ -116,6 +115,20 @@ class CloudFormationReadmeTest {
             chapters.add(heading.group(1));
         }
         assertThat(contents).isEqualTo(chapters);
+    }
+
+    /** 更新の決まり: 「保持する」は初回の作成だけ。設定の変更は 2 段階。緊急の閉鎖は先に止める。 */
+    @Test
+    void 更新は2段階で行い保持の指定は初回の作成だけに使う() throws IOException {
+        assertThat(Pattern.compile("正常にプロビジョニングされたリソースを保持する").matcher(text()).results().count()).isEqualTo(1);
+        assertThat(chapter("## 3. 作る順番", "### 3.2")).contains("正常にプロビジョニングされたリソースを保持する").contains("初回の作成の時だけ");
+        String update = chapter("## 7.", "## 8.");
+        assertThat(update).contains("すべてのスタックリソースをロールバックする").contains("2 段階").contains("`DesiredCount` だけを `1`")
+                .contains("更新のキャンセル").contains("緊急に止める").contains("FeatureEnablementAllowed");
+        // 緊急の閉鎖は、止める → 設定を変える → 起動する の順
+        String emergency = update.substring(update.indexOf("緊急に閉じる"));
+        assertThat(emergency.indexOf("`DesiredCount` だけを `0`")).isPositive().isLessThan(emergency.indexOf("`FeatureEnablementAllowed` を `false`"));
+        assertThat(emergency.indexOf("`FeatureEnablementAllowed` を `false`")).isLessThan(emergency.indexOf("`DesiredCount` だけを `1`"));
     }
 
     /** 手順が触れる出力は、実際に template が出す。 */

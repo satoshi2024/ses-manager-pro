@@ -156,7 +156,12 @@ public final class CfnStack {
         }
         Map.Entry<String, Object> function = single(node);
         if (function.getKey().equals("Fn::RefAll")) {
-            return parametersOfType(String.valueOf(function.getValue()));
+            // AWS の文書は「その account と region の全ての値」と説明する。parameter に選んだ物だけとは限らない
+            java.util.Set<String> all = new java.util.LinkedHashSet<>(parametersOfType(String.valueOf(function.getValue())));
+            if (function.getValue().equals("AWS::EC2::VPC::Id")) {
+                awsAttributes.values().forEach(attributes -> all.add(attributes.get("VpcId")));
+            }
+            return List.copyOf(all);
         }
         if (function.getKey().equals("Fn::ValueOfAll")) {
             List<Object> arguments = asList(function.getValue());

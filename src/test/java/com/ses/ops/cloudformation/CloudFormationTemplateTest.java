@@ -241,8 +241,10 @@ class CloudFormationTemplateTest {
             template.section("Outputs").forEach((name, value) -> {
                 Map<String, Object> output = asMap(value);
                 if (output.containsKey("Export")) {
-                    assertThat(asMap(output.get("Export"))).as(name).containsEntry("Name", Map.of("Fn::Sub", "${AWS::StackName}-" + name));
-                    boolean used = expected.remove(source.getValue() + name);
+                    // app の subnet は、値を名前に含める（30-app が別の subnet を選ぶと、出力が無くて作れない）
+                    String suffix = name.startsWith("AppSubnet") ? "app-subnet-${" + name + "}" : name;
+                    assertThat(asMap(output.get("Export"))).as(name).containsEntry("Name", Map.of("Fn::Sub", "${AWS::StackName}-" + suffix));
+                    boolean used = expected.remove(source.getValue() + suffix);
                     assertThat(used || output.containsKey("Description")).as("%s は使われないのに説明も無い", name).isTrue();
                 } else {
                     assertThat(output).as("%s は人が読むための出力なので説明が要る", name).containsKey("Description");
@@ -250,6 +252,37 @@ class CloudFormationTemplateTest {
             });
             assertThat(expected).as("%s に無い出力", source.getKey()).isEmpty();
         }
+    }
+
+    /** 内側の property（WAF・警報・backup・task definition・service・listener など）の名前と、決まった値の綴りが、許可表の物だけ。 */
+    @ParameterizedTest
+    @MethodSource("templates")
+    void 内側のpropertyと決まった値の綴りは許可表の物だけ(CfnTemplate template) {
+        template.resources().keySet().forEach(id ->
+                assertThat(CfnSchema.nestedProblems(template.type(id), template.properties(id))).as("%s %s", template.name(), id).isEmpty());
+    }
+
+    /** CloudFormation が知らない綴りは、ECS の API の綴りに直せてしまっても通さない。 */
+    @Test
+    void 内側の書き間違いを見つける() {
+        assertThat(CfnSchema.nestedProblems("AWS::WAFv2::WebACL", Map.of("Rules", List.of(Map.of("Statement",
+                Map.of("ByteMatchStatement", Map.of("SearchStrings", "x"))))))).isNotEmpty();
+        assertThat(CfnSchema.nestedProblems("AWS::CloudWatch::Alarm", Map.of("Dimensions", List.of(Map.of("Names", "x"))))).isNotEmpty();
+        assertThat(CfnSchema.nestedProblems("AWS::CloudWatch::Alarm", Map.of("ComparisonOperator", "GreaterThanOrEqualThreshold"))).isNotEmpty();
+        assertThat(CfnSchema.nestedProblems("AWS::Backup::BackupPlan", Map.of("BackupPlan", Map.of("BackupPlanRules", List.of())))).isNotEmpty();
+        assertThat(CfnSchema.nestedProblems("AWS::ECS::Service", Map.of("DeploymentConfiguration", Map.of("MaxPercent", 100)))).isNotEmpty();
+        assertThat(CfnSchema.nestedProblems("AWS::ElasticLoadBalancingV2::ListenerRule", Map.of("Actions", List.of(Map.of("Type", "fixed_response"))))).isNotEmpty();
+        assertThat(CfnSchema.nestedProblems("AWS::ECS::Service", Map.of("DeploymentConfiguration", "text"))).as("構造の所に文字列").isNotEmpty();
+        assertThat(CfnSchema.nestedProblems("AWS::CloudWatch::Alarm", Map.of("Threshold", Map.of("Value", 1)))).as("値の所に構造").isNotEmpty();
+        for (Map<String, Object> wrong : List.<Map<String, Object>>of(
+                Map.of("FileSystemId", "fs-1", "TransitEncryption", "ENABLED"),
+                Map.of("FilesystemId", "fs-1", "AuthorizationConfig", Map.of("Iam", "ENABLED")))) {
+            Map<String, Object> definition = Map.of("Volumes", List.of(Map.of("EFSVolumeConfiguration", wrong)));
+            assertThat(CfnSchema.nestedProblems("AWS::ECS::TaskDefinition", definition)).as(wrong.toString()).isNotEmpty();
+            assertThatThrownBy(() -> EcsTaskDefinitionJson.render(definition)).as(wrong.toString()).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> EcsTaskDefinitionJson.render(Map.of("Volumes", List.of(Map.of("EfsVolumeConfiguration", Map.of())))))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     /** resource の間の参照（Ref・GetAtt・Sub・DependsOn）が循環しない（循環すると、CloudFormation は作成も更新も受け付けない）。 */
