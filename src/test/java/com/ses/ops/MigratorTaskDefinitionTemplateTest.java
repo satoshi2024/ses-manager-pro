@@ -53,11 +53,15 @@ class MigratorTaskDefinitionTemplateTest {
         JsonNode container = JSON.readTree(TEMPLATE.toFile()).path("containerDefinitions").get(0);
         JsonNode app = JSON.readTree(APP_TEMPLATE.toFile());
 
-        assertThat(fields(container.path("environment"), "name")).containsExactlyInAnyOrder("EXPECTED_DB_HOST", "EXPECTED_SCHEMA", "FLYWAY_URL");
+        assertThat(fields(container.path("environment"), "name")).as("接続するつもりの DB は引数で受ける（同じ task definition に書かない）")
+                .containsExactlyInAnyOrder("FLYWAY_URL");
         assertThat(fields(container.path("secrets"), "name")).containsExactlyInAnyOrder("FLYWAY_USER", "FLYWAY_PASSWORD", "ADMIN_INITIAL_PASSWORD");
         String url = value(container, "FLYWAY_URL");
-        assertThat(url).contains("sslMode=VERIFY_IDENTITY").doesNotContain("#", "@", "%", "autoReconnect");
-        assertThat(url).startsWith("jdbc:mysql://" + value(container, "EXPECTED_DB_HOST") + ":3306/" + value(container, "EXPECTED_SCHEMA") + "?");
+        assertThat(url).startsWith("jdbc:mysql://DB_HOST_PLACEHOLDER:3306/").contains("sslMode=VERIFY_IDENTITY")
+                .doesNotContain("#", "@", "%", "+", "autoReconnect");
+        JsonNode log = container.path("logConfiguration").path("options");
+        assertThat(log.path("mode").asText()).as("log の基盤が DB の変更を待たせない").isEqualTo("non-blocking");
+        assertThat(log.path("max-buffer-size").asText()).isEqualTo("25m");
         assertThat(JSON.readTree(TEMPLATE.toFile()).path("executionRoleArn").asText())
                 .as("app の executionRole から移行用の秘密を読めないようにする").isNotEqualTo(app.path("executionRoleArn").asText());
         for (JsonNode definition : app.path("containerDefinitions")) {
@@ -72,7 +76,8 @@ class MigratorTaskDefinitionTemplateTest {
 
         assertThat(examples).isNotEmpty();
         for (JsonNode example : examples) {
-            assertThat(String.join(" ", names(example))).matches("(migrate|verify|journal migrate|journal verify) --mode=(fresh|upgrade).*");
+            assertThat(String.join(" ", names(example))).matches("(migrate|verify|journal migrate|journal verify) --mode=(fresh|upgrade).*")
+                    .contains(" --expect-host=").contains(" --expect-schema=");
         }
     }
 
