@@ -1,0 +1,2588 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: '(4/4) app（ECS）・入口（ALB・WAF）・log・警報と、DB を作る・更新する移行用の task。data は持たないため、作り直せます。'
+
+# この file の文字列のうち、AWS の resource に書き込まれる物は英数字だけにしている（日本語は画面の説明と、この comment だけ）。
+# parameter の組合せの誤りは、下の Rules が作成・更新の前に拒む。
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: 先に作った stack の名前
+        Parameters:
+          - DataStackName
+          - RegistryStackName
+      - Label:
+          default: network（10-data と同じ VPC・subnet を選ぶ）
+        Parameters:
+          - VpcId
+          - AlbSubnetA
+          - AlbSubnetB
+          - AlbSubnetCidrs
+          - AppSubnetA
+          - AppSubnetB
+      - Label:
+          default: 入口
+        Parameters:
+          - PublicHostName
+          - CertificateArn
+          - AlbScheme
+          - ClientCidr
+          - ClientCidr2
+          - ClientCidr3
+          - ForwardedHeaderRuleAction
+          - RateLimitPerFiveMinutes
+          - MetricsScraperCidr
+          - MetricsScraperUsername
+      - Label:
+          default: 納品された image（digest）
+        Parameters:
+          - AppImageDigest
+          - MigratorImageDigest
+          - ClamavImageDigest
+      - Label:
+          default: 段階
+        Parameters:
+          - Phase
+          - DesiredCount
+          - BootstrapExpiresAt
+          - BreakGlassUsernames
+          - SchedulerEnabled
+          - IncludeInitialAdminPassword
+      - Label:
+          default: OIDC（single sign-on）
+        Parameters:
+          - OidcIssuerUri
+          - OidcAuthorizationUri
+          - OidcTokenUri
+          - OidcJwkSetUri
+          - OidcUserInfoUri
+          - OidcAcceptedMfaAmr
+          - OidcAcceptedMfaAcr
+      - Label:
+          default: mail と freee（使う時だけ）
+        Parameters:
+          - MailEnabled
+          - SmtpHost
+          - SmtpPort
+          - MailFrom
+          - FreeeEnabled
+          - FreeeClientId
+          - FreeeRedirectUri
+      - Label:
+          default: ClamAV の署名の取得（社内の mirror・proxy を使う時だけ）
+        Parameters:
+          - ClamavPrivateMirror
+          - ClamavProxyServer
+          - ClamavProxyPort
+          - ClamavMaxSignatureAgeHours
+      - Label:
+          default: 運用
+        Parameters:
+          - TaskSize
+          - AlarmEmail
+          - DbFreeStorageAlarmGiB
+          - DbConnectionsAlarm
+          - ResumeLedgerCopyAlignmentEnabled
+          - PrivacyTrustAnchorFile
+          - PrivacyTrustMaxDocumentAge
+      - Label:
+          default: 緊急の時だけ
+        Parameters:
+          - FeatureEnablementAllowed
+          - QuiesceDisabledTicket
+    ParameterLabels:
+      DataStackName:
+        default: 10-data の stack の名前
+      RegistryStackName:
+        default: 20-registry の stack の名前
+      Phase:
+        default: 段階（Bootstrap は初回の準備の間、Steady はその後）
+      DesiredCount:
+        default: app の数（0 は停止、1 は稼働）
+
+Parameters:
+  # ---- 先に作った stack ----
+  DataStackName:
+    Type: String
+    Default: ses-prod-data
+    AllowedPattern: ^[a-zA-Z][a-zA-Z0-9-]{0,127}$
+    ConstraintDescription: stack の名前を書いてください。
+    Description: 10-data を作った時の stack の名前。
+  RegistryStackName:
+    Type: String
+    Default: ses-prod-registry
+    AllowedPattern: ^[a-zA-Z][a-zA-Z0-9-]{0,127}$
+    ConstraintDescription: stack の名前を書いてください。
+    Description: 20-registry を作った時の stack の名前。
+
+  # ---- network ----
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: 10-data と同じ VPC。
+  AlbSubnetA:
+    Type: AWS::EC2::Subnet::Id
+    Description: ALB を置く subnet。ALB の他に何も置いていない物を選びます。
+  AlbSubnetB:
+    Type: AWS::EC2::Subnet::Id
+    Description: ALB を置く subnet。AlbSubnetA と別の AZ の物を選びます。
+  AlbSubnetCidrs:
+    Type: String
+    AllowedPattern: ^((10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.[0-9]{1,3}/(1[6-9]|2[0-8]))(,(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.[0-9]{1,3}/(1[6-9]|2[0-8]))*$
+    ConstraintDescription: ALB の subnet の CIDR を、空白を入れずに comma で区切って書いてください（private address の /16〜/28）。
+    Description: AlbSubnetA と AlbSubnetB の CIDR（例 10.80.0.0/24,10.80.1.0/24）。app が転送ヘッダーを信頼する範囲になります。間違えると login の画面が表示されません。
+  AppSubnetA:
+    Type: AWS::EC2::Subnet::Id
+    Description: app を動かす subnet。10-data と同じ物を選びます。
+  AppSubnetB:
+    Type: AWS::EC2::Subnet::Id
+    Description: app を動かす subnet。10-data と同じ物を選びます。
+
+  # ---- 入口 ----
+  PublicHostName:
+    Type: String
+    AllowedPattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$
+    ConstraintDescription: host 名だけを英小文字で書いてください（例 ses.example.com）。
+    Description: 利用者が browser で開く host 名（例 ses.example.com）。他の host 名の要求は 404 になります。
+  CertificateArn:
+    Type: String
+    AllowedPattern: ^arn:aws[a-z-]*:acm:[a-z0-9-]+:[0-9]{12}:certificate/[A-Za-z0-9-]+$
+    ConstraintDescription: ACM の証明書の ARN を書いてください。
+    Description: PublicHostName の証明書（ACM、この stack と同じ region）の ARN。
+  AlbScheme:
+    Type: String
+    Default: internet-facing
+    AllowedValues:
+      - internet-facing
+      - internal
+    Description: internal は社内の network（VPN 等）からだけ使う時。変えると ALB が作り直しになり、DNS の向き先も変わります。
+  ClientCidr:
+    Type: String
+    AllowedPattern: ^0\.0\.0\.0/0$|^([0-9]{1,3}\.){3}[0-9]{1,3}/([89]|[12][0-9]|3[0-2])$
+    ConstraintDescription: 0.0.0.0/0 か、/8 から /32 の範囲を書いてください。
+    Description: 画面を開ける送信元の範囲。初回の準備の間（Bootstrap）は作業する端末の address（/32 等）に限ります。
+  ClientCidr2:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^0\.0\.0\.0/0$|^([0-9]{1,3}\.){3}[0-9]{1,3}/([89]|[12][0-9]|3[0-2])$
+    ConstraintDescription: 空のままにするか、0.0.0.0/0 か、/8 から /32 の範囲を書いてください。
+    Description: 送信元の範囲の 2 つ目（要らなければ空）。
+  ClientCidr3:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^0\.0\.0\.0/0$|^([0-9]{1,3}\.){3}[0-9]{1,3}/([89]|[12][0-9]|3[0-2])$
+    ConstraintDescription: 空のままにするか、0.0.0.0/0 か、/8 から /32 の範囲を書いてください。
+    Description: 送信元の範囲の 3 つ目（要らなければ空）。
+  ForwardedHeaderRuleAction:
+    Type: String
+    Default: COUNT
+    AllowedValues:
+      - COUNT
+      - BLOCK
+    Description: 経路を偽る 4 種類のヘッダーを持つ要求の扱い。COUNT で始め、WAF の log で正規の利用者が当たらないことを確かめてから BLOCK にします。
+  RateLimitPerFiveMinutes:
+    Type: Number
+    Default: 20000
+    MinValue: 100
+    MaxValue: 2000000000
+    Description: 同じ送信元からの 5 分間の要求の上限。社内から 1 つの address で出る時は、利用者の数に合わせて増やします。
+  MetricsScraperCidr:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^([0-9]{1,3}\.){3}[0-9]{1,3}/(2[4-9]|3[0-2])$
+    ConstraintDescription: 空のままにするか、/24 から /32 の範囲を書いてください。
+    Description: 監視の server から計測値（/actuator/prometheus）を読む時だけ、その送信元の範囲。空なら外から誰も読めません。
+  MetricsScraperUsername:
+    Type: String
+    Default: metrics-scraper
+    AllowedPattern: ^(?!(?i)admin$)[A-Za-z0-9._-]{1,64}$
+    ConstraintDescription: 英数字と . _ - の 1〜64 文字で、admin 以外を書いてください。
+    Description: 計測値を読む機械用の利用者名。admin と緊急用の管理者の名前は使えません。
+
+  # ---- image ----
+  AppImageDigest:
+    Type: String
+    AllowedPattern: ^sha256:[0-9a-f]{64}$
+    ConstraintDescription: 'sha256: と 64 桁の 16 進数を書いてください。'
+    Description: app の image の digest。納品の一覧の値と同じであることを確かめます。
+  MigratorImageDigest:
+    Type: String
+    AllowedPattern: ^sha256:[0-9a-f]{64}$
+    ConstraintDescription: 'sha256: と 64 桁の 16 進数を書いてください。'
+    Description: 移行用の image の digest。納品の一覧の値と同じであることを確かめます。
+  ClamavImageDigest:
+    Type: String
+    AllowedPattern: ^sha256:[0-9a-f]{64}$
+    ConstraintDescription: 'sha256: と 64 桁の 16 進数を書いてください。'
+    Description: ClamAV の image の digest。納品の一覧の値と同じであることを確かめます。
+
+  # ---- 段階 ----
+  Phase:
+    Type: String
+    AllowedValues:
+      - Bootstrap
+      - Steady
+    Description: 初回の管理者の登録が終わるまで Bootstrap、終わったら Steady にします。Steady から Bootstrap へは戻しません。
+  DesiredCount:
+    Type: Number
+    Default: 0
+    AllowedValues:
+      - 0
+      - 1
+    Description: DB の作成・更新の間は 0、使う間は 1。2 以上にはできません（同時に動かせるのは 1 つだけです）。
+  BootstrapExpiresAt:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$
+    ConstraintDescription: 2026-01-31T18:00:00+09:00 の形で書くか、空のままにしてください。
+    Description: Bootstrap の時だけ。初回の準備を終える期限。app を起動する時から 24 時間以内の時刻を、起動の直前に書きます（例 2026-01-31T18:00:00+09:00）。
+  BreakGlassUsernames:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^(?!([A-Za-z0-9._-]+),(?i)\1$)[A-Za-z0-9._-]+,[A-Za-z0-9._-]+$
+    ConstraintDescription: 別々の利用者名をちょうど 2 つ、空白を入れずに comma で区切って書くか、空のままにしてください。
+    Description: Steady の時だけ。single sign-on が使えない時に使う、緊急用の管理者の利用者名 2 つ（例 emergency1,emergency2）。
+  SchedulerEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 定期の処理。初回の準備の間は false、その後の通常の運用では true にします。DB を戻した直後の確認の間も false にします。
+  IncludeInitialAdminPassword:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 移行用の task に初期管理者の password を渡すか。初回の作成では true。初期管理者の password を変えた後は false にできます。
+
+  # ---- OIDC ----
+  OidcIssuerUri:
+    Type: String
+    AllowedPattern: ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。
+    Description: IdP の issuer（IdP の管理画面、または /.well-known/openid-configuration の issuer）。末尾の / の有無まで同じに書きます。
+  OidcAuthorizationUri:
+    Type: String
+    AllowedPattern: ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。
+    Description: IdP の authorization_endpoint。
+  OidcTokenUri:
+    Type: String
+    AllowedPattern: ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。
+    Description: IdP の token_endpoint。
+  OidcJwkSetUri:
+    Type: String
+    AllowedPattern: ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。
+    Description: IdP の jwks_uri。
+  OidcUserInfoUri:
+    Type: String
+    AllowedPattern: ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。
+    Description: IdP の userinfo_endpoint。
+  OidcAcceptedMfaAmr:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^(?!(.*,)?(?i)(pwd|pin|kba|user|rba|geo|wia)(,|$))[A-Za-z0-9:/._-]+(,[A-Za-z0-9:/._-]+)*$
+    ConstraintDescription: 値を空白を入れずに comma で区切って書いてください。多要素を意味しない値（pwd・pin・kba・user・rba・geo・wia）は使えません。
+    Description: IdP が二段階認証の時だけ返す amr の値。空なら既定（mfa,otp,fido,fido2）。IdP の値を確かめて、違う時だけ書きます。
+  OidcAcceptedMfaAcr:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^(?!(.*,)?0(,|$))[A-Za-z0-9:/._-]+(,[A-Za-z0-9:/._-]+)*$
+    ConstraintDescription: 値を空白を入れずに comma で区切って書いてください。0 は使えません。
+    Description: IdP が二段階認証の時だけ返す acr の値。IdP が amr でなく acr で示す時だけ書きます。
+
+  # ---- mail・freee ----
+  MailEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: mail を送るか。true にする前に、smtp の secret に利用者と password を入れます。
+  SmtpHost:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[A-Za-z0-9.-]+$
+    ConstraintDescription: host 名を書くか、空のままにしてください。
+    Description: mail の server の host 名。
+  SmtpPort:
+    Type: Number
+    Default: 587
+    MinValue: 1
+    MaxValue: 65535
+    Description: mail の server の port（STARTTLS）。25 番は AWS が制限しています。
+  MailFrom:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$
+    ConstraintDescription: mail address を書くか、空のままにしてください。
+    Description: 送信元の mail address。
+  FreeeEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: freee と連携するか。true にする前に、freee の secret に client secret を入れます。
+  FreeeClientId:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[A-Za-z0-9._-]+$
+    ConstraintDescription: 英数字で書くか、空のままにしてください。
+    Description: freee の OAuth の client id。
+  FreeeRedirectUri:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書くか、空のままにしてください。
+    Description: freee に登録した redirect URI（https）。
+
+  # ---- ClamAV ----
+  ClamavPrivateMirror:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^(?!(?i).*\.clamav\.net)(https://)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$
+    ConstraintDescription: 社内の mirror の host 名を書くか、空のままにしてください（公式の配布元 *.clamav.net は書けません）。
+    Description: 社内の署名の mirror（443 番）。空なら公式の配布元から取ります。
+  ClamavProxyServer:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^(https?://)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$
+    ConstraintDescription: proxy の host 名を書くか、空のままにしてください。
+    Description: 署名の取得に使う、認証の無い proxy。
+  ClamavProxyPort:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[1-9][0-9]{0,4}$
+    ConstraintDescription: port の番号を書くか、空のままにしてください。
+    Description: 上の proxy の port。
+  ClamavMaxSignatureAgeHours:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^([1-9][0-9]?|1[0-5][0-9]|16[0-8])$
+    ConstraintDescription: 1 から 168 の数を書くか、空のままにしてください。
+    Description: 署名がこの時間より古い時は、file の検査を始めません。空なら既定（120 時間）。
+
+  # ---- 運用 ----
+  TaskSize:
+    Type: String
+    Default: Standard
+    AllowedValues:
+      - Standard
+      - Large
+    Description: app の大きさ。Standard は 2 vCPU・6 GiB、Large は 4 vCPU・14 GiB。
+  AlarmEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$
+    ConstraintDescription: mail address を書くか、空のままにしてください。
+    Description: 警報を送る mail address。作成の後に確認の mail が届くので、mail の中の link を開くと送られ始めます。
+  DbFreeStorageAlarmGiB:
+    Type: Number
+    Default: 20
+    MinValue: 1
+    MaxValue: 1024
+    Description: DB の空きがこの大きさ（GiB）を下回ったら警報を出します。
+  DbConnectionsAlarm:
+    Type: Number
+    Default: 60
+    MinValue: 20
+    MaxValue: 5000
+    Description: DB の接続の数がこれを超えたら警報を出します。
+  ResumeLedgerCopyAlignmentEnabled:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 経歴書の取込みの控えを、文書の保存の規則に合わせて処分の対象にするか。規則を決めるまでは false のままにします。
+  PrivacyTrustAnchorFile:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^/app/privacy-trust/[A-Za-z0-9][A-Za-z0-9._-]*$
+    ConstraintDescription: /app/privacy-trust/ の下の file の名前を書くか、空のままにしてください。
+    Description: 個人情報の保全の解除を使う時だけ。信頼文書の file（例 /app/privacy-trust/trust.json）。
+  PrivacyTrustMaxDocumentAge:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[1-9][0-9]{0,4}(m|h|d)$
+    ConstraintDescription: 24h や 7d の形で書くか、空のままにしてください。
+    Description: 信頼文書の有効な期間（5 分から 31 日。例 7d）。PrivacyTrustAnchorFile と一緒に書きます。
+
+  # ---- 緊急 ----
+  FeatureEnablementAllowed:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 追加の機能の緊急の総スイッチ。false にして起動すると、開いている追加の機能が全て閉じます。DB を戻した後の最初の起動でも false にします。
+  QuiesceDisabledTicket:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[A-Z][A-Z0-9]+-[0-9]+$
+    ConstraintDescription: 承認された変更の番号を CHG-1234 の形で書くか、空のままにしてください。
+    Description: 通常は空。更新の一時停止の仕組みの不具合で業務に支障が出た時だけ、承認された変更の番号を書いて仕組みを止めます。
+
+Rules:
+  BootstrapSettings:
+    RuleCondition: !Equals [!Ref Phase, Bootstrap]
+    Assertions:
+      - Assert: !Equals [!Ref BreakGlassUsernames, '']
+        AssertDescription: Phase が Bootstrap の間は、BreakGlassUsernames を空にしてください（Steady にする時に 2 名を書きます）。
+      - Assert: !Not [!Equals [!Ref BootstrapExpiresAt, '']]
+        AssertDescription: Phase が Bootstrap の時は、BootstrapExpiresAt に期限（起動から 24 時間以内）を書いてください。
+      - Assert: !Equals [!Ref SchedulerEnabled, 'false']
+        AssertDescription: Phase が Bootstrap の間は、SchedulerEnabled を false にしてください。
+      - Assert: !Equals [!Ref PrivacyTrustAnchorFile, '']
+        AssertDescription: Phase が Bootstrap の間は、PrivacyTrustAnchorFile を空にしてください。
+      - Assert: !Not
+          - !Or
+            - !Equals [!Ref ClientCidr, 0.0.0.0/0]
+            - !Equals [!Ref ClientCidr2, 0.0.0.0/0]
+            - !Equals [!Ref ClientCidr3, 0.0.0.0/0]
+        AssertDescription: Phase が Bootstrap の間は、ClientCidr を作業する端末の address に限ってください（0.0.0.0/0 は使えません）。
+  SteadySettings:
+    RuleCondition: !Equals [!Ref Phase, Steady]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref BreakGlassUsernames, '']]
+        AssertDescription: Phase が Steady の時は、BreakGlassUsernames に緊急用の管理者の利用者名を 2 つ書いてください。
+      - Assert: !Equals [!Ref BootstrapExpiresAt, '']
+        AssertDescription: Phase が Steady の時は、BootstrapExpiresAt を空にしてください。
+  MailSettings:
+    RuleCondition: !Equals [!Ref MailEnabled, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref SmtpHost, '']]
+        AssertDescription: MailEnabled が true の時は、SmtpHost を書いてください。
+      - Assert: !Not [!Equals [!Ref MailFrom, '']]
+        AssertDescription: MailEnabled が true の時は、MailFrom を書いてください。
+  FreeeSettings:
+    RuleCondition: !Equals [!Ref FreeeEnabled, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref FreeeClientId, '']]
+        AssertDescription: FreeeEnabled が true の時は、FreeeClientId を書いてください。
+      - Assert: !Not [!Equals [!Ref FreeeRedirectUri, '']]
+        AssertDescription: FreeeEnabled が true の時は、FreeeRedirectUri を書いてください。
+  ClamavProxySettings:
+    Assertions:
+      - Assert: !Or
+          - !And
+            - !Equals [!Ref ClamavProxyServer, '']
+            - !Equals [!Ref ClamavProxyPort, '']
+          - !And
+            - !Not [!Equals [!Ref ClamavProxyServer, '']]
+            - !Not [!Equals [!Ref ClamavProxyPort, '']]
+        AssertDescription: ClamavProxyServer と ClamavProxyPort は、両方を書くか、両方を空にしてください。
+  PrivacyTrustSettings:
+    Assertions:
+      - Assert: !Or
+          - !And
+            - !Equals [!Ref PrivacyTrustAnchorFile, '']
+            - !Equals [!Ref PrivacyTrustMaxDocumentAge, '']
+          - !And
+            - !Not [!Equals [!Ref PrivacyTrustAnchorFile, '']]
+            - !Not [!Equals [!Ref PrivacyTrustMaxDocumentAge, '']]
+        AssertDescription: PrivacyTrustAnchorFile と PrivacyTrustMaxDocumentAge は、両方を書くか、両方を空にしてください。
+  SubnetsBelongToTheVpc:
+    Assertions:
+      - Assert:
+          Fn::EachMemberIn:
+            - Fn::ValueOfAll:
+                - AWS::EC2::Subnet::Id
+                - VpcId
+            - Fn::RefAll: AWS::EC2::VPC::Id
+        AssertDescription: 4 つの subnet は、全て VpcId に選んだ VPC の物にしてください。
+  SubnetsAreInDifferentZones:
+    Assertions:
+      - Assert: !Not
+          - !Equals
+            - Fn::ValueOf:
+                - AlbSubnetA
+                - AvailabilityZone
+            - Fn::ValueOf:
+                - AlbSubnetB
+                - AvailabilityZone
+        AssertDescription: AlbSubnetA と AlbSubnetB は、別の AZ の subnet にしてください。
+      - Assert: !Not
+          - !Equals
+            - Fn::ValueOf:
+                - AppSubnetA
+                - AvailabilityZone
+            - Fn::ValueOf:
+                - AppSubnetB
+                - AvailabilityZone
+        AssertDescription: AppSubnetA と AppSubnetB は、別の AZ の subnet にしてください。
+  AlbAndAppSubnetsAreSeparate:
+    Assertions:
+      - Assert: !Not
+          - !Or
+            - !Equals [!Ref AlbSubnetA, !Ref AppSubnetA]
+            - !Equals [!Ref AlbSubnetA, !Ref AppSubnetB]
+            - !Equals [!Ref AlbSubnetB, !Ref AppSubnetA]
+            - !Equals [!Ref AlbSubnetB, !Ref AppSubnetB]
+        AssertDescription: ALB の subnet と app の subnet は、別の物にしてください。
+
+Mappings:
+  # 納品の雛形と同じ大きさ（Standard）と、その次の大きさ。container の合計は task の大きさの中に収まる
+  TaskSizes:
+    Standard:
+      TaskCpu: '2048'
+      TaskMemory: '6144'
+      AppCpu: 1024
+      AppMemory: 2048
+      ClamavCpu: 1024
+      ClamavMemory: 4096
+    Large:
+      TaskCpu: '4096'
+      TaskMemory: '14336'
+      AppCpu: 3072
+      AppMemory: 8192
+      ClamavCpu: 1024
+      ClamavMemory: 4096
+  # login の方式。今は OIDC（single sign-on）だけ
+  Login:
+    Fixed:
+      Mode: OIDC
+  # 配備の固定の値
+  Deployment:
+    Fixed:
+      TenantId: default
+      KeyVersion: v1
+      # 移行用の image の接続の設定。TLS と接続先の証明書の検証（VERIFY_IDENTITY）は必須
+      MigratorUrlOptions: sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo
+
+Conditions:
+  Bootstrap: !Equals [!Ref Phase, Bootstrap]
+  Steady: !Equals [!Ref Phase, Steady]
+  Running: !Equals [!Ref DesiredCount, '1']
+  LoginByOidc: !Equals [!FindInMap [Login, Fixed, Mode], OIDC]
+  HasAcceptedMfaAmr: !Not [!Equals [!Ref OidcAcceptedMfaAmr, '']]
+  HasAcceptedMfaAcr: !Not [!Equals [!Ref OidcAcceptedMfaAcr, '']]
+  UseMail: !Equals [!Ref MailEnabled, 'true']
+  UseFreee: !Equals [!Ref FreeeEnabled, 'true']
+  HasClientCidr2: !Not [!Equals [!Ref ClientCidr2, '']]
+  HasClientCidr3: !Not [!Equals [!Ref ClientCidr3, '']]
+  BlockForwardedHeaders: !Equals [!Ref ForwardedHeaderRuleAction, BLOCK]
+  HasScraper: !Not [!Equals [!Ref MetricsScraperCidr, '']]
+  HasClamavMirror: !Not [!Equals [!Ref ClamavPrivateMirror, '']]
+  HasClamavProxy: !Not [!Equals [!Ref ClamavProxyServer, '']]
+  HasClamavAge: !Not [!Equals [!Ref ClamavMaxSignatureAgeHours, '']]
+  HasClamavEnvironment: !Or
+    - !Condition HasClamavMirror
+    - !Condition HasClamavProxy
+    - !Condition HasClamavAge
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
+  HasTrustDocument: !Not [!Equals [!Ref PrivacyTrustAnchorFile, '']]
+  QuiesceDisabled: !Not [!Equals [!Ref QuiesceDisabledTicket, '']]
+  GiveInitialAdminPassword: !Equals [!Ref IncludeInitialAdminPassword, 'true']
+
+Resources:
+  # ==== 通信の許可（security group） ====
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Load balancer
+      VpcId: !Ref VpcId
+      # 443 と、https への転送だけを行う 80。外からの入口はここだけ
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: !Ref ClientCidr
+          Description: HTTPS
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: !Ref ClientCidr
+          Description: HTTP (redirect only)
+        - !If
+          - HasClientCidr2
+          - IpProtocol: tcp
+            FromPort: 443
+            ToPort: 443
+            CidrIp: !Ref ClientCidr2
+            Description: HTTPS
+          - !Ref AWS::NoValue
+        - !If
+          - HasClientCidr3
+          - IpProtocol: tcp
+            FromPort: 443
+            ToPort: 443
+            CidrIp: !Ref ClientCidr3
+            Description: HTTPS
+          - !Ref AWS::NoValue
+        - !If
+          - HasScraper
+          - IpProtocol: tcp
+            FromPort: 443
+            ToPort: 443
+            CidrIp: !Ref MetricsScraperCidr
+            Description: HTTPS (metrics)
+          - !Ref AWS::NoValue
+      # 何も書かないと外への通信を全て許す規則が付くため、どこへも届かない規則を書き、app への規則だけを下で足す
+      SecurityGroupEgress:
+        - IpProtocol: '-1'
+          CidrIp: 127.0.0.1/32
+          Description: No other outbound traffic
+
+  AlbToApp:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !GetAtt AlbSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 8080
+      ToPort: 8080
+      DestinationSecurityGroupId: !GetAtt AppSecurityGroup.GroupId
+      Description: Application
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Application task
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          SourceSecurityGroupId: !GetAtt AlbSecurityGroup.GroupId
+          Description: Load balancer only
+      SecurityGroupEgress:
+        # IdP・freee・ClamAV の署名・AWS の API（image・secret・log）。相手の address が決まらないため、443 だけを全体へ許す
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS to the IdP, freee, signatures and AWS
+        - IpProtocol: tcp
+          FromPort: 3306
+          ToPort: 3306
+          DestinationSecurityGroupId:
+            Fn::ImportValue: !Sub ${DataStackName}-DbSecurityGroupId
+          Description: Database
+        - IpProtocol: tcp
+          FromPort: 2049
+          ToPort: 2049
+          DestinationSecurityGroupId:
+            Fn::ImportValue: !Sub ${DataStackName}-FileSystemSecurityGroupId
+          Description: File system
+        - !If
+          - UseMail
+          - IpProtocol: tcp
+            FromPort: !Ref SmtpPort
+            ToPort: !Ref SmtpPort
+            CidrIp: 0.0.0.0/0
+            Description: Mail server
+          - !Ref AWS::NoValue
+        - !If
+          - HasClamavProxy
+          - IpProtocol: tcp
+            FromPort: !Ref ClamavProxyPort
+            ToPort: !Ref ClamavProxyPort
+            CidrIp: 0.0.0.0/0
+            Description: Proxy for the signatures
+          - !Ref AWS::NoValue
+
+  # 移行用の task（DB の作成・更新）。入口は無い
+  JobSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Migrator task
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        # AWS の API（image・secret・log）
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS to AWS
+        - IpProtocol: tcp
+          FromPort: 3306
+          ToPort: 3306
+          DestinationSecurityGroupId:
+            Fn::ImportValue: !Sub ${DataStackName}-DbSecurityGroupId
+          Description: Database
+
+  DbFromApp:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId:
+        Fn::ImportValue: !Sub ${DataStackName}-DbSecurityGroupId
+      IpProtocol: tcp
+      FromPort: 3306
+      ToPort: 3306
+      SourceSecurityGroupId: !GetAtt AppSecurityGroup.GroupId
+      Description: Application
+
+  DbFromJob:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId:
+        Fn::ImportValue: !Sub ${DataStackName}-DbSecurityGroupId
+      IpProtocol: tcp
+      FromPort: 3306
+      ToPort: 3306
+      SourceSecurityGroupId: !GetAtt JobSecurityGroup.GroupId
+      Description: Migrator
+
+  FileSystemFromApp:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId:
+        Fn::ImportValue: !Sub ${DataStackName}-FileSystemSecurityGroupId
+      IpProtocol: tcp
+      FromPort: 2049
+      ToPort: 2049
+      SourceSecurityGroupId: !GetAtt AppSecurityGroup.GroupId
+      Description: Application
+
+  # ==== role ====
+  # 起動の時に image・secret・log を扱う role。app と移行用で分け、app の role は移行用の secret を読めない
+  AppExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Pulls the images, reads the secrets and writes the log of the application
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: start
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # GetAuthorizationToken は repository を指定できない（AWS の仕様で「*」だけ）。image を取れるのは下の 2 つだけ
+              - Sid: RegistryLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Sid: PullImages
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource:
+                  - Fn::ImportValue: !Sub ${RegistryStackName}-AppRepositoryArn
+                  - Fn::ImportValue: !Sub ${RegistryStackName}-ClamavRepositoryArn
+              - Sid: WriteLog
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupArn
+              - Sid: ReadSecrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub ${DataStackName}-AppDatabaseSecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-AppDatabaseUrlSecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-BatchTokenSecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-SessionHashKeySecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-MfaEncryptionKeySecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-PwaContextSecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-BpBankAccountKeySecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-CertificationNumberKeySecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-ComplianceCredentialKeySecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-ComplianceFingerprintKeySecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-MetricsScraperPasswordSecretArn
+                  - !If
+                    - LoginByOidc
+                    - Fn::ImportValue: !Sub ${DataStackName}-OidcSecretArn
+                    - !Ref AWS::NoValue
+                  - !If
+                    - UseMail
+                    - Fn::ImportValue: !Sub ${DataStackName}-SmtpSecretArn
+                    - !Ref AWS::NoValue
+                  - !If
+                    - UseFreee
+                    - Fn::ImportValue: !Sub ${DataStackName}-FreeeSecretArn
+                    - !Ref AWS::NoValue
+                  - !If
+                    - UseFreee
+                    - Fn::ImportValue: !Sub ${DataStackName}-FreeeTokenKeySecretArn
+                    - !Ref AWS::NoValue
+              - Sid: DecryptSecrets
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource:
+                  Fn::ImportValue: !Sub ${DataStackName}-SecretsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub secretsmanager.${AWS::Region}.${AWS::URLSuffix}
+
+  MigratorExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Pulls the image, reads the secrets and writes the log of the migrator
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: start
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # GetAuthorizationToken は repository を指定できない（AWS の仕様で「*」だけ）。image を取れるのは下の 1 つだけ
+              - Sid: RegistryLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Sid: PullImages
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource:
+                  - Fn::ImportValue: !Sub ${RegistryStackName}-MigratorRepositoryArn
+              - Sid: WriteLog
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  Fn::ImportValue: !Sub ${DataStackName}-MigratorLogGroupArn
+              - Sid: ReadSecrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub ${DataStackName}-MigratorDatabaseSecretArn
+                  - !If
+                    - GiveInitialAdminPassword
+                    - Fn::ImportValue: !Sub ${DataStackName}-InitialAdminSecretArn
+                    - !Ref AWS::NoValue
+              - Sid: DecryptSecrets
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource:
+                  Fn::ImportValue: !Sub ${DataStackName}-SecretsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub secretsmanager.${AWS::Region}.${AWS::URLSuffix}
+
+  # ==== ECS ====
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub ${AWS::StackName}
+
+  AppTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub ${AWS::StackName}-app
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      Cpu: !FindInMap [TaskSizes, !Ref TaskSize, TaskCpu]
+      Memory: !FindInMap [TaskSizes, !Ref TaskSize, TaskMemory]
+      ExecutionRoleArn: !GetAtt AppExecutionRole.Arn
+      TaskRoleArn:
+        Fn::ImportValue: !Sub ${DataStackName}-AppTaskRoleArn
+      ContainerDefinitions:
+        - Name: ses-manager
+          Image: !Sub
+            - ${Repository}@${AppImageDigest}
+            - Repository:
+                Fn::ImportValue: !Sub ${RegistryStackName}-AppRepositoryUri
+          Essential: true
+          Cpu: !FindInMap [TaskSizes, !Ref TaskSize, AppCpu]
+          Memory: !FindInMap [TaskSizes, !Ref TaskSize, AppMemory]
+          StopTimeout: 120
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            InitProcessEnabled: true
+          PortMappings:
+            - ContainerPort: 8080
+              Protocol: tcp
+          Environment:
+            - Name: SPRING_PROFILES_ACTIVE
+              Value: prod
+            - Name: AI_PROVIDER
+              Value: mock
+            - Name: AI_EXTERNAL_SEND_ENABLED
+              Value: 'false'
+            - Name: CLOUDSIGN_ENABLED
+              Value: 'false'
+            - Name: DIGITAL_INVOICE_PROVIDER
+              Value: none
+            - Name: SERVER_TOMCAT_THREADS_MAX
+              Value: '100'
+            - Name: DB_POOL_SIZE
+              Value: '10'
+            - Name: SHUTDOWN_TIMEOUT
+              Value: 30s
+            - Name: TRUSTED_PROXIES
+              Value: !Ref AlbSubnetCidrs
+            - Name: OIDC_TENANT_ID
+              Value: !FindInMap [Deployment, Fixed, TenantId]
+            - Name: INTEGRATION_HUB_BOUND_TENANT_ID
+              Value: !FindInMap [Deployment, Fixed, TenantId]
+            # ---- login の方式の設定（OIDC） ----
+            - !If
+              - LoginByOidc
+              - Name: OIDC_ISSUER_URI
+                Value: !Ref OidcIssuerUri
+              - !Ref AWS::NoValue
+            - !If
+              - LoginByOidc
+              - Name: OIDC_AUTHORIZATION_URI
+                Value: !Ref OidcAuthorizationUri
+              - !Ref AWS::NoValue
+            - !If
+              - LoginByOidc
+              - Name: OIDC_TOKEN_URI
+                Value: !Ref OidcTokenUri
+              - !Ref AWS::NoValue
+            - !If
+              - LoginByOidc
+              - Name: OIDC_JWK_SET_URI
+                Value: !Ref OidcJwkSetUri
+              - !Ref AWS::NoValue
+            - !If
+              - LoginByOidc
+              - Name: OIDC_USER_INFO_URI
+                Value: !Ref OidcUserInfoUri
+              - !Ref AWS::NoValue
+            - !If
+              - HasAcceptedMfaAmr
+              - Name: OIDC_ACCEPTED_MFA_AMR
+                Value: !Ref OidcAcceptedMfaAmr
+              - !Ref AWS::NoValue
+            - !If
+              - HasAcceptedMfaAcr
+              - Name: OIDC_ACCEPTED_MFA_ACR
+                Value: !Ref OidcAcceptedMfaAcr
+              - !Ref AWS::NoValue
+            # Bootstrap の間は必ず空（parameter に何が書かれていても渡さない）
+            - Name: BREAK_GLASS_USERNAMES
+              Value: !If [Steady, !Ref BreakGlassUsernames, '']
+            # ---- login の方式の設定はここまで ----
+            - Name: ACCOUNTING_TENANT_IDS
+              Value: !FindInMap [Deployment, Fixed, TenantId]
+            - Name: FREEE_ENABLED
+              Value: !Ref FreeeEnabled
+            - !If
+              - UseFreee
+              - Name: FREEE_CLIENT_ID
+                Value: !Ref FreeeClientId
+              - !Ref AWS::NoValue
+            - !If
+              - UseFreee
+              - Name: FREEE_REDIRECT_URI
+                Value: !Ref FreeeRedirectUri
+              - !Ref AWS::NoValue
+            - !If
+              - UseMail
+              - Name: SMTP_HOST
+                Value: !Ref SmtpHost
+              - !Ref AWS::NoValue
+            - !If
+              - UseMail
+              - Name: SMTP_PORT
+                Value: !Ref SmtpPort
+              - !Ref AWS::NoValue
+            - !If
+              - UseMail
+              - Name: MAIL_FROM
+                Value: !Ref MailFrom
+              - !Ref AWS::NoValue
+            - Name: CERTIFICATION_NUMBER_CRYPTO_CURRENT_KEY_VERSION
+              Value: !FindInMap [Deployment, Fixed, KeyVersion]
+            - Name: COMPLIANCE_CREDENTIAL_CURRENT_KEY_VERSION
+              Value: !FindInMap [Deployment, Fixed, KeyVersion]
+            - Name: COMPLIANCE_GATE_FINGERPRINT_KEY_TENANTS
+              Value: !FindInMap [Deployment, Fixed, TenantId]
+            - Name: COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_CURRENT_KEY_VERSION
+              Value: !FindInMap [Deployment, Fixed, KeyVersion]
+            - Name: TZ
+              Value: Asia/Tokyo
+            - Name: RESUME_LEDGER_COPY_ALIGNMENT_ENABLED
+              Value: !Ref ResumeLedgerCopyAlignmentEnabled
+            # 値が無いと定期の処理が動き出すため、必ず書く
+            - Name: APP_SCHEDULING_ENABLED
+              Value: !If [Bootstrap, 'false', !Ref SchedulerEnabled]
+            - !If
+              - Bootstrap
+              - Name: SECURITY_BOOTSTRAP_ENABLED
+                Value: 'true'
+              - !Ref AWS::NoValue
+            - !If
+              - Bootstrap
+              - Name: SECURITY_BOOTSTRAP_EXPIRES_AT
+                Value: !Ref BootstrapExpiresAt
+              - !Ref AWS::NoValue
+            - Name: FILE_SCANNER_HOST
+              Value: 127.0.0.1
+            - Name: FILE_SCANNER_PORT
+              Value: '3310'
+            - Name: METRICS_SCRAPER_ENABLED
+              Value: 'true'
+            - Name: METRICS_SCRAPER_USERNAME
+              Value: !Ref MetricsScraperUsername
+            - Name: PRIVACY_TRUST_KMS_ANCHOR_FILE
+              Value: !If [Steady, !Ref PrivacyTrustAnchorFile, '']
+            - !If
+              - HasTrustDocument
+              - Name: PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE
+                Value: !Ref PrivacyTrustMaxDocumentAge
+              - !Ref AWS::NoValue
+            - Name: UPLOAD_BASE_PATH
+              Value: /app/uploads/current
+            - Name: BACKUP_QUIESCE_ENABLED
+              Value: !If [QuiesceDisabled, 'false', 'true']
+            - !If
+              - QuiesceDisabled
+              - Name: BACKUP_QUIESCE_DISABLED_TICKET
+                Value: !Ref QuiesceDisabledTicket
+              - !Ref AWS::NoValue
+            - Name: FEATURE_ENABLEMENT_ALLOWED
+              Value: !Ref FeatureEnablementAllowed
+          Secrets:
+            - Name: DB_PASSWORD
+              ValueFrom: !Sub
+                - '${Secret}:password::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-AppDatabaseSecretArn
+            - Name: DB_USERNAME
+              ValueFrom: !Sub
+                - '${Secret}:username::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-AppDatabaseSecretArn
+            - Name: DB_URL
+              ValueFrom: !Sub
+                - '${Secret}:url::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-AppDatabaseUrlSecretArn
+            - Name: BATCH_TOKEN_SECRET
+              ValueFrom: !Sub
+                - '${Secret}:BATCH_TOKEN_SECRET::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-BatchTokenSecretArn
+            - Name: SESSION_HASH_KEY
+              ValueFrom: !Sub
+                - '${Secret}:SESSION_HASH_KEY::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-SessionHashKeySecretArn
+            - Name: MFA_ENCRYPTION_KEY
+              ValueFrom: !Sub
+                - '${Secret}:MFA_ENCRYPTION_KEY::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-MfaEncryptionKeySecretArn
+            - !If
+              - LoginByOidc
+              - Name: OIDC_CLIENT_ID
+                ValueFrom: !Sub
+                  - '${Secret}:client_id::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-OidcSecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - LoginByOidc
+              - Name: OIDC_CLIENT_SECRET
+                ValueFrom: !Sub
+                  - '${Secret}:client_secret::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-OidcSecretArn
+              - !Ref AWS::NoValue
+            - Name: PWA_CONTEXT_SECRET
+              ValueFrom: !Sub
+                - '${Secret}:PWA_CONTEXT_SECRET::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-PwaContextSecretArn
+            - Name: BP_BANK_ACCOUNT_ENCRYPTION_KEY
+              ValueFrom: !Sub
+                - '${Secret}:BP_BANK_ACCOUNT_ENCRYPTION_KEY::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-BpBankAccountKeySecretArn
+            - Name: CERTIFICATION_NUMBER_CRYPTO_KEYS_V1
+              ValueFrom: !Sub
+                - '${Secret}:CERTIFICATION_NUMBER_CRYPTO_KEYS_V1::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-CertificationNumberKeySecretArn
+            - Name: COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1
+              ValueFrom: !Sub
+                - '${Secret}:COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-ComplianceCredentialKeySecretArn
+            - Name: COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1
+              ValueFrom: !Sub
+                - '${Secret}:COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-ComplianceFingerprintKeySecretArn
+            - Name: METRICS_SCRAPER_PASSWORD
+              ValueFrom: !Sub
+                - '${Secret}:METRICS_SCRAPER_PASSWORD::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-MetricsScraperPasswordSecretArn
+            - !If
+              - UseMail
+              - Name: SMTP_USERNAME
+                ValueFrom: !Sub
+                  - '${Secret}:username::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-SmtpSecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UseMail
+              - Name: SMTP_PASSWORD
+                ValueFrom: !Sub
+                  - '${Secret}:password::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-SmtpSecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UseFreee
+              - Name: FREEE_CLIENT_SECRET
+                ValueFrom: !Sub
+                  - '${Secret}:client_secret::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-FreeeSecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UseFreee
+              - Name: FREEE_TOKEN_ENCRYPTION_KEY
+                ValueFrom: !Sub
+                  - '${Secret}:FREEE_TOKEN_ENCRYPTION_KEY::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-FreeeTokenKeySecretArn
+              - !Ref AWS::NoValue
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+            - SourceVolume: uploads
+              ContainerPath: /app/uploads
+              ReadOnly: false
+            - SourceVolume: privacy-trust
+              ContainerPath: /app/privacy-trust
+              ReadOnly: true
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: ses
+              awslogs-create-group: 'false'
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - test "$(curl -sS -o /dev/null -m 4 -w '%{http_code}' http://127.0.0.1:8080/actuator/health/liveness)" = 200 || exit 1
+            Interval: 30
+            Timeout: 5
+            Retries: 3
+            StartPeriod: 180
+        # 受け取った file の検査。止まっている間も app は使える（file は検査が済むまで隔離されたままになる）
+        - Name: clamav
+          Image: !Sub
+            - ${Repository}@${ClamavImageDigest}
+            - Repository:
+                Fn::ImportValue: !Sub ${RegistryStackName}-ClamavRepositoryUri
+          Essential: false
+          Cpu: !FindInMap [TaskSizes, !Ref TaskSize, ClamavCpu]
+          Memory: !FindInMap [TaskSizes, !Ref TaskSize, ClamavMemory]
+          RestartPolicy:
+            Enabled: true
+            RestartAttemptPeriod: 60
+          ReadonlyRootFilesystem: true
+          Environment: !If
+            - HasClamavEnvironment
+            - - !If
+                - HasClamavAge
+                - Name: CLAMAV_MAX_SIGNATURE_AGE_HOURS
+                  Value: !Ref ClamavMaxSignatureAgeHours
+                - !Ref AWS::NoValue
+              - !If
+                - HasClamavMirror
+                - Name: CLAMAV_PRIVATE_MIRROR
+                  Value: !Ref ClamavPrivateMirror
+                - !Ref AWS::NoValue
+              - !If
+                - HasClamavProxy
+                - Name: CLAMAV_HTTP_PROXY_SERVER
+                  Value: !Ref ClamavProxyServer
+                - !Ref AWS::NoValue
+              - !If
+                - HasClamavProxy
+                - Name: CLAMAV_HTTP_PROXY_PORT
+                  Value: !Ref ClamavProxyPort
+                - !Ref AWS::NoValue
+            - !Ref AWS::NoValue
+          MountPoints:
+            - SourceVolume: clamav-db
+              ContainerPath: /var/lib/clamav
+              ReadOnly: false
+            - SourceVolume: clamav-run
+              ContainerPath: /run/clamav
+              ReadOnly: false
+            - SourceVolume: clamav-log
+              ContainerPath: /var/log/clamav
+              ReadOnly: false
+            - SourceVolume: clamav-tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: clamav
+              awslogs-create-group: 'false'
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - clamdcheck.sh || exit 1
+            Interval: 60
+            Timeout: 10
+            Retries: 10
+            StartPeriod: 300
+      Volumes:
+        - Name: tmp
+        - Name: clamav-db
+        - Name: clamav-run
+        - Name: clamav-log
+        - Name: clamav-tmp
+        - Name: uploads
+          EFSVolumeConfiguration:
+            FilesystemId:
+              Fn::ImportValue: !Sub ${DataStackName}-FileSystemId
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId:
+                Fn::ImportValue: !Sub ${DataStackName}-UploadsAccessPointId
+              IAM: ENABLED
+        - Name: privacy-trust
+          EFSVolumeConfiguration:
+            FilesystemId:
+              Fn::ImportValue: !Sub ${DataStackName}-FileSystemId
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId:
+                Fn::ImportValue: !Sub ${DataStackName}-PrivacyTrustAccessPointId
+              IAM: ENABLED
+
+  # DB の作成・更新・事後の確認を行う 1 回だけの task。service にはしない。命令は実行の時に渡す（登録の値は使い方の表示）
+  MigratorTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub ${AWS::StackName}-migrator
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      Cpu: '1024'
+      Memory: '2048'
+      ExecutionRoleArn: !GetAtt MigratorExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: ses-migrator
+          Image: !Sub
+            - ${Repository}@${MigratorImageDigest}
+            - Repository:
+                Fn::ImportValue: !Sub ${RegistryStackName}-MigratorRepositoryUri
+          Essential: true
+          Cpu: 1024
+          Memory: 2048
+          StopTimeout: 120
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            InitProcessEnabled: true
+          Command:
+            - help
+          Environment:
+            - Name: FLYWAY_URL
+              Value: !Sub
+                - jdbc:mysql://${Host}:${Port}/${Schema}?${Options}
+                - Host:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbHost
+                  Port:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbPort
+                  Schema:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbSchemaName
+                  Options: !FindInMap [Deployment, Fixed, MigratorUrlOptions]
+          Secrets:
+            - Name: FLYWAY_USER
+              ValueFrom: !Sub
+                - '${Secret}:username::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-MigratorDatabaseSecretArn
+            - Name: FLYWAY_PASSWORD
+              ValueFrom: !Sub
+                - '${Secret}:password::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-MigratorDatabaseSecretArn
+            - !If
+              - GiveInitialAdminPassword
+              - Name: ADMIN_INITIAL_PASSWORD
+                ValueFrom: !Sub
+                  - '${Secret}:password::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-InitialAdminSecretArn
+              - !Ref AWS::NoValue
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Fn::ImportValue: !Sub ${DataStackName}-MigratorLogGroupName
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: migrator
+              awslogs-create-group: 'false'
+              # log の基盤が遅くても、DB の変更を待たせない
+              mode: non-blocking
+              max-buffer-size: 25m
+      Volumes:
+        - Name: tmp
+
+  # 同時に動かせる app は 1 つだけ（login の状態を memory に持つため。新旧も重ねない）。そのため入替えの間は短く止まる。
+  # 起動に失敗した時に、旧い task definition へ自動で戻さない（Rollback を false にする）。DB を更新した後に旧い版を起動すると、app が
+  # DB と版の不一致で起動を拒み続けるだけで、原因も見えなくなるため。失敗したら止まったままにし、人が原因を見て決める。
+  # 同じ理由で、stack の更新の画面でも「失敗した時に、正常に作成された resource を保持する」を選ぶ。
+  Service:
+    Type: AWS::ECS::Service
+    DependsOn:
+      - HttpsListener
+      - ForwardRule
+      - DbFromApp
+      - FileSystemFromApp
+      - AlbToApp
+      - WebAclAssociation
+    Properties:
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref AppTaskDefinition
+      LaunchType: FARGATE
+      PlatformVersion: 1.4.0
+      DesiredCount: !Ref DesiredCount
+      AvailabilityZoneRebalancing: DISABLED
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: false
+      # 起動（DB の照合・読込み）が終わるまで、ALB の判定で task を止めない
+      HealthCheckGracePeriodSeconds: 300
+      EnableExecuteCommand: false
+      PropagateTags: SERVICE
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          Subnets:
+            - !Ref AppSubnetA
+            - !Ref AppSubnetB
+          SecurityGroups:
+            - !GetAtt AppSecurityGroup.GroupId
+      LoadBalancers:
+        - ContainerName: ses-manager
+          ContainerPort: 8080
+          TargetGroupArn: !Ref TargetGroup
+
+  # ==== 入口（ALB） ====
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: application
+      Scheme: !Ref AlbScheme
+      IpAddressType: ipv4
+      SecurityGroups:
+        - !GetAtt AlbSecurityGroup.GroupId
+      Subnets:
+        - !Ref AlbSubnetA
+        - !Ref AlbSubnetB
+      LoadBalancerAttributes:
+        # 時間の掛かる取込みの検査（最長 120 秒）を途中で切らない
+        - Key: idle_timeout.timeout_seconds
+          Value: '130'
+        # 送信元の address は、ALB が右端に足した値だけを app が使う
+        - Key: routing.http.xff_header_processing.mode
+          Value: append
+        - Key: routing.http.xff_client_port.enabled
+          Value: 'false'
+        - Key: routing.http.drop_invalid_header_fields.enabled
+          Value: 'true'
+        - Key: routing.http.desync_mitigation_mode
+          Value: defensive
+        # WAF が応答しない時に素通りさせない
+        - Key: waf.fail_open.enabled
+          Value: 'false'
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      TargetType: ip
+      Protocol: HTTP
+      Port: 8080
+      VpcId: !Ref VpcId
+      HealthCheckEnabled: true
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /actuator/health/readiness
+      HealthCheckIntervalSeconds: 15
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 4
+      Matcher:
+        HttpCode: '200'
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: '60'
+
+  # 80 は https への転送だけ（app へは渡さない）
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: redirect
+          RedirectConfig:
+            Protocol: HTTPS
+            Port: '443'
+            StatusCode: HTTP_301
+
+  # 決めた host 名の他は 404
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 443
+      Protocol: HTTPS
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      Certificates:
+        - CertificateArn: !Ref CertificateArn
+      DefaultActions:
+        - Type: fixed-response
+          FixedResponseConfig:
+            StatusCode: '404'
+            ContentType: text/plain
+            MessageBody: Not Found
+
+  # 取引先向けの API は、使い始めるまで入口で止める（app の判定に頼らない）
+  DenyExternalApiRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 10
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /external-api
+              - /external-api/*
+      Actions:
+        - Type: fixed-response
+          FixedResponseConfig:
+            StatusCode: '404'
+            ContentType: text/plain
+            MessageBody: Not Found
+
+  # 計測値は、決めた送信元だけが読める
+  MetricsRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Condition: HasScraper
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 20
+      Conditions:
+        - Field: host-header
+          HostHeaderConfig:
+            Values:
+              - !Ref PublicHostName
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /actuator/prometheus
+        - Field: source-ip
+          SourceIpConfig:
+            Values:
+              - !Ref MetricsScraperCidr
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  DenyActuatorRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 30
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /actuator
+              - /actuator/*
+      Actions:
+        - Type: fixed-response
+          FixedResponseConfig:
+            StatusCode: '404'
+            ContentType: text/plain
+            MessageBody: Not Found
+
+  ForwardRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 100
+      Conditions:
+        - Field: host-header
+          HostHeaderConfig:
+            Values:
+              - !Ref PublicHostName
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  # ==== WAF ====
+  ScraperIpSet:
+    Type: AWS::WAFv2::IPSet
+    Condition: HasScraper
+    Properties:
+      Scope: REGIONAL
+      IPAddressVersion: IPV4
+      Addresses:
+        - !Ref MetricsScraperCidr
+
+  # 大文字・符号化・「..」の書き方を揃えてから比べる（ALB の規則は書き方の違いを揃えないため、両方で止める）
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Scope: REGIONAL
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        SampledRequestsEnabled: true
+        CloudWatchMetricsEnabled: true
+        MetricName: web-acl
+      Rules:
+        - Name: deny-external-api
+          Priority: 0
+          Action:
+            Block: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: deny-external-api
+          Statement:
+            ByteMatchStatement:
+              FieldToMatch:
+                UriPath: {}
+              PositionalConstraint: CONTAINS
+              SearchString: /external-api
+              TextTransformations:
+                - Priority: 0
+                  Type: URL_DECODE
+                - Priority: 1
+                  Type: NORMALIZE_PATH
+                - Priority: 2
+                  Type: LOWERCASE
+        - Name: deny-actuator
+          Priority: 1
+          Action:
+            Block: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: deny-actuator
+          Statement: !If
+            - HasScraper
+            - AndStatement:
+                Statements:
+                  - ByteMatchStatement:
+                      FieldToMatch:
+                        UriPath: {}
+                      PositionalConstraint: CONTAINS
+                      SearchString: /actuator
+                      TextTransformations:
+                        - Priority: 0
+                          Type: URL_DECODE
+                        - Priority: 1
+                          Type: NORMALIZE_PATH
+                        - Priority: 2
+                          Type: LOWERCASE
+                  - NotStatement:
+                      Statement:
+                        AndStatement:
+                          Statements:
+                            - ByteMatchStatement:
+                                FieldToMatch:
+                                  UriPath: {}
+                                PositionalConstraint: EXACTLY
+                                SearchString: /actuator/prometheus
+                                TextTransformations:
+                                  - Priority: 0
+                                    Type: NONE
+                            - IPSetReferenceStatement:
+                                Arn: !GetAtt ScraperIpSet.Arn
+            - ByteMatchStatement:
+                FieldToMatch:
+                  UriPath: {}
+                PositionalConstraint: CONTAINS
+                SearchString: /actuator
+                TextTransformations:
+                  - Priority: 0
+                    Type: URL_DECODE
+                  - Priority: 1
+                    Type: NORMALIZE_PATH
+                  - Priority: 2
+                    Type: LOWERCASE
+        # 次の 4 つは、値ではなくヘッダーが在ること（0 byte 以上）で判定する
+        - Name: header-x-forwarded-prefix
+          Priority: 2
+          Action: !If
+            - BlockForwardedHeaders
+            - Block: {}
+            - Count: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: header-x-forwarded-prefix
+          Statement:
+            SizeConstraintStatement:
+              FieldToMatch:
+                SingleHeader:
+                  Name: x-forwarded-prefix
+              ComparisonOperator: GE
+              Size: 0
+              TextTransformations:
+                - Priority: 0
+                  Type: NONE
+        - Name: header-x-forwarded-host
+          Priority: 3
+          Action: !If
+            - BlockForwardedHeaders
+            - Block: {}
+            - Count: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: header-x-forwarded-host
+          Statement:
+            SizeConstraintStatement:
+              FieldToMatch:
+                SingleHeader:
+                  Name: x-forwarded-host
+              ComparisonOperator: GE
+              Size: 0
+              TextTransformations:
+                - Priority: 0
+                  Type: NONE
+        - Name: header-forwarded
+          Priority: 4
+          Action: !If
+            - BlockForwardedHeaders
+            - Block: {}
+            - Count: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: header-forwarded
+          Statement:
+            SizeConstraintStatement:
+              FieldToMatch:
+                SingleHeader:
+                  Name: forwarded
+              ComparisonOperator: GE
+              Size: 0
+              TextTransformations:
+                - Priority: 0
+                  Type: NONE
+        - Name: header-x-forwarded-ssl
+          Priority: 5
+          Action: !If
+            - BlockForwardedHeaders
+            - Block: {}
+            - Count: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: header-x-forwarded-ssl
+          Statement:
+            SizeConstraintStatement:
+              FieldToMatch:
+                SingleHeader:
+                  Name: x-forwarded-ssl
+              ComparisonOperator: GE
+              Size: 0
+              TextTransformations:
+                - Priority: 0
+                  Type: NONE
+        - Name: rate-limit
+          Priority: 6
+          Action:
+            Block: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: rate-limit
+          Statement:
+            RateBasedStatement:
+              AggregateKeyType: IP
+              Limit: !Ref RateLimitPerFiveMinutes
+
+  WebAclAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Properties:
+      ResourceArn: !Ref LoadBalancer
+      WebACLArn: !GetAtt WebAcl.Arn
+
+  # 止めた要求と、数えた要求だけを残す。認証の値は残さない
+  WebAclLogging:
+    Type: AWS::WAFv2::LoggingConfiguration
+    Properties:
+      ResourceArn: !GetAtt WebAcl.Arn
+      LogDestinationConfigs:
+        - !Sub
+          - arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LogGroupName}
+          - LogGroupName:
+              Fn::ImportValue: !Sub ${DataStackName}-WafLogGroupName
+      RedactedFields:
+        - SingleHeader:
+            Name: authorization
+        - SingleHeader:
+            Name: cookie
+        - QueryString: {}
+      LoggingFilter:
+        DefaultBehavior: DROP
+        Filters:
+          - Behavior: KEEP
+            Requirement: MEETS_ANY
+            Conditions:
+              - ActionCondition:
+                  Action: BLOCK
+              - ActionCondition:
+                  Action: COUNT
+
+  # ==== 警報 ====
+  TopicKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Encrypts the alarm notifications
+      EnableKeyRotation: true
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          # 鍵の policy の Resource の「*」は、この鍵だけを指す（KMS の書き方）
+          - Sid: EnableIamPolicies
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+          # AWS の service が、暗号化した通知を送れるようにする
+          - Sid: AllowNotifications
+            Effect: Allow
+            Principal:
+              Service:
+                - cloudwatch.amazonaws.com
+                - events.amazonaws.com
+                - events.rds.amazonaws.com
+            Action:
+              - kms:Decrypt
+              - kms:GenerateDataKey*
+            Resource: '*'
+
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub ${AWS::StackName}-alarms
+      KmsMasterKeyId: !Ref TopicKey
+
+  AlarmTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref AlarmTopic
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowAlarms
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref AlarmTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+          - Sid: AllowDatabaseEvents
+            Effect: Allow
+            Principal:
+              Service: events.rds.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref AlarmTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+          # EventBridge は、SNS の policy の条件に対応していない
+          - Sid: AllowEventRules
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref AlarmTopic
+
+  AlarmSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      TopicArn: !Ref AlarmTopic
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+
+  # ---- app の log の語（警報の名前と対処は README の表） ----
+  LockConflictFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '"errorCode=LOCK_CONFLICT"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: LockConflictCount
+          MetricValue: '1'
+
+  LockConflictAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A01-lock-conflict
+      AlarmDescription: See A01 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: LockConflictCount
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  QuiesceCriticalFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '?"errorCode=BACKUP_QUIESCE_AUTO_RESUMED" ?"errorCode=BACKUP_QUIESCE_FENCED" ?"errorCode=BACKUP_QUIESCE_STOPPED_HOLD_SEEN" ?"errorCode=BACKUP_QUIESCE_DISABLED" ?"errorCode=BACKUP_QUIESCE_STARTUP_ABORT"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: QuiesceCriticalCount
+          MetricValue: '1'
+
+  QuiesceCriticalAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A02-writes-stopped
+      AlarmDescription: See A02 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: QuiesceCriticalCount
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  QuiesceRefusedFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '"errorCode=BACKUP_QUIESCE_REFUSED"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: QuiesceRefusedCount
+          MetricValue: '1'
+
+  QuiesceRefusedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A03-pause-refused
+      AlarmDescription: See A03 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: QuiesceRefusedCount
+      Statistic: Sum
+      Period: 1800
+      EvaluationPeriods: 1
+      Threshold: 2
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  QuiesceWarningFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '?"errorCode=BACKUP_QUIESCE_ACK_UNKNOWN" ?"errorCode=BACKUP_QUIESCE_FULL_ABORTED" ?"errorCode=BACKUP_QUIESCE_DEFERRED_WRITE_DROPPED" ?"errorCode=BACKUP_QUIESCE_READONLY_REJECTED" ?"errorCode=BACKUP_QUIESCE_STOP_UNCONFIRMED"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: QuiesceWarningCount
+          MetricValue: '1'
+
+  QuiesceWarningAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A04-pause-warning
+      AlarmDescription: See A04 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: QuiesceWarningCount
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  FeatureClosePendingFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '"errorCode=FEATURE_AUTO_CLOSE_PENDING"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: FeatureClosePendingCount
+          MetricValue: '1'
+
+  FeatureClosePendingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A05-feature-close-pending
+      AlarmDescription: See A05 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: FeatureClosePendingCount
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  FeatureClosedFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '?"errorCode=FEATURE_AUTO_CLOSED" ?"errorCode=FEATURE_ENABLEMENT_MASTER_CLOSED"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: FeatureClosedCount
+          MetricValue: '1'
+
+  FeatureClosedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A06-feature-closed
+      AlarmDescription: See A06 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: FeatureClosedCount
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  FeatureStateFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '?"errorCode=FEATURE_ENABLEMENT_SNAPSHOT_STALE" ?"errorCode=FEATURE_ENABLEMENT_SNAPSHOT_LOAD_FAILED" ?"errorCode=FEATURE_ENABLEMENT_SNAPSHOT_POLL_FAILED" ?"errorCode=FEATURE_ENABLEMENT_EVALUATION_FAILED" ?"errorCode=FEATURE_ENABLEMENT_STARTUP_EVALUATION_FAILED" ?"errorCode=FEATURE_ENABLEMENT_DAY_START_FAILED"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: FeatureStateCount
+          MetricValue: '1'
+
+  FeatureStateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A07-feature-state
+      AlarmDescription: See A07 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: FeatureStateCount
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  # 初回の準備の間は、出て当然なので知らせない
+  BootstrapFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '"[bootstrap]"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: BootstrapCount
+          MetricValue: '1'
+
+  BootstrapAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A08-first-setup
+      AlarmDescription: See A08 in the alarm table of the README
+      ActionsEnabled: !If [Steady, true, false]
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: BootstrapCount
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  StartFailureFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '?"Application run failed" ?"APPLICATION FAILED TO START"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: StartFailureCount
+          MetricValue: '1'
+
+  StartFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A09-start-failure
+      AlarmDescription: See A09 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: StartFailureCount
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  OutOfMemoryFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '"java.lang.OutOfMemoryError"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: OutOfMemoryCount
+          MetricValue: '1'
+
+  OutOfMemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A10-out-of-memory
+      AlarmDescription: See A10 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: OutOfMemoryCount
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  # ---- ClamAV の log の語 ----
+  SignatureAgeFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '"[ses-clamav] WARN signature-age"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: SignatureAgeCount
+          MetricValue: '1'
+
+  SignatureAgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A11-signature-age
+      AlarmDescription: See A11 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: SignatureAgeCount
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  SignatureUpdateFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName:
+        Fn::ImportValue: !Sub ${DataStackName}-AppLogGroupName
+      FilterPattern: '"[ses-clamav] WARN" -"signature-age"'
+      MetricTransformations:
+        - MetricNamespace: !Sub SES/${AWS::StackName}
+          MetricName: SignatureUpdateCount
+          MetricValue: '1'
+
+  SignatureUpdateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A12-signature-update
+      AlarmDescription: See A12 in the alarm table of the README
+      Namespace: !Sub SES/${AWS::StackName}
+      MetricName: SignatureUpdateCount
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 2
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  # ---- ALB・ECS。app を止めている間（DesiredCount が 0）は知らせない ----
+  AlbErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A13-alb-5xx
+      AlarmDescription: See A13 in the alarm table of the README
+      ActionsEnabled: !If [Running, true, false]
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_ELB_5XX_Count
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !GetAtt LoadBalancer.LoadBalancerFullName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  AppErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A14-app-5xx
+      AlarmDescription: See A14 in the alarm table of the README
+      ActionsEnabled: !If [Running, true, false]
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_Target_5XX_Count
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !GetAtt LoadBalancer.LoadBalancerFullName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  UnhealthyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A15-unhealthy
+      AlarmDescription: See A15 in the alarm table of the README
+      ActionsEnabled: !If [Running, true, false]
+      Namespace: AWS/ApplicationELB
+      MetricName: UnHealthyHostCount
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !GetAtt LoadBalancer.LoadBalancerFullName
+        - Name: TargetGroup
+          Value: !GetAtt TargetGroup.TargetGroupFullName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  NoHealthyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A16-no-healthy-app
+      AlarmDescription: See A16 in the alarm table of the README
+      ActionsEnabled: !If [Running, true, false]
+      Namespace: AWS/ApplicationELB
+      MetricName: HealthyHostCount
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !GetAtt LoadBalancer.LoadBalancerFullName
+        - Name: TargetGroup
+          Value: !GetAtt TargetGroup.TargetGroupFullName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  # 動いている task が送る CPU の値の件数で、task が 0 であることを見る
+  NoTaskAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A17-no-running-task
+      AlarmDescription: See A17 in the alarm table of the README
+      ActionsEnabled: !If [Running, true, false]
+      Namespace: AWS/ECS
+      MetricName: CPUUtilization
+      Dimensions:
+        - Name: ClusterName
+          Value: !Ref Cluster
+        - Name: ServiceName
+          Value: !GetAtt Service.Name
+      Statistic: SampleCount
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  AppMemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A18-task-memory
+      AlarmDescription: See A18 in the alarm table of the README
+      ActionsEnabled: !If [Running, true, false]
+      Namespace: AWS/ECS
+      MetricName: MemoryUtilization
+      Dimensions:
+        - Name: ClusterName
+          Value: !Ref Cluster
+        - Name: ServiceName
+          Value: !GetAtt Service.Name
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 90
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  # ---- DB（RDS） ----
+  DbFreeStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A19-db-free-storage
+      AlarmDescription: See A19 in the alarm table of the README
+      Metrics:
+        - Id: free
+          Expression: bytes / 1073741824
+          Label: FreeStorageGiB
+          ReturnData: true
+        - Id: bytes
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: AWS/RDS
+              MetricName: FreeStorageSpace
+              Dimensions:
+                - Name: DBInstanceIdentifier
+                  Value:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbInstanceIdentifier
+            Stat: Minimum
+            Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref DbFreeStorageAlarmGiB
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  DbCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A20-db-cpu
+      AlarmDescription: See A20 in the alarm table of the README
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value:
+            Fn::ImportValue: !Sub ${DataStackName}-DbInstanceIdentifier
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 80
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  DbConnectionAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A21-db-connections
+      AlarmDescription: See A21 in the alarm table of the README
+      Namespace: AWS/RDS
+      MetricName: DatabaseConnections
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value:
+            Fn::ImportValue: !Sub ${DataStackName}-DbInstanceIdentifier
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: !Ref DbConnectionsAlarm
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  DbMemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A22-db-memory
+      AlarmDescription: See A22 in the alarm table of the README
+      Namespace: AWS/RDS
+      MetricName: FreeableMemory
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value:
+            Fn::ImportValue: !Sub ${DataStackName}-DbInstanceIdentifier
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 268435456
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  DbIoBalanceAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A23-db-io-balance
+      AlarmDescription: See A23 in the alarm table of the README
+      Namespace: AWS/RDS
+      MetricName: EBSIOBalance%
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value:
+            Fn::ImportValue: !Sub ${DataStackName}-DbInstanceIdentifier
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 20
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  DbByteBalanceAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A24-db-byte-balance
+      AlarmDescription: See A24 in the alarm table of the README
+      Namespace: AWS/RDS
+      MetricName: EBSByteBalance%
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value:
+            Fn::ImportValue: !Sub ${DataStackName}-DbInstanceIdentifier
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 20
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  DbEvents:
+    Type: AWS::RDS::EventSubscription
+    DependsOn: AlarmTopicPolicy
+    Properties:
+      SnsTopicArn: !Ref AlarmTopic
+      SourceType: db-instance
+      SourceIds:
+        - Fn::ImportValue: !Sub ${DataStackName}-DbInstanceIdentifier
+      EventCategories:
+        - availability
+        - configuration change
+        - deletion
+        - failover
+        - failure
+        - low storage
+        - maintenance
+        - recovery
+        - restoration
+      Enabled: true
+
+  # ---- file の backup（AWS Backup） ----
+  BackupMissingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A25-backup-missing
+      AlarmDescription: See A25 in the alarm table of the README
+      Namespace: AWS/Backup
+      MetricName: NumberOfBackupJobsCompleted
+      Dimensions:
+        - Name: BackupVaultName
+          Value:
+            Fn::ImportValue: !Sub ${DataStackName}-BackupVaultName
+      Statistic: Sum
+      Period: 10800
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  BackupFailureRule:
+    Type: AWS::Events::Rule
+    DependsOn: AlarmTopicPolicy
+    Properties:
+      Description: A backup of the files failed (A26 in the alarm table of the README)
+      EventPattern:
+        source:
+          - aws.backup
+        detail-type:
+          - Backup Job State Change
+        detail:
+          state:
+            - FAILED
+            - ABORTED
+            - EXPIRED
+          backupVaultName:
+            - Fn::ImportValue: !Sub ${DataStackName}-BackupVaultName
+      State: ENABLED
+      Targets:
+        - Id: topic
+          Arn: !Ref AlarmTopic
+
+  # ---- ECS の入替えの失敗 ----
+  DeploymentFailureRule:
+    Type: AWS::Events::Rule
+    DependsOn: AlarmTopicPolicy
+    Properties:
+      Description: The application could not be started (A27 in the alarm table of the README)
+      EventPattern:
+        source:
+          - aws.ecs
+        detail-type:
+          - ECS Deployment State Change
+          - ECS Service Action
+        resources:
+          - !Ref Service
+        detail:
+          eventName:
+            - SERVICE_DEPLOYMENT_FAILED
+            - SERVICE_TASK_START_IMPAIRED
+            - SERVICE_TASK_PLACEMENT_FAILURE
+      State: ENABLED
+      Targets:
+        - Id: topic
+          Arn: !Ref AlarmTopic
+
+  # ---- 証明書 ----
+  CertificateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A28-certificate
+      AlarmDescription: See A28 in the alarm table of the README
+      Namespace: AWS/CertificateManager
+      MetricName: DaysToExpiry
+      Dimensions:
+        - Name: CertificateArn
+          Value: !Ref CertificateArn
+      Statistic: Minimum
+      Period: 86400
+      EvaluationPeriods: 1
+      Threshold: 30
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+Outputs:
+  AlbDnsName:
+    Description: DNS の向き先（PublicHostName の CNAME または ALIAS に設定する）
+    Value: !GetAtt LoadBalancer.DNSName
+  ClusterName:
+    Description: ECS の cluster
+    Value: !Ref Cluster
+  ServiceName:
+    Description: app の service
+    Value: !GetAtt Service.Name
+  AppTaskDefinitionArn:
+    Description: app の task definition
+    Value: !Ref AppTaskDefinition
+  MigratorTaskDefinitionArn:
+    Description: 移行用の task definition（DB の作成・更新の時に run-task で指定する）
+    Value: !Ref MigratorTaskDefinition
+  MigratorNetworkConfiguration:
+    Description: 移行用の task を run-task で実行する時の --network-configuration
+    Value: !Sub awsvpcConfiguration={subnets=[${AppSubnetA},${AppSubnetB}],securityGroups=[${JobSecurityGroup.GroupId}],assignPublicIp=DISABLED}
+  JobSecurityGroupId:
+    Description: 移行用の task の security group
+    Value: !GetAtt JobSecurityGroup.GroupId
+  AppExecutionRoleArn:
+    Description: app の execution role
+    Value: !GetAtt AppExecutionRole.Arn
+  MigratorExecutionRoleArn:
+    Description: 移行用の task の execution role
+    Value: !GetAtt MigratorExecutionRole.Arn
+  AlarmTopicArn:
+    Description: 警報の topic（mail の他の送り先を足す時に使う）
+    Value: !Ref AlarmTopic
