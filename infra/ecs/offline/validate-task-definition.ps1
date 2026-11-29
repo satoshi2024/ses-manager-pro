@@ -261,7 +261,15 @@ foreach ($cd in @($c, $scanner)) {
 foreach ($field in @('ipcMode', 'pidMode', 'placementConstraints')) {
   if (Test-Given $td.$field) { Fail "task $field must not be set: Fargate does not support ipcMode and placementConstraints, and pidMode would show the processes of the app to the sidecar" }
 }
-if ($null -ne $td.ephemeralStorage) { Assert-EcsRange 'ephemeralStorage' $td.ephemeralStorage 'sizeInGiB' 21 200 }
+if ($null -ne $td.ephemeralStorage) {
+  if ($null -eq $td.ephemeralStorage.sizeInGiB) { Fail 'ephemeralStorage needs sizeInGiB (required by ECS)' }
+  Assert-EcsRange 'ephemeralStorage' $td.ephemeralStorage 'sizeInGiB' 21 200
+}
+# The ClamAV base image exists for linux/amd64 only, and the app image is built for it; on ARM64 the image pull fails.
+if (((Test-Given $td.runtimePlatform.cpuArchitecture) -and [string]$td.runtimePlatform.cpuArchitecture -cne 'X86_64') -or
+    ((Test-Given $td.runtimePlatform.operatingSystemFamily) -and [string]$td.runtimePlatform.operatingSystemFamily -cne 'LINUX')) {
+  Fail 'runtimePlatform must be LINUX on X86_64 (or absent): the images are built for linux/amd64 only'
+}
 foreach ($v in @($td.volumes)) {
   if (Test-Given $v.host.sourcePath) { Fail "not supported on Fargate: volume $($v.name) host.sourcePath" }
   if (Test-Given $v.dockerVolumeConfiguration) { Fail "not supported on Fargate: volume $($v.name) dockerVolumeConfiguration" }
@@ -307,7 +315,7 @@ if (-not ($restartPeriod -is [int] -or $restartPeriod -is [long]) -or $restartPe
 }
 # The app has no restartPolicy: when a start check refuses the configuration, the task must stop, so that the service (deployment
 # circuit breaker, task count alarm) sees it. A restart inside the task would hide it.
-if (Test-Given $c.restartPolicy.enabled) { Fail 'ses-manager must not have a restartPolicy: the service replaces the task, and a restart inside the task would hide a refused start' }
+if ($null -ne $c.restartPolicy -and ($c.restartPolicy.enabled -isnot [bool] -or $c.restartPolicy.enabled)) { Fail 'ses-manager must not have a restartPolicy (absent, or enabled=false): the service replaces the task, and a restart inside the task would hide a refused start' }
 # The entrypoint of the derived image is part of the design (freshness of the signatures, exit of clamd, writable paths), and it
 # reads only these settings. No secret goes to clamav, so a proxy that needs a password needs its own image.
 foreach ($field in @('command', 'entryPoint', 'workingDirectory')) {
@@ -325,11 +333,15 @@ foreach ($entry in @($scanner.environment | Where-Object { $_ })) {
 }
 if ($scannerSettings.ContainsKey('CLAMAV_MAX_SIGNATURE_AGE_HOURS')) {
   $hours = $scannerSettings['CLAMAV_MAX_SIGNATURE_AGE_HOURS']
-  if ($hours -cnotmatch '\A[1-9][0-9]{0,2}\z' -or [int]$hours -gt 168) { Fail 'CLAMAV_MAX_SIGNATURE_AGE_HOURS must be a whole number from 1 to 168 (the entrypoint uses 48 when it is absent)' }
+  if ($hours -cnotmatch '\A[1-9][0-9]{0,2}\z' -or [int]$hours -gt 168) { Fail 'CLAMAV_MAX_SIGNATURE_AGE_HOURS must be a whole number from 1 to 168 (the entrypoint uses 120 when it is absent)' }
 }
 $hostPattern = '(https?://)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?'
 if ($scannerSettings.ContainsKey('CLAMAV_PRIVATE_MIRROR') -and $scannerSettings['CLAMAV_PRIVATE_MIRROR'] -cnotmatch "\A$hostPattern(:[0-9]{1,5})?\z") {
   Fail 'CLAMAV_PRIVATE_MIRROR must be a host name, with an optional http:// or https:// and port (no path, no credentials)'
+}
+# freshclam refuses any PrivateMirror that contains .clamav.net, in any case.
+if ($scannerSettings.ContainsKey('CLAMAV_PRIVATE_MIRROR') -and $scannerSettings['CLAMAV_PRIVATE_MIRROR'] -match '\.clamav\.net') {
+  Fail 'CLAMAV_PRIVATE_MIRROR must not be an official server (*.clamav.net): leave it out to use the official servers'
 }
 if ($scannerSettings.ContainsKey('CLAMAV_HTTP_PROXY_SERVER') -ne $scannerSettings.ContainsKey('CLAMAV_HTTP_PROXY_PORT')) {
   Fail 'CLAMAV_HTTP_PROXY_SERVER and CLAMAV_HTTP_PROXY_PORT must be given together'

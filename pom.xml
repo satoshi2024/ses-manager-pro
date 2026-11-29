@@ -452,7 +452,9 @@
         <profile>
             <id>release</id>
             <properties>
-                <!-- JAR の中の時刻を固定し、同じ source・同じ JDK から同じ byte 列の JAR を作れるようにする（再現できることの確認は未実施）。 -->
+                <!-- JAR の中の時刻を固定し、同じ source・同じ JDK から同じ byte 列の JAR を作れるようにする（再現できることの確認は未実施）。
+                     JAR の file の時刻と、静的な資産の Last-Modified も全ての版で同じになる。今は Spring Security が no-store を付けるため
+                     影響しないが、静的な資産の cache を有効にする時は版を URL に含める等にする（そのままでは古い JS が使われ続ける）。 -->
                 <project.build.outputTimestamp>2000-01-01T00:00:00Z</project.build.outputTimestamp>
             </properties>
             <build>

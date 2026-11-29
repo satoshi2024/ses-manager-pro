@@ -41,11 +41,11 @@ try {
   }
 
   # A plain `mvn package` JAR has another name (no -release), and the name alone is not trusted: the manifest is checked too.
-  $jar = Get-ChildItem target -Filter 'ses-manager-pro-*-release.jar' |
-    Where-Object { $_.Name -match '-release\.jar$' } |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
-  if (-not $jar) { throw 'release JAR not found in target (mvn clean package -Prelease)' }
+  # Not by the file time: the release JAR carries the fixed project.build.outputTimestamp, so every version has the same one.
+  $jars = @(Get-ChildItem target -Filter 'ses-manager-pro-*-release.jar' | Where-Object { $_.Name -match '-release\.jar$' })
+  if ($jars.Count -eq 0) { throw 'release JAR not found in target (mvn clean package -Prelease)' }
+  if ($jars.Count -gt 1) { throw "more than one release JAR in target ($(($jars | ForEach-Object { $_.Name }) -join ', ')): run mvn clean package -Prelease" }
+  $jar = $jars[0]
   & (Join-Path $PSScriptRoot 'assert-release-jar.ps1') -Path $jar.FullName -ExpectedCommit $releaseCommit
   $jarSha = (Get-FileHash $jar.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   Write-Host "JAR=$($jar.Name) sha256=$jarSha"

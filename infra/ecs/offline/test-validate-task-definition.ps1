@@ -248,6 +248,15 @@ try {
   foreach ($size in @(21, 200)) {
     Case "ephemeralStorage $size GiB" $Initial 'PASS' { $td = New-Initial; Set-Prop $td 'ephemeralStorage' ([pscustomobject]@{ sizeInGiB = $size }); $td }
   }
+  Case 'ephemeralStorage without sizeInGiB (required by ECS)' $Initial 'ephemeralStorage needs sizeInGiB' {
+    $td = New-Initial; Set-Prop $td 'ephemeralStorage' ([pscustomobject]@{}); $td }
+  Case 'runtimePlatform LINUX X86_64' $Initial 'PASS' {
+    $td = New-Initial; Set-Prop $td 'runtimePlatform' ([pscustomobject]@{ cpuArchitecture = 'X86_64'; operatingSystemFamily = 'LINUX' }); $td }
+  Case 'runtimePlatform empty' $SteadyOn 'PASS' { $td = New-Steady 'true'; Set-Prop $td 'runtimePlatform' ([pscustomobject]@{}); $td }
+  foreach ($platform in @(@('ARM64', 'LINUX'), @('X86_64', 'WINDOWS_SERVER_2022_CORE'), @('arm64', ''))) {
+    Case "runtimePlatform $($platform -join '/')" $Initial 'runtimePlatform must be LINUX on X86_64' {
+      $td = New-Initial; Set-Prop $td 'runtimePlatform' ([pscustomobject]@{ cpuArchitecture = $platform[0]; operatingSystemFamily = $platform[1] }); $td }
+  }
   foreach ($size in @(20, 201)) {
     Case "ephemeralStorage $size GiB" $SteadyOn "ephemeralStorage sizeInGiB .* $EcsRange" { $td = New-Steady 'true'; Set-Prop $td 'ephemeralStorage' ([pscustomobject]@{ sizeInGiB = $size }); $td }
   }
@@ -310,6 +319,12 @@ try {
   }
   Case 'restartPolicy: ses-manager with it' $Initial 'ses-manager must not have a restartPolicy' {
     $td = New-Initial; Set-Prop (App $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; restartAttemptPeriod = 60 }); $td }
+  Case 'restartPolicy: ses-manager without enabled (required by ECS)' $Initial 'ses-manager must not have a restartPolicy' {
+    $td = New-Initial; Set-Prop (App $td) 'restartPolicy' ([pscustomobject]@{ restartAttemptPeriod = 60 }); $td }
+  Case 'restartPolicy: ses-manager enabled as a string' $Initial 'ses-manager must not have a restartPolicy' {
+    $td = New-Initial; Set-Prop (App $td) 'restartPolicy' ([pscustomobject]@{ enabled = 'false' }); $td }
+  Case 'restartPolicy: clamav without enabled (required by ECS)' $SteadyOn 'clamav must have restartPolicy.enabled=true' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ restartAttemptPeriod = 60 }); $td }
   Case 'restartPolicy: ses-manager with it disabled' $SteadyOn 'PASS' {
     $td = New-Steady 'true'; Set-Prop (App $td) 'restartPolicy' ([pscustomobject]@{ enabled = $false }); $td }
 
@@ -332,6 +347,12 @@ try {
   }
   Case 'clamav private mirror and proxy' $Initial 'PASS' {
     New-ScannerEnv @{ CLAMAV_PRIVATE_MIRROR = 'https://mirror.example.invalid:8443'; CLAMAV_HTTP_PROXY_SERVER = 'http://proxy.example.invalid'; CLAMAV_HTTP_PROXY_PORT = '3128' } }
+  foreach ($mirror in @('database.clamav.net', 'https://DB.ClamAV.NET', 'db.jp.clamav.net:443')) {
+    Case "clamav CLAMAV_PRIVATE_MIRROR $mirror (freshclam refuses it)" $Initial 'CLAMAV_PRIVATE_MIRROR must not be an official server' {
+      New-ScannerEnv @{ CLAMAV_PRIVATE_MIRROR = $mirror } }
+  }
+  Case 'clamav CLAMAV_PRIVATE_MIRROR with a name that only resembles the official one' $Initial 'PASS' {
+    New-ScannerEnv @{ CLAMAV_PRIVATE_MIRROR = 'myclamav.network.example' } }
   foreach ($mirror in @('', 'mirror example', "mirror.example`nUser root", 'user:pass@mirror.example', 'https://mirror.example/path', '-mirror')) {
     Case ('clamav CLAMAV_PRIVATE_MIRROR that is not a host: ' + ($mirror -replace '\s', '_')) $Initial 'CLAMAV_PRIVATE_MIRROR must be a host name' {
       New-ScannerEnv @{ CLAMAV_PRIVATE_MIRROR = $mirror } }
