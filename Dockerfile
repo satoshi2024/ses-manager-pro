@@ -18,6 +18,13 @@ WORKDIR /app
 COPY target/${APP_JAR} /app/app.jar
 RUN chown ses:ses /app/app.jar
 
+# 書込み先は /tmp だけ（root filesystem は読取り専用。upload と trust 文書は EFS の mount なので VOLUME にしない）。
+# Fargate の bind volume は既定で root 所有・0755 で、image が同じ絶対 path を VOLUME で宣言し、その前に owner を付けている時だけ
+# その owner になる（AWS の文書 bind-mounts）。宣言が無いと uid 10001 は /tmp に書けず、Tomcat の作業 directory を作れない。
+# この RUN は VOLUME より前に置く（VOLUME の後の変更は volume に残らない）。
+RUN chown ses:ses /tmp && chmod 1777 /tmp
+VOLUME ["/tmp"]
+
 USER ses:ses
 EXPOSE 8080
 

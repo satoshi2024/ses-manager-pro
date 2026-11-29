@@ -346,6 +346,24 @@ if ($null -ne $c.workingDirectory -and [string]$c.workingDirectory -ne '') {
 }
 Ok 'uploads (read-write) and privacy-trust (read-only, own access point, outside /app/config) on EFS with transit encryption and IAM authorization'
 Ok 'no ses-manager mount on a Spring config location, mount paths in normal form, image working directory kept'
+
+# Writable paths under the read-only root filesystem (ENT-AWS-P01). A Fargate bind volume belongs to root with mode 0755
+# unless the Dockerfile of the image declares the same absolute path as a VOLUME and gives it an owner before that (AWS
+# document bind-mounts, read on 2026-11-29). So the bind volumes are exactly the paths that the images declare (Dockerfile and
+# infra/ecs/clamav/Dockerfile; ContainerWritablePathTest compares them), and the containers run as the user of the image.
+$declaredPaths = @{ $AppContainer = @('/tmp'); $ScannerContainer = @('/run/clamav', '/tmp', '/var/lib/clamav', '/var/log/clamav') }
+foreach ($cd in @($c, $scanner)) {
+  $mounted = @(foreach ($m in @($cd.mountPoints)) {
+      $vol = @($td.volumes | Where-Object { $_.name -eq $m.sourceVolume })[0]
+      if ($vol -and -not $vol.efsVolumeConfiguration) { if ($m.readOnly -eq $true) { "$($m.containerPath) (read-only)" } else { [string]$m.containerPath } }
+    })
+  $expectedPaths = $declaredPaths[[string]$cd.name]
+  if ((@($mounted | Sort-Object) -join ', ') -cne (@($expectedPaths | Sort-Object) -join ', ')) {
+    Fail "$($cd.name) bind volumes must be mounted read-write at exactly $($expectedPaths -join ', '): the image declares these paths as VOLUME with its own user as the owner, and the container cannot write to any other"
+  }
+  if ($null -ne $cd.user -and [string]$cd.user -ne '') { Fail "$($cd.name) must keep the user of the image: it owns the writable volumes" }
+}
+Ok 'bind volumes only at the paths the images declare as VOLUME, mounted read-write, image user kept'
 if ($Mode -eq 'Template') { Ok 'EFS-ACTUAL=DEFERRED (template static only)' }
 
 $envNames = @($c.environment | ForEach-Object { [string]$_.name })

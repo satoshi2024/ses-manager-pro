@@ -216,6 +216,28 @@ try {
   Case 'Fargate: dockerVolumeConfiguration' $Initial 'not supported on Fargate: volume clamav-tmp dockerVolumeConfiguration' {
     $td = New-Initial; Set-Prop (Vol $td 'clamav-tmp') 'dockerVolumeConfiguration' ([pscustomobject]@{ scope = 'task' }); $td }
 
+  # ---- writable paths (ENT-AWS-P01): a Fargate bind volume belongs to root (0755) unless the image declares the path as a
+  # VOLUME and sets its owner, so only those paths are writable and the container must keep the user of the image
+  $OwnedPaths = 'bind volumes must be mounted read-write at exactly'
+  Case 'writable paths: ses-manager without the /tmp mount' $Initial "ses-manager $OwnedPaths /tmp" {
+    $td = New-Initial; $app = App $td; Set-Prop $app 'mountPoints' @($app.mountPoints | Where-Object { $_.sourceVolume -ne 'tmp' }); $td }
+  Case 'writable paths: ses-manager without the /tmp mount in the template' @() "ses-manager $OwnedPaths /tmp" {
+    $td = Read-Template; $app = App $td; Set-Prop $app 'mountPoints' @($app.mountPoints | Where-Object { $_.sourceVolume -ne 'tmp' }); $td }
+  Case 'writable paths: ses-manager /tmp read-only' $SteadyOn "ses-manager $OwnedPaths /tmp" {
+    $td = New-Steady 'true'; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'tmp' })[0]).readOnly = $true; $td }
+  Case 'writable paths: ses-manager bind volume at a path the image does not declare' $Initial "ses-manager $OwnedPaths /tmp" {
+    $td = New-Initial; $app = App $td
+    Set-Prop $td 'volumes' (@($td.volumes) + [pscustomobject]@{ name = 'extra' })
+    Set-Prop $app 'mountPoints' (@($app.mountPoints) + [pscustomobject]@{ sourceVolume = 'extra'; containerPath = '/app/work'; readOnly = $false }); $td }
+  Case 'writable paths: clamav without /run/clamav' $Initial "clamav $OwnedPaths /run/clamav" {
+    $td = New-Initial; $scan = Scanner $td; Set-Prop $scan 'mountPoints' @($scan.mountPoints | Where-Object { $_.sourceVolume -ne 'clamav-run' }); $td }
+  Case 'writable paths: clamav database at another path' $SteadyOn "clamav $OwnedPaths /run/clamav" {
+    $td = New-Steady 'true'; (@((Scanner $td).mountPoints | Where-Object { $_.sourceVolume -eq 'clamav-db' })[0]).containerPath = '/var/clamav'; $td }
+  Case 'writable paths: user override of ses-manager' $Initial 'ses-manager must keep the user of the image' {
+    $td = New-Initial; Set-Prop (App $td) 'user' '0'; $td }
+  Case 'writable paths: user override of clamav' $SteadyOn 'clamav must keep the user of the image' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'user' 'root'; $td }
+
   # ---- negative cases added for the e8dcf83c review (P3-2 to P3-6), EFS IAM rule, and FE-E01 legacy settings
   Case 'profile PROD (upper case)' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'PROD'; $td }
