@@ -205,6 +205,9 @@ class CloudFormationRulesTest {
             stack.awsAttribute(CfnFixtures.ALB_A, "VpcId", "vpc-0bbbbbbbbbbbbbbbb");
             observed.addAll(stack.ruleViolations());
         }
+        CfnStack outside = CfnFixtures.app(steady());
+        List.of(CfnFixtures.APP_A, CfnFixtures.APP_B).forEach(subnet -> outside.awsAttribute(subnet, "AvailabilityZone", "ap-northeast-1d"));
+        observed.addAll(outside.ruleViolations());
         List<String> all = new ArrayList<>();
         CfnTemplate.load("30-app").section("Rules").values().forEach(rule -> CfnTemplate.asList(asMap(rule).get("Assertions"))
                 .forEach(assertion -> all.add(String.valueOf(asMap(assertion).get("AssertDescription")))));

@@ -133,7 +133,8 @@ AWS の管理する WAF の規則、AWS Config 等。
 
 1. DB の schema と 2 つの利用者（`ses_migrator`・`ses_app`）を、DB の管理者（出力 `DbMasterSecretArn` の secret）で作ります。SQL は
    `ops/migrator/README.md` の 2.1 です。2 つの利用者の password は、Secrets Manager の `<10-data の名前>/db-migrator`・`<10-data の名前>/db-app` の
-   値を使います。**この版では、CloudShell からこの SQL を実行する手段がありません**（冒頭の表）。
+   値を使います。接続元には、app 用の subnet と、30-app の出力の `JobSecurityGroupId` を使います。**この版では、CloudShell からこの SQL を
+   実行する手段がありません**（冒頭の表）。
 2. 移行用の image で表を作ります（手順・終了 code・証拠は `ops/migrator/README.md`）。値は 30-app の出力から取りますが、**`--expect-host` は
    RDS の画面で確かめた host 名を、人が書きます**（接続先の取違えを見つけるため）。
 
