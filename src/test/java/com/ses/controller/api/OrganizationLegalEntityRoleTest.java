@@ -7,7 +7,9 @@ import com.ses.dto.organization.CostCenterSaveRequest;
 import com.ses.dto.organization.LegalEntityAssignmentRequest;
 import com.ses.dto.organization.OrganizationSaveRequest;
 import com.ses.service.OrganizationLegalEntityService;
+import com.ses.service.OrganizationService;
 import com.ses.service.security.BreakGlassService;
+import com.ses.service.security.OrganizationLegalEntityGuard;
 import com.ses.test.DisableDefaultLegalEntityTestFixture;
 import com.ses.test.TenantTestSecurity;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -42,7 +44,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 /**
- * ENT-UI-B P1-1・P2-4: 法人の番号を決める・変えるのは role が管理者の利用者だけ（組織の menu と {@code organization.*} を持つ HR・営業・
+ * ENT-UI-B P1-1・P2-4、ENT-UI-C P3-3・P3-6・P3-7: 法人の番号を決める・変えるのは role が管理者の利用者だけ（組織の menu と {@code organization.*} を持つ HR・営業・
  * マネージャーは、group の有無に関係なく、登録・更新・一括のどれでも変えられない。break-glass の session も変えられない）。親のある組織と
  * 組織のある原価部門は、番号を受け継ぐ。番号が混ざる登録・更新は、確認（{@code confirmed}）が無ければ何も書かない。
  */
@@ -70,6 +72,10 @@ class OrganizationLegalEntityRoleTest {
     private OrganizationLegalEntityApiController legalEntityApiController;
     @Autowired
     private OrganizationLegalEntityService legalEntityService;
+    @Autowired
+    private OrganizationLegalEntityGuard legalEntityGuard;
+    @Autowired
+    private OrganizationService organizationService;
 
     private String prefix;
     private long root;
@@ -116,7 +122,8 @@ class OrganizationLegalEntityRoleTest {
             assertThat(status(post("/api/organizations/cost-centers"), actor, center("cc" + actor.userId(), child, "2", true)))
                     .as(actor + " 組織と違う番号の原価部門").isEqualTo(403);
             assertThat(status(post("/api/organizations/cost-centers"), actor, center("cn" + actor.userId(), null, "2", true)))
-                    .as(actor + " 組織の無い原価部門に別の番号").isIn(400, 403);
+                    .as(actor + " 組織の無い原価部門に別の番号")
+                    .isEqualTo("マネージャー".equals(actor.role()) ? 400 : 403);
             assertThat(status(put("/api/organizations/cost-centers/" + costCenter), actor, center("CC", child, "2", true)))
                     .as(actor + " 原価部門の番号の変更").isEqualTo(403);
             assertThat(status(get("/api/organizations/legal-entity/preview").param("legalEntityId", "2"), actor, null))
@@ -177,7 +184,7 @@ class OrganizationLegalEntityRoleTest {
         assertThat(status(put("/api/organizations/" + root), admin, org("R", null, "2", null))).isEqualTo(409);
         assertThat(status(post("/api/organizations/cost-centers"), admin, center("mixcc", null, "2", null))).isEqualTo(409);
         assertThat(status(put("/api/organizations/cost-centers/" + costCenter), admin, center("CC", null, "2", null)))
-                .as("組織の無い原価部門への変更").isIn(400, 409);
+                .as("原価部門の番号の変更").isEqualTo(409);
         assertThat(numbers()).containsOnly(1L);
 
         // 同じ番号・番号に触れない編集には確認を求めない
@@ -188,15 +195,28 @@ class OrganizationLegalEntityRoleTest {
         assertThat(legalEntityOf("m_organization_unit", prefix + "confirmed")).isEqualTo(2L);
     }
 
+    /**
+     * ENT-UI-C P3-3: 今と同じ番号は「変更しない」として渡す。transaction の外で読んだ値を書くと、その間に付け替えられた番号を前の番号へ
+     * 戻してしまう。
+     */
     @Test
-    void 番号の無い組織を空のまま編集する時も確認を求める() throws Exception {
-        Actor admin = actor("管理者", 1L);
-        long unset = organization("U", null, null);
+    void 今と同じ番号は書き込む値として渡さない() throws Exception {
+        for (String role : List.of("管理者", "HR")) {
+            TenantTestSecurity.bindAs(1L, "entuic", "default", role);
+            assertThat(legalEntityGuard.forUpdate(1L, 1L, null)).as(role).isNull();
+            assertThat(legalEntityGuard.forUpdate(null, 1L, null)).as(role).isNull();
+        }
+        TenantTestSecurity.bindAs(1L, "entuic", "default", "管理者");
+        assertThat(legalEntityGuard.forUpdate(2L, 1L, true)).isEqualTo(2L);
 
-        assertThat(status(put("/api/organizations/" + unset), admin, org("U", null, null, null))).isEqualTo(409);
-        assertThat(status(put("/api/organizations/" + unset), admin, org("U", null, "1", null)))
-                .as("既存の唯一の番号を付けるのは確認が要らない").isEqualTo(200);
-        assertThat(legalEntityOf("m_organization_unit", prefix + "U")).isEqualTo(1L);
+        // 検査と書込みの間に番号が付け替わった時も、今と同じ番号を送った編集は前の番号を書き戻さない
+        com.ses.entity.OrganizationUnit patch = objectMapper.convertValue(objectMapper.readTree(org("C", root, null, null)),
+                com.ses.entity.OrganizationUnit.class);
+        patch.setId(child);
+        patch.setLegalEntityId(legalEntityGuard.forUpdate(1L, 1L, null));
+        jdbc.update("UPDATE m_organization_unit SET legal_entity_id = 9");
+        organizationService.updateOrganization(patch, 0);
+        assertThat(legalEntityOf("m_organization_unit", prefix + "C")).isEqualTo(9L);
     }
 
     @Test
@@ -282,6 +302,15 @@ class OrganizationLegalEntityRoleTest {
         return "{\"legalEntityId\":" + legalEntityId + ",\"code\":\"" + prefix + code + "\",\"name\":\"原価" + code
                 + "\",\"organizationId\":" + organizationId + ",\"validFrom\":\"2026-01-01\",\"status\":\"有効\","
                 + "\"version\":0,\"confirmed\":" + confirmed + "}";
+    }
+
+    private static String versioned(String json, int version) {
+        return json.replace("\"version\":0", "\"version\":" + version);
+    }
+
+    private int number(String sql, Object... args) {
+        Integer value = jdbc.queryForObject(sql, Integer.class, args);
+        return value == null ? 0 : value;
     }
 
     private OrganizationSaveRequest orgRequest(String json) throws Exception {

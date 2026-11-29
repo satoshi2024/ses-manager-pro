@@ -59,7 +59,10 @@ public class OrganizationLegalEntityGuard {
         return confirmed(forNew(requested, organizationId), confirmed);
     }
 
-    /** 更新する番号（空は「変更しない」。今と同じ値は誰でも送れる）。 */
+    /**
+     * 更新する番号（空は「変更しない」）。今と同じ番号は誰でも送れるが、書き込む値としては渡さない（null を返す）。今の番号は transaction の
+     * 外で読んでいるため、そのまま書くと、その間に一括で付け替えられた番号を前の番号へ戻してしまう。
+     */
     public Long forUpdate(Long requested, Long current, Boolean confirmed) {
         if (requested != null && !requested.equals(current)) {
             requireEditor();
@@ -68,7 +71,7 @@ public class OrganizationLegalEntityGuard {
         if (saved == null || !Objects.equals(saved, current)) {
             confirmed(saved, confirmed);
         }
-        return requested;
+        return Objects.equals(requested, current) ? null : requested;
     }
 
     private Long confirmed(Long saved, Boolean confirmed) {
