@@ -52,6 +52,8 @@ class PasswordChangeSessionRevocationTest {
     private JdbcTemplate jdbc;
     @Autowired
     private PersistentSessionService persistentSessionService;
+    @Autowired
+    private com.ses.service.SysUserService sysUserService;
 
     private final String suffix = UUID.randomUUID().toString().substring(0, 8);
     private UsernamePasswordAuthenticationToken target;
@@ -113,6 +115,48 @@ class PasswordChangeSessionRevocationTest {
         assertRevoked(current, target);
         assertRevoked(other, target);
         assertUsable(operatorSession, operator);
+    }
+
+    /** review P3-3: 管理者が自分のパスワードを利用者管理から設定すると、今の session も失効する（設計どおり。runbook §5.2）。 */
+    @Test
+    void 管理者が自分のパスワードを利用者管理から設定すると今のsessionも失効する() throws Exception {
+        Long operatorId = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class,
+                "pwrev-op-" + suffix);
+        mockMvc.perform(put("/api/users/{id}", operatorId).session(operatorSession).with(authentication(operator))
+                        .with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"pwrev-op-" + suffix + "\",\"password\":\"" + NEW_PASSWORD + "\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(revokeReasons(operatorId)).containsExactly("PASSWORD_SET_BY_ADMINISTRATOR");
+        assertRevoked(operatorSession, operator);
+        assertUsable(current, target);
+    }
+
+    /**
+     * review P3-4: session を失効できなければ、管理者の設定も本人の変更も失敗させる（古いパスワードで入った session を残したまま
+     * パスワードだけを変えない）。
+     */
+    @Test
+    void sessionを失効できなければ管理者の設定も本人の変更も失敗する() {
+        Object serviceTarget = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(sysUserService);
+        Object provider = org.springframework.test.util.ReflectionTestUtils.getField(serviceTarget,
+                "persistentSessionServiceProvider");
+        org.springframework.beans.factory.support.DefaultListableBeanFactory empty =
+                new org.springframework.beans.factory.support.DefaultListableBeanFactory();
+        com.ses.entity.SysUser update = new com.ses.entity.SysUser();
+        update.setPassword(NEW_PASSWORD);
+        SecurityContextHolder.getContext().setAuthentication(operator);
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(serviceTarget, "persistentSessionServiceProvider",
+                    empty.getBeanProvider(PersistentSessionService.class));
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                            () -> com.ses.service.accounting.AccountingTenantContextHolder.runWithTenant("default",
+                                    () -> sysUserService.updateUser(targetId, update, operator)))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("session");
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(serviceTarget, "persistentSessionServiceProvider",
+                    provider);
+        }
     }
 
     @Test

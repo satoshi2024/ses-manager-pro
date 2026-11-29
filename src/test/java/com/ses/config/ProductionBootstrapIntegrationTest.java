@@ -216,6 +216,30 @@ class ProductionBootstrapIntegrationTest {
         verify(persistentSessionService, never()).revokeAllForUser(any(), any());
     }
 
+    /**
+     * ENT-AUTH-A2（review P2-3）: bootstrap session の本人のパスワードの変更では、現在のパスワードの誤りを数えず lock も見ない。期限付きの
+     * 初回の作業を打ち間違いで 30 分止めないため（入口は LB のアクセス元制限と bootstrap の期限で守る。deploy-runbook §5.1）。
+     */
+    @Test
+    void bootstrap_sessionのパスワード変更は現在のパスワードを繰り返し誤っても数えずlockしない() throws Exception {
+        MockHttpSession session = loginAsBootstrapAdmin();
+        for (int attempt = 0; attempt <= com.ses.service.security.AccountLockService.MAX_FAILED; attempt++) {
+            PasswordChangeRequest request = new PasswordChangeRequest();
+            request.setCurrentPassword("wrong-" + attempt);
+            request.setNewPassword(NEW_PASSWORD);
+            mockMvc.perform(put("/api/profile/password").session(session).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(request)))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(jdbcTemplate.queryForObject("SELECT failed_count FROM sys_user WHERE username = 'admin'", Integer.class))
+                .isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sys_user WHERE username = 'admin' "
+                + "AND locked_until IS NOT NULL", Integer.class)).isZero();
+
+        // 正しい現在のパスワードなら変更できる
+        changePassword(session);
+    }
+
     @Test
     void 完了したbootstrap_sessionでも権限groupとrole別menuは参照だけできる() throws Exception {
         MockHttpSession session = completedBootstrapSession();

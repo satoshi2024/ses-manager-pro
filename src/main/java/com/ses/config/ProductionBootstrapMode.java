@@ -309,8 +309,13 @@ public class ProductionBootstrapMode implements ApplicationRunner {
                 || user != null && namesBootstrapAccount(user.getUsername()));
     }
 
-    private static boolean namesBootstrapAccount(String username) {
-        return username != null && BOOTSTRAP_USERNAME.equalsIgnoreCase(username.trim());
+    /**
+     * 初期管理者の名前か（前後の空白と大文字小文字を区別しない。prodかは問わない。{@link LocalPasswordLoginPolicy}）。
+     * {@code equalsIgnoreCase} は使わない: 無点の {@code ı}（U+0131）を {@code I} と同一視し、DBでは別の行になる {@code admın} を
+     * 初期管理者として扱ってしまう（{@link OidcSecurityProperties#isBreakGlassUsername} と同じ。DOC-FINAL review P2-1）。
+     */
+    static boolean namesBootstrapAccount(String username) {
+        return username != null && BOOTSTRAP_USERNAME.equals(username.trim().toLowerCase(java.util.Locale.ROOT));
     }
 
     /**

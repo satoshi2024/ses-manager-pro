@@ -28,9 +28,13 @@ public interface SysUserService extends IService<SysUser> {
      * <p>パスワードがloginに使える利用者（local loginが有効、またはbreak-glass・初期管理者の口座）とbootstrap sessionでは、今のsession
      * 以外のsessionを同じtransactionで失効させる（古いパスワードで入ったsessionを残さない。失効できなければ変更もしない）。</p>
      *
+     * <p>利用者行をlockした後、行のパスワードが照合の時のもの（{@code verifiedPasswordHash}）と違えば409（照合の後に別の要求が変えた）。</p>
+     *
+     * @param verifiedPasswordHash 現在のパスワードの照合に使った行の {@code password}
      * @param currentSessionHash 今の永続sessionのhash（{@code PersistentSessionService.SESSION_HASH_ATTRIBUTE}）。追跡されていなければ
      *                           null で、その利用者のsessionを全て失効させる
      * @param bootstrapSession   本番初回bootstrap sessionの本人の変更か
      */
-    void changeOwnPassword(Long userId, String encodedPassword, String currentSessionHash, boolean bootstrapSession);
+    void changeOwnPassword(Long userId, String verifiedPasswordHash, String encodedPassword, String currentSessionHash,
+                           boolean bootstrapSession);
 }
