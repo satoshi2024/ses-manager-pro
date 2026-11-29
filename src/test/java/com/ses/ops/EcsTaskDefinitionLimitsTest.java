@@ -88,7 +88,7 @@ class EcsTaskDefinitionLimitsTest {
         assertThat(validator)
                 .contains("'startPeriod' 0 300").contains("'interval' 5 300").contains("'timeout' 2 60").contains("'retries' 1 10")
                 .contains("'stopTimeout' 2 120").contains("'startTimeout' 2 120").contains("'restartAttemptPeriod' 60 1800")
-                .contains("awslogs-create-group");
+                .contains("awslogs-create-group").contains("function Test-FargateSize");
     }
 
     // ---- 検査そのものが範囲の外を拾うこと

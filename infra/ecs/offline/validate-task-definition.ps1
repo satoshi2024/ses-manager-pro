@@ -176,9 +176,30 @@ try {
 if ($td.networkMode -ne 'awsvpc') { Fail 'networkMode!=awsvpc' } else { Ok 'networkMode=awsvpc' }
 if ($td.requiresCompatibilities -notcontains 'FARGATE') { Fail 'missing FARGATE' } else { Ok 'FARGATE' }
 
-# Task size: app 1024 CPU / 2048 MiB + ClamAV sidecar 1024 / 4096 (deploy-runbook section 1.6 item 6).
-if ([string]$td.cpu -ne '2048' -or [string]$td.memory -ne '6144') { Fail 'task cpu/memory must be the template values 2048/6144 (change the template and this check together)' }
-Ok 'task cpu/memory 2048/6144'
+# Task size: app 1024 CPU / 2048 MiB + ClamAV sidecar 1024 / 4096 (deploy-runbook section 1.6 item 6). The template keeps these
+# values; a definition with real values may use any combination that Fargate (Linux) offers (AWS document fargate-tasks-services,
+# read on 2026-11-29), written in CPU units and MiB like the template.
+function Test-FargateSize([string]$cpuText, [string]$memoryText) {
+  if ($cpuText -notmatch '^[0-9]{1,6}\z' -or $memoryText -notmatch '^[0-9]{1,6}\z') { return $false }
+  $memory = [int]$memoryText
+  switch ([int]$cpuText) {
+    256 { return (@(512, 1024, 2048) -contains $memory) }
+    512 { return ($memory -ge 1024 -and $memory -le 4096 -and $memory % 1024 -eq 0) }
+    1024 { return ($memory -ge 2048 -and $memory -le 8192 -and $memory % 1024 -eq 0) }
+    2048 { return ($memory -ge 4096 -and $memory -le 16384 -and $memory % 1024 -eq 0) }
+    4096 { return ($memory -ge 8192 -and $memory -le 30720 -and $memory % 1024 -eq 0) }
+    8192 { return ($memory -ge 16384 -and $memory -le 61440 -and $memory % 4096 -eq 0) }
+    16384 { return ($memory -ge 32768 -and $memory -le 122880 -and $memory % 8192 -eq 0) }
+    32768 { return (@(61440, 122880, 249856) -contains $memory) }
+  }
+  return $false
+}
+if ($Mode -eq 'Template') {
+  if ([string]$td.cpu -ne '2048' -or [string]$td.memory -ne '6144') { Fail 'task cpu/memory must be the template values 2048/6144 (change the template and this check together)' }
+} elseif (-not (Test-FargateSize ([string]$td.cpu) ([string]$td.memory))) {
+  Fail 'task cpu/memory must be a Fargate combination, in CPU units and MiB (1024: 2048-8192, 2048: 4096-16384, 4096: 8192-30720 in steps of 1024; 8192: 16384-61440 in steps of 4096; 16384: 32768-122880 in steps of 8192)'
+}
+Ok "task cpu/memory $($td.cpu)/$($td.memory)"
 
 # Containers: exactly the app and the ClamAV sidecar.
 $containerNames = @($td.containerDefinitions | ForEach-Object { [string]$_.name })
@@ -232,8 +253,14 @@ if (-not $c.readonlyRootFilesystem) { Fail 'readonlyRootFilesystem' } else { Ok 
 if (-not $c.linuxParameters.initProcessEnabled) { Fail 'initProcessEnabled' } else { Ok 'initProcessEnabled=true' }
 if ($c.portMappings[0].containerPort -ne 8080) { Fail 'port' } else { Ok 'port 8080' }
 # A container hard limit keeps the JVM (MaxRAMPercentage=75) from sizing itself to the whole task.
-if ([string]$c.cpu -ne '1024' -or [string]$c.memory -ne '2048') { Fail 'ses-manager container cpu/memory must be 1024/2048 (hard limit)' }
-Ok 'ses-manager container cpu/memory 1024/2048 (hard limit)'
+# The sizes may grow with the task; the minimums are the app size of the template and what ClamAV documents as its minimum (3 GiB).
+if ($Mode -eq 'Template' -and ([string]$c.cpu -ne '1024' -or [string]$c.memory -ne '2048')) { Fail 'ses-manager container cpu/memory must be 1024/2048 (hard limit)' }
+foreach ($size in @(@($c, 256, 2048), @($scanner, 256, 3072))) {
+  $cd = $size[0]
+  if (-not ($cd.cpu -is [int] -or $cd.cpu -is [long]) -or $cd.cpu -lt $size[1]) { Fail "$($cd.name) needs a container cpu of at least $($size[1]) (a whole number of CPU units)" }
+  if (-not ($cd.memory -is [int] -or $cd.memory -is [long]) -or $cd.memory -lt $size[2]) { Fail "$($cd.name) needs a container memory hard limit of at least $($size[2]) (a whole number of MiB)" }
+}
+Ok "container cpu/memory (hard limits): ses-manager $($c.cpu)/$($c.memory), clamav $($scanner.cpu)/$($scanner.memory)"
 foreach ($cd in @($c, $scanner)) {
   if (@($cd.environmentFiles).Count -gt 0 -and $null -ne $cd.environmentFiles) { Fail "$($cd.name) must not use environmentFiles: their settings could not be checked here" }
 }
@@ -251,10 +278,11 @@ if ($scanner.essential -ne $false) { Fail 'clamav must not be essential: the app
 # the derived image (infra/ecs/clamav) exits when clamd does. Without it, clamd stays down until the task is replaced.
 if ($scanner.restartPolicy.enabled -isnot [bool] -or -not $scanner.restartPolicy.enabled) { Fail 'clamav must have restartPolicy.enabled=true: ECS does not restart a non-essential container without it' }
 if (@($scanner.restartPolicy.ignoredExitCodes | Where-Object { $null -ne $_ }).Count -gt 0) { Fail 'clamav restartPolicy must not ignore exit codes: clamd would stay down after one of them' }
-if (-not $scanner.memory -or -not $scanner.cpu) { Fail 'clamav needs container cpu and memory' }
 $containerMemory = 0
-foreach ($cd in @($td.containerDefinitions)) { $containerMemory += [int]$cd.memory }
+$containerCpu = 0
+foreach ($cd in @($td.containerDefinitions)) { $containerMemory += [int]$cd.memory; $containerCpu += [int]$cd.cpu }
 if ($containerMemory -gt [int]$td.memory) { Fail 'container memory limits exceed the task memory' }
+if ($containerCpu -gt [int]$td.cpu) { Fail 'container cpu exceeds the task cpu' }
 $scanHealth = ($scanner.healthCheck.command -join ' ')
 if (-not $scanHealth -or $scanHealth -match '/actuator/') { Fail 'clamav needs its own health check command (not the app actuator)' }
 # The sidecar handles untrusted uploads: read-only root filesystem, only its own bind volumes, no secrets, no app

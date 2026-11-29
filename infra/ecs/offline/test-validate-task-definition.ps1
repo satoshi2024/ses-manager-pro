@@ -274,6 +274,48 @@ try {
       $td = New-Initial; $null = (App $td).logConfiguration.options.PSObject.Properties.Remove($logOption); $td }
   }
 
+  # ---- task and container sizes (ENT-AWS-P01): the template keeps its values; a definition with real values may use any
+  # Fargate combination that leaves the app and clamd their minimum
+  function Set-Size($td, [string]$taskCpu, [string]$taskMemory, $appCpu, $appMemory, $scanCpu, $scanMemory) {
+    Set-Prop $td 'cpu' $taskCpu; Set-Prop $td 'memory' $taskMemory
+    Set-Prop (App $td) 'cpu' $appCpu; Set-Prop (App $td) 'memory' $appMemory
+    Set-Prop (Scanner $td) 'cpu' $scanCpu; Set-Prop (Scanner $td) 'memory' $scanMemory
+  }
+  $goodSizes = @(
+    @('1024', '6144', 512, 2048, 512, 4096), @('1024', '8192', 768, 4096, 256, 4096), @('2048', '5120', 1024, 2048, 1024, 3072),
+    @('2048', '16384', 1024, 12288, 1024, 4096), @('4096', '8192', 3072, 4096, 1024, 4096), @('4096', '30720', 2048, 16384, 2048, 4096),
+    @('8192', '16384', 6144, 12288, 2048, 4096), @('16384', '32768', 12288, 24576, 4096, 8192))
+  foreach ($size in $goodSizes) {
+    Case "size: $($size -join '/')" $Initial 'PASS' { $td = New-Initial; Set-Size $td @size; $td }
+  }
+  $badSizes = @(
+    @('2048', '6000', 1024, 2048, 1024, 3072), @('2048', '17408', 1024, 2048, 1024, 4096), @('1024', '9216', 512, 2048, 512, 4096),
+    @('3072', '8192', 1024, 2048, 1024, 4096), @('4096', '7168', 1024, 2048, 1024, 4096), @('8192', '18432', 1024, 2048, 1024, 4096),
+    @('2 vCPU', '6144', 1024, 2048, 1024, 4096), @('2048', '6 GB', 1024, 2048, 1024, 4096), @('512', '6144', 256, 2048, 256, 4096))
+  foreach ($size in $badSizes) {
+    Case "size: $($size -join '/') is refused" $Initial 'task cpu/memory must be a Fargate combination' { $td = New-Initial; Set-Size $td @size; $td }
+  }
+  Case 'size: another valid size in the template' @() 'must be the template values 2048/6144' {
+    $td = Read-Template; Set-Size $td '4096' '8192' 2048 4096 2048 4096; $td }
+  Case 'size: another app size in the template' @() 'ses-manager container cpu/memory must be 1024/2048' {
+    $td = Read-Template; Set-Size $td '2048' '6144' 1024 2560 1024 3584; $td }
+  Case 'size: app memory below 2048' $Initial 'ses-manager needs a container memory hard limit of at least 2048' {
+    $td = New-Initial; Set-Size $td '2048' '6144' 1024 1024 1024 4096; $td }
+  Case 'size: app without a memory hard limit' $SteadyOn 'ses-manager needs a container memory hard limit of at least 2048' {
+    $td = New-Steady 'true'; $null = (App $td).PSObject.Properties.Remove('memory'); $td }
+  Case 'size: app memory as a string' $Initial 'ses-manager needs a container memory hard limit of at least 2048' {
+    $td = New-Initial; Set-Prop (App $td) 'memory' '2048'; $td }
+  Case 'size: app without cpu' $Initial 'ses-manager needs a container cpu of at least 256' {
+    $td = New-Initial; $null = (App $td).PSObject.Properties.Remove('cpu'); $td }
+  Case 'size: clamav memory below 3072' $Initial 'clamav needs a container memory hard limit of at least 3072' {
+    $td = New-Initial; Set-Size $td '2048' '6144' 1024 2048 1024 2048; $td }
+  Case 'size: clamav cpu below 256' $SteadyOn 'clamav needs a container cpu of at least 256' {
+    $td = New-Steady 'true'; Set-Size $td '2048' '6144' 1024 2048 128 4096; $td }
+  Case 'size: container memory above the task memory' $Initial 'container memory limits exceed the task memory' {
+    $td = New-Initial; Set-Size $td '2048' '6144' 1024 3072 1024 4096; $td }
+  Case 'size: container cpu above the task cpu' $Initial 'container cpu exceeds the task cpu' {
+    $td = New-Initial; Set-Size $td '2048' '6144' 1536 2048 1024 4096; $td }
+
   # ---- negative cases added for the e8dcf83c review (P3-2 to P3-6), EFS IAM rule, and FE-E01 legacy settings
   Case 'profile PROD (upper case)' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'PROD'; $td }
