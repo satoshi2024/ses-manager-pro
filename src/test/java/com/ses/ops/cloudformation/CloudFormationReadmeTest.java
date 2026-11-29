@@ -133,8 +133,12 @@ class CloudFormationReadmeTest {
         while (step.find()) {
             steps.add(step.group(1));
         }
-        assertThat(steps).hasSize(3).allMatch(text -> text.contains("失敗しても"));
+        assertThat(steps).hasSize(3);
+        assertThat(steps.subList(1, 3)).allMatch(text -> text.contains("失敗しても、戻る先は"));
         assertThat(steps.get(0)).contains("`DesiredCount` だけを `0`").doesNotContain("`FeatureEnablementAllowed`");
+        // 最初の段だけは、失敗すると旧い設定で動く。そのことと、もう一度止めることを書く（約束できない事を約束しない）
+        assertThat(emergency).contains("旧い設定のまま\n   動き続けます").contains("もう一度「緊急に止める」").contains("この 1 が済んだ後は、どこで\n   失敗しても旧い設定の app は起動しません");
+        assertThat(update).contains("先に\n`DesiredCount` だけを `0` にする更新を済ませてから (a)");
         assertThat(steps.get(1)).contains("`DesiredCount` が `0` のまま").contains("`FeatureEnablementAllowed` を `false`");
         assertThat(steps.get(2)).contains("`DesiredCount` だけを `1`").doesNotContain("`FeatureEnablementAllowed`");
     }
