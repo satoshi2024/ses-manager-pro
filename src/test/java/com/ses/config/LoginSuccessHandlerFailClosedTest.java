@@ -89,7 +89,7 @@ class LoginSuccessHandlerFailClosedTest {
     @Test
     void loginの完了の途中のどの例外でもsessionと認証を残さずそのまま投げる() {
         Map<String, Consumer<RuntimeException>> failures = new LinkedHashMap<>();
-        failures.put("register", failure -> doThrow(failure).when(persistentSessionService).register(any(), any()));
+        failures.put("register", this::failRegister);
         failures.put("onLoginSuccess", failure -> doThrow(failure).when(accountLockService).onLoginSuccess(anyString()));
         failures.put("mfa.isRequired", failure -> doThrow(failure).when(mfaService).isRequired(any()));
         for (String username : List.of("admin", "ops-user", "bg-operator")) {
@@ -110,7 +110,7 @@ class LoginSuccessHandlerFailClosedTest {
         assertFailsClosed("oidc/onLoginSuccess", oidcLogin(),
                 failure -> doThrow(failure).when(accountLockService).onLoginSuccess(anyString()));
         assertFailsClosed("oidc/register", oidcLogin(),
-                failure -> doThrow(failure).when(persistentSessionService).register(any(), any()));
+                this::failRegister);
     }
 
     /** 登録の取り消し（DB）が失敗しても、session の破棄は済んでおり、元の例外を隠さない。 */
@@ -174,7 +174,7 @@ class LoginSuccessHandlerFailClosedTest {
         session.setAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE, "previous-hash");
         session.setAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE, Boolean.TRUE);
         IllegalStateException original = new IllegalStateException("register failed");
-        doThrow(original).when(persistentSessionService).register(any(), any());
+        failRegister(original);
 
         assertThat(catchThrowable(() -> login(session, localLogin("admin", 0)))).isSameAs(original);
         assertThat(session.isInvalid()).isTrue();
@@ -279,6 +279,12 @@ class LoginSuccessHandlerFailClosedTest {
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         contextRepository.saveContext(context, request, new MockHttpServletResponse());
+    }
+
+    /** 第二要素が必須の主体（印を渡す）とそれ以外の、どちらの登録も失敗させる。 */
+    private void failRegister(RuntimeException failure) {
+        doThrow(failure).when(persistentSessionService).register(any(), any());
+        doThrow(failure).when(persistentSessionService).register(any(), any(), any());
     }
 
     private void resetCollaborators() {

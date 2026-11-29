@@ -128,7 +128,10 @@ public class SecuritySessionApiController {
         requireMfaUser(authentication, httpRequest);
         Long userId = currentUserId();
         mfaAttemptService.assertAllowed(userId, httpRequest);
-        MfaVerification verification = mfaService.authenticate(userId, request.code());
+        // 済んだ session は認証アプリの6桁だけを受ける（回復コードで session の強さを替えさせない。ENT-AUTH-D2 P3-6）
+        boolean completed = assuranceResolver.localEvidence(authentication, httpRequest.getSession(false)) != null;
+        MfaVerification verification = !completed ? mfaService.authenticate(userId, request.code())
+                : mfaService.verifyTotp(userId, request.code()) ? MfaVerification.TOTP : MfaVerification.REJECTED;
         if (!verification.accepted()) {
             recordFailure(userId, httpRequest, SecondFactorOperation.VERIFY);
             throw BusinessException.of(401, "error.mfa.invalidCode");

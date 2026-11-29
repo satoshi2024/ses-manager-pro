@@ -33,7 +33,7 @@ import java.time.Instant;
  *   <li>認証があるのに session が無い・判定の途中で破棄された要求は 401（A3 review N2）。</li>
  *   <li>第二要素の前の session は10分で切れる（{@link SecondFactorPending}）。期限の印の無い必須の主体の session は、login の完了の
  *       途中とみなして通さない（session は壊さない）。</li>
- *   <li>bootstrap は、初回のパスワードの変更が済むまでは {@link PasswordChangeEnforcementFilter} の判定に任せる。</li>
+ *   <li>初回のパスワードの変更を先に済ませる主体（bootstrap）は、済むまで変更の入口・logout・login の画面だけを通す。</li>
  * </ul>
  * 依存 bean の無い {@code @WebMvcTest} 等の slice では、{@value #MFA_PENDING_ATTRIBUTE} の印がある session だけを止める。
  */
@@ -93,6 +93,7 @@ public class MfaEnforcementFilter extends OncePerRequestFilter {
             case PASS -> filterChain.doFilter(request, response);
             case CHALLENGE -> refuse(request, response, CHALLENGE_PAGE);
             case SETUP -> refuse(request, response, SETUP_PAGE);
+            case PASSWORD_CHANGE -> PasswordChangeEnforcementFilter.refuse(request, response);
             case UNBOUND -> refuse(request, response, LOGIN_PAGE + "?sessionExpired");
             case EXPIRED -> SessionRefusals.invalidateAndRefuse(request, response, session);
         }
@@ -104,6 +105,8 @@ public class MfaEnforcementFilter extends OncePerRequestFilter {
         CHALLENGE,
         /** 登録の画面へ案内する。 */
         SETUP,
+        /** 先に済ませる初回のパスワードの変更へ案内する。 */
+        PASSWORD_CHANGE,
         /** 必須の主体なのに、本人の「第二要素の前」の期限が無い（login の完了の途中・別の主体の印）。session は壊さない。 */
         UNBOUND,
         /** 第二要素の前の期限を過ぎた。 */
@@ -131,8 +134,10 @@ public class MfaEnforcementFilter extends OncePerRequestFilter {
         }
         if (requirement == Requirement.AFTER_PASSWORD_CHANGE
                 && PasswordChangeEnforcementFilter.isChangeOutstanding(session, authentication)) {
-            // 次の PasswordChangeEnforcementFilter が、変更の入口だけを通す（パスワードの変更 → 第二要素の順）
-            return Decision.PASS;
+            // パスワードの変更 → 第二要素の順。変更の入口だけを、この filter 自身が通す。次の PasswordChangeEnforcementFilter に任せると、
+            // 2つの判定の間に同じ session の変更が済んだ要求が、どちらにも止められない（ENT-AUTH-D2 P3-1）
+            return PasswordChangeEnforcementFilter.isChangeEntry(request) || SessionRefusals.isLoginPage(request)
+                    ? Decision.PASS : Decision.PASSWORD_CHANGE;
         }
         return isSecondFactorEndpoint(request) ? Decision.PASS
                 : isConfigured(authentication) ? Decision.CHALLENGE : Decision.SETUP;

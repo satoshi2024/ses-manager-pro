@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpSession;
 import java.io.Serializable;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * 第一要素（パスワード）だけが済んだ login の期限（ENT-AUTH-D A4）。第二要素が必須の主体の login が置き、第二要素が済むと消える。
@@ -12,10 +13,14 @@ import java.time.Instant;
  * <p>この印がある間、失敗回数は消さず、永続 session は「第二要素の前」として登録する（同時 session の上限に数えない）。期限を過ぎた、
  * または印の無い必須の主体の session は {@code MfaEnforcementFilter} が止める。</p>
  *
+ * <p>印は login ごとに別の値（{@code loginId}）を持ち、同じ session で後から行われた login の印と取り違えない（同じ本人・同じ時刻でも
+ * 等しくならない）。</p>
+ *
  * @param userId   login した本人（{@code sys_user.id}）
  * @param deadline 第二要素を済ませる期限
+ * @param loginId  この login の識別子
  */
-public record SecondFactorPending(Long userId, Instant deadline) implements Serializable {
+public record SecondFactorPending(Long userId, Instant deadline, String loginId) implements Serializable {
 
     public static final String SESSION_ATTRIBUTE = "SES_SECOND_FACTOR_PENDING";
 
@@ -23,9 +28,13 @@ public record SecondFactorPending(Long userId, Instant deadline) implements Seri
     public static final Duration LIFETIME = Duration.ofMinutes(10);
 
     public SecondFactorPending {
-        if (userId == null || deadline == null) {
+        if (userId == null || deadline == null || loginId == null) {
             throw new IllegalArgumentException("第二要素の前のsessionには本人と期限が必要です");
         }
+    }
+
+    public SecondFactorPending(Long userId, Instant deadline) {
+        this(userId, deadline, UUID.randomUUID().toString());
     }
 
     /** 指定の本人の印（無い・別の本人のなら null）。session が無効なら {@link IllegalStateException}。 */

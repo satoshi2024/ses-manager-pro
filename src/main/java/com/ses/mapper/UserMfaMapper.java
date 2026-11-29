@@ -14,10 +14,13 @@ public interface UserMfaMapper extends BaseMapper<UserMfa> {
             + "AND encrypted_totp_secret IS NOT NULL AND enabled_at IS NOT NULL AND deleted_flag = 0")
     int countEnrolled(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
+    /** この時間の区切りを使用済みにする。読んだ secret で登録されたままの時だけ（並行する登録し直し・解除の後は 0 行）。 */
     @Update("UPDATE t_user_mfa SET last_used_step = #{step}, updated_at = CURRENT_TIMESTAMP "
             + "WHERE id = #{id} AND deleted_flag = 0 "
+            + "AND encrypted_totp_secret = #{encryptedSecret} AND enabled_at IS NOT NULL "
             + "AND (last_used_step IS NULL OR last_used_step < #{step})")
-    int advanceLastUsedStep(@Param("id") Long id, @Param("step") long step);
+    int advanceLastUsedStep(@Param("id") Long id, @Param("encryptedSecret") String encryptedSecret,
+                            @Param("step") long step);
 
     /** 登録（し直し）の途中の secret を置く。今の登録（{@code enabled_at} と本番の secret）は変えない。 */
     @Update("UPDATE t_user_mfa SET pending_totp_secret = #{pendingSecret}, pending_key_version = #{keyVersion}, "

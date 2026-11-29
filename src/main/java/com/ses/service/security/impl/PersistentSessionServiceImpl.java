@@ -14,7 +14,9 @@ import com.ses.entity.UserSession;
 import com.ses.entity.SysUser;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserSessionMapper;
+import com.ses.service.security.AuthenticationSubjects;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorAlreadyCompletedException;
 import com.ses.service.security.SecondFactorPending;
 import com.ses.service.security.StaleLoginCredentialException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -80,12 +82,28 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void register(HttpServletRequest request, Authentication authentication) {
+        insertLogin(request, authentication, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void register(HttpServletRequest request, Authentication authentication, SecondFactorPending pending) {
+        if (pending == null) {
+            throw new IllegalArgumentException("第二要素の前のloginには印が必要です");
+        }
+        insertLogin(request, authentication, pending);
+    }
+
+    private void insertLogin(HttpServletRequest request, Authentication authentication, SecondFactorPending pending) {
         if (!properties.isEnabled() || authentication == null || !authentication.isAuthenticated()) {
             return;
         }
         Long userId = SecurityUtils.currentUserId();
         if (userId == null) {
             throw new BusinessException("認証ユーザーを解決できないためsessionを発行できません");
+        }
+        if (pending != null && !userId.equals(pending.userId())) {
+            throw new BusinessException("第二要素の前の印が本人のものでないためsessionを発行できません");
         }
         // session行が0件の初回同時loginでも確実に直列化できるよう、
         // 存在が保証されるsys_user行をmutexとして先にlockする。
@@ -104,8 +122,7 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         LocalDateTime now = LocalDateTime.now(clock);
         UserSession existing = userSessionMapper.selectBySessionHash(tenantId(), sessionHash);
         if (existing != null && existing.getRevokedAt() == null) {
-            if (Integer.valueOf(1).equals(existing.getSecondFactorPending())
-                    != (SecondFactorPending.of(session, userId) != null)) {
+            if (Integer.valueOf(1).equals(existing.getSecondFactorPending()) != (pending != null)) {
                 // 第二要素の前の行を、済んだloginの行として使い回さない（逆も）。session IDはloginのたびに替わるため通常は来ない
                 throw new BusinessException("sessionの状態が一致しないためsessionを発行できません");
             }
@@ -116,7 +133,6 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
 
         // 第一要素だけが済んだlogin（第二要素が必須の主体）。期限の短い「第二要素の前」の行にし、同時sessionの上限に数えない
         // （数えると、パスワードだけを知る者が本人の正規のsessionを押し出せる。ENT-AUTH-D A4）。
-        SecondFactorPending pending = SecondFactorPending.of(session, userId);
         LocalDateTime maxExpiry = now.plusHours(Math.max(1, properties.getMaxLifetimeHours()));
         LocalDateTime idleExpiry = now.plusMinutes(Math.max(1, properties.getIdleTimeoutMinutes()));
         if (pending != null) {
@@ -135,21 +151,22 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void completeSecondFactor(HttpServletRequest request, Authentication authentication) {
+    public void completeSecondFactor(Authentication authentication, String sessionHash) {
         if (!properties.isEnabled()) {
             return;
         }
-        Long userId = SecurityUtils.currentUserId();
-        HttpSession session = request.getSession(false);
-        String hash = session == null ? null : (String) session.getAttribute(SESSION_HASH_ATTRIBUTE);
+        Long userId = AuthenticationSubjects.userId(authentication);
         SysUser lockedUser = userId == null ? null : sysUserMapper.selectByIdForUpdate(userId);
-        if (lockedUser == null || !Integer.valueOf(1).equals(lockedUser.getStatus()) || !StringUtils.hasText(hash)) {
+        if (lockedUser == null || !Integer.valueOf(1).equals(lockedUser.getStatus()) || !StringUtils.hasText(sessionHash)) {
             throw new StaleLoginCredentialException();
         }
         LocalDateTime now = LocalDateTime.now(clock);
-        UserSession row = userSessionMapper.selectBySessionHash(tenantId(), hash);
+        UserSession row = userSessionMapper.selectBySessionHash(tenantId(), sessionHash);
         if (row == null || !userId.equals(row.getUserId())) {
             throw new StaleLoginCredentialException();
+        }
+        if (row.getRevokedAt() == null && Integer.valueOf(0).equals(row.getSecondFactorPending())) {
+            throw new SecondFactorAlreadyCompletedException();
         }
         revokeBeyondLimit(userId, now);
         // パスワードの変更・無効化・失効は同じ利用者行のlockの下で第二要素の前の行も失効させるので、ここで1行にならなければ成立させない

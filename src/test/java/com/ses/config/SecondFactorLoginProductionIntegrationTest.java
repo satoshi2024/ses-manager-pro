@@ -6,7 +6,9 @@ import com.ses.backup.quiesce.BackupQuiesceProductionValidator;
 import com.ses.common.util.TotpUtil;
 import com.ses.service.security.AuthorizationService;
 import com.ses.service.security.MfaEvidenceMethod;
+import com.ses.service.AuditLogService;
 import com.ses.service.security.MfaRequirementPolicy;
+import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SecondFactorPending;
@@ -56,7 +58,11 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -111,6 +117,10 @@ class SecondFactorLoginProductionIntegrationTest {
     private static final String BUSINESS_API = "/api/skill-tags";
     private static final AdvancingClock CLOCK = new AdvancingClock();
     private static final String CSRF_TOKEN = "ent-auth-sf-csrf-token";
+    /** 一般の local の利用者の「必須」（次の batch で判定の部品が返す値）。 */
+    private static final MfaRequirementPolicy.Requirement LOCAL_USER = MfaRequirementPolicy.Requirement.AFTER_PASSWORD_CHANGE;
+    private static final MfaRequirementPolicy.Requirement LOCAL_USER_SIMPLE =
+            MfaRequirementPolicy.Requirement.BEFORE_PASSWORD_CHANGE;
 
     @TestConfiguration
     static class ClockConfiguration {
@@ -135,7 +145,8 @@ class SecondFactorLoginProductionIntegrationTest {
     /** 進められる時計（既定の zone。TOTP の区切りを1つずつ進め、期限の試験で先へ飛ばす）。 */
     static final class AdvancingClock extends Clock {
 
-        private volatile Instant instant = Instant.now();
+        private final Instant initial = Instant.now();
+        private volatile Instant instant = initial;
 
         @Override
         public ZoneId getZone() {
@@ -154,6 +165,11 @@ class SecondFactorLoginProductionIntegrationTest {
 
         void advance(Duration duration) {
             instant = instant.plus(duration);
+        }
+
+        /** 大きく進めた試験の後で戻す（bootstrap の期限を他の試験へ持ち越さない）。 */
+        void restore() {
+            instant = initial;
         }
     }
 
@@ -175,6 +191,18 @@ class SecondFactorLoginProductionIntegrationTest {
     /** 「必須か」の判定だけを替える試験のための spy。 */
     @SpyBean
     private MfaRequirementPolicy requirementPolicy;
+
+    /** code の照合の直前で止める（先払いの上限を確かめる）ための spy。 */
+    @SpyBean
+    private MfaService mfaService;
+
+    /** 行が済んだ（commit した）後・印を消す前で止めるための spy。 */
+    @SpyBean
+    private com.ses.service.security.AccountLockService accountLockService;
+
+    /** 必須の監査を書けない時の試験のための spy。 */
+    @SpyBean
+    private AuditLogService auditLogService;
 
     @Autowired
     private MockMvc mockMvc;
@@ -219,8 +247,9 @@ class SecondFactorLoginProductionIntegrationTest {
 
     @AfterEach
     void cleanup() {
-        reset(authorizationService, persistentSessionService, requirementPolicy);
+        reset(authorizationService, persistentSessionService, requirementPolicy, mfaService, auditLogService, accountLockService);
         SecurityContextHolder.clearContext();
+        CLOCK.restore();
         for (String table : List.of("t_mfa_attempt_guard", "t_mfa_recovery_code", "t_user_mfa", "t_user_session",
                 "t_break_glass_incident", "t_notification_outbox", "t_notification_read", "t_notification", "t_audit_log")) {
             jdbc.update("DELETE FROM " + table);
@@ -633,6 +662,137 @@ class SecondFactorLoginProductionIntegrationTest {
         assertRefused(inFlight(get("/api/users"), session, () -> response(post("/logout").with(csrf()), session)));
     }
 
+    // ---------------------------------------------------------------- ENT-AUTH-D2（独立 review の指摘）
+
+    /** P3-15: 同じ session の2つの確認は、先に終わった方だけが成立し、後の方は session を壊さない。 */
+    @Test
+    void 同じsessionの2つの確認は片方だけが成立しsessionを壊さない() throws Exception {
+        String secret = enrolledSecret();
+        MockHttpSession session = login(BREAK_GLASS, "/mfa/challenge");
+        String first = nextCode(secret);
+        String second = TotpUtil.code(secret, CLOCK.instant().getEpochSecond() / 30 + 1, 6);
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        Worker late = new Worker(json(post("/api/security/mfa/verify"), body(first)), session);
+        doAnswer(call -> {
+            if (Thread.currentThread() == late) {
+                held.countDown();
+                assertThat(proceed.await(20, TimeUnit.SECONDS)).isTrue();
+            }
+            return call.callRealMethod();
+        }).when(persistentSessionService).completeSecondFactor(any(), any());
+        late.start();
+        assertThat(held.await(20, TimeUnit.SECONDS)).as("後の方の確認が、成立の直前に着く").isTrue();
+        try {
+            assertThat(verify(session, second).getStatus()).as("先に終わる方").isEqualTo(200);
+        } finally {
+            proceed.countDown();
+        }
+        assertThat(late.await().getStatus()).as("既に成立した login の確認").isEqualTo(409);
+
+        assertThat(session.isInvalid()).isFalse();
+        assertThat(evidence(session).method()).isEqualTo(MfaEvidenceMethod.TOTP);
+        assertThat(sessionRow(session).get("REVOKED_AT")).isNull();
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+    }
+
+    /**
+     * P3-2・P3-15: 先の利用者の確認の末尾と、同じ session での別の利用者の再 login が並んでも、後の login は「第二要素の前」の行のままで、
+     * 先の利用者の確認は成立しない。
+     */
+    @Test
+    void 確認の末尾と別の利用者の再loginが並んでも後のloginは第二要素の前のままになる() throws Exception {
+        String secret = enrolledSecret();
+        requireLocalUsers(LOCAL_USER_SIMPLE);
+        String salesSecret = enrolledSales();
+        MockHttpSession session = login(SALES, "/mfa/challenge");
+        CountDownLatch completed = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        Worker earlier = new Worker(json(post("/api/security/mfa/verify"), body(nextCode(salesSecret))), session);
+        doAnswer(call -> {
+            if (Thread.currentThread() == earlier) {
+                completed.countDown();
+                assertThat(finish.await(20, TimeUnit.SECONDS)).isTrue();
+            }
+            return call.callRealMethod();
+        }).when(accountLockService).onLoginSuccess(any());
+        CountDownLatch registering = new CountDownLatch(1);
+        CountDownLatch register = new CountDownLatch(1);
+        Worker later = new Worker(post("/login").param("username", BREAK_GLASS).param("password", PASSWORD).with(csrf()), session);
+        onRegister(call -> {
+            if (Thread.currentThread() == later) {
+                registering.countDown();
+                assertThat(register.await(20, TimeUnit.SECONDS)).isTrue();
+            }
+            return call.callRealMethod();
+        });
+        earlier.start();
+        assertThat(completed.await(20, TimeUnit.SECONDS)).as("先の利用者の行は済み、印を消す前").isTrue();
+        later.start();
+        assertThat(registering.await(20, TimeUnit.SECONDS)).as("後の login が印を置き、登録の直前").isTrue();
+        finish.countDown();
+        MockHttpServletResponse earlierResponse = earlier.await();
+        register.countDown();
+        assertThat(later.await().getRedirectedUrl()).as(() -> auditCodes().toString()).endsWith("/mfa/challenge");
+        reset(persistentSessionService);
+
+        assertThat(sessionRow(session).get("USER_ID").toString()).isEqualTo(String.valueOf(userId(BREAK_GLASS)));
+        assertThat(sessionRow(session).get("SECOND_FACTOR_PENDING").toString()).as("後の login は第二要素の前の行").isEqualTo("1");
+        assertThat(earlierResponse.getStatus()).as("後の login に置き換わった確認は成立しない").isEqualTo(401);
+        assertThat(evidence(session)).as("後の login の session に、先の利用者の証拠を置かない").isNull();
+        assertThat(SecondFactorPending.of(session, userId(BREAK_GLASS))).isNotNull();
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(403);
+        // 後の利用者は、締め出されずに自分の確認で成立する
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(status(get(BUSINESS_API), session)).isEqualTo(200);
+    }
+
+    /** P3-6: 済んだ session は回復コードを受けず（強さを下げない）、回復コードで入った時刻は login の時のまま延びない。 */
+    @Test
+    void 済んだsessionは回復コードを受けず回復コードの時刻は延びない() throws Exception {
+        requireLocalUsers(LOCAL_USER_SIMPLE);
+        MockHttpSession first = login(SALES, "/mfa/setup");
+        String secret = startSetup(first);
+        List<String> codes = codes(response(json(post("/api/security/mfa/enable"), body(nextCode(secret))), first));
+        MockHttpSession totp = login(SALES, "/mfa/challenge");
+        assertThat(verify(totp, nextCode(secret)).getStatus()).isEqualTo(200);
+        CLOCK.advance(Duration.ofMinutes(16));
+        assertThat(verify(totp, codes.get(0)).getStatus()).as("済んだ session の回復コード").isEqualTo(401);
+        assertThat(evidence(totp).method()).isEqualTo(MfaEvidenceMethod.TOTP);
+        assertThat(json(response(json(post("/api/security/mfa/setup"), "{}"), totp)).get("data").asText()).isEqualTo("STEP_UP_REQUIRED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_mfa_recovery_code WHERE used_at IS NOT NULL", Integer.class)).isZero();
+
+        MockHttpSession recovery = login(SALES, "/mfa/challenge");
+        assertThat(verify(recovery, codes.get(1)).getStatus()).isEqualTo(200);
+        Instant provedAt = evidence(recovery).verifiedAt();
+        CLOCK.advance(Duration.ofMinutes(14));
+        assertThat(verify(recovery, codes.get(2)).getStatus()).isEqualTo(401);
+        assertThat(verify(recovery, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(evidence(recovery).method()).isEqualTo(MfaEvidenceMethod.RECOVERY_CODE);
+        assertThat(evidence(recovery).verifiedAt()).as("login の時のまま").isEqualTo(provedAt);
+        CLOCK.advance(Duration.ofMinutes(1));
+        assertThat(status(json(post("/api/security/mfa/setup"), "{}"), recovery)).as("login から15分を過ぎた登録し直し").isEqualTo(403);
+    }
+
+    /** P3-4: 読んだ後に登録し直された・解除された行は、旧い secret の code で進めない。 */
+    @Test
+    void 読んだ後に登録が変わった行の確認は成立しない() throws Exception {
+        for (String change : List.of("UPDATE t_user_mfa SET encrypted_totp_secret = 'a1:v1:changed:changed' WHERE user_id = ?",
+                "UPDATE t_user_mfa SET enabled_at = NULL WHERE user_id = ?")) {
+            jdbc.update("DELETE FROM t_user_mfa");
+            String secret = enrolledSecret();
+            Map<String, Object> row = jdbc.queryForMap("SELECT * FROM t_user_mfa WHERE user_id = ?", userId(BREAK_GLASS));
+            long step = CLOCK.instant().getEpochSecond() / 30 + 5;
+            Long id = ((Number) row.get("ID")).longValue();
+            jdbc.update(change, userId(BREAK_GLASS));
+            assertThat(advance(id, (String) row.get("ENCRYPTED_TOTP_SECRET"), step)).as(change).isZero();
+            jdbc.update("UPDATE t_user_mfa SET encrypted_totp_secret = ?, enabled_at = ? WHERE user_id = ?",
+                    row.get("ENCRYPTED_TOTP_SECRET"), row.get("ENABLED_AT"), userId(BREAK_GLASS));
+            assertThat(advance(id, (String) row.get("ENCRYPTED_TOTP_SECRET"), step)).as("対照: 変わっていない").isEqualTo(1);
+            assertThat(secret).isNotBlank();
+        }
+    }
+
     // ---------------------------------------------------------------- helper（並行）
 
     private interface Action {
@@ -711,7 +871,7 @@ class SecondFactorLoginProductionIntegrationTest {
             return call.callRealMethod();
         };
         if (method.equals("register")) {
-            doAnswer(answer).when(persistentSessionService).register(any(), any());
+            onRegister(answer);
         } else {
             doAnswer(answer).when(persistentSessionService).completeSecondFactor(any(), any());
         }
@@ -735,6 +895,7 @@ class SecondFactorLoginProductionIntegrationTest {
         private final MockHttpSession session;
         private final AtomicReference<MockHttpServletResponse> response = new AtomicReference<>();
         private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private Runnable onEnd = () -> { };
 
         Worker(MockHttpServletRequestBuilder request, MockHttpSession session) {
             this.request = request;
@@ -750,6 +911,7 @@ class SecondFactorLoginProductionIntegrationTest {
                 failure.set(e);
             } finally {
                 SecurityContextHolder.clearContext();
+                onEnd.run();
             }
         }
 
@@ -759,6 +921,49 @@ class SecondFactorLoginProductionIntegrationTest {
             assertThat(failure.get()).isNull();
             assertThat(response.get()).as("並行の要求の応答").isNotNull();
             return response.get();
+        }
+    }
+
+    /** 指定の thread の「初回の変更の判定」の読取りを、第二要素の判定の後で止める session。 */
+    private static final class GapSession extends MockHttpSession {
+
+        private final CountDownLatch reached = new CountDownLatch(1);
+        private final CountDownLatch proceed = new CountDownLatch(1);
+        private volatile Thread worker;
+
+        void holdBetweenTheChecksOf(Thread thread) {
+            worker = thread;
+        }
+
+        /** 2つの判定の間に着くか、その前に止められて終わるまで待つ。 */
+        void awaitGapOrEnd(Worker thread) throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (reached.getCount() > 0 && thread.isAlive() && System.nanoTime() < deadline) {
+                thread.join(10);
+            }
+            assertThat(reached.getCount() == 0 || !thread.isAlive()).as("2つの判定の間に着くか、終わる").isTrue();
+        }
+
+        @Override
+        public Object getAttribute(String name) {
+            if (Thread.currentThread() == worker && reached.getCount() > 0
+                    && PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE.equals(name)
+                    && betweenTheChecks()) {
+                reached.countDown();
+                try {
+                    assertThat(proceed.await(20, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return super.getAttribute(name);
+        }
+
+        private static boolean betweenTheChecks() {
+            List<String> frames = StackWalker.getInstance().walk(stack -> stack
+                    .map(frame -> frame.getClassName() + "#" + frame.getMethodName()).toList());
+            return frames.contains(PasswordChangeEnforcementFilter.class.getName() + "#doFilterInternal")
+                    && frames.stream().noneMatch(frame -> frame.equals(MfaEnforcementFilter.class.getName() + "#decide"));
         }
     }
 
@@ -775,6 +980,53 @@ class SecondFactorLoginProductionIntegrationTest {
         return session;
     }
 
+    /** 次の batch の形: 一般の local の利用者を必須にする。替えるのは「必須か」の判定だけ（本番の部品ではなく、試験の差替え）。 */
+    private void requireLocalUsers(MfaRequirementPolicy.Requirement requirement) {
+        doAnswer(call -> SALES.equals(((org.springframework.security.core.Authentication) call.getArgument(0)).getName())
+                ? requirement : call.callRealMethod()).when(requirementPolicy).requirementFor(any());
+    }
+
+    /** 一般の利用者の認証アプリを登録し、その session を終えて secret を返す。 */
+    private String enrolledSales() throws Exception {
+        MockHttpSession session = login(SALES, "/mfa/setup");
+        String secret = enrollAndReturnSecret(session);
+        response(post("/logout").with(csrf()), session);
+        return secret;
+    }
+
+    private void onRegister(org.mockito.stubbing.Answer<Object> answer) {
+        doAnswer(answer).when(persistentSessionService).register(any(), any());
+        doAnswer(answer).when(persistentSessionService).register(any(), any(), any());
+    }
+
+    private void failAudit(String applicationCode) {
+        doThrow(new IllegalStateException("監査を書けない")).when(auditLogService).recordRequired(any(), any(), any(), anyInt(),
+                eq(applicationCode), anyBoolean());
+    }
+
+    private MockHttpServletResponse changePassword(MockHttpSession session, String current, String next) throws Exception {
+        return response(json(put("/api/profile/password"),
+                "{\"currentPassword\":\"" + current + "\",\"newPassword\":\"" + next + "\"}"), session);
+    }
+
+    private List<String> codes(MockHttpServletResponse enabled) throws Exception {
+        assertThat(enabled.getStatus()).as(enabled.getContentAsString()).isEqualTo(200);
+        List<String> codes = new ArrayList<>();
+        json(enabled).get("data").get("recoveryCodes").forEach(code -> codes.add(code.asText()));
+        return codes;
+    }
+
+    private String origin() {
+        return jdbc.queryForObject("SELECT enrollment_origin FROM t_user_mfa WHERE user_id = ?", String.class, userId(SALES));
+    }
+
+    @Autowired
+    private com.ses.mapper.UserMfaMapper userMfaMapper;
+
+    private int advance(Long id, String secret, long step) {
+        return userMfaMapper.advanceLastUsedStep(id, secret, step);
+    }
+
     private Object relogin(MockHttpSession session, String username) throws Exception {
         return redirect(post("/login").param("username", username).param("password", PASSWORD).with(csrf()), session);
     }
@@ -782,11 +1034,7 @@ class SecondFactorLoginProductionIntegrationTest {
     /** 認証アプリを登録し（登録し直し）、回復コードを返す。 */
     private List<String> enroll(MockHttpSession session) throws Exception {
         String secret = startSetup(session);
-        MockHttpServletResponse enabled = response(json(post("/api/security/mfa/enable"), body(nextCode(secret))), session);
-        assertThat(enabled.getStatus()).as(enabled.getContentAsString()).isEqualTo(200);
-        List<String> codes = new ArrayList<>();
-        json(enabled).get("data").get("recoveryCodes").forEach(code -> codes.add(code.asText()));
-        return codes;
+        return codes(response(json(post("/api/security/mfa/enable"), body(nextCode(secret))), session));
     }
 
     private String enrollAndReturnSecret(MockHttpSession session) throws Exception {

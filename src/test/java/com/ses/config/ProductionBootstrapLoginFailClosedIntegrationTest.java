@@ -195,7 +195,7 @@ class ProductionBootstrapLoginFailClosedIntegrationTest {
         MockHttpSession session = new MockHttpSession();
         assertRestrictedBootstrapLogin(session);
         doThrow(new BusinessException("session上限を確認できないためsessionを発行できません")).when(persistentSessionService)
-                .register(any(), any());
+                .register(any(), any(), any());
 
         Throwable thrown = catchThrowable(() -> login(session));
 

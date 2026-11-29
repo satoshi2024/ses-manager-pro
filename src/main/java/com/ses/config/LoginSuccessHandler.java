@@ -137,11 +137,12 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             if (userId == null) {
                 throw new IllegalStateException("第二要素が必須の主体の利用者を解決できません");
             }
-            request.getSession(true).setAttribute(SecondFactorPending.SESSION_ATTRIBUTE,
-                    new SecondFactorPending(userId, now().plus(SecondFactorPending.LIFETIME)));
-        }
-        persistentSessionService.register(request, authentication);
-        if (!secondFactorRequired) {
+            // 行の種類は、ここで作った印を引数で渡して決める（sessionの印は、並んだ別のloginの確認の末尾が消しうる。D2 P3-2）
+            SecondFactorPending pending = new SecondFactorPending(userId, now().plus(SecondFactorPending.LIFETIME));
+            request.getSession(true).setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, pending);
+            persistentSessionService.register(request, authentication, pending);
+        } else {
+            persistentSessionService.register(request, authentication);
             // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）
             accountLockService.onLoginSuccess(authentication.getName());
             syncUnlockedSnapshot(authentication);

@@ -302,10 +302,9 @@ class SecondFactorStorageMySqlTest {
 
     private MockHttpSession firstFactor(LoginUser principal, Long userId) {
         MockHttpSession session = new MockHttpSession(null, "ent-auth-sf-" + UUID.randomUUID());
-        session.setAttribute(SecondFactorPending.SESSION_ATTRIBUTE,
-                new SecondFactorPending(userId, CLOCK.instant().plus(SecondFactorPending.LIFETIME)));
+        SecondFactorPending pending = new SecondFactorPending(userId, CLOCK.instant().plus(SecondFactorPending.LIFETIME));
         withRequest(principal, session, request -> {
-            persistentSessionService.register(request, SecurityContextHolder.getContext().getAuthentication());
+            persistentSessionService.register(request, SecurityContextHolder.getContext().getAuthentication(), pending);
             return true;
         });
         return session;
@@ -314,7 +313,8 @@ class SecondFactorStorageMySqlTest {
     private boolean completes(LoginUser principal, MockHttpSession session) {
         return withRequest(principal, session, request -> {
             try {
-                persistentSessionService.completeSecondFactor(request, SecurityContextHolder.getContext().getAuthentication());
+                persistentSessionService.completeSecondFactor(SecurityContextHolder.getContext().getAuthentication(),
+                        (String) request.getSession().getAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE));
                 return true;
             } catch (StaleLoginCredentialException e) {
                 return false;

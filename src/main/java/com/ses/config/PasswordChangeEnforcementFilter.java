@@ -65,7 +65,7 @@ public class PasswordChangeEnforcementFilter extends OncePerRequestFilter {
         HttpSession session = request.getSession(false);
         boolean blocked;
         try {
-            blocked = session == null || isChangeOutstanding(session, authentication) && !isAllowed(request)
+            blocked = session == null || isChangeOutstanding(session, authentication) && !isChangeEntry(request)
                     // 印を立てる前の session だけは、login の画面を開ける（SessionRefusals#isLoginPage）
                     && !(!isChangeRequired(session) && SessionRefusals.isLoginPage(request))
                     && !(isSecondFactorFirst(session, authentication)
@@ -79,17 +79,22 @@ public class PasswordChangeEnforcementFilter extends OncePerRequestFilter {
             return;
         }
         if (blocked) {
-            if (RequestPaths.isApiPath(request)) {
-                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                response.setContentType("application/json;charset=UTF-8");
-                response.getWriter().write(
-                        "{\"code\":403,\"message\":\"パスワードの変更が必要です\",\"data\":null}");
-            } else {
-                response.sendRedirect(request.getContextPath() + CHANGE_PAGE);
-            }
+            refuse(request, response);
             return;
         }
         filterChain.doFilter(request, response);
+    }
+
+    /** 変更が済むまで使えない要求の応答（APIは403、画面は変更画面へ）。 */
+    static void refuse(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        if (RequestPaths.isApiPath(request)) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write(
+                    "{\"code\":403,\"message\":\"パスワードの変更が必要です\",\"data\":null}");
+        } else {
+            response.sendRedirect(request.getContextPath() + CHANGE_PAGE);
+        }
     }
 
     /** sessionに初回パスワード変更の要求があるか（break-glass・bootstrapの判定も同じ属性を参照する）。 */
@@ -117,7 +122,7 @@ public class PasswordChangeEnforcementFilter extends OncePerRequestFilter {
     }
 
     /** 変更前でも通す入口（allow-list）。前置したprefixで誤一致させないようアプリ内pathで判定する（FWD-SANITIZE）。 */
-    private static boolean isAllowed(HttpServletRequest request) {
+    static boolean isChangeEntry(HttpServletRequest request) {
         String uri = RequestPaths.pathWithinApplication(request);
         String method = request.getMethod();
         return isChangeEndpoint(method, uri)

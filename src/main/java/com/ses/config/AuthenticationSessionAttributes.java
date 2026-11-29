@@ -9,6 +9,7 @@ import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SecondFactorPending;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.web.util.WebUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -60,13 +61,18 @@ public final class AuthenticationSessionAttributes {
     private AuthenticationSessionAttributes() {
     }
 
-    /** 前の認証主体から引き継いだ属性を消す（session が無ければ何もしない）。 */
+    /**
+     * 前の認証主体から引き継いだ属性を消す（session が無ければ何もしない）。前の主体の第二要素の確認の末尾（{@code SecondFactorLoginService}
+     * が同じ mutex の中で「自分の印か」の照合から証拠の設置・印の消去までを行う）と混ざらないよう、1つにまとめて消す。
+     */
     static void clear(HttpSession session) {
         if (session == null) {
             return;
         }
-        for (String attribute : CLEARED_AT_LOGIN) {
-            session.removeAttribute(attribute);
+        synchronized (WebUtils.getSessionMutex(session)) {
+            for (String attribute : CLEARED_AT_LOGIN) {
+                session.removeAttribute(attribute);
+            }
         }
     }
 }

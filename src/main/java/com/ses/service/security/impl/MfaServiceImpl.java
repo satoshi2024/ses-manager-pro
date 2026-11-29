@@ -211,7 +211,7 @@ public class MfaServiceImpl implements MfaService {
         if (acceptedStep < 0) {
             return TotpMatch.NO_MATCH;
         }
-        if (userMfaMapper.advanceLastUsedStep(mfa.getId(), acceptedStep) != 1) {
+        if (userMfaMapper.advanceLastUsedStep(mfa.getId(), mfa.getEncryptedTotpSecret(), acceptedStep) != 1) {
             return TotpMatch.REPLAYED;
         }
         rewriteIfNeeded(mfa, userId, secret);

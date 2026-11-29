@@ -302,6 +302,18 @@ class SecuritySessionApiControllerTest {
         assertThat(data.toString()).doesNotContain("JBSWY3DPEHPK3PXP").doesNotContain("svg");
     }
 
+    /** P3-8: 確認コードは文字列表現（log・例外の文言）に出さず、長い値は照合の前に拒む。 */
+    @Test
+    void 確認コードは文字列表現に出さず64文字までだけを受ける() {
+        assertThat(new MfaCodeRequest("123456").toString()).doesNotContain("123456");
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            assertThat(validator.validate(new MfaCodeRequest("1".repeat(64)))).isEmpty();
+            assertThat(validator.validate(new MfaCodeRequest("1".repeat(65)))).hasSize(1);
+            assertThat(validator.validate(new MfaCodeRequest(" "))).hasSize(1);
+        }
+    }
+
     /** OIDC の主体は step-up の対象外で、従来どおりこの session での確認（と、確認した本人であること）を求める。 */
     @Test
     void OIDCの主体はTOTPの証拠で強さを代用せず登録し直しにこのsessionでの確認を求める() {

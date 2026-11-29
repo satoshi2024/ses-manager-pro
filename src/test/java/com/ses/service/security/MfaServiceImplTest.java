@@ -117,7 +117,8 @@ class MfaServiceImplTest {
                     mfa.setPendingCreatedAt(null);
                     return 1;
                 });
-        lenient().when(userMfaMapper.advanceLastUsedStep(eq(10L), anyLong())).thenReturn(1);
+        lenient().when(userMfaMapper.advanceLastUsedStep(eq(10L), anyString(), anyLong())).thenAnswer(
+                call -> call.getArgument(1).equals(mfa.getEncryptedTotpSecret()) ? 1 : 0);
     }
 
     @Test
@@ -229,7 +230,7 @@ class MfaServiceImplTest {
     @Test
     void 同じTOTPstepのreplayはatomic更新で拒否される() {
         String secret = enroll();
-        when(userMfaMapper.advanceLastUsedStep(10L, CURRENT_STEP)).thenReturn(0);
+        when(userMfaMapper.advanceLastUsedStep(10L, mfa.getEncryptedTotpSecret(), CURRENT_STEP)).thenReturn(0);
 
         assertFalse(service.authenticate(1L, TotpUtil.code(secret, CURRENT_STEP, 6)).accepted());
         assertFalse(service.verifyTotp(1L, TotpUtil.code(secret, CURRENT_STEP, 6)));
@@ -241,7 +242,7 @@ class MfaServiceImplTest {
         long acceptedStep = CURRENT_STEP + 1;
 
         assertTrue(service.authenticate(1L, TotpUtil.code(secret, acceptedStep, 6)).accepted());
-        verify(userMfaMapper).advanceLastUsedStep(10L, acceptedStep);
+        verify(userMfaMapper).advanceLastUsedStep(10L, mfa.getEncryptedTotpSecret(), acceptedStep);
     }
 
     @Test
