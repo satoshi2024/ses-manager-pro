@@ -6,6 +6,9 @@
     var users = [];
     var costCenters = [];
     var legalEntityPreview = null;
+    /** 編集中の組織・原価部門の状態（新しい登録は有効）。編集の保存で無効を有効へ戻さない。 */
+    var organizationStatus = '有効';
+    var costCenterStatus = '有効';
 
     function message(key, fallback) {
         return window.SES && SES.i18n && SES.i18n.t ? SES.i18n.t(key) : fallback;
@@ -267,6 +270,7 @@
     }
 
     function openOrganizationModal() {
+        organizationStatus = '有効';
         $('#organizationId').val(''); $('#organizationVersion').val('0');
         $('#organizationCode').val(''); $('#organizationName').val(''); $('#organizationType').val('部');
         $('#organizationParent').html(organizationOptionHtml('', true));
@@ -280,6 +284,7 @@
         var item = organizations.find(function (entry) { return entry.id === id; });
         if (!item) return;
         openOrganizationModal();
+        organizationStatus = item.status || '有効';
         $('#organizationId').val(item.id); $('#organizationVersion').val(item.version == null ? 0 : item.version);
         $('#organizationCode').val(item.code); $('#organizationName').val(item.name); $('#organizationType').val(item.type);
         $('#organizationParent').html(organizationOptionHtml(item.parentId || '', true));
@@ -300,7 +305,7 @@
             parentId: $('#organizationParent').val() || null,
             validFrom: $('#organizationValidFrom').val(),
             validTo: $('#organizationValidTo').val() || null,
-            status: '有効',
+            status: organizationStatus,
             version: Number($('#organizationVersion').val() || 0)
         };
         send(id ? '/api/organizations/' + id : '/api/organizations', id ? 'PUT' : 'POST', payload, 'organizationModal',
@@ -462,6 +467,7 @@
     }
 
     function openCostCenterModal() {
+        costCenterStatus = '有効';
         $('#costCenterId').val(''); $('#costCenterVersion').val('0');
         $('#costCenterCode').val(''); $('#costCenterName').val('');
         $('#costCenterOrganization').html(organizationOptionHtml('', false));
@@ -474,6 +480,7 @@
         var item = costCenters.find(function (entry) { return entry.id === id; });
         if (!item) return;
         openCostCenterModal();
+        costCenterStatus = item.status || '有効';
         $('#costCenterId').val(item.id); $('#costCenterVersion').val(item.version == null ? 0 : item.version);
         $('#costCenterCode').val(item.code); $('#costCenterName').val(item.name);
         $('#costCenterOrganization').html(organizationOptionHtml(item.organizationId || '', false));
@@ -492,7 +499,7 @@
             organizationId: Number($('#costCenterOrganization').val()),
             validFrom: $('#costCenterValidFrom').val(),
             validTo: null,
-            status: '有効',
+            status: costCenterStatus,
             version: Number($('#costCenterVersion').val() || 0)
         };
         send(id ? '/api/organizations/cost-centers/' + id : '/api/organizations/cost-centers', id ? 'PUT' : 'POST',

@@ -1,0 +1,213 @@
+package com.ses.web;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * ENT-UI-B: 企業の管理者の画面の JS を、実物の module を Node.js で読み込んで確かめる（DOM・jQuery・bootstrap・SweetAlert2 は最小の替身。
+ * 通信は {@code requests} に溜め、試験が順番を選んで応答する）。
+ */
+class EnterpriseAdminScreensJsTest {
+
+    private static final Path MODULES = Path.of("src/main/resources/static/js/modules");
+
+    @TempDir
+    Path temp;
+
+    /** P2-5: 無効の組織・原価部門を編集しても、状態を有効に戻さない。 */
+    @Test
+    void 組織と原価部門の更新は元の状態を送る() throws Exception {
+        run("organization.js", """
+                respond(find('GET', '/api/organizations'), [
+                    {id: 1, code: 'A', name: 'A', type: '部', status: '無効', legalEntityId: 1, validFrom: '2026-01-01', version: 3},
+                    {id: 2, code: 'B', name: 'B', type: '部', status: '有効', legalEntityId: 1, validFrom: '2026-01-01', version: 0}]);
+                respond(find('GET', '/api/organizations/cost-centers'), [
+                    {id: 9, code: 'C', name: 'C', organizationId: 2, status: '無効', legalEntityId: 1, validFrom: '2026-01-01',
+                     validTo: '2026-12-31', version: 1}]);
+                window.editOrganization(1);
+                window.saveOrganization();
+                assert.strictEqual(payload(find('PUT', '/api/organizations/1')).status, '無効', 'organization status');
+                window.editOrganization(2);
+                window.saveOrganization();
+                assert.strictEqual(payload(find('PUT', '/api/organizations/2')).status, '有効');
+                window.editCostCenter(9);
+                window.saveCostCenter();
+                const center = payload(find('PUT', '/api/organizations/cost-centers/9'));
+                assert.strictEqual(center.status, '無効', 'cost center status');
+                window.openOrganizationModal();
+                window.saveOrganization();
+                assert.strictEqual(payload(find('POST', '/api/organizations')).status, '有効', 'new organization');
+                """);
+    }
+
+    private void run(String module, String scenario) throws IOException, InterruptedException {
+        boolean nodeAvailable = false;
+        try {
+            Process check = new ProcessBuilder("node", "-v").start();
+            nodeAvailable = check.waitFor(5, TimeUnit.SECONDS) && check.exitValue() == 0;
+        } catch (IOException ignored) {
+            // Node.js が無い環境
+        }
+        if ("true".equals(System.getenv("CI"))) {
+            assertTrue(nodeAvailable, "CI環境では Node.js が必須です");
+        } else {
+            assumeTrue(nodeAvailable, "Node.js が利用できないため skip します");
+        }
+        Path script = temp.resolve("scenario.js");
+        Files.writeString(script, HARNESS + "\n" + scenario, StandardCharsets.UTF_8);
+        Path output = temp.resolve("output.txt");
+        Process process = new ProcessBuilder("node", script.toString(),
+                MODULES.resolve(module).toAbsolutePath().toString())
+                .redirectErrorStream(true).redirectOutput(output.toFile()).start();
+        assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Node.js が終わりません");
+        assertEquals(0, process.exitValue(), () -> read(output));
+    }
+
+    private static String read(Path path) {
+        try {
+            return Files.readString(path, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return e.toString();
+        }
+    }
+
+    private static final String HARNESS = """
+            const assert = require('assert');
+            const nodes = {};
+            const lists = {};
+            const requests = [];
+            const dialogs = [];
+            const toasts = [];
+            let answer = true;
+            function makeNode() {
+                return {__node: true, value: '', text: '', html: '', attrs: {}, props: {}, handlers: [], children: {}};
+            }
+            function node(selector) { return nodes[selector] || (nodes[selector] = makeNode()); }
+            function list(items) {
+                const api = {
+                    length: items.length,
+                    map: fn => ({get: () => items.map((item, index) => fn.call(item, index, item)).filter(v => v != null)}),
+                    each: fn => { items.forEach((item, index) => fn.call(item, index, item)); return api; },
+                    prop: (key, value) => { items.forEach(item => { item.props[key] = value; }); return api; },
+                    find: () => list([])
+                };
+                return api;
+            }
+            function wrap(n) {
+                const api = {
+                    0: n, length: 1,
+                    val: function (v) { if (!arguments.length) return n.value; n.value = v == null ? '' : String(v); return api; },
+                    text: function (v) { if (!arguments.length) return n.text; n.text = v == null ? '' : String(v); return api; },
+                    html: function (v) { if (!arguments.length) return n.html || n.text; n.html = String(v); return api; },
+                    attr: function (k, v) { if (arguments.length === 1) return n.attrs[k]; n.attrs[k] = v; return api; },
+                    prop: function (k, v) { if (arguments.length === 1) return n.props[k]; n.props[k] = v; return api; },
+                    is: () => !!n.props.checked,
+                    on: function (event, selector, fn) {
+                        n.handlers.push({event: event, fn: typeof selector === 'function' ? selector : fn});
+                        return api;
+                    },
+                    find: s => lists[s] ? list(lists[s]) : (n.children[s] ? wrap(n.children[s]) : list([])),
+                    closest: () => api,
+                    empty: () => { n.html = ''; n.text = ''; return api; },
+                    toggleClass: () => api, addClass: () => api, removeClass: () => api, css: () => api,
+                    map: fn => list([n]).map(fn)
+                };
+                return api;
+            }
+            function $(arg) {
+                if (typeof arg === 'function') { arg(); return; }
+                if (arg && arg.__node) return wrap(arg);
+                if (typeof arg === 'object') return wrap(node('document'));
+                if (arg.startsWith('<')) return wrap(makeNode());
+                return lists[arg] ? list(lists[arg]) : wrap(node(arg));
+            }
+            $.ajax = options => {
+                const request = {options: options, done: [], fail: [], always: [], settled: false};
+                requests.push(request);
+                const chain = {
+                    done: fn => { request.done.push(fn); return chain; },
+                    fail: fn => { request.fail.push(fn); return chain; },
+                    always: fn => { request.always.push(fn); return chain; }
+                };
+                return chain;
+            };
+            $.get = (url, data) => $.ajax({url: url, data: data, method: 'GET'});
+            $.extend = (...parts) => Object.assign(...parts);
+            function pending(method, url) {
+                return requests.filter(r => !r.settled && (r.options.method || 'GET') === method && r.options.url === url);
+            }
+            function find(method, url) {
+                const found = pending(method, url);
+                assert.ok(found.length > 0, 'request expected: ' + method + ' ' + url + ' / ' + requests.filter(r => !r.settled)
+                    .map(r => (r.options.method || 'GET') + ' ' + r.options.url).join(', '));
+                return found[found.length - 1];
+            }
+            function payload(request) { return JSON.parse(request.options.data); }
+            function respond(request, data) {
+                request.settled = true;
+                request.done.forEach(fn => fn({code: 200, data: data}));
+                request.always.forEach(fn => fn());
+            }
+            function reject(request, status, json) {
+                request.settled = true;
+                request.fail.forEach(fn => fn({status: status, responseJSON: json}));
+                request.always.forEach(fn => fn());
+            }
+            function fire(selector, event, target, argument) {
+                const handlers = node(selector).handlers.filter(handler => handler.event === event);
+                assert.ok(handlers.length > 0, 'handler expected: ' + selector + ' ' + event);
+                const self = target ? Object.assign(makeNode(), target) : node(selector);
+                handlers.forEach(handler => handler.fn.call(self, argument || {preventDefault: () => {}}));
+            }
+            global.window = global;
+            global.document = {getElementById: id => ({id: id}), querySelector: () => null, addEventListener: () => {}};
+            global.jQuery = $;
+            global.$ = $;
+            const modal = {show: () => {}, hide: () => {}};
+            global.bootstrap = {Modal: {getOrCreateInstance: () => modal, getInstance: () => modal}};
+            global.Swal = {fire: options => {
+                dialogs.push(options);
+                return {then: fn => { fn({isConfirmed: answer}); return {then: () => {}}; }};
+            }};
+            global.Toast = {};
+            ['success', 'error', 'warning', 'info'].forEach(kind => {
+                global.Toast[kind] = text => { toasts.push(kind + ':' + text); };
+            });
+            global.SES = {
+                i18n: {t: (key, args) => Array.isArray(args) ? key + '[' + args.join('|') + ']' : key, e: (group, value) => value},
+                escapeHtml: value => String(value == null ? '' : value),
+                pagination: {render: () => {}},
+                autocomplete: {attach: () => {}},
+                toast: global.Toast
+            };
+            node('#workCalendarConfig').attrs['data-editable'] = 'true';
+            node('#organizationPageConfig').attrs['data-legal-entity-editable'] = 'true';
+            function openCalendar(calendar, days, month) {
+                respond(find('GET', '/api/work-calendars'), {records: [calendar], total: 1, current: 1});
+                fire('#workCalendarTableBody', 'click', {attrs: {'data-id': String(calendar.id), 'data-action': 'days'}});
+                respond(find('GET', '/api/work-calendars/' + calendar.id), {calendar: calendar, days: days, attendanceDays: 0});
+                node('#daysMonth').value = month;
+                if (node('#daysMonth').handlers.length) { fire('#daysMonth', 'change'); }
+                requests.filter(r => !r.settled).forEach(r => { r.settled = true; });
+            }
+            function rowsOf(date, type, minutes, name) {
+                const row = makeNode();
+                row.attrs['data-date'] = date;
+                row.children['.day-type'] = Object.assign(makeNode(), {value: type});
+                row.children['.day-minutes'] = Object.assign(makeNode(), {value: minutes});
+                row.children['.day-name'] = Object.assign(makeNode(), {value: name});
+                lists['#workCalendarDaysBody tr[data-date]'] = [row];
+            }
+            eval(require('fs').readFileSync(process.argv[2], 'utf8'));
+            """;
+}
