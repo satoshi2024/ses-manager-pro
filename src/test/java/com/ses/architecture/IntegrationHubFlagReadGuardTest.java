@@ -120,7 +120,7 @@ class IntegrationHubFlagReadGuardTest {
         List<String> approval = new ArrayList<>();
         List<String> literals = new ArrayList<>();
         for (Path file : javaFiles()) {
-            String source = read(file).replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("//[^\\n]*", " ");
+            String source = JavaSourceText.withoutComments(read(file));
             String name = relative(file);
             if ((name.startsWith("com/ses/config/integrationhub/") || name.startsWith("com/ses/featureenablement/nf05/"))
                     && APPROVAL_MEMBER.matcher(source).find()) {
@@ -160,8 +160,9 @@ class IntegrationHubFlagReadGuardTest {
             "config_fingerprint(?:_format)?", java.util.Set.of(
                     "com/ses/featureenablement/nf05/IntegrationHubEnablementBootResolver.java",
                     "com/ses/featureenablement/service/FeatureEnablementServiceImpl.java"),
-            // snapshot の開放状態の指紋（configFingerprint() は評価の結果も同じ名前を持つ）
-            "configFingerprint(?:Format)?(?=\\s*\\()", java.util.Set.of(
+            // snapshot の開放状態の指紋（configFingerprint() は評価の結果も同じ名前を持つ。呼出しと method 参照）。名前だけで探すため、同じ
+            // 名前の無関係の method も数えるが、今の該当は下の file だけで、足す時に意味を確かめられるため、そのままにする
+            "configFingerprint(?:Format)?(?=\\s*\\()|(?<=::\\s{0,8})configFingerprint(?:Format)?", java.util.Set.of(
                     "com/ses/featureenablement/condition/FeatureEvaluation.java",
                     "com/ses/featureenablement/nf05/IntegrationHubBootFingerprints.java",
                     "com/ses/featureenablement/nf05/IntegrationHubEnablementConditions.java",
@@ -170,7 +171,7 @@ class IntegrationHubFlagReadGuardTest {
 
     private static Map<String, List<String>> fingerprintAccess(String name, String source) {
         Map<String, List<String>> found = new TreeMap<>();
-        String code = source.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("//[^\\n]*", " ");
+        String code = JavaSourceText.withoutComments(source);
         ALLOWED_FINGERPRINT_ACCESS.forEach((member, allowed) -> {
             Matcher matcher = Pattern.compile("(?<![\\w])(" + member + ")(?!\\w)").matcher(code);
             while (!allowed.contains(name) && matcher.find()) {
@@ -206,11 +207,15 @@ class IntegrationHubFlagReadGuardTest {
                 "map(IntegrationHubStoredFingerprints::fromBootProperties)",
                 "row.getConfigFingerprint()", "rows.map(FeatureEnablementState::getConfigFingerprintFormat)",
                 "row.setConfigFingerprint(value)", "snapshot.unit(feature).configFingerprint()",
-                "unit.configFingerprintFormat ()", "\"SELECT config_fingerprint FROM t_feature_enablement_state\"")) {
+                "unit.configFingerprintFormat ()", "\"SELECT config_fingerprint FROM t_feature_enablement_state\"",
+                // ENT-FE-C3: method 参照と、文字列の中の // の後ろ
+                "units.map(FeatureEnablementSnapshot.UnitView::configFingerprint)", "map(UnitView:: configFingerprintFormat)",
+                "String url = \"https://example.invalid\"; x = unit.configFingerprint();")) {
             assertThat(fingerprintAccess(name, source)).as(source).containsKey(name);
         }
         for (String source : List.of("/** {@code BOOT_PREFIX} */", "// row.getConfigFingerprint()",
-                "boolean hasConfigFingerprint(Feature feature)", "String configFingerprintValue;")) {
+                "boolean hasConfigFingerprint(Feature feature)", "String configFingerprintValue;",
+                "String text = \"see // row\"; // unit.configFingerprint()", "map(Other::configFingerprintValue)")) {
             assertThat(fingerprintAccess(name, source)).as(source).isEmpty();
         }
     }
