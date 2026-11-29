@@ -13,7 +13,7 @@
 - 実行時の判定点は `FeatureSwitchFilter`（:64-95。Security の前で OFF を 404）、`GlobalControllerAdvice`（:173-230。menu と `disabledFeatures`）、scheduler の入口、service 層の子スイッチの gate（`LifecycleDualConfirmationCoordinator:660`、`LifecycleTemplateServiceImpl:316`、`EngineerCertificationServiceImpl`、`PrivacyAccessGuard:83-95` 等）である。これらは全て `FeatureSwitches` を経由する。
 - `FeatureSwitches` を経由せず property を直接読む箇所がある。NF07 の 5 箇所（`PrivacyProductionConfigurationValidator.enabledCapabilities` :303-315、`PrivacyDecisionWindowMonitor.enabledCapabilities` :211-223、`PrivacyTrustStartupValidator.validate` :60-61、`PrivacyJournalStartupVerifier.holdStartRequired` :142-146、`PrivacyProductionConfiguration.retentionSourceEnabled` :77-83）と、NF05 の全ての読取り（`ExternalApiDisabledFilter:29-30`、`ExternalApiAuthenticationFilter:61-62`、`ExternalApiAuditBoundary:158-162`、`BackupWriteGateFilter:87-91`、`IntegrationHubResourceChangedProducer:37-39`、`IntegrationHubWebhookDeliveryWorker:79-85,111-114,193-194`、`IntegrationHubOutboundStartupBarrier:137`）である。
 - prod の起動時検査が、ON の機能の条件を満たさないと起動を止める: `LifecycleDualConfirmationReleaseGate`（`@PostConstruct` :68-80）、`ImportAdmissionStartupValidator`（:52-77）、`ImportRowReferenceKeyStartupValidator`（:38-55）、`PrivacyProductionConfigurationValidator`（`validate` :130-173）、`PrivacyTrustStartupValidator`（:55-79）、`PrivacyJournalStartupVerifier`（`enforce` :171-192）、`IntegrationHubExternalApiProperties.validateBoundaries`（`@PostConstruct` :35-125）とそこから呼ぶ `IntegrationHubProductionEnablementPolicy`（:38-207）、`LegalEntityReadinessStartupValidator`（`ApplicationReadyEvent` :21-27）。
-- 時間の経過だけで生じる不足（署名日前・失効）は、NF07 と NF06 では起動を止めず機能を閉じる（2026-11-14 決定。FS 4.7.2.1、`ImportAdmissionStartupValidator:75`）。NF07 は `PrivacyDecisionWindowMonitor` が `FeatureRuntimeCondition`（`config/feature/FeatureRuntimeCondition.java:11-18`）として JST の業務日ごとに判定する。その cache の key は業務日だけで、flag と承認の値を含まない（`PrivacyDecisionWindowMonitor.java:156-165`）。
+- 時間の経過だけで生じる不足（署名日前・失効）は、NF07 と NF06 では起動を止めず機能を閉じる（2026-11-14 決定。当時の FS 4.7.2.1（今の FS には無い）、`ImportAdmissionStartupValidator:75`）。NF07 は `PrivacyDecisionWindowMonitor` が `FeatureRuntimeCondition`（`config/feature/FeatureRuntimeCondition.java:11-18`）として JST の業務日ごとに判定する。その cache の key は業務日だけで、flag と承認の値を含まない（`PrivacyDecisionWindowMonitor.java:156-165`）。
 - NF05 は bean の構成が flag で決まる（`IntegrationHubInboundCondition`・`IntegrationHubOutboundCondition`・`IntegrationHubDeliverySchedulingCondition`・`IntegrationHubTransportModeCondition`・`IntegrationHubRetentionPurgeCondition`、`IntegrationHubProducerConfiguration:15-66`）。実行中に OFF にする道（kill switch）はあるが、実行中に ON にする道は無い。outbound の OFF→ON は、OFF の起動のたびに `m_system_config` の `integration.hub.outbound.runtime.v1` を `v1|OFF|0|<bound-tenant-id の SHA-256>` に書く barrier（`IntegrationHubOutboundStartupBarrier:72-101`）を前提にする。
 - `m_system_config` は 3 列の KV（V1:506-512）で、tenant・version・更新者・履歴を持たない。`SystemConfigServiceImpl.getString`（:177-183）は `synchronized` で、filter の hot path では使えない。
 - 二人の承認の先例: 承認 workflow の自己承認の拒否（`ApprovalEngineServiceImpl:465-466`）、NF07 policy の DB CHECK `activated_by <> registered_by`（`V190__nf07_privacy_f1_core.sql:85-86`）、DSAR の開示 package の CHECK `approved_by <> created_by`（同 :253）、break-glass の承認者 2 名（`BreakGlassServiceImpl:121-124`）。
@@ -227,6 +227,7 @@
 - **FE-AC-007-01** WHEN prod で `FEATURE_ENABLEMENT_ALLOWED=false` で起動する THEN 開いていた開放単位は全て実効値が閉じ、`AUTO_CLOSED`（`MASTER_SWITCH_CLOSED`）になり、申請と承認は 409、署名の登録はできる。
 - **FE-AC-007-02** WHEN prod で旧い変数（例: `FEATURE_NF02_ENABLED`、`PRIVACY_APPROVAL_D01_DECISION_ID`、`INTEGRATION_HUB_PUBLICAPI_ENABLED`）が 1 つでもある THEN 起動が止まり、message に変数名だけが出る。
 - **FE-AC-007-03** WHEN `validate-task-definition.ps1` で旧い変数を含む task definition を照合する THEN `-Phase Initial`・`-Phase Steady` のどちらでも FAIL になり、`FEATURE_ENABLEMENT_ALLOWED` を secret store に置いても FAIL になる。
+- **FE-AC-007-04** WHEN prod で、`app.feature-enablement.allowed` の実効値が環境変数 `FEATURE_ENABLEMENT_ALLOWED` の値（無ければ `true`）と食い違う（system property・command line・追加の設定 file 等での上書き。どちらの向きでも） THEN 起動が止まり、message に設定の名前だけが出て値は出ない。
 
 ### FE-RQ-008: NF05 は次の起動で開き、閉じるのは即時
 
@@ -291,7 +292,7 @@
 - 一覧と詳細は DB の状態に加えて実効値と閉じている理由を出す（FE-RQ-006）。
 - 閲覧も管理者だけとする（推奨。条件・署名の参照は安全上の構成を表すため。判断点 J-13）。
 - 閉鎖と署名の取消しは、有効な管理者全員へ通知する（1 名でできる操作のため、気づけるようにする）。
-- 閉鎖は確認の dialog（SweetAlert2）と理由の入力を要する。NF01 二者確認を閉じる時は、二者確認を含む有効な template の件数を警告に出す（FS 4.9.4）。
+- 閉鎖は確認の dialog（SweetAlert2）と理由の入力を要する。NF01 二者確認を閉じる時は、二者確認を含む有効な template の件数を警告に出す（FS 4.9）。
 - 既存の frontend の規約に従う（`templates/feature-enablement/list.html`、`static/js/modules/feature-enablement.js`、`layout:fragment` の `content`・`page-js`、`SES.csrf.header()`、`res.code === 200`、`Toast`、外部の CDN を使わない）。
 
 受入基準:
@@ -330,7 +331,7 @@
 - `infra/ecs/offline/validate-task-definition.ps1` は、旧い変数を両 phase で FAIL にし（:316-321 の機能スイッチの名前の照合を置き換える）、`FEATURE_ENABLEMENT_ALLOWED` を `environment` に置くことと値が `true`/`false` であることを確かめる。`-Phase Initial` と `-Phase Steady` の違いは、機能の開閉と関係しなくなる（bootstrap の項目だけになる）。
 - `FeatureSwitchDefaultsTest` を改める: prod で環境変数による ON を検査する case を、prod で旧い変数を拒否する case に置き換える。test profile は全て開のまま。
 - FS を「system の中で開く手順」へ書き直す（1 の一覧の環境変数の列、3 の手順、4 の各機能の ON の条件と手順、6 の試験）。
-- RB を改める: §1.0 に総スイッチと新しい起動時検査の行、`FEATURE_ENABLEMENT_*` の運用値の行を足し、「ONにした時だけ必須になる設定」から署名の値を除いて鍵だけにする。§1.7 は「go-live の前提は基盤と中核だけ。各機能の署名は system の中で開く前提」に書き直す。§1.7 の「ON の起動までの順序と準備」のうち、自動検査に置き換わるもの（NF05 の OFF の記録、privacy-admin の人数、単一法人、全社共通カレンダー）は条件の表示で確かめる手順へ改め、基盤の準備（NF07 の Journal instance と専用 Flyway job、NF05 の topology の設定）は残す。
+- RB を改める: §1.0 に総スイッチと新しい起動時検査の行、`FEATURE_ENABLEMENT_*` の運用値の行を足し、「ONにした時だけ必須になる設定」（今の「画面「機能の開放」で対象機能を開く時だけ必須になる配備設定」）から署名の値を除いて鍵だけにする。§1.7 は「go-live の前提は基盤と中核だけ。各機能の署名は system の中で開く前提」に書き直す。§1.7 の「ON の起動までの順序と準備」（今の §1.7 B「対象機能を開く前に整える基盤・DB の準備」）のうち、自動検査に置き換わるもの（NF05 の OFF の記録、privacy-admin の人数、単一法人、全社共通カレンダー）は条件の表示で確かめる手順へ改め、基盤の準備（NF07 の Journal instance と専用 Flyway job、NF05 の topology の設定）は残す。
 - PITR の後の手順（FE-RQ-015）を `ops/backup/runbooks/restore-cutover.md` に書き、`dba-prelaunch-draft.md` §1 の `CONTENT_HASH_TABLES` の候補 B に `t_feature_enablement_state`・`t_feature_sign_off`・`t_feature_sign_off_extension`・`t_feature_sign_off_bundle`・`t_feature_sign_off_bundle_member` を足す（`.kiro/specs/production-launch/dba-prelaunch-draft.md`）。
 - DSAR が閉じた（自動閉鎖を含む）後も受付済みの請求の法定の期限は進むため、閉じている間に未完了の請求があれば privacy-admin へ毎日通知し（件数と最も近い期限日だけ）、RB に対処を書く。
 - 文書の更新の範囲は `design.md` §17 に一覧する（RB の trigger・表の件数が出る全ての箇所、`infra/ecs/README.md`、各 spec の ON の手順、`application-prod.yml` の機能スイッチの placeholder の削除を含む）。
@@ -448,7 +449,7 @@
 | 種類 | 内容 | 出処 |
 |---|---|---|
 | 自動検査 | `IntegrationHubProductionEnablementPolicy` の credential（:181-207）と inbound（:74-116）の検査。署名 `NF05_DG05_IN` の決定 ID（`DG-05-IN-[0-9]{8}-[0-9]{2}`）と approval digest を、現在の `*.approval.decision-id`・`*.approval.approval-digest` の代わりに使う。digest は `IntegrationHubApprovalDigest.canonicalInbound`（:71-89）と一致。`IntegrationHubExternalApiProperties.validateBoundaries` の public-id-key（:42-46）と DEDICATED_DATABASE・bound-tenant-id（:47-50）。法人の未解決の行が無い（`LegalEntityReadinessStartupValidator` :21-27 の NF05 の部分。起動の後に判定） | RB §1.0「画面「機能の開放」で対象機能を開く時だけ必須になる配備設定」の NF05、FS 4.10、DG-05 草案 §1.1 |
-| 署名 | `NF05_DG05_IN`【決】（NF05 owner。DG-05-IN の決定。構造化された値: 決定 ID・approval digest）、`NF05_IN_SRE_WAF`【証】（SRE。SRE-2 の遮断を承認済みの送信元だけを通す rule へ置き換えた確認）、`NF05_SRE_LOAD`【証】（SRE。負荷の実測 (d)。outbound と共用）、`NF05_STAGING_WIRE`【証】（SRE。実 wire の TLS・XFF の staging の証跡 (c)。共用）、`NF05_QUIESCE_ACCEPTANCE`【証】（NF05 owner。backup の静止中の 503 の受理 U-6 (g)）、`NF05_CLIENT_NOTICE`【証】（NF05 owner。外部の client への 503 の周知 (h)）、`NF05_DIGEST_RULE_DECISION`【決】（Security/Owner。digest が鍵と期間を持たないことの判断 (e)。共用） | 署名表の `NF05_INBOUND` の行 |
+| 署名 | `NF05_DG05_IN`【決】（NF05 owner。DG-05-IN の決定。構造化された値: 決定 ID・approval digest）、`NF05_IN_SRE_WAF`【証】（SRE。SRE-2 の遮断を承認済みの送信元だけを通す rule へ置き換えた確認）、`NF05_SRE_LOAD`【証】（SRE。負荷の実測。outbound と共用）、`NF05_STAGING_WIRE`【証】（SRE。実 wire の TLS・XFF の staging の証跡。共用）、`NF05_QUIESCE_ACCEPTANCE`【証】（NF05 owner。backup の静止中の 503 の受理 U-6）、`NF05_CLIENT_NOTICE`【証】（NF05 owner。外部の client への 503 の周知）、`NF05_DIGEST_RULE_DECISION`【決】（Security/Owner。digest が鍵と期間を持たないことの判断。共用） | 署名表の `NF05_INBOUND` の行 |
 | 鍵 | `INTEGRATION_HUB_PUBLIC_ID_KEY`、`INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION` と `INTEGRATION_HUB_CRYPTO_KEYS_<VERSION>`、`INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER` | RB §1.0 |
 | 基盤の設定（配備の設定に残す） | `INTEGRATION_HUB_BOUND_TENANT_ID`、許可する client の CIDR、trusted proxies、forwarded-header、承認済み provider、未認証の監査の上限（どれも DG-05-IN の digest の内容） | `IntegrationHubApprovalDigest:71-89`、J-01 |
 | 親・子 | なし（outbound と独立） | ― |
@@ -458,7 +459,7 @@
 | 種類 | 内容 | 出処 |
 |---|---|---|
 | 自動検査 | credential（:181-207）と outbound（:119-157）の検査。署名 `NF05_DG05_OUT` の決定 ID（`DG-05-OUT-[0-9]{8}-[0-9]{2}`）と digest（`canonicalOutbound` :96-115。truststore の SHA-256 を含む）。`provider.mode=HTTPS`、truststore が読めて 1 MiB 以下。barrier の行の tenant の指紋が `sha256(現在の bound-tenant-id)`（継続の条件。phase は問わない）。**開放の遷移の前提**: 行の phase が `OFF` で `NF05_OUTBOUND_OFF` の監査がある（申請・承認と `OPEN_PENDING_RESTART` を反映する起動だけで判定。現在は RB §1.7 で DBA が SQL で確かめる）。法人の未解決の行が無い | RB §1.7 B「対象機能を開く前に整える基盤・DB の準備」の「NF05 outbound の OFF の記録」、FS 4.10、`IntegrationHubOutboundStartupBarrier:72-101` |
-| 署名 | `NF05_DG05_OUT`【決】（NF05 owner。構造化された値: 決定 ID・digest）、`NF05_OUT_G3R`【証】（NF05 owner。OUT-7・OUT-9 の正式な証拠）、`NF05_OUT_CHANGE_ACCEPTANCE`【証】（Owner/SRE。truststore・batch-size 等の変更に新しい決定が要る運用の受理 (f)）、共用の `NF05_SRE_LOAD`・`NF05_STAGING_WIRE`・`NF05_DIGEST_RULE_DECISION` | 署名表の `NF05_OUTBOUND` の行 |
+| 署名 | `NF05_DG05_OUT`【決】（NF05 owner。構造化された値: 決定 ID・digest）、`NF05_OUT_G3R`【証】（NF05 owner。OUT-7・OUT-9 の正式な証拠）、`NF05_OUT_CHANGE_ACCEPTANCE`【証】（Owner/SRE。truststore・batch-size 等の変更に新しい決定が要る運用の受理）、共用の `NF05_SRE_LOAD`・`NF05_STAGING_WIRE`・`NF05_DIGEST_RULE_DECISION` | 署名表の `NF05_OUTBOUND` の行 |
 | 鍵 | inbound と同じ 3 つと、truststore（`INTEGRATION_HUB_TRUSTSTORE_PATH`・`INTEGRATION_HUB_TRUSTSTORE_PASSWORD`） | RB §1.0 |
 | 基盤の設定 | `INTEGRATION_HUB_BOUND_TENANT_ID`（全ての起動で同じ値）、`provider.mode`、送信先の一覧、truststore の種類、batch-size、fixed-delay-ms（どれも DG-05-OUT の digest の内容） | `IntegrationHubApprovalDigest:96-115` |
 | 親・子 | なし | ― |
@@ -478,7 +479,7 @@
 
 | 種類 | 内容 | 出処 |
 |---|---|---|
-| 自動検査（開放単位） | (a) 決定 ID の束縛 D-01・D-09（`PrivacyDecisionBinding.evaluate` :145-191。承認 tenant が設定の tenant と一致、capability `retention` を承認、digest の一致、有効期間内）。(b) privacy-admin group が privacy を許可し拒否行を持たない（`validatePrivacyAdminGroup` :221-233）。(c) privacy-admin の有効な OIDC 管理者 2 名以上（`validatePrivacyAdministrators` :240-282）。(d) privacy-admin 以外の group に `privacy.` の許可行が無い（`validateNoPrivacyAllowOutsidePrivacyAdmin` :284-301）。(e) Journal が設定され、開放の条件の結果（FE-RQ-009 の (b)）が appender の権限で AVAILABLE（`PrivacyJournalStartupVerifier` :130-192 を flag から切り離したもの）。期間は D-01・D-09 だけで判定する（D-06 の失効で閉じない） | FS 4.7.2 の表の 1〜4、RB §1.0「画面「機能の開放」で対象機能を開く時だけ必須になる配備設定」の NF07 |
+| 自動検査（開放単位） | (a) 決定 ID の束縛 D-01・D-09（`PrivacyDecisionBinding.evaluate` :145-191。承認 tenant が設定の tenant と一致、capability `retention` を承認、digest の一致、有効期間内）。(b) privacy-admin group が privacy を許可し拒否行を持たない（`validatePrivacyAdminGroup` :221-233）。(c) privacy-admin の有効な OIDC 管理者 2 名以上（`validatePrivacyAdministrators` :240-282）。(d) privacy-admin 以外の group に `privacy.` の許可行が無い（`validateNoPrivacyAllowOutsidePrivacyAdmin` :284-301）。(e) Journal が設定され、開放の条件の結果（FE-RQ-009 の (b)）が appender の権限で AVAILABLE（`PrivacyJournalStartupVerifier` :130-192 を flag から切り離したもの）。期間は D-01・D-09 だけで判定する（D-06 の失効で閉じない） | FS 4.7.2 の表の 1〜4・6、RB §1.0「画面「機能の開放」で対象機能を開く時だけ必須になる配備設定」の NF07 |
 | 自動検査（副入口: hold 開始） | D-05 が有効（`PrivacyHoldDecisions.evaluate` :47-63。要求ごと。現在どおり 409）、署名 `NF07_D05`・`NF07_D05_OWNER_ACCEPTANCE` が確認済み、Journal の開放の条件の結果が appender | 署名表の副入口 `HOLD_START` の行、FS 4.7.2 |
 | 自動検査（副入口: REL） | D-03・D-05 が有効（`PrivacyHoldDecisions.releaseReadiness` :69-83）、解除の trust anchor が 1 件以上 ACTIVE、verifier がある（`PrivacyHoldReleaseService.isOpen` :131-137）、trust 文書の構造に不足が無い（`PrivacyTrustStartupValidator` の検査を flag から切り離したもの） | 署名表の副入口 `REL` の行、FS 4.7.2・4.7.5、RB §4.5・§4.6 |
 | 自動検査（副入口: REG） | D-01・D-02・D-03 が有効、policy の trust anchor が 1 件以上 ACTIVE、verifier がある、prod（`PrivacyPolicyRegistrationService.readiness` :134-150）、trust 文書の構造 | 署名表の副入口 `REG` の行、FS 4.7.2・4.7.5 |
@@ -493,8 +494,8 @@ D-01・D-09 は保持・保全と DSAR が共用する。DSAR を足すときは
 
 | 種類 | 内容 | 出処 |
 |---|---|---|
-| 自動検査 | (a) 決定 ID の束縛 D-01・D-06・D-09（capability `dsar` を承認。組「NF07 の決定の束縛」に D-06 を含める）。(b) D-06 の構造化された値の `due-days` が 1〜366、`package-max-age` が 1 時間〜366 日、F2 provider が 1 件以上（`validateDsarPrerequisites` :201-219）。(c) 6.11 の (b)〜(d) | FS 4.7.2 の表の 5 |
-| 署名 | `NF07_D06`【決】（D-06 owner。構造化された値: 決定 ID・署名日・失効日・`due-days`・`package-max-age`。現在の `PRIVACY_DSAR_DUE_DAYS`・`PRIVACY_DSAR_PACKAGE_MAX_AGE` を含む。J-15）、共用の `NF07_D01`・`NF07_D09`、`NF07_DSAR_HOLD_ACCEPTANCE`【証】（D-05 owner・D-06 owner。受理事項 (8)・(9)）、`NF07_DSAR_SELF_DELIVERY`【証】（D-06 owner。SELF 交付区分 (a)）、`NF07_DSAR_I10`【証】（Privacy。I-10 の受理 (b)）、`NF07_DSAR_REDACTION`【証】（D-06 owner。承認前の確認が使える状態にしてから redaction 規則を設定したこと (c)） | 署名表の `NF07_DSAR` の行、FS 4.7.2 |
+| 自動検査 | (a) 決定 ID の束縛 D-01・D-06・D-09（capability `dsar` を承認。組「NF07 の決定の束縛」に D-06 を含める）。(b) D-06 の構造化された値の `due-days` が 1〜366、`package-max-age` が 1 時間〜366 日、F2 provider が 1 件以上（`validateDsarPrerequisites` :201-219）。(c) 6.11 の (b)〜(d) | FS 4.7.2 の表の 1〜5 |
+| 署名 | `NF07_D06`【決】（D-06 owner。構造化された値: 決定 ID・署名日・失効日・`due-days`・`package-max-age`。現在の `PRIVACY_DSAR_DUE_DAYS`・`PRIVACY_DSAR_PACKAGE_MAX_AGE` を含む。J-15）、共用の `NF07_D01`・`NF07_D09`、`NF07_DSAR_HOLD_ACCEPTANCE`【証】（D-05 owner・D-06 owner。受理事項 (8)・(9)）、`NF07_DSAR_SELF_DELIVERY`【証】（D-06 owner。SELF 交付区分）、`NF07_DSAR_I10`【証】（Privacy。I-10 の受理）、`NF07_DSAR_REDACTION`【証】（D-06 owner。承認前の確認が使える状態にしてから redaction 規則を設定したこと） | 署名表の `NF07_DSAR` の行、FS 4.7.2 |
 | 鍵 | なし | ― |
 | 親・子 | なし | `Feature.java:155` |
 
