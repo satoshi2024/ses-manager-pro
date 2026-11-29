@@ -14,6 +14,7 @@ import com.ses.entity.UserOrganization;
 import com.ses.mapper.UserOrganizationMapper;
 import com.ses.service.CostCenterService;
 import com.ses.service.OrganizationService;
+import com.ses.service.security.OrganizationLegalEntityGuard;
 import com.ses.service.security.OrganizationScopeService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +42,7 @@ public class OrganizationApiController {
     private final OrganizationScopeService organizationScopeService;
     private final CostCenterService costCenterService;
     private final UserOrganizationMapper userOrganizationMapper;
+    private final OrganizationLegalEntityGuard organizationLegalEntityGuard;
 
     @GetMapping
     public ApiResult<List<OrganizationUnit>> list(
@@ -69,6 +71,7 @@ public class OrganizationApiController {
             throw BusinessException.of("error.organization.rootNotAllowed");
         }
         assertParentScope(unit.getParentId());
+        unit.setLegalEntityId(organizationLegalEntityGuard.forNewOrganization(request.legalEntityId(), unit.getParentId()));
         EntityProtectUtil.protectForCreate(unit);
         if (!organizationService.save(unit)) {
             throw BusinessException.of("error.organization.saveFailed");
@@ -83,10 +86,9 @@ public class OrganizationApiController {
         OrganizationUnit unit = toEntity(request);
         unit.setId(id);
         assertParentScope(unit.getParentId());
-        assertLegalEntityUnchangedUnlessFullAccess(request.legalEntityId(), () -> {
-            OrganizationUnit existing = organizationService.getById(id);
-            return existing == null ? null : existing.getLegalEntityId();
-        });
+        OrganizationUnit existing = organizationService.getById(id);
+        unit.setLegalEntityId(organizationLegalEntityGuard.forUpdate(request.legalEntityId(),
+                existing == null ? null : existing.getLegalEntityId()));
         EntityProtectUtil.protectForUpdate(unit);
         if (request.version() == null) {
             throw BusinessException.of(400, "error.organization.versionRequired");
@@ -207,6 +209,8 @@ public class OrganizationApiController {
     public ApiResult<CostCenter> createCostCenter(@Valid @RequestBody CostCenterSaveRequest request) {
         assertOrganizationScope(request.organizationId());
         CostCenter center = toCostCenter(request);
+        center.setLegalEntityId(organizationLegalEntityGuard.forNewCostCenter(request.legalEntityId(),
+                request.organizationId()));
         EntityProtectUtil.protectForCreate(center);
         if (!costCenterService.save(center)) {
             throw BusinessException.of("error.organization.saveFailed");
@@ -223,11 +227,12 @@ public class OrganizationApiController {
         }
         assertOrganizationScope(existing.getOrganizationId());
         assertOrganizationScope(request.organizationId());
-        assertLegalEntityUnchangedUnlessFullAccess(request.legalEntityId(), existing::getLegalEntityId);
+        Long legalEntityId = organizationLegalEntityGuard.forUpdate(request.legalEntityId(), existing.getLegalEntityId());
         if (request.version() == null) {
             throw BusinessException.of(400, "error.organization.versionRequired");
         }
         CostCenter center = toCostCenter(request);
+        center.setLegalEntityId(legalEntityId);
         center.setId(id);
         EntityProtectUtil.protectForUpdate(center);
         if (!costCenterService.updateById(center)) {
@@ -247,19 +252,6 @@ public class OrganizationApiController {
             throw BusinessException.of(404, "error.scope.notFound");
         }
         return ApiResult.success(true);
-    }
-
-    /**
-     * 法人の変更は全社を見られる者（管理者）だけにする。法人は会計連携・外部連携・取込の開閉に効くため、組織の menu を持つ
-     * 部門責任者の編集では変えさせない（空と、今と同じ値は通す）。
-     */
-    private void assertLegalEntityUnchangedUnlessFullAccess(Long requested, java.util.function.Supplier<Long> current) {
-        if (requested == null || organizationScopeService.hasFullAccess()) {
-            return;
-        }
-        if (!java.util.Objects.equals(requested, current.get())) {
-            throw BusinessException.of(403, "error.organization.legalEntity.adminOnly");
-        }
     }
 
     private void assertParentScope(Long parentId) {

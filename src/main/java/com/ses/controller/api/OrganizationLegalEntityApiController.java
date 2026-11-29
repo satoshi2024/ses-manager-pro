@@ -4,6 +4,7 @@ import com.ses.common.result.ApiResult;
 import com.ses.dto.organization.LegalEntityAssignmentPreview;
 import com.ses.dto.organization.LegalEntityAssignmentRequest;
 import com.ses.service.OrganizationLegalEntityService;
+import com.ses.service.security.OrganizationLegalEntityGuard;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -27,6 +28,7 @@ import java.util.List;
 public class OrganizationLegalEntityApiController {
 
     private final OrganizationLegalEntityService organizationLegalEntityService;
+    private final OrganizationLegalEntityGuard organizationLegalEntityGuard;
 
     /** 既に使われている番号（入力欄の候補）。 */
     @GetMapping("/candidates")
@@ -42,6 +44,7 @@ public class OrganizationLegalEntityApiController {
 
     @PostMapping("/assign")
     public ApiResult<LegalEntityAssignmentPreview> assign(@Valid @RequestBody LegalEntityAssignmentRequest request) {
+        organizationLegalEntityGuard.requireEditor();
         return ApiResult.success(organizationLegalEntityService.assign(request));
     }
 }

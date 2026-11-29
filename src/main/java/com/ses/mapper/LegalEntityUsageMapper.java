@@ -93,6 +93,11 @@ public interface LegalEntityUsageMapper {
             """)
     List<LegalEntityUsageCount> countWithoutLegalEntity();
 
+    /** 今の組織に付いている番号（昇順）。番号が1種類に決まっているかの判定に使う。 */
+    @Select("SELECT DISTINCT legal_entity_id FROM m_organization_unit WHERE deleted_flag = 0 "
+            + "AND legal_entity_id IS NOT NULL ORDER BY legal_entity_id")
+    List<Long> selectOrganizationLegalEntityIds();
+
     /** 既に使われている法人の番号（組織・原価部門・顧客・要員）。入力欄の候補に使う。 */
     @Select("""
             SELECT legal_entity_id FROM m_organization_unit WHERE deleted_flag = 0 AND legal_entity_id IS NOT NULL
