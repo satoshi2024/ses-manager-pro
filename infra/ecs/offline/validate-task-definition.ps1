@@ -9,8 +9,9 @@
 #     digest and the EFS IDs must be real.
 #     -Phase Initial (default): the first start in bootstrap mode (deploy-runbook sections 4 and 4.2).
 #     -Phase Steady -Scheduler Enabled|Disabled: the start that ends bootstrap (deploy-runbook section 5.5) and
-#       every later start. -Scheduler is the expected APP_SCHEDULING_ENABLED: Disabled before the scheduler
-#       sign-offs (section 4) and for the drain revision of a release (section 2), Enabled for the normal state.
+#       every later start. -Scheduler is the expected APP_SCHEDULING_ENABLED: Disabled until the scheduler conditions
+#       of section 4 are met (no sign-off by a person is one of them) and for the drain revision of a release
+#       (section 2), Enabled for the normal state.
 #   The bootstrap reopen of deploy-runbook section 5.7 is not covered.
 #
 # The task holds exactly two containers, the app (ses-manager) and the ClamAV sidecar (clamav), and the app
@@ -288,7 +289,28 @@ $trustPath = ([string]$trustMount.containerPath).TrimEnd('/')
 if ($trustPath -eq '' -or $trustPath -eq '/app' -or $trustPath -eq '/app/config' -or $trustPath.StartsWith('/app/config/') -or $trustPath -eq '/app/uploads' -or $trustPath.StartsWith('/app/uploads/')) {
   Fail 'privacy-trust must not mount at /, /app, /app/config (Spring working-directory config location) or /app/uploads (deploy-runbook 1.6 item 11)'
 }
+# The same rule for every mount of ses-manager, not only privacy-trust (recheck fe-e-code P3-1): no volume may land on a
+# Spring working-directory config location (/app, /app/config and below; the image WORKDIR is /app), and containerPath
+# must be written in normal form, because the container runtime normalizes //, /./ and /../ before it mounts
+# (/app//config, /app/./config and /app/privacy-trust/../config all become /app/config).
+foreach ($m in @($c.mountPoints)) {
+  $mountName = [string]$m.sourceVolume
+  $rawPath = [string]$m.containerPath
+  if ($rawPath -notmatch '^/' -or $rawPath -match '//' -or $rawPath -match '(^|/)\.\.?(/|$)') {
+    Fail "ses-manager mount ${mountName}: containerPath must be an absolute path in normal form (no //, /./ or /../): $rawPath"
+  }
+  $mountPath = $rawPath.TrimEnd('/')
+  if ($mountPath -eq '' -or $mountPath -eq '/app' -or $mountPath -eq '/app/config' -or $mountPath.StartsWith('/app/config/')) {
+    Fail "ses-manager mount ${mountName} must not mount at /, /app or /app/config (Spring working-directory config locations)"
+  }
+}
+# The image starts the jar by an absolute path, so another working directory still starts the app but moves the Spring
+# config locations ./ and ./config/ onto whatever is mounted there. command and entryPoint are refused for the same reason.
+if ($null -ne $c.workingDirectory -and [string]$c.workingDirectory -ne '') {
+  Fail 'ses-manager must keep the image working directory (workingDirectory moves the Spring config locations ./ and ./config/ onto a mounted volume)'
+}
 Ok 'uploads (read-write) and privacy-trust (read-only, own access point, outside /app/config) on EFS with transit encryption and IAM authorization'
+Ok 'no ses-manager mount on a Spring config location, mount paths in normal form, image working directory kept'
 if ($Mode -eq 'Template') { Ok 'EFS-ACTUAL=DEFERRED (template static only)' }
 
 $envNames = @($c.environment | ForEach-Object { [string]$_.name })
@@ -318,7 +340,10 @@ Ok 'each setting given once'
 # Legacy feature switches and approval values moved into in-system sign-offs and settings (feature-enablement-console
 # design section 10, deploy-runbook 1.0 row 42; FE-E01). All 13 units are opened inside /feature-enablement, so these
 # names are refused in both phases, whether in environment, secrets or SPRING_APPLICATION_JSON, in any spelling. The
-# two arrays match FeatureEnablementProductionValidator (checked by FeatureEnablementLegacySettingTest).
+# two arrays match FeatureEnablementProductionValidator (checked by FeatureEnablementLegacySettingTest). The wildcard in
+# Test-LegacyKey (FEATURENF*ENABLED, APPFEATURES*ENABLED) exists only on this side: it also refuses switch names the
+# app does not bind to anything (FEATURE_NF08_ENABLED, FEATURE_NF07_RETENTION_ENABLED, ...), which is stricter than the
+# app and is covered by the self-test cases that hit only the wildcard.
 $legacySwitchKeys = @(
   'FEATURENF01ENABLED', 'APPFEATURESNF01ENABLED',
   'FEATURENF01DUALCONFIRMATIONENABLED', 'APPFEATURESNF01DUALCONFIRMATIONENABLED',
@@ -358,7 +383,7 @@ $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY
   'METRICS_SCRAPER_ENABLED', 'METRICS_SCRAPER_USERNAME', 'PRIVACY_TRUST_KMS_ANCHOR_FILE', 'FREEE_ENABLED', 'CLOUDSIGN_ENABLED',
   'LOCAL_LOGIN_ENABLED', 'OIDC_ENABLED', 'BREAK_GLASS_LOGIN_ENABLED', 'OIDC_REQUIRE_MFA_ASSURANCE', 'MFA_ENABLED',
   'MFA_REQUIRED_FOR_BREAK_GLASS', 'ALLOW_UNTRACKED_SESSIONS', 'AI_EXTERNAL_SEND_ENABLED', 'UPLOAD_BASE_PATH', 'SHUTDOWN_TIMEOUT',
-  'FEATURE_ENABLEMENT_ALLOWED')
+  'FEATURE_ENABLEMENT_ALLOWED', 'INTEGRATION_HUB_BOUND_TENANT_ID', 'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR')
 $visibleKeys = @($mustBeVisible | ForEach-Object { NameKey $_ })
 # BACKUP_QUIESCE_* (deploy-runbook 1.0 rows 31-41) are all judged by value.
 $hidden = @($secretNames | Where-Object { $k = NameKey $_; $visibleKeys -contains $k -or $k.StartsWith('BACKUPQUIESCE') })
@@ -468,7 +493,7 @@ function EnvValues([string]$name) {
 }
 
 # deploy-runbook.md section 1.0 operational settings and the 2026-11-18 decisions (section 1.6 items 6, 7, 11).
-$requiredOperational = @('FILE_SCANNER_HOST','FILE_SCANNER_PORT','METRICS_SCRAPER_ENABLED','METRICS_SCRAPER_USERNAME','METRICS_SCRAPER_PASSWORD','PRIVACY_TRUST_KMS_ANCHOR_FILE','UPLOAD_BASE_PATH')
+$requiredOperational = @('FILE_SCANNER_HOST','FILE_SCANNER_PORT','METRICS_SCRAPER_ENABLED','METRICS_SCRAPER_USERNAME','METRICS_SCRAPER_PASSWORD','PRIVACY_TRUST_KMS_ANCHOR_FILE','UPLOAD_BASE_PATH','INTEGRATION_HUB_BOUND_TENANT_ID')
 $missingOperational = @($requiredOperational | Where-Object { $allNames -notcontains $_ })
 if ($missingOperational.Count -gt 0) { Fail ("operational settings missing (deploy-runbook 1.0): " + ($missingOperational -join ',')) }
 if (-not ((@(EnvValues 'FILE_SCANNER_HOST') | Where-Object { $_ -eq '127.0.0.1' -or $_ -eq 'localhost' }))) { Fail 'FILE_SCANNER_HOST must be the sidecar on the loopback (127.0.0.1)' }
@@ -481,6 +506,19 @@ if ($uploadBase.Count -ne 1 -or $uploadBase[0] -cne '/app/uploads/current') {
   Fail 'UPLOAD_BASE_PATH must be exactly /app/uploads/current (the current symlink under the uploads mount; deploy-runbook 1.6 item 11 (f))'
 }
 Ok 'ClamAV sidecar on 127.0.0.1:3310, metrics scraper on, PRIVACY_TRUST_KMS_ANCHOR_FILE present, UPLOAD_BASE_PATH=/app/uploads/current'
+# The deployment tenant of NF05 (deploy-runbook 1.0, SRE-10): the same value from the first start on. The app starts without
+# it, so only this check finds a missing one. Both modes and phases, exact name, and the raw value (no trimming) must have
+# the form that the DG-05 digest accepts (IntegrationHubApprovalDigest.TENANT): the app does not trim the value for the OFF
+# row fingerprint and the tenant binding, so a space around it would keep NF05 closed. A placeholder is refused with the
+# others in the actual mode, and the value is not compared with OIDC_TENANT_ID. The canonical spelling of the property would
+# win over this one (integration.hub is not among the guarded trees), so it is refused as well.
+$boundTenant = @($c.environment | Where-Object { [string]$_.name -ceq 'INTEGRATION_HUB_BOUND_TENANT_ID' } | ForEach-Object { [string]$_.value })
+if ($boundTenant.Count -ne 1 -or $boundTenant[0] -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\z') {
+  Fail 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment with the deployment tenant (1 to 100 characters of A-Z a-z 0-9 . _ : -, starting with a letter or digit, no space around it), the same value at every start (deploy-runbook 1.0, SRE-10)'
+}
+$boundTenantOther = @($allNames | Where-Object { (NameKey $_) -eq 'INTEGRATIONHUBTOPOLOGYBOUNDTENANTID' })
+if ($boundTenantOther.Count -gt 0) { Fail ('the NF05 deployment tenant must be given only as INTEGRATION_HUB_BOUND_TENANT_ID: ' + ($boundTenantOther -join ',')) }
+Ok 'INTEGRATION_HUB_BOUND_TENANT_ID in environment, in the form of a deployment tenant'
 
 # deploy-runbook.md section 1.0 "values that must not be set": each of these stops the prod start.
 $forbidden = [ordered]@{
@@ -495,6 +533,34 @@ if (((EnvValues 'CLOUDSIGN_ENABLED') | ForEach-Object { $_.ToLowerInvariant() })
   Fail 'CLOUDSIGN_ENABLED=true without CLOUDSIGN_CLIENT_ID stops the prod start (deploy-runbook 1.0)'
 }
 Ok 'no value that deploy-runbook 1.0 forbids'
+
+# The amr / acr claim values that the app accepts as the MFA assurance of the IdP. Both names are optional: unset, the app
+# uses the defaults of application.yml (amr mfa, otp, fido, fido2 and no acr). An empty OIDC_ACCEPTED_MFA_AMR turns the amr
+# values off, so OIDC_ACCEPTED_MFA_ACR must then give one; with neither, nobody could log in and the app refuses to start.
+# Commas alone count as empty. Another spelling is not read by the app (or only on some hosts), so it is refused.
+# Values that do not mean multi-factor authentication are refused in any case (RFC 8176 amr values of one factor, of no
+# factor or of an environment check, and acr 0 of OpenID Connect Core). The two lists match NON_MULTI_FACTOR_AMR and
+# NON_MULTI_FACTOR_ACR of ProductionSecurityConfigurationValidator (checked by ProductionTaskDefinitionTemplateTest).
+$mfaClaimNames = @('OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR')
+$mfaClaimKeys = @($mfaClaimNames | ForEach-Object { NameKey $_ })
+$mfaClaimOdd = @($allNames | Where-Object { $mfaClaimKeys -contains (NameKey $_) -and $mfaClaimNames -cnotcontains $_ })
+if ($mfaClaimOdd.Count -gt 0) { Fail ('the accepted MFA claim values must be spelt exactly OIDC_ACCEPTED_MFA_AMR and OIDC_ACCEPTED_MFA_ACR: ' + ($mfaClaimOdd -join ',')) }
+function Get-ClaimValues([string]$name) {
+  EnvValues $name | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
+}
+function Test-ClaimValueGiven([string]$name) { @(Get-ClaimValues $name).Count -gt 0 }
+$nonMultiFactorAmr = @('pwd', 'pin', 'kba', 'user', 'rba', 'geo', 'wia')
+$nonMultiFactorAcr = @('0')
+if (@(Get-ClaimValues 'OIDC_ACCEPTED_MFA_AMR' | Where-Object { $nonMultiFactorAmr -contains $_ }).Count -gt 0) {
+  Fail 'OIDC_ACCEPTED_MFA_AMR holds a value that does not mean multi-factor authentication: the app refuses to start (deploy-runbook 1.0)'
+}
+if (@(Get-ClaimValues 'OIDC_ACCEPTED_MFA_ACR' | Where-Object { $nonMultiFactorAcr -contains $_ }).Count -gt 0) {
+  Fail 'OIDC_ACCEPTED_MFA_ACR holds a value that does not mean multi-factor authentication: the app refuses to start (deploy-runbook 1.0)'
+}
+if ($envNames -ccontains 'OIDC_ACCEPTED_MFA_AMR' -and -not (Test-ClaimValueGiven 'OIDC_ACCEPTED_MFA_AMR') -and -not (Test-ClaimValueGiven 'OIDC_ACCEPTED_MFA_ACR')) {
+  Fail 'OIDC_ACCEPTED_MFA_AMR is empty and OIDC_ACCEPTED_MFA_ACR gives no value: no OIDC login could carry the MFA assurance and the app refuses to start (deploy-runbook 1.0)'
+}
+Ok 'accepted MFA claim values: defaults, or at least one value given and none that does not mean multi-factor authentication'
 
 # Backup write quiesce (deploy-runbook 1.0 rows 31-41; .kiro/specs/backup-write-quiesce design 12.1-12.3). The app checks the
 # same ranges when it binds them and refuses BACKUP_QUIESCE_ENABLED=false without a change ticket (U-7); checked here so that
@@ -600,7 +666,7 @@ if ($secretNames -contains 'SPRING_APPLICATION_JSON') {
 $guarded = @('app.scheduling', 'app.security', 'spring.flyway', 'spring.profiles', 'feature', 'app.features',
   'app.importcenter', 'privacy', 'ai', 'server.forwardheadersstrategy', 'integration.hub', 'cloudsign', 'freee',
   'management', 'spring.config', 'spring.main', 'compliance', 'app.upload', 'app.backupquiesce', 'spring.lifecycle',
-  'app.featureenablement')
+  'app.featureenablement', 'oidcacceptedmfaamr', 'oidcacceptedmfaacr', 'integrationhubboundtenantid')
 # The feature-enablement settings, the master switch included, never come through SPRING_APPLICATION_JSON (deploy-runbook
 # 1.0 row 42): app.feature-enablement.* and the FEATURE_ENABLEMENT_ALLOWED placeholder name in any spelling.
 function Test-EnablementJsonKey([string]$k) {

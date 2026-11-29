@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.config.feature.Feature;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 
 import java.io.IOException;
@@ -62,12 +64,23 @@ class FeatureEnablementLegacySettingTest {
             assertThat(ps1SwitchKeys).contains(
                     FeatureEnablementProductionValidator.nameKey(feature.environmentVariable()),
                     FeatureEnablementProductionValidator.nameKey(feature.propertyName()));
+            for (String value : List.of("true", "false")) {
+                assertThatThrownBy(() -> new FeatureEnablementProductionValidator(prodEnvironment(), properties,
+                        FeatureEnablementCatalog.standard(), () -> Map.of(feature.environmentVariable(), value),
+                        Properties::new).validate())
+                        .as("%s の環境変数は値（%s）に依らず拒否する", feature, value)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining(feature.environmentVariable());
+            }
+            // 設定キー（property 名）の綴りの system property も同じく拒否する（FeatureSwitchDefaultsTest から移した。
+            // validator の試験用の構築子を public にしないため。fe-e-code P3-7）
+            Properties systemProperties = new Properties();
+            systemProperties.setProperty(feature.propertyName(), "true");
             assertThatThrownBy(() -> new FeatureEnablementProductionValidator(prodEnvironment(), properties,
-                    FeatureEnablementCatalog.standard(), () -> Map.of(feature.environmentVariable(), "false"),
-                    Properties::new).validate())
-                    .as("%s の環境変数は値に依らず拒否する", feature)
+                    FeatureEnablementCatalog.standard(), Map::of, () -> systemProperties).validate())
+                    .as("%s の設定キーの system property は拒否する", feature)
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining(feature.environmentVariable());
+                    .hasMessageContaining(feature.propertyName());
         }
     }
 
@@ -102,7 +115,7 @@ class FeatureEnablementLegacySettingTest {
                 "PRIVACY_TRUST_KMS_ANCHOR_FILE", "PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE",
                 "PRIVACY_TRUST_KMS_RELOAD_INTERVAL",
                 "IMPORT_ROW_REFERENCE_HMAC_KEY",
-                "INTEGRATION_HUB_BOUND_TENANT_ID", "INTEGRATION_HUB_PUBLIC_ID_KEY",
+                "INTEGRATION_HUB_PUBLIC_ID_KEY",
                 "INTEGRATION_HUB_SECURITY_TRUSTED_PROXIES",
                 "INTEGRATION_HUB_PUBLIC_API_APPROVAL_ALLOWED_CLIENT_CIDRS",
                 "INTEGRATION_HUB_EXTERNAL_TRANSPORT_APPROVAL_ALLOWED_DESTINATIONS",
@@ -117,6 +130,9 @@ class FeatureEnablementLegacySettingTest {
         MockEnvironment prod = prodEnvironment();
         prod.setProperty(FeatureEnablementProductionValidator.ALLOWED_PROPERTY,
                 env.get(FeatureEnablementProductionValidator.ALLOWED_VARIABLE));
+        // 雛形の総スイッチは環境変数として実効値との照合も通る（review rb-recheck-fix-code P2-1）
+        prod.getPropertySources().addLast(new SystemEnvironmentPropertySource(
+                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, new LinkedHashMap<>(env)));
 
         assertThatCode(() -> new FeatureEnablementProductionValidator(prod, properties,
                 FeatureEnablementCatalog.standard(), () -> env, Properties::new).validate())

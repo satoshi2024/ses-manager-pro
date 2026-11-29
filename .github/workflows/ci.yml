@@ -80,9 +80,12 @@ jobs:
           tests=$(paste -sd, "scripts/test-suites/mysql-shard-${{ matrix.shard }}.txt")
           mvn -B clean test -Pmysql-tests -Dtest="$tests"
 
-      # 本番と同じ MySQL 8.4 LTS で走ったことの証拠。既定image（MySqlTestImages.DEFAULT_IMAGE）をsourceから読み、
-      # pull済みであること（少なくとも1つのtestが使ったこと）とそのdigestを記録する。GitHubのrunnerは毎回新しいので、
-      # 既定以外のMySQL imageが1つでもあれば、どこかのtestが別のimageで走ったとみなして失敗させる。CIでは上書きしない。
+      # 本番と同じ MySQL 8.4 LTS の、digest で固定した build で走ったことの証拠。既定image（MySqlTestImages.DEFAULT_IMAGE。
+      # mysql@sha256:... の表記）をsourceから読み、pull済みであること（少なくとも1つのtestが使ったこと）と、その image の
+      # digest が固定した値であることを確かめて記録する。tag だけの指定は上流の付け替えで別の build になる（2026-11-24 に
+      # Docker Hub の tag 8.4.13 が 8.4.13.1 の build へ付け替えられ、この shard と backup-integration が別の build で走っていた）。
+      # GitHubのrunnerは毎回新しいので、既定以外のMySQL image（tag 付き・別の digest）が1つでもあれば、どこかのtestが別のimageで
+      # 走ったとみなして失敗させる。CIでは上書きしない。期待する digest はここに書かず source から読む（定義は1か所）。
       - name: Verify MySQL tests ran on the default image
         run: |
           image=$(sed -n 's/.*DEFAULT_IMAGE = "\([^"]*\)".*/\1/p' src/test/java/com/ses/test/MySqlTestImages.java)
@@ -90,17 +93,29 @@ jobs:
             echo "Error: MySqlTestImages.DEFAULT_IMAGE を読み取れません。"
             exit 1
           fi
+          digest="${image#*@}"
+          if [ "$image" = "$digest" ] || ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "Error: MySqlTestImages.DEFAULT_IMAGE が digest 固定の表記（repository@sha256:...）ではありません: $image"
+            exit 1
+          fi
+          repository="${image%@*}"
           if [ -n "${SES_TEST_MYSQL_IMAGE:-}" ]; then
             echo "Error: CI では SES_TEST_MYSQL_IMAGE で MySQL image を上書きしません（${SES_TEST_MYSQL_IMAGE}）。"
             exit 1
           fi
           echo "default MySQL image: $image"
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "$image"
-          images=$(docker image ls --format '{{.Repository}}:{{.Tag}}')
+          pulled=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image")
+          if ! printf '%s\n' "$pulled" | grep -Fxq "${repository}@${digest}"; then
+            echo "Error: pull した image の digest が固定した値と違います（期待: ${repository}@${digest}）:"
+            echo "$pulled"
+            exit 1
+          fi
+          images=$(docker image ls --digests --format '{{.Repository}}:{{.Tag}}@{{.Digest}}')
           echo "$images"
-          others=$(printf '%s\n' "$images" | awk -v keep="$image" '$0 ~ /^(docker\.io\/)?(library\/)?mysql(:|$)/ && $0 != keep')
+          others=$(printf '%s\n' "$images" | awk -v keep="${repository}:<none>@${digest}" '$0 ~ /^(docker\.io\/)?(library\/)?mysql[:@]/ && $0 != keep')
           if [ -n "$others" ]; then
-            echo "Error: 既定以外の MySQL image があります（既定を使わずに走った test があります）:"
+            echo "Error: 既定以外の MySQL image があります（既定を使わずに走った test があります。tag で pull した image も既定以外です）:"
             echo "$others"
             exit 1
           fi

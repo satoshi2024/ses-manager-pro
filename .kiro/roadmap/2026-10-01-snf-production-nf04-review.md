@@ -52,7 +52,7 @@ user/engineer scopeは今回の静的確認だけで新PASSを付与しないが
 
 ## 状態更新（2026-11-14 追記。上記の記録自体は変更しない）
 
-W3-R1 最終SHAの静的再レビュー（`1be03bea7d0780481f4b91be432c766c9340fd69` に限定。報告: control repo `reviews/w3-r1-nf02-03-04-1be03bea-review.md` §2）で、PRD-NF04-001〜004 を**CLOSED（静的）**と判定した。いずれも静的判定であり、以下の行番号は 1be03bea 上のものである。上の「検証上の境界」が求める固定修正Headでのruntime証拠（real SW/IndexedDB/restart等）は、W3-09 の最終SHAで browser gate（`-Pbrowser-tests` の `PwaQueueChromeIsolationBrowserTest`・`PwaQueueRestoreAvailabilityBrowserTest`・`PwaRestoreChromeAuthenticationBrowserTest`、0 fail / 0 skip）が通ることを条件とし、それまではruntime CLOSEDと扱わない。W3-09（NF04-1）で残りのテスト欠落（P2-N4-3）を補った。
+W3-R1 最終SHAの静的再レビュー（`1be03bea7d0780481f4b91be432c766c9340fd69` に限定。報告は本repo外の review の §2）で、PRD-NF04-001〜004 を**CLOSED（静的）**と判定した。いずれも静的判定であり、以下の行番号は 1be03bea 上のものである。上の「検証上の境界」が求める固定修正Headでのruntime証拠（real SW/IndexedDB/restart等）は、W3-09 の最終SHAで browser gate（`-Pbrowser-tests` の `PwaQueueChromeIsolationBrowserTest`・`PwaQueueRestoreAvailabilityBrowserTest`・`PwaRestoreChromeAuthenticationBrowserTest`、0 fail / 0 skip）が通ることを条件とし、それまではruntime CLOSEDと扱わない。W3-09（NF04-1）で残りのテスト欠落（P2-N4-3）を補った。
 
 | ID | 状態 | 1be03bea上の証拠（ファイル:行） | W3-09の追加 |
 |---|---|---|---|

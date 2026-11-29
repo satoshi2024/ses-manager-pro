@@ -163,6 +163,115 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
         verify(completionLatch, never()).markCompletedIfAbsent();
     }
 
+    // ---------------------------------------------------------------- MFA assurance の許可値
+
+    /**
+     * amr・acr の許可値がどちらも空（空白だけ・カンマだけの束縛結果を含む）なら、誰もOIDCでログインできないため、bootstrap中も完全な検査でも
+     * 起動しない。片方に1つでも値があれば通る。値の強さ（狭めるか）は検査しない。文言に値を出さない。
+     */
+    @Test
+    void MFA_assuranceの許可値がamrもacrも空ならbootstrap中も完全な検査でも起動しない() {
+        stubFreshInstall();
+        String expected = "OIDCのMFA assurance claimの許可値（OIDC_ACCEPTED_MFA_AMRかOIDC_ACCEPTED_MFA_ACR）を1つ以上設定してください";
+        for (Set<String> blank : java.util.Arrays.asList(null, Set.<String>of(), Set.of(""), Set.of("", "  "))) {
+            OidcSecurityProperties bootstrapOidc = productionOidc();
+            bootstrapOidc.setAcceptedMfaAmr(blank);
+            bootstrapOidc.setAcceptedMfaAcr(blank);
+            assertThatThrownBy(validator(bootstrapOidc, bootstrapMode(true))::validate)
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining(expected);
+
+            OidcSecurityProperties fullOidc = productionOidc();
+            stubCompletedBootstrapUsers(fullOidc);
+            fullOidc.setAcceptedMfaAmr(blank);
+            fullOidc.setAcceptedMfaAcr(blank);
+            assertThatThrownBy(validator(fullOidc, bootstrapMode(false))::validate)
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining(expected);
+        }
+        verify(completionLatch, never()).markCompletedIfAbsent();
+    }
+
+    @Test
+    void MFA_assuranceの許可値はamrかacrのどちらかに値があれば起動する() {
+        stubFreshInstall();
+        OidcSecurityProperties acrOnly = productionOidc();
+        stubCompletedBootstrapUsers(acrOnly);
+        acrOnly.setAcceptedMfaAmr(Set.of());
+        acrOnly.setAcceptedMfaAcr(Set.of("http://schemas.openid.net/pape/policies/2007/06/multi-factor"));
+        assertThatCode(validator(acrOnly, bootstrapMode(false))::validate).doesNotThrowAnyException();
+
+        OidcSecurityProperties amrOnly = productionOidc();
+        stubCompletedBootstrapUsers(amrOnly);
+        amrOnly.setAcceptedMfaAmr(Set.of("", "hwk"));
+        amrOnly.setAcceptedMfaAcr(Set.of());
+        assertThatCode(validator(amrOnly, bootstrapMode(false))::validate).doesNotThrowAnyException();
+
+        OidcSecurityProperties bootstrapAcrOnly = productionOidc();
+        bootstrapAcrOnly.setAcceptedMfaAmr(Set.of());
+        bootstrapAcrOnly.setAcceptedMfaAcr(Set.of("urn:example:acr:mfa"));
+        assertThatCode(validator(bootstrapAcrOnly, bootstrapMode(true))::validate).doesNotThrowAnyException();
+    }
+
+    /**
+     * review rb-recheck-fix2-code P3-4: 多要素を意味しない値（{@code amr} の単一の要素等、{@code acr} の {@code 0}）が1つでも許可値に有れば、
+     * 他に正しい値が有っても、bootstrap中も完全な検査でも起動しない。大文字小文字と前後の空白を問わず、文言に値を出さない。
+     */
+    @Test
+    void 多要素を意味しない許可値があればbootstrap中も完全な検査でも起動しない() {
+        stubFreshInstall();
+        for (String value : List.of("pwd", "pin", "kba", "user", "rba", "geo", "wia", "PWD", " Pin ")) {
+            assertNonMultiFactorRefused(Set.of("mfa", value), Set.of(),
+                    "OIDCのMFA assurance claimの許可値（OIDC_ACCEPTED_MFA_AMR）に多要素を意味しない値を設定しないでください", value);
+        }
+        for (String value : List.of("0", " 0 ")) {
+            assertNonMultiFactorRefused(Set.of("mfa"), Set.of("urn:example:acr:mfa", value),
+                    "OIDCのMFA assurance claimの許可値（OIDC_ACCEPTED_MFA_ACR）に多要素を意味しない値を設定しないでください", null);
+        }
+        verify(completionLatch, never()).markCompletedIfAbsent();
+    }
+
+    @Test
+    void 多要素を意味し得る許可値は既定値を含めて起動する() {
+        stubFreshInstall();
+        OidcSecurityProperties defaults = productionOidc();
+        stubCompletedBootstrapUsers(defaults);
+        assertThatCode(validator(defaults, bootstrapMode(false))::validate).as("既定値").doesNotThrowAnyException();
+        for (String amr : List.of("otp", "fido", "fido2", "mfa", "hwk", "swk", "sms")) {
+            OidcSecurityProperties oidc = productionOidc();
+            stubCompletedBootstrapUsers(oidc);
+            oidc.setAcceptedMfaAmr(Set.of(amr));
+            assertThatCode(validator(oidc, bootstrapMode(false))::validate).as(amr).doesNotThrowAnyException();
+        }
+        // acr で拒否するのは 0 だけ（amr の一覧の値・0 を含む値は acr では拒否しない）
+        for (String acr : List.of("1", "00", "urn:example:acr:0", "pwd",
+                "http://schemas.openid.net/pape/policies/2007/06/multi-factor")) {
+            OidcSecurityProperties oidc = productionOidc();
+            stubCompletedBootstrapUsers(oidc);
+            oidc.setAcceptedMfaAmr(Set.of());
+            oidc.setAcceptedMfaAcr(Set.of(acr));
+            assertThatCode(validator(oidc, bootstrapMode(false))::validate).as(acr).doesNotThrowAnyException();
+        }
+    }
+
+    private void assertNonMultiFactorRefused(Set<String> amr, Set<String> acr, String expected, String hidden) {
+        OidcSecurityProperties bootstrapOidc = productionOidc();
+        bootstrapOidc.setAcceptedMfaAmr(amr);
+        bootstrapOidc.setAcceptedMfaAcr(acr);
+        OidcSecurityProperties fullOidc = productionOidc();
+        stubCompletedBootstrapUsers(fullOidc);
+        fullOidc.setAcceptedMfaAmr(amr);
+        fullOidc.setAcceptedMfaAcr(acr);
+        for (ProductionSecurityConfigurationValidator validator : List.of(
+                validator(bootstrapOidc, bootstrapMode(true)), validator(fullOidc, bootstrapMode(false)))) {
+            assertThatThrownBy(validator::validate).as("%s %s", amr, acr)
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining(expected)
+                    .satisfies(thrown -> {
+                        if (hidden != null) {
+                            org.assertj.core.api.Assertions.assertThat(thrown.getMessage()).doesNotContain(hidden.trim());
+                        }
+                    });
+        }
+    }
+
     // ---------------------------------------------------------------- OIDC管理者の人数
 
     @Test

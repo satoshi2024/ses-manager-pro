@@ -6,18 +6,22 @@ import com.ses.config.feature.Feature;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.catalog.UnitDefinition;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.core.convert.ConversionException;
+import org.springframework.core.convert.support.DefaultConversionService;
+import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
@@ -32,6 +36,13 @@ import java.util.function.Supplier;
  *   <li><b>総スイッチ</b>（全 profile）: {@code FEATURE_ENABLEMENT_ALLOWED}（{@code app.feature-enablement.allowed}）の原文の文字列が
  *       {@code true} か {@code false} でなければ止める（Spring の bind が受け付ける {@code yes}・{@code on}・{@code 1} 等を拒む。
  *       review P3-13）。</li>
+ *   <li><b>総スイッチの実効値</b>（prod）: {@code app.feature-enablement.allowed} の実効値（Environment が全ての出処の優先順位で解決した
+ *       値）が環境変数 {@code FEATURE_ENABLEMENT_ALLOWED} の値と同じでなければ、向きに依らず止める（環境変数が無い時の実効値は true。
+ *       真偽の読み方は Spring の束縛と同じで、環境変数を真偽として読めない時も止める）。出処を1つずつ数えないため、system property・
+ *       command line・{@code SPRING_APPLICATION_JSON}・追加の設定 file のどれで上書きしても、環境変数の {@code false}（緊急の閉鎖）が
+ *       黙って開に変わることは無い（review rb-recheck-fix-code P2-1）。束縛済みの値（{@link FeatureEnablementProperties#isAllowed()}。
+ *       束縛の後に足された出処で実効値だけが変わることがある）と、process の環境変数（{@code System.getenv}。
+ *       {@code spring.getenv.ignore} で Environment からは見えなくなる）も同じに比べる（review rb-recheck-fix2-code P3-1）。</li>
  *   <li><b>源</b>（prod）: {@code app.feature-enablement.source} が {@code database} でなければ止める。</li>
  *   <li><b>運用値の上書き</b>（prod）: 環境変数・system property の名前を {@code validate-task-definition.ps1} の {@code NameKey}
  *       （大文字にして {@code _}・{@code .}・{@code -} を除く。ここでは英数字以外を全て除く）で正規化し、{@code APPFEATUREENABLEMENT}
@@ -39,7 +50,9 @@ import java.util.function.Supplier;
  *       （{@code SPRING_APPLICATION_JSON}・{@code spring.application.json} の {@code app.feature-enablement} と
  *       {@code FEATURE_ENABLEMENT_*} は総スイッチを含めて止める）。D-5: 配備の設定は鍵と総スイッチだけで、{@code max-staleness} を
  *       大きくして fail-closed を外すことも防ぐ。{@code evaluation-initial-delay}・{@code sign-off-purge-cron} も同じ（review rb-fe-a1
- *       P3-5）。</li>
+ *       P3-5）。JSON の key は環境変数・system property と同じ名前でも別に判定する: Spring は JSON の値を環境変数より優先するため、
+ *       環境変数が {@code FEATURE_ENABLEMENT_ALLOWED=false} でも JSON に同名の key があれば JSON の値で起動する（名前で1つにまとめると
+ *       JSON の key を見落とし、緊急の総スイッチが開のまま起動する。独立再確認 fe-e-code P2-1）。</li>
  *   <li><b>旧い変数</b>（prod）: 全 13 開放単位の旧い開閉の変数（{@link Feature#environmentVariable()}・
  *       {@link Feature#propertyName()} の全ての綴り）が環境変数・system property・{@code SPRING_APPLICATION_JSON} にあれば止める
  *       （§18 J-12・FE-E02。無視すると運用者が開閉を誤解する）。開閉以外の旧い変数（署名・設定へ移した承認の値。
@@ -61,6 +74,8 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
     static final String ALLOWED_KEY = "FEATUREENABLEMENTALLOWED";
     static final String JSON_VARIABLE = "SPRING_APPLICATION_JSON";
     static final String JSON_PROPERTY = "spring.application.json";
+    private static final String ORIGIN_ENVIRONMENT = "env";
+    private static final String ORIGIN_SYSTEM_PROPERTY = "system-property";
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -119,8 +134,8 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
         this(environment, properties, catalog, System::getenv, System::getProperties);
     }
 
-    /** 試験用（環境変数と system property を差し替える）。 */
-    public FeatureEnablementProductionValidator(Environment environment, FeatureEnablementProperties properties,
+    /** 試験用（環境変数と system property を差し替える。同じ package の試験だけが使う）。 */
+    FeatureEnablementProductionValidator(Environment environment, FeatureEnablementProperties properties,
                                                 FeatureEnablementCatalog catalog,
                                                 Supplier<Map<String, String>> systemEnvironment,
                                                 Supplier<Properties> systemProperties) {
@@ -163,24 +178,28 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
         if (!properties.databaseSource()) {
             violations.add("prod の app.feature-enablement.source は database だけです（機能の開閉は system の中で行います）");
         }
-        Map<String, String> names = configuredNames();
+        masterSwitchViolation(allowed).ifPresent(violations::add);
         Set<String> overrides = new TreeSet<>();
         Set<String> legacy = new TreeSet<>();
         Set<String> legacyKeys = legacyKeys();
         Set<String> legacySettingPrefixes = legacySettingPrefixes();
-        names.forEach((name, origin) -> {
+        for (ConfiguredName configured : configuredNames()) {
+            String name = configured.name();
             String key = nameKey(name);
-            boolean json = origin.equals(JSON_VARIABLE);
-            // 総スイッチは環境変数・system property とも綴りが完全に一致する名前だけを受ける（placeholder は他の綴りを読まないため、
-            // feature_enablement_allowed=false 等は効かずに全開で起動する。照合の ps1 と同じ。実装 review rb-fe-a2 P3-1）
+            boolean json = configured.origin().equals(JSON_VARIABLE);
+            // 総スイッチは環境変数・system property とも綴りが完全に一致する名前だけを名前の検査で通す（placeholder は他の綴りを読まない
+            // ため、feature_enablement_allowed=false 等は効かずに全開で起動する。照合の ps1 と同じ。実装 review rb-fe-a2 P3-1）。
+            // JSON の key は環境変数に同名があっても、値に依らず拒否する（照合の ps1 も JSON の同名の key を FAIL にする。fe-e-code P2-1）。
+            // 名前を通した system property と、名前を数えない出処（command line・追加の設定 file 等）の値は、上の実効値の検査が環境変数
+            // との食い違いとして止める（環境変数と同じ値なら止めない）
             if (key.startsWith(OPERATIONAL_PREFIX)
                     || (key.startsWith(SHORT_PREFIX) && (json || !name.equals(ALLOWED_VARIABLE)))) {
-                overrides.add(describe(name, origin));
+                overrides.add(describe(name, configured.origin()));
             }
             if (legacyKeys.contains(key) || legacySettingPrefixes.stream().anyMatch(key::startsWith)) {
-                legacy.add(describe(name, origin));
+                legacy.add(describe(name, configured.origin()));
             }
-        });
+        }
         if (!overrides.isEmpty()) {
             violations.add("prod の配備の設定で機能の開放の運用値を上書きしないでください（配備の設定に置けるのは "
                     + ALLOWED_VARIABLE + " だけです）: " + String.join(",", overrides));
@@ -190,6 +209,57 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
                     + String.join(",", legacy));
         }
         return violations;
+    }
+
+    /**
+     * 総スイッチの実効値と環境変数の照合（prod）。総スイッチは環境変数で与える規則のため、次の4つ（どれも無ければ既定の true）が1つでも
+     * 食い違えば、値がどの出処から来たか・どちらの向きかに依らず違反にする。message には設定の名前だけを出し、値を出さない。
+     * <ol>
+     *   <li>Environment の環境変数の源にある {@code FEATURE_ENABLEMENT_ALLOWED}</li>
+     *   <li>process の環境変数の {@code FEATURE_ENABLEMENT_ALLOWED}（通常は 1 と同じ。{@code spring.getenv.ignore} で 1 が空になっても
+     *       環境変数の {@code false} を見落とさない）</li>
+     *   <li>{@code app.feature-enablement.allowed} の実効値（この検査の時点の Environment）</li>
+     *   <li>束縛済みの値（app が実際に使う値。束縛の後に、優先の高い出処（servlet の context parameter 等）が足されて 3 だけが変わる
+     *       ことがある）</li>
+     * </ol>
+     *
+     * @param effective {@code app.feature-enablement.allowed} の実効値（どの出処にも無ければ null。既定の true として扱う）
+     */
+    private Optional<String> masterSwitchViolation(String effective) {
+        String given = environmentVariable(ALLOWED_VARIABLE);
+        Map<String, String> process = systemEnvironment.get();
+        String processValue = process == null ? null : process.get(ALLOWED_VARIABLE);
+        Boolean expected = given == null ? Boolean.TRUE : bindBoolean(given);
+        Boolean inProcess = processValue == null ? Boolean.TRUE : bindBoolean(processValue);
+        if (expected == null || inProcess == null) {
+            return Optional.of("環境変数 " + ALLOWED_VARIABLE + " の値を真偽として読めません");
+        }
+        Boolean actual = effective == null ? Boolean.TRUE : bindBoolean(effective);
+        if (!expected.equals(inProcess) || !expected.equals(actual) || expected != properties.isAllowed()) {
+            return Optional.of("総スイッチの環境変数 " + ALLOWED_VARIABLE + " と実効値 " + ALLOWED_PROPERTY
+                    + " が食い違っています（総スイッチを与える場所は環境変数だけです。他の出処で上書きしないでください）");
+        }
+        return Optional.empty();
+    }
+
+    /** Environment の環境変数の源（{@code systemEnvironment}）にある値。源か変数が無ければ null。 */
+    private String environmentVariable(String name) {
+        if (!(environment instanceof ConfigurableEnvironment configurable)) {
+            return null;
+        }
+        PropertySource<?> source = configurable.getPropertySources()
+                .get(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        Object value = source == null ? null : source.getProperty(name);
+        return value == null ? null : value.toString();
+    }
+
+    /** Spring の束縛と同じ読み方の真偽（大文字小文字と前後の空白を問わない）。真偽として読めない・空なら null。 */
+    private static Boolean bindBoolean(String value) {
+        try {
+            return DefaultConversionService.getSharedInstance().convert(value, Boolean.class);
+        } catch (ConversionException e) {
+            return null;
+        }
     }
 
     /** 全開放単位の旧い開閉の変数（正規化した名前。FE-E02）。 */
@@ -211,17 +281,31 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
         return prefixes;
     }
 
-    /** 名前 → 出処（環境変数・system property・JSON の key）。JSON を読めなければその旨を出処の名前で返す。 */
-    private Map<String, String> configuredNames() {
-        Map<String, String> names = new LinkedHashMap<>();
+    /** 配備の設定の名前と出処（環境変数・system property・JSON の key）。 */
+    private record ConfiguredName(String name, String origin) {
+    }
+
+    /**
+     * 配備の設定の名前と出処の組。同じ名前でも出処が違えば別の組として返す（名前だけで1つにまとめない）: Spring は
+     * {@code SPRING_APPLICATION_JSON} の値を system property・環境変数より優先するため、環境変数に同名があっても JSON の key が効く。
+     * 名前でまとめていた時は、環境変数の {@code FEATURE_ENABLEMENT_ALLOWED}（task definition に必ず有る）が JSON の同名の key を隠し、
+     * 総スイッチの JSON の拒否が実際の配備の形で働かなかった（fe-e-code P2-1）。
+     *
+     * <p>JSON は Spring（{@code SpringApplicationJsonEnvironmentPostProcessor}）が読む名前の全てから読む: 環境変数
+     * {@code SPRING_APPLICATION_JSON}（綴りの違いも拾う）と、system property の {@code spring.application.json}・
+     * {@code SPRING_APPLICATION_JSON}（fe-e-code P3-2）。Spring は最初に見つけた1つだけを使うが、ここでは全てを検査する（厳しい側）。
+     * JSON を読めなければ key は無いものとして扱う（Spring 自身が起動の時に拒否する）。
+     */
+    private Set<ConfiguredName> configuredNames() {
+        Set<ConfiguredName> names = new LinkedHashSet<>();
         Map<String, String> env = systemEnvironment.get();
         if (env != null) {
-            env.keySet().forEach(name -> names.putIfAbsent(name, "env"));
+            env.keySet().forEach(name -> names.add(new ConfiguredName(name, ORIGIN_ENVIRONMENT)));
         }
         Properties props = systemProperties.get();
         if (props != null) {
             for (String name : props.stringPropertyNames()) {
-                names.putIfAbsent(name, "system-property");
+                names.add(new ConfiguredName(name, ORIGIN_SYSTEM_PROPERTY));
             }
         }
         List<String> jsonSources = new ArrayList<>();
@@ -232,12 +316,16 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
                 }
             });
         }
-        if (props != null && props.getProperty(JSON_PROPERTY) != null) {
-            jsonSources.add(props.getProperty(JSON_PROPERTY));
+        if (props != null) {
+            for (String jsonProperty : List.of(JSON_PROPERTY, JSON_VARIABLE)) {
+                if (props.getProperty(jsonProperty) != null) {
+                    jsonSources.add(props.getProperty(jsonProperty));
+                }
+            }
         }
         for (String json : jsonSources) {
             for (String key : jsonKeys(json)) {
-                names.putIfAbsent(key, JSON_VARIABLE);
+                names.add(new ConfiguredName(key, JSON_VARIABLE));
             }
         }
         return names;
@@ -266,9 +354,34 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
         }
     }
 
-    /** {@code validate-task-definition.ps1} の {@code NameKey} と同じ向きの正規化（大文字にし、英数字以外を除く）。 */
+    /**
+     * {@code validate-task-definition.ps1} の {@code NameKey} と同じ向きの正規化（大文字にし、英数字以外を除く）。
+     *
+     * <p>ASCII 以外の文字は、大文字化または小文字化で ASCII の英数字になるものだけをその英数字として数える（それ以外は除く）。
+     * Spring の relaxed binding は文字ごとの {@code Character.toLowerCase} で比べるため、{@code İ}（U+0130）を {@code i} として
+     * property に bind する。文字列の大文字化だけで正規化すると、{@code pr\u0130vacy.retention.enabled} のような綴りを Spring は読むのに
+     * 旧い変数として見つけられない（fe-e-code P3-2）。大文字化で ASCII になる文字（無点の {@code ı}（U+0131）等）も従来どおり数える
+     * （Spring が読まない綴りも拒否する厳しい側）。
+     */
     static String nameKey(String name) {
-        return name == null ? "" : name.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+        if (name == null) {
+            return "";
+        }
+        StringBuilder key = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char upper = Character.toUpperCase(name.charAt(i));
+            if (!asciiUpperOrDigit(upper)) {
+                upper = Character.toUpperCase(Character.toLowerCase(name.charAt(i)));
+            }
+            if (asciiUpperOrDigit(upper)) {
+                key.append(upper);
+            }
+        }
+        return key.toString();
+    }
+
+    private static boolean asciiUpperOrDigit(char value) {
+        return (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9');
     }
 
     private static String describe(String name, String origin) {

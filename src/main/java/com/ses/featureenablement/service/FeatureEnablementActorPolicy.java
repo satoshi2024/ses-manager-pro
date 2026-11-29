@@ -3,7 +3,6 @@ package com.ses.featureenablement.service;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.OidcSecurityProperties;
-import com.ses.config.MfaEnforcementFilter;
 import com.ses.entity.SysUser;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
 import com.ses.mapper.SysUserMapper;
@@ -30,10 +29,17 @@ import java.util.Objects;
  * 登録と確認の全てに使う。
  *
  * <ul>
- *   <li>session: prod は OIDC の session（{@code OidcLoginUser}）で MFA を済ませたものだけ。prod 以外は local の form login
- *       （{@code LoginUser}）も許す。break-glass の incident の属性（{@link BreakGlassService#INCIDENT_ID_ATTRIBUTE}）・bootstrap の
- *       session（{@link ProductionBootstrapMode#isBootstrapSession}）・break-glass の username の session は使えない（理由は design
- *       §11.2: break-glass は IdP 障害時の限られた操作の口座で、bootstrap は承認者の独立性が無い）。session が無い・破棄済みも拒否。</li>
+ *   <li>session: prod は OIDC の session（{@code OidcLoginUser}）で、IdP が MFA を保証した login（{@link OidcLoginUser#isMfaAssured}。
+ *       ID token と UserInfo を合わせた claim の amr／acr が設定の許可値に一致。{@code OidcLoginUserService} が login の時に確かめて
+ *       主体に持たせる）だけ。
+ *       prod は起動時検査が {@code require-mfa-assurance} を必須にするため、成立した OIDC の login は全て保証を持つ。prod 以外は
+ *       local の form login（{@code LoginUser}）も許す。break-glass の incident の属性（{@link BreakGlassService#INCIDENT_ID_ATTRIBUTE}）・
+ *       bootstrap の session（{@link ProductionBootstrapMode#isBootstrapSession}）・break-glass の username の session は使えない
+ *       （理由は design §11.2: break-glass は IdP 障害時の限られた操作の口座で、bootstrap は承認者の独立性が無い）。session が無い・
+ *       破棄済みも拒否。</li>
+ *   <li>local の TOTP の検証済みの印（session の {@code SES_MFA_VERIFIED}）は見ない。この印を立てられるのは break-glass の username と
+ *       bootstrap の最中の session だけ（{@code SecuritySessionApiController} の {@code requireMfaUser}）で、どちらも上の規則で拒否
+ *       する。OIDC の主体にこの印を要求すると、prod では誰も行為者になれない（独立再確認 A-P1-1）。</li>
  *   <li>有効な管理者: 要求ごとに DB から読み直す（role {@code 管理者}・{@code status=1}・未削除・lock 中でない・設定の tenant。
  *       {@code SecurityContextCallerContextProvider.isCurrentActiveAccount} と同じ判定）。</li>
  *   <li>NF07 の開放単位（申請・承認・却下・取下げ・閉鎖）と、NF07 の署名の種別・組の登録・確認・却下・取消し・延長の行為者は、
@@ -90,7 +96,7 @@ public class FeatureEnablementActorPolicy {
             throw denied();
         }
         Long userId = loginUser.getSysUser().getId();
-        if (!sessionAllowed(loginUser, userId, session)) {
+        if (!sessionAllowed(loginUser, session)) {
             throw denied();
         }
         return requireActiveAdministrator(userId);
@@ -146,7 +152,7 @@ public class FeatureEnablementActorPolicy {
                 .filter(this::activeAdministrator).map(SysUser::getId).filter(Objects::nonNull).toList();
     }
 
-    boolean sessionAllowed(LoginUser loginUser, Long userId, HttpSession session) {
+    boolean sessionAllowed(LoginUser loginUser, HttpSession session) {
         if (session == null) {
             return false;
         }
@@ -162,12 +168,9 @@ public class FeatureEnablementActorPolicy {
         if (properties != null && properties.isBreakGlassUsername(loginUser.getUsername())) {
             return false;
         }
-        if (loginUser instanceof OidcLoginUser) {
-            try {
-                return MfaEnforcementFilter.isVerifiedFor(session, userId);
-            } catch (IllegalStateException invalidated) {
-                return false;
-            }
+        if (loginUser instanceof OidcLoginUser oidcLoginUser) {
+            // IdP が MFA を保証した login だけ（local の TOTP の印は OIDC の login では立たないため要求しない。A-P1-1）
+            return oidcLoginUser.isMfaAssured();
         }
         // local の form login は prod 以外だけ（dev の Demo と試験）
         return environment == null || !environment.acceptsProfiles(Profiles.of("prod"));

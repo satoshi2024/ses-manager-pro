@@ -17,7 +17,7 @@ $SeedSql = Join-Path $PSScriptRoot 'seed-breakglass-mfa.sql'
 $LockPath = Join-Path $PSScriptRoot '..\image-lock.json'
 $ImageTag = 'ses-manager-pro:local'
 # docker-compose.yml の mysql image と同じ解決（既定は MySQL 8.4 LTS の固定tag）。
-$MySqlImage = if ($env:SES_OFFLINE_MYSQL_IMAGE) { $env:SES_OFFLINE_MYSQL_IMAGE } else { 'mysql:8.4.13' }
+$MySqlImage = if ($env:SES_OFFLINE_MYSQL_IMAGE) { $env:SES_OFFLINE_MYSQL_IMAGE } else { 'mysql:8.4.13@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902' }
 $FreezeBaseline = 'ad829cc2e5c249c4cc273ba7b87441da163a48f3'
 
 function Add-Cmd([string]$line) {

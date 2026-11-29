@@ -108,7 +108,7 @@ runbook に SQL がある確認は節を引くだけにする（正文は runboo
 | DBA-2 (b) | recovery target のタイムゾーン | `restore-cutover.md` §1 の `SELECT @@global.time_zone;` | `+09:00` |
 | DBA-2 (c) | 対象 schema が空、DB の文字コード | §1.1 の「対象schemaが空であること」の3つの COUNT と `information_schema.schemata` の SQL | 0・0・0、`utf8mb4` / `utf8mb4_unicode_ci` |
 | DBA-3 | `binlog_format` | `deploy-runbook.md` §1.7 の DBA-3 の `SELECT @@global.binlog_format;`（§1.2 の SQL にも含まれる） | `'ROW'` |
-| DBA-4 (a) | 版と server の文字コード | §1.1 の `SELECT VERSION(), @@global.character_set_server, @@global.collation_server;` | 版は 8.4 LTS の決めた exact 版（候補 8.4.13。§1.6 の3） |
+| DBA-4 (a) | 版と server の文字コード | §1.1 の `SELECT VERSION(), @@global.character_set_server, @@global.collation_server;` | 版は 8.4 LTS の決めた exact 版（候補は 8.4.13 と、2026-11-24 公開の 8.4.13.1（Critical Security Patch Update）。DBA が決め直す。**未取得**。§1.1・§1.6 の3）。8.4.13 の release notes は 4 桁の版（MAJOR.MINOR.PATCH.UPDATE）を導入し、`VERSION()` は 3 桁の互換の値のままとしている（独立の再確認（2026-11-28）が release notes で読んだ内容。実機では未確認）。4 桁目を読む方法と、backup tool が記録する server の版で 8.4.13 と 8.4.13.1 を見分けられるかは DBA が確かめる（未取得） |
 | DBA-4 (b) | 本番と recovery target の exact 版と `lower_case_table_names` が同じ | 補う（本番と recovery target の両方で）: `SELECT VERSION(), @@global.lower_case_table_names;` | 両方で同じ値（違うと schema fingerprint が一致せず cutover できない。§1.1・DBA-4） |
 | DBA-4 (c) | `innodb_print_all_deadlocks` | §1.1 の `SELECT @@global.innodb_print_all_deadlocks;` | `1` |
 

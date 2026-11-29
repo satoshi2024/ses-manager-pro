@@ -290,6 +290,10 @@ app:
       client-id: ${OIDC_CLIENT_ID:}
       client-secret: ${OIDC_CLIENT_SECRET:}
       require-mfa-assurance: ${OIDC_REQUIRE_MFA_ASSURANCE:true}
+      # IdPのMFA assuranceとして受ける amr／acr の値（カンマ区切り。指定すると既定の値と置き換わる。空はその claim では受けない）。
+      # 既定は OidcSecurityProperties の既定と同じ。IdPが返す値に合わせて変える。prodは両方が空なら起動を拒否する。
+      accepted-mfa-amr: ${OIDC_ACCEPTED_MFA_AMR:mfa,otp,fido,fido2}
+      accepted-mfa-acr: ${OIDC_ACCEPTED_MFA_ACR:}
       break-glass-usernames: ${BREAK_GLASS_USERNAMES:}
     mfa:
       enabled: ${MFA_ENABLED:true}
@@ -408,7 +412,11 @@ app:
     refresh-thread-enabled: true
   # ===== 機能スイッチ（段階公開。既定は全てOFF） =====
   # OFFの機能は画面・API・schedulerの入口を止め、サイドバーからも隠す（管理者も迂回不可。応答は404）。
-  # 1機能ずつ環境変数でONにし、切替はアプリ再起動で反映する。真偽値として解釈できない値（例: ture）は起動失敗になる。
+  # ここの値と環境変数（FEATURE_NF01_ENABLED 等）が効くのは property の源（dev・test。app.feature-enablement.source=properties）
+  # だけ。property の源では1機能ずつ環境変数でONにし、切替はアプリ再起動で反映する。真偽値として解釈できない値（例: ture）は
+  # 起動失敗になる。
+  # prod は DB の源で、全ての機能を画面「機能の開放」（/feature-enablement。申請と二人の承認）で開閉する。prod の配備の設定に
+  # これらの環境変数・設定キーがあると、値に依らず起動を中止する（FeatureEnablementProductionValidator。deploy-runbook §1.0）。
   # 運用手順: .kiro/specs/production-launch/feature-switches.md
   features:
     # NF-01 ライフサイクル管理・退社ゲート
@@ -422,8 +430,9 @@ app:
     # NF-02 カスタマーサクセス・サービスデスク（内部画面）
     nf02:
       enabled: ${FEATURE_NF02_ENABLED:false}
-    # NF-02の子: 顧客ポータルの問い合わせ（起票・返信・CSAT）。NF-02がOFFなら本値に関係なくOFF。既定はOFFで、
-    # 初回リリースでは実値の task definition でONにする（2026-11-22 利用者決定。feature-switches.md 3.1・3.4）
+    # NF-02の子: 顧客ポータルの問い合わせ（起票・返信・CSAT）。NF-02がOFFなら本値に関係なくOFF。既定はOFF。
+    # 初回リリースで開く方針（2026-11-22 利用者決定。feature-switches.md 3.1・3.4）は、prod では task definition の変数ではなく
+    # 画面「機能の開放」の申請と承認で行う（prod の task definition にこの変数を置くと起動を中止する）
     nf02-customer-portal:
       enabled: ${FEATURE_NF02_CUSTOMER_PORTAL_ENABLED:false}
       # portalへ出す問い合わせの公開開始時刻（offset付きISO-8601。例: 2027-04-01T00:00:00+09:00）。
@@ -432,7 +441,8 @@ app:
     # NF-03 資格・学習・スキルギャップ
     nf03:
       enabled: ${FEATURE_NF03_ENABLED:false}
-    # NF-03の子: 資格番号（CERTIFICATION_PII）の入力。NF-03がOFFなら本値に関係なくOFF。DG-07承認までOFF（B-NF03-1）
+    # NF-03の子: 資格番号（CERTIFICATION_PII）の入力。NF-03がOFFなら本値に関係なくOFF。DG-07承認までOFF（B-NF03-1。
+    # prod は画面「機能の開放」で、DG-07 の署名の確認の後に開く）
     nf03-certification-pii:
       enabled: ${FEATURE_NF03_CERTIFICATION_PII_ENABLED:false}
     # NF-04 要員PWAシェル（Service Worker・manifest）。日次入力queue・offline下書き復元は対象外（常時有効）
@@ -644,13 +654,16 @@ integration:
 # privacy-admin 以外の管理者は403（MenuPermissionFilter）、privacy-admin は Spring の404になる。
 # privacy.dsar.enabled は機能スイッチ Feature.NF07_DSAR の設定値（A2a）。OFFの間は /privacy/dsar・/api/privacy/dsar が404で、
 # 期限通知の scheduler も止まる（開示 package の削除の scheduler は OFF でも止めない。期限を超えて package を残さない）。
-# prodでONにするには、下の決定ID束縛に加えて due-days・package-max-age の設定と F2 provider 1件以上が要る（A2b）。
 # 法的な値（保持期間・期限・本人確認基準等）はここへ書かない（署名後に人が別の設定で与える）。
-# prodで1つでもONにすると PrivacyProductionConfigurationValidator が、下の決定ID束縛（approval）の完全性、
-# privacy-admin の有効な管理者2名以上、privacy-admin 以外のgroupに privacy.* 系の許可行が無いことを検査し、
-# 満たさなければ起動しない（手順: .kiro/specs/production-launch/feature-switches.md 4.7）。
-# ただし決定の署名日前・失効だけが理由の場合は起動を止めず、NF07をOFFとして扱ってWARNを出す（NF06・NF08と同じ）。
-# 実行中に失効日を迎えた場合も、その日（JST）から入口はOFFと同じ404になる。
+# ここの enabled・approval・due-days・package-max-age が効くのは property の源（dev・test）だけ。prod は DB の源で、NF07 の
+# 2つの開放単位（保持・保全、本人請求）を画面「機能の開放」で開閉し、決定ID束縛・期限規則・package 最長保存期間は確認済みの
+# 署名（組 NF07_DECISION_BINDING と D-06 の構造化された値）から読む。prod の配備の設定に PRIVACY_RETENTION_ENABLED・
+# PRIVACY_DSAR_ENABLED・PRIVACY_APPROVAL_*・PRIVACY_DSAR_DUE_DAYS・PRIVACY_DSAR_PACKAGE_MAX_AGE があると起動を中止する
+# （FeatureEnablementProductionValidator）。
+# 開放の条件（決定ID束縛の完全性、privacy-admin の有効な管理者2名以上、privacy-admin 以外のgroupに privacy.* 系の許可行が
+# 無いこと、DSAR は期限規則・package 最長保存期間と F2 provider 1件以上）は PrivacyProductionConfigurationValidator が評価する。
+# prod では満たさなくても起動は止めず、その開放単位だけを閉じる（手順: .kiro/specs/production-launch/feature-switches.md 4.7）。
+# 署名の失効日を迎えた場合も、その日（JST）から入口は閉と同じ404になる。
 privacy:
   retention:
     enabled: ${PRIVACY_RETENTION_ENABLED:false}

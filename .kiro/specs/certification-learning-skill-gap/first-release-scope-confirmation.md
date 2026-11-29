@@ -25,7 +25,7 @@
 | skill gap、SELF/MANAGER評価、HR_FINAL確定 | 公開 | 同上 |
 | **資格番号（retention class `CERTIFICATION_PII`）の入力** | **公開しない** | 子スイッチ `FEATURE_NF03_CERTIFICATION_PII_ENABLED`（未設定＝OFF） |
 
-運用手順は `.kiro/specs/production-launch/feature-switches.md`（3.4、4.6.1）を正とする。
+運用手順は `.kiro/specs/production-launch/feature-switches.md`（4.6）を正とする。
 
 ## 2. 資格番号（CERTIFICATION_PII）
 

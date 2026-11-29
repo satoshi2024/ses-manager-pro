@@ -5,7 +5,7 @@
 
 改訂記録:
 
-- R1（commit `3d59ffae`）: 初版。独立 Plan Review は REQUEST CHANGES（外部記録の転記）（P1×2、P2×8、P3×12。報告は control repo `ses-claude-control-20261112-r1/reviews/nf07-plan-3d59ffae-review.md`、本repo外）。W-5 の方向と N7-2 は成立と判定された。
+- R1（commit `3d59ffae`）: 初版。独立 Plan Review は REQUEST CHANGES（外部記録の転記）（P1×2、P2×8、P3×12。報告は本repo外の記録）。W-5 の方向と N7-2 は成立と判定された。
 - R2（本版）: 指摘を反映した。対応箇所は下表のとおり。
 
 | 指摘 | 内容 | 本版の対応箇所 |
@@ -22,7 +22,7 @@
 | P2-8 | NF08 依存の書き方が不統一 | §0、§2、§4、§8、§9 R-14、§10 |
 | P3-1〜P3-12 | resolver の全 method、tenant 一致、CLAUDE.md、生成列、複合 FK、警告と競合、A1J の配置、列 allow-list、監査・通知、共有 file、用語、privacy-admin の割当 | 各節（§3.1.4 の実装上の注意に集約） |
 
-入力となった依頼者の決定（記録の所在は control repo `ses-claude-control-20261112-r1/reports/launch-decisions-20261113.md`、本repo外）:
+入力となった依頼者の決定（決定の記録は本repo外）:
 
 | 決定 | 内容 |
 |---|---|
@@ -803,7 +803,7 @@ A1J（Journal 本番 adapter・接続 holder・起動時検査・専用 Flyway j
   - trust の読み方（review P2-1）: 説明照会・登録・解除の Spring 登録は `PrivacyTrustSource.policyAnchorsOf` / `holdReleaseAnchorsOf` / `revocationsOf` で Bean を包んで渡し、anchor と失効 provider を構築時の1回ではなく検証・開放の判定のたびに読む（adapter が anchor を消せば、再起動せずに次の検証で `UNKNOWN_TRUST_ANCHOR`、gate は次の判定で閉じる）。`PrivacyTrustSource` と `Configured*TrustRegistry` の Javadoc を実際の呼出しに合わせた。
   - gate の数え方（review P3-1・P3-2、総括の指示 (5)）: hold 解除の gate は anchor の件数ではなく、ISSUER の役割と APPROVER の役割の anchor が authority・主体・鍵を共有しない1組があり、両方を失効 provider が ACTIVE と答えることで開く（同じ authority の2つの鍵、ISSUER だけの2件では開かない）。gate（REG・REL）は registry の key が anchor の `authorityId:keyId` と違う anchor と Ed25519 以外の鍵の anchor を数えず、policy の verifier も Ed25519 以外の鍵の anchor を `UNKNOWN_TRUST_ANCHOR` として扱う（adapter が Configured registry を使わなくても fail-closed）。
   - `application.yml` に `privacy.approval.d02`・`d03`・`d05` を D-01 等と同じ形（既定は空）で明示した（review P3-11）。relaxed binding の名前（例: `PRIVACY_APPROVAL_D05_DECISIONID`）も引き続き bind される（`PrivacyApprovalPropertiesBindingTest`）。
-  - 小さな P3: `lockKeyRows` の説明を「key の index の走査順に1回で lock」に改めた（P3-5）。feature-switches 4.7.6 の有効化者の確認を「D-02 決定書の digest と一覧の digest の照合」と明記した（P3-10）。開放の後に要求が使う anchor の失効状態が UNKNOWN なら403になる service の経路の test を足した（P3-3）。同じ key に別 policy ID を並行に登録する MySQL のケースを足した（P3-4。後の登録は先の行の lock を待ち、409）。P3-12（gate の前の400）は REL と同じく記録だけ。P3-13（MySQL での実監査）は残る。
+  - 小さな P3: `lockKeyRows` の説明を「key の index の走査順に1回で lock」に改めた（P3-5）。feature-switches 4.7.6（当時の節番号。現在の同書では §4.7.5 に統合）の有効化者の確認を「D-02 決定書の digest と一覧の digest の照合」と明記した（P3-10）。開放の後に要求が使う anchor の失効状態が UNKNOWN なら403になる service の経路の test を足した（P3-3）。同じ key に別 policy ID を並行に登録する MySQL のケースを足した（P3-4。後の登録は先の行の lock を待ち、409）。P3-12（gate の前の400）は REL と同じく記録だけ。P3-13（MySQL での実監査）は残る。
   - 根拠の test: `PrivacyPolicyRegistrationServiceTest`（取下げ・巻戻し）、`PrivacyPolicyRegistrationConfigurationTest`（可変の trust の fake で、anchor を消すと再起動せずに gate が閉じ検証が `UNKNOWN_TRUST_ANCHOR`。構築時に trust を読まない）、`PrivacyTrustSourceTest`（hold 解除の同じ確認）、`HoldReleaseProofVerifierTest`（authority の組での gate）、`PrivacyHoldReleaseServiceTest`（開放後の403）、`PrivacyApprovalPropertiesBindingTest`、`PrivacyPolicyApiControllerTest`、`PrivacyActionPermissionResolverTest`。MySQL は `PrivacyPolicyRegistrationMySqlTest`（shard-2）に並行登録のケースを追加。
 
 **NF07-TRUST のうち D-03 の方式に依存しない部分の実装記録（2026-11-17、RB-NF07-REG。DDL なし。Journal の DDL も変更なし）**:

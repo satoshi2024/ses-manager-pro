@@ -165,8 +165,8 @@ preflight::check_quiesce() {
     "int:protocol_version=$QUIESCE_DB_PROTOCOL_VERSION" "int:lease_seconds=$QDB_LEASE" "int:renew_seconds=$QDB_RENEW" \
     "int:full=0" 2>/dev/null || rc=$?
   # SQL の失敗の文は password を伏せた上で、接続の識別子も伏せて理由に入れる（2d review P2-1・P3-4）。伏せるのは 400 文字に
-  # 切る前の文（QDB_SQL_ERROR_FULL）で、切るのは伏せた後（最終 review の残余 1）。結果の一時 file を作れない時は
-  # QDB_SQL_ERROR だけに理由が入る
+  # 切る前の文（QDB_SQL_ERROR_FULL）で、切るのは伏せた後（最終 review の残余 1）。一時 file を作れない時は
+  # QDB_SQL_ERROR と QDB_SQL_ERROR_FULL の両方に固定の理由が入る（mysql の標準エラーは含まない）
   rawerr=${QDB_SQL_ERROR_FULL:-${QDB_SQL_ERROR:-}}
   if [[ -n "$rawerr" ]]; then
     sqlerr=$(preflight::sanitize_sql_error "$rawerr")

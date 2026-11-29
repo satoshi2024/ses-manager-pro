@@ -81,7 +81,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class FlywayProdFreshInstallMySqlTest {
 
     /**
-     * 本番と同じ MySQL 8.4 LTS の固定tag（{@link MySqlTestImages#DEFAULT_IMAGE}）を使う。解決順は
+     * 本番と同じ MySQL 8.4 LTS の digest で固定した既定image（{@link MySqlTestImages#DEFAULT_IMAGE}）を使う。解決順は
      * {@code -Dses.flyway.fresh-install.mysql-image}（従来の別名・最優先）→ {@code -Dses.test.mysql.image}
      * → 環境変数 {@code SES_TEST_MYSQL_IMAGE} → 既定値（{@link MySqlTestImages#freshInstallImage()}）。
      */

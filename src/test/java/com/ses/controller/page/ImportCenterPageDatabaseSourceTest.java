@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
 /**
- * FE-B02（feature-enablement-console design §8.3）: DB の源（NF06 に DB 管理の印）で、NF06 の開放状態が閉なら取込センターの画面・API・
+ * FE-B02（feature-enablement-console design §8.3）: DB の源で、NF06 の開放状態が閉なら取込センターの画面・API・
  * サイドバー導線は管理者にも出ず（{@link ImportCenterPageFeatureOffTest} の property の源と同じ 404）、開けば画面が出る
  * （{@link ImportCenterPageControllerTest} と同じ）。期間の外で NF06 を閉じると upload だけでなく NF06 全体が 404 になる（D-8・J-09）。
  * 開放状態の行は試験の transaction の中で入れ、rollback で消す。

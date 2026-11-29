@@ -5,7 +5,7 @@
   - B-NF02-1: DG-02 は traceability にある現行提案を初回リリースの値として署名する。休日カレンダーの出典は、この時点では別途決めるとされた（2026-11-14 に実装方針が決まった。次項）。
   - 2026-11-14 の決定（DG-02-B3 休日の実装方針。ユーザー決定。決定記録「2026-11-14 NF02 DG-02-B3」）: 祝日master・外部取込は作らず、勤務カレンダー（`m_work_calendar` の日別 `day_type`）を使う。法人既定→全社共通のfallbackを維持し、day_type の判定規則・週末の日別行の優先・missing_calendar のWARN記録を採る（1章 B3、2章 H-1・H-3・H-4）。この決定は実装方針だけであり、**DG-02 の正式署名ではない**（署名は CS Owner）。
   - **未決のまま残る事項（決める人）**: (1) DG-02 全体の正式署名と、差分項目（B2・B3・B6・B7・C2・D2）の選択 — CS Owner（未指名）。(2) 休日カレンダーの登録・更新の責任者と時期（2章 H-2）— CS Owner。(3) 第二段階の公開開始時刻 `FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE` を設定するかとその値 — CS Owner（`feature-switches.md` 4.3.1）。
-  - B-NF02-2: 初回リリースは内部サービスデスクだけを公開し、顧客ポータルからの起票・返信・CSATは第二段階とする（子スイッチ `FEATURE_NF02_CUSTOMER_PORTAL_ENABLED` を設定しない。`.kiro/specs/production-launch/feature-switches.md` 3.4 / 4.3.1）。
+  - B-NF02-2: 初回リリースは内部サービスデスクだけを公開し、顧客ポータルからの起票・返信・CSATは第二段階とする（子スイッチ `FEATURE_NF02_CUSTOMER_PORTAL_ENABLED` を設定しない。`.kiro/specs/production-launch/feature-switches.md` §1 の「子単位（子スイッチ）」の説明・§4.3.1。当時の節番号 3.4 は現在の同書では総スイッチの節になっている）。
   - 同日の追加決定: 第二段階でportalを開いても、portalにはportalから起票された問い合わせ（または公開開始時刻以降に作成された問い合わせ）だけを出し、初回リリース中に社内で登録した問い合わせは顧客へ出さない（`PortalServiceRequestVisibilityPolicy` として実装済み。公開開始時刻 `FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE` の既定は未設定＝portal起票のみ）。
 - 署名者: **CS Owner（Customer Success 業務Owner。現時点で未指名 `<OWNER>`）**。実装側・AIは署名を代行しない。
 - 値の出典: traceability の DG-02 本文（以下「台帳」）、`inventory.md` 5章の DG-02 提案（以下「提案」）、および現行実装（以下「実装」）。三者が食い違う箇所は「差分」として明記し、どちらを初回値にするかを署名時に選ぶ。
@@ -21,7 +21,7 @@
   - DG-02-D2: 「初回リリースは CSAT を収集しない」は成り立たず、CSAT は初回から portal で集まる。署名時の確認「初回は CSAT 要因なしで運用する」も見直す。
   - 3章「初回リリースの運用前提」の 1〜4・6: 代理起票・`INTERNAL` での記録・第二段階の公開開始時刻・CSAT を集めない、の各前提は portal を初回から開く前提で見直す。
   - 署名欄の「第二段階の公開開始時刻（`FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE`）」は、初回リリースで portal を開く時の公開範囲として決める（未設定なら portal から起票した問い合わせだけを出す。2026-11-13 の追加決定は変わらない）。
-- portal 側の受入（第二段階として書いた確認）も go-live の前に行う: `g2r-browser-manual-acceptance.md` の「第二段階」の節、`production-launch/feature-switches.md` 4.3.1 の「ON前の確認」。
+- portal 側の受入（第二段階として書いた確認）は、画面で `NF02_CUSTOMER_PORTAL` を開く前に行う（証拠の署名 `NF02_PORTAL_BROWSER_CHECK` の内容。go-live は阻まない。**未取得**）: `g2r-browser-manual-acceptance.md` の「第二段階」の節、`production-launch/feature-switches.md` §4.3.1 の「必要な署名」。以前の本項は「go-live の前に行う」としていたが、上の 2 項目（子の署名は go-live の前提ではない）と合わないため直した（2026-11-28）。
 
 ## 1. 署名対象の一覧
 

@@ -28,7 +28,9 @@ import java.util.Map;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -88,6 +90,8 @@ class OidcLoginUserServiceTest {
         assertEquals(99L, result.getSysUser().getId());
         assertEquals("alice", result.getName());
         assertEquals("ROLE_営業", result.getAuthorities().iterator().next().getAuthority());
+        // amr・acr の無い login は IdP の MFA の保証を持たない
+        assertFalse(result.isMfaAssured());
     }
 
     @Test
@@ -172,10 +176,9 @@ class OidcLoginUserServiceTest {
     }
 
     @Test
-    void 許可済みMfaAmrは受理する() {
+    void 許可済みMfaAmrは受理し主体はIdPのMFAの保証を持つ() {
         properties.setEnabled(true);
-        OidcUser oidcUser = oidcUser("subject-1", provider.getIssuerUri());
-        when(oidcUser.getClaimAsStringList("amr")).thenReturn(List.of("pwd", "mfa"));
+        OidcUser oidcUser = oidcUser("subject-1", provider.getIssuerUri(), Map.of("amr", List.of("pwd", "mfa")));
         when(delegate.loadUser(request)).thenReturn(oidcUser);
         when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
                 .thenReturn(link(99L, 10L));
@@ -184,6 +187,165 @@ class OidcLoginUserServiceTest {
         OidcLoginUser result = (OidcLoginUser) service().loadUser(request);
 
         assertEquals(99L, result.getSysUser().getId());
+        assertTrue(result.isMfaAssured());
+    }
+
+    @Test
+    void 許可済みMfaAcrは受理し主体はIdPのMFAの保証を持つ() {
+        properties.setEnabled(true);
+        properties.setAcceptedMfaAcr(new java.util.LinkedHashSet<>(List.of("urn:example:acr:mfa")));
+        OidcUser oidcUser = oidcUser("subject-1", provider.getIssuerUri(), Map.of("acr", "urn:example:acr:mfa"));
+        when(delegate.loadUser(request)).thenReturn(oidcUser);
+        when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
+                .thenReturn(link(99L, 10L));
+        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+
+        OidcLoginUser result = (OidcLoginUser) service().loadUser(request);
+
+        assertTrue(result.isMfaAssured());
+    }
+
+    /**
+     * 独立再確認 A-P1-1: IdP の MFA の保証は、要求の有無に関わらず login の時に確かめて主体に持たせる（機能の開放の行為者の判定が見る）。
+     * 保証を要求しない設定（prod 以外。prod は起動時検査が要求を必須にする）では保証の無い login も成立するが、主体は「保証なし」になる。
+     */
+    @Test
+    void MFAの保証を要求しない設定で保証の無いloginは成立するが主体は保証なしになる() {
+        properties.setEnabled(true);
+        properties.setRequireMfaAssurance(false);
+        when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
+                .thenReturn(link(99L, 10L));
+        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+
+        when(delegate.loadUser(request))
+                .thenReturn(oidcUser("subject-1", provider.getIssuerUri(), Map.of("amr", List.of("pwd"))));
+        assertFalse(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
+
+        when(delegate.loadUser(request)).thenReturn(oidcUser("subject-1", provider.getIssuerUri()));
+        assertFalse(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
+
+        // 要求しない設定でも、amr が許可値に一致した login は保証ありになる
+        when(delegate.loadUser(request))
+                .thenReturn(oidcUser("subject-1", provider.getIssuerUri(), Map.of("amr", List.of("pwd", "otp"))));
+        assertTrue(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
+    }
+
+    /**
+     * review rb-recheck-fix-code P3-2: amr・acr の claim の形が異常で読めない時は「保証なし」として扱う。保証を要求する設定（prod は必須）
+     * では認証の失敗（500 にしない）、要求しない設定では「保証なし」の主体になる。
+     */
+    @Test
+    void amrのclaimが読めない形なら例外にせず保証なしとして扱う() {
+        Map<String, Object> nullAmr = new java.util.HashMap<>();
+        nullAmr.put("amr", null);
+        OidcUser broken = oidcUser("subject-1", provider.getIssuerUri(), nullAmr);
+        assertThrows(RuntimeException.class, () -> broken.getClaimAsStringList("amr"), "前提: 読むと例外になる形");
+        when(delegate.loadUser(request)).thenReturn(broken);
+
+        properties.setEnabled(true);
+        properties.setRequireMfaAssurance(true);
+        OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
+                () -> service().loadUser(request));
+        assertEquals("oidc_mfa_assurance_missing", exception.getError().getErrorCode());
+
+        properties.setRequireMfaAssurance(false);
+        when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
+                .thenReturn(link(99L, 10L));
+        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+        assertFalse(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
+    }
+
+    /**
+     * review rb-recheck-fix2-code P3-2: 読めない claim はその claim だけを「無い」として扱い、もう片方を見る。amr が読めない形（UserInfo の
+     * {@code "amr": null} 等）でも acr が許可値に一致すれば保証あり、一致しない・acr も読めないなら保証なし。acr だけが読めない時も amr で
+     * 保証を示せる。
+     */
+    @Test
+    void 読めないclaimはその片方だけを無いものとして扱いもう片方で保証を判定する() {
+        properties.setEnabled(true);
+        properties.setRequireMfaAssurance(true);
+        properties.setAcceptedMfaAcr(new java.util.LinkedHashSet<>(List.of("urn:example:acr:mfa")));
+        Object unreadable = new Object() {
+            @Override
+            public String toString() {
+                throw new IllegalStateException("claim を文字列にできない");
+            }
+        };
+        assertThrows(RuntimeException.class, () -> claimUser(null, unreadable).getClaimAsString("acr"),
+                "前提: 読むと例外になる形");
+
+        // amr・acr のどちらかが読めても許可値に一致しなければ、または両方が読めなければ、保証なし
+        for (OidcUser refused : List.of(claimUser(null, "urn:example:acr:pwd"), claimUser(null, unreadable),
+                claimUser(List.of("pwd"), unreadable))) {
+            when(delegate.loadUser(request)).thenReturn(refused);
+            OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
+                    () -> service().loadUser(request));
+            assertEquals("oidc_mfa_assurance_missing", exception.getError().getErrorCode());
+        }
+
+        when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
+                .thenReturn(link(99L, 10L));
+        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+        for (OidcUser accepted : List.of(claimUser(null, "urn:example:acr:mfa"), claimUser(List.of("mfa"), unreadable))) {
+            when(delegate.loadUser(request)).thenReturn(accepted);
+            assertTrue(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
+        }
+    }
+
+    /** amr・acr の claim を必ず持つ（値が null でも名前は有る）主体。 */
+    private OidcUser claimUser(Object amr, Object acr) {
+        Map<String, Object> claims = new java.util.HashMap<>();
+        claims.put("amr", amr);
+        claims.put("acr", acr);
+        return oidcUser("subject-1", provider.getIssuerUri(), claims);
+    }
+
+    /** 許可値に空の値が混ざっても（{@code OIDC_ACCEPTED_MFA_AMR=mfa,} 等）、空の amr を保証と数えない。 */
+    @Test
+    void 許可値に空の値が混ざっても空のamrは保証にならない() {
+        properties.setEnabled(true);
+        properties.setRequireMfaAssurance(true);
+        properties.setAcceptedMfaAmr(new java.util.LinkedHashSet<>(List.of("mfa", "")));
+        when(delegate.loadUser(request))
+                .thenReturn(oidcUser("subject-1", provider.getIssuerUri(), Map.of("amr", List.of("pwd", ""))));
+
+        OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
+                () -> service().loadUser(request));
+
+        assertEquals("oidc_mfa_assurance_missing", exception.getError().getErrorCode());
+    }
+
+    /**
+     * review rb-recheck-fix-code P3-1: 判定が読むのは ID token と UserInfo を合わせた claim（同じ名前は ID token の値が優先する）。
+     * 注釈の記述がこの事実からずれないように固定する。
+     */
+    @Test
+    void MFAの保証はID_tokenとUserInfoを合わせたclaimで判定し同じ名前はID_tokenの値が優先する() {
+        properties.setEnabled(true);
+        properties.setRequireMfaAssurance(false);
+        when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
+                .thenReturn(link(99L, 10L));
+        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+
+        when(delegate.loadUser(request)).thenReturn(oidcUser(Map.of(), Map.of("amr", List.of("pwd", "otp"))));
+        assertTrue(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
+
+        when(delegate.loadUser(request))
+                .thenReturn(oidcUser(Map.of("amr", List.of("pwd")), Map.of("amr", List.of("pwd", "otp"))));
+        assertFalse(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
+    }
+
+    /** ID token と UserInfo の両方の claim から作った実物の主体（本番の registration は userinfo endpoint を持つ）。 */
+    private OidcUser oidcUser(Map<String, Object> idTokenClaims, Map<String, Object> userInfoClaims) {
+        Map<String, Object> idClaims = new java.util.LinkedHashMap<>(idTokenClaims);
+        idClaims.put("iss", provider.getIssuerUri());
+        idClaims.put("sub", "subject-1");
+        Map<String, Object> infoClaims = new java.util.LinkedHashMap<>(userInfoClaims);
+        infoClaims.put("sub", "subject-1");
+        Instant issuedAt = Instant.now().minusSeconds(1);
+        return new org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser(List.of(),
+                new OidcIdToken("id-token", issuedAt, issuedAt.plusSeconds(300), idClaims),
+                new org.springframework.security.oauth2.core.oidc.OidcUserInfo(infoClaims));
     }
 
     @Test
@@ -203,10 +365,21 @@ class OidcLoginUserServiceTest {
     }
 
     private OidcUser oidcUser(String subject, String issuer) {
-        OidcUser user = mock(OidcUser.class);
-        when(user.getSubject()).thenReturn(subject);
-        when(user.getClaimAsString("iss")).thenReturn(issuer);
-        return user;
+        return oidcUser(subject, issuer, Map.of());
+    }
+
+    /**
+     * ID token の claim から作った実物の主体（mock にしない: MFA の保証の判定は amr・acr の claim を常に読むため、iss だけを stub した
+     * mock では strict stub の引数違いになる。UserInfo の claim も読むことは MFAの保証はID_tokenとUserInfoを… の case が確かめる）。
+     */
+    private OidcUser oidcUser(String subject, String issuer, Map<String, Object> extraClaims) {
+        Map<String, Object> claims = new java.util.LinkedHashMap<>();
+        claims.put("iss", issuer);
+        claims.put("sub", subject);
+        claims.putAll(extraClaims);
+        Instant issuedAt = Instant.now().minusSeconds(1);
+        return new org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser(List.of(),
+                new OidcIdToken("id-token", issuedAt, issuedAt.plusSeconds(300), claims));
     }
 
     private UserExternalIdentity link(Long userId, Long providerId) {

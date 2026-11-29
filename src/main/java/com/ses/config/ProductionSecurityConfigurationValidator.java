@@ -61,6 +61,15 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
     /** break-glass管理者usernameの件数（ちょうどこの件数を要求する）。 */
     static final int BREAK_GLASS_ADMINISTRATORS = 2;
 
+    /**
+     * MFA assuranceの許可値として受けない {@code amr}（RFC 8176 で、1つの要素・認証の要素でないもの・環境の判定だけを表す値）。
+     * {@code otp}・{@code fido}・{@code hwk}・{@code sms} 等はIdPによっては多要素の一部として返るため拒否しない
+     * （返す条件を確かめるのは人の作業。deploy-runbook §1.0）。{@code validate-task-definition.ps1} の一覧と揃える。
+     */
+    static final Set<String> NON_MULTI_FACTOR_AMR = Set.of("pwd", "pin", "kba", "user", "rba", "geo", "wia");
+    /** 許可値として受けない {@code acr}（OpenID Connect Core で、どの保証の水準も満たさないことを表す値）。 */
+    static final Set<String> NON_MULTI_FACTOR_ACR = Set.of("0");
+
     /** Gemini APIの許可ホスト（GeminiTextServiceImplと同一のallowlist） */
     private static final Set<String> ALLOWED_AI_HOSTS = Set.of("generativelanguage.googleapis.com");
 
@@ -152,6 +161,13 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         if (!oidcProperties.isRequireMfaAssurance()) {
             errors.add("OIDCのMFA assurance claim検証を有効化してください");
         }
+        // 許可値が amr・acr とも空だと、IdPがMFAを確かめたloginも全て保証なしになり、誰もOIDCでログインできない。
+        // bootstrapの間に作る管理者もOIDCでログインするため、bootstrapの起動でも検査する。
+        if (!hasAcceptedValue(oidcProperties.getAcceptedMfaAmr()) && !hasAcceptedValue(oidcProperties.getAcceptedMfaAcr())) {
+            errors.add("OIDCのMFA assurance claimの許可値（OIDC_ACCEPTED_MFA_AMRかOIDC_ACCEPTED_MFA_ACR）を1つ以上設定してください");
+        }
+        rejectNonMultiFactor(errors, oidcProperties.getAcceptedMfaAmr(), NON_MULTI_FACTOR_AMR, "OIDC_ACCEPTED_MFA_AMR");
+        rejectNonMultiFactor(errors, oidcProperties.getAcceptedMfaAcr(), NON_MULTI_FACTOR_ACR, "OIDC_ACCEPTED_MFA_ACR");
         if (sessionProperties.isAllowUntrackedSessions()) {
             errors.add("本番では未追跡sessionを許可しないでください");
         }
@@ -244,6 +260,19 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         }
         return AdministratorConditionCheck.evaluated(condition, administrators.size(), MIN_OIDC_ADMINISTRATORS,
                 satisfied);
+    }
+
+    /** 空白以外の値を1つでも持つか（カンマの連続・末尾のカンマは空の値として束縛される）。 */
+    private static boolean hasAcceptedValue(Set<String> values) {
+        return values != null && values.stream().anyMatch(StringUtils::hasText);
+    }
+
+    /** 多要素を意味しない値が許可値に有れば起動を拒否する（大文字小文字と前後の空白を問わない。値は出さない）。 */
+    private static void rejectNonMultiFactor(List<String> errors, Set<String> values, Set<String> refused, String variable) {
+        if (values != null && values.stream().filter(StringUtils::hasText)
+                .anyMatch(value -> refused.contains(value.trim().toLowerCase(java.util.Locale.ROOT)))) {
+            errors.add("OIDCのMFA assurance claimの許可値（" + variable + "）に多要素を意味しない値を設定しないでください");
+        }
     }
 
     private static String trimmed(String value) {

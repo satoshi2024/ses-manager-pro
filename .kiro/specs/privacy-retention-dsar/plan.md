@@ -13,6 +13,7 @@ SF-W0完了。SF-W1は実装済みで、実装側記録では固定Head `6ec4ca2
 下記の古いbase/件数/実装scopeは当時の記録であり、現行coverageや新incrementの承認と混同しない。
 B0/V182時点（2026-10、execution-ledger `:558`）のscanは253 migration table、244 entity table、699 provider候補、未分類73 table、欠落column1077、
 欠落provider276、missing entity68でBLOCKED_COVERAGE_INCOMPLETE。これは現行値ではない。2026-11-14時点の基準 `1be03bea`（V183〜V186を含む）に対するscanは未実施であり、現行coverageは **UNKNOWN（BLOCKED想定）** とする（C-15）。policy unknownの正式判定は別途必要。
+2026-11-28 に main `90e44ff0`（V203 まで）で scan を再実行した: 291 migration table、269 entity table、1,110 provider候補、inventory に未登録の表 90、source coverage に mapping の無い表 101、欠落 column 1,506、欠落 provider 680、missing entity 86 で `BLOCKED_COVERAGE_INCOMPLETE`（exit 2）。構造 coverage は閉じておらず、gate は `STRUCTURAL_COVERAGE_NOT_CLOSED` で止まる。policy unknown は 86（登録済みで未承認の表の数）。値と表の一覧は [`coverage-evidence.md`](coverage-evidence.md) の「2026-11-28 の再実行」。不足を埋める作業（tasks 0.4）は未着手。
 NF03/NF08のpolicy依存は継続し、実retention/外送を未承認のまま有効化しない。
 
 ## approval status

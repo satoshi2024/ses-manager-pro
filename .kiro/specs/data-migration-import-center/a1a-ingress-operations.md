@@ -113,7 +113,7 @@
 - **driver が展開した後の有効な属性も見る**（RB-NF05 delta review E-P3-1、RB-HYG）: Connector/J は解析の中で `useConfigs`（同梱の設定 file。`clusterBase` は `autoReconnect=true`・`failOverReadOnly=false`、`coldFusion` は `autoReconnect=true` を足す）と `propertiesTransform` を展開する。接続先の検査を通った URL（`spring.datasource.url`・`hikari.jdbc-url`・data-source-properties の `url`）について、展開後の main host の属性（`getHostProperties()`。接続はこの属性で初期化される）で autoReconnect 系が有効なら `名前(effectiveAutoReconnect)`、上の key があれば `名前(connectionTopology)` で起動を中止する。URL・data-source-properties に直接書いた違反と重ねては出さない。明示の `autoReconnect=false` は展開より優先される（driver の結果どおり）。存在しない変換 class・未知の `useConfigs` は driver 自身が解析できず `(unparsable)`。`useConfigs=maxPerformance` 等、再接続・切替えを変えない同梱設定は通す。
 - **staging での確認**: 本番と同じ形式の `DB_URL`（secret の実値と同じ host 部・query）で staging を一度起動し、この guard が通ることを確かめる（guard はスイッチと関係なく起動時に必ず動くため、全停止の deploy で初めて起動中止に気付かないように。RB-HYG review P3-1）。
 - 例外文言には property 名だけを出し、URL・host 名・認証情報は出さない。
-- 透過再接続 proxy と Hikari 以外の pool はアプリから検出できない（または検査の対象外）ため、配備 checklist で DBA / SRE が確認する（`feature-switches.md` 4.8.2 #7）。
+- 透過再接続 proxy と Hikari 以外の pool はアプリから検出できない（または検査の対象外）ため、配備 checklist で DBA / SRE が確認する（`feature-switches.md` §4.8 の評価器の条件 5 と署名 `NF06_SRE_LB`）。
 
 ## 6. 結果不確定 stage の照合と回収（A-NF06-2）
 
@@ -135,7 +135,7 @@
   - 同じ server のままなら、その接続の server thread が文を実行中か（`information_schema.PROCESSLIST` の `ID` が一致し `COMMAND <> 'Sleep'`）を確かめる（RB-NF05、W2-NF06 review P3-1）。
     - 実行中 → COMMIT はまだ確定していない。判定を見送り（pending に数え）、台帳を残す。COMMIT が server 側で1時間を超えて止まり（disk full・FTWRL 待ち等）、その間に client 側の接続だけが L4 LB に切られた場合でも、時間だけで原本を消さない。
     - 実行していない（`Sleep`、または一覧に無い）→ 参照件数を数え直す。確かめる間に COMMIT が確定した場合は commit 済み、0件なら未 commit と確定して回収する。`Sleep` の thread は COMMIT を実行しておらず、client が既に切れているため以後も COMMIT は送られない。`Killed` は後始末中のため実行中に数える。
-    - 同じ DB account（同じ user 名）の thread は PROCESS 権限なしで見えるため、アプリの account に権限を足す必要は無い（業務権限だけの専用 user で `ImportCsvIngestionRealMySqlTest` が確かめる）。**全 instance が同じ user 名を使い、alternating-users 方式の rotation をしないことが前提**（`feature-switches.md` 4.8.2 #10、`deploy-runbook.md` §1.2）。別の user の接続は見えず「実行していない」と判定され、時間だけの判定へ戻る。照会に失敗した台帳は失敗として残す。
+    - 同じ DB account（同じ user 名）の thread は PROCESS 権限なしで見えるため、アプリの account に権限を足す必要は無い（業務権限だけの専用 user で `ImportCsvIngestionRealMySqlTest` が確かめる）。**全 instance が同じ user 名を使い、alternating-users 方式の rotation をしないことが前提**（`feature-switches.md` §4.8 の署名 `NF06_DBA_ACCOUNT`、`deploy-runbook.md` §1.2）。別の user の接続は見えず「実行していない」と判定され、時間だけの判定へ戻る。照会に失敗した台帳は失敗として残す。
   - 参照が無く `commitConnectionId` が無い（MySQL 以外の DB、ID の取得失敗、`DISCARD_FAILED`）→ 従来どおり、記録から1時間を過ぎていれば未 commit と確定して回収する。`DISCARD_FAILED` は未 commit が確定しているため接続を確かめる必要が無い。
   - DB 照会・削除の失敗 → 台帳を残して次回再試行する。
   - storage key が既定形式（32桁hex/UUID）でない台帳は自動削除せず、手作業の照合へ回す。
@@ -226,7 +226,7 @@ source-codes=<小文字化し昇順に並べたsource codeのカンマ区切り>
 
   署名者が決定書へこの SHA-256 を記載し、運用者が `approval-digest` へ転記する。決定 ID を変えずに承認 source を足す・期限を延ばす等の編集は digest 不一致で拒否される（新しい決定が必要）。
 - **source code の並べ方**（RB-NF05、W3-05 review P3-7）: 小文字化してから重複を除き、**ASCII（文字コード）の昇順**に並べる。`-`（0x2D）＜数字＜`_`（0x5F）＜英小文字の順になる。locale に依存する `sort` は記号を無視して並べるため digest が一致しない。shell では必ず `LC_ALL=C sort` を使う。決定 ID・tenant ID は前後の空白だけを除く。
-- **二人による再計算**（`feature-switches.md` 4.8.2 #1）: 署名者と転記者が、決定書の値からそれぞれ正規形を作って SHA-256 を計算し、決定書に記載された digest と一致することを確かめる。アプリの `computeDigest` に頼らない（digest は鍵の無い完全性の束縛で、署名ではない。設定を変えられる者はアプリで値を作り直せる）。
+- **二人による再計算**（`feature-switches.md` §4.8 の評価器の条件 1 と golden vector）: 署名者と転記者が、決定書の値からそれぞれ正規形を作って SHA-256 を計算し、決定書に記載された digest と一致することを確かめる。アプリの `computeDigest` に頼らない（digest は鍵の無い完全性の束縛で、署名ではない。設定を変えられる者はアプリで値を作り直せる）。
 - **golden vector**（合成値。`ImportAdmissionPortTest` の固定値と同じ。source code に `CRM_2`・`crm-2`・`Crm`・`crm2`・`crm` を設定した場合）:
 
 ```sh

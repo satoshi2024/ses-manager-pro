@@ -131,6 +131,13 @@ class FeatureEnablementScreenBrowserTest {
                             + " && document.getElementById('featureEnablementPropertyAlert').classList.contains('d-none')"
                             + " && document.getElementById('featureEnablementMasterAlert').classList.contains('d-none')",
                     Duration.ofSeconds(30)), "[adminA] 開放単位 13 件が DB 管理で表示される");
+            // 初期状態は 13 件とも CLOSED（状態の列の badge。CLOSED だけが bg-dark。feature-enablement.js の stateBadge）で、
+            // 実効値の閉じた理由も出ている。行数だけでは、別の状態の行が混じっても通ってしまう（独立再確認 fe-e-code P3-6）
+            assertEquals(13, browserA.evaluateStrict(
+                    "Array.from(document.querySelectorAll('#featureEnablementUnits tr')).filter(function(tr){"
+                            + "var badge=tr.children.length>1?tr.children[1].querySelector('.badge'):null;"
+                            + "return badge!==null&&badge.classList.contains('bg-dark');}).length").asInt(-1),
+                    "[adminA] 13 件とも初期状態は CLOSED");
             Files.write(evidenceDir.resolve("01-units-initial.png"), browserA.screenshot());
 
             // 2. 管理者 A が「署名・受理」タブから NF03_BUSINESS_OWNER の署名 PDF を登録する
@@ -312,9 +319,24 @@ class FeatureEnablementScreenBrowserTest {
                 MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(summary));
     }
 
+    /**
+     * SweetAlert2 の dialog が開くのを待ち、入力して確定する。
+     *
+     * <p>待つ条件（独立再確認 fe-e-code P3-6）: popup が表示されていて閉じる animation の最中でなく（{@code swal2-hide}）、対象の入力が
+     * 表示されていること。SweetAlert2 の popup は全ての種類の入力要素（{@code .swal2-textarea}・{@code .swal2-select} 等）を常に持ち、
+     * 使わないものを {@code display:none} にしているだけなので、要素の有無では dialog の種類を区別できない。直前の dialog が閉じる
+     * animation の間に次の dialog を待つと、古い popup で条件が成立してしまう（「閉じる」は GET の後に dialog を開く）。
+     */
     private static void confirmSwal(CdpBrowser browser, String inputSelector, String value, String step) throws Exception {
-        String waitExpr = "document.querySelector('.swal2-popup .swal2-confirm') !== null"
-                + (inputSelector != null ? " && document.querySelector('.swal2-popup " + inputSelector + "') !== null" : "");
+        String waitExpr = "(function(){"
+                + "var popup=document.querySelector('.swal2-popup');"
+                + "if(popup===null||popup.classList.contains('swal2-hide')||getComputedStyle(popup).display==='none'){return false;}"
+                + "if(popup.querySelector('.swal2-confirm')===null){return false;}"
+                + (inputSelector != null
+                ? "var input=popup.querySelector('" + inputSelector + "');"
+                + "return input!==null&&getComputedStyle(input).display!=='none';"
+                : "return true;")
+                + "})()";
         assertTrue(browser.waitForStrict(waitExpr, Duration.ofSeconds(15)), "[" + step + "] SweetAlert2 ダイアログが開く");
         if (inputSelector != null && value != null) {
             browser.evaluateStrict("(function(){"
@@ -423,4 +445,3 @@ class FeatureEnablementScreenBrowserTest {
         }
     }
 }
-

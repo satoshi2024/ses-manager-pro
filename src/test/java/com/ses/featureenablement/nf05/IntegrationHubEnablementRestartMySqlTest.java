@@ -144,6 +144,7 @@ class IntegrationHubEnablementRestartMySqlTest {
     @Autowired private com.ses.featureenablement.state.FeatureEnablementTenant tenant;
     @Autowired private ObjectProvider<com.ses.featureenablement.service.FeatureEnablementCloseWarningSource> closeWarningSources;
     @Autowired private IntegrationHubBootDecisionWriter writer;
+    @Autowired private IntegrationHubEnablementConditions conditions;
     @Autowired private LegalEntityReadinessService readiness;
     @Autowired private ApiDeliveryMapper deliveries;
     @Autowired private SystemConfigMapper configs;
@@ -235,19 +236,28 @@ class IntegrationHubEnablementRestartMySqlTest {
     }
 
     /**
-     * FE-D02・FE-D05 の Demo: prod の profile 相当の構成で、outbound を申請・承認（{@code OPEN_PENDING_RESTART}）→ 再起動 1 回目で起動の
+     * FE-D02・FE-D05 の Demo: Spring の context は {@code test} の profile のまま、起動の前の判定（boot resolver・recorder）へ渡す環境
+     * だけを {@code prod} にした構成で（申請・承認の service は {@code test} の profile の context で動く。独立再確認 pr134-136
+     * P3-135-1）、outbound を申請・承認（{@code OPEN_PENDING_RESTART}）→ 再起動 1 回目で起動の
      * log に {@code outbound=OPENED}・{@code NF05_OUTBOUND=OPENED(APPLIED)}（履歴は {@code RESTART_APPLIED}）が出て画面の一覧で
      * {@code OPEN}（実効値も開）になり、もう一度再起動しても {@code OPEN} のまま保たれること、さらに {@code bound-tenant-id} を変えた
      * 起動の後に outbound を申請すると条件の不成立（409・{@code nf05.outbound.approvalDigest.mismatch}、以前の tenant の OFF 行のまま
-     * なら {@code barrier.tenantFingerprint.mismatch} も含む）になることを確かめる。
+     * なら {@code barrier.tenantFingerprint.mismatch} も含む）になることを確かめる。2 回目の再起動は適用をやり直さない
+     * （履歴 {@code RESTART_APPLIED} は増えず、起動の後の反映は {@code OPENED(APPLIED)} にならない）。
+     *
+     * <p>申請の前の truststore の読取り（{@code refreshRemote}）の回帰をこの case だけで検出できるよう、最初に評価器の truststore の
+     * 記憶を未読へ戻す。評価器は context の singleton で、定期の評価を行う別の case（{@code 承認から…}）が先に走ると記憶が埋まり、
+     * {@code refreshRemote} が無くても通ってしまうため（実行順に依らないようにする。P3-135-2）。
      */
     @Test
-    void prodの構成でoutboundを承認し再起動2回のlogと画面OPENおよびbound_tenant_id変更後の申請拒否を確かめる() {
+    void 起動の判定だけprodの環境でoutboundを承認し再起動2回のlogと画面OPENおよびbound_tenant_id変更後の申請拒否を確かめる() {
         FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
         FeatureEnablementActor requester = fixture.admin();
         FeatureEnablementActor approver = fixture.admin();
         insertOutboundSignOffs();
         reset();
+        org.springframework.test.util.ReflectionTestUtils.setField(conditions, "lastTruststore",
+                IntegrationHubEnablementDecision.TruststoreRead.notAttempted());
         long appliedBefore = events("RESTART_APPLIED");
         Process off = restart();
         assertThat(off.values().get("app.feature-enablement.nf05-boot.outbound.result")).isEqualTo("CLOSED:state.NONE");
@@ -269,7 +279,9 @@ class IntegrationHubEnablementRestartMySqlTest {
         Process second = restart(Nf05EnablementFixtures.BOUND_TENANT, true);
         assertThat(second.bootLogs()).anyMatch(line -> line.contains("[機能の開放] NF05 の起動時の判定:")
                 && line.contains("outbound=OPENED"));
-        assertThat(second.recordedSummary()).contains("NF05_OUTBOUND=OPENED");
+        assertThat(second.recordedSummary()).contains("NF05_OUTBOUND=OPENED")
+                .as("2 回目の再起動は適用をやり直さない").doesNotContain("NF05_OUTBOUND=OPENED(APPLIED)");
+        assertThat(events("RESTART_APPLIED")).as("2 回目の再起動で RESTART_APPLIED は増えない").isEqualTo(appliedBefore + 1);
         assertThat(unitView(second, requester).state()).isEqualTo("OPEN");
         assertThat(unitView(second, requester).effectiveOpen()).isTrue();
 

@@ -39,7 +39,7 @@ ARG MYSQL_REPO_KEY_URL=https://repo.mysql.com/RPM-GPG-KEY-mysql-2025
 # 有効期限を過ぎると build は失敗する（install-toolchain.sh が期限を検査する）。期限前に新しい鍵ファイルを
 # 同じ手順（SHA-256・pub が 1 つ・primary fingerprint・有効期限）で確認して、この値を更新すること。
 ARG MYSQL_REPO_KEY_SHA256=a4bcd9f16a53cc763f87b9955dbcdced33c7aa90296b157eb6ceef0f156f4327
-# MySQL Release Engineering <mysql-build@oss.oracle.com>（MySQL Reference Manual「Signature Checking Using GnuPG」。mysql-8.4-lts の component もこの鍵で検証できることは初回 build で確かめる（Runner、未取得））
+# MySQL Release Engineering <mysql-build@oss.oracle.com>（MySQL Reference Manual「Signature Checking Using GnuPG」。mysql-8.4-lts の component もこの鍵で検証できることは CI の backup-integration の image build で確かめた（8.4.13.1-1debian12 の client は main 90e44ff0 の run 46003659610 で build と結合試験が成功））
 ARG MYSQL_REPO_KEY_FINGERPRINT=BCA43417C3B485DD128EC6D4B7B3B788A8D3785C
 ARG RESTIC_VERSION=0.17.3
 # restic v0.17.3 公式 SHA256SUMS の restic_0.17.3_linux_amd64.bz2 の値

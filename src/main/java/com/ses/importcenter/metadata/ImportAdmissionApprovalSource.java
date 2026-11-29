@@ -14,7 +14,7 @@ import java.util.Objects;
  *
  * <ul>
  *   <li>property の源（{@link Property}）: 従来の {@code app.import-center.admission.*}（{@link ImportAdmissionApprovalProperties}）。
- *       dev・test と、DB 管理の印の無い段階の間。</li>
+ *       dev・test だけ（prod は DB の源）。</li>
  *   <li>DB の源（{@link Database}）: 確認済みの署名 {@value #KIND} の構造化された値（{@code decisionId}・{@code tenantId}・
  *       {@code sourceCodes}（カンマ区切り）・{@code approvalDigest}）と署名の行の署名日・失効日から {@link ImportAdmissionApprovalProperties}
  *       を作る（D-5: 決定 ID・digest は配備の設定でなく system の中の署名に置く）。読むのは memory の snapshot だけで DB に往復しない。

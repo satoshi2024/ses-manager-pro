@@ -60,12 +60,13 @@ Full Feature / Production Gateは `BLOCKED` のままであり、F1-M、実PII�
   - **Implementation**: 各table/column/providerへ owner、purpose、trigger、policy version、legal hold、disposition、DSAR provider、result evidenceを付与する。unknownは人の確認までBLOCKEDとする。
   - **Test requirements**: source coverageのunmapped/entity/provider missing=0、privacy catalog unclassified=0、inventory/source hash固定、AI egress/log/cache/file/index/exportおよびbackup/replicaのcoverageを独立Reviewで確認する。
   - **Demo**: structural coverageのexit code 0を確認しても、policy unknown、承認証跡、DG-07/外部gateが残る間はF1以降を開始しない。
+  - **現状の記録（2026-11-28。main `90e44ff0` で `inventory-coverage.ps1` を再実行した値。独立の再確認 P2-136-1・P3-136-3 の訂正）**: structural coverage は閉じていない。scanner は `BLOCKED_COVERAGE_INCOMPLETE`（exit code 2）で、`pii-inventory.md` に未登録の表が 90 件（migration の 291 表のうち）、`source-coverage.md` に mapping の無い表が 101 件、missing column 1,506 件、missing entity 86 件、missing provider 680 件、extra provider 2 件。このため実 repo の gate は `STRUCTURAL_COVERAGE_NOT_CLOSED` で `HARD_STOP` になる。`policy unknown` は 86 件（登録済みで policy が未承認の表の数。未登録の表の数とは別）。0.5 の Implementation が書く「78件」は 2026-08-28 の決定の時点の policy unknown の件数で、現在の値ではない（`gate-evidence-validator.ps1` が照合する `78 table policy` は development decision の記録の文字列で、現在の件数ではない）。件数・表の一覧・読み方は `coverage-evidence.md` の「2026-11-28 の再実行」。**不足を埋める作業（本 task）は未着手で、NF07 を画面で開く前に、埋めるか、不足を署名者へ示して扱いを決める必要がある（担当・時期は未決。統括の提案（2026-11-29。Privacy Owner と D-02 owner の確認は未取得）が `deploy-runbook.md` §1.7 B にある）。**
 
 - [x] **0.5 developer gate evidence validator**
   - **Objective**: 承認証跡・外部gate・policy coverageの欠落を、実装側が推測で埋めずに再現可能なhard stopへする。
   - **Implementation**: `gate-evidence-validator.ps1` は `DEV_0_D0` と `FULL_FEATURE_PRODUCTION` を分離し、development decisionの必須境界、78件を含むpolicy unknown、plan/task/Review provenance、専用worktreeとremote Headをread-onlyで検証する。承認値・法的結論・独立Review verdictは生成しない。
   - **Test requirements**: DEV decision fixtureでexit code 0、`DEV_ONLY_AUTHORIZED_REQUIRES_INDEPENDENT_REVIEW`、DEV scopeのみ許可、F1-M/本番処分/provider/PR許可falseを確認する。Full evidence欠落とDEV evidence欠落はexit code 2、`HARD_STOP`、providerCallCount=0、writeCount=0を確認する。
-  - **Demo**: `pwsh -NoProfile -File .\tools\privacy-retention-dsar\gate-evidence-validator-test.ps1` が `gate-evidence-validator: DEV_ONLY_AUTHORIZED fixture PASS` を出力する。
+  - **Demo**: `pwsh -NoProfile -File .\tools\privacy-retention-dsar\gate-evidence-validator-test.ps1` が `gate-evidence-validator-test: validator behaviour checks PASS …` を出力する（検査器の挙動の試験の通過で、この repo が DEV gate を通過したことではない。`DEV_ONLY_AUTHORIZED` は stub の coverage と一時の git repo を使う fixture の結果）。出力の最後の行がこの repo の状態で、2026-11-28 時点は `THIS REPOSITORY: STRUCTURAL_COVERAGE_NOT_CLOSED (DEV gate HARD_STOP)`（`pii-inventory.md` に無い表 90・`source-coverage.md` に mapping の無い表 101。件数は実行のたびに出力から読む）。
 
 ## D0. read-only dry-run（今回の完了範囲）
 
@@ -85,7 +86,7 @@ Full Feature / Production Gateは `BLOCKED` のままであり、F1-M、実PII�
 
 ### 変更記録
 
-- **日付**: 2026-11-14。依頼者の「第3波決定」Q-1（段階化）と Q-8（署名前実装）。B-NF07-1 / B-NF07-2（2026-11-13）と Q-7（F1 DDL 承認）を前提とする。決定記録の所在は control repo `ses-claude-control-20261112-r1/reports/launch-decisions-20261113.md`（本repo外）。
+- **日付**: 2026-11-14。依頼者の「第3波決定」Q-1（段階化）と Q-8（署名前実装）。B-NF07-1 / B-NF07-2（2026-11-13）と Q-7（F1 DDL 承認）を前提とする。決定の記録は本repo外にある。
 - **変更前**: 見出し「F1〜M（DG-07完了まで実装禁止）」と、各行の「…がPASSになるまで着手しない」。
 - **変更後**: 実装着手は署名を待たない。条件は (1) 法的な値はUNKNOWNのまま（コード・migration・設定の既定値に保持期間等を書かない）、(2) `privacy.retention.enabled` / `privacy.dsar.enabled` は既定OFF、(3) 未知（決定ID欠落、policy UNKNOWN、provider未登録、journal不達、trust anchor不明）は一律拒否。本番開放（flag ON、実PIIの処理、処分、DSAR成果物の交付、外部送信）の停止条件は変えず、各行の「本番開放条件」として残す。
 - **範囲**: 第1期は F1・PERM・F2・A1（hold開始）・A2（半手動）。B1 自動処分と B2 recovery は着手も署名後（Q-1）。Q-8 は B1/B2 を前倒しする許可ではない。

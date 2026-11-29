@@ -16,6 +16,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -24,6 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>image名が各test classで決まっていると、本番の版（MySQL 8.4 LTS）へ切り替えたときに一部のclassだけが
  * 旧版のまま残り、CIが「8.4で通った」と誤って示す。そのため、test source（{@link MySqlImageSourceScanner} の構造検査）、
  * CIのworkflow・script・pom（上書きと既定以外のimage）、offline simulation の3か所で再混入を止める。
+ *
+ * <p>既定imageは digest で固定する（利用者の決定 2026-11-28）。Docker Hub の tag {@code 8.4.13} が 2026-11-24 に 8.4.13.1 の
+ * build へ付け替えられ、tag だけで指定していた CI の MySQL shard と、digest で固定していた backup の結合試験が別の build で
+ * 走っていたため。既定値・backup の結合試験の compose・offline simulation が同じ digest を指すことと、CI が使う file に
+ * tag だけの参照や別の digest が無いことを確かめる。
  */
 class MySqlTestImagesTest {
 
@@ -34,7 +40,7 @@ class MySqlTestImagesTest {
 
     /**
      * CI の backup-integration job が起動する source/target の MySQL（実 PITR）。backup tool の MySQL 8.4 対応（RB-W）で
-     * 既定 image と同じ 8.4.13 にしたため、例外なく既定 image を求める（以前は 8.0.36 の例外があった）。
+     * 既定 image と同じ 8.4.13 にしたため、例外なく既定 image（同じ digest）を求める（以前は 8.0.36 の例外があった）。
      */
     private static final Path BACKUP_INTEGRATION_COMPOSE = Path.of("ops/backup/tests/docker-compose.integration.yml");
 
@@ -47,10 +53,19 @@ class MySqlTestImagesTest {
             Pattern.compile(MySqlTestImages.IMAGE_ENV + "\\s*="),
             Pattern.compile("SetEnvironmentVariable\\s*\\(\\s*[\"']" + MySqlTestImages.IMAGE_ENV));
 
-    /** workflow・script内のMySQL image参照（{@code jdbc:mysql:} などは対象外）。group 1 がtag。 */
-    private static final Pattern IMAGE_IN_TEXT =
-            Pattern.compile("(?<![\\w./:@-])(?:docker\\.io/)?(?:library/)?mysql:([0-9A-Za-z][\\w.-]*)");
+    /**
+     * workflow・script内のMySQL image参照（{@code jdbc:mysql:} などは対象外）。group 1 がtag、group 2 が tag の後ろの digest
+     * （{@code sha256:} から。無ければ null）。
+     */
+    private static final Pattern IMAGE_IN_TEXT = Pattern.compile(
+            "(?<![\\w./:@-])(?:docker\\.io/)?(?:library/)?mysql:([0-9A-Za-z][\\w.-]*)(?:@(sha256:[0-9a-f]+))?");
+    /** tag を付けずに digest だけで指定したMySQL image参照。group 1 が digest（{@code sha256:} から）。 */
+    private static final Pattern DIGEST_IMAGE_IN_TEXT =
+            Pattern.compile("(?<![\\w./:@-])(?:docker\\.io/)?(?:library/)?mysql@(sha256:[0-9a-f]+)");
     private static final Pattern REMOVED_OPTION = Pattern.compile("--default[-_]authentication[-_]plugin");
+    /** 検出の試験で image 参照を組み立てる時の repository 名（既定imageから取る）。 */
+    private static final String IMAGE_REPOSITORY =
+            MySqlTestImages.DEFAULT_IMAGE.substring(0, MySqlTestImages.DEFAULT_IMAGE.indexOf('@'));
 
     // ---- test source の構造検査 ----
 
@@ -140,15 +155,41 @@ class MySqlTestImagesTest {
     // ---- 既定値と解決順 ----
 
     @Test
-    void 既定imageは本番と同じMySQL_8_4系の固定tagである() throws IOException {
-        assertTrue(MySqlTestImages.DEFAULT_IMAGE.matches("^mysql:8\\.4\\.\\d+$"),
-                "既定imageは 8.4 LTS のpatch版まで固定したtagにしてください: " + MySqlTestImages.DEFAULT_IMAGE);
+    void 既定imageは本番と同じMySQL_8_4系の版をdigestで固定する() throws IOException {
+        assertTrue(MySqlTestImages.DEFAULT_VERSION.matches("^8\\.4\\.\\d+$"),
+                "既定imageの版は 8.4 LTS の patch 版まで書いてください: " + MySqlTestImages.DEFAULT_VERSION);
+        // tag だけの指定は上流の付け替えで別の build になる（2026-11-24 に Docker Hub の 8.4.13 が 8.4.13.1 の build へ付け替えられた）
+        assertTrue(MySqlTestImages.DEFAULT_IMAGE.matches("^mysql@sha256:[0-9a-f]{64}$"),
+                "既定imageは digest で固定してください（tag だけの指定は不可）: " + MySqlTestImages.DEFAULT_IMAGE);
+        assertTrue(MySqlTestImages.DEFAULT_DIGEST.matches("^sha256:[0-9a-f]{64}$"), MySqlTestImages.DEFAULT_DIGEST);
+        assertTrue(MySqlTestImages.DEFAULT_IMAGE.endsWith("@" + MySqlTestImages.DEFAULT_DIGEST), MySqlTestImages.DEFAULT_IMAGE);
+        assertTrue(MySqlTestImages.DEFAULT_IMAGE_WITH_TAG.matches("^mysql:" + Pattern.quote(MySqlTestImages.DEFAULT_VERSION)
+                        + "@" + Pattern.quote(MySqlTestImages.DEFAULT_DIGEST) + "$"),
+                "Docker・compose 用の表記は 版の tag と同じ digest の両方を持つこと: " + MySqlTestImages.DEFAULT_IMAGE_WITH_TAG);
         // CIの証拠stepは sed でこの1行を読む。
         List<String> definitions = Files.readAllLines(IMAGES_SOURCE, StandardCharsets.UTF_8).stream()
                 .filter(line -> line.contains("DEFAULT_IMAGE = \""))
                 .toList();
         assertEquals(1, definitions.size(), "DEFAULT_IMAGE の定義行はちょうど1行にしてください: " + definitions);
         assertTrue(definitions.get(0).contains("\"" + MySqlTestImages.DEFAULT_IMAGE + "\""), definitions.get(0));
+    }
+
+    /**
+     * 既定値を tag 無しの {@code mysql@sha256:…} にしている理由を固定する: Testcontainers 1.20.6 の {@code DockerImageName} は tag と
+     * digest の両方を付けた表記を不正な image 名として拒否する。Docker 無しで確かめる（{@code MySQLContainer(String)} が起動の前に
+     * 行う検査と同じ）。Testcontainers が両方を受けるようになってこの試験が落ちたら、既定値を両方を付けた表記へ替えられる。
+     */
+    @Test
+    void 既定imageの表記はTestcontainersの検査を通りtagとdigestの両方を付けた表記は通らない() {
+        MySqlTestImages.assertUsableByTestcontainers(MySqlTestImages.DEFAULT_IMAGE);
+        // 上書きで使う tag だけの表記も通る
+        String tagOnly = MySqlTestImages.DEFAULT_IMAGE_WITH_TAG.substring(0, MySqlTestImages.DEFAULT_IMAGE_WITH_TAG.indexOf('@'));
+        MySqlTestImages.assertUsableByTestcontainers(tagOnly);
+        assertThrows(IllegalArgumentException.class,
+                () -> MySqlTestImages.assertUsableByTestcontainers(MySqlTestImages.DEFAULT_IMAGE_WITH_TAG));
+        // mysql 以外の repository は互換性の検査で拒否される（上書きの値の制約）
+        assertThrows(IllegalStateException.class,
+                () -> MySqlTestImages.assertUsableByTestcontainers("registry.invalid/db:1"));
     }
 
     @Test
@@ -208,8 +249,12 @@ class MySqlTestImagesTest {
         assertTrue(step.contains(IMAGES_SOURCE.toString().replace('\\', '/')),
                 "証拠stepは既定imageを MySqlTestImages から読むこと");
         assertTrue(step.contains("docker image inspect"), "証拠stepは既定imageのdigestを記録すること");
+        assertTrue(step.contains("RepoDigests"), "証拠stepは pull した image の digest を既定の digest と比べること");
+        assertTrue(step.contains("--digests"), "証拠stepは他のMySQL imageを digest 付きで列挙すること（digest で pull した image は tag を持たない）");
         assertTrue(step.contains("exit 1"), "証拠stepは既定以外のimageがあれば失敗すること");
         assertFalse(step.contains("|| true"), "証拠stepは失敗を握りつぶさないこと");
+        assertFalse(step.contains(MySqlTestImages.DEFAULT_DIGEST),
+                "証拠stepに digest を書かない（期待する digest は MySqlTestImages から読む。定義は1か所）");
     }
 
     @Test
@@ -243,23 +288,37 @@ class MySqlTestImagesTest {
 
     @Test
     void CIが使うfileは既定以外のMySQL_imageを使わない() throws IOException {
-        String defaultTag = defaultTag();
         List<String> offenders = new ArrayList<>();
         for (Path file : ciFiles()) {
-            String text = read(file);
-            Matcher matcher = IMAGE_IN_TEXT.matcher(text);
-            while (matcher.find()) {
-                if (!matcher.group(1).equals(defaultTag)) {
-                    offenders.add(file + ":" + line(text, matcher.start()) + ": " + matcher.group());
-                }
+            for (String violation : nonDefaultImages(read(file))) {
+                offenders.add(file + ":" + violation);
             }
         }
         assertTrue(offenders.isEmpty(),
-                "CIのworkflow・script・backup-integration の compose で既定以外のMySQL imageを使っています: " + offenders);
+                "CIのworkflow・script・backup-integration の compose で既定以外のMySQL image（違う tag・違う digest・"
+                        + "digest の無い tag だけの参照）を使っています: " + offenders);
     }
 
     @Test
-    void backup_integrationのsourceとtargetは既定imageをdigest固定で使う() throws IOException {
+    void 既定以外のimageの検出は違うtagと違うdigestとdigestの無い参照を拾いcommentの中のtagだけの記述は拾わない() {
+        String version = MySqlTestImages.DEFAULT_VERSION;
+        String digest = MySqlTestImages.DEFAULT_DIGEST;
+        String otherDigest = "sha256:" + "0".repeat(64);
+        assertEquals(List.of(), nonDefaultImages("  image: " + MySqlTestImages.DEFAULT_IMAGE_WITH_TAG + "\n"));
+        assertEquals(List.of(), nonDefaultImages("docker pull " + MySqlTestImages.DEFAULT_IMAGE + "\n"));
+        assertEquals(List.of(), nonDefaultImages("#   tag API（library/" + image(version, null) + "）で確認した値\n"));
+        assertEquals(1, nonDefaultImages("  image: " + image("8.0.36", digest) + "\n").size(), "違う tag");
+        assertEquals(1, nonDefaultImages("  image: " + image(version, otherDigest) + "\n").size(), "違う digest");
+        assertEquals(1, nonDefaultImages("docker pull " + image(version, null) + "\n").size(), "digest の無い tag だけの参照");
+        assertEquals(1, nonDefaultImages("  image: " + image(version, null) + "  # 8.4 LTS\n").size(),
+                "行末の comment は除いて判定する");
+        assertEquals(1, nonDefaultImages("docker pull " + imageByDigest(otherDigest) + "\n").size(), "違う digest（tag 無し）");
+        assertEquals(1, nonDefaultImages("# " + image("8.0.36", null) + " は使わない\n").size(),
+                "comment の中でも違う tag は拾う（例外の要否の判定に使う）");
+    }
+
+    @Test
+    void backup_integrationのsourceとtargetは既定imageと同じdigestで固定する() throws IOException {
         assertTrue(ciFiles().contains(BACKUP_INTEGRATION_COMPOSE),
                 "backup-integration の compose を既定以外のimageの検査対象に含めてください");
         String compose = read(BACKUP_INTEGRATION_COMPOSE);
@@ -270,9 +329,9 @@ class MySqlTestImagesTest {
         // source と target は同じ anchor（x-mysql-common）から image を受け取る
         assertFalse(images.isEmpty(), "backup-integration の MySQL image（source/target）が見つかりません");
         for (String image : images) {
-            assertTrue(image.matches("^image:\\s*" + Pattern.quote(MySqlTestImages.DEFAULT_IMAGE) + "@sha256:[0-9a-f]{64}$"),
-                    "backup-integration の MySQL は既定image（" + MySqlTestImages.DEFAULT_IMAGE + "）を digest 固定で使ってください: "
-                            + image);
+            // 実 MySQL の試験の既定値と backup の結合試験が同じ build で走るよう、2か所の digest を1つに結び付ける
+            assertEquals("image: " + MySqlTestImages.DEFAULT_IMAGE_WITH_TAG, image,
+                    "backup-integration の MySQL は既定image（" + MySqlTestImages.DEFAULT_VERSION + "）と同じ digest で固定してください");
         }
     }
 
@@ -289,13 +348,13 @@ class MySqlTestImagesTest {
     @Test
     void offline_simulationも同じ既定imageを使い8_4で削除された起動optionを渡さない() throws IOException {
         String compose = read(Path.of("infra/ecs/offline/docker-compose.yml"));
-        assertTrue(compose.contains("image: ${SES_OFFLINE_MYSQL_IMAGE:-" + MySqlTestImages.DEFAULT_IMAGE + "}"),
-                "offline simulationのMySQL既定imageがtestの既定値と食い違っています");
+        assertTrue(compose.contains("image: ${SES_OFFLINE_MYSQL_IMAGE:-" + MySqlTestImages.DEFAULT_IMAGE_WITH_TAG + "}"),
+                "offline simulationのMySQL既定imageがtestの既定値（同じ digest）と食い違っています");
         assertFalse(passesRemovedOption(compose),
                 "--default-authentication-plugin は MySQL 8.4 で削除されたため指定できません");
 
         String simulation = read(Path.of("infra/ecs/offline/verify-offline-sim.ps1"));
-        assertTrue(simulation.contains("'" + MySqlTestImages.DEFAULT_IMAGE + "'"),
+        assertTrue(simulation.contains("'" + MySqlTestImages.DEFAULT_IMAGE_WITH_TAG + "'"),
                 "verify-offline-sim.ps1 の補助imageがcomposeの既定値と食い違っています");
     }
 
@@ -343,7 +402,46 @@ class MySqlTestImagesTest {
     }
 
     private static String defaultTag() {
-        return MySqlTestImages.DEFAULT_IMAGE.substring(MySqlTestImages.DEFAULT_IMAGE.indexOf(':') + 1);
+        return MySqlTestImages.DEFAULT_VERSION;
+    }
+
+    /**
+     * text の中の、既定と違うMySQL image参照を「行番号: 参照」で返す。違う tag・違う digest に加え、comment（{@code #} から行末）の
+     * 外にある digest の無い tag だけの参照も拾う（tag は上流で付け替えられるため、tag だけでは build が決まらない）。comment の中の
+     * 既定の tag だけの記述（説明文）は拾わない。
+     */
+    private static List<String> nonDefaultImages(String text) {
+        List<String> found = new ArrayList<>();
+        String[] lines = text.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            int codeLength = line.replaceFirst("(^|\\s)#.*$", "").length();
+            Matcher tagged = IMAGE_IN_TEXT.matcher(line);
+            while (tagged.find()) {
+                boolean otherTag = !tagged.group(1).equals(MySqlTestImages.DEFAULT_VERSION);
+                boolean otherDigest = tagged.group(2) != null && !tagged.group(2).equals(MySqlTestImages.DEFAULT_DIGEST);
+                boolean floating = tagged.group(2) == null && tagged.start() < codeLength;
+                if (otherTag || otherDigest || floating) {
+                    found.add((i + 1) + ": " + tagged.group());
+                }
+            }
+            Matcher byDigest = DIGEST_IMAGE_IN_TEXT.matcher(line);
+            while (byDigest.find()) {
+                if (!byDigest.group(1).equals(MySqlTestImages.DEFAULT_DIGEST)) {
+                    found.add((i + 1) + ": " + byDigest.group());
+                }
+            }
+        }
+        return found;
+    }
+
+    /** 検出の試験用のimage参照（本classの文字列literalが検査対象にならないよう、名前と区切りを分けて組み立てる）。 */
+    private static String image(String tag, String digest) {
+        return String.join(":", IMAGE_REPOSITORY, tag) + (digest == null ? "" : "@" + digest);
+    }
+
+    private static String imageByDigest(String digest) {
+        return String.join("@", IMAGE_REPOSITORY, digest);
     }
 
     /** CIが実行するworkflow・script・pom と、backup-integration job が起動する MySQL の compose。 */

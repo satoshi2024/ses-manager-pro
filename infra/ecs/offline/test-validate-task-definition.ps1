@@ -289,6 +289,86 @@ try {
   Case 'SMTP_PASSWORD in environment' $Initial 'names that look like secrets must come from the secret store' {
     $td = New-Initial; Set-Env (App $td) 'SMTP_PASSWORD' 'plain-text'; $td }
 
+  # ---- INTEGRATION_HUB_BOUND_TENANT_ID (deploy-runbook 1.0 and SRE-10: the same value from the first start on)
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID given at the first start' $Initial 'PASS' {
+    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'default'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID other than OIDC_TENANT_ID (not compared)' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'tenant-a'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing in the template' @() 'operational settings missing \(deploy-runbook 1.0\): INTEGRATION_HUB_BOUND_TENANT_ID' {
+    $td = Read-Template; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing at the first start' $Initial 'operational settings missing \(deploy-runbook 1.0\): INTEGRATION_HUB_BOUND_TENANT_ID' {
+    $td = New-Initial; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing after bootstrap (steady)' $SteadyOn 'operational settings missing \(deploy-runbook 1.0\): INTEGRATION_HUB_BOUND_TENANT_ID' {
+    $td = New-Steady 'true'; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID empty at the first start' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
+    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ''; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID blank after bootstrap (steady)' $SteadyOn 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' '  '; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID with a leading space' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
+    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ' default'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID with a trailing space' $SteadyOn 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'default '; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID with a trailing line feed' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
+    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' "default`n"; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID of 101 characters' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
+    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ('a' * 101); $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID starting with a dot' $SteadyOn 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' '.default'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID of 100 allowed characters' $Initial 'PASS' {
+    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ('A0._:-' + ('z' * 94)); $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID in the environment SPRING_APPLICATION_JSON' $SteadyOn 'SPRING_APPLICATION_JSON sets guarded properties' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"INTEGRATION_HUB_BOUND_TENANT_ID":"tenant-x"}'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID placeholder left' $Initial 'placeholders left: ses-manager environment:INTEGRATION_HUB_BOUND_TENANT_ID' {
+    $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'TENANT_PLACEHOLDER'; $td }
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID from the secret store' $SteadyOn 'settings checked by value must be in environment' {
+    $td = New-Steady 'true'; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; Add-Secret (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
+  Case 'integration_hub_bound_tenant_id in lower case' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
+    $td = New-Initial; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; Set-Env (App $td) 'integration_hub_bound_tenant_id' 'default'; $td }
+  Case 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID (canonical name)' $SteadyOn 'the NF05 deployment tenant must be given only as INTEGRATION_HUB_BOUND_TENANT_ID' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID' 'tenant-a'; $td }
+
+  # ---- accepted MFA claim values OIDC_ACCEPTED_MFA_AMR / OIDC_ACCEPTED_MFA_ACR (both optional; deploy-runbook 1.0)
+  Case 'OIDC_ACCEPTED_MFA_AMR and OIDC_ACCEPTED_MFA_ACR given' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; $app = App $td
+    Set-Env $app 'OIDC_ACCEPTED_MFA_AMR' 'mfa, hwk'
+    Set-Env $app 'OIDC_ACCEPTED_MFA_ACR' 'http://schemas.openid.net/pape/policies/2007/06/multi-factor'; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR empty with OIDC_ACCEPTED_MFA_ACR given' $Initial 'PASS' {
+    $td = New-Initial; $app = App $td; Set-Env $app 'OIDC_ACCEPTED_MFA_AMR' ''; Set-Env $app 'OIDC_ACCEPTED_MFA_ACR' 'urn:example:acr:mfa'; $td }
+  Case 'OIDC_ACCEPTED_MFA_ACR empty with the default amr values' $Initial 'PASS' {
+    $td = New-Initial; Set-Env (App $td) 'OIDC_ACCEPTED_MFA_ACR' ''; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR empty without OIDC_ACCEPTED_MFA_ACR' $Initial 'OIDC_ACCEPTED_MFA_AMR is empty and OIDC_ACCEPTED_MFA_ACR gives no value' {
+    $td = New-Initial; Set-Env (App $td) 'OIDC_ACCEPTED_MFA_AMR' ''; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR and OIDC_ACCEPTED_MFA_ACR both empty' $SteadyOn 'OIDC_ACCEPTED_MFA_AMR is empty and OIDC_ACCEPTED_MFA_ACR gives no value' {
+    $td = New-Steady 'true'; $app = App $td; Set-Env $app 'OIDC_ACCEPTED_MFA_AMR' ''; Set-Env $app 'OIDC_ACCEPTED_MFA_ACR' ' '; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR with commas and spaces only' $Initial 'OIDC_ACCEPTED_MFA_AMR is empty and OIDC_ACCEPTED_MFA_ACR gives no value' {
+    $td = New-Initial; Set-Env (App $td) 'OIDC_ACCEPTED_MFA_AMR' ' , '; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR from the secret store' $Initial 'settings checked by value must be in environment' {
+    $td = New-Initial; Add-Secret (App $td) 'OIDC_ACCEPTED_MFA_AMR'; $td }
+  Case 'OIDC_ACCEPTED_MFA_ACR from the secret store' $SteadyOn 'settings checked by value must be in environment' {
+    $td = New-Steady 'true'; Add-Secret (App $td) 'OIDC_ACCEPTED_MFA_ACR'; $td }
+  Case 'oidc_accepted_mfa_acr in lower case' $Initial 'the accepted MFA claim values must be spelt exactly' {
+    $td = New-Initial; $app = App $td; Set-Env $app 'OIDC_ACCEPTED_MFA_AMR' ''; Set-Env $app 'oidc_accepted_mfa_acr' 'urn:example:acr:mfa'; $td }
+  Case 'APP_SECURITY_OIDC_ACCEPTED_MFA_AMR (canonical name)' $Initial 'guarded property trees must use the short names' {
+    $td = New-Initial; Set-Env (App $td) 'APP_SECURITY_OIDC_ACCEPTED_MFA_AMR' 'pwd'; $td }
+  Case 'APP_SECURITY_OIDC_ACCEPTEDMFAACR (canonical name)' $SteadyOn 'guarded property trees must use the short names' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'APP_SECURITY_OIDC_ACCEPTEDMFAACR' 'urn:example:acr:any'; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR in the environment SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
+    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"OIDC_ACCEPTED_MFA_AMR":"pwd"}'; $td }
+  Case 'OIDC_ACCEPTED_MFA_ACR in the environment SPRING_APPLICATION_JSON' $SteadyOn 'SPRING_APPLICATION_JSON sets guarded properties' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"OIDC_ACCEPTED_MFA_ACR":"urn:example:acr:any"}'; $td }
+  foreach ($refusedAmr in @('pwd', 'pin', 'kba', 'user', 'rba', 'geo', 'wia')) {
+    Case "OIDC_ACCEPTED_MFA_AMR with $refusedAmr" $Initial 'OIDC_ACCEPTED_MFA_AMR holds a value that does not mean multi-factor' {
+      $td = New-Initial; Set-Env (App $td) 'OIDC_ACCEPTED_MFA_AMR' "mfa,$refusedAmr"; $td }
+  }
+  Case 'OIDC_ACCEPTED_MFA_AMR with PWD (upper case and spaces)' $SteadyOn 'OIDC_ACCEPTED_MFA_AMR holds a value that does not mean multi-factor' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'OIDC_ACCEPTED_MFA_AMR' ' PWD , mfa'; $td }
+  Case 'OIDC_ACCEPTED_MFA_ACR with 0' $Initial 'OIDC_ACCEPTED_MFA_ACR holds a value that does not mean multi-factor' {
+    $td = New-Initial; Set-Env (App $td) 'OIDC_ACCEPTED_MFA_ACR' 'urn:example:acr:mfa, 0'; $td }
+  Case 'OIDC_ACCEPTED_MFA_AMR with every value that can mean multi-factor, OIDC_ACCEPTED_MFA_ACR other than 0' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; $app = App $td
+    Set-Env $app 'OIDC_ACCEPTED_MFA_AMR' 'mfa,otp,fido,fido2,hwk,swk,sms'
+    Set-Env $app 'OIDC_ACCEPTED_MFA_ACR' '1,00,urn:example:acr:0,pwd'; $td }
+
   # ---- backup write quiesce (RB-QUIESCE BWQ-007; deploy-runbook 1.0 rows 31-41, backup-write-quiesce design 12.3)
   Case 'actual, backup quiesce emergency stop with a change ticket' $SteadyOn 'PASS' {
     $td = New-Steady 'true'; Set-Env (App $td) 'BACKUP_QUIESCE_ENABLED' 'false'; Set-Env (App $td) 'BACKUP_QUIESCE_DISABLED_TICKET' 'CHG-1234'; $td }
@@ -391,6 +471,34 @@ try {
     $td = New-Steady 'true'; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/config/trust'; $td }
   Case 'privacy-trust mounted at /app (A2 N1)' $Initial 'privacy-trust must not mount at /, /app, /app/config' {
     $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app'; $td }
+  # recheck fe-e-code P3-1: the remaining spellings and entrances of the same hole
+  Case 'privacy-trust mounted at /' $Initial 'must mount privacy-trust read-only at an absolute path' {
+    $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/'; $td }
+  Case 'privacy-trust mounted at /app/config/ (trailing slash)' $SteadyOn 'privacy-trust must not mount at /, /app, /app/config' {
+    $td = New-Steady 'true'; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/config/'; $td }
+  Case 'privacy-trust mounted under /app/uploads' $Initial 'privacy-trust must not mount at /, /app, /app/config' {
+    $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/uploads/trust'; $td }
+  Case 'privacy-trust mounted at /app//config (double slash)' $Initial 'containerPath must be an absolute path in normal form' {
+    $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app//config'; $td }
+  Case 'privacy-trust mounted at /app/./config (dot segment)' $SteadyOn 'containerPath must be an absolute path in normal form' {
+    $td = New-Steady 'true'; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/./config'; $td }
+  Case 'privacy-trust mounted at /app/privacy-trust/../config (parent segment)' $Initial 'containerPath must be an absolute path in normal form' {
+    $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/privacy-trust/../config'; $td }
+  Case 'tmp volume mounted at /app/config (not only privacy-trust)' $Initial 'ses-manager mount tmp must not mount at /, /app or /app/config' {
+    $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'tmp' })[0]).containerPath = '/app/config'; $td }
+  Case 'extra volume mounted under /app/config' $SteadyOn 'ses-manager mount extra must not mount at /, /app or /app/config' {
+    $td = New-Steady 'true'; $app = App $td
+    Set-Prop $td 'volumes' (@($td.volumes) + [pscustomobject]@{ name = 'extra' })
+    Set-Prop $app 'mountPoints' (@($app.mountPoints) + [pscustomobject]@{ sourceVolume = 'extra'; containerPath = '/app/config/extra'; readOnly = $true }); $td }
+  Case 'ses-manager workingDirectory override' $Initial 'ses-manager must keep the image working directory' {
+    $td = New-Initial; Set-Prop (App $td) 'workingDirectory' '/app/privacy-trust'; $td }
+  # recheck fe-e-code P3-3: names that hit only the wildcard of Test-LegacyKey (not in either array), in both phases
+  Case 'FEATURE_NF99_ENABLED (wildcard only)' $Initial 'legacy feature switches and moved approval settings must not be set in any phase' {
+    $td = New-Initial; Set-Env (App $td) 'FEATURE_NF99_ENABLED' 'true'; $td }
+  Case 'APP_FEATURES_NF05_INBOUND_ENABLED (wildcard only)' $SteadyOn 'legacy feature switches and moved approval settings must not be set in any phase' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'APP_FEATURES_NF05_INBOUND_ENABLED' 'false'; $td }
+  Case 'FEATURE_NF07_RETENTION_ENABLED from the secret store (wildcard only)' $Initial 'legacy feature switches and moved approval settings must not be set in any phase' {
+    $td = New-Initial; Add-Secret (App $td) 'FEATURE_NF07_RETENTION_ENABLED'; $td }
 
   # ---- negative cases kept from earlier rounds
   Case 'profile prod,dev' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {

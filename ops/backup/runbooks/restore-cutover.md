@@ -187,10 +187,14 @@ DB を復旧点の DB に替えたのに pointer が旧版のまま、または 
 
 復元した DB の開放状態（`t_feature_enablement_state`）・署名と組（`t_feature_sign_off`・`t_feature_sign_off_bundle`）・設定（`t_feature_enablement_setting`）・履歴（`t_feature_enablement_event`）は復旧点の時点に戻る。復旧点より後・障害の前に取り消された署名や、手動・自動で閉鎖された開放単位は、そのまま起動すると「開」に戻るため、次の 1〜3 の順で全閉・外部ログとの照合・再開放を行う（設計は `.kiro/specs/feature-enablement-console/design.md` §13.1）。
 
+- **この手順の staging での演習（FE-E04）は go-live の前提である（2026-11-28 利用者決定。未取得）**: 初回配備の前に、DBA・SRE が staging で 1 回復元し、1 件以上の開放単位を開いた状態から 1〜3 を通して記録する（`deploy-runbook.md` §1.7 A の「機能の開放の go-live 前の確認」）。手元の環境や CI の結果は、この演習の代わりにならない。
+- **画面の操作ができる主体**: 2 の (a) の再取消しと 3 の開き直しは、prod では IdP が MFA を保証した OIDC の session でログインした有効な管理者（NF07 は `privacy-admin`）だけが行える。break-glass・bootstrap・local の form login の session では行えない（機構の正本は `feature-enablement-console/design.md` §11.2）。
+
 1. **最初の app の起動は `FEATURE_ENABLEMENT_ALLOWED=false` で行い、全ての開放単位を閉じる**。
    - cutover と DB・uploads pointer の対の確認（§4.5.1 の 7）を終えた後の最初の app の起動は、task definition に `FEATURE_ENABLEMENT_ALLOWED=false` を設定して行う（`validate-task-definition.ps1 -Mode Actual -Phase Steady` も `false` を受け付ける）。
    - 起動時の評価（`FeatureEnablementStartupEvaluator`）が開いていた（`OPEN` / `OPEN_PENDING_RESTART`）開放単位を全て `AUTO_CLOSED`（理由 `MASTER_SWITCH_CLOSED`）にし（元から閉じていた単位は閉のまま保つ）、未決の申請（`PENDING`）を全て `CANCELLED` にする。起動 log に ERROR `errorCode=FEATURE_ENABLEMENT_MASTER_CLOSED` が出、gauge `ses_feature_enablement_master_allowed` が `0` になる。
-   - NF05 も起動の前の読取り（`IntegrationHubEnablementEnvironmentPostProcessor`）が総スイッチの `false` で両方向を閉じ（`MASTER_SWITCH_CLOSED`）、outbound の起動 barrier（`IntegrationHubOutboundStartupBarrier`）が `m_system_config` の `integration.hub.outbound.runtime.v1` を `v1|OFF|0|<指紋>` に書き直すため、次に開き直す起動では未送信の配信が隔離（`STARTUP_REVALIDATION_REQUIRED`）される。
+   - **この閉鎖を DB に書けなかった開放単位**（DB の障害・backup の静止・監査の失敗等）は、その instance の memory の上でだけ閉じ（自動閉鎖の書込み待ち）、WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING`（`reason=MASTER_SWITCH_CLOSED`）を出して定期の評価（既定 5 分ごと。`APP_SCHEDULING_ENABLED=true` の時だけ動く）が書込みを再試行する。この間、DB の行は `OPEN` / `OPEN_PENDING_RESTART` のまま残る。**その状態で `true` に戻して再起動すると、DB の値のまま、承認なしに開く**。3 の最初の確認を省かない。
+   - NF05 も起動の前の読取り（`IntegrationHubEnablementBootResolver`）が総スイッチの `false` で両方向を閉じ（`MASTER_SWITCH_CLOSED`）、outbound の起動 barrier（`IntegrationHubOutboundStartupBarrier`）が `m_system_config` の `integration.hub.outbound.runtime.v1` を `v1|OFF|0|<指紋>` に書き直すため、次に開き直す起動では未送信の配信が隔離（`STARTUP_REVALIDATION_REQUIRED`）される。
    - 総スイッチが `false` の間、画面「機能の開放」（`/feature-enablement`）での開放・設定変更の申請と承認は 409 で拒否されるが、一覧・履歴の閲覧と、署名・組の登録・確認・取消し（`REVOKED`）は使える。
 2. **復旧点より後の外部ログ（CloudWatch Logs）と照合し、取消しと閉鎖の理由を反映する**。
    - app は機能の開放の全ての遷移で構造化ログ `FEATURE_ENABLEMENT_EVENT`（単一行の `key=value` 形式: `tenant=<...> subjectType=<...> subjectKey=<...> subjectId=<...> eventType=<...> from=<...> to=<...> reason=<...> generation=<...> actorType=<...> actorUserId=<...> correlationId=<...>`）を標準出力へ出しており、DB とは独立に CloudWatch Logs（例: `/ecs/ses-manager-prod`。log group の保持期間は PITR で戻り得る binlog の保持期間以上にする。`deploy-runbook.md` §1.0・§1.7）に残る。
@@ -205,8 +209,17 @@ DB を復旧点の DB に替えたのに pointer が旧版のまま、または 
      - **(b) 復旧点より後に閉鎖された開放単位（`subjectType=FEATURE` で `eventType=CLOSED`（`to=MANUALLY_CLOSED`）または `eventType=AUTO_CLOSED`（`to=AUTO_CLOSED`））とその `reason=`（DB の `t_feature_enablement_event` 側では `reason_code` 列）**: 1 により開いていた開放単位は既に `AUTO_CLOSED(MASTER_SWITCH_CLOSED)`（元から閉じていた単位は閉のまま）になっているが、復旧点より後に閉鎖されていた開放単位と理由（`MANUAL_SECURITY_INCIDENT` 等の手動閉鎖理由、条件の不成立、署名の失効等）を一覧にし、その原因が解消していることを確かめるまで 3 で開き直さない。
      - **(c) 復旧点より後に承認・反映された設定変更（`subjectType=SETTING` で `eventType=CHANGED`、例: `subjectKey=nf02-customer-portal.visible-since`）**: 復旧点の値に戻っているため、3 の後に必要なら「設定」タブで改めて申請・承認する。
    - 照合した時刻範囲、抽出した事象の一覧、再取消しした署名・組の ID、確認者を change ticket と配備記録に残す。
-3. **`FEATURE_ENABLEMENT_ALLOWED=true` に戻して再起動し、必要な開放単位を二人で開き直す**。
-   - 2 の照合と再取消しが済んだら、task definition の `FEATURE_ENABLEMENT_ALLOWED` を `true` に戻して再起動する（`true` に戻しても自動では 1 件も開かない）。
+3. **DB の上で全ての開放単位が閉じていることを確かめてから、`FEATURE_ENABLEMENT_ALLOWED=true` に戻して再起動し、必要な開放単位を二人で開き直す**。
+   - **`true` に戻す前の確認（省かない）**: 1 の閉鎖が DB に書かれていることを、画面「機能の開放」の一覧（全ての開放単位が `CLOSED`・`AUTO_CLOSED`・`MANUALLY_CLOSED` のどれか）と次の SQL（DBA。読むだけ）の両方で確かめる。あわせて、直近の定期の評価の周期に WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING` が出ていないことを log で確かめる。
+     ```sql
+     SELECT feature_key, state, closed_reason, closed_at FROM t_feature_enablement_state
+      WHERE tenant_id = '<tenant>' AND state IN ('OPEN', 'OPEN_PENDING_RESTART');          -- 0 行であること
+     SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = '<tenant>' AND status = 'PENDING';   -- 0
+     SELECT config_value FROM m_system_config WHERE config_key = 'integration.hub.outbound.runtime.v1';
+     -- 行があれば 'v1|OFF|0|<指紋>'
+     ```
+   - **1 件でも `OPEN` / `OPEN_PENDING_RESTART` が残る、または `FEATURE_AUTO_CLOSE_PENDING` の WARN が続いている間は、`true` に戻さない**（総スイッチが `false` の間は、DB の行が `OPEN` のままでも実効値は閉じている。`true` に戻した起動は DB の行を見るため、`OPEN` のまま残った行は、その時の条件が成り立つ限り、承認なしに開いた状態へ戻る）。DB に書けない原因（DB の障害・backup の静止の保持・監査）を直し、定期の評価が `AUTO_CLOSED(MASTER_SWITCH_CLOSED)` を書いて WARN が止まり、上の SQL が 0 行になるのを待つ。`APP_SCHEDULING_ENABLED=false` で起動している場合は定期の評価が動かないため、`false` のまま再起動して起動時の評価に書き直させるか、画面で該当の開放単位を手動で閉じる（管理者 1 名。総スイッチが `false` でも閉じる操作はできる）。`deploy-runbook.md` §5.5.1 の「自動閉鎖の DB 書込み待ち」も参照する。
+   - 上の確認と 2 の照合・再取消しが済んだら、task definition の `FEATURE_ENABLEMENT_ALLOWED` を `true` に戻して再起動する（DB の上で全て閉じていれば、`true` に戻しても自動では 1 件も開かない）。
    - 原因の解消と条件の成立を確かめた開放単位だけを、画面「機能の開放」で申請者と別の承認者の二人で 1 件ずつ開き直す（NF05 を開く場合は承認の後に再起動し、起動の後に LB/WAF の `/external-api/**` の rule を合わせる。`deploy-runbook.md` §1.7 SRE-2）。
 
 ## 5. 判定早見表
