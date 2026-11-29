@@ -30,6 +30,7 @@ class ContainerWritablePathTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Path TEMPLATE = Path.of("infra", "ecs", "task-definition.prod.json");
     private static final Path APP_DOCKERFILE = Path.of("Dockerfile");
+    private static final Path CLAMAV = Path.of("infra", "ecs", "clamav");
 
     // ---- app の image
 
@@ -52,6 +53,84 @@ class ContainerWritablePathTest {
         assertThat(app.path("readonlyRootFilesystem").asBoolean()).isTrue();
         assertThat(bindMountPaths(app)).as("EFS でない書込み先は image が VOLUME で宣言し owner を付けた path だけ")
                 .isEqualTo(new TreeSet<>(volumes(instructions(Files.readString(APP_DOCKERFILE, StandardCharsets.UTF_8)))));
+    }
+
+    // ---- ClamAV の派生 image
+
+    @Test
+    void ClamAVの派生imageは4つの書込み先のownerを付けて非rootで動く() throws IOException {
+        List<String> instructions = instructions(Files.readString(CLAMAV.resolve("Dockerfile"), StandardCharsets.UTF_8));
+        Set<String> expected = new TreeSet<>(List.of("/var/lib/clamav", "/run/clamav", "/var/log/clamav", "/tmp"));
+
+        assertThat(new TreeSet<>(volumes(instructions))).isEqualTo(expected);
+        assertThat(writableProblems(instructions, "clamav:clamav", expected)).isEmpty();
+        assertThat(instructions).contains("USER clamav:clamav");
+        assertThat(bindMountPaths(container("clamav"))).as("雛形の書込み先と一致").isEqualTo(expected);
+        assertThat(container("clamav").path("user").isMissingNode()).isTrue();
+    }
+
+    /** base は digest で渡す（既定を置くなら digest 付き）。tag だけの既定は、上流の付け替えで別の build になる。 */
+    @Test
+    void ClamAVの派生imageのbaseはdigestで指定させる() throws IOException {
+        List<String> instructions = instructions(Files.readString(CLAMAV.resolve("Dockerfile"), StandardCharsets.UTF_8));
+
+        assertThat(instructions).contains("FROM ${CLAMAV_BASE}");
+        assertThat(instructions.stream().filter(line -> line.startsWith("ARG CLAMAV_BASE"))).singleElement()
+                .asString().matches("ARG CLAMAV_BASE(=\\S+@sha256:[0-9a-f]{64})?");
+    }
+
+    /**
+     * 公式 image の入口（{@code /init}）は root で動き {@code /run/lock} と {@code /var/lock} を作る（読取り専用の root では失敗する）うえ、
+     * 最後に {@code tail -f /dev/null} になるため、clamd が落ちても container が終わらず restartPolicy が働かない（2026-11-29 に
+     * clamav-docker の source で確認）。派生 image は自前の入口で clamd の終了を container の終了にする。
+     */
+    @Test
+    void ClamAVの派生imageの入口はclamdの終了をcontainerの終了にする() throws IOException {
+        List<String> instructions = instructions(Files.readString(CLAMAV.resolve("Dockerfile"), StandardCharsets.UTF_8));
+        String entrypoint = Files.readString(CLAMAV.resolve("ses-clamav-entrypoint.sh"), StandardCharsets.UTF_8);
+        List<String> code = entrypoint.lines().map(String::strip).filter(line -> !line.startsWith("#")).toList();
+
+        assertThat(instructions).contains("ENTRYPOINT [\"/usr/local/bin/ses-clamav-entrypoint.sh\"]");
+        assertThat(entrypoint).startsWith("#!/bin/sh\n").doesNotContain("\r");
+        assertThat(code).noneMatch(line -> line.contains("tail -f")).anyMatch(line -> line.contains("wait \"$clamd_pid\""))
+                .anyMatch(line -> line.startsWith("trap "));
+        // restartAttemptPeriod（60 秒）より早く終わると ECS は起こし直さないため、それより長く動いてから終わる
+        Matcher minimum = Pattern.compile("(?m)^min_run_seconds=(\\d+)$").matcher(entrypoint);
+        assertThat(minimum.find()).isTrue();
+        assertThat(Integer.parseInt(minimum.group(1)))
+                .isGreaterThan(container("clamav").path("restartPolicy").path("restartAttemptPeriod").asInt());
+        // 書込み先は 4 つの volume だけ（root filesystem は読取り専用）
+        for (String path : List.of("/var/lib/clamav", "/run/clamav", "/var/log/clamav", "/tmp")) {
+            assertThat(entrypoint).contains(path);
+        }
+    }
+
+    @Test
+    void ClamAVの設定はloopbackだけで受け書込み先をvolumeに置く() throws IOException {
+        List<String> clamd = settings("clamd.conf");
+        List<String> freshclam = settings("freshclam.conf");
+
+        assertThat(clamd).contains("TCPSocket 3310", "TCPAddr 127.0.0.1", "LocalSocket /run/clamav/clamd.sock",
+                "PidFile /run/clamav/clamd.pid", "TemporaryDirectory /tmp", "DatabaseDirectory /var/lib/clamav");
+        assertThat(clamd.stream().filter(line -> line.startsWith("TCPAddr"))).containsExactly("TCPAddr 127.0.0.1");
+        assertThat(freshclam).contains("DatabaseDirectory /var/lib/clamav", "PidFile /run/clamav/freshclam.pid",
+                "NotifyClamd /etc/clamav/clamd.conf");
+        assertThat(clamd).noneMatch(line -> line.startsWith("Example"));
+        assertThat(freshclam).noneMatch(line -> line.startsWith("Example"));
+        // health の command は雛形と同じ名前で、loopback の 127.0.0.1 へ送る（localhost の名前解決に頼らない）
+        String check = Files.readString(CLAMAV.resolve("clamdcheck.sh"), StandardCharsets.UTF_8);
+        assertThat(check).startsWith("#!/bin/sh\n").contains("127.0.0.1").contains("3310").contains("PONG").doesNotContain("\r");
+        assertThat(container("clamav").path("healthCheck").path("command").path(1).asText()).startsWith("clamdcheck.sh");
+    }
+
+    /** Windows の checkout（autocrlf）で build しても、設定と script が CRLF にならない。 */
+    @Test
+    void ClamAVの設定はcheckoutの環境によらずLFである() throws IOException {
+        assertThat(Files.readString(Path.of(".gitattributes"), StandardCharsets.UTF_8).lines().map(String::strip))
+                .contains("infra/ecs/clamav/*.conf text eol=lf", "*.sh text eol=lf", "Dockerfile text eol=lf");
+        for (String name : List.of("clamd.conf", "freshclam.conf")) {
+            assertThat(Files.readString(CLAMAV.resolve(name), StandardCharsets.UTF_8)).as(name).doesNotContain("\r");
+        }
     }
 
     // ---- 検査そのものが欠陥を拾うこと
@@ -160,6 +239,11 @@ class ContainerWritablePathTest {
             }
         }
         return instructions;
+    }
+
+    private static List<String> settings(String name) throws IOException {
+        return Files.readString(CLAMAV.resolve(name), StandardCharsets.UTF_8).lines()
+                .map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#")).toList();
     }
 
     /** 雛形の container の mount のうち、EFS でない（bind の）もので書ける path。 */

@@ -54,6 +54,17 @@ class EcsTaskDefinitionLimitsTest {
                 .contains("non-essential").contains("startPeriod");
     }
 
+    /** clamd が落ちても ECS は non-essential の container を起こし直さない。restartPolicy（Fargate の Linux で使える）で起こし直す。 */
+    @Test
+    void ClamAVはrestartPolicyで起こし直す() throws IOException {
+        JsonNode policy = container(read(PRODUCTION), "clamav").path("restartPolicy");
+
+        assertThat(policy.path("enabled").asBoolean()).isTrue();
+        assertThat(policy.path("restartAttemptPeriod").asInt())
+                .as("この秒数を動いた container だけが起こし直される（短いほど起こし直せる機会が多い。下限 60）").isEqualTo(60);
+        assertThat(policy.path("ignoredExitCodes").size()).as("終了 code によらず起こし直す").isZero();
+    }
+
     /** {@code validate-task-definition.ps1} は CI で動かないため、範囲の検査と大きさの検査が消える回帰をここで止める。 */
     @Test
     void validatorはECSの範囲とFargateの大きさを検査する() throws IOException {
@@ -61,7 +72,8 @@ class EcsTaskDefinitionLimitsTest {
 
         assertThat(validator)
                 .contains("'startPeriod' 0 300").contains("'interval' 5 300").contains("'timeout' 2 60").contains("'retries' 1 10")
-                .contains("'stopTimeout' 2 120").contains("'startTimeout' 2 120");
+                .contains("'stopTimeout' 2 120").contains("'startTimeout' 2 120").contains("'restartAttemptPeriod' 60 1800")
+                ;
     }
 
     // ---- 検査そのものが範囲の外を拾うこと
@@ -84,6 +96,23 @@ class EcsTaskDefinitionLimitsTest {
             assertThat(problems(changed(container -> container.put("stopTimeout", 1), name))).hasSize(1);
             assertThat(problems(changed(container -> container.put("startTimeout", 121), name))).hasSize(1);
         }
+    }
+
+    @Test
+    void 検査はrestartPolicyの範囲の外とtmpfsを拾う() throws IOException {
+        for (int bad : new int[]{59, 1801}) {
+            assertThat(problems(changed(container -> policy(container).put("restartAttemptPeriod", bad), "clamav")))
+                    .as("restartAttemptPeriod=%s", bad).hasSize(1);
+        }
+        for (int good : new int[]{60, 1800}) {
+            assertThat(problems(changed(container -> policy(container).put("restartAttemptPeriod", good), "clamav"))).isEmpty();
+        }
+        assertThat(problems(changed(container -> {
+            ArrayNode codes = policy(container).putArray("ignoredExitCodes");
+            IntStream.rangeClosed(1, 51).forEach(codes::add);
+        }, "clamav"))).as("ignoredExitCodes は最大 50").hasSize(1);
+        assertThat(problems(changed(container -> container.putObject("linuxParameters").putArray("tmpfs").addObject()
+                .put("containerPath", "/tmp").put("size", 256), "ses-manager"))).as("Fargate は tmpfs に対応しない").hasSize(1);
     }
 
     @Test

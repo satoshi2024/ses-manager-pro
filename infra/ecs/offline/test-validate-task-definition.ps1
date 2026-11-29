@@ -238,6 +238,28 @@ try {
   Case 'writable paths: user override of clamav' $SteadyOn 'clamav must keep the user of the image' {
     $td = New-Steady 'true'; Set-Prop (Scanner $td) 'user' 'root'; $td }
 
+  # ---- restartPolicy (ENT-AWS-P01): ECS does not restart a non-essential container without it
+  Case 'restartPolicy: clamav restartAttemptPeriod 1800 (upper bound)' $Initial 'PASS' {
+    $td = New-Initial; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; restartAttemptPeriod = 1800 }); $td }
+  Case 'restartPolicy: clamav restartAttemptPeriod absent and an empty ignoredExitCodes' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; ignoredExitCodes = @() }); $td }
+  Case 'restartPolicy: clamav without it' $Initial 'clamav must have restartPolicy.enabled=true' {
+    $td = New-Initial; $null = (Scanner $td).PSObject.Properties.Remove('restartPolicy'); $td }
+  Case 'restartPolicy: clamav without it in the template' @() 'clamav must have restartPolicy.enabled=true' {
+    $td = Read-Template; $null = (Scanner $td).PSObject.Properties.Remove('restartPolicy'); $td }
+  Case 'restartPolicy: clamav disabled' $SteadyOn 'clamav must have restartPolicy.enabled=true' {
+    $td = New-Steady 'true'; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $false }); $td }
+  Case 'restartPolicy: clamav enabled as a string' $Initial 'clamav must have restartPolicy.enabled=true' {
+    $td = New-Initial; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = 'true' }); $td }
+  Case 'restartPolicy: clamav with ignored exit codes' $Initial 'clamav restartPolicy must not ignore exit codes' {
+    $td = New-Initial; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; ignoredExitCodes = @(0, 1) }); $td }
+  foreach ($badPeriod in @(59, 1801)) {
+    Case "restartPolicy: clamav restartAttemptPeriod $badPeriod" $Initial "clamav restartPolicy restartAttemptPeriod .* $EcsRange" {
+      $td = New-Initial; Set-Prop (Scanner $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; restartAttemptPeriod = $badPeriod }); $td }
+  }
+  Case 'restartPolicy: ses-manager restartAttemptPeriod 30' $Initial "ses-manager restartPolicy restartAttemptPeriod .* $EcsRange" {
+    $td = New-Initial; Set-Prop (App $td) 'restartPolicy' ([pscustomobject]@{ enabled = $true; restartAttemptPeriod = 30 }); $td }
+
   # ---- negative cases added for the e8dcf83c review (P3-2 to P3-6), EFS IAM rule, and FE-E01 legacy settings
   Case 'profile PROD (upper case)' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'PROD'; $td }

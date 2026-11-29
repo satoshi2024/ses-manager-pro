@@ -213,6 +213,7 @@ foreach ($cd in @($c, $scanner)) {
   }
   Assert-EcsRange $name $cd 'stopTimeout' 2 120
   Assert-EcsRange $name $cd 'startTimeout' 2 120
+  if ($null -ne $cd.restartPolicy) { Assert-EcsRange "$name restartPolicy" $cd.restartPolicy 'restartAttemptPeriod' 60 1800 }
   foreach ($field in @('privileged', 'disableNetworking', 'dnsSearchDomains', 'dnsServers', 'dockerSecurityOptions', 'extraHosts', 'links')) {
     if (Test-Given $cd.$field) { Fail "not supported on Fargate: $name $field" }
   }
@@ -224,7 +225,7 @@ foreach ($v in @($td.volumes)) {
   if (Test-Given $v.host.sourcePath) { Fail "not supported on Fargate: volume $($v.name) host.sourcePath" }
   if (Test-Given $v.dockerVolumeConfiguration) { Fail "not supported on Fargate: volume $($v.name) dockerVolumeConfiguration" }
 }
-Ok 'health check, stopTimeout and startTimeout within the ECS limits; no field that Fargate does not support'
+Ok 'health check, stopTimeout, startTimeout and restartPolicy within the ECS limits; no field that Fargate does not support'
 
 if (-not $c.essential) { Fail 'essential' } else { Ok 'essential=true' }
 if (-not $c.readonlyRootFilesystem) { Fail 'readonlyRootFilesystem' } else { Ok 'readonlyRootFilesystem=true' }
@@ -246,6 +247,10 @@ Ok 'no environmentFiles or volumesFrom; ses-manager keeps the image command and 
 
 # ClamAV sidecar: not essential (uploads fail closed while it is down), sized, health-checked, no app volumes.
 if ($scanner.essential -ne $false) { Fail 'clamav must not be essential: the app keeps serving and uploads stay in quarantine while it is down' }
+# ECS restarts a non-essential container only by its restartPolicy (Fargate Linux), when the container exits; the entrypoint of
+# the derived image (infra/ecs/clamav) exits when clamd does. Without it, clamd stays down until the task is replaced.
+if ($scanner.restartPolicy.enabled -isnot [bool] -or -not $scanner.restartPolicy.enabled) { Fail 'clamav must have restartPolicy.enabled=true: ECS does not restart a non-essential container without it' }
+if (@($scanner.restartPolicy.ignoredExitCodes | Where-Object { $null -ne $_ }).Count -gt 0) { Fail 'clamav restartPolicy must not ignore exit codes: clamd would stay down after one of them' }
 if (-not $scanner.memory -or -not $scanner.cpu) { Fail 'clamav needs container cpu and memory' }
 $containerMemory = 0
 foreach ($cd in @($td.containerDefinitions)) { $containerMemory += [int]$cd.memory }
@@ -267,7 +272,7 @@ $sharedNames = @(@($scanner.environment) | ForEach-Object { [string]$_.name } | 
 if ($sharedNames.Count -gt 0) { Fail ('clamav must not receive app settings: ' + ($sharedNames -join ',')) }
 if (@($scanner.portMappings).Count -gt 0 -and $null -ne $scanner.portMappings) { Fail 'clamav must not publish a port: the app reaches clamd on 127.0.0.1' }
 if ($scanner.logConfiguration.logDriver -ne 'awslogs') { Fail 'clamav awslogs driver' }
-Ok 'clamav sidecar: not essential, sized within the task, own health check, read-only root filesystem, own bind volumes only, no secrets or app settings, no port, awslogs'
+Ok 'clamav sidecar: not essential, restarted by its restartPolicy, sized within the task, own health check, read-only root filesystem, own bind volumes only, no secrets or app settings, no port, awslogs'
 
 if ($Mode -eq 'Template') {
   if ($c.image -notmatch '@sha256:IMAGE_DIGEST$') { Fail 'IMAGE_DIGEST placeholder' }
