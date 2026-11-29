@@ -27,6 +27,7 @@
     var OUTCOME_KEYS = {
         CLEAN: 'fileQuarantine.outcome.clean',
         UNAVAILABLE: 'fileQuarantine.outcome.unavailable',
+        ENGINE_UNAVAILABLE: 'fileQuarantine.outcome.engineUnavailable',
         INFECTED: 'fileQuarantine.outcome.infected',
         REJECTED: 'fileQuarantine.outcome.rejected',
         MISSING: 'fileQuarantine.outcome.missing',
@@ -143,9 +144,16 @@
                 data: JSON.stringify({ids: chunk})
             }).done(function (res) {
                 if (res.code !== 200) { finish(res.message); return; }
-                (res.data || []).forEach(function (result) { counts[result.outcome] = (counts[result.outcome] || 0) + 1; });
-                done += chunk.length;
+                var processed = 0;
+                (res.data || []).forEach(function (result) {
+                    // 検査しなかった分（時間の上限・検査が使えない）は、次の要求で続きから送る。
+                    if (result.outcome === 'NOT_RUN') { return; }
+                    counts[result.outcome] = (counts[result.outcome] || 0) + 1;
+                    processed++;
+                });
+                done += processed;
                 progress(done, ids.length);
+                if (counts.ENGINE_UNAVAILABLE || processed === 0) { finish(t('fileQuarantine.result.engineUnavailable')); return; }
                 next();
             }).fail(function (xhr) { finish(errorText(xhr)); });
         }

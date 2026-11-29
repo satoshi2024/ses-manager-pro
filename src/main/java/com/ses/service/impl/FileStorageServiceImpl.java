@@ -387,9 +387,9 @@ public class FileStorageServiceImpl implements FileStorageService {
             long size = Files.size(quarantine);
             String extension = StringUtils.getFilenameExtension(storedName);
             if (size == 0 || size > kind.getMaxBytes()) {
-                result = FileScanResult.unavailable("file size is outside the allowed range");
+                result = FileScanResult.unavailable(FileScanResult.REASON_FILE_SIZE);
             } else if (!kind.isMagicBytesAllowed(extension, Files.readAllBytes(quarantine))) {
-                result = FileScanResult.unavailable("file signature does not match the extension");
+                result = FileScanResult.unavailable(FileScanResult.REASON_FILE_SIGNATURE);
             } else {
                 try {
                     result = fileScanner == null
@@ -400,7 +400,7 @@ public class FileStorageServiceImpl implements FileStorageService {
                 }
             }
         } catch (IOException e) {
-            result = FileScanResult.unavailable("file validation failed");
+            result = FileScanResult.unavailable(FileScanResult.REASON_FILE_UNREADABLE);
         }
         if (result != null && result.status() == FileScanResult.Status.INFECTED) {
             quarantineInfected(metadata, result, quarantine, published);

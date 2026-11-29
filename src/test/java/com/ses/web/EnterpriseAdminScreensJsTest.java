@@ -169,6 +169,28 @@ class EnterpriseAdminScreensJsTest {
                 """);
     }
 
+    /** P3-15: 検査の engine が使えないと分かったら全件の再検査を止め、時間の上限で残った分だけを続けて送る。 */
+    @Test
+    void 隔離の画面は検査が使えない時に止め残った分を続けて送る() throws Exception {
+        run("file-quarantine.js", """
+                fire('#rescanAll', 'click');
+                respond(find('GET', '/api/file-quarantine/targets'), {ids: [1, 2, 3, 4], remaining: 0});
+                const first = find('POST', '/api/file-quarantine/rescan');
+                assert.deepStrictEqual(payload(first).ids, [1, 2, 3, 4].slice(0, payload(first).ids.length));
+                const sent = payload(first).ids;
+                assert.ok(sent.length >= 2, 'chunk');
+                respond(first, sent.map((id, index) => ({id: id, outcome: index === 0 ? 'CLEAN' : 'NOT_RUN'})));
+                const second = find('POST', '/api/file-quarantine/rescan');
+                assert.strictEqual(payload(second).ids[0], 2, 'resumes from the first not run');
+                respond(second, payload(second).ids.map((id, index) => ({id: id,
+                    outcome: index === 0 ? 'ENGINE_UNAVAILABLE' : 'NOT_RUN'})));
+                assert.strictEqual(pending('POST', '/api/file-quarantine/rescan').length, 0, 'stops');
+                const result = JSON.stringify(dialogs[dialogs.length - 1]);
+                assert.ok(result.includes('fileQuarantine.result.engineUnavailable'), result);
+                assert.ok(result.includes('fileQuarantine.progress.text[2|4]'), 'two of four were processed: ' + result);
+                """);
+    }
+
     /** P3-1: 数えられない理由が分かっている時は「0 名」ではなく理由を出す。 */
     @Test
     void 割当ての画面は人数を数えられない理由を示す() throws Exception {

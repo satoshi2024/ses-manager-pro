@@ -26,6 +26,9 @@ public interface FileQuarantineService {
     /** 「全件の再検査」の対象（検査待ち・検査できなかったもの。ウイルスの疑いのあるものは含めない）。 */
     QuarantineTargetsDto targets();
 
-    /** 再検査する。1件ごとに必須の監査を書いてから検査し、1件の失敗で残りを止めない。 */
+    /**
+     * 再検査する。1件ごとに必須の監査を書いてから検査し、1件の失敗で残りを止めない。検査の engine が使えないと分かった時と、1回の要求の
+     * 時間の上限を過ぎた時は、残りを検査せずに {@code NOT_RUN} で返す。
+     */
     List<QuarantineRescanResult> rescan(List<Long> ids);
 }

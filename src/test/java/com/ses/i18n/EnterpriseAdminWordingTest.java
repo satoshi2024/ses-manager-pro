@@ -89,6 +89,18 @@ class EnterpriseAdminWordingTest {
         }
     }
 
+    /** ウイルスの疑いのある file の扱い（開けない・この画面では消せない・消す時に伝える番号）を書く。 */
+    @Test
+    void 隔離の画面は感染したファイルの扱いを書く() throws IOException {
+        for (Map.Entry<String, Properties> bundle : bundles().entrySet()) {
+            for (String key : List.of("fileQuarantine.guide.infected", "fileQuarantine.number",
+                    "fileQuarantine.outcome.conflict", "fileQuarantine.outcome.engineUnavailable",
+                    "fileQuarantine.result.engineUnavailable")) {
+                assertThat(bundle.getValue().getProperty(key)).as(bundle.getKey() + " " + key).isNotBlank();
+            }
+        }
+    }
+
     private static Map<String, Properties> bundles() throws IOException {
         Map<String, Properties> bundles = new LinkedHashMap<>();
         for (String name : List.of("messages.properties", "messages_en.properties", "messages_ko.properties",

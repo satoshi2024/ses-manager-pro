@@ -38,7 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
- * ENT-UI-B P2-6・P3-14: 再検査の競合と、処理できない行の扱い。検査の替身の中で「同時に動いた別の再検査」の
+ * ENT-UI-B P2-6・P3-14・P3-15: 再検査の競合と、処理できない行・検査の停止の扱い。検査の替身の中で「同時に動いた別の再検査」の
  * 結果を書き、判定の前後が入れ替わっても、ウイルスの疑いのある file を公開したままにしないことを確かめる。
  */
 @SpringBootTest
@@ -205,6 +205,56 @@ class FileQuarantineRescanH2Test {
         assertThat(service.rescan(List.of(id))).containsExactly(new QuarantineRescanResult(id, "CONFLICT"));
     }
 
+    /** P3-15: 検査の engine が使えないと分かったら、残りは検査も監査もせずに返す（全件の操作もここで止める）。 */
+    @Test
+    void 検査が使えないと分かったら残りを検査しない() {
+        long first = file("UNAVAILABLE");
+        long second = file("UNAVAILABLE");
+        scan(invocation -> FileScanResult.unavailable("scanner connection failed"));
+
+        assertThat(service.rescan(List.of(first, second))).containsExactly(
+                new QuarantineRescanResult(first, "ENGINE_UNAVAILABLE"), new QuarantineRescanResult(second, "NOT_RUN"));
+
+        assertThat(audits(first)).isEqualTo(2);
+        assertThat(audits(second)).isZero();
+        assertThat(scannedAt(second)).isNull();
+    }
+
+    /** P3-15: file の側の問題（大きさ・内容と拡張子の不一致）で検査できない時は、残りを続ける。 */
+    @Test
+    void fileの側の問題では残りを続ける() throws IOException {
+        long empty = file("UNAVAILABLE");
+        Files.writeString(uploads.resolve("quarantine").resolve(storedName(empty)), "");
+        long clean = file("UNAVAILABLE");
+        scan(invocation -> FileScanResult.clean("v1"));
+
+        assertThat(service.rescan(List.of(empty, clean))).containsExactly(
+                new QuarantineRescanResult(empty, "UNAVAILABLE"), new QuarantineRescanResult(clean, "CLEAN"));
+    }
+
+    /** P3-15: 1回の要求の時間の上限を過ぎたら、残りは検査せずに返す（画面が続きを送る）。 */
+    @Test
+    void 時間の上限を過ぎたら残りを検査しない() {
+        long first = file("UNAVAILABLE");
+        long second = file("UNAVAILABLE");
+        FileQuarantineServiceImpl target = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(service);
+        java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
+        java.util.function.LongSupplier original = (java.util.function.LongSupplier)
+                org.springframework.test.util.ReflectionTestUtils.getField(target, "nanoTime");
+        org.springframework.test.util.ReflectionTestUtils.setField(target, "nanoTime",
+                (java.util.function.LongSupplier) nanos::get);
+        try {
+            scan(invocation -> {
+                nanos.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(21));
+                return FileScanResult.clean("v1");
+            });
+            assertThat(service.rescan(List.of(first, second))).containsExactly(
+                    new QuarantineRescanResult(first, "CLEAN"), new QuarantineRescanResult(second, "NOT_RUN"));
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(target, "nanoTime", original);
+        }
+    }
+
     /** P3-14: 一覧は、消す必要がある時に担当へ伝える番号（ID）を持つ（保存名・元の名前は出さない）。 */
     @Test
     void 一覧は担当へ伝える番号を持ち保存名を持たない() {
@@ -263,5 +313,15 @@ class FileQuarantineRescanH2Test {
         Map<String, Object> row = jdbc.queryForMap(
                 "SELECT storage_state, scan_status FROM t_file_security_metadata WHERE id = ?", id);
         return row.get("storage_state") + "/" + row.get("scan_status");
+    }
+
+    private Object scannedAt(long id) {
+        return jdbc.queryForMap("SELECT scanned_at FROM t_file_security_metadata WHERE id = ?", id).get("scanned_at");
+    }
+
+    private int audits(long id) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE uri = ? AND method = 'FILE_SCAN'",
+                Integer.class, "/api/file-quarantine/" + id + "/rescan");
+        return count == null ? 0 : count;
     }
 }

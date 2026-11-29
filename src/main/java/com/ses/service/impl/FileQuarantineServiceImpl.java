@@ -22,6 +22,7 @@ import com.ses.service.FileQuarantineService;
 import com.ses.service.FileStorageService;
 import com.ses.service.NotificationService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.service.security.FileScanResult;
 import com.ses.service.security.impl.FileScopeValidationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,6 +41,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /**
  * 隔離中の file の一覧と再検査。
@@ -58,11 +61,15 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
     static final String UNAVAILABLE = "UNAVAILABLE";
     static final String INFECTED = "INFECTED";
     static final String REJECTED = "REJECTED";
+    static final String ENGINE_UNAVAILABLE = "ENGINE_UNAVAILABLE";
+    static final String NOT_RUN = "NOT_RUN";
 
     /** upload の検査が終わるまでの猶予。検査中の file を再検査すると、upload の側の公開の移動と競合する。 */
     static final int CHECKING_MINUTES = 10;
     private static final String PUBLISHED = "PUBLISHED";
     private static final String PENDING = "PENDING";
+    /** 1回の要求の時間の上限。LB の idle timeout（60 秒）より十分短くする（越えた分は画面が続きを送る）。 */
+    private static final long MAX_RESCAN_NANOS = TimeUnit.SECONDS.toNanos(20);
     private static final long MAX_PAGE_SIZE = 100L;
     private static final String AUDIT_METHOD = "FILE_SCAN";
     private static final String NOTIFICATION_TYPE = "FILE_RESCAN";
@@ -75,6 +82,8 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
     private final NotificationService notificationService;
     private final MessageSource messageSource;
     private final Clock clock;
+    /** 経過時間の時計（試験で差し替える）。 */
+    private LongSupplier nanoTime = System::nanoTime;
 
     @Override
     public QuarantineSummaryDto summary() {
@@ -126,8 +135,17 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
             throw BusinessException.of(400, "error.fileQuarantine.tooMany", MAX_RESCAN);
         }
         List<QuarantineRescanResult> results = new ArrayList<>();
+        long started = nanoTime.getAsLong();
+        boolean stopped = false;
         for (Long id : requested) {
-            results.add(new QuarantineRescanResult(id, rescanOne(id)));
+            // 検査の engine が使えないと分かった後と、時間の上限を過ぎた後は、残りを検査も監査もせずに返す（少なくとも1件は検査する）。
+            if (stopped || (!results.isEmpty() && nanoTime.getAsLong() - started >= MAX_RESCAN_NANOS)) {
+                results.add(new QuarantineRescanResult(id, NOT_RUN));
+                continue;
+            }
+            String outcome = rescanOne(id);
+            results.add(new QuarantineRescanResult(id, outcome));
+            stopped = ENGINE_UNAVAILABLE.equals(outcome);
         }
         return results;
     }
@@ -157,7 +175,7 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
             log.warn("隔離中の file の再検査に失敗しました: id={} exceptionClass={}", id, e.getClass().getSimpleName());
         }
         if ("MISSING".equals(outcome) || "FAILED".equals(outcome)) {
-            metadataMapper.markRescanAttempted(id, LocalDateTime.now(clock),
+            metadataMapper.markRescanAttempted(id, MyBatisPlusConfig.AutoFillMetaObjectHandler.rowTimestamp(clock),
                     "MISSING".equals(outcome) ? "file is missing" : "rescan failed");
         }
         boolean clean = "CLEAN".equals(outcome);
@@ -167,11 +185,17 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
         return outcome;
     }
 
-    /** 再検査の後の行の状態（CLEAN にならなかった時）。 */
+    /**
+     * 再検査の後の行の状態（CLEAN にならなかった時）。検査できなかった理由が file の側の問題（大きさ・内容と拡張子の不一致）でなければ、
+     * 検査の engine が使えないものとして、残りの検査を止める。
+     */
     private String currentStatus(Long id) {
         FileSecurityMetadata row = metadataMapper.selectById(id);
-        return row == null || row.getScanStatus() == null || PENDING.equals(row.getScanStatus())
-                ? UNAVAILABLE : row.getScanStatus();
+        if (row == null || row.getScanStatus() == null || PENDING.equals(row.getScanStatus())
+                || UNAVAILABLE.equals(row.getScanStatus())) {
+            return row != null && FileScanResult.isFileReason(row.getRejectionReason()) ? UNAVAILABLE : ENGINE_UNAVAILABLE;
+        }
+        return row.getScanStatus();
     }
 
     /**
