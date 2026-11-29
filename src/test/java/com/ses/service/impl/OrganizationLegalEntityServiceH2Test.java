@@ -186,6 +186,22 @@ class OrganizationLegalEntityServiceH2Test {
         assertCode(() -> service.assign(request(preview)), 409, "error.organization.legalEntity.inUse");
     }
 
+    /** ENT-UI-B P3-7: 誤った番号で作った法人の休日の表は、無効にすれば付け替えを妨げない（表は削除できない）。 */
+    @Test
+    void 無効にした法人の休日の表は付け替えを妨げない() {
+        jdbc.update("INSERT INTO m_work_calendar (legal_entity_id, name, valid_from, valid_to, status) "
+                + "VALUES (99, '誤った番号の表', '2026-04-01', '2027-03-31', '有効')");
+        assertThat(service.preview(1L).otherRecords()).anySatisfy(row ->
+                assertThat(row.getCategory()).isEqualTo("CALENDAR"));
+
+        jdbc.update("UPDATE m_work_calendar SET status = '無効' WHERE legal_entity_id = 99");
+
+        LegalEntityAssignmentPreview preview = service.preview(1L);
+        assertThat(preview.otherRecords()).noneMatch(row -> "CALENDAR".equals(row.getCategory()));
+        service.assign(request(preview));
+        assertThat(legalEntityOf("m_organization_unit", root.getId())).isEqualTo(1L);
+    }
+
     /** ENT-UI-B P3-4: 件数を確認した番号と違う番号には、その確認（指紋）を使えない。 */
     @Test
     void 別の番号の確認では割り当てられない() {

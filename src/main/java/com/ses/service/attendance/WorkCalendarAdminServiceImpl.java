@@ -233,6 +233,7 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
         if (activate) {
             requirePeriod(current.getValidFrom(), current.getValidTo());
             requireNoOverlap(locked.scope(), id, current.getValidFrom(), current.getValidTo());
+            requireKnownLegalEntity(current);
         }
         WorkCalendarSaveResult impact = impact(current, List.of(),
                 !activate && uncoversToday(locked.scope(), current, null, null));
@@ -613,6 +614,16 @@ public class WorkCalendarAdminServiceImpl implements WorkCalendarAdminService {
     private static void requireInsidePeriod(WorkCalendar calendar, LocalDate from, LocalDate to) {
         if (!inside(calendar, from) || !inside(calendar, to)) {
             throw BusinessException.of(400, "error.workCalendar.dayOutsidePeriod");
+        }
+    }
+
+    /** 法人の番号が付け替えられた後に、前の番号の表を有効に戻さない（登録の時と同じ検査）。 */
+    private void requireKnownLegalEntity(WorkCalendar calendar) {
+        if (LEGAL_ENTITY.equals(scopeTypeOf(calendar))) {
+            List<Long> known = attendanceScopeMapper.selectAllLegalEntityIds();
+            if (known == null || !known.contains(calendar.getLegalEntityId())) {
+                throw BusinessException.of(400, "error.workCalendar.legalEntityUnknown");
+            }
         }
     }
 

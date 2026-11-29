@@ -327,6 +327,17 @@ class WorkCalendarAdminServiceH2Test {
                 "WORK_CALENDAR_STATUS_CHANGED");
     }
 
+    /** ENT-UI-B P3-7: 法人の番号が付け替えられた後に、前の番号の表を有効に戻せない。 */
+    @Test
+    void 使われていない番号の法人の表は有効に戻せない() {
+        jdbc.update("INSERT INTO m_work_calendar (legal_entity_id, name, valid_from, valid_to, status) "
+                + "VALUES (987654, '前の番号の表', ?, ?, '無効')", FROM, TO);
+        Long id = jdbc.queryForObject("SELECT id FROM m_work_calendar WHERE legal_entity_id = 987654", Long.class);
+
+        assertError(() -> service.changeStatus(id, new WorkCalendarStatusRequest("有効", 0, true)), 400,
+                "error.workCalendar.legalEntityUnknown");
+    }
+
     @Test
     void 今日を含む全社の暦が無くなる変更は確認を求める() {
         LocalDate today = LocalDate.now(clock);

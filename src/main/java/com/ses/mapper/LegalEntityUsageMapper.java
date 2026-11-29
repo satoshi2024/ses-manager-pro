@@ -20,7 +20,10 @@ import java.util.List;
 @Mapper
 public interface LegalEntityUsageMapper {
 
-    /** 指定した番号と違う法人の番号を持つ記録の件数を区分ごとに返す（番号の無い記録は数えない）。 */
+    /**
+     * 指定した番号と違う法人の番号を持つ記録の件数を区分ごとに返す（番号の無い記録は数えない）。休日の表は削除できないため、無効にした
+     * 表は数えない（数えると、誤った番号で表を作った後は付け替えられなくなる。無効の表はどの計算も読まない）。
+     */
     @Select("""
             SELECT category, SUM(record_count) AS recordCount
             FROM (
@@ -59,7 +62,7 @@ public interface LegalEntityUsageMapper {
               UNION ALL SELECT 'ATTENDANCE', COUNT(*) FROM m_overtime_agreement
                WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
               UNION ALL SELECT 'CALENDAR', COUNT(*) FROM m_work_calendar
-               WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
+               WHERE deleted_flag = 0 AND status <> '無効' AND legal_entity_id <> #{legalEntityId}
               UNION ALL SELECT 'INTEGRATION', COUNT(*) FROM m_integration_connection
                WHERE deleted_flag = 0 AND legal_entity_id <> #{legalEntityId}
               UNION ALL SELECT 'INTEGRATION', COUNT(*) FROM t_integration_job
