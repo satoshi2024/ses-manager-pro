@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.Collections;
+import java.util.function.BooleanSupplier;
 
 /**
  * OIDC login時のprovider検証、subject解決、内部role付与を行う。
@@ -113,31 +114,37 @@ public class OidcLoginUserService implements OAuth2UserService<OidcUserRequest, 
     }
 
     /**
-     * IdP の MFA の保証があるか。claim の形が異常で読めない時（{@code "amr": null} 等。Spring Security の変換が例外を投げる）は
-     * 「保証なし」として扱う: 保証を要求する設定（prod は必須）では認証の失敗になり、例外のまま 500 にしない（fail-closed）。
+     * IdP の MFA の保証があるか（{@code amr} のどれか、または {@code acr} が設定の許可値に一致）。読む claim は
+     * {@link OidcUser#getClaims()}、つまり ID token と UserInfo を合わせたもの（{@code DefaultOidcUser}。同じ名前は ID token の値が
+     * 優先し、ID token に無い名前は UserInfo の値になる）で、ID token だけではない。どちらも同じ IdP から TLS で受け取り、信頼の境界は
+     * 同じ。
+     *
+     * <p>claim の形が異常で読めない時（{@code "amr": null} 等。Spring Security の変換が例外を投げる）は、その claim だけを「無い」として
+     * 扱い、もう片方を見る（UserInfo が {@code "amr": null} を返す IdP でも、{@code acr} で保証を示せるように）。どちらも読めない・一致
+     * しない時は「保証なし」で、保証を要求する設定（prod は必須）では認証の失敗になり、例外のまま 500 にしない（fail-closed）。
      */
     private boolean hasMfaAssurance(OidcUser oidcUser) {
+        return acceptedOrAbsent("amr", () -> acceptedAmr(oidcUser)) || acceptedOrAbsent("acr", () -> acceptedAcr(oidcUser));
+    }
+
+    private static boolean acceptedOrAbsent(String claim, BooleanSupplier check) {
         try {
-            return acceptedMfaClaim(oidcUser);
+            return check.getAsBoolean();
         } catch (RuntimeException e) {
             // claim の値は log に出さない
-            log.warn("OIDC の amr／acr の claim を読めないため、MFA の保証なしとして扱います: {}", e.getClass().getSimpleName());
+            log.warn("OIDC の {} の claim を読めないため、無いものとして扱います: {}", claim, e.getClass().getSimpleName());
             return false;
         }
     }
 
-    /**
-     * {@code amr}・{@code acr} の claim が設定の許可値に一致するか。読む claim は {@link OidcUser#getClaims()}、つまり ID token と
-     * UserInfo を合わせたもの（{@code DefaultOidcUser}。同じ名前は ID token の値が優先し、ID token に無い名前は UserInfo の値になる）で、
-     * ID token だけではない。どちらも同じ IdP から TLS で受け取り、信頼の境界は同じ。
-     */
-    private boolean acceptedMfaClaim(OidcUser oidcUser) {
+    private boolean acceptedAmr(OidcUser oidcUser) {
         java.util.List<String> amr = oidcUser.getClaimAsStringList("amr");
-        if (amr != null && properties.getAcceptedMfaAmr() != null
+        return amr != null && properties.getAcceptedMfaAmr() != null
                 && amr.stream().anyMatch(value -> StringUtils.hasText(value)
-                        && properties.getAcceptedMfaAmr().contains(value))) {
-            return true;
-        }
+                        && properties.getAcceptedMfaAmr().contains(value));
+    }
+
+    private boolean acceptedAcr(OidcUser oidcUser) {
         String acr = oidcUser.getClaimAsString("acr");
         return StringUtils.hasText(acr) && properties.getAcceptedMfaAcr() != null
                 && properties.getAcceptedMfaAcr().contains(acr);

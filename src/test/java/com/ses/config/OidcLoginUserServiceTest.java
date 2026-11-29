@@ -255,6 +255,51 @@ class OidcLoginUserServiceTest {
         assertFalse(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
     }
 
+    /**
+     * review rb-recheck-fix2-code P3-2: 読めない claim はその claim だけを「無い」として扱い、もう片方を見る。amr が読めない形（UserInfo の
+     * {@code "amr": null} 等）でも acr が許可値に一致すれば保証あり、一致しない・acr も読めないなら保証なし。acr だけが読めない時も amr で
+     * 保証を示せる。
+     */
+    @Test
+    void 読めないclaimはその片方だけを無いものとして扱いもう片方で保証を判定する() {
+        properties.setEnabled(true);
+        properties.setRequireMfaAssurance(true);
+        properties.setAcceptedMfaAcr(new java.util.LinkedHashSet<>(List.of("urn:example:acr:mfa")));
+        Object unreadable = new Object() {
+            @Override
+            public String toString() {
+                throw new IllegalStateException("claim を文字列にできない");
+            }
+        };
+        assertThrows(RuntimeException.class, () -> claimUser(null, unreadable).getClaimAsString("acr"),
+                "前提: 読むと例外になる形");
+
+        // amr・acr のどちらかが読めても許可値に一致しなければ、または両方が読めなければ、保証なし
+        for (OidcUser refused : List.of(claimUser(null, "urn:example:acr:pwd"), claimUser(null, unreadable),
+                claimUser(List.of("pwd"), unreadable))) {
+            when(delegate.loadUser(request)).thenReturn(refused);
+            OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
+                    () -> service().loadUser(request));
+            assertEquals("oidc_mfa_assurance_missing", exception.getError().getErrorCode());
+        }
+
+        when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
+                .thenReturn(link(99L, 10L));
+        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+        for (OidcUser accepted : List.of(claimUser(null, "urn:example:acr:mfa"), claimUser(List.of("mfa"), unreadable))) {
+            when(delegate.loadUser(request)).thenReturn(accepted);
+            assertTrue(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
+        }
+    }
+
+    /** amr・acr の claim を必ず持つ（値が null でも名前は有る）主体。 */
+    private OidcUser claimUser(Object amr, Object acr) {
+        Map<String, Object> claims = new java.util.HashMap<>();
+        claims.put("amr", amr);
+        claims.put("acr", acr);
+        return oidcUser("subject-1", provider.getIssuerUri(), claims);
+    }
+
     /** 許可値に空の値が混ざっても（{@code OIDC_ACCEPTED_MFA_AMR=mfa,} 等）、空の amr を保証と数えない。 */
     @Test
     void 許可値に空の値が混ざっても空のamrは保証にならない() {
