@@ -328,9 +328,10 @@ class CloudFormationSecurityTest {
         Map<String, Object> defaultApp = CfnFixtures.app(steady()).properties("AppSecurityGroup");
         assertThat(asList(defaultApp.get("SecurityGroupEgress"))).extracting(rule -> String.valueOf(asMap(rule).get("FromPort")))
                 .containsExactly("443", "3306", "2049");
-        // 初回の準備の間は、全体へ公開する規則が 1 つも無い
-        assertThat(asList(CfnFixtures.app(bootstrap()).properties("AlbSecurityGroup").get("SecurityGroupIngress")))
-                .extracting(rule -> asMap(rule).get("CidrIp")).containsOnly("203.0.113.10/32");
+        // 初回の準備の間は、Steady 用の範囲や計測の送信元に何が書いてあっても、作業する端末からしか入れない
+        assertThat(asList(CfnFixtures.app(with(bootstrap(), "ClientCidr", "0.0.0.0/0", "ClientCidr2", "10.0.0.0/8", "ClientCidr3", "192.0.2.0/24",
+                "MetricsScraperCidr", "198.51.100.8/32")).properties("AlbSecurityGroup").get("SecurityGroupIngress")))
+                .extracting(rule -> asMap(rule).get("FromPort") + " " + asMap(rule).get("CidrIp")).containsExactly("443 203.0.113.10/32", "80 203.0.113.10/32");
     }
 
     /** 同じ許可を 2 回書くと、EC2 が重複として作成・更新を拒む。port や範囲が重なる組でも、書くのは 1 回だけ（か、先に Rules が拒む）。 */

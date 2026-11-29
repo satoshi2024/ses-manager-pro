@@ -27,6 +27,7 @@ Metadata:
           - PublicHostName
           - CertificateArn
           - AlbScheme
+          - BootstrapClientCidr
           - ClientCidr
           - ClientCidr2
           - ClientCidr3
@@ -154,11 +155,18 @@ Parameters:
       - internet-facing
       - internal
     Description: internal は社内の network（VPN 等）からだけ使う時。作った後は変えられません（変えるには 30-app を削除して作り直します）。
+  BootstrapClientCidr:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^([0-9]{1,3}\.){3}[0-9]{1,3}/(2[4-9]|3[0-2])$
+    ConstraintDescription: 空のままにするか、/24 から /32 の範囲を書いてください。
+    Description: Bootstrap の時だけ。準備の作業をする端末の範囲（/32 を推奨）。Bootstrap の間は、ClientCidr に何を書いても、ここからだけ開けます。
   ClientCidr:
     Type: String
-    AllowedPattern: ^0\.0\.0\.0/0$|^([0-9]{1,3}\.){3}[0-9]{1,3}/([89]|[12][0-9]|3[0-2])$
-    ConstraintDescription: 0.0.0.0/0 か、/8 から /32 の範囲を書いてください。
-    Description: 画面を開ける送信元の範囲。初回の準備の間（Bootstrap）は作業する端末の address（/32 等）に限ります。
+    Default: ''
+    AllowedPattern: ^$|^0\.0\.0\.0/0$|^([0-9]{1,3}\.){3}[0-9]{1,3}/([89]|[12][0-9]|3[0-2])$
+    ConstraintDescription: 空のままにするか、0.0.0.0/0 か、/8 から /32 の範囲を書いてください。
+    Description: Steady の時だけ。利用者が画面を開ける送信元の範囲。範囲の先頭の address で書きます（例 203.0.113.0/24）。
   ClientCidr2:
     Type: String
     Default: ''
@@ -439,12 +447,8 @@ Rules:
         AssertDescription: Phase が Bootstrap の間は、SchedulerEnabled を false にしてください。
       - Assert: !Equals [!Ref PrivacyTrustAnchorFile, '']
         AssertDescription: Phase が Bootstrap の間は、PrivacyTrustAnchorFile を空にしてください。
-      - Assert: !Not
-          - !Or
-            - !Equals [!Ref ClientCidr, 0.0.0.0/0]
-            - !Equals [!Ref ClientCidr2, 0.0.0.0/0]
-            - !Equals [!Ref ClientCidr3, 0.0.0.0/0]
-        AssertDescription: Phase が Bootstrap の間は、ClientCidr を作業する端末の address に限ってください（0.0.0.0/0 は使えません）。
+      - Assert: !Not [!Equals [!Ref BootstrapClientCidr, '']]
+        AssertDescription: Phase が Bootstrap の時は、BootstrapClientCidr に作業する端末の範囲（/24〜/32）を書いてください。
   SteadySettings:
     RuleCondition: !Equals [!Ref Phase, Steady]
     Assertions:
@@ -452,6 +456,8 @@ Rules:
         AssertDescription: Phase が Steady の時は、BreakGlassUsernames に緊急用の管理者の利用者名を 2 つ書いてください。
       - Assert: !Equals [!Ref BootstrapExpiresAt, '']
         AssertDescription: Phase が Steady の時は、BootstrapExpiresAt を空にしてください。
+      - Assert: !Not [!Equals [!Ref ClientCidr, '']]
+        AssertDescription: Phase が Steady の時は、ClientCidr に利用者の範囲を書いてください。
   MailSettings:
     RuleCondition: !Equals [!Ref MailEnabled, 'true']
     Assertions:
@@ -470,8 +476,11 @@ Rules:
     Assertions:
       - Assert: !Not
           - !Or
-            - !Equals [!Ref ClientCidr, !Ref ClientCidr2]
-            - !Equals [!Ref ClientCidr, !Ref ClientCidr3]
+            - !And
+              - !Not [!Equals [!Ref ClientCidr, '']]
+              - !Or
+                - !Equals [!Ref ClientCidr, !Ref ClientCidr2]
+                - !Equals [!Ref ClientCidr, !Ref ClientCidr3]
             - !And
               - !Not [!Equals [!Ref ClientCidr2, '']]
               - !Equals [!Ref ClientCidr2, !Ref ClientCidr3]
@@ -599,8 +608,12 @@ Conditions:
   HasAcceptedMfaAcr: !Not [!Equals [!Ref OidcAcceptedMfaAcr, '']]
   UseMail: !Equals [!Ref MailEnabled, 'true']
   UseFreee: !Equals [!Ref FreeeEnabled, 'true']
-  HasClientCidr2: !Not [!Equals [!Ref ClientCidr2, '']]
-  HasClientCidr3: !Not [!Equals [!Ref ClientCidr3, '']]
+  UseClientCidr2: !And
+    - !Condition Steady
+    - !Not [!Equals [!Ref ClientCidr2, '']]
+  UseClientCidr3: !And
+    - !Condition Steady
+    - !Not [!Equals [!Ref ClientCidr3, '']]
   BlockForwardedHeaders: !Equals [!Ref ForwardedHeaderRuleAction, BLOCK]
   HasScraper: !Not [!Equals [!Ref MetricsScraperCidr, '']]
   HasClamavMirror: !Not [!Equals [!Ref ClamavPrivateMirror, '']]
@@ -611,6 +624,7 @@ Conditions:
     - !Condition HasClamavProxy
     - !Condition HasClamavAge
   AddScraperIngress: !And
+    - !Condition Steady
     - !Condition HasScraper
     - !Not [!Equals [!Ref MetricsScraperCidr, !Ref ClientCidr]]
     - !Not [!Equals [!Ref MetricsScraperCidr, !Ref ClientCidr2]]
@@ -638,20 +652,20 @@ Resources:
     Properties:
       GroupDescription: Load balancer
       VpcId: !Ref VpcId
-      # 443 と、https への転送だけを行う 80。外からの入口はここだけ
+      # 443 と、https への転送だけを行う 80。外からの入口はここだけ。初回の準備の間は、作業する端末の範囲からだけ開ける
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 443
           ToPort: 443
-          CidrIp: !Ref ClientCidr
+          CidrIp: !If [Bootstrap, !Ref BootstrapClientCidr, !Ref ClientCidr]
           Description: HTTPS
         - IpProtocol: tcp
           FromPort: 80
           ToPort: 80
-          CidrIp: !Ref ClientCidr
+          CidrIp: !If [Bootstrap, !Ref BootstrapClientCidr, !Ref ClientCidr]
           Description: HTTP (redirect only)
         - !If
-          - HasClientCidr2
+          - UseClientCidr2
           - IpProtocol: tcp
             FromPort: 443
             ToPort: 443
@@ -659,7 +673,7 @@ Resources:
             Description: HTTPS
           - !Ref AWS::NoValue
         - !If
-          - HasClientCidr2
+          - UseClientCidr2
           - IpProtocol: tcp
             FromPort: 80
             ToPort: 80
@@ -667,7 +681,7 @@ Resources:
             Description: HTTP (redirect only)
           - !Ref AWS::NoValue
         - !If
-          - HasClientCidr3
+          - UseClientCidr3
           - IpProtocol: tcp
             FromPort: 443
             ToPort: 443
@@ -675,7 +689,7 @@ Resources:
             Description: HTTPS
           - !Ref AWS::NoValue
         - !If
-          - HasClientCidr3
+          - UseClientCidr3
           - IpProtocol: tcp
             FromPort: 80
             ToPort: 80

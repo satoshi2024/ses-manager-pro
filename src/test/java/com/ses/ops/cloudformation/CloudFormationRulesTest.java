@@ -42,9 +42,9 @@ class CloudFormationRulesTest {
             "BootstrapExpiresAt=|BootstrapExpiresAt に期限",
             "SchedulerEnabled=true|SchedulerEnabled を false",
             "PrivacyTrustAnchorFile=/app/privacy-trust/trust.json;PrivacyTrustMaxDocumentAge=7d|PrivacyTrustAnchorFile を空",
-            "ClientCidr=0.0.0.0/0|作業する端末の address",
-            "ClientCidr2=0.0.0.0/0|作業する端末の address",
-            "ClientCidr3=0.0.0.0/0|作業する端末の address",
+            "BootstrapClientCidr=|BootstrapClientCidr に作業する端末の範囲",
+            "ClientCidr=203.0.113.0/24;ClientCidr2=203.0.113.0/24|別々の範囲",
+            "ClientCidr2=203.0.113.0/24;ClientCidr3=203.0.113.0/24|別々の範囲",
             "MailEnabled=true;MailFrom=ses@example.com|SmtpHost を書いて",
             "MailEnabled=true;SmtpHost=smtp.example.com|MailFrom を書いて",
             "FreeeEnabled=true;FreeeRedirectUri=https://ses.example.com/f|FreeeClientId を書いて",
@@ -60,6 +60,8 @@ class CloudFormationRulesTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "BreakGlassUsernames=|BreakGlassUsernames に緊急用の管理者",
+            "ClientCidr=|ClientCidr に利用者の範囲",
+            "ClientCidr=203.0.113.0/24;ClientCidr3=203.0.113.0/24|別々の範囲",
             "BootstrapExpiresAt=2026-12-01T18:00:00+09:00|BootstrapExpiresAt を空",
             "PrivacyTrustAnchorFile=/app/privacy-trust/trust.json|両方を書くか、両方を空",
             "PrivacyTrustMaxDocumentAge=7d|両方を書くか、両方を空",
@@ -79,7 +81,7 @@ class CloudFormationRulesTest {
     @Test
     void 段階と合わない組は1つの規則でまとめて示す() {
         // Bootstrap のつもりの値のまま Steady にした・その逆
-        assertThat(CfnFixtures.app(with(bootstrap(), "Phase", "Steady")).ruleViolations()).hasSize(2);
+        assertThat(CfnFixtures.app(with(bootstrap(), "Phase", "Steady")).ruleViolations()).hasSize(3);
         assertThat(CfnFixtures.app(with(steady(), "Phase", "Bootstrap", "SchedulerEnabled", "true")).ruleViolations()).hasSize(4);
     }
 
@@ -130,7 +132,8 @@ class CloudFormationRulesTest {
             "OidcIssuerUri|http://login.example.com", "OidcIssuerUri|https://user:pass@login.example.com", "OidcTokenUri|https://a b.example.com",
             "OidcIssuerUri|''", "OidcAcceptedMfaAmr|pwd", "OidcAcceptedMfaAmr|mfa,PWD", "OidcAcceptedMfaAmr|otp,wia,mfa", "OidcAcceptedMfaAcr|0",
             "OidcAcceptedMfaAcr|1,0", "MetricsScraperUsername|admin", "MetricsScraperUsername|Admin", "MetricsScraperCidr|0.0.0.0/0",
-            "ClientCidr|0.0.0.0/1", "ClientCidr|''", "ClientCidr|any", "SmtpPort|0", "ClamavPrivateMirror|database.clamav.net",
+            "ClientCidr|0.0.0.0/1", "ClientCidr|any",
+            "BootstrapClientCidr|0.0.0.0/0", "BootstrapClientCidr|10.0.0.0/8", "BootstrapClientCidr|203.0.113.0/23", "BootstrapClientCidr|any", "SmtpPort|0", "ClamavPrivateMirror|database.clamav.net",
             "ClamavPrivateMirror|https://Mirror.CLAMAV.net", "ClamavMaxSignatureAgeHours|0", "ClamavMaxSignatureAgeHours|169",
             "PrivacyTrustAnchorFile|/app/config/trust.json", "PrivacyTrustAnchorFile|/app/privacy-trust/../config/x", "PrivacyTrustMaxDocumentAge|30",
             "QuiesceDisabledTicket|chg-1", "TaskSize|Small", "AlbScheme|public", "ForwardedHeaderRuleAction|ALLOW", "FreeeRedirectUri|http://ses.example.com/f"})
@@ -147,7 +150,8 @@ class CloudFormationRulesTest {
             "OidcAcceptedMfaAcr|10", "OidcAcceptedMfaAcr|https://example.com/acr/mfa", "MetricsScraperUsername|administrator-metrics",
             "ClamavPrivateMirror|https://mirror.example.com", "ClamavMaxSignatureAgeHours|1", "ClamavMaxSignatureAgeHours|99",
             "ClamavMaxSignatureAgeHours|168", "OidcIssuerUri|https://login.example.com", "OidcIssuerUri|https://login.example.com:8443/a/b/",
-            "PublicHostName|ses.internal.example.com", "ClientCidr|10.0.0.0/8"})
+            "PublicHostName|ses.internal.example.com", "ClientCidr|10.0.0.0/8", "ClientCidr|''",
+            "BootstrapClientCidr|203.0.113.10/32", "BootstrapClientCidr|203.0.113.0/24"})
     void 正しい形のparameterは通る(String name, String value) {
         Map<String, Object> definition = asMap(CfnTemplate.load("30-app").section("Parameters").get(name));
 
