@@ -124,9 +124,7 @@ public class MfaEnforcementFilter extends OncePerRequestFilter {
         }
         SecondFactorPending pending = SecondFactorPending.of(session, AuthenticationSubjects.userId(authentication));
         if (pending == null) {
-            // 印の無い session が login の画面を開けないと、やり直すこともできない（login の画面は誰でも見られる）
-            return LOGIN_PAGE.equals(RequestPaths.pathWithinApplication(request)) && "GET".equals(request.getMethod())
-                    ? Decision.PASS : Decision.UNBOUND;
+            return SessionRefusals.isLoginPage(request) ? Decision.PASS : Decision.UNBOUND;
         }
         if (pending.isExpired(now())) {
             return Decision.EXPIRED;

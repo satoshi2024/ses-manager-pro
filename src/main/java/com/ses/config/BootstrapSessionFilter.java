@@ -100,7 +100,7 @@ public class BootstrapSessionFilter extends OncePerRequestFilter {
         ProductionBootstrapMode mode = bootstrapModeProvider.getIfAvailable();
         try {
             if (!ProductionBootstrapMode.isBootstrapSession(session)) {
-                if (isUnboundBootstrapSubject(mode, authentication)) {
+                if (isUnboundBootstrapSubject(mode, authentication) && !SessionRefusals.isLoginPage(request)) {
                     // 印が無い初期管理者のlocal login（loginの完了の途中・破棄の途中）。印が無いことを「制限しない」と読まない
                     audit(request, HttpServletResponse.SC_UNAUTHORIZED, "BOOTSTRAP_SESSION_UNBOUND");
                     SessionRefusals.unauthorized(request, response);

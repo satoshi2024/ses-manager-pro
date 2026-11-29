@@ -193,6 +193,12 @@ class BootstrapSessionFilterTest {
         assertThat(missingChain.getRequest()).isNull();
         assertThat(missing.getStatus()).isEqualTo(401);
 
+        // login の画面だけは開ける（開けないと、login の画面への redirect を繰り返す）
+        authenticate();
+        MockFilterChain loginChain = new MockFilterChain();
+        filter.doFilter(request("GET", "/login", new MockHttpSession()), new MockHttpServletResponse(), loginChain);
+        assertThat(loginChain.getRequest()).isNotNull();
+
         // 対照: 印と証拠のあるsessionなら、同じ主体が入口を使える
         authenticate();
         MockHttpSession bound = bootstrapSession();

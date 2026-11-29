@@ -165,6 +165,24 @@ class MfaServiceImplTest {
                 .isInstanceOf(BusinessException.class).hasMessage("error.mfa.setupRequired");
     }
 
+    /** 長い利用者名（百分率の表記で長くなる）でも、QR に入る URI になる。secret は文字列表現に出ない。 */
+    @Test
+    void 長い利用者名でもQRに入り応答の文字列表現にsecretを出さない() {
+        for (String username : List.of("a".repeat(50), "山".repeat(50), "\uD83D\uDE00".repeat(50))) {
+            SysUser user = new SysUser();
+            user.setId(1L);
+            user.setUsername(username);
+            user.setStatus(1);
+            when(sysUserMapper.selectById(1L)).thenReturn(user);
+            MfaSetupResponse setup = service.setup(1L);
+            assertThat(com.ses.common.qr.QrCode.encodeUtf8(setup.otpauthUri()).toSvg()).startsWith("<svg ");
+            assertThat(setup.toString()).doesNotContain(setup.secret()).doesNotContain("otpauth");
+        }
+        MfaSetupResponse setup = service.setup(1L);
+        MfaSetupResponse enabled = service.enable(1L, TotpUtil.code(setup.secret(), CURRENT_STEP, 6));
+        assertThat(enabled.toString()).doesNotContain(enabled.recoveryCodes().get(0));
+    }
+
     /** B1: 登録し直しの途中は、今の認証アプリがそのまま使え、確認が成功した時だけ切り替わる。 */
     @Test
     void 登録し直しの途中は今のTOTPが使え確認の後だけ切り替わる() {

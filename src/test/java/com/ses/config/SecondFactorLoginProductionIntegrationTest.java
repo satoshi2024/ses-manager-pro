@@ -520,8 +520,9 @@ class SecondFactorLoginProductionIntegrationTest {
     @Test
     void 第二要素の画面は独立のlayoutで4言語とnoStoreを持つ() throws Exception {
         MockHttpSession session = login(BREAK_GLASS, "/mfa/setup");
-        Map<String, String> titles = Map.of("ja", "認証アプリの登録", "en", "Register an authenticator app", "ko", "인증 앱 등록",
-                "zh-CN", "注册身份验证应用");
+        Map<String, String> titles = Map.of("ja", bundle("messages.properties"), "en", bundle("messages_en.properties"),
+                "ko", bundle("messages_ko.properties"), "zh-CN", bundle("messages_zh_CN.properties"));
+        assertThat(titles.values()).as("言語ごとに別の文言").doesNotHaveDuplicates();
         for (Map.Entry<String, String> title : titles.entrySet()) {
             String html = page("/mfa/setup?lang=" + title.getKey(), session);
             assertThat(html).contains(title.getValue()).contains("id=\"mfa-qr\"").contains("id=\"recovery-codes-saved\"")
@@ -863,6 +864,14 @@ class SecondFactorLoginProductionIntegrationTest {
     private String redirect(MockHttpServletRequestBuilder request, MockHttpSession session) throws Exception {
         String redirect = response(request, session).getRedirectedUrl();
         return redirect == null ? null : redirect.replaceFirst("^https://localhost", "");
+    }
+
+    private static String bundle(String file) throws Exception {
+        java.util.Properties properties = new java.util.Properties();
+        try (java.io.Reader reader = java.nio.file.Files.newBufferedReader(java.nio.file.Path.of("src/main/resources", file))) {
+            properties.load(reader);
+        }
+        return properties.getProperty("mfaSetup.title");
     }
 
     private String page(String uri, MockHttpSession session) throws Exception {

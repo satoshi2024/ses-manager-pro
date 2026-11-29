@@ -53,6 +53,7 @@ public class MfaServiceImpl implements MfaService {
     static final String RECOVERY_CODE_USED = "MFA_RECOVERY_CODE_USED";
     private static final String LEGACY_RECOVERY_ALGORITHM = "SHA-256";
     private static final String VERIFY_URI = "/api/security/mfa/verify";
+    private static final int MAX_LABEL_LENGTH = 400;
 
     private final UserMfaMapper userMfaMapper;
     private final MfaRecoveryCodeMapper recoveryCodeMapper;
@@ -127,7 +128,7 @@ public class MfaServiceImpl implements MfaService {
         } else {
             userMfaMapper.savePending(mfa.getId(), pending.value(), pending.keyVersion(), now);
         }
-        return new MfaSetupResponse(false, secret, otpauthUri(user.getUsername(), secret), List.of());
+        return new MfaSetupResponse(false, secret, otpauthUri(user, secret), List.of());
     }
 
     @Override
@@ -336,9 +337,14 @@ public class MfaServiceImpl implements MfaService {
         return code == null ? "" : code.trim().replace(" ", "").toUpperCase(Locale.ROOT);
     }
 
-    private String otpauthUri(String username, String secret) {
+    private String otpauthUri(SysUser user, String secret) {
         String issuer = properties.getIssuer();
-        return "otpauth://totp/" + encode(issuer + ":" + username)
+        // 認証アプリの表示名。百分率の表記で QR に入らない長さになる利用者名（4 byte の文字が並ぶ等）は、利用者の番号で表す
+        String label = encode(issuer + ":" + user.getUsername());
+        if (label.length() > MAX_LABEL_LENGTH) {
+            label = encode(issuer + ":user-" + user.getId());
+        }
+        return "otpauth://totp/" + label
                 + "?secret=" + secret + "&issuer=" + encode(issuer)
                 + "&algorithm=SHA1&digits=" + properties.getDigits()
                 + "&period=" + properties.getPeriodSeconds();

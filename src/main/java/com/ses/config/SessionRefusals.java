@@ -29,6 +29,14 @@ final class SessionRefusals {
                 && !SecurityInfrastructureUtils.isErrorDispatch(request);
     }
 
+    /**
+     * login の画面を開く要求か。印の無い（login の完了の途中の）session の要求は login の画面へ戻すため、その画面自体は開けるようにする
+     * （誰でも見られる画面。開けないと redirect を繰り返し、やり直すこともできない）。
+     */
+    static boolean isLoginPage(HttpServletRequest request) {
+        return "GET".equals(request.getMethod()) && "/login".equals(RequestPaths.pathWithinApplication(request));
+    }
+
     /** 401（API）または login 画面への redirect（画面）。session は破棄しない（並行する login の session を壊さない）。 */
     static void unauthorized(HttpServletRequest request, HttpServletResponse response) throws IOException {
         SecurityContextHolder.clearContext();

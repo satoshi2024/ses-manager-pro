@@ -66,6 +66,8 @@ public class PasswordChangeEnforcementFilter extends OncePerRequestFilter {
         boolean blocked;
         try {
             blocked = session == null || isChangeOutstanding(session, authentication) && !isAllowed(request)
+                    // 印を立てる前の session だけは、login の画面を開ける（SessionRefusals#isLoginPage）
+                    && !(!isChangeRequired(session) && SessionRefusals.isLoginPage(request))
                     && !(isSecondFactorFirst(session, authentication)
                     && MfaEnforcementFilter.isSecondFactorEndpoint(request));
         } catch (IllegalStateException invalidated) {

@@ -106,6 +106,11 @@ class PasswordChangeEnforcementFilterTest {
         assertThat(run("GET", "/api/engineers", new MockHttpSession()).getStatus()).isEqualTo(403);
         authenticateLocal(1);
         assertPassed(run("PUT", "/api/profile/password", new MockHttpSession()));
+        authenticateLocal(1);
+        assertPassed(run("GET", "/login", new MockHttpSession()));
+        authenticateLocal(1);
+        assertThat(run("GET", "/login", requiredSession()).getRedirectedUrl()).as("印の立った後は従来どおり変更画面へ")
+                .isEqualTo("/password/change");
         authenticateLocal(0);
         assertPassed(run("GET", "/api/engineers", new MockHttpSession()));
 
