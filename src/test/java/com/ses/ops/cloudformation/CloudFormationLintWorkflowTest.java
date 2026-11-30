@@ -125,8 +125,8 @@ class CloudFormationLintWorkflowTest {
 
     private static Map<String, Object> jobs() throws IOException {
         Map<String, Object> root = asMap(new Yaml(new SafeConstructor(new LoaderOptions())).load(Files.readString(WORKFLOW, StandardCharsets.UTF_8)));
-        // shell の指定や環境変数を、job の外で変えない
-        assertThat(root.keySet()).doesNotContain("defaults", "env");
+        assertThat(root.keySet()).as("workflow 全体の env・defaults は、cfn-lint の job の shell や pip・cfn-lint の設定も変えてしまう（失敗の見逃しや、"
+                + "固定していない物の導入）ため書かない。要る時は、それを使う job の中に書く").doesNotContain("defaults", "env");
         return asMap(root.get("jobs"));
     }
 }
