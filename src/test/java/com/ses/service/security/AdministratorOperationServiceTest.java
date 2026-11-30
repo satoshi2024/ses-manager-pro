@@ -156,6 +156,48 @@ class AdministratorOperationServiceTest {
         verify(transactions).rollback(any());
     }
 
+    /** ENT-AUTH-E3 P3-5: 管理者の氏名等の更新は、操作の間に降格されていたら成立させない。 */
+    @Test
+    void 管理者の記録しない更新は途中で管理者でなくなったら成立しない() {
+        com.ses.entity.SysUser target = new com.ses.entity.SysUser();
+        target.setRole("管理者");
+        when(sysUserMapper.selectByIdAndTenant(9L, "default")).thenReturn(target);
+        assertThat(operations.<String>runOrdinary(9L, true, () -> "OK")).isEqualTo("OK");
+        target.setRole("営業");
+        assertThatThrownBy(() -> operations.runOrdinary(9L, true, () -> "OK")).hasMessage("error.common.optimisticLock");
+    }
+
+    /** ENT-AUTH-E3 P3-2: 変化が無ければ、記録・監査・通知を残さない（確認と理由は求める）。 */
+    @Test
+    void 変化の無い操作は確認と理由を求めるが記録も通知もしない() {
+        assertThatThrownBy(() -> operations.run(AccountSecurityEventType.EXTERNAL_IDENTITY_LINKED, 9L, true, "理由", local(), request,
+                () -> "same", "changed"::equals)).isInstanceOf(BusinessException.class);
+        prove(NOW.minusSeconds(60));
+        assertThat(operations.<String>run(AccountSecurityEventType.EXTERNAL_IDENTITY_LINKED, 9L, true, "理由", local(), request,
+                () -> "same", "changed"::equals)).isEqualTo("same");
+        verify(events, never()).insert(any(), any(), any(), any(), any(), anyInt(), any());
+        verify(notifier, never()).administratorAccountChanged(any(), any(), any());
+        operations.<String>run(AccountSecurityEventType.EXTERNAL_IDENTITY_LINKED, 9L, true, "理由", local(), request,
+                () -> "changed", "changed"::equals);
+        verify(events).insert(any(), any(), any(), any(), any(), anyInt(), any());
+    }
+
+    /** ENT-AUTH-E3 P3-7: 利用者に結び付かない操作も、確認と理由を求め、必須監査に残す。 */
+    @Test
+    void 利用者に結び付かない操作も確認と理由と監査を通る() {
+        assertThatThrownBy(() -> operations.runUnbound("ACCOUNT_LOGIN_SOURCES_RELEASED", "理由", local(), request, () -> 1))
+                .isInstanceOf(BusinessException.class);
+        prove(NOW.minusSeconds(60));
+        assertThatThrownBy(() -> operations.runUnbound("ACCOUNT_LOGIN_SOURCES_RELEASED", " ", local(), request, () -> 1))
+                .isInstanceOf(OperationReasonRequiredException.class);
+        assertThat(operations.<Integer>runUnbound("ACCOUNT_LOGIN_SOURCES_RELEASED", " 全員が入れない ", local(), request, () -> 1)).isEqualTo(1);
+        ArgumentCaptor<AuditLog> entry = ArgumentCaptor.forClass(AuditLog.class);
+        verify(audit).recordDomainEventRequired(entry.capture());
+        assertThat(entry.getValue().getApplicationCode()).isEqualTo("ACCOUNT_LOGIN_SOURCES_RELEASED");
+        assertThat(entry.getValue().getAfterState()).contains("\"全員が入れない\"");
+        assertThat(entry.getValue().getReferenceId()).isNull();
+    }
+
     /** 操作の間に対象が管理者になったら、確認と理由を求めていない変更を成立させない。取消し（止める側）は通す。 */
     @Test
     void 操作の間に管理者になった対象の変更は成立しない() {

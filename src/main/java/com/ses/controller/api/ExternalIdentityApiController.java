@@ -22,7 +22,8 @@ import org.springframework.web.bind.annotation.RestController;
  * 管理者承認済みのOIDC外部identity link API。更新系のためCSRF/監査対象となる。
  *
  * <p>登記した人は、その外部 ID で本人として入れる。対象が管理者の時は、設定コードの発行等と同じく、直前の確認・理由・記録・通知・冷却を
- * 通す（ENT-AUTH-E2 P1-1。隔離・解除の入口を足す時も同じ）。</p>
+ * 通す（ENT-AUTH-E2 P1-1。隔離・解除の入口を足す時も同じ）。既に承認済みの同じ登記は何も変えないので、記録も通知も冷却もしない（繰り返して
+ * 他の管理者の確認を止める手段にしない。E3 P3-2）。</p>
  */
 @RestController
 @RequestMapping("/api/identity-providers/{providerId}/external-identities")
@@ -43,6 +44,8 @@ public class ExternalIdentityApiController {
             return ApiResult.success(operations.runOrdinary(userId, () -> provisioningService.provision(providerId, request)));
         }
         return ApiResult.success(operations.run(AccountSecurityEventType.EXTERNAL_IDENTITY_LINKED, userId, true,
-                request.getOperationReason(), authentication, httpRequest, () -> provisioningService.provision(providerId, request)));
+                request.getOperationReason(), authentication, httpRequest,
+                () -> provisioningService.provisionReporting(providerId, request),
+                ExternalIdentityProvisioningService.Provisioned::changed).link());
     }
 }

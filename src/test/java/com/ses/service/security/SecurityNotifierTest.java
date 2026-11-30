@@ -115,6 +115,26 @@ class SecurityNotifierTest {
         verify(notifications, never()).publishToUser(any(), any(), any(), any(), any(), any(), any());
     }
 
+    /**
+     * ENT-AUTH-E3 P2-B: savepoint の中の行の競合と transaction の例外は握らない。MySQL の deadlock は transaction 全体を戻すため、握ると、外側の
+     * 操作が「成功した」と答えたまま何も残らない。409（再試行できる）になる例外で操作全体を失敗させる。
+     */
+    @Test
+    void 行の競合とtransactionの例外は操作全体を失敗させる() {
+        when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "default")).thenReturn(List.of(user(1L)));
+        for (RuntimeException broken : List.of(new org.springframework.dao.DeadlockLoserDataAccessException("1213", null),
+                new org.springframework.dao.CannotAcquireLockException("1205"),
+                new org.springframework.transaction.TransactionSystemException("1305: savepoint が無い"))) {
+            org.mockito.Mockito.reset(notifications);
+            when(notifications.publishToUserAndGetOutboxIdWithoutDispatch(any(), any(), any(), any(), any(), any(), any()))
+                    .thenThrow(broken);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> dispatchingTo(Runnable::run)
+                            .administratorAccountChanged(5L, AccountSecurityEventType.ROLE_CHANGED, AT))
+                    .as(broken.getClass().getSimpleName())
+                    .isInstanceOf(org.springframework.dao.PessimisticLockingFailureException.class);
+        }
+    }
+
     private SecurityNotifier dispatchingTo(TaskExecutor executor) {
         return new SecurityNotifier(provider(notifications), provider(transactionManager), sysUserMapper,
                 new OidcSecurityProperties(), new StaticMessageSource(), provider(executor));

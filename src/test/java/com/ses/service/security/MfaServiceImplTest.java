@@ -124,6 +124,24 @@ class MfaServiceImplTest {
                 call -> call.getArgument(1).equals(mfa.getEncryptedTotpSecret()) ? 1 : 0);
     }
 
+    /** ENT-AUTH-E3 P3-9・P3-10: lock の順は利用者行 → 登録の行。登録し直しは端末と送信元を、回復コードの作り直しは端末を忘れる。 */
+    @Test
+    void 登録と作り直しは利用者行を先にlockし端末と送信元を忘れる() {
+        LoginThrottle throttle = org.mockito.Mockito.mock(LoginThrottle.class);
+        service.setLoginThrottle(throttle);
+        service.enable(1L, TotpUtil.code(service.setup(1L).secret(), CURRENT_STEP, 6), CONTEXT);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(sysUserMapper, userMfaMapper, recoveryCodeMapper);
+        order.verify(sysUserMapper).selectByIdForUpdate(1L);
+        order.verify(userMfaMapper).activatePending(eq(10L), anyString(), anyString(), anyString(), any(), anyLong(), anyString());
+        verify(throttle, never()).forgetTrust(any());
+        service.reissueRecoveryCodes(1L, CONTEXT);
+        order.verify(sysUserMapper).selectByIdForUpdate(1L);
+        order.verify(recoveryCodeMapper).revokeAvailable(eq(TENANT), eq(1L), any());
+        verify(throttle).forgetDevices(1L);
+        service.enable(1L, TotpUtil.code(service.setup(1L).secret(), CURRENT_STEP, 6), CONTEXT);
+        verify(throttle).forgetTrust(1L);
+    }
+
     @Test
     void breakGlassだけMFA必須である() {
         UsernamePasswordAuthenticationToken authentication =

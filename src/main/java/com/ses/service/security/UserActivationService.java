@@ -39,7 +39,7 @@ public interface UserActivationService {
         return issue(operatorId, operatorName, userId, purpose, false);
     }
 
-    /** @param bootstrap 本番初回の bootstrap の間の発行か（使用を冷却に数えない） */
+    /** @param bootstrap 本番初回の bootstrap の間の発行か（初回の bootstrap の間に使えば、冷却に数えない） */
     Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose, boolean bootstrap);
 
     /** 取消し（有効なコードが無ければ false）。 */
@@ -49,6 +49,9 @@ public interface UserActivationService {
     void revokeAll(Long operatorId, String operatorName, Long userId, String reason);
 
     List<Summary> active(Long userId);
+
+    /** 今使えるコードか（存在し、終わっておらず、期限の内。節流は、これに当たらないコードだけを数える）。 */
+    boolean exists(String code);
 
     /** コードで行うことを返す。使えないコードは全て同じ例外。 */
     State inspect(String code);

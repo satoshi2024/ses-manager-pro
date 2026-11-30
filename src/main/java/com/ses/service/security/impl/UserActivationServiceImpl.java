@@ -10,6 +10,7 @@ import com.ses.common.util.TotpUtil;
 import com.ses.config.MfaSecurityProperties;
 import com.ses.config.MyBatisPlusConfig;
 import com.ses.config.OidcSecurityProperties;
+import com.ses.config.ProductionBootstrapMode;
 import com.ses.entity.AuditLog;
 import com.ses.entity.SysUser;
 import com.ses.entity.UserActivation;
@@ -109,6 +110,14 @@ public class UserActivationServiceImpl implements UserActivationService {
         this.keyMaterial = new MfaKeyMaterial(mfaProperties);
     }
 
+    /** 本番初回の bootstrap。未配線（単体の生成）なら、初回の bootstrap の間として扱わない。 */
+    private ProductionBootstrapMode bootstrapMode;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setBootstrapMode(ProductionBootstrapMode bootstrapMode) {
+        this.bootstrapMode = bootstrapMode;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose, boolean bootstrap) {
@@ -183,6 +192,11 @@ public class UserActivationServiceImpl implements UserActivationService {
         return activationMapper.selectActive(tenantId(), userId).stream().filter(row -> row.getExpiresAt().isAfter(now))
                 .map(row -> new Summary(UserActivationPurpose.valueOf(row.getPurpose()), row.getIssuedBy(), row.getIssuedAt(),
                         row.getExpiresAt())).toList();
+    }
+
+    @Override
+    public boolean exists(String code) {
+        return find(code) != null;
     }
 
     @Override
@@ -315,9 +329,10 @@ public class UserActivationServiceImpl implements UserActivationService {
         audit("ACCOUNT_ACTIVATION_USED", userId, user.getUsername(), user, state.purpose(), null, now);
         // 残っている他の目的のコードも終える（もう一方の要素を替えるコードを、替えた後に残さない。ENT-AUTH-E2 P2-6）
         revokeAll(userId, user.getUsername(), userId, "ACTIVATION_COMPLETED");
-        // 冷却は、発行からではなく使用から数える（発行から25時間待って使えば過ぎる、としない。ENT-AUTH-E2 P2-4）。操作者は発行した管理者
+        // 冷却は、発行からではなく使用から数える（発行から25時間待って使えば過ぎる、としない。ENT-AUTH-E2 P2-4）。操作者は発行した管理者。
+        // 免除するのは、初回の bootstrap の間に発行し、初回の bootstrap の間に使った時だけ（終わった後に使えば冷却する。E3 P3-1）
         eventMapper.insert(tenantId(), userId, AccountSecurityEventType.ACTIVATION_COMPLETED.name(), activation.getIssuedBy(), null,
-                Integer.valueOf(1).equals(activation.getBootstrap()) ? 1 : 0, now);
+                Integer.valueOf(1).equals(activation.getBootstrap()) && isInitialBootstrap() ? 1 : 0, now);
         securityNotifier.activationCompleted(userId, now);
         if (StatusConstants.ROLE_ADMIN.equals(user.getRole())) {
             securityNotifier.administratorAccountChanged(userId, AccountSecurityEventType.ACTIVATION_COMPLETED, now);
@@ -349,6 +364,11 @@ public class UserActivationServiceImpl implements UserActivationService {
         return expired;
     }
 
+    /** 初回の bootstrap の間か（完了した bootstrap の再開は含まない）。 */
+    private boolean isInitialBootstrap() {
+        return bootstrapMode != null && bootstrapMode.isActive() && bootstrapMode.getReopenTicket() == null;
+    }
+
     private boolean closeActive(SysUser user, UserActivationPurpose purpose, String reason, Long operatorId, LocalDateTime now) {
         boolean closed = false;
         for (UserActivation active : activationMapper.selectActive(tenantId(), user.getId())) {
@@ -370,22 +390,35 @@ public class UserActivationServiceImpl implements UserActivationService {
     }
 
     private UserActivation findUsable(String code) {
+        UserActivation found = find(code);
+        if (found == null) {
+            throw invalid();
+        }
+        return found;
+    }
+
+    /** 今使えるコードの行（無ければ null）。 */
+    private UserActivation find(String code) {
         String normalized = normalize(code);
         if (normalized.length() < 16 || normalized.length() > 64) {
-            throw invalid();
+            return null;
         }
         for (String version : keyMaterial.keyVersions()) {
             UserActivation found = activationMapper.selectByCodeHash(tenantId(),
                     keyMaterial.activationCodeHash(version, tenantId(), normalized));
             if (found != null) {
-                return requireUsable(found);
+                return usable(found) ? found : null;
             }
         }
-        throw invalid();
+        return null;
+    }
+
+    private boolean usable(UserActivation activation) {
+        return activation != null && activation.getActivePurpose() != null && activation.getExpiresAt().isAfter(now());
     }
 
     private UserActivation requireUsable(UserActivation activation) {
-        if (activation == null || activation.getActivePurpose() == null || !activation.getExpiresAt().isAfter(now())) {
+        if (!usable(activation)) {
             throw invalid();
         }
         return activation;

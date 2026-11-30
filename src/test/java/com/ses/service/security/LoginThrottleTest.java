@@ -30,6 +30,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -215,9 +216,50 @@ class LoginThrottleTest {
         login("secret-user", "192.0.2.77");
         assertThat(rows.keySet()).allSatisfy(key -> assertThat(key).doesNotContain("secret-user").doesNotContain("192.0.2.77"));
         when(knownSources.count(anyString(), any(), anyString(), any(LocalDateTime.class))).thenReturn(1);
+        com.ses.mapper.SysUserMapper users = mock(com.ses.mapper.SysUserMapper.class);
+        com.ses.entity.SysUser user = new com.ses.entity.SysUser();
+        user.setUsername("user-a");
+        when(users.selectById(1L)).thenReturn(user);
+        assertThat(throttle.isKnownSource(1L, request("192.0.2.77"))).as("緊急の口座かを確かめられない").isFalse();
+        throttle.setSysUserMapper(users);
         assertThat(throttle.isKnownSource(1L, request("192.0.2.77"))).isTrue();
         assertThat(throttle.isKnownSource(1L, null)).isFalse();
         assertThat(throttle.isKnownSource(null, request("192.0.2.77"))).isFalse();
+    }
+
+    /** ENT-AUTH-E3 P3-7: 停止の監査は、断った最初の1回だけ（印を付けられた時だけ）。上限ちょうどの成功は残さず、成功で戻せば停止も無い。 */
+    @Test
+    void 停止の監査は断った最初の1回だけで上限の回の成功では残らない() {
+        com.ses.service.AuditLogService audit = mock(com.ses.service.AuditLogService.class);
+        throttle.setAuditLogService(audit);
+        when(mapper.markRefused(anyLong(), anyInt())).thenAnswer(call -> {
+            Row marked = rows.values().stream().filter(row -> row.id().equals(call.getArgument(0))
+                    && row.attemptCount().equals(call.getArgument(1)) && row.blockedUntil() != null).findFirst().orElse(null);
+            if (marked == null) {
+                return 0;
+            }
+            rows.replaceAll((key, row) -> row == marked
+                    ? new Row(row.id(), row.windowStartedAt(), row.attemptCount() + 1, row.blockedUntil()) : row);
+            return 1;
+        });
+        for (int i = 0; i < 10; i++) {
+            login("user-a", "192.0.2.1");
+        }
+        throttle.succeed(LoginThrottle.Kind.LOGIN, "user-a", request("192.0.2.1"));
+        assertThat(login("user-a", "192.0.2.1")).isTrue();
+        verify(audit, times(0)).record(any(), any(), any(), anyInt(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+        for (int i = 0; i < 12; i++) {
+            login("user-a", "192.0.2.1");
+        }
+        verify(audit, times(1)).record(eq("user-a"), eq("AUTH"), org.mockito.ArgumentMatchers.contains("scope=ACCOUNT"), eq(429),
+                eq("LOGIN_THROTTLED"), eq(false));
+        // 断った印を付けた行も、成功で1つ戻せば上限より少ない
+        for (int i = 0; i < 300; i++) {
+            login("name-" + i, "198.51.100.1");
+        }
+        assertThat(login("another", "198.51.100.1")).isFalse();
+        throttle.succeed(LoginThrottle.Kind.LOGIN, "name-299", request("198.51.100.1"));
+        assertThat(login("another", "198.51.100.1")).isTrue();
     }
 
     @SuppressWarnings("unchecked")

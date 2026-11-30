@@ -315,7 +315,7 @@ app:
         v2: ${MFA_KEYRING_V2:}
         v3: ${MFA_KEYRING_V3:}
       encryption-key: ${MFA_ENCRYPTION_KEY:dev-only-change-this-mfa-key}
-    # 口座の安全の記録（知っている送信元・終わった設定コード・口座の安全の出来事）の保存期間（日。1〜3650）
+    # 口座の安全の記録（知っている送信元・終わった設定コード・口座の安全の出来事）の保存期間（日。90〜3650）
     account-records:
       retention-days: ${ACCOUNT_RECORD_RETENTION_DAYS:400}
     session:

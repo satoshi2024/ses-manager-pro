@@ -230,6 +230,10 @@ public class SecuritySessionApiController {
     public ApiResult<Boolean> revoke(@PathVariable Long sessionId, Authentication authentication,
                                      HttpServletRequest request) {
         persistentSessionService.revoke(sessionId, currentUserId(), currentHash(request), "USER_REVOKED");
+        if (loginThrottle != null) {
+            // 失効させた端末だけを選べないため、全ての端末の cookie を効かなくする
+            loginThrottle.forgetDevices(currentUserId());
+        }
         return ApiResult.success(true);
     }
 

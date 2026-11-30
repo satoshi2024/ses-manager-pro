@@ -12,7 +12,10 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.MessageSource;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -186,6 +189,9 @@ public class SecurityNotifier {
     /**
      * 対象が管理者の操作の通知。操作と同じ transaction の savepoint で書く（ENT-AUTH-E2 P3-7）。非同期の処理を埋めてから操作して通知を
      * 失わせることができず、別の接続も取らない。書けなくても操作の結果は変えない（savepoint へ戻す。記録と監査は残る）。
+     *
+     * <p>行の競合と transaction の例外だけは握らず、操作全体を失敗させる（409。E3 P2-B）。MySQL の deadlock は transaction 全体を戻すため、
+     * savepoint も消えている。握ると、役割の変更・記録・必須監査が全て消えたまま、画面は成功と答える。</p>
      */
     private void sendNow(Supplier<List<Long>> recipients, String titleKey, String messageKey, Object[] args, String dedupeKey) {
         NotificationService notifications = notificationService.getIfAvailable();
@@ -205,6 +211,8 @@ public class SecurityNotifier {
             try {
                 AccountingTenantContextHolder.runWithTenant(tenantId(), () -> notifications.publishToUserAndGetOutboxIdWithoutDispatch(
                         userId, NOTIFICATION_TYPE, title, body, null, "SECURITY:" + dedupeKey + ":" + userId, null));
+            } catch (PessimisticLockingFailureException | TransactionException e) {
+                throw new CannotAcquireLockException("口座の安全の通知を書く間に行の競合が起きました", e);
             } catch (RuntimeException e) {
                 log.warn("[口座の安全] 通知を登録できません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
             }
