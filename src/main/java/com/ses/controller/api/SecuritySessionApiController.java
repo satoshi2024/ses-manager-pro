@@ -229,11 +229,11 @@ public class SecuritySessionApiController {
     @DeleteMapping("/sessions/{sessionId}")
     public ApiResult<Boolean> revoke(@PathVariable Long sessionId, Authentication authentication,
                                      HttpServletRequest request) {
-        persistentSessionService.revoke(sessionId, currentUserId(), currentHash(request), "USER_REVOKED");
         if (loginThrottle != null) {
-            // 失効させた端末だけを選べないため、全ての端末の cookie を効かなくする
+            // 失効させた端末だけを選べないため、全ての端末の cookie を効かなくする。失効と別の commit なので、先に行う
             loginThrottle.forgetDevices(currentUserId());
         }
+        persistentSessionService.revoke(sessionId, currentUserId(), currentHash(request), "USER_REVOKED");
         return ApiResult.success(true);
     }
 

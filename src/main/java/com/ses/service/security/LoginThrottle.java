@@ -65,7 +65,6 @@ public class LoginThrottle {
     /** 節流の種類。 */
     public enum Kind { LOGIN, ACTIVATION, REAUTH, METRICS }
 
-    private static final String ANY = "*";
     private static final int MAX_METRICS_SOURCES = 10_000;
 
     /** metrics の Basic の送信元ごとの回数（古いものから捨てる）。 */
@@ -147,17 +146,17 @@ public class LoginThrottle {
             // 止まっていることが既に分かる要求は、行の lock を待たずに断る
             scope.id = row.id();
             if (blocked(row, now)) {
-                recordRefused(scope, account, request);
+                recordRefused(scope, row, account, request);
                 return false;
             }
         }
-        Scope refused = ownTransaction().execute(status -> {
+        Refusal refused = ownTransaction().execute(status -> {
             LocalDateTime lockedNow = LocalDateTime.now(clock);
             List<Row> rows = new ArrayList<>();
             for (Scope scope : scopes) {
                 Row row = mapper.selectForUpdate(scope.id);
                 if (row == null || blocked(row, lockedNow)) {
-                    return scope;
+                    return new Refusal(scope, row);
                 }
                 rows.add(row);
             }
@@ -168,7 +167,7 @@ public class LoginThrottle {
             return null;
         });
         if (refused != null) {
-            recordRefused(refused, account, request);
+            recordRefused(refused.scope(), refused.row(), account, request);
         }
         return refused == null;
     }
@@ -178,8 +177,10 @@ public class LoginThrottle {
      * 何も断っていないので残さない。ENT-AUTH-E2 P3-16・E3 P3-7）。監査の送信元は、節流の行と照らせる hash の先頭だけにし、address は app の
      * log にだけ出す。
      */
-    private void recordRefused(Scope scope, String account, HttpServletRequest request) {
-        if (!Integer.valueOf(1).equals(ownTransaction().execute(status -> mapper.markRefused(scope.id, scope.limit)))) {
+    private void recordRefused(Scope scope, Row row, String account, HttpServletRequest request) {
+        // 印を付けた後の拒否では、行を lock しない（停止の間の洪水が1行の待ちで接続を埋めない。ENT-AUTH-E4 P2-1）
+        if (row == null || row.attemptCount() != scope.limit
+                || !Integer.valueOf(1).equals(ownTransaction().execute(status -> mapper.markRefused(scope.id, scope.limit)))) {
             return;
         }
         String kind = scope.sourceOnly ? "SOURCE" : "ACCOUNT";
@@ -219,7 +220,7 @@ public class LoginThrottle {
 
     /** 送信元の合計（login と設定コードの入口）の回数と期限を、全ての送信元で消す（管理者の解除。口座の分は消さない）。 */
     public int releaseSources() {
-        return mapper.releaseAccount(tenantId(), hash("account", ANY));
+        return mapper.releaseAccount(tenantId(), sourceTotal());
     }
 
     /** 口座の分の回数と期限を、全ての送信元・端末・種類で消す（管理者の解除）。 */
@@ -370,9 +371,9 @@ public class LoginThrottle {
         String sourceHash = hash("source", source == null ? "UNKNOWN" : source);
         List<Scope> scopes = new ArrayList<>();
         if (kind == Kind.ACTIVATION) {
-            scopes.add(new Scope(kind, hash("account", ANY), sourceHash, properties.getPerSourceRestricted(), true));
+            scopes.add(new Scope(kind, sourceTotal(), sourceHash, properties.getPerSourceRestricted(), true));
         } else if (kind == Kind.LOGIN && !LocalPasswordLoginPolicy.isReservedAccount(oidcProperties, account)) {
-            scopes.add(new Scope(kind, hash("account", ANY), sourceHash, properties.getPerSource(), true));
+            scopes.add(new Scope(kind, sourceTotal(), sourceHash, properties.getPerSource(), true));
         }
         if (StringUtils.hasText(account)) {
             scopes.add(new Scope(kind, hash("account", normalize(account)), sourceHash, properties.getAccountPerSource(), false));
@@ -412,6 +413,11 @@ public class LoginThrottle {
         return Normalizer.normalize(account, Normalizer.Form.NFKC).trim().toLowerCase(Locale.ROOT);
     }
 
+    /** 送信元の合計の行の口座の欄。口座の行（利用者名の hash）と衝突しない、別の label にする（ENT-AUTH-E4 P2-2）。 */
+    private String sourceTotal() {
+        return hash("source-total", "");
+    }
+
     private String hash(String label, String value) {
         return SecurityHashUtil.sha256(sessionProperties.getHashKey() + ":login-throttle:" + label + ":" + value);
     }
@@ -424,6 +430,10 @@ public class LoginThrottle {
 
     private String tenantId() {
         return StringUtils.hasText(oidcProperties.getTenantId()) ? oidcProperties.getTenantId() : "default";
+    }
+
+    /** 断った所と、その時に読んだ行。 */
+    private record Refusal(Scope scope, Row row) {
     }
 
     private static final class Scope {

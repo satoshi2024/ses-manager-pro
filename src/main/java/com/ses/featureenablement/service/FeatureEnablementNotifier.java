@@ -170,10 +170,10 @@ public class FeatureEnablementNotifier {
         String body = message("featureEnablement.notice." + notice.eventKey() + ".message", notice.args());
         for (Long userId : notice.recipients()) {
             try {
-                // commit の後の配信（outbox）も、この thread の tenant の文脈の中で行う（transaction の外側に文脈を置く。ENT-AUTH-E4）
-                com.ses.service.accounting.AccountingTenantContextHolder.runWithTenant(tenant.tenantId(), () -> inNewTransaction(
-                        () -> notifications.publishToUser(userId, NOTIFICATION_TYPE, title, body,
-                                LINK, notice.dedupeKey() + ":" + userId, MENU_KEY)));
+                // 登録だけを行い、配信は outbox の job に任せる（SecurityNotifier と同じ。ENT-AUTH-E4）
+                inNewTransaction(() -> com.ses.service.accounting.AccountingTenantContextHolder.runWithTenant(
+                        tenant.tenantId(), () -> notifications.publishToUserAndGetOutboxIdWithoutDispatch(userId, NOTIFICATION_TYPE,
+                                title, body, LINK, notice.dedupeKey() + ":" + userId, MENU_KEY)));
             } catch (RuntimeException e) {
                 log.warn("[機能の開放] 通知を登録できません: event={} exceptionClass={}", notice.eventKey(),
                         e.getClass().getSimpleName());

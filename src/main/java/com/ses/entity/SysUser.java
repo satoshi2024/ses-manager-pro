@@ -79,4 +79,9 @@ public class SysUser extends BaseEntity {
      * ユーザー管理APIの入力では変更しない（SysUserServiceImplが無視する）。
      */
     private Integer passwordChangeRequired;
+
+    /** 操作の前に見た role。行の lock の下で今の role と違えば更新しない（並んだ昇格を記録なしに戻さない。保存しない）。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String expectedRole;
 }

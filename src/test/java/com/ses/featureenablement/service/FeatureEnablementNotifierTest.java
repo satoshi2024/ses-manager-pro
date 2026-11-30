@@ -57,7 +57,7 @@ class FeatureEnablementNotifierTest {
                 FeatureEnablementTenant.fixed("default"), provider(null));
         notifier.deliver(new FeatureEnablementNotifier.Notice(eventKey, args, "TEST", List.of(1L)));
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-        verify(notifications).publishToUser(eq(1L), anyString(), anyString(), body.capture(), any(), anyString(), anyString());
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(1L), anyString(), anyString(), body.capture(), any(), anyString(), anyString());
         return body.getValue();
     }
 

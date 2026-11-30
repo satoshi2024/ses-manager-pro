@@ -236,9 +236,10 @@ public class SecurityNotifier {
         String body = message(messageKey, args);
         for (Long userId : recipients) {
             try {
-                // commit の後の配信（outbox）も、この thread の tenant の文脈の中で行う（transaction の外側に文脈を置く。ENT-AUTH-E4）
-                AccountingTenantContextHolder.runWithTenant(tenantId(), () -> inNewTransaction(
-                        () -> notifications.publishToUser(userId, NOTIFICATION_TYPE, title, body, null,
+                // 登録だけを行い、配信は outbox の job（毎分。tenant の文脈を持つ）に任せる。ここで配信すると、commit の後の（文脈の外の）
+                // 配信の失敗を登録の失敗と取り違え、webhook の送信の間この thread が接続を持つ（ENT-AUTH-E4）
+                inNewTransaction(() -> AccountingTenantContextHolder.runWithTenant(tenantId(),
+                        () -> notifications.publishToUserAndGetOutboxIdWithoutDispatch(userId, NOTIFICATION_TYPE, title, body, null,
                                 "SECURITY:" + dedupeKey + ":" + userId, null)));
             } catch (RuntimeException e) {
                 log.warn("[口座の安全] 通知を登録できません: event={} exceptionClass={}", titleKey,
