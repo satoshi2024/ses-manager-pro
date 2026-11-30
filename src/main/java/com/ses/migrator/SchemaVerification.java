@@ -63,7 +63,7 @@ final class SchemaVerification {
             checks.environment(target);
             SchemaFacts facts = checks.facts();
             MigrationPlan plan = facts.historyTable() ? MigrationPlan.read(FlywayJob.inspection(KIND, target, user, password), null) : null;
-            checks.applied(facts, mode, plan);
+            SchemaSituation applied = checks.applied(facts, mode, plan);
             marked = facts.mark();
             records(plan);
             VerificationChecks.run(connection, VerificationChecks.load(VerificationChecks.RESOURCE), mode, artifactValues(),
@@ -82,7 +82,7 @@ final class SchemaVerification {
             evidence.schema("triggers", objects.triggers());
             evidence.schema("routines", objects.routines());
             checks.unseen();
-            checks.interruptedIfContentFailed(facts, plan);
+            checks.interruptedIfContentFailed(applied, facts, plan);
         } catch (SQLException | RuntimeException failure) {
             throw new MigratorException(MigratorExit.VERIFICATION_FAILED,
                     "事後の確認を終えられません（" + SafeFailure.describe(failure) + "）");

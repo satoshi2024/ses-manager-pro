@@ -268,7 +268,7 @@ final class JournalCommands {
                 DatabaseChecks checks = check(connection);
                 SchemaFacts facts = checks.facts();
                 MigrationPlan plan = facts.historyTable() ? MigrationPlan.read(FlywayJob.inspection(KIND, target, user, password), null) : null;
-                checks.applied(facts, mode, plan);
+                SchemaSituation applied = checks.applied(facts, mode, plan);
                 marked = facts.mark();
                 if (plan == null) {
                     evidence.check(SchemaVerification.RECORDS, "適用の記録の表がある", false, "無い");
@@ -286,7 +286,7 @@ final class JournalCommands {
                 evidence.check(GROUP, "表の外の、見える物（view）が無い", objects.views() == 0, objects.describe());
                 // 決めた権限では trigger・routine・event が見えない。0 件とも合格とも書かない
                 checks.unseen();
-                checks.interruptedIfContentFailed(facts, plan);
+                checks.interruptedIfContentFailed(applied, facts, plan);
             } catch (RuntimeException failure) {
                 throw new MigratorException(MigratorExit.VERIFICATION_FAILED,
                         "事後の確認を終えられません（" + SafeFailure.describe(failure) + "）");

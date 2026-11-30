@@ -30,8 +30,8 @@ final class DatabaseChecks {
     private static final int MAX_TITLES = 10;
     /** 作り直しを案内する前に、状態と lock をもう一度確かめるまでの時間。 */
     private static final long SETTLE_MILLIS = 5_000;
-    /** 接続先・権限・server の設定・lock の検査（schema の内容ではない）。 */
-    private static final Set<String> ENVIRONMENT = Set.of(TARGET, PRIVILEGES, SERVER, LOCK, STOPPED);
+    /** 接続先・権限・server の設定・lock と、変更の状態（{@link #applied} が自分で案内する）の検査。schema の内容ではない。 */
+    private static final Set<String> NOT_CONTENT = Set.of(TARGET, PRIVILEGES, SERVER, LOCK, STOPPED, SHAPE);
     private static final String UNLOCKED_TITLE = "DB の変更を止めている他の作業が無い";
 
     private final Connection connection;
@@ -194,21 +194,34 @@ final class DatabaseChecks {
      * 途中の印のまま版のある変更が最後まで記録された DB で、事後の確認の内容（接続先・権限・server の設定の外）が不合格の時: 残りの変更が途中で
      * 切れている。「確認を合格させる」ではなく、作り直し（初回）か続き（更新）を案内する。
      */
-    void interruptedIfContentFailed(SchemaFacts facts, MigrationPlan plan) throws MigratorException {
-        boolean content = evidence.failedChecks().stream().anyMatch(check -> !ENVIRONMENT.contains(check.group()));
-        if (!content || facts.mark() == null || facts.mark().state() != MigrationMark.State.APPLYING) {
+    void interruptedIfContentFailed(SchemaSituation applied, SchemaFacts facts, MigrationPlan plan) throws MigratorException {
+        SchemaSituation situation = interruption(applied, evidence.failedChecks(), facts, plan);
+        if (situation == null) {
             return;
         }
-        SchemaSituation situation = settled(facts, SchemaSituation.interrupted(facts, plan, "作業の印 " + facts.mark().label()));
-        if (situation.recreateSchema()) {
+        SchemaSituation settled = settled(facts, situation);
+        if (settled.recreateSchema()) {
             SchemaFacts again = factsAgain();
-            situation = settled(again, SchemaSituation.interrupted(again, plan, "作業の印 " + facts.mark().label()));
+            settled = settled(again, SchemaSituation.interrupted(again, plan, situation.observed()));
         }
-        guide(situation);
+        guide(settled);
+    }
+
+    /**
+     * 確認の内容の不合格から「途中で切れている」の案内を作る（作らなければ {@code null}）。
+     *
+     * @param applied 変更の状態の判定（{@link #applied}）。<b>不合格なら、その案内（別の版の image・確認の形の違い・未適用・途中）を覆わない</b>
+     */
+    static SchemaSituation interruption(SchemaSituation applied, List<MigratorEvidence.Check> failed, SchemaFacts facts, MigrationPlan plan) {
+        boolean applying = facts.mark() != null && facts.mark().state() == MigrationMark.State.APPLYING;
+        if (!applied.ok() || !applying || failed.stream().allMatch(check -> NOT_CONTENT.contains(check.group()))) {
+            return null;
+        }
+        return SchemaSituation.interrupted(facts, plan, "作業の印 " + facts.mark().label());
     }
 
     /** 事後の確認: 変更が途中で終わっておらず、この製品の版まで適用されているか（確認だけが残っている時は、この確認で終わらせるので合格）。 */
-    void applied(SchemaFacts facts, MigrationMode mode, MigrationPlan plan) throws MigratorException {
+    SchemaSituation applied(SchemaFacts facts, MigrationMode mode, MigrationPlan plan) throws MigratorException {
         SchemaFacts current = facts;
         SchemaSituation situation = settled(current, SchemaSituation.verify(current, mode, plan));
         if (situation.recreateSchema()) {
@@ -217,6 +230,7 @@ final class DatabaseChecks {
         }
         evidence.check(SHAPE, "DB の変更が途中で終わっておらず、この製品の版まで適用されている", situation.ok(), situation.observed(), situation.fix());
         guide(situation);
+        return situation;
     }
 
     private SchemaFacts factsAgain() throws MigratorException {

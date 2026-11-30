@@ -571,7 +571,12 @@ class MigratorMySqlTest {
             MigratorProcess.Result next = refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=99990");
             assertThat(next.evidence().path("recovery").path("next").asText()).contains("verify").contains("snapshot からも戻さず");
             MigratorProcess.Result other = refused(7, target, "verify", "--mode=upgrade");
-            assertThat(other.evidence().path("recovery").path("next").asText()).contains("変更に使った版の image で verify");
+            assertThat(other.evidence().path("recovery").path("next").asText()).as("内容の不合格の案内で覆わない")
+                    .contains("変更に使った版の image で verify").doesNotContain("snapshot から DB を戻して");
+            MigratorProcess.Result wrongMode = process(target).classPath(slow).run(target.args("verify", "--mode=fresh"));
+            assertExit(7, wrongMode);
+            assertThat(wrongMode.evidence().path("recovery").path("next").asText()).as("確認の形の違いの案内も覆わない")
+                    .contains("--mode=upgrade で実行してください").doesNotContain("snapshot から DB を戻して");
             MigratorProcess.Result verified = process(target).classPath(slow).run(target.args("verify", "--mode=upgrade"));
             assertExit(0, verified);
             assertThat(comment("ses_main")).as("確認が合格したら、印を消す").isEmpty();
