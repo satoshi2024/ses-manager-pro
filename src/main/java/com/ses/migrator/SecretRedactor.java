@@ -23,7 +23,8 @@ final class SecretRedactor {
 
     /** 値を秘密として扱う環境変数の名前（長さによらず消す）。 */
     static final Set<String> SECRET_NAMES = Set.of(MigratorEnvironment.PASSWORD, MigratorEnvironment.ADMIN_HASH,
-            MigratorEnvironment.ADMIN_PASSWORD, MigratorEnvironment.APP_PASSWORD);
+            MigratorEnvironment.ADMIN_PASSWORD, MigratorEnvironment.APP_PASSWORD, MigratorEnvironment.MASTER_PASSWORD,
+            MigratorEnvironment.MIGRATOR_PASSWORD);
 
     /** 名前から秘密と見なす他の環境変数。短い値まで消すと log が読めなくなるため、{@value #MIN_GENERIC_LENGTH} 文字以上だけ。 */
     private static final Pattern SECRET_LIKE =

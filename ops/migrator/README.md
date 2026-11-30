@@ -27,6 +27,10 @@ app の起動の時に「DB が製品の版と一致しない」と出た時も�
 | `journal migrate --mode=fresh` ＋下の2つ | 保全の記録の DB を作り、事後の確認を行う |
 | `journal migrate --mode=upgrade --from-version=<今の版>` ＋下の2つ | 保全の記録の DB を更新し、事後の確認を行う（7 章の準備が要る） |
 | `journal verify --mode=fresh` ＋下の2つ | 保全の記録の DB の事後の確認だけを行う（記録を始める前。始めた後は `--mode=upgrade`） |
+| `db accounts create` ＋ 8 章の引数 | schema と DB の利用者を作り、権限を決めた物とちょうど同じにする（master で実行する。何度実行しても同じ） |
+| `db accounts check` ＋ 8 章の引数 | schema と利用者と権限、余分な利用者を確かめる（master で実行する。読むだけ） |
+| `journal accounts create` ＋下の2つと 8 章の引数 | 保全の記録の DB の schema と利用者を作る |
+| `journal accounts check` ＋下の2つと 8 章の引数 | 保全の記録の DB の schema と利用者を確かめる（読むだけ） |
 
 - `journal` の命令には `--app-db-host=<業務の DB の host>` と `--app-server-uuid=<業務の DB の server_uuid>` も必要です。
 - 引数は `--名前=値` の形だけです。知らない引数・重複・余分な語があれば何もしません。事後の確認を省く引数はありません。
@@ -64,7 +68,8 @@ DB parameter group（family `mysql8.4`）に次を設定し、DB instance に関
 - 監査の plugin（`MARIADB_AUDIT_PLUGIN`）・Database Activity Streams: SQL の文を残す設定なら、作業の間だけ `QUERY` を外すか、残す先の閲覧を
   管理者に限る。
 
-schema と利用者は、DB の管理者（master）で作ります。RDS の初期 database の機能では作りません（文字集合が違うため）。
+schema と利用者は、DB の管理者（master）で作ります。RDS の初期 database の機能では作りません（文字集合が違うため）。**通常は 8 章の
+`db accounts create` で作ります**（login を許す接続元も絞ります）。下は、作られる物を SQL で書いたものです。
 
 ```sql
 CREATE DATABASE ses_manager_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -108,11 +113,14 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'%';
 | `ADMIN_INITIAL_PASSWORD` | secrets | 初期管理者 `admin` の最初の password の平文（下の注意） |
 | `FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH` | secrets | 上の代わりに BCrypt の hash を渡す場合だけ。**両方は渡せません** |
 | `APP_DB_PASSWORD` | secrets | `--app-user` を使う時だけ。その利用者の password（12 文字以上） |
+| `DB_MASTER_USERNAME` | secrets | `db accounts`・`journal accounts` だけ。RDS の master の利用者（RDS が管理する secret の `username`） |
+| `DB_MASTER_PASSWORD` | secrets | 同じ secret の `password` |
+| `MIGRATOR_DB_PASSWORD` | secrets | `db accounts`・`journal accounts` だけ。DB の変更に使う利用者を作る時の password（`FLYWAY_PASSWORD` と同じ値の secret） |
 | `SES_MIGRATOR_IMAGE_DIGEST` | environment | 任意。実行した image の digest（`sha256:` と 64 桁）。証拠に写すだけで、image の中からは確かめられません |
 
 これ以外の `FLYWAY_` で始まる名前、`SPRING_`・`LOADER_`・`LOGGING_`・`LOGBACK_` で始まる名前、`JAVA_TOOL_OPTIONS`・`JDK_JAVA_OPTIONS`・
 `_JAVA_OPTIONS`・`CLASSPATH`・`EXPECTED_DB_HOST`・`EXPECTED_SCHEMA` が1つでもあれば実行しません。`journal` の命令では、初期管理者と app の
-password も渡せません。
+password も渡せません。**master の secret を渡せるのは 8 章の命令だけ**です（別の task definition と executionRole にします）。
 
 - **接続**: 通信の暗号化と接続先の証明書の検証（`sslMode=VERIFY_IDENTITY`）は必須で、弱くする設定はありません。RDS の証明書の認証局は
   image に入っています（`/app/rds-ca/rds-ca.p12`）。上の3つの `trustCertificateKeyStore…` をそのまま書いてください。`changeit` は公開されている
@@ -202,7 +210,7 @@ log に `errorCode=BACKUP_DDL_FREEZE_LOST` の WARN が出た時は、作業の�
 - 検査は、1項目ごとに `SES_MIGRATOR_CHECK ` と1行の JSON が出ます。
 - 最後の1行に、結果のまとめが `SES_MIGRATOR_RESULT ` と1行の JSON で出ます（成功でも失敗でも）。
 
-どちらの行も保存してください。password・hash・接続の利用者名・URL は入っていません。log は INFO だけで、環境変数などで詳しくすることはできません。
+どちらの行も保存してください。password・hash・接続の利用者名・URL は入っていません（`db accounts check` が見つけた、余分な利用者の名前だけは出ます）。log は INFO だけで、環境変数などで詳しくすることはできません。
 
 検査の行（`SES_MIGRATOR_CHECK`）の項目:
 
@@ -228,6 +236,7 @@ log に `errorCode=BACKUP_DDL_FREEZE_LOST` の WARN が出た時は、作業の�
 | `schema.appliedVersioned`・`schema.appliedRepeatable` | この実行で適用した変更の件数（版のある変更・繰返しの変更）。読めなければ空 |
 | `schema.totalVersioned`・`schema.failedRecords` | 適用済みの変更の件数と、失敗の記録の件数 |
 | `schema.tables`・`schema.views`・`schema.triggers`・`schema.routines` | 事後の確認の時の件数（見る権限の無い物は出さない） |
+| `schema.accountChanges` | `db accounts create` が行った変更の数（0 は、既に期待どおりだった） |
 | `schema.journalBefore`・`schema.journalAfter` | 保全の記録の DB の更新の、前と失敗の後の記録の数（空は読めなかった） |
 | `checks` | 検査の件数（`total`・`passed`・`failed`・`recorded`）と、不合格の題名 |
 | `recovery` | 失敗した時だけ（下の表） |
@@ -302,3 +311,78 @@ GRANT CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE ON 
 4. 失敗した時は、`schema.journalBefore` と `schema.journalAfter` が同じこと（作業の間に記録が増えていないこと）を確かめてから、snapshot から戻します。
    **増えていれば戻さず**、証拠の行を製品の提供元へ送ってください。**`journalAfter` が空（読めなかった）の時も戻さず**、製品の提供元へ送ります。
 5. 保全の記録を1件でも始めた後は、この DB を作り直しません。
+
+## 8. schema と DB の利用者（db accounts）
+
+DB を作った後に1度だけ、RDS の master で実行します。以後の `migrate` と app は、ここで作った専用の利用者だけを使い、master を使いません。
+
+### 8.1 準備
+
+- password を2つ、Secrets Manager で無作為に生成します（12 文字以上 128 文字以下。`'`・`"`・`` ` ``・`\` と空白を除く半角の英数字と記号。
+  master を含めて、全て別の値）。DB の変更に使う利用者の secret は `FLYWAY_PASSWORD`（2.3）、app の secret は app の task definition でも使います。
+- master の password は RDS に管理させます（`ManageMasterUserPassword`）。secret の `username`・`password` を、task definition の secrets で
+  `DB_MASTER_USERNAME`・`DB_MASTER_PASSWORD` に渡します。
+- task definition の雛形は `infra/ecs/task-definition.migrator-admin.json` です。**master の secret を読めるのは、この task の executionRole だけ**にします。
+  作業が終わったら、この role から master の secret を読む許可を外して構いません。
+
+### 8.2 実行
+
+| 引数 | 内容 |
+|---|---|
+| `--migrator-user=<名前>` | DB の変更に使う利用者（例 `ses_migrator`） |
+| `--app-user=<名前>` | app 用の利用者（例 `ses_app`。保全の記録の DB では使わない） |
+| `--client-cidr=<範囲>` | login を許す接続元。**app と移行用の task を動かす全ての subnet を含む** private な範囲（例 VPC の `10.0.0.0/16`） |
+| `--rotate-password=migrator` か `app` | その利用者の password を、渡した値に替える（`create` だけ。8.4） |
+| `--discard-old-password=migrator` か `app` | 替える前の password を使えなくする（`create` だけ。8.4） |
+
+```
+db accounts create --expect-host=<DB の host> --expect-schema=ses_manager_db --migrator-user=ses_migrator --app-user=ses_app --client-cidr=10.0.0.0/16
+db accounts check  --expect-host=<DB の host> --expect-schema=ses_manager_db --migrator-user=ses_migrator --app-user=ses_app --client-cidr=10.0.0.0/16
+```
+
+`create` は、検査（読取りだけ）が全て合格した時だけ変更を始め、最後に、それぞれの利用者で実際に接続して権限を確かめます。
+
+- schema が無ければ、決めた文字集合と照合順序で作ります。在れば、違っていても変えません（終了 code 3）。
+- 利用者がいなければ作ります（接続の暗号化を必須にし、決めた権限だけを付ける）。在れば、**この schema への権限の過不足と、暗号化の必須だけ**を直します。
+  password は変えません。
+- **利用者を削除・改名しません**。DB 全体への権限・他の schema への権限・role・渡せる権限・別の接続元の同じ名前が在れば、何も変えずに拒みます
+  （終了 code 3。名前を間違えて、他の利用者の権限を剥がさないため）。正しい名前だと確かめたら、DB の管理者が直します。
+- 途中で失敗しても、**同じ命令をもう一度実行できます**（既に在る物は変えません）。期待どおりなら何も変えません（`schema.accountChanges` が 0）。
+
+### 8.3 確認（check）
+
+`check` は読取り専用の接続で、次を確かめます。`migrate` の後にも実行してください（DB の変更に使う利用者からは見えない物を、ここで確かめます）。
+
+- schema の文字集合、利用者の形（接続元・暗号化・login の方式・lock）、権限が決めた物とちょうど同じこと。
+- 匿名の利用者・`test` の schema への誰でも使える権限・master の外の DB 全体を管理できる利用者・決めた利用者の外に、この schema を書き換えられる
+  利用者がいないこと。それ以外の利用者（backup 用など）は名前を記録します。
+- event・procedure・function が無いこと、trigger の所有者が DB の変更に使う利用者だけであること（保全の記録の DB では trigger も無いこと）。
+
+### 8.4 password を替える
+
+app を止めずに替えられます。1つの利用者ずつ行います。
+
+1. 新しい password を Secrets Manager で作り、**`db accounts` の task の secret だけ**をその値にして、`--rotate-password=app`（または `migrator`）を付けて
+   `db accounts create` を実行する。前の password も使えるまま残ります。
+2. app（または移行用の image）の secret を新しい値にし、全ての task を入れ替える。
+3. 全ての task が入れ替わったことを確かめてから、`--discard-old-password=app` を付けて実行する。前の password が使えなくなります。
+
+前の password が残っている間は、もう一度は替えられません（今の app が接続できなくなるため）。
+
+### 8.5 password が残る場所
+
+password を含む SQL は、この命令の log・証拠・引数・例外に出しません。DB の側には次が残り得ます。
+
+| 場所 | 残る物 | この命令がすること |
+|---|---|---|
+| binlog | password の hash（server が SQL を書き換える） | 記録だけ。binlog（と、それを含む backup）の閲覧を管理者に限ってください |
+| general log・`log_raw` | 有効なら SQL の文 | 有効なら始めない |
+| slow query log | `long_query_time` が 1 秒より短いと、hash を含む SQL の文 | その設定なら始めない |
+| 監査の plugin（`MARIADB_AUDIT_PLUGIN`） | `QUERY`・`QUERY_DCL`・`QUERY_DDL` を残す設定なら SQL の文 | その設定なら始めない |
+| Database Activity Streams | SQL の文 | **見つけられません**。作業の間だけ止めるか、残す先の閲覧を管理者に限ってください |
+| `performance_schema` | 実行した SQL の文（server が password を書き換えた後の物） | 無し（DB の memory の中だけ） |
+
+### 8.6 保全の記録の DB
+
+`journal accounts create`・`journal accounts check` に、業務の DB と同じ `--app-db-host`・`--app-server-uuid`（1 章）を足します。`--app-user` と
+`APP_DB_PASSWORD` は使いません。作るのは、schema と、DB の変更に使う利用者（9 の権限）だけです。

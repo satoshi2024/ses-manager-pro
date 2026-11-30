@@ -1,0 +1,189 @@
+package com.ses.migrator;
+
+import org.junit.jupiter.api.Test;
+
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** {@code db accounts}・{@code journal accounts} の、DB の要らない条件。実際の変更と確認は {@code MigratorToolsMySqlTest} が実 MySQL で確かめる。 */
+class AccountCommandsTest {
+
+    private static final String UUID = "--app-server-uuid=3e11fa47-71ca-11e1-9e33-c80aa9429562";
+
+    private final String master = MigratorApplicationTest.secret();
+    private final String migrator = MigratorApplicationTest.secret();
+    private final String app = MigratorApplicationTest.secret();
+    private final List<String> output = new ArrayList<>();
+
+    @Test
+    void 命令は4つでcheckは変える引数を受け付けない() {
+        assertThat(AccountCommands.all().stream().map(MigratorCommand::name))
+                .containsExactly("db accounts create", "db accounts check", "journal accounts create", "journal accounts check");
+        for (MigratorCommand command : AccountCommands.all()) {
+            boolean create = command.name().endsWith("create");
+            assertThat(command.options().contains(AccountCommands.ROTATE)).as(command.name()).isEqualTo(create);
+            assertThat(command.options().contains(AccountCommands.DISCARD)).as(command.name()).isEqualTo(create);
+            assertThat(command.environment()).as("migrate の secret を受け付けない").doesNotContain(MigratorEnvironment.USER, MigratorEnvironment.PASSWORD,
+                    MigratorEnvironment.ADMIN_HASH, MigratorEnvironment.ADMIN_PASSWORD);
+            assertThat(command.usage()).contains(command.name() + " --expect-host=");
+        }
+    }
+
+    /** master の secret を、他の命令へ渡していれば拒む。 */
+    @Test
+    void masterのsecretは他の命令に渡せない() {
+        for (MigratorCommand command : List.of(new MigrateCommand(), new VerifyCommand())) {
+            for (String name : List.of(MigratorEnvironment.MASTER_USER, MigratorEnvironment.MASTER_PASSWORD, MigratorEnvironment.MIGRATOR_PASSWORD)) {
+                Result result = run(command, Map.of(name, master));
+                assertThat(result.exit).isEqualTo(MigratorExit.USAGE);
+                assertThat(result.message).contains(name).doesNotContain(master);
+            }
+        }
+        assertThat(SecretRedactor.SECRET_NAMES).contains(MigratorEnvironment.MASTER_PASSWORD, MigratorEnvironment.MIGRATOR_PASSWORD);
+    }
+
+    @Test
+    void 引数と環境変数の誤りは2で接続しない() {
+        for (String missing : List.of("--expect-host", "--expect-schema", "--migrator-user", "--app-user", "--client-cidr")) {
+            List<String> args = new ArrayList<>(List.of(arguments()));
+            args.removeIf(argument -> argument.startsWith(missing + "="));
+            assertUsage(create(environment(), args.toArray(String[]::new)), missing);
+        }
+        for (String missing : List.of(MigratorEnvironment.URL, MigratorEnvironment.MASTER_USER, MigratorEnvironment.MASTER_PASSWORD,
+                MigratorEnvironment.MIGRATOR_PASSWORD, MigratorEnvironment.APP_PASSWORD)) {
+            Map<String, String> environment = environment();
+            environment.remove(missing);
+            assertUsage(create(environment, arguments()), missing);
+        }
+        assertUsage(create(environment(), replaced("--client-cidr=%")), "client-cidr");
+        assertUsage(create(environment(), replaced("--app-user=root")), "app-user");
+        assertUsage(create(environment(), replaced("--app-user=ses_migrator")), "別の名前");
+        assertUsage(create(environment(), replaced("--app-user=ADMIN")), "別の名前");
+        assertUsage(create(with(environment(), MigratorEnvironment.APP_PASSWORD, migrator), arguments()), "別の値");
+        assertUsage(create(with(environment(), MigratorEnvironment.APP_PASSWORD, master), arguments()), "別の値");
+        assertUsage(create(with(environment(), MigratorEnvironment.MIGRATOR_PASSWORD, "Abcdefgh'ijkl"), arguments()), "半角の英数字と記号");
+        assertUsage(create(with(environment(), MigratorEnvironment.URL, "jdbc:mysql://db.example/ses_manager_db?sslMode=REQUIRED"), arguments()),
+                "sslMode に使えない値");
+        assertUsage(create(environment(), and("--rotate-password=root")), "rotate-password");
+        assertUsage(create(environment(), and("--rotate-password=app", "--discard-old-password=app")), "一緒に使えません");
+        assertThat(create(environment(), replaced("--expect-host=other.example")).exit).isEqualTo(MigratorExit.TARGET_MISMATCH);
+        assertThat(create(environment(), replaced("--expect-schema=other")).exit).isEqualTo(MigratorExit.TARGET_MISMATCH);
+    }
+
+    @Test
+    void 保全の記録のDBは業務のDBと別であることを引数で求める() {
+        List<String> base = List.of("--expect-host=journal.example", "--expect-schema=privacy_journal", "--migrator-user=ses_journal_migrator",
+                "--client-cidr=10.0.0.0/16");
+        Map<String, String> environment = with(environment(), MigratorEnvironment.URL,
+                "jdbc:mysql://journal.example/privacy_journal?sslMode=VERIFY_IDENTITY");
+        environment.remove(MigratorEnvironment.APP_PASSWORD);
+        MigratorCommand command = AccountCommands.all().get(2);
+        assertUsage(run(command, environment, join(base)), "app-server-uuid");
+        assertUsage(run(command, environment, join(base, UUID)), "app-db-host");
+        Result same = run(command, environment, join(base, UUID, "--app-db-host=JOURNAL.example:3307"));
+        assertThat(same.exit).isEqualTo(MigratorExit.TARGET_MISMATCH);
+        assertThat(same.message).contains("業務の DB の host と同じ");
+        assertUsage(run(command, environment, join(base, UUID, "--app-db-host=db.example", "--rotate-password=app")), "rotate-password は migrator");
+        assertUsage(run(command, with(environment, MigratorEnvironment.APP_PASSWORD, app), join(base, UUID, "--app-db-host=db.example")),
+                MigratorEnvironment.APP_PASSWORD);
+    }
+
+    @Test
+    void 接続できない時は8で何も変えない() throws Exception {
+        int closed;
+        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            closed = socket.getLocalPort();
+        }
+        Map<String, String> environment = with(environment(), MigratorEnvironment.URL,
+                "jdbc:mysql://127.0.0.1:" + closed + "/ses_manager_db?sslMode=VERIFY_IDENTITY");
+        for (int index : new int[]{0, 1}) {
+            MigratorShutdown shutdown = new MigratorShutdown();
+            Result result = run(AccountCommands.all().get(index), environment, shutdown, replaced("--expect-host=127.0.0.1:" + closed));
+            assertThat(result.exit).isEqualTo(MigratorExit.CONNECTION_FAILED);
+            assertThat(shutdown.changesStarted()).isFalse();
+        }
+    }
+
+    @Test
+    void schemaを選ばない接続のURLは検査した属性のまま() throws Exception {
+        JdbcTarget target = JdbcTarget.parse("jdbc:mysql://ses_db.example:3306/ses_db?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo".replace("ses_db.", "ses-db."),
+                "ses-db.example", "ses_db");
+        assertThat(target.serverUrl()).isEqualTo("jdbc:mysql://ses-db.example:3306/?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo");
+    }
+
+    private record Result(MigratorExit exit, String message) {
+    }
+
+    private Result create(Map<String, String> environment, String... args) {
+        return run(AccountCommands.all().get(0), environment, args);
+    }
+
+    private Result run(MigratorCommand command, Map<String, String> environment, String... args) {
+        return run(command, environment, new MigratorShutdown(), args);
+    }
+
+    private Result run(MigratorCommand command, Map<String, String> environment, MigratorShutdown shutdown, String... args) {
+        Result result;
+        try {
+            List<String> words = new ArrayList<>(List.of(command.name().split(" ")));
+            words.addAll(List.of(args));
+            MigratorArguments arguments = MigratorArguments.parse(words.toArray(String[]::new));
+            arguments.allowOnly(command.options());
+            MigratorEvidence evidence = new MigratorEvidence(Clock.systemUTC(), new MigratorBuild(true, null, null, null), null, output::add);
+            result = new Result(MigratorExit.SUCCESS, command.execute(new MigratorContext(arguments,
+                    MigratorEnvironment.checked(environment, command.environment()), evidence, shutdown, SecretRedactor.of(environment))));
+        } catch (MigratorException failure) {
+            result = new Result(failure.exit(), failure.getMessage());
+        }
+        MigratorApplicationTest.assertNoSecret(result.message + String.join("\n", output), master, migrator, app);
+        return result;
+    }
+
+    private static void assertUsage(Result result, String text) {
+        assertThat(result.exit).as(result.message).isEqualTo(MigratorExit.USAGE);
+        assertThat(result.message).contains(text);
+    }
+
+    private Map<String, String> environment() {
+        Map<String, String> environment = new LinkedHashMap<>();
+        environment.put(MigratorEnvironment.URL, "jdbc:mysql://db.example:3306/ses_manager_db?sslMode=VERIFY_IDENTITY");
+        environment.put(MigratorEnvironment.MASTER_USER, "admin");
+        environment.put(MigratorEnvironment.MASTER_PASSWORD, master);
+        environment.put(MigratorEnvironment.MIGRATOR_PASSWORD, migrator);
+        environment.put(MigratorEnvironment.APP_PASSWORD, app);
+        return environment;
+    }
+
+    private static Map<String, String> with(Map<String, String> environment, String name, String value) {
+        Map<String, String> copy = new LinkedHashMap<>(environment);
+        copy.put(name, value);
+        return copy;
+    }
+
+    private static String[] arguments() {
+        return new String[]{"--expect-host=db.example", "--expect-schema=ses_manager_db", "--migrator-user=ses_migrator", "--app-user=ses_app",
+                "--client-cidr=10.0.0.0/16"};
+    }
+
+    private static String[] replaced(String argument) {
+        String name = argument.substring(0, argument.indexOf('=') + 1);
+        return List.of(arguments()).stream().map(value -> value.startsWith(name) ? argument : value).toArray(String[]::new);
+    }
+
+    private static String[] and(String... more) {
+        return join(List.of(arguments()), more);
+    }
+
+    private static String[] join(List<String> base, String... more) {
+        List<String> all = new ArrayList<>(base);
+        all.addAll(List.of(more));
+        return all.toArray(String[]::new);
+    }
+}

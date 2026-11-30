@@ -120,6 +120,11 @@ record JdbcTarget(String url, String host, String schema, String trustStorePassw
         return new JdbcTarget(url, expected.group(1), expectSchema, parameters.get(TRUST_STORE_PASSWORD));
     }
 
+    /** schema を選ばない接続（schema を作る前の master の接続だけ）。 */
+    String serverUrl() {
+        return url.replaceFirst("/" + schema + "\\?", "/?");
+    }
+
     /** {@code host} か {@code host:port} の host（形が違えば {@code null}）。 */
     static String hostName(String text) {
         Matcher matcher = HOST.matcher(text);

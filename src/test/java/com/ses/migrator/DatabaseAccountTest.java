@@ -1,0 +1,177 @@
+package com.ses.migrator;
+
+import com.ses.migrator.DatabaseAccount.Plan;
+import com.ses.migrator.DatabaseAccount.Role;
+import com.ses.migrator.DatabaseAccount.State;
+import com.ses.migrator.DatabaseAccount.Statement;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** 利用者の今の状態から決める文（DB 不要）。自動で直す物と、直さずに拒む物の境。 */
+class DatabaseAccountTest {
+
+    private static final String PASSWORD = "Zq9-secret_value~1";
+    private static final String HOST = "10.0.0.0/16";
+    private static final DatabaseAccount APP = new DatabaseAccount(Role.APP, "ses_app", HOST, DatabasePrivileges.APPLICATION, PASSWORD);
+    private static final DatabaseAccount MIGRATOR =
+            new DatabaseAccount(Role.MIGRATOR, "ses_migrator", HOST, DatabasePrivileges.MIGRATOR, PASSWORD);
+    private static final String USAGE = "GRANT USAGE ON *.* TO `ses_app`@`10.0.0.0/16`";
+    private static final String FULL = "GRANT SELECT, INSERT, UPDATE, DELETE ON `ses\\_manager\\_db`.* TO `ses_app`@`10.0.0.0/16`";
+
+    @Test
+    void いない利用者は暗号化を必須にして作り決めた権限だけを付ける() {
+        Plan plan = APP.plan(State.absent(0), "ses_manager_db", true);
+        assertThat(plan.refusals()).isEmpty();
+        assertThat(sql(plan)).containsExactly(
+                "CREATE USER 'ses_app'@'10.0.0.0/16' IDENTIFIED WITH caching_sha2_password BY '" + PASSWORD + "' REQUIRE SSL",
+                "GRANT DELETE, INSERT, SELECT, UPDATE ON `ses\\_manager\\_db`.* TO 'ses_app'@'10.0.0.0/16'");
+        assertThat(MIGRATOR.plan(State.absent(0), "ses_manager_db", true).statements().get(1).sql()).isEqualTo("GRANT "
+                + DatabasePrivileges.describe(DatabasePrivileges.MIGRATOR) + " ON `ses\\_manager\\_db`.* TO 'ses_migrator'@'10.0.0.0/16'");
+        // partial_revokes が有効な server は、名前を文字どおりに読む
+        assertThat(sql(APP.plan(State.absent(0), "ses_manager_db", false)).get(1)).contains("ON `ses_manager_db`.* TO");
+    }
+
+    /** 何度実行しても同じ: 期待どおりなら、文は1つも無い。 */
+    @Test
+    void 期待どおりなら何もしない() {
+        for (String grant : List.of(FULL, FULL.replace("\\_", "_"))) {
+            Plan plan = APP.plan(existing(USAGE, grant), "ses_manager_db", true);
+            assertThat(plan.refusals()).isEmpty();
+            assertThat(plan.statements()).isEmpty();
+        }
+    }
+
+    @Test
+    void 対象のschemaへの権限の過不足だけを直す() {
+        assertThat(sql(APP.plan(existing(USAGE, FULL.replace("INSERT, ", "")), "ses_manager_db", true)))
+                .containsExactly("GRANT INSERT ON `ses\\_manager\\_db`.* TO 'ses_app'@'10.0.0.0/16'");
+        assertThat(sql(APP.plan(existing(USAGE, FULL.replace("SELECT", "SELECT, DROP, TRIGGER")), "ses_manager_db", true)))
+                .containsExactly("REVOKE DROP, TRIGGER ON `ses\\_manager\\_db`.* FROM 'ses_app'@'10.0.0.0/16'");
+        assertThat(sql(APP.plan(existing(USAGE), "ses_manager_db", true)))
+                .containsExactly("GRANT DELETE, INSERT, SELECT, UPDATE ON `ses\\_manager\\_db`.* TO 'ses_app'@'10.0.0.0/16'");
+        // 今ある書き方のまま直す（別の書き方の行を増やさない）
+        assertThat(sql(APP.plan(existing(USAGE, FULL.replace("\\_", "_").replace("DELETE ON", "DELETE, ALTER ON")), "ses_manager_db", true)))
+                .containsExactly("REVOKE ALTER ON `ses_manager_db`.* FROM 'ses_app'@'10.0.0.0/16'");
+    }
+
+    @Test
+    void 暗号化が必須でなければ必須にする() {
+        State state = new State(true, 0, "caching_sha2_password", "", false, false, false, grants(USAGE, FULL));
+        assertThat(sql(APP.plan(state, "ses_manager_db", true))).containsExactly("ALTER USER 'ses_app'@'10.0.0.0/16' REQUIRE SSL");
+    }
+
+    /** 名前を間違えて、管理用や他の product の利用者の権限を剥がさない。 */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "GRANT SELECT, INSERT, CREATE USER ON *.* TO `ses_app`@`10.0.0.0/16`",
+            "GRANT SYSTEM_USER ON *.* TO `ses_app`@`10.0.0.0/16`",
+            "GRANT ALL PRIVILEGES ON `other`.* TO `ses_app`@`10.0.0.0/16`",
+            "GRANT SELECT ON `ses_manager_db`.`sys_user` TO `ses_app`@`10.0.0.0/16`",
+            "GRANT EXECUTE ON PROCEDURE `ses_manager_db`.`p` TO `ses_app`@`10.0.0.0/16`",
+            "GRANT `rds_superuser_role`@`%` TO `ses_app`@`10.0.0.0/16`",
+            "GRANT PROXY ON ``@`` TO `ses_app`@`10.0.0.0/16` WITH GRANT OPTION",
+            "GRANT SELECT ON `ses_manager_db`.* TO `ses_app`@`10.0.0.0/16` WITH GRANT OPTION",
+            "REVOKE INSERT ON `mysql`.* FROM `ses_app`@`10.0.0.0/16`"})
+    void 対象のschemaの外の権限があれば直さずに拒む(String extra) {
+        Plan plan = APP.plan(existing(USAGE, FULL, extra), "ses_manager_db", true);
+        assertThat(plan.refusals()).isNotEmpty();
+        assertThat(sql(plan)).noneMatch(sql -> sql.startsWith("REVOKE ALL") || sql.contains("ON *.*") || sql.contains("DROP USER"));
+    }
+
+    @Test
+    void 利用者の形が期待と違えば直さずに拒む() {
+        DatabasePrivileges.Reading grants = grants(USAGE, FULL);
+        for (State state : List.of(new State(true, 0, "mysql_native_password", "ANY", false, false, false, grants),
+                new State(true, 0, "caching_sha2_password", "X509", false, false, false, grants),
+                new State(true, 0, "caching_sha2_password", "ANY", true, false, false, grants),
+                new State(true, 0, "caching_sha2_password", "ANY", false, true, false, grants),
+                new State(true, 1, "caching_sha2_password", "ANY", false, false, false, grants),
+                new State(true, 0, "caching_sha2_password", "ANY", false, false, false, grants(FULL)),
+                new State(true, 0, "caching_sha2_password", "ANY", false, false, false, grants(USAGE, FULL, FULL.replace("\\_", "_"))),
+                State.absent(1))) {
+            assertThat(APP.plan(state, "ses_manager_db", true).refusals()).as(state.toString()).isNotEmpty();
+        }
+    }
+
+    /** どの状態でも、利用者を削除・改名せず、password を替えない。 */
+    @Test
+    void 利用者を削除せずpasswordを替えない() {
+        for (State state : List.of(existing(USAGE, FULL), existing(USAGE), existing(USAGE, FULL.replace("SELECT", "SELECT, DROP")),
+                new State(true, 0, "caching_sha2_password", "", false, false, true, grants(USAGE)))) {
+            for (String sql : sql(APP.plan(state, "ses_manager_db", true))) {
+                assertThat(sql).doesNotContain("DROP USER").doesNotContain("RENAME").doesNotContain("IDENTIFIED").doesNotContain(PASSWORD)
+                        .doesNotContain("PASSWORD").doesNotContain("REVOKE ALL");
+            }
+        }
+        assertThat(APP.rotate().sql()).isEqualTo("ALTER USER 'ses_app'@'10.0.0.0/16' IDENTIFIED BY '" + PASSWORD + "' RETAIN CURRENT PASSWORD");
+        assertThat(APP.discard().sql()).isEqualTo("ALTER USER 'ses_app'@'10.0.0.0/16' DISCARD OLD PASSWORD");
+    }
+
+    @Test
+    void passwordは文の題名にも文字列にも出ない() {
+        for (Statement statement : List.of(APP.plan(State.absent(0), "x", true).statements().get(0), APP.rotate(), APP.discard())) {
+            assertThat(statement.title() + statement).doesNotContain(PASSWORD);
+        }
+        assertThat(APP.toString()).doesNotContain(PASSWORD).doesNotContain("ses_app");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"10.0.0.0/16", "10.20.30.0/24", "172.16.0.0/16", "172.31.255.0/24", "192.168.0.0/16", "100.64.0.0/16", "10.0.0.5/32"})
+    void privateな範囲は通す(String host) throws Exception {
+        assertThat(DatabaseAccount.host("client-cidr", host)).isEqualTo(host);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"%", "", "10.0.0.0", "10.0.0.0/8", "10.0.0.0/15", "10.0.0.1/16", "10.0.0.0/33", "0.0.0.0/0", "0.0.0.0/16", "8.8.0.0/16",
+            "172.32.0.0/16", "172.15.0.0/16", "192.169.0.0/16", "100.128.0.0/16", "10.0.0.256/32", "10.00.0.0/16", "10.0.0.0/016",
+            "10.0.0.0/255.255.0.0", "10.0.0.0/16' OR '1", "localhost", "fd00::/48", "10.0.0.0/16 "})
+    void どこからでも接続できる書き方と誤りは拒む(String host) {
+        assertThatThrownBy(() -> DatabaseAccount.host("client-cidr", host)).isInstanceOfSatisfying(MigratorException.class,
+                failure -> assertThat(failure.exit()).isEqualTo(MigratorExit.USAGE)).hasMessageNotContaining("OR '1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"root", "ROOT", "rdsadmin", "rds_superuser_role'", "mysql.sys", "", "1user", "a b", "a'b", "a@b", "a`b", "a-b",
+            "abcdefghijklmnopqrstuvwxyz1234567"})
+    void 管理用の名前と使えない名前は拒む(String name) {
+        assertThatThrownBy(() -> DatabaseAccount.name("app-user", name)).isInstanceOf(MigratorException.class);
+    }
+
+    @Test
+    void passwordは文の中で意味を持つ文字を含まない() throws Exception {
+        String all = "!#$%&()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~";
+        assertThat(DatabaseAccount.password(environment(all), MigratorEnvironment.APP_PASSWORD)).isEqualTo(all);
+        for (String bad : List.of("'", "\"", "\\", "`", " ", "\t", "\n", "\u0000", "あ", "é", "\u007f")) {
+            assertThatThrownBy(() -> DatabaseAccount.password(environment("Abcdefgh" + bad + "ijklmnop"), MigratorEnvironment.APP_PASSWORD))
+                    .as("文字 %s", (int) bad.charAt(0)).isInstanceOfSatisfying(MigratorException.class,
+                            failure -> assertThat(failure.exit()).isEqualTo(MigratorExit.USAGE)).hasMessageNotContaining("Abcdefgh");
+        }
+        for (String length : List.of("Abcdefghij1", "A".repeat(129))) {
+            assertThatThrownBy(() -> DatabaseAccount.password(environment(length), MigratorEnvironment.APP_PASSWORD)).isInstanceOf(MigratorException.class);
+        }
+    }
+
+    private static MigratorEnvironment environment(String password) throws MigratorException {
+        return MigratorEnvironment.checked(Map.of(MigratorEnvironment.APP_PASSWORD, password), Set.of(MigratorEnvironment.APP_PASSWORD));
+    }
+
+    private static List<String> sql(Plan plan) {
+        return plan.statements().stream().map(Statement::sql).toList();
+    }
+
+    private static State existing(String... grants) {
+        return new State(true, 0, "caching_sha2_password", "ANY", false, false, false, grants(grants));
+    }
+
+    private static DatabasePrivileges.Reading grants(String... lines) {
+        return DatabasePrivileges.read("ses_manager_db", List.of(lines));
+    }
+}

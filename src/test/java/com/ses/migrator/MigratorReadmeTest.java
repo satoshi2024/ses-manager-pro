@@ -37,18 +37,20 @@ class MigratorReadmeTest {
         String readme = Files.readString(README);
         Set<String> options = new TreeSet<>();
         for (MigratorCommand command : MigratorApplication.commands()) {
-            assertThat(readme).as("命令").contains("`" + command.name() + " --mode=");
+            assertThat(readme).as("命令").contains("`" + command.name() + (command.options().contains(MigrationMode.OPTION) ? " --mode=" : "` "));
             options.addAll(command.options());
         }
         for (String option : options) {
             assertThat(readme).as("引数").contains("--" + option);
         }
-        Matcher used = Pattern.compile("(?<![\\w-])--(mode|from-version|expect-[a-z-]+|app-[a-z-]+|skip[a-z-]*)").matcher(readme);
+        Matcher used = Pattern.compile("(?<![\\w-])--(mode|from-version|expect-[a-z-]+|app-[a-z-]+|skip[a-z-]*|migrator-[a-z-]+|"
+                + "client-[a-z-]+|rotate-[a-z-]+|discard-[a-z-]+)").matcher(readme);
         while (used.find()) {
             assertThat(options).as("書いた引数は実在する").contains(used.group(1));
         }
         for (String name : List.of(MigratorEnvironment.URL, MigratorEnvironment.USER, MigratorEnvironment.PASSWORD,
                 MigratorEnvironment.ADMIN_HASH, MigratorEnvironment.ADMIN_PASSWORD, MigratorEnvironment.APP_PASSWORD,
+                MigratorEnvironment.MASTER_USER, MigratorEnvironment.MASTER_PASSWORD, MigratorEnvironment.MIGRATOR_PASSWORD,
                 MigratorEnvironment.IMAGE_DIGEST)) {
             assertThat(readme).contains("| `" + name + "` |");
         }
@@ -112,6 +114,18 @@ class MigratorReadmeTest {
     void 企業のITに通じる文だけで内部の番号や開発の道具を書かない() throws Exception {
         assertThat(Pattern.compile("NF-?[0-9]|RB-|DBA-|ENT-AWS|§|runbook|\\.kiro|\\bmvn\\b|Maven|Spring Boot|\\bV[0-9]{2,}")
                 .matcher(Files.readString(README)).results().map(result -> result.group()).toList()).isEmpty();
+    }
+
+    /** DB の利用者の命令: 自動で直す物と、直さずに拒む物、password の残る場所。 */
+    @Test
+    void 利用者の命令が直す物と拒む物とpasswordの残る場所を書く() throws Exception {
+        String readme = Files.readString(README).replaceAll("\\R> ?|\\s+", "");
+        assertThat(readme).contains("**このschemaへの権限の過不足と、暗号化の必須だけ**を直します").contains("**利用者を削除・改名しません**")
+                .contains("DB全体への権限・他のschemaへの権限・role・渡せる権限・別の接続元の同じ名前が在れば、何も変えずに拒みます")
+                .contains("**masterのsecretを渡せるのは8章の命令だけ**").contains("**masterのsecretを読めるのは、このtaskのexecutionRoleだけ**")
+                .contains("|binlog|passwordのhash").contains("|generallog・`log_raw`|").contains("|監査のplugin（`MARIADB_AUDIT_PLUGIN`）|")
+                .contains("|DatabaseActivityStreams|SQLの文|**見つけられません**").contains("前のpasswordが残っている間は、もう一度は替えられません")
+                .contains("`migrate`の後にも実行してください");
     }
 
     private static Set<String> grants(String readme, String user) {
