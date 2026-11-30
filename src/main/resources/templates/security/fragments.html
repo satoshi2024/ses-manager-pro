@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<!-- 認証アプリ・回復コード・安全の設定の画面が共有する部品（ENT-AUTH-D）。第二要素が済むまで他の画面・APIは止まるため、
+     sidebar・通知を持つ layout/base は使わない（password/change.html と同じ）。 -->
+<head th:fragment="head(title)">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title th:text="${title} + ' | ' + #{app.title}">SES管理プロ</title>
+    <link href="/lib/bootstrap/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="/lib/bootstrap-icons/bootstrap-icons.min.css">
+    <link th:href="@{/css/common.css}" rel="stylesheet">
+    <!-- 保存済みテーマの適用（FOUC防止のためhead内で同期実行） -->
+    <script>
+        (function() {
+            try {
+                var theme = localStorage.getItem('ses_theme') || 'light';
+                document.documentElement.setAttribute('data-bs-theme', theme);
+                document.documentElement.style.colorScheme = theme;
+            } catch (e) {}
+        })();
+    </script>
+    <link th:href="@{/css/account-security.css}" rel="stylesheet">
+</head>
+<body>
+
+<!-- 権限の高い操作の直前の確認（step-up）の共通の modal。security-common.js が 403 の STEP_UP_REQUIRED で開く。 -->
+<dialog th:fragment="stepUp" id="step-up-dialog" class="account-security-dialog" aria-labelledby="step-up-title">
+    <form id="step-up-form" novalidate th:attr="data-msg-network=#{error.networkError}">
+        <h2 class="h5 fw-bold" id="step-up-title" th:text="#{stepUp.title}">確認コードの入力</h2>
+        <p class="small text-muted" th:text="#{stepUp.description}">大切な設定を変える前に、認証アプリの確認コードを入力してください。</p>
+        <label for="step-up-code" class="form-label small" th:text="#{mfaSetup.code.label}">確認コード（6桁）</label>
+        <input id="step-up-code" type="text" class="form-control account-security-code" inputmode="numeric" autocomplete="one-time-code"
+               maxlength="7" required>
+        <div id="step-up-message" class="small text-danger mt-2" role="alert" aria-live="polite"></div>
+        <div class="d-flex gap-2 mt-3">
+            <button type="button" class="btn btn-outline-secondary flex-fill" id="step-up-cancel" th:text="#{common.btn.cancel}">キャンセル</button>
+            <button type="submit" class="btn btn-primary flex-fill" id="step-up-submit" th:text="#{stepUp.confirm}">確認する</button>
+        </div>
+    </form>
+</dialog>
+
+<!-- 回復コードの表示と保管の確認（登録の最後と、作り直しで使う）。 -->
+<section th:fragment="recoveryCodes" id="recovery-codes-panel" class="d-none" aria-labelledby="recovery-codes-title">
+    <h2 class="h5 fw-bold" id="recovery-codes-title" th:text="#{mfaSetup.recovery.title}">回復コードを保管する</h2>
+    <p class="small" th:text="#{mfaSetup.recovery.description}">スマートフォンを無くした時は、この回復コードで1回ずつログインできます。印刷するか、会社が定めた安全な場所に保管してください。</p>
+    <p class="small text-danger fw-bold" th:text="#{mfaSetup.recovery.once}">この画面を閉じると、もう表示できません。</p>
+    <ol id="recovery-codes-list" class="account-security-recovery font-monospace" translate="no"></ol>
+    <div class="d-flex flex-wrap gap-2 mb-3 d-print-none">
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="recovery-codes-copy"
+                th:attr="data-done=#{mfaSetup.copied}" th:text="#{mfaSetup.copy}">コピー</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="recovery-codes-print" th:text="#{mfaSetup.print}">印刷</button>
+    </div>
+    <div class="form-check mb-3 d-print-none">
+        <input class="form-check-input" type="checkbox" id="recovery-codes-saved">
+        <label class="form-check-label" for="recovery-codes-saved" th:text="#{mfaSetup.recovery.saved}">回復コードを保管しました</label>
+    </div>
+    <button type="button" class="btn btn-primary w-100 d-print-none" id="recovery-codes-done" disabled th:text="#{mfaSetup.done}">完了</button>
+</section>
+
+<!-- 言語の切替（第二要素の前でも使える）とログアウト。 -->
+<footer th:fragment="footer" class="account-security-footer d-print-none">
+    <nav class="small" th:aria-label="#{common.language.switch}">
+        <a href="?lang=ja" lang="ja">日本語</a>
+        <a href="?lang=en" lang="en">English</a>
+        <a href="?lang=zh-CN" lang="zh-CN">简体中文</a>
+        <a href="?lang=ko" lang="ko">한국어</a>
+    </nav>
+    <form th:action="@{/logout}" method="post">
+        <input type="hidden" th:if="${_csrf != null}" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+        <button type="submit" class="btn btn-link btn-sm text-muted" th:text="#{menu.logout}">ログアウト</button>
+    </form>
+</footer>
+</body>
+</html>

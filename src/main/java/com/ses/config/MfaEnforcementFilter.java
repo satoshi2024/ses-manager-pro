@@ -1,73 +1,171 @@
 package com.ses.config;
 
 import com.ses.common.util.RequestPaths;
-import com.ses.common.util.SecurityInfrastructureUtils;
+import com.ses.service.security.AuthenticationAssuranceResolver;
+import com.ses.service.security.AuthenticationSubjects;
+import com.ses.service.security.MfaRequirementPolicy.Requirement;
+import com.ses.service.security.SecondFactorAccess;
+import com.ses.service.security.SecondFactorPending;
+import com.ses.service.security.impl.SessionAuthenticationAssuranceResolver;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Instant;
 
-/** break-glassのMFA検証完了まで通常画面/APIへの到達を止める。 */
+/**
+ * 第二要素（TOTP）が必須の主体を、本人の検証済みの証拠があるまで通常の画面・API へ通さない（ENT-AUTH-D A2）。
+ *
+ * <ul>
+ *   <li>判定は「印があれば止める」ではなく「必須の主体（{@link SecondFactorAccess}）に、本人の証拠
+ *       （{@link AuthenticationAssuranceResolver}）が無ければ止める」。login の完了の途中の瞬間や、印の消えた session でも止まる。</li>
+ *   <li>認証があるのに session が無い・判定の途中で破棄された要求は 401（A3 review N2）。</li>
+ *   <li>第二要素の前の session は10分で切れる（{@link SecondFactorPending}）。期限の印の無い必須の主体の session は、login の完了の
+ *       途中とみなして通さない（session は壊さない）。</li>
+ *   <li>初回のパスワードの変更を先に済ませる主体（bootstrap と、未登録の一般の利用者）は、済むまで変更の入口・logout・login の画面だけを
+ *       通す。</li>
+ * </ul>
+ * 依存 bean の無い {@code @WebMvcTest} 等の slice では、{@value #MFA_PENDING_ATTRIBUTE} の印がある session だけを止める（本番の profile では、
+ * bean が無ければ local の主体を全て止める）。
+ */
 @Component
 public class MfaEnforcementFilter extends OncePerRequestFilter {
 
+    /** login の時に立てる「第二要素の前」の印（bootstrap では立てない）。印が無くても必須の主体は止まる。 */
     public static final String MFA_PENDING_ATTRIBUTE = "SES_MFA_PENDING";
-    public static final String MFA_VERIFIED_ATTRIBUTE = "SES_MFA_VERIFIED";
 
-    /**
-     * MFAを検証した本人（{@code sys_user.id}）。検証済みの印を認証主体へ結び付け、同じブラウザで別の主体が
-     * loginした場合に引き継がせない（review P3-a）。TOTPの再登録・本人のMFA resetの許可・bootstrap session・修理権限
-     * （{@code RepairAuthorityResolverImpl}）は {@link #isVerifiedFor(HttpSession, Long)} で判定する。
-     */
-    public static final String MFA_VERIFIED_USER_ATTRIBUTE = "SES_MFA_VERIFIED_USER_ID";
+    private static final String CHALLENGE_PAGE = "/mfa/challenge";
+    private static final String SETUP_PAGE = "/mfa/setup";
+    private static final String LOGIN_PAGE = "/login";
 
-    /** sessionのMFA検証済みの印が、指定の {@code sys_user.id} について立てられたものか。 */
-    public static boolean isVerifiedFor(HttpSession session, Long userId) {
-        return session != null && userId != null
-                && Boolean.TRUE.equals(session.getAttribute(MFA_VERIFIED_ATTRIBUTE))
-                && userId.equals(session.getAttribute(MFA_VERIFIED_USER_ATTRIBUTE));
+    private final AuthenticationAssuranceResolver assuranceResolver = new SessionAuthenticationAssuranceResolver();
+    private ObjectProvider<SecondFactorAccess> secondFactorAccess;
+    private ObjectProvider<Clock> clock;
+
+    @Autowired
+    public void setCollaborators(ObjectProvider<SecondFactorAccess> secondFactorAccess, ObjectProvider<Clock> clock) {
+        this.secondFactorAccess = secondFactorAccess;
+        this.clock = clock;
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        HttpSession session = request.getSession(false);
-        boolean pending = session != null && Boolean.TRUE.equals(session.getAttribute(MFA_PENDING_ATTRIBUTE));
-        boolean verified = session != null && Boolean.TRUE.equals(session.getAttribute(MFA_VERIFIED_ATTRIBUTE));
-        if (authentication != null && authentication.isAuthenticated() && pending && !verified
-                && !isMfaEndpoint(request)) {
-            if (RequestPaths.isApiPath(request)) {
-                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                response.setContentType("application/json;charset=UTF-8");
-                response.getWriter().write("{\"code\":403,\"message\":\"MFA認証が必要です\",\"data\":null}");
-            } else {
-                response.sendRedirect(request.getContextPath() + "/mfa/challenge");
-            }
+        if (!SessionRefusals.isSubjectToSessionChecks(request, authentication)) {
+            filterChain.doFilter(request, response);
             return;
         }
-        filterChain.doFilter(request, response);
+        HttpSession session = request.getSession(false);
+        if (session == null) {
+            SessionRefusals.unauthorized(request, response);
+            return;
+        }
+        Decision decision;
+        try {
+            decision = decide(request, authentication, session);
+        } catch (IllegalStateException invalidated) {
+            SessionRefusals.unauthorized(request, response);
+            return;
+        }
+        switch (decision) {
+            case PASS -> filterChain.doFilter(request, response);
+            case CHALLENGE -> refuse(request, response, CHALLENGE_PAGE);
+            case SETUP -> refuse(request, response, SETUP_PAGE);
+            case PASSWORD_CHANGE -> PasswordChangeEnforcementFilter.refuse(request, response);
+            case UNBOUND -> refuse(request, response, LOGIN_PAGE + "?sessionExpired");
+            case EXPIRED -> SessionRefusals.invalidateAndRefuse(request, response, session);
+        }
+    }
+
+    private enum Decision {
+        PASS,
+        /** 検証の画面へ案内する。 */
+        CHALLENGE,
+        /** 登録の画面へ案内する。 */
+        SETUP,
+        /** 先に済ませる初回のパスワードの変更へ案内する。 */
+        PASSWORD_CHANGE,
+        /** 必須の主体なのに、本人の「第二要素の前」の期限が無い（login の完了の途中・別の主体の印）。session は壊さない。 */
+        UNBOUND,
+        /** 第二要素の前の期限を過ぎた。 */
+        EXPIRED
+    }
+
+    private Decision decide(HttpServletRequest request, Authentication authentication, HttpSession session) {
+        SecondFactorAccess access = secondFactorAccess == null ? null : secondFactorAccess.getIfAvailable();
+        Requirement requirement = access == null
+                ? SecondFactorAccess.withoutPolicy(authentication, getEnvironment().acceptsProfiles(Profiles.of("prod")))
+                : access.requirementFor(authentication);
+        boolean pendingMark = Boolean.TRUE.equals(session.getAttribute(MFA_PENDING_ATTRIBUTE));
+        if (!requirement.required() && !pendingMark) {
+            return Decision.PASS;
+        }
+        if (assuranceResolver.resolve(authentication, session).localSecondFactorCompleted()) {
+            return Decision.PASS;
+        }
+        if (!requirement.required()) {
+            return isSecondFactorEndpoint(request) ? Decision.PASS : Decision.CHALLENGE;
+        }
+        SecondFactorPending pending = SecondFactorPending.of(session, AuthenticationSubjects.userId(authentication));
+        if (pending == null) {
+            return SessionRefusals.isLoginPage(request) ? Decision.PASS : Decision.UNBOUND;
+        }
+        if (pending.isExpired(now())) {
+            return Decision.EXPIRED;
+        }
+        if (PasswordChangeEnforcementFilter.isChangeOutstanding(session, authentication)
+                && access != null && !access.isSecondFactorFirst(requirement, authentication)) {
+            // パスワードの変更 → 第二要素の順。変更の入口だけを、この filter 自身が通す。次の PasswordChangeEnforcementFilter に任せると、
+            // 2つの判定の間に同じ session の変更が済んだ要求が、どちらにも止められない（ENT-AUTH-D2 P3-1）
+            return PasswordChangeEnforcementFilter.isChangeEntry(request) || SessionRefusals.isLoginPage(request)
+                    ? Decision.PASS : Decision.PASSWORD_CHANGE;
+        }
+        return isSecondFactorEndpoint(request) ? Decision.PASS
+                : access != null && access.isEnrolled(authentication) ? Decision.CHALLENGE : Decision.SETUP;
+    }
+
+    private Instant now() {
+        Clock available = clock == null ? null : clock.getIfAvailable();
+        return Instant.now(available == null ? Clock.systemUTC() : available);
+    }
+
+    private static void refuse(HttpServletRequest request, HttpServletResponse response, String page)
+            throws IOException {
+        if (RequestPaths.isApiPath(request)) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"code\":403,\"message\":\"MFA認証が必要です\",\"data\":null}");
+        } else {
+            response.sendRedirect(request.getContextPath() + page);
+        }
     }
 
     /**
-     * MFA未完了でも通す入口（allow-list）。{@code X-Forwarded-Prefix: /mfa} 等の前置で {@code /mfa/api/...} と
-     * 誤一致させないよう、アプリ内pathで判定する（FWD-SANITIZE PRE-P1-1）。
+     * 第二要素の前でも通す入口（完全一致の allow-list。静的資源と ERROR dispatch は呼出元が先に通す）。{@code X-Forwarded-Prefix: /mfa}
+     * 等の前置で {@code /mfa/api/...} と誤一致させないよう、アプリ内 path で判定する（FWD-SANITIZE PRE-P1-1）。言語の切替
+     * （{@code ?lang=}）は画面の query なので、画面と同じ到達になる。
      */
-    private boolean isMfaEndpoint(HttpServletRequest request) {
+    static boolean isSecondFactorEndpoint(HttpServletRequest request) {
         String uri = RequestPaths.pathWithinApplication(request);
-        boolean mfaFlowEndpoint = uri.equals("/api/security/mfa/status")
-                || uri.equals("/api/security/mfa/setup")
-                || uri.equals("/api/security/mfa/enable")
-                || uri.equals("/api/security/mfa/verify");
-        return uri.equals("/logout") || uri.startsWith("/mfa/") || mfaFlowEndpoint
-                || SecurityInfrastructureUtils.isStaticResource(request)
-                || SecurityInfrastructureUtils.isErrorDispatch(request);
+        String method = request.getMethod() == null ? "" : request.getMethod().toUpperCase(java.util.Locale.ROOT);
+        return switch (uri) {
+            case "/mfa/setup", "/mfa/challenge" -> "GET".equals(method) || "HEAD".equals(method);
+            case "/api/security/mfa/status" -> "GET".equals(method);
+            case "/api/security/mfa/setup", "/api/security/mfa/enable", "/api/security/mfa/verify" -> "POST".equals(method);
+            case "/logout" -> true;
+            default -> false;
+        };
     }
 }

@@ -129,6 +129,8 @@ class ProductionBootstrapLoginFailClosedIntegrationTest {
     private AccountLockService accountLockService;
     @SpyBean
     private PersistentSessionService persistentSessionService;
+    @SpyBean
+    private com.ses.service.security.MfaService mfaService;
 
     @Autowired
     private MockMvc mockMvc;
@@ -168,9 +170,11 @@ class ProductionBootstrapLoginFailClosedIntegrationTest {
     }
 
     @Test
-    void 失敗回数の消去が例外になったloginのsessionは次の要求で使えない() throws Exception {
+    void 登録の後の処理が例外になったloginのsessionは次の要求で使えない() throws Exception {
+        // 失敗回数の消去は第二要素の後になった（ENT-AUTH-D A4）ため、登録の後に残る DB の参照（登録の状態の確認）を失敗させる
+        jdbc.update("UPDATE sys_user SET password_change_required = 0 WHERE username = ?", ADMIN);
         MockHttpSession session = new MockHttpSession();
-        doThrow(new IllegalStateException("DB の切替え中")).when(accountLockService).onLoginSuccess(any());
+        doThrow(new IllegalStateException("DB の切替え中")).when(mfaService).isConfigured(any());
 
         Throwable thrown = catchThrowable(() -> login(session));
 
@@ -179,8 +183,10 @@ class ProductionBootstrapLoginFailClosedIntegrationTest {
         assertThat(jdbc.queryForList("SELECT revoke_reason FROM t_user_session s JOIN sys_user u ON u.id = s.user_id "
                 + "WHERE u.username = ?", String.class, ADMIN)).as("登録も取り消す").containsExactly("LOGIN_ABORTED");
 
-        // 対照: 例外が無ければ同じ構成で login でき、制限つきの bootstrap session になる
-        reset(accountLockService);
+        // 対照: 例外が無ければ同じ構成で login でき、制限つきの bootstrap session になる。第一要素だけでは失敗回数を消さない
+        reset(mfaService);
+        jdbc.update("UPDATE sys_user SET password_change_required = 1 WHERE username = ?", ADMIN);
+        org.mockito.Mockito.verify(accountLockService, org.mockito.Mockito.never()).onLoginSuccess(any());
         assertRestrictedBootstrapLogin(new MockHttpSession());
     }
 
@@ -189,7 +195,7 @@ class ProductionBootstrapLoginFailClosedIntegrationTest {
         MockHttpSession session = new MockHttpSession();
         assertRestrictedBootstrapLogin(session);
         doThrow(new BusinessException("session上限を確認できないためsessionを発行できません")).when(persistentSessionService)
-                .register(any(), any());
+                .register(any(), any(), any());
 
         Throwable thrown = catchThrowable(() -> login(session));
 

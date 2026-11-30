@@ -2,7 +2,6 @@ package com.ses.featureenablement.service;
 
 import com.ses.common.exception.BusinessException;
 import com.ses.config.LoginUser;
-import com.ses.config.MfaEnforcementFilter;
 import com.ses.config.OidcLoginTestSupport;
 import com.ses.config.OidcLoginUser;
 import com.ses.config.OidcSecurityProperties;
@@ -64,7 +63,7 @@ class FeatureEnablementActorPolicyTest {
         assertThat(((OidcLoginUser) byAmr.getPrincipal()).isMfaAssured()).isTrue();
         MockHttpSession session = new MockHttpSession();
         assertThat(policy().resolve(byAmr, session).userId()).isEqualTo(1L);
-        assertThat(session.getAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE)).isNull();
+        assertThat(session.getAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE)).isNull();
 
         // acr が許可値に一致する login
         oidc.setAcceptedMfaAcr(new java.util.LinkedHashSet<>(List.of("urn:example:acr:mfa")));
@@ -249,11 +248,12 @@ class FeatureEnablementActorPolicyTest {
         return user;
     }
 
-    /** local の TOTP を検証した session（{@code SecuritySessionApiController} の {@code markVerified} が立てる印と同じ）。 */
+    /** local の TOTP を検証した session（{@code SecondFactorLoginService} が置く証拠と同じ）。 */
     private static MockHttpSession localTotpVerified(Long userId) {
         MockHttpSession session = new MockHttpSession();
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, userId);
+        session.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(userId, TENANT,
+                        com.ses.service.security.MfaEvidenceMethod.TOTP, java.time.Instant.now()));
         return session;
     }
 

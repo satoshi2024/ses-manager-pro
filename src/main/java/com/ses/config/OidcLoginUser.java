@@ -16,7 +16,7 @@ import com.ses.entity.SysUser;
  *
  * <p>IdP が MFA を保証した login か（{@link #isMfaAssured()}）を login の時点の値で持つ。値を決めるのは
  * {@link OidcLoginUserService} だけで、後から変えられない（session の属性ではなく認証の主体に持たせるため、同じ browser で別の
- * 主体が login しても引き継がれない）。local の TOTP の検証済みの印（{@link MfaEnforcementFilter#MFA_VERIFIED_ATTRIBUTE}）とは
+ * 主体が login しても引き継がれない）。local の TOTP の証拠（{@link com.ses.service.security.MfaSessionEvidence}）とは
  * 別の事実で、互いに代用しない。
  */
 public class OidcLoginUser extends LoginUser implements OidcUser {

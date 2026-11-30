@@ -20,7 +20,7 @@ public interface UserSessionMapper extends BaseMapper<UserSession> {
 
     @Select("SELECT * FROM t_user_session WHERE tenant_id = #{tenantId} AND user_id = #{userId} "
             + "AND revoked_at IS NULL AND idle_expires_at > #{now} AND expires_at > #{now} "
-            + "AND deleted_flag = 0 ORDER BY issued_at DESC")
+            + "AND second_factor_pending = 0 AND deleted_flag = 0 ORDER BY issued_at DESC")
     List<UserSession> selectActiveByUser(@Param("tenantId") String tenantId,
                                          @Param("userId") Long userId,
                                          @Param("now") LocalDateTime now);
@@ -42,6 +42,19 @@ public interface UserSessionMapper extends BaseMapper<UserSession> {
     int touchCarriedOver(@Param("id") Long id,
                          @Param("now") LocalDateTime now,
                          @Param("idleExpiresAt") LocalDateTime idleExpiresAt);
+
+    /**
+     * 第一要素だけで登録した行を、第二要素まで済んだ行にする（ENT-AUTH-D A4）。失効・期限切れ・別の利用者・既に済んだ行は 0 行。
+     */
+    @Update("UPDATE t_user_session SET second_factor_pending = 0, issued_at = #{now}, last_seen_at = #{now}, "
+            + "idle_expires_at = #{idleExpiresAt}, expires_at = #{expiresAt}, updated_at = CURRENT_TIMESTAMP "
+            + "WHERE id = #{id} AND user_id = #{userId} AND second_factor_pending = 1 AND revoked_at IS NULL "
+            + "AND idle_expires_at > #{now} AND expires_at > #{now} AND deleted_flag = 0")
+    int completeSecondFactor(@Param("id") Long id,
+                             @Param("userId") Long userId,
+                             @Param("now") LocalDateTime now,
+                             @Param("idleExpiresAt") LocalDateTime idleExpiresAt,
+                             @Param("expiresAt") LocalDateTime expiresAt);
 
     @Update("UPDATE t_user_session SET revoked_at = #{now}, revoke_reason = #{reason}, "
             + "updated_at = CURRENT_TIMESTAMP WHERE id = #{id} AND revoked_at IS NULL AND deleted_flag = 0")
