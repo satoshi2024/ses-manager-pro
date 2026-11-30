@@ -1,7 +1,6 @@
 package com.ses.service.lifecycle.dual;
 
 import com.ses.config.feature.Feature;
-import com.ses.config.feature.FeatureSwitchProperties;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConditionRegistry;
@@ -9,12 +8,10 @@ import com.ses.featureenablement.condition.FeatureEvaluation;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.service.FeatureEnablementCloseWarningSource;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
-import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import com.ses.mapper.LifecycleTaskMapper;
 import com.ses.mapper.LifecycleTemplateTaskMapper;
 import com.ses.service.lifecycle.impl.LifecycleTemplateServiceImpl;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,11 +22,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -41,8 +35,6 @@ import static org.mockito.Mockito.when;
  * FE-B01（feature-enablement-console design §8.2、requirements §6.2）: NF01 二者確認の開放の条件。
  *
  * <ul>
- *   <li>Privacy 署名の参照は、旧い起動時検査の判定（{@link LifecycleDualConfirmationReleaseGate#acceptable}）と同じ入力で同じ成否に
- *       なる（DB の源は確認済みの署名の参照、property の源は従来の property）。</li>
  *   <li>証跡種別の許可値の外の行（テンプレートのタスク定義・案件のタスク。FS 4.9.5 の (1)(2)）があれば不成立。H2 でも同じ SQL で
  *       大文字小文字・全角英字・NBSP・末尾の NUL の揺れを検出し、全ての許可値は検出しない。照会の失敗は評価できない類。</li>
  *   <li>閉鎖の警告は二者確認を含む有効なテンプレートの件数（FS 4.9.5 の (3)）。</li>
@@ -65,29 +57,12 @@ class LifecycleDualConfirmationEnablementConditionsTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    /** ENT-FE-C1（requirements §2 の D-12）: 条件は証跡種別だけで、Privacy 署名の参照を見ない。 */
     @Test
-    void Privacy署名の参照はReleaseGateのacceptableと同じ入力で同じ成否になる() {
-        List<String> references = new ArrayList<>(Arrays.asList("", "   ", "TODO", "changeme", "Pending", "abc",
-                " PRIV-2026-001", "PRIV-2026-001 ", "署名済み", "PRIV 2026 001", "TODO-1", "pending-privacy-1",
-                "test-ref-1", "xxxxx1", "TBD2026", "PLACEHOLDER-1", "PRIV-TODO-2026", "review-abcd", "20261120",
-                "tmp-2026", "CHANGE_ME-1", "sample-2026", "dev-signoff-1", "PRIV-REVIEW-2026-11-20", "PRIV-2026-001",
-                "reviews/nf01-o8-privacy-signoff.md#v2", "NF01:O8:2026-11-20"));
-        LifecycleDualConfirmationEnablementConditions database = conditions(true, null);
-        for (String reference : references) {
-            boolean expected = LifecycleDualConfirmationReleaseGate.acceptable(reference);
-            FeatureConditionCheck fromDatabase = database.privacySignOff(snapshot(reference));
-            assertThat(fromDatabase.passing()).as("DB の源 [%s]", reference).isEqualTo(expected);
-            assertThat(fromDatabase.code()).as("code は固定の文字列で参照の値を含めない").isEqualTo(expected
-                    ? "dualConfirmation.privacySignOff.valid" : "dualConfirmation.privacySignOff.invalid");
-
-            FeatureConditionCheck fromProperty = conditions(false, reference).privacySignOff(snapshot(null));
-            assertThat(fromProperty.passing()).as("property の源 [%s]", reference).isEqualTo(expected);
-        }
-        assertThat(database.privacySignOff(snapshot(null)).code()).isEqualTo("dualConfirmation.privacySignOff.missing");
-        assertThat(conditions(false, null).privacySignOff(snapshot("PRIV-2026-001")).code())
-                .as("property の源は DB の署名を見ない").isEqualTo("dualConfirmation.privacySignOff.missing");
-        assertThat(conditions(true, "PRIV-2026-001").privacySignOff(snapshot(null)).code())
-                .as("DB の源は property を見ない").isEqualTo("dualConfirmation.privacySignOff.missing");
+    void 条件は証跡種別だけで署名の参照を見ない() {
+        List<FeatureConditionCheck> checks = conditions().evaluate(Feature.NF01_DUAL_CONFIRMATION, context());
+        assertThat(checks).hasSize(1);
+        assertThat(checks.get(0).code()).startsWith(LifecycleDualConfirmationEnablementConditions.CODE_EVIDENCE_TYPES + ".");
     }
 
     @Test
@@ -100,7 +75,7 @@ class LifecycleDualConfirmationEnablementConditionsTest {
             templateTask(template, allowed);
             task(caseId, allowed);
         }
-        LifecycleDualConfirmationEnablementConditions conditions = conditions(true, null);
+        LifecycleDualConfirmationEnablementConditions conditions = conditions();
         assertThat(templateTaskMapper.countEvidenceTypesOutsideAllowed()).isEqualTo(baseTemplateTasks);
         assertThat(taskMapper.countEvidenceTypesOutsideAllowed()).isEqualTo(baseTasks);
 
@@ -135,7 +110,7 @@ class LifecycleDualConfirmationEnablementConditionsTest {
         when(templates.countEvidenceTypesOutsideAllowed()).thenReturn(0L);
         when(tasks.countEvidenceTypesOutsideAllowed()).thenReturn(0L);
         LifecycleDualConfirmationEnablementConditions ok = new LifecycleDualConfirmationEnablementConditions(templates,
-                tasks, provider(databaseSource()), new FeatureSwitchProperties());
+                tasks);
         assertThat(ok.evidenceTypes().code()).isEqualTo("dualConfirmation.evidenceTypes.allowed");
         assertThat(ok.evidenceTypes().passing()).isTrue();
 
@@ -144,11 +119,9 @@ class LifecycleDualConfirmationEnablementConditionsTest {
         assertThat(failed.status()).isEqualTo(FeatureConditionCheck.Status.UNVERIFIABLE);
         assertThat(FeatureEnablementCatalog.isUnverifiableCode(failed.code())).isTrue();
 
-        // registry を通しても、照会の失敗は評価できない類（一度の失敗で自動閉鎖しない。review P2-1）で、成立した参照と並ぶ
+        // registry を通しても、照会の失敗は評価できない類（一度の失敗で自動閉鎖しない。review P2-1）
         FeatureEvaluation evaluation = new FeatureConditionRegistry(FeatureEnablementCatalog.standard(), List.of(ok))
-                .evaluate(Feature.NF01_DUAL_CONFIRMATION, new FeatureEvaluationContext("default", TODAY,
-                        Clock.fixed(NOW, ZoneOffset.UTC), snapshot("PRIV-2026-001"),
-                        FeatureEvaluationContext.Purpose.PERIODIC, Set.of(), true));
+                .evaluate(Feature.NF01_DUAL_CONFIRMATION, context());
         assertThat(evaluation.closingUnverifiable()).extracting(FeatureConditionCheck::code)
                 .containsExactly("dualConfirmation.evidenceTypes.unverifiable");
         assertThat(evaluation.closingUnsatisfied()).isEmpty();
@@ -169,7 +142,7 @@ class LifecycleDualConfirmationEnablementConditionsTest {
         templateTask(deleted, "DUAL_CONFIRMATION");
         jdbc.update("UPDATE m_lifecycle_template SET deleted_flag = 1 WHERE id = ?", deleted);
 
-        List<FeatureEnablementCloseWarningSource.CloseWarning> warnings = conditions(true, null)
+        List<FeatureEnablementCloseWarningSource.CloseWarning> warnings = conditions()
                 .closeWarnings(Feature.NF01_DUAL_CONFIRMATION);
         assertThat(warnings).containsExactly(new FeatureEnablementCloseWarningSource.CloseWarning(
                 LifecycleDualConfirmationEnablementConditions.WARNING_ACTIVE_DUAL_TEMPLATES, base + 1));
@@ -177,35 +150,14 @@ class LifecycleDualConfirmationEnablementConditionsTest {
 
     // ---------------------------------------------------------------- helper
 
-    private LifecycleDualConfirmationEnablementConditions conditions(boolean database, String propertyReference) {
-        FeatureSwitchProperties properties = new FeatureSwitchProperties();
-        properties.getNf01DualConfirmation().setPrivacySignOffRef(propertyReference);
-        FeatureEnablementStateSource source = database ? databaseSource() : propertySource();
-        return new LifecycleDualConfirmationEnablementConditions(templateTaskMapper, taskMapper,
-                provider(source), properties);
+    private LifecycleDualConfirmationEnablementConditions conditions() {
+        return new LifecycleDualConfirmationEnablementConditions(templateTaskMapper, taskMapper);
     }
 
-    private static FeatureEnablementSnapshot snapshot(String reference) {
-        Map<String, FeatureEnablementSnapshot.ConfirmedSignOff> signOffs = reference == null ? Map.of()
-                : Map.of(LifecycleDualConfirmationEnablementConditions.KIND_PRIVACY,
-                new FeatureEnablementSnapshot.ConfirmedSignOff(1L, 0, LifecycleDualConfirmationEnablementConditions.KIND_PRIVACY,
-                        reference, "PRIVACY_OWNER", TODAY.minusDays(1), TODAY.plusDays(30), null, "DECISION"));
-        return new FeatureEnablementSnapshot(1L, NOW, NOW, true, Map.of(), Map.of(), signOffs, Map.of());
-    }
-
-    private static FeatureEnablementStateSource databaseSource() {
-        return new StubSource(true);
-    }
-
-    private static FeatureEnablementStateSource propertySource() {
-        return new StubSource(false);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static ObjectProvider<FeatureEnablementStateSource> provider(FeatureEnablementStateSource source) {
-        ObjectProvider<FeatureEnablementStateSource> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(source);
-        return provider;
+    private static FeatureEvaluationContext context() {
+        return new FeatureEvaluationContext("default", TODAY, Clock.fixed(NOW, ZoneOffset.UTC),
+                new FeatureEnablementSnapshot(1L, NOW, NOW, true, Map.of(), Map.of(), Map.of(), Map.of()),
+                FeatureEvaluationContext.Purpose.PERIODIC, Set.of(), true);
     }
 
     private long template(String status) {
@@ -232,24 +184,5 @@ class LifecycleDualConfirmationEnablementConditionsTest {
     private void task(long caseId, String evidenceType) {
         jdbc.update("INSERT INTO t_lifecycle_task (case_id, task_code, task_name, due_date, evidence_type) "
                 + "VALUES (?, ?, 'タスク', ?, ?)", caseId, "T" + SEQUENCE.incrementAndGet(), TODAY, evidenceType);
-    }
-
-    /** 源の種類だけを返す試験用の源（開閉は使わない）。 */
-    private record StubSource(boolean database) implements FeatureEnablementStateSource {
-
-        @Override
-        public boolean isOpen(Feature feature) {
-            return false;
-        }
-
-        @Override
-        public Optional<String> setting(String key) {
-            return Optional.empty();
-        }
-
-        @Override
-        public long generation() {
-            return 0L;
-        }
     }
 }

@@ -44,7 +44,7 @@ import java.util.Set;
  *       {@code RECONCILED}、理由 hash は 0×64（値を持たない）、開始日時は Journal の event 時刻。開始者は、開始の予約で
  *       append より前に書かれる開始要求の監査（{@code NF07_HOLD_START_REQUESTED}）から一意に定まる {@code sys_user.id}
  *       （{@link PrivacyHoldStarterLookup}。定まらなければ 0 = 不明のまま。後の回でも戻せれば戻す。NF07-REL delta review P2-1）。
- *       開始時の理由コード・ticket・D-05 の決定ID・選択は hold ID で開始要求の監査から引ける（理由 hash は監査にも残さない）。
+ *       開始時の理由コード・ticket・選択は hold ID で開始要求の監査から引ける（理由 hash は監査にも残さない）。
  *       開始の service が後から同じ event を projection しに来た場合は、開始者自身の値で置き換える（Review P3-2）。</li>
  *   <li>解除（NF07-REL）: pending が解除の command（{@code hr-}）なら、Journal の HOLD_RELEASED（{@code case_id} が hold ID）から
  *       projection の解除を書き pending を消す。projection が ACTIVE のまま Journal に解除がある hold も、開始の追い付きの後に
@@ -349,7 +349,7 @@ public class PrivacyHoldProjectionReconciler {
      * 開始者が不明のまま（{@code requested_by = 0}・{@code RECONCILED}）の行に、開始要求の監査から一意に定めた開始者を戻す
      * （以前の回で照会できなかった行・本変更より前に復元した行）。追随位置の行を lock し、pending（開始・解除）が無いときだけ
      * 書く（解除の予約・append の途中で開始者を変えない。delta review P3-3）。戻せなければ状態を変えないので監査に残さず、
-     * WARN と metric だけを出す（戻すまで解除は D-05 の規則で拒否されたまま）。
+     * WARN と metric だけを出す（戻すまで解除は開始者との分離の規則で拒否されたまま）。
      */
     private List<Outcome> restoreStarters(String tenantId) {
         List<Outcome> outcomes = new ArrayList<>();

@@ -93,7 +93,7 @@ class AdministratorContinuityGuardTest {
         when(environment.acceptsProfiles(any(Profiles.class))).thenReturn(false);
 
         AdministratorContinuityGuard.Snapshot locked = guard.lockAndCapture("USER_STATUS", List.of(10L));
-        AdministratorContinuityGuard.Snapshot captured = guard.captureLocked("ENGINEER_DELETE", 10L);
+        AdministratorContinuityGuard.Snapshot captured = guard.captureLocked("ENGINEER_DELETE", administrator(10L));
         guard.verify(locked);
         guard.verify(captured);
 
@@ -193,7 +193,7 @@ class AdministratorContinuityGuardTest {
 
         AdministratorContinuityGuard.Snapshot outer = guard.lockAndCapture("USER_UPDATE", List.of(10L));
         AdministratorContinuityGuard.Snapshot nested = guard.lockAndCapture("PERMISSION_GROUP_REPLACE", List.of(10L));
-        AdministratorContinuityGuard.Snapshot nestedLocked = guard.captureLocked("ENGINEER_DELETE", 10L);
+        AdministratorContinuityGuard.Snapshot nestedLocked = guard.captureLocked("ENGINEER_DELETE", administrator(10L));
         guard.verify(nested);
         guard.verify(nestedLocked);
 
@@ -213,7 +213,7 @@ class AdministratorContinuityGuardTest {
         when(security.checkAdministratorConditions())
                 .thenReturn(List.of(oidc(3), breakGlass(2)), List.of(oidc(2), breakGlass(2)));
 
-        AdministratorContinuityGuard.Snapshot snapshot = guard.captureLocked("RESIGNATION_COMPLETE", 30L);
+        AdministratorContinuityGuard.Snapshot snapshot = guard.captureLocked("RESIGNATION_COMPLETE", administrator(30L));
         BusinessException rejected = assertThrows(BusinessException.class, () -> guard.verify(snapshot));
 
         assertEquals("error.user.adminContinuity.oidcAdministrators", rejected.getMessageKey());
@@ -255,6 +255,87 @@ class AdministratorContinuityGuardTest {
         assertDeniedAudit("unverifiable=SOURCES_MISSING", 409);
     }
 
+    // ---------------------------------------------------------------- 管理者を含まない変更は判定しない（ENT-FE-C3b の P2-1）
+
+    /**
+     * 3つの条件はどれも管理者だけを数えるため、管理者でない利用者の停止では判定せず、判定の源（NF07 の世代の行の lock を含む）も呼ばない。
+     * 退社の完了・要員の削除が世代の行を待つと、所属の行を先に持つ完了と、世代の行を持って所属の行を待つ上長の停止が循環待ちになる。
+     */
+    @Test
+    void lock済みの利用者が管理者でなければ判定せず判定の源も呼ばない() {
+        for (String role : List.of("要員", "営業", "HR", "マネージャー")) {
+            AdministratorContinuityGuard.Snapshot snapshot = guard.captureLocked("RESIGNATION_COMPLETE",
+                    user(30L, "default", role));
+            assertSame(AdministratorContinuityGuard.Snapshot.inactive(), snapshot, role);
+            guard.verify(snapshot);
+        }
+        assertSame(AdministratorContinuityGuard.Snapshot.inactive(), guard.captureLocked("ENGINEER_DELETE",
+                user(31L, "default", null)), "role の無い行も管理者ではない");
+        verifyNoInteractions(security, privacy, sysUserMapper);
+    }
+
+    @Test
+    void lock済みの利用者が管理者なら従来どおり判定する() {
+        when(security.checkAdministratorConditions()).thenReturn(List.of(oidc(3), breakGlass(2)));
+        assertTrue(guard.captureLocked("RESIGNATION_COMPLETE", administrator(30L)).owner());
+        verify(privacy).checkAdministratorConditions();
+    }
+
+    /** 1行ずつ・権限の group・role の変更の経路も、対象に管理者がいる時だけ判定する（対象の行の lock は従来どおり先に取る）。 */
+    @Test
+    void lockAndCaptureは対象に管理者がいなければ対象の行のlockだけを取り判定の源を呼ばない() {
+        when(sysUserMapper.selectAdministratorContinuityLockTargets("管理者", List.of(40L)))
+                .thenReturn(List.of(user(10L, "default"), user(40L, "default")));
+        when(sysUserMapper.selectByIdForUpdateIncludingDeleted(10L)).thenReturn(administrator(10L));
+        when(sysUserMapper.selectByIdForUpdateIncludingDeleted(40L)).thenReturn(user(40L, "default", "営業"));
+
+        AdministratorContinuityGuard.Snapshot snapshot = guard.lockAndCapture("USER_STATUS", List.of(40L));
+        AdministratorContinuityGuard.Snapshot nested = guard.lockAndCapture("PERMISSION_GROUP_REPLACE", List.of(40L));
+        guard.verify(nested);
+        guard.verify(snapshot);
+
+        InOrder order = inOrder(sysUserMapper);
+        order.verify(sysUserMapper).selectByIdForUpdateIncludingDeleted(10L);
+        order.verify(sysUserMapper).selectByIdForUpdateIncludingDeleted(40L);
+        verifyNoInteractions(security, privacy);
+        assertFalse(nested.owner(), "入れ子は外側に任せる");
+        assertFalse(TransactionSynchronizationManager.hasResource(resourceKeyOf(guard)),
+                "続く別の操作（管理者の変更）を入れ子と取り違えない");
+        // 同じ transaction で続く管理者の変更は、従来どおり判定する
+        when(security.checkAdministratorConditions()).thenReturn(List.of(oidc(3), breakGlass(2)));
+        when(sysUserMapper.selectAdministratorContinuityLockTargets("管理者", List.of(10L)))
+                .thenReturn(List.of(user(10L, "default")));
+        assertTrue(guard.lockAndCapture("USER_STATUS", List.of(10L)).owner());
+        verify(security).checkAdministratorConditions();
+    }
+
+    @Test
+    void lockAndCaptureは利用者の作成でも判定の源を呼ばず行を読めない対象は判定する側に倒す() {
+        when(sysUserMapper.selectAdministratorContinuityLockTargets("管理者", List.of()))
+                .thenReturn(List.of(user(10L, "default")));
+        AdministratorContinuityGuard.Snapshot created = guard.lockAndCapture("USER_CREATE", List.of());
+        guard.verify(created);
+        verifyNoInteractions(security, privacy);
+
+        when(security.checkAdministratorConditions()).thenReturn(List.of(oidc(3), breakGlass(2)));
+        when(sysUserMapper.selectAdministratorContinuityLockTargets("管理者", List.of(50L)))
+                .thenReturn(List.of(user(10L, "default")));
+        guard.lockAndCapture("USER_STATUS", List.of(50L));
+        verify(security).checkAdministratorConditions();
+    }
+
+    /** 対象が複数（一括の変更）でも、1名でも管理者がいれば判定する。 */
+    @Test
+    void lockAndCaptureは複数の対象に1名でも管理者がいれば判定する() {
+        when(security.checkAdministratorConditions()).thenReturn(List.of(oidc(3), breakGlass(2)));
+        when(sysUserMapper.selectAdministratorContinuityLockTargets("管理者", List.of(40L, 41L)))
+                .thenReturn(List.of(user(40L, "default"), user(41L, "default")));
+        when(sysUserMapper.selectByIdForUpdateIncludingDeleted(40L)).thenReturn(user(40L, "default", "営業"));
+        when(sysUserMapper.selectByIdForUpdateIncludingDeleted(41L)).thenReturn(administrator(41L));
+        guard.lockAndCapture("USER_STATUS", List.of(41L, 40L));
+        verify(security).checkAdministratorConditions();
+    }
+
     // ---------------------------------------------------------------- 確認できなければ拒否（review P3-2・P3-4）
 
     @Test
@@ -266,7 +347,7 @@ class AdministratorContinuityGuardTest {
         TransactionSynchronizationManager.setCurrentTransactionIsolationLevel(
                 TransactionDefinition.ISOLATION_REPEATABLE_READ);
         BusinessException repeatableRead = assertThrows(BusinessException.class,
-                () -> guard.captureLocked("RESIGNATION_COMPLETE", 30L));
+                () -> guard.captureLocked("RESIGNATION_COMPLETE", administrator(30L)));
 
         assertUnverifiable(defaultIsolation);
         assertUnverifiable(repeatableRead);
@@ -325,7 +406,7 @@ class AdministratorContinuityGuardTest {
         TransactionSynchronizationManager.setActualTransactionActive(false);
 
         assertThrows(IllegalStateException.class, () -> guard.lockAndCapture("USER_STATUS", List.of(10L)));
-        assertThrows(IllegalStateException.class, () -> guard.captureLocked("ENGINEER_DELETE", 10L));
+        assertThrows(IllegalStateException.class, () -> guard.captureLocked("ENGINEER_DELETE", administrator(10L)));
         verifyNoInteractions(sysUserMapper, security);
     }
 
@@ -346,6 +427,16 @@ class AdministratorContinuityGuardTest {
         when(provider.orderedStream()).thenAnswer(invocation -> beans.stream());
         when(provider.getIfAvailable()).thenReturn(beans.isEmpty() ? null : beans.get(0));
         return provider;
+    }
+
+    private static SysUser administrator(long id) {
+        return user(id, "default", "管理者");
+    }
+
+    private static SysUser user(long id, String tenantId, String role) {
+        SysUser user = user(id, tenantId);
+        user.setRole(role);
+        return user;
     }
 
     private static SysUser user(long id, String tenantId) {

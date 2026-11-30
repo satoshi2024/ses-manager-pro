@@ -119,6 +119,9 @@ class SchedulingDisabledDrainTest {
             "com.ses.privacy.production.retention.trust.KmsPrivacyTrustSource:Thread.start",
             "上の検査threadの起動。I/Oが止まり打ち切るとthreadは残りうるが、起動検査の失敗として起動を中止する"
                     + "（daemonのためJVMの終了は妨げない）",
+            "com.ses.migrator.MigratorShutdown:Thread.<init>",
+            "移行用の image（com.ses.migrator）の停止の信号の hook（1つ）。app の process では作られず、別の process（one-off task）で"
+                    + "DB の変更の終わりを待つだけで、周期の実行は無い",
             // RB-QUIESCE BWQ-003: backup の書込み静止の2つの専用 thread（heartbeat・状態機械）。@Scheduled を使わないため
             // APP_SCHEDULING_ENABLED=false でも動く（静止の要求に応答するため。design.md §5.2）。ScheduledExecutorService は bean にしない
             "com.ses.backup.quiesce.BackupQuiesceTicker:Executors.newSingleThreadScheduledExecutor",
@@ -194,8 +197,6 @@ class SchedulingDisabledDrainTest {
                     + "違反は起動を中止。design.md §12.2）",
             "com.ses.config.ProductionSchemaVersionGuard:SmartInitializingSingleton",
             "prod の起動時に flyway_schema_history を読んで schema の版を確かめる（読むだけ。合わなければ起動を中止）",
-            "com.ses.privacy.production.PrivacyDecisionWindowMonitor:SmartInitializingSingleton",
-            "prod profile だけ。NF07 の決定の期限の metric を登録し、状態の変化を log に出す（DB 書込なし）",
             "com.ses.privacy.production.PrivacyProductionConfigurationValidator:SmartInitializingSingleton",
             "prod profile だけ。NF07 の ON の時の設定を検査する（DB 書込なし）",
             "com.ses.privacy.production.retention.hold.PrivacyJournalStartupVerifier:SmartInitializingSingleton",

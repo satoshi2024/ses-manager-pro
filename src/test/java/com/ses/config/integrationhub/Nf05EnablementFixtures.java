@@ -1,11 +1,7 @@
 package com.ses.config.integrationhub;
 
 import com.ses.config.feature.Feature;
-import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
-import com.ses.featureenablement.catalog.SignOffKind;
-import com.ses.featureenablement.catalog.SignOffRequirement;
-import com.ses.featureenablement.service.FeatureSignOffRegistrar;
-import com.ses.featureenablement.state.FeatureEnablementSnapshot;
+import com.ses.featureenablement.condition.FeatureConfigFingerprint;
 import com.ses.service.integrationhub.IntegrationHubDigest;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -16,22 +12,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
- * NF05 の判定（{@link IntegrationHubEnablementDecision}）の試験の入力（合成の値だけ。FE-D01〜D05）。全ての条件が成り立つ配備の設定・
- * 環境・確認済みの署名・barrier の行を作る。digest は現在の設定から {@link IntegrationHubEnablementDecision#currentDigest} で作る
- * （決定書に記載された値の代わり）。
+ * NF05 の判定（{@link IntegrationHubEnablementDecision}）の試験の入力（合成の値だけ。FE-D01〜D05・ENT-FE-C2）。全ての条件が成り立つ
+ * 配備の設定・環境・開いた時に残した指紋・barrier の行を作る。指紋は現在の設定から
+ * {@link IntegrationHubEnablementDecision#currentFingerprint} で作る（開く操作が行に残す値と同じ）。
  */
 public final class Nf05EnablementFixtures {
 
     public static final String TENANT = "default";
     public static final String BOUND_TENANT = "tenant-a";
     public static final LocalDate TODAY = LocalDate.of(2026, 12, 10);
-    public static final String INBOUND_DECISION = "DG-05-IN-20261201-01";
-    public static final String OUTBOUND_DECISION = "DG-05-OUT-20261201-01";
     /** credential hash の pepper（32 byte の合成値の base64url）。 */
     public static final String PEPPER = "c3ludGhldGljLW5mMDUtdGVzdC1vbmx5LXBlcHBlciE";
     public static final String PUBLIC_ID_KEY = "synthetic-nf05-public-id-key-at-least-32-bytes";
@@ -82,37 +74,17 @@ public final class Nf05EnablementFixtures {
         return environment;
     }
 
-    /** NF05 の2件が要する全ての種別の確認済みの署名（DG-05 は現在の設定の digest を持つ）。 */
-    public static Map<String, FeatureEnablementSnapshot.ConfirmedSignOff> signOffs(
-            IntegrationHubExternalApiProperties properties, byte[] truststoreContent) {
-        FeatureEnablementCatalog catalog = FeatureEnablementCatalog.standard();
-        Map<String, FeatureEnablementSnapshot.ConfirmedSignOff> signOffs = new LinkedHashMap<>();
-        long id = 100;
-        for (Feature feature : List.of(Feature.NF05_INBOUND, Feature.NF05_OUTBOUND)) {
-            for (SignOffRequirement requirement : catalog.unit(feature).signOffs()) {
-                SignOffKind kind = catalog.kind(requirement.kindCode()).orElseThrow();
-                if (signOffs.containsKey(kind.code())) {
-                    continue;
-                }
-                String reference = "REF-" + kind.code() + "-1";
-                String structured = null;
-                if ("NF05_DG05_IN".equals(kind.code())) {
-                    reference = INBOUND_DECISION;
-                    structured = FeatureSignOffRegistrar.structuredJson(Map.of("approvalDigest",
-                            IntegrationHubEnablementDecision.currentDigest(Feature.NF05_INBOUND, properties,
-                                    INBOUND_DECISION, null)));
-                } else if ("NF05_DG05_OUT".equals(kind.code())) {
-                    reference = OUTBOUND_DECISION;
-                    structured = FeatureSignOffRegistrar.structuredJson(Map.of("approvalDigest",
-                            IntegrationHubEnablementDecision.currentDigest(Feature.NF05_OUTBOUND, properties,
-                                    OUTBOUND_DECISION, truststoreContent)));
-                }
-                signOffs.put(kind.code(), new FeatureEnablementSnapshot.ConfirmedSignOff(id++, 0, kind.code(), reference,
-                        kind.signerRoles().get(0), TODAY.minusDays(10), TODAY.plusDays(100), structured,
-                        kind.kindClass().name()));
-            }
-        }
-        return signOffs;
+    /** 現在の設定の指紋（開く操作が開放状態の行に残す値）。 */
+    public static FeatureConfigFingerprint fingerprint(Feature feature, IntegrationHubExternalApiProperties properties,
+                                                       byte[] truststoreContent) {
+        return IntegrationHubEnablementDecision.currentFingerprint(feature, properties, truststoreContent).orElseThrow();
+    }
+
+    /** 指紋を持つ開放状態の行。 */
+    public static IntegrationHubEnablementDecision.DirectionState direction(String state, int version,
+                                                                           FeatureConfigFingerprint fingerprint) {
+        return new IntegrationHubEnablementDecision.DirectionState(state, version, state != null,
+                fingerprint == null ? null : fingerprint.format(), fingerprint == null ? null : fingerprint.value());
     }
 
     /** barrier の行の値（bound-tenant-id の指紋）。 */
@@ -128,37 +100,22 @@ public final class Nf05EnablementFixtures {
         IntegrationHubExternalApiProperties properties = properties(truststore);
         byte[] content = IntegrationHubEnablementDecision.readTruststore(truststore.toString());
         return new IntegrationHubEnablementDecision.BootInputs(TENANT, TODAY, true,
-                new IntegrationHubEnablementDecision.DirectionState(inboundState, 3, inboundState != null),
-                new IntegrationHubEnablementDecision.DirectionState(outboundState, 4, outboundState != null),
-                signOffs(properties, content),
+                direction(inboundState, 3, fingerprint(Feature.NF05_INBOUND, properties, null)),
+                direction(outboundState, 4, fingerprint(Feature.NF05_OUTBOUND, properties, content)),
                 new IntegrationHubEnablementDecision.BarrierRead(true,
                         barrierPhase == null ? null : barrier(barrierPhase, BOUND_TENANT)),
-                offAudit, false, properties, environment(truststore), null,
+                offAudit, false, properties, environment(truststore),
                 new IntegrationHubEnablementDecision.TruststoreRead(true, content));
     }
 
-    /** 入力の一部を替えた写し。 */
+    /** 入力の一部を替えた写し（開放状態・総スイッチ・保存期間の対象の行）。 */
     public static IntegrationHubEnablementDecision.BootInputs with(IntegrationHubEnablementDecision.BootInputs base,
-                                                                   Map<String, FeatureEnablementSnapshot.ConfirmedSignOff> signOffs,
+                                                                   IntegrationHubEnablementDecision.DirectionState inbound,
+                                                                   IntegrationHubEnablementDecision.DirectionState outbound,
                                                                    boolean masterAllowed, boolean retentionRows) {
-        return new IntegrationHubEnablementDecision.BootInputs(base.tenantId(), base.today(), masterAllowed, base.inbound(),
-                base.outbound(), signOffs, base.barrier(), base.offAuditRecorded(), retentionRows, base.properties(),
-                base.environment(), base.approvals(), base.truststore());
-    }
-
-    /** 署名を1件だけ替えた写し。 */
-    public static Map<String, FeatureEnablementSnapshot.ConfirmedSignOff> replace(
-            Map<String, FeatureEnablementSnapshot.ConfirmedSignOff> signOffs, String kind, LocalDate signedOn,
-            LocalDate expiresOn) {
-        Map<String, FeatureEnablementSnapshot.ConfirmedSignOff> copy = new LinkedHashMap<>(signOffs);
-        if (signedOn == null) {
-            copy.remove(kind);
-            return copy;
-        }
-        FeatureEnablementSnapshot.ConfirmedSignOff old = copy.get(kind);
-        copy.put(kind, new FeatureEnablementSnapshot.ConfirmedSignOff(old.id(), old.version(), old.kindCode(),
-                old.reference(), old.signerRole(), signedOn, expiresOn, old.structuredValues(), old.kindClass()));
-        return copy;
+        return new IntegrationHubEnablementDecision.BootInputs(base.tenantId(), base.today(), masterAllowed, inbound,
+                outbound, base.barrier(), base.offAuditRecorded(), retentionRows, base.properties(), base.environment(),
+                base.truststore());
     }
 
     /** 試験の補助（値の一覧）。 */

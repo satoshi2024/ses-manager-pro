@@ -54,8 +54,7 @@ class PrivacyFeatureFlagReadGuardTest {
                 if (ALLOWED.contains(relative)) {
                     continue;
                 }
-                String source = Files.readString(file, StandardCharsets.UTF_8)
-                        .replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("//[^\\n]*", " ");
+                String source = JavaSourceText.withoutComments(Files.readString(file, StandardCharsets.UTF_8));
                 Matcher matcher = FLAG_READ.matcher(source);
                 while (matcher.find()) {
                     violations.add(relative + ": " + matcher.group());

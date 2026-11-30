@@ -3,7 +3,7 @@ package com.ses.featureenablement.service;
 import java.util.List;
 
 /**
- * 承認の結果（design §5.3 の review P3-8）。{@code STALE}・{@code EXPIRED}・{@code CONDITIONS_UNSATISFIED} は 409 だが、申請の終了・
+ * 署名の延長の申請の承認の結果（design §5.3 の review P3-8）。{@code STALE}・{@code EXPIRED}・{@code CONDITIONS_UNSATISFIED} は 409 だが、申請の終了・
  * 監査・失効の先行の閉鎖を commit してから返すため、例外ではなく結果の値で返す（controller が 409 にする）。
  *
  * @param outcome   結果

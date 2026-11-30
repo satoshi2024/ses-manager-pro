@@ -35,8 +35,8 @@ public record FeatureConditionCheck(String code, Category category, Scope scope,
 
     /**
      * CONTINUOUS: 開いている間も評価し、外れたら自動閉鎖する。
-     * OPEN_ONLY: 申請・承認の時だけ開閉を左右し、その後は警告だけ（業務の条件。D-9 の NF02 の暦）。
-     * OPEN_TRANSITION: 開く遷移（申請・承認と、OPEN_PENDING_RESTART を反映する起動）でだけ判定する技術上の前提
+     * OPEN_ONLY: 開く時だけ開閉を左右し、その後は警告だけ（業務の条件。D-9 の NF02 の暦）。
+     * OPEN_TRANSITION: 開く遷移（開く操作と、OPEN_PENDING_RESTART を反映する起動）でだけ判定する技術上の前提
      * （NF05 outbound の barrier の OFF の記録）。その後は判定も警告もしない。
      */
     public enum Scope { CONTINUOUS, OPEN_ONLY, OPEN_TRANSITION }

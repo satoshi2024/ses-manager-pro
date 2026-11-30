@@ -41,7 +41,8 @@ import java.util.Objects;
  *
  * <p>呼出側はこのplanを {@code LifecycleLockExecutor} で1回だけ取り、取得後に同じメソッドで列挙し直して
  * {@link LifecycleLockPlan#requireSameDependencies} で比べる（不一致は途中でlockを足さず409。§3.5 規則1）。
- * 取得後の書込みは取得済みの行と葉（session・event・通知・監査）だけで、新しいrank行のlockを取らない。
+ * 取得後の書込みは取得済みの行と葉（session・event・通知・監査）だけで、新しいrank行のlockを取らない（連携ユーザーが管理者へ変更された口座の
+ * 時だけ、管理者の継続性guardが、rankの外にある機能の開放の世代の行を取る。管理者でなければ取らない）。
  * 列挙は自動処理（{@link ResignationGateChecker#applyAutomaticScopeActions}）と完了時の失効要求登録
  * （{@code ExternalAccountRevocationOutbox.enqueueForResignation}）が書く行と同じ照会で行う。</p>
  *

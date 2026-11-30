@@ -1,5 +1,7 @@
 package com.ses.featureenablement.evaluation;
 
+import com.ses.featureenablement.service.FeatureEnablementOpenPreviewService;
+import com.ses.featureenablement.FeatureEnablementOpening;
 import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitchProperties;
 import com.ses.config.feature.FeatureSwitches;
@@ -53,6 +55,8 @@ class FeatureEnablementEasyUnitsH2Test {
     @Autowired
     private FeatureEnablementService service;
     @Autowired
+    private FeatureEnablementOpenPreviewService previews;
+    @Autowired
     private FeatureEnablementSnapshotHolder holder;
     @Autowired
     private FeatureEnablementOverlay overlay;
@@ -67,7 +71,6 @@ class FeatureEnablementEasyUnitsH2Test {
 
     private FeatureEnablementH2Fixture fixture;
     private FeatureEnablementActor requester;
-    private FeatureEnablementActor approver;
     private FeatureSwitches database;
 
     @BeforeEach
@@ -75,10 +78,8 @@ class FeatureEnablementEasyUnitsH2Test {
         clock.reset();
         fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
         requester = fixture.admin();
-        approver = fixture.admin();
-        for (Feature feature : EASY_UNITS) {
-            fixture.confirmedSignOffs(feature, SIGNED, EXPIRES);
-        }
+        // NF04 だけが、署名の基盤の試験用の目録で署名を要する（本番の目録の容易な7件はどれも署名を要しない。ENT-FE-C1）
+        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
         database = new FeatureSwitches(new DatabaseFeatureEnablementStateSource(holder, overlay, properties, clock));
     }
 
@@ -106,7 +107,7 @@ class FeatureEnablementEasyUnitsH2Test {
         open(Feature.NF03);
         open(Feature.NF04);
         open(Feature.NF10);
-        fixture.openDirectly(Feature.NF02_CUSTOMER_PORTAL, requester, approver);
+        fixture.openDirectly(Feature.NF02_CUSTOMER_PORTAL, requester);
         holder.reload();
 
         assertSameAsProperty(EnumSet.of(Feature.NF01, Feature.NF03, Feature.NF04, Feature.NF10,
@@ -114,8 +115,8 @@ class FeatureEnablementEasyUnitsH2Test {
         assertThat(database.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).as("親 NF02 が閉なら子も閉").isFalse();
         assertThat(database.isEnabled(Feature.NF03_CERTIFICATION_PII)).isFalse();
 
-        fixture.openDirectly(Feature.NF02, requester, approver);
-        fixture.openDirectly(Feature.NF03_CERTIFICATION_PII, requester, approver);
+        fixture.openDirectly(Feature.NF02, requester);
+        fixture.openDirectly(Feature.NF03_CERTIFICATION_PII, requester);
         holder.reload();
 
         assertSameAsProperty(EnumSet.copyOf(EASY_UNITS));
@@ -126,15 +127,15 @@ class FeatureEnablementEasyUnitsH2Test {
 
     @Test
     void 親を閉じると子も自動閉鎖しpropertyの源で両方を閉じた時と同じ応答になる() {
-        fixture.openDirectly(Feature.NF02, requester, approver);
-        fixture.openDirectly(Feature.NF02_CUSTOMER_PORTAL, requester, approver);
-        fixture.openDirectly(Feature.NF03, requester, approver);
-        fixture.openDirectly(Feature.NF03_CERTIFICATION_PII, requester, approver);
+        fixture.openDirectly(Feature.NF02, requester);
+        fixture.openDirectly(Feature.NF02_CUSTOMER_PORTAL, requester);
+        fixture.openDirectly(Feature.NF03, requester);
+        fixture.openDirectly(Feature.NF03_CERTIFICATION_PII, requester);
         holder.reload();
         assertThat(database.isEnabled(Feature.NF02_CUSTOMER_PORTAL)).isTrue();
 
-        service.close(Feature.NF02, "MANUAL_VERIFICATION", requester);
-        service.close(Feature.NF03, "MANUAL_VERIFICATION", requester);
+        service.close(Feature.NF02, fixture.stateVersion(Feature.NF02), "MANUAL_VERIFICATION", null, requester);
+        service.close(Feature.NF03, fixture.stateVersion(Feature.NF03), "MANUAL_VERIFICATION", null, requester);
         FeatureEnablementH2Fixture.runAfterCommit();
         holder.reload();
 
@@ -176,8 +177,7 @@ class FeatureEnablementEasyUnitsH2Test {
     }
 
     private void open(Feature feature) {
-        com.ses.entity.FeatureEnablementRequest request = service.requestOpen(feature, null, requester);
-        assertThat(service.approve(request.getId(), 0, null, approver).approved()).as(feature.name()).isTrue();
+        FeatureEnablementOpening.open(previews, service, feature, requester);
         FeatureEnablementH2Fixture.runAfterCommit();
         holder.reload();
     }

@@ -37,7 +37,7 @@ final class PrivacyDsarScopeSnapshot {
      * @param tenantId      tenant
      * @param requestId     request ID
      * @param subjectRef    SELECTED の subject 参照
-     * @param d06DecisionId 適用した D-06 の決定ID
+     * @param d06DecisionId 適用した本人確認の手順書の名称と版（hash の版を変えないため、key の名前は従来のまま）
      * @param asOf          JST の確定時刻（マイクロ秒に切り詰めた値）
      * @param providers     登録済み provider
      */

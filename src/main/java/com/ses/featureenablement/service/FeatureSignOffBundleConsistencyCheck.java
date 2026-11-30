@@ -7,9 +7,9 @@ import java.util.Map;
 /**
  * 組の種類ごとの整合の検査の拡張点（feature-enablement-console design §2.6.1。組の確認の時に呼ぶ）。
  *
- * <p>NF07 の {@code NF07_DECISION_BINDING}（D-09 の {@code approvalDigest} と組の D-01・(D-06)・D-09 から計算した値の一致）は
- * 段階 C（FE-C01）で実装を足す。合わなければ {@code BusinessException}（400 {@code error.featureEnablement.bundleInconsistent}）を
- * 投げ、組の確認の transaction は何も変えずに終わる。</p>
+ * <p>今、組を要する開放単位は無く、実装も無い（NF07 の決定の束縛は ENT-FE-C3 で廃止した。土台は C4 で消す）。実装を足す時は、合わなければ
+ * {@code BusinessException}（400 {@code error.featureEnablement.bundleInconsistent}）を投げ、組の確認の transaction は何も変えずに
+ * 終わる。</p>
  */
 public interface FeatureSignOffBundleConsistencyCheck {
 

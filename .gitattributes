@@ -17,3 +17,5 @@ ops/backup/tests/fixtures/bin/* text eol=lf
 *.sql text eol=lf
 *.properties text eol=lf
 Dockerfile text eol=lf
+# ClamAV の派生 image の設定（Windows の checkout で build しても CRLF にしない）
+infra/ecs/clamav/*.conf text eol=lf

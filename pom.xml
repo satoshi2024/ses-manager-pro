@@ -13,11 +13,16 @@
 
     <groupId>com.ses</groupId>
     <artifactId>ses-manager-pro</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>${revision}</version>
     <name>SES Manager Pro</name>
     <description>日本SES企業向け社内管理システム</description>
 
     <properties>
+        <!-- 製品の版。既定は開発の版で、release の job が -Drevision=<版> で上書きする（JAR の名前と MANIFEST の版になる）。 -->
+        <revision>1.0.0-SNAPSHOT</revision>
+        <!-- release の JAR の MANIFEST に書く commit の短い hash。-Drelease.commit=<12桁の hash> で渡す。git の無い
+             環境でも build できるように既定は unknown とし、CI の release-artifact-guard は unknown のままの JAR を拒む。 -->
+        <release.commit>unknown</release.commit>
         <java.version>17</java.version>
         <mybatis-plus.version>3.5.7</mybatis-plus.version>
         <shedlock.version>5.10.2</shedlock.version>
@@ -323,6 +328,33 @@
                     <baselineDescription>手動SQL(001-009)適用済みベースライン</baselineDescription>
                 </configuration>
             </plugin>
+            <!-- Flyway の設定の原本（ops/flyway/*.conf。下の専用 job の profile が読む file）を、移行用の image（com.ses.migrator）が
+                 読む resource（migrator/flyway/）へそのまま複写する。原本は1つで、複写は filter しない（FlywayJobTest が一致を確かめる）。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>copy-migrator-flyway-conf</id>
+                        <phase>process-resources</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.outputDirectory}/migrator/flyway</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/ops/flyway</directory>
+                                    <includes>
+                                        <include>*.conf</include>
+                                    </includes>
+                                    <filtering>false</filtering>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <!-- JaCoCo Code Coverage Plugin -->
             <plugin>
                 <groupId>org.jacoco</groupId>
@@ -432,6 +464,59 @@
                             <configFiles>
                                 <configFile>${project.basedir}/ops/flyway/flyway-privacy-journal.conf</configFile>
                             </configFiles>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!-- 企業へ納品する JAR（ENT-AWS-P01）。実行: mvn -B clean package -Prelease -DskipTests -Drevision=<版> -Drelease.commit=<12桁の hash>
+             開発用の資産（開発の seed の SQL・application-dev.yml・pom.xml・H2）を JAR に入れない。target/classes は変えないため、
+             spring-boot:run・mvn test・既定の package には影響しない。
+             MANIFEST の SES-Release-Artifact は release の JAR の印で、この印を持つ JAR は prod だけの profile でしか起動しない
+             （ReleaseArtifactProfileGuard）。中身は CI の release-artifact-guard が開いて確かめる。
+             commit は git-commit-id 等の plugin を使わず property で渡す（local repository に無い plugin・依存の download を要しない）。 -->
+        <profile>
+            <id>release</id>
+            <properties>
+                <!-- JAR の中の時刻を固定し、同じ source・同じ JDK から同じ byte 列の JAR を作れるようにする（再現できることの確認は未実施）。
+                     JAR の file の時刻と、静的な資産の Last-Modified も全ての版で同じになる。今は Spring Security が no-store を付けるため
+                     影響しないが、静的な資産の cache を有効にする時は版を URL に含める等にする（そのままでは古い JS が使われ続ける）。 -->
+                <project.build.outputTimestamp>2000-01-01T00:00:00Z</project.build.outputTimestamp>
+            </properties>
+            <build>
+                <!-- 既定の package の JAR と名前で区別する（.dockerignore と Dockerfile はこの名前だけを受け取る）。 -->
+                <finalName>${project.artifactId}-${project.version}-release</finalName>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-jar-plugin</artifactId>
+                        <configuration>
+                            <excludes>
+                                <exclude>db/migration-dev/**</exclude>
+                                <exclude>application-dev.yml</exclude>
+                            </excludes>
+                            <archive>
+                                <addMavenDescriptor>false</addMavenDescriptor>
+                                <manifestEntries>
+                                    <SES-Release-Artifact>true</SES-Release-Artifact>
+                                    <SES-Product-Version>${project.version}</SES-Product-Version>
+                                    <SES-Product-Commit>${release.commit}</SES-Product-Commit>
+                                </manifestEntries>
+                            </archive>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.springframework.boot</groupId>
+                        <artifactId>spring-boot-maven-plugin</artifactId>
+                        <configuration>
+                            <!-- 既定の除外（lombok）に足す。H2 は試験だけが使う（ReleaseBuildConfigurationTest）。 -->
+                            <excludes combine.children="append">
+                                <exclude>
+                                    <groupId>com.h2database</groupId>
+                                    <artifactId>h2</artifactId>
+                                </exclude>
+                            </excludes>
                         </configuration>
                     </plugin>
                 </plugins>

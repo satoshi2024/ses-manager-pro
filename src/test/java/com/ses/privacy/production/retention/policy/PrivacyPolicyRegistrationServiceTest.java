@@ -20,7 +20,6 @@ import com.ses.privacy.foundation.ProductionPrivacyComponents;
 import com.ses.privacy.foundation.RevocationStatus;
 import com.ses.privacy.foundation.RevocationStatusProvider;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalProperties;
 import com.ses.service.AuditLogService;
 import com.ses.service.security.AuthorizationService;
 import com.ses.service.security.LegalEntityContextService;
@@ -94,7 +93,6 @@ class PrivacyPolicyRegistrationServiceTest {
     private String tenant;
     private Clock clock;
     private PolicyEnvelopeTestSigner signer;
-    private PrivacyApprovalProperties approval;
     private OidcSecurityProperties oidc;
     private PrivacyAccessGuard guard;
     private final List<String> auditUris = new ArrayList<>();
@@ -109,10 +107,6 @@ class PrivacyPolicyRegistrationServiceTest {
         tenant = "nf07-policy-reg-" + UUID.randomUUID();
         clock = Clock.fixed(NOW, ZoneId.of("Asia/Tokyo"));
         signer = new PolicyEnvelopeTestSigner(tenant, NOW);
-        approval = new PrivacyApprovalProperties();
-        decision(approval.getD01(), "D01-NF07-TEST-001");
-        decision(approval.getD02(), "D02-NF07-TEST-001");
-        decision(approval.getD03(), "D03-NF07-TEST-001");
         oidc = new OidcSecurityProperties();
         oidc.setTenantId(tenant);
         guard = mock(PrivacyAccessGuard.class);
@@ -429,27 +423,13 @@ class PrivacyPolicyRegistrationServiceTest {
     // --- 開放の gate・入力・権限 ---
 
     @Test
-    void D01とD02とD03とverifierとtrust_anchorが揃うまで登録と有効化は404で何も書かない() {
+    void verifierとtrust_anchorが揃うまで登録と有効化は404で何も書かない() {
         PolicyEnvelopeTestSigner.Signed signed = signer.sign(POLICY_ID, "r1");
         assertThat(service.isOpen()).isTrue();
 
-        approval.getD01().setDecisionId(null);
-        assertNotFound(() -> service.register(signed.request()));
-        assertThat(service.readiness().missing()).containsExactly("d01");
-        decision(approval.getD01(), "D01-NF07-TEST-001");
-        approval.getD02().setDecisionId("D02-TBD-0001");
-        assertNotFound(() -> service.register(signed.request()));
-        decision(approval.getD02(), "D02-NF07-TEST-001");
-        approval.getD03().setExpiresOn("2026-11-17");
-        assertNotFound(() -> service.register(signed.request()));
-        assertNotFound(() -> service.activate(1L, new PrivacyPolicyActivationRequest(null)));
-        assertNotFound(() -> service.withdraw(1L));
-        decision(approval.getD03(), "D03-NF07-TEST-001");
-        approval.getD02().setDecisionId("D03-NF07-TEST-001");
-        assertNotFound(() -> service.register(signed.request()));
-        decision(approval.getD02(), "D02-NF07-TEST-001");
-
         assertNotFound(() -> serviceWith(null).register(signed.request()));
+        assertNotFound(() -> serviceWith(null).activate(1L, new PrivacyPolicyActivationRequest(null)));
+        assertNotFound(() -> serviceWith(null).withdraw(1L));
         assertThat(serviceWith(null).readiness().missing()).containsExactly("verifier");
         assertNotFound(() -> serviceWith(verifierWith(() -> Map.of())).register(signed.request()));
         assertNotFound(() -> serviceWith(verifierWith(() -> {
@@ -539,15 +519,14 @@ class PrivacyPolicyRegistrationServiceTest {
         assertThat(rows()).isZero();
     }
 
-    /** FE-C04（design §8.5 の 4）: trust 文書の構造に不足があれば、決定・verifier・anchor が揃っていても入口は 404 のまま。 */
+    /** FE-C04（design §8.5 の 4）: trust 文書の構造に不足があれば、verifier・anchor が揃っていても入口は 404 のまま。 */
     @Test
     void trust文書の構造に不足があれば登録の入口は404のまま() {
         assertThat(service.isOpen()).isTrue();
         java.util.concurrent.atomic.AtomicBoolean sound = new java.util.concurrent.atomic.AtomicBoolean(false);
-        PrivacyPolicyRegistrationService structured = new PrivacyPolicyRegistrationService(guard, oidc,
-                com.ses.privacy.production.PrivacyApprovalSource.properties(approval, null), verifier, policyMapper,
-                dataElementMapper, new PrivacyPolicyAudit(mock(AuditLogService.class)),
-                new TransactionTemplate(transactionManager), clock, actor::get, sound::get, () -> true);
+        PrivacyPolicyRegistrationService structured = new PrivacyPolicyRegistrationService(guard, oidc, verifier,
+                policyMapper, dataElementMapper, new PrivacyPolicyAudit(mock(AuditLogService.class)),
+                new TransactionTemplate(transactionManager), clock, actor::get, sound::get);
 
         assertThat(structured.isOpen()).isFalse();
         assertThat(structured.readiness().missing()).containsExactly(PrivacyPolicyRegistrationService.REASON_TRUST_STRUCTURE);
@@ -555,23 +534,19 @@ class PrivacyPolicyRegistrationServiceTest {
         assertThat(structured.isOpen()).as("構造が直れば再開する").isTrue();
     }
 
-    /**
-     * review rb-fe-c P2-1（requirements §6.11）: 副入口 REG の署名（取消し・失効）が有効でなければ、決定・verifier・anchor・trust 文書の
-     * 構造が揃っていても入口は 404 のまま。署名が有効に戻れば（新しい署名の二者確認の後）自動で再開する（2026-11-23 の利用者の決定）。
-     */
+    /** ENT-FE-C3: 署名の登録は前提にしない。trust 文書の構造を判定できない（例外）なら閉じたまま。 */
     @Test
-    void 副入口の署名が有効でなければ登録の入口は404のまま() {
-        java.util.concurrent.atomic.AtomicBoolean signOffs = new java.util.concurrent.atomic.AtomicBoolean(false);
-        PrivacyPolicyRegistrationService gated = new PrivacyPolicyRegistrationService(guard, oidc,
-                com.ses.privacy.production.PrivacyApprovalSource.properties(approval, null), verifier, policyMapper,
-                dataElementMapper, new PrivacyPolicyAudit(mock(AuditLogService.class)),
-                new TransactionTemplate(transactionManager), clock, actor::get, () -> true, signOffs::get);
-
-        assertThat(gated.isOpen()).isFalse();
-        assertThat(gated.readiness().missing()).containsExactly(PrivacyPolicyRegistrationService.REASON_SIGN_OFFS);
-        signOffs.set(true);
-        assertThat(gated.isOpen()).as("署名が有効に戻れば再開する").isTrue();
+    void 署名の登録が無くても技術の条件が揃えば開き構造を判定できなければ閉じたまま() {
+        assertThat(service.readiness().ready()).isTrue();
+        PrivacyPolicyRegistrationService broken = new PrivacyPolicyRegistrationService(guard, oidc, verifier,
+                policyMapper, dataElementMapper, new PrivacyPolicyAudit(mock(AuditLogService.class)),
+                new TransactionTemplate(transactionManager), clock, actor::get, () -> {
+            throw new IllegalStateException("broken");
+        });
+        assertThat(broken.isOpen()).isFalse();
+        assertThat(broken.readiness().missing()).containsExactly(PrivacyPolicyRegistrationService.REASON_TRUST_STRUCTURE);
     }
+
     // --- helpers ---
 
     private PolicyRegistrationVerifier verifierWith(ProductionPolicyTrustRegistry registry) {
@@ -588,9 +563,9 @@ class PrivacyPolicyRegistrationServiceTest {
             return null;
         }).when(auditLogService).recordRequired(anyString(), anyString(), anyString(), anyInt(), anyString(),
                 anyBoolean());
-        return new PrivacyPolicyRegistrationService(guard, oidc, approval, verifierToUse, policyMapper,
+        return new PrivacyPolicyRegistrationService(guard, oidc, verifierToUse, policyMapper,
                 dataElementMapper, new PrivacyPolicyAudit(auditLogService), new TransactionTemplate(transactionManager),
-                clock, actor::get);
+                clock, actor::get, () -> true);
     }
 
     private void as(long userId) {
@@ -630,12 +605,6 @@ class PrivacyPolicyRegistrationServiceTest {
         element.setStorageKind("AI_PAYLOAD");
         element.setStorageRef("t_ai_recommendation_run.prompt");
         assertThat(dataElementMapper.insert(element)).isEqualTo(1);
-    }
-
-    private static void decision(PrivacyApprovalProperties.DecisionReference reference, String decisionId) {
-        reference.setDecisionId(decisionId);
-        reference.setSignedOn("2026-11-01");
-        reference.setExpiresOn("2027-06-01");
     }
 
     private long rows() {

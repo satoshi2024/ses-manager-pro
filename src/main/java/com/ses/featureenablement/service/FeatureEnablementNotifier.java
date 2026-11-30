@@ -1,5 +1,7 @@
 package com.ses.featureenablement.service;
 
+import com.ses.config.feature.Feature;
+import com.ses.featureenablement.condition.FeatureConditionGuide;
 import com.ses.service.NotificationService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -19,8 +21,9 @@ import java.util.Objects;
 
 /**
  * 機能の開放の通知（design §7.5）。commit の後に best-effort で送る（失敗しても遷移は戻さず log だけ）。宛先は有効な管理者全員
- * （申請の通知は申請者を除く）。文言は message bundle の日本語（base bundle）で作り、値・digest・氏名を含めない（開放単位の
- * code と表示名・理由の code・日付だけ）。dedupe key は開放単位・事象・申請・業務日で作る。
+ * （延長の申請の通知は申請者を除く）。文言は message bundle の日本語（base bundle）で作る（通知は1つの文で保存し、受信者の言語を
+ * 持たないため）。業務の言葉だけを使い、開放単位・条件・副入口の key や code を出さない（引数の {@link Feature} と {@link NoticeText} を
+ * 送る時に業務の名前へ直す。ENT-FE-C1）。digest・氏名を含めない。dedupe key は開放単位・事象・業務日で作る。
  *
  * <ul>
  *   <li>宛先は遷移の transaction の中で決める（同じ transaction で管理者になった利用者も含む）。</li>
@@ -39,6 +42,37 @@ public class FeatureEnablementNotifier {
     /** 通知の link と menu key。 */
     public static final String LINK = "/feature-enablement";
     public static final String MENU_KEY = "feature-enablement";
+
+    /** 文言の key で渡す引数（送る時に文言へ直す）。{@code args} は文言の引数。 */
+    public record NoticeText(String messageKey, List<Object> args) {
+
+        public NoticeText {
+            args = args == null ? List.of() : List.copyOf(args);
+        }
+    }
+
+    /** 文言の引数（message key と、その引数）。 */
+    public static NoticeText text(String messageKey, Object... args) {
+        return new NoticeText(messageKey, List.of(args));
+    }
+
+    /** 閉鎖の理由の code を業務の言葉にする引数（条件の不成立なら、何が足りないか）。 */
+    public static NoticeText reason(String reasonCode) {
+        String key = FeatureConditionGuide.closedReasonKey(reasonCode);
+        FeatureConditionGuide condition = FeatureConditionGuide.reasonCondition(key, reasonCode);
+        return condition == null ? text("featureEnablement.closedReason." + key)
+                : text("featureEnablement.conditionLabel." + condition.key());
+    }
+
+    /** 条件の code を業務の言葉にする引数。 */
+    public static NoticeText condition(String conditionCode) {
+        return text("featureEnablement.conditionLabel." + FeatureConditionGuide.of(conditionCode).key());
+    }
+
+    /** 副入口の code を業務の言葉にする引数。 */
+    public static NoticeText subgate(String subgateCode) {
+        return text("featureEnablement.subgateName." + subgateCode);
+    }
 
     /** commit の後に送る通知（宛先は遷移の transaction の中で決めた値）。 */
     public record Notice(String eventKey, Object[] args, String dedupeKey, List<Long> recipients) {
@@ -92,7 +126,7 @@ public class FeatureEnablementNotifier {
      * 有効な管理者全員へ通知する（宛先はこの時点で決め、送るのは transaction の中なら commit の後、外なら直ちに）。
      *
      * @param eventKey  事象の key（{@code featureEnablement.notice.<eventKey>.title/message}）
-     * @param args      文言の引数（code・表示名・日付だけ）
+     * @param args      文言の引数（{@link Feature}・{@link NoticeText}・日付・設定の値だけ）
      * @param dedupeKey 重複を除く key
      * @param excluded  送らない利用者（申請者等。null は無し）
      */
@@ -106,7 +140,7 @@ public class FeatureEnablementNotifier {
         schedule(new Notice(eventKey, args, dedupeKey, recipients));
     }
 
-    /** 1名へ通知する（却下・取下げの申請者への通知等）。 */
+    /** 1名へ通知する（延長の申請の却下の申請者への通知）。 */
     public void notifyUser(Long userId, String eventKey, Object[] args, String dedupeKey) {
         if (userId == null) {
             return;
@@ -174,9 +208,29 @@ public class FeatureEnablementNotifier {
 
     private String message(String key, Object[] args) {
         try {
-            return messageSource.getMessage(key, args, Locale.JAPANESE);
+            Object[] resolved = new Object[args.length];
+            for (int i = 0; i < args.length; i++) {
+                resolved[i] = resolve(args[i]);
+            }
+            return messageSource.getMessage(key, resolved, Locale.JAPANESE);
         } catch (RuntimeException e) {
             return key;
         }
+    }
+
+    /** 引数を業務の言葉へ直す（開放単位の名前・文言の key）。 */
+    private Object resolve(Object arg) {
+        if (arg instanceof Feature feature) {
+            return messageSource.getMessage("featureEnablement.unitName." + feature.name(), null, Locale.JAPANESE);
+        }
+        if (arg instanceof NoticeText text) {
+            return messageSource.getMessage(text.messageKey(), text.args().stream().map(this::resolve).toArray(),
+                    Locale.JAPANESE);
+        }
+        if (arg instanceof Number) {
+            // 利用者の番号等を桁区切りにしない（MessageFormat の既定の数の書式を使わない）
+            return String.valueOf(arg);
+        }
+        return arg;
     }
 }

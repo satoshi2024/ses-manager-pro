@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * 総スイッチ（{@code FEATURE_ENABLEMENT_ALLOWED}。design §4.3・§10）。閉なら全ての開放単位の条件が成り立たない（申請・承認は 409、
+ * 総スイッチ（{@code FEATURE_ENABLEMENT_ALLOWED}。design §4.3・§10）。閉なら全ての開放単位の条件が成り立たない（開く操作は 409、
  * 起動時・定期の評価で {@code AUTO_CLOSED}）。値は snapshot の {@code masterAllowed}（配備の設定から読み、DB からは読まない）。
  */
 @Component

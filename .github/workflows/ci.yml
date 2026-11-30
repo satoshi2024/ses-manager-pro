@@ -252,3 +252,65 @@ jobs:
           name: backup-integration-evidence
           path: ops/backup/tests/.integration-work/evidence/
           retention-days: 7
+
+  # ENT-AWS-P01: 企業へ納品する JAR（-Prelease）の中身を開き、開発用の資産・印・内部の文字列を確かめる。続けて image を build し、
+  # Fargate に近い条件（読取り専用の root filesystem・uid 10001・/tmp だけの volume）で /tmp に書けることを実 container で確かめる。
+  # Docker が無ければ失敗する（skip は認めない）。
+  release-artifact-guard:
+    name: release artifact guard (delivered JAR / image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Verify Docker is available
+        run: |
+          if ! docker info > /dev/null 2>&1; then
+            echo "Error: Docker is not available. The delivered image would not be verified."
+            exit 1
+          fi
+
+      - name: Run guard self-test
+        run: timeout 600 bash scripts/release/release-artifact-guard-test.sh
+
+      - name: Build release JAR
+        run: mvn -B clean package -Prelease -DskipTests -Drelease.commit="${GITHUB_SHA::12}"
+
+      - name: Inspect release JAR
+        run: bash scripts/release/release-artifact-guard.sh target/ses-manager-pro-1.0.0-SNAPSHOT-release.jar --commit "${GITHUB_SHA::12}"
+
+      # 生成した JAR は上書きした版でも同じ名前の規則になる（release の job が -Drevision を渡す前提の確認。JAR は作り直さない）
+      - name: Verify the version can be overridden
+        run: |
+          version=$(mvn -B -q -Prelease -Drevision=9.9.9-guard help:evaluate -Dexpression=project.build.finalName -DforceStdout)
+          if [ "$version" != "ses-manager-pro-9.9.9-guard-release" ]; then
+            echo "Error: -Drevision で版を上書きできません: $version"
+            exit 1
+          fi
+
+      - name: Build and verify release image
+        run: bash scripts/release/verify-release-image.sh target/ses-manager-pro-1.0.0-SNAPSHOT-release.jar
+
+      # 移行用の image（同じ JAR・別の main）。DB の無い条件の終了 code と log、実 MySQL での作成・事後の確認・更新（Java の変更が
+      # JAR の中から見つかることを含む）を、納品する image そのもので確かめる
+      - name: Build and verify migrator image
+        run: bash scripts/release/verify-migrator-image.sh target/ses-manager-pro-1.0.0-SNAPSHOT-release.jar
+
+      - name: Validate the migrator task definition template
+        shell: pwsh
+        run: |
+          # pwsh の step は最後の終了 code しか見ないため、1つ目の失敗もここで止める
+          ./infra/ecs/offline/test-validate-migrator-task-definition.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template
+          if ($LASTEXITCODE -ne 0) { exit 1 }

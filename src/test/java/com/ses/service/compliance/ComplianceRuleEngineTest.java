@@ -17,6 +17,7 @@ import com.ses.entity.Workplace;
 import com.ses.service.SystemConfigService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -70,6 +71,17 @@ class ComplianceRuleEngineTest {
 
     @InjectMocks
     private ComplianceRuleEngine engine;
+
+    /** LambdaQueryWrapper の列指定は MyBatis-Plus の表情報を要する（他の test が先に動いたかどうかに依存させない）。 */
+    @BeforeAll
+    static void initTableInfo() {
+        // 先に動いた Spring の test の表情報（論理削除などの設定を含む）は置き換えない
+        if (com.baomidou.mybatisplus.core.metadata.TableInfoHelper.getTableInfo(Contract.class) == null) {
+            com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                    new org.apache.ibatis.builder.MapperBuilderAssistant(
+                            new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""), Contract.class);
+        }
+    }
 
     @BeforeEach
     void setUp() {

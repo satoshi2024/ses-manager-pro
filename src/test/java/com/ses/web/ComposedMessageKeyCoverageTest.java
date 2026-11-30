@@ -1,10 +1,12 @@
 package com.ses.web;
 
 import com.ses.config.feature.Feature;
+import com.ses.config.integrationhub.IntegrationHubConfigurationItems;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.catalog.SignOffKindClass;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
-import com.ses.featureenablement.condition.FeatureEvaluationContext;
+import com.ses.featureenablement.condition.FeatureConditionGuide;
+import com.ses.featureenablement.service.FeatureEnablementSettingRules;
 import com.ses.privacy.production.retention.hold.PrivacyHoldDecisions;
 import com.ses.privacy.production.retention.hold.PrivacyHoldGate;
 import com.ses.privacy.production.retention.hold.PrivacyHoldJournal;
@@ -256,8 +258,8 @@ class ComposedMessageKeyCoverageTest {
         registry.put("privacy-holds.js|privacyHold.journal.", Entry.domain(
                 enumNames(PrivacyHoldJournal.Availability.values()), "PrivacyHoldJournal.Availability（overview.journalAvailability）"));
         registry.put("privacy-holds.js|privacyHold.prereq.", Entry.domain(holdPrerequisiteCodes(),
-                "PrivacyHoldDecisions.evaluate() の REASON_D05 / REASON_TARGET_TYPES / REASON_MAX_SKEW と"
-                        + " PrivacyHoldService の journal（画面は最初の '.' を '_' へ置換する）"));
+                "PrivacyHoldDecisions.evaluate() の REASON_TARGET_TYPES / REASON_MAX_SKEW と"
+                        + " PrivacyHoldService の missing.add（画面は最初の '.' を '_' へ置換する）"));
         registry.put("privacy-holds.js|privacyHold.target.", Entry.domain(enumNames(PrivacyHoldTargetType.values()),
                 "PrivacyHoldTargetType（hold.targetType・overview.allowedTargetTypes）"));
         registry.put("privacy-holds.js|privacyHold.status.", Entry.domain(checkValues("chk_legal_hold_status"),
@@ -282,32 +284,55 @@ class ComposedMessageKeyCoverageTest {
                 "FeatureEnablementCloseWarningSource の実装が返す code（今は NF01 二者確認の有効な template の件数だけ）。"
                         + "第2引数は fallback ではなく文言の {0} の件数（数値のため SES.i18n.t は fallback にしない）",
                 "warning.count"));
-        registry.put(fe + "unitName.", Entry.domainWith(enumNames(Feature.values()),
-                "Feature（開放単位の key）。key が欠けた時は画面が渡す表示名か key へ fallback する", "fallback || key"));
+        // ENT-FE-C1: 画面は内部の key・code を出さないので、値そのものへの fallback を持たない（値域の key が全て要る）
+        for (String prefix : List.of("unitName.", "unitAbout.", "unitImpact.")) {
+            registry.put(fe + prefix, Entry.domain(enumNames(Feature.values()), "Feature（開放単位の key）"));
+        }
+        Set<String> subgates = new TreeSet<>();
+        FeatureEnablementCatalog.standard().units().forEach(unit -> unit.subgates().forEach(
+                subgate -> subgates.add(subgate.code())));
+        registry.put(fe + "subgateName.", Entry.domain(subgates, "本番の目録の副入口"));
+        registry.put(fe + "conditionLabel.", Entry.domain(FeatureConditionGuide.keys(), "FeatureConditionGuide"));
+        for (String prefix : List.of("conditionMissing.", "conditionAction.")) {
+            registry.put(fe + prefix, Entry.domainWith(FeatureConditionGuide.keys(),
+                    "FeatureConditionGuide。第2引数は fallback ではなく文言の {0}（親の機能の名前）", "name"));
+        }
+        // ENT-FE-C1b: 案内の文の {1} に入る画面の名前（実在する画面だけ。FeatureConditionGuideTest）
+        Set<String> screens = new TreeSet<>();
+        for (com.ses.featureenablement.condition.FeatureConditionScreen screen
+                : com.ses.featureenablement.condition.FeatureConditionScreen.values()) {
+            screens.add(screen.key());
+        }
+        registry.put(fe + "screen.", Entry.domain(screens, "FeatureConditionScreen"));
+        registry.put(fe + "information.", Entry.domainWith(new TreeSet<>(
+                com.ses.privacy.production.PrivacyProductionConfigurationValidator.INFORMATION_KEYS),
+                "PrivacyProductionConfigurationValidator.INFORMATION_KEYS（open-preview の information の key）。第2引数は fallback では"
+                        + "なく文言の {0} の値", "item.args[0]"));
+        // ENT-FE-C2: 接続の内容の項目（NF05）と、変えられる設定ごとの説明・警告
+        registry.put(fe + "configItem.", Entry.domain(IntegrationHubConfigurationItems.keys(),
+                "IntegrationHubConfigurationItems.keys（open-preview の configuration の key）"));
+        for (String prefix : List.of("settingHelp.", "settingWiden.", "settingNarrow.")) {
+            registry.put(fe + prefix, Entry.domain(FeatureEnablementSettingRules.keys(),
+                    "FeatureEnablementSettingRules.keys（画面で変えられる設定）"));
+        }
+        registry.put(fe + "closedReason.", Entry.domain(FeatureConditionGuide.closedReasonKeys(),
+                "FeatureConditionGuide.closedReasonKeys（状態と履歴の理由の区分）"));
+        registry.put(fe + "eventType.", Entry.domain(jsArray("feature-enablement.js", "EVENT_TYPES"),
+                "feature-enablement.js の EVENT_TYPES（表に無い事象は OTHER）"));
         registry.put(fe + "setting.label.", Entry.domain(checkValues("ck_fe_setting_key"),
-                "t_feature_enablement_setting.setting_key の CHECK（V203）"));
+                "t_feature_enablement_setting.setting_key の CHECK（V204）"));
         registry.put(fe + "state.", Entry.domain(checkValues("ck_fe_state_value"),
-                "t_feature_enablement_state.state の CHECK（V203）"));
+                "t_feature_enablement_state.state の CHECK（V204）"));
         registry.put(fe + "requestStatus.", Entry.domain(checkValues("ck_fe_request_status"),
                 "t_feature_enablement_request.status の CHECK（V203）"));
-        registry.put(fe + "requestType.", Entry.domain(checkValues("ck_fe_request_type"),
-                "t_feature_enablement_request.request_type の CHECK（V203）"));
         registry.put(fe + "signOffStatus.", Entry.domain(checkValues("ck_fe_sign_off_status"),
                 "t_feature_sign_off.status の CHECK（V203。組の status はこの部分集合）"));
         registry.put(fe + "kindClass.", Entry.domain(enumNames(SignOffKindClass.values()), "SignOffKindClass"));
-        registry.put(fe + "category.", Entry.domain(enumNames(FeatureConditionCheck.Category.values()),
-                "FeatureConditionCheck.Category"));
         registry.put(fe + "checkStatus.", Entry.domain(enumNames(FeatureConditionCheck.Status.values()),
                 "FeatureConditionCheck.Status"));
-        registry.put(fe + "scope.", Entry.domain(enumNames(FeatureConditionCheck.Scope.values()),
-                "FeatureConditionCheck.Scope"));
-        registry.put(fe + "purpose.", Entry.domain(enumNames(FeatureEvaluationContext.Purpose.values()),
-                "FeatureEvaluationContext.Purpose"));
         registry.put(fe + "closeReason.", Entry.domain(new TreeSet<>(FeatureEnablementCatalog.MANUAL_CLOSE_REASONS),
                 "FeatureEnablementCatalog.MANUAL_CLOSE_REASONS（catalog の manualCloseReasons）"));
-        Set<String> signerRoles = new TreeSet<>();
-        FeatureEnablementCatalog.standard().kinds().forEach(kind -> signerRoles.addAll(kind.signerRoles()));
-        registry.put(fe + "role.", Entry.domain(signerRoles, "本番の目録の署名の種別の signerRoles の和"));
+        registry.put(fe + "role.", Entry.fallback("本番の目録に署名の種別は無い（署名の土台は後の変更で撤去する）。codeへfallbackする"));
         Set<String> signOffReasons = new TreeSet<>(jsArray("feature-enablement.js", "SIGN_OFF_REASONS"));
         signOffReasons.addAll(jsArray("feature-enablement.js", "REVOKE_REASONS"));
         registry.put(fe + "signOffReason.", Entry.domain(signOffReasons,
@@ -340,12 +365,10 @@ class ComposedMessageKeyCoverageTest {
             registry.put("privacy-dsar.js|privacyDsar." + prefix,
                     Entry.fallback("DSARの列挙値のcodeへfallbackする（label() 経由）"));
         }
-        // 機能の開放の画面: reasonLabel が連結するのは JS の prefixes の 7 件と IntegrationHubBootConditions の nf05.boot.* の 5 件だけ
-        // （micro review 1ff10083 P3-β）
+        // 機能の開放の画面: effectiveReasonText が連結するのは JS の EFFECTIVE_REASONS だけ（それ以外の理由は other にまとめる）。
+        // IntegrationHubBootConditions の nf05.boot.* は全て EFFECTIVE_REASONS にある（micro review 1ff10083 P3-β）
         registry.put("feature-enablement.js|featureEnablement.reason.", Entry.domain(featureEnablementReasonCodes(),
-                "feature-enablement.js の reasonLabel の prefixes と IntegrationHubBootConditions の nf05.boot.*"));
-        registry.put("feature-enablement.js|featureEnablement.requiredStatus.", Entry.fallback(
-                "要る署名の状態（FeatureEnablementQueryService が文字列で作る）のcodeへfallbackする（label() 経由）"));
+                "feature-enablement.js の EFFECTIVE_REASONS（IntegrationHubBootConditions の nf05.boot.* を含む）"));
         registry.put("feature-enablement.js|featureEnablement.subject.", Entry.fallback(
                 "履歴の subject_type（V203 は CHECK を持たない）のcodeへfallbackする（label() 経由）"));
         return registry;
@@ -751,9 +774,9 @@ class ComposedMessageKeyCoverageTest {
         return values;
     }
 
-    /** 機能の開放の実効値の理由（{@code reasonLabel} が {@code featureEnablement.reason.} に連結する 12 件）。 */
+    /** 開いているのに使えない理由（{@code effectiveReasonText} が {@code featureEnablement.reason.} に連結する値）。 */
     private static Set<String> featureEnablementReasonCodes() throws IOException {
-        Set<String> codes = new TreeSet<>(jsArray("feature-enablement.js", "prefixes"));
+        Set<String> codes = jsArray("feature-enablement.js", "EFFECTIVE_REASONS");
         String boot = Files.readString(MAIN_JAVA.resolve(
                 "com/ses/featureenablement/nf05/IntegrationHubBootConditions.java"), StandardCharsets.UTF_8);
         Matcher matcher = Pattern.compile("\"(nf05\\.boot\\.[A-Za-z0-9_.]+)\"").matcher(boot);
@@ -762,19 +785,26 @@ class ComposedMessageKeyCoverageTest {
             bootCodes.add(matcher.group(1));
         }
         assertThat(bootCodes).as("IntegrationHubBootConditions の nf05.boot.*").isNotEmpty();
-        codes.addAll(bootCodes);
+        assertThat(codes).as("nf05.boot.* の理由は画面に名前を持つ").containsAll(bootCodes);
         return codes;
     }
 
     /** 保全hold画面の前提code（画面は最初の '.' を '_' へ置換して key にする）。 */
-    private static Set<String> holdPrerequisiteCodes() throws ReflectiveOperationException {
+    private static Set<String> holdPrerequisiteCodes() throws ReflectiveOperationException, IOException {
         Set<String> codes = new TreeSet<>();
-        for (String field : List.of("REASON_D05", "REASON_TARGET_TYPES", "REASON_MAX_SKEW")) {
+        for (String field : List.of("REASON_TARGET_TYPES", "REASON_MAX_SKEW")) {
             Field declared = PrivacyHoldDecisions.class.getDeclaredField(field);
             declared.setAccessible(true);
             codes.add(((String) declared.get(null)).replaceFirst("\\.", "_"));
         }
-        codes.add("journal");
+        // service が足す前提（code を足した時に、文言の無い key を画面に出さない。以前は subgateSignOffs の文言が無かった）
+        Matcher added = Pattern.compile("missing[.]add[(]\"([^\"]+)\"[)]").matcher(Files.readString(
+                Path.of("src/main/java/com/ses/privacy/production/retention/hold/PrivacyHoldService.java"),
+                StandardCharsets.UTF_8));
+        while (added.find()) {
+            codes.add(added.group(1).replaceFirst("[.]", "_"));
+        }
+        assertThat(codes).contains("journal");
         return codes;
     }
 

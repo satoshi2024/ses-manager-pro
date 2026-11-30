@@ -222,7 +222,7 @@ final class PrivacyExportPackageContent {
      * @param requestNo       受付番号
      * @param requestType     請求の種別
      * @param subjectRef      本人の subject 参照（package は本人へ交付するため含める。監査・log には入れない）
-     * @param identityRuleRef 本人確認で適用した D-06 の決定ID
+     * @param identityRuleRef 本人確認で適用した手順書の名称と版（本人確認の時の記録の値）
      * @param scopeAsOf       範囲確定の as-of
      * @param generatedAt     作成日時（JST）
      */

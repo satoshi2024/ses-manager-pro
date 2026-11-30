@@ -1,5 +1,8 @@
 package com.ses.featureenablement.evaluation;
 
+import com.ses.featureenablement.service.FeatureEnablementOpenCommand;
+import com.ses.featureenablement.service.FeatureEnablementOpenPreviewService;
+import com.ses.featureenablement.FeatureEnablementOpening;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitches;
@@ -33,7 +36,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 /**
  * FE-A08（feature-enablement-console design §10・§11.5、FE-RQ-007）: 緊急の総スイッチが閉なら、DB の状態が開いていても最初の要求から
- * 全ての開放単位を閉じ、起動時の評価が {@code AUTO_CLOSED(MASTER_SWITCH_CLOSED)} にして未決を取り消す。閉の間も申請・承認は 409 で、
+ * 全ての開放単位を閉じ、起動時の評価が {@code AUTO_CLOSED(MASTER_SWITCH_CLOSED)} にして残った申請（署名の延長）を取り消す。閉の間は開く操作が 409 で、
  * 署名の登録・確認はできる。開に戻しても自動では開かない（J-11）。試験の transaction の中で入れた行だけを読み、rollback で消す。
  */
 @SpringBootTest(properties = "app.feature-enablement.source=database")
@@ -49,6 +52,8 @@ class FeatureEnablementMasterSwitchH2Test {
     private FeatureEnablementStartupEvaluator startupEvaluator;
     @Autowired
     private FeatureEnablementService service;
+    @Autowired
+    private FeatureEnablementOpenPreviewService previews;
     @Autowired
     private FeatureSignOffService signOffs;
     @Autowired
@@ -89,13 +94,13 @@ class FeatureEnablementMasterSwitchH2Test {
     }
 
     @Test
-    void 総スイッチが閉なら全て閉じ申請は409で署名の登録と確認はでき開に戻しても閉じたまま() {
-        fixture.confirmedSignOffs(Feature.NF03, SIGNED, EXPIRES);
+    void 総スイッチが閉なら全て閉じ開く操作は409で署名の登録と確認はでき開に戻しても閉じたまま() {
         fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
-        fixture.confirmedSignOffs(Feature.NF10, SIGNED, EXPIRES);
         open(Feature.NF03);
         open(Feature.NF04);
-        FeatureEnablementRequest pending = service.requestOpen(Feature.NF10, null, requester);
+        FeatureEnablementRequest pending = signOffs.requestExtension(fixture.confirmedId("NF04_SRE"),
+                LocalDate.of(2028, 10, 1), null, requester);
+        FeatureEnablementOpenCommand prepared = FeatureEnablementOpening.command(previews.preview(Feature.NF10, requester));
         assertThat(switches.isEnabled(Feature.NF04)).isTrue();
 
         properties.setAllowed(false);
@@ -112,9 +117,12 @@ class FeatureEnablementMasterSwitchH2Test {
         assertThat(fixture.closedReason(Feature.NF03)).isEqualTo(FeatureEnablementEvaluationService.MASTER_SWITCH_CLOSED);
         assertThat(fixture.state(Feature.NF04)).isEqualTo("AUTO_CLOSED");
         assertThat(fixture.requestStatus(pending.getId())).isEqualTo("CANCELLED");
-        assertConflict(() -> service.requestOpen(Feature.NF03, null, requester), "error.featureEnablement.masterClosed");
-        assertConflict(() -> service.approve(pending.getId(), fixture.requestVersion(pending.getId()), null, approver),
-                "error.featureEnablement.masterClosed");
+        assertConflict(() -> service.open(Feature.NF10, prepared, requester), "error.featureEnablement.masterClosed");
+        assertThat(previews.preview(Feature.NF10, requester)).as("閉の間も内容は見られ、開けないと分かる")
+                .satisfies(preview -> {
+                    assertThat(preview.openable()).isTrue();
+                    assertThat(preview.allowed()).isFalse();
+                });
 
         FeatureSignOff registered = signOffs.register(new FeatureSignOffService.Registration("NF04_SRE", "SRE-2026-1122",
                         "SRE", "署名 太郎", LocalDate.of(2026, 11, 22), LocalDate.of(2027, 11, 22), Map.of()),
@@ -130,13 +138,12 @@ class FeatureEnablementMasterSwitchH2Test {
         assertThat(switches.isEnabled(Feature.NF03)).as("開に戻しても自動では開かない（J-11）").isFalse();
         assertThat(switches.isEnabled(Feature.NF04)).isFalse();
         assertThat(fixture.state(Feature.NF04)).isEqualTo("AUTO_CLOSED");
-        assertThat(service.requestOpen(Feature.NF04, null, requester).getStatus())
-                .as("開に戻した後は二人の承認で開き直す").isEqualTo("PENDING");
+        FeatureEnablementOpening.open(previews, service, Feature.NF04, requester);
+        assertThat(fixture.state(Feature.NF04)).as("開に戻した後は管理者1名が開き直す").isEqualTo("OPEN");
     }
 
     private void open(Feature feature) {
-        FeatureEnablementRequest request = service.requestOpen(feature, null, requester);
-        assertThat(service.approve(request.getId(), 0, null, approver).approved()).isTrue();
+        FeatureEnablementOpening.open(previews, service, feature, requester);
         FeatureEnablementH2Fixture.runAfterCommit();
         holder.reload();
     }

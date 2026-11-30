@@ -143,18 +143,20 @@ public class IntegrationHubExternalApiProperties {
     }
 
     /**
-     * prod の承認の検査。property の源は配備の設定の承認の値で検査し、最初の違反で起動を止める。DB の源は boot resolver が確認済みの
-     * 署名から写した承認の値（{@link IntegrationHubApprovals#fromBootProperties}）で検査し、違反のある方向を閉じる（安全網）。truststore は
-     * 1回だけ読み、outbound が開いたままなら同じ byte 列を HTTPS transport のために記録する（RB-NF05 review P3-6。記録はここだけ）。
+     * prod の方向ごとの検査。残した指紋は、起動の前の読取りが開放状態の行から写した値（{@link
+     * IntegrationHubStoredFingerprints#fromBootProperties}。写していなければ欠落で、開いている方向は違反になる）。DB の源は違反のある方向を
+     * 閉じ（安全網）、それ以外の源は最初の違反で起動を止める。truststore は1回だけ読み、outbound が開いたままなら同じ byte 列を HTTPS
+     * transport のために記録する（RB-NF05 review P3-6。記録はここだけ）。
      */
     private void productionBoundary(boolean safetyNet) {
         boolean inbound = Boolean.TRUE.equals(publicApi.enabled);
         boolean outbound = Boolean.TRUE.equals(externalTransport.enabled);
-        byte[] truststore = outbound ? IntegrationHubApprovalDigest.readTruststore(externalTransport.truststorePath) : null;
+        byte[] truststore = outbound ? IntegrationHubConfigFingerprint.readTruststore(externalTransport.truststorePath) : null;
+        IntegrationHubStoredFingerprints fingerprints = IntegrationHubStoredFingerprints.fromBootProperties(environment);
         if (!safetyNet) {
             List<IntegrationHubProductionEnablementPolicy.Violation> violations =
                     IntegrationHubProductionEnablementPolicy.violationList(this, environment, inbound, outbound,
-                            IntegrationHubApprovals.fromProperties(this), truststore);
+                            fingerprints, truststore);
             if (!violations.isEmpty()) {
                 throw new IllegalStateException("production NF-05境界: " + violations.get(0).message());
             }
@@ -164,12 +166,11 @@ public class IntegrationHubExternalApiProperties {
             if (!common.isEmpty()) {
                 throw new IllegalStateException("production NF-05境界: " + common.get(0).message());
             }
-            IntegrationHubApprovals approvals = IntegrationHubApprovals.fromBootProperties(environment);
             List<IntegrationHubProductionEnablementPolicy.Violation> credential = inbound || outbound
                     ? IntegrationHubProductionEnablementPolicy.credentialViolations(environment) : List.of();
             if (inbound) {
                 List<IntegrationHubProductionEnablementPolicy.Violation> violations = new ArrayList<>(credential);
-                violations.addAll(IntegrationHubProductionEnablementPolicy.inboundViolationList(this, approvals.inbound()));
+                violations.addAll(IntegrationHubProductionEnablementPolicy.inboundViolationList(this, fingerprints.inbound()));
                 if (!violations.isEmpty()) {
                     rejectOrClose(violations.get(0), true, true, false);
                 }
@@ -177,7 +178,7 @@ public class IntegrationHubExternalApiProperties {
             if (outbound) {
                 List<IntegrationHubProductionEnablementPolicy.Violation> violations = new ArrayList<>(credential);
                 violations.addAll(IntegrationHubProductionEnablementPolicy.outboundViolationList(this,
-                        approvals.outbound(), truststore));
+                        fingerprints.outbound(), truststore));
                 if (!violations.isEmpty()) {
                     rejectOrClose(violations.get(0), true, false, true);
                 }
@@ -288,24 +289,17 @@ public class IntegrationHubExternalApiProperties {
          * 0は未認証rejectを一切永続化しない。認証済みrequestと5xxはこの上限の対象外。
          */
         private int unauthenticatedAuditMaxPerMinute = 60;
-        /** inbound方向のproduction承認（DG-05）。dev/testでは任意。 */
+        /** inbound方向の許可する送信元（productionのinbound有効時は必須）。dev/testでは任意。 */
         private InboundApproval approval = new InboundApproval();
     }
 
     @Data
     public static class InboundApproval {
-        /** 署名済みDG-05 inbound決定ID（例: DG-05-IN-20261201-01）。productionで必須。 */
-        private String decisionId;
         /**
          * 承認済み取引先の送信元CIDR上限。空でなければclientごとのallowed_cidrsに加えてここにも一致する必要がある。
          * productionのinbound有効時は必須。DBのclient行だけで受信元を広げられないようにする。
          */
         private List<String> allowedClientCidrs = new ArrayList<>();
-        /**
-         * 決定書に記載されたinbound承認内容のSHA-256（小文字hex 64桁）。productionのinbound有効時は必須で、
-         * 現行設定から {@link IntegrationHubApprovalDigest#canonicalInbound} で再計算した値と一致しなければ起動しない。
-         */
-        private String approvalDigest;
     }
 
     @Data
@@ -320,10 +314,10 @@ public class IntegrationHubExternalApiProperties {
         private String truststorePath;
         private String truststorePassword;
         private String truststoreType = "PKCS12";
-        /** outbound方向のproduction承認（DG-05）。dev/testでは任意。 */
+        /** outbound方向の許可する送信先（productionのoutbound有効時は必須）。dev/testでは任意。 */
         private OutboundApproval approval = new OutboundApproval();
         /**
-         * production起動時の承認照合（{@link IntegrationHubProductionEnablementPolicy}）がdigestを計算したtruststoreの
+         * production起動時の照合（{@link IntegrationHubProductionEnablementPolicy}）が指紋を計算したtruststoreの
          * pathとbyte列。HTTPS transportはfileを読み直さずこのbyte列を読み込み、照合後にfileが差し替えられても照合した内容
          * だけを信頼する（RB-NF05 review P3-6。TOCTOUを無くす）。設定からは束縛しない。
          */
@@ -333,14 +327,14 @@ public class IntegrationHubExternalApiProperties {
         @lombok.ToString.Exclude
         private volatile ApprovedTruststore approvedTruststore;
 
-        /** 承認照合でdigestを計算したtruststoreのbyte列を記録する（照合だけが呼ぶ。byte列は複製して持つ）。 */
+        /** 照合で指紋を計算したtruststoreのbyte列を記録する（照合だけが呼ぶ。byte列は複製して持つ）。 */
         public void recordApprovedTruststore(String path, byte[] content) {
             this.approvedTruststore = path == null || content == null ? null
                     : new ApprovedTruststore(path, content.clone());
         }
 
         /**
-         * 承認照合でdigestを計算したtruststoreのbyte列の複製。照合していない（dev/test・OFF）か、その後に
+         * 照合で指紋を計算したtruststoreのbyte列の複製。照合していない（dev/test・OFF）か、その後に
          * {@code truststore-path} が変わっていればnullを返し、呼出元はfileを読む。
          */
         public byte[] approvedTruststoreContent() {
@@ -354,19 +348,11 @@ public class IntegrationHubExternalApiProperties {
 
     @Data
     public static class OutboundApproval {
-        /** 署名済みDG-05 outbound決定ID（例: DG-05-OUT-20261201-01）。productionで必須。 */
-        private String decisionId;
         /**
          * 承認済み送信先の {@code host:port}（小文字FQDN、IP literal不可）。productionのoutbound有効時は必須。
          * 送信時のegress照合と登録時検証は実HTTPS transport（W3-06b）で同じ一覧を使う。
          */
         private List<String> allowedDestinations = new ArrayList<>();
-        /**
-         * 決定書に記載されたoutbound承認内容のSHA-256（小文字hex 64桁）。productionのoutbound有効時は必須で、
-         * 現行設定とtruststoreの内容から {@link IntegrationHubApprovalDigest#canonicalOutbound} で再計算した値と
-         * 一致しなければ起動しない。
-         */
-        private String approvalDigest;
     }
 
     @Data
