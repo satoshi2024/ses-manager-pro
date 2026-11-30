@@ -234,6 +234,7 @@
   - `validate-task-definition.ps1` は、`TZ` が無い場合と、`JAVA_TOOL_OPTIONS` を上書きして `-Duser.timezone` を落とした場合に Fail する。
 - **`RESUME_LEDGER_COPY_ALIGNMENT_ENABLED=false`（初回配備の雛形の値）**: V197 の署名まで、副本の保存期限を縮めず、廃棄候補を毎日作り直さない。署名後に `true` にする（§4.3）。
 - `FILE_SCANNER_HOST` / `FILE_SCANNER_PORT`: ClamAV。既定は `localhost:3310`。届かないとscanできず、uploadを公開できない。ClamAV は同じ task の sidecar で動かす（決定済み（2026-11-18）。§1.6 の6）ため、雛形は `FILE_SCANNER_HOST=127.0.0.1`・`FILE_SCANNER_PORT=3310`。
+  - `FILE_SCANNER_CONNECT_TIMEOUT_MS`（既定 2000）・`FILE_SCANNER_READ_TIMEOUT_MS`（既定 10000）は設定不要（雛形にも書かない）。prod の起動は、どちらかが 1000（1 秒）未満（0 を含む）なら拒否する（`ClamAvFileScanner`。0 は待ち続け、1 秒未満は全ての検査が時間切れになる設定の誤り）。1 件の検査の全体の上限は読取りの timeout の 3 倍（既定 30 秒）。
 - `METRICS_SCRAPER_ENABLED` / `METRICS_SCRAPER_USERNAME` / `METRICS_SCRAPER_PASSWORD`: metricsの取得用。adminのHTTP Basicは常に401になる（§1.7 SRE-9）。scrape は ALB 経由の HTTPS で scraper 口座を使う（決定済み（2026-11-18）。§1.6 の7）ため、雛形は `METRICS_SCRAPER_ENABLED=true`、username が placeholder、password が secret。
 - **`UPLOAD_BASE_PATH=/app/uploads/current`（必須。決定済み（2026-11-18）。§1.6 の11 (f)）**: app の upload root（`app.upload.base-path`。既定 `./uploads`）を、uploads の access point の root の下の相対 symlink `current` にする。restore の後、停止中に1回の rename で版を切り替えるためである。未設定だと app は mount root（`/app/uploads`）を直接使い、切り替える pointer が無くなる。`current` は app の初回起動より前に作る（§1.6 の11 (f)。確認は §4）。`validate-task-definition.ps1` は雛形・実値のどちらの mode でも、この名前と値が大文字小文字・空白まで一致しないとき（未設定、secrets に置いた場合、`APP_UPLOAD_BASE_PATH` 等の正規名や `SPRING_APPLICATION_JSON` で上書きした場合を含む）に Fail する。
 - `SMTP_HOST` 等: 通知メール。
