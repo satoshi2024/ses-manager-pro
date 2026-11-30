@@ -23,6 +23,10 @@ final class DatabasePrivileges {
     static final Set<String> JOURNAL_MIGRATOR =
             Set.of("CREATE", "ALTER", "DROP", "INDEX", "REFERENCES", "SELECT", "INSERT", "UPDATE", "DELETE");
 
+    /** schema の単位に付けられる権限の全て（{@code ALL PRIVILEGES} の中身。MySQL 8.4）。 */
+    static final Set<String> SCHEMA_ALL = Set.of("SELECT", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "REFERENCES", "INDEX", "ALTER",
+            "CREATE TEMPORARY TABLES", "LOCK TABLES", "EXECUTE", "CREATE VIEW", "SHOW VIEW", "CREATE ROUTINE", "ALTER ROUTINE", "EVENT", "TRIGGER");
+
     /** 使ってはならない管理用の利用者（RDS の内部の利用者と、MySQL の管理者）。 */
     private static final Set<String> ADMINISTRATORS = Set.of("root", "rdsadmin", "rdsrepladmin", "rdsproxyadmin",
             "mysql.sys", "mysql.session", "mysql.infoschema", "");

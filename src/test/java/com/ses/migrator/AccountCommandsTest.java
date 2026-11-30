@@ -111,6 +111,30 @@ class AccountCommandsTest {
         }
     }
 
+    /** 正当な表の単位の書込みは、Journal の設計の GRANT と、backup の手順書の GRANT と同じ。 */
+    @Test
+    void 正当な表の書込みの一覧は設計と手順書のGRANTと同じである() throws Exception {
+        Map<String, java.util.Set<String>> journal = new java.util.TreeMap<>();
+        java.util.regex.Matcher grants = java.util.regex.Pattern.compile("GRANT ([A-Z, ]+?)\\s+ON privacy_journal\\.(\\w+)\\s+TO 'nf07_journal_appender'")
+                .matcher(java.nio.file.Files.readString(java.nio.file.Path.of(".kiro/specs/privacy-retention-dsar/journal-witness-grant-design.md")));
+        while (grants.find()) {
+            java.util.Set<String> writes = new java.util.TreeSet<>();
+            for (String name : grants.group(1).split(",")) {
+                if (!name.strip().equals("SELECT")) {
+                    writes.add(name.strip().charAt(0) + name.strip().substring(1).toLowerCase(java.util.Locale.ROOT));
+                }
+            }
+            if (!writes.isEmpty()) {
+                journal.put(grants.group(2), writes);
+            }
+        }
+        assertThat(journal).hasSize(5);
+        assertThat(AccountState.TABLE_WRITES.get(DatabaseKind.JOURNAL)).isEqualTo(journal);
+        assertThat(java.nio.file.Files.readString(java.nio.file.Path.of(".kiro/specs/production-launch/deploy-runbook.md")))
+                .contains("GRANT INSERT, UPDATE ON ses_manager_db.sys_backup_quiesce_request TO");
+        assertThat(AccountState.TABLE_WRITES.get(DatabaseKind.APPLICATION)).isEqualTo(Map.of("sys_backup_quiesce_request", java.util.Set.of("Insert", "Update")));
+    }
+
     @Test
     void schemaを選ばない接続のURLは検査した属性のまま() throws Exception {
         JdbcTarget target = JdbcTarget.parse("jdbc:mysql://ses_db.example:3306/ses_db?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo".replace("ses_db.", "ses-db."),

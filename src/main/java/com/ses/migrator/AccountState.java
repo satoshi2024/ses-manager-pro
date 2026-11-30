@@ -4,9 +4,14 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * RDS の master の接続で読む、利用者と schema の状態（読取りだけ）。password の hash は読まない（前の password が残っているかは、有無だけを読む）。
@@ -20,6 +25,23 @@ final class AccountState {
     private static final String POWERFUL = "'SYSTEM_USER', 'ROLE_ADMIN', 'SET_ANY_DEFINER', 'SET_USER_ID', 'CONNECTION_ADMIN', "
             + "'SYSTEM_VARIABLES_ADMIN', 'APPLICATION_PASSWORD_ADMIN', 'BINLOG_ADMIN', 'ENCRYPTION_KEY_ADMIN'";
     private static final int MAX_NAMES = 10;
+    /**
+     * schema を書き換えられる権限（{@code mysql.user}・{@code mysql.db} の列）。schema の単位の TRIGGER と EVENT は、backup 用の利用者（dump）が持つので
+     * 含めない: どちらも、作った本人の権限でしか動かず、本人に下の権限が無ければ書き換えられない。
+     */
+    private static final List<String> WRITE_COLUMNS = List.of("Insert_priv", "Update_priv", "Delete_priv", "Create_priv", "Drop_priv", "Alter_priv",
+            "Index_priv", "References_priv", "Create_view_priv", "Create_routine_priv", "Alter_routine_priv", "Execute_priv");
+    /** 表・列・routine の単位で、書き換えられる権限。 */
+    private static final Set<String> WRITE_PRIVILEGES = Set.of("Insert", "Update", "Delete", "Create", "Drop", "Grant", "References", "Index", "Alter",
+            "Create View", "Trigger", "Execute", "Alter Routine");
+    /**
+     * 正当な、表の単位の書込みの権限（これだけを持つ利用者は、名前を記録する。1つでも越えれば不合格）。業務の DB: backup の書込み静止の要求
+     * （{@code ops/backup/README.md} の権限の表）。保全の記録の DB: app の追記用の利用者（Journal の設計の GRANT）。
+     */
+    static final Map<DatabaseKind, Map<String, Set<String>>> TABLE_WRITES = Map.of(
+            DatabaseKind.APPLICATION, Map.of("sys_backup_quiesce_request", Set.of("Insert", "Update")),
+            DatabaseKind.JOURNAL, Map.of("pj_head", Set.of("Insert", "Update"), "pj_event", Set.of("Insert"), "pj_command", Set.of("Insert"),
+                    "pj_action", Set.of("Insert"), "pj_lease", Set.of("Insert")));
 
     private AccountState() {
     }
@@ -36,7 +58,9 @@ final class AccountState {
             }
         }
         try (PreparedStatement statement = master.prepareStatement("SELECT plugin, ssl_type, account_locked, password_expired, "
-                + "JSON_CONTAINS_PATH(COALESCE(user_attributes, JSON_OBJECT()), 'one', '$.additional_password') "
+                + "JSON_CONTAINS_PATH(COALESCE(user_attributes, JSON_OBJECT()), 'one', '$.additional_password'), password_lifetime, "
+                + "max_questions, max_updates, max_connections, max_user_connections, "
+                + "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(user_attributes, '$.Password_locking.failed_login_attempts')), '0') "
                 + "FROM mysql.user WHERE user = ? AND host = ?")) {
             statement.setString(1, account.name());
             statement.setString(2, account.host());
@@ -49,9 +73,20 @@ final class AccountState {
                 boolean locked = "Y".equalsIgnoreCase(result.getString(3));
                 boolean expired = "Y".equalsIgnoreCase(result.getString(4));
                 boolean second = result.getInt(5) == 1;
+                List<String> limits = new ArrayList<>();
+                int lifetime = result.getInt(6);
+                if (!result.wasNull() && lifetime != 0) {
+                    limits.add("password の期限 " + lifetime + " 日");
+                }
+                if (result.getLong(7) + result.getLong(8) + result.getLong(9) + result.getLong(10) > 0) {
+                    limits.add("文・接続の数の上限");
+                }
+                if (!"0".equals(result.getString(11))) {
+                    limits.add("login の失敗での lock");
+                }
                 List<String> grants = MigratorConnections.rows(master, account.showGrants()).stream().map(row -> row.get(0)).toList();
                 return new DatabaseAccount.State(true, others, plugin, tls == null ? "" : tls, locked, expired, second,
-                        DatabasePrivileges.read(schema, grants));
+                        String.join("、", limits), DatabasePrivileges.read(schema, grants));
             }
         }
     }
@@ -77,9 +112,14 @@ final class AccountState {
         return MigratorConnections.count(master, "SELECT COUNT(*) FROM mysql.user WHERE user = ''");
     }
 
-    /** {@code test} の schema への、誰でも使える権限の数。 */
-    static long testGrants(Connection master) throws SQLException {
-        return MigratorConnections.count(master, "SELECT COUNT(*) FROM mysql.db WHERE user = '' OR db LIKE 'test%'");
+    /** 名前の無い利用者（誰でも）に付いた、schema の単位の権限の数（古い MySQL の {@code test} の schema の既定を含む）。 */
+    static long openGrants(Connection master) throws SQLException {
+        return MigratorConnections.count(master, "SELECT COUNT(*) FROM mysql.db WHERE user = ''");
+    }
+
+    /** server から見える、この接続の接続元（host 名の時もある）。 */
+    static String clientAddress(Connection master) throws SQLException {
+        return MigratorConnections.scalar(master, "SELECT SUBSTRING_INDEX(USER(), '@', -1)");
     }
 
     /** master と内部の利用者の外の、DB 全体を管理できる（root 相当の）利用者の名前。 */
@@ -96,19 +136,84 @@ final class AccountState {
         return names.stream().filter(name -> !expected.contains(name)).toList();
     }
 
-    /** 対象の schema を書き換えられる、決めた利用者の外の利用者の名前。 */
-    static List<String> writers(Connection master, String masterUser, Set<String> expected, String schema) throws SQLException {
-        List<String> names = names(master, "SELECT DISTINCT user FROM mysql.db WHERE 'Y' IN (Insert_priv, Update_priv, Delete_priv, Create_priv, "
-                + "Drop_priv, Alter_priv, Index_priv, Trigger_priv, Event_priv, Create_routine_priv, Alter_routine_priv, Execute_priv) "
-                + "AND '" + schema + "' LIKE db AND user <> ?", masterUser);
-        return names.stream().filter(name -> !expected.contains(name)).toList();
+    /**
+     * 対象の schema を書き換えられる、決めた利用者の外の利用者（{@code 名前（範囲: 権限）}）。DB 全体・schema・表・列・routine の単位の権限を全て見る。
+     *
+     * @param tableWriters 決めた表への決めた書込みの権限だけを持つ利用者（正当。記録する）を足す先
+     */
+    static List<String> writers(Connection master, String masterUser, Set<String> expected, String schema, DatabaseKind kind,
+                                Set<String> tableWriters) throws SQLException {
+        Set<String> skipped = new HashSet<>(expected);
+        skipped.add(masterUser);
+        List<String> found = new ArrayList<>();
+        for (List<String> row : MigratorConnections.rows(master, "SELECT user, " + granted() + " FROM mysql.user WHERE user NOT IN (" + INTERNAL
+                + ") AND 'Y' IN (" + String.join(", ", WRITE_COLUMNS) + ", Trigger_priv, Event_priv) ORDER BY user, host")) {
+            add(found, skipped, row.get(0), "DB 全体: " + row.get(1));
+        }
+        for (List<String> row : MigratorConnections.rows(master, "SELECT user, " + granted() + " FROM mysql.db WHERE '" + schema + "' LIKE db AND 'Y' IN ("
+                + String.join(", ", WRITE_COLUMNS) + ") ORDER BY user, host")) {
+            add(found, skipped, row.get(0), "schema: " + row.get(1));
+        }
+        Map<String, Set<String>> allowed = TABLE_WRITES.get(kind);
+        Map<String, Set<String>> irregular = new TreeMap<>();
+        Set<String> regular = new TreeSet<>();
+        for (List<String> row : MigratorConnections.rows(master, "SELECT user, table_name, Table_priv FROM mysql.tables_priv WHERE db = '" + schema
+                + "' ORDER BY user, host, table_name")) {
+            Set<String> writes = writes(row.get(2));
+            if (writes.isEmpty() || skipped.contains(row.get(0))) {
+                continue;
+            }
+            if (allowed.getOrDefault(row.get(1), Set.of()).containsAll(writes)) {
+                regular.add(row.get(0));
+            } else {
+                irregular.computeIfAbsent(row.get(0), ignored -> new TreeSet<>()).add(row.get(1) + " " + String.join(",", writes));
+            }
+        }
+        for (List<String> row : MigratorConnections.rows(master, "SELECT user, table_name, Column_priv FROM mysql.columns_priv WHERE db = '" + schema
+                + "' ORDER BY user, host, table_name")) {
+            if (!writes(row.get(2)).isEmpty() && !skipped.contains(row.get(0))) {
+                irregular.computeIfAbsent(row.get(0), ignored -> new TreeSet<>()).add(row.get(1) + " の列 " + String.join(",", writes(row.get(2))));
+            }
+        }
+        for (List<String> row : MigratorConnections.rows(master, "SELECT user, routine_name, Proc_priv FROM mysql.procs_priv WHERE db = '" + schema
+                + "' ORDER BY user, host, routine_name")) {
+            if (!writes(row.get(2)).isEmpty() && !skipped.contains(row.get(0))) {
+                irregular.computeIfAbsent(row.get(0), ignored -> new TreeSet<>()).add("routine " + String.join(",", writes(row.get(2))));
+            }
+        }
+        irregular.forEach((user, grants) -> found.add(user + "（表・列・routine: " + String.join("、", grants) + "）"));
+        regular.removeAll(irregular.keySet());
+        tableWriters.addAll(regular);
+        return found;
+    }
+
+    private static void add(List<String> found, Set<String> skipped, String user, String what) {
+        if (!skipped.contains(user)) {
+            found.add(user + "（" + what + "）");
+        }
+    }
+
+    /** {@code Y} の権限の名前を並べる式。 */
+    private static String granted() {
+        return "CONCAT_WS(',', " + WRITE_COLUMNS.stream().map(column -> "IF(" + column + " = 'Y', '" + column.replace("_priv", "") + "', NULL)")
+                .collect(Collectors.joining(", ")) + ", IF(Trigger_priv = 'Y', 'Trigger', NULL), IF(Event_priv = 'Y', 'Event', NULL))";
+    }
+
+    private static Set<String> writes(String privileges) {
+        Set<String> writes = new TreeSet<>();
+        for (String name : privileges == null ? new String[0] : privileges.split(",")) {
+            if (WRITE_PRIVILEGES.contains(name)) {
+                writes.add(name);
+            }
+        }
+        return writes;
     }
 
     private static List<String> names(Connection master, String sql, String masterUser) throws SQLException {
         try (PreparedStatement statement = master.prepareStatement(sql + " ORDER BY user")) {
             statement.setString(1, masterUser);
             try (ResultSet result = statement.executeQuery()) {
-                List<String> names = new java.util.ArrayList<>();
+                List<String> names = new ArrayList<>();
                 while (result.next()) {
                     names.add(result.getString(1));
                 }

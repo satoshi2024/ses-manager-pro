@@ -53,6 +53,9 @@ final class UploadsCommands {
                 + "）。EFS の mount と access point を確かめてください");
     }
 
+    private static final String INTERRUPTED = "保存先の形を作る途中で失敗しました。EFS の access point と権限を確かめてから、同じ命令をもう一度実行してください"
+            + "（空の v0 だけが在る時は、続きを作ります）。DB は変えていません（snapshot から戻さないでください）";
+
     /** {@code uploads init}。 */
     static final class Init implements MigratorCommand {
 
@@ -83,13 +86,12 @@ final class UploadsCommands {
             int created;
             try {
                 context.shutdown().beginChanges();
+                evidence.recovery(null, false, true, INTERRUPTED);
                 created = layout.init();
             } catch (MigratorException refused) {
                 evidence.recovery(false, false, true, "何も変えていません。上の理由を確かめてください");
                 throw refused;
             } catch (IOException | UnsupportedOperationException failure) {
-                evidence.recovery(null, false, true, "保存先の形を作る途中で失敗しました。EFS の access point と権限を確かめてから、同じ命令をもう一度実行してください"
-                        + "（空の v0 だけが在る時は、続きを作ります）。DB は変えていません");
                 throw new MigratorException(MigratorExit.MIGRATION_FAILED, "保存先の形を作れません（" + SafeFailure.describe(failure) + "）");
             }
             evidence.phase(MigratorEvidence.AFTER);

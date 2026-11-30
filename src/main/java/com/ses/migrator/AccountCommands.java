@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 /**
@@ -41,6 +42,9 @@ final class AccountCommands implements MigratorCommand {
     /** 同時に2つ実行させない。 */
     private static final String LOCK = "ses_migrator_accounts";
     private static final double MIN_LONG_QUERY_TIME = 1;
+    /** 変更を始めた後の失敗の、次にすること。 */
+    private static final String RERUN = "途中まで行いました（この命令は、何度実行しても同じ結果になります）。理由を直してから、同じ命令を同じ引数で、もう一度実行して"
+            + "ください。snapshot から戻さず、利用者と schema を削除しないでください";
     private static final Set<String> AUDITED = Set.of("QUERY", "QUERY_DCL", "QUERY_DDL");
 
     private final DatabaseKind kind;
@@ -101,7 +105,7 @@ final class AccountCommands implements MigratorCommand {
         List<DatabaseAccount> accounts = accounts(context, master, masterPassword);
         Password password = create ? Password.of(context, accounts) : Password.NONE;
 
-        List<DatabaseAccount.Statement> statements;
+        Change change;
         Connection connection = null;
         try {
             connection = master(target, master, masterPassword, true);
@@ -112,7 +116,9 @@ final class AccountCommands implements MigratorCommand {
             if (schema != null || !create) {
                 schema(schema, evidence);
             }
-            statements = plan(connection, target, accounts, password, schema == null, evidence);
+            client(connection, accounts.get(0).host(), evidence);
+            change = Change.compute(connection, kind, target, accounts, password);
+            report(change, evidence);
             if (!create) {
                 extras(connection, target, master, accounts, evidence);
                 DatabaseChecks.requirePassed(evidence, MigratorExit.VERIFICATION_FAILED, "利用者の確認が期待と違います");
@@ -125,18 +131,28 @@ final class AccountCommands implements MigratorCommand {
             MigratorConnections.closeQuietly(connection);
         }
 
-        // ここから書込みのできる接続。変更の失敗は apply が、確認の失敗は verify が、次にすることを書く
+        // ここから書込みのできる接続。lock を取ってから、同じ接続で読み直す（検査から lock までの間に、別の task が利用者を変えたかもしれない。
+        // 例えば、同じ新しい password での rotate が続けて2回行われると、前の password が失われ、動いている app が接続できなくなる）
         Connection writer = null;
         try {
             writer = master(target, master, masterPassword, false);
             lock(writer);
+            Change again = Change.compute(writer, kind, target, accounts, password);
+            if (!again.same(change)) {
+                throw new MigratorException(MigratorExit.TARGET_MISMATCH, "検査の後、変更を始める前に、schema か利用者が変わりました。この実行では何も変えていません。"
+                        + "動いていた他の作業の結果を確かめてから、実行し直してください");
+            }
             context.shutdown().beginChanges();
+            evidence.recovery(null, false, true, RERUN);
+            List<DatabaseAccount.Statement> statements = again.statements();
             apply(writer, statements, evidence);
             verify(writer, target, accounts, password, evidence, !statements.isEmpty());
             return statements.isEmpty() ? "schema と利用者は既に期待どおりです。何も変えていません"
                     : "schema と利用者を作り、確かめました（変更 " + statements.size() + " 件）";
-        } catch (SQLException failure) {
-            throw DatabaseChecks.unreadable("利用者の状態", failure);
+        } catch (SQLException | RuntimeException failure) {
+            // 変更を始めた後は、apply と verify が SQLException を全て判断のある失敗にしている
+            throw context.shutdown().changesStarted() ? new MigratorException(MigratorExit.MIGRATION_FAILED, "想定していない失敗です: "
+                    + SafeFailure.describe(failure)) : DatabaseChecks.unreadable("利用者の状態", failure);
         } finally {
             MigratorConnections.closeQuietly(writer);
         }
@@ -230,21 +246,50 @@ final class AccountCommands implements MigratorCommand {
         evidence.check(DatabaseChecks.SHAPE, finding.title(), finding.ok(), finding.observed(), finding.fix());
     }
 
-    /** 期待との差を証拠に書き、{@code create} で実行する文を返す。 */
-    private List<DatabaseAccount.Statement> plan(Connection connection, JdbcTarget target, List<DatabaseAccount> accounts, Password password,
-                                                 boolean createSchema, MigratorEvidence evidence) throws MigratorException, SQLException {
-        boolean wildcard = AccountState.wildcard(connection);
-        List<DatabaseAccount.Statement> statements = new ArrayList<>();
-        if (createSchema) {
-            statements.add(new DatabaseAccount.Statement("schema を作る", "CREATE DATABASE `" + target.schema() + "` CHARACTER SET "
-                    + DatabaseKind.CHARACTER_SET + " COLLATE " + kind.collation()));
+    /** 期待との差（読むだけで作る。証拠には書かない）。 */
+    private record Change(List<DatabaseAccount.Statement> schema, List<Account> accounts) {
+
+        record Account(DatabaseAccount account, DatabaseAccount.State state, DatabaseAccount.Plan plan, Password.Decision password) {
         }
-        for (DatabaseAccount account : accounts) {
-            DatabaseAccount.State state = AccountState.of(connection, account, target.schema());
-            DatabaseAccount.Plan plan = account.plan(state, target.schema(), wildcard);
-            List<String> problems = new ArrayList<>(plan.refusals());
+
+        static Change compute(Connection connection, DatabaseKind kind, JdbcTarget target, List<DatabaseAccount> accounts, Password password)
+                throws MigratorException, SQLException {
+            List<DatabaseAccount.Statement> schema = AccountState.schema(connection, target.schema()) != null ? List.of()
+                    : List.of(new DatabaseAccount.Statement("schema を作る", "CREATE DATABASE `" + target.schema() + "` CHARACTER SET "
+                    + DatabaseKind.CHARACTER_SET + " COLLATE " + kind.collation()));
+            boolean wildcard = AccountState.wildcard(connection);
+            List<Account> planned = new ArrayList<>();
+            for (DatabaseAccount account : accounts) {
+                DatabaseAccount.State state = AccountState.of(connection, account, target.schema());
+                planned.add(new Account(account, state, account.plan(state, target.schema(), wildcard), password.decide(account, state, target)));
+            }
+            return new Change(schema, planned);
+        }
+
+        /** 実行する文（順に）。 */
+        List<DatabaseAccount.Statement> statements() {
+            List<DatabaseAccount.Statement> statements = new ArrayList<>(schema);
+            for (Account account : accounts) {
+                statements.addAll(account.plan().statements());
+                statements.addAll(account.password().statements());
+            }
+            return statements;
+        }
+
+        /** 行うことも、拒む理由も、利用者の状態も同じか。 */
+        boolean same(Change other) {
+            return schema.equals(other.schema) && accounts.equals(other.accounts);
+        }
+    }
+
+    /** 期待との差を証拠に書く。 */
+    private void report(Change change, MigratorEvidence evidence) {
+        for (Change.Account planned : change.accounts()) {
+            DatabaseAccount account = planned.account();
+            DatabaseAccount.State state = planned.state();
+            List<String> problems = new ArrayList<>(planned.plan().refusals());
             if (!create) {
-                plan.statements().forEach(statement -> problems.add("違い: " + statement.title()));
+                planned.plan().statements().forEach(statement -> problems.add("違い: " + statement.title()));
                 if (state.secondPassword()) {
                     evidence.observe(DatabaseChecks.PRIVILEGES, account.role().label() + "の前の password", "まだ使える（--" + DISCARD + " で使えなくする）");
                 }
@@ -254,16 +299,34 @@ final class AccountCommands implements MigratorCommand {
                             : String.join("。", problems),
                     create ? "名前の誤りでないことを確かめてください。正しければ、DB の管理者が直してください（自動では直しません。利用者を削除・改名しないで"
                             + "ください）" : name().replace("check", "create") + " で直せる違いは、それで直します。それ以外は DB の管理者が直してください");
-            statements.addAll(plan.statements());
-            statements.addAll(password.statements(account, state, target, evidence));
+            for (Password.Finding finding : planned.password().findings()) {
+                if (finding.ok() == null) {
+                    evidence.observe(DatabaseChecks.PRIVILEGES, finding.title(), finding.observed());
+                } else {
+                    evidence.check(DatabaseChecks.PRIVILEGES, finding.title(), finding.ok(), finding.observed(), finding.fix());
+                }
+            }
         }
-        return statements;
     }
 
+    /** この task の接続元が、login を許す範囲に入っているか（入っていなければ、作った利用者で接続できない）。 */
+    private void client(Connection connection, String cidr, MigratorEvidence evidence) throws SQLException {
+        String title = "この task の接続元が --" + CLIENT_CIDR + " の範囲に入っている";
+        String address = AccountState.clientAddress(connection);
+        Boolean contained = DatabaseAccount.contains(cidr, address);
+        if (contained == null || !create) {
+            evidence.observe(DatabaseChecks.TARGET, title, contained == null ? "確かめられない（server は接続元を名前で見ている）" : contained ? "入っている" : "入っていない");
+        } else {
+            evidence.check(DatabaseChecks.TARGET, title, contained, contained ? "入っている" : address + " は入っていない",
+                    "--" + CLIENT_CIDR + " を、app と移行用の全ての task の subnet を含む範囲にしてください（DB の security group とは別の、login の条件です）");
+        }
+    }
+
+    /** DB の変更・backup の lock と、この命令の lock を両方取り、接続を閉じるまで持つ。 */
     private void lock(Connection connection) throws MigratorException, SQLException {
-        boolean free = MigratorConnections.count(connection, "SELECT IS_FREE_LOCK('" + kind.lockName() + "')") == 1
+        boolean taken = MigratorConnections.count(connection, "SELECT GET_LOCK('" + kind.lockName() + "', 0)") == 1
                 && MigratorConnections.count(connection, "SELECT GET_LOCK('" + LOCK + "', 0)") == 1;
-        if (!free) {
+        if (!taken) {
             throw new MigratorException(MigratorExit.LOCKED, "DB の変更か backup か、利用者を作る別の作業が動いています。終わってから、その結果を確かめてください");
         }
     }
@@ -277,8 +340,7 @@ final class AccountCommands implements MigratorCommand {
             } catch (SQLException | RuntimeException failure) {
                 evidence.schema("accountChanges", done);
                 // 1つの文は、全て行われるか、何も行われないか。失敗した文の結果だけが分からない（応答の前に接続が切れた時）
-                evidence.recovery(done > 0 ? Boolean.TRUE : null, false, true, "途中まで行いました（この命令は、何度実行しても同じ結果になります）。理由を直してから、"
-                        + "同じ命令を同じ引数で、もう一度実行してください。利用者と schema を削除しないでください");
+                evidence.recovery(done > 0 ? Boolean.TRUE : null, false, true, RERUN);
                 throw new MigratorException(MigratorExit.MIGRATION_FAILED, "「" + statement.title() + "」に失敗しました（"
                         + SafeFailure.describe(failure) + "）" + reason(SafeFailure.sql(failure)));
             }
@@ -297,10 +359,13 @@ final class AccountCommands implements MigratorCommand {
         };
     }
 
-    /** 作った後の確認。状態を読み直し、それぞれの利用者で実際に接続する。 */
+    /** 作った後の確認。状態を読み直し、それぞれの利用者で実際に接続する。変更は終わっているので、どの失敗も「確認が期待と違う」にする。 */
     private void verify(Connection connection, JdbcTarget target, List<DatabaseAccount> accounts, Password password, MigratorEvidence evidence,
                         boolean changed) throws MigratorException {
         evidence.phase(MigratorEvidence.AFTER);
+        evidence.recovery(changed ? Boolean.TRUE : Boolean.FALSE, false, true, "schema と利用者の変更は終わっていますが、確認が合格していません（または終えられません）。"
+                + "不合格の項目を直してから、同じ命令を同じ引数で実行し直してください（何度実行しても同じ結果になります）。snapshot から戻さず、利用者と schema を"
+                + "削除しないでください");
         try {
             schema(AccountState.schema(connection, target.schema()), evidence);
             boolean wildcard = AccountState.wildcard(connection);
@@ -312,9 +377,10 @@ final class AccountCommands implements MigratorCommand {
                 DatabaseChecks.login(account.name(), account.password(), account.privileges(), target, account.role().label()
                         + "で接続でき、権限が決めた " + account.privileges().size() + " の権限とちょうど同じ", password.fix(account), evidence);
             }
-            evidence.recovery(changed ? Boolean.TRUE : Boolean.FALSE, false, true, "schema と利用者の変更は終わっていますが、確認が合格していません。不合格の項目を直して"
-                    + "から、同じ命令を実行し直してください（何度実行しても同じ結果になります）。利用者と schema を削除しないでください");
             DatabaseChecks.requirePassed(evidence, MigratorExit.VERIFICATION_FAILED, "作った利用者の確認が期待と違います");
+        } catch (MigratorException failure) {
+            throw failure.exit() == MigratorExit.VERIFICATION_FAILED ? failure : new MigratorException(MigratorExit.VERIFICATION_FAILED,
+                    "作った利用者を確かめられません。" + failure.getMessage());
         } catch (SQLException | RuntimeException failure) {
             throw new MigratorException(MigratorExit.VERIFICATION_FAILED, "作った利用者を確かめられません（" + SafeFailure.describe(failure) + "）");
         }
@@ -326,14 +392,17 @@ final class AccountCommands implements MigratorCommand {
         Set<String> expected = accounts.stream().map(DatabaseAccount::name).collect(Collectors.toSet());
         long anonymous = AccountState.anonymous(connection);
         evidence.check(EXTRA, "匿名の利用者がいない", anonymous == 0, anonymous + " 件", "DB の管理者が、名前の無い利用者を削除してください");
-        long test = AccountState.testGrants(connection);
-        evidence.check(EXTRA, "test の schema への、誰でも使える権限が無い", test == 0, test + " 件", "DB の管理者が、その権限を外してください");
+        long open = AccountState.openGrants(connection);
+        evidence.check(EXTRA, "誰でも使える（名前の無い利用者への）schema の権限が無い", open == 0, open + " 件", "DB の管理者が、その権限を外してください");
         List<String> administrators = AccountState.administrators(connection, master);
         evidence.check(EXTRA, "master の外に、DB 全体を管理できる利用者がいない", administrators.isEmpty(), AccountState.listed(administrators),
                 "要る利用者か確かめ、要らなければ DB の管理者が削除するか、権限を外してください");
-        List<String> writers = AccountState.writers(connection, master, expected, target.schema());
-        evidence.check(EXTRA, "決めた利用者の外に、この schema を書き換えられる利用者がいない", writers.isEmpty(), AccountState.listed(writers),
-                "要る利用者か確かめ、要らなければ DB の管理者が権限を外してください");
+        Set<String> tableWriters = new TreeSet<>();
+        List<String> writers = AccountState.writers(connection, master, expected, target.schema(), kind, tableWriters);
+        evidence.check(EXTRA, "決めた利用者の外に、この schema を書き換えられる利用者がいない（DB 全体・schema・表・列・routine の権限）", writers.isEmpty(),
+                AccountState.listed(writers), "要る利用者か確かめ、要らなければ DB の管理者が権限を外してください");
+        evidence.observe(EXTRA, "決めた表への書込みだけを持つ利用者（記録。" + (kind == DatabaseKind.JOURNAL ? "保全の記録の追記" : "backup の静止の要求")
+                + "）", AccountState.listed(List.copyOf(tableWriters)));
         evidence.observe(EXTRA, "master の権限（記録）", MigratorConnections.rows(connection, "SHOW GRANTS").stream().map(row -> row.get(0))
                 .map(line -> line.replaceFirst(" TO .+?(?= WITH |$)", "")).collect(Collectors.joining("、")));
         evidence.observe(EXTRA, "その他の利用者（記録）", AccountState.listed(AccountState.others(connection, master, expected)));
@@ -379,30 +448,35 @@ final class AccountCommands implements MigratorCommand {
                             + accounts.stream().map(account -> account.role().word()).collect(Collectors.joining(" か ")) + " です"));
         }
 
-        List<DatabaseAccount.Statement> statements(DatabaseAccount account, DatabaseAccount.State state, JdbcTarget target, MigratorEvidence evidence)
-                throws MigratorException {
+        /** 判断（{@code ok} が {@code null} は記録だけ）。 */
+        record Finding(String title, Boolean ok, String observed, String fix) {
+        }
+
+        record Decision(List<Finding> findings, List<DatabaseAccount.Statement> statements) {
+        }
+
+        /** 今の状態から、password について行うことを決める（その password での接続を試すだけで、何も変えない）。 */
+        Decision decide(DatabaseAccount account, DatabaseAccount.State state, JdbcTarget target) throws MigratorException {
             if (account.role() != rotate && account.role() != discard) {
-                return List.of();
+                return new Decision(List.of(), List.of());
             }
             String label = account.role().label();
             if (!state.exists()) {
-                evidence.check(DatabaseChecks.PRIVILEGES, label + "の password を替えられる", false, "利用者がいない", "引数を外して、先に利用者を作ってください");
-                return List.of();
+                return new Decision(List.of(new Finding(label + "の password を替えられる", false, "利用者がいない", "引数を外して、先に利用者を作ってください")),
+                        List.of());
             }
             boolean usable = usable(account, target);
             if (account.role() == rotate) {
                 if (usable) {
-                    evidence.observe(DatabaseChecks.PRIVILEGES, label + "の password", "渡された password で既に接続できる（替えない）");
-                    return List.of();
+                    return new Decision(List.of(new Finding(label + "の password", null, "渡された password で既に接続できる（替えない）", null)), List.of());
                 }
-                evidence.check(DatabaseChecks.PRIVILEGES, label + "の password を替えられる", !state.secondPassword(),
+                return new Decision(List.of(new Finding(label + "の password を替えられる", !state.secondPassword(),
                         state.secondPassword() ? "前の password がまだ使える" : "替える", "app を全て新しい password に替えたことを確かめ、先に --"
-                                + DISCARD + "=" + account.role().word() + " を実行してください（続けて替えると、今の app が接続できなくなります）");
-                return state.secondPassword() ? List.of() : List.of(account.rotate());
+                        + DISCARD + "=" + account.role().word() + " を実行してください（続けて替えると、今の app が接続できなくなります）")),
+                        state.secondPassword() ? List.of() : List.of(account.rotate()));
             }
-            evidence.check(DatabaseChecks.PRIVILEGES, label + "の、渡された password で接続できる", usable, usable ? "接続できる" : "接続できない",
-                    "新しい password を secret に入れてから実行してください");
-            return usable && state.secondPassword() ? List.of(account.discard()) : List.of();
+            return new Decision(List.of(new Finding(label + "の、渡された password で接続できる", usable, usable ? "接続できる" : "接続できない",
+                    "新しい password を secret に入れてから実行してください")), usable && state.secondPassword() ? List.of(account.discard()) : List.of());
         }
 
         /** その password で接続できるか。接続できないのが password の違いでない時（通信・DNS）は、判断せずに止める。 */

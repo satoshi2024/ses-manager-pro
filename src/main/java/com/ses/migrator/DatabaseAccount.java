@@ -65,13 +65,14 @@ record DatabaseAccount(Role role, String name, String host, Set<String> privileg
      *
      * @param otherHosts     同じ名前で、host が違う利用者の数
      * @param secondPassword 前の password も使える（{@code RETAIN CURRENT PASSWORD} の後）
+     * @param limits         この利用者だけの制限（password の期限・接続の数の上限・login の失敗での lock。無ければ空）
      * @param grants         {@code SHOW GRANTS} を読んだ結果（利用者がいなければ {@code null}）
      */
     record State(boolean exists, int otherHosts, String plugin, String tls, boolean locked, boolean expired, boolean secondPassword,
-                 DatabasePrivileges.Reading grants) {
+                 String limits, DatabasePrivileges.Reading grants) {
 
         static State absent(int otherHosts) {
-            return new State(false, otherHosts, "", "", false, false, false, null);
+            return new State(false, otherHosts, "", "", false, false, false, "", null);
         }
     }
 
@@ -101,7 +102,20 @@ record DatabaseAccount(Role role, String name, String host, Set<String> privileg
         if (state.expired()) {
             refusals.add("password の期限が切れています");
         }
+        if (!state.limits().isEmpty()) {
+            refusals.add("この利用者だけの制限が付いています（" + state.limits() + "）。後から接続できなくなるのを防ぐため、DB の管理者が ALTER USER で外して"
+                    + "ください（PASSWORD EXPIRE DEFAULT、WITH MAX_QUERIES_PER_HOUR 0 MAX_UPDATES_PER_HOUR 0 MAX_CONNECTIONS_PER_HOUR 0 "
+                    + "MAX_USER_CONNECTIONS 0、FAILED_LOGIN_ATTEMPTS 0 PASSWORD_LOCK_TIME 0）");
+        }
         refusals.addAll(state.grants().irregular());
+        if (state.grants().privileges().stream().anyMatch(name -> name.startsWith("ALL"))) {
+            // 「ALL PRIVILEGES」を外すと、要る権限まで一緒に外れて、動いている app が止まる。自動では直さず、要らない物だけを外させる
+            Set<String> unwanted = new TreeSet<>(DatabasePrivileges.SCHEMA_ALL);
+            unwanted.removeAll(privileges);
+            refusals.add("この schema への全ての権限（ALL PRIVILEGES）が付いています。app を止めずに直すには、DB の管理者が REVOKE " + DatabasePrivileges.describe(unwanted)
+                    + " ON `" + String.join("`.* と `", state.grants().forms()) + "`.* FROM <この利用者> を実行し（要らない権限だけが外れます）、この命令を実行し直して"
+                    + "ください。REVOKE ALL PRIVILEGES は使わないでください（要る権限まで外れ、app が止まります）");
+        }
         if (state.grants().forms().size() > 1) {
             refusals.add("同じ schema への権限が、下線の書き方の違う2つの形で付いています");
         }
@@ -190,6 +204,23 @@ record DatabaseAccount(Role role, String name, String host, Set<String> privileg
 
     private static boolean privateAddress(long address) {
         return address >>> 24 == 10 || address >>> 20 == (172 << 4 | 1) || address >>> 16 == (192 << 8 | 168) || address >>> 22 == (100 << 2 | 1);
+    }
+
+    /** login を許す接続元の範囲に、この address が入るか（IPv4 の address と読めなければ {@code null}）。 */
+    static Boolean contains(String cidr, String address) {
+        Matcher range = CIDR.matcher(cidr);
+        if (!range.matches() || address == null || !address.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) {
+            return null;
+        }
+        int shift = 32 - Integer.parseInt(range.group(5));
+        long network = 0;
+        long own = 0;
+        String[] octets = address.split("\\.");
+        for (int index = 0; index < 4; index++) {
+            network = network * 256 + Integer.parseInt(range.group(index + 1));
+            own = own * 256 + Integer.parseInt(octets[index]);
+        }
+        return network >>> shift == own >>> shift;
     }
 
     /** 作る利用者の password。 */

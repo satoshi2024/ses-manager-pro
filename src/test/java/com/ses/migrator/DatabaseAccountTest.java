@@ -64,7 +64,7 @@ class DatabaseAccountTest {
 
     @Test
     void 暗号化が必須でなければ必須にする() {
-        State state = new State(true, 0, "caching_sha2_password", "", false, false, false, grants(USAGE, FULL));
+        State state = new State(true, 0, "caching_sha2_password", "", false, false, false, "", grants(USAGE, FULL));
         assertThat(sql(APP.plan(state, "ses_manager_db", true))).containsExactly("ALTER USER 'ses_app'@'10.0.0.0/16' REQUIRE SSL");
     }
 
@@ -86,16 +86,34 @@ class DatabaseAccountTest {
         assertThat(sql(plan)).noneMatch(sql -> sql.startsWith("REVOKE ALL") || sql.contains("ON *.*") || sql.contains("DROP USER"));
     }
 
+    /** {@code ALL PRIVILEGES} を REVOKE すると、要る権限まで外れて動いている app が止まる。何を外せばよいかを案内して拒む。 */
+    @Test
+    void 全ての権限が付いていれば直さずに外す物を案内する() {
+        for (DatabaseAccount account : List.of(APP, MIGRATOR)) {
+            for (String form : List.of("ses\\_manager\\_db", "ses_manager_db")) {
+                Plan plan = account.plan(existing(USAGE, "GRANT ALL PRIVILEGES ON `" + form + "`.* TO `ses_app`@`10.0.0.0/16`"), "ses_manager_db", true);
+                assertThat(plan.refusals()).singleElement().satisfies(refusal -> {
+                    assertThat(refusal).contains("ALL PRIVILEGES").contains(" ON `" + form + "`.* FROM").contains("REVOKE ALL PRIVILEGES は使わないで");
+                    String revoke = refusal.substring(refusal.indexOf("REVOKE ") + 7, refusal.indexOf(" ON `"));
+                    Set<String> left = new java.util.TreeSet<>(DatabasePrivileges.SCHEMA_ALL);
+                    Set.of(revoke.split(", ")).forEach(name -> assertThat(left.remove(name)).as("付いている権限だけを外す: %s", name).isTrue());
+                    assertThat(left).as("案内のとおりに外すと、決めた権限がちょうど残る").isEqualTo(new java.util.TreeSet<>(account.privileges()));
+                });
+            }
+        }
+    }
+
     @Test
     void 利用者の形が期待と違えば直さずに拒む() {
         DatabasePrivileges.Reading grants = grants(USAGE, FULL);
-        for (State state : List.of(new State(true, 0, "mysql_native_password", "ANY", false, false, false, grants),
-                new State(true, 0, "caching_sha2_password", "X509", false, false, false, grants),
-                new State(true, 0, "caching_sha2_password", "ANY", true, false, false, grants),
-                new State(true, 0, "caching_sha2_password", "ANY", false, true, false, grants),
-                new State(true, 1, "caching_sha2_password", "ANY", false, false, false, grants),
-                new State(true, 0, "caching_sha2_password", "ANY", false, false, false, grants(FULL)),
-                new State(true, 0, "caching_sha2_password", "ANY", false, false, false, grants(USAGE, FULL, FULL.replace("\\_", "_"))),
+        for (State state : List.of(new State(true, 0, "mysql_native_password", "ANY", false, false, false, "", grants),
+                new State(true, 0, "caching_sha2_password", "X509", false, false, false, "", grants),
+                new State(true, 0, "caching_sha2_password", "ANY", true, false, false, "", grants),
+                new State(true, 0, "caching_sha2_password", "ANY", false, true, false, "", grants),
+                new State(true, 1, "caching_sha2_password", "ANY", false, false, false, "", grants),
+                new State(true, 0, "caching_sha2_password", "ANY", false, false, false, "password の期限 90 日", grants),
+                new State(true, 0, "caching_sha2_password", "ANY", false, false, false, "", grants(FULL)),
+                new State(true, 0, "caching_sha2_password", "ANY", false, false, false, "", grants(USAGE, FULL, FULL.replace("\\_", "_"))),
                 State.absent(1))) {
             assertThat(APP.plan(state, "ses_manager_db", true).refusals()).as(state.toString()).isNotEmpty();
         }
@@ -105,7 +123,7 @@ class DatabaseAccountTest {
     @Test
     void 利用者を削除せずpasswordを替えない() {
         for (State state : List.of(existing(USAGE, FULL), existing(USAGE), existing(USAGE, FULL.replace("SELECT", "SELECT, DROP")),
-                new State(true, 0, "caching_sha2_password", "", false, false, true, grants(USAGE)))) {
+                new State(true, 0, "caching_sha2_password", "", false, false, true, "", grants(USAGE)))) {
             for (String sql : sql(APP.plan(state, "ses_manager_db", true))) {
                 assertThat(sql).doesNotContain("DROP USER").doesNotContain("RENAME").doesNotContain("IDENTIFIED").doesNotContain(PASSWORD)
                         .doesNotContain("PASSWORD").doesNotContain("REVOKE ALL");
@@ -138,6 +156,19 @@ class DatabaseAccountTest {
                 failure -> assertThat(failure.exit()).isEqualTo(MigratorExit.USAGE)).hasMessageNotContaining("OR '1");
     }
 
+    @Test
+    void 接続元が範囲に入るかを確かめる() {
+        assertThat(DatabaseAccount.contains("10.0.0.0/16", "10.0.255.255")).isTrue();
+        assertThat(DatabaseAccount.contains("10.0.0.0/16", "10.1.0.0")).isFalse();
+        assertThat(DatabaseAccount.contains("10.0.5.0/24", "10.0.4.255")).isFalse();
+        assertThat(DatabaseAccount.contains("10.0.0.5/32", "10.0.0.5")).isTrue();
+        assertThat(DatabaseAccount.contains("10.0.0.5/32", "10.0.0.4")).isFalse();
+        assertThat(DatabaseAccount.contains("192.168.128.0/17", "192.168.200.1")).isTrue();
+        for (String name : List.of("ip-10-0-1-2.ap-northeast-1.compute.internal", "localhost", "", "fd00::1")) {
+            assertThat(DatabaseAccount.contains("10.0.0.0/16", name)).as("名前では確かめられない").isNull();
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"root", "ROOT", "rdsadmin", "rds_superuser_role'", "mysql.sys", "", "1user", "a b", "a'b", "a@b", "a`b", "a-b",
             "abcdefghijklmnopqrstuvwxyz1234567"})
@@ -168,7 +199,7 @@ class DatabaseAccountTest {
     }
 
     private static State existing(String... grants) {
-        return new State(true, 0, "caching_sha2_password", "ANY", false, false, false, grants(grants));
+        return new State(true, 0, "caching_sha2_password", "ANY", false, false, false, "", grants(grants));
     }
 
     private static DatabasePrivileges.Reading grants(String... lines) {
