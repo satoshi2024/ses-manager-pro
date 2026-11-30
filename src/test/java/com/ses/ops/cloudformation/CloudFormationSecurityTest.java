@@ -251,6 +251,7 @@ class CloudFormationSecurityTest {
         assertThat(condition(role.get("WriteUploads"), "StringEquals")).isEqualTo(Map.of("elasticfilesystem:AccessPointArn", uploads));
         assertThat(role.get("DenyWriteOutsideUploads")).containsEntry("Effect", "Deny");
         assertThat(condition(role.get("DenyWriteOutsideUploads"), "StringNotEquals")).isEqualTo(Map.of("elasticfilesystem:AccessPointArn", uploads));
+        assertThat(data.template().text()).contains("指定した時だけ信頼文書を書く担当者の端末だけ");
         // task role に他の権限は無い
         assertThat(data.template().properties("AppTaskRole")).doesNotContainKeys("Policies", "ManagedPolicyArns");
         for (String id : data.template().ofType("AWS::IAM::Policy")) {
@@ -873,6 +874,9 @@ class CloudFormationSecurityTest {
             assertThat(transformation).as(id).containsEntry("MetricNamespace", "SES/ses-prod-app").containsEntry("MetricValue", "1");
             assertThat(running.properties(id)).as(id).containsEntry("LogGroupName", "/ecs/ses-prod-data/app");
         }
+        // 不健康の判定の後、ECS がすぐ task を止めるため、続くのを待つと鳴らない
+        assertThat(running.properties("UnhealthyAlarm")).containsEntry("EvaluationPeriods", 1);
+        assertThat(String.valueOf(running.properties("OutOfMemoryRule").get("Description"))).startsWith("The application container");
         // 初回の準備の間は、その間に出て当然の語で鳴らさない
         assertThat(CfnFixtures.app(bootstrap()).properties("BootstrapAlarm")).containsEntry("ActionsEnabled", false);
         assertThat(running.properties("LockConflictAlarm")).containsEntry("Threshold", 5).containsEntry("Period", 300).containsEntry("Statistic", "Sum");

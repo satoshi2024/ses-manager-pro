@@ -115,6 +115,10 @@ class CloudFormationRulesTest {
     @Test
     void 作った後に変えられないparameterは説明に書く() {
         Map<String, Object> app = CfnTemplate.load("30-app").section("Parameters");
+        Map<String, Object> data = CfnTemplate.load("10-data").section("Parameters");
+        for (String name : List.of("VpcId", "AppSubnetA", "AppSubnetB")) {
+            assertThat(String.valueOf(asMap(data.get(name)).get("Description"))).as(name).contains("作った後は変え");
+        }
         assertThat(String.valueOf(asMap(app.get("AlbScheme")).get("Description"))).contains("作った後は変えられません").doesNotContain("変えると ALB が作り直し");
     }
 

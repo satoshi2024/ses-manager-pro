@@ -229,8 +229,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-Ssl: on' https://<host>
 | parameter | 既定 | 意味 |
 |---|---|---|
 | `VpcId` | 必須 | DB と file を置く VPC。**作った後に変えない** |
-| `AppSubnetA` | 必須 | app を動かす subnet（EFS の口もここに作る）。30-app も同じ物でなければ作れない |
-| `AppSubnetB` | 必須 | 同じ。別の AZ |
+| `AppSubnetA` | 必須 | app を動かす subnet（EFS の口もここに作る）。30-app も同じ物でなければ作れない。**作った後に変えない**（30-app がある間は失敗する） |
+| `AppSubnetB` | 必須 | 同じ。別の AZ。**作った後に変えない** |
 | `DbSubnetA` | 必須 | DB を置く subnet |
 | `DbSubnetB` | 必須 | 同じ。別の AZ |
 | `DbInstanceClass` | `db.m7g.large` | DB の大きさ。後から変えられる（短く止まる） |
@@ -500,7 +500,8 @@ aws cloudformation set-stack-policy --stack-name <20-registry の名前> --stack
 
 ## 8. 警報の一覧
 
-警報の名前は `<30-app の名前>-A01-…` の形です。`DesiredCount` が 0 の間、A13〜A18 は通知しません。
+警報の名前は `<30-app の名前>-A01-…` の形です。`DesiredCount` が 0 の間、A13〜A18 は通知しません。0 から 1 にする更新で起動に失敗した時に
+届くのは A09・A16・A27 です（A17・A18 は、起動が成功した後に有効になります）。
 
 | 番号 | 意味 | まず見る所 |
 |---|---|---|
@@ -518,7 +519,7 @@ aws cloudformation set-stack-policy --stack-name <20-registry の名前> --stack
 | A12 | ClamAV の署名の取得・起動の警告が続く | app の log の `[ses-clamav] WARN`。その間、受け取った file は検査を待つ |
 | A13 | 入口（ALB）の 5xx が多い | app が動いているか（A15〜A17） |
 | A14 | app の 5xx が多い | app の log |
-| A15 | app の状態の判定が不健康（5 分ほど続いた） | app の log・DB の状態。DB の切替えなら自動で戻る |
+| A15 | app の状態の判定が不健康になった（300 秒ほど応答しない。この後 ECS が app を止めて作り直す） | app の log・DB の状態 |
 | A16 | 健康な app が無い | ECS の service の event |
 | A17 | 動いている task が無い | ECS の service の event（image・秘密の値・起動の失敗） |
 | A18 | task 全体の memory が 90% を超えた（container 1 つの不足は A10・A31） | `TaskSize` を `Large` にする |
@@ -534,7 +535,7 @@ aws cloudformation set-stack-policy --stack-name <20-registry の名前> --stack
 | A28 | 証明書の期限まで 30 日を切った | ACM の画面（自動の更新が止まっていないか） |
 | A29 | 追加の機能の状態を読み直す処理の失敗が続いている（5 分に 3 回以上） | DB の状態 |
 | A30 | 緊急の総スイッチで、開いている追加の機能を全て閉じた（総スイッチを `false` にしている間は通知しない） | 総スイッチを変えた覚えが無ければ、`FeatureEnablementAllowed` と変更の履歴 |
-| A31 | container が memory の不足で止められた | `TaskSize` を `Large` にする。続くなら製品の提供元へ |
+| A31 | app の container が memory の不足で止められた（ClamAV は含まない。ClamAV は同じ task の中で起こし直され、A12 で分かる） | `TaskSize` を `Large` にする。続くなら製品の提供元へ |
 
 このほか、DB の event（切替え・停止・保守・復旧・容量）も同じ宛先に届きます。A01〜A12 と A29・A30 は、log に出る固定の語で数えます。
 追加の機能を閉じた理由の内、取引先との連携の起動の失敗などの一部は警報になりません。画面「機能の開放」も定期に確かめてください。

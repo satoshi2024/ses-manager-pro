@@ -67,10 +67,10 @@ Parameters:
     Description: DB と file を置く VPC。作った後は変えないでください。
   AppSubnetA:
     Type: AWS::EC2::Subnet::Id
-    Description: app を動かす subnet。30-app と同じ物を選びます。
+    Description: app を動かす subnet。30-app も同じ物を選びます。作った後は変えません（30-app がある間は、変えると更新に失敗します）。
   AppSubnetB:
     Type: AWS::EC2::Subnet::Id
-    Description: app を動かす subnet。AppSubnetA と別の AZ の物を選びます。
+    Description: app を動かす subnet。AppSubnetA と別の AZ の物を選びます。作った後は変えません（30-app がある間は、変えると更新に失敗します）。
   DbSubnetA:
     Type: AWS::EC2::Subnet::Id
     Description: DB を置く subnet。外へ出る経路の無い subnet を選びます。
@@ -463,7 +463,7 @@ Resources:
           Value: !Sub ${AWS::StackName}-files
       # 許可（Allow）は書かない。mount できるのは、IAM で EFS の client の権限を許された主体だけになる（匿名の mount は拒まれる）。
       # 同じ account の中で EFS の全ての権限を持つ管理者までは、この policy では止まらない。届くのは、EFS の security group が許す app の
-      # task だけである。
+      # task と、指定した時だけ信頼文書を書く担当者の端末だけである。
       FileSystemPolicy:
         Version: '2012-10-17'
         Statement:

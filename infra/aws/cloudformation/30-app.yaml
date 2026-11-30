@@ -2441,7 +2441,8 @@ Resources:
           Value: !GetAtt TargetGroup.TargetGroupFullName
       Statistic: Maximum
       Period: 60
-      EvaluationPeriods: 5
+      # 不健康と判定された task は ECS がすぐ止めるため、続くのを待たずに 1 回で知らせる
+      EvaluationPeriods: 1
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
@@ -2734,12 +2735,13 @@ Resources:
         - Id: topic
           Arn: !Ref AlarmTopic
 
-  # ---- container の memory の不足（A18 は task 全体の memory なので、container 1 つの不足は見えない） ----
+  # ---- app の container の memory の不足（A18 は task 全体の memory なので、container 1 つの不足は見えない） ----
+  # ClamAV は止まっても同じ task の中で起こし直されるため、task の停止の event が出ず、ここには出ない（A12 で分かる）
   OutOfMemoryRule:
     Type: AWS::Events::Rule
     DependsOn: AlarmTopicPolicy
     Properties:
-      Description: A container ran out of memory (A31 in the alarm table of the README)
+      Description: The application container ran out of memory (A31 in the alarm table of the README)
       EventPattern:
         source:
           - aws.ecs
