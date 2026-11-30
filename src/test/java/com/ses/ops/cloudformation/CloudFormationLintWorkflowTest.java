@@ -1,0 +1,130 @@
+package com.ses.ops.cloudformation;
+
+import org.junit.jupiter.api.Test;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import static com.ses.ops.cloudformation.CfnTemplate.asList;
+import static com.ses.ops.cloudformation.CfnTemplate.asMap;
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * CI の job {@code cfn-lint} の形を守る（静的な検査。道具は動かさない）: 入れる道具の版と hash が全て固定されていること、失敗を見逃す書き方が
+ * 無いこと、外す規則が理由の comment と一緒に command にだけ書かれていること。
+ */
+class CloudFormationLintWorkflowTest {
+
+    private static final Path WORKFLOW = Path.of(".github", "workflows", "ci.yml");
+    private static final Path REQUIREMENTS = Path.of("scripts", "release", "cfn-lint-requirements.txt");
+    private static final Pattern PINNED = Pattern.compile("([a-z0-9]+(?:-[a-z0-9]+)*)==[0-9]+(\\.[0-9]+)+ --hash=sha256:[0-9a-f]{64}");
+    private static final String INSTALL = "python -m pip install --require-hashes --only-binary :all: --no-deps -r scripts/release/cfn-lint-requirements.txt";
+    private static final String OPTIONS = "options=(--regions ap-northeast-1 --non-zero-exit-code informational)";
+    private static final String LINT = "cfn-lint \"${options[@]}\" -- infra/aws/cloudformation/*.yaml";
+    /** 規則を 1 つだけ外す。分類の全て（{@code -i W} など）は外せない。 */
+    private static final Pattern IGNORE = Pattern.compile("options\\+=\\(-i [EWI][0-9]{4}\\)");
+
+    @Test
+    void 入れる道具は全て版とhashを固定し先頭に更新の手順を書く() throws IOException {
+        List<String> lines = Files.readAllLines(REQUIREMENTS, StandardCharsets.UTF_8);
+        List<String> header = lines.stream().takeWhile(line -> line.startsWith("#")).toList();
+        List<String> pinned = lines.subList(header.size(), lines.size());
+
+        assertThat(String.join("\n", header)).contains("更新の手順", "公開から 2 週間以上たった版", "PyPI が公表する値", "製品には入らない");
+        // 固定の行のほか（別の入手元・別の file・hash の無い行・範囲の指定・空行）は 1 行も書かない
+        assertThat(pinned).isNotEmpty().allMatch(line -> PINNED.matcher(line).matches());
+        List<String> names = pinned.stream().map(line -> line.substring(0, line.indexOf("=="))).toList();
+        assertThat(names).doesNotHaveDuplicates().isSorted().contains("cfn-lint");
+    }
+
+    @Test
+    void jobは固定した道具だけを入れ失敗を見逃さない() throws IOException {
+        Map<String, Object> job = asMap(jobs().get("cfn-lint"));
+
+        assertThat(job.keySet()).containsExactlyInAnyOrder("name", "runs-on", "timeout-minutes", "permissions", "steps");
+        assertThat(job).containsEntry("runs-on", "ubuntu-latest").containsEntry("timeout-minutes", 10)
+                .containsEntry("permissions", Map.of("contents", "read"));
+        List<Map<String, Object>> steps = asList(job.get("steps")).stream().map(CfnTemplate::asMap).toList();
+        // step に書けるのはこれだけ（if・continue-on-error・env・shell・working-directory を書かない）
+        assertThat(steps).allMatch(step -> Set.of("name", "uses", "with", "run").containsAll(step.keySet()));
+        assertThat(steps).hasSize(5);
+        assertThat(steps.get(0)).containsEntry("uses", "actions/checkout@v4").doesNotContainKey("with");
+        assertThat(steps.get(1)).containsEntry("uses", "actions/setup-python@v5").containsEntry("with", Map.of("python-version", "3.12"));
+        assertThat(steps.get(2)).containsEntry("run", INSTALL);
+        assertThat(steps.get(3)).containsEntry("run", "cfn-lint --version");
+        assertThat(problems(String.valueOf(steps.get(4).get("run")))).isEmpty();
+    }
+
+    @Test
+    void 外す規則は理由のcommentと一緒に1つずつだけ書ける() {
+        assertThat(problems(OPTIONS + "\n# 理由\noptions+=(-i W3005)\n# 別の理由\noptions+=(-i E3012)\n" + LINT + "\n")).isEmpty();
+        for (String body : List.of("options+=(-i W3005)\n", "# \noptions+=(-i W3005)\n", "# 理由\noptions+=(-i W)\n", "# 理由\noptions+=(-i W3005 E3012)\n",
+                "# 理由\noptions+=(-i W3005)\noptions+=(-i E3012)\n", "# 理由\noptions+=(--non-zero-exit-code none)\n", "set +e\n",
+                "# 理由だけ\n")) {
+            assertThat(problems(OPTIONS + "\n" + body + LINT + "\n")).as(body).isNotEmpty();
+        }
+        assertThat(problems(OPTIONS + "\n" + LINT + " || true\n")).isNotEmpty();
+        assertThat(problems(OPTIONS.replace("informational", "error") + "\n" + LINT + "\n")).isNotEmpty();
+    }
+
+    @Test
+    void 規則を外す指定をtemplateにも設定fileにも書かない() throws IOException {
+        for (CfnTemplate template : CloudFormationTemplateTest.templates()) {
+            assertThat(template.text()).as(template.name()).doesNotContain("cfn-lint");
+        }
+        try (Stream<Path> files = Files.list(Path.of("."))) {
+            assertThat(files.map(path -> path.getFileName().toString()).filter(name -> name.startsWith(".cfnlintrc"))).isEmpty();
+        }
+        // 検査の対象（*.yaml）に入らない template を置かない
+        try (Stream<Path> files = Files.walk(Path.of("infra", "aws"))) {
+            assertThat(files.filter(Files::isRegularFile).map(path -> path.getFileName().toString()))
+                    .containsExactlyInAnyOrder("00-network.yaml", "10-data.yaml", "20-registry.yaml", "30-app.yaml",
+                            "stack-policy-10-data.json", "stack-policy-20-registry.json", "README.md");
+        }
+    }
+
+    @Test
+    void 展開したtask_definitionのartifactはやり直しで置き換わる() throws IOException {
+        List<Map<String, Object>> uploads = asList(asMap(jobs().get("fast-test")).get("steps")).stream().map(CfnTemplate::asMap)
+                .filter(step -> String.valueOf(step.get("uses")).startsWith("actions/upload-artifact@")
+                        && "cfn-rendered".equals(asMap(step.get("with")).get("name"))).toList();
+
+        assertThat(uploads).hasSize(1);
+        assertThat(asMap(uploads.get(0).get("with"))).containsEntry("overwrite", true).containsEntry("if-no-files-found", "error");
+    }
+
+    /** lint の step の中身が、決めた形（指定 → 理由の comment と外す規則の組が 0 個以上 → 実行）から外れている所。 */
+    private static List<String> problems(String script) {
+        List<String> lines = script.strip().lines().map(String::strip).toList();
+        List<String> found = new ArrayList<>();
+        if (!lines.get(0).equals(OPTIONS)) {
+            found.add(lines.get(0));
+        }
+        if (!lines.get(lines.size() - 1).equals(LINT)) {
+            found.add(lines.get(lines.size() - 1));
+        }
+        for (int i = 1; i < lines.size() - 1; i += 2) {
+            boolean reason = lines.get(i).matches("# \\S.*");
+            if (!reason || i + 1 >= lines.size() - 1 || !IGNORE.matcher(lines.get(i + 1)).matches()) {
+                found.add(lines.get(i));
+            }
+        }
+        return found;
+    }
+
+    private static Map<String, Object> jobs() throws IOException {
+        Object root = new Yaml(new SafeConstructor(new LoaderOptions())).load(Files.readString(WORKFLOW, StandardCharsets.UTF_8));
+        return asMap(asMap(root).get("jobs"));
+    }
+}

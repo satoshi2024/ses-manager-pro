@@ -107,7 +107,7 @@ Parameters:
   DataStackName:
     Type: String
     # 鍵（AppStackLockParameter）の名前は、aws・ssm で始められない
-    AllowedPattern: ^(?!(?i)(aws|ssm))[a-zA-Z][a-zA-Z0-9-]{0,127}$
+    AllowedPattern: ^(?!(?i:aws|ssm))[a-zA-Z][a-zA-Z0-9-]{0,127}$
     ConstraintDescription: stack の名前を書いてください（aws・ssm で始まる名前は使えません）。
     Description: 10-data を作った時の stack の名前（例 ses-prod-data）。1 つの 10-data に作れる 30-app は 1 つだけです。作った後は変えません。
   RegistryStackName:
@@ -202,7 +202,7 @@ Parameters:
   MetricsScraperUsername:
     Type: String
     Default: metrics-scraper
-    AllowedPattern: ^(?!(?i)admin$)[A-Za-z0-9._-]{1,64}$
+    AllowedPattern: ^(?!(?i:admin)$)[A-Za-z0-9._-]{1,64}$
     ConstraintDescription: 英数字と . _ - の 1〜64 文字で、admin 以外を書いてください。
     Description: 計測値を読む機械用の利用者名。admin と緊急用の管理者の名前は使えません。
 
@@ -246,7 +246,7 @@ Parameters:
   BreakGlassUsernames:
     Type: String
     Default: ''
-    AllowedPattern: ^$|^(?!([A-Za-z0-9._-]+),(?i)\1$)[A-Za-z0-9._-]+,[A-Za-z0-9._-]+$
+    AllowedPattern: ^$|^(?!([A-Za-z0-9._-]+),(?i:\1)$)[A-Za-z0-9._-]+,[A-Za-z0-9._-]+$
     ConstraintDescription: 別々の利用者名をちょうど 2 つ、空白を入れずに comma で区切って書くか、空のままにしてください。
     Description: Steady の時だけ。single sign-on が使えない時に使う、緊急用の管理者の利用者名 2 つ（例 emergency1,emergency2）。
   SchedulerEnabled:
@@ -293,7 +293,7 @@ Parameters:
   OidcAcceptedMfaAmr:
     Type: String
     Default: ''
-    AllowedPattern: ^$|^(?!(.*,)?(?i)(pwd|pin|kba|user|rba|geo|wia)(,|$))[A-Za-z0-9:/._-]+(,[A-Za-z0-9:/._-]+)*$
+    AllowedPattern: ^$|^(?!(.*,)?(?i:pwd|pin|kba|user|rba|geo|wia)(,|$))[A-Za-z0-9:/._-]+(,[A-Za-z0-9:/._-]+)*$
     ConstraintDescription: 値を空白を入れずに comma で区切って書いてください。多要素を意味しない値（pwd・pin・kba・user・rba・geo・wia）は使えません。
     Description: IdP が二段階認証の時だけ返す amr の値。空なら既定（mfa,otp,fido,fido2）。IdP の値を確かめて、違う時だけ書きます。
   OidcAcceptedMfaAcr:
@@ -353,7 +353,7 @@ Parameters:
   ClamavPrivateMirror:
     Type: String
     Default: ''
-    AllowedPattern: ^$|^(?!(?i).*\.clamav\.net)(https://)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$
+    AllowedPattern: ^$|^(?!(?i:.*\.clamav\.net))(https://)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$
     ConstraintDescription: 社内の mirror の host 名を書くか、空のままにしてください（公式の配布元 *.clamav.net は書けません）。
     Description: 社内の署名の mirror（443 番）。空なら公式の配布元から取ります。
   ClamavProxyServer:

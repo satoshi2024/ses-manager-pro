@@ -354,3 +354,34 @@ jobs:
         run: |
           ./scripts/release/validate-rendered-task-definitions.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  # ENT-AWS-P5c: 企業へ納品する CloudFormation（infra/aws/cloudformation）を、AWS の公開の schema（道具に同梱）で検査する。AWS には接続しない。
+  # 入れる道具は版と SHA-256 を固定し、ここに書いた物のほかは入れない（scripts/release/cfn-lint-requirements.txt）。
+  # この形は CloudFormationLintWorkflowTest が守る。
+  cfn-lint:
+    name: CloudFormation lint (cfn-lint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install cfn-lint (pinned versions and hashes)
+        run: 'python -m pip install --require-hashes --only-binary :all: --no-deps -r scripts/release/cfn-lint-requirements.txt'
+
+      - name: Show the version
+        run: cfn-lint --version
+
+      # 情報（informational）の指摘も失敗にする。外す規則は template の Metadata には書かず、下に 1 行に 1 つ、すぐ上の行に理由の comment を
+      # 付けて「options+=(-i W0000)」の形で足す。今は無い。
+      - name: Lint the templates
+        run: |
+          options=(--regions ap-northeast-1 --non-zero-exit-code informational)
+          cfn-lint "${options[@]}" -- infra/aws/cloudformation/*.yaml
