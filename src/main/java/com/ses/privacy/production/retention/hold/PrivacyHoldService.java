@@ -45,15 +45,15 @@ import java.util.regex.Pattern;
  * <p>開始の手順:
  * <ol>
  *   <li>入口で {@link PrivacyAccessGuard}（OFF は404、{@code privacy.hold.manage} が無ければ403）。</li>
- *   <li>D-05・{@code privacy.hold.allowed-target-types}・{@code privacy.clock.max-skew}（{@link PrivacyHoldDecisions}）。
+ *   <li>{@code privacy.hold.allowed-target-types}・{@code privacy.clock.max-skew}（{@link PrivacyHoldDecisions}）。
  *       欠ければ 409 {@code error.privacy.decisionUnknown}。対象種別が許可外なら 409。</li>
  *   <li>要求の検査（400）、Journal の可用性（profile に関係なく起動時検査が {@code AVAILABLE} でなければ 503）、
  *       SUBJECT hold では帰属できない element ごとの選択（既定値なし。欠ければ 400）。</li>
  *   <li>独立 transaction で追随位置の行を作る／lock し、同じ対象の ACTIVE な hold が無いこと・{@code DATA_ELEMENT_HOLD} を
  *       選んだ element に ACTIVE な DATA_ELEMENT hold があることを確かめ、pending を CAS で記録し、required 監査（開始要求・
  *       element ごとの選択）を書いて commit する。CAS が0件なら 409 {@code error.privacy.holdStartInProgress}。</li>
- *   <li>Journal に HOLD_STARTED を append する（command の {@code request_hash} が対象・理由 hash・ticket・開始者・D-05・選択を
- *       束縛する）。ACK 不明なら {@code pending_since} を CAS で進めてから同じ command で1回だけ再送し（CAS が0件なら再送しない）、
+ *   <li>Journal に HOLD_STARTED を append する（command の {@code request_hash} が対象・理由 hash・ticket・開始者・選択を
+ *       束縛する。{@link #requestHash}）。ACK 不明なら {@code pending_since} を CAS で進めてから同じ command で1回だけ再送し（CAS が0件なら再送しない）、
  *       なお不明なら pending を残して 503（reconciler に任せる）。revision の競合は、held なら
  *       {@code error.privacy.holdAlreadyActive}、それ以外は {@code error.privacy.holdStartInProgress}（再試行）の 409。</li>
  *   <li>ACK 後に chain を検証し、別の独立 transaction で projection を書き、追随位置を進め、pending を消す（{@link PrivacyHoldProjector}）。</li>
@@ -69,7 +69,7 @@ public class PrivacyHoldService {
     static final String MANAGE_ACTION = "privacy.hold.manage";
     /**
      * reconciler が Journal から復元した行の理由コード・ticket の印（Journal には request hash しか無く、元の値を復元できないため）。
-     * 開始時の理由コード・ticket・D-05 の決定ID・選択は、hold ID で開始要求の監査（{@code START_REQUESTED}・{@code START_REASON}・
+     * 開始時の理由コード・ticket・選択は、hold ID で開始要求の監査（{@code START_REQUESTED}・{@code START_REASON}・
      * {@code CHOICE}）から引ける。理由本文とその hash は監査に残さないため、復元した行の理由 hash は再現できない。
      */
     static final String RECONCILED = "RECONCILED";
@@ -77,7 +77,11 @@ public class PrivacyHoldService {
     static final int MAX_REASON_TEXT_LENGTH = 2000;
     private static final Pattern REASON_CODE = Pattern.compile("[A-Z][A-Z0-9_]{1,49}");
     private static final Pattern TICKET_REF = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:#/-]{0,99}");
-    private static final String REQUEST_DOMAIN = "NF07-HOLD-REQUEST-V1";
+    /**
+     * 開始の command の {@code request_hash} の版。V1（決定の ID を束縛していた）の event は Journal にそのまま残り、読取り・chain の検証・
+     * 追い付きはどれも {@code request_hash} を作り直さないため、V1 と V2 の event が混ざっても変わらない（ENT-FE-C3）。
+     */
+    static final String REQUEST_DOMAIN = "NF07-HOLD-REQUEST-V2";
     /** 画面の日時表示（JST。他の画面と同じ。Review P3-11）。 */
     private static final java.time.format.DateTimeFormatter DISPLAY_TIME =
             java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(PrivacyHoldProjectionStore.ZONE);
@@ -100,7 +104,6 @@ public class PrivacyHoldService {
     private final Clock clock;
     private final Supplier<Actor> actorSource;
     private final BooleanSupplier releaseOpen;
-    private final BooleanSupplier startSignOffsValid;
 
     PrivacyHoldService(PrivacyAccessGuard accessGuard, OidcSecurityProperties oidcProperties,
                        PrivacyHoldDecisions decisions, PrivacyHoldJournal journal, PrivacyHoldProjectionStore store,
@@ -118,20 +121,6 @@ public class PrivacyHoldService {
                        HoldSubjectResolver resolver, PrivacyHoldGate gate, PrivacyHoldProjector projector,
                        PrivacyHoldAudit audit, TransactionTemplate requiresNew, Clock clock, Supplier<Actor> actorSource,
                        BooleanSupplier releaseOpen) {
-        this(accessGuard, oidcProperties, decisions, journal, store, resolver, gate, projector, audit, requiresNew, clock,
-                actorSource, releaseOpen, () -> true);
-    }
-
-    /**
-     * @param startSignOffsValid 副入口「hold 開始」の署名（{@code NF07_D05}・{@code NF07_D05_OWNER_ACCEPTANCE}）が有効か（DB の
-     *                           開放状態で管理する間だけ判定する。判定できなければ false を返すこと。review rb-fe-c P2-1）
-     */
-    PrivacyHoldService(PrivacyAccessGuard accessGuard, OidcSecurityProperties oidcProperties,
-                       PrivacyHoldDecisions decisions, PrivacyHoldJournal journal, PrivacyHoldProjectionStore store,
-                       HoldSubjectResolver resolver, PrivacyHoldGate gate, PrivacyHoldProjector projector,
-                       PrivacyHoldAudit audit, TransactionTemplate requiresNew, Clock clock, Supplier<Actor> actorSource,
-                       BooleanSupplier releaseOpen, BooleanSupplier startSignOffsValid) {
-        this.startSignOffsValid = startSignOffsValid == null ? () -> false : startSignOffsValid;
         this.releaseOpen = releaseOpen == null ? () -> false : releaseOpen;
         this.accessGuard = Objects.requireNonNull(accessGuard, "accessGuard");
         this.oidcProperties = oidcProperties;
@@ -198,9 +187,6 @@ public class PrivacyHoldService {
             unattributable.add(new PrivacyHoldOverview.ElementEntry(elementId, count, heldElements.contains(elementId)));
         }
         List<String> missing = new ArrayList<>(readiness.missing());
-        if (!startSignOffsValidQuietly()) {
-            missing.add("subgateSignOffs");
-        }
         if (availability != PrivacyHoldJournal.Availability.AVAILABLE
                 || journal.appendAvailability() != PrivacyHoldJournal.Availability.AVAILABLE) {
             missing.add("journal");
@@ -218,14 +204,6 @@ public class PrivacyHoldService {
                 related, holdable, releaseOpenQuietly(), tenantId,
                 viewer.userId() == null || viewer.userId() <= 0 ? null
                         : PrivacyHoldReleaseService.REQUESTER_PREFIX + viewer.userId());
-    }
-
-    private boolean startSignOffsValidQuietly() {
-        try {
-            return startSignOffsValid.getAsBoolean();
-        } catch (RuntimeException e) {
-            return false;
-        }
     }
 
     private boolean releaseOpenQuietly() {
@@ -248,8 +226,7 @@ public class PrivacyHoldService {
             throw BusinessException.of(403, "error.accessDenied");
         }
         PrivacyHoldDecisions.Readiness readiness = decisions.evaluate();
-        if (!readiness.ready() || !startSignOffsValidQuietly()) {
-            // D-05 と副入口の署名（D-05・D-05 owner の受理）の取消し・失効は副入口だけを閉じる（review rb-fe-c P2-1）
+        if (!readiness.ready()) {
             throw BusinessException.of(409, "error.privacy.decisionUnknown");
         }
         if (request == null) {
@@ -301,12 +278,12 @@ public class PrivacyHoldService {
         if (head.held()) {
             throw BusinessException.of(409, "error.privacy.holdAlreadyActive");
         }
-        String requestHash = requestHash(tenantId, ids.holdId(), type, validated, actor.userId(), requestedAt,
-                readiness.d05DecisionId(), choices);
+        // 決定の ID の位置は残し、値は常に null（束縛する決定を持たない。ENT-FE-C3）
+        String requestHash = requestHash(tenantId, ids.holdId(), type, validated, actor.userId(), requestedAt, null, choices);
         JournalCommand command = JournalCommand.create(ids.commandId(), partition, head.revision(),
                 PrivacyJournalPort.CommandType.HOLD_STARTED, ids.holdId(), null, requestHash, null, 0, null);
 
-        reservePending(tenantId, ids, type, validated, choices, requestHash, requestedAt, readiness.d05DecisionId(), actor);
+        reservePending(tenantId, ids, type, validated, choices, requestHash, requestedAt, actor);
 
         JournalAck ack;
         try {
@@ -358,7 +335,7 @@ public class PrivacyHoldService {
 
     private void reservePending(String tenantId, PrivacyHoldPartitions.Ids ids, PrivacyHoldTargetType type,
                                 Validated validated, Map<String, PrivacyHoldChoice> choices, String requestHash,
-                                Instant requestedAt, String d05DecisionId, Actor actor) {
+                                Instant requestedAt, Actor actor) {
         String journalId = journal.journalId();
         try {
             requiresNew.executeWithoutResult(status -> {
@@ -382,7 +359,7 @@ public class PrivacyHoldService {
                 audit.record(actor.username(), PrivacyHoldAudit.START_REQUESTED, PrivacyHoldAudit.fields(
                         "hold", ids.holdId(), "target", type.name(),
                         "element", type == PrivacyHoldTargetType.DATA_ELEMENT ? validated.target() : null,
-                        "d05", d05DecisionId, "request", requestHash.substring(0, 16),
+                        "request", requestHash.substring(0, 16),
                         "choices", Integer.toString(choices.size())), 202, true);
                 // 理由コードと ticket は別の行にする（1行の上限 500 文字に収めるため）。理由本文と理由 hash は監査に残さない
                 audit.record(actor.username(), PrivacyHoldAudit.START_REASON, PrivacyHoldAudit.fields(
@@ -573,9 +550,12 @@ public class PrivacyHoldService {
         return choices;
     }
 
-    /** HOLD_STARTED command の request hash（対象・理由 hash・ticket・開始者・開始日時・D-05・選択を束縛する）。 */
+    /**
+     * HOLD_STARTED command の request hash（対象・理由 hash・ticket・開始者・開始日時・選択を束縛する）。項目の順と符号化は V1 と同じで、
+     * 決定の ID の位置（{@code decisionId}）も残す（V2 では値を持たない）。
+     */
     static String requestHash(String tenantId, String holdId, PrivacyHoldTargetType type, Validated validated,
-                              long requestedBy, Instant requestedAt, String d05DecisionId,
+                              long requestedBy, Instant requestedAt, String decisionId,
                               Map<String, PrivacyHoldChoice> choices) {
         StringBuilder canonical = new StringBuilder();
         field(canonical, REQUEST_DOMAIN);
@@ -588,7 +568,7 @@ public class PrivacyHoldService {
         field(canonical, validated.ticketRef());
         field(canonical, Long.toString(requestedBy));
         field(canonical, requestedAt.toString());
-        field(canonical, d05DecisionId);
+        field(canonical, decisionId);
         field(canonical, Integer.toString(choices.size()));
         for (Map.Entry<String, PrivacyHoldChoice> choice : new TreeMap<>(choices).entrySet()) {
             field(canonical, choice.getKey());

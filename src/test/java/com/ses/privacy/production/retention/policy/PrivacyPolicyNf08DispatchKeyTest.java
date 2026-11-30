@@ -16,7 +16,6 @@ import com.ses.privacy.foundation.RevocationStatus;
 import com.ses.privacy.foundation.RevocationStatusProvider;
 import com.ses.privacy.foundation.TrustedAuthority;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalProperties;
 import com.ses.service.AuditLogService;
 import com.ses.service.ai.AiExternalSendApproval;
 import com.ses.service.ai.AiExternalSendApprovalFixtures;
@@ -98,16 +97,12 @@ class PrivacyPolicyNf08DispatchKeyTest {
                 Set.of("PRODUCTION"), Set.of(AiExternalSendPrivacyPolicyCheck.ACTION), Set.of("gemini-adapter"),
                 NOW.minus(Duration.ofDays(7)), NOW.plus(Duration.ofDays(365)));
         registry = () -> Map.of(AUTHORITY + ":" + KEY_ID, anchor);
-        PrivacyApprovalProperties approval = new PrivacyApprovalProperties();
-        decision(approval.getD01(), "D01-NF07-TEST-001");
-        decision(approval.getD02(), "D02-NF07-TEST-001");
-        decision(approval.getD03(), "D03-NF07-TEST-001");
         OidcSecurityProperties oidc = new OidcSecurityProperties();
         oidc.setTenantId(tenant);
-        service = new PrivacyPolicyRegistrationService(mock(PrivacyAccessGuard.class), oidc, approval,
+        service = new PrivacyPolicyRegistrationService(mock(PrivacyAccessGuard.class), oidc,
                 ProductionPrivacyComponents.policyRegistrationVerifier(prod(), registry, revocations, clock),
                 policyMapper, dataElementMapper, new PrivacyPolicyAudit(mock(AuditLogService.class)),
-                new TransactionTemplate(transactionManager), clock, actor::get);
+                new TransactionTemplate(transactionManager), clock, actor::get, () -> true);
         // V196 の seed と同じ行（後から作られた tenant には seed が入らないため、同じ値で入れる）
         PiiDataElement element = new PiiDataElement();
         element.setTenantId(tenant);
@@ -198,11 +193,5 @@ class PrivacyPolicyNf08DispatchKeyTest {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("prod");
         return environment;
-    }
-
-    private static void decision(PrivacyApprovalProperties.DecisionReference reference, String decisionId) {
-        reference.setDecisionId(decisionId);
-        reference.setSignedOn("2026-11-01");
-        reference.setExpiresOn("2027-06-01");
     }
 }

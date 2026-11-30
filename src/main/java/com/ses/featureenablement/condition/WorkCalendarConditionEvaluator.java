@@ -21,7 +21,7 @@ import java.util.Set;
  *   <li>本日（JST の業務日）を含む全社共通の有効な暦があれば成立。{@code ServiceSlaCalculator.findCalendarForScope} の4段目と同じ条件
  *       （要員・組織・法人を持たない、{@code status} が {@code 有効}・{@code ACTIVE}、{@code valid_from <= 本日 <= valid_to}（終わりの
  *       無い暦を含む））で、要員・組織・法人つきの暦だけ・無効の暦・期間の外の暦では不成立。照会は1回。</li>
- *   <li>check の code は目録が開放の時だけの条件（{@code Scope.OPEN_ONLY}）と宣言した code だけを返す。申請・承認の時だけ必須で、
+ *   <li>check の code は目録が開放の時だけの条件（{@code Scope.OPEN_ONLY}）と宣言した code だけを返す。開く時だけ必須で、
  *       開いた後に暦が切れても NF02 を自動閉鎖しない（日の始まりの評価が警告だけを出す。design §7.4）。照会に失敗した時も例外を
  *       投げず、開放の時だけの条件の評価できない code を返す（registry の例外の扱いは継続の条件になり、照会の失敗で NF02 を閉じて
  *       しまうため）。</li>

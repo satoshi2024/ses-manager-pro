@@ -49,7 +49,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -71,7 +70,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>欠陥: 行為者の判定（{@link FeatureEnablementActorPolicy}）が OIDC の主体に local の MFA の印（session の
  * {@code SES_MFA_VERIFIED}）を要求していた。この印を立てられるのは break-glass の username と bootstrap の最中の session だけで、
- * prod はその両方を別の規則で拒否するため、申請・承認・閉鎖・署名の登録と確認が誰にもできなかった。単体試験は印を手で立て、
+ * prod はその両方を別の規則で拒否するため、機能の開放の操作と署名の登録・確認が誰にもできなかった。単体試験は印を手で立て、
  * 画面の試験と Demo は {@code dev}・{@code test} の local の form login を通っていたため、見つからなかった。
  *
  * <p>実物で通す部分:
@@ -135,8 +134,6 @@ class FeatureEnablementProductionSessionIntegrationTest {
     private static final String BREAK_GLASS_USERNAME = "fe-breakglass-1";
     private static final String ALB_NODE = "10.0.0.5";
     private static final Map<String, Object> AMR_MFA = Map.of("amr", List.of("pwd", "mfa"));
-    private static final LocalDate SIGNED = LocalDate.of(2026, 11, 1);
-    private static final LocalDate EXPIRES = LocalDate.of(2027, 10, 1);
     /** bootstrap の mode の時計（期限はその2時間後）。 */
     private static final Instant BOOTSTRAP_NOW = Instant.parse("2026-11-23T01:00:00Z");
     private static final String BOOTSTRAP_EXPIRES_AT = "2026-11-23T12:00:00+09:00";
@@ -237,7 +234,7 @@ class FeatureEnablementProductionSessionIntegrationTest {
     }
 
     @Test
-    void IdPがMFAを保証したOIDCの管理者はlocalのMFAの印が無くても参照と申請ができる() throws Exception {
+    void IdPがMFAを保証したOIDCの管理者はlocalのMFAの印が無くても参照と内容の確認ができ1名で開ける() throws Exception {
         // 同じ browser に前の主体の印が残っていても、login の時に消える（OIDC の login は local の印を立てない）
         MockHttpSession session = new MockHttpSession();
         session.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE, localEvidence(adminA.userId()));
@@ -254,22 +251,28 @@ class FeatureEnablementProductionSessionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
 
-        fixture.confirmedSignOffs(Feature.NF03, SIGNED, EXPIRES);
-        mockMvc.perform(post("/api/feature-enablement/requests").session(session).with(viaAlb()).with(csrf())
+        String preview = mockMvc.perform(post("/api/feature-enablement/units/NF03/open-preview").session(session)
+                        .with(viaAlb()).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.allowed").value(true))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        String fingerprint = com.jayway.jsonpath.JsonPath.read(preview, "$.data.operationFingerprint");
+        Integer version = com.jayway.jsonpath.JsonPath.read(preview, "$.data.version");
+        mockMvc.perform(post("/api/feature-enablement/units/NF03/open").session(session).with(viaAlb()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"type\":\"OPEN\",\"target\":\"NF03\",\"reason\":\"prod の行為者の結合試験\"}"))
+                        .content("{\"expectedVersion\":" + version + ",\"operationFingerprint\":\"" + fingerprint
+                                + "\",\"reason\":\"prod の行為者の結合試験\",\"acknowledged\":true}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data.status").value("PENDING"))
-                .andExpect(jsonPath("$.data.mine").value(true));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = ? "
-                + "AND target_key = 'NF03' AND status = 'PENDING' AND requested_by = ?", Long.class, TENANT,
+                .andExpect(jsonPath("$.data.state").value("OPEN"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_state WHERE tenant_id = ? "
+                + "AND feature_key = 'NF03' AND state = 'OPEN' AND opened_by = ?", Long.class, TENANT,
                 adminA.userId())).isEqualTo(1L);
 
-        // 別の OIDC の管理者（承認者になる側）も、自分の session で申請の一覧を読める
+        // 別の OIDC の管理者も、自分の session で一覧を読める
         MockHttpSession other = new MockHttpSession();
         completeLogin(other, OidcLoginTestSupport.authentication(oidcLogin(adminB, AMR_MFA)));
-        mockMvc.perform(get("/api/feature-enablement/requests").session(other).with(viaAlb()))
+        mockMvc.perform(get("/api/feature-enablement/units").session(other).with(viaAlb()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
         // login の後も local の MFA の印は立っていない（印に頼らずに通った）
@@ -299,13 +302,14 @@ class FeatureEnablementProductionSessionIntegrationTest {
                 .andExpect(header().doesNotExist("X-SES-Error-Code"))
                 .andExpect(jsonPath("$.code").value(403))
                 .andExpect(jsonPath("$.message").value(actorNotAllowedMessage()));
-        mockMvc.perform(post("/api/feature-enablement/requests").session(session).with(viaAlb()).with(csrf())
+        mockMvc.perform(post("/api/feature-enablement/units/NF03/open").session(session).with(viaAlb()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"type\":\"OPEN\",\"target\":\"NF03\",\"reason\":\"保証なし\"}"))
+                        .content("{\"expectedVersion\":-1,\"operationFingerprint\":\"" + "0".repeat(64) + "\",\"reason\":\"保証なし\","
+                                + "\"acknowledged\":true}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.message").value(actorNotAllowedMessage()));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = ? "
-                + "AND requested_by = ?", Long.class, TENANT, adminA.userId())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_state WHERE tenant_id = ? "
+                + "AND opened_by = ?", Long.class, TENANT, adminA.userId())).isZero();
     }
 
     @Test
@@ -327,12 +331,13 @@ class FeatureEnablementProductionSessionIntegrationTest {
                 .andExpect(header().doesNotExist("X-SES-Error-Code"))
                 .andExpect(jsonPath("$.code").value(403))
                 .andExpect(jsonPath("$.message").value(actorNotAllowedMessage()));
-        mockMvc.perform(post("/api/feature-enablement/requests").session(forged).with(viaAlb()).with(csrf())
+        mockMvc.perform(post("/api/feature-enablement/units/NF03/open").session(forged).with(viaAlb()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"type\":\"OPEN\",\"target\":\"NF03\",\"reason\":\"break-glass\"}"))
+                        .content("{\"expectedVersion\":-1,\"operationFingerprint\":\"" + "0".repeat(64) + "\",\"reason\":\"break-glass\","
+                                + "\"acknowledged\":true}"))
                 .andExpect(status().isForbidden());
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = ? "
-                + "AND requested_by = ?", Long.class, TENANT, breakGlassId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_state WHERE tenant_id = ? "
+                + "AND opened_by = ?", Long.class, TENANT, breakGlassId)).isZero();
 
         // 行為者の判定そのものも、incident の属性と break-glass の username の両方で拒否する
         assertActorDenied(authentication, forged);
@@ -354,12 +359,13 @@ class FeatureEnablementProductionSessionIntegrationTest {
         mockMvc.perform(get("/api/feature-enablement/units").session(session).with(viaAlb()))
                 .andExpect(status().isForbidden())
                 .andExpect(header().string("X-SES-Error-Code", "BOOTSTRAP_SCOPE_VIOLATION"));
-        mockMvc.perform(post("/api/feature-enablement/requests").session(session).with(viaAlb()).with(csrf())
+        mockMvc.perform(post("/api/feature-enablement/units/NF03/open").session(session).with(viaAlb()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"type\":\"OPEN\",\"target\":\"NF03\",\"reason\":\"bootstrap\"}"))
+                        .content("{\"expectedVersion\":-1,\"operationFingerprint\":\"" + "0".repeat(64) + "\",\"reason\":\"bootstrap\","
+                                + "\"acknowledged\":true}"))
                 .andExpect(status().isForbidden());
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = ? "
-                + "AND requested_by = ?", Long.class, TENANT, adminId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_state WHERE tenant_id = ? "
+                + "AND opened_by = ?", Long.class, TENANT, adminId)).isZero();
 
         // 行為者の判定そのものも bootstrap の session を拒否する（filter に頼らない二重の拒否）
         assertActorDenied(authentication, session);

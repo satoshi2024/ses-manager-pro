@@ -50,7 +50,8 @@ class DatabaseFeatureEnablementStateSourceTest {
     private final FeatureSignOffBundleMapper bundleMapper = mock(FeatureSignOffBundleMapper.class);
     private final FeatureSignOffBundleMemberMapper memberMapper = mock(FeatureSignOffBundleMemberMapper.class);
     private final MutableClock clock = new MutableClock(Instant.parse("2026-11-23T01:00:00Z"));
-    private final FeatureEnablementCatalog catalog = FeatureEnablementCatalog.standard();
+    private final FeatureEnablementCatalog catalog = com.ses.featureenablement.FeatureEnablementTestConfiguration
+            .catalogRequiring(Feature.NF03, "NF03_BUSINESS_OWNER");
     private final FeatureEnablementProperties properties = new FeatureEnablementProperties();
     private final FeatureEnablementOverlay overlay = new FeatureEnablementOverlay();
     private FeatureEnablementSnapshotHolder holder;
@@ -102,6 +103,22 @@ class DatabaseFeatureEnablementStateSourceTest {
         holder.replace(holder.get().verifiedAt(clock.instant()));
         assertThat(source.isOpen(Feature.NF03)).as("2026-11-24T00:00:00+09:00").isFalse();
         assertThat(source.closedReasons(Feature.NF03)).containsExactly("signoff.window.closed");
+    }
+
+    /** ENT-FE-C1: 署名を要しない開放単位（本番の目録の NF03）は openUntil が失効なしで、署名が無くても開いたまま。 */
+    @Test
+    void 署名を要しない開放単位は署名が無くても失効せず開いたまま() {
+        when(signOffMapper.selectConfirmedByTenant(TENANT)).thenReturn(List.of());
+        FeatureEnablementSnapshotLoader loader = new FeatureEnablementSnapshotLoader(generationMapper, stateMapper,
+                settingMapper, signOffMapper, bundleMapper, memberMapper, FeatureEnablementCatalog.standard(), properties,
+                clock);
+        FeatureEnablementSnapshotHolder standard = new FeatureEnablementSnapshotHolder(loader,
+                FeatureEnablementTenant.fixed(TENANT), properties, overlay, clock);
+        standard.reload();
+
+        assertThat(standard.get().unit(Feature.NF03).openUntil()).isEqualTo(LocalDate.MAX);
+        assertThat(new DatabaseFeatureEnablementStateSource(standard, overlay, properties, clock).isOpen(Feature.NF03))
+                .isTrue();
     }
 
     @Test
@@ -197,9 +214,7 @@ class DatabaseFeatureEnablementStateSourceTest {
         state.setFeatureKey(feature);
         state.setState("OPEN");
         state.setVersion(1);
-        state.setOpenRequestId(1L);
         state.setOpenedBy(10L);
-        state.setApprovedBy(20L);
         return state;
     }
 

@@ -21,7 +21,7 @@ public final class PrivacyDsarVocabulary {
     /** 判定コード（V190 の列長 50 以内）。 */
     static final Pattern CODE = Pattern.compile("[A-Z][A-Z0-9_]{1,49}");
     /**
-     * 参照に転記された書類の番号・電話番号に見える値（A2a review P3-1）。参照の形式は D-06 の SOP で決まるまで広く受け付けるため、
+     * 参照に転記された書類の番号・電話番号に見える値（A2a review P3-1）。参照の形式は会社ごとの手順で違い、広く受け付けるため、
      * 誤検知の少ない明らかな形だけを拒否する: 数字だけで10桁以上（マイナンバー・運転免許証番号・電話番号・カード番号）、
      * 4桁区切りの12桁（マイナンバー・免許証の表記）、0 で始まる区切り付きの電話番号、英字2文字＋数字7桁（旅券番号）。
      */
@@ -89,7 +89,7 @@ public final class PrivacyDsarVocabulary {
         /** 重複した受付。 */
         DUPLICATE(PrivacyCaseState.CANCELLED),
         /**
-         * 本人確認の後に D-06 の決定（確認基準）が差し替わり、適用した基準と食い違う（A2a delta review D-4。再申立として受け付け直す）。
+         * 本人確認の後に本人確認の手順書の設定が変わり、適用した手順書と食い違う（A2a delta review D-4。再申立として受け付け直す）。
          */
         DECISION_CHANGED(PrivacyCaseState.BLOCKED),
         /** 第三者情報を除けないため開示資料を作れない（NF07-A2b）。 */

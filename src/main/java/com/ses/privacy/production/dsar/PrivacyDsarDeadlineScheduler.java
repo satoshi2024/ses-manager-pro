@@ -8,7 +8,7 @@ import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitches;
 import com.ses.entity.privacy.PrivacyRequest;
 import com.ses.mapper.privacy.PrivacyRequestMapper;
-import com.ses.privacy.production.PrivacyDecisionBinding;
+import com.ses.privacy.production.PrivacyBusinessDate;
 import com.ses.service.NotificationService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -29,7 +29,7 @@ import java.util.Objects;
  * <p>機能スイッチ {@code NF07_DSAR} が OFF なら何もしない（{@code FeatureSwitchRouteCoverageTest} の gated scheduler）。
  * test profile は {@code app.scheduling.enabled=false} で定期実行そのものが止まる。対象は権限評価の設定 tenant の、期限を追う状態
  * （{@link PrivacyDsarVocabulary#DEADLINE_TRACKED_STATES}）で期限日が「今日 + 通知日数」以内の case。期限日の無い case は
- * 対象にしない（D-06 の期限規則が未設定のまま受け付けた case は、本人確認を記録する時に期限日を補う）。
+ * 対象にしない（回答の日数が未設定のまま受け付けた case は、本人確認を記録する時に期限日を補う）。
  *
  * <p>宛先は {@link PrivacyDsarRecipientResolver}（{@code privacy-admin} group の所属者のうち {@code privacy.dsar.view} を持つ者）で、
  * 管理者 role の全員には送らない。本文は受付番号と期限日だけで、subject 参照・氏名・ticket を入れない。同じ case・期限日・段階
@@ -86,7 +86,7 @@ public class PrivacyDsarDeadlineScheduler {
             log.debug("[機能スイッチ] NF07_DSARがOFFのためDSARの期限通知をスキップしました");
             return;
         }
-        int attempted = dispatch(PrivacyDecisionBinding.businessDate(clock));
+        int attempted = dispatch(PrivacyBusinessDate.businessDate(clock));
         if (attempted > 0) {
             log.info("[privacy-dsar] 期限通知を登録しました: attempted={}", attempted);
         }
@@ -95,7 +95,7 @@ public class PrivacyDsarDeadlineScheduler {
     /** {@code today}（JST 業務日）時点の通知を送る。送信を試みた件数（宛先ごと）を返す。 */
     public int dispatch(LocalDate today) {
         String tenantId = authorizationTenantId();
-        return AccountingTenantContextHolder.runWithTenant(tenantId, PrivacyDecisionBinding.BUSINESS_ZONE,
+        return AccountingTenantContextHolder.runWithTenant(tenantId, PrivacyBusinessDate.BUSINESS_ZONE,
                 () -> dispatchTenant(tenantId, today));
     }
 

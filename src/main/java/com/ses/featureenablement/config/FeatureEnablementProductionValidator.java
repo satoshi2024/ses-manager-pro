@@ -55,7 +55,7 @@ import java.util.function.Supplier;
  *       JSON の key を見落とし、緊急の総スイッチが開のまま起動する。独立再確認 fe-e-code P2-1）。</li>
  *   <li><b>旧い変数</b>（prod）: 全 13 開放単位の旧い開閉の変数（{@link Feature#environmentVariable()}・
  *       {@link Feature#propertyName()} の全ての綴り）が環境変数・system property・{@code SPRING_APPLICATION_JSON} にあれば止める
- *       （§18 J-12・FE-E02。無視すると運用者が開閉を誤解する）。開閉以外の旧い変数（署名・設定へ移した承認の値。
+ *       （§18 J-12・FE-E02。無視すると運用者が開閉を誤解する）。開閉以外の旧い変数（画面の署名・設定へ移したか、廃止した値。
  *       {@link #LEGACY_SETTING_RULES}）も同じく無条件に拒否する。</li>
  * </ul>
  *
@@ -80,22 +80,23 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /**
-     * 開閉以外の旧い変数の規則（値を system の中の署名・設定へ移した承認の値。D-5・FE-E02）。段階 B・C・D がそれぞれ足した拒否を1つの表に
+     * 開閉以外の旧い変数の規則（画面の署名・設定へ移したか、廃止した値。D-5・FE-E02）。段階 B・C・D がそれぞれ足した拒否を1つの表に
      * まとめた（段階の整合 M1）。各行は対応する開放単位（参照情報）と名前（環境変数と property の綴り）で、正規化した名前がどれかの名前
      * （正規化）で始まる変数を無条件に拒否する（前方一致のため list の添字の付いた綴りも拾う。review rb-fe-c P3-8）。
      * 配備の設定に残る運用値（{@code PRIVACY_DSAR_DEADLINE_WARNING_DAYS}・Journal・trust・行参照の鍵・NF05 の許可の一覧等）は、どの行の
      * 名前でも始まらないように行の名前を選ぶ（運用値に当たると prod はその運用値で起動しなくなる。{@code application*.yml} の
      * placeholder のうち規則に当たるものが移した値だけであることを {@code FeatureEnablementProductionValidatorTest} が確かめる）。
      * <ul>
-     *   <li>FE-B01: NF01 二者確認の Privacy 署名の参照（署名 {@code NF01_DUAL_PRIVACY} へ移した）。</li>
-     *   <li>FE-B02: NF06 の admission の承認（{@code IMPORT_ADMISSION_*} の6項目。署名 {@code NF06_ADMISSION} へ移した）。行参照の鍵
+     *   <li>FE-B01: NF01 二者確認の Privacy 署名の参照（2026-11-29 の D-12 で署名ごと廃止した）。</li>
+     *   <li>FE-B02: NF06 の取込元の許可（{@code IMPORT_ADMISSION_*} の6項目。名単は画面の設定へ移し、他は無くした）。行参照の鍵
      *       {@code IMPORT_ROW_REFERENCE_HMAC_KEY} は鍵として配備の設定に残る。</li>
-     *   <li>FE-B03: NF02 顧客ポータルの公開範囲（承認で変える設定 {@code nf02-customer-portal.visible-since} へ移した。空の値も拒否する）。</li>
-     *   <li>FE-C05: NF07 の {@code PRIVACY_APPROVAL_*}（決定 ID の束縛・D-02・D-03・D-05 は署名の組と署名へ、失効の警告の日数は system 設定
-     *       {@code feature-enablement.expiry-warning-days} へ移した。review rb-fe-c P3-4）と、D-06 の {@code PRIVACY_DSAR_DUE_DAYS}・
-     *       {@code PRIVACY_DSAR_PACKAGE_MAX_AGE}（D-06 の構造化された値へ移した。§18 J-15）。</li>
-     *   <li>FE-D05: NF05 の決定 ID と approval digest（確認済みの署名から読む）。許可する送信元・送信先の一覧
-     *       （{@code allowed-client-cidrs}・{@code allowed-destinations}）は digest の内容で配備の設定に残すため含めない。</li>
+     *   <li>FE-B03: NF02 顧客ポータルの公開範囲（画面で変える設定 {@code nf02-customer-portal.visible-since} へ移した。空の値も拒否する）。</li>
+     *   <li>FE-C05・ENT-FE-C3: NF07 の {@code PRIVACY_APPROVAL_*}（決定 ID の束縛。署名ごと廃止した。失効の警告の日数は system 設定
+     *       {@code feature-enablement.expiry-warning-days}）と、本人請求の {@code PRIVACY_DSAR_DUE_DAYS}・
+     *       {@code PRIVACY_DSAR_PACKAGE_MAX_AGE}・{@code PRIVACY_DSAR_IDENTITY_RULE_REF}（画面で変える設定へ移した。黙って無視すると、設定した
+     *       つもりの値が効かないことに気付けない。ENT-FE-C3b の P3-10）。</li>
+     *   <li>FE-D05: NF05 の決定 ID と approval digest（D-12 で廃止した。開いた時の接続の内容の指紋を開放状態の行に持つ）。許可する送信元・
+     *       送信先の一覧（{@code allowed-client-cidrs}・{@code allowed-destinations}）は配備の設定に残すため含めない。</li>
      * </ul>
      */
     static final List<LegacySettingRule> LEGACY_SETTING_RULES = List.of(
@@ -107,7 +108,8 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
                     "FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE", "app.features.nf02-customer-portal.visible-since")),
             new LegacySettingRule(Set.of(Feature.NF07_RETENTION, Feature.NF07_DSAR), List.of(
                     "PRIVACY_APPROVAL_", "PRIVACY_DSAR_DUE_DAYS", "PRIVACY_DSAR_PACKAGE_MAX_AGE",
-                    "privacy.approval.", "privacy.dsar.due-days", "privacy.dsar.package-max-age")),
+                    "PRIVACY_DSAR_IDENTITY_RULE_REF", "privacy.approval.", "privacy.dsar.due-days",
+                    "privacy.dsar.package-max-age", "privacy.dsar.identity-rule-ref")),
             new LegacySettingRule(Set.of(Feature.NF05_INBOUND), List.of(
                     "INTEGRATION_HUB_INBOUND_DECISION_ID", "INTEGRATION_HUB_INBOUND_APPROVAL_DIGEST",
                     "integration.hub.public-api.approval.decision-id",
@@ -205,7 +207,7 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
                     + ALLOWED_VARIABLE + " だけです）: " + String.join(",", overrides));
         }
         if (!legacy.isEmpty()) {
-            violations.add("system の中で開閉する機能の旧い変数を設定しないでください（画面の申請と二人の承認で開きます）: "
+            violations.add("system の中で開閉する機能の旧い変数を設定しないでください（管理者が画面「機能の開放」で開きます）: "
                     + String.join(",", legacy));
         }
         return violations;

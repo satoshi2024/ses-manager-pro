@@ -11,7 +11,7 @@ import java.util.Objects;
 /**
  * hold の required 監査（production-bridge-phased-plan.md §3.4.4 の5・§6.8）。
  *
- * <p>本文（URI）に入れてよいのは hold ID・対象種別・data element・ticket 参照・理由コード・D-05 の決定ID と、revision・選択・
+ * <p>本文（URI）に入れてよいのは hold ID・対象種別・data element・ticket 参照・理由コードと、revision・選択・
  * hash の先頭などの技術値だけで、subject 識別子（subject 参照・partition・command ID）と理由本文・理由 hash は入れない
  * （{@code /api/audit-logs} は privacy-admin 以外の管理者も見られるため。理由 hash は短い本文なら総当たりで推測できる）。
  * 1行は {@value #MAX_URI} 文字以内（値の文字種を検査で限っているため、開始要求を {@code START_REQUESTED} と
@@ -50,9 +50,7 @@ final class PrivacyHoldAudit {
     static final String RELEASE_CLAIM = "RELEASE_CLAIM";
     /** 解除の理由コードと ticket（理由本文・理由 hash は残さない）。 */
     static final String RELEASE_REASON = "RELEASE_REASON";
-    /** 解除の開放の前提にした D-03・D-05 の決定ID（1行の上限に収めるため別の行にする）。 */
-    static final String RELEASE_DECISIONS = "RELEASE_DECISIONS";
-    /** 判定に使った D-05 の解除の承認者規則と許容ずれ（separation・unknownStarter・skewSeconds）。 */
+    /** 判定に使った解除の承認者規則と許容ずれ（separation・unknownStarter・skewSeconds）。 */
     static final String RELEASE_RULES = "RELEASE_RULES";
     static final String RELEASED = "RELEASED";
     /** proof・束縛・状態の拒否（理由は {@code HoldReleaseRejection} 等の固定 code）。 */

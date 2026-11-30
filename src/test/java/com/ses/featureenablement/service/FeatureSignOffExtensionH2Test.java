@@ -38,7 +38,7 @@ class FeatureSignOffExtensionH2Test {
     @Autowired
     private FeatureSignOffService signOffs;
     @Autowired
-    private FeatureEnablementService service;
+    private FeatureSignOffExtensionService service;
     @Autowired
     private FeatureSignOffPurgeScheduler purgeScheduler;
     @Autowired
