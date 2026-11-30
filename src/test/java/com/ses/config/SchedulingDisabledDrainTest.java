@@ -119,6 +119,11 @@ class SchedulingDisabledDrainTest {
             "com.ses.privacy.production.retention.trust.KmsPrivacyTrustSource:Thread.start",
             "上の検査threadの起動。I/Oが止まり打ち切るとthreadは残りうるが、起動検査の失敗として起動を中止する"
                     + "（daemonのためJVMの終了は妨げない）",
+            "com.ses.migrator.NetPreflight:Thread.<init>",
+            "移行用の image（com.ses.migrator）の net preflight の、1つの確認の全体の上限のための thread。app の process では作られず、別の"
+                    + " process（one-off task）で動いて終わる",
+            "com.ses.migrator.NetPreflight:Thread.start",
+            "上の thread を始める（daemon。上限を越えたら待つのをやめ、process の終わりで切れる）",
             "com.ses.migrator.MigratorShutdown:Thread.<init>",
             "移行用の image（com.ses.migrator）の停止の信号の hook（1つ）。app の process では作られず、別の process（one-off task）で"
                     + "DB の変更の終わりを待つだけで、周期の実行は無い",

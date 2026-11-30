@@ -33,6 +33,7 @@ app の起動の時に「DB が製品の版と一致しない」と出た時も�
 | `journal accounts check` ＋下の2つと 8 章の引数 | 保全の記録の DB の schema と利用者を確かめる（読むだけ） |
 | `uploads init` ＋ 9 章の引数 | 空の file の保存先（EFS）に、初回の形を作る（app を初めて起動する前に1度だけ） |
 | `uploads status` ＋ 9 章の引数 | file の保存先の形・所有者・書込みの可否を確かめる（読むだけ） |
+| `net preflight` ＋ 10 章の引数 | app が使う相手（DB・IdP・mail・ウイルスの検査・外の HTTPS）と file の保存先へ届くかを確かめる |
 | `uploads verify` ＋ 9 章の引数 | DB が参照する全ての file と、保存先の実体を照合する（どちらも読むだけ） |
 
 - `journal` の命令には `--app-db-host=<業務の DB の host>` と `--app-server-uuid=<業務の DB の server_uuid>` も必要です。
@@ -444,3 +445,23 @@ DB が参照する全ての file（隔離・公開の記録、文書の版、契
 | `references`・`files`・`hashedBytes` | 照合した参照の数・見た file の数・内容を読んだ byte 数 |
 
 元の file 名と個人情報は、どの出力にも出しません。一覧は種類ごとに 100 件までです（件数は全て数えます）。
+
+## 10. network の確認（net preflight）
+
+app を起動する前に、app が使う相手へ、その subnet と security group から届くかを確かめます。**app の task と同じ subnet・security group** で実行して
+ください（`infra/ecs/task-definition.migrator-ops.json`）。**利用者名・password・token を1つも送りません**。引数で指定した相手だけを確かめ、指定して
+いない相手は「確かめていない」と記録します（合格ではありません）。
+
+| 引数 | 確かめること |
+|---|---|
+| `--expect-host=<DB の host>` と `--expect-schema=<schema>` | `FLYWAY_URL` の DB へ届き、通信の暗号化と、証明書の認証局・名前の検証に成功する（login の前に切る） |
+| `--oidc-issuer=<https の URL>` | IdP の設定（discovery）を取れ、発行者（issuer）がちょうど同じで、署名の鍵（JWKS）を取れる。IdP で login する時だけ |
+| `--smtp=<host:port>` | mail の server へ届き、通信の暗号化に成功する（login も送信もしない） |
+| `--smtp-tls=starttls` か `implicit` | mail の暗号化の方式。省くと `starttls`（app と同じ。port 587）。`implicit` は接続の始めから暗号化（port 465） |
+| `--clamd=<host:port>` | ウイルスの検査が応答する。app と同じ task の中で動かす構成では、外からは確かめられないので指定しない |
+| `--https=<https の URL>` | 外の HTTPS へ届き、証明書を検証できる（応答の中身と status は問わない。転送先を辿らない） |
+| `--uploads-root=<path>` | file の保存先の root に一時 file を書き、読み、消せる（app が使う `current` の中には書かない） |
+
+- 1つの待ちは 10 秒、1つの確認は 60 秒で打ち切ります。1つでも届かなければ終了 code 7 です（直し方が検査の行に出ます）。
+- URL に利用者名・query・fragment は書けません。proxy の環境変数（`HTTPS_PROXY` など）は、app と移行用の image では使われません。
+- DB の確認は login の前に切るので、DB の側では「中断された接続」として数えられます。

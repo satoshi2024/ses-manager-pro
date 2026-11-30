@@ -139,7 +139,10 @@ class UploadsMutationInventoryTest {
             dir("migrator.UploadsLayout#createDirectory:Files.createDirectory",
                     "access point の root の版の directory v0（app の upload root はその後に作る current）"),
             outside("migrator.UploadsLayout#createLink:Files.createSymbolicLink",
-                    "access point の root の current（app の upload root そのものの pointer。空の保存先にだけ作り、在れば失敗する）"));
+                    "access point の root の current（app の upload root そのものの pointer。空の保存先にだけ作り、在れば失敗する）"),
+            // 移行用の image の net preflight（access point の root の、自分で作った一時 file だけ。app の upload root の外）
+            outside("migrator.NetProbe#efs:Files.write", "access point の root に、新しい名前の一時 file を作る（在れば失敗する）"),
+            outside("migrator.NetProbe#efs:Files.deleteIfExists", "上の一時 file の削除"));
 
     @Test
     void mainのfileを変える呼出しは3分類の既知の一覧と一致しuploadsを変えるものはassertの下にある() throws IOException {

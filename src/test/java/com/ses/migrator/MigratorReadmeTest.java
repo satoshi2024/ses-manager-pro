@@ -44,7 +44,8 @@ class MigratorReadmeTest {
             assertThat(readme).as("引数").contains("--" + option);
         }
         Matcher used = Pattern.compile("(?<![\\w-])--(mode|from-version|expect-[a-z-]+|app-[a-z-]+|skip[a-z-]*|migrator-[a-z-]+|"
-                + "client-[a-z-]+|rotate-[a-z-]+|discard-[a-z-]+|uploads-[a-z-]+|names)").matcher(readme);
+                + "client-[a-z-]+|rotate-[a-z-]+|discard-[a-z-]+|uploads-[a-z-]+|names|"
+                + "oidc-[a-z-]+|smtp[a-z-]*|clamd|https)").matcher(readme);
         while (used.find()) {
             assertThat(options).as("書いた引数は実在する").contains(used.group(1));
         }
@@ -141,6 +142,17 @@ class MigratorReadmeTest {
         }
         assertThat(section).contains(UploadsVerification.GRACE.toHours() + " 時間").contains(UploadsVerification.MAX_LISTED + " 件まで")
                 .contains("**空でなければ、何もせずに拒みます**").contains("**app を初めて起動する前に**").contains("**何も変えません**");
+    }
+
+    @Test
+    void networkの確認は上限と秘密を送らないことを書く() throws Exception {
+        String readme = Files.readString(README);
+        String section = readme.substring(readme.indexOf("## 10. "));
+        assertThat(section).contains("1つの待ちは " + NetPreflight.TIMEOUT.toSeconds() + " 秒、1つの確認は " + NetPreflight.OVERALL.toSeconds() + " 秒")
+                .contains("**利用者名・password・token を1つも送りません**").contains("login の前に切る").contains("合格ではありません");
+        for (String option : new NetPreflight().options()) {
+            assertThat(section).contains("`--" + option + "=");
+        }
     }
 
     private static Set<String> grants(String readme, String user) {
