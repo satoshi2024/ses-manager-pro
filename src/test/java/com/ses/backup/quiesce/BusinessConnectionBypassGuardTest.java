@@ -45,6 +45,11 @@ class BusinessConnectionBypassGuardTest {
             "Journal の起動時検査が Journal の pool から借りた1接続を JdbcTemplate で使うための包み（別 instance。業務の接続ではない）",
             "com.ses.nf01.preflight.LifecycleAuthorizationPreflight:DriverManager.getConnection",
             "NF01 の配備前の読取り専用の CLI（app の context の外で、表を読むだけ）",
+            "com.ses.migrator.MigratorConnections:DriverManager.getConnection",
+            "移行用の image（com.ses.migrator）の接続。app の context の外の別の process（one-off task）で、静止の包みも信号表の応答も"
+                    + "使わない。検査と事後の確認は setReadOnly(true) で SELECT・SHOW だけを行う（verify は app の稼働中にも動かせる）。書くのは"
+                    + "変更の作業の印（履歴表の TABLE COMMENT）を消す接続だけで、業務の行を書かず、DDL の lock（backup の静止と同じ lock）を"
+                    + "持って行う。変更そのもの（Flyway の接続）は app を全て止め、同じ lock を持って行う",
             "com.ses.featureenablement.nf05.IntegrationHubEnablementBootResolver:DriverManager.getConnection",
             "NF05 の起動の前の読取り（feature-enablement-console design §9.1・FE-D02。spec review P3-14 の条件）。"
                     + "EnvironmentPostProcessor で context の refresh の前（DataSource の bean も静止の包みもまだ無く、静止の"

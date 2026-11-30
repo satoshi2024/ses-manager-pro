@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  移行用の image（migrator）の log の設定。INFO 以上を stdout にだけ出す。
+  DEBUG・TRACE にすると、実行する SQL の文（初期管理者の password の hash を含む）が log に出る。変数・自動の再読込み・include を使わず、
+  環境変数や system property で level を下げられないようにする。%nopex: 例外の stack（SQL の文や値を含み得る）を出さない。
+-->
+<configuration scan="false" debug="false">
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <target>System.out</target>
+    <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+      <level>INFO</level>
+    </filter>
+    <encoder>
+      <charset>UTF-8</charset>
+      <pattern>%d{"yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Asia/Tokyo} %-5level %msg%nopex%n</pattern>
+    </encoder>
+  </appender>
+  <root level="INFO">
+    <appender-ref ref="STDOUT"/>
+  </root>
+</configuration>
