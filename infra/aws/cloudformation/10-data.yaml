@@ -33,6 +33,11 @@ Metadata:
         Parameters:
           - TrustDocumentWriterRoleArn
           - TrustDocumentWriterSecurityGroupId
+          - EnableDataImport
+          - EnablePartnerIntegration
+          - IntegrationTrustWriterRoleArn
+          - IntegrationTrustWriterSecurityGroupId
+          - EnableOperationsTask
       - Label:
           default: 運用
         Parameters:
@@ -58,6 +63,14 @@ Metadata:
         default: DB を 2 つの AZ に置く
       TrustDocumentWriterRoleArn:
         default: 個人情報の保全の信頼文書を書く担当者の IAM role
+      EnableDataImport:
+        default: データの一括取込の鍵を作る
+      EnablePartnerIntegration:
+        default: 外部システムとの連携の鍵を作る
+      IntegrationTrustWriterRoleArn:
+        default: 外部システムの証明書の file を書く担当者の IAM role
+      EnableOperationsTask:
+        default: 点検用の task の role を作る
       LogRetentionDays:
         default: log を残す日数
 
@@ -114,6 +127,39 @@ Parameters:
     AllowedPattern: ^$|^sg-[0-9a-f]{8,17}$
     ConstraintDescription: security group の ID を書くか、空のままにしてください。
     Description: 信頼文書を書く端末（EC2 等）の security group。TrustDocumentWriterRoleArn と一緒に書きます。この端末だけが EFS に届きます。
+  EnableDataImport:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 「データの一括取込」を使う時だけ true。鍵の secret を 1 つ作ります（費用が増えます）。true にした後は false へ戻しません。
+  EnablePartnerIntegration:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 「外部システムからの参照・受信」か「外部システムへの送信」を使う時だけ true。鍵の secret を 4 つと、証明書の file の置き場所を作ります（費用が増えます）。true にした後は false へ戻しません。
+  IntegrationTrustWriterRoleArn:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$
+    ConstraintDescription: IAM role の ARN を書くか、空のままにしてください。
+    Description: 「外部システムへの送信」を使う時だけ。送信先の証明書を確かめるための file を書く担当者の role。app とも、信頼文書を書く担当者とも別の role にします。
+  IntegrationTrustWriterSecurityGroupId:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^sg-[0-9a-f]{8,17}$
+    ConstraintDescription: security group の ID を書くか、空のままにしてください。
+    Description: 上の file を書く端末（EC2 等）の security group。IntegrationTrustWriterRoleArn と一緒に書きます。
+  EnableOperationsTask:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 点検用の task（file の置き場所の初期化と照合、network の確認）を使う間だけ true。30-app の EnableOperationsTask と同じ値にします。
   LogRetentionDays:
     Type: Number
     Default: 400
@@ -173,6 +219,21 @@ Rules:
             - !Not [!Equals [!Ref TrustDocumentWriterRoleArn, '']]
             - !Not [!Equals [!Ref TrustDocumentWriterSecurityGroupId, '']]
         AssertDescription: TrustDocumentWriterRoleArn と TrustDocumentWriterSecurityGroupId は、両方を書くか、両方を空にしてください。
+  IntegrationTrustWriterSettings:
+    Assertions:
+      - Assert: !Or
+          - !And
+            - !Equals [!Ref IntegrationTrustWriterRoleArn, '']
+            - !Equals [!Ref IntegrationTrustWriterSecurityGroupId, '']
+          - !And
+            - !Not [!Equals [!Ref IntegrationTrustWriterRoleArn, '']]
+            - !Not [!Equals [!Ref IntegrationTrustWriterSecurityGroupId, '']]
+            - !Equals [!Ref EnablePartnerIntegration, 'true']
+        AssertDescription: IntegrationTrustWriterRoleArn と IntegrationTrustWriterSecurityGroupId は、EnablePartnerIntegration を true にした時だけ、両方を書いてください。
+      - Assert: !Or
+          - !Equals [!Ref IntegrationTrustWriterRoleArn, '']
+          - !Not [!Equals [!Ref IntegrationTrustWriterRoleArn, !Ref TrustDocumentWriterRoleArn]]
+        AssertDescription: IntegrationTrustWriterRoleArn は、TrustDocumentWriterRoleArn とは別の role にしてください（信頼文書を書ける人を増やさないため）。
 
 Mappings:
   # 作った後に変えない値。EngineVersion だけは、製品の新しい版に合わせて製品の提供元がこの file ごと替える（値だけを書き換えない）。
@@ -189,7 +250,8 @@ Mappings:
       BackupWindow: 17:00-17:30
       MaintenanceWindow: sat:18:00-sat:19:00
       # app の接続の設定。TLS と接続先の証明書の検証（VERIFY_IDENTITY）を必ず含む
-      AppUrlOptions: useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Tokyo&sslMode=VERIFY_IDENTITY
+      # app の image に入っている、RDS の証明書の認証局の一覧で確かめる（password は公開されている固定の値で、秘密ではない）
+      AppUrlOptions: sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/app/rds-ca/rds-ca.p12&trustCertificateKeyStoreType=PKCS12&trustCertificateKeyStorePassword=changeit&useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Tokyo
   # backup の保存期間（日）。DB を戻せる範囲と file を戻せる範囲を同じにする
   Retention:
     Days:
@@ -203,9 +265,20 @@ Mappings:
       DirectoryMode: '0750'
       UploadsPath: /ses-manager/files/uploads
       PrivacyTrustPath: /ses-manager/privacy-trust
+      IntegrationTrustPath: /ses-manager/integration-trust
 
 Conditions:
   HasTrustDocumentWriter: !Not [!Equals [!Ref TrustDocumentWriterRoleArn, '']]
+  UseDataImport: !Equals [!Ref EnableDataImport, 'true']
+  UsePartnerIntegration: !Equals [!Ref EnablePartnerIntegration, 'true']
+  HasIntegrationTrustWriter: !And
+    - !Condition UsePartnerIntegration
+    - !Not [!Equals [!Ref IntegrationTrustWriterRoleArn, '']]
+  # 同じ許可を 2 回書くと EC2 が拒むため、信頼文書を書く端末と同じ security group の時は足さない
+  AddIntegrationTrustWriterIngress: !And
+    - !Condition HasIntegrationTrustWriter
+    - !Not [!Equals [!Ref IntegrationTrustWriterSecurityGroupId, !Ref TrustDocumentWriterSecurityGroupId]]
+  UseOperationsTask: !Equals [!Ref EnableOperationsTask, 'true']
 
 Resources:
   # ==== 鍵（KMS）。消すと、その鍵で暗号化した DB・file・backup・秘密の値が読めなくなる ====
@@ -308,6 +381,8 @@ Resources:
         wait_timeout: '28800'
         # 作業用の一時的な表に primary key が無い
         sql_require_primary_key: '0'
+        # DB の利用者の password に期限を付けない（期限が来ると app が接続できなくなる）
+        default_password_lifetime: '0'
         # SQL の文を log に書かない（初期管理者の password の hash が残るのを防ぐ）
         general_log: '0'
         slow_query_log: '0'
@@ -403,6 +478,7 @@ Resources:
                 elasticfilesystem:AccessPointArn:
                   - !GetAtt UploadsAccessPoint.Arn
                   - !GetAtt PrivacyTrustAccessPoint.Arn
+                  - !If [UsePartnerIntegration, !GetAtt IntegrationTrustAccessPoint.Arn, !Ref AWS::NoValue]
               Bool:
                 aws:SecureTransport: 'true'
           - Sid: WriteUploads
@@ -417,6 +493,57 @@ Resources:
           - Sid: DenyWriteOutsideUploads
             Effect: Deny
             Action:
+              - elasticfilesystem:ClientWrite
+              - elasticfilesystem:ClientRootAccess
+            Resource: !GetAtt FileSystem.Arn
+            Condition:
+              StringNotEquals:
+                elasticfilesystem:AccessPointArn: !GetAtt UploadsAccessPoint.Arn
+
+  # ==== 点検用の task の role（使う間だけ）。uploads を読み書きする権限だけ ====
+  OpsTaskRole:
+    Type: AWS::IAM::Role
+    Condition: UseOperationsTask
+    Properties:
+      Description: Task role of the operations task (file system access only)
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+
+  OpsTaskRoleFilePolicy:
+    Type: AWS::IAM::Policy
+    Condition: UseOperationsTask
+    Properties:
+      PolicyName: file-system
+      Roles:
+        - !Ref OpsTaskRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: MountAndWriteUploads
+            Effect: Allow
+            Action:
+              - elasticfilesystem:ClientMount
+              - elasticfilesystem:ClientWrite
+            Resource: !GetAtt FileSystem.Arn
+            Condition:
+              StringEquals:
+                elasticfilesystem:AccessPointArn: !GetAtt UploadsAccessPoint.Arn
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: DenyOutsideUploads
+            Effect: Deny
+            Action:
+              - elasticfilesystem:ClientMount
               - elasticfilesystem:ClientWrite
               - elasticfilesystem:ClientRootAccess
             Resource: !GetAtt FileSystem.Arn
@@ -446,6 +573,17 @@ Resources:
       SourceSecurityGroupId: !Ref TrustDocumentWriterSecurityGroupId
       Description: Writer of the trust documents
 
+  FileSystemFromIntegrationTrustWriter:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: AddIntegrationTrustWriterIngress
+    Properties:
+      GroupId: !GetAtt FileSystemSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 2049
+      ToPort: 2049
+      SourceSecurityGroupId: !Ref IntegrationTrustWriterSecurityGroupId
+      Description: Writer of the partner certificates
+
   FileSystem:
     Type: AWS::EFS::FileSystem
     DeletionPolicy: RetainExceptOnCreate
@@ -463,7 +601,8 @@ Resources:
           Value: !Sub ${AWS::StackName}-files
       # 許可（Allow）は書かない。mount できるのは、IAM で EFS の client の権限を許された主体だけになる（匿名の mount は拒まれる）。
       # 同じ account の中で EFS の全ての権限を持つ管理者までは、この policy では止まらない。届くのは、EFS の security group が許す app の
-      # task と、指定した時だけ信頼文書を書く担当者の端末だけである。
+      # task と、指定した時だけ信頼文書を書く担当者の端末だけである（使う時だけ作る、点検用の task と、外部システムの証明書の file を書く
+      # 担当者の端末も届く）。
       FileSystemPolicy:
         Version: '2012-10-17'
         Statement:
@@ -510,6 +649,8 @@ Resources:
                 aws:PrincipalArn:
                   - !GetAtt AppTaskRole.Arn
                   - !If [HasTrustDocumentWriter, !Ref TrustDocumentWriterRoleArn, !Ref AWS::NoValue]
+                  - !If [HasIntegrationTrustWriter, !Ref IntegrationTrustWriterRoleArn, !Ref AWS::NoValue]
+                  - !If [UseOperationsTask, !GetAtt OpsTaskRole.Arn, !Ref AWS::NoValue]
 
   FileSystemMountTargetA:
     Type: AWS::EFS::MountTarget
@@ -571,6 +712,40 @@ Resources:
         Gid: !FindInMap [Files, Fixed, Gid]
       RootDirectory:
         Path: !FindInMap [Files, Fixed, PrivacyTrustPath]
+        CreationInfo:
+          OwnerUid: !FindInMap [Files, Fixed, Uid]
+          OwnerGid: !FindInMap [Files, Fixed, Gid]
+          Permissions: !FindInMap [Files, Fixed, DirectoryMode]
+
+  # 外部システムへの送信を使う時だけ。送信先の証明書を確かめるための file（PKCS12）を app が読む口
+  IntegrationTrustAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Condition: UsePartnerIntegration
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      FileSystemId: !Ref FileSystem
+      PosixUser:
+        Uid: !FindInMap [Files, Fixed, Uid]
+        Gid: !FindInMap [Files, Fixed, Gid]
+      RootDirectory:
+        Path: !FindInMap [Files, Fixed, IntegrationTrustPath]
+        CreationInfo:
+          OwnerUid: !FindInMap [Files, Fixed, Uid]
+          OwnerGid: !FindInMap [Files, Fixed, Gid]
+          Permissions: !FindInMap [Files, Fixed, DirectoryMode]
+
+  # 上の file を書く担当者の role を指定した時だけ作る書込み用の口（同じ directory を指す）。app の role には許可が無い
+  IntegrationTrustWriterAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Condition: HasIntegrationTrustWriter
+    Properties:
+      FileSystemId: !Ref FileSystem
+      PosixUser:
+        Uid: !FindInMap [Files, Fixed, Uid]
+        Gid: !FindInMap [Files, Fixed, Gid]
+      RootDirectory:
+        Path: !FindInMap [Files, Fixed, IntegrationTrustPath]
         CreationInfo:
           OwnerUid: !FindInMap [Files, Fixed, Uid]
           OwnerGid: !FindInMap [Files, Fixed, Gid]
@@ -805,6 +980,68 @@ Resources:
         PasswordLength: 64
         ExcludePunctuation: true
 
+  # ---- 追加の機能の鍵（使う時だけ作る。作った後は消さない） ----
+  ImportRowReferenceKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: UseDataImport
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/IMPORT_ROW_REFERENCE_HMAC_KEY
+      Description: Generated when the data import is used. Signs the row references
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: IMPORT_ROW_REFERENCE_HMAC_KEY
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  IntegrationPublicIdKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: UsePartnerIntegration
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/INTEGRATION_HUB_PUBLIC_ID_KEY
+      Description: Generated when a partner system is connected. Makes the public identifiers
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: INTEGRATION_HUB_PUBLIC_ID_KEY
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  # 32 byte の鍵を、「=」の無い base64url で書いた形（43 文字）
+  IntegrationCryptoKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: UsePartnerIntegration
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/INTEGRATION_HUB_CRYPTO_KEYS_V1
+      Description: Generated when a partner system is connected. Encrypts the partner credentials
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: INTEGRATION_HUB_CRYPTO_KEYS_V1
+        PasswordLength: 43
+        ExcludePunctuation: true
+
+  IntegrationPepperSecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: UsePartnerIntegration
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER
+      Description: Generated when a partner system is connected. Hashes the partner credentials
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER
+        PasswordLength: 43
+        ExcludePunctuation: true
+
   # ---- DB の利用者（DB の中の利用者は、手順に従って同じ password で作る） ----
   AppDatabaseSecret:
     Type: AWS::SecretsManager::Secret
@@ -892,6 +1129,16 @@ Resources:
       Description: Enter by hand when freee is used - JSON key client_secret
       KmsKeyId: !GetAtt SecretsKey.Arn
 
+  IntegrationTruststoreSecret:
+    Type: AWS::SecretsManager::Secret
+    Condition: UsePartnerIntegration
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/integration-truststore
+      Description: Enter by hand when data is sent to a partner system - JSON key password
+      KmsKeyId: !GetAtt SecretsKey.Arn
+
 Outputs:
   DbHost:
     Description: DB の host 名（移行用の image を実行する時に、接続先の確認に使う）
@@ -927,6 +1174,8 @@ Outputs:
   DbMasterSecretArn:
     Description: DB の管理者（master）の secret。schema と利用者を作る時だけ使う
     Value: !GetAtt Db.MasterUserSecret.SecretArn
+    Export:
+      Name: !Sub ${AWS::StackName}-DbMasterSecretArn
   VpcId:
     Description: この stack を置いた VPC
     Value: !Ref VpcId
@@ -1075,3 +1324,45 @@ Outputs:
     Value: !Ref FreeeSecret
     Export:
       Name: !Sub ${AWS::StackName}-FreeeSecretArn
+  ImportRowReferenceKeySecretArn:
+    Condition: UseDataImport
+    Value: !Ref ImportRowReferenceKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-ImportRowReferenceKeySecretArn
+  IntegrationPublicIdKeySecretArn:
+    Condition: UsePartnerIntegration
+    Value: !Ref IntegrationPublicIdKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-IntegrationPublicIdKeySecretArn
+  IntegrationCryptoKeySecretArn:
+    Condition: UsePartnerIntegration
+    Value: !Ref IntegrationCryptoKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-IntegrationCryptoKeySecretArn
+  IntegrationPepperSecretArn:
+    Condition: UsePartnerIntegration
+    Value: !Ref IntegrationPepperSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-IntegrationPepperSecretArn
+  IntegrationTruststoreSecretArn:
+    Condition: UsePartnerIntegration
+    Description: 外部システムの証明書の file の password を入れる secret
+    Value: !Ref IntegrationTruststoreSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-IntegrationTruststoreSecretArn
+  IntegrationTrustAccessPointId:
+    Condition: UsePartnerIntegration
+    Description: app が外部システムの証明書の file を読む access point
+    Value: !Ref IntegrationTrustAccessPoint
+    Export:
+      Name: !Sub ${AWS::StackName}-IntegrationTrustAccessPointId
+  IntegrationTrustWriterAccessPointId:
+    Condition: HasIntegrationTrustWriter
+    Description: 外部システムの証明書の file を書く担当者が mount する access point
+    Value: !Ref IntegrationTrustWriterAccessPoint
+  OpsTaskRoleArn:
+    Condition: UseOperationsTask
+    Description: 点検用の task の task role
+    Value: !GetAtt OpsTaskRole.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-OpsTaskRoleArn
