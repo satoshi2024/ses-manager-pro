@@ -30,11 +30,8 @@ foreach ($entry in @($index)) {
     $arguments += @('-File', $appValidator, '-Mode', 'Actual', '-Phase', $entry.phase, '-Scheduler', $entry.scheduler,
       '-TaskDefinitionPath', $file, '-EvidenceRoot', (Join-Path $evidence $entry.file), '-SkipInlineNegativeSelfTest')
   } elseif ($entry.kind -eq 'migrator') {
-    $arguments += @('-File', $migratorValidator, '-Mode', 'Actual', '-TaskDefinitionPath', $file)
-    # Later versions of the validator compare the execution role with the one of the app.
-    if ((Get-Command $migratorValidator).Parameters.ContainsKey('AppExecutionRoleArn')) {
-      $arguments += @('-AppExecutionRoleArn', $entry.appExecutionRoleArn)
-    }
+    $arguments += @('-File', $migratorValidator, '-Mode', 'Actual', '-TaskDefinitionPath', $file,
+      '-AppExecutionRoleArn', $entry.appExecutionRoleArn)
   } else {
     Write-Host "FAIL $($entry.file): unknown kind $($entry.kind)"
     $failed++
