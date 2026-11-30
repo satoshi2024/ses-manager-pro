@@ -13,8 +13,13 @@ public record FileScanResult(Status status, String scannerVersion, String reason
     public static final String REASON_FILE_SIZE = "file size is outside the allowed range";
     public static final String REASON_FILE_SIGNATURE = "file signature does not match the extension";
     public static final String REASON_FILE_UNREADABLE = "file validation failed";
-    /** engine がその file だけを検査できないと答えた（大きさの超過など）。 */
+    /** engine がその file だけを検査できないと答えた（大きさの超過）。 */
     public static final String REASON_FILE_NOT_SCANNABLE = "scanner could not scan this file";
+    /**
+     * engine が error か知らない応答を返した（一時 file を書けない・memory 不足など）。その file の側か engine の側かは1件では決められない
+     * （続いた時は engine の側とみなす）。
+     */
+    public static final String REASON_SCAN_ERROR = "scanner returned an error";
 
     /** 検査の engine が使えない理由（接続の失敗・timeout、応答せずに切られた、engine の設定が無い）。 */
     public static final String REASON_ENGINE_CONNECTION = "scanner connection failed";

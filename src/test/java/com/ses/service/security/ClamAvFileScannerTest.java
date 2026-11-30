@@ -46,13 +46,86 @@ class ClamAvFileScannerTest {
                 new ClamAvFileScanner(properties).scan(file, FileKind.SKILL_SHEET).status());
     }
 
-    /** ENT-UI-C P3-5: 大きさの超過などの、その file だけの応答は、engine の停止と分ける。 */
+    /** ENT-UI-C P3-5: 大きさの超過の、その file だけの応答は、engine の停止と分ける。 */
     @Test
     void 一つのfileだけの失敗の応答はengineの失敗と分ける() throws Exception {
-        for (String response : new String[]{"INSTREAM size limit exceeded. ERROR\0", "stream: Heuristic limit ERROR\0"}) {
+        FileScanResult result = scanWithResponse("INSTREAM size limit exceeded. ERROR\0");
+        assertEquals(FileScanResult.Status.UNAVAILABLE, result.status());
+        assertEquals("scanner could not scan this file", result.reason());
+    }
+
+    /**
+     * ENT-UI-D（ENT-UI-C review の P3-2）: 大きさの超過でない error（一時 file を書けない・memory 不足など）と、知らない応答は、その file の
+     * 側の失敗と決められない。理由を分け、再検査の画面が続いた時に止められるようにする（1件では engine の停止とはしない）。
+     */
+    @Test
+    void 大きさの超過でないerrorの応答はfileの側の失敗と分ける() throws Exception {
+        for (String response : new String[]{"stream: Can't write to temporary file ERROR\0", "stream: Can't allocate memory ERROR\0",
+                "stream: Heuristic limit ERROR\0", "UNKNOWN COMMAND\0"}) {
             FileScanResult result = scanWithResponse(response);
             assertEquals(FileScanResult.Status.UNAVAILABLE, result.status());
-            assertEquals("scanner could not scan this file", result.reason(), response);
+            assertEquals("scanner returned an error", result.reason(), response);
+            org.junit.jupiter.api.Assertions.assertFalse(FileScanResult.isEngineReason(result.reason()), response);
+        }
+    }
+
+    /**
+     * ENT-UI-D（ENT-UI-C review の P3-1）: 接続だけを受け付けて読まない clamd に対して、書込みで待ち続けない（Socket の timeout は読込みに
+     * しか効かない）。読取りの timeout と同じ長さの間、1 byte も進まなければ、engine の失敗として終わる。
+     */
+    @Test
+    void 読まない相手への送信は時間切れで終わりengineの失敗とする() throws Exception {
+        Path file = tempDir.resolve("stalled.pdf");
+        Files.write(file, new byte[32 * 1024 * 1024]);
+        try (ServerSocket stalled = new ServerSocket(0)) {
+            UploadProperties properties = properties(stalled.getLocalPort());
+            CompletableFuture<FileScanResult> scan = CompletableFuture.supplyAsync(
+                    () -> new ClamAvFileScanner(properties).scan(file, FileKind.SKILL_SHEET));
+            try (Socket accepted = stalled.accept()) {
+                FileScanResult result = scan.get(10, TimeUnit.SECONDS);
+                assertEquals(FileScanResult.Status.UNAVAILABLE, result.status());
+                assertEquals("scanner connection failed", result.reason());
+            }
+        }
+    }
+
+    /** 遅くても進んでいる間は切らない（送信の全体が timeout より長くても、途切れが timeout より短ければ最後まで送る）。 */
+    @Test
+    void 遅くても進んでいる送信は切らない() throws Exception {
+        Path file = tempDir.resolve("slow.pdf");
+        Files.write(file, new byte[32 * 1024 * 1024]);
+        try (ServerSocket slow = new ServerSocket(0)) {
+            CompletableFuture<Void> daemon = CompletableFuture.runAsync(() -> {
+                try (Socket socket = slow.accept(); DataInputStream input = new DataInputStream(socket.getInputStream())) {
+                    for (int i = 0; i < 4; i++) {
+                        TimeUnit.MILLISECONDS.sleep(700);
+                        if (i == 0) {
+                            input.readNBytes(10);
+                        }
+                        // 1 MiB ずつ読んで、また止まる
+                        for (int read = 0; read < 1024 * 1024; ) {
+                            int length = input.readInt();
+                            input.readNBytes(length);
+                            read += length;
+                        }
+                    }
+                    int length;
+                    while ((length = input.readInt()) > 0) {
+                        input.readNBytes(length);
+                    }
+                    socket.getOutputStream().write("stream: OK\0".getBytes(StandardCharsets.US_ASCII));
+                    socket.getOutputStream().flush();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            UploadProperties properties = properties(slow.getLocalPort());
+            properties.setScannerReadTimeoutMs(2000);
+
+            FileScanResult result = new ClamAvFileScanner(properties).scan(file, FileKind.SKILL_SHEET);
+
+            daemon.get(10, TimeUnit.SECONDS);
+            assertEquals(FileScanResult.Status.CLEAN, result.status(), result.reason());
         }
     }
 

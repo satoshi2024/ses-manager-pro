@@ -5,6 +5,8 @@
     var PAGE_SIZE = 20;
     /** 1回に送る件数。検査は1件ずつ外部の検査を待つため、少なく分けて送り進み具合を出す。 */
     var CHUNK_SIZE = 5;
+    /** 検査がエラーを続けて返した時に止める件数（FileQuarantineService.MAX_CONSECUTIVE_SCAN_ERRORS と同じ。要求をまたいで数える）。 */
+    var MAX_CONSECUTIVE_SCAN_ERRORS = 5;
     var currentPage = 1;
     var running = false;
     var stopRequested = false;
@@ -28,6 +30,7 @@
         CLEAN: 'fileQuarantine.outcome.clean',
         UNAVAILABLE: 'fileQuarantine.outcome.unavailable',
         ENGINE_UNAVAILABLE: 'fileQuarantine.outcome.engineUnavailable',
+        SCAN_ERROR: 'fileQuarantine.outcome.scanError',
         INFECTED: 'fileQuarantine.outcome.infected',
         REJECTED: 'fileQuarantine.outcome.rejected',
         MISSING: 'fileQuarantine.outcome.missing',
@@ -132,6 +135,7 @@
         stopRequested = false;
         var counts = {};
         var done = 0;
+        var scanErrors = 0;
         $('#rescanSelected, #rescanAll').prop('disabled', true);
         $('#rescanProgress').removeClass('d-none');
         progress(0, ids.length);
@@ -150,10 +154,18 @@
                     if (result.outcome === 'NOT_RUN') { return; }
                     counts[result.outcome] = (counts[result.outcome] || 0) + 1;
                     processed++;
+                    if (result.outcome === 'SCAN_ERROR') {
+                        scanErrors++;
+                    } else if (result.outcome === 'CLEAN' || result.outcome === 'INFECTED') {
+                        scanErrors = 0;
+                    }
                 });
                 done += processed;
                 progress(done, ids.length);
-                if (counts.ENGINE_UNAVAILABLE || processed === 0) { finish(t('fileQuarantine.result.engineUnavailable')); return; }
+                if (counts.ENGINE_UNAVAILABLE || processed === 0 || scanErrors >= MAX_CONSECUTIVE_SCAN_ERRORS) {
+                    finish(t('fileQuarantine.result.engineUnavailable'));
+                    return;
+                }
                 next();
             }).fail(function (xhr) { finish(errorText(xhr)); });
         }

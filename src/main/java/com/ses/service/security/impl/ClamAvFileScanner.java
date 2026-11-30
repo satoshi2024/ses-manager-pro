@@ -11,17 +11,19 @@ import org.springframework.stereotype.Component;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
-import java.net.Socket;
-import java.net.SocketException;
 import java.net.SocketTimeoutException;
-import java.net.UnknownHostException;
+import java.nio.ByteBuffer;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
 
 /** prodでClamAV daemonのINSTREAM protocolを利用するscanner adapter。 */
 @Component
@@ -34,15 +36,18 @@ public class ClamAvFileScanner implements FileScanner {
     private static final int CHUNK_SIZE = 8192;
     private static final int MAX_RESPONSE_BYTES = 4096;
     private static final String VERSION = "clamav-instream";
-    /** clamd の error の応答の終わり（例: {@code INSTREAM size limit exceeded. ERROR}）。 */
+    /** clamd の error の応答の終わり。 */
     private static final String ERROR_SUFFIX = " ERROR";
+    /** 大きさの超過の応答（その file だけの失敗と分かる、ただ1つの error）。 */
+    private static final String SIZE_LIMIT_RESPONSE = "INSTREAM size limit exceeded. ERROR";
 
     private final UploadProperties properties;
 
     /**
-     * 検査の結果を返す。検査できない時は、engine が使えない（接続の失敗・timeout・応答せずに切られた）ことと、その file だけが検査
-     * できない（clamd の error の応答、file が読めない）ことを理由で分ける。clamd は大きさの超過を送信の途中で答えて接続を切る（切られた
-     * 後では、届いた応答も失われることがある）ため、送りながら応答が届いていないかを見て、届いていればそこで止めて読む。
+     * 検査の結果を返す。検査できない時は、engine が使えない（接続の失敗・送受信の時間切れ・応答せずに切られた）ことと、その file だけが検査
+     * できない（大きさの超過の応答、file が読めない）ことと、engine が error を答えた（一時 file を書けない・memory 不足など。その file の側か
+     * engine の側かは決められない）ことを理由で分ける。clamd は大きさの超過を送信の途中で答えて接続を切る（切られた後では、届いた応答も
+     * 失われることがある）ため、送りながら応答が届いていないかを見て、届いていればそこで止めて読む。
      */
     @Override
     public FileScanResult scan(Path quarantinedFile, FileKind kind) {
@@ -54,16 +59,17 @@ public class ClamAvFileScanner implements FileScanner {
     }
 
     private FileScanResult scan(InputStream file) throws IOException {
-        try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(properties.getScannerHost(), properties.getScannerPort()),
-                    properties.getScannerConnectTimeoutMs());
-            socket.setSoTimeout(properties.getScannerReadTimeoutMs());
-            DataOutputStream output = new DataOutputStream(socket.getOutputStream());
-            BufferedInputStream input = new BufferedInputStream(socket.getInputStream());
-            boolean sent = send(file, output, input);
+        Connection opened;
+        try {
+            opened = Connection.open(properties);
+        } catch (IOException | RuntimeException e) {
+            return FileScanResult.unavailable(FileScanResult.REASON_ENGINE_CONNECTION);
+        }
+        try (Connection connection = opened) {
+            boolean sent = send(file, connection);
             String response;
             try {
-                response = readResponse(input);
+                response = connection.readResponse();
             } catch (IOException e) {
                 return FileScanResult.unavailable(FileScanResult.REASON_ENGINE_CONNECTION);
             }
@@ -77,21 +83,22 @@ public class ClamAvFileScanner implements FileScanner {
             if (response.endsWith(" FOUND")) {
                 return FileScanResult.infected(VERSION);
             }
-            return FileScanResult.unavailable(response.isEmpty() ? FileScanResult.REASON_ENGINE_NO_RESPONSE
-                    : FileScanResult.REASON_FILE_NOT_SCANNABLE);
-        } catch (SocketException | SocketTimeoutException | UnknownHostException e) {
-            return FileScanResult.unavailable(FileScanResult.REASON_ENGINE_CONNECTION);
+            if (response.isEmpty()) {
+                return FileScanResult.unavailable(FileScanResult.REASON_ENGINE_NO_RESPONSE);
+            }
+            return FileScanResult.unavailable(response.endsWith(SIZE_LIMIT_RESPONSE) ? FileScanResult.REASON_FILE_NOT_SCANNABLE
+                    : FileScanResult.REASON_SCAN_ERROR);
         } catch (RuntimeException e) {
             return FileScanResult.unavailable(FileScanResult.REASON_ENGINE_CONNECTION);
         }
     }
 
-    /** file を送る。途中で応答が届いた・相手が切った等で送り切れなければ false（届いている応答を読む）。file を読めない時は例外。 */
-    private static boolean send(InputStream file, DataOutputStream output, InputStream response) throws IOException {
+    /**
+     * file を送る。途中で応答が届いた・相手が切った・時間切れなどで送り切れなければ false（届いている応答を読む）。file を読めない時だけ例外。
+     */
+    private static boolean send(InputStream file, Connection connection) throws IOException {
         byte[] chunk = new byte[CHUNK_SIZE];
-        try {
-            output.write(INSTREAM_COMMAND);
-        } catch (IOException e) {
+        if (!connection.write(ByteBuffer.wrap(INSTREAM_COMMAND))) {
             return false;
         }
         int read;
@@ -99,37 +106,128 @@ public class ClamAvFileScanner implements FileScanner {
             if (read == 0) {
                 continue;
             }
+            ByteBuffer packet = ByteBuffer.allocate(Integer.BYTES + read).putInt(read).put(chunk, 0, read).flip();
+            if (!connection.write(packet)) {
+                return false;
+            }
+        }
+        return connection.write(ByteBuffer.allocate(Integer.BYTES).putInt(0).flip());
+    }
+
+    /**
+     * clamd との接続。Socket の読取りの timeout は書込みには効かず、接続だけを受け付けて読まない clamd に対しては書込みで待ち続けるため、
+     * 非同期の socket で、読み書きのどちらも、1 byte も進まない時間に上限（{@code scannerReadTimeoutMs}）を置く。
+     */
+    private static final class Connection implements AutoCloseable {
+
+        private final SocketChannel channel;
+        private final Selector selector;
+        private final long timeoutMs;
+        private SelectionKey key;
+
+        private Connection(SocketChannel channel, Selector selector, long timeoutMs) {
+            this.channel = channel;
+            this.selector = selector;
+            this.timeoutMs = Math.max(1L, timeoutMs);
+        }
+
+        static Connection open(UploadProperties properties) throws IOException {
+            Selector selector = Selector.open();
+            SocketChannel channel;
             try {
-                if (response.available() > 0) {
-                    return false;
+                channel = SocketChannel.open();
+            } catch (IOException e) {
+                closeQuietly(selector);
+                throw e;
+            }
+            Connection connection = new Connection(channel, selector, properties.getScannerReadTimeoutMs());
+            try {
+                channel.socket().connect(new InetSocketAddress(properties.getScannerHost(), properties.getScannerPort()),
+                        properties.getScannerConnectTimeoutMs());
+                channel.configureBlocking(false);
+                connection.key = channel.register(selector, 0);
+                return connection;
+            } catch (IOException | RuntimeException e) {
+                connection.close();
+                throw e;
+            }
+        }
+
+        /** 全て書く。応答が届いた・相手が切った・時間切れの時は、書き切らずに false。 */
+        boolean write(ByteBuffer data) {
+            try {
+                while (data.hasRemaining()) {
+                    int ready = await(SelectionKey.OP_WRITE | SelectionKey.OP_READ);
+                    if ((ready & SelectionKey.OP_READ) != 0) {
+                        return false;
+                    }
+                    channel.write(data);
                 }
-                output.writeInt(read);
-                output.write(chunk, 0, read);
+                return true;
             } catch (IOException e) {
                 return false;
             }
         }
-        try {
-            output.writeInt(0);
-            output.flush();
-            return true;
-        } catch (IOException e) {
-            return false;
-        }
-    }
 
-    private String readResponse(BufferedInputStream input) throws IOException {
-        ByteArrayOutputStream response = new ByteArrayOutputStream();
-        for (int i = 0; i < MAX_RESPONSE_BYTES; i++) {
-            int value = input.read();
-            if (value < 0 || value == 0 || value == '\n') {
-                break;
+        /** 応答の1行（区切りか切断まで）。時間切れは例外。 */
+        String readResponse() throws IOException {
+            ByteArrayOutputStream response = new ByteArrayOutputStream();
+            ByteBuffer buffer = ByteBuffer.allocate(MAX_RESPONSE_BYTES);
+            while (true) {
+                await(SelectionKey.OP_READ);
+                buffer.clear();
+                if (channel.read(buffer) < 0) {
+                    break;
+                }
+                buffer.flip();
+                boolean end = false;
+                while (!end && buffer.hasRemaining()) {
+                    byte value = buffer.get();
+                    end = value == 0 || value == '\n';
+                    if (!end) {
+                        response.write(value);
+                    }
+                }
+                if (response.size() >= MAX_RESPONSE_BYTES) {
+                    throw new IOException("scanner response is too long");
+                }
+                if (end) {
+                    break;
+                }
             }
-            response.write(value);
+            return response.toString(StandardCharsets.US_ASCII).trim();
         }
-        if (response.size() == MAX_RESPONSE_BYTES) {
-            throw new IOException("scanner response is too long");
+
+        /** 操作のどれかができるまで待つ。上限の間に1つもできなければ例外。 */
+        private int await(int operations) throws IOException {
+            key.interestOps(operations);
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+            while (true) {
+                long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                if (remaining <= 0 || Thread.currentThread().isInterrupted()) {
+                    throw new SocketTimeoutException("scanner did not progress");
+                }
+                selector.select(remaining);
+                // 選ばれた時だけ key の状態が書き換わる（選ばれなかった時は前の状態が残っているため、見ない）
+                int ready = selector.selectedKeys().remove(key) ? key.readyOps() & operations : 0;
+                if (ready != 0) {
+                    return ready;
+                }
+            }
         }
-        return response.toString(StandardCharsets.US_ASCII).trim();
+
+        @Override
+        public void close() {
+            closeQuietly(selector);
+            closeQuietly(channel);
+        }
+
+        private static void closeQuietly(Closeable closeable) {
+            try {
+                closeable.close();
+            } catch (IOException ignored) {
+                // 検査の結果は既に決まっている
+            }
+        }
     }
 }

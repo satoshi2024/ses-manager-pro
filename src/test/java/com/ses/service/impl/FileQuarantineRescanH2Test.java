@@ -253,8 +253,7 @@ class FileQuarantineRescanH2Test {
      */
     @Test
     void 一つのfileだけの失敗では止めずengineの失敗だけで止める() {
-        for (String reason : List.of("scanner could not scan this file", "scanner returned an unknown response",
-                "scanner failed", "file validation failed")) {
+        for (String reason : List.of("scanner could not scan this file", "scanner failed", "file validation failed")) {
             long first = file("UNAVAILABLE");
             long second = file("UNAVAILABLE");
             String name = storedName(first);
@@ -270,6 +269,40 @@ class FileQuarantineRescanH2Test {
             assertThat(service.rescan(List.of(first, second))).as(reason).containsExactly(
                     new QuarantineRescanResult(first, "ENGINE_UNAVAILABLE"), new QuarantineRescanResult(second, "NOT_RUN"));
         }
+    }
+
+    /**
+     * ENT-UI-D（ENT-UI-C review の P3-2）: engine が error を答え続ける時（一時 file を書けない・memory 不足など）は、5件続いたところで止める
+     * （残りは検査も監査もしない）。1件だけの error では止めず、安全・感染の判定が出れば数え直す。
+     */
+    @Test
+    void engineがerrorを答え続ける時は五件で止める() {
+        List<Long> ids = java.util.stream.IntStream.range(0, 7).mapToObj(index -> file("UNAVAILABLE")).toList();
+        scan(invocation -> FileScanResult.unavailable("scanner returned an error"));
+
+        List<QuarantineRescanResult> results = service.rescan(ids);
+
+        assertThat(results).extracting(QuarantineRescanResult::outcome).containsExactly("SCAN_ERROR", "SCAN_ERROR",
+                "SCAN_ERROR", "SCAN_ERROR", "SCAN_ERROR", "NOT_RUN", "NOT_RUN");
+        assertThat(audits(ids.get(4))).isEqualTo(2);
+        assertThat(audits(ids.get(5))).isZero();
+        assertThat(state(ids.get(0))).isEqualTo("QUARANTINED/UNAVAILABLE");
+    }
+
+    @Test
+    void errorの間に判定が出れば数え直しfileの側の失敗は数えない() {
+        List<Long> ids = java.util.stream.IntStream.range(0, 10).mapToObj(index -> file("UNAVAILABLE")).toList();
+        String clean = storedName(ids.get(4));
+        String tooLarge = storedName(ids.get(6));
+        scan(invocation -> {
+            Path path = invocation.getArgument(0, Path.class);
+            return path.endsWith(clean) ? FileScanResult.clean("v1") : path.endsWith(tooLarge)
+                    ? FileScanResult.unavailable("scanner could not scan this file")
+                    : FileScanResult.unavailable("scanner returned an error");
+        });
+
+        assertThat(service.rescan(ids)).extracting(QuarantineRescanResult::outcome).containsExactly("SCAN_ERROR", "SCAN_ERROR",
+                "SCAN_ERROR", "SCAN_ERROR", "CLEAN", "SCAN_ERROR", "UNAVAILABLE", "SCAN_ERROR", "SCAN_ERROR", "SCAN_ERROR");
     }
 
     /** P3-14: 既知の種別でない行（契約書の移行の登録。保存名に / を含む）は再検査できない。対象にも「全て」の件数にも含めない。 */

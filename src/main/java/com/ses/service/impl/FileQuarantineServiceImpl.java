@@ -62,6 +62,8 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
     static final String INFECTED = "INFECTED";
     static final String REJECTED = "REJECTED";
     static final String ENGINE_UNAVAILABLE = "ENGINE_UNAVAILABLE";
+    static final String SCAN_ERROR = "SCAN_ERROR";
+    private static final String CLEAN = "CLEAN";
     static final String NOT_RUN = "NOT_RUN";
 
     /** upload の検査が終わるまでの猶予。検査中の file を再検査すると、upload の側の公開の移動と競合する。 */
@@ -137,15 +139,23 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
         List<QuarantineRescanResult> results = new ArrayList<>();
         long started = nanoTime.getAsLong();
         boolean stopped = false;
+        int scanErrors = 0;
         for (Long id : requested) {
-            // 検査の engine が使えないと分かった後と、時間の上限を過ぎた後は、残りを検査も監査もせずに返す（少なくとも1件は検査する）。
+            // 検査の engine が使えないと分かった後・error が続いた後と、時間の上限を過ぎた後は、残りを検査も監査もせずに返す（少なくとも
+            // 1件は検査する）。
             if (stopped || (!results.isEmpty() && nanoTime.getAsLong() - started >= MAX_RESCAN_NANOS)) {
                 results.add(new QuarantineRescanResult(id, NOT_RUN));
                 continue;
             }
             String outcome = rescanOne(id);
             results.add(new QuarantineRescanResult(id, outcome));
-            stopped = ENGINE_UNAVAILABLE.equals(outcome);
+            // error は1件ではその file の側かもしれない。判定が出れば engine は動いており、file の側の失敗はどちらとも言えない
+            if (SCAN_ERROR.equals(outcome)) {
+                scanErrors++;
+            } else if (CLEAN.equals(outcome) || INFECTED.equals(outcome)) {
+                scanErrors = 0;
+            }
+            stopped = ENGINE_UNAVAILABLE.equals(outcome) || scanErrors >= MAX_CONSECUTIVE_SCAN_ERRORS;
         }
         return results;
     }
@@ -186,15 +196,18 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
     }
 
     /**
-     * 今回の検査の結果。検査できなかった理由が engine の側（接続の失敗・timeout・応答なし・設定なし）の時だけ、残りの検査を止める。
-     * その file だけが検査できない時（大きさの超過など）は、残りを続ける。行の状態は見ない（感染の判定のある行は、検査できなくても感染の
-     * まま残る）。
+     * 今回の検査の結果。検査できなかった理由が engine の側（接続の失敗・timeout・応答なし・設定なし）の時は、残りの検査を止める。
+     * その file だけが検査できない時（大きさの超過など）は、残りを続ける。engine が error を返した時は、どちらの側か1件では決められないため
+     * 続け、続いた時だけ止める。行の状態は見ない（感染の判定のある行は、検査できなくても感染のまま残る）。
      */
     private static String outcomeOf(FileScanResult result) {
         if (result.status() != FileScanResult.Status.UNAVAILABLE) {
             return result.status().name();
         }
-        return FileScanResult.isEngineReason(result.reason()) ? ENGINE_UNAVAILABLE : UNAVAILABLE;
+        if (FileScanResult.isEngineReason(result.reason())) {
+            return ENGINE_UNAVAILABLE;
+        }
+        return FileScanResult.REASON_SCAN_ERROR.equals(result.reason()) ? SCAN_ERROR : UNAVAILABLE;
     }
 
     /**
