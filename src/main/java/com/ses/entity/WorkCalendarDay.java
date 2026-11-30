@@ -24,6 +24,8 @@ public class WorkCalendarDay {
     private LocalDate calendarDate;
     private String dayType;
     private Integer scheduledMinutes;
+    /** 日の名称（祝日の名称など。画面の表示だけに使い、計算には使わない）。 */
+    private String dayName;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

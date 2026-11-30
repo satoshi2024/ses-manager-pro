@@ -70,7 +70,7 @@ import java.util.TreeSet;
 @Component
 @Profile("prod")
 public class PrivacyProductionConfigurationValidator implements SmartInitializingSingleton,
-        AdministratorStartupConditions, FeatureConditionEvaluator {
+        AdministratorStartupConditions, FeatureConditionEvaluator, PrivacyAdministratorCounter {
 
     private static final Logger log = LoggerFactory.getLogger(PrivacyProductionConfigurationValidator.class);
 
@@ -410,6 +410,27 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         }
         return List.of(AdministratorConditionCheck.evaluated(condition, administrators, MIN_PRIVACY_ADMINISTRATORS,
                 missing.isEmpty()));
+    }
+
+    /**
+     * 権限グループの割当の画面向け: 開放の条件と同じ照会（{@code validatePrivacyAdministrators}）で、NF07 の開閉に関わらず今の人数を
+     * 数える（{@link #checkAdministratorConditions} は NF07 が閉じている間は判定しないため、開く前の案内に使えない）。参照の画面から
+     * 呼ぶため、開放状態（{@link PrivacyEnablementStateReader#read}。世代の行を lock する）は読まず、lock を取らない。
+     */
+    @Override
+    public AdministratorConditionCheck currentPrivacyAdministrators() {
+        List<String> missing = new ArrayList<>();
+        int administrators = validatePrivacyAdministrators(authorizationTenantId(), missing);
+        AdministratorConditionCheck.Condition condition = AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS;
+        if (missing.contains(UNVERIFIABLE_PRIVACY_ADMINS)) {
+            return AdministratorConditionCheck.unverifiable(condition, MIN_PRIVACY_ADMINISTRATORS);
+        }
+        if (administrators < 0) {
+            // シングルサインオンの接続（有効な OIDC の IdP）が未登録で数えられない。0 名として返すと、画面が理由を示せない。
+            return AdministratorConditionCheck.notEvaluated(condition, MIN_PRIVACY_ADMINISTRATORS);
+        }
+        return AdministratorConditionCheck.evaluated(condition, administrators, MIN_PRIVACY_ADMINISTRATORS,
+                missing.isEmpty());
     }
 
     /**

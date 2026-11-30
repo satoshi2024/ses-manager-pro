@@ -133,6 +133,10 @@ INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_fla
   ('default', 4, 'import.metadata.manage', 1, 0),
   ('default', 5, 'import.metadata.manage', 1, 0);
 
+-- V210: 休日の設定（work-calendar）は HR（3）に参照だけを開く。登録・変更は code（isAdminOnlyAction）が管理者以外を拒む。
+INSERT INTO t_permission_group_action (tenant_id, group_id, action_key, deny_flag, deleted_flag) VALUES
+  ('default', 3, 'work-calendar.*', 0, 0);
+
 -- role別のdefault group割当（V64/V66のbackfill相当）
 INSERT INTO t_user_permission_group (tenant_id, user_id, group_id, assigned_at, deleted_flag) VALUES
   ('default', 9001, 2, CURRENT_TIMESTAMP, 0),

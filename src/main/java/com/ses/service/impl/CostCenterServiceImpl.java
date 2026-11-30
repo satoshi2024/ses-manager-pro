@@ -57,6 +57,13 @@ public class CostCenterServiceImpl extends ServiceImpl<CostCenterMapper, CostCen
 
     @Override
     public boolean updateById(CostCenter entity) {
+        // 法人の空は「変更しない」。空のまま検査すると、組織の法人との不一致として名称だけの編集まで拒否してしまう。
+        if (entity != null && entity.getLegalEntityId() == null && entity.getId() != null) {
+            CostCenter current = getById(entity.getId());
+            if (current != null) {
+                entity.setLegalEntityId(current.getLegalEntityId());
+            }
+        }
         validate(entity);
         return super.updateById(entity);
     }
@@ -70,6 +77,23 @@ public class CostCenterServiceImpl extends ServiceImpl<CostCenterMapper, CostCen
         }
         center.setStatus("無効");
         return updateById(center);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void assignLegalEntity(java.util.List<CostCenter> costCenters, Long legalEntityId) {
+        for (CostCenter center : costCenters) {
+            if (Objects.equals(center.getLegalEntityId(), legalEntityId)) {
+                continue;
+            }
+            CostCenter patch = new CostCenter();
+            patch.setId(center.getId());
+            patch.setLegalEntityId(legalEntityId);
+            patch.setVersion(center.getVersion());
+            if (baseMapper.updateById(patch) != 1) {
+                throw BusinessException.of(409, "error.organization.versionConflict");
+            }
+        }
     }
 
     @Override
