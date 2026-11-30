@@ -69,6 +69,7 @@ source code・build の道具・Terraform 等は要りません。template は�
   `logs:PutResourcePolicy`・`logs:DescribeResourcePolicies`・`logs:DescribeLogGroups`。
 - AWS が service のために使う role（service-linked role）の作成: `iam:CreateServiceLinkedRole`（その account で初めて使う時）。
 - 鍵（KMS）の作成と、その鍵での許可（grant）の作成。
+- 秘密の値の版に label を付ける権限（3.3 の 4 と 5 章）: `secretsmanager:ListSecretVersionIds`・`secretsmanager:UpdateSecretVersionStage`。
 - 2 つ目の 30-app を作らせないための鍵（Parameter Store）: `ssm:PutParameter`・`ssm:GetParameters`・`ssm:DeleteParameter`・
   `ssm:AddTagsToResource`・`ssm:RemoveTagsFromResource`。
 
@@ -114,6 +115,23 @@ AWS の管理する WAF の規則、AWS Config 等。
 1. VPC と subnet を選び、DB の大きさを決めて作ります（20〜30 分ほど掛かります）。
 2. 出力の `DbHost`・`DbMasterSecretArn` を控えます。
 3. 5 章のとおりに、人が入れる秘密の値を入れます。
+4. 自動で作られた 13 個の値に、**元の値だと分かる label を付けます**（label の付いた版は消されません。5 章の「前の値に戻す」で使います）。
+   更新を 1 回もしないうちに、CloudShell で行います。
+
+   ```bash
+   DATA=<10-data の名前>
+   for s in app/BATCH_TOKEN_SECRET app/SESSION_HASH_KEY app/MFA_ENCRYPTION_KEY app/PWA_CONTEXT_SECRET \
+     app/BP_BANK_ACCOUNT_ENCRYPTION_KEY app/CERTIFICATION_NUMBER_CRYPTO_KEYS_V1 app/COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1 \
+     app/COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1 app/METRICS_SCRAPER_PASSWORD app/FREEE_TOKEN_ENCRYPTION_KEY \
+     db-app db-migrator initial-admin; do
+     v=$(aws secretsmanager list-secret-version-ids --secret-id "$DATA/$s" \
+       --query "Versions[?contains(VersionStages,'AWSCURRENT')].VersionId" --output text)
+     aws secretsmanager update-secret-version-stage --secret-id "$DATA/$s" --version-stage SES_ORIGINAL --move-to-version-id "$v" \
+       --query Name --output text
+   done
+   ```
+
+   13 個の名前が出れば終わりです。この label は外しません（既に別の版に付いている時は、命令が失敗して付け替わりません）。
 
 ### 3.4 20-registry
 
@@ -349,6 +367,9 @@ proxy を使えるのは ClamAV の署名の取得だけです。
 自動で作る規則（長さなど）を変えて更新すると、値が作り直されます。3.1 の stack policy を貼ってあれば拒まれますが、貼り忘れや画面の操作で
 変わることがあります。**最初の値を確かめられるまで、どの更新も（取消しも）しないでください**。値が変わるたびに、前の値が 1 つずつ奥へ押しやられます。
 
+値が変わった後に app が起動し直すと、その間に登録された二段階認証・口座番号・資格の番号・freee の接続は、**誤った値で暗号化されます**。元の値だけで
+なく、**誤った値も消えないようにする** ことが大切です。
+
 1. app を止めます（7.3 の「緊急に止める」）。
 2. 全ての版を、作られた日時の順に見ます。label（AWSCURRENT・AWSPREVIOUS）の付いていない版も出るように、`--include-deprecated` を必ず付けます。
 
@@ -357,21 +378,45 @@ proxy を使えるのは ClamAV の署名の取得だけです。
      --query 'sort_by(Versions,&CreatedDate)[].[CreatedDate,VersionId,VersionStages]' --output text
    ```
 
-   **元の値は、10-data を作った日時の版です。AWSPREVIOUS とは限りません**（更新が失敗して取り消された時は、取消しでもう一度値が作られ、元の値には
-   label が付いていません）。label の無い版は、作られて 24 時間の間と、版が 100 個を超えない間は残ります。見つからなければ、何も変えずに製品の
-   提供元へ連絡します。
-3. 元の値の版を、今の値に戻します。
+   **元の値は、`SES_ORIGINAL` の付いた版です**（3.3 の 4。付けていない時は、10-data を作った日時の版）。**AWSPREVIOUS とは限りません**（更新が
+   失敗して取り消された時は、取消しでもう一度値が作られ、元の値の AWSPREVIOUS は外れています）。label の無い版は、作られて 24 時間の間と、版が
+   100 個を超えない間は残ります。見つからなければ、何も変えずに製品の提供元へ連絡します。
+3. 値を戻す前に、**元の値の版と、誤った値の版の全てに label を付けます**（label の付いた版は消されません）。元の値に `SES_ORIGINAL` が付いていれば、
+   1 つ目の命令は要りません。誤った値の版が 2 つ以上ある時は、作られた順に `SES_WRONG_1`・`SES_WRONG_2`・… とします。前に使った番号は
+   使い回しません。
+
+   ```bash
+   aws secretsmanager update-secret-version-stage --secret-id <10-data の名前>/app/<名前> --version-stage SES_ORIGINAL \
+     --move-to-version-id <元の値の版の ID>
+   aws secretsmanager update-secret-version-stage --secret-id <10-data の名前>/app/<名前> --version-stage SES_WRONG_1 \
+     --move-to-version-id <誤った値の版の ID>
+   ```
+
+4. 元の値の版を、今の値に戻します。
 
    ```bash
    aws secretsmanager update-secret-version-stage --secret-id <10-data の名前>/app/<名前> --version-stage AWSCURRENT \
      --move-to-version-id <元の値の版の ID> --remove-from-version-id <今 AWSCURRENT の版の ID>
    ```
 
-4. もう一度 2 を実行して、元の値の版に AWSCURRENT が付いたことを確かめます。DB の利用者の password（`db-app`・`db-migrator`）も同じ方法で戻します。
-   全ての値が戻ったら、app を起動してかまいません（30-app だけを更新します。10-data は更新しません）。
-5. **まだ終わりではありません。** stack が覚えている規則は誤ったままなので、**template を正しい物へ戻す更新でも、もう一度値が変わります**。製品の
-   提供元に連絡し、**app を止めてから** 正しい template へ更新し、**直後に** 同じ手順（2〜4）で元の値へ戻します。app を起動するのは、その後です。
-6. 3.1 の stack policy を貼り直します（7.5）。
+5. もう一度 2 を実行して、元の値の版に AWSCURRENT が、誤った値の版に `SES_WRONG_1` などが付いたことを確かめます。変わった物が他にもあれば、
+   全てに 2〜5 を行います（DB の利用者の password の `db-app`・`db-migrator` も同じです）。
+6. 値が変わった後に、task が起動し直していないかを、ECS の event で確かめます。
+
+   ```bash
+   aws ecs describe-services --cluster <ClusterName> --services <ServiceName> --query 'services[0].events[].[createdAt,message]' --output text
+   ```
+
+   - 誤った値の版が作られた日時より後に `has started` の行が **あれば**、その間に登録された物は誤った値で暗号化されています。**app を起動せずに、
+     製品の提供元へ連絡します**。event は新しい 100 件だけなので、その日時まで遡れない時も「あった」と見なします。
+   - **無ければ**、app を起動してかまいません（30-app だけを更新します。10-data は更新しません）。
+7. **まだ終わりではありません。** 値が変わった原因によって、次のとおりにします（10-data の stack の「イベント」で確かめます）。
+   - **更新が成功していた時**（`UPDATE_COMPLETE`）: stack が覚えている規則は誤ったままなので、**template を正しい物へ戻す更新でも、もう一度値が
+     変わります**。製品の提供元に連絡し、**app を止めてから** 正しい template へ更新し、**直後に** 同じ手順（2〜5）で元の値へ戻します。app を
+     起動するのは、その後です。
+   - **更新が取り消されていた時**（`UPDATE_ROLLBACK_COMPLETE`）と、画面の操作で変わった時: stack が覚えている規則は元のままなので、正しい template への
+     更新では値は変わりません。変更セットに秘密の値が出ないことを確かめてから更新します。
+8. 3.1 の stack policy を貼り直します（7.5）。
 
 ## 6. 変えると作り直しになる物
 
