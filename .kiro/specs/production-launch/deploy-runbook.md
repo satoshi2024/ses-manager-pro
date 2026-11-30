@@ -208,7 +208,7 @@
 - `CLOUDSIGN_ENABLED=true` のまま `CLOUDSIGN_CLIENT_ID` を設定しない、または `cloudsign.base-url` を公式のallow-list外にする（`CloudSignProperties.java:86-112`）。
 - `BACKUP_QUIESCE_DISABLED_TICKET`（形式 `^[A-Z][A-Z0-9]+-[0-9]+$`）無しの `BACKUP_QUIESCE_ENABLED=false`（31・32。`BackupQuiesceProductionValidator`）。
 - `DB_URL` の query または `spring.datasource.hikari.data-source-properties` の `readOnlyPropagatesToServer=false`（driver の展開後の属性を含む。1。`BackupQuiesceProductionValidator`）。
-- `DB_URL` に `sslMode=VERIFY_IDENTITY` が無い（既定の開発用の localhost のままを含む）、または通信の検証を弱める・server や driver へ余分なことをさせる属性がある（1。`spring.datasource.hikari.data-source-properties` を含む。`ProductionDatabaseConnectionGuard`）。
+- `DB_URL` に `sslMode=VERIFY_IDENTITY` が無い（既定の開発用の localhost のままを含む）、または通信の検証を弱める・server や driver へ余分なことをさせる属性がある（1。`spring.datasource.hikari.data-source-properties` を含む。URL を使わない接続〔JNDI・DataSource の class〕、Hikari でない pool、別の driver も同じ。`ProductionDatabaseConnectionGuard`）。
 - `BACKUP_QUIESCE_*` を範囲の外・相互の関係に反する値にする（33〜41。`BackupQuiesceProperties`）。
 
 **初回起動（bootstrap）の時だけ必須になる配備設定**（機能の開放とは関係しない）:

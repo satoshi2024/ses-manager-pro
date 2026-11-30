@@ -245,6 +245,61 @@ class MigratorToolsMySqlTest {
         assertNoPlainText(next);
     }
 
+    // ---- 作成の後
+
+    /** 作った利用者で初回の作成が通り、作成の後の確認（trigger の所有者を含む）と、file の参照の SQL の全てが、実際の schema で通る。 */
+    @Test
+    @Timeout(value = 900, unit = TimeUnit.SECONDS)
+    void 作った利用者で初回の作成が通りfileの参照の全てを読める() throws Exception {
+        Tool tool = tool("ses_files", "fil_migrator", "fil_app");
+        assertExit(0, tool.run("create"));
+        Map<String, String> migrate = new LinkedHashMap<>(tool.environment);
+        List.of(MigratorEnvironment.MASTER_USER, MigratorEnvironment.MASTER_PASSWORD, MigratorEnvironment.MIGRATOR_PASSWORD).forEach(migrate::remove);
+        migrate.put(MigratorEnvironment.USER, "fil_migrator");
+        migrate.put(MigratorEnvironment.PASSWORD, migratorPassword);
+        migrate.put(MigratorEnvironment.ADMIN_PASSWORD, MigratorApplicationTest.secret());
+        String[] target = {"--expect-host=" + host(), "--expect-schema=ses_files", "--app-user=fil_app"};
+        exit(0, migrate, target, "migrate", "--mode=fresh");
+        assertThat(count("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = 'ses_files' AND definer = 'fil_migrator@"
+                + tool.cidr + "'")).as("trigger の所有者は、作った利用者").isPositive();
+
+        // 作成の後も、利用者の命令は何も変えず、確認が合格する
+        MigratorProcess.Result again = tool.run("create");
+        assertExit(0, again);
+        assertThat(again.evidence().path("schema").path("accountChanges").asInt(-1)).isZero();
+        assertExit(0, tool.run("check"));
+
+        // file の参照の SQL（app の利用者・読取り専用の接続）
+        root("INSERT INTO ses_files.t_file_security_metadata (tenant_id, stored_name, file_kind, storage_state, scan_status) "
+                + "VALUES ('default', 'a.pdf', 'SKILL_SHEET', 'PUBLISHED', 'CLEAN')");
+        JdbcTarget files = JdbcTarget.parse(tool.environment.get(MigratorEnvironment.URL), host(), "ses_files");
+        try (Connection app = MigratorConnections.openReadOnly(files, "fil_app", appPassword)) {
+            UploadReferences references = new UploadReferences(app);
+            List<String> live = new ArrayList<>();
+            for (UploadReferences.Kind kind : UploadReferences.Kind.values()) {
+                references.live(kind, reference -> live.add(reference.name()));
+                references.known(kind, reference -> assertThat(reference.id()).isPositive());
+            }
+            assertThat(live).containsExactly("a.pdf");
+            UploadReferences.Reference[] found = new UploadReferences.Reference[1];
+            references.live(UploadReferences.Kind.STORED, reference -> found[0] = reference);
+            assertThat(references.again(found[0])).isEqualTo(found[0]);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> {
+                try (Statement statement = app.createStatement()) {
+                    statement.execute("UPDATE t_file_security_metadata SET deleted_flag = 1");
+                }
+            }).as("照合の接続では書けない").isInstanceOf(SQLException.class);
+            // 実体の無い directory との照合は、無い file を数える（DB も実体も変えない）
+            Path version = Files.createDirectories(work.resolve("version"));
+            List<String> lines = new ArrayList<>();
+            MigratorEvidence evidence = new MigratorEvidence(java.time.Clock.systemUTC(), new MigratorBuild(true, null, null, null), null, lines::add);
+            new UploadsVerification(references, version, java.time.Clock.systemUTC(), false, () -> false, () -> {
+            }).run(evidence, UploadsCommands.GROUP);
+            assertThat(evidence.failedChecks()).singleElement().satisfies(check -> assertThat(check.title())
+                    .contains(UploadsVerification.Problem.MISSING.label()));
+        }
+    }
+
     // ---- 保全の記録の DB
 
     @Test

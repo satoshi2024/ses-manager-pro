@@ -24,7 +24,8 @@ import java.util.Properties;
  *   <li>時期: context を作る前で、<b>最初に DB へ接続する前</b>（NF05 の起動前の読取り {@code IntegrationHubEnablementBootResolver} は
  *       context の前に接続する）。検査が接続の後では、利用者名と password を検証していない相手へ送り終えている。</li>
  *   <li>対象: {@code spring.datasource.url}・{@code spring.datasource.hikari.jdbc-url}・data-source-properties の {@code url}。
- *       data-source-properties は driver が URL の後に重ねるため、重ねた後の属性で判定する。</li>
+ *       data-source-properties は driver が URL の後に重ねるため、重ねた後の属性で判定する。URL を使わない接続（JNDI・DataSource の class・
+ *       Hikari でない pool）と、MySQL の URL に別の driver を使う設定も、判定できないため拒む。</li>
  *   <li>prod の判定は {@code Environment.acceptsProfiles}。MySQL の URL でなければ対象外（試験の H2。納品する JAR は MySQL の driver しか
  *       持たない）。</li>
  * </ul>
@@ -37,6 +38,12 @@ public class ProductionDatabaseConnectionGuard implements EnvironmentPostProcess
 
     private static final String DATA_SOURCE_PROPERTIES = "spring.datasource.hikari.data-source-properties";
     private static final List<String> URL_PROPERTIES = List.of("spring.datasource.url", "spring.datasource.hikari.jdbc-url");
+    /** URL を使わない接続の設定（在れば拒む）。 */
+    private static final List<String> WITHOUT_URL = List.of("spring.datasource.jndi-name", "spring.datasource.hikari.data-source-jndi",
+            "spring.datasource.hikari.data-source-class-name");
+    private static final String POOL = "com.zaxxer.hikari.HikariDataSource";
+    private static final List<String> DRIVERS = List.of("spring.datasource.driver-class-name", "spring.datasource.hikari.driver-class-name");
+    private static final String DRIVER = "com.mysql.cj.jdbc.Driver";
 
     @Override
     public int getOrder() {
@@ -59,7 +66,8 @@ public class ProductionDatabaseConnectionGuard implements EnvironmentPostProcess
 
     /** {@code property 名(違反の種類,…)} の一覧（空なら適合）。 */
     static List<String> violations(Environment environment) {
-        Map<String, String> dataSourceProperties = Binder.get(environment)
+        Binder binder = Binder.get(environment);
+        Map<String, String> dataSourceProperties = binder
                 .bind(DATA_SOURCE_PROPERTIES, Bindable.mapOf(String.class, String.class)).orElse(Map.of());
         Properties driverInfo = new Properties();
         Map<String, String> urls = new LinkedHashMap<>();
@@ -74,18 +82,41 @@ public class ProductionDatabaseConnectionGuard implements EnvironmentPostProcess
             }
         });
         for (String property : URL_PROPERTIES) {
-            String url = environment.getProperty(property);
+            String url = value(binder, property);
             if (url != null) {
                 urls.put(property, url);
             }
         }
         List<String> violations = new ArrayList<>();
-        urls.forEach((property, url) -> {
-            List<String> found = MySqlConnectionRules.violations(url, driverInfo);
-            if (!found.isEmpty() && !found.equals(List.of(MySqlConnectionRules.NOT_MYSQL))) {
-                violations.add(property + "(" + String.join(",", found) + ")");
+        boolean mysql = false;
+        for (Map.Entry<String, String> entry : urls.entrySet()) {
+            List<String> found = MySqlConnectionRules.violations(entry.getValue(), driverInfo);
+            boolean other = found.equals(List.of(MySqlConnectionRules.NOT_MYSQL));
+            mysql |= !other;
+            if (!found.isEmpty() && !other) {
+                violations.add(entry.getKey() + "(" + String.join(",", found) + ")");
             }
-        });
+        }
+        for (String property : WITHOUT_URL) {
+            if (value(binder, property) != null) {
+                violations.add(property + "(unsupported)");
+            }
+        }
+        String pool = value(binder, "spring.datasource.type");
+        if (pool != null && !pool.equals(POOL)) {
+            violations.add("spring.datasource.type(unsupported)");
+        }
+        for (String property : DRIVERS) {
+            String driver = value(binder, property);
+            if (mysql && driver != null && !driver.equals(DRIVER)) {
+                violations.add(property + "(unsupported)");
+            }
+        }
         return violations;
+    }
+
+    private static String value(Binder binder, String property) {
+        String value = binder.bind(property, String.class).orElse(null);
+        return value == null || value.isBlank() ? null : value.strip();
     }
 }

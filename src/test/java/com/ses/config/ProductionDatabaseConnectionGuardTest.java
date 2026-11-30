@@ -48,6 +48,33 @@ class ProductionDatabaseConnectionGuardTest {
                 .withProperty("spring.datasource.hikari.data-source-properties.user", "ses_app"))).isEmpty();
     }
 
+    /** URL を検査しても、別の経路で接続できては意味が無い。 */
+    @Test
+    void URLを使わない接続と別のdriverを拒む() {
+        for (String[] property : List.of(new String[]{"spring.datasource.jndi-name", "java:comp/env/jdbc/x"},
+                new String[]{"spring.datasource.hikari.data-source-class-name", "com.mysql.cj.jdbc.MysqlDataSource"},
+                new String[]{"spring.datasource.hikari.data-source-jndi", "java:comp/env/jdbc/x"},
+                new String[]{"spring.datasource.type", "org.apache.commons.dbcp2.BasicDataSource"},
+                new String[]{"spring.datasource.driver-class-name", "com.example.WrappingDriver"},
+                new String[]{"spring.datasource.hikari.driver-class-name", "com.example.WrappingDriver"})) {
+            MockEnvironment environment = prod().withProperty("spring.datasource.url", SAFE).withProperty(property[0], property[1]);
+            assertThat(ProductionDatabaseConnectionGuard.violations(environment)).as(property[0]).containsExactly(property[0] + "(unsupported)");
+        }
+        assertThat(ProductionDatabaseConnectionGuard.violations(prod().withProperty("spring.datasource.url", SAFE)
+                .withProperty("spring.datasource.driver-class-name", "com.mysql.cj.jdbc.Driver")
+                .withProperty("spring.datasource.type", "com.zaxxer.hikari.HikariDataSource"))).isEmpty();
+        // 環境変数の書き方（relaxed binding）でも迂回できない
+        org.springframework.core.env.StandardEnvironment environment = new org.springframework.core.env.StandardEnvironment();
+        environment.getPropertySources().replace(org.springframework.core.env.StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                new org.springframework.core.env.SystemEnvironmentPropertySource(
+                        org.springframework.core.env.StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, java.util.Map.of(
+                        "SPRING_DATASOURCE_URL", SAFE, "SPRING_DATASOURCE_HIKARI_JDBCURL", HOST,
+                        "SPRING_DATASOURCE_HIKARI_DATASOURCECLASSNAME", "com.mysql.cj.jdbc.MysqlDataSource",
+                        "SPRING_DATASOURCE_HIKARI_DATASOURCEPROPERTIES_SSLMODE", "DISABLED")));
+        assertThat(ProductionDatabaseConnectionGuard.violations(environment)).hasSizeGreaterThanOrEqualTo(3).anyMatch(text -> text.startsWith(
+                "spring.datasource.hikari.jdbc-url(")).anyMatch(text -> text.startsWith("spring.datasource.hikari.data-source-class-name("));
+    }
+
     @Test
     void prodでない時とMySQLでない時は何もしない() {
         assertThatCode(() -> guard.postProcessEnvironment(new MockEnvironment().withProperty("spring.datasource.url", HOST),
