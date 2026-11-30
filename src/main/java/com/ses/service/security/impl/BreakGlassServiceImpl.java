@@ -66,7 +66,7 @@ public class BreakGlassServiceImpl implements BreakGlassService {
             String tenantId = StringUtils.hasText(properties.getTenantId()) ? properties.getTenantId().trim() : tenantId();
             return incidentMapper.selectActive(tenantId, LocalDateTime.now(clock)) != null;
         } catch (RuntimeException e) {
-            log.warn("break-glass incidentを確認できないため無効として扱います", e);
+            log.warn("break-glass incidentを確認できないため無効として扱います: exceptionClass={}", e.getClass().getSimpleName());
             return false;
         }
     }

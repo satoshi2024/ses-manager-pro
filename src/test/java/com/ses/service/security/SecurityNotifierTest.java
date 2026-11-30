@@ -56,7 +56,7 @@ class SecurityNotifierTest {
         when(sysUserMapper.selectActiveByRoleAndTenant(any(), any())).thenThrow(new IllegalStateException("DB"));
         assertThatCode(() -> notifier.authenticatorResetByAdministrator(5L, AT)).doesNotThrowAnyException();
         verifySent(5L);
-        verify(notifications, never()).publishToUser(eq(1L), any(), any(), any(), any(), any(), any());
+        verify(notifications, never()).publishToUserAndGetOutboxIdWithoutDispatch(eq(1L), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -80,22 +80,22 @@ class SecurityNotifierTest {
     void 送るのは要求と別のthreadで渡せなくても操作を失敗させない() {
         List<Runnable> queued = new ArrayList<>();
         dispatchingTo(queued::add).recoveryCodesReissued(5L, AT);
-        verify(notifications, never()).publishToUser(any(), any(), any(), any(), any(), any(), any());
+        verify(notifications, never()).publishToUserAndGetOutboxIdWithoutDispatch(any(), any(), any(), any(), any(), any(), any());
         queued.forEach(Runnable::run);
         verifySent(5L);
         assertThatCode(() -> dispatchingTo(task -> {
             throw new TaskRejectedException("停止");
         }).recoveryCodesReissued(6L, AT)).doesNotThrowAnyException();
         dispatchingTo(Runnable::run).recoveryCodesReissued(7L, AT);
-        verify(notifications, never()).publishToUser(eq(6L), any(), any(), any(), any(), any(), any());
-        verify(notifications, never()).publishToUser(eq(7L), any(), any(), any(), any(), any(), any());
+        verify(notifications, never()).publishToUserAndGetOutboxIdWithoutDispatch(eq(6L), any(), any(), any(), any(), any(), any());
+        verify(notifications, never()).publishToUserAndGetOutboxIdWithoutDispatch(eq(7L), any(), any(), any(), any(), any(), any());
     }
 
     /** B13: 本人宛は menu に結ばない（menu の無い role にも届く）。 */
     @Test
     void 本人宛の通知はmenuに結ばない() {
         notifier.recoveryCodesReissued(5L, AT);
-        verify(notifications).publishToUser(eq(5L), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), isNull());
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(5L), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), isNull());
     }
 
     /**
@@ -141,7 +141,7 @@ class SecurityNotifierTest {
     }
 
     private void verifySent(Long userId) {
-        verify(notifications).publishToUser(eq(userId), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), any());
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(userId), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), any());
     }
 
     private static SysUser user(Long id) {

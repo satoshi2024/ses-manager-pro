@@ -216,6 +216,10 @@ class SecondFactorLoginProductionIntegrationTest {
     @SpyBean
     private com.ses.service.notification.NotificationOutboxService notificationOutboxService;
 
+    /** 優遇の記録を書けない時の試験のための spy。 */
+    @SpyBean
+    private com.ses.service.security.LoginThrottle loginThrottle;
+
     @Autowired
     private SecondFactorAccess secondFactorAccess;
     @Autowired
@@ -285,7 +289,7 @@ class SecondFactorLoginProductionIntegrationTest {
     void cleanup() {
         awaitNotifications();
         reset(authorizationService, persistentSessionService, requirementPolicy, mfaService, auditLogService, accountLockService,
-                notificationOutboxService);
+                notificationOutboxService, loginThrottle);
         SecurityContextHolder.clearContext();
         CLOCK.restore();
         loginThrottleProperties.setPerSource(300);
@@ -2252,28 +2256,100 @@ class SecondFactorLoginProductionIntegrationTest {
 
     // ---------------------------------------------------------------- ENT-AUTH-E4
 
-    /** 通知は要求と別の thread で送る。commit の後の配信まで、その thread に配備の tenant の文脈がある（配信の失敗を登録の失敗としない）。 */
+    /**
+     * 通知は要求と別の thread で登録だけを行い、配信は outbox の job に任せる。配信をその thread で行うと、commit の後（tenant の文脈の外）の
+     * 失敗を登録の失敗と取り違え、誤った WARN を残す。
+     */
     @Test
-    void 非同期の通知は配備のtenantの文脈で登録と配信まで終わる() throws Exception {
+    void 非同期の通知は登録だけを行い配信をoutboxのjobに任せる() throws Exception {
         requireLocalUsers(LOCAL_USER);
-        List<String> tenants = new java.util.concurrent.CopyOnWriteArrayList<>();
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(
+                com.ses.service.security.SecurityNotifier.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logged =
+                new ch.qos.logback.core.read.ListAppender<>();
+        logged.start();
+        logger.addAppender(logged);
         List<String> threads = new java.util.concurrent.CopyOnWriteArrayList<>();
-        List<String> failures = new java.util.concurrent.CopyOnWriteArrayList<>();
         doAnswer(call -> {
-            tenants.add(String.valueOf(com.ses.service.accounting.AccountingTenantContextHolder.getExplicitTenantId()));
             threads.add(Thread.currentThread().getName());
-            try {
-                return call.callRealMethod();
-            } catch (RuntimeException e) {
-                failures.add(e.getMessage());
-                throw e;
-            }
-        }).when(notificationOutboxService).dispatchOne(any());
-        enrolledSales();
-        assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("設定コードで"));
+            return call.callRealMethod();
+        }).when(notificationOutboxService).enqueue(any());
+        try {
+            enrolledSales();
+            awaitNotifications();
+        } finally {
+            logger.detachAppender(logged);
+        }
         assertThat(threads).isNotEmpty().allMatch(name -> name.startsWith("async-"));
-        assertThat(tenants).containsOnly("default");
-        assertThat(failures).isEmpty();
+        org.mockito.Mockito.verify(notificationOutboxService, org.mockito.Mockito.never()).dispatchOne(any());
+        assertThat(logged.list).extracting(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).isEmpty();
+        List<Map<String, Object>> notices = jdbc.queryForList("SELECT id FROM t_notification WHERE recipient_user_id = ? "
+                + "AND dedupe_key LIKE 'SECURITY:ACTIVATION_COMPLETED:%'", userId(SALES));
+        assertThat(notices).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_notification_outbox WHERE notification_id = ?", Integer.class,
+                notices.get(0).get("ID"))).isEqualTo(1);
+    }
+
+    /** P3-3: 通知の savepoint の中の transaction の例外は、実際の transaction でも操作全体を失敗させる（409。何も残らない）。 */
+    @Test
+    void 通知の途中のtransactionの例外は操作全体を失敗させる() throws Exception {
+        MockHttpSession admin = bootstrapAdministrator();
+        defaultGroups();
+        doThrow(new org.springframework.transaction.TransactionSystemException("savepoint が無い")).when(notificationOutboxService)
+                .enqueue(any());
+        MockHttpServletResponse refused = response(json(post("/api/users"), "{\"username\":\"" + CREATED
+                + "\",\"password\":\"Created-Admin-2026\",\"realName\":\"作成\",\"role\":\"管理者\"}"), admin);
+        assertThat(refused.getStatus()).as(refused.getContentAsString()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE username = ?", Integer.class, CREATED)).isZero();
+        assertThat(auditCodes()).doesNotContain("ACCOUNT_ROLE_CHANGED");
+    }
+
+    /** P2-2: 利用者名「*」（全角は NFKC で同じ）の誤りは、その名前の枠だけで止まり、送信元の合計の停止にならない。 */
+    @Test
+    void 利用者名のアスタリスクは送信元の合計を止めない() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        enrolledSales();
+        for (String name : List.of("*", "\uFF0A")) {
+            for (int i = 0; i < 20; i++) {
+                tryLogin(name, "wrong-password");
+            }
+        }
+        assertThat(tryLogin(SALES, PASSWORD)).as("同じ送信元の別の人").isEqualTo("/mfa/challenge");
+        MockHttpSession admin = bootstrapAdministrator();
+        int stopped = jdbc.queryForObject("SELECT COUNT(*) FROM t_login_throttle WHERE blocked_until IS NOT NULL", Integer.class);
+        assertThat(stopped).as("止まっているのは「*」の口座の行だけ").isEqualTo(1);
+        assertThat(response(json(post("/api/users/login-sources/release"), "{\"reason\":\"確認\"}"), admin).getStatus()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_login_throttle WHERE blocked_until IS NOT NULL", Integer.class))
+                .as("送信元の合計の解除は、口座の行に触れない").isEqualTo(1);
+    }
+
+    /** P3-1: 送信元・端末の記録（優遇だけ）が書けなくても、login は成立する。 */
+    @Test
+    void 送信元と端末を記録できなくてもloginは成立する() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        String secret = enrolledSales();
+        MockHttpSession session = login(SALES, "/mfa/challenge");
+        doThrow(new org.springframework.dao.CannotAcquireLockException("1213")).when(loginThrottle).rememberSource(any(), any());
+        doThrow(new org.springframework.dao.CannotAcquireLockException("1213")).when(loginThrottle).trustDevice(any(), any(), any());
+        assertThat(verify(session, nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(status(get("/api/security/sessions"), session)).isEqualTo(200);
+        assertThat(auditCodes()).contains("LOGIN_SUCCESS");
+    }
+
+    /** P3-2: 管理者でない role の変更と並んだ昇格を、記録なしに戻さない（行の lock の下で、操作の前に見た role と比べる）。 */
+    @Test
+    void 並んだ昇格を役割の変更が記録なしに戻さない() {
+        defaultGroups();
+        com.ses.entity.SysUser change = new com.ses.entity.SysUser();
+        change.setRole("HR");
+        change.setExpectedRole("営業");
+        jdbc.update("UPDATE sys_user SET role = '管理者' WHERE username = ?", SALES);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> sysUserService.updateUser(userId(SALES), change, operator()))
+                .hasMessage("error.common.optimisticLock");
+        assertThat(jdbc.queryForObject("SELECT role FROM sys_user WHERE username = ?", String.class, SALES)).isEqualTo("管理者");
+        jdbc.update("UPDATE sys_user SET role = '営業' WHERE username = ?", SALES);
+        sysUserService.updateUser(userId(SALES), change, operator());
+        assertThat(jdbc.queryForObject("SELECT role FROM sys_user WHERE username = ?", String.class, SALES)).isEqualTo("HR");
     }
 
     /** 利用者の作成の画面の案内は、server が password を求める条件と同じ（設定コードで管理する構成では、必須の印を出さない）。 */

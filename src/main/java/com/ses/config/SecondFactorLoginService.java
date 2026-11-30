@@ -169,13 +169,23 @@ public class SecondFactorLoginService {
         }
         if (pending != null && loginThrottle != null && oidcSecurityProperties != null
                 && !LocalPasswordLoginPolicy.isReservedAccount(oidcSecurityProperties, authentication.getName())) {
-            loginThrottle.rememberSource(userId, request);
-            loginThrottle.trustDevice(userId, request, response);
+            rememberQuietly(() -> loginThrottle.rememberSource(userId, request));
+            rememberQuietly(() -> loginThrottle.trustDevice(userId, request, response));
         }
         // 緊急の口座と bootstrap は専用の必須監査（BREAK_GLASS_*・BOOTSTRAP_*）で残すため、一般の主体だけを login の成功として残す
         if (pending != null && auditLogService != null && !ProductionBootstrapMode.isBootstrapSession(session)
                 && session.getAttribute(com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE) == null) {
             auditLogService.record(authentication.getName(), "AUTH", "/login", 200, "LOGIN_SUCCESS", true);
+        }
+    }
+
+    /** 送信元と端末の記録は優遇だけなので、書けなくても login を取り消さない（停止・解除と並ぶと行の競合で失敗し得る。ENT-AUTH-E4 P3-1）。 */
+    private static void rememberQuietly(Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(SecondFactorLoginService.class)
+                    .warn("[login] 知っている送信元・端末を記録できません: exceptionClass={}", e.getClass().getSimpleName());
         }
     }
 

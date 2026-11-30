@@ -43,6 +43,7 @@ class LoginThrottleTest {
     private final LoginThrottleMapper mapper = mock(LoginThrottleMapper.class);
     private final LoginKnownSourceMapper knownSources = mock(LoginKnownSourceMapper.class);
     private final LoginThrottleProperties properties = new LoginThrottleProperties();
+    private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private Instant now = Instant.parse("2026-11-30T00:00:00Z");
     private LoginThrottle throttle;
 
@@ -65,7 +66,7 @@ class LoginThrottleTest {
         PersistentSessionProperties session = new PersistentSessionProperties();
         session.setHashKey("test-session-hash-key");
         throttle = new LoginThrottle(mapper, knownSources, properties, session, new OidcSecurityProperties(),
-                new ClientIpResolver(""), mock(PlatformTransactionManager.class), new Clock() {
+                new ClientIpResolver(""), transactionManager, new Clock() {
             @Override
             public ZoneId getZone() {
                 return ZoneOffset.UTC;
@@ -253,6 +254,15 @@ class LoginThrottleTest {
         }
         verify(audit, times(1)).record(eq("user-a"), eq("AUTH"), org.mockito.ArgumentMatchers.contains("scope=ACCOUNT"), eq(429),
                 eq("LOGIN_THROTTLED"), eq(false));
+        // ENT-AUTH-E4 P2-1: 印を付けた後の拒否は、行の lock も transaction も使わない（停止の間の洪水が1行の待ちで接続を埋めない）
+        verify(mapper, times(1)).markRefused(anyLong(), anyInt());
+        org.mockito.Mockito.clearInvocations(mapper, transactionManager);
+        for (int i = 0; i < 12; i++) {
+            assertThat(login("user-a", "192.0.2.1")).isFalse();
+        }
+        verify(mapper, times(0)).markRefused(anyLong(), anyInt());
+        verify(mapper, times(0)).selectForUpdate(anyLong());
+        org.mockito.Mockito.verifyNoInteractions(transactionManager);
         // 断った印を付けた行も、成功で1つ戻せば上限より少ない
         for (int i = 0; i < 300; i++) {
             login("name-" + i, "198.51.100.1");
@@ -260,6 +270,22 @@ class LoginThrottleTest {
         assertThat(login("another", "198.51.100.1")).isFalse();
         throttle.succeed(LoginThrottle.Kind.LOGIN, "name-299", request("198.51.100.1"));
         assertThat(login("another", "198.51.100.1")).isTrue();
+    }
+
+    /** ENT-AUTH-E4 P2-2: 利用者名「*」と「＊」の行は、送信元の合計の行と別（送信元の合計の解除は口座の行に触れない）。 */
+    @Test
+    void 利用者名のアスタリスクは送信元の合計の行と衝突しない() {
+        for (int i = 0; i < 20; i++) {
+            login("*", "203.0.113.50");
+            login("\uFF0A", "203.0.113.50");
+        }
+        assertThat(login("*", "203.0.113.50")).as("その名前の枠は止まる").isFalse();
+        assertThat(login("colleague", "203.0.113.50")).as("同じ送信元の別の人").isTrue();
+        throttle.releaseSources();
+        org.mockito.ArgumentCaptor<String> released = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(mapper).releaseAccount(anyString(), released.capture());
+        throttle.releaseAccount(1L, "*");
+        verify(mapper, times(1)).releaseAccount(anyString(), eq(released.getValue()));
     }
 
     @SuppressWarnings("unchecked")

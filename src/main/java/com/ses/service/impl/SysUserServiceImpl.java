@@ -182,6 +182,9 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         if (old == null) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
+        if (sysUser.getExpectedRole() != null && !sysUser.getExpectedRole().equals(old.getRole())) {
+            throw BusinessException.of(409, "error.common.optimisticLock");
+        }
         sysUser.setId(id);
         // NF01 F-1（計画 §11）: tenantは更新で変えない。bodyのtenantIdがDB上の値と異なれば拒否し、同じ値でも書き込まない。
         if (StringUtils.hasText(sysUser.getTenantId()) && !sysUser.getTenantId().equals(old.getTenantId())) {

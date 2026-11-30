@@ -132,6 +132,7 @@ public class UserApiController {
             sysUserService.updateUser(id, changed, authentication);
             return ApiResult.success(true);
         }
+        changed.setExpectedRole(old.getRole());
         if (!roleChanged) {
             // 画面は変えない role も送る。書くと、並んだ降格を記録なしに戻してしまう（ENT-AUTH-E3 P3-5）
             changed.setRole(null);
