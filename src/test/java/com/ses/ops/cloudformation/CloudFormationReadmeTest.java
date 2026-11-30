@@ -187,10 +187,42 @@ class CloudFormationReadmeTest {
             assertThat(options).containsEntry("expect-schema", "ses_manager_db");
             commands.add(words.get(0) + " " + options.get("mode"));
         }
-        assertThat(commands).containsExactly("migrate fresh", "verify fresh", "migrate upgrade");
-        assertThat(text()).contains("aws ecs wait tasks-stopped", "aws ecs describe-tasks", "300 秒");
-        // 更新は、変更の前と後に snapshot を取る
-        assertThat(Pattern.compile("snapshot を手で取ります").matcher(chapter("## 7.", "## 8.")).results().count()).isEqualTo(2);
+        assertThat(commands).containsExactly("migrate fresh", "verify <fresh か upgrade>", "migrate upgrade");
+        assertThat(text()).contains("aws ecs wait tasks-stopped", "aws ecs describe-tasks");
+    }
+
+    /** DB の命令・終了 code・証拠・失敗した時の判断は DB の手順書だけに書き、ここからは章の番号で参照する（同じ事を 2 か所に書かない）。 */
+    @Test
+    void DBの手順は番号で参照し参照先が実際にある() throws IOException {
+        String migrator = Files.readString(Path.of("ops", "migrator", "README.md"), StandardCharsets.UTF_8);
+        assertThat(text()).contains("`ops/migrator/README.md` にあります（**以下「DB の手順書」**）");
+        assertThat(Pattern.compile("ops/migrator/README\\.md").matcher(text()).results().count()).isEqualTo(1);
+        Set<String> sections = new TreeSet<>();
+        Matcher reference = Pattern.compile("DB の手順書の ([0-9](?:\\.[0-9])?)").matcher(text());
+        while (reference.find()) {
+            sections.add(reference.group(1));
+        }
+        assertThat(sections).contains("1", "2.1", "3.1", "3.2", "4", "5", "6", "7");
+        sections.forEach(section -> assertThat(migrator).as(section).containsPattern("(?m)^##+ " + Pattern.quote(section) + "\\.? "));
+        // 参照した番号の手順が、参照の文のとおりの中身である
+        String create = between(migrator, "### 3.1 ", "### 3.2 ");
+        assertThat(create).containsPattern("(?m)^5\\. .*すぐに DB の snapshot を手で取る");
+        String upgrade = between(migrator, "### 3.2 ", "### 3.3 ");
+        assertThat(upgrade).containsPattern("(?m)^1\\. .*task 数を 0 に").containsPattern("(?m)^2\\. .*DB の snapshot を手で取る")
+                .containsPattern("(?m)^3\\. .*--mode=upgrade").containsPattern("(?m)^4\\. 終了 code が 0");
+        assertThat(between(migrator, "## 6. ", "## 7. ")).contains("**強制終了（証拠の最後の行が無い）**", "同じ image・同じ環境変数で");
+        assertThat(between(migrator, "## 4. ", "## 5. ")).contains("`verify` の `--mode`");
+        assertThat(between(migrator, "## 1. ", "## 2. ")).contains("- `--from-version` と");
+        // app の起動の時の文と、移行用の image の手順書の文が同じ
+        assertThat(migrator).contains("「DB が製品の版と一致しない」", "「DB の更新が途中で終わっている」");
+        // 手順書の中身を写さない
+        assertThat(text()).doesNotContain("schema.latestVersion", "recovery.", "rerunAsIs", "snapshot を手で取ります", "| 137 |");
+        assertThat(between(text(), "### 7.4", "### 7.5")).doesNotContain("300 秒").contains("**終了 code が 0 になるまで、`DesiredCount` を `0` のままにします**");
+        assertThat(between(text(), "### 3.6", "### 3.7")).contains("`--app-user` は使えません");
+    }
+
+    private static String between(String text, String from, String to) {
+        return text.substring(text.indexOf("\n" + from), text.indexOf("\n" + to));
     }
 
     /** 復元の手順書ができるまで、DB を戻す作業と演習を手順として書かない。 */

@@ -107,6 +107,40 @@ class CloudFormationDatabaseTest {
         assertThat(count).isGreaterThanOrEqualTo(7);
     }
 
+    /** 企業の手順書（infra/aws）の命令を、移行用の image の本物の検査に通す。task definition が渡す設定も、その命令が受け付ける物だけ。 */
+    @Test
+    void 手順書の命令とtask_definitionの設定を移行用のimageが受け付ける() throws Exception {
+        String text = Files.readString(Path.of("infra", "aws", "README.md"), StandardCharsets.UTF_8);
+        Map<String, Object> definition = asMap(((List<?>) CfnFixtures.app(CfnFixtures.bootstrap()).properties("MigratorTaskDefinition")
+                .get("ContainerDefinitions")).get(0));
+        Set<String> given = new TreeSet<>();
+        for (String kind : List.of("Environment", "Secrets")) {
+            ((List<?>) definition.get(kind)).forEach(entry -> given.add(String.valueOf(asMap(entry).get("Name"))));
+        }
+        int count = 0;
+        Matcher written = Pattern.compile("\"command\":\\[([^\\]]+)]").matcher(text);
+        while (written.find()) {
+            for (String mode : List.of("fresh", "upgrade")) {
+                String[] words = Pattern.compile("\"([^\"]+)\"").matcher(written.group(1)).results().map(word -> word.group(1)
+                        .replace("<fresh か upgrade>", mode).replace("<今の DB の版>", "203").replaceAll("<[^>]+>", "db.example.com")).toArray(String[]::new);
+                MigratorArguments arguments = MigratorArguments.parse(words);
+                MigratorCommand command = MigratorApplication.commands().stream().filter(each -> each.name().equals(arguments.command()))
+                        .findFirst().orElseThrow();
+                arguments.allowOnly(command.options());
+                MigrationMode parsed = MigrationMode.of(arguments);
+                if (command.options().contains(MigrationMode.FROM_VERSION)) {
+                    parsed.fromVersion(arguments);
+                }
+                assertThat(arguments.required(JdbcTarget.EXPECT_HOST)).isEqualTo("db.example.com");
+                assertThat(arguments.required(JdbcTarget.EXPECT_SCHEMA)).isEqualTo("ses_manager_db");
+                assertThat(command.environment()).as(command.name()).containsAll(given);
+                count++;
+            }
+        }
+        assertThat(count).isEqualTo(6);
+        assertThat(given).doesNotContain(MigratorEnvironment.APP_PASSWORD);
+    }
+
     @Test
     void DBの利用者と版とschemaは手順書と移行用のimageの決まりに合う() throws IOException {
         CfnStack data = CfnFixtures.data(Map.of());

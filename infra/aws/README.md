@@ -45,6 +45,9 @@ source code・build の道具・Terraform 等は要りません。template は�
 - **1 つの 10-data に作れる 30-app は 1 つだけです**（2 つの app が同じ DB と file を使うと、業務の data を壊すことがあるためです）。2 つ目は、
   最初に作る鍵（Systems Manager の Parameter Store の `/<10-data の名前>/app-stack`）の名前が重なって、app や入口を作る前に失敗します。
 - DB は RDS for MySQL 8.4.13（2 つの AZ）、file は EFS です。DB の表は app ではなく、移行用の image（1 回だけ動く task）が作り、更新します。
+  その手順は `ops/migrator/README.md` にあります（**以下「DB の手順書」**）。命令・終了 code・証拠・失敗した時の判断は、DB の手順書だけに従います。
+  この手順書には、stack の出力から取る値と、stack の操作との順番だけを書きます。保全の記録の DB（DB の手順書の 7 章）は、この template では
+  作りません。
 - RDS の 8.4.13 の標準のサポートは **2027-11-17 まで** です（AWS の公表。2026-11-30 に確認）。その前に、製品の新しい版で DB の版を上げます。
   期限を過ぎると、AWS が版を上げることがあります。
 - 30-app は 10-data と 20-registry の出力を読みます。30-app がある間、読まれている出力は変えられず、10-data と 20-registry は削除できません。
@@ -158,12 +161,12 @@ AWS の管理する WAF の規則、AWS Config 等。
 
 ### 3.6 DB を作る
 
-1. DB の schema と 2 つの利用者（`ses_migrator`・`ses_app`）を、DB の管理者（出力 `DbMasterSecretArn` の secret）で作ります。SQL は
-   `ops/migrator/README.md` の 2.1 です。2 つの利用者の password は、Secrets Manager の `<10-data の名前>/db-migrator`・`<10-data の名前>/db-app` の
-   値を使います。接続元には、app 用の subnet と、30-app の出力の `JobSecurityGroupId` を使います。**この版では、CloudShell からこの SQL を
-   実行する手段がありません**（冒頭の表）。
-2. 移行用の image で表を作ります（手順・終了 code・証拠は `ops/migrator/README.md`）。値は 30-app の出力から取りますが、**`--expect-host` は
-   RDS の画面で確かめた host 名を、人が書きます**（接続先の取違えを見つけるため）。
+1. DB の schema と 2 つの利用者（`ses_migrator`・`ses_app`）を、DB の管理者（出力 `DbMasterSecretArn` の secret）で、DB の手順書の 2.1 のとおりに
+   作ります。2 つの利用者の password は、Secrets Manager の `<10-data の名前>/db-migrator`・`<10-data の名前>/db-app` の値を使います。接続元には、
+   app 用の subnet と、30-app の出力の `JobSecurityGroupId` を使います。**この版では、CloudShell からこの SQL を実行する手段がありません**
+   （冒頭の表）。DB parameter group と task definition（2 章の残り）は、この template が作り済みです。
+2. DB の手順書の 3.1 のとおりに、移行用の task で DB を作ります。命令は次のとおりです（`<RDS の画面の host 名>` は、出力や task definition から
+   写さず、人が RDS の画面で確かめて書きます）。
 
    ```bash
    TASK=$(aws ecs run-task --cluster <ClusterName> --launch-type FARGATE --task-definition <MigratorTaskDefinitionArn> \
@@ -172,20 +175,22 @@ AWS の管理する WAF の規則、AWS Config 等。
      --query 'tasks[0].taskArn' --output text)
    # 終わるのを待つ（10 分で待つのをやめるので、終わっていなければもう一度実行する。task は止めない）
    aws ecs wait tasks-stopped --cluster <ClusterName> --tasks "$TASK"
-   # 終了 code（0 が成功）と、止まった理由
+   # 終了 code と、止まった理由
    aws ecs describe-tasks --cluster <ClusterName> --tasks "$TASK" --query 'tasks[0].[stoppedReason,containers[0].exitCode,containers[0].reason]'
    # 証拠（最後の行）
    aws logs tail <MigratorLogGroupName> --since 1h --format short | tail -n 20
    ```
 
-3. 終了 code が 0 であることを確かめ、log の最後の行（証拠）を保存します。0 でない時は `ops/migrator/README.md` の表に従います。
-4. 作られた DB を、もう一度確かめます（上と同じ形で、命令だけを替えて実行し、終了 code を確かめます）。
+   この移行用の task には app 用の利用者の password を渡していないので、`--app-user` は使えません。
+3. 終了 code を DB の手順書の 4 章で、証拠を 5 章で確かめます。成功したら、DB の手順書の 3.1 のとおりに、すぐ snapshot を取ります（RDS の画面の
+   「スナップショットの取得」）。**失敗した時・証拠の最後の行が無い時は、DB の手順書の 6 章に従います。** その案内が「schema を作り直す」「snapshot
+   から戻す」の時は、この版では行えないので（冒頭の表）、何もせずに製品の提供元へ連絡します。
+4. DB の手順書が `verify` を案内した時は、2 と同じ形で、命令だけを次に替えて実行します（`--mode` の選び方は DB の手順書の 4 章）。
 
    ```json
-   "command":["verify","--mode=fresh","--expect-host=<RDS の画面の host 名>","--expect-schema=ses_manager_db"]
+   "command":["verify","--mode=<fresh か upgrade>","--expect-host=<RDS の画面の host 名>","--expect-schema=ses_manager_db"]
    ```
 
-   終了 code が 0 なら、**すぐに DB の snapshot を手で取ります**（RDS の画面の「スナップショットの取得」）。
 5. file の置き場所（EFS）の最初の directory を作ります。**作らずに app を起動しないでください**（この版では作る道具がありません。冒頭の表）。
 
 ### 3.7 初回の起動
@@ -511,22 +516,22 @@ aws ecs update-service --cluster <ClusterName> --service <ServiceName> --desired
 **この版では行いません**（失敗した時に DB を戻す手順が、まだありません。冒頭の表）。下は、行えるようになった版での流れです。
 
 1. 新しい image を 20-registry の置き場所へ写し、digest を確かめます（3.4）。
-2. 30-app を、`DesiredCount` だけを `0` にして更新します。app が止まったことは DB の中の記録で確かめられるため、止めてから **300 秒ほど** 待ちます
-   （異常に止まった記録が残っている時も、この時間が過ぎれば次へ進めます）。
-3. **DB の snapshot を手で取ります**（失敗した時に戻す先）。
+2. 30-app を、`DesiredCount` だけを `0` にして更新します。
+3. DB の手順書の 3.2 の 1 と 2（app が止まったことの確かめと、失敗した時に戻す snapshot）を行います。file は、AWS Backup の画面で EFS の
+   「オンデマンドバックアップ」を取ります。
 4. 10-data・20-registry の template も新しくなる時は、**stack policy も新しい file に入れ替えてから**（7.5）、変更セットを見て更新します。
    30-app を新しい template と digest で更新します（`DesiredCount` は `0` のまま）。
-5. 移行用の task で DB を更新します。`--from-version` は、前の実行の証拠の `schema.latestVersion` の値です。実行・待ち・終了 code の確かめ方は
-   3.6 の 2 と同じで、命令だけを替えます。
+5. DB の手順書の 3.2 の 3 と 4 を行います。命令は、3.6 の 2 と同じ形で、次に替えます（`--from-version` に書く値は DB の手順書の 1 章）。
 
    ```json
-   "command":["migrate","--mode=upgrade","--from-version=<前の証拠の schema.latestVersion>","--expect-host=<RDS の画面の host 名>","--expect-schema=ses_manager_db"]
+   "command":["migrate","--mode=upgrade","--from-version=<今の DB の版>","--expect-host=<RDS の画面の host 名>","--expect-schema=ses_manager_db"]
    ```
 
-6. 終了 code が 0 であることを確かめ、**もう一度 DB の snapshot を手で取ります**。
-7. `DesiredCount` だけを `1` にして更新します。
+   **終了 code が 0 になるまで、`DesiredCount` を `0` のままにします**。失敗した時は DB の手順書の 6 章に従い、その案内が終わるまで 30-app を更新
+   しません（続きの実行は、同じ image と同じ設定で行うためです）。変更の途中の DB では、どの版の app も起動を拒みます。
+6. `DesiredCount` だけを `1` にして更新します。
 
-5 の後に、旧い版の app は起動できません（DB と版が合わないため、起動を拒みます）。
+5 が成功した後に、旧い版の app は起動できません（DB と版が合わないため、起動を拒みます）。
 
 ### 7.5 stack policy の確かめ・貼り直し・入れ替え
 
@@ -562,7 +567,7 @@ aws cloudformation set-stack-policy --stack-name <20-registry の名前> --stack
 | A06 | 追加の機能が自動で閉じた | 画面「機能の開放」の理由 |
 | A07 | 追加の機能の状態が古すぎて全て閉じた、または定期の評価・起動の時の評価に失敗した（1 件で鳴る） | app の log の `errorCode=FEATURE_ENABLEMENT_…`。DB の状態。続くなら製品の提供元へ |
 | A08 | 初回の準備の mode の記録が出た（Steady の間） | **身に覚えが無ければ、侵入を疑う**。承認した再開か確かめる |
-| A09 | app が起動に失敗した | app の log の最後の ERROR（設定の誤り・DB の版の不一致など） |
+| A09 | app が起動に失敗した | app の log の最後の ERROR（設定の誤りなど）。「DB が製品の版と一致しない」「DB の更新が途中で終わっている」と出た時は、DB の手順書（冒頭と 6 章） |
 | A10 | app の memory が足りない | `TaskSize` を `Large` にする。続くなら製品の提供元へ |
 | A11 | ClamAV の署名が古い（48 時間以上） | 外への通信（NAT・proxy・mirror） |
 | A12 | ClamAV の署名の取得・起動の警告が続く | app の log の `[ses-clamav] WARN`。その間、受け取った file は検査を待つ |
@@ -584,7 +589,7 @@ aws cloudformation set-stack-policy --stack-name <20-registry の名前> --stack
 | A28 | 証明書の期限まで 30 日を切った | ACM の画面（自動の更新が止まっていないか） |
 | A29 | 追加の機能の状態を読み直す処理の失敗が続いている（5 分に 3 回以上） | DB の状態 |
 | A30 | 緊急の総スイッチで、開いている追加の機能を全て閉じた（総スイッチを `false` にしている間は通知しない） | 総スイッチを変えた覚えが無ければ、`FeatureEnablementAllowed` と変更の履歴 |
-| A31 | app または移行用の task の container が memory の不足で止められた（ClamAV だけの不足は、同じ task の中で起こし直されるので鳴らない。A12 で分かる） | どちらの task かを ECS の画面で見る。app なら `TaskSize` を `Large` にする。移行用の task なら終了 code を確かめ、製品の提供元へ |
+| A31 | app または移行用の task の container が memory の不足で止められた（ClamAV だけの不足は、同じ task の中で起こし直されるので鳴らない。A12 で分かる） | どちらの task かを ECS の画面で見る。app なら `TaskSize` を `Large` にする。移行用の task なら DB の手順書の 6 章の「強制終了」 |
 
 このほか、DB の event（切替え・停止・保守・復旧・容量）も同じ宛先に届きます。A01〜A12 と A29・A30 は、log に出る固定の語で数えます。
 追加の機能を閉じた理由の内、取引先との連携の起動の失敗などの一部は警報になりません。画面「機能の開放」も定期に確かめてください。
