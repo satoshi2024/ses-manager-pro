@@ -63,13 +63,22 @@ public class AccountActivityService {
             return new AccountActivityResponse(0, List.of());
         }
         LocalDateTime since = LocalDateTime.now(clock).minusDays(DAYS);
-        Stream<Event> own = auditLogMapper.selectAccountActivity(user.getUsername(), since, KINDS.keySet(), LIMIT).stream()
+        // 監査は名前で引くため、この人がこの名前になる前（作成・名前の変更の前）の記録は、前にその名前だった人のもの
+        LocalDateTime named = later(user.getCreatedAt(), eventMapper.selectLatestAt(tenantId, userId,
+                AccountSecurityEventType.USERNAME_CHANGED.name()));
+        Stream<Event> own = auditLogMapper.selectAccountActivity(user.getUsername(), later(since, named), KINDS.keySet(), LIMIT).stream()
                 .map(row -> new Event(KINDS.get(row.code()), row.occurredAt()));
         Stream<Event> byAdministrators = eventMapper.selectRecent(tenantId, userId, since, LIMIT).stream()
+                // 設定コードの使用は、本人の監査（ACTIVATED）で出す
+                .filter(row -> !AccountSecurityEventType.ACTIVATION_COMPLETED.name().equals(row.code()))
                 .map(row -> new Event(AccountSecurityEventType.LOGIN_STOP_RELEASED.name().equals(row.code())
                         ? Kind.RELEASED_BY_ADMINISTRATOR : Kind.CHANGED_BY_ADMINISTRATOR, row.occurredAt()));
         List<Event> events = Stream.concat(own, byAdministrators).filter(event -> event.kind() != null && event.at() != null)
                 .sorted(Comparator.comparing(Event::at).reversed()).limit(LIMIT).toList();
         return new AccountActivityResponse(persistentSessionService.countPendingLogins(userId), events);
+    }
+
+    private static LocalDateTime later(LocalDateTime left, LocalDateTime right) {
+        return left == null || right != null && right.isAfter(left) ? right : left;
     }
 }

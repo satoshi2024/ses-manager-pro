@@ -97,6 +97,9 @@ public class BreakGlassServiceImpl implements BreakGlassService {
                 || durationMinutes < 1 || durationMinutes > 120) {
             throw BusinessException.of(400, "error.breakGlass.invalidRequest");
         }
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(actorId);
+        }
         String serializedActions = validateAndSerializeActions(allowedActions);
         LocalDateTime now = LocalDateTime.now(clock);
         BreakGlassIncident incident = new BreakGlassIncident();
@@ -131,9 +134,9 @@ public class BreakGlassServiceImpl implements BreakGlassService {
                 || actorId.equals(incident.getApprovedBy1()) || actorId.equals(incident.getApprovedBy2())) {
             throw BusinessException.of(409, "error.breakGlass.distinctApproverRequired");
         }
-        // 資格情報・権限を別の管理者に変えられてから24時間の管理者は、承認者になれない（ENT-AUTH-E D2）
+        // 資格情報・権限を別の管理者に変えられてから24時間の管理者は、申請にも承認にも加われない（ENT-AUTH-E D2・E2 P2-5）
         if (sensitiveActorPolicy != null) {
-            sensitiveActorPolicy.requireSettled(actorId);
+            sensitiveActorPolicy.requireSettled(actorId, incident.getRequestedBy(), incident.getApprovedBy1());
         }
         if (incident.getApprovedBy1() == null) {
             incident.setApprovedBy1(actorId);

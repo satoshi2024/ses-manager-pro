@@ -13,6 +13,10 @@ import java.util.List;
  */
 public interface UserActivationService {
 
+    /** コードが存在しない・終わっている時の文言の key。 */
+    String INVALID_CODE = "error.activation.invalid";
+
+
     /** 発行したコード。{@link #toString()} に出さない。 */
     record Issued(String code, UserActivationPurpose purpose, LocalDateTime expiresAt) {
         @Override
@@ -26,12 +30,17 @@ public interface UserActivationService {
     }
 
     /** コードで行うこと（本人の画面）。 */
-    record State(UserActivationPurpose purpose, boolean needsCurrentPassword, boolean needsNewPassword, boolean needsEnrollment,
+    record State(UserActivationPurpose purpose, String username, boolean needsCurrentPassword, boolean needsNewPassword, boolean needsEnrollment,
                  boolean needsConfirmationCode, LocalDateTime expiresAt) {
     }
 
     /** 発行（同じ目的の有効なコードは無効になる）。 */
-    Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose);
+    default Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose) {
+        return issue(operatorId, operatorName, userId, purpose, false);
+    }
+
+    /** @param bootstrap 本番初回の bootstrap の間の発行か（使用を冷却に数えない） */
+    Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose, boolean bootstrap);
 
     /** 取消し（有効なコードが無ければ false）。 */
     boolean revoke(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose);

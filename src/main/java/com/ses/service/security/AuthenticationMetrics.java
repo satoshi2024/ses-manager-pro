@@ -21,8 +21,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class AuthenticationMetrics implements SmartInitializingSingleton {
 
-    /** login の失敗の種類。 */
-    public enum LoginFailure { BAD_CREDENTIALS, LOCKED, OIDC, THROTTLED }
+    /** login の失敗の種類。停止中の拒否も {@code BAD_CREDENTIALS} に含める（応答と同じく、停止中かどうかを数で区別させない）。 */
+    public enum LoginFailure { BAD_CREDENTIALS, OIDC, THROTTLED }
 
     /** lock の種類。 */
     public enum LockKind { PASSWORD, SECOND_FACTOR }

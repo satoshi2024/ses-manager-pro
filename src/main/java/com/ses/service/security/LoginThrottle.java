@@ -2,13 +2,17 @@ package com.ses.service.security;
 
 import com.ses.common.util.ClientIpResolver;
 import com.ses.common.util.SecurityHashUtil;
+import com.ses.config.LocalPasswordLoginPolicy;
 import com.ses.config.LoginThrottleProperties;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.config.PersistentSessionProperties;
 import com.ses.mapper.LoginKnownSourceMapper;
 import com.ses.mapper.LoginThrottleMapper;
 import com.ses.mapper.LoginThrottleMapper.Row;
+import com.ses.service.AuditLogService;
+import com.ses.service.security.impl.LoginDeviceCookies;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.dao.DuplicateKeyException;
@@ -21,10 +25,13 @@ import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.text.Normalizer;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -35,8 +42,12 @@ import java.util.Map;
  *
  * <ul>
  *   <li>上限に達したら照合の前に断る。口座があるかどうかに依らず、入力された名前で数える（応答にも計数にも、口座の有無の差を出さない）。</li>
+ *   <li>両方の要素を済ませた browser（{@link LoginDeviceCookies}）の login は、その browser だけの枠で数える。同じ送信元（社内の NAT）の他人が
+ *       起こした停止に巻き込まれない。緊急の口座と初期管理者は、送信元の合計を見ない（ENT-AUTH-E2 P1-2）。</li>
+ *   <li>再認証・第二要素のように口座が分かっている試行は、送信元の合計を見ない（1人が全員を止められないように。再認証は送信元×口座、第二要素は
+ *       {@code MfaAttemptService} の本人の行）。</li>
  *   <li>送信元は {@link ClientIpResolver}（信頼する proxy が追記した1 hop だけ）。{@code TRUSTED_PROXIES} が無い・誤っている時は全員が
- *       proxy の1つの送信元になる。その時も緩まず、送信元だけの上限に達した間は全員を断る（安全側）。</li>
+ *       proxy の1つの送信元になる。その時も緩まず、送信元だけの上限に達した間は全員を断る（安全側）。IPv6 は /64 を1つの送信元とする。</li>
  *   <li>metrics の Basic は、この process の memory だけで数える。DB が止まっている・接続が尽きている・backup の静止中（書けない）でも、
  *       監視が metrics を採れるようにする（instance ごとに数える）。</li>
  *   <li>行は鍵付きの hash だけを持つ。行を既にあるものとして主キーで lock する（無い行の {@code FOR UPDATE} は別の送信元と deadlock する）。</li>
@@ -48,7 +59,7 @@ import java.util.Map;
 public class LoginThrottle {
 
     /** 節流の種類。 */
-    public enum Kind { LOGIN, ACTIVATION, REAUTH, SECOND_FACTOR, METRICS }
+    public enum Kind { LOGIN, ACTIVATION, REAUTH, METRICS }
 
     private static final String ANY = "*";
     private static final int MAX_METRICS_SOURCES = 10_000;
@@ -86,6 +97,21 @@ public class LoginThrottle {
         this.clock = clock;
     }
 
+    /** 両方の要素を済ませた browser の cookie。未配線（単体の生成）なら使わない。 */
+    private LoginDeviceCookies deviceCookies;
+    /** 停止の監査。未配線なら log だけ。 */
+    private AuditLogService auditLogService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDeviceCookies(LoginDeviceCookies deviceCookies) {
+        this.deviceCookies = deviceCookies;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditLogService(AuditLogService auditLogService) {
+        this.auditLogService = auditLogService;
+    }
+
     /**
      * 1回の試行を払う。
      *
@@ -113,7 +139,8 @@ public class LoginThrottle {
             }
             scope.id = row.id();
         }
-        return Boolean.TRUE.equals(ownTransaction().execute(status -> {
+        List<Scope> stopped = new ArrayList<>();
+        boolean acquired = Boolean.TRUE.equals(ownTransaction().execute(status -> {
             LocalDateTime lockedNow = LocalDateTime.now(clock);
             List<Row> rows = new ArrayList<>();
             for (Scope scope : scopes) {
@@ -126,9 +153,28 @@ public class LoginThrottle {
             for (int i = 0; i < rows.size(); i++) {
                 Row counted = counted(rows.get(i), lockedNow, scopes.get(i).limit);
                 mapper.store(counted.id(), counted.windowStartedAt(), counted.attemptCount(), counted.blockedUntil(), lockedNow);
+                if (counted.blockedUntil() != null) {
+                    stopped.add(scopes.get(i));
+                }
             }
             return true;
         }));
+        stopped.forEach(scope -> recordStopped(scope, account, request));
+        return acquired;
+    }
+
+    /**
+     * 上限に達して停止が始まった（誰の名前への・どこからの試行か。停止の間の拒否ごとには残さない。ENT-AUTH-E2 P3-16）。監査の送信元は、
+     * 節流の行と照らせる hash の先頭だけにし、address は app の log にだけ出す。
+     */
+    private void recordStopped(Scope scope, String account, HttpServletRequest request) {
+        String kind = scope.sourceOnly ? "SOURCE" : "ACCOUNT";
+        log.warn("[節流] 試行が上限に達したため止めました: kind={} scope={} source={}", scope.kind, kind, source(request));
+        if (auditLogService != null) {
+            auditLogService.record(account == null ? null : account.trim().length() > 50 ? account.trim().substring(0, 50) : account.trim(),
+                    "AUTH", "/internal/login-throttle?kind=" + scope.kind + "&scope=" + kind + "&source="
+                            + scope.sourceHash.substring(0, 16), 429, "LOGIN_THROTTLED", false);
+        }
     }
 
     /** 払った試行が成功した。口座の分は消し、送信元の分は1つ戻す。 */
@@ -157,17 +203,38 @@ public class LoginThrottle {
         }
     }
 
-    /** 口座の分の回数と期限を、全ての送信元・種類で消す（管理者の解除）。 */
-    public void releaseAccount(String... accounts) {
-        for (String account : accounts) {
-            if (StringUtils.hasText(account)) {
-                mapper.releaseAccount(tenantId(), hash("account", normalize(account)));
-            }
+    /** 口座の分の回数と期限を、全ての送信元・端末・種類で消す（管理者の解除）。 */
+    public void releaseAccount(Long userId, String username) {
+        for (String account : List.of(username, "user:" + userId, device(userId))) {
+            mapper.releaseAccount(tenantId(), hash("account", normalize(account)));
         }
     }
 
-    /** 本人がこの要求の送信元から、以前にログインに成功しているか。送信元が分からない要求は「知らない」。 */
+    /** 端末の枠で払った login の、第二要素が済んだ。 */
+    public void succeedDevice(Long userId) {
+        mapper.releaseAccount(tenantId(), hash("account", normalize(device(userId))));
+    }
+
+    /** この要求の browser が、この利用者として両方の要素を済ませているか（login の試行を払った後だけ）。 */
+    public static boolean isTrustedDevice(Long userId, HttpServletRequest request) {
+        return LoginDeviceCookies.isTrusted(userId, request);
+    }
+
+    /** 両方の要素を済ませた browser へ cookie を出す。 */
+    public void trustDevice(Long userId, HttpServletRequest request, HttpServletResponse response) {
+        if (deviceCookies != null) {
+            deviceCookies.issue(userId, request, response);
+        }
+    }
+
+    /**
+     * 本人がこの要求の送信元から、以前にログインに成功しているか（両方の要素を済ませた browser の login も同じ）。送信元が分からない要求は
+     * 「知らない」。
+     */
     public boolean isKnownSource(Long userId, HttpServletRequest request) {
+        if (isTrustedDevice(userId, request)) {
+            return true;
+        }
         String source = source(request);
         return userId != null && source != null && knownSourceMapper.count(tenantId(), userId, hash("source", source),
                 LocalDateTime.now(clock).minusDays(properties.getKnownSourceDays())) > 0;
@@ -198,9 +265,17 @@ public class LoginThrottle {
         });
     }
 
-    /** 資格情報を設定し直した。それまでの送信元を「知らない」に戻す。 */
-    public void forgetSources(Long userId) {
+    /** 資格情報を設定し直した・停止した。それまでの送信元を「知らない」に戻し、端末の cookie を全て効かなくする。 */
+    public void forgetTrust(Long userId) {
         knownSourceMapper.forget(tenantId(), userId, LocalDateTime.of(1970, 1, 2, 0, 0));
+        if (deviceCookies != null) {
+            deviceCookies.revokeAll(userId);
+        }
+    }
+
+    /** 2つの名前が同じ口座を指すか（DB の照合順序は、アクセントや見えない文字の違いを区別しない）。 */
+    public static boolean sameAccountName(String input, String stored) {
+        return input != null && stored != null && normalize(input).equals(normalize(stored));
     }
 
     /** 今の要求（要求の外なら null）。 */
@@ -253,12 +328,20 @@ public class LoginThrottle {
 
     /** lock の順を揃えるため、常に「送信元だけの行 → 口座の行」の順。 */
     private List<Scope> scopes(Kind kind, String account, HttpServletRequest request) {
+        LoginDeviceCookies.Device trusted = kind == Kind.LOGIN && deviceCookies != null
+                ? deviceCookies.trusted(account, request) : null;
+        if (trusted != null) {
+            return List.of(new Scope(kind, hash("account", normalize(device(trusted.userId()))), hash("device", trusted.id()),
+                    properties.getAccountPerSource(), false));
+        }
         String source = source(request);
         String sourceHash = hash("source", source == null ? "UNKNOWN" : source);
-        boolean restricted = kind == Kind.ACTIVATION;
         List<Scope> scopes = new ArrayList<>();
-        scopes.add(new Scope(kind, hash("account", ANY), sourceHash,
-                restricted ? properties.getPerSourceRestricted() : properties.getPerSource(), true));
+        if (kind == Kind.ACTIVATION) {
+            scopes.add(new Scope(kind, hash("account", ANY), sourceHash, properties.getPerSourceRestricted(), true));
+        } else if (kind == Kind.LOGIN && !LocalPasswordLoginPolicy.isReservedAccount(oidcProperties, account)) {
+            scopes.add(new Scope(kind, hash("account", ANY), sourceHash, properties.getPerSource(), true));
+        }
         if (StringUtils.hasText(account)) {
             scopes.add(new Scope(kind, hash("account", normalize(account)), sourceHash, properties.getAccountPerSource(), false));
         }
@@ -267,7 +350,27 @@ public class LoginThrottle {
 
     private String source(HttpServletRequest request) {
         String source = request == null ? null : clientIpResolver.resolve(request);
-        return StringUtils.hasText(source) && !"unknown".equals(source) ? source : null;
+        return StringUtils.hasText(source) && !"unknown".equals(source) ? network(source) : null;
+    }
+
+    /** 送信元の単位。IPv6 は /64（1人が持つ範囲）、IPv4 を写した address は IPv4、それ以外はそのまま。 */
+    private static String network(String source) {
+        if (source.indexOf(':') < 0 || !source.matches("[0-9A-Fa-f:.]+")) {
+            return source;
+        }
+        try {
+            // 数字だけの address なので名前解決はしない。IPv4 を写した address は IPv4 になる
+            InetAddress address = InetAddress.getByName(source);
+            byte[] bytes = address.getAddress();
+            return bytes.length == 4 ? address.getHostAddress()
+                    : HexFormat.of().formatHex(bytes, 0, 8) + "::/64";
+        } catch (UnknownHostException malformed) {
+            return source;
+        }
+    }
+
+    private static String device(Long userId) {
+        return "user-device:" + userId;
     }
 
     private static String normalize(String account) {

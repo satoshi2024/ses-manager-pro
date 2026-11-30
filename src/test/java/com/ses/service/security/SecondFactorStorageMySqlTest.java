@@ -139,6 +139,18 @@ class SecondFactorStorageMySqlTest {
     @Autowired
     private MfaAttemptService mfaAttemptService;
     @Autowired
+    private com.ses.config.CustomUserDetailsService userDetailsService;
+    @Autowired
+    private AccountLockService accountLockService;
+    @Autowired
+    private com.ses.mapper.AccountSecurityEventMapper eventMapper;
+    @Autowired
+    private com.ses.mapper.LoginKnownSourceMapper knownSourceMapper;
+    @Autowired
+    private com.ses.mapper.UserActivationMapper activationMapper;
+    @Autowired
+    private com.ses.mapper.LoginThrottleMapper throttleMapper;
+    @Autowired
     private UserActivationService activationService;
     @Autowired
     private LoginThrottle loginThrottle;
@@ -505,6 +517,79 @@ class SecondFactorStorageMySqlTest {
         }
         assertThat(mfaAttemptService.lockedUntil(user.getId())).isNull();
         assertThat(reserves(user.getId(), "192.0.2.1")).isTrue();
+    }
+
+    // ---------------------------------------------------------------- ENT-AUTH-E2
+
+    /** P2-3: 本番の照合順序は、アクセントと見えない文字を区別しない。それだけで一致した行を、入力された名前の利用者としない。 */
+    @Test
+    void 照合順序だけで一致する名前は別の利用者として扱う() {
+        SysUser user = insertUser();
+        String accented = user.getUsername().replace("sfrace", "sfrac\u00e9");
+        assertThat(sysUserMapper.selectByUsername(accented)).as("照合順序では一致する").isNotNull();
+        assertThatThrownBy(() -> userDetailsService.loadUserByUsername(accented))
+                .isInstanceOf(org.springframework.security.core.userdetails.UsernameNotFoundException.class);
+        accountLockService.onLoginFailure(accented);
+        assertThat(sysUserMapper.selectById(user.getId()).getFailedCount()).isZero();
+        assertThat(userDetailsService.loadUserByUsername(user.getUsername().toUpperCase()).getUsername()).isEqualTo(user.getUsername());
+        accountLockService.onLoginFailure(user.getUsername().toUpperCase());
+        assertThat(sysUserMapper.selectById(user.getId()).getFailedCount()).isEqualTo(1);
+    }
+
+    /** P3-12: 冷却の照会（他人による・24時間以内の・冷却の種類だけ）。 */
+    @Test
+    void 冷却の照会は他人による24時間以内の冷却の種類だけを数える() {
+        SysUser user = insertUser();
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(CLOCK);
+        List<String> types = AccountSecurityEventType.coolingTypes();
+        eventMapper.insert("default", user.getId(), "LOGIN_STOP_RELEASED", 1L, null, 0, now);
+        eventMapper.insert("default", user.getId(), "ROLE_CHANGED", user.getId(), null, 0, now);
+        eventMapper.insert("default", user.getId(), "ROLE_CHANGED", 1L, null, 1, now);
+        eventMapper.insert("default", user.getId(), "ROLE_CHANGED", 1L, null, 0, now.minusHours(25));
+        eventMapper.insert("other", user.getId(), "ROLE_CHANGED", 1L, null, 0, now);
+        assertThat(eventMapper.countChangesByOthers("default", user.getId(), now.minusHours(24), types)).isZero();
+        eventMapper.insert("default", user.getId(), "EXTERNAL_IDENTITY_LINKED", 1L, "理由", 0, now);
+        eventMapper.insert("default", user.getId(), "ACTIVATION_COMPLETED", null, null, 0, now);
+        assertThat(eventMapper.countChangesByOthers("default", user.getId(), now.minusHours(24), types)).isEqualTo(2);
+        assertThat(eventMapper.selectLatestAt("default", user.getId(), "EXTERNAL_IDENTITY_LINKED")).isNotNull();
+        assertThat(eventMapper.selectLatestAt("default", user.getId(), "USERNAME_CHANGED")).isNull();
+    }
+
+    /** 掃除は、期間を過ぎた行を指定の件数までだけ消す（有効な設定コードは消さない）。 */
+    @Test
+    void 掃除は期間を過ぎた行を件数を限って消す() {
+        SysUser user = insertUser();
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(CLOCK);
+        for (int i = 0; i < 3; i++) {
+            eventMapper.insert("default", user.getId(), "ROLE_CHANGED", 1L, null, 0, now.minusDays(500));
+            knownSourceMapper.insert("default", user.getId(), UUID.randomUUID().toString().replace("-", "").repeat(2), now.minusDays(500));
+        }
+        assertThat(eventMapper.purge(now.minusDays(400), 2)).isEqualTo(2);
+        assertThat(eventMapper.purge(now.minusDays(400), 2)).isEqualTo(1);
+        assertThat(knownSourceMapper.purge(now.minusDays(400), 1000)).isEqualTo(3);
+        String code = issue(user);
+        activationService.revoke(user.getId(), "admin", user.getId(), UserActivationPurpose.INITIAL);
+        jdbc.update("UPDATE t_user_activation SET closed_at = ? WHERE user_id = ?", now.minusDays(500), user.getId());
+        String active = issue(user);
+        assertThat(activationMapper.purge(now.minusDays(400), 1000)).isEqualTo(1);
+        assertThat(activationService.inspect(active).username()).isEqualTo(user.getUsername());
+        assertThat(code).isNotEqualTo(active);
+        assertThat(throttleMapper.purge(now.plusDays(1), 1)).isBetween(0, 1);
+    }
+
+    /** 端末の cookie の版は、登録し直しと失効で進む。 */
+    @Test
+    void 端末の版は登録し直しと失効で進み解除の後は無い() {
+        SysUser user = insertUser();
+        assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).isNull();
+        mfaService.enable(user.getId(), currentCode(mfaService.setup(user.getId()).secret()), change(user));
+        int first = userMfaMapper.selectDeviceGeneration("default", user.getId());
+        loginThrottle.forgetTrust(user.getId());
+        assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).isEqualTo(first + 1);
+        mfaService.enable(user.getId(), nextCode(mfaService.setup(user.getId()).secret()), change(user));
+        assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).isEqualTo(first + 2);
+        mfaService.reset(user.getId(), "MFA_RESET_BY_ADMIN");
+        assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).isNull();
     }
 
     private String issue(SysUser user) {

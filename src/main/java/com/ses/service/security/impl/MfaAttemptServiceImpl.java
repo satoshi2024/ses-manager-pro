@@ -56,7 +56,7 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
         }
     }
 
-    /** 送信元の節流と、知っている送信元の判定。未配線（単体の生成）なら使わない。 */
+    /** 知っている送信元の判定（送信元の合計は見ない。1人が同じ NAT の全員の確認を止められないように。ENT-AUTH-E2 P1-2）。 */
     private LoginThrottle loginThrottle;
 
     @Autowired(required = false)
@@ -66,9 +66,6 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
 
     @Override
     public MfaAttemptLimit reserve(Long userId, HttpServletRequest request) {
-        if (loginThrottle != null && !loginThrottle.tryAcquire(LoginThrottle.Kind.SECOND_FACTOR, null, request)) {
-            throw BusinessException.of(429, "error.mfa.rateLimited");
-        }
         MfaAttemptGuard row = ensurePrimaryRow(userId, request);
         // 止まっていることが既に分かる要求は、行の lock を待たずに断る（並行の要求が1行の待ちで接続を埋めない。ENT-AUTH-E N5）
         rejectIfLocked(row, LocalDateTime.now(clock));
@@ -105,9 +102,6 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
 
     @Override
     public void recordSuccess(Long userId, HttpServletRequest request) {
-        if (loginThrottle != null) {
-            loginThrottle.succeed(LoginThrottle.Kind.SECOND_FACTOR, null, request);
-        }
         MfaAttemptGuard primary = select(userId, primaryScope(userId, request));
         if (primary == null) {
             return;

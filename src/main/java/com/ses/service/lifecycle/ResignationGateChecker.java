@@ -376,6 +376,9 @@ public class ResignationGateChecker {
                 if (administratorContinuityGuard != null) {
                     administratorContinuityGuard.verify(continuity);
                 }
+                if (accountCredentials != null) {
+                    accountCredentials.onDisabled(userId, "RESIGNATION_COMPLETED");
+                }
                 log.info("Deactivated user {} due to resignation case completion", userId);
             }
 
@@ -512,5 +515,13 @@ public class ResignationGateChecker {
                 .filter(t -> taskCode.equals(t.getTaskCode()))
                 .findFirst()
                 .orElse(null);
+    }
+
+    /** 停止した利用者の設定コードと、信頼した送信元・端末の始末。未配線（単体の生成）なら何もしない。 */
+    private com.ses.service.security.AccountCredentialCleanup accountCredentials;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAccountCredentials(com.ses.service.security.AccountCredentialCleanup accountCredentials) {
+        this.accountCredentials = accountCredentials;
     }
 }

@@ -18,9 +18,6 @@ import org.springframework.core.env.Profiles;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 
-import java.time.Clock;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Objects;
 
@@ -65,27 +62,25 @@ public class FeatureEnablementActorPolicy {
     private final Environment environment;
     private final ObjectProvider<OidcSecurityProperties> oidcProperties;
     private final FeatureEnablementTenant tenant;
-    private final Clock clock;
     private final ObjectProvider<UserPermissionGroupMapper> privacyAdminMembers;
 
     /** privacy-admin の所属を読めない生成（NF07 の行為者は全て拒否する。既存の試験のため）。 */
     public FeatureEnablementActorPolicy(SysUserMapper sysUserMapper, Environment environment,
                                         ObjectProvider<OidcSecurityProperties> oidcProperties,
-                                        FeatureEnablementTenant tenant, Clock clock) {
-        this(sysUserMapper, environment, oidcProperties, tenant, clock, null);
+                                        FeatureEnablementTenant tenant) {
+        this(sysUserMapper, environment, oidcProperties, tenant, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public FeatureEnablementActorPolicy(SysUserMapper sysUserMapper, Environment environment,
                                         ObjectProvider<OidcSecurityProperties> oidcProperties,
-                                        FeatureEnablementTenant tenant, Clock clock,
+                                        FeatureEnablementTenant tenant,
                                         ObjectProvider<UserPermissionGroupMapper> privacyAdminMembers) {
         this.privacyAdminMembers = privacyAdminMembers;
         this.sysUserMapper = sysUserMapper;
         this.environment = environment;
         this.oidcProperties = oidcProperties;
         this.tenant = tenant;
-        this.clock = clock;
     }
 
     /** session の種別と有効な管理者を確かめて行為者を返す（不可なら 403）。 */

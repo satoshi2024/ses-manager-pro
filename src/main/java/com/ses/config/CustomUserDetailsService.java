@@ -72,7 +72,9 @@ public class CustomUserDetailsService implements UserDetailsService {
         // データベースからユーザーを検索
         SysUser sysUser = sysUserMapper.selectByUsername(username);
 
-        if (sysUser == null) {
+        // DB の照合順序は、アクセントや見えない文字の違いを区別しない。それだけで一致した行は、入力された名前の利用者ではない（節流の枠を
+        // 表記ごとに分けて、1つの口座への推測を増やせないように。ENT-AUTH-E2 P2-3）
+        if (sysUser == null || !com.ses.service.security.LoginThrottle.sameAccountName(username, sysUser.getUsername())) {
             throw new UsernameNotFoundException("ユーザーが見つかりません: " + username);
         }
         boolean breakGlassAllowed = breakGlassService.isLoginAllowed(username);

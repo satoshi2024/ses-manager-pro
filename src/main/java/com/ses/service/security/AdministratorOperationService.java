@@ -36,7 +36,8 @@ import java.util.function.Supplier;
  *   <li>対象が管理者（または管理者になる）の操作: 15分以内の認証アプリの確認（OIDC の session は IdP の保証）と理由を求め、本人と有効な
  *       管理者全員へ通知する。</li>
  *   <li>全ての操作: 誰が・いつ・何を・なぜを、変更と同じ transaction で記録し（{@code t_account_security_event}）、必須の監査を残す。</li>
- *   <li>本番初回の bootstrap の session は、確認と理由を免除する（期限付き・送信元の制限の下で、短い間に全ての管理者を作る手順を止めない
+ *   <li>対象が管理者でない操作も、操作の間に対象が管理者になったら成立させない（{@link #runOrdinary}）。</li>
+ *   <li>本番初回の bootstrap の session（完了の前だけ。完了の後の再開は免除しない）は、確認と理由を免除する（期限付き・送信元の制限の下で、短い間に全ての管理者を作る手順を止めない
  *       ため。記録には bootstrap の印を付け、冷却の対象にしない）。パスワードだけで入る構成（dev・試験の既定）の local の session も、
  *       確かめる第二要素が無いため免除する（本番には無い）。</li>
  * </ul>
@@ -76,6 +77,14 @@ public class AdministratorOperationService {
         this.clock = clock;
     }
 
+    /** 本番初回の bootstrap。未配線（単体の生成）なら、初回として扱う session は無い。 */
+    private ProductionBootstrapMode bootstrapMode;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setBootstrapMode(ProductionBootstrapMode bootstrapMode) {
+        this.bootstrapMode = bootstrapMode;
+    }
+
     /** 対象の利用者が管理者か（別 tenant・削除済みは管理者でない）。 */
     public boolean isAdministrator(Long userId) {
         SysUser user = userId == null ? null : sysUserMapper.selectByIdAndTenant(userId, tenantId());
@@ -89,7 +98,7 @@ public class AdministratorOperationService {
      */
     public <T> T run(AccountSecurityEventType event, Long targetUserId, boolean administratorTarget, String reason,
                      Authentication authentication, HttpServletRequest request, Supplier<T> change) {
-        boolean bootstrap = ProductionBootstrapMode.isBootstrapSession(request.getSession(false));
+        boolean bootstrap = isInitialBootstrap(authentication, request);
         String trimmed = requireAllowed(administratorTarget, reason, bootstrap, authentication, request);
         Long operatorId = AuthenticationSubjects.userId(authentication);
         TransactionTemplate template = new TransactionTemplate(transactionManager);
@@ -100,15 +109,38 @@ public class AdministratorOperationService {
             if (!administratorTarget && event != AccountSecurityEventType.ACTIVATION_REVOKED && isAdministrator(targetUserId)) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
+            if (Boolean.FALSE.equals(result)) {
+                // 変えるものが無かった（取り消すコードが無い等）。記録と通知を残さない
+                return result;
+            }
             record(event, targetUserId, operatorId, authentication.getName(), trimmed, bootstrap, administratorTarget);
             return result;
         });
     }
 
+    /** 記録しない操作（対象が管理者でない作成・更新・有効化・権限 group）。操作の間に対象が管理者になったら成立させない。 */
+    public <T> T runOrdinary(Long targetUserId, Supplier<T> change) {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return template.execute(status -> {
+            T result = change.get();
+            if (isAdministrator(targetUserId)) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+            return result;
+        });
+    }
+
+    /** 本番初回の bootstrap の本人の session か（完了した bootstrap の再開は含まない）。 */
+    public boolean isInitialBootstrap(Authentication authentication, HttpServletRequest request) {
+        return bootstrapMode != null && bootstrapMode.getReopenTicket() == null
+                && ProductionBootstrapMode.isBootstrapSessionOf(request.getSession(false), authentication);
+    }
+
     /** 管理者の作成（role の付与）。対象の id は変更の後に決まる。 */
     public Long runForNewAdministrator(String reason, Authentication authentication, HttpServletRequest request,
                                        Supplier<Long> creation) {
-        boolean bootstrap = ProductionBootstrapMode.isBootstrapSession(request.getSession(false));
+        boolean bootstrap = isInitialBootstrap(authentication, request);
         String trimmed = requireAllowed(true, reason, bootstrap, authentication, request);
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);

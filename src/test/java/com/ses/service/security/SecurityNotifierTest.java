@@ -98,6 +98,23 @@ class SecurityNotifierTest {
         verify(notifications).publishToUser(eq(5L), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), isNull());
     }
 
+    /**
+     * ENT-AUTH-E2 P3-7: 対象が管理者の操作の通知は、操作と同じ transaction（savepoint）で書く。非同期の処理が混んでいても失われず、書けなくても
+     * 操作を失敗させない。
+     */
+    @Test
+    void 管理者の口座の変更の通知は操作と同じtransactionで書き失われない() {
+        when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "default")).thenReturn(List.of(user(1L), user(5L)));
+        when(notifications.publishToUserAndGetOutboxIdWithoutDispatch(eq(1L), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("DB"));
+        assertThatCode(() -> dispatchingTo(task -> {
+            throw new TaskRejectedException("満杯");
+        }).administratorAccountChanged(5L, AccountSecurityEventType.ROLE_CHANGED, AT)).doesNotThrowAnyException();
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(5L), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), isNull());
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(1L), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), isNull());
+        verify(notifications, never()).publishToUser(any(), any(), any(), any(), any(), any(), any());
+    }
+
     private SecurityNotifier dispatchingTo(TaskExecutor executor) {
         return new SecurityNotifier(provider(notifications), provider(transactionManager), sysUserMapper,
                 new OidcSecurityProperties(), new StaticMessageSource(), provider(executor));

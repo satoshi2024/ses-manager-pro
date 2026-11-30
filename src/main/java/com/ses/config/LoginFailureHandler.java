@@ -56,8 +56,7 @@ public class LoginFailureHandler extends SimpleUrlAuthenticationFailureHandler {
         if (authenticationMetrics != null) {
             // local login を許していない利用者への拒否も、パスワードの誤りと同じ種類で数える。分けると、計数を読める人に利用者名の有無が
             // 分かる（応答の時間を合わせている A2 の対策を、計数の差で素通りさせない。ENT-AUTH-D2 P3-9）
-            authenticationMetrics.loginFailed(locked ? com.ses.service.security.AuthenticationMetrics.LoginFailure.LOCKED
-                    : com.ses.service.security.AuthenticationMetrics.LoginFailure.BAD_CREDENTIALS);
+            authenticationMetrics.loginFailed(com.ses.service.security.AuthenticationMetrics.LoginFailure.BAD_CREDENTIALS);
         }
         // local login が許されていない利用者への拒否と停止中は、パスワード照合前なので数えない（D-P3-1）。
         if (!locked && StringUtils.hasText(username) && !refused) {

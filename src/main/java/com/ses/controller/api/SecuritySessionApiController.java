@@ -236,12 +236,14 @@ public class SecuritySessionApiController {
     @PostMapping("/sessions/revoke-others")
     public ApiResult<Boolean> revokeOthers(Authentication authentication, HttpServletRequest request) {
         persistentSessionService.revokeOthers(currentUserId(), currentHash(request), "USER_REVOKED_OTHERS");
+        forgetTrust(currentUserId());
         return ApiResult.success(true);
     }
 
     @PostMapping("/sessions/revoke-all")
     public ApiResult<Boolean> revokeAll(Authentication authentication, HttpServletRequest request) {
         persistentSessionService.revokeAllForUser(currentUserId(), "USER_REVOKED_ALL");
+        forgetTrust(currentUserId());
         HttpSession session = request.getSession(false);
         if (session != null) {
             session.invalidate();
@@ -313,6 +315,21 @@ public class SecuritySessionApiController {
         boolean bootstrap = AuthenticationSubjects.isFederated(authentication)
                 || assuranceResolver.resolve(authentication, request.getSession(false)).bootstrap();
         return bootstrap ? "BOOTSTRAP_" + code : code;
+    }
+
+    /** 他の端末をログアウトする本人の操作では、それまでに信頼した送信元と端末も忘れる（ENT-AUTH-E2 P1-2 の失効の手段）。 */
+    private void forgetTrust(Long userId) {
+        if (loginThrottle != null) {
+            loginThrottle.forgetTrust(userId);
+        }
+    }
+
+    /** 未配線（単体の生成）なら何もしない。 */
+    private com.ses.service.security.LoginThrottle loginThrottle;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginThrottle(com.ses.service.security.LoginThrottle loginThrottle) {
+        this.loginThrottle = loginThrottle;
     }
 
     /** @param limit 先払いで上限に達した時の、本人の確認を止める期限（達していなければnull） */

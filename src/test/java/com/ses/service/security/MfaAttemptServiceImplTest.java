@@ -181,7 +181,6 @@ class MfaAttemptServiceImplTest {
     @Test
     void 知っている送信元は知らない送信元からの停止に巻き込まれない() {
         LoginThrottle throttle = mock(LoginThrottle.class);
-        when(throttle.tryAcquire(any(), any(), any())).thenReturn(true);
         when(throttle.isKnownSource(7L, request)).thenReturn(true);
         service.setLoginThrottle(throttle);
         row(10L, 5, now, "ANY_SESSION", "ANY_SOURCE").setLockedUntil(now.plusHours(24));
@@ -189,14 +188,13 @@ class MfaAttemptServiceImplTest {
 
         assertNull(service.reserve(7L, request));
         verify(mapper).store(12L, 1, now, null, now, 1);
-        verify(throttle).tryAcquire(LoginThrottle.Kind.SECOND_FACTOR, null, request);
 
-        // 対照: 知らない送信元は止まっている。送信元の節流の上限でも断る
+        // 対照: 知らない送信元は止まっている
         when(throttle.isKnownSource(7L, request)).thenReturn(false);
-        assertThrows(BusinessException.class, () -> service.reserve(7L, request));
-        when(throttle.isKnownSource(7L, request)).thenReturn(true);
-        when(throttle.tryAcquire(any(), any(), any())).thenReturn(false);
         assertEquals(429, assertThrows(BusinessException.class, () -> service.reserve(7L, request)).getCode());
+        // 送信元の合計は払わない（1人が同じ NAT の全員の確認を止められないように。ENT-AUTH-E2 P1-2・P3-9）
+        verify(throttle, never()).tryAcquire(any(), any(), any());
+        verify(throttle, never()).succeed(any(), any(), any());
     }
 
     @Test

@@ -43,9 +43,15 @@ public class PermissionGroupApiController {
                                       jakarta.servlet.http.HttpServletRequest httpRequest) {
         Set<Long> groupIds = request == null ? Set.of() : request.groupIds();
         com.ses.service.security.AdministratorOperationService operations = administratorOperations.getIfAvailable();
-        if (operations == null || !operations.isAdministrator(userId)) {
+        if (operations == null) {
             permissionGroupManagementService.replaceAssignments(userId, groupIds, authentication);
             return ApiResult.success(true);
+        }
+        if (!operations.isAdministrator(userId)) {
+            return ApiResult.success(operations.runOrdinary(userId, () -> {
+                permissionGroupManagementService.replaceAssignments(userId, groupIds, authentication);
+                return true;
+            }));
         }
         operations.run(com.ses.service.security.AccountSecurityEventType.PERMISSION_GROUP_CHANGED, userId, true,
                 request == null ? null : request.operationReason(), authentication, httpRequest, () -> {

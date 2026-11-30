@@ -45,7 +45,9 @@ public class AccountLockServiceImpl implements AccountLockService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void onLoginFailure(String username) {
-        recordFailure(sysUserMapper.selectByUsernameForUpdate(username));
+        SysUser user = sysUserMapper.selectByUsernameForUpdate(username);
+        // 照合順序だけで一致した行は、入力された名前の利用者ではない（ENT-AUTH-E2 P2-3）
+        recordFailure(user != null && com.ses.service.security.LoginThrottle.sameAccountName(username, user.getUsername()) ? user : null);
     }
 
     @Override

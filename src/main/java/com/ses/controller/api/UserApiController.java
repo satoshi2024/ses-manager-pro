@@ -128,6 +128,12 @@ public class UserApiController {
         boolean roleChanged = old != null && StringUtils.hasText(sysUser.getRole()) && !sysUser.getRole().equals(old.getRole());
         boolean passwordSet = StringUtils.hasText(sysUser.getPassword());
         boolean administrator = old != null && ("管理者".equals(old.getRole()) || "管理者".equals(sysUser.getRole()));
+        if (operations != null && old != null && !administrator) {
+            return ApiResult.success(operations.runOrdinary(id, () -> {
+                sysUserService.updateUser(id, changed, authentication);
+                return true;
+            }));
+        }
         if (operations == null || !administrator || !roleChanged && !passwordSet) {
             sysUserService.updateUser(id, changed, authentication);
             return ApiResult.success(true);
@@ -151,9 +157,15 @@ public class UserApiController {
                                            jakarta.servlet.http.HttpServletRequest request) {
         com.ses.service.security.AdministratorOperationService operations = administratorOperations.getIfAvailable();
         // 有効化は管理者の能力を戻す操作。無効化（止める側）には確認を求めない
-        if (operations == null || !Integer.valueOf(1).equals(status) || !operations.isAdministrator(id)) {
+        if (operations == null || !Integer.valueOf(1).equals(status)) {
             sysUserService.updateUserStatus(id, status, authentication);
             return ApiResult.success(true);
+        }
+        if (!operations.isAdministrator(id)) {
+            return ApiResult.success(operations.runOrdinary(id, () -> {
+                sysUserService.updateUserStatus(id, status, authentication);
+                return true;
+            }));
         }
         operations.run(com.ses.service.security.AccountSecurityEventType.ENABLED, id, true,
                 body == null ? null : body.operationReason(), authentication, request, () -> {

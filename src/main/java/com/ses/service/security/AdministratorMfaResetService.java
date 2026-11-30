@@ -55,6 +55,8 @@ public class AdministratorMfaResetService {
     private final SecurityNotifier securityNotifier;
     private final ObjectProvider<AdministratorStartupConditions> startupConditions;
     private final ObjectMapper objectMapper;
+    private final UserActivationService userActivationService;
+    private final LoginThrottle loginThrottle;
     private final Clock clock;
 
     /** 解除した時の影響（何も変えない）。 */
@@ -106,6 +108,9 @@ public class AdministratorMfaResetService {
         SysUser target = requireTarget(targetUserId);
         if (oidcProperties.isBreakGlassUsername(target.getUsername())) {
             lockBreakGlassAccounts();
+        } else {
+            // 設定コードの使用と直列にする（lock の順は「利用者行 → コードの行」）
+            sysUserMapper.selectByIdForUpdate(targetUserId);
         }
         MfaResetImpactResponse impact = impact(targetUserId);
         if (impact.unverifiable()) {
@@ -121,6 +126,9 @@ public class AdministratorMfaResetService {
         }
         LocalDateTime now = LocalDateTime.now(clock);
         mfaService.reset(targetUserId, RESET_BY_ADMINISTRATOR);
+        // 発行済みの設定コードは、登録が無くなると1つで両方の要素を設定できるものに変わる。解除と一緒に全て終える（ENT-AUTH-E2 P2-6）
+        userActivationService.revokeAll(operatorUserId, operatorUsername, targetUserId, RESET_BY_ADMINISTRATOR);
+        loginThrottle.forgetTrust(targetUserId);
         auditLogService.recordDomainEventRequired(audit(operatorUserId, operatorUsername, target, reason.trim(), now));
         securityNotifier.authenticatorResetByAdministrator(targetUserId, now);
     }

@@ -18,7 +18,7 @@ public class LoginThrottleProperties {
     private int blockSeconds = 900;
     /** 1つの送信元から1つの口座への失敗（login・再認証）。 */
     private int accountPerSource = 10;
-    /** 1つの送信元からの失敗の合計（login・再認証・第二要素）。 */
+    /** 1つの送信元からの login の失敗の合計。 */
     private int perSource = 300;
     /** 1つの送信元からの、設定コード・metrics の失敗の合計。 */
     private int perSourceRestricted = 30;

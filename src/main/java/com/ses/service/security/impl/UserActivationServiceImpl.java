@@ -3,6 +3,7 @@ package com.ses.service.security.impl;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.ses.common.audit.ActorType;
 import com.ses.common.audit.ConfirmationSource;
+import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
 import com.ses.common.util.PasswordPolicyValidator;
 import com.ses.common.util.TotpUtil;
@@ -12,10 +13,12 @@ import com.ses.config.OidcSecurityProperties;
 import com.ses.entity.AuditLog;
 import com.ses.entity.SysUser;
 import com.ses.entity.UserActivation;
+import com.ses.mapper.AccountSecurityEventMapper;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserActivationMapper;
 import com.ses.service.AuditLogService;
 import com.ses.service.security.AccountLockService;
+import com.ses.service.security.AccountSecurityEventType;
 import com.ses.service.security.AuthenticationMetrics;
 import com.ses.service.security.AuthenticationMetrics.SecondFactorOperation;
 import com.ses.service.security.LocalAccountPolicy;
@@ -69,6 +72,7 @@ public class UserActivationServiceImpl implements UserActivationService {
     private final SecurityNotifier securityNotifier;
     private final AuthenticationMetrics authenticationMetrics;
     private final LoginThrottle loginThrottle;
+    private final AccountSecurityEventMapper eventMapper;
     private final AuditLogService auditLogService;
     private final OidcSecurityProperties oidcProperties;
     private final PlatformTransactionManager transactionManager;
@@ -81,6 +85,7 @@ public class UserActivationServiceImpl implements UserActivationService {
                                      PersistentSessionService persistentSessionService,
                                      AccountLockService accountLockService, SecurityNotifier securityNotifier,
                                      AuthenticationMetrics authenticationMetrics, LoginThrottle loginThrottle,
+                                     AccountSecurityEventMapper eventMapper,
                                      AuditLogService auditLogService,
                                      OidcSecurityProperties oidcProperties,
                                      MfaSecurityProperties mfaProperties, PlatformTransactionManager transactionManager,
@@ -96,6 +101,7 @@ public class UserActivationServiceImpl implements UserActivationService {
         this.securityNotifier = securityNotifier;
         this.authenticationMetrics = authenticationMetrics;
         this.loginThrottle = loginThrottle;
+        this.eventMapper = eventMapper;
         this.auditLogService = auditLogService;
         this.oidcProperties = oidcProperties;
         this.transactionManager = transactionManager;
@@ -105,7 +111,7 @@ public class UserActivationServiceImpl implements UserActivationService {
 
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    public Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose) {
+    public Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose, boolean bootstrap) {
         SysUser user = lockUser(userId);
         if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
             throw BusinessException.of(404, "error.user.notFound");
@@ -130,6 +136,7 @@ public class UserActivationServiceImpl implements UserActivationService {
         activation.setHashKeyVersion(keyMaterial.currentKeyVersion());
         activation.setCodeHash(keyMaterial.activationCodeHash(keyMaterial.currentKeyVersion(), tenantId(), normalize(code)));
         activation.setIssuedBy(operatorId);
+        activation.setBootstrap(bootstrap ? 1 : 0);
         activation.setIssuedAt(now);
         activation.setExpiresAt(now.plus(purpose.lifetime()));
         try {
@@ -181,8 +188,9 @@ public class UserActivationServiceImpl implements UserActivationService {
     @Override
     public State inspect(String code) {
         UserActivation activation = findUsable(code);
-        requireUsableUser(sysUserMapper.selectByIdAndTenant(activation.getUserId(), tenantId()), activation);
-        return state(activation, mfaService.isConfigured(activation.getUserId()));
+        SysUser user = sysUserMapper.selectByIdAndTenant(activation.getUserId(), tenantId());
+        requireUsableUser(user, activation);
+        return state(activation, user.getUsername(), mfaService.isConfigured(activation.getUserId()));
     }
 
     @Override
@@ -192,7 +200,7 @@ public class UserActivationServiceImpl implements UserActivationService {
         SysUser user = lockUser(found.getUserId());
         UserActivation activation = requireUsable(activationMapper.selectByIdForUpdate(found.getId()));
         requireUsableUser(user, activation);
-        if (!state(activation, mfaService.isConfigured(user.getId())).needsEnrollment()) {
+        if (!state(activation, null, mfaService.isConfigured(user.getId())).needsEnrollment()) {
             throw invalid();
         }
         MfaSetupMaterial material = mfaService.newSetupMaterial(user.getId());
@@ -210,7 +218,7 @@ public class UserActivationServiceImpl implements UserActivationService {
     public List<String> complete(String code, String currentPassword, String newPassword, String confirmationCode,
                                  HttpServletRequest request) {
         UserActivation found = findUsable(code);
-        State expected = state(found, mfaService.isConfigured(found.getUserId()));
+        State expected = state(found, null, mfaService.isConfigured(found.getUserId()));
         if (expected.needsNewPassword()) {
             SysUser user = sysUserMapper.selectByIdAndTenant(found.getUserId(), tenantId());
             requireUsableUser(user, found);
@@ -264,7 +272,7 @@ public class UserActivationServiceImpl implements UserActivationService {
         SysUser user = lockUser(userId);
         UserActivation activation = requireUsable(activationMapper.selectByIdForUpdate(activationId));
         requireUsableUser(user, activation);
-        State state = state(activation, mfaService.isConfigured(userId));
+        State state = state(activation, null, mfaService.isConfigured(userId));
         if (!state.equals(expected)) {
             // 払った試行の種類（登録の有無）が変わった。始めからやり直させる
             throw BusinessException.of(409, "error.common.optimisticLock");
@@ -302,9 +310,18 @@ public class UserActivationServiceImpl implements UserActivationService {
                     .set("password", passwordEncoder.encode(newPassword)).set("password_change_required", 0));
         }
         accountLockService.release(userId);
-        loginThrottle.forgetSources(userId);
+        loginThrottle.forgetTrust(userId);
         persistentSessionService.revokeAllForUser(userId, SESSION_REVOKE_REASON);
         audit("ACCOUNT_ACTIVATION_USED", userId, user.getUsername(), user, state.purpose(), null, now);
+        // 残っている他の目的のコードも終える（もう一方の要素を替えるコードを、替えた後に残さない。ENT-AUTH-E2 P2-6）
+        revokeAll(userId, user.getUsername(), userId, "ACTIVATION_COMPLETED");
+        // 冷却は、発行からではなく使用から数える（発行から25時間待って使えば過ぎる、としない。ENT-AUTH-E2 P2-4）。操作者は発行した管理者
+        eventMapper.insert(tenantId(), userId, AccountSecurityEventType.ACTIVATION_COMPLETED.name(), activation.getIssuedBy(), null,
+                Integer.valueOf(1).equals(activation.getBootstrap()) ? 1 : 0, now);
+        securityNotifier.activationCompleted(userId, now);
+        if (StatusConstants.ROLE_ADMIN.equals(user.getRole())) {
+            securityNotifier.administratorAccountChanged(userId, AccountSecurityEventType.ACTIVATION_COMPLETED, now);
+        }
         return recoveryCodes;
     }
 
@@ -342,13 +359,13 @@ public class UserActivationServiceImpl implements UserActivationService {
         return closed;
     }
 
-    private static State state(UserActivation activation, boolean enrolled) {
+    private static State state(UserActivation activation, String username, boolean enrolled) {
         UserActivationPurpose purpose = UserActivationPurpose.valueOf(activation.getPurpose());
         return switch (purpose) {
-            case INITIAL -> new State(purpose, false, true, true, false, activation.getExpiresAt());
+            case INITIAL -> new State(purpose, username, false, true, true, false, activation.getExpiresAt());
             // 認証アプリを登録済みの人は、その確認も求める。未登録の人は同じ画面で登録する（パスワードだけで登録する道を残さない）
-            case PASSWORD_RESET -> new State(purpose, false, true, !enrolled, enrolled, activation.getExpiresAt());
-            case MFA_RESET -> new State(purpose, true, false, true, false, activation.getExpiresAt());
+            case PASSWORD_RESET -> new State(purpose, username, false, true, !enrolled, enrolled, activation.getExpiresAt());
+            case MFA_RESET -> new State(purpose, username, true, false, true, false, activation.getExpiresAt());
         };
     }
 
@@ -409,7 +426,7 @@ public class UserActivationServiceImpl implements UserActivationService {
     }
 
     private static BusinessException invalid() {
-        return BusinessException.of(404, "error.activation.invalid");
+        return BusinessException.of(404, INVALID_CODE);
     }
 
     /** 空白・ハイフンを除き大文字で比べる。 */

@@ -53,6 +53,8 @@ class AdministratorMfaResetServiceTest {
     private final AuditLogService auditLogService = mock(AuditLogService.class);
     private final NotificationService notificationService = mock(NotificationService.class);
     private final AdministratorStartupConditions conditions = mock(AdministratorStartupConditions.class);
+    private final UserActivationService activations = mock(UserActivationService.class);
+    private final LoginThrottle loginThrottle = mock(LoginThrottle.class);
     private final OidcSecurityProperties oidcProperties = new OidcSecurityProperties();
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     private AdministratorMfaResetService service;
@@ -68,7 +70,7 @@ class AdministratorMfaResetServiceTest {
         SecurityNotifier notifier = new SecurityNotifier(provider(notificationService),
                 provider((PlatformTransactionManager) null), sysUserMapper, oidcProperties, messages, null);
         service = new AdministratorMfaResetService(mfaService, sysUserMapper, oidcProperties, auditLogService, notifier,
-                streamProvider(conditions), new ObjectMapper(), clock);
+                streamProvider(conditions), new ObjectMapper(), activations, loginThrottle, clock);
         SysUser target = user(5L, "bg-1", "管理者");
         when(sysUserMapper.selectByIdAndTenant(5L, "default")).thenReturn(target);
         when(sysUserMapper.selectById(any())).thenAnswer(call -> user(call.getArgument(0), "someone", "管理者"));
@@ -108,6 +110,16 @@ class AdministratorMfaResetServiceTest {
         assertThat(new TreeSet<>(keys.getAllValues())).as("宛先ごとに別の重複を除く key").hasSize(3);
         assertThat(String.join("", titles.getAllValues()) + String.join("", bodies.getAllValues()))
                 .doesNotContain("紛失").doesNotContain("bg-1");
+    }
+
+    /** ENT-AUTH-E2 P2-6・P3-17: 解除は、発行済みの設定コードを全て終え、それまでの送信元と端末を忘れる。 */
+    @Test
+    void 解除は発行済みの設定コードを終え送信元と端末を忘れる() {
+        service.reset(1L, "admin-a", 5L, "紛失");
+        InOrder order = inOrder(mfaService, activations, loginThrottle);
+        order.verify(mfaService).reset(5L, "MFA_RESET_BY_ADMIN");
+        order.verify(activations).revokeAll(1L, "admin-a", 5L, "MFA_RESET_BY_ADMIN");
+        order.verify(loginThrottle).forgetTrust(5L);
     }
 
     @Test

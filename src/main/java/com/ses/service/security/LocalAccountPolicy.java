@@ -28,6 +28,11 @@ public class LocalAccountPolicy {
         this.oidcProperties = oidcProperties;
     }
 
+    /** 設定コードの入口を開くか（local のログインを開いている構成だけ。閉じている本番では、画面も API も無いものとして扱う）。 */
+    public boolean isActivationOpen() {
+        return oidcProperties.isLocalLoginEnabled();
+    }
+
     /** この利用者（まだ保存していない利用者は id なしでよい）が、設定コードで管理する local の利用者か。 */
     public boolean isManaged(SysUser user) {
         if (user == null || !StringUtils.hasText(user.getUsername()) || !oidcProperties.isLocalLoginEnabled()) {

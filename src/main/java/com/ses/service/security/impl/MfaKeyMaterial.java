@@ -57,6 +57,7 @@ final class MfaKeyMaterial {
     private static final String DEFAULT_KEY_VERSION = "v1";
     private static final String TOTP_KEY_LABEL = "ses-manager-pro:mfa:totp-aes-gcm:a1";
     private static final String RECOVERY_KEY_LABEL = "ses-manager-pro:mfa:recovery-code-hmac:1";
+    private static final String DEVICE_KEY_LABEL = "ses-manager-pro:account:device-cookie-hmac:1";
     private static final String ACTIVATION_KEY_LABEL = "ses-manager-pro:account:activation-code-hmac:1";
 
     private final MfaSecurityProperties properties;
@@ -136,6 +137,14 @@ final class MfaKeyMaterial {
     String activationCodeHash(String keyVersion, String tenantId, String normalizedCode) {
         return HexFormat.of().formatHex(hmac(derive(keyVersion, ACTIVATION_KEY_LABEL),
                 (tenantId + "\n" + normalizedCode).getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** 端末の cookie の署名（tenant と鍵の版を入れる）。 */
+    byte[] deviceCookieMac(String keyVersion, String tenantId, byte[] payload) {
+        byte[] prefix = (tenantId + "\n" + keyVersion + "\n").getBytes(StandardCharsets.UTF_8);
+        byte[] message = java.util.Arrays.copyOf(prefix, prefix.length + payload.length);
+        System.arraycopy(payload, 0, message, prefix.length, payload.length);
+        return hmac(derive(keyVersion, DEVICE_KEY_LABEL), message);
     }
 
     /** 設定されている鍵の版（今の版が先頭）。 */

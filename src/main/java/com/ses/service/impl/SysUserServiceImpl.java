@@ -140,7 +140,8 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         }
         if (withoutPassword) {
             // 誰も知らない値（login に使えない）。本人は設定コードで、OIDC だけの利用者は IdP で入る
-            sysUser.setPassword(passwordEncoder.encode(java.util.UUID.randomUUID() + "-" + java.util.UUID.randomUUID()));
+            // BCrypt が読む 72 byte に収める（新しい版の encoder は、超えると例外にする。ENT-AUTH-E2 P3-1）
+            sysUser.setPassword(passwordEncoder.encode(com.ses.common.util.TotpUtil.generateActivationCode()));
         } else {
             PasswordPolicyValidator.validate(sysUser.getPassword());
             sysUser.setPassword(passwordEncoder.encode(sysUser.getPassword()));
@@ -250,6 +251,12 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
                 || passwordUsableForLogin(sysUser.getUsername()))) {
             requireSessionService().revokeAllForUser(id, PASSWORD_SET_BY_ADMINISTRATOR);
         }
+        if (sysUser.getPassword() != null) {
+            forgetTrust(id);
+        }
+        if (StringUtils.hasText(sysUser.getUsername()) && !sysUser.getUsername().equals(old.getUsername())) {
+            recordUsernameChange(id, old.getTenantId(), current);
+        }
         if (roleChanged && StatusConstants.ROLE_ADMIN.equals(sysUser.getRole())) {
             notifyAdministratorRoleGranted(id, current);
         }
@@ -286,6 +293,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
             closeOrganizationAssignments(id);
             revokeUserSessions(id, "USER_DISABLED");
             revokeActivations(id, currentUser(authentication), "USER_DISABLED");
+            forgetTrust(id);
         } else if (!Integer.valueOf(1).equals(old.getStatus()) && StatusConstants.ROLE_ADMIN.equals(old.getRole())) {
             // 無効の管理者を有効に戻すことも、管理者の能力を得ることとして通知する（feature-enablement-console design §11.1。
             // review rb-fe-a1 P3-8）。lock の解除は一時の状態の終わりで能力を新たに得ないため通知しない
@@ -322,6 +330,38 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         closeOrganizationAssignments(id);
         revokeUserSessions(id, "USER_DELETED");
         revokeActivations(id, currentUser(authentication), "USER_DELETED");
+        forgetTrust(id);
+    }
+
+    /** 資格情報を変えた・停止した利用者の、それまでの送信元と端末を忘れる（ENT-AUTH-E2 P3-17）。 */
+    private void forgetTrust(Long userId) {
+        com.ses.service.security.LoginThrottle throttle = loginThrottle == null ? null : loginThrottle.getIfAvailable();
+        if (throttle != null) {
+            throttle.forgetTrust(userId);
+        }
+    }
+
+    /** 名前で引く「最近のログイン」に、前にその名前だった人の記録を見せないための境目（ENT-AUTH-E2 P3-15）。 */
+    private void recordUsernameChange(Long userId, String tenantId, SysUser operator) {
+        com.ses.mapper.AccountSecurityEventMapper events =
+                accountSecurityEventMapper == null ? null : accountSecurityEventMapper.getIfAvailable();
+        if (events != null) {
+            events.insert(tenantId, userId, com.ses.service.security.AccountSecurityEventType.USERNAME_CHANGED.name(),
+                    operator == null ? null : operator.getId(), null, 0, java.time.LocalDateTime.now(clock));
+        }
+    }
+
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.security.LoginThrottle> loginThrottle;
+    private org.springframework.beans.factory.ObjectProvider<com.ses.mapper.AccountSecurityEventMapper> accountSecurityEventMapper;
+    private java.time.Clock clock = java.time.Clock.systemDefaultZone();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginTrust(org.springframework.beans.factory.ObjectProvider<com.ses.service.security.LoginThrottle> loginThrottle,
+                              org.springframework.beans.factory.ObjectProvider<com.ses.mapper.AccountSecurityEventMapper> events,
+                              org.springframework.beans.factory.ObjectProvider<java.time.Clock> clock) {
+        this.loginThrottle = loginThrottle;
+        this.accountSecurityEventMapper = events;
+        this.clock = clock.getIfAvailable(java.time.Clock::systemDefaultZone);
     }
 
     private void revokeActivations(Long userId, SysUser operator, String reason) {
@@ -377,6 +417,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         if (!success) {
             throw BusinessException.of(404, "error.scope.notFound");
         }
+        forgetTrust(userId);
     }
 
     /**

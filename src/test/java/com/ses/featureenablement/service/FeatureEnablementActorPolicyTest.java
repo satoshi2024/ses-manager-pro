@@ -19,11 +19,9 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 
-import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 
@@ -224,8 +222,7 @@ class FeatureEnablementActorPolicyTest {
     private FeatureEnablementActorPolicy policy() {
         ObjectProvider<OidcSecurityProperties> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(oidc);
-        return new FeatureEnablementActorPolicy(mapper, environment, provider, FeatureEnablementTenant.fixed(TENANT),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+        return new FeatureEnablementActorPolicy(mapper, environment, provider, FeatureEnablementTenant.fixed(TENANT));
     }
 
     @SuppressWarnings("unchecked")
@@ -235,7 +232,7 @@ class FeatureEnablementActorPolicyTest {
         ObjectProvider<com.ses.mapper.UserPermissionGroupMapper> membersProvider = mock(ObjectProvider.class);
         when(membersProvider.getIfAvailable()).thenReturn(members);
         return new FeatureEnablementActorPolicy(mapper, environment, provider, FeatureEnablementTenant.fixed(TENANT),
-                Clock.fixed(NOW, ZoneOffset.UTC), membersProvider);
+                membersProvider);
     }
 
     private static SysUser user(Long id, String role) {

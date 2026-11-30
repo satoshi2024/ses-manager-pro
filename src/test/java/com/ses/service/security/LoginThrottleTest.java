@@ -129,6 +129,33 @@ class LoginThrottleTest {
         assertThat(login("user-a", "192.0.2.1")).isTrue();
     }
 
+    /** ENT-AUTH-E2 P3-10: IPv6 は /64 を1つの送信元とする（1人が持つ 2^64 個の address で上限を避けられない）。 */
+    @Test
+    void IPv6の送信元は64bitの接頭辞でまとめる() {
+        for (int i = 0; i < 10; i++) {
+            assertThat(login("user-a", "2001:db8:1:2::" + Integer.toHexString(i + 1))).isTrue();
+        }
+        assertThat(login("user-a", "2001:db8:1:2:ffff:ffff:ffff:ffff")).isFalse();
+        assertThat(login("user-a", "2001:db8:1:3::1")).isTrue();
+        // IPv4 を写した address は IPv4 と同じ送信元
+        for (int i = 0; i < 10; i++) {
+            assertThat(login("user-b", i % 2 == 0 ? "192.0.2.50" : "::ffff:192.0.2.50")).isTrue();
+        }
+        assertThat(login("user-b", "192.0.2.50")).isFalse();
+    }
+
+    /** ENT-AUTH-E2 P1-2: 再認証は送信元×口座だけを数え、送信元の合計を見ない（1人が同じ NAT の全員の再認証を止められないように）。 */
+    @Test
+    void 再認証は送信元の合計を見ない() {
+        for (int i = 0; i < 400; i++) {
+            assertThat(throttle.tryAcquire(LoginThrottle.Kind.REAUTH, "user:" + i, request("203.0.113.9"))).isTrue();
+        }
+        for (int i = 0; i < 9; i++) {
+            assertThat(throttle.tryAcquire(LoginThrottle.Kind.REAUTH, "user:1", request("203.0.113.9"))).isTrue();
+        }
+        assertThat(throttle.tryAcquire(LoginThrottle.Kind.REAUTH, "user:1", request("203.0.113.9"))).isFalse();
+    }
+
     /** metrics は DB を使わない（DB の障害・接続の枯渇・backup の静止の間も採れる）。成功は1つ戻す。 */
     @Test
     void metricsの節流はDBを使わず成功で戻る() {

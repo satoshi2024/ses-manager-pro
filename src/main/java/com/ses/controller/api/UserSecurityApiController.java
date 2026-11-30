@@ -79,7 +79,8 @@ public class UserSecurityApiController {
         requireNotSelf(id);
         UserActivationService.Issued issued = operations.run(AccountSecurityEventType.ACTIVATION_ISSUED, id,
                 operations.isAdministrator(id), body.reason(), authentication, request,
-                () -> activationService.issue(currentUserId(), authentication.getName(), id, body.purpose()));
+                () -> activationService.issue(currentUserId(), authentication.getName(), id, body.purpose(),
+                        operations.isInitialBootstrap(authentication, request)));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResult.success(new ActivationIssuedResponse(
                 issued.code(), "/activate#" + issued.code(), issued.purpose(), issued.expiresAt())));
     }
@@ -103,7 +104,7 @@ public class UserSecurityApiController {
                 body.reason(), authentication, request, () -> {
                     accountLockService.release(id);
                     mfaAttemptService.release(id);
-                    loginThrottle.releaseAccount(user.getUsername(), "user:" + id);
+                    loginThrottle.releaseAccount(id, user.getUsername());
                     return true;
                 }));
     }

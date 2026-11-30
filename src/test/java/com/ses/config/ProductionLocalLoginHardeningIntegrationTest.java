@@ -151,6 +151,30 @@ class ProductionLocalLoginHardeningIntegrationTest {
         SecurityContextHolder.clearContext();
     }
 
+    /** ENT-AUTH-E2 P3-13: local のログインを閉じている本番では、設定コードの画面も API も無く、DB に何も書かない。 */
+    @Test
+    void localのログインを閉じている本番では設定コードの入口が無くDBに書かない() throws Exception {
+        jdbc.update("DELETE FROM t_login_throttle");
+        oidcSecurityProperties.setLocalLoginEnabled(false);
+        try {
+            assertThat(activationPage()).isEqualTo(404);
+            for (String step : List.of("inspect", "authenticator", "complete")) {
+                assertThat(mockMvc.perform(post("/api/auth/activation/" + step).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH\"}").with(viaAlb()).with(csrf()))
+                        .andReturn().getResponse().getStatus()).as(step).isEqualTo(404);
+            }
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_login_throttle", Integer.class)).isZero();
+        } finally {
+            oidcSecurityProperties.setLocalLoginEnabled(true);
+        }
+        assertThat(activationPage()).as("対照: 開いている構成では画面がある").isEqualTo(200);
+    }
+
+    private int activationPage() throws Exception {
+        return mockMvc.perform(get("/activate").accept(org.springframework.http.MediaType.TEXT_HTML).with(viaAlb()))
+                .andReturn().getResponse().getStatus();
+    }
+
     @Test
     void prodの構成は明示した値になっている() {
         assertThat(environment.acceptsProfiles(Profiles.of("prod"))).isTrue();

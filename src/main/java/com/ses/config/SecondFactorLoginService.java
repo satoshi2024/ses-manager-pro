@@ -104,7 +104,7 @@ public class SecondFactorLoginService {
             throw loginExpired(response);
         }
         try {
-            completeLogin(request, authentication, principal, session, method, attempt);
+            completeLogin(request, response, authentication, principal, session, method, attempt);
         } catch (SecondFactorAlreadyCompletedException e) {
             throw BusinessException.of(409, "error.mfa.alreadyCompleted");
         } catch (SupersededLoginException e) {
@@ -123,8 +123,8 @@ public class SecondFactorLoginService {
         }
     }
 
-    private void completeLogin(HttpServletRequest request, Authentication authentication, LoginUser principal,
-                               HttpSession session, MfaEvidenceMethod method, Attempt attempt) {
+    private void completeLogin(HttpServletRequest request, HttpServletResponse response, Authentication authentication,
+                               LoginUser principal, HttpSession session, MfaEvidenceMethod method, Attempt attempt) {
         Long userId = principal.getSysUser().getId();
         SecondFactorPending pending = attempt.pending();
         MfaSessionEvidence existing = attempt.evidence();
@@ -160,12 +160,17 @@ public class SecondFactorLoginService {
             }
         }
         if (pending != null && loginThrottle != null && !AuthenticationSubjects.isFederated(authentication)) {
-            // 第一要素の時に払ったままの試行を戻す
-            loginThrottle.succeed(LoginThrottle.Kind.LOGIN, authentication.getName(), request);
+            // 第一要素の時に払ったままの試行を、払った枠へ戻す
+            if (pending.trustedDevice()) {
+                loginThrottle.succeedDevice(userId);
+            } else {
+                loginThrottle.succeed(LoginThrottle.Kind.LOGIN, authentication.getName(), request);
+            }
         }
         if (pending != null && loginThrottle != null && oidcSecurityProperties != null
                 && !LocalPasswordLoginPolicy.isReservedAccount(oidcSecurityProperties, authentication.getName())) {
             loginThrottle.rememberSource(userId, request);
+            loginThrottle.trustDevice(userId, request, response);
         }
         // 緊急の口座と bootstrap は専用の必須監査（BREAK_GLASS_*・BOOTSTRAP_*）で残すため、一般の主体だけを login の成功として残す
         if (pending != null && auditLogService != null && !ProductionBootstrapMode.isBootstrapSession(session)

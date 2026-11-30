@@ -44,7 +44,7 @@ final class SessionRefusals {
      * 設定コードでの本人の設定か。session の主体を使わず、コードだけで本人を決める（誰でも開ける）ため、この browser に残っている session の
      * 状態では止めない。
      */
-    private static boolean isActivation(HttpServletRequest request) {
+    static boolean isActivation(HttpServletRequest request) {
         String uri = RequestPaths.pathWithinApplication(request);
         return switch (request.getMethod() == null ? "" : request.getMethod()) {
             case "GET", "HEAD" -> "/activate".equals(uri);

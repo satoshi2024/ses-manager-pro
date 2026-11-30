@@ -156,7 +156,8 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             // 印の無い必須の主体としてMfaEnforcementFilterが止める。ENT-AUTH-E N3）
             jakarta.servlet.http.HttpSession session = request.getSession(true);
             session.setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, pending.withSessionHash((String) session.getAttribute(
-                    PersistentSessionService.SESSION_HASH_ATTRIBUTE)));
+                    PersistentSessionService.SESSION_HASH_ATTRIBUTE)).withTrustedDevice(
+                    com.ses.service.security.LoginThrottle.isTrustedDevice(userId, request)));
         } else {
             persistentSessionService.register(request, authentication);
             // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）。OIDCのloginは、localの

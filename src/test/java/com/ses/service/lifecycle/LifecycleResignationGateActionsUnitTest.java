@@ -86,8 +86,13 @@ class LifecycleResignationGateActionsUnitTest {
         when(sysUserMapper.update(isNull(), any())).thenReturn(1);
         when(portalUserEngineerLinkMapper.selectActiveForEngineerInTenant(ENGINEER_ID, TENANT))
                 .thenReturn(List.of(portalLink(301L)));
+        com.ses.service.security.AccountCredentialCleanup cleanup =
+                org.mockito.Mockito.mock(com.ses.service.security.AccountCredentialCleanup.class);
+        checker.setAccountCredentials(cleanup);
 
         checker.executeAutomaticGateActions(resignationCase(), engineer());
+        // 停止した利用者の設定コードを残さない（ENT-AUTH-E2 P3-6）
+        verify(cleanup).onDisabled(USER_ID, "RESIGNATION_COMPLETED");
 
         // W3-16b（計画 §3.4・§3.5 規則5）: 3（停止）→ 8（所属）→ 9（紐付け）→ 10（担当営業）の後に葉（session）。
         InOrder order = inOrder(sysUserMapper, authorizationEpochFence, organizationService, engineerAccountLinkService,

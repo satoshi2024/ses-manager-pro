@@ -116,16 +116,44 @@ class AdministratorOperationServiceTest {
         verify(notifier, never()).administratorAccountChanged(any(), any(), any());
     }
 
+    /** 免除は、本番初回の bootstrap の本人の session だけ（完了の後の再開・別の主体の session の印では免除しない。ENT-AUTH-E2 P3-5）。 */
     @Test
-    void bootstrapのsessionは免除され冷却の対象外の印が付く() {
-        request.getSession().setAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE, Boolean.TRUE);
+    void 初回のbootstrapのsessionだけが免除され冷却の対象外の印が付く() {
         requirement = MfaRequirementPolicy.Requirement.BOOTSTRAP;
-        run(local(), true, null);
+        ProductionBootstrapMode mode = mock(ProductionBootstrapMode.class);
+        Authentication bootstrapAdministrator = authenticated(ProductionBootstrapMode.BOOTSTRAP_USERNAME);
+        request.getSession().setAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE, Boolean.TRUE);
+        request.getSession().setAttribute(ProductionBootstrapMode.SESSION_USER_ATTRIBUTE, 1L);
+        assertThatThrownBy(() -> run(bootstrapAdministrator, true, null)).as("初回かを確かめられない").isInstanceOf(BusinessException.class);
+        operations.setBootstrapMode(mode);
+        run(bootstrapAdministrator, true, null);
         verify(events).insert("default", 9L, "ROLE_CHANGED", 1L, null, 1, LocalDateTime.of(2026, 11, 30, 1, 0));
+        assertThatThrownBy(() -> run(local(), true, null)).as("別の主体").isInstanceOf(BusinessException.class);
+        when(mode.getReopenTicket()).thenReturn("SEC-1234");
+        assertThatThrownBy(() -> run(bootstrapAdministrator, true, null)).as("完了の後の再開").isInstanceOf(BusinessException.class);
+        prove(NOW.minusSeconds(60));
+        run(bootstrapAdministrator, true, "承認された再開");
+        verify(events).insert("default", 9L, "ROLE_CHANGED", 1L, "承認された再開", 0, LocalDateTime.of(2026, 11, 30, 1, 0));
         // 対照: 第二要素が必須でない構成（dev・試験の既定）の local の session には、確かめる第二要素が無い
         request.getSession().removeAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE);
         requirement = MfaRequirementPolicy.Requirement.NONE;
         run(local(), true, null);
+    }
+
+    /** ENT-AUTH-E2 P3-4・P3-23: 記録しない操作も、操作の間に管理者になった対象では成立しない。変えるものが無ければ記録しない。 */
+    @Test
+    void 記録しない操作も途中で管理者になった対象では成立せず変えるものが無ければ記録しない() {
+        assertThat(operations.<String>runOrdinary(9L, () -> "OK")).isEqualTo("OK");
+        verify(transactions).getTransaction(argThat(
+                definition -> definition.getIsolationLevel() == TransactionDefinition.ISOLATION_READ_COMMITTED));
+        assertThat(operations.run(AccountSecurityEventType.ACTIVATION_REVOKED, 9L, false, null, local(), request, () -> false)).isFalse();
+        verify(events, never()).insert(any(), any(), any(), any(), any(), anyInt(), any());
+        verify(audit, never()).recordDomainEventRequired(any());
+        SysUser promoted = new SysUser();
+        promoted.setRole("管理者");
+        when(sysUserMapper.selectByIdAndTenant(9L, "default")).thenReturn(promoted);
+        assertThatThrownBy(() -> operations.runOrdinary(9L, () -> "OK")).hasMessage("error.common.optimisticLock");
+        verify(transactions).rollback(any());
     }
 
     /** 操作の間に対象が管理者になったら、確認と理由を求めていない変更を成立させない。取消し（止める側）は通す。 */
@@ -160,8 +188,9 @@ class AdministratorOperationServiceTest {
         assertThatThrownBy(() -> policy.requireSettled(null)).isInstanceOf(BusinessException.class);
         when(events.countChangesByOthers(any(), any(), any(), any())).thenThrow(new IllegalStateException("DB"));
         assertThatThrownBy(() -> policy.requireSettled(1L)).isInstanceOf(IllegalStateException.class);
-        assertThat(AccountSecurityEventType.coolingTypes()).contains("ACTIVATION_ISSUED", "MFA_RESET", "LOGIN_STOP_RELEASED",
-                "ROLE_CHANGED", "PERMISSION_GROUP_CHANGED", "ENABLED", "PASSWORD_SET").doesNotContain("ACTIVATION_REVOKED");
+        assertThat(AccountSecurityEventType.coolingTypes()).contains("ACTIVATION_ISSUED", "ACTIVATION_COMPLETED",
+                "MFA_RESET", "ROLE_CHANGED", "PERMISSION_GROUP_CHANGED", "ENABLED", "PASSWORD_SET", "EXTERNAL_IDENTITY_LINKED")
+                .as("停止の解除は、他人が誤りを続けるだけで起こせるので冷却にしない（P2-10）").doesNotContain("ACTIVATION_REVOKED", "LOGIN_STOP_RELEASED");
     }
 
     private void run(Authentication authentication, boolean administrator, String reason) {
@@ -177,7 +206,13 @@ class AdministratorOperationServiceTest {
     }
 
     private static Authentication local() {
-        return UsernamePasswordAuthenticationToken.authenticated(new LoginUser(user(), ADMIN, "default"), null, ADMIN);
+        return authenticated("admin-a");
+    }
+
+    private static Authentication authenticated(String username) {
+        SysUser user = user();
+        user.setUsername(username);
+        return UsernamePasswordAuthenticationToken.authenticated(new LoginUser(user, ADMIN, "default"), null, ADMIN);
     }
 
     private static Authentication oidc(boolean assured) {

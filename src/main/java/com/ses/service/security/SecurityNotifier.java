@@ -33,7 +33,7 @@ import java.util.function.Supplier;
  * 口座の安全に関わる出来事のアプリ内の通知（ENT-AUTH-D B3・B4・D4）。本人（と、管理者の操作なら全管理者）へ送る。
  *
  * <ul>
- *   <li>transaction の中なら commit の後に送る（取り消された操作を通知しない）。送るのは別の thread（{@code taskExecutor}）で、宛先ごとに {@code REQUIRES_NEW} の transaction と
+ *   <li>対象が管理者の操作の通知は、操作と同じ transaction で書く（失われない）。それ以外は、transaction の中なら commit の後に送る（取り消された操作を通知しない）。送るのは別の thread（{@code taskExecutor}）で、宛先ごとに {@code REQUIRES_NEW} の transaction と
  *       設定の tenant の文脈で書く（{@code FeatureEnablementNotifier} と同じ規則）。</li>
  *   <li>通知の失敗は操作の結果を変えない（log だけ）。操作の記録は別に必須監査が残る。</li>
  *   <li>本人宛で、menu に結ばない（通知の一覧は、この種類の本人宛を menu の有無に依らず出す。{@code NotificationMapper}）。</li>
@@ -110,11 +110,18 @@ public class SecurityNotifier {
 
     /** 管理者の口座（設定コードの発行・認証アプリの解除・停止の解除・role・権限 group・有効化）を別の管理者が変えた（本人と全ての管理者へ）。 */
     public void administratorAccountChanged(Long targetUserId, AccountSecurityEventType event, LocalDateTime at) {
-        send(() -> List.of(targetUserId), "securityNotice.accountChanged.title", "securityNotice.accountChanged.message",
+        sendNow(() -> List.of(targetUserId), "securityNotice.accountChanged.title", event.isCooling()
+                        ? "securityNotice.accountChanged.message" : "securityNotice.accountChanged.messageWithoutCooling",
                 new Object[0], "ACCOUNT_" + event.name() + ":" + at);
-        send(() -> administratorsExcept(targetUserId), "securityNotice.accountChangedAdmin.title",
+        sendNow(() -> administratorsExcept(targetUserId), "securityNotice.accountChangedAdmin.title",
                 "securityNotice.accountChangedAdmin.message", new Object[]{String.valueOf(targetUserId)},
                 "ACCOUNT_ADMIN_" + event.name() + ":" + targetUserId + ":" + at);
+    }
+
+    /** 設定コードで、パスワードか認証アプリが設定された（本人へ。本人でなければ、コードか本人の資格情報が漏れている）。 */
+    public void activationCompleted(Long userId, LocalDateTime at) {
+        send(() -> List.of(userId), "securityNotice.activationCompleted.title", "securityNotice.activationCompleted.message",
+                new Object[0], "ACTIVATION_COMPLETED:" + at);
     }
 
     /** 管理者がログインの停止を解除した（本人へ）。 */
@@ -173,6 +180,34 @@ public class SecurityNotifier {
             log.warn("[口座の安全] 通知を始められません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
         } finally {
             submitting.set(false);
+        }
+    }
+
+    /**
+     * 対象が管理者の操作の通知。操作と同じ transaction の savepoint で書く（ENT-AUTH-E2 P3-7）。非同期の処理を埋めてから操作して通知を
+     * 失わせることができず、別の接続も取らない。書けなくても操作の結果は変えない（savepoint へ戻す。記録と監査は残る）。
+     */
+    private void sendNow(Supplier<List<Long>> recipients, String titleKey, String messageKey, Object[] args, String dedupeKey) {
+        NotificationService notifications = notificationService.getIfAvailable();
+        if (notifications == null) {
+            return;
+        }
+        List<Long> targets;
+        try {
+            targets = recipients.get();
+        } catch (RuntimeException e) {
+            log.warn("[口座の安全] 通知の宛先を照会できません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
+            return;
+        }
+        String title = message(titleKey, args);
+        String body = message(messageKey, args);
+        for (Long userId : new LinkedHashSet<>(targets)) {
+            try {
+                AccountingTenantContextHolder.runWithTenant(tenantId(), () -> notifications.publishToUserAndGetOutboxIdWithoutDispatch(
+                        userId, NOTIFICATION_TYPE, title, body, null, "SECURITY:" + dedupeKey + ":" + userId, null));
+            } catch (RuntimeException e) {
+                log.warn("[口座の安全] 通知を登録できません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
+            }
         }
     }
 

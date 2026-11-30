@@ -84,6 +84,32 @@ class PwaRestoreAuthorizationServiceTest {
     @AfterEach
     void clearContext() { SecurityContextHolder.clearContext(); }
 
+    /** ENT-AUTH-E2 P2-2: 照合の前に節流を払う。知っている送信元からの誤りは口座の停止に数えないため、無いと推測し放題になる。 */
+    @Test
+    void 再認証は照合の前に節流を払い上限なら照合も計数もしない() {
+        com.ses.service.security.LoginThrottle throttle = mock(com.ses.service.security.LoginThrottle.class);
+        service.setLoginThrottle(throttle);
+        PwaRestoreReauthenticateRequest wrong = reauth(nonce(1), "scope-v2");
+        wrong.setPassword("wrong");
+        org.springframework.mock.web.MockHttpServletRequest http = new org.springframework.mock.web.MockHttpServletRequest();
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(http));
+        try {
+            assertThatThrownBy(() -> service.reauthenticate(wrong, session, authentication))
+                    .hasMessage("error.pwa.restore.rejected");
+            verify(failureRecorder, never()).record(any(), any());
+            when(throttle.tryAcquire(com.ses.service.security.LoginThrottle.Kind.REAUTH, "user:7", http)).thenReturn(true);
+            assertThatThrownBy(() -> service.reauthenticate(wrong, session, authentication))
+                    .hasMessage("error.pwa.restore.rejected");
+            verify(failureRecorder).record(7L, "tenant-a");
+            verify(throttle, never()).succeed(any(), any(), any());
+            assertThat(service.reauthenticate(reauth(nonce(1), "scope-v2"), session, authentication).proof()).isNotBlank();
+            verify(throttle).succeed(com.ses.service.security.LoginThrottle.Kind.REAUTH, "user:7", http);
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
     @Test
     void proofはdigestだけをsessionへ保存しconfirmで単回消費される() {
         PwaRestoreReauthenticateRequest reauth = reauth(nonce(1), "scope-v2");
