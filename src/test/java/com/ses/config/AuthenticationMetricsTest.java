@@ -81,7 +81,7 @@ class AuthenticationMetricsTest {
                 "ses.auth.login.failures[throttled]",
                 "ses.auth.locks[password]", "ses.auth.locks[second_factor]",
                 "ses.auth.second.factor.failures[verify]", "ses.auth.second.factor.failures[enable]",
-                "ses.auth.second.factor.failures[step_up]", "ses.auth.recovery.code.used[]");
+                "ses.auth.second.factor.failures[step_up]", "ses.auth.recovery.code.used[]", "ses.auth.mfa.key.mismatch[]");
         assertNoPersonalTags();
     }
 
@@ -140,7 +140,8 @@ class AuthenticationMetricsTest {
     private void assertNoPersonalTags() {
         Map<String, Set<String>> allowed = Map.of(
                 "ses.auth.login.failures", Set.of("reason"), "ses.auth.locks", Set.of("kind"),
-                "ses.auth.second.factor.failures", Set.of("operation"), "ses.auth.recovery.code.used", Set.of());
+                "ses.auth.second.factor.failures", Set.of("operation"), "ses.auth.recovery.code.used", Set.of(),
+                "ses.auth.mfa.key.mismatch", Set.of());
         for (Meter meter : registry.getMeters()) {
             Set<String> keys = new TreeSet<>();
             for (Tag tag : meter.getId().getTags()) {
