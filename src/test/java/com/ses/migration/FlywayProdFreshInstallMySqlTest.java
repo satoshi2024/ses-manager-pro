@@ -529,8 +529,9 @@ class FlywayProdFreshInstallMySqlTest {
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM " + table),
                     "NF07 F1表はfresh installで0件であること（法的な値をseedしない）: " + table);
         }
-        assertEquals(38L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
-                + "AND data_element_id NOT LIKE 'DOCUMENT:%'"), "catalog は文書以外が固定38件（V196 の27件と V198 の9件と V203 の2件）");
+        assertEquals(36L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
+                + "AND data_element_id NOT LIKE 'DOCUMENT:%'"),
+                "catalog は文書以外が固定36件（V196 の27件と V198 の9件。V203 が入れる2件は V211 が消す）");
         // V198: NF01 二者確認（B0）の7表と自由記述2列は provider 未登録・分類 UNKNOWN の構造行（保持期間は持たない）
         assertEquals(9L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
                 + "AND data_element_id LIKE 'LIFECYCLE_DUAL_%' AND storage_kind = 'DB_COLUMN' AND provider_id IS NULL "

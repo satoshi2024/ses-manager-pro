@@ -258,10 +258,18 @@ class FeatureEnablementConcurrencyMySqlTest {
                     service.close(Feature.NF10, nf10Version, "MANUAL_OWNER_DECISION", null, closer);
                     return "closed";
                 },
-                () -> evaluationWriter.markUnverifiable(Feature.NF10, "journal.unreachable", false, null),
+                // 先に閉じられていれば、評価の記録は何も書かずに null を返す（他の操作の結果の null は、今までどおり失敗にする）
+                () -> {
+                    java.time.LocalDateTime since =
+                            evaluationWriter.markUnverifiable(Feature.NF10, "journal.unreachable", false, null);
+                    return since == null ? NOT_OPEN_ANY_MORE : since;
+                },
                 () -> service.autoClose(Feature.NF10, "TEST_RACE", false));
 
         assertNoLockFailure(outcomes);
+        assertThat(outcomes.get(2)).as("評価の記録は、始まりの時刻を書くか、閉じた後で何も書かないかのどちらかで、失敗しない")
+                .satisfiesAnyOf(outcome -> assertThat(outcome).isInstanceOf(java.time.LocalDateTime.class),
+                        outcome -> assertThat(outcome).isEqualTo(NOT_OPEN_ANY_MORE));
         assertThat(fixture.state(Feature.NF01)).isEqualTo("OPEN");
         assertThat(fixture.state(Feature.NF10)).isIn("MANUALLY_CLOSED", "AUTO_CLOSED");
     }
@@ -586,6 +594,9 @@ class FeatureEnablementConcurrencyMySqlTest {
             pool.shutdownNow();
         }
     }
+
+    /** 評価の記録が、開いていないため何も書かなかった（{@code markUnverifiable} の null）。 */
+    private static final String NOT_OPEN_ANY_MORE = "notOpenAnyMore";
 
     private static void assertNoLockFailure(List<Object> outcomes) {
         for (Object outcome : outcomes) {
