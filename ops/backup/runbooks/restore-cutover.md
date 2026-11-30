@@ -222,6 +222,20 @@ DB を復旧点の DB に替えたのに pointer が旧版のまま、または 
    - 上の確認と 2 の照合・再取消しが済んだら、task definition の `FEATURE_ENABLEMENT_ALLOWED` を `true` に戻して再起動する（DB の上で全て閉じていれば、`true` に戻しても自動では 1 件も開かない）。
    - 原因の解消と条件の成立を確かめた開放単位だけを、画面「機能の開放」で申請者と別の承認者の二人で 1 件ずつ開き直す（NF05 を開く場合は承認の後に再起動し、起動の後に LB/WAF の `/external-api/**` の rule を合わせる。`deploy-runbook.md` §1.7 SRE-2）。
 
+## 4.8 復元後の設定コードと端末の cookie（ENT-AUTH-E2 P3-14）
+
+復元した DB の設定コード（`t_user_activation`）と端末の cookie の版（`t_user_mfa.device_generation`）は復旧点の時点に戻る。復旧点より後に使った・取り消した設定コードが、期限（24〜72時間）の内ならまた使え、復旧点より後に失効させた端末の cookie も効くようになる。cutover の後・公開の前に、DBA が次を実行する（session は復元で全て失効させる手順のため含めない）。
+
+```sql
+UPDATE t_user_activation SET active_purpose = NULL, closed_at = NOW(), closed_reason = 'REVOKED',
+       pending_totp_secret = NULL, pending_key_version = NULL, pending_created_at = NULL
+ WHERE active_purpose IS NOT NULL;
+UPDATE t_user_mfa SET device_generation = device_generation + 1000;   -- 復旧点より後に進んだ版より大きくする
+UPDATE t_login_known_source SET last_success_at = '1970-01-02 00:00:00';
+```
+
+必要な設定コードは、公開の後に管理者が発行し直す。復旧点より後に解除・登録し直した認証アプリと、変えたパスワードは復旧点の値に戻っている。監査の外部の写し（CloudWatch Logs）の `ACCOUNT_*`・`MFA_RESET_BY_ADMIN` と照合し、解除した登録は解除し直す。
+
 ## 5. 判定早見表
 
 | 状況 | 対応 | コマンド |
