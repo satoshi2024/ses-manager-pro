@@ -331,7 +331,7 @@ class FeatureEnablementServiceH2Test {
             @Override
             public List<FeatureConditionCheck> evaluate(Feature feature, FeatureEvaluationContext context) {
                 return List.of(new FeatureConditionCheck(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF,
-                        FeatureConditionCheck.Category.AUTO, null, barrier.get(), false, null, List.of()));
+                        FeatureConditionCheck.Category.AUTO, null, barrier.get(), null, List.of()));
             }
 
             @Override
@@ -466,7 +466,7 @@ class FeatureEnablementServiceH2Test {
                 .map(check -> new FeatureConditionCheck(check.code(),
                         FeatureConditionCheck.Category.valueOf(check.category()),
                         FeatureConditionCheck.Scope.valueOf(check.scope()),
-                        FeatureConditionCheck.Status.valueOf(check.status()), check.temporal(), check.validUntil(),
+                        FeatureConditionCheck.Status.valueOf(check.status()), check.validUntil(),
                         check.detailCodes())).toList();
         assertThat(preview.operationFingerprint()).isEqualTo(FeatureOpenFingerprint.of(catalog,
                 Feature.NF03_CERTIFICATION_PII, loader.load(FeatureEnablementH2Fixture.TENANT),

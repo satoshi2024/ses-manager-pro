@@ -104,7 +104,6 @@ class ImportCenterEnablementConditionsTest {
             FeatureConditionCheck check = conditions.admission(context(snapshot(value)));
             assertThat(check.code()).isEqualTo(code);
             assertThat(check.passing()).isFalse();
-            assertThat(check.temporal()).isFalse();
             assertThat(FeatureEnablementCatalog.isUnverifiableCode(check.code())).isFalse();
         });
     }

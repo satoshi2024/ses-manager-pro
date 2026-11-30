@@ -57,7 +57,7 @@ public class FeatureEnablementTestConfiguration {
 
         /** 条件を成り立たなくする。 */
         public void fail(Feature feature, String code) {
-            checks.put(feature, FeatureConditionCheck.unsatisfied(code, FeatureConditionCheck.Category.AUTO, false));
+            checks.put(feature, FeatureConditionCheck.unsatisfied(code, FeatureConditionCheck.Category.AUTO));
         }
 
         /** 成り立たなくした条件を元に戻す（条件を足さない）。 */

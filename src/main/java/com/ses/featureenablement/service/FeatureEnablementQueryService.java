@@ -110,9 +110,8 @@ public class FeatureEnablementQueryService {
      * 条件の1件。{@code guide} は業務の言葉の区分（{@link FeatureConditionGuide#key()}）、{@code guideUnit} は文に入れる開放単位の key
      * （親の条件だけ）、{@code guideScreen} は直す画面の key（{@link FeatureConditionGuide#screen()}。画面で直せなければ null）。
      */
-    public record CheckView(String code, String category, String scope, String status, boolean temporal,
-                            LocalDate validUntil, List<String> detailCodes, String guide, String guideUnit,
-                            String guideScreen) {
+    public record CheckView(String code, String category, String scope, String status, LocalDate validUntil,
+                            List<String> detailCodes, String guide, String guideUnit, String guideScreen) {
     }
 
     /**
@@ -368,7 +367,7 @@ public class FeatureEnablementQueryService {
         Feature parent = FeatureConditionGuide.parentOf(check.code());
         FeatureConditionGuide guide = FeatureConditionGuide.of(check.code());
         return new CheckView(check.code(), check.category().name(), check.scope().name(), check.status().name(),
-                check.temporal(), check.validUntil(), check.detailCodes(), guide.key(),
+                check.validUntil(), check.detailCodes(), guide.key(),
                 parent == null ? null : parent.name(), guide.screen() == null ? null : guide.screen().key());
     }
 

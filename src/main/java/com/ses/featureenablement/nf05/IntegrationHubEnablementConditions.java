@@ -203,8 +203,7 @@ public class IntegrationHubEnablementConditions implements FeatureConditionEvalu
         try {
             check = service.isReady()
                     ? FeatureConditionCheck.satisfied(CODE_LEGAL_ENTITY, FeatureConditionCheck.Category.AUTO, null)
-                    : FeatureConditionCheck.unsatisfied(CODE_LEGAL_ENTITY_UNRESOLVED, FeatureConditionCheck.Category.AUTO,
-                    false);
+                    : FeatureConditionCheck.unsatisfied(CODE_LEGAL_ENTITY_UNRESOLVED, FeatureConditionCheck.Category.AUTO);
         } catch (RuntimeException e) {
             return FeatureConditionCheck.unverifiable(CODE_LEGAL_ENTITY_UNVERIFIABLE, FeatureConditionCheck.Category.AUTO);
         }

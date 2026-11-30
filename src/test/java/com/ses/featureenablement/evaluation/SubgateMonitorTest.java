@@ -59,7 +59,7 @@ class SubgateMonitorTest {
         assertThat(open.unit(Feature.NF07_RETENTION).state().openLike()).as("保持・保全は開いたまま").isTrue();
         verify(writer).recordSubgateChange("REL", false);
         verify(writer).recordSubgateChange("REG", false);
-        verify(notifier, times(2)).notifyAdministrators(eq("subgateClosed"), any(), anyString(), any());
+        verify(notifier, times(2)).notifyAdministrators(eq("subgateClosed"), any(), anyString());
 
         // Journal の不足は開始だけを閉じ、trust が戻れば解除と規則の登録は自動で開く（D-4 の例外）
         journal.set(false);

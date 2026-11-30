@@ -7,10 +7,13 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -61,6 +64,18 @@ public enum FileKind {
             Set.of("json"),
             32L * 1024 * 1024);
 
+    /**
+     * 撤去した種別のうち、専用の経路だけで読んでいたもの（機能の開放の署名の文書。ENT-FE-C4）。enum から消えたため名前だけを持つ。古い
+     * metadata の行（{@code t_file_security_metadata.file_kind}）が残る DB がある。enum に無い種別名を全て含めてはならない
+     * （{@code CONTRACT_DOCUMENT} のように、enum に無いまま使っている現役の種別がある）。
+     */
+    public static final Set<String> RETIRED_DEDICATED_KINDS = Set.of("FEATURE_SIGN_OFF");
+
+    /** {@link #genericPathRefusedNames()} の値。 */
+    private static final Set<String> GENERIC_PATH_REFUSED = Stream.concat(
+            Arrays.stream(values()).filter(FileKind::isServerGeneratedOnly).map(Enum::name),
+            RETIRED_DEDICATED_KINDS.stream()).collect(Collectors.toUnmodifiableSet());
+
     private final Set<String> allowedExtensions;
     private final long maxBytes;
 
@@ -84,6 +99,14 @@ public enum FileKind {
      */
     public boolean isServerGeneratedOnly() {
         return this == PRIVACY_EXPORT;
+    }
+
+    /**
+     * 汎用の経路（取得・再 scan・file の一覧）で扱わない種別の、metadata の {@code file_kind} の値: server が生成する種別と、撤去した専用の
+     * 種別（{@link #RETIRED_DEDICATED_KINDS}）。種別で絞る所は、enum の値だけを数えずにこの一覧を使う。
+     */
+    public static Set<String> genericPathRefusedNames() {
+        return GENERIC_PATH_REFUSED;
     }
 
     /** Content-Typeは明示必須。拡張子と完全一致する組だけを許可する。 */

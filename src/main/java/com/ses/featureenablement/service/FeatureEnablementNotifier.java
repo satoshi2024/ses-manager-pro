@@ -14,7 +14,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -128,12 +127,11 @@ public class FeatureEnablementNotifier {
      * @param eventKey  事象の key（{@code featureEnablement.notice.<eventKey>.title/message}）
      * @param args      文言の引数（{@link Feature}・{@link NoticeText}・日付・設定の値だけ）
      * @param dedupeKey 重複を除く key
-     * @param excluded  送らない利用者（null・空は無し）
      */
-    public void notifyAdministrators(String eventKey, Object[] args, String dedupeKey, Collection<Long> excluded) {
+    public void notifyAdministrators(String eventKey, Object[] args, String dedupeKey) {
         List<Long> recipients = new ArrayList<>();
         for (Long userId : administrators(eventKey)) {
-            if (userId != null && (excluded == null || !excluded.contains(userId))) {
+            if (userId != null) {
                 recipients.add(userId);
             }
         }

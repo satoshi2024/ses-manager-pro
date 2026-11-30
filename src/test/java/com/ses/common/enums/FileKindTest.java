@@ -23,4 +23,12 @@ class FileKindTest {
         assertThat(Arrays.stream(FileKind.class.getDeclaredMethods()).map(java.lang.reflect.Method::getName))
                 .doesNotContain("isDedicatedPathOnly");
     }
+
+    /** 汎用の経路で扱わない名前は、server 生成の種別と撤去した種別だけ（enum に無い現役の種別 {@code CONTRACT_DOCUMENT} を含めない）。 */
+    @Test
+    void 汎用の経路で扱わない名前はserver生成の種別と撤去した署名の文書だけ() {
+        assertThat(FileKind.genericPathRefusedNames()).containsExactlyInAnyOrder("PRIVACY_EXPORT", "FEATURE_SIGN_OFF");
+        assertThat(FileKind.RETIRED_DEDICATED_KINDS).containsExactly("FEATURE_SIGN_OFF")
+                .doesNotContainAnyElementsOf(Arrays.stream(FileKind.values()).map(Enum::name).toList());
+    }
 }

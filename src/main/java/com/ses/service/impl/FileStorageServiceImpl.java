@@ -39,12 +39,6 @@ public class FileStorageServiceImpl implements FileStorageService {
     private final FileScanner fileScanner;
     private final FileSecurityMetadataMapper metadataMapper;
 
-    /**
-     * 撤去した専用の経路だけの種別（機能の開放の署名の文書。ENT-FE-C4）。古い metadata の行が残る DB でも、汎用の取得・再scanで
-     * 開かない（{@link FileKind} に無い種別名のうち、この名前だけを拒む。{@code CONTRACT_DOCUMENT} のように enum に無い現役の種別がある）。
-     */
-    private static final java.util.Set<String> RETIRED_DEDICATED_KINDS = java.util.Set.of("FEATURE_SIGN_OFF");
-
     /** 既存の単体テストとローカル利用向けの安全な直接生成経路。 */
     public FileStorageServiceImpl(UploadProperties uploadProperties) {
         this(uploadProperties,
@@ -390,20 +384,10 @@ public class FileStorageServiceImpl implements FileStorageService {
         }
     }
 
-    /** 汎用の取得・再scanで開かない種別の file か（server 生成の種別と、撤去した {@link #RETIRED_DEDICATED_KINDS}）。 */
+    /** 汎用の取得・再scanで開かない種別の file か（{@link FileKind#genericPathRefusedNames()}）。 */
     private static boolean refusedByGenericPath(FileSecurityMetadata metadata) {
-        if (metadata == null || metadata.getFileKind() == null) {
-            return false;
-        }
-        if (RETIRED_DEDICATED_KINDS.contains(metadata.getFileKind())) {
-            return true;
-        }
-        for (FileKind candidate : FileKind.values()) {
-            if (candidate.isServerGeneratedOnly() && candidate.name().equals(metadata.getFileKind())) {
-                return true;
-            }
-        }
-        return false;
+        return metadata != null && metadata.getFileKind() != null
+                && FileKind.genericPathRefusedNames().contains(metadata.getFileKind());
     }
 
     private void validateStoredName(String storedName) {

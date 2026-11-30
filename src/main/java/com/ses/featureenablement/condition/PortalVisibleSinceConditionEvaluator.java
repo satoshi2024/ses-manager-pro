@@ -33,6 +33,6 @@ public class PortalVisibleSinceConditionEvaluator implements FeatureConditionEva
         String setting = context.snapshot().setting(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE).orElse(null);
         return List.of(FeatureEnablementSettingRules.readable(setting)
                 ? FeatureConditionCheck.satisfied(CODE_READABLE, FeatureConditionCheck.Category.SETTING, null)
-                : FeatureConditionCheck.unsatisfied(CODE_UNREADABLE, FeatureConditionCheck.Category.SETTING, false));
+                : FeatureConditionCheck.unsatisfied(CODE_UNREADABLE, FeatureConditionCheck.Category.SETTING));
     }
 }

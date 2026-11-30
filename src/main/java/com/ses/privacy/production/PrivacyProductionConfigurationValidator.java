@@ -309,12 +309,12 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
             case AVAILABLE -> List.of(FeatureConditionCheck.satisfied("journal.appender",
                     FeatureConditionCheck.Category.AUTO, null));
             case NOT_CONFIGURED -> List.of(FeatureConditionCheck.unsatisfied("journal.notConfigured",
-                    FeatureConditionCheck.Category.AUTO, false));
+                    FeatureConditionCheck.Category.AUTO));
             case UNAVAILABLE -> {
                 List<FeatureConditionCheck> checks = new ArrayList<>();
                 for (String code : result.violations()) {
                     checks.add(FeatureConditionCheck.unsatisfied(code.startsWith("journal.") ? code : "journal." + code,
-                            FeatureConditionCheck.Category.AUTO, false));
+                            FeatureConditionCheck.Category.AUTO));
                 }
                 if (checks.isEmpty()) {
                     checks.add(FeatureConditionCheck.unverifiable("journal.unverifiable",
@@ -367,7 +367,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
             return;
         }
         for (String code : violations) {
-            checks.add(FeatureConditionCheck.unsatisfied(code, FeatureConditionCheck.Category.AUTO, false));
+            checks.add(FeatureConditionCheck.unsatisfied(code, FeatureConditionCheck.Category.AUTO));
         }
     }
     /**

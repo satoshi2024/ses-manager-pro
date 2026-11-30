@@ -8,19 +8,18 @@ import java.util.Objects;
  * 1つの条件の評価の結果（feature-enablement-console design §4.2）。
  *
  * <p>{@code code} と {@code detailCodes} は固定の文字列だけ（既存の違反 code をそのまま使う。例:
- * {@code decisionBinding.d01.expiresOn.expired}、{@code privacyAdmins.insufficient[current=1;required=2]}）。値・digest・
+ * {@code journal.unreachable}、{@code privacyAdmins.insufficient[current=1;required=2]}）。値・digest・
  * username・例外の本文を含めない（{@code PrivacyProductionConfigurationValidator} の message の規則と同じ）。</p>
  *
  * @param code        条件の code
  * @param category    条件の種類
  * @param scope       開閉を左右する時（registry が目録の宣言で決め直す）
  * @param status      成否
- * @param temporal    時間の経過だけで生じる不足か
  * @param validUntil  成り立つ最後の日の翌日（排他。無ければ null）
  * @param detailCodes 補足の code
  */
-public record FeatureConditionCheck(String code, Category category, Scope scope, Status status, boolean temporal,
-                                    LocalDate validUntil, List<String> detailCodes) {
+public record FeatureConditionCheck(String code, Category category, Scope scope, Status status, LocalDate validUntil,
+                                    List<String> detailCodes) {
 
     public FeatureConditionCheck {
         Objects.requireNonNull(code, "code");
@@ -46,32 +45,32 @@ public record FeatureConditionCheck(String code, Category category, Scope scope,
 
     /** 成り立つ条件。 */
     public static FeatureConditionCheck satisfied(String code, Category category, LocalDate validUntil) {
-        return new FeatureConditionCheck(code, category, Scope.CONTINUOUS, Status.SATISFIED, false, validUntil, List.of());
+        return new FeatureConditionCheck(code, category, Scope.CONTINUOUS, Status.SATISFIED, validUntil, List.of());
     }
 
     /** 成り立たない条件。 */
-    public static FeatureConditionCheck unsatisfied(String code, Category category, boolean temporal) {
-        return new FeatureConditionCheck(code, category, Scope.CONTINUOUS, Status.UNSATISFIED, temporal, null, List.of());
+    public static FeatureConditionCheck unsatisfied(String code, Category category) {
+        return new FeatureConditionCheck(code, category, Scope.CONTINUOUS, Status.UNSATISFIED, null, List.of());
     }
 
     /** 評価できない条件。 */
     public static FeatureConditionCheck unverifiable(String code, Category category) {
-        return new FeatureConditionCheck(code, category, Scope.CONTINUOUS, Status.UNVERIFIABLE, false, null, List.of());
+        return new FeatureConditionCheck(code, category, Scope.CONTINUOUS, Status.UNVERIFIABLE, null, List.of());
     }
 
     /** 当てはまらない条件（成り立つ側に数える）。 */
     public static FeatureConditionCheck notApplicable(String code, Category category) {
-        return new FeatureConditionCheck(code, category, Scope.CONTINUOUS, Status.NOT_APPLICABLE, false, null, List.of());
+        return new FeatureConditionCheck(code, category, Scope.CONTINUOUS, Status.NOT_APPLICABLE, null, List.of());
     }
 
     /** scope を変えた写し。 */
     public FeatureConditionCheck withScope(Scope newScope) {
-        return new FeatureConditionCheck(code, category, newScope, status, temporal, validUntil, detailCodes);
+        return new FeatureConditionCheck(code, category, newScope, status, validUntil, detailCodes);
     }
 
     /** 成否を変えた写し。 */
     public FeatureConditionCheck withStatus(Status newStatus) {
-        return new FeatureConditionCheck(code, category, scope, newStatus, temporal, validUntil, detailCodes);
+        return new FeatureConditionCheck(code, category, scope, newStatus, validUntil, detailCodes);
     }
 
     /** 成り立つ側（SATISFIED・NOT_APPLICABLE）か。 */

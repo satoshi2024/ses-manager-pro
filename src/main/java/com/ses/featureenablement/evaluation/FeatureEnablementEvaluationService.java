@@ -316,7 +316,7 @@ public class FeatureEnablementEvaluationService {
                 notifier.notifyAdministrators(noticeKey,
                         new Object[]{feature, FeatureEnablementNotifier.condition(check.code())},
                         "FEATURE_ENABLEMENT:OPEN_CONDITION_" + event + ":" + feature.name() + ":" + check.code() + ":"
-                                + today, List.of());
+                                + today);
             }
         }
     }

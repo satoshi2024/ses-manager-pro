@@ -40,7 +40,7 @@ class FeatureOpenFingerprintTest {
         FeatureEnablementSnapshot empty = FeatureEnablementTestSnapshots.builder(NOW).build();
         // 条件は code の昇順（評価器の並びに依らない）
         FeatureEvaluation evaluation = evaluation(Feature.NF10,
-                FeatureConditionCheck.unsatisfied("scheduling.disabled", FeatureConditionCheck.Category.ADVISORY, false),
+                FeatureConditionCheck.unsatisfied("scheduling.disabled", FeatureConditionCheck.Category.ADVISORY),
                 FeatureConditionCheck.satisfied("master.allowed", FeatureConditionCheck.Category.MASTER, null));
         assertThat(FeatureOpenFingerprint.canonical(catalog, Feature.NF10, empty, evaluation, null)).isEqualTo(NF10_CANONICAL);
         assertThat(FeatureOpenFingerprint.of(catalog, Feature.NF10, empty, evaluation)).isEqualTo(NF10_DIGEST);
@@ -74,7 +74,7 @@ class FeatureOpenFingerprintTest {
         // 補足の code（件数等）と期日では変わらない
         FeatureEvaluation detail = evaluation(Feature.NF02_CUSTOMER_PORTAL,
                 new FeatureConditionCheck("master.allowed", FeatureConditionCheck.Category.MASTER,
-                        FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.SATISFIED, false,
+                        FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.SATISFIED,
                         LocalDate.of(2027, 1, 1), List.of("count=3")),
                 FeatureConditionCheck.satisfied("parent.NF02.open", FeatureConditionCheck.Category.PARENT, null));
         assertThat(portalFingerprint(portal(4, 0, VISIBLE_SINCE), detail)).isEqualTo(PORTAL_DIGEST);

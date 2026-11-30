@@ -35,7 +35,7 @@ class FeatureConditionRegistryTest {
     void 開放の時だけの条件の不成立は開く操作では開閉を左右し起動時と定期では閉鎖の根拠にならない() {
         FeatureConditionRegistry registry = registry(stub(Feature.NF02,
                 FeatureConditionCheck.unsatisfied(FeatureEnablementCatalog.CODE_NF02_CALENDAR,
-                        FeatureConditionCheck.Category.AUTO, false)));
+                        FeatureConditionCheck.Category.AUTO)));
         FeatureEnablementSnapshot snapshot = validNf02();
 
         for (FeatureEvaluationContext.Purpose purpose : List.of(FeatureEvaluationContext.Purpose.OPEN)) {
@@ -58,7 +58,7 @@ class FeatureConditionRegistryTest {
     void 開放の遷移の前提は開く操作と再起動待ちの反映でだけ判定し定期では評価しない() {
         FeatureConditionRegistry registry = registry(stub(Feature.NF05_OUTBOUND,
                 FeatureConditionCheck.unsatisfied(FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF,
-                        FeatureConditionCheck.Category.AUTO, false)));
+                        FeatureConditionCheck.Category.AUTO)));
         FeatureEnablementSnapshot snapshot = FeatureEnablementTestSnapshots.builder(NOW).open(Feature.NF05_OUTBOUND).build();
 
         for (FeatureEvaluationContext.Purpose purpose : List.of(FeatureEvaluationContext.Purpose.OPEN,
@@ -80,9 +80,9 @@ class FeatureConditionRegistryTest {
     void 目録が宣言していないscopeは継続の条件に直し評価できない類のcodeはUNVERIFIABLEに直す() {
         FeatureConditionRegistry registry = registry(stub(Feature.NF02,
                 new FeatureConditionCheck("calendar.other", FeatureConditionCheck.Category.AUTO,
-                        FeatureConditionCheck.Scope.OPEN_ONLY, FeatureConditionCheck.Status.UNSATISFIED, false, null, List.of()),
-                FeatureConditionCheck.unsatisfied("journal.unreachable", FeatureConditionCheck.Category.AUTO, false),
-                FeatureConditionCheck.unsatisfied("privacyAdmins.unverifiable", FeatureConditionCheck.Category.AUTO, false)));
+                        FeatureConditionCheck.Scope.OPEN_ONLY, FeatureConditionCheck.Status.UNSATISFIED, null, List.of()),
+                FeatureConditionCheck.unsatisfied("journal.unreachable", FeatureConditionCheck.Category.AUTO),
+                FeatureConditionCheck.unsatisfied("privacyAdmins.unverifiable", FeatureConditionCheck.Category.AUTO)));
 
         FeatureEvaluation evaluation = registry.evaluate(Feature.NF02,
                 context(validNf02(), FeatureEvaluationContext.Purpose.PERIODIC));

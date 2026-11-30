@@ -136,8 +136,7 @@ public class FeatureConditionRegistry {
         }
         if (opening && configuration == null) {
             // 確かめる内容が無いまま開かない（理由を画面に出す）
-            checks.add(FeatureConditionCheck.unsatisfied(CODE_CONFIGURATION_UNAVAILABLE, FeatureConditionCheck.Category.AUTO,
-                    false));
+            checks.add(FeatureConditionCheck.unsatisfied(CODE_CONFIGURATION_UNAVAILABLE, FeatureConditionCheck.Category.AUTO));
         }
         List<FeatureConditionCheck> normalized = new ArrayList<>();
         for (FeatureConditionCheck check : checks) {

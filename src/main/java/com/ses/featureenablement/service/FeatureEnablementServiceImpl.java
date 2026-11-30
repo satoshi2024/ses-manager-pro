@@ -189,8 +189,7 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         context.markChanged(feature);
         write.finish(context);
         write.notifier().notifyAdministrators(unit.restartRequired() ? "openedPendingRestart" : "opened",
-                new Object[]{feature}, "FEATURE_ENABLEMENT:OPENED:" + feature.name() + ":" + context.correlationId(),
-                List.of());
+                new Object[]{feature}, "FEATURE_ENABLEMENT:OPENED:" + feature.name() + ":" + context.correlationId());
         return FeatureEnablementOpenResult.openedAs(newState, version);
     }
 
@@ -221,7 +220,7 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         }
         write.finish(context);
         write.notifier().notifyAdministrators("closed", new Object[]{feature},
-                "FEATURE_ENABLEMENT:CLOSED:" + feature.name() + ":" + context.correlationId(), List.of());
+                "FEATURE_ENABLEMENT:CLOSED:" + feature.name() + ":" + context.correlationId());
     }
 
     @Override

@@ -285,7 +285,7 @@ public class FeatureEnablementWriteSupport {
             }
             // 自動閉鎖は経路（起動時・定期の評価、総スイッチ、親の閉鎖）に依らずここで通知する（commit の後）
             notifier.notifyAdministrators("autoClosed", new Object[]{feature, FeatureEnablementNotifier.reason(reasonCode)},
-                    "FEATURE_ENABLEMENT:AUTO_CLOSED:" + feature.name() + ":" + context.correlationId, List.of());
+                    "FEATURE_ENABLEMENT:AUTO_CLOSED:" + feature.name() + ":" + context.correlationId);
         }
         closureHooks.orderedStream().forEach(hook -> hook.onClosed(context.tenantId, feature, newState, reasonCode));
         for (Feature child : catalog.children(feature)) {

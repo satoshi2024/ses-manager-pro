@@ -286,7 +286,7 @@ class FeatureEnablementConditionSchedulerH2Test {
         fixture.openDirectly(Feature.NF02, requester);
         holder.reload();
         AtomicReference<FeatureConditionCheck> calendar = new AtomicReference<>(FeatureConditionCheck.unsatisfied(
-                FeatureEnablementCatalog.CODE_NF02_CALENDAR, FeatureConditionCheck.Category.AUTO, false));
+                FeatureEnablementCatalog.CODE_NF02_CALENDAR, FeatureConditionCheck.Category.AUTO));
         FeatureEnablementEvaluationService local = local(evaluator(Feature.NF02, calendar), service,
                 new FeatureEnablementOverlay());
 
@@ -311,7 +311,7 @@ class FeatureEnablementConditionSchedulerH2Test {
     @Test
     void 開放の遷移の前提は定期の評価で判定しない() {
         AtomicReference<FeatureConditionCheck> barrier = new AtomicReference<>(FeatureConditionCheck.unsatisfied(
-                FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF, FeatureConditionCheck.Category.AUTO, false));
+                FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF, FeatureConditionCheck.Category.AUTO));
         FeatureConditionRegistry registry = registry(evaluator(Feature.NF05_OUTBOUND, barrier));
         FeatureEvaluationContext.Purpose[] purposes = {FeatureEvaluationContext.Purpose.PERIODIC,
                 FeatureEvaluationContext.Purpose.STARTUP, FeatureEvaluationContext.Purpose.CHANGE};

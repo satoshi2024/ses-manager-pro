@@ -67,7 +67,7 @@ class FeatureEnablementServiceRemoteCheckOrderTest {
     private final FeatureEnablementSnapshot snapshot = FeatureEnablementTestSnapshots.builder(NOW).build();
     /** 条件を満たさない評価で止める（順序だけを見る）。 */
     private final FeatureEvaluation unsatisfied = new FeatureEvaluation(Feature.NF04, FeatureEvaluationContext.Purpose.OPEN,
-            List.of(FeatureConditionCheck.unsatisfied("fixture.unsatisfied", FeatureConditionCheck.Category.AUTO, false)),
+            List.of(FeatureConditionCheck.unsatisfied("fixture.unsatisfied", FeatureConditionCheck.Category.AUTO)),
             NOW);
     private final FeatureEnablementStateSource databaseSource = mock(FeatureEnablementStateSource.class);
     private final FeatureEnablementStateMapper stateMapper = mock(FeatureEnablementStateMapper.class);
