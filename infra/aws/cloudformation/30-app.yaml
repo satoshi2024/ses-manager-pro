@@ -1477,8 +1477,8 @@ Resources:
   # 起動に失敗した時に、旧い task definition へ自動で戻さない（Rollback を false にする）。DB を更新した後に旧い版を起動すると、app が
   # DB と版の不一致で起動を拒み続けるだけで、原因も見えなくなるため。失敗したら止まったままにし、人が原因を見て決める。
   #
-  # CloudFormation の更新の失敗は別で、stack 全体を 1 つ前の値へ戻す（task definition も前の物になる）。そのため、task definition を変える
-  # 更新は全て 3 段で行う: 1. DesiredCount だけを 0 に 2. 0 のまま設定を変える 3. DesiredCount だけを 1 に。1 が済んだ後は、どこで失敗しても
+  # CloudFormation の更新の失敗は別で、stack 全体を 1 つ前の値へ戻す（task definition も前の物になる）。そのため、app の task definition を
+  # 変える更新は全て 3 段で行う: 1. DesiredCount だけを 0 に 2. 0 のまま設定を変える 3. DesiredCount だけを 1 に。1 が済んだ後は、どこで失敗しても
   # 戻る先は 0 なので、旧い設定の app は起動しない。
   Service:
     Type: AWS::ECS::Service
