@@ -304,7 +304,11 @@ app:
       clock-skew-steps: ${MFA_CLOCK_SKEW_STEPS:1}
       recovery-code-count: ${MFA_RECOVERY_CODE_COUNT:10}
       current-key-version: ${MFA_CURRENT_KEY_VERSION:v1}
-      # rotation時はMFA_KEYRING_<VERSION>等をアプリ設定へ安全に注入し、旧versionも一定期間保持する。
+      # 鍵の輪番: 新しい鍵を MFA_KEYRING_V2（次は V3）で渡し、MFA_CURRENT_KEY_VERSION=v2 にする。空は「無い」と同じ。
+      # 登録済みのTOTPは登録した時のversionの鍵で復号するため、旧version（v1 は encryption-key）も残す（deploy-runbook §1.0）。
+      keyring:
+        v2: ${MFA_KEYRING_V2:}
+        v3: ${MFA_KEYRING_V3:}
       encryption-key: ${MFA_ENCRYPTION_KEY:dev-only-change-this-mfa-key}
     session:
       enabled: ${PERSISTENT_SESSION_ENABLED:true}
@@ -324,20 +328,13 @@ app:
     scanner-read-timeout-ms: ${FILE_SCANNER_READ_TIMEOUT_MS:10000}
     legacy-migration-enabled: ${LEGACY_MIGRATION_ENABLED:true}
     contract-backfill-enabled: ${CONTRACT_BACKFILL_ENABLED:true}
-  # ===== NF-06 取込センターの本番admission（Q-5） =====
-  # 値は署名済みData Owner決定書の転記（秘密値を置かない）。既定は全て未設定＝全sourceの取込を拒否する。
-  # dev・test の property の源の値。prod は確認済みの署名 NF06_ADMISSION から読み（IMPORT_ADMISSION_* を設定すると prod は起動しない）、不備・期間の外は NF-06 を閉じる（起動は止めない。FE-B02）。
-  # 手順・digestの正規形: .kiro/specs/data-migration-import-center/a1a-ingress-operations.md §10
+  # ===== NF-06 取込センターの取込元の許可（Q-5） =====
+  # dev・test の property の源の値。既定は未設定＝全sourceの取込を拒否する。prod は画面「機能の開放」の設定「取り込みを許す元のシステム」
+  # から読み（IMPORT_ADMISSION_* を設定すると prod は起動しない）、名単が無ければ NF-06 を閉じる（起動は止めない）。
   import-center:
     admission:
-      decision-id: ${IMPORT_ADMISSION_DECISION_ID:}
-      tenant-id: ${IMPORT_ADMISSION_TENANT_ID:}
-      signed-on: ${IMPORT_ADMISSION_SIGNED_ON:}
-      expires-on: ${IMPORT_ADMISSION_EXPIRES_ON:}
-      # 承認済みsource code（カンマ区切り。比較は小文字）
+      # 取り込みを許すsource code（カンマ区切り。比較は小文字）
       source-codes: ${IMPORT_ADMISSION_SOURCE_CODES:}
-      # 決定書に記載された承認内容のSHA-256（小文字hex 64桁）
-      approval-digest: ${IMPORT_ADMISSION_APPROVAL_DIGEST:}
     # preview・error exportへ返す行参照の鍵付きHMAC（W3-12）。Base64で復号後32 byte以上。
     # 既定値は開発用（prodでは使えない）。本番は IMPORT_ROW_REFERENCE_HMAC_KEY を secret store から注入する。
     row-reference:
@@ -415,7 +412,7 @@ app:
   # ここの値と環境変数（FEATURE_NF01_ENABLED 等）が効くのは property の源（dev・test。app.feature-enablement.source=properties）
   # だけ。property の源では1機能ずつ環境変数でONにし、切替はアプリ再起動で反映する。真偽値として解釈できない値（例: ture）は
   # 起動失敗になる。
-  # prod は DB の源で、全ての機能を画面「機能の開放」（/feature-enablement。申請と二人の承認）で開閉する。prod の配備の設定に
+  # prod は DB の源で、全ての機能を画面「機能の開放」（/feature-enablement。管理者 1 名）で開閉する。prod の配備の設定に
   # これらの環境変数・設定キーがあると、値に依らず起動を中止する（FeatureEnablementProductionValidator。deploy-runbook §1.0）。
   # 運用手順: .kiro/specs/production-launch/feature-switches.md
   features:
@@ -423,7 +420,7 @@ app:
     nf01:
       enabled: ${FEATURE_NF01_ENABLED:false}
     # NF-01の子: 二者確認（DUAL_CONFIRMATION）の提出・確認・差戻し。NF-01がOFFなら本値に関係なくOFF。
-    # 業務commentを保存するため、Privacy署名（計画 §10・§12 O-8）が確認されていなければ開けない（prod は画面の署名。privacy-sign-off-ref は dev・test の property の源だけ。FE-B01）
+    # privacy-sign-off-ref は条件に使わない（Privacy 署名の参照の検査は 2026-11-29 の D-12 で無くした。prod は従来どおり設定すると起動しない）
     nf01-dual-confirmation:
       enabled: ${FEATURE_NF01_DUAL_CONFIRMATION_ENABLED:false}
       privacy-sign-off-ref: ${FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF:}
@@ -432,7 +429,7 @@ app:
       enabled: ${FEATURE_NF02_ENABLED:false}
     # NF-02の子: 顧客ポータルの問い合わせ（起票・返信・CSAT）。NF-02がOFFなら本値に関係なくOFF。既定はOFF。
     # 初回リリースで開く方針（2026-11-22 利用者決定。feature-switches.md 3.1・3.4）は、prod では task definition の変数ではなく
-    # 画面「機能の開放」の申請と承認で行う（prod の task definition にこの変数を置くと起動を中止する）
+    # 画面「機能の開放」で管理者が行う（prod の task definition にこの変数を置くと起動を中止する）
     nf02-customer-portal:
       enabled: ${FEATURE_NF02_CUSTOMER_PORTAL_ENABLED:false}
       # portalへ出す問い合わせの公開開始時刻（offset付きISO-8601。例: 2027-04-01T00:00:00+09:00）。
@@ -448,7 +445,7 @@ app:
     # NF-04 要員PWAシェル（Service Worker・manifest）。日次入力queue・offline下書き復元は対象外（常時有効）
     nf04:
       enabled: ${FEATURE_NF04_ENABLED:false}
-    # NF-06 データ移行・取込センター（画面・API。apply系は含まない）。開くには admission の承認（prod は署名 NF06_ADMISSION）と
+    # NF-06 データ移行・取込センター（画面・API。apply系は含まない）。開くには取り込みを許す元のシステムの名単（prod は画面の設定）と
     # 使える行参照鍵（import-center.row-reference.hmac-key）が要る（不備は NF-06 を閉じる。起動は止めない。FE-B02）
     nf06:
       enabled: ${FEATURE_NF06_ENABLED:false}
@@ -593,7 +590,7 @@ integration:
   hub:
     # NF-05 F2はdefault-off。値を省略せず、起動validatorでfail-closedにする。
     # inbound（public-api）とoutbound（external-transport）は独立に開放する（Q-12）。
-    # productionの承認項目は .kiro/specs/integration-hub-public-api/dg-05-enablement-decision-draft.md。
+    # productionでは、画面「機能の開放」で接続の内容を確かめて開いた時の指紋と配備の設定が一致する間だけ開く。
     public-api:
       enabled: false
       # outbound payloadのbindingにも使うため、どちらかの方向を開けるときに必須。
@@ -609,10 +606,7 @@ integration:
       # 有効時に未認証rejectを監査tableへ書く1分あたりの上限（node単位）。超過分はmetricだけに残す。
       unauthenticated-audit-max-per-minute: 60
       approval:
-        decision-id: ${INTEGRATION_HUB_INBOUND_DECISION_ID:}
         allowed-client-cidrs: []
-        # 決定書に記載されたinbound承認内容のSHA-256（正規形はDG-05草案 §1.1）。prodのinbound有効時は必須（b-13）。
-        approval-digest: ${INTEGRATION_HUB_INBOUND_APPROVAL_DIGEST:}
     external-transport:
       enabled: false
       batch-size: 32
@@ -625,10 +619,7 @@ integration:
       truststore-password: ${INTEGRATION_HUB_TRUSTSTORE_PASSWORD:}
       truststore-type: PKCS12
       approval:
-        decision-id: ${INTEGRATION_HUB_OUTBOUND_DECISION_ID:}
         allowed-destinations: []
-        # 決定書に記載されたoutbound承認内容（truststoreの内容を含む）のSHA-256。prodのoutbound有効時は必須（b-13）。
-        approval-digest: ${INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST:}
     provider:
       mode: MOCK
     security:
@@ -654,75 +645,36 @@ integration:
 # privacy-admin 以外の管理者は403（MenuPermissionFilter）、privacy-admin は Spring の404になる。
 # privacy.dsar.enabled は機能スイッチ Feature.NF07_DSAR の設定値（A2a）。OFFの間は /privacy/dsar・/api/privacy/dsar が404で、
 # 期限通知の scheduler も止まる（開示 package の削除の scheduler は OFF でも止めない。期限を超えて package を残さない）。
-# 法的な値（保持期間・期限・本人確認基準等）はここへ書かない（署名後に人が別の設定で与える）。
-# ここの enabled・approval・due-days・package-max-age が効くのは property の源（dev・test）だけ。prod は DB の源で、NF07 の
-# 2つの開放単位（保持・保全、本人請求）を画面「機能の開放」で開閉し、決定ID束縛・期限規則・package 最長保存期間は確認済みの
-# 署名（組 NF07_DECISION_BINDING と D-06 の構造化された値）から読む。prod の配備の設定に PRIVACY_RETENTION_ENABLED・
-# PRIVACY_DSAR_ENABLED・PRIVACY_APPROVAL_*・PRIVACY_DSAR_DUE_DAYS・PRIVACY_DSAR_PACKAGE_MAX_AGE があると起動を中止する
-# （FeatureEnablementProductionValidator）。
-# 開放の条件（決定ID束縛の完全性、privacy-admin の有効な管理者2名以上、privacy-admin 以外のgroupに privacy.* 系の許可行が
-# 無いこと、DSAR は期限規則・package 最長保存期間と F2 provider 1件以上）は PrivacyProductionConfigurationValidator が評価する。
-# prod では満たさなくても起動は止めず、その開放単位だけを閉じる（手順: .kiro/specs/production-launch/feature-switches.md 4.7）。
-# 署名の失効日を迎えた場合も、その日（JST）から入口は閉と同じ404になる。
+# 法的な値（保持期間・期限・本人確認の手順書等）はここへ書かない（prod は画面「機能の開放」の設定で管理者が与える）。
+# ここの enabled・due-days・package-max-age・identity-rule-ref が効くのは property の源（dev・test）だけ。prod は DB の源で、NF07 の
+# 2つの開放単位（保持・保全、本人請求）を画面「機能の開放」で開閉し、期限日数・開示の保存期間・本人確認の手順書の名称は同じ画面の設定
+# から読む。prod の配備の設定に PRIVACY_RETENTION_ENABLED・PRIVACY_DSAR_ENABLED・PRIVACY_APPROVAL_*（廃止）・PRIVACY_DSAR_DUE_DAYS・
+# PRIVACY_DSAR_PACKAGE_MAX_AGE・PRIVACY_DSAR_IDENTITY_RULE_REF があると起動を中止する（FeatureEnablementProductionValidator）。
+# 開放の条件（privacy-admin の有効な管理者2名以上、privacy-admin 以外のgroupに privacy.* 系の許可行が無いこと、保持・保全は Journal の
+# appender、DSAR は上の3つの設定と F2 provider 1件以上）は PrivacyProductionConfigurationValidator が評価する。prod では満たさなくても
+# 起動は止めず、その開放単位だけを閉じる（手順: .kiro/specs/production-launch/feature-switches.md 4.7）。
 privacy:
   retention:
     enabled: ${PRIVACY_RETENTION_ENABLED:false}
   dsar:
     enabled: ${PRIVACY_DSAR_ENABLED:false}
-    # D-06（DSAR SOP）の期限規則: 受付日（JST）から期限日までの暦日数。法的な値のため既定値を持たない（I-1）。
-    # 未設定・1〜366以外、または D-01・D-06 の決定が無効な間は期限日を計算しない（期限通知も出ない）。
+    # 請求への回答の日数: 受付日（JST）から期限日までの暦日数。法的な値のため既定値を持たない（I-1）。
+    # 未設定・1〜366以外、または本人確認の手順書が未設定の間は期限日を計算しない（期限通知も出ない）。
     due-days: ${PRIVACY_DSAR_DUE_DAYS:}
     # 期限の何日前から privacy-admin へ通知するか（運用上の値で法的な期限ではない。1〜90に丸める）
     deadline-warning-days: ${PRIVACY_DSAR_DEADLINE_WARNING_DAYS:7}
-    # D-06 で決める開示 package の最長保存期間（A2b）。法的な値のため既定値を持たない（I-1）。未設定・1時間〜366日以外なら
+    # 開示する資料（package）を保存する期間（A2b）。法的な値のため既定値を持たない（I-1）。未設定・1時間〜366日以外なら
     # 草案 package を作らない。単位の無い数値は日数（30 = 30日。PT12H・12h も可）。期限超過・交付記録で package は PURGED になる。
     package-max-age: ${PRIVACY_DSAR_PACKAGE_MAX_AGE:}
-  # 決定ID束縛（PrivacyDecisionBinding）。値は署名済み決定書の転記で、秘密値を置かない。既定は全て未設定＝ONにできない。
-  # retention は D-01・D-09、dsar は D-01・D-06・D-09 を必要とする。AI・実装者は値を設定しない。
-  # D-02・D-03・D-05 は capability の digest に入れず、それぞれの入口（policy 登録・hold 開始・hold 解除）が要求ごとに検査する。
-  approval:
-    # 承認tenant。OIDC_TENANT_ID（未設定なら default）と完全一致しなければ拒否
-    tenant-id: ${PRIVACY_APPROVAL_TENANT_ID:}
-    # D-09 で開放を承認した capability（retention / dsar のカンマ区切り）
-    capabilities: ${PRIVACY_APPROVAL_CAPABILITIES:}
-    # 決定書（D-09）に記載された束縛内容のSHA-256（小文字hex 64桁）。現行設定からの再計算値と一致しなければ拒否
-    approval-digest: ${PRIVACY_APPROVAL_DIGEST:}
-    d01:
-      decision-id: ${PRIVACY_APPROVAL_D01_DECISION_ID:}
-      signed-on: ${PRIVACY_APPROVAL_D01_SIGNED_ON:}
-      expires-on: ${PRIVACY_APPROVAL_D01_EXPIRES_ON:}
-    # D-02（保持期間・起算trigger・法的根拠）。policy の登録・有効化（NF07-REG）の開放の前提。digest に含めない
-    d02:
-      decision-id: ${PRIVACY_APPROVAL_D02_DECISION_ID:}
-      signed-on: ${PRIVACY_APPROVAL_D02_SIGNED_ON:}
-      expires-on: ${PRIVACY_APPROVAL_D02_EXPIRES_ON:}
-    # D-03（署名鍵・Trust Anchor・失効）。hold 解除（NF07-REL）と policy の登録・有効化の開放の前提。digest に含めない
-    d03:
-      decision-id: ${PRIVACY_APPROVAL_D03_DECISION_ID:}
-      signed-on: ${PRIVACY_APPROVAL_D03_SIGNED_ON:}
-      expires-on: ${PRIVACY_APPROVAL_D03_EXPIRES_ON:}
-    # D-05（hold の種類と権限者）。hold 開始（NF07-A1H）・解除の開放の前提。digest に含めない
-    d05:
-      decision-id: ${PRIVACY_APPROVAL_D05_DECISION_ID:}
-      signed-on: ${PRIVACY_APPROVAL_D05_SIGNED_ON:}
-      expires-on: ${PRIVACY_APPROVAL_D05_EXPIRES_ON:}
-    d06:
-      decision-id: ${PRIVACY_APPROVAL_D06_DECISION_ID:}
-      signed-on: ${PRIVACY_APPROVAL_D06_SIGNED_ON:}
-      expires-on: ${PRIVACY_APPROVAL_D06_EXPIRES_ON:}
-    d09:
-      decision-id: ${PRIVACY_APPROVAL_D09_DECISION_ID:}
-      signed-on: ${PRIVACY_APPROVAL_D09_SIGNED_ON:}
-      expires-on: ${PRIVACY_APPROVAL_D09_EXPIRES_ON:}
-    # 失効の何日前からWARN logと監視metric（EXPIRING）を出すか（1〜366）。承認内容ではないためdigestに含めない
-    expiry-warning-days: ${PRIVACY_APPROVAL_EXPIRY_WARNING_DAYS:30}
-  # NF07 の trust（D-03 = AWS KMS 非対称署名・鍵 version 単位の失効。deploy-runbook §4.6）。anchor-file が空（既定）なら
-  # trust は第1期と同じ（anchor 0件・失効状態 UNKNOWN。policy の登録・有効化と hold 解除の入口は404）。値は D-03 owner が設定する。
+    # 本人確認の手順書の名称と版（4〜64文字の1行の文）。既定値を持たない。未設定なら本人確認以降へ進めない。
+    identity-rule-ref: ${PRIVACY_DSAR_IDENTITY_RULE_REF:}
+  # NF07 の trust（AWS KMS 非対称署名・鍵 version 単位の失効。deploy-runbook §4.6）。anchor-file が空（既定）なら
+  # trust は第1期と同じ（anchor 0件・失効状態 UNKNOWN。policy の登録・有効化と hold 解除の入口は404）。値は署名鍵の責任者が設定する。
   trust:
     kms:
       # trust 文書（JSON）の file の絶対 path。application は AWS を呼ばず、この file の公開鍵と失効状態だけを使う
       anchor-file: ${PRIVACY_TRUST_KMS_ANCHOR_FILE:}
-      # 文書の generatedAt からの鮮度の上限（5分〜31日。過ぎると失効状態は全て UNKNOWN）。D-03 で決めるため既定を持たない
+      # 文書の generatedAt からの鮮度の上限（5分〜31日。過ぎると失効状態は全て UNKNOWN）。既定を持たない
       max-document-age: ${PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE:}
       # file の最終更新日時・大きさが変わらない間に読んだ内容を使い続ける最長の時間（1秒〜5分）
       reload-interval: ${PRIVACY_TRUST_KMS_RELOAD_INTERVAL:30s}

@@ -23,8 +23,8 @@ public class MfaEnforcementFilter extends OncePerRequestFilter {
 
     /**
      * MFAを検証した本人（{@code sys_user.id}）。検証済みの印を認証主体へ結び付け、同じブラウザで別の主体が
-     * loginした場合に引き継がせない（review P3-a）。TOTPの再登録・本人のMFA resetの許可とbootstrap sessionは
-     * {@link #isVerifiedFor(HttpSession, Long)} で判定する。
+     * loginした場合に引き継がせない（review P3-a）。TOTPの再登録・本人のMFA resetの許可・bootstrap session・修理権限
+     * （{@code RepairAuthorityResolverImpl}）は {@link #isVerifiedFor(HttpSession, Long)} で判定する。
      */
     public static final String MFA_VERIFIED_USER_ATTRIBUTE = "SES_MFA_VERIFIED_USER_ID";
 

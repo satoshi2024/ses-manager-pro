@@ -99,6 +99,39 @@ class PersistentSessionServiceImplTest {
         assertNotEquals(null, session.getAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE));
     }
 
+    /** ENT-AUTH-A2（review P2-4(a)）: 照合の後にパスワードが変わっていた login の session は登録しない。 */
+    @Test
+    void 照合したパスワードが変わっていればsessionを登録しない() {
+        SysUser loaded = new SysUser();
+        loaded.setId(7L);
+        loaded.setUsername("admin");
+        loaded.setStatus(1);
+        loaded.setPassword("hash-at-login");
+        LoginUser principal = LoginUser.forPasswordLogin(loaded, List.of(), "tenant-a");
+        principal.eraseCredentials();
+        UsernamePasswordAuthenticationToken login = new UsernamePasswordAuthenticationToken(principal, null, List.of());
+        SecurityContextHolder.getContext().setAuthentication(login);
+        SysUser current = new SysUser();
+        current.setId(7L);
+        current.setStatus(1);
+        when(sysUserMapper.selectByIdForUpdate(7L)).thenReturn(current);
+
+        for (String changed : java.util.Arrays.asList("hash-after-change", null, "")) {
+            current.setPassword(changed);
+            MockHttpServletRequest request = new MockHttpServletRequest();
+            assertThrows(StaleLoginCredentialException.class, () -> service.register(request, login));
+            assertNull(request.getSession(false));
+        }
+        verify(userSessionMapper, never()).insert(any(UserSession.class));
+
+        // 対照: 変わっていなければ登録する（認証の後に hash 自体は消えている）
+        current.setPassword("hash-at-login");
+        when(userSessionMapper.selectBySessionHash(anyString(), anyString())).thenReturn(null);
+        when(userSessionMapper.selectActiveByUser(anyString(), eq(7L), any())).thenReturn(List.of());
+        service.register(new MockHttpServletRequest(), login);
+        verify(userSessionMapper).insert(any(UserSession.class));
+    }
+
     @Test
     void 永続sessionが期限切れならfailClosedする() {
         MockHttpServletRequest request = new MockHttpServletRequest();

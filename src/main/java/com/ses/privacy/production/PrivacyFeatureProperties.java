@@ -52,7 +52,7 @@ public class PrivacyFeatureProperties {
         public static final int MAX_DEADLINE_WARNING_DAYS = 90;
 
         /**
-         * D-06（DSAR SOP）の期限規則: 受付日（JST）から期限日までの暦日数（{@code privacy.dsar.due-days}）。
+         * 請求への回答の日数: 受付日（JST）から期限日までの暦日数（{@code privacy.dsar.due-days}。dev・test だけ。prod は画面で変える設定）。
          * 法的な値のため既定値を持たない（I-1）。未設定・範囲外なら期限日を計算しない（{@code due_date} は NULL）。
          * 整数として解釈できない値は bind 時に失敗し、起動しない。
          */
@@ -62,11 +62,17 @@ public class PrivacyFeatureProperties {
         private int deadlineWarningDays = DEFAULT_DEADLINE_WARNING_DAYS;
 
         /**
-         * D-06 で決める開示 package の最長保存期間（{@code privacy.dsar.package-max-age}。NF07-A2b）。法的な値のため既定値を
+         * 開示する資料を保存する期間（{@code privacy.dsar.package-max-age}。dev・test だけ。prod は画面で変える設定）。法的な値のため既定値を
          * 持たない（I-1）。未設定・範囲外なら草案 package を作らない。単位の無い数値は日数として解釈する（{@code 30} は30日。
          * {@code PT12H}・{@code 12h} も受け付ける）。解釈できない値は bind 時に失敗し、起動しない。
          */
         @DurationUnit(ChronoUnit.DAYS)
         private Duration packageMaxAge;
+
+        /**
+         * 本人確認の手順書の名称と版（{@code privacy.dsar.identity-rule-ref}。dev・test だけ。prod は画面で変える設定）。既定値を持たない。
+         * 未設定・使えない値なら本人確認以降へ進めない。
+         */
+        private String identityRuleRef;
     }
 }

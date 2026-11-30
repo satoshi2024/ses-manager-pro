@@ -3,8 +3,10 @@ package com.ses.config;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -37,6 +39,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
+import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 
@@ -233,12 +236,11 @@ public class SecurityConfig {
                     "/actuator/health/liveness",
                     "/actuator/health/readiness"
                 ).permitAll()
-                // Prometheus: 管理者/マネージャー、またはスクレイパー専用ロール（マシン認証）。
-                // 匿名・営業・HR・要員は拒否。env/beans は exposure 未登録のまま公開しない。
-                // Basic資格情報つきの要求は metricsSecurityFilterChain が先に処理する。本chainへ来るのは
-                // session主体（自前filterの検証を通過済み）または未認証の要求だけである。
-                .requestMatchers(METRICS_ENDPOINT).hasAnyRole(
-                        "管理者", "マネージャー", MetricsScraperAuthConfig.ROLE_METRICS_SCRAPER)
+                // Prometheus: sessionの管理者/マネージャーだけ。匿名・営業・HR・要員は拒否。
+                // env/beans は exposure 未登録のまま公開しない。
+                // Basic資格情報つきの要求は metricsSecurityFilterChain が先に処理する（scraper口座だけ）。本chainへ来るのは
+                // session主体（自前filterの検証を通過済み）または未認証の要求だけで、scraperは本chainでは認証できない。
+                .requestMatchers(METRICS_ENDPOINT).hasAnyRole("管理者", "マネージャー")
                 // ===== NF07 privacy（W-5 §6.1・§6.8）: 管理者だけの静的境界（/user/** と同じ二重化）。 =====
                 // action層は privacy-admin だけを許可する（role-admin の管理者は MenuPermissionFilter で403）。
                 // 画面は ActionPermissionResolver が action key を返す6 methodだけ許し、それ以外（OPTIONS等）は拒否する
@@ -403,13 +405,8 @@ public class SecurityConfig {
                 .permitAll()
             );
 
-        // スクレイパー資格情報が設定されているときだけ専用 AuthenticationProvider を追加する
-        // （@Bean 公開は UserDetailsService 自動配線を壊し得るため、ここでのみ登録）
-        AuthenticationProvider scraperProvider = MetricsScraperAuthConfig.createAuthenticationProvider(
-                metricsScraperProperties, passwordEncoder);
-        if (scraperProvider != null) {
-            http.authenticationProvider(scraperProvider);
-        }
+        // scraperのproviderは本chainへ登録しない（ENT-AUTH-A）。登録するとscraperの名前で /login のパスワードを試せ、
+        // scraperはDBの利用者でないため失敗回数もlockも無い推測の口になる。scraperは metricsSecurityFilterChain だけで認証する。
 
         if (oidcSecurityProperties.isEnabled()) {
             http.oauth2Login(oauth2 -> oauth2
@@ -483,9 +480,9 @@ public class SecurityConfig {
      * session失効・MFA未完了・break-glass scope等の自前filterによる検証を受ける。</p>
      * <ul>
      *   <li>sessionを読まず発行もしない。毎要求でBasic資格情報そのものを検証する。</li>
-     *   <li>break-glass利用者と本番初回bootstrapの初期管理者はBasicで認証させない。incident束縛・MFA・scope検証・
-     *       bootstrapの失敗の記録はform login sessionでしか行えないため、パスワード照合より前に拒否し、lockoutを伴わない
-     *       推測の口も作らない（DOC-FINAL review N-2）。</li>
+     *   <li>認証するのはscraper口座だけ（{@link #metricsAuthenticationManager()}）。DB利用者（管理者・break-glass・本番初回
+     *       bootstrapの初期管理者を含む）のパスワードは照合しない。Basicの失敗は {@code LoginFailureHandler} を通らず、失敗回数・
+     *       lock・監査・MFAのどれも伴わないため、照合すると推測の口になる（DOC-FINAL review N-2、ENT-AUTH-A）。</li>
      *   <li>GETだけを許可し、それ以外はdenyAll。cookie/sessionによる認証を受け付けず、
      *       状態を変える操作も持たないためCSRF tokenは扱わない。</li>
      * </ul>
@@ -498,27 +495,43 @@ public class SecurityConfig {
             .securityMatcher(metricsBasicRequestMatcher())
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(new AntPathRequestMatcher(METRICS_ENDPOINT, HttpMethod.GET.name()))
-                .hasAnyRole("管理者", "マネージャー", MetricsScraperAuthConfig.ROLE_METRICS_SCRAPER)
+                .hasRole(MetricsScraperAuthConfig.ROLE_METRICS_SCRAPER)
                 .anyRequest().denyAll()
             )
+            // authenticationManagerを明示し、親AuthenticationManager（DB利用者の照合）を持たせない
+            .authenticationManager(metricsAuthenticationManager())
             .httpBasic(basic -> basic.authenticationEntryPoint(entryPoint))
             .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
             .requestCache(AbstractHttpConfigurer::disable)
             .csrf(AbstractHttpConfigurer::disable)
-            .logout(AbstractHttpConfigurer::disable)
-            // 親AuthenticationManager（DB利用者）より前に評価させ、break-glass名ならそこで打ち切る
-            .authenticationProvider(new BreakGlassBasicRejectingProvider(oidcSecurityProperties));
-
-        AuthenticationProvider scraperProvider = MetricsScraperAuthConfig.createAuthenticationProvider(
-                metricsScraperProperties, passwordEncoder);
-        if (scraperProvider != null) {
-            http.authenticationProvider(scraperProvider);
-        }
+            .logout(AbstractHttpConfigurer::disable);
 
         applyTransportSecurity(http);
         return http.build();
+    }
+
+    /**
+     * metrics chain専用のAuthenticationManager。親を持たず、scraper口座のproviderだけで認証する（資格情報が未設定なら誰も
+     * 認証しない）。scraperの名前を誤ってbreak-glass名・{@value ProductionBootstrapMode#BOOTSTRAP_USERNAME} と同じに設定した場合も
+     * その名前では認証させないよう、{@link BreakGlassBasicRejectingProvider} を先頭に残す。
+     */
+    private AuthenticationManager metricsAuthenticationManager() {
+        // 専用providerは @Bean にしない（UserDetailsServiceの自動配線を壊し得るため、ここでだけ作る）
+        AuthenticationProvider scraperProvider = MetricsScraperAuthConfig.createAuthenticationProvider(
+                metricsScraperProperties, passwordEncoder);
+        if (scraperProvider == null) {
+            // 資格情報が無ければ、どの名前も照合せずに401（未知の名前との時間の差も無い）
+            return new ProviderManager(List.of(new BreakGlassBasicRejectingProvider(oidcSecurityProperties)));
+        }
+        // scraper以外の名前は DaoAuthenticationProvider が時間合わせの照合を1回行う。照合の前に拒否する名前だけ速く返ると、
+        // 時間の差でbreak-glassの名前を見分けられるため、同じ回数の照合をしてから拒否する（review P3-1）
+        String timingGuardHash = passwordEncoder.encode("ses-metrics-timing-guard");
+        return new ProviderManager(List.of(
+                new BreakGlassBasicRejectingProvider(oidcSecurityProperties,
+                        () -> passwordEncoder.matches("ses-metrics-timing-guard", timingGuardHash)),
+                scraperProvider));
     }
 
     /**
@@ -583,22 +596,26 @@ public class SecurityConfig {
     /**
      * metrics chainでbreak-glass利用者と本番初回bootstrapの初期管理者（{@value ProductionBootstrapMode#BOOTSTRAP_USERNAME}）の
      * Basic認証をパスワード照合前に拒否するprovider。
-     * {@link DisabledException} は AccountStatusException のため、ProviderManagerは後続providerや
-     * 親AuthenticationManagerへ委譲せずにその場で認証失敗（401）とする。
-     * どちらでもない名前は {@code null} を返し、scraper/DB利用者の通常の認証へ委ねる。
+     * {@link DisabledException} は AccountStatusException のため、ProviderManagerは後続providerへ進まずに
+     * その場で認証失敗（401）とする。どちらでもない名前は {@code null} を返し、scraperの認証へ委ねる。
      *
-     * <p>bootstrap名を拒否する理由（DOC-FINAL review N-2）: bootstrap期間はbreak-glass名が空で、初期管理者のlocal loginが
-     * 許されるため、Basicのままだと親AuthenticationManagerが初期管理者のパスワードを照合する。Basicの失敗は
-     * {@code LoginFailureHandler} を通らず失敗回数にも {@code BOOTSTRAP_LOGIN_FAILURE} の監査にも残らないので、lockを伴わない
-     * パスワードの推測口になる。初期管理者は人の操作のための口でscrapeには使わないため、bootstrapの状態に依らず常に拒否する
-     * （照合の前に拒否するので、正しいパスワードでも誤ったパスワードでも同じ401になる）。</p>
+     * <p>metrics chainはDB利用者のパスワードを照合しない（{@link #metricsAuthenticationManager()}）。このproviderは、その上で
+     * これらの名前をscraperの設定に関わらず拒否する二重の守りである（DOC-FINAL review N-2）。照合の前に拒否するので、正しい
+     * パスワードでも誤ったパスワードでも同じ401になる。</p>
      */
     static final class BreakGlassBasicRejectingProvider implements AuthenticationProvider {
 
         private final OidcSecurityProperties oidcSecurityProperties;
+        /** 拒否の前に行う時間合わせ（scraperの照合と同じ回数のencoderの計算）。 */
+        private final Runnable beforeReject;
 
         BreakGlassBasicRejectingProvider(OidcSecurityProperties oidcSecurityProperties) {
+            this(oidcSecurityProperties, () -> { });
+        }
+
+        BreakGlassBasicRejectingProvider(OidcSecurityProperties oidcSecurityProperties, Runnable beforeReject) {
             this.oidcSecurityProperties = oidcSecurityProperties;
+            this.beforeReject = beforeReject;
         }
 
         @Override
@@ -610,6 +627,7 @@ public class SecurityConfig {
             // DBの照合順序（大小文字・末尾空白を区別しない）で対象の行へ解決される表記揺れも止める
             String candidate = username.trim();
             if (ProductionBootstrapMode.BOOTSTRAP_USERNAME.equalsIgnoreCase(candidate)) {
+                beforeReject.run();
                 throw new DisabledException("bootstrap account cannot use HTTP Basic");
             }
             Set<String> breakGlassUsernames = oidcSecurityProperties.getBreakGlassUsernames();
@@ -619,6 +637,7 @@ public class SecurityConfig {
             boolean breakGlass = breakGlassUsernames.stream()
                     .anyMatch(name -> name != null && name.trim().equalsIgnoreCase(candidate));
             if (breakGlass) {
+                beforeReject.run();
                 throw new DisabledException("break-glass account cannot use HTTP Basic");
             }
             return null;

@@ -100,7 +100,7 @@ class AdministratorContinuityGuardH2Test {
     @Autowired
     private com.ses.mapper.FeatureEnablementStateMapper featureStateMapper;
     @Autowired
-    private com.ses.mapper.FeatureEnablementRequestMapper featureRequestMapper;
+    private com.ses.mapper.FeatureEnablementGenerationMapper featureGenerationMapper;
 
     @TestConfiguration
     static class StartupConditionsConfiguration {
@@ -253,8 +253,8 @@ class AdministratorContinuityGuardH2Test {
     }
 
     /**
-     * J-17（design §14。review rb-fe-c P2-4）: NF07 を DB の開放状態で管理する間、保持・保全と DSAR が閉じていて未決の申請も無ければ、
-     * privacy-admin を2名未満にする解除を拒否しない。開いている・未決の申請がある時は拒否し、開放状態を読めなければ確認できない
+     * J-17（design §14。review rb-fe-c P2-4）: NF07 を DB の開放状態で管理する間、保持・保全と DSAR が閉じていれば、
+     * privacy-admin を2名未満にする解除を拒否しない。開いている時は拒否し、開放状態を読めなければ確認できない
      * として拒否する（実際の guard の READ_COMMITTED の transaction と実 SQL で確かめる）。
      */
     @Test
@@ -264,7 +264,7 @@ class AdministratorContinuityGuardH2Test {
         long second = linkedAdmin("privacy-d", PRIVACY_ADMIN_GROUP);
 
         assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
-                authentication()), "NF07 が閉じていて未決の申請も無ければ判定しない");
+                authentication()), "NF07 が閉じていれば判定しない");
 
         linkedAdmin("privacy-e", PRIVACY_ADMIN_GROUP);
         openNf07("NF07_RETENTION");
@@ -274,20 +274,34 @@ class AdministratorContinuityGuardH2Test {
         assertRejected(rejected, "error.user.adminContinuity.privacyAdministrators", 1, 2);
     }
 
+    /**
+     * ENT-FE-C1: 開く操作は申請を経ないため、guard は開いているか（{@code openLike}）だけを見る。旧い版で残った未決の申請の行では解除を
+     * 拒まず、開いた後（NF07 の本人請求）は拒む。閉じれば再び拒まない。
+     */
     @Test
-    void 本番でNF07に未決の申請があればprivacy_adminの解除を拒否する() {
+    void 本番でNF07に申請の行が残っていても閉じていれば解除でき開いた後は拒否し閉じれば解除できる() {
         STATE_READER.set(databaseReader(featureStateMapper));
         long first = linkedAdmin("privacy-f", PRIVACY_ADMIN_GROUP);
-        linkedAdmin("privacy-g", PRIVACY_ADMIN_GROUP);
+        long second = linkedAdmin("privacy-g", PRIVACY_ADMIN_GROUP);
+        linkedAdmin("privacy-h", PRIVACY_ADMIN_GROUP);
         jdbc.update("INSERT INTO t_feature_enablement_request (tenant_id, request_type, target_key, status, "
                         + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at, version) VALUES "
                         + "(?, 'OPEN', 'NF07_DSAR', 'PENDING', ?, 'fixture', ?, TIMESTAMP '2026-11-23 09:00:00', "
                         + "TIMESTAMP '2026-11-30 09:00:00', 0)", TENANT, "e".repeat(64), operator.getId());
+        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
+                authentication()), "申請の行だけでは判定しない");
 
+        openNf07("NF07_DSAR");
         BusinessException rejected = assertThrows(BusinessException.class,
-                () -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
+                () -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
                         authentication()));
         assertRejected(rejected, "error.user.adminContinuity.privacyAdministrators", 1, 2);
+
+        jdbc.update("UPDATE t_feature_enablement_state SET state = 'MANUALLY_CLOSED', closed_reason = 'MANUAL_OTHER', "
+                + "closed_by = ?, closed_at = TIMESTAMP '2026-11-23 10:00:00' WHERE tenant_id = ? AND feature_key = "
+                + "'NF07_DSAR'", operator.getId(), TENANT);
+        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(second, Set.of(ROLE_ADMIN_GROUP),
+                authentication()), "閉じた後は判定しない");
     }
 
     @Test
@@ -308,30 +322,83 @@ class AdministratorContinuityGuardH2Test {
         assertEquals(AdministratorContinuityGuard.UNVERIFIABLE_MESSAGE_KEY, rejected.getMessageKey());
     }
 
+    /**
+     * ENT-FE-C3b の P2-1: 3つの条件（OIDC の管理者・break-glass の管理者・privacy-admin）は、どれも role が管理者の利用者だけを数える。
+     * 管理者でない利用者の停止で判定を省く根拠なので、実 SQL で固定する（条件が管理者以外も数えるようになれば、判定の省略が漏れになる）。
+     */
+    @Test
+    void 三つの条件はどれも管理者だけを数え管理者でない利用者の停止で変わらない() {
+        linkedAdmin("count-a", PRIVACY_ADMIN_GROUP);
+        linkedAdmin("count-b", PRIVACY_ADMIN_GROUP);
+        breakGlassAdmin(BREAK_GLASS_A);
+        long breakGlass = breakGlassAdmin(BREAK_GLASS_B);
+        long other = linkedAdmin("count-c", PRIVACY_ADMIN_GROUP);
+        java.util.Map<String, Integer> all = counts();
+        assertEquals(java.util.Map.of("OIDC_ADMINISTRATORS", 3, "BREAK_GLASS_ADMINISTRATORS", 2, "PRIVACY_ADMINISTRATORS", 3),
+                all);
+        for (String role : List.of("要員", "営業", "HR", "マネージャー")) {
+            jdbc.update("UPDATE sys_user SET role = ? WHERE id IN (?, ?)", role, other, breakGlass);
+            java.util.Map<String, Integer> active = counts();
+            assertEquals(java.util.Map.of("OIDC_ADMINISTRATORS", 2, "BREAK_GLASS_ADMINISTRATORS", 1,
+                    "PRIVACY_ADMINISTRATORS", 2), active, role + " は OIDC の連携・MFA・privacy-admin の所属があっても数えない");
+            jdbc.update("UPDATE sys_user SET status = 0 WHERE id IN (?, ?)", other, breakGlass);
+            assertEquals(active, counts(), role + " の停止で人数は変わらない");
+            jdbc.update("UPDATE sys_user SET status = 1 WHERE id IN (?, ?)", other, breakGlass);
+        }
+    }
+
+    /** 管理者でない利用者の停止・権限 group の置換は、NF07 の世代の行を lock しない（行も作らない）。管理者の変更は lock する。 */
+    @Test
+    void 世代の行をlockするのは対象に管理者がいる時だけ() {
+        STATE_READER.set(databaseReader(featureStateMapper));
+        jdbc.update("DELETE FROM t_feature_enablement_generation WHERE tenant_id = ?", TENANT);
+        long member = user("rb-guard-h2-sales", "営業");
+        member(member, 2L);
+        assertDoesNotThrow(() -> sysUserService.updateUserStatus(member, 0, authentication()));
+        assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(member, Set.of(), authentication()));
+        SysUser created = new SysUser();
+        created.setUsername("rb-guard-h2-created2");
+        created.setPassword("Passw0rd123");
+        created.setRealName("作成");
+        created.setRole("営業");
+        assertDoesNotThrow(() -> sysUserService.createUser(created, authentication()));
+        assertEquals(0, generations(), "管理者を含まない変更は世代の行に触れない");
+
+        long admin = linkedAdmin("lock-a");
+        assertDoesNotThrow(() -> sysUserService.updateUserStatus(admin, 0, authentication()));
+        assertEquals(1, generations(), "管理者の停止は世代の行を lock する（無ければ作る）");
+    }
+
+    private int generations() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_generation WHERE tenant_id = ?", Integer.class,
+                TENANT);
+    }
+
+    @Autowired
+    private List<AdministratorStartupConditions> startupConditions;
+
+    private java.util.Map<String, Integer> counts() {
+        java.util.Map<String, Integer> counts = new java.util.TreeMap<>();
+        startupConditions.forEach(source -> source.checkAdministratorConditions()
+                .forEach(check -> counts.put(check.condition().name(), check.count())));
+        return counts;
+    }
+
     /** NF07 を DB の源で読む部品。 */
     private com.ses.privacy.production.PrivacyEnablementStateReader databaseReader(
             com.ses.mapper.FeatureEnablementStateMapper stateMapper) {
         com.ses.featureenablement.config.FeatureEnablementProperties properties =
                 new com.ses.featureenablement.config.FeatureEnablementProperties();
         properties.setSource(com.ses.featureenablement.config.FeatureEnablementProperties.Source.DATABASE);
-        return new com.ses.privacy.production.PrivacyEnablementStateReader(properties, stateMapper, featureRequestMapper,
-                com.ses.featureenablement.state.FeatureEnablementTenant.fixed(TENANT));
+        return new com.ses.privacy.production.PrivacyEnablementStateReader(properties, stateMapper, featureGenerationMapper,
+                com.ses.featureenablement.state.FeatureEnablementTenant.fixed(TENANT), java.time.Clock.systemUTC());
     }
 
-    /** NF07 の開放単位を DB で開く（承認した申請と開放状態の行）。 */
+    /** NF07 の開放単位を DB で開く（開放状態の行）。 */
     private void openNf07(String featureKey) {
-        long approver = user("rb-guard-h2-approver-" + featureKey, "管理者");
-        jdbc.update("INSERT INTO t_feature_enablement_request (tenant_id, request_type, target_key, status, "
-                        + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at, decided_by, "
-                        + "decided_at, version) VALUES (?, 'OPEN', ?, 'APPROVED', ?, 'fixture', ?, TIMESTAMP '2026-11-20 09:00:00', "
-                        + "TIMESTAMP '2026-11-27 09:00:00', ?, TIMESTAMP '2026-11-20 10:00:00', 1)", TENANT, featureKey,
-                "f".repeat(64), operator.getId(), approver);
-        Long requestId = jdbc.queryForObject("SELECT MAX(id) FROM t_feature_enablement_request WHERE tenant_id = ? "
-                + "AND target_key = ? AND status = 'APPROVED'", Long.class, TENANT, featureKey);
-        jdbc.update("INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, version, open_request_id, "
-                        + "opened_by, approved_by, opened_at, updated_at) VALUES (?, ?, 'OPEN', 1, ?, ?, ?, "
-                        + "TIMESTAMP '2026-11-20 10:00:00', TIMESTAMP '2026-11-20 10:00:00')", TENANT, featureKey, requestId,
-                operator.getId(), approver);
+        jdbc.update("INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, version, opened_by, opened_at, "
+                        + "updated_at) VALUES (?, ?, 'OPEN', 1, ?, TIMESTAMP '2026-11-20 10:00:00', "
+                        + "TIMESTAMP '2026-11-20 10:00:00')", TENANT, featureKey, operator.getId());
     }
 
     @Test

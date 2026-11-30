@@ -43,3 +43,4 @@ PrivacyHoldProjectionReconcilerMySqlTest
 PrivacyRequestApprovalMySqlTest
 FeatureEnablementSchemaMySqlTest
 FeatureEnablementConcurrencyMySqlTest
+PrivacyContinuityLockOrderMySqlTest

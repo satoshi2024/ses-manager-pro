@@ -21,11 +21,11 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * NF07 保全 hold API（NF07-A1H-1、機能スイッチ {@code NF07_RETENTION}）。
  *
- * <p>{@code GET /api/privacy/holds}（{@code privacy.hold.view}）: hold の一覧、tenant の gate 状態、開始の前提（D-05・
- * 許可種別・時計・Journal）、SUBJECT hold で守られない element と tenant 内件数。
+ * <p>{@code GET /api/privacy/holds}（{@code privacy.hold.view}）: hold の一覧、tenant の gate 状態、開始の前提（許可
+ * 種別・時計・Journal）、SUBJECT hold で守られない element と tenant 内件数。
  * {@code POST /api/privacy/holds}（{@code privacy.hold.manage}）: hold の開始（Journal の ACK を取ってから projection を書く）。
  * {@code POST /api/privacy/holds/{holdId}/release}（{@code privacy.hold.release}、NF07-REL）: 発行者・承認者の署名付き proof
- * による hold の解除。D-03・D-05 の署名と trust anchor の登録が揃うまでは service が存在しない URL と同じ404を返す。
+ * による hold の解除。解除の trust anchor の登録など技術の条件が揃うまでは service が存在しない URL と同じ404を返す。
  * いずれも privacy-admin だけが許可され、公開スイッチ OFF は {@code FeatureSwitchFilter} と service 層の
  * {@link PrivacyAccessGuard} がどちらも同じ本文の404を返す。subject 参照・partition は要求本文だけで受け取る。
  */

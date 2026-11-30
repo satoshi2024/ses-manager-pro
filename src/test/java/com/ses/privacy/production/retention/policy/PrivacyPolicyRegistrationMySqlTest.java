@@ -8,7 +8,6 @@ import com.ses.privacy.foundation.PolicyRegistrationVerifier;
 import com.ses.privacy.foundation.ProductionPrivacyComponents;
 import com.ses.privacy.foundation.RevocationStatus;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalProperties;
 import com.ses.service.AuditLogService;
 import com.ses.test.InnoDbRecordLockWaits;
 import com.ses.test.MySQLContainer;
@@ -201,22 +200,12 @@ class PrivacyPolicyRegistrationMySqlTest {
     // --- helpers ---
 
     private PrivacyPolicyRegistrationService service(long userId) {
-        PrivacyApprovalProperties approval = new PrivacyApprovalProperties();
-        decision(approval.getD01(), "D01-NF07-TEST-001");
-        decision(approval.getD02(), "D02-NF07-TEST-001");
-        decision(approval.getD03(), "D03-NF07-TEST-001");
         OidcSecurityProperties oidc = new OidcSecurityProperties();
         oidc.setTenantId(tenant);
-        return new PrivacyPolicyRegistrationService(mock(PrivacyAccessGuard.class), oidc, approval, verifier,
+        return new PrivacyPolicyRegistrationService(mock(PrivacyAccessGuard.class), oidc, verifier,
                 policyMapper, dataElementMapper, new PrivacyPolicyAudit(mock(AuditLogService.class)),
                 new TransactionTemplate(transactionManager), clock,
-                () -> new PrivacyPolicyRegistrationService.Actor(tenant, userId, "privacy-admin-" + userId));
-    }
-
-    private static void decision(PrivacyApprovalProperties.DecisionReference reference, String decisionId) {
-        reference.setDecisionId(decisionId);
-        reference.setSignedOn("2026-11-01");
-        reference.setExpiresOn("2027-06-01");
+                () -> new PrivacyPolicyRegistrationService.Actor(tenant, userId, "privacy-admin-" + userId), () -> true);
     }
 
     /**

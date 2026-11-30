@@ -154,7 +154,7 @@ class IntegrationHubBootDecisionRecorderTest {
 
     @Test
     void 書けなければ自動閉鎖の書込み待ちで閉じ安全網のcodeで閉じる() {
-        boot("inbound", "CLOSED:nf05.inbound.approvalDigest.mismatch", "OPEN", 4);
+        boot("inbound", "CLOSED:nf05.inbound.configFingerprint.mismatch", "OPEN", 4);
         boot("outbound", "OPENED", "OPEN", 5);
         when(runtimeSwitch.bootOpen(Feature.NF05_OUTBOUND)).thenReturn(false);
         when(writer.closeAtBoot(eq(Feature.NF05_INBOUND), any(), anyInt(), anyString()))
@@ -163,8 +163,26 @@ class IntegrationHubBootDecisionRecorderTest {
         recorder.record();
 
         assertThat(overlay.has(Feature.NF05_INBOUND, FeatureEnablementOverlay.AUTO_CLOSE_PENDING)).isTrue();
-        assertThat(overlay.pendingAutoCloseReason(Feature.NF05_INBOUND)).contains("nf05.inbound.approvalDigest.mismatch");
+        assertThat(overlay.pendingAutoCloseReason(Feature.NF05_INBOUND)).contains("nf05.inbound.configFingerprint.mismatch");
         verify(writer).closeAtBoot(Feature.NF05_OUTBOUND, "OPEN", -1, "nf05.boot.safetyNet");
+    }
+
+    /**
+     * ENT-FE-C2b（P3-10）: 起動の前の読取りは開いたのに、起動の境界の検査で truststore を読めなかった（file の一時の失敗）時は、起動の前の
+     * 読取りと同じく状態を変えず、この起動だけ閉じる（確定の閉鎖にしない）。
+     */
+    @Test
+    void 起動の境界の検査でtruststoreを読めない時は状態を変えずこの起動だけ閉じる() {
+        boot("outbound", "OPENED", "OPEN", 5);
+        when(runtimeSwitch.bootOpen(Feature.NF05_OUTBOUND)).thenReturn(false);
+        org.springframework.test.util.ReflectionTestUtils.setField(integrationHub, "outboundBootClosure",
+                "nf05.outbound.truststore.unreadable");
+
+        recorder.record();
+
+        verify(writer).recordBootUnverifiable(Feature.NF05_OUTBOUND, "nf05.outbound.truststore.unverifiable");
+        verify(writer, never()).closeAtBoot(any(), any(), anyInt(), anyString());
+        assertThat(overlay.has(Feature.NF05_OUTBOUND, FeatureEnablementOverlay.AUTO_CLOSE_PENDING)).isFalse();
     }
 
     @Test

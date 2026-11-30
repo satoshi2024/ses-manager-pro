@@ -177,7 +177,7 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
     private void disableLinkedUser(SysUser lockedUser, String tenantId) {
         AdministratorContinuityGuard.Snapshot continuity = administratorContinuityGuard == null
                 ? AdministratorContinuityGuard.Snapshot.inactive()
-                : administratorContinuityGuard.captureLocked("ENGINEER_DELETE", lockedUser.getId());
+                : administratorContinuityGuard.captureLocked("ENGINEER_DELETE", lockedUser);
         int updated = sysUserMapper.update(null, new UpdateWrapper<SysUser>()
                 .eq("id", lockedUser.getId())
                 .eq("tenant_id", tenantId)

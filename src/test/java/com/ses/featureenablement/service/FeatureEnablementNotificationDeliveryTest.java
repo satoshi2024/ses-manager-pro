@@ -1,5 +1,6 @@
 package com.ses.featureenablement.service;
 
+import com.ses.featureenablement.FeatureEnablementOpening;
 import com.ses.config.UploadProperties;
 import com.ses.config.feature.Feature;
 import com.ses.entity.AuditLog;
@@ -77,6 +78,8 @@ class FeatureEnablementNotificationDeliveryTest {
     @Autowired
     private FeatureEnablementService service;
     @Autowired
+    private FeatureEnablementOpenPreviewService previews;
+    @Autowired
     private FeatureSignOffService signOffs;
     @Autowired
     private FeatureSignOffPurgeScheduler purgeScheduler;
@@ -127,19 +130,22 @@ class FeatureEnablementNotificationDeliveryTest {
 
     @Test
     void commitの後の通知は新しいtransactionで書きoutboxの即時配信が動く() {
-        FeatureEnablementActor requester = admin();
-        FeatureEnablementActor approver = admin();
-        fixture.confirmedSignOffs(Feature.NF03, SIGNED, EXPIRES);
+        FeatureEnablementActor opener = admin();
+        FeatureEnablementActor other = admin();
 
-        service.requestOpen(Feature.NF03, null, requester);
+        FeatureEnablementOpening.open(previews, service, Feature.NF03, opener);
 
-        assertThat(count("SELECT COUNT(*) FROM t_notification WHERE type = 'FEATURE_ENABLEMENT' AND recipient_user_id = ?",
-                approver.userId())).as("承認の依頼は申請者以外の管理者へ commit される").isEqualTo(1);
-        assertThat(count("SELECT COUNT(*) FROM t_notification WHERE type = 'FEATURE_ENABLEMENT' AND recipient_user_id = ?",
-                requester.userId())).isZero();
-        assertThat(count("SELECT COUNT(*) FROM t_notification_outbox WHERE notification_id IN (SELECT id FROM "
-                + "t_notification WHERE type = 'FEATURE_ENABLEMENT' AND recipient_user_id = ?)", approver.userId()))
-                .as("outbox に積まれる").isEqualTo(1);
+        for (FeatureEnablementActor admin : List.of(opener, other)) {
+            assertThat(count("SELECT COUNT(*) FROM t_notification WHERE type = 'FEATURE_ENABLEMENT' AND recipient_user_id = ?",
+                    admin.userId())).as("開いた通知は全ての管理者へ commit される").isEqualTo(1);
+            assertThat(count("SELECT COUNT(*) FROM t_notification_outbox WHERE notification_id IN (SELECT id FROM "
+                    + "t_notification WHERE type = 'FEATURE_ENABLEMENT' AND recipient_user_id = ?)", admin.userId()))
+                    .as("outbox に積まれる").isEqualTo(1);
+        }
+        // 通知は業務の名前だけを出し、開放単位の key と code を出さない（ENT-FE-C1）
+        assertThat(jdbc.queryForObject("SELECT CONCAT(title, '|', message) FROM t_notification WHERE type = "
+                + "'FEATURE_ENABLEMENT' AND recipient_user_id = ?", String.class, other.userId()))
+                .contains("資格・学習・不足スキルの管理").doesNotContain("NF03").doesNotContain("{0}");
         verify(outbox, atLeastOnce()).dispatchOne(anyLong());
     }
 

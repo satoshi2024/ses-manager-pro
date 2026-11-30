@@ -66,6 +66,8 @@ class LocalLoginRefusalLockoutIntegrationTest {
     private JdbcTemplate jdbcTemplate;
     @Autowired
     private SysUserMapper sysUserMapper;
+    @Autowired
+    private com.ses.config.LoginSuccessHandler loginSuccessHandler;
 
     @MockBean
     private BreakGlassIncidentMapper incidentMapper;
@@ -149,6 +151,33 @@ class LocalLoginRefusalLockoutIntegrationTest {
         assertThat(lockState(BREAK_GLASS).get("locked_until")).as("表記の違う5回目でもロック").isNotNull();
         mockMvc.perform(formLogin("/login").user(BREAK_GLASS).password("BreakGlass2026x"))
                 .andExpect(redirectedUrl("/login?locked"));
+    }
+
+    /**
+     * ENT-AUTH-A2（review P2-2）: login は lock を解く（DB の locked_until を消す）が、OIDC の主体はその前に読んだ行を持つため、解いた後も
+     * snapshot に未来の lockedUntil が残り、snapshot を見る判定（privacy・integration hub）が session の間ずっと本人を拒否していた。
+     */
+    @Test
+    void lockが残っていたOIDC管理者もloginの後はsnapshotのlockで拒否されない() throws Exception {
+        jdbcTemplate.update("UPDATE sys_user SET failed_count = 3, locked_until = ? WHERE username = ?",
+                LocalDateTime.now().plusMinutes(25), OIDC_ADMIN);
+        SysUser persisted = sysUserMapper.selectByUsername(OIDC_ADMIN);
+        OidcUser delegate = mock(OidcUser.class);
+        when(delegate.getClaims()).thenReturn(Map.of("tenant_id", TENANT));
+        OidcLoginUser principal = new OidcLoginUser(persisted, delegate, authorities());
+        assertThat(principal.isAccountNonLocked()).isFalse();
+        org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken authentication =
+                new org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken(principal,
+                        authorities(), "enterprise");
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+
+        loginSuccessHandler.onAuthenticationSuccess(new org.springframework.mock.web.MockHttpServletRequest(),
+                new org.springframework.mock.web.MockHttpServletResponse(), authentication);
+
+        assertThat(lockState(OIDC_ADMIN).get("locked_until")).as("login は DB の lock を解く（従来どおり）").isNull();
+        assertThat(principal.isAccountNonLocked()).as("snapshot も DB と揃える").isTrue();
+        assertThat(principal.getSysUser().getFailedCount()).isZero();
+        assertThat(callerProvider().getCallerContext()).as("privacy の判定が古い snapshot の lock で拒否しない").isPresent();
     }
 
     private SecurityContextCallerContextProvider callerProvider() {

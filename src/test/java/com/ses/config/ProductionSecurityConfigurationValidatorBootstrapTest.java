@@ -123,6 +123,27 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
                 .hasMessageContaining("MFA current encryption key");
     }
 
+    /**
+     * ENT-AUTH-A2（review P3-11）: 初期管理者の tenant_id が OIDC_TENANT_ID と違うと、bootstrap の login は照合の前に拒否され
+     * {@code /login?error} しか出ない。起動時に検出して理由を出す。
+     */
+    @Test
+    void bootstrap中に初期管理者のtenantがOIDC_TENANT_IDと違えば理由を出して起動しない() {
+        OidcSecurityProperties oidc = productionOidc();
+        stubFreshInstall();
+        assertThatCode(validator(oidc, bootstrapMode(true))::validate).doesNotThrowAnyException();
+
+        for (String tenantId : java.util.Arrays.asList("other-tenant", "", null)) {
+            SysUser admin = sysUserMapper.selectByUsername("admin");
+            admin.setTenantId(tenantId);
+            when(sysUserMapper.selectByUsername("admin")).thenReturn(admin);
+            assertThatThrownBy(validator(oidc, bootstrapMode(true))::validate).as("%s", tenantId)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("tenant_id")
+                    .hasMessageContaining("OIDC_TENANT_ID");
+        }
+    }
+
     @Test
     void bootstrap中にbreak_glass_usernameを設定すると起動しない() {
         OidcSecurityProperties oidc = productionOidc();

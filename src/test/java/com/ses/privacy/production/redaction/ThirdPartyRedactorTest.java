@@ -1,7 +1,8 @@
 package com.ses.privacy.production.redaction;
 
-import com.ses.privacy.production.PrivacyApprovalProperties;
+import com.ses.privacy.production.PrivacyFeatureProperties;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
+import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
 import com.ses.privacy.production.provider.DocumentFileProvider;
 import com.ses.privacy.production.provider.DsarDeliveryClass;
 import com.ses.privacy.production.provider.PrivacyReadOnlyQuery;
@@ -16,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** 第三者 redaction の枠: 規則未設定なら自動出力0、規則があっても第三者の field は出さない（§3.2、§5.2 A2b）。 */
 class ThirdPartyRedactorTest {
 
-    private static final String D06 = "D06-NF07-2026-001";
+    private static final String RULE = "本人確認手順書 第3版";
 
     private static final List<ThirdPartyRedactor.Field> FIELDS = List.of(
             new ThirdPartyRedactor.Field("t_engineer.phone", "090", ThirdPartyRedactor.Ownership.SUBJECT),
@@ -27,11 +28,10 @@ class ThirdPartyRedactorTest {
     @Test
     void Spring構成で規則のBeanが無ければ全fieldを要手動確認に回し自動出力は0() {
         DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
-        PrivacyApprovalProperties properties = new PrivacyApprovalProperties();
-        properties.getD06().setDecisionId(D06);
-        beans.registerSingleton("privacyApprovalProperties", properties);
-        ThirdPartyRedactor redactor = new ThirdPartyRedactor(beans.getBeanProvider(PrivacyApprovalProperties.class),
-                beans.getBeanProvider(ThirdPartyRedactor.Rules.class));
+        PrivacyFeatureProperties properties = new PrivacyFeatureProperties();
+        properties.getDsar().setIdentityRuleRef(RULE);
+        ThirdPartyRedactor redactor = new ThirdPartyRedactor(beans.getBeanProvider(ThirdPartyRedactor.Rules.class),
+                new PrivacyDsarSettingSource.Property(properties));
 
         ThirdPartyRedactor.Outcome outcome = redactor.redact(DsarDeliveryClass.SELF, FIELDS);
 
@@ -43,16 +43,16 @@ class ThirdPartyRedactorTest {
     }
 
     @Test
-    void 規則の決定IDが空またはD06の束縛と一致しなければ規則未設定として扱う() {
+    void 規則の手順書の名称が空または今の設定と一致しなければ規則未設定として扱う() {
         Set<String> all = Set.of("t_engineer.phone", "t_engineer.remarks", "t_document.counterparty");
         for (ThirdPartyRedactor redactor : List.of(
-                new ThirdPartyRedactor(() -> new ThirdPartyRedactor.Rules(" ", all), () -> D06),
-                new ThirdPartyRedactor(() -> new ThirdPartyRedactor.Rules("D06-OTHER", all), () -> D06),
-                new ThirdPartyRedactor(() -> new ThirdPartyRedactor.Rules(D06, all), () -> null),
-                new ThirdPartyRedactor(() -> null, () -> D06),
+                new ThirdPartyRedactor(() -> new ThirdPartyRedactor.Rules(" ", all), () -> RULE),
+                new ThirdPartyRedactor(() -> new ThirdPartyRedactor.Rules("本人確認手順書 第4版", all), () -> RULE),
+                new ThirdPartyRedactor(() -> new ThirdPartyRedactor.Rules(RULE, all), () -> null),
+                new ThirdPartyRedactor(() -> null, () -> RULE),
                 new ThirdPartyRedactor(() -> {
                     throw new IllegalStateException("broken");
-                }, () -> D06))) {
+                }, () -> RULE))) {
             ThirdPartyRedactor.Outcome outcome = redactor.redact(DsarDeliveryClass.SELF, FIELDS);
             assertThat(outcome.reason()).isEqualTo(ThirdPartyRedactor.RULES_UNSET);
             assertThat(outcome.autoReleasedCount()).isZero();
@@ -62,8 +62,8 @@ class ThirdPartyRedactorTest {
 
     @Test
     void 規則があっても第三者のfieldは出さず帰属不明と規則外の本人fieldは要手動確認にする() {
-        ThirdPartyRedactor redactor = new ThirdPartyRedactor(() -> new ThirdPartyRedactor.Rules(D06,
-                Set.of("t_engineer.phone", "t_document.counterparty", "t_resume_ingestion.extracted_text")), () -> D06);
+        ThirdPartyRedactor redactor = new ThirdPartyRedactor(() -> new ThirdPartyRedactor.Rules(RULE,
+                Set.of("t_engineer.phone", "t_document.counterparty", "t_resume_ingestion.extracted_text")), () -> RULE);
 
         ThirdPartyRedactor.Outcome outcome = redactor.redact(DsarDeliveryClass.SELF, FIELDS);
 
@@ -77,7 +77,7 @@ class ThirdPartyRedactorTest {
     }
 
     /**
-     * 第三者混在（MIXED_THIRD_PARTY）の data element は、D-06 の規則が全 field の自動交付を許していても1件も自動で出さない。
+     * 第三者混在（MIXED_THIRD_PARTY）の data element は、規則が全 field の自動交付を許していても1件も自動で出さない。
      * 文書種別の交付区分は DocumentFileProvider の宣言から registry が引き、宣言の無い data element も第三者混在として扱う
      * （NF07-F2 delta review 第4項）。
      */
@@ -85,7 +85,7 @@ class ThirdPartyRedactorTest {
     void 第三者混在の文書は規則が全fieldを許しても自動packageに入らない() {
         Set<String> all = Set.of("t_engineer.phone", "t_engineer.remarks", "t_document.counterparty",
                 "t_resume_ingestion.extracted_text", "t_document_version.storage_key");
-        ThirdPartyRedactor redactor = new ThirdPartyRedactor(() -> new ThirdPartyRedactor.Rules(D06, all), () -> D06);
+        ThirdPartyRedactor redactor = new ThirdPartyRedactor(() -> new ThirdPartyRedactor.Rules(RULE, all), () -> RULE);
         ProductionPrivacyProviderRegistry registry = new ProductionPrivacyProviderRegistry(
                 List.of(new DocumentFileProvider(org.mockito.Mockito.mock(PrivacyReadOnlyQuery.class))));
         List<ThirdPartyRedactor.Field> subjectOnly = List.of(

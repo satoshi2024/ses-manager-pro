@@ -16,8 +16,10 @@ package com.ses.migration;
 final class LatestMigrationVersion {
 
     /**
-     * 現在の最新versioned migration（V210: 企業の管理者の画面（休日の設定・隔離中のファイル）の menu・権限と暦の日の名称の列。
-     * V204〜V209 は別の batch の予約。V203 は機能の開放を system 内で行う9表と追記専用3表の trigger 6件・menu・data element 2件。
+     * 現在の最新versioned migration（V210: 企業の管理者の画面（休日の設定・隔離中のファイル）の menu・権限と、暦の日の名称・承認した休暇の分の
+     * 列。V205〜V209 は別の batch の予約（今は無い番号）。
+     * V204 は機能の開放の開放状態と設定の2表を管理者1名の操作の形に作り直す（trigger は変えない）。
+     * V203 は機能の開放を system 内で行う9表と追記専用3表の trigger 6件・menu・data element 2件。
      * V202 は backup の書込み静止の信号表（要求・instance・ack）、V201 は NF07 F1 の状態・区分の列の
      * CHECK、V200 は NF-06 取込 stage 照合の
      * t_document_version.storage_key 索引、V199 は欠番（RB-NF07-REG の予約番号を使わなかった）、V198 は NF01 二者確認（B0）の

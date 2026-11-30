@@ -14,9 +14,8 @@ import java.util.UUID;
 /**
  * 利用者が管理者の role を得た時に、有効な管理者全員へ通知する（feature-enablement-console design §11.1 の review P3-11）。
  *
- * <p>管理者の role の付与は1名でできるため、盗まれた管理者が自分の別の OIDC 口座を管理者にして自分で承認する、という二人の承認の
- * 残る穴を、全ての管理者が気づけるようにする（承認の前に、直近に管理者の role を得た利用者が承認者でないことを確かめる運用。
- * RB §5.6）。通知は commit の後に best-effort で送り、送付の記録を同じ transaction の監査
+ * <p>機能を開く・閉じる・設定を変える操作は管理者1名でできる（requirements §2 の D-11）。管理者が増えることは、これらの操作をできる人が
+ * 増えることなので、全ての管理者が気づけるようにする（心当たりの無い付与を見つけたら、その利用者を止めて操作の履歴を確かめる）。通知は commit の後に best-effort で送り、送付の記録を同じ transaction の監査
  * {@code FEATURE_ADMIN_ROLE_GRANTED_NOTICE} に残す（利用者の ID だけ。氏名を書かない）。付与者と付与の時刻の記録（DDL）は
  * go-live の後の backlog（review P3-N10）。</p>
  */

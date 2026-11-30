@@ -45,7 +45,7 @@ pwsh infra/ecs/offline/verify-offline-sim.ps1
 ## Uploads (REV-ECS-P1-002)
 
 - Compose: named volume `ses-offline-uploads` (not tmpfs)
-- `/tmp` remains tmpfs
+- `/tmp` remains tmpfs（uid 10001・1777 を直接付けるため、Fargate の bind volume の owner の差はここでは現れない。image の `VOLUME /tmp` の owner は CI の `release-artifact-guard`（`scripts/release/verify-release-image.sh`）が確かめる）
 - Task definition: EFS placeholder on `uploads` volume — **EFS-ACTUAL=BLOCKED** without real AWS
 
 ## P3 OPEN

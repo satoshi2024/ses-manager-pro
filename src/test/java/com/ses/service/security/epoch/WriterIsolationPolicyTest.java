@@ -55,7 +55,8 @@ class WriterIsolationPolicyTest {
      */
     private static final Map<Class<?>, List<String>> READ_COMMITTED_WRITERS = Map.ofEntries(
             Map.entry(PortalEngineerLinkServiceImpl.class, List.of("register")),
-            Map.entry(SysUserServiceImpl.class, List.of("createUser", "updateUser", "updateUserStatus", "deleteUser")),
+            Map.entry(SysUserServiceImpl.class, List.of("createUser", "updateUser", "updateUserStatus", "deleteUser",
+                    "changeOwnPassword")),
             Map.entry(PermissionGroupManagementServiceImpl.class, List.of("replaceAssignments")),
             Map.entry(RoleMenuServiceImpl.class, List.of("replaceMenus")),
             Map.entry(SystemConfigServiceImpl.class, List.of("updateAll")),
@@ -66,14 +67,17 @@ class WriterIsolationPolicyTest {
             Map.entry(com.ses.service.impl.OrganizationLegalEntityServiceImpl.class, List.of("assign")),
             Map.entry(LifecycleCaseServiceImpl.class, List.of("completeCase")),
             // 機能の開放（feature-enablement-console design §5.1）: 条件の評価で他の表の最新の commit を読む writer
-            Map.entry(com.ses.featureenablement.service.FeatureEnablementServiceImpl.class, List.of("requestOpen", "approve",
-                    "reject", "withdraw", "close", "autoClose", "expirePendingRequests")),
+            Map.entry(com.ses.featureenablement.service.FeatureEnablementServiceImpl.class, List.of("open", "close",
+                    "autoClose")),
+            // 署名の延長の申請（署名の基盤と一緒に消す。ENT-FE-C1 で開く操作から分けた）
+            Map.entry(com.ses.featureenablement.service.FeatureSignOffExtensionService.class, List.of("approve",
+                    "reject", "withdraw", "expirePendingRequests")),
             Map.entry(com.ses.featureenablement.service.FeatureSignOffServiceImpl.class, List.of("register", "confirm",
                     "reject", "withdraw", "revoke", "requestExtension", "document")),
             Map.entry(com.ses.featureenablement.service.FeatureSignOffBundleServiceImpl.class, List.of("register",
                     "confirm", "reject", "withdraw", "revoke")),
-            // 段階 B（FE-B03）: 設定の変更の申請（承認は FeatureEnablementServiceImpl.approve の transaction の中）
-            Map.entry(com.ses.featureenablement.service.FeatureEnablementSettingChangeService.class, List.of("request")),
+            // 設定の変更（ENT-FE-C1: 管理者1名が画面で変える）
+            Map.entry(com.ses.featureenablement.service.FeatureEnablementSettingChangeService.class, List.of("change")),
             Map.entry(com.ses.featureenablement.evaluation.FeatureEnablementEvaluationWriter.class, List.of("markUnverifiable",
                     "clearUnverifiable", "markExpiredSignOffs", "cancelAllPending", "recordOpenConditionWarning",
                     "recordSubgateChange", "recordMasterClosed")),

@@ -12,6 +12,11 @@ public interface PersistentSessionService {
     String TRACKED_ATTRIBUTE = "SES_SESSION_TRACKED";
     String SESSION_HASH_ATTRIBUTE = "SES_SESSION_HASH";
 
+    /**
+     * loginの成立時に永続sessionを登録する（利用者行のlockの下）。
+     *
+     * @throws StaleLoginCredentialException パスワードの照合の後に、その利用者のパスワードが変わっていた場合
+     */
     void register(HttpServletRequest request, Authentication authentication);
 
     boolean validateAndTouch(HttpServletRequest request, Authentication authentication);

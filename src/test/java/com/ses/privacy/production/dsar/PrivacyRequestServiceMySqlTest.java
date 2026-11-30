@@ -10,7 +10,6 @@ import com.ses.mapper.privacy.PrivacyActionMapper;
 import com.ses.mapper.privacy.PrivacyRequestMapper;
 import com.ses.mapper.privacy.PrivacyRequestSubjectLinkMapper;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalProperties;
 import com.ses.privacy.production.PrivacyFeatureProperties;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
 import com.ses.privacy.production.provider.PrivacyRecord;
@@ -299,19 +298,13 @@ class PrivacyRequestServiceMySqlTest {
     private PrivacyRequestService service(String actorTenant) {
         OidcSecurityProperties oidc = new OidcSecurityProperties();
         oidc.setTenantId(actorTenant);
-        PrivacyApprovalProperties approval = new PrivacyApprovalProperties();
-        approval.getD01().setDecisionId("D01-NF07-2026-0001");
-        approval.getD01().setSignedOn("2026-11-01");
-        approval.getD01().setExpiresOn("2027-10-31");
-        approval.getD06().setDecisionId("D06-NF07-2026-0006");
-        approval.getD06().setSignedOn("2026-11-05");
-        approval.getD06().setExpiresOn("2027-11-04");
         PrivacyFeatureProperties features = new PrivacyFeatureProperties();
         features.getDsar().setDueDays(30);
+        features.getDsar().setIdentityRuleRef("本人確認手順書 第3版");
         // 本番と同じ REQUIRED（呼出し側の transaction があれば参加し、無ければ自分で commit する）
         TransactionTemplate transactions = new TransactionTemplate(transactionManager);
         return new PrivacyRequestService(mock(PrivacyAccessGuard.class), oidc,
-                new PrivacyDsarDecisions(approval, features, CLOCK), requestMapper, linkMapper, actionMapper,
+                new PrivacyDsarDecisions(new PrivacyDsarSettingSource.Property(features), features), requestMapper, linkMapper, actionMapper,
                 new ProductionPrivacyProviderRegistry(List.of(new FixtureProvider())),
                 new PrivacyDsarAudit(new PrivacyRequestServiceTest.CapturingAuditLogService()), transactions, CLOCK,
                 () -> new PrivacyRequestService.Actor(actorTenant, ADMIN_ID, "privacy-admin-mysql"));

@@ -18,7 +18,6 @@ import com.ses.mapper.privacy.PrivacyExportPackageMapper;
 import com.ses.mapper.privacy.PrivacyRequestMapper;
 import com.ses.mapper.privacy.PrivacyRequestSubjectLinkMapper;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalProperties;
 import com.ses.privacy.production.PrivacyFeatureProperties;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
 import com.ses.privacy.production.provider.DsarDeliveryClass;
@@ -91,7 +90,7 @@ class PrivacyExportPackageServiceTest {
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 16, 10, 0);
     private static final long ADMIN_A = 1_516_301L;
     private static final long ADMIN_B = 1_516_302L;
-    private static final String D06_ID = "D06-NF07-2026-0006";
+    private static final String RULE = "本人確認手順書 第3版";
     private static final String SUBJECT_NAME = "山田 太郎";
     private static final String SUBJECT_EMAIL = "taro.yamada.101@example.invalid";
     private static final String THIRD_PARTY = "株式会社第三者商事";
@@ -124,7 +123,6 @@ class PrivacyExportPackageServiceTest {
     private final AtomicReference<PrivacyHoldGate> holdGate = new AtomicReference<>();
     private final AtomicReference<ThirdPartyRedactor.Rules> rules = new AtomicReference<>();
     private PrivacyRequestServiceTest.CapturingAuditLogService auditLog;
-    private PrivacyApprovalProperties approval;
     private PrivacyFeatureProperties features;
     private SubjectProvider provider;
     private ProductionPrivacyProviderRegistry registry;
@@ -136,16 +134,10 @@ class PrivacyExportPackageServiceTest {
         AccountingTenantContextHolder.setTenantId(TENANT);
         actor.set(adminA());
         auditLog = new PrivacyRequestServiceTest.CapturingAuditLogService();
-        approval = new PrivacyApprovalProperties();
-        approval.getD01().setDecisionId("D01-NF07-2026-0001");
-        approval.getD01().setSignedOn("2026-11-01");
-        approval.getD01().setExpiresOn("2027-10-31");
-        approval.getD06().setDecisionId(D06_ID);
-        approval.getD06().setSignedOn("2026-11-05");
-        approval.getD06().setExpiresOn("2027-11-04");
         features = new PrivacyFeatureProperties();
         features.getDsar().setDueDays(30);
         features.getDsar().setPackageMaxAge(Duration.ofDays(30));
+        features.getDsar().setIdentityRuleRef(RULE);
         provider = new SubjectProvider();
         registry = new ProductionPrivacyProviderRegistry(List.of(provider));
         requestService = requestService();
@@ -222,9 +214,9 @@ class PrivacyExportPackageServiceTest {
     }
 
     @Test
-    void D06の規則があっても第三者混在の行は1件も自動で入れず本人だけの行の許可fieldだけを入れる() throws Exception {
+    void 規則があっても第三者混在の行は1件も自動で入れず本人だけの行の許可fieldだけを入れる() throws Exception {
         // 規則は第三者の列（customer_name）まで自動交付を許すが、その行は第三者混在の data element に属する
-        rules.set(new ThirdPartyRedactor.Rules(D06_ID, Set.of("t_engineer.name", "t_engineer.customer_name",
+        rules.set(new ThirdPartyRedactor.Rules(RULE, Set.of("t_engineer.name", "t_engineer.customer_name",
                 "t_engineer_skill.skill_note")));
         long id = scopedRequest("T-RULES");
 
@@ -301,21 +293,33 @@ class PrivacyExportPackageServiceTest {
     }
 
     @Test
-    void 本人確認の後にD06が変わったcaseは草案を作らず期限日の無いcaseは草案の時点で期限日を補う() {
+    void 本人確認の後に手順書の設定が変わったcaseは草案を作らず期限日の無いcaseは草案の時点で期限日を補う() {
         features.getDsar().setDueDays(null);
         long id = scopedRequest("T-DUE-LATE");
         assertThat(requestMapper.selectById(id).getDueDate()).isNull();
 
-        approval.getD06().setDecisionId("D06-NF07-2026-0016");
+        features.getDsar().setIdentityRuleRef("本人確認手順書 第4版");
         assertThatThrownBy(() -> service.preview(id, new PrivacyDsarCommands.Preview(4L)))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getMessageKey()).isEqualTo("error.privacy.dsarDecisionChanged"));
         assertThat(service.section(id).decisionChanged()).isTrue();
 
-        approval.getD06().setDecisionId(D06_ID);
+        features.getDsar().setIdentityRuleRef(RULE);
         features.getDsar().setDueDays(30);
         service.preview(id, new PrivacyDsarCommands.Preview(4L));
         assertThat(requestMapper.selectById(id).getDueDate()).isEqualTo(LocalDate.of(2026, 12, 16));
+    }
+
+    @Test
+    void 保存期間の設定の変更は新しい草案から効き作成済みの草案の期限は変わらない() {
+        long before = previewedRequest("T-AGE-BEFORE");
+        LocalDateTime purgeAfter = onlyPackage(before).getPurgeAfter();
+        assertThat(purgeAfter).isEqualTo(onlyPackage(before).getCreatedAt().plusDays(30));
+
+        features.getDsar().setPackageMaxAge(Duration.ofDays(7));
+        long after = previewedRequest("T-AGE-AFTER");
+        assertThat(onlyPackage(after).getPurgeAfter()).isEqualTo(onlyPackage(after).getCreatedAt().plusDays(7));
+        assertThat(onlyPackage(before).getPurgeAfter()).isEqualTo(purgeAfter);
     }
 
     // ---------------------------------------------------------------- Demo (2): 承認・専用ダウンロード・交付記録
@@ -664,7 +668,7 @@ class PrivacyExportPackageServiceTest {
 
     @Test
     void 承認者は承認前に草案の内容を確認でき作成者とhash違いと承認後は確認できない() throws Exception {
-        rules.set(new ThirdPartyRedactor.Rules(D06_ID, Set.of("t_engineer_skill.skill_note")));
+        rules.set(new ThirdPartyRedactor.Rules(RULE, Set.of("t_engineer_skill.skill_note")));
         long id = previewedRequest("T-REVIEW");
         PrivacyExportPackage pkg = onlyPackage(id);
 
@@ -920,8 +924,12 @@ class PrivacyExportPackageServiceTest {
 
     private PrivacyRequestService requestService() {
         return new PrivacyRequestService(mock(PrivacyAccessGuard.class), oidc(),
-                new PrivacyDsarDecisions(approval, features, CLOCK), requestMapper, linkMapper, actionMapper,
+                new PrivacyDsarDecisions(settings(), features), requestMapper, linkMapper, actionMapper,
                 registry, new PrivacyDsarAudit(auditLog), nested(), CLOCK, actor::get);
+    }
+
+    private PrivacyDsarSettingSource settings() {
+        return new PrivacyDsarSettingSource.Property(features);
     }
 
     private PrivacyExportPackageService service(Clock clock) {
@@ -930,15 +938,12 @@ class PrivacyExportPackageServiceTest {
 
     private PrivacyExportPackageService service(Clock clock, FileStorageService storage) {
         @SuppressWarnings("unchecked")
-        ObjectProvider<PrivacyApprovalProperties> approvalProvider = mock(ObjectProvider.class);
-        when(approvalProvider.getIfAvailable()).thenAnswer(invocation -> approval);
-        @SuppressWarnings("unchecked")
         ObjectProvider<ThirdPartyRedactor.Rules> rulesProvider = mock(ObjectProvider.class);
         when(rulesProvider.getIfUnique()).thenAnswer(invocation -> rules.get());
         return new PrivacyExportPackageService(mock(PrivacyAccessGuard.class), oidc(),
-                new PrivacyDsarDecisions(approval, features, clock), requestMapper, linkMapper, actionMapper,
+                new PrivacyDsarDecisions(settings(), features), requestMapper, linkMapper, actionMapper,
                 packageMapper, new PrivacySearchService(registry, dataElementMapper), registry,
-                new ThirdPartyRedactor(approvalProvider, rulesProvider), storage, holdGate::get,
+                new ThirdPartyRedactor(rulesProvider, settings()), storage, holdGate::get,
                 new PrivacyDsarAudit(auditLog), nested(), clock, actor::get);
     }
 

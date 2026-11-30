@@ -116,15 +116,15 @@ class WorkCalendarConditionEvaluatorTest {
         assertThat(FeatureEnablementCatalog.isUnverifiableCode(checks.get(0).code())).isTrue();
     }
 
-    /** registry を通しても scope は目録の宣言どおり開放の時だけ: 申請では開放を妨げ、定期では閉鎖の根拠にしない（D-9）。 */
+    /** registry を通しても scope は目録の宣言どおり開放の時だけ: 開く操作では開放を妨げ、定期では閉鎖の根拠にしない（D-9）。 */
     @Test
-    void registryを通すと申請では開放を妨げ定期では閉鎖の根拠にならない() {
+    void registryを通すと開く操作では開放を妨げ定期では閉鎖の根拠にならない() {
         WorkCalendarMapper failing = mock(WorkCalendarMapper.class);
         when(failing.selectCompanyWideNotEndedBefore(any())).thenThrow(new IllegalStateException("db"));
         for (WorkCalendarConditionEvaluator candidate : List.of(evaluator, new WorkCalendarConditionEvaluator(failing))) {
             FeatureConditionRegistry registry = new FeatureConditionRegistry(FeatureEnablementCatalog.standard(),
                     List.of(candidate));
-            FeatureEvaluation request = registry.evaluate(Feature.NF02, context(FeatureEvaluationContext.Purpose.REQUEST));
+            FeatureEvaluation request = registry.evaluate(Feature.NF02, context(FeatureEvaluationContext.Purpose.OPEN));
             FeatureEvaluation periodic = registry.evaluate(Feature.NF02, context(FeatureEvaluationContext.Purpose.PERIODIC));
 
             assertThat(request.blocking()).extracting(FeatureConditionCheck::code)
@@ -148,7 +148,7 @@ class WorkCalendarConditionEvaluatorTest {
     }
 
     private FeatureConditionCheck single() {
-        List<FeatureConditionCheck> checks = evaluator.evaluate(Feature.NF02, context(FeatureEvaluationContext.Purpose.REQUEST));
+        List<FeatureConditionCheck> checks = evaluator.evaluate(Feature.NF02, context(FeatureEvaluationContext.Purpose.OPEN));
         assertThat(checks).hasSize(1);
         assertThat(evaluator.features()).isEqualTo(Set.of(Feature.NF02));
         return checks.get(0);

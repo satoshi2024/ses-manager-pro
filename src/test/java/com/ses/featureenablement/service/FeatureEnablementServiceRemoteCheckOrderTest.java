@@ -1,43 +1,50 @@
 package com.ses.featureenablement.service;
 
-import com.ses.common.exception.BusinessException;
 import com.ses.config.feature.Feature;
-import com.ses.entity.FeatureEnablementRequest;
 import com.ses.featureenablement.FeatureEnablementTestSnapshots;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConditionRegistry;
 import com.ses.featureenablement.condition.FeatureEvaluation;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
+import com.ses.featureenablement.condition.FeatureOpenFingerprint;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
+import com.ses.featureenablement.evaluation.FeatureEnablementEvaluationResults;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
-import com.ses.mapper.FeatureEnablementRequestMapper;
+import com.ses.featureenablement.state.FeatureEnablementSnapshotLoader;
+import com.ses.featureenablement.state.FeatureEnablementStateSource;
+import com.ses.featureenablement.state.FeatureEnablementTenant;
 import com.ses.mapper.FeatureEnablementStateMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * review rb-fe-c P2-6・P3-N4（design §4.2 の {@code remoteChecksAllowed}）: 申請と承認は、世代の行の lock（{@code write.begin}）の前に
- * 開放単位の外部への検査を新しくし（{@code registry.refreshRemote}）、lock の中の評価は {@code remoteChecksAllowed=false} で最後の結果を
- * 読む。段階 D の評価器（NF05 の truststore 等）も同じ順序に乗るため、順序そのものを固定する。
+ * review rb-fe-c P2-6・P3-N4（design §4.2 の {@code remoteChecksAllowed}）・ENT-FE-C1: 開く操作は、世代の行の lock
+ * （{@code write.begin}）の前に開放単位の外部への検査を新しくし（{@code registry.refreshRemote}）、lock の後に読み直した状態を、外部へ出ない
+ * 評価（{@code remoteChecksAllowed=false}）と開く遷移の目的（{@code Purpose.OPEN}）で評価する。順序そのものを固定する。「内容の確認」も
+ * 同じ目的と評価の仕方で、外部への検査は間隔を空ける。
  */
 class FeatureEnablementServiceRemoteCheckOrderTest {
 
@@ -48,66 +55,140 @@ class FeatureEnablementServiceRemoteCheckOrderTest {
     private final FeatureEnablementWriteSupport write = mock(FeatureEnablementWriteSupport.class);
     private final FeatureEnablementActorPolicy actorPolicy = mock(FeatureEnablementActorPolicy.class);
     private final FeatureConditionRegistry registry = mock(FeatureConditionRegistry.class);
-    private final FeatureEnablementRequestMapper requestMapper = mock(FeatureEnablementRequestMapper.class);
     private final FeatureEnablementWriteSupport.WriteContext context = mock(FeatureEnablementWriteSupport.WriteContext.class);
     private final FeatureEnablementActor admin = new FeatureEnablementActor(1L, "admin");
+    private final FeatureEnablementCatalog catalog = FeatureEnablementCatalog.standard();
+    private final FeatureEnablementSnapshot snapshot = FeatureEnablementTestSnapshots.builder(NOW).build();
+    /** 条件を満たさない評価で止める（順序だけを見る）。 */
+    private final FeatureEvaluation unsatisfied = new FeatureEvaluation(Feature.NF04, FeatureEvaluationContext.Purpose.OPEN,
+            List.of(FeatureConditionCheck.unsatisfied("fixture.unsatisfied", FeatureConditionCheck.Category.AUTO, false)),
+            NOW);
+    private final FeatureEnablementStateSource databaseSource = mock(FeatureEnablementStateSource.class);
     private FeatureEnablementServiceImpl service;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
-        service = new FeatureEnablementServiceImpl(write, actorPolicy, registry, FeatureEnablementCatalog.standard(),
-                requestMapper, mock(FeatureEnablementStateMapper.class), new FeatureEnablementProperties(),
-                mock(ObjectProvider.class));
+        service = new FeatureEnablementServiceImpl(write, actorPolicy, registry, catalog,
+                mock(FeatureEnablementStateMapper.class), databaseSource, new FeatureEnablementProperties());
+        when(databaseSource.database()).thenReturn(true);
         when(actorPolicy.requireActiveAdministrator(any())).thenReturn(admin);
         when(write.begin(any())).thenReturn(context);
         when(write.clock()).thenReturn(Clock.fixed(NOW, ZoneOffset.UTC));
-        FeatureEnablementSnapshot snapshot = FeatureEnablementTestSnapshots.builder(NOW).build();
         when(context.reread()).thenReturn(snapshot);
         when(context.snapshot()).thenReturn(snapshot);
         when(context.tenantId()).thenReturn("default");
         when(context.today()).thenReturn(TODAY);
         when(context.now()).thenReturn(NOW_LOCAL);
-        // 条件を満たさない評価で止める（順序だけを見る）
-        when(registry.evaluate(any(), any())).thenReturn(new FeatureEvaluation(Feature.NF04,
-                FeatureEvaluationContext.Purpose.REQUEST, List.of(FeatureConditionCheck.unsatisfied("fixture.unsatisfied",
-                FeatureConditionCheck.Category.AUTO, false)), NOW));
+        when(registry.evaluate(any(), any())).thenReturn(unsatisfied);
     }
 
     @Test
-    void 申請はlockの前に外部への検査を新しくしlockの中は外部へ出ない評価にする() {
-        BusinessException rejected = catchThrowableOfType(() -> service.requestOpen(Feature.NF04, null, admin),
-                BusinessException.class);
+    void 開く操作はlockの前に外部への検査を新しくしlockの中は読み直した状態を外部へ出ない評価にする() {
+        FeatureEnablementOpenResult result = service.open(Feature.NF04, new FeatureEnablementOpenCommand(-1,
+                FeatureOpenFingerprint.of(catalog, Feature.NF04, snapshot, unsatisfied), "順序の試験", true), admin);
 
-        assertThat(rejected.getMessageKey()).isEqualTo("error.featureEnablement.conditionsUnsatisfied");
-        InOrder order = inOrder(registry, write);
+        assertThat(result.outcome()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+        InOrder order = inOrder(registry, write, context);
         order.verify(registry).refreshRemote(Feature.NF04);
         order.verify(write).begin(any());
+        order.verify(write).lockStates(eq(context), any());
+        order.verify(context).reread();
         order.verify(registry).evaluate(eq(Feature.NF04), argThat(evaluation -> !evaluation.remoteChecksAllowed()
-                && evaluation.purpose() == FeatureEvaluationContext.Purpose.REQUEST));
+                && evaluation.purpose() == FeatureEvaluationContext.Purpose.OPEN && evaluation.snapshot() == snapshot));
+        order.verify(write).finish(context);
+        verify(write, never()).event(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
-    void 承認はlockの前に外部への検査を新しくしlockの中は外部へ出ない評価にする() {
-        FeatureEnablementRequest pending = new FeatureEnablementRequest();
-        pending.setId(10L);
-        pending.setTenantId("default");
-        pending.setRequestType(FeatureEnablementServiceImpl.REQUEST_TYPE_OPEN);
-        pending.setTargetKey(Feature.NF04.name());
-        pending.setStatus("PENDING");
-        pending.setVersion(0);
-        pending.setRequestedBy(2L);
-        pending.setExpiresAt(NOW_LOCAL.plusDays(7));
-        when(requestMapper.selectById(10L)).thenReturn(pending);
-        when(requestMapper.selectByIdForUpdate(10L)).thenReturn(pending);
+    void 版か指紋が違えば条件を見せずに内容の変化として返し行を書かない() {
+        String fingerprint = FeatureOpenFingerprint.of(catalog, Feature.NF04, snapshot, unsatisfied);
+        for (FeatureEnablementOpenCommand stale : List.of(
+                new FeatureEnablementOpenCommand(0, fingerprint, "版が違う", true),
+                new FeatureEnablementOpenCommand(-1, "0".repeat(64), "指紋が違う", true))) {
+            FeatureEnablementOpenResult result = service.open(Feature.NF04, stale, admin);
+            assertThat(result.outcome()).as(stale.reason()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
+            assertThat(result.failing()).isEmpty();
+            assertThat(result.reference()).as("拒んだ理由を log から追える番号").startsWith("corr-");
+        }
+        verify(write, never()).event(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(write, times(2)).finish(context);
+    }
 
-        FeatureEnablementApprovalResult result = service.approve(10L, 0, null, admin);
+    /** ENT-FE-C1b（P3-4）: property の源では、確認の応答を持っていても開かない（外部への検査も lock もしない）。 */
+    @Test
+    void propertyの源では開く操作を409にし外部への検査もlockもしない() {
+        when(databaseSource.database()).thenReturn(false);
+        com.ses.common.exception.BusinessException rejected = org.assertj.core.api.Assertions.catchThrowableOfType(
+                () -> service.open(Feature.NF04, new FeatureEnablementOpenCommand(-1, FeatureOpenFingerprint.of(catalog,
+                        Feature.NF04, snapshot, unsatisfied), "property の源", true), admin),
+                com.ses.common.exception.BusinessException.class);
+        assertThat(rejected.getCode()).isEqualTo(409);
+        assertThat(rejected.getMessageKey()).isEqualTo("error.featureEnablement.notDatabaseManaged");
+        verify(registry, never()).refreshRemote(any());
+        verify(write, never()).begin(any());
+    }
 
-        assertThat(result.outcome()).isEqualTo(FeatureEnablementApprovalResult.Outcome.CONDITIONS_UNSATISFIED);
-        InOrder order = inOrder(registry, write);
+    /** ENT-FE-C1b（P3-7）: 開いている開放単位の内容の確認（開く遷移の前提を含む評価）は、一覧に出す最後の結果にしない。 */
+    @Test
+    void 開ける状態でない時の内容の確認は一覧に出す最後の結果に記録しない() {
+        FeatureEnablementEvaluationResults results = new FeatureEnablementEvaluationResults();
+        FeatureEnablementSnapshotLoader loader = mock(FeatureEnablementSnapshotLoader.class);
+        FeatureEnablementOpenPreviewService previews = new FeatureEnablementOpenPreviewService(actorPolicy, registry, catalog,
+                loader, databaseSource, results, FeatureEnablementTenant.fixed("default"),
+                new FeatureEnablementProperties(), Clock.fixed(NOW, ZoneOffset.UTC));
+        when(loader.load("default")).thenReturn(FeatureEnablementTestSnapshots.builder(NOW).open(Feature.NF04).build());
+        assertThat(previews.preview(Feature.NF04, admin).openable()).isFalse();
+        assertThat(results.latest(Feature.NF04)).isEmpty();
+        when(loader.load("default")).thenReturn(snapshot);
+        assertThat(previews.preview(Feature.NF04, admin).openable()).isTrue();
+        assertThat(results.latest(Feature.NF04)).contains(unsatisfied);
+    }
+
+    @Test
+    void 内容の確認は外部への検査を間隔を空けて新しくし開く遷移の目的で外部へ出ない評価にする() {
+        AtomicReference<Instant> now = new AtomicReference<>(NOW);
+        Clock moving = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return Clock.fixed(now.get(), zone);
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
+        FeatureEnablementSnapshotLoader loader = mock(FeatureEnablementSnapshotLoader.class);
+        when(loader.load("default")).thenReturn(snapshot);
+        FeatureEnablementStateSource source = mock(FeatureEnablementStateSource.class);
+        when(source.database()).thenReturn(true);
+        FeatureEnablementOpenPreviewService previews = new FeatureEnablementOpenPreviewService(actorPolicy, registry, catalog,
+                loader, source, new FeatureEnablementEvaluationResults(), FeatureEnablementTenant.fixed("default"),
+                new FeatureEnablementProperties(), moving);
+
+        FeatureEnablementOpenPreviewService.Preview preview = previews.preview(Feature.NF04, admin);
+        assertThat(preview.version()).as("行の無い開放単位").isEqualTo(-1);
+        assertThat(preview.allowed()).isFalse();
+        assertThat(preview.operationFingerprint()).isEqualTo(
+                FeatureOpenFingerprint.of(catalog, Feature.NF04, snapshot, unsatisfied));
+        previews.preview(Feature.NF04, admin);
+        verify(registry, times(1)).refreshRemote(Feature.NF04);
+        now.set(NOW.plus(FeatureEnablementOpenPreviewService.REMOTE_REFRESH_INTERVAL));
+        previews.preview(Feature.NF04, admin);
+        verify(registry, times(2)).refreshRemote(Feature.NF04);
+        now.set(NOW.minus(Duration.ofHours(1)));
+        previews.preview(Feature.NF04, admin);
+        verify(registry, times(3)).refreshRemote(Feature.NF04);
+
+        InOrder order = inOrder(registry, loader);
         order.verify(registry).refreshRemote(Feature.NF04);
-        order.verify(write).begin(any());
+        order.verify(loader).load("default");
         order.verify(registry).evaluate(eq(Feature.NF04), argThat(evaluation -> !evaluation.remoteChecksAllowed()
-                && evaluation.purpose() == FeatureEvaluationContext.Purpose.APPROVAL));
+                && evaluation.purpose() == FeatureEvaluationContext.Purpose.OPEN));
     }
 }

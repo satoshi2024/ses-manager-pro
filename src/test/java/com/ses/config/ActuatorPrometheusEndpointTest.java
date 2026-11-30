@@ -13,6 +13,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -29,7 +30,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <ul>
  *   <li>スクレイパー成功パスは実 Authorization: Basic ヘッダー（{@code @WithMockUser} 禁止）</li>
  *   <li>誤パスワード → 401、未認証 → 401/403</li>
- *   <li>管理者 Basic → 200、営業/HR/要員 → 403</li>
+ *   <li>DB利用者（管理者・マネージャー・営業・HR）の Basic → 照合せず 401（ENT-AUTH-A）。session の管理者・マネージャーは
+ *       200、営業/HR/要員は 403</li>
  * </ul>
  */
 @SpringBootTest
@@ -116,28 +118,31 @@ class ActuatorPrometheusEndpointTest {
                         org.hamcrest.Matchers.is(403))));
     }
 
+    /** HTTP Basicはscraper口座だけ。DB利用者は正しいパスワードでもroleに依らず同じ401になる。 */
     @Test
-    void prometheus_管理者Basicで200() throws Exception {
-        MvcResult result = mockMvc.perform(get("/actuator/prometheus")
-                        .header("Authorization", basic("prom-admin", "admin123")))
-                .andExpect(status().isOk())
-                .andReturn();
-        assertThat(result.getResponse().getContentAsString())
-                .containsAnyOf("# HELP", "# TYPE", "jvm_");
+    void prometheus_DB利用者のBasicは正しいパスワードでもroleに依らず401() throws Exception {
+        for (String[] user : new String[][] {{"prom-admin", "admin123"}, {"prom-manager", "manager123"},
+                {"prom-sales", "sales123"}, {"prom-hr", "hr123"}}) {
+            for (String password : new String[] {user[1], "wrong-" + user[1]}) {
+                mockMvc.perform(get("/actuator/prometheus").header("Authorization", basic(user[0], password)))
+                        .andExpect(status().isUnauthorized());
+            }
+        }
     }
 
+    /** sessionの主体（Basicを伴わない要求）は業務chainのrole規則のまま。 */
     @Test
-    void prometheus_営業は403() throws Exception {
-        mockMvc.perform(get("/actuator/prometheus")
-                        .header("Authorization", basic("prom-sales", "sales123")))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void prometheus_HRは403() throws Exception {
-        mockMvc.perform(get("/actuator/prometheus")
-                        .header("Authorization", basic("prom-hr", "hr123")))
-                .andExpect(status().isForbidden());
+    void prometheus_sessionの管理者とマネージャーは200で営業とHRは403() throws Exception {
+        for (String[] user : new String[][] {{"prom-admin", "管理者"}, {"prom-manager", "マネージャー"}}) {
+            MvcResult result = mockMvc.perform(get("/actuator/prometheus").with(sessionOf(user[0], user[1])))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            assertThat(result.getResponse().getContentAsString()).containsAnyOf("# HELP", "# TYPE", "jvm_");
+        }
+        for (String[] user : new String[][] {{"prom-sales", "営業"}, {"prom-hr", "HR"}}) {
+            mockMvc.perform(get("/actuator/prometheus").with(sessionOf(user[0], user[1])))
+                    .andExpect(status().isForbidden());
+        }
     }
 
     @Test
@@ -149,13 +154,8 @@ class ActuatorPrometheusEndpointTest {
                 .andExpect(status().isForbidden());
     }
 
-    @Test
-    void prometheus_マネージャーBasicで200() throws Exception {
-        MvcResult result = mockMvc.perform(get("/actuator/prometheus")
-                        .header("Authorization", basic("prom-manager", "manager123")))
-                .andExpect(status().isOk())
-                .andReturn();
-        assertThat(result.getResponse().getContentAsString())
-                .containsAnyOf("# HELP", "# TYPE", "jvm_");
+    private RequestPostProcessor sessionOf(String username, String role) {
+        Long userId = jdbcTemplate.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class, username);
+        return authentication(TenantTestSecurity.authentication(userId, username, "default", role));
     }
 }

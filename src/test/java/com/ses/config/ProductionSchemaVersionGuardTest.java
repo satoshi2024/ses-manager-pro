@@ -86,18 +86,18 @@ class ProductionSchemaVersionGuardTest {
     @Test
     void 未適用のversionedがあれば起動しない() {
         ProductionSchemaVersionGuard.Result result = ProductionSchemaVersionGuard.evaluate(List.of(
-                entry("202", MigrationState.SUCCESS),
+                entry("204", MigrationState.SUCCESS),
                 entry("210", MigrationState.PENDING)));
 
         assertThat(result.ok()).isFalse();
         assertThat(result.problems()).anyMatch(problem -> problem.contains("未適用") && problem.contains("V210"));
-        assertThat(result.message()).contains("V210").contains("V202").contains("deploy-runbook.md");
+        assertThat(result.message()).contains("V210").contains("V204").contains("deploy-runbook.md");
     }
 
     @Test
     void 失敗したmigrationが残っていれば起動しない() {
         assertThat(ProductionSchemaVersionGuard.evaluate(List.of(
-                entry("202", MigrationState.SUCCESS),
+                entry("204", MigrationState.SUCCESS),
                 entry("210", MigrationState.FAILED))).problems())
                 .anyMatch(problem -> problem.contains("失敗") && problem.contains("V210"));
         // Repeatableの失敗（例: 初期管理者hashの検査）も止める
@@ -116,7 +116,7 @@ class ProductionSchemaVersionGuardTest {
         assertThat(future.appliedVersion()).isEqualTo("211");
 
         assertThat(ProductionSchemaVersionGuard.evaluate(List.of(
-                entry("202", MigrationState.MISSING_SUCCESS),
+                entry("204", MigrationState.MISSING_SUCCESS),
                 entry("210", MigrationState.SUCCESS))).ok()).isFalse();
     }
 

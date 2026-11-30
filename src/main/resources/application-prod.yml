@@ -30,10 +30,10 @@ external-account:
 
 integration:
   hub:
-    # 既定は両方向OFF・provider.mode=MOCK（現行DG-05は本番開放を禁止）。開放はinbound/outboundを別々に、
-    # 署名済みDG-05決定（DG-05-IN-*/DG-05-OUT-*）を画面の署名 NF05_DG05_IN・NF05_DG05_OUT として登録・確認し、二人の承認と再起動で
-    # 開く（enabled は起動の前に DB から決める。決定 ID・digest を環境から注入すると prod は起動しない。FE-D02・D05）。
-    # outboundはHTTPS・方向別承認・truststore・再開時隔離の全条件が必要。STUB/LOOPBACKは本番で常に拒否する。
+    # 既定は両方向OFF・provider.mode=MOCK。開くのは inbound/outbound を別々に、管理者1名が画面「機能の開放」で接続の内容（許可する
+    # 送信元・送信先・truststore 等）を確かめて行い、次の再起動で反映する（enabled は起動の前に DB から決める。旧い決定 ID・digest を
+    # 環境から注入すると prod は起動しない。D-11・D-12、ENT-FE-C2）。開いた時の接続の内容の指紋と今の設定が違えば自動で閉じる。
+    # outboundはHTTPS・送信先の一覧・truststore・再開時隔離の全条件が必要。STUB/LOOPBACKは本番で常に拒否する。
     public-api:
       enabled: false
       public-id-key: ${INTEGRATION_HUB_PUBLIC_ID_KEY:}
@@ -97,9 +97,13 @@ app:
       enabled: ${MFA_ENABLED:true}
       required-for-break-glass: ${MFA_REQUIRED_FOR_BREAK_GLASS:true}
       current-key-version: ${MFA_CURRENT_KEY_VERSION:v1}
-      keyring: {}
+      # 鍵の輪番の鍵（secret store から。application.yml と同じ。空は「無い」と同じ）
+      keyring:
+        v2: ${MFA_KEYRING_V2:}
+        v3: ${MFA_KEYRING_V3:}
       encryption-key: ${MFA_ENCRYPTION_KEY:}
     session:
+      # false は起動を拒否する（失効の照合が全て無くなるため。ProductionSecurityConfigurationValidator）
       enabled: ${PERSISTENT_SESSION_ENABLED:true}
       allow-untracked-sessions: ${ALLOW_UNTRACKED_SESSIONS:false}
       hash-key: ${SESSION_HASH_KEY:}
@@ -127,16 +131,17 @@ app:
     # prod 既定は mock 禁止。実 AP 配線まで none（FailClosedDigitalInvoiceProvider）。
     provider: ${DIGITAL_INVOICE_PROVIDER:none}
     webhook-hmac-secret: ${DIGITAL_INVOICE_WEBHOOK_HMAC_SECRET:}
-  # 機能の開放（feature-enablement-console design §3.1・FE-E02）。prod の開閉の源は DB（全 13 件の開放単位を画面「機能の開放」の申請と
-  # 二人の承認で開閉する）。prod では database 以外を起動時に拒否する（FE-A08）。総スイッチ FEATURE_ENABLEMENT_ALLOWED は緊急の閉鎖と
+  # 機能の開放（feature-enablement-console design §3.1・FE-E02）。prod の開閉の源は DB（全 13 件の開放単位を、管理者 1 名が画面
+  # 「機能の開放」で開閉する）。prod では database 以外を起動時に拒否する（FE-A08）。総スイッチ FEATURE_ENABLEMENT_ALLOWED は緊急の閉鎖と
   # PITR の後の最初の起動だけに使う（原文の true/false。既定 true）。
   feature-enablement:
     source: database
     allowed: ${FEATURE_ENABLEMENT_ALLOWED:true}
-  # 旧い機能スイッチと署名・設定へ移した承認値の拒否（FE-E01・FE-E02）。prod では全 13 件の開放単位のスイッチ（FEATURE_NF*_ENABLED・
+  # 旧い機能スイッチと、画面へ移したか廃止した値の拒否（FE-E01・FE-E02）。prod では全 13 件の開放単位のスイッチ（FEATURE_NF*_ENABLED・
   # PRIVACY_RETENTION_ENABLED・PRIVACY_DSAR_ENABLED・INTEGRATION_HUB_PUBLIC_API_ENABLED・INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED）と、
-  # 画面の署名・組・設定へ移した承認の値（FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF・IMPORT_ADMISSION_*・
+  # 画面の署名・組・設定へ移したか廃止した値（FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF・IMPORT_ADMISSION_*・
   # FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE・PRIVACY_APPROVAL_*・PRIVACY_DSAR_DUE_DAYS・PRIVACY_DSAR_PACKAGE_MAX_AGE・
+  # PRIVACY_DSAR_IDENTITY_RULE_REF・
   # INTEGRATION_HUB_(INBOUND|OUTBOUND)_(DECISION_ID|APPROVAL_DIGEST)）の placeholder を置かず、それらの旧い変数を設定すると値に依らず
   # 起動しない（FeatureEnablementProductionValidator）。NF05 の上の integration.hub.*.enabled は起動の前の DB 読取り
   # （IntegrationHubEnablementBootResolver）が上書きする。手順: .kiro/specs/production-launch/feature-switches.md

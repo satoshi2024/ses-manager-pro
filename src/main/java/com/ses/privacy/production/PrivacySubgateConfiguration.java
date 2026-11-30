@@ -14,10 +14,10 @@ import org.springframework.context.annotation.Configuration;
  * 評価のたびに読み、成否の変化を履歴と通知に出す。各条件は入口の gate と同じ判定を呼ぶ（写しを作らない）。
  *
  * <ul>
- *   <li>{@code HOLD_START}: D-05 と hold の前提（{@link PrivacyHoldDecisions#evaluate()}）、Journal の開放の条件の結果が appender
+ *   <li>{@code HOLD_START}: hold の設定の前提（{@link PrivacyHoldDecisions#evaluate()}）、Journal の開放の条件の結果が appender
  *       （{@link PrivacyHoldJournal#appendAvailability()}）。</li>
- *   <li>{@code REL}: {@link PrivacyHoldReleaseService#isOpen()}（D-03・D-05・trust の構造・anchor・verifier・失効状態）。</li>
- *   <li>{@code REG}: {@link PrivacyPolicyRegistrationService#isOpen()}（D-01・D-02・D-03・trust の構造・verifier・anchor）。</li>
+ *   <li>{@code REL}: {@link PrivacyHoldReleaseService#isOpen()}（trust の構造・anchor・verifier・失効状態）。</li>
+ *   <li>{@code REG}: {@link PrivacyPolicyRegistrationService#isOpen()}（trust の構造・verifier・anchor・失効状態）。</li>
  * </ul>
  * 部品が無い・例外なら不成立（閉）。
  */
