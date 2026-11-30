@@ -288,6 +288,68 @@ class EnterpriseAdminScreensJsTest {
                 """);
     }
 
+    /**
+     * ENT-UI-D（ENT-UI-C review の P3-2）: engine が error を答え続ける時は、要求をまたいで5件続いたところで止める。安全・感染の判定が出れば
+     * 数え直し、file の側の失敗は数えない。
+     */
+    @Test
+    void 隔離の画面は検査がエラーを答え続ける時に止める() throws Exception {
+        run("file-quarantine.js", """
+                const url = '/api/file-quarantine/rescan';
+                const reply = outcomes => {
+                    const request = find('POST', url);
+                    assert.deepStrictEqual(payload(request).ids.length, outcomes.length, 'chunk');
+                    respond(request, payload(request).ids.map((id, index) => ({id: id, outcome: outcomes[index]})));
+                };
+                fire('#rescanAll', 'click');
+                respond(find('GET', '/api/file-quarantine/targets'), {ids: Array.from({length: 30}, (_, i) => i + 1), remaining: 0});
+                reply(['SCAN_ERROR', 'SCAN_ERROR', 'SCAN_ERROR', 'SCAN_ERROR', 'CLEAN']);
+                reply(['SCAN_ERROR', 'SCAN_ERROR', 'SCAN_ERROR', 'UNAVAILABLE', 'SCAN_ERROR']);
+                assert.strictEqual(pending('POST', url).length, 1, 'four in a row: continues');
+                reply(['SCAN_ERROR', 'NOT_RUN', 'NOT_RUN', 'NOT_RUN', 'NOT_RUN']);
+                assert.strictEqual(pending('POST', url).length, 0, 'five in a row: stops');
+                const result = JSON.stringify(dialogs[dialogs.length - 1]);
+                assert.ok(result.includes('fileQuarantine.result.engineUnavailable'), result);
+                assert.ok(result.includes('fileQuarantine.outcome.scanError: 9'), result);
+                assert.ok(result.includes('fileQuarantine.progress.text[11|30]'), result);
+                """);
+    }
+
+    /** 画面と server が止める件数は同じ（server は1回の要求の中、画面は要求をまたいで数える）。 */
+    @Test
+    void 検査のエラーで止める件数は画面とserverで同じ() throws Exception {
+        String script = Files.readString(MODULES.resolve("file-quarantine.js"), StandardCharsets.UTF_8);
+        String service = Files.readString(Path.of("src/main/java/com/ses/service/FileQuarantineService.java"), StandardCharsets.UTF_8);
+        assertTrue(script.contains("MAX_CONSECUTIVE_SCAN_ERRORS = 5;"), "画面");
+        assertTrue(service.contains("int MAX_CONSECUTIVE_SCAN_ERRORS = 5;"), "server");
+    }
+
+    /**
+     * ENT-UI-D（ENT-UI-C review の P3-3）: 確認を求める 409 では、共通の処理（common.js の ajaxSetup）の赤い toast を出さない（確認の dialog
+     * だけを出す）。確認と関係のない 409 は従来どおり出す。
+     */
+    @Test
+    void 確認を求める応答では赤いtoastを出さない() throws Exception {
+        run("organization.js", """
+                respond(find('GET', '/api/organizations'), []);
+                window.openOrganizationModal();
+                window.saveOrganization();
+                answer = false;
+                reject(find('POST', '/api/organizations'), 409, {code: 409, message: '確認してください', data: {
+                    confirmationRequired: true, legalEntityId: 2, currentLegalEntityIds: [1]}});
+                assert.strictEqual(dialogs.length, 1, 'dialog');
+                assert.deepStrictEqual(toasts, [], 'no red toast before the confirmation');
+                window.saveOrganization();
+                reject(find('POST', '/api/organizations'), 409, {code: 409, message: '版の競合', data: null});
+                assert.ok(toasts.includes('error:版の競合'), 'plain conflict: ' + toasts);
+                const shown = toasts.length;
+                window.saveOrganization();
+                reject(find('POST', '/api/organizations'), 400, {code: 400, message: '入力の誤り',
+                    data: {confirmationRequired: true}});
+                assert.ok(toasts.slice(shown).includes('error:入力の誤り'), 'only a conflict asks for confirmation: ' + toasts);
+                """);
+    }
+
     /** P3-1: 数えられない理由が分かっている時は「0 名」ではなく理由を出す。 */
     @Test
     void 割当ての画面は人数を数えられない理由を示す() throws Exception {
@@ -316,7 +378,8 @@ class EnterpriseAdminScreensJsTest {
         Files.writeString(script, HARNESS + "\n" + scenario, StandardCharsets.UTF_8);
         Path output = temp.resolve("output.txt");
         Process process = new ProcessBuilder("node", script.toString(),
-                MODULES.resolve(module).toAbsolutePath().toString())
+                MODULES.resolve(module).toAbsolutePath().toString(),
+                MODULES.resolveSibling("common.js").toAbsolutePath().toString())
                 .redirectErrorStream(true).redirectOutput(output.toFile()).start();
         assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Node.js が終わりません");
         assertEquals(0, process.exitValue(), () -> read(output));
@@ -392,6 +455,14 @@ class EnterpriseAdminScreensJsTest {
                 return chain;
             };
             $.get = (url, data) => $.ajax({url: url, data: data, method: 'GET'});
+            let ajaxDefaults = {};
+            $.ajaxSetup = options => { ajaxDefaults = options; };
+            /** 実物の common.js の ajaxSetup の complete（jQuery は fail の後に、要求の設定を this にして呼ぶ）。 */
+            function complete(request, status, json) {
+                const xhr = {status: status, responseJSON: json, responseText: JSON.stringify(json || {}),
+                    getResponseHeader: name => name === 'Content-Type' ? 'application/json' : null};
+                ajaxDefaults.complete.call(request.options, xhr, status < 400 ? 'success' : 'error');
+            }
             $.extend = (...parts) => Object.assign(...parts);
             function pending(method, url) {
                 return requests.filter(r => !r.settled && (r.options.method || 'GET') === method && r.options.url === url);
@@ -407,11 +478,13 @@ class EnterpriseAdminScreensJsTest {
                 request.settled = true;
                 request.done.forEach(fn => fn({code: 200, data: data}));
                 request.always.forEach(fn => fn());
+                complete(request, 200, {code: 200, data: data});
             }
             function reject(request, status, json) {
                 request.settled = true;
                 request.fail.forEach(fn => fn({status: status, responseJSON: json}));
                 request.always.forEach(fn => fn());
+                complete(request, status, json);
             }
             function fire(selector, event, target, argument) {
                 const handlers = node(selector).handlers.filter(handler => handler.event === event);
@@ -462,6 +535,11 @@ class EnterpriseAdminScreensJsTest {
             function rowsOf(date, type, minutes, name) {
                 lists['#workCalendarDaysBody tr[data-date]'] = [dayRowOf(date, type, minutes, name)];
             }
+            const common = require('fs').readFileSync(process.argv[3], 'utf8').replace(/\\r\\n/g, '\\n');
+            const setup = common.match(/\\n    \\$\\.ajaxSetup\\(\\{\\n[\\s\\S]*?\\n    \\}\\);\\n/);
+            assert.ok(setup, 'ajaxSetup of common.js');
+            eval(setup[0]);
+            assert.strictEqual(typeof ajaxDefaults.complete, 'function', 'complete of ajaxSetup');
             eval(require('fs').readFileSync(process.argv[2], 'utf8'));
             """;
 }
