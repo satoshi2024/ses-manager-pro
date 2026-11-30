@@ -86,9 +86,10 @@ class CloudFormationDatabaseTest {
     void 条件の1つ1つに対応するtemplateの値がある() {
         Set<String> covered = new TreeSet<>();
         WRONG.forEach((name, value) -> covered.addAll(failed(server(changed(parameters(), name, value)))));
-        // parameter group では決められない物: 版（EngineVersion）、表の名前の大文字小文字（作る時の既定 0）、書込み可、schema（手順の SQL）
+        // parameter group では決められない物: 版（EngineVersion）、表の名前の大文字小文字（作る時の既定 0）、書込み可、schema（手順の SQL）、
+        // 別の製品の server（pxc_strict_mode。RDS for MySQL には無い変数。移行用の image が問うようになる前は、入れても何も変わらない）
         Map<String, String> facts = Map.of("version", "8.0.36", "lower_case_table_names", "1", "read_only", "1", "super_read_only", "1",
-                "schema_character_set", "utf8mb3", "init_connect", "SET sql_mode=''", "session_sql_mode", "");
+                "schema_character_set", "utf8mb3", "init_connect", "SET sql_mode=''", "session_sql_mode", "", "pxc_strict_mode", "ENFORCING");
         facts.forEach((name, value) -> covered.addAll(failed(changed(server(parameters()), name, value))));
 
         assertThat(covered).containsExactlyInAnyOrderElementsOf(new TreeSet<>(ServerConditions.application(server(parameters())).stream()
