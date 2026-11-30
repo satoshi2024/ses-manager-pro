@@ -328,6 +328,33 @@
                     <baselineDescription>手動SQL(001-009)適用済みベースライン</baselineDescription>
                 </configuration>
             </plugin>
+            <!-- Flyway の設定の原本（ops/flyway/*.conf。下の専用 job の profile が読む file）を、移行用の image（com.ses.migrator）が
+                 読む resource（migrator/flyway/）へそのまま複写する。原本は1つで、複写は filter しない（FlywayJobTest が一致を確かめる）。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>copy-migrator-flyway-conf</id>
+                        <phase>process-resources</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.outputDirectory}/migrator/flyway</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/ops/flyway</directory>
+                                    <includes>
+                                        <include>*.conf</include>
+                                    </includes>
+                                    <filtering>false</filtering>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <!-- JaCoCo Code Coverage Plugin -->
             <plugin>
                 <groupId>org.jacoco</groupId>

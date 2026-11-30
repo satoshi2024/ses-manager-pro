@@ -1,0 +1,304 @@
+# DB の作成・更新（移行用の image）
+
+製品の DB を作り、更新し、正しく作られたことを確かめるための image です。source code・build の道具・DB の client は要りません。
+app と同じ製品の JAR を使い、AWS では ECS の one-off task（1回だけ動く task）として実行します。**app は DB の表を作らず、変えません**。
+app の起動の時に「DB が製品の版と一致しない」と出た時も、この image の `migrate` を実行します。
+
+1回の実行は「条件の検査（読取りだけ）→ DB の変更 → 事後の確認」の順に進みます。検査に1つでも不合格があれば、DB を変えずに終わります。
+
+> **schema を削除してよいのは、証拠の `recovery.recreateSchema` が `true` の時だけです**（失敗した初回の作成で、業務の data が無いと
+> 分かった時だけ `true` になります）。それ以外では、失敗しても schema を削除しないでください。**`recovery.rerunAsIs` が `false` の時は、同じ命令を
+> もう一度実行しないでください**（6 章）。証拠の最後の行が無い時・どうすればよいか分からない時は、**まず `verify` を実行して**状態を確かめます
+> （合格した時に作業の印を消すほかは、DB を変えません）。
+
+## 1. 命令
+
+接続先を間違えないために、どの命令にも `--expect-host=<接続するつもりの DB の host>` と `--expect-schema=<schema>` が必要です。task definition の
+接続の設定と違えば、接続しません。**値は task definition から写さず、実行する人が AWS の画面などで確かめた値を書きます**（丸ごと貼り間違えた時に
+気付けるように）。port が 3306 でなければ `host:port` と書きます。下の表では省きます。
+
+| 命令 | すること |
+|---|---|
+| `help` | 使い方を表示する |
+| `migrate --mode=fresh` | 空の schema に DB を作り、事後の確認を行う（初回だけ） |
+| `migrate --mode=upgrade --from-version=<今の DB の版>` | 動いていた DB を、この製品の版へ更新し、事後の確認を行う |
+| `verify --mode=fresh` | 事後の確認だけを行う（初回の作成の直後、app を起動する前） |
+| `verify --mode=upgrade` | 事後の確認だけを行う（app を使い始めた後。app が動いていても実行できる） |
+| `journal migrate --mode=fresh` ＋下の2つ | 保全の記録の DB を作り、事後の確認を行う |
+| `journal migrate --mode=upgrade --from-version=<今の版>` ＋下の2つ | 保全の記録の DB を更新し、事後の確認を行う（7 章の準備が要る） |
+| `journal verify --mode=fresh` ＋下の2つ | 保全の記録の DB の事後の確認だけを行う（記録を始める前。始めた後は `--mode=upgrade`） |
+
+- `journal` の命令には `--app-db-host=<業務の DB の host>` と `--app-server-uuid=<業務の DB の server_uuid>` も必要です。
+- 引数は `--名前=値` の形だけです。知らない引数・重複・余分な語があれば何もしません。事後の確認を省く引数はありません。
+- `--app-user=<app 用の DB の利用者>` を `migrate`・`verify` に足すと、その利用者で login できることと権限を、変更の前と後に確かめます
+  （環境変数 `APP_DB_PASSWORD` が必要です）。
+- `--from-version` と `server_uuid` は、前の実行の証拠（5 章）の `schema.latestVersion` と `server.serverUuid` の値です。**証拠と違う値を、
+  通るように書き換えて続けないでください**。
+
+## 2. 準備
+
+### 2.1 DB（RDS for MySQL 8.4）
+
+DB parameter group（family `mysql8.4`）に次を設定し、DB instance に関連付けて再起動します。検査で値を確かめます。
+
+| parameter | 値 | 理由 |
+|---|---|---|
+| `time_zone` | `Asia/Tokyo` | 業務の時刻。snapshot から戻した直後は UTC に戻ることがある |
+| `log_bin_trust_function_creators` | `1` | 専用の利用者で trigger を作る |
+| `binlog_format` | `ROW` | 変更の記録を行の単位で残す |
+| `sql_mode` | `ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,NO_ZERO_DATE,NO_ZERO_IN_DATE,ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES` | MySQL 8.4 の既定の全て。明示して設定する |
+| `character_set_server` | `utf8mb4` | 文字集合 |
+| `collation_server` | `utf8mb4_unicode_ci` | 照合順序（MySQL 8.4 の既定の `utf8mb4_0900_ai_ci` でもよい） |
+| `require_secure_transport` | `1` | 暗号化していない接続を受け付けない |
+| `innodb_print_all_deadlocks` | `1` | 行の待合いの行き詰まりを error log に残す（原因の調査に使う） |
+| `wait_timeout` | `28800` 以上 | 変更の間や lock を待つ間に、使われていない接続が切られるのを防ぐ |
+| `sql_require_primary_key` | `0` | 作業用の一時的な表に primary key が無い |
+| `init_connect` | 空 | 接続のたびに設定を変えない |
+| `general_log` | `0` | 有効にすると、初期管理者の password の hash が log に残る |
+| `lower_case_table_names` | `0` | DB instance を作る時だけ決められる |
+
+**初期管理者の password の hash が DB の log に残る経路は、`general_log` のほかにもあります。** 作業の間は、次を確かめてください（検査は
+`slow_query_log` と `long_query_time` の値を記録するだけで、合否にしません）。
+
+- slow query log: `long_query_time` を `0` にしない（全ての SQL が残る）。残す先の log group の閲覧を管理者に限る。
+- 監査の plugin（`MARIADB_AUDIT_PLUGIN`）・Database Activity Streams: SQL の文を残す設定なら、作業の間だけ `QUERY` を外すか、残す先の閲覧を
+  管理者に限る。
+
+schema と利用者は、DB の管理者（master）で作ります。RDS の初期 database の機能では作りません（文字集合が違うため）。
+
+```sql
+CREATE DATABASE ses_manager_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- DB の変更に使う利用者（この image だけが使う）。作った trigger の所有者になるため、削除・作り直し・改名をしない
+CREATE USER 'ses_migrator'@'%' IDENTIFIED BY '<12 文字以上の、無作為に生成した値>' REQUIRE SSL;
+GRANT CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES,
+  CREATE ROUTINE, ALTER ROUTINE, EXECUTE, TRIGGER ON ses_manager_db.* TO 'ses_migrator'@'%';
+
+-- app が使う利用者（DB を変更する権限を渡さない）
+CREATE USER 'ses_app'@'%' IDENTIFIED BY '<12 文字以上の、無作為に生成した値>' REQUIRE SSL;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'%';
+```
+
+`ses_migrator` の権限が上の 14 とちょうど同じでなければ実行できません（多くても少なくても拒みます）。直す時は `GRANT` と `REVOKE` を使い、
+**利用者を削除・作り直し・改名しないでください**（trigger の所有者がいなくなり、業務の書込みが失敗します）。master の利用者・role の付いた
+利用者・DB 全体への権限を持つ利用者も拒みます。
+
+この権限では event（保全の記録の DB では trigger・routine・event）が見えません。検査は「確かめていない」と記録するので、DB の管理者の接続で
+`information_schema` の `events`（`triggers`・`routines`）を見て、無いことを確かめてください。
+
+### 2.2 task definition
+
+雛形は `infra/ecs/task-definition.migrator.json` です。app とは別の family・別の executionRole・別の secret にします。
+
+- image は digest で指定します。entryPoint は変えません。**command は `help` のまま登録し**、実行の時に上書きします（接続するつもりの DB を
+  task definition に書くと、丸ごと貼り間違えた時に気付けません）。
+- `stopTimeout` は 120（上限）、書込みのできる path は `/tmp` だけ、port・health check・EFS は使いません。
+- log の `mode` は `non-blocking`、`max-buffer-size` は `25m` です（log の基盤が遅くても、DB の変更を待たせないため）。
+- 登録の前に、値の誤りを確かめられます。
+  `pwsh infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Actual -TaskDefinitionPath <登録する JSON> -AppExecutionRoleArn <app の executionRole の ARN>`
+  （保全の記録の DB 用は `-Purpose Journal` を足します）
+
+### 2.3 環境変数
+
+| 名前 | 置き場所 | 内容 |
+|---|---|---|
+| `FLYWAY_URL` | environment | `jdbc:mysql://<host>:3306/<schema>?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo`（下の注意） |
+| `FLYWAY_USER` | secrets | DB の変更に使う利用者（2.1 の `ses_migrator`） |
+| `FLYWAY_PASSWORD` | secrets | 上の利用者の password（12 文字以上） |
+| `ADMIN_INITIAL_PASSWORD` | secrets | 初期管理者 `admin` の最初の password の平文（下の注意） |
+| `FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH` | secrets | 上の代わりに BCrypt の hash を渡す場合だけ。**両方は渡せません** |
+| `APP_DB_PASSWORD` | secrets | `--app-user` を使う時だけ。その利用者の password（12 文字以上） |
+| `SES_MIGRATOR_IMAGE_DIGEST` | environment | 任意。実行した image の digest（`sha256:` と 64 桁）。証拠に写すだけで、image の中からは確かめられません |
+
+これ以外の `FLYWAY_` で始まる名前、`SPRING_`・`LOADER_`・`LOGGING_`・`LOGBACK_` で始まる名前、`JAVA_TOOL_OPTIONS`・`JDK_JAVA_OPTIONS`・
+`_JAVA_OPTIONS`・`CLASSPATH`・`EXPECTED_DB_HOST`・`EXPECTED_SCHEMA` が1つでもあれば実行しません。`journal` の命令では、初期管理者と app の
+password も渡せません。
+
+- **接続**: 通信の暗号化と接続先の証明書の検証（`sslMode=VERIFY_IDENTITY`）は必須で、弱くする設定はありません。DB の証明書の認証局が
+  image の既定の信頼の一覧に無い時は、`trustCertificateKeyStoreUrl=file:/…`・`trustCertificateKeyStoreType=PKCS12`・
+  `trustCertificateKeyStorePassword=…` を `FLYWAY_URL` に足します。**この password は秘密として扱いません**（認証局の証明書だけを入れた
+  file にし、秘密鍵を入れない）。他に使えるのは `serverTimezone`・`connectionTimeZone`（`Asia/Tokyo` だけ）、`useUnicode`、
+  `characterEncoding`、`connectTimeout`、`tcpKeepAlive` だけです。host は1つで、URL に利用者名・password・`#`・`%`・`+` は書けません。
+- **初期管理者の password**: `--mode=fresh` では、平文か hash のどちらか一方が必要です。平文は Secrets Manager で無作為に生成し
+  （12 文字以上・72 byte 以下・半角の英字と数字を含む・空白なし）、task の中で hash にします。広く知られた語を含む値は使えません。
+  初期管理者は最初の login で password の変更を求められます。`--mode=upgrade` では渡さなくてかまいません（初期管理者の設定が済んで
+  いることを DB で確かめ、済んでいなければ終了 code 4 で拒みます。更新の前後で初期管理者の password が変わっていないことも確かめます）。
+
+## 3. 実行（one-off task）
+
+### 3.1 初回の作成
+
+1. DB の snapshot を取れること（自動 backup の保存期間が 1 日以上）を確かめる。
+2. app の ECS service の task 数が 0 であることを確かめる。
+3. task を実行する。
+
+```bash
+aws ecs run-task --cluster <cluster> --launch-type FARGATE --task-definition ses-manager-migrator-prod:<revision> \
+  --network-configuration 'awsvpcConfiguration={subnets=[<private subnet>],securityGroups=[<DB へ出られる security group>],assignPublicIp=DISABLED}' \
+  --overrides '{"containerOverrides":[{"name":"ses-migrator","command":["migrate","--mode=fresh","--expect-host=<DB の host>","--expect-schema=ses_manager_db"]}]}'
+aws ecs wait tasks-stopped --cluster <cluster> --tasks <task の ARN>
+aws ecs describe-tasks --cluster <cluster> --tasks <task の ARN> --query 'tasks[0].containers[0].[exitCode,reason]'
+```
+
+   上書きするのは `command` だけです。**`environment` を上書きしないでください**（接続先が、確かめた task definition と変わります）。
+4. 終了 code が 0 であることと、log の証拠（5 章）を確かめ、保存する。
+5. **成功したら、すぐに DB の snapshot を手で取る**（作業の間に一時的な表を使うため、ある時点への復元は次の snapshot から後だけを使います）。
+6. app の ECS service を起動する。
+
+### 3.2 更新
+
+1. app の ECS service の task 数を 0 にし、全ての task が止まるのを待つ。
+2. **DB の snapshot を手で取る**（失敗した時に戻す先。uploads も同じ時点のものを取る）。
+3. `"command":["migrate","--mode=upgrade","--from-version=<今の DB の版>","--expect-host=…","--expect-schema=…"]` で実行する。
+4. 終了 code が 0 であることと証拠を確かめ、もう一度 snapshot を取ってから、新しい版の app を起動する。
+
+**作業の間、適用の記録の表（`flyway_schema_history`）を transaction の中で読まないでください**（進み具合は log で見ます。読んだままの接続があると、
+作業の印を書けずに止まります。始める前なら終了 code 5 で何も変えず、終わりなら終了 code 7 で「全て適用済み・印だけ未更新」と出ます）。
+
+app が止まっていることは、DB の中の instance の記録で確かめます（検査の時と、変更を始める直前の 2 回）。異常に止まった task の記録が残っている
+時は、最後の生存の記録から 300 秒を待ってから実行し直してください。
+
+### 3.3 実行中の task を止めない
+
+DB の変更（表の追加など）は取り消せません。1つの変更の途中で process を切ると、途中までの変更が残ります。
+
+- task の停止（SIGTERM）を受けたら、**実行中の1つの変更が終わるのを待ち、次の変更を始めずに止めます**（終了 code 6 と証拠）。変更を始める前なら
+  変更せずに終わり、全ての変更が終わった後なら事後の確認まで行います。止めた後は 6 章に従います。**変更の境目で止まった更新も、続きから再開
+  できず、snapshot から戻します**（境目で止まったことを後から確かめられないため。分かった上でそうしています）。
+- ECS は停止の指示から `stopTimeout`（Fargate の上限は 120 秒）の後に強制終了します。1つの変更がそれより長ければ途中で切れます（終了 code 137、
+  証拠の最後の行が出ない）。全ての変更が終わった後も、作業の印の更新・事後の確認・印を消すまでに 120 秒を越えることがあります（他の接続を待つ時。
+  その時に強制終了しても、`verify` で続けられます）。**`migrate` の実行中に task を止めず、deploy や cluster の作業と重ねないでください**。
+- 強制終了した時は、**まず `verify` を実行して状態を確かめ**、その `recovery.next` に従います（6 章）。変更の途中なら、DB に残った作業の印が、
+  次の `migrate`・製品の app の起動・別の手段での DB の更新を止めます。
+- 2 つの task を同時に実行しないでください。後の task は、検査か、lock を取った後の読み直しで拒まれ（終了 code 3 か 5）、先の task の続きを
+  行うことはありません。その時に、動いている task の schema を削除しないでください。先の task の結果を確かめます。
+
+## 4. 終了 code と対処
+
+| code | 意味 | 対処 |
+|---|---|---|
+| 0 | 成功 | 証拠を保存し、snapshot を取る |
+| 2 | 引数または環境変数の誤り | 表示された名前を直す。DB は変えていない |
+| 3 | 対象の DB・DB の利用者・DB の設定が条件に合わない | DB は変えていない。**証拠の `recovery.next` に従う**。設定・権限・app の停止の不合格は「直し方」のとおりに直す。「作成済み」「前の更新が終わっていない」「確認が合格していない」と出た時は、その案内だけに従う |
+| 4 | 初期管理者の password の指定が使えない | どちらか一方だけを渡しているか、長さ・文字・広く知られた語を確かめる。DB は変えていない |
+| 5 | 別の作業が DB の変更を止めている | backup か別の DB の変更が終わるのを待ち、その結果を確かめる（「適用の記録の表を他の接続が使っている」と出た時は、その接続を終わらせる）。schema を削除しない |
+| 6 | DB の変更が完了しなかった | 6 章。証拠の `recovery` に、次の行動が出る。そのまま再実行しない |
+| 7 | 事後の確認が期待と違う | app を起動しない。証拠の `recovery.next` に従う。設定・権限の不合格は直して `verify` を実行し直し（`--mode` は下）、それ以外は証拠を製品の提供元へ送る |
+| 8 | DB へ接続できない、または通信の暗号化の検証に失敗した | DB の起動・host・port・security group・利用者と password・証明書の認証局を確かめる。DB は変えていない |
+
+`verify` の `--mode`: 初回の作成の後で、app をまだ起動していなければ `fresh`、それ以外（更新の後・app を起動した後）は `upgrade` です。合わない形では
+合格しません（どちらを使うかが `recovery.next` に出ます）。
+
+これ以外の code（1・137・139・143 など）は、task が起動できなかったか強制終了しました。ECS の停止の理由と log を確かめ、証拠の最後の行が
+無ければ 6 章の「強制終了」として扱います。code が 0・3・7 なのに最後の行が無い時は、log の行だけが失われています。強制終了とは扱わず、`verify` で
+状態を確かめます（合格すれば、そのまま進めます）。
+
+log に `errorCode=BACKUP_DDL_FREEZE_LOST` の WARN が出た時は、作業の途中で DB の変更の lock が失われた可能性があります（作業の結果は終了 code の
+とおりです）。**この作業の間に取られた backup・snapshot を復元に使わず、作業の後に取り直してください**。DB の接続を途中で切る中継が無いことも
+確かめます。
+
+## 5. 証拠（log の行）
+
+- 検査は、1項目ごとに `SES_MIGRATOR_CHECK ` と1行の JSON が出ます。
+- 最後の1行に、結果のまとめが `SES_MIGRATOR_RESULT ` と1行の JSON で出ます（成功でも失敗でも）。
+
+どちらの行も保存してください。password・hash・接続の利用者名・URL は入っていません。log は INFO だけで、環境変数などで詳しくすることはできません。
+
+検査の行（`SES_MIGRATOR_CHECK`）の項目:
+
+| 項目 | 内容 |
+|---|---|
+| `phase` | before = 変更の前、after = 事後 |
+| `group`・`title` | 何を確かめたか |
+| `ok` | true = 合格、false = 不合格、null = 記録だけ（**合格ではない**。権限が無く確かめていない物を含む） |
+| `observed` | 実測 |
+| `fix` | 不合格の直し方 |
+
+まとめの行（`SES_MIGRATOR_RESULT`）の項目:
+
+| 項目 | 内容 |
+|---|---|
+| `command`・`mode`・`exitCode`・`result`・`meaning`・`message` | 命令と結果 |
+| `product.version`・`product.commit`・`product.jarSha256` | 製品の版と、実行した JAR の SHA-256（納品の一覧の値と照合できる） |
+| `product.releaseArtifact` | 納品された製品の JAR か |
+| `image.digest` | 環境変数で渡した時だけ。`verified: false`（image の中からは確かめられない値） |
+| `startedAt`・`finishedAt` | 開始と終了（日本時間） |
+| `server.version`・`server.serverUuid`・`server.hostname`・`server.timeZone` | 接続した DB |
+| `schema.latestVersion` | DB の最新の版。次の更新の `--from-version` に使う |
+| `schema.appliedVersioned`・`schema.appliedRepeatable` | この実行で適用した変更の件数（版のある変更・繰返しの変更）。読めなければ空 |
+| `schema.totalVersioned`・`schema.failedRecords` | 適用済みの変更の件数と、失敗の記録の件数 |
+| `schema.tables`・`schema.views`・`schema.triggers`・`schema.routines` | 事後の確認の時の件数（見る権限の無い物は出さない） |
+| `schema.journalBefore`・`schema.journalAfter` | 保全の記録の DB の更新の、前と失敗の後の記録の数（空は読めなかった） |
+| `checks` | 検査の件数（`total`・`passed`・`failed`・`recorded`）と、不合格の題名 |
+| `recovery` | 失敗した時だけ（下の表） |
+
+`recovery` の項目（意味は終了 code によらず同じ）:
+
+| 項目 | 内容 |
+|---|---|
+| `changedByThisRun` | この実行で DB を変えたか。`false` = 変えていない、`true` = 変えた、**空（null）= 確かめられない。`true` と同じに扱う** |
+| `recreateSchema` | `true` の時だけ、schema を削除して空で作り直す |
+| `rerunAsIs` | `true` の時だけ、理由を直した後に、作り直しも復元もせず、同じ命令を同じ引数で実行してよい |
+| `next` | 次にすること（これだけに従う） |
+| `startedMigrations`・`failedScript`・`failedLine` | この実行で始めた変更の数と、失敗した変更 |
+
+## 6. 失敗した時の判断
+
+証拠の `recovery.next` に従います。記録の表（`flyway_schema_history`）とその comment を手で直さないでください。
+
+- **`changedByThisRun` が `false` で `rerunAsIs` が `true`**: DB は変わっていません。理由を直して、同じ命令を実行し直します。
+- **`changedByThisRun` が `false` で `rerunAsIs` が `false`**: DB は変わっていませんが、同じ命令を実行してはいけません。`next` に従います
+  （作成済みの DB に `fresh` を実行した、前の更新が終わっていない、別の作業が動いている、など）。
+- **`changedByThisRun` が `true` か空（null）**: 変わっています（空は、変わったかどうかを確かめられません）。**そのまま再実行しないでください**。
+  - 初回の作成で `recreateSchema` が `true`: 業務の data はまだ無いので、schema を削除し、2.1 の `CREATE DATABASE` と同じ文字集合・照合順序で
+    空で作り直します（利用者はそのまま）。原因を直してから `--mode=fresh` を実行します。
+  - 更新: 作業の前に取った snapshot から戻し（uploads も同じ時点に揃える）、前の版の app を起動します。証拠の行を製品の提供元へ送ってください。
+    **戻すまで、新しい版の app も前の版の app も起動しません**（起動して data が増えると、戻せなくなります）。
+- **`migrate` の終了 code 7**: DB の変更は終わっています。snapshot から戻さず、schema も削除しません。不合格の項目を直して、変更に使った版の image で
+  `verify` を合格させます。合格するまで app を起動しません。どうしても合格しない時は証拠を製品の提供元へ送り、直した変更を持つ新しい版の image を
+  受け取って、**このまま `migrate --mode=upgrade` で更新します**（app を止め、先に snapshot を取ります。作り直しも復元も要りません。更新の後の確認が、
+  全体を確かめます。初回の確認が合格していなければ、初回の確認も行います）。**同じ版の image の更新で、確認を飛ばすことはできません**（終了 code 3）。
+- **強制終了（証拠の最後の行が無い）**: **まず、同じ image で `verify` を実行します**（`--mode` は 4 章）。
+  - 合格: DB の変更は全て終わっていて、作業の印も消えました。作り直しも復元も要りません。
+  - 終了 code 7: `recovery.next` に従います。変更の途中なら、初回の作成は作り直し、更新は snapshot から戻します。更新で、残りが繰返しの変更と確認だけ
+    なら、**同じ image・同じ環境変数で、もう一度 `migrate --mode=upgrade` を実行して続けます**（戻すより安全な時だけ、そう案内します）。変更が始まって
+    いなければ（途中で切れた跡が無ければ）、更新の手順（3.2。先に snapshot）で `migrate` を実行します。
+  - 終了 code 5: まだ別の task が動いています。終わるのを待ちます。
+- 変更の途中で終わった DB は、**`next` が案内した時だけ、案内された命令と `--from-version` の値で**続けます。自分で値を変えて続けることはできません。
+  `migrate` の証拠と、後から実行した `verify` の案内が違う時は、**`verify` に従います**（`verify` は、その時の状態を読み直しています）。新しい版の app
+  も、前の版の app も起動しません（起動の時に「DB の更新が途中で終わっている」と出て止まります）。
+- **「作業用の procedure が残っていない」が不合格の時**: 続きの実行で片付きます。片付かない時（続きの実行で、最後に記録された password の hash を
+  渡した等）は、DB の管理者が、名前が `__ses_` で始まる procedure を `DROP PROCEDURE` で消し、`verify` を実行し直します。
+- **`next` が「製品の提供元へ」と案内した時**: 作り直しも復元もせず、証拠の行を送ってください。
+
+適用するものが無い更新は 0 件で成功します。`--mode=fresh` は空の schema にだけ動き、作成済みの DB では終了 code 3 で「削除しないでください」と出ます。
+
+## 7. 保全の記録の DB（journal）
+
+個人情報の保全（削除を止める記録）を使う時だけ要ります。**業務の DB とは別の DB instance** に作ります。
+
+```sql
+CREATE DATABASE privacy_journal CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
+CREATE USER 'ses_journal_migrator'@'%' IDENTIFIED BY '<12 文字以上の、無作為に生成した値>' REQUIRE SSL;
+GRANT CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE ON privacy_journal.* TO 'ses_journal_migrator'@'%';
+```
+
+- DB parameter group: `innodb_flush_log_at_trx_commit` = 1、`sync_binlog` = 1、`default_storage_engine` = InnoDB。`sql_mode`・
+  `character_set_server`・`collation_server`・`require_secure_transport`・`wait_timeout`・`sql_require_primary_key`・`init_connect`・
+  `general_log`・`lower_case_table_names` は 2.1 と同じ。自動 backup の保存期間を 1 日以上にします（binlog が有効になります）。
+- task definition は別の family にし、`FLYWAY_URL`・`FLYWAY_USER`・`FLYWAY_PASSWORD` をこの DB のものにします。初期管理者と app の password は
+  渡しません。
+- `--app-db-host` に業務の DB の host、`--app-server-uuid` に業務の DB の証拠の `server.serverUuid` を渡します。同じ host・同じ instance なら
+  拒みます（`server_uuid` は snapshot から戻すと変わるため、両方を比べます。業務の DB を戻した後は、`verify` の新しい証拠の値を使います）。
+
+### 7.1 保全の記録の DB の更新
+
+この DB は保全の記録の**正本**です。app が動いたまま更新して失敗し、snapshot から戻すと、snapshot の後に始めた保全の記録が消えます（削除を止める
+べき data が、止められなくなります）。
+
+1. **app の全ての task を止める**（業務の DB の更新と同じ。この DB には app の稼働の記録が無いため、人が ECS で確かめます）。
+2. **全ての task が止まった後に**、この DB の snapshot を手で取る。
+3. `journal migrate --mode=upgrade …` を実行する。検査の後・変更の直前に記録が増えていれば、app が動いているとして止まります。
+4. 失敗した時は、`schema.journalBefore` と `schema.journalAfter` が同じこと（作業の間に記録が増えていないこと）を確かめてから、snapshot から戻します。
+   **増えていれば戻さず**、証拠の行を製品の提供元へ送ってください。**`journalAfter` が空（読めなかった）の時も戻さず**、製品の提供元へ送ります。
+5. 保全の記録を1件でも始めた後は、この DB を作り直しません。

@@ -1,5 +1,6 @@
 package com.ses.migration;
 
+import com.ses.config.UnfinishedDatabaseChangeFlywayCallback;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.Location;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
@@ -34,7 +35,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <ul>
  *   <li>job設定（{@code ops/flyway/flyway-privacy-journal.conf}）: locationは {@code classpath:db/privacy-journal} だけ、
- *       履歴表は {@code flyway_schema_history_privacy_journal}、applicationのcallbackを持たない、secretを含まない。</li>
+ *       履歴表は {@code flyway_schema_history_privacy_journal}、applicationのcallbackを持たない（移行用のimageの変更が途中なら
+ *       始めないcallbackだけ）、secretを含まない。</li>
  *   <li>POM: {@code privacy-journal-migrate} profileがjob設定だけを読み、plugin依存をbaseから継承する。
  *       application DBのjob（{@code prod-migrate}）とは設定fileを共有しない。</li>
  *   <li>application側: applicationのjob・起動時guard・dev/testの起動時migrateがJournalのlocationを含まない。</li>
@@ -50,6 +52,7 @@ class PrivacyJournalFlywayJobConfigurationTest {
             "flyway.locations",
             "flyway.failOnMissingLocations",
             "flyway.table",
+            "flyway.callbacks",
             "flyway.baselineOnMigrate",
             "flyway.outOfOrder",
             "flyway.cleanDisabled");
@@ -59,7 +62,7 @@ class PrivacyJournalFlywayJobConfigurationTest {
         Map<String, String> conf = PrivacyJournalFlywayJobConfig.load();
 
         assertThat(new TreeSet<>(conf.keySet()))
-                .as("接続情報（secret）は環境変数で渡し、設定fileへ書かないこと。callbackも書かないこと")
+                .as("接続情報（secret）は環境変数で渡し、設定fileへ書かないこと")
                 .isEqualTo(new TreeSet<>(KNOWN_KEYS));
         assertThat(PrivacyJournalFlywayJobConfig.locations(conf))
                 .as("Journal用locationだけで、applicationのdb/migration・db/migration-prodを含めない")
@@ -73,7 +76,7 @@ class PrivacyJournalFlywayJobConfigurationTest {
         String raw = Files.readString(PrivacyJournalFlywayJobConfig.CONFIG_FILE, StandardCharsets.UTF_8);
         String settings = withoutComments(raw).toLowerCase(Locale.ROOT);
         for (String forbidden : List.of("jdbc:", "flyway.url", "flyway.user", "flyway.password",
-                "flyway.placeholders", "flyway.callbacks", "db/migration")) {
+                "flyway.placeholders", "db/migration")) {
             assertThat(settings).as("設定行に %s を書かないこと", forbidden).doesNotContain(forbidden);
         }
     }
@@ -82,9 +85,10 @@ class PrivacyJournalFlywayJobConfigurationTest {
     void Flywayへ渡した設定はJournalの履歴表とlocationだけでapplicationのcallbackを持たない() {
         FluentConfiguration configuration = Flyway.configure().configuration(PrivacyJournalFlywayJobConfig.load());
 
-        assertThat(configuration.getCallbacks())
-                .as("applicationのcallback（初期管理者hash検査・legacy DB補償）をJournalのjobで動かさない")
-                .isEmpty();
+        assertThat(Arrays.stream(configuration.getCallbacks()).map(callback -> callback.getClass().getName()).toList())
+                .as("applicationのcallback（初期管理者hash検査・legacy DB補償・DDL凍結）をJournalのjobで動かさない。"
+                        + "移行用のimageの変更が途中なら始めないcallbackだけを持つ")
+                .containsExactly(UnfinishedDatabaseChangeFlywayCallback.class.getName());
         assertThat(Arrays.stream(configuration.getLocations()).map(Location::getDescriptor).toList())
                 .containsExactly(PrivacyJournalFlywayJobConfig.LOCATION);
         assertThat(configuration.getTable()).isEqualTo(PrivacyJournalFlywayJobConfig.HISTORY_TABLE);
