@@ -198,6 +198,7 @@ class CloudFormationReadmeTest {
     void この版で行えない作業を書き復元の演習を実行できる形で残さない() throws IOException {
         assertThat(text().substring(0, text().indexOf("## 目次"))).contains("この版ではまだ行えない作業", "DB の schema と利用者の作成", "file の置き場所の初期化",
                 "RDS の証明書の認証局", "DB を戻す作業と、その演習", "製品を新しい版にする作業");
+        assertThat(chapter("### 7.1", "### 7.2")).contains("既に `0` の時（3.7 など）は、2 から始めます", "template の値が `1` のままなので、\n1 から始めます");
         assertThat(chapter("### 7.4", "### 7.5")).contains("**この版では行いません**").contains("失敗した時に DB を戻す手順が、まだありません");
         assertThat(chapter("## 9.", "## 10.")).contains("この版では、DB を戻す作業も、その演習も行いません").contains("最大で 2 時間ほど");
         assertThat(chapter("## 12.", "## 13.")).contains("DB を任意の時点に戻す確認は、この版では行いません");
@@ -216,7 +217,8 @@ class CloudFormationReadmeTest {
         assertThat(update).contains("「変更」（Modify）だけでも、秘密の値").contains("中止");
         assertThat(chapter("## 3. 作る順番", "### 3.2")).contains("40 文字まで", "hyphen を続けて書かず", "**全ての変更**", "タグ");
         assertThat(chapter("## 1.", "## 2.")).contains("2027-11-17", "1 つの 10-data に作れる 30-app は 1 つだけ");
-        assertThat(chapter("## 2.", "## 3.")).contains("iam:PassRole", "logs:CreateLogDelivery", "logs:PutResourcePolicy", "flow log", "CloudTrail", "vault lock");
+        assertThat(chapter("## 2.", "## 3.")).contains("iam:PassRole", "logs:CreateLogDelivery", "logs:PutResourcePolicy", "flow log", "CloudTrail", "vault lock",
+                "`ssm:PutParameter`", "`ssm:GetParameters`", "`ssm:DeleteParameter`", "`ssm:AddTagsToResource`");
         assertThat(chapter("### 7.5", "## 8.")).contains("get-stack-policy", "set-stack-policy", "file://stack-policy-10-data.json",
                 "file://stack-policy-20-registry.json", "作る時に貼り忘れたら", "template と一緒に policy も入れ替えます", "製品の提供元の指示がある時だけ",
                 "--stack-policy-during-update-body");

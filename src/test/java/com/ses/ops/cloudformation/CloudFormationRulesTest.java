@@ -106,6 +106,11 @@ class CloudFormationRulesTest {
             stack.awsAttribute(subnet, "AvailabilityZone", "ap-northeast-1d");
             assertThat(stack.ruleViolations()).hasSize(1).first().asString().contains("ALB の subnet と同じ AZ");
         }
+        // A と B の AZ の組合せが ALB と逆でも、両方の AZ に ALB があるので受け付ける
+        CfnStack crossed = CfnFixtures.app(steady());
+        crossed.awsAttribute(CfnFixtures.APP_A, "AvailabilityZone", "ap-northeast-1c");
+        crossed.awsAttribute(CfnFixtures.APP_B, "AvailabilityZone", "ap-northeast-1a");
+        assertThat(crossed.ruleViolations()).isEmpty();
         CfnStack other = CfnFixtures.app(with(steady(), "AppSubnetA", CfnFixtures.DB_A));
         assertThat(other.ruleViolations()).isEmpty();
         assertThatThrownBy(() -> other.properties("Service")).as("10-data と違う subnet は、出力が無いので作れない").hasMessageContaining("export");

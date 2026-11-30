@@ -124,7 +124,9 @@ class CloudFormationLintWorkflowTest {
     }
 
     private static Map<String, Object> jobs() throws IOException {
-        Object root = new Yaml(new SafeConstructor(new LoaderOptions())).load(Files.readString(WORKFLOW, StandardCharsets.UTF_8));
-        return asMap(asMap(root).get("jobs"));
+        Map<String, Object> root = asMap(new Yaml(new SafeConstructor(new LoaderOptions())).load(Files.readString(WORKFLOW, StandardCharsets.UTF_8)));
+        // shell の指定や環境変数を、job の外で変えない
+        assertThat(root.keySet()).doesNotContain("defaults", "env");
+        return asMap(root.get("jobs"));
     }
 }
