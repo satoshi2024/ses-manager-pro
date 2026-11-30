@@ -533,7 +533,7 @@ aws ecs update-service --cluster <ClusterName> --service <ServiceName> --desired
 stack policy は、作った後は画面から貼れません。CloudShell で行います（file は CloudShell に上げておきます）。
 
 ```bash
-# 今の policy を見る（何も出なければ貼られていない）
+# 今の policy を見る（`None` と出たら貼られていない）
 aws cloudformation get-stack-policy --stack-name <10-data の名前> --query StackPolicyBody --output text
 # 貼る・入れ替える
 aws cloudformation set-stack-policy --stack-name <10-data の名前> --stack-policy-body file://stack-policy-10-data.json
