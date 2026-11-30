@@ -20,7 +20,8 @@ class MigratorReadmeTest {
 
     @Test
     void 終了codeの表は実際の終了codeと同じである() throws Exception {
-        Matcher rows = Pattern.compile("(?m)^\\| ([0-9]+) \\| ([^|]+) \\| [^|]+ \\|$").matcher(Files.readString(README));
+        Matcher rows = Pattern.compile("(?m)^\\| ([0-9]+) \\| ([^|]+) \\| [^|]+ \\|$").matcher(
+                Files.readString(README).split("\\*\\*8〜10 章の命令", 2)[0]);
         StringBuilder documented = new StringBuilder();
         while (rows.find()) {
             documented.append(rows.group(1)).append(' ').append(rows.group(2)).append('\n');
@@ -126,7 +127,56 @@ class MigratorReadmeTest {
                 .contains("**masterのsecretを渡せるのは8章の命令だけ**").contains("**masterのsecretを読めるのは、このtaskのexecutionRoleだけ**")
                 .contains("|binlog|passwordのhash").contains("|generallog・`log_raw`|").contains("|監査のplugin（`MARIADB_AUDIT_PLUGIN`）|")
                 .contains("|DatabaseActivityStreams|SQLの文|**見つけられません**").contains("前のpasswordが残っている間は、もう一度は替えられません")
-                .contains("`migrate`の後にも実行してください");
+                .contains("`migrate`の後にも実行してください")
+                .contains("**要らない権限だけを外すREVOKEの文が、検査の行に出ます**").contains("**`--client-cidr`は、後から変えられません。**")
+                .contains("**DB全体・schema・表・列・routineの単位の権限を全て見ます**").contains("`sys_backup_quiesce_request`）への`INSERT`・`UPDATE`");
+    }
+
+    /** 8〜10 章の命令の失敗を、snapshot からの復元や作り直しへ導かない。 */
+    @Test
+    void 利用者と保存先の命令の失敗を復元へ導かない() throws Exception {
+        String readme = Files.readString(README).replaceAll("\\R> ?|\\s+", "");
+        assertThat(readme).contains("**この章は`migrate`・`verify`・`journalmigrate`・`journalverify`だけのものです。**")
+                .contains("**snapshotから戻さず、schemaを作り直さず**、4章の2つ目の表と`recovery.next`に従います")
+                .contains("**動いているappを止めず、DBをsnapshotから戻さず、schemaと利用者を削除せず**")
+                .contains("**同じ命令を同じ引数でもう一度実行する**");
+    }
+
+    /** password を替える手順: 新しい値を先に AWSCURRENT にしない（app の task が、まだ DB に無い password で接続する）。 */
+    @Test
+    void passwordは新しい値をAWSPENDINGの版で先にDBへ入れてから今の値にする() throws Exception {
+        String readme = Files.readString(README);
+        String section = readme.substring(readme.indexOf("### 8.4 "), readme.indexOf("### 8.5 "));
+        assertThat(section).containsSubsequence("--version-stages AWSPENDING", ":password:AWSPENDING:", "--rotate-password=app",
+                "--version-stage AWSCURRENT", "--force-new-deployment", "全ての task が入れ替わったことを確かめる", "--discard-old-password=app");
+        assertThat(section).contains("新しい値を\nいきなり今の値（AWSCURRENT）にしないでください").contains("file://").doesNotContain("--secret-string '{");
+        assertThat(Files.readString(Path.of("infra/ecs/task-definition.migrator-admin.json"))).contains("…:password:AWSPENDING:")
+                .contains("ops/migrator/README.md 8.4");
+    }
+
+    /** app の起動が止まる時の文は、実物の log と同じ。 */
+    @Test
+    void appの起動が止まる時の文は実物と同じである() throws Exception {
+        String guard = Files.readString(Path.of("src/main/java/com/ses/config/ProductionSchemaVersionGuard.java"));
+        for (String text : List.of("[schema guard] DBのschemaがartifactと一致しないため起動を中止します", "[schema guard] DBの更新が途中で終わっているため起動を中止します")) {
+            assertThat(guard).contains(text);
+            assertThat(Files.readString(README)).contains(text);
+        }
+    }
+
+    /** 手順書の SQL の接続元は、8 章の命令が拒まない形（CIDR）。 */
+    @Test
+    void 手順書のSQLは命令が拒まない接続元で作る() throws Exception {
+        Matcher users = Pattern.compile("CREATE USER '(\\w+)'@'([^']+)' IDENTIFIED WITH (\\w+)").matcher(Files.readString(README));
+        int found = 0;
+        while (users.find()) {
+            found++;
+            assertThat(DatabaseAccount.host("client-cidr", users.group(2))).isEqualTo(users.group(2));
+            assertThat(DatabaseAccount.name("app-user", users.group(1))).isEqualTo(users.group(1));
+            assertThat(users.group(3)).isEqualTo(DatabaseAccount.PLUGIN);
+        }
+        assertThat(found).isEqualTo(3);
+        assertThat(Files.readString(README)).doesNotContain("'@'%'");
     }
 
     /** 保存先の命令: 照合の結果の項目は、証拠に出す項目と同じ。 */

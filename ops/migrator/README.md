@@ -2,7 +2,7 @@
 
 製品の DB を作り、更新し、正しく作られたことを確かめるための image です。source code・build の道具・DB の client は要りません。
 app と同じ製品の JAR を使い、AWS では ECS の one-off task（1回だけ動く task）として実行します。**app は DB の表を作らず、変えません**。
-app の起動の時に「DB が製品の版と一致しない」と出た時も、この image の `migrate` を実行します。
+app の起動の log に「[schema guard] DBのschemaがartifactと一致しないため起動を中止します」と出た時も、この image の `migrate` を実行します。
 
 DB の利用者の作成（8 章）・file の保存先（9 章）・network の確認（10 章）も、同じ image の別の命令で行います。
 
@@ -80,14 +80,15 @@ schema と利用者は、DB の管理者（master）で作ります。RDS の初
 ```sql
 CREATE DATABASE ses_manager_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
+-- 接続元（下の 10.0.0.0/16）は、8 章の --client-cidr と同じ範囲にする。違う接続元（% など）で作ると、8 章の命令は使えない
 -- DB の変更に使う利用者（この image だけが使う）。作った trigger の所有者になるため、削除・作り直し・改名をしない
-CREATE USER 'ses_migrator'@'%' IDENTIFIED BY '<12 文字以上の、無作為に生成した値>' REQUIRE SSL;
+CREATE USER 'ses_migrator'@'10.0.0.0/16' IDENTIFIED WITH caching_sha2_password BY '<12 文字以上の、無作為に生成した値>' REQUIRE SSL;
 GRANT CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES,
-  CREATE ROUTINE, ALTER ROUTINE, EXECUTE, TRIGGER ON ses_manager_db.* TO 'ses_migrator'@'%';
+  CREATE ROUTINE, ALTER ROUTINE, EXECUTE, TRIGGER ON ses_manager_db.* TO 'ses_migrator'@'10.0.0.0/16';
 
 -- app が使う利用者（DB を変更する権限を渡さない）
-CREATE USER 'ses_app'@'%' IDENTIFIED BY '<12 文字以上の、無作為に生成した値>' REQUIRE SSL;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'%';
+CREATE USER 'ses_app'@'10.0.0.0/16' IDENTIFIED WITH caching_sha2_password BY '<12 文字以上の、無作為に生成した値>' REQUIRE SSL;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'10.0.0.0/16';
 ```
 
 `ses_migrator` の権限が上の 14 とちょうど同じでなければ実行できません（多くても少なくても拒みます）。直す時は `GRANT` と `REVOKE` を使い、
@@ -106,8 +107,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'%';
 - `stopTimeout` は 120（上限）、書込みのできる path は `/tmp` だけ、port・health check・EFS は使いません。
 - log の `mode` は `non-blocking`、`max-buffer-size` は `25m` です（log の基盤が遅くても、DB の変更を待たせないため）。
 - 登録の前に、値の誤りを確かめられます。
-  `pwsh infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Actual -TaskDefinitionPath <登録する JSON> -AppExecutionRoleArn <app の executionRole の ARN>`
-  （保全の記録の DB 用は `-Purpose Journal` を足します）
+  `pwsh infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Actual -TaskDefinitionPath <登録する JSON> -AppExecutionRoleArn <app の executionRole の ARN> -AdminExecutionRoleArn <8 章の task の executionRole の ARN>`
+  （保全の記録の DB 用は `-Purpose Journal` を足します。4 つの task の executionRole が全て別で、master の secret が 8 章の task だけにあることを確かめます）
 
 ### 2.3 環境変数
 
@@ -197,12 +198,19 @@ DB の変更（表の追加など）は取り消せません。1つの変更の�
 | 3 | 対象の DB・DB の利用者・DB の設定が条件に合わない | DB は変えていない。**証拠の `recovery.next` に従う**。設定・権限・app の停止の不合格は「直し方」のとおりに直す。「作成済み」「前の更新が終わっていない」「確認が合格していない」と出た時は、その案内だけに従う |
 | 4 | 初期管理者の password の指定が使えない | どちらか一方だけを渡しているか、長さ・文字・広く知られた語を確かめる。DB は変えていない |
 | 5 | 別の作業が DB の変更を止めている | backup か別の DB の変更が終わるのを待ち、その結果を確かめる（「適用の記録の表を他の接続が使っている」と出た時は、その接続を終わらせる）。schema を削除しない |
-| 6 | DB の変更が完了しなかった | 6 章。証拠の `recovery` に、次の行動が出る。そのまま再実行しない |
-| 7 | 事後の確認が期待と違う | app を起動しない。証拠の `recovery.next` に従う。設定・権限の不合格は直して `verify` を実行し直し（`--mode` は下）、それ以外は証拠を製品の提供元へ送る |
+| 6 | DB の変更が完了しなかった | 6 章。証拠の `recovery` に、次の行動が出る。そのまま再実行しない（8〜10 章の命令は、表の下） |
+| 7 | 事後の確認が期待と違う | （8〜10 章の命令は、表の下）app を起動しない。証拠の `recovery.next` に従う。設定・権限の不合格は直して `verify` を実行し直し（`--mode` は下）、それ以外は証拠を製品の提供元へ送る |
 | 8 | DB へ接続できない、または通信の暗号化の検証に失敗した | DB の起動・host・port・security group・利用者と password・証明書の認証局を確かめる。DB は変えていない |
 
-8〜10 章の命令も同じ code です: 3 = 対象（DB・利用者・file の保存先）が条件に合わず、何も変えていない。6 = 利用者か保存先を作る途中で失敗した
-（どちらも、直してから同じ命令をもう一度実行できる）。7 = 確認・照合が期待と違う、または届かない相手がある。
+**8〜10 章の命令（`db accounts`・`journal accounts`・`uploads`・`net`）**も同じ code ですが、意味と対処はこちらです。どの場合も、**動いている app を
+止めず、DB を snapshot から戻さず、schema と利用者を削除せず**、証拠の `recovery.next` だけに従います（6 章は使いません）。
+
+| code | 8〜10 章の命令での意味 | 対処 |
+|---|---|---|
+| 3 | 対象（DB・利用者・file の保存先）が条件に合わない。何も変えていない | 直し方のとおりに直し、同じ命令を実行し直す |
+| 5 | DB の変更か backup か、利用者を作る別の作業が動いている。何も変えていない | 終わってから、同じ命令を実行し直す |
+| 6 | 利用者か保存先を作る途中で失敗した | 理由を直し、**同じ命令を同じ引数でもう一度実行する**（何度実行しても同じ結果になる） |
+| 7 | 変更の後の確認か、確認・照合の命令の結果が期待と違う。届かない相手がある | 不合格の項目を直し、同じ命令を実行し直す |
 
 `verify` の `--mode`: 初回の作成の後で、app をまだ起動していなければ `fresh`、それ以外（更新の後・app を起動した後）は `upgrade` です。合わない形では
 合格しません（どちらを使うかが `recovery.next` に出ます）。
@@ -264,6 +272,10 @@ log に `errorCode=BACKUP_DDL_FREEZE_LOST` の WARN が出た時は、作業の�
 
 ## 6. 失敗した時の判断
 
+> **この章は `migrate`・`verify`・`journal migrate`・`journal verify` だけのものです。** `db accounts`・`journal accounts`・`uploads`・`net` の失敗では、
+> `changedByThisRun` が `true` や空でも、**snapshot から戻さず、schema を作り直さず**、4 章の2つ目の表と `recovery.next` に従います（`rerunAsIs` が `true`
+> なので、直してから同じ命令を実行し直します）。
+
 証拠の `recovery.next` に従います。記録の表（`flyway_schema_history`）とその comment を手で直さないでください。
 
 - **`changedByThisRun` が `false` で `rerunAsIs` が `true`**: DB は変わっていません。理由を直して、同じ命令を実行し直します。
@@ -287,7 +299,7 @@ log に `errorCode=BACKUP_DDL_FREEZE_LOST` の WARN が出た時は、作業の�
 - 変更の途中で終わった DB は、**`next` が案内した時だけ、案内された命令と `--from-version` の値で**続けます。自分で値を変えて続けることはできません。
   `migrate` の証拠と、後から実行した `verify` の案内が違う時は、**`verify` に従います**（`verify` は、その時の状態を読み直しています。**保全の記録の DB を
   戻す時は、7.1 の 4 も必ず確かめます**）。新しい版の app
-  も、前の版の app も起動しません（起動の時に「DB の更新が途中で終わっている」と出て止まります）。
+  も、前の版の app も起動しません（起動の log に「[schema guard] DBの更新が途中で終わっているため起動を中止します」と出て止まります）。
 - **「作業用の procedure が残っていない」が不合格の時**: 続きの実行で片付きます。片付かない時（続きの実行で、最後に記録された password の hash を
   渡した等）は、DB の管理者が、名前が `__ses_` で始まる procedure を `DROP PROCEDURE` で消し、`verify` を実行し直します。
 - **`next` が「製品の提供元へ」と案内した時**: 作り直しも復元もせず、証拠の行を送ってください。
@@ -300,8 +312,8 @@ log に `errorCode=BACKUP_DDL_FREEZE_LOST` の WARN が出た時は、作業の�
 
 ```sql
 CREATE DATABASE privacy_journal CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
-CREATE USER 'ses_journal_migrator'@'%' IDENTIFIED BY '<12 文字以上の、無作為に生成した値>' REQUIRE SSL;
-GRANT CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE ON privacy_journal.* TO 'ses_journal_migrator'@'%';
+CREATE USER 'ses_journal_migrator'@'10.0.0.0/16' IDENTIFIED WITH caching_sha2_password BY '<12 文字以上の、無作為に生成した値>' REQUIRE SSL;
+GRANT CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE ON privacy_journal.* TO 'ses_journal_migrator'@'10.0.0.0/16';
 ```
 
 - DB parameter group: `innodb_flush_log_at_trx_commit` = 1、`sync_binlog` = 1、`default_storage_engine` = InnoDB。`sql_mode`・
@@ -343,7 +355,7 @@ DB を作った後に1度だけ、RDS の master で実行します。以後の 
 |---|---|
 | `--migrator-user=<名前>` | DB の変更に使う利用者（例 `ses_migrator`） |
 | `--app-user=<名前>` | app 用の利用者（例 `ses_app`。保全の記録の DB では使わない） |
-| `--client-cidr=<範囲>` | login を許す接続元。**app と移行用の task を動かす全ての subnet を含む** private な範囲（例 VPC の `10.0.0.0/16`） |
+| `--client-cidr=<範囲>` | login を許す接続元。**app と移行用の task を動かす全ての subnet を含む** private な範囲。**最初から VPC の CIDR 全体**（例 `10.0.0.0/16`）を書く（下の注意） |
 | `--rotate-password=migrator` か `app` | その利用者の password を、渡した値に替える（`create` だけ。8.4） |
 | `--discard-old-password=migrator` か `app` | 替える前の password を使えなくする（`create` だけ。8.4） |
 
@@ -352,13 +364,20 @@ db accounts create --expect-host=<DB の host> --expect-schema=ses_manager_db --
 db accounts check  --expect-host=<DB の host> --expect-schema=ses_manager_db --migrator-user=ses_migrator --app-user=ses_app --client-cidr=10.0.0.0/16
 ```
 
+**`--client-cidr` は、後から変えられません。**利用者は「名前と接続元」の組で、別の接続元の同じ名前が在ると命令は拒み、作った利用者を削除・改名すると
+trigger が壊れます。1つの連続した範囲しか書けないので、task を動かす subnet は VPC の1つの CIDR の中に置き、その CIDR 全体を書いてください（後から足した
+別の CIDR の subnet では、app も移行用の task も login できません）。範囲を広げる必要が出た時は、利用者を変えずに、製品の提供元へ問い合わせてください。
+
 `create` は、検査（読取りだけ）が全て合格した時だけ変更を始め、最後に、それぞれの利用者で実際に接続して権限を確かめます。
 
 - schema が無ければ、決めた文字集合と照合順序で作ります。在れば、違っていても変えません（終了 code 3）。
 - 利用者がいなければ作ります（接続の暗号化を必須にし、決めた権限だけを付ける）。在れば、**この schema への権限の過不足と、暗号化の必須だけ**を直します。
   password は変えません。
 - **利用者を削除・改名しません**。DB 全体への権限・他の schema への権限・role・渡せる権限・別の接続元の同じ名前が在れば、何も変えずに拒みます
-  （終了 code 3。名前を間違えて、他の利用者の権限を剥がさないため）。正しい名前だと確かめたら、DB の管理者が直します。
+  （終了 code 3。名前を間違えて、他の利用者の権限を剥がさないため）。正しい名前だと確かめたら、DB の管理者が直します。この schema への
+  `ALL PRIVILEGES` も直しません（外すと、要る権限まで一緒に外れて app が止まるため。**要らない権限だけを外す REVOKE の文が、検査の行に出ます**）。
+  この利用者だけの制限（password の期限・接続の数の上限・login の失敗での lock）も、後から app が止まるので拒みます。
+- 変更を始める時は、DB の変更・backup の lock を取り、取った後でもう一度状態を読みます。検査の時と違えば、何も変えずに拒みます。
 - 途中で失敗しても、**同じ命令をもう一度実行できます**（既に在る物は変えません）。期待どおりなら何も変えません（`schema.accountChanges` が 0）。
 
 ### 8.3 確認（check）
@@ -366,20 +385,41 @@ db accounts check  --expect-host=<DB の host> --expect-schema=ses_manager_db --
 `check` は読取り専用の接続で、次を確かめます。`migrate` の後にも実行してください（DB の変更に使う利用者からは見えない物を、ここで確かめます）。
 
 - schema の文字集合、利用者の形（接続元・暗号化・login の方式・lock）、権限が決めた物とちょうど同じこと。
-- 匿名の利用者・`test` の schema への誰でも使える権限・master の外の DB 全体を管理できる利用者・決めた利用者の外に、この schema を書き換えられる
-  利用者がいないこと。それ以外の利用者（backup 用など）は名前を記録します。
+- 匿名の利用者、誰でも使える（名前の無い利用者への）schema の権限、master の外の DB 全体を管理できる利用者がいないこと。
+- 決めた利用者の外に、この schema を書き換えられる利用者がいないこと。**DB 全体・schema・表・列・routine の単位の権限を全て見ます**。正当な物として
+  除くのは次だけで、名前を記録します: backup の静止の要求の表（`sys_backup_quiesce_request`）への `INSERT`・`UPDATE`、保全の記録の DB の追記用の表の権限
+  （`pj_head` の `INSERT`・`UPDATE`、`pj_event`・`pj_command`・`pj_action`・`pj_lease` の `INSERT`）。dump に要る schema の単位の `TRIGGER`・`EVENT` も除きます
+  （作った本人の権限でしか動かないため）。
+- それ以外の利用者（読むだけの物など）は、名前を記録します。
 - event・procedure・function が無いこと、trigger の所有者が DB の変更に使う利用者だけであること（保全の記録の DB では trigger も無いこと）。
 
 ### 8.4 password を替える
 
-app を止めずに替えられます。1つの利用者ずつ行います。
+app を止めずに替えられます。1つの利用者ずつ行います（下は app。移行用の利用者は `migrator` と読み替えます）。secret は app と共用なので、**新しい値を
+いきなり今の値（AWSCURRENT）にしないでください**（その後に起動した app の task が、まだ DB に無い password で接続して失敗します）。新しい値は、まず
+`AWSPENDING` の版として置きます。
 
-1. 新しい password を Secrets Manager で作り、**`db accounts` の task の secret だけ**をその値にして、`--rotate-password=app`（または `migrator`）を付けて
-   `db accounts create` を実行する。前の password も使えるまま残ります。
-2. app（または移行用の image）の secret を新しい値にし、全ての task を入れ替える。
-3. 全ての task が入れ替わったことを確かめてから、`--discard-old-password=app` を付けて実行する。前の password が使えなくなります。
+1. **新しい値を `AWSPENDING` の版で置く**。secret の JSON の全ての項目（URL・利用者名・新しい password）を書いた file から読ませ、終わったら file を消します
+   （password を命令の行に書かない）。
 
-前の password が残っている間は、もう一度は替えられません（今の app が接続できなくなるため）。
+   ```bash
+   aws secretsmanager put-secret-value --secret-id ses/prod/db --version-stages AWSPENDING --secret-string file://<新しい値の JSON>
+   ```
+2. **`db accounts` の task definition の、別の revision を登録する**。`APP_DB_PASSWORD` の `valueFrom` だけを `AWSPENDING` の版にします（検査
+   `-Purpose Admin` は、この形を `db accounts` の task の `APP_DB_PASSWORD`・`MIGRATOR_DB_PASSWORD` だけに許します）。
+
+   ```
+   "valueFrom": "arn:aws:secretsmanager:<region>:<account>:secret:ses/prod/db-<末尾の6文字>:password:AWSPENDING:"
+   ```
+3. その revision で `db accounts create … --rotate-password=app` を実行する。**前の password も使えるまま残り**、app は止まりません。拒まれた時（終了 code 3 など）は
+   DB も app も変わっていないので、直してから実行し直します。
+4. **`AWSPENDING` の版を今の値にする**（`aws secretsmanager update-secret-version-stage --secret-id ses/prod/db --version-stage AWSCURRENT
+   --move-to-version-id <新しい版> --remove-from-version-id <今の版>`）。
+5. app の service を入れ替え（`aws ecs update-service --force-new-deployment`）、**全ての task が入れ替わったことを確かめる**。
+6. 元の（今の値を読む）revision で `db accounts create … --discard-old-password=app` を実行する。前の password が使えなくなります。
+
+途中でやめる時は、4 の前なら、そのままで app は前の password で動き続けます。前の password が残っている間は、もう一度は替えられません（今の app が接続
+できなくなるため）。同じ命令を2つ同時に実行しても、後の方は何も変えずに終わります。
 
 ### 8.5 password が残る場所
 
@@ -417,7 +457,8 @@ task definition の雛形は `infra/ecs/task-definition.migrator-ops.json` で�
 切り替えられなくなります）。
 
 - 保存先の root が空の時だけ、`v0`（mode 0750）と `current -> v0` を作ります。**空でなければ、何もせずに拒みます**（終了 code 3）。
-- 途中で切れた時（空の `v0` だけが在る時）は、もう一度実行すると続きだけを作ります。
+- 途中で切れた時（空の `v0` だけが在る時）は、もう一度実行すると続きだけを作ります。network の確認（10 章）が強制終了した時に残る一時 file
+  （`.ses-preflight-…`）は、在っても空と見なします。
 - 所有者は image の利用者（uid・gid 10001）です。access point の POSIX user と CreationInfo を 10001 にしてください。
 
 ### 9.2 形の確認（status）
@@ -435,7 +476,7 @@ DB が参照する全ての file（隔離・公開の記録、文書の版、契
 | `schema.uploads` | 内容 |
 |---|---|
 | `missing` | 参照のある file が無い |
-| `size`・`hash` | 文書の版・契約書の、大きさ・内容（SHA-256）が記録と違う |
+| `size`・`hash` | 文書の版・契約書・機能の開放の署名・開示の package の、大きさ・内容（SHA-256）が記録と違う（切り詰め・置き換えを含む） |
 | `area` | 隔離・公開の置き場所が記録と違う（安全を確かめていない file が公開の場所に在る、など） |
 | `name` | 保存名が、版の directory の外を指す（開かずに数える） |
 | `irregular` | symlink など、通常の file ではない物がある |
@@ -448,6 +489,9 @@ DB が参照する全ての file（隔離・公開の記録、文書の版、契
 | `deleted` | 論理削除された行だけが参照する file（保全や、保存期間の経過を待つ物を含む） |
 | `quarantined_missing` | 隔離の記録だけがあり、実体が無い（保存に失敗した跡） |
 | `references`・`files`・`hashedBytes` | 照合した参照の数・見た file の数・内容を読んだ byte 数 |
+
+この版の DB に表が無い参照（後の版で無くなった機能）は、「対象なし」と記録して飛ばします。途中の directory が symlink になっている時は、外を読まずに
+「無い」と数え、`irregular` にも数えます。
 
 元の file 名と個人情報は、どの出力にも出しません。一覧は種類ごとに 100 件までです（件数は全て数えます）。
 
