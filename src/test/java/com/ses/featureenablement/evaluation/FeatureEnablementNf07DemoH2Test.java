@@ -400,6 +400,54 @@ class FeatureEnablementNf07DemoH2Test {
         assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("CLOSED");
     }
 
+    /**
+     * ENT-UI-D（FE review の P3-12）: 管理者を含む変更の commit の後に、定期の評価を待たずに評価し直す。2名を保つ変更では開いたまま、guard を
+     * 経ない減員（外部の認証の取消し）の後は、次の管理者の変更の commit で閉じる。
+     */
+    @Test
+    void 管理者を含む変更のcommitの後に定期の評価を待たずにNF07を閉じる() {
+        FeatureEnablementActor third = linkedPrivacyAdmin("fe-nf07-pa-3");
+        open(Feature.NF07_RETENTION);
+        Authentication secondAuth = authentication(second);
+        SecurityContextHolder.getContext().setAuthentication(secondAuth);
+
+        permissionGroupManagementService.replaceAssignments(third.userId(), Set.of(roleAdminGroupId), secondAuth);
+        assertThat(administratorChangeCommitted()).as("解除の commit の後の通知").isEqualTo(1);
+        assertThat(fixture.state(Feature.NF07_RETENTION)).as("2名いる間は開いたまま").isEqualTo("OPEN");
+
+        jdbc.update("UPDATE t_user_external_identity SET review_status = 'REVOKED' WHERE user_id = ?", first.userId());
+        assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("OPEN");
+        permissionGroupManagementService.replaceAssignments(third.userId(), Set.of(roleAdminGroupId), secondAuth);
+        assertThat(administratorChangeCommitted()).isEqualTo(1);
+
+        assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("AUTO_CLOSED");
+        assertThat(fixture.closedReason(Feature.NF07_RETENTION)).isEqualTo("privacyAdmins.insufficient[current=1;required=2]");
+        assertThat(switches.isEnabled(Feature.NF07_RETENTION)).isFalse();
+    }
+
+    /**
+     * 継続性 guard が登録した commit の後の通知を実行し（試験の transaction は commit しない）、評価を同じ thread・試験の transaction の中で行う
+     * （実物は別の thread。{@code AdministratorChangeReevaluatorTest}）。実行した通知の件数を返す。
+     */
+    private int administratorChangeCommitted() {
+        AdministratorChangeReevaluator reevaluator = context.getBean(AdministratorChangeReevaluator.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(reevaluator, "executor",
+                (java.util.concurrent.Executor) Runnable::run);
+        org.springframework.test.util.ReflectionTestUtils.setField(reevaluator, "outsideTransaction",
+                org.springframework.transaction.support.TransactionOperations.withoutTransaction());
+        int count = 0;
+        for (org.springframework.transaction.support.TransactionSynchronization synchronization
+                : org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()) {
+            if (synchronization instanceof AdministratorContinuityGuard.CommittedNotice && invoked.add(synchronization)) {
+                synchronization.afterCommit();
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private final Set<Object> invoked = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
     /** 2つの機能のどちらも、この1つの条件だけで開けない。 */
     private void assertBlocked(String code) {
         for (Feature feature : List.of(Feature.NF07_RETENTION, Feature.NF07_DSAR)) {

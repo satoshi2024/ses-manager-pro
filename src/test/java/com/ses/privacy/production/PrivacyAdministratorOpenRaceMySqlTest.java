@@ -13,7 +13,9 @@ import com.ses.featureenablement.FeatureEnablementTestConfiguration;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.condition.FeatureConditionRegistry;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
+import com.ses.featureenablement.evaluation.AdministratorChangeReevaluator;
 import com.ses.featureenablement.evaluation.FeatureEnablementEvaluationResults;
+import com.ses.featureenablement.evaluation.FeatureEnablementEvaluationService;
 import com.ses.featureenablement.service.FeatureEnablementActor;
 import com.ses.featureenablement.service.FeatureEnablementActorPolicy;
 import com.ses.featureenablement.service.FeatureEnablementActors;
@@ -166,6 +168,21 @@ class PrivacyAdministratorOpenRaceMySqlTest {
     private JdbcTemplate jdbc;
     @Autowired
     private PlatformTransactionManager transactionManager;
+    @Autowired
+    private com.ses.featureenablement.state.FeatureEnablementOverlay overlay;
+    @Autowired
+    private com.ses.featureenablement.service.FeatureEnablementService featureEnablementService;
+    @Autowired
+    private com.ses.featureenablement.service.FeatureSignOffExtensionService extensions;
+    @Autowired
+    private com.ses.featureenablement.evaluation.FeatureEnablementEvaluationWriter evaluationWriter;
+    @Autowired
+    private com.ses.featureenablement.service.FeatureEnablementNotifier notifier;
+    @Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.SystemConfigService> systemConfig;
+    @Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.ses.featureenablement.evaluation.FeatureEnablementDayStartHook>
+            dayStartHooks;
 
     private FeatureEnablementH2Fixture fixture;
     private FeatureEnablementServiceImpl opening;
@@ -378,6 +395,45 @@ class PrivacyAdministratorOpenRaceMySqlTest {
             } else {
                 assertThat(outcomes.get(1)).isEqualTo("reduced");
             }
+        }
+    }
+
+    /**
+     * ENT-UI-D（FE review の P3-12）: 実際の commit の後に、別の thread が新しい接続で評価し直す。2名を保つ変更では開いたまま、guard を経ない
+     * 減員（外部の認証の取消し）の後は、次の管理者の変更の commit で定期の評価を待たずに閉じる。
+     */
+    @Test
+    void 管理者を含む変更のcommitの後に別のthreadが評価し直して閉じる() throws Exception {
+        FeatureEnablementActor third = privacyAdmin();
+        FeatureEnablementActor bystander = fixture.admin();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        FeatureEnablementEvaluationService evaluation = new FeatureEnablementEvaluationService(featureProperties, holder,
+                new FeatureConditionRegistry(catalog, List.of(validator)), catalog, overlay, featureEnablementService, extensions,
+                evaluationWriter, notifier, systemConfig, dayStartHooks, FeatureEnablementTenant.fixed(TENANT), clock);
+        AdministratorChangeReevaluator reevaluator = new AdministratorChangeReevaluator(evaluation, pool, transactionManager);
+        guard.setAdministratorChangeListeners(new org.springframework.beans.factory.support.StaticListableBeanFactory(
+                java.util.Map.of("reevaluator", reevaluator)).getBeanProvider(
+                com.ses.service.security.AdministratorChangeListener.class));
+        try {
+            FeatureEnablementOpenCommand command = command(Feature.NF07_DSAR);
+            assertThat(readCommitted().execute(status -> opening.open(Feature.NF07_DSAR, command, opener)).opened()).isTrue();
+
+            reduce(Reduction.GROUP);
+            pool.submit(() -> { }).get(WAIT_SECONDS, TimeUnit.SECONDS);
+            assertThat(fixture.state(Feature.NF07_DSAR)).as("2名いる間は開いたまま").isEqualTo("OPEN");
+
+            jdbc.update("UPDATE t_user_external_identity SET review_status = 'REVOKED' WHERE user_id = ?", third.userId());
+            assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("OPEN");
+            bind(opener);
+            users.updateUserStatus(bystander.userId(), 0, SecurityContextHolder.getContext().getAuthentication());
+            pool.submit(() -> { }).get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+            assertThat(fixture.state(Feature.NF07_DSAR)).isEqualTo("AUTO_CLOSED");
+            assertThat(fixture.closedReason(Feature.NF07_DSAR)).isEqualTo("privacyAdmins.insufficient[current=1;required=2]");
+        } finally {
+            guard.setAdministratorChangeListeners(null);
+            shutdown(pool);
+            overlay.open(Feature.NF07_DSAR, com.ses.featureenablement.state.FeatureEnablementOverlay.AUTO_CLOSE_PENDING);
         }
     }
 
