@@ -2735,13 +2735,14 @@ Resources:
         - Id: topic
           Arn: !Ref AlarmTopic
 
-  # ---- app の container の memory の不足（A18 は task 全体の memory なので、container 1 つの不足は見えない） ----
-  # ClamAV は止まっても同じ task の中で起こし直されるため、task の停止の event が出ず、ここには出ない（A12 で分かる）
+  # ---- app または移行用の task の container の memory の不足（A18 は task 全体の memory なので、container 1 つの不足は見えない） ----
+  # 同じ cluster の移行用の task の不足でも鳴る。ClamAV だけの不足は、同じ task の中で起こし直されて task の停止の event が出ないため、
+  # 鳴らない（A12 で分かる）。EventBridge は、名前と理由が同じ container の物であることまでは絞れない
   OutOfMemoryRule:
     Type: AWS::Events::Rule
     DependsOn: AlarmTopicPolicy
     Properties:
-      Description: The application container ran out of memory (A31 in the alarm table of the README)
+      Description: A container of the application task or of the migration task ran out of memory (A31 in the alarm table of the README)
       EventPattern:
         source:
           - aws.ecs

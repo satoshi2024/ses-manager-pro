@@ -584,7 +584,7 @@ aws cloudformation set-stack-policy --stack-name <20-registry の名前> --stack
 | A28 | 証明書の期限まで 30 日を切った | ACM の画面（自動の更新が止まっていないか） |
 | A29 | 追加の機能の状態を読み直す処理の失敗が続いている（5 分に 3 回以上） | DB の状態 |
 | A30 | 緊急の総スイッチで、開いている追加の機能を全て閉じた（総スイッチを `false` にしている間は通知しない） | 総スイッチを変えた覚えが無ければ、`FeatureEnablementAllowed` と変更の履歴 |
-| A31 | app の container が memory の不足で止められた（ClamAV は含まない。ClamAV は同じ task の中で起こし直され、A12 で分かる） | `TaskSize` を `Large` にする。続くなら製品の提供元へ |
+| A31 | app または移行用の task の container が memory の不足で止められた（ClamAV だけの不足は、同じ task の中で起こし直されるので鳴らない。A12 で分かる） | どちらの task かを ECS の画面で見る。app なら `TaskSize` を `Large` にする。移行用の task なら終了 code を確かめ、製品の提供元へ |
 
 このほか、DB の event（切替え・停止・保守・復旧・容量）も同じ宛先に届きます。A01〜A12 と A29・A30 は、log に出る固定の語で数えます。
 追加の機能を閉じた理由の内、取引先との連携の起動の失敗などの一部は警報になりません。画面「機能の開放」も定期に確かめてください。
