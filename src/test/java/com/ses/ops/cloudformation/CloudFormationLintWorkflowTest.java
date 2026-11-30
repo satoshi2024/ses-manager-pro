@@ -104,6 +104,19 @@ class CloudFormationLintWorkflowTest {
         assertThat(asMap(uploads.get(0).get("with"))).containsEntry("overwrite", true).containsEntry("if-no-files-found", "error");
     }
 
+    /** 照合は、自己試験の後に行う。どちらの失敗も見逃さない。 */
+    @Test
+    void 展開した物の照合のjobは自己試験と照合を両方行い失敗を見逃さない() throws IOException {
+        Map<String, Object> job = asMap(jobs().get("cloudformation-guard"));
+        List<Map<String, Object>> steps = asList(job.get("steps")).stream().map(CfnTemplate::asMap).toList();
+
+        assertThat(job).doesNotContainKeys("continue-on-error", "if", "env").containsEntry("needs", "fast-test");
+        assertThat(steps).noneMatch(step -> step.containsKey("continue-on-error") || step.containsKey("if"));
+        assertThat(steps.stream().filter(step -> step.containsKey("run")).map(step -> step.get("shell") + " " + String.valueOf(step.get("run")).strip()))
+                .containsExactly("powershell ./scripts/release/validate-rendered-task-definitions.ps1\nif ($LASTEXITCODE -ne 0) { exit 1 }",
+                        "powershell ./scripts/release/test-validate-rendered-task-definitions.ps1\nif ($LASTEXITCODE -ne 0) { exit 1 }");
+    }
+
     /** lint の step の中身が、決めた形（指定 → 理由の comment と外す規則の組が 0 個以上 → 実行）から外れている所。 */
     private static List<String> problems(String script) {
         List<String> lines = script.strip().lines().map(String::strip).toList();

@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static com.ses.ops.cloudformation.CfnFixtures.bootstrap;
 import static com.ses.ops.cloudformation.CfnFixtures.digest;
@@ -74,6 +75,12 @@ class CloudFormationTaskDefinitionTest {
     @Test
     void 展開したtask_definitionを照合scriptに渡すfileとして書き出す() throws IOException {
         Files.createDirectories(OUTPUT);
+        // 前の実行の file が残ると、照合 script が index と合わないとして拒む
+        try (Stream<Path> old = Files.list(OUTPUT)) {
+            for (Path file : old.filter(path -> path.toString().endsWith(".json")).toList()) {
+                Files.delete(file);
+            }
+        }
         ArrayNode index = EcsTaskDefinitionJson.JSON.createArrayNode();
         for (Scenario scenario : scenarios()) {
             CfnStack stack = CfnFixtures.app(scenario.parameters());
@@ -149,6 +156,8 @@ class CloudFormationTaskDefinitionTest {
                 String secret = parts[6].replaceAll("-[A-Za-z0-9]{6}$", "");
                 assertThat(keys).as(name).containsKey(secret);
                 assertThat(keys.get(secret)).as("%s の %s", secret, name).contains(parts[7]);
+                // 版の label・ID を指さない（いつも今の値）。9 つの組の全て、移行用も
+                assertThat(reference).as("%s: %s", scenario.file(), name).endsWith(":" + parts[7] + "::");
             });
         }
     }

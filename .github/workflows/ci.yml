@@ -355,6 +355,13 @@ jobs:
           ./scripts/release/validate-rendered-task-definitions.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      # 照合 script が、一覧と file の食い違い・壊した定義を拒むこと
+      - name: Self-test of the validation
+        shell: powershell
+        run: |
+          ./scripts/release/test-validate-rendered-task-definitions.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
   # ENT-AWS-P5c: 企業へ納品する CloudFormation（infra/aws/cloudformation）を、AWS の公開の schema（道具に同梱）で検査する。AWS には接続しない。
   # 入れる道具は版と SHA-256 を固定し、ここに書いた物のほかは入れない（scripts/release/cfn-lint-requirements.txt）。
   # この形は CloudFormationLintWorkflowTest が守る。
