@@ -307,7 +307,7 @@ DISABLED（停止口。U-7）: 登録と heartbeat を続け、gate は閉じな
 | portal の logout（`/api/portal/auth/logout`） | 外部の顧客・BP | 503（U-8 の対象外。DB の session のため失効を遅らせない。§6.13） | WRITE と同じ |
 | 書込みを伴う既知の GET | OIDC の `/oauth2/authorization/**`・`/login/oauth2/code/**`、freee の `/integrations/freee/**` | 503 | 同上 |
 | file の download（`ApiAuditFilter` の download 判定） | | **U-10（決定済み）**: 503（download の監査を欠かさない） | 同上 |
-| 外部 API `/external-api/**`（NF05。go-live の時点では `NF05_INBOUND` は `CLOSED` で、企業の準備が揃った後に、管理者 1 名が画面「機能の開放」で開く（開く変更は次の再起動で反映。2026-11-22 の「初回リリースで ON」は機能の開放を system の中へ移した決定で置き換えた。`deploy-runbook.md` §1.7）。開放までは LB でも遮断） | | **U-6（決定済み）**: `ExternalApiErrorWriter` の 503（retryable・Retry-After）。監査行は書かず抑止の metric だけ。NF05 を開ける前に NF05 owner の受理が要る | 同上（§6.10） |
+| 外部 API `/external-api/**`（NF05。go-live の時点では `NF05_INBOUND` は `CLOSED` で、企業の準備が揃った後に、管理者 1 名が画面「機能の開放」で開く（開く変更は次の再起動で反映。2026-11-22 の「初回リリースで ON」は機能の開放を system の中へ移した決定で置き換えた。`deploy-runbook.md` §1.7）。開放までは LB でも遮断） | | **U-6（決定済み）**: `ExternalApiErrorWriter` の 503（retryable・Retry-After）。監査行は書かず抑止の metric だけ。NF05 を開ける前に、企業が外部の相手へ知らせる（受理の手続は無い。`deploy-runbook.md` §8） | 同上（§6.10） |
 | bootstrap・break-glass の session の要求（`/logout` の POST を除く） | §5 の bootstrap 作業 | 503（毎回の監査を残せないため） | 同上 |
 | その他の GET・HEAD | 一覧・詳細・dashboard・通知の取得 | 継続。業務の接続は読取り専用。session の最終利用の更新は省き、idle は U-14 のとおり扱う（§6.4）。想定外の書込みは ERROR 1792 → 503。best-effort の監査は **U-9（決定済み）**: DB へ書かず WARN の application log | §6.4・§6.5 |
 | portal の GET・HEAD（`/portal/**`・`/api/portal/**`。portal の静的資源 `/portal/css`・`/portal/js`・`/portal/img` を含む。download を除く） | 検収・契約・請求・見積・注文請の参照、`/api/portal/auth/me` | **U-15（決定済み 2026-11-22）**: 継続。`PortalSessionFilter` の `PortalSessionServiceImpl.resolve` は `t_portal_session` へ書かず（touch も期限切れの失効も）、idle は U-14 と同じ規則で判定する（§6.4）。portal の download は U-10 のとおり 503 | §6.4 |
@@ -421,7 +421,7 @@ DISABLED（停止口。U-7）: 登録と heartbeat を続け、gate は閉じな
 
 - API（`/api/**`、`X-Requested-With: XMLHttpRequest`、`Accept: application/json` のいずれか）: status 503、`Retry-After`（残りの手元の期限の秒数を 5〜60 に丸めた値。CLOSING の間は 10）、`X-SES-Error-Code: BACKUP_QUIESCED`、本文 `{"code":503,"message":"<error.backup.quiesce.writeUnavailable>","data":null}`。
 - 画面: `response.sendError(503)` と request 属性 `BackupWriteGate.REJECTED_ATTRIBUTE`。`CustomErrorController` は属性があれば `error.backup.quiesce.pageTitle`・`pageMessage` を `MessageSource` で引き、icon を `bi-hourglass-split` にする。
-- **外部 API（U-6 決定済み）**: `ExternalApiErrorWriter.write(response, objectMapper, correlationId, 503, "BACKUP_QUIESCED", true, retryAfter)`。error code の allow-list に `BACKUP_QUIESCED` を足す。gate の filter は `ExternalApiCorrelationFilter` より前に動くため、correlation ID は `ExternalApiCorrelationFilter` と同じ方法（`UUID.randomUUID()`、`ExternalApiErrorWriter.CORRELATION_ATTRIBUTE` と `X-Correlation-ID`）で gate の filter が作る。作り方は 1 か所の static method にまとめて両方から使う（D-P3-8）。監査行は書かず、`audit_suppressed_total` に理由 `BACKUP_QUIESCED` を足して数える（NF05 の OFF の時の扱いと同じ形）。NF05 を開ける前に NF05 owner の受理を得る（`deploy-runbook.md` §1.7 の NF05 の行に足す）。
+- **外部 API（U-6 決定済み）**: `ExternalApiErrorWriter.write(response, objectMapper, correlationId, 503, "BACKUP_QUIESCED", true, retryAfter)`。error code の allow-list に `BACKUP_QUIESCED` を足す。gate の filter は `ExternalApiCorrelationFilter` より前に動くため、correlation ID は `ExternalApiCorrelationFilter` と同じ方法（`UUID.randomUUID()`、`ExternalApiErrorWriter.CORRELATION_ATTRIBUTE` と `X-Correlation-ID`）で gate の filter が作る。作り方は 1 か所の static method にまとめて両方から使う（D-P3-8）。監査行は書かず、`audit_suppressed_total` に理由 `BACKUP_QUIESCED` を足して数える（NF05 の OFF の時の扱いと同じ形）。NF05 を開ける前に、企業が外部の相手へ知らせる（受理の手続は無い。`deploy-runbook.md` §1.7 の B と §8）。
 - PWA の送信（POST）: 503 は `pwa-queue.js` の 5xx の経路で queue に残り、自動で再送される。
 - 文言（4 つの bundle に置き、それぞれ翻訳する）:
 
@@ -789,7 +789,7 @@ health indicator は作らない。
 | `deploy-runbook.md` 冒頭の実装の一覧 | RB-QUIESCE の項 |
 | §1.0 | 設定してはいけない値・範囲で起動しない設定・停止口の使い方・雛形の `BACKUP_QUIESCE_ENABLED=true` と `stopTimeout`（§12.3） |
 | §1.2 | backup account の表単位の権限と GRANT の時期、制御用・heartbeat 用の接続も同じ app account、host の型は 1 つ（§4） |
-| §1.7「Backup 開始の前提」・署名一覧 | 004a・004b（§11）、staging の EFS の実測、`.env.backup` の `QUIESCE_PROVIDER=quiesce-db` と閾値、tool image の pin のし直し、`FLYWAY_VERSION` を `202`、U-11 の Security・DBA の署名、NF05 の行に U-6 の NF05 owner の受理 |
+| §1.7「Backup 開始の前提」・署名一覧 | 004a・004b（§11）、staging の EFS の実測、`.env.backup` の `QUIESCE_PROVIDER=quiesce-db` と閾値、tool image の pin のし直し、`FLYWAY_VERSION` を `202`、U-11 の Security・DBA の確認、NF05 の行に外部の相手への周知 |
 | §1.7 DBA-1 | 表単位の権限は §3.4 で行う |
 | §1.8（RR-10） | 手作業の変更の例外の一覧に、§9.4 の 2 つの SQL（保持の手での終了、停止口の行の片付け）を足す |
 | §2 | の0（timer の停止）、の4（STOPPED が無い場合の 300 秒）、の5（`--app-stopped` の full。初回は §3.4 の GRANT の後） |
@@ -814,7 +814,7 @@ CLAUDE.md は本 batch では変えない。
 | U-3 | 排水の上限 | **決定済み（2026-11-21 利用者）**: checkpoint 30 秒・full 600 秒。超えたら ack を拒否し、排水を止めた処理を log に残す（長い処理と重なった checkpoint は欠け、2 回続けば RPO の alert。full の排水の間 02:00 の更新は 503） | §6.9、§12.1、§17 L-9 |
 | U-4 | CI の responder | **決定済み（2026-11-21 利用者）**: CI は DB の protocol を話す shell の responder、app の側は Java の MySQL 契約試験 | §14 |
 | U-5 | DDL 凍結 | **決定済み（2026-11-21 利用者）**: runbook で backup の timer を止め、Flyway job の callback が同じ GET_LOCK を取る | §8 |
-| U-6 | 外部 API（NF05） | **決定済み（2026-11-21 利用者）**: `ExternalApiErrorWriter` の 503（retryable・Retry-After）、監査行は書かず抑止の metric だけ。NF05 を開ける前に NF05 owner の受理が要る | §6.3、§6.10、§15 |
+| U-6 | 外部 API（NF05） | **決定済み（2026-11-21 利用者）**: `ExternalApiErrorWriter` の 503（retryable・Retry-After）、監査行は書かず抑止の metric だけ。NF05 を開ける前に、企業が外部の相手へ知らせる（受理の手続は無い） | §6.3、§6.10、§15 |
 | U-7 | prod の停止口 | **決定済み（2026-11-21 利用者）**: 停止口を持つ。`enabled=false` は `BACKUP_QUIESCE_DISABLED_TICKET` と組でだけ許し、ERROR と alert を出す。停止口の間も登録と heartbeat を続け（DISABLED）、backup は ONLINE・停止確認とも全て失敗する | §6.2、§12.2、§12.3 |
 | U-8 | 静止中の logout | **決定済み（2026-11-21 利用者。本書の当初の推奨から変更）**: HTTP session を直ちに無効にし、`t_user_session` の失効と logout の監査は解除の後に書く（process が落ちると解除後の書込みは失われる制約がある） | §6.3、§6.13、§17 L-14 |
 | U-9 | best-effort の監査 | **決定済み（2026-11-21 利用者）**: 静止中は DB へ書かず WARN の application log に残す | §6.4 |
