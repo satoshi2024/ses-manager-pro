@@ -196,7 +196,8 @@ class CloudFormationReadmeTest {
     void DBの手順は番号で参照し参照先が実際にある() throws IOException {
         String migrator = Files.readString(Path.of("ops", "migrator", "README.md"), StandardCharsets.UTF_8);
         assertThat(text()).contains("`ops/migrator/README.md` にあります（**以下「DB の手順書」**）");
-        assertThat(Pattern.compile("ops/migrator/README\\.md").matcher(text()).results().count()).isEqualTo(1);
+        // 名前の定義は、最初に書く所で行う（後の参照は「DB の手順書」で足りるが、path を書き足すことも妨げない）
+        assertThat(text().indexOf("ops/migrator/README.md")).isEqualTo(text().indexOf("ops/migrator/README.md` にあります（**以下「DB の手順書」**）"));
         Set<String> sections = new TreeSet<>();
         Matcher reference = Pattern.compile("DB の手順書の ([0-9](?:\\.[0-9])?)").matcher(text());
         while (reference.find()) {
@@ -215,13 +216,17 @@ class CloudFormationReadmeTest {
         assertThat(between(migrator, "## 1. ", "## 2. ")).contains("- `--from-version` と");
         assertThat(between(migrator, "### 3.3 ", "## 4. ")).contains("deploy や cluster の作業と重ねないでください");
         // 警報の表が書く、app の起動を止める文の始まり
-        assertThat(between(text(), "## 8.", "## 9.")).contains("`[schema guard]` で始まる時");
+        assertThat(between(text(), "## 8.", "## 9.")).contains("`[schema guard]` で始まる時は 3 通り", "「途中で終わっている」なら DB の手順書の 6 章",
+                "「artifactと一致しない」なら、log の案内のとおりに `migrate` を実行せず、まず `verify`（3.6 の 4）", "「確認できない」なら DB の状態・接続・権限");
         assertThat(Files.readString(Path.of("src", "main", "java", "com", "ses", "config", "ProductionSchemaVersionGuard.java"), StandardCharsets.UTF_8))
-                .contains("\"[schema guard] DBの更新が途中で終わっているため起動を中止します", "\"[schema guard] DBのschemaがartifactと一致しないため起動を中止します");
+                .contains("\"[schema guard] DBの更新が途中で終わっているため起動を中止します", "\"[schema guard] DBのschemaがartifactと一致しないため起動を中止します",
+                        "\"[schema guard] flyway_schema_historyを確認できないため起動を中止します");
         // 手順書の中身を写さない
         assertThat(text()).doesNotContain("schema.latestVersion", "recovery.", "rerunAsIs", "snapshot を手で取ります", "| 137 |");
         assertThat(between(text(), "### 7.4", "### 7.5")).doesNotContain("300 秒").contains("**終了 code が 0 になるまで、`DesiredCount` を `0` のままにします**");
-        assertThat(between(text(), "### 3.6", "### 3.7")).contains("`--app-user` は使えません");
+        assertThat(between(text(), "### 3.6", "### 3.7")).contains("`--app-user` は使えません", "**上書きするのは `command` だけです**", "**表の外の確認**");
+        assertThat(between(migrator, "### 2.1 ", "### 2.2 ")).contains("slow query log", "監査の plugin", "DB の管理者の接続で");
+        assertThat(between(text(), "## 2.", "## 3.")).contains("`ecs:RunTask`", "DB の管理者と同じ重さ");
     }
 
     private static String between(String text, String from, String to) {
@@ -280,6 +285,9 @@ class CloudFormationReadmeTest {
         assertThat(recovery).contains("--version-stage SES_ORIGINAL", "--version-stage SES_WRONG_1", "`SES_WRONG_2`", "label の付いた版は消されません",
                 "has started", "app を起動せずに、製品の提供元へ連絡します", "二段階認証・口座番号・資格の番号・freee の接続", "更新が成功していた時",
                 "更新が取り消されていた時");
+        // 名前は表の左の列のとおり（app/ の下に無い物もある）。戻す更新は policy に拒まれるので、その 1 回だけ外す。途中で止まった更新は触らない
+        assertThat(recovery).doesNotContain("/app/<名前>").contains("--secret-id <10-data の名前>/<表の名前>", "`--stack-policy-during-update-body`",
+                "`UPDATE_ROLLBACK_FAILED`");
         // label を付けてから、値を戻す。起動し直しを確かめてから、app を起動する
         assertThat(recovery.indexOf("--version-stage SES_WRONG_1")).isLessThan(recovery.indexOf("--version-stage AWSCURRENT"));
         assertThat(recovery.indexOf("has started")).isLessThan(recovery.indexOf("app を起動してかまいません"));
@@ -296,7 +304,9 @@ class CloudFormationReadmeTest {
         assertThat(chapter("## 10.", "## 11.")).contains("1 分ほど置いて").contains("`/<10-data の名前>/app-stack` を手で消さないでください");
         assertThat(text()).contains("| A31 | app または移行用の task の container が memory の不足で止められた");
         assertThat(chapter("### A.3", "## 13.")).contains("`ssm:ListTagsForResource`", "1 つ目の鍵", "30-app を削除した直後", "`SES_WRONG_1` の版",
-                "貼る前の `get-stack-policy`", "app・移行用・ClamAV の 3 つ");
+                "貼る前の `get-stack-policy`", "app・移行用・ClamAV の 3 つ").doesNotContain("取り出せる");
+        assertThat(text()).doesNotContain("get-secret-value");
+        assertThat(text().substring(0, text().indexOf("## 目次"))).contains("| 二段階認証の鍵の入替え（輪番） | 5 |");
     }
 
     /** 手順が触れる出力は、実際に template が出す。 */

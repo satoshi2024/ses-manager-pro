@@ -14,6 +14,7 @@ source code・build の道具・Terraform 等は要りません。template は�
 | image を自社の置き場所へ写す命令 | 3.4 | 納品の一式の手順書に書きます |
 | DB を戻す作業と、その演習 | 9 | 復元の手順書がまだありません |
 | 製品を新しい版にする作業 | 7.4 | 失敗した時に DB を戻す手順が、まだありません |
+| 二段階認証の鍵の入替え（輪番） | 5 | 次の鍵を渡す枠が、まだ template にありません |
 
 ## 目次
 
@@ -67,7 +68,8 @@ source code・build の道具・Terraform 等は要りません。template は�
 作業する人の権限のうち、忘れやすい物:
 
 - IAM role の作成と、**作った role を ECS に渡す権限（`iam:PassRole`）**。移行用の task を実行する人にも、30-app の出力の `MigratorExecutionRoleArn` への
-  `iam:PassRole` が要ります。
+  `iam:PassRole` が要ります。**`ecs:RunTask` とこの `iam:PassRole` を持つ人は、接続先や命令を変えて移行用の task を動かせます。
+  DB の管理者と同じ重さの権限** なので、渡す人を限ります。
 - WAF の log を CloudWatch Logs へ出す権限: `wafv2:PutLoggingConfiguration`・`logs:CreateLogDelivery`・`logs:DeleteLogDelivery`・
   `logs:PutResourcePolicy`・`logs:DescribeResourcePolicies`・`logs:DescribeLogGroups`。
 - AWS が service のために使う role（service-linked role）の作成: `iam:CreateServiceLinkedRole`（その account で初めて使う時）。
@@ -151,7 +153,8 @@ AWS の管理する WAF の規則、AWS Config 等。
 ### 3.5 30-app（止めたまま作る）
 
 「スタックの失敗オプション」は、既定の「すべてのスタックリソースをロールバックする」のままにします。失敗したら、理由を読んで stack を削除し、
-**1 分ほど置いて** 作り直します（鍵の名前は、消した直後の 30 秒ほどは使えません）。`AppStackLockParameter` の名前が既にあるという理由なら、**同じ 10-data を使う 30-app が既にあります**。2 つ目の 30-app は作れません。
+**1 分ほど置いて** 作り直します（鍵の名前は、消した直後の 30 秒ほどは使えません）。`AppStackLockParameter` の名前が既にあるという理由なら、
+**同じ 10-data を使う 30-app が既にあります**。2 つ目の 30-app は作れません。
 
 1. `DataStackName`・`RegistryStackName` に、3.3 と 3.4 の stack の名前を書きます。
 2. `Phase` を `Bootstrap`、`DesiredCount` を `0`、`BootstrapExpiresAt` をとりあえず明日の時刻、`BootstrapClientCidr` を作業する端末の address
@@ -165,6 +168,7 @@ AWS の管理する WAF の規則、AWS Config 等。
    作ります。2 つの利用者の password は、Secrets Manager の `<10-data の名前>/db-migrator`・`<10-data の名前>/db-app` の値を使います。接続元には、
    app 用の subnet と、30-app の出力の `JobSecurityGroupId` を使います。**この版では、CloudShell からこの SQL を実行する手段がありません**
    （冒頭の表）。DB parameter group と task definition（DB の手順書の 2.1 の表・2.2・2.3）は、この template が作り済みです。
+   **表の外の確認** は人が行います（2.1 の、log に password の hash が残らないことと、DB の管理者の接続で event などが無いこと）。
 2. DB の手順書の 3.1 のとおりに、移行用の task で DB を作ります。命令は次のとおりです（`<RDS の画面の host 名>` は、出力や task definition から
    写さず、人が RDS の画面で確かめて書きます）。
 
@@ -181,7 +185,8 @@ AWS の管理する WAF の規則、AWS Config 等。
    aws logs tail <MigratorLogGroupName> --since 1h --format short | tail -n 20
    ```
 
-   task が終わるまで、どの stack も更新しません（DB の手順書の 3.3）。この移行用の task には app 用の利用者の password を渡していないので、
+   **上書きするのは `command` だけです**（`environment` を上書きすると、接続先が確かめた物と変わります）。task が終わるまで、どの stack も
+   更新しません（DB の手順書の 3.3）。この移行用の task には app 用の利用者の password を渡していないので、
    `--app-user` は使えません。
 3. 終了 code を DB の手順書の 4 章で、証拠を DB の手順書の 5 章で確かめます。成功したら、DB の手順書の 3.1 のとおりに、すぐ snapshot を取ります
    （RDS の画面の「スナップショットの取得」）。**失敗した時・証拠の最後の行が無い時は、DB の手順書の 6 章に従います。** その案内が「schema を
@@ -378,9 +383,10 @@ proxy を使えるのは ClamAV の署名の取得だけです。
 
 1. app を止めます（7.3 の「緊急に止める」）。
 2. 全ての版を、作られた日時の順に見ます。label（AWSCURRENT・AWSPREVIOUS）の付いていない版も出るように、`--include-deprecated` を必ず付けます。
+   `<表の名前>` は、この章の表の左の名前です（例 `app/MFA_ENCRYPTION_KEY`・`db-app`・`initial-admin`）。
 
    ```bash
-   aws secretsmanager list-secret-version-ids --include-deprecated --secret-id <10-data の名前>/app/<名前> \
+   aws secretsmanager list-secret-version-ids --include-deprecated --secret-id <10-data の名前>/<表の名前> \
      --query 'sort_by(Versions,&CreatedDate)[].[CreatedDate,VersionId,VersionStages]' --output text
    ```
 
@@ -392,16 +398,16 @@ proxy を使えるのは ClamAV の署名の取得だけです。
    使い回しません。
 
    ```bash
-   aws secretsmanager update-secret-version-stage --secret-id <10-data の名前>/app/<名前> --version-stage SES_ORIGINAL \
+   aws secretsmanager update-secret-version-stage --secret-id <10-data の名前>/<表の名前> --version-stage SES_ORIGINAL \
      --move-to-version-id <元の値の版の ID>
-   aws secretsmanager update-secret-version-stage --secret-id <10-data の名前>/app/<名前> --version-stage SES_WRONG_1 \
+   aws secretsmanager update-secret-version-stage --secret-id <10-data の名前>/<表の名前> --version-stage SES_WRONG_1 \
      --move-to-version-id <誤った値の版の ID>
    ```
 
 4. 元の値の版を、今の値に戻します。
 
    ```bash
-   aws secretsmanager update-secret-version-stage --secret-id <10-data の名前>/app/<名前> --version-stage AWSCURRENT \
+   aws secretsmanager update-secret-version-stage --secret-id <10-data の名前>/<表の名前> --version-stage AWSCURRENT \
      --move-to-version-id <元の値の版の ID> --remove-from-version-id <今 AWSCURRENT の版の ID>
    ```
 
@@ -419,9 +425,11 @@ proxy を使えるのは ClamAV の署名の取得だけです。
 7. **まだ終わりではありません。** 値が変わった原因によって、次のとおりにします（10-data の stack の「イベント」で確かめます）。
    - **更新が成功していた時**（`UPDATE_COMPLETE`）: stack が覚えている規則は誤ったままなので、
      **template を正しい物へ戻す更新でも、もう一度値が変わります**。製品の提供元に連絡し、**app を止めてから** 正しい template へ更新し、**直後に**
-     同じ手順（2〜5）で元の値へ戻します。app を起動するのは、その後です。
+     同じ手順（2〜5）で元の値へ戻します。app を起動するのは、その後です。stack policy を既に貼っている時は、この更新も拒まれるので、提供元の
+     指示で、7.5 の一時の policy（`--stack-policy-during-update-body`）をその 1 回だけ指定します。
    - **更新が取り消されていた時**（`UPDATE_ROLLBACK_COMPLETE`）と、画面の操作で変わった時: stack が覚えている規則は元のままなので、正しい template への
      更新では値は変わりません。変更セットに秘密の値が出ないことを確かめてから更新します。
+   - **取消しも失敗していた時**（`UPDATE_ROLLBACK_FAILED`）: stack では何もせず（「更新ロールバックを続行」も押さない）、製品の提供元へ連絡します。
 8. 3.1 の stack policy を貼り直します（7.5）。
 
 ## 6. 変えると作り直しになる物
@@ -568,7 +576,7 @@ aws cloudformation set-stack-policy --stack-name <20-registry の名前> --stack
 | A06 | 追加の機能が自動で閉じた | 画面「機能の開放」の理由 |
 | A07 | 追加の機能の状態が古すぎて全て閉じた、または定期の評価・起動の時の評価に失敗した（1 件で鳴る） | app の log の `errorCode=FEATURE_ENABLEMENT_…`。DB の状態。続くなら製品の提供元へ |
 | A08 | 初回の準備の mode の記録が出た（Steady の間） | **身に覚えが無ければ、侵入を疑う**。承認した再開か確かめる |
-| A09 | app が起動に失敗した | app の log の最後の ERROR（設定の誤りなど）。`[schema guard]` で始まる時（DB の版が合わない・DB の更新が途中で終わっている）は、DB の手順書の 6 章 |
+| A09 | app が起動に失敗した | app の log の最後の ERROR（設定の誤りなど）。`[schema guard]` で始まる時は 3 通り: 「途中で終わっている」なら DB の手順書の 6 章。「artifactと一致しない」なら、log の案内のとおりに `migrate` を実行せず、まず `verify`（3.6 の 4）。「確認できない」なら DB の状態・接続・権限 |
 | A10 | app の memory が足りない | `TaskSize` を `Large` にする。続くなら製品の提供元へ |
 | A11 | ClamAV の署名が古い（48 時間以上） | 外への通信（NAT・proxy・mirror） |
 | A12 | ClamAV の署名の取得・起動の警告が続く | app の log の `[ses-clamav] WARN`。その間、受け取った file は検査を待つ |
@@ -690,7 +698,7 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
    更新を 2 通り行う。(1) そのまま成功させる (2) 必ず失敗する変更（実在しない `CACertificateIdentifier` など）も入れて、取り消させる。どちらでも、
    一覧（`--include-deprecated`）で元の値の版が見つかり、戻せる。(2) の後に元の値の版の label が無くなるか、template を正しい物へ戻す更新で
    もう一度値が変わるかを記録する。さらに、値が変わった後に task を 1 回起動し直し、二段階認証を 1 つ登録してから元の値へ戻し、その登録が
-   読めないこと、`SES_WRONG_1` の版の値が残っていて取り出せることを確かめる（app が動く版になってから）。
+   読めないことと、一覧（`list-secret-version-ids`）に `SES_WRONG_1` の版が残っていることを確かめる（値は表示しない。app が動く版になってから）。
 9. 移行用の task: `help` → `migrate --mode=fresh` → `verify --mode=fresh` が終了 code 0。
 10. ECS: task の 2 つの container が動き、app が HEALTHY。`/tmp`・ClamAV の書込み先の権限の error が無い。EFS の mount に成功している。
 11. EFS: app の task 以外から届かない（security group）。同じ VPC の中に試験用の EC2 を作って EFS の security group を一時的に開き、
