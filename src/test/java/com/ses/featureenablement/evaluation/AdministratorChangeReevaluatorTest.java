@@ -93,6 +93,45 @@ class AdministratorChangeReevaluatorTest {
     }
 
     /**
+     * 評価が長引いている間に変更が続いても、待つ thread は1つだけ（共用の executor の thread を、変更の数だけ塞がない）。待っている1つが、
+     * その間の変更を全て読む。
+     */
+    @Test
+    void 評価が長引いても待つthreadは一つだけで重ねて評価しない() throws Exception {
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger running = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger overlapped = new java.util.concurrent.atomic.AtomicInteger();
+        when(evaluation.evaluateOpenUnits(any(), anyBoolean())).thenAnswer(invocation -> {
+            overlapped.accumulateAndGet(running.incrementAndGet(), Math::max);
+            started.countDown();
+            release.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            running.decrementAndGet();
+            return java.util.Map.of();
+        });
+        java.util.concurrent.ThreadPoolExecutor pool = (java.util.concurrent.ThreadPoolExecutor)
+                java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            AdministratorChangeReevaluator real = new AdministratorChangeReevaluator(evaluation, pool, transactions);
+            real.onAdministratorChangeCommitted();
+            assertThat(started.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            for (int i = 0; i < 5; i++) {
+                real.onAdministratorChangeCommitted();
+                Thread.sleep(50);
+            }
+            assertThat(pool.getTaskCount()).as("評価中の1つと、待っている1つ").isEqualTo(2);
+            release.countDown();
+            pool.shutdown();
+            assertThat(pool.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(overlapped.get()).isEqualTo(1);
+        verify(evaluation, times(2)).evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
+    }
+
+    /**
      * 受付の queue が一杯の時は、変更した要求の thread で実行される（CallerRuns）。そこには commit の終わった transaction の接続がまだ結び付いて
      * おり、そのまま評価すると自動閉鎖の書込みがその transaction に参加して失われるため、transaction の外に出てから評価する。
      */

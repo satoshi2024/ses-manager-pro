@@ -25,7 +25,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *       監査・通知は定期の評価と同じ。</li>
  *   <li>commit の後に別の thread で行う。評価は世代の行を lock するため、変更の transaction の中では行わない（lock の順を変えない）。変更した人の
  *       応答は評価を待たない。</li>
- *   <li>待っている評価が1つあれば重ねない（その評価が後の変更も読む）。評価を始めた後の変更は、改めて評価する。</li>
+ *   <li>待っている評価が1つあれば重ねない（その評価が後の変更も読む）。評価を始めた後の変更は、改めて評価する。評価が長引いても、この部品が
+ *       塞ぐ thread は、評価中の1つと待つ1つだけ。</li>
+ *   <li>thread は取込の解析・通知と共用の {@code taskExecutor}（core 4・queue 200）。AI の応答を待つ取込などで混んでいる間は queue で待つため、
+ *       「直ちに」は最善の努力で、遅くとも定期の評価（5分）が閉じる。受付が一杯の時は、変更した要求の thread で評価する。</li>
  *   <li>失敗しても変更の結果には影響しない（変更は commit 済み）。失敗した分は定期の評価が拾う。</li>
  *   <li>継続性の guard が判定する本番だけの部品（guard も NF07 の評価器も本番だけで働く）。</li>
  * </ul>
@@ -64,8 +67,8 @@ public class AdministratorChangeReevaluator implements AdministratorChangeListen
         }
     }
 
-    private void reevaluate() {
-        // この後の変更は、この評価が読まないかもしれないので、改めて受け付ける
+    private synchronized void reevaluate() {
+        // この後の変更は、この評価が読まないかもしれないので、改めて受け付ける（前の評価を待っている間は、待っている1つにまとめる）
         waiting.set(false);
         try {
             if (TransactionSynchronizationManager.isActualTransactionActive()) {

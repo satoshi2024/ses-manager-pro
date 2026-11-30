@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 開いている開放単位の継続評価と自動閉鎖（feature-enablement-console design §7.1・§7.2・§7.4。FE-RQ-005）。起動時の評価と定期の
@@ -76,6 +77,8 @@ public class FeatureEnablementEvaluationService {
     private final FeatureEnablementTenant tenant;
     private final Clock clock;
 
+    /** 評価の互斥（この process だけ）。 */
+    private final ReentrantLock evaluationLock = new ReentrantLock();
     /** DB に書けなかった評価できない状態の始まり（この instance だけ）。 */
     private final Map<Feature, Instant> localUnverifiableSince = new ConcurrentHashMap<>();
     /** 副入口の監視（前回の成否と固有の条件。FE-C04）。手で組み立てる試験では固有の条件の無いものを作る。 */
@@ -117,11 +120,22 @@ public class FeatureEnablementEvaluationService {
     }
 
     /**
-     * 開いている開放単位を評価する（起動時は {@code STARTUP}、定期は {@code PERIODIC}）。
+     * 開いている開放単位を評価する（起動時は {@code STARTUP}、定期は {@code PERIODIC}）。同じ process では1つずつ行う（定期の評価と、管理者の変更の
+     * 後の評価が重なると、古い snapshot を見ている方が副入口の成否を上書きし、変わっていないのに履歴と通知が出る）。別の instance とは、今までどおり
+     * DB の世代の行の lock と版で守る。呼出側は DB の lock を持たずに呼ぶ（この互斥が先で、DB の lock が後）。
      *
      * @return 開放単位 → 評価の後の状態の表示（行の無い閉じた開放単位を含めない）
      */
     public Map<Feature, String> evaluateOpenUnits(FeatureEvaluationContext.Purpose purpose, boolean startup) {
+        evaluationLock.lock();
+        try {
+            return evaluateExclusively(purpose, startup);
+        } finally {
+            evaluationLock.unlock();
+        }
+    }
+
+    private Map<Feature, String> evaluateExclusively(FeatureEvaluationContext.Purpose purpose, boolean startup) {
         Map<Feature, String> result = new EnumMap<>(Feature.class);
         if (properties == null || !properties.databaseSource()) {
             return result;
