@@ -142,6 +142,7 @@ class FlywayProdFreshInstallMySqlTest {
             assertNf07PrivacyFreshInstall(st);
             assertBackupQuiesceSignalTables(st);
             assertFeatureEnablementFreshInstall(st);
+            assertLoginSecondFactorColumns(st);
             assertEquals(List.of(), rows(st, "SELECT routine_name FROM information_schema.routines "
                             + "WHERE routine_schema = DATABASE() ORDER BY routine_name"),
                     "migration用のhelper procedure（V102_1の残置分・admin scriptの一時procedureを含む）が残らないこと");
@@ -593,8 +594,25 @@ class FlywayProdFreshInstallMySqlTest {
                 "prod起動検査のprivacy deny不変条件を満たすこと");
     }
 
+    /** V206（ENT-AUTH-D）: 登録し直しの pending・回復コードの hash の鍵・第二要素の前の session の列（型・NULL 可否・既定値）。 */
+    private void assertLoginSecondFactorColumns(Statement st) throws Exception {
+        assertEquals(List.of("t_mfa_recovery_code|hash_key_version|varchar(64)|YES|NULL",
+                        "t_user_mfa|enrollment_origin|varchar(20)|YES|NULL",
+                        "t_user_mfa|enrollment_origin_at|datetime|YES|NULL",
+                        "t_user_mfa|pending_created_at|datetime|YES|NULL",
+                        "t_user_mfa|pending_key_version|varchar(64)|YES|NULL",
+                        "t_user_mfa|pending_totp_secret|varchar(1024)|YES|NULL",
+                        "t_user_session|second_factor_pending|tinyint|NO|0"),
+                rows(st, "SELECT CONCAT_WS('|', table_name, column_name, column_type, is_nullable, "
+                        + "COALESCE(column_default, 'NULL')) FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND ((table_name = 't_user_mfa' AND (column_name LIKE 'pending%' OR column_name LIKE 'enrollment%')) "
+                        + "OR (table_name = 't_mfa_recovery_code' AND column_name = 'hash_key_version') "
+                        + "OR (table_name = 't_user_session' AND column_name = 'second_factor_pending')) "
+                        + "ORDER BY table_name, column_name"), "V206 の列");
+    }
+
     /**
-     * V203（FE-A01）: 機能の開放の9表が空で作られ、未決の申請・確認済みの署名・確認済みの組の生成列は STORED（本番の job の接続で
+     * V203（FE-A01）と V204（ENT-FE-C1。開放状態と設定を作り直す）: 機能の開放の9表が空で作られ、未決の申請・確認済みの署名・確認済みの組の生成列は STORED（本番の job の接続で
      * 作った生成式の introducer は utf8mb4）で、追記専用の3表に UPDATE・DELETE の trigger が各1件（計6件）あり、列は DEFAULT に
      * CURRENT_TIMESTAMP を持たない。menu は管理者だけに付き、data element の catalog 行が2件ある。全体の trigger 件数は
      * deploy-runbook §1.2・§3.4 の73件（{@code DeployRunbookMigrationCountTest} が migration から数えた値と照合する）。
@@ -629,6 +647,13 @@ class FlywayProdFreshInstallMySqlTest {
                 "追記専用の3表の BEFORE UPDATE・DELETE の trigger");
         assertEquals(73L, scalar(st, "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()"),
                 "trigger の総数（deploy-runbook §1.2・§3.4）");
+        assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM information_schema.referential_constraints "
+                + "WHERE constraint_schema = DATABASE() AND table_name IN ('t_feature_enablement_state', "
+                + "'t_feature_enablement_setting')"), "V204: 開放状態と設定は申請の行を参照しない");
+        assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "
+                + "AND table_name IN ('t_feature_enablement_state', 't_feature_enablement_setting') "
+                + "AND column_name IN ('open_request_id', 'approved_by', 'request_id', 'requested_by', 'approved_at')"),
+                "V204: 申請者と承認者の列を持たない");
         assertEquals(List.of("管理者"), rows(st, "SELECT r.role FROM t_role_menu r JOIN m_menu m ON m.id = r.menu_id "
                 + "WHERE m.menu_key = 'feature-enablement' ORDER BY r.role"), "menu は管理者だけ");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action WHERE action_key LIKE 'feature-enablement%'"),

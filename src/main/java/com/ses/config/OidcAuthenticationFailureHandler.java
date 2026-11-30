@@ -17,6 +17,10 @@ public class OidcAuthenticationFailureHandler extends SimpleUrlAuthenticationFai
 
     private final AuditLogService auditLogService;
 
+    /** login の失敗の計数。slice で未配線の場合は数えない。 */
+    @Autowired(required = false)
+    private com.ses.service.security.AuthenticationMetrics authenticationMetrics;
+
     public OidcAuthenticationFailureHandler() {
         this(null);
     }
@@ -33,6 +37,9 @@ public class OidcAuthenticationFailureHandler extends SimpleUrlAuthenticationFai
         // providerのsubject、claim、secret等はURLやログへ出力しない。
         if (auditLogService != null) {
             auditLogService.record(null, "AUTH", "/oauth2/login", 401, "OIDC_LOGIN_FAILURE", false);
+        }
+        if (authenticationMetrics != null) {
+            authenticationMetrics.loginFailed(com.ses.service.security.AuthenticationMetrics.LoginFailure.OIDC);
         }
         super.onAuthenticationFailure(request, response, exception);
     }

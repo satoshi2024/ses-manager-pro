@@ -202,14 +202,15 @@ class SchedulingDisabledDrainTest {
                     + "違反は起動を中止。design.md §12.2）",
             "com.ses.config.ProductionSchemaVersionGuard:SmartInitializingSingleton",
             "prod の起動時に flyway_schema_history を読んで schema の版を確かめる（読むだけ。合わなければ起動を中止）",
-            "com.ses.privacy.production.PrivacyDecisionWindowMonitor:SmartInitializingSingleton",
-            "prod profile だけ。NF07 の決定の期限の metric を登録し、状態の変化を log に出す（DB 書込なし）",
             "com.ses.privacy.production.PrivacyProductionConfigurationValidator:SmartInitializingSingleton",
             "prod profile だけ。NF07 の ON の時の設定を検査する（DB 書込なし）",
             "com.ses.privacy.production.retention.hold.PrivacyJournalStartupVerifier:SmartInitializingSingleton",
             "NF07 の Journal（application DB と別の MySQL instance）の権限と migration を読んで検査する（書込みなし）",
             "com.ses.privacy.production.retention.trust.PrivacyTrustStartupValidator:SmartInitializingSingleton",
             "prod profile だけ。NF07 の trust 文書の設定を検査する（DB 書込なし）",
+            // ENT-AUTH-D2: login・第二要素の counter の 0 での登録
+            "com.ses.service.security.AuthenticationMetrics:SmartInitializingSingleton",
+            "login と第二要素の counter を registry に 0 で登録する（memory だけ。DB・thread に触れない）",
             // FE-A08: 機能の開放の起動時検査（総スイッチの原文・prod の源・運用値の上書き・旧い変数）
             "com.ses.featureenablement.config.FeatureEnablementProductionValidator:SmartInitializingSingleton",
             "環境変数・system property・SPRING_APPLICATION_JSON の名前と総スイッチの原文を読んで検査する（設定を読むだけ。DB に"

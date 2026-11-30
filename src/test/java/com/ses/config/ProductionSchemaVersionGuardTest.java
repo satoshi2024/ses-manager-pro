@@ -45,7 +45,7 @@ class ProductionSchemaVersionGuardTest {
         ProductionSchemaVersionGuard.Result result = ProductionSchemaVersionGuard.evaluate(List.of(
                 entry("1", MigrationState.SUCCESS),
                 entry("74.3", MigrationState.SUCCESS),
-                entry("203", MigrationState.SUCCESS),
+                entry("206", MigrationState.SUCCESS),
                 // placeholderを置換しないためchecksumが合わないRepeatable（初期管理者hash）は
                 // 「適用済み行 OUTDATED + 解決済み行 PENDING」になる。同じscriptの成功適用があるので照合しない
                 repeatable("R__update_admin_password_bcrypt.sql", MigrationState.OUTDATED),
@@ -56,8 +56,8 @@ class ProductionSchemaVersionGuardTest {
                 repeatable("R__crm_contact_reconciliation.sql", MigrationState.SUCCESS)));
 
         assertThat(result.ok()).as(result.problems().toString()).isTrue();
-        assertThat(result.expectedVersion()).isEqualTo("203");
-        assertThat(result.appliedVersion()).isEqualTo("203");
+        assertThat(result.expectedVersion()).isEqualTo("206");
+        assertThat(result.appliedVersion()).isEqualTo("206");
     }
 
     /**
@@ -69,7 +69,7 @@ class ProductionSchemaVersionGuardTest {
     void 一度も適用されていないRepeatableがあれば起動しない() {
         ProductionSchemaVersionGuard.Result result = ProductionSchemaVersionGuard.evaluate(List.of(
                 entry("1", MigrationState.SUCCESS),
-                entry("203", MigrationState.SUCCESS),
+                entry("206", MigrationState.SUCCESS),
                 repeatable("R__crm_contact_reconciliation.sql", MigrationState.SUCCESS),
                 repeatable("R__remove_v2_sample_data.sql", MigrationState.PENDING),
                 repeatable("R__update_admin_password_bcrypt.sql", MigrationState.PENDING)));
@@ -81,12 +81,12 @@ class ProductionSchemaVersionGuardTest {
 
         // 別scriptの成功適用では見逃さない（script名で対応させる）
         assertThat(ProductionSchemaVersionGuard.evaluate(List.of(
-                entry("203", MigrationState.SUCCESS),
+                entry("206", MigrationState.SUCCESS),
                 repeatable("R__crm_contact_reconciliation.sql", MigrationState.OUTDATED),
                 repeatable("R__remove_v2_sample_data.sql", MigrationState.PENDING))).ok()).isFalse();
         // 失敗した適用行は成功適用として数えない
         assertThat(ProductionSchemaVersionGuard.evaluate(List.of(
-                entry("203", MigrationState.SUCCESS),
+                entry("206", MigrationState.SUCCESS),
                 repeatable("R__update_admin_password_bcrypt.sql", MigrationState.FAILED),
                 repeatable("R__update_admin_password_bcrypt.sql", MigrationState.PENDING))).problems())
                 .anyMatch(problem -> problem.contains("一度も適用されていません"));
@@ -95,23 +95,23 @@ class ProductionSchemaVersionGuardTest {
     @Test
     void 未適用のversionedがあれば起動しない() {
         ProductionSchemaVersionGuard.Result result = ProductionSchemaVersionGuard.evaluate(List.of(
-                entry("202", MigrationState.SUCCESS),
-                entry("203", MigrationState.PENDING)));
+                entry("203", MigrationState.SUCCESS),
+                entry("206", MigrationState.PENDING)));
 
         assertThat(result.ok()).isFalse();
-        assertThat(result.problems()).anyMatch(problem -> problem.contains("未適用") && problem.contains("V203"));
-        assertThat(result.message()).contains("V203").contains("V202").contains("移行用のimageの migrate");
+        assertThat(result.problems()).anyMatch(problem -> problem.contains("未適用") && problem.contains("V206"));
+        assertThat(result.message()).contains("V206").contains("V203").contains("移行用のimageの migrate");
     }
 
     @Test
     void 失敗したmigrationが残っていれば起動しない() {
         assertThat(ProductionSchemaVersionGuard.evaluate(List.of(
-                entry("202", MigrationState.SUCCESS),
-                entry("203", MigrationState.FAILED))).problems())
-                .anyMatch(problem -> problem.contains("失敗") && problem.contains("V203"));
+                entry("203", MigrationState.SUCCESS),
+                entry("206", MigrationState.FAILED))).problems())
+                .anyMatch(problem -> problem.contains("失敗") && problem.contains("V206"));
         // Repeatableの失敗（例: 初期管理者hashの検査）も止める
         assertThat(ProductionSchemaVersionGuard.evaluate(List.of(
-                entry("203", MigrationState.SUCCESS),
+                entry("206", MigrationState.SUCCESS),
                 entry(null, MigrationState.FAILED))).ok()).isFalse();
     }
 
@@ -134,22 +134,22 @@ class ProductionSchemaVersionGuardTest {
     @Test
     void artifactに無いmigrationが適用済みなら起動しない() {
         ProductionSchemaVersionGuard.Result future = ProductionSchemaVersionGuard.evaluate(List.of(
-                entry("203", MigrationState.SUCCESS),
-                entry("204", MigrationState.FUTURE_SUCCESS)));
+                entry("206", MigrationState.SUCCESS),
+                entry("207", MigrationState.FUTURE_SUCCESS)));
         assertThat(future.ok()).isFalse();
         assertThat(future.problems()).anyMatch(problem -> problem.contains("artifactに無い"));
-        assertThat(future.appliedVersion()).isEqualTo("204");
+        assertThat(future.appliedVersion()).isEqualTo("207");
 
         assertThat(ProductionSchemaVersionGuard.evaluate(List.of(
-                entry("202", MigrationState.MISSING_SUCCESS),
-                entry("203", MigrationState.SUCCESS))).ok()).isFalse();
+                entry("203", MigrationState.MISSING_SUCCESS),
+                entry("206", MigrationState.SUCCESS))).ok()).isFalse();
     }
 
     @Test
     void 適用履歴が無ければjob未実行として起動しない() {
         ProductionSchemaVersionGuard.Result result = ProductionSchemaVersionGuard.evaluate(List.of(
                 entry("1", MigrationState.PENDING),
-                entry("203", MigrationState.PENDING)));
+                entry("206", MigrationState.PENDING)));
 
         assertThat(result.ok()).isFalse();
         assertThat(result.problems().get(0)).contains("適用履歴がありません");

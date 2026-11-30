@@ -28,7 +28,7 @@ public class FeatureSwitchProperties {
 
     /**
      * NF-01の子: 二者確認の提出・確認（{@code app.features.nf01-dual-confirmation.enabled}）。
-     * prodでONにする場合のPrivacy署名の記録 {@code app.features.nf01-dual-confirmation.privacy-sign-off-ref} も持つ。
+     * 旧い Privacy 署名の記録 {@code app.features.nf01-dual-confirmation.privacy-sign-off-ref} も持つ（今は使わない）。
      */
     private DualConfirmationToggle nf01DualConfirmation = new DualConfirmationToggle();
 
@@ -132,19 +132,14 @@ public class FeatureSwitchProperties {
     }
 
     /**
-     * 二者確認の子スイッチ。ON/OFFに加えて、prodでONにする根拠となるPrivacy署名の記録を持つ。
-     *
-     * <p>{@code privacySignOffRef} は業務comment（{@code business_comment}・{@code decision_comment}）の保存期間と
-     * 削除・匿名化経路についてPrivacyが署名した決定の参照（例: review文書のID）。dev・test の property の源でだけ使い、値の妥当性は
-     * 機能の開放の条件（{@code LifecycleDualConfirmationEnablementConditions}）が判定する。prod の源は DB で、署名は画面で
-     * 登録・確認し、この property（{@code FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF}）を設定すると起動しない
-     * （{@code FeatureEnablementProductionValidator}。FE-B01）。本classは保持だけを行う。</p>
+     * 二者確認の子スイッチ。{@code privacySignOffRef} は旧い Privacy 署名の参照で、条件に使わない（2026-11-29 の D-12）。prod で設定すると
+     * 起動しない規則（{@code FeatureEnablementProductionValidator}。FE-B01）を保つために key だけを残す。
      */
     @Data
     @EqualsAndHashCode(callSuper = true)
     @ToString(callSuper = true)
     public static class DualConfirmationToggle extends Toggle {
-        /** Privacy署名の参照（property の源の条件の評価だけに使う。開閉は {@code enabled} のまま）。 */
+        /** 旧い Privacy 署名の参照（使わない）。 */
         private String privacySignOffRef;
     }
 

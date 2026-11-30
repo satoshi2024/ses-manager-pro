@@ -15,7 +15,7 @@ import java.util.Set;
  * @param privacyUnit               NF07 の開放単位（行為者を privacy-admin に限る）
  * @param signOffs                  要る署名の種別
  * @param keys                      条件になる鍵（常時の鍵は含めない）
- * @param specificEvaluatorRequired 固有の評価器を要する（無ければ {@code evaluator.missing} で申請・承認できない）
+ * @param specificEvaluatorRequired 固有の評価器を要する（無ければ {@code evaluator.missing} で開けない）
  * @param openOnlyCodes             開放の時だけの条件の code（D-9。NF02 の全社共通カレンダーだけ）
  * @param openTransitionCodes       開放の遷移の前提の code（NF05 outbound の barrier の OFF の記録だけ）
  * @param subgates                  副入口

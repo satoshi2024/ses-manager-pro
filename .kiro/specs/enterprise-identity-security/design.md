@@ -6,8 +6,8 @@
 
 - `m_identity_provider(tenant_id, type, issuer_uri/metadata_uri, client_id, encrypted_secret_ref, enabled)`。
 - `t_user_external_identity(user_id, provider_id, subject, email_snapshot, linked_at)`。
-- `t_user_mfa(user_id, encrypted_totp_secret, enabled_at, last_used_step)`。
-- `t_mfa_recovery_code(user_id, code_hash, used_at)`。
+- `t_user_mfa(user_id, encrypted_totp_secret, enabled_at, last_used_step)`。V206 で登録し直しの途中の `pending_totp_secret`・`pending_key_version`・`pending_created_at`（30分で無効）を足した。暗号文の新しい形式 `a1:<鍵の版>:<IV>:<暗号文>` は tenant・本人・用途・鍵の版を AAD に束縛する（旧い形式は読め、検証に成功した時に書き直す）。
+- `t_mfa_recovery_code(user_id, code_hash, used_at)`。V206 で `hash_key_version` を足した（80 bit の code を、MFA の鍵から導出した別の鍵の HMAC で持つ）。
 - `t_user_session(session_id_hash, user_id, issued_at, last_seen_at, expires_at, ip_hash, user_agent, revoked_at)`。
 - `m_permission_group`, `t_user_permission_group`, `t_permission_group_action`。
 - upload metadataへ`scan_status/scanned_at/scanner_version`。既存fileが表を持たない場合はarchive specのdocument versionへ集約。

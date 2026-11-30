@@ -45,7 +45,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -84,8 +83,6 @@ class ImportValidationRunRealMySqlTest {
     private static final String TENANT = "nf06-validation-run-test";
     private static final long LEGAL_ENTITY = 7_601_301L;
     private static final String SOURCE_CODE = "nf06-run-src";
-    private static final String DECISION_ID = "DO-NF06-SYN-0001";
-    private static final LocalDate TODAY = LocalDate.now(ImportAdmissionApproval.BUSINESS_ZONE);
     private static final Map<String, String> MAPPING = identity("externalKey", "companyName", "contactPerson",
             "contactEmail");
     private static final String CSV = """
@@ -109,13 +106,7 @@ class ImportValidationRunRealMySqlTest {
         registry.add("spring.flyway.enabled", () -> "true");
         registry.add("spring.sql.init.mode", () -> "never");
         registry.add("app.security.oidc.tenant-id", () -> TENANT);
-        ImportAdmissionApprovalProperties approval = approval();
-        registry.add("app.import-center.admission.decision-id", approval::getDecisionId);
-        registry.add("app.import-center.admission.tenant-id", approval::getTenantId);
-        registry.add("app.import-center.admission.signed-on", approval::getSignedOn);
-        registry.add("app.import-center.admission.expires-on", approval::getExpiresOn);
         registry.add("app.import-center.admission.source-codes", () -> SOURCE_CODE);
-        registry.add("app.import-center.admission.approval-digest", approval::getApprovalDigest);
     }
 
     @Autowired private JdbcTemplate jdbc;
@@ -215,7 +206,8 @@ class ImportValidationRunRealMySqlTest {
                 + "AND state='COMPLETED' AND published_slot=1", TENANT, jobId));
         assertEquals(2, count("SELECT COUNT(*) FROM t_audit_log WHERE username=? AND method='ADMISSION' "
                 + "AND application_code='IMPORT_ADMISSION_ALLOWED' AND uri LIKE ?", actorUser.getUsername(),
-                "%decision=" + DECISION_ID + "%"), "admissionの許可は前後2phaseとも監査に残る");
+                "%;sources=" + ImportAdmissionPolicy.evaluate(TENANT, List.of(SOURCE_CODE)).snapshot().fingerprintPrefix()
+                        + "%"), "admissionの許可は前後2phaseとも監査に残る");
 
         ImportPreviewPage preview = results.preview(jobId, 1, 10, null);
         assertEquals(3, preview.total());
@@ -432,17 +424,6 @@ class ImportValidationRunRealMySqlTest {
         Map<String, String> mapping = new LinkedHashMap<>();
         for (String header : headers) mapping.put(header, header);
         return mapping;
-    }
-
-    private static ImportAdmissionApprovalProperties approval() {
-        ImportAdmissionApprovalProperties properties = new ImportAdmissionApprovalProperties();
-        properties.setDecisionId(DECISION_ID);
-        properties.setTenantId(TENANT);
-        properties.setSignedOn(TODAY.minusDays(1).toString());
-        properties.setExpiresOn(TODAY.plusDays(30).toString());
-        properties.setSourceCodes(List.of(SOURCE_CODE));
-        properties.setApprovalDigest(ImportAdmissionApproval.computeDigest(properties));
-        return properties;
     }
 
     @TestConfiguration(proxyBeanMethods = false)

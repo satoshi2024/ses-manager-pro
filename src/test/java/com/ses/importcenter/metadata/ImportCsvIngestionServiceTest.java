@@ -116,9 +116,11 @@ class ImportCsvIngestionServiceTest {
     void defaultDenyAdmissionRejectsBeforeOpeningRequestStream() {
         when(authorization.requireCurrentAuthorization()).thenReturn(CONTEXT);
         when(metadata.resolveActiveUploadSource("fixture-a")).thenReturn(SOURCE);
-        // 承認設定が未設定の本番admission port（既定deny）
+        // 名単が未設定の本番admission port（既定deny）
         ImportCsvIngestionService service = service(new ApprovedSourceImportAdmissionPort(
-                new ImportAdmissionApprovalProperties(), null, null));
+                new ImportAdmissionSettingSource.Property(new ImportAdmissionProperties(),
+                        com.ses.featureenablement.state.FeatureEnablementTenant.fixed("tenant-a")),
+                (com.ses.service.AuditLogService) null));
         AtomicBoolean opened = new AtomicBoolean();
 
         BusinessException failure = assertThrows(BusinessException.class, () -> service.upload(

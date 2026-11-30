@@ -15,7 +15,7 @@ import com.ses.mapper.privacy.PrivacyRequestMapper;
 import com.ses.mapper.privacy.PrivacyRequestSubjectLinkMapper;
 import com.ses.privacy.foundation.PrivacyCaseState;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyDecisionBinding;
+import com.ses.privacy.production.PrivacyBusinessDate;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
 import com.ses.privacy.production.provider.PrivacyRecord;
 import com.ses.privacy.production.provider.PrivacySubjectRef;
@@ -48,25 +48,26 @@ import java.util.function.Supplier;
  *
  * <p>状態遷移:
  * <ol>
- *   <li>受付（REQUESTED）: {@code intake_ticket_ref} 必須。D-01・D-06 が有効で期限規則が設定されていれば期限日を計算し、
- *       それ以外は NULL のまま受け付ける（受付日時は決定の有無に関係なく記録する）。</li>
- *   <li>本人確認（IDENTITY_VERIFIED）: 証跡の参照と、適用した D-06 の決定ID（設定値）を {@code identity_rule_ref} に記録する。
- *       受付時に期限規則が無く期限日が NULL の case は、この時点の規則で受付日から期限日を補う（review P3-6）。</li>
+ *   <li>受付（REQUESTED）: {@code intake_ticket_ref} 必須。本人確認の手順書の名称と回答の日数が設定されていれば期限日を計算し、
+ *       それ以外は NULL のまま受け付ける（受付日時は設定の有無に関係なく記録する）。</li>
+ *   <li>本人確認（IDENTITY_VERIFIED）: 証跡の参照と、適用した本人確認の手順書の名称と版（画面で変える設定の値のまま）を
+ *       {@code identity_rule_ref} に記録する。受付時に日数の設定が無く期限日が NULL の case は、この時点の日数で受付日から期限日を
+ *       補う（review P3-6）。既に期限日のある case の期限日は、日数の設定を変えても変わらない。</li>
  *   <li>名寄せ: privacy-admin が subject 参照で候補を登録し（F2 provider に記録が1件以上あるものだけ）、SELECTED / REJECTED を
  *       人が裁定する。氏名の一致で自動結合する経路は持たない（同姓同名の別人は候補にもならない）。</li>
  *   <li>範囲確定（SCOPED）: SELECTED がちょうど1件のときだけ進み、範囲 snapshot の hash を request と MANUAL_ACTION 行に書く。
  *       1件でなければ 409 で状態を変えない（誤操作で終了状態へ落とさない。本人不明・複数候補で進められないと判断したら、
- *       privacy-admin が BLOCKED として記録する）。snapshot の D-06 は {@code identity_rule_ref}（本人確認時の決定）で、
- *       現在の D-06 がそれと違えば 409 {@code error.privacy.dsarDecisionChanged} で確定しない（A2b が DB の値だけで
+ *       privacy-admin が BLOCKED として記録する）。snapshot に入れる基準は {@code identity_rule_ref}（本人確認の時の手順書）で、
+ *       今の設定がそれと違えば 409 {@code error.privacy.dsarDecisionChanged} で確定しない（A2b が DB の値だけで
  *       snapshot を再計算できるようにする。review P2-1）。</li>
  *   <li>終了（BLOCKED / CANCELLED）: REQUESTED・IDENTITY_VERIFIED・SCOPED と、A2b の PREVIEWED・APPROVAL_PENDING・APPROVED から、
  *       理由コード付きで記録する（終了した case の package は削除の scheduler が PURGED にする）。</li>
  * </ol>
  * 検索〜交付記録（SCOPED → PREVIEWED → APPROVED → CONFIRMED）は {@link PrivacyExportPackageService}（NF07-A2b）が受け持つ。
- * D-06 が本人確認の後に差し替わった case は、候補の登録・裁定の時点から 409 {@code error.privacy.dsarDecisionChanged} で止め
- * （delta review D-4）、期限日の無い case は範囲確定の時点でも期限規則から期限日を補う。
- * 本人確認以降（本人確認・候補の登録と裁定・範囲確定）は D-01・D-06 が欠ければ 409 {@code error.privacy.dsarDecisionUnknown}
- * （DECISION_UNKNOWN）で進めない。受付と終了は決定を前提にしない（受付日時の記録と取下げを止めない）。
+ * 手順書の設定が本人確認の後に変わった case は、候補の登録・裁定の時点から 409 {@code error.privacy.dsarDecisionChanged} で止め
+ * （delta review D-4）、期限日の無い case は範囲確定の時点でも日数の設定から期限日を補う。設定は機能の開閉では変わらない。
+ * 本人確認以降（本人確認・候補の登録と裁定・範囲確定）は手順書の設定が無ければ 409 {@code error.privacy.dsarDecisionUnknown}
+ * （DECISION_UNKNOWN）で進めない。受付と終了は設定を前提にしない（受付日時の記録と取下げを止めない）。
  *
  * <p>同時実行: 状態を変える操作は全て、request 行を「現状態・{@code row_version}」で条件付けた CAS（{@code row_version + 1}）を
  * 先に通す。候補の登録・裁定も同じ行の CAS を通すため、範囲確定と候補の変更は直列化され、古い版の要求は 409
@@ -168,7 +169,7 @@ public class PrivacyRequestService {
         }
         query.orderByDesc(PrivacyRequest::getReceivedAt).orderByDesc(PrivacyRequest::getId);
         Page<PrivacyRequest> result = requestMapper.selectPage(PageUtils.safePage(page, size, 20, 100), query);
-        LocalDate today = PrivacyDecisionBinding.businessDate(clock);
+        LocalDate today = PrivacyBusinessDate.businessDate(clock);
         int warningDays = decisions.deadlineWarningDays();
         List<PrivacyDsarViews.Summary> summaries = new ArrayList<>();
         for (PrivacyRequest request : result.getRecords()) {
@@ -221,7 +222,7 @@ public class PrivacyRequestService {
         Optional<PrivacyCaseState> state = PrivacyDsarVocabulary.state(request.getStatus());
         List<String> nextActions = PrivacyDsarVocabulary.nextActions(state.orElse(null), request.getRequestType())
                 .stream().map(Enum::name).toList();
-        LocalDate today = PrivacyDecisionBinding.businessDate(clock);
+        LocalDate today = PrivacyBusinessDate.businessDate(clock);
         boolean overdue = PrivacyDsarVocabulary.DEADLINE_TRACKED_STATES.contains(request.getStatus())
                 && request.getDueDate() != null && request.getDueDate().isBefore(today);
         return new PrivacyDsarViews.Detail(request.getId(), request.getRequestNo(), request.getRequestType(),
@@ -308,7 +309,7 @@ public class PrivacyRequestService {
                     .set(PrivacyRequest::getStatus, PrivacyCaseState.IDENTITY_VERIFIED.name())
                     .set(PrivacyRequest::getIdentityState, PrivacyDsarVocabulary.IdentityState.VERIFIED.name())
                     .set(PrivacyRequest::getIdentityEvidenceRef, evidenceRef)
-                    .set(PrivacyRequest::getIdentityRuleRef, readiness.d06DecisionId())
+                    .set(PrivacyRequest::getIdentityRuleRef, readiness.identityRuleRef())
                     .set(PrivacyRequest::getIdentityVerifiedBy, context.actor().userId())
                     .set(PrivacyRequest::getIdentityVerifiedAt, now));
             audit.transition(context.actor().username(), PrivacyDsarAudit.IDENTITY_VERIFIED, request.getRequestNo(),
@@ -414,8 +415,8 @@ public class PrivacyRequestService {
         return execute(() -> {
             PrivacyRequest request = load(context.tenantId(), requestId);
             requireState(request, PrivacyCaseState.IDENTITY_VERIFIED, version);
-            // snapshot には本人確認時に記録した D-06（identity_rule_ref）を入れ、A2b が DB の値だけで再計算できるようにする。
-            // 本人確認の後に D-06 が差し替わっていれば、適用した基準が食い違うため確定しない（review P2-1）
+            // snapshot には本人確認の時に記録した手順書（identity_rule_ref）を入れ、A2b が DB の値だけで再計算できるようにする。
+            // 本人確認の後に手順書の設定が変わっていれば、適用した基準が食い違うため確定しない（review P2-1）
             requireSameIdentityRule(request, readiness);
             String identityRule = request.getIdentityRuleRef();
             List<PrivacyRequestSubjectLink> selected = selectedLinks(context.tenantId(), requestId);
@@ -451,7 +452,7 @@ public class PrivacyRequestService {
      * 開示以外の請求（訂正・削除・利用停止・異議）の手動対応の完了を記録する（SCOPED → CONFIRMED。NF07-A2b review P2-2、
      * plan §3.5「手動対応の記録」）。system は処分・訂正を実行せず、人が行った対応の結果コードと証跡の参照だけを
      * {@code MANUAL_ACTION} 行（{@value #MANUAL_KEY_PREFIX}）に残す。開示請求（ACCESS）は開示資料の交付記録で完了するため 409。
-     * 進める方向の操作のため、D-01・D-06 が有効で本人確認時の D-06 が変わっていないことを要する。
+     * 進める方向の操作のため、手順書の設定があり、本人確認の時から変わっていないことを要する。
      */
     public PrivacyDsarViews.Transition recordManualResolution(long requestId,
                                                               PrivacyDsarCommands.ManualResolution command) {
@@ -575,12 +576,12 @@ public class PrivacyRequestService {
     }
 
     /**
-     * 本人確認で適用した D-06（{@code identity_rule_ref}）が現在の D-06 と同じか。違えば 409 {@code error.privacy.dsarDecisionChanged}。
-     * 範囲確定だけでなく候補の登録・裁定と A2b の草案・承認でも確かめ、差し替わった後の作業を早く止める（delta review D-4）。
+     * 本人確認で適用した手順書（{@code identity_rule_ref}）が今の設定と同じか。違えば 409 {@code error.privacy.dsarDecisionChanged}。
+     * 範囲確定だけでなく候補の登録・裁定と A2b の草案・承認でも確かめ、変わった後の作業を早く止める（delta review D-4）。
      */
     static void requireSameIdentityRule(PrivacyRequest request, PrivacyDsarDecisions.Readiness readiness) {
         String identityRule = request.getIdentityRuleRef();
-        if (identityRule == null || readiness == null || !identityRule.equals(readiness.d06DecisionId())) {
+        if (identityRule == null || readiness == null || !identityRule.equals(readiness.identityRuleRef())) {
             throw BusinessException.of(409, ERROR_DECISION_CHANGED);
         }
     }
@@ -724,7 +725,7 @@ public class PrivacyRequestService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.now(clock.withZone(PrivacyDecisionBinding.BUSINESS_ZONE));
+        return LocalDateTime.now(clock.withZone(PrivacyBusinessDate.BUSINESS_ZONE));
     }
 
     private LocalDateTime receivedAt(String raw, LocalDateTime now) {

@@ -138,8 +138,9 @@ class LoginSuccessHandlerBootstrapTest {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE, Boolean.TRUE);
         session.setAttribute(ProductionBootstrapMode.SESSION_USER_ATTRIBUTE, 10L);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, 10L);
+        session.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(10L, "default",
+                        com.ses.service.security.MfaEvidenceMethod.TOTP, Instant.parse("2026-11-13T09:00:00Z")));
         session.setAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE, Boolean.TRUE);
         session.setAttribute(PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE, Boolean.TRUE);
         session.setAttribute(com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE, 5L);
@@ -157,7 +158,7 @@ class LoginSuccessHandlerBootstrapTest {
         }
         assertThat(LoginSuccessHandler.AUTHENTICATION_SCOPED_ATTRIBUTES).contains(
                 ProductionBootstrapMode.SESSION_ATTRIBUTE, ProductionBootstrapMode.SESSION_USER_ATTRIBUTE,
-                MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE,
+                com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
                 MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE,
                 PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE,
                 com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE, "payrollReauthAt");

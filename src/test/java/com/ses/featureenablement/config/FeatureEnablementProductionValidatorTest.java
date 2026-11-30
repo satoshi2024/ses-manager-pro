@@ -533,6 +533,12 @@ class FeatureEnablementProductionValidatorTest {
                 "PRIVACY_APPROVAL_EXPIRY_WARNING_DAYS");
         assertStops(nf07, Map.of("PRIVACY_DSAR_PACKAGE_MAX_AGE", SECRET_LIKE_VALUE), new Properties(),
                 "PRIVACY_DSAR_PACKAGE_MAX_AGE");
+        // 本人確認の手順書も画面の設定だけ（配備の設定に置いても黙って無視せず、起動を止める。ENT-FE-C3b の P3-10）
+        assertStops(nf07, Map.of("PRIVACY_DSAR_IDENTITY_RULE_REF", SECRET_LIKE_VALUE), new Properties(),
+                "PRIVACY_DSAR_IDENTITY_RULE_REF");
+        Properties rule = new Properties();
+        rule.setProperty("privacy.dsar.identity-rule-ref", SECRET_LIKE_VALUE);
+        assertStops(nf07, Map.of(), rule, "privacy.dsar.identity-rule-ref");
         Properties digest = new Properties();
         digest.setProperty("privacy.approval.approval-digest", SECRET_LIKE_VALUE);
         assertStops(nf07, Map.of(), digest, "privacy.approval.approval-digest");
@@ -634,7 +640,7 @@ class FeatureEnablementProductionValidatorTest {
                         + "|FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE"
                         + "|PRIVACY_APPROVAL_(D0[1-9]_(DECISION_ID|SIGNED_ON|EXPIRES_ON)|TENANT_ID|CAPABILITIES|DIGEST"
                         + "|EXPIRY_WARNING_DAYS)"
-                        + "|PRIVACY_DSAR_(DUE_DAYS|PACKAGE_MAX_AGE)"
+                        + "|PRIVACY_DSAR_(DUE_DAYS|PACKAGE_MAX_AGE|IDENTITY_RULE_REF)"
                         + "|INTEGRATION_HUB_(IN|OUT)BOUND_(DECISION_ID|APPROVAL_DIGEST)");
         assertThat(matched).as("規則に当たる placeholder").isNotEmpty()
                 .allSatisfy(name -> assertThat(moved.matcher(name).matches()).as(name).isTrue());

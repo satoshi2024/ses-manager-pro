@@ -4,7 +4,6 @@ import com.ses.config.OidcSecurityProperties;
 import com.ses.privacy.foundation.JournalUnavailableException;
 import com.ses.privacy.foundation.PrivacyJournalPort;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalProperties;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
 import com.ses.service.AuditLogService;
 import org.springframework.beans.factory.ObjectProvider;
@@ -45,7 +44,6 @@ final class PrivacyHoldMySqlComponents {
     final PrivacyHoldService service;
     final PrivacyHoldProjectionReconciler reconciler;
     final PrivacyHoldProjector projector;
-    final PrivacyApprovalProperties approval = new PrivacyApprovalProperties();
     final PrivacyHoldProperties holdProperties = new PrivacyHoldProperties();
     final PrivacyClockProperties clockProperties = new PrivacyClockProperties();
     final List<String> auditUris = new CopyOnWriteArrayList<>();
@@ -57,9 +55,6 @@ final class PrivacyHoldMySqlComponents {
         this.tenantId = tenantId;
         this.app = new JdbcTemplate(appDataSource);
         this.port = new FaultyPort(productionPort);
-        approval.getD05().setDecisionId("D05-NF07-MYSQL-001");
-        approval.getD05().setSignedOn("2026-11-01");
-        approval.getD05().setExpiresOn("2027-06-01");
         holdProperties.setAllowedTargetTypes(new ArrayList<>(List.of("SUBJECT", "DATA_ELEMENT")));
         clockProperties.setMaxSkew(Duration.ofSeconds(1));
         AuditLogService auditLog = mock(AuditLogService.class);
@@ -77,7 +72,7 @@ final class PrivacyHoldMySqlComponents {
                 new JdbcPrivacyHoldJournalIndex(journalDataSource), journalId, pendingTimeout, Duration.ofSeconds(35),
                 new ApplicationServerUuidQuery(app), clock);
         this.resolver = new HoldSubjectResolver(app, new ProductionPrivacyProviderRegistry(List.of()));
-        this.decisions = new PrivacyHoldDecisions(approval, holdProperties, clockProperties, clock);
+        this.decisions = new PrivacyHoldDecisions(holdProperties, clockProperties);
         ObjectProvider<io.micrometer.core.instrument.MeterRegistry> noMetrics = emptyProvider();
         this.gate = new PrivacyHoldGate(store, journal, resolver, noMetrics);
         this.independent = PrivacyHoldConfiguration.requiresNew(new DataSourceTransactionManager(appDataSource));
@@ -101,7 +96,7 @@ final class PrivacyHoldMySqlComponents {
 
     /**
      * 解除の service（NF07-REL。同じ store・Journal・projector・監査）。verifier は test が prod の {@code MockEnvironment} と
-     * test-only 鍵の registry で生成して渡す。D-03 の試験用決定ID は呼出し側が {@link #approval} に設定する。
+     * test-only 鍵の registry で生成して渡す。
      */
     PrivacyHoldReleaseService releaseService(com.ses.privacy.foundation.HoldReleaseVerifier verifier,
                                              com.ses.privacy.foundation.HoldReleaseTrustRegistry registry,

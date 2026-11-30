@@ -32,7 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * FE-A10（feature-enablement-console design §15.2・FE-RQ-011・FE-AC-011-01）: 画面「機能の開放」を Thymeleaf で描画し（実際の layout・
- * sidebar・message bundle）、管理者には sidebar に menu が出て画面が4つの tab・履歴の絞込み（{@code .card > .card-body >
+ * sidebar・message bundle）、管理者には sidebar に menu が出て画面が4つの tab（機能・署名・履歴・設定）・履歴の絞込み（{@code .card > .card-body >
  * form#searchForm}）・登録の modal・同梱の script を持ち、管理者以外（営業・HR・マネージャー）には menu が出ないことを確かめる。
  * 文言は key の名前のまま出ない（{@code spring.messages.use-code-as-default-message} で key が出る漏れを検出する）。
  */
@@ -67,8 +67,9 @@ class FeatureEnablementTemplateRenderingTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
 
-        assertThat(html).contains("id=\"fe-units-tab\"", "id=\"fe-requests-tab\"", "id=\"fe-signoffs-tab\"",
+        assertThat(html).contains("id=\"fe-units-tab\"", "id=\"fe-signoffs-tab\"",
                 "id=\"fe-events-tab\"", "id=\"fe-settings-tab\"", "id=\"featureEnablementSettings\"",
+                "id=\"featureEnablementExtensions\"", "id=\"feEventUnit\"",
                 "id=\"featureEnablementModal\"", "id=\"featureEnablementBundleModal\"",
                 "id=\"featureEnablementDetailModal\"", "/js/modules/feature-enablement.js", "href=\"/feature-enablement\"",
                 "機能の開放");
@@ -77,6 +78,10 @@ class FeatureEnablementTemplateRenderingTest {
         Matcher raw = RAW_KEY.matcher(html.replace("/js/modules/feature-enablement.js", ""));
         assertThat(raw.find() ? raw.group() : null).as("message key がそのまま出ている").isNull();
         assertThat(html).doesNotContain("<datalist");
+        // ENT-FE-C1: 申請と承認の tab は無く、画面の文字に内部の key・環境変数・開発の文書名を出さない（D-11・D-13）
+        assertThat(html).doesNotContain("id=\"fe-requests-tab\"", "FEATURE_ENABLEMENT_ALLOWED", "deploy-runbook");
+        String pane = html.substring(html.indexOf("id=\"fe-units-pane\""), html.indexOf("id=\"fe-signoffs-pane\""));
+        assertThat(pane.replaceAll("<[^>]*>", "")).doesNotContainPattern("NF[01][0-9]");
     }
 
     @Test

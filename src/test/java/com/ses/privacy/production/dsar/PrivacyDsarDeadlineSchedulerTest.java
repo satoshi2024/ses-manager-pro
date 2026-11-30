@@ -16,7 +16,6 @@ import com.ses.mapper.PermissionGroupMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
 import com.ses.mapper.privacy.PrivacyRequestMapper;
 import com.ses.mapper.privacy.PrivacyRequestSubjectLinkMapper;
-import com.ses.privacy.production.PrivacyApprovalProperties;
 import com.ses.privacy.production.PrivacyFeatureProperties;
 import com.ses.service.NotificationService;
 import com.ses.service.security.AuthorizationService;
@@ -262,10 +261,10 @@ class PrivacyDsarDeadlineSchedulerTest {
         assertThat(scheduler(TENANT, switches(true), features).dispatch(TODAY)).isEqualTo(1);
 
         features.getDsar().setDeadlineWarningDays(0);
-        assertThat(new PrivacyDsarDecisions(new PrivacyApprovalProperties(), features, CLOCK).deadlineWarningDays())
+        assertThat(new PrivacyDsarDecisions(new PrivacyDsarSettingSource.Property(features), features).deadlineWarningDays())
                 .isEqualTo(1);
         features.getDsar().setDeadlineWarningDays(500);
-        assertThat(new PrivacyDsarDecisions(new PrivacyApprovalProperties(), features, CLOCK).deadlineWarningDays())
+        assertThat(new PrivacyDsarDecisions(new PrivacyDsarSettingSource.Property(features), features).deadlineWarningDays())
                 .isEqualTo(90);
     }
 
@@ -292,11 +291,11 @@ class PrivacyDsarDeadlineSchedulerTest {
                 permissionGroupActionMapper, permissionGroupMapper, oidc(tenant));
         return new PrivacyDsarDeadlineScheduler(requestMapper,
                 new PrivacyDsarRecipientResolver(jdbcTemplate, provider(authorization)), notifications,
-                new PrivacyDsarDecisions(new PrivacyApprovalProperties(), features, CLOCK), oidc(tenant), CLOCK, switches);
+                new PrivacyDsarDecisions(new PrivacyDsarSettingSource.Property(features), features), oidc(tenant), CLOCK, switches);
     }
 
     private static PrivacyDsarDecisions decisions() {
-        return new PrivacyDsarDecisions(new PrivacyApprovalProperties(), new PrivacyFeatureProperties(), CLOCK);
+        return new PrivacyDsarDecisions(null, new PrivacyFeatureProperties());
     }
 
     private static OidcSecurityProperties oidc(String tenant) {

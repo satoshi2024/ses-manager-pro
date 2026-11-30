@@ -3,16 +3,8 @@
 -- 要る署名（D-01・D-09・NF07_BRIDGE と確認済みの組）は有効期間内（openUntil が未来）にし、起動時検査の validator が
 -- 開いている capability として検査する（以前は prod で起動を止めた）。値は全て合成（参照は決定 ID の形だけで、D-09 の
 -- 構造化された値を持たないため束縛は成り立たない）。class 専用の H2 へ context の初期化で1回だけ投入する（冪等）。
-INSERT INTO t_feature_enablement_request (id, tenant_id, request_type, target_key, status, condition_fingerprint,
-    condition_summary, requested_by, requested_at, expires_at, decided_by, decided_at, version)
-SELECT 980001, 'default', 'OPEN', 'NF07_RETENTION', 'APPROVED',
-    'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff', 'fixture', 980101,
-    TIMESTAMP '2026-11-20 09:00:00', TIMESTAMP '2026-11-27 09:00:00', 980102, TIMESTAMP '2026-11-20 10:00:00', 1
-FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM t_feature_enablement_request WHERE id = 980001);
-
-INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, version, open_request_id, opened_by, approved_by,
-    opened_at, updated_at)
-SELECT 'default', 'NF07_RETENTION', 'OPEN', 1, 980001, 980101, 980102, TIMESTAMP '2026-11-20 10:00:00',
+INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, version, opened_by, opened_at, updated_at)
+SELECT 'default', 'NF07_RETENTION', 'OPEN', 1, 980101, TIMESTAMP '2026-11-20 10:00:00',
     TIMESTAMP '2026-11-20 10:00:00'
 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM t_feature_enablement_state WHERE tenant_id = 'default'
     AND feature_key = 'NF07_RETENTION');

@@ -1,5 +1,9 @@
 package com.ses.featureenablement.evaluation;
 
+import com.ses.featureenablement.service.FeatureSignOffService;
+import com.ses.featureenablement.service.FeatureSignOffExtensionService;
+import com.ses.featureenablement.service.FeatureEnablementOpenPreviewService;
+import com.ses.featureenablement.FeatureEnablementOpening;
 import com.ses.config.feature.Feature;
 import com.ses.entity.FeatureEnablementRequest;
 import com.ses.featureenablement.FeatureEnablementH2Fixture;
@@ -55,9 +59,15 @@ class FeatureEnablementStartupEvaluatorTest {
     @Autowired
     private FeatureEnablementService service;
     @Autowired
+    private FeatureEnablementOpenPreviewService previews;
+    @Autowired
     private FeatureEnablementEvaluationWriter writer;
     @Autowired
     private FeatureEnablementNotifier notifier;
+    @Autowired
+    private FeatureSignOffExtensionService extensions;
+    @Autowired
+    private FeatureSignOffService signOffs;
     @Autowired
     private FeatureConditionRegistry registry;
     @Autowired
@@ -122,7 +132,8 @@ class FeatureEnablementStartupEvaluatorTest {
         fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
         open(Feature.NF03);
         open(Feature.NF03_CERTIFICATION_PII);
-        FeatureEnablementRequest pending = service.requestOpen(Feature.NF04, null, requester);
+        FeatureEnablementRequest pending = signOffs.requestExtension(fixture.confirmedId("NF04_SRE"),
+                LocalDate.of(2028, 10, 1), null, requester);
         properties.setAllowed(false);
 
         startupEvaluator.evaluateAtStartup();
@@ -162,8 +173,7 @@ class FeatureEnablementStartupEvaluatorTest {
     // ---------------------------------------------------------------- helper
 
     private void open(Feature feature) {
-        FeatureEnablementRequest request = service.requestOpen(feature, null, requester);
-        assertThat(service.approve(request.getId(), 0, null, approver).approved()).isTrue();
+        FeatureEnablementOpening.open(previews, service, feature, requester);
         FeatureEnablementH2Fixture.runAfterCommit();
         holder.reload();
     }
@@ -173,7 +183,7 @@ class FeatureEnablementStartupEvaluatorTest {
         ObjectProvider<SystemConfigService> config = mock(ObjectProvider.class);
         ObjectProvider<FeatureEnablementDayStartHook> hooks = mock(ObjectProvider.class);
         when(hooks.orderedStream()).thenAnswer(invocation -> Stream.empty());
-        return new FeatureEnablementEvaluationService(properties, holder, registry, catalog, localOverlay, closer, writer,
-                notifier, config, hooks, FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT), clock);
+        return new FeatureEnablementEvaluationService(properties, holder, registry, catalog, localOverlay, closer, extensions,
+                writer, notifier, config, hooks, FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT), clock);
     }
 }

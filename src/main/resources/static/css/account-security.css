@@ -1,0 +1,133 @@
+/* 認証アプリ・回復コード・安全の設定の画面（独立の layout。ENT-AUTH-D）。 */
+body.account-security {
+    background: linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-tertiary) 100%);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--ses-font-sans);
+    color: var(--text-primary);
+    padding: 1rem;
+}
+
+.account-security-card {
+    background: var(--card-bg-glass);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    width: 100%;
+    max-width: 520px;
+    padding: 2rem 1.5rem;
+    overflow-wrap: anywhere;
+}
+
+.account-security-card.account-security-wide {
+    max-width: 720px;
+}
+
+.account-security-steps {
+    list-style: none;
+    display: flex;
+    gap: 0.5rem;
+    padding: 0;
+    margin: 0 0 1.25rem;
+    font-size: 0.8rem;
+}
+
+.account-security-steps li {
+    flex: 1 1 0;
+    border-top: 4px solid var(--border-light);
+    padding-top: 0.35rem;
+    color: var(--text-muted, inherit);
+}
+
+.account-security-steps li[aria-current="step"] {
+    border-top-color: var(--bs-primary);
+    color: inherit;
+    font-weight: 700;
+}
+
+/* QR は明暗のどちらの theme でも白地に黒で読めるようにする */
+.account-security-qr {
+    background: #ffffff;
+    width: min(240px, 100%);
+    margin: 0 auto 1rem;
+    border-radius: var(--radius-lg);
+    padding: 0.25rem;
+}
+
+.account-security-qr svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.account-security-key {
+    font-size: 1.05rem;
+    letter-spacing: 0.05em;
+    text-align: center;
+    user-select: all;
+}
+
+.account-security-code {
+    font-size: 1.5rem;
+    letter-spacing: 0.3em;
+    text-align: center;
+}
+
+.account-security-recovery {
+    columns: 2;
+    padding-left: 1.75rem;
+}
+
+.account-security-recovery li {
+    break-inside: avoid;
+    padding: 0.15rem 0;
+}
+
+.account-security-footer {
+    width: 100%;
+    max-width: 720px;
+    text-align: center;
+    padding-top: 1rem;
+}
+
+.account-security-footer nav a {
+    display: inline-block;
+    padding: 0.25rem 0.5rem;
+}
+
+.account-security-dialog {
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-lg);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    width: min(420px, calc(100vw - 2rem));
+    padding: 1.5rem;
+}
+
+.account-security-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.5);
+}
+
+@media (max-width: 576px) {
+    body.account-security {
+        justify-content: flex-start;
+    }
+
+    .account-security-card {
+        padding: 1.5rem 1rem;
+    }
+
+    .account-security-recovery {
+        columns: 1;
+    }
+}
+
+@media print {
+    body.account-security {
+        background: #ffffff;
+        color: #000000;
+    }
+}

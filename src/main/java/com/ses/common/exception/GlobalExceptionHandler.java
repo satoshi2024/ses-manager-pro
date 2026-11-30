@@ -136,6 +136,22 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(toHttpStatus(code)).body(ApiResult.<Void>error(code, message));
     }
 
+    /**
+     * 権限の高い操作の直前の確認（step-up）が要る（ENT-AUTH-D C）。403 と業務の code（{@code data} と {@code X-SES-Error-Code}）で返し、
+     * 画面は認証アプリの6桁を確かめる共通の modal を開いて、同じ操作をやり直す。
+     */
+    @ExceptionHandler(com.ses.service.security.StepUpRequiredException.class)
+    public ResponseEntity<ApiResult<String>> handleStepUpRequired(com.ses.service.security.StepUpRequiredException e) {
+        CorrelationContext.put(CorrelationContext.ERROR_CODE, com.ses.service.security.StepUpRequiredException.CODE);
+        CorrelationContext.put(CorrelationContext.ERROR_CATEGORY, "BUSINESS");
+        log.info("操作の直前の確認が必要です: httpCode=403 {}", contextFields());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .header("X-SES-Error-Code", com.ses.service.security.StepUpRequiredException.CODE)
+                .body(new ApiResult<>(403, messageSource.getMessage(
+                        com.ses.service.security.StepUpRequiredException.MESSAGE_KEY, null,
+                        LocaleContextHolder.getLocale()), com.ses.service.security.StepUpRequiredException.CODE));
+    }
+
     /** PWAの競合はclient/server差分をdataへ返し、クライアントがlast-write-winsを選べないようにする。 */
     @ExceptionHandler(PwaConflictException.class)
     public ResponseEntity<ApiResult<Object>> handlePwaConflict(PwaConflictException e) {

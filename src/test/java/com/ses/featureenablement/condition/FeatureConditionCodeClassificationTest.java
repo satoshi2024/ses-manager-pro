@@ -32,7 +32,7 @@ class FeatureConditionCodeClassificationTest {
     private static final Instant NOW = Instant.parse("2026-11-23T01:00:00Z");
     private static final LocalDate TODAY = LocalDate.of(2026, 11, 23);
 
-    private final FeatureEnablementCatalog catalog = FeatureEnablementCatalog.standard();
+    private final FeatureEnablementCatalog catalog = com.ses.featureenablement.FeatureEnablementTestConfiguration.testCatalog();
 
     /** 評価できない類であるべき code（既存の検査が照会の失敗を違反 code に変えて返すものを含む。design §4.2）。 */
     private static final List<String> UNVERIFIABLE = List.of(
@@ -54,33 +54,37 @@ class FeatureConditionCodeClassificationTest {
 
     /** 条件の不成立を表す code（評価できない類であってはならない）。 */
     private static final List<String> UNSATISFIED = List.of(
-            "master.closed", "parent.NF02.closed", "signoff.NF04_SRE.missing", "signoff.NF07_D01.bundle.missing",
+            "master.closed", "parent.NF02.closed", "signoff.NF04_SRE.missing", "signoff.NF04_BUNDLE_A.bundle.missing",
             "signoff.NF04_SRE.signedOn.future", "signoff.NF04_SRE.expiresOn.expired",
             "secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing",
             // 段階 C・D の既存の違反 code（design §4.2 の例）
-            "decisionBinding.d01.expiresOn.expired", "privacyAdmins.insufficient[current=1;required=2]",
-            "dsar.dueDaysUnset", "state=MISSING", FeatureEnablementCatalog.CODE_NF02_CALENDAR,
+            "privacyAdmins.insufficient[current=1;required=2]",
+            "dsar.dueDaysUnset", "dsar.packageMaxAgeUnset", "dsar.identityRuleUnset", "state=MISSING", FeatureEnablementCatalog.CODE_NF02_CALENDAR,
             FeatureEnablementCatalog.CODE_NF05_BARRIER_OFF,
             // FE-A11: NF10 の scheduler の状態（警告だけ）
             SchedulingConditionEvaluator.CODE_DISABLED, SchedulingConditionEvaluator.CODE_ENABLED,
-            // 段階 B（FE-B01）: NF01 二者確認の Privacy 署名の参照と証跡種別
-            "dualConfirmation.privacySignOff.missing", "dualConfirmation.privacySignOff.invalid",
-            "dualConfirmation.privacySignOff.valid", "dualConfirmation.evidenceTypes.outsideAllowed",
+            // 段階 B（FE-B01）: NF01 二者確認の証跡種別
+            "dualConfirmation.evidenceTypes.outsideAllowed",
             "dualConfirmation.evidenceTypes.allowed",
-            // 段階 B（FE-B02）: NF06 の admission・行参照の鍵・権限・単一法人（admission の違反 code は ImportAdmissionApproval の値）
-            "importCenter.admission.complete", "importCenter.admission.approval.unavailable",
-            "importCenter.admission.decisionId.missing", "importCenter.admission.approvalDigest.mismatch",
-            "importCenter.admission.signedOn.future", "importCenter.admission.expiresOn.expired",
-            "importCenter.admission.tenant.notApproved", "importCenter.rowReferenceKey.available",
+            // NF06 の取込元の名単・行参照の鍵・権限・単一法人（名単の違反 code は ImportAdmissionPolicy の値。ENT-FE-C2）
+            "importCenter.admission.complete", "importCenter.admission.sourceCodes.missing",
+            "importCenter.admission.sourceCodes.format", "importCenter.admission.sourceCodes.tooMany",
+            "importCenter.admission.tenantId.format", "importCenter.rowReferenceKey.available",
+            // NF05 の配備の設定の指紋（ENT-FE-C2）
+            "nf05.inbound.configFingerprint.missing", "nf05.inbound.configFingerprint.mismatch",
+            "nf05.outbound.configFingerprint.missing", "nf05.outbound.configFingerprint.mismatch",
+            "nf05.inbound.boundTenant.format", "nf05.outbound.boundTenant.format",
             "importCenter.rowReferenceKey.notUsable", "importCenter.permission.adminOnly",
             "importCenter.permission.adminGroup.missing[group=role-admin]",
             "importCenter.permission.adminGroup.notAllowed[group=privacy-admin]",
             "importCenter.permission.otherGroupAllowed[count=2]", "importCenter.legalEntity.single",
             "importCenter.legalEntity.notSingle",
-            // 段階 B（復審 rb-fe-b P3-1）: NF02 顧客ポータルの公開範囲の設定が決定の範囲の内か
-            PortalVisibleSinceConditionEvaluator.CODE_WITHIN, PortalVisibleSinceConditionEvaluator.CODE_OUTSIDE,
+            // 開く操作・内容の確認だけの条件と、旧い process が判定しない印（ENT-FE-C2b）
+            FeatureConditionRegistry.CODE_CONFIGURATION_UNAVAILABLE,
+            com.ses.featureenablement.nf05.IntegrationHubEnablementConditions.CODE_OTHER_OPENING,
+            // NF02 顧客ポータルの公開範囲の設定を解釈できるか（ENT-FE-C1）
+            PortalVisibleSinceConditionEvaluator.CODE_READABLE, PortalVisibleSinceConditionEvaluator.CODE_UNREADABLE,
             // FE-C05: NF07 の評価器の不成立（成立の code を含む）
-            "decisionBinding.valid", "decisionBinding.approvalDigest.mismatch", "decisionBinding.d06.expiresOn.expired",
             "privacyAdmins.oidcProviderUnavailable", "privacyAdminGroup.notGrantingPrivacy", "privacyAdmins.valid",
             "privacyAllow.outsidePrivacyAdmin[custom-policy-viewer]", "dsar.prerequisites", "dsar.providersUnregistered",
             "journal.appender", "journal.notConfigured", "journal.privilege.missing:pj_head.INSERT",
@@ -103,7 +107,7 @@ class FeatureConditionCodeClassificationTest {
         FeatureEnablementSnapshot future = FeatureEnablementTestSnapshots.builder(NOW)
                 .signOff("NF04_SRE", 1, 0, TODAY.plusDays(1), TODAY.plusDays(30))
                 .signOff("NF04_PRIVACY", 2, 0, TODAY.minusDays(30), TODAY)
-                .signOff("NF07_D01", 3, 0, TODAY.minusDays(1), TODAY.plusDays(30)).build();
+                .signOff("NF04_BUNDLE_A", 3, 0, TODAY.minusDays(1), TODAY.plusDays(30)).build();
         for (Environment environment : List.of(new MockEnvironment(), failing)) {
             List<FeatureConditionEvaluator> evaluators = List.of(new MasterSwitchConditionEvaluator(),
                     new ParentConditionEvaluator(), new SignOffConditionEvaluator(catalog),
@@ -111,7 +115,7 @@ class FeatureConditionCodeClassificationTest {
             for (FeatureEnablementSnapshot snapshot : List.of(empty, future)) {
                 for (Feature feature : Feature.values()) {
                     FeatureEvaluationContext context = new FeatureEvaluationContext("default", TODAY,
-                            Clock.fixed(NOW, ZoneOffset.UTC), snapshot, FeatureEvaluationContext.Purpose.REQUEST, Set.of(),
+                            Clock.fixed(NOW, ZoneOffset.UTC), snapshot, FeatureEvaluationContext.Purpose.OPEN, Set.of(),
                             true);
                     for (FeatureConditionEvaluator evaluator : evaluators) {
                         for (FeatureConditionCheck check : evaluator.evaluate(feature, context)) {
@@ -130,7 +134,7 @@ class FeatureConditionCodeClassificationTest {
             }
         });
         assertThat(emitted).containsKeys("master.closed", "parent.NF02.closed", "signoff.NF04_SRE.signedOn.future",
-                "signoff.NF04_PRIVACY.expiresOn.expired", "signoff.NF07_D01.bundle.missing",
+                "signoff.NF04_PRIVACY.expiresOn.expired", "signoff.NF04_BUNDLE_A.bundle.missing",
                 "secret.INTEGRATION_HUB_PUBLIC_ID_KEY.unverifiable");
     }
 }

@@ -10,13 +10,13 @@ import java.util.List;
  * @param journalAvailability    Journal の可用性
  * @param startReady             hold を開始できる前提が揃っているか
  * @param missingPrerequisites   欠けている前提の固定 code
- * @param allowedTargetTypes     D-05 で許可された対象種別
+ * @param allowedTargetTypes     許可された対象種別
  * @param holds                  hold の一覧（開始日時の新しい順）
  * @param unattributableElements SUBJECT hold で守られない element（選択が必要）
  * @param unclassifiedElements   未分類（UNKNOWN）の element
  * @param relatedElements        同じ実体の別 element（片方だけの DATA_ELEMENT hold では他方を守れない組）
  * @param holdableElements       DATA_ELEMENT hold の対象にできる element（catalog の NO_PERSONAL_DATA 以外）
- * @param releaseReady           hold の解除の入口が開いているか（D-03・D-05・trust anchor。NF07-REL）
+ * @param releaseReady           hold の解除の入口が開いているか（trust の構造・trust anchor・失効状態。NF07-REL）
  * @param tenantId               解除の束縛の tenant（呼出し元の tenant）
  * @param requesterRef           解除の束縛の要求者（呼出し元の {@code sys_user:<id>}）
  */
