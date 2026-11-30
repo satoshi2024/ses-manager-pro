@@ -141,10 +141,10 @@ return true
 
 ### 3.5 `FeatureRuntimeCondition` の拡張
 
-- 現在の `satisfied()` に加えて、既定の method `Optional<String> unsatisfiedReason()` を足す（画面と log の理由の code）。実装は NF05 の起動時の値の条件（`IntegrationHubBootConditions`）と overlay。
+- 現在の `satisfied()` に加えて、既定の method `Optional<String> unsatisfiedReason()` を足す（画面と log の理由の code）。実装は NF05 の起動時の値の条件（`IntegrationHubBootConditions`）だけ。
 - 一時の閉鎖は 2 層にする（review P2-2）:
   - **共有**: 開放状態の行の `unverifiable_since`（DB）。評価できない状態を全ての instance が snapshot で同じに閉じる。始まりの時刻から自動閉鎖までの時間を数えるため、再起動と ShedLock の持ち主の移動で数え直しにならない。
-  - **instance の memory**（`FeatureEnablementOverlay`。`FeatureRuntimeCondition` の実装。開放単位ごとの理由の集合）: `unverifiable_since` を DB に書けない間の評価できない状態と、**自動閉鎖の書込み待ち**（`AUTO_CLOSE_PENDING`。sticky: 条件の成否に関係なく、DB に `AUTO_CLOSED` を書けるまで外さない）。後者は DB に書けない間だけの状態で、同じ DB に書けない他の instance も開く遷移はできない。
+  - **instance の memory**（`FeatureEnablementOverlay`。`DatabaseFeatureEnablementStateSource` が snapshot と一緒に見る。開放単位ごとの理由の集合）: `unverifiable_since` を DB に書けない間の評価できない状態と、**自動閉鎖の書込み待ち**（`AUTO_CLOSE_PENDING`。sticky: 条件の成否に関係なく、DB に `AUTO_CLOSED` を書けるまで外さない）。後者は DB に書けない間だけの状態で、同じ DB に書けない他の instance も開く遷移はできない。
 - NF05 の法人の未解決は、port を開く前の `FeatureEnablementStartupEvaluator` で判定し、`AUTO_CLOSED` にする（`ApplicationReadyEvent` を使わない。review P3-5。§9.2。段階 D の実装は同じく port を開く前の `IntegrationHubBootDecisionRecorder`。§9.6）。
 
 ### 3.6 hot path の性能

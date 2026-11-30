@@ -179,7 +179,7 @@
 - 配備の設定に総スイッチ `FEATURE_ENABLEMENT_ALLOWED`（property `app.feature-enablement.allowed`、既定 `true`）を置く。値は原文の `true` / `false` だけで、それ以外は起動を止める。prod は、環境変数・process の環境変数・実効値・束縛済みの値の 4 つが 1 つでも食い違えば起動を止める。
 - `false` で起動すると: 最初の要求から全ての開放単位の実効値を閉じる（NF05 は起動時の値も閉じる）。開いている開放単位と再起動待ちを `AUTO_CLOSED`（`MASTER_SWITCH_CLOSED`）にし、監査し、ERROR log（`errorCode=FEATURE_ENABLEMENT_MASTER_CLOSED`）と gauge を出す。開く操作と設定の変更を 409 で拒否する（閲覧と閉じる操作はできる）。
 - 閉鎖が DB に書かれていれば、`true` に戻して再起動しても自動では開かない。管理者が 1 件ずつ開き直す（J-11）。閉鎖を DB に書けなかった開放単位（書込み待ち）は DB の行が `OPEN` のままで、その間に `true` に戻すと、誰の操作も無しに開く。戻す前の確認は `restore-cutover.md` §4.7 の 3。
-- 配備の設定から次を廃止する（D-5）: 機能スイッチの変数と、画面の設定へ移したか廃止した値（`FeatureEnablementProductionValidator` の `LEGACY_SWITCH_RULES`・`LEGACY_SETTING_RULES`。名簿は減らさない）。prod で 1 つでもあれば、値に依らず起動を止める（変数名だけを出し、値は出さない）。`validate-task-definition.ps1` も両 phase で FAIL にする。
+- 配備の設定から次を廃止する（D-5）: 機能スイッチの変数と、画面の設定へ移したか廃止した値（`FeatureEnablementProductionValidator`。前者は目録の開放単位ごとの変数、後者は `LEGACY_SETTING_RULES`。名簿は減らさない）。prod で 1 つでもあれば、値に依らず起動を止める（変数名だけを出し、値は出さない）。`validate-task-definition.ps1` も両 phase で FAIL にする。
 - dev・test の profile は、従来の property を開放状態の源として残す（FE-RQ-016）。
 
 受入基準:
