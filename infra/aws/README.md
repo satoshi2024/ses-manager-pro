@@ -148,7 +148,7 @@ AWS の管理する WAF の規則、AWS Config 等。
 ### 3.5 30-app（止めたまま作る）
 
 「スタックの失敗オプション」は、既定の「すべてのスタックリソースをロールバックする」のままにします。失敗したら、理由を読んで stack を削除し、
-作り直します。`AppStackLockParameter` の名前が既にあるという理由なら、**同じ 10-data を使う 30-app が既にあります**。2 つ目の 30-app は作れません。
+**1 分ほど置いて** 作り直します（鍵の名前は、消した直後の 30 秒ほどは使えません）。`AppStackLockParameter` の名前が既にあるという理由なら、**同じ 10-data を使う 30-app が既にあります**。2 つ目の 30-app は作れません。
 
 1. `DataStackName`・`RegistryStackName` に、3.3 と 3.4 の stack の名前を書きます。
 2. `Phase` を `Bootstrap`、`DesiredCount` を `0`、`BootstrapExpiresAt` をとりあえず明日の時刻、`BootstrapClientCidr` を作業する端末の address
@@ -609,8 +609,10 @@ aws cloudformation set-stack-policy --stack-name <20-registry の名前> --stack
 
 ## 10. 消す時の注意
 
-- 30-app は data を持たないので、削除して作り直せます（入口の DNS の登録だけ変わります）。警報の暗号化の鍵は残るので、要らなければ KMS の画面で削除を
+- 30-app は data を持たないので、削除し、1 分ほど置いて作り直せます（入口の DNS の登録だけ変わります）。警報の暗号化の鍵は残るので、要らなければ KMS の画面で削除を
   予約します。
+- **Parameter Store の `/<10-data の名前>/app-stack` を手で消さないでください**（消しても app は動き続けますが、2 つ目の 30-app を、動き出す前に
+  止められなくなります）。30-app を削除すれば、一緒に消えます。
 - 10-data を削除しようとしても、DB の削除の保護・stack の削除保護・30-app からの参照で止まります。**業務を終える時だけ**、順に外します。
 - 10-data を削除しても、次の物は **残ります**: DB の最後の snapshot と自動 backup、EFS、鍵、backup、秘密の値、log。費用も掛かり続けます。
 - **鍵と秘密の値は、残した snapshot・backup を読むために要ります**。先に消すと、二度と読めません。消す順番は、snapshot・backup・EFS →
