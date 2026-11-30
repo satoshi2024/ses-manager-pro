@@ -21,7 +21,8 @@
     </form>
 
     <form id="activation-form" class="d-none" novalidate>
-        <p class="fw-bold" id="activation-purpose"></p>
+        <p class="fw-bold mb-1" id="activation-purpose"></p>
+        <p class="small mb-3"><span th:text="#{activation.account}">ログインID</span>: <span class="fw-bold" id="activation-account" translate="no"></span></p>
         <div id="activation-current" class="mb-3 d-none">
             <label for="activation-current-password" class="form-label small" th:text="#{activation.currentPassword}">今のパスワード</label>
             <input id="activation-current-password" type="password" class="form-control" autocomplete="current-password" maxlength="1024">

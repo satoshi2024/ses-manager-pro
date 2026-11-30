@@ -30,7 +30,11 @@
     }
 
     async function load() {
-        const result = await api().call('GET', '/api/users/' + userId + '/security');
+        const target = userId;
+        const result = await api().call('GET', '/api/users/' + target + '/security');
+        if (target !== userId) {
+            return;
+        }
         if (!result.ok || !result.data) {
             showError(result);
             return;
@@ -65,9 +69,11 @@
     async function issue(purpose) {
         $('#account-security-message').text('');
         resetIssued();
-        const result = await api().callWithStepUp('POST', '/api/users/' + userId + '/security/activation',
+        // 待つ間に別の利用者を開いたら、前の利用者のコードを今の名前の下に出さない（前の利用者で開き直して再発行する）
+        const target = userId;
+        const result = await api().callWithStepUp('POST', '/api/users/' + target + '/security/activation',
             { purpose: purpose, reason: reason() || null });
-        if (result === null) {
+        if (result === null || target !== userId) {
             return;
         }
         if (!result.ok || !result.data || !result.data.code) {
@@ -81,8 +87,9 @@
     }
 
     async function revoke(purpose) {
-        const result = await api().callWithStepUp('DELETE', '/api/users/' + userId + '/security/activation?purpose=' + purpose);
-        if (result !== null) {
+        const target = userId;
+        const result = await api().callWithStepUp('DELETE', '/api/users/' + target + '/security/activation?purpose=' + purpose);
+        if (result !== null && target === userId) {
             resetIssued();
             if (!result.ok) {
                 showError(result);
@@ -97,8 +104,9 @@
             $('#account-security-message').text(SES.i18n.t('error.adminOperation.reasonRequired'));
             return;
         }
-        const result = await api().callWithStepUp('POST', '/api/users/' + userId + '/security/login-stop/release', { reason: reason() });
-        if (result === null) {
+        const target = userId;
+        const result = await api().callWithStepUp('POST', '/api/users/' + target + '/security/login-stop/release', { reason: reason() });
+        if (result === null || target !== userId) {
             return;
         }
         if (!result.ok) {
@@ -136,6 +144,8 @@
                     }
                 } else if (data === 'OPERATION_REASON_REQUIRED') {
                     const input = await Swal.fire({
+                        // Bootstrap の modal は、外へ出た focus を奪い返す。開いている modal の中に出さないと、理由を入力できない
+                        target: document.querySelector('.modal.show') || document.body,
                         title: SES.i18n.t('user.security.reasonTitle'), input: 'textarea', inputAttributes: { maxlength: 200 },
                         showCancelButton: true, confirmButtonText: SES.i18n.t('common.btn.save'),
                         cancelButtonText: SES.i18n.t('common.btn.cancel'),

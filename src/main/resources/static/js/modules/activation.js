@@ -40,6 +40,7 @@ document.addEventListener('DOMContentLoaded', function () {
         state = result.data;
         document.getElementById('activation-purpose').textContent = state.purpose === 'INITIAL' ? root.dataset.titleInitial
             : state.purpose === 'PASSWORD_RESET' ? root.dataset.titlePassword : root.dataset.titleMfa;
+        document.getElementById('activation-account').textContent = state.username || '';
         toggle('activation-current', state.needsCurrentPassword);
         toggle('activation-new', state.needsNewPassword);
         toggle('activation-enroll', state.needsEnrollment);

@@ -40,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * ENT-AUTH-E A3: 設定コードの画面（{@code /activate}）を、実 Chrome（CDP）の 375px 幅で一通り操作する。管理者が発行した URL → パスワード →
  * 認証アプリ → 回復コードの保管 → ログイン → 確認コード → 業務の画面。コードは URL の fragment から消え、どの要求の URL にも出ない。
+ * 失効した session の残る browser でも開ける（ENT-AUTH-E2 P2-8）。利用者の modal の上の理由の入力も同じ context で確かめる（同 P2-1）。
  */
 @Tag("browser")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -48,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AccountActivationBrowserTest {
 
     private static final String USERNAME = "activation_browser_user";
+    private static final String ADMIN = "activation_browser_admin";
     private static final String PASSWORD = "Correct-Horse-2026";
     private static final String DB_NAME = "activation_browser_" + UUID.randomUUID().toString().replace("-", "");
     private static final AdvancingClock CLOCK = new AdvancingClock();
@@ -60,8 +62,8 @@ class AccountActivationBrowserTest {
         @Bean
         @Primary
         MfaRequirementPolicy activationBrowserPolicy() {
-            return authentication -> USERNAME.equals(authentication.getName()) ? MfaRequirementPolicy.Requirement.LOCAL_USER
-                    : MfaRequirementPolicy.Requirement.NONE;
+            return authentication -> USERNAME.equals(authentication.getName()) || ADMIN.equals(authentication.getName())
+                    ? MfaRequirementPolicy.Requirement.LOCAL_USER : MfaRequirementPolicy.Requirement.NONE;
         }
 
         @Bean
@@ -171,10 +173,80 @@ class AccountActivationBrowserTest {
             assertTrue(browser.waitFor("window.location.pathname !== '/mfa/challenge' && window.location.pathname !== '/login'",
                     Duration.ofSeconds(30)), "業務の画面へ進む");
 
+            // ENT-AUTH-E2 P2-8: 失効した session の残る browser でも、設定の URL がそのまま使える（login の画面へ戻されない）
+            jdbc.update("UPDATE t_user_session SET revoked_at = CURRENT_TIMESTAMP, revoke_reason = 'TEST' WHERE user_id = ?", userId);
+            String second = activationService.issue(userId, "admin", userId, UserActivationPurpose.PASSWORD_RESET).code();
+            browser.navigate(baseUrl + "/activate#" + second);
+            assertTrue(browser.waitForStrict("document.readyState === 'complete' && window.location.pathname === '/activate'"
+                    + " && !document.getElementById('activation-form').classList.contains('d-none')", Duration.ofSeconds(30)),
+                    "失効した session の browser でも設定の form が出る");
+            assertEquals(USERNAME, browser.evaluateStrict("document.getElementById('activation-account').textContent").asText(""));
+            assertEquals("", browser.evaluateStrict("location.hash").asText("x"));
+            browser.navigate(baseUrl + "/login#" + second);
+            assertTrue(browser.waitForStrict("document.readyState === 'complete' && window.location.hash === ''", Duration.ofSeconds(30)),
+                    "login の画面は fragment を消す");
+
             assertTrue(browser.networkRequests().stream().noneMatch(event -> event.path("params").path("request").path("url")
                     .asText("").replaceFirst("#.*$", "").contains(code)), "コードはどの要求の URL にも出ない");
             List<JsonNode> errors = browser.consoleEvents().stream().filter(AccountActivationBrowserTest::isActivationError).toList();
             assertTrue(errors.isEmpty(), "設定の画面の console error: " + errors);
+        } finally {
+            deleteRecursively(profile);
+        }
+    }
+
+    /** ENT-AUTH-E2 P2-1: 利用者の modal が開いている時に、理由を実際の keyboard の入力で書けて、管理者を作れる。 */
+    @Test
+    @DisplayName("ENT-AUTH-E2: 利用者の modal の上の理由の入力欄に focus が留まり、入力して管理者を作成できる")
+    void reasonCanBeTypedOverTheUserModal() throws Exception {
+        Path chrome = CdpBrowser.chromeExecutable();
+        assertNotNull(chrome, "Chrome実行ファイルが見つかりません");
+        jdbc.update("INSERT INTO sys_user (tenant_id, username, password, real_name, role, status, failed_count, "
+                + "password_change_required, deleted_flag) VALUES ('default', ?, 'not-known-to-anyone', '管理者', '管理者', 1, 0, 0, 0)", ADMIN);
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM m_permission_group WHERE group_key = 'role-admin'", Integer.class) == 0) {
+            jdbc.update("INSERT INTO m_permission_group (tenant_id, group_key, group_name, enabled, deleted_flag) "
+                    + "VALUES ('default', 'role-admin', 'ENT-AUTH-E2', 1, 0)");
+        }
+        Long adminId = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class, ADMIN);
+        String code = activationService.issue(adminId, "admin", adminId, UserActivationPurpose.INITIAL).code();
+        String secret = activationService.prepareAuthenticator(code).secret();
+        activationService.complete(code, null, PASSWORD, code(secret), new org.springframework.mock.web.MockHttpServletRequest());
+        CLOCK.advance(Duration.ofSeconds(30));
+        String baseUrl = "http://localhost:" + port;
+        Path profile = createTempDirectory("chrome-profile-reason-");
+        try (CdpBrowser browser = CdpBrowser.launch(chrome, profile, 1280, 900)) {
+            browser.navigate(baseUrl + "/login");
+            assertTrue(browser.waitFor("document.querySelector('#username') !== null", Duration.ofSeconds(30)), "login form");
+            browser.evaluateStrict("(function(){document.querySelector('#username').value='" + ADMIN + "';"
+                    + "document.querySelector('#password').value='" + PASSWORD + "';document.querySelector('form').submit();return true;})()");
+            assertTrue(browser.waitFor("window.location.pathname === '/mfa/challenge' && document.readyState === 'complete'",
+                    Duration.ofSeconds(30)), "第二要素の画面");
+            browser.evaluateStrict("(function(){document.getElementById('mfa-verify-code').value='" + code(secret) + "';"
+                    + "document.getElementById('mfa-verify-button').click();return true;})()");
+            assertTrue(browser.waitFor("window.location.pathname !== '/mfa/challenge'", Duration.ofSeconds(30)), "login");
+            browser.navigate(baseUrl + "/user/list");
+            assertTrue(browser.waitForStrict("document.readyState === 'complete' && typeof window.adminOperation === 'function'",
+                    Duration.ofSeconds(30)), "利用者管理");
+            browser.evaluateStrict("document.querySelector('[data-bs-target=\"#userModal\"]').click(); true");
+            assertTrue(browser.waitForStrict("(function(){var m=document.getElementById('userModal');"
+                    + "var inst=window.bootstrap&&bootstrap.Modal.getInstance(m);"
+                    + "return m.classList.contains('show') && !!inst && !inst._isTransitioning;})()", Duration.ofSeconds(15)), "modal が開く");
+            browser.evaluateStrict("(function(){document.getElementById('user-username').value='activation_browser_new';"
+                    + "document.getElementById('user-realName').value='新しい管理者';document.getElementById('user-role').value='管理者';"
+                    + "saveUser();return true;})()");
+            assertTrue(browser.waitForStrict("(function(){var t=document.querySelector('.swal2-textarea');"
+                    + "return t!==null && getComputedStyle(t).display!=='none' && document.activeElement===t;})()",
+                    Duration.ofSeconds(15)), "理由の入力欄に focus がある");
+            // focus を奪い返す処理が動く時間を置いてから、focus のある要素へ keyboard で入力する
+            Thread.sleep(500);
+            browser.send("Input.insertText", java.util.Map.of("text", "後任の管理者の登録"));
+            assertEquals("後任の管理者の登録", browser.evaluateStrict("document.querySelector('.swal2-textarea').value").asText(""),
+                    "入力が理由の欄に入る（modal の button へ focus を奪われない）");
+            browser.evaluateStrict("document.querySelector('.swal2-confirm').click(); true");
+            assertTrue(browser.waitForStrict("!document.getElementById('userModal').classList.contains('show')", Duration.ofSeconds(30)),
+                    "作成が終わり modal が閉じる");
+            assertEquals("後任の管理者の登録", jdbc.queryForObject("SELECT e.reason FROM t_account_security_event e JOIN sys_user u "
+                    + "ON u.id = e.user_id WHERE u.username = 'activation_browser_new'", String.class));
         } finally {
             deleteRecursively(profile);
         }

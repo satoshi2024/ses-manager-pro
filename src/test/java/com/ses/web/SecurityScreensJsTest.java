@@ -182,8 +182,8 @@ class SecurityScreensJsTest {
                     addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') { setImmediate(fn); } } };
                 global.DOMParser = function () { this.parseFromString = () => ({ documentElement: { nodeName: 'svg' } }); };
                 const calls = [];
-                let responses = [{ code: 200, data: { purpose: 'INITIAL', needsCurrentPassword: false, needsNewPassword: true,
-                        needsEnrollment: true, needsConfirmationCode: false } },
+                let responses = [{ code: 200, data: { purpose: 'INITIAL', username: 'sales-01', needsCurrentPassword: false,
+                        needsNewPassword: true, needsEnrollment: true, needsConfirmationCode: false } },
                     { code: 200, data: { secret: 'JBSWY3DPEHPK3PXP', qrSvg: '<svg/>' } }];
                 global.fetch = (url, init) => {
                     calls.push({ url: url, init: init });
@@ -207,6 +207,7 @@ class SecurityScreensJsTest {
                         ['POST /api/auth/activation/inspect', 'POST /api/auth/activation/authenticator'], 'calls');
                     calls.forEach((c) => same(JSON.parse(c.init.body), { code: CODE }, 'code only in the body'));
                     same(el('activation-code').value, '', 'code is not shown');
+                    same(el('activation-account').textContent, 'sales-01', 'whose account it is');
                     same(el('activation-secret').textContent, 'JBSW Y3DP EHPK 3PXP', 'secret');
                     same(el('activation-form').classes.has('d-none'), false, 'form shown');
                     same(el('activation-current').classes.has('d-none'), true, 'current password hidden');
@@ -239,6 +240,85 @@ class SecurityScreensJsTest {
                     el('recovery-codes-saved').onchange();
                     el('recovery-codes-done').onclick();
                     same(el('activation-done').classes.has('d-none'), false, 'done');
+                    console.log('OK');
+                })().catch((error) => fail(String(error && error.stack || error)));
+                """;
+        runNode(script);
+    }
+
+    /**
+     * ENT-AUTH-E2 P2-1・P3-8: 理由の入力は、開いている modal の中に出す（Bootstrap の focus の枠が、modal の外の入力欄から focus を奪う）。
+     * 発行を待つ間に別の利用者へ切り替えたら、コードを出さない。
+     */
+    @Test
+    void 理由の入力は開いているmodalの中に出し別の利用者へ切り替えたらコードを出さない() throws IOException, InterruptedException {
+        requireNode();
+        String source = Files.readString(MODULES.resolve("user-security.js"), StandardCharsets.UTF_8);
+        String script = """
+                const state = {};
+                function $(selector) {
+                    if (typeof selector === 'function') { setImmediate(selector); return; }
+                    const key = selector;
+                    const node = state[key] = state[key] || { text: '', value: '', handlers: {} };
+                    const api = {
+                        text(value) { if (value === undefined) { return node.text; } node.text = value; return api; },
+                        val(value) { if (value === undefined) { return node.value; } node.value = value; return api; },
+                        addClass() { return api; }, removeClass() { return api; }, empty() { return api; }, append() { return api; },
+                        appendTo() { return api; }, prop() { return api; },
+                        on(type, fn) { node.handlers[type] = fn; return api; } };
+                    return api;
+                }
+                $.trim = (value) => String(value || '').trim();
+                global.$ = $;
+                const modal = { id: 'userModal' };
+                let openModal = modal;
+                global.document = { getElementById: () => ({}), body: { id: 'body' },
+                    querySelector: (selector) => selector === '.modal.show' ? openModal : null };
+                global.bootstrap = { Modal: { getOrCreateInstance: () => ({ show: () => {} }) } };
+                global.SES = { i18n: { t: (key) => key } };
+                global.Toast = { success: () => {} };
+                const fired = [];
+                global.Swal = { fire: (options) => { fired.push(options); return Promise.resolve({ isConfirmed: true, value: ' because ' }); } };
+                global.window = global;
+                window.location = { origin: 'https://ses.example' };
+                let pending = [];
+                window.SesSecurity = { call: () => Promise.resolve({ ok: true, data: { managed: true, enrolled: false, activations: [] } }),
+                    callWithStepUp: () => new Promise((resolve) => { pending.push(resolve); }), copy: () => {}, stepUp: () => Promise.resolve(true) };
+                function fail(message) { console.error(message); process.exit(1); }
+                function same(actual, expected, label) {
+                    if (JSON.stringify(actual) !== JSON.stringify(expected)) { fail(label + ': ' + JSON.stringify(actual) + ' != ' + JSON.stringify(expected)); }
+                }
+                const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+                """ + source + """
+
+                (async () => {
+                    const sent = [];
+                    await tick();
+                    await window.adminOperation((reason) => { sent.push(reason);
+                        return reason ? Promise.resolve({ code: 200 }) : Promise.reject({ responseJSON: { data: 'OPERATION_REASON_REQUIRED' } }); });
+                    same(sent, [null, 'because'], 'retried with the reason');
+                    same(fired.length, 1, 'asked once');
+                    if (fired[0].target !== modal) { fail('the prompt must be inside the open modal'); }
+                    openModal = null;
+                    await window.adminOperation((reason) => reason ? Promise.resolve({ code: 200 })
+                        : Promise.reject({ responseJSON: { data: 'OPERATION_REASON_REQUIRED' } }));
+                    if (fired[1].target !== global.document.body) { fail('without a modal the prompt belongs to the body'); }
+
+                    // 発行を待つ間に別の利用者を開いたら、前の利用者のコードを出さない
+                    window.openAccountSecurity(1, 'first');
+                    await tick();
+                    state['#account-security-issue-INITIAL'].handlers.click();
+                    await tick();
+                    window.openAccountSecurity(2, 'second');
+                    pending.shift()({ ok: true, data: { code: 'CODE-OF-FIRST', path: '/activate#CODE-OF-FIRST' } });
+                    await tick();
+                    same(state['#account-security-code'] ? state['#account-security-code'].text : '', '', 'no code under another name');
+                    state['#account-security-issue-INITIAL'].handlers.click();
+                    await tick();
+                    pending.shift()({ ok: true, data: { code: 'CODE-OF-SECOND', path: '/activate#CODE-OF-SECOND' } });
+                    await tick();
+                    same(state['#account-security-code'].text, 'CODE-OF-SECOND', 'own code is shown');
                     console.log('OK');
                 })().catch((error) => fail(String(error && error.stack || error)));
                 """;
