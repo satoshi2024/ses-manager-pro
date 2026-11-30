@@ -8,7 +8,7 @@ import lombok.ToString;
 
 import java.time.LocalDateTime;
 
-/** 口座の設定コード（一度だけ使う。V207）。コードは HMAC だけを持つ。 */
+/** 口座の設定コード（一度だけ使う。V212）。コードは HMAC だけを持つ。 */
 @Data
 @EqualsAndHashCode(callSuper = true)
 @ToString(exclude = {"codeHash", "pendingTotpSecret"})

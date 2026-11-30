@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
 
-/** 本人がログインに成功した送信元（{@code t_login_known_source}。V207）。 */
+/** 本人がログインに成功した送信元（{@code t_login_known_source}。V212）。 */
 @Mapper
 public interface LoginKnownSourceMapper {
 

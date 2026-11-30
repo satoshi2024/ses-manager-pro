@@ -11,7 +11,7 @@ import org.apache.ibatis.annotations.Update;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** 設定コード（{@code t_user_activation}。V207）。発行・使用・取消しは、利用者行の lock の下で行う。 */
+/** 設定コード（{@code t_user_activation}。V212）。発行・使用・取消しは、利用者行の lock の下で行う。 */
 @Mapper
 public interface UserActivationMapper extends BaseMapper<UserActivation> {
 

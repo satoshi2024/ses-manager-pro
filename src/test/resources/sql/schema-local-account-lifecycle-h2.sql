@@ -1,4 +1,4 @@
--- V207 の H2 変種（ENGINE・COMMENT・索引を除く）。
+-- V212 の H2 変種（ENGINE・COMMENT・索引を除く）。
 DROP TABLE IF EXISTS t_user_activation;
 DROP TABLE IF EXISTS t_login_throttle;
 DROP TABLE IF EXISTS t_login_known_source;
