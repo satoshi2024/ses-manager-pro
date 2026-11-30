@@ -254,7 +254,7 @@ class FeatureEnablementNf07DemoH2Test {
     }
 
     @Test
-    void prod構成で署名を登録せずに1名が設定を入れてNF07の2件を開き閉じ継続性guardを確かめる() {
+    void prod構成で1名が設定を入れてNF07の2件を開き閉じ継続性guardを確かめる() {
         // 0. NF07 が閉じている間は、privacy-admin 1 名の解除を継続性 guard が止めない（戻してから本編へ進む）
         Authentication secondAuth = authentication(second);
         SecurityContextHolder.getContext().setAuthentication(secondAuth);
@@ -262,8 +262,7 @@ class FeatureEnablementNf07DemoH2Test {
         permissionGroupManagementService.replaceAssignments(first.userId(), Set.of(privacyAdminGroupId), secondAuth);
         SecurityContextHolder.getContext().setAuthentication(authentication(first));
 
-        // 1. 保持・保全は署名なしで開き、開いた直後に実効値も OPEN になる。本人請求は設定が無い間は開けない
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_sign_off", Long.class)).isZero();
+        // 1. 保持・保全は開き、開いた直後に実効値も OPEN になる。本人請求は設定が無い間は開けない
         open(Feature.NF07_RETENTION);
         assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("OPEN");
         assertThat(switches.isEnabled(Feature.NF07_RETENTION)).isTrue();

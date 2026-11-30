@@ -17,12 +17,11 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * FE-A01（tasks.md の MySQL の試験。P3-M3 を含む）・ENT-FE-C1: 実 MySQL 8.4 の空 DB へ V1 から最新まで適用し、機能の開放の9表の
- * CHECK・一意索引・複合 FK と、追記専用の3表（履歴・組の member・延長の記録）の trigger が、署名の二人の確認・1件の枠・開いた管理者の
- * 記録を DB で強制することを確かめる。V203 の時点で開いていた行と設定の値の V204 での扱いは、別の database に V203 まで適用した後で
- * 確かめる。CHECK の違反（3819）は SQLState が HY000 のため {@link MySqlConstraintRejections} で error code と制約名で
- * 判定する。MySQL は CHECK を FK より先に評価するため、CHECK と複合 FK の両方に当たる入力（申請者＝承認者の開放状態等）は CHECK の
- * 名前で拒否される。H2 の上での同じ負例と定義の一致は {@code FeatureEnablementSchemaContractTest} が確かめる。
+ * FE-A01・ENT-FE-C1・ENT-FE-C4: 実 MySQL 8.4 の空 DB へ V1 から最新まで適用し、機能の開放の4表の CHECK・一意索引と、追記専用の履歴の
+ * trigger が、開いた管理者の記録・NF05 の接続の内容の指紋を DB で強制することを確かめる。V203 の時点で開いていた行と設定の値の V204 での
+ * 扱いと、V204 の時点の行（指紋の無い NF05・署名・catalog の行）の V211 での扱いは、別の database に途中の版まで適用した後で確かめる。
+ * CHECK の違反（3819）は SQLState が HY000 のため {@link MySqlConstraintRejections} で error code と制約名で判定する。H2 の上での同じ
+ * 負例と定義の一致は {@code FeatureEnablementSchemaContractTest} が確かめる。
  */
 @Tag("mysql")
 @Testcontainers
@@ -48,24 +47,26 @@ class FeatureEnablementSchemaMySqlTest {
     }
 
     @Test
-    void V204まで適用され9表とtrigger6件がある() {
-        for (String version : new String[]{"203", "204"}) {
+    void V211まで適用され4表とtrigger2件だけが残る() {
+        for (String version : new String[]{"203", "204", "211"}) {
             assertThat(jdbc.queryForObject("SELECT success FROM flyway_schema_history WHERE version = ?", Integer.class,
                     version)).isEqualTo(1);
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() "
-                + "AND table_name LIKE 't\\_feature\\_%'", Integer.class)).isEqualTo(9);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() "
-                + "AND event_object_table LIKE 't\\_feature\\_%'", Integer.class)).isEqualTo(6);
+                + "AND table_name LIKE 't\\_feature\\_%'", Integer.class)).isEqualTo(4);
+        assertThat(jdbc.queryForList("SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema = DATABASE() "
+                + "AND event_object_table LIKE 't\\_feature\\_%' ORDER BY trigger_name", String.class))
+                .containsExactly("trg_fe_event_no_delete", "trg_fe_event_no_update");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM m_pii_data_element WHERE data_element_id LIKE 'FEATURE\\_SIGN\\_OFF%'",
+                Integer.class)).as("新規導入では catalog の2行を残さない").isZero();
     }
 
     /**
-     * review rb-fe-a1 P3-11: MySQL 8.4 の既定（{@code restrict_fk_on_non_standard_key=ON}）の下で V203 を適用でき、複合 FK は
-     * {@code uk_fe_request_actors}（申請の id・申請者・決定者の UNIQUE の全ての列）を参照する。V204 の後に残るのは延長の記録だけ。8.0 の image で流す回帰の確認では
-     * 変数が無いため、版が 8.4 以上の時だけ変数を確かめる（skip しない）。
+     * review rb-fe-a1 P3-11: MySQL 8.4 の既定（{@code restrict_fk_on_non_standard_key=ON}）の下で V203 の複合 FK を適用でき、V211 の後は
+     * 機能の開放の表に FK が残らない。8.0 の image で流す回帰の確認では変数が無いため、版が 8.4 以上の時だけ変数を確かめる（skip しない）。
      */
     @Test
-    void MySQL84の非標準keyへのFKの制限の下で適用され複合FKはUNIQUEの全ての列を参照する() {
+    void MySQL84の非標準keyへのFKの制限の下で適用され機能の開放の表にFKが残らない() {
         String version = jdbc.queryForObject("SELECT VERSION()", String.class);
         String[] parts = version.split("[.-]");
         int major = Integer.parseInt(parts[0]);
@@ -75,34 +76,12 @@ class FeatureEnablementSchemaMySqlTest {
                     .as("8.4 の既定は ON（%s）", version).isEqualTo(1);
         }
         assertThat(jdbc.queryForList("SELECT constraint_name FROM information_schema.referential_constraints "
-                + "WHERE constraint_schema = DATABASE() AND unique_constraint_name = 'uk_fe_request_actors' "
-                + "ORDER BY constraint_name", String.class))
-                .containsExactly("fk_fe_extension_request");
-        assertThat(jdbc.queryForObject("SELECT success FROM flyway_schema_history WHERE version = '203'", Integer.class))
-                .isEqualTo(1);
+                + "WHERE constraint_schema = DATABASE() AND (table_name LIKE 't\\_feature\\_%' "
+                + "OR referenced_table_name LIKE 't\\_feature\\_%')", String.class)).isEmpty();
     }
 
     @Test
-    void 申請者本人の承認と却下と申請者以外の取下げと未決の2件目は拒否される() {
-        String tenant = tenant();
-        long id = request(tenant, "NF01", 10);
-        for (String status : new String[]{"APPROVED", "REJECTED"}) {
-            MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("UPDATE t_feature_enablement_request SET status = ?, "
-                    + "decided_by = 10, decided_at = NOW(6) WHERE id = ?", status, id),
-                    MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_request_decision");
-        }
-        MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("UPDATE t_feature_enablement_request SET status = "
-                + "'WITHDRAWN', decided_by = 20, decided_at = NOW(6) WHERE id = ?", id),
-                MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_request_decision");
-        MySqlConstraintRejections.assertRejectedBy(() -> request(tenant, "NF01", 11), DUPLICATE, "uk_fe_request_pending");
-
-        jdbc.update("UPDATE t_feature_enablement_request SET status = 'WITHDRAWN', decided_by = 10, decided_at = NOW(6) "
-                + "WHERE id = ?", id);
-        assertThat(request(tenant, "NF01", 11)).as("終えた後は次を申請できる").isPositive();
-    }
-
-    @Test
-    void 開いている行は開いた管理者と時刻が要りNF05以外は再起動待ちにできず申請の行は要らない() {
+    void 開いている行は開いた管理者と時刻が要りNF05以外は再起動待ちにできずNF05は接続の内容の指紋が要る() {
         String tenant = tenant();
         MySqlConstraintRejections.assertRejectedBy(() -> state(tenant, "NF01", "OPEN", null, true),
                 MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_state_open");
@@ -111,7 +90,17 @@ class FeatureEnablementSchemaMySqlTest {
         MySqlConstraintRejections.assertRejectedBy(() -> state(tenant, "NF02", "OPEN_PENDING_RESTART", 10L, true),
                 MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_state_restart");
         assertThat(state(tenant, "NF01", "OPEN", 10L, true)).isEqualTo(1);
-        assertThat(state(tenant, "NF05_INBOUND", "OPEN_PENDING_RESTART", 10L, true)).isEqualTo(1);
+        for (String feature : new String[]{"NF05_INBOUND", "NF05_OUTBOUND"}) {
+            for (String opened : new String[]{"OPEN", "OPEN_PENDING_RESTART"}) {
+                for (String[] missing : new String[][]{{null, null}, {"a".repeat(64), null},
+                        {null, "nf05-integration-hub-inbound-v2"}}) {
+                    MySqlConstraintRejections.assertRejectedBy(() -> fingerprintedState(tenant, feature, opened, missing[0],
+                            missing[1]), MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_state_fingerprint");
+                }
+            }
+            assertThat(fingerprintedState(tenant, feature, "OPEN_PENDING_RESTART", "a".repeat(64),
+                    "nf05-integration-hub-inbound-v2")).isEqualTo(1);
+        }
         MySqlConstraintRejections.assertRejectedBy(() -> state(tenant, "NF01", "OPEN", 20L, true), DUPLICATE, "uk_fe_state");
     }
 
@@ -190,65 +179,108 @@ class FeatureEnablementSchemaMySqlTest {
         jdbc.execute("DROP DATABASE " + database);
     }
 
+    /**
+     * ENT-FE-C4: V204 の時点の行の V211 での扱い。指紋の無いまま開いている NF05 だけを閉じ（履歴・世代・版）、指紋のある NF05 と
+     * 他の機能は変えない。署名・申請の行（追記専用の2表の行を含む）は表ごと消える。catalog の2行は、保全が有効な element と、保全の
+     * 記録の書込みが途中の tenant では残す（解除済みの保全と、別の element の保全では残さない）。履歴の行は消えない。
+     */
     @Test
-    void 署名は種別ごとに確認済み1件で登録者本人の確認と失効日の逆転と消去の残りが拒否される() {
-        String tenant = tenant();
-        long id = signOff(tenant, "NF04_SRE", "CONFIRMED", 10, 20L);
-        MySqlConstraintRejections.assertRejectedBy(() -> signOff(tenant, "NF04_SRE", "CONFIRMED", 10, 30L), DUPLICATE,
-                "uk_fe_sign_off_active");
-        MySqlConstraintRejections.assertRejectedBy(() -> signOff(tenant, "NF04_PRIVACY", "CONFIRMED", 10, 10L),
-                MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_sign_off_separation");
-        MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("INSERT INTO t_feature_sign_off (tenant_id, kind_code, "
-                + "reference, signer_role, signed_on, expires_on, kind_class, content_sha256, size_bytes, status, "
-                + "registered_by, registered_at) VALUES (?, 'NF04_SECURITY', 'SEC-1', 'SECURITY', '2026-11-23', '2026-11-23', "
-                + "'DECISION', ?, 10, 'REGISTERED', 10, NOW(6))", tenant, "a".repeat(64)),
-                MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_sign_off_dates");
-        MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("UPDATE t_feature_sign_off SET status = 'PURGED', "
-                + "stored_name = NULL, signer_name = NULL, purged_at = NOW(6) WHERE id = ?", id),
-                MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_sign_off_purged");
-        assertThat(jdbc.update("UPDATE t_feature_sign_off SET status = 'PURGED', stored_name = NULL, signer_name = NULL, "
-                + "original_name = NULL, purged_at = NOW(6) WHERE id = ?", id)).isEqualTo(1);
+    void V211は指紋の無いNF05だけを閉じ署名の行があっても表を消しcatalogは保全中のtenantだけ残す() {
+        String database = "ses_fe_v204_" + UUID.randomUUID().toString().substring(0, 8);
+        jdbc.execute("CREATE DATABASE " + database + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        DriverManagerDataSource source = new DriverManagerDataSource(MYSQL.getJdbcUrl().replace(
+                "/ses_feature_enablement_schema", "/" + database), MYSQL.getUsername(), MYSQL.getPassword());
+        JdbcTemplate old = new JdbcTemplate(source);
+        Flyway.configure().dataSource(source).locations("classpath:db/migration").target("204").load().migrate();
+        old.update("INSERT INTO t_feature_enablement_generation (tenant_id, generation, updated_at) VALUES "
+                + "('tenant-a', 7, NOW(6)), ('tenant-b', 3, NOW(6)), ('tenant-c', 5, NOW(6))");
+        for (String[] row : new String[][]{{"tenant-a", "NF05_INBOUND", "OPEN", null, null},
+                {"tenant-a", "NF05_OUTBOUND", "OPEN_PENDING_RESTART", "a", null}, {"tenant-a", "NF10", "OPEN", null, null},
+                {"tenant-b", "NF05_INBOUND", "OPEN", null, "v2"}, {"tenant-c", "NF05_OUTBOUND", "OPEN", "a", "v2"},
+                {"tenant-d", "NF05_INBOUND", "OPEN", null, null}}) {
+            old.update("INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, version, opened_by, opened_at, "
+                    + "config_fingerprint, config_fingerprint_format, unverifiable_since, unverifiable_reason, updated_at) "
+                    + "VALUES (?, ?, ?, 4, 10, NOW(6), ?, ?, NOW(6), 'x', NOW(6))", row[0], row[1], row[2],
+                    row[3] == null ? null : row[3].repeat(64), row[4]);
+        }
+        old.update("INSERT INTO t_feature_enablement_event (tenant_id, subject_type, subject_key, event_type, actor_type, "
+                + "generation, occurred_at) VALUES ('tenant-a', 'SIGN_OFF', 'NF04_SRE', 'CONFIRMED', 'USER', 7, NOW(6))");
+        // 署名・組・member・延長・申請に1行ずつ（追記専用の trigger と FK があっても消える）
+        old.update("INSERT INTO t_feature_enablement_request (tenant_id, request_type, target_key, status, "
+                + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at, decided_by, decided_at) "
+                + "VALUES ('tenant-a', 'SIGN_OFF_EXTENSION', 'signoff:1', 'APPROVED', ?, 'ok', 30, NOW(6), NOW(6), 40, NOW(6))",
+                "0".repeat(64));
+        Long request = old.queryForObject("SELECT MAX(id) FROM t_feature_enablement_request", Long.class);
+        old.update("INSERT INTO t_feature_sign_off (tenant_id, kind_code, reference, signer_role, signer_name, signed_on, "
+                + "expires_on, kind_class, content_sha256, size_bytes, stored_name, status, registered_by, registered_at, "
+                + "confirmed_by, confirmed_at) VALUES ('tenant-a', 'NF04_SRE', 'REF-1', 'SRE', '署名者', '2026-11-20', "
+                + "'2027-11-20', 'EVIDENCE', ?, 10, 'x.pdf', 'CONFIRMED', 10, NOW(6), 20, NOW(6))", "a".repeat(64));
+        Long signOff = old.queryForObject("SELECT MAX(id) FROM t_feature_sign_off", Long.class);
+        old.update("INSERT INTO t_feature_sign_off_extension (tenant_id, sign_off_id, request_id, old_expires_on, "
+                + "new_expires_on, requested_by, confirmed_by, confirmed_at) VALUES ('tenant-a', ?, ?, '2027-11-20', "
+                + "'2028-11-20', 30, 40, NOW(6))", signOff, request);
+        old.update("INSERT INTO t_feature_sign_off_bundle (tenant_id, bundle_kind, status, registered_by, registered_at) "
+                + "VALUES ('tenant-a', 'B', 'REGISTERED', 10, NOW(6))");
+        Long bundle = old.queryForObject("SELECT MAX(id) FROM t_feature_sign_off_bundle", Long.class);
+        old.update("INSERT INTO t_feature_sign_off_bundle_member (bundle_id, tenant_id, kind_code, sign_off_id, carried_over) "
+                + "VALUES (?, 'tenant-a', 'NF04_SRE', ?, 0)", bundle, signOff);
+        // catalog の2行を tenant ごとに置き、保全の状態を変える
+        String[] elements = {"FEATURE_SIGN_OFF_SIGNER_NAME", "FEATURE_SIGN_OFF_DOCUMENT"};
+        for (String tenant : new String[]{"free", "held", "released", "other", "pending"}) {
+            for (String element : elements) {
+                old.update("INSERT INTO m_pii_data_element (tenant_id, data_element_id, storage_kind, storage_ref, "
+                        + "subject_attribution) VALUES (?, ?, 'DB_COLUMN', 't_feature_sign_off.x', 'NOT_ATTRIBUTABLE')", tenant,
+                        element);
+            }
+        }
+        hold(old, "held", elements[1], "ACTIVE");
+        hold(old, "released", elements[1], "RELEASED");
+        hold(old, "other", "ENGINEER_PHOTO", "ACTIVE");
+        old.update("INSERT INTO t_privacy_projection_state (tenant_id, journal_id, engaged_at, pending_command_id, pending_since) "
+                + "VALUES ('pending', 'J', NOW(6), 'C', NOW(6)), ('free', 'J', NOW(6), NULL, NULL)");
+        long others = old.queryForObject("SELECT COUNT(*) FROM m_pii_data_element WHERE data_element_id NOT LIKE "
+                + "'FEATURE\\_SIGN\\_OFF%'", Long.class);
+
+        Flyway.configure().dataSource(source).locations("classpath:db/migration").target("211").load().migrate();
+
+        assertThat(old.queryForList("SELECT CONCAT_WS('|', tenant_id, feature_key, state, version, COALESCE(closed_reason, "
+                + "'-'), closed_at IS NOT NULL, unverifiable_since IS NULL) FROM t_feature_enablement_state "
+                + "ORDER BY tenant_id, feature_key", String.class)).containsExactly(
+                "tenant-a|NF05_INBOUND|AUTO_CLOSED|5|nf05.inbound.configFingerprint.missing|1|1",
+                "tenant-a|NF05_OUTBOUND|AUTO_CLOSED|5|nf05.outbound.configFingerprint.missing|1|1",
+                "tenant-a|NF10|OPEN|4|-|0|0",
+                "tenant-b|NF05_INBOUND|AUTO_CLOSED|5|nf05.inbound.configFingerprint.missing|1|1",
+                "tenant-c|NF05_OUTBOUND|OPEN|4|-|0|0",
+                "tenant-d|NF05_INBOUND|AUTO_CLOSED|5|nf05.inbound.configFingerprint.missing|1|1");
+        assertThat(old.queryForList("SELECT CONCAT_WS('|', tenant_id, subject_key, event_type, COALESCE(from_state, '-'), "
+                + "COALESCE(reason_code, '-'), actor_type, generation) FROM t_feature_enablement_event ORDER BY tenant_id, "
+                + "subject_key", String.class)).containsExactly(
+                "tenant-a|NF04_SRE|CONFIRMED|-|-|USER|7",
+                "tenant-a|NF05_INBOUND|AUTO_CLOSED|OPEN|nf05.inbound.configFingerprint.missing|SYSTEM|8",
+                "tenant-a|NF05_OUTBOUND|AUTO_CLOSED|OPEN_PENDING_RESTART|nf05.outbound.configFingerprint.missing|SYSTEM|8",
+                "tenant-b|NF05_INBOUND|AUTO_CLOSED|OPEN|nf05.inbound.configFingerprint.missing|SYSTEM|4",
+                "tenant-d|NF05_INBOUND|AUTO_CLOSED|OPEN|nf05.inbound.configFingerprint.missing|SYSTEM|1");
+        assertThat(old.queryForList("SELECT CONCAT_WS('|', tenant_id, generation) FROM t_feature_enablement_generation "
+                + "ORDER BY tenant_id", String.class)).containsExactly("tenant-a|8", "tenant-b|4", "tenant-c|5", "tenant-d|1");
+        assertThat(old.queryForList("SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() "
+                + "AND table_name LIKE 't\\_feature\\_%' ORDER BY table_name", String.class)).containsExactly(
+                "t_feature_enablement_event", "t_feature_enablement_generation", "t_feature_enablement_setting",
+                "t_feature_enablement_state");
+        assertThat(old.queryForList("SELECT CONCAT_WS('|', tenant_id, data_element_id) FROM m_pii_data_element WHERE "
+                + "data_element_id LIKE 'FEATURE\\_SIGN\\_OFF%' ORDER BY tenant_id, data_element_id", String.class))
+                .as("保全中の element と、保全の記録の書込みが途中の tenant だけ残す").containsExactly(
+                "held|FEATURE_SIGN_OFF_DOCUMENT", "pending|FEATURE_SIGN_OFF_DOCUMENT", "pending|FEATURE_SIGN_OFF_SIGNER_NAME");
+        assertThat(old.queryForObject("SELECT COUNT(*) FROM m_pii_data_element WHERE data_element_id NOT LIKE "
+                + "'FEATURE\\_SIGN\\_OFF%'", Long.class)).as("ほかの catalog の行に触れない").isEqualTo(others);
+        jdbc.execute("DROP DATABASE " + database);
     }
 
-    @Test
-    void 組は確認済み1件で登録者本人の確認とmemberの種別とtenantの不一致が拒否され組のmemberは追記専用() {
-        String tenant = tenant();
-        long signOff = signOff(tenant, "NF07_D01", "REGISTERED", 10, null);
-        long bundle = bundle(tenant, "CONFIRMED", 10, 20L);
-        MySqlConstraintRejections.assertRejectedBy(() -> bundle(tenant, "CONFIRMED", 10, 30L), DUPLICATE,
-                "uk_fe_bundle_active");
-        MySqlConstraintRejections.assertRejectedBy(() -> bundle(tenant, "REGISTERED", 10, 10L),
-                MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_bundle_separation");
-        MySqlConstraintRejections.assertRejectedBy(() -> member(bundle, tenant, "NF07_D09", signOff),
-                MySqlConstraintRejections.FOREIGN_KEY_VIOLATION, "fk_fe_bundle_member_sign_off");
-        MySqlConstraintRejections.assertRejectedBy(() -> member(bundle, tenant(), "NF07_D01", signOff),
-                MySqlConstraintRejections.FOREIGN_KEY_VIOLATION, "fk_fe_bundle_member");
-        assertThat(member(bundle, tenant, "NF07_D01", signOff)).isEqualTo(1);
-
-        MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("UPDATE t_feature_sign_off_bundle_member "
-                + "SET carried_over = 1 WHERE bundle_id = ?", bundle), SIGNAL, "t_feature_sign_off_bundle_member is append-only");
-        MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("DELETE FROM t_feature_sign_off_bundle_member "
-                + "WHERE bundle_id = ?", bundle), SIGNAL, "t_feature_sign_off_bundle_member is append-only");
-    }
-
-    @Test
-    void 延長の記録は申請者以外の承認と期限の延びを要し申請の行と一致し追記専用() {
-        String tenant = tenant();
-        long signOff = signOff(tenant, "NF04_SRE", "CONFIRMED", 10, 20L);
-        long request = approvedRequest(tenant, "signoff:" + signOff, 30, 40);
-        MySqlConstraintRejections.assertRejectedBy(() -> extension(tenant, signOff, request, "2028-11-20", 30, 30),
-                MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_extension_separation");
-        MySqlConstraintRejections.assertRejectedBy(() -> extension(tenant, signOff, request, "2027-11-20", 30, 40),
-                MySqlConstraintRejections.CHECK_VIOLATION, "ck_fe_extension_dates");
-        MySqlConstraintRejections.assertRejectedBy(() -> extension(tenant, signOff, request, "2028-11-20", 30, 50),
-                MySqlConstraintRejections.FOREIGN_KEY_VIOLATION, "fk_fe_extension_request");
-        assertThat(extension(tenant, signOff, request, "2028-11-20", 30, 40)).isEqualTo(1);
-
-        MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("UPDATE t_feature_sign_off_extension "
-                + "SET new_expires_on = '2029-11-20' WHERE sign_off_id = ?", signOff), SIGNAL,
-                "t_feature_sign_off_extension is append-only");
-        MySqlConstraintRejections.assertRejectedBy(() -> jdbc.update("DELETE FROM t_feature_sign_off_extension "
-                + "WHERE sign_off_id = ?", signOff), SIGNAL, "t_feature_sign_off_extension is append-only");
+    private static void hold(JdbcTemplate target, String tenant, String element, String status) {
+        target.update("INSERT INTO t_legal_hold (tenant_id, hold_id, target_type, data_element_id, status, reason_code, "
+                + "reason_hash, ticket_ref, requested_by, requested_at, journal_revision, journal_event_hash, released_at) "
+                + "VALUES (?, ?, 'DATA_ELEMENT', ?, ?, 'R', ?, 'T', 1, NOW(6), 1, ?, ?)", tenant, UUID.randomUUID().toString(),
+                element, status, "a".repeat(64), "b".repeat(64),
+                "RELEASED".equals(status) ? java.time.LocalDateTime.now() : null);
     }
 
     @Test
@@ -274,59 +306,20 @@ class FeatureEnablementSchemaMySqlTest {
         return "fe-" + UUID.randomUUID();
     }
 
-    private static long request(String tenant, String target, long requestedBy) {
-        jdbc.update("INSERT INTO t_feature_enablement_request (tenant_id, request_type, target_key, status, "
-                + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at) VALUES (?, 'OPEN', ?, "
-                + "'PENDING', ?, 'ok', ?, NOW(6), NOW(6))", tenant, target, "0".repeat(64), requestedBy);
-        return jdbc.queryForObject("SELECT MAX(id) FROM t_feature_enablement_request WHERE tenant_id = ? AND target_key = ?",
-                Long.class, tenant, target);
-    }
-
-    private static long approvedRequest(String tenant, String target, long requestedBy, long decidedBy) {
-        long id = request(tenant, target, requestedBy);
-        jdbc.update("UPDATE t_feature_enablement_request SET status = 'APPROVED', decided_by = ?, decided_at = NOW(6) "
-                + "WHERE id = ?", decidedBy, id);
-        return id;
-    }
-
     private static int state(String tenant, String feature, String value, Long openedBy, boolean openedAt) {
         return jdbc.update("INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, opened_by, opened_at, "
                 + "updated_at) VALUES (?, ?, ?, ?, ?, NOW(6))", tenant, feature, value, openedBy,
                 openedAt ? java.time.LocalDateTime.now() : null);
     }
 
+    private static int fingerprintedState(String tenant, String feature, String value, String fingerprint, String format) {
+        return jdbc.update("INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, opened_by, opened_at, "
+                + "config_fingerprint, config_fingerprint_format, updated_at) VALUES (?, ?, ?, 10, NOW(6), ?, ?, NOW(6))", tenant,
+                feature, value, fingerprint, format);
+    }
+
     private static int setting(String tenant, String key, String value) {
         return jdbc.update("INSERT INTO t_feature_enablement_setting (tenant_id, setting_key, setting_value, changed_by, "
                 + "changed_at) VALUES (?, ?, ?, 10, NOW(6))", tenant, key, value);
-    }
-
-    private static long signOff(String tenant, String kind, String status, long registeredBy, Long confirmedBy) {
-        String stored = UUID.randomUUID().toString().replace("-", "") + ".pdf";
-        jdbc.update("INSERT INTO t_feature_sign_off (tenant_id, kind_code, reference, signer_role, signer_name, signed_on, "
-                + "expires_on, kind_class, content_sha256, size_bytes, stored_name, original_name, status, registered_by, "
-                + "registered_at, confirmed_by, confirmed_at) VALUES (?, ?, 'REF-1', 'SRE', '署名者', '2026-11-20', "
-                + "'2027-11-20', 'EVIDENCE', ?, 10, ?, 'original.pdf', ?, ?, NOW(6), ?, ?)", tenant, kind, "a".repeat(64),
-                stored, status, registeredBy, confirmedBy, confirmedBy == null ? null : java.time.LocalDateTime.now());
-        return jdbc.queryForObject("SELECT id FROM t_feature_sign_off WHERE stored_name = ?", Long.class, stored);
-    }
-
-    private static long bundle(String tenant, String status, long registeredBy, Long confirmedBy) {
-        String kind = "TEST_BUNDLE";
-        jdbc.update("INSERT INTO t_feature_sign_off_bundle (tenant_id, bundle_kind, status, registered_by, registered_at, "
-                + "confirmed_by, confirmed_at) VALUES (?, ?, ?, ?, NOW(6), ?, ?)", tenant, kind, status, registeredBy,
-                confirmedBy, confirmedBy == null ? null : java.time.LocalDateTime.now());
-        return jdbc.queryForObject("SELECT MAX(id) FROM t_feature_sign_off_bundle WHERE tenant_id = ?", Long.class, tenant);
-    }
-
-    private static int member(long bundle, String tenant, String kind, long signOff) {
-        return jdbc.update("INSERT INTO t_feature_sign_off_bundle_member (bundle_id, tenant_id, kind_code, sign_off_id, "
-                + "carried_over) VALUES (?, ?, ?, ?, 0)", bundle, tenant, kind, signOff);
-    }
-
-    private static int extension(String tenant, long signOff, long request, String newExpires, long requestedBy,
-                                 long confirmedBy) {
-        return jdbc.update("INSERT INTO t_feature_sign_off_extension (tenant_id, sign_off_id, request_id, old_expires_on, "
-                + "new_expires_on, requested_by, confirmed_by, confirmed_at) VALUES (?, ?, ?, '2027-11-20', ?, ?, ?, NOW(6))",
-                tenant, signOff, request, newExpires, requestedBy, confirmedBy);
     }
 }

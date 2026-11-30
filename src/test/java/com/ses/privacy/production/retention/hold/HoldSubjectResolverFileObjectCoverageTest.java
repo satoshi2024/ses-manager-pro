@@ -25,8 +25,9 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 /**
  * review rb-fe-a1 1a4fd48d 差分 P3-N3: catalog（{@code m_pii_data_element}）に入る {@code FILE_OBJECT} の data element のうち、保存先が
  * application の表（{@code storage_ref} が {@code t_} で始まる）のものは、全て {@link HoldSubjectResolver#resolveElementStoredNames} が
- * 保存名を解決できる（解決規則の無い element を migration で足すと、DATA_ELEMENT hold の間の孤児の清掃（D10）が毎回中止し、署名の文書の
- * 消去（D17）も止まる。P2-1 と同じ事故を次の migration で繰り返さない）。
+ * 保存名を解決できる（解決規則の無い element を migration で足すと、DATA_ELEMENT hold の間の孤児の清掃（D10）が毎回中止する。P2-1 と同じ
+ * 事故を次の migration で繰り返さない）。後の migration が catalog から消した element（{@code DELETE FROM m_pii_data_element} の
+ * {@code data_element_id IN (…)}）は差し引く（V211 の署名の文書。保全中の tenant に残った行は解決できないまま清掃を止める。ENT-FE-C4）。
  *
  * <p>migration（classpath の {@code db/migration}）を走査して element を集め、H2 の catalog にも同じ element があることを確かめた上で
  * 解決する（H2 の replay に無い migration の element は、解決を確かめられないため落とす）。{@code CONCAT('DOCUMENT:', …)} で文書種別
@@ -58,6 +59,9 @@ class HoldSubjectResolverFileObjectCoverageTest {
     private static final Pattern IN_LIST = Pattern.compile("(?i)\\bstorage_kind\\s+(?:NOT\\s+)?IN\\s*\\(([^)]*)\\)");
     /** migration の中の全ての {@code 'FILE_OBJECT'}（上のどの形にも当たらないものがあれば落とす）。 */
     private static final Pattern ANY = Pattern.compile("'FILE_OBJECT'");
+    /** 後の migration が catalog から消す element の一覧（{@code DELETE FROM m_pii_data_element WHERE data_element_id IN (…)}）。 */
+    private static final Pattern DELETED_ELEMENTS = Pattern.compile(
+            "(?i)DELETE\\s+FROM\\s+m_pii_data_element\\s+WHERE\\s+data_element_id\\s+IN\\s*\\(([^)]*)\\)");
     /** 注釈（行末までの注釈とブロック注釈）。注釈の中の語は数えない。 */
     private static final Pattern COMMENT = Pattern.compile("(?s)/\\*.*?\\*/|--[^\\n]*");
 
@@ -70,15 +74,20 @@ class HoldSubjectResolverFileObjectCoverageTest {
     void migrationが入れるFILE_OBJECTのapplication表のelementは全て保存名を解決でき清掃を中止させない() throws IOException {
         Set<String> migrationElements = new TreeSet<>();
         List<String> unknownForms = new ArrayList<>();
+        Set<String> seeded = new TreeSet<>();
         Resource[] scripts = new PathMatchingResourcePatternResolver().getResources("classpath*:db/migration/V*.sql");
         assertThat(scripts).as("migration を classpath から読めない").isNotEmpty();
+        java.util.Arrays.sort(scripts, java.util.Comparator.comparing(script -> version(script.getFilename())));
         for (Resource script : scripts) {
             scan(script.getFilename(), script.getContentAsString(StandardCharsets.UTF_8), migrationElements, unknownForms);
+            seeded.addAll(migrationElements);
+            removeDeleted(script.getContentAsString(StandardCharsets.UTF_8), migrationElements);
         }
         assertThat(unknownForms).as("解決規則を確かめられない形の FILE_OBJECT の行。HoldSubjectResolver の規則と本試験を足す")
                 .isEmpty();
-        assertThat(migrationElements).as("走査の自己確認（V196 の要員の写真・V203 の署名の文書）")
-                .contains("ENGINEER_PHOTO", "FEATURE_SIGN_OFF_DOCUMENT");
+        assertThat(migrationElements).as("走査の自己確認（V196 の要員の写真。V203 の署名の文書は V211 が消した）")
+                .contains("ENGINEER_PHOTO").doesNotContain("FEATURE_SIGN_OFF_DOCUMENT");
+        assertThat(seeded).contains("FEATURE_SIGN_OFF_DOCUMENT");
 
         Set<String> catalogElements = new TreeSet<>();
         for (Map<String, Object> row : jdbc.queryForList("SELECT data_element_id, storage_ref FROM m_pii_data_element "
@@ -98,6 +107,17 @@ class HoldSubjectResolverFileObjectCoverageTest {
             }).as("%s の保存名を解決できない（HoldSubjectResolver.resolveElementStoredNames に規則を足す）", element)
                     .doesNotThrowAnyException();
         }
+    }
+
+    /** 消した後に足し直した element は、また数える（版の順に重ねる）。一覧の形でない削除は差し引かない。 */
+    @Test
+    void 後のmigrationが一覧で消したelementだけを差し引く() {
+        Set<String> elements = new TreeSet<>(Set.of("A", "B", "C"));
+        removeDeleted("-- DELETE FROM m_pii_data_element WHERE data_element_id IN ('C');\n"
+                + "DELETE FROM m_pii_data_element\nWHERE data_element_id IN ('A', 'X')\n  AND NOT EXISTS (SELECT 1);\n"
+                + "DELETE FROM m_pii_data_element WHERE data_element_id = 'B';", elements);
+        assertThat(elements).containsExactly("B", "C");
+        assertThat(version("V211__x.sql")).isGreaterThan(version("V99_2__y.sql"));
     }
 
     /** A2 の復審 P3-7: 走査が UPDATE … SET の形と列の並びが隣り合わない形を落とし、比較と CHECK の一覧は落とさないことの自己確認。 */
@@ -162,5 +182,20 @@ class HoldSubjectResolverFileObjectCoverageTest {
                 unknownForms.add(filename + ":" + line + "（注釈を除いた行）: 既知の形でない 'FILE_OBJECT'");
             }
         }
+    }
+
+    private static void removeDeleted(String script, Set<String> elements) {
+        Matcher deleted = DELETED_ELEMENTS.matcher(COMMENT.matcher(script).replaceAll(" "));
+        while (deleted.find()) {
+            Matcher id = Pattern.compile("'([^']+)'").matcher(deleted.group(1));
+            while (id.find()) {
+                elements.remove(id.group(1));
+            }
+        }
+    }
+
+    private static org.flywaydb.core.api.MigrationVersion version(String filename) {
+        return org.flywaydb.core.api.MigrationVersion.fromVersion(filename.substring(1, filename.indexOf("__"))
+                .replace('_', '.'));
     }
 }

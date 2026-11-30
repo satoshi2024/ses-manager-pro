@@ -269,7 +269,8 @@ class FileStorageServiceImplTest {
             assertForbidden(() -> storage.rescan(storedName));
             assertTrue(java.nio.file.Files.exists(tempDir.resolve("quarantine").resolve(storedName)));
         } else {
-            // 実体の形（拡張子・magic byte）が種別に合わなければ公開しないが、種別では拒まない
+            // 実体の形（拡張子・magic byte）が種別に合わなければ公開しないが、種別では拒まない（公開の移動先を空けて確かめる）
+            java.nio.file.Files.delete(tempDir.resolve("published").resolve(storedName));
             inTenant(() -> storage.rescan(storedName));
         }
     }

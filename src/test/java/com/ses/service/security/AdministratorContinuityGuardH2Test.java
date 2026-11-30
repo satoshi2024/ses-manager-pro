@@ -275,21 +275,17 @@ class AdministratorContinuityGuardH2Test {
     }
 
     /**
-     * ENT-FE-C1: 開く操作は申請を経ないため、guard は開いているか（{@code openLike}）だけを見る。旧い版で残った未決の申請の行では解除を
-     * 拒まず、開いた後（NF07 の本人請求）は拒む。閉じれば再び拒まない。
+     * ENT-FE-C1: guard は開いているか（{@code openLike}）だけを見る。閉じている間は解除を拒まず、開いた後（NF07 の本人請求）は拒む。
+     * 閉じれば再び拒まない。
      */
     @Test
-    void 本番でNF07に申請の行が残っていても閉じていれば解除でき開いた後は拒否し閉じれば解除できる() {
+    void 本番でNF07が閉じていれば解除でき開いた後は拒否し閉じれば解除できる() {
         STATE_READER.set(databaseReader(featureStateMapper));
         long first = linkedAdmin("privacy-f", PRIVACY_ADMIN_GROUP);
         long second = linkedAdmin("privacy-g", PRIVACY_ADMIN_GROUP);
         linkedAdmin("privacy-h", PRIVACY_ADMIN_GROUP);
-        jdbc.update("INSERT INTO t_feature_enablement_request (tenant_id, request_type, target_key, status, "
-                        + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at, version) VALUES "
-                        + "(?, 'OPEN', 'NF07_DSAR', 'PENDING', ?, 'fixture', ?, TIMESTAMP '2026-11-23 09:00:00', "
-                        + "TIMESTAMP '2026-11-30 09:00:00', 0)", TENANT, "e".repeat(64), operator.getId());
         assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
-                authentication()), "申請の行だけでは判定しない");
+                authentication()), "閉じている間は判定しない");
 
         openNf07("NF07_DSAR");
         BusinessException rejected = assertThrows(BusinessException.class,

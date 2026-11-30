@@ -638,13 +638,8 @@ class FeatureEnablementScreenBrowserTest {
 
     private void cleanFeatureEnablementTables() {
         jdbc.update("DELETE FROM t_user_permission_group WHERE user_id IN (SELECT id FROM sys_user WHERE username = ?)", ADMIN_B);
-        jdbc.update("DELETE FROM t_feature_sign_off_bundle_member");
-        jdbc.update("DELETE FROM t_feature_sign_off_extension");
         jdbc.update("DELETE FROM t_feature_enablement_state");
         jdbc.update("DELETE FROM t_feature_enablement_setting");
-        jdbc.update("DELETE FROM t_feature_sign_off_bundle");
-        jdbc.update("DELETE FROM t_feature_sign_off");
-        jdbc.update("DELETE FROM t_feature_enablement_request");
         jdbc.update("DELETE FROM t_feature_enablement_event");
         jdbc.update("DELETE FROM t_feature_enablement_generation");
     }

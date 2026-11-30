@@ -167,8 +167,6 @@ class FeatureEnablementSettingChangeH2Test {
                 .singleElement().satisfies(notice -> assertThat(notice.args()[2]).as("変更後の値（日本時間の読める形）")
                         .isEqualTo(FeatureEnablementNotifier.text("featureEnablement.setting.jst", "2027-04-01 00:00")))
                 .satisfies(notice -> assertThat(notice.args()[3]).as("理由").isEqualTo(REASON));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_request WHERE tenant_id = 'default'",
-                Long.class)).as("申請の行を作らない").isZero();
         holder.reload();
         assertThat(policy.visibleSince()).as("変えた後の次の判定から新しい範囲").contains(OffsetDateTime.parse(V1));
 

@@ -68,15 +68,8 @@ class PrivacyEnablementStateReaderH2Test {
     }
 
     @Test
-    void 申請の行があってもNF07が閉じていればINACTIVEで開いている時だけACTIVE() {
+    void NF07が閉じた後はINACTIVEに戻る() {
         FeatureEnablementActor requester = fixture.admin();
-        jdbc.update("INSERT INTO t_feature_enablement_request (tenant_id, request_type, target_key, status, "
-                        + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at, version) VALUES "
-                        + "(?, 'OPEN', 'NF07_RETENTION', 'PENDING', ?, 'fixture', ?, TIMESTAMP '2026-11-23 09:00:00', "
-                        + "TIMESTAMP '2026-11-30 09:00:00', 0)", FeatureEnablementH2Fixture.TENANT, "e".repeat(64),
-                requester.userId());
-
-        // 開く操作は申請を経ない（ENT-FE-C1）。旧い版で残った申請の行は、管理者の人数の判定に数えない
         assertThat(reader.read()).isEqualTo(PrivacyEnablementStateReader.Result.INACTIVE);
         fixture.openDirectly(Feature.NF07_RETENTION, requester);
         assertThat(reader.read()).isEqualTo(PrivacyEnablementStateReader.Result.ACTIVE);
