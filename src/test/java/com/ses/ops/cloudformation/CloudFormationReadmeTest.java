@@ -212,6 +212,9 @@ class CloudFormationReadmeTest {
         assertThat(chapter("## 3. 作る順番", "### 3.2")).contains("40 文字まで", "hyphen を続けて書かず", "**全ての変更**", "タグ");
         assertThat(chapter("## 1.", "## 2.")).contains("2027-11-17", "1 つの 10-data に作れる 30-app は 1 つだけ");
         assertThat(chapter("## 2.", "## 3.")).contains("iam:PassRole", "logs:CreateLogDelivery", "logs:PutResourcePolicy", "flow log", "CloudTrail", "vault lock");
+        assertThat(chapter("### 7.5", "## 8.")).contains("get-stack-policy", "set-stack-policy", "file://stack-policy-10-data.json",
+                "file://stack-policy-20-registry.json", "作る時に貼り忘れたら", "template と一緒に policy も入れ替えます", "製品の提供元の指示がある時だけ",
+                "--stack-policy-during-update-body");
         // 守れていない事を、守れていると書かない
         assertThat(text()).doesNotContain("管理者の権限を持っていても");
     }

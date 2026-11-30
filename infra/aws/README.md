@@ -98,7 +98,8 @@ AWS の管理する WAF の規則、AWS Config 等。
   **30-app では選びません**（data を持たないので、既定のまま取り消させます。誤って 2 つ目を作った時に、動き出した app を残さないためです）。
   **作った後の更新でも選びません**（7 章。task definition を変える更新は、この指定では必ず失敗します）。
 - 10-data と 20-registry は、作成の画面の「スタックポリシー」に `stack-policy-10-data.json`・`stack-policy-20-registry.json` の中身を貼ります。
-  作り直しと削除になる変更を、CloudFormation が拒むようになります。自動で作る秘密の値と鍵は、**全ての変更** を拒みます。
+  作り直しと削除になる変更を、CloudFormation が拒むようになります。自動で作る秘密の値と鍵は、**全ての変更** を拒みます。貼り忘れた時・入れ替える時は
+  7.5 のとおりにします。
 - 10-data の stack のタグは、作る時に決めて後から変えません（タグの変更も秘密の値と鍵の変更になり、拒まれて更新が失敗します）。
 - 作成の後に「削除保護」を有効にします（00-network・10-data・20-registry・30-app の全て）。
 
@@ -466,6 +467,25 @@ aws ecs update-service --cluster <ClusterName> --service <ServiceName> --desired
 7. `DesiredCount` だけを `1` にして更新します。
 
 5 の後に旧い版の app は起動できません（DB と版が合わないため、起動を拒みます）。
+
+### 7.5 stack policy の確かめ・貼り直し・入れ替え
+
+stack policy は、作った後は画面から貼れません。CloudShell で行います（file は CloudShell に上げておきます）。
+
+```bash
+# 今の policy を見る（何も出なければ貼られていない）
+aws cloudformation get-stack-policy --stack-name <10-data の名前> --query StackPolicyBody --output text
+# 貼る・入れ替える
+aws cloudformation set-stack-policy --stack-name <10-data の名前> --stack-policy-body file://stack-policy-10-data.json
+aws cloudformation set-stack-policy --stack-name <20-registry の名前> --stack-policy-body file://stack-policy-20-registry.json
+```
+
+- **作る時に貼り忘れたら、すぐに貼ります**（貼るまで、10-data を更新しません）。貼った後に 1 つ目の命令で確かめます。
+- **template と一緒に policy も入れ替えます**。新しい版で自動で作る秘密の値が増えた時、旧い policy のままでは、その値が守られません。順番は、
+  policy → 変更セット → 更新です。
+- 拒まれる変更がどうしても要る時（鍵の policy の変更など）は、**製品の提供元の指示がある時だけ**、その更新 1 回に限って一時の policy を指定します
+  （`aws cloudformation update-stack` の `--stack-policy-during-update-body`）。`set-stack-policy` で緩めた policy に入れ替えて、戻し忘れることが
+  ないようにするためです。
 
 ## 8. 警報の一覧
 
