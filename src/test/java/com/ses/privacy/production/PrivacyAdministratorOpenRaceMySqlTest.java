@@ -317,12 +317,19 @@ class PrivacyAdministratorOpenRaceMySqlTest {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             Future<?> reduce = pool.submit(() -> {
-                readCommitted().executeWithoutResult(status -> {
-                    reduceConnection.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
-                    reduce(reduction);
-                    reduced.countDown();
-                    await(commit);
-                });
+                try {
+                    readCommitted().executeWithoutResult(status -> {
+                        reduceConnection.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
+                        reduce(reduction);
+                        // commit の後の通知の配送が tenant を要る（reduce は終わりに文脈を消す。本番では要求の終わりまで残る）
+                        bind(opener);
+                        reduced.countDown();
+                        await(commit);
+                    });
+                } finally {
+                    SecurityContextHolder.clearContext();
+                    AccountingTenantContextHolder.clear();
+                }
                 return null;
             });
             assertThat(reduced.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
