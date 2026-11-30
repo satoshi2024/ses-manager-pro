@@ -598,6 +598,12 @@ $canonical = @($allNames | Where-Object {
     @($guardedTrees | Where-Object { $k.StartsWith($_) }).Count -gt 0 -and -not $declared.Contains($n)
   })
 if ($canonical.Count -gt 0) { Fail ('settings under guarded property trees must use the short names declared in application.yml: ' + ($canonical -join ',')) }
+# The connection of the business database comes from DB_URL only (ENT-AWS-P34): another URL, driver, pool or driver property could
+# weaken sslMode=VERIFY_IDENTITY. The app refuses that at start too (ProductionDatabaseConnectionGuard).
+$connectionKeys = @('SPRINGDATASOURCEURL', 'SPRINGDATASOURCETYPE', 'SPRINGDATASOURCEDRIVERCLASSNAME', 'SPRINGDATASOURCEHIKARIJDBCURL',
+  'SPRINGDATASOURCEHIKARIDRIVERCLASSNAME', 'SPRINGDATASOURCEHIKARIDATASOURCE')
+$connection = @($allNames | Where-Object { $k = NameKey $_; @($connectionKeys | Where-Object { $k.StartsWith($_) }).Count -gt 0 })
+if ($connection.Count -gt 0) { Fail ('the database connection must come from DB_URL only: ' + ($connection -join ',')) }
 Ok 'no canonical-name override of feature switches, security, scheduling, upload, management or forwarded-header settings'
 
 # Secrets and the property each one binds to (application*.yml), so that the canonical spelling of the property

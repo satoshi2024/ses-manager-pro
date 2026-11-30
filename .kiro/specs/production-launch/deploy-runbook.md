@@ -62,7 +62,7 @@
 
 | # | 環境変数（property） | 用途 | 形式・条件 | secret | 出処 |
 |---|---|---|---|---|---|
-| 1 | `DB_URL`（`spring.datasource.url`） | アプリDBのJDBC URL | `jdbc:mysql://<host>:3306/ses_manager_db?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Tokyo`。`autoReconnect=true` / `autoReconnectForPools=true`（`yes` も。百分率符号化した値も）を付けない。host は1つだけ書く: multi-host（`h1,h2`・`[h1,h2]`・`address=(...)`）、`jdbc:mysql:loadbalance://`・`jdbc:mysql:replication://`・`jdbc:mysql+srv://`・`jdbc:mysqlx://` は使わない（どれも起動を中止する。RB-NF05）。query に `useConfigs`・`propertiesTransform`・切替え系の key（`failOverReadOnly`・`maxReconnects` 等）も書かない（driver が展開した後の有効な属性も検査し、`(effectiveAutoReconnect)` / `(connectionTopology)` で起動を中止する。RB-HYG）。`readOnlyPropagatesToServer=false`（`no` 等の有効でない値も）を query・`spring.datasource.hikari.data-source-properties` のどちらにも付けない: backup の書込み静止の最後の防線（静止中の業務の接続の読取り専用）が DB に届かなくなるため、driver の展開後の属性まで見て起動を中止する（`BackupQuiesceProductionValidator`。RB-QUIESCE）。staging で本番と同じ形式の `DB_URL` で起動し、guard が通ることを一度確かめる。未設定だと開発用の localhost へ接続し、起動時 schema guard（§4）で止まる | 〇（接続先） | `application.yml`、`ImportJdbcReconnectGuard`（`violations`・`multiHost`） |
+| 1 | `DB_URL`（`spring.datasource.url`） | アプリDBのJDBC URL | `jdbc:mysql://<host>:3306/ses_manager_db?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/app/rds-ca/rds-ca.p12&trustCertificateKeyStoreType=PKCS12&trustCertificateKeyStorePassword=changeit&useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Tokyo`。**通信の暗号化と接続先の証明書の検証（`sslMode=VERIFY_IDENTITY`）は必須**で、無ければ DB へ接続する前に起動を中止する（`ProductionDatabaseConnectionGuard`。driver の展開後の属性で判定する。ENT-AWS-P34）。truststore（`/app/rds-ca/rds-ca.p12`）は image に入っている RDS の認証局で、`changeit` は秘密ではない。`useSSL=false` 等・`allowPublicKeyRetrieval=true`・`allowMultiQueries=true`・`allowLoadLocalInfile=true`・`autoDeserialize=true`・`sessionVariables`・各種の interceptor・`socketFactory`・認証の plugin の指定・URL の中の利用者と password・`#` も同じ検査が拒む（一覧は `MySqlConnectionRules`）。`autoReconnect=true` / `autoReconnectForPools=true`（`yes` も。百分率符号化した値も）を付けない。host は1つだけ書く: multi-host（`h1,h2`・`[h1,h2]`・`address=(...)`）、`jdbc:mysql:loadbalance://`・`jdbc:mysql:replication://`・`jdbc:mysql+srv://`・`jdbc:mysqlx://` は使わない（どれも起動を中止する。RB-NF05）。query に `useConfigs`・`propertiesTransform`・切替え系の key（`failOverReadOnly`・`maxReconnects` 等）も書かない（driver が展開した後の有効な属性も検査し、`(effectiveAutoReconnect)` / `(connectionTopology)` で起動を中止する。RB-HYG）。`readOnlyPropagatesToServer=false`（`no` 等の有効でない値も）を query・`spring.datasource.hikari.data-source-properties` のどちらにも付けない: backup の書込み静止の最後の防線（静止中の業務の接続の読取り専用）が DB に届かなくなるため、driver の展開後の属性まで見て起動を中止する（`BackupQuiesceProductionValidator`。RB-QUIESCE）。staging で本番と同じ形式の `DB_URL` で起動し、guard が通ることを一度確かめる。未設定だと開発用の localhost へ接続し、起動時 schema guard（§4）で止まる | 〇（接続先） | `application.yml`、`ImportJdbcReconnectGuard`（`violations`・`multiHost`） |
 | 2 | `DB_USERNAME`（`spring.datasource.username`） | アプリaccount（§1.2。DDL権限なし） | 既定は開発用の値。必ず上書きする | 〇 | `application.yml` |
 | 3 | `DB_PASSWORD`（`spring.datasource.password`） | 同上 | 同上 | 〇 | `application.yml` |
 | 4 | `TRUSTED_PROXIES`（`app.security.trusted-proxies`） | 転送ヘッダーを信頼する接続元（ALBのsubnet） | カンマ区切りのCIDR。IPv4は private（10/8・172.16/12・192.168/16）か 100.64/10 で /16 以下、IPv6は /48 以下、host部は0。`127.0.0.1` を入れない（SRE-3） | × | `application-prod.yml`、`ForwardedHeaderProductionValidator.java:67-105` |
@@ -208,6 +208,7 @@
 - `CLOUDSIGN_ENABLED=true` のまま `CLOUDSIGN_CLIENT_ID` を設定しない、または `cloudsign.base-url` を公式のallow-list外にする（`CloudSignProperties.java:86-112`）。
 - `BACKUP_QUIESCE_DISABLED_TICKET`（形式 `^[A-Z][A-Z0-9]+-[0-9]+$`）無しの `BACKUP_QUIESCE_ENABLED=false`（31・32。`BackupQuiesceProductionValidator`）。
 - `DB_URL` の query または `spring.datasource.hikari.data-source-properties` の `readOnlyPropagatesToServer=false`（driver の展開後の属性を含む。1。`BackupQuiesceProductionValidator`）。
+- `DB_URL` に `sslMode=VERIFY_IDENTITY` が無い（既定の開発用の localhost のままを含む）、または通信の検証を弱める・server や driver へ余分なことをさせる属性がある（1。`spring.datasource.hikari.data-source-properties` を含む。`ProductionDatabaseConnectionGuard`）。
 - `BACKUP_QUIESCE_*` を範囲の外・相互の関係に反する値にする（33〜41。`BackupQuiesceProperties`）。
 
 **初回起動（bootstrap）の時だけ必須になる配備設定**（機能の開放とは関係しない）:
@@ -256,7 +257,7 @@
   SELECT @@global.time_zone, @@session.time_zone, NOW(), UTC_TIMESTAMP();
   -- 期待: @@global.time_zone = '+09:00'、NOW() が UTC_TIMESTAMP() の9時間後
   ```
-  アプリのJDBC URLは `serverTimezone=Asia/Tokyo` を付ける（`application.yml` の既定 `DB_URL` と同じparameter）。jobの `FLYWAY_URL` にも同じparameterを付ける。
+  アプリのJDBC URLは `serverTimezone=Asia/Tokyo` を付ける（`application.yml` の既定 `DB_URL` と同じparameter）。jobの `FLYWAY_URL` にも同じparameterを付ける。どちらも `sslMode=VERIFY_IDENTITY` と image の中の truststore（§1.0 の 1）を付ける。
 - database作成（DBAが空で作る）。文字コードは全表がV1等で `utf8mb4` / `utf8mb4_unicode_ci` を明示しているため、DBの既定も揃える（DBA確認）。
   ```sql
   CREATE DATABASE ses_manager_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
