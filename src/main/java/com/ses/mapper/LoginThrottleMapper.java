@@ -38,6 +38,11 @@ public interface LoginThrottleMapper {
               @Param("attemptCount") int attemptCount, @Param("blockedUntil") LocalDateTime blockedUntil,
               @Param("now") LocalDateTime now);
 
+    /** 停止の間に断った最初の1回か（上限ちょうどの行にだけ印を付ける。並んだ拒否のうち1つだけが 1 を返す）。 */
+    @Update("UPDATE t_login_throttle SET attempt_count = attempt_count + 1 WHERE id = #{id} AND attempt_count = #{limit} "
+            + "AND blocked_until IS NOT NULL")
+    int markRefused(@Param("id") Long id, @Param("limit") int limit);
+
     /** 指定の口座の全ての行の回数と期限を消す（管理者の解除）。 */
     @Update("UPDATE t_login_throttle SET window_started_at = NULL, attempt_count = 0, blocked_until = NULL "
             + "WHERE tenant_id = #{tenantId} AND account_hash = #{accountHash}")

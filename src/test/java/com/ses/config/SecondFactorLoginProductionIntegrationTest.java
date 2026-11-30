@@ -212,6 +212,10 @@ class SecondFactorLoginProductionIntegrationTest {
     @SpyBean
     private AuditLogService auditLogService;
 
+    /** 通知を書けない時の試験のための spy。 */
+    @SpyBean
+    private com.ses.service.notification.NotificationOutboxService notificationOutboxService;
+
     @Autowired
     private SecondFactorAccess secondFactorAccess;
     @Autowired
@@ -280,7 +284,8 @@ class SecondFactorLoginProductionIntegrationTest {
     @AfterEach
     void cleanup() {
         awaitNotifications();
-        reset(authorizationService, persistentSessionService, requirementPolicy, mfaService, auditLogService, accountLockService);
+        reset(authorizationService, persistentSessionService, requirementPolicy, mfaService, auditLogService, accountLockService,
+                notificationOutboxService);
         SecurityContextHolder.clearContext();
         CLOCK.restore();
         loginThrottleProperties.setPerSource(300);
@@ -1445,7 +1450,7 @@ class SecondFactorLoginProductionIntegrationTest {
     }
 
     @Test
-    void 設定コードの入口は送信元ごとに照合の前に断り成功は数えない() throws Exception {
+    void 設定コードの入口は存在しないコードを送信元ごとに断り正しいコードは通る() throws Exception {
         requireLocalUsers(LOCAL_USER);
         String code = issue(SALES, UserActivationPurpose.INITIAL);
         for (int i = 0; i < 40; i++) {
@@ -1455,7 +1460,10 @@ class SecondFactorLoginProductionIntegrationTest {
             assertThat(activation("inspect", Map.of("code", "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-" + String.format("H%03d", i)
                     .replace('0', 'A').replace('1', 'B').replace('8', 'C').replace('9', 'D'))).getStatus()).isEqualTo(404);
         }
-        assertThat(activation("inspect", Map.of("code", code)).getStatus()).as("正しいコードも照合の前に断る").isEqualTo(429);
+        assertThat(activation("inspect", Map.of("code", "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH")).getStatus())
+                .as("存在しないコードは断る").isEqualTo(429);
+        assertThat(activation("inspect", Map.of("code", code)).getStatus())
+                .as("同じ送信元の他人が上限に達しても、正しいコードは通る").isEqualTo(200);
         CLOCK.advance(Duration.ofMinutes(15));
         assertThat(activation("inspect", Map.of("code", code)).getStatus()).isEqualTo(200);
     }
@@ -1757,7 +1765,9 @@ class SecondFactorLoginProductionIntegrationTest {
         for (int i = 0; i < 30; i++) {
             assertThat(activation("inspect", Map.of("code", "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH")).getStatus()).isEqualTo(404);
         }
-        assertThat(activation("inspect", Map.of("code", code)).getStatus()).isEqualTo(429);
+        assertThat(activation("inspect", Map.of("code", "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH")).getStatus()).isEqualTo(429);
+        assertThat(complete(code, null, "Correct-Horse-2026", nextCode(secret)).getStatus()).as("正しいコードは通る").isEqualTo(200);
+        assertThat(activation("inspect", Map.of("code", code)).getStatus()).as("使ったコードは存在しないコードと同じ").isEqualTo(429);
     }
 
     /** P2-8: 失効した session が残っている browser でも、設定の画面と API は使える。login の画面は fragment を消す。 */
@@ -1841,6 +1851,8 @@ class SecondFactorLoginProductionIntegrationTest {
         sysUserService.updateUser(successor, rename, operator());
         assertThat(accountActivityService.activity(successor).events()).extracting(event -> event.kind().name())
                 .doesNotContain("FAILED");
+        assertThat(auditCodes()).as("出来事の記録を消した後も監査に残る（E3 P3-11）")
+                .filteredOn("ACCOUNT_USERNAME_CHANGED"::equals).hasSize(2);
         jdbc.update("INSERT INTO t_audit_log (username, method, uri, status, application_code, success_flag, created_at) "
                 + "VALUES (?, 'AUTH', '/login', 401, 'LOGIN_FAILURE', FALSE, ?)", SALES, LocalDateTime.now(CLOCK).plusSeconds(1));
         assertThat(accountActivityService.activity(successor).events()).extracting(event -> event.kind().name()).contains("FAILED");
@@ -1936,6 +1948,225 @@ class SecondFactorLoginProductionIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_login_known_source", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_activation", Integer.class)).as("終わった1行と有効な1行").isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_login_throttle", Integer.class)).isEqualTo(1);
+    }
+
+    // ---------------------------------------------------------------- ENT-AUTH-E3
+
+    /** P2-A: IPv6 の確認コードの上限も、知っている送信元と同じ /64 で数える（/128 を変えるだけで上限を外せない）。 */
+    @Test
+    void 同じ64の送信元を変えても確認コードの上限に達して本人へ知らせる() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        String secret = enrolledSales();
+        MockHttpSession known = login(SALES, "/mfa/challenge", "2001:db8:1:2::1");
+        assertThat(verify(known, nextCode(secret), "2001:db8:1:2::1").getStatus()).isEqualTo(200);
+        List<Integer> statuses = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            jdbc.update("UPDATE t_login_throttle SET attempt_count = 0, blocked_until = NULL");
+            String source = "2001:db8:1:2::" + Integer.toHexString(0x100 + i);
+            statuses.add(verify(login(SALES, "/mfa/challenge", source), wrongCode(secret), source).getStatus());
+        }
+        assertThat(statuses).isEqualTo(List.of(401, 401, 401, 401, 401, 429));
+        assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("確認コード"));
+        // 対照: 別の /64（知らない送信元）の行は別に数える
+        jdbc.update("UPDATE t_login_throttle SET attempt_count = 0, blocked_until = NULL");
+        assertThat(verify(login(SALES, "/mfa/challenge", "2001:db8:1:3::1"), nextCode(secret), "2001:db8:1:3::1").getStatus())
+                .isEqualTo(200);
+    }
+
+    /** P3-1: bootstrap の間に発行した設定コードも、初回の bootstrap が終わった後に使えば冷却する。 */
+    @Test
+    void 初回のbootstrapで発行したコードも終わった後に使えば冷却する() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        jdbc.update("UPDATE sys_user SET role = '管理者' WHERE username = ?", SALES);
+        MockHttpSession admin = bootstrapAdministrator();
+        String within = issueByAdministrator(admin, SALES);
+        String secret = prepare(within);
+        assertThat(complete(within, null, "Correct-Horse-2026", nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(completedBootstrap()).as("対照: 初回の bootstrap の間の使用は免除").isEqualTo("1");
+        sensitiveActorPolicy.requireSettled(userId(SALES));
+
+        mfaResetService.reset(userId(BOOTSTRAP_ADMIN), BOOTSTRAP_ADMIN, userId(SALES), "やり直し", null);
+        jdbc.update("DELETE FROM t_account_security_event");
+        String kept = issueByAdministrator(admin, SALES);
+        CLOCK.advance(Duration.ofHours(21));
+        assertThat(productionBootstrapMode.isActive()).isFalse();
+        secret = prepare(kept);
+        assertThat(complete(kept, null, "Correct-Horse-2027", nextCode(secret)).getStatus()).isEqualTo(200);
+        assertThat(completedBootstrap()).isEqualTo("0");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> sensitiveActorPolicy.requireSettled(userId(SALES)))
+                .hasMessage("error.sensitiveActor.cooling");
+    }
+
+    private String completedBootstrap() {
+        return jdbc.queryForObject("SELECT CAST(bootstrap AS VARCHAR) FROM t_account_security_event "
+                + "WHERE event_type = 'ACTIVATION_COMPLETED'", String.class);
+    }
+
+    /** P3-2: 既に承認済みの外部 ID をもう一度登記しても、記録も通知も冷却もしない（他の管理者の確認を止める手段にしない）。 */
+    @Test
+    void 変化の無い外部IDの再登記は記録も通知も冷却もしない() throws Exception {
+        MockHttpSession admin = bootstrapAdministrator();
+        jdbc.update("INSERT INTO m_identity_provider (tenant_id, provider_type, issuer_uri, client_id, enabled, deleted_flag) "
+                + "VALUES ('default', 'OIDC', 'https://idp.invalid/ent-auth-e2', 'ent-auth-e2', 1, 0)");
+        Long provider = jdbc.queryForObject("SELECT id FROM m_identity_provider WHERE client_id = 'ent-auth-e2'", Long.class);
+        try {
+            for (int i = 0; i < 2; i++) {
+                MockHttpServletResponse linked = response(json(post("/api/identity-providers/" + provider + "/external-identities"),
+                        "{\"userId\":" + userId(BREAK_GLASS) + ",\"subject\":\"sub-ent-auth-e2\",\"operationReason\":\"登録\"}"), admin);
+                assertThat(linked.getStatus()).as(linked.getContentAsString()).isEqualTo(200);
+            }
+            assertThat(jdbc.queryForList("SELECT * FROM t_account_security_event WHERE user_id = ?", userId(BREAK_GLASS))).hasSize(1);
+            assertThat(notificationTitles(BREAK_GLASS)).hasSize(1);
+        } finally {
+            jdbc.update("DELETE FROM t_user_external_identity WHERE subject LIKE 'sub-ent-auth-e2%'");
+            jdbc.update("DELETE FROM m_identity_provider WHERE client_id = 'ent-auth-e2'");
+        }
+    }
+
+    /** P3-6: 以前に login した送信元・端末の優遇は、後から緊急の口座に指定された口座には効かない。 */
+    @Test
+    void 緊急の口座に指定された後は以前の送信元と端末を数えない() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        String secret = enrolledSales();
+        Cookie device = deviceCookie(secret);
+        assertThat(knownSources(SALES)).isEqualTo(1);
+        tryLogin(SALES, "wrong-password", device);
+        assertThat(failedCount(SALES)).as("対照: 一般の利用者は、知っている送信元の誤りを口座に数えない").isZero();
+        java.util.Set<String> names = oidcSecurityProperties.getBreakGlassUsernames();
+        oidcSecurityProperties.setBreakGlassUsernames(new java.util.LinkedHashSet<>(List.of(BREAK_GLASS, SALES)));
+        try {
+            renewIncident();
+            tryLogin(SALES, "wrong-password", device);
+            assertThat(failedCount(SALES)).isEqualTo(1);
+            jdbc.update("UPDATE sys_user SET failed_count = 0, locked_until = ? WHERE username = ?",
+                    LocalDateTime.now(CLOCK).plusMinutes(30), SALES);
+            assertThat(tryLogin(SALES, PASSWORD, device)).as("停止も効く").isEqualTo("/login?error");
+            jdbc.update("UPDATE sys_user SET locked_until = NULL WHERE username = ?", SALES);
+            MockHttpSession session = login(SALES, "/mfa/challenge");
+            assertThat(verify(session, wrongCode(secret)).getStatus()).isEqualTo(401);
+            assertThat(jdbc.queryForList("SELECT source_hash FROM t_mfa_attempt_guard WHERE user_id = ? AND long_failed_count > 0",
+                    String.class, userId(SALES))).as("確認コードの主の行は、送信元を問わない1行")
+                    .containsExactly(com.ses.common.util.SecurityHashUtil.sha256(
+                            "test-production-session-hash-key-0001:mfa-attempt:ANY_SOURCE"));
+        } finally {
+            oidcSecurityProperties.setBreakGlassUsernames(names);
+        }
+    }
+
+    /** P3-7: 上限の回が成功したら停止の監査を残さない。断った最初の1回だけを残す。 */
+    @Test
+    void 上限の回の成功は停止の監査を残さず断った最初だけを残す() throws Exception {
+        for (int i = 0; i < 9; i++) {
+            jdbc.update("UPDATE sys_user SET failed_count = 0, locked_until = NULL WHERE username = ?", BREAK_GLASS);
+            tryLogin(BREAK_GLASS, "wrong-password");
+        }
+        jdbc.update("UPDATE sys_user SET failed_count = 0, locked_until = NULL WHERE username = ?", BREAK_GLASS);
+        String secret = enrolledSecret();
+        assertThat(secret).isNotBlank();
+        assertThat(auditCodes()).doesNotContain("LOGIN_THROTTLED");
+        for (int i = 0; i < 13; i++) {
+            tryLogin("ent-auth-sf-nobody", "wrong-password");
+        }
+        assertThat(auditCodes()).filteredOn("LOGIN_THROTTLED"::equals).hasSize(1);
+    }
+
+    /** P3-7: 送信元の合計の停止は、管理者が確認・理由・監査つきで解除できる。 */
+    @Test
+    void 送信元の合計の停止は管理者が解除でき監査に残る() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        enrolledSales();
+        MockHttpSession admin = bootstrapAdministrator();
+        loginThrottleProperties.setPerSource(20);
+        for (int i = 0; i < 22; i++) {
+            tryLogin("ent-auth-sf-nobody-" + i, "wrong-password");
+        }
+        assertThat(tryLogin(SALES, PASSWORD)).isEqualTo("/login?error");
+        assertThat(status(json(post("/api/users/login-sources/release"), "{\"reason\":\"\"}"), admin)).isEqualTo(400);
+        assertThat(tryLogin(SALES, PASSWORD)).as("理由が無ければ解除しない").isEqualTo("/login?error");
+        MockHttpServletResponse released = response(json(post("/api/users/login-sources/release"),
+                "{\"reason\":\"社内の全員が入れない\"}"), admin);
+        assertThat(released.getStatus()).as(released.getContentAsString()).isEqualTo(200);
+        assertThat(tryLogin(SALES, PASSWORD)).isEqualTo("/mfa/challenge");
+        assertThat(jdbc.queryForList("SELECT after_state FROM t_audit_log WHERE application_code = 'ACCOUNT_LOGIN_SOURCES_RELEASED'",
+                String.class)).singleElement().satisfies(state -> assertThat(state).contains("社内の全員が入れない"));
+    }
+
+    /** P3-8: 同じ名前の別の cookie が先にあっても、本人の端末の cookie を使う。 */
+    @Test
+    void 同じ名前のcookieが先にあっても本人の端末として扱う() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        Cookie device = deviceCookie(enrolledSales());
+        loginThrottleProperties.setPerSource(5);
+        for (int i = 0; i < 6; i++) {
+            tryLogin("ent-auth-sf-nobody-" + i, "wrong-password");
+        }
+        MockHttpServletRequestBuilder login = post("/login").param("username", SALES).param("password", PASSWORD)
+                .cookie(new Cookie("SES_DEVICE", "x"), new Cookie("SES_DEVICE", "d1.v1.AAAA.AAAA"), device).with(csrf());
+        assertThat(redirect(login, new MockHttpSession())).isEqualTo("/mfa/challenge");
+        Cookie[] many = java.util.stream.Stream.concat(java.util.stream.IntStream.range(0, 20)
+                .mapToObj(i -> new Cookie("SES_DEVICE", "x" + i)), java.util.stream.Stream.of(device)).toArray(Cookie[]::new);
+        assertThat(redirect(post("/login").param("username", SALES).param("password", PASSWORD).cookie(many).with(csrf()),
+                new MockHttpSession())).as("調べる数には上限がある").isEqualTo("/login?error");
+    }
+
+    /** P3-9: 1つの session の失効・回復コードの作り直し・登録し直しの後は、それまでの端末の cookie が効かない。 */
+    @Test
+    void sessionの失効と回復コードの作り直しと登録し直しで端末を忘れる() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        String secret = enrolledSales();
+        MockHttpSession session = new MockHttpSession();
+        for (int step = 0; step < 3; step++) {
+            session = login(SALES, "/mfa/challenge");
+            Cookie device = verify(session, nextCode(secret)).getCookie("SES_DEVICE");
+            assertThat(device).isNotNull();
+            jdbc.update("INSERT INTO t_login_known_source (tenant_id, user_id, source_hash, last_success_at) VALUES ('default', ?, ?, ?)",
+                    userId(SALES), String.valueOf(step).repeat(64), LocalDateTime.now(CLOCK));
+            int known = knownSources(SALES);
+            switch (step) {
+                case 0 -> {
+                    long other = insertActiveSession(SALES, 1);
+                    assertThat(status(delete("/api/security/sessions/" + other).with(csrf()), session)).isEqualTo(200);
+                }
+                case 1 -> assertThat(status(json(post("/api/security/mfa/recovery-codes"), "{}"), session)).isEqualTo(200);
+                default -> {
+                    secret = startSetup(session);
+                    assertThat(status(json(post("/api/security/mfa/enable"), body(nextCode(secret))), session)).isEqualTo(200);
+                    assertThat(known).isEqualTo(2);
+                    assertThat(knownSources(SALES)).as("登録し直しでは送信元も忘れる（次の login で覚え直す）").isZero();
+                }
+            }
+            jdbc.update("UPDATE sys_user SET locked_until = ? WHERE username = ?", LocalDateTime.now(CLOCK).plusMinutes(30), SALES);
+            jdbc.update("DELETE FROM t_login_known_source");
+            assertThat(tryLogin(SALES, PASSWORD, device)).as("段 %d の後の端末の cookie", step).isEqualTo("/login?error");
+            jdbc.update("UPDATE sys_user SET locked_until = NULL, failed_count = 0 WHERE username = ?", SALES);
+        }
+    }
+
+    /** P3-15: 通知を書けない時は savepoint へ戻し、操作・記録・監査は成立する（通知だけの半端な行も残らない）。 */
+    @Test
+    void 通知を書けない時はsavepointへ戻し操作は成立する() throws Exception {
+        MockHttpSession admin = bootstrapAdministrator();
+        defaultGroups();
+        doThrow(new IllegalStateException("outbox を書けない")).when(notificationOutboxService).enqueue(any());
+        MockHttpServletResponse created = response(json(post("/api/users"), "{\"username\":\"" + CREATED
+                + "\",\"password\":\"Created-Admin-2026\",\"realName\":\"作成\",\"role\":\"管理者\"}"), admin);
+        assertThat(created.getStatus()).as(created.getContentAsString()).isEqualTo(200);
+        assertThat(jdbc.queryForList("SELECT event_type FROM t_account_security_event WHERE user_id = ?", String.class, userId(CREATED)))
+                .containsExactly("ROLE_CHANGED");
+        assertThat(auditCodes()).contains("ACCOUNT_ROLE_CHANGED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_notification WHERE type = 'ACCOUNT_SECURITY' AND dedupe_key LIKE "
+                + "'SECURITY:ACCOUNT_%ROLE_CHANGED%'", Integer.class)).as("savepoint へ戻した通知は残らない").isZero();
+    }
+
+    private MockHttpSession login(String username, String expectedRedirect, String source) throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        assertThat(redirect(post("/login").param("username", username).param("password", PASSWORD).header("X-Forwarded-For", source)
+                .with(csrf()), session)).isEqualTo(expectedRedirect);
+        return session;
+    }
+
+    private MockHttpServletResponse verify(MockHttpSession session, String code, String source) throws Exception {
+        return response(json(post("/api/security/mfa/verify"), body(code)).header("X-Forwarded-For", source), session);
     }
 
     private void insertEvent(Long userId, String type, Long operator, int bootstrap, int secondsAgo) {

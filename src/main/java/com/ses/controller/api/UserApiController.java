@@ -128,15 +128,19 @@ public class UserApiController {
         boolean roleChanged = old != null && StringUtils.hasText(sysUser.getRole()) && !sysUser.getRole().equals(old.getRole());
         boolean passwordSet = StringUtils.hasText(sysUser.getPassword());
         boolean administrator = old != null && ("管理者".equals(old.getRole()) || "管理者".equals(sysUser.getRole()));
-        if (operations != null && old != null && !administrator) {
-            return ApiResult.success(operations.runOrdinary(id, () -> {
+        if (operations == null || old == null) {
+            sysUserService.updateUser(id, changed, authentication);
+            return ApiResult.success(true);
+        }
+        if (!roleChanged) {
+            // 画面は変えない role も送る。書くと、並んだ降格を記録なしに戻してしまう（ENT-AUTH-E3 P3-5）
+            changed.setRole(null);
+        }
+        if (!administrator || !roleChanged && !passwordSet) {
+            return ApiResult.success(operations.runOrdinary(id, administrator, () -> {
                 sysUserService.updateUser(id, changed, authentication);
                 return true;
             }));
-        }
-        if (operations == null || !administrator || !roleChanged && !passwordSet) {
-            sysUserService.updateUser(id, changed, authentication);
-            return ApiResult.success(true);
         }
         operations.run(roleChanged ? com.ses.service.security.AccountSecurityEventType.ROLE_CHANGED
                         : com.ses.service.security.AccountSecurityEventType.PASSWORD_SET, id, true, sysUser.getOperationReason(),

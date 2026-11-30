@@ -1,5 +1,6 @@
 package com.ses.service.security.impl;
 
+import com.ses.config.LocalPasswordLoginPolicy;
 import com.ses.config.MfaSecurityProperties;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.entity.SysUser;
@@ -28,7 +29,8 @@ import java.util.Base64;
  *   <li>利用者・版（{@code t_user_mfa.device_generation}）・発行日時・乱数に、MFA の鍵から導出した鍵の HMAC を付ける。DB には置かない。</li>
  *   <li>90日で切れる。パスワードの変更・認証アプリの登録し直しと解除・停止・他の端末のログアウトで版が進み、それまでの cookie は全て
  *       効かなくなる。鍵の版を外しても効かなくなる。</li>
- *   <li>緊急の口座と初期管理者には出さない（送信元の合計を見ないため要らない）。</li>
+ *   <li>緊急の口座と初期管理者には出さず、以前に出した cookie も認めない（送信元の合計を見ないため要らない）。</li>
+ *   <li>同じ名前の cookie が複数あれば順に確かめる（兄弟の subdomain が同じ名前の cookie を置いて、本人の枠を失わせられないように）。</li>
  * </ul>
  */
 @Component
@@ -36,6 +38,8 @@ public class LoginDeviceCookies {
 
     public static final String COOKIE = "SES_DEVICE";
     public static final Duration LIFETIME = Duration.ofDays(90);
+    /** 確かめる cookie の数の上限（1つの要求で計算させる量を限る）。 */
+    private static final int MAX_COOKIES = 10;
     private static final String FORMAT = "d1";
     private static final int RANDOM_BYTES = 16;
     private static final int PAYLOAD_BYTES = Long.BYTES + Integer.BYTES + Long.BYTES + RANDOM_BYTES;
@@ -106,10 +110,16 @@ public class LoginDeviceCookies {
     }
 
     private Device verify(String username, HttpServletRequest request) {
-        String value = cookie(request);
-        if (value == null || !StringUtils.hasText(username)) {
+        if (!StringUtils.hasText(username) || request.getCookies() == null) {
             return null;
         }
+        return java.util.Arrays.stream(request.getCookies())
+                .filter(cookie -> COOKIE.equals(cookie.getName()) && cookie.getValue() != null && cookie.getValue().length() <= 512)
+                .limit(MAX_COOKIES).map(cookie -> verify(username, cookie.getValue())).filter(java.util.Objects::nonNull)
+                .findFirst().orElse(null);
+    }
+
+    private Device verify(String username, String value) {
         byte[] payload = signedPayload(value);
         if (payload == null) {
             return null;
@@ -125,7 +135,8 @@ public class LoginDeviceCookies {
         // 署名が正しい cookie の時だけ DB を見る（cookie の無い要求・偽の cookie では、口座の有無に依らず同じ処理になる）
         SysUser user = sysUserMapper.selectByUsername(username.trim());
         if (user == null || user.getId() == null || user.getId() != userId
-                || !LoginThrottle.sameAccountName(username, user.getUsername())) {
+                || !LoginThrottle.sameAccountName(username, user.getUsername())
+                || LocalPasswordLoginPolicy.isReservedAccount(oidcProperties, user.getUsername())) {
             return null;
         }
         Integer current = userMfaMapper.selectDeviceGeneration(tenantId(), userId);
@@ -151,17 +162,6 @@ public class LoginDeviceCookies {
         } catch (IllegalArgumentException malformed) {
             return null;
         }
-    }
-
-    private static String cookie(HttpServletRequest request) {
-        if (request.getCookies() != null) {
-            for (Cookie cookie : request.getCookies()) {
-                if (COOKIE.equals(cookie.getName()) && cookie.getValue() != null && cookie.getValue().length() <= 512) {
-                    return cookie.getValue();
-                }
-            }
-        }
-        return null;
     }
 
     private String tenantId() {

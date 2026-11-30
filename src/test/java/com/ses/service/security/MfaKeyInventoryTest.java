@@ -78,7 +78,12 @@ class MfaKeyInventoryTest {
         properties.setKeyring(Map.of("v2", "abcdefghabcdefghabcdefghabcdefgh"));
         when(mapper.selectSecretKeyVersions()).thenReturn(List.of("v1", "v2"));
         when(mapper.selectSamplesByKeyVersion(eq("v2"), anyInt())).thenReturn(List.of(broken));
-        assertThat(inventory().problems()).isEmpty();
+        // 止めない代わりに、数に出す（緊急の口座の1行だけがその版かもしれない。ENT-AUTH-E3 P3-13）
+        AuthenticationMetrics metrics = mock(AuthenticationMetrics.class);
+        MfaKeyInventory counted = inventory();
+        counted.setAuthenticationMetrics(metrics);
+        assertThat(counted.problems()).isEmpty();
+        org.mockito.Mockito.verify(metrics).mfaKeyMismatch();
         when(mapper.selectSecretKeyVersions()).thenReturn(List.of("v2"));
         assertThat(inventory().problems()).singleElement().asString().contains("version v2", "値が、登録した時と違います");
     }

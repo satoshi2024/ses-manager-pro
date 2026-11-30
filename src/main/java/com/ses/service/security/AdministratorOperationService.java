@@ -2,14 +2,10 @@ package com.ses.service.security;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ses.common.audit.ActorType;
-import com.ses.common.audit.ConfirmationSource;
 import com.ses.common.constant.StatusConstants;
 import com.ses.common.exception.BusinessException;
-import com.ses.config.MyBatisPlusConfig;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.config.ProductionBootstrapMode;
-import com.ses.entity.AuditLog;
 import com.ses.entity.SysUser;
 import com.ses.mapper.AccountSecurityEventMapper;
 import com.ses.mapper.SysUserMapper;
@@ -26,7 +22,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -45,8 +41,6 @@ import java.util.function.Supplier;
 @Service
 public class AdministratorOperationService {
 
-    private static final String AUDIT_METHOD = "SECURITY";
-    private static final String AUDIT_URI = "/api/users/security";
     private static final int REASON_MAX = 200;
 
     private final SysUserMapper sysUserMapper;
@@ -98,6 +92,17 @@ public class AdministratorOperationService {
      */
     public <T> T run(AccountSecurityEventType event, Long targetUserId, boolean administratorTarget, String reason,
                      Authentication authentication, HttpServletRequest request, Supplier<T> change) {
+        return run(event, targetUserId, administratorTarget, reason, authentication, request, change,
+                result -> !Boolean.FALSE.equals(result));
+    }
+
+    /**
+     * 記録する操作。
+     *
+     * @param changed 変更があったか（無ければ、記録・監査・通知を残さない）
+     */
+    public <T> T run(AccountSecurityEventType event, Long targetUserId, boolean administratorTarget, String reason,
+                     Authentication authentication, HttpServletRequest request, Supplier<T> change, Predicate<T> changed) {
         boolean bootstrap = isInitialBootstrap(authentication, request);
         String trimmed = requireAllowed(administratorTarget, reason, bootstrap, authentication, request);
         Long operatorId = AuthenticationSubjects.userId(authentication);
@@ -109,8 +114,8 @@ public class AdministratorOperationService {
             if (!administratorTarget && event != AccountSecurityEventType.ACTIVATION_REVOKED && isAdministrator(targetUserId)) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
-            if (Boolean.FALSE.equals(result)) {
-                // 変えるものが無かった（取り消すコードが無い等）。記録と通知を残さない
+            if (!changed.test(result)) {
+                // 変えるものが無かった（取り消すコードが無い・既に承認済みの外部 ID 等）。記録と通知を残さない
                 return result;
             }
             record(event, targetUserId, operatorId, authentication.getName(), trimmed, bootstrap, administratorTarget);
@@ -120,13 +125,36 @@ public class AdministratorOperationService {
 
     /** 記録しない操作（対象が管理者でない作成・更新・有効化・権限 group）。操作の間に対象が管理者になったら成立させない。 */
     public <T> T runOrdinary(Long targetUserId, Supplier<T> change) {
+        return runOrdinary(targetUserId, false, change);
+    }
+
+    /**
+     * 記録しない操作。対象が管理者でも、資格情報・role に触れない更新（氏名等）はここを通す。
+     *
+     * @param administrator 操作の前に対象が管理者だったか。操作の間に変わったら（昇格・降格と並んだら）成立させない
+     */
+    public <T> T runOrdinary(Long targetUserId, boolean administrator, Supplier<T> change) {
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return template.execute(status -> {
             T result = change.get();
-            if (isAdministrator(targetUserId)) {
+            if (isAdministrator(targetUserId) != administrator) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
+            return result;
+        });
+    }
+
+    /** 特定の利用者に結び付かない操作（送信元の合計の停止の解除）。確認と理由を求め、変更と同じ transaction の必須監査に残す。 */
+    public <T> T runUnbound(String auditCode, String reason, Authentication authentication, HttpServletRequest request,
+                            Supplier<T> change) {
+        String trimmed = requireAllowed(true, reason, isInitialBootstrap(authentication, request), authentication, request);
+        return new TransactionTemplate(transactionManager).execute(status -> {
+            T result = change.get();
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("reason", trimmed);
+            auditLogService.recordDomainEventRequired(AccountSecurityAudit.entry(auditCode, null,
+                    AuthenticationSubjects.userId(authentication), authentication.getName(), json(detail), clock));
             return result;
         });
     }
@@ -177,31 +205,20 @@ public class AdministratorOperationService {
         detail.put("event", event.name());
         detail.put("administrator", administratorTarget);
         detail.put("reason", reason);
-        AuditLog entry = new AuditLog();
-        entry.setUsername(operatorName);
-        entry.setMethod(AUDIT_METHOD);
-        entry.setUri(AUDIT_URI);
-        entry.setStatus(200);
-        entry.setApplicationCode("ACCOUNT_" + event.name());
-        entry.setSuccessFlag(true);
-        entry.setReferenceType("SYS_USER");
-        entry.setReferenceId(targetUserId);
-        entry.setActorType(operatorId == null ? ActorType.SYSTEM.name() : ActorType.HUMAN.name());
-        entry.setConfirmationSource(operatorId == null ? ConfirmationSource.SCHEDULER_POLL.name()
-                : ConfirmationSource.MANUAL_API.name());
-        entry.setHumanUserId(operatorId);
-        entry.setCorrelationId(UUID.randomUUID().toString());
-        entry.setCreatedAt(MyBatisPlusConfig.AutoFillMetaObjectHandler.rowTimestamp(clock));
-        try {
-            entry.setAfterState(objectMapper.writeValueAsString(detail));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("監査の内容を作れません", e);
-        }
-        auditLogService.recordDomainEventRequired(entry);
+        auditLogService.recordDomainEventRequired(AccountSecurityAudit.entry("ACCOUNT_" + event.name(), targetUserId, operatorId,
+                operatorName, json(detail), clock));
         if (administratorTarget) {
             securityNotifier.administratorAccountChanged(targetUserId, event, now);
         } else if (event == AccountSecurityEventType.LOGIN_STOP_RELEASED) {
             securityNotifier.loginStopReleased(targetUserId, now);
+        }
+    }
+
+    private String json(Map<String, Object> detail) {
+        try {
+            return objectMapper.writeValueAsString(detail);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("監査の内容を作れません", e);
         }
     }
 

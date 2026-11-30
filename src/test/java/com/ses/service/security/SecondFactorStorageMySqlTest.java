@@ -168,6 +168,10 @@ class SecondFactorStorageMySqlTest {
     private JdbcTemplate jdbc;
     @Autowired
     private PlatformTransactionManager transactionManager;
+    @Autowired
+    private AdministratorOperationService administratorOperations;
+    @Autowired
+    private com.ses.service.NotificationService notificationService;
 
     @AfterEach
     void clearSecurityContext() {
@@ -587,9 +591,92 @@ class SecondFactorStorageMySqlTest {
         loginThrottle.forgetTrust(user.getId());
         assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).isEqualTo(first + 1);
         mfaService.enable(user.getId(), nextCode(mfaService.setup(user.getId()).secret()), change(user));
-        assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).isEqualTo(first + 2);
+        assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).as("登録し直しの切替えと、端末・送信元の失効")
+                .isEqualTo(first + 3);
         mfaService.reset(user.getId(), "MFA_RESET_BY_ADMIN");
         assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).isNull();
+    }
+
+    // ---------------------------------------------------------------- ENT-AUTH-E3
+
+    /**
+     * P2-B: 管理者の操作の通知（savepoint）で deadlock になったら、操作全体が失敗する。MySQL は transaction 全体を戻すため、握ると「成功した」と
+     * 答えたまま、操作・記録・必須監査が全て消える。
+     */
+    @Test
+    void 通知のsavepointの中のdeadlockは操作全体を失敗させる() throws Exception {
+        SysUser operator = insertUser();
+        SysUser target = insertUser();
+        java.time.LocalDateTime at = java.time.LocalDateTime.now(CLOCK);
+        String dedupeKey = "SECURITY:ACCOUNT_ROLE_CHANGED:" + at + ":" + target.getId();
+        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                (LoginUser) userDetailsService.loadUserByUsername(operator.getUsername()), null, List.of());
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/users");
+        request.getSession(true).setAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new MfaSessionEvidence(operator.getId(), "default", MfaEvidenceMethod.TOTP, CLOCK.instant()));
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch changed = new CountDownLatch(1);
+        CountDownLatch prepared = new CountDownLatch(1);
+        try {
+            Future<Object> operation = executor.submit(() -> administratorOperations.run(AccountSecurityEventType.ROLE_CHANGED,
+                    target.getId(), true, "試験", authentication, request, () -> {
+                        jdbc.update("UPDATE sys_user SET real_name = '操作' WHERE id = ?", target.getId());
+                        changed.countDown();
+                        await(prepared);
+                        return true;
+                    }));
+            Future<?> rival = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                await(changed);
+                // 重い transaction にして、deadlock の時に操作の側が取り消されるようにする
+                for (int i = 0; i < 200; i++) {
+                    jdbc.update("INSERT INTO t_login_known_source (tenant_id, user_id, source_hash, last_success_at) "
+                            + "VALUES ('default', ?, ?, ?)", operator.getId(), String.format("%064d", i), at);
+                }
+                com.ses.service.accounting.AccountingTenantContextHolder.runWithTenant("default", () ->
+                        notificationService.publishToUserAndGetOutboxIdWithoutDispatch(target.getId(), "ACCOUNT_SECURITY", "先", "先",
+                                null, dedupeKey, null));
+                prepared.countDown();
+                jdbc.update("UPDATE sys_user SET real_name = '競合' WHERE id = ?", target.getId());
+            }));
+            rival.get(60, TimeUnit.SECONDS);
+            assertThatThrownBy(() -> operation.get(60, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(org.springframework.dao.PessimisticLockingFailureException.class);
+        } finally {
+            changed.countDown();
+            prepared.countDown();
+            executor.shutdownNow();
+        }
+        assertThat(sysUserMapper.selectById(target.getId()).getRealName()).isEqualTo("競合");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_account_security_event WHERE user_id = ?", Integer.class, target.getId()))
+                .as("操作の記録も残らない").isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code = 'ACCOUNT_ROLE_CHANGED' "
+                + "AND reference_id = ?", Integer.class, target.getId())).isZero();
+    }
+
+    /** P3-15: 通知を書けない時は savepoint だけを戻し、操作・記録・監査は成立する。 */
+    @Test
+    void 通知を書けない時はsavepointだけを戻し操作は成立する() {
+        SysUser operator = insertUser();
+        SysUser target = insertUser();
+        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                (LoginUser) userDetailsService.loadUserByUsername(operator.getUsername()), null, List.of());
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/users");
+        request.getSession(true).setAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new MfaSessionEvidence(operator.getId(), "default", MfaEvidenceMethod.TOTP, CLOCK.instant()));
+        jdbc.execute("RENAME TABLE t_notification_outbox TO t_notification_outbox_ent_auth_e3");
+        try {
+            administratorOperations.run(AccountSecurityEventType.ENABLED, target.getId(), true, "試験", authentication, request, () -> {
+                jdbc.update("UPDATE sys_user SET real_name = '操作' WHERE id = ?", target.getId());
+                return true;
+            });
+        } finally {
+            jdbc.execute("RENAME TABLE t_notification_outbox_ent_auth_e3 TO t_notification_outbox");
+        }
+        assertThat(sysUserMapper.selectById(target.getId()).getRealName()).isEqualTo("操作");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_account_security_event WHERE user_id = ?", Integer.class, target.getId()))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_notification WHERE recipient_user_id = ?", Integer.class, target.getId()))
+                .as("savepoint へ戻した通知は残らない").isZero();
     }
 
     private String issue(SysUser user) {

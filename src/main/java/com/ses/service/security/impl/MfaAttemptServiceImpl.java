@@ -244,7 +244,8 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
 
     private String sourceHash(HttpServletRequest request) {
         String source = clientIpResolver.resolve(request);
-        return scopedHash(StringUtils.hasText(source) && !"unknown".equals(source) ? source : "UNKNOWN_SOURCE");
+        // 知っている送信元の判定と同じ単位（IPv6 は /64）で数える
+        return scopedHash(StringUtils.hasText(source) && !"unknown".equals(source) ? LoginThrottle.network(source) : "UNKNOWN_SOURCE");
     }
 
     private String scopedHash(String value) {

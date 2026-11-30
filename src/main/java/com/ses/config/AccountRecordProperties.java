@@ -10,7 +10,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "app.security.account-records")
 public class AccountRecordProperties {
 
-    public static final int MIN_RETENTION_DAYS = 1;
+    /** 「最近のログイン」と知っている送信元の期間（90日）より短いと、名前の変更の記録が先に消えて、前の人の記録を見せる。 */
+    public static final int MIN_RETENTION_DAYS = 90;
     public static final int MAX_RETENTION_DAYS = 3650;
 
     /** 保存期間（日）。企業が {@code ACCOUNT_RECORD_RETENTION_DAYS} で変えられる。 */

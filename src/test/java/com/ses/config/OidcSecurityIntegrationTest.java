@@ -84,6 +84,8 @@ class OidcSecurityIntegrationTest {
         link.setProviderId(10L);
         link.setSubject("sub-1");
         when(provisioningService.provision(any(), any())).thenReturn(link);
+        when(provisioningService.provisionReporting(any(), any())).thenReturn(
+                new com.ses.service.ExternalIdentityProvisioningService.Provisioned(link, true));
 
         mockMvc.perform(post("/api/identity-providers/10/external-identities")
                         .with(csrf())

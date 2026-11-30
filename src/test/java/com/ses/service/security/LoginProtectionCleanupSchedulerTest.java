@@ -36,12 +36,12 @@ class LoginProtectionCleanupSchedulerTest {
     void 保存期間を過ぎた行を分割して消し1つの失敗で残りを止めない() {
         when(throttle.purge(any(), anyInt())).thenThrow(new IllegalStateException("DB"));
         when(knownSources.purge(any(), anyInt())).thenReturn(1000, 1000, 3);
-        properties.setRetentionDays(30);
+        properties.setRetentionDays(100);
         scheduler.cleanup();
         verify(throttle).purge(now.minusDays(1), 1000);
-        verify(knownSources, times(3)).purge(now.minusDays(30), 1000);
-        verify(activations).purge(now.minusDays(30), 1000);
-        verify(events).purge(now.minusDays(30), 1000);
+        verify(knownSources, times(3)).purge(now.minusDays(100), 1000);
+        verify(activations).purge(now.minusDays(100), 1000);
+        verify(events).purge(now.minusDays(100), 1000);
         verify(service).expireDue();
     }
 
@@ -52,6 +52,6 @@ class LoginProtectionCleanupSchedulerTest {
         verify(events, times(200)).purge(now.minusDays(400), 1000);
         properties.setRetentionDays(0);
         scheduler.cleanup();
-        verify(activations).purge(now.minusDays(1), 1000);
+        verify(activations).purge(now.minusDays(90), 1000);
     }
 }

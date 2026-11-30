@@ -186,6 +186,8 @@
                         <button type="button" class="btn btn-outline-secondary btn-sm mt-1" id="account-security-copy-url" th:text="#{user.security.copyUrl}">URLをコピー</button>
                     </div>
                     <button type="button" class="btn btn-outline-warning btn-sm w-100" id="account-security-release" disabled th:text="#{user.security.release}">ログインの停止を解除</button>
+                    <p class="small text-muted mt-3 mb-2" th:text="#{user.security.sourcesDescription}">同じ場所の全員が入れない時は、場所ごとの停止を解除します（全ての場所が対象です）。</p>
+                    <button type="button" class="btn btn-outline-warning btn-sm w-100" id="account-security-release-sources" th:text="#{user.security.releaseSources}">場所ごとの停止を解除</button>
                 </div>
             </div>
         </div>

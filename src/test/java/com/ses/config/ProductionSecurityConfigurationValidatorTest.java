@@ -164,7 +164,7 @@ class ProductionSecurityConfigurationValidatorTest {
                 (throttle, records) -> throttle.setPerSource(1), (throttle, records) -> throttle.setPerSourceRestricted(0),
                 (throttle, records) -> throttle.setWindowSeconds(1), (throttle, records) -> throttle.setBlockSeconds(86400),
                 (throttle, records) -> throttle.setKnownSourceDays(3650), (throttle, records) -> records.setRetentionDays(0),
-                (throttle, records) -> records.setRetentionDays(3651));
+                (throttle, records) -> records.setRetentionDays(89), (throttle, records) -> records.setRetentionDays(3651));
         for (java.util.function.BiConsumer<LoginThrottleProperties, AccountRecordProperties> change : broken) {
             LoginThrottleProperties throttle = new LoginThrottleProperties();
             AccountRecordProperties records = new AccountRecordProperties();
@@ -172,10 +172,12 @@ class ProductionSecurityConfigurationValidatorTest {
             validator.setLoginProtection(throttle, records);
             org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, validator::validate);
         }
-        AccountRecordProperties longest = new AccountRecordProperties();
-        longest.setRetentionDays(3650);
-        validator.setLoginProtection(new LoginThrottleProperties(), longest);
-        assertDoesNotThrow(validator::validate);
+        for (int days : new int[]{90, 3650}) {
+            AccountRecordProperties accepted = new AccountRecordProperties();
+            accepted.setRetentionDays(days);
+            validator.setLoginProtection(new LoginThrottleProperties(), accepted);
+            assertDoesNotThrow(validator::validate);
+        }
     }
 
     /** ENT-AUTH-E B17: 登録の鍵が設定に無い・値が違う時は、直し方を出して起動を止める。 */

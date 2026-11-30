@@ -7,8 +7,10 @@ import com.ses.config.LoginThrottleProperties;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.config.PersistentSessionProperties;
 import com.ses.mapper.LoginKnownSourceMapper;
+import com.ses.entity.SysUser;
 import com.ses.mapper.LoginThrottleMapper;
 import com.ses.mapper.LoginThrottleMapper.Row;
+import com.ses.mapper.SysUserMapper;
 import com.ses.service.AuditLogService;
 import com.ses.service.security.impl.LoginDeviceCookies;
 import jakarta.servlet.http.HttpServletRequest;
@@ -50,6 +52,8 @@ import java.util.Map;
  *       proxy の1つの送信元になる。その時も緩まず、送信元だけの上限に達した間は全員を断る（安全側）。IPv6 は /64 を1つの送信元とする。</li>
  *   <li>metrics の Basic は、この process の memory だけで数える。DB が止まっている・接続が尽きている・backup の静止中（書けない）でも、
  *       監視が metrics を採れるようにする（instance ごとに数える）。</li>
+ *   <li>停止は、実際に断った最初の1回だけを監査に残す（上限の回が成功した時は残さない）。送信元の合計の停止は、管理者が解除できる
+ *       （{@link #releaseSources}）。</li>
  *   <li>行は鍵付きの hash だけを持つ。行を既にあるものとして主キーで lock する（無い行の {@code FOR UPDATE} は別の送信元と deadlock する）。</li>
  * </ul>
  */
@@ -101,6 +105,13 @@ public class LoginThrottle {
     private LoginDeviceCookies deviceCookies;
     /** 停止の監査。未配線なら log だけ。 */
     private AuditLogService auditLogService;
+    /** 緊急の口座かを確かめる。未配線（単体の生成）なら、送信元の優遇を使わない。 */
+    private SysUserMapper sysUserMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSysUserMapper(SysUserMapper sysUserMapper) {
+        this.sysUserMapper = sysUserMapper;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setDeviceCookies(LoginDeviceCookies deviceCookies) {
@@ -134,40 +145,43 @@ public class LoginThrottle {
         for (Scope scope : scopes) {
             Row row = ensure(scope, now);
             // 止まっていることが既に分かる要求は、行の lock を待たずに断る
+            scope.id = row.id();
             if (blocked(row, now)) {
+                recordRefused(scope, account, request);
                 return false;
             }
-            scope.id = row.id();
         }
-        List<Scope> stopped = new ArrayList<>();
-        boolean acquired = Boolean.TRUE.equals(ownTransaction().execute(status -> {
+        Scope refused = ownTransaction().execute(status -> {
             LocalDateTime lockedNow = LocalDateTime.now(clock);
             List<Row> rows = new ArrayList<>();
             for (Scope scope : scopes) {
                 Row row = mapper.selectForUpdate(scope.id);
                 if (row == null || blocked(row, lockedNow)) {
-                    return false;
+                    return scope;
                 }
                 rows.add(row);
             }
             for (int i = 0; i < rows.size(); i++) {
                 Row counted = counted(rows.get(i), lockedNow, scopes.get(i).limit);
                 mapper.store(counted.id(), counted.windowStartedAt(), counted.attemptCount(), counted.blockedUntil(), lockedNow);
-                if (counted.blockedUntil() != null) {
-                    stopped.add(scopes.get(i));
-                }
             }
-            return true;
-        }));
-        stopped.forEach(scope -> recordStopped(scope, account, request));
-        return acquired;
+            return null;
+        });
+        if (refused != null) {
+            recordRefused(refused, account, request);
+        }
+        return refused == null;
     }
 
     /**
-     * 上限に達して停止が始まった（誰の名前への・どこからの試行か。停止の間の拒否ごとには残さない。ENT-AUTH-E2 P3-16）。監査の送信元は、
-     * 節流の行と照らせる hash の先頭だけにし、address は app の log にだけ出す。
+     * 停止の間に断った最初の1回だけを残す（誰の名前への・どこからの試行か。断るごとには残さない。上限の回が成功して停止が無くなった時は、
+     * 何も断っていないので残さない。ENT-AUTH-E2 P3-16・E3 P3-7）。監査の送信元は、節流の行と照らせる hash の先頭だけにし、address は app の
+     * log にだけ出す。
      */
-    private void recordStopped(Scope scope, String account, HttpServletRequest request) {
+    private void recordRefused(Scope scope, String account, HttpServletRequest request) {
+        if (!Integer.valueOf(1).equals(ownTransaction().execute(status -> mapper.markRefused(scope.id, scope.limit)))) {
+            return;
+        }
         String kind = scope.sourceOnly ? "SOURCE" : "ACCOUNT";
         log.warn("[節流] 試行が上限に達したため止めました: kind={} scope={} source={}", scope.kind, kind, source(request));
         if (auditLogService != null) {
@@ -203,6 +217,11 @@ public class LoginThrottle {
         }
     }
 
+    /** 送信元の合計（login と設定コードの入口）の回数と期限を、全ての送信元で消す（管理者の解除。口座の分は消さない）。 */
+    public int releaseSources() {
+        return mapper.releaseAccount(tenantId(), hash("account", ANY));
+    }
+
     /** 口座の分の回数と期限を、全ての送信元・端末・種類で消す（管理者の解除）。 */
     public void releaseAccount(Long userId, String username) {
         for (String account : List.of(username, "user:" + userId, device(userId))) {
@@ -229,15 +248,22 @@ public class LoginThrottle {
 
     /**
      * 本人がこの要求の送信元から、以前にログインに成功しているか（両方の要素を済ませた browser の login も同じ）。送信元が分からない要求は
-     * 「知らない」。
+     * 「知らない」。緊急の口座と初期管理者は、どの送信元からの誤りも数える（以前は一般の利用者として login していても。E3 P3-6）。
      */
     public boolean isKnownSource(Long userId, HttpServletRequest request) {
-        if (isTrustedDevice(userId, request)) {
-            return true;
-        }
+        return (isTrustedDevice(userId, request) || isRememberedSource(userId, request)) && !isReserved(userId);
+    }
+
+    private boolean isRememberedSource(Long userId, HttpServletRequest request) {
         String source = source(request);
         return userId != null && source != null && knownSourceMapper.count(tenantId(), userId, hash("source", source),
                 LocalDateTime.now(clock).minusDays(properties.getKnownSourceDays())) > 0;
+    }
+
+    /** 緊急の口座か初期管理者か（確かめられない時は、そうであるとして扱う）。 */
+    private boolean isReserved(Long userId) {
+        SysUser user = sysUserMapper == null ? null : sysUserMapper.selectById(userId);
+        return user == null || LocalPasswordLoginPolicy.isReservedAccount(oidcProperties, user.getUsername());
     }
 
     /** {@link #isKnownSource(Long, HttpServletRequest)}（今の要求。要求の外なら false）。 */
@@ -265,12 +291,17 @@ public class LoginThrottle {
         });
     }
 
-    /** 資格情報を設定し直した・停止した。それまでの送信元を「知らない」に戻し、端末の cookie を全て効かなくする。 */
-    public void forgetTrust(Long userId) {
-        knownSourceMapper.forget(tenantId(), userId, LocalDateTime.of(1970, 1, 2, 0, 0));
+    /** 端末の cookie を全て効かなくする（session の失効・回復コードの作り直し）。 */
+    public void forgetDevices(Long userId) {
         if (deviceCookies != null) {
             deviceCookies.revokeAll(userId);
         }
+    }
+
+    /** 資格情報を設定し直した・停止した。それまでの送信元を「知らない」に戻し、端末の cookie を全て効かなくする。 */
+    public void forgetTrust(Long userId) {
+        knownSourceMapper.forget(tenantId(), userId, LocalDateTime.of(1970, 1, 2, 0, 0));
+        forgetDevices(userId);
     }
 
     /** 2つの名前が同じ口座を指すか（DB の照合順序は、アクセントや見えない文字の違いを区別しない）。 */
@@ -311,13 +342,14 @@ public class LoginThrottle {
         boolean newWindow = row == null || row.windowStartedAt() == null
                 || !row.windowStartedAt().plusSeconds(properties.getWindowSeconds()).isAfter(now);
         int count = newWindow ? 1 : row.attemptCount() + 1;
-        return new Row(row == null ? null : row.id(), newWindow ? now : row.windowStartedAt(), count,
+        // 停止の間の回数は上限ちょうどにする（断った印を付けた行と区別する。LoginThrottleMapper#markRefused）
+        return new Row(row == null ? null : row.id(), newWindow ? now : row.windowStartedAt(), Math.min(count, limit),
                 count >= limit ? now.plusSeconds(properties.getBlockSeconds()) : null);
     }
 
     /** 成功で戻した後の行（口座の行は全て消し、送信元の行は1つ戻す）。 */
     private static Row refunded(Row row, boolean all, int limit) {
-        int count = all ? 0 : Math.max(0, row.attemptCount() - 1);
+        int count = all ? 0 : Math.max(0, Math.min(row.attemptCount(), limit) - 1);
         return new Row(row.id(), count == 0 ? null : row.windowStartedAt(), count, count >= limit ? row.blockedUntil() : null);
     }
 
@@ -353,8 +385,11 @@ public class LoginThrottle {
         return StringUtils.hasText(source) && !"unknown".equals(source) ? network(source) : null;
     }
 
-    /** 送信元の単位。IPv6 は /64（1人が持つ範囲）、IPv4 を写した address は IPv4、それ以外はそのまま。 */
-    private static String network(String source) {
+    /**
+     * 送信元の単位。IPv6 は /64（1人が持つ範囲）、IPv4 を写した address は IPv4、それ以外はそのまま。送信元で数える所は全てこの単位にする
+     * （数え方が違うと、知っている送信元の /64 の中で address を変えるだけで上限を外せる。E3 P2-A）。
+     */
+    public static String network(String source) {
         if (source.indexOf(':') < 0 || !source.matches("[0-9A-Fa-f:.]+")) {
             return source;
         }

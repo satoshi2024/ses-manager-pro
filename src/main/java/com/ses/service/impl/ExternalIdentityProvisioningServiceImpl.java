@@ -41,6 +41,12 @@ public class ExternalIdentityProvisioningServiceImpl implements ExternalIdentity
     @Override
     @Transactional(rollbackFor = Exception.class)
     public UserExternalIdentity provision(Long providerId, ExternalIdentityProvisionRequest request) {
+        return provisionReporting(providerId, request).link();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Provisioned provisionReporting(Long providerId, ExternalIdentityProvisionRequest request) {
         if (!StatusConstants.ROLE_ADMIN.equals(SecurityUtils.currentRole())) {
             throw BusinessException.of(403, "error.forbidden");
         }
@@ -99,10 +105,10 @@ public class ExternalIdentityProvisioningServiceImpl implements ExternalIdentity
         }
         // insert後にbinding IDが確定してから追加監査を書く（失敗時は同一txでロールバック）。
         recordApprovalAudit(link, "NEW");
-        return link;
+        return new Provisioned(link, true);
     }
 
-    private UserExternalIdentity markApproved(UserExternalIdentity link) {
+    private Provisioned markApproved(UserExternalIdentity link) {
         if (link.getId() == null) {
             throw BusinessException.of(409, "error.identity.linkConflict");
         }
@@ -116,7 +122,7 @@ public class ExternalIdentityProvisioningServiceImpl implements ExternalIdentity
         }
         if ("APPROVED".equals(locked.getReviewStatus())) {
             // 先行承認済み。reviewer/時刻は上書きせず、追加監査も書かない。
-            return locked;
+            return new Provisioned(locked, false);
         }
         String beforeStatus = StringUtils.hasText(locked.getReviewStatus())
                 ? locked.getReviewStatus() : "UNKNOWN";
@@ -125,14 +131,14 @@ public class ExternalIdentityProvisioningServiceImpl implements ExternalIdentity
             UserExternalIdentity raced = externalIdentityMapper.selectById(locked.getId());
             if (raced != null && "APPROVED".equals(raced.getReviewStatus())
                     && link.getUserId().equals(raced.getUserId())) {
-                return raced;
+                return new Provisioned(raced, false);
             }
             throw BusinessException.of(409, "error.identity.linkConflict");
         }
         applyApprovedFields(locked, reviewerId);
         locked.setReviewedAt(reviewedAt);
         recordApprovalAudit(locked, beforeStatus);
-        return locked;
+        return new Provisioned(locked, true);
     }
 
     private Long requireReviewerId() {

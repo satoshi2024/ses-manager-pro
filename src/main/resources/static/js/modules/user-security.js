@@ -117,6 +117,24 @@
         load();
     }
 
+    // 送信元（場所）の合計による停止の解除。特定の利用者に結び付かない
+    async function releaseSources() {
+        $('#account-security-message').text('');
+        if (!reason()) {
+            $('#account-security-message').text(SES.i18n.t('error.adminOperation.reasonRequired'));
+            return;
+        }
+        const result = await api().callWithStepUp('POST', '/api/users/login-sources/release', { reason: reason() });
+        if (result === null) {
+            return;
+        }
+        if (!result.ok) {
+            showError(result);
+            return;
+        }
+        Toast.success(SES.i18n.t('user.security.sourcesReleased'));
+    }
+
     window.openAccountSecurity = function (id, username) {
         userId = id;
         state = null;
@@ -168,6 +186,7 @@
             $('#account-security-issue-' + purpose).on('click', function () { issue(purpose); });
         });
         $('#account-security-release').on('click', release);
+        $('#account-security-release-sources').on('click', releaseSources);
         $('#account-security-copy-code').on('click', function () {
             api().copy($('#account-security-code').text(), this, SES.i18n.t('mfaSetup.copied'));
         });

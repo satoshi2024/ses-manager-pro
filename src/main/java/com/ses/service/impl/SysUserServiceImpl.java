@@ -349,6 +349,19 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
             events.insert(tenantId, userId, com.ses.service.security.AccountSecurityEventType.USERNAME_CHANGED.name(),
                     operator == null ? null : operator.getId(), null, 0, java.time.LocalDateTime.now(clock));
         }
+        // 出来事の記録を保存期間の後に消しても、監査には残る（ENT-AUTH-E3 P3-11）
+        com.ses.service.AuditLogService audits = auditLogService == null ? null : auditLogService.getIfAvailable();
+        if (audits != null) {
+            audits.recordDomainEventRequired(com.ses.service.security.AccountSecurityAudit.entry("ACCOUNT_USERNAME_CHANGED", userId,
+                    operator == null ? null : operator.getId(), operator == null ? null : operator.getUsername(), null, clock));
+        }
+    }
+
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.AuditLogService> auditLogService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditLogService(org.springframework.beans.factory.ObjectProvider<com.ses.service.AuditLogService> auditLogService) {
+        this.auditLogService = auditLogService;
     }
 
     private org.springframework.beans.factory.ObjectProvider<com.ses.service.security.LoginThrottle> loginThrottle;

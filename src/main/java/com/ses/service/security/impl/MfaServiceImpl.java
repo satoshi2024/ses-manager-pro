@@ -18,6 +18,7 @@ import com.ses.service.security.MfaChangeContext;
 import com.ses.service.security.MfaEnrollmentOrigin;
 import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaOverview;
+import com.ses.service.security.LoginThrottle;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSetupMaterial;
 import com.ses.service.security.MfaVerification;
@@ -26,6 +27,7 @@ import com.ses.service.security.SecurityNotifier;
 import com.ses.service.security.impl.MfaKeyMaterial.Encrypted;
 import com.ses.service.security.impl.MfaKeyMaterial.Purpose;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
@@ -166,9 +168,26 @@ public class MfaServiceImpl implements MfaService {
         return new MfaSetupResponse(false, secret, otpauthUri(user, secret), List.of());
     }
 
+    /** 端末と送信元を忘れる。未配線（単体の生成）なら何もしない。 */
+    private LoginThrottle loginThrottle;
+
+    @Autowired(required = false)
+    public void setLoginThrottle(LoginThrottle loginThrottle) {
+        this.loginThrottle = loginThrottle;
+    }
+
+    /**
+     * 利用者行を先に lock する。lock の順は常に {@code sys_user} → {@code t_user_mfa}（停止・解除・password の変更と同じ）。先に登録の行を
+     * 取ると、回復コードの外部 key の lock で利用者行を待ち、並んだ停止・解除と互いに待つ（ENT-AUTH-E3 P3-10）。
+     */
+    private void lockUser(Long userId) {
+        sysUserMapper.selectByIdForUpdate(userId);
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public MfaSetupResponse enable(Long userId, String code, MfaChangeContext context) {
+        lockUser(userId);
         UserMfa mfa = findMfa(userId);
         boolean reenrollment = isConfigured(mfa);
         if (mfa == null || !StringUtils.hasText(mfa.getPendingTotpSecret()) || mfa.getPendingCreatedAt() == null) {
@@ -192,6 +211,9 @@ public class MfaServiceImpl implements MfaService {
         List<String> recoveryCodes = issueRecoveryCodes(userId, now);
         if (reenrollment) {
             revokeOtherSessions(userId, context, REENROLLED);
+            if (loginThrottle != null) {
+                loginThrottle.forgetTrust(userId);
+            }
         }
         // 同じ transaction の必須監査。書けなければ切替えも取り消す（替わったのに記録・通知・新しい回復コードの表示の無い登録を作らない）
         auditLogService.recordRequired(context.operator(), "AUTH", ENABLE_URI, 200, context.auditCode(), true);
@@ -257,12 +279,16 @@ public class MfaServiceImpl implements MfaService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public List<String> reissueRecoveryCodes(Long userId, MfaChangeContext context) {
+        lockUser(userId);
         if (!isConfigured(findMfa(userId))) {
             throw BusinessException.of("error.mfa.setupRequired");
         }
         LocalDateTime now = LocalDateTime.now(clock);
         List<String> recoveryCodes = issueRecoveryCodes(userId, now);
         revokeOtherSessions(userId, context, context.auditCode());
+        if (loginThrottle != null) {
+            loginThrottle.forgetDevices(userId);
+        }
         auditLogService.recordRequired(context.operator(), "AUTH", RECOVERY_CODES_URI, 200, context.auditCode(), true);
         securityNotifier.recoveryCodesReissued(userId, now);
         return recoveryCodes;
