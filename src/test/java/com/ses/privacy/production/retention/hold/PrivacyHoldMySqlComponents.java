@@ -72,7 +72,7 @@ final class PrivacyHoldMySqlComponents {
                 new JdbcPrivacyHoldJournalIndex(journalDataSource), journalId, pendingTimeout, Duration.ofSeconds(35),
                 new ApplicationServerUuidQuery(app), clock);
         this.resolver = new HoldSubjectResolver(app, new ProductionPrivacyProviderRegistry(List.of()));
-        this.decisions = new PrivacyHoldDecisions(holdProperties, clockProperties);
+        this.decisions = new PrivacyHoldDecisions(holdProperties, clockProperties, false);
         ObjectProvider<io.micrometer.core.instrument.MeterRegistry> noMetrics = emptyProvider();
         this.gate = new PrivacyHoldGate(store, journal, resolver, noMetrics);
         this.independent = PrivacyHoldConfiguration.requiresNew(new DataSourceTransactionManager(appDataSource));

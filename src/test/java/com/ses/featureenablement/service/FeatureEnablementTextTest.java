@@ -28,7 +28,9 @@ class FeatureEnablementTextTest {
     void 制御文字と零幅文字と双方向の制御文字と行の区切りと対にならないsurrogateは拒む() {
         for (int codePoint : new int[]{0x00, 0x07, 0x09, 0x0B, 0x1B, 0x7F, 0x85, 0xAD, 0x061C, 0x180E, 0x200B, 0x200C, 0x200D, 0x200E,
                 0x200F, 0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2060, 0x2066, 0x2067, 0x2068, 0x2069, 0xFEFF,
-                0xFFF9, 0xE0001, 0xD800, 0xDFFF}) {
+                0xFFF9, 0xE0001, 0xD800, 0xDFFF,
+                // ENT-FE-C4（c12b P3-6）: 未割当て（表示しない領域を含む）と私用領域（外字）
+                0x2065, 0xFFF0, 0xFFF8, 0xE0080, 0x0378, 0xE000, 0xF8FF, 0xF0000, 0x10FFFD}) {
             String text = "理" + (Character.isBmpCodePoint(codePoint) ? String.valueOf((char) codePoint)
                     : Character.toString(codePoint)) + "由";
             BusinessException rejected = catchThrowableOfType(() -> FeatureEnablementText.requiredReason(text),
@@ -42,7 +44,7 @@ class FeatureEnablementTextTest {
     @Test
     void 見える文字の無い理由は入力なしで任意の理由はnullになり長さは500文字まで() {
         for (String blank : new String[]{null, "", " ", "\u3000\n", "\u00A0\u2003", "\u3164\uFFA0", "\u115F\u1160", "\u2800",
-                "\u0301\uFE0F"}) {
+                "\u0301\uFE0F", "\uD834\uDD59", "\uD834\uDD59\u2800"}) {
             BusinessException rejected = catchThrowableOfType(() -> FeatureEnablementText.requiredReason(blank),
                     BusinessException.class);
             assertThat(rejected).isNotNull();

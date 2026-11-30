@@ -26,10 +26,13 @@ import com.ses.service.SystemConfigService;
 import com.ses.service.security.LegalEntityReadinessService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
@@ -149,7 +152,8 @@ class IntegrationHubTruststoreDriftH2Test {
 
     /** 旧い process の評価は、自分の旧い設定・読めない truststore で開放状態を閉じず、評価できない状態も書かず、消しもしない（P3-9）。 */
     @Test
-    void 別の内容で開き直される前に起動した旧いprocessの評価は共有の開放状態を変えない() throws Exception {
+    @ExtendWith(OutputCaptureExtension.class)
+    void 別の内容で開き直される前に起動した旧いprocessの評価は共有の開放状態を変えない(CapturedOutput output) throws Exception {
         String prefix = IntegrationHubStoredFingerprints.BOOT_PREFIX + "outbound";
         environment.setProperty(prefix + ".result", "OPENED");
         environment.setProperty(prefix + IntegrationHubStoredFingerprints.BOOT_FINGERPRINT, "f".repeat(64));
@@ -158,6 +162,9 @@ class IntegrationHubTruststoreDriftH2Test {
         properties.getExternalTransport().setBatchSize(16);
         evaluate();
         assertThat(fixture.state(Feature.NF05_OUTBOUND)).as("自分の旧い設定で閉じない").isEqualTo("OPEN");
+        // 全ての process がこの状態でも気付けるように、評価のたびに WARN を出す（c12b P3-3）
+        assertThat(output.getAll().lines().filter(line -> line.contains("errorCode=FEATURE_JUDGED_ELSEWHERE"))).hasSize(1)
+                .allSatisfy(line -> assertThat(line).contains("WARN").contains("feature=NF05_OUTBOUND"));
         Files.delete(truststore);
         evaluate();
         assertThat(holder.get().unit(Feature.NF05_OUTBOUND).unverifiableSince()).as("評価できない状態を書かない").isNull();

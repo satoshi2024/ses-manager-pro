@@ -420,7 +420,7 @@ app:
     nf01:
       enabled: ${FEATURE_NF01_ENABLED:false}
     # NF-01の子: 二者確認（DUAL_CONFIRMATION）の提出・確認・差戻し。NF-01がOFFなら本値に関係なくOFF。
-    # privacy-sign-off-ref は条件に使わない（Privacy 署名の参照の検査は 2026-11-29 の D-12 で無くした。prod は従来どおり設定すると起動しない）
+    # privacy-sign-off-ref はどこでも使わない（旧い参照の名前を覚えておくため。prod は従来どおり設定すると起動しない）
     nf01-dual-confirmation:
       enabled: ${FEATURE_NF01_DUAL_CONFIRMATION_ENABLED:false}
       privacy-sign-off-ref: ${FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF:}

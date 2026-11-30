@@ -14,12 +14,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * NF07 の trust（D-03 = AWS KMS 非対称署名、鍵 version 単位の失効）の設定（{@code privacy.trust.kms.*}）。
+ * NF07 の trust（AWS KMS の非対称署名、鍵 version 単位の失効）の設定（{@code privacy.trust.kms.*}）。
  *
  * <p>{@link #getAnchorFile()} が空（既定）なら trust は第1期と同じ {@link UnconfiguredPrivacyTrustSource}（anchor 0件・失効状態は
  * 常に UNKNOWN）で、登録・有効化と hold 解除の入口は404のまま。設定すると {@link KmsPrivacyTrustSource} が、その file の
  * trust 文書（{@link KmsTrustDocument}）を判定のたびに（鮮度の上限まで cache して）読む。値は秘密ではないが、file の書込みは
- * D-03 owner の手順だけに限る（file の内容が trust の正本になる）。AI・実装者は値を設定しない。
+ * 鍵の管理者の手順だけに限る（file の内容が trust の正本になる）。AI・実装者は値を設定しない。
  *
  * <p>時間の値は文字列で bind し、使うときに解釈する（{@code 24h}・{@code PT24H}・単位の無い数値は秒）。解釈できない値
  * （例: {@code 1 day}）でも bind は失敗させない: NF07 の flag が OFF なら何も検査しない規則（feature-switches 4.7.2）に合わせ、
@@ -47,8 +47,8 @@ public class KmsTrustProperties {
 
     /**
      * 文書の鮮度の上限（{@code PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE}。{@code 24h}・{@code PT24H}、単位の無い数値は秒）。文書の
-     * {@code generatedAt} からこの時間を過ぎると、anchor は0件・失効状態は全て UNKNOWN になる（D-03 owner の文書の更新が止まった
-     * ことを、失効を確認できない状態として扱う）。5分〜31日。未設定・解釈できない・範囲外なら常にその状態。既定は無い（D-03 で
+     * {@code generatedAt} からこの時間を過ぎると、anchor は0件・失効状態は全て UNKNOWN になる（鍵の管理者の文書の更新が止まった
+     * ことを、失効を確認できない状態として扱う）。5分〜31日。未設定・解釈できない・範囲外なら常にその状態。既定は無い（企業が
      * 決める）。
      */
     private String maxDocumentAge;

@@ -382,7 +382,8 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
      *
      * <p>provider が無い場合は {@link #validate} と同じく満たさない扱いにする。照会に失敗した場合（{@code validatePrivacyAdministrators}
      * が例外を握って {@code privacyAdmins.unverifiable} にする場合）は、人数を比べられないことを guard へ伝えるため
-     * {@link AdministratorConditionCheck#unverifiable} で返す（guard は拒否する）。DB へは書かない。</p>
+     * {@link AdministratorConditionCheck#unverifiable} で返す（guard は拒否する）。業務の行は書かないが、開放状態を読む前に機能の開放の
+     * 世代の行を X lock する（行が無ければ作る。{@link PrivacyEnablementStateReader#read}）。</p>
      */
     @Override
     public List<AdministratorConditionCheck> checkAdministratorConditions() {

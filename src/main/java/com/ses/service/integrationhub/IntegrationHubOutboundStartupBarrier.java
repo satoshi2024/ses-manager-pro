@@ -58,7 +58,8 @@ public class IntegrationHubOutboundStartupBarrier implements ApplicationRunner, 
         this.transactions = new TransactionTemplate(manager); this.transactions.setTimeout(5);
         this.clock = clock; this.properties = properties; this.registry = registries.getIfAvailable();
         if (registry != null) {
-            registry.gauge("integration_hub_outbound_ready", this, value -> value.ready ? 1 : 0);
+            // 実際に送れるか（起動の後に閉じた・別の内容で開き直された process は 0。memory の ready だけでは 1 のまま残る）
+            registry.gauge("integration_hub_outbound_ready", this, value -> value.isReady() ? 1 : 0);
             registry.gauge("integration_hub_startup_quarantine_pending", this, value -> value.confirmationPending ? 1 : 0);
         }
     }

@@ -5,7 +5,6 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Pattern;
 
 /**
  * productionにおけるNF-05の開放判定（N5-P2-3、Q-12）。

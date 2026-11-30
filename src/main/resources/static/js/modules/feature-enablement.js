@@ -493,8 +493,8 @@ const FeatureEnablement = (function () {
             } else if (kind === 'CONDITIONS_UNSATISFIED') {
                 openUnit(key, t('featureEnablement.open.conditionsChanged'));
             } else {
-                // 緊急の総スイッチ等で開けない: 管理担当に伝える番号を添える
-                failed(Object.assign({}, res, {reference: res ? res.correlation : null}));
+                // 緊急の総スイッチ・状態の変化（409）は、log に同じ番号の行がある時だけ番号を添える（入力の誤り・権限の不足には付けない）
+                failed(res && res.code === 409 ? Object.assign({}, res, {reference: res.correlation}) : res);
             }
             return reloadViews();
         });
@@ -782,7 +782,10 @@ const FeatureEnablement = (function () {
         // 初めての設定と未設定に戻す変更は、長くする・短くするのどちらでもない（どちらも目立つ警告を出す）
         const widen = ['WIDEN', 'SET', 'CLEAR'].indexOf(preview.direction) >= 0;
         const texts = {SET: 'featureEnablement.settingSet', CLEAR: 'featureEnablement.settingClear'};
-        const warning = texts[preview.direction] ? t(texts[preview.direction]) : preview.direction === 'WIDEN'
+        // 手順書の名称は、初めての設定・未設定に戻す変更でも、本人確認を済ませた請求に影響する
+        const inProgress = key === 'nf07.dsar.identity-rule-ref'
+            ? ' ' + t('featureEnablement.settingInProgress.nf07.dsar.identity-rule-ref') : '';
+        const warning = texts[preview.direction] ? t(texts[preview.direction]) + inProgress : preview.direction === 'WIDEN'
             ? t('featureEnablement.settingWiden.' + key) : t('featureEnablement.settingNarrow.' + key);
         dialog({
             titleText: t('featureEnablement.setting.confirmTitle', t('featureEnablement.setting.label.' + key)),
@@ -866,9 +869,16 @@ const FeatureEnablement = (function () {
         }).join('\n') + partText(content);
     }
 
+    /** 設定の変更の本文（JSON。以前の版の行は {@code before=値;after=値} で、{@code -} は未設定）。 */
+    function settingChange(detail) {
+        const legacy = /^before=(.*);after=(.*)$/.exec(detail);
+        const value = function (text) { return text === '-' ? null : text; };
+        return legacy ? {before: value(legacy[1]), after: value(legacy[2])} : eventDetail(detail);
+    }
+
     /** 設定の変更の履歴（変更前・変更後、または名単の増減。理由は履歴の reason）。 */
     function settingChangeText(key, detail) {
-        const change = eventDetail(detail);
+        const change = settingChange(detail);
         if (!change) return '-';
         if (change.before !== undefined || change.after !== undefined) {
             return settingText(key, change.before) + ' → ' + settingText(key, change.after);

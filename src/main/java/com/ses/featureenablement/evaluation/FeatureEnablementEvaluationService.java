@@ -174,9 +174,10 @@ public class FeatureEnablementEvaluationService {
         FeatureEvaluationContext context = new FeatureEvaluationContext(tenant.tenantId(),
                 FeatureEvaluationContext.businessDate(clock), clock, snapshot, purpose, Set.of(), true);
         if (registry.judgedElsewhere(feature, context)) {
-            // 別の内容で開き直される前に起動した旧い process: 共有の開放状態を変えず、自分の実効値だけを閉じる（P3-9）
-            log.info("[機能の開放] この process の起動の後に別の内容で開き直されたため、条件の判定を他の process に任せます: feature={}",
-                    feature.name());
+            // 別の内容で開き直される前に起動した旧い process: 共有の開放状態を変えず、自分の実効値だけを閉じる（P3-9）。全ての process が
+            // この状態だと、開放状態は開のまま、どの process でも使えず、条件も判定されない。評価のたびに WARN を出す（c12b P3-3）
+            log.warn("[機能の開放] この process の起動の後に別の内容で開き直されたため、この process では閉じ、条件の判定を他の process に任せます: "
+                    + "errorCode=FEATURE_JUDGED_ELSEWHERE feature={}", feature.name());
             return;
         }
         FeatureEvaluation evaluation = registry.evaluate(feature, context);

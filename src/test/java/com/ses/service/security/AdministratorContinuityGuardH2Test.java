@@ -365,6 +365,37 @@ class AdministratorContinuityGuardH2Test {
         assertEquals(1, generations(), "管理者の停止は世代の行を lock する（無ければ作る）");
     }
 
+    /**
+     * ENT-FE-C4（c3b P3-4）: 営業から管理者への昇格は人数を増やすだけなので判定せず（NF07 が開いていて1名でも通る）、世代の行にも触れない。
+     * 入れ子の権限 group の再割当も同じ。逆の降格は判定し、割るなら拒否する。
+     */
+    @Test
+    void 管理者への昇格は判定せず世代の行をlockしないが降格は判定する() {
+        STATE_READER.set(databaseReader(featureStateMapper));
+        openNf07("NF07_RETENTION");
+        linkedAdmin("promote-a", PRIVACY_ADMIN_GROUP);
+        linkedAdmin("promote-b", PRIVACY_ADMIN_GROUP);
+        jdbc.update("DELETE FROM t_feature_enablement_generation WHERE tenant_id = ?", TENANT);
+        long member = user("rb-guard-h2-promoted", "営業");
+        member(member, 2L);
+        SysUser promote = new SysUser();
+        promote.setRole("管理者");
+        assertDoesNotThrow(() -> sysUserService.updateUser(member, promote, authentication()));
+        assertEquals("管理者", jdbc.queryForObject("SELECT role FROM sys_user WHERE id = ?", String.class, member));
+        assertEquals(0, generations(), "昇格は世代の行に触れない");
+
+        long third = linkedAdmin("promote-c", PRIVACY_ADMIN_GROUP);
+        linkedAdmin("promote-d");
+        SysUser demote = new SysUser();
+        demote.setRole("マネージャー");
+        assertDoesNotThrow(() -> sysUserService.updateUser(third, demote, authentication()), "3名から2名は割らない");
+        assertEquals(1, generations(), "降格は世代の行を lock する");
+        long second = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'rb-guard-h2-promote-b'", Long.class);
+        BusinessException rejected = assertThrows(BusinessException.class,
+                () -> sysUserService.updateUser(second, demote, authentication()));
+        assertEquals(400, rejected.getCode());
+    }
+
     private int generations() {
         return jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_enablement_generation WHERE tenant_id = ?", Integer.class,
                 TENANT);
