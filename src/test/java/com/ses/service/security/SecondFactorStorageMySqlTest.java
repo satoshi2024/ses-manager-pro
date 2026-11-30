@@ -680,7 +680,7 @@ class SecondFactorStorageMySqlTest {
     }
 
     private String issue(SysUser user) {
-        return activationService.issue(user.getId(), "admin", user.getId(), UserActivationPurpose.INITIAL).code();
+        return activationService.issue(user.getId(), "admin", user.getId(), UserActivationPurpose.INITIAL, false).code();
     }
 
     private Object completes(String code, String password, String confirmation) {

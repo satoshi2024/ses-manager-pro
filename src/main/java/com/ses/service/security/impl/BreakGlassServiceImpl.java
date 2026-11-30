@@ -62,7 +62,9 @@ public class BreakGlassServiceImpl implements BreakGlassService {
     @Override
     public boolean hasActiveIncident() {
         try {
-            return incidentMapper.selectActive(tenantId(), LocalDateTime.now(clock)) != null;
+            // 匿名の login 画面には利用者の tenant の文脈が無い。配備の tenant（prod では必須）で判定する（ENT-AUTH-E4）
+            String tenantId = StringUtils.hasText(properties.getTenantId()) ? properties.getTenantId().trim() : tenantId();
+            return incidentMapper.selectActive(tenantId, LocalDateTime.now(clock)) != null;
         } catch (RuntimeException e) {
             log.warn("break-glass incidentを確認できないため無効として扱います", e);
             return false;

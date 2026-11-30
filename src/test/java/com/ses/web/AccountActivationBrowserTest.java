@@ -50,6 +50,7 @@ class AccountActivationBrowserTest {
 
     private static final String USERNAME = "activation_browser_user";
     private static final String ADMIN = "activation_browser_admin";
+    private static final String CREATED = "activation_browser_new";
     private static final String PASSWORD = "Correct-Horse-2026";
     private static final String DB_NAME = "activation_browser_" + UUID.randomUUID().toString().replace("-", "");
     private static final AdvancingClock CLOCK = new AdvancingClock();
@@ -62,7 +63,8 @@ class AccountActivationBrowserTest {
         @Bean
         @Primary
         MfaRequirementPolicy activationBrowserPolicy() {
-            return authentication -> USERNAME.equals(authentication.getName()) || ADMIN.equals(authentication.getName())
+            // 作成する利用者も一般の local の利用者（password は設定コードで本人が決める。管理者は入力しない）
+            return authentication -> java.util.Set.of(USERNAME, ADMIN, CREATED, "new-user").contains(authentication.getName())
                     ? MfaRequirementPolicy.Requirement.LOCAL_USER : MfaRequirementPolicy.Requirement.NONE;
         }
 
@@ -126,7 +128,7 @@ class AccountActivationBrowserTest {
                 + "password_change_required, deleted_flag) VALUES ('default', ?, 'not-known-to-anyone', '設定の本人', '営業', 1, 0, 0, 0)",
                 USERNAME);
         Long userId = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class, USERNAME);
-        String code = activationService.issue(userId, "admin", userId, UserActivationPurpose.INITIAL).code();
+        String code = activationService.issue(userId, "admin", userId, UserActivationPurpose.INITIAL, false).code();
         String baseUrl = "http://localhost:" + port;
         Path evidence = Path.of("target", "browser-m-evidence", "account-activation");
         Files.createDirectories(evidence);
@@ -175,7 +177,7 @@ class AccountActivationBrowserTest {
 
             // ENT-AUTH-E2 P2-8: 失効した session の残る browser でも、設定の URL がそのまま使える（login の画面へ戻されない）
             jdbc.update("UPDATE t_user_session SET revoked_at = CURRENT_TIMESTAMP, revoke_reason = 'TEST' WHERE user_id = ?", userId);
-            String second = activationService.issue(userId, "admin", userId, UserActivationPurpose.PASSWORD_RESET).code();
+            String second = activationService.issue(userId, "admin", userId, UserActivationPurpose.PASSWORD_RESET, false).code();
             browser.navigate(baseUrl + "/activate#" + second);
             assertTrue(browser.waitForStrict("document.readyState === 'complete' && window.location.pathname === '/activate'"
                     + " && !document.getElementById('activation-form').classList.contains('d-none')", Duration.ofSeconds(30)),
@@ -208,7 +210,7 @@ class AccountActivationBrowserTest {
                     + "VALUES ('default', 'role-admin', 'ENT-AUTH-E2', 1, 0)");
         }
         Long adminId = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class, ADMIN);
-        String code = activationService.issue(adminId, "admin", adminId, UserActivationPurpose.INITIAL).code();
+        String code = activationService.issue(adminId, "admin", adminId, UserActivationPurpose.INITIAL, false).code();
         String secret = activationService.prepareAuthenticator(code).secret();
         activationService.complete(code, null, PASSWORD, code(secret), new org.springframework.mock.web.MockHttpServletRequest());
         CLOCK.advance(Duration.ofSeconds(30));
@@ -231,6 +233,9 @@ class AccountActivationBrowserTest {
             assertTrue(browser.waitForStrict("(function(){var m=document.getElementById('userModal');"
                     + "var inst=window.bootstrap&&bootstrap.Modal.getInstance(m);"
                     + "return m.classList.contains('show') && !!inst && !inst._isTransitioning;})()", Duration.ofSeconds(15)), "modal が開く");
+            assertEquals("true,true", browser.evaluateStrict("(document.getElementById('user-password-required') === null) + ',' "
+                    + "+ (document.getElementById('user-password-create-hint').offsetParent !== null)").asText(""),
+                    "password の必須の印が無く、空欄で作る案内が見える");
             browser.evaluateStrict("(function(){document.getElementById('user-username').value='activation_browser_new';"
                     + "document.getElementById('user-realName').value='新しい管理者';document.getElementById('user-role').value='管理者';"
                     + "saveUser();return true;})()");

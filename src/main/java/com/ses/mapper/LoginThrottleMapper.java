@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
 
-/** ログイン等の節流（{@code t_login_throttle}。V207）。行は鍵付きの hash だけを持つ。 */
+/** ログイン等の節流（{@code t_login_throttle}。V212）。行は鍵付きの hash だけを持つ。 */
 @Mapper
 public interface LoginThrottleMapper {
 

@@ -236,7 +236,8 @@ public class SecurityNotifier {
         String body = message(messageKey, args);
         for (Long userId : recipients) {
             try {
-                inNewTransaction(() -> AccountingTenantContextHolder.runWithTenant(tenantId(),
+                // commit の後の配信（outbox）も、この thread の tenant の文脈の中で行う（transaction の外側に文脈を置く。ENT-AUTH-E4）
+                AccountingTenantContextHolder.runWithTenant(tenantId(), () -> inNewTransaction(
                         () -> notifications.publishToUser(userId, NOTIFICATION_TYPE, title, body, null,
                                 "SECURITY:" + dedupeKey + ":" + userId, null)));
             } catch (RuntimeException e) {

@@ -612,7 +612,7 @@ class FlywayProdFreshInstallMySqlTest {
                         + "ORDER BY table_name, column_name"), "V206 の列");
     }
 
-    /** V207（ENT-AUTH-E）: 設定コード・節流・知っている送信元・口座の安全の記録の4表（空・unique）と、第二要素の長い窓の列。 */
+    /** V212（ENT-AUTH-E）: 設定コード・節流・知っている送信元・口座の安全の記録の4表（空・unique）と、第二要素の長い窓の列。 */
     private void assertLocalAccountLifecycle(Statement st) throws Exception {
         for (String table : List.of("t_user_activation", "t_login_throttle", "t_login_known_source", "t_account_security_event")) {
             assertEquals(List.of("0"), rows(st, "SELECT COUNT(*) FROM " + table), table);
@@ -623,14 +623,14 @@ class FlywayProdFreshInstallMySqlTest {
                 rows(st, "SELECT CONCAT(index_name, '|', GROUP_CONCAT(column_name ORDER BY seq_in_index)) "
                         + "FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name LIKE 'uk\\_%' "
                         + "AND table_name IN ('t_user_activation', 't_login_throttle', 't_login_known_source') "
-                        + "GROUP BY index_name ORDER BY index_name"), "V207 の unique");
+                        + "GROUP BY index_name ORDER BY index_name"), "V212 の unique");
         assertEquals(List.of("int|NO|0"), rows(st, "SELECT CONCAT_WS('|', column_type, is_nullable, column_default) "
                 + "FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 't_user_mfa' "
-                + "AND column_name = 'device_generation'"), "V207 の端末の cookie の版");
+                + "AND column_name = 'device_generation'"), "V212 の端末の cookie の版");
         assertEquals(List.of("long_failed_count|int|NO|0", "long_window_started_at|datetime|YES|NULL"),
                 rows(st, "SELECT CONCAT_WS('|', column_name, column_type, is_nullable, COALESCE(column_default, 'NULL')) "
                         + "FROM information_schema.columns WHERE table_schema = DATABASE() "
-                        + "AND table_name = 't_mfa_attempt_guard' AND column_name LIKE 'long%' ORDER BY column_name"), "V207 の列");
+                        + "AND table_name = 't_mfa_attempt_guard' AND column_name LIKE 'long%' ORDER BY column_name"), "V212 の列");
     }
 
     /**

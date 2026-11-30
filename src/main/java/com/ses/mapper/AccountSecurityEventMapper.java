@@ -11,7 +11,7 @@ import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 
-/** 口座の安全の記録（{@code t_account_security_event}。V207）。追記と、保存期間を過ぎた行の削除だけ（更新の文を持たない）。 */
+/** 口座の安全の記録（{@code t_account_security_event}。V212）。追記と、保存期間を過ぎた行の削除だけ（更新の文を持たない）。 */
 @Mapper
 public interface AccountSecurityEventMapper {
 

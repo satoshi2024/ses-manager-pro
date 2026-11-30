@@ -3710,7 +3710,7 @@ ALTER TABLE t_lifecycle_dual_idempotency ADD CONSTRAINT IF NOT EXISTS fk_dual_id
 ALTER TABLE t_lifecycle_dual_idempotency ADD CONSTRAINT IF NOT EXISTS fk_dual_idem_actor
     FOREIGN KEY (tenant_id, actor_user_id) REFERENCES sys_user (tenant_id, id);
 
--- V207 の H2 変種（ENGINE・COMMENT・索引を除く。V203 の節は file の末尾までを契約の試験が読むため、その前に置く）。
+-- V212 の H2 変種（ENGINE・COMMENT・索引を除く。V203 の節は file の末尾までを契約の試験が読むため、その前に置く）。
 DROP TABLE IF EXISTS t_user_activation;
 DROP TABLE IF EXISTS t_login_throttle;
 DROP TABLE IF EXISTS t_login_known_source;

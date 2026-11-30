@@ -4,7 +4,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
-/** 口座の安全の記録（知っている送信元・終わった設定コード・口座の安全の出来事。V207）の保存期間（ENT-AUTH-E2）。 */
+/** 口座の安全の記録（知っている送信元・終わった設定コード・口座の安全の出来事。V212）の保存期間（ENT-AUTH-E2）。 */
 @Getter
 @Setter
 @ConfigurationProperties(prefix = "app.security.account-records")

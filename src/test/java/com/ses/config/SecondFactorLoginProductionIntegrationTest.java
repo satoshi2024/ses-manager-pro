@@ -1403,7 +1403,7 @@ class SecondFactorLoginProductionIntegrationTest {
         Map<String, Action> rivals = new java.util.LinkedHashMap<>();
         rivals.put("double", null);
         rivals.put("revoke", () -> activationService.revoke(admin, BOOTSTRAP_ADMIN, sales, UserActivationPurpose.INITIAL));
-        rivals.put("reissue", () -> activationService.issue(admin, BOOTSTRAP_ADMIN, sales, UserActivationPurpose.INITIAL));
+        rivals.put("reissue", () -> activationService.issue(admin, BOOTSTRAP_ADMIN, sales, UserActivationPurpose.INITIAL, false));
         for (Map.Entry<String, Action> rival : rivals.entrySet()) {
             jdbc.update("DELETE FROM t_user_mfa");
             jdbc.update("DELETE FROM t_mfa_recovery_code");
@@ -2250,6 +2250,62 @@ class SecondFactorLoginProductionIntegrationTest {
         }
     }
 
+    // ---------------------------------------------------------------- ENT-AUTH-E4
+
+    /** 通知は要求と別の thread で送る。commit の後の配信まで、その thread に配備の tenant の文脈がある（配信の失敗を登録の失敗としない）。 */
+    @Test
+    void 非同期の通知は配備のtenantの文脈で登録と配信まで終わる() throws Exception {
+        requireLocalUsers(LOCAL_USER);
+        List<String> tenants = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<String> threads = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<String> failures = new java.util.concurrent.CopyOnWriteArrayList<>();
+        doAnswer(call -> {
+            tenants.add(String.valueOf(com.ses.service.accounting.AccountingTenantContextHolder.getExplicitTenantId()));
+            threads.add(Thread.currentThread().getName());
+            try {
+                return call.callRealMethod();
+            } catch (RuntimeException e) {
+                failures.add(e.getMessage());
+                throw e;
+            }
+        }).when(notificationOutboxService).dispatchOne(any());
+        enrolledSales();
+        assertThat(notificationTitles(SALES)).anyMatch(title -> title.contains("設定コードで"));
+        assertThat(threads).isNotEmpty().allMatch(name -> name.startsWith("async-"));
+        assertThat(tenants).containsOnly("default");
+        assertThat(failures).isEmpty();
+    }
+
+    /** 利用者の作成の画面の案内は、server が password を求める条件と同じ（設定コードで管理する構成では、必須の印を出さない）。 */
+    @Test
+    void 利用者の作成の案内はpasswordを求める条件と同じになる() throws Exception {
+        MockHttpSession admin = bootstrapAdministrator();
+        defaultGroups();
+        String body = "{\"username\":\"" + CREATED + "\",\"realName\":\"作成\",\"role\":\"営業\"}";
+        assertThat(page("/user/list", admin)).contains("id=\"user-password-required\"").doesNotContain("user-password-create-hint\"");
+        assertThat(status(json(post("/api/users"), body), admin)).as("password が要る構成").isEqualTo(400);
+
+        doAnswer(call -> BOOTSTRAP_ADMIN.equals(((org.springframework.security.core.Authentication) call.getArgument(0)).getName())
+                ? call.callRealMethod() : LOCAL_USER).when(requirementPolicy).requirementFor(any());
+        assertThat(page("/user/list", admin)).doesNotContain("id=\"user-password-required\"").contains("id=\"user-password-create-hint\"")
+                .contains("口座の安全");
+        assertThat(status(json(post("/api/users"), body), admin)).as("password が無くても作れる").isEqualTo(200);
+        reset(requirementPolicy);
+
+        oidcSecurityProperties.setLocalLoginEnabled(false);
+        try {
+            assertThat(page("/user/list", admin)).doesNotContain("id=\"user-password-required\"").contains("SSO でログインする利用者");
+        } finally {
+            oidcSecurityProperties.setLocalLoginEnabled(true);
+        }
+    }
+
+    /** 引数を省いた default の overload は、CGLIB の proxy を通らず transaction も行の lock も効かない（実 MySQL の並行の試験で見つかった）。 */
+    @Test
+    void 設定コードの部品はtransactionを通らないdefaultの入口を持たない() {
+        assertThat(java.util.Arrays.stream(UserActivationService.class.getMethods()).filter(java.lang.reflect.Method::isDefault)).isEmpty();
+    }
+
     // ---------------------------------------------------------------- helper（並行）
 
     private interface Action {
@@ -2487,7 +2543,7 @@ class SecondFactorLoginProductionIntegrationTest {
     }
 
     private String issue(String username, UserActivationPurpose purpose) {
-        return activationService.issue(userId(BOOTSTRAP_ADMIN), BOOTSTRAP_ADMIN, userId(username), purpose).code();
+        return activationService.issue(userId(BOOTSTRAP_ADMIN), BOOTSTRAP_ADMIN, userId(username), purpose, false).code();
     }
 
     private String prepare(String code) throws Exception {

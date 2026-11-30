@@ -136,7 +136,7 @@ function editUser(id) {
                 $('#user-role').val(user.role);
                 $('#user-email').val(user.email);
                 $('#user-password').val('');
-                $('#user-password-label').html('パスワード');
+                $('#user-password-required, #user-password-create-hint').hide();
                 $('#user-password-hint').show();
 
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).show();
