@@ -7,7 +7,8 @@ param(
   [string]$ImageTag = 'ses-manager-pro:local',
   [string]$JreImage = 'eclipse-temurin:21-jre-jammy',
   [string]$BaseDigestSha = 'eebd356ad7358b7094758e5787a6726f332917cfd56feab6457c56dab895cdbf',
-  [switch]$SkipMaven
+  [switch]$SkipMaven,
+  [switch]$AllowDirtyWorktree
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,18 +24,29 @@ if (Test-Path $javaHome) {
 Push-Location $RepoRoot
 try {
   $gitRevision = (git rev-parse HEAD).Trim()
+  # The manifest and image-lock.json name this commit, so the worktree must not hold anything else (image-lock.json itself is
+  # rewritten below). With -AllowDirtyWorktree the JAR carries the commit "unknown" and the lock records worktreeDirty.
+  $dirty = @(git status --porcelain | Where-Object { $_ -and $_ -notmatch '\sinfra/ecs/image-lock\.json$' })
+  if ($dirty.Count -gt 0 -and -not $AllowDirtyWorktree) {
+    throw "the worktree is dirty ($($dirty.Count) entries): commit or stash first, or pass -AllowDirtyWorktree for a local trial"
+  }
+  $releaseCommit = if ($dirty.Count -gt 0) { 'unknown' } else { $gitRevision.Substring(0, 12) }
 
   if (-not $SkipMaven) {
-    Write-Host '=== mvn package -DskipTests ==='
-    & mvn -B -q package -DskipTests
+    # The image carries the release JAR only (ENT-AWS-P01): no development seed SQL, no application-dev.yml, no H2, no pom.xml.
+    # clean: a JAR left in target by an earlier plain package must not be picked up below.
+    Write-Host '=== mvn clean package -Prelease -DskipTests ==='
+    & mvn -B -q clean package -Prelease -DskipTests "-Drelease.commit=$releaseCommit"
     if ($LASTEXITCODE -ne 0) { throw "mvn package failed exit=$LASTEXITCODE" }
   }
 
-  $jar = Get-ChildItem target -Filter 'ses-manager-pro-*.jar' |
-    Where-Object { $_.Name -notmatch 'original' } |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
-  if (-not $jar) { throw 'target JAR not found' }
+  # A plain `mvn package` JAR has another name (no -release), and the name alone is not trusted: the manifest is checked too.
+  # Not by the file time: the release JAR carries the fixed project.build.outputTimestamp, so every version has the same one.
+  $jars = @(Get-ChildItem target -Filter 'ses-manager-pro-*-release.jar' | Where-Object { $_.Name -match '-release\.jar$' })
+  if ($jars.Count -eq 0) { throw 'release JAR not found in target (mvn clean package -Prelease)' }
+  if ($jars.Count -gt 1) { throw "more than one release JAR in target ($(($jars | ForEach-Object { $_.Name }) -join ', ')): run mvn clean package -Prelease" }
+  $jar = $jars[0]
+  & (Join-Path $PSScriptRoot 'assert-release-jar.ps1') -Path $jar.FullName -ExpectedCommit $releaseCommit
   $jarSha = (Get-FileHash $jar.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   Write-Host "JAR=$($jar.Name) sha256=$jarSha"
 
@@ -67,6 +79,8 @@ try {
     evidenceRevisionNote = 'Set in evidence pack to final tip SHA; do not rebuild solely to self-reference'
     appJar = $jar.Name
     jarSha256 = $jarSha
+    jarKind = 'release (SES-Release-Artifact: true, checked by assert-release-jar.ps1)'
+    worktreeDirty = ($dirty.Count -gt 0)
     baseImage = $JreImage
     baseImageDigest = "sha256:$BaseDigestSha"
     localImageTag = $ImageTag

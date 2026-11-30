@@ -39,14 +39,13 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * NF07 hold の解除（NF07-REL、production-bridge-phased-plan.md §4、sf-w2-protocol.md §11.1）。実装は署名前に入れるが、
- * 開放は D-05・D-03 の署名後。
+ * NF07 hold の解除（NF07-REL、production-bridge-phased-plan.md §4、sf-w2-protocol.md §11.1）。発行者と承認者の2つの署名付き claim
+ * を要する（業務の中の二人の確認。機能の開閉とは別で、緩めない）。
  *
  * <p>開放の gate（{@link #isOpen()}）: 次の全てが揃うまで、解除の入口は存在しない URL と同じ 404 を返す（理由は報告参照）。
  * <ul>
- *   <li>D-05（hold の種類と権限者）と D-03（署名鍵）の決定ID が、署名日・失効・placeholder を含めて有効（呼出しごとに評価）。</li>
  *   <li>verifier がある（{@code ProductionPrivacyComponents.holdReleaseVerifier} は prod profile でしか生成できない）。</li>
- *   <li>解除 authority の trust anchor が1件以上登録されている（trust 文書（D-03 = AWS KMS の adapter
+ *   <li>解除 authority の trust anchor が1件以上登録されている（trust 文書（AWS KMS の adapter
  *       {@code KmsPrivacyTrustSource}）を設定するまでは registry が空）。</li>
  *   <li>発行者と承認者の組（authority・主体・鍵を共有しない）の両方が、verifier と同じ clock の時刻に有効期間内で、授権 tenant
  *       （{@code OIDC_TENANT_ID}、未設定なら {@code default}）を範囲に含み、失効 provider が ACTIVE と答える
@@ -54,8 +53,6 @@ import java.util.regex.Pattern;
  *       REL review P3-9、RB-NF07-REG delta review P3-1）。</li>
  *   <li>trust 文書の構造に不足が無い（{@code PrivacyTrustStructureState}。KMS の trust を設定した prod の起動時に flag と関係なく
  *       検査した結果。不足は起動を止めず、この入口だけを閉じる。feature-enablement-console design §8.5 の 4。FE-C04）。</li>
- *   <li>DB の開放状態で管理する間は、REL の署名（D-03・D-05・{@code NF07_TRUST_KMS}・{@code NF07_TRUST_STAGING}）が確認済みで有効
- *       （証拠の類の取消し・失効でも閉じる。review rb-fe-c P2-1）。</li>
  * </ul>
  * 開放の後も、要求ごとに verifier が両 anchor の失効状態を確かめる（{@code REVOCATION_UNKNOWN} / {@code REVOKED}）。
  *
@@ -68,7 +65,7 @@ import java.util.regex.Pattern;
  *       起こさないため）。</li>
  *   <li>信頼できる現在値（呼出し元の tenant・hold の partition・hold の開始の revision・理由コード・ticket・理由本文の
  *       hash・現在の journal head・呼出し元・projection の開始者）から束縛を組み立て、verifier に提示された束縛・2つの claim と
- *       D-05 の解除の承認者規則（{@code PrivacyHoldDecisions.releaseRules}）で照合させる（{@link HoldReleaseRejection}）。</li>
+ *       解除の承認者規則（{@code PrivacyHoldDecisions.releaseRules}）で照合させる（{@link HoldReleaseRejection}）。</li>
  *   <li>独立 transaction で追随位置の行を lock し、pending の CAS（hold 開始と同じ行。同じ tenant の開始・解除は1件ずつ）、
  *       hold 行の lock と hold revision の確認、DATA_ELEMENT hold の依存の確認、required 監査を書いて commit する。</li>
  *   <li>Journal に HOLD_RELEASED を append する（adapter が head と hold revision を CAS し、期限を確かめる）。ACK 不明なら
@@ -119,8 +116,7 @@ public class PrivacyHoldReleaseService {
     }
 
     /**
-     * @param subgateConditions 副入口 REL の追加の条件: trust 文書の構造に不足が無く（FE-C04）、REL の署名（D-03・D-05・{@code NF07_TRUST_KMS}・
-     *                          {@code NF07_TRUST_STAGING}）が有効（DB の開放状態で管理する間。review rb-fe-c P2-1）。判定できなければ false を返すこと
+     * @param subgateConditions 副入口 REL の追加の条件: trust 文書の構造に不足が無い（FE-C04）。判定できなければ false を返すこと
      */
     PrivacyHoldReleaseService(PrivacyAccessGuard accessGuard, OidcSecurityProperties oidcProperties,
                               PrivacyHoldDecisions decisions, PrivacyHoldJournal journal,
@@ -145,14 +141,13 @@ public class PrivacyHoldReleaseService {
     }
 
     /**
-     * 解除の入口が開いているか（D-03・D-05・verifier・trust anchor・失効状態。画面の表示にも使う）。判定できなければ false。
+     * 解除の入口が開いているか（verifier・trust の構造・trust anchor・失効状態。画面の表示にも使う）。判定できなければ false。
      * 失効 provider が anchor を ACTIVE と答えない間（第1期の常に UNKNOWN の provider を含む）は、画面に「開放済み」と出して
      * 要求ごとに403にするのではなく、入口を閉じたままにする（REL review P3-9）。
      */
     public boolean isOpen() {
         try {
-            return verifier != null && subgateConditionsHold() && anchorsConfigured() && decisions.releaseReadiness().ready()
-                    && trustReady();
+            return verifier != null && subgateConditionsHold() && anchorsConfigured() && trustReady();
         } catch (RuntimeException e) {
             return false;
         }
@@ -169,10 +164,8 @@ public class PrivacyHoldReleaseService {
         if (actor.userId() == null || actor.userId() <= 0) {
             throw BusinessException.of(403, "error.accessDenied");
         }
-        PrivacyHoldDecisions.ReleaseReadiness readiness = decisions.releaseReadiness();
-        if (!readiness.ready() || verifier == null || !subgateConditionsHold() || !anchorsConfigured() || !trustReady()) {
-            // 開放の前（D-03・D-05 の署名前・placeholder・失効、trust anchor 未登録・失効状態を ACTIVE と確認できない、prod 以外）は
-            // 入口が無いのと同じ404
+        if (verifier == null || !subgateConditionsHold() || !anchorsConfigured() || !trustReady()) {
+            // 開放の前（trust 文書の構造の不足、trust anchor 未登録・失効状態を ACTIVE と確認できない、prod 以外）は入口が無いのと同じ404
             throw new PrivacyAccessGuard.PrivacyEntryNotFoundException();
         }
         Validated validated = validate(holdId, request);
@@ -249,7 +242,7 @@ public class PrivacyHoldReleaseService {
             throw BusinessException.of(503, "error.privacy.sourceUnavailable");
         }
 
-        reservePending(tenantId, hold, proof, validated, readiness, rules, catalog, actor);
+        reservePending(tenantId, hold, proof, validated, rules, catalog, actor);
 
         JournalAck ack;
         try {
@@ -339,8 +332,7 @@ public class PrivacyHoldReleaseService {
     }
 
     private void reservePending(String tenantId, PrivacyHoldProjectionStore.HoldRow hold, VerifiedHoldRelease proof,
-                                Validated validated, PrivacyHoldDecisions.ReleaseReadiness readiness,
-                                HoldReleaseRules rules, Map<String, SubjectAttribution> catalog,
+                                Validated validated, HoldReleaseRules rules, Map<String, SubjectAttribution> catalog,
                                 PrivacyHoldService.Actor actor) {
         String journalId = journal.journalId();
         String commandId = proof.binding().commandId();
@@ -389,9 +381,6 @@ public class PrivacyHoldReleaseService {
                 }
                 audit.record(actor.username(), PrivacyHoldAudit.RELEASE_REASON, PrivacyHoldAudit.fields(
                         "hold", locked.holdId(), "reason", validated.reasonCode(), "ticket", validated.ticketRef()),
-                        202, true);
-                audit.record(actor.username(), PrivacyHoldAudit.RELEASE_DECISIONS, PrivacyHoldAudit.fields(
-                        "hold", locked.holdId(), "d03", readiness.d03DecisionId(), "d05", readiness.d05DecisionId()),
                         202, true);
                 audit.record(actor.username(), PrivacyHoldAudit.RELEASE_RULES, PrivacyHoldAudit.fields(
                         "hold", locked.holdId(),

@@ -3865,6 +3865,7 @@ CREATE TABLE sys_backup_quiesce_ack (
 );
 
 -- V203（機能の開放を system 内で行う。FE-A01）。schema-feature-enablement-h2.sql と同じ表の定義（trigger と seed は置かない。
+-- 開放状態と設定の2表は V204 で作り直した後の定義。
 -- event → sign_off_bundle_member → sign_off_bundle → sign_off_extension → sign_off → setting → state → request → generation の順に
 -- 消して作り直す）。
 DROP TABLE IF EXISTS t_feature_enablement_event CASCADE;
@@ -3917,22 +3918,24 @@ CREATE TABLE t_feature_enablement_request (
 CREATE INDEX idx_fe_request_status ON t_feature_enablement_request (tenant_id, status, expires_at);
 
 CREATE TABLE t_feature_enablement_state (
-    id                  BIGINT       NOT NULL AUTO_INCREMENT,
-    tenant_id           VARCHAR(100) NOT NULL,
-    feature_key         VARCHAR(64)  NOT NULL,
-    state               VARCHAR(30)  NOT NULL,
-    version             INT          NOT NULL DEFAULT 0,
-    open_request_id     BIGINT       NULL,
-    opened_by           BIGINT       NULL,
-    approved_by         BIGINT       NULL,
-    opened_at           DATETIME(6)  NULL,
-    restart_applied_at  DATETIME(6)  NULL,
-    closed_reason       VARCHAR(64)  NULL,
-    closed_by           BIGINT       NULL,
-    closed_at           DATETIME(6)  NULL,
-    unverifiable_since  DATETIME(6)  NULL,
-    unverifiable_reason VARCHAR(64)  NULL,
-    updated_at          DATETIME(6)  NOT NULL,
+    id                        BIGINT        NOT NULL AUTO_INCREMENT,
+    tenant_id                 VARCHAR(100)  NOT NULL,
+    feature_key               VARCHAR(64)   NOT NULL,
+    state                     VARCHAR(30)   NOT NULL,
+    version                   INT           NOT NULL DEFAULT 0,
+    opened_by                 BIGINT        NULL,
+    opened_at                 DATETIME(6)   NULL,
+    open_reason               VARCHAR(500)  NULL,
+    open_condition_summary    VARCHAR(2000) NULL,
+    config_fingerprint        CHAR(64)      NULL,
+    config_fingerprint_format VARCHAR(64)   NULL,
+    restart_applied_at        DATETIME(6)   NULL,
+    closed_reason             VARCHAR(64)   NULL,
+    closed_by                 BIGINT        NULL,
+    closed_at                 DATETIME(6)   NULL,
+    unverifiable_since        DATETIME(6)   NULL,
+    unverifiable_reason       VARCHAR(64)   NULL,
+    updated_at                DATETIME(6)   NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT uk_fe_state UNIQUE (tenant_id, feature_key),
     CONSTRAINT ck_fe_state_key CHECK (feature_key IN ('NF01', 'NF01_DUAL_CONFIRMATION', 'NF02', 'NF02_CUSTOMER_PORTAL',
@@ -3941,33 +3944,27 @@ CREATE TABLE t_feature_enablement_state (
     CONSTRAINT ck_fe_state_value CHECK (state IN ('CLOSED', 'OPEN', 'OPEN_PENDING_RESTART', 'AUTO_CLOSED',
         'MANUALLY_CLOSED')),
     CONSTRAINT ck_fe_state_open CHECK (state NOT IN ('OPEN', 'OPEN_PENDING_RESTART')
-        OR (open_request_id IS NOT NULL AND opened_by IS NOT NULL AND approved_by IS NOT NULL
-            AND opened_by <> approved_by AND opened_at IS NOT NULL)),
+        OR (opened_by IS NOT NULL AND opened_at IS NOT NULL)),
     CONSTRAINT ck_fe_state_restart CHECK (state <> 'OPEN_PENDING_RESTART' OR feature_key IN ('NF05_INBOUND',
         'NF05_OUTBOUND')),
     CONSTRAINT ck_fe_state_closed CHECK (state NOT IN ('AUTO_CLOSED', 'MANUALLY_CLOSED')
         OR (closed_reason IS NOT NULL AND closed_at IS NOT NULL)),
-    CONSTRAINT ck_fe_state_manual CHECK (state <> 'MANUALLY_CLOSED' OR closed_by IS NOT NULL),
-    CONSTRAINT fk_fe_state_request FOREIGN KEY (open_request_id, opened_by, approved_by)
-        REFERENCES t_feature_enablement_request (id, requested_by, decided_by)
+    CONSTRAINT ck_fe_state_manual CHECK (state <> 'MANUALLY_CLOSED' OR closed_by IS NOT NULL)
 );
 
 CREATE TABLE t_feature_enablement_setting (
-    id            BIGINT       NOT NULL AUTO_INCREMENT,
-    tenant_id     VARCHAR(100) NOT NULL,
-    setting_key   VARCHAR(64)  NOT NULL,
-    setting_value VARCHAR(100) NULL,
-    version       INT          NOT NULL DEFAULT 0,
-    request_id    BIGINT       NOT NULL,
-    requested_by  BIGINT       NOT NULL,
-    approved_by   BIGINT       NOT NULL,
-    approved_at   DATETIME(6)  NOT NULL,
+    id            BIGINT        NOT NULL AUTO_INCREMENT,
+    tenant_id     VARCHAR(100)  NOT NULL,
+    setting_key   VARCHAR(64)   NOT NULL,
+    setting_value VARCHAR(4000) NULL,
+    version       INT           NOT NULL DEFAULT 0,
+    changed_by    BIGINT        NOT NULL,
+    changed_at    DATETIME(6)   NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT uk_fe_setting UNIQUE (tenant_id, setting_key),
-    CONSTRAINT ck_fe_setting_key CHECK (setting_key IN ('nf02-customer-portal.visible-since')),
-    CONSTRAINT ck_fe_setting_separation CHECK (requested_by <> approved_by),
-    CONSTRAINT fk_fe_setting_request FOREIGN KEY (request_id, requested_by, approved_by)
-        REFERENCES t_feature_enablement_request (id, requested_by, decided_by)
+    CONSTRAINT ck_fe_setting_key CHECK (setting_key IN ('nf02-customer-portal.visible-since',
+        'nf06.import-admission.source-codes', 'nf07.dsar.due-days', 'nf07.dsar.package-max-age',
+        'nf07.dsar.identity-rule-ref'))
 );
 
 CREATE TABLE t_feature_sign_off (
@@ -4086,6 +4083,7 @@ CREATE TABLE t_feature_enablement_event (
     correlation_id    VARCHAR(64)   NULL,
     generation        BIGINT        NOT NULL,
     occurred_at       DATETIME(6)   NOT NULL,
+    reason            VARCHAR(500)  NULL,
     PRIMARY KEY (id)
 );
 CREATE INDEX idx_fe_event_subject ON t_feature_enablement_event (tenant_id, subject_type, subject_key, id);

@@ -6,7 +6,10 @@
 ARG JRE_BASE=eclipse-temurin:21-jre-jammy@sha256:eebd356ad7358b7094758e5787a6726f332917cfd56feab6457c56dab895cdbf
 FROM ${JRE_BASE}
 
-ARG APP_JAR=ses-manager-pro-1.0.0-SNAPSHOT.jar
+# 入れるのは release の JAR（mvn -Prelease。開発用の資産を持たず、prod だけの profile でしか起動しない）。名前に -release が付き、
+# .dockerignore はその名前の JAR だけを context に入れるため、既定の package の JAR は COPY できない。既定は開発の版の名前で、
+# release の job は版を -Drevision で、JAR の名前を --build-arg APP_JAR で渡す。
+ARG APP_JAR=ses-manager-pro-1.0.0-SNAPSHOT-release.jar
 
 RUN groupadd --gid 10001 ses \
  && useradd --uid 10001 --gid ses --shell /usr/sbin/nologin --create-home ses \
@@ -17,6 +20,13 @@ RUN groupadd --gid 10001 ses \
 WORKDIR /app
 COPY target/${APP_JAR} /app/app.jar
 RUN chown ses:ses /app/app.jar
+
+# 書込み先は /tmp だけ（root filesystem は読取り専用。upload と trust 文書は EFS の mount なので VOLUME にしない）。
+# Fargate の bind volume は既定で root 所有・0755 で、image が同じ絶対 path を VOLUME で宣言し、その前に owner を付けている時だけ
+# その owner になる（AWS の文書 bind-mounts）。宣言が無いと uid 10001 は /tmp に書けず、Tomcat の作業 directory を作れない。
+# この RUN は VOLUME より前に置く（VOLUME の後の変更は volume に残らない）。
+RUN chown ses:ses /tmp && chmod 1777 /tmp
+VOLUME ["/tmp"]
 
 USER ses:ses
 EXPOSE 8080

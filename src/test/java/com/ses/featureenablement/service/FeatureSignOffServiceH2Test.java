@@ -1,8 +1,8 @@
 package com.ses.featureenablement.service;
 
+import com.ses.featureenablement.FeatureEnablementOpening;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.feature.Feature;
-import com.ses.entity.FeatureEnablementRequest;
 import com.ses.entity.FeatureSignOff;
 import com.ses.featureenablement.FeatureEnablementH2Fixture;
 import com.ses.featureenablement.FeatureEnablementTestConfiguration;
@@ -50,6 +50,8 @@ class FeatureSignOffServiceH2Test {
     private FeatureSignOffService signOffs;
     @Autowired
     private FeatureEnablementService service;
+    @Autowired
+    private FeatureEnablementOpenPreviewService previews;
     @Autowired
     private FileStorageService fileStorage;
     @Autowired
@@ -242,7 +244,7 @@ class FeatureSignOffServiceH2Test {
         assertThat(FeatureEnablementH2Fixture.notices()).as("取消しは全ての管理者へ")
                 .filteredOn(notice -> notice.eventKey().equals("signOffRevoked")
                         && notice.recipients().contains(registrant.userId()))
-                .singleElement().satisfies(notice -> assertThat(notice.args()).containsExactly("NF04_PRIVACY"));
+                .singleElement().satisfies(notice -> assertThat(notice.args()).as("種別の code を通知に出さない").isEmpty());
     }
 
     @Test
@@ -302,9 +304,7 @@ class FeatureSignOffServiceH2Test {
 
     private void open(Feature feature) {
         FeatureEnablementActor requester = fixture.admin();
-        FeatureEnablementActor approver = fixture.admin();
-        FeatureEnablementRequest request = service.requestOpen(feature, null, requester);
-        assertThat(service.approve(request.getId(), 0, null, approver).approved()).isTrue();
+        FeatureEnablementOpening.open(previews, service, feature, requester);
         FeatureEnablementH2Fixture.runAfterCommit();
         holder.reload();
     }

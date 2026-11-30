@@ -55,9 +55,6 @@ class PrivacyHoldReleaseServiceTest {
     void setUp() {
         fixture = new PrivacyHoldTestFixture("nf07-hold-release-" + UUID.randomUUID());
         fixture.defaultCatalog();
-        fixture.approval.getD03().setDecisionId("D03-NF07-TEST-001");
-        fixture.approval.getD03().setSignedOn("2026-11-01");
-        fixture.approval.getD03().setExpiresOn("2027-06-01");
         authorities = new HoldReleaseTestAuthorities();
         authorities.register(ISSUER, "sys_user:20", TENANT);
         authorities.register(APPROVER, "sys_user:30", TENANT);
@@ -98,9 +95,8 @@ class PrivacyHoldReleaseServiceTest {
         assertThat(decision.heldSubjects()).isEmpty();
         assertThat(fixture.auditUris).anyMatch(uri -> uri.contains("RELEASE_REQUESTED")
                 && uri.contains("issuer=" + ISSUER) && uri.contains("approver=" + APPROVER));
-        assertThat(fixture.auditUris).anyMatch(uri -> uri.contains("RELEASE_DECISIONS") && uri.contains("d03=D03-NF07-TEST-001"));
         assertThat(fixture.auditUris).anyMatch(uri -> uri.contains("#RELEASED?"));
-        // 判定に使った D-05 の規則と許容ずれを残す（delta review P3-5）
+        // 判定に使った規則と許容ずれを残す（delta review P3-5）
         assertThat(fixture.auditUris).anyMatch(uri -> uri.contains("#RELEASE_RULES?") && uri.contains("separation=REQUIRED")
                 && uri.contains("unknownStarter=REJECT") && uri.contains("skewSeconds=1"));
         // subject の ID は値の境界で判定する（乱数の hash の一部に同じ数字列が現れても誤検出しない）
@@ -524,7 +520,7 @@ class PrivacyHoldReleaseServiceTest {
     }
 
     @Test
-    void D05が不明の開始者を認めれば開始者との分離を判定せず解除できる() {
+    void 規則が不明の開始者を認めれば開始者との分離を判定せず解除できる() {
         String holdId = reconciledHold("ENGINEER:7074");
         fixture.holdProperties.getRelease().setUnknownStarter("ACCEPT");
 
@@ -534,7 +530,7 @@ class PrivacyHoldReleaseServiceTest {
     }
 
     @Test
-    void 発行者がholdの開始者なら既定で拒否しD05が分離を求めなければ解除できる() {
+    void 発行者がholdの開始者なら既定で拒否し規則が分離を求めなければ解除できる() {
         fixture.actor = new PrivacyHoldService.Actor(TENANT, 20L, "privacy-admin-issuer");
         PrivacyHoldStartResult started = startSubject("ENGINEER:7075");
         fixture.actor = new PrivacyHoldService.Actor(TENANT, 1L, "privacy-admin-a");
@@ -681,24 +677,12 @@ class PrivacyHoldReleaseServiceTest {
     // --- 入口・開放の gate・要求の検査 ---
 
     @Test
-    void D03とD05が有効でtrust_anchorとverifierが揃うまで解除は404でJournalに触れない() {
+    void trust_anchorとverifierが揃うまで解除は404でJournalに触れない() {
         PrivacyHoldStartResult started = startSubject("ENGINEER:7065");
         PrivacyHoldReleaseRequest request = request(started.holdId(), newCommandId(), REASON);
         int appends = fixture.journal.appendCalls.get();
         assertThat(release.isOpen()).isTrue();
         assertThat(fixture.service.overview().releaseReady()).as("overview は既定で解除の状態を出さない").isFalse();
-
-        fixture.approval.getD03().setDecisionId(null);
-        assertNotOpen(release, started.holdId(), request);
-        fixture.approval.getD03().setDecisionId("D03-PLACEHOLDER-001");
-        assertNotOpen(release, started.holdId(), request);
-        fixture.approval.getD03().setDecisionId("D03-NF07-TEST-001");
-        fixture.approval.getD03().setExpiresOn("2026-11-16");
-        assertNotOpen(release, started.holdId(), request);
-        fixture.approval.getD03().setExpiresOn("2027-06-01");
-        fixture.approval.getD05().setDecisionId("D05-TBD-0001");
-        assertNotOpen(release, started.holdId(), request);
-        fixture.approval.getD05().setDecisionId("D05-NF07-TEST-001");
 
         assertNotOpen(fixture.releaseService(verifier, ConfiguredHoldReleaseTrustRegistry.empty()), started.holdId(),
                 request);

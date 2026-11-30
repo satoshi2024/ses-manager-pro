@@ -5,7 +5,7 @@ import java.util.Optional;
 /**
  * hold の対象の種別（{@code t_legal_hold.target_type}、production-bridge-phased-plan.md §3.4.3 の6）。
  *
- * <p>どちらを許可するかは D-05 の決定で設定する（{@code privacy.hold.allowed-target-types}）。未設定なら hold 開始自体を
+ * <p>どちらを許可するかは社内で決めて設定する（{@code privacy.hold.allowed-target-types}）。未設定なら hold 開始自体を
  * {@code DECISION_UNKNOWN} で拒否する。
  */
 public enum PrivacyHoldTargetType {

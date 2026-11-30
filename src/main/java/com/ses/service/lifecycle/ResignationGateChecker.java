@@ -357,11 +357,12 @@ public class ResignationGateChecker {
             Long userId = link.getSysUserId();
             SysUser user = lockLinkedUserInTenant(userId, tenantId);
             if (user != null && (user.getStatus() == null || user.getStatus() != 0)) {
-                // RB-ADMIN-GUARD: 連携ユーザーの行は案件完了のplanでX lock済み。追加のlockを取らずに変更前の起動時条件を取る。
+                // RB-ADMIN-GUARD: 連携ユーザーの行は案件完了のplanでX lock済み。利用者の行のlockを足さずに変更前の起動時条件を取る
+                // （管理者でない連携ユーザーでは判定せず、NF07の世代の行も待たない。ENT-FE-C3b の P2-1）。
                 com.ses.service.security.AdministratorContinuityGuard.Snapshot continuity =
                         administratorContinuityGuard == null
                                 ? com.ses.service.security.AdministratorContinuityGuard.Snapshot.inactive()
-                                : administratorContinuityGuard.captureLocked("RESIGNATION_COMPLETE", userId);
+                                : administratorContinuityGuard.captureLocked("RESIGNATION_COMPLETE", user);
                 int updated = sysUserMapper.update(null, new UpdateWrapper<SysUser>()
                         .eq("id", userId)
                         .eq("tenant_id", tenantId)

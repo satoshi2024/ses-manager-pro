@@ -44,3 +44,4 @@ PrivacyRequestApprovalMySqlTest
 FeatureEnablementSchemaMySqlTest
 FeatureEnablementConcurrencyMySqlTest
 SecondFactorStorageMySqlTest
+PrivacyContinuityLockOrderMySqlTest

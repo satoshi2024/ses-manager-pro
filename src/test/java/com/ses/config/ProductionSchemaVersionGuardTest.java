@@ -110,10 +110,10 @@ class ProductionSchemaVersionGuardTest {
     void artifactに無いmigrationが適用済みなら起動しない() {
         ProductionSchemaVersionGuard.Result future = ProductionSchemaVersionGuard.evaluate(List.of(
                 entry("207", MigrationState.SUCCESS),
-                entry("207", MigrationState.FUTURE_SUCCESS)));
+                entry("208", MigrationState.FUTURE_SUCCESS)));
         assertThat(future.ok()).isFalse();
         assertThat(future.problems()).anyMatch(problem -> problem.contains("artifactに無い"));
-        assertThat(future.appliedVersion()).isEqualTo("207");
+        assertThat(future.appliedVersion()).isEqualTo("208");
 
         assertThat(ProductionSchemaVersionGuard.evaluate(List.of(
                 entry("203", MigrationState.MISSING_SUCCESS),

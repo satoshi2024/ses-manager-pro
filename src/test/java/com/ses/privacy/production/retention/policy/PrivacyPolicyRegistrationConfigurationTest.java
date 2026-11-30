@@ -13,8 +13,6 @@ import com.ses.privacy.foundation.ProductionPrivacyComponents;
 import com.ses.privacy.foundation.RevocationStatus;
 import com.ses.privacy.foundation.RevocationStatusProvider;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalProperties;
-import com.ses.privacy.production.PrivacyApprovalSource;
 import com.ses.privacy.production.retention.trust.PrivacyTrustStructureState;
 import com.ses.privacy.production.PrivacyFeatureProperties;
 import com.ses.privacy.production.PrivacyProductionConfiguration;
@@ -70,20 +68,18 @@ class PrivacyPolicyRegistrationConfigurationTest {
         oidc.setTenantId(TENANT);
         PrivacyPolicyRegistrationService service = new PrivacyPolicyRegistrationConfiguration()
                 .privacyPolicyRegistrationService(mock(PrivacyAccessGuard.class), provider(OidcSecurityProperties.class,
-                                oidc), PrivacyApprovalSource.properties(approval(), null), mock(RetentionPolicyMapper.class),
+                                oidc), mock(RetentionPolicyMapper.class),
                         mock(PiiDataElementMapper.class), mock(AuditLogService.class), mock(PlatformTransactionManager.class),
-                        provider(Clock.class, clock), prod, trust, provider(PrivacyTrustStructureState.class, null),
-                        provider(com.ses.privacy.production.PrivacySubgateSignOffs.class, null));
+                        provider(Clock.class, clock), prod, trust, provider(PrivacyTrustStructureState.class, null));
         assertThat(trust.calls.get()).as("Bean の構築時には trust を読まない").isZero();
 
         assertThat(service.isOpen()).isTrue();
         // 授権 tenant（OIDC_TENANT_ID 未設定なら default）が anchor の範囲の外なら開かない（RB-NF07-REG delta review P3-1）
         PrivacyPolicyRegistrationService otherTenant = new PrivacyPolicyRegistrationConfiguration()
                 .privacyPolicyRegistrationService(mock(PrivacyAccessGuard.class), provider(OidcSecurityProperties.class,
-                                null), PrivacyApprovalSource.properties(approval(), null), mock(RetentionPolicyMapper.class),
+                                null), mock(RetentionPolicyMapper.class),
                         mock(PiiDataElementMapper.class), mock(AuditLogService.class), mock(PlatformTransactionManager.class),
-                        provider(Clock.class, clock), prod, trust, provider(PrivacyTrustStructureState.class, null),
-                        provider(com.ses.privacy.production.PrivacySubgateSignOffs.class, null));
+                        provider(Clock.class, clock), prod, trust, provider(PrivacyTrustStructureState.class, null));
         assertThat(otherTenant.isOpen()).isFalse();
         assertThat(otherTenant.readiness().missing()).containsExactly("trust");
         assertThat(trust.calls.get()).isPositive();
@@ -134,20 +130,6 @@ class PrivacyPolicyRegistrationConfigurationTest {
         assertThat(trust.calls.get()).isZero();
     }
 
-    private PrivacyApprovalProperties approval() {
-        PrivacyApprovalProperties approval = new PrivacyApprovalProperties();
-        decision(approval.getD01(), "D01-NF07-TEST-001");
-        decision(approval.getD02(), "D02-NF07-TEST-001");
-        decision(approval.getD03(), "D03-NF07-TEST-001");
-        return approval;
-    }
-
-    private static void decision(PrivacyApprovalProperties.DecisionReference reference, String decisionId) {
-        reference.setDecisionId(decisionId);
-        reference.setSignedOn("2026-11-01");
-        reference.setExpiresOn("2027-06-01");
-    }
-
     private static <T> org.springframework.beans.factory.ObjectProvider<T> provider(Class<T> type, T value) {
         DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
         if (value != null) {
@@ -156,7 +138,7 @@ class PrivacyPolicyRegistrationConfigurationTest {
         return factory.getBeanProvider(type);
     }
 
-    /** 呼出しのたびに signer の現在の anchor を返す可変の trust（D-03 の方式の adapter の代わり）。 */
+    /** 呼出しのたびに signer の現在の anchor を返す可変の trust（KMS の方式の adapter の代わり）。 */
     private static final class MutableTrust implements PrivacyTrustSource {
         private final PolicyEnvelopeTestSigner signer;
         private final AtomicInteger calls = new AtomicInteger();
