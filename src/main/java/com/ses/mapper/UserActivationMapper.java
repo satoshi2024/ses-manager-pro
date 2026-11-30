@@ -2,6 +2,7 @@ package com.ses.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.ses.entity.UserActivation;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -41,4 +42,9 @@ public interface UserActivationMapper extends BaseMapper<UserActivation> {
             + "WHERE id = #{id} AND active_purpose IS NOT NULL AND deleted_flag = 0")
     int savePending(@Param("id") Long id, @Param("secret") String secret, @Param("keyVersion") String keyVersion,
                     @Param("createdAt") LocalDateTime createdAt);
+
+    /** 終わってから保存期間を過ぎた行を消す（{@code limit} 件まで。有効なコードの行は消さない）。 */
+    @Delete("DELETE FROM t_user_activation WHERE id IN (SELECT id FROM (SELECT id FROM t_user_activation "
+            + "WHERE closed_at < #{before} AND active_purpose IS NULL ORDER BY closed_at LIMIT #{limit}) old)")
+    int purge(@Param("before") LocalDateTime before, @Param("limit") int limit);
 }

@@ -14,19 +14,32 @@ public interface UserMfaMapper extends BaseMapper<UserMfa> {
             + "AND encrypted_totp_secret IS NOT NULL AND enabled_at IS NOT NULL AND deleted_flag = 0")
     int countEnrolled(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
-    /** 登録済みの行の鍵の版（起動時の鍵と登録の照合）。 */
-    @Select("SELECT DISTINCT secret_key_version FROM t_user_mfa WHERE encrypted_totp_secret IS NOT NULL "
-            + "AND enabled_at IS NOT NULL AND deleted_flag = 0")
+    /** 端末の cookie の版（登録済みの人だけ。無ければ null）。 */
+    @Select("SELECT device_generation FROM t_user_mfa WHERE tenant_id = #{tenantId} AND user_id = #{userId} "
+            + "AND encrypted_totp_secret IS NOT NULL AND enabled_at IS NOT NULL AND deleted_flag = 0")
+    Integer selectDeviceGeneration(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+
+    /** 端末の cookie を全て効かなくする。 */
+    @Update("UPDATE t_user_mfa SET device_generation = device_generation + 1, updated_at = CURRENT_TIMESTAMP "
+            + "WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND deleted_flag = 0")
+    int advanceDeviceGeneration(@Param("tenantId") String tenantId, @Param("userId") Long userId);
+
+    /** 有効な利用者の登録済みの行の鍵の版（起動時の鍵と登録の照合）。無効・削除済みの利用者の登録は、画面から解除できないため見ない。 */
+    @Select("SELECT DISTINCT m.secret_key_version FROM t_user_mfa m JOIN sys_user u ON u.id = m.user_id "
+            + "WHERE m.encrypted_totp_secret IS NOT NULL AND m.enabled_at IS NOT NULL AND m.secret_key_version IS NOT NULL "
+            + "AND m.deleted_flag = 0 AND u.deleted_flag = 0 AND u.status = 1")
     java.util.List<String> selectSecretKeyVersions();
 
     /** 鍵の版の登録済みの行（今の形式だけ。新しい順に {@code limit} 件まで）。 */
-    @Select("SELECT * FROM t_user_mfa WHERE secret_key_version = #{keyVersion} AND encrypted_totp_secret LIKE 'a1:%' "
-            + "AND enabled_at IS NOT NULL AND deleted_flag = 0 ORDER BY id DESC LIMIT #{limit}")
+    @Select("SELECT m.* FROM t_user_mfa m JOIN sys_user u ON u.id = m.user_id WHERE m.secret_key_version = #{keyVersion} "
+            + "AND m.encrypted_totp_secret LIKE 'a1:%' AND m.enabled_at IS NOT NULL AND m.deleted_flag = 0 "
+            + "AND u.deleted_flag = 0 AND u.status = 1 ORDER BY m.id DESC LIMIT #{limit}")
     java.util.List<UserMfa> selectSamplesByKeyVersion(@Param("keyVersion") String keyVersion, @Param("limit") int limit);
 
     /** 使える回復コードの hash の鍵の版。 */
-    @Select("SELECT DISTINCT hash_key_version FROM t_mfa_recovery_code WHERE used_at IS NULL AND revoked_at IS NULL "
-            + "AND hash_key_version IS NOT NULL AND deleted_flag = 0")
+    @Select("SELECT DISTINCT c.hash_key_version FROM t_mfa_recovery_code c JOIN sys_user u ON u.id = c.user_id "
+            + "WHERE c.used_at IS NULL AND c.revoked_at IS NULL AND c.hash_key_version IS NOT NULL AND c.deleted_flag = 0 "
+            + "AND u.deleted_flag = 0 AND u.status = 1")
     java.util.List<String> selectRecoveryCodeKeyVersions();
 
     /** この時間の区切りを使用済みにする。読んだ secret で登録されたままの時だけ（並行する登録し直し・解除の後は 0 行）。 */
@@ -48,7 +61,7 @@ public interface UserMfaMapper extends BaseMapper<UserMfa> {
     /** 登録の途中の secret を本番へ切り替える。読んだ pending のままの時だけ（並行する切替え・作り直しは 0 行）。 */
     @Update("UPDATE t_user_mfa SET encrypted_totp_secret = #{encryptedSecret}, secret_key_version = #{keyVersion}, "
             + "enabled_at = #{enabledAt}, last_used_step = #{step}, enrollment_origin = #{origin}, "
-            + "enrollment_origin_at = #{enabledAt}, pending_totp_secret = NULL, "
+            + "enrollment_origin_at = #{enabledAt}, device_generation = device_generation + 1, pending_totp_secret = NULL, "
             + "pending_key_version = NULL, pending_created_at = NULL, updated_at = CURRENT_TIMESTAMP "
             + "WHERE id = #{id} AND pending_totp_secret = #{pendingSecret} AND deleted_flag = 0")
     int activatePending(@Param("id") Long id,
@@ -72,6 +85,6 @@ public interface UserMfaMapper extends BaseMapper<UserMfa> {
     @Update("UPDATE t_user_mfa SET encrypted_totp_secret = NULL, secret_key_version = NULL, "
             + "enabled_at = NULL, last_used_step = NULL, pending_totp_secret = NULL, pending_key_version = NULL, "
             + "pending_created_at = NULL, enrollment_origin = 'ADMIN_RESET', enrollment_origin_at = #{clearedAt}, "
-            + "updated_at = CURRENT_TIMESTAMP WHERE id = #{id} AND deleted_flag = 0")
+            + "device_generation = device_generation + 1, updated_at = CURRENT_TIMESTAMP WHERE id = #{id} AND deleted_flag = 0")
     int clear(@Param("id") Long id, @Param("clearedAt") java.time.LocalDateTime clearedAt);
 }

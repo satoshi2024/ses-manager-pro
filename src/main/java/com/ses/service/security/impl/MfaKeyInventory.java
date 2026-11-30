@@ -19,7 +19,10 @@ import java.util.List;
 @Component
 public class MfaKeyInventory {
 
-    /** 1行だけが壊れている場合と区別するため、版ごとに数行を復号する（1行でも復号できれば、鍵の値は合っている）。 */
+    /**
+     * 1行だけが壊れている場合と区別するため、版ごとに数行を復号する（1行でも復号できれば、鍵の値は合っている）。1行しか無い版は、破損か鍵の
+     * 取り違えかを区別できないため、他のどの登録も復号できない時だけ止める（ENT-AUTH-E2 P3-2）。
+     */
     private static final int SAMPLES = 20;
 
     private final UserMfaMapper userMfaMapper;
@@ -34,15 +37,30 @@ public class MfaKeyInventory {
     public List<String> problems() {
         List<String> problems = new ArrayList<>();
         try {
+            List<String> wrongKeys = new ArrayList<>();
+            List<String> undecided = new ArrayList<>();
+            boolean opened = false;
             for (String version : userMfaMapper.selectSecretKeyVersions()) {
                 if (!keyMaterial.hasKey(version)) {
                     problems.add("認証アプリの登録の鍵（version " + version + "）が設定にありません。登録した時の鍵を MFA_ENCRYPTION_KEY"
                             + "（v1）か MFA_KEYRING_V2・MFA_KEYRING_V3 に戻してください");
-                } else if (!opensAny(userMfaMapper.selectSamplesByKeyVersion(version, SAMPLES))) {
-                    problems.add("認証アプリの登録の鍵（version " + version + "）の値が、登録した時と違います。secret store の値を、登録した"
-                            + "時の鍵に戻してください");
+                    continue;
+                }
+                List<UserMfa> samples = userMfaMapper.selectSamplesByKeyVersion(version, SAMPLES);
+                if (samples.isEmpty()) {
+                    continue;
+                }
+                if (opensAny(samples)) {
+                    opened = true;
+                } else {
+                    (samples.size() > 1 ? wrongKeys : undecided).add(version);
                 }
             }
+            if (!opened) {
+                wrongKeys.addAll(undecided);
+            }
+            wrongKeys.forEach(version -> problems.add("認証アプリの登録の鍵（version " + version + "）の値が、登録した時と違います。"
+                    + "secret store の値を、登録した時の鍵に戻してください"));
             for (String version : userMfaMapper.selectRecoveryCodeKeyVersions()) {
                 if (!keyMaterial.hasKey(version)) {
                     problems.add("回復コードの鍵（version " + version + "）が設定にありません。登録した時の鍵を MFA_ENCRYPTION_KEY（v1）か "
@@ -65,6 +83,6 @@ public class MfaKeyInventory {
                 log.warn("[MFA] 登録を復号できません: userId={} keyVersion={}", sample.getUserId(), sample.getSecretKeyVersion());
             }
         }
-        return samples.isEmpty();
+        return false;
     }
 }

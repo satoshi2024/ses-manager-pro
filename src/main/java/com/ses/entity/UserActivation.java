@@ -22,6 +22,8 @@ public class UserActivation extends BaseEntity {
     private String codeHash;
     private String hashKeyVersion;
     private Long issuedBy;
+    /** 1: 本番初回の bootstrap の間の発行（使用を冷却に数えない）。 */
+    private Integer bootstrap;
     private LocalDateTime issuedAt;
     private LocalDateTime expiresAt;
     private LocalDateTime closedAt;

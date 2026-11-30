@@ -14,6 +14,7 @@ CREATE TABLE t_user_activation (
   code_hash           CHAR(64) NOT NULL COMMENT '設定コードのHMAC',
   hash_key_version    VARCHAR(64) NOT NULL COMMENT 'HMACの鍵のversion',
   issued_by           BIGINT NOT NULL COMMENT '発行した管理者のsys_user.id',
+  bootstrap           TINYINT NOT NULL DEFAULT 0 COMMENT '1:本番初回のbootstrapの間の発行（使用を冷却に数えない）',
   issued_at           DATETIME NOT NULL COMMENT '発行日時',
   expires_at          DATETIME NOT NULL COMMENT '期限',
   closed_at           DATETIME NULL COMMENT '使用・取消し・期限切れの日時',
@@ -28,14 +29,15 @@ CREATE TABLE t_user_activation (
   CONSTRAINT uk_user_activation_active UNIQUE (tenant_id, user_id, active_purpose),
   CONSTRAINT uk_user_activation_code UNIQUE (code_hash),
   CONSTRAINT fk_user_activation_user FOREIGN KEY (user_id) REFERENCES sys_user(id),
-  INDEX idx_user_activation_expiry (active_purpose, expires_at)
+  INDEX idx_user_activation_expiry (active_purpose, expires_at),
+  INDEX idx_user_activation_closed (closed_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='口座の設定コード';
 
 -- ログイン等の節流（送信元と、送信元×口座）。値は全て鍵付きの hash で、利用者名・IP を持たない。古い行は定期に消す。
 CREATE TABLE t_login_throttle (
   id                BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT 'ID',
   tenant_id         VARCHAR(100) NOT NULL DEFAULT 'default' COMMENT '論理tenant識別子',
-  kind              VARCHAR(20) NOT NULL COMMENT 'LOGIN/ACTIVATION/REAUTH/SECOND_FACTOR/METRICS',
+  kind              VARCHAR(20) NOT NULL COMMENT 'LOGIN/ACTIVATION/REAUTH',
   account_hash      CHAR(64) NOT NULL COMMENT '口座の鍵付きhash（送信元だけの行は固定値）',
   source_hash       CHAR(64) NOT NULL COMMENT '送信元の鍵付きhash',
   window_started_at DATETIME NULL COMMENT '窓の開始',
@@ -43,6 +45,7 @@ CREATE TABLE t_login_throttle (
   blocked_until     DATETIME NULL COMMENT '受け付けない期限',
   touched_at        DATETIME NOT NULL COMMENT '最後に数えた日時（掃除の基準）',
   CONSTRAINT uk_login_throttle_scope UNIQUE (tenant_id, kind, account_hash, source_hash),
+  INDEX idx_login_throttle_account (tenant_id, account_hash),
   INDEX idx_login_throttle_touched (touched_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='ログイン等の節流';
 
@@ -54,6 +57,7 @@ CREATE TABLE t_login_known_source (
   source_hash     CHAR(64) NOT NULL COMMENT '送信元の鍵付きhash',
   last_success_at DATETIME NOT NULL COMMENT '最後にログインに成功した日時',
   CONSTRAINT uk_login_known_source UNIQUE (tenant_id, user_id, source_hash),
+  INDEX idx_login_known_source_at (last_success_at),
   CONSTRAINT fk_login_known_source_user FOREIGN KEY (user_id) REFERENCES sys_user(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='本人がログインに成功した送信元';
 
@@ -67,10 +71,15 @@ CREATE TABLE t_account_security_event (
   reason           VARCHAR(200) NULL COMMENT '理由',
   bootstrap        TINYINT NOT NULL DEFAULT 0 COMMENT '1:本番初回のbootstrapの間の操作（冷却の対象外）',
   occurred_at      DATETIME NOT NULL COMMENT '日時',
-  INDEX idx_account_security_event (tenant_id, user_id, occurred_at)
+  INDEX idx_account_security_event (tenant_id, user_id, occurred_at),
+  INDEX idx_account_security_event_at (occurred_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='口座の安全の記録';
 
 -- 第二要素の確認の長い窓（24時間で20回の誤りで止める。短い窓だけでは、止まらない速さの推測を止められない）。
 ALTER TABLE t_mfa_attempt_guard
   ADD COLUMN long_window_started_at DATETIME NULL COMMENT '長い窓の開始',
   ADD COLUMN long_failed_count INT NOT NULL DEFAULT 0 COMMENT '長い窓の中の失敗回数';
+
+-- 両方の要素を済ませた browser の cookie（DB には置かない）の版。進めると、それまでの cookie は全て効かなくなる。
+ALTER TABLE t_user_mfa
+  ADD COLUMN device_generation INT NOT NULL DEFAULT 0 COMMENT '端末のcookieの版';

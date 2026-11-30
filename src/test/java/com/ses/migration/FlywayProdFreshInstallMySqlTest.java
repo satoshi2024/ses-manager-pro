@@ -605,6 +605,9 @@ class FlywayProdFreshInstallMySqlTest {
                         + "FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name LIKE 'uk\\_%' "
                         + "AND table_name IN ('t_user_activation', 't_login_throttle', 't_login_known_source') "
                         + "GROUP BY index_name ORDER BY index_name"), "V207 の unique");
+        assertEquals(List.of("int|NO|0"), rows(st, "SELECT CONCAT_WS('|', column_type, is_nullable, column_default) "
+                + "FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 't_user_mfa' "
+                + "AND column_name = 'device_generation'"), "V207 の端末の cookie の版");
         assertEquals(List.of("long_failed_count|int|NO|0", "long_window_started_at|datetime|YES|NULL"),
                 rows(st, "SELECT CONCAT_WS('|', column_name, column_type, is_nullable, COALESCE(column_default, 'NULL')) "
                         + "FROM information_schema.columns WHERE table_schema = DATABASE() "

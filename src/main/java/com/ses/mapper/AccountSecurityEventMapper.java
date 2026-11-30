@@ -1,6 +1,7 @@
 package com.ses.mapper;
 
 import com.ses.dto.security.AccountActivityRow;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -27,9 +28,19 @@ public interface AccountSecurityEventMapper {
     int countChangesByOthers(@Param("tenantId") String tenantId, @Param("userId") Long userId,
                              @Param("since") LocalDateTime since, @Param("types") Collection<String> types);
 
+    /** 指定の種類の最後の日時（無ければ null）。 */
+    @Select("SELECT MAX(occurred_at) FROM t_account_security_event WHERE tenant_id = #{tenantId} AND user_id = #{userId} "
+            + "AND event_type = #{eventType}")
+    LocalDateTime selectLatestAt(@Param("tenantId") String tenantId, @Param("userId") Long userId, @Param("eventType") String eventType);
+
     /** 本人の口座を管理者が変えた最近の出来事（新しい順）。 */
     @Select("SELECT event_type AS code, occurred_at FROM t_account_security_event WHERE tenant_id = #{tenantId} "
             + "AND user_id = #{userId} AND occurred_at >= #{since} ORDER BY id DESC LIMIT #{limit}")
     List<AccountActivityRow> selectRecent(@Param("tenantId") String tenantId, @Param("userId") Long userId,
                                           @Param("since") LocalDateTime since, @Param("limit") int limit);
+
+    /** 保存期間を過ぎた行を消す（{@code limit} 件まで。同じ内容は監査に残る）。 */
+    @Delete("DELETE FROM t_account_security_event WHERE id IN (SELECT id FROM (SELECT id FROM t_account_security_event "
+            + "WHERE occurred_at < #{before} ORDER BY occurred_at LIMIT #{limit}) old)")
+    int purge(@Param("before") LocalDateTime before, @Param("limit") int limit);
 }

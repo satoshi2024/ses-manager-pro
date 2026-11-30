@@ -44,6 +44,7 @@ public interface LoginThrottleMapper {
     int releaseAccount(@Param("tenantId") String tenantId, @Param("accountHash") String accountHash);
 
     /** 使われなくなった行を消す（鍵付きの hash と回数だけの行。受け付けない期限も過ぎている）。 */
-    @Delete("DELETE FROM t_login_throttle WHERE touched_at < #{before} AND (blocked_until IS NULL OR blocked_until < #{before})")
-    int purge(@Param("before") LocalDateTime before);
+    @Delete("DELETE FROM t_login_throttle WHERE id IN (SELECT id FROM (SELECT id FROM t_login_throttle WHERE touched_at < #{before} "
+            + "AND (blocked_until IS NULL OR blocked_until < #{before}) ORDER BY touched_at LIMIT #{limit}) old)")
+    int purge(@Param("before") LocalDateTime before, @Param("limit") int limit);
 }

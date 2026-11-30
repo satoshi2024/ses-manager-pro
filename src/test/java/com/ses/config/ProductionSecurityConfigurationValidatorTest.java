@@ -153,6 +153,31 @@ class ProductionSecurityConfigurationValidatorTest {
 
     // ---------------------------------------------------------------- NF07 W-5（§3.1.3）
 
+    /** ENT-AUTH-E2 P3-11: 節流と保存期間の値が範囲に無ければ起動しない。 */
+    @Test
+    void 節流と保存期間の値が安全な範囲に無ければ起動を拒否する() {
+        com.ses.mapper.PermissionGroupMapper permissionGroupMapper = mock(com.ses.mapper.PermissionGroupMapper.class);
+        when(permissionGroupMapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
+        ProductionSecurityConfigurationValidator validator = validProductionValidator(permissionGroupMapper);
+        java.util.List<java.util.function.BiConsumer<LoginThrottleProperties, AccountRecordProperties>> broken = java.util.List.of(
+                (throttle, records) -> throttle.setAccountPerSource(1000000), (throttle, records) -> throttle.setPerSource(1000000),
+                (throttle, records) -> throttle.setPerSource(1), (throttle, records) -> throttle.setPerSourceRestricted(0),
+                (throttle, records) -> throttle.setWindowSeconds(1), (throttle, records) -> throttle.setBlockSeconds(86400),
+                (throttle, records) -> throttle.setKnownSourceDays(3650), (throttle, records) -> records.setRetentionDays(0),
+                (throttle, records) -> records.setRetentionDays(3651));
+        for (java.util.function.BiConsumer<LoginThrottleProperties, AccountRecordProperties> change : broken) {
+            LoginThrottleProperties throttle = new LoginThrottleProperties();
+            AccountRecordProperties records = new AccountRecordProperties();
+            change.accept(throttle, records);
+            validator.setLoginProtection(throttle, records);
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, validator::validate);
+        }
+        AccountRecordProperties longest = new AccountRecordProperties();
+        longest.setRetentionDays(3650);
+        validator.setLoginProtection(new LoginThrottleProperties(), longest);
+        assertDoesNotThrow(validator::validate);
+    }
+
     /** ENT-AUTH-E B17: 登録の鍵が設定に無い・値が違う時は、直し方を出して起動を止める。 */
     @Test
     void MFAの鍵と登録が合わなければ直し方を出して起動を拒否する() {

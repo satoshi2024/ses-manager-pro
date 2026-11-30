@@ -70,6 +70,19 @@ class MfaKeyInventoryTest {
         assertThat(inventory().problems()).singleElement().asString().contains("照合できません");
     }
 
+    /** ENT-AUTH-E2 P3-2: 1行しか無い版の破損では、他の登録が復号できる限り止めない。どの登録も復号できなければ止める。 */
+    @Test
+    void 一行だけの版の破損は他の登録が復号できる限り止めない() {
+        UserMfa broken = enrolled(8L);
+        broken.setUserId(9L);
+        properties.setKeyring(Map.of("v2", "abcdefghabcdefghabcdefghabcdefgh"));
+        when(mapper.selectSecretKeyVersions()).thenReturn(List.of("v1", "v2"));
+        when(mapper.selectSamplesByKeyVersion(eq("v2"), anyInt())).thenReturn(List.of(broken));
+        assertThat(inventory().problems()).isEmpty();
+        when(mapper.selectSecretKeyVersions()).thenReturn(List.of("v2"));
+        assertThat(inventory().problems()).singleElement().asString().contains("version v2", "値が、登録した時と違います");
+    }
+
     /** 本番の部品で登録した行。 */
     private UserMfa enrolled(Long userId) {
         SysUser user = new SysUser();

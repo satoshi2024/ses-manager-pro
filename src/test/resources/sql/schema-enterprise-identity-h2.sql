@@ -76,6 +76,7 @@ CREATE TABLE t_user_mfa (
   pending_created_at TIMESTAMP,
   enrollment_origin VARCHAR(20),
   enrollment_origin_at TIMESTAMP,
+  device_generation INT NOT NULL DEFAULT 0,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   deleted_flag TINYINT NOT NULL DEFAULT 0,

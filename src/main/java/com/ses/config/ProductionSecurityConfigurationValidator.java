@@ -115,6 +115,16 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         this.userExternalIdentityMapper = userExternalIdentityMapper;
     }
 
+    /** 節流と保存期間の範囲。単体の生成（試験等）では未配線で、検査しない。 */
+    private LoginThrottleProperties loginThrottleProperties;
+    private AccountRecordProperties accountRecordProperties;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginProtection(LoginThrottleProperties loginThrottleProperties, AccountRecordProperties accountRecordProperties) {
+        this.loginThrottleProperties = loginThrottleProperties;
+        this.accountRecordProperties = accountRecordProperties;
+    }
+
     /** 鍵と登録の照合（ENT-AUTH-E B17）。単体の生成（試験等）では未配線で、照合しない。 */
     private com.ses.service.security.impl.MfaKeyInventory mfaKeyInventory;
 
@@ -186,6 +196,7 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         }
         validateMfaKeyring(errors);
         validateMfaRanges(errors);
+        validateLoginProtectionRanges(errors);
         if (mfaKeyInventory != null) {
             errors.addAll(mfaKeyInventory.problems());
         }
@@ -401,9 +412,26 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         }
     }
 
+    /** 節流と、口座の安全の記録の保存期間の範囲（緩めすぎて効かない・厳しすぎて全員が止まる値で起動しない。ENT-AUTH-E2 P3-11）。 */
+    private void validateLoginProtectionRanges(List<String> errors) {
+        if (loginThrottleProperties != null) {
+            String prefix = "app.security.login-throttle.";
+            requireRange(errors, prefix + "window-seconds", loginThrottleProperties.getWindowSeconds(), 60, 3600);
+            requireRange(errors, prefix + "block-seconds", loginThrottleProperties.getBlockSeconds(), 60, 3600);
+            requireRange(errors, prefix + "account-per-source", loginThrottleProperties.getAccountPerSource(), 5, 20);
+            requireRange(errors, prefix + "per-source", loginThrottleProperties.getPerSource(), 50, 5000);
+            requireRange(errors, prefix + "per-source-restricted", loginThrottleProperties.getPerSourceRestricted(), 10, 300);
+            requireRange(errors, prefix + "known-source-days", loginThrottleProperties.getKnownSourceDays(), 1, 365);
+        }
+        if (accountRecordProperties != null) {
+            requireRange(errors, "ACCOUNT_RECORD_RETENTION_DAYS", accountRecordProperties.getRetentionDays(),
+                    AccountRecordProperties.MIN_RETENTION_DAYS, AccountRecordProperties.MAX_RETENTION_DAYS);
+        }
+    }
+
     private static void requireRange(List<String> errors, String name, int value, int minimum, int maximum) {
         if (value < minimum || value > maximum) {
-            errors.add("MFAの設定 " + name + " は " + (minimum == maximum ? String.valueOf(minimum)
+            errors.add("設定 " + name + " は " + (minimum == maximum ? String.valueOf(minimum)
                     : minimum + "〜" + maximum) + " にしてください");
         }
     }

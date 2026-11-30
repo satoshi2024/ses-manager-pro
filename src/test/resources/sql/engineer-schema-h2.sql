@@ -3725,6 +3725,7 @@ CREATE TABLE t_user_activation (
   code_hash CHAR(64) NOT NULL,
   hash_key_version VARCHAR(64) NOT NULL,
   issued_by BIGINT NOT NULL,
+  bootstrap TINYINT NOT NULL DEFAULT 0,
   issued_at TIMESTAMP NOT NULL,
   expires_at TIMESTAMP NOT NULL,
   closed_at TIMESTAMP,

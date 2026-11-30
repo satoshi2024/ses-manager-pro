@@ -1,5 +1,6 @@
 package com.ses.mapper;
 
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -30,4 +31,9 @@ public interface LoginKnownSourceMapper {
     /** 資格情報を設定し直した時に、それまでの送信元を忘れる（盗まれた時の送信元を、知っている送信元として残さない）。 */
     @Update("UPDATE t_login_known_source SET last_success_at = #{expired} WHERE tenant_id = #{tenantId} AND user_id = #{userId}")
     int forget(@Param("tenantId") String tenantId, @Param("userId") Long userId, @Param("expired") LocalDateTime expired);
+
+    /** 保存期間を過ぎた行を消す（{@code limit} 件まで）。 */
+    @Delete("DELETE FROM t_login_known_source WHERE id IN (SELECT id FROM (SELECT id FROM t_login_known_source "
+            + "WHERE last_success_at < #{before} ORDER BY last_success_at LIMIT #{limit}) old)")
+    int purge(@Param("before") LocalDateTime before, @Param("limit") int limit);
 }
