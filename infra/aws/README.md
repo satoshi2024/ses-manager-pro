@@ -669,8 +669,11 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
 ### A.2 変更セットで確かめる（作らずに見る）
 
 1. 画面で stack を作る最後の所で「変更セットの作成」を選び、作られる物の一覧が 1 章と合うことを確かめます。
-2. わざと誤った組合せ（例: `Phase` が `Bootstrap` で `SchedulerEnabled` が `true`、別の VPC の subnet、ALB と違う AZ の app の subnet）を書き、
-   作る前に日本語の理由で拒まれることを確かめます。
+2. わざと誤った組合せ（例: `Phase` が `Bootstrap` で `SchedulerEnabled` が `true`、別の VPC の subnet）を書き、作る前に日本語の理由で
+   拒まれることを確かめます。
+3. 次の違反は、template の静的な検査では確かめられない書き方（規則の中で subnet の AZ を読む）を使っているため、**必ず 1 つずつ** 試します（B28）。
+   10-data で、同じ AZ の 2 つの subnet（`AppSubnetA`・`AppSubnetB`、`DbSubnetA`・`DbSubnetB`）。30-app で、同じ AZ の 2 つの subnet（ALB、app）と、
+   ALB に無い AZ の app の subnet。どれも、作る前に拒まれます。
 
 ### A.3 作って確かめる
 
@@ -747,3 +750,4 @@ template は静的に検査してありますが、次の点は実際の AWS で
 | B25 | 自動で作る規則を変える更新が取り消された時に、秘密の値がもう一度作られ、元の値の版が label 無しで残る（A.3 の 8） | 5 章の戻し方を直す（製品の提供元へ知らせる） |
 | B26 | `DesiredCount` が 0 の間、ALB の `HealthyHostCount` が「データ無し」になる（A16） | A16 が「アラーム」に入ったままになり、次の起動の失敗で新しく届かない（A09・A27 で分かる） |
 | B27 | 2 章の権限だけで、鍵（Parameter Store）を作り・更新し・消せる | 足りない権限を 2 章に足す（製品の提供元へ知らせる） |
+| B28 | `validate-template` が全ての template を受け付け、subnet の AZ の規則（A.2 の 3）が違反の入力を作る前に拒む | 作成が途中で失敗する。製品の提供元へ知らせる |

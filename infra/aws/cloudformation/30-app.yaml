@@ -5,6 +5,13 @@ Description: '(4/4) app（ECS）・入口（ALB・WAF）・log・警報と、DB 
 # parameter の組合せの誤りは、下の Rules が作成・更新の前に拒む。
 
 Metadata:
+  # 検査の道具（cfn-lint 1.60.1）は、Rules の Fn::Equals の中の Fn::ValueOf（AWS の文書で認められた書き方）を、Fn::Not・Fn::Or の引数の誤り
+  # （E8005・E8006）と数えるため、その番号だけを外す。外した検査は、製品の試験が同じ内容を確かめている。AWS の動きには関係しない
+  cfn-lint:
+    config:
+      ignore_checks:
+        - E8005
+        - E8006
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label:
@@ -758,6 +765,13 @@ Conditions:
   HasAcceptedMfaAcr: !Not [!Equals [!Ref OidcAcceptedMfaAcr, '']]
   UseMail: !Equals [!Ref MailEnabled, 'true']
   UseFreee: !Equals [!Ref FreeeEnabled, 'true']
+  # 範囲が空の時は、入口を開けない
+  OpenToBootstrap: !And
+    - !Condition Bootstrap
+    - !Not [!Equals [!Ref BootstrapClientCidr, '']]
+  OpenToClients: !And
+    - !Condition Steady
+    - !Not [!Equals [!Ref ClientCidr, '']]
   UseClientCidr2: !And
     - !Condition Steady
     - !Not [!Equals [!Ref ClientCidr2, '']]
@@ -787,6 +801,7 @@ Conditions:
     - !Equals [!Ref SmtpPort, !Ref ClamavProxyPort]
   AddClamavProxyEgress: !And
     - !Condition HasClamavProxy
+    - !Not [!Equals [!Ref ClamavProxyPort, '']]
     - !Not [!Equals [!Ref ClamavProxyPort, '443']]
     - !Not [!Condition SameMailAndProxyPort]
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
@@ -877,16 +892,38 @@ Resources:
       VpcId: !Ref VpcId
       # 443 と、https への転送だけを行う 80。外からの入口はここだけ。初回の準備の間は、作業する端末の範囲からだけ開ける
       SecurityGroupIngress:
-        - IpProtocol: tcp
-          FromPort: 443
-          ToPort: 443
-          CidrIp: !If [Bootstrap, !Ref BootstrapClientCidr, !Ref ClientCidr]
-          Description: HTTPS
-        - IpProtocol: tcp
-          FromPort: 80
-          ToPort: 80
-          CidrIp: !If [Bootstrap, !Ref BootstrapClientCidr, !Ref ClientCidr]
-          Description: HTTP (redirect only)
+        - !If
+          - OpenToBootstrap
+          - IpProtocol: tcp
+            FromPort: 443
+            ToPort: 443
+            CidrIp: !Ref BootstrapClientCidr
+            Description: HTTPS
+          - !Ref AWS::NoValue
+        - !If
+          - OpenToBootstrap
+          - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            CidrIp: !Ref BootstrapClientCidr
+            Description: HTTP (redirect only)
+          - !Ref AWS::NoValue
+        - !If
+          - OpenToClients
+          - IpProtocol: tcp
+            FromPort: 443
+            ToPort: 443
+            CidrIp: !Ref ClientCidr
+            Description: HTTPS
+          - !Ref AWS::NoValue
+        - !If
+          - OpenToClients
+          - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            CidrIp: !Ref ClientCidr
+            Description: HTTP (redirect only)
+          - !Ref AWS::NoValue
         - !If
           - UseClientCidr2
           - IpProtocol: tcp

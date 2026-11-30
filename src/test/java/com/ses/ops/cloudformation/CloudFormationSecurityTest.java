@@ -339,6 +339,10 @@ class CloudFormationSecurityTest {
         Map<String, Object> defaultApp = CfnFixtures.app(steady()).properties("AppSecurityGroup");
         assertThat(asList(defaultApp.get("SecurityGroupEgress"))).extracting(rule -> String.valueOf(asMap(rule).get("FromPort")))
                 .containsExactly("443", "3306", "2049");
+        // 範囲が空なら（規則の検査をすり抜けても）、入口は開かない
+        for (Map<String, String> empty : List.of(with(bootstrap(), "BootstrapClientCidr", ""), with(steady(), "ClientCidr", ""))) {
+            assertThat(asList(CfnFixtures.app(empty).properties("AlbSecurityGroup").get("SecurityGroupIngress"))).isEmpty();
+        }
         // 初回の準備の間は、Steady 用の範囲や計測の送信元に何が書いてあっても、作業する端末からしか入れない
         assertThat(asList(CfnFixtures.app(with(bootstrap(), "ClientCidr", "0.0.0.0/0", "ClientCidr2", "10.0.0.0/8", "ClientCidr3", "192.0.2.0/24",
                 "MetricsScraperCidr", "198.51.100.8/32")).properties("AlbSecurityGroup").get("SecurityGroupIngress")))
