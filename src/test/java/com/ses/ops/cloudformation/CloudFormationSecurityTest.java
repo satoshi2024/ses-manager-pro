@@ -633,7 +633,7 @@ class CloudFormationSecurityTest {
         // 同じ data を指す 2 つの 30-app は、stack の名前が違っても鍵の名前が同じになる。別の data なら違う
         CfnStack first = CfnFixtures.app(steady());
         assertThat(first.properties("AppStackLockParameter")).containsEntry("Name", "/ses-prod-data/app-stack").containsEntry("Value", "ses-prod-app");
-        CfnStack second = new CfnStack(template, "another-app", steady(), CfnFixtures.imports());
+        CfnStack second = new CfnStack(template, "another-app", steady(), CfnFixtures.imports(steady()));
         assertThat(second.properties("AppStackLockParameter").get("Name")).isEqualTo(first.properties("AppStackLockParameter").get("Name"));
         // 鍵の名前の 1 つ目の区切りは aws・ssm で始められない（AWS の決まり）。10-data の名前で先に拒む
         for (String name : List.of("aws-prod-data", "AWSdata", "ssm-data", "Ssm1")) {

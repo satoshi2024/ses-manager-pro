@@ -15,6 +15,7 @@ public final class CfnFixtures {
 
     public static final String NETWORK = "ses-prod-network";
     public static final String DATA = "ses-prod-data";
+    public static final String JOURNAL = "ses-prod-journal";
     public static final String REGISTRY = "ses-prod-registry";
     public static final String APP = "ses-prod-app";
 
@@ -42,6 +43,13 @@ public final class CfnFixtures {
         return withSubnets(new CfnStack(CfnTemplate.load("10-data"), DATA, parameters, Map.of()));
     }
 
+    /** 保全の記録の DB（使う時だけ作る stack）。 */
+    public static CfnStack journal(Map<String, String> overrides) {
+        Map<String, String> parameters = new LinkedHashMap<>(Map.of("VpcId", VPC, "DbSubnetA", DB_A, "DbSubnetB", DB_B));
+        parameters.putAll(overrides);
+        return withSubnets(new CfnStack(CfnTemplate.load("15-hold-journal"), JOURNAL, parameters, Map.of()));
+    }
+
     static CfnStack registry() {
         return new CfnStack(CfnTemplate.load("20-registry"), REGISTRY, Map.of(), Map.of());
     }
@@ -65,13 +73,51 @@ public final class CfnFixtures {
     }
 
     public static CfnStack app(Map<String, String> parameters) {
-        return withSubnets(new CfnStack(CfnTemplate.load("30-app"), APP, parameters, imports()));
+        return withSubnets(new CfnStack(CfnTemplate.load("30-app"), APP, parameters, imports(parameters)));
     }
 
-    static Map<String, Object> imports() {
-        Map<String, Object> imports = new LinkedHashMap<>(data(Map.of()).exports());
+    /** 30-app の parameter に合わせて有効にした 10-data。使わない機能の出力は無い（既定の 30-app が読めば、展開に失敗する）。 */
+    public static CfnStack dataFor(Map<String, String> parameters) {
+        Map<String, String> options = new LinkedHashMap<>();
+        copy(parameters, "EnableDataImport", options, "EnableDataImport");
+        copy(parameters, "EnablePartnerInbound", options, "EnablePartnerIntegration");
+        copy(parameters, "EnablePartnerOutbound", options, "EnablePartnerIntegration");
+        copy(parameters, "EnableOperationsTask", options, "EnableOperationsTask");
+        return data(options);
+    }
+
+    private static void copy(Map<String, String> from, String name, Map<String, String> to, String target) {
+        if ("true".equals(from.get(name))) {
+            to.put(target, "true");
+        }
+    }
+
+    static Map<String, Object> imports(Map<String, String> parameters) {
+        Map<String, Object> imports = new LinkedHashMap<>(dataFor(parameters).exports());
         imports.putAll(registry().exports());
+        if (!parameters.getOrDefault("HoldJournalStackName", "").isEmpty()) {
+            imports.putAll(journal(Map.of()).exports());
+        }
         return imports;
+    }
+
+    /** 追加の機能の組（名前 → 30-app に足す parameter）。 */
+    public static final String[] DATA_IMPORT = {"EnableDataImport", "true"};
+    public static final String[] PARTNER_INBOUND = {"EnablePartnerInbound", "true", "PartnerCidr", "203.0.113.64/28", "PartnerCidr2",
+            "198.51.100.32/28", "PartnerInboundProviders", "partner-a,partner-b"};
+    public static final String[] PARTNER_OUTBOUND = {"EnablePartnerOutbound", "true", "PartnerDestinations",
+            "api.partner.example.com:443,hook.example.com:443", "PartnerTruststoreFile", "/app/integration-trust/partners.p12"};
+    public static final String[] HOLD_JOURNAL = {"HoldJournalStackName", JOURNAL};
+    public static final String[] ADMIN_TASK = {"EnableDatabaseAdminTask", "true"};
+    public static final String[] OPERATIONS_TASK = {"EnableOperationsTask", "true"};
+
+    /** 追加の機能を全て使う組。 */
+    public static Map<String, String> everything(Map<String, String> parameters) {
+        Map<String, String> result = parameters;
+        for (String[] pairs : java.util.List.of(DATA_IMPORT, PARTNER_INBOUND, PARTNER_OUTBOUND, HOLD_JOURNAL, ADMIN_TASK, OPERATIONS_TASK)) {
+            result = with(result, pairs);
+        }
+        return result;
     }
 
     static String inHours(int hours) {
@@ -82,7 +128,7 @@ public final class CfnFixtures {
         return "sha256:" + String.valueOf(hex).repeat(64);
     }
 
-    static Map<String, String> with(Map<String, String> parameters, String... pairs) {
+    public static Map<String, String> with(Map<String, String> parameters, String... pairs) {
         Map<String, String> result = new LinkedHashMap<>(parameters);
         for (int i = 0; i < pairs.length; i += 2) {
             result.put(pairs[i], pairs[i + 1]);

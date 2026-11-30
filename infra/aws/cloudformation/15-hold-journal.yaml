@@ -11,6 +11,12 @@ Description: '(任意) 個人情報の保全の記録の DB。画面「機能の
 # 作り直しと削除を CloudFormation が拒む。
 
 Metadata:
+  # 検査の道具（cfn-lint 1.60.1）は、Rules の Fn::Equals の中の Fn::ValueOf（AWS の文書で認められた書き方）を、Fn::Not の引数の誤り（E8005）と
+  # 数えるため、その番号だけを外す。外した検査は、製品の試験が同じ内容を確かめている。AWS の動きには関係しない
+  cfn-lint:
+    config:
+      ignore_checks:
+        - E8005
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label:

@@ -396,7 +396,7 @@ public final class CfnStack {
         return switch (template.type(logicalId) + "." + attribute) {
             case "AWS::RDS::DBInstance.Endpoint.Address" -> id + ".abcdefghijkl." + REGION + ".rds.amazonaws.com";
             case "AWS::RDS::DBInstance.MasterUserSecret.SecretArn" ->
-                    "arn:aws:secretsmanager:" + REGION + ":" + ACCOUNT + ":secret:rds!db-00000000-Ab12Cd";
+                    "arn:aws:secretsmanager:" + REGION + ":" + ACCOUNT + ":secret:rds!db-" + String.format("%08x", stackName.hashCode()) + "-Ab12Cd";
             case "AWS::IAM::Role.Arn" -> "arn:aws:iam::" + ACCOUNT + ":role/" + id;
             case "AWS::KMS::Key.Arn" -> "arn:aws:kms:" + REGION + ":" + ACCOUNT + ":key/" + id;
             case "AWS::EFS::FileSystem.Arn" -> "arn:aws:elasticfilesystem:" + REGION + ":" + ACCOUNT + ":file-system/" + id;

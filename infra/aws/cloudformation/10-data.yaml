@@ -282,6 +282,7 @@ Conditions:
   HasIntegrationTrustWriter: !And
     - !Condition UsePartnerIntegration
     - !Not [!Equals [!Ref IntegrationTrustWriterRoleArn, '']]
+    - !Not [!Equals [!Ref IntegrationTrustWriterSecurityGroupId, '']]
   # 同じ許可を 2 回書くと EC2 が拒むため、信頼文書を書く端末と同じ security group の時は足さない
   AddIntegrationTrustWriterIngress: !And
     - !Condition HasIntegrationTrustWriter
@@ -590,6 +591,12 @@ Resources:
   FileSystemFromIntegrationTrustWriter:
     Type: AWS::EC2::SecurityGroupIngress
     Condition: AddIntegrationTrustWriterIngress
+    Metadata:
+      # IntegrationTrustWriterSecurityGroupId の既定は空だが、空の時はこの resource を作らない（検査の道具は、既定の値の形だけを見る）
+      cfn-lint:
+        config:
+          ignore_checks:
+            - W1030
     Properties:
       GroupId: !GetAtt FileSystemSecurityGroup.GroupId
       IpProtocol: tcp

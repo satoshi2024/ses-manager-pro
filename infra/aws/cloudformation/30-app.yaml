@@ -842,6 +842,7 @@ Conditions:
     - !Equals [!Ref PartnerCidr3, !Ref MetricsScraperCidr]
   AddPartnerIngress: !And
     - !Condition UsePartnerInbound
+    - !Not [!Equals [!Ref PartnerCidr, '']]
     - !Not [!Condition PartnerCidrIsOpen]
   AddPartnerIngress2: !And
     - !Condition UsePartnerCidr2
