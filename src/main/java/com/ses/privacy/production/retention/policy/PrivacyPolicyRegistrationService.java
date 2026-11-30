@@ -13,9 +13,6 @@ import com.ses.privacy.foundation.PolicyRegistrationRejectedException;
 import com.ses.privacy.foundation.PolicyRegistrationVerifier;
 import com.ses.privacy.foundation.VerifiedPolicyRegistration;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalProperties;
-import com.ses.privacy.production.PrivacyApprovalSource;
-import com.ses.privacy.production.PrivacyDecisionBinding;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.ConcurrencyFailureException;
@@ -24,7 +21,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.time.Clock;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -36,22 +32,19 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * NF07 policy の登録と有効化（NF07-REG、W-2。production-bridge-phased-plan.md §4）。実装は署名前に入れるが、開放は D-01・D-02・
- * D-03 の署名と trust anchor の登録の後。
+ * NF07 policy の登録と有効化（NF07-REG、W-2。production-bridge-phased-plan.md §4）。登録者と別の privacy-admin だけが有効にできる
+ * （業務の中の二人の確認。機能の開閉とは別で、緩めない）。
  *
  * <p>開放の gate（{@link #isOpen()}。要求ごとに評価する）: 次の全てが揃うまで、登録・有効化の入口は存在しない URL と同じ404を返す。
  * <ul>
- *   <li>D-01（正式 Privacy Owner）・D-02（保持期間・起算 trigger・法的根拠）・D-03（署名鍵）の決定ID が、署名日・失効・
- *       placeholder・重複を含めて有効（{@link PrivacyDecisionBinding#evaluateStandalone}）。</li>
  *   <li>verifier がある（{@code ProductionPrivacyComponents.policyRegistrationVerifier} は prod profile でしか生成できない）。</li>
  *   <li>trust anchor が1件以上登録され、そのうち1件以上が、verifier と同じ clock の時刻に有効期間内で、授権 tenant
  *       （{@code OIDC_TENANT_ID}、未設定なら {@code default}）を範囲に含み、失効 provider がその失効状態を ACTIVE と答える
- *       （{@link PolicyRegistrationVerifier#trustReady(String)}。trust 文書（D-03 = AWS KMS の adapter）を設定するまでは
+ *       （{@link PolicyRegistrationVerifier#trustReady(String)}。trust 文書（AWS KMS の adapter）を設定するまでは
  *       registry が空・失効 provider が常に UNKNOWN のため開かない）。</li>
  *   <li>trust 文書の構造に不足が無い（{@code PrivacyTrustStructureState}。KMS の trust を設定した prod の起動時に flag と関係なく
  *       検査した結果。不足は起動を止めず、この入口だけを閉じる。feature-enablement-console design §8.5 の 4。FE-C04）。</li>
  * </ul>
- * 決定は承認の値の源（{@link PrivacyApprovalSource}）から呼出しごとに読む（署名の差替えは次の呼出しから効く）。
  *
  * <p>状態の遷移（{@code m_retention_policy.status}）:
  * <ol>
@@ -90,7 +83,6 @@ public class PrivacyPolicyRegistrationService {
     static final String REASON_VERIFIER = "verifier";
     static final String REASON_TRUST = "trust";
     static final String REASON_TRUST_STRUCTURE = "trustStructure";
-    static final String REASON_SIGN_OFFS = "subgateSignOffs";
     /** canonical bytes の上限（64KB）の base64 の長さ。 */
     static final int MAX_ENVELOPE_BASE64 = 87_384;
     /** 署名の上限（1024 byte）の base64 の長さ。 */
@@ -102,9 +94,7 @@ public class PrivacyPolicyRegistrationService {
 
     private final PrivacyAccessGuard accessGuard;
     private final OidcSecurityProperties oidcProperties;
-    private final PrivacyApprovalSource approvalSource;
     private final BooleanSupplier trustStructureSound;
-    private final BooleanSupplier subgateSignOffsValid;
     private final PolicyRegistrationVerifier verifier;
     private final RetentionPolicyMapper policyMapper;
     private final PiiDataElementMapper dataElementMapper;
@@ -113,32 +103,15 @@ public class PrivacyPolicyRegistrationService {
     private final Clock clock;
     private final Supplier<Actor> actorSource;
 
-    /** property の源で包み、trust 文書の構造は不足なしとして扱う（既存の試験のため）。 */
+    /** @param trustStructureSound trust 文書の構造に不足が無いか（判定できなければ false を返すこと） */
     PrivacyPolicyRegistrationService(PrivacyAccessGuard accessGuard, OidcSecurityProperties oidcProperties,
-                                     PrivacyApprovalProperties approvalProperties, PolicyRegistrationVerifier verifier,
+                                     PolicyRegistrationVerifier verifier,
                                      RetentionPolicyMapper policyMapper, PiiDataElementMapper dataElementMapper,
                                      PrivacyPolicyAudit audit, TransactionTemplate transaction, Clock clock,
-                                     Supplier<Actor> actorSource) {
-        this(accessGuard, oidcProperties, PrivacyApprovalSource.properties(approvalProperties, null), verifier,
-                policyMapper, dataElementMapper, audit, transaction, clock, actorSource, () -> true, () -> true);
-    }
-
-    /**
-     * @param trustStructureSound  trust 文書の構造に不足が無いか（判定できなければ false を返すこと）
-     * @param subgateSignOffsValid 副入口 REG の署名（D-01・D-02・D-03）が確認済みで有効か（DB の開放状態で管理する間。判定できなければ
-     *                             false を返すこと。review rb-fe-c P2-1）
-     */
-    PrivacyPolicyRegistrationService(PrivacyAccessGuard accessGuard, OidcSecurityProperties oidcProperties,
-                                     PrivacyApprovalSource approvalSource, PolicyRegistrationVerifier verifier,
-                                     RetentionPolicyMapper policyMapper, PiiDataElementMapper dataElementMapper,
-                                     PrivacyPolicyAudit audit, TransactionTemplate transaction, Clock clock,
-                                     Supplier<Actor> actorSource, BooleanSupplier trustStructureSound,
-                                     BooleanSupplier subgateSignOffsValid) {
+                                     Supplier<Actor> actorSource, BooleanSupplier trustStructureSound) {
         this.accessGuard = Objects.requireNonNull(accessGuard, "accessGuard");
         this.oidcProperties = oidcProperties;
-        this.approvalSource = approvalSource;
         this.trustStructureSound = trustStructureSound == null ? () -> false : trustStructureSound;
-        this.subgateSignOffsValid = subgateSignOffsValid == null ? () -> false : subgateSignOffsValid;
         this.verifier = verifier;
         this.policyMapper = Objects.requireNonNull(policyMapper, "policyMapper");
         this.dataElementMapper = Objects.requireNonNull(dataElementMapper, "dataElementMapper");
@@ -148,7 +121,7 @@ public class PrivacyPolicyRegistrationService {
         this.actorSource = actorSource == null ? Actor::fromSecurityContext : actorSource;
     }
 
-    /** 登録・有効化の入口が開いているか（D-01・D-02・D-03・verifier・trust）。判定できなければ false。 */
+    /** 登録・有効化の入口が開いているか（trust の構造・verifier・trust）。判定できなければ false。 */
     public boolean isOpen() {
         try {
             return readiness().ready();
@@ -157,38 +130,19 @@ public class PrivacyPolicyRegistrationService {
         }
     }
 
-    /** 開放の前提の評価（欠けている前提の固定 code。決定ID・設定値は含めない）。 */
+    /** 開放の前提の評価（欠けている前提の固定 code。設定値は含めない）。 */
     public Readiness readiness() {
         List<String> missing = new ArrayList<>();
-        LocalDate today = PrivacyDecisionBinding.businessDate(clock);
-        PrivacyApprovalSource values = approvalSource == null ? null : approvalSource.resolve();
-        for (PrivacyDecisionBinding.Decision decision : List.of(PrivacyDecisionBinding.Decision.D01,
-                PrivacyDecisionBinding.Decision.D02, PrivacyDecisionBinding.Decision.D03)) {
-            if (!PrivacyDecisionBinding.evaluateStandalone(values, decision, today).valid()) {
-                missing.add(decision.key());
-            }
-        }
         if (!structureSound()) {
             missing.add(REASON_TRUST_STRUCTURE);
-        }
-        if (!signOffsValid()) {
-            missing.add(REASON_SIGN_OFFS);
         }
         if (verifier == null) {
             missing.add(REASON_VERIFIER);
         } else if (missing.isEmpty() && !trustReady()) {
-            // trust の判定は失効 provider に照会し得るため、決定が揃ってからだけ行う
+            // trust の判定は失効 provider に照会し得るため、ほかの前提が揃ってからだけ行う
             missing.add(REASON_TRUST);
         }
         return new Readiness(missing.isEmpty(), List.copyOf(missing));
-    }
-
-    private boolean signOffsValid() {
-        try {
-            return subgateSignOffsValid.getAsBoolean();
-        } catch (RuntimeException e) {
-            return false;
-        }
     }
 
     private boolean structureSound() {
@@ -471,7 +425,7 @@ public class PrivacyPolicyRegistrationService {
      * 対象の envelope が current より後に署名されたこと（発行日時の比較。同じ時刻も拒否する）。revision の文字列は順序を持たない
      * ため比較しない。current の envelope は復号だけを行い、trust（鍵の失効・rotation）は見ない（置き換えを止めないため）。
      * 古い revision へ戻す有効化は409（RB-NF07-REG review P3-6。戻すなら内容を新しい revision として署名し直して登録する。
-     * D-02 owner が別の運用を望む場合は再検討する）。current を復号できなければ行の食い違いとして拒否する。
+     * 保存期間の責任者が別の運用を望む場合は再検討する）。current を復号できなければ行の食い違いとして拒否する。
      */
     private void requireSignedAfterCurrent(String tenantId, RetentionPolicy current, VerifiedPolicyRegistration verified) {
         RetentionPolicy currentRow = policyMapper.selectOne(new LambdaQueryWrapper<RetentionPolicy>()
@@ -582,8 +536,7 @@ public class PrivacyPolicyRegistrationService {
 
     private void requireOpen() {
         if (!isOpen()) {
-            // 開放の前（D-01・D-02・D-03 の署名前・placeholder・失効、trust anchor 未登録・失効状態を確認できない、prod 以外）は
-            // 入口が無いのと同じ404
+            // 開放の前（trust 文書の構造の不足、trust anchor 未登録・失効状態を確認できない、prod 以外）は入口が無いのと同じ404
             throw new PrivacyAccessGuard.PrivacyEntryNotFoundException();
         }
     }
@@ -654,7 +607,7 @@ public class PrivacyPolicyRegistrationService {
      * 開放の前提の評価結果。
      *
      * @param ready   全て揃っているか
-     * @param missing 欠けている前提の固定 code（{@code d01} / {@code d02} / {@code d03} / {@code verifier} / {@code trust}）
+     * @param missing 欠けている前提の固定 code（{@code trustStructure} / {@code verifier} / {@code trust}）
      */
     public record Readiness(boolean ready, List<String> missing) {
         public Readiness {

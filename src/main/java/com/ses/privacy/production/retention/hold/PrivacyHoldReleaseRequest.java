@@ -4,7 +4,7 @@ package com.ses.privacy.production.retention.hold;
  * hold 解除の要求（{@code POST /api/privacy/holds/{holdId}/release}、NF07-REL）。
  *
  * <p>{@code binding} は発行者・承認者が署名した束縛（sf-w2-protocol.md §11.1）をそのまま提示したもの、{@code issuer}・
- * {@code approver} は署名付き authority claim。署名は system の外（D-03 で決める方式）で行い、ここには署名済みの値だけを
+ * {@code approver} は署名付き authority claim。署名は system の外（KMS）で行い、ここには署名済みの値だけを
  * 渡す。理由本文は保存せず、理由コード・ticket・理由本文の hash だけを束縛と照合する。subject 参照・partition は要求本文だけで受け取る（URL に入れない）。
  *
  * @param reasonCode 理由コード（英大文字・数字・下線）

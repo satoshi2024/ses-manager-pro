@@ -76,6 +76,8 @@ function Pass([string]$name, $td, [string]$mode = 'Actual', [string]$purpose = '
   $r = Invoke-Validator $td $mode $purpose
   if ($r.Exit -ne 0) { $script:Failed.Add("$name`: expected PASS, exit $($r.Exit)`n$($r.Output)") }
 }
+# The change blocks are not closures: a closure runs in a dynamic module and does not see the functions of this script when the script
+# itself does not run in the global scope (pwsh -Command ./this.ps1). A loop variable must not be named like a parameter of Refuse.
 function Refuse([string]$name, [string]$message, [scriptblock]$change, [string]$mode = 'Actual', [string]$purpose = 'Application', [string]$appRole = $AppRole) {
   if ($Filter -and $name -notlike "*$Filter*") { return }
   $script:Count++
@@ -115,7 +117,7 @@ try {
   Refuse 'task cpu and memory' 'task cpu 2048 needs' { param($td) $td.cpu = '2048' }
   Refuse 'task role' 'taskRoleArn must not be set' { param($td) Set-Prop $td 'taskRoleArn' 'arn:aws:iam::123456789012:role/x' }
   Refuse 'execution role missing' 'executionRoleArn is required' { param($td) $null = $td.PSObject.Properties.Remove('executionRoleArn') }
-  Refuse 'execution role of the app' 'must not be the execution role of the app' { param($td) $td.executionRoleArn = $AppRole }.GetNewClosure()
+  Refuse 'execution role of the app' 'must not be the execution role of the app' { param($td) $td.executionRoleArn = $AppRole }
   Refuse 'execution role of the app, other account or path' 'must not be the execution role of the app' { param($td) $td.executionRoleArn = 'arn:aws:iam::210987654321:role/path/ses-app-execution' }
   Refuse 'app execution role not given' '-AppExecutionRoleArn' { param($td) } 'Actual' 'Application' 'none'
   Refuse 'app execution role in the template' 'must not be the execution role of the app' { param($td) $td.executionRoleArn = 'arn:aws:iam::ACCOUNT_ID:role/ecsTaskExecutionRole' } 'Template'
@@ -143,35 +145,35 @@ try {
 
   # ---- negative: command (help only, in the definition) and the examples of the template
   foreach ($words in @((@('migrate', '--mode=fresh') + $Expect), (@('verify', '--mode=upgrade') + $Expect), @('unknown'), @('help', 'extra'), @('help ', ''), @('-Dx=y', 'help'))) {
-    Refuse "command $($words -join '_')" 'command must be help' { param($td) Set-Command $td $words }.GetNewClosure()
+    Refuse "command $($words -join '_')" 'command must be help' { param($td) Set-Command $td $words }
   }
   Refuse 'no command' 'command must be help' { param($td) $null = (App $td).PSObject.Properties.Remove('command') }
-  Refuse 'journal command' 'command must be help' { param($td) Set-Command $td (@('journal', 'verify', '--mode=upgrade') + $JournalExpect) }.GetNewClosure() 'Actual' 'Journal'
-  Refuse 'template command' 'command must be help' { param($td) Set-Command $td (@('migrate', '--mode=fresh') + $Expect) }.GetNewClosure() 'Template'
+  Refuse 'journal command' 'command must be help' { param($td) Set-Command $td (@('journal', 'verify', '--mode=upgrade') + $JournalExpect) } 'Actual' 'Journal'
+  Refuse 'template command' 'command must be help' { param($td) Set-Command $td (@('migrate', '--mode=fresh') + $Expect) } 'Template'
   foreach ($words in @(@('unknown'), @('migrate'), @('migrate', '--mode=fresh'), (@('migrate', '--mode=auto') + $Expect), (@('migrate', '--mode=fresh', '--skip-verify=true') + $Expect),
       (@('migrate', '--mode=upgrade') + $Expect), (@('migrate', '--mode=fresh', '--from-version=203') + $Expect), @('migrate --mode=fresh'), @('-Dx=y', 'help'),
       (@('migrate', '--mode=fresh') + $Expect + @('--mode=fresh')), (@('migrate', '--mode=fresh') + $Expect + @('extra')), @('migrate', '--mode=fresh', '--expect-schema=ses_manager_db'),
       (@('journal', 'migrate', '--mode=fresh') + @($JournalExpect | Where-Object { $_ -notlike '--app-db-host=*' })))) {
-    Refuse "example $($words -join '_')" 'a command example' { param($td) $td._commandExamples = @(, $words) }.GetNewClosure() 'Template'
+    Refuse "example $($words -join '_')" 'a command example' { param($td) $td._commandExamples = @(, $words) } 'Template'
   }
   Refuse 'no example' 'the template needs _commandExamples' { param($td) $td._commandExamples = @() } 'Template'
 
   # ---- negative: environment and secrets
-  foreach ($name in @('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LOADER_PATH', 'SPRING_PROFILES_ACTIVE', 'FLYWAY_LOCATIONS', 'FLYWAY_PASSWORD', 'ADMIN_INITIAL_PASSWORD', 'DB_PASSWORD', 'TZ', 'EXPECTED_DB_HOST', 'EXPECTED_SCHEMA')) {
-    Refuse "environment $name" "environment $name is not used" { param($td) Remove-Secret $td $name; Set-Env $td $name 'x' }.GetNewClosure()
+  foreach ($key in @('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', 'LOADER_PATH', 'SPRING_PROFILES_ACTIVE', 'FLYWAY_LOCATIONS', 'FLYWAY_PASSWORD', 'ADMIN_INITIAL_PASSWORD', 'DB_PASSWORD', 'TZ', 'EXPECTED_DB_HOST', 'EXPECTED_SCHEMA')) {
+    Refuse "environment $key" "environment $key is not used" { param($td) Remove-Secret $td $key; Set-Env $td $key 'x' }
   }
-  foreach ($name in @('DB_PASSWORD', 'MFA_ENCRYPTION_KEY', 'OIDC_CLIENT_SECRET', 'SPRING_DATASOURCE_PASSWORD')) {
-    Refuse "secret $name" "secret $name must not be given" { param($td) Add-Secret $td $name }.GetNewClosure()
+  foreach ($key in @('DB_PASSWORD', 'MFA_ENCRYPTION_KEY', 'OIDC_CLIENT_SECRET', 'SPRING_DATASOURCE_PASSWORD')) {
+    Refuse "secret $key" "secret $key must not be given" { param($td) Add-Secret $td $key }
   }
-  foreach ($name in @('ADMIN_INITIAL_PASSWORD', 'FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH', 'APP_DB_PASSWORD')) {
-    Refuse "journal secret $name" "secret $name must not be given" { param($td) Add-Secret $td $name }.GetNewClosure() 'Actual' 'Journal'
+  foreach ($key in @('ADMIN_INITIAL_PASSWORD', 'FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH', 'APP_DB_PASSWORD')) {
+    Refuse "journal secret $key" "secret $key must not be given" { param($td) Add-Secret $td $key } 'Actual' 'Journal'
   }
   Refuse 'both forms of the initial password' 'not both' { param($td) Add-Secret $td 'FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH' }
   Refuse 'secret ARN' 'must be the ARN' { param($td) @((App $td).secrets)[0].valueFrom = 'plain-value' }
   Refuse 'secret twice' 'appears twice' { param($td) Add-Secret $td 'FLYWAY_USER' }
   Refuse 'environment FLYWAY_URL missing' 'environment FLYWAY_URL is required' { param($td) Remove-Env $td 'FLYWAY_URL' }
-  foreach ($name in @('FLYWAY_USER', 'FLYWAY_PASSWORD')) {
-    Refuse "secret $name missing" "secret $name is required" { param($td) Remove-Secret $td $name }.GetNewClosure()
+  foreach ($key in @('FLYWAY_USER', 'FLYWAY_PASSWORD')) {
+    Refuse "secret $key missing" "secret $key is required" { param($td) Remove-Secret $td $key }
   }
   Refuse 'image digest mismatch' 'must be the digest of the image' { param($td) Set-Env $td 'SES_MIGRATOR_IMAGE_DIGEST' ('sha256:' + ('b' * 64)) }
 
@@ -181,7 +183,7 @@ try {
       @("$base`?sslMode=VERIFY_IDENTITY&autoReconnect=true", 'a parameter that the migrator refuses'), @("$base`?sslMode=VERIFY_IDENTITY&sslMode=DISABLED", 'has sslMode twice'),
       @("$base`?sslMode=VERIFY_IDENTITY#x", 'FLYWAY_URL must be'), @("$base`?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/a+b", 'FLYWAY_URL must be'), @('jdbc:mysql://u@ses-db.abc.ap-northeast-1.rds.amazonaws.com/ses_manager_db?sslMode=VERIFY_IDENTITY', 'FLYWAY_URL must be'))) {
     $value = $case[0]
-    Refuse "url $value" $case[1] { param($td) Set-Env $td 'FLYWAY_URL' $value }.GetNewClosure()
+    Refuse "url $value" $case[1] { param($td) Set-Env $td 'FLYWAY_URL' $value }
   }
 
   # ---- negative: storage and log

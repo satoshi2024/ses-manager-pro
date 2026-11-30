@@ -1061,10 +1061,6 @@ class MigrationScriptIntegrityTest {
      * {@code IF NOT EXISTS} 付きの出現は末尾に {@code (guarded)} を付ける。
      */
     private Map<String, List<String>> createTableOccurrences() throws Exception {
-        Pattern create = Pattern.compile(
-                "CREATE\\s+(?:TEMPORARY\\s+)?TABLE\\s+(IF\\s+NOT\\s+EXISTS\\s+)?`?([a-zA-Z_][a-zA-Z0-9_]*)`?",
-                Pattern.CASE_INSENSITIVE);
-
         // ファイル名の辞書順ではなくFlywayの適用順（バージョン昇順）で走査する。
         // 「先に作った側」「後から再CREATEする側」の判定がファイル名順だと逆転する（V6 < V60 は辞書順で逆）。
         List<Resource> ordered = new ArrayList<>(List.of(new PathMatchingResourcePatternResolver()
@@ -1075,14 +1071,59 @@ class MigrationScriptIntegrityTest {
         for (Resource resource : ordered) {
             String fileName = String.valueOf(resource.getFilename());
             String sql = stripComments(resource.getContentAsString(StandardCharsets.UTF_8));
-            Matcher m = create.matcher(sql);
-            while (m.find()) {
-                String table = m.group(2).toLowerCase(java.util.Locale.ROOT);
-                String occurrence = fileName + (m.group(1) != null ? " (guarded)" : "");
-                tables.computeIfAbsent(table, k -> new ArrayList<>()).add(occurrence);
-            }
+            collectCreatedTables(tables, fileName, sql);
         }
         return tables;
+    }
+
+    /** script の中で作り直してよい表（file 名 -> 表）。ここに無い表の「DROP の後の CREATE」は、data を消す作り直しとして通さない。 */
+    private static final Map<String, Set<String>> RECREATED_TABLES = Map.of(
+            "V204__feature_enablement_single_administrator.sql",
+            Set.of("t_feature_enablement_state", "t_feature_enablement_setting"));
+
+    private static final Pattern TABLE_DDL = Pattern.compile(
+            "CREATE\\s+(?:TEMPORARY\\s+)?TABLE\\s+(?<guard>IF\\s+NOT\\s+EXISTS\\s+)?`?(?<created>[a-zA-Z_][a-zA-Z0-9_]*)`?"
+                    + "|\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?`?(?<dropped>[a-zA-Z_][a-zA-Z0-9_]*)`?"
+                    + "|\\bRENAME\\s+TABLE\\s+`?(?<from>[a-zA-Z_][a-zA-Z0-9_]*)`?\\s+TO\\s+`?(?<to>[a-zA-Z_][a-zA-Z0-9_]*)`?",
+            Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 1つの script が作る表を数える。{@link #RECREATED_TABLES} の表だけは、同じ script の中で先に DROP・RENAME した後の CREATE を、空DB
+     * でも既存DBでも ERROR 1050 にならない作り直しとして guarded と同じ扱いにする（ENT-FE-C1b の P3-10）。RENAME TABLE の新しい名前は、
+     * その script が作る表として数える。
+     */
+    private static void collectCreatedTables(Map<String, List<String>> tables, String fileName, String sql) {
+        Set<String> recreatable = RECREATED_TABLES.getOrDefault(fileName, Set.of());
+        Set<String> removed = new java.util.HashSet<>();
+        Matcher m = TABLE_DDL.matcher(sql);
+        while (m.find()) {
+            String gone = m.group("dropped") != null ? m.group("dropped") : m.group("from");
+            if (gone != null && recreatable.contains(gone.toLowerCase(java.util.Locale.ROOT))) {
+                removed.add(gone.toLowerCase(java.util.Locale.ROOT));
+            }
+            if (m.group("dropped") != null) {
+                continue;
+            }
+            String created = m.group("created") != null ? m.group("created") : m.group("to");
+            String table = created.toLowerCase(java.util.Locale.ROOT);
+            boolean guarded = m.group("guard") != null || removed.remove(table);
+            tables.computeIfAbsent(table, k -> new ArrayList<>()).add(fileName + (guarded ? " (guarded)" : ""));
+        }
+    }
+
+    /** 作り直しの許容は V204 の2表だけ（後の script が {@code DROP} と {@code CREATE} で data を消す作り直しは検出する。P3-10）。 */
+    @Test
+    void 同じscriptのDROPの後のCREATEは許可表の表だけを作り直しとして扱う() {
+        Map<String, List<String>> tables = new LinkedHashMap<>();
+        String recreate = "DROP TABLE IF EXISTS t_feature_enablement_state; CREATE TABLE t_feature_enablement_state (id INT);"
+                + " DROP TABLE t_engineer; CREATE TABLE t_engineer (id INT);";
+        collectCreatedTables(tables, "V204__feature_enablement_single_administrator.sql", recreate);
+        collectCreatedTables(tables, "V999__other.sql", recreate);
+        org.junit.jupiter.api.Assertions.assertEquals(List.of(
+                "V204__feature_enablement_single_administrator.sql (guarded)", "V999__other.sql"),
+                tables.get("t_feature_enablement_state"));
+        org.junit.jupiter.api.Assertions.assertEquals(List.of(
+                "V204__feature_enablement_single_administrator.sql", "V999__other.sql"), tables.get("t_engineer"));
     }
 
     /** ファイル名からFlywayバージョンを取り出す（Repeatable等は末尾扱い）。 */

@@ -18,7 +18,6 @@ import com.ses.mapper.privacy.PrivacyExportPackageMapper;
 import com.ses.mapper.privacy.PrivacyRequestMapper;
 import com.ses.mapper.privacy.PrivacyRequestSubjectLinkMapper;
 import com.ses.privacy.production.PrivacyAccessGuard;
-import com.ses.privacy.production.PrivacyApprovalProperties;
 import com.ses.privacy.production.PrivacyFeatureProperties;
 import com.ses.privacy.production.ProductionPrivacyProviderRegistry;
 import com.ses.privacy.production.provider.DsarDeliveryClass;
@@ -754,21 +753,15 @@ class PrivacyRequestApprovalMySqlTest {
         return new PrivacyDsarCommands.Delivery(6L, pkg.getId(), pkg.getContentSha256(), "EMAIL", evidence);
     }
 
-    private PrivacyApprovalProperties decisions() {
-        PrivacyApprovalProperties approval = new PrivacyApprovalProperties();
-        approval.getD01().setDecisionId("D01-NF07-2026-0001");
-        approval.getD01().setSignedOn("2026-11-01");
-        approval.getD01().setExpiresOn("2027-10-31");
-        approval.getD06().setDecisionId("D06-NF07-2026-0006");
-        approval.getD06().setSignedOn("2026-11-05");
-        approval.getD06().setExpiresOn("2027-11-04");
-        return approval;
+    private PrivacyDsarSettingSource settings() {
+        return new PrivacyDsarSettingSource.Property(features());
     }
 
     private PrivacyFeatureProperties features() {
         PrivacyFeatureProperties features = new PrivacyFeatureProperties();
         features.getDsar().setDueDays(30);
         features.getDsar().setPackageMaxAge(Duration.ofDays(30));
+        features.getDsar().setIdentityRuleRef("本人確認手順書 第3版");
         return features;
     }
 
@@ -785,7 +778,7 @@ class PrivacyRequestApprovalMySqlTest {
     private PrivacyRequestService requestService(long actorId) {
         // 本番と同じ REQUIRED（呼出し側の transaction があれば参加し、無ければ自分で commit する）
         return new PrivacyRequestService(mock(PrivacyAccessGuard.class), oidc(),
-                new PrivacyDsarDecisions(decisions(), features(), CLOCK), requestMapper, linkMapper, actionMapper,
+                new PrivacyDsarDecisions(settings(), features()), requestMapper, linkMapper, actionMapper,
                 registry, new PrivacyDsarAudit(new PrivacyRequestServiceTest.CapturingAuditLogService()),
                 new TransactionTemplate(transactionManager), CLOCK,
                 () -> new PrivacyRequestService.Actor(tenant, actorId, "privacy-admin-" + actorId));
@@ -797,16 +790,12 @@ class PrivacyRequestApprovalMySqlTest {
 
     private PrivacyExportPackageService service(long actorId, FileStorageService fileStorage, Clock clock,
                                                 PrivacyRequestServiceTest.CapturingAuditLogService auditLog) {
-        PrivacyApprovalProperties approval = decisions();
-        @SuppressWarnings("unchecked")
-        ObjectProvider<PrivacyApprovalProperties> approvalProvider = mock(ObjectProvider.class);
         @SuppressWarnings("unchecked")
         ObjectProvider<ThirdPartyRedactor.Rules> rulesProvider = mock(ObjectProvider.class);
-        org.mockito.Mockito.when(approvalProvider.getIfAvailable()).thenReturn(approval);
         return new PrivacyExportPackageService(mock(PrivacyAccessGuard.class), oidc(),
-                new PrivacyDsarDecisions(approval, features(), clock), requestMapper, linkMapper, actionMapper,
+                new PrivacyDsarDecisions(settings(), features()), requestMapper, linkMapper, actionMapper,
                 packageMapper, new PrivacySearchService(registry, dataElementMapper), registry,
-                new ThirdPartyRedactor(approvalProvider, rulesProvider), fileStorage, () -> null,
+                new ThirdPartyRedactor(rulesProvider, settings()), fileStorage, () -> null,
                 new PrivacyDsarAudit(auditLog), new TransactionTemplate(transactionManager), clock,
                 () -> new PrivacyRequestService.Actor(tenant, actorId, "privacy-admin-" + actorId));
     }

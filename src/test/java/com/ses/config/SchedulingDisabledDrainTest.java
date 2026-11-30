@@ -197,8 +197,6 @@ class SchedulingDisabledDrainTest {
                     + "違反は起動を中止。design.md §12.2）",
             "com.ses.config.ProductionSchemaVersionGuard:SmartInitializingSingleton",
             "prod の起動時に flyway_schema_history を読んで schema の版を確かめる（読むだけ。合わなければ起動を中止）",
-            "com.ses.privacy.production.PrivacyDecisionWindowMonitor:SmartInitializingSingleton",
-            "prod profile だけ。NF07 の決定の期限の metric を登録し、状態の変化を log に出す（DB 書込なし）",
             "com.ses.privacy.production.PrivacyProductionConfigurationValidator:SmartInitializingSingleton",
             "prod profile だけ。NF07 の ON の時の設定を検査する（DB 書込なし）",
             "com.ses.privacy.production.retention.hold.PrivacyJournalStartupVerifier:SmartInitializingSingleton",

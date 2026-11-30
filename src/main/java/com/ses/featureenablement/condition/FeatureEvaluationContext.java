@@ -16,7 +16,7 @@ import java.util.Set;
  * @param clock               時計
  * @param snapshot            評価に使う状態（書込みの transaction の中では lock の後に読み直した snapshot。memory の snapshot を使わない）
  * @param purpose             評価の目的
- * @param openAfterChange     変更の後に開いている開放単位（承認しようとしている開放単位を含める）
+ * @param openAfterChange     変更の後に開いている開放単位（開こうとしている開放単位を含める）
  * @param remoteChecksAllowed 外部への検査（Journal の権限の再検査・truststore の読取り等）をしてよいか（lock を持つ transaction の中では
  *                            false。最後の結果を使う）
  */
@@ -39,20 +39,20 @@ public record FeatureEvaluationContext(String tenantId, LocalDate businessDate, 
     }
 
     /**
-     * 評価の目的。BOOT_PENDING: NF05 の OPEN_PENDING_RESTART を反映する起動（OPEN_TRANSITION を判定する）。
-     * DISPLAY: 画面の再評価（状態を遷移させない）。
+     * 評価の目的。OPEN: 開く操作と、その前の内容の確認（OPEN_TRANSITION を判定する）。BOOT_PENDING: NF05 の OPEN_PENDING_RESTART を
+     * 反映する起動（OPEN_TRANSITION を判定する）。DISPLAY: 画面の再評価（状態を遷移させない）。
      */
     public enum Purpose {
-        STARTUP, BOOT_PENDING, PERIODIC, CHANGE, REQUEST, APPROVAL, DISPLAY;
+        STARTUP, BOOT_PENDING, PERIODIC, CHANGE, OPEN, DISPLAY;
 
-        /** 開く遷移（申請・承認）か。全ての scope の条件を開閉の根拠にする。 */
+        /** 開く遷移か。全ての scope の条件を開閉の根拠にする。 */
         public boolean opening() {
-            return this == REQUEST || this == APPROVAL;
+            return this == OPEN;
         }
 
         /** 開放の遷移の前提（OPEN_TRANSITION）を判定する目的か。 */
         public boolean judgesOpenTransition() {
-            return this == REQUEST || this == APPROVAL || this == BOOT_PENDING;
+            return this == OPEN || this == BOOT_PENDING;
         }
     }
 }

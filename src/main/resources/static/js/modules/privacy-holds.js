@@ -7,7 +7,7 @@
  *   （その element の purge が解除の開放まで止まることを確認させる）。
  * - 解除（NF07-REL）は POST /api/privacy/holds/{holdId}/release。発行者・承認者が system の外で署名した proof
  *   （binding・issuer・approver の JSON）を貼り付けて送る。画面は束縛の全項目（理由の hash は同じ正規形で計算し、
- *   command ID は画面で発行する）と署名依頼の JSON を表示するだけで、署名・鍵を扱わない。D-03・D-05 の署名前は入口が
+ *   command ID は画面で発行する）と署名依頼の JSON を表示するだけで、署名・鍵を扱わない。解除の鍵の登録など技術の条件が揃うまでは入口が
  *   閉じている（releaseReady=false）。
  */
 (function () {

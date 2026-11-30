@@ -80,6 +80,27 @@ class WebhookNotifierTest {
                 any(HttpEntity.class), eq(String.class));
     }
 
+    /** ENT-FE-C2b（P3-8）: 機能の開放の通知は、種別を設定しても本文（管理者が書いた理由・取込元のコード）を外部へ送らない。 */
+    @Test
+    void notify_機能の開放の通知は題と案内だけを送り理由と取込元のコードを送らない() {
+        when(systemConfigService.getString("notification.webhook-url", null)).thenReturn("https://hooks.example.com/webhook");
+        when(systemConfigService.getString("notification.webhook-types", "")).thenReturn("FEATURE_ENABLEMENT");
+        when(restTemplate.exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(ResponseEntity.ok("ok"));
+        Notification notification = notification("FEATURE_ENABLEMENT");
+        notification.setTitle("「取り込みを許す元のシステム」を変えました");
+        notification.setMessage("変更後: crm-legacy (1)、理由: 取引先の切替えのため");
+        notification.setLinkUrl("/feature-enablement");
+
+        assertTrue(webhookNotifier().notifyNow(notification));
+
+        ArgumentCaptor<HttpEntity<java.util.Map<String, String>>> sent = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate).exchange(anyString(), eq(HttpMethod.POST), sent.capture(), eq(String.class));
+        String text = sent.getValue().getBody().get("text");
+        assertTrue(text.contains("「取り込みを許す元のシステム」を変えました") && text.contains("/feature-enablement"), text);
+        assertFalse(text.contains("crm-legacy") || text.contains("取引先の切替え"), text);
+    }
+
     @Test
     void notify_送信失敗時は例外が上位へ伝播しない() {
         when(systemConfigService.getString("notification.webhook-url", null)).thenReturn("https://hooks.example.com/webhook");

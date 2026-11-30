@@ -366,3 +366,95 @@
     - **この Demo は、行為者の判定の修正（RB-RECHECK-FIX の code の修正。機構の正本は `design.md` §11.2）を含む artifact でなければ通らない**。独立の再確認（2026-11-28）で、`90e44ff0` までの実装は prod の profile で通常の OIDC の管理者の session を行為者として認めず（OIDC の login が立てない local の MFA の検証の印を要求していた）、bootstrap の完了の後は誰も申請・承認・閉鎖・署名の登録と確認をできないことが分かった（403。fail-closed）。段階 A〜D の Demo は `dev` の profile の form login で行ったため、この経路を通っていない。修正の合入の前に staging の Demo を予定しない。
     - **試験の既知の制約（code の修正 batch の確認。2026-11-28）**: `prod` の profile で Spring の context を起こす既存の試験（`ProductionSecurityConfigurationTest`・`FeatureEnablementNf07DemoH2Test`・`BackupQuiesceProductionContextStartTest` 等）は `application-test.yml` を import しており、その値（OIDC は無効・local login は有効）が `application-prod.yml` より優先されるため、OIDC の login の経路を通らない。OIDC の login で作った主体を実際の filter の鎖に通す試験は、今回足した `FeatureEnablementProductionSessionIntegrationTest` だけである（これも IdP との往復＝認可の redirect・code と token の交換・ID token の署名の検証は行わず、DB は H2 で、prod の起動時検査の一部は mock）。実際の IdP を通した確認は、この staging の Demo が最初になる（未取得）。
   - **実装（段階 E）:** `FeatureEnablementScreenBrowserTest`（`@Tag("browser")`）を追加し、実 Chrome 2 セッション＋375px 幅で一覧・署名 PDF 登録・別管理者確認・開放申請・自己承認抑止・別管理者承認・手動閉鎖・履歴・検索フォーム折りたたみ・console error 0 件を自動検証した。PR #133 の CI（run `45733435137`。PR #133 の head の run で、その後の main の run ではない。main `90e44ff0` の run は `46003659610` で、統括の記録では 7 gate とも成功）で全 7 gate（fast・mysql shard 1〜3・performance・backup integration・browser）が skip 0 で通過した。main の run は、mysql shard 1 が tag の付替えの後の image（digest `sha256:8c233bad33d5…`。版は未確認）を pull したことを統括が確かめた。PR #133 の run も付替え（2026-11-24）の後のため同じ image と考えられるが、log との照合はしていない（`deploy-runbook.md` §1.1）。行為者の判定の修正と MySQL の image の digest の固定の後に、統括の Runner と CI で取り直す。staging での人手確認は未取得のため `[ ]` のまま維持する。
+
+### ENT（2026-11-29 の決定 D-11〜D-14: 管理者 1 名で開く・業務の言葉の画面）
+
+- [ ] **ENT-FE-C1 — 開く手続きと設定の変更を管理者 1 名にし、8 単位の署名の条件を外す**
+  - **依存:** 段階 A〜E
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14
+  - **Objective:** 申請・承認を無くして管理者 1 名の「内容の確認 → 理由と確認の印 → 実行」にし、NF02 の公開範囲の変更も 1 名にする。NF01・NF01 二者確認・NF02・NF02 顧客ポータル・NF03・NF03 資格番号・NF04・NF10 の署名の条件を外す。画面と通知を業務の言葉だけにする。**NF05・NF06・NF07 の署名の条件と署名の tab は残す**（C2: NF06・NF05、C3: NF07、C4: 署名の基盤の削除と V205・文書の書直し）。
+  - **実装（2026-11-29）:**
+    - A（V204）: `t_feature_enablement_state`・`t_feature_enablement_setting` を作り直した（申請の参照・承認者・申請者と承認者の分離の CHECK と複合 FK を除き、開いた管理者・理由・条件の要約・設定の指紋、変えた管理者と時刻を持つ）。開いていた行は履歴 `AUTO_CLOSED`（`SCHEMA_V204`）を残して引き継がず、世代を 1 つ上げる。設定の値は移す。request・sign_off 系の表と trigger（73 件）は変えない。
+    - B（開く・閉じる）: `POST /api/feature-enablement/units/{key}/open-preview`・`open`・`close`（`expectedVersion` を要する）。順序は 行為者と総スイッチ → `refreshRemote`（lock の前）→ 世代の行の lock → 失効の先行の閉鎖 → 読直し → 状態 → 条件の評価（`Purpose.OPEN`。開く遷移の前提を含む）→ 版と操作の指紋の照合 → 条件の成否 → 状態の行 → 履歴 `OPENED`・監査 `FEATURE_OPENED` → commit の後に全管理者へ通知。申請・承認の API と、開放の申請の行を作る経路を無くした。署名の延長だけは `FeatureSignOffExtensionService`（`/sign-off-extensions`。申請者と別の管理者の承認）に残した。
+    - C（設定）: `FeatureEnablementSettingChangeService`（内容の確認 → 変更）と `FeatureEnablementSettingRules`（値の形・広げる変更の判定）。変更前・変更後の値を監査・履歴・通知に残す。
+    - D（目録）: 上の 8 単位の署名を空にした。`openUntil` が上限なしになり、`closeExpired` が `SIGN_OFF_MISSING` で閉じないことを `FeatureEnablementConditionSchedulerH2Test`・`SignOffConditionEvaluatorTest`・`DatabaseFeatureEnablementStateSourceTest` で固定した。`LifecycleDualConfirmationReleaseGate` を無くした。
+    - E（画面）: 申請の tab を無くし、一覧・詳細・確認・履歴・設定を業務の言葉にした（`FeatureConditionGuide`。4 言語）。
+  - **Automated test:** `FeatureEnablementServiceH2Test`・`FeatureEnablementSettingChangeH2Test`・`FeatureOpenFingerprintTest`・`FeatureConditionGuideTest`・`FeatureEnablementApiControllerTest`・`FeatureEnablementTemplateRenderingTest`・`ComposedMessageKeyCoverageTest` ほか。MySQL は `FeatureEnablementSchemaMySqlTest`（V203 → V204 の移行を含む）・`FeatureEnablementConcurrencyMySqlTest`（shard の一覧は変えない）、browser は `FeatureEnablementScreenBrowserTest`（どちらも書き直して test-compile まで。実行は統括の Runner）。
+  - **Demo:** 画面で管理者 1 名が NF03 を開き（理由と確認の印）、別の管理者が閉じ、公開範囲を変える（未実施。Runner の browser の試験と、FE-E05 の staging の Demo で確かめる）。FE-E05・FE-E04 の Demo の手順のうち「申請・承認」「二人で開き直す」は「管理者 1 名が開く」と読む。
+
+- [ ] **ENT-FE-C2 — NF06（データの一括取込）と NF05（外部システム）の署名を無くす**
+  - **依存:** ENT-FE-C1
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14、FE-RQ-008・FE-RQ-010
+  - **Objective:** NF06 の取込元の許可の名単を画面の設定に、NF05 の DG-05 の署名（決定 ID・承認 digest）を「開いた時に残す配備の設定の指紋」に置き換える。設定の変更に理由を必須にする。
+  - **実装（2026-11-29）:**
+    - A（NF06）: 設定 `nf06.import-admission.source-codes`（1〜50 件。小文字・昇順。開いている間は空にできない）。`ImportAdmissionPolicy`（名単の評価と指紋。旧 `ImportAdmissionApproval` の決定 ID・digest・日付・期間は無くした）・`ImportAdmissionSettingSource`（prod は設定、dev・test は property）・`ApprovedSourceImportAdmissionPort`（token は名単の指紋の先頭 16 桁へ束縛し、2 段の間に名単が変われば 403。監査の uri は `sources=<指紋の先頭16桁>`）。鍵・権限・単一法人の条件は変えない。
+    - B（NF05）: `IntegrationHubConfigFingerprint`（正規形 v2。決定 ID を除いた）・`IntegrationHubStoredFingerprints`（開放状態の行の指紋。起動の前の読取りが `nf05-boot.<方向>.config-fingerprint` に写す）。開く操作が指紋を行に残し、操作の指紋にも含める。起動の前の読取りは `t_feature_sign_off` を読まない。決定 ID の様式の検査は無い。CIDR の幅・proxy・mode・送信先・credential・truststore・barrier・法人の検査は残した。確認画面に接続の内容（`IntegrationHubConfigurationItems`）を出し、「この内容で開く」の印を必須にした。
+    - 設定の変更の理由（必須・500 字）を履歴（JSON）・監査（`FEATURE_SETTING_REASON`。長い理由は複数の行）・通知に残す。
+  - **Automated test:** `ImportAdmissionPortTest`・`ImportCenterEnablementConditionsTest`・`IntegrationHubConfigFingerprintTest`・`IntegrationHubEnablementDecisionTest`・`IntegrationHubEnablementBootResolverTest`・`IntegrationHubEnablementConditionsTest`・`IntegrationHubProductionEnablementPolicyTest`・`FeatureEnablementSettingChangeH2Test`・`FeatureEnablementServiceH2Test`・`ApprovalValueReadGuardTest`・`IntegrationHubFlagReadGuardTest` ほか。MySQL は `IntegrationHubEnablementRestartMySqlTest`（配備の設定を変えた再起動で閉じる負例を含む）・`FeatureEnablementConcurrencyMySqlTest`・`ImportValidationRunRealMySqlTest`、browser は `FeatureEnablementScreenBrowserTest`（test-compile まで。実行は統括の Runner）。
+  - **Demo:** 画面で名単を 1 件足して NF06 を開き、NF05 outbound を接続の内容を確かめて開いて再起動で反映し、送信先を変えた再起動で自動で閉じることを見る（未実施）。
+
+- [ ] **ENT-FE-C1b — ENT-FE-C1 の独立 review の指摘の修正**
+  - **依存:** ENT-FE-C1・ENT-FE-C2
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14、FE-RQ-011・FE-RQ-013
+  - **Objective:** 案内の文を実際に直せる行動にし、運用側が足りない条件を追えるようにし、理由を履歴に残す。ほかの P3 を直す。
+  - **実装（2026-11-29）:**
+    - 案内の文（P2-1）: `FeatureConditionGuide` の区分ごとに「直す画面」（`FeatureConditionScreen`。実在する画面だけ）を持ち、文は `{1}` で画面を指す。画面の無い条件（全社の休日・取り込みの権限・法人・個人情報の管理者）は「システムの管理担当に依頼」にした。画面ができた時に直すのは、この enum と 4 言語の文だけ。手続きのテンプレートの証跡種別は、旧い版も案件の作成（`templateId` の指定）で選べるため数え方を変えず、画面では解消できないことを書いた。
+    - 運用側の手掛かり（P2-2）: 内容の確認・開くのを拒んだ時（内容の変化・条件の不成立・総スイッチ・既に開いている）・詳細に足りない条件がある時に、INFO log `FEATURE_ENABLEMENT_CONDITION`（操作・開放単位・結果・成り立たない条件の code・番号）を 1 行出す（`FeatureConditionTrace`）。番号は要求の correlation id で、画面に「システムの管理担当に伝える番号」として出す。NF05・NF06 の区分を条件の code とほぼ 1 対 1 に分けた（NF07 は C3）。
+    - 理由の履歴（P3-1）: V204 で `t_feature_enablement_event.reason` を足し、開いた・閉じた（任意）・設定を変えた理由を残す。
+    - 文字の検査（P3-2。`FeatureEnablementText`）、公開範囲の年の範囲 2000〜2100（P3-3）、開く操作と設定の変更の源の検査（P3-4）、内容の確認の結果は開ける状態の時だけ一覧に記録（P3-7）、詳細に DB の状態も返し、一覧と違えば閉じる前に読み直す（P3-8）、理由の区分の追加と通知の日時（P3-9・P3-15）、`MigrationScriptIntegrityTest` の作り直しの許可表（P3-10）、旧い語（P3-12）、設定の確認の privacy-admin の検査（P3-17）。
+  - **書込み待ちの自動閉鎖の旧い理由（P3-6）の影響と対処:** 影響は、自動閉鎖を DB に書けない間（DB の一時の失敗）に管理者がその機能を閉じて開き直した時だけ、次の周期（既定 5 分以内）に旧い理由で一度だけ閉じること（閉じる側に倒れるので、条件の足りない機能が開くことはない。履歴・監査・通知に残る）。対処は、log の `errorCode=FEATURE_AUTO_CLOSE_PENDING` が止まった後に管理者がもう一度開くこと（書込み待ちは閉じた時に外れ、以後は条件だけで判定する）。
+  - **直さないもの:** P3-5（NF07 の人数と開く操作の競合）は C3。P3-11（V204 の途中失敗）は、MySQL の DDL が transaction にならず、DROP と CREATE を 1 文にできないため。新規導入では 2 表とも空で、途中で止まった DB は作り直す（既に起動した環境では backup から戻して適用し直す）。P3-13（409 の例外で先行の閉鎖が rollback しても WARN と metric が出る）は、閉鎖の WARN が commit の前に出る既存の形で、次の周期に同じ閉鎖を書くため実害が無い。P3-14（旧い OPEN・SETTING_CHANGE の未決の行）は、新規導入では行が無く、既存の環境でも日の始まりの処理が期限（7 日）で終える。
+  - **Automated test:** `FeatureEnablementTextTest`・`FeatureConditionTraceTest`・`FeatureEnablementNotifierTest`・`FeatureConditionGuideTest`（画面の許可表）・`FeatureEnablementServiceH2Test`・`FeatureEnablementServiceRemoteCheckOrderTest`・`FeatureEnablementSettingChangeH2Test`・`FeatureEnablementConditionSchedulerH2Test`・`FeatureEnablementApiControllerTest`・`MigrationScriptIntegrityTest`・`FeatureEnablementSchemaContractTest` ほか。MySQL は `FeatureEnablementSchemaMySqlTest`・`IntegrationHubEnablementRestartMySqlTest`（開く操作自身の `refreshRemote`）、browser は `FeatureEnablementScreenBrowserTest`（375px の開く dialog・番号・理由の履歴。実行は統括の Runner）。
+  - **Demo:** 足りない条件のある機能の「開く」で番号が出て、その番号で log の `FEATURE_ENABLEMENT_CONDITION` を引けること、履歴に 3 種類の理由が残ることを見る（未実施）。
+
+- [ ] **ENT-FE-C2b — ENT-FE-C2 の独立 review の指摘の修正**
+  - **依存:** ENT-FE-C1b
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14、FE-RQ-008・FE-RQ-011・FE-RQ-013
+  - **Objective:** 企業の管理者が画面のとおりにして止まる箇所を無くし、NF05 の確かめた内容と残す指紋を同じ読取りから作り、旧い process の判定を他へ及ぼさない。
+  - **実装（2026-11-29）:**
+    - 名単の説明（P2-1）: 先にここで code を決めて登録し、NF06 を開いた後に取込センターで同じ code の元のシステムを登録する順番にした（閉じている間は取込センターを開けない）。
+    - 条件の文（P2-2・P3-13）: NF05・NF06 の条件を code ごとに分け、「何が」「どこを（接続の設定の項目の名前）」「誰が」を書いた。まとめるのは直し方が同じもの（inbound と outbound の同じ検査・試験用の方式の2つ）だけ。項目の名前は確認画面の接続の内容と同じ。
+    - 確認の内容と指紋（P3-1・2）: `FeatureConditionEvaluator#evaluateOpening` が、条件・内容・指紋を1回の読取り（truststore を1度だけ読む）から作り、`FeatureEvaluation#configuration` で返す。内容を作れない・空なら条件 `configuration.unavailable` が成り立たず開けない（409。理由を画面に出す）。
+    - 開いた時の接続の内容（P3-3）: 履歴 `OPENED_CONFIGURATION`（1 行以上）。鍵・password・truststore の path は残さない。監査は従来どおり。
+    - 名単の大きな変更（P3-7）: 増減を `CHANGED`・`CHANGED_DETAIL` の行に分けて全て残す（SHA と件数だけにしない）。
+    - 理由の検査（P3-6）: ENT-FE-C1b の `FeatureEnablementText` が、前後を除いて空になる理由と制御文字を拒む（試験で全ての BMP の1文字を確かめた）。
+    - webhook（P3-8）: `FEATURE_ENABLEMENT` は題と案内だけ（`WebhookNotifier`）。
+    - 旧い process（P3-9）: 起動の時に開いた process の指紋と開放状態の行の指紋が違えば、その process の実効値だけを閉じる（`IntegrationHubBootConditions`、理由 `nf05.boot.superseded`）。その process の定期の評価は、自動閉鎖・評価できない状態の記録・回復のどれも書かない（`judgedElsewhere`）。
+    - truststore の一時の失敗（P3-10）: 起動の境界の検査の安全網も、起動の前の読取りと同じく状態を変えず、その起動だけ閉じる（`IntegrationHubEnablementDecision#unverifiableViolation`）。
+    - 守り（P3-13・14）: 公開の定数・getter・method 参照・列名・源の実装の型の注入を検出する。
+    - 開いている開放単位の内容の確認を共有の評価結果に書かないこと（P3-5）は ENT-FE-C1b で直した。
+  - **企業の手順書に書く事実（P3-11。C4。code は変えない）:** (1) 版の更新で `batch-size` 等の既定の値か指紋の正規形の版が変わると、更新の後の最初の起動で NF05 は自動で閉じる（内容を確かめて開き直す）。(2) truststore の file を起動のたびに作る構成（PKCS12 は作るたびに byte 列が変わる）では outbound の指紋が毎回変わり、開いたままにできない。truststore は固定の file を配る。
+  - **Automated test:** `IntegrationHubBootConditionsTest`・`IntegrationHubTruststoreDriftH2Test`（動いている間の truststore の差替え → 定期の評価 → 自動閉鎖）・`FeatureEnablementEventDetailTest`・`IntegrationHubEnablementConditionsTest`・`FeatureConditionGuideTest`・`FeatureEnablementServiceH2Test`・`FeatureEnablementSettingChangeH2Test`・`FeatureEnablementApiControllerTest`・`ImportCenterPageDatabaseSourceTest`・`WebhookNotifierTest`・`IntegrationHubFlagReadGuardTest`・`ApprovalValueReadGuardTest` ほか。MySQL は `FeatureEnablementConcurrencyMySqlTest`（名単の変更 × NF06 を開く）・`IntegrationHubEnablementRestartMySqlTest`（旧い process。実行は統括の Runner）。
+  - **Demo:** NF05 outbound の確認画面で接続の内容を確かめて開き、履歴に同じ内容が残ることを見る（未実施）。
+
+- [ ] **ENT-FE-C3 — NF07（個人情報の保存期間と保全、本人からの請求）を管理者 1 名にする**
+  - **依存:** ENT-FE-C2b
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14、FE-RQ-005・FE-RQ-008・FE-RQ-010・FE-RQ-011・FE-RQ-013
+  - **Objective:** NF07 の 2 単位を、privacy-admin の管理者 1 名が、署名なしで、技術の条件と画面の設定だけで開閉できるようにする。業務の中の二人の確認と、hold・Journal・本人請求の既にある記録の約束は 1 つも変えない。
+  - **実装（2026-11-29）:**
+    - 先に守りを足した: `PrivacyHoldContractRegressionTest`・`PrivacyDsarContractRegressionTest`・`PrivacyTwoPersonRulesRegressionTest`（CHECK・二人の規則・request_hash V1・scope の hash・開示 JSON・期限と 409）を、撤去の前の code で通した。
+    - 撤去: `PrivacyDecisionBinding`・`PrivacyApprovalSource` と 2 つの実装・`PrivacyApprovalSourceConfiguration`・`PrivacyApprovalProperties`・`PrivacyDecisionBindingConsistencyCheck`・`PrivacySubgateSignOffs`・`PrivacyDecisionWindowMonitor`・`PrivacyDsarDecisionWindowCondition`、目録の NF07 の署名の種別と組。`businessDate` は `PrivacyBusinessDate` へ移した。
+    - 設定: `nf07.dsar.due-days`・`nf07.dsar.package-max-age`・`nf07.dsar.identity-rule-ref`（`PrivacyDsarRules`・`PrivacyDsarSettingSource`・`FeatureEnablementSettingRules`）。prod 以外の property の源は `privacy.dsar.*`。
+    - Journal の `request_hash`: 決定の ID の位置は残して null を渡し、`REQUEST_DOMAIN` を V2 に上げた（V1 の event の検証は変えない。V1 と V2 を混ぜた照合の試験）。監査の `d05=`・`RELEASE_DECISIONS` を無くした。
+    - 副入口: `SubgateMonitor` は技術の条件だけを見る。部品が無い副入口は閉。
+    - 競合（C1 の review の P3-5）: `AdministratorContinuityGuard` が NF07 の開放状態を読む前に、開く操作が最初に取る世代の行を排他 lock する（`PrivacyEnablementStateReader`）。
+    - 画面: NF07 の条件を直し方ごとの区分に分けた（`FeatureConditionGuide`）。確かめられなかった条件の文、NF06 の複数の違反、確認画面の今の状態（`FeatureOpeningInformation`）。NF07 の値と理由は privacy-admin だけに見せる。本人の請求・保全の画面の決定番号と文書名を業務の言葉にした（4 言語）。
+    - 守り（C1b・C2b の micro review の P3-7）: 3 つの ReadGuard に NF07 の設定の key を登録し、method 参照・nested type の wildcard import・`snapshot.settings()`・文字列の中の `//` の抜けを塞いだ。名前だけで走査するため、同じ名前の無関係の method が赤になる面は残す（今は 0 件。当たった時は名前を変える）。
+  - **残した約束:** `t_privacy_request.identity_rule_ref`・`due_date`・`scope_snapshot_hash`（key `d06.decision-id` を含む）、`t_privacy_export_package.purge_after`、開示 JSON の `identityRuleRef`、Journal の event の形と V1 の検証、全ての CHECK、hold の gate が開閉と独立に効くこと。
+  - **Automated test:** 上の回帰の 3 件のほか、`PrivacyDsarRulesTest`・`PrivacyDsarSettingSourceTest`・`FeatureEnablementPrivacySettingH2Test`・`FeatureEnablementNf07DemoH2Test`（prod の profile の通し）・`PrivacyBusinessDateTest`・`AiExternalSendApprovalRuleContractTest`（NF08 の規則を値で固定）・`FeatureConditionGuideTest`・`ImportCenterEnablementConditionsTest`・`ApprovalValueReadGuardTest` ほか。MySQL は `PrivacyAdministratorOpenRaceMySqlTest`・`PrivacyHoldProjectionReconcilerMySqlTest`（実行は統括の Runner）。
+  - **Demo:** dev（DB の源）で privacy-admin の管理者が 3 つの設定を入れ、確認画面の内容を確かめる。prod の profile で 2 単位を開き、hold の開始・本人請求の受付から開示まで通す（未実施）。
+
+- [ ] **ENT-FE-C3b — ENT-FE-C3 の独立 review の指摘の修正**
+  - **依存:** ENT-FE-C3
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14、FE-RQ-011・FE-RQ-013
+  - **Objective:** 管理者の継続性 guard の lock が作る循環待ちを無くし、個人情報の機能の理由・値が全ての管理者に届く経路を塞ぎ、業務の中の人の分離を配備の設定で緩められないようにし、事実と違う説明を直す。
+  - **実装（2026-11-30）:**
+    - lock（P2-1）: guard は、lock した対象に管理者がいる時だけ判定し、世代の行を取る（`AdministratorContinuityGuard#captureLocked` は lock 済みの利用者の行を受け取る。`lockAndCapture` も同じ）。3 つの条件が管理者だけを数えることを実 SQL の試験で固定した。判定できない時の WARN（`PRIVACY_ENABLEMENT_STATE_UNREADABLE`。P3-1）と、契約・説明の文（P3-2・3）。
+    - 監査（P2-2・P3-5）: NF07 の開く・閉じる・設定の変更の理由は「理由は履歴の行にある」の印だけ（正文は追記専用の履歴の行）、`FEATURE_OPENED` に操作の指紋を書かない。起動の log に設定の値を出さない（P3-4）。
+    - 説明（P2-4）: 保存期間の規則が消去に効く・規則が無ければ処分しないという文（4 言語。C1 の `unitImpact.NF07_RETENTION` を含む）を直した。
+    - 解除の規則（P2-5）: 開始者との分離を prod で固定。開始者不明の扱いは残し、起動の WARN と確認画面に出す。
+    - 設定（P3-6〜9）: 表示・入力・警告の取り違え、1 時間単位でない期間の拒否、見えない文字の拒否と NFC。旧い変数 `PRIVACY_DSAR_IDENTITY_RULE_REF` の拒否（P3-10。Java と ps1 の名簿）。
+    - 試験（P2-3・P3-13・14）: 開く操作の競合の MySQL の試験（減らす操作 4 種 × 2 機能）、退社の完了との並行（`PrivacyContinuityLockOrderMySqlTest`）、409・変数の bind、NF07 の開く確認画面の browser の試験。
+  - **企業の手順書に書く事実（P3-11。C4。code は変えない）:** app を 2 つ以上で動かす間は、本人確認の手順書を変えた後の数秒、別の process が前の名称で本人確認を記録し得る。その請求は後の段階で 409 になり、終了の記録と受付け直しが要る（安全側）。手順書は、本人確認を行っていない時間に変える。
+  - **Automated test:** `AdministratorContinuityGuardTest`・`AdministratorContinuityGuardH2Test`・`FeatureEnablementPrivacyAuditApiTest`・`FeaturePrivacyTextTest`・`PrivacyHoldReleaseRulesTest`・`FeatureEnablementSettingScriptTest`（Node.js）・`PrivacyDsarRulesTest`・`FeatureEnablementPrivacySettingH2Test`・`FeatureEnablementProductionValidatorTest`・`FeatureEnablementLegacySettingTest`・`PrivacyEnablementStateReaderH2Test` ほか。MySQL は `PrivacyAdministratorOpenRaceMySqlTest`・`PrivacyContinuityLockOrderMySqlTest`、browser は `FeatureEnablementScreenBrowserTest`（実行は統括の Runner）。
+  - **Demo:** なし（試験の結果。ENT-FE-C3 の Demo に含める）。

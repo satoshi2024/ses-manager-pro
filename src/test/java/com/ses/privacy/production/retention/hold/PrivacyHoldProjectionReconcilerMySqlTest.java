@@ -205,4 +205,27 @@ class PrivacyHoldProjectionReconcilerMySqlTest {
         return new PrivacyHoldMySqlComponents(tenantId, appPool, production, journalDataSource, JOURNAL_ID,
                 Duration.ofMinutes(2), clock);
     }
+
+    /**
+     * ENT-FE-C3: 以前の版が書いた V1 の event（決定の ID を束縛した request_hash）と、V2 の event が同じ Journal に混ざっても、本番の
+     * adapter の chain の検証・追い付き・gate は変わらない。
+     */
+    @Test
+    void V1とV2のeventが混ざっても本番のadapterの照合と追い付きとgateは変わらない() {
+        components.service.start(components.subject("ENGINEER:611"));
+        PrivacyHoldPartitions.Ids old = PrivacyHoldPartitions.newIds();
+        PrivacyJournalPort.JournalPartition partition =
+                new PrivacyJournalPort.JournalPartition(components.tenantId, "ENGINEER:612");
+        String v1 = PrivacyHoldService.sha256("NF07-HOLD-REQUEST-V1:" + old.holdId());
+        production.append(PrivacyJournalPort.JournalCommand.create(old.commandId(), partition, 0,
+                PrivacyJournalPort.CommandType.HOLD_STARTED, old.holdId(), null, v1, null, 0, null));
+        assertThat(components.reconciler.reconcileTenant(components.tenantId))
+                .contains(PrivacyHoldProjectionReconciler.Outcome.CAUGHT_UP);
+        components.service.start(components.subject("ENGINEER:613"));
+
+        PrivacyHoldGate.Decision decision = components.gate.evaluate(components.tenantId);
+        assertThat(decision.state()).isEqualTo(PrivacyHoldGate.State.VERIFIED);
+        assertThat(decision.heldSubjects()).containsExactlyInAnyOrder("ENGINEER:611", "ENGINEER:612", "ENGINEER:613");
+        assertThat(production.events(partition).get(0).requestHash()).isEqualTo(v1);
+    }
 }

@@ -10,7 +10,7 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 機能の開放の申請（{@code t_feature_enablement_request}、V203）。開放（OPEN）・設定の変更（SETTING_CHANGE）・署名の延長
+ * 機能の開放の申請（{@code t_feature_enablement_request}、V203。ENT-FE-C1 から新しく作るのは署名の延長だけ）。開放（OPEN）・設定の変更（SETTING_CHANGE）・署名の延長
  * （SIGN_OFF_EXTENSION）の未決から終了へ1回だけ遷移する。状態の更新は version の CAS で、列を名指しした {@code UpdateWrapper} で行う
  * （{@code FieldStrategy.ALWAYS} を使わない。CLAUDE.md）。{@code deletedFlag} を持たない（論理削除しない）。
  */

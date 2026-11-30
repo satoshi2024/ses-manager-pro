@@ -60,7 +60,7 @@
                 <dd class="col-12 col-sm-8 mb-0" id="dsar-identity-verified-at">…</dd>
             </dl>
             <p class="text-warning mb-2 d-none" id="dsar-decision-missing"></p>
-            <p class="text-warning mb-2 d-none" id="dsar-decision-changed" th:text="#{privacyDsar.delivery.decisionChanged}">本人確認の後に D-06 の決定が変わりました</p>
+            <p class="text-warning mb-2 d-none" id="dsar-decision-changed" th:text="#{privacyDsar.delivery.decisionChanged}">本人確認の後に本人確認の手順書が変わりました</p>
             <form id="dsar-identity-form" class="d-none" novalidate>
                 <label class="form-label" for="dsar-identity-evidence-ref" th:text="#{privacyDsar.detail.identity.evidenceRef}">証跡の参照</label>
                 <input type="text" id="dsar-identity-evidence-ref" class="form-control bg-dark border-secondary text-light" maxlength="128" autocomplete="off">
@@ -132,7 +132,7 @@
             <dl class="row mb-2">
                 <dt class="col-12 col-sm-4" th:text="#{privacyDsar.delivery.hold}">保全 hold</dt>
                 <dd class="col-12 col-sm-8" id="dsar-delivery-hold">…</dd>
-                <dt class="col-12 col-sm-4" th:text="#{privacyDsar.delivery.packageRule}">package の保存期間（D-06）</dt>
+                <dt class="col-12 col-sm-4" th:text="#{privacyDsar.delivery.packageRule}">開示する資料を保存する期間</dt>
                 <dd class="col-12 col-sm-8" id="dsar-delivery-package-rule">…</dd>
                 <dt class="col-12 col-sm-4" th:text="#{privacyDsar.delivery.package}">開示資料の状態</dt>
                 <dd class="col-12 col-sm-8 text-break" id="dsar-delivery-package">…</dd>
@@ -262,7 +262,7 @@
                             <option value="MULTIPLE_CANDIDATES" data-target="BLOCKED" th:text="#{privacyDsar.reason.MULTIPLE_CANDIDATES}">候補を1件に絞れない</option>
                             <option value="IDENTITY_UNVERIFIED" data-target="BLOCKED" th:text="#{privacyDsar.reason.IDENTITY_UNVERIFIED}">本人確認ができない</option>
                             <option value="OUT_OF_SCOPE" data-target="BLOCKED" th:text="#{privacyDsar.reason.OUT_OF_SCOPE}">対象外の請求</option>
-                            <option value="DECISION_CHANGED" data-target="BLOCKED" th:text="#{privacyDsar.reason.DECISION_CHANGED}">確認基準（D-06）の変更</option>
+                            <option value="DECISION_CHANGED" data-target="BLOCKED" th:text="#{privacyDsar.reason.DECISION_CHANGED}">本人確認の手順書の変更</option>
                             <option value="REDACTION_NOT_POSSIBLE" data-target="BLOCKED" th:text="#{privacyDsar.reason.REDACTION_NOT_POSSIBLE}">第三者情報を除けない</option>
                             <option value="OTHER_BLOCKED" data-target="BLOCKED" th:text="#{privacyDsar.reason.OTHER_BLOCKED}">その他</option>
                         </optgroup>

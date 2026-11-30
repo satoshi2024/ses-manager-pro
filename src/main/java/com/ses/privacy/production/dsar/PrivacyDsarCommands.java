@@ -25,7 +25,7 @@ public final class PrivacyDsarCommands {
     }
 
     /**
-     * 本人確認の記録。適用した D-06 の決定ID は設定から取り、要求では受け取らない。
+     * 本人確認の記録。適用した本人確認の手順書の名称と版は設定から取り、要求では受け取らない。
      *
      * @param rowVersion          画面表示時の版
      * @param identityEvidenceRef 本人確認証跡の参照（書類の本体は保存しない）

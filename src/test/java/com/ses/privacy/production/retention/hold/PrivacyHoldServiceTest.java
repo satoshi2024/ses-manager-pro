@@ -45,23 +45,20 @@ class PrivacyHoldServiceTest {
     }
 
     @Test
-    void D05の決定IDが無ければDECISION_UNKNOWNで拒否しJournalにも状態表にも触れない() {
-        fixture.approval.getD05().setDecisionId(null);
+    void 設定の前提が揃っていなければDECISION_UNKNOWNで拒否しJournalにも状態表にも触れない() {
+        fixture.holdProperties.setAllowedTargetTypes(null);
 
         assertRejected(() -> fixture.service.start(subject("ENGINEER:10")), 409, "error.privacy.decisionUnknown");
         assertThat(fixture.journal.appendCalls.get()).isZero();
         assertThat(fixture.count("SELECT COUNT(*) FROM t_privacy_projection_state")).isZero();
     }
 
+    /** ENT-FE-C3: 署名の登録は前提にしない。設定（対象種別・時計の許容ずれ）と Journal の appender だけで始められる。 */
     @Test
-    void D05がplaceholderや失効済みならDECISION_UNKNOWNで拒否する() {
-        fixture.approval.getD05().setDecisionId("D05-TBD-0001");
-        assertRejected(() -> fixture.service.start(subject("ENGINEER:10")), 409, "error.privacy.decisionUnknown");
-
-        fixture.approval.getD05().setDecisionId("D05-NF07-TEST-001");
-        fixture.approval.getD05().setExpiresOn("2026-11-16");
-        assertRejected(() -> fixture.service.start(subject("ENGINEER:10")), 409, "error.privacy.decisionUnknown");
-        assertThat(fixture.journal.appendCalls.get()).isZero();
+    void 署名の登録が無くても設定とJournalが揃えば開始できる() {
+        assertThat(fixture.service.overview().startReady()).isTrue();
+        assertThat(fixture.service.overview().missingPrerequisites()).isEmpty();
+        assertThat(fixture.service.start(subject("ENGINEER:10")).status()).isEqualTo("ACTIVE");
     }
 
     @Test
@@ -83,7 +80,7 @@ class PrivacyHoldServiceTest {
     }
 
     @Test
-    void D05で許可していない対象種別は拒否する() {
+    void 許可していない対象種別は拒否する() {
         fixture.holdProperties.setAllowedTargetTypes(new java.util.ArrayList<>(List.of("SUBJECT")));
 
         assertRejected(() -> fixture.service.start(fixture.elementRequest("DOCUMENT:IMPORT")), 409,
@@ -102,20 +99,6 @@ class PrivacyHoldServiceTest {
         assertRejected(() -> fixture.service.start(subject("ENGINEER:10")), 503, "error.privacy.journalUnavailable");
         assertThat(fixture.journal.appendCalls.get()).isZero();
         assertThat(fixture.count("SELECT COUNT(*) FROM t_privacy_projection_state")).isZero();
-    }
-
-    /** review rb-fe-c P2-1: 副入口「hold 開始」の署名（D-05 の受理 {@code NF07_D05_OWNER_ACCEPTANCE} 等）が取消し・失効なら開始しない。 */
-    @Test
-    void hold開始の署名が有効でなければDECISION_UNKNOWNで拒否しJournalにも状態表にも触れない() {
-        fixture.startSignOffsValid = false;
-
-        assertRejected(() -> fixture.service.start(subject("ENGINEER:10")), 409, "error.privacy.decisionUnknown");
-        assertThat(fixture.journal.appendCalls.get()).isZero();
-        assertThat(fixture.state()).isNull();
-        assertThat(fixture.service.overview().missingPrerequisites()).contains("subgateSignOffs");
-
-        fixture.startSignOffsValid = true;
-        assertThat(fixture.service.start(subject("ENGINEER:10"))).as("新しい署名の確認の後は自動で再開する").isNotNull();
     }
 
     /** review rb-fe-c P3-10: reader の principal（開放の条件の結果が権限不足）では、hold の効力が読めても開始は 503 で拒否する。 */
@@ -221,9 +204,9 @@ class PrivacyHoldServiceTest {
                     .doesNotContain("hs-").doesNotContain("訴訟");
             assertThat(uri).startsWith(PrivacyHoldAudit.URI_PREFIX);
         });
-        // 開始要求の監査から hold ID で、D-05 の決定ID・理由コード・ticket を引ける（Review P3-1）。理由 hash は残さない
+        // 開始要求の監査から hold ID で、要求の hash の先頭・理由コード・ticket を引ける（Review P3-1）。理由 hash は残さない
         assertThat(fixture.auditUris).anyMatch(uri -> uri.contains("#" + PrivacyHoldAudit.START_REQUESTED + "?")
-                && uri.contains("hold=" + result.holdId()) && uri.contains("d05=D05-NF07-TEST-001"));
+                && uri.contains("hold=" + result.holdId()) && uri.contains("request=") && !uri.contains("d05="));
         assertThat(fixture.auditUris).anyMatch(uri -> uri.contains("#" + PrivacyHoldAudit.START_REASON + "?")
                 && uri.contains("hold=" + result.holdId()) && uri.contains("reason=LITIGATION")
                 && uri.contains("ticket=TICKET-1001"));
@@ -383,14 +366,14 @@ class PrivacyHoldServiceTest {
     }
 
     @Test
-    void request_hashは選択とD05の決定IDを束縛する() {
+    void request_hashは選択と決定のIDの位置を束縛する() {
         PrivacyHoldService.Validated validated = new PrivacyHoldService.Validated("ENGINEER:10", "ENGINEER:10",
                 "LITIGATION", PrivacyHoldService.sha256("理由"), "TICKET-1");
         Instant at = PrivacyHoldTestFixture.T0;
         String accept = PrivacyHoldService.requestHash("default", "ph-x", PrivacyHoldTargetType.SUBJECT, validated, 1L,
-                at, "D05-A", Map.of("DOCUMENT:IMPORT", PrivacyHoldChoice.ACCEPT_RISK));
+                at, null, Map.of("DOCUMENT:IMPORT", PrivacyHoldChoice.ACCEPT_RISK));
         String add = PrivacyHoldService.requestHash("default", "ph-x", PrivacyHoldTargetType.SUBJECT, validated, 1L,
-                at, "D05-A", Map.of("DOCUMENT:IMPORT", PrivacyHoldChoice.DATA_ELEMENT_HOLD));
+                at, null, Map.of("DOCUMENT:IMPORT", PrivacyHoldChoice.DATA_ELEMENT_HOLD));
         String otherDecision = PrivacyHoldService.requestHash("default", "ph-x", PrivacyHoldTargetType.SUBJECT, validated,
                 1L, at, "D05-B", Map.of("DOCUMENT:IMPORT", PrivacyHoldChoice.ACCEPT_RISK));
 
@@ -401,13 +384,13 @@ class PrivacyHoldServiceTest {
     void 一覧は帰属できないelementと件数と前提の不足を返す() {
         fixture.jdbc.update("INSERT INTO t_document (tenant_id, document_type) VALUES ('default', 'IMPORT'), "
                 + "('default', 'IMPORT'), ('other', 'IMPORT')");
-        fixture.approval.getD05().setDecisionId(null);
+        fixture.clockProperties.setMaxSkew(null);
 
         PrivacyHoldOverview overview = fixture.service.overview();
 
         assertThat(overview.gateState()).isEqualTo("NO_HOLDS");
         assertThat(overview.startReady()).isFalse();
-        assertThat(overview.missingPrerequisites()).containsExactly(PrivacyHoldDecisions.REASON_D05);
+        assertThat(overview.missingPrerequisites()).containsExactly(PrivacyHoldDecisions.REASON_MAX_SKEW);
         assertThat(overview.unattributableElements()).extracting(PrivacyHoldOverview.ElementEntry::dataElementId)
                 .containsExactly("DOCUMENT:IMPORT", "INTEGRATION_HUB_AUDIT");
         assertThat(overview.unattributableElements().get(0).tenantRowCount()).isEqualTo(2L);
@@ -640,7 +623,6 @@ class PrivacyHoldServiceTest {
     void 最長の値でも監査の各行は500文字以内に収まる() {
         String element = "A".repeat(50) + ":" + "B".repeat(64);
         fixture.catalog(element, "UNKNOWN");
-        fixture.approval.getD05().setDecisionId("D05:" + ":".repeat(59) + "X");
         String ticket = "T" + "#".repeat(99);
         PrivacyHoldStartRequest request = new PrivacyHoldStartRequest("DATA_ELEMENT", null, element,
                 "R" + "_".repeat(49), "理由", ticket, true, null);

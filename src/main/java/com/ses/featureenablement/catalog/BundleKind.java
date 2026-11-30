@@ -9,7 +9,7 @@ import java.util.Objects;
  *
  * @param code            組の種類（{@code t_feature_sign_off_bundle.bundle_kind}）
  * @param requiredMembers 必ず含める種別
- * @param optionalMembers 含めてもよい種別（例: D-09 が dsar を承認する時の D-06）
+ * @param optionalMembers 含めてもよい種別
  * @param privacy         NF07 の組か（確認者を privacy-admin に限る。段階 C で有効にする）
  * @param consistencyCheckRequired 組の種類ごとの整合の検査（{@code FeatureSignOffBundleConsistencyCheck}）を要するか。要るのに実装が
  *                        無ければ組の確認を 409 にする（検査の欠けで素通りさせない。review rb-fe-a1 P3-3）

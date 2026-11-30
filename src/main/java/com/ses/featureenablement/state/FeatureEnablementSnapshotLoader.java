@@ -30,7 +30,7 @@ import java.util.Objects;
 /**
  * DB から snapshot を作る（design §3.2）。照会は世代・開放状態・設定・確認済みの署名・確認済みの組・組の member の6回。
  *
- * <p>申請・承認・閉鎖・署名の確認等の書込みの transaction も、世代の行を lock した後にこの loader で同じ transaction の中から読み直し、
+ * <p>開く・閉じる・設定の変更・署名の確認等の書込みの transaction も、世代の行を lock した後にこの loader で同じ transaction の中から読み直し、
  * 条件の評価と指紋はその読直しで行う（memory の snapshot を使わない。READ COMMITTED で最新の commit を見る。review P2-3）。
  * 世代の行が無い（最初の書込みの前）は世代 0 として読めたことにする。{@code openUntil} は目録の要る署名の最も早い失効日（要る署名が
  * 1つでも無ければ {@code LocalDate.MIN}）。DB の時刻の列は JVM の既定の時刻帯で書くため（{@code rowTimestamp}）、同じ時刻帯で
@@ -115,7 +115,8 @@ public class FeatureEnablementSnapshotLoader {
             units.put(feature, new FeatureEnablementSnapshot.UnitView(EnablementState.of(row.getState()),
                     row.getVersion() == null ? 0 : row.getVersion(),
                     SignOffRequirements.openUntil(catalog, feature, signOffs, bundles, settings),
-                    toInstant(row.getUnverifiableSince()), row.getClosedReason()));
+                    toInstant(row.getUnverifiableSince()), row.getClosedReason(), row.getConfigFingerprintFormat(),
+                    row.getConfigFingerprint()));
         }
         return new FeatureEnablementSnapshot(generation, now, now, properties == null || properties.isAllowed(), units,
                 settings, signOffs, bundles);

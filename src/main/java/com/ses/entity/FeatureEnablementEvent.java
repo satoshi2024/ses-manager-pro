@@ -8,7 +8,8 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 機能の開放の遷移の履歴（{@code t_feature_enablement_event}、V203。追記専用）。氏名と自由記述を含めない（design §2.7）。
+ * 機能の開放の遷移の履歴（{@code t_feature_enablement_event}、V203・V204。追記専用）。氏名を含めない（design §2.7）。自由記述は、管理者が
+ * 書いた理由（{@link #getReason() reason}。開いた・閉じた・設定を変えた）だけで、個人名・連絡先を書かない案内を画面に出す。
  * 更新・削除は {@link com.ses.mapper.FeatureEnablementEventMapper} と DB の trigger が拒否する。
  */
 @Data
@@ -50,4 +51,7 @@ public class FeatureEnablementEvent {
     private Long generation;
 
     private LocalDateTime occurredAt;
+
+    /** 管理者が書いた理由（開いた・閉じた・設定を変えた。無ければ null。log に入れない）。 */
+    private String reason;
 }
