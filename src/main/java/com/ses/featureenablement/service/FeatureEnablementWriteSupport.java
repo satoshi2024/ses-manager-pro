@@ -9,7 +9,6 @@ import com.ses.config.feature.Feature;
 import com.ses.entity.AuditLog;
 import com.ses.entity.FeatureEnablementEvent;
 import com.ses.entity.FeatureEnablementGeneration;
-import com.ses.entity.FeatureEnablementRequest;
 import com.ses.entity.FeatureEnablementState;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
@@ -21,7 +20,6 @@ import com.ses.featureenablement.state.FeatureEnablementSnapshotLoader;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
 import com.ses.mapper.FeatureEnablementEventMapper;
 import com.ses.mapper.FeatureEnablementGenerationMapper;
-import com.ses.mapper.FeatureEnablementRequestMapper;
 import com.ses.mapper.FeatureEnablementStateMapper;
 import com.ses.service.AuditLogService;
 import lombok.extern.slf4j.Slf4j;
@@ -35,20 +33,18 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
 /**
- * 機能の開放の書込みの共通部品（開く・閉じる・自動閉鎖・設定の変更・署名の遷移が同じ規則で書く。design §5.1・§2.7・§11.4）。
+ * 機能の開放の書込みの共通部品（開く・閉じる・自動閉鎖・設定の変更が同じ規則で書く。design §5.1・§2.7・§11.4）。
  *
  * <ul>
- *   <li>lock の順: (1) 世代の行（最初の書込みで作る）、(2) 開放状態の行（親→子、同じ階層は key の昇順）、(3) 申請の行、(4) 署名の行
- *       （id の昇順）、(5) 設定の行。(1) で tenant の中の変更が直列になるため、本機能の表どうしでは deadlock しない。</li>
- *   <li>世代の行を lock した直後に同じ transaction の中で snapshot を読み直し（memory の snapshot を使わない。READ COMMITTED）、
- *       {@code openUntil} を過ぎた開いている開放単位を先に {@code AUTO_CLOSED(SIGN_OFF_EXPIRED)} にする（review P2-2 (b)）。</li>
+ *   <li>lock の順: (1) 世代の行（最初の書込みで作る）、(2) 開放状態の行（親→子、同じ階層は key の昇順）、(3) 設定の行。(1) で tenant の
+ *       中の変更が直列になるため、本機能の表どうしでは deadlock しない。</li>
+ *   <li>世代の行を lock した直後に同じ transaction の中で snapshot を読み直す（memory の snapshot を使わない。READ COMMITTED）。</li>
  *   <li>遷移ごとに履歴（追記専用）・監査（{@code recordDomainEventRequired}。method {@code FEAT_EN}）・INFO log
  *       {@code FEATURE_ENABLEMENT_EVENT} を1件ずつ書く（氏名を含めない）。監査の失敗は遷移ごと rollback する。管理者が書いた理由（開いた・
  *       閉じた・設定を変えた）は履歴の {@code reason} を正とし、監査にも全文を残す（個人情報の機能は、監査に正文を書かず履歴の行にあることの
@@ -71,7 +67,6 @@ public class FeatureEnablementWriteSupport {
 
     private final FeatureEnablementGenerationMapper generationMapper;
     private final FeatureEnablementStateMapper stateMapper;
-    private final FeatureEnablementRequestMapper requestMapper;
     private final FeatureEnablementEventMapper eventMapper;
     private final AuditLogService auditLogService;
     private final FeatureEnablementSnapshotLoader loader;
@@ -85,7 +80,6 @@ public class FeatureEnablementWriteSupport {
 
     public FeatureEnablementWriteSupport(FeatureEnablementGenerationMapper generationMapper,
                                          FeatureEnablementStateMapper stateMapper,
-                                         FeatureEnablementRequestMapper requestMapper,
                                          FeatureEnablementEventMapper eventMapper,
                                          AuditLogService auditLogService,
                                          FeatureEnablementSnapshotLoader loader,
@@ -98,7 +92,6 @@ public class FeatureEnablementWriteSupport {
                                          Clock clock) {
         this.generationMapper = generationMapper;
         this.stateMapper = stateMapper;
-        this.requestMapper = requestMapper;
         this.eventMapper = eventMapper;
         this.auditLogService = auditLogService;
         this.loader = loader;
@@ -202,10 +195,7 @@ public class FeatureEnablementWriteSupport {
         }
     }
 
-    /**
-     * 世代の行を lock して書込みの文脈を作る（transaction の中で呼ぶ）。続けて snapshot を読み直し、{@code openUntil} を過ぎた
-     * 開いている開放単位を先に自動閉鎖する。
-     */
+    /** 世代の行を lock して書込みの文脈を作り、snapshot を読み直す（transaction の中で呼ぶ）。 */
     public WriteContext begin(Actor actor) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("機能の開放の書込みは transaction の中で行う");
@@ -220,9 +210,6 @@ public class FeatureEnablementWriteSupport {
         WriteContext context = new WriteContext(tenantId, generation.getGeneration() == null ? 0L
                 : generation.getGeneration(), actor);
         context.reread();
-        if (!closeExpired(context).isEmpty()) {
-            context.reread();
-        }
         return context;
     }
 
@@ -296,7 +283,7 @@ public class FeatureEnablementWriteSupport {
             if (meter != null) {
                 meter.autoClosed(feature, reasonCode);
             }
-            // 自動閉鎖は経路（定期の評価・失効の先行の閉鎖・取消し・差替え・親の閉鎖）に依らずここで通知する（commit の後）
+            // 自動閉鎖は経路（起動時・定期の評価、総スイッチ、親の閉鎖）に依らずここで通知する（commit の後）
             notifier.notifyAdministrators("autoClosed", new Object[]{feature, FeatureEnablementNotifier.reason(reasonCode)},
                     "FEATURE_ENABLEMENT:AUTO_CLOSED:" + feature.name() + ":" + context.correlationId, List.of());
         }
@@ -304,73 +291,6 @@ public class FeatureEnablementWriteSupport {
         for (Feature child : catalog.children(feature)) {
             closeUnit(context, child, "PARENT_CLOSED", null);
         }
-        return true;
-    }
-
-    /**
-     * 読み直した状態で {@code openUntil} を過ぎた開いている開放単位を先に自動閉鎖する（失効日を過ぎれば {@code SIGN_OFF_EXPIRED}、要る署名が
-     * 欠けていれば {@code SIGN_OFF_MISSING}）。
-     */
-    public List<Feature> closeExpired(WriteContext context) {
-        Set<Feature> closed = new LinkedHashSet<>();
-        FeatureEnablementSnapshot snapshot = context.snapshot;
-        List<Feature> ordered = new ArrayList<>(List.of(Feature.values()));
-        ordered.sort(Comparator.comparingInt(FeatureEnablementWriteSupport::depth).thenComparing(Feature::name));
-        for (Feature feature : ordered) {
-            FeatureEnablementSnapshot.UnitView unit = snapshot.unit(feature);
-            if (unit.state().openLike() && !context.today.isBefore(unit.openUntil()) && !closed.contains(feature)) {
-                // 要る署名が欠けた（openUntil が MIN）なら欠落、失効日を過ぎたなら失効として閉じる
-                String reason = LocalDate.MIN.equals(unit.openUntil()) ? "SIGN_OFF_MISSING" : "SIGN_OFF_EXPIRED";
-                if (closeUnit(context, feature, reason, null)) {
-                    closed.add(feature);
-                    closed.addAll(catalog.children(feature));
-                }
-            }
-        }
-        return List.copyOf(closed);
-    }
-
-    // ---------------------------------------------------------------- 申請
-
-    /** 対象の期限を過ぎた未決の申請を {@code EXPIRED} にする（null は tenant の全ての対象）。終えた件数。 */
-    public int expirePending(WriteContext context, String targetKey) {
-        int expired = 0;
-        for (FeatureEnablementRequest request : requestMapper.selectExpiredPending(context.tenantId, context.now)) {
-            if (targetKey != null && !targetKey.equals(request.getTargetKey())) {
-                continue;
-            }
-            if (endBySystem(context, request, "EXPIRED", "FEATURE_OPEN_EXPIRED", "REQUEST_EXPIRED")) {
-                expired++;
-            }
-        }
-        return expired;
-    }
-
-    /** 対象の未決の申請を {@code CANCELLED} にする（閉鎖・総スイッチ）。 */
-    public int cancelPending(WriteContext context, String targetKey, String reasonCode) {
-        FeatureEnablementRequest pending = requestMapper.selectPendingByTarget(context.tenantId, targetKey);
-        if (pending == null) {
-            return 0;
-        }
-        FeatureEnablementRequest locked = requestMapper.selectByIdForUpdate(pending.getId());
-        return locked != null && "PENDING".equals(locked.getStatus())
-                && endBySystem(context, locked, "CANCELLED", "FEATURE_REQUEST_CANCELLED", reasonCode) ? 1 : 0;
-    }
-
-    /** system が申請を終える（{@code decided_by} は NULL）。 */
-    public boolean endBySystem(WriteContext context, FeatureEnablementRequest request, String status,
-                               String auditCode, String reasonCode) {
-        UpdateWrapper<FeatureEnablementRequest> update = new UpdateWrapper<>();
-        update.eq("id", request.getId()).eq("status", "PENDING").eq("version", request.getVersion())
-                .set("status", status).set("decided_at", context.now).set("decision_reason", reasonCode)
-                .set("version", request.getVersion() + 1);
-        if (requestMapper.update(null, update) != 1) {
-            return false;
-        }
-        event(context, "REQUEST", request.getTargetKey(), request.getId(), status, "PENDING", status, reasonCode, null);
-        audit(context, auditCode, request.getId(), "{\"request\":" + request.getId() + ",\"status\":\"PENDING\"}",
-                "{\"request\":" + request.getId() + ",\"status\":\"" + status + "\",\"reason\":\"" + reasonCode + "\"}");
-        context.markChanged(featureOf(request.getTargetKey()));
         return true;
     }
 
@@ -462,29 +382,6 @@ public class FeatureEnablementWriteSupport {
         }
     }
 
-    /**
-     * 状態を変えない操作（署名の文書の取得等）を監査する（世代の lock を取らない。transaction の中で呼び、失敗すれば操作ごと
-     * rollback する）。
-     */
-    public void auditRead(FeatureEnablementActor actor, String applicationCode, Long referenceId, String afterState) {
-        AuditLog entry = new AuditLog();
-        entry.setUsername(actor.username());
-        entry.setMethod(AUDIT_METHOD);
-        entry.setUri("/api/feature-enablement");
-        entry.setStatus(200);
-        entry.setApplicationCode(applicationCode);
-        entry.setSuccessFlag(true);
-        entry.setReferenceType(AUDIT_REFERENCE_TYPE);
-        entry.setReferenceId(referenceId);
-        entry.setActorType(ActorType.HUMAN.name());
-        entry.setConfirmationSource(ConfirmationSource.MANUAL_API.name());
-        entry.setHumanUserId(actor.userId());
-        entry.setAfterState(afterState);
-        entry.setCorrelationId(UUID.randomUUID().toString());
-        entry.setCreatedAt(MyBatisPlusConfig.AutoFillMetaObjectHandler.rowTimestamp(clock));
-        auditLogService.recordDomainEventRequired(entry);
-    }
-
     /** 通知の部品。 */
     public FeatureEnablementNotifier notifier() {
         return notifier;
@@ -498,19 +395,6 @@ public class FeatureEnablementWriteSupport {
     /** 時計。 */
     public Clock clock() {
         return clock;
-    }
-
-    /** 申請の対象の key から開放単位（開放単位でなければ null）。 */
-    public static Feature featureOf(String targetKey) {
-        if (targetKey == null) {
-            return null;
-        }
-        for (Feature feature : Feature.values()) {
-            if (feature.name().equals(targetKey)) {
-                return feature;
-            }
-        }
-        return null;
     }
 
     private static int depth(Feature feature) {

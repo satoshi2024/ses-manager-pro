@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * 全ての評価器を集め、開放単位ごとに共通の評価器（総スイッチ・親・署名・鍵）と固有の評価器の結果を並べる（design §4.2）。
+ * 全ての評価器を集め、開放単位ごとに共通の評価器（総スイッチ・親・鍵）と固有の評価器の結果を並べる（design §4.2）。
  *
  * <ul>
  *   <li>評価器の例外は、その評価器の全ての check を {@code UNVERIFIABLE}（code {@code evaluator.unverifiable[<評価器の名前>]}）にする

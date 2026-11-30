@@ -1,11 +1,9 @@
 package com.ses.featureenablement.evaluation;
 
 import com.ses.featureenablement.service.FeatureEnablementOpenResult;
-import com.ses.featureenablement.service.FeatureSignOffExtensionService;
 import com.ses.featureenablement.service.FeatureEnablementOpenPreviewService;
 import com.ses.featureenablement.FeatureEnablementOpening;
 import com.ses.config.feature.Feature;
-import com.ses.entity.FeatureEnablementRequest;
 import com.ses.featureenablement.FeatureEnablementH2Fixture;
 import com.ses.featureenablement.FeatureEnablementTestConfiguration;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
@@ -34,7 +32,6 @@ import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -61,9 +58,6 @@ import static org.mockito.Mockito.when;
 @Transactional
 class FeatureEnablementConditionSchedulerH2Test {
 
-    private static final LocalDate SIGNED = LocalDate.of(2026, 11, 1);
-    private static final LocalDate EXPIRES = LocalDate.of(2027, 10, 1);
-
     @Autowired
     private FeatureEnablementEvaluationService evaluation;
     @Autowired
@@ -73,13 +67,9 @@ class FeatureEnablementConditionSchedulerH2Test {
     @Autowired
     private FeatureEnablementOpenPreviewService previews;
     @Autowired
-    private com.ses.featureenablement.service.FeatureSignOffService signOffs;
-    @Autowired
     private FeatureEnablementEvaluationWriter writer;
     @Autowired
     private FeatureEnablementNotifier notifier;
-    @Autowired
-    private FeatureSignOffExtensionService extensions;
     @Autowired
     private FeatureEnablementProperties properties;
     @Autowired
@@ -94,17 +84,20 @@ class FeatureEnablementConditionSchedulerH2Test {
     private JdbcTemplate jdbc;
     @Autowired
     private FeatureEnablementTestConfiguration.MutableTestClock clock;
+    @Autowired
+    private FeatureEnablementTestConfiguration.TestConditions conditions;
 
     private FeatureEnablementH2Fixture fixture;
     private FeatureEnablementActor requester;
-    private FeatureEnablementActor approver;
+    private FeatureEnablementActor other;
 
     @BeforeEach
     void setUp() {
         clock.reset();
+        conditions.reset();
         fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
         requester = fixture.admin();
-        approver = fixture.admin();
+        other = fixture.admin();
     }
 
     /** rollback の後に共有の snapshot と overlay を元に戻す（他の試験へ持ち越さない）。 */
@@ -115,33 +108,31 @@ class FeatureEnablementConditionSchedulerH2Test {
         }
         overlay.clearAll(FeatureEnablementOverlay.EVALUATION_UNVERIFIABLE);
         clock.reset();
+        conditions.reset();
         holder.reload();
     }
 
     @Test
     void 継続の条件が成り立たなければ自動閉鎖し他の開放単位は変えず通知する() {
-        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
-        fixture.confirmedSignOffs(Feature.NF03, SIGNED, EXPIRES);
         open(Feature.NF04);
         open(Feature.NF03);
-        revokeDirectly("NF04_PRIVACY");
+        conditions.fail(Feature.NF04, "test.condition.lost");
 
         evaluation.evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
 
         assertThat(fixture.state(Feature.NF04)).isEqualTo("AUTO_CLOSED");
-        assertThat(fixture.closedReason(Feature.NF04)).as("要る署名の欠落は世代の lock の直後に先に閉じる")
-                .isEqualTo("SIGN_OFF_MISSING");
+        assertThat(fixture.closedReason(Feature.NF04)).isEqualTo("test.condition.lost");
         assertThat(fixture.state(Feature.NF03)).isEqualTo("OPEN");
         assertThat(fixture.countAudit("FEATURE_AUTO_CLOSED")).isEqualTo(1);
         assertThat(overlay.has(Feature.NF04, FeatureEnablementOverlay.AUTO_CLOSE_PENDING)).as("書けたら外す").isFalse();
         FeatureEnablementH2Fixture.runAfterCommit();
         assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().equals("autoClosed")
-                && notice.recipients().contains(requester.userId()) && Feature.NF04 == notice.args()[0]).isNotEmpty();
+                && notice.recipients().contains(requester.userId()) && notice.recipients().contains(other.userId())
+                && Feature.NF04 == notice.args()[0]).isNotEmpty();
     }
 
     @Test
     void 評価できない類のcodeはunverifiable_sinceだけを書き評価の間隔の3倍で自動閉鎖する() {
-        fixture.confirmedSignOffs(Feature.NF10, SIGNED, EXPIRES);
         open(Feature.NF10);
         AtomicReference<FeatureConditionCheck> result = new AtomicReference<>(
                 FeatureConditionCheck.unverifiable("journal.unreachable", FeatureConditionCheck.Category.AUTO));
@@ -172,7 +163,6 @@ class FeatureEnablementConditionSchedulerH2Test {
     /** review rb-fe-a1 P3-9: DB に書けなかった間の memory の始まりがあれば、書けた時はその時刻を始まりにする（自動閉鎖を遅らせない）。 */
     @Test
     void DBに書けなかった間の始まりがあればunverifiable_sinceはその時刻で監査も残す() {
-        fixture.confirmedSignOffs(Feature.NF10, SIGNED, EXPIRES);
         open(Feature.NF10);
         java.time.LocalDateTime earlier = java.time.LocalDateTime.of(2026, 11, 23, 9, 50);
 
@@ -187,7 +177,6 @@ class FeatureEnablementConditionSchedulerH2Test {
 
     @Test
     void 評価できない状態は回復で消える() {
-        fixture.confirmedSignOffs(Feature.NF10, SIGNED, EXPIRES);
         open(Feature.NF10);
         AtomicReference<FeatureConditionCheck> result = new AtomicReference<>(
                 FeatureConditionCheck.unverifiable("journal.timeout", FeatureConditionCheck.Category.AUTO));
@@ -207,10 +196,8 @@ class FeatureEnablementConditionSchedulerH2Test {
 
     @Test
     void 自動閉鎖の書込みに失敗した後に条件が戻っても閉じたままで次の周期で書かれる() {
-        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
         open(Feature.NF04);
-        long privacy = fixture.confirmedId("NF04_PRIVACY");
-        revokeDirectly("NF04_PRIVACY");
+        conditions.fail(Feature.NF04, "test.condition.lost");
         FeatureEnablementService failing = mock(FeatureEnablementService.class);
         when(failing.autoClose(eq(Feature.NF04), anyString(), anyBoolean()))
                 .thenThrow(new IllegalStateException("書けない"))
@@ -221,16 +208,15 @@ class FeatureEnablementConditionSchedulerH2Test {
 
         local.evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
         assertThat(localOverlay.has(Feature.NF04, FeatureEnablementOverlay.AUTO_CLOSE_PENDING)).isTrue();
-        assertThat(localOverlay.pendingAutoCloseReason(Feature.NF04)).contains("signoff.NF04_PRIVACY.missing");
+        assertThat(localOverlay.pendingAutoCloseReason(Feature.NF04)).contains("test.condition.lost");
         assertThat(fixture.state(Feature.NF04)).isEqualTo("OPEN");
 
         // 条件が戻っても書込み待ちは外れず、次の周期で条件を見ずに書く
-        jdbc.update("UPDATE t_feature_sign_off SET status = 'CONFIRMED', ended_by = NULL, ended_at = NULL, end_reason = NULL "
-                + "WHERE id = ?", privacy);
+        conditions.restore(Feature.NF04);
         local.evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
 
         assertThat(fixture.state(Feature.NF04)).isEqualTo("AUTO_CLOSED");
-        assertThat(fixture.closedReason(Feature.NF04)).isEqualTo("signoff.NF04_PRIVACY.missing");
+        assertThat(fixture.closedReason(Feature.NF04)).isEqualTo("test.condition.lost");
         assertThat(localOverlay.has(Feature.NF04, FeatureEnablementOverlay.AUTO_CLOSE_PENDING)).isFalse();
     }
 
@@ -256,59 +242,6 @@ class FeatureEnablementConditionSchedulerH2Test {
         assertThat(fixture.state(Feature.NF10)).as("開き直した後は条件だけで判定する").isEqualTo("OPEN");
     }
 
-    @Test
-    void 失効日の0時の後の最初の評価で閉じ日の始まりに署名をEXPIREDにして期限切れの申請を終える() {
-        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
-        jdbc.update("UPDATE t_feature_sign_off SET expires_on = ? WHERE tenant_id = 'default' AND kind_code = 'NF04_SRE' "
-                + "AND status = 'CONFIRMED'", LocalDate.of(2026, 11, 24));
-        long sre = fixture.confirmedId("NF04_SRE");
-        open(Feature.NF04);
-        FeatureEnablementRequest stale = signOffs.requestExtension(fixture.confirmedId("NF04_DEVICE_ACCEPTANCE"),
-                LocalDate.of(2028, 10, 1), null, requester);
-
-        clock.set(Instant.parse("2026-11-23T14:59:59Z"));
-        evaluation.evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
-        assertThat(fixture.state(Feature.NF04)).as("失効日の前日").isEqualTo("OPEN");
-
-        clock.set(Instant.parse("2026-11-30T15:00:05Z"));
-        evaluation.evaluateAtBusinessDayStart();
-
-        assertThat(fixture.state(Feature.NF04)).isEqualTo("AUTO_CLOSED");
-        assertThat(fixture.closedReason(Feature.NF04)).isEqualTo("SIGN_OFF_EXPIRED");
-        assertThat(jdbc.queryForObject("SELECT status FROM t_feature_sign_off WHERE id = ?", String.class, sre))
-                .isEqualTo("EXPIRED");
-        assertThat(jdbc.queryForObject("SELECT purge_after FROM t_feature_sign_off WHERE id = ?", LocalDate.class, sre))
-                .as("失効はその失効日の3年後").isEqualTo(LocalDate.of(2029, 11, 24));
-        assertThat(fixture.requestStatus(stale.getId())).isEqualTo("EXPIRED");
-    }
-
-    /** FE-A07 Demo: 開いた NF04 の署名を失効日が翌日の合成署名へ差し替え、clock を進めると自動閉鎖して全管理者へ通知する。 */
-    @Test
-    void 開いたNF04の署名を失効日が翌日の合成署名へ差し替えclockを進めると自動閉鎖し通知する() {
-        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
-        open(Feature.NF04);
-        LocalDate today = LocalDate.ofInstant(clock.instant(), clock.getZone());
-        com.ses.entity.FeatureSignOff replacement = signOffs.register(
-                new com.ses.featureenablement.service.FeatureSignOffService.Registration("NF04_SRE", "SRE-DEMO-2026-1123",
-                        "SRE", "署名 太郎", today, today.plusDays(1), java.util.Map.of()),
-                "%PDF-1.7\n1 0 obj<<>>endobj\n% fe-a07\n%%EOF\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
-                "nf04-sre.pdf", requester);
-        signOffs.confirm(replacement.getId(), 0, approver);
-        holder.reload();
-        assertThat(fixture.state(Feature.NF04)).as("差替え当日はまだ開いている").isEqualTo("OPEN");
-
-        clock.advance(Duration.ofDays(1));
-        evaluation.evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
-        FeatureEnablementH2Fixture.runAfterCommit();
-
-        assertThat(fixture.state(Feature.NF04)).isEqualTo("AUTO_CLOSED");
-        assertThat(fixture.closedReason(Feature.NF04)).isEqualTo("SIGN_OFF_EXPIRED");
-        assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().equals("autoClosed")
-                && notice.recipients().contains(requester.userId())
-                && notice.recipients().contains(approver.userId())
-                && Feature.NF04 == notice.args()[0]).isNotEmpty();
-    }
-
     /** FE-C05（review rb-fe-c P3-9）: prod 以外では NF07 の固有評価器が無く evaluator.missing（評価できない類）で開けない。 */
     @Test
     void prod以外のprofileではNF07の評価器が無く開く操作はevaluator_missingで拒む() {
@@ -331,56 +264,25 @@ class FeatureEnablementConditionSchedulerH2Test {
         assertThat(fixture.state(Feature.NF07_RETENTION)).isEqualTo("CLOSED");
     }
 
-    /**
-     * ENT-FE-C1（D-12）: 署名を要しない開放単位は、署名が1件も無くても {@code openUntil} が {@code LocalDate.MAX}（失効なし）で、世代の
-     * lock の直後の先行の閉鎖（{@code closeExpired}）が {@code SIGN_OFF_MISSING}・{@code SIGN_OFF_EXPIRED} で閉じない。目録の要求を
-     * 空にせずに署名の評価器だけを外すと {@code openUntil} が MIN になり、次の書込みで閉じてしまう。
-     */
+    /** 開いた機能は期限を持たない（requirements §2 の D-12）: 日が経っても、書込みと日の始まりの処理で閉じない。 */
     @Test
-    void 署名を要しない開放単位は署名が無くても失効せず書込みと日の始まりの評価で閉じない() {
-        for (Feature feature : List.of(Feature.NF01, Feature.NF01_DUAL_CONFIRMATION, Feature.NF02,
-                Feature.NF02_CUSTOMER_PORTAL, Feature.NF03, Feature.NF03_CERTIFICATION_PII, Feature.NF10)) {
-            fixture.openDirectly(feature, requester);
-        }
+    void 開いた機能は日が経っても書込みと日の始まりの処理で閉じない() {
+        List<Feature> opened = List.of(Feature.NF01, Feature.NF03, Feature.NF03_CERTIFICATION_PII, Feature.NF04, Feature.NF10);
+        opened.forEach(feature -> fixture.openDirectly(feature, requester));
         holder.reload();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_sign_off WHERE tenant_id = 'default' AND status = "
-                + "'CONFIRMED'", Long.class)).as("署名が無い状態で確かめる").isZero();
-        for (Feature feature : List.of(Feature.NF01, Feature.NF01_DUAL_CONFIRMATION, Feature.NF02,
-                Feature.NF02_CUSTOMER_PORTAL, Feature.NF03, Feature.NF03_CERTIFICATION_PII, Feature.NF10)) {
-            assertThat(holder.get().unit(feature).openUntil()).as(feature.name()).isEqualTo(LocalDate.MAX);
-        }
 
-        extensions.expirePendingRequests();
+        writer.clearUnverifiable(Feature.NF10, false);
         clock.advance(Duration.ofDays(3000));
-        extensions.expirePendingRequests();
+        writer.clearUnverifiable(Feature.NF10, false);
+        evaluation.evaluateAtBusinessDayStart();
 
-        for (Feature feature : List.of(Feature.NF01, Feature.NF01_DUAL_CONFIRMATION, Feature.NF02,
-                Feature.NF02_CUSTOMER_PORTAL, Feature.NF03, Feature.NF03_CERTIFICATION_PII, Feature.NF10)) {
-            assertThat(fixture.state(feature)).as(feature.name()).isEqualTo("OPEN");
-        }
+        opened.forEach(feature -> assertThat(fixture.state(feature)).as(feature.name()).isEqualTo("OPEN"));
         assertThat(fixture.countAudit("FEATURE_AUTO_CLOSED")).isZero();
         assertThat(fixture.countEvents("FEATURE", "AUTO_CLOSED")).isZero();
     }
 
     @Test
-    void 失効の接近を日の始まりに管理者へ通知する() {
-        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
-        jdbc.update("UPDATE t_feature_sign_off SET expires_on = ? WHERE tenant_id = 'default' AND kind_code = 'NF04_SRE' "
-                + "AND status = 'CONFIRMED'", LocalDate.of(2026, 12, 3));
-        open(Feature.NF04);
-
-        evaluation.evaluateAtBusinessDayStart();
-        FeatureEnablementH2Fixture.runAfterCommit();
-
-        assertThat(fixture.state(Feature.NF04)).isEqualTo("OPEN");
-        assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.eventKey().equals("expiryWarning")
-                && notice.recipients().contains(approver.userId())).singleElement()
-                .satisfies(notice -> assertThat(notice.args()).containsExactly(Feature.NF04, LocalDate.of(2026, 12, 3)));
-    }
-
-    @Test
     void 開放の時だけの条件が外れても閉じず監査と通知だけを出す() {
-        fixture.confirmedSignOffs(Feature.NF02, SIGNED, EXPIRES);
         fixture.openDirectly(Feature.NF02, requester);
         holder.reload();
         AtomicReference<FeatureConditionCheck> calendar = new AtomicReference<>(FeatureConditionCheck.unsatisfied(
@@ -452,12 +354,6 @@ class FeatureEnablementConditionSchedulerH2Test {
         holder.reload();
     }
 
-    private void revokeDirectly(String kind) {
-        jdbc.update("UPDATE t_feature_sign_off SET status = 'REVOKED', ended_by = ?, ended_at = TIMESTAMP "
-                + "'2026-11-23 09:00:00', end_reason = 'TEST' WHERE tenant_id = 'default' AND kind_code = ? AND status = "
-                + "'CONFIRMED'", approver.userId(), kind);
-    }
-
     /**
      * 試験の評価器を足した registry。試験の評価器が受け持つ開放単位の本物の固有の評価器（FE-A11 の NF02 の暦・NF10 の scheduler）は
      * 外し、試験の評価器で置き換える（共通の評価器は残す）。本物の評価器の振舞いは各評価器の試験と
@@ -480,7 +376,7 @@ class FeatureEnablementConditionSchedulerH2Test {
         ObjectProvider<FeatureEnablementDayStartHook> hooks = mock(ObjectProvider.class);
         when(hooks.orderedStream()).thenAnswer(invocation -> Stream.empty());
         return new FeatureEnablementEvaluationService(properties, holder, registry(extra), catalog, localOverlay, closer,
-                extensions, writer, notifier, config, hooks, FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT), clock);
+                writer, notifier, config, hooks, FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT), clock);
     }
 
     private static FeatureConditionEvaluator evaluator(Feature feature, AtomicReference<FeatureConditionCheck> result) {

@@ -156,7 +156,7 @@ class LifecycleDualConfirmationEnablementConditionsTest {
 
     private static FeatureEvaluationContext context() {
         return new FeatureEvaluationContext("default", TODAY, Clock.fixed(NOW, ZoneOffset.UTC),
-                new FeatureEnablementSnapshot(1L, NOW, NOW, true, Map.of(), Map.of(), Map.of(), Map.of()),
+                new FeatureEnablementSnapshot(1L, NOW, NOW, true, Map.of(), Map.of()),
                 FeatureEvaluationContext.Purpose.PERIODIC, Set.of(), true);
     }
 

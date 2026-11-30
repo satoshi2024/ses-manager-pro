@@ -17,7 +17,6 @@ import com.ses.featureenablement.evaluation.FeatureEnablementEvaluationService;
 import com.ses.featureenablement.evaluation.FeatureEnablementEvaluationWriter;
 import com.ses.featureenablement.service.FeatureEnablementNotifier;
 import com.ses.featureenablement.service.FeatureEnablementService;
-import com.ses.featureenablement.service.FeatureSignOffExtensionService;
 import com.ses.featureenablement.state.FeatureEnablementOverlay;
 import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
@@ -72,8 +71,6 @@ class IntegrationHubTruststoreDriftH2Test {
     @Autowired
     private FeatureEnablementService service;
     @Autowired
-    private FeatureSignOffExtensionService extensions;
-    @Autowired
     private FeatureEnablementEvaluationWriter writer;
     @Autowired
     private FeatureEnablementNotifier notifier;
@@ -108,7 +105,7 @@ class IntegrationHubTruststoreDriftH2Test {
         when(hooks.orderedStream()).thenAnswer(invocation -> Stream.empty());
         // NF05 の固有の評価器だけの registry（鍵は別の試験が確かめる。ほかの開放単位の行は無い）
         evaluation = new FeatureEnablementEvaluationService(featureProperties, holder,
-                new FeatureConditionRegistry(catalog, List.of(conditions)), catalog, overlay, service, extensions, writer,
+                new FeatureConditionRegistry(catalog, List.of(conditions)), catalog, overlay, service, writer,
                 notifier, provider((SystemConfigService) null), hooks,
                 FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT), clock);
         fixture.openDirectly(Feature.NF05_OUTBOUND, fixture.admin());

@@ -67,18 +67,10 @@ class WriterIsolationPolicyTest {
             // 機能の開放（feature-enablement-console design §5.1）: 条件の評価で他の表の最新の commit を読む writer
             Map.entry(com.ses.featureenablement.service.FeatureEnablementServiceImpl.class, List.of("open", "close",
                     "autoClose")),
-            // 署名の延長の申請（署名の基盤と一緒に消す。ENT-FE-C1 で開く操作から分けた）
-            Map.entry(com.ses.featureenablement.service.FeatureSignOffExtensionService.class, List.of("approve",
-                    "reject", "withdraw", "expirePendingRequests")),
-            Map.entry(com.ses.featureenablement.service.FeatureSignOffServiceImpl.class, List.of("register", "confirm",
-                    "reject", "withdraw", "revoke", "requestExtension", "document")),
-            Map.entry(com.ses.featureenablement.service.FeatureSignOffBundleServiceImpl.class, List.of("register",
-                    "confirm", "reject", "withdraw", "revoke")),
             // 設定の変更（ENT-FE-C1: 管理者1名が画面で変える）
             Map.entry(com.ses.featureenablement.service.FeatureEnablementSettingChangeService.class, List.of("change")),
             Map.entry(com.ses.featureenablement.evaluation.FeatureEnablementEvaluationWriter.class, List.of("markUnverifiable",
-                    "clearUnverifiable", "markExpiredSignOffs", "cancelAllPending", "recordOpenConditionWarning",
-                    "recordSubgateChange", "recordMasterClosed")),
+                    "clearUnverifiable", "recordOpenConditionWarning", "recordSubgateChange", "recordMasterClosed")),
             // FE-D02: NF05 の起動の後の反映（起動の前に読んだ状態と版を lock の後に読み直して比べる writer）
             Map.entry(com.ses.featureenablement.nf05.IntegrationHubBootDecisionWriter.class, List.of("applyRestart",
                     "closeAtBoot", "recordReadFailed", "recordBootUnverifiable")));

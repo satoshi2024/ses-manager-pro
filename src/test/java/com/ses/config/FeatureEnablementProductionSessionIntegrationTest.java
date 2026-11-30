@@ -70,7 +70,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>欠陥: 行為者の判定（{@link FeatureEnablementActorPolicy}）が OIDC の主体に local の MFA の印（session の
  * {@code SES_MFA_VERIFIED}）を要求していた。この印を立てられるのは break-glass の username と bootstrap の最中の session だけで、
- * prod はその両方を別の規則で拒否するため、機能の開放の操作と署名の登録・確認が誰にもできなかった。単体試験は印を手で立て、
+ * prod はその両方を別の規則で拒否するため、機能の開放の操作が誰にもできなかった。単体試験は印を手で立て、
  * 画面の試験と Demo は {@code dev}・{@code test} の local の form login を通っていたため、見つからなかった。
  *
  * <p>実物で通す部分:
@@ -249,7 +249,7 @@ class FeatureEnablementProductionSessionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data").isArray());
-        mockMvc.perform(get("/api/feature-enablement/sign-offs").session(session).with(viaAlb()))
+        mockMvc.perform(get("/api/feature-enablement/settings").session(session).with(viaAlb()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
 

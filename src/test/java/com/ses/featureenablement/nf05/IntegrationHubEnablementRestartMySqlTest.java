@@ -136,8 +136,6 @@ class IntegrationHubEnablementRestartMySqlTest {
     @Autowired private com.ses.featureenablement.evaluation.FeatureEnablementEvaluationResults results;
     @Autowired private com.ses.mapper.FeatureEnablementStateMapper stateMapper;
     @Autowired private com.ses.mapper.FeatureEnablementEventMapper eventMapper;
-    @Autowired private com.ses.mapper.FeatureSignOffBundleMapper bundleMapper;
-    @Autowired private com.ses.mapper.FeatureSignOffBundleMemberMapper memberMapper;
     @Autowired private com.ses.featureenablement.state.FeatureEnablementTenant tenant;
     @Autowired private ObjectProvider<com.ses.featureenablement.service.FeatureEnablementCloseWarningSource> closeWarningSources;
     @Autowired private com.ses.featureenablement.service.FeatureEnablementActorPolicy actorPolicy;
@@ -401,7 +399,7 @@ class IntegrationHubEnablementRestartMySqlTest {
             Process process, FeatureEnablementActor actor) {
         com.ses.featureenablement.service.FeatureEnablementQueryService processQuery =
                 new com.ses.featureenablement.service.FeatureEnablementQueryService(catalog, holder, process.switches(),
-                        process.stateSource(), registry, results, stateMapper, eventMapper, bundleMapper, memberMapper,
+                        process.stateSource(), registry, results, stateMapper, eventMapper,
                         tenant, Clock.systemUTC(), actorPolicy, closeWarningSources);
         return processQuery.units(actor).stream()
                 .filter(unit -> Feature.NF05_OUTBOUND.name().equals(unit.key()))

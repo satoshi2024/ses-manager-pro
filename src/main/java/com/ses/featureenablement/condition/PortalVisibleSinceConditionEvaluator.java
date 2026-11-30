@@ -15,8 +15,7 @@ import java.util.Set;
  *
  * <p>値は画面の変更が形を検査して書くため（{@link FeatureEnablementSettingRules#normalize}）、解釈できない値は DB を直接変えた時だけ生じる。
  * 読む側（{@code PortalServiceRequestVisibilityPolicy}）は解釈できない値を portal 起票だけとして扱う（広く見せない）が、意図と違う値で
- * 開いたままにしないよう、顧客ポータルを閉じる。公開範囲を変える操作は管理者1名で行う（requirements §2 の D-14。以前の「決定の署名の
- * 範囲の内」の検査は D-12 で無くした）。code は固定の文字列で、日時の値を含めない。</p>
+ * 開いたままにしないよう、顧客ポータルを閉じる。公開範囲を変える操作は管理者1名で行う（requirements §2 の D-14）。code は固定の文字列で、日時の値を含めない。</p>
  */
 @Component
 public class PortalVisibleSinceConditionEvaluator implements FeatureConditionEvaluator {

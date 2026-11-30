@@ -26,7 +26,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * FE-C04・ENT-FE-C3（feature-enablement-console design §7.4・§8.5 の 9。review P3-16・P3-17）: 副入口は DB の状態も署名も持たず、親の
+ * FE-C04・ENT-FE-C3（feature-enablement-console design §7.4・§8.5 の 9。review P3-16・P3-17）: 副入口は DB の状態を持たず、親の
  * 開放単位と技術の条件（Journal・trust の構造等）だけで成否を決め、変化したら履歴と通知を出し、条件が戻れば自動で開く。条件の不足は
  * 副入口だけを閉じ、保持・保全の開放単位は開いたままにする。
  */
@@ -38,7 +38,7 @@ class SubgateMonitorTest {
     private final FeatureEnablementCatalog catalog = FeatureEnablementCatalog.standard();
 
     @Test
-    void 署名が1件も無くても技術の条件だけで開き不足した副入口だけが閉じ戻れば自動で開き変化ごとに履歴と通知を出す() {
+    void 技術の条件だけで開き不足した副入口だけが閉じ戻れば自動で開き変化ごとに履歴と通知を出す() {
         AtomicBoolean journal = new AtomicBoolean(true);
         AtomicBoolean trust = new AtomicBoolean(true);
         SubgateMonitor monitor = new SubgateMonitor(catalog, conditions(
@@ -48,7 +48,6 @@ class SubgateMonitorTest {
         FeatureEnablementNotifier notifier = mock(FeatureEnablementNotifier.class);
         FeatureEnablementSnapshot open = open();
 
-        assertThat(open.signOffs()).isEmpty();
         assertThat(monitor.track(open, TODAY, writer, notifier)).containsEntry("HOLD_START", true).containsEntry("REL", true)
                 .containsEntry("REG", true);
         verify(writer, never()).recordSubgateChange(anyString(), org.mockito.ArgumentMatchers.anyBoolean());
@@ -98,7 +97,7 @@ class SubgateMonitorTest {
                 .findFirst().orElseThrow();
     }
 
-    /** 保持・保全が開いている snapshot（署名は1件も無い）。 */
+    /** 保持・保全が開いている snapshot。 */
     private static FeatureEnablementSnapshot open() {
         return FeatureEnablementTestSnapshots.builder(NOW).open(Feature.NF07_RETENTION).build();
     }

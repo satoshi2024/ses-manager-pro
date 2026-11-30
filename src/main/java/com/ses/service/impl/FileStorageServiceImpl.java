@@ -39,6 +39,12 @@ public class FileStorageServiceImpl implements FileStorageService {
     private final FileScanner fileScanner;
     private final FileSecurityMetadataMapper metadataMapper;
 
+    /**
+     * 撤去した専用の経路だけの種別（機能の開放の署名の文書。ENT-FE-C4）。古い metadata の行が残る DB でも、汎用の取得・再scanで
+     * 開かない（{@link FileKind} に無い種別名のうち、この名前だけを拒む。{@code CONTRACT_DOCUMENT} のように enum に無い現役の種別がある）。
+     */
+    private static final java.util.Set<String> RETIRED_DEDICATED_KINDS = java.util.Set.of("FEATURE_SIGN_OFF");
+
     /** 既存の単体テストとローカル利用向けの安全な直接生成経路。 */
     public FileStorageServiceImpl(UploadProperties uploadProperties) {
         this(uploadProperties,
@@ -162,9 +168,8 @@ public class FileStorageServiceImpl implements FileStorageService {
                         result == null ? FileScanResult.Status.UNAVAILABLE.name() : result.status().name(),
                         result, result == null ? "scanner returned no result" : result.reason());
                 // 再scan可能なよう、拒否結果を記録できた実体はquarantineへ保持する。server が生成する種別（DSAR の開示
-                // package 等）は再scanの対象にせず実体を残さない（生成し直せる副本で、残すと期限の管理から外れる。NF07-A2b review P2-1）。
-                // 機能の開放の署名の文書も同じく残さない（upload し直せる。誰も claim しない file を残さない。FE design §6.1）
-                scanRejectionRecorded = !kind.isDedicatedPathOnly();
+                // package 等）は再scanの対象にせず実体を残さない（生成し直せる副本で、残すと期限の管理から外れる。NF07-A2b review P2-1）
+                scanRejectionRecorded = !kind.isServerGeneratedOnly();
                 throw BusinessException.of("error.file.scanRejected");
             }
             Files.move(quarantine, published);
@@ -188,11 +193,10 @@ public class FileStorageServiceImpl implements FileStorageService {
     }
 
     /**
-     * 保存できなかった専用の経路だけの種別（server 生成の file・機能の開放の署名の文書）の後始末。公開領域に移った実体も消し、
-     * 拒否の結果を書いた metadata は論理削除する（孤児清掃・再scan・取得のどの対象にも残さない）。失敗しても元の例外を優先し、log だけを出す。
+     * 保存できなかった server 生成の file の後始末。公開領域に移った実体も消し、拒否の結果を書いた metadata は論理削除する（孤児清掃・再scan・取得のどの対象にも残さない）。失敗しても元の例外を優先し、log だけを出す。
      */
     private void discardServerGenerated(FileKind kind, FileSecurityMetadata metadata, Path published) {
-        if (kind == null || !kind.isDedicatedPathOnly()) {
+        if (kind == null || !kind.isServerGeneratedOnly()) {
             return;
         }
         deleteQuietly(published);
@@ -254,18 +258,6 @@ public class FileStorageServiceImpl implements FileStorageService {
         return loadPublished(storedName, kind);
     }
 
-    /**
-     * 専用の経路だけが読む種別（{@link FileKind#isDedicatedPathOnly()}。機能の開放の署名の文書等）の file を、その種別の専用経路から
-     * 読む（feature-enablement-console design §6.1）。metadata の種別が一致しなければ 403。汎用の {@link #load} はこれらの種別を開かない。
-     */
-    @Override
-    public Resource loadDedicated(String storedName, FileKind kind) {
-        if (kind == null || !kind.isDedicatedPathOnly()) {
-            throw BusinessException.of(403, "error.forbidden");
-        }
-        return loadPublished(storedName, kind);
-    }
-
     private Resource loadPublished(String storedName, FileKind dedicatedKind) {
         if (storedName == null || storedName.isBlank()
                 || storedName.contains("/") || storedName.contains("\\") || storedName.contains("..")) {
@@ -278,10 +270,10 @@ public class FileStorageServiceImpl implements FileStorageService {
                     || !"CLEAN".equals(metadata.getScanStatus())) {
                 throw BusinessException.of(403, "error.file.scanNotReady");
             }
-            boolean dedicated = isDedicatedPathOnly(metadata);
-            if (dedicatedKind == null ? dedicated
+            boolean refused = refusedByGenericPath(metadata);
+            if (dedicatedKind == null ? refused
                     : !dedicatedKind.name().equals(metadata.getFileKind())) {
-                // 汎用の取得では専用の経路だけが読む file（DSAR の開示 package・機能の開放の署名の文書等）を開かない。
+                // 汎用の取得では server 生成の file（DSAR の開示 package 等）と、撤去した種別の file を開かない。
                 // 専用経路は種別の一致を要する
                 throw BusinessException.of(403, "error.forbidden");
             }
@@ -299,33 +291,6 @@ public class FileStorageServiceImpl implements FileStorageService {
         } catch (MalformedURLException e) {
             throw BusinessException.of("error.file.readFailed");
         }
-    }
-
-    /**
-     * 専用の経路だけの種別で、登録の rollback により持ち主の行と metadata を失った実体を消す（review rb-fe-a1 P3-1）。metadata が
-     * 無いため {@link #delete} は使えない。汎用の種別は何もしない（metadata のある経路は {@link #delete}）。
-     *
-     * <p>誤って現存の原本の保存名を渡されても消さないよう、どの tenant にも（論理削除済みを含め）metadata の行が無いことを確かめて
-     * から消す（行がある・確かめられない時は 409 で何も消さない）。backup の書込み静止の最中は {@link #store}・{@link #delete} と同じく
-     * 拒否する（何も消さない）。どちらで拒んでも、持ち主の無い実体は孤児の清掃が消す（review rb-fe-a1 1a4fd48d 差分 P3-N1）。</p>
-     */
-    @Override
-    public void discardUnregistered(String storedName, FileKind kind) {
-        if (kind == null || !kind.isDedicatedPathOnly()) {
-            return;
-        }
-        validateStoredName(storedName);
-        Path published = publishedDir().resolve(storedName).normalize();
-        Path quarantine = quarantineDir().resolve(storedName).normalize();
-        if (!published.startsWith(publishedDir()) || !quarantine.startsWith(quarantineDir())) {
-            throw BusinessException.of("error.file.invalidPath");
-        }
-        if (metadataMapper == null || metadataMapper.countAnyByStoredName(storedName) != 0) {
-            throw BusinessException.of(409, "error.file.unknownReference");
-        }
-        assertUploadsWritable("file-storage.discard-unregistered");
-        deleteQuietly(published);
-        deleteQuietly(quarantine);
     }
 
     @Override
@@ -366,9 +331,8 @@ public class FileStorageServiceImpl implements FileStorageService {
         if (metadata == null || "PUBLISHED".equals(metadata.getStorageState())) {
             throw BusinessException.of(404, "error.file.unknownReference");
         }
-        if (isDedicatedPathOnly(metadata)) {
-            // 専用の経路だけが読む file（server 生成の file・機能の開放の署名の文書）は再scanで公開しない（保存の失敗時に実体を残さず、
-            // 生成し直す・upload し直す。NF07-A2b review P2-1、FE design §6.1）
+        if (refusedByGenericPath(metadata)) {
+            // server 生成の file は再scanで公開しない（保存の失敗時に実体を残さず、生成し直す。NF07-A2b review P2-1）。撤去した種別も同じ
             throw BusinessException.of(403, "error.forbidden");
         }
         FileKind kind;
@@ -426,12 +390,16 @@ public class FileStorageServiceImpl implements FileStorageService {
         }
     }
 
-    private static boolean isDedicatedPathOnly(FileSecurityMetadata metadata) {
+    /** 汎用の取得・再scanで開かない種別の file か（server 生成の種別と、撤去した {@link #RETIRED_DEDICATED_KINDS}）。 */
+    private static boolean refusedByGenericPath(FileSecurityMetadata metadata) {
         if (metadata == null || metadata.getFileKind() == null) {
             return false;
         }
+        if (RETIRED_DEDICATED_KINDS.contains(metadata.getFileKind())) {
+            return true;
+        }
         for (FileKind candidate : FileKind.values()) {
-            if (candidate.isDedicatedPathOnly() && candidate.name().equals(metadata.getFileKind())) {
+            if (candidate.isServerGeneratedOnly() && candidate.name().equals(metadata.getFileKind())) {
                 return true;
             }
         }

@@ -32,7 +32,7 @@ class FeatureConditionCodeClassificationTest {
     private static final Instant NOW = Instant.parse("2026-11-23T01:00:00Z");
     private static final LocalDate TODAY = LocalDate.of(2026, 11, 23);
 
-    private final FeatureEnablementCatalog catalog = com.ses.featureenablement.FeatureEnablementTestConfiguration.testCatalog();
+    private final FeatureEnablementCatalog catalog = FeatureEnablementCatalog.standard();
 
     /** 評価できない類であるべき code（既存の検査が照会の失敗を違反 code に変えて返すものを含む。design §4.2）。 */
     private static final List<String> UNVERIFIABLE = List.of(
@@ -54,8 +54,7 @@ class FeatureConditionCodeClassificationTest {
 
     /** 条件の不成立を表す code（評価できない類であってはならない）。 */
     private static final List<String> UNSATISFIED = List.of(
-            "master.closed", "parent.NF02.closed", "signoff.NF04_SRE.missing", "signoff.NF04_BUNDLE_A.bundle.missing",
-            "signoff.NF04_SRE.signedOn.future", "signoff.NF04_SRE.expiresOn.expired",
+            "master.closed", "parent.NF02.closed",
             "secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing",
             // 段階 C・D の既存の違反 code（design §4.2 の例）
             "privacyAdmins.insufficient[current=1;required=2]",
@@ -104,15 +103,12 @@ class FeatureConditionCodeClassificationTest {
         when(failing.getProperty(anyString())).thenThrow(new IllegalStateException("io"));
         Map<String, FeatureConditionCheck.Status> emitted = new LinkedHashMap<>();
         FeatureEnablementSnapshot empty = FeatureEnablementTestSnapshots.builder(NOW).master(false).build();
-        FeatureEnablementSnapshot future = FeatureEnablementTestSnapshots.builder(NOW)
-                .signOff("NF04_SRE", 1, 0, TODAY.plusDays(1), TODAY.plusDays(30))
-                .signOff("NF04_PRIVACY", 2, 0, TODAY.minusDays(30), TODAY)
-                .signOff("NF04_BUNDLE_A", 3, 0, TODAY.minusDays(1), TODAY.plusDays(30)).build();
+        FeatureEnablementSnapshot opened = FeatureEnablementTestSnapshots.builder(NOW).open(Feature.NF02).build();
         for (Environment environment : List.of(new MockEnvironment(), failing)) {
             List<FeatureConditionEvaluator> evaluators = List.of(new MasterSwitchConditionEvaluator(),
-                    new ParentConditionEvaluator(), new SignOffConditionEvaluator(catalog),
+                    new ParentConditionEvaluator(),
                     new SecretPresenceConditionEvaluator(catalog, environment));
-            for (FeatureEnablementSnapshot snapshot : List.of(empty, future)) {
+            for (FeatureEnablementSnapshot snapshot : List.of(empty, opened)) {
                 for (Feature feature : Feature.values()) {
                     FeatureEvaluationContext context = new FeatureEvaluationContext("default", TODAY,
                             Clock.fixed(NOW, ZoneOffset.UTC), snapshot, FeatureEvaluationContext.Purpose.OPEN, Set.of(),
@@ -133,8 +129,7 @@ class FeatureConditionCodeClassificationTest {
                 assertThat(FeatureEnablementCatalog.isUnverifiableCode(code)).as("不成立・成立の code: " + code).isFalse();
             }
         });
-        assertThat(emitted).containsKeys("master.closed", "parent.NF02.closed", "signoff.NF04_SRE.signedOn.future",
-                "signoff.NF04_PRIVACY.expiresOn.expired", "signoff.NF04_BUNDLE_A.bundle.missing",
+        assertThat(emitted).containsKeys("master.closed", "parent.NF02.closed", "parent.NF02.open",
                 "secret.INTEGRATION_HUB_PUBLIC_ID_KEY.unverifiable");
     }
 }

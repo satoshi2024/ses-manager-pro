@@ -21,7 +21,7 @@ import java.util.stream.Stream;
 /**
  * 副入口の成否の監視（feature-enablement-console design §7.4・§8.5 の 9。FE-C04・ENT-FE-C3）。
  *
- * <p>副入口（NF07 保持・保全の hold 開始・REL・REG）は DB の状態も署名も持たない。定期の評価のたびに、親の開放単位が開いていることと
+ * <p>副入口（NF07 保持・保全の hold 開始・REL・REG）は DB の状態を持たない。定期の評価のたびに、親の開放単位が開いていることと
  * 各機能の固有の条件（{@link Condition}。hold 開始は設定と Journal の appender、REL・REG は trust の構造・anchor・verifier・失効状態）を
  * 確かめ、成否が前回から変わったら履歴 {@code SUBGATE_CLOSED}・{@code SUBGATE_OPENED} と通知を出す（最初の観測は記録だけ）。条件が戻れば
  * 自動で開く（D-4 の例外。理由: trust の鮮度・Journal の接続は一時の要因）。要求ごとの gate は今のまま各機能が 404・409・503 を返す

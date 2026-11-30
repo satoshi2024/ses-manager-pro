@@ -153,8 +153,7 @@ class IntegrationHubEnablementConditionsTest {
         assertThat(codes(conditions().evaluate(Feature.NF05_OUTBOUND, outboundOpened)))
                 .contains("nf05.outbound.configFingerprint.mismatch:UNSATISFIED");
 
-        FeatureEnablementSnapshot none = new FeatureEnablementSnapshot(1L, NOW, NOW, true, Map.of(), Map.of(), Map.of(),
-                Map.of());
+        FeatureEnablementSnapshot none = new FeatureEnablementSnapshot(1L, NOW, NOW, true, Map.of(), Map.of());
         assertThat(codes(conditions().evaluate(Feature.NF05_INBOUND, new FeatureEvaluationContext(
                 Nf05EnablementFixtures.TENANT, Nf05EnablementFixtures.TODAY, Clock.fixed(NOW, ZoneId.of("Asia/Tokyo")), none,
                 FeatureEvaluationContext.Purpose.CHANGE, Set.of(), true))))
@@ -330,7 +329,7 @@ class IntegrationHubEnablementConditionsTest {
         FeatureEnablementSnapshot snapshot = new FeatureEnablementSnapshot(1L, NOW, NOW, true,
                 Map.of(Feature.NF05_INBOUND, unit(Nf05EnablementFixtures.fingerprint(Feature.NF05_INBOUND, properties, null)),
                         Feature.NF05_OUTBOUND, unit(Nf05EnablementFixtures.fingerprint(Feature.NF05_OUTBOUND, properties,
-                                truststore))), Map.of(), Map.of(), Map.of());
+                                truststore))), Map.of());
         return new FeatureEvaluationContext(Nf05EnablementFixtures.TENANT, Nf05EnablementFixtures.TODAY,
                 Clock.fixed(NOW, ZoneId.of("Asia/Tokyo")), snapshot, purpose, Set.of(), remoteChecksAllowed);
     }
@@ -338,7 +337,7 @@ class IntegrationHubEnablementConditionsTest {
     private static FeatureEnablementSnapshot.UnitView unit(
             com.ses.featureenablement.condition.FeatureConfigFingerprint fingerprint) {
         return new FeatureEnablementSnapshot.UnitView(com.ses.featureenablement.state.EnablementState.OPEN, 1,
-                java.time.LocalDate.MAX, null, null, fingerprint.format(), fingerprint.value());
+                null, null, fingerprint.format(), fingerprint.value());
     }
 
     private static List<String> codes(List<FeatureConditionCheck> checks) {

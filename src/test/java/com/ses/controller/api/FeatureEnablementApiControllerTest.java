@@ -17,7 +17,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
@@ -29,13 +28,11 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -45,7 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * FE-A09（feature-enablement-console design §15.1・FE-RQ-011・012）: 機能の開放の API の権限と応答。管理者は 200、営業・HR・マネージャーは
  * group の有無（管理者相当の '*' を持つ誤った group を含む）に関わらず 403、未認証は 401（画面は login への 302）、CSRF の無い POST は
- * 403。一覧は実効値と閉じている理由を返し、署名者の氏名を返さない（詳細だけ）。再評価は状態を遷移させず、1分に1回まで。試験の
+ * 403。一覧は実効値と閉じている理由を返す。再評価は状態を遷移させず、1分に1回まで。試験の
  * transaction の中で入れた行だけを読み、rollback で消す（MockMvc の要求は同じ thread で同じ transaction に加わる）。
  */
 @SpringBootTest(properties = "app.feature-enablement.source=database")
@@ -54,10 +51,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(FeatureEnablementTestConfiguration.class)
 @Transactional
 class FeatureEnablementApiControllerTest {
-
-    private static final LocalDate SIGNED = LocalDate.of(2026, 11, 1);
-    private static final LocalDate EXPIRES = LocalDate.of(2027, 10, 1);
-    private static final String SIGNER_NAME = "署名 花子";
 
     @Autowired
     private MockMvc mockMvc;
@@ -71,6 +64,8 @@ class FeatureEnablementApiControllerTest {
     private FeatureEnablementOverlay overlay;
     @Autowired
     private FeatureEnablementTestConfiguration.MutableTestClock clock;
+    @Autowired
+    private FeatureEnablementTestConfiguration.TestConditions conditions;
 
     private FeatureEnablementH2Fixture fixture;
     private FeatureEnablementActor admin;
@@ -79,6 +74,7 @@ class FeatureEnablementApiControllerTest {
     @BeforeEach
     void setUp() {
         clock.reset();
+        conditions.reset();
         fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
         admin = fixture.admin();
         otherAdmin = fixture.admin();
@@ -86,6 +82,7 @@ class FeatureEnablementApiControllerTest {
 
     @AfterTransaction
     void restoreSharedState() {
+        conditions.reset();
         for (Feature feature : Feature.values()) {
             overlay.open(feature, FeatureEnablementOverlay.AUTO_CLOSE_PENDING);
         }
@@ -94,12 +91,8 @@ class FeatureEnablementApiControllerTest {
     }
 
     @Test
-    void 管理者の一覧は実効値と閉じている理由を返し署名者の氏名は詳細だけに出す() throws Exception {
-        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
+    void 管理者の一覧は実効値と閉じている理由を返す() throws Exception {
         fixture.openDirectly(Feature.NF04, admin);
-        jdbc.update("UPDATE t_feature_sign_off SET signer_name = ? WHERE tenant_id = 'default' AND kind_code = 'NF04_SRE' "
-                + "AND status = 'CONFIRMED'", SIGNER_NAME);
-        Long signOffId = fixture.confirmedId("NF04_SRE");
         holder.reload();
 
         MvcResult units = mockMvc.perform(get("/api/feature-enablement/units").with(as(admin, "管理者")))
@@ -108,22 +101,14 @@ class FeatureEnablementApiControllerTest {
                 .andReturn();
         String body = units.getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(body).contains("\"key\":\"NF04\"").contains("\"effectiveOpen\":true")
-                .contains("\"key\":\"NF03\"").contains("\"state\":\"CLOSED\"").contains("state.CLOSED")
-                .doesNotContain(SIGNER_NAME);
-        assertThat(mockMvc.perform(get("/api/feature-enablement/sign-offs").with(as(admin, "管理者")))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8))
-                .as("署名の一覧に氏名を返さない（FE-AC-011-02）").doesNotContain(SIGNER_NAME).contains("NF04_SRE");
-        String detail = mockMvc.perform(get("/api/feature-enablement/sign-offs/" + signOffId).with(as(admin, "管理者")))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
-        assertThat(detail).contains(SIGNER_NAME).doesNotContain("storedName").doesNotContain("originalName");
+                .contains("\"key\":\"NF03\"").contains("\"state\":\"CLOSED\"").contains("state.CLOSED");
         mockMvc.perform(get("/api/feature-enablement/units/NF04").with(as(admin, "管理者")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.unit.key").value("NF04"))
                 .andExpect(jsonPath("$.data.version").value(1))
                 .andExpect(jsonPath("$.data.state").value("OPEN"))
                 .andExpect(jsonPath("$.data.opened.openedBy").value(admin.userId()))
-                .andExpect(jsonPath("$.data.opened.reason").value("fixture"))
-                .andExpect(jsonPath("$.data.signOffs[0].status").value("CONFIRMED"));
+                .andExpect(jsonPath("$.data.opened.reason").value("fixture"));
         mockMvc.perform(get("/api/feature-enablement/catalog").with(as(admin, "管理者")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.manualCloseReasons[0]").value("MANUAL_OWNER_DECISION"));
@@ -139,7 +124,7 @@ class FeatureEnablementApiControllerTest {
                 + "AND t.status = 'ACTIVE' AND EXISTS (SELECT 1 FROM m_lifecycle_template_task tt WHERE tt.template_id = t.id "
                 + "AND tt.deleted_flag = 0 AND tt.evidence_type = 'DUAL_CONFIRMATION')", Long.class);
         jdbc.update("INSERT INTO m_lifecycle_template (template_type, name, version_no, status, valid_from) "
-                + "VALUES ('FEB01-API', 'FE-B01', 1, 'ACTIVE', ?)", SIGNED);
+                + "VALUES ('FEB01-API', 'FE-B01', 1, 'ACTIVE', DATE '2026-11-01')");
         Long template = jdbc.queryForObject("SELECT id FROM m_lifecycle_template WHERE template_type = 'FEB01-API'",
                 Long.class);
         jdbc.update("INSERT INTO m_lifecycle_template_task (template_id, task_code, task_name, assignee_rule, evidence_type) "
@@ -263,11 +248,8 @@ class FeatureEnablementApiControllerTest {
 
     @Test
     void 再評価は結果を返すだけで状態を遷移させず1分に1回まで() throws Exception {
-        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
         fixture.openDirectly(Feature.NF04, admin);
-        jdbc.update("UPDATE t_feature_sign_off SET status = 'REVOKED', ended_by = ?, ended_at = TIMESTAMP "
-                + "'2026-11-23 09:00:00', end_reason = 'TEST' WHERE tenant_id = 'default' AND kind_code = 'NF04_PRIVACY' "
-                + "AND status = 'CONFIRMED'", otherAdmin.userId());
+        conditions.fail(Feature.NF04, "test.condition.lost");
         holder.reload();
         long eventsBefore = fixture.countEvents("FEATURE", "AUTO_CLOSED");
 
@@ -384,14 +366,18 @@ class FeatureEnablementApiControllerTest {
                 .andExpect(jsonPath("$.data.records[0].reasonKey").value("UNVERIFIABLE"))
                 .andExpect(jsonPath("$.data.records[0].reasonGuide").value("legalEntityUnresolvedUnreadable"));
 
-        // 申請の API は無い（開く操作は申請を経ない）
-        for (String gone : List.of("/api/feature-enablement/requests", "/api/feature-enablement/requests/1/approve")) {
+        // 申請・署名・署名の組・延長の API は無い（開く操作は申請も署名も経ない。ENT-FE-C4）
+        for (String gone : List.of("/api/feature-enablement/requests", "/api/feature-enablement/requests/1/approve",
+                "/api/feature-enablement/sign-offs", "/api/feature-enablement/sign-offs/1/confirm",
+                "/api/feature-enablement/sign-off-bundles", "/api/feature-enablement/sign-off-extensions/1/approve")) {
             mockMvc.perform(post(gone).with(as(admin, "管理者")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"type\":\"OPEN\",\"target\":\"NF03\",\"expectedVersion\":0}"))
                     .andExpect(status().isNotFound());
         }
-        mockMvc.perform(get("/api/feature-enablement/sign-off-extensions").with(as(admin, "管理者")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        for (String gone : List.of("sign-offs", "sign-offs/1", "sign-offs/1/document", "sign-off-bundles",
+                "sign-off-extensions")) {
+            mockMvc.perform(get("/api/feature-enablement/" + gone).with(as(admin, "管理者"))).andExpect(status().isNotFound());
+        }
     }
 
     /** ENT-FE-C2b（P3-15）: NF05 は、接続の内容を確かめた印（{@code configurationAcknowledged}）が無い・false の要求を 400 にする。 */
@@ -414,46 +400,6 @@ class FeatureEnablementApiControllerTest {
                     .andExpect(jsonPath("$.data.kind").value("CONTENT_CHANGED"));
             assertThat(fixture.state(feature)).isEqualTo("CLOSED");
         }
-    }
-
-    @Test
-    void 署名の登録と確認と文書の取得ができる() throws Exception {
-        byte[] pdf = "%PDF-1.7\n1 0 obj<<>>endobj\n% api\n%%EOF\n".getBytes(StandardCharsets.US_ASCII);
-        MvcResult registered = mockMvc.perform(multipart("/api/feature-enablement/sign-offs")
-                        .file(new MockMultipartFile("file", "sre.pdf", "application/pdf", pdf))
-                        .param("kindCode", "NF04_SRE").param("reference", "SRE-2026-1122").param("signerRole", "SRE")
-                        .param("signerName", SIGNER_NAME).param("signedOn", "2026-11-22").param("expiresOn", "2027-11-22")
-                        .with(as(admin, "管理者")).with(csrf()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("REGISTERED"))
-                .andReturn();
-        String registeredBody = registered.getResponse().getContentAsString(StandardCharsets.UTF_8);
-        assertThat(registeredBody).doesNotContain(SIGNER_NAME);
-        Number signOffId = com.jayway.jsonpath.JsonPath.read(registeredBody, "$.data.id");
-        mockMvc.perform(post("/api/feature-enablement/sign-offs/" + signOffId + "/confirm").with(as(otherAdmin, "管理者"))
-                        .with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("CONFIRMED"));
-        mockMvc.perform(get("/api/feature-enablement/sign-offs/" + signOffId + "/document").with(as(admin, "管理者")))
-                .andExpect(status().isOk())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PDF))
-                .andExpect(content().bytes(pdf));
-    }
-
-    /** A2 の復審 P3-3: file の部を欠いた署名の登録は Spring の既定の 400 ではなく、文書が必要という業務の 400 を JSON で返す。 */
-    @Test
-    void 文書の部を欠いた署名の登録は文書が必要という400で行を作らない() throws Exception {
-        Integer before = jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_sign_off WHERE tenant_id = ?",
-                Integer.class, FeatureEnablementH2Fixture.TENANT);
-        mockMvc.perform(multipart("/api/feature-enablement/sign-offs")
-                        .param("kindCode", "NF04_SRE").param("reference", "SRE-2026-1123").param("signerRole", "SRE")
-                        .param("signerName", SIGNER_NAME).param("signedOn", "2026-11-22").param("expiresOn", "2027-11-22")
-                        .with(as(admin, "管理者")).with(csrf()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(400))
-                .andExpect(jsonPath("$.message").value("署名の文書（PDF）を添付してください"));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_feature_sign_off WHERE tenant_id = ?", Integer.class,
-                FeatureEnablementH2Fixture.TENANT)).isEqualTo(before);
     }
 
     private static String openBody(int version, String fingerprint, String reason, boolean acknowledged) {

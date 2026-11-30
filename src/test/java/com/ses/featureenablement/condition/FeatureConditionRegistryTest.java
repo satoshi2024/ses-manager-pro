@@ -129,9 +129,7 @@ class FeatureConditionRegistryTest {
     }
 
     @Test
-    void 共通の評価器は総スイッチと親と署名と鍵を並べる() {
-        FeatureEnablementCatalog catalog = com.ses.featureenablement.FeatureEnablementTestConfiguration.catalogRequiring(
-                Feature.NF03_CERTIFICATION_PII, "NF03_DG07", "NF03_EVIDENCE_PRIVACY");
+    void 共通の評価器は総スイッチと親と鍵を並べる() {
         MockEnvironment environment = new MockEnvironment().withProperty("app.import-center.row-reference.hmac-key", "k");
         FeatureConditionRegistry registry = new FeatureConditionRegistry(catalog, commonEvaluators(catalog, environment));
         FeatureEnablementSnapshot closedMaster = FeatureEnablementTestSnapshots.builder(NOW).master(false).build();
@@ -139,7 +137,7 @@ class FeatureConditionRegistryTest {
         FeatureEvaluation child = registry.evaluate(Feature.NF03_CERTIFICATION_PII,
                 context(closedMaster, FeatureEvaluationContext.Purpose.OPEN));
         assertThat(child.blocking()).extracting(FeatureConditionCheck::code).contains("master.closed",
-                "parent.NF03.closed", "signoff.NF03_DG07.missing", "signoff.NF03_EVIDENCE_PRIVACY.missing");
+                "parent.NF03.closed");
 
         FeatureEvaluation parentInChange = registry.evaluate(Feature.NF03_CERTIFICATION_PII, new FeatureEvaluationContext(
                 "default", TODAY, CLOCK, FeatureEnablementTestSnapshots.builder(NOW).build(),
@@ -205,7 +203,7 @@ class FeatureConditionRegistryTest {
     private static List<FeatureConditionEvaluator> commonEvaluators(FeatureEnablementCatalog catalog,
                                                                     MockEnvironment environment) {
         return List.of(new MasterSwitchConditionEvaluator(), new ParentConditionEvaluator(),
-                new SignOffConditionEvaluator(catalog), new SecretPresenceConditionEvaluator(catalog, environment));
+                new SecretPresenceConditionEvaluator(catalog, environment));
     }
 
     private static FeatureConditionEvaluator stub(Feature feature, FeatureConditionCheck... checks) {

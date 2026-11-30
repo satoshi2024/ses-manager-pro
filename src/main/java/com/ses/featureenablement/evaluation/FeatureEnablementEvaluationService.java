@@ -7,11 +7,9 @@ import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConditionRegistry;
 import com.ses.featureenablement.condition.FeatureEvaluation;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
-import com.ses.featureenablement.condition.SignOffRequirements;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.featureenablement.service.FeatureEnablementNotifier;
 import com.ses.featureenablement.service.FeatureEnablementService;
-import com.ses.featureenablement.service.FeatureSignOffExtensionService;
 import com.ses.featureenablement.state.FeatureEnablementOverlay;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
 import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
@@ -45,8 +43,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>評価できなければ {@code unverifiable_since} を DB に書き（全ての instance が snapshot で同じに閉じる）、書けなければこの
  *       instance だけ overlay で閉じる。始まりから評価の間隔の3倍で {@code AUTO_CLOSED(EVALUATION_UNVERIFIABLE)}（J-10）。回復で
  *       消す（書込み待ちは外さない）。</li>
- *   <li>総スイッチが閉じていれば、開いている全ての開放単位を {@code AUTO_CLOSED(MASTER_SWITCH_CLOSED)} にし、未決の申請を取り消す。</li>
- *   <li>日の始まり: 失効の反映・申請の期限切れ・失効の接近の通知・開放の時だけの条件の期限の接近と喪失の警告・拡張点。</li>
+ *   <li>総スイッチが閉じていれば、開いている全ての開放単位を {@code AUTO_CLOSED(MASTER_SWITCH_CLOSED)} にする。</li>
+ *   <li>日の始まり: 開放の時だけの条件の期限の接近と喪失の警告・拡張点。</li>
  * </ul>
  */
 @Slf4j
@@ -55,7 +53,7 @@ public class FeatureEnablementEvaluationService {
 
     public static final String MASTER_SWITCH_CLOSED = "MASTER_SWITCH_CLOSED";
     public static final String EVALUATION_UNVERIFIABLE = "EVALUATION_UNVERIFIABLE";
-    /** 失効の接近の通知の日数（{@code m_system_config}。1〜366、既定 30）。 */
+    /** 開放の時だけの条件（NF02 の全社共通カレンダー）の期限の接近を警告する日数（{@code m_system_config}。1〜366、既定 30）。 */
     public static final String EXPIRY_WARNING_DAYS_KEY = "feature-enablement.expiry-warning-days";
     public static final int DEFAULT_EXPIRY_WARNING_DAYS = 30;
     /** 評価できない状態から自動閉鎖までの評価の間隔の倍数（J-10）。 */
@@ -67,8 +65,6 @@ public class FeatureEnablementEvaluationService {
     private final FeatureEnablementCatalog catalog;
     private final FeatureEnablementOverlay overlay;
     private final FeatureEnablementService service;
-    /** 残った申請（署名の延長）の期限切れ。署名の基盤と一緒に消す。 */
-    private final FeatureSignOffExtensionService extensions;
     private final FeatureEnablementEvaluationWriter writer;
     private final FeatureEnablementNotifier notifier;
     private final ObjectProvider<SystemConfigService> systemConfig;
@@ -96,7 +92,6 @@ public class FeatureEnablementEvaluationService {
     public FeatureEnablementEvaluationService(FeatureEnablementProperties properties, FeatureEnablementSnapshotHolder holder,
                                               FeatureConditionRegistry registry, FeatureEnablementCatalog catalog,
                                               FeatureEnablementOverlay overlay, FeatureEnablementService service,
-                                              FeatureSignOffExtensionService extensions,
                                               FeatureEnablementEvaluationWriter writer, FeatureEnablementNotifier notifier,
                                               ObjectProvider<SystemConfigService> systemConfig,
                                               ObjectProvider<FeatureEnablementDayStartHook> dayStartHooks,
@@ -107,7 +102,6 @@ public class FeatureEnablementEvaluationService {
         this.catalog = catalog;
         this.overlay = overlay;
         this.service = service;
-        this.extensions = extensions;
         this.writer = writer;
         this.notifier = notifier;
         this.systemConfig = systemConfig;
@@ -160,14 +154,9 @@ public class FeatureEnablementEvaluationService {
             return;
         }
         evaluateOpenUnits(FeatureEvaluationContext.Purpose.PERIODIC, false);
-        runSafely("署名の失効の反映", writer::markExpiredSignOffs);
-        runSafely("申請の期限切れ", extensions::expirePendingRequests);
-        holder.reload();
         FeatureEnablementSnapshot snapshot = holder.get();
         LocalDate today = FeatureEvaluationContext.businessDate(clock);
-        int warningDays = warningDays();
-        expiryWarnings(snapshot, today, warningDays);
-        openOnlyWarnings(snapshot, today, warningDays);
+        openOnlyWarnings(snapshot, today, warningDays());
         dayStartHooks.orderedStream().forEach(hook -> {
             try {
                 hook.onBusinessDayStart(holder.get(), today);
@@ -281,34 +270,12 @@ public class FeatureEnablementEvaluationService {
                 result.put(feature, label(feature, after));
             }
         }
-        runSafely("総スイッチによる未決の申請の取消し", () -> writer.cancelAllPending(MASTER_SWITCH_CLOSED, startup));
         if (!closed.isEmpty()) {
             runSafely("総スイッチによる閉鎖の監査", () -> writer.recordMasterClosed(closed, startup));
         }
     }
 
     // ---------------------------------------------------------------- 日の始まりの警告
-
-    private void expiryWarnings(FeatureEnablementSnapshot snapshot, LocalDate today, int warningDays) {
-        for (Feature feature : orderedUnits()) {
-            if (!snapshot.unit(feature).state().openLike()) {
-                continue;
-            }
-            for (String kind : SignOffRequirements.applicableKinds(catalog, feature, snapshot.settings())) {
-                FeatureEnablementSnapshot.ConfirmedSignOff signOff = snapshot.signOffs().get(kind);
-                if (signOff == null) {
-                    continue;
-                }
-                long days = ChronoUnit.DAYS.between(today, signOff.expiresOn());
-                if (days > 0 && days <= warningDays) {
-                    log.warn("[機能の開放] 署名の失効が近づいています: errorCode=FEATURE_SIGN_OFF_EXPIRING feature={} kind={} "
-                            + "expiresOn={}", feature.name(), kind, signOff.expiresOn());
-                    notifier.notifyAdministrators("expiryWarning", new Object[]{feature, signOff.expiresOn()},
-                            "FEATURE_ENABLEMENT:EXPIRY_WARNING:" + feature.name() + ":" + kind + ":" + today, List.of());
-                }
-            }
-        }
-    }
 
     private void openOnlyWarnings(FeatureEnablementSnapshot snapshot, LocalDate today, int warningDays) {
         for (Feature feature : orderedUnits()) {

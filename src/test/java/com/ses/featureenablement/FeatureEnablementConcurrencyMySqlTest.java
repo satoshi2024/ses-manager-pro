@@ -26,7 +26,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -74,9 +73,6 @@ class FeatureEnablementConcurrencyMySqlTest {
         registry.add("spring.sql.init.mode", () -> "never");
     }
 
-    private static final LocalDate SIGNED = LocalDate.of(2026, 11, 1);
-    private static final LocalDate EXPIRES = LocalDate.of(2027, 11, 1);
-
     @Autowired
     private FeatureEnablementService service;
     @Autowired
@@ -86,10 +82,6 @@ class FeatureEnablementConcurrencyMySqlTest {
     /** {@code FeatureEnablementTestConfiguration} の spy（試験ごとに reset される）。 */
     @Autowired
     private com.ses.service.AuditLogService auditLogService;
-    @Autowired
-    private com.ses.featureenablement.service.FeatureSignOffExtensionService extensions;
-    @Autowired
-    private com.ses.featureenablement.service.FeatureSignOffService signOffs;
     @Autowired
     private com.ses.featureenablement.evaluation.FeatureEnablementEvaluationService evaluation;
     @Autowired
@@ -219,7 +211,7 @@ class FeatureEnablementConcurrencyMySqlTest {
     }
 
     @Test
-    void 開く操作と閉鎖と自動閉鎖と期限切れを混ぜた並行でdeadlockもlock待ちのtimeoutも起きない() throws Exception {
+    void 開く操作と閉鎖と自動閉鎖と評価の記録を混ぜた並行でdeadlockもlock待ちのtimeoutも起きない() throws Exception {
         FeatureEnablementActor opener = fixture.admin();
         FeatureEnablementActor closer = fixture.admin();
         ensureOpen(Feature.NF10, opener);
@@ -233,7 +225,7 @@ class FeatureEnablementConcurrencyMySqlTest {
                     service.close(Feature.NF10, nf10Version, "MANUAL_OWNER_DECISION", null, closer);
                     return "closed";
                 },
-                () -> extensions.expirePendingRequests(),
+                () -> evaluationWriter.markUnverifiable(Feature.NF10, "journal.unreachable", false, null),
                 () -> service.autoClose(Feature.NF10, "TEST_RACE", false));
 
         assertNoLockFailure(outcomes);
@@ -393,62 +385,6 @@ class FeatureEnablementConcurrencyMySqlTest {
         assertThat(service.open(Feature.NF10, command, opener).opened()).as("rollback の後は同じ確認の内容で開ける").isTrue();
     }
 
-    /** FE-A06: 署名の取消し × 開く。どちらの順でも、取り消した署名を要する開放単位は開いていない（署名の基盤の試験用の NF04）。 */
-    @Test
-    void 署名の取消しと開く操作の並行はどちらの順でも開放単位は開いていない() throws Exception {
-        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
-        FeatureEnablementActor opener = fixture.admin();
-        FeatureEnablementActor revoker = fixture.admin();
-        ensureClosed(Feature.NF04, revoker);
-        FeatureEnablementOpenCommand command = FeatureEnablementOpening.command(previews.preview(Feature.NF04, opener));
-        long privacy = fixture.confirmedId("NF04_PRIVACY");
-        int version = signOffVersion(privacy);
-
-        List<Object> outcomes = race(
-                () -> service.open(Feature.NF04, command, opener),
-                () -> {
-                    signOffs.revoke(privacy, version, "SIGNER_WITHDREW", revoker);
-                    return "revoked";
-                });
-
-        assertNoLockFailure(outcomes);
-        assertThat(outcomes.get(1)).as("取消しは必ず成功する").isEqualTo("revoked");
-        assertThat(fixture.state(Feature.NF04)).isNotIn("OPEN", "OPEN_PENDING_RESTART");
-        FeatureEnablementOpenResult result = (FeatureEnablementOpenResult) outcomes.get(0);
-        if (result.opened()) {
-            assertThat(fixture.closedReason(Feature.NF04)).as("開くのが先なら取消しが自動閉鎖する")
-                    .isEqualTo("SIGN_OFF_REVOKED");
-        } else {
-            assertThat(result.outcome()).as("取消しが先なら確かめた内容と違う")
-                    .isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
-        }
-    }
-
-    /** FE-A06: 署名の差替え × 開く。差替えが先なら確かめた内容と違い、開くのが先なら成り立つ差替えで開いたまま。 */
-    @Test
-    void 署名の差替えと開く操作の並行は差替えが先なら内容の変化で開くのが先なら開いたまま() throws Exception {
-        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
-        FeatureEnablementActor opener = fixture.admin();
-        FeatureEnablementActor confirmer = fixture.admin();
-        ensureClosed(Feature.NF04, confirmer);
-        FeatureEnablementOpenCommand command = FeatureEnablementOpening.command(previews.preview(Feature.NF04, opener));
-        long replacement = fixture.signOff("NF04_SRE", "REGISTERED", SIGNED, EXPIRES);
-
-        List<Object> outcomes = race(
-                () -> service.open(Feature.NF04, command, opener),
-                () -> signOffs.confirm(replacement, 0, confirmer));
-
-        assertNoLockFailure(outcomes);
-        assertThat(jdbc.queryForObject("SELECT status FROM t_feature_sign_off WHERE id = ?", String.class, replacement))
-                .isEqualTo("CONFIRMED");
-        FeatureEnablementOpenResult result = (FeatureEnablementOpenResult) outcomes.get(0);
-        if (result.opened()) {
-            assertThat(fixture.state(Feature.NF04)).isEqualTo("OPEN");
-        } else {
-            assertThat(result.outcome()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
-        }
-    }
-
     /** FE-A07: 定期の自動閉鎖 × 子を開く操作。どちらの順でも親は自動閉鎖し、子は開いていない。 */
     @Test
     void 自動閉鎖と子を開く操作の並行はどちらの順でも親が閉じ子は開いていない() throws Exception {
@@ -575,10 +511,6 @@ class FeatureEnablementConcurrencyMySqlTest {
         if ("OPEN".equals(fixture.state(feature))) {
             service.close(feature, fixture.stateVersion(feature), "MANUAL_VERIFICATION", null, closer);
         }
-    }
-
-    private int signOffVersion(long id) {
-        return jdbc.queryForObject("SELECT version FROM t_feature_sign_off WHERE id = ?", Integer.class, id);
     }
 
     /** 開放単位を開く（前の test で開いていればそのまま）。 */

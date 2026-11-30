@@ -15,8 +15,8 @@ import java.util.Objects;
  * @param category    条件の種類
  * @param scope       開閉を左右する時（registry が目録の宣言で決め直す）
  * @param status      成否
- * @param temporal    時間の経過だけで生じる不足（署名日前・失効）か
- * @param validUntil  成り立つ最後の日の翌日（排他。署名の失効日。無ければ null）
+ * @param temporal    時間の経過だけで生じる不足か
+ * @param validUntil  成り立つ最後の日の翌日（排他。無ければ null）
  * @param detailCodes 補足の code
  */
 public record FeatureConditionCheck(String code, Category category, Scope scope, Status status, boolean temporal,
@@ -31,7 +31,7 @@ public record FeatureConditionCheck(String code, Category category, Scope scope,
     }
 
     /** 条件の種類。 */
-    public enum Category { MASTER, PARENT, AUTO, SIGN_OFF, SECRET, SETTING, ADVISORY }
+    public enum Category { MASTER, PARENT, AUTO, SECRET, SETTING, ADVISORY }
 
     /**
      * CONTINUOUS: 開いている間も評価し、外れたら自動閉鎖する。

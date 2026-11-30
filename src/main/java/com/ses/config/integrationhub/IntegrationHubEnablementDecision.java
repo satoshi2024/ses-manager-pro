@@ -387,7 +387,7 @@ public final class IntegrationHubEnablementDecision {
                                                     Feature feature) {
         Instant start = inputs.today().atStartOfDay(JST).toInstant();
         FeatureEnablementSnapshot snapshot = new FeatureEnablementSnapshot(0L, start, start, inputs.masterAllowed(),
-                Map.of(), Map.of(), Map.of(), Map.of());
+                Map.of(), Map.of());
         return new FeatureEvaluationContext(inputs.tenantId(), inputs.today(), Clock.fixed(start, JST), snapshot, purpose,
                 Set.of(feature), false);
     }

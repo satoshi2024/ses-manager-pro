@@ -113,13 +113,13 @@ class IntegrationHubBootDecisionRecorderTest {
     @Test
     void 再起動待ちのOPENEDはOPENにし閉の結果は自動閉鎖にする() {
         boot("outbound", "OPENED", "OPEN_PENDING_RESTART", 7);
-        boot("inbound", "CLOSED:signoff.NF05_DG05_IN.expiresOn.expired", "OPEN", 4);
+        boot("inbound", "CLOSED:nf05.inbound.configFingerprint.mismatch", "OPEN", 4);
         when(runtimeSwitch.bootOpen(Feature.NF05_OUTBOUND)).thenReturn(true);
 
         recorder.start();
 
         verify(writer).applyRestart(Feature.NF05_OUTBOUND, 7);
-        verify(writer).closeAtBoot(Feature.NF05_INBOUND, "OPEN", 4, "signoff.NF05_DG05_IN.expiresOn.expired");
+        verify(writer).closeAtBoot(Feature.NF05_INBOUND, "OPEN", 4, "nf05.inbound.configFingerprint.mismatch");
         verify(runtimeSwitch).markBootRecorded();
         assertThat(recorder.getPhase()).isLessThan(0).isGreaterThan(Integer.MIN_VALUE);
     }
