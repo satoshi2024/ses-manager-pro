@@ -175,15 +175,15 @@ AWS の管理する WAF の規則、AWS Config 等。
 3. 作業する端末から `https://<PublicHostName>/login` を開き、初期管理者で login します。password は Secrets Manager の
    `<10-data の名前>/initial-admin` の値です。最初の login で変更を求められます。
 4. 製品の手順書に従って、管理者の登録・二段階認証・IdP の登録と結び付けを行います。
-5. 期限までに終わらなければ、7.1 の 2 段階で、新しい期限に変えます。
+5. 期限までに終わらなければ、7.1 の 3 段で、新しい期限に変えます。
 
 ### 3.8 初回の準備を終える
 
-1. 7.1 の 2 段階で更新します: (a) `DesiredCount` を `0`、`Phase` を `Steady`、`BootstrapExpiresAt` を空、`BreakGlassUsernames` を緊急用の管理者
-   2 名、`ClientCidr` を利用者の範囲に → (b) `DesiredCount` だけを `1` に。
+1. 7.1 の 3 段で更新します。2 段目で、`Phase` を `Steady`、`BootstrapExpiresAt` を空、`BreakGlassUsernames` を緊急用の管理者 2 名、`ClientCidr` を
+   利用者の範囲にします。
 2. single sign-on で login できることを確かめます。
 3. 定期の処理を始める前に、DB の「最新の復元可能時刻」が 10 分以内であることと、AWS Backup の画面に file の復旧ポイントが 1 つ以上あることを
-   確かめ、7.1 の 2 段階で `SchedulerEnabled` を `true` にします。
+   確かめ、7.1 の 3 段で `SchedulerEnabled` を `true` にします。
 4. 初期管理者の password を変えた後は、`IncludeInitialAdminPassword` を `false` にできます（app は変わらないので、そのまま更新できます）。
 
 `Steady` から `Bootstrap` へは戻しません（戻しても app は起動しません）。
@@ -390,23 +390,26 @@ DB の版（8.4.13）は、製品の新しい版で確かめた後に、製品�
 
 設定を変える時は、stack の「更新」で parameter を変えます。ECS や RDS の画面で直接変えないでください（次の更新で戻ります。7.3 の緊急の停止を除く）。
 
-### 7.1 app の設定の変更（30-app）は 2 段階で行う
+### 7.1 app の設定の変更（30-app）は 3 段で行う
 
 更新が失敗すると、CloudFormation は stack 全体を **1 つ前の値** へ戻します。app を動かしたまま設定を変えて起動に失敗すると、旧い設定の app が
-もう一度起動します。それを避けるため、app に関わる変更は次の 2 段階で行います。
+もう一度起動します。それを避けるため、**task definition を変える更新は、どれも次の 3 段で行います**（例外はありません）。
 
-- (a) 設定を変え、一緒に `DesiredCount` を `0` にして更新する（app が止まる。必要ならここで DB を更新する）。
-- (b) `DesiredCount` だけを `1` にして更新する。起動に失敗したら、戻る先は「新しい設定で 0」なので、旧い設定の app は起動しません。
+1. `DesiredCount` だけを `0` にして更新する（app が止まる）。
+2. `DesiredCount` が `0` のまま、設定を変えて更新する（必要なら、この後で DB を更新する）。
+3. `DesiredCount` だけを `1` にして更新する。
 
-(a) が失敗すると、1 つ前の値（旧い設定で `1`）へ戻り、app は旧い設定で動きます。旧い設定で動いては困る変更（緊急の閉鎖・DB の更新）は、先に
-`DesiredCount` だけを `0` にする更新を済ませてから (a) を行います（7.3・7.4）。
+1 が済んだ後は、どこで失敗しても戻る先は `0` なので、旧い設定の app は起動しません。1 の失敗だけは旧い設定のまま動き続ける（止めてあった時は
+動き出す）ので、もう一度 1 から行います。
 
 「スタックの失敗オプション」は、既定の「すべてのスタックリソースをロールバックする」を選びます。
 
-- (b) の起動の失敗は、数分の間に ECS が判定し、更新が失敗して戻ります（警報 A09・A27）。log を見て原因を直し、(a) からやり直します。
-- (b) がいつまでも終わらない時は、stack の画面の「更新のキャンセル」を押します（`DesiredCount` が `0` に戻ります）。
-- app に関わらない変更（警報・WAF の規則・送信元の範囲・`IncludeInitialAdminPassword`）は、app を止めずに 1 回で更新できます。変更セットに
-  `AppTaskDefinition` と `Service` が出ないことを確かめます。
+- 3 の起動の失敗は、app がすぐ終わる誤り（設定の誤り・DB の版の不一致など）なら数分、起動したのに状態の判定が通らない誤りなら **30 分ほど** で
+  ECS が判定し、更新が失敗して `0` へ戻ります（警報 A09・A16・A27）。log を見て原因を直し、2 からやり直します。
+- 3 がいつまでも終わらない時は、stack の画面の「更新のキャンセル」を押します（`DesiredCount` が `0` に戻ります）。1 の途中では押しません（`1` に戻り、
+  app が動きます）。
+- task definition を変えない変更（警報・WAF の規則・送信元の範囲・証明書・`IncludeInitialAdminPassword`）は、app を止めずに 1 回で更新できます。
+  変更セットで確かめます（7.2）。
 
 ### 7.2 変更セットを見る
 
@@ -429,7 +432,8 @@ aws ecs update-service --cluster <ClusterName> --service <ServiceName> --desired
 落ち着いたら、30-app を `DesiredCount` だけを `0` にして更新し、template の値とそろえます（そろえる前に他の更新をすると、app が起動することが
 あります）。
 
-**追加の機能を緊急に閉じる**（総スイッチ）: 途中で失敗しても旧い設定の app（機能が開いたままの app）が起動しないよう、必ずこの順で行います。
+**追加の機能を緊急に閉じる**（総スイッチ）: 7.1 と同じ 3 段です。途中で失敗しても旧い設定の app（機能が開いたままの app）が起動しないよう、必ず
+この順で行います。
 
 1. 30-app を、`DesiredCount` だけを `0` にして更新します（急ぐ時は、先に上の「緊急に止める」を行います）。失敗すると、app は旧い設定のまま
    動き続けます（先に止めてあった時も動き出します）。もう一度「緊急に止める」を行い、この 1 をやり直します。**この 1 が済んだ後は、どこで
@@ -572,8 +576,9 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
 
 1. 10-data: 作成が通る。RDS の画面で、parameter group が「同期中」、版が 8.4.13、公開なし、暗号化あり、自動 backup 35 日、削除の保護あり。
    AWS Backup の割当てができている。Secrets Manager の画面で、自動の 13 個に値があり、`oidc`・`smtp`・`freee` に値が無い。
-2. 更新の 2 段階: (a)(b) の順で設定の変更ができる。`BootstrapExpiresAt` を過去の時刻にして (a) の後に (b) を行うと、数分で失敗し、
-   `DesiredCount` が 0 に戻り、**旧い設定の app が起動しない**。A09・A27 が届く。「更新のキャンセル」で 0 に戻せる。
+2. 更新の 3 段（7.1）: 設定の変更ができる。`BootstrapExpiresAt` を過去の時刻にした 2 段目の後に 3 段目を行うと、数分で失敗し、`DesiredCount` が
+   0 に戻り、**旧い設定の app が起動しない**。A09・A16・A27 が届く。「更新のキャンセル」で 0 に戻せる。**2 回目の 0→1** でも新しい入替えが始まる
+   （同じ印を繰り返し使うため）。緊急の閉鎖（7.3）の各段をわざと 1 回ずつ失敗させる。先に「緊急に止める」を行ってからの 1 段目も試す。
 3. stack policy: 10-data の template の `PasswordLength` を 1 つ変えた変更セットを作り、実行が **拒まれる** ことを確かめる（変更セットに secret の
    「変更」が出ることも見る）。`DbSubnetA` と `DbSubnetB` を入れ替えた変更セットで、DB が「置換」にならないことを見る（実行はしない）。
 4. 2 つ目の 30-app: 同じ `DataStackName` で、`DesiredCount` が **0 の時と 1 の時の両方** を作ろうとして、`AppStackLockParameter` の名前の重なりで
@@ -586,7 +591,8 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
 8. DB の切替え: RDS の画面の「再起動」で「フェイルオーバーし再起動」を選び、app の task が作り直されず、login が切れないことを確かめる。
 9. 3.9 の入口の確認。host 名を変えた要求（`curl -k https://<AlbDnsName>/login`）が 404。WAF の log に cookie・認証・query が出ない。
 10. 警報: mail の確認が届く。SNS の画面の「メッセージの発行」で届く。`DesiredCount` が 1 の間に task を手で止め、task が自動で起動し直す。
-    `DesiredCount` を 0 にして数十分置いた後、起動に失敗する設定で (b) を行い、A16・A17 か A27 が届く。
+    `DesiredCount` を 0 にして数十分置き、**A16・A17 が「OK」か「データ不足」のまま** であること（「アラーム」に入らないこと）を見る。その後、起動に
+    失敗する設定で 3 段目を行い、A09・A16・A27 が届く（A17・A18 は、service の更新が成功した後に有効になるため、この失敗では届かない）。
 11. AWS Backup: 1 時間ほどで復旧ポイントができ、A25 が解ける。**24 時間置いて、復旧ポイントの間隔** を記録する（最大 2 時間ほどの想定）。
 12. BackupRole の信頼関係に `aws:SourceAccount` の条件を足して backup が続くかを試し、結果を製品の提供元へ知らせる（続けば次の版で足す）。
 13. 最後に 10 章の順で消し、残った物が一覧のとおりであることを確かめる。
@@ -615,8 +621,8 @@ template は静的に検査してありますが、次の点は実際の AWS で
 | B14 | app・移行用の image が、RDS の証明書の認証局を信頼して接続できる | 移行用の task が終了 code 8 で終わる |
 | B15 | log の語の検索の、除く指定（A12 の `-"signature-age"`）が働く | A12 が鳴り続ける |
 | B16 | 初めて ECS・ALB・RDS・AWS Backup を使う account で、AWS の service 用の role が自動で作られる | 作成に失敗する（もう一度更新すると通ることがある） |
-| B17 | `DesiredCount` を 0 から 1 にした時、`ForceNewDeployment` の印の変更で新しい入替えが始まり、起動の失敗を ECS が判定する | 更新が終わらず、A27 が鳴らない（「更新のキャンセル」で戻す） |
-| B18 | (b) の失敗で、`DesiredCount` が 0 の状態に戻る（旧い task definition の app が起動しない） | 7.3 の「緊急に止める」を行い、製品の提供元へ |
+| B17 | `DesiredCount` を 0 から 1 にした時、`ForceNewDeployment` の印の変更で新しい入替えが始まり、起動の失敗を ECS が判定する（AWS の文書は印を「毎回違う値」と書くが、この template は `desired-0` と `desired-1` を繰り返し使う。2 回目の 0→1 も確かめる） | 更新が終わらず、A27 が鳴らない（「更新のキャンセル」で戻す） |
+| B18 | 3 段目の失敗で、`DesiredCount` が 0 の状態に戻る（旧い task definition の app が起動しない） | 7.3 の「緊急に止める」を行い、製品の提供元へ |
 | B19 | 2 つ目の 30-app が、Parameter Store の名前の重なりで、service・ALB・security group の規則を作る前に拒まれる（`DesiredCount` が 1 でも） | 手順で防ぐ（`DataStackName` を必ず確かめ、1 つ目を消すまで作らない） |
 | B20 | DB の容量が自動で増えた後の 10-data の更新が、容量を減らす変更と見なされない | 更新に失敗する（7.2） |
 | B21 | DB の切替え（60〜120 秒ほど）の間に、ALB の判定で task が止められない | 全員の login が切れる |
