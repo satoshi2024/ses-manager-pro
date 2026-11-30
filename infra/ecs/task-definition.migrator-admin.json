@@ -3,7 +3,7 @@
     "移行用の image で、schema と DB の利用者を作る・確かめる（db accounts・journal accounts）task definition の雛形。RDS の master の secret を渡すのは、この task definition だけ。登録する前に「_」で始まる項目を消す。手順は ops/migrator/README.md の 8 章。",
     "command は登録の時は help のままにし、実行の時に run-task の overrides で渡す（下の例）。接続するつもりの DB は、この task definition から写さず、実行する人が別に確かめた値を書く。entryPoint と environment は上書きしない。",
     "DB_MASTER_USERNAME・DB_MASTER_PASSWORD は、RDS が管理する master の secret（ManageMasterUserPassword）の username・password。executionRole は、app とも移行用（task-definition.migrator.json）とも分け、master の secret を読めるのをこの role だけにする。作業が終わったら、この role から master の secret の許可を外してよい。",
-    "MIGRATOR_DB_PASSWORD・APP_DB_PASSWORD は、移行用と app の task definition が読む secret と同じ物。",
+    "MIGRATOR_DB_PASSWORD・APP_DB_PASSWORD は、移行用と app の task definition が読む secret と同じ物（普段は今の値 AWSCURRENT）。password を替える時だけ、替える方の valueFrom を新しい値の版（…:password:AWSPENDING:）にした別の revision を登録する（ops/migrator/README.md 8.4。新しい値をいきなり AWSCURRENT にすると、app が接続できなくなる）。",
     "保全の記録の DB（journal accounts）は、別の family にこの雛形を写し、接続先と secret を保全の記録の DB のものに替え、APP_DB_PASSWORD を外す。"
   ],
   "_commandExamples": [

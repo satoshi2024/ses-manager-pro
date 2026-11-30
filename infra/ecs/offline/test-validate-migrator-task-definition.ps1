@@ -58,6 +58,10 @@ $JournalExpect = @('--expect-host=ses-db.abc.ap-northeast-1.rds.amazonaws.com', 
   '--app-server-uuid=3e11fa47-71ca-11e1-9e33-c80aa9429562')
 $AppRole = 'arn:aws:iam::123456789012:role/ses-app-execution'
 $MigratorRole = 'arn:aws:iam::123456789012:role/sesMigratorExecutionRole'
+$AdminRole = 'arn:aws:iam::123456789012:role/sesMigratorAdminExecutionRole'
+function Set-Secret($td, [string]$name, [string]$arn) { @((App $td).secrets | Where-Object { $_.name -ceq $name })[0].valueFrom = $arn }
+$SecretArn = 'arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:ses/prod/db-AbCdEf:password'
+$MasterArn = 'arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:rds!db-0f1e2d3c-4b5a-6978-AbCdEf:password::'
 $AdminExpect = $Expect + @('--migrator-user=ses_migrator', '--client-cidr=10.0.0.0/16')
 # The templates of Admin and Ops with real-looking values.
 function New-Filled([string]$purpose) {
@@ -85,7 +89,7 @@ function New-Journal {
   return $td
 }
 
-function Invoke-Validator($td, [string]$mode, [string]$purpose, [string]$appRole = $AppRole, [string]$migratorRole = $MigratorRole) {
+function Invoke-Validator($td, [string]$mode, [string]$purpose, [string]$appRole = $AppRole, [string]$migratorRole = $MigratorRole, [string]$adminRole = $AdminRole) {
   $file = Join-Path $Work ("td-$($script:Count).json")
   [System.IO.File]::WriteAllText($file, ($td | ConvertTo-Json -Depth 32), $Utf8)
   $arguments = @('-NoProfile')
@@ -93,6 +97,7 @@ function Invoke-Validator($td, [string]$mode, [string]$purpose, [string]$appRole
   $arguments += @('-File', $Validator, '-Mode', $mode, '-Purpose', $purpose, '-TaskDefinitionPath', $file)
   if ($mode -eq 'Actual' -and $appRole) { $arguments += @('-AppExecutionRoleArn', $appRole) }
   if ($mode -eq 'Actual' -and $migratorRole -and @('Admin', 'JournalAdmin', 'Ops') -ccontains $purpose) { $arguments += @('-MigratorExecutionRoleArn', $migratorRole) }
+  if ($mode -eq 'Actual' -and $adminRole -and @('Admin', 'JournalAdmin') -cnotcontains $purpose) { $arguments += @('-AdminExecutionRoleArn', $adminRole) }
   $output = & $Self @arguments 2>&1 | Out-String
   return [pscustomobject]@{ Exit = $LASTEXITCODE; Output = $output }
 }
@@ -104,13 +109,13 @@ function Pass([string]$name, $td, [string]$mode = 'Actual', [string]$purpose = '
 }
 # The change blocks are not closures: a closure runs in a dynamic module and does not see the functions of this script when the script
 # itself does not run in the global scope (pwsh -Command ./this.ps1). A loop variable must not be named like a parameter of Refuse.
-function Refuse([string]$name, [string]$message, [scriptblock]$change, [string]$mode = 'Actual', [string]$purpose = 'Application', [string]$appRole = $AppRole, [string]$migratorRole = $MigratorRole) {
+function Refuse([string]$name, [string]$message, [scriptblock]$change, [string]$mode = 'Actual', [string]$purpose = 'Application', [string]$appRole = $AppRole, [string]$migratorRole = $MigratorRole, [string]$adminRole = $AdminRole) {
   if ($Filter -and $name -notlike "*$Filter*") { return }
   $script:Count++
   $td = if ($mode -eq 'Template') { Read-Template $purpose } elseif ($purpose -eq 'Journal') { New-Journal } elseif ($purpose -eq 'JournalAdmin') { New-JournalAdmin
   } elseif ($purpose -eq 'Application') { New-Actual } else { New-Filled $purpose }
   & $change $td
-  $r = Invoke-Validator $td $mode $purpose $appRole $migratorRole
+  $r = Invoke-Validator $td $mode $purpose $appRole $migratorRole $adminRole
   $failLine = @($r.Output -split "`r?`n" | Where-Object { $_.StartsWith('FAIL ') })
   if ($r.Exit -eq 0 -or $failLine.Count -ne 1 -or $failLine[0] -notmatch [regex]::Escape($message)) {
     $script:Failed.Add("$name`: expected FAIL '$message', exit $($r.Exit)`n$($r.Output)")
@@ -150,6 +155,33 @@ try {
       (@('net', 'preflight', '--smtp=smtp.example.com:465', '--smtp-tls=implicit', '--https=https://api.example.com/') + $Expect))) {
     $td = Read-Template 'Ops'; $td._commandExamples = @(, $words); Pass "ops example $($words -join ' ')" $td 'Template' 'Ops'
   }
+
+  # ---- the version of a secret: AWSPENDING only for the passwords that Admin rotates (ops/migrator/README.md 8.4)
+  foreach ($key in @('APP_DB_PASSWORD', 'MIGRATOR_DB_PASSWORD')) {
+    $td = New-Filled 'Admin'; Set-Secret $td $key "${SecretArn}:AWSPENDING:"; Pass "admin: $key at AWSPENDING" $td 'Actual' 'Admin'
+  }
+  $td = New-JournalAdmin; Set-Secret $td 'MIGRATOR_DB_PASSWORD' "${SecretArn}:AWSPENDING:"; Pass 'journal admin: MIGRATOR_DB_PASSWORD at AWSPENDING' $td 'Actual' 'JournalAdmin'
+  $td = New-Actual; Set-Secret $td 'FLYWAY_PASSWORD' "${SecretArn}:AWSCURRENT:"; Pass 'secret at AWSCURRENT' $td
+  Refuse 'admin: secret of the master at AWSPENDING' 'must be read at its current version' { param($td) Set-Secret $td 'DB_MASTER_PASSWORD' $MasterArn.Replace('password::', 'password:AWSPENDING:') } 'Actual' 'Admin'
+  Refuse 'admin: AWSPREVIOUS' 'must be read at its current version' { param($td) Set-Secret $td 'APP_DB_PASSWORD' "${SecretArn}:AWSPREVIOUS:" } 'Actual' 'Admin'
+  Refuse 'admin: version id' 'must not be pinned to a version id' { param($td) Set-Secret $td 'APP_DB_PASSWORD' "${SecretArn}::0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" } 'Actual' 'Admin'
+  Refuse 'migrator: AWSPENDING' 'must be read at its current version' { param($td) Set-Secret $td 'FLYWAY_PASSWORD' "${SecretArn}:AWSPENDING:" }
+  Refuse 'migrator: APP_DB_PASSWORD at AWSPENDING' 'must be read at its current version' { param($td) Add-Secret $td 'APP_DB_PASSWORD'; Set-Secret $td 'APP_DB_PASSWORD' "${SecretArn}:AWSPENDING:" }
+  Refuse 'ops: AWSPENDING' 'must be read at its current version' { param($td) Set-Secret $td 'APP_DB_PASSWORD' "${SecretArn}:AWSPENDING:" } 'Actual' 'Ops'
+
+  # ---- the secret of the master, by its value and by the role that may read it
+  foreach ($key in @('FLYWAY_PASSWORD', 'FLYWAY_USER')) {
+    Refuse "migrator: $key is the secret of the master" 'must not be the secret of the master' { param($td) Set-Secret $td $key $MasterArn }
+    Refuse "journal migrator: $key is the secret of the master" 'must not be the secret of the master' { param($td) Set-Secret $td $key $MasterArn } 'Actual' 'Journal'
+  }
+  Refuse 'ops: the secret of the master' 'must not be the secret of the master' { param($td) Set-Secret $td 'APP_DB_PASSWORD' $MasterArn } 'Actual' 'Ops'
+  Refuse 'admin: the secret of the master as another password' 'must not be the secret of the master' { param($td) Set-Secret $td 'APP_DB_PASSWORD' $MasterArn } 'Actual' 'Admin'
+  Refuse 'admin: the master is another secret' 'must be the secret of the master that RDS manages' { param($td) Set-Secret $td 'DB_MASTER_PASSWORD' "${SecretArn}::" } 'Actual' 'Admin'
+  Refuse 'migrator: execution role of Admin' 'must not be the execution role of the Admin task' { param($td) $td.executionRoleArn = $AdminRole }
+  Refuse 'journal migrator: execution role of Admin' 'must not be the execution role of the Admin task' { param($td) $td.executionRoleArn = $AdminRole } 'Actual' 'Journal'
+  Refuse 'ops: execution role of Admin' 'must not be the execution role of the Admin task' { param($td) $td.executionRoleArn = 'arn:aws:iam::210987654321:role/path/sesMigratorAdminExecutionRole' } 'Actual' 'Ops'
+  Refuse 'migrator: Admin execution role not given' '-AdminExecutionRoleArn' { param($td) } 'Actual' 'Application' $AppRole $MigratorRole 'none'
+  Refuse 'migrator template: execution role of Admin' 'must not be the execution role of the Admin task' { param($td) $td.executionRoleArn = 'arn:aws:iam::ACCOUNT_ID:role/sesMigratorAdminExecutionRole' } 'Template'
 
   # ---- negative: Admin. The secret of the master belongs to this task only.
   Refuse 'admin: own execution role (app)' 'must not be the execution role of the app' { param($td) $td.executionRoleArn = $AppRole } 'Actual' 'Admin'

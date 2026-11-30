@@ -15,6 +15,9 @@
 #     because the execution role reads the secrets: the app must not be able to read the password of the migrator.
 #   -MigratorExecutionRoleArn <arn>: the execution role of the migrator (required with -Mode Actual for Admin, JournalAdmin and Ops).
 #     They must use another one: the role of the migrator must not be able to read the secret of the master.
+#   -AdminExecutionRoleArn <arn>: the execution role of the Admin task (required with -Mode Actual for Application, Journal and Ops), for
+#     the same reason. The value of a secret that RDS manages (secret:rds!...) is accepted only as the master of Admin and JournalAdmin.
+#     A secret is read at its current version; the version stage AWSPENDING is accepted only for the passwords that Admin rotates.
 #
 # The task definition of the app is checked by validate-task-definition.ps1, which refuses command and entryPoint: only this
 # definition may set command, and only to help. The real command carries the database that the person means (--expect-host and
@@ -25,7 +28,8 @@ param(
   [ValidateSet('Application', 'Journal', 'Admin', 'JournalAdmin', 'Ops')][string]$Purpose = 'Application',
   [string]$TaskDefinitionPath = '',
   [string]$AppExecutionRoleArn = '',
-  [string]$MigratorExecutionRoleArn = ''
+  [string]$MigratorExecutionRoleArn = '',
+  [string]$AdminExecutionRoleArn = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -94,6 +98,16 @@ if (-not $OwnMigratorRole) {
     $migratorRoleName = ([string]$migratorTemplate.executionRoleArn -split '/')[-1]
   }
   if (([string]$td.executionRoleArn -split '/')[-1] -ceq $migratorRoleName) { Fail 'executionRoleArn must not be the execution role of the migrator: each role reads only the secrets of its own task' }
+}
+if ($Purpose -ne 'Admin' -and $Purpose -ne 'JournalAdmin') {
+  if ($Mode -eq 'Actual') {
+    if ($AdminExecutionRoleArn -notmatch '\Aarn:aws[a-z-]*:iam::[0-9]{12}:role/\S+\z') { Fail '-AdminExecutionRoleArn <arn of the execution role of the Admin task> is required with -Mode Actual for this purpose' }
+    $adminRoleName = ($AdminExecutionRoleArn -split '/')[-1]
+  } else {
+    $adminTemplate = [System.IO.File]::ReadAllText((Resolve-Path (Join-Path $PSScriptRoot '../task-definition.migrator-admin.json')).Path) | ConvertFrom-Json
+    $adminRoleName = ([string]$adminTemplate.executionRoleArn -split '/')[-1]
+  }
+  if (([string]$td.executionRoleArn -split '/')[-1] -ceq $adminRoleName) { Fail 'executionRoleArn must not be the execution role of the Admin task: only that role may read the secret of the master' }
 }
 foreach ($field in @('ipcMode', 'pidMode', 'placementConstraints', 'proxyConfiguration', 'inferenceAccelerators')) {
   if (Test-Given $td.$field) { Fail "task $field must not be set" }
@@ -213,6 +227,22 @@ foreach ($name in $secrets.Keys) {
   $arn = $secrets[$name]
   if ($Mode -eq 'Actual' -and $arn -cnotmatch '\Aarn:aws:(secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:|ssm:[a-z0-9-]+:[0-9]{12}:parameter/)\S+\z') {
     Fail "secret $name must be the ARN of a Secrets Manager secret or an SSM parameter"
+  }
+  # arn:aws:secretsmanager:<region>:<account>:secret:<name>[:<json key>[:<version stage>[:<version id>]]]
+  $master = ($name -ceq 'DB_MASTER_USERNAME' -or $name -ceq 'DB_MASTER_PASSWORD')
+  if ($arn.Contains(':secret:rds!') -ne $master) {
+    if ($master) { Fail "secret $name must be the secret of the master that RDS manages (secret:rds!...)" }
+    Fail "secret $name must not be the secret of the master: only the Admin task may read it"
+  }
+  if ($arn -cmatch '\Aarn:aws:secretsmanager:') {
+    $parts = @($arn -split ':')
+    $stage = if ($parts.Count -gt 8) { $parts[8] } else { '' }
+    $version = if ($parts.Count -gt 9) { $parts[9] } else { '' }
+    if ($parts.Count -gt 10 -or $version -ne '') { Fail "secret $name must not be pinned to a version id" }
+    $rotated = (($Purpose -eq 'Admin' -or $Purpose -eq 'JournalAdmin') -and ($name -ceq 'APP_DB_PASSWORD' -or $name -ceq 'MIGRATOR_DB_PASSWORD'))
+    if ($stage -cne '' -and $stage -cne 'AWSCURRENT' -and -not ($rotated -and $stage -cne '' -and $stage -ceq 'AWSPENDING')) {
+      Fail "secret $name must be read at its current version (AWSPENDING is for the passwords that the Admin task rotates)"
+    }
   }
 }
 if (-not $environment.ContainsKey('FLYWAY_URL') -or $environment['FLYWAY_URL'] -eq '') { Fail 'environment FLYWAY_URL is required' }
