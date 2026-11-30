@@ -119,28 +119,50 @@ class CloudFormationReadmeTest {
 
     /** 更新の決まり: 「保持する」は初回の作成だけ。設定の変更は 2 段階。緊急の閉鎖は先に止める。 */
     @Test
-    void 更新は2段階で行い保持の指定は初回の作成だけに使う() throws IOException {
+    void 更新は3段で行い保持の指定は30app以外の初回の作成だけに使う() throws IOException {
         assertThat(Pattern.compile("正常にプロビジョニングされたリソースを保持する").matcher(text()).results().count()).isEqualTo(1);
-        assertThat(chapter("## 3. 作る順番", "### 3.2")).contains("正常にプロビジョニングされたリソースを保持する").contains("初回の作成の時だけ");
+        String common = chapter("## 3. 作る順番", "### 3.2");
+        assertThat(common).contains("正常にプロビジョニングされたリソースを保持する").contains("**30-app では選びません**");
+        assertThat(chapter("### 3.5 30-app", "### 3.6")).contains("すべてのスタックリソースをロールバックする").contains("2 つ目の 30-app");
+        // 規則は 1 つ（3 段）だけ。2 段の手順を残さない
+        assertThat(text()).doesNotContain("2 段階").doesNotContain("(a) 設定").doesNotContain("(b) `DesiredCount`");
         String update = chapter("## 7.", "## 8.");
-        assertThat(update).contains("すべてのスタックリソースをロールバックする").contains("2 段階").contains("`DesiredCount` だけを `1`")
-                .contains("更新のキャンセル").contains("緊急に止める").contains("FeatureEnablementAllowed");
+        assertThat(update).contains("すべてのスタックリソースをロールバックする").contains("更新のキャンセル").contains("緊急に止める");
+        List<String> rule = numbered(update.substring(update.indexOf("### 7.1"), update.indexOf("### 7.2")));
+        assertThat(rule).hasSize(3);
+        assertThat(rule.get(0)).contains("`DesiredCount` だけを `0`");
+        assertThat(rule.get(1)).contains("`DesiredCount` が `0` のまま");
+        assertThat(rule.get(2)).contains("`DesiredCount` だけを `1`");
+        assertThat(chapter("### 3.8", "### 3.9")).contains("7.1 の 3 段");
         // 緊急の閉鎖は、止める → 設定を変える → 起動する の順
         int start = update.indexOf("**追加の機能を緊急に閉じる**");
         String emergency = update.substring(start, update.indexOf("### 7.4", start));
-        List<String> steps = new ArrayList<>();
-        Matcher step = Pattern.compile("(?m)^[0-9]\\. (.+)$").matcher(emergency);
-        while (step.find()) {
-            steps.add(step.group(1));
-        }
+        List<String> steps = numbered(emergency);
         assertThat(steps).hasSize(3);
         assertThat(steps.subList(1, 3)).allMatch(text -> text.contains("失敗しても、戻る先は"));
         assertThat(steps.get(0)).contains("`DesiredCount` だけを `0`").doesNotContain("`FeatureEnablementAllowed`");
         // 最初の段だけは、失敗すると旧い設定で動く。そのことと、もう一度止めることを書く（約束できない事を約束しない）
         assertThat(emergency).contains("旧い設定のまま\n   動き続けます").contains("もう一度「緊急に止める」").contains("この 1 が済んだ後は、どこで\n   失敗しても旧い設定の app は起動しません");
-        assertThat(update).contains("先に\n`DesiredCount` だけを `0` にする更新を済ませてから (a)");
         assertThat(steps.get(1)).contains("`DesiredCount` が `0` のまま").contains("`FeatureEnablementAllowed` を `false`");
         assertThat(steps.get(2)).contains("`DesiredCount` だけを `1`").doesNotContain("`FeatureEnablementAllowed`");
+    }
+
+    /** 変更セットの見方: 依存で出るだけの行で止まらず、本当に app が変わる行を見逃さない。 */
+    @Test
+    void 変更セットの見方はtask_definitionとserviceの変更の詳細で判定する() throws IOException {
+        String section = chapter("### 7.2", "### 7.3");
+        assertThat(section).contains("`AppTaskDefinition` が「変更」にも「置換」にも出ない").contains("`Service` の「変更の詳細」に").contains("`TaskDefinition`・`DesiredCount`・`ForceNewDeployment`")
+                .contains("「条件付き」").contains("続けてかまいません");
+        assertThat(text()).doesNotContain("`AppTaskDefinition` と `Service` が出ないこと");
+    }
+
+    private static List<String> numbered(String text) {
+        List<String> steps = new ArrayList<>();
+        Matcher step = Pattern.compile("(?m)^[0-9]\\. (.+)$").matcher(text);
+        while (step.find()) {
+            steps.add(step.group(1));
+        }
+        return steps;
     }
 
     /** 手順に書いた移行用の命令は、そのまま実行できる形（必須の引数が全てあり、知らない引数が無い）。 */

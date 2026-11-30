@@ -604,6 +604,41 @@ class CloudFormationSecurityTest {
         assertThat(names).containsExactly(Map.of("Fn::Sub", "${DataStackName}-app-stack-lock"));
     }
 
+    /**
+     * 出力（Export）の名前の重なりは、全ての resource を作り終えた後に分かる。それまでに 2 つ目の app が動き出さないよう、名前の重なる
+     * resource（鍵）を、app を起こす・DB と file と入口を開ける・秘密の値を読む全ての resource より先に作る。
+     */
+    @Test
+    void 鍵はappを起こす物と入口と接続を開ける物の全てより先に作る() {
+        CfnTemplate template = CfnTemplate.load("30-app");
+        Map<String, Object> lock = template.resource("AppStackLockParameter");
+
+        assertThat(lock).containsEntry("Type", "AWS::SSM::Parameter").doesNotContainKeys("Condition", "DependsOn", "DeletionPolicy");
+        assertThat(asMap(lock.get("Properties"))).containsEntry("Name", Map.of("Fn::Sub", "/${DataStackName}/app-stack"))
+                .containsEntry("Type", "String").containsEntry("Value", Map.of("Ref", "AWS::StackName"));
+        Set<String> opening = Set.of("AWS::ECS::Service", "AWS::ECS::TaskDefinition", "AWS::EC2::SecurityGroupIngress",
+                "AWS::ElasticLoadBalancingV2::Listener", "AWS::ElasticLoadBalancingV2::LoadBalancer", "AWS::IAM::Role", "AWS::ECS::Cluster");
+        List<String> late = new ArrayList<>();
+        for (String id : template.resources().keySet()) {
+            if (opening.contains(template.type(id)) && !list(template.resource(id).get("DependsOn")).contains("AppStackLockParameter")) {
+                late.add(id);
+            }
+        }
+        assertThat(late).as("鍵より先に作られ得る物").isEmpty();
+        // 同じ data を指す 2 つの 30-app は、stack の名前が違っても鍵の名前が同じになる。別の data なら違う
+        CfnStack first = CfnFixtures.app(steady());
+        assertThat(first.properties("AppStackLockParameter")).containsEntry("Name", "/ses-prod-data/app-stack").containsEntry("Value", "ses-prod-app");
+        CfnStack second = new CfnStack(template, "another-app", steady(), CfnFixtures.imports());
+        assertThat(second.properties("AppStackLockParameter").get("Name")).isEqualTo(first.properties("AppStackLockParameter").get("Name"));
+        // 鍵の名前の 1 つ目の区切りは aws・ssm で始められない（AWS の決まり）。10-data の名前で先に拒む
+        for (String name : List.of("aws-prod-data", "AWSdata", "ssm-data", "Ssm1")) {
+            assertThat(CfnStack.parameterProblem(asMap(template.section("Parameters").get("DataStackName")), name)).as(name).isNotNull();
+        }
+        for (String name : List.of("ses-prod-data", "saws-data", "Prod1")) {
+            assertThat(CfnStack.parameterProblem(asMap(template.section("Parameters").get("DataStackName")), name)).as(name).isNull();
+        }
+    }
+
     @Test
     void serviceは1つだけ動かし旧い版へ自動で戻さない() {
         CfnStack stack = CfnFixtures.app(steady());
@@ -635,8 +670,48 @@ class CloudFormationSecurityTest {
     @Test
     void 緊急の閉鎖は段ごとに止めて行い途中で失敗しても旧い設定のappが起動しない() {
         Map<String, String> running = with(steady(), "DesiredCount", "1", "SchedulerEnabled", "true");
+        Map<String, String> changed = threeSteps(running, "FeatureEnablementAllowed", "false");
+
+        assertThat(allowed(running)).isEqualTo("true");
+        assertThat(allowed(changed)).isEqualTo("false");
+    }
+
+    /** task definition を変える更新は、全て同じ 3 段（0 だけ → 設定 → 1 だけ）で行う。段ごとの差を、変える物の種類ごとに確かめる。 */
+    @Test
+    void task_definitionを変える更新は全て同じ3段で行える() {
+        Map<String, String> running = with(steady(), "DesiredCount", "1");
+        threeSteps(running, "SchedulerEnabled", "true");
+        threeSteps(running, "MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "ses@example.com");
+        threeSteps(running, "FreeeEnabled", "true", "FreeeClientId", "c", "FreeeRedirectUri", "https://ses.example.com/f");
+        threeSteps(running, "TaskSize", "Large");
+        threeSteps(running, "AppImageDigest", CfnFixtures.digest('d'));
+        threeSteps(running, "ClamavImageDigest", CfnFixtures.digest('e'));
+        threeSteps(running, "BreakGlassUsernames", "other1,other2");
+        threeSteps(running, "OidcAcceptedMfaAmr", "hwk");
+        threeSteps(running, "AlbSubnetCidrs", "10.80.0.0/24,10.80.2.0/24");
+        Map<String, String> bootstrapping = with(bootstrap(), "DesiredCount", "1");
+        threeSteps(bootstrapping, "BootstrapExpiresAt", "2030-01-01T00:00:00+09:00");
+        // 初回の準備の終わり（Bootstrap から Steady）も同じ。期限の過ぎた Bootstrap の app は起動を拒むため、戻る先が 1 であってはならない
+        threeSteps(bootstrapping, "Phase", "Steady", "BootstrapExpiresAt", "", "BreakGlassUsernames", "emergency1,emergency2", "ClientCidr", "0.0.0.0/0");
+    }
+
+    /** task definition と service に触らない変更は、app を止めずに 1 回で行える（変更セットの見方の根拠）。 */
+    @Test
+    void appに関わらない変更はtask_definitionとserviceを変えない() {
+        Map<String, String> running = with(steady(), "DesiredCount", "1");
+        for (String[] change : new String[][]{{"ClientCidr", "203.0.113.0/24"}, {"ClientCidr2", "203.0.113.0/24"}, {"ForwardedHeaderRuleAction", "BLOCK"},
+                {"RateLimitPerFiveMinutes", "30000"}, {"AlarmEmail", "ops@example.com"}, {"IncludeInitialAdminPassword", "false"},
+                {"DbConnectionsAlarm", "80"}, {"DbFreeStorageAlarmGiB", "30"}, {"MetricsScraperCidr", "198.51.100.8/32"},
+                {"CertificateArn", "arn:aws:acm:ap-northeast-1:123456789012:certificate/11111111-0000-0000-0000-000000000000"}}) {
+            assertThat(differences(running, with(running, change))).as(String.join("=", change)).isNotEmpty()
+                    .noneMatch(name -> name.startsWith("AppTaskDefinition.") || name.startsWith("Service."));
+        }
+    }
+
+    /** 3 段の差を確かめ、最後の組を返す。 */
+    private static Map<String, String> threeSteps(Map<String, String> running, String... change) {
         Map<String, String> stopped = with(running, "DesiredCount", "0");
-        Map<String, String> changed = with(stopped, "FeatureEnablementAllowed", "false");
+        Map<String, String> changed = with(stopped, change);
         Map<String, String> restarted = with(changed, "DesiredCount", "1");
         Set<String> numberOnly = new TreeSet<>(Set.of("Service.DesiredCount", "Service.ForceNewDeployment", "NoHealthyAlarm.TreatMissingData",
                 "NoTaskAlarm.TreatMissingData"));
@@ -652,9 +727,10 @@ class CloudFormationSecurityTest {
         for (Map<String, String> rollbackTarget : List.of(stopped, changed)) {
             assertThat(CfnFixtures.app(rollbackTarget).properties("Service")).containsEntry("DesiredCount", "0");
         }
-        assertThat(allowed(running)).isEqualTo("true");
-        assertThat(allowed(changed)).isEqualTo("false");
-        assertThat(allowed(restarted)).isEqualTo("false");
+        for (Map<String, String> step : List.of(stopped, changed, restarted)) {
+            assertThat(CfnFixtures.app(step).ruleViolations()).as(step.toString()).isEmpty();
+        }
+        return restarted;
     }
 
     /** 2 つの組で展開した時に違う property（{@code 論理ID.property}）。 */
