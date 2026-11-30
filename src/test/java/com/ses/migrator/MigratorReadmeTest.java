@@ -69,6 +69,8 @@ class MigratorReadmeTest {
                 .contains("**`changedByThisRun`が`true`か空（null）**:変わっています")
                 .contains("`--from-version`を変えても続けられません")
                 .contains("まず、同じimageで`verify`を実行します").contains("このまま`migrate--mode=upgrade`で更新します")
+                .contains("同じ版のimageの更新で、確認を飛ばすことはできません").contains("同じimage・同じ環境変数で、もう一度`migrate--mode=upgrade`を実行して続けます")
+                .contains("120 秒を越えることがあります".replace(" ", ""))
                 .contains("code が 0・3・7".replace(" ", "")).contains("`journalAfter`が空（読めなかった）の時も戻さず")
                 .contains("transactionの中で読まないでください").contains("`environment`を上書きしないでください")
                 .contains("分かった上でそうしています").contains("commandは`help`のまま登録し")
