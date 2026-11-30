@@ -8,8 +8,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * 機能の開放の定期の評価（feature-enablement-console design §7.2）。どちらも機能のスイッチで止めない（開いている開放単位を閉じる側の
- * 処理で、止めると条件が外れても開いたままになる）。{@code app.scheduling.enabled=false} の間は、期限による閉鎖（hot path）と
- * 変更の時の評価だけが働く。
+ * 処理で、止めると条件が外れても開いたままになる）。{@code app.scheduling.enabled=false} の間は動かず、開く操作と起動の時の評価、
+ * 専用の thread の snapshot の読直し、古い snapshot で閉じる判定だけが働く。
  */
 @Slf4j
 @Component
@@ -34,7 +34,7 @@ public class FeatureEnablementConditionScheduler {
         }
     }
 
-    /** JST の日の始まり（0:00:05）の処理: 失効の反映・申請の期限切れ・失効の接近の通知・開放の時だけの条件の警告。 */
+    /** JST の日の始まり（0:00:05）の処理: 開いている開放単位の評価・開放の時だけの条件の警告・拡張点。 */
     @Scheduled(cron = "5 0 0 * * *", zone = "Asia/Tokyo")
     @SchedulerLock(name = "featureEnablementDayStart", lockAtLeastFor = "PT1M", lockAtMostFor = "PT30M")
     public void evaluateAtBusinessDayStart() {

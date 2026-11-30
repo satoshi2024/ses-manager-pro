@@ -14,6 +14,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -245,6 +249,27 @@ class FeatureConditionGuideTest {
             Properties messages = load(bundle);
             assertThat(messages.getProperty("featureEnablement.condition.unverifiableAction")).as(bundle).isNotBlank();
             assertThat(messages.getProperty("featureEnablement.condition.unverifiable")).as(bundle + ": 一律の文は無い").isNull();
+        }
+    }
+
+    /**
+     * ENT-FE-C4: 画面の script が原文のまま使う文言の key は、4言語の全てにある（key が欠けると key の名前がそのまま画面に出る。連結して
+     * 作る key は {@code ComposedMessageKeyCoverageTest}、template の key は {@code FeatureEnablementTemplateRenderingTest}）。
+     */
+    @Test
+    void 画面のscriptが原文のまま使う文言のkeyは4言語の全てにある() throws IOException {
+        String script = Files.readString(Path.of("src/main/resources/static/js/modules/feature-enablement.js"),
+                StandardCharsets.UTF_8);
+        Matcher literal = Pattern.compile("'((?:featureEnablement|error\\.featureEnablement)\\.[\\w.-]*\\w)'")
+                .matcher(script);
+        Set<String> keys = new TreeSet<>();
+        while (literal.find()) {
+            keys.add(literal.group(1));
+        }
+        assertThat(keys).hasSizeGreaterThan(50)
+                .contains("featureEnablement.settingInProgress.nf07.dsar.identity-rule-ref");
+        for (String bundle : BUNDLES) {
+            assertThat(load(bundle).stringPropertyNames()).as(bundle).containsAll(keys);
         }
     }
 

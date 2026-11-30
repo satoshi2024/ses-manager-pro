@@ -44,7 +44,7 @@ public class FeatureSwitches {
         }
     }
 
-    /** 実行時条件を受け取る（現在は prod の NF07 決定ID束縛の有効期間だけ）。 */
+    /** 実行時条件を受け取る（今は、NF05 の起動の時の判定 {@code IntegrationHubBootConditions} だけ）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setRuntimeConditions(List<FeatureRuntimeCondition> runtimeConditions) {
         this.runtimeConditions = runtimeConditions == null ? List.of() : List.copyOf(runtimeConditions);
@@ -63,7 +63,7 @@ public class FeatureSwitches {
                 log.warn("[機能スイッチ] {} は設定上ONですが、親機能 {} がOFFのため無効です",
                         feature.name(), feature.root().name());
             } else if (!runtimeConditionsSatisfied(feature)) {
-                log.warn("[機能スイッチ] {} は設定上ONですが、実行時条件（署名済み決定の有効期間等）を満たさないため無効です",
+                log.warn("[機能スイッチ] {} は設定上ONですが、実行時条件（起動の時の判定等）を満たさないため無効です",
                         feature.name());
             }
         }

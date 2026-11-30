@@ -12,7 +12,7 @@ import static org.mockito.Mockito.lenient;
  * 同じ context を使う他の試験（JUnitの並列実行を有効にした場合を含む）へ切替えが漏れ得る。代わりに試験classは
  * {@code @MockBean FeatureSwitches} を宣言し（そのclass専用のcontextになる）、本補助で mock の判定を
  * 試験専用の設定から作った実物の {@link FeatureSwitches} へ委ねる。親子の論理積と実行時条件
- * （{@link FeatureRuntimeCondition}。例: prod の NF07 決定ID束縛の有効期間）の判定は実物が行うため、判定の規則そのものは
+ * （{@link FeatureRuntimeCondition}。例: 起動の時の判定で閉じた NF05）の判定は実物が行うため、判定の規則そのものは
  * 置き換えない（RB-NF01 review RB-P3-4。条件は context の bean をそのまま渡す）。返した設定を試験の中で変えても
  * 共有の設定は変わらない。{@code IsolatedFeatureSwitchesTest} が実物と同じ判定になることを固定する。</p>
  */
