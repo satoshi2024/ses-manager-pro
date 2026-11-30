@@ -44,13 +44,13 @@ class MigratorReadmeTest {
             assertThat(readme).as("引数").contains("--" + option);
         }
         Matcher used = Pattern.compile("(?<![\\w-])--(mode|from-version|expect-[a-z-]+|app-[a-z-]+|skip[a-z-]*|migrator-[a-z-]+|"
-                + "client-[a-z-]+|rotate-[a-z-]+|discard-[a-z-]+)").matcher(readme);
+                + "client-[a-z-]+|rotate-[a-z-]+|discard-[a-z-]+|uploads-[a-z-]+|names)").matcher(readme);
         while (used.find()) {
             assertThat(options).as("書いた引数は実在する").contains(used.group(1));
         }
         for (String name : List.of(MigratorEnvironment.URL, MigratorEnvironment.USER, MigratorEnvironment.PASSWORD,
                 MigratorEnvironment.ADMIN_HASH, MigratorEnvironment.ADMIN_PASSWORD, MigratorEnvironment.APP_PASSWORD,
-                MigratorEnvironment.MASTER_USER, MigratorEnvironment.MASTER_PASSWORD, MigratorEnvironment.MIGRATOR_PASSWORD,
+                MigratorEnvironment.APP_USER, MigratorEnvironment.MASTER_USER, MigratorEnvironment.MASTER_PASSWORD, MigratorEnvironment.MIGRATOR_PASSWORD,
                 MigratorEnvironment.IMAGE_DIGEST)) {
             assertThat(readme).contains("| `" + name + "` |");
         }
@@ -126,6 +126,21 @@ class MigratorReadmeTest {
                 .contains("|binlog|passwordのhash").contains("|generallog・`log_raw`|").contains("|監査のplugin（`MARIADB_AUDIT_PLUGIN`）|")
                 .contains("|DatabaseActivityStreams|SQLの文|**見つけられません**").contains("前のpasswordが残っている間は、もう一度は替えられません")
                 .contains("`migrate`の後にも実行してください");
+    }
+
+    /** 保存先の命令: 照合の結果の項目は、証拠に出す項目と同じ。 */
+    @Test
+    void 保存先の照合の項目は証拠に出す項目と同じである() throws Exception {
+        String readme = Files.readString(README);
+        String section = readme.substring(readme.indexOf("## 9. "));
+        for (UploadsVerification.Problem problem : UploadsVerification.Problem.values()) {
+            assertThat(section).contains("`" + problem.name().toLowerCase(java.util.Locale.ROOT) + "`");
+        }
+        for (UploadsVerification.Extra extra : UploadsVerification.Extra.values()) {
+            assertThat(section).contains("`" + extra.name().toLowerCase(java.util.Locale.ROOT) + "`");
+        }
+        assertThat(section).contains(UploadsVerification.GRACE.toHours() + " 時間").contains(UploadsVerification.MAX_LISTED + " 件まで")
+                .contains("**空でなければ、何もせずに拒みます**").contains("**app を初めて起動する前に**").contains("**何も変えません**");
     }
 
     private static Set<String> grants(String readme, String user) {

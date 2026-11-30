@@ -40,7 +40,8 @@ final class MigratorApplication {
 
     /** 納品する命令の一覧（後の版はここへ足す）。 */
     static List<MigratorCommand> commands() {
-        return Stream.of(List.of(new MigrateCommand(), new VerifyCommand()), JournalCommands.all(), AccountCommands.all())
+        return Stream.of(List.of(new MigrateCommand(), new VerifyCommand()), JournalCommands.all(), AccountCommands.all(),
+                        UploadsCommands.all())
                 .flatMap(List::stream).toList();
     }
 

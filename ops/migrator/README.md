@@ -13,7 +13,7 @@ app の起動の時に「DB が製品の版と一致しない」と出た時も�
 
 ## 1. 命令
 
-接続先を間違えないために、どの命令にも `--expect-host=<接続するつもりの DB の host>` と `--expect-schema=<schema>` が必要です。task definition の
+接続先を間違えないために、DB へ接続するどの命令にも `--expect-host=<接続するつもりの DB の host>` と `--expect-schema=<schema>` が必要です。task definition の
 接続の設定と違えば、接続しません。**値は task definition から写さず、実行する人が AWS の画面などで確かめた値を書きます**（丸ごと貼り間違えた時に
 気付けるように）。port が 3306 でなければ `host:port` と書きます。下の表では省きます。
 
@@ -31,6 +31,9 @@ app の起動の時に「DB が製品の版と一致しない」と出た時も�
 | `db accounts check` ＋ 8 章の引数 | schema と利用者と権限、余分な利用者を確かめる（master で実行する。読むだけ） |
 | `journal accounts create` ＋下の2つと 8 章の引数 | 保全の記録の DB の schema と利用者を作る |
 | `journal accounts check` ＋下の2つと 8 章の引数 | 保全の記録の DB の schema と利用者を確かめる（読むだけ） |
+| `uploads init` ＋ 9 章の引数 | 空の file の保存先（EFS）に、初回の形を作る（app を初めて起動する前に1度だけ） |
+| `uploads status` ＋ 9 章の引数 | file の保存先の形・所有者・書込みの可否を確かめる（読むだけ） |
+| `uploads verify` ＋ 9 章の引数 | DB が参照する全ての file と、保存先の実体を照合する（どちらも読むだけ） |
 
 - `journal` の命令には `--app-db-host=<業務の DB の host>` と `--app-server-uuid=<業務の DB の server_uuid>` も必要です。
 - 引数は `--名前=値` の形だけです。知らない引数・重複・余分な語があれば何もしません。事後の確認を省く引数はありません。
@@ -112,7 +115,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'%';
 | `FLYWAY_PASSWORD` | secrets | 上の利用者の password（12 文字以上） |
 | `ADMIN_INITIAL_PASSWORD` | secrets | 初期管理者 `admin` の最初の password の平文（下の注意） |
 | `FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH` | secrets | 上の代わりに BCrypt の hash を渡す場合だけ。**両方は渡せません** |
-| `APP_DB_PASSWORD` | secrets | `--app-user` を使う時だけ。その利用者の password（12 文字以上） |
+| `APP_DB_PASSWORD` | secrets | `--app-user` を使う時と、8・9 章の命令。app 用の利用者の password（12 文字以上） |
+| `APP_DB_USERNAME` | secrets | `uploads verify` だけ。app 用の利用者（app の secret と同じ物） |
 | `DB_MASTER_USERNAME` | secrets | `db accounts`・`journal accounts` だけ。RDS の master の利用者（RDS が管理する secret の `username`） |
 | `DB_MASTER_PASSWORD` | secrets | 同じ secret の `password` |
 | `MIGRATOR_DB_PASSWORD` | secrets | `db accounts`・`journal accounts` だけ。DB の変更に使う利用者を作る時の password（`FLYWAY_PASSWORD` と同じ値の secret） |
@@ -236,6 +240,7 @@ log に `errorCode=BACKUP_DDL_FREEZE_LOST` の WARN が出た時は、作業の�
 | `schema.appliedVersioned`・`schema.appliedRepeatable` | この実行で適用した変更の件数（版のある変更・繰返しの変更）。読めなければ空 |
 | `schema.totalVersioned`・`schema.failedRecords` | 適用済みの変更の件数と、失敗の記録の件数 |
 | `schema.tables`・`schema.views`・`schema.triggers`・`schema.routines` | 事後の確認の時の件数（見る権限の無い物は出さない） |
+| `schema.uploads` | `uploads verify` の件数（9.3） |
 | `schema.accountChanges` | `db accounts create` が行った変更の数（0 は、既に期待どおりだった） |
 | `schema.journalBefore`・`schema.journalAfter` | 保全の記録の DB の更新の、前と失敗の後の記録の数（空は読めなかった） |
 | `checks` | 検査の件数（`total`・`passed`・`failed`・`recorded`）と、不合格の題名 |
@@ -386,3 +391,55 @@ password を含む SQL は、この命令の log・証拠・引数・例外に�
 
 `journal accounts create`・`journal accounts check` に、業務の DB と同じ `--app-db-host`・`--app-server-uuid`（1 章）を足します。`--app-user` と
 `APP_DB_PASSWORD` は使いません。作るのは、schema と、DB の変更に使う利用者（9 の権限）だけです。
+
+## 9. file の保存先（uploads）
+
+app が upload を受けた file は、EFS に置きます。app は、保存先の root の中の `current` だけを使います。`current` は版の directory（初回は `v0`）を指す
+symlink で、復元の時は、新しい版の directory を作ってから `current` を切り替えます（この image では切り替えません）。
+
+task definition の雛形は `infra/ecs/task-definition.migrator-ops.json` です。app と同じ EFS の access point を `/app/uploads` に mount します。
+
+| 引数 | 内容 |
+|---|---|
+| `--uploads-root=<path>` | 保存先を mount した path（`/app/uploads`。`current` を付けない） |
+| `--names=show` | `uploads verify` の一覧に、保存名（server が作った乱数の名前）を出す。付けなければ hash だけを出す |
+
+### 9.1 初回（init）
+
+**app を初めて起動する前に**、1度だけ `uploads init` を実行します（app が先に動くと、`current` が symlink ではなく directory として作られ、復元の時に
+切り替えられなくなります）。
+
+- 保存先の root が空の時だけ、`v0`（mode 0750）と `current -> v0` を作ります。**空でなければ、何もせずに拒みます**（終了 code 3）。
+- 途中で切れた時（空の `v0` だけが在る時）は、もう一度実行すると続きだけを作ります。
+- 所有者は image の利用者（uid・gid 10001）です。access point の POSIX user と CreationInfo を 10001 にしてください。
+
+### 9.2 形の確認（status）
+
+`current` が相対で1段の名前を指す symlink であること、指す先が実体の directory であること、所有者と書込みの可否を確かめます（読むだけ）。
+
+### 9.3 照合（verify）
+
+DB が参照する全ての file（隔離・公開の記録、文書の版、契約書の PDF、写真・skill sheet・取込の原本、機能の開放の署名、開示の package）と、保存先の実体を
+照合します。**何も変えません**。app が動いていても実行できます（途中で変わった物は、読み直してから数えます）。DB へは app 用の利用者で、読取り専用で
+接続します。復元の後と、配備の後に実行してください。
+
+不合格（終了 code 7）になる物。1つでもあれば、**file を足したり消したりせずに**、証拠の行を製品の提供元へ送ってください。
+
+| `schema.uploads` | 内容 |
+|---|---|
+| `missing` | 参照のある file が無い |
+| `size`・`hash` | 文書の版・契約書の、大きさ・内容（SHA-256）が記録と違う |
+| `area` | 隔離・公開の置き場所が記録と違う（安全を確かめていない file が公開の場所に在る、など） |
+| `name` | 保存名が、版の directory の外を指す（開かずに数える） |
+| `irregular` | symlink など、通常の file ではない物がある |
+
+記録だけの物（合否にしない。消さないでください）。
+
+| `schema.uploads` | 内容 |
+|---|---|
+| `old`・`recent` | 参照の無い file（24 時間より古い・24 時間以内。保存の途中を含む）。app が定期に片付ける |
+| `deleted` | 論理削除された行だけが参照する file（保全や、保存期間の経過を待つ物を含む） |
+| `quarantined_missing` | 隔離の記録だけがあり、実体が無い（保存に失敗した跡） |
+| `references`・`files`・`hashedBytes` | 照合した参照の数・見た file の数・内容を読んだ byte 数 |
+
+元の file 名と個人情報は、どの出力にも出しません。一覧は種類ごとに 100 件までです（件数は全て数えます）。

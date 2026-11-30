@@ -23,7 +23,9 @@ final class MigratorEnvironment {
     static final String ADMIN_HASH = "FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH";
     /** 初期管理者の password の平文（Secrets Manager から渡す）。 */
     static final String ADMIN_PASSWORD = "ADMIN_INITIAL_PASSWORD";
-    /** app 用の DB の利用者の password（{@code --app-user} を渡した時だけ）。 */
+    /** app 用の DB の利用者（{@code uploads verify} だけ。app の secret と同じ）。 */
+    static final String APP_USER = "APP_DB_USERNAME";
+    /** app 用の DB の利用者の password（{@code --app-user} を渡した時と、{@code uploads verify}）。 */
     static final String APP_PASSWORD = "APP_DB_PASSWORD";
     /** RDS の master の利用者（{@code db accounts}・{@code journal accounts} だけ。RDS が管理する secret の {@code username}）。 */
     static final String MASTER_USER = "DB_MASTER_USERNAME";
@@ -40,7 +42,7 @@ final class MigratorEnvironment {
     static final int MIN_PASSWORD_LENGTH = 12;
 
     private static final Set<String> KNOWN =
-            Set.of(URL, USER, PASSWORD, ADMIN_HASH, ADMIN_PASSWORD, APP_PASSWORD, MASTER_USER, MASTER_PASSWORD, MIGRATOR_PASSWORD,
+            Set.of(URL, USER, PASSWORD, ADMIN_HASH, ADMIN_PASSWORD, APP_USER, APP_PASSWORD, MASTER_USER, MASTER_PASSWORD, MIGRATOR_PASSWORD,
                     IMAGE_DIGEST);
     private static final Set<String> ALWAYS_ACCEPTED = Set.of(IMAGE_DIGEST);
 
