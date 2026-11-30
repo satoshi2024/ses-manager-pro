@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -35,6 +36,9 @@ final class ServerConditions {
     static final long MIN_WAIT_TIMEOUT_SECONDS = 28_800;
     /** 試験に使った既定と、手順書の schema の照合順序。 */
     static final Set<String> SERVER_COLLATIONS = Set.of("utf8mb4_0900_ai_ci", "utf8mb4_unicode_ci");
+
+    /** Percona XtraDB Cluster の strict mode。有効だと、変更の実行と適用の記録が別の接続になり、記録の行があれば完了と言えない。 */
+    static final String PXC_STRICT = "pxc_strict_mode";
 
     private static final String GROUP = "RDS の DB parameter group の ";
 
@@ -89,6 +93,8 @@ final class ServerConditions {
     }
 
     static Map<String, String> read(Connection connection) throws SQLException {
+        // 通常の MySQL には無い変数（式で読むと失敗する）。無ければ空
+        List<List<String>> strict = MigratorConnections.rows(connection, "SHOW GLOBAL VARIABLES LIKE '" + PXC_STRICT + "'");
         List<List<String>> rows = MigratorConnections.rows(connection, "SELECT " + String.join(", ", VARIABLES.values()));
         Map<String, String> values = new LinkedHashMap<>();
         int index = 0;
@@ -96,6 +102,7 @@ final class ServerConditions {
             String value = rows.get(0).get(index++);
             values.put(name, value == null ? "" : value);
         }
+        values.put(PXC_STRICT, strict.isEmpty() || strict.get(0).get(1) == null ? "" : strict.get(0).get(1));
         return values;
     }
 
@@ -187,6 +194,9 @@ final class ServerConditions {
         findings.add(new Finding("server の照合順序が決めた値", SERVER_COLLATIONS.contains(values.get("collation_server")),
                 "collation_server=" + values.get("collation_server"),
                 GROUP + "collation_server を utf8mb4_unicode_ci にしてください"));
+        String strict = values.getOrDefault(PXC_STRICT, "");
+        findings.add(new Finding("変更の実行と適用の記録が同じ接続で行われる server", !Set.of("ENFORCING", "MASTER").contains(strict.toUpperCase(Locale.ROOT)),
+                strict.isEmpty() ? "通常の MySQL" : PXC_STRICT + "=" + strict, "RDS for MySQL の DB instance を使ってください（Percona XtraDB Cluster の strict mode では使えません）"));
         findings.add(new Finding("書込みのできる server", !on(values.get("read_only")) && !on(values.get("super_read_only")),
                 "read_only=" + values.get("read_only") + "、super_read_only=" + values.get("super_read_only"),
                 "read replica ではなく、書込みのできる DB instance を指定してください"));

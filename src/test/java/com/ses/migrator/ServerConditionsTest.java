@@ -87,6 +87,20 @@ class ServerConditionsTest {
                 .anyMatch(text -> text.contains("gtid_mode=OFF_PERMISSIVE")).anyMatch(text -> text.contains("slow_query_log=0"));
     }
 
+    /** 記録の行があれば変更は完了している、という前提（変更の実行と記録が同じ接続）が成り立たない server を拒む。 */
+    @Test
+    void 変更の実行と記録が別の接続になるserverを拒む() {
+        for (Map<String, String> values : List.of(application(), journal())) {
+            for (String strict : new String[]{null, "", "DISABLED", "PERMISSIVE", "ENFORCING", "MASTER", "master"}) {
+                values.put(ServerConditions.PXC_STRICT, strict == null ? "" : strict);
+                boolean refused = strict != null && Set.of("ENFORCING", "MASTER").contains(strict.toUpperCase(java.util.Locale.ROOT));
+                List<ServerConditions.Finding> findings = values.get("schema_collation").equals("utf8mb4_unicode_ci")
+                        ? ServerConditions.application(values) : ServerConditions.journal(values);
+                assertThat(findings.stream().filter(finding -> !finding.ok()).toList()).as(strict).hasSize(refused ? 1 : 0);
+            }
+        }
+    }
+
     @Test
     void binlogを取らないserverではbinlogの条件を問わない() {
         Map<String, String> values = application();
