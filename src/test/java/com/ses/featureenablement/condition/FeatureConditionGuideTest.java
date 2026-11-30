@@ -31,7 +31,6 @@ class FeatureConditionGuideTest {
         Map<String, FeatureConditionGuide> expected = Map.ofEntries(
                 Map.entry("master.closed", FeatureConditionGuide.MASTER),
                 Map.entry("parent.NF02.closed", FeatureConditionGuide.PARENT),
-                Map.entry("signoff.NF05_SRE_LOAD.missing", FeatureConditionGuide.SIGN_OFF),
                 Map.entry("secret.PRIVACY_JOURNAL_DATASOURCE_URL.missing", FeatureConditionGuide.JOURNAL_SETTINGS),
                 Map.entry("secret.SOMETHING_NEW.missing", FeatureConditionGuide.SECRET_KEY),
                 Map.entry("secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing", FeatureConditionGuide.IMPORT_KEY),
@@ -303,8 +302,7 @@ class FeatureConditionGuideTest {
 
     private static final Map<FeatureConditionScreen, Screen> SCREENS = Map.of(
             FeatureConditionScreen.UNITS, tab("fe-units-tab", "featureEnablement.tab.units"),
-            FeatureConditionScreen.SETTINGS, tab("fe-settings-tab", "featureEnablement.tab.settings"),
-            FeatureConditionScreen.SIGN_OFFS, tab("fe-signoffs-tab", "featureEnablement.tab.signOffs"));
+            FeatureConditionScreen.SETTINGS, tab("fe-settings-tab", "featureEnablement.tab.settings"));
 
     /** 許可表の画面は実在する（template・URL・tab の id があり、文の画面の名前は画面の題と tab の名前そのもの）。 */
     @Test
@@ -372,7 +370,9 @@ class FeatureConditionGuideTest {
         assertThat(FeatureConditionGuide.closedReasonKey("MANUAL_OTHER")).isEqualTo("MANUAL_OTHER");
         assertThat(FeatureConditionGuide.closedReasonKey("PARENT_CLOSED")).isEqualTo("PARENT_CLOSED");
         assertThat(FeatureConditionGuide.closedReasonKey("SCHEMA_V204")).isEqualTo("SCHEMA_V204");
-        assertThat(FeatureConditionGuide.closedReasonKey("SIGN_OFF_REPLACED_INVALID")).isEqualTo("SIGN_OFF");
+        // 撤去した署名に依る閉鎖の古い履歴（ENT-FE-C4。署名の文言は無い）
+        assertThat(FeatureConditionGuide.closedReasonKey("SIGN_OFF_REPLACED_INVALID")).isEqualTo("CONDITION_UNKNOWN");
+        assertThat(FeatureConditionGuide.closedReasonKeys()).doesNotContain("SIGN_OFF");
         assertThat(FeatureConditionGuide.closedReasonKey("importCenter.admission.complete")).isEqualTo("CONDITION");
         assertThat(FeatureConditionGuide.closedReasonKey(null)).isNull();
         // 条件の code ではない理由を「次の条件が足りなくなった」にしない（ENT-FE-C1b の P3-9）
@@ -402,8 +402,8 @@ class FeatureConditionGuideTest {
         }
         assertThat(FeatureConditionGuide.reasonCondition("CONDITION", null)).isNull();
         assertThat(FeatureConditionGuide.closedReasonKeys()).containsAll(FeatureEnablementCatalog.MANUAL_CLOSE_REASONS)
-                .contains("PARENT_CLOSED", "MASTER_SWITCH_CLOSED", "EVALUATION_UNVERIFIABLE", "SCHEMA_V204", "SIGN_OFF",
-                        "CONDITION");
+                .contains("PARENT_CLOSED", "MASTER_SWITCH_CLOSED", "EVALUATION_UNVERIFIABLE", "SCHEMA_V204",
+                        "CONDITION", "CONDITION_UNKNOWN");
     }
 
     /** 区分・閉鎖の理由・開放単位・副入口の文言が4言語にあり、内部の代号（開放単位の key・条件の code・開発の文書名）を含まない。 */

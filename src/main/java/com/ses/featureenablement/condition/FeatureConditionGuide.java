@@ -27,7 +27,6 @@ public enum FeatureConditionGuide {
 
     MASTER("master", null, "master."),
     PARENT("parent", FeatureConditionScreen.UNITS, "parent."),
-    SIGN_OFF("signOff", FeatureConditionScreen.SIGN_OFFS, "signoff."),
     /** 全社共通の暦を照会できない（{@link #CALENDAR} より先に判定する）。 */
     CALENDAR_UNVERIFIABLE("calendarUnverifiable", null, "calendar.companyWide.unverifiable"),
     /** 全社の休日の登録の画面はまだ無い（ENT-UI で作る「休日の設定」。出来たら画面を付ける）。 */
@@ -131,8 +130,6 @@ public enum FeatureConditionGuide {
     public static final String REASON_CONDITION = "CONDITION";
     /** 条件の不成立だが、どの条件かの記録が無いもの。 */
     public static final String REASON_CONDITION_UNKNOWN = "CONDITION_UNKNOWN";
-    /** 署名に依る閉鎖（取消し・差替え・失効・欠落）の区分。 */
-    public static final String REASON_SIGN_OFF = "SIGN_OFF";
     /** 条件を確かめられなかった・確かめられるようになった（閉鎖ではない履歴。条件の名前を続ける）。 */
     public static final String REASON_UNVERIFIABLE = "UNVERIFIABLE";
     public static final String REASON_RECOVERED = "RECOVERED";
@@ -224,7 +221,8 @@ public enum FeatureConditionGuide {
         if (reasonCode.startsWith("state.")) {
             return REASON_BOOT_STATE;
         }
-        return reasonCode.startsWith("SIGN_OFF_") ? REASON_SIGN_OFF : REASON_CONDITION;
+        // 撤去した署名に依る閉鎖（古い履歴の行だけ。ENT-FE-C4）は、条件の名前を続けない
+        return reasonCode.startsWith("SIGN_OFF_") ? REASON_CONDITION_UNKNOWN : REASON_CONDITION;
     }
 
     /**
@@ -262,7 +260,6 @@ public enum FeatureConditionGuide {
         keys.addAll(SYSTEM_REASON_CODES.values());
         keys.addAll(EVENT_REASONS);
         keys.add(REASON_BOOT_STATE);
-        keys.add(REASON_SIGN_OFF);
         keys.add(REASON_CONDITION);
         return keys;
     }

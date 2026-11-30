@@ -13,9 +13,7 @@ public enum FeatureConditionScreen {
     /** 画面「機能の開放」の「機能」。 */
     UNITS("units"),
     /** 画面「機能の開放」の「設定」。 */
-    SETTINGS("settings"),
-    /** 画面「機能の開放」の「署名・受理」（署名を要する機能が残る間だけ）。 */
-    SIGN_OFFS("signOffs");
+    SETTINGS("settings");
 
     private final String key;
 
