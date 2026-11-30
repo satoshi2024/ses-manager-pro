@@ -49,6 +49,8 @@ jobs:
           path: target/cloudformation-rendered/*.json
           if-no-files-found: error
           retention-days: 1
+          # 失敗した job だけをやり直した時に、前の回の artifact を置き換える
+          overwrite: true
 
       - name: Upload fast-test reports
         if: always()
@@ -329,6 +331,7 @@ jobs:
   # JSON を artifact で受け取る（compile し直さない）。照合 script は、期限の日時を読むため Windows PowerShell 5.1 か PowerShell 7.5 以上を
   # 要する。runner の pwsh の版に依らないよう、Windows の runner の Windows PowerShell 5.1 で動かす。AWS・Docker は使わない。
   # JSON の期限は展開から 20 時間。それより後にこの job だけをやり直すと期限切れで失敗する（fast-test からやり直す）。
+  # fast-test が失敗すると、この job は skipped になる（失敗にはならない）。必須の check にする時は、fast-test も必須にする。
   cloudformation-guard:
     name: CloudFormation guard (rendered task definitions)
     runs-on: windows-latest
