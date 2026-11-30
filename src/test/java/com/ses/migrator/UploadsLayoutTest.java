@@ -67,6 +67,29 @@ class UploadsLayoutTest {
         }
     }
 
+    /** network の確認が途中で切れた跡（決めた名前の通常の file）だけは、在っても作る。似た名前・directory・symlink は拒む。 */
+    @Test
+    void networkの確認の跡だけなら作り似た物は拒む() throws Exception {
+        String leftover = ".ses-preflight-3e11fa47-71ca-11e1-9e33-c80aa9429562";
+        Entry file = new Entry(true, false, false, null, "10001:10001", "rw-r-----");
+        entries.put(ROOT.resolve(leftover), file);
+        assertThat(layout().init()).isEqualTo(2);
+        assertThat(check()).isEqualTo(ROOT.resolve("v0"));
+        assertThat(failed()).isEmpty();
+        assertThat(String.join("\n", lines)).contains("一時 file の跡");
+        for (Map.Entry<String, Entry> strange : Map.of(leftover + "x", file, ".ses-preflight-", file, ".ses-preflight-data", file, leftover, DIRECTORY).entrySet()) {
+            entries.clear();
+            entries.put(ROOT, DIRECTORY);
+            entries.put(ROOT.resolve(strange.getKey()), strange.getValue());
+            refused("空ではありません");
+            assertThat(entries).hasSize(2);
+        }
+        entries.clear();
+        entries.put(ROOT, DIRECTORY);
+        entries.put(ROOT.resolve(leftover), new Entry(true, false, true, "/etc/passwd", "10001:10001", "rwxrwxrwx"));
+        refused("空ではありません");
+    }
+
     /** 途中で切れた跡（空の v0 だけ）からは、続きだけを作る。 */
     @Test
     void 途中で切れた跡からは続きだけを作る() throws Exception {

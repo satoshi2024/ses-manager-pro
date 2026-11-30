@@ -28,11 +28,19 @@ final class UploadsLayout {
     /** image の利用者（Dockerfile。EFS の access point も同じ uid・gid にする）。 */
     static final String OWNER = "10001:10001";
     static final String MODE = "rwxr-x---";
+    /** {@code net preflight} の一時 file の名前の始まり（強制終了の時に root に残り得る。形の判断から除く）。 */
+    static final String PREFLIGHT = ".ses-preflight-";
+    private static final Pattern LEFTOVER = Pattern.compile(Pattern.quote(PREFLIGHT) + "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
 
     /** 1つの項目の形（symlink は辿らない）。 */
     record Entry(boolean exists, boolean directory, boolean link, String target, String owner, String mode) {
 
         static final Entry NONE = new Entry(false, false, false, null, "", "");
+
+        /** 通常の file か（形の判断では、通常の file と、それ以外の特別な物を分けない）。 */
+        boolean file() {
+            return exists && !directory && !link;
+        }
     }
 
     /** file system の操作（試験で替える）。 */
@@ -140,7 +148,9 @@ final class UploadsLayout {
         evidence.check(group, "版の directory に書き込める", writable, writable ? "書ける" : "書けない",
                 "EFS の access point・task role・mount の読取り専用の設定を確かめてください");
         List<String> others = files.names(root).stream().filter(name -> !name.equals(POINTER) && !name.equals(pointer.target())).toList();
-        evidence.observe(group, "他の項目（前の版の directory など）", others.size() + " 件");
+        long leftovers = leftovers(others);
+        evidence.observe(group, "他の項目（前の版の directory など）", others.size() - leftovers + " 件");
+        evidence.observe(group, "network の確認の一時 file の跡（" + PREFLIGHT + "…。害は無く、消してもよい）", leftovers + " 件");
         return version;
     }
 
@@ -158,11 +168,20 @@ final class UploadsLayout {
             throw refused("保存先の root の所有者が " + OWNER + " ではありません（" + describe(rootEntry) + "）。EFS の access point の POSIX user と "
                     + "CreationInfo を確かめてください");
         }
-        List<String> names = files.names(root);
+        // network の確認が途中で切れた跡（決めた名前の通常の file）だけは、在っても空と見なす
+        List<String> all = files.names(root);
+        long leftovers = leftovers(all);
+        List<String> names = new ArrayList<>();
+        for (String name : all) {
+            if (!LEFTOVER.matcher(name).matches() || !files.entry(root.resolve(name)).file()) {
+                names.add(name);
+            }
+        }
         Path version = root.resolve(FIRST_VERSION);
         boolean interrupted = names.equals(List.of(FIRST_VERSION)) && files.entry(version).directory() && files.names(version).isEmpty();
         if (!names.isEmpty() && !interrupted) {
-            throw refused("保存先の root が空ではありません（" + names.size() + " 件）。何も変えていません。既に作成済みなら uploads status で形を確かめてください");
+            throw refused("保存先の root が空ではありません（" + names.size() + " 件" + (leftovers > 0 ? "。network の確認の一時 file の跡 " + leftovers
+                    + " 件は数えていません" : "") + "）。何も変えていません。既に作成済みなら uploads status で形を確かめてください");
         }
         int created = 0;
         if (!interrupted) {
@@ -171,6 +190,10 @@ final class UploadsLayout {
         }
         files.createLink(root.resolve(POINTER), FIRST_VERSION);
         return created + 1;
+    }
+
+    private static long leftovers(List<String> names) {
+        return names.stream().filter(name -> LEFTOVER.matcher(name).matches()).count();
     }
 
     private static MigratorException refused(String message) {

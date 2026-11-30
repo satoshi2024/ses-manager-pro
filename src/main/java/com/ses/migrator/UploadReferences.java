@@ -5,7 +5,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * DB が参照する file。app の孤児の清掃が守る集合（{@code FileReferenceProvider}）と同じ意味の SQL を、Spring を起こさずに実行する。両者の一致は
@@ -36,8 +38,9 @@ final class UploadReferences {
         PROJECT_MAIL("t_project_ingestion", "stored_file_name", "NULL, NULL, NULL", "source_type = 'EML' AND deleted_flag = 0"),
         RESUME("t_resume_ingestion", "stored_file_name", "NULL, NULL, NULL", "deleted_flag = 0 AND status <> '却下'"),
         AVAILABILITY("t_bp_availability_ingestion", "stored_file_name", "NULL, NULL, NULL", "file_ext <> 'PASTE' AND deleted_flag = 0"),
-        SIGN_OFF("t_feature_sign_off", "stored_name", "NULL, NULL, NULL", "status <> 'PURGED'"),
-        PRIVACY_PACKAGE("t_privacy_export_package", "stored_name", "NULL, NULL, NULL", "status <> 'PURGED'");
+        /** 機能の開放の署名の文書。後の版で表が無くなるため、無ければ対象なしとする（{@link #missing}）。 */
+        SIGN_OFF("t_feature_sign_off", "stored_name", "NULL, size_bytes, content_sha256", "status <> 'PURGED'"),
+        PRIVACY_PACKAGE("t_privacy_export_package", "stored_name", "NULL, size_bytes, content_sha256", "status <> 'PURGED'");
 
         private final String table;
         private final String column;
@@ -61,6 +64,15 @@ final class UploadReferences {
             return table.equals("t_contract_document");
         }
 
+        String table() {
+            return table;
+        }
+
+        /** この版の DB に表が無いことがある参照。 */
+        boolean optional() {
+            return this == SIGN_OFF;
+        }
+
         private String select(String condition) {
             return "SELECT id, " + column + ", " + details + " FROM " + table + " WHERE " + column + " IS NOT NULL AND " + condition;
         }
@@ -81,10 +93,19 @@ final class UploadReferences {
         void visit(Reference reference) throws MigratorException;
     }
 
+    /** 表が無いことを示す SQLSTATE（MySQL・標準の 42S02 と、試験の H2 の候補つきの形）。 */
+    private static final Set<String> NO_TABLE = Set.of("42S02", "42S03", "42S04");
+
     private final Connection connection;
+    private final Set<Kind> missing = EnumSet.noneOf(Kind.class);
 
     UploadReferences(Connection connection) {
         this.connection = connection;
+    }
+
+    /** この版の DB に表が無く、対象なしとした参照。 */
+    Set<Kind> missing() {
+        return missing;
     }
 
     /** 生きている参照を id の順に読む。 */
@@ -109,7 +130,7 @@ final class UploadReferences {
 
     private void pages(Kind kind, String condition, Visitor visitor) throws SQLException, MigratorException {
         long last = Long.MIN_VALUE;
-        while (true) {
+        while (!missing.contains(kind)) {
             List<Reference> page = new ArrayList<>();
             try (PreparedStatement statement = connection.prepareStatement(kind.select("(" + condition + ") AND id > ? ORDER BY id LIMIT " + PAGE))) {
                 statement.setLong(1, last);
@@ -118,6 +139,12 @@ final class UploadReferences {
                         page.add(row(kind, result));
                     }
                 }
+            } catch (SQLException failure) {
+                if (!kind.optional() || !NO_TABLE.contains(failure.getSQLState())) {
+                    throw failure;
+                }
+                missing.add(kind);
+                return;
             }
             for (Reference reference : page) {
                 visitor.visit(reference);

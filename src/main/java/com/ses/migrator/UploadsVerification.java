@@ -44,6 +44,7 @@ final class UploadsVerification {
     static final int MAX_LISTED = 100;
     static final int MAX_RECHECKED = 1_000;
     private static final int LISTED_PER_LINE = 20;
+    private static final int MAX_DIRECTORIES = 10_000;
     /** 版の directory の中の、DB の行を持たない作業用の directory（取込の台帳）。 */
     private static final String LEDGER = "import-stage-ledger";
     private static final String QUARANTINE = "quarantine";
@@ -112,6 +113,13 @@ final class UploadsVerification {
     private final Map<Problem, Long> problems = new EnumMap<>(Problem.class);
     private final Map<Extra, Long> extras = new EnumMap<>(Extra.class);
     private final Map<Object, List<String>> listed = new LinkedHashMap<>();
+    /** 途中の directory の判定（文書は key ごとに directory があるため、最近の物だけを持つ）。 */
+    private final Map<Path, Boolean> realDirectories = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Path, Boolean> eldest) {
+            return size() > MAX_DIRECTORIES;
+        }
+    };
     private long checked;
     private long hashed;
     private long files;
@@ -198,7 +206,7 @@ final class UploadsVerification {
                     String path = contractPath(name);
                     yield path == null ? Problem.NAME : contentProblem(resolve(path), reference);
                 }
-                default -> businessProblem(name);
+                default -> businessProblem(reference, name);
             };
         } catch (IOException unreadable) {
             throw new MigratorException(MigratorExit.VERIFICATION_FAILED, "file を読めません（" + SafeFailure.describe(unreadable)
@@ -241,16 +249,18 @@ final class UploadsVerification {
         return contentProblem(published, reference);
     }
 
-    /** 業務の表の参照。隔離・公開の記録があれば、そちらで確かめている（二度数えない）。 */
-    private Problem businessProblem(String name) throws IOException {
-        if (stored.contains(name)) {
-            return null;
+    /** 業務の表の参照。隔離・公開の記録があれば、在るか・置き場所はそちらで確かめている（二度数えない）。大きさと内容は、記録のある物だけここで確かめる。 */
+    private Problem businessProblem(Reference reference, String name) throws IOException {
+        boolean recorded = stored.contains(name);
+        if (name.indexOf('/') >= 0 || resolve(name) == null) {
+            return recorded ? null : Problem.NAME;
         }
-        Path inPublished = resolve(PUBLISHED + "/" + name);
-        if (name.indexOf('/') >= 0 || inPublished == null) {
-            return Problem.NAME;
+        for (Path path : List.of(version.resolve(PUBLISHED).resolve(name), version.resolve(name), version.resolve(QUARANTINE).resolve(name))) {
+            if (regular(path)) {
+                return contentProblem(path, reference);
+            }
         }
-        return regular(inPublished) || regular(version.resolve(name)) || regular(version.resolve(QUARANTINE).resolve(name)) ? null : Problem.MISSING;
+        return recorded ? null : Problem.MISSING;
     }
 
     private Problem contentProblem(Path path, Reference reference) throws IOException {
@@ -293,8 +303,21 @@ final class UploadsVerification {
         return path;
     }
 
-    private static boolean regular(Path path) {
-        return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS);
+    /** 版の directory の中の、途中も含めて symlink を1つも通らない通常の file か（通る物は、外を読まずに「無い」と数える）。 */
+    private boolean regular(Path path) {
+        return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && directories(path.getParent());
+    }
+
+    private boolean directories(Path directory) {
+        if (directory == null || directory.equals(version)) {
+            return directory != null;
+        }
+        Boolean known = realDirectories.get(directory);
+        if (known == null) {
+            known = Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) && directories(directory.getParent());
+            realDirectories.put(directory, known);
+        }
+        return known;
     }
 
     private String sha256(Path path) throws IOException {
@@ -396,6 +419,7 @@ final class UploadsVerification {
             return;
         }
         settle.run();
+        realDirectories.clear();
         for (Candidate candidate : candidates) {
             stopped();
             Reference now = references.again(candidate.reference());
@@ -444,6 +468,9 @@ final class UploadsVerification {
             counts.put(extra.name().toLowerCase(Locale.ROOT), count);
             evidence.observe(group, extra.label(), count + " 件（合否にしない。消さないでください）");
         });
+        for (Kind kind : references.missing()) {
+            evidence.observe(group, "対象なし（この版の DB に表が無い参照）", kind.name().toLowerCase(Locale.ROOT));
+        }
         evidence.schema("uploads", counts);
         listed.forEach((kind, entries) -> {
             String label = kind instanceof Problem problem ? problem.label() : ((Extra) kind).label();

@@ -162,7 +162,7 @@ final class NetProbe {
 
     /** file の保存先（EFS）に書けるか。access point の root に一時 file を作り、読み直して、消す（app が使う current の中には書かない）。 */
     static String efs(Path root) throws IOException {
-        Path file = root.resolve(".ses-preflight-" + UUID.randomUUID());
+        Path file = root.resolve(UploadsLayout.PREFLIGHT + UUID.randomUUID());
         byte[] content = UUID.randomUUID().toString().getBytes(StandardCharsets.US_ASCII);
         try {
             Files.write(file, content, StandardOpenOption.CREATE_NEW, StandardOpenOption.SYNC);

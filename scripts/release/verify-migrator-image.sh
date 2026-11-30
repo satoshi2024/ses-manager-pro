@@ -367,8 +367,11 @@ in_uploads 0 'chown 0:0 /app/uploads && chmod 0755 /app/uploads'
 migrator 3 '所有者の違う保存先' none "$work/ops.env" uploads init "${root_option[@]}"
 in_uploads 0 'chown 10001:10001 /app/uploads && chmod 0750 /app/uploads'
 migrator 7 '作る前の保存先の形' none "$work/ops.env" uploads status "${root_option[@]}"
+# network の確認が途中で切れた跡だけは、在っても作れる
+in_uploads 10001 'touch /app/uploads/.ses-preflight-3e11fa47-71ca-11e1-9e33-c80aa9429562'
 migrator 3 '作る前の保存先の照合' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
 migrator 0 '保存先の形を作る' none "$work/ops.env" uploads init "${root_option[@]}"
+in_uploads 10001 'rm /app/uploads/.ses-preflight-*'
 expect '保存先の形' "$(in_uploads 10001 'cd /app/uploads && ls -A | tr "\n" " "; readlink current; stat -c "%F %u:%g %a" v0; stat -c "%F %u:%g" current')" \
   "$(printf 'current v0 v0\ndirectory 10001:10001 750\nsymbolic link 10001:10001')"
 migrator 3 '作った保存先をもう一度作る' none "$work/ops.env" uploads init "${root_option[@]}"
@@ -394,6 +397,11 @@ in_uploads 10001 "cd /app/uploads/current && mkdir -p published quarantine docum
 migrator 7 '内容と置き場所の違いと symlink' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
 expect '違いの数（無い・内容・置き場所・symlink）' "$(result '[r["schema"]["uploads"][k] for k in ("missing", "hash", "area", "irregular")]')" '[0, 1, 1, 1]'
 in_uploads 10001 "cd /app/uploads/current && rm published/link && mv quarantine/guardsecretname1.pdf published/ && printf '%s' '$content' > documents/published/guard/key-1"
+# 途中の directory が symlink なら、外を読まずに「無い」と数える
+in_uploads 10001 'cd /app/uploads/current && mv documents/published/guard ../guard-real && ln -s ../../../guard-real documents/published/guard'
+migrator 7 '途中の directory の symlink' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
+expect '途中の directory の symlink の数（無い・内容・symlink）' "$(result '[r["schema"]["uploads"][k] for k in ("missing", "hash", "irregular")]')" '[1, 0, 1]'
+in_uploads 10001 'cd /app/uploads/current && rm documents/published/guard && mv ../guard-real documents/published/guard'
 migrator 0 '揃った保存先の照合' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
 expect '参照の無い file は無い' "$(result '[r["schema"]["uploads"][k] for k in ("old", "recent", "deleted")]')" '[0, 0, 0]'
 # 復元の時の切替えの途中・切替えの後の形
