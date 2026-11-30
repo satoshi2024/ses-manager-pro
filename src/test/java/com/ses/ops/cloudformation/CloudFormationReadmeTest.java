@@ -117,7 +117,7 @@ class CloudFormationReadmeTest {
         assertThat(contents).isEqualTo(chapters);
     }
 
-    /** 更新の決まり: 「保持する」は初回の作成だけ。設定の変更は 2 段階。緊急の閉鎖は先に止める。 */
+    /** 更新の決まり: 「保持する」は初回の作成だけ。app の task definition を変える更新は 3 段。緊急の閉鎖は先に止める。 */
     @Test
     void 更新は3段で行い保持の指定は30app以外の初回の作成だけに使う() throws IOException {
         assertThat(Pattern.compile("正常にプロビジョニングされたリソースを保持する").matcher(text()).results().count()).isEqualTo(1);
