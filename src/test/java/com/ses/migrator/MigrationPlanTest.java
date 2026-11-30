@@ -15,7 +15,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -48,12 +52,53 @@ class MigrationPlanTest {
         Entry admin = new Entry(null, MigrationState.PENDING, AdminInitialPassword.SCRIPT);
         Entry other = new Entry(null, MigrationState.PENDING, "R__other.sql");
         assertThat(MigrationPlan.evaluate(List.of(success("1"), success("203")), null).complete()).isTrue();
+        // 初期管理者の変更は、照合に本物の hash を使わないので常に内容が違って見える。成功の記録がある時だけ、終わったと見る
+        for (MigrationState applied : List.of(MigrationState.SUCCESS, MigrationState.OUTDATED, MigrationState.SUPERSEDED)) {
+            Entry done = new Entry(null, applied, AdminInitialPassword.SCRIPT);
+            assertThat(MigrationPlan.evaluate(List.of(success("203"), done, admin), null).complete()).as(applied.name()).isTrue();
+            assertThat(MigrationPlan.evaluate(List.of(success("203"), done, admin, other), null).complete()).isFalse();
+            assertThat(MigrationPlan.evaluate(List.of(success("203"), new Entry(null, applied, "R__other.sql"), other), null).complete())
+                    .as("他の繰返しの変更は、内容が変われば終わっていない").isFalse();
+        }
         assertThat(MigrationPlan.evaluate(List.of(success("203"), admin), null).complete())
-                .as("初期管理者の変更は、照合に本物の hash を使わないので常に内容が違って見える").isTrue();
+                .as("一度も成功していない（初回の作成が、その前か途中で切れた）").isFalse();
         assertThat(MigrationPlan.evaluate(List.of(success("203"), other), null).complete()).isFalse();
-        assertThat(MigrationPlan.evaluate(List.of(success("203"), admin, other), null).complete()).isFalse();
         assertThat(MigrationPlan.evaluate(List.of(success("203"), entry("204", MigrationState.PENDING)), null).complete()).isFalse();
         assertThat(MigrationPlan.evaluate(List.of(success("203"), entry("204", MigrationState.FAILED)), null).complete()).isFalse();
+    }
+
+    /**
+     * 更新の残り（繰返しの変更と確認）だけが終わっていない DB を、snapshot から戻さずに続けさせる（{@link SchemaSituation#CONTINUE}）前提:
+     * 繰返しの変更は、途中で切れた後に初めからやり直しても壊れない。繰返しの変更を足す・変える時は、この形を保つ（保てないなら、続けさせる案内を
+     * やめる）。
+     */
+    @Test
+    void 繰返しの変更は途中からやり直せる形の3件だけである() throws IOException {
+        Map<String, String> scripts = new TreeMap<>();
+        for (String location : List.of("db/migration", "db/migration-prod", "db/privacy-journal")) {
+            try (Stream<Path> files = Files.list(Path.of("src/main/resources", location))) {
+                for (Path file : files.filter(path -> path.getFileName().toString().startsWith("R__")).toList()) {
+                    scripts.put(file.getFileName().toString(), Files.readString(file).replaceAll("--[^\\n]*", ""));
+                }
+            }
+        }
+        assertThat(scripts.keySet()).containsExactly("R__crm_contact_reconciliation.sql", "R__remove_v2_sample_data.sql", AdminInitialPassword.SCRIPT);
+        scripts.forEach((name, sql) -> {
+            Matcher created = Pattern.compile("CREATE PROCEDURE (\\w+)").matcher(sql);
+            while (created.find()) {
+                assertThat(sql.substring(0, created.start())).as(name + ": 作業用の procedure は、残っていても作り直せる")
+                        .contains("DROP PROCEDURE IF EXISTS " + created.group(1));
+            }
+            assertThat(Pattern.compile("(?m)^\\s*(ALTER|CREATE\\s+(TABLE|VIEW|INDEX|TRIGGER)|DROP\\s+(TABLE|VIEW|INDEX|TRIGGER)|RENAME|TRUNCATE)\\b")
+                    .matcher(sql).find()).as(name + ": DDL は、有無を確かめて組み立てる文の中だけ").isFalse();
+            Matcher inserted = Pattern.compile("(?s)\\bINSERT\\s+INTO\\b(.*?);").matcher(sql);
+            while (inserted.find()) {
+                assertThat(inserted.group(1)).as(name + ": INSERT は、既に在れば足さない").contains("NOT EXISTS");
+            }
+        });
+        assertThat(scripts.get("R__remove_v2_sample_data.sql")).as("見本の data の削除は、一度成功していれば何もしない")
+                .contains("THEN 'ALREADY_APPLIED'").doesNotContain("PROCEDURE", "PREPARE");
+        assertThat(scripts.get(AdminInitialPassword.SCRIPT)).as("初期管理者の変更は、1つの UPDATE だけ").containsOnlyOnce("UPDATE sys_user");
     }
 
     @Test
