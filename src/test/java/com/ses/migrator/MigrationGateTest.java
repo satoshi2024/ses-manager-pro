@@ -203,18 +203,35 @@ class MigrationGateTest {
                 new After(CURRENT, full(null), true), Outcome.NOT_STARTED).rerunAsIs()).as("印が変わった").isFalse();
     }
 
-    /** 初回の確認が合格していない DB の更新: 確認の案内は初回の範囲、途中の失敗は初回の作成と同じ（利用者の data が無いと確かめて始めている）。 */
+    /**
+     * 初回の確認が合格していない DB の更新: 確認の案内は初回の範囲。途中の失敗は snapshot から戻す（その DB は長く置かれ得て、data が無いという証明は
+     * 表の全てを見ない。更新の前の snapshot は必ずある）。
+     */
     @Test
     void 初回の確認が合格していないDBの更新は確認の範囲を初回のまま案内する() {
         MigrationMark applied = MigrationMark.begin(MigrationMode.FRESH, null, "203", "").applied();
         Recovery failed = Recovery.decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, MigrationMode.FRESH, CURRENT, applied,
                 new After(NEXT, full(null), true), Outcome.STARTED);
-        assertThat(failed.recreateSchema()).isTrue();
-        assertThat(failed.next()).contains("利用者の data が無いことを確かめています");
+        assertThat(failed.recreateSchema()).as("削除を案内しない").isFalse();
+        assertThat(failed.next()).contains("作業の前に取った snapshot").doesNotContain("削除");
         assertThat(Recovery.decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, MigrationMode.FRESH, CURRENT, applied,
                 new After(NEXT, full(null), true), Outcome.ALL_APPLIED).next()).contains("verify --mode=fresh");
         assertThat(Recovery.decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, MigrationMode.FRESH, CURRENT, applied,
                 new After(CURRENT, full(applied), true), Outcome.NOT_STARTED).rerunAsIs()).as("始めていなければ、そのまま実行し直せる").isTrue();
+    }
+
+    /** 更新の残り（繰返しの変更と確認）だけが終わっていない時は、実行の証拠も、後の確認と同じ「続き」を案内する。 */
+    @Test
+    void 残りだけが終わっていない更新の失敗は確認と同じ続きを案内する() {
+        MigrationMark mark = MigrationMark.begin(MigrationMode.UPGRADE, "202", "203", "");
+        MigrationPlan same = new MigrationPlan("203", "203", List.of(), List.of("R__x.sql"), List.of());
+        Recovery recovery = decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, CURRENT, new After(NEXT, full(mark), same, true), Outcome.STARTED);
+        assertThat(recovery.next()).isEqualTo(SchemaSituation.continuation(mark)).contains("--mode=upgrade --from-version=203");
+        assertThat(recovery.rerunAsIs()).isFalse();
+        for (After after : List.of(new After(NEXT, full(mark), null, true), new After(NEXT, full(null), same, true),
+                new After(NEXT, full(MigrationMark.begin(MigrationMode.UPGRADE, "202", "204", "")), same, true))) {
+            assertThat(decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, CURRENT, after, Outcome.STARTED).next()).contains("snapshot から DB を戻し");
+        }
     }
 
     /** 空の記録の表だけが残ったように見えても、少し待って読み直し、別の task が始めていれば削除を案内しない。 */
@@ -363,6 +380,27 @@ class MigrationGateTest {
         }
     }
 
+    /** 初回の確認が合格していない DB の更新: lock の後に、利用者の data が無いことも読み直す（検査の後に app が起動して止まったかもしれない）。 */
+    @Test
+    void 初回の確認が合格していないDBの更新はdataが無いことをlockの後に読み直す() {
+        MigrationMark applied = MigrationMark.begin(MigrationMode.FRESH, null, "203", "").applied();
+        for (boolean proven : new boolean[]{true, false}) {
+            SchemaFacts facts = new SchemaFacts(new SchemaFacts.Objects(250, 0, 0L, 0L), true, 205, 0, "203", applied, proven);
+            assertThat(GateSteps.unchanged(MigrationMode.UPGRADE, MigrationMode.FRESH, CURRENT, applied, CURRENT, facts)).isEqualTo(proven);
+            assertThat(GateSteps.unchanged(MigrationMode.UPGRADE, MigrationMode.UPGRADE, CURRENT, applied, CURRENT, facts)).isTrue();
+        }
+    }
+
+    /** 残りの続きでは、更新の前の版を前の印のまま残す。それ以外は、この命令の版。 */
+    @Test
+    void 残りの続きでは更新の前の版を前の印のまま残す() {
+        MigrationMark applying = MigrationMark.begin(MigrationMode.UPGRADE, "202", "203", "");
+        assertThat(GateSteps.origin(applying, "203")).isEqualTo("202");
+        assertThat(GateSteps.origin(applying.applied(), "203")).isEqualTo("203");
+        assertThat(GateSteps.origin(null, "202")).isEqualTo("202");
+        assertThat(GateSteps.origin(null, null)).isNull();
+    }
+
     // ---- 印の書込みの失敗
 
     /** 他の接続が適用の記録の表を使っていて印を書けない（書けていないと確かめた）なら、変更は始めていない。 */
@@ -441,6 +479,23 @@ class MigrationGateTest {
             assertThat(gate.lockLostAtEnd()).isEqualTo(lost);
             assertThat(evidence.line(MigratorExit.SUCCESS, "x")).contains("\"recorded\":" + (lost ? 1 : 0));
         }
+    }
+
+    /** 終わりの印を書けなかった時も、lock を失っていたことを残す。 */
+    @Test
+    void 終わりの印を書けない時もlockを失ったことを記録する() throws Exception {
+        Database database = database("V1__a.sql", "CREATE TABLE a (id INT)");
+        MigratorEvidence evidence = evidence();
+        Deque<Boolean> before = new ArrayDeque<>(List.of(true, true));
+        MigrationGate gate = new MigrationGate(new MigratorShutdown(), connection -> before.isEmpty() ? null : before.pop() ? Long.valueOf(OWN) : null,
+                connection -> { }, connection -> { }, connection -> {
+            throw new SQLException("x", "08S01");
+        });
+
+        MigratorException failure = run(database, NONE, evidence, gate);
+
+        assertThat(failure.exit()).isEqualTo(MigratorExit.VERIFICATION_FAILED);
+        assertThat(evidence.line(failure.exit(), "x")).contains("\"recorded\":1");
     }
 
     /** 全ての変更が終わった後に印だけが書けない: 戻させず、確認で続けさせる。 */
@@ -722,7 +777,7 @@ class MigrationGateTest {
     }
 
     private static boolean unchanged(MigrationMode mode, History before, MigrationMark markBefore, History now, SchemaFacts facts) {
-        return GateSteps.unchanged(mode, before, markBefore, now, facts);
+        return GateSteps.unchanged(mode, mode, before, markBefore, now, facts);
     }
 
     private static Callback callback(String name, Event event, Runnable body) {

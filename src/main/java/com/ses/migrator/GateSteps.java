@@ -27,10 +27,11 @@ final class GateSteps {
                               String from, String to, MigrationRun.History before, MigrationMark markBefore, MigratorShutdown shutdown, Extra extra) {
         String table = kind.historyTable();
         String[] original = new String[1];
+        String origin = origin(markBefore, from);
         return new MigrationGate(shutdown,
                 connection -> lockHolder(connection, kind),
                 connection -> {
-                    recheck(target, user, password, kind, mode, before, markBefore, extra);
+                    recheck(target, user, password, kind, mode, scope, before, markBefore, extra);
                     // 印を書く接続でも読む（元の comment を保つため。印が無ければ今の comment、確認だけが残った印なら印の中の元の comment）
                     String comment = MigrationMark.read(connection, table);
                     if (!Objects.equals(MigrationMark.parse(comment), markBefore)) {
@@ -38,7 +39,7 @@ final class GateSteps {
                     }
                     original[0] = markBefore == null ? comment : markBefore.original();
                 },
-                connection -> MigrationMark.write(connection, table, MigrationMark.begin(scope, from, to, original[0]).text(), shutdown::stopping),
+                connection -> MigrationMark.write(connection, table, MigrationMark.begin(scope, origin, to, original[0]).text(), shutdown::stopping),
                 connection -> {
                     MigrationMark mark = MigrationMark.parse(MigrationMark.read(connection, table));
                     if (mark == null) {
@@ -54,15 +55,20 @@ final class GateSteps {
         return holder == null ? null : Long.valueOf(holder);
     }
 
+    /** 印に残す、更新の前の版。残りの続きでは前の印のまま（後から、どの版からの更新だったかが分かるように）。 */
+    static String origin(MigrationMark markBefore, String from) {
+        return markBefore != null && markBefore.state() == MigrationMark.State.APPLYING ? markBefore.from() : from;
+    }
+
     /** 検査から lock までの間に、別の作業が DB を変えていないか（別の読取り専用の接続で読み直す）。 */
-    private static void recheck(JdbcTarget target, String user, String password, DatabaseKind kind, MigrationMode mode,
+    private static void recheck(JdbcTarget target, String user, String password, DatabaseKind kind, MigrationMode mode, MigrationMode scope,
                                 MigrationRun.History before, MigrationMark markBefore, Extra extra) throws MigratorException, SQLException {
         Connection connection = null;
         try {
             connection = MigratorConnections.openReadOnly(target, user, password);
             SchemaFacts facts = SchemaFacts.read(connection, kind);
             MigrationRun.History now = MigrationRun.History.read(connection, kind.historyTable());
-            if (!unchanged(mode, before, markBefore, now, facts)) {
+            if (!unchanged(mode, scope, before, markBefore, now, facts)) {
                 throw changedMeanwhile();
             }
             extra.check(connection);
@@ -71,13 +77,19 @@ final class GateSteps {
         }
     }
 
-    /** 検査の時と同じ状態か（初回の作成では、Flyway が今作った空の適用の記録の表だけが在る）。 */
-    static boolean unchanged(MigrationMode mode, MigrationRun.History before, MigrationMark markBefore, MigrationRun.History now,
-                             SchemaFacts facts) {
+    /**
+     * 検査の時と同じ状態か（初回の作成では、Flyway が今作った空の適用の記録の表だけが在る。初回の確認が合格していない DB の更新では、利用者の data が
+     * 無いことも読み直す。検査から lock までの間に app が起動して止まったことは、印と記録では分からない）。
+     */
+    static boolean unchanged(MigrationMode mode, MigrationMode scope, MigrationRun.History before, MigrationMark markBefore,
+                             MigrationRun.History now, SchemaFacts facts) {
         if (!Objects.equals(facts.mark(), markBefore) || !now.sameRows(before) || !Objects.equals(now.latest(), before.latest())) {
             return false;
         }
-        return mode == MigrationMode.UPGRADE || facts.onlyEmptyHistory();
+        if (mode == MigrationMode.FRESH) {
+            return facts.onlyEmptyHistory();
+        }
+        return scope != MigrationMode.FRESH || facts.provenNoData();
     }
 
     private static MigratorException changedMeanwhile() {

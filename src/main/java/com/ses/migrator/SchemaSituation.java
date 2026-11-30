@@ -155,16 +155,22 @@ record SchemaSituation(boolean ok, String observed, String fix, boolean recreate
     }
 
     /**
-     * 途中で終わっている。作り直しは、初回の作成の印があり、利用者の data が無いと証明できる時だけ。更新は、残りが繰返しの変更と確認だけで、
-     * 変更に使った版の image の時だけ続けさせ、それ以外は戻す。
+     * 途中で終わっている。作り直しは、<b>本当の初回の作成</b>の印（更新の前の版が無い）があり、利用者の data が無いと証明できる時だけ。初回の確認が
+     * 合格していない DB の更新（印の形は初回のままだが、更新の前の版がある）は戻す: その DB は長く置かれ得て、証明は表の全てを見ないが、更新の前の
+     * snapshot は必ずある。更新は、残りが繰返しの変更と確認だけで、変更に使った版の image の時だけ続けさせ、それ以外は戻す。
      */
     static SchemaSituation interrupted(SchemaFacts facts, MigrationPlan plan, String observed) {
         MigrationMark mark = facts.mark();
         // 印が無く失敗の記録だけがあるのは、印を書かない他の道具の跡（別の製品の schema の取違えを含む）。作り直しを案内しない
-        if (mark == null || mark.mode() == MigrationMode.UPGRADE) {
-            return keep(observed, continuable(facts, plan) ? CONTINUE + mark.to() + CONTINUE_STEPS : RESTORE);
+        if (mark == null || mark.mode() == MigrationMode.UPGRADE || !mark.from().isEmpty()) {
+            return keep(observed, continuable(facts, plan) ? continuation(mark) : RESTORE);
         }
         return facts.provenNoData() ? new SchemaSituation(false, observed, RECREATE, true, false) : keep(observed, UNKNOWN);
+    }
+
+    /** 更新の残りを、同じ版の image で続ける案内。 */
+    static String continuation(MigrationMark mark) {
+        return CONTINUE + mark.to() + CONTINUE_STEPS;
     }
 
     /** 更新の途中の印で、版のある変更が最後まで記録され、変更に使った版の image（内容も一致）で、残りが繰返しの変更と確認だけ。 */

@@ -211,6 +211,60 @@ class SchemaSituationTest {
         assertThat(SchemaSituation.scope(new SchemaFacts(NOTHING, false, 0, 0, null, null, true), MigrationMode.FRESH)).isEqualTo(MigrationMode.FRESH);
     }
 
+    /** 変更の状態の判定が不合格なら、その案内を、内容の不合格から作る「途中で切れている」の案内で覆わない。 */
+    @Test
+    void 別の版のimageや確認の形の違いの案内は内容の不合格で覆われない() {
+        MigrationPlan newer = new MigrationPlan("206", "207", List.of("207"), List.of(), List.of());
+        List<MigratorEvidence.Check> content = List.of(new MigratorEvidence.Check("after", "schema の内容", "x", false, "", null));
+        SchemaFacts upgrade = new SchemaFacts(FULL, true, 208, 0, "206", UPGRADE, false);
+        SchemaFacts fresh = new SchemaFacts(FULL, true, 208, 0, "206", MigrationMark.begin(MigrationMode.FRESH, null, "206", ""), true);
+        for (SchemaFacts facts : List.of(upgrade, fresh)) {
+            MigrationMode right = facts == fresh ? MigrationMode.FRESH : MigrationMode.UPGRADE;
+            MigrationMode wrong = facts == fresh ? MigrationMode.UPGRADE : MigrationMode.FRESH;
+            // 別の版の image
+            SchemaSituation otherImage = SchemaSituation.verify(facts, right, newer);
+            assertThat(otherImage.fix()).contains("変更に使った版の image で verify");
+            assertThat(DatabaseChecks.interruption(otherImage, content, facts, newer)).isNull();
+            // 確認の形の違い
+            SchemaSituation wrongMode = SchemaSituation.verify(facts, wrong, COMPLETE);
+            assertThat(wrongMode.fix()).contains("--mode=" + right.word());
+            assertThat(DatabaseChecks.interruption(wrongMode, content, facts, COMPLETE)).isNull();
+            // 状態は合格で、内容だけが不合格: 途中で切れている
+            SchemaSituation ok = SchemaSituation.verify(facts, right, COMPLETE);
+            assertThat(ok.ok()).isTrue();
+            SchemaSituation interrupted = DatabaseChecks.interruption(ok, content, facts, COMPLETE);
+            assertThat(interrupted.recreateSchema()).isEqualTo(facts == fresh);
+            assertThat(interrupted.fix()).contains(facts == fresh ? "schema を削除し" : "--mode=upgrade --from-version=206");
+            // 接続先・権限・server の設定・状態だけの不合格では替えない（全て合格でも）
+            List<MigratorEvidence.Check> environment = new ArrayList<>();
+            for (String group : List.of("対象の DB", "DB の利用者", "DB の設定", "他の作業", "app の停止", "schema の状態")) {
+                environment.add(new MigratorEvidence.Check("after", group, "x", false, "", null));
+            }
+            assertThat(DatabaseChecks.interruption(ok, environment, facts, COMPLETE)).isNull();
+            assertThat(DatabaseChecks.interruption(ok, List.of(), facts, COMPLETE)).isNull();
+        }
+        // 適用が終わった印では替えない（確認を直して合格させる）
+        SchemaFacts applied = new SchemaFacts(FULL, true, 208, 0, "206", UPGRADE.applied(), false);
+        assertThat(DatabaseChecks.interruption(SchemaSituation.verify(applied, MigrationMode.UPGRADE, COMPLETE), content, applied, COMPLETE)).isNull();
+    }
+
+    /** 初回の確認が合格していない DB の更新の途中（印の形は初回のまま、更新の前の版がある）: data が無いように見えても、作り直さずに戻す。 */
+    @Test
+    void 初回の確認が合格していないDBの更新の途中は作り直さずsnapshotから戻す() {
+        MigrationMark continued = MigrationMark.begin(MigrationMode.FRESH, "203", "206", "");
+        for (SchemaFacts facts : List.of(new SchemaFacts(FULL, true, 205, 0, "204", continued, true), new SchemaFacts(FULL, true, 205, 1, "204", continued, true),
+                new SchemaFacts(FULL, true, 208, 0, "206", continued, true))) {
+            MigrationPlan incomplete = new MigrationPlan(facts.latest(), "206", List.of(), List.of("R__other.sql"), List.of());
+            for (SchemaSituation situation : List.of(SchemaSituation.fresh(facts, incomplete), SchemaSituation.upgrade(facts, incomplete),
+                    SchemaSituation.verify(facts, MigrationMode.FRESH, incomplete), SchemaSituation.interrupted(facts, incomplete, "x"))) {
+                assertKeep(situation);
+                assertThat(situation.fix()).contains("snapshot から DB を戻して");
+            }
+        }
+        assertThat(SchemaSituation.interrupted(new SchemaFacts(FULL, true, 100, 0, "100", FRESH, true), null, "x").recreateSchema())
+                .as("本当の初回の作成（更新の前の版が無い）").isTrue();
+    }
+
     /** 適用は全て終わり、事後の確認だけが合格していない。snapshot から戻すと、その後の業務の data を失うので、戻させない。 */
     @Test
     void 適用が終わった印では確認の合格を求めsnapshotから戻させず更新は続けられる() {

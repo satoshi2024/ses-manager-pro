@@ -13,8 +13,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -67,6 +69,33 @@ class FlywayJobTest {
         assertThat(configuration.getPlaceholders())
                 .containsExactlyEntriesOf(java.util.Map.of(ProductionAdminInitialPasswordFlywayCallback.PLACEHOLDER, HASH));
         assertThat(configuration.getLoggers()).containsExactly("slf4j");
+    }
+
+    /**
+     * 「途中なら始めない」の検査を飛ばせるのは、lock の後に検査の時の印のままかを自分で確かめる {@link MigrationGate} だけ。設定 file の class 名から
+     * 作れる class（引数の無い constructor を持つ）が {@link DatabaseChangeMark.Writer} を実装すると、専用の Flyway job の検査が効かなくなる。
+     */
+    @Test
+    void 印を書く側のcallbackはMigrationGateだけで設定fileから作れない() throws Exception {
+        List<String> writers = new ArrayList<>();
+        Path classes = Path.of(MigrationGate.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        try (Stream<Path> files = Files.walk(classes.resolve("com/ses"))) {
+            for (Path file : files.filter(path -> path.toString().endsWith(".class")).toList()) {
+                String name = classes.relativize(file).toString().replace('\\', '/').replace('/', '.').replaceAll("\\.class$", "");
+                Class<?> type;
+                try {
+                    type = Class.forName(name, false, getClass().getClassLoader());
+                } catch (ClassNotFoundException | LinkageError unavailable) {
+                    continue;
+                }
+                if (DatabaseChangeMark.Writer.class.isAssignableFrom(type) && !type.isInterface()) {
+                    writers.add(name);
+                }
+            }
+        }
+        assertThat(writers).containsExactly(MigrationGate.class.getName());
+        assertThat(MigrationGate.class.getDeclaredConstructors()).allSatisfy(constructor -> assertThat(constructor.getParameterCount()).isPositive());
+        assertThat(java.lang.reflect.Modifier.isPublic(MigrationGate.class.getModifiers())).isFalse();
     }
 
     @Test

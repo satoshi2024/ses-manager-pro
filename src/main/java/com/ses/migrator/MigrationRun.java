@@ -49,11 +49,16 @@ final class MigrationRun {
      * 失敗の後に読み直した状態。
      *
      * @param facts 読めなければ {@code null}
+     * @param plan  記録と製品の JAR の照合（版のある変更が最後まで記録された時だけ。無い・読めなければ {@code null}）
      * @param quiet 読む前も後も、変更の lock を他の作業が持っていない（空いているか、この実行が持っている）
      */
-    record After(History history, SchemaFacts facts, boolean quiet) {
+    record After(History history, SchemaFacts facts, MigrationPlan plan, boolean quiet) {
 
-        static final After UNKNOWN = new After(History.UNKNOWN, null, false);
+        static final After UNKNOWN = new After(History.UNKNOWN, null, null, false);
+
+        After(History history, SchemaFacts facts, boolean quiet) {
+            this(history, facts, null, quiet);
+        }
     }
 
     /** 失敗の後の状態の読み方。 */
@@ -77,7 +82,8 @@ final class MigrationRun {
                         boolean quietBefore = quiet(connection, kind, holder, own);
                         SchemaFacts facts = SchemaFacts.read(connection, kind);
                         History history = History.read(connection, kind.historyTable());
-                        return new After(history, facts, quietBefore && quiet(connection, kind, holder, own));
+                        boolean quiet = quietBefore && quiet(connection, kind, holder, own);
+                        return new After(history, facts, facts.reachedTarget() ? plan(target, user, password, kind) : null, quiet);
                     } finally {
                         MigratorConnections.closeQuietly(connection);
                     }
@@ -88,6 +94,14 @@ final class MigrationRun {
                     DatabaseChecks.settle();
                 }
             };
+        }
+
+        private static MigrationPlan plan(JdbcTarget target, String user, String password, DatabaseKind kind) {
+            try {
+                return MigrationPlan.read(FlywayJob.inspection(kind, target, user, password), null);
+            } catch (RuntimeException unreadable) {
+                return null;
+            }
         }
 
         private static boolean quiet(Connection connection, DatabaseKind kind, Long taken, Long own) throws SQLException {
@@ -132,7 +146,7 @@ final class MigrationRun {
                 // 記録が増えていても、それは lock を持っていた別の作業の変更。ここで作り直しや復元を勧めると、その作業の結果を消させてしまう
                 case LOCK_BUSY, REFUSED -> OTHERS;
                 case NOT_STARTED -> notStarted(mode, before, markBefore, after);
-                case STARTED -> started(kind, scope, changed);
+                case STARTED -> started(kind, mode, after, changed);
                 case ALL_APPLIED -> new Recovery(changed, false, false, "DB の変更は全て適用済みで、作業の印だけを更新できませんでした。snapshot から戻さず、schema を"
                         + "削除せず、app を起動せずに、適用の記録の表を使っている他の接続を終わらせてから、" + verify(kind, scope) + " を実行してください。"
                         + "合格すれば、作業の印を消します");
@@ -155,11 +169,15 @@ final class MigrationRun {
         }
 
         /** 変わっていないと証明できない。記録の行が増えていなくても、変わったものとして扱う。 */
-        private static Recovery started(DatabaseKind kind, MigrationMode scope, Boolean changed) {
-            if (scope == MigrationMode.FRESH) {
-                return new Recovery(changed, true, false, "初回の作成（または、初回の確認が合格していない DB の更新）が途中で終わりました。この実行の初めに、利用者の data が"
-                        + "無いことを確かめています。schema を削除し、同じ文字集合と照合順序で空で作り直し、原因を直してから --mode=fresh を実行してください。"
+        private static Recovery started(DatabaseKind kind, MigrationMode mode, After after, Boolean changed) {
+            if (mode == MigrationMode.FRESH) {
+                return new Recovery(changed, true, false, "初回の作成が途中で終わりました。この実行の初めに schema が空だったことを確かめているので、利用者の data は"
+                        + "ありません。schema を削除し、同じ文字集合と照合順序で空で作り直し、原因を直してから --mode=fresh を実行してください。"
                         + "記録の表を手で直さないでください");
+            }
+            if (after.facts() != null && SchemaSituation.continuable(after.facts(), after.plan())) {
+                // 残りは繰返しの変更と確認だけ。事後の確認（verify）と同じ案内にする
+                return new Recovery(changed, false, false, SchemaSituation.continuation(after.facts().mark()));
             }
             if (kind == DatabaseKind.JOURNAL) {
                 return new Recovery(changed, false, false, "更新が途中で終わりました（どこまで変わったか確かめられません）。そのまま再実行しないでください。戻す前に、"
@@ -201,10 +219,7 @@ final class MigrationRun {
         }
         History after = read(gate).history();
         write(before, after);
-        if (gate.lockLostAtEnd()) {
-            log.warn("最後の変更の間に、DB の変更の lock を失った可能性があります。変更は全て終わっています。作業の間に取られた backup・snapshot を復元に使わないでください");
-            evidence.observe(DatabaseChecks.LOCK, "DB の変更の lock", "最後の変更の間に失った可能性がある（作業の間に取られた backup・snapshot を復元に使わない）");
-        }
+        recordLock(gate);
         if (after.known() && before.known()) {
             log.info("DB の変更を適用しました（版のある変更 {} 件、繰返しの変更 {} 件。最新の版 {}）",
                     after.versioned() - before.versioned(), after.repeatable() - before.repeatable(), after.latest());
@@ -213,10 +228,19 @@ final class MigrationRun {
         }
     }
 
+    /** 最後の変更の間に lock を失ったことを残す（全ての変更は終わっているので失敗にはしない。終わりの印を書けなかった時も残す）。 */
+    private void recordLock(MigrationGate gate) {
+        if (gate.lockLostAtEnd()) {
+            log.warn("最後の変更の間に、DB の変更の lock を失った可能性があります。変更は全て終わっています。作業の間に取られた backup・snapshot を復元に使わないでください");
+            evidence.observe(DatabaseChecks.LOCK, "DB の変更の lock", "最後の変更の間に失った可能性がある（作業の間に取られた backup・snapshot を復元に使わない）");
+        }
+    }
+
     private MigratorException failed(Throwable failure, History before, MigrationMark markBefore, MigrationGate gate) {
         Outcome outcome = outcome(failure, gate);
         After after = read(gate);
         write(before, after.history());
+        recordLock(gate);
         Recovery recovery = Recovery.decide(kind, mode, scope, before, markBefore, after, outcome);
         if (outcome == Outcome.NOT_STARTED && recovery.recreateSchema()) {
             probe.settle();

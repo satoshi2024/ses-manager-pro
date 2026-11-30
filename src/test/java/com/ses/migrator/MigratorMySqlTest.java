@@ -440,8 +440,24 @@ class MigratorMySqlTest {
                         assertExit(0, process(target).classPath(next).run(target.args("verify", "--mode=fresh")));
                         assertThat(comment("ses_main")).isEmpty();
                     });
-        } finally {
+            // 新しい版が途中で失敗した時は、data が無いように見えても、作り直さずに snapshot から戻す（実行の証拠も、後の確認も）
             root(MYSQL, "DELETE FROM " + history + " WHERE version = '99981'");
+            Path broken = extraMigrations("fresh-broken", Map.of("V99982__broken.sql", "SELECT * FROM migrator_no_such_table;\n"));
+            around(MYSQL, "ALTER TABLE " + history + " COMMENT = 'SES_MIGRATOR|fresh|APPLIED||" + latest + "|'",
+                    "ALTER TABLE " + history + " COMMENT = ''", () -> {
+                        MigratorProcess.Result failed = process(target.hash(hash)).classPath(broken)
+                                .run(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
+                        assertExit(6, failed);
+                        assertThat(comment("ses_main")).startsWith("SES_MIGRATOR|fresh|APPLYING|" + latest + "|99982|");
+                        for (MigratorProcess.Result result : List.of(failed, refused(3, target.hash(hash), "migrate", "--mode=fresh"),
+                                refused(7, target, "verify", "--mode=fresh"))) {
+                            assertThat(result.evidence().path("recovery").path("recreateSchema").asBoolean(true)).as(result.output()).isFalse();
+                            assertThat(result.evidence().path("recovery").path("next").asText()).contains("snapshot から DB を戻し");
+                            assertThat(result.output()).doesNotContain("schema を削除し、");
+                        }
+                    });
+        } finally {
+            root(MYSQL, "DELETE FROM " + history + " WHERE version IN ('99981', '99982')");
         }
     }
 
@@ -571,7 +587,12 @@ class MigratorMySqlTest {
             MigratorProcess.Result next = refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=99990");
             assertThat(next.evidence().path("recovery").path("next").asText()).contains("verify").contains("snapshot からも戻さず");
             MigratorProcess.Result other = refused(7, target, "verify", "--mode=upgrade");
-            assertThat(other.evidence().path("recovery").path("next").asText()).contains("変更に使った版の image で verify");
+            assertThat(other.evidence().path("recovery").path("next").asText()).as("内容の不合格の案内で覆わない")
+                    .contains("変更に使った版の image で verify").doesNotContain("snapshot から DB を戻して");
+            MigratorProcess.Result wrongMode = process(target).classPath(slow).run(target.args("verify", "--mode=fresh"));
+            assertExit(7, wrongMode);
+            assertThat(wrongMode.evidence().path("recovery").path("next").asText()).as("確認の形の違いの案内も覆わない")
+                    .contains("--mode=upgrade で実行してください").doesNotContain("snapshot から DB を戻して");
             MigratorProcess.Result verified = process(target).classPath(slow).run(target.args("verify", "--mode=upgrade"));
             assertExit(0, verified);
             assertThat(comment("ses_main")).as("確認が合格したら、印を消す").isEmpty();
