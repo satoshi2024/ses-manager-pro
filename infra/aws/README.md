@@ -41,8 +41,8 @@ source code・build の道具・Terraform 等は要りません。template は�
 
 - app は ECS Fargate の task 1 つで動きます（同時に 2 つは動かせません。入替えの間は短く止まります）。同じ task の中で、受け取った file を検査する
   ClamAV が動きます。
-- **1 つの 10-data に作れる 30-app は 1 つだけです**。2 つ目は、出力の名前が重なって作成に失敗します（2 つの app が同じ DB と file を使うと、
-  業務の data を壊すことがあるためです）。
+- **1 つの 10-data に作れる 30-app は 1 つだけです**（2 つの app が同じ DB と file を使うと、業務の data を壊すことがあるためです）。2 つ目は、
+  最初に作る鍵（Systems Manager の Parameter Store の `/<10-data の名前>/app-stack`）の名前が重なって、app や入口を作る前に失敗します。
 - DB は RDS for MySQL 8.4.13（2 つの AZ）、file は EFS です。DB の表は app ではなく、移行用の image（1 回だけ動く task）が作り、更新します。
 - RDS の 8.4.13 の標準のサポートは **2027-11-17 まで** です（AWS の公表。2026-11-30 に確認）。その前に、製品の新しい版で DB の版を上げます。
   期限を過ぎると、AWS が版を上げることがあります。
@@ -68,6 +68,8 @@ source code・build の道具・Terraform 等は要りません。template は�
   `logs:PutResourcePolicy`・`logs:DescribeResourcePolicies`・`logs:DescribeLogGroups`。
 - AWS が service のために使う role（service-linked role）の作成: `iam:CreateServiceLinkedRole`（その account で初めて使う時）。
 - 鍵（KMS）の作成と、その鍵での許可（grant）の作成。
+- 2 つ目の 30-app を作らせないための鍵（Parameter Store）: `ssm:PutParameter`・`ssm:GetParameters`・`ssm:DeleteParameter`・
+  `ssm:AddTagsToResource`・`ssm:RemoveTagsFromResource`。
 
 既にある VPC を使う時の条件:
 
@@ -87,12 +89,14 @@ AWS の管理する WAF の規則、AWS Config 等。
 
 - 画面の「テンプレートファイルのアップロード」で作ります（30-app は大きいので、CLI で直接渡すことはできません）。
 - **stack の名前は後から変えられません**。英小文字で始め、英小文字・数字・hyphen だけで、**40 文字まで** で付けます。hyphen を続けて書かず、
-  最後を hyphen にしません（DB と backup の置き場所の名前の決まりのため。合わないと、作成の途中で失敗します）。例 `ses-prod-network`・
+  最後を hyphen にせず、10-data の名前を `aws`・`ssm` で始めません（DB・backup の置き場所・Parameter Store の名前の決まりのため。合わないと、
+  作成の途中で失敗します）。例 `ses-prod-network`・
   `ses-prod-data`・`ses-prod-registry`・`ses-prod-app`。DB・log・image の置き場所・秘密の値の名前は、stack の名前から作られます。
-- **初回の作成の時だけ**、「スタックの失敗オプション」で「正常にプロビジョニングされたリソースを保持する」を選びます。失敗した時に、時間の掛かる
-  DB などを取り消させず、原因を直して続けるためです。失敗したら、stack の画面の「イベント」で最初の失敗の理由を読み、
-  parameter や template の外の原因（権限・上限・証明書など）を直して「再試行」、parameter の誤りなら「更新」（直した値で）を押します。
-  **作った後の更新では選びません**（7 章。task definition を変える更新は、この指定では必ず失敗します）。
+- 00-network・10-data・20-registry の **初回の作成の時だけ**、「スタックの失敗オプション」で「正常にプロビジョニングされたリソースを保持する」を
+  選びます。失敗した時に、時間の掛かる DB などを取り消させず、原因を直して続けるためです。失敗したら、stack の画面の「イベント」で最初の失敗の
+  理由を読み、parameter や template の外の原因（権限・上限・証明書など）を直して「再試行」、parameter の誤りなら「更新」（直した値で）を押します。
+  **30-app では選びません**（data を持たないので、既定のまま取り消させます。誤って 2 つ目を作った時に、動き出した app を残さないためです）。
+  **作った後の更新でも選びません**（7 章。task definition を変える更新は、この指定では必ず失敗します）。
 - 10-data と 20-registry は、作成の画面の「スタックポリシー」に `stack-policy-10-data.json`・`stack-policy-20-registry.json` の中身を貼ります。
   作り直しと削除になる変更を、CloudFormation が拒むようになります。自動で作る秘密の値と鍵は、**全ての変更** を拒みます。
 - 10-data の stack のタグは、作る時に決めて後から変えません（タグの変更も秘密の値と鍵の変更になり、拒まれて更新が失敗します）。
@@ -122,6 +126,9 @@ AWS の管理する WAF の規則、AWS Config 等。
    ```
 
 ### 3.5 30-app（止めたまま作る）
+
+「スタックの失敗オプション」は、既定の「すべてのスタックリソースをロールバックする」のままにします。失敗したら、理由を読んで stack を削除し、
+作り直します。`AppStackLockParameter` の名前が既にあるという理由なら、**同じ 10-data を使う 30-app が既にあります**。2 つ目の 30-app は作れません。
 
 1. `DataStackName`・`RegistryStackName` に、3.3 と 3.4 の stack の名前を書きます。
 2. `Phase` を `Bootstrap`、`DesiredCount` を `0`、`BootstrapExpiresAt` をとりあえず明日の時刻、`BootstrapClientCidr` を作業する端末の address
@@ -569,7 +576,8 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
    `DesiredCount` が 0 に戻り、**旧い設定の app が起動しない**。A09・A27 が届く。「更新のキャンセル」で 0 に戻せる。
 3. stack policy: 10-data の template の `PasswordLength` を 1 つ変えた変更セットを作り、実行が **拒まれる** ことを確かめる（変更セットに secret の
    「変更」が出ることも見る）。`DbSubnetA` と `DbSubnetB` を入れ替えた変更セットで、DB が「置換」にならないことを見る（実行はしない）。
-4. 2 つ目の 30-app: 同じ `DataStackName` でもう 1 つ作ろうとして、`DesiredCount` が 0 でも拒まれる。
+4. 2 つ目の 30-app: 同じ `DataStackName` で、`DesiredCount` が **0 の時と 1 の時の両方** を作ろうとして、`AppStackLockParameter` の名前の重なりで
+   拒まれる。どちらでも、service・ALB・security group の規則が **1 つも作られない**（stack の「イベント」で確かめる）。1 つ目の app は動いたまま。
 5. 移行用の task: `help` → `migrate --mode=fresh` → `verify --mode=fresh` が終了 code 0。
 6. ECS: task の 2 つの container が動き、app が HEALTHY。`/tmp`・ClamAV の書込み先の権限の error が無い。EFS の mount に成功している。
 7. EFS: app の task 以外から届かない（security group）。同じ VPC の中に試験用の EC2 を作って EFS の security group を一時的に開き、
@@ -609,7 +617,7 @@ template は静的に検査してありますが、次の点は実際の AWS で
 | B16 | 初めて ECS・ALB・RDS・AWS Backup を使う account で、AWS の service 用の role が自動で作られる | 作成に失敗する（もう一度更新すると通ることがある） |
 | B17 | `DesiredCount` を 0 から 1 にした時、`ForceNewDeployment` の印の変更で新しい入替えが始まり、起動の失敗を ECS が判定する | 更新が終わらず、A27 が鳴らない（「更新のキャンセル」で戻す） |
 | B18 | (b) の失敗で、`DesiredCount` が 0 の状態に戻る（旧い task definition の app が起動しない） | 7.3 の「緊急に止める」を行い、製品の提供元へ |
-| B19 | 2 つ目の 30-app が、出力の名前の重なりで作成を拒まれる | 手順で防ぐ（`DataStackName` を必ず確かめる） |
+| B19 | 2 つ目の 30-app が、Parameter Store の名前の重なりで、service・ALB・security group の規則を作る前に拒まれる（`DesiredCount` が 1 でも） | 手順で防ぐ（`DataStackName` を必ず確かめ、1 つ目を消すまで作らない） |
 | B20 | DB の容量が自動で増えた後の 10-data の更新が、容量を減らす変更と見なされない | 更新に失敗する（7.2） |
 | B21 | DB の切替え（60〜120 秒ほど）の間に、ALB の判定で task が止められない | 全員の login が切れる |
 | B22 | ALB が、利用者の付けた `X-Forwarded-Proto` を上書きする | 転送先が http になる |

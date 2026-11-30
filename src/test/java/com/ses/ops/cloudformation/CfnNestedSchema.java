@@ -171,6 +171,7 @@ final class CfnNestedSchema {
             AWS::RDS::EventSubscription.SourceType  db-instance
             AWS::SNS::Subscription.Protocol  email
             AWS::Events::Rule.State  ENABLED
+            AWS::SSM::Parameter.Type  String
             """);
 
     private CfnNestedSchema() {

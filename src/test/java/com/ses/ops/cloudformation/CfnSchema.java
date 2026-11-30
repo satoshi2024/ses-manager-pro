@@ -91,6 +91,7 @@ final class CfnSchema {
             Map.entry("AWS::SNS::Subscription", Set.of("TopicArn", "Protocol", "Endpoint")),
             Map.entry("AWS::SNS::Topic", Set.of("TopicName", "KmsMasterKeyId")),
             Map.entry("AWS::SNS::TopicPolicy", Set.of("Topics", "PolicyDocument")),
+            Map.entry("AWS::SSM::Parameter", Set.of("Name", "Type", "Value", "Description")),
             Map.entry("AWS::SecretsManager::Secret", Set.of("Name", "Description", "KmsKeyId", "GenerateSecretString", "SecretString")),
             Map.entry("AWS::WAFv2::IPSet", Set.of("Scope", "IPAddressVersion", "Addresses")),
             Map.entry("AWS::WAFv2::LoggingConfiguration", Set.of("ResourceArn", "LogDestinationConfigs", "RedactedFields", "LoggingFilter")),

@@ -106,8 +106,9 @@ Parameters:
   # ---- 先に作った stack ----
   DataStackName:
     Type: String
-    AllowedPattern: ^[a-zA-Z][a-zA-Z0-9-]{0,127}$
-    ConstraintDescription: stack の名前を書いてください。
+    # 鍵（AppStackLockParameter）の名前は、aws・ssm で始められない
+    AllowedPattern: ^(?!(?i)(aws|ssm))[a-zA-Z][a-zA-Z0-9-]{0,127}$
+    ConstraintDescription: stack の名前を書いてください（aws・ssm で始まる名前は使えません）。
     Description: 10-data を作った時の stack の名前（例 ses-prod-data）。1 つの 10-data に作れる 30-app は 1 つだけです。作った後は変えません。
   RegistryStackName:
     Type: String
@@ -646,6 +647,18 @@ Conditions:
   GiveInitialAdminPassword: !Equals [!Ref IncludeInitialAdminPassword, 'true']
 
 Resources:
+  # ==== 2 つ目の 30-app を作らせないための鍵 ====
+  # app は 1 つだけ動く前提で、同じ DB と file を 2 つの app が使うと data を壊すことがある。同じ 10-data を指す 30-app では、この名前が必ず
+  # 重なり、後から作る方が失敗する。app を起こす・DB と file と入口を開ける・秘密の値を読む全ての resource が、これの後に作られる
+  # （DependsOn）。出力（Export）の名前の重なりだけでは、全てを作り終えた後に初めて分かるため、その間に 2 つ目の app が動いてしまう。
+  AppStackLockParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /${DataStackName}/app-stack
+      Type: String
+      Value: !Ref AWS::StackName
+      Description: The application stack that uses this data. Keeps a second one from being created
+
   # ==== 通信の許可（security group） ====
   AlbSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -791,6 +804,7 @@ Resources:
 
   DbFromApp:
     Type: AWS::EC2::SecurityGroupIngress
+    DependsOn: AppStackLockParameter
     Properties:
       GroupId:
         Fn::ImportValue: !Sub ${DataStackName}-DbSecurityGroupId
@@ -802,6 +816,7 @@ Resources:
 
   DbFromJob:
     Type: AWS::EC2::SecurityGroupIngress
+    DependsOn: AppStackLockParameter
     Properties:
       GroupId:
         Fn::ImportValue: !Sub ${DataStackName}-DbSecurityGroupId
@@ -813,6 +828,7 @@ Resources:
 
   FileSystemFromApp:
     Type: AWS::EC2::SecurityGroupIngress
+    DependsOn: AppStackLockParameter
     Properties:
       GroupId:
         Fn::ImportValue: !Sub ${DataStackName}-FileSystemSecurityGroupId
@@ -826,6 +842,7 @@ Resources:
   # 起動の時に image・secret・log を扱う role。app と移行用で分け、app の role は移行用の secret を読めない
   AppExecutionRole:
     Type: AWS::IAM::Role
+    DependsOn: AppStackLockParameter
     Properties:
       Description: Pulls the images, reads the secrets and writes the log of the application
       AssumeRolePolicyDocument:
@@ -908,6 +925,7 @@ Resources:
 
   MigratorExecutionRole:
     Type: AWS::IAM::Role
+    DependsOn: AppStackLockParameter
     Properties:
       Description: Pulls the image, reads the secrets and writes the log of the migrator
       AssumeRolePolicyDocument:
@@ -968,11 +986,13 @@ Resources:
   # ==== ECS ====
   Cluster:
     Type: AWS::ECS::Cluster
+    DependsOn: AppStackLockParameter
     Properties:
       ClusterName: !Sub ${AWS::StackName}
 
   AppTaskDefinition:
     Type: AWS::ECS::TaskDefinition
+    DependsOn: AppStackLockParameter
     Properties:
       Family: !Sub ${AWS::StackName}-app
       NetworkMode: awsvpc
@@ -1370,6 +1390,7 @@ Resources:
   # DB の作成・更新・事後の確認を行う 1 回だけの task。service にはしない。命令は実行の時に渡す（登録の値は使い方の表示）
   MigratorTaskDefinition:
     Type: AWS::ECS::TaskDefinition
+    DependsOn: AppStackLockParameter
     Properties:
       Family: !Sub ${AWS::StackName}-migrator
       NetworkMode: awsvpc
@@ -1453,6 +1474,7 @@ Resources:
   Service:
     Type: AWS::ECS::Service
     DependsOn:
+      - AppStackLockParameter
       - HttpsListener
       - ForwardRule
       - DbFromApp
@@ -1498,6 +1520,7 @@ Resources:
   # ==== 入口（ALB） ====
   LoadBalancer:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    DependsOn: AppStackLockParameter
     Properties:
       Type: application
       Scheme: !Ref AlbScheme
@@ -1550,6 +1573,7 @@ Resources:
   # 80 は https への転送だけ（app へは渡さない）
   HttpListener:
     Type: AWS::ElasticLoadBalancingV2::Listener
+    DependsOn: AppStackLockParameter
     Properties:
       LoadBalancerArn: !Ref LoadBalancer
       Port: 80
@@ -1564,6 +1588,7 @@ Resources:
   # 決めた host 名の他は 404
   HttpsListener:
     Type: AWS::ElasticLoadBalancingV2::Listener
+    DependsOn: AppStackLockParameter
     Properties:
       LoadBalancerArn: !Ref LoadBalancer
       Port: 443
@@ -2745,8 +2770,7 @@ Resources:
         - !Ref AlarmTopic
 
 Outputs:
-  # 同じ 10-data に 2 つ目の 30-app を作らせないための鍵。出力（Export）の名前は account と region の中で 1 つだけなので、2 つ目は作成に
-  # 失敗する（DesiredCount が 0 でも）。app は 1 つだけ動く前提で、2 つ動くと data を壊すことがある
+  # 2 つ目の 30-app を作らせないための、2 つ目の守り（1 つ目は AppStackLockParameter）。出力（Export）の名前は account と region の中で 1 つ
   AppStackLock:
     Description: この 10-data を使う 30-app の名前（2 つ目の 30-app を作らせないための鍵）
     Value: !Ref AWS::StackName
