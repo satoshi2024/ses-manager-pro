@@ -4,7 +4,6 @@ import com.ses.ops.cloudformation.CfnFixtures;
 import com.ses.ops.cloudformation.CfnStack;
 import com.ses.ops.cloudformation.CfnTemplate;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -43,13 +42,8 @@ class CloudFormationDatabaseTest {
             Map.entry("slow_query_log", "1"), Map.entry("log_queries_not_using_indexes", "1"), Map.entry("long_query_time", "0"));
     /** 移行用の image が合否を問う parameter（必ず不合格になる）。 */
     private static final Set<String> CHECKED = Set.of("time_zone", "log_bin_trust_function_creators", "binlog_format", "sql_mode",
-            "character_set_server", "general_log");
-    /**
-     * 移行用の image の検査に足している途中の parameter。{@link ServerConditions} が {@code require_secure_transport} を読むように
-     * なったら（5 つは一緒に足される）、{@link #CHECKED} と同じく必ず不合格になることを求める。どちらでも通る形にはしない。
-     */
-    private static final Set<String> CHECKED_LATER = Set.of("collation_server", "require_secure_transport", "innodb_print_all_deadlocks",
-            "wait_timeout", "sql_require_primary_key");
+            "character_set_server", "general_log", "collation_server", "require_secure_transport", "innodb_print_all_deadlocks", "wait_timeout",
+            "sql_require_primary_key");
     /** 移行用の image は問わないが、業務の要件で決めた値（確定した変更を失わない・SQL の文を log に残さない）。 */
     private static final Map<String, String> NOT_CHECKED = Map.of("innodb_flush_log_at_trx_commit", "1", "sync_binlog", "1",
             "slow_query_log", "0", "log_queries_not_using_indexes", "0", "long_query_time", "10");
@@ -65,15 +59,12 @@ class CloudFormationDatabaseTest {
     void parameterを1つ違う値にすると必ず条件が不合格になるか問わない理由が決まっている() {
         assertThat(parameters().keySet()).isEqualTo(WRONG.keySet());
         Set<String> all = new TreeSet<>(CHECKED);
-        all.addAll(CHECKED_LATER);
         all.addAll(NOT_CHECKED.keySet());
         assertThat(parameters().keySet()).as("過不足が無い").containsExactlyInAnyOrderElementsOf(all);
         for (String name : parameters().keySet()) {
             long failed = failed(server(changed(parameters(), name, WRONG.get(name)))).size();
-            if (CHECKED.contains(name) || CHECKED_LATER.contains(name) && checksLater()) {
+            if (CHECKED.contains(name)) {
                 assertThat(failed).as(name).isPositive();
-            } else if (CHECKED_LATER.contains(name)) {
-                assertThat(failed).as("%s: 検査に足されたら CHECKED へ移す", name).isZero();
             } else if (NOT_CHECKED.containsKey(name)) {
                 assertThat(failed).as(name).isZero();
                 assertThat(parameters()).containsEntry(name, NOT_CHECKED.get(name));
@@ -87,7 +78,7 @@ class CloudFormationDatabaseTest {
         Set<String> covered = new TreeSet<>();
         WRONG.forEach((name, value) -> covered.addAll(failed(server(changed(parameters(), name, value)))));
         // parameter group では決められない物: 版（EngineVersion）、表の名前の大文字小文字（作る時の既定 0）、書込み可、schema（手順の SQL）、
-        // 別の製品の server（pxc_strict_mode。RDS for MySQL には無い変数。移行用の image が問うようになる前は、入れても何も変わらない）
+        // 別の製品の server（pxc_strict_mode。RDS for MySQL には無い変数）
         Map<String, String> facts = Map.of("version", "8.0.36", "lower_case_table_names", "1", "read_only", "1", "super_read_only", "1",
                 "schema_character_set", "utf8mb3", "init_connect", "SET sql_mode=''", "session_sql_mode", "", "pxc_strict_mode", "ENFORCING");
         facts.forEach((name, value) -> covered.addAll(failed(changed(server(parameters()), name, value))));
@@ -147,13 +138,6 @@ class CloudFormationDatabaseTest {
         for (String id : List.of("MigratorDatabaseSecret", "AppDatabaseSecret")) {
             assertThat(CfnFixtures.generate(data, id, random)).matches("[A-Za-z0-9]{12,72}");
         }
-    }
-
-    /** 移行用の image が、足している途中の検査をもう持つか。 */
-    @SuppressWarnings("unchecked")
-    private static boolean checksLater() {
-        Map<String, String> read = (Map<String, String>) ReflectionTestUtils.getField(ServerConditions.class, "VARIABLES");
-        return read.containsKey("require_secure_transport");
     }
 
     private static Map<String, String> parameters() {

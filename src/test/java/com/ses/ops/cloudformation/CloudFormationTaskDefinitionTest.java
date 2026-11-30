@@ -198,23 +198,11 @@ class CloudFormationTaskDefinitionTest {
         }
     }
 
-    /**
-     * 移行用の task definition も雛形と 1 対 1。雛形の変更（接続先の期待を環境変数から引数へ移すこと、log を待たせないこと）が
-     * 合流する前でも後でも同じ検査になるよう、その 2 点だけは合流の後の形を正として比べる。
-     */
+    /** 移行用の task definition も雛形と 1 対 1（雛形の説明の項目だけを除く）。 */
     @Test
     void 移行用のtask_definitionは雛形と1対1で一致する() throws IOException {
         ObjectNode template = read(MIGRATOR_TEMPLATE).deepCopy();
         template.remove(List.of("_usage", "_commandExamples"));
-        ObjectNode container = (ObjectNode) template.path("containerDefinitions").get(0);
-        ArrayNode kept = EcsTaskDefinitionJson.JSON.createArrayNode();
-        container.path("environment").forEach(entry -> {
-            if (!Set.of("EXPECTED_DB_HOST", "EXPECTED_SCHEMA").contains(entry.path("name").asText())) {
-                kept.add(entry);
-            }
-        });
-        container.set("environment", kept);
-        ((ObjectNode) container.path("logConfiguration").path("options")).put("mode", "non-blocking").put("max-buffer-size", "25m");
 
         JsonNode rendered = taskDefinition(CfnFixtures.app(bootstrap()), "MigratorTaskDefinition");
 
