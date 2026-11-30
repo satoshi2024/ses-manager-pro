@@ -876,7 +876,7 @@ class CloudFormationSecurityTest {
         }
         // 不健康の判定の後、ECS がすぐ task を止めるため、続くのを待つと鳴らない
         assertThat(running.properties("UnhealthyAlarm")).containsEntry("EvaluationPeriods", 1);
-        assertThat(String.valueOf(running.properties("OutOfMemoryRule").get("Description"))).startsWith("The application container");
+        assertThat(String.valueOf(running.properties("OutOfMemoryRule").get("Description"))).startsWith("A container of the application task or of the migration task");
         // 初回の準備の間は、その間に出て当然の語で鳴らさない
         assertThat(CfnFixtures.app(bootstrap()).properties("BootstrapAlarm")).containsEntry("ActionsEnabled", false);
         assertThat(running.properties("LockConflictAlarm")).containsEntry("Threshold", 5).containsEntry("Period", 300).containsEntry("Statistic", "Sum");

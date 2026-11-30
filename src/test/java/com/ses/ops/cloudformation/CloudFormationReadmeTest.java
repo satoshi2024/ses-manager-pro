@@ -226,6 +226,44 @@ class CloudFormationReadmeTest {
         assertThat(text()).doesNotContain("管理者の権限を持っていても");
     }
 
+    /**
+     * 値が変わった後に app が起動し直すと、その間に書かれた data は誤った値で暗号化される。元の値も誤った値も消さずに残し、起動し直して
+     * いたら app を起動する前に製品の提供元へ連絡する。元の値には、作った直後に label を付けておく。
+     */
+    @Test
+    void 元の値と誤った値を消さず起動し直していたら連絡する手順を書く() throws IOException {
+        CfnStack data = CfnFixtures.data(Map.of());
+        Set<String> generated = new TreeSet<>();
+        data.template().ofType("AWS::SecretsManager::Secret").stream().map(data::properties).filter(each -> each.containsKey("GenerateSecretString"))
+                .forEach(each -> generated.add(String.valueOf(each.get("Name")).replace("ses-prod-data/", "")));
+        String creation = chapter("### 3.3 10-data", "### 3.4 20-registry");
+        Matcher loop = Pattern.compile("(?s)for s in (.+?); do").matcher(creation);
+        assertThat(loop.find()).isTrue();
+        assertThat(new TreeSet<>(List.of(loop.group(1).replace("\\", " ").trim().split("\\s+")))).isEqualTo(generated).hasSize(13);
+        assertThat(creation).contains("--version-stage SES_ORIGINAL --move-to-version-id");
+        String recovery = chapter("### 自動で作られた値が変わってしまった時", "## 6.");
+        assertThat(recovery).contains("--version-stage SES_ORIGINAL", "--version-stage SES_WRONG_1", "`SES_WRONG_2`", "label の付いた版は消されません",
+                "has started", "app を起動せずに、製品の提供元へ連絡します", "二段階認証・口座番号・資格の番号・freee の接続", "更新が成功していた時",
+                "更新が取り消されていた時");
+        // label を付けてから、値を戻す。起動し直しを確かめてから、app を起動する
+        assertThat(recovery.indexOf("--version-stage SES_WRONG_1")).isLessThan(recovery.indexOf("--version-stage AWSCURRENT"));
+        assertThat(recovery.indexOf("has started")).isLessThan(recovery.indexOf("app を起動してかまいません"));
+        assertThat(chapter("## 2.", "## 3.")).contains("`secretsmanager:ListSecretVersionIds`", "`secretsmanager:UpdateSecretVersionStage`");
+    }
+
+    /** 差分の確かめで見付かった、手順の言い方の誤り（矛盾・実際と違う表示・待つ時間）。 */
+    @Test
+    void 手順の言い方が実際の動きと合う() throws IOException {
+        assertThat(chapter("### 7.1", "### 7.2")).contains("**app の task definition（`AppTaskDefinition`）を変える更新は、どれも次の 3 段で行います**",
+                "app の task definition を変えない変更");
+        assertThat(chapter("### 7.5", "## 8.")).contains("`None` と出たら").doesNotContain("何も出なければ");
+        assertThat(chapter("### 3.5", "### 3.6")).contains("1 分ほど置いて");
+        assertThat(chapter("## 10.", "## 11.")).contains("1 分ほど置いて").contains("`/<10-data の名前>/app-stack` を手で消さないでください");
+        assertThat(text()).contains("| A31 | app または移行用の task の container が memory の不足で止められた");
+        assertThat(chapter("### A.3", "## 13.")).contains("`ssm:ListTagsForResource`", "1 つ目の鍵", "30-app を削除した直後", "`SES_WRONG_1` の版",
+                "貼る前の `get-stack-policy`", "app・移行用・ClamAV の 3 つ");
+    }
+
     /** 手順が触れる出力は、実際に template が出す。 */
     @Test
     void 手順が触れる出力はtemplateにある() throws IOException {
