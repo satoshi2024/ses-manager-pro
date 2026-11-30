@@ -666,10 +666,12 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
    AWS Backup の割当てができている。Secrets Manager の画面で、自動の 13 個に値があり、`oidc`・`smtp`・`freee` に値が無い。
 2. stack policy: 10-data の template の `PasswordLength` を 1 つ変えた変更セットを作り、実行が **拒まれる** ことを確かめる（変更セットに secret の
    「変更」が出ることも見る）。`DbSubnetA` と `DbSubnetB` を入れ替えた変更セットで、DB が「置換」にならないことを見る（実行はしない）。
-   `get-stack-policy` で、貼った policy が見える（7.5）。
+   `get-stack-policy` で、貼った policy が見える（7.5）。貼る前の `get-stack-policy` の出力（`None` か）も記録する。
 3. 2 つ目の 30-app: 1 つ目を `DesiredCount` が `0` で作った後、同じ `DataStackName` で、`DesiredCount` が **0 の時と 1 の時の両方** を作ろうとして、
    `AppStackLockParameter` の名前の重なりで拒まれる。どちらでも、service・ALB・security group の規則が **1 つも作られない**（stack の「イベント」で
-   確かめる）。1 つ目には何も起きず、鍵（Parameter Store）も残っている。
+   確かめる）。拒まれたのが作成の前の検査か、resource の作成かを記録する。1 つ目には何も起きず、**1 つ目の鍵（Parameter Store）も残っている**。
+   30-app を削除した直後に作り直す（失敗の想定）のと、1 分ほど置いて作り直すのを、1 回ずつ試す。2 章の権限だけを持つ利用者でも作り、足りない権限
+   （`ssm:ListTagsForResource` など）を記録して、製品の提供元へ知らせる。
 4. 送信元の範囲だけを変える変更セットで、`AppTaskDefinition` が出ないこと、`Service` がどう出るか（「条件付き」「動的」）を記録する（7.2 の見方の
    確かめ）。実行した後、task が入れ替わらない。
 5. 更新の 3 段（7.1）: 設定の変更ができる。`BootstrapExpiresAt` を過去の時刻にした 2 段目の後に 3 段目を行うと、数分で失敗し、`DesiredCount` が
@@ -681,7 +683,8 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
 8. 秘密の値の戻し方（5 章。**検証用の account だけで**。本番では行わない）: 一時の policy（7.5）を指定して、秘密の値の `PasswordLength` を変える
    更新を 2 通り行う。(1) そのまま成功させる (2) 必ず失敗する変更（実在しない `CACertificateIdentifier` など）も入れて、取り消させる。どちらでも、
    一覧（`--include-deprecated`）で元の値の版が見つかり、戻せる。(2) の後に元の値の版の label が無くなるか、template を正しい物へ戻す更新で
-   もう一度値が変わるかを記録する。
+   もう一度値が変わるかを記録する。さらに、値が変わった後に task を 1 回起動し直し、二段階認証を 1 つ登録してから元の値へ戻し、その登録が
+   読めないこと、`SES_WRONG_1` の版の値が残っていて取り出せることを確かめる（app が動く版になってから）。
 9. 移行用の task: `help` → `migrate --mode=fresh` → `verify --mode=fresh` が終了 code 0。
 10. ECS: task の 2 つの container が動き、app が HEALTHY。`/tmp`・ClamAV の書込み先の権限の error が無い。EFS の mount に成功している。
 11. EFS: app の task 以外から届かない（security group）。同じ VPC の中に試験用の EC2 を作って EFS の security group を一時的に開き、
@@ -690,7 +693,7 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
 12. DB の切替え: RDS の画面の「再起動」で「フェイルオーバーし再起動」を選び、app の task が作り直されず、login が切れないことを確かめる。
 13. 3.9 の入口の確認。host 名を変えた要求（`curl -k https://<AlbDnsName>/login`）が 404。WAF の log に cookie・認証・query が出ない。
 14. 警報: mail の確認が届く。SNS の画面の「メッセージの発行」で届く。`DesiredCount` が 1 の間に task を手で止め、task が自動で起動し直す。
-    app の memory をわざと使い切らせ、A31 が届くかを記録する（B23）。
+    app・移行用・ClamAV の 3 つの container の memory を、わざと 1 回ずつ使い切らせ、A31 が届くかを記録する（B23。ClamAV は届かない想定）。
 15. AWS Backup: 1 時間ほどで復旧ポイントができ、A25 が解ける。**24 時間置いて、復旧ポイントの間隔** を記録する（最大 2 時間ほどの想定）。
 16. BackupRole の信頼関係に `aws:SourceAccount` の条件を足して backup が続くかを試し、結果を製品の提供元へ知らせる（続けば次の版で足す）。
 17. 最後に 10 章の順で消し、残った物が一覧のとおりであることを確かめる。
@@ -729,3 +732,4 @@ template は静的に検査してありますが、次の点は実際の AWS で
 | B24 | 送信元の範囲（`ClientCidr`）を変える変更セットに `AppTaskDefinition` が出ず、`Service` が「条件付き」「動的」で出るだけで、task が入れ替わらない | 7.2 の見方を直す（製品の提供元へ知らせる） |
 | B25 | 自動で作る規則を変える更新が取り消された時に、秘密の値がもう一度作られ、元の値の版が label 無しで残る（A.3 の 8） | 5 章の戻し方を直す（製品の提供元へ知らせる） |
 | B26 | `DesiredCount` が 0 の間、ALB の `HealthyHostCount` が「データ無し」になる（A16） | A16 が「アラーム」に入ったままになり、次の起動の失敗で新しく届かない（A09・A27 で分かる） |
+| B27 | 2 章の権限だけで、鍵（Parameter Store）を作り・更新し・消せる | 足りない権限を 2 章に足す（製品の提供元へ知らせる） |
