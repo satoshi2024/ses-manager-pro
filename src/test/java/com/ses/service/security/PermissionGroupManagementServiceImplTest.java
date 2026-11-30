@@ -154,7 +154,7 @@ class PermissionGroupManagementServiceImplTest {
 
     /** ENT-UI-A 3: 人数は本番の開放の条件と同じ部品に数えさせ、部品の無い環境では数えない。 */
     @Test
-    void 個人情報の管理の担当の人数は部品の結果をそのまま返し部品が無ければ数えない() {
+    void 個人情報の管理者の人数は部品の結果をそのまま返し部品が無ければ数えない() {
         assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(false, false, 0, 0, false, null),
                 service.privacyAdministratorCount());
 

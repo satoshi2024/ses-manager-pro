@@ -66,7 +66,7 @@ public class PermissionGroupApiController {
         return ApiResult.success(permissionGroupManagementService.pageAssignments(current, size, keyword, role));
     }
 
-    /** 個人情報の管理の担当の今の人数と、個人情報の機能を開くのに要る人数。 */
+    /** 個人情報の管理者の今の人数と、個人情報の機能を開くのに要る人数。 */
     @GetMapping("/privacy-administrators")
     public ApiResult<PrivacyAdministratorCountDto> privacyAdministrators() {
         return ApiResult.success(permissionGroupManagementService.privacyAdministratorCount());

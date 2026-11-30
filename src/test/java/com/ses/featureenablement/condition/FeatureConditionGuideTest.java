@@ -290,41 +290,128 @@ class FeatureConditionGuideTest {
         }
     }
 
-    /** 案内が指してよい画面（{@link FeatureConditionScreen}）と、実在する template・URL・tab の id・画面の題と tab の名前。 */
-    private record Screen(String template, String controller, String path, String elementId, String titleKey,
+    /**
+     * 案内が指してよい画面（{@link FeatureConditionScreen}）と、実在する template・URL・menu の link・画面の題。tab を指す時は tab の id と名前
+     * （画面全体を指す時は null）。
+     */
+    private record Screen(String template, String controller, String path, String link, String titleKey, String elementId,
                           String labelKey) {
     }
 
     private static Screen tab(String elementId, String labelKey) {
-        return new Screen("src/main/resources/templates/feature-enablement/list.html",
-                "src/main/java/com/ses/controller/page/FeatureEnablementPageController.java", "/feature-enablement",
-                elementId, "featureEnablement.title", labelKey);
+        return new Screen("feature-enablement/list", "FeatureEnablementPageController", "/feature-enablement",
+                "/feature-enablement", "featureEnablement.title", elementId, labelKey);
     }
 
     private static final Map<FeatureConditionScreen, Screen> SCREENS = Map.of(
             FeatureConditionScreen.UNITS, tab("fe-units-tab", "featureEnablement.tab.units"),
             FeatureConditionScreen.SETTINGS, tab("fe-settings-tab", "featureEnablement.tab.settings"),
-            FeatureConditionScreen.SIGN_OFFS, tab("fe-signoffs-tab", "featureEnablement.tab.signOffs"));
+            FeatureConditionScreen.SIGN_OFFS, tab("fe-signoffs-tab", "featureEnablement.tab.signOffs"),
+            FeatureConditionScreen.WORK_CALENDAR, new Screen("work-calendar/list", "WorkCalendarPageController",
+                    "/work-calendar", "/work-calendar", "workCalendar.title", null, null),
+            FeatureConditionScreen.ORGANIZATION, new Screen("organization/list", "OrganizationPageController",
+                    "/organization", "/organization", "organization.title", null, null),
+            FeatureConditionScreen.PERMISSION_GROUPS, new Screen("user/list", "UserPageController", "/user", "/user/list",
+                    "user.title", "permission-groups-tab", "permissionGroup.tab"));
 
-    /** 許可表の画面は実在する（template・URL・tab の id があり、文の画面の名前は画面の題と tab の名前そのもの）。 */
+    /** 許可表の画面は実在する（template・URL・menu の link・tab の id があり、文の画面の名前は画面の題と tab の名前そのもの）。 */
     @Test
     void 案内が指す画面は実在するtemplateとURLとtabだけ() throws IOException {
         assertThat(SCREENS.keySet()).as("画面を足した時は、この許可表に実在する path を書く")
                 .containsExactlyInAnyOrder(FeatureConditionScreen.values());
+        String sidebar = Files.readString(Path.of("src/main/resources/templates/layout/sidebar.html"), StandardCharsets.UTF_8);
         for (Map.Entry<FeatureConditionScreen, Screen> entry : SCREENS.entrySet()) {
             Screen screen = entry.getValue();
-            String template = Files.readString(Path.of(screen.template()), StandardCharsets.UTF_8);
-            assertThat(template).as(entry.getKey().name()).contains("id=\"" + screen.elementId() + "\"")
-                    .containsPattern("id=\"" + screen.elementId() + "\"[^>]*\\{" + java.util.regex.Pattern.quote(screen.labelKey())
-                            + "\\}");
-            String controller = Files.readString(Path.of(screen.controller()), StandardCharsets.UTF_8);
-            assertThat(controller).contains("\"" + screen.path() + "\"").contains("\"" + screen.template()
-                    .replace("src/main/resources/templates/", "").replace(".html", "") + "\"");
+            String name = entry.getKey().name();
+            String template = Files.readString(Path.of("src/main/resources/templates", screen.template() + ".html"),
+                    StandardCharsets.UTF_8);
+            assertThat(template).as(name + ": 画面の題").contains("#{" + screen.titleKey() + "}");
+            assertThat(sidebar).as(name + ": menu の link").contains("@{" + screen.link() + "}");
+            String controller = source("controller/page/" + screen.controller());
+            assertThat(controller).as(name).contains("\"" + screen.path() + "\"")
+                    .contains("\"" + screen.template() + "\"");
+            if (!screen.link().equals(screen.path())) {
+                assertThat(controller).as(name).contains("\"" + screen.link().substring(screen.path().length()) + "\"");
+            }
+            if (screen.elementId() != null) {
+                assertThat(tabButton(template, screen.elementId())).as(name + ": tab の名前")
+                        .contains("#{" + screen.labelKey() + "}");
+            }
             for (String bundle : BUNDLES) {
                 Properties messages = load(bundle);
-                assertThat(messages.getProperty("featureEnablement.screen." + entry.getKey().key()))
-                        .as(bundle + ": " + entry.getKey())
-                        .contains(messages.getProperty(screen.titleKey())).contains(messages.getProperty(screen.labelKey()));
+                String text = messages.getProperty("featureEnablement.screen." + entry.getKey().key());
+                assertThat(text).as(bundle + ": " + name + " の画面の名前")
+                        .containsPattern(quoted(messages.getProperty(screen.titleKey())));
+                if (screen.labelKey() != null) {
+                    assertThat(text).as(bundle + ": " + name + " の tab の名前")
+                            .containsPattern(quoted(messages.getProperty(screen.labelKey())));
+                }
+            }
+        }
+    }
+
+    /** tab の button の要素（開始 tag から閉じ tag まで）。 */
+    private static String tabButton(String template, String elementId) {
+        java.util.regex.Matcher button = java.util.regex.Pattern.compile("<button[^>]*id=\"" + elementId
+                + "\".*?</button>", java.util.regex.Pattern.DOTALL).matcher(template);
+        assertThat(button.find()).as("tab の button " + elementId).isTrue();
+        return button.group();
+    }
+
+    /** 括弧か引用符に囲まれた名前そのもの（名前の一部が一致するだけのものを認めない）。 */
+    private static String quoted(String name) {
+        assertThat(name).isNotBlank();
+        return "[「\"]" + java.util.regex.Pattern.quote(name) + "[」\"]";
+    }
+
+    /**
+     * 企業の管理者の画面（ENT-UI）で直せる条件は、その画面を指す（ENT-UI-D）。法人の決まっていない記録は、番号を割り当てる画面の案内に従う。
+     */
+    @Test
+    void 企業の管理者の画面で直せる条件はその画面を指す() throws IOException {
+        assertThat(FeatureConditionGuide.CALENDAR.screen()).isEqualTo(FeatureConditionScreen.WORK_CALENDAR);
+        assertThat(FeatureConditionGuide.LEGAL_ENTITY.screen()).isEqualTo(FeatureConditionScreen.ORGANIZATION);
+        assertThat(FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED.screen()).isEqualTo(FeatureConditionScreen.ORGANIZATION);
+        assertThat(FeatureConditionGuide.PRIVACY_ADMINISTRATORS.screen()).isEqualTo(FeatureConditionScreen.PERMISSION_GROUPS);
+        for (String bundle : BUNDLES) {
+            Properties messages = load(bundle);
+            // 割り当てるグループの名前は、割当ての画面に出る名前（後の補足の括弧を除く）と同じ
+            String group = messages.getProperty("permissionGroup.name.privacyAdmin").replaceAll("\\s*[（(].*$", "");
+            assertThat(messages.getProperty("featureEnablement.conditionAction.privacyAdministrators")).as(bundle)
+                    .containsPattern(quoted(group));
+            for (String operator : List.of("システムの管理担当", "system operator", "시스템 관리 담당자", "系统管理负责人")) {
+                for (FeatureConditionGuide guide : List.of(FeatureConditionGuide.CALENDAR, FeatureConditionGuide.LEGAL_ENTITY,
+                        FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED, FeatureConditionGuide.PRIVACY_ADMINISTRATORS)) {
+                    assertThat(messages.getProperty("featureEnablement.conditionAction." + guide.key()))
+                            .as(bundle + ": " + guide + " は管理者が画面で直す").doesNotContain(operator);
+                }
+            }
+        }
+    }
+
+    /**
+     * 個人情報の管理者の呼び方は1つだけ（ENT-UI-D）: 条件の文と、権限グループの割当ての画面の人数の文が、4言語とも同じ言葉を使う（旧い呼び方
+     * 「個人情報の管理の担当」等は、どの文にも残さない）。
+     */
+    @Test
+    void 個人情報の管理者の呼び方は4言語とも1つだけ() throws IOException {
+        Map<String, String> term = Map.of("messages.properties", "個人情報の管理者", "messages_en.properties",
+                "privacy administrators", "messages_ko.properties", "개인정보 관리자", "messages_zh_CN.properties", "个人信息管理员");
+        List<String> old = List.of("個人情報の管理の担当", "personal information administrators", "personal information managers",
+                "개인정보 관리 담당", "个人信息管理负责人");
+        for (String bundle : BUNDLES) {
+            Properties messages = load(bundle);
+            for (String key : List.of("featureEnablement.conditionLabel.privacyAdministrators",
+                    "featureEnablement.information.privacyAdministrators", "permissionGroup.privacy.count",
+                    "permissionGroup.privacy.unverifiable", "permissionGroup.privacy.unavailable",
+                    "permissionGroup.privacy.idpUnregistered")) {
+                assertThat(messages.getProperty(key)).as(bundle + ": " + key).containsIgnoringCase(term.get(bundle));
+            }
+            for (String key : messages.stringPropertyNames()) {
+                for (String word : old) {
+                    assertThat(messages.getProperty(key).toLowerCase(java.util.Locale.ROOT)).as(bundle + ": " + key)
+                            .doesNotContain(word);
+                }
             }
         }
     }
@@ -359,11 +446,13 @@ class FeatureConditionGuideTest {
                 }
             }
         }
-        // まだ無い画面（ENT-UI で作る）を指さない
-        assertThat(List.of(FeatureConditionGuide.CALENDAR, FeatureConditionGuide.IMPORT_PERMISSION,
-                FeatureConditionGuide.IMPORT_PERMISSION_OTHERS, FeatureConditionGuide.LEGAL_ENTITY,
-                FeatureConditionGuide.LEGAL_ENTITY_UNRESOLVED, FeatureConditionGuide.PRIVACY_ADMINISTRATORS,
-                FeatureConditionGuide.PRIVACY_PERMISSION_GROUP, FeatureConditionGuide.PRIVACY_PERMISSION_OTHERS,
+        // 画面で直らない条件は、画面を指さない: 権限グループの割当ての画面は利用者への割当てだけで、グループの権限の行・有効か・グループ
+        // そのものは変えられない。手続きのテンプレートは、保存し直しても旧い版が残る
+        assertThat(List.of(FeatureConditionGuide.IMPORT_PERMISSION, FeatureConditionGuide.IMPORT_PERMISSION_GROUP,
+                FeatureConditionGuide.IMPORT_PERMISSION_OTHERS, FeatureConditionGuide.PRIVACY_PERMISSION_GROUP,
+                FeatureConditionGuide.PRIVACY_PERMISSION_OTHERS, FeatureConditionGuide.PRIVACY_LOGIN,
+                FeatureConditionGuide.CALENDAR_UNVERIFIABLE, FeatureConditionGuide.LEGAL_ENTITY_UNREADABLE,
+                FeatureConditionGuide.PRIVACY_ADMINISTRATORS_UNREADABLE,
                 FeatureConditionGuide.DUAL_EVIDENCE)).allSatisfy(guide -> assertThat(guide.screen()).isNull());
     }
 
