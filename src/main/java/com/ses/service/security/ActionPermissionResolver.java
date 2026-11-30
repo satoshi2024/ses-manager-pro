@@ -148,7 +148,8 @@ public final class ActionPermissionResolver {
         if (matchesPrefix(uri, "/api/admin/nf02-nf03/ownership-repair")) {
             return "ownership-repair.manage";
         }
-        if ("POST".equals(method) && uri.matches("/api/security/mfa/\\d+/reset")) {
+        if ("POST".equals(method) && uri.matches("/api/security/mfa/\\d+/reset")
+                || "GET".equals(method) && uri.matches("/api/security/mfa/\\d+/reset-impact")) {
             return "mfa.reset";
         }
         // MFA/sessionはログイン完了に必要な認証基盤APIで、業務permission groupの対象外。
@@ -317,7 +318,8 @@ public final class ActionPermissionResolver {
         method = method.toUpperCase(Locale.ROOT);
         if (("POST".equals(method) && uri.equals("/logout"))
                 || ("GET".equals(method)
-                && (uri.equals("/mfa/setup") || uri.equals("/mfa/challenge")))) {
+                && (uri.equals("/mfa/setup") || uri.equals("/mfa/challenge")
+                || uri.equals("/security/settings")))) {
             return true;
         }
         if ("GET".equals(method)) {
@@ -326,6 +328,8 @@ public final class ActionPermissionResolver {
         if ("POST".equals(method)) {
             return uri.equals("/api/security/mfa/setup") || uri.equals("/api/security/mfa/enable")
                     || uri.equals("/api/security/mfa/verify")
+                    || uri.equals("/api/security/mfa/recovery-codes")
+                    || uri.equals("/api/security/step-up")
                     || uri.equals("/api/security/sessions/revoke-others")
                     || uri.equals("/api/security/sessions/revoke-all");
         }

@@ -259,7 +259,7 @@ jobs:
   release-artifact-guard:
     name: release artifact guard (delivered JAR / image)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -300,3 +300,17 @@ jobs:
 
       - name: Build and verify release image
         run: bash scripts/release/verify-release-image.sh target/ses-manager-pro-1.0.0-SNAPSHOT-release.jar
+
+      # 移行用の image（同じ JAR・別の main）。DB の無い条件の終了 code と log、実 MySQL での作成・事後の確認・更新（Java の変更が
+      # JAR の中から見つかることを含む）を、納品する image そのもので確かめる
+      - name: Build and verify migrator image
+        run: bash scripts/release/verify-migrator-image.sh target/ses-manager-pro-1.0.0-SNAPSHOT-release.jar
+
+      - name: Validate the migrator task definition template
+        shell: pwsh
+        run: |
+          # pwsh の step は最後の終了 code しか見ないため、1つ目の失敗もここで止める
+          ./infra/ecs/offline/test-validate-migrator-task-definition.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template
+          if ($LASTEXITCODE -ne 0) { exit 1 }

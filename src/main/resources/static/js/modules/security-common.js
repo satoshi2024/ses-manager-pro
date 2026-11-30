@@ -1,0 +1,141 @@
+// 認証アプリ・回復コード・安全の設定の画面の共通部品（ENT-AUTH-D）。
+// 第二要素が済むまで他のAPIは止まるため、common.js（通知polling等）には依存しない。文言は画面の data-* から受け取る。
+(function () {
+    'use strict';
+
+    var STEP_UP_REQUIRED = 'STEP_UP_REQUIRED';
+    var SESSION_EXPIRED = 'SESSION_EXPIRED';
+
+    function csrfToken() {
+        // CookieCsrfTokenRepository が発行する XSRF-TOKEN Cookie を X-XSRF-TOKEN ヘッダーへ複製する。
+        var match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+        return match ? decodeURIComponent(match[1]) : '';
+    }
+
+    // API を呼ぶ。{ok, code, message, data} を返す（通信できない時は code が 0）。
+    async function call(method, url, body) {
+        var headers = { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-XSRF-TOKEN': csrfToken() };
+        var options = { method: method, cache: 'no-store', credentials: 'same-origin', headers: headers };
+        if (body !== undefined) {
+            headers['Content-Type'] = 'application/json';
+            options.body = JSON.stringify(body);
+        }
+        try {
+            var response = await fetch(url, options);
+            // session が切れた（確認コードの誤りの 401 ではない）。login の画面からやり直す
+            if (response.status === 401 && response.headers.get('X-SES-Error-Code') === SESSION_EXPIRED) {
+                window.location.href = '/login?sessionExpired';
+                return new Promise(function () {});
+            }
+            var result = await response.json();
+            return { ok: result.code === 200, code: result.code, message: result.message, data: result.data };
+        } catch (error) {
+            return { ok: false, code: 0, message: null, data: null };
+        }
+    }
+
+    // 直前の確認（step-up）が要る時は、共通の modal で確かめてから同じ操作をやり直す。取り消したら null。
+    async function callWithStepUp(method, url, body) {
+        var result = await call(method, url, body);
+        if (result.data !== STEP_UP_REQUIRED) {
+            return result;
+        }
+        return await stepUp() ? call(method, url, body) : null;
+    }
+
+    function stepUp() {
+        var dialog = document.getElementById('step-up-dialog');
+        if (!dialog || typeof dialog.showModal !== 'function') {
+            return Promise.resolve(false);
+        }
+        var form = document.getElementById('step-up-form');
+        var input = document.getElementById('step-up-code');
+        var message = document.getElementById('step-up-message');
+        var submit = document.getElementById('step-up-submit');
+        var cancel = document.getElementById('step-up-cancel');
+        input.value = '';
+        message.textContent = '';
+        return new Promise(function (resolve) {
+            function finish(confirmed) {
+                form.removeEventListener('submit', onSubmit);
+                cancel.removeEventListener('click', onCancel);
+                dialog.removeEventListener('cancel', onCancel);
+                input.value = '';
+                dialog.close();
+                resolve(confirmed);
+            }
+            async function onSubmit(event) {
+                event.preventDefault();
+                submit.disabled = true;
+                var result = await call('POST', '/api/security/step-up', { code: input.value });
+                submit.disabled = false;
+                if (result.ok) {
+                    finish(true);
+                    return;
+                }
+                message.textContent = result.message || form.dataset.msgNetwork || '';
+                input.select();
+            }
+            function onCancel(event) {
+                event.preventDefault();
+                finish(false);
+            }
+            form.addEventListener('submit', onSubmit);
+            cancel.addEventListener('click', onCancel);
+            dialog.addEventListener('cancel', onCancel);
+            dialog.showModal();
+            input.focus();
+        });
+    }
+
+    async function copy(text, button, doneText) {
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch (error) {
+            return;
+        }
+        var label = button.textContent;
+        button.textContent = doneText || label;
+        setTimeout(function () { button.textContent = label; }, 2000);
+    }
+
+    // 回復コードを表示し、保管の確認（checkbox）が付くまで完了できないようにする。
+    function showRecoveryCodes(codes, onDone) {
+        var panel = document.getElementById('recovery-codes-panel');
+        var list = document.getElementById('recovery-codes-list');
+        var saved = document.getElementById('recovery-codes-saved');
+        var done = document.getElementById('recovery-codes-done');
+        var copyButton = document.getElementById('recovery-codes-copy');
+        list.textContent = '';
+        (codes || []).forEach(function (code) {
+            var item = document.createElement('li');
+            item.textContent = code;
+            list.appendChild(item);
+        });
+        saved.checked = false;
+        done.disabled = true;
+        saved.onchange = function () { done.disabled = !saved.checked; };
+        copyButton.onclick = function () { copy((codes || []).join('\n'), copyButton, copyButton.dataset.done); };
+        document.getElementById('recovery-codes-print').onclick = function () { window.print(); };
+        done.onclick = function () {
+            list.textContent = '';
+            panel.classList.add('d-none');
+            onDone();
+        };
+        panel.classList.remove('d-none');
+        panel.scrollIntoView({ block: 'start' });
+    }
+
+    // 手入力の key を4文字ずつ区切る（読み間違えにくくする。認証アプリは空白を無視する）。
+    function groupByFour(text) {
+        return (text || '').replace(/(.{4})(?=.)/g, '$1 ');
+    }
+
+    window.SesSecurity = {
+        call: call,
+        callWithStepUp: callWithStepUp,
+        copy: copy,
+        showRecoveryCodes: showRecoveryCodes,
+        groupByFour: groupByFour
+    };
+})();

@@ -3,6 +3,8 @@ let allMenus = [];
 $(document).ready(function() {
     loadUsers();
     loadMenus();
+    $('#mfa-reset-confirm').on('change', updateMfaResetSubmit);
+    $('#mfa-reset-reason').on('input', updateMfaResetSubmit);
 });
 
 function loadUsers(page = 1) {
@@ -109,6 +111,7 @@ function renderUsers(records) {
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
                         <button type="button" class="btn btn-outline-info text-info border-info" onclick="editUser(${user.id})"><i class="bi bi-pencil"></i></button>
                         <button type="button" class="btn btn-outline-warning text-warning border-warning" onclick="toggleUserStatus(${user.id}, ${user.status})"><i class="bi bi-power"></i></button>
+                        ${mfaResetButton(user)}
                         <button type="button" class="btn btn-outline-danger text-danger border-danger" onclick="deleteUser(${user.id})"><i class="bi bi-trash"></i></button>
                     </div>
                 </div>
@@ -211,6 +214,97 @@ function toggleUserStatus(id, currentStatus) {
             console.error(err);
             Toast.error(err.responseJSON && err.responseJSON.message ? err.responseJSON.message : '通信エラーが発生しました');
         }
+    });
+}
+
+// 認証アプリの登録の解除（ENT-AUTH-D D4）。bootstrap・緊急の口座の session では導線を出さない。
+function mfaResetButton(user) {
+    if (!document.getElementById('mfa-reset-available')) {
+        return '';
+    }
+    const label = SES.escapeHtml(SES.i18n.t('user.mfaReset.button'));
+    return `<button type="button" class="btn btn-outline-secondary" title="${label}" aria-label="${label}" data-username="${SES.escapeHtml(user.username)}" onclick="openMfaReset(${user.id}, this.dataset.username)"><i class="bi bi-shield-x"></i></button>`;
+}
+
+let mfaResetConfigured = false;
+
+function openMfaReset(id, username) {
+    mfaResetConfigured = false;
+    $('#mfa-reset-form')[0].reset();
+    $('#mfa-reset-user-id').val(id);
+    $('#mfa-reset-target').text(username);
+    $('#mfa-reset-state').text('');
+    $('#mfa-reset-impact').addClass('d-none').text('');
+    updateMfaResetSubmit();
+    $.ajax({
+        url: '/api/security/mfa/' + id + '/reset-impact',
+        method: 'GET',
+        success: function(res) {
+            if (res.code !== 200 || !res.data) {
+                Toast.error(res.message || SES.i18n.t('common.msg.fetchFail'));
+                return;
+            }
+            renderMfaResetImpact(res.data);
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('mfaResetModal')).show();
+        },
+        error: function(err) {
+            Toast.error(err.responseJSON && err.responseJSON.message ? err.responseJSON.message : SES.i18n.t('common.msg.networkError'));
+        }
+    });
+}
+
+function renderMfaResetImpact(impact) {
+    mfaResetConfigured = impact.configured;
+    const state = [];
+    if (!impact.configured) {
+        state.push(SES.i18n.t('user.mfaReset.notConfigured'));
+    }
+    if (impact.administrator) {
+        state.push(SES.i18n.t('user.mfaReset.administrator'));
+    }
+    $('#mfa-reset-state').text(state.join(' '));
+    let message = '';
+    if (impact.unverifiable) {
+        message = SES.i18n.t('user.mfaReset.impactUnknown');
+    } else if (impact.evaluated && impact.after !== impact.before) {
+        message = SES.i18n.t('user.mfaReset.impactBreakGlass').replace('{0}', impact.before)
+            .replace('{1}', impact.after).replace('{2}', impact.required);
+    } else if (impact.evaluated) {
+        message = SES.i18n.t('user.mfaReset.impactNone');
+    }
+    $('#mfa-reset-impact').toggleClass('d-none', !message).text(message);
+    updateMfaResetSubmit();
+}
+
+function updateMfaResetSubmit() {
+    const ready = mfaResetConfigured && $('#mfa-reset-confirm').is(':checked') && $.trim($('#mfa-reset-reason').val()) !== '';
+    $('#mfa-reset-submit').prop('disabled', !ready);
+}
+
+function submitMfaReset() {
+    const id = $('#mfa-reset-user-id').val();
+    const reason = $.trim($('#mfa-reset-reason').val());
+    if (!id || !reason || !$('#mfa-reset-confirm').is(':checked')) {
+        return;
+    }
+    $('#mfa-reset-submit').prop('disabled', true);
+    $.ajax({
+        url: '/api/security/mfa/' + id + '/reset',
+        method: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ reason: reason }),
+        success: function(res) {
+            if (res.code === 200) {
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('mfaResetModal')).hide();
+                Toast.success(SES.i18n.t('user.mfaReset.success'));
+            } else {
+                Toast.error(res.message || SES.i18n.t('common.msg.updateFail'));
+            }
+        },
+        error: function(err) {
+            Toast.error(err.responseJSON && err.responseJSON.message ? err.responseJSON.message : SES.i18n.t('common.msg.networkError'));
+        },
+        complete: updateMfaResetSubmit
     });
 }
 

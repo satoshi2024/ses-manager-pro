@@ -1,61 +1,144 @@
+// 認証アプリの登録（templates/mfa/setup.html）と、確認コードの入力（templates/mfa/challenge.html）。
+// secret と回復コードは、応答で受け取ってこの画面に出すだけで、URL・storage・title には書かない。
 document.addEventListener('DOMContentLoaded', function () {
+    'use strict';
+
+    var api = window.SesSecurity;
     var message = document.getElementById('mfa-message');
 
-    function showError(error) {
-        if (message) {
-            message.textContent = error && error.message ? error.message : '処理に失敗しました。';
+    function showMessage(root, result) {
+        message.textContent = (result && result.message) || root.dataset.msgNetwork || '';
+    }
+
+    function setupPage(root) {
+        var start = document.getElementById('mfa-setup-button');
+        var form = document.getElementById('mfa-enable-form');
+        var code = document.getElementById('mfa-enable-code');
+        var submit = document.getElementById('mfa-enable-button');
+        var secret = document.getElementById('mfa-secret');
+        var qr = document.getElementById('mfa-qr');
+        var wasConfigured = false;
+
+        function showStep(step) {
+            document.querySelectorAll('#mfa-setup-steps li').forEach(function (item) {
+                if (Number(item.dataset.step) === step) {
+                    item.setAttribute('aria-current', 'step');
+                } else {
+                    item.removeAttribute('aria-current');
+                }
+            });
         }
-    }
 
-    var setupButton = document.getElementById('mfa-setup-button');
-    if (setupButton) {
-        setupButton.addEventListener('click', async function () {
-            try {
-                var data = await SES.api.post('/api/security/mfa/setup', {});
-                document.getElementById('mfa-secret').textContent = data.secret || '';
-                document.getElementById('mfa-uri').value = data.otpauthUri || '';
-                document.getElementById('mfa-setup-result').classList.remove('d-none');
-                setupButton.disabled = true;
-            } catch (error) {
-                showError(error);
+        // 登録済みで、この session でまだ確かめていない人には、先に確認の画面を案内する。
+        api.call('GET', '/api/security/mfa/status').then(function (status) {
+            if (!status.ok || !status.data) {
+                return;
+            }
+            wasConfigured = status.data.configured;
+            if (status.data.configured && !status.data.verified) {
+                message.textContent = root.dataset.msgVerifyFirst || '';
+                document.getElementById('mfa-setup-challenge').classList.remove('d-none');
+                start.disabled = true;
             }
         });
-    }
 
-    var enableButton = document.getElementById('mfa-enable-button');
-    if (enableButton) {
-        enableButton.addEventListener('click', async function () {
-            try {
-                var code = document.getElementById('mfa-enable-code').value;
-                var data = await SES.api.post('/api/security/mfa/enable', { code: code });
-                document.getElementById('mfa-recovery-codes').textContent = (data.recoveryCodes || []).join('\n');
-                document.getElementById('mfa-recovery-result').classList.remove('d-none');
-                document.getElementById('mfa-setup-result').classList.add('d-none');
-            } catch (error) {
-                showError(error);
+        start.addEventListener('click', async function () {
+            message.textContent = '';
+            start.disabled = true;
+            var result = await api.callWithStepUp('POST', '/api/security/mfa/setup', {});
+            start.disabled = false;
+            if (result === null) {
+                return;
             }
-        });
-    }
-
-    var verifyButton = document.getElementById('mfa-verify-button');
-    if (verifyButton) {
-        verifyButton.addEventListener('click', async function () {
-            try {
-                var code = document.getElementById('mfa-verify-code').value;
-                await SES.api.post('/api/security/mfa/verify', { code: code });
-                window.location.href = '/';
-            } catch (error) {
-                showError(error);
+            if (!result.ok || !result.data) {
+                showMessage(root, result);
+                return;
             }
+            secret.textContent = api.groupByFour(result.data.secret);
+            // server が作った SVG（secret の文字列は含まない図形だけ）を、文書として解析してから置く
+            var parsed = new DOMParser().parseFromString(result.data.qrSvg || '', 'image/svg+xml');
+            qr.textContent = '';
+            if (parsed.documentElement && parsed.documentElement.nodeName === 'svg') {
+                qr.appendChild(document.importNode(parsed.documentElement, true));
+            }
+            document.getElementById('mfa-step-1').classList.add('d-none');
+            document.getElementById('mfa-step-2').classList.remove('d-none');
+            showStep(2);
+        });
+
+        code.addEventListener('focus', function () { showStep(3); });
+        document.getElementById('mfa-secret-copy').addEventListener('click', function (event) {
+            api.copy(secret.textContent.replace(/ /g, ''), event.currentTarget, root.dataset.msgCopied);
+        });
+
+        form.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            message.textContent = '';
+            submit.disabled = true;
+            var result = await api.callWithStepUp('POST', '/api/security/mfa/enable', { code: code.value });
+            submit.disabled = false;
+            if (result === null) {
+                return;
+            }
+            if (!result.ok || !result.data) {
+                showMessage(root, result);
+                code.select();
+                return;
+            }
+            secret.textContent = '';
+            qr.textContent = '';
+            document.getElementById('mfa-step-2').classList.add('d-none');
+            showStep(4);
+            api.showRecoveryCodes(result.data.recoveryCodes, function () {
+                window.location.href = wasConfigured ? '/security/settings' : '/';
+            });
         });
     }
 
-    var logoutButton = document.getElementById('mfa-logout-button');
-    if (logoutButton) {
-        logoutButton.addEventListener('click', async function () {
-            var headers = { 'X-XSRF-TOKEN': SES.csrf.token() || '' };
-            await fetch('/logout', { method: 'POST', headers: headers, credentials: 'same-origin' });
-            window.location.href = '/login?logout';
+    function challengePage(root) {
+        var form = document.getElementById('mfa-verify-form');
+        var appCode = document.getElementById('mfa-verify-code');
+        var recoveryCode = document.getElementById('mfa-recovery-code');
+        var submit = document.getElementById('mfa-verify-button');
+        var useRecovery = document.getElementById('mfa-use-recovery');
+        var useApp = document.getElementById('mfa-use-app');
+        var recovery = false;
+
+        function switchTo(recoveryMode) {
+            recovery = recoveryMode;
+            document.getElementById('mfa-verify-app').classList.toggle('d-none', recovery);
+            document.getElementById('mfa-verify-recovery').classList.toggle('d-none', !recovery);
+            useRecovery.classList.toggle('d-none', recovery);
+            useApp.classList.toggle('d-none', !recovery);
+            message.textContent = '';
+            (recovery ? recoveryCode : appCode).focus();
+        }
+
+        useRecovery.addEventListener('click', function () { switchTo(true); });
+        useApp.addEventListener('click', function () { switchTo(false); });
+        form.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            message.textContent = '';
+            submit.disabled = true;
+            var input = recovery ? recoveryCode : appCode;
+            var result = await api.call('POST', '/api/security/mfa/verify', { code: input.value });
+            submit.disabled = false;
+            if (!result.ok) {
+                showMessage(root, result);
+                input.select();
+                return;
+            }
+            // 回復コードで入った人には、認証アプリの登録し直しを勧める
+            window.location.href = recovery ? '/security/settings' : '/';
         });
+    }
+
+    var setup = document.getElementById('mfa-setup');
+    if (setup) {
+        setupPage(setup);
+    }
+    var challenge = document.getElementById('mfa-challenge');
+    if (challenge) {
+        challengePage(challenge);
     }
 });

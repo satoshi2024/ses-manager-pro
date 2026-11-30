@@ -237,13 +237,11 @@ class FeatureEnablementProductionSessionIntegrationTest {
     void IdPがMFAを保証したOIDCの管理者はlocalのMFAの印が無くても参照と内容の確認ができ1名で開ける() throws Exception {
         // 同じ browser に前の主体の印が残っていても、login の時に消える（OIDC の login は local の印を立てない）
         MockHttpSession session = new MockHttpSession();
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, adminA.userId());
+        session.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE, localEvidence(adminA.userId()));
         OidcLoginUser principal = oidcLogin(adminA, AMR_MFA);
         assertThat(principal.isMfaAssured()).isTrue();
         completeLogin(session, OidcLoginTestSupport.authentication(principal));
-        assertThat(session.getAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE)).isNull();
-        assertThat(session.getAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE)).isNull();
+        assertThat(session.getAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE)).isNull();
 
         mockMvc.perform(get("/api/feature-enablement/units").session(session).with(viaAlb()))
                 .andExpect(status().isOk())
@@ -278,8 +276,8 @@ class FeatureEnablementProductionSessionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
         // login の後も local の MFA の印は立っていない（印に頼らずに通った）
-        assertThat(session.getAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE)).isNull();
-        assertThat(other.getAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE)).isNull();
+        assertThat(session.getAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE)).isNull();
+        assertThat(other.getAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE)).isNull();
     }
 
     @Test
@@ -297,8 +295,7 @@ class FeatureEnablementProductionSessionIntegrationTest {
         assertThat(unassured.isMfaAssured()).isFalse();
         MockHttpSession session = new MockHttpSession();
         completeLogin(session, OidcLoginTestSupport.authentication(unassured));
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, adminA.userId());
+        session.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE, localEvidence(adminA.userId()));
 
         mockMvc.perform(get("/api/feature-enablement/units").session(session).with(viaAlb()))
                 .andExpect(status().isForbidden())
@@ -450,12 +447,16 @@ class FeatureEnablementProductionSessionIntegrationTest {
         return new UsernamePasswordAuthenticationToken(new LoginUser(user, authorities, TENANT), null, authorities);
     }
 
-    /** local の TOTP を検証した session（{@code SecuritySessionApiController} の {@code markVerified} が立てる印）。 */
+    /** local の TOTP を検証した session（{@code SecondFactorLoginService} が置く証拠）。 */
     private static MockHttpSession localTotpVerifiedSession(Long userId) {
         MockHttpSession session = new MockHttpSession();
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, userId);
+        session.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE, localEvidence(userId));
         return session;
+    }
+
+    private static com.ses.service.security.MfaSessionEvidence localEvidence(Long userId) {
+        return new com.ses.service.security.MfaSessionEvidence(userId, TENANT,
+                com.ses.service.security.MfaEvidenceMethod.TOTP, java.time.Instant.now());
     }
 
     /** 有効な incident に束縛され、local の TOTP を検証した break-glass の session。 */

@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class ReportReauthenticationGrant {
 
-    private static final String SESSION_ATTRIBUTE = ReportReauthenticationGrant.class.getName() + ".grants";
+    public static final String SESSION_ATTRIBUTE = ReportReauthenticationGrant.class.getName() + ".grants";
     private static final Duration GRANT_LIFETIME = Duration.ofMinutes(10);
 
     private final Clock clock;

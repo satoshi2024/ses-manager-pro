@@ -1,29 +1,36 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org"
-      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
-      layout:decorate="~{layout/base}">
-<head>
-    <title>MFA認証 - SES Manager Pro</title>
+<html th:lang="${#locale.toLanguageTag()}" data-bs-theme="light" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{security/fragments :: head(#{mfaChallenge.title})}">
+    <title>確認コードの入力</title>
 </head>
-<body>
-<div layout:fragment="content" class="container-fluid py-4">
-    <div class="row justify-content-center">
-        <div class="col-lg-5 col-xl-4">
-            <div class="card bg-card border-dark shadow-sm">
-                <div class="card-body p-4">
-                    <h2 class="h4 text-light mb-3"><i class="bi bi-shield-check me-2 text-success"></i>MFA認証</h2>
-                    <p class="text-muted">認証アプリの6桁コード、または未使用のRecovery codeを入力してください。</p>
-                    <input id="mfa-verify-code" class="form-control bg-dark border-secondary text-light mb-3" inputmode="numeric" autocomplete="one-time-code" placeholder="コード">
-                    <button id="mfa-verify-button" class="btn btn-primary w-100">認証する</button>
-                    <div id="mfa-message" class="small text-danger mt-3"></div>
-                    <div class="text-center mt-3"><button id="mfa-logout-button" type="button" class="btn btn-link text-muted">ログアウト</button></div>
-                </div>
-            </div>
+<body class="account-security">
+<main class="account-security-card" id="mfa-challenge" th:attr="data-msg-network=#{error.networkError}">
+    <h1 class="h4 fw-bold mb-3">
+        <i class="bi bi-shield-check me-2" aria-hidden="true"></i><span th:text="#{mfaChallenge.title}">確認コードの入力</span>
+    </h1>
+    <div id="mfa-message" class="small text-danger mb-3" role="alert" aria-live="polite"></div>
+    <form id="mfa-verify-form" novalidate>
+        <div id="mfa-verify-app">
+            <label for="mfa-verify-code" class="form-label" th:text="#{mfaChallenge.app.label}">認証アプリに表示された6桁の確認コードを入力してください。</label>
+            <input id="mfa-verify-code" type="text" class="form-control account-security-code mb-3" inputmode="numeric"
+                   autocomplete="one-time-code" maxlength="7" autofocus>
         </div>
+        <div id="mfa-verify-recovery" class="d-none">
+            <label for="mfa-recovery-code" class="form-label" th:text="#{mfaChallenge.recovery.label}">保管している回復コードを1つ入力してください（1つのコードは1回だけ使えます）。</label>
+            <input id="mfa-recovery-code" type="text" class="form-control font-monospace mb-3" autocomplete="off"
+                   autocapitalize="characters" spellcheck="false" maxlength="40">
+            <p class="small text-muted" th:text="#{mfaChallenge.recovery.note}">回復コードで入った後は、認証アプリの登録し直しをお勧めします。</p>
+        </div>
+        <button type="submit" class="btn btn-primary w-100" id="mfa-verify-button" th:text="#{mfaChallenge.submit}">確認する</button>
+    </form>
+    <div class="text-center mt-3">
+        <button type="button" class="btn btn-link btn-sm" id="mfa-use-recovery" th:text="#{mfaChallenge.useRecovery}">認証アプリを使えない場合（回復コードを使う）</button>
+        <button type="button" class="btn btn-link btn-sm d-none" id="mfa-use-app" th:text="#{mfaChallenge.useApp}">認証アプリの確認コードを使う</button>
     </div>
-</div>
-<th:block layout:fragment="page-js">
-    <script th:src="@{/js/modules/mfa.js}"></script>
-</th:block>
+    <p class="small text-muted mt-3 mb-0" th:text="#{mfaChallenge.expires}">10分以内に入力してください。過ぎた場合は、もう一度ログインしてください。</p>
+</main>
+<footer th:replace="~{security/fragments :: footer}"></footer>
+<script th:src="@{/js/modules/security-common.js}"></script>
+<script th:src="@{/js/modules/mfa.js}"></script>
 </body>
 </html>

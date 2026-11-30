@@ -102,6 +102,52 @@ class ProductionSecurityConfigurationValidatorTest {
         assertDoesNotThrow(validator::validate);
     }
 
+    // ---------------------------------------------------------------- MFA の値の範囲（ENT-AUTH-D2 B8）
+
+    @Test
+    void MFAの桁数や区切りや試行の上限が安全な範囲に無ければ起動を拒否する() {
+        com.ses.mapper.PermissionGroupMapper permissionGroupMapper = mock(com.ses.mapper.PermissionGroupMapper.class);
+        when(permissionGroupMapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
+        MfaSecurityProperties mfa = new MfaSecurityProperties();
+        mfa.setEncryptionKey("01234567890123456789012345678901");
+        ProductionSecurityConfigurationValidator validator = validProductionValidator(permissionGroupMapper, mfa);
+        assertDoesNotThrow(validator::validate, "既定の値");
+
+        java.util.Map<String, java.util.function.ObjIntConsumer<MfaSecurityProperties>> settings = new java.util.LinkedHashMap<>();
+        settings.put("MFA_DIGITS", MfaSecurityProperties::setDigits);
+        settings.put("MFA_PERIOD_SECONDS", MfaSecurityProperties::setPeriodSeconds);
+        settings.put("MFA_CLOCK_SKEW_STEPS", MfaSecurityProperties::setClockSkewSteps);
+        settings.put("MFA_RECOVERY_CODE_COUNT", MfaSecurityProperties::setRecoveryCodeCount);
+        settings.put("app.security.mfa.max-attempts", MfaSecurityProperties::setMaxAttempts);
+        settings.put("app.security.mfa.attempt-window-seconds", MfaSecurityProperties::setAttemptWindowSeconds);
+        settings.put("app.security.mfa.lock-seconds", MfaSecurityProperties::setLockSeconds);
+        java.util.Map<String, int[]> accepted = java.util.Map.of("MFA_DIGITS", new int[]{6},
+                "MFA_PERIOD_SECONDS", new int[]{30, 60}, "MFA_CLOCK_SKEW_STEPS", new int[]{0, 1},
+                "MFA_RECOVERY_CODE_COUNT", new int[]{5, 20}, "app.security.mfa.max-attempts", new int[]{1, 10},
+                "app.security.mfa.attempt-window-seconds", new int[]{60, 3600}, "app.security.mfa.lock-seconds", new int[]{300, 86400});
+        java.util.Map<String, int[]> refused = java.util.Map.of("MFA_DIGITS", new int[]{0, 5, 7, 8},
+                "MFA_PERIOD_SECONDS", new int[]{0, 29, 61}, "MFA_CLOCK_SKEW_STEPS", new int[]{-1, 2},
+                "MFA_RECOVERY_CODE_COUNT", new int[]{0, 4, 21}, "app.security.mfa.max-attempts", new int[]{0, -1, 11},
+                "app.security.mfa.attempt-window-seconds", new int[]{0, 59, 3601}, "app.security.mfa.lock-seconds", new int[]{0, 299, 86401});
+        int[] defaults = {mfa.getDigits(), mfa.getPeriodSeconds(), mfa.getClockSkewSteps(), mfa.getRecoveryCodeCount(),
+                mfa.getMaxAttempts(), mfa.getAttemptWindowSeconds(), mfa.getLockSeconds()};
+        int index = 0;
+        for (var setting : settings.entrySet()) {
+            for (int value : accepted.get(setting.getKey())) {
+                setting.getValue().accept(mfa, value);
+                assertDoesNotThrow(validator::validate, setting.getKey() + "=" + value);
+            }
+            for (int value : refused.get(setting.getKey())) {
+                setting.getValue().accept(mfa, value);
+                IllegalStateException thrown = assertThrows(IllegalStateException.class, validator::validate,
+                        setting.getKey() + "=" + value);
+                org.assertj.core.api.Assertions.assertThat(thrown).hasMessageContaining(setting.getKey());
+            }
+            setting.getValue().accept(mfa, defaults[index++]);
+            assertDoesNotThrow(validator::validate);
+        }
+    }
+
     // ---------------------------------------------------------------- NF07 W-5（§3.1.3）
 
     @Test
@@ -365,6 +411,13 @@ class ProductionSecurityConfigurationValidatorTest {
     /** NF07以外の検査が全て通る本番設定（privacy の検査結果だけで起動可否が決まる）。 */
     private static ProductionSecurityConfigurationValidator validProductionValidator(
             com.ses.mapper.PermissionGroupMapper permissionGroupMapper) {
+        MfaSecurityProperties mfa = new MfaSecurityProperties();
+        mfa.setEncryptionKey("01234567890123456789012345678901");
+        return validProductionValidator(permissionGroupMapper, mfa);
+    }
+
+    private static ProductionSecurityConfigurationValidator validProductionValidator(
+            com.ses.mapper.PermissionGroupMapper permissionGroupMapper, MfaSecurityProperties mfa) {
         OidcSecurityProperties oidc = new OidcSecurityProperties();
         oidc.setEnabled(true);
         oidc.setLocalLoginEnabled(false);
@@ -378,8 +431,6 @@ class ProductionSecurityConfigurationValidatorTest {
         oidc.setUserInfoUri("https://idp.example/userinfo");
         oidc.setClientId("client");
         oidc.setClientSecret("secret");
-        MfaSecurityProperties mfa = new MfaSecurityProperties();
-        mfa.setEncryptionKey("01234567890123456789012345678901");
         PersistentSessionProperties session = new PersistentSessionProperties();
         session.setAllowUntrackedSessions(false);
         session.setHashKey("abcdefghijklmnopqrstuvwxyz123456");

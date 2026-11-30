@@ -142,6 +142,7 @@ class FlywayProdFreshInstallMySqlTest {
             assertNf07PrivacyFreshInstall(st);
             assertBackupQuiesceSignalTables(st);
             assertFeatureEnablementFreshInstall(st);
+            assertLoginSecondFactorColumns(st);
             assertEquals(List.of(), rows(st, "SELECT routine_name FROM information_schema.routines "
                             + "WHERE routine_schema = DATABASE() ORDER BY routine_name"),
                     "migration用のhelper procedure（V102_1の残置分・admin scriptの一時procedureを含む）が残らないこと");
@@ -151,6 +152,25 @@ class FlywayProdFreshInstallMySqlTest {
                 new ProductionSchemaVersionGuard(dataSource(url), ProductionFlywayJobConfig.locations(conf), false)
                         .verify(),
                 "job適用後のDBに対して、prodの起動時schema guardが通ること（hashはアプリへ渡さない）");
+        // 移行用のimageのDBの変更が途中で終わった印があれば、履歴の行が一致していてもアプリは起動しない。専用のjobも続きを適用しない。
+        // 全ての適用が終わった印では、どちらも止めない
+        try (Connection conn = connect(url); Statement st = conn.createStatement()) {
+            for (String[] mark : new String[][]{{"SES_MIGRATOR|upgrade|APPLYING|202|203|", "stop"}, {"SES_MIGRATOR|upgrade|APPLIED|202|203|", "go"}}) {
+                st.execute("ALTER TABLE flyway_schema_history COMMENT = '" + mark[0] + "'");
+                try {
+                    ProductionSchemaVersionGuard guard =
+                            new ProductionSchemaVersionGuard(dataSource(url), ProductionFlywayJobConfig.locations(conf), false);
+                    if ("stop".equals(mark[1])) {
+                        assertTrue(assertThrows(IllegalStateException.class, guard::verify).getMessage()
+                                .contains("DBの更新が途中で終わっているため起動を中止します"));
+                    } else {
+                        assertEquals(LatestMigrationVersion.LATEST, guard.verify());
+                    }
+                } finally {
+                    st.execute("ALTER TABLE flyway_schema_history COMMENT = ''");
+                }
+            }
+        }
 
         List<String> historyBefore;
         List<String> schemaBefore;
@@ -573,6 +593,23 @@ class FlywayProdFreshInstallMySqlTest {
                 + "AND NOT EXISTS (SELECT 1 FROM t_permission_group_action d WHERE d.tenant_id = g.tenant_id "
                 + "AND d.group_id = g.id AND d.action_key = 'privacy.*' AND d.deny_flag = 1 AND d.deleted_flag = 0)"),
                 "prod起動検査のprivacy deny不変条件を満たすこと");
+    }
+
+    /** V206（ENT-AUTH-D）: 登録し直しの pending・回復コードの hash の鍵・第二要素の前の session の列（型・NULL 可否・既定値）。 */
+    private void assertLoginSecondFactorColumns(Statement st) throws Exception {
+        assertEquals(List.of("t_mfa_recovery_code|hash_key_version|varchar(64)|YES|NULL",
+                        "t_user_mfa|enrollment_origin|varchar(20)|YES|NULL",
+                        "t_user_mfa|enrollment_origin_at|datetime|YES|NULL",
+                        "t_user_mfa|pending_created_at|datetime|YES|NULL",
+                        "t_user_mfa|pending_key_version|varchar(64)|YES|NULL",
+                        "t_user_mfa|pending_totp_secret|varchar(1024)|YES|NULL",
+                        "t_user_session|second_factor_pending|tinyint|NO|0"),
+                rows(st, "SELECT CONCAT_WS('|', table_name, column_name, column_type, is_nullable, "
+                        + "COALESCE(column_default, 'NULL')) FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND ((table_name = 't_user_mfa' AND (column_name LIKE 'pending%' OR column_name LIKE 'enrollment%')) "
+                        + "OR (table_name = 't_mfa_recovery_code' AND column_name = 'hash_key_version') "
+                        + "OR (table_name = 't_user_session' AND column_name = 'second_factor_pending')) "
+                        + "ORDER BY table_name, column_name"), "V206 の列");
     }
 
     /**
