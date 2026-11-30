@@ -1,19 +1,42 @@
 package com.ses.controller.api;
 
 import com.ses.common.exception.BusinessException;
+import com.ses.common.qr.QrCode;
 import com.ses.common.result.ApiResult;
 import com.ses.common.util.SecurityUtils;
 import com.ses.config.MfaEnforcementFilter;
+import com.ses.config.SecondFactorLoginService;
 import com.ses.dto.security.MfaCodeRequest;
+import com.ses.dto.security.MfaEnrollmentResponse;
+import com.ses.dto.security.MfaResetImpactResponse;
+import com.ses.dto.security.MfaResetRequest;
 import com.ses.dto.security.MfaSetupResponse;
 import com.ses.dto.security.MfaStatusResponse;
 import com.ses.dto.security.SessionSummary;
+import com.ses.service.AuditLogService;
+import com.ses.service.security.AdministratorMfaResetService;
+import com.ses.service.security.AuthenticationAssuranceResolver;
+import com.ses.service.security.AuthenticationMetrics;
+import com.ses.service.security.AuthenticationMetrics.SecondFactorOperation;
+import com.ses.service.security.AuthenticationSubjects;
+import com.ses.service.security.MfaAttemptService;
+import com.ses.service.security.MfaChangeContext;
+import com.ses.service.security.MfaEvidenceMethod;
+import com.ses.service.security.MfaOverview;
 import com.ses.service.security.MfaService;
+import com.ses.service.security.MfaSessionEvidence;
+import com.ses.service.security.MfaVerification;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorAccess;
+import com.ses.service.security.SecurityNotifier;
+import com.ses.service.security.StepUpService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -25,9 +48,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
-/** MFA登録/検証と本人の永続session管理API。全更新系はCSRF・監査対象。 */
+/** MFA登録/検証と本人の永続session管理API。全更新系はCSRF・監査対象。secret・回復コードを返す応答は保存させない。 */
 @RestController
 @RequestMapping("/api/security")
 @RequiredArgsConstructor
@@ -35,82 +59,155 @@ public class SecuritySessionApiController {
 
     private final MfaService mfaService;
     private final PersistentSessionService persistentSessionService;
-    private final com.ses.service.security.MfaAttemptService mfaAttemptService;
-    private final com.ses.service.AuditLogService auditLogService;
-
-    /** 本番初回の期限付きbootstrap mode。slice・単体testで不在なら従来どおりbreak-glassだけがMFAを使う。 */
-    private com.ses.config.ProductionBootstrapMode productionBootstrapMode;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setProductionBootstrapMode(com.ses.config.ProductionBootstrapMode productionBootstrapMode) {
-        this.productionBootstrapMode = productionBootstrapMode;
-    }
+    private final MfaAttemptService mfaAttemptService;
+    private final AuditLogService auditLogService;
+    private final SecondFactorAccess secondFactorAccess;
+    private final AuthenticationAssuranceResolver assuranceResolver;
+    private final SecondFactorLoginService secondFactorLoginService;
+    private final StepUpService stepUpService;
+    private final AdministratorMfaResetService administratorMfaResetService;
+    private final SecurityNotifier securityNotifier;
+    private final AuthenticationMetrics metrics;
 
     @GetMapping("/mfa/status")
     public ApiResult<MfaStatusResponse> mfaStatus(Authentication authentication, HttpServletRequest request) {
         Long userId = currentUserId();
-        boolean required = mfaService.isRequired(authentication) || isBootstrapMfa(authentication, request);
         HttpSession session = request.getSession(false);
         boolean pending = session != null && Boolean.TRUE.equals(
                 session.getAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE));
-        boolean verified = MfaEnforcementFilter.isVerifiedFor(session, userId);
-        return ApiResult.success(new MfaStatusResponse(required, mfaService.isConfigured(userId), pending, verified));
+        MfaSessionEvidence evidence = assuranceResolver.localEvidence(authentication, session);
+        if (evidence == null) {
+            return ApiResult.success(MfaStatusResponse.beforeSecondFactor(mfaService.isConfigured(userId), pending));
+        }
+        MfaOverview overview = mfaService.overview(userId);
+        return ApiResult.success(new MfaStatusResponse(secondFactorAccess.mayUseTotp(authentication, request),
+                overview.configured(), pending, true, evidence.method().name(), overview.enabledAt(),
+                overview.remainingRecoveryCodes(), overview.reenrollRecommended(), overview.restrictedUntil()));
     }
 
+    /** 登録（し直し）を始める。secret と QR はこの応答だけに載せる（URL・log・title に出さない）。 */
     @PostMapping("/mfa/setup")
-    public ApiResult<MfaSetupResponse> setup(Authentication authentication, HttpServletRequest httpRequest) {
+    public ResponseEntity<ApiResult<MfaEnrollmentResponse>> setup(Authentication authentication,
+                                                                  HttpServletRequest httpRequest) {
         requireEnrollmentAccess(authentication, httpRequest);
-        return ApiResult.success(mfaService.setup(currentUserId()));
+        MfaSetupResponse setup = mfaService.setup(currentUserId());
+        return noStore(setup == null ? null : new MfaEnrollmentResponse(false, setup.secret(),
+                QrCode.encodeUtf8(setup.otpauthUri()).toSvg(), List.of()));
     }
 
     @PostMapping("/mfa/enable")
-    public ApiResult<MfaSetupResponse> enable(@Valid @RequestBody MfaCodeRequest request,
-                                               Authentication authentication,
-                                               HttpServletRequest httpRequest) {
+    public ResponseEntity<ApiResult<MfaEnrollmentResponse>> enable(@Valid @RequestBody MfaCodeRequest request,
+                                                                   Authentication authentication,
+                                                                   HttpServletRequest httpRequest,
+                                                                   HttpServletResponse httpResponse) {
         requireEnrollmentAccess(authentication, httpRequest);
         Long userId = currentUserId();
-        mfaAttemptService.assertAllowed(userId, httpRequest);
+        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
         MfaSetupResponse response;
         try {
-            response = mfaService.enable(userId, request.code());
+            response = mfaService.enable(userId, request.code(),
+                    change(authentication, httpRequest, auditCode(authentication, httpRequest, "MFA_ENABLED")));
         } catch (BusinessException e) {
-            mfaAttemptService.recordFailure(userId, httpRequest);
+            recordFailure(userId, httpRequest, SecondFactorOperation.ENABLE, lockedUntil);
             throw e;
         }
-        auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/mfa/enable", 200,
-                mfaService.isRequired(authentication) ? "BREAK_GLASS_MFA_ENABLED" : "BOOTSTRAP_MFA_ENABLED", true);
         mfaAttemptService.recordSuccess(userId, httpRequest);
-        markVerified(httpRequest, userId);
-        return ApiResult.success(response);
+        secondFactorLoginService.complete(httpRequest, httpResponse, authentication, MfaEvidenceMethod.TOTP);
+        return noStore(response == null ? null : new MfaEnrollmentResponse(response.enabled(), null, null,
+                response.recoveryCodes()));
     }
 
     @PostMapping("/mfa/verify")
     public ApiResult<Boolean> verify(@Valid @RequestBody MfaCodeRequest request,
                                      Authentication authentication,
-                                     HttpServletRequest httpRequest) {
+                                     HttpServletRequest httpRequest,
+                                     HttpServletResponse httpResponse) {
         requireMfaUser(authentication, httpRequest);
         Long userId = currentUserId();
-        mfaAttemptService.assertAllowed(userId, httpRequest);
-        if (!mfaService.verify(userId, request.code())) {
-            mfaAttemptService.recordFailure(userId, httpRequest);
+        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
+        // 済んだ session は認証アプリの6桁だけを受ける（回復コードで session の強さを替えさせない。ENT-AUTH-D2 P3-6）
+        boolean completed = assuranceResolver.localEvidence(authentication, httpRequest.getSession(false)) != null;
+        MfaVerification verification = !completed ? mfaService.authenticate(userId, request.code())
+                : mfaService.verifyTotp(userId, request.code()) ? MfaVerification.TOTP : MfaVerification.REJECTED;
+        if (!verification.accepted()) {
+            recordFailure(userId, httpRequest, SecondFactorOperation.VERIFY, lockedUntil);
             throw BusinessException.of(401, "error.mfa.invalidCode");
         }
+        if (verification == MfaVerification.RECOVERY_CODE) {
+            metrics.recoveryCodeUsed();
+        }
         auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/mfa/verify", 200,
-                mfaService.isRequired(authentication) ? "BREAK_GLASS_MFA_VERIFIED" : "BOOTSTRAP_MFA_VERIFIED", true);
+                auditCode(authentication, httpRequest, "MFA_VERIFIED"), true);
         mfaAttemptService.recordSuccess(userId, httpRequest);
-        markVerified(httpRequest, userId);
+        secondFactorLoginService.complete(httpRequest, httpResponse, authentication, verification.method());
         return ApiResult.success(true);
     }
 
-    /** 管理者がMFAをresetした場合は対象ユーザーの全sessionも同時失効する。 */
-    @PostMapping("/mfa/{userId}/reset")
-    @PreAuthorize("hasRole('管理者')")
-    public ApiResult<Boolean> reset(@PathVariable Long userId, HttpServletRequest request) {
-        Long currentUserId = currentUserId();
-        if (currentUserId.equals(userId) && !isMfaVerified(request, currentUserId)) {
+    /**
+     * 権限の高い操作の直前の確認（step-up）。第二要素まで済んだ local の session で、認証アプリの6桁だけを受け付ける（回復コードで入った
+     * session は、その session では使えない）。
+     */
+    @PostMapping("/step-up")
+    public ApiResult<Boolean> stepUp(@Valid @RequestBody MfaCodeRequest request, Authentication authentication,
+                                     HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        requireMfaUser(authentication, httpRequest);
+        MfaSessionEvidence evidence = assuranceResolver.localEvidence(authentication, httpRequest.getSession(false));
+        if (evidence == null) {
             throw BusinessException.of(403, "error.mfa.reauthenticationRequired");
         }
-        mfaService.reset(userId, "MFA_RESET_BY_ADMIN");
+        if (evidence.method() != MfaEvidenceMethod.TOTP) {
+            throw BusinessException.of(403, "error.stepUp.recoverySession");
+        }
+        stepUpService.requireUnrestricted(authentication);
+        Long userId = currentUserId();
+        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
+        if (!mfaService.verifyTotp(userId, request.code())) {
+            recordFailure(userId, httpRequest, SecondFactorOperation.STEP_UP, lockedUntil);
+            throw BusinessException.of(401, "error.mfa.invalidCode");
+        }
+        auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/step-up", 200,
+                "MFA_STEP_UP_VERIFIED", true);
+        mfaAttemptService.recordSuccess(userId, httpRequest);
+        secondFactorLoginService.complete(httpRequest, httpResponse, authentication, MfaEvidenceMethod.TOTP);
+        return ApiResult.success(true);
+    }
+
+    /** 回復コードの作り直し（前の code は使えなくなる）。新しい code はこの応答だけに載せる。 */
+    @PostMapping("/mfa/recovery-codes")
+    public ResponseEntity<ApiResult<MfaEnrollmentResponse>> reissueRecoveryCodes(Authentication authentication,
+                                                                                HttpServletRequest httpRequest) {
+        requireMfaUser(authentication, httpRequest);
+        if (AuthenticationSubjects.isFederated(authentication)) {
+            MfaSessionEvidence evidence = assuranceResolver.localEvidence(authentication, httpRequest.getSession(false));
+            if (evidence == null || evidence.method() != MfaEvidenceMethod.TOTP) {
+                throw BusinessException.of(403, "error.mfa.reauthenticationRequired");
+            }
+            stepUpService.requireUnrestricted(authentication);
+        } else {
+            stepUpService.requireRecentTotp(authentication, httpRequest);
+        }
+        List<String> codes = mfaService.reissueRecoveryCodes(currentUserId(),
+                change(authentication, httpRequest, "MFA_RECOVERY_CODES_REISSUED"));
+        return noStore(new MfaEnrollmentResponse(true, null, null, codes));
+    }
+
+    /** 管理者が他人の認証アプリの登録を解除した時の影響（画面の確認に使う）。 */
+    @GetMapping("/mfa/{userId}/reset-impact")
+    @PreAuthorize("hasRole('管理者')")
+    public ApiResult<MfaResetImpactResponse> resetImpact(@PathVariable Long userId) {
+        return ApiResult.success(administratorMfaResetService.impact(userId));
+    }
+
+    /** 管理者がMFAをresetした場合は対象ユーザーの全sessionも同時失効する。理由は必須監査に残し、本人と全管理者へ通知する。 */
+    @PostMapping("/mfa/{userId}/reset")
+    @PreAuthorize("hasRole('管理者')")
+    public ApiResult<Boolean> reset(@PathVariable Long userId, @Valid @RequestBody MfaResetRequest resetRequest,
+                                    Authentication authentication, HttpServletRequest request) {
+        Long currentUserId = currentUserId();
+        if (currentUserId.equals(userId)) {
+            requireOwnReset(authentication, request);
+        }
+        administratorMfaResetService.reset(currentUserId, authentication.getName(), userId, resetRequest.reason());
         return ApiResult.success(true);
     }
 
@@ -143,31 +240,72 @@ public class SecuritySessionApiController {
         return ApiResult.success(true);
     }
 
+    /**
+     * TOTPを使える主体か。必須の主体（緊急の口座・bootstrap）と、本番初回bootstrap中にOIDC等でログインした有効な管理者
+     * （break-glass管理者として指定する前に登録を済ませ、起動時検査を満たすため）。
+     */
     private void requireMfaUser(Authentication authentication, HttpServletRequest request) {
-        if (!mfaService.isRequired(authentication) && !isBootstrapMfa(authentication, request)) {
+        if (!secondFactorAccess.mayUseTotp(authentication, request)) {
             throw BusinessException.of(403, "error.mfa.notRequired");
         }
     }
 
     /**
-     * 本番初回bootstrap中は、bootstrap session本人と、OIDC等でログインした有効な管理者もMFA（TOTP）を
-     * 登録・検証できる（break-glass管理者として指定する前に登録を済ませ、起動時検査を満たすため）。
+     * 自分の登録の解除は、認証アプリで確かめたsessionだけ。回復コードで入ったsessionや、回復コードから登録し直して24時間に満たない登録で
+     * 解除できると、「解除 → 登録し直し」で、回復コードからの登録し直しの制限を外せる（登録し直しなら解除は要らない）。
      */
-    private boolean isBootstrapMfa(Authentication authentication, HttpServletRequest request) {
-        return productionBootstrapMode != null && productionBootstrapMode.allowsMfaEnrollment(authentication, request);
-    }
-
-    private void requireEnrollmentAccess(Authentication authentication, HttpServletRequest request) {
-        requireMfaUser(authentication, request);
-        Long userId = currentUserId();
-        if (mfaService.isConfigured(userId) && !isMfaVerified(request, userId)) {
+    private void requireOwnReset(Authentication authentication, HttpServletRequest request) {
+        MfaSessionEvidence evidence = assuranceResolver.localEvidence(authentication, request.getSession(false));
+        if (evidence == null) {
             throw BusinessException.of(403, "error.mfa.reauthenticationRequired");
         }
+        if (evidence.method() != MfaEvidenceMethod.TOTP) {
+            throw BusinessException.of(403, "error.stepUp.recoverySession");
+        }
+        stepUpService.requireUnrestricted(authentication);
     }
 
-    /** このsessionのMFA検証が、現在の認証主体本人について行われたものか（別の主体の検証を引き継がない。review P3-a）。 */
-    private boolean isMfaVerified(HttpServletRequest request, Long userId) {
-        return MfaEnforcementFilter.isVerifiedFor(request.getSession(false), userId);
+    /** 登録済みの人が登録し直す時は、本人の確認（localは15分以内のstep-up、OIDCはこのsessionでの確認）を求める。 */
+    private void requireEnrollmentAccess(Authentication authentication, HttpServletRequest request) {
+        requireMfaUser(authentication, request);
+        if (!mfaService.isConfigured(currentUserId())) {
+            return;
+        }
+        if (AuthenticationSubjects.isFederated(authentication)) {
+            if (assuranceResolver.localEvidence(authentication, request.getSession(false)) == null) {
+                throw BusinessException.of(403, "error.mfa.reauthenticationRequired");
+            }
+            return;
+        }
+        stepUpService.requireForAuthenticatorChange(authentication, request);
+    }
+
+    private MfaChangeContext change(Authentication authentication, HttpServletRequest request, String auditCode) {
+        MfaSessionEvidence evidence = assuranceResolver.localEvidence(authentication, request.getSession(false));
+        return new MfaChangeContext(authentication.getName(), auditCode, evidence == null ? null : evidence.method(),
+                currentHash(request));
+    }
+
+    /** 緊急の口座・bootstrap（の間の OIDC の管理者の登録を含む）・一般の local の利用者を区別した監査の code。 */
+    private String auditCode(Authentication authentication, HttpServletRequest request, String code) {
+        if (mfaService.isRequired(authentication)) {
+            return "BREAK_GLASS_" + code;
+        }
+        boolean bootstrap = AuthenticationSubjects.isFederated(authentication)
+                || assuranceResolver.resolve(authentication, request.getSession(false)).bootstrap();
+        return bootstrap ? "BOOTSTRAP_" + code : code;
+    }
+
+    /** @param lockedUntil 先払いで上限に達した時の、本人の確認を止める期限（達していなければnull） */
+    private void recordFailure(Long userId, HttpServletRequest request, SecondFactorOperation operation,
+                               LocalDateTime lockedUntil) {
+        metrics.secondFactorFailed(operation);
+        mfaAttemptService.recordFailure(userId, request);
+        if (lockedUntil != null) {
+            metrics.locked(AuthenticationMetrics.LockKind.SECOND_FACTOR);
+            // パスワードを知る他人が本人の確認を止め続けられるため、本人に知らせる（B4）
+            securityNotifier.secondFactorLocked(userId, lockedUntil);
+        }
     }
 
     private Long currentUserId() {
@@ -178,11 +316,8 @@ public class SecuritySessionApiController {
         return userId;
     }
 
-    private void markVerified(HttpServletRequest request, Long userId) {
-        HttpSession session = request.getSession(true);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, userId);
-        session.removeAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE);
+    private static <T> ResponseEntity<ApiResult<T>> noStore(T data) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResult.success(data));
     }
 
     private String currentHash(HttpServletRequest request) {

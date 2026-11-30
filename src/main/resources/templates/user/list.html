@@ -184,6 +184,40 @@
         </div>
     </div>
 
+    <!-- 認証アプリの登録の解除（ENT-AUTH-D D4）。bootstrap・緊急の口座の session では使えないため導線を出さない -->
+    <div id="mfa-reset-available" hidden th:if="${session == null or (session.SES_BOOTSTRAP_SESSION == null and session.SES_BREAK_GLASS_INCIDENT_ID == null)}"></div>
+    <div class="modal fade" id="mfaResetModal" tabindex="-1" aria-hidden="true" aria-labelledby="mfaResetTitle">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content bg-card border-dark shadow-lg">
+                <div class="modal-header border-dark bg-dark">
+                    <h5 class="modal-title text-white fw-bold" id="mfaResetTitle"><i class="bi bi-shield-x me-2 text-warning"></i><th:block th:text="#{user.mfaReset.title}">認証アプリの登録の解除</th:block></h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <p class="small text-muted" th:text="#{user.mfaReset.description}">スマートフォンと回復コードの両方を失った利用者のために、認証アプリの登録を解除します。</p>
+                    <p class="mb-2"><span class="text-muted small" th:text="#{user.mfaReset.target}">対象の利用者</span>: <strong id="mfa-reset-target"></strong></p>
+                    <div id="mfa-reset-state" class="small mb-2" role="status"></div>
+                    <div id="mfa-reset-impact" class="alert alert-warning small d-none" role="status"></div>
+                    <form id="mfa-reset-form">
+                        <input type="hidden" id="mfa-reset-user-id">
+                        <div class="mb-3">
+                            <label for="mfa-reset-reason" class="form-label small"><th:block th:text="#{user.mfaReset.reason}">理由</th:block> <span class="text-danger">*</span></label>
+                            <textarea id="mfa-reset-reason" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2" maxlength="200" required></textarea>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="mfa-reset-confirm">
+                            <label class="form-check-label small" for="mfa-reset-confirm" th:text="#{user.mfaReset.confirm}">本人であることを確かめました</label>
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer border-dark bg-dark">
+                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-danger border-0 px-4" id="mfa-reset-submit" onclick="submitMfaReset()" disabled th:text="#{user.mfaReset.submit}">解除する</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- User Registration Modal -->
     <div class="modal fade" id="userModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">

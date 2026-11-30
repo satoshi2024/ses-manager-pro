@@ -63,6 +63,15 @@ public final class TotpUtil {
         return result.substring(0, 4) + "-" + result.substring(4);
     }
 
+    /** 80 bit の回復コード（Base32 の16文字を4文字ずつハイフンで区切る。0・1・8・9 を含まず読み間違えにくい）。 */
+    public static String randomRecoveryCode80() {
+        byte[] bytes = new byte[10];
+        RANDOM.nextBytes(bytes);
+        String encoded = encodeBase32(bytes);
+        return String.join("-", encoded.substring(0, 4), encoded.substring(4, 8), encoded.substring(8, 12),
+                encoded.substring(12, 16));
+    }
+
     private static String encodeBase32(byte[] bytes) {
         StringBuilder out = new StringBuilder((bytes.length * 8 + 4) / 5);
         int buffer = 0;

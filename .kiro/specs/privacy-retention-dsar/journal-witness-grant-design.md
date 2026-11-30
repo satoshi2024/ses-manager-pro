@@ -87,7 +87,7 @@ journal 設定があるときだけ実行する。1つでも不適合・照会�
 
 版番号は location ごとに独立だが、各 location に `MigrationScriptIntegrityTest` と同型の重複・空 script 検査を置く（`PrivacyJournalMigrationIntegrityTest`）。DDL lane（wave3 §2）の対象は `db/migration/**` であり、`db/privacy-journal/**` は NF07-A1J の batch が単独で持つ。deploy 手順は `.kiro/specs/production-launch/deploy-runbook.md` に別節として追加する（NF07-A1J の範囲）。
 
-Journal 用 Flyway job は application の job と混ぜない。application の job は `ProductionFlywayJobConfigurationTest` が locations をちょうど2つ（`classpath:db/migration` と prod 用 location）に固定し、`prod-migrate` profile だけが `flyway-prod.conf` を読むことを確かめているので、Journal には別の Maven profile（`privacy-journal-migrate`）と別の設定 file（`ops/flyway/flyway-privacy-journal.conf`）を用意する。設定は locations を `classpath:db/privacy-journal` だけ、履歴表を `flyway_schema_history_privacy_journal`、application の callback を持たない、接続情報・secret を file に書かない、とする。これを `PrivacyJournalFlywayJobConfigurationTest`（`ProductionFlywayJobConfigurationTest` と同型）で固定する。Witness（B2）も同じ形で別 profile・別 file にする。
+Journal 用 Flyway job は application の job と混ぜない。application の job は `ProductionFlywayJobConfigurationTest` が locations をちょうど2つ（`classpath:db/migration` と prod 用 location）に固定し、`prod-migrate` profile だけが `flyway-prod.conf` を読むことを確かめているので、Journal には別の Maven profile（`privacy-journal-migrate`）と別の設定 file（`ops/flyway/flyway-privacy-journal.conf`）を用意する。設定は locations を `classpath:db/privacy-journal` だけ、履歴表を `flyway_schema_history_privacy_journal`、application の callback を持たない（移行用の image の変更が途中の印があれば始めない callback だけを持つ）、接続情報・secret を file に書かない、とする。これを `PrivacyJournalFlywayJobConfigurationTest`（`ProductionFlywayJobConfigurationTest` と同型）で固定する。Witness（B2）も同じ形で別 profile・別 file にする。
 
 ### 2.6 secret と監視
 

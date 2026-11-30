@@ -60,6 +60,8 @@ class ActionPermissionResolverTest {
     void 管理者MfaResetは認証基盤の無判定pathに含めない() {
         assertEquals("mfa.reset",
                 ActionPermissionResolver.resolve("POST", "/api/security/mfa/123/reset"));
+        assertEquals("mfa.reset",
+                ActionPermissionResolver.resolve("GET", "/api/security/mfa/123/reset-impact"));
     }
 
     @Test
@@ -84,6 +86,15 @@ class ActionPermissionResolverTest {
                 "POST", "/api/security/mfa/123/reset"));
         assertFalse(ActionPermissionResolver.isAuthenticationInfrastructure(
                 "GET", "/api/security/future"));
+        // ENT-AUTH-D: 本人の安全の設定の画面・回復コードの作り直し・直前の確認（完全一致）
+        for (String[] own : new String[][]{{"GET", "/security/settings"}, {"POST", "/api/security/mfa/recovery-codes"},
+                {"POST", "/api/security/step-up"}}) {
+            assertTrue(ActionPermissionResolver.isAuthenticationInfrastructure(own[0], own[1]), own[1]);
+            assertFalse(ActionPermissionResolver.isAuthenticationInfrastructure(own[0], own[1] + "/x"), own[1]);
+            assertFalse(ActionPermissionResolver.isAuthenticationInfrastructure("PUT", own[1]), own[1]);
+        }
+        assertFalse(ActionPermissionResolver.isAuthenticationInfrastructure(
+                "GET", "/api/security/mfa/123/reset-impact"));
     }
 
     @Test

@@ -8,4 +8,10 @@ public record MfaSetupResponse(
         String secret,
         String otpauthUri,
         List<String> recoveryCodes) {
+
+    /** secret・URI・回復コードをlogや例外の文言に出さない。 */
+    @Override
+    public String toString() {
+        return "MfaSetupResponse[enabled=" + enabled + "]";
+    }
 }

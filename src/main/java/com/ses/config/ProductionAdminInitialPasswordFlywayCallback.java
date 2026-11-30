@@ -55,8 +55,8 @@ public class ProductionAdminInitialPasswordFlywayCallback implements Callback {
         validate(placeholders == null ? null : placeholders.get(PLACEHOLDER));
     }
 
-    /** 不正なら値を含まないmessageで失敗させる。 */
-    static void validate(String hash) {
+    /** 不正なら値を含まないmessageで失敗させる（移行用の image の {@code com.ses.migrator} も、DB へ接続する前に使う）。 */
+    public static void validate(String hash) {
         if (hash == null || hash.isBlank()) {
             throw new FlywayException("初期管理者パスワードhash（placeholder " + PLACEHOLDER
                     + "、環境変数 FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH）が未設定または空です。"

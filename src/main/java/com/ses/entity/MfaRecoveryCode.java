@@ -16,6 +16,8 @@ public class MfaRecoveryCode extends BaseEntity {
     private Long userId;
     private String codeHash;
     private String hashAlgorithm;
+    /** hash の鍵の version（V206。旧い形式の鍵なしの SHA-256 は null）。 */
+    private String hashKeyVersion;
     private LocalDateTime usedAt;
     private LocalDateTime revokedAt;
 }

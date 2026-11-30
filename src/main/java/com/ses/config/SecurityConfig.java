@@ -377,7 +377,8 @@ public class SecurityConfig {
                         "/api/documents/*/versions/*/download")
                 .hasAnyRole("管理者", "営業", "HR", "マネージャー", "要員")
                 // MFA/session管理は認証後の共通セキュリティ経路（管理者resetはmethod securityで制限）
-                .requestMatchers("/mfa/**", "/api/security/**").authenticated()
+                // /security/settings（自分の安全の設定）は、認証アプリを使える主体だけに開く（SecuritySettingsPageController が判定する）
+                .requestMatchers("/mfa/**", "/security/settings", "/api/security/**").authenticated()
                 // それ以外のリクエストは要員以外のロール（管理者、営業、HR、マネージャー）のみ許可する
                 .anyRequest().hasAnyRole("管理者", "営業", "HR", "マネージャー")
             )

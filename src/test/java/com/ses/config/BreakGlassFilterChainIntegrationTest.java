@@ -63,10 +63,14 @@ class BreakGlassFilterChainIntegrationTest {
         when(mfaService.isConfigured(1L)).thenReturn(true);
         MockHttpSession session = boundSession();
         session.setAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE, Boolean.TRUE);
+        session.setAttribute(com.ses.service.security.SecondFactorPending.SESSION_ATTRIBUTE,
+                new com.ses.service.security.SecondFactorPending(1L, java.time.Instant.now().plusSeconds(600)));
 
         mockMvc.perform(get("/mfa/challenge").session(session).with(breakGlassAuthentication()))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("/js/common.js")))
+                // 第二要素の画面は layout/base を使わない独立の layout（ENT-AUTH-D D1）。通知などの背後の要求を出さない
+                .andExpect(content().string(containsString("/js/modules/mfa.js")))
+                .andExpect(content().string(not(containsString("/js/common.js"))))
                 .andExpect(content().string(not(containsString("id=\"notification-list\""))));
 
         mockMvc.perform(get("/css/common.css").session(session).with(breakGlassAuthentication()))
@@ -75,7 +79,7 @@ class BreakGlassFilterChainIntegrationTest {
         mockMvc.perform(get("/api/security/mfa/status").session(session).with(breakGlassAuthentication()))
                 .andExpect(status().isOk());
 
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
+        markSecondFactorCompleted(session);
         mockMvc.perform(get("/dashboard").session(session).with(breakGlassAuthentication()))
                 .andExpect(status().isOk())
                 .andExpect(content().string(not(containsString("id=\"notification-list\""))));
@@ -109,7 +113,7 @@ class BreakGlassFilterChainIntegrationTest {
         when(persistentSessionService.validateAndTouch(any(), any())).thenReturn(true);
 
         MockHttpSession session = boundSession();
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
+        markSecondFactorCompleted(session);
 
         // engineer/list 画面到達は許可される
         mockMvc.perform(get("/engineer/list").session(session).with(breakGlassAuthentication()))
@@ -140,7 +144,7 @@ class BreakGlassFilterChainIntegrationTest {
         when(persistentSessionService.validateAndTouch(any(), any())).thenReturn(true);
 
         MockHttpSession session = boundSession();
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
+        markSecondFactorCompleted(session);
 
         mockMvc.perform(get("/contract/list").session(session).with(breakGlassAuthentication()))
                 .andExpect(status().isOk());
@@ -160,7 +164,7 @@ class BreakGlassFilterChainIntegrationTest {
         when(persistentSessionService.validateAndTouch(any(), any())).thenReturn(true);
 
         MockHttpSession session = boundSession();
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
+        markSecondFactorCompleted(session);
 
         mockMvc.perform(get("/project/list").session(session).with(breakGlassAuthentication()))
                 .andExpect(status().isOk());
@@ -210,7 +214,7 @@ class BreakGlassFilterChainIntegrationTest {
         when(persistentSessionService.validateAndTouch(any(), any())).thenReturn(true);
 
         MockHttpSession required = boundSession();
-        required.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
+        markSecondFactorCompleted(required);
         required.setAttribute(PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE, Boolean.TRUE);
         mockMvc.perform(get("/password/change").session(required).with(breakGlassAuthentication()))
                 .andExpect(status().isOk())
@@ -220,12 +224,19 @@ class BreakGlassFilterChainIntegrationTest {
                 .andExpect(status().is3xxRedirection());
 
         MockHttpSession notRequired = boundSession();
-        notRequired.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
+        markSecondFactorCompleted(notRequired);
         mockMvc.perform(get("/password/change").session(notRequired).with(breakGlassAuthentication()))
                 .andExpect(status().isForbidden())
                 .andExpect(header().string("X-SES-Error-Code", "BREAK_GLASS_SCOPE_VIOLATION"));
 
         verify(persistentSessionService, never()).revokeCurrent(any(), any(), any());
+    }
+
+    /** 本人が第二要素を確かめた状態にする（{@code SecondFactorLoginService} が置く証拠と同じ値）。 */
+    private static void markSecondFactorCompleted(MockHttpSession session) {
+        session.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(1L, "default",
+                        com.ses.service.security.MfaEvidenceMethod.TOTP, java.time.Instant.now()));
     }
 
     private MockHttpSession boundSession() {

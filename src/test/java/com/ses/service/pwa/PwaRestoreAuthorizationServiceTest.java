@@ -105,6 +105,32 @@ class PwaRestoreAuthorizationServiceTest {
                 .hasMessage("error.pwa.restore.rejected");
     }
 
+    /**
+     * ENT-AUTH-D A5: 第二要素の検証の後に session ID を替えると、前の ID で発行した復元の proof は使えず（取り直せる）、破棄の記録は
+     * 替えた後の ID で残る。
+     */
+    @Test
+    void session_IDを替えた後は前のproofを拒否し取り直せて破棄は替えた後のIDで記録する() {
+        PwaRestoreReauthenticateRequest reauth = reauth(nonce(1), "scope-v2");
+        var before = service.reauthenticate(reauth, session, authentication);
+        String previousId = session.getId();
+        session.changeSessionId();
+
+        assertThatThrownBy(() -> service.confirm(confirm(before.proof(), reauth.getDocumentNonce(), "scope-v2"), session,
+                authentication)).hasMessage("error.pwa.restore.rejected");
+        PwaRestoreReauthenticateRequest again = reauth(nonce(2), "scope-v2");
+        var after = service.reauthenticate(again, session, authentication);
+        assertThat(service.confirm(confirm(after.proof(), again.getDocumentNonce(), "scope-v2"), session, authentication)
+                .userScope()).isEqualTo("scope-v2");
+
+        String currentId = session.getId();
+        new PwaRestoreSessionListener(registry).sessionDestroyed(new HttpSessionEvent(session));
+        assertThat(registry.isDestroyed(currentId)).isTrue();
+        assertThat(registry.isDestroyed(previousId)).as("前の ID の session は存在しない").isFalse();
+        assertThatThrownBy(() -> service.reauthenticate(reauth(nonce(3), "scope-v2"), session, authentication))
+                .hasMessage("error.pwa.restore.rejected");
+    }
+
     @Test
     void 正しいpasswordでも失効scope拒否し失敗加算はwrongPasswordだけ() {
         when(userContextService.assertRestoreScope("legacy-scope", "tenant-a", 7L, 9L, 44L,

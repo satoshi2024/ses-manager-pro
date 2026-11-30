@@ -177,6 +177,7 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
             errors.add("永続session（PERSISTENT_SESSION_ENABLED）を無効にしないでください");
         }
         validateMfaKeyring(errors);
+        validateMfaRanges(errors);
         validateSecret(errors, sessionProperties.getHashKey(), DEFAULT_SESSION_KEY, "session hash key");
         validateAiApiUrl(errors);
         if (!errors.isEmpty()) {
@@ -367,6 +368,27 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
                     errors.add("MFA keyringの各versionは32文字以上の鍵が必要です");
                 }
             });
+        }
+    }
+
+    /**
+     * MFAの値の範囲（ENT-AUTH-D2 B8）。値の誤り（桁数0・無限に近い許容・回数の上限なし）で第二要素が形だけにならないよう、起動を拒否する。
+     * 桁数は、画面と認証アプリの前提の6だけを認める。
+     */
+    private void validateMfaRanges(List<String> errors) {
+        requireRange(errors, "MFA_DIGITS", mfaProperties.getDigits(), 6, 6);
+        requireRange(errors, "MFA_PERIOD_SECONDS", mfaProperties.getPeriodSeconds(), 30, 60);
+        requireRange(errors, "MFA_CLOCK_SKEW_STEPS", mfaProperties.getClockSkewSteps(), 0, 1);
+        requireRange(errors, "MFA_RECOVERY_CODE_COUNT", mfaProperties.getRecoveryCodeCount(), 5, 20);
+        requireRange(errors, "app.security.mfa.max-attempts", mfaProperties.getMaxAttempts(), 1, 10);
+        requireRange(errors, "app.security.mfa.attempt-window-seconds", mfaProperties.getAttemptWindowSeconds(), 60, 3600);
+        requireRange(errors, "app.security.mfa.lock-seconds", mfaProperties.getLockSeconds(), 300, 86400);
+    }
+
+    private static void requireRange(List<String> errors, String name, int value, int minimum, int maximum) {
+        if (value < minimum || value > maximum) {
+            errors.add("MFAの設定 " + name + " は " + (minimum == maximum ? String.valueOf(minimum)
+                    : minimum + "〜" + maximum) + " にしてください");
         }
     }
 

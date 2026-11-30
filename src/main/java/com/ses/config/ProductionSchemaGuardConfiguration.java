@@ -29,12 +29,13 @@ public class ProductionSchemaGuardConfiguration {
     /** Spring Bootの既定と同じ（未設定時）。prodは application-prod.yml で db/migration-prod を加える。 */
     private static final List<String> DEFAULT_LOCATIONS = List.of("classpath:db/migration");
 
+    /** 文言は企業の IT が読む。移行用の image（com.ses.migrator）を指し、repository の中の手順（runbook・Maven の job）は書かない。 */
     @Bean
     public FlywayMigrationStrategy productionStartupMigrationRefusal() {
         return flyway -> {
             throw new IllegalStateException("[schema guard] prodではアプリ起動時のFlyway migrateを禁止しています"
-                    + "（spring.flyway.enabled=false のまま起動し、migrationは専用Flyway job "
-                    + "mvn -Pprod-migrate で実行してください）。migrationは1件も実行していません");
+                    + "（spring.flyway.enabled=false のまま起動し、DBの作成・更新は移行用のimageの migrate で"
+                    + "実行してください）。migrationは1件も実行していません");
         };
     }
 

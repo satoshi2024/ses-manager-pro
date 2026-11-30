@@ -132,6 +132,111 @@ class PersistentSessionServiceImplTest {
         verify(userSessionMapper).insert(any(UserSession.class));
     }
 
+    /** ENT-AUTH-D A4: 第一要素だけの login は、期限の短い「第二要素の前」の行にし、同時 session の上限に数えず、誰も押し出さない。 */
+    @Test
+    void 第二要素の前のloginは期限付きの行にし既存のsessionを押し出さない() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        Instant deadline = Instant.parse("2026-01-01T00:10:00Z");
+        when(userSessionMapper.selectBySessionHash(anyString(), anyString())).thenReturn(null);
+
+        // 行の種類は引数だけで決める。session の印（並んだ別の確認が消しうる）は読まない
+        service.register(request, authentication, new SecondFactorPending(7L, deadline));
+
+        ArgumentCaptor<UserSession> captor = ArgumentCaptor.forClass(UserSession.class);
+        verify(userSessionMapper).insert(captor.capture());
+        LocalDateTime expected = LocalDateTime.of(2026, 1, 1, 0, 10);
+        assertEquals(1, captor.getValue().getSecondFactorPending());
+        assertEquals(expected, captor.getValue().getExpiresAt());
+        assertEquals(expected, captor.getValue().getIdleExpiresAt());
+        verify(userSessionMapper, never()).selectActiveByUser(anyString(), any(), any());
+        verify(userSessionMapper, never()).revoke(any(), any(), anyString());
+        assertTrue(Boolean.TRUE.equals(request.getSession().getAttribute(PersistentSessionService.TRACKED_ATTRIBUTE)));
+
+        assertThrows(IllegalArgumentException.class, () -> service.register(new MockHttpServletRequest(), authentication, null));
+        assertThrows(com.ses.common.exception.BusinessException.class, () -> service.register(new MockHttpServletRequest(),
+                authentication, new SecondFactorPending(8L, deadline)));
+
+        // 対照: 第二要素が必須でない login は、session に誰かの印が残っていても、従来どおり上限に数える通常の行
+        MockHttpServletRequest ordinary = new MockHttpServletRequest();
+        ordinary.getSession(true).setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, new SecondFactorPending(7L, deadline));
+        when(userSessionMapper.selectActiveByUser(anyString(), eq(7L), any())).thenReturn(List.of());
+        service.register(ordinary, authentication);
+        verify(userSessionMapper, org.mockito.Mockito.times(2)).insert(captor.capture());
+        assertEquals(0, captor.getValue().getSecondFactorPending());
+        assertEquals(LocalDateTime.of(2026, 1, 1, 12, 0), captor.getValue().getExpiresAt());
+    }
+
+    @Test
+    void 第二要素が済んだ時に初めて上限に数え通常の有効期間にする() {
+        UserSession pending = new UserSession();
+        pending.setId(50L);
+        pending.setUserId(7L);
+        pending.setSecondFactorPending(1);
+        UserSession newer = new UserSession();
+        newer.setId(41L);
+        UserSession older = new UserSession();
+        older.setId(40L);
+        when(userSessionMapper.selectBySessionHash("tenant-a", "first-factor-hash")).thenReturn(pending);
+        when(userSessionMapper.selectActiveByUser(eq("tenant-a"), eq(7L), any())).thenReturn(List.of(newer, older));
+        LocalDateTime now = LocalDateTime.of(2026, 1, 1, 0, 0);
+        when(userSessionMapper.completeSecondFactor(50L, 7L, now, now.plusMinutes(30), now.plusHours(12)))
+                .thenReturn(1).thenReturn(0);
+
+        service.completeSecondFactor(authentication, "first-factor-hash");
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(sysUserMapper, userSessionMapper);
+        order.verify(sysUserMapper).selectByIdForUpdate(7L);
+        order.verify(userSessionMapper).revoke(40L, now, "MAX_CONCURRENT");
+        order.verify(userSessionMapper).completeSecondFactor(50L, 7L, now, now.plusMinutes(30), now.plusHours(12));
+
+        // 並んだ別の確認が先に済ませた行は、失効とは区別する（呼出元は session を壊さない）。失効していれば区別しない
+        pending.setSecondFactorPending(0);
+        assertThrows(SecondFactorAlreadyCompletedException.class,
+                () -> service.completeSecondFactor(authentication, "first-factor-hash"));
+        pending.setRevokedAt(now);
+        StaleLoginCredentialException revoked = assertThrows(StaleLoginCredentialException.class,
+                () -> service.completeSecondFactor(authentication, "first-factor-hash"));
+        assertEquals(StaleLoginCredentialException.class, revoked.getClass());
+    }
+
+    /** 置き換わった login の行だけを、本人のものなら失効させる（session の handle は読み直さない）。 */
+    @Test
+    void 指定のhandleの本人の行だけを失効させる() {
+        UserSession row = new UserSession();
+        row.setId(50L);
+        row.setUserId(7L);
+        when(userSessionMapper.selectBySessionHash("tenant-a", "first-factor-hash")).thenReturn(row);
+        service.revokeLogin(authentication, "first-factor-hash", "SECOND_FACTOR_SUPERSEDED");
+        verify(userSessionMapper).revoke(50L, LocalDateTime.of(2026, 1, 1, 0, 0), "SECOND_FACTOR_SUPERSEDED");
+
+        row.setUserId(8L);
+        service.revokeLogin(authentication, "first-factor-hash", "SECOND_FACTOR_SUPERSEDED");
+        service.revokeLogin(authentication, null, "SECOND_FACTOR_SUPERSEDED");
+        verify(userSessionMapper, org.mockito.Mockito.times(1)).revoke(any(), any(), anyString());
+    }
+
+    @Test
+    void 第二要素の完了は失効した行_別人の行_無効な利用者_追跡の無いsessionでは成立しない() {
+        UserSession row = new UserSession();
+        row.setId(50L);
+        row.setUserId(7L);
+        when(userSessionMapper.selectBySessionHash("tenant-a", "first-factor-hash")).thenReturn(row);
+        when(userSessionMapper.selectActiveByUser(eq("tenant-a"), eq(7L), any())).thenReturn(List.of());
+        // 失効・期限切れ・既に済んだ行は CAS が 0 行
+        assertThrows(StaleLoginCredentialException.class, () -> service.completeSecondFactor(authentication, "first-factor-hash"));
+        row.setUserId(8L);
+        assertThrows(StaleLoginCredentialException.class, () -> service.completeSecondFactor(authentication, "first-factor-hash"));
+        row.setUserId(7L);
+        SysUser disabled = new SysUser();
+        disabled.setId(7L);
+        disabled.setStatus(0);
+        when(sysUserMapper.selectByIdForUpdate(7L)).thenReturn(disabled);
+        assertThrows(StaleLoginCredentialException.class, () -> service.completeSecondFactor(authentication, "first-factor-hash"));
+        assertThrows(StaleLoginCredentialException.class,
+                () -> service.completeSecondFactor(authentication, null));
+        verify(userSessionMapper, org.mockito.Mockito.times(1)).completeSecondFactor(any(), any(), any(), any(), any());
+    }
+
     @Test
     void 永続sessionが期限切れならfailClosedする() {
         MockHttpServletRequest request = new MockHttpServletRequest();
