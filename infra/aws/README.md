@@ -346,23 +346,30 @@ proxy を使えるのは ClamAV の署名の取得だけです。
 ### 自動で作られた値が変わってしまった時（前の値に戻す）
 
 自動で作る規則（長さなど）を変えて更新すると、値が作り直されます。3.1 の stack policy を貼ってあれば拒まれますが、貼り忘れや画面の操作で
-変わった時は、**前の値が 1 つだけ** Secrets Manager に残っています（AWSPREVIOUS）。もう一度変わると前の値も失われるので、他の操作をする前に戻します。
+変わることがあります。**最初の値を確かめられるまで、どの更新も（取消しも）しないでください**。値が変わるたびに、前の値が 1 つずつ奥へ押しやられます。
 
 1. app を止めます（7.3 の「緊急に止める」）。
-2. 版の一覧を見て、AWSCURRENT（今の値）と AWSPREVIOUS（前の値）の版の ID を控えます。
+2. 全ての版を、作られた日時の順に見ます。label（AWSCURRENT・AWSPREVIOUS）の付いていない版も出るように、`--include-deprecated` を必ず付けます。
 
    ```bash
-   aws secretsmanager describe-secret --secret-id <10-data の名前>/app/<名前> --query VersionIdsToStages
+   aws secretsmanager list-secret-version-ids --include-deprecated --secret-id <10-data の名前>/app/<名前> \
+     --query 'sort_by(Versions,&CreatedDate)[].[CreatedDate,VersionId,VersionStages]' --output text
    ```
 
-3. 前の値の版を、今の値に戻します。
+   **元の値は、10-data を作った日時の版です。AWSPREVIOUS とは限りません**（更新が失敗して取り消された時は、取消しでもう一度値が作られ、元の値には
+   label が付いていません）。label の無い版は、作られて 24 時間の間と、版が 100 個を超えない間は残ります。見つからなければ、何も変えずに製品の
+   提供元へ連絡します。
+3. 元の値の版を、今の値に戻します。
 
    ```bash
    aws secretsmanager update-secret-version-stage --secret-id <10-data の名前>/app/<名前> --version-stage AWSCURRENT \
-     --move-to-version-id <前の値の版の ID> --remove-from-version-id <今の値の版の ID>
+     --move-to-version-id <元の値の版の ID> --remove-from-version-id <今 AWSCURRENT の版の ID>
    ```
 
-4. もう一度 2 を実行して入れ替わったことを確かめ、app を起動します。DB の利用者の password（`db-app`・`db-migrator`）も同じ方法で戻します。
+4. もう一度 2 を実行して、元の値の版に AWSCURRENT が付いたことを確かめます。DB の利用者の password（`db-app`・`db-migrator`）も同じ方法で戻します。
+5. **まだ終わりではありません。** stack が覚えている規則は誤ったままなので、**template を正しい物へ戻す更新でも、もう一度値が変わります**。製品の
+   提供元に連絡し、正しい template への更新の **直後に** 同じ手順（2〜4）で元の値へ戻します。app を起動するのは、その後です。
+6. 3.1 の stack policy を貼り直します（7.5）。
 
 ## 6. 変えると作り直しになる物
 
