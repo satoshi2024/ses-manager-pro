@@ -210,6 +210,39 @@ class FeatureEnablementConcurrencyMySqlTest {
         assertThat(fixture.state(Feature.NF10)).isEqualTo("MANUALLY_CLOSED");
     }
 
+    /**
+     * ENT-FE-C4（c1 P3-16・c12b P3-12）: 同じ開放単位を開く操作 × 開く前の判定による自動閉鎖。世代の行で直列になり、自動閉鎖が後なら閉じる側に
+     * 倒れる（開いたままの取りこぼしも、閉じた後の二重の遷移も無い）。自動閉鎖が先なら何も変えず、確かめた版のまま開く。
+     */
+    @Test
+    void 同じ開放単位を開く操作と古い判定の自動閉鎖の並行は直列になり後の操作の状態に落ち着く() throws Exception {
+        FeatureEnablementActor opener = fixture.admin();
+        FeatureEnablementActor closer = fixture.admin();
+        for (int round = 0; round < 10; round++) {
+            ensureClosed(Feature.NF10, closer);
+            FeatureEnablementOpenCommand command = FeatureEnablementOpening.command(previews.preview(Feature.NF10, opener));
+            int version = fixture.stateVersion(Feature.NF10);
+            long openedBefore = openedEvents(Feature.NF10);
+
+            List<Object> outcomes = race(
+                    () -> service.open(Feature.NF10, command, opener),
+                    () -> service.autoClose(Feature.NF10, "TEST_STALE_JUDGEMENT", false));
+
+            assertNoLockFailure(outcomes);
+            assertThat(((FeatureEnablementOpenResult) outcomes.get(0)).opened()).as("round %d", round).isTrue();
+            assertThat(openedEvents(Feature.NF10)).isEqualTo(openedBefore + 1);
+            if (Boolean.TRUE.equals(outcomes.get(1))) {
+                assertThat(fixture.state(Feature.NF10)).isEqualTo("AUTO_CLOSED");
+                assertThat(fixture.closedReason(Feature.NF10)).isEqualTo("TEST_STALE_JUDGEMENT");
+                assertThat(fixture.stateVersion(Feature.NF10)).isEqualTo(version + 2);
+            } else {
+                assertThat(outcomes.get(1)).isEqualTo(Boolean.FALSE);
+                assertThat(fixture.state(Feature.NF10)).isEqualTo("OPEN");
+                assertThat(fixture.stateVersion(Feature.NF10)).isEqualTo(version + 1);
+            }
+        }
+    }
+
     @Test
     void 開く操作と閉鎖と自動閉鎖と評価の記録を混ぜた並行でdeadlockもlock待ちのtimeoutも起きない() throws Exception {
         FeatureEnablementActor opener = fixture.admin();

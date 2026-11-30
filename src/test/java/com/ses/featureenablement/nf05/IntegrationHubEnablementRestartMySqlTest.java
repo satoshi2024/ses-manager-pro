@@ -270,6 +270,54 @@ class IntegrationHubEnablementRestartMySqlTest {
         assertThat(state()).isEqualTo("AUTO_CLOSED");
     }
 
+    /**
+     * ENT-FE-C4（c12b P3-5・P3-12）: 起動の前の読取りでは開き、起動の境界の検査の安全網が「評価できない」（truststore の file の一時の失敗）
+     * だけで閉じた起動。状態は OPEN のまま履歴 BOOT_UNVERIFIABLE だけを残すが、barrier は OFF の起動として共用の行を OFF に書く。そのため
+     * 次の起動は隔離を経て、その間に積まれた未送信の配信は DLQ になる（元に戻すには ops の手順の bulk replay が要る）。
+     */
+    @Test
+    void 安全網が評価できないだけで閉じた起動は状態を変えずbarrierをOFFにし次の起動で未送信を隔離する() {
+        FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
+        reset();
+        restart();
+        approvePendingRestart(fixture);
+        assertThat(restart().barrier().isReady()).isTrue();
+        assertThat(barrierRow()).startsWith("v1|ON|0|");
+        long unsent = insertPendingDelivery();
+        long unverifiable = events("BOOT_UNVERIFIABLE");
+        long closed = events("AUTO_CLOSED");
+
+        Process safetyNet = restart(Nf05EnablementFixtures.BOUND_TENANT, false, Map.of(), properties -> {
+            // 起動の境界の検査（@PostConstruct。prod の DB の源）が、違反のある方向を閉じて code を残した後と同じ状態
+            properties.getExternalTransport().setEnabled(false);
+            org.springframework.test.util.ReflectionTestUtils.setField(properties, "outboundBootClosure",
+                    "nf05.outbound.truststore.unreadable");
+        });
+
+        assertThat(safetyNet.values().get("app.feature-enablement.nf05-boot.outbound.result")).isEqualTo("OPENED");
+        assertThat(safetyNet.recordedSummary()).contains("NF05_OUTBOUND=OPENED->UNVERIFIABLE:");
+        assertThat(state()).as("評価できないだけでは状態を変えない").isEqualTo("OPEN");
+        assertThat(events("BOOT_UNVERIFIABLE")).isEqualTo(unverifiable + 1);
+        assertThat(events("AUTO_CLOSED")).isEqualTo(closed);
+        assertThat(safetyNet.barrier().isReady()).isFalse();
+        assertThat(barrierRow()).as("この起動は OFF の起動として行を書く").startsWith("v1|OFF|0|");
+        assertThat(deliveryStatus(unsent)).as("この起動の間は隔離しない").startsWith("PENDING");
+
+        Process next = restart();
+        assertThat(next.values().get("app.feature-enablement.nf05-boot.outbound.result")).isEqualTo("OPENED");
+        for (int i = 0; i < 5 && !next.barrier().isReady(); i++) {
+            next.barrier().continueRecovery();
+        }
+        assertThat(next.barrier().isReady()).isTrue();
+        assertThat(state()).isEqualTo("OPEN");
+        assertThat(deliveryStatus(unsent)).as("次の起動は隔離を経る").isEqualTo("DLQ:STARTUP_REVALIDATION_REQUIRED");
+    }
+
+    private String deliveryStatus(long id) {
+        return jdbc.queryForObject("SELECT CONCAT(status, ':', COALESCE(last_error_code, '')) FROM t_api_delivery WHERE id = ?",
+                String.class, id);
+    }
+
     @Test
     void continueRecoveryと閉鎖の並行でdeadlockしない() throws Exception {
         FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
@@ -424,6 +472,12 @@ class IntegrationHubEnablementRestartMySqlTest {
     }
 
     private Process restart(String boundTenantId, boolean prodProfile, Map<String, String> changed) {
+        return restart(boundTenantId, prodProfile, changed, properties -> { });
+    }
+
+    /** @param boundary 起動の境界の検査の結果（起動の前の読取りの後・barrier の起動の前に、設定へ行う変更） */
+    private Process restart(String boundTenantId, boolean prodProfile, Map<String, String> changed,
+                            java.util.function.Consumer<IntegrationHubExternalApiProperties> boundary) {
         MockEnvironment environment = Nf05EnablementFixtures.environment(Path.of(TRUSTSTORE));
         if (prodProfile) {
             environment.setActiveProfiles("prod");
@@ -455,6 +509,7 @@ class IntegrationHubEnablementRestartMySqlTest {
                 environment.getPropertySources().get(IntegrationHubEnablementBootResolver.PROPERTY_SOURCE))).getSource();
         IntegrationHubExternalApiProperties properties = Binder.get(environment)
                 .bind("integration.hub", Bindable.of(IntegrationHubExternalApiProperties.class)).get();
+        boundary.accept(properties);
         DatabaseFeatureEnablementStateSource stateSource = new DatabaseFeatureEnablementStateSource(holder, overlay,
                 featureProperties, Clock.systemUTC());
         FeatureSwitches switches = new FeatureSwitches(stateSource);

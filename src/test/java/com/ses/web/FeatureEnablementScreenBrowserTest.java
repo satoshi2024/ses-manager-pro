@@ -55,6 +55,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>個人情報の機能の設定と履歴は、個人情報の管理者でなければ値と理由を出さず、変える button も出さない（ENT-FE-C3）</li>
  *   <li>個人情報の機能の開く確認画面は、条件・設定の値・今の状態を業務の言葉で出し、条件が足りなければ開かせない（ENT-FE-C3b）</li>
  *   <li>足りない条件の案内は、直す画面の名前とシステムの管理担当に伝える番号を出す。開いた・閉じた・設定を変えた理由は履歴に残る（ENT-FE-C1b）</li>
+ *   <li>外部システムとの接続の開く確認画面は、接続の内容を項目ごとに出し、内容を確かめた印が無ければ送らない。確かめた内容は履歴に出る
+ *       （ENT-FE-C4。c12b P3-12）</li>
  *   <li>375px 幅での開く dialog（理由・確認の印・確定の button が幅に収まり、理由が無ければ送らない。ENT-FE-C1b の P3-16）</li>
  *   <li>375px 幅（スマートフォン相当）での履歴タブ {@code #searchForm} の折りたたみ（{@code SES.filterPanel}）と横はみ出し 0・console error 0</li>
  * </ul>
@@ -493,6 +495,101 @@ class FeatureEnablementScreenBrowserTest {
         } finally {
             deleteRecursively(profile);
         }
+    }
+
+    /**
+     * ENT-FE-C4（c12b P3-12）: 外部システムとの接続（送信）の開く確認画面と履歴。条件の成否（鍵・法人・送信の停止の記録）は本 test の対象外の
+     * ため、内容の確認と開く操作の応答だけを差し替える（一覧・履歴は本物の API。履歴の行は DB に入れる）。
+     */
+    @Test
+    @DisplayName("ENT-FE-C4: 外部システムとの接続の確認画面は接続の内容を出し、内容を確かめた印が無ければ送らず、確かめた内容は履歴に出る")
+    void connectionOpenDialogShowsConfigurationAndHistory() throws Exception {
+        Path chrome = CdpBrowser.chromeExecutable();
+        assertNotNull(chrome, "Chrome実行ファイルが見つかりません");
+        String baseUrl = "http://localhost:" + port;
+        Path evidenceDir = Path.of("target", "browser-m-evidence", "feature-enablement");
+        Files.createDirectories(evidenceDir);
+        ObjectNode summary = MAPPER.createObjectNode();
+        Long adminA = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class, ADMIN_A);
+        for (int part = 1; part <= 2; part++) {
+            jdbc.update("INSERT INTO t_feature_enablement_event (tenant_id, subject_type, subject_key, subject_id, event_type, "
+                    + "condition_summary, actor_type, actor_user_id, generation, occurred_at) VALUES ('default', 'FEATURE', "
+                    + "'NF05_OUTBOUND', 1, 'OPENED_CONFIGURATION', ?, 'USER', ?, 1, TIMESTAMP '2026-11-20 10:00:00')",
+                    "{\"part\":" + part + ",\"parts\":2,\"items\":" + (part == 1
+                            ? "{\"sendMode\":[\"HTTPS\"],\"destinations\":[\"hooks.partner-a.example:443\"]}"
+                            : "{\"destinations\":[\"hooks.partner-b.example:443\"],\"batchSize\":[\"32\"]}") + "}", adminA);
+        }
+        String preview = "{\"allowed\":true,\"openable\":true,\"restartRequired\":true,\"version\":-1,"
+                + "\"operationFingerprint\":\"f\",\"evaluation\":{\"checks\":[]},\"children\":[],\"settings\":[],"
+                + "\"information\":[],\"subgates\":[],\"configurationRequired\":true,\"reference\":null,\"configuration\":["
+                + "{\"key\":\"environmentId\",\"values\":[\"partner-env-1\"]},{\"key\":\"sendMode\",\"values\":[\"HTTPS\"]},"
+                + "{\"key\":\"destinations\",\"values\":[\"hooks.partner-a.example:443\",\"hooks.partner-b.example:443\"]},"
+                + "{\"key\":\"certificateDigest\",\"values\":[\"" + "a".repeat(64) + "\"]},"
+                + "{\"key\":\"trustedProxies\",\"values\":[]}]}";
+        Path profile = Files.createTempDirectory("chrome-profile-fe-connection-");
+        try (CdpBrowser browser = CdpBrowser.launch(chrome, profile, 1440, 900)) {
+            login(browser, baseUrl, ADMIN_A, PASSWORD_A, "connection");
+            browser.navigate(baseUrl + "/feature-enablement");
+            assertTrue(browser.waitForStrict("document.readyState === 'complete'"
+                            + " && document.querySelectorAll('#featureEnablementUnits tr').length === 13",
+                    Duration.ofSeconds(30)), "[connection] 一覧が読み込まれる");
+            browser.evaluateStrict("(function(){window.__feOpenBody=null;var real=$.ajax;"
+                    + "$.ajax=function(o){var url=o&&o.url?String(o.url):'';"
+                    + "if(url.endsWith('/units/NF05_OUTBOUND/open-preview')){"
+                    + "return $.Deferred().resolve({code:200,data:" + preview + "}).promise();}"
+                    + "if(url.endsWith('/units/NF05_OUTBOUND/open')){window.__feOpenBody=o.data;"
+                    + "return $.Deferred().resolve({code:200,data:{state:'OPEN_PENDING_RESTART',version:0}}).promise();}"
+                    + "return real.apply($,arguments);};return true;})()");
+
+            browser.setDeviceMetrics(375, 812, true, 2.0);
+            clickAction(browser, "featureEnablementUnits", "open", "NF05_OUTBOUND");
+            assertTrue(browser.waitForStrict(popupWith("popup.querySelector('#feOpenConfigurationAck') !== null"
+                            + " && popup.querySelector('[data-fe-configuration]') !== null"), Duration.ofSeconds(20)),
+                    "[connection] 確認画面に接続の内容と確かめた印が出る");
+            for (String expected : new String[]{"この環境の識別名", "partner-env-1", "送信先（ホスト名とポート番号）",
+                    "hooks.partner-a.example:443", "hooks.partner-b.example:443", "証明書の保管庫の要約（SHA-256）", "（なし）"}) {
+                assertTrue(browser.evaluateStrict("document.querySelector('.swal2-popup [data-fe-configuration]').textContent"
+                        + ".indexOf('" + expected + "') !== -1").asBoolean(false), "[connection] 接続の内容: " + expected);
+            }
+            assertEquals("", browser.evaluateStrict("(function(){var popup=document.querySelector('.swal2-popup');"
+                    + "return popup.scrollWidth>popup.clientWidth+1?'popup':'';})()").asText("?"),
+                    "[connection] 375px でも確認画面が幅に収まる（長い要約は折り返す）");
+            assertPopupBusinessWords(browser, "接続の確認画面");
+            Files.write(evidenceDir.resolve("11-connection-open-375.png"), browser.screenshot());
+            browser.setDeviceMetrics(1440, 900, false, 1.0);
+
+            browser.evaluateStrict("document.getElementById('feOpenReason').value='ブラウザ試験での接続の開放';"
+                    + "document.getElementById('feOpenAck').click();"
+                    + "document.querySelector('.swal2-popup .swal2-confirm').click(); true");
+            assertTrue(browser.waitForStrict(validationMessageShown(), Duration.ofSeconds(10)),
+                    "[connection] 内容を確かめた印が無ければ送らない");
+            assertTrue(browser.evaluateStrict("window.__feOpenBody === null").asBoolean(false), "[connection] まだ送っていない");
+            browser.evaluateStrict("document.getElementById('feOpenConfigurationAck').click();"
+                    + "document.querySelector('.swal2-popup .swal2-confirm').click(); true");
+            assertTrue(browser.waitForStrict("window.__feOpenBody !== null", Duration.ofSeconds(10)), "[connection] 送る");
+            JsonNode body = MAPPER.readTree(browser.evaluateStrict("window.__feOpenBody").asText());
+            assertTrue(body.path("acknowledged").asBoolean(false) && body.path("configurationAcknowledged").asBoolean(false),
+                    "[connection] 2つの印を送る: " + body);
+            assertTrue(browser.waitForStrict(popupWith("popup.classList.contains('swal2-icon-success')"
+                    + " && popup.textContent.indexOf('再起動') !== -1"), Duration.ofSeconds(20)),
+                    "[connection] 次の再起動で使えるようになることを知らせる");
+            browser.evaluateStrict("document.querySelector('.swal2-popup .swal2-confirm').click(); true");
+            waitPopupClosed(browser, "connection 完了の知らせを閉じる");
+
+            browser.evaluateStrict("document.getElementById('fe-events-tab').click();"
+                    + "document.getElementById('featureEnablementReload').click(); true");
+            assertTrue(browser.waitForStrict("(function(){var text=document.getElementById('featureEnablementEvents').textContent;"
+                    + "return ['hooks.partner-a.example:443','hooks.partner-b.example:443','送信先（ホスト名とポート番号）',"
+                    + "'一度に送る件数'].every(function(s){return text.indexOf(s)!==-1;});})()", Duration.ofSeconds(20)),
+                    "[connection] 確かめた接続の内容が、分けた行の両方で履歴に出る");
+            assertBusinessWords(browser, "featureEnablementEvents", "connection 履歴");
+            Files.write(evidenceDir.resolve("12-connection-history.png"), browser.screenshot());
+            recordSessionChecks(browser, evidenceDir, summary, "connection", 1440, 900);
+        } finally {
+            deleteRecursively(profile);
+        }
+        Files.writeString(evidenceDir.resolve("connection-summary.json"),
+                MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(summary));
     }
 
     /** dialog の文字に内部の key・code が出ていないこと。 */
