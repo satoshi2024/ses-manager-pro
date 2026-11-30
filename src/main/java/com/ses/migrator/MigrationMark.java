@@ -8,6 +8,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
 
 /**
  * DB の変更が終わっていないことの、DB に残る印。適用の記録の表（Flyway の履歴表）の TABLE COMMENT に書く（独自の表は作らない）。
@@ -32,13 +33,22 @@ record MigrationMark(MigrationMode mode, State state, String from, String to, St
         APPLIED
     }
 
-    /** 他の接続が表を使っていて、印を書けなかった（書けていないことを読み直して確かめた）。 */
+    /** 印を書けなかった（他の接続が表を使っている・停止の信号・長すぎる。どれも、書けていないことを確かめた）。 */
     static final class NotWritten extends SQLException {
 
         private static final long serialVersionUID = 1L;
 
         NotWritten(SQLException cause) {
             super("mark not written", cause.getSQLState(), cause.getErrorCode());
+        }
+
+        /** comment が長すぎる（何も実行していない）。 */
+        NotWritten() {
+            super("comment too long", "HY000", TOO_LONG_COMMENT);
+        }
+
+        boolean tooLong() {
+            return getErrorCode() == TOO_LONG_COMMENT;
         }
     }
 
@@ -52,6 +62,8 @@ record MigrationMark(MigrationMode mode, State state, String from, String to, St
     static final int ATTEMPTS = 3;
     /** MySQL の「lock の待ち切れ」（表の lock も同じ番号）。 */
     static final int LOCK_WAIT_TIMEOUT = 1205;
+    /** MySQL の「表の comment が長すぎる」。 */
+    static final int TOO_LONG_COMMENT = 1628;
 
     static MigrationMark begin(MigrationMode mode, String from, String to, String original) {
         return new MigrationMark(mode, State.APPLYING, from == null ? "" : from, to == null ? "" : to, original == null ? "" : original);
@@ -91,16 +103,17 @@ record MigrationMark(MigrationMode mode, State state, String from, String to, St
     /**
      * comment を書き、読み直して確かめる（表の名前は code の定数だけを渡す）。表の lock の待ちに上限を付け、待ち切れたら繰り返す。
      *
-     * @throws NotWritten 待ち切れて、書けていないことを確かめられた時（それ以外の失敗は、書けたかもしれない）
+     * @param stopping 繰り返す前に見る、止めてよいか（停止の信号。終わりの印では常に {@code false}）
+     * @throws NotWritten 書けていないことを確かめられた時（それ以外の失敗は、書けたかもしれない）
      */
-    static void write(Connection connection, String table, String comment) throws SQLException {
+    static void write(Connection connection, String table, String comment, BooleanSupplier stopping) throws SQLException {
         if (comment.length() > MAX_COMMENT) {
-            throw new SQLException("comment too long", "HY000");
+            throw new NotWritten();
         }
         String before = read(connection, table);
         String session = MigratorConnections.scalar(connection, "SELECT @@SESSION.lock_wait_timeout");
         try {
-            alter(connection, table, comment);
+            alter(connection, table, comment, stopping);
         } catch (SQLException failure) {
             if (failure.getErrorCode() == LOCK_WAIT_TIMEOUT && before != null && before.equals(read(connection, table))) {
                 throw new NotWritten(failure);
@@ -115,7 +128,7 @@ record MigrationMark(MigrationMode mode, State state, String from, String to, St
         }
     }
 
-    private static void alter(Connection connection, String table, String comment) throws SQLException {
+    private static void alter(Connection connection, String table, String comment, BooleanSupplier stopping) throws SQLException {
         String sql = "ALTER TABLE `" + table + "` COMMENT = '" + comment.replace("\\", "\\\\").replace("'", "''") + "'";
         try (Statement statement = connection.createStatement()) {
             statement.execute("SET SESSION lock_wait_timeout = " + LOCK_WAIT_SECONDS);
@@ -124,7 +137,7 @@ record MigrationMark(MigrationMode mode, State state, String from, String to, St
                     statement.execute(sql);
                     return;
                 } catch (SQLException failure) {
-                    if (failure.getErrorCode() != LOCK_WAIT_TIMEOUT || attempt >= ATTEMPTS) {
+                    if (failure.getErrorCode() != LOCK_WAIT_TIMEOUT || attempt >= ATTEMPTS || stopping.getAsBoolean()) {
                         throw failure;
                     }
                     log.warn("適用の記録の表を他の接続が使っているため、作業の印を書けません（{} / {} 回目）。繰り返します", attempt, ATTEMPTS);
@@ -160,7 +173,7 @@ record MigrationMark(MigrationMode mode, State state, String from, String to, St
                 if (!now.equals(seen)) {
                     throw new SQLException("mark changed", "HY000");
                 }
-                write(connection, kind.historyTable(), seen.original());
+                write(connection, kind.historyTable(), seen.original(), () -> false);
             }
             MigratorConnections.scalar(connection, "SELECT RELEASE_LOCK('" + kind.lockName() + "')");
         } catch (SQLException | RuntimeException failure) {
@@ -170,6 +183,13 @@ record MigrationMark(MigrationMode mode, State state, String from, String to, St
         } finally {
             MigratorConnections.closeQuietly(connection);
         }
+    }
+
+    /** この comment の表に、作業の印を書けるか（元の comment を印の中に保つため、長すぎると書けない）。 */
+    static boolean fits(String comment) {
+        MigrationMark mark = parse(comment);
+        return begin(MigrationMode.UPGRADE, "0".repeat(40), "0".repeat(40), mark == null ? comment : mark.original()).applied().text().length()
+                <= MAX_COMMENT;
     }
 
     /** 証拠に出す1語。 */

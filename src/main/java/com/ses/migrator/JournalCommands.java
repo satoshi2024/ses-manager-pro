@@ -77,6 +77,7 @@ final class JournalCommands {
 
             MigrationRun.History before;
             MigrationMark markBefore = null;
+            MigrationMode scope = mode;
             String latest;
             JournalRecords records = null;
             Connection connection = null;
@@ -85,9 +86,11 @@ final class JournalCommands {
                 log.info("DB の条件を確かめます（読取りだけ）");
                 DatabaseChecks checks = access.check(connection);
                 if (mode == MigrationMode.FRESH) {
-                    checks.empty();
+                    checks.empty(access.target, access.user, access.password);
                 } else {
-                    markBefore = checks.finished();
+                    SchemaFacts facts = checks.finished(access.target, access.user, access.password);
+                    markBefore = facts.mark();
+                    scope = SchemaSituation.scope(facts, mode);
                     checks.upgradable(access.target, access.user, access.password, fromVersion);
                 }
                 DatabaseChecks.requirePassed(evidence, MigratorExit.TARGET_MISMATCH, "DB の変更の前の条件に合いません。何も変えていません");
@@ -106,7 +109,7 @@ final class JournalCommands {
             }
 
             JournalRecords expected = records;
-            MigrationGate gate = GateSteps.gate(access.target, access.user, access.password, KIND, mode, fromVersion, latest, before,
+            MigrationGate gate = GateSteps.gate(access.target, access.user, access.password, KIND, mode, scope, fromVersion, latest, before,
                     markBefore, context.shutdown(), readOnly -> {
                         if (expected != null && !expected.equals(records(readOnly))) {
                             throw new MigratorException(MigratorExit.TARGET_MISMATCH, "検査の後、変更を始める前に、保全の記録が増えました。app が動いています。"
@@ -118,7 +121,7 @@ final class JournalCommands {
                 context.shutdown().beginChanges();
                 log.info("DB の変更を始めます（終わるまで task を止めないでください）");
                 MigrationRun.Probe probe = MigrationRun.Probe.of(access.target, access.user, access.password, KIND, lock.connectionId());
-                new MigrationRun(probe, KIND, mode, evidence).migrate(flyway, before, markBefore, gate);
+                new MigrationRun(probe, KIND, mode, scope, evidence).migrate(flyway, before, markBefore, gate);
             } catch (MigratorException failure) {
                 if (mode == MigrationMode.UPGRADE) {
                     access.recordsAfter();
@@ -126,11 +129,11 @@ final class JournalCommands {
                 throw failure;
             }
             try {
-                access.verify(mode);
+                access.verify(scope);
             } catch (MigratorException failure) {
-                throw MigrateCommand.verificationFailed(evidence, gate, KIND, mode, failure);
+                throw MigrateCommand.verificationFailed(evidence, gate, KIND, scope, failure);
             } catch (RuntimeException | Error failure) {
-                throw MigrateCommand.verificationFailed(evidence, gate, KIND, mode, MigrateCommand.unexpected(failure));
+                throw MigrateCommand.verificationFailed(evidence, gate, KIND, scope, MigrateCommand.unexpected(failure));
             }
             return "保全の記録の DB の変更と事後の確認が終わりました";
         }
@@ -223,15 +226,15 @@ final class JournalCommands {
         /** 対象・権限・server の条件（変更の前と事後で同じ）。 */
         DatabaseChecks check(Connection connection) throws MigratorException {
             DatabaseChecks checks = DatabaseChecks.open(connection, KIND, evidence);
-            evidence.check(GROUP, "業務の DB とは別の DB instance", separate(checks.serverUuid()),
+            evidence.check(DatabaseChecks.TARGET, "業務の DB とは別の DB instance", separate(checks.serverUuid()),
                     separate(checks.serverUuid()) ? "server_uuid と host が異なる" : "server_uuid が業務の DB と同じ",
                     "保全の記録は、業務の DB とは別の DB instance に作ってください");
             try {
                 long application = MigratorConnections.count(connection, APPLICATION_TABLES_SQL);
-                evidence.check(GROUP, "schema に業務の表が無い", application == 0, "業務の表 " + application + " 件",
+                evidence.check(DatabaseChecks.TARGET, "schema に業務の表が無い", application == 0, "業務の表 " + application + " 件",
                         "業務の DB の schema を指定していないか、接続先を確かめてください");
             } catch (SQLException failure) {
-                evidence.check(GROUP, "schema に業務の表が無い", false, "読めない（" + SafeFailure.describe(failure) + "）",
+                evidence.check(DatabaseChecks.TARGET, "schema に業務の表が無い", false, "読めない（" + SafeFailure.describe(failure) + "）",
                         "DB の利用者の権限を確かめてください");
             }
             checks.environment(target);
@@ -283,6 +286,7 @@ final class JournalCommands {
                 evidence.check(GROUP, "表の外の、見える物（view）が無い", objects.views() == 0, objects.describe());
                 // 決めた権限では trigger・routine・event が見えない。0 件とも合格とも書かない
                 checks.unseen();
+                checks.interruptedIfContentFailed(facts, plan);
             } catch (RuntimeException failure) {
                 throw new MigratorException(MigratorExit.VERIFICATION_FAILED,
                         "事後の確認を終えられません（" + SafeFailure.describe(failure) + "）");

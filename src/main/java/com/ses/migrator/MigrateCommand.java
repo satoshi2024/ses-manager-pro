@@ -65,6 +65,7 @@ final class MigrateCommand implements MigratorCommand {
 
         MigrationRun.History before;
         MigrationMark markBefore = null;
+        MigrationMode scope = mode;
         String latest;
         String adminBefore = null;
         Connection connection = null;
@@ -78,9 +79,11 @@ final class MigrateCommand implements MigratorCommand {
                 DatabaseChecks.applicationUser(app, target, evidence);
             }
             if (mode == MigrationMode.FRESH) {
-                checks.empty();
+                checks.empty(target, user, password);
             } else {
-                markBefore = checks.finished();
+                SchemaFacts facts = checks.finished(target, user, password);
+                markBefore = facts.mark();
+                scope = SchemaSituation.scope(facts, mode);
                 checks.upgradable(target, user, password, fromVersion);
                 checks.applicationsStopped();
             }
@@ -100,7 +103,8 @@ final class MigrateCommand implements MigratorCommand {
             MigratorConnections.closeQuietly(connection);
         }
 
-        MigrationGate gate = GateSteps.gate(target, user, password, KIND, mode, fromVersion, latest, before, markBefore, context.shutdown(), readOnly -> {
+        MigrationGate gate = GateSteps.gate(target, user, password, KIND, mode, scope, fromVersion, latest, before, markBefore,
+                context.shutdown(), readOnly -> {
             if (mode == MigrationMode.UPGRADE && DatabaseChecks.runningApplications(readOnly) != 0) {
                 throw new MigratorException(MigratorExit.TARGET_MISMATCH,
                         "検査の後、変更を始める前に、app が起動しました。app を止めてから実行し直してください。この実行では何も変えていません");
@@ -109,13 +113,14 @@ final class MigrateCommand implements MigratorCommand {
         Flyway flyway = FlywayJob.migration(KIND, target, user, password, admin.hash(), gate);
         context.shutdown().beginChanges();
         log.info("DB の変更を始めます（終わるまで task を止めないでください）");
-        new MigrationRun(MigrationRun.Probe.of(target, user, password, KIND, null), KIND, mode, evidence).migrate(flyway, before, markBefore, gate);
+        new MigrationRun(MigrationRun.Probe.of(target, user, password, KIND, null), KIND, mode, scope, evidence)
+                .migrate(flyway, before, markBefore, gate);
         try {
-            new SchemaVerification(target, user, password, evidence).verify(mode, app, adminBefore);
+            new SchemaVerification(target, user, password, evidence).verify(scope, app, adminBefore);
         } catch (MigratorException failure) {
-            throw verificationFailed(evidence, gate, KIND, mode, failure);
+            throw verificationFailed(evidence, gate, KIND, scope, failure);
         } catch (RuntimeException | Error failure) {
-            throw verificationFailed(evidence, gate, KIND, mode, unexpected(failure));
+            throw verificationFailed(evidence, gate, KIND, scope, unexpected(failure));
         }
         return "DB の変更と事後の確認が終わりました";
     }
@@ -125,12 +130,12 @@ final class MigrateCommand implements MigratorCommand {
     }
 
     /** 変更は終わっている。やり直しではなく、何が違うかを調べる段階。 */
-    static MigratorException verificationFailed(MigratorEvidence evidence, MigrationGate gate, DatabaseKind kind, MigrationMode mode,
+    static MigratorException verificationFailed(MigratorEvidence evidence, MigrationGate gate, DatabaseKind kind, MigrationMode scope,
                                                 MigratorException failure) {
         evidence.recovery(gate.started() > 0 ? Boolean.TRUE : null, false, false,
                 "DB の変更は終わりましたが、事後の確認が合格していません。app を起動せず、不合格の項目を確かめてください。migrate を再実行せず、設定や権限の"
-                        + "不合格は直してから " + MigrationRun.verify(kind, mode) + " を実行し直し、合格させます。それ以外の不合格は、証拠の行を製品の提供元へ送って"
-                        + "ください（提供元の新しい版の image で、--mode=upgrade の更新を続けられます）。schema を削除せず、snapshot からも戻さないでください");
+                        + "不合格は直してから " + MigrationRun.verify(kind, scope) + " を実行し直し、合格させます。それ以外の不合格は、証拠の行を製品の提供元へ送って"
+                        + "ください（直した変更を持つ新しい版の image を受け取れば、--mode=upgrade の更新を続けられます）。schema を削除せず、snapshot からも戻さないでください");
         return failure.exit() == MigratorExit.VERIFICATION_FAILED ? failure
                 : new MigratorException(MigratorExit.VERIFICATION_FAILED, "事後の確認を終えられません。" + failure.getMessage());
     }

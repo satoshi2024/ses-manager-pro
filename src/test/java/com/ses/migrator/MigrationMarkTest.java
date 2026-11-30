@@ -30,7 +30,7 @@ class MigrationMarkTest {
 
     @Test
     void 待ちに上限を付けて書き終わったらこの接続の待ちを元へ戻す() throws Exception {
-        MigrationMark.write(connection(), "flyway_schema_history", "SES_MIGRATOR|fresh|APPLYING||203|it's \\ x");
+        MigrationMark.write(connection(), "flyway_schema_history", "SES_MIGRATOR|fresh|APPLYING||203|it's \\ x", () -> false);
 
         assertThat(executed).containsExactly(SET + "30",
                 "ALTER TABLE `flyway_schema_history` COMMENT = 'SES_MIGRATOR|fresh|APPLYING||203|it''s \\\\ x'", SET + "31536000");
@@ -41,7 +41,7 @@ class MigrationMarkTest {
     void 待ち切れたら3回まで繰り返す() throws Exception {
         timeouts = 2;
 
-        MigrationMark.write(connection(), "flyway_schema_history", "x");
+        MigrationMark.write(connection(), "flyway_schema_history", "x", () -> false);
 
         assertThat(executed).filteredOn(sql -> sql.startsWith("ALTER")).hasSize(3);
         assertThat(comment).isEqualTo("x");
@@ -50,7 +50,7 @@ class MigrationMarkTest {
     @Test
     void 待ち切れて変わっていないと確かめられた時だけ書けていないと言う() throws Exception {
         timeouts = 3;
-        assertThatThrownBy(() -> MigrationMark.write(connection(), "flyway_schema_history", "x")).isInstanceOf(MigrationMark.NotWritten.class);
+        assertThatThrownBy(() -> MigrationMark.write(connection(), "flyway_schema_history", "x", () -> false)).isInstanceOf(MigrationMark.NotWritten.class);
         assertThat(executed).filteredOn(sql -> sql.startsWith("ALTER")).hasSize(MigrationMark.ATTEMPTS);
         assertThat(executed).last().isEqualTo(SET + "31536000");
 
@@ -58,15 +58,38 @@ class MigrationMarkTest {
         executed.clear();
         timeouts = 0;
         failure = new SQLException("x", "08S01", 0);
-        assertThatThrownBy(() -> MigrationMark.write(connection(), "flyway_schema_history", "x")).isInstanceOf(SQLException.class)
+        assertThatThrownBy(() -> MigrationMark.write(connection(), "flyway_schema_history", "x", () -> false)).isInstanceOf(SQLException.class)
                 .isNotInstanceOf(MigrationMark.NotWritten.class);
         assertThat(executed).filteredOn(sql -> sql.startsWith("ALTER")).hasSize(1);
         failure = null;
 
         // 書いた後に読み直して違えば失敗。長すぎる comment も書かない
         executed.clear();
-        assertThatThrownBy(() -> MigrationMark.write(connection(), "flyway_schema_history", "x".repeat(2_001))).isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> MigrationMark.write(connection(), "flyway_schema_history", "x".repeat(2_001), () -> false)).as("何も実行していない")
+                .isInstanceOfSatisfying(MigrationMark.NotWritten.class, refused -> assertThat(refused.tooLong()).isTrue());
         assertThat(executed).isEmpty();
+    }
+
+    /** 繰り返す間に停止の信号を受けたら、繰り返さずに「書けていない」で終わる。 */
+    @Test
+    void 停止の信号を受けたら繰り返さない() throws Exception {
+        timeouts = 3;
+        assertThatThrownBy(() -> MigrationMark.write(connection(), "flyway_schema_history", "x", () -> true))
+                .isInstanceOfSatisfying(MigrationMark.NotWritten.class, refused -> assertThat(refused.tooLong()).isFalse());
+        assertThat(executed).filteredOn(sql -> sql.startsWith("ALTER")).hasSize(1);
+    }
+
+    /** 元の comment を印の中に保てる長さか。変更の直前ではなく、検査で見つける。 */
+    @Test
+    void 元のcommentを保てる長さだけを認める() {
+        for (String comment : new String[]{null, "", "x".repeat(1_850), MigrationMark.begin(MigrationMode.FRESH, null, "203", "x".repeat(1_850)).text()}) {
+            assertThat(MigrationMark.fits(comment)).isTrue();
+            MigrationMark mark = MigrationMark.parse(comment);
+            assertThat(MigrationMark.begin(MigrationMode.UPGRADE, "203", "204", mark == null ? comment : mark.original()).applied().text().length())
+                    .isLessThanOrEqualTo(2_000);
+        }
+        assertThat(MigrationMark.fits("x".repeat(1_950))).isFalse();
+        assertThat(MigrationMark.fits("x".repeat(2_048))).isFalse();
     }
 
     private Connection connection() throws SQLException {

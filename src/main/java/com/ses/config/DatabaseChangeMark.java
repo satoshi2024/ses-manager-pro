@@ -1,9 +1,13 @@
 package com.ses.config;
 
+import org.flywaydb.core.api.callback.Callback;
+import org.flywaydb.core.api.configuration.Configuration;
+
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.regex.Pattern;
 
 /**
@@ -12,6 +16,16 @@ import java.util.regex.Pattern;
  * （{@link ProductionBackupDdlFreezeFlywayCallback}）は、変更の途中の印だけを見て止まる。
  */
 public final class DatabaseChangeMark {
+
+    /**
+     * 印を書く側（移行用の image）の callback。検査の時の印と、lock を取った後の印が同じことを自分で確かめる（途中の印からの続きを、条件の合う時だけ
+     * 認める）ので、「途中なら始めない」の callback は、これがある時は何もしない。
+     */
+    public interface Writer extends Callback {
+    }
+
+    /** 前の変更が途中で終わっている時の message の始まり。 */
+    public static final String UNFINISHED_PREFIX = "前の DB の変更が途中で終わっているため migration を始めません";
 
     /** 印の始まり。 */
     public static final String PREFIX = "SES_MIGRATOR|";
@@ -24,6 +38,18 @@ public final class DatabaseChangeMark {
     /** 変更の途中の印か（読めない印は、最も安全な側の「途中」として扱う）。 */
     public static boolean applying(String comment) {
         return comment != null && comment.startsWith(PREFIX) && !APPLIED.matcher(comment).matches();
+    }
+
+    /** 移行用の image 自身の実行か。 */
+    static boolean writing(Configuration configuration) {
+        Callback[] callbacks = configuration.getCallbacks();
+        return callbacks != null && Arrays.stream(callbacks).anyMatch(Writer.class::isInstance);
+    }
+
+    /** 前の変更が途中で終わっている時の message。 */
+    static String unfinishedMessage() {
+        return UNFINISHED_PREFIX + "（適用の記録の表に作業の印があります）。移行用の image の verify で状態を確かめ、その案内に従ってください。"
+                + "migration は1件も適用していません";
     }
 
     /** 表の comment（表が無ければ {@code null}）。 */

@@ -30,12 +30,18 @@ final class DatabaseChecks {
     private static final int MAX_TITLES = 10;
     /** 作り直しを案内する前に、状態と lock をもう一度確かめるまでの時間。 */
     private static final long SETTLE_MILLIS = 5_000;
+    /** 接続先・権限・server の設定・lock の検査（schema の内容ではない）。 */
+    private static final Set<String> ENVIRONMENT = Set.of(TARGET, PRIVILEGES, SERVER, LOCK, STOPPED);
     private static final String UNLOCKED_TITLE = "DB の変更を止めている他の作業が無い";
 
     private final Connection connection;
     private final DatabaseKind kind;
     private final MigratorEvidence evidence;
     private final Map<String, String> values;
+    /** 記録と製品の JAR の照合の読み方（印がある時だけ読む）。 */
+    private JdbcTarget planTarget;
+    private String planUser;
+    private String planPassword;
     /** {@link #facts} を読んだ時に、他の作業が変更の lock を持っていたか。 */
     private boolean busy;
 
@@ -126,26 +132,79 @@ final class DatabaseChecks {
     }
 
     /** {@code fresh}: 何も無い schema か。何かある時は、その状態に合う案内だけを出す。 */
-    void empty() throws MigratorException {
+    void empty(JdbcTarget target, String user, String password) throws MigratorException {
+        plan(target, user, password);
         SchemaFacts facts = facts();
-        SchemaSituation situation = settled(facts, SchemaSituation.fresh(facts));
+        SchemaSituation situation = settled(facts, SchemaSituation.fresh(facts, plan(facts)));
         if (situation.recreateSchema()) {
             // 別の task が今始めたところ（履歴表を作り、lock を取る直前）を「終わらなかった作成」と見ない
             facts = factsAgain();
-            situation = settled(facts, SchemaSituation.fresh(facts));
+            situation = settled(facts, SchemaSituation.fresh(facts, plan(facts)));
         }
         evidence.check(SHAPE, "schema に何も無い（" + kind.seen() + " が 0）", situation.ok(), situation.observed(), situation.fix());
         unseen();
         guide(situation);
     }
 
-    /** 前の変更が終わっているか（{@code upgrade} の前）。今の印を返す（無ければ {@code null}）。 */
-    MigrationMark finished() throws MigratorException {
+    /** 前の変更が終わっているか（{@code upgrade} の前）。今の状態を返す。 */
+    SchemaFacts finished(JdbcTarget target, String user, String password) throws MigratorException {
+        plan(target, user, password);
         SchemaFacts facts = facts();
-        SchemaSituation situation = settled(facts, SchemaSituation.upgrade(facts));
+        SchemaSituation situation = settled(facts, SchemaSituation.upgrade(facts, plan(facts)));
         evidence.check(SHAPE, "前の DB の変更が終わっている", situation.ok(), situation.observed(), situation.fix());
         guide(situation);
-        return facts.mark();
+        markable(facts);
+        return facts;
+    }
+
+    /** 作業の印を書けるか（適用の記録の表の comment が長すぎると書けない）。変更の直前ではなく、ここで見つける。 */
+    private void markable(SchemaFacts facts) throws MigratorException {
+        if (!facts.historyTable()) {
+            return;
+        }
+        try {
+            String comment = MigrationMark.read(connection, kind.historyTable());
+            boolean fits = MigrationMark.fits(comment);
+            evidence.check(SHAPE, "適用の記録の表の comment に、作業の印を書ける長さの余裕がある", fits,
+                    (comment == null ? 0 : comment.length()) + " 文字", "DB の管理者が、適用の記録の表の comment を 1,850 文字以内に短くしてください");
+        } catch (SQLException | RuntimeException failure) {
+            throw unreadable(SHAPE, failure);
+        }
+    }
+
+    private void plan(JdbcTarget target, String user, String password) {
+        planTarget = target;
+        planUser = user;
+        planPassword = password;
+    }
+
+    /** 記録と製品の JAR の照合（前の変更の印がある時だけ要る。無ければ {@code null}）。 */
+    private MigrationPlan plan(SchemaFacts facts) throws MigratorException {
+        if (facts.mark() == null) {
+            return null;
+        }
+        try {
+            return MigrationPlan.read(FlywayJob.inspection(kind, planTarget, planUser, planPassword), null);
+        } catch (RuntimeException failure) {
+            throw unreadable(SHAPE, failure);
+        }
+    }
+
+    /**
+     * 途中の印のまま版のある変更が最後まで記録された DB で、事後の確認の内容（接続先・権限・server の設定の外）が不合格の時: 残りの変更が途中で
+     * 切れている。「確認を合格させる」ではなく、作り直し（初回）か続き（更新）を案内する。
+     */
+    void interruptedIfContentFailed(SchemaFacts facts, MigrationPlan plan) throws MigratorException {
+        boolean content = evidence.failedChecks().stream().anyMatch(check -> !ENVIRONMENT.contains(check.group()));
+        if (!content || facts.mark() == null || facts.mark().state() != MigrationMark.State.APPLYING) {
+            return;
+        }
+        SchemaSituation situation = settled(facts, SchemaSituation.interrupted(facts, plan, "作業の印 " + facts.mark().label()));
+        if (situation.recreateSchema()) {
+            SchemaFacts again = factsAgain();
+            situation = settled(again, SchemaSituation.interrupted(again, plan, "作業の印 " + facts.mark().label()));
+        }
+        guide(situation);
     }
 
     /** 事後の確認: 変更が途中で終わっておらず、この製品の版まで適用されているか（確認だけが残っている時は、この確認で終わらせるので合格）。 */
@@ -161,12 +220,16 @@ final class DatabaseChecks {
     }
 
     private SchemaFacts factsAgain() throws MigratorException {
+        settle();
+        return facts();
+    }
+
+    static void settle() {
         try {
             Thread.sleep(SETTLE_MILLIS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }
-        return facts();
     }
 
     /** 製品の JAR の最新の版（この変更で最後に適用する版）。 */
@@ -188,7 +251,7 @@ final class DatabaseChecks {
         evidence.observe(SHAPE, "確かめていない物", kind.unseen() + "（この利用者には見る権限が無い。DB の管理者の接続で確かめる）");
     }
 
-    /** 他の作業が動いている時の途中の状態では、何も案内せず、合格ともせずに止める。 */
+    /** 他の作業が動いている時の途中の状態では、何も案内せず、合格とも「続けてよい」ともせずに止める。 */
     private SchemaSituation settled(SchemaFacts facts, SchemaSituation situation) throws MigratorException {
         boolean changing = facts.mark() != null && facts.mark().state() == MigrationMark.State.APPLYING;
         if (busy && (changing || !situation.ok())) {

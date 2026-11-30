@@ -25,15 +25,15 @@ class SchemaSituationTest {
     private static final SchemaFacts.Objects NOTHING = new SchemaFacts.Objects(0, 0, 0L, 0L);
     private static final MigrationMark FRESH = MigrationMark.begin(MigrationMode.FRESH, null, "203", "");
     private static final MigrationMark UPGRADE = MigrationMark.begin(MigrationMode.UPGRADE, "203", "206", "");
-    /** 変更に使った版の image の照合: 全て適用済み（初期管理者の変更だけは常に「内容が変わった」に見える）。 */
-    private static final MigrationPlan COMPLETE = new MigrationPlan("206", "206", List.of(), List.of(AdminInitialPassword.SCRIPT), List.of());
+    /** 変更に使った版の image の照合: 全て適用済み。 */
+    private static final MigrationPlan COMPLETE = new MigrationPlan("206", "206", List.of(), List.of(), List.of());
 
     @Test
     void 何も無いschemaだけが初回の作成を始められる() {
-        assertThat(SchemaSituation.fresh(new SchemaFacts(NOTHING, false, 0, 0, null, null, true)).ok()).isTrue();
+        assertThat(SchemaSituation.fresh(new SchemaFacts(NOTHING, false, 0, 0, null, null, true), null).ok()).isTrue();
         for (SchemaFacts.Objects objects : List.of(new SchemaFacts.Objects(1, 0, 0L, 0L), new SchemaFacts.Objects(0, 1, 0L, 0L),
                 new SchemaFacts.Objects(0, 0, 1L, 0L), new SchemaFacts.Objects(0, 0, 0L, 1L), new SchemaFacts.Objects(0, 1, null, null))) {
-            SchemaSituation situation = SchemaSituation.fresh(new SchemaFacts(objects, false, 0, 0, null, null, false));
+            SchemaSituation situation = SchemaSituation.fresh(new SchemaFacts(objects, false, 0, 0, null, null, false), null);
             assertThat(situation.ok()).as(objects.describe()).isFalse();
             assertKeep(situation);
             assertThat(situation.fix()).contains("接続先");
@@ -44,7 +44,7 @@ class SchemaSituationTest {
     @Test
     void 作成済みのschemaでは削除しないことと更新の命令だけを案内する() {
         for (boolean provenNoData : new boolean[]{true, false}) {
-            SchemaSituation situation = SchemaSituation.fresh(new SchemaFacts(FULL, true, 205, 0, "203", null, provenNoData));
+            SchemaSituation situation = SchemaSituation.fresh(new SchemaFacts(FULL, true, 205, 0, "203", null, provenNoData), null);
 
             assertThat(situation.ok()).isFalse();
             assertKeep(situation);
@@ -57,7 +57,7 @@ class SchemaSituationTest {
         for (SchemaFacts facts : List.of(
                 new SchemaFacts(FULL, true, 100, 1, "100", FRESH, true),
                 new SchemaFacts(FULL, true, 100, 0, "100", FRESH, true))) {
-            for (SchemaSituation situation : List.of(SchemaSituation.fresh(facts), SchemaSituation.upgrade(facts),
+            for (SchemaSituation situation : List.of(SchemaSituation.fresh(facts, COMPLETE), SchemaSituation.upgrade(facts, COMPLETE),
                     SchemaSituation.verify(facts, MigrationMode.FRESH, COMPLETE))) {
                 assertThat(situation.ok()).isFalse();
                 assertThat(situation.recreateSchema()).isTrue();
@@ -66,14 +66,14 @@ class SchemaSituationTest {
             }
         }
         SchemaFacts leftover = new SchemaFacts(ONLY_HISTORY, true, 0, 0, null, null, true);
-        assertThat(SchemaSituation.fresh(leftover).recreateSchema()).as("空の記録の表だけ").isTrue();
+        assertThat(SchemaSituation.fresh(leftover, COMPLETE).recreateSchema()).as("空の記録の表だけ").isTrue();
         assertThat(SchemaSituation.verify(leftover, MigrationMode.FRESH, COMPLETE).recreateSchema()).isTrue();
         // 証明できない時は、同じ形でも削除を言わない
         for (SchemaFacts facts : List.of(
                 new SchemaFacts(FULL, true, 100, 1, "100", FRESH, false),
                 new SchemaFacts(FULL, true, 100, 0, "100", FRESH, false),
                 new SchemaFacts(FULL, true, 0, 0, null, null, false))) {
-            assertKeep(SchemaSituation.fresh(facts));
+            assertKeep(SchemaSituation.fresh(facts, COMPLETE));
         }
     }
 
@@ -85,10 +85,10 @@ class SchemaSituationTest {
                     new SchemaFacts(FULL, true, 100, 1, "100", null, provenNoData),
                     new SchemaFacts(ONLY_HISTORY, true, 0, 1, null, null, provenNoData),
                     new SchemaFacts(new SchemaFacts.Objects(5, 0, 0L, 0L), true, 0, 0, null, null, provenNoData))) {
-                assertKeep(SchemaSituation.fresh(facts));
+                assertKeep(SchemaSituation.fresh(facts, COMPLETE));
             }
             SchemaFacts failed = new SchemaFacts(FULL, true, 205, 1, "203", null, provenNoData);
-            for (SchemaSituation situation : List.of(SchemaSituation.upgrade(failed), SchemaSituation.verify(failed, MigrationMode.UPGRADE, COMPLETE))) {
+            for (SchemaSituation situation : List.of(SchemaSituation.upgrade(failed, COMPLETE), SchemaSituation.verify(failed, MigrationMode.UPGRADE, COMPLETE))) {
                 assertKeep(situation);
                 assertThat(situation.fix()).contains("snapshot から DB を戻して");
             }
@@ -100,14 +100,15 @@ class SchemaSituationTest {
     void 途中の印がある更新は止めてsnapshotから戻すことを案内する() {
         for (String latest : List.of("203", "205")) {
             SchemaFacts facts = new SchemaFacts(FULL, true, 205, 0, latest, UPGRADE, false);
-            for (SchemaSituation situation : List.of(SchemaSituation.upgrade(facts), SchemaSituation.fresh(facts),
+            for (SchemaSituation situation : List.of(SchemaSituation.upgrade(facts, null), SchemaSituation.fresh(facts, COMPLETE),
                     SchemaSituation.verify(facts, MigrationMode.UPGRADE, new MigrationPlan(latest, "206", List.of("206"), List.of(), List.of())))) {
                 assertThat(situation.ok()).isFalse();
                 assertKeep(situation);
-                assertThat(situation.fix()).contains("前の更新が終わっていません").contains("snapshot から DB を戻して").contains("この schema を削除せず");
+                assertThat(situation.fix()).contains("前の更新が終わっていません").contains("snapshot から DB を戻して").contains("この schema を削除せず")
+                        .contains("他に実行中の task が無いこと");
             }
         }
-        assertThat(SchemaSituation.upgrade(new SchemaFacts(FULL, true, 205, 0, "203", null, false)).ok()).isTrue();
+        assertThat(SchemaSituation.upgrade(new SchemaFacts(FULL, true, 205, 0, "203", null, false), null).ok()).isTrue();
     }
 
     /**
@@ -118,7 +119,9 @@ class SchemaSituationTest {
     void 最後の版まで記録された途中の印は確認で続けられ終わったと確かめられなければ戻す() {
         SchemaFacts facts = new SchemaFacts(FULL, true, 208, 0, "206", UPGRADE, false);
         assertThat(facts.reachedTarget()).isTrue();
-        for (SchemaSituation situation : List.of(SchemaSituation.upgrade(facts), SchemaSituation.fresh(facts))) {
+        MigrationPlan newer = new MigrationPlan("206", "207", List.of("207"), List.of(), List.of());
+        for (SchemaSituation situation : List.of(SchemaSituation.upgrade(facts, newer), SchemaSituation.upgrade(facts, null),
+                SchemaSituation.fresh(facts, COMPLETE))) {
             assertKeep(situation);
             assertThat(situation.fix()).contains("verify").contains("snapshot からも戻さず");
         }
@@ -127,7 +130,8 @@ class SchemaSituationTest {
         SchemaSituation interrupted = SchemaSituation.verify(facts, MigrationMode.UPGRADE,
                 new MigrationPlan("206", "206", List.of(), List.of("R__other.sql"), List.of()));
         assertKeep(interrupted);
-        assertThat(interrupted.fix()).contains("snapshot から DB を戻して");
+        assertThat(interrupted.fix()).as("残りは同じ版の image で続けられる（戻させない）").contains("--mode=upgrade --from-version=206")
+                .contains("変更に使った版の image と同じ環境変数で").contains("snapshot からも戻さず").contains("他に実行中の task が無いこと");
         // 変更に使った版の image ではない
         SchemaSituation otherImage = SchemaSituation.verify(facts, MigrationMode.UPGRADE,
                 new MigrationPlan("206", "207", List.of("207"), List.of(), List.of()));
@@ -144,20 +148,84 @@ class SchemaSituationTest {
                 new MigrationPlan("203", "203", List.of(), List.of("R__other.sql"), List.of())).recreateSchema()).isTrue();
     }
 
+    /**
+     * 初回の作成が、最後の繰返しの変更（初期管理者の password）の前か途中で切れた。一度も成功していなければ終わっていないので、確認を合格させろと
+     * 言い続けずに（合格しない）、作り直しを案内する。
+     */
+    @Test
+    void 最後の繰返しの変更が終わっていない初回の作成は作り直しを案内する() {
+        SchemaFacts facts = new SchemaFacts(FULL, true, 204, 0, "203", FRESH, true);
+        MigrationPlan admin = new MigrationPlan("203", "203", List.of(), List.of(AdminInitialPassword.SCRIPT), List.of());
+        for (SchemaSituation situation : List.of(SchemaSituation.fresh(facts, admin), SchemaSituation.upgrade(facts, admin),
+                SchemaSituation.verify(facts, MigrationMode.FRESH, admin))) {
+            assertThat(situation.ok()).isFalse();
+            assertThat(situation.recreateSchema()).isTrue();
+        }
+        // data が無いと証明できなければ、削除を言わない
+        assertKeep(SchemaSituation.fresh(new SchemaFacts(FULL, true, 204, 0, "203", FRESH, false), admin));
+        // 全て記録されていても、確認の内容が不合格なら（途中の印のまま）、作り直し
+        MigrationPlan complete = new MigrationPlan("203", "203", List.of(), List.of(), List.of());
+        assertThat(SchemaSituation.interrupted(facts, complete, "x").recreateSchema()).isTrue();
+    }
+
+    /** 更新の残り（繰返しの変更と確認）だけが終わっていない DB は、同じ版の image の時だけ続けてよい。 */
+    @Test
+    void 更新の残りだけが終わっていないDBは同じ版のimageの時だけ続けられる() {
+        SchemaFacts facts = new SchemaFacts(FULL, true, 208, 0, "206", UPGRADE, false);
+        assertThat(SchemaSituation.upgrade(facts, COMPLETE).ok()).isTrue();
+        assertThat(SchemaSituation.upgrade(facts, new MigrationPlan("206", "206", List.of(), List.of("R__other.sql"), List.of())).ok()).isTrue();
+        // 確認の内容が不合格なら、確認を合格させろと言い続けずに、続きを案内する
+        assertThat(SchemaSituation.interrupted(facts, COMPLETE, "x").fix()).contains("--mode=upgrade --from-version=206");
+        for (MigrationPlan other : new MigrationPlan[]{null, new MigrationPlan("206", "207", List.of("207"), List.of(), List.of()),
+                new MigrationPlan("206", "206", List.of(), List.of(), List.of("内容が違う"))}) {
+            assertThat(SchemaSituation.continuable(facts, other)).isFalse();
+            assertThat(SchemaSituation.upgrade(facts, other).ok()).isFalse();
+        }
+        for (SchemaFacts other : List.of(new SchemaFacts(FULL, true, 208, 1, "206", UPGRADE, false), new SchemaFacts(FULL, true, 207, 0, "205", UPGRADE, false),
+                new SchemaFacts(FULL, true, 208, 0, "206", UPGRADE.applied(), false),
+                new SchemaFacts(FULL, true, 208, 0, "206", MigrationMark.begin(MigrationMode.FRESH, null, "206", ""), true),
+                new SchemaFacts(FULL, true, 208, 0, "206", null, false))) {
+            assertThat(SchemaSituation.continuable(other, COMPLETE)).isFalse();
+        }
+    }
+
+    /** 初回の確認を、同じ版の image の更新（適用 0 件。弱い確認）で通り抜けさせない。新しい版の image で続けた時も、初回の範囲で確かめる。 */
+    @Test
+    void 初回の確認は更新では通り抜けられない() {
+        MigrationPlan newer = new MigrationPlan("203", "204", List.of("204"), List.of(), List.of());
+        MigrationPlan same = new MigrationPlan("203", "203", List.of(), List.of(), List.of());
+        for (MigrationMark mark : List.of(FRESH.applied(), MigrationMark.begin(MigrationMode.UPGRADE, "202", "203", "").applied())) {
+            SchemaFacts facts = new SchemaFacts(FULL, true, 205, 0, "203", mark, true);
+            for (MigrationPlan none : new MigrationPlan[]{same, null}) {
+                SchemaSituation refused = SchemaSituation.upgrade(facts, none);
+                assertKeep(refused);
+                assertThat(refused.fix()).contains("verify").contains("snapshot からも戻さず");
+            }
+            assertThat(SchemaSituation.upgrade(facts, newer).ok()).isTrue();
+            assertThat(SchemaSituation.scope(facts, MigrationMode.UPGRADE))
+                    .isEqualTo(mark.mode() == MigrationMode.FRESH ? MigrationMode.FRESH : MigrationMode.UPGRADE);
+        }
+        assertThat(SchemaSituation.scope(new SchemaFacts(FULL, true, 205, 0, "203", FRESH.applied(), false), MigrationMode.UPGRADE))
+                .as("app を起動した後（業務の data がある）").isEqualTo(MigrationMode.UPGRADE);
+        assertThat(SchemaSituation.scope(new SchemaFacts(FULL, true, 205, 0, "203", null, true), MigrationMode.UPGRADE)).isEqualTo(MigrationMode.UPGRADE);
+        assertThat(SchemaSituation.scope(new SchemaFacts(NOTHING, false, 0, 0, null, null, true), MigrationMode.FRESH)).isEqualTo(MigrationMode.FRESH);
+    }
+
     /** 適用は全て終わり、事後の確認だけが合格していない。snapshot から戻すと、その後の業務の data を失うので、戻させない。 */
     @Test
     void 適用が終わった印では確認の合格を求めsnapshotから戻させず更新は続けられる() {
         for (MigrationMode mode : MigrationMode.values()) {
             SchemaFacts facts = new SchemaFacts(FULL, true, 206, 0, "204", new MigrationMark(mode, State.APPLIED, "203", "204", ""), false);
-            SchemaSituation fresh = SchemaSituation.fresh(facts);
+            SchemaSituation fresh = SchemaSituation.fresh(facts, COMPLETE);
             assertKeep(fresh);
             assertThat(fresh.fix()).contains("verify").contains("snapshot からも戻さず");
 
             // 確認の誤りを直すのに新しい変更が要る時に、進めなくならないようにする
-            SchemaSituation upgrade = SchemaSituation.upgrade(facts);
+            MigrationPlan next = new MigrationPlan("204", "205", List.of("205"), List.of(), List.of());
+            SchemaSituation upgrade = SchemaSituation.upgrade(facts, next);
             assertThat(upgrade.ok()).isTrue();
             assertThat(upgrade.observed()).contains("事後の確認は合格していない");
-            assertThat(SchemaSituation.upgrade(new SchemaFacts(FULL, true, 206, 1, "204", facts.mark(), false)).ok())
+            assertThat(SchemaSituation.upgrade(new SchemaFacts(FULL, true, 206, 1, "204", facts.mark(), false), next).ok())
                     .as("失敗の記録があれば続けない").isFalse();
             // 新しい版の image の確認は、まだ適用していないと言う
             SchemaSituation newer = SchemaSituation.verify(facts, MigrationMode.UPGRADE, new MigrationPlan("204", "205", List.of("205"), List.of(), List.of()));
@@ -200,7 +268,8 @@ class SchemaSituationTest {
         SchemaSituation pending = SchemaSituation.verify(new SchemaFacts(FULL, true, 205, 0, "203", null, false), MigrationMode.UPGRADE,
                 new MigrationPlan("203", "206", List.of("204", "206"), List.of(), List.of()));
         assertKeep(pending);
-        assertThat(pending.fix()).contains("途中で切れた跡は無い").contains("--from-version=203").contains("snapshot からも戻さず");
+        assertThat(pending.fix()).contains("途中で切れた跡は無い").contains("--from-version=203").contains("snapshot からも戻さず")
+                .as("先に snapshot を取る").contains("app を全て止めて snapshot を取ってから");
         // 記録の照合が合わない時は、この案内を出さない（照合の不合格が別に出る）
         assertThat(SchemaSituation.verify(new SchemaFacts(FULL, true, 205, 0, "203", null, false), MigrationMode.UPGRADE,
                 new MigrationPlan("203", "206", List.of("206"), List.of(), List.of("x"))).ok()).isTrue();

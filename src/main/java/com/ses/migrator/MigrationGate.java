@@ -1,5 +1,6 @@
 package com.ses.migrator;
 
+import com.ses.config.DatabaseChangeMark;
 import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.callback.Callback;
 import org.flywaydb.core.api.callback.Context;
@@ -25,12 +26,15 @@ import java.util.Objects;
  * Flyway は変更の実行と適用の記録を<b>同じ接続</b>で行う（{@code MySQLDatabase#useSingleConnection}。別の接続になるのは Percona XtraDB
  * Cluster の strict mode だけ）。その接続が変更の途中で切れると、DDL は確定しているのに、成功の行も失敗の行も残らないため。</p>
  */
-final class MigrationGate implements Callback {
+final class MigrationGate implements DatabaseChangeMark.Writer {
 
     /** 同じ event の callback は名前の昇順に動く: AdminInitialPasswordHashCheck → BackupDdlFreezeLock → これ → LegacyDatabaseFlywayCallback。 */
     static final String NAME = "DatabaseRecheck";
     /** {@code AFTER_MIGRATE} で BackupDdlFreezeLock（lock を返す）より前に動く名前。 */
     static final String APPLIED_NAME = "AppliedMark";
+
+    static final String TOO_LONG = "適用の記録の表の comment が長すぎて、作業の印を書けません。DB の管理者が comment を短くしてから（1,850 文字まで）実行してください。"
+            + "この実行では何も変えていません";
 
     /** DB に触れる処理。 */
     interface Step {
@@ -50,6 +54,7 @@ final class MigrationGate implements Callback {
     private Long holder;
     private boolean begun;
     private boolean finished;
+    private boolean lockLostAtEnd;
     private int started;
     private MigratorException refusal;
 
@@ -75,6 +80,14 @@ final class MigrationGate implements Callback {
     /** 全ての変更の適用が終わったか（残りは、適用が終わった印と事後の確認だけ）。 */
     boolean finished() {
         return finished;
+    }
+
+    /**
+     * 最後の変更の間に lock を失っていたか（全ての変更は終わっているので失敗にはせず、記録する。次の変更がある時は {@code BEFORE_EACH_MIGRATE}
+     * が止める）。
+     */
+    boolean lockLostAtEnd() {
+        return lockLostAtEnd;
     }
 
     /** 始めた変更の数。 */
@@ -130,6 +143,13 @@ final class MigrationGate implements Callback {
                 begin.run(current);
             } catch (MigrationMark.NotWritten busy) {
                 begun = false;
+                if (shutdown.stopping()) {
+                    throw new MigratorException(MigratorExit.MIGRATION_FAILED,
+                            "停止の信号を受けたため、DB の変更を始めずに終わります。この実行では何も変えていません");
+                }
+                if (busy.tooLong()) {
+                    throw new MigratorException(MigratorExit.TARGET_MISMATCH, TOO_LONG);
+                }
                 throw new MigratorException(MigratorExit.LOCKED, "適用の記録の表を他の接続が使っている（transaction の中で読んだまま等）ため、作業の印を"
                         + "書けず、変更を始めませんでした。その接続を終わらせてください");
             }
@@ -183,12 +203,21 @@ final class MigrationGate implements Callback {
         @Override
         public void handle(Event event, Context context) {
             gate.finished = true;
+            gate.lockLostAtEnd = gate.lost(context.getConnection());
             gate.run(gate.end, context.getConnection());
         }
 
         @Override
         public String getCallbackName() {
             return APPLIED_NAME;
+        }
+    }
+
+    private boolean lost(Connection connection) {
+        try {
+            return !Objects.equals(holder, lockHolder.read(connection));
+        } catch (SQLException unreadable) {
+            return true;
         }
     }
 

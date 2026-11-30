@@ -16,13 +16,15 @@ final class GateSteps {
     }
 
     /**
+     * @param mode       命令の形
+     * @param scope      事後の確認の範囲（印の形。初回の確認が合格していない DB の更新では {@code fresh} のまま）
      * @param before     検査の時の適用の記録
-     * @param markBefore 検査の時の印（確認だけが合格していない DB の更新では「適用の終わり」の印。無ければ {@code null}）
+     * @param markBefore 検査の時の印（確認だけが残った DB の更新と、残りの続きでは、前の変更の印。無ければ {@code null}）
      * @param from       更新の前の版（初回の作成では {@code null}）
      * @param to         この変更で最後に適用する版
      */
-    static MigrationGate gate(JdbcTarget target, String user, String password, DatabaseKind kind, MigrationMode mode, String from, String to,
-                              MigrationRun.History before, MigrationMark markBefore, MigratorShutdown shutdown, Extra extra) {
+    static MigrationGate gate(JdbcTarget target, String user, String password, DatabaseKind kind, MigrationMode mode, MigrationMode scope,
+                              String from, String to, MigrationRun.History before, MigrationMark markBefore, MigratorShutdown shutdown, Extra extra) {
         String table = kind.historyTable();
         String[] original = new String[1];
         return new MigrationGate(shutdown,
@@ -36,13 +38,13 @@ final class GateSteps {
                     }
                     original[0] = markBefore == null ? comment : markBefore.original();
                 },
-                connection -> MigrationMark.write(connection, table, MigrationMark.begin(mode, from, to, original[0]).text()),
+                connection -> MigrationMark.write(connection, table, MigrationMark.begin(scope, from, to, original[0]).text(), shutdown::stopping),
                 connection -> {
                     MigrationMark mark = MigrationMark.parse(MigrationMark.read(connection, table));
                     if (mark == null) {
                         throw new SQLException("mark disappeared", "HY000");
                     }
-                    MigrationMark.write(connection, table, mark.applied().text());
+                    MigrationMark.write(connection, table, mark.applied().text(), () -> false);
                 });
     }
 

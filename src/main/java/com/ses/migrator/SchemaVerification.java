@@ -82,6 +82,7 @@ final class SchemaVerification {
             evidence.schema("triggers", objects.triggers());
             evidence.schema("routines", objects.routines());
             checks.unseen();
+            checks.interruptedIfContentFailed(facts, plan);
         } catch (SQLException | RuntimeException failure) {
             throw new MigratorException(MigratorExit.VERIFICATION_FAILED,
                     "事後の確認を終えられません（" + SafeFailure.describe(failure) + "）");

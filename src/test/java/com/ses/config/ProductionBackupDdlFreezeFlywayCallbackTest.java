@@ -152,12 +152,27 @@ class ProductionBackupDdlFreezeFlywayCallbackTest {
             historyComment(comment);
             ProductionBackupDdlFreezeFlywayCallback callback = new ProductionBackupDdlFreezeFlywayCallback();
 
+            assertThatThrownBy(() -> callback.handle(Event.BEFORE_REPAIR, context)).as("repair も").isInstanceOf(FlywayException.class);
             assertThatThrownBy(() -> callback.handle(Event.BEFORE_MIGRATE, context)).as(comment).isInstanceOf(FlywayException.class)
-                    .hasMessageStartingWith(ProductionBackupDdlFreezeFlywayCallback.UNFINISHED_PREFIX)
+                    .hasMessageStartingWith(DatabaseChangeMark.UNFINISHED_PREFIX)
                     .hasMessageContaining("verify で状態を確かめ").hasMessageContaining("migration は1件も適用していません")
                     .hasMessageNotContaining("runbook");
             assertThat(callback.holdsLock()).isFalse();
         }
+    }
+
+    /** 移行用の image 自身の実行では、image の callback が印を確かめる（残りの続きを、条件の合う時だけ認める）。 */
+    @Test
+    void 移行用のimage自身の実行では止めない() throws SQLException {
+        lockResult(1);
+        historyComment("SES_MIGRATOR|upgrade|APPLYING|203|204|");
+        when(context.getConfiguration().getCallbacks())
+                .thenReturn(new org.flywaydb.core.api.callback.Callback[]{mock(DatabaseChangeMark.Writer.class)});
+        ProductionBackupDdlFreezeFlywayCallback callback = new ProductionBackupDdlFreezeFlywayCallback();
+
+        callback.handle(Event.BEFORE_MIGRATE, context);
+
+        assertThat(callback.holdsLock()).isTrue();
     }
 
     @Test

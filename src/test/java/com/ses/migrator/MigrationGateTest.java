@@ -197,10 +197,72 @@ class MigrationGateTest {
         }
         // 確認だけが合格していない DB（適用の終わりの印）からの更新: 印が検査の時のままなら、変わっていない
         MigrationMark applied = MigrationMark.begin(MigrationMode.UPGRADE, "202", "203", "").applied();
-        assertThat(Recovery.decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, CURRENT, applied, new After(CURRENT, full(applied), true),
-                Outcome.NOT_STARTED).rerunAsIs()).isTrue();
-        assertThat(Recovery.decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, CURRENT, applied, new After(CURRENT, full(null), true),
-                Outcome.NOT_STARTED).rerunAsIs()).as("印が変わった").isFalse();
+        assertThat(Recovery.decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, MigrationMode.UPGRADE, CURRENT, applied,
+                new After(CURRENT, full(applied), true), Outcome.NOT_STARTED).rerunAsIs()).isTrue();
+        assertThat(Recovery.decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, MigrationMode.UPGRADE, CURRENT, applied,
+                new After(CURRENT, full(null), true), Outcome.NOT_STARTED).rerunAsIs()).as("印が変わった").isFalse();
+    }
+
+    /** 初回の確認が合格していない DB の更新: 確認の案内は初回の範囲、途中の失敗は初回の作成と同じ（利用者の data が無いと確かめて始めている）。 */
+    @Test
+    void 初回の確認が合格していないDBの更新は確認の範囲を初回のまま案内する() {
+        MigrationMark applied = MigrationMark.begin(MigrationMode.FRESH, null, "203", "").applied();
+        Recovery failed = Recovery.decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, MigrationMode.FRESH, CURRENT, applied,
+                new After(NEXT, full(null), true), Outcome.STARTED);
+        assertThat(failed.recreateSchema()).isTrue();
+        assertThat(failed.next()).contains("利用者の data が無いことを確かめています");
+        assertThat(Recovery.decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, MigrationMode.FRESH, CURRENT, applied,
+                new After(NEXT, full(null), true), Outcome.ALL_APPLIED).next()).contains("verify --mode=fresh");
+        assertThat(Recovery.decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, MigrationMode.FRESH, CURRENT, applied,
+                new After(CURRENT, full(applied), true), Outcome.NOT_STARTED).rerunAsIs()).as("始めていなければ、そのまま実行し直せる").isTrue();
+    }
+
+    /** 空の記録の表だけが残ったように見えても、少し待って読み直し、別の task が始めていれば削除を案内しない。 */
+    @Test
+    void 作り直しを案内する前に待って読み直し別のtaskが始めていれば案内しない() throws Exception {
+        for (boolean started : new boolean[]{true, false}) {
+            Database database = database("V1__a.sql", "CREATE TABLE a (id INT)");
+            MigratorEvidence evidence = evidence();
+            List<String> order = new ArrayList<>();
+            MigrationRun.Probe probe = new MigrationRun.Probe() {
+                @Override
+                public After read(Long holder) throws MigratorException, SQLException {
+                    order.add("read");
+                    return database.after(!started || order.size() == 1);
+                }
+
+                @Override
+                public void settle() {
+                    order.add("settle");
+                }
+            };
+            Callback early = callback("Aaa", Event.BEFORE_MIGRATE, () -> {
+                throw new FlywayException("placeholder");
+            });
+
+            MigratorException failure = run(database, NONE, evidence, gate(new MigratorShutdown(), new ArrayList<>()), probe, early);
+
+            assertThat(order).containsExactly("read", "settle", "read");
+            assertThat(recovery(evidence, failure).path("recreateSchema").asBoolean()).isEqualTo(!started);
+        }
+    }
+
+    /** lock を取った後に、その持ち主を読めない時: 空いていない lock を「他の作業」とも「自分」とも言わない。 */
+    @Test
+    void lockの持ち主を読めない時は他の作業が終わるのを待てとも作り直せとも言わない() throws Exception {
+        Database database = database("V1__a.sql", "CREATE TABLE a (id INT)");
+        MigratorEvidence evidence = evidence();
+        MigrationGate gate = new MigrationGate(new MigratorShutdown(), connection -> {
+            throw new SQLException("x", "08S01");
+        }, connection -> { }, connection -> { }, connection -> { });
+
+        MigratorException failure = run(database, NONE, evidence, gate, false);
+
+        assertThat(failure.exit()).isEqualTo(MigratorExit.CONNECTION_FAILED);
+        JsonNode recovery = recovery(evidence, failure);
+        assertThat(recovery.path("changedByThisRun").isNull()).isTrue();
+        assertThat(recovery.path("recreateSchema").asBoolean(true)).isFalse();
+        assertThat(recovery.path("next").asText()).contains("verify").doesNotContain("他の作業");
     }
 
     // ---- lock を取った後の読み直し
@@ -336,6 +398,51 @@ class MigrationGateTest {
         assertThat(recovery(unknown, unsure).path("rerunAsIs").asBoolean(true)).isFalse();
     }
 
+    /** comment が長すぎる・停止の信号: 書く前に分かるので、始めたことにしない（更新なのに snapshot から戻させない）。 */
+    @Test
+    void 印を書く前に分かる失敗は始めたことにしない() throws Exception {
+        for (boolean stop : new boolean[]{false, true}) {
+            Database database = database("V1__a.sql", "CREATE TABLE a (id INT)");
+            database.migrate();
+            MigratorShutdown shutdown = new MigratorShutdown();
+            MigratorEvidence evidence = evidence();
+            MigrationGate gate = new MigrationGate(shutdown, connection -> OWN, connection -> { }, connection -> {
+                if (!stop) {
+                    throw new MigrationMark.NotWritten();
+                }
+                stop(shutdown, new CompletableFuture<>());
+                throw new MigrationMark.NotWritten(new SQLException("x", "HY000", MigrationMark.LOCK_WAIT_TIMEOUT));
+            }, connection -> { });
+
+            MigratorException failure = run(database, database.history(), evidence, gate);
+
+            assertThat(failure.exit()).isEqualTo(stop ? MigratorExit.MIGRATION_FAILED : MigratorExit.TARGET_MISMATCH);
+            assertThat(failure.getMessage()).contains(stop ? "停止の信号を受けたため" : "comment が長すぎて");
+            assertThat(gate.begun()).isFalse();
+            assertThat(recovery(evidence, failure).path("changedByThisRun").asBoolean(true)).isFalse();
+            assertThat(recovery(evidence, failure).path("next").asText()).doesNotContain("作業の前に取った snapshot");
+            shutdown.finish(6);
+        }
+    }
+
+    /** 最後の変更の間に lock を失った: 次の変更が無いので止められない。変更は終わっているので失敗にせず、記録する。 */
+    @Test
+    void 最後の変更の間にlockを失ったら失敗にせず記録する() throws Exception {
+        for (Long end : new Long[]{OWN, null, 99L}) {
+            Database database = database("V1__a.sql", "CREATE TABLE a (id INT)");
+            MigratorEvidence evidence = evidence();
+            Deque<Boolean> before = new ArrayDeque<>(List.of(true, true));
+            MigrationGate gate = new MigrationGate(new MigratorShutdown(), connection -> before.isEmpty() ? end : before.pop() ? Long.valueOf(OWN) : null,
+                    connection -> { }, connection -> { }, connection -> { });
+
+            assertThat(run(database, NONE, evidence, gate)).isNull();
+
+            boolean lost = !Long.valueOf(OWN).equals(end);
+            assertThat(gate.lockLostAtEnd()).isEqualTo(lost);
+            assertThat(evidence.line(MigratorExit.SUCCESS, "x")).contains("\"recorded\":" + (lost ? 1 : 0));
+        }
+    }
+
     /** 全ての変更が終わった後に印だけが書けない: 戻させず、確認で続けさせる。 */
     @Test
     void 終わりの印を書けない時は全て適用済みと言いsnapshotから戻させない() throws Exception {
@@ -457,11 +564,10 @@ class MigrationGateTest {
     }
 
     @Test
-    void lockを他の作業が持っている時と確かめられない時と前の変更が途中の時を分ける() throws Exception {
-        List<String> prefixes = List.of(ProductionBackupDdlFreezeFlywayCallback.BUSY_PREFIX, ProductionBackupDdlFreezeFlywayCallback.FAILURE_PREFIX,
-                ProductionBackupDdlFreezeFlywayCallback.UNFINISHED_PREFIX);
-        List<MigratorExit> exits = List.of(MigratorExit.LOCKED, MigratorExit.CONNECTION_FAILED, MigratorExit.TARGET_MISMATCH);
-        List<String> messages = List.of("作業が動いている", "lock を確かめられない", "別の作業の DB の変更が途中で終わりました");
+    void lockを他の作業が持っている時と確かめられない時を分ける() throws Exception {
+        List<String> prefixes = List.of(ProductionBackupDdlFreezeFlywayCallback.BUSY_PREFIX, ProductionBackupDdlFreezeFlywayCallback.FAILURE_PREFIX);
+        List<MigratorExit> exits = List.of(MigratorExit.LOCKED, MigratorExit.CONNECTION_FAILED);
+        List<String> messages = List.of("作業が動いている", "lock を確かめられない");
         for (int index = 0; index < prefixes.size(); index++) {
             String prefix = prefixes.get(index);
             Database database = database("V1__a.sql", "CREATE TABLE a (id INT)");
@@ -590,15 +696,20 @@ class MigrationGateTest {
         return run(database, before, evidence, gate, true, extra);
     }
 
-    /** 実行し、失敗なら例外を返す（成功は {@code null}）。 */
     private static MigratorException run(Database database, History before, MigratorEvidence evidence, MigrationGate gate, boolean quiet,
+                                         Callback... extra) {
+        return run(database, before, evidence, gate, holder -> database.after(quiet), extra);
+    }
+
+    /** 実行し、失敗なら例外を返す（成功は {@code null}）。 */
+    private static MigratorException run(Database database, History before, MigratorEvidence evidence, MigrationGate gate, MigrationRun.Probe probe,
                                          Callback... extra) {
         List<Callback> callbacks = new ArrayList<>(List.of(extra));
         callbacks.add(gate);
         callbacks.add(gate.applied());
         MigrationMode mode = before.versioned() > 0 ? MigrationMode.UPGRADE : MigrationMode.FRESH;
         try {
-            new MigrationRun(holder -> database.after(quiet), DatabaseKind.APPLICATION, mode, evidence)
+            new MigrationRun(probe, DatabaseKind.APPLICATION, mode, mode, evidence)
                     .migrate(database.flyway(callbacks.toArray(Callback[]::new)), before, null, gate);
             return null;
         } catch (MigratorException failure) {
@@ -607,7 +718,7 @@ class MigrationGateTest {
     }
 
     private static Recovery decide(DatabaseKind kind, MigrationMode mode, History before, After after, Outcome outcome) {
-        return Recovery.decide(kind, mode, before, null, after, outcome);
+        return Recovery.decide(kind, mode, mode, before, null, after, outcome);
     }
 
     private static boolean unchanged(MigrationMode mode, History before, MigrationMark markBefore, History now, SchemaFacts facts) {

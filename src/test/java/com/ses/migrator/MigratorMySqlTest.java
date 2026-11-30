@@ -1,8 +1,11 @@
 package com.ses.migrator;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.ses.config.DatabaseChangeMark;
+import com.ses.migration.PrivacyJournalFlywayJobConfig;
 import com.ses.test.MySQLContainer;
 import com.ses.test.MySqlTestImages;
+import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +39,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 移行用の image の main を class から別の process で動かし、実 MySQL で確かめる。server は本番（RDS）と同じ条件にする: binlog 有効・
@@ -222,6 +226,8 @@ class MigratorMySqlTest {
         refusedUpgrades(target, latest);
         failedVerifications(target, latest);
         unfinishedMarks(target, latest);
+        interruptedAtTheEnd(target, latest);
+        firstVerificationCannotBeSkipped(target, latest);
         lostConnection(target, latest);
         lostLock(target, latest);
         busyHistoryAtTheEnd(target, latest);
@@ -318,6 +324,9 @@ class MigratorMySqlTest {
         around(MYSQL, "ALTER TABLE ses_main.flyway_schema_history COMMENT = 'SES_MIGRATOR|upgrade|APPLIED|1|" + latest + "|元の注記'",
                 "ALTER TABLE ses_main.flyway_schema_history COMMENT = ''", () -> {
                     refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=1");
+                    // 同じ版の image（未適用が無い）では、確認を先に合格させる
+                    MigratorProcess.Result same = refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest);
+                    assertThat(same.evidence().path("recovery").path("next").asText()).contains("verify").contains("snapshot からも戻さず");
                     Path next = extraMigrations("next", Map.of("V99980__next.sql", "SELECT 1;\n"));
                     MigratorProcess.Result upgraded = process(target.hash(hash)).classPath(next)
                             .run(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
@@ -369,6 +378,71 @@ class MigratorMySqlTest {
                     assertExit(0, run(target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest));
                     assertThat(comment("ses_main")).isEqualTo("元の '注記' | \\ 2");
                 });
+    }
+
+    /**
+     * 版のある変更が全て終わった後（残りは繰返しの変更と確認）に切れた跡。「確認を合格させる」と言い続けず（合格しない）、初回の作成は作り直し、
+     * 更新は同じ版の image で続ける。
+     */
+    private void interruptedAtTheEnd(Target target, String latest) throws Exception {
+        String history = "ses_main.flyway_schema_history";
+        String admin = "script = '" + AdminInitialPassword.SCRIPT + "'";
+        // 初回の作成: 初期管理者の変更が一度も成功していない
+        around(MYSQL, "CREATE TABLE ses_migrator_admin.saved_history AS SELECT * FROM " + history + " WHERE " + admin,
+                "DROP TABLE ses_migrator_admin.saved_history",
+                () -> around(MYSQL, "DELETE FROM " + history + " WHERE " + admin, "INSERT INTO " + history + " SELECT * FROM ses_migrator_admin.saved_history",
+                        () -> around(MYSQL, "ALTER TABLE " + history + " COMMENT = 'SES_MIGRATOR|fresh|APPLYING||" + latest + "|'",
+                                "ALTER TABLE " + history + " COMMENT = ''", () -> {
+                                    for (String command : List.of("migrate", "verify")) {
+                                        MigratorProcess.Result result = refused(command.equals("migrate") ? 3 : 7, target.hash(hash), command, "--mode=fresh");
+                                        assertThat(result.evidence().path("recovery").path("recreateSchema").asBoolean()).as(result.output()).isTrue();
+                                    }
+                                })));
+        // 更新: 初期管理者の変更の途中（作業用の procedure が残る）。確認は不合格で、続きを案内し、続きが片付けて合格する
+        around(MYSQL, "CREATE DEFINER='mig_ses_main'@'%' PROCEDURE ses_main.__ses_admin_initial_password() SELECT 1",
+                "DROP PROCEDURE IF EXISTS ses_main.__ses_admin_initial_password",
+                () -> around(MYSQL, "ALTER TABLE " + history + " COMMENT = 'SES_MIGRATOR|upgrade|APPLYING|" + latest + "|" + latest + "|元の注記'",
+                        "ALTER TABLE " + history + " COMMENT = ''", () -> {
+                            MigratorProcess.Result verified = refused(7, target, "verify", "--mode=upgrade");
+                            assertThat(verified.evidence().path("recovery").path("next").asText())
+                                    .contains("--mode=upgrade --from-version=" + latest).contains("snapshot からも戻さず");
+                            assertThat(verified.evidence().path("recovery").path("recreateSchema").asBoolean(true)).isFalse();
+                            assertThat(comment("ses_main")).as("不合格では消さない").startsWith("SES_MIGRATOR|upgrade|APPLYING|");
+                            assertExit(0, run(target.plain(plain), "migrate", "--mode=upgrade", "--from-version=" + latest));
+                            assertThat(comment("ses_main")).isEqualTo("元の注記");
+                            assertThat(count("SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = 'ses_main'")).isZero();
+                        }));
+        // 作業の印を書けない長さの comment は、変更の直前ではなく検査で止める
+        around(MYSQL, "ALTER TABLE " + history + " COMMENT = '" + "x".repeat(1_990) + "'", "ALTER TABLE " + history + " COMMENT = ''",
+                () -> assertThat(failedTitles(refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest)))
+                        .containsExactly("適用の記録の表の comment に、作業の印を書ける長さの余裕がある"));
+    }
+
+    /** 初回の確認を、同じ版の image の更新（弱い確認）で通り抜けさせない。新しい版の image で続けた時も、初回の範囲で確かめ、印も初回のまま。 */
+    private void firstVerificationCannotBeSkipped(Target target, String latest) throws Exception {
+        String history = "ses_main.flyway_schema_history";
+        Path next = extraMigrations("fresh-next", Map.of("V99981__next.sql", "SELECT 1;\n"));
+        try {
+            around(MYSQL, "ALTER TABLE " + history + " COMMENT = 'SES_MIGRATOR|fresh|APPLIED||" + latest + "|'",
+                    "ALTER TABLE " + history + " COMMENT = ''", () -> {
+                        MigratorProcess.Result same = refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=" + latest);
+                        assertThat(same.evidence().path("recovery").path("next").asText()).contains("verify");
+                        around(MYSQL, "UPDATE ses_main.m_organization_unit SET code = 'CHANGED' WHERE code = 'LEGACY'",
+                                "UPDATE ses_main.m_organization_unit SET code = 'LEGACY' WHERE code = 'CHANGED'", () -> {
+                                    MigratorProcess.Result continued = process(target.hash(hash)).classPath(next)
+                                            .run(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
+                                    assertExit(7, continued);
+                                    assertThat(failedTitles(continued)).containsExactly("組織は既存 data の移行用の1件だけ");
+                                    assertThat(continued.evidence().path("recovery").path("next").asText()).contains("verify --mode=fresh");
+                                    assertThat(comment("ses_main")).startsWith("SES_MIGRATOR|fresh|APPLIED|" + latest + "|99981|");
+                                });
+                        assertExit(7, process(target).classPath(next).run(target.args("verify", "--mode=upgrade")));
+                        assertExit(0, process(target).classPath(next).run(target.args("verify", "--mode=fresh")));
+                        assertThat(comment("ses_main")).isEmpty();
+                    });
+        } finally {
+            root(MYSQL, "DELETE FROM " + history + " WHERE version = '99981'");
+        }
     }
 
     /** 変更（{@code SELECT SLEEP}）の実行中の接続の番号。役割は、数ではなく持っている lock と実行中の文で決める。 */
@@ -494,8 +568,7 @@ class MigratorMySqlTest {
             assertThat(count("SELECT COUNT(*) FROM ses_main.flyway_schema_history WHERE version = '99990' AND success = 1")).isEqualTo(1);
             assertThat(comment("ses_main")).startsWith("SES_MIGRATOR|upgrade|APPLYING|" + latest + "|99990|");
             // 次の更新は、確認を先に求める（snapshot から戻させない）。変更に使った版でない image では、確認も合格させない
-            MigratorProcess.Result next = process(target.hash(hash)).classPath(slow).run(target.args("migrate", "--mode=upgrade", "--from-version=99990"));
-            assertExit(3, next);
+            MigratorProcess.Result next = refused(3, target.hash(hash), "migrate", "--mode=upgrade", "--from-version=99990");
             assertThat(next.evidence().path("recovery").path("next").asText()).contains("verify").contains("snapshot からも戻さず");
             MigratorProcess.Result other = refused(7, target, "verify", "--mode=upgrade");
             assertThat(other.evidence().path("recovery").path("next").asText()).contains("変更に使った版の image で verify");
@@ -861,8 +934,12 @@ class MigratorMySqlTest {
         assertThat(broken.evidence().path("schema").path("journalAfter")).isEqualTo(broken.evidence().path("schema").path("journalBefore"));
         assertThat(journalComment()).startsWith("SES_MIGRATOR|upgrade|APPLYING|1");
         refused(3, target, "journal", "migrate", "--mode=upgrade", "--from-version=1", app, appHost);
-        root(JOURNAL, "DELETE FROM privacy_journal.flyway_schema_history_privacy_journal WHERE success = 0",
-                "ALTER TABLE privacy_journal.flyway_schema_history_privacy_journal COMMENT = ''");
+        root(JOURNAL, "DELETE FROM privacy_journal.flyway_schema_history_privacy_journal WHERE success = 0");
+        // 専用の Flyway job（Maven）も、途中の印があれば始めない
+        assertThatThrownBy(() -> PrivacyJournalFlywayJobConfig.configure("jdbc:mysql://" + JOURNAL.getHost() + ":" + JOURNAL.getFirstMappedPort()
+                + "/privacy_journal?sslMode=REQUIRED", "root", "ses").load().migrate()).isInstanceOf(FlywayException.class)
+                .hasMessageContaining(DatabaseChangeMark.UNFINISHED_PREFIX);
+        root(JOURNAL, "ALTER TABLE privacy_journal.flyway_schema_history_privacy_journal COMMENT = ''");
         // 記録を始めた後: 初回の確認は不合格、更新の後の確認は問わない。失敗した初回の作成とは見なさない
         root(JOURNAL, "INSERT INTO privacy_journal.pj_head (tenant_id, subject_ref, revision, event_hash, held, lease_generation) "
                 + "VALUES ('default', 'x', 1, REPEAT('0', 64), 0, 0)");
