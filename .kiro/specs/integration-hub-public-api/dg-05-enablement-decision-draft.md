@@ -1,4 +1,6 @@
-# DG-05 production開放決定（草案・未署名）
+# DG-05 production開放決定（草案・未署名・**廃止**）
+
+> **廃止（2026-11-29 利用者決定 `feature-enablement-console` D-11・D-12。ENT-FE-C2・C4）**: 本書の決定 ID（`DG-05-IN-*`・`DG-05-OUT-*`）・承認内容 digest・署名欄と、画面の署名 `NF05_DG05_IN`・`NF05_DG05_OUT` は廃止した。NF05 は、管理者 1 名が画面「機能の開放」の確認画面で接続の内容を確かめて開き、その内容の指紋を開放状態に残す（配備の設定と合わなければ自動で閉じる）。**以下は当時の記録で、手順としては使わない。** 今の手順は `.kiro/specs/production-launch/feature-switches.md` §4.10、`deploy-runbook.md` §5.5.1・§1.7 B、`ops/security/runbooks/integration-hub-public-api.md` §14.1。本書の §2・§3 の項目（許可する送信元・送信先・rate・予算・DPA・相手の書面の許可等）は、企業が相手と取り決める時の確認項目の参考になる。
 
 > **状態: DRAFT（未署名・効力なし）**。本書はW3-06aで起草した決定書の雛形であり、署名欄がすべて埋まるまで
 > production開放の根拠にならない。AIによる起草は、Owner・Privacy・Legal・Security・SRE・DBA・Financeの

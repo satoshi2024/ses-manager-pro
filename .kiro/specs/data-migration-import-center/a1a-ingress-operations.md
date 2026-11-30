@@ -2,7 +2,7 @@
 
 - 対象: `/api/import-center` の初回リリースAPI（下表）と取込センター画面 `/import-center`。W2-B1 で upload と job 詳細、W3-05 で検証・preview・error export・source/mapping 管理と本番 admission port、W3-12 で画面・menu（V193）・`import.metadata.manage` の付与・行参照の鍵付きHMAC を追加した（§13・§14）。
 - 位置づけ: 2026-11-13 の本番公開判断（B-NF06-1〜5）と 2026-11-14 の Q-5・Q-15 を実装へ反映した結果と、配備・運用で守るべき前提をまとめる。
-- 本文書は承認・署名を代替しない。Owner / Privacy / Security / DBA / SRE の確認事項は末尾に残す。
+- 本文書は企業の決定・確認を代替しない。業務の責任者・個人情報の担当・Security・DBA・SRE の確認事項は末尾に残す。
 
 ## 1. 初回リリースの範囲（B-NF06-3）
 
@@ -22,7 +22,7 @@
 
 - apply 系の入口は DENY 機構で閉じる（機能スイッチには依存しない）。
   - `/api/import-center/**` の上表以外の method・path は `ActionPermissionResolver` が action key を返さず、`MenuPermissionFilter` が管理者を含め 403 にする（fail-closed）。route 単位の閉鎖であり、role 別の action allow-list ではない（action 層は baseline＋deny のまま。新しい API root は追加していない）。
-  - 本番 classpath の `ImportAdmissionPort` 実装は `ApprovedSourceImportAdmissionPort` だけ。署名済み Data Owner 決定 ID と承認 source 一覧（§10）が揃うまで、upload は body 読取前に 403 になる（Q-5）。
+  - 本番 classpath の `ImportAdmissionPort` 実装は `ApprovedSourceImportAdmissionPort` だけ。取込元の名単（画面の設定。§10）に source が無い間、upload は body 読取前に 403 になる（Q-5）。
   - 本番 classpath に apply 実装 package は無い。
 - 公開可否は機能スイッチ NF06（prod では画面「機能の開放」`/feature-enablement` の開放単位 `NF06`、既定 `CLOSED`。dev・test の配備設定の源では `app.features.nf06.enabled` / `FEATURE_NF06_ENABLED` で、prod では旧い変数として起動を拒否する）で別に制御する。閉の間は `/import-center/**`・`/api/import-center/**` が管理者を含め 404 になる。照合台帳の回収 batch（§6）は閉でも止めない。
 - 上記は `ImportCenterApplyEntryClosedTest` で固定している。apply を開放するバッチ（W3-B6）は、DG-06 と admission port の承認条件に合わせて同 test を更新すること。
@@ -113,7 +113,7 @@
 - **driver が展開した後の有効な属性も見る**（RB-NF05 delta review E-P3-1、RB-HYG）: Connector/J は解析の中で `useConfigs`（同梱の設定 file。`clusterBase` は `autoReconnect=true`・`failOverReadOnly=false`、`coldFusion` は `autoReconnect=true` を足す）と `propertiesTransform` を展開する。接続先の検査を通った URL（`spring.datasource.url`・`hikari.jdbc-url`・data-source-properties の `url`）について、展開後の main host の属性（`getHostProperties()`。接続はこの属性で初期化される）で autoReconnect 系が有効なら `名前(effectiveAutoReconnect)`、上の key があれば `名前(connectionTopology)` で起動を中止する。URL・data-source-properties に直接書いた違反と重ねては出さない。明示の `autoReconnect=false` は展開より優先される（driver の結果どおり）。存在しない変換 class・未知の `useConfigs` は driver 自身が解析できず `(unparsable)`。`useConfigs=maxPerformance` 等、再接続・切替えを変えない同梱設定は通す。
 - **staging での確認**: 本番と同じ形式の `DB_URL`（secret の実値と同じ host 部・query）で staging を一度起動し、この guard が通ることを確かめる（guard はスイッチと関係なく起動時に必ず動くため、全停止の deploy で初めて起動中止に気付かないように。RB-HYG review P3-1）。
 - 例外文言には property 名だけを出し、URL・host 名・認証情報は出さない。
-- 透過再接続 proxy と Hikari 以外の pool はアプリから検出できない（または検査の対象外）ため、配備 checklist で DBA / SRE が確認する（`feature-switches.md` §4.8 の評価器の条件 5 と署名 `NF06_SRE_LB`）。
+- 透過再接続 proxy と Hikari 以外の pool はアプリから検出できない（または検査の対象外）ため、配備 checklist で DBA / SRE が確認する（`feature-switches.md` §4.8 の評価器の条件 5 と、企業が開く前に確かめること）。
 
 ## 6. 結果不確定 stage の照合と回収（A-NF06-2）
 
@@ -135,7 +135,7 @@
   - 同じ server のままなら、その接続の server thread が文を実行中か（`information_schema.PROCESSLIST` の `ID` が一致し `COMMAND <> 'Sleep'`）を確かめる（RB-NF05、W2-NF06 review P3-1）。
     - 実行中 → COMMIT はまだ確定していない。判定を見送り（pending に数え）、台帳を残す。COMMIT が server 側で1時間を超えて止まり（disk full・FTWRL 待ち等）、その間に client 側の接続だけが L4 LB に切られた場合でも、時間だけで原本を消さない。
     - 実行していない（`Sleep`、または一覧に無い）→ 参照件数を数え直す。確かめる間に COMMIT が確定した場合は commit 済み、0件なら未 commit と確定して回収する。`Sleep` の thread は COMMIT を実行しておらず、client が既に切れているため以後も COMMIT は送られない。`Killed` は後始末中のため実行中に数える。
-    - 同じ DB account（同じ user 名）の thread は PROCESS 権限なしで見えるため、アプリの account に権限を足す必要は無い（業務権限だけの専用 user で `ImportCsvIngestionRealMySqlTest` が確かめる）。**全 instance が同じ user 名を使い、alternating-users 方式の rotation をしないことが前提**（`feature-switches.md` §4.8 の署名 `NF06_DBA_ACCOUNT`、`deploy-runbook.md` §1.2）。別の user の接続は見えず「実行していない」と判定され、時間だけの判定へ戻る。照会に失敗した台帳は失敗として残す。
+    - 同じ DB account（同じ user 名）の thread は PROCESS 権限なしで見えるため、アプリの account に権限を足す必要は無い（業務権限だけの専用 user で `ImportCsvIngestionRealMySqlTest` が確かめる）。**全 instance が同じ user 名を使い、alternating-users 方式の rotation をしないことが前提**（`feature-switches.md` §4.8、`deploy-runbook.md` §1.2）。別の user の接続は見えず「実行していない」と判定され、時間だけの判定へ戻る。照会に失敗した台帳は失敗として残す。
   - 参照が無く `commitConnectionId` が無い（MySQL 以外の DB、ID の取得失敗、`DISCARD_FAILED`）→ 従来どおり、記録から1時間を過ぎていれば未 commit と確定して回収する。`DISCARD_FAILED` は未 commit が確定しているため接続を確かめる必要が無い。
   - DB 照会・削除の失敗 → 台帳を残して次回再試行する。
   - storage key が既定形式（32桁hex/UUID）でない台帳は自動削除せず、手作業の照合へ回す。
@@ -190,57 +190,23 @@
 - clamd `StreamMaxLength` と 64MiB の整合（運用確認）。
 - 透過再接続 proxy を使っていないことの DBA / SRE 確認と配備 checklist への反映。
 - 法人ごとに identity を分離するか（DDL を伴うため Owner 判断）。Q-15 で現時点は残余リスクとして受容（§4）。
-- Data Owner の admission 判断（§10 の決定 ID・承認 source 一覧・有効期間の署名）。
+- 業務の責任者が、取り込みを許す元のシステムを決めること（§10 の名単）。
 - 検証の 120 秒は soft 上限で、1 回の検証は source を3回（検証・append・seal 後の再計算）先頭から読む。上限 64MiB・100,000 行に近い原本は 120 秒に収まらない可能性があり、その場合は 503 で abort される（硬い上限化・非同期化は後続課題）。
 - preview の表示値は page ごとに source を先頭から当該 page の最終行まで再 parse する。末尾に近い page ほど遅い。
 - W3-12 で追加した ON の前提（§14）: 行参照の HMAC 鍵、`import.metadata.manage` の付与（V193）、単一法人前提（複数法人対応は Owner 判断）、LB idle timeout 130 秒以上。
 
-## 10. 本番 admission の承認設定（Q-5）
+## 10. 本番 admission の取込元の名単（Q-5。ENT-FE-C2）
 
-- 本番の `ImportAdmissionPort` は `ApprovedSourceImportAdmissionPort`。既定は deny で、承認設定が全て有効な場合だけ upload を受け付ける。評価は `ImportAdmissionApproval`（I/O なし）が行う。考え方は NF08 外部送信承認（`AiExternalSendApproval`）と同じ（ID 形式・placeholder 検出・有効期間・承認 digest・fail-closed）。
-- **値の注入元（FE-B02・FE-E02）**:
-  - **prod（`source=database`）**: 画面 `/feature-enablement` の署名 `NF06_ADMISSION`（参照＝決定 ID、署名日・失効日、構造化された値 `decisionId`・`tenantId`・`sourceCodes`・`approvalDigest`）として登録し、別の管理者が確認する（`ImportAdmissionApprovalSource` が確認済みの署名から読むため差替えに再起動は不要）。下表の `IMPORT_ADMISSION_*`（および `app.import-center.admission.*`）を prod の配備設定に置くと起動しない（`FeatureEnablementProductionValidator`・`validate-task-definition.ps1`）。
-  - **dev・test（`source=properties`）**: 下表の設定キーを読む（値は署名済み Data Owner 決定書の転記。秘密値は置かない。既定は全て未設定）:
-
-| 設定キー | 環境変数 | 形式・検査 |
-|---|---|---|
-| `app.import-center.admission.decision-id` | `IMPORT_ADMISSION_DECISION_ID` | `[A-Za-z0-9][A-Za-z0-9._:-]{3,63}`。`TBD`・`TODO`・`DRAFT`・`SAMPLE` 等の placeholder を含む値は拒否 |
-| `app.import-center.admission.tenant-id` | `IMPORT_ADMISSION_TENANT_ID` | 承認対象 tenant。現在の認可 context の tenant と完全一致しなければ拒否 |
-| `app.import-center.admission.signed-on` | `IMPORT_ADMISSION_SIGNED_ON` | ISO-8601 日付（JST 業務日）。この日より前は拒否 |
-| `app.import-center.admission.expires-on` | `IMPORT_ADMISSION_EXPIRES_ON` | ISO-8601 日付。この日以降は拒否。署名日より後で、署名日から 366 日以内 |
-| `app.import-center.admission.source-codes` | `IMPORT_ADMISSION_SOURCE_CODES` | 承認 source code のカンマ区切り（1〜50 件、source code 形式。比較は小文字） |
-| `app.import-center.admission.approval-digest` | `IMPORT_ADMISSION_APPROVAL_DIGEST` | 承認内容の SHA-256（小文字 hex 64 桁）。現行設定から再計算した値と一致しなければ拒否 |
-
-- 承認 digest の正規形（UTF-8、各行 LF 終端、最終行も LF）:
-
-```
-nf06-import-admission-approval-v1
-decision-id=<決定ID>
-tenant-id=<tenant ID>
-signed-on=<YYYY-MM-DD>
-expires-on=<YYYY-MM-DD>
-entity=CUSTOMER
-schema-version=ses-import-v1
-source-codes=<小文字化し昇順に並べたsource codeのカンマ区切り>
-```
-
-  署名者が決定書へこの SHA-256 を記載し、運用者が `approval-digest` へ転記する。決定 ID を変えずに承認 source を足す・期限を延ばす等の編集は digest 不一致で拒否される（新しい決定が必要）。
-- **source code の並べ方**（RB-NF05、W3-05 review P3-7）: 小文字化してから重複を除き、**ASCII（文字コード）の昇順**に並べる。`-`（0x2D）＜数字＜`_`（0x5F）＜英小文字の順になる。locale に依存する `sort` は記号を無視して並べるため digest が一致しない。shell では必ず `LC_ALL=C sort` を使う。決定 ID・tenant ID は前後の空白だけを除く。
-- **二人による再計算**（`feature-switches.md` §4.8 の評価器の条件 1 と golden vector）: 署名者と転記者が、決定書の値からそれぞれ正規形を作って SHA-256 を計算し、決定書に記載された digest と一致することを確かめる。アプリの `computeDigest` に頼らない（digest は鍵の無い完全性の束縛で、署名ではない。設定を変えられる者はアプリで値を作り直せる）。
-- **golden vector**（合成値。`ImportAdmissionPortTest` の固定値と同じ。source code に `CRM_2`・`crm-2`・`Crm`・`crm2`・`crm` を設定した場合）:
-
-```sh
-printf 'nf06-import-admission-approval-v1\ndecision-id=DO-NF06-2026-001\ntenant-id=default\nsigned-on=2026-12-01\nexpires-on=2027-11-30\nentity=CUSTOMER\nschema-version=ses-import-v1\nsource-codes=crm,crm-2,crm2,crm_2\n' | sha256sum
-# c5dc5f03efdb4fd22c23cdf86c7d248f22af96d187880a87f07664a97b173550
-# 並べ方の確認（C locale）: crm, crm-2, crm2, crm_2 の順になること（en_US 等では crm, crm_2, crm2, crm-2 になり一致しない）
-printf 'crm\ncrm-2\ncrm2\ncrm_2\n' | LC_ALL=C sort
-```
-
-- 判定: 承認が有効でも、現在の tenant が承認 tenant と一致し、source code が承認一覧に含まれ、entity が `CUSTOMER`・schema が `ses-import-v1` の場合だけ許可する。body 読取前（`admitBeforeBody`）と内容 hash 確定後（`admitContent`）の両方で評価し直し、日付の変わり目の失効と、token 発行時と異なる決定（決定 ID・digest）を拒否する。
-- 監査: 判定結果を `t_audit_log` へ残す（method `ADMISSION`、uri `/api/import-center/uploads;phase=…;result=…;decision=…;source=…`）。許可は `recordRequired`（`IMPORT_ADMISSION_ALLOWED`）で、記録できなければ許可しない（503 `error.import.auditUnavailable`）。拒否（`IMPORT_ADMISSION_DENIED`、`reason=` に固定の違反コード）は best-effort で、記録の成否にかかわらず拒否する。CSV 本文・hash 全体は書かない（content phase は SHA-256 の先頭 12 桁だけ）。
-- 開放の条件と起動時の扱い（FE-B02 の後）:
-  - prod では `ImportCenterEnablementConditions` が開放単位 `NF06` の評価器として admission 承認・行参照鍵・`import.metadata.manage` の付与・単一法人を検査し、不成立なら開けない・開いていれば自動閉鎖する（**prod の起動は止めない**。起動時の `ImportAdmissionStartupValidator` は開いている `NF06` の不備を WARN `NF06_IMPORT_ADMISSION_STOPPED_AT_STARTUP` で出すだけ。`source=properties` のみ構造的不備を例外にする）。
-  - 署名 `NF06_ADMISSION` の失効日（JST 0:00）以降は snapshot の `openUntil` と admission port の両方で即時に閉じ、日の始まりの評価で `AUTO_CLOSED` になる。再承認した新しい署名を確認したうえで二人で開き直す（再起動は不要）。
+- 本番の `ImportAdmissionPort` は `ApprovedSourceImportAdmissionPort`。既定は deny で、名単にある取込元だけ upload を受け付ける。評価は `ImportAdmissionPolicy`（I/O なし）が行う。
+- **値の注入元**:
+  - **prod（`source=database`）**: 画面 `/feature-enablement` の「設定」の `nf06.import-admission.source-codes`。管理者 1 名が、変更前・変更後と広がる・狭まるの警告を確かめ、理由と確認の印を付けて変える（`ImportAdmissionSettingSource.Database` が snapshot から読むため再起動は不要。別の process には最大 5 秒後に効く）。変えられるのは管理者で、`import.metadata.manage` は要らない。増減は履歴に全件残る。`IMPORT_ADMISSION_*`（および `app.import-center.admission.*`）を prod の配備設定に置くと起動しない（`FeatureEnablementProductionValidator`・`validate-task-definition.ps1`）。
+  - **dev・test（`source=properties`）**: `app.import-center.admission.source-codes`（`IMPORT_ADMISSION_SOURCE_CODES`。カンマ区切り）を読む。既定は未設定。
+- **形**: 1〜50 件。英字で始まる小文字の英数字と `_`・`-`、64 文字まで。重複を除き、昇順にそろえて保存する。`NF06` を開く時に 1 件以上要り、開いている間は空にできない（409）。
+- **順番**: 先にここで code を決めて登録し、`NF06` を開いた後に、取込センターで同じ code の取込元を登録する（閉じている間は取込センターを開けない）。
+- 判定: 現在の tenant が設定の tenant と一致し、source code が名単に含まれ、entity が `CUSTOMER`・schema が `ses-import-v1` の場合だけ許可する。body 読取前（`admitBeforeBody`）と内容 hash 確定後（`admitContent`）の両方で評価し直す。受付の token は名単の指紋（SHA-256 の先頭 16 桁）へ束縛し、2 段の間に名単が変われば 403（取り込み直す）。確定の処理に入った取込、登録済みの job の検証・preview は名単を見ない。
+- 監査: 判定結果を `t_audit_log` へ残す（method `ADMISSION`、uri `/api/import-center/uploads;phase=…;result=…;sources=<名単の指紋の先頭16桁>;source=…`）。許可は `recordRequired`（`IMPORT_ADMISSION_ALLOWED`）で、記録できなければ許可しない（503 `error.import.auditUnavailable`）。拒否（`IMPORT_ADMISSION_DENIED`、`reason=` に固定の違反コード）は best-effort で、記録の成否にかかわらず拒否する。CSV 本文・hash 全体は書かない（content phase は SHA-256 の先頭 12 桁だけ）。
+- 開く条件と起動時の扱い: prod では `ImportCenterEnablementConditions` が開放単位 `NF06` の評価器として、名単・行参照鍵・`import.metadata.manage` の付与・単一法人を検査し、不成立なら開けない・開いていれば自動で閉じる（**prod の起動は止めない**。起動時の `ImportAdmissionStartupValidator` は開いている `NF06` の不備を WARN `NF06_IMPORT_ADMISSION_STOPPED_AT_STARTUP` で出すだけ。`source=properties` のみ構造的不備を例外にする）。
+- **廃止した物**: Data Owner の決定 ID・署名日・失効日・承認 digest（正規形 `nf06-import-admission-approval-v1`・golden vector・二人による再計算）と、署名 `NF06_ADMISSION`（2026-11-29 利用者決定 D-11・D-12）。監査の `decision=` の検索は、古い行だけに当たる。
 
 ## 11. 検証・preview・error export（W3-05）
 
@@ -324,5 +290,5 @@ printf 'crm\ncrm-2\ncrm2\ncrm_2\n' | LC_ALL=C sort
 ### 14.4 配備前提（P3-5 ほか）
 
 - LB / reverse proxy の idle timeout は130秒以上にする。検証は同期要求で、最長120秒＋αの間 1 byte も返さない。60秒等の既定では LB が先に切断し、利用者には504が見える（server 側は続行し得る。画面は §13 の状態確認で結果を取りこぼさない）。
-- 透過再接続の禁止（§5）、単一 instance または sticky session（§6）、raw CSV の保持期間と preview のマスク分類の Privacy 受容（W3-05 review P3-8）は従来どおり ON の前提に含める。
-- 取込元CSVの保持期間（2026-11-16 確認）: NF06 には保持日数で原本を purge する経路が無い。取込元CSVの原本は文書台帳の `IMPORT` 文書（V197。受領・取引日を設定しない）としてだけ保存され、保存期限は NULL のまま処分候補にならない（消えるのは文書台帳へ登録する前の一時 file だけで、使用後に消し、残れば孤児清掃が回収する）。同日の依頼者決定で履歴取込の副本は取込原本の purge に保存期限を揃えたが（`production-bridge-phased-plan.md` §3.4.1「D4 と文書台帳の副本」）、揃える相手の purge が無い `IMPORT` には及ばない。このため「保持期間は開放前に Privacy が書面で受理する」条件はそのまま ON の前提に残る。
+- 透過再接続の禁止（§5）、単一 instance または sticky session（§6）、raw CSV の保持期間と preview のマスク分類（W3-05 review P3-8）を企業が決めることは、従来どおり ON の前に行う（system は検査しない）。
+- 取込元CSVの保持期間（2026-11-16 確認）: NF06 には保持日数で原本を purge する経路が無い。取込元CSVの原本は文書台帳の `IMPORT` 文書（V197。受領・取引日を設定しない）としてだけ保存され、保存期限は NULL のまま処分候補にならない（消えるのは文書台帳へ登録する前の一時 file だけで、使用後に消し、残れば孤児清掃が回収する）。同日の依頼者決定で履歴取込の副本は取込原本の purge に保存期限を揃えたが（`production-bridge-phased-plan.md` §3.4.1「D4 と文書台帳の副本」）、揃える相手の purge が無い `IMPORT` には及ばない。このため、保持期間は企業が ON の前に決める。

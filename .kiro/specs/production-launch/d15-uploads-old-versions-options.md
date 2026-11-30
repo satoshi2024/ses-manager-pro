@@ -6,7 +6,7 @@
 
 ## 0. 初回リリースとの関係（2026-11-22 利用者決定を、機能の開放を system の中へ移した決定で置き換えた）
 
-2026-11-22 の時点では NF07 保持・保全と NF07 本人請求（DSAR）を初回リリースで ON にする方針で、本書の (c)・(d) を go-live の前提としていた。その後、機能の開放を system の中へ移した（`deploy-runbook.md` §1.7 の基本方針）ため、**go-live の時点では NF07 の 2 件は `CLOSED` で、(c)・(d) は go-live を阻まない**。現在の位置づけは次のとおり: 本書の (c)（hold）と (d)（DSAR・保持期限の purge）は、**`NF07_RETENTION` の副入口 `HOLD_START`（hold の開始）と `NF07_DSAR` を画面「機能の開放」で開く前の前提**である（署名 `NF07_D05_OWNER_ACCEPTANCE`・`NF07_DSAR_HOLD_ACCEPTANCE` の受理の内容。runbook §1.7 B）。どちらも D-05 owner の受理事項 (9) に当たり、(d) は D-06 owner とも合わせて受理する（runbook §4.4 末尾。**未取得**）。
+2026-11-22 の時点では NF07 保持・保全と NF07 本人請求（DSAR）を初回リリースで ON にする方針で、本書の (c)・(d) を go-live の前提としていた。その後、機能の開放を system の中へ移した（`deploy-runbook.md` §1.7 の基本方針）ため、**go-live の時点では NF07 の 2 件は `CLOSED` で、(c)・(d) は go-live を阻まない**。現在の位置づけは次のとおり: 本書の (c)（hold）と (d)（DSAR・保持期限の purge）は、**企業が `NF07_RETENTION`・`NF07_DSAR` を画面「機能の開放」で開く前に決めること**である（system は検査しない。署名の登録は廃止した。runbook §1.7 B・§4.4 末尾の残余 (9)。**未取得**）。本書の「D-05 owner・D-06 owner・Privacy Owner」は「企業の個人情報の責任者」と読む。
 
 (a)・(b) は、旧版が初めてできる時（最初の本番の restore の uploads の switch）の前に要る。ただし (d) の受理は「旧版がいつまで残るか」（(a) の上限）を前提にするため、**(a) も (d) の受理の前に合わせて決めることを推奨する**（決定は下の (a) の「決める人」。go-live の前提ではない）。
 
@@ -71,8 +71,8 @@
 |---|---|---|---|---|
 | (a) 保存期間 | a-1（`write-enabled` の後30日。延長は incident commander が記録） | DBA・Privacy Owner（延長は incident commander） | (d) の受理の前（(d) の前提のため。推奨）。遅くとも最初の本番の restore の前 | **未決定** |
 | (b) 読取り専用化 | b-2（`write-enabled` の後に書込みの mode を外す） | DBA・Privacy Owner | 最初の本番の restore の前 | **未決定** |
-| (c) hold の確かめ方 | c-1（有効な hold が1件でもあれば消さない。hold 画面で Journal への追随を確かめる） | D-05 owner | **副入口 `HOLD_START` を画面で開く前**（D-05 の受理事項 (9)。署名 `NF07_D05_OWNER_ACCEPTANCE`。go-live は阻まない） | **未決定・未取得** |
-| (d) DSAR・purge の不及の受理 | d-1（(a) の上限の間残ることを受理し、SOP と回答に書く） | D-06 owner・D-05 owner・Privacy Owner | **`HOLD_START`・`NF07_DSAR` を画面で開く前**（D-05 の受理事項 (9)。署名 `NF07_D05_OWNER_ACCEPTANCE`・`NF07_DSAR_HOLD_ACCEPTANCE`。go-live は阻まない） | **未取得** |
+| (c) hold の確かめ方 | c-1（有効な hold が1件でもあれば消さない。hold 画面で Journal への追随を確かめる） | D-05 owner | **`NF07_RETENTION` を画面で開く前**（残余 (9)。go-live は阻まない） | **未決定・未取得** |
+| (d) DSAR・purge の不及の受理 | d-1（(a) の上限の間残ることを受理し、SOP と回答に書く） | D-06 owner・D-05 owner・Privacy Owner | **`NF07_RETENTION`・`NF07_DSAR` を画面で開く前**（残余 (9)。go-live は阻まない） | **未取得** |
 
 - 決まったら runbook §4.4 の D15 の「保持」「hold」「DSAR・保持期間の purge との関係」「read-only 化」の各項を決定の内容に書き換え、本書は経緯として残す。
 - 記録は runbook D15 の「記録」のとおり（消した版・残りの名前、日時、確かめた者（hold の確認を含む）、消す前後の `status` の出力を change ticket と配備記録に残す）。b-2 を選んだ場合は mode を外した日時と前後の `ls -ld` も残す。

@@ -1,5 +1,7 @@
 # 機能の開放を system 内で行う 実装タスク
 
+> **読み方（2026-11-30。ENT-FE-C4）**: 段階 A〜E（FE-A01〜FE-E05）は、申請・二人の承認・署名の登録を前提にした当時の実装の記録である。そのうち申請・承認・署名・組・延長・消去に関わる部分は、2026-11-29 の利用者決定 D-11・D-12 で廃止し、ENT-FE-C1〜C4 で撤去した。今の要件と設計は `requirements.md`・`design.md`（書き直し済み）。記録の中の節の番号・FE-AC の番号は、当時の版（git の履歴）を指すことがある。**未完了のまま残るのは FE-E04・FE-E05 の staging の Demo（人が行う。未取得）だけ**で、手順は `deploy-runbook.md` §1.7 A の行と `restore-cutover.md` §4.7 が正本である。
+
 ## 実行規約
 
 - 本書は第 1 段階（spec）で書いた（第 3 版: 独立 review `rb-feature-enablement-spec-96be3af4-review.md` の P1 2・P2 7・P3 21、`85840936` の delta review の P2 3・P3 10 と統括の決定 J-08・J-10・J-20 を反映。指摘と設計の対応は `design.md` §19）。実装は delta review の後、統括の指示で段階ごとに始める。
@@ -348,7 +350,7 @@
   - **Demo:** なし（文書の review）。CLAUDE.md の更新は統括へ依頼する。
   - **実装（段階 E）:** `feature-switches.md`・`deploy-runbook.md` および関連 spec / ops runbook（NF01・NF02・NF03・NF04・NF05・NF06・NF07）・`CLAUDE.md`（利用者承認 A2 済み）を system 内の開放（`/feature-enablement`）に合わせて書き直した。RB §1.7 は go-live の前提（基盤・中核・常時有効部分）と画面で各機能を開く前提（目録の `SignOffKind` code・`[決]`/`[証]` と対応）に分け、§5.5.1（画面の運用・NF05 の 2 回再起動・`FEATURE_AUTO_CLOSE_PENDING` 中の再起動抑止・PITR 後の参照）と §5.6（`AdministratorContinuityGuard` の開放中/申請中判定と読取失敗時の 409、二人の承認の残余リスクと運用規則、付与記録 DDL の backlog）を追記した。人手の署名・受入・staging 実測は全て「未取得」のまま維持した。
 
-- [ ] **FE-E04 — PITR の後の手順と `CONTENT_HASH_TABLES`**
+- [ ] **FE-E04 — PITR の後の手順と `CONTENT_HASH_TABLES`**（ENT-FE-C4 で手順を改めた: 二人ではなく管理者 1 名が開き直す・署名の再取消しは無い・画面の設定を入れ直す・`CONTENT_HASH_TABLES` の候補 B は 11 表）
   - **依存:** 段階 A〜D
   - **対応要求:** FE-RQ-014・015
   - **Objective:** `design.md` §13.1 の手順を restore の runbook に書き、`CONTENT_HASH_TABLES` の候補に本機能の 5 表を足す。
@@ -358,7 +360,7 @@
     - **この演習は go-live の前提である（2026-11-28 利用者決定）**。go-live の前に staging で 1 回復元し、`restore-cutover.md` §4.7 の 1〜3 を通す: 復元の前に 1 件以上の開放単位を開いておく → 復元の後の最初の起動は総スイッチを閉 → 開いていた全ての開放単位が `AUTO_CLOSED` → `FEATURE_ENABLEMENT_EVENT` の log との照合と再取消し → DB の上で全て閉じていることを確かめてから総スイッチを戻す → 1 件も自動で開かないことを確かめ、二人で 1 件ずつ開き直す。一覧の正本は `deploy-runbook.md` §1.7 A の「機能の開放の go-live 前の確認」（**未取得**）。画面の操作を含むため、FE-E05 と同じく行為者の判定の修正の後の artifact で行う。
   - **実装（段階 E）:** `restore-cutover.md` §1 と §4.7、`dba-prelaunch-draft.md` §1（候補 B を 9 表→14 表、`t_feature_sign_off_bundle_member` の複合主キー `bundle_id,kind_code` を明記）、`deploy-runbook.md`（SRE の CloudWatch Logs 保持期間・§5.5.1・§6 の参照）を更新した。staging での復旧演習 Demo は人が行う項目（未取得）のため `[ ]` のまま維持する。
 
-- [ ] **FE-E05 — 全 gate と browser の確認（統括の Runner）**
+- [ ] **FE-E05 — 全 gate と browser の確認（統括の Runner）**（ENT-FE-C4 で Demo を改めた: 管理者 1 名が開く・閉じる・設定を 1 つ変える。確かめることは `deploy-runbook.md` §1.7 A の FE-E05 の行）
   - **依存:** FE-E01〜FE-E04
   - **対応要求:** FE-RQ-015・016
   - **Objective:** 既定の高速 suite・`-Pmysql-tests`・`-Pperformance-tests`・backup integration・`-Pbrowser-tests`（`FeatureEnablementScreenBrowserTest`）を skip 0 で通す。staging で prod の profile の起動と、1 件の開放単位の申請・承認・閉鎖を人が確かめる（未取得）。
@@ -458,3 +460,18 @@
   - **企業の手順書に書く事実（P3-11。C4。code は変えない）:** app を 2 つ以上で動かす間は、本人確認の手順書を変えた後の数秒、別の process が前の名称で本人確認を記録し得る。その請求は後の段階で 409 になり、終了の記録と受付け直しが要る（安全側）。手順書は、本人確認を行っていない時間に変える。
   - **Automated test:** `AdministratorContinuityGuardTest`・`AdministratorContinuityGuardH2Test`・`FeatureEnablementPrivacyAuditApiTest`・`FeaturePrivacyTextTest`・`PrivacyHoldReleaseRulesTest`・`FeatureEnablementSettingScriptTest`（Node.js）・`PrivacyDsarRulesTest`・`FeatureEnablementPrivacySettingH2Test`・`FeatureEnablementProductionValidatorTest`・`FeatureEnablementLegacySettingTest`・`PrivacyEnablementStateReaderH2Test` ほか。MySQL は `PrivacyAdministratorOpenRaceMySqlTest`・`PrivacyContinuityLockOrderMySqlTest`、browser は `FeatureEnablementScreenBrowserTest`（実行は統括の Runner）。
   - **Demo:** なし（試験の結果。ENT-FE-C3 の Demo に含める）。
+
+- [ ] **ENT-FE-C4 — 署名の基盤の撤去と、文書の全面の改訂**
+  - **依存:** ENT-FE-C3b
+  - **対応要求:** `requirements.md` §2 の D-11〜D-14
+  - **Objective:** どの開放の条件にも使われなくなった署名の基盤を、表・trigger・code・画面・file の種別・job・文言・文書ごと物理的に撤去する。C1〜C3b の review の残りの P3 を直す。文書を今の動きだけの版に書き直す。
+  - **実装（2026-11-30）:**
+    - 画面: 署名・署名の組・延長の申請の tab・dialog・文言を撤去。無くした種類の履歴は「以前の記録」。
+    - code: `com.ses.featureenablement.signoff`・署名の entity／mapper／service／条件の評価器／目録の種別・`FileKind.FEATURE_SIGN_OFF` と専用の経路・`FeatureSignOffFileReferenceProvider`・`FeatureSignOffPurgeScheduler`（D17）・登録されなかった文書の削除（D18）・設定 `sign-off-purge-cron` を撤去。snapshot から期限（`openUntil`）と署名・組を除いた。
+    - DB（V211）: 5 表と trigger 4 件、catalog の 2 行（保全中・pending の tenant では残す）を消し、開いている NF05 の指紋の CHECK を足した。指紋の無い NF05 の行は先に `AUTO_CLOSED` にして履歴に残す。
+    - 古い metadata の行（`file_kind='FEATURE_SIGN_OFF'`）: 汎用の取得・再検査を種別の名前で拒み（403）、孤児の清掃は有効な行のある実体を飛ばす。`PRIVACY_EXPORT` の 5 つの登録・D10・清掃は変えない。server が作る種別の判定が以前と等価であることを、撤去した種別を除く全ての種別で固定した。
+    - 残りの P3: 文字の規則を `com.ses.common.util.VisibleText` へ移し package の循環を消した（`PrivacyFeatureEnablementDependencyTest`）。私用領域・未割当て・異体字の選択の拒否、`ThirdPartyRedactor` の NFC、`FEATURE_JUDGED_ELSEWHERE` の WARN と `integration_hub_outbound_ready` の gauge（`isReady()`）、開く操作の番号（409・5xx だけ）、以前の書き方の設定の履歴の表示、手順書の名称の SET／CLEAR の警告、`AdministratorContinuityGuard` の入れ子の呼出しの固定（`AdministratorContinuityNestingGuardTest`）、`PrivacyHoldDecisions` の既定を厳しい側に。
+    - 文書: `requirements.md`・`design.md` の書直し、FS・RB（§1.7 の作り直し・§8 の新設）・`restore-cutover.md` §4.7・`integration-hub-public-api.md` §14.1・a1a §10・NF07 の計画の「現在の扱い」・inventory・`CONTENT_HASH_TABLES` の候補・task definition の注記ほか。
+  - **判断:** (1) 撤去した種別は名前（`FEATURE_SIGN_OFF`）だけを拒む（enum に無い種別名を全て拒むと、enum に無いまま使っている `CONTRACT_DOCUMENT` が読めなくなる）。(2) V211 は metadata の行と実体に触れない（SQL では file を消せない。新規導入では行が無い）。(3) NF05 の閉鎖の理由は、版の番号を含まない条件の code にした（合流で番号を付け替えても変わらない）。(4) catalog の 2 行は、保全の記録が pending の間も残す。(5) `feature-enablement.expiry-warning-days` は NF02 の暦の警告に使うため残す。
+  - **Automated test:** `FeatureEnablementSchemaContractTest`・`RetiredFileKindCleanupH2Test`・`FileStorageServiceImplTest`・`FeatureEnablementTextTest`・`PrivacyDsarRulesTest`・`PrivacyFeatureEnablementDependencyTest`・`AdministratorContinuityNestingGuardTest`・`AdministratorContinuityGuardH2Test`・`PrivacyHoldReleaseServiceTest`・`IntegrationHubOutboundStartupBarrierTest`・`IntegrationHubTruststoreDriftH2Test`・`FeatureEnablementSettingScriptTest`（Node.js）ほか。MySQL は `FeatureEnablementSchemaMySqlTest`（V211 の移行・CHECK・保全中の catalog）・`FlywayProdFreshInstallMySqlTest`・`FeatureEnablementConcurrencyMySqlTest`（同じ単位を開く × 古い判定の自動閉鎖）・`IntegrationHubEnablementRestartMySqlTest`（安全網の一時の閉鎖 → 次の起動の隔離）・`PrivacyContinuityLockOrderMySqlTest`（双方が世代を取る組合せ・要員の削除 × 開く）、browser は `FeatureEnablementScreenBrowserTest`（NF05 の接続の内容の確認画面と履歴）。実行は統括の Runner。
+  - **Demo:** FE-E05（staging）に含める。空の MySQL 8.4 への新規導入で、`t_feature_sign_off*`・`t_feature_enablement_request` が無く、trigger が 69 件であることを見る（未実施）。
