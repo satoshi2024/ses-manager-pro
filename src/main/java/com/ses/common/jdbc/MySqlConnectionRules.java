@@ -40,7 +40,7 @@ public final class MySqlConnectionRules {
     private static final Set<String> FORBIDDEN = Set.of("sessionvariables", "queryinterceptors", "exceptioninterceptors",
             "connectionlifecycleinterceptors", "socketfactory", "socksproxyhost", "propertiestransform", "useconfigs",
             "allowloadlocalinfileinpath", "authenticationplugins", "defaultauthenticationplugin", "disabledauthenticationplugins",
-            "serverrsapublickeyfile", "logger", "profilereventhandler", "serverconfigcachefactory", "querytimeoutkillsconnection");
+            "serverrsapublickeyfile", "logger", "profilereventhandler", "serverconfigcachefactory");
     /** URL に書かせない利用者と password（{@code spring.datasource.username}・{@code password} だけで渡す）。 */
     private static final Pattern CREDENTIAL = Pattern.compile("user|password[0-9]?");
     private static final Set<String> KEY_STORES = Set.of("trustcertificatekeystoreurl", "clientcertificatekeystoreurl");

@@ -4,6 +4,8 @@
 app と同じ製品の JAR を使い、AWS では ECS の one-off task（1回だけ動く task）として実行します。**app は DB の表を作らず、変えません**。
 app の起動の時に「DB が製品の版と一致しない」と出た時も、この image の `migrate` を実行します。
 
+DB の利用者の作成（8 章）・file の保存先（9 章）・network の確認（10 章）も、同じ image の別の命令で行います。
+
 1回の実行は「条件の検査（読取りだけ）→ DB の変更 → 事後の確認」の順に進みます。検査に1つでも不合格があれば、DB を変えずに終わります。
 
 > **schema を削除してよいのは、証拠の `recovery.recreateSchema` が `true` の時だけです**（失敗した初回の作成で、業務の data が無いと
@@ -141,9 +143,9 @@ password も渡せません。**master の secret を渡せるのは 8 章の命
 
 ### 3.1 初回の作成
 
-1. DB の snapshot を取れること（自動 backup の保存期間が 1 日以上）を確かめる。
-2. app の ECS service の task 数が 0 であることを確かめる。
-3. task を実行する。
+1. network を確かめ（10 章の `net preflight`）、schema と DB の利用者を作る（8 章の `db accounts create`）。
+2. DB の snapshot を取れること（自動 backup の保存期間が 1 日以上）と、app の ECS service の task 数が 0 であることを確かめる。
+3. task を実行する。終わったら `db accounts check`（8.3）を実行し、app を起動する前に file の保存先を作る（9.1 の `uploads init`）。
 
 ```bash
 aws ecs run-task --cluster <cluster> --launch-type FARGATE --task-definition ses-manager-migrator-prod:<revision> \
@@ -198,6 +200,9 @@ DB の変更（表の追加など）は取り消せません。1つの変更の�
 | 6 | DB の変更が完了しなかった | 6 章。証拠の `recovery` に、次の行動が出る。そのまま再実行しない |
 | 7 | 事後の確認が期待と違う | app を起動しない。証拠の `recovery.next` に従う。設定・権限の不合格は直して `verify` を実行し直し（`--mode` は下）、それ以外は証拠を製品の提供元へ送る |
 | 8 | DB へ接続できない、または通信の暗号化の検証に失敗した | DB の起動・host・port・security group・利用者と password・証明書の認証局を確かめる。DB は変えていない |
+
+8〜10 章の命令も同じ code です: 3 = 対象（DB・利用者・file の保存先）が条件に合わず、何も変えていない。6 = 利用者か保存先を作る途中で失敗した
+（どちらも、直してから同じ命令をもう一度実行できる）。7 = 確認・照合が期待と違う、または届かない相手がある。
 
 `verify` の `--mode`: 初回の作成の後で、app をまだ起動していなければ `fresh`、それ以外（更新の後・app を起動した後）は `upgrade` です。合わない形では
 合格しません（どちらを使うかが `recovery.next` に出ます）。

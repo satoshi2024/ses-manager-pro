@@ -1,0 +1,76 @@
+{
+  "_usage": [
+    "移行用の image で、schema と DB の利用者を作る・確かめる（db accounts・journal accounts）task definition の雛形。RDS の master の secret を渡すのは、この task definition だけ。登録する前に「_」で始まる項目を消す。手順は ops/migrator/README.md の 8 章。",
+    "command は登録の時は help のままにし、実行の時に run-task の overrides で渡す（下の例）。接続するつもりの DB は、この task definition から写さず、実行する人が別に確かめた値を書く。entryPoint と environment は上書きしない。",
+    "DB_MASTER_USERNAME・DB_MASTER_PASSWORD は、RDS が管理する master の secret（ManageMasterUserPassword）の username・password。executionRole は、app とも移行用（task-definition.migrator.json）とも分け、master の secret を読めるのをこの role だけにする。作業が終わったら、この role から master の secret の許可を外してよい。",
+    "MIGRATOR_DB_PASSWORD・APP_DB_PASSWORD は、移行用と app の task definition が読む secret と同じ物。",
+    "保全の記録の DB（journal accounts）は、別の family にこの雛形を写し、接続先と secret を保全の記録の DB のものに替え、APP_DB_PASSWORD を外す。"
+  ],
+  "_commandExamples": [
+    ["db", "accounts", "create", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db", "--migrator-user=ses_migrator", "--app-user=ses_app", "--client-cidr=10.0.0.0/16"],
+    ["db", "accounts", "check", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db", "--migrator-user=ses_migrator", "--app-user=ses_app", "--client-cidr=10.0.0.0/16"],
+    ["db", "accounts", "create", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db", "--migrator-user=ses_migrator", "--app-user=ses_app", "--client-cidr=10.0.0.0/16", "--rotate-password=app"],
+    ["journal", "accounts", "create", "--expect-host=ses-journal.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=privacy_journal", "--migrator-user=ses_journal_migrator", "--client-cidr=10.0.0.0/16", "--app-db-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--app-server-uuid=00000000-0000-0000-0000-000000000000"],
+    ["journal", "accounts", "check", "--expect-host=ses-journal.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=privacy_journal", "--migrator-user=ses_journal_migrator", "--client-cidr=10.0.0.0/16", "--app-db-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--app-server-uuid=00000000-0000-0000-0000-000000000000"]
+  ],
+  "family": "ses-manager-migrator-admin-prod",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "runtimePlatform": { "cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX" },
+  "cpu": "1024",
+  "memory": "2048",
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/sesMigratorAdminExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "ses-migrator",
+      "image": "ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/ses-manager-migrator@sha256:IMAGE_DIGEST",
+      "essential": true,
+      "cpu": 1024,
+      "memory": 2048,
+      "stopTimeout": 120,
+      "readonlyRootFilesystem": true,
+      "linuxParameters": {
+        "initProcessEnabled": true
+      },
+      "command": ["help"],
+      "environment": [
+        { "name": "FLYWAY_URL", "value": "jdbc:mysql://DB_HOST_PLACEHOLDER:3306/ses_manager_db?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/app/rds-ca/rds-ca.p12&trustCertificateKeyStoreType=PKCS12&trustCertificateKeyStorePassword=changeit&serverTimezone=Asia/Tokyo" }
+      ],
+      "secrets": [
+        {
+          "name": "DB_MASTER_USERNAME",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:rds!db-MASTER_SECRET_PLACEHOLDER:username::"
+        },
+        {
+          "name": "DB_MASTER_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:rds!db-MASTER_SECRET_PLACEHOLDER:password::"
+        },
+        {
+          "name": "MIGRATOR_DB_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/migrator:password::"
+        },
+        {
+          "name": "APP_DB_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/db:password::"
+        }
+      ],
+      "mountPoints": [
+        { "sourceVolume": "tmp", "containerPath": "/tmp", "readOnly": false }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/ses-manager-migrator-admin-prod",
+          "awslogs-region": "ap-northeast-1",
+          "awslogs-stream-prefix": "migrator",
+          "awslogs-create-group": "false",
+          "mode": "non-blocking",
+          "max-buffer-size": "25m"
+        }
+      }
+    }
+  ],
+  "volumes": [
+    { "name": "tmp" }
+  ]
+}

@@ -314,3 +314,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template -Purpose Admin
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template -Purpose Ops
+          if ($LASTEXITCODE -ne 0) { exit 1 }

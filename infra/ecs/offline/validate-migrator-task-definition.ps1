@@ -1,13 +1,20 @@
 #Requires -Version 5.1
 # Static validation of the ECS task definition of the migrator image (one-off task) - no AWS API calls.
 #
-#   -Mode Template (default): checks infra/ecs/task-definition.migrator.json, the repository template whose values are placeholders.
+#   -Mode Template (default): checks the repository template of the purpose, whose values are placeholders (task-definition.migrator.json,
+#     task-definition.migrator-admin.json for Admin and JournalAdmin, task-definition.migrator-ops.json for Ops).
 #   -Mode Actual: checks a definition with real values (the JSON you register, or the output of
 #     `aws ecs describe-task-definition`). No placeholder may remain and the image must be pinned by a registry digest.
 #   -Purpose Application (default): the task of the business database. -Purpose Journal: the task of the hold record database; it
 #     must not carry the initial password of the administrator nor the password of the app user.
+#   -Purpose Admin: the task that creates the schema and the users of the business database as the RDS master (db accounts).
+#     -Purpose JournalAdmin: the same for the hold record database. Only these two may carry the secret of the master.
+#   -Purpose Ops: the task of the uploads and network checks (uploads, net preflight). Only this one mounts the EFS of the app and has
+#     a task role (for the IAM authorization of EFS).
 #   -AppExecutionRoleArn <arn>: the execution role of the app task (required with -Mode Actual). The migrator must use another one,
 #     because the execution role reads the secrets: the app must not be able to read the password of the migrator.
+#   -MigratorExecutionRoleArn <arn>: the execution role of the migrator (required with -Mode Actual for Admin, JournalAdmin and Ops).
+#     They must use another one: the role of the migrator must not be able to read the secret of the master.
 #
 # The task definition of the app is checked by validate-task-definition.ps1, which refuses command and entryPoint: only this
 # definition may set command, and only to help. The real command carries the database that the person means (--expect-host and
@@ -15,13 +22,18 @@
 # names settings and states what was expected; it never prints the value of a setting. Exit code 0 = pass, 1 = fail.
 param(
   [ValidateSet('Template', 'Actual')][string]$Mode = 'Template',
-  [ValidateSet('Application', 'Journal')][string]$Purpose = 'Application',
+  [ValidateSet('Application', 'Journal', 'Admin', 'JournalAdmin', 'Ops')][string]$Purpose = 'Application',
   [string]$TaskDefinitionPath = '',
-  [string]$AppExecutionRoleArn = ''
+  [string]$AppExecutionRoleArn = '',
+  [string]$MigratorExecutionRoleArn = ''
 )
 
 $ErrorActionPreference = 'Stop'
-$TemplatePath = (Resolve-Path (Join-Path $PSScriptRoot '../task-definition.migrator.json')).Path
+$Templates = @{ 'Application' = 'migrator'; 'Journal' = 'migrator'; 'Admin' = 'migrator-admin'; 'JournalAdmin' = 'migrator-admin'; 'Ops' = 'migrator-ops' }
+# The purposes of the command examples that a template may show.
+$TemplatePurposes = @{ 'migrator' = @('Application', 'Journal'); 'migrator-admin' = @('Admin', 'JournalAdmin'); 'migrator-ops' = @('Ops') }
+$TemplatePath = (Resolve-Path (Join-Path $PSScriptRoot "../task-definition.$($Templates[$Purpose]).json")).Path
+$OwnMigratorRole = ($Purpose -eq 'Application' -or $Purpose -eq 'Journal')
 $TdPath = if ($TaskDefinitionPath) { (Resolve-Path $TaskDefinitionPath).Path } else { $TemplatePath }
 $Container = 'ses-migrator'
 
@@ -59,7 +71,10 @@ if ([string]$td.cpu -notmatch '^(512|1024|2048)\z' -or [string]$td.memory -notma
 }
 if ([int]$td.cpu -eq 512 -and [int]$td.memory -gt 4096) { Fail 'task cpu 512 allows memory up to 4096' }
 if ([int]$td.cpu -eq 2048 -and [int]$td.memory -lt 4096) { Fail 'task cpu 2048 needs memory from 4096' }
-if (Test-Given $td.taskRoleArn) { Fail 'taskRoleArn must not be set: the migrator calls no AWS API' }
+if ($Purpose -eq 'Ops') {
+  if (-not (Test-Given $td.taskRoleArn)) { Fail 'taskRoleArn is required: the EFS is mounted with the IAM authorization of the task role' }
+  if ([string]$td.taskRoleArn -eq [string]$td.executionRoleArn) { Fail 'taskRoleArn must not be the execution role' }
+} elseif (Test-Given $td.taskRoleArn) { Fail 'taskRoleArn must not be set: the migrator calls no AWS API' }
 if (-not (Test-Given $td.executionRoleArn)) { Fail 'executionRoleArn is required (it reads the secrets of the migrator)' }
 if ($Mode -eq 'Actual') {
   if ($AppExecutionRoleArn -notmatch '\Aarn:aws[a-z-]*:iam::[0-9]{12}:role/\S+\z') { Fail '-AppExecutionRoleArn <arn of the execution role of the app> is required with -Mode Actual' }
@@ -70,6 +85,16 @@ if ($Mode -eq 'Actual') {
   $appRoleName = ([string]$appTemplate.executionRoleArn -split '/')[-1]
 }
 if (([string]$td.executionRoleArn -split '/')[-1] -ceq $appRoleName) { Fail 'executionRoleArn must not be the execution role of the app: the app role must not read the secrets of the migrator' }
+if (-not $OwnMigratorRole) {
+  if ($Mode -eq 'Actual') {
+    if ($MigratorExecutionRoleArn -notmatch '\Aarn:aws[a-z-]*:iam::[0-9]{12}:role/\S+\z') { Fail '-MigratorExecutionRoleArn <arn of the execution role of the migrator> is required with -Mode Actual for this purpose' }
+    $migratorRoleName = ($MigratorExecutionRoleArn -split '/')[-1]
+  } else {
+    $migratorTemplate = [System.IO.File]::ReadAllText((Resolve-Path (Join-Path $PSScriptRoot '../task-definition.migrator.json')).Path) | ConvertFrom-Json
+    $migratorRoleName = ([string]$migratorTemplate.executionRoleArn -split '/')[-1]
+  }
+  if (([string]$td.executionRoleArn -split '/')[-1] -ceq $migratorRoleName) { Fail 'executionRoleArn must not be the execution role of the migrator: each role reads only the secrets of its own task' }
+}
 foreach ($field in @('ipcMode', 'pidMode', 'placementConstraints', 'proxyConfiguration', 'inferenceAccelerators')) {
   if (Test-Given $td.$field) { Fail "task $field must not be set" }
 }
@@ -108,17 +133,33 @@ $hostPattern = '[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?'
 $optionPatterns = @{
   'mode' = '(fresh|upgrade)'; 'from-version' = '[0-9]{1,9}(\.[0-9]{1,9}){0,3}'; 'expect-host' = $hostPattern; 'expect-schema' = '[A-Za-z0-9_]{1,64}'
   'app-user' = '[A-Za-z0-9_.-]{1,32}'; 'app-db-host' = $hostPattern; 'app-server-uuid' = '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+  'migrator-user' = '[A-Za-z][A-Za-z0-9_]{0,31}'; 'client-cidr' = '[0-9]{1,3}(\.[0-9]{1,3}){3}/(1[6-9]|2[0-9]|3[0-2])'
+  'rotate-password' = '(migrator|app)'; 'discard-old-password' = '(migrator|app)'; 'uploads-root' = '/[A-Za-z0-9._/-]+'; 'names' = 'show'
+  'oidc-issuer' = 'https://[A-Za-z0-9._~:/-]+'; 'https' = 'https://[A-Za-z0-9._~:/-]+'; 'smtp' = '[A-Za-z0-9.-]+:[0-9]{1,5}'
+  'smtp-tls' = '(starttls|implicit)'; 'clamd' = '[A-Za-z0-9.-]+:[0-9]{1,5}'
+}
+# The commands: purpose, options that must be given, options that may be given.
+$target = @('expect-host', 'expect-schema')
+$journal = @('app-db-host', 'app-server-uuid')
+$passwords = @('rotate-password', 'discard-old-password')
+$commands = @{
+  'migrate' = @('Application', ($target + @('mode')), @('from-version', 'app-user')); 'verify' = @('Application', ($target + @('mode')), @('app-user'))
+  'journal migrate' = @('Journal', ($target + $journal + @('mode')), @('from-version')); 'journal verify' = @('Journal', ($target + $journal + @('mode')), @())
+  'db accounts create' = @('Admin', ($target + @('migrator-user', 'app-user', 'client-cidr')), $passwords)
+  'db accounts check' = @('Admin', ($target + @('migrator-user', 'app-user', 'client-cidr')), @())
+  'journal accounts create' = @('JournalAdmin', ($target + $journal + @('migrator-user', 'client-cidr')), $passwords)
+  'journal accounts check' = @('JournalAdmin', ($target + $journal + @('migrator-user', 'client-cidr')), @())
+  'uploads init' = @('Ops', @('uploads-root'), @()); 'uploads status' = @('Ops', @('uploads-root'), @())
+  'uploads verify' = @('Ops', ($target + @('uploads-root')), @('names'))
+  'net preflight' = @('Ops', @(), ($target + @('oidc-issuer', 'smtp', 'smtp-tls', 'clamd', 'https', 'uploads-root')))
 }
 # The options of a command, or $null when the words are not a command of the migrator (options in any order, each at most once).
-function Read-Command([object[]]$words, [string]$purpose) {
+function Read-Command([object[]]$words, [string[]]$purposes) {
   if ($words.Count -eq 1 -and [string]$words[0] -ceq 'help') { return @{ 'command' = 'help' } }
   $names = @($words | Where-Object { -not ([string]$_).StartsWith('-') }) -join ' '
-  $allowed = @{
-    'migrate' = @('mode', 'expect-host', 'expect-schema', 'from-version', 'app-user'); 'verify' = @('mode', 'expect-host', 'expect-schema', 'app-user')
-    'journal migrate' = @('mode', 'expect-host', 'expect-schema', 'app-db-host', 'app-server-uuid', 'from-version')
-    'journal verify' = @('mode', 'expect-host', 'expect-schema', 'app-db-host', 'app-server-uuid')
-  }
-  if (-not $allowed.ContainsKey($names) -or ($names.StartsWith('journal ') -ne ($purpose -eq 'Journal'))) { return $null }
+  if (-not $commands.ContainsKey($names) -or $purposes -cnotcontains $commands[$names][0]) { return $null }
+  $mustGive = @($commands[$names][1])
+  $mayGive = @($commands[$names][2])
   $result = @{ 'command' = $names }
   $seenOption = $false
   foreach ($word in $words) {
@@ -129,17 +170,14 @@ function Read-Command([object[]]$words, [string]$purpose) {
     }
     $seenOption = $true
     $name = $match.Groups[1].Value
-    if ($allowed[$names] -cnotcontains $name -or $result.ContainsKey($name) -or $match.Groups[2].Value -cnotmatch "\A$($optionPatterns[$name])\z") { return $null }
+    if (($mustGive + $mayGive) -cnotcontains $name -or $result.ContainsKey($name) -or $match.Groups[2].Value -cnotmatch "\A$($optionPatterns[$name])\z") { return $null }
     $result[$name] = $match.Groups[2].Value
   }
-  foreach ($name in $allowed[$names]) {
-    if ($name -ceq 'app-user') { continue }
-    if ($name -ceq 'from-version') {
-      if (($result['mode'] -ceq 'upgrade') -ne $result.ContainsKey('from-version')) { return $null }
-      continue
-    }
+  foreach ($name in $mustGive) {
     if (-not $result.ContainsKey($name)) { return $null }
   }
+  if ($mayGive -ccontains 'from-version' -and (($result['mode'] -ceq 'upgrade') -ne $result.ContainsKey('from-version'))) { return $null }
+  if ($names -ceq 'net preflight' -and $result.Count -lt 2) { return $null }
   return $result
 }
 $command = @($c.command | Where-Object { $null -ne $_ })
@@ -162,7 +200,13 @@ foreach ($name in $environment.Keys) {
     Fail "environment $name is not used by the migrator (secrets belong to secrets; JVM, Spring and other Flyway settings are refused by the migrator)"
   }
 }
-$allowedSecrets = @('FLYWAY_USER', 'FLYWAY_PASSWORD')
+$requiredSecrets = switch ($Purpose) {
+  'Admin' { @('DB_MASTER_USERNAME', 'DB_MASTER_PASSWORD', 'MIGRATOR_DB_PASSWORD', 'APP_DB_PASSWORD') }
+  'JournalAdmin' { @('DB_MASTER_USERNAME', 'DB_MASTER_PASSWORD', 'MIGRATOR_DB_PASSWORD') }
+  'Ops' { @('APP_DB_USERNAME', 'APP_DB_PASSWORD') }
+  default { @('FLYWAY_USER', 'FLYWAY_PASSWORD') }
+}
+$allowedSecrets = @($requiredSecrets)
 if ($Purpose -eq 'Application') { $allowedSecrets += @('ADMIN_INITIAL_PASSWORD', 'FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH', 'APP_DB_PASSWORD') }
 foreach ($name in $secrets.Keys) {
   if ($allowedSecrets -cnotcontains $name) { Fail "secret $name must not be given to this task" }
@@ -172,7 +216,7 @@ foreach ($name in $secrets.Keys) {
   }
 }
 if (-not $environment.ContainsKey('FLYWAY_URL') -or $environment['FLYWAY_URL'] -eq '') { Fail 'environment FLYWAY_URL is required' }
-foreach ($name in @('FLYWAY_USER', 'FLYWAY_PASSWORD')) {
+foreach ($name in $requiredSecrets) {
   if (-not $secrets.ContainsKey($name)) { Fail "secret $name is required" }
 }
 if ($secrets.ContainsKey('ADMIN_INITIAL_PASSWORD') -and $secrets.ContainsKey('FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH')) {
@@ -198,16 +242,37 @@ foreach ($pair in $url.Groups[4].Value.Split('&')) {
 if ($seen['sslMode'] -cne 'VERIFY_IDENTITY') { Fail 'FLYWAY_URL needs sslMode=VERIFY_IDENTITY' }
 Ok 'connection: one host, sslMode=VERIFY_IDENTITY'
 
-# ---- storage and log: the writable /tmp only, no EFS
+# ---- storage and log: the writable /tmp only, no EFS (Ops: and the EFS of the uploads, through its access point)
 $volumes = @($td.volumes | Where-Object { $_ })
-if ($volumes.Count -ne 1 -or [string]$volumes[0].name -cne 'tmp') { Fail 'volumes must be exactly tmp (no EFS: the migrator does not touch the uploads)' }
+$volumeNames = (@($volumes | ForEach-Object { [string]$_.name } | Sort-Object) -join ',')
+if ($Purpose -eq 'Ops') {
+  if ($volumeNames -cne 'tmp,uploads') { Fail 'volumes must be exactly tmp and uploads' }
+} elseif ($volumeNames -cne 'tmp') { Fail 'volumes must be exactly tmp (no EFS: the migrator does not touch the uploads)' }
+$tmp = @($volumes | Where-Object { [string]$_.name -ceq 'tmp' })[0]
 foreach ($field in @('efsVolumeConfiguration', 'dockerVolumeConfiguration', 'fsxWindowsFileServerVolumeConfiguration', 'configuredAtLaunch')) {
-  if (Test-Given $volumes[0].$field) { Fail "volume tmp must not use $field" }
+  if (Test-Given $tmp.$field) { Fail "volume tmp must not use $field" }
 }
-if (Test-Given $volumes[0].host.sourcePath) { Fail 'volume tmp must not use host.sourcePath' }
+if (Test-Given $tmp.host.sourcePath) { Fail 'volume tmp must not use host.sourcePath' }
 $mounts = @($c.mountPoints | Where-Object { $_ })
-if ($mounts.Count -ne 1 -or [string]$mounts[0].sourceVolume -cne 'tmp' -or [string]$mounts[0].containerPath -cne '/tmp' -or $mounts[0].readOnly -eq $true) {
+$tmpMount = @($mounts | Where-Object { [string]$_.sourceVolume -ceq 'tmp' })
+if ($tmpMount.Count -ne 1 -or [string]$tmpMount[0].containerPath -cne '/tmp' -or $tmpMount[0].readOnly -eq $true -or ($Purpose -ne 'Ops' -and $mounts.Count -ne 1)) {
   Fail 'mountPoints must be exactly tmp on /tmp, writable'
+}
+if ($Purpose -eq 'Ops') {
+  $uploads = @($volumes | Where-Object { [string]$_.name -ceq 'uploads' })[0]
+  $efs = $uploads.efsVolumeConfiguration
+  if (-not (Test-Given $efs)) { Fail 'volume uploads must use efsVolumeConfiguration' }
+  if ([string]$efs.transitEncryption -cne 'ENABLED') { Fail 'volume uploads needs transitEncryption=ENABLED' }
+  if ([string]$efs.authorizationConfig.iam -cne 'ENABLED') { Fail 'volume uploads needs authorizationConfig.iam=ENABLED' }
+  if ((Test-Given $efs.rootDirectory) -and [string]$efs.rootDirectory -cne '/') { Fail 'volume uploads must not set rootDirectory (the access point decides the directory)' }
+  if ($Mode -eq 'Actual' -and ([string]$efs.fileSystemId -cnotmatch '\Afs-[0-9a-f]{8,40}\z' -or [string]$efs.authorizationConfig.accessPointId -cnotmatch '\Afsap-[0-9a-f]{8,40}\z')) {
+    Fail 'volume uploads needs fileSystemId and the access point of the uploads of the app'
+  }
+  if (-not (Test-Given $efs.authorizationConfig.accessPointId)) { Fail 'volume uploads needs the access point of the uploads of the app' }
+  $uploadsMount = @($mounts | Where-Object { [string]$_.sourceVolume -ceq 'uploads' })
+  if ($mounts.Count -ne 2 -or $uploadsMount.Count -ne 1 -or [string]$uploadsMount[0].containerPath -cne '/app/uploads' -or $uploadsMount[0].readOnly -eq $true) {
+    Fail 'mountPoints must be exactly tmp on /tmp and uploads on /app/uploads, writable'
+  }
 }
 if ([string]$c.logConfiguration.logDriver -cne 'awslogs') { Fail 'logConfiguration must use awslogs' }
 foreach ($option in @('awslogs-group', 'awslogs-region', 'awslogs-stream-prefix')) {
@@ -218,17 +283,16 @@ if ([string]$c.logConfiguration.options.mode -cne 'non-blocking' -or [string]$c.
   Fail 'logConfiguration needs mode=non-blocking and max-buffer-size=25m'
 }
 if (Test-Given $c.logConfiguration.secretOptions) { Fail 'logConfiguration must not use secretOptions' }
-Ok 'storage and log: /tmp only, awslogs'
+if ($Purpose -eq 'Ops') { Ok 'storage and log: /tmp, the EFS of the uploads, awslogs' } else { Ok 'storage and log: /tmp only, awslogs' }
 
 # ---- the command examples of the template are commands that the migrator accepts
 if ($Mode -eq 'Template') {
   $examples = @($td._commandExamples)
   if ($examples.Count -lt 1) { Fail 'the template needs _commandExamples' }
   foreach ($example in $examples) {
-    $examplePurpose = if ([string](@($example)[0]) -ceq 'journal') { 'Journal' } else { 'Application' }
-    if ($null -eq (Read-Command @($example) $examplePurpose)) { Fail 'a command example is not a command of the migrator' }
+    if ($null -eq (Read-Command @($example) $TemplatePurposes[$Templates[$Purpose]])) { Fail 'a command example is not a command of the migrator' }
   }
   Ok 'command examples'
 }
-[Console]::Out.WriteLine("migrator task definition PASS (mode=$Mode)")
+[Console]::Out.WriteLine("migrator task definition PASS (mode=$Mode, purpose=$Purpose)")
 exit 0
