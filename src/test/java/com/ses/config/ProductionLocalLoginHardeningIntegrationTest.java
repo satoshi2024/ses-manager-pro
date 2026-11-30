@@ -170,6 +170,31 @@ class ProductionLocalLoginHardeningIntegrationTest {
         assertThat(activationPage()).as("対照: 開いている構成では画面がある").isEqualTo(200);
     }
 
+    /**
+     * ENT-AUTH-E4: 通常の local のログインを閉じている本番でも、有効な incident の間は、匿名の login 画面に緊急の入口（利用者名とパスワードの欄）が
+     * 出る。匿名の要求には利用者の tenant の文脈が無いため、配備の tenant で判定する。incident が無い・別の tenant の incident では出ない。
+     */
+    @Test
+    void 有効なincidentの間だけ匿名のlogin画面に緊急の入口が出る() throws Exception {
+        oidcSecurityProperties.setLocalLoginEnabled(false);
+        try {
+            assertThat(loginPage()).as("incident が無い").doesNotContain("name=\"password\"");
+            insertActiveIncident();
+            assertThat(loginPage()).as("有効な incident").contains("name=\"password\"");
+            jdbc.update("UPDATE t_break_glass_incident SET tenant_id = 'other-tenant'");
+            assertThat(loginPage()).as("別の tenant の incident").doesNotContain("name=\"password\"");
+            jdbc.update("UPDATE t_break_glass_incident SET tenant_id = 'default', enabled_until = ?", LocalDateTime.now().minusMinutes(1));
+            assertThat(loginPage()).as("期限切れ").doesNotContain("name=\"password\"");
+        } finally {
+            oidcSecurityProperties.setLocalLoginEnabled(true);
+        }
+    }
+
+    private String loginPage() throws Exception {
+        return mockMvc.perform(get("/login").accept(org.springframework.http.MediaType.TEXT_HTML).with(viaAlb()))
+                .andReturn().getResponse().getContentAsString();
+    }
+
     private int activationPage() throws Exception {
         return mockMvc.perform(get("/activate").accept(org.springframework.http.MediaType.TEXT_HTML).with(viaAlb()))
                 .andReturn().getResponse().getStatus();

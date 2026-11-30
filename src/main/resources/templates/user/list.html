@@ -210,8 +210,10 @@
                             <input type="text" id="user-username" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{user.placeholder.loginId}" required>
                         </div>
                         <div class="mb-3">
-                            <label class="form-label text-muted small" id="user-password-label"><th:block th:text="#{user.label.password}">パスワード</th:block> <span class="text-danger">*</span></label>
+                            <label class="form-label text-muted small" id="user-password-label" for="user-password"><th:block th:text="#{user.label.password}">パスワード</th:block> <span class="text-danger" id="user-password-required" th:if="${newUserPassword == 'REQUIRED'}">*</span></label>
                             <input type="password" id="user-password" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{user.label.password}">
+                            <div class="form-text text-muted" id="user-password-create-hint" th:if="${newUserPassword == 'ACTIVATION'}" th:text="#{user.hint.passwordActivation}">空欄のまま作成し、「口座の安全」で設定コードを発行します</div>
+                            <div class="form-text text-muted" id="user-password-create-hint" th:if="${newUserPassword == 'OPTIONAL'}" th:text="#{user.hint.passwordOptional}">SSO で入る利用者では空欄にします</div>
                             <div class="form-text text-muted" id="user-password-hint" style="display:none;"><th:block th:text="#{user.hint.password}">編集時は空欄のままにすると既存のパスワードを維持します</th:block></div>
                         </div>
                         <div class="mb-3">
@@ -253,7 +255,8 @@
         document.getElementById('userModal').addEventListener('hidden.bs.modal', function () {
             document.getElementById('user-form').reset();
             document.getElementById('user-id').value = '';
-            document.getElementById('user-password-hint').style.display = 'none';
+            $('#user-password-hint').hide();
+            $('#user-password-required, #user-password-create-hint').show();
         });
     </script>
 </th:block>

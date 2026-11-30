@@ -48,6 +48,27 @@ public class LocalAccountPolicy {
                 new LoginUser(subject, authorities, tenantId()), null, authorities)) == Requirement.LOCAL_USER;
     }
 
+    /** 利用者を作成する時の password の扱い（{@code SysUserServiceImpl#createUser} の条件と同じ。画面の案内に使う）。 */
+    public enum NewUserPassword {
+        /** 入力が要る（パスワードで入る構成）。 */
+        REQUIRED,
+        /** 入力できない（設定コードで本人が決める）。緊急の口座だけは入力が要る。 */
+        ACTIVATION,
+        /** 入力しなくてよい（SSO で入る）。緊急の口座だけは入力が要る。 */
+        OPTIONAL
+    }
+
+    /** 通常の利用者（緊急の口座・初期管理者でない利用者）を作成する時の password の扱い。 */
+    public NewUserPassword newUserPassword() {
+        if (!oidcProperties.isLocalLoginEnabled()) {
+            return NewUserPassword.OPTIONAL;
+        }
+        SysUser ordinary = new SysUser();
+        ordinary.setUsername("new-user");
+        ordinary.setRole("営業");
+        return isManaged(ordinary) ? NewUserPassword.ACTIVATION : NewUserPassword.REQUIRED;
+    }
+
     private String tenantId() {
         return StringUtils.hasText(oidcProperties.getTenantId()) ? oidcProperties.getTenantId() : "default";
     }

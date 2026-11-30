@@ -34,12 +34,11 @@ public interface UserActivationService {
                  boolean needsConfirmationCode, LocalDateTime expiresAt) {
     }
 
-    /** 発行（同じ目的の有効なコードは無効になる）。 */
-    default Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose) {
-        return issue(operatorId, operatorName, userId, purpose, false);
-    }
-
-    /** @param bootstrap 本番初回の bootstrap の間の発行か（初回の bootstrap の間に使えば、冷却に数えない） */
+    /**
+     * 発行（同じ目的の有効なコードは無効になる）。引数を省いた default の overload は置かない: CGLIB の proxy では default の中からの
+     * 呼出しが proxy を通らず、transaction も行の lock も効かない（ENT-AUTH-E4）。
+     *
+     * @param bootstrap 本番初回の bootstrap の間の発行か（初回の bootstrap の間に使えば、冷却に数えない） */
     Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose, boolean bootstrap);
 
     /** 取消し（有効なコードが無ければ false）。 */
