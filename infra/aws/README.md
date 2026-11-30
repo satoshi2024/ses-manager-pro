@@ -164,7 +164,7 @@ AWS の管理する WAF の規則、AWS Config 等。
 1. DB の schema と 2 つの利用者（`ses_migrator`・`ses_app`）を、DB の管理者（出力 `DbMasterSecretArn` の secret）で、DB の手順書の 2.1 のとおりに
    作ります。2 つの利用者の password は、Secrets Manager の `<10-data の名前>/db-migrator`・`<10-data の名前>/db-app` の値を使います。接続元には、
    app 用の subnet と、30-app の出力の `JobSecurityGroupId` を使います。**この版では、CloudShell からこの SQL を実行する手段がありません**
-   （冒頭の表）。DB parameter group と task definition（2 章の残り）は、この template が作り済みです。
+   （冒頭の表）。DB parameter group と task definition（DB の手順書の 2.1 の表・2.2・2.3）は、この template が作り済みです。
 2. DB の手順書の 3.1 のとおりに、移行用の task で DB を作ります。命令は次のとおりです（`<RDS の画面の host 名>` は、出力や task definition から
    写さず、人が RDS の画面で確かめて書きます）。
 
@@ -181,8 +181,9 @@ AWS の管理する WAF の規則、AWS Config 等。
    aws logs tail <MigratorLogGroupName> --since 1h --format short | tail -n 20
    ```
 
-   この移行用の task には app 用の利用者の password を渡していないので、`--app-user` は使えません。
-3. 終了 code を DB の手順書の 4 章で、証拠を 5 章で確かめます。成功したら、DB の手順書の 3.1 のとおりに、すぐ snapshot を取ります（RDS の画面の
+   task が終わるまで、どの stack も更新しません（DB の手順書の 3.3）。この移行用の task には app 用の利用者の password を渡していないので、
+   `--app-user` は使えません。
+3. 終了 code を DB の手順書の 4 章で、証拠を DB の手順書の 5 章で確かめます。成功したら、DB の手順書の 3.1 のとおりに、すぐ snapshot を取ります（RDS の画面の
    「スナップショットの取得」）。**失敗した時・証拠の最後の行が無い時は、DB の手順書の 6 章に従います。** その案内が「schema を作り直す」「snapshot
    から戻す」の時は、この版では行えないので（冒頭の表）、何もせずに製品の提供元へ連絡します。
 4. DB の手順書が `verify` を案内した時は、2 と同じ形で、命令だけを次に替えて実行します（`--mode` の選び方は DB の手順書の 4 章）。
@@ -567,7 +568,7 @@ aws cloudformation set-stack-policy --stack-name <20-registry の名前> --stack
 | A06 | 追加の機能が自動で閉じた | 画面「機能の開放」の理由 |
 | A07 | 追加の機能の状態が古すぎて全て閉じた、または定期の評価・起動の時の評価に失敗した（1 件で鳴る） | app の log の `errorCode=FEATURE_ENABLEMENT_…`。DB の状態。続くなら製品の提供元へ |
 | A08 | 初回の準備の mode の記録が出た（Steady の間） | **身に覚えが無ければ、侵入を疑う**。承認した再開か確かめる |
-| A09 | app が起動に失敗した | app の log の最後の ERROR（設定の誤りなど）。「DB が製品の版と一致しない」「DB の更新が途中で終わっている」と出た時は、DB の手順書（冒頭と 6 章） |
+| A09 | app が起動に失敗した | app の log の最後の ERROR（設定の誤りなど）。`[schema guard]` で始まる時（DB の版が合わない・DB の更新が途中で終わっている）は、DB の手順書の 6 章 |
 | A10 | app の memory が足りない | `TaskSize` を `Large` にする。続くなら製品の提供元へ |
 | A11 | ClamAV の署名が古い（48 時間以上） | 外への通信（NAT・proxy・mirror） |
 | A12 | ClamAV の署名の取得・起動の警告が続く | app の log の `[ses-clamav] WARN`。その間、受け取った file は検査を待つ |

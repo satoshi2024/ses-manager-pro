@@ -202,7 +202,7 @@ class CloudFormationReadmeTest {
         while (reference.find()) {
             sections.add(reference.group(1));
         }
-        assertThat(sections).contains("1", "2.1", "3.1", "3.2", "4", "5", "6", "7");
+        assertThat(sections).contains("1", "2.1", "3.1", "3.2", "3.3", "4", "5", "6", "7");
         sections.forEach(section -> assertThat(migrator).as(section).containsPattern("(?m)^##+ " + Pattern.quote(section) + "\\.? "));
         // 参照した番号の手順が、参照の文のとおりの中身である
         String create = between(migrator, "### 3.1 ", "### 3.2 ");
@@ -213,8 +213,11 @@ class CloudFormationReadmeTest {
         assertThat(between(migrator, "## 6. ", "## 7. ")).contains("**強制終了（証拠の最後の行が無い）**", "同じ image・同じ環境変数で");
         assertThat(between(migrator, "## 4. ", "## 5. ")).contains("`verify` の `--mode`");
         assertThat(between(migrator, "## 1. ", "## 2. ")).contains("- `--from-version` と");
-        // app の起動の時の文と、移行用の image の手順書の文が同じ
-        assertThat(migrator).contains("「DB が製品の版と一致しない」", "「DB の更新が途中で終わっている」");
+        assertThat(between(migrator, "### 3.3 ", "## 4. ")).contains("deploy や cluster の作業と重ねないでください");
+        // 警報の表が書く、app の起動を止める文の始まり
+        assertThat(between(text(), "## 8.", "## 9.")).contains("`[schema guard]` で始まる時");
+        assertThat(Files.readString(Path.of("src", "main", "java", "com", "ses", "config", "ProductionSchemaVersionGuard.java"), StandardCharsets.UTF_8))
+                .contains("\"[schema guard] DBの更新が途中で終わっているため起動を中止します", "\"[schema guard] DBのschemaがartifactと一致しないため起動を中止します");
         // 手順書の中身を写さない
         assertThat(text()).doesNotContain("schema.latestVersion", "recovery.", "rerunAsIs", "snapshot を手で取ります", "| 137 |");
         assertThat(between(text(), "### 7.4", "### 7.5")).doesNotContain("300 秒").contains("**終了 code が 0 になるまで、`DesiredCount` を `0` のままにします**");
