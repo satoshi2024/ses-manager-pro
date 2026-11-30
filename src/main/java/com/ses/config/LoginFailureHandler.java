@@ -56,8 +56,10 @@ public class LoginFailureHandler extends SimpleUrlAuthenticationFailureHandler {
             }
             target = "/login?error";
         }
-        setDefaultFailureUrl(target);
-        super.onAuthenticationFailure(request, response, exception);
+        // 遷移先は要求ごとに決める。setDefaultFailureUrl はこの handler（singleton）の field を書き換えるため、同時に失敗した
+        // 別の利用者の遷移先（ロックの表示）と混ざる。
+        saveException(request, exception);
+        getRedirectStrategy().sendRedirect(request, response, target);
     }
 
     /**

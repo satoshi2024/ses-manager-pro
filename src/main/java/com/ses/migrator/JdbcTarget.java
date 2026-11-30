@@ -18,22 +18,27 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 接続先（{@code FLYWAY_URL}）。期待する host と schema（{@code EXPECTED_DB_HOST}・{@code EXPECTED_SCHEMA}）と一致することを確かめる。
+ * 接続先（{@code FLYWAY_URL}）。引数で受けた、接続するつもりの host（と port）・schema と一致することを確かめる。
  *
  * <p>URL は決めた形だけを受け付ける（fail-closed）。Connector/J の接続の属性は多く、SQL の文を log や例外へ出すもの
  * （{@code dumpQueriesOnException}・{@code profileSQL}・{@code logger}…）、文を作り替えるもの（{@code queryInterceptors}）、server の
  * 設定を session だけ変えて検査を空にするもの（{@code sessionVariables}）、複数の文を許すもの（{@code allowMultiQueries}）、
  * TLS の検証を弱めるものがあるため、許す名前と値だけを並べる。{@code sslMode=VERIFY_IDENTITY} は必須で、緩める手段は作らない。
+ * driver は属性の値を URL decode する（「%」と「+」）ため、どちらの文字も使わせない（検査した値と driver が使う値を同じにする）。
  * URL・利用者名・値は message に出さない。</p>
  */
 record JdbcTarget(String url, String host, String schema, String trustStorePassword) {
 
+    static final String EXPECT_HOST = "expect-host";
+    static final String EXPECT_SCHEMA = "expect-schema";
     static final String REQUIRED_SSL_MODE = "VERIFY_IDENTITY";
+    private static final int DEFAULT_PORT = 3306;
 
+    private static final String HOST_NAME = "[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?";
     /** host は1つだけ・認証情報なし・fragment なし・符号化なし。 */
     private static final Pattern URL = Pattern.compile(
-            "jdbc:mysql://([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::([0-9]{1,5}))?/([A-Za-z0-9_]{1,64})\\?([A-Za-z0-9_=&.:/+~-]+)");
-    private static final Pattern HOST = Pattern.compile("[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?");
+            "jdbc:mysql://(" + HOST_NAME + ")(?::([0-9]{1,5}))?/([A-Za-z0-9_]{1,64})\\?([A-Za-z0-9_=&.:/~-]+)");
+    private static final Pattern HOST = Pattern.compile("(" + HOST_NAME + ")(?::([0-9]{1,5}))?");
     private static final Pattern SCHEMA = Pattern.compile("[A-Za-z0-9_]{1,64}");
     private static final Set<String> SYSTEM_SCHEMAS = Set.of("mysql", "sys", "information_schema", "performance_schema");
 
@@ -55,21 +60,33 @@ record JdbcTarget(String url, String host, String schema, String trustStorePassw
             "connectTimeout", value -> value.matches("[1-9][0-9]{3,4}"),
             "tcpKeepAlive", "true"::equals);
 
+    /** 命令の引数と環境変数から。 */
+    static JdbcTarget of(MigratorContext context) throws MigratorException {
+        String host = context.arguments().required(EXPECT_HOST);
+        String schema = context.arguments().required(EXPECT_SCHEMA);
+        JdbcTarget target = parse(context.environment().required(MigratorEnvironment.URL), host, schema);
+        context.redactor().register(target.trustStorePassword());
+        return target;
+    }
+
     /**
      * URL を調べ、期待と照合する。URL と期待の値の形の誤りは {@link MigratorExit#USAGE}、期待との不一致は
      * {@link MigratorExit#TARGET_MISMATCH}。
+     *
+     * @param expectHost {@code host} か {@code host:port}（port を省くと 3306）
      */
-    static JdbcTarget parse(String url, String expectedHost, String expectedSchema) throws MigratorException {
-        if (!HOST.matcher(expectedHost).matches()) {
-            throw usage(MigratorEnvironment.EXPECTED_HOST + " は DB の host 名だけを書きます（port・利用者・空白を含めない）");
+    static JdbcTarget parse(String url, String expectHost, String expectSchema) throws MigratorException {
+        Matcher expected = HOST.matcher(expectHost);
+        if (!expected.matches()) {
+            throw usage("--" + EXPECT_HOST + " は DB の host 名（3306 でなければ host:port）だけを書きます（利用者・空白を含めない）");
         }
-        if (!SCHEMA.matcher(expectedSchema).matches() || SYSTEM_SCHEMAS.contains(expectedSchema.toLowerCase(Locale.ROOT))) {
-            throw usage(MigratorEnvironment.EXPECTED_SCHEMA + " は業務の schema の名前だけを書きます");
+        if (!SCHEMA.matcher(expectSchema).matches() || SYSTEM_SCHEMAS.contains(expectSchema.toLowerCase(Locale.ROOT))) {
+            throw usage("--" + EXPECT_SCHEMA + " は接続する schema の名前だけを書きます");
         }
         Matcher matcher = URL.matcher(url);
         if (!matcher.matches()) {
             throw usage(MigratorEnvironment.URL + " の形が違います。jdbc:mysql://<host>:3306/<schema>?sslMode=VERIFY_IDENTITY の形で書きます"
-                    + "（host は1つ。URL の中の利用者・password、「#」「%」「,」「(」、空白は使えません）");
+                    + "（host は1つ。URL の中の利用者・password、「#」「%」「+」「,」「(」、空白は使えません）");
         }
         Map<String, String> parameters = parameters(matcher.group(4));
         if (!REQUIRED_SSL_MODE.equals(parameters.get(SSL_MODE))) {
@@ -92,15 +109,25 @@ record JdbcTarget(String url, String host, String schema, String trustStorePassw
                 || !REQUIRED_SSL_MODE.equals(effective.properties().get(SSL_MODE))) {
             throw usage(MigratorEnvironment.URL + " の sslMode を確かめられません");
         }
-        if (!matcher.group(1).equalsIgnoreCase(expectedHost)) {
-            throw new MigratorException(MigratorExit.TARGET_MISMATCH, MigratorEnvironment.URL + " の host が "
-                    + MigratorEnvironment.EXPECTED_HOST + " と違います。接続先を確かめてください（DB には接続していません）");
+        if (!matcher.group(1).equalsIgnoreCase(expected.group(1)) || port(matcher.group(2)) != port(expected.group(2))) {
+            throw new MigratorException(MigratorExit.TARGET_MISMATCH, MigratorEnvironment.URL + " の host か port が --"
+                    + EXPECT_HOST + " と違います。接続先を確かめてください（DB には接続していません）");
         }
-        if (!matcher.group(3).equals(expectedSchema)) {
-            throw new MigratorException(MigratorExit.TARGET_MISMATCH, MigratorEnvironment.URL + " の schema が "
-                    + MigratorEnvironment.EXPECTED_SCHEMA + " と違います。接続先を確かめてください（DB には接続していません）");
+        if (!matcher.group(3).equals(expectSchema)) {
+            throw new MigratorException(MigratorExit.TARGET_MISMATCH, MigratorEnvironment.URL + " の schema が --"
+                    + EXPECT_SCHEMA + " と違います。接続先を確かめてください（DB には接続していません）");
         }
-        return new JdbcTarget(url, expectedHost, expectedSchema, parameters.get(TRUST_STORE_PASSWORD));
+        return new JdbcTarget(url, expected.group(1), expectSchema, parameters.get(TRUST_STORE_PASSWORD));
+    }
+
+    /** {@code host} か {@code host:port} の host（形が違えば {@code null}）。 */
+    static String hostName(String text) {
+        Matcher matcher = HOST.matcher(text);
+        return matcher.matches() ? matcher.group(1).toLowerCase(Locale.ROOT) : null;
+    }
+
+    private static int port(String text) {
+        return text == null ? DEFAULT_PORT : Integer.parseInt(text);
     }
 
     private static Map<String, String> parameters(String query) throws MigratorException {

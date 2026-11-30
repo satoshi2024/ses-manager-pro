@@ -10,9 +10,11 @@ import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -71,6 +73,15 @@ class JournalCommandsTest {
         assertExit(2, environment(), "journal", "migrate", "--mode=upgrade", APP_UUID);
         assertExit(2, environment(), "journal", "verify", "--mode=fresh", "--from-version=1", APP_UUID);
         assertExit(2, environment(), "journal", "verify", "--mode=fresh", "--app-user=x", APP_UUID);
+        // 業務の DB の host も要る（server_uuid は snapshot から戻すと変わる）
+        for (String host : List.of("", "--app-db-host=user@x")) {
+            List<String> args = new ArrayList<>(List.of("journal", "migrate", "--mode=fresh", APP_UUID, "--expect-host=journal.example",
+                    "--expect-schema=privacy_journal"));
+            if (!host.isEmpty()) {
+                args.add(host);
+            }
+            assertExit(2, environment(), args.toArray(String[]::new));
+        }
         // 業務の DB の秘密を、この命令へ渡していれば拒む
         for (String name : List.of(MigratorEnvironment.ADMIN_HASH, MigratorEnvironment.ADMIN_PASSWORD, MigratorEnvironment.APP_PASSWORD)) {
             MigratorProcess.Result result = assertExit(2, with(environment(), name, password), "journal", "migrate", "--mode=fresh", APP_UUID);
@@ -88,8 +99,16 @@ class JournalCommandsTest {
                 "jdbc:mysql://journal.example/privacy_journal?sslMode=VERIFY_IDENTITY&autoReconnect=true")) {
             assertExit(2, with(environment(), MigratorEnvironment.URL, url), "journal", "migrate", "--mode=fresh", APP_UUID);
         }
-        assertExit(3, with(environment(), MigratorEnvironment.EXPECTED_HOST, "app-db.example"), "journal", "migrate", "--mode=fresh", APP_UUID);
-        assertExit(3, with(environment(), MigratorEnvironment.EXPECTED_SCHEMA, "ses_manager_db"), "journal", "verify", "--mode=fresh", APP_UUID);
+        assertExit(3, environment(), "journal", "migrate", "--mode=fresh", APP_UUID, "--app-db-host=app-db.example", "--expect-host=app-db.example",
+                "--expect-schema=privacy_journal");
+        assertExit(3, environment(), "journal", "verify", "--mode=fresh", APP_UUID, "--app-db-host=app-db.example", "--expect-host=journal.example",
+                "--expect-schema=ses_manager_db");
+        // 業務の DB と同じ host は、port や大文字小文字が違っても拒む
+        for (String same : List.of("journal.example", "JOURNAL.example:3307")) {
+            MigratorProcess.Result result = assertExit(3, environment(), "journal", "migrate", "--mode=fresh", APP_UUID, "--app-db-host=" + same,
+                    "--expect-host=journal.example", "--expect-schema=privacy_journal");
+            assertThat(result.evidence().path("message").asText()).contains("業務の DB の host と同じ");
+        }
     }
 
     @Test
@@ -98,10 +117,11 @@ class JournalCommandsTest {
         try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             closed = socket.getLocalPort();
         }
-        Map<String, String> environment = with(with(environment(), MigratorEnvironment.URL,
-                "jdbc:mysql://127.0.0.1:" + closed + "/privacy_journal?sslMode=VERIFY_IDENTITY"), MigratorEnvironment.EXPECTED_HOST, "127.0.0.1");
-        assertExit(8, environment, "journal", "migrate", "--mode=fresh", APP_UUID);
-        assertExit(8, environment, "journal", "verify", "--mode=upgrade", APP_UUID);
+        Map<String, String> environment = with(environment(), MigratorEnvironment.URL,
+                "jdbc:mysql://127.0.0.1:" + closed + "/privacy_journal?sslMode=VERIFY_IDENTITY");
+        String[] expect = {APP_UUID, "--app-db-host=app-db.example", "--expect-host=127.0.0.1:" + closed, "--expect-schema=privacy_journal"};
+        assertExit(8, environment, "journal", "migrate", "--mode=fresh", expect[0], expect[1], expect[2], expect[3]);
+        assertExit(8, environment, "journal", "verify", "--mode=upgrade", expect[0], expect[1], expect[2], expect[3]);
     }
 
     private Map<String, String> environment() {
@@ -109,8 +129,6 @@ class JournalCommandsTest {
         environment.put(MigratorEnvironment.URL, "jdbc:mysql://journal.example/privacy_journal?sslMode=VERIFY_IDENTITY");
         environment.put(MigratorEnvironment.USER, "journal_migrator");
         environment.put(MigratorEnvironment.PASSWORD, password);
-        environment.put(MigratorEnvironment.EXPECTED_HOST, "journal.example");
-        environment.put(MigratorEnvironment.EXPECTED_SCHEMA, "privacy_journal");
         return environment;
     }
 
@@ -122,7 +140,11 @@ class JournalCommandsTest {
 
     private MigratorProcess.Result assertExit(int expected, Map<String, String> environment, String... args)
             throws IOException, InterruptedException {
-        MigratorProcess.Result result = new MigratorProcess(work.resolve("run-" + sequence++)).env(environment).run(args);
+        MigratorProcess.Result result = new MigratorProcess(work.resolve("run-" + sequence++)).env(environment).run(
+                // 接続先の引数は、試験が書いていなければ足す
+                Arrays.stream(args).anyMatch(argument -> argument.startsWith("--expect-")) ? args : Stream.concat(Arrays.stream(args),
+                        Stream.of("--expect-host=journal.example", "--expect-schema=privacy_journal", "--app-db-host=app-db.example"))
+                        .toArray(String[]::new));
         assertThat(result.exitCode()).as(String.join(" ", args) + "\n" + result.output()).isEqualTo(expected);
         assertThat(result.evidence().path("exitCode").asInt()).isEqualTo(expected);
         MigratorApplicationTest.assertNoSecret(result.output(), password);

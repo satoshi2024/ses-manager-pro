@@ -151,6 +151,25 @@ class FlywayProdFreshInstallMySqlTest {
                 new ProductionSchemaVersionGuard(dataSource(url), ProductionFlywayJobConfig.locations(conf), false)
                         .verify(),
                 "job適用後のDBに対して、prodの起動時schema guardが通ること（hashはアプリへ渡さない）");
+        // 移行用のimageのDBの変更が途中で終わった印があれば、履歴の行が一致していてもアプリは起動しない。専用のjobも続きを適用しない。
+        // 全ての適用が終わった印では、どちらも止めない
+        try (Connection conn = connect(url); Statement st = conn.createStatement()) {
+            for (String[] mark : new String[][]{{"SES_MIGRATOR|upgrade|APPLYING|202|203|", "stop"}, {"SES_MIGRATOR|upgrade|APPLIED|202|203|", "go"}}) {
+                st.execute("ALTER TABLE flyway_schema_history COMMENT = '" + mark[0] + "'");
+                try {
+                    ProductionSchemaVersionGuard guard =
+                            new ProductionSchemaVersionGuard(dataSource(url), ProductionFlywayJobConfig.locations(conf), false);
+                    if ("stop".equals(mark[1])) {
+                        assertTrue(assertThrows(IllegalStateException.class, guard::verify).getMessage()
+                                .contains("DBの更新が途中で終わっているため起動を中止します"));
+                    } else {
+                        assertEquals(LatestMigrationVersion.LATEST, guard.verify());
+                    }
+                } finally {
+                    st.execute("ALTER TABLE flyway_schema_history COMMENT = ''");
+                }
+            }
+        }
 
         List<String> historyBefore;
         List<String> schemaBefore;

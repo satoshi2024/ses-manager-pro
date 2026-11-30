@@ -6,14 +6,18 @@
 #     `aws ecs describe-task-definition`). No placeholder may remain and the image must be pinned by a registry digest.
 #   -Purpose Application (default): the task of the business database. -Purpose Journal: the task of the hold record database; it
 #     must not carry the initial password of the administrator nor the password of the app user.
+#   -AppExecutionRoleArn <arn>: the execution role of the app task (required with -Mode Actual). The migrator must use another one,
+#     because the execution role reads the secrets: the app must not be able to read the password of the migrator.
 #
 # The task definition of the app is checked by validate-task-definition.ps1, which refuses command and entryPoint: only this
-# definition may set command, and only to the known words and options of the migrator. A failure names settings and states what was
-# expected; it never prints the value of a setting. Exit code 0 = pass, 1 = fail.
+# definition may set command, and only to help. The real command carries the database that the person means (--expect-host and
+# --expect-schema) and is given at run-task: in the definition, both would be wrong together when a definition is copied. A failure
+# names settings and states what was expected; it never prints the value of a setting. Exit code 0 = pass, 1 = fail.
 param(
   [ValidateSet('Template', 'Actual')][string]$Mode = 'Template',
   [ValidateSet('Application', 'Journal')][string]$Purpose = 'Application',
-  [string]$TaskDefinitionPath = ''
+  [string]$TaskDefinitionPath = '',
+  [string]$AppExecutionRoleArn = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,7 +61,15 @@ if ([int]$td.cpu -eq 512 -and [int]$td.memory -gt 4096) { Fail 'task cpu 512 all
 if ([int]$td.cpu -eq 2048 -and [int]$td.memory -lt 4096) { Fail 'task cpu 2048 needs memory from 4096' }
 if (Test-Given $td.taskRoleArn) { Fail 'taskRoleArn must not be set: the migrator calls no AWS API' }
 if (-not (Test-Given $td.executionRoleArn)) { Fail 'executionRoleArn is required (it reads the secrets of the migrator)' }
-if ([string]$td.executionRoleArn -match '/ecsTaskExecutionRole\z') { Fail 'executionRoleArn must not be the execution role of the app: the app role must not read the secrets of the migrator' }
+if ($Mode -eq 'Actual') {
+  if ($AppExecutionRoleArn -notmatch '\Aarn:aws[a-z-]*:iam::[0-9]{12}:role/\S+\z') { Fail '-AppExecutionRoleArn <arn of the execution role of the app> is required with -Mode Actual' }
+  if ([string]$td.executionRoleArn -eq $AppExecutionRoleArn) { Fail 'executionRoleArn must not be the execution role of the app: the app role must not read the secrets of the migrator' }
+  $appRoleName = ($AppExecutionRoleArn -split '/')[-1]
+} else {
+  $appTemplate = [System.IO.File]::ReadAllText((Resolve-Path (Join-Path $PSScriptRoot '../task-definition.prod.json')).Path) | ConvertFrom-Json
+  $appRoleName = ([string]$appTemplate.executionRoleArn -split '/')[-1]
+}
+if (([string]$td.executionRoleArn -split '/')[-1] -ceq $appRoleName) { Fail 'executionRoleArn must not be the execution role of the app: the app role must not read the secrets of the migrator' }
 foreach ($field in @('ipcMode', 'pidMode', 'placementConstraints', 'proxyConfiguration', 'inferenceAccelerators')) {
   if (Test-Given $td.$field) { Fail "task $field must not be set" }
 }
@@ -91,27 +103,48 @@ foreach ($field in @('tmpfs', 'devices', 'sharedMemorySize', 'maxSwap', 'swappin
 if (@($c.linuxParameters.capabilities.add | Where-Object { $_ }).Count -gt 0) { Fail 'container linuxParameters.capabilities.add must not be set' }
 Ok 'container: image user, read-only root, init process, stopTimeout 120, no port, no health check, no entryPoint'
 
-# ---- command: only the words and options of the migrator (no JVM option, nothing after the options)
-$version = '[0-9]{1,9}(\.[0-9]{1,9}){0,3}'
-$uuid = '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
-$appUser = '( --app-user=[A-Za-z0-9_.-]{1,32})?'
-$allowedCommands = if ($Purpose -eq 'Application') {
-  @('help', "migrate --mode=fresh$appUser", "migrate --mode=upgrade --from-version=$version$appUser", "verify --mode=(fresh|upgrade)$appUser")
-} else {
-  @('help', "journal migrate --mode=fresh --app-server-uuid=$uuid", "journal migrate --mode=upgrade --from-version=$version --app-server-uuid=$uuid",
-    "journal verify --mode=(fresh|upgrade) --app-server-uuid=$uuid")
+# ---- command: help only. The examples of the template are checked with the words and options of the migrator.
+$hostPattern = '[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?'
+$optionPatterns = @{
+  'mode' = '(fresh|upgrade)'; 'from-version' = '[0-9]{1,9}(\.[0-9]{1,9}){0,3}'; 'expect-host' = $hostPattern; 'expect-schema' = '[A-Za-z0-9_]{1,64}'
+  'app-user' = '[A-Za-z0-9_.-]{1,32}'; 'app-db-host' = $hostPattern; 'app-server-uuid' = '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 }
-function Test-Command([object[]]$words) {
-  if ($words.Count -eq 0) { return $false }
-  foreach ($word in $words) { if ([string]$word -match '\s' -or [string]$word -eq '') { return $false } }
-  $line = $words -join ' '
-  foreach ($pattern in $allowedCommands) { if ($line -cmatch "\A$pattern\z") { return $true } }
-  return $false
+# The options of a command, or $null when the words are not a command of the migrator (options in any order, each at most once).
+function Read-Command([object[]]$words, [string]$purpose) {
+  if ($words.Count -eq 1 -and [string]$words[0] -ceq 'help') { return @{ 'command' = 'help' } }
+  $names = @($words | Where-Object { -not ([string]$_).StartsWith('-') }) -join ' '
+  $allowed = @{
+    'migrate' = @('mode', 'expect-host', 'expect-schema', 'from-version', 'app-user'); 'verify' = @('mode', 'expect-host', 'expect-schema', 'app-user')
+    'journal migrate' = @('mode', 'expect-host', 'expect-schema', 'app-db-host', 'app-server-uuid', 'from-version')
+    'journal verify' = @('mode', 'expect-host', 'expect-schema', 'app-db-host', 'app-server-uuid')
+  }
+  if (-not $allowed.ContainsKey($names) -or ($names.StartsWith('journal ') -ne ($purpose -eq 'Journal'))) { return $null }
+  $result = @{ 'command' = $names }
+  $seenOption = $false
+  foreach ($word in $words) {
+    $match = [regex]::Match([string]$word, '\A--([a-z-]+)=(\S+)\z')
+    if (-not $match.Success) {
+      if ($seenOption -or ([string]$word -cnotmatch '\A[a-z]+\z')) { return $null }
+      continue
+    }
+    $seenOption = $true
+    $name = $match.Groups[1].Value
+    if ($allowed[$names] -cnotcontains $name -or $result.ContainsKey($name) -or $match.Groups[2].Value -cnotmatch "\A$($optionPatterns[$name])\z") { return $null }
+    $result[$name] = $match.Groups[2].Value
+  }
+  foreach ($name in $allowed[$names]) {
+    if ($name -ceq 'app-user') { continue }
+    if ($name -ceq 'from-version') {
+      if (($result['mode'] -ceq 'upgrade') -ne $result.ContainsKey('from-version')) { return $null }
+      continue
+    }
+    if (-not $result.ContainsKey($name)) { return $null }
+  }
+  return $result
 }
 $command = @($c.command | Where-Object { $null -ne $_ })
-if (-not (Test-Command $command)) { Fail 'command must be a known command of the migrator (help, migrate, verify; journal migrate, journal verify for -Purpose Journal) with its options' }
-if ($Mode -eq 'Template' -and ($command -join ' ') -cne 'help') { Fail 'the template command must be help (the real command is given at run-task)' }
-Ok 'command: a known command of the migrator'
+if ($command.Count -ne 1 -or [string]$command[0] -cne 'help') { Fail 'command must be help: the real command, with the database that the person means, is given at run-task' }
+Ok 'command: help'
 
 # ---- environment and secrets: only the names of the migrator
 $environment = @{}
@@ -125,7 +158,7 @@ foreach ($entry in @($c.secrets | Where-Object { $_ })) {
   $secrets[[string]$entry.name] = [string]$entry.valueFrom
 }
 foreach ($name in $environment.Keys) {
-  if (@('EXPECTED_DB_HOST', 'EXPECTED_SCHEMA', 'FLYWAY_URL', 'SES_MIGRATOR_IMAGE_DIGEST') -cnotcontains $name) {
+  if (@('FLYWAY_URL', 'SES_MIGRATOR_IMAGE_DIGEST') -cnotcontains $name) {
     Fail "environment $name is not used by the migrator (secrets belong to secrets; JVM, Spring and other Flyway settings are refused by the migrator)"
   }
 }
@@ -138,30 +171,21 @@ foreach ($name in $secrets.Keys) {
     Fail "secret $name must be the ARN of a Secrets Manager secret or an SSM parameter"
   }
 }
-foreach ($name in @('EXPECTED_DB_HOST', 'EXPECTED_SCHEMA', 'FLYWAY_URL')) {
-  if (-not $environment.ContainsKey($name) -or $environment[$name] -eq '') { Fail "environment $name is required" }
-}
+if (-not $environment.ContainsKey('FLYWAY_URL') -or $environment['FLYWAY_URL'] -eq '') { Fail 'environment FLYWAY_URL is required' }
 foreach ($name in @('FLYWAY_USER', 'FLYWAY_PASSWORD')) {
   if (-not $secrets.ContainsKey($name)) { Fail "secret $name is required" }
 }
 if ($secrets.ContainsKey('ADMIN_INITIAL_PASSWORD') -and $secrets.ContainsKey('FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH')) {
   Fail 'give either ADMIN_INITIAL_PASSWORD or FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH, not both'
 }
-$line = $command -join ' '
-if ($line -cmatch '\Amigrate --mode=fresh' -and -not ($secrets.ContainsKey('ADMIN_INITIAL_PASSWORD') -or $secrets.ContainsKey('FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH'))) {
-  Fail 'migrate --mode=fresh needs ADMIN_INITIAL_PASSWORD or FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH'
-}
-if ($line -cmatch '--app-user=' -and -not $secrets.ContainsKey('APP_DB_PASSWORD')) { Fail '--app-user needs the secret APP_DB_PASSWORD' }
 if ($environment.ContainsKey('SES_MIGRATOR_IMAGE_DIGEST') -and $Mode -eq 'Actual' -and -not ([string]$c.image).EndsWith('@' + $environment['SES_MIGRATOR_IMAGE_DIGEST'])) {
   Fail 'SES_MIGRATOR_IMAGE_DIGEST must be the digest of the image'
 }
 Ok 'environment and secrets: only the names of the migrator'
 
-# ---- the connection: one host, the expected schema, verified TLS
-$url = [regex]::Match($environment['FLYWAY_URL'], '\Ajdbc:mysql://([A-Za-z0-9._-]+)(:[0-9]{1,5})?/([A-Za-z0-9_]{1,64})\?([A-Za-z0-9_=&.:/+~-]+)\z')
-if (-not $url.Success) { Fail 'FLYWAY_URL must be jdbc:mysql://<host>:3306/<schema>?sslMode=VERIFY_IDENTITY... (one host, no user, no # and no %)' }
-if ($url.Groups[1].Value -cne $environment['EXPECTED_DB_HOST']) { Fail 'the host of FLYWAY_URL must be EXPECTED_DB_HOST' }
-if ($url.Groups[3].Value -cne $environment['EXPECTED_SCHEMA']) { Fail 'the schema of FLYWAY_URL must be EXPECTED_SCHEMA' }
+# ---- the connection: one host, verified TLS
+$url = [regex]::Match($environment['FLYWAY_URL'], '\Ajdbc:mysql://([A-Za-z0-9._-]+)(:[0-9]{1,5})?/([A-Za-z0-9_]{1,64})\?([A-Za-z0-9_=&.:/~-]+)\z')
+if (-not $url.Success) { Fail 'FLYWAY_URL must be jdbc:mysql://<host>:3306/<schema>?sslMode=VERIFY_IDENTITY... (one host, no user, no #, no % and no +)' }
 $allowedParameters = @('sslMode', 'trustCertificateKeyStoreUrl', 'trustCertificateKeyStoreType', 'trustCertificateKeyStorePassword', 'serverTimezone', 'connectionTimeZone',
   'useUnicode', 'characterEncoding', 'connectTimeout', 'tcpKeepAlive')
 $seen = @{}
@@ -172,7 +196,7 @@ foreach ($pair in $url.Groups[4].Value.Split('&')) {
   $seen[$name] = $pair.Substring([Math]::Min($name.Length + 1, $pair.Length))
 }
 if ($seen['sslMode'] -cne 'VERIFY_IDENTITY') { Fail 'FLYWAY_URL needs sslMode=VERIFY_IDENTITY' }
-Ok 'connection: one host, the expected schema, sslMode=VERIFY_IDENTITY'
+Ok 'connection: one host, sslMode=VERIFY_IDENTITY'
 
 # ---- storage and log: the writable /tmp only, no EFS
 $volumes = @($td.volumes | Where-Object { $_ })
@@ -189,6 +213,10 @@ if ([string]$c.logConfiguration.logDriver -cne 'awslogs') { Fail 'logConfigurati
 foreach ($option in @('awslogs-group', 'awslogs-region', 'awslogs-stream-prefix')) {
   if (-not (Test-Given $c.logConfiguration.options.$option)) { Fail "logConfiguration needs $option" }
 }
+# A change of the database must not wait for the log: non-blocking with a buffer that holds every line of a run.
+if ([string]$c.logConfiguration.options.mode -cne 'non-blocking' -or [string]$c.logConfiguration.options.'max-buffer-size' -cne '25m') {
+  Fail 'logConfiguration needs mode=non-blocking and max-buffer-size=25m'
+}
 if (Test-Given $c.logConfiguration.secretOptions) { Fail 'logConfiguration must not use secretOptions' }
 Ok 'storage and log: /tmp only, awslogs'
 
@@ -197,14 +225,8 @@ if ($Mode -eq 'Template') {
   $examples = @($td._commandExamples)
   if ($examples.Count -lt 1) { Fail 'the template needs _commandExamples' }
   foreach ($example in $examples) {
-    $Purpose = if ([string](@($example)[0]) -ceq 'journal') { 'Journal' } else { 'Application' }
-    $allowedCommands = if ($Purpose -eq 'Application') {
-      @("migrate --mode=fresh$appUser", "migrate --mode=upgrade --from-version=$version$appUser", "verify --mode=(fresh|upgrade)$appUser")
-    } else {
-      @("journal migrate --mode=fresh --app-server-uuid=$uuid", "journal migrate --mode=upgrade --from-version=$version --app-server-uuid=$uuid",
-        "journal verify --mode=(fresh|upgrade) --app-server-uuid=$uuid")
-    }
-    if (-not (Test-Command @($example))) { Fail 'a command example is not a command of the migrator' }
+    $examplePurpose = if ([string](@($example)[0]) -ceq 'journal') { 'Journal' } else { 'Application' }
+    if ($null -eq (Read-Command @($example) $examplePurpose)) { Fail 'a command example is not a command of the migrator' }
   }
   Ok 'command examples'
 }

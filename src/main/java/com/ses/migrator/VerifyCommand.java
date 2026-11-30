@@ -4,7 +4,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** {@code verify}: 業務の DB の事後の確認（読取りだけ）。{@code migrate} も成功の後に同じ確認を行う。 */
+/** {@code verify}: 業務の DB の事後の確認。{@code migrate} も成功の後に同じ確認を行う。 */
 final class VerifyCommand implements MigratorCommand {
 
     @Override
@@ -14,7 +14,7 @@ final class VerifyCommand implements MigratorCommand {
 
     @Override
     public Set<String> options() {
-        return Set.of(MigrationMode.OPTION, SchemaVerification.AppUser.OPTION);
+        return Set.of(MigrationMode.OPTION, JdbcTarget.EXPECT_HOST, JdbcTarget.EXPECT_SCHEMA, SchemaVerification.AppUser.OPTION);
     }
 
     @Override
@@ -27,22 +27,19 @@ final class VerifyCommand implements MigratorCommand {
 
     @Override
     public String usage() {
-        return "verify --mode=fresh|upgrade [--app-user=<app 用の DB の利用者>]\n"
+        return "verify --mode=fresh|upgrade --expect-host=<DB の host> --expect-schema=<schema> [--app-user=<app 用の DB の利用者>]\n"
                 + "      事後の確認だけを行う（fresh は初回の作成の直後で app を起動する前、upgrade はそれ以外）";
     }
 
     @Override
     public String execute(MigratorContext context) throws MigratorException {
-        MigratorEnvironment environment = context.environment();
         MigrationMode mode = MigrationMode.of(context.arguments());
         context.evidence().mode(mode.word());
-        JdbcTarget target = JdbcTarget.parse(environment.required(MigratorEnvironment.URL),
-                environment.required(MigratorEnvironment.EXPECTED_HOST), environment.required(MigratorEnvironment.EXPECTED_SCHEMA));
-        context.redactor().register(target.trustStorePassword());
-        String user = environment.required(MigratorEnvironment.USER);
-        String password = environment.required(MigratorEnvironment.PASSWORD);
+        JdbcTarget target = JdbcTarget.of(context);
+        String user = context.environment().required(MigratorEnvironment.USER);
+        String password = context.environment().requiredPassword(MigratorEnvironment.PASSWORD);
         SchemaVerification.AppUser app = SchemaVerification.AppUser.of(context, user);
-        new SchemaVerification(target, user, password, context.evidence()).verify(mode, app);
+        new SchemaVerification(target, user, password, context.evidence()).verify(mode, app, null);
         return "事後の確認が全て合格しました";
     }
 }

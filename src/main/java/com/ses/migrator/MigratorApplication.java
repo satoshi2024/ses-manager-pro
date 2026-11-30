@@ -43,12 +43,12 @@ final class MigratorApplication {
         return Stream.concat(Stream.of(new MigrateCommand(), new VerifyCommand()), JournalCommands.all().stream()).toList();
     }
 
-    /** 実行し、証拠の1行を最後に出して、終了 code を返す。 */
+    /** 実行し、証拠の1行を最後に出して、終了 code を返す（{@link MigratorShutdown#finish} は呼び出し側が必ず呼ぶ）。 */
     MigratorExit run(String[] args, Map<String, String> environment) {
         String digest = environment.get(MigratorEnvironment.IMAGE_DIGEST);
         boolean digestValid = digest == null || DIGEST.matcher(digest).matches();
         MigratorBuild build = MigratorBuild.detect(classLoader);
-        MigratorEvidence evidence = new MigratorEvidence(clock, build, digestValid ? digest : null);
+        MigratorEvidence evidence = new MigratorEvidence(clock, build, digestValid ? digest : null, console::println);
         MigratorExit exit;
         String message;
         try {
@@ -66,7 +66,7 @@ final class MigratorApplication {
             exit = failure.exit();
             message = failure.getMessage();
         } catch (RuntimeException | Error unexpected) {
-            // 想定していない失敗。message は値を含み得るため使わない。変更を始める前かどうかは recovery の記録で分かる
+            // 想定していない失敗。message は値を含み得るため使わない。変更を始めたかどうかは shutdown が知っている
             exit = MigratorExit.MIGRATION_FAILED;
             message = "想定していない失敗です: " + SafeFailure.describe(unexpected);
         }
@@ -74,19 +74,8 @@ final class MigratorApplication {
             log.info("{}", message);
         } else {
             log.error("終了 code {}（{}）: {}", exit.code(), exit.label(), message);
-            if (!evidence.hasRecovery() && shutdown.changesStarted()) {
-                // 変更を始めた後の想定していない失敗。どこまで変わったか確かめられていない
-                evidence.recovery("changedByThisRun", null);
-                evidence.recovery("recreateSchema", MigrationMode.FRESH.word().equals(evidence.mode()));
-                evidence.recovery("rerunAsIs", false);
-                evidence.recovery("next", "DB の変更を始めた後に、想定していない失敗が起きました。途中まで変わっている可能性があります。そのまま再実行せず、"
-                        + "初回の作成なら schema を空で作り直し、更新なら作業の前に取った snapshot から DB を戻して、この証拠の行を製品の提供元へ送ってください");
-            } else if (!evidence.hasRecovery()) {
-                // 変更を始める前に終わった
-                evidence.recovery("changedByThisRun", false);
-                evidence.recovery("recreateSchema", false);
-                evidence.recovery("rerunAsIs", false);
-                evidence.recovery("next", "この実行では DB を変えていません。上の理由を直してから、同じ命令を実行し直してください");
+            if (!evidence.hasRecovery()) {
+                defaultRecovery(exit, evidence);
             }
             if (exit == MigratorExit.USAGE) {
                 console.println(help());
@@ -94,8 +83,26 @@ final class MigratorApplication {
         }
         console.println(evidence.line(exit, message));
         console.finish();
-        shutdown.finish(exit.code());
         return exit;
+    }
+
+    /** 命令が判断を書かなかった失敗の、次にすること。 */
+    private void defaultRecovery(MigratorExit exit, MigratorEvidence evidence) {
+        if (shutdown.changesStarted()) {
+            // 変更を始めた後の想定していない失敗。どこまで変わったか確かめられていない
+            evidence.recovery(null, false, false, "DB の変更を始めた後に、想定していない失敗が起きました。途中まで変わっている可能性があります。そのまま再実行せず、"
+                    + "schema を削除せず、まず verify（保全の記録の DB は journal verify）で状態を確かめ、その案内に従ってください。verify も失敗する時は、"
+                    + "証拠の行を製品の提供元へ送ってください");
+        } else if (exit == MigratorExit.USAGE) {
+            evidence.recovery(false, false, false, "この実行では DB を変えていません。引数と環境変数を直して、実行してください");
+        } else if (exit == MigratorExit.LOCKED) {
+            evidence.recovery(false, false, false, MigratorEvidence.OTHERS);
+        } else if (exit == MigratorExit.VERIFICATION_FAILED) {
+            evidence.recovery(false, false, true, "この実行では DB を変えていません。app を起動せず、不合格の項目を確かめてください。設定や権限の不合格は、"
+                    + "直してから同じ命令を実行し直します。それ以外は、証拠の行を製品の提供元へ送ってください");
+        } else {
+            evidence.recovery(false, false, true, "この実行では DB を変えていません。上の理由を直してから、同じ命令を実行し直してください");
+        }
     }
 
     private String execute(MigratorArguments arguments, Map<String, String> environment, boolean digestValid,
@@ -126,6 +133,7 @@ final class MigratorApplication {
         for (MigratorExit exit : MigratorExit.values()) {
             text.append("  ").append(exit.code()).append("  ").append(exit.label()).append('\n');
         }
-        return text.append("\n最後の1行（").append(MigratorEvidence.PREFIX.strip()).append("）が実行の証拠の JSON です。").toString();
+        return text.append("\n検査は1項目1行（").append(MigratorEvidence.CHECK_PREFIX.strip()).append("）、最後の1行（")
+                .append(MigratorEvidence.PREFIX.strip()).append("）が結果のまとめの JSON です。").toString();
     }
 }

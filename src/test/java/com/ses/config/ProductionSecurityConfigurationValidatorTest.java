@@ -142,6 +142,82 @@ class ProductionSecurityConfigurationValidatorTest {
         org.junit.jupiter.api.Assertions.assertFalse(error.getMessage().contains("db unavailable"), error.getMessage());
     }
 
+    // ---------------------------------------------------------------- ENT-AUTH-A: 永続session・MFAの鍵の輪番
+
+    /** 永続sessionを無効にすると、失効（パスワードの変更・利用者の無効化・MFAのreset・break-glassの終了）が全て効かなくなる。 */
+    @Test
+    void 永続sessionを無効にした本番設定は拒否する() {
+        ProductionSecurityConfigurationValidator validator = validProductionValidator(grantedPermissionGroups());
+        assertDoesNotThrow(validator::validate);
+
+        sessionOf(validator).setEnabled(false);
+        IllegalStateException error = assertThrows(IllegalStateException.class, validator::validate);
+        org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains("永続session")
+                && error.getMessage().contains("PERSISTENT_SESSION_ENABLED"), error.getMessage());
+
+        sessionOf(validator).setEnabled(true);
+        assertDoesNotThrow(validator::validate);
+    }
+
+    /** 輪番の鍵: 空は「無い」と同じ。与えた version は現行でなくても 32 文字以上、現行の version の鍵は必須で開発用の値も不可。 */
+    @Test
+    void MFAの輪番の鍵は空を無いものとし与えたversionは全て検査する() {
+        String key32 = "k".repeat(32);
+        ProductionSecurityConfigurationValidator validator = validProductionValidator(grantedPermissionGroups());
+
+        // 未設定（環境変数の placeholder の既定は空）は無いものと同じ
+        mfaOf(validator).setKeyring(keyring("", " "));
+        assertDoesNotThrow(validator::validate);
+        mfaOf(validator).setKeyring(null);
+        assertDoesNotThrow(validator::validate);
+        mfaOf(validator).setKeyring(keyring(key32, ""));
+        assertDoesNotThrow(validator::validate);
+
+        // 現行でない version の鍵も検査する（短い鍵で後から輪番できてしまわないように）
+        mfaOf(validator).setKeyring(keyring("", "k".repeat(31)));
+        assertMfaKeyRefused(validator, "MFA keyring");
+
+        // 現行を v2 にする: 鍵が無い・短い・開発用の値は拒否し、32 文字以上なら通る
+        mfaOf(validator).setCurrentKeyVersion("v2");
+        for (String refused : java.util.List.of("", "k".repeat(31), "dev-only-change-this-mfa-key")) {
+            mfaOf(validator).setKeyring(keyring(refused, ""));
+            assertMfaKeyRefused(validator, "MFA current encryption key");
+        }
+        mfaOf(validator).setKeyring(keyring(key32, ""));
+        assertDoesNotThrow(validator::validate);
+        // v1 の鍵（MFA_ENCRYPTION_KEY）は v2 の代わりにならない
+        mfaOf(validator).setKeyring(null);
+        assertMfaKeyRefused(validator, "MFA current encryption key");
+    }
+
+    private static void assertMfaKeyRefused(ProductionSecurityConfigurationValidator validator, String reason) {
+        IllegalStateException error = assertThrows(IllegalStateException.class, validator::validate);
+        org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains(reason), error.getMessage());
+    }
+
+    private static java.util.Map<String, String> keyring(String v2, String v3) {
+        java.util.Map<String, String> keyring = new java.util.LinkedHashMap<>();
+        keyring.put("v2", v2);
+        keyring.put("v3", v3);
+        return keyring;
+    }
+
+    private static com.ses.mapper.PermissionGroupMapper grantedPermissionGroups() {
+        com.ses.mapper.PermissionGroupMapper permissionGroupMapper = mock(com.ses.mapper.PermissionGroupMapper.class);
+        when(permissionGroupMapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
+        when(permissionGroupMapper.selectWildcardGroupKeysMissingPrivacyDeny("default")).thenReturn(java.util.List.of());
+        return permissionGroupMapper;
+    }
+
+    private static PersistentSessionProperties sessionOf(ProductionSecurityConfigurationValidator validator) {
+        return (PersistentSessionProperties) org.springframework.test.util.ReflectionTestUtils.getField(validator,
+                "sessionProperties");
+    }
+
+    private static MfaSecurityProperties mfaOf(ProductionSecurityConfigurationValidator validator) {
+        return (MfaSecurityProperties) org.springframework.test.util.ReflectionTestUtils.getField(validator, "mfaProperties");
+    }
+
     // ---------------------------------------------------------------- 管理者の継続性guard（RB-ADMIN-GUARD）
 
     @Test

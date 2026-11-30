@@ -15,6 +15,7 @@ import com.ses.entity.SysUser;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserSessionMapper;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.StaleLoginCredentialException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
@@ -90,6 +91,12 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         SysUser lockedUser = sysUserMapper.selectByIdForUpdate(userId);
         if (lockedUser == null || !Integer.valueOf(1).equals(lockedUser.getStatus())) {
             throw new BusinessException("有効な認証ユーザーを確認できないためsessionを発行できません");
+        }
+        // パスワードの照合の後、この行のlockを取る前にパスワードが変わっていたら発行しない（P2-4(a)）。変更は同じ行のlockの下で
+        // 登録済みのsessionを失効させるので、ここで止めないと古いパスワードのsessionが失効の後に登録されて残る。
+        if (authentication.getPrincipal() instanceof com.ses.config.LoginUser loginUser
+                && !loginUser.isPasswordCurrent(lockedUser.getPassword())) {
+            throw new StaleLoginCredentialException();
         }
         HttpSession session = request.getSession(true);
         String sessionHash = sessionHash(session.getId());

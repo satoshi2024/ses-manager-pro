@@ -8,8 +8,10 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -38,8 +40,10 @@ class MigrateCommandTest {
         assertExit(2, with(environment(), "FLYWAY_BASELINE_ON_MIGRATE", "true"), "migrate", "--mode=fresh");
         assertExit(2, with(environment(), "JDK_JAVA_OPTIONS", "-Dx=y"), "migrate", "--mode=fresh");
         assertExit(2, with(environment(), "SPRING_PROFILES_ACTIVE", "prod"), "migrate", "--mode=fresh");
-        assertExit(2, without(environment(), MigratorEnvironment.EXPECTED_HOST), "migrate", "--mode=fresh");
-        assertExit(2, without(environment(), MigratorEnvironment.EXPECTED_SCHEMA), "migrate", "--mode=fresh");
+        assertExit(2, environment(), "migrate", "--mode=fresh", "--expect-host=db.example");
+        assertExit(2, environment(), "migrate", "--mode=fresh", "--expect-schema=ses_manager_db");
+        assertExit(2, with(environment(), "EXPECTED_DB_HOST", "db.example"), "migrate", "--mode=fresh");
+        assertExit(2, with(environment(), MigratorEnvironment.PASSWORD, "short"), "migrate", "--mode=fresh");
         assertExit(2, with(environment(), MigratorEnvironment.URL, "jdbc:mysql://127.0.0.1:1/ses_manager_db"), "migrate", "--mode=fresh");
     }
 
@@ -55,7 +59,8 @@ class MigrateCommandTest {
 
     @Test
     void 印の無いclassからは実行しない() throws Exception {
-        MigratorProcess.Result result = process(environment()).unmarked().run("migrate", "--mode=fresh");
+        MigratorProcess.Result result = process(environment()).unmarked().run("migrate", "--mode=fresh",
+                "--expect-host=db.example", "--expect-schema=ses_manager_db");
 
         assertThat(result.exitCode()).as(result.output()).isEqualTo(2);
         assertThat(result.evidence().path("message").asText()).contains("納品された製品の JAR ではありません");
@@ -64,8 +69,9 @@ class MigrateCommandTest {
 
     @Test
     void 接続先の取違えは接続の前に3で終わる() throws Exception {
-        assertExit(3, with(environment(), MigratorEnvironment.EXPECTED_HOST, "other.example"), "migrate", "--mode=fresh");
-        assertExit(3, with(environment(), MigratorEnvironment.EXPECTED_SCHEMA, "other_db"), "migrate", "--mode=fresh");
+        assertExit(3, environment(), "migrate", "--mode=fresh", "--expect-host=other.example", "--expect-schema=ses_manager_db");
+        assertExit(3, environment(), "migrate", "--mode=fresh", "--expect-host=db.example:3307", "--expect-schema=ses_manager_db");
+        assertExit(3, environment(), "migrate", "--mode=fresh", "--expect-host=db.example", "--expect-schema=other_db");
     }
 
     @Test
@@ -86,18 +92,18 @@ class MigrateCommandTest {
         }
         Map<String, String> environment = with(environment(), MigratorEnvironment.URL,
                 "jdbc:mysql://127.0.0.1:" + closed + "/ses_manager_db?sslMode=VERIFY_IDENTITY&connectTimeout=3000");
-        environment.put(MigratorEnvironment.EXPECTED_HOST, "127.0.0.1");
-        MigratorProcess.Result result = assertExit(8, environment, "migrate", "--mode=fresh");
+        String[] expect = {"--expect-host=127.0.0.1:" + closed, "--expect-schema=ses_manager_db"};
+        MigratorProcess.Result result = assertExit(8, environment, "migrate", "--mode=fresh", expect[0], expect[1]);
 
         assertThat(result.evidence().path("recovery").path("changedByThisRun").asBoolean(true)).isFalse();
         assertThat(result.evidence().path("message").asText()).contains("DB へ接続できません").doesNotContain("jdbc:");
         // 平文を渡した場合と、更新で何も渡さない場合も同じ
         assertExit(8, with(without(environment, MigratorEnvironment.ADMIN_HASH), MigratorEnvironment.ADMIN_PASSWORD, plain),
-                "migrate", "--mode=fresh");
-        assertExit(8, without(environment, MigratorEnvironment.ADMIN_HASH), "migrate", "--mode=upgrade", "--from-version=203");
+                "migrate", "--mode=fresh", expect[0], expect[1]);
+        assertExit(8, without(environment, MigratorEnvironment.ADMIN_HASH), "migrate", "--mode=upgrade", "--from-version=203", expect[0], expect[1]);
         // 事後の確認も同じ（初期管理者の password は在っても無くてもよい）
-        assertExit(8, environment, "verify", "--mode=fresh");
-        assertExit(8, without(environment, MigratorEnvironment.ADMIN_HASH), "verify", "--mode=upgrade");
+        assertExit(8, environment, "verify", "--mode=fresh", expect[0], expect[1]);
+        assertExit(8, without(environment, MigratorEnvironment.ADMIN_HASH), "verify", "--mode=upgrade", expect[0], expect[1]);
     }
 
     private Map<String, String> environment() {
@@ -106,8 +112,6 @@ class MigrateCommandTest {
         environment.put(MigratorEnvironment.USER, "ses_migrator");
         environment.put(MigratorEnvironment.PASSWORD, dbPassword);
         environment.put(MigratorEnvironment.ADMIN_HASH, hash);
-        environment.put(MigratorEnvironment.EXPECTED_HOST, "db.example");
-        environment.put(MigratorEnvironment.EXPECTED_SCHEMA, "ses_manager_db");
         return environment;
     }
 
@@ -129,7 +133,10 @@ class MigrateCommandTest {
 
     private MigratorProcess.Result assertExit(int expected, Map<String, String> environment, String... args)
             throws IOException, InterruptedException {
-        MigratorProcess.Result result = process(environment).run(args);
+        // 接続するつもりの DB の引数は、試験が書いていなければ足す
+        String[] full = Arrays.stream(args).anyMatch(argument -> argument.startsWith("--expect-")) ? args
+                : Stream.concat(Arrays.stream(args), Stream.of("--expect-host=db.example", "--expect-schema=ses_manager_db")).toArray(String[]::new);
+        MigratorProcess.Result result = process(environment).run(full);
         assertThat(result.exitCode()).as(String.join(" ", args) + "\n" + result.output()).isEqualTo(expected);
         assertThat(result.evidence().path("exitCode").asInt()).isEqualTo(expected);
         assertClean(result);

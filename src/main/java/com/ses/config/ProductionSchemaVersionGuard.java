@@ -9,6 +9,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 
 import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -28,6 +30,8 @@ import java.util.Set;
  *   <li>artifactにあるrepeatable migrationが一度も適用されていない（同じscriptの成功適用が履歴に無い）</li>
  *   <li>artifactに無いversioned migrationが適用済み（DBがartifactより新しい、または別artifact）</li>
  *   <li>成功済みの最新versionがartifactの最新versioned migrationと一致しない</li>
+ *   <li>移行用のimageのDBの変更が途中で終わった印（{@link DatabaseChangeMark}）がある。変更の途中で強制終了すると、履歴の行が変わらず、
+ *       上の照合だけでは旧版のappが半分だけ変わったschemaの上で起動してしまう（全ての適用が終わった印では止めない）</li>
  * </ul>
  *
  * <p>期待versionはコードへ固定せず、Flyway自身にartifactのmigrationを解決させて求める。
@@ -44,6 +48,9 @@ import java.util.Set;
 public class ProductionSchemaVersionGuard implements SmartInitializingSingleton {
 
     private static final Logger log = LoggerFactory.getLogger(ProductionSchemaVersionGuard.class);
+
+    /** Flywayの履歴表（既定の名前。readMigrationsも既定のまま読む）。 */
+    private static final String HISTORY_TABLE = "flyway_schema_history";
 
     /** 起動失敗messageに列挙する問題の上限（全件未適用のときにmessageが巨大にならないようにする）。 */
     static final int MAX_LISTED_PROBLEMS = 10;
@@ -65,12 +72,20 @@ public class ProductionSchemaVersionGuard implements SmartInitializingSingleton 
 
     /** 照合して不一致なら {@link IllegalStateException} で起動を止める。一致すれば最新versionを返す。 */
     public String verify() {
+        if (changing()) {
+            // 行の照合より先に見る（行の照合の文は「migrateを実行し」なので、途中のDBでは誤った案内になる）
+            String message = "[schema guard] DBの更新が途中で終わっているため起動を中止します。移行用のimageの手順書の「失敗した時の判断」に"
+                    + "従ってください（まず verify で状態を確かめます。appを起動せず、migrateも再実行しないでください）";
+            log.error(message);
+            throw new IllegalStateException(message);
+        }
         List<Entry> entries;
         try {
             entries = readMigrations();
         } catch (RuntimeException e) {
+            // 例外の message は接続先（JDBC URL）と利用者名を含み得るため、文言には型だけを出す（stack は log の設定に従う）
             String message = "[schema guard] flyway_schema_historyを確認できないため起動を中止します"
-                    + "（DB接続・権限・locationsを確認してください）: " + e.getMessage();
+                    + "（DB接続・権限・locationsを確認してください）: " + e.getClass().getSimpleName();
             log.error(message, e);
             throw new IllegalStateException(message, e);
         }
@@ -82,6 +97,23 @@ public class ProductionSchemaVersionGuard implements SmartInitializingSingleton 
         }
         log.info("[schema guard] DBのschemaはartifactの最新migration V{} と一致しています", result.expectedVersion());
         return result.expectedVersion();
+    }
+
+    /**
+     * 照合の結果だけを返す（log に出さず、起動を止める文も作らない）。移行用の image の事後の確認が、app の起動の時と同じ照合に使う。
+     * 読めない時は例外のまま（呼出し側が扱う）。
+     */
+    public List<String> problems() {
+        return evaluate(readMigrations()).problems();
+    }
+
+    /** DBの変更が途中の印があるか。読めない時（履歴表が無い・権限・MySQLでない試験のDB）は、今までどおり行の照合だけで決める。 */
+    private boolean changing() {
+        try (Connection connection = dataSource.getConnection()) {
+            return DatabaseChangeMark.applying(DatabaseChangeMark.read(connection, HISTORY_TABLE));
+        } catch (SQLException | RuntimeException unreadable) {
+            return false;
+        }
     }
 
     private List<Entry> readMigrations() {

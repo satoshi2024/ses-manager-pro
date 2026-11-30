@@ -7,6 +7,7 @@
 --   @record   合否を問わず記録する
 --   @distinct 同じ行の繰返しを1つとして比べる（更新のたびに増える記録）
 --   @mask     実測の値を出さない（行数だけを出す）
+--   @fix      不合格の時の直し方（企業の IT が自分で直せるものだけ）
 
 -- @title 変更の適用の記録に失敗が無い
 -- @scope always
@@ -318,6 +319,7 @@ SELECT COUNT(*) FROM m_menu m JOIN t_role_menu r ON r.menu_id = m.id WHERE m.men
 -- @title 作業用の procedure が残っていない
 -- @scope always
 -- @expect 0
+-- @fix 前の変更の途中で残った作業用の procedure なら、DB の管理者が、名前が __ses_ で始まる procedure を DROP PROCEDURE で消してから、verify を実行し直してください。それ以外の名前なら消さずに、証拠の行を製品の提供元へ送ってください
 SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE();
 
 -- @title trigger の件数がこの製品の件数と同じ

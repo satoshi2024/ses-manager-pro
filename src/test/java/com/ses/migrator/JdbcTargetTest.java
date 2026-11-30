@@ -45,6 +45,9 @@ class JdbcTargetTest {
             "?sslMode=VERIFY_IDENTITY#x", "?x=1#?sslMode=VERIFY_IDENTITY", "?sslMode=VERIFY_IDENTITY&sslMode=DISABLED",
             "?sslMode=VERIFY%5FIDENTITY", "?sslMode=VERIFY_IDENTITY&%61utoReconnect=true", "?sslMode=VERIFY_IDENTITY&",
             "?sslMode=VERIFY_IDENTITY& autoReconnect=true",
+            // driver は値を URL decode する（「+」は空白になる）。検査した値と driver が使う値を同じにするため使わせない
+            "?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/a+b.p12",
+            "?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/ca.p12&trustCertificateKeyStorePassword=a+b",
             // 許さない属性
             "?sslMode=VERIFY_IDENTITY&autoReconnect=true", "?sslMode=VERIFY_IDENTITY&allowMultiQueries=true",
             "?sslMode=VERIFY_IDENTITY&user=root", "?sslMode=VERIFY_IDENTITY&password=x", "?sslMode=VERIFY_IDENTITY&useSSL=false",
@@ -88,13 +91,18 @@ class JdbcTargetTest {
         assertThat(failure(GOOD, "other.example", "ses_manager_db").exit()).isEqualTo(MigratorExit.TARGET_MISMATCH);
         assertThat(failure(GOOD, HOST, "ses_manager_db2").exit()).isEqualTo(MigratorExit.TARGET_MISMATCH);
         assertThat(failure(GOOD, HOST, "SES_MANAGER_DB").exit()).isEqualTo(MigratorExit.TARGET_MISMATCH);
+        // port も比べる（省けば 3306）
+        assertThat(failure(GOOD, HOST + ":3307", "ses_manager_db").exit()).isEqualTo(MigratorExit.TARGET_MISMATCH);
+        assertThat(failure(GOOD.replace(":3306", ":3307"), HOST, "ses_manager_db").exit()).isEqualTo(MigratorExit.TARGET_MISMATCH);
+        assertThat(failure(GOOD.replace(":3306", ":3307"), HOST + ":3307", "ses_manager_db")).isNull();
+        assertThat(failure(GOOD.replace(":3306", ""), HOST + ":3306", "ses_manager_db")).isNull();
         // 期待の値が別の host の先頭や末尾に含まれるだけでは一致しない
         assertThat(failure("jdbc:mysql://" + HOST + ".evil.example/ses_manager_db?sslMode=VERIFY_IDENTITY", HOST, "ses_manager_db")
                 .exit()).isEqualTo(MigratorExit.TARGET_MISMATCH);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "host:3306", "user@host", "host/db", "a b", "-host", "host,other", "jdbc:mysql://host"})
+    @ValueSource(strings = {"", "host:", "host:x", "host:123456", "user@host", "host/db", "a b", "-host", "host,other", "jdbc:mysql://host"})
     void 期待のhostの形の誤りは終了code2で拒む(String expected) {
         assertThat(failure(GOOD, expected, "ses_manager_db").exit()).isEqualTo(MigratorExit.USAGE);
     }
@@ -110,6 +118,13 @@ class JdbcTargetTest {
         assertThat(failure).as(url).isNotNull();
         assertThat(failure.exit()).as(url).isEqualTo(exit);
         assertThat(failure.getMessage()).doesNotContain("secret-value", HOST, "a.example");
+    }
+
+    @Test
+    void hostの名前だけを比べる形に揃える() {
+        assertThat(JdbcTarget.hostName("DB.Example:3307")).isEqualTo("db.example");
+        assertThat(JdbcTarget.hostName("db.example")).isEqualTo("db.example");
+        assertThat(JdbcTarget.hostName("user@db.example")).isNull();
     }
 
     private static MigratorException failure(String url, String host, String schema) {

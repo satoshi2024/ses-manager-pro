@@ -43,3 +43,4 @@ FlywayDevProfileFreshInstallMySqlTest
 AdministratorContinuityGuardMySqlTest
 LifecycleDualConfirmationEvidenceTypeMySqlTest
 MigratorMySqlTest
+PasswordChangeLoginRaceMySqlTest

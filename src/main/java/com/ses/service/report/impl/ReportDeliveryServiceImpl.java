@@ -33,12 +33,14 @@ import com.ses.service.report.ReportDeliveryIssueService;
 import com.ses.service.report.ReportRecipientPreviewService;
 import com.ses.service.report.ReportSnapshotService;
 import com.ses.service.accounting.AccountingTimezoneResolver;
+import com.ses.service.security.PasswordReauthenticationService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import jakarta.servlet.http.HttpServletRequest;
 
 import java.nio.charset.StandardCharsets;
@@ -74,10 +76,11 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
     private final DocumentService documentService;
     private final DocumentMapper documentMapper;
     private final DocumentVersionMapper documentVersionMapper;
-    private final PasswordEncoder passwordEncoder;
+    private final PasswordReauthenticationService passwordReauthenticationService;
     private final ObjectMapper objectMapper;
     private final AccountingTimezoneResolver timezoneResolver;
     private final ReportReauthenticationGrant reauthenticationGrant;
+    private final PlatformTransactionManager transactionManager;
 
     @Override
     public ReportDeliveryResult deliverUser(Long runId, String requiredPreviewHash) {
@@ -168,21 +171,35 @@ public class ReportDeliveryServiceImpl implements ReportDeliveryService {
         }
     }
 
+    /**
+     * パスワードの照合と失敗の計数は transaction の外で行い（照合の間に DB の接続を持たない。review P2-1）、一致した後に短い
+     * transaction で再認証の記録と grant の発行（commit の後）を行う。照合の間に配布の状態が変わり得るため、更新は行を lock して
+     * 読み直した値に対して行う。
+     */
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void reauthenticate(Long deliveryId, String password, HttpServletRequest request) {
         String tenantId = requireTenant();
-        ReportDelivery delivery = findRequired(deliveryId, tenantId);
+        ReportDelivery target = findRequired(deliveryId, tenantId);
         Long userId = currentUserId();
-        if (!userId.equals(delivery.getRecipientUserId()) || password == null || password.isBlank()) {
+        if (!userId.equals(target.getRecipientUserId()) || password == null || password.isBlank()) {
             throw BusinessException.of(403, "error.managementReport.reauthenticationRequired");
         }
         SysUser user = sysUserMapper.selectByIdAndTenant(userId, tenantId);
         if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
             throw BusinessException.of(403, "error.managementReport.reauthenticationRequired");
         }
-        if (!passwordEncoder.matches(password, user.getPassword())) {
+        // 失敗はloginと同じ失敗回数・lockに数える（パスワードがloginに使える利用者だけ）。lock中は照合せず、誤りと同じ応答にする
+        if (!passwordReauthenticationService.verify(user, password)) {
             throw BusinessException.of(403, "error.managementReport.reauthenticationFailed");
+        }
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                recordReauthentication(deliveryId, tenantId, userId, request));
+    }
+
+    private void recordReauthentication(Long deliveryId, String tenantId, Long userId, HttpServletRequest request) {
+        ReportDelivery delivery = findRequiredForReplay(deliveryId, tenantId);
+        if (!userId.equals(delivery.getRecipientUserId())) {
+            throw BusinessException.of(403, "error.managementReport.reauthenticationRequired");
         }
         delivery.setReauthenticatedAt(now());
         updateDeliveryChecked(delivery);

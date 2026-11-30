@@ -8,12 +8,21 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 本番の起動時schema guard（{@link ProductionSchemaVersionGuard}）と、prodでの起動時migrate拒否
@@ -169,6 +178,46 @@ class ProductionSchemaVersionGuardTest {
         String latest = new ProductionSchemaVersionGuard(dataSource, List.of(BASE), false).verify();
 
         assertThat(latest).isEqualTo("1");
+    }
+
+    /**
+     * 移行用のimageのDBの変更が途中で終わった印があれば、履歴の行が一致していても起動しない（最初の変更の途中で強制終了すると、履歴の行は
+     * 変わらない）。全ての適用が終わった印・印の無いcomment・読めない時では止めない。
+     */
+    @Test
+    void 変更が途中の印があれば履歴が一致していても起動を止める() throws Exception {
+        DataSource dataSource = h2();
+        migrate(dataSource, BASE);
+        for (String comment : List.of("SES_MIGRATOR|upgrade|APPLYING|1|2|", "SES_MIGRATOR|fresh|APPLYING||1|元の注記", "SES_MIGRATOR|broken")) {
+            assertThatThrownBy(() -> new ProductionSchemaVersionGuard(commented(dataSource, comment), List.of(BASE), false).verify())
+                    .as(comment).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("DBの更新が途中で終わっているため起動を中止します").hasMessageContaining("移行用のimageの手順書")
+                    .hasMessageContaining("migrateも再実行しないで").hasMessageNotContaining("runbook");
+        }
+        for (String comment : new String[]{"SES_MIGRATOR|upgrade|APPLIED|1|1|", "運用の注記", ""}) {
+            assertThat(new ProductionSchemaVersionGuard(commented(dataSource, comment), List.of(BASE), false).verify()).as(comment).isEqualTo("1");
+        }
+        assertThat(new ProductionSchemaVersionGuard(commented(dataSource, null), List.of(BASE), false).verify()).as("読めない").isEqualTo("1");
+    }
+
+    /** 履歴表のcommentだけを差し替えたDataSource（H2にはMySQLの表のcommentの列が無い。nullは読めない）。 */
+    private static DataSource commented(DataSource real, String comment) throws Exception {
+        DataSource dataSource = mock(DataSource.class);
+        when(dataSource.getConnection()).thenAnswer(call -> {
+            Connection connection = mock(Connection.class, delegatesTo(real.getConnection()));
+            PreparedStatement statement = mock(PreparedStatement.class);
+            ResultSet row = mock(ResultSet.class);
+            if (comment == null) {
+                when(statement.executeQuery()).thenThrow(new SQLException("unreadable"));
+            } else {
+                when(statement.executeQuery()).thenReturn(row);
+            }
+            when(row.next()).thenReturn(true);
+            when(row.getString(1)).thenReturn(comment);
+            doReturn(statement).when(connection).prepareStatement(contains("table_comment"));
+            return connection;
+        });
+        return dataSource;
     }
 
     @Test

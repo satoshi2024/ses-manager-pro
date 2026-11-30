@@ -11,20 +11,29 @@ import java.util.List;
 import java.util.Properties;
 
 /**
- * 検査と確認に使う読取り専用の接続。Flyway の接続（変更を行う）は {@link FlywayJob} が別に開く。
- * {@code setReadOnly(true)} は server の session を読取り専用にする（検査が誤って書いても server が拒む）。
+ * 検査と確認に使う接続。読取り専用で開く（{@code setReadOnly(true)} は server の session を読取り専用にし、検査が誤って書いても server が
+ * 拒む）。例外は作業の印と lock の接続（{@link #openForMark}）だけ。変更を行う接続は Flyway（{@link FlywayJob}）が別に開く。
  */
 final class MigratorConnections {
 
     private static final String DRIVER = "com.mysql.cj.jdbc.Driver";
     private static final int CONNECT_TIMEOUT_MILLIS = 10_000;
-    private static final int QUERY_TIMEOUT_SECONDS = 60;
+    private static final int QUERY_TIMEOUT_SECONDS = 90;
 
     private MigratorConnections() {
     }
 
     /** 読取り専用で接続する。失敗は {@link MigratorExit#CONNECTION_FAILED}。 */
     static Connection openReadOnly(JdbcTarget target, String user, String password) throws MigratorException {
+        return open(target, user, password, true);
+    }
+
+    /** 作業の印（{@link MigrationMark}）を消す・変更の間の lock を持つための接続。待合いで止まり続けないように上限を付ける。 */
+    static Connection openForMark(JdbcTarget target, String user, String password) throws MigratorException {
+        return open(target, user, password, false);
+    }
+
+    private static Connection open(JdbcTarget target, String user, String password, boolean readOnly) throws MigratorException {
         Properties properties = new Properties();
         properties.setProperty("user", user);
         properties.setProperty("password", password);
@@ -33,7 +42,13 @@ final class MigratorConnections {
         try {
             Class.forName(DRIVER);
             connection = DriverManager.getConnection(target.url(), properties);
-            connection.setReadOnly(true);
+            if (readOnly) {
+                connection.setReadOnly(true);
+            } else {
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute("SET SESSION lock_wait_timeout = 30, SESSION wait_timeout = " + FlywayJob.SESSION_WAIT_TIMEOUT_SECONDS);
+                }
+            }
             return connection;
         } catch (SQLException failure) {
             closeQuietly(connection);

@@ -7,10 +7,13 @@ import org.flywaydb.core.api.FlywayException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 
@@ -111,6 +114,20 @@ final class AdminInitialPassword {
         new SecureRandom().nextBytes(random);
         return new AdminInitialPassword(encode(Base64.getUrlEncoder().withoutPadding().encodeToString(random), redactor),
                 "渡していない（初期管理者は設定済みで、この更新では変えない）");
+    }
+
+    /**
+     * 初期管理者の password の列の指紋（SHA-256）。password を渡さない更新の前後で比べ、更新が初期管理者を変えていないことを確かめる。
+     * 値も指紋も出力しない。
+     */
+    static String fingerprint(Connection connection) throws SQLException {
+        String stored = MigratorConnections.scalar(connection, "SELECT password FROM sys_user WHERE username = 'admin'");
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(String.valueOf(stored).getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256");
+        }
     }
 
     /** 使えない理由（使えるなら {@code null}）。 */
