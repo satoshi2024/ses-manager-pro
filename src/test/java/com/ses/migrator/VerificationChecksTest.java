@@ -142,6 +142,10 @@ class VerificationChecksTest {
         assertThat(distinct.matches(List.of(List.of("a"), List.of("a"), List.of("b")), Map.of())).isTrue();
         assertThat(distinct.matches(List.of(List.of("a"), List.of("c")), Map.of())).isFalse();
 
+        assertThat(item("-- @expect a\n-- @fix 直し方 です").fix()).isEqualTo("直し方 です");
+        assertThat(item("-- @expect a").fix()).isNull();
+        assertThat(VerificationChecks.load(VerificationChecks.RESOURCE)).filteredOn(check -> check.title().equals("作業用の procedure が残っていない"))
+                .singleElement().satisfies(check -> assertThat(check.fix()).contains("__ses_").contains("DROP PROCEDURE"));
         Item masked = item("-- @expect a\n-- @mask");
         assertThat(masked.observed(List.of(List.of("secret-value")))).isEqualTo("1 行（値は出力しない）");
         assertThat(rows.observed(List.of(List.of("a", "1"), Arrays.asList("b", null)))).isEqualTo("a | 1 / b | NULL");

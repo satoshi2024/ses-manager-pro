@@ -25,7 +25,7 @@ final class VerificationChecks {
 
     /** 1つの確認。 */
     record Item(String title, boolean freshOnly, List<String> expected, boolean recordOnly, boolean distinct, boolean masked,
-                String sql) {
+                String fix, String sql) {
 
         Item {
             expected = List.copyOf(expected);
@@ -136,7 +136,7 @@ final class VerificationChecks {
             if (item.recordOnly()) {
                 evidence.observe(group, item.title(), item.observed(actual));
             } else {
-                evidence.check(group, item.title(), item.matches(actual, values), item.observed(actual));
+                evidence.check(group, item.title(), item.matches(actual, values), item.observed(actual), item.fix());
             }
         }
     }
@@ -174,6 +174,7 @@ final class VerificationChecks {
         private final List<String> expected = new ArrayList<>();
         private final StringBuilder sql = new StringBuilder();
         private String scope;
+        private String fix;
         private boolean recordOnly;
         private boolean distinct;
         private boolean masked;
@@ -196,6 +197,10 @@ final class VerificationChecks {
                 case "record" -> recordOnly = true;
                 case "distinct" -> distinct = true;
                 case "mask" -> masked = true;
+                case "fix" -> {
+                    require(fix == null && !value.isEmpty(), "@fix: " + title);
+                    fix = value;
+                }
                 default -> require(false, "知らない指定 @" + name + ": " + title);
             }
         }
@@ -205,7 +210,7 @@ final class VerificationChecks {
             require(recordOnly == expected.isEmpty(), "@expect と @record はどちらか一方だけ: " + title);
             String statement = sql.substring(0, sql.length() - 1);
             require(statement.strip().startsWith("SELECT ") && !statement.contains(";"), "SELECT の文1つだけ: " + title);
-            return new Item(title, scope.equals("fresh"), expected, recordOnly, distinct, masked, statement);
+            return new Item(title, scope.equals("fresh"), expected, recordOnly, distinct, masked, fix, statement);
         }
     }
 }
