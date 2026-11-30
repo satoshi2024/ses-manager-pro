@@ -737,7 +737,7 @@ class MigratorMySqlTest {
         // 別の task が初回の作成を実行中（印があり、lock を持っている）。途中の状態を見て、その schema の削除を案内しない
         around(MYSQL, "CREATE TABLE ses_connect.flyway_schema_history (installed_rank INT PRIMARY KEY, version VARCHAR(50), description VARCHAR(200), "
                 + "type VARCHAR(20), script VARCHAR(1000), checksum INT, installed_by VARCHAR(100), installed_on TIMESTAMP, execution_time INT, "
-                + "success BOOL) COMMENT = 'SES_MIGRATOR|fresh|APPLYING||'", "DROP TABLE ses_connect.flyway_schema_history", () -> {
+                + "success BOOL) COMMENT = 'SES_MIGRATOR|fresh|APPLYING||1|'", "DROP TABLE ses_connect.flyway_schema_history", () -> {
                     try (Connection holder = connect(MYSQL); Statement statement = holder.createStatement()) {
                         statement.execute("SELECT GET_LOCK('ses_backup_ddl_freeze', 0)");
                         for (String command : List.of("migrate", "verify")) {
