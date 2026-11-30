@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.Select;
 import java.util.List;
 
 /**
- * 承認で変える設定（V203）。値を未設定へ戻す更新は {@code UpdateWrapper.set(col, null)} で列を名指しする。
+ * 管理者が画面で変える設定（V203・V204）。値を未設定へ戻す更新は {@code UpdateWrapper.set(col, null)} で列を名指しする。
  */
 @Mapper
 public interface FeatureEnablementSettingMapper extends BaseMapper<FeatureEnablementSetting> {

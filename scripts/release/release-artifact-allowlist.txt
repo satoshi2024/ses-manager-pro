@@ -11,7 +11,7 @@ dev-only 1 BOOT-INF/classes/com/ses/service/impl/BpCompanyServiceImpl.class
 dev-only 1 BOOT-INF/classes/com/ses/service/pwa/PwaUserContextService.class
 
 # 設定の注釈
-kiro 8 BOOT-INF/classes/application.yml
+kiro 6 BOOT-INF/classes/application.yml
 kiro 4 BOOT-INF/classes/application-prod.yml
 # 起動を拒む文言（手順書の場所）
 kiro 1 BOOT-INF/classes/com/ses/config/ProductionSchemaVersionGuard$Result.class

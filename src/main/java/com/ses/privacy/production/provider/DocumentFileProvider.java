@@ -54,7 +54,7 @@ public class DocumentFileProvider implements ProductionPrivacyProvider {
 
     /**
      * 文書種別ごとの宣言（plan §3.4.1 D1 の表と一致させる。種別を足す batch はここへ足す）。
-     * 交付区分 {@code MIXED_THIRD_PARTY} の種別は D-06 の規則があっても自動 package に入らない。
+     * 交付区分 {@code MIXED_THIRD_PARTY} の種別は第三者の情報の規則があっても自動 package に入らない。
      */
     public static final Map<String, DocumentTypeRule> DOCUMENT_TYPE_RULES = Map.ofEntries(
             mixed("CONTRACT", "CONTRACT → t_contract.engineer_id"),

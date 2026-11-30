@@ -477,6 +477,10 @@ try {
     $td = New-Initial; Set-Env (App $td) 'PRIVACY_DSAR_DUE_DAYS' '30'; $td }
   Case 'PRIVACY_DSAR_PACKAGE_MAX_AGE in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_DSAR_PACKAGE_MAX_AGE' 'P7D'; $td }
+  Case 'PRIVACY_DSAR_IDENTITY_RULE_REF in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_DSAR_IDENTITY_RULE_REF' 'SOP-1'; $td }
+  Case 'PRIVACY_DSAR_IDENTITY_RULE_REF in secrets' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+    $td = New-Steady 'true'; Add-Secret (App $td) 'PRIVACY_DSAR_IDENTITY_RULE_REF'; $td }
   Case 'INTEGRATION_HUB_INBOUND_DECISION_ID in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_INBOUND_DECISION_ID' 'DG-05-IN-20261201-01'; $td }
   Case 'INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {

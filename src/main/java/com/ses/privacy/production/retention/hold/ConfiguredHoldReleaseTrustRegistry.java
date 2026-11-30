@@ -6,9 +6,9 @@ import com.ses.privacy.foundation.HoldReleaseTrustRegistry;
 import java.util.Map;
 
 /**
- * hold 解除 authority の trust anchor registry（NF07-REL）。第1期は空で構成する（D-03 の署名前は anchor を登録しない）。
+ * hold 解除 authority の trust anchor registry（NF07-REL）。第1期は空で構成する（trust 文書を設定するまで anchor は無い）。
  *
- * <p>空の間は解除の入口が開かず（404）、verifier も {@code TRUST_ANCHOR_UNKNOWN} で拒否する。D-03 の方式（設定・KMS / HSM）の
+ * <p>空の間は解除の入口が開かず（404）、verifier も {@code TRUST_ANCHOR_UNKNOWN} で拒否する。trust の方式（設定・KMS / HSM）の
  * adapter は {@code PrivacyTrustSource#holdReleaseAnchors} から本 class（または同じ検査をする実装）を返す
  * （{@code holdReleaseAnchors()} は検証・開放の判定のたびに呼ばれるため、呼出しごとに現在の anchor から作って返してよい）。
  * 構築時に map の key が

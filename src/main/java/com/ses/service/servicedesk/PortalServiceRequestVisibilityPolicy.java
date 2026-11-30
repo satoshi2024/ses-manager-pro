@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.config.feature.FeatureSwitchProperties;
 import com.ses.entity.ServiceRequest;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
+import com.ses.featureenablement.service.FeatureEnablementSettingRules;
 import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -34,10 +35,10 @@ import java.util.Optional;
  *
  * <p>公開開始時刻の源（feature-enablement-console design §8.4、FE-RQ-010。FE-B03）:
  * <ul>
- *   <li>DB の源（prod）: 承認で変える設定（{@code t_feature_enablement_setting} の
- *       {@value FeatureEnablementCatalog#SETTING_NF02_VISIBLE_SINCE}。申請と別の管理者の承認で変える）を、判定のたびに snapshot から
- *       読む（構築時に固定しない。承認の後の次の判定から新しい範囲になる）。解釈の結果は値の文字列を key に1件だけ cache する。DB の値を
- *       解釈できなければ portal 起票だけ（fail-closed。値は申請の時に検査するため通常は起きない）で、WARN を値ごとに1回出す。</li>
+ *   <li>DB の源（prod）: 管理者が画面「機能の開放」で変える設定（{@code t_feature_enablement_setting} の
+ *       {@value FeatureEnablementCatalog#SETTING_NF02_VISIBLE_SINCE}）を、判定のたびに snapshot から読む（構築時に固定しない。変えた後の
+ *       次の判定から新しい範囲になる）。解釈の結果は値の文字列を key に1件だけ cache する。DB の値を解釈できなければ portal 起票だけ
+ *       （fail-closed。値は変える時に検査するため通常は起きない。年の範囲外も同じ）で、WARN を値ごとに1回出す。</li>
  *   <li>property の源（dev・test）: 従来どおり構築時に解釈し、不正な値は起動時に失敗させる（公開範囲を推測しない）。</li>
  * </ul>
  */
@@ -139,7 +140,7 @@ public class PortalServiceRequestVisibilityPolicy {
     /** ログ用の説明。 */
     public String describe() {
         if (source != null) {
-            return "portal起票、または承認で変える公開範囲（" + FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE
+            return "portal起票、または画面「機能の開放」で変える公開範囲（" + FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE
                     + "。判定のたびに読む）以降に作成された問い合わせ";
         }
         return fixedVisibleSince == null
@@ -178,10 +179,10 @@ public class PortalServiceRequestVisibilityPolicy {
         }
         OffsetDateTime value = null;
         if (StringUtils.hasText(raw)) {
-            try {
-                value = OffsetDateTime.parse(raw.trim());
-            } catch (DateTimeParseException invalid) {
-                log.warn("[顧客ポータル問い合わせ] 承認で変える公開範囲を解釈できないため portal 起票の問い合わせだけを出します"
+            // 変更の規則と同じ読取り（年の範囲外も読めない値として扱い、DB が扱えない日時を照会へ渡さない）
+            value = FeatureEnablementSettingRules.parse(raw.trim());
+            if (value == null) {
+                log.warn("[顧客ポータル問い合わせ] 画面で設定した公開範囲を解釈できないため portal 起票の問い合わせだけを出します"
                         + "（fail-closed）: setting={}", FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE);
             }
         }

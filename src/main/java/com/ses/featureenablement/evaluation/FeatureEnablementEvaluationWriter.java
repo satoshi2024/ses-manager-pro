@@ -118,7 +118,10 @@ public class FeatureEnablementEvaluationWriter {
         return expired;
     }
 
-    /** 未決の申請を全て {@code CANCELLED} にする（総スイッチが閉じた時）。 */
+    /**
+     * 未決の申請を全て {@code CANCELLED} にする（総スイッチが閉じた時）。申請を作るのは署名の延長だけ（開く操作と設定の変更は申請を
+     * 使わない）だが、旧い版で作られて残った申請も終えるため種類を絞らない。署名の基盤と一緒に消す。
+     */
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public int cancelAllPending(String reasonCode, boolean startup) {
         FeatureEnablementWriteSupport.WriteContext context = write.begin(actor(startup));

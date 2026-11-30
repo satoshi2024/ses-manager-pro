@@ -1,9 +1,9 @@
 package com.ses.featureenablement.nf05;
 
 import com.ses.config.feature.Feature;
-import com.ses.config.integrationhub.IntegrationHubApprovals;
 import com.ses.config.integrationhub.IntegrationHubEnablementDecision;
 import com.ses.config.integrationhub.IntegrationHubExternalApiProperties;
+import com.ses.config.integrationhub.IntegrationHubStoredFingerprints;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.featureenablement.state.FeatureEnablementOverlay;
 import com.ses.service.security.LegalEntityReadinessService;
@@ -32,7 +32,8 @@ import java.util.List;
  *   <li>法人の未解決（{@code LegalEntityReadinessStartupValidator} の NF05 の部分を移した。port を開く前。review P3-5）: 起動時の値で
  *       開いた方向があり、未解決の行があれば例外にせず開いている方向を {@code AUTO_CLOSED(LEGAL_ENTITY_UNRESOLVED)} にする。判定できない
  *       時は状態を変えず、この instance の評価できない状態で閉じる（定期の評価が判定し直す）。</li>
- *   <li>起動の後に分かった安全網（{@code validateBoundaries} が閉じた方向）は {@code AUTO_CLOSED(<違反の code>)}。</li>
+ *   <li>起動の後に分かった安全網（{@code validateBoundaries} が閉じた方向）は {@code AUTO_CLOSED(<違反の code>)}。評価できない違反
+ *       （truststore の file の一時の失敗）だけなら、起動の前の読取りと同じく状態を変えず {@code BOOT_UNVERIFIABLE}（ENT-FE-C2b）。</li>
  *   <li>{@code RESTART_APPLIED} を書けなければ自動閉鎖の書込み待ち（{@code NF05_RESTART_NOT_APPLIED}。review rb-fe-d P3-2）。</li>
  * </ul>
  * 読んだ後に別の instance が変えた行は上書きしない（版の比較）。書けなければ自動閉鎖の書込み待ち（sticky）で閉じ、定期の評価が再試行する
@@ -123,9 +124,9 @@ public class IntegrationHubBootDecisionRecorder implements SmartLifecycle {
 
     private String apply(Feature feature) {
         String direction = feature == Feature.NF05_INBOUND ? "inbound" : "outbound";
-        String result = environment.getProperty(IntegrationHubApprovals.BOOT_PREFIX + direction + ".result");
-        String readState = environment.getProperty(IntegrationHubApprovals.BOOT_PREFIX + direction + ".state", "NONE");
-        int readVersion = parseVersion(environment.getProperty(IntegrationHubApprovals.BOOT_PREFIX + direction + ".version"));
+        String result = environment.getProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + direction + ".result");
+        String readState = environment.getProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + direction + ".state", "NONE");
+        int readVersion = parseVersion(environment.getProperty(IntegrationHubStoredFingerprints.BOOT_PREFIX + direction + ".version"));
         if (result == null) {
             return "NOT_READ";
         }
@@ -138,6 +139,13 @@ public class IntegrationHubBootDecisionRecorder implements SmartLifecycle {
                 if (!runtimeSwitch.bootOpen(feature)) {
                     // 起動の境界の検査の安全網が閉じた（boot resolver と同じ関数のため通常は起きない）
                     String code = integrationHub.bootClosureCode(feature == Feature.NF05_INBOUND);
+                    java.util.Optional<String> unverifiable = IntegrationHubEnablementDecision.unverifiableViolation(code);
+                    if (unverifiable.isPresent()) {
+                        // 起動の前の読取りと同じ扱い: 評価できない（truststore の file の一時の失敗）だけなら状態を変えず、この起動だけ
+                        // 閉じる（次の起動で判定し直す。ENT-FE-C2b の P3-10）
+                        writer.recordBootUnverifiable(feature, unverifiable.get());
+                        return "OPENED->UNVERIFIABLE:" + unverifiable.get();
+                    }
                     return "OPENED->" + close(feature, readState, -1, code == null ? "nf05.boot.safetyNet" : code);
                 }
                 if ("OPEN_PENDING_RESTART".equals(readState)) {
@@ -167,7 +175,7 @@ public class IntegrationHubBootDecisionRecorder implements SmartLifecycle {
     /**
      * {@code OPEN_PENDING_RESTART} を {@code OPEN} にする。書けなければ自動閉鎖の書込み待ち（{@value #RESTART_NOT_APPLIED}）にし、定期の
      * 評価が理由を付けて {@code AUTO_CLOSED} を書き、閉鎖の hook が barrier を OFF に書き直す（この起動で barrier を QUARANTINING・ON に
-     * 進めたまま行が再起動待ちで残ると、次の起動が OFF の記録を満たせず再承認が要るため、理由の分かる閉鎖にする。review rb-fe-d P3-2）。
+     * 進めたまま行が再起動待ちで残ると、次の起動が OFF の記録を満たせず管理者の開き直しが要るため、理由の分かる閉鎖にする。review rb-fe-d P3-2）。
      */
     private String applyRestart(Feature feature, int readVersion) {
         try {

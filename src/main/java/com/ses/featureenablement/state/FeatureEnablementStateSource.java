@@ -14,7 +14,7 @@ public interface FeatureEnablementStateSource {
     /** 開放状態・総スイッチ・有効期限・一時の閉鎖だけで見た開閉。 */
     boolean isOpen(Feature feature);
 
-    /** 承認で変える設定の値（例: {@code nf02-customer-portal.visible-since}）。未設定は空。 */
+    /** 画面で変える設定の値（例: {@code nf02-customer-portal.visible-since}）。未設定は空。 */
     Optional<String> setting(String key);
 
     /** 世代（property の源は 0 固定）。 */

@@ -1,9 +1,12 @@
 package com.ses.featureenablement.evaluation;
 
-import com.ses.common.exception.BusinessException;
+import com.ses.featureenablement.condition.FeatureConditionCheck;
+import com.ses.featureenablement.service.FeatureSignOffExtensionService;
+import com.ses.featureenablement.service.FeatureEnablementOpenResult;
+import com.ses.featureenablement.service.FeatureEnablementOpenPreviewService;
+import com.ses.featureenablement.FeatureEnablementOpening;
 import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitches;
-import com.ses.entity.FeatureEnablementRequest;
 import com.ses.featureenablement.FeatureEnablementH2Fixture;
 import com.ses.featureenablement.FeatureEnablementTestConfiguration;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
@@ -14,7 +17,6 @@ import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.condition.WorkCalendarConditionEvaluator;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.featureenablement.service.FeatureEnablementActor;
-import com.ses.featureenablement.service.FeatureEnablementApprovalResult;
 import com.ses.featureenablement.service.FeatureEnablementNotifier;
 import com.ses.featureenablement.service.FeatureEnablementService;
 import com.ses.featureenablement.state.FeatureEnablementOverlay;
@@ -34,7 +36,6 @@ import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
@@ -46,8 +47,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * FE-A11（feature-enablement-console design §7.4・§8.1・D-9・J-16）: NF02 の全社共通カレンダーは開放の時だけの条件。暦が無ければ NF02 の
- * 申請・承認は条件の不成立（409・申請は未決のまま）で、開いた後に暦が切れても NF02 と子は開いたまま。暦の有効期間の終わりの 30 日前
+ * FE-A11（feature-enablement-console design §7.4・§8.1・D-9・J-16）: NF02 の全社共通カレンダーは開放の時だけの条件。暦が無ければ NF02 を開く操作は
+ * 条件の不成立で、開いた後に暦が切れても NF02 と子は開いたまま。暦の有効期間の終わりの 30 日前
  * から毎日、監査 {@code FEATURE_OPEN_CONDITION_EXPIRING}・管理者への通知を出し、切れた後も毎日 {@code FEATURE_OPEN_CONDITION_LOST} を
  * 出す。本物の評価器（{@code WorkCalendarConditionEvaluator}）を使い、暦の表は試験の transaction の中で空にしてから入れる。
  * 暦が無い間の SLA の計算（WARN {@code missing_calendar}・土日だけを休日）は {@code ServiceSlaCalculatorTest} が変わらず確かめる。
@@ -58,11 +59,10 @@ import static org.mockito.Mockito.when;
 @Transactional
 class FeatureEnablementNf02CalendarH2Test {
 
-    private static final LocalDate SIGNED = LocalDate.of(2026, 11, 1);
-    private static final LocalDate EXPIRES = LocalDate.of(2027, 10, 1);
-
     @Autowired
     private FeatureEnablementService service;
+    @Autowired
+    private FeatureEnablementOpenPreviewService previews;
     @Autowired
     private FeatureEnablementEvaluationService evaluation;
     @Autowired
@@ -84,6 +84,8 @@ class FeatureEnablementNf02CalendarH2Test {
     @Autowired
     private FeatureEnablementNotifier notifier;
     @Autowired
+    private FeatureSignOffExtensionService extensions;
+    @Autowired
     private List<FeatureConditionEvaluator> evaluators;
 
     private FeatureEnablementH2Fixture fixture;
@@ -98,8 +100,6 @@ class FeatureEnablementNf02CalendarH2Test {
         approver = fixture.admin();
         jdbc.update("DELETE FROM m_work_calendar_day");
         jdbc.update("DELETE FROM m_work_calendar");
-        fixture.confirmedSignOffs(Feature.NF02, SIGNED, EXPIRES);
-        fixture.confirmedSignOffs(Feature.NF02_CUSTOMER_PORTAL, SIGNED, EXPIRES);
     }
 
     @AfterTransaction
@@ -113,22 +113,20 @@ class FeatureEnablementNf02CalendarH2Test {
     }
 
     @Test
-    void 暦が無ければNF02の申請と承認は条件の不成立で申請は未決のまま() {
-        BusinessException refused = catchThrowableOfType(() -> service.requestOpen(Feature.NF02, null, requester),
-                BusinessException.class);
-        assertThat(refused.getCode()).isEqualTo(409);
-        assertThat(refused.getMessageKey()).isEqualTo("error.featureEnablement.conditionsUnsatisfied");
-        assertThat(String.valueOf(refused.getArgs()[0])).contains(FeatureEnablementCatalog.CODE_NF02_CALENDAR);
+    void 暦が無ければNF02は条件の不成立で開かず確かめた後に暦が無効になれば内容の変化で開かない() {
+        FeatureEnablementOpenResult refused = FeatureEnablementOpening.attempt(previews, service, Feature.NF02, requester);
+        assertThat(refused.outcome()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONDITIONS_UNSATISFIED);
+        assertThat(refused.failing()).extracting(FeatureConditionCheck::code)
+                .containsExactly(FeatureEnablementCatalog.CODE_NF02_CALENDAR);
 
         long calendarId = calendar("2026-04-01", "2027-03-31");
-        FeatureEnablementRequest request = service.requestOpen(Feature.NF02, null, requester);
+        com.ses.featureenablement.service.FeatureEnablementOpenCommand command =
+                FeatureEnablementOpening.command(previews.preview(Feature.NF02, requester));
         jdbc.update("UPDATE m_work_calendar SET status = '無効' WHERE id = ?", calendarId);
 
-        FeatureEnablementApprovalResult result = service.approve(request.getId(), 0, null, approver);
+        FeatureEnablementOpenResult changed = service.open(Feature.NF02, command, requester);
 
-        assertThat(result.outcome()).isEqualTo(FeatureEnablementApprovalResult.Outcome.CONDITIONS_UNSATISFIED);
-        assertThat(result.codes()).contains(FeatureEnablementCatalog.CODE_NF02_CALENDAR);
-        assertThat(fixture.requestStatus(request.getId())).isEqualTo("PENDING");
+        assertThat(changed.outcome()).isEqualTo(FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED);
         assertThat(fixture.state(Feature.NF02)).isEqualTo("CLOSED");
     }
 
@@ -153,7 +151,7 @@ class FeatureEnablementNf02CalendarH2Test {
         assertThat(fixture.countAudit("FEATURE_OPEN_CONDITION_LOST")).as("切れた後も毎日1回").isEqualTo(2);
         FeatureEnablementH2Fixture.runAfterCommit();
         assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.recipients().contains(requester.userId())
-                        && "NF02".equals(notice.args()[0])).extracting(FeatureEnablementNotifier.Notice::eventKey)
+                        && Feature.NF02 == notice.args()[0]).extracting(FeatureEnablementNotifier.Notice::eventKey)
                 .contains("openConditionLost");
     }
 
@@ -171,7 +169,7 @@ class FeatureEnablementNf02CalendarH2Test {
         assertThat(fixture.countAudit("FEATURE_OPEN_CONDITION_LOST")).isZero();
         FeatureEnablementH2Fixture.runAfterCommit();
         assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.recipients().contains(approver.userId())
-                        && "NF02".equals(notice.args()[0])).extracting(FeatureEnablementNotifier.Notice::eventKey)
+                        && Feature.NF02 == notice.args()[0]).extracting(FeatureEnablementNotifier.Notice::eventKey)
                 .contains("openConditionExpiring");
     }
 
@@ -207,7 +205,7 @@ class FeatureEnablementNf02CalendarH2Test {
         assertThat(fixture.countAudit("FEATURE_OPEN_CONDITION_EXPIRING")).isZero();
         FeatureEnablementH2Fixture.runAfterCommit();
         assertThat(FeatureEnablementH2Fixture.notices()).filteredOn(notice -> notice.recipients().contains(requester.userId())
-                        && "NF02".equals(notice.args()[0])).extracting(FeatureEnablementNotifier.Notice::eventKey)
+                        && Feature.NF02 == notice.args()[0]).extracting(FeatureEnablementNotifier.Notice::eventKey)
                 .contains("openConditionUnverifiable").doesNotContain("openConditionLost");
     }
 
@@ -222,13 +220,12 @@ class FeatureEnablementNf02CalendarH2Test {
         ObjectProvider<FeatureEnablementDayStartHook> hooks = mock(ObjectProvider.class);
         when(hooks.orderedStream()).thenAnswer(invocation -> Stream.empty());
         return new FeatureEnablementEvaluationService(properties, holder, new FeatureConditionRegistry(catalog, all),
-                catalog, new FeatureEnablementOverlay(), service, writer, notifier, config, hooks,
+                catalog, new FeatureEnablementOverlay(), service, extensions, writer, notifier, config, hooks,
                 FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT), clock);
     }
 
     private void open(Feature feature) {
-        FeatureEnablementRequest request = service.requestOpen(feature, null, requester);
-        assertThat(service.approve(request.getId(), 0, null, approver).approved()).isTrue();
+        FeatureEnablementOpening.open(previews, service, feature, requester);
         FeatureEnablementH2Fixture.runAfterCommit();
         holder.reload();
     }

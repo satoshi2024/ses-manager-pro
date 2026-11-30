@@ -3,13 +3,11 @@ package com.ses.importcenter.metadata;
 import com.ses.config.feature.FeatureSwitchProperties;
 import com.ses.config.feature.FeatureSwitches;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
+import com.ses.featureenablement.state.FeatureEnablementTenant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
 
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -20,62 +18,51 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * Q-5・FE-B02（feature-enablement-console design §8.3、requirements §7）: prod の起動時の admission 承認の確認は、NF-06 の ON・OFF と
- * 承認の値の不足（構造的な不足・時間要因）に関係なく起動を止めない（NF-06 を閉じるのは {@code ImportCenterEnablementConditions}）。
- * 承認の値は源（{@link ImportAdmissionApprovalSource}）から読む。
+ * Q-5・FE-B02（feature-enablement-console design §8.3、requirements §7）: prod の起動時の取込元の許可の名単の確認は、NF-06 の ON・OFF と
+ * 名単の不足に関係なく起動を止めない（NF-06 を閉じるのは {@code ImportCenterEnablementConditions}）。名単は源
+ * （{@link ImportAdmissionSettingSource}）から読む（ENT-FE-C2）。
  */
 class ImportAdmissionStartupValidatorTest {
-    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-14T03:00:00Z"), ZoneOffset.UTC);
-
     @Test
     void prod_profileでだけ登録される() {
         assertArrayEquals(new String[]{"prod"}, ImportAdmissionStartupValidator.class.getAnnotation(Profile.class).value());
     }
 
     @Test
-    void NF06のONとOFFのどちらでも承認の値の不足で起動を止めない() {
-        ImportAdmissionApprovalProperties partial = new ImportAdmissionApprovalProperties();
-        partial.setDecisionId("DO-NF06-2026-001");
-        ImportAdmissionApprovalProperties tampered = approved();
-        tampered.setSourceCodes(List.of("legacy-crm", "secret-extra-source"));
-        ImportAdmissionApprovalProperties expired = new ImportAdmissionApprovalProperties();
-        expired.setDecisionId("DO-NF06-2025-009");
-        expired.setTenantId("tenant-a");
-        expired.setSignedOn("2025-11-01");
-        expired.setExpiresOn("2026-11-01");
-        expired.setSourceCodes(List.of("legacy-crm"));
-        expired.setApprovalDigest(ImportAdmissionApproval.computeDigest(expired));
+    void NF06のONとOFFのどちらでも名単の不足で起動を止めない() {
         for (boolean enabled : new boolean[]{true, false}) {
-            for (ImportAdmissionApprovalProperties properties : List.of(new ImportAdmissionApprovalProperties(), partial,
-                    tampered, expired, approved())) {
-                assertDoesNotThrow(() -> validator(properties, enabled).validate(), "nf06=" + enabled);
+            for (List<String> codes : List.of(List.<String>of(), List.of("9broken"), List.of("legacy-crm"),
+                    java.util.stream.IntStream.rangeClosed(1, 51).mapToObj(i -> "src" + i).toList())) {
+                assertDoesNotThrow(() -> validator(codes, enabled).validate(), "nf06=" + enabled);
             }
         }
     }
 
     @Test
-    void 承認の値は源から毎回読む() {
+    void 名単は源から読む() {
         AtomicInteger reads = new AtomicInteger();
-        ImportAdmissionApprovalSource counting = new ImportAdmissionApprovalSource() {
+        ImportAdmissionSettingSource counting = new ImportAdmissionSettingSource() {
             @Override
-            public ImportAdmissionApprovalProperties current() {
+            public ImportAdmissionPolicy.Evaluation current() {
                 reads.incrementAndGet();
-                return approved();
+                return ImportAdmissionPolicy.evaluate("default", List.of("legacy-crm"));
             }
 
             @Override
-            public ImportAdmissionApprovalProperties fromSnapshot(FeatureEnablementSnapshot snapshot) {
-                return approved();
+            public ImportAdmissionPolicy.Evaluation fromSnapshot(FeatureEnablementSnapshot snapshot) {
+                return current();
             }
         };
-        ImportAdmissionStartupValidator validator = new ImportAdmissionStartupValidator(counting, provider(true), CLOCK);
+        ImportAdmissionStartupValidator validator = new ImportAdmissionStartupValidator(counting, provider(true));
         assertDoesNotThrow(validator::validate);
         assertEquals(1, reads.get());
     }
 
-    private static ImportAdmissionStartupValidator validator(ImportAdmissionApprovalProperties properties,
-                                                             boolean nf06Enabled) {
-        return new ImportAdmissionStartupValidator(properties, provider(nf06Enabled), CLOCK);
+    private static ImportAdmissionStartupValidator validator(List<String> codes, boolean nf06Enabled) {
+        ImportAdmissionProperties properties = new ImportAdmissionProperties();
+        properties.setSourceCodes(codes);
+        return new ImportAdmissionStartupValidator(new ImportAdmissionSettingSource.Property(properties,
+                FeatureEnablementTenant.fixed("default")), provider(nf06Enabled));
     }
 
     private static ObjectProvider<FeatureSwitches> provider(boolean nf06Enabled) {
@@ -85,16 +72,5 @@ class ImportAdmissionStartupValidatorTest {
         ObjectProvider<FeatureSwitches> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(new FeatureSwitches(switches));
         return provider;
-    }
-
-    private static ImportAdmissionApprovalProperties approved() {
-        ImportAdmissionApprovalProperties properties = new ImportAdmissionApprovalProperties();
-        properties.setDecisionId("DO-NF06-2026-001");
-        properties.setTenantId("tenant-a");
-        properties.setSignedOn("2026-11-01");
-        properties.setExpiresOn("2026-12-31");
-        properties.setSourceCodes(List.of("legacy-crm"));
-        properties.setApprovalDigest(ImportAdmissionApproval.computeDigest(properties));
-        return properties;
     }
 }

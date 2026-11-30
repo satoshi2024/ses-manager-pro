@@ -30,9 +30,9 @@ import java.util.function.BooleanSupplier;
  * <ul>
  *   <li>prod: foundation の {@link ProductionPrivacyComponents} が生成する production の読み取り専用照会。
  *       catalog・source は application DB の F1 表（{@code m_pii_data_element}・{@code m_retention_policy}）、
- *       trust anchor と失効状態は照会のたびに {@link PrivacyTrustSource} から取る（第1期は anchor 0件・失効状態は常に UNKNOWN。D-03 の方式の
- *       adapter は同じ Bean を差し替える）。NF07 保持・保全の実効値（{@link FeatureSwitches#isEnabled}。開放状態と決定ID束縛の
- *       有効期間 {@link PrivacyDecisionWindowMonitor} を含む）は照会のたびに読み、閉・期間外なら source を読まない。
+ *       trust anchor と失効状態は照会のたびに {@link PrivacyTrustSource} から取る（第1期は anchor 0件・失効状態は常に UNKNOWN。KMS の方式の
+ *       adapter は同じ Bean を差し替える）。NF07 保持・保全の実効値（{@link FeatureSwitches#isEnabled}）は照会のたびに読み、閉じて
+ *       いれば source を読まない。
  *       Bean の構築時に DB へ触れない。</li>
  *   <li>prod 以外: 常に {@code POLICY_UNKNOWN} を返す {@link UnavailablePolicyReadonlyQueryPort}（DB を読まない）。</li>
  * </ul>
@@ -72,9 +72,8 @@ public class PrivacyProductionConfiguration {
 
     /**
      * policy source を読んでよいか（照会のたびに評価する）。NF07 保持・保全の実効値（{@link FeatureSwitches#isEnabled}）で判定する
-     * （feature-enablement-console design §8.5 の 2。以前は生の flag と {@link PrivacyDecisionWindowMonitor} を自前で掛けており、
-     * {@code FeatureSwitches} と同じ判定の写しだった）。開放状態が閉・決定ID束縛が有効期間外（署名日前・失効）の間は source を読まない
-     * （W3-14b）。判定部品が取れない・例外なら false（fail-closed）。
+     * （feature-enablement-console design §8.5 の 2）。閉じている間は source を読まない（W3-14b）。判定部品が取れない・例外なら false
+     * （fail-closed）。
      */
     static BooleanSupplier retentionSourceEnabled(ObjectProvider<FeatureSwitches> featureSwitches) {
         return () -> {
