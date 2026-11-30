@@ -1,0 +1,73 @@
+{
+  "_usage": [
+    "移行用の image（DB の作成・更新・事後の確認）の task definition の雛形。ECS service には使わず、one-off task（run-task）として実行する。登録する前に「_」で始まる項目を消す。手順は ops/migrator/README.md。",
+    "command は登録の時は help のままにし、実行の時に run-task の overrides で渡す（下の例）。接続するつもりの DB（--expect-host・--expect-schema）は、この task definition から写さず、実行する人が別に確かめた値を書く。entryPoint と environment は上書きしない。",
+    "secret は移行用のものだけを渡す（app の secret を渡さない）。executionRole は app と分け、app の executionRole からは移行用の secret を読めないようにする。AWS の API は使わないので taskRoleArn は付けない。",
+    "ADMIN_INITIAL_PASSWORD は初回の作成に必要（初期管理者の password の平文。process の中で hash にする）。更新では外してよい。hash で渡す場合は ADMIN_INITIAL_PASSWORD を外し、FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH を足す（両方は渡せない）。",
+    "保全の記録の DB（journal）は、別の family にこの雛形を写し、接続先と secret を保全の記録の DB のものに替え、ADMIN_INITIAL_PASSWORD を外す。"
+  ],
+  "_commandExamples": [
+    ["migrate", "--mode=fresh", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db"],
+    ["migrate", "--mode=upgrade", "--from-version=203", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db"],
+    ["verify", "--mode=fresh", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db"],
+    ["verify", "--mode=upgrade", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db"],
+    ["journal", "migrate", "--mode=fresh", "--expect-host=ses-journal.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=privacy_journal", "--app-db-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--app-server-uuid=00000000-0000-0000-0000-000000000000"],
+    ["journal", "verify", "--mode=upgrade", "--expect-host=ses-journal.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=privacy_journal", "--app-db-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--app-server-uuid=00000000-0000-0000-0000-000000000000"]
+  ],
+  "family": "ses-manager-migrator-prod",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "runtimePlatform": { "cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX" },
+  "cpu": "1024",
+  "memory": "2048",
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/sesMigratorExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "ses-migrator",
+      "image": "ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/ses-manager-migrator@sha256:IMAGE_DIGEST",
+      "essential": true,
+      "cpu": 1024,
+      "memory": 2048,
+      "stopTimeout": 120,
+      "readonlyRootFilesystem": true,
+      "linuxParameters": {
+        "initProcessEnabled": true
+      },
+      "command": ["help"],
+      "environment": [
+        { "name": "FLYWAY_URL", "value": "jdbc:mysql://DB_HOST_PLACEHOLDER:3306/ses_manager_db?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo" }
+      ],
+      "secrets": [
+        {
+          "name": "FLYWAY_USER",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/migrator:username::"
+        },
+        {
+          "name": "FLYWAY_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/migrator:password::"
+        },
+        {
+          "name": "ADMIN_INITIAL_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/admin-initial-password:password::"
+        }
+      ],
+      "mountPoints": [
+        { "sourceVolume": "tmp", "containerPath": "/tmp", "readOnly": false }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/ses-manager-migrator-prod",
+          "awslogs-region": "ap-northeast-1",
+          "awslogs-stream-prefix": "migrator",
+          "awslogs-create-group": "false",
+          "mode": "non-blocking",
+          "max-buffer-size": "25m"
+        }
+      }
+    }
+  ],
+  "volumes": [
+    { "name": "tmp" }
+  ]
+}

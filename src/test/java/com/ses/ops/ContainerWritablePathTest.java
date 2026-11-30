@@ -36,7 +36,7 @@ class ContainerWritablePathTest {
 
     @Test
     void appのDockerfileはtmpだけをVOLUMEにしownerとmodeを宣言の前に付ける() throws IOException {
-        List<String> instructions = instructions(Files.readString(APP_DOCKERFILE, StandardCharsets.UTF_8));
+        List<String> instructions = stage(Files.readString(APP_DOCKERFILE, StandardCharsets.UTF_8), "app");
 
         assertThat(volumes(instructions)).as("/app/uploads・/app/privacy-trust は EFS の mount なので VOLUME にしない")
                 .containsExactly("/tmp");
@@ -52,7 +52,28 @@ class ContainerWritablePathTest {
         assertThat(app.path("user").isMissingNode()).as("image の uid 10001 のまま動かす（VOLUME の owner と揃える）").isTrue();
         assertThat(app.path("readonlyRootFilesystem").asBoolean()).isTrue();
         assertThat(bindMountPaths(app)).as("EFS でない書込み先は image が VOLUME で宣言し owner を付けた path だけ")
-                .isEqualTo(new TreeSet<>(volumes(instructions(Files.readString(APP_DOCKERFILE, StandardCharsets.UTF_8)))));
+                .isEqualTo(new TreeSet<>(volumes(stage(Files.readString(APP_DOCKERFILE, StandardCharsets.UTF_8), "app"))));
+    }
+
+    // ---- 移行用の image（同じ Dockerfile の migrator の段）
+
+    @Test
+    void 移行用のimageもtmpだけをVOLUMEにし非rootで動く() throws IOException {
+        List<String> instructions = stage(Files.readString(APP_DOCKERFILE, StandardCharsets.UTF_8), "migrator");
+
+        assertThat(volumes(instructions)).containsExactly("/tmp");
+        assertThat(writableProblems(instructions, "ses:ses", Set.of("/tmp"))).isEmpty();
+        assertThat(instructions).anyMatch(line -> line.contains("groupadd --gid 10001 ses"))
+                .anyMatch(line -> line.contains("useradd --uid 10001 --gid ses")).contains("USER ses:ses");
+    }
+
+    @Test
+    void Dockerfileの段はmigratorとappだけで既定のtargetはappである() throws IOException {
+        List<String> all = instructions(Files.readString(APP_DOCKERFILE, StandardCharsets.UTF_8));
+
+        assertThat(all.stream().filter(line -> line.startsWith("FROM "))).as("最後の段が既定の target")
+                .containsExactly("FROM ${JRE_BASE} AS migrator", "FROM ${JRE_BASE} AS app");
+        assertThat(all).as("段の間で file を渡さない").noneMatch(line -> line.contains("--from="));
     }
 
     // ---- ClamAV の派生 image
@@ -232,6 +253,26 @@ class ContainerWritablePathTest {
             problems.add("最後の USER が " + owner + " でない");
         }
         return problems;
+    }
+
+    /** {@code FROM … AS <name>} から次の {@code FROM} の前までの命令（{@code FROM} を除く）。 */
+    static List<String> stage(String dockerfile, String name) {
+        List<String> instructions = instructions(dockerfile);
+        int from = -1;
+        int to = instructions.size();
+        for (int index = 0; index < instructions.size(); index++) {
+            if (instructions.get(index).startsWith("FROM ")) {
+                if (from >= 0) {
+                    to = index;
+                    break;
+                }
+                if (instructions.get(index).endsWith(" AS " + name)) {
+                    from = index;
+                }
+            }
+        }
+        assertThat(from).as("Dockerfile の段 %s", name).isNotNegative();
+        return instructions.subList(from + 1, to);
     }
 
     static List<String> volumes(List<String> instructions) {
