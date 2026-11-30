@@ -341,12 +341,13 @@ class EnterpriseAdminScreensJsTest {
                 assert.deepStrictEqual(toasts, [], 'no red toast before the confirmation');
                 window.saveOrganization();
                 reject(find('POST', '/api/organizations'), 409, {code: 409, message: '版の競合', data: null});
-                assert.ok(toasts.includes('error:版の競合'), 'plain conflict: ' + toasts);
-                const shown = toasts.length;
+                // 確認と関係のない失敗は、従来どおり共通の処理と画面の両方が文を出す
+                assert.deepStrictEqual(toasts, ['error:版の競合', 'error:版の競合'], 'plain conflict');
+                toasts.length = 0;
                 window.saveOrganization();
                 reject(find('POST', '/api/organizations'), 400, {code: 400, message: '入力の誤り',
                     data: {confirmationRequired: true}});
-                assert.ok(toasts.slice(shown).includes('error:入力の誤り'), 'only a conflict asks for confirmation: ' + toasts);
+                assert.deepStrictEqual(toasts, ['error:入力の誤り', 'error:入力の誤り'], 'only a conflict asks for confirmation');
                 """);
     }
 

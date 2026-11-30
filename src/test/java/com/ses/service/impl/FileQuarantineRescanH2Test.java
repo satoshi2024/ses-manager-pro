@@ -292,7 +292,7 @@ class FileQuarantineRescanH2Test {
     @Test
     void errorの間に判定が出れば数え直しfileの側の失敗は数えない() {
         List<Long> ids = java.util.stream.IntStream.range(0, 10).mapToObj(index -> file("UNAVAILABLE")).toList();
-        String clean = storedName(ids.get(4));
+        String clean = storedName(ids.get(2));
         String tooLarge = storedName(ids.get(6));
         scan(invocation -> {
             Path path = invocation.getArgument(0, Path.class);
@@ -302,7 +302,7 @@ class FileQuarantineRescanH2Test {
         });
 
         assertThat(service.rescan(ids)).extracting(QuarantineRescanResult::outcome).containsExactly("SCAN_ERROR", "SCAN_ERROR",
-                "SCAN_ERROR", "SCAN_ERROR", "CLEAN", "SCAN_ERROR", "UNAVAILABLE", "SCAN_ERROR", "SCAN_ERROR", "SCAN_ERROR");
+                "CLEAN", "SCAN_ERROR", "SCAN_ERROR", "SCAN_ERROR", "UNAVAILABLE", "SCAN_ERROR", "SCAN_ERROR", "NOT_RUN");
     }
 
     /** P3-14: 既知の種別でない行（契約書の移行の登録。保存名に / を含む）は再検査できない。対象にも「全て」の件数にも含めない。 */
