@@ -19,3 +19,7 @@ ops/backup/tests/fixtures/bin/* text eol=lf
 Dockerfile text eol=lf
 # ClamAV の派生 image の設定（Windows の checkout で build しても CRLF にしない）
 infra/ecs/clamav/*.conf text eol=lf
+# 納品物を作る script と表（Windows の checkout でも同じ byte 列にする。scripts/release/delivery の txt・md は納品物に入る）
+scripts/release/*.py text eol=lf
+scripts/release/*.txt text eol=lf
+scripts/release/**/*.txt text eol=lf
