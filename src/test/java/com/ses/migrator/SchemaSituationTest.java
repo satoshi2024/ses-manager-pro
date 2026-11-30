@@ -248,6 +248,23 @@ class SchemaSituationTest {
         assertThat(DatabaseChecks.interruption(SchemaSituation.verify(applied, MigrationMode.UPGRADE, COMPLETE), content, applied, COMPLETE)).isNull();
     }
 
+    /** 初回の確認が合格していない DB の更新の途中（印の形は初回のまま、更新の前の版がある）: data が無いように見えても、作り直さずに戻す。 */
+    @Test
+    void 初回の確認が合格していないDBの更新の途中は作り直さずsnapshotから戻す() {
+        MigrationMark continued = MigrationMark.begin(MigrationMode.FRESH, "203", "206", "");
+        for (SchemaFacts facts : List.of(new SchemaFacts(FULL, true, 205, 0, "204", continued, true), new SchemaFacts(FULL, true, 205, 1, "204", continued, true),
+                new SchemaFacts(FULL, true, 208, 0, "206", continued, true))) {
+            MigrationPlan incomplete = new MigrationPlan(facts.latest(), "206", List.of(), List.of("R__other.sql"), List.of());
+            for (SchemaSituation situation : List.of(SchemaSituation.fresh(facts, incomplete), SchemaSituation.upgrade(facts, incomplete),
+                    SchemaSituation.verify(facts, MigrationMode.FRESH, incomplete), SchemaSituation.interrupted(facts, incomplete, "x"))) {
+                assertKeep(situation);
+                assertThat(situation.fix()).contains("snapshot から DB を戻して");
+            }
+        }
+        assertThat(SchemaSituation.interrupted(new SchemaFacts(FULL, true, 100, 0, "100", FRESH, true), null, "x").recreateSchema())
+                .as("本当の初回の作成（更新の前の版が無い）").isTrue();
+    }
+
     /** 適用は全て終わり、事後の確認だけが合格していない。snapshot から戻すと、その後の業務の data を失うので、戻させない。 */
     @Test
     void 適用が終わった印では確認の合格を求めsnapshotから戻させず更新は続けられる() {

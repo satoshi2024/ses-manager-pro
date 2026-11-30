@@ -440,8 +440,24 @@ class MigratorMySqlTest {
                         assertExit(0, process(target).classPath(next).run(target.args("verify", "--mode=fresh")));
                         assertThat(comment("ses_main")).isEmpty();
                     });
-        } finally {
+            // 新しい版が途中で失敗した時は、data が無いように見えても、作り直さずに snapshot から戻す（実行の証拠も、後の確認も）
             root(MYSQL, "DELETE FROM " + history + " WHERE version = '99981'");
+            Path broken = extraMigrations("fresh-broken", Map.of("V99982__broken.sql", "SELECT * FROM migrator_no_such_table;\n"));
+            around(MYSQL, "ALTER TABLE " + history + " COMMENT = 'SES_MIGRATOR|fresh|APPLIED||" + latest + "|'",
+                    "ALTER TABLE " + history + " COMMENT = ''", () -> {
+                        MigratorProcess.Result failed = process(target.hash(hash)).classPath(broken)
+                                .run(target.args("migrate", "--mode=upgrade", "--from-version=" + latest));
+                        assertExit(6, failed);
+                        assertThat(comment("ses_main")).startsWith("SES_MIGRATOR|fresh|APPLYING|" + latest + "|99982|");
+                        for (MigratorProcess.Result result : List.of(failed, refused(3, target.hash(hash), "migrate", "--mode=fresh"),
+                                refused(7, target, "verify", "--mode=fresh"))) {
+                            assertThat(result.evidence().path("recovery").path("recreateSchema").asBoolean(true)).as(result.output()).isFalse();
+                            assertThat(result.evidence().path("recovery").path("next").asText()).contains("snapshot から DB を戻し");
+                            assertThat(result.output()).doesNotContain("schema を削除し、");
+                        }
+                    });
+        } finally {
+            root(MYSQL, "DELETE FROM " + history + " WHERE version IN ('99981', '99982')");
         }
     }
 
