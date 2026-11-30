@@ -368,8 +368,9 @@ proxy を使えるのは ClamAV の署名の取得だけです。
    ```
 
 4. もう一度 2 を実行して、元の値の版に AWSCURRENT が付いたことを確かめます。DB の利用者の password（`db-app`・`db-migrator`）も同じ方法で戻します。
+   全ての値が戻ったら、app を起動してかまいません（30-app だけを更新します。10-data は更新しません）。
 5. **まだ終わりではありません。** stack が覚えている規則は誤ったままなので、**template を正しい物へ戻す更新でも、もう一度値が変わります**。製品の
-   提供元に連絡し、正しい template への更新の **直後に** 同じ手順（2〜4）で元の値へ戻します。app を起動するのは、その後です。
+   提供元に連絡し、**app を止めてから** 正しい template へ更新し、**直後に** 同じ手順（2〜4）で元の値へ戻します。app を起動するのは、その後です。
 6. 3.1 の stack policy を貼り直します（7.5）。
 
 ## 6. 変えると作り直しになる物
@@ -408,6 +409,8 @@ DB の版（8.4.13）は、製品の新しい版で確かめた後に、製品�
 2. `DesiredCount` が `0` のまま、設定を変えて更新する（必要なら、この後で DB を更新する）。
 3. `DesiredCount` だけを `1` にして更新する。
 
+template の `DesiredCount` が既に `0` の時（3.7 など）は、2 から始めます。「緊急に止める」（7.3）で止めた時は、template の値が `1` のままなので、
+1 から始めます。
 1 が済んだ後は、どこで失敗しても戻る先は `0` なので、旧い設定の app は起動しません。1 の失敗だけは旧い設定のまま動き続ける（止めてあった時は
 動き出す）ので、もう一度 1 から行います。
 
@@ -613,26 +616,36 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
 
 1. 10-data: 作成が通る。RDS の画面で、parameter group が「同期中」、版が 8.4.13、公開なし、暗号化あり、自動 backup 35 日、削除の保護あり。
    AWS Backup の割当てができている。Secrets Manager の画面で、自動の 13 個に値があり、`oidc`・`smtp`・`freee` に値が無い。
-2. 更新の 3 段（7.1）: 設定の変更ができる。`BootstrapExpiresAt` を過去の時刻にした 2 段目の後に 3 段目を行うと、数分で失敗し、`DesiredCount` が
-   0 に戻り、**旧い設定の app が起動しない**。A09・A16・A27 が届く。「更新のキャンセル」で 0 に戻せる。**2 回目の 0→1** でも新しい入替えが始まる
-   （同じ印を繰り返し使うため）。緊急の閉鎖（7.3）の各段をわざと 1 回ずつ失敗させる。先に「緊急に止める」を行ってからの 1 段目も試す。
-3. stack policy: 10-data の template の `PasswordLength` を 1 つ変えた変更セットを作り、実行が **拒まれる** ことを確かめる（変更セットに secret の
+2. stack policy: 10-data の template の `PasswordLength` を 1 つ変えた変更セットを作り、実行が **拒まれる** ことを確かめる（変更セットに secret の
    「変更」が出ることも見る）。`DbSubnetA` と `DbSubnetB` を入れ替えた変更セットで、DB が「置換」にならないことを見る（実行はしない）。
-4. 2 つ目の 30-app: 同じ `DataStackName` で、`DesiredCount` が **0 の時と 1 の時の両方** を作ろうとして、`AppStackLockParameter` の名前の重なりで
-   拒まれる。どちらでも、service・ALB・security group の規則が **1 つも作られない**（stack の「イベント」で確かめる）。1 つ目の app は動いたまま。
-5. 移行用の task: `help` → `migrate --mode=fresh` → `verify --mode=fresh` が終了 code 0。
-6. ECS: task の 2 つの container が動き、app が HEALTHY。`/tmp`・ClamAV の書込み先の権限の error が無い。EFS の mount に成功している。
-7. EFS: app の task 以外から届かない（security group）。同じ VPC の中に試験用の EC2 を作って EFS の security group を一時的に開き、
-   (1) IAM を使わない mount が拒まれる (2) EFS の権限の無い role で拒まれる (3) `elasticfilesystem:*` を持つ別の role で **mount できるか** を記録する
-   （できても想定のとおり。補助の拒否が効いていれば拒まれる）。終わったら EC2 と規則を消す。
-8. DB の切替え: RDS の画面の「再起動」で「フェイルオーバーし再起動」を選び、app の task が作り直されず、login が切れないことを確かめる。
-9. 3.9 の入口の確認。host 名を変えた要求（`curl -k https://<AlbDnsName>/login`）が 404。WAF の log に cookie・認証・query が出ない。
-10. 警報: mail の確認が届く。SNS の画面の「メッセージの発行」で届く。`DesiredCount` が 1 の間に task を手で止め、task が自動で起動し直す。
-    `DesiredCount` を 0 にして数十分置き、**A16・A17 が「OK」か「データ不足」のまま** であること（「アラーム」に入らないこと）を見る。その後、起動に
-    失敗する設定で 3 段目を行い、A09・A16・A27 が届く（A17・A18 は、service の更新が成功した後に有効になるため、この失敗では届かない）。
-11. AWS Backup: 1 時間ほどで復旧ポイントができ、A25 が解ける。**24 時間置いて、復旧ポイントの間隔** を記録する（最大 2 時間ほどの想定）。
-12. BackupRole の信頼関係に `aws:SourceAccount` の条件を足して backup が続くかを試し、結果を製品の提供元へ知らせる（続けば次の版で足す）。
-13. 最後に 10 章の順で消し、残った物が一覧のとおりであることを確かめる。
+   `get-stack-policy` で、貼った policy が見える（7.5）。
+3. 2 つ目の 30-app: 1 つ目を `DesiredCount` が `0` で作った後、同じ `DataStackName` で、`DesiredCount` が **0 の時と 1 の時の両方** を作ろうとして、
+   `AppStackLockParameter` の名前の重なりで拒まれる。どちらでも、service・ALB・security group の規則が **1 つも作られない**（stack の「イベント」で
+   確かめる）。1 つ目には何も起きず、鍵（Parameter Store）も残っている。
+4. 送信元の範囲だけを変える変更セットで、`AppTaskDefinition` が出ないこと、`Service` がどう出るか（「条件付き」「動的」）を記録する（7.2 の見方の
+   確かめ）。実行した後、task が入れ替わらない。
+5. 更新の 3 段（7.1）: 設定の変更ができる。`BootstrapExpiresAt` を過去の時刻にした 2 段目の後に 3 段目を行うと、数分で失敗し、`DesiredCount` が
+   0 に戻り、**旧い設定の app が起動しない**。A09・A16・A27 が届く。3 段目の途中の「更新のキャンセル」で 0 に戻せる。**2 回目の 0→1** でも新しい入替えが
+   始まる（同じ印を繰り返し使うため）。状態の判定が通らない設定での 3 段目が、失敗と判定されるまでの時間を記録する（30 分ほどの想定）。
+6. 緊急の閉鎖（7.3）: 各段をわざと 1 回ずつ失敗させる。先に「緊急に止める」を行ってからの 1 段目も試す。
+7. `DesiredCount` を 0 にして数十分置き、**A16・A17 が「OK」か「データ不足」のまま** であること（「アラーム」に入らないこと）を見る。その後、起動に
+   失敗する設定で 3 段目を行い、A09・A16・A27 が届く（A17・A18 は、service の更新が成功した後に有効になるため、この失敗では届かない）。
+8. 秘密の値の戻し方（5 章。**検証用の account だけで**。本番では行わない）: 一時の policy（7.5）を指定して、秘密の値の `PasswordLength` を変える
+   更新を 2 通り行う。(1) そのまま成功させる (2) 必ず失敗する変更（実在しない `CACertificateIdentifier` など）も入れて、取り消させる。どちらでも、
+   一覧（`--include-deprecated`）で元の値の版が見つかり、戻せる。(2) の後に元の値の版の label が無くなるか、template を正しい物へ戻す更新で
+   もう一度値が変わるかを記録する。
+9. 移行用の task: `help` → `migrate --mode=fresh` → `verify --mode=fresh` が終了 code 0。
+10. ECS: task の 2 つの container が動き、app が HEALTHY。`/tmp`・ClamAV の書込み先の権限の error が無い。EFS の mount に成功している。
+11. EFS: app の task 以外から届かない（security group）。同じ VPC の中に試験用の EC2 を作って EFS の security group を一時的に開き、
+    (1) IAM を使わない mount が拒まれる (2) EFS の権限の無い role で拒まれる (3) `elasticfilesystem:*` を持つ別の role で **mount できるか** を記録する
+    （できても想定のとおり。補助の拒否が効いていれば拒まれる）。終わったら EC2 と規則を消す。
+12. DB の切替え: RDS の画面の「再起動」で「フェイルオーバーし再起動」を選び、app の task が作り直されず、login が切れないことを確かめる。
+13. 3.9 の入口の確認。host 名を変えた要求（`curl -k https://<AlbDnsName>/login`）が 404。WAF の log に cookie・認証・query が出ない。
+14. 警報: mail の確認が届く。SNS の画面の「メッセージの発行」で届く。`DesiredCount` が 1 の間に task を手で止め、task が自動で起動し直す。
+    app の memory をわざと使い切らせ、A31 が届くかを記録する（B23）。
+15. AWS Backup: 1 時間ほどで復旧ポイントができ、A25 が解ける。**24 時間置いて、復旧ポイントの間隔** を記録する（最大 2 時間ほどの想定）。
+16. BackupRole の信頼関係に `aws:SourceAccount` の条件を足して backup が続くかを試し、結果を製品の提供元へ知らせる（続けば次の版で足す）。
+17. 最後に 10 章の順で消し、残った物が一覧のとおりであることを確かめる。
 
 **DB を任意の時点に戻す確認は、この版では行いません**（9 章）。
 
@@ -647,14 +660,14 @@ template は静的に検査してありますが、次の点は実際の AWS で
 | B3 | 空の値の環境変数（`BREAK_GLASS_USERNAMES` など）を ECS が受け付ける | task definition の登録で失敗する（捨てられても app の既定は空なので困らない） |
 | B4 | parameter group の全ての値を RDS が受け付け、`time_zone`・`log_bin_trust_function_creators` が効く | 移行用の image が検査で拒む |
 | B5 | `db.m7g.large` と `rds-ca-rsa2048-g1` が region で使える | 作成で失敗する |
-| B6 | EFS の補助の拒否（`aws:PrincipalArn`）が判定されるか（AWS の文書では判定されない見込み） | 判定されなくても、匿名の拒否・IAM の許可・security group で守る（A.3 の 7） |
+| B6 | EFS の補助の拒否（`aws:PrincipalArn`）の結果の記録（AWS の文書では、mount の時に判定されない） | 判定されなくても、匿名の拒否・IAM の許可・security group で守る（A.3 の 11） |
 | B7 | EFS の access point の途中の directory（`/ses-manager/files`）の持ち主 | app が書けない |
 | B8 | Fargate で、書込み先（`/tmp` と ClamAV の 4 つ）の owner が image の指定のとおりになる（文書では確認済み） | app・ClamAV が起動しない |
 | B9 | metric `NumberOfBackupJobsCompleted` に vault の次元がある | A25 が鳴り続ける |
-| B10 | 暗号化した SNS topic に、CloudWatch・EventBridge・RDS の通知が届く（鍵の条件 `aws:SourceAccount` を含む） | 警報の mail が届かない |
+| B10 | 暗号化した SNS topic に、CloudWatch・EventBridge・RDS の通知が届く（許可の書き方は AWS の文書のとおり） | 警報の mail が届かない |
 | B11 | `AWS/ECS` の `CPUUtilization` の件数が、task が 0 の時に途切れる（A17） | A17 が鳴らない（A16 で分かる） |
 | B12 | 最初の作成に失敗した時、`RetainExceptOnCreate` の物が残らない（DB は削除の保護で残る） | 残った物を手で消してから作り直す |
-| B13 | stack policy が、作り直し・削除と、秘密の値・鍵の変更を実際に拒む | 変更セットを必ず見る |
+| B13 | stack policy（書き方は AWS の文書の例のとおり）が、作り直し・削除と、秘密の値・鍵の変更を実際に拒む | 変更セットを必ず見る |
 | B14 | app・移行用の image が、RDS の証明書の認証局を信頼して接続できる | 移行用の task が終了 code 8 で終わる |
 | B15 | log の語の検索の、除く指定（A12 の `-"signature-age"`）が働く | A12 が鳴り続ける |
 | B16 | 初めて ECS・ALB・RDS・AWS Backup を使う account で、AWS の service 用の role が自動で作られる | 作成に失敗する（もう一度更新すると通ることがある） |
@@ -665,3 +678,6 @@ template は静的に検査してありますが、次の点は実際の AWS で
 | B21 | DB の切替え（60〜120 秒ほど）の間に、ALB の判定で task が止められない | 全員の login が切れる |
 | B22 | ALB が、利用者の付けた `X-Forwarded-Proto` を上書きする | 転送先が http になる |
 | B23 | ECS の event の `containers.reason` が `OutOfMemoryError` で始まる（A31） | A31 が鳴らない（A10・A16 で分かる） |
+| B24 | 送信元の範囲（`ClientCidr`）を変える変更セットに `AppTaskDefinition` が出ず、`Service` が「条件付き」「動的」で出るだけで、task が入れ替わらない | 7.2 の見方を直す（製品の提供元へ知らせる） |
+| B25 | 自動で作る規則を変える更新が取り消された時に、秘密の値がもう一度作られ、元の値の版が label 無しで残る（A.3 の 8） | 5 章の戻し方を直す（製品の提供元へ知らせる） |
+| B26 | `DesiredCount` が 0 の間、ALB の `HealthyHostCount` が「データ無し」になる（A16） | A16 が「アラーム」に入ったままになり、次の起動の失敗で新しく届かない（A09・A27 で分かる） |

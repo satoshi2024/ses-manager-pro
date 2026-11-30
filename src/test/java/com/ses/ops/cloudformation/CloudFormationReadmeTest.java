@@ -209,7 +209,7 @@ class CloudFormationReadmeTest {
     void 秘密の値が変わった時の戻し方と変更セットの見方を書く() throws IOException {
         // 取消し（rollback）でも値が作られ、元の値の label が外れる。label の無い版も一覧に出し、元の値を日時で見つける。直した template への更新でも変わる
         assertThat(chapter("## 5.", "## 6.")).contains("AWSPREVIOUS", "update-secret-version-stage", "--move-to-version-id", "--remove-from-version-id",
-                        "list-secret-version-ids --include-deprecated", "AWSPREVIOUS とは限りません", "どの更新も（取消しも）しないでください",
+                        "list-secret-version-ids --include-deprecated", "**app を止めてから** 正しい template へ更新し、**直後に**", "AWSPREVIOUS とは限りません", "どの更新も（取消しも）しないでください",
                         "template を正しい物へ戻す更新でも、もう一度値が変わります")
                 .doesNotContain("describe-secret");
         String update = chapter("## 7.", "## 8.");
