@@ -1,5 +1,6 @@
 package com.ses.migrator;
 
+import com.ses.config.DatabaseChangeMark;
 import com.ses.config.LegacyDatabaseFlywayCallback;
 import com.ses.config.ProductionAdminInitialPasswordFlywayCallback;
 import com.ses.config.ProductionBackupDdlFreezeFlywayCallback;
@@ -54,6 +55,8 @@ class FlywayJobTest {
         assertThat(Arrays.stream(configuration.getCallbacks()).map(callback -> callback.getCallbackName()).sorted().toList())
                 .as("同じ event は名前の順に動く").containsExactly("AdminInitialPasswordHashCheck", "AppliedMark", "BackupDdlFreezeLock",
                         "DatabaseRecheck", "LegacyDatabaseFlywayCallback");
+        assertThat(Arrays.stream(configuration.getCallbacks()).filter(DatabaseChangeMark.Writer.class::isInstance).toList())
+                .as("「途中なら始めない」の検査は、migrator 自身の実行では migrator の callback が行う").containsExactly(GATE);
         assertThat(configuration.getInitSql()).as("記録を書く接続を server に切らせない").isEqualTo("SET SESSION wait_timeout = 86400");
         assertThat(FlywayJob.load(FlywayJob.APPLICATION)).as("設定 file の値は変えない").containsEntry("flyway.baselineOnMigrate", "true");
         assertThat(configuration.isBaselineOnMigrate()).isFalse();
@@ -86,7 +89,9 @@ class FlywayJobTest {
         assertThat(Arrays.stream(configuration.getLocations()).map(Object::toString).toList())
                 .containsExactly(PrivacyJournalFlywayJobConfig.LOCATION);
         assertThat(Arrays.stream(configuration.getCallbacks()).map(callback -> callback.getCallbackName()))
-                .as("業務の callback を持たず、migrator 自身の callback だけ").containsExactlyInAnyOrder("DatabaseRecheck", "AppliedMark");
+                .as("業務の callback を持たず、設定 file の「途中なら始めない」callback と、migrator 自身の callback だけ")
+                .containsExactlyInAnyOrder("DatabaseRecheck", "AppliedMark", "UnfinishedDatabaseChange");
+        assertThat(FlywayJob.inspection(DatabaseKind.JOURNAL, TARGET, "user", "password").getConfiguration().getCallbacks()).isEmpty();
         assertThat(configuration.getInitSql()).isEqualTo("SET SESSION wait_timeout = 86400");
         assertThat(configuration.getPlaceholders()).isEmpty();
         assertThat(configuration.isBaselineOnMigrate()).isFalse();
