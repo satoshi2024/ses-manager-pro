@@ -63,7 +63,7 @@ class CloudFormationTemplateTest {
             Map<String, Object> resource = asMap(value);
             assertThat(id).as(template.name()).matches("[A-Za-z][A-Za-z0-9]{0,254}");
             assertThat(CfnSchema.knownType(String.valueOf(resource.get("Type")))).as("%s %s", id, resource.get("Type")).isTrue();
-            assertThat(Set.of("Type", "Properties", "Condition", "DependsOn", "DeletionPolicy", "UpdateReplacePolicy"))
+            assertThat(Set.of("Type", "Properties", "Condition", "DependsOn", "DeletionPolicy", "UpdateReplacePolicy", "Metadata"))
                     .as(id).containsAll(resource.keySet());
             assertThat(CfnSchema.properties(template.type(id))).as("%s の property", id).containsAll(template.properties(id).keySet());
         });
@@ -288,6 +288,166 @@ class CloudFormationTemplateTest {
         }
         assertThatThrownBy(() -> EcsTaskDefinitionJson.render(Map.of("Volumes", List.of(Map.of("EfsVolumeConfiguration", Map.of())))))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * 条件と規則の関数の引数の形。cfn-lint の E8005（{@code Fn::Not}）・E8006（{@code Fn::Or}）を外している分を、ここで確かめる
+     * （{@code Fn::Equals}・{@code Fn::And} も同じ決まりで見る）。
+     */
+    @ParameterizedTest
+    @MethodSource("templates")
+    void 条件と規則の関数の引数の形は決めた物だけ(CfnTemplate template) {
+        List<String> problems = new ArrayList<>();
+        template.section("Conditions").forEach((name, value) -> shape(value, false, name, problems));
+        template.section("Rules").forEach((name, value) -> {
+            Map<String, Object> rule = asMap(value);
+            assertThat(Set.of("RuleCondition", "Assertions")).as(name).containsAll(rule.keySet());
+            if (rule.containsKey("RuleCondition")) {
+                shape(rule.get("RuleCondition"), true, name, problems);
+            }
+            asList(rule.get("Assertions")).forEach(assertion -> {
+                assertThat(asMap(assertion).keySet()).as(name).containsExactlyInAnyOrder("Assert", "AssertDescription");
+                shape(asMap(assertion).get("Assert"), true, name, problems);
+            });
+        });
+        assertThat(problems).as(template.name()).isEmpty();
+    }
+
+    @Test
+    void 条件と規則の関数の引数の形の誤りを見つける() {
+        String good = "!Equals [!Ref P, a]";
+        for (String broken : List.of("!Not [%s, %s]", "!Not []", "!Not [true]", "{'Fn::Not': {'Fn::Equals': [a, b]}}", "!Or [%s]", "!Or []", "!Or [a, %s]", "!And [%s]", "!And [!Ref P, %s]",
+                "!Equals [!Ref P]", "!Equals [!Ref P, a, b]", "!Equals [!Equals [a, b], a]", "!Equals [!Ref P, [a]]", "!Not [!Condition [a]]",
+                "!Equals [{'Fn::ValueOf': [P, VpcId]}, a]", "!Not [{'Fn::Contains': [[a], !Ref P]}]",
+                "!Or [%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s]")) {
+            List<String> problems = new ArrayList<>();
+            CfnTemplate template = CfnTemplate.parse("broken", "Conditions:\n  C: " + broken.replace("%s", good) + "\n");
+            shape(template.section("Conditions").get("C"), false, "C", problems);
+            assertThat(problems).as(broken).isNotEmpty();
+        }
+        for (String broken : List.of("!Equals [{'Fn::ValueOf': [P]}, a]", "!Equals [{'Fn::ValueOfAll': [AWS::EC2::Subnet::Id, VpcId]}, a]",
+                "{'Fn::EachMemberEquals': [[a], b]}", "!Not [!Condition C]", "!Or [%s]")) {
+            List<String> problems = new ArrayList<>();
+            CfnTemplate template = CfnTemplate.parse("broken", "Conditions:\n  C: " + broken.replace("%s", good) + "\n");
+            shape(template.section("Conditions").get("C"), true, "C", problems);
+            assertThat(problems).as(broken).isNotEmpty();
+        }
+    }
+
+    /** 真偽の関数 1 つの形。{@code rules} は {@code Rules}（{@code Fn::ValueOf} 等を使え、{@code Condition} を使えない）。 */
+    private static void shape(Object node, boolean rules, String where, List<String> problems) {
+        if (!(node instanceof Map) || asMap(node).size() != 1) {
+            problems.add(where + ": 真偽の関数でない " + node);
+            return;
+        }
+        String function = asMap(node).keySet().iterator().next();
+        Object argument = asMap(node).get(function);
+        List<Object> arguments = argument instanceof List<?> ? asList(argument) : List.of();
+        switch (function) {
+            case "Fn::Not" -> {
+                if (!(argument instanceof List<?>) || arguments.size() != 1) {
+                    problems.add(where + ": Fn::Not の引数は 1 つ " + argument);
+                }
+                arguments.forEach(each -> shape(each, rules, where, problems));
+            }
+            case "Fn::And", "Fn::Or" -> {
+                if (arguments.size() < 2 || arguments.size() > 10) {
+                    problems.add(where + ": " + function + " の引数は 2〜10 " + argument);
+                }
+                arguments.forEach(each -> shape(each, rules, where, problems));
+            }
+            case "Fn::Equals" -> {
+                if (arguments.size() != 2 || !arguments.stream().allMatch(each -> operand(each, rules))) {
+                    problems.add(where + ": Fn::Equals の引数 " + argument);
+                }
+            }
+            case "Condition" -> {
+                if (rules || !(argument instanceof String)) {
+                    problems.add(where + ": Condition " + argument);
+                }
+            }
+            case "Fn::EachMemberEquals" -> {
+                if (!rules || arguments.size() != 2 || !valueOf(arguments.get(0), "Fn::ValueOfAll") || !operand(arguments.get(1), true)) {
+                    problems.add(where + ": Fn::EachMemberEquals " + argument);
+                }
+            }
+            default -> problems.add(where + ": 真偽の関数でない " + function);
+        }
+    }
+
+    private static boolean operand(Object node, boolean rules) {
+        if (node instanceof String) {
+            return true;
+        }
+        if (!(node instanceof Map) || asMap(node).size() != 1) {
+            return false;
+        }
+        Object argument = asMap(node).values().iterator().next();
+        return switch (asMap(node).keySet().iterator().next()) {
+            case "Ref" -> argument instanceof String;
+            case "Fn::FindInMap" -> !rules && asList(argument).size() == 3;
+            case "Fn::ValueOf" -> rules && valueOf(node, "Fn::ValueOf");
+            default -> false;
+        };
+    }
+
+    private static boolean valueOf(Object node, String function) {
+        return node instanceof Map && asMap(node).size() == 1 && asMap(node).get(function) instanceof List<?> list && list.size() == 2
+                && list.stream().allMatch(String.class::isInstance);
+    }
+
+    /** 値の形（address の範囲・port・security group の ID）が決まっている property。空の文字列を渡すと、作成・更新に失敗する。 */
+    private static final Set<String> TYPED = Set.of("CidrIp", "FromPort", "ToPort", "SourceSecurityGroupId", "DestinationSecurityGroupId");
+
+    /** 任意の parameter（既定が空）を、値の形が決まっている property へ渡すのは、空でないと分かる条件の中だけ（cfn-lint の W1030 と同じ所）。 */
+    @ParameterizedTest
+    @MethodSource("templates")
+    void 既定が空のparameterを形の決まった所へ渡すのは空でない条件の中だけ(CfnTemplate template) {
+        List<String> found = new ArrayList<>();
+        template.resources().keySet().forEach(id -> {
+            Set<String> guards = new LinkedHashSet<>();
+            if (template.resource(id).containsKey("Condition")) {
+                guards.add(String.valueOf(template.resource(id).get("Condition")));
+            }
+            typed(template, id, "", template.properties(id), guards, found);
+        });
+        assertThat(found).isEmpty();
+    }
+
+    private static void typed(CfnTemplate template, String id, String key, Object node, Set<String> guards, List<String> found) {
+        if (node instanceof List<?> list) {
+            list.forEach(each -> typed(template, id, key, each, guards, found));
+        } else if (node instanceof Map) {
+            Map<String, Object> map = asMap(node);
+            if (map.size() == 1 && map.containsKey("Fn::If")) {
+                List<Object> arguments = asList(map.get("Fn::If"));
+                Set<String> inside = new LinkedHashSet<>(guards);
+                inside.add(String.valueOf(arguments.get(0)));
+                typed(template, id, key, arguments.get(1), inside, found);
+                typed(template, id, key, arguments.get(2), guards, found);
+            } else if (map.size() == 1 && map.containsKey("Ref")) {
+                String name = String.valueOf(map.get("Ref"));
+                Object parameter = template.section("Parameters").get(name);
+                if (TYPED.contains(key) && parameter != null && "".equals(asMap(parameter).get("Default"))
+                        && guards.stream().noneMatch(guard -> notEmpty(template, template.section("Conditions").get(guard), name))) {
+                    found.add(id + "." + key + " " + name);
+                }
+            } else {
+                map.forEach((name, value) -> typed(template, id, name, value, guards, found));
+            }
+        }
+    }
+
+    /** 条件が成り立つ時、parameter が空でないと言えるか。 */
+    private static boolean notEmpty(CfnTemplate template, Object node, String parameter) {
+        Map<String, Object> map = asMap(node);
+        if (map.containsKey("Condition")) {
+            return notEmpty(template, template.section("Conditions").get(String.valueOf(map.get("Condition"))), parameter);
+        }
+        if (map.containsKey("Fn::And")) {
+            return asList(map.get("Fn::And")).stream().anyMatch(each -> notEmpty(template, each, parameter));
+        }
+        return map.equals(Map.of("Fn::Not", List.of(Map.of("Fn::Equals", List.of(Map.of("Ref", parameter), "")))));
     }
 
     /** resource の間の参照（Ref・GetAtt・Sub・DependsOn）が循環しない（循環すると、CloudFormation は作成も更新も受け付けない）。 */

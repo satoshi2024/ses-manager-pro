@@ -11,6 +11,12 @@ Description: '(2/4) 業務の data（DB・file・backup・鍵・秘密の値）�
 # だけは残さない（作りかけの物が残って、次の作成と名前が重なるのを防ぐ）。
 
 Metadata:
+  # 検査の道具（cfn-lint 1.60.1）は、Rules の Fn::Equals の中の Fn::ValueOf（AWS の文書で認められた書き方）を、Fn::Not の引数の誤り（E8005）と
+  # 数えるため、その番号だけを外す。外した検査は、製品の試験が同じ内容を確かめている。AWS の動きには関係しない
+  cfn-lint:
+    config:
+      ignore_checks:
+        - E8005
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label:
@@ -205,7 +211,9 @@ Mappings:
       PrivacyTrustPath: /ses-manager/privacy-trust
 
 Conditions:
-  HasTrustDocumentWriter: !Not [!Equals [!Ref TrustDocumentWriterRoleArn, '']]
+  HasTrustDocumentWriter: !And
+    - !Not [!Equals [!Ref TrustDocumentWriterRoleArn, '']]
+    - !Not [!Equals [!Ref TrustDocumentWriterSecurityGroupId, '']]
 
 Resources:
   # ==== 鍵（KMS）。消すと、その鍵で暗号化した DB・file・backup・秘密の値が読めなくなる ====
@@ -438,6 +446,12 @@ Resources:
   FileSystemFromTrustWriter:
     Type: AWS::EC2::SecurityGroupIngress
     Condition: HasTrustDocumentWriter
+    Metadata:
+      # TrustDocumentWriterSecurityGroupId の既定は空だが、空の時はこの resource を作らない（検査の道具は、既定の値の形だけを見る）
+      cfn-lint:
+        config:
+          ignore_checks:
+            - W1030
     Properties:
       GroupId: !GetAtt FileSystemSecurityGroup.GroupId
       IpProtocol: tcp

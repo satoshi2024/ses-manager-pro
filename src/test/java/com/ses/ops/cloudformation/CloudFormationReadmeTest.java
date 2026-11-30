@@ -306,6 +306,8 @@ class CloudFormationReadmeTest {
         assertThat(chapter("### A.3", "## 13.")).contains("`ssm:ListTagsForResource`", "1 つ目の鍵", "30-app を削除した直後", "`SES_WRONG_1` の版",
                 "貼る前の `get-stack-policy`", "app・移行用・ClamAV の 3 つ").doesNotContain("取り出せる");
         assertThat(text()).doesNotContain("get-secret-value");
+        assertThat(chapter("### A.2", "### A.3")).contains("**必ず 1 つずつ**", "同じ AZ の 2 つの subnet", "ALB に無い AZ の app の subnet", "B28");
+        assertThat(chapter("## 13.", "| B28 |")).isNotEmpty();
         assertThat(text().substring(0, text().indexOf("## 目次"))).contains("| 二段階認証の鍵の入替え（輪番） | 5 |");
     }
 
