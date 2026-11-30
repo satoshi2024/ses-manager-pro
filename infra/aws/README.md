@@ -415,7 +415,12 @@ DB の版（8.4.13）は、製品の新しい版で確かめた後に、製品�
 
 更新は必ず「変更セットの作成」で中身を見てから実行します。
 
-- 30-app: 「置換」が True になってよいのは `AppTaskDefinition`・`MigratorTaskDefinition` だけです。
+- 30-app で app を止めずに更新してよいのは、次の 2 つが両方とも成り立つ時だけです。
+  - `AppTaskDefinition` が「変更」にも「置換」にも出ない。
+  - `Service` の「変更の詳細」に `TaskDefinition`・`DesiredCount`・`ForceNewDeployment` が無い。
+- 30-app の「置換」が True になってよいのは、`AppTaskDefinition`・`MigratorTaskDefinition` だけです。「条件付き」は、他の resource の値に依存している
+  ために出るもので、実際には変わらないことが多いので、続けてかまいません（送信元の範囲を変えると、security group に依存する `Service`・
+  `LoadBalancer`・`AppSecurityGroup` が「条件付き」や「動的」として出ることがあります）。
 - **10-data**: 「置換」が True の物が 1 つでもあれば中止します。**「変更」（Modify）だけでも、秘密の値（名前の最後が `Secret` の物。
   `AppDatabaseUrlSecret` を除く）や鍵（`DataKey`・`SecretsKey`）が出たら中止** し、製品の提供元へ問い合わせます。
 - DB の容量が自動で増えた後に 10-data を更新する時は、先に `DbAllocatedStorageGiB` を RDS の画面の今の大きさに合わせます（小さい値のままだと、
