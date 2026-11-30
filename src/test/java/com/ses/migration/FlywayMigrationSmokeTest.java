@@ -348,6 +348,14 @@ class FlywayMigrationSmokeTest {
             assertColumnExists(st, "t_user_mfa", "encrypted_totp_secret");
             assertColumnExists(st, "t_mfa_recovery_code", "code_hash");
             assertColumnExists(st, "t_user_session", "revoked_at");
+            // 認証アプリの登録し直し・回復コードの hash の鍵・第二要素の前の session(V206)
+            assertColumnExists(st, "t_user_mfa", "pending_totp_secret");
+            assertColumnExists(st, "t_user_mfa", "pending_key_version");
+            assertColumnExists(st, "t_user_mfa", "pending_created_at");
+            assertColumnExists(st, "t_user_mfa", "enrollment_origin");
+            assertColumnExists(st, "t_user_mfa", "enrollment_origin_at");
+            assertColumnExists(st, "t_mfa_recovery_code", "hash_key_version");
+            assertColumnExists(st, "t_user_session", "second_factor_pending");
             assertColumnExists(st, "t_break_glass_incident", "allowed_actions");
             assertColumnExists(st, "t_permission_group_action", "action_key");
             assertColumnExists(st, "t_file_security_metadata", "scan_status");

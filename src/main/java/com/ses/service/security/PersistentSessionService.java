@@ -13,11 +13,32 @@ public interface PersistentSessionService {
     String SESSION_HASH_ATTRIBUTE = "SES_SESSION_HASH";
 
     /**
-     * loginの成立時に永続sessionを登録する（利用者行のlockの下）。
+     * 第二要素が必須でないloginの成立時に、永続sessionを登録する（利用者行のlockの下）。
      *
      * @throws StaleLoginCredentialException パスワードの照合の後に、その利用者のパスワードが変わっていた場合
      */
     void register(HttpServletRequest request, Authentication authentication);
+
+    /**
+     * 第一要素だけが済んだloginを「第二要素の前」として登録する（{@code pending} の期限で切れ、同時sessionの上限に数えない）。
+     * {@link #completeSecondFactor} で通常のsessionにする。行の種類は引数だけで決め、sessionの印を読み直さない（並んだ別のloginの
+     * 確認の末尾が印を消しても、通常の行として登録しない。ENT-AUTH-D2 P3-2）。
+     *
+     * @param pending このloginの「第二要素の前」の印（本人のもの。nullは不可）
+     * @throws StaleLoginCredentialException パスワードの照合の後に、その利用者のパスワードが変わっていた場合
+     */
+    void register(HttpServletRequest request, Authentication authentication, SecondFactorPending pending);
+
+    /**
+     * 第一要素だけで登録したsession（{@link SecondFactorPending} の印のあるlogin）を、第二要素が済んだsessionにする（利用者行のlockの下）。
+     * ここで初めて同時sessionの上限に数え、有効期間を通常の長さにする。
+     *
+     * @param sessionHash 確認を始めた時に読んだ、そのloginの行のhandle（{@link #SESSION_HASH_ATTRIBUTE}）。sessionから読み直さない
+     *                    （同じsessionで後から行われたloginの行を、先のloginの確認で済ませない）
+     * @throws SecondFactorAlreadyCompletedException 並んだ別の要求が、同じ行を既に済ませている場合
+     * @throws StaleLoginCredentialException 登録した行が失効・期限切れ・別の利用者のもの、または利用者が無効になっている場合
+     */
+    void completeSecondFactor(Authentication authentication, String sessionHash);
 
     boolean validateAndTouch(HttpServletRequest request, Authentication authentication);
 
@@ -28,6 +49,12 @@ public interface PersistentSessionService {
     void revokeOthers(Long userId, String currentHash, String reason);
 
     void revokeAllForUser(Long userId, String reason);
+
+    /**
+     * 指定の本人のloginの行（{@link #SESSION_HASH_ATTRIBUTE} のhandle）を失効する。sessionからhandleを読み直さない（同じsessionの後の
+     * loginの行を失効させない。ENT-AUTH-D2 P3-2）。
+     */
+    void revokeLogin(Authentication authentication, String sessionHash, String reason);
 
     /** logout処理でHTTP session破棄前に現在行を失効する。 */
     void revokeCurrent(HttpServletRequest request, Authentication authentication, String reason);

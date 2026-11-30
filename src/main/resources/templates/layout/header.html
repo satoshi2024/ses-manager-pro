@@ -107,6 +107,8 @@
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark bg-secondary border-dark shadow-lg" aria-labelledby="profileDropdown">
                     <li><a class="dropdown-item py-2" href="#" id="open-password-modal"><i class="bi bi-key me-2 text-warning"></i><span th:text="#{common.password.change}">パスワード変更</span></a></li>
+                    <!-- 自分の安全の設定: 認証アプリを使える人（緊急の口座・bootstrap等）だけに出す -->
+                    <li th:if="${securitySettingsAvailable}"><a class="dropdown-item py-2" th:href="@{/security/settings}"><i class="bi bi-shield-check me-2 text-success"></i><span th:text="#{securitySettings.title}">自分の安全の設定</span></a></li>
                 </ul>
             </div>
 

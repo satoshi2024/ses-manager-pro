@@ -160,7 +160,8 @@ class BootstrapSessionFilterTest {
 
     @Test
     void bootstrap_sessionでなければ何もしない() throws Exception {
-        authenticate();
+        // 初期管理者のlocal loginの主体は、印が無ければ止める側になった（下の試験）。印を持たない一般の主体で確かめる
+        authenticateAs(3L, "operator");
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/engineers");
         request.setSession(new MockHttpSession());
         MockFilterChain chain = new MockFilterChain();
@@ -168,6 +169,43 @@ class BootstrapSessionFilterTest {
         filter.doFilter(request, new MockHttpServletResponse(), chain);
 
         assertThat(chain.getRequest()).isNotNull();
+    }
+
+    /** ENT-AUTH-D A2（A3 review N2）: loginの完了の途中・破棄の途中の、印の無い初期管理者の要求を「制限しない」と読まない。 */
+    @Test
+    void bootstrapの最中の初期管理者は印の無いsessionやsessionの無い要求では何もできない() throws Exception {
+        authenticate();
+        MockHttpSession session = new MockHttpSession();
+        markMfaVerified(session, 1L);
+        MockHttpServletResponse unbound = new MockHttpServletResponse();
+        MockFilterChain unboundChain = new MockFilterChain();
+        filter.doFilter(request("GET", "/api/engineers", session), unbound, unboundChain);
+        assertThat(unboundChain.getRequest()).isNull();
+        assertThat(unbound.getStatus()).isEqualTo(401);
+        assertThat(session.isInvalid()).as("並行するloginのsessionを壊さない").isFalse();
+        verify(auditLogService).record(eq("admin"), eq("GET"), eq("/api/engineers"), eq(401),
+                eq("BOOTSTRAP_SESSION_UNBOUND"), eq(false));
+
+        authenticate();
+        MockHttpServletResponse missing = new MockHttpServletResponse();
+        MockFilterChain missingChain = new MockFilterChain();
+        filter.doFilter(new MockHttpServletRequest("GET", "/api/users"), missing, missingChain);
+        assertThat(missingChain.getRequest()).isNull();
+        assertThat(missing.getStatus()).isEqualTo(401);
+
+        // login の画面だけは開ける（開けないと、login の画面への redirect を繰り返す）
+        authenticate();
+        MockFilterChain loginChain = new MockFilterChain();
+        filter.doFilter(request("GET", "/login", new MockHttpSession()), new MockHttpServletResponse(), loginChain);
+        assertThat(loginChain.getRequest()).isNotNull();
+
+        // 対照: 印と証拠のあるsessionなら、同じ主体が入口を使える
+        authenticate();
+        MockHttpSession bound = bootstrapSession();
+        markMfaVerified(bound, 1L);
+        MockFilterChain boundChain = new MockFilterChain();
+        filter.doFilter(request("GET", "/api/users", bound), new MockHttpServletResponse(), boundChain);
+        assertThat(boundChain.getRequest()).isNotNull();
     }
 
     @Test
@@ -298,10 +336,11 @@ class BootstrapSessionFilterTest {
         return session;
     }
 
-    /** 指定user idの本人がMFAを検証した状態にする（{@code SecuritySessionApiController.markVerified} と同じ属性）。 */
+    /** 指定user idの本人がMFAを検証した状態にする（{@code SecondFactorLoginService} が置く証拠と同じ値）。 */
     private static void markMfaVerified(MockHttpSession session, Long userId) {
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE, Boolean.TRUE);
-        session.setAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE, userId);
+        session.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(userId, "default",
+                        com.ses.service.security.MfaEvidenceMethod.TOTP, NOW));
     }
 
     private static MockHttpServletRequest request(String method, String uri, MockHttpSession session) {

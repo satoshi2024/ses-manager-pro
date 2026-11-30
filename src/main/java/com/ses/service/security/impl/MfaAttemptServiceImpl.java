@@ -12,16 +12,24 @@ import com.ses.service.security.MfaAttemptService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 
+/**
+ * {@link MfaAttemptService} の実装。本人全体の行（1人に1つ）を主キーで lock し、同じ本人の判定・計数・消去を直列にする。session・送信元
+ * ごとの行は、失敗した時だけ作る。
+ */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MfaAttemptServiceImpl implements MfaAttemptService {
@@ -31,6 +39,7 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
     private final PersistentSessionProperties sessionProperties;
     private final OidcSecurityProperties oidcProperties;
     private final Clock clock;
+    private final PlatformTransactionManager transactionManager;
 
     /**
      * 送信元scopeのIP解決（FWD-SANITIZE PRE-P2-1）。X-Forwarded-Forの最左はclientが書けるため直接読まない。
@@ -46,83 +55,128 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void assertAllowed(Long userId, HttpServletRequest request) {
-        LocalDateTime now = LocalDateTime.now(clock);
-        for (Scope scope : scopes(request)) {
-            MfaAttemptGuard guard = select(userId, scope);
-            if (guard != null && guard.getLockedUntil() != null && guard.getLockedUntil().isAfter(now)) {
-                throw BusinessException.of(429, "error.mfa.rateLimited");
+    public LocalDateTime reserve(Long userId, HttpServletRequest request) {
+        Long userRow = ensureUserRow(userId);
+        return ownTransaction().execute(status -> {
+            LocalDateTime now = LocalDateTime.now(clock);
+            // 本人全体の行を先に lock する。同じ本人の試行は、ここから commit まで1つずつになる
+            MfaAttemptGuard user = lockUserRow(userRow);
+            rejectIfLocked(user, now);
+            for (Scope scope : requestScopes(request)) {
+                rejectIfLocked(select(userId, scope), now);
             }
-        }
+            return count(user, now);
+        });
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void recordFailure(Long userId, HttpServletRequest request) {
-        LocalDateTime now = LocalDateTime.now(clock);
-        for (Scope scope : scopes(request)) {
-            recordFailure(userId, scope, now);
-        }
+        Long userRow = ensureUserRow(userId);
+        ownTransaction().executeWithoutResult(status -> {
+            lockUserRow(userRow);
+            LocalDateTime now = LocalDateTime.now(clock);
+            for (Scope scope : requestScopes(request)) {
+                MfaAttemptGuard guard = select(userId, scope);
+                if (guard == null) {
+                    // 本人全体の行を lock しているので、同じ scope の行は並行して作られない
+                    guard = newGuard(userId, scope);
+                    mapper.insert(guard);
+                }
+                count(guard, now);
+            }
+        });
     }
 
-    private void recordFailure(Long userId, Scope scope, LocalDateTime now) {
-        MfaAttemptGuard guard = select(userId, scope);
-        if (guard == null) {
-            guard = new MfaAttemptGuard();
-            guard.setTenantId(tenantId());
-            guard.setUserId(userId);
-            guard.setSessionKeyHash(scope.sessionKeyHash());
-            guard.setSourceHash(scope.sourceHash());
-            guard.setFailedCount(1);
-            guard.setWindowStartedAt(now);
-            if (properties.getMaxAttempts() <= 1) {
-                guard.setLockedUntil(now.plusSeconds(properties.getLockSeconds()));
-            }
-            try {
-                mapper.insert(guard);
-            } catch (DuplicateKeyException e) {
-                // 同一scopeの並行失敗は回数を過少計上せず、安全側で一時拒否する。
-                throw BusinessException.of(429, "error.mfa.rateLimited");
-            }
+    @Override
+    public void recordSuccess(Long userId, HttpServletRequest request) {
+        MfaAttemptGuard userRow = select(userId, userScope());
+        if (userRow == null) {
             return;
         }
+        ownTransaction().executeWithoutResult(status -> {
+            lockUserRow(userRow.getId());
+            mapper.store(userRow.getId(), 0, null, null);
+            for (Scope scope : requestScopes(request)) {
+                MfaAttemptGuard guard = select(userId, scope);
+                if (guard != null) {
+                    mapper.store(guard.getId(), 0, null, null);
+                }
+            }
+        });
+    }
+
+    /** 1回数える。 @return この回で上限に達した時の、止める期限（達していなければ null） */
+    private LocalDateTime count(MfaAttemptGuard guard, LocalDateTime now) {
         boolean newWindow = guard.getWindowStartedAt() == null
                 || !guard.getWindowStartedAt().plusSeconds(properties.getAttemptWindowSeconds()).isAfter(now);
         int failed = newWindow ? 1 : Math.max(0, guard.getFailedCount() == null ? 0 : guard.getFailedCount()) + 1;
-        guard.setFailedCount(failed);
-        guard.setWindowStartedAt(newWindow ? now : guard.getWindowStartedAt());
-        if (failed >= properties.getMaxAttempts()) {
-            guard.setLockedUntil(now.plusSeconds(properties.getLockSeconds()));
-        }
-        mapper.updateById(guard);
+        boolean reached = failed >= properties.getMaxAttempts();
+        LocalDateTime lockedUntil = reached ? now.plusSeconds(properties.getLockSeconds()) : guard.getLockedUntil();
+        mapper.store(guard.getId(), failed, newWindow ? now : guard.getWindowStartedAt(), lockedUntil);
+        return reached ? lockedUntil : null;
     }
 
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void recordSuccess(Long userId, HttpServletRequest request) {
-        for (Scope scope : scopes(request)) {
-            MfaAttemptGuard guard = select(userId, scope);
-            if (guard != null) {
-                guard.setFailedCount(0);
-                guard.setWindowStartedAt(null);
-                guard.setLockedUntil(null);
-                mapper.updateById(guard);
-            }
+    private static void rejectIfLocked(MfaAttemptGuard guard, LocalDateTime now) {
+        if (guard != null && guard.getLockedUntil() != null && guard.getLockedUntil().isAfter(now)) {
+            throw BusinessException.of(429, "error.mfa.rateLimited");
         }
+    }
+
+    /** 本人全体の行（1人に1つ）の ID。無ければ先に commit して作る（lock の対象を必ず「既にある行」にする）。 */
+    private Long ensureUserRow(Long userId) {
+        MfaAttemptGuard existing = select(userId, userScope());
+        if (existing == null) {
+            try {
+                ownTransaction().executeWithoutResult(status -> mapper.insert(newGuard(userId, userScope())));
+            } catch (DuplicateKeyException e) {
+                log.debug("本人の最初の試行が並び、先の要求が行を作りました");
+            }
+            existing = select(userId, userScope());
+        }
+        if (existing == null) {
+            throw new IllegalStateException("第二要素の試行の行を用意できません");
+        }
+        return existing.getId();
+    }
+
+    private MfaAttemptGuard lockUserRow(Long id) {
+        MfaAttemptGuard locked = mapper.selectByIdForUpdate(id);
+        if (locked == null) {
+            throw new IllegalStateException("第二要素の試行の行を lock できません");
+        }
+        return locked;
+    }
+
+    private MfaAttemptGuard newGuard(Long userId, Scope scope) {
+        MfaAttemptGuard guard = new MfaAttemptGuard();
+        guard.setTenantId(tenantId());
+        guard.setUserId(userId);
+        guard.setSessionKeyHash(scope.sessionKeyHash());
+        guard.setSourceHash(scope.sourceHash());
+        guard.setFailedCount(0);
+        return guard;
     }
 
     private MfaAttemptGuard select(Long userId, Scope scope) {
-        return mapper.selectForUpdate(tenantId(), userId, scope.sessionKeyHash(), scope.sourceHash());
+        return mapper.selectByScope(tenantId(), userId, scope.sessionKeyHash(), scope.sourceHash());
     }
 
-    private List<Scope> scopes(HttpServletRequest request) {
-        String anySession = scopedHash("ANY_SESSION");
-        String anySource = scopedHash("ANY_SOURCE");
-        return List.of(
-                new Scope(anySession, anySource),
-                new Scope(sessionHash(request), anySource),
-                new Scope(anySession, sourceHash(request)));
+    /** 呼出元の transaction と独立に commit する（取消しで払った分が戻らない）。 */
+    private TransactionTemplate ownTransaction() {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return template;
+    }
+
+    /** session・送信元を問わない、本人全体。 */
+    private Scope userScope() {
+        return new Scope(scopedHash("ANY_SESSION"), scopedHash("ANY_SOURCE"));
+    }
+
+    /** この要求の session と、この要求の送信元。 */
+    private List<Scope> requestScopes(HttpServletRequest request) {
+        return List.of(new Scope(sessionHash(request), scopedHash("ANY_SOURCE")),
+                new Scope(scopedHash("ANY_SESSION"), sourceHash(request)));
     }
 
     private String sessionHash(HttpServletRequest request) {

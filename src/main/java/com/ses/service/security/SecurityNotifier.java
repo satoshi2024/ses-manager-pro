@@ -1,0 +1,179 @@
+package com.ses.service.security;
+
+import com.ses.common.constant.StatusConstants;
+import com.ses.config.OidcSecurityProperties;
+import com.ses.entity.SysUser;
+import com.ses.mapper.SysUserMapper;
+import com.ses.service.NotificationService;
+import com.ses.service.accounting.AccountingTenantContextHolder;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.MessageSource;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Supplier;
+
+/**
+ * 口座の安全に関わる出来事のアプリ内の通知（ENT-AUTH-D B3・B4・D4）。本人（と、管理者の操作なら全管理者）へ送る。
+ *
+ * <ul>
+ *   <li>transaction の中なら commit の後に送る（取り消された操作を通知しない）。送る時は宛先ごとに {@code REQUIRES_NEW} の transaction と
+ *       設定の tenant の文脈で書く（{@code FeatureEnablementNotifier} と同じ規則）。</li>
+ *   <li>通知の失敗は操作の結果を変えない（log だけ）。操作の記録は別に必須監査が残る。</li>
+ *   <li>文言に secret・code・利用者名を入れない。</li>
+ * </ul>
+ */
+@Slf4j
+@Component
+public class SecurityNotifier {
+
+    /** 通知の種類（{@code t_notification.type}）。 */
+    public static final String NOTIFICATION_TYPE = "ACCOUNT_SECURITY";
+    private static final String ENGINEER_ROLE = "要員";
+
+    private final ObjectProvider<NotificationService> notificationService;
+    private final ObjectProvider<PlatformTransactionManager> transactionManager;
+    private final SysUserMapper sysUserMapper;
+    private final OidcSecurityProperties oidcProperties;
+    private final MessageSource messageSource;
+
+    public SecurityNotifier(ObjectProvider<NotificationService> notificationService,
+                            ObjectProvider<PlatformTransactionManager> transactionManager, SysUserMapper sysUserMapper,
+                            OidcSecurityProperties oidcProperties, MessageSource messageSource) {
+        this.notificationService = notificationService;
+        this.transactionManager = transactionManager;
+        this.sysUserMapper = sysUserMapper;
+        this.oidcProperties = oidcProperties;
+        this.messageSource = messageSource;
+    }
+
+    /** 回復コードを使った（本人へ）。 */
+    public void recoveryCodeUsed(Long userId, int remaining, Long recoveryCodeId) {
+        send(() -> List.of(userId), "securityNotice.recoveryCodeUsed.title", "securityNotice.recoveryCodeUsed.message",
+                new Object[]{remaining}, "RECOVERY_CODE_USED:" + recoveryCodeId);
+    }
+
+    /** 回復コードを作り直した（本人へ）。 */
+    public void recoveryCodesReissued(Long userId, LocalDateTime at) {
+        send(() -> List.of(userId), "securityNotice.recoveryCodesReissued.title",
+                "securityNotice.recoveryCodesReissued.message", new Object[0], "RECOVERY_CODES_REISSUED:" + at);
+    }
+
+    /** 認証アプリを登録した・登録し直した（本人へ）。 */
+    public void authenticatorRegistered(Long userId, LocalDateTime at) {
+        send(() -> List.of(userId), "securityNotice.authenticatorRegistered.title",
+                "securityNotice.authenticatorRegistered.message", new Object[0], "AUTHENTICATOR_REGISTERED:" + at);
+    }
+
+    /** 確認コードの誤りが続いて、確認を一時的に止めた（本人へ。パスワードを知る他人が試している可能性）。 */
+    public void secondFactorLocked(Long userId, LocalDateTime lockedUntil) {
+        send(() -> List.of(userId), "securityNotice.secondFactorLocked.title", "securityNotice.secondFactorLocked.message",
+                new Object[0], "SECOND_FACTOR_LOCKED:" + lockedUntil);
+    }
+
+    /** 管理者が利用者の認証アプリの登録を解除した（本人と、有効な管理者全員へ）。 */
+    public void authenticatorResetByAdministrator(Long targetUserId, LocalDateTime at) {
+        send(() -> List.of(targetUserId), "securityNotice.authenticatorReset.title", "securityNotice.authenticatorReset.message",
+                new Object[0], "AUTHENTICATOR_RESET:" + at);
+        send(() -> administratorsExcept(targetUserId), "securityNotice.authenticatorResetAdmin.title",
+                "securityNotice.authenticatorResetAdmin.message", new Object[]{String.valueOf(targetUserId)},
+                "AUTHENTICATOR_RESET_ADMIN:" + targetUserId + ":" + at);
+    }
+
+    private List<Long> administratorsExcept(Long userId) {
+        List<Long> administrators = new ArrayList<>();
+        for (SysUser administrator : sysUserMapper.selectActiveByRoleAndTenant(StatusConstants.ROLE_ADMIN, tenantId())) {
+            if (administrator != null && administrator.getId() != null && !administrator.getId().equals(userId)) {
+                administrators.add(administrator.getId());
+            }
+        }
+        return administrators;
+    }
+
+    /** @param recipients 宛先（送る時に照会する。照会の失敗も通知の失敗として扱い、操作を取り消さない） */
+    private void send(Supplier<List<Long>> recipients, String titleKey, String messageKey, Object[] args, String dedupeKey) {
+        Runnable delivery = () -> deliver(recipients, titleKey, messageKey, args, dedupeKey);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    delivery.run();
+                }
+            });
+        } else {
+            delivery.run();
+        }
+    }
+
+    private void deliver(Supplier<List<Long>> recipientLookup, String titleKey, String messageKey, Object[] args, String dedupeKey) {
+        NotificationService notifications = notificationService.getIfAvailable();
+        if (notifications == null) {
+            return;
+        }
+        Set<Long> recipients = new LinkedHashSet<>();
+        try {
+            inNewTransaction(() -> recipients.addAll(recipientLookup.get()));
+            recipients.removeIf(Objects::isNull);
+        } catch (RuntimeException e) {
+            log.warn("[口座の安全] 通知の宛先を照会できません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
+            return;
+        }
+        String title = message(titleKey, args);
+        String body = message(messageKey, args);
+        for (Long userId : recipients) {
+            try {
+                inNewTransaction(() -> AccountingTenantContextHolder.runWithTenant(tenantId(),
+                        () -> notifications.publishToUser(userId, NOTIFICATION_TYPE, title, body, null,
+                                "SECURITY:" + dedupeKey + ":" + userId, menuKey(userId))));
+            } catch (RuntimeException e) {
+                log.warn("[口座の安全] 通知を登録できません: event={} exceptionClass={}", titleKey,
+                        e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    /** 通知の一覧は管理者以外には menu のある通知だけを出すため、本人が持つ menu に紐付ける。 */
+    private String menuKey(Long userId) {
+        SysUser user = sysUserMapper.selectById(userId);
+        if (user == null || StatusConstants.ROLE_ADMIN.equals(user.getRole())) {
+            return null;
+        }
+        return ENGINEER_ROLE.equals(user.getRole()) ? "myProfile" : "dashboard";
+    }
+
+    private void inNewTransaction(Runnable action) {
+        PlatformTransactionManager manager = transactionManager.getIfAvailable();
+        if (manager == null) {
+            action.run();
+            return;
+        }
+        TransactionTemplate requiresNew = new TransactionTemplate(manager);
+        requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        requiresNew.executeWithoutResult(status -> action.run());
+    }
+
+    private String message(String key, Object[] args) {
+        try {
+            return messageSource.getMessage(key, args, Locale.JAPANESE);
+        } catch (RuntimeException e) {
+            return key;
+        }
+    }
+
+    private String tenantId() {
+        return StringUtils.hasText(oidcProperties.getTenantId()) ? oidcProperties.getTenantId() : "default";
+    }
+}

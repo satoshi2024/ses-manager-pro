@@ -21,6 +21,14 @@ public class AccountLockServiceImpl implements AccountLockService {
     private final SysUserMapper sysUserMapper;
     private final Clock clock;
 
+    /** lockした回数の計数（利用者名・IDを持たない）。未配線なら数えない。 */
+    private com.ses.service.security.AuthenticationMetrics authenticationMetrics;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuthenticationMetrics(com.ses.service.security.AuthenticationMetrics authenticationMetrics) {
+        this.authenticationMetrics = authenticationMetrics;
+    }
+
     public AccountLockServiceImpl(SysUserMapper sysUserMapper, Clock clock) {
         this.sysUserMapper = sysUserMapper;
         this.clock = clock;
@@ -53,6 +61,9 @@ public class AccountLockServiceImpl implements AccountLockService {
             LocalDateTime lockedUntil = now.plusMinutes(LOCK_MINUTES);
             sysUserMapper.updateLockState(user.getId(), 0, lockedUntil);
             log.warn("アカウントをロックしました: userId={} 解除予定={}", user.getId(), lockedUntil);
+            if (authenticationMetrics != null) {
+                authenticationMetrics.locked(com.ses.service.security.AuthenticationMetrics.LockKind.PASSWORD);
+            }
         } else {
             sysUserMapper.updateLockState(user.getId(), next, null);
         }

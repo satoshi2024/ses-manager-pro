@@ -1,0 +1,137 @@
+// 自分の安全の設定（templates/security/settings.html）。認証アプリの状態・回復コードの残数と作り直し・ログイン中の端末。
+document.addEventListener('DOMContentLoaded', function () {
+    'use strict';
+
+    var root = document.getElementById('security-settings');
+    if (!root) {
+        return;
+    }
+    var api = window.SesSecurity;
+    var message = document.getElementById('security-message');
+    var notice = document.getElementById('security-notice');
+    var sessions = document.getElementById('security-sessions');
+    var reissue = document.getElementById('security-codes-reissue');
+    var others = document.getElementById('security-sessions-others');
+
+    function showError(result) {
+        notice.textContent = '';
+        message.textContent = (result && result.message) || root.dataset.msgNetwork || '';
+    }
+
+    function formatTime(value) {
+        var time = value ? new Date(value) : null;
+        return time && !isNaN(time.getTime()) ? time.toLocaleString(root.dataset.locale || undefined) : '';
+    }
+
+    async function loadStatus() {
+        var result = await api.call('GET', '/api/security/mfa/status');
+        if (!result.ok || !result.data) {
+            showError(result);
+            return;
+        }
+        var status = result.data;
+        // このsessionで確かめるまでは、登録の日時と回復コードの残数は返らない
+        document.getElementById('security-app-state').textContent = !status.configured ? (root.dataset.appOff || '')
+            : status.enabledAt ? (root.dataset.appOn || '').replace('{0}', formatTime(status.enabledAt))
+                : (root.dataset.appRegistered || '');
+        document.getElementById('security-codes-state').textContent = status.verified
+            ? (root.dataset.codesRemaining || '').replace('{0}', status.remainingRecoveryCodes) : '';
+        document.getElementById('security-reenroll').classList.toggle('d-none',
+            !(status.reenrollRecommended || status.method === 'RECOVERY_CODE'));
+        // 回復コードから登録し直した登録は、しばらく権限の高い操作の確認に使えない
+        var restricted = document.getElementById('security-restricted');
+        restricted.textContent = status.restrictedUntil
+            ? (root.dataset.restricted || '').replace('{0}', formatTime(status.restrictedUntil)) : '';
+        restricted.classList.toggle('d-none', !status.restrictedUntil);
+        reissue.disabled = !status.configured || status.method !== 'TOTP' || !!status.restrictedUntil;
+    }
+
+    function sessionItem(session) {
+        var item = document.createElement('li');
+        item.className = 'list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2';
+        var text = document.createElement('div');
+        var device = document.createElement('div');
+        device.className = 'small';
+        device.textContent = session.userAgent || root.dataset.sessionUnknown || '';
+        var last = document.createElement('div');
+        last.className = 'small text-muted';
+        last.textContent = (root.dataset.sessionLast || '').replace('{0}', formatTime(session.lastSeenAt));
+        text.appendChild(device);
+        text.appendChild(last);
+        item.appendChild(text);
+        if (session.current) {
+            var badge = document.createElement('span');
+            badge.className = 'badge text-bg-primary';
+            badge.textContent = root.dataset.sessionCurrent || '';
+            item.appendChild(badge);
+        } else {
+            var revoke = document.createElement('button');
+            revoke.type = 'button';
+            revoke.className = 'btn btn-outline-danger btn-sm';
+            revoke.textContent = root.dataset.sessionRevoke || '';
+            revoke.addEventListener('click', async function () {
+                revoke.disabled = true;
+                await finishRevoke(await api.call('DELETE', '/api/security/sessions/' + session.id));
+                revoke.disabled = false;
+            });
+            item.appendChild(revoke);
+        }
+        return item;
+    }
+
+    async function loadSessions() {
+        var result = await api.call('GET', '/api/security/sessions');
+        if (!result.ok) {
+            showError(result);
+            return;
+        }
+        sessions.textContent = '';
+        var list = result.data || [];
+        list.forEach(function (session) { sessions.appendChild(sessionItem(session)); });
+        if (!list.length) {
+            var empty = document.createElement('li');
+            empty.className = 'list-group-item small text-muted';
+            empty.textContent = root.dataset.sessionsEmpty || '';
+            sessions.appendChild(empty);
+        }
+        others.disabled = list.filter(function (session) { return !session.current; }).length === 0;
+    }
+
+    async function finishRevoke(result) {
+        if (!result.ok) {
+            showError(result);
+            return;
+        }
+        message.textContent = '';
+        notice.textContent = root.dataset.doneSessions || '';
+        await loadSessions();
+    }
+
+    reissue.addEventListener('click', async function () {
+        if (!window.confirm(root.dataset.confirmReissue || '')) {
+            return;
+        }
+        message.textContent = '';
+        reissue.disabled = true;
+        var result = await api.callWithStepUp('POST', '/api/security/mfa/recovery-codes', {});
+        reissue.disabled = false;
+        if (result === null) {
+            return;
+        }
+        if (!result.ok || !result.data) {
+            showError(result);
+            return;
+        }
+        api.showRecoveryCodes(result.data.recoveryCodes, loadStatus);
+    });
+
+    others.addEventListener('click', async function () {
+        if (window.confirm(root.dataset.confirmOthers || '')) {
+            others.disabled = true;
+            await finishRevoke(await api.call('POST', '/api/security/sessions/revoke-others', {}));
+        }
+    });
+
+    loadStatus();
+    loadSessions();
+});

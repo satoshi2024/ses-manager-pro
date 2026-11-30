@@ -1,8 +1,12 @@
 package com.ses.config;
 
 import com.ses.service.security.AccountLockService;
+import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SecondFactorAccess;
+import com.ses.service.security.SecondFactorPending;
+import com.ses.service.security.impl.DefaultMfaRequirementPolicy;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -21,10 +25,13 @@ import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Instant;
 
 /**
  * ログイン成功ハンドラー。
- * 失敗回数・ロックをリセットし、ダッシュボードへ遷移する。
+ * 失敗回数・ロックをリセットし、ダッシュボードへ遷移する（第二要素が必須の主体では、第二要素が済んだ時に
+ * {@code SecondFactorLoginService} がリセットする）。
  */
 @Component
 @RequiredArgsConstructor
@@ -53,23 +60,16 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ProductionBootstrapMode productionBootstrapMode;
 
-    /**
-     * 前の認証主体のsessionから引き継いではならない安全状態の属性（review P3-a）。
-     * session fixation対策（{@code ChangeSessionIdAuthenticationStrategy}）はsession IDだけを替えて属性を残すため、
-     * 同じブラウザでbootstrap session等から別の主体（例: OIDCの管理者）がloginすると、bootstrapの印・MFA検証済み・
-     * 初回パスワード変更要求・給与の再認証がそのまま新しい主体へ引き継がれる。loginのたびに消し、必要なものだけを以下で立て直す。
-     */
-    static final java.util.List<String> AUTHENTICATION_SCOPED_ATTRIBUTES = java.util.List.of(
-            ProductionBootstrapMode.SESSION_ATTRIBUTE,
-            ProductionBootstrapMode.SESSION_USER_ATTRIBUTE,
-            MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE,
-            MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE,
-            MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE,
-            PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE,
-            // break-glassのincident束縛（break-glass loginでは下のbindSessionで立て直す。W3-09 R2-P3-2）
-            com.ses.service.security.BreakGlassService.INCIDENT_ID_ATTRIBUTE,
-            // 給与の本人照会の再認証（前の人の再認証で次の人が明細を見られないようにする。ENT-AUTH-A）
-            com.ses.controller.api.MyPayrollApiController.SESSION_REAUTH_AT);
+    /** loginのたびに消す、認証の主体に属する属性（一覧の正本は {@link AuthenticationSessionAttributes}）。 */
+    static final java.util.List<String> AUTHENTICATION_SCOPED_ATTRIBUTES = AuthenticationSessionAttributes.CLEARED_AT_LOGIN;
+
+    /** 第二要素が必須かの判定。単体で生成した場合（試験等）は、手元の協力者から同じ判定を作る。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SecondFactorAccess secondFactorAccess;
+
+    /** 第二要素の前のsessionの期限の時計。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private Clock clock;
 
     @Override
     public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response,
@@ -101,7 +101,7 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
      * @return 遷移先
      */
     private String establishSession(HttpServletRequest request, Authentication authentication) throws ServletException {
-        clearAuthenticationScopedAttributes(request);
+        AuthenticationSessionAttributes.clear(request.getSession(false));
         boolean breakGlass = authentication instanceof UsernamePasswordAuthenticationToken
                 && oidcSecurityProperties.isBreakGlassUsername(authentication.getName());
         if (breakGlass) {
@@ -129,10 +129,26 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
                 rejectBreakGlass(request, "bootstrap loginの監査を永続化できません", e);
             }
         }
-        persistentSessionService.register(request, authentication);
-        // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）
-        accountLockService.onLoginSuccess(authentication.getName());
-        syncUnlockedSnapshot(authentication);
+        // 第二要素が必須の主体は、ここでは第一要素しか済んでいない。期限（10分）の印を先に置き、永続sessionは「第二要素の前」として
+        // 登録する。失敗回数の消去と、同時sessionの上限への計上は、第二要素が済んだ時に行う（SecondFactorLoginService。ENT-AUTH-D A4）。
+        SecondFactorAccess access = secondFactorAccess();
+        MfaRequirementPolicy.Requirement requirement = access.requirementFor(authentication);
+        boolean secondFactorRequired = requirement.required();
+        if (secondFactorRequired) {
+            Long userId = principalUserId(authentication);
+            if (userId == null) {
+                throw new IllegalStateException("第二要素が必須の主体の利用者を解決できません");
+            }
+            // 行の種類は、ここで作った印を引数で渡して決める（sessionの印は、並んだ別のloginの確認の末尾が消しうる。D2 P3-2）
+            SecondFactorPending pending = new SecondFactorPending(userId, now().plus(SecondFactorPending.LIFETIME));
+            request.getSession(true).setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, pending);
+            persistentSessionService.register(request, authentication, pending);
+        } else {
+            persistentSessionService.register(request, authentication);
+            // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）
+            accountLockService.onLoginSuccess(authentication.getName());
+            syncUnlockedSnapshot(authentication);
+        }
         if (breakGlass && !breakGlassService.bindSession(request, authentication.getName())) {
             persistentSessionService.revokeCurrent(request, authentication, "BREAK_GLASS_INCIDENT_UNAVAILABLE");
             rejectBreakGlass(request, "break-glass incidentをsessionへ固定できません");
@@ -144,8 +160,6 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             jakarta.servlet.http.HttpSession session = request.getSession(true);
             session.setAttribute(ProductionBootstrapMode.SESSION_ATTRIBUTE, Boolean.TRUE);
             session.setAttribute(ProductionBootstrapMode.SESSION_USER_ATTRIBUTE, principalUserId(authentication));
-            session.removeAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE);
-            session.removeAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE);
         }
         // 遷移先はrequestごとのlocal変数で決める。setDefaultTargetUrl等はこのhandler
         // （singleton）のフィールドを書き換えるため、同時loginで遷移先が混ざる。
@@ -158,11 +172,11 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
                     PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE, Boolean.TRUE);
             targetUrl = PasswordChangeEnforcementFilter.CHANGE_PAGE;
         }
-        if (authentication instanceof UsernamePasswordAuthenticationToken && mfaService.isRequired(authentication)) {
+        if (secondFactorRequired && requirement != MfaRequirementPolicy.Requirement.BOOTSTRAP
+                && (!passwordChangeRequired || access.isSecondFactorFirst(requirement, authentication))) {
+            // 次に済ませるのが第二要素（変更を先に済ませる主体は、変更の後に MfaEnforcementFilter が登録の画面へ案内する）
             jakarta.servlet.http.HttpSession session = request.getSession(true);
             session.setAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE, Boolean.TRUE);
-            session.removeAttribute(MfaEnforcementFilter.MFA_VERIFIED_ATTRIBUTE);
-            session.removeAttribute(MfaEnforcementFilter.MFA_VERIFIED_USER_ATTRIBUTE);
             targetUrl = mfaService.isConfigured(com.ses.common.util.SecurityUtils.currentUserId())
                     ? "/mfa/challenge" : "/mfa/setup";
         } else if (bootstrap && !passwordChangeRequired) {
@@ -170,9 +184,11 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             targetUrl = mfaService.isConfigured(com.ses.common.util.SecurityUtils.currentUserId())
                     ? "/mfa/challenge" : "/mfa/setup";
         }
-        // session発行まで完了した認証だけを成功として監査する。
+        // session発行まで完了した認証だけを成功として監査する。第二要素が必須の主体は、第二要素が済んだ時に成功として残す
+        // （SecondFactorLoginService。緊急の口座とbootstrapは、上の必須監査と第二要素の必須監査で残す）。
         if (!breakGlass && !bootstrap && auditLogService != null) {
-            auditLogService.record(authentication.getName(), "AUTH", "/login", 200, "LOGIN_SUCCESS", true);
+            auditLogService.record(authentication.getName(), "AUTH", "/login", 200,
+                    secondFactorRequired ? "LOGIN_FIRST_FACTOR" : "LOGIN_SUCCESS", true);
         }
         return targetUrl;
     }
@@ -189,7 +205,7 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         try {
             // 認証filterが置いた認証を、sessionだけでなくrequestの属性からも消す（error dispatchは同じrequestで読み直す）
             SECURITY_CONTEXT_REPOSITORY.saveContext(empty, request, response);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             log.warn("[login] 成立させないloginの認証を消せません（sessionは破棄します）", e);
         }
         try {
@@ -207,8 +223,8 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         }
         try {
             session.invalidate();
-        } catch (IllegalStateException alreadyInvalidated) {
-            log.debug("[login] sessionは既に破棄されています", alreadyInvalidated);
+        } catch (RuntimeException alreadyInvalidatedOrFailed) {
+            log.debug("[login] sessionは既に破棄されているか、破棄できません", alreadyInvalidatedOrFailed);
         }
     }
 
@@ -224,15 +240,14 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         }
     }
 
-    /** 前の認証主体から引き継いだ安全状態の属性を消す（既存sessionが無ければ何もしない）。 */
-    private static void clearAuthenticationScopedAttributes(HttpServletRequest request) {
-        jakarta.servlet.http.HttpSession session = request.getSession(false);
-        if (session == null) {
-            return;
-        }
-        for (String attribute : AUTHENTICATION_SCOPED_ATTRIBUTES) {
-            session.removeAttribute(attribute);
-        }
+    private SecondFactorAccess secondFactorAccess() {
+        return secondFactorAccess != null ? secondFactorAccess
+                : new SecondFactorAccess(new DefaultMfaRequirementPolicy(mfaService, productionBootstrapMode), mfaService,
+                productionBootstrapMode, true);
+    }
+
+    private Instant now() {
+        return Instant.now(clock == null ? Clock.systemUTC() : clock);
     }
 
     /** 認証主体の {@code sys_user.id}（LoginUserでなければnull。nullの印はどの主体にも一致しない）。 */
