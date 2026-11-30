@@ -27,6 +27,11 @@ record SchemaSituation(boolean ok, String observed, String fix, boolean recreate
             + "利用者の data は無いので、" + RECREATE_STEPS;
     static final String RESTORE = "前の更新が終わっていません（途中で切れた可能性があります）。" + NO_OTHER_TASK + "この schema を削除せず、同じ命令も他の版からの"
             + "更新も実行せず、作業の前に取った snapshot から DB を戻してください";
+    /** 保全の記録の DB の正本は、snapshot の後に増えていれば戻せない。 */
+    static final String JOURNAL_RESTORE = "前の更新が終わっていません（途中で切れた可能性があります）。" + NO_OTHER_TASK + "この schema を削除せず、同じ命令も他の版から"
+            + "の更新も実行しないでください。snapshot から戻す前に、app の全ての task が止まっていたことと、作業の前の snapshot の後に保全の記録が増えていないこと"
+            + "（作業の証拠の schema.journalBefore と schema.journalAfter が同じ）を確かめてください。増えている・確かめられない（証拠が無い・空）時は戻さずに、"
+            + "証拠の行を製品の提供元へ送ってください";
     static final String VERIFY_FIRST = "DB の変更は終わっていますが、事後の確認がまだ合格していません。この schema を削除せず、snapshot からも戻さず、"
             + "変更に使った版の image で verify（保全の記録の DB は journal verify）を合格させてください。--mode は、初回の作成の後で app をまだ起動して"
             + "いなければ fresh、それ以外は upgrade です";
@@ -163,7 +168,8 @@ record SchemaSituation(boolean ok, String observed, String fix, boolean recreate
         MigrationMark mark = facts.mark();
         // 印が無く失敗の記録だけがあるのは、印を書かない他の道具の跡（別の製品の schema の取違えを含む）。作り直しを案内しない
         if (mark == null || mark.mode() == MigrationMode.UPGRADE || !mark.from().isEmpty()) {
-            return keep(observed, continuable(facts, plan) ? continuation(mark) : RESTORE);
+            return keep(observed, continuable(facts, plan) ? continuation(mark)
+                    : facts.kind() == DatabaseKind.JOURNAL ? JOURNAL_RESTORE : RESTORE);
         }
         return facts.provenNoData() ? new SchemaSituation(false, observed, RECREATE, true, false) : keep(observed, UNKNOWN);
     }

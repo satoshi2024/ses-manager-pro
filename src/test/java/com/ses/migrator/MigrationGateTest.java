@@ -228,6 +228,10 @@ class MigrationGateTest {
         Recovery recovery = decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, CURRENT, new After(NEXT, full(mark), same, true), Outcome.STARTED);
         assertThat(recovery.next()).isEqualTo(SchemaSituation.continuation(mark)).contains("--mode=upgrade --from-version=203");
         assertThat(recovery.rerunAsIs()).isFalse();
+        // lock を他の作業が持っている: 続けさせず、まず状態を確かめさせる
+        Recovery busy = decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, CURRENT, new After(NEXT, full(mark), same, false), Outcome.STARTED);
+        assertThat(busy.next()).contains("まず verify --mode=upgrade").doesNotContain("--from-version=");
+        assertThat(busy.rerunAsIs()).isFalse();
         for (After after : List.of(new After(NEXT, full(mark), null, true), new After(NEXT, full(null), same, true),
                 new After(NEXT, full(MigrationMark.begin(MigrationMode.UPGRADE, "202", "204", "")), same, true))) {
             assertThat(decide(DatabaseKind.APPLICATION, MigrationMode.UPGRADE, CURRENT, after, Outcome.STARTED).next()).contains("snapshot から DB を戻し");

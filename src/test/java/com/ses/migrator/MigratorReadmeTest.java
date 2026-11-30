@@ -70,7 +70,7 @@ class MigratorReadmeTest {
                 .contains("空（null）=確かめられない。`true`と同じに扱う")
                 .contains("**`changedByThisRun`が`true`か空（null）**:変わっています")
                 .contains("`next`が案内した時だけ、案内された命令と`--from-version`の値で")
-                .contains("**`verify`に従います**").contains("`__ses_`で始まるprocedureを`DROPPROCEDURE`で消し")
+                .contains("**`verify`に従います**").contains("**保全の記録のDBを戻す時は、7.1の4も必ず確かめます**").contains("`__ses_`で始まるprocedureを`DROPPROCEDURE`で消し")
                 .contains("まず、同じimageで`verify`を実行します").contains("このまま`migrate--mode=upgrade`で更新します")
                 .contains("同じ版のimageの更新で、確認を飛ばすことはできません").contains("同じimage・同じ環境変数で、もう一度`migrate--mode=upgrade`を実行して続けます")
                 .contains("120 秒を越えることがあります".replace(" ", ""))

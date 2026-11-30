@@ -176,8 +176,10 @@ final class MigrationRun {
                         + "記録の表を手で直さないでください");
             }
             if (after.facts() != null && SchemaSituation.continuable(after.facts(), after.plan())) {
-                // 残りは繰返しの変更と確認だけ。事後の確認（verify）と同じ案内にする
-                return new Recovery(changed, false, false, SchemaSituation.continuation(after.facts().mark()));
+                // 残りは繰返しの変更と確認だけ。事後の確認（verify）と同じ案内にする。lock を他の作業が持っていれば、先に状態を確かめさせる
+                return new Recovery(changed, false, false, after.quiet() ? SchemaSituation.continuation(after.facts().mark())
+                        : "更新の残りだけが終わっていませんが、他の作業が DB の変更の lock を持っています。その作業が終わるのを待ち、再実行も復元もせずに、まず "
+                        + verify(kind, MigrationMode.UPGRADE) + " で状態を確かめ、その案内に従ってください");
             }
             if (kind == DatabaseKind.JOURNAL) {
                 return new Recovery(changed, false, false, "更新が途中で終わりました（どこまで変わったか確かめられません）。そのまま再実行しないでください。戻す前に、"
