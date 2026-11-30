@@ -197,7 +197,8 @@ class CloudFormationReadmeTest {
     @Test
     void この版で行えない作業を書き復元の演習を実行できる形で残さない() throws IOException {
         assertThat(text().substring(0, text().indexOf("## 目次"))).contains("この版ではまだ行えない作業", "DB の schema と利用者の作成", "file の置き場所の初期化",
-                "RDS の証明書の認証局", "DB を戻す作業と、その演習");
+                "RDS の証明書の認証局", "DB を戻す作業と、その演習", "製品を新しい版にする作業");
+        assertThat(chapter("### 7.4", "### 7.5")).contains("**この版では行いません**").contains("失敗した時に DB を戻す手順が、まだありません");
         assertThat(chapter("## 9.", "## 10.")).contains("この版では、DB を戻す作業も、その演習も行いません").contains("最大で 2 時間ほど");
         assertThat(chapter("## 12.", "## 13.")).contains("DB を任意の時点に戻す確認は、この版では行いません");
         assertThat(text()).doesNotContain("restore-db-instance", "毎日 02:30");

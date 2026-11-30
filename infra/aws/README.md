@@ -13,6 +13,7 @@ source code・build の道具・Terraform 等は要りません。template は�
 | file の置き場所の初期化 | 3.6 の 5 | 初期化の道具がまだありません |
 | image を自社の置き場所へ写す命令 | 3.4 | 納品の一式の手順書に書きます |
 | DB を戻す作業と、その演習 | 9 | 復元の手順書がまだありません |
+| 製品を新しい版にする作業 | 7.4 | 失敗した時に DB を戻す手順が、まだありません |
 
 ## 目次
 
@@ -458,11 +459,14 @@ aws ecs update-service --cluster <ClusterName> --service <ServiceName> --desired
 
 ### 7.4 製品を新しい版にする
 
+**この版では行いません**（失敗した時に DB を戻す手順が、まだありません。冒頭の表）。下は、行えるようになった版での流れです。
+
 1. 新しい image を 20-registry の置き場所へ写し、digest を確かめます（3.4）。
 2. 30-app を、`DesiredCount` だけを `0` にして更新します。app が止まったことは DB の中の記録で確かめられるため、止めてから **300 秒ほど** 待ちます
    （異常に止まった記録が残っている時も、この時間が過ぎれば次へ進めます）。
 3. **DB の snapshot を手で取ります**（失敗した時に戻す先）。
-4. 30-app を新しい template と digest で更新します（`DesiredCount` は `0` のまま）。
+4. 10-data・20-registry の template も新しくなる時は、**stack policy も新しい file に入れ替えてから**（7.5）、変更セットを見て更新します。
+   30-app を新しい template と digest で更新します（`DesiredCount` は `0` のまま）。
 5. 移行用の task で DB を更新します。`--from-version` は、前の実行の証拠の `schema.latestVersion` の値です。実行・待ち・終了 code の確かめ方は
    3.6 の 2 と同じで、命令だけを替えます。
 
@@ -473,7 +477,7 @@ aws ecs update-service --cluster <ClusterName> --service <ServiceName> --desired
 6. 終了 code が 0 であることを確かめ、**もう一度 DB の snapshot を手で取ります**。
 7. `DesiredCount` だけを `1` にして更新します。
 
-5 の後に旧い版の app は起動できません（DB と版が合わないため、起動を拒みます）。
+5 の後に、旧い版の app は起動できません（DB と版が合わないため、起動を拒みます）。
 
 ### 7.5 stack policy の確かめ・貼り直し・入れ替え
 
