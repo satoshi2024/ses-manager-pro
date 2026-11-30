@@ -325,7 +325,9 @@ class BackupQuiesceResponderMySqlTest {
         Throwable failure = org.assertj.core.api.Assertions.catchThrowable(() ->
                 new org.springframework.boot.builder.SpringApplicationBuilder(RunnerFailureApplication.class)
                         .web(org.springframework.boot.WebApplicationType.NONE)
-                        .profiles("prod")
+                        // prod は stopRunner と同じく context の initializer で有効にする。.profiles("prod") では、context の前の検査
+                        // （ProductionDatabaseConnectionGuard）が、証明書の検証の無い試験の container への接続と、観測のための pool を正しく拒む
+                        .initializers(context -> context.getEnvironment().setActiveProfiles("prod"))
                         .properties(stopProperties())
                         .run());
         assertThat(failure).isNotNull();

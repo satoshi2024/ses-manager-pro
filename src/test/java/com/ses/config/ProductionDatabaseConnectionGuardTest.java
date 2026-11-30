@@ -43,6 +43,10 @@ class ProductionDatabaseConnectionGuardTest {
         MockEnvironment environment = prod().withProperty("spring.datasource.url", SAFE)
                 .withProperty("spring.datasource.hikari.data-source-properties.sslMode", "PREFERRED");
         assertThatThrownBy(() -> guard.postProcessEnvironment(environment, new SpringApplication())).isInstanceOf(IllegalStateException.class);
+        // data-source-properties にだけ書いた検証では、URL だけで接続する処理（起動の前の読取り・backup の書込み静止）が検証しない
+        assertThat(ProductionDatabaseConnectionGuard.violations(prod().withProperty("spring.datasource.url", HOST)
+                .withProperty("spring.datasource.hikari.data-source-properties.sslMode", "VERIFY_IDENTITY")))
+                .containsExactly("spring.datasource.url(sslMode)");
         // 利用者と password は、ここでは見ない（URL の規則の対象ではない）
         assertThat(ProductionDatabaseConnectionGuard.violations(prod().withProperty("spring.datasource.url", SAFE)
                 .withProperty("spring.datasource.hikari.data-source-properties.user", "ses_app"))).isEmpty();

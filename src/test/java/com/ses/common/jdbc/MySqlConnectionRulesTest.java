@@ -80,15 +80,28 @@ class MySqlConnectionRulesTest {
             info.setProperty(property[0], property[1]);
             assertThat(MySqlConnectionRules.violations(URL, info)).as(property[0]).isNotEmpty();
         }
-        // data-source-properties だけに書いた検証の設定は有効（driver が重ねる）
+    }
+
+    /** 起動の前の読取りと backup の書込み静止の pool は URL だけで接続する。data-source-properties にだけ書いた検証では足りない。 */
+    @Test
+    void data_source_propertiesだけに書いた検証の設定では通さない() {
         Properties info = new Properties();
         info.setProperty("sslMode", "VERIFY_IDENTITY");
-        assertThat(MySqlConnectionRules.violations(HOST, info)).isEmpty();
+        assertThat(MySqlConnectionRules.violations(HOST, info)).containsExactly("sslMode");
+        assertThat(MySqlConnectionRules.violations(URL, info)).isEmpty();
+        // URL の弱い属性を、data-source-properties で打ち消しても通さない
+        Properties off = new Properties();
+        off.setProperty("allowPublicKeyRetrieval", "false");
+        assertThat(MySqlConnectionRules.violations(URL + "&allowPublicKeyRetrieval=true", off)).contains("allowpublickeyretrieval");
     }
 
     @Test
     void MySQLのURLでなければ対象外と分かる() {
         assertThat(violations("jdbc:h2:mem:x;MODE=MySQL")).containsExactly(MySqlConnectionRules.NOT_MYSQL);
+        for (String space : List.of(" ", "\t", "\n")) {
+            assertThat(violations(space + "jdbc:mysqlx://h1/ses?sslMode=VERIFY_IDENTITY")).as("空白の後の MySQL の書き方は対象").doesNotContain(
+                    MySqlConnectionRules.NOT_MYSQL);
+        }
     }
 
     @Test

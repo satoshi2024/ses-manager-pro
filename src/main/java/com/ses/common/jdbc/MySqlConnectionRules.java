@@ -25,7 +25,7 @@ public final class MySqlConnectionRules {
     private static final String SSL_MODE = "sslmode";
     private static final String REQUIRED_SSL_MODE = "VERIFY_IDENTITY";
 
-    private static final Pattern MYSQL_LIKE = Pattern.compile("(?i)\s*jdbc:(?:mysql|mariadb)");
+    private static final Pattern MYSQL_LIKE = Pattern.compile("(?i)\\s*jdbc:(?:mysql|mariadb)");
     /** host は1つ・認証情報なし・{@code address=(...)} の形でない。 */
     private static final Pattern AUTHORITY = Pattern.compile(
             "(?i)jdbc:mysql://(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\\[[0-9a-f:.]+])(?::[0-9]{1,5})?(?:/([^/?#]*))?(?:\\?(.*))?", Pattern.DOTALL);
@@ -51,9 +51,19 @@ public final class MySqlConnectionRules {
     /**
      * 違反の一覧（空なら適合）。MySQL の URL でなければ {@link #NOT_MYSQL} だけを返す。
      *
+     * <p><b>URL だけでも、data-source-properties を重ねた後でも、どちらも適合する時だけ通す。</b>業務の pool は重ねた後の属性で接続するが、
+     * 起動の前の読取りと backup の書込み静止の pool は URL だけを使う。{@code sslMode} を data-source-properties にだけ書くと、そちらの接続が
+     * 証明書を検証せずに利用者名と password を送る。</p>
+     *
      * @param driverInfo Hikari が driver へ渡す data-source-properties（利用者と password を除く）
      */
     public static List<String> violations(String url, Properties driverInfo) {
+        Set<String> violations = new TreeSet<>(judge(url, new Properties()));
+        violations.addAll(judge(url, driverInfo));
+        return List.copyOf(violations);
+    }
+
+    private static List<String> judge(String url, Properties driverInfo) {
         ConnectorJUrl kind = ConnectorJUrl.inspect(url, driverInfo);
         if (kind == ConnectorJUrl.NOT_CONNECTOR_J) {
             // MySQL の書き方なのに driver が受け付けない形（jdbc:mysqlx: 等）は、対象外ではなく host の違反にする
