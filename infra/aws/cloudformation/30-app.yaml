@@ -537,28 +537,36 @@ Rules:
         AssertDescription: AppSubnetA と AppSubnetB は、別の AZ の subnet にしてください。
   AppZonesAreInTheAlbZones:
     Assertions:
-      - Assert:
-          Fn::Contains:
-            - - Fn::ValueOf:
-                  - AlbSubnetA
-                  - AvailabilityZone
-              - Fn::ValueOf:
-                  - AlbSubnetB
-                  - AvailabilityZone
+      - Assert: !Or
+          - !Equals
             - Fn::ValueOf:
                 - AppSubnetA
                 - AvailabilityZone
+            - Fn::ValueOf:
+                - AlbSubnetA
+                - AvailabilityZone
+          - !Equals
+            - Fn::ValueOf:
+                - AppSubnetA
+                - AvailabilityZone
+            - Fn::ValueOf:
+                - AlbSubnetB
+                - AvailabilityZone
         AssertDescription: AppSubnetA は、ALB の subnet と同じ AZ の物にしてください（ALB が無い AZ の app には入口から届きません）。
-      - Assert:
-          Fn::Contains:
-            - - Fn::ValueOf:
-                  - AlbSubnetA
-                  - AvailabilityZone
-              - Fn::ValueOf:
-                  - AlbSubnetB
-                  - AvailabilityZone
+      - Assert: !Or
+          - !Equals
             - Fn::ValueOf:
                 - AppSubnetB
+                - AvailabilityZone
+            - Fn::ValueOf:
+                - AlbSubnetA
+                - AvailabilityZone
+          - !Equals
+            - Fn::ValueOf:
+                - AppSubnetB
+                - AvailabilityZone
+            - Fn::ValueOf:
+                - AlbSubnetB
                 - AvailabilityZone
         AssertDescription: AppSubnetB は、ALB の subnet と同じ AZ の物にしてください（ALB が無い AZ の app には入口から届きません）。
   AlbAndAppSubnetsAreSeparate:

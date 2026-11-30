@@ -128,7 +128,6 @@ public final class CfnStack {
             case "Fn::Not" -> !ruleBoolean(arguments.get(0));
             case "Fn::And" -> arguments.stream().allMatch(this::ruleBoolean);
             case "Fn::Or" -> arguments.stream().anyMatch(this::ruleBoolean);
-            case "Fn::Contains" -> ruleList(arguments.get(0)).contains(ruleValue(arguments.get(1)));
             case "Fn::EachMemberEquals" -> ruleList(arguments.get(0)).stream().allMatch(ruleValue(arguments.get(1))::equals);
             case "Fn::EachMemberIn" -> ruleList(arguments.get(1)).containsAll(ruleList(arguments.get(0)));
             default -> throw new IllegalArgumentException("Rules で使えない関数です: " + function.getKey());
