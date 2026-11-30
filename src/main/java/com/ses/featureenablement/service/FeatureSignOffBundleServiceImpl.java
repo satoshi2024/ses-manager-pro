@@ -328,7 +328,7 @@ public class FeatureSignOffBundleServiceImpl implements FeatureSignOffBundleServ
         endBundle(context, bundle, "REVOKED", checked.userId(), reason);
         List<Feature> closed = transitions.closeDependents(context, bundleKind.allMembers(), "SIGN_OFF_REVOKED");
         write.finish(context);
-        write.notifier().notifyAdministrators("bundleRevoked", new Object[]{bundleKind.code()},
+        write.notifier().notifyAdministrators("bundleRevoked", new Object[0],
                 "FEATURE_ENABLEMENT:BUNDLE_REVOKED:" + bundle.getId(), List.of());
     }
 

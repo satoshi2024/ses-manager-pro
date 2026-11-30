@@ -7,9 +7,8 @@ import java.util.regex.Pattern;
 /**
  * 署名の参照（決定 ID・文書 ID・ticket 番号等）の共通の規則（feature-enablement-console design §6.3）。
  *
- * <p>placeholder の語の規則は {@code LifecycleDualConfirmationReleaseGate}（NF01 二者確認の起動時検査）から移した共通の部品で、
- * 起動時検査もこの部品を使う（同じ値を同じに判定する。W3-21a review P3-6: 完全一致だけでは {@code TODO-1}・{@code TBD2026}・
- * {@code xxxxx} が通った）。</p>
+ * <p>placeholder の語の規則は NF01 二者確認の旧い起動時検査から移した共通の部品（W3-21a review P3-6: 完全一致だけでは
+ * {@code TODO-1}・{@code TBD2026}・{@code xxxxx} が通った）。</p>
  */
 public final class SignOffReferenceRules {
 

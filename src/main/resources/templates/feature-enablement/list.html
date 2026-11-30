@@ -10,7 +10,7 @@
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
             <h2 class="h3 mb-1 text-light"><i class="bi bi-toggles me-2 text-info"></i><th:block th:text="#{featureEnablement.title}">機能の開放</th:block></h2>
-            <p class="text-muted small mb-0" th:text="#{featureEnablement.subtitle}">機能は条件を満たした後、申請と別の管理者の承認で開きます。閉じるのは管理者1名でできます。</p>
+            <p class="text-muted small mb-0" th:text="#{featureEnablement.subtitle}">使う機能を管理者が開きます。開く前に、足りない条件と設定を画面で確かめます。</p>
         </div>
         <button type="button" class="btn btn-outline-light btn-sm" id="featureEnablementReload">
             <i class="bi bi-arrow-clockwise me-1"></i><th:block th:text="#{featureEnablement.btn.reload}">再読込</th:block>
@@ -21,15 +21,12 @@
         <i class="bi bi-exclamation-octagon me-2"></i><th:block th:text="#{featureEnablement.masterClosed}">緊急の総スイッチが閉じています。</th:block>
     </div>
     <div class="alert alert-secondary d-none" id="featureEnablementPropertyAlert" role="status">
-        <i class="bi bi-info-circle me-2"></i><th:block th:text="#{featureEnablement.propertySource}">この環境は配備の設定の源で動いています。</th:block>
+        <i class="bi bi-info-circle me-2"></i><th:block th:text="#{featureEnablement.propertySource}">この環境では、機能を画面から開閉できません。</th:block>
     </div>
 
     <ul class="nav nav-tabs mb-3" id="featureEnablementTabs" role="tablist">
         <li class="nav-item" role="presentation">
-            <button class="nav-link active" id="fe-units-tab" data-bs-toggle="tab" data-bs-target="#fe-units-pane" type="button" role="tab" th:text="#{featureEnablement.tab.units}">開放単位</button>
-        </li>
-        <li class="nav-item" role="presentation">
-            <button class="nav-link" id="fe-requests-tab" data-bs-toggle="tab" data-bs-target="#fe-requests-pane" type="button" role="tab" th:text="#{featureEnablement.tab.requests}">申請</button>
+            <button class="nav-link active" id="fe-units-tab" data-bs-toggle="tab" data-bs-target="#fe-units-pane" type="button" role="tab" th:text="#{featureEnablement.tab.units}">機能</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="fe-signoffs-tab" data-bs-toggle="tab" data-bs-target="#fe-signoffs-pane" type="button" role="tab" th:text="#{featureEnablement.tab.signOffs}">署名・受理</button>
@@ -37,14 +34,14 @@
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="fe-events-tab" data-bs-toggle="tab" data-bs-target="#fe-events-pane" type="button" role="tab" th:text="#{featureEnablement.tab.events}">履歴</button>
         </li>
-        <!-- 段階 B（FE-B03）: 承認で変える設定（NF02 の公開範囲） -->
+        <!-- 管理者が画面で変える設定 -->
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="fe-settings-tab" data-bs-toggle="tab" data-bs-target="#fe-settings-pane" type="button" role="tab" th:text="#{featureEnablement.tab.settings}">設定</button>
         </li>
     </ul>
 
     <div class="tab-content">
-        <!-- 開放単位 -->
+        <!-- 機能の一覧 -->
         <div class="tab-pane fade show active" id="fe-units-pane" role="tabpanel">
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-body p-0">
@@ -52,50 +49,18 @@
                         <table class="table table-dark table-hover align-middle mb-0">
                             <thead>
                             <tr class="text-muted small">
-                                <th class="ps-3" th:text="#{featureEnablement.unit.name}">開放単位</th>
-                                <th th:text="#{featureEnablement.unit.state}">DB の状態</th>
-                                <th th:text="#{featureEnablement.unit.effective}">実効値</th>
-                                <th th:text="#{featureEnablement.unit.pending}">申請中</th>
-                                <th th:text="#{featureEnablement.unit.openUntil}">有効期限</th>
-                                <th th:text="#{featureEnablement.unit.lastEvaluation}">最後の評価</th>
+                                <th class="ps-3" th:text="#{featureEnablement.unit.name}">機能</th>
+                                <th th:text="#{featureEnablement.unit.state}">状態</th>
+                                <th th:text="#{featureEnablement.unit.lastEvaluation}">条件の検査</th>
                                 <th class="text-end pe-3" th:text="#{featureEnablement.unit.actions}">操作</th>
                             </tr>
                             </thead>
                             <tbody id="featureEnablementUnits">
-                            <tr><td colspan="7" class="text-center text-muted py-4" th:text="#{common.msg.loading}">読み込み中...</td></tr>
+                            <tr><td colspan="4" class="text-center text-muted py-4" th:text="#{common.msg.loading}">読み込み中...</td></tr>
                             </tbody>
                         </table>
                     </div>
                 </div>
-            </div>
-        </div>
-
-        <!-- 申請 -->
-        <div class="tab-pane fade" id="fe-requests-pane" role="tabpanel">
-            <div class="card bg-card border-dark shadow-sm">
-                <div class="card-body p-0">
-                    <div class="table-responsive">
-                        <table class="table table-dark table-hover align-middle mb-0">
-                            <thead>
-                            <tr class="text-muted small">
-                                <th class="ps-3" th:text="#{featureEnablement.request.id}">ID</th>
-                                <th th:text="#{featureEnablement.request.type}">種類</th>
-                                <th th:text="#{featureEnablement.request.target}">対象</th>
-                                <th th:text="#{featureEnablement.request.status}">状態</th>
-                                <th th:text="#{featureEnablement.request.requestedBy}">申請者</th>
-                                <th th:text="#{featureEnablement.request.requestedAt}">申請時刻</th>
-                                <th th:text="#{featureEnablement.request.expiresAt}">期限</th>
-                                <th th:text="#{featureEnablement.request.summary}">条件の要約</th>
-                                <th class="text-end pe-3" th:text="#{featureEnablement.unit.actions}">操作</th>
-                            </tr>
-                            </thead>
-                            <tbody id="featureEnablementRequests">
-                            <tr><td colspan="9" class="text-center text-muted py-4" th:text="#{common.msg.loading}">読み込み中...</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-                <div class="card-footer bg-transparent border-dark py-2" id="featureEnablementRequestsPager"></div>
             </div>
         </div>
 
@@ -134,6 +99,28 @@
                     </div>
                 </div>
             </div>
+            <h3 class="h6 text-light mb-2" th:text="#{featureEnablement.extension.title}">署名の延長の申請</h3>
+            <div class="card bg-card border-dark shadow-sm mb-3">
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-dark table-hover align-middle mb-0">
+                            <thead>
+                            <tr class="text-muted small">
+                                <th class="ps-3" th:text="#{featureEnablement.extension.signOff}">署名</th>
+                                <th th:text="#{featureEnablement.extension.newExpiresOn}">新しい失効日</th>
+                                <th th:text="#{featureEnablement.request.status}">状態</th>
+                                <th th:text="#{featureEnablement.request.requestedBy}">申請者</th>
+                                <th th:text="#{featureEnablement.request.expiresAt}">期限</th>
+                                <th class="text-end pe-3" th:text="#{featureEnablement.unit.actions}">操作</th>
+                            </tr>
+                            </thead>
+                            <tbody id="featureEnablementExtensions">
+                            <tr><td colspan="6" class="text-center text-muted py-4" th:text="#{common.msg.loading}">読み込み中...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
             <h3 class="h6 text-light mb-2" th:text="#{featureEnablement.bundle.title}">署名の組</h3>
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-body p-0">
@@ -167,18 +154,19 @@
                             <label class="form-label text-muted small" for="feEventSubjectType" th:text="#{featureEnablement.event.subjectType}">対象の種類</label>
                             <select class="form-select bg-dark border-secondary text-light" id="feEventSubjectType">
                                 <option value="" th:text="#{common.label.all}">すべて</option>
-                                <option value="FEATURE" th:text="#{featureEnablement.subject.FEATURE}">開放単位</option>
-                                <option value="REQUEST" th:text="#{featureEnablement.subject.REQUEST}">申請</option>
+                                <option value="FEATURE" th:text="#{featureEnablement.subject.FEATURE}">機能</option>
+                                <option value="SETTING" th:text="#{featureEnablement.subject.SETTING}">設定</option>
+                                <option value="SUBGATE" th:text="#{featureEnablement.subject.SUBGATE}">機能の中の操作</option>
                                 <option value="SIGN_OFF" th:text="#{featureEnablement.subject.SIGN_OFF}">署名</option>
                                 <option value="BUNDLE" th:text="#{featureEnablement.subject.BUNDLE}">署名の組</option>
-                                <option value="SUBGATE" th:text="#{featureEnablement.subject.SUBGATE}">副入口</option>
-                                <option value="MASTER" th:text="#{featureEnablement.subject.MASTER}">総スイッチ</option>
-                                <option value="SETTING" th:text="#{featureEnablement.subject.SETTING}">設定</option>
+                                <option value="REQUEST" th:text="#{featureEnablement.subject.REQUEST}">署名の延長の申請</option>
                             </select>
                         </div>
                         <div class="col-md-3">
-                            <label class="form-label text-muted small" for="feEventSubjectKey" th:text="#{featureEnablement.event.subjectKey}">対象</label>
-                            <input type="text" class="form-control bg-dark border-secondary text-light" id="feEventSubjectKey" maxlength="64" placeholder="NF04">
+                            <label class="form-label text-muted small" for="feEventUnit" th:text="#{featureEnablement.unit.name}">機能</label>
+                            <select class="form-select bg-dark border-secondary text-light" id="feEventUnit">
+                                <option value="" th:text="#{common.label.all}">すべて</option>
+                            </select>
                         </div>
                         <div class="col-md-2">
                             <label class="form-label text-muted small" for="feEventFrom" th:text="#{featureEnablement.event.from}">開始日</label>
@@ -221,10 +209,10 @@
             </div>
         </div>
 
-        <!-- 設定（段階 B の FE-B03。申請と別の管理者の承認で変える。承認は「申請」tab） -->
+        <!-- 設定（管理者1名が、変更前と変更後の値を確かめて変える） -->
         <div class="tab-pane fade" id="fe-settings-pane" role="tabpanel">
             <div class="alert alert-secondary small" th:text="#{featureEnablement.setting.help}">
-                顧客へ見せる範囲を変える設定です。決定の署名の値と同じ値だけを申請でき、別の管理者が承認すると次の判定から効きます。
+                顧客へ見せる範囲を変える設定です。変えると、次の判定から新しい値で動きます。
             </div>
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-body p-0">
@@ -234,14 +222,12 @@
                             <tr class="text-muted small">
                                 <th class="ps-3" th:text="#{featureEnablement.setting.name}">設定</th>
                                 <th th:text="#{featureEnablement.setting.value}">今の値</th>
-                                <th th:text="#{featureEnablement.setting.decisionValue}">決定の署名の値</th>
-                                <th th:text="#{featureEnablement.setting.inventory}">棚卸し</th>
-                                <th th:text="#{featureEnablement.setting.pending}">申請中</th>
+                                <th th:text="#{featureEnablement.setting.changed}">最後の変更</th>
                                 <th class="text-end pe-3" th:text="#{featureEnablement.unit.actions}">操作</th>
                             </tr>
                             </thead>
                             <tbody id="featureEnablementSettings">
-                            <tr><td colspan="6" class="text-center text-muted py-4" th:text="#{common.msg.loading}">読み込み中...</td></tr>
+                            <tr><td colspan="4" class="text-center text-muted py-4" th:text="#{common.msg.loading}">読み込み中...</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -250,12 +236,12 @@
         </div>
     </div>
 
-    <!-- 開放単位の詳細 -->
+    <!-- 機能の詳細 -->
     <div class="modal fade" id="featureEnablementDetailModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-xl modal-dialog-scrollable">
             <div class="modal-content bg-dark text-light border-secondary">
                 <div class="modal-header border-secondary">
-                    <h5 class="modal-title" id="featureEnablementDetailTitle" th:text="#{featureEnablement.detail.title}">開放単位の詳細</h5>
+                    <h5 class="modal-title" id="featureEnablementDetailTitle" th:text="#{featureEnablement.detail.title}">機能の詳細</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:attr="aria-label=#{featureEnablement.btn.closeDialog}"></button>
                 </div>
                 <div class="modal-body" id="featureEnablementDetailBody"></div>

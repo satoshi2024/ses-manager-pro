@@ -3,11 +3,11 @@ package com.ses.config.integrationhub;
 import com.ses.config.feature.Feature;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
+import com.ses.featureenablement.condition.FeatureConfigFingerprint;
+import com.ses.featureenablement.condition.FeatureConfiguration;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.condition.MasterSwitchConditionEvaluator;
 import com.ses.featureenablement.condition.SecretPresenceConditionEvaluator;
-import com.ses.featureenablement.condition.SignOffConditionEvaluator;
-import com.ses.featureenablement.service.FeatureSignOffRegistrar;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
 import com.ses.service.integrationhub.IntegrationHubDigest;
 import org.springframework.core.env.Environment;
@@ -20,23 +20,25 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * NF05 の開閉の判定（feature-enablement-console design §9.1 の 0・§9.4。FE-D01）。普通の値（開放状態・確認済みの署名の値と期間・
+ * NF05 の開閉の判定（feature-enablement-console design §9.1 の 0・§9.4。FE-D01）。普通の値（開放状態と開いた時の指紋・
  * barrier の行・OFF の監査の有無・bind した properties・総スイッチ・今日）を入力にする純粋な関数で、起動の前の読取り
  * （{@code IntegrationHubEnablementBootResolver}。JDBC で入力を作る）と評価器（{@code IntegrationHubEnablementConditions}。mapper と
  * snapshot で入力を作る）が共用する（判定の写しを持たない。review P3-14）。
  *
  * <ul>
- *   <li>総スイッチ・署名・鍵の判定は共通の評価器（{@link MasterSwitchConditionEvaluator}・{@link SignOffConditionEvaluator}・
+ *   <li>総スイッチ・鍵の判定は共通の評価器（{@link MasterSwitchConditionEvaluator}・
  *       {@link SecretPresenceConditionEvaluator}）をそのまま呼ぶ。評価器の経路では registry が同じ共通の評価器を呼ぶため、評価器は
  *       {@link #specificChecks} だけを返す。</li>
  *   <li>固有の判定: {@link IntegrationHubExternalApiProperties#boundaryViolations} と
- *       {@link IntegrationHubProductionEnablementPolicy#violationList}（承認の値は {@link IntegrationHubApprovals}）、outbound の
+ *       {@link IntegrationHubProductionEnablementPolicy#violationList}（開いた時に残した指紋との照合は {@link
+ *       IntegrationHubStoredFingerprints}。開く操作と、閉じている開放単位の画面の再評価では照合しない。ENT-FE-C2）、outbound の
  *       barrier の行の tenant の指紋（継続の条件。phase は問わない）と、開放の遷移の前提（{@code barrier.offRecorded}: phase が
- *       {@code OFF} で {@code NF05_OUTBOUND_OFF} の監査がある。申請・承認・{@code BOOT_PENDING} だけ。review P1-1）。</li>
+ *       {@code OFF} で {@code NF05_OUTBOUND_OFF} の監査がある。開く操作と {@code BOOT_PENDING} だけ。review P1-1）。</li>
  *   <li>起動の判定（{@link #decide}）: 開放状態が {@code OPEN}・{@code OPEN_PENDING_RESTART} で、全ての check が成り立つ時だけ開。
  *       {@code OPEN} は {@code STARTUP}（指紋だけ）、{@code OPEN_PENDING_RESTART} は {@code BOOT_PENDING}（OFF の記録も要る）で判定する
  *       （既に開いている outbound の再起動で OFF を要求しない）。</li>
@@ -81,9 +83,12 @@ public final class IntegrationHubEnablementDecision {
      * @param state       開放状態（行が無ければ null）
      * @param version     行の版（行が無ければ -1）
      * @param everOpened  一度でも開いたか（{@code opened_at} が非 NULL）
+     * @param fingerprintFormat 開いた時に残した指紋の正規形の版（無ければ null）
+     * @param fingerprint 開いた時に残した配備の設定の指紋（無ければ null）
      */
-    public record DirectionState(String state, int version, boolean everOpened) {
-        public static final DirectionState NONE = new DirectionState(null, -1, false);
+    public record DirectionState(String state, int version, boolean everOpened, String fingerprintFormat,
+                                 String fingerprint) {
+        public static final DirectionState NONE = new DirectionState(null, -1, false, null, null);
 
         boolean openLike() {
             return "OPEN".equals(state) || "OPEN_PENDING_RESTART".equals(state);
@@ -122,20 +127,17 @@ public final class IntegrationHubEnablementDecision {
      * @param masterAllowed        総スイッチが許可か
      * @param inbound              inbound の開放状態
      * @param outbound             outbound の開放状態
-     * @param signOffs             確認済みの署名（種別 → 内容）
      * @param barrier              barrier の行
      * @param offAuditRecorded     {@code NF05_OUTBOUND_OFF} の監査があるか（読まなかった・読めなければ null）
      * @param retentionRowsPresent NF05 の保存期間の対象の表に行があるか
      * @param properties           bind した {@code integration.hub.*}
      * @param environment          鍵の有無と credential の検査に使う環境（null なら鍵は無い扱い）
-     * @param approvals            承認の値（null なら確認済みの署名から作る）
      * @param truststore           outbound の truststore の読取り
      */
     public record BootInputs(String tenantId, LocalDate today, boolean masterAllowed, DirectionState inbound,
-                             DirectionState outbound, Map<String, FeatureEnablementSnapshot.ConfirmedSignOff> signOffs,
-                             BarrierRead barrier, Boolean offAuditRecorded, boolean retentionRowsPresent,
-                             IntegrationHubExternalApiProperties properties, Environment environment,
-                             IntegrationHubApprovals approvals, TruststoreRead truststore) {
+                             DirectionState outbound, BarrierRead barrier, Boolean offAuditRecorded,
+                             boolean retentionRowsPresent, IntegrationHubExternalApiProperties properties,
+                             Environment environment, TruststoreRead truststore) {
 
         public BootInputs {
             Objects.requireNonNull(tenantId, "tenantId");
@@ -143,14 +145,8 @@ public final class IntegrationHubEnablementDecision {
             Objects.requireNonNull(properties, "properties");
             inbound = inbound == null ? DirectionState.NONE : inbound;
             outbound = outbound == null ? DirectionState.NONE : outbound;
-            signOffs = signOffs == null ? Map.of() : Map.copyOf(signOffs);
             barrier = barrier == null ? BarrierRead.unreadable() : barrier;
             truststore = truststore == null ? TruststoreRead.notAttempted() : truststore;
-        }
-
-        /** 承認の値（明示が無ければ確認済みの署名から）。 */
-        public IntegrationHubApprovals effectiveApprovals() {
-            return approvals != null ? approvals : approvalsFromSignOffs(signOffs);
         }
 
         DirectionState state(Feature feature) {
@@ -224,7 +220,7 @@ public final class IntegrationHubEnablementDecision {
     }
 
     /**
-     * 全ての check（総スイッチ・署名・鍵の共通の評価器と固有の check）。開放の遷移の前提は {@code purpose} が判定する目的の時だけ含める。
+     * 全ての check（総スイッチ・鍵の共通の評価器と固有の check）。開放の遷移の前提は {@code purpose} が判定する目的の時だけ含める。
      */
     public static List<FeatureConditionCheck> checks(Feature feature, BootInputs inputs,
                                                      FeatureEvaluationContext.Purpose purpose,
@@ -232,7 +228,6 @@ public final class IntegrationHubEnablementDecision {
         requireNf05(feature);
         FeatureEvaluationContext context = context(inputs, purpose, feature);
         List<FeatureConditionCheck> checks = new ArrayList<>(new MasterSwitchConditionEvaluator().evaluate(feature, context));
-        checks.addAll(new SignOffConditionEvaluator(catalog).evaluate(feature, context));
         if (inputs.environment() != null) {
             checks.addAll(new SecretPresenceConditionEvaluator(catalog, inputs.environment()).evaluate(feature, context));
         }
@@ -240,7 +235,21 @@ public final class IntegrationHubEnablementDecision {
         return checks;
     }
 
-    /** 固有の check（境界・承認の検査と barrier。評価器が返す部分）。 */
+    /**
+     * 照合する指紋。開く操作（{@code OPEN}）は残した値がまだ無いため照合せず、画面の再評価（{@code DISPLAY}）は開いている時だけ照合する。
+     * それ以外（起動時・定期・変更時・再起動の反映）は常に照合し、無ければ不成立（fail-closed）。
+     */
+    static IntegrationHubStoredFingerprints.Fingerprint expected(Feature feature, BootInputs inputs,
+                                                                 FeatureEvaluationContext.Purpose purpose) {
+        DirectionState state = inputs.state(feature);
+        if (purpose == FeatureEvaluationContext.Purpose.OPEN
+                || (purpose == FeatureEvaluationContext.Purpose.DISPLAY && !state.openLike())) {
+            return IntegrationHubStoredFingerprints.Fingerprint.NOT_COMPARED;
+        }
+        return IntegrationHubStoredFingerprints.Fingerprint.stored(state.fingerprintFormat(), state.fingerprint());
+    }
+
+    /** 固有の check（境界・指紋の検査と barrier。評価器が返す部分）。 */
     public static List<FeatureConditionCheck> specificChecks(Feature feature, BootInputs inputs,
                                                              FeatureEvaluationContext.Purpose purpose) {
         requireNf05(feature);
@@ -250,14 +259,16 @@ public final class IntegrationHubEnablementDecision {
         List<IntegrationHubProductionEnablementPolicy.Violation> violations = new ArrayList<>(
                 IntegrationHubExternalApiProperties.boundaryViolations(properties, inbound, !inbound));
         TruststoreRead truststore = inputs.truststore();
+        IntegrationHubStoredFingerprints.Fingerprint stored = expected(feature, inputs, purpose);
         violations.addAll(IntegrationHubProductionEnablementPolicy.violationList(properties, inputs.environment(), inbound,
-                !inbound, inputs.effectiveApprovals(), inbound ? null : truststore.content()));
+                !inbound, new IntegrationHubStoredFingerprints(inbound ? stored : null, inbound ? null : stored),
+                inbound ? null : truststore.content()));
         String prefix = inbound ? "nf05.inbound" : "nf05.outbound";
         for (IntegrationHubProductionEnablementPolicy.Violation violation : violations) {
             // truststore を読まなかった・読めなかった（file の一時の失敗を含む）は評価できない類（review rb-fe-d P3-3）
-            if (!inbound && "nf05.outbound.truststore.unreadable".equals(violation.code())) {
-                checks.add(FeatureConditionCheck.unverifiable(CODE_TRUSTSTORE_UNVERIFIABLE,
-                        FeatureConditionCheck.Category.AUTO));
+            Optional<String> unverifiable = unverifiableViolation(violation.code());
+            if (unverifiable.isPresent()) {
+                checks.add(FeatureConditionCheck.unverifiable(unverifiable.get(), FeatureConditionCheck.Category.AUTO));
                 continue;
             }
             checks.add(FeatureConditionCheck.unsatisfied(violation.code(), FeatureConditionCheck.Category.AUTO, false));
@@ -319,52 +330,64 @@ public final class IntegrationHubEnablementDecision {
         return IntegrationHubDigest.sha256Hex(tenant == null ? "" : tenant);
     }
 
-    /** 確認済みの署名から承認の値を作る（{@code NF05_DG05_IN}・{@code NF05_DG05_OUT} の参照と {@code approvalDigest}）。 */
-    public static IntegrationHubApprovals approvalsFromSignOffs(
-            Map<String, FeatureEnablementSnapshot.ConfirmedSignOff> signOffs) {
-        return new IntegrationHubApprovals(decisionOf(signOffs.get("NF05_DG05_IN")),
-                decisionOf(signOffs.get("NF05_DG05_OUT")));
-    }
-
-    private static IntegrationHubApprovals.Decision decisionOf(FeatureEnablementSnapshot.ConfirmedSignOff signOff) {
-        if (signOff == null) {
-            return IntegrationHubApprovals.Decision.NONE;
-        }
-        String digest;
-        try {
-            digest = FeatureSignOffRegistrar.structuredMap(signOff.structuredValues()).get("approvalDigest");
-        } catch (RuntimeException unreadable) {
-            digest = null;
-        }
-        return new IntegrationHubApprovals.Decision(signOff.reference(), digest);
-    }
-
     /** truststore の file を1回だけ読む（読めない・空・1 MiB 超過なら null。path を例外に出さない）。 */
     public static byte[] readTruststore(String path) {
-        return IntegrationHubApprovalDigest.readTruststore(path);
+        return IntegrationHubConfigFingerprint.readTruststore(path);
     }
 
     /**
-     * 現在の配備の設定から計算した承認内容の digest。tenant・truststore が digest の形式に合わなければ null。署名の登録の応答で DG-05 の
-     * digest の一致・不一致を返すことは実装しない（統括の決定 2026-11-29。FE-A06）。一致・不一致は開放単位の評価の check
-     * （{@code nf05.<方向>.approvalDigest.mismatch}）で画面に出し、食い違う間は開けない。main の code はこの method を呼ばず、試験が署名の
-     * 値を作るために使う。
+     * 境界の検査の違反のうち、評価できない類（truststore の file の一時の失敗）なら、その条件の code。起動の前の判定・定期の評価・起動の境界の
+     * 検査の安全網が同じ規則で扱う（状態を変えず、その起動だけ閉じる。ENT-FE-C2b の P3-10）。
      */
-    public static String currentDigest(Feature feature, IntegrationHubExternalApiProperties properties, String decisionId,
-                                       byte[] truststoreContent) {
+    public static Optional<String> unverifiableViolation(String violationCode) {
+        return "nf05.outbound.truststore.unreadable".equals(violationCode) ? Optional.of(CODE_TRUSTSTORE_UNVERIFIABLE)
+                : Optional.empty();
+    }
+
+    /**
+     * 現在の配備の設定の指紋（開く操作が開放状態の行に残し、確認画面の操作の指紋にも入れる）。tenant が正規形の形式に合わない、または
+     * outbound の truststore を読めていなければ空。
+     *
+     * @param truststoreContent outbound の truststore の byte 列（lock の前に読んだもの。inbound は使わない）
+     */
+    public static Optional<FeatureConfigFingerprint> currentFingerprint(Feature feature,
+                                                                        IntegrationHubExternalApiProperties properties,
+                                                                        byte[] truststoreContent) {
+        return fingerprint(feature, properties, IntegrationHubConfigFingerprint.sha256Hex(truststoreContent));
+    }
+
+    /**
+     * 現在の配備の設定（確認画面に出す内容と指紋）。同じ byte 列の要約1つから両方を作る（見せた内容と残す指紋が食い違わない。ENT-FE-C2b）。
+     * 指紋を作れなければ空。
+     *
+     * @param truststoreContent outbound の truststore の byte 列（lock の前に読んだもの。inbound は使わない）
+     */
+    public static Optional<FeatureConfiguration> currentConfiguration(Feature feature,
+                                                                      IntegrationHubExternalApiProperties properties,
+                                                                      byte[] truststoreContent) {
+        String truststoreSha256 = IntegrationHubConfigFingerprint.sha256Hex(truststoreContent);
+        return fingerprint(feature, properties, truststoreSha256).map(fingerprint -> new FeatureConfiguration(fingerprint,
+                IntegrationHubConfigurationItems.items(feature, properties, truststoreSha256)));
+    }
+
+    private static Optional<FeatureConfigFingerprint> fingerprint(Feature feature,
+                                                                  IntegrationHubExternalApiProperties properties,
+                                                                  String truststoreSha256) {
         requireNf05(feature);
-        String canonical = feature == Feature.NF05_INBOUND
-                ? IntegrationHubApprovalDigest.canonicalInbound(properties, decisionId)
-                : IntegrationHubApprovalDigest.canonicalOutbound(properties, decisionId,
-                        IntegrationHubApprovalDigest.sha256Hex(truststoreContent));
-        return IntegrationHubApprovalDigest.digest(canonical);
+        boolean inbound = feature == Feature.NF05_INBOUND;
+        String canonical = inbound ? IntegrationHubConfigFingerprint.canonicalInbound(properties)
+                : IntegrationHubConfigFingerprint.canonicalOutbound(properties, truststoreSha256);
+        return canonical == null ? Optional.empty() : Optional.of(new FeatureConfigFingerprint(
+                inbound ? IntegrationHubConfigFingerprint.INBOUND_FORMAT_VERSION
+                        : IntegrationHubConfigFingerprint.OUTBOUND_FORMAT_VERSION,
+                IntegrationHubConfigFingerprint.digest(canonical)));
     }
 
     private static FeatureEvaluationContext context(BootInputs inputs, FeatureEvaluationContext.Purpose purpose,
                                                     Feature feature) {
         Instant start = inputs.today().atStartOfDay(JST).toInstant();
         FeatureEnablementSnapshot snapshot = new FeatureEnablementSnapshot(0L, start, start, inputs.masterAllowed(),
-                Map.of(), Map.of(), inputs.signOffs(), Map.of());
+                Map.of(), Map.of(), Map.of(), Map.of());
         return new FeatureEvaluationContext(inputs.tenantId(), inputs.today(), Clock.fixed(start, JST), snapshot, purpose,
                 Set.of(feature), false);
     }

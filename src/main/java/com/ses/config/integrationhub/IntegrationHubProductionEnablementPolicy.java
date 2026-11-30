@@ -10,29 +10,23 @@ import java.util.regex.Pattern;
 /**
  * productionにおけるNF-05の開放判定（N5-P2-3、Q-12）。
  *
- * <p>inbound（public-api）とoutbound（external-transport）を独立に評価する。各方向は自分の決定IDと
- * allow-listだけを見て、もう一方の方向の設定には依存しない。outboundを開けるためにpublic-apiを
- * trueにする迂回はinboundの承認項目欠落として拒否される。
+ * <p>inbound（public-api）とoutbound（external-transport）を独立に評価する。各方向は自分の許可の一覧と、開いた時に残した配備の設定の
+ * 指紋だけを見て、もう一方の方向の設定には依存しない。outboundを開けるためにpublic-apiをtrueにする迂回はinboundの項目の欠落として
+ * 拒否される。既定値（両方向OFF、provider.mode=MOCK）は常に通る。
  *
- * <p>正本の承認項目と決定IDの形式は {@code .kiro/specs/integration-hub-public-api/dg-05-enablement-decision-draft.md}。
- * 既定値（両方向OFF、provider.mode=MOCK）は承認なしで常に通る。
+ * <p>開いた後の配備の設定の変化は、開いた時に開放状態の行へ残した指紋（{@link IntegrationHubStoredFingerprints}。正規形は
+ * {@link IntegrationHubConfigFingerprint}）との照合で検出する（ENT-FE-C2。以前の DG-05 の決定 ID と承認 digest の照合を置き換えた）。
+ * 指紋が無い・版が違う・合わなければ、開いている方向の違反になる（fail-closed）。開く操作の評価だけは残した値がまだ無いため照合しない。
+ * 違反文言は固定で、設定値・再計算した指紋を含めない。
  *
- * <p>決定IDは形式だけでなく、決定書に記載された承認内容の digest（{@code approval-digest}）へ束縛する（b-13）。
- * 正規形は {@link IntegrationHubApprovalDigest}。不一致・未設定・形式不正は開放する方向の違反として起動を止める。
- * 違反文言は固定で、設定値・再計算したdigestを含めない。
- *
- * <p>純粋化（feature-enablement-console design §9.5。FE-D01）: 検査する方向と承認の値（{@link IntegrationHubApprovals}）を引数で
- * 受け、flag と承認の値を properties から読まない（property の源の呼出し {@link #violations(IntegrationHubExternalApiProperties,
- * Environment)} だけが properties から作る）。truststore の検査は読んだ byte 列だけを見て、properties へ何も記録しない（記録は
- * 起動時の値が開の時の {@code validateBoundaries} だけが行う）。違反は固定の code（{@link Violation#code()}）と固定の文言を持ち、
- * boot resolver と評価器は code を、起動時検査は文言を使う。outbound が閉じている間の mode は MOCK か HTTPS を許す（承認の前に
- * HTTPS と承認の内容を配備の設定に入れるため。transport の bean は outbound が閉じていれば作られない）。</p>
+ * <p>純粋化（feature-enablement-console design §9.5。FE-D01）: 検査する方向と指紋を引数で受け、flag を properties から読まない
+ * （起動時検査の呼出し {@link #violations(IntegrationHubExternalApiProperties, Environment)} だけが flag を読む）。truststore の検査は
+ * 読んだ byte 列だけを見て、properties へ何も記録しない（記録は起動時の値が開の時の {@code validateBoundaries} だけが行う）。違反は固定の
+ * code（{@link Violation#code()}）と固定の文言を持ち、boot resolver と評価器は code を、起動時検査は文言を使う。outbound が閉じている間の
+ * mode は MOCK か HTTPS を許す（開く前に HTTPS と接続の内容を配備の設定に入れるため。transport の bean は outbound が閉じていれば
+ * 作られない）。</p>
  */
 final class IntegrationHubProductionEnablementPolicy {
-    /** DG-05 inbound決定ID。日付は署名日、末尾は同日の連番。 */
-    static final Pattern INBOUND_DECISION_ID = Pattern.compile("DG-05-IN-[0-9]{8}-[0-9]{2}");
-    /** DG-05 outbound決定ID。inboundと別番号にし、片方向の決定でもう片方向を開けない。 */
-    static final Pattern OUTBOUND_DECISION_ID = Pattern.compile("DG-05-OUT-[0-9]{8}-[0-9]{2}");
     /** 承認済み送信元CIDRの最小prefix。これより広い範囲は取引先の送信元として承認できない。 */
     static final int MIN_IPV4_CLIENT_PREFIX = 16;
     static final int MIN_IPV6_CLIENT_PREFIX = 32;
@@ -49,7 +43,7 @@ final class IntegrationHubProductionEnablementPolicy {
     private IntegrationHubProductionEnablementPolicy() {
     }
 
-    /** productionの境界違反があれば最初の違反で起動を止める（property の源。flag と承認の値を properties から読む）。 */
+    /** productionの境界違反があれば最初の違反で起動を止める（flag を properties から、指紋を起動の前の読取りが写した値から読む）。 */
     static void requireProductionBoundary(IntegrationHubExternalApiProperties properties, Environment environment) {
         List<String> violations = violations(properties, environment);
         if (!violations.isEmpty()) {
@@ -58,30 +52,32 @@ final class IntegrationHubProductionEnablementPolicy {
     }
 
     /**
-     * 全違反の文言を返す（property の源の呼出し。flag と承認の値を properties から作る）。test・runbookの事前確認で、どの承認項目が
-     * 欠けているかを一度に示すために使う。truststore は読むだけで記録しない。
+     * 全違反の文言を返す（flag を properties から、指紋を起動の前の読取りが写した値から読む）。どの項目が欠けているかを一度に示すために
+     * 使う。truststore は読むだけで記録しない。
      */
     static List<String> violations(IntegrationHubExternalApiProperties properties, Environment environment) {
         boolean inbound = Boolean.TRUE.equals(properties.getPublicApi().getEnabled());
         boolean outbound = Boolean.TRUE.equals(properties.getExternalTransport().getEnabled());
         byte[] truststore = outbound
-                ? IntegrationHubApprovalDigest.readTruststore(properties.getExternalTransport().getTruststorePath()) : null;
+                ? IntegrationHubConfigFingerprint.readTruststore(properties.getExternalTransport().getTruststorePath()) : null;
         return messages(violationList(properties, environment, inbound, outbound,
-                IntegrationHubApprovals.fromProperties(properties), truststore));
+                IntegrationHubStoredFingerprints.fromBootProperties(environment), truststore));
     }
 
     /**
      * 純粋な検査（FE-D01）。{@code inbound}・{@code outbound} は検査する方向（閉じている process でも、開いた場合の違反を求める）。
-     * 承認の値は引数、truststore は読んだ byte 列（読めなければ null）。
+     * 指紋は引数、truststore は読んだ byte 列（読めなければ null）。
      */
     static List<Violation> violationList(IntegrationHubExternalApiProperties properties, Environment environment,
-                                         boolean inbound, boolean outbound, IntegrationHubApprovals approvals,
+                                         boolean inbound, boolean outbound,
+                                         IntegrationHubStoredFingerprints fingerprints,
                                          byte[] truststoreContent) {
         List<Violation> violations = new ArrayList<>(flagIndependentViolations(properties, outbound));
         if (inbound || outbound) {
             violations.addAll(credentialViolations(environment));
         }
-        IntegrationHubApprovals values = approvals == null ? IntegrationHubApprovals.none() : approvals;
+        IntegrationHubStoredFingerprints values = fingerprints == null ? IntegrationHubStoredFingerprints.missing()
+                : fingerprints;
         if (inbound) {
             violations.addAll(inboundViolationList(properties, values.inbound()));
         }
@@ -112,21 +108,11 @@ final class IntegrationHubProductionEnablementPolicy {
         return violations;
     }
 
-    /** inbound（read API + inbound webhook）の承認項目の文言（承認の値は properties から作る。property の源と試験の呼出し）。 */
-    static List<String> inboundViolations(IntegrationHubExternalApiProperties properties) {
-        return messages(inboundViolationList(properties, IntegrationHubApprovals.fromProperties(properties).inbound()));
-    }
-
-    /** inbound（read API + inbound webhook）の承認項目。outbound側の設定は参照しない。 */
+    /** inbound（read API + inbound webhook）の項目。outbound側の設定は参照しない。 */
     static List<Violation> inboundViolationList(IntegrationHubExternalApiProperties properties,
-                                                IntegrationHubApprovals.Decision decision) {
+                                                IntegrationHubStoredFingerprints.Fingerprint stored) {
         List<Violation> violations = new ArrayList<>();
-        IntegrationHubApprovals.Decision value = decision == null ? IntegrationHubApprovals.Decision.NONE : decision;
         IntegrationHubExternalApiProperties.InboundApproval approval = properties.getPublicApi().getApproval();
-        if (value.decisionId() == null || !INBOUND_DECISION_ID.matcher(value.decisionId()).matches()) {
-            violations.add(new Violation("nf05.inbound.decisionId",
-                    "inbound開放にはDG-05-IN-YYYYMMDD-NN形式のpublic-api.approval.decision-idが必要です"));
-        }
         List<String> cidrs = approval == null ? List.of() : approval.getAllowedClientCidrs();
         if (cidrs == null || cidrs.isEmpty()) {
             violations.add(new Violation("nf05.inbound.allowedClientCidrs.missing",
@@ -154,41 +140,27 @@ final class IntegrationHubProductionEnablementPolicy {
             violations.add(new Violation("nf05.inbound.trustedProxies.missing",
                     "inbound開放にはLBのCIDRをsecurity.trusted-proxiesへ設定してください"));
         }
-        String configured = IntegrationHubApprovalDigest.normalizeConfiguredDigest(value.approvalDigest());
-        String canonical = IntegrationHubApprovalDigest.canonicalInbound(properties, value.decisionId());
-        if (configured == null) {
-            violations.add(new Violation("nf05.inbound.approvalDigest.missing",
-                    "inbound開放にはpublic-api.approval.approval-digest（決定書の承認内容のSHA-256、小文字hex 64桁）が必要です"));
+        String canonical = IntegrationHubConfigFingerprint.canonicalInbound(properties);
+        if (missing(stored)) {
+            violations.add(new Violation("nf05.inbound.configFingerprint.missing",
+                    "inboundを開いた時の接続の内容の記録がありません（画面「機能の開放」で内容を確かめて開いてください）"));
         } else if (canonical == null) {
-            violations.add(new Violation("nf05.inbound.approvalDigest.tenant",
-                    "inbound承認digestの算出にはtopology.bound-tenant-idを英数字と._:-の100文字以内にしてください"));
-        } else if (!configured.equals(IntegrationHubApprovalDigest.digest(canonical))) {
-            // 決定IDを取り直さずに承認値（CIDR・trusted proxy・provider等）を変えた設定を止める。
-            violations.add(new Violation("nf05.inbound.approvalDigest.mismatch",
-                    "public-api.approval.approval-digestが現行のinbound承認内容と一致しません（決定書と設定を照合してください）"));
+            violations.add(new Violation("nf05.inbound.boundTenant.format",
+                    "inboundの接続の内容の照合にはtopology.bound-tenant-idを英数字と._:-の100文字以内にしてください"));
+        } else if (mismatch(stored, IntegrationHubConfigFingerprint.INBOUND_FORMAT_VERSION, canonical)) {
+            // 開いた後に接続の内容（CIDR・trusted proxy・provider等）を変えた設定を止める。
+            violations.add(new Violation("nf05.inbound.configFingerprint.mismatch",
+                    "現行のinboundの接続の内容が、開いた時の内容と一致しません（画面「機能の開放」で内容を確かめて開き直してください）"));
         }
         return violations;
     }
 
-    /**
-     * outbound（webhook送信）の承認項目の文言（承認の値は properties から作る。property の源と試験の呼出し）。truststore は読むだけで
-     * 記録しない。
-     */
-    static List<String> outboundViolations(IntegrationHubExternalApiProperties properties) {
-        return messages(outboundViolationList(properties, IntegrationHubApprovals.fromProperties(properties).outbound(),
-                IntegrationHubApprovalDigest.readTruststore(properties.getExternalTransport().getTruststorePath())));
-    }
-
-    /** outbound（webhook送信）の承認項目。public-api側の設定は参照しない。truststore は読んだ byte 列（読めなければ null）。 */
+    /** outbound（webhook送信）の項目。public-api側の設定は参照しない。truststore は読んだ byte 列（読めなければ null）。 */
     static List<Violation> outboundViolationList(IntegrationHubExternalApiProperties properties,
-                                                 IntegrationHubApprovals.Decision decision, byte[] truststoreContent) {
+                                                 IntegrationHubStoredFingerprints.Fingerprint stored,
+                                                 byte[] truststoreContent) {
         List<Violation> violations = new ArrayList<>();
-        IntegrationHubApprovals.Decision value = decision == null ? IntegrationHubApprovals.Decision.NONE : decision;
         IntegrationHubExternalApiProperties.OutboundApproval approval = properties.getExternalTransport().getApproval();
-        if (value.decisionId() == null || !OUTBOUND_DECISION_ID.matcher(value.decisionId()).matches()) {
-            violations.add(new Violation("nf05.outbound.decisionId",
-                    "outbound開放にはDG-05-OUT-YYYYMMDD-NN形式のexternal-transport.approval.decision-idが必要です"));
-        }
         List<String> destinations = approval == null ? List.of() : approval.getAllowedDestinations();
         if (destinations == null || destinations.isEmpty()) {
             violations.add(new Violation("nf05.outbound.allowedDestinations.missing",
@@ -200,27 +172,37 @@ final class IntegrationHubProductionEnablementPolicy {
         if (!productionOutboundCapable(properties.getProvider().getMode())) {
             violations.add(new Violation("nf05.outbound.providerMode", "outbound開放にはprovider.mode=HTTPSが必要です"));
         }
-        String configured = IntegrationHubApprovalDigest.normalizeConfiguredDigest(value.approvalDigest());
-        String truststore = IntegrationHubApprovalDigest.sha256Hex(truststoreContent);
-        if (configured == null) {
-            violations.add(new Violation("nf05.outbound.approvalDigest.missing",
-                    "outbound開放にはexternal-transport.approval.approval-digest（決定書の承認内容のSHA-256、小文字hex 64桁）が必要です"));
+        String truststore = IntegrationHubConfigFingerprint.sha256Hex(truststoreContent);
+        if (missing(stored)) {
+            violations.add(new Violation("nf05.outbound.configFingerprint.missing",
+                    "outboundを開いた時の接続の内容の記録がありません（画面「機能の開放」で内容を確かめて開いてください）"));
         } else if (truststore == null) {
-            // truststoreの内容（信頼する発行者）も承認内容に含めるため、読めなければ照合できない。
+            // truststoreの内容（信頼する発行者）も接続の内容に含めるため、読めなければ照合できない。
             violations.add(new Violation("nf05.outbound.truststore.unreadable",
-                    "outbound承認digestの照合にはexternal-transport.truststore-pathのfileを読める必要があります（1MiB以下）"));
+                    "outboundの接続の内容の照合にはexternal-transport.truststore-pathのfileを読める必要があります（1MiB以下）"));
         } else {
-            String canonical = IntegrationHubApprovalDigest.canonicalOutbound(properties, value.decisionId(), truststore);
+            String canonical = IntegrationHubConfigFingerprint.canonicalOutbound(properties, truststore);
             if (canonical == null) {
-                violations.add(new Violation("nf05.outbound.approvalDigest.tenant",
-                        "outbound承認digestの算出にはtopology.bound-tenant-idを英数字と._:-の100文字以内にしてください"));
-            } else if (!configured.equals(IntegrationHubApprovalDigest.digest(canonical))) {
-                // 送信先・truststore・送信量を決定書と違う値へ変えた設定を止める。
-                violations.add(new Violation("nf05.outbound.approvalDigest.mismatch",
-                        "external-transport.approval.approval-digestが現行のoutbound承認内容と一致しません（決定書と設定を照合してください）"));
+                violations.add(new Violation("nf05.outbound.boundTenant.format",
+                        "outboundの接続の内容の照合にはtopology.bound-tenant-idを英数字と._:-の100文字以内にしてください"));
+            } else if (mismatch(stored, IntegrationHubConfigFingerprint.OUTBOUND_FORMAT_VERSION, canonical)) {
+                // 開いた後に送信先・truststore・送信量を変えた設定を止める。
+                violations.add(new Violation("nf05.outbound.configFingerprint.mismatch",
+                        "現行のoutboundの接続の内容が、開いた時の内容と一致しません（画面「機能の開放」で内容を確かめて開き直してください）"));
             }
         }
         return violations;
+    }
+
+    /** 照合するのに残した指紋が無いか（引数が無い時も欠落として扱う。fail-closed）。 */
+    private static boolean missing(IntegrationHubStoredFingerprints.Fingerprint stored) {
+        return stored == null || (stored.compare() && !stored.present());
+    }
+
+    /** 照合する指紋が、今の版の正規形の指紋と違うか（版の違う行は照合できず違うものとする）。 */
+    private static boolean mismatch(IntegrationHubStoredFingerprints.Fingerprint stored, String format, String canonical) {
+        return stored.compare() && !(format.equals(stored.format())
+                && java.util.Objects.equals(stored.value(), IntegrationHubConfigFingerprint.digest(canonical)));
     }
 
     /**

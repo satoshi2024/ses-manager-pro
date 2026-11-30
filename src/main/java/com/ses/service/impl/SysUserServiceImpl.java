@@ -81,7 +81,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     }
 
     /**
-     * 管理者の role の付与の通知（機能の開放の二人の承認の残る穴への対策。feature-enablement-console design §11.1）。
+     * 管理者の role の付与の通知（管理者は1名で機能を開閉できるため、増えたことに気づけるようにする。feature-enablement-console design §11.1）。
      * 手動構築のテストでは未配線で、通知しない。
      */
     private com.ses.featureenablement.service.AdministratorRoleGrantNotifier administratorRoleGrantNotifier;

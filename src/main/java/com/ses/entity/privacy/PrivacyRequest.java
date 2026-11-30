@@ -26,12 +26,12 @@ public class PrivacyRequest extends BaseEntity {
     private String status;
     private String channel;
     private LocalDateTime receivedAt;
-    /** D-06 の期限規則で計算した期限日。規則未設定なら NULL。 */
+    /** 請求への回答の日数の設定から計算した期限日。設定が無ければ NULL。 */
     private LocalDate dueDate;
     private String intakeTicketRef;
     private String identityState;
     private String identityEvidenceRef;
-    /** 適用した D-06 本人確認基準の決定ID。 */
+    /** 本人確認に適用した手順書の名称と版。 */
     private String identityRuleRef;
     private Long identityVerifiedBy;
     private LocalDateTime identityVerifiedAt;

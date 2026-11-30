@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * FE-A04（design §3.2）: snapshot の既定（行の無い開放単位は CLOSED・openUntil は閉）、最後に読めた時刻の更新、設定の未設定、
- * 空の snapshot（全て閉）、{@code openUntil} の計算（要る署名の最も早い失効日・欠落で閉・条件付きの種別）。
+ * 空の snapshot（全て閉）、{@code openUntil} の計算（要る署名の最も早い失効日・欠落で閉・要らなければ失効なし）。
  */
 class FeatureEnablementSnapshotTest {
 
@@ -50,20 +50,21 @@ class FeatureEnablementSnapshotTest {
     }
 
     @Test
-    void openUntilは要る署名の最も早い失効日で欠落なら閉で条件付きの種別は設定がある時だけ数える() {
+    void openUntilは要る署名の最も早い失効日で欠落なら閉で要らなければ失効なし() {
         LocalDate signed = LocalDate.of(2026, 11, 1);
         FeatureEnablementSnapshot snapshot = FeatureEnablementTestSnapshots.builder(NOW)
-                .signOff("NF02_PORTAL_PUBLICATION", 1, 0, signed, LocalDate.of(2027, 3, 1))
-                .signOff("NF02_PORTAL_DG02_AC", 2, 0, signed, LocalDate.of(2027, 1, 15))
-                .signOff("NF02_PORTAL_VISIBLE_SINCE_DECISION", 3, 0, signed, LocalDate.of(2027, 6, 1))
-                .signOff("NF02_PORTAL_BROWSER_CHECK", 4, 0, signed, LocalDate.of(2028, 1, 1)).build();
+                .signOff("NF03_A", 1, 0, signed, LocalDate.of(2027, 3, 1))
+                .signOff("NF03_B", 2, 0, signed, LocalDate.of(2027, 1, 15)).build();
 
-        assertThat(SignOffRequirements.openUntil(catalog, Feature.NF02_CUSTOMER_PORTAL, snapshot.signOffs(),
-                snapshot.bundles(), snapshot.settings())).isEqualTo(LocalDate.of(2027, 1, 15));
-        assertThat(SignOffRequirements.openUntil(catalog, Feature.NF02_CUSTOMER_PORTAL, snapshot.signOffs(),
-                snapshot.bundles(), Map.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE, "2027-04-01T00:00:00+09:00")))
-                .as("公開範囲を設定すると棚卸しも要る（無ければ閉）").isEqualTo(LocalDate.MIN);
-        assertThat(SignOffRequirements.applicableKinds(catalog, Feature.NF02_CUSTOMER_PORTAL, Map.of()))
-                .doesNotContain("NF02_PORTAL_INVENTORY");
+        FeatureEnablementCatalog required = com.ses.featureenablement.FeatureEnablementTestConfiguration.catalogRequiring(
+                Feature.NF03, "NF03_A", "NF03_B");
+        assertThat(SignOffRequirements.openUntil(required, Feature.NF03, snapshot.signOffs(), snapshot.bundles(),
+                snapshot.settings())).isEqualTo(LocalDate.of(2027, 1, 15));
+        FeatureEnablementCatalog missing = com.ses.featureenablement.FeatureEnablementTestConfiguration.catalogRequiring(
+                Feature.NF03, "NF03_A", "NF03_C");
+        assertThat(SignOffRequirements.openUntil(missing, Feature.NF03, snapshot.signOffs(), snapshot.bundles(),
+                snapshot.settings())).as("1つでも無ければ閉").isEqualTo(LocalDate.MIN);
+        assertThat(SignOffRequirements.openUntil(catalog, Feature.NF03, Map.of(), Map.of(), Map.of()))
+                .as("署名を要しない開放単位（ENT-FE-C1）は失効なし").isEqualTo(LocalDate.MAX);
     }
 }
