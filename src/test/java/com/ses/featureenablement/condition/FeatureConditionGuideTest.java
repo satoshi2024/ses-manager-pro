@@ -389,6 +389,22 @@ class FeatureConditionGuideTest {
         }
     }
 
+    /** zh: 会社の休日は、条件の文も画面の名前と同じ「休息日」と呼ぶ（祝日の「节假日」は別の言葉。ENT-UI-D review の P3-6）。 */
+    @Test
+    void zhの会社の休日は画面の名前と同じ休息日と呼ぶ() throws IOException {
+        Properties messages = load("messages_zh_CN.properties");
+        assertThat(messages.getProperty("workCalendar.title")).isEqualTo("休息日设置");
+        for (String key : List.of("conditionLabel.calendar", "conditionMissing.calendar", "conditionAction.calendar",
+                "conditionLabel.calendarUnverifiable", "conditionMissing.calendarUnverifiable", "unitImpact.NF02")) {
+            assertThat(messages.getProperty("featureEnablement." + key)).as(key).contains("休息日");
+        }
+        for (String key : messages.stringPropertyNames()) {
+            if (key.startsWith("featureEnablement.")) {
+                assertThat(messages.getProperty(key)).as(key).doesNotContain("假日");
+            }
+        }
+    }
+
     /**
      * 個人情報の管理者の呼び方は1つだけ（ENT-UI-D）: 条件の文と、権限グループの割当ての画面の人数の文が、4言語とも同じ言葉を使う（旧い呼び方
      * 「個人情報の管理の担当」等は、どの文にも残さない）。
