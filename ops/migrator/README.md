@@ -102,7 +102,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'%';
 
 | 名前 | 置き場所 | 内容 |
 |---|---|---|
-| `FLYWAY_URL` | environment | `jdbc:mysql://<host>:3306/<schema>?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo`（下の注意） |
+| `FLYWAY_URL` | environment | `jdbc:mysql://<host>:3306/<schema>?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/app/rds-ca/rds-ca.p12&trustCertificateKeyStoreType=PKCS12&trustCertificateKeyStorePassword=changeit&serverTimezone=Asia/Tokyo`（下の注意） |
 | `FLYWAY_USER` | secrets | DB の変更に使う利用者（2.1 の `ses_migrator`） |
 | `FLYWAY_PASSWORD` | secrets | 上の利用者の password（12 文字以上） |
 | `ADMIN_INITIAL_PASSWORD` | secrets | 初期管理者 `admin` の最初の password の平文（下の注意） |
@@ -114,10 +114,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'%';
 `_JAVA_OPTIONS`・`CLASSPATH`・`EXPECTED_DB_HOST`・`EXPECTED_SCHEMA` が1つでもあれば実行しません。`journal` の命令では、初期管理者と app の
 password も渡せません。
 
-- **接続**: 通信の暗号化と接続先の証明書の検証（`sslMode=VERIFY_IDENTITY`）は必須で、弱くする設定はありません。DB の証明書の認証局が
-  image の既定の信頼の一覧に無い時は、`trustCertificateKeyStoreUrl=file:/…`・`trustCertificateKeyStoreType=PKCS12`・
-  `trustCertificateKeyStorePassword=…` を `FLYWAY_URL` に足します。**この password は秘密として扱いません**（認証局の証明書だけを入れた
-  file にし、秘密鍵を入れない）。他に使えるのは `serverTimezone`・`connectionTimeZone`（`Asia/Tokyo` だけ）、`useUnicode`、
+- **接続**: 通信の暗号化と接続先の証明書の検証（`sslMode=VERIFY_IDENTITY`）は必須で、弱くする設定はありません。RDS の証明書の認証局は
+  image に入っています（`/app/rds-ca/rds-ca.p12`）。上の3つの `trustCertificateKeyStore…` をそのまま書いてください。`changeit` は公開されている
+  証明書だけの file を読むための決まった値で、**この password は秘密として扱いません**（別の認証局を使う時も、認証局の証明書だけを入れた file にし、
+  秘密鍵を入れない）。他に使えるのは `serverTimezone`・`connectionTimeZone`（`Asia/Tokyo` だけ）、`useUnicode`、
   `characterEncoding`、`connectTimeout`、`tcpKeepAlive` だけです。host は1つで、URL に利用者名・password・`#`・`%`・`+` は書けません。
 - **初期管理者の password**: `--mode=fresh` では、平文か hash のどちらか一方が必要です。平文は Secrets Manager で無作為に生成し
   （12 文字以上・72 byte 以下・半角の英字と数字を含む・空白なし）、task の中で hash にします。広く知られた語を含む値は使えません。

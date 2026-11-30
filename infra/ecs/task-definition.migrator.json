@@ -35,7 +35,7 @@
       },
       "command": ["help"],
       "environment": [
-        { "name": "FLYWAY_URL", "value": "jdbc:mysql://DB_HOST_PLACEHOLDER:3306/ses_manager_db?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo" }
+        { "name": "FLYWAY_URL", "value": "jdbc:mysql://DB_HOST_PLACEHOLDER:3306/ses_manager_db?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/app/rds-ca/rds-ca.p12&trustCertificateKeyStoreType=PKCS12&trustCertificateKeyStorePassword=changeit&serverTimezone=Asia/Tokyo" }
       ],
       "secrets": [
         {

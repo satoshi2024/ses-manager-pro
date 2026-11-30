@@ -74,7 +74,13 @@ expect 'image の ENTRYPOINT' "$(config '{{json .Config.Entrypoint}}')" \
 if config '{{range .Config.Env}}{{println .}}{{end}}' | grep -qE '^(JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS|CLASSPATH|LOADER_|SPRING_|FLYWAY_)'; then
   fail 'image の環境変数に、migrator が拒むものがある'
 fi
-expect '/app の中身' "$(dk run --rm --label "$label" --entrypoint ls "$image" -A /app | tr '\n' ' ' | sed 's/ $//')" 'app.jar'
+expect '/app の中身' "$(dk run --rm --label "$label" --entrypoint ls "$image" -A /app | tr '\n' ' ' | sed 's/ $//')" 'app.jar rds-ca'
+# RDS の証明書の truststore（公開の証明書だけ。root 所有・読取り専用）
+truststore=(-keystore /app/rds-ca/rds-ca.p12 -storetype PKCS12 -storepass changeit)
+expect 'truststore の owner と mode' "$(dk run --rm --label "$label" --entrypoint stat "$image" -c '%u:%g %a' /app/rds-ca/rds-ca.p12)" '0:0 444'
+expect 'truststore の証明書の枚数' "$(dk run --rm --label "$label" --entrypoint keytool "$image" -list "${truststore[@]}" | grep -c trustedCertEntry)" '114'
+expect 'truststore の東京 region の証明書' "$(dk run --rm --label "$label" --entrypoint keytool "$image" -list -v "${truststore[@]}" | grep -E '^Owner: ' | grep -oE 'Amazon RDS ap-northeast-1 Root CA (RSA2048|RSA4096|ECC384) G1' | sort | tr '\n' ';')" \
+  'Amazon RDS ap-northeast-1 Root CA ECC384 G1;Amazon RDS ap-northeast-1 Root CA RSA2048 G1;Amazon RDS ap-northeast-1 Root CA RSA4096 G1;'
 expect 'image の JAR' "$(dk run --rm --label "$label" --entrypoint sha256sum "$image" /app/app.jar | cut -d' ' -f1)" "$jar_sha"
 dk volume create "$volume" > /dev/null
 expect 'container の uid:gid' "$(dk run --rm --label "$label" --read-only --network none -v "$volume:/tmp" --entrypoint id "$image" -u):$(dk run --rm --label "$label" --read-only --network none -v "$volume:/tmp" --entrypoint id "$image" -g)" '10001:10001'
