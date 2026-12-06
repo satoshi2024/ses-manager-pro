@@ -544,9 +544,6 @@ class CloudFormationSecurityTest {
         assertThat(actual).containsExactlyInAnyOrder(
                 "AlbSecurityGroup <- 443 203.0.113.64/28", "AlbSecurityGroup <- 443 198.51.100.32/28",
                 "AppSecurityGroup -> 3306 JournalDbSecurityGroup",
-                // 点検用の task: app と同じ相手（DB・file・mail・IdP と AWS の API）
-                "OpsSecurityGroup -> 443 0.0.0.0/0", "OpsSecurityGroup -> 3306 DbSecurityGroup", "OpsSecurityGroup -> 2049 FileSystemSecurityGroup",
-                "OpsSecurityGroup -> 587 0.0.0.0/0", "DbSecurityGroup <- 3306 OpsSecurityGroup", "FileSystemSecurityGroup <- 2049 OpsSecurityGroup",
                 // 保全の記録の DB: app と、その DB の移行用の task だけ（DB の管理者の task も同じ security group）
                 "JournalJobSecurityGroup -> 443 0.0.0.0/0", "JournalJobSecurityGroup -> 3306 JournalDbSecurityGroup",
                 "JournalDbSecurityGroup <- 3306 AppSecurityGroup", "JournalDbSecurityGroup <- 3306 JournalJobSecurityGroup",
@@ -554,6 +551,12 @@ class CloudFormationSecurityTest {
         // DB の管理者の task は、移行用の task と同じ security group（DB の 3306 と AWS の API の 443 だけ）
         assertThat(String.valueOf(asMap(app.outputs().get("MigratorNetworkConfiguration")).get("Value")))
                 .contains(String.valueOf(app.resolve(Map.of("Fn::GetAtt", List.of("JobSecurityGroup", "GroupId")))));
+        // 点検用の task は、app と同じ subnet・security group（network の確認が、app と同じ経路で届くかを確かめる）。自分の security group も規則も持たない
+        assertThat(String.valueOf(asMap(app.outputs().get("OpsNetworkConfiguration")).get("Value")))
+                .isEqualTo("awsvpcConfiguration={subnets=[" + CfnFixtures.APP_A + "," + CfnFixtures.APP_B + "],securityGroups=["
+                        + app.resolve(Map.of("Fn::GetAtt", List.of("AppSecurityGroup", "GroupId"))) + "],assignPublicIp=DISABLED}");
+        assertThat(String.valueOf(app.properties("Service").get("NetworkConfiguration")))
+                .contains(String.valueOf(app.resolve(Map.of("Fn::GetAtt", List.of("AppSecurityGroup", "GroupId")))));
         // 既定では、security group も規則も 1 つも増えない
         CfnStack plainApp = CfnFixtures.app(steady());
         assertThat(plainApp.template().resources().keySet().stream().filter(plainApp::created)
@@ -1176,6 +1179,9 @@ class CloudFormationSecurityTest {
         assertThat(running.properties("BackupMissingAlarm")).containsEntry("TreatMissingData", "breaching");
         // 使う時だけの警報は、使わない時は作らない
         assertThat(CfnFixtures.app(steady()).created("JournalFreeStorageAlarm")).isFalse();
+        // DB の event は、業務の DB と、使う時は保全の記録の DB の両方
+        assertThat(running.properties("DbEvents").get("SourceIds")).isEqualTo(List.of("ses-prod-data-db", "ses-prod-journal-db"));
+        assertThat(CfnFixtures.app(steady()).properties("DbEvents").get("SourceIds")).isEqualTo(List.of("ses-prod-data-db"));
         // mail を書いた時だけ購読を作る
         assertThat(running.created("AlarmSubscription")).isFalse();
         assertThat(CfnFixtures.app(with(steady(), "AlarmEmail", "ops@example.com")).properties("AlarmSubscription"))

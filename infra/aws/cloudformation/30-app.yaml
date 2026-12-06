@@ -861,9 +861,6 @@ Conditions:
     - !Condition UseHoldJournal
     - !Condition UseDatabaseAdminTask
   UseOperationsTask: !Equals [!Ref EnableOperationsTask, 'true']
-  AddOpsSmtpEgress: !And
-    - !Condition UseOperationsTask
-    - !Condition AddSmtpEgress
 
 Resources:
   # ==== 2 つ目の 30-app を作らせないための鍵 ====
@@ -1087,40 +1084,6 @@ Resources:
             Fn::ImportValue: !Sub ${DataStackName}-DbSecurityGroupId
           Description: Database
 
-  # 点検用の task（使う間だけ）。DB・file・mail の server・IdP に届くかを、app と同じ経路で確かめる。入口は無い
-  OpsSecurityGroup:
-    Type: AWS::EC2::SecurityGroup
-    Condition: UseOperationsTask
-    Properties:
-      GroupDescription: Operations task
-      VpcId: !Ref VpcId
-      SecurityGroupEgress:
-        - IpProtocol: tcp
-          FromPort: 443
-          ToPort: 443
-          CidrIp: 0.0.0.0/0
-          Description: HTTPS to the IdP and AWS
-        - IpProtocol: tcp
-          FromPort: 3306
-          ToPort: 3306
-          DestinationSecurityGroupId:
-            Fn::ImportValue: !Sub ${DataStackName}-DbSecurityGroupId
-          Description: Database
-        - IpProtocol: tcp
-          FromPort: 2049
-          ToPort: 2049
-          DestinationSecurityGroupId:
-            Fn::ImportValue: !Sub ${DataStackName}-FileSystemSecurityGroupId
-          Description: File system
-        - !If
-          - AddOpsSmtpEgress
-          - IpProtocol: tcp
-            FromPort: !Ref SmtpPort
-            ToPort: !Ref SmtpPort
-            CidrIp: 0.0.0.0/0
-            Description: Mail server
-          - !Ref AWS::NoValue
-
   # 保全の記録の DB の移行用の task（使う時だけ）。業務の DB には届かない
   JournalJobSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -1176,34 +1139,6 @@ Resources:
       ToPort: 2049
       SourceSecurityGroupId: !GetAtt AppSecurityGroup.GroupId
       Description: Application
-
-  DbFromOps:
-    Type: AWS::EC2::SecurityGroupIngress
-    Condition: UseOperationsTask
-    DependsOn:
-      - AppStackLockParameter
-    Properties:
-      GroupId:
-        Fn::ImportValue: !Sub ${DataStackName}-DbSecurityGroupId
-      IpProtocol: tcp
-      FromPort: 3306
-      ToPort: 3306
-      SourceSecurityGroupId: !GetAtt OpsSecurityGroup.GroupId
-      Description: Operations task
-
-  FileSystemFromOps:
-    Type: AWS::EC2::SecurityGroupIngress
-    Condition: UseOperationsTask
-    DependsOn:
-      - AppStackLockParameter
-    Properties:
-      GroupId:
-        Fn::ImportValue: !Sub ${DataStackName}-FileSystemSecurityGroupId
-      IpProtocol: tcp
-      FromPort: 2049
-      ToPort: 2049
-      SourceSecurityGroupId: !GetAtt OpsSecurityGroup.GroupId
-      Description: Operations task
 
   JournalFromApp:
     Type: AWS::EC2::SecurityGroupIngress
@@ -2366,7 +2301,8 @@ Resources:
       Volumes:
         - Name: tmp
 
-  # file の置き場所の初期化と照合、network の確認（使う間だけ）。app と同じ access point を使う
+  # file の置き場所の初期化と照合、network の確認（使う間だけ）。app と同じ access point を使い、app と同じ subnet・security group で動かす
+  # （network の確認が、app と同じ経路で届くかを確かめるため）
   MigratorOpsTaskDefinition:
     Type: AWS::ECS::TaskDefinition
     Condition: UseOperationsTask
@@ -3882,6 +3818,11 @@ Resources:
       SourceType: db-instance
       SourceIds:
         - Fn::ImportValue: !Sub ${DataStackName}-DbInstanceIdentifier
+        # 保全の記録の DB（使う時だけ）。止まっている間は、削除の処理も止まる
+        - !If
+          - UseHoldJournal
+          - Fn::ImportValue: !Sub ${HoldJournalStackName}-DbInstanceIdentifier
+          - !Ref AWS::NoValue
       EventCategories:
         - availability
         - configuration change
@@ -4076,8 +4017,8 @@ Outputs:
     Value: !Ref MigratorOpsTaskDefinition
   OpsNetworkConfiguration:
     Condition: UseOperationsTask
-    Description: 点検用の task を run-task で実行する時の --network-configuration
-    Value: !Sub awsvpcConfiguration={subnets=[${AppSubnetA},${AppSubnetB}],securityGroups=[${OpsSecurityGroup.GroupId}],assignPublicIp=DISABLED}
+    Description: 点検用の task を run-task で実行する時の --network-configuration（app と同じ subnet と security group）
+    Value: !Sub awsvpcConfiguration={subnets=[${AppSubnetA},${AppSubnetB}],securityGroups=[${AppSecurityGroup.GroupId}],assignPublicIp=DISABLED}
   JournalMigratorTaskDefinitionArn:
     Condition: UseHoldJournal
     Description: 保全の記録の DB の移行用の task definition

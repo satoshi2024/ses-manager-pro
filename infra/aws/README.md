@@ -78,6 +78,7 @@ source code・build の道具・Terraform 等は要りません。template は�
 - AWS が service のために使う role（service-linked role）の作成: `iam:CreateServiceLinkedRole`（その account で初めて使う時）。
 - 鍵（KMS）の作成と、その鍵での許可（grant）の作成。
 - 秘密の値の版に label を付ける権限（3.3 の 4 と 5 章）: `secretsmanager:ListSecretVersionIds`・`secretsmanager:UpdateSecretVersionStage`。
+  DB の利用者の password を替える時（7.7）は、`secretsmanager:GetRandomPassword`・`secretsmanager:PutSecretValue` も要ります。
 - 2 つ目の 30-app を作らせないための鍵（Parameter Store）: `ssm:PutParameter`・`ssm:GetParameters`・`ssm:DeleteParameter`・
   `ssm:AddTagsToResource`・`ssm:RemoveTagsFromResource`。
 
@@ -85,6 +86,8 @@ source code・build の道具・Terraform 等は要りません。template は�
 
 - VPC と ALB の subnet の範囲が、10.0.0.0/8・172.16.0.0/12・192.168.0.0/16・100.64.0.0/10 の中にある。
 - **ALB 専用の subnet が 2 つ**（別々の AZ。/27 以上。他の物を置かない）。app が「経路のヘッダーを信頼する範囲」になるためです。
+  「外部システムからの参照・受信」（7.6）を使うなら、**/24〜/27** にします（/24 より広いと、画面「機能の開放」で開けません。subnet は後から
+  替えにくいので、初めから決めます）。
 - app 用の subnet が 2 つ（別々の AZ で、**ALB の 2 つの subnet と同じ AZ**。NAT 等で外の 443 番へ出られる）。出る先は IdP・AWS の API（ECR・
   Secrets Manager・CloudWatch Logs）・ClamAV の署名の配布元・freee（使う時）・mail の server（使う時）です。
 - DB 用の subnet が 2 つ（別々の AZ。外へ出る経路が無い）。
@@ -175,7 +178,7 @@ network の確認、DB の schema と利用者、DB の表、file の置き場�
    `EnableOperationsTask` を `true` にして更新します（app は変わらないので、そのまま更新できます）。DB の管理者の task の role は **DB の管理者
    （master）の secret を読める** ので、作業が終わったら 9 で外します。
 2. network を確かめます（DB の手順書の 10 章）。点検の task を、出力の `MigratorOpsTaskDefinitionArn` と `OpsNetworkConfiguration` で、4 と同じ形で
-   実行します（app と同じ subnet で、同じ相手へ届く security group）。命令は次のとおりです。mail を使う時は `--smtp=<SmtpHost>:<SmtpPort>` を足し、
+   実行します（app と同じ subnet・security group なので、app と同じ経路で届くかを確かめられます）。命令は次のとおりです。mail を使う時は `--smtp=<SmtpHost>:<SmtpPort>` を足し、
    port が 465 なら `--smtp-tls=implicit` も足します。
 
    ```json
@@ -663,8 +666,8 @@ AWS の側の設定は要りません。**使わない機能の parameter は既
 | 機能（画面「機能の開放」の名前） | 開く前に有効にする parameter | 増える物 | 費用 |
 |---|---|---|---|
 | データの一括取込 | 10-data と 30-app の `EnableDataImport` | 秘密の値 1 個 | 増える（秘密の値 1 個分） |
-| 外部システムからの参照・受信 | 10-data の `EnablePartnerIntegration`。30-app の `EnablePartnerInbound`・`PartnerCidr`（〜`PartnerCidr3`）・`PartnerInboundProviders` | 秘密の値 3 個、入口の規則（決めた送信元からの `/external-api/` の下だけ） | 増える（秘密の値 3 個分） |
-| 外部システムへの送信 | 10-data の `EnablePartnerIntegration`。30-app の `EnablePartnerOutbound`・`PartnerDestinations`・`PartnerTruststoreFile` | 秘密の値 4 個（受信と共用の 3 個を含む）、証明書の file の置き場所 | 増える（秘密の値 4 個分） |
+| 外部システムからの参照・受信 | 10-data の `EnablePartnerIntegration`。30-app の `EnablePartnerInbound`・`PartnerCidr`（〜`PartnerCidr3`）・`PartnerInboundProviders` | 10-data に秘密の値 4 個と証明書の file の置き場所（受信だけでも、送信と共用で作る）、入口の規則（決めた送信元からの `/external-api/` の下だけ） | 増える（秘密の値 4 個分と WAF の address の一覧 1 つ） |
+| 外部システムへの送信 | 10-data の `EnablePartnerIntegration`。30-app の `EnablePartnerOutbound`・`PartnerDestinations`・`PartnerTruststoreFile` | 10-data に秘密の値 4 個と証明書の file の置き場所（受信と共用） | 増える（秘密の値 4 個分。受信で作り済みなら増えない） |
 | 個人情報の保存期間と保全 | 15-hold-journal を作り、30-app の `HoldJournalStackName` | **DB がもう 1 台**（2 つの AZ）、鍵、backup の置き場所、秘密の値 2 個と DB の管理者の 1 個、警報 1 個（A32） | **大きく増える**（DB 1 台分） |
 
 30-app の parameter を変える更新は、どれも 7.1 の 3 段で行い、2 段目で変えます。10-data は、30-app より先に（やめる時は後に）更新します。10-data を
@@ -689,7 +692,8 @@ done
 
 1. 10-data の `EnablePartnerIntegration` を `true` にします。
 2. 30-app の `EnablePartnerInbound` を `true` にし、`PartnerCidr`（〜`PartnerCidr3`）に外部システムの送信元の範囲（/16〜/32）を書きます。範囲が空の
-   ままでは有効にできません（Steady の時だけ）。連絡（webhook）を受ける時は、`PartnerInboundProviders` に相手の名前を書きます。
+   ままでは有効にできません（Steady の時だけ）。連絡（webhook）を受ける時は、`PartnerInboundProviders` に相手の名前を書きます。ALB の subnet
+   （`AlbSubnetCidrs`）は、どちらも /24〜/27 でなければなりません（2 章。広いと、画面「機能の開放」で開けません）。
 3. 入口は、決めた送信元からの `https://<PublicHostName>/external-api/` の下だけが開きます（ALB の規則と WAF）。他の送信元からは今までどおり
    403 か 404 です。外部システムの送信元が利用者の範囲（`ClientCidr`）と重ならない限り、外部システムから利用者の画面は開けません。
 4. 画面「機能の開放」で開きます。開いた時の接続の内容（範囲・相手の名前）が記録されます。後で範囲などを変えると、開き直すまで閉じます。
@@ -708,7 +712,9 @@ done
 **個人情報の保存期間と保全**（保全の記録の DB）:
 
 1. 15-hold-journal を作ります（10-data と同じ VPC・DB 用の subnet。20〜30 分ほど掛かります）。3.1 の注意（スタックの失敗オプション・名前の
-   決まり）は 10-data と同じです。「スタックポリシー」に `stack-policy-15-hold-journal.json` の中身を貼り、作成の後に削除保護を有効にします。**stack の名前は保全の記録の識別子にもなり、後から変えられません**。
+   決まり）は 10-data と同じです。「スタックポリシー」に `stack-policy-15-hold-journal.json` の中身を貼り、作成の後に削除保護を有効にします。
+   **stack の名前は、4 文字以上で、`aws`・`ssm` で始めません**（3.1 の決まりと合わせて 4〜40 文字。保全の記録の識別子と、Parameter Store の鍵の
+   名前になります。30-app の `HoldJournalStackName` は 4〜64 文字の形だけを確かめます）。**stack の名前は保全の記録の識別子にもなり、後から変えられません**。
 2. 自動で作られた 2 つの値に、3.3 の 4 と同じ label を付けます。
 
    ```bash
@@ -825,7 +831,7 @@ app を止めずに、1 つの利用者ずつ替えます（DB の手順書の 8
 | A31 | app または移行用の task の container が memory の不足で止められた（ClamAV だけの不足は、同じ task の中で起こし直されるので鳴らない。A12 で分かる） | どちらの task かを ECS の画面で見る。app なら `TaskSize` を `Large` にする。移行用の task なら DB の手順書の 6 章の「強制終了」 |
 | A32 | 保全の記録の DB の空きが 2 GiB を下回った（使う時だけ） | 15-hold-journal の `DbMaxAllocatedStorageGiB` に達していないか。止まると、保全の対象かを確かめられず、削除の処理が止まる |
 
-このほか、DB の event（切替え・停止・保守・復旧・容量）も同じ宛先に届きます。A01〜A12 と A29・A30 は、log に出る固定の語で数えます。
+このほか、DB の event（切替え・停止・保守・復旧・容量）も同じ宛先に届きます（保全の記録の DB を使う時は、その DB の event も）。A01〜A12 と A29・A30 は、log に出る固定の語で数えます。
 追加の機能を閉じた理由の内、取引先との連携の起動の失敗などの一部は警報になりません。画面「機能の開放」も定期に確かめてください。
 login の失敗・lock・二段階認証の失敗などの数（計測値の名前が `ses.auth.` で始まる物）は、警報にしていません。`/actuator/prometheus` から企業の
 監視へ取り込んでください（4.5 の `MetricsScraperCidr`）。
@@ -993,3 +999,4 @@ template は静的に検査してありますが、次の点は実際の AWS で
 | B28 | `validate-template` が全ての template を受け付け、subnet の AZ の規則（A.2 の 3）が違反の入力を作る前に拒む | 作成が途中で失敗する。製品の提供元へ知らせる |
 | B29 | WAF の規則（書かれたままの path と、書き方を揃えた path の両方で確かめる）が、決めた送信元からの `/external-api/` の下だけを通す | 外部システムから届かないか、他の送信元から届く。製品の提供元へ知らせる |
 | B30 | 点検の task が、app と同じ access point で EFS を mount できる（file system policy と点検の role） | `uploads init` が失敗する |
+| B31 | parameter の形の検査（`AllowedPattern`）が、否定の先読みと大文字小文字を区別しない指定（`DataStackName`・`HoldJournalStackName` の `aws`・`ssm` で始まる名前を拒む形）を、試験と同じに解釈する | `aws`・`ssm` で始まる名前が作成の途中で失敗するか、正しい名前が拒まれる。製品の提供元へ知らせる |

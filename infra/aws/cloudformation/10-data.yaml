@@ -625,8 +625,8 @@ Resources:
           Value: !Sub ${AWS::StackName}-files
       # 許可（Allow）は書かない。mount できるのは、IAM で EFS の client の権限を許された主体だけになる（匿名の mount は拒まれる）。
       # 同じ account の中で EFS の全ての権限を持つ管理者までは、この policy では止まらない。届くのは、EFS の security group が許す app の
-      # task と、指定した時だけ信頼文書を書く担当者の端末だけである（使う時だけ作る、点検用の task と、外部システムの証明書の file を書く
-      # 担当者の端末も届く）。
+      # task と、指定した時だけ信頼文書を書く担当者の端末だけである（使う時だけ作る、点検用の task（app と同じ security group）と、外部システムの
+      # 証明書の file を書く担当者の端末も届く）。
       FileSystemPolicy:
         Version: '2012-10-17'
         Statement:

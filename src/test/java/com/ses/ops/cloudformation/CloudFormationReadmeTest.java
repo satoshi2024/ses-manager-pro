@@ -409,6 +409,12 @@ class CloudFormationReadmeTest {
         });
         assertThat(rows.get(messages.getProperty("featureEnablement.unitName.NF07_RETENTION"))).contains("15-hold-journal").contains("**大きく増える**");
         assertThat(section).contains("他の 9 つ").contains(messages.getProperty("featureEnablement.unitName.NF07_DSAR"));
+        // 受信だけでも 10-data は送信と共用の 4 個を作る。受信なら ALB の subnet は /24〜/27。password を替える権限。stack の名前の決まり
+        assertThat(rows.get(messages.getProperty("featureEnablement.unitName.NF05_INBOUND"))).contains("秘密の値 4 個");
+        assertThat(chapter("## 2.", "## 3.")).contains("**/24〜/27**", "`secretsmanager:GetRandomPassword`", "`secretsmanager:PutSecretValue`");
+        assertThat(section).contains("/24〜/27", "**stack の名前は、4 文字以上で、`aws`・`ssm` で始めません**");
+        assertThat(chapter("## 13.", "| B31 |")).isNotEmpty();
+        assertThat(chapter("### 3.6", "### 3.7")).contains("app と同じ subnet・security group");
     }
 
     private static String section(String stack) throws IOException {
