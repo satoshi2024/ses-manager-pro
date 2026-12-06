@@ -1,0 +1,429 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: '(任意) 個人情報の保全の記録の DB。画面「機能の開放」の「個人情報の保存期間と保全」を使う時だけ作ります。10-data の後、30-app の更新の前に作ります。'
+
+# この file の文字列のうち、AWS の resource に書き込まれる物は英数字だけにしている（日本語は画面の説明と、この comment だけ）。
+#
+# この DB は、保全（削除を止める指定）の記録の正本である。業務の DB と一緒に巻き戻ると、止めるべき削除を止められなくなるため、業務の DB
+# （10-data）とは別の instance・別の鍵・別の backup の置き場所・別の利用者にする。業務の DB を戻す時も、この DB は戻さない。
+#
+# 作った後に変えてはいけない物は、parameter にせず Mappings に固定したか、名前を stack の名前から作っている。stack の名前は、保全の記録の
+# 識別子（JournalId）にもなる。stack を作る時に、同じ directory の stack-policy-15-hold-journal.json を「stack policy」に指定すると、
+# 作り直しと削除を CloudFormation が拒む。
+
+Metadata:
+  # 検査の道具（cfn-lint 1.60.1）は、Rules の Fn::Equals の中の Fn::ValueOf（AWS の文書で認められた書き方）を、Fn::Not の引数の誤り（E8005）と
+  # 数えるため、その番号だけを外す。外した検査は、製品の試験が同じ内容を確かめている。AWS の動きには関係しない
+  cfn-lint:
+    config:
+      ignore_checks:
+        - E8005
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: network（10-data と同じ VPC・DB 用の subnet を選ぶ）
+        Parameters:
+          - VpcId
+          - DbSubnetA
+          - DbSubnetB
+      - Label:
+          default: DB
+        Parameters:
+          - DbInstanceClass
+          - DbAllocatedStorageGiB
+          - DbMaxAllocatedStorageGiB
+          - DbMultiAz
+      - Label:
+          default: 運用
+        Parameters:
+          - LogRetentionDays
+    ParameterLabels:
+      VpcId:
+        default: VPC
+      DbSubnetA:
+        default: DB 用の subnet（1 つ目の AZ）
+      DbSubnetB:
+        default: DB 用の subnet（2 つ目の AZ）
+      DbInstanceClass:
+        default: DB の instance class
+      DbAllocatedStorageGiB:
+        default: DB の容量（GiB）
+      DbMaxAllocatedStorageGiB:
+        default: DB の容量を自動で増やす上限（GiB）
+      DbMultiAz:
+        default: DB を 2 つの AZ に置く
+      LogRetentionDays:
+        default: log を残す日数
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: 10-data と同じ VPC。作った後は変えないでください。
+  DbSubnetA:
+    Type: AWS::EC2::Subnet::Id
+    Description: DB を置く subnet。10-data の DB と同じ subnet でかまいません（外へ出る経路の無い subnet）。
+  DbSubnetB:
+    Type: AWS::EC2::Subnet::Id
+    Description: DB を置く subnet。DbSubnetA と別の AZ の物を選びます。
+  DbInstanceClass:
+    Type: String
+    Default: db.t4g.medium
+    AllowedPattern: ^db\.[a-z0-9]+\.[a-z0-9]+$
+    ConstraintDescription: db.t4g.medium の形で書いてください。
+    Description: 記録の量は少ないため、小さい物で足ります。後から変えられます（変更の間、DB が短く止まります）。
+  DbAllocatedStorageGiB:
+    Type: Number
+    Default: 20
+    MinValue: 20
+    MaxValue: 65536
+    Description: 後から増やせます（減らせません）。
+  DbMaxAllocatedStorageGiB:
+    Type: Number
+    Default: 100
+    MinValue: 22
+    MaxValue: 65536
+    Description: 空きが少なくなった時に、この大きさまで自動で増やします。DbAllocatedStorageGiB より 1 割以上大きくします。
+  DbMultiAz:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 本番は true のままにします。止まっている間は、保全の対象かを確かめられないため、削除の処理が止まります。
+  LogRetentionDays:
+    Type: Number
+    Default: 400
+    AllowedValues:
+      - 60
+      - 90
+      - 120
+      - 150
+      - 180
+      - 365
+      - 400
+      - 545
+      - 731
+      - 1096
+      - 1827
+      - 3653
+    Description: DB と移行用の task の log を残す日数。DB を戻せる範囲（35 日）より長くします。
+
+Rules:
+  SubnetsBelongToTheVpc:
+    Assertions:
+      - Assert:
+          Fn::EachMemberEquals:
+            - Fn::ValueOfAll:
+                - AWS::EC2::Subnet::Id
+                - VpcId
+            - !Ref VpcId
+        AssertDescription: 2 つの subnet は、VpcId に選んだ VPC の物にしてください。
+  SubnetsAreInDifferentZones:
+    Assertions:
+      - Assert: !Not
+          - !Equals
+            - Fn::ValueOf:
+                - DbSubnetA
+                - AvailabilityZone
+            - Fn::ValueOf:
+                - DbSubnetB
+                - AvailabilityZone
+        AssertDescription: DbSubnetA と DbSubnetB は、別の AZ の subnet にしてください。
+
+Mappings:
+  # 作った後に変えない値。EngineVersion だけは、製品の新しい版に合わせて製品の提供元がこの file ごと替える（値だけを書き換えない）。
+  Database:
+    Fixed:
+      EngineVersion: 8.4.13
+      ParameterGroupFamily: mysql8.4
+      MasterUsername: sesadmin
+      Port: '3306'
+      SchemaName: privacy_journal
+      StorageType: gp3
+      CaCertificate: rds-ca-rsa2048-g1
+      # 時刻は UTC（日本時間の 04:00〜04:30 と、日曜の 05:00〜06:00。業務の DB と重ねない）
+      BackupWindow: 19:00-19:30
+      MaintenanceWindow: sat:20:00-sat:21:00
+  # backup の保存期間（日）
+  Retention:
+    Days:
+      Database: 35
+      Vault: 35
+
+Resources:
+  # ==== 鍵（KMS）。業務の data の鍵とは別にする。消すと、この DB・backup・秘密の値が読めなくなる ====
+  JournalKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Encrypts the hold journal database, its backups and its secrets
+      EnableKeyRotation: true
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          # 鍵の policy の Resource の「*」は、この鍵だけを指す（KMS の書き方）。実際に使える人は IAM で決める
+          - Sid: EnableIamPolicies
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+
+  JournalKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub alias/${AWS::StackName}
+      TargetKeyId: !Ref JournalKey
+
+  # ==== DB（RDS for MySQL） ====
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Hold journal database. Inbound rules are added by the application stack
+      VpcId: !Ref VpcId
+      # 外へ出る通信は要らない（何も書かないと全て許す規則が付くため、どこへも届かない規則を書く）
+      SecurityGroupEgress:
+        - IpProtocol: '-1'
+          CidrIp: 127.0.0.1/32
+          Description: No outbound traffic
+
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Subnets of the hold journal database
+      SubnetIds:
+        - !Ref DbSubnetA
+        - !Ref DbSubnetB
+
+  # 移行用の image と app が、この値を実行の前・起動の時に確かめる。画面で直接変えない
+  DbParameterGroup:
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      Description: Required settings of the hold journal
+      Family: !FindInMap [Database, Fixed, ParameterGroupFamily]
+      Parameters:
+        # 確定した記録を失わない
+        innodb_flush_log_at_trx_commit: '1'
+        sync_binlog: '1'
+        binlog_format: ROW
+        sql_mode: ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,NO_ZERO_DATE,NO_ZERO_IN_DATE,ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES
+        character_set_server: utf8mb4
+        collation_server: utf8mb4_unicode_ci
+        # 暗号化していない接続を受け付けない
+        require_secure_transport: '1'
+        wait_timeout: '28800'
+        sql_require_primary_key: '0'
+        # 利用者の password に期限と再利用の制限を付けない（mandatory_roles は既定の空のまま）
+        default_password_lifetime: '0'
+        password_history: '0'
+        password_reuse_interval: '0'
+        # SQL の文を log に書かない
+        general_log: '0'
+        slow_query_log: '0'
+        log_queries_not_using_indexes: '0'
+        long_query_time: '10'
+
+  # RDS が書き出す前に、保存期間を付けて作っておく（RDS に作らせると無期限になる）
+  DbErrorLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub /aws/rds/instance/${AWS::StackName}-db/error
+      RetentionInDays: !Ref LogRetentionDays
+
+  Db:
+    Type: AWS::RDS::DBInstance
+    DependsOn: DbErrorLogGroup
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: !Sub ${AWS::StackName}-db
+      Engine: mysql
+      EngineVersion: !FindInMap [Database, Fixed, EngineVersion]
+      # 版は製品で確かめた物に固定する（自動では上げない）
+      AutoMinorVersionUpgrade: false
+      AllowMajorVersionUpgrade: false
+      DBInstanceClass: !Ref DbInstanceClass
+      AllocatedStorage: !Ref DbAllocatedStorageGiB
+      MaxAllocatedStorage: !Ref DbMaxAllocatedStorageGiB
+      StorageType: !FindInMap [Database, Fixed, StorageType]
+      StorageEncrypted: true
+      KmsKeyId: !GetAtt JournalKey.Arn
+      MultiAZ: !Ref DbMultiAz
+      PubliclyAccessible: false
+      Port: !FindInMap [Database, Fixed, Port]
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VPCSecurityGroups:
+        - !Ref DbSecurityGroup
+      DBParameterGroupName: !Ref DbParameterGroup
+      # 初期の database は作らない（文字集合が違うため。schema は手順に従って作る）
+      MasterUsername: !FindInMap [Database, Fixed, MasterUsername]
+      ManageMasterUserPassword: true
+      MasterUserSecret:
+        KmsKeyId: !GetAtt JournalKey.Arn
+      CACertificateIdentifier: !FindInMap [Database, Fixed, CaCertificate]
+      BackupRetentionPeriod: !FindInMap [Retention, Days, Database]
+      PreferredBackupWindow: !FindInMap [Database, Fixed, BackupWindow]
+      PreferredMaintenanceWindow: !FindInMap [Database, Fixed, MaintenanceWindow]
+      CopyTagsToSnapshot: true
+      DeleteAutomatedBackups: false
+      DeletionProtection: true
+      EnableCloudwatchLogsExports:
+        - error
+      # SQL の文を別の場所に残す機能は使わない
+      EnablePerformanceInsights: false
+
+  # ==== backup（AWS Backup。1 日 1 回。業務の file とは別の置き場所） ====
+  # RDS の自動 backup（35 日）に加えて、snapshot を別の置き場所に残す。1 日 1 回の snapshot だけにする（AWS Backup に連続の backup も任せると、
+  # RDS の自動 backup の設定を変えられなくなる）
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BackupVaultName: !Sub ${AWS::StackName}-journal
+      EncryptionKeyArn: !GetAtt JournalKey.Arn
+
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Role that AWS Backup uses for the hold journal database
+      # AWS Backup が role を引き受ける時に aws:SourceAccount を渡すことは AWS の文書に書かれていないため、条件を付けない
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: backup.amazonaws.com
+            Action: sts:AssumeRole
+      # 戻す権限は渡さない（この DB を戻すのは、製品の提供元の手順に従う時だけ）
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup
+
+  BackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: !Sub ${AWS::StackName}-journal
+        BackupPlanRule:
+          - RuleName: daily
+            TargetBackupVault: !Ref BackupVault
+            ScheduleExpression: cron(0 17 * * ? *)
+            StartWindowMinutes: 60
+            CompletionWindowMinutes: 180
+            Lifecycle:
+              DeleteAfterDays: !FindInMap [Retention, Days, Vault]
+
+  BackupSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref BackupPlan
+      BackupSelection:
+        SelectionName: journal
+        IamRoleArn: !GetAtt BackupRole.Arn
+        Resources:
+          - !Sub arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:${Db}
+
+  # ==== log ====
+  # 最後の行が、この DB の作成・更新の証拠になる
+  MigratorLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub /ecs/${AWS::StackName}/migrator
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ==== 秘密の値（Secrets Manager）。自動で作る値は、作った後に決して変えない ====
+  JournalMigratorSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/journal-migrator
+      Description: Generated. Database user that creates and changes the tables of the hold journal
+      KmsKeyId: !GetAtt JournalKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"ses_journal_migrator"}'
+        GenerateStringKey: password
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  # app が使う利用者。記録を足すことと読むことだけができる（直す・消す権限は持たせない）
+  JournalAppSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/journal-app
+      Description: Generated. Database user of the application for the hold journal
+      KmsKeyId: !GetAtt JournalKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"ses_journal_appender"}'
+        GenerateStringKey: password
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+Outputs:
+  DbHost:
+    Description: 保全の記録の DB の host 名（移行用の image を実行する時に、接続先の確認に使う）
+    Value: !GetAtt Db.Endpoint.Address
+    Export:
+      Name: !Sub ${AWS::StackName}-DbHost
+  DbPort:
+    Description: DB の port
+    Value: !FindInMap [Database, Fixed, Port]
+    Export:
+      Name: !Sub ${AWS::StackName}-DbPort
+  DbSchemaName:
+    Description: DB の schema の名前
+    Value: !FindInMap [Database, Fixed, SchemaName]
+    Export:
+      Name: !Sub ${AWS::StackName}-DbSchemaName
+  DbInstanceIdentifier:
+    Description: DB instance の名前
+    Value: !Ref Db
+    Export:
+      Name: !Sub ${AWS::StackName}-DbInstanceIdentifier
+  DbSecurityGroupId:
+    Description: DB の security group
+    Value: !GetAtt DbSecurityGroup.GroupId
+    Export:
+      Name: !Sub ${AWS::StackName}-DbSecurityGroupId
+  DbMasterSecretArn:
+    Description: DB の管理者（master）の secret。schema と利用者を作る時だけ使う
+    Value: !GetAtt Db.MasterUserSecret.SecretArn
+    Export:
+      Name: !Sub ${AWS::StackName}-DbMasterSecretArn
+  JournalId:
+    Description: 保全の記録の識別子（app に渡す。変えない）
+    Value: !Ref AWS::StackName
+    Export:
+      Name: !Sub ${AWS::StackName}-JournalId
+  JournalKeyArn:
+    Description: 秘密の値を暗号化する鍵
+    Value: !GetAtt JournalKey.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-JournalKeyArn
+  JournalMigratorSecretArn:
+    Value: !Ref JournalMigratorSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-JournalMigratorSecretArn
+  JournalAppSecretArn:
+    Value: !Ref JournalAppSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-JournalAppSecretArn
+  MigratorLogGroupName:
+    Description: 保全の記録の DB の移行用の task の log
+    Value: !Ref MigratorLogGroup
+    Export:
+      Name: !Sub ${AWS::StackName}-MigratorLogGroupName
+  MigratorLogGroupArn:
+    Value: !GetAtt MigratorLogGroup.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-MigratorLogGroupArn
+  BackupVaultName:
+    Description: 保全の記録の DB の snapshot の置き場所
+    Value: !Ref BackupVault

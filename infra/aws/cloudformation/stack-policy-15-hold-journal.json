@@ -1,0 +1,29 @@
+{
+  "Statement": [
+    { "Effect": "Allow", "Action": "Update:*", "Principal": "*", "Resource": "*" },
+    {
+      "Effect": "Deny",
+      "Action": ["Update:Replace", "Update:Delete"],
+      "Principal": "*",
+      "Resource": [
+        "LogicalResourceId/JournalKey",
+        "LogicalResourceId/DbErrorLogGroup",
+        "LogicalResourceId/Db",
+        "LogicalResourceId/BackupVault",
+        "LogicalResourceId/MigratorLogGroup",
+        "LogicalResourceId/JournalMigratorSecret",
+        "LogicalResourceId/JournalAppSecret"
+      ]
+    },
+    {
+      "Effect": "Deny",
+      "Action": "Update:*",
+      "Principal": "*",
+      "Resource": [
+        "LogicalResourceId/JournalKey",
+        "LogicalResourceId/JournalMigratorSecret",
+        "LogicalResourceId/JournalAppSecret"
+      ]
+    }
+  ]
+}

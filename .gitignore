@@ -43,4 +43,6 @@ ops/backup/tests/.integration-work/
 **/.env
 **/.env.*
 *.pem
+# 公開されている RDS の認証局の証明書（秘密鍵は無い）
+!infra/rds-ca/global-bundle.pem
 *.key
