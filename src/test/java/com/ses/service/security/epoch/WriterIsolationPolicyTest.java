@@ -63,6 +63,8 @@ class WriterIsolationPolicyTest {
             Map.entry(EngineerServiceImpl.class, List.of("removeById")),
             Map.entry(EngineerAccountLinkServiceImpl.class, List.of("unlinkByEngineerId")),
             Map.entry(OrganizationServiceImpl.class, OrganizationWriters.ALL),
+            // ENT-UI-A: 全ての組織への法人の割当て（組織のlockの後に件数・別の番号の記録を数え直す）
+            Map.entry(com.ses.service.impl.OrganizationLegalEntityServiceImpl.class, List.of("assign")),
             Map.entry(LifecycleCaseServiceImpl.class, List.of("completeCase")),
             // 機能の開放（feature-enablement-console design §5.1）: 条件の評価で他の表の最新の commit を読む writer
             Map.entry(com.ses.featureenablement.service.FeatureEnablementServiceImpl.class, List.of("open", "close",
@@ -87,7 +89,7 @@ class WriterIsolationPolicyTest {
     private static final class OrganizationWriters {
         static final List<String> ALL = List.of("save", "updateOrganization", "updateStatus", "deactivate",
                 "removeById", "merge", "assignUser", "updateUserOrganization", "transferUser", "releaseAssignment",
-                "closeAssignmentsForUser");
+                "closeAssignmentsForUser", "lockAllOrganizations", "assignLegalEntity");
     }
 
     /** W3-15でfenceへ接続したwriterクラス（NESTEDを置かない対象の下限）。 */

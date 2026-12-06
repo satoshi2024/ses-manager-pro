@@ -198,10 +198,9 @@ class FileStorageServiceImplTest {
         com.ses.mapper.FileSecurityMetadataMapper mapper = org.mockito.Mockito.mock(
                 com.ses.mapper.FileSecurityMetadataMapper.class);
         org.mockito.Mockito.when(mapper.selectByStoredName("default", storedName)).thenReturn(metadata);
-        org.mockito.Mockito.when(mapper.updateScanResult(org.mockito.ArgumentMatchers.eq(10L),
-                org.mockito.ArgumentMatchers.eq("PUBLISHED"), org.mockito.ArgumentMatchers.eq("CLEAN"),
-                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.isNull())).thenReturn(1);
+        org.mockito.Mockito.when(mapper.publishAfterRescan(org.mockito.ArgumentMatchers.eq(10L),
+                org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("test-scanner"))).thenReturn(1);
         com.ses.service.security.FileScanner scanner = (path, kind) ->
                 com.ses.service.security.FileScanResult.clean("test-scanner");
         UploadProperties props = new UploadProperties();
@@ -212,6 +211,44 @@ class FileStorageServiceImplTest {
                 () -> rescannable.rescan(storedName)));
         assertTrue(java.nio.file.Files.exists(tempDir.resolve("published").resolve(storedName)));
         assertFalse(java.nio.file.Files.exists(tempDir.resolve("quarantine").resolve(storedName)));
+    }
+
+    /**
+     * ENT-UI-A 4: 検査できなかった再検査の結果は、まだ公開されていない行にだけ書く（ウイルスの判定は別。ENT-UI-B P2-6）。同時の別の再検査が先に公開していれば（0件）409 に
+     * し、公開済みの行を隔離へ戻さない（戻すと、実体は published にあるのに誰も読めなくなる）。
+     */
+    @Test
+    void rescan_検査できない結果は公開済みの行を隔離へ戻さない() throws java.io.IOException {
+        String storedName = "racing.txt";
+        java.nio.file.Files.createDirectories(tempDir.resolve("quarantine"));
+        java.nio.file.Files.writeString(tempDir.resolve("quarantine").resolve(storedName), "safe text");
+        com.ses.entity.FileSecurityMetadata metadata = new com.ses.entity.FileSecurityMetadata();
+        metadata.setId(11L);
+        metadata.setTenantId("default");
+        metadata.setStoredName(storedName);
+        metadata.setFileKind(FileKind.PROJECT_EMAIL.name());
+        metadata.setStorageState("QUARANTINED");
+        com.ses.mapper.FileSecurityMetadataMapper mapper = org.mockito.Mockito.mock(
+                com.ses.mapper.FileSecurityMetadataMapper.class);
+        org.mockito.Mockito.when(mapper.selectByStoredName("default", storedName)).thenReturn(metadata);
+        UploadProperties props = new UploadProperties();
+        props.setBasePath(tempDir.toString());
+        FileStorageServiceImpl storage = new FileStorageServiceImpl(props,
+                (path, kind) -> com.ses.service.security.FileScanResult.unavailable("engine down"), mapper);
+
+        org.mockito.Mockito.when(mapper.updateRescanRejected(org.mockito.ArgumentMatchers.eq(11L),
+                org.mockito.ArgumentMatchers.eq("UNAVAILABLE"), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("engine down"))).thenReturn(0, 1);
+        BusinessException conflict = assertThrows(BusinessException.class,
+                () -> AccountingTenantContextHolder.runWithTenant("default", () -> storage.rescan(storedName)));
+        assertEquals(409, conflict.getCode());
+        assertEquals("error.file.rescanConflict", conflict.getMessageKey());
+        assertFalse(AccountingTenantContextHolder.runWithTenant("default", () -> storage.rescan(storedName)));
+        assertTrue(java.nio.file.Files.exists(tempDir.resolve("quarantine").resolve(storedName)));
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never()).updateScanResult(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
     /** NF07-A2b review P2-1 (a): server 生成の種別は scan できなければ quarantine に残さず、拒否を書いた metadata を論理削除する。 */

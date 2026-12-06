@@ -33,6 +33,7 @@
   - 機能の開放を system 内で行う（FE-A01〜FE-E05）: `V203__feature_enablement_console.sql`（世代 `t_feature_enablement_generation`・申請 `t_feature_enablement_request`・開放状態 `t_feature_enablement_state`・承認で変える設定 `t_feature_enablement_setting`・署名 `t_feature_sign_off`・署名の延長の記録 `t_feature_sign_off_extension`・署名の組 `t_feature_sign_off_bundle`・組の member `t_feature_sign_off_bundle_member`・履歴 `t_feature_enablement_event` の9表。開放状態・申請・署名の行は作らない（行の無い開放単位は CLOSED）。追記専用の3表（履歴・組の member・延長の記録）の UPDATE・DELETE を拒否する trigger 6件を足す（アプリ側は `AppendOnlyMapper`）。時刻の列は `DATETIME(6)` で DEFAULT に `CURRENT_TIMESTAMP` を使わない。未決の申請・確認済みの署名・確認済みの組を1件に限る生成列（STORED）と一意索引、申請者≠承認者・登録者≠確認者の CHECK、開放状態・設定・延長の記録を承認した申請の申請者・決定者と一致させる複合 FK、組の member の種別・tenant を署名の行と一致させる複合 FK を持つ。menu `feature-enablement` を管理者だけへ付与し、`t_permission_group_action` には足さない。`m_pii_data_element` に署名者の氏名と署名の文書の2件（`FEATURE_SIGN_OFF_SIGNER_NAME`・`FEATURE_SIGN_OFF_DOCUMENT`。provider は未登録、owner・データ分類・inventory 状態は UNKNOWN、`subject_attribution` は消去の経路（§4.4 の D17）を hold の gate が判定できるよう `NOT_ATTRIBUTABLE`）を `sys_user` に存在する tenant ごとに入れる。新規導入では tenant `default` の文書以外の catalog 行は38件（V196 の27件＋V198 の9件＋2件）になる。値の正本は `privacy-retention-dsar/pii-inventory.md` の DB-151〜DB-159）。表は新規導入で空のため適用は失敗しない。設計は `.kiro/specs/feature-enablement-console/`。画面（`/feature-enablement`）と API（`/api/feature-enablement`）は管理者専用（行為者は IdP が MFA を保証した OIDC の session でログインした有効な管理者で、NF07 はさらに `privacy-admin`。break-glass・bootstrap・local の form login の session では使えない。判定の機構の正本は `feature-enablement-console/design.md` §11.2）。
   - 機能を開く操作を管理者1名にする（ENT-FE-C1）: `V204__feature_enablement_single_administrator.sql`（開放状態 `t_feature_enablement_state` と設定 `t_feature_enablement_setting` を、申請の参照・申請者と承認者の別の CHECK・申請の行への複合 FK を持たない形に作り直す。開いていた行は引き継がず、履歴に `AUTO_CLOSED`（理由 `SCHEMA_V204`）を残して世代を1つ上げる。設定の値は移す。申請・署名・履歴の表と trigger は変えない）。新規導入では2表とも空のため行を書かない。
   - 認証アプリ（TOTP）と回復コードの土台（ENT-AUTH-D）: `V206__login_second_factor_storage.sql`（列の追加だけ。`t_user_mfa` に登録し直しの途中の secret の3列（`pending_totp_secret`・`pending_key_version`・`pending_created_at`）と登録の由来の2列（`enrollment_origin`・`enrollment_origin_at`）、`t_mfa_recovery_code` に hash の鍵の version（`hash_key_version`）、`t_user_session` に第二要素の前の印（`second_factor_pending`。既定 0）を足す。行・表・trigger・routine は作らない）。新規導入では3表とも空のため、適用の時間は無視できる。V205 は使っていない番号（欠番）。
+  - 企業の管理者の画面（ENT-UI）: `V210__enterprise_admin_screens.sql`（menu「休日の設定」「隔離中のファイル」と権限、既定の権限グループの名称、`m_work_calendar_day.day_name`・`t_leave_request.approved_month_minutes` の2列。trigger は変えない）。
   - 検証: `FlywayProdFreshInstallMySqlTest`（実MySQL、job設定そのものを読む）、`ProductionFlywayJobConfigurationTest`、`ProductionSchemaVersionGuardTest`、`PasswordChangeEnforcementIntegrationTest`、`ProductionBootstrapIntegrationTest`、`ProductionBootstrapModeTest`、`ProductionBootstrapPersistenceTest`、`ProductionSecurityConfigurationValidatorBootstrapTest` ほか。
 
 ## 0. 全体の流れ
@@ -234,6 +235,7 @@
   - `validate-task-definition.ps1` は、`TZ` が無い場合と、`JAVA_TOOL_OPTIONS` を上書きして `-Duser.timezone` を落とした場合に Fail する。
 - **`RESUME_LEDGER_COPY_ALIGNMENT_ENABLED=false`（初回配備の雛形の値）**: V197 の署名まで、副本の保存期限を縮めず、廃棄候補を毎日作り直さない。署名後に `true` にする（§4.3）。
 - `FILE_SCANNER_HOST` / `FILE_SCANNER_PORT`: ClamAV。既定は `localhost:3310`。届かないとscanできず、uploadを公開できない。ClamAV は同じ task の sidecar で動かす（決定済み（2026-11-18）。§1.6 の6）ため、雛形は `FILE_SCANNER_HOST=127.0.0.1`・`FILE_SCANNER_PORT=3310`。
+  - `FILE_SCANNER_CONNECT_TIMEOUT_MS`（既定 2000）・`FILE_SCANNER_READ_TIMEOUT_MS`（既定 10000）は設定不要（雛形にも書かない）。prod の起動は、どちらかが 1000（1 秒）未満（0 を含む）なら拒否する（`ClamAvFileScanner`。0 は待ち続け、1 秒未満は全ての検査が時間切れになる設定の誤り）。1 件の検査の全体の上限は読取りの timeout の 3 倍（既定 30 秒）。
 - `METRICS_SCRAPER_ENABLED` / `METRICS_SCRAPER_USERNAME` / `METRICS_SCRAPER_PASSWORD`: metricsの取得用。adminのHTTP Basicは常に401になる（§1.7 SRE-9）。scrape は ALB 経由の HTTPS で scraper 口座を使う（決定済み（2026-11-18）。§1.6 の7）ため、雛形は `METRICS_SCRAPER_ENABLED=true`、username が placeholder、password が secret。
 - **`UPLOAD_BASE_PATH=/app/uploads/current`（必須。決定済み（2026-11-18）。§1.6 の11 (f)）**: app の upload root（`app.upload.base-path`。既定 `./uploads`）を、uploads の access point の root の下の相対 symlink `current` にする。restore の後、停止中に1回の rename で版を切り替えるためである。未設定だと app は mount root（`/app/uploads`）を直接使い、切り替える pointer が無くなる。`current` は app の初回起動より前に作る（§1.6 の11 (f)。確認は §4）。`validate-task-definition.ps1` は雛形・実値のどちらの mode でも、この名前と値が大文字小文字・空白まで一致しないとき（未設定、secrets に置いた場合、`APP_UPLOAD_BASE_PATH` 等の正規名や `SPRING_APPLICATION_JSON` で上書きした場合を含む）に Fail する。
 - `SMTP_HOST` 等: 通知メール。
@@ -635,7 +637,7 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 署名一覧の DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固有値（HFP-03-PROD-001〜008。`.kiro/specs/database-backup-recovery/baseline.md` §4）が未確定の間、production への接続・復元を BLOCKED としている。各値は baseline §4 の owner が確定して証跡を出し、DBA がまとめて配備記録に残す（SRE・DBA を兼ねる場合も、006・008 は Security・運用組織の事項である）。
 - `.env.backup`（形式は `ops/backup/README.md` の「前提」「設定」）:
   - `CONTENT_HASH_TABLES`（DBA-6）。
-  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `206`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
+  - `FLYWAY_VERSION`: §3.4 の最新version照会の値を Flyway 形式（`V`・`_` を使わない）で書く。本 release は `210`。release ごとに §3 の後で更新する。未設定（`unknown`）や古い値で取った checkpoint は、復元検証で `flyway_schema_history` の成功行の最大と一致せず、通らない。
   - `BACKUP_REPOSITORY`・`MYSQL_HOST`・`MYSQL_PORT`・`MYSQL_DATABASE`・`MYSQL_USER`。password は `secrets/` の 0600 の file（MySQL と restic）、CA は hashed CA の directory（`secrets/mysql-capath/`）。
   - uploads: `UPLOADS_ROOT=/app/uploads`・`UPLOADS_POINTER=current`・`UPLOADS_STAGING_PARENT=/var/lib/ses-uploads-staging`（§1.6 の11 (d)。compose の bind 先と同じ値）。`UPLOADS_DIR` は書かない（廃止した。残っていると full・checkpoint・preflight が失敗する）。
   - 書込み静止（RB-QUIESCE。変数の一覧と既定は `ops/backup/README.md`「設定」の「書込み静止の provider と設定」）: `QUIESCE_PROVIDER=quiesce-db`（定期の checkpoint・full。未設定の既定 `quiesce-local` は隔離環境向けで、heartbeat の directory を求めるため本番では失敗する）。`QUIESCE_PROVIDER=quiesce-app-stopped` は書かない（書くと job が始まらない。app の停止を確かめる full は §2 の5 で `--app-stopped` を付けて明示する）。閾値（`QUIESCE_STALE_SECONDS`・`QUIESCE_DEAD_SECONDS`・`QUIESCE_LEASE_*` 等）は既定のままにする（app 側の §1.0 の33〜41 を変えたときは README の式を満たすか確かめる。preflight の `checks.quiesce` と provider が app の申告値と式を照合し、合わなければ失敗する）。`REPLICA_HEARTBEAT_DIR`・`SCHEDULER_ACK_DIR` は書かない（`quiesce-local` だけが使う）。
@@ -694,6 +696,8 @@ jobはflyway-maven-pluginとそのplugin依存（`flyway-mysql`・`mysql-connect
 | 顧客ポータル全画面（login・招待受諾・規約・customer・bp。`templates/portal/**`）のBootstrap参照の修正（RB-I18N `5a7e2bbd`）。`NF02_CUSTOMER_PORTAL` の開閉と関係なく配備した時点で全画面に効く | 実ブラウザでの確認（**未取得**）。login・MFA設定・招待受諾・規約同意の入力と送信、customerの各tab（検収・契約・請求・見積・注文請）の切替と検収・請求のモーダル、bpの各画面、header のボタンの視認性（desktop と 390px。担当: 業務の受入担当）。問い合わせタブ・モーダルの確認は `NF02_CUSTOMER_PORTAL` を開く前の前提（下の表の `NF02_PORTAL_BROWSER_CHECK`） | `feature-switches.md` §4.3.1、`StaticAssetLocalityTest` |
 
 #### B. 画面「機能の開放」（`/feature-enablement`）で各開放単位を開く前提と署名種別の対応
+
+画面・通知の文の「システムの管理担当」は、このシステムを動かす企業の IT（自社の AWS を運用する部門）を指す。画面でできない作業（鍵・接続の設定、再起動など）の依頼先である（システムの中の役割「管理者」とは別）。
 
 各開放単位は go-live の時点では `CLOSED` のままで、下の基盤準備と目録（`FeatureEnablementCatalog`）の署名種別（`[決]`＝`DECISION`、`[証]`＝`EVIDENCE`）の確認が揃った機能から 1 件ずつ二人承認で開く（手順は §5.5.1・`feature-switches.md` §3。どれも**未取得**）。
 
@@ -871,7 +875,7 @@ mvn -B -o -Pprod-migrate clean compile flyway:info
 mvn -B -o -Pprod-migrate clean compile flyway:migrate
 ```
 - `compile` を先に行うのは、classpath location（`target/classes`）からJava migration（`db.migration.V74_3`）とcallback classを解決するため。
-- 実行順: V1〜V206（versioned 204件。SQL 203件＋Java migration `V74_3` 1件。V199・V205 は欠番）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
+- 実行順: V1〜V210（versioned 205件。SQL 204件＋Java migration `V74_3` 1件。V199・V205・V207〜V209 は欠番）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
 - callback: `ProductionAdminInitialPasswordFlywayCallback`（hash検査）→ `ProductionBackupDdlFreezeFlywayCallback`（backup の DDL 凍結の lock）→ `LegacyDatabaseFlywayCallback`（空DBでは何もしない）。
 - **backup の DDL 凍結の lock（RB-QUIESCE BWQ-008。U-5）**: migrate（と repair）の前に、job は専用の DB 接続で `SELECT GET_LOCK('ses_backup_ddl_freeze', 120)` を実行し、backup の保持 process が同じ lock を持っていれば最長 120 秒待つ。取れなければ `backup が実行中のため migration を始めません（ses_backup_ddl_freeze）` で始まる message で失敗し、migration は1件も適用しない（§3.5）。lock は job の終わり（成功と migration の失敗のどちらでも）で返し、job の process が落ちた場合は MySQL が返す。待ち時間はコードの定数で、環境変数では変えない。§2 の0 で backup の定期起動を止め、実行中の job の終わりを確かめていれば待たずに取れる。2回目以降の release では §2 の5 の full（`--app-stopped`）が終わった後に job を始める（full の保持 process が lock を持つ間は job が待つ）。
 - 注意: Flyway は履歴表（`flyway_schema_history`）が無い DB では、migrate の前（lock を取る前）に履歴表を作る。これは初回の空の DB だけで起き、業務の表には触れない。
@@ -890,9 +894,9 @@ SELECT COUNT(*) FROM flyway_schema_history WHERE type = 'BASELINE';             
 SELECT version FROM flyway_schema_history ORDER BY installed_rank LIMIT 1;                     -- '1'
 -- 最新version（本releaseのLATEST）
 SELECT version FROM flyway_schema_history WHERE version IS NOT NULL
- ORDER BY installed_rank DESC LIMIT 1;                                                         -- '206'
+ ORDER BY installed_rank DESC LIMIT 1;                                                         -- '210'
 -- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 204
+SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 205
 -- Repeatable 3本が成功
 SELECT script FROM flyway_schema_history WHERE version IS NULL AND success = 1 ORDER BY script;
 -- R__crm_contact_reconciliation.sql / R__remove_v2_sample_data.sql / R__update_admin_password_bcrypt.sql
@@ -1104,7 +1108,7 @@ NF07 の hold の正本となる独立 Journal インスタンス（schema `priv
   - `-D` は `-Duser.timezone` 以外を全て FAIL にする（設定は環境変数で渡す）。`-Dfile.encoding` 等の正当な JVM の設定が必要になったら、validator の許可を変える（変更は復審を経る）。
   - validator を変えたときは、`infra/ecs/offline/test-validate-task-definition.ps1` で規則ごとの正例・負例を pwsh と Windows PowerShell 5.1 の両方で流し、`0 mismatched` を確かめる（AWS・Docker 不要。CI では動かない）。
 - 起動時schema guard: DBの `flyway_schema_history` とartifactのmigrationを照合し、一致しなければTomcatのport・schedulerを開始する前に起動を中止する。移行用の image の変更が途中で終わった印（履歴表の comment の `SES_MIGRATOR|…|APPLYING|…`）がある時も、行が一致していても起動を中止する（最初の migration の途中の強制終了では行が変わらないため。全て適用済みの印 `APPLIED` では止めない。印の読取りの失敗では今までどおり行だけで決める）。専用の Flyway job（Maven）も、同じ印があれば始めない（業務の DB は DDL 凍結の callback、Journal は `UnfinishedDatabaseChangeFlywayCallback`。`migrate` と `repair` の両方。印を読めない時も始めない）。対処は `ops/migrator/README.md` の 6 章（まず `verify`）。
-  - 成功: INFO log `[schema guard] DBのschemaはartifactの最新migration V206 と一致しています`
+  - 成功: INFO log `[schema guard] DBのschemaはartifactの最新migration V210 と一致しています`
   - 失敗: ERROR log `[schema guard] DBのschemaがartifactと一致しないため起動を中止します。...`（未適用・失敗行・artifactに無いmigration・最新versionの不一致・一度も適用されていないRepeatableを列挙する）。jobの結果（§3.4）とartifactのSHA（§1.4）を確認する。
   - guardはplaceholderを置換しないため、アプリへ初期管理者hashを渡す必要は無い。placeholderを含むRepeatable（初期管理者）は「同じscriptの成功適用が履歴にある」ことだけを確認する。jobが `db/migration-prod` を落として実行された（`-Dflyway.locations` 等の上書き）場合は、prodのRepeatableが一度も適用されていないとして起動を止める。
 - `/actuator/health/readiness` がUPであることを確認する。UPであれば §1.0 の18 の鍵検査も通っている（検査に失敗した起動はUPにならずに停止する）。

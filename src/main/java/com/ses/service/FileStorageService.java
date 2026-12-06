@@ -2,6 +2,7 @@ package com.ses.service;
 
 import com.ses.common.enums.FileKind;
 import com.ses.dto.file.StoredFile;
+import com.ses.service.security.FileScanResult;
 import org.springframework.core.io.Resource;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -55,4 +56,12 @@ public interface FileStorageService {
 
     /** quarantine中のファイルを再scanし、CLEANなら公開領域へ移す。 */
     boolean rescan(String storedName);
+
+    /**
+     * {@link #rescan} と同じ再scanの、今回のscanの結果（CLEAN は公開した時だけ）。行の状態は今回の結果と違うことがある（検査できなかった
+     * 時は、感染の判定のある行を変えない）ため、画面は行ではなくこの結果を使う。
+     */
+    default FileScanResult rescanWithResult(String storedName) {
+        return rescan(storedName) ? FileScanResult.clean(null) : FileScanResult.unavailable(null);
+    }
 }

@@ -9,10 +9,18 @@
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-diagram-3 me-2 text-info"></i><span th:text="#{organization.title}">組織管理</span></h2>
-        <button id="newOrganizationButton" class="btn btn-info text-white shadow-sm" type="button" onclick="openOrganizationModal()">
-            <i class="bi bi-plus-lg me-1"></i><span th:text="#{organization.new}">組織登録</span>
-        </button>
+        <div class="d-flex flex-wrap gap-2 justify-content-end">
+            <button id="assignLegalEntityButton" class="btn btn-outline-warning shadow-sm" type="button"
+                    onclick="openLegalEntityAssignModal()" th:if="${#authorization.expression('hasRole(''管理者'')')}">
+                <i class="bi bi-building-check me-1"></i><span th:text="#{organization.legalEntity.assignAll}">全ての組織に法人を割り当てる</span>
+            </button>
+            <button id="newOrganizationButton" class="btn btn-info text-white shadow-sm" type="button" onclick="openOrganizationModal()">
+                <i class="bi bi-plus-lg me-1"></i><span th:text="#{organization.new}">組織登録</span>
+            </button>
+        </div>
     </div>
+    <div id="organizationPageConfig" class="d-none"
+         th:data-legal-entity-editable="${#authorization.expression('hasRole(''管理者'')')}"></div>
 
     <!-- 絞り込みパネル。SES.filterPanel が .card > .card-body > form#searchForm を探して
          モバイル用の折りたたみバーを注入するため、他の一覧画面と同じ構造を保つこと。 -->
@@ -57,6 +65,7 @@
                                 <th th:text="#{organization.name}">名称</th>
                                 <th th:text="#{organization.code}">コード</th>
                                 <th th:text="#{organization.type}">種別</th>
+                                <th th:text="#{organization.legalEntity}">法人</th>
                                 <th th:text="#{organization.validFrom}">有効開始日</th>
                                 <th th:text="#{organization.status}">状態</th>
                                 <th class="text-end" th:text="#{organization.actions}">操作</th>
@@ -118,6 +127,7 @@
                                 <th th:text="#{organization.code}">コード</th>
                                 <th th:text="#{organization.name}">名称</th>
                                 <th th:text="#{organization.parent}">組織</th>
+                                <th th:text="#{organization.legalEntity}">法人</th>
                                 <th th:text="#{organization.status}">状態</th>
                                 <th class="text-end" th:text="#{organization.actions}">操作</th>
                             </tr></thead>
@@ -141,6 +151,11 @@
                     <div class="col-md-8"><label class="form-label" for="organizationParent" th:text="#{organization.parent}">親組織</label><select id="organizationParent" class="form-select bg-dark border-secondary text-light"><option value="">—</option></select></div>
                     <div class="col-md-6"><label class="form-label" for="organizationValidFrom" th:text="#{organization.validFrom}">開始日</label><input id="organizationValidFrom" type="date" class="form-control bg-dark border-secondary text-light" required></div>
                     <div class="col-md-6"><label class="form-label" for="organizationValidTo" th:text="#{organization.validTo}">終了日</label><input id="organizationValidTo" type="date" class="form-control bg-dark border-secondary text-light"></div>
+                    <div class="col-12">
+                        <label class="form-label" for="organizationLegalEntity" th:text="#{organization.legalEntity.number}">法人の番号</label>
+                        <input id="organizationLegalEntity" type="text" inputmode="numeric" maxlength="9" class="form-control bg-dark border-secondary text-light" style="max-width: 220px;">
+                        <div class="form-text text-muted" th:text="#{organization.legalEntity.help}">1社で使う場合は、全ての組織に同じ番号を1つだけ使います。</div>
+                    </div>
                 </div>
             </div>
             <div class="modal-footer border-secondary"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button type="button" class="btn btn-info" onclick="saveOrganization()" th:text="#{common.save}">保存</button></div>
@@ -174,9 +189,36 @@
                     <div class="col-md-8"><label class="form-label" for="costCenterName" th:text="#{organization.name}">名称</label><input id="costCenterName" class="form-control bg-dark border-secondary text-light"></div>
                     <div class="col-12"><label class="form-label" for="costCenterOrganization" th:text="#{organization.parent}">組織</label><select id="costCenterOrganization" class="form-select bg-dark border-secondary text-light"></select></div>
                     <div class="col-md-6"><label class="form-label" for="costCenterValidFrom" th:text="#{organization.validFrom}">開始日</label><input id="costCenterValidFrom" type="date" class="form-control bg-dark border-secondary text-light"></div>
+                    <div class="col-md-6"><label class="form-label" for="costCenterLegalEntity" th:text="#{organization.legalEntity.number}">法人の番号</label><input id="costCenterLegalEntity" type="text" inputmode="numeric" maxlength="9" class="form-control bg-dark border-secondary text-light"></div>
+                    <div class="col-12 form-text text-muted mt-0" th:text="#{organization.legalEntity.costCenterHelp}">原価部門の法人は、組織の法人と同じ番号にします。</div>
                 </div>
             </div>
             <div class="modal-footer border-secondary"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button type="button" class="btn btn-info" onclick="saveCostCenter()" th:text="#{common.save}">保存</button></div>
+        </div></div>
+    </div>
+
+    <div class="modal fade" id="legalEntityAssignModal" tabindex="-1" aria-hidden="true" th:if="${#authorization.expression('hasRole(''管理者'')')}">
+        <div class="modal-dialog modal-lg"><div class="modal-content bg-card text-light border-secondary">
+            <div class="modal-header border-secondary"><h5 class="modal-title" th:text="#{organization.legalEntity.assignAll}">全ての組織に法人を割り当てる</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.cancel}"></button></div>
+            <div class="modal-body">
+                <p class="small" th:text="#{organization.legalEntity.assign.lead}">全ての組織と原価部門に、同じ法人の番号を付けます。</p>
+                <ul class="small text-muted mb-3">
+                    <li th:text="#{organization.legalEntity.assign.impact.register}">顧客・要員などの登録は、組織の法人が1種類に決まっている時だけできます。</li>
+                    <li th:text="#{organization.legalEntity.assign.impact.accounting}">会計連携の送信先の確認に、この番号を使います。</li>
+                    <li th:text="#{organization.legalEntity.assign.impact.feature}">データの取込と外部システムとの連携は、法人が1種類に決まらないと開けません。開いている間に変えると閉じることがあります。</li>
+                </ul>
+                <div class="row g-2 align-items-end">
+                    <div class="col-sm-5">
+                        <label class="form-label" for="assignLegalEntityId" th:text="#{organization.legalEntity.number}">法人の番号</label>
+                        <input id="assignLegalEntityId" type="text" inputmode="numeric" maxlength="9" class="form-control bg-dark border-secondary text-light">
+                    </div>
+                    <div class="col-sm-4">
+                        <button type="button" class="btn btn-outline-info w-100" onclick="previewLegalEntityAssign()" th:text="#{organization.legalEntity.assign.preview}">件数を確認</button>
+                    </div>
+                </div>
+                <div id="legalEntityAssignResult" class="mt-3" aria-live="polite"></div>
+            </div>
+            <div class="modal-footer border-secondary"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button type="button" id="legalEntityAssignExecute" class="btn btn-warning" onclick="executeLegalEntityAssign()" disabled th:text="#{organization.legalEntity.assign.execute}">割り当てる</button></div>
         </div></div>
     </div>
 
