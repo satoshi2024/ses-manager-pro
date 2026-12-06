@@ -175,7 +175,7 @@ class AdministratorMfaResetServiceTest {
     @Test
     void 影響は緊急の口座の登録済みの数の前後を示す() {
         when(conditions.checkAdministratorConditions()).thenReturn(List.of(
-                AdministratorConditionCheck.evaluated(Condition.OIDC_ADMINISTRATORS, 3, 3, true),
+                AdministratorConditionCheck.evaluated(Condition.DAILY_ADMINISTRATORS, 3, 3, true),
                 AdministratorConditionCheck.evaluated(Condition.BREAK_GLASS_ADMINISTRATORS, 2, 2, true)));
         assertThat(service.impact(5L)).isEqualTo(
                 new MfaResetImpactResponse(5L, true, true, true, true, 2, 1, 2, true, false));

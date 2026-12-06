@@ -74,10 +74,10 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
         for (ProductionBootstrapMode disabled : new ProductionBootstrapMode[]{bootstrapMode(false), null}) {
             assertThatThrownBy(validator(oidc, disabled)::validate)
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("break-glass管理者usernameをちょうど2件");
+                    .hasMessageContaining("緊急の口座（break-glass管理者username）をちょうど1件");
         }
 
-        // bootstrap終了の手順どおりbreak-glass管理者2名（MFA登録済み）と、OIDCでログインできる管理者3名を揃えれば通る
+        // bootstrap終了の手順どおり緊急の口座1つ（admin と別。MFA登録済み）と、OIDCでログインできる日常の管理者2名を揃えれば通る
         stubCompletedBootstrapUsers(oidc);
         assertThatCode(validator(oidc, bootstrapMode(false))::validate).doesNotThrowAnyException();
 
@@ -95,7 +95,7 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
         clock.set(Instant.parse("2026-11-13T12:00:00Z"));
 
         assertThatThrownBy(validator(oidc, mode)::validate)
-                .hasMessageContaining("break-glass管理者usernameをちょうど2件");
+                .hasMessageContaining("緊急の口座（break-glass管理者username）をちょうど1件");
     }
 
     @Test
@@ -147,7 +147,7 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
     @Test
     void bootstrap中にbreak_glass_usernameを設定すると起動しない() {
         OidcSecurityProperties oidc = productionOidc();
-        oidc.setBreakGlassUsernames(Set.of("admin", "breakglass2"));
+        oidc.setBreakGlassUsernames(Set.of("breakglass2"));
         stubFreshInstall();
 
         assertThatThrownBy(validator(oidc, bootstrapMode(true))::validate)
@@ -296,19 +296,19 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
     // ---------------------------------------------------------------- OIDC管理者の人数
 
     @Test
-    void OIDCでログインできる管理者がbreak_glass以外に3名未満なら起動しない() {
+    void OIDCでログインできる日常の管理者が緊急の口座とadmin以外に2名未満なら初回は起動しない() {
         stubFreshInstall();
         OidcSecurityProperties oidc = productionOidc();
         stubCompletedBootstrapUsers(oidc);
 
-        // break-glass usernameは数えない（admin・breakglass2を除くと2名）
-        stubOidcAdministrators("admin", "breakglass2", "ops-issuer", "ops-approver1");
+        // 緊急の口座と admin は数えない（admin・breakglass2を除くと1名）
+        stubOidcAdministrators("admin", "breakglass2", "ops-issuer");
         assertThatThrownBy(validator(oidc, bootstrapMode(false))::validate)
-                .hasMessageContaining("OIDCでログインできる有効な管理者（break-glass username以外）が3名以上必要です")
-                .hasMessageContaining("現在2名");
+                .hasMessageContaining("ログインできる有効な日常の管理者（緊急の口座とadminを除く）が2名以上必要です")
+                .hasMessageContaining("現在1名");
 
-        // 3名いれば通る
-        stubOidcAdministrators("admin", "breakglass2", "ops-issuer", "ops-approver1", "ops-approver2");
+        // 2名いれば通る
+        stubOidcAdministrators("admin", "breakglass2", "ops-issuer", "ops-approver1");
         assertThatCode(validator(oidc, bootstrapMode(false))::validate).doesNotThrowAnyException();
 
         // bootstrap中は人数を見ない（これから作る）
@@ -339,7 +339,7 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
         // DBのcollationは大文字小文字を区別しないため、表記が違っても同じ行が返る。
         // OIDC管理者の人数からbreak-glass名を区別ありで除くため、設定値はDBのusernameと完全一致しなければならない。
         when(sysUserMapper.selectByUsername("Breakglass2")).thenReturn(user(2L, "breakglass2", "管理者", 1));
-        oidc.setBreakGlassUsernames(Set.of("admin", "Breakglass2"));
+        oidc.setBreakGlassUsernames(Set.of("Breakglass2"));
 
         assertThatThrownBy(validator(oidc, bootstrapMode(false))::validate)
                 .isInstanceOf(IllegalStateException.class)
@@ -348,7 +348,7 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
         verify(completionLatch, never()).markCompletedIfAbsent();
 
         // DBと同じ表記に直せば通る
-        oidc.setBreakGlassUsernames(Set.of("admin", "breakglass2"));
+        oidc.setBreakGlassUsernames(Set.of("breakglass2"));
         assertThatCode(validator(oidc, bootstrapMode(false))::validate).doesNotThrowAnyException();
     }
 
@@ -360,7 +360,7 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
         OidcSecurityProperties oidc = productionOidc();
         stubCompletedBootstrapUsers(oidc);
         when(sysUserMapper.selectByUsername("breakglassı")).thenReturn(user(2L, "breakglassı", "管理者", 1));
-        oidc.setBreakGlassUsernames(Set.of("admin", "breakglassı"));
+        oidc.setBreakGlassUsernames(Set.of("breakglassı"));
 
         assertThatThrownBy(validator(oidc, bootstrapMode(false))::validate)
                 .isInstanceOf(IllegalStateException.class)
@@ -411,11 +411,10 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
     // ---------------------------------------------------------------- helper
 
     /**
-     * bootstrap終了後の状態: break-glass管理者2名（admin・breakglass2、MFA登録済み）と、
-     * OIDCでログインできる管理者3名（起票者1名・承認者2名）。
+     * bootstrap終了後の状態: 緊急の口座1つ（breakglass2、MFA登録済み）と、OIDCでログインできる日常の管理者2名（起票者1名・承認者1名）。
      */
     private void stubCompletedBootstrapUsers(OidcSecurityProperties oidc) {
-        oidc.setBreakGlassUsernames(Set.of("admin", "breakglass2"));
+        oidc.setBreakGlassUsernames(Set.of("breakglass2"));
         when(sysUserMapper.selectByUsername("breakglass2")).thenReturn(user(2L, "breakglass2", "管理者", 1));
         when(userMfaMapper.countEnrolled("default", 1L)).thenReturn(1);
         when(userMfaMapper.countEnrolled("default", 2L)).thenReturn(1);
@@ -427,7 +426,7 @@ class ProductionSecurityConfigurationValidatorBootstrapTest {
         provider.setEnabled(1);
         when(identityProviderMapper.selectEnabledByTenantAndIssuer("default", "https://idp.example/tenant/v2.0"))
                 .thenReturn(provider);
-        stubOidcAdministrators("ops-issuer", "ops-approver1", "ops-approver2");
+        stubOidcAdministrators("ops-issuer", "ops-approver1");
     }
 
     private void stubOidcAdministrators(String... usernames) {

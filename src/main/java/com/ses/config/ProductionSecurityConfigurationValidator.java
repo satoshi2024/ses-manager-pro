@@ -22,7 +22,13 @@ import java.net.URI;
 import java.net.URISyntaxException;
 
 /**
- * 本番起動時に、OIDC・break-glass・暗号鍵のfail-closed設定を検証する。
+ * 本番起動時に、ログインの方式（{@link LoginMode}）・OIDC・緊急の口座・暗号鍵のfail-closed設定を検証する。
+ *
+ * <p>ログインの方式（ENT-AUTH-F1）: {@code LOGIN_MODE} が必須。OIDC の方式は IdP の固定 metadata と多要素の保証の許可値を求め、LOCAL の方式は
+ * OIDC の設定を置かせない（{@link LoginModePolicy#configurationProblems}）。日常の管理者は2名以上（OIDC は APPROVED の外部 ID、LOCAL は
+ * 有効でパスワードを持つ管理者。認証アプリの登録は数えず、未登録の数を WARN と metric と画面の帯で出す）、緊急の口座はちょうど1つで
+ * {@code admin} と別の口座。初回の bootstrap の完了の後は、人数の不足では起動を止めず（日常の管理者が0名の時だけ止める）、ERROR の log・
+ * metric・画面の帯・管理者への通知で知らせる（{@link AdministratorReadinessMonitor}）。</p>
  *
  * <p>本番初回の期限付きbootstrap mode（{@link ProductionBootstrapMode}）の有効期間中だけ、break-glass管理者の
  * 登録検査（ちょうど2件・有効な管理者・MFA登録済み）と、OIDCでログインできる管理者の人数検査を省略し、
@@ -52,14 +58,13 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
             java.util.regex.Pattern.compile("[A-Za-z0-9._-]+");
 
     /**
-     * break-glass incidentの起票（1名）と、起票者以外の互いに異なる承認（2名）に要る管理者の人数
-     * （{@code BreakGlassServiceImpl}）。break-glass usernameのOIDC sessionは失効させられるため、
-     * break-glass username以外でOIDCでログインできる管理者がこの人数以上必要。
+     * 日常の管理者の人数（2026-11-29 の利用者の決定。break-glass incident の起票1名と、起票者と別の承認1名。{@code BreakGlassServiceImpl}）。
+     * 緊急の口座と初期管理者 {@code admin} は数えない。
      */
-    static final int MIN_OIDC_ADMINISTRATORS = 3;
+    static final int MIN_DAILY_ADMINISTRATORS = 2;
 
-    /** break-glass管理者usernameの件数（ちょうどこの件数を要求する）。 */
-    static final int BREAK_GLASS_ADMINISTRATORS = 2;
+    /** 緊急の口座（break-glass username）の件数（ちょうどこの件数を要求する）。 */
+    static final int BREAK_GLASS_ADMINISTRATORS = 1;
 
     /**
      * MFA assuranceの許可値として受けない {@code amr}（RFC 8176 で、1つの要素・認証の要素でないもの・環境の判定だけを表す値）。
@@ -125,6 +130,22 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         this.accountRecordProperties = accountRecordProperties;
     }
 
+    /** ログインの方式。単体の生成（試験等）で未配線なら OIDC の方式として検査する（従来の検査）。 */
+    private LoginModePolicy loginModePolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginModePolicy(LoginModePolicy loginModePolicy) {
+        this.loginModePolicy = loginModePolicy;
+    }
+
+    /** 人数の不足を起動の後に知らせる部品。未配線なら知らせない（起動の可否は変えない）。 */
+    private AdministratorReadinessMonitor readinessMonitor;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setReadinessMonitor(AdministratorReadinessMonitor readinessMonitor) {
+        this.readinessMonitor = readinessMonitor;
+    }
+
     /** 鍵と登録の照合（ENT-AUTH-E B17）。単体の生成（試験等）では未配線で、照合しない。 */
     private com.ses.service.security.impl.MfaKeyInventory mfaKeyInventory;
 
@@ -146,7 +167,11 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         }
         boolean bootstrap = productionBootstrapMode != null && productionBootstrapMode.isActive();
         List<String> errors = new ArrayList<>();
-        if (!oidcProperties.isEnabled()) {
+        boolean local = loginModePolicy != null && loginModePolicy.isLocal();
+        if (loginModePolicy != null) {
+            errors.addAll(loginModePolicy.configurationProblems(oidcProperties.isEnabled(), oidcProperties.isLocalLoginEnabled()));
+        }
+        if (!local && !oidcProperties.isEnabled()) {
             errors.add("OIDCを有効化してください");
         }
         // OIDC login（OidcLoginUserService）・外部identityの登録と承認・MFAとsessionのtenantは、全てこの値で照合する。
@@ -155,20 +180,25 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         if (!StringUtils.hasText(oidcProperties.getTenantId())) {
             errors.add("OIDCのtenant-id（OIDC_TENANT_ID）を設定してください（OIDC login・外部identity・MFAの照合に常に必要）");
         }
-        validateOidcMetadata(errors);
-        // bootstrap中も通常local loginの無効化は必須。初期管理者adminのlocal loginだけは
-        // ProductionBootstrapModeが期限付きで開ける（他のユーザーのlocal loginは開かない）。
-        if (oidcProperties.isLocalLoginEnabled()) {
-            errors.add("通常local loginを無効化してください");
+        if (local) {
+            validateNoOidcMetadata(errors);
+        } else {
+            validateOidcMetadata(errors);
+            // OIDC の方式は、bootstrap中も通常local loginの無効化が必須。初期管理者adminのlocal loginだけは
+            // ProductionBootstrapModeが期限付きで開ける（他のユーザーのlocal loginは開かない）。
+            if (oidcProperties.isLocalLoginEnabled()) {
+                errors.add("通常local loginを無効化してください");
+            }
         }
         if (!oidcProperties.isBreakGlassLoginEnabled()) {
             errors.add("break-glass login入口を有効化してください");
         }
+        List<AdministratorConditionCheck> administrators = List.of();
+        List<String> shortages = new ArrayList<>();
         if (bootstrap) {
             validateBootstrap(errors);
         } else {
-            validateBreakGlassUsers(errors);
-            validateOidcAdministrators(errors);
+            administrators = List.of(validateDailyAdministrators(errors, shortages), validateBreakGlassUsers(errors, shortages));
         }
         validateDefaultPermissionGroups(errors);
         // NF07 W-5: bootstrapでも通常でも、privacy flag の状態に関係なく常に検査する（V191 と同じ commit）。
@@ -176,16 +206,18 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         if (!mfaProperties.isEnabled() || !mfaProperties.isRequiredForBreakGlass()) {
             errors.add("break-glass MFAを必須化してください");
         }
-        if (!oidcProperties.isRequireMfaAssurance()) {
-            errors.add("OIDCのMFA assurance claim検証を有効化してください");
+        if (!local) {
+            if (!oidcProperties.isRequireMfaAssurance()) {
+                errors.add("OIDCのMFA assurance claim検証を有効化してください");
+            }
+            // 許可値が amr・acr とも空だと、IdPがMFAを確かめたloginも全て保証なしになり、誰もOIDCでログインできない。
+            // bootstrapの間に作る管理者もOIDCでログインするため、bootstrapの起動でも検査する。
+            if (!hasAcceptedValue(oidcProperties.getAcceptedMfaAmr()) && !hasAcceptedValue(oidcProperties.getAcceptedMfaAcr())) {
+                errors.add("OIDCのMFA assurance claimの許可値（OIDC_ACCEPTED_MFA_AMRかOIDC_ACCEPTED_MFA_ACR）を1つ以上設定してください");
+            }
+            rejectNonMultiFactor(errors, oidcProperties.getAcceptedMfaAmr(), NON_MULTI_FACTOR_AMR, "OIDC_ACCEPTED_MFA_AMR");
+            rejectNonMultiFactor(errors, oidcProperties.getAcceptedMfaAcr(), NON_MULTI_FACTOR_ACR, "OIDC_ACCEPTED_MFA_ACR");
         }
-        // 許可値が amr・acr とも空だと、IdPがMFAを確かめたloginも全て保証なしになり、誰もOIDCでログインできない。
-        // bootstrapの間に作る管理者もOIDCでログインするため、bootstrapの起動でも検査する。
-        if (!hasAcceptedValue(oidcProperties.getAcceptedMfaAmr()) && !hasAcceptedValue(oidcProperties.getAcceptedMfaAcr())) {
-            errors.add("OIDCのMFA assurance claimの許可値（OIDC_ACCEPTED_MFA_AMRかOIDC_ACCEPTED_MFA_ACR）を1つ以上設定してください");
-        }
-        rejectNonMultiFactor(errors, oidcProperties.getAcceptedMfaAmr(), NON_MULTI_FACTOR_AMR, "OIDC_ACCEPTED_MFA_AMR");
-        rejectNonMultiFactor(errors, oidcProperties.getAcceptedMfaAcr(), NON_MULTI_FACTOR_ACR, "OIDC_ACCEPTED_MFA_ACR");
         if (sessionProperties.isAllowUntrackedSessions()) {
             errors.add("本番では未追跡sessionを許可しないでください");
         }
@@ -202,12 +234,60 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
         }
         validateSecret(errors, sessionProperties.getHashKey(), DEFAULT_SESSION_KEY, "session hash key");
         validateAiApiUrl(errors);
+        // 初回の bootstrap の完了の後は、人数の不足（日常の管理者が1名以上いる時）で起動を止めない。止めると、認証アプリの登録し直しの
+        // 途中の再起動などで企業の全員が使えなくなり、復旧に bootstrap の再開が要る。不足は ERROR・metric・帯・通知で知らせる（裁定4）
+        boolean completed = !bootstrap && !shortages.isEmpty() && bootstrapCompleted();
+        if (!completed) {
+            errors.addAll(shortages);
+        } else {
+            log.error("[管理者] 本番の管理者の人数が足りません（起動は続けます。直してください）: {}", String.join("; ", shortages));
+        }
         if (!errors.isEmpty()) {
             throw new IllegalStateException("本番security configurationが安全な既定値を満たしません: "
                     + String.join("; ", errors));
         }
+        if (readinessMonitor != null && !bootstrap) {
+            readinessMonitor.reportStartup(administrators, completed ? shortages : List.of(), unenrolledAdministrators(local));
+        }
         if (productionBootstrapMode == null || !productionBootstrapMode.isRequested()) {
             markBootstrapCompleted();
+        }
+    }
+
+    /** 管理者の画面の帯（{@link AdministratorReadinessMonitor}）: 認証アプリを登録していない日常の管理者の人数（LOCAL の方式だけ）。 */
+    public int countUnenrolledAdministrators() {
+        boolean local = loginModePolicy != null && loginModePolicy.isLocal();
+        if (!local || productionBootstrapMode != null && productionBootstrapMode.isActive()) {
+            return 0;
+        }
+        return unenrolledAdministrators(true);
+    }
+
+    /** 初回の bootstrap の完了の印があるか（読めなければ無いものとして、厳しい側の検査にする）。 */
+    private boolean bootstrapCompleted() {
+        try {
+            return bootstrapCompletionLatch != null && bootstrapCompletionLatch.findCompletedAt().isPresent();
+        } catch (RuntimeException e) {
+            log.error("[bootstrap] 初回bootstrapの完了markerを読めないため、管理者の人数の不足で起動を止めます", e);
+            return false;
+        }
+    }
+
+    /** LOCAL の方式で、認証アプリを登録していない日常の管理者の人数（OIDC の方式・数えられない時は0。WARN と帯に使う）。 */
+    private int unenrolledAdministrators(boolean local) {
+        if (!local) {
+            return 0;
+        }
+        try {
+            Set<String> daily = localDailyAdministrators();
+            daily.removeAll(normalizedNames(userMfaMapper.selectEnrolledActiveUsernamesByRole(tenantId(), ADMIN_ROLE)));
+            if (!daily.isEmpty()) {
+                log.warn("[管理者] 認証アプリを登録していない日常の管理者が{}名います（この人はログインできません）", daily.size());
+            }
+            return daily.size();
+        } catch (RuntimeException e) {
+            log.warn("[管理者] 認証アプリの登録の状態を数えられません: exceptionClass={}", e.getClass().getSimpleName());
+            return 0;
         }
     }
 
@@ -220,14 +300,81 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
     public List<AdministratorConditionCheck> checkAdministratorConditions() {
         if (productionBootstrapMode != null && productionBootstrapMode.isActive()) {
             return List.of(
-                    AdministratorConditionCheck.notEvaluated(AdministratorConditionCheck.Condition.OIDC_ADMINISTRATORS,
-                            MIN_OIDC_ADMINISTRATORS),
+                    AdministratorConditionCheck.notEvaluated(AdministratorConditionCheck.Condition.DAILY_ADMINISTRATORS,
+                            MIN_DAILY_ADMINISTRATORS),
                     AdministratorConditionCheck.notEvaluated(
                             AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS,
                             BREAK_GLASS_ADMINISTRATORS));
         }
         List<String> errors = new ArrayList<>();
-        return List.of(validateOidcAdministrators(errors), validateBreakGlassUsers(errors));
+        List<String> shortages = new ArrayList<>();
+        return List.of(validateDailyAdministrators(errors, shortages), validateBreakGlassUsers(errors, shortages));
+    }
+
+    /** 日常の管理者の条件（方式で数え方を分ける）。 */
+    private AdministratorConditionCheck validateDailyAdministrators(List<String> errors, List<String> shortages) {
+        return loginModePolicy != null && loginModePolicy.isLocal()
+                ? validateLocalAdministrators(errors, shortages) : validateOidcAdministrators(errors, shortages);
+    }
+
+    /**
+     * LOCAL の方式の日常の管理者: 設定の tenant の有効な管理者で、パスワード（の hash）を持ち、緊急の口座と初期管理者 {@code admin} でない人。
+     * 認証アプリの登録は数えない（登録し直しの途中で人数を割り、guard が登録し直しそのものを拒むことになるため。裁定4・inventory §4.3）。
+     */
+    private AdministratorConditionCheck validateLocalAdministrators(List<String> errors, List<String> shortages) {
+        AdministratorConditionCheck.Condition condition = AdministratorConditionCheck.Condition.DAILY_ADMINISTRATORS;
+        int count;
+        try {
+            count = localDailyAdministrators().size();
+        } catch (RuntimeException e) {
+            log.error("[管理者] 日常の管理者の人数を照会できません: exceptionClass={}", e.getClass().getSimpleName());
+            errors.add("日常の管理者の人数を確認できません");
+            return AdministratorConditionCheck.unverifiable(condition, MIN_DAILY_ADMINISTRATORS);
+        }
+        return dailyResult(condition, count, errors, shortages);
+    }
+
+    private Set<String> localDailyAdministrators() {
+        Set<String> administrators = normalizedNames(sysUserMapper.selectActiveUsernamesWithPasswordByRole(tenantId(), ADMIN_ROLE));
+        administrators.removeAll(normalizedNames(oidcProperties.getBreakGlassUsernames()));
+        administrators.remove(ProductionBootstrapMode.BOOTSTRAP_USERNAME);
+        return administrators;
+    }
+
+    /** 0名は設定の誤りとして常に止め、1名は人数の不足（初回の bootstrap の完了の後は起動を続ける）。 */
+    private AdministratorConditionCheck dailyResult(AdministratorConditionCheck.Condition condition, int count, List<String> errors,
+                                                    List<String> shortages) {
+        boolean satisfied = count >= MIN_DAILY_ADMINISTRATORS;
+        String message = "ログインできる有効な日常の管理者（緊急の口座とadminを除く）が" + MIN_DAILY_ADMINISTRATORS
+                + "名以上必要です（break-glass incidentの起票1名・承認1名。現在" + count + "名）";
+        if (count == 0) {
+            errors.add(message);
+        } else if (!satisfied) {
+            shortages.add(message);
+        }
+        return AdministratorConditionCheck.evaluated(condition, count, MIN_DAILY_ADMINISTRATORS, satisfied);
+    }
+
+    private static Set<String> normalizedNames(java.util.Collection<String> names) {
+        Set<String> result = new java.util.TreeSet<>();
+        if (names != null) {
+            names.stream().filter(StringUtils::hasText).map(name -> name.trim().toLowerCase(java.util.Locale.ROOT)).forEach(result::add);
+        }
+        return result;
+    }
+
+    private String tenantId() {
+        return StringUtils.hasText(oidcProperties.getTenantId()) ? oidcProperties.getTenantId().trim() : "default";
+    }
+
+    /** LOCAL の方式で OIDC の metadata・client が設定に残っていないか（名前の検査は {@link LoginModePolicy}、ここは実効値）。 */
+    private void validateNoOidcMetadata(List<String> errors) {
+        if (StringUtils.hasText(oidcProperties.getIssuerUri()) || StringUtils.hasText(oidcProperties.getAuthorizationUri())
+                || StringUtils.hasText(oidcProperties.getTokenUri()) || StringUtils.hasText(oidcProperties.getJwkSetUri())
+                || StringUtils.hasText(oidcProperties.getUserInfoUri()) || StringUtils.hasText(oidcProperties.getClientId())
+                || StringUtils.hasText(oidcProperties.getClientSecret())) {
+            errors.add("ログインの方式が LOCAL の時は OIDC の provider metadata と client credential を設定しないでください");
+        }
     }
 
     /**
@@ -257,22 +404,22 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
      * 確認できないため見ない（必要条件の検査）。break-glass usernameはOIDC sessionが失効させられるため数えない。
      * 結果は管理者の継続性guardも使う（{@link #checkAdministratorConditions}）。
      */
-    private AdministratorConditionCheck validateOidcAdministrators(List<String> errors) {
-        AdministratorConditionCheck.Condition condition = AdministratorConditionCheck.Condition.OIDC_ADMINISTRATORS;
+    private AdministratorConditionCheck validateOidcAdministrators(List<String> errors, List<String> shortages) {
+        AdministratorConditionCheck.Condition condition = AdministratorConditionCheck.Condition.DAILY_ADMINISTRATORS;
         String tenantId = trimmed(oidcProperties.getTenantId());
         String issuer = trimmed(oidcProperties.getIssuerUri());
         if (tenantId == null || issuer == null) {
             // tenant-id・issuer-uriの未設定は別の検査でエラーにしている
-            return AdministratorConditionCheck.notEvaluated(condition, MIN_OIDC_ADMINISTRATORS);
+            return AdministratorConditionCheck.notEvaluated(condition, MIN_DAILY_ADMINISTRATORS);
         }
         if (identityProviderMapper == null || userExternalIdentityMapper == null) {
             errors.add("OIDCでログインできる管理者の人数を確認できません");
-            return AdministratorConditionCheck.unverifiable(condition, MIN_OIDC_ADMINISTRATORS);
+            return AdministratorConditionCheck.unverifiable(condition, MIN_DAILY_ADMINISTRATORS);
         }
         com.ses.entity.IdentityProvider provider = identityProviderMapper.selectEnabledByTenantAndIssuer(tenantId, issuer);
         if (provider == null || provider.getId() == null || !OIDC_PROVIDER_TYPE.equalsIgnoreCase(provider.getProviderType())) {
             errors.add("設定tenant・issuerの有効なOIDC providerが登録されていません（m_identity_provider）");
-            return AdministratorConditionCheck.evaluated(condition, 0, MIN_OIDC_ADMINISTRATORS, false);
+            return AdministratorConditionCheck.evaluated(condition, 0, MIN_DAILY_ADMINISTRATORS, false);
         }
         List<String> linked = userExternalIdentityMapper.selectApprovedActiveUsernamesByRole(
                 tenantId, provider.getId(), ADMIN_ROLE);
@@ -281,13 +428,8 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
             linked.stream().filter(StringUtils::hasText).map(String::trim).forEach(administrators::add);
         }
         administrators.removeAll(normalizedUsernames(oidcProperties.getBreakGlassUsernames()));
-        boolean satisfied = administrators.size() >= MIN_OIDC_ADMINISTRATORS;
-        if (!satisfied) {
-            errors.add("OIDCでログインできる有効な管理者（break-glass username以外）が" + MIN_OIDC_ADMINISTRATORS
-                    + "名以上必要です（break-glass incidentの起票1名・承認2名。現在" + administrators.size() + "名）");
-        }
-        return AdministratorConditionCheck.evaluated(condition, administrators.size(), MIN_OIDC_ADMINISTRATORS,
-                satisfied);
+        administrators.remove(ProductionBootstrapMode.BOOTSTRAP_USERNAME);
+        return dailyResult(condition, administrators.size(), errors, shortages);
     }
 
     /** 空白以外の値を1つでも持つか（カンマの連続・末尾のカンマは空の値として束縛される）。 */
@@ -473,11 +615,17 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
      * break-glass管理者の検査（完全な検査だけ）。条件を満たすbreak-glass管理者の人数を返す（管理者の継続性guardも使う。
      * {@link #checkAdministratorConditions}）。満たすのは、ちょうど2件で、2件とも以下の検査を全て通る場合だけ。
      */
-    private AdministratorConditionCheck validateBreakGlassUsers(List<String> errors) {
+    private AdministratorConditionCheck validateBreakGlassUsers(List<String> errors, List<String> shortages) {
         AdministratorConditionCheck.Condition condition = AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS;
         Set<String> usernames = normalizedUsernames(oidcProperties.getBreakGlassUsernames());
         if (usernames.size() != BREAK_GLASS_ADMINISTRATORS) {
-            errors.add("有効なbreak-glass管理者usernameをちょうど2件設定してください");
+            errors.add("緊急の口座（break-glass管理者username）をちょうど1件設定してください");
+            return AdministratorConditionCheck.evaluated(condition, 0, BREAK_GLASS_ADMINISTRATORS, false);
+        }
+        if (usernames.stream().anyMatch(ProductionBootstrapMode::namesBootstrapAccount)) {
+            // admin は初回と再開の bootstrap だけの口座。緊急の口座にすると、admin の資格情報を失った時に緊急の入口と bootstrap の再開が
+            // 同時に使えなくなる（裁定3）
+            errors.add("緊急の口座（BREAK_GLASS_USERNAMES）には初期管理者adminと別の口座を設定してください");
             return AdministratorConditionCheck.evaluated(condition, 0, BREAK_GLASS_ADMINISTRATORS, false);
         }
         int valid = 0;
@@ -495,12 +643,12 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
             // 区別ありで除くため、表記違いの設定ではOIDCのlinkを持つbreak-glass口座（deploy-runbook §5.4のB）を数え、人数を多く見積もる。
             if (user == null || !username.equals(user.getUsername())
                     || !ADMIN_ROLE.equals(user.getRole()) || !Integer.valueOf(1).equals(user.getStatus())) {
-                errors.add("break-glass usernameは有効な管理者ユーザーのusername（大文字小文字も一致）でなければなりません: "
+                shortages.add("break-glass usernameは有効な管理者ユーザーのusername（大文字小文字も一致）でなければなりません: "
                         + username);
                 continue;
             }
             if (userMfaMapper.countEnrolled(tenantId, user.getId()) != 1) {
-                errors.add("break-glass usernameはMFA enrollment完了済みでなければなりません: " + username);
+                shortages.add("break-glass usernameはMFA enrollment完了済みでなければなりません: " + username);
                 continue;
             }
             valid++;

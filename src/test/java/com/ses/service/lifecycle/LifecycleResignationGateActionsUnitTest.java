@@ -118,7 +118,7 @@ class LifecycleResignationGateActionsUnitTest {
         com.ses.service.security.AdministratorContinuityGuard.Snapshot snapshot =
                 new com.ses.service.security.AdministratorContinuityGuard.Snapshot("RESIGNATION_COMPLETE",
                         List.of(USER_ID), List.of(), true);
-        org.mockito.Mockito.doThrow(BusinessException.of(400, "error.user.adminContinuity.oidcAdministrators", 2, 3))
+        org.mockito.Mockito.doThrow(BusinessException.of(400, "error.user.adminContinuity.dailyAdministrators", 2, 3))
                 .when(guard).verify(snapshot);
         checker.setAdministratorContinuityGuard(guard);
         SysUser promoted = activeUser(null);
@@ -130,7 +130,7 @@ class LifecycleResignationGateActionsUnitTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> checker.executeAutomaticGateActions(resignationCase(), engineer()));
 
-        assertEquals("error.user.adminContinuity.oidcAdministrators", ex.getMessageKey());
+        assertEquals("error.user.adminContinuity.dailyAdministrators", ex.getMessageKey());
         InOrder order = inOrder(sysUserMapper, guard, authorizationEpochFence);
         order.verify(sysUserMapper).selectByIdAndTenantForUpdate(USER_ID, TENANT);
         order.verify(guard).captureLocked("RESIGNATION_COMPLETE", promoted);

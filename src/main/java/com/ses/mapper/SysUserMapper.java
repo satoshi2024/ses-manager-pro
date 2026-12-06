@@ -28,6 +28,11 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     List<SysUser> selectActiveByRoleAndTenant(@Param("role") String role,
                                                @Param("tenantId") String tenantId);
 
+    /** LOCAL の方式の日常の管理者の候補: 設定の tenant の有効な利用者で、指定の role・パスワード（の hash）を持つ人の username。 */
+    @Select("SELECT username FROM sys_user WHERE tenant_id = #{tenantId} AND role = #{role} AND status = 1 AND deleted_flag = 0 "
+            + "AND password IS NOT NULL AND password <> '' ORDER BY id")
+    List<String> selectActiveUsernamesWithPasswordByRole(@Param("tenantId") String tenantId, @Param("role") String role);
+
     /** ロール候補を現在tenant内だけで取得する（無効ユーザーも理由判定のため含める）。 */
     @Select("SELECT * FROM sys_user WHERE tenant_id = #{tenantId} AND role = #{role} "
             + "AND deleted_flag = 0 ORDER BY id")

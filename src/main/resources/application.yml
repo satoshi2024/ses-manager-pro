@@ -281,6 +281,9 @@ app:
     # 含まれるときだけ、プロキシが右端に追記した1要素を採用する。空=転送ヘッダーを一切信頼しない（fail-closed）。
     # 構文不正の要素は起動時に拒否する。本番では未設定・広すぎる範囲も起動時に拒否する（ForwardedHeaderProductionValidator）。
     trusted-proxies: ${TRUSTED_PROXIES:}
+    # ログインの方式（OIDC か LOCAL。prod は必須。dev・test は未設定のままで、下の2つの真偽で決まる。LOCAL にすると全ての local の利用者に
+    # 認証アプリを求める）
+    login-mode: ${LOGIN_MODE:}
     oidc:
       enabled: ${OIDC_ENABLED:false}
       local-login-enabled: ${LOCAL_LOGIN_ENABLED:true}

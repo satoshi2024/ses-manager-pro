@@ -216,7 +216,7 @@ class AdministratorContinuityGuardMySqlTest {
                     () -> secondDisable.get(WAIT_SECONDS, TimeUnit.SECONDS));
             BusinessException rejected = assertInstanceOf(BusinessException.class, failure.getCause());
             assertEquals(400, rejected.getCode());
-            assertEquals("error.user.adminContinuity.oidcAdministrators", rejected.getMessageKey());
+            assertEquals("error.user.adminContinuity.dailyAdministrators", rejected.getMessageKey());
             assertArrayEquals(new Object[] {2, 3}, rejected.getArgs(), "先のcommit後の3名から数え直して2名になる");
         } finally {
             releaseFirst.countDown();
@@ -241,7 +241,7 @@ class AdministratorContinuityGuardMySqlTest {
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.deleteUser(first.getId(), authentication()));
 
-        assertEquals("error.user.adminContinuity.oidcAdministrators", rejected.getMessageKey());
+        assertEquals("error.user.adminContinuity.dailyAdministrators", rejected.getMessageKey());
         assertEquals(0, jdbc.queryForObject("SELECT deleted_flag FROM sys_user WHERE id = ?", Integer.class,
                 first.getId()), "削除はrollbackされる");
         assertEquals(before, oidcAdministrators());

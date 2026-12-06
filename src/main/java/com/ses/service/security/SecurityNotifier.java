@@ -127,6 +127,12 @@ public class SecurityNotifier {
                 new Object[0], "ACTIVATION_COMPLETED:" + at);
     }
 
+    /** 本番の管理者の人数が足りないまま起動した（有効な管理者全員へ。1日1回まで）。 */
+    public void administratorsShort(java.time.LocalDate day) {
+        send(() -> administratorsExcept(null), "securityNotice.administratorsShort.title",
+                "securityNotice.administratorsShort.message", new Object[0], "ADMINISTRATORS_SHORT:" + day);
+    }
+
     /** 管理者がログインの停止を解除した（本人へ）。 */
     public void loginStopReleased(Long userId, LocalDateTime at) {
         send(() -> List.of(userId), "securityNotice.loginStopReleased.title", "securityNotice.loginStopReleased.message",

@@ -135,7 +135,7 @@ class AdministratorContinuityGuardH2Test {
             OidcSecurityProperties properties = new OidcSecurityProperties();
             properties.setTenantId(TENANT);
             properties.setIssuerUri(ISSUER);
-            properties.setBreakGlassUsernames(new LinkedHashSet<>(List.of(BREAK_GLASS_A, BREAK_GLASS_B)));
+            properties.setBreakGlassUsernames(new LinkedHashSet<>(List.of(BREAK_GLASS_A)));
             return properties;
         }
     }
@@ -160,17 +160,16 @@ class AdministratorContinuityGuardH2Test {
     }
 
     @Test
-    void 本番では無効化でOIDC管理者が3名を割るなら拒否し割らない無効化は通す() {
+    void 本番では無効化で日常の管理者が2名を割るなら拒否し割らない無効化は通す() {
         long first = linkedAdmin("ops-a");
         long second = linkedAdmin("ops-b");
         linkedAdmin("ops-c");
-        linkedAdmin("ops-d");
 
         assertDoesNotThrow(() -> sysUserService.updateUserStatus(first, 0, authentication()));
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUserStatus(second, 0, authentication()));
 
-        assertRejected(rejected, "error.user.adminContinuity.oidcAdministrators", 2, 3);
+        assertRejected(rejected, "error.user.adminContinuity.dailyAdministrators", 1, 2);
     }
 
     @Test
@@ -201,42 +200,39 @@ class AdministratorContinuityGuardH2Test {
     }
 
     @Test
-    void 本番では削除でOIDC管理者が3名を割るなら拒否する() {
+    void 本番では削除で日常の管理者が2名を割るなら拒否する() {
         long first = linkedAdmin("ops-a");
         linkedAdmin("ops-b");
-        linkedAdmin("ops-c");
 
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.deleteUser(first, authentication()));
 
-        assertRejected(rejected, "error.user.adminContinuity.oidcAdministrators", 2, 3);
+        assertRejected(rejected, "error.user.adminContinuity.dailyAdministrators", 1, 2);
     }
 
     @Test
-    void 本番ではrole変更でOIDC管理者が3名を割るなら拒否する() {
+    void 本番ではrole変更で日常の管理者が2名を割るなら拒否する() {
         long first = linkedAdmin("ops-a");
         linkedAdmin("ops-b");
-        linkedAdmin("ops-c");
         SysUser body = new SysUser();
         body.setRole("マネージャー");
 
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUser(first, body, authentication()));
 
-        assertRejected(rejected, "error.user.adminContinuity.oidcAdministrators", 2, 3);
+        assertRejected(rejected, "error.user.adminContinuity.dailyAdministrators", 1, 2);
     }
 
     @Test
     void 本番ではbreak_glass管理者のusername変更は起動時検査の照合を外すため拒否する() {
         long breakGlass = breakGlassAdmin(BREAK_GLASS_A);
-        breakGlassAdmin(BREAK_GLASS_B);
         SysUser body = new SysUser();
         body.setUsername(BREAK_GLASS_A + "-renamed");
 
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUser(breakGlass, body, authentication()));
 
-        assertRejected(rejected, "error.user.adminContinuity.breakGlassAdministrators", 1, 2);
+        assertRejected(rejected, "error.user.adminContinuity.breakGlassAdministrators", 0, 1);
     }
 
     @Test
@@ -330,16 +326,15 @@ class AdministratorContinuityGuardH2Test {
     void 三つの条件はどれも管理者だけを数え管理者でない利用者の停止で変わらない() {
         linkedAdmin("count-a", PRIVACY_ADMIN_GROUP);
         linkedAdmin("count-b", PRIVACY_ADMIN_GROUP);
-        breakGlassAdmin(BREAK_GLASS_A);
-        long breakGlass = breakGlassAdmin(BREAK_GLASS_B);
+        long breakGlass = breakGlassAdmin(BREAK_GLASS_A);
         long other = linkedAdmin("count-c", PRIVACY_ADMIN_GROUP);
         java.util.Map<String, Integer> all = counts();
-        assertEquals(java.util.Map.of("OIDC_ADMINISTRATORS", 3, "BREAK_GLASS_ADMINISTRATORS", 2, "PRIVACY_ADMINISTRATORS", 3),
+        assertEquals(java.util.Map.of("DAILY_ADMINISTRATORS", 3, "BREAK_GLASS_ADMINISTRATORS", 1, "PRIVACY_ADMINISTRATORS", 3),
                 all);
         for (String role : List.of("要員", "営業", "HR", "マネージャー")) {
             jdbc.update("UPDATE sys_user SET role = ? WHERE id IN (?, ?)", role, other, breakGlass);
             java.util.Map<String, Integer> active = counts();
-            assertEquals(java.util.Map.of("OIDC_ADMINISTRATORS", 2, "BREAK_GLASS_ADMINISTRATORS", 1,
+            assertEquals(java.util.Map.of("DAILY_ADMINISTRATORS", 2, "BREAK_GLASS_ADMINISTRATORS", 0,
                     "PRIVACY_ADMINISTRATORS", 2), active, role + " は OIDC の連携・MFA・privacy-admin の所属があっても数えない");
             jdbc.update("UPDATE sys_user SET status = 0 WHERE id IN (?, ?)", other, breakGlass);
             assertEquals(active, counts(), role + " の停止で人数は変わらない");
@@ -403,9 +398,8 @@ class AdministratorContinuityGuardH2Test {
 
     @Test
     void 本番でも前から満たさない条件は拒否せず作成も通す() {
-        // OIDC管理者は2名（bootstrapで揃えている途中）。break-glass・privacy-adminも前から満たさない。
+        // 日常の管理者は1名（bootstrapで揃えている途中）。緊急の口座・privacy-adminも前から満たさない。
         long first = linkedAdmin("ops-a");
-        linkedAdmin("ops-b");
 
         assertDoesNotThrow(() -> sysUserService.updateUserStatus(first, 0, authentication()));
         SysUser created = new SysUser();

@@ -75,9 +75,19 @@ app:
     # host部にbitがあるCIDRを起動時に拒否する（ForwardedHeaderProductionValidator。VPCはRFC 1918または100.64/10で設計する前提。
     # 127.0.0.1は入れない。手順は .kiro/specs/production-launch/forwarded-header-sanitize-notes.md）。
     trusted-proxies: ${TRUSTED_PROXIES:}
+    # ログインの方式（必須。OIDC か LOCAL。ENT-AUTH-F1）。OIDC と通常の local login の有効・無効は、この値から下の表で導く（OIDC_ENABLED・
+    # LOCAL_LOGIN_ENABLED を配備の設定で与えると起動しない）。起動の後の切替・IdP の障害の時の自動の退避は無い。
+    login-mode: ${LOGIN_MODE:}
+    login-modes:
+      OIDC:
+        oidc: true
+        local: false
+      LOCAL:
+        oidc: false
+        local: true
     oidc:
-      enabled: ${OIDC_ENABLED:true}
-      local-login-enabled: ${LOCAL_LOGIN_ENABLED:false}
+      enabled: ${app.security.login-modes.${app.security.login-mode}.oidc:false}
+      local-login-enabled: ${app.security.login-modes.${app.security.login-mode}.local:false}
       break-glass-login-enabled: ${BREAK_GLASS_LOGIN_ENABLED:true}
       require-mfa-assurance: ${OIDC_REQUIRE_MFA_ASSURANCE:true}
       # IdPのMFA assuranceとして受ける amr／acr の値（application.yml と同じ。両方が空なら起動を拒否する）。
