@@ -253,9 +253,9 @@ Parameters:
   BreakGlassUsernames:
     Type: String
     Default: ''
-    AllowedPattern: ^$|^(?!([A-Za-z0-9._-]+),(?i:\1)$)[A-Za-z0-9._-]+,[A-Za-z0-9._-]+$
-    ConstraintDescription: 別々の利用者名をちょうど 2 つ、空白を入れずに comma で区切って書くか、空のままにしてください。
-    Description: Steady の時だけ。single sign-on が使えない時に使う、緊急用の管理者の利用者名 2 つ（例 emergency1,emergency2）。
+    AllowedPattern: ^$|^(?!(?i:admin)$)[A-Za-z0-9._-]+$
+    ConstraintDescription: 初期管理者 admin と別の利用者名をちょうど 1 つ、空白を入れずに書くか、空のままにしてください。
+    Description: Steady の時だけ。single sign-on が使えない時に使う緊急の口座の利用者名 1 つ（初期管理者 admin と別。例 emergency1。管理者は日常の 2 名と緊急の 1 つ）。
   SchedulerEnabled:
     Type: String
     Default: 'false'
@@ -448,7 +448,7 @@ Rules:
     RuleCondition: !Equals [!Ref Phase, Bootstrap]
     Assertions:
       - Assert: !Equals [!Ref BreakGlassUsernames, '']
-        AssertDescription: Phase が Bootstrap の間は、BreakGlassUsernames を空にしてください（Steady にする時に 2 名を書きます）。
+        AssertDescription: Phase が Bootstrap の間は、BreakGlassUsernames を空にしてください（Steady にする時に緊急の口座を 1 つ書きます）。
       - Assert: !Not [!Equals [!Ref BootstrapExpiresAt, '']]
         AssertDescription: Phase が Bootstrap の時は、BootstrapExpiresAt に期限（起動から 24 時間以内）を書いてください。
       - Assert: !Equals [!Ref SchedulerEnabled, 'false']
@@ -461,7 +461,7 @@ Rules:
     RuleCondition: !Equals [!Ref Phase, Steady]
     Assertions:
       - Assert: !Not [!Equals [!Ref BreakGlassUsernames, '']]
-        AssertDescription: Phase が Steady の時は、BreakGlassUsernames に緊急用の管理者の利用者名を 2 つ書いてください。
+        AssertDescription: Phase が Steady の時は、BreakGlassUsernames に緊急用の管理者（緊急の口座）の利用者名を 1 つ書いてください。
       - Assert: !Equals [!Ref BootstrapExpiresAt, '']
         AssertDescription: Phase が Steady の時は、BootstrapExpiresAt を空にしてください。
       - Assert: !Not [!Equals [!Ref ClientCidr, '']]
@@ -603,7 +603,8 @@ Mappings:
       AppMemory: 8192
       ClamavCpu: 1024
       ClamavMemory: 4096
-  # login の方式。今は OIDC（single sign-on）だけ
+  # login の方式。今は OIDC（single sign-on）だけ。app へは LOGIN_MODE として渡す（LOCAL の方式の配備は
+  # task-definition.prod.local-login.json の形で、この stack の次の変更で足す）
   Login:
     Fixed:
       Mode: OIDC
@@ -1083,6 +1084,9 @@ Resources:
               Value: 30s
             - Name: TRUSTED_PROXIES
               Value: !Ref AlbSubnetCidrs
+            # ログインの方式（OIDC_ENABLED・LOCAL_LOGIN_ENABLED は app がこの値から導く。渡すと起動しない）
+            - Name: LOGIN_MODE
+              Value: !FindInMap [Login, Fixed, Mode]
             - Name: OIDC_TENANT_ID
               Value: !FindInMap [Deployment, Fixed, TenantId]
             - Name: INTEGRATION_HUB_BOUND_TENANT_ID

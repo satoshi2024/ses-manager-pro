@@ -77,11 +77,11 @@
         },
         {
           "name": "SESSION_HASH_KEY",
-          "valueFrom": "arn:aws:ssm:ap-northeast-1:ACCOUNT_ID:parameter/ses/prod/SESSION_HASH_KEY"
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/app:SESSION_HASH_KEY::"
         },
         {
           "name": "MFA_ENCRYPTION_KEY",
-          "valueFrom": "arn:aws:ssm:ap-northeast-1:ACCOUNT_ID:parameter/ses/prod/MFA_ENCRYPTION_KEY"
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/app:MFA_ENCRYPTION_KEY::"
         },
         {
           "name": "PWA_CONTEXT_SECRET",

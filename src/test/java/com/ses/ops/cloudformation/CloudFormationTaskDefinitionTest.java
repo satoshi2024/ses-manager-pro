@@ -179,7 +179,7 @@ class CloudFormationTaskDefinitionTest {
             if (steady) {
                 expected.remove("SECURITY_BOOTSTRAP_ENABLED");
                 expected.remove("SECURITY_BOOTSTRAP_EXPIRES_AT");
-                expected.put("BREAK_GLASS_USERNAMES", "emergency1,emergency2");
+                expected.put("BREAK_GLASS_USERNAMES", "emergency1");
                 expected.put("APP_SCHEDULING_ENABLED", given.getOrDefault("SchedulerEnabled", "false"));
             }
             expected.put("TRUSTED_PROXIES", given.get("AlbSubnetCidrs"));
@@ -226,11 +226,14 @@ class CloudFormationTaskDefinitionTest {
                 + "ses_manager_db?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo");
     }
 
-    /** runbook §1.0 の必須の設定（1〜26。freee を使う時は 30 まで。31 と 42 は明示する）が、どの段階でも task definition に現れる。 */
+    /**
+     * runbook §1.0 の必須の設定（1〜26 と 43。freee を使う時は 30 まで。31 と 42 は明示する）が、どの段階でも task definition に現れる。
+     * 44・45（緊急の入口）は既定では置かない（ENT-AUTH-F1）。
+     */
     @Test
     void runbookの必須の設定は全てtask_definitionに現れる() throws IOException {
         Map<Integer, String> rows = requiredSettings();
-        assertThat(rows).hasSize(42);
+        assertThat(rows).hasSize(45);
         for (Scenario scenario : scenarios()) {
             if (!scenario.kind().equals("app")) {
                 continue;
@@ -240,11 +243,13 @@ class CloudFormationTaskDefinitionTest {
             names.addAll(secrets(rendered).keySet());
             boolean freee = scenario.parameters().getOrDefault("FreeeEnabled", "false").equals("true");
             rows.forEach((number, name) -> {
-                if (number <= 26 || number <= 30 && freee || number == 31 || number == 42) {
+                if (number <= 26 || number <= 30 && freee || number == 31 || number == 42 || number == 43) {
                     assertThat(names).as("%s: %d 番の設定", scenario.file(), number).contains(name.replace("<VERSION>", "V1"));
                 }
             });
             assertThat(names).contains("INTEGRATION_HUB_BOUND_TENANT_ID", "TZ", "FILE_SCANNER_HOST", "METRICS_SCRAPER_PASSWORD");
+            assertThat(names).doesNotContain(rows.get(44), rows.get(45), "OIDC_ENABLED", "LOCAL_LOGIN_ENABLED");
+            assertThat(environment(rendered, "LOGIN_MODE")).isEqualTo("OIDC");
             assertThat(environment(rendered, "SECURITY_BOOTSTRAP_ENABLED")).isEqualTo(scenario.phase().equals("Initial") ? "true" : null);
         }
     }

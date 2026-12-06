@@ -60,7 +60,7 @@ public final class CfnFixtures {
         Map<String, String> parameters = common();
         parameters.put("Phase", "Steady");
         parameters.put("ClientCidr", "0.0.0.0/0");
-        parameters.put("BreakGlassUsernames", "emergency1,emergency2");
+        parameters.put("BreakGlassUsernames", "emergency1");
         return parameters;
     }
 
