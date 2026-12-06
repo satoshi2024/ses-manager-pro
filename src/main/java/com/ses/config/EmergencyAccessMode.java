@@ -306,6 +306,10 @@ public class EmergencyAccessMode {
                 || !Integer.valueOf(1).equals(user.getStatus()) || !StringUtils.hasText(user.getTenantId())) {
             throw refuse("緊急の口座が有効な管理者として見つかりません");
         }
+        // 開く incident と、設定を外した時に閉じる incident を同じ tenant で扱う（閉じる側は設定の tenant で探す。F1c P3-b）
+        if (!configuredTenant().equals(user.getTenantId().trim())) {
+            throw refuse("緊急の口座（BREAK_GLASS_USERNAMES）の tenant が設定の tenant（OIDC_TENANT_ID）と違います");
+        }
         return user;
     }
 

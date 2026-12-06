@@ -26,7 +26,7 @@ import java.net.URISyntaxException;
  *
  * <p>ログインの方式（ENT-AUTH-F1）: {@code LOGIN_MODE} が必須。OIDC の方式は IdP の固定 metadata と多要素の保証の許可値を求め、LOCAL の方式は
  * OIDC の設定を置かせない（{@link LoginModePolicy#configurationProblems}）。日常の管理者は2名以上（OIDC は APPROVED の外部 ID、LOCAL は
- * 有効でパスワードを持ち、初回の設定を終えた管理者（認証アプリの登録か設定コードの使用の記録がある。F1b P3-1）。今の認証アプリの登録は
+ * 有効でパスワードを持ち、初回の設定を終えた管理者（認証アプリを一度でも登録した記録がある。F1b P3-1・F1c P2-N1）。今の認証アプリの登録は
  * 条件にせず、未登録の数を WARN と metric と画面の帯で出す）、緊急の口座はちょうど1つで
  * {@code admin} と別の口座。初回の bootstrap の完了の後は、人数の不足では起動を止めず（日常の管理者が0名の時だけ止める）、ERROR の log・
  * metric・画面の帯・管理者への通知で知らせる（{@link AdministratorReadinessMonitor}）。</p>

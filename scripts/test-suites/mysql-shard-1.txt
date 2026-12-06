@@ -45,3 +45,4 @@ FeatureEnablementSchemaMySqlTest
 FeatureEnablementConcurrencyMySqlTest
 SecondFactorStorageMySqlTest
 PrivacyContinuityLockOrderMySqlTest
+EmergencyAccessModeMySqlTest

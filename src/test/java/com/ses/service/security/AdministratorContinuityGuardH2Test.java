@@ -87,6 +87,8 @@ class AdministratorContinuityGuardH2Test {
     @Autowired
     private SysUserMapper sysUserMapper;
     @Autowired
+    private UserPermissionGroupMapper userPermissionGroupMapper;
+    @Autowired
     private JdbcTemplate jdbc;
 
     private long nextId;
@@ -363,16 +365,21 @@ class AdministratorContinuityGuardH2Test {
         LOGIN_MODE.set(new com.ses.config.LoginModePolicy(environment, java.util.Map::of, java.util.Properties::new));
         java.util.Map<String, Integer> before = counts();
 
-        // 初回の設定を終えた管理者（a は認証アプリを登録済み、b は使い終えた設定コードがある。ENT-AUTH-F1b P3-1）
+        // 初回の設定を終えた管理者（a は認証アプリを登録済み。b は管理者に解除され、使い終えた設定コードの行も保存期間で消えた。
+        // 登録の由来 ADMIN_RESET が残るため数える。ENT-AUTH-F1b P3-1・F1c P2-N1）
         long a = user("rb-guard-h2-local-a", "管理者");
         member(a, PRIVACY_ADMIN_GROUP);
         enrolled(a);
         long b = user("rb-guard-h2-local-b", "管理者");
         member(b, PRIVACY_ADMIN_GROUP);
-        consumedActivation(b);
-        // 作成の時の誰も知らないパスワードのまま（初回の設定の前）の管理者は数えない
+        resetByAdministrator(b);
+        // 一度も登録していない管理者（作成の時の誰も知らないパスワードのまま・登録の途中の secret だけ）は数えない
         long notSetUp = user("rb-guard-h2-local-new", "管理者");
         member(notSetUp, PRIVACY_ADMIN_GROUP);
+        long pendingOnly = user("rb-guard-h2-local-pending", "管理者");
+        member(pendingOnly, PRIVACY_ADMIN_GROUP);
+        jdbc.update("INSERT INTO t_user_mfa (tenant_id, user_id, pending_totp_secret, pending_key_version, pending_created_at, "
+                + "deleted_flag) VALUES (?, ?, 'v1:rb-guard-h2-pending', 'v1', ?, 0)", TENANT, pendingOnly, LocalDateTime.of(2026, 11, 1, 10, 0));
         long breakGlass = breakGlassAdmin(BREAK_GLASS_A);
         member(breakGlass, PRIVACY_ADMIN_GROUP);
         long noPassword = user("rb-guard-h2-local-nopw", "管理者");
@@ -387,6 +394,16 @@ class AdministratorContinuityGuardH2Test {
         assertEquals(before.get("DAILY_ADMINISTRATORS") + 2, after.get("DAILY_ADMINISTRATORS"), "外部 ID の連携は要らない");
         assertEquals(before.get("PRIVACY_ADMINISTRATORS") + 2, after.get("PRIVACY_ADMINISTRATORS"));
         assertEquals(1, after.get("BREAK_GLASS_ADMINISTRATORS"));
+        // F1c P3-c: 日常の管理者と privacy-admin の2つの照会は、privacy-admin だけに属する同じ利用者を同じに数える（条件の片方だけを
+        // 変えたら分かる）
+        Set<String> onlyPrivacyGroup = Set.of("rb-guard-h2-local-a", "rb-guard-h2-local-b", "rb-guard-h2-local-new",
+                "rb-guard-h2-local-pending", "rb-guard-h2-local-nopw");
+        Set<String> daily = new java.util.TreeSet<>(sysUserMapper.selectLocalDailyAdministratorUsernames(TENANT, "管理者"));
+        daily.retainAll(onlyPrivacyGroup);
+        Set<String> privacy = new java.util.TreeSet<>(userPermissionGroupMapper.selectEffectiveLocalPrivacyAdminUsernames(TENANT, "管理者"));
+        privacy.retainAll(onlyPrivacyGroup);
+        assertEquals(Set.of("rb-guard-h2-local-a", "rb-guard-h2-local-b"), daily);
+        assertEquals(daily, privacy);
 
         // 同じ利用者を OIDC の数え方で見ると、連携が無いため日常の管理者・privacy-admin に数えない
         LOGIN_MODE.set(null);
@@ -396,7 +413,7 @@ class AdministratorContinuityGuardH2Test {
 
         // 初回の設定を終えると数える
         LOGIN_MODE.set(new com.ses.config.LoginModePolicy(environment, java.util.Map::of, java.util.Properties::new));
-        consumedActivation(notSetUp);
+        enrolled(notSetUp);
         assertEquals(after.get("DAILY_ADMINISTRATORS") + 1, counts().get("DAILY_ADMINISTRATORS"));
     }
 
@@ -405,11 +422,11 @@ class AdministratorContinuityGuardH2Test {
                 + "deleted_flag) VALUES (?, ?, 'v1:rb-guard-h2', 'v1', ?, 0)", TENANT, userId, LocalDateTime.of(2026, 11, 1, 10, 0));
     }
 
-    private void consumedActivation(long userId) {
-        jdbc.update("INSERT INTO t_user_activation (tenant_id, user_id, purpose, active_purpose, code_hash, hash_key_version, issued_by, "
-                        + "bootstrap, issued_at, expires_at, closed_at, closed_reason, deleted_flag) VALUES (?, ?, 'INITIAL', NULL, ?, 'v1', 1, 0, "
-                        + "?, ?, ?, 'CONSUMED', 0)", TENANT, userId, String.format("%064d", userId),
-                LocalDateTime.of(2026, 11, 1, 9, 0), LocalDateTime.of(2026, 11, 4, 9, 0), LocalDateTime.of(2026, 11, 1, 10, 0));
+    /** 管理者の解除の後（{@code UserMfaMapper#clear} と同じ列: secret と登録日時を消し、登録の由来 ADMIN_RESET を残す）。 */
+    private void resetByAdministrator(long userId) {
+        jdbc.update("INSERT INTO t_user_mfa (tenant_id, user_id, encrypted_totp_secret, secret_key_version, enabled_at, enrollment_origin, "
+                + "enrollment_origin_at, deleted_flag) VALUES (?, ?, NULL, NULL, NULL, 'ADMIN_RESET', ?, 0)", TENANT, userId,
+                LocalDateTime.of(2026, 11, 10, 9, 0));
     }
 
     /** 管理者でない利用者の停止・権限 group の置換は、NF07 の世代の行を lock しない（行も作らない）。管理者の変更は lock する。 */

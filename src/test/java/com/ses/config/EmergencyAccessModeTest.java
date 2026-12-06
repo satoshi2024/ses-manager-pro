@@ -163,6 +163,19 @@ class EmergencyAccessModeTest {
         verify(incidents, never()).insert(any(BreakGlassIncident.class));
     }
 
+    /** F1c P3-b: 緊急の口座の tenant が設定の tenant と違えば開かない（閉じる時は設定の tenant で探すため）。 */
+    @Test
+    void 緊急の口座のtenantが設定のtenantと違えば開かずに起動を拒む() {
+        configure("2026-12-01T12:30:00+09:00", "SEC-2026-12");
+        oidc.setTenantId("tenant-b");
+        when(incidents.selectActiveEmergency("tenant-b")).thenReturn(List.of());
+        EmergencyAccessMode mode = mode();
+        mode.validateAtStartup();
+        assertThatThrownBy(mode::openWhenReady).hasMessageContaining("tenant");
+        verify(audit, never()).recordRequired(any(), anyString(), anyString(), anyInt(), anyString(), anyBoolean());
+        verify(incidents, never()).insert(any(BreakGlassIncident.class));
+    }
+
     @Test
     void 同じticketは1回だけで再起動しても作り直さず延ばさず閉じていれば起動を拒む() {
         configure("2026-12-01T12:30:00+09:00", "SEC-2026-12");
