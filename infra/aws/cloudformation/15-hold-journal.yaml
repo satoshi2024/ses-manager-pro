@@ -214,7 +214,10 @@ Resources:
         require_secure_transport: '1'
         wait_timeout: '28800'
         sql_require_primary_key: '0'
+        # 利用者の password に期限と再利用の制限を付けない（mandatory_roles は既定の空のまま）
         default_password_lifetime: '0'
+        password_history: '0'
+        password_reuse_interval: '0'
         # SQL の文を log に書かない
         general_log: '0'
         slow_query_log: '0'

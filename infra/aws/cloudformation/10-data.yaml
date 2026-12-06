@@ -390,8 +390,11 @@ Resources:
         wait_timeout: '28800'
         # 作業用の一時的な表に primary key が無い
         sql_require_primary_key: '0'
-        # DB の利用者の password に期限を付けない（期限が来ると app が接続できなくなる）
+        # DB の利用者の password に期限を付けない（期限が来ると app が接続できなくなる）。password を替える時に、渡した値を付け直せるよう、
+        # 再利用の制限も付けない（全ての利用者に付く role の mandatory_roles は、既定の空のまま）
         default_password_lifetime: '0'
+        password_history: '0'
+        password_reuse_interval: '0'
         # SQL の文を log に書かない（初期管理者の password の hash が残るのを防ぐ）
         general_log: '0'
         slow_query_log: '0'
