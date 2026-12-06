@@ -70,7 +70,7 @@ class EmergencyAccessModeTest {
     void 設定が無ければ何もしない() {
         EmergencyAccessMode mode = mode();
         assertThatCode(mode::validateAtStartup).doesNotThrowAnyException();
-        mode.run(null);
+        mode.openWhenReady();
         verify(incidents, never()).insert(any(BreakGlassIncident.class));
         assertThat(mode.isOpen()).isFalse();
     }
@@ -95,7 +95,7 @@ class EmergencyAccessModeTest {
         configure("2026-12-01T08:00:00+09:00", "x");
         EmergencyAccessMode mode = mode();
         assertThatCode(mode::validateAtStartup).doesNotThrowAnyException();
-        mode.run(null);
+        mode.openWhenReady();
         verify(incidents, never()).insert(any(BreakGlassIncident.class));
     }
 
@@ -104,7 +104,7 @@ class EmergencyAccessModeTest {
         configure("2026-12-01T12:30:00+09:00", "SEC-2026-12");
         EmergencyAccessMode mode = mode();
         mode.validateAtStartup();
-        mode.run(null);
+        mode.openWhenReady();
         InOrder order = inOrder(audit, incidents, notifier);
         order.verify(audit).recordRequired(isNull(), eq("SECURITY"), org.mockito.ArgumentMatchers.contains("ticket=SEC-2026-12"),
                 eq(200), eq(EmergencyAccessMode.AUDIT_CODE), eq(true));
@@ -132,13 +132,13 @@ class EmergencyAccessModeTest {
         when(incidents.selectByKey("default", KEY)).thenReturn(existing);
         EmergencyAccessMode mode = mode();
         mode.validateAtStartup();
-        mode.run(null);
+        mode.openWhenReady();
         verify(incidents, never()).insert(any(BreakGlassIncident.class));
         verify(audit, never()).recordRequired(any(), anyString(), anyString(), anyInt(), anyString(), anyBoolean());
         assertThat(existing.getEnabledUntil()).isEqualTo(LocalDateTime.of(2026, 12, 1, 10, 0));
 
         existing.setStatus("CLOSED");
-        assertThatThrownBy(() -> mode.run(null)).hasMessageContaining("既に閉じています");
+        assertThatThrownBy(() -> mode.openWhenReady()).hasMessageContaining("既に閉じています");
     }
 
     @Test
@@ -151,12 +151,12 @@ class EmergencyAccessModeTest {
         when(incidents.selectByKey("default", KEY)).thenReturn(null, other);
         EmergencyAccessMode mode = mode();
         mode.validateAtStartup();
-        assertThatCode(() -> mode.run(null)).doesNotThrowAnyException();
+        assertThatCode(() -> mode.openWhenReady()).doesNotThrowAnyException();
 
         when(incidents.selectByKey("default", KEY)).thenReturn(null);
         doThrow(new IllegalStateException("audit")).when(audit).recordRequired(any(), anyString(), anyString(), anyInt(),
                 anyString(), anyBoolean());
-        assertThatThrownBy(() -> mode.run(null)).hasMessageContaining("必須の監査");
+        assertThatThrownBy(() -> mode.openWhenReady()).hasMessageContaining("必須の監査");
     }
 
     private void expectRefused(String expiresAt, String ticket, String message) {

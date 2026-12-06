@@ -12,10 +12,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.dao.DuplicateKeyException;
@@ -43,7 +41,7 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>2つがそろった時だけ開く。片方だけ・期限切れ・4時間より先・日本時間でない・ticket の形の誤りは、起動を拒む（prod だけ。他の profile は
  *       値を見ない）。bootstrap と同時には開かない。</li>
- *   <li>起動の最後に、必須の監査 {@value #AUDIT_CODE} を書いてから、緊急の口座の ACTIVE の incident（incident の key は
+ *   <li>起動の最後（全ての起動時検査の後）に、必須の監査 {@value #AUDIT_CODE} を書いてから、緊急の口座の ACTIVE の incident（incident の key は
  *       {@value #INCIDENT_KEY_PREFIX} と ticket）を作る。同じ ticket は1回だけ: 再起動しても作り直さず、期限も延ばさない。同じ ticket の
  *       incident が既に閉じていれば起動を拒む（ticket を替えて開き直す）。複数の task が同時に起動しても、incident の一意の key で1つになる。</li>
  *   <li>範囲は固定の最小: 利用者・権限 group・外部 ID・認証アプリの解除・ログインの停止の解除（{@link #ALLOWED_ACTIONS}）。業務の data・
@@ -52,8 +50,7 @@ import java.util.regex.Pattern;
  * </ul>
  */
 @Component
-@Order(Ordered.LOWEST_PRECEDENCE)
-public class EmergencyAccessMode implements ApplicationRunner {
+public class EmergencyAccessMode {
 
     private static final Logger log = LoggerFactory.getLogger(EmergencyAccessMode.class);
 
@@ -148,9 +145,13 @@ public class EmergencyAccessMode implements ApplicationRunner {
         this.expiresAt = deadline;
     }
 
-    /** 起動の最後に、必須の監査を書いて incident を作る（同じ ticket は1回だけ）。 */
-    @Override
-    public void run(ApplicationArguments args) {
+    /**
+     * 起動の最後に、必須の監査を書いて incident を作る（同じ ticket は1回だけ）。全ての起動時検査（{@code ApplicationRunner} の
+     * {@code ProductionSecurityConfigurationValidator} 等）が通った後の {@link ApplicationReadyEvent} で行う: 起動を拒む構成で緊急の口座を
+     * 開かない。ここで失敗すれば起動も失敗する。
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    public void openWhenReady() {
         if (ticket == null) {
             return;
         }
