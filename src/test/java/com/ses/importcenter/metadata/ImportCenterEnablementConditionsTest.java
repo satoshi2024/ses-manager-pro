@@ -104,7 +104,6 @@ class ImportCenterEnablementConditionsTest {
             FeatureConditionCheck check = conditions.admission(context(snapshot(value)));
             assertThat(check.code()).isEqualTo(code);
             assertThat(check.passing()).isFalse();
-            assertThat(check.temporal()).isFalse();
             assertThat(FeatureEnablementCatalog.isUnverifiableCode(check.code())).isFalse();
         });
     }
@@ -228,7 +227,7 @@ class ImportCenterEnablementConditionsTest {
 
     private static FeatureEnablementSnapshot snapshot(String codes) {
         return new FeatureEnablementSnapshot(1L, NOW, NOW, true, Map.of(), codes == null ? Map.of()
-                : Map.of(FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES, codes), Map.of(), Map.of());
+                : Map.of(FeatureEnablementCatalog.SETTING_NF06_SOURCE_CODES, codes));
     }
 
     private static FeatureEnablementSnapshotHolder holder(FeatureEnablementSnapshot snapshot) {

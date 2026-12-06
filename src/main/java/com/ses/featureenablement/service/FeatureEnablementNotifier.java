@@ -14,14 +14,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
 /**
- * 機能の開放の通知（design §7.5）。commit の後に best-effort で送る（失敗しても遷移は戻さず log だけ）。宛先は有効な管理者全員
- * （延長の申請の通知は申請者を除く）。文言は message bundle の日本語（base bundle）で作る（通知は1つの文で保存し、受信者の言語を
+ * 機能の開放の通知（design §7.5）。commit の後に best-effort で送る（失敗しても遷移は戻さず log だけ）。宛先は有効な管理者全員。
+ * 文言は message bundle の日本語（base bundle）で作る（通知は1つの文で保存し、受信者の言語を
  * 持たないため）。業務の言葉だけを使い、開放単位・条件・副入口の key や code を出さない（引数の {@link Feature} と {@link NoticeText} を
  * 送る時に業務の名前へ直す。ENT-FE-C1）。digest・氏名を含めない。dedupe key は開放単位・事象・業務日で作る。
  *
@@ -128,24 +127,15 @@ public class FeatureEnablementNotifier {
      * @param eventKey  事象の key（{@code featureEnablement.notice.<eventKey>.title/message}）
      * @param args      文言の引数（{@link Feature}・{@link NoticeText}・日付・設定の値だけ）
      * @param dedupeKey 重複を除く key
-     * @param excluded  送らない利用者（申請者等。null は無し）
      */
-    public void notifyAdministrators(String eventKey, Object[] args, String dedupeKey, Collection<Long> excluded) {
+    public void notifyAdministrators(String eventKey, Object[] args, String dedupeKey) {
         List<Long> recipients = new ArrayList<>();
         for (Long userId : administrators(eventKey)) {
-            if (userId != null && (excluded == null || !excluded.contains(userId))) {
+            if (userId != null) {
                 recipients.add(userId);
             }
         }
         schedule(new Notice(eventKey, args, dedupeKey, recipients));
-    }
-
-    /** 1名へ通知する（延長の申請の却下の申請者への通知）。 */
-    public void notifyUser(Long userId, String eventKey, Object[] args, String dedupeKey) {
-        if (userId == null) {
-            return;
-        }
-        schedule(new Notice(eventKey, args, dedupeKey, List.of(userId)));
     }
 
     private void schedule(Notice notice) {

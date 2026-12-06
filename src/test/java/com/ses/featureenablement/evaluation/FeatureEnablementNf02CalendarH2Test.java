@@ -1,7 +1,6 @@
 package com.ses.featureenablement.evaluation;
 
 import com.ses.featureenablement.condition.FeatureConditionCheck;
-import com.ses.featureenablement.service.FeatureSignOffExtensionService;
 import com.ses.featureenablement.service.FeatureEnablementOpenResult;
 import com.ses.featureenablement.service.FeatureEnablementOpenPreviewService;
 import com.ses.featureenablement.FeatureEnablementOpening;
@@ -83,8 +82,6 @@ class FeatureEnablementNf02CalendarH2Test {
     private FeatureEnablementEvaluationWriter writer;
     @Autowired
     private FeatureEnablementNotifier notifier;
-    @Autowired
-    private FeatureSignOffExtensionService extensions;
     @Autowired
     private List<FeatureConditionEvaluator> evaluators;
 
@@ -220,7 +217,7 @@ class FeatureEnablementNf02CalendarH2Test {
         ObjectProvider<FeatureEnablementDayStartHook> hooks = mock(ObjectProvider.class);
         when(hooks.orderedStream()).thenAnswer(invocation -> Stream.empty());
         return new FeatureEnablementEvaluationService(properties, holder, new FeatureConditionRegistry(catalog, all),
-                catalog, new FeatureEnablementOverlay(), service, extensions, writer, notifier, config, hooks,
+                catalog, new FeatureEnablementOverlay(), service, writer, notifier, config, hooks,
                 FeatureEnablementTenant.fixed(FeatureEnablementH2Fixture.TENANT), clock);
     }
 

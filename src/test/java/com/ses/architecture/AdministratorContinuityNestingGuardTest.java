@@ -1,0 +1,112 @@
+package com.ses.architecture;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeMap;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 管理者の継続性 guard の入れ子の呼出しの関係（ENT-FE-C4。c3b P3-2）。
+ *
+ * <p>{@code AdministratorContinuityGuard} は、同じ transaction の入れ子を外側の判定に任せる。外側が判定を省いた（対象に管理者がいない）時に、
+ * 内側で<b>別の</b>管理者を変更すると、判定がどこでも行われない。今の入れ子は、利用者の作成・更新から同じ利用者の権限 group を再割当する
+ * 2か所だけであることを原文で固定する。呼出しを足す時は、guard の Javadoc の「制限」を読み、入れ子で別の利用者を変更しないことを確かめてから
+ * この一覧へ足す。</p>
+ */
+class AdministratorContinuityNestingGuardTest {
+
+    private static final Path MAIN = Paths.get("src/main/java");
+    private static final String GUARD = "com/ses/service/security/AdministratorContinuityGuard.java";
+    private static final String USERS = "com/ses/service/impl/SysUserServiceImpl.java";
+    private static final String GROUPS = "com/ses/service/security/impl/PermissionGroupManagementServiceImpl.java";
+    private static final String ENGINEERS = "com/ses/service/impl/EngineerServiceImpl.java";
+    private static final String RESIGNATION = "com/ses/service/lifecycle/ResignationGateChecker.java";
+    private static final String GROUP_API = "com/ses/controller/api/PermissionGroupApiController.java";
+    private static final String USER_API = "com/ses/controller/api/UserApiController.java";
+
+    @Test
+    void guardを呼ぶのは四つのclassだけで対象の利用者も変わらない() throws IOException {
+        assertThat(calls("\\.\\s*(?:lockAndCapture|captureLocked)\\s*\\(([^;]*?)\\);")).containsExactlyInAnyOrderEntriesOf(Map.of(
+                USERS, List.of("operation, targetUserId == null ? java.util.List.of() : java.util.List.of(targetUserId)"),
+                GROUPS, List.of("\"PERMISSION_GROUP_REPLACE\", List.of(userId)"),
+                ENGINEERS, List.of("\"ENGINEER_DELETE\", lockedUser"),
+                RESIGNATION, List.of("\"RESIGNATION_COMPLETE\", user")));
+        // 引数を改行で書いても、method 参照にしても見落とさない
+        assertThat(files("lockAndCapture|captureLocked")).containsExactlyInAnyOrder(GUARD, USERS, GROUPS, ENGINEERS, RESIGNATION);
+        assertThat(calls("\\blockAdministratorContinuity\\(([^;{]*?)\\);")).containsExactlyEntriesOf(Map.of(USERS,
+                List.of("\"USER_CREATE\", null", "\"USER_UPDATE\", id", "\"USER_STATUS\", id", "\"USER_DELETE\", id")));
+    }
+
+    @Test
+    void 権限groupの再割当を入れ子で呼ぶのは利用者の作成と更新だけで同じ利用者を渡す() throws IOException {
+        assertThat(files("replaceAssignments")).containsExactlyInAnyOrder(USERS, GROUP_API, GROUPS,
+                "com/ses/service/security/PermissionGroupManagementService.java");
+        assertThat(calls("\\.\\s*replaceAssignments\\s*\\(([^;]*?)\\);").get(USERS)).containsExactly(
+                "sysUser.getId(), java.util.Set.of(), authentication", "id, java.util.Set.of(), authentication");
+    }
+
+    /** 利用者の作成・更新・停止・削除を呼ぶのは画面の API だけ（guard を開いた後の要員の削除・退社の完了・再割当からは呼ばない）。 */
+    @Test
+    void guardを開いた操作から利用者の管理の操作を呼ばない() throws IOException {
+        assertThat(files("\\bSysUserService\\b")).doesNotContain(ENGINEERS, RESIGNATION, GROUPS);
+        assertThat(calls("\\bsysUserService\\s*\\.\\s*((?:createUser|updateUser|updateUserStatus|deleteUser)\\s*\\([^;]*?)\\);"))
+                .containsExactlyEntriesOf(Map.of(USER_API, List.of("createUser(sysUser, authentication",
+                        "updateUser(id, sysUser, authentication", "updateUserStatus(id, status, authentication",
+                        "deleteUser(id, authentication")));
+        for (String file : List.of(ENGINEERS, RESIGNATION)) {
+            assertThat(source(MAIN.resolve(file))).as(file).doesNotContain("PermissionGroupManagementService");
+        }
+    }
+
+    /** file ごとの、引数の原文（空白をそろえる）。 */
+    private static Map<String, List<String>> calls(String pattern) throws IOException {
+        Pattern compiled = Pattern.compile(pattern);
+        Map<String, List<String>> calls = new TreeMap<>();
+        for (Path file : javaFiles()) {
+            Matcher matcher = compiled.matcher(source(file));
+            while (matcher.find()) {
+                calls.computeIfAbsent(relative(file), key -> new ArrayList<>())
+                        .add(matcher.group(1).replaceAll("\\s+", " ").trim());
+            }
+        }
+        calls.remove(GUARD);
+        return calls;
+    }
+
+    private static List<String> files(String pattern) throws IOException {
+        Pattern compiled = Pattern.compile(pattern);
+        List<String> files = new ArrayList<>();
+        for (Path file : javaFiles()) {
+            if (compiled.matcher(source(file)).find()) {
+                files.add(relative(file));
+            }
+        }
+        return files;
+    }
+
+    private static List<Path> javaFiles() throws IOException {
+        try (Stream<Path> stream = Files.walk(MAIN)) {
+            return stream.filter(path -> path.toString().endsWith(".java")).sorted().toList();
+        }
+    }
+
+    private static String source(Path file) throws IOException {
+        return JavaSourceText.withoutComments(Files.readString(file, StandardCharsets.UTF_8));
+    }
+
+    private static String relative(Path file) {
+        return MAIN.relativize(file).toString().replace('\\', '/');
+    }
+}

@@ -439,51 +439,51 @@ try {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'PROD'; $td }
   Case 'profile Prod (mixed case)' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'Prod'; $td }
-  Case 'FEATURE_NF01_ENABLED at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'FEATURE_NF01_ENABLED at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'FEATURE_NF01_ENABLED' 'true'; $td }
-  Case 'FEATURE_NF01_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'FEATURE_NF01_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF01_ENABLED' 'false'; $td }
-  Case 'PRIVACY_RETENTION_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_RETENTION_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_RETENTION_ENABLED' 'true'; $td }
-  Case 'INTEGRATION_HUB_PUBLIC_API_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'INTEGRATION_HUB_PUBLIC_API_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_PUBLIC_API_ENABLED' 'true'; $td }
-  Case 'INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED' 'false'; $td }
-  Case 'APP_FEATURES_NF01_ENABLED at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'APP_FEATURES_NF01_ENABLED at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'APP_FEATURES_NF01_ENABLED' 'true'; $td }
-  Case 'APP_FEATURES_NF01_ENABLED after bootstrap' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'APP_FEATURES_NF01_ENABLED after bootstrap' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'APP_FEATURES_NF01_ENABLED' 'true'; $td }
-  Case 'app.features.nf02-customer-portal.enabled at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'app.features.nf02-customer-portal.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'app.features.nf02-customer-portal.enabled' 'true'; $td }
-  Case 'privacy.retention.enabled at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'privacy.retention.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'privacy.retention.enabled' 'true'; $td }
-  Case 'integration.hub.public-api.enabled at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'integration.hub.public-api.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'integration.hub.public-api.enabled' 'true'; $td }
-  Case 'INTEGRATION_HUB_PUBLICAPI_ENABLED at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'INTEGRATION_HUB_PUBLICAPI_ENABLED at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_PUBLICAPI_ENABLED' 'false'; $td }
-  Case 'FEATURE_NF01_ENABLED from the secret store' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'FEATURE_NF01_ENABLED from the secret store' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Add-Secret (App $td) 'FEATURE_NF01_ENABLED'; $td }
-  Case 'FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF' 'PRIV-1'; $td }
-  Case 'IMPORT_ADMISSION_DECISION_ID in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'IMPORT_ADMISSION_DECISION_ID in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'IMPORT_ADMISSION_DECISION_ID' 'DO-NF06-2026-001'; $td }
-  Case 'IMPORT_ADMISSION_APPROVAL_DIGEST in secrets' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'IMPORT_ADMISSION_APPROVAL_DIGEST in secrets' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Add-Secret (App $td) 'IMPORT_ADMISSION_APPROVAL_DIGEST'; $td }
-  Case 'FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE empty in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE empty in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE' ''; $td }
-  Case 'PRIVACY_APPROVAL_D01_DECISION_ID in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_APPROVAL_D01_DECISION_ID in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_APPROVAL_D01_DECISION_ID' 'D01-1'; $td }
-  Case 'PRIVACY_DSAR_DUE_DAYS in initial' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_DSAR_DUE_DAYS in initial' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'PRIVACY_DSAR_DUE_DAYS' '30'; $td }
-  Case 'PRIVACY_DSAR_PACKAGE_MAX_AGE in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_DSAR_PACKAGE_MAX_AGE in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_DSAR_PACKAGE_MAX_AGE' 'P7D'; $td }
-  Case 'PRIVACY_DSAR_IDENTITY_RULE_REF in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_DSAR_IDENTITY_RULE_REF in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_DSAR_IDENTITY_RULE_REF' 'SOP-1'; $td }
-  Case 'PRIVACY_DSAR_IDENTITY_RULE_REF in secrets' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_DSAR_IDENTITY_RULE_REF in secrets' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Add-Secret (App $td) 'PRIVACY_DSAR_IDENTITY_RULE_REF'; $td }
-  Case 'INTEGRATION_HUB_INBOUND_DECISION_ID in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'INTEGRATION_HUB_INBOUND_DECISION_ID in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_INBOUND_DECISION_ID' 'DG-05-IN-20261201-01'; $td }
-  Case 'INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST' ('a' * 64); $td }
   Case 'app_scheduling_enabled from the secret store' $SteadyOn 'settings checked by value must be in environment' {
     $td = New-Steady 'true'; Remove-Env (App $td) 'APP_SCHEDULING_ENABLED'; Add-Secret (App $td) 'app_scheduling_enabled'; $td }
@@ -798,11 +798,11 @@ try {
     $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"feature-enablement":{"max-staleness":"PT300S"}}}'; $td }
   Case 'FEATURE_ENABLEMENT_ALLOWED in the environment SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"FEATURE_ENABLEMENT_ALLOWED":"true"}'; $td }
-  Case 'app.features legacy switch in SPRING_APPLICATION_JSON (A2 N2)' $SteadyOn 'legacy feature switches and moved approval settings must not be set in SPRING_APPLICATION_JSON' {
+  Case 'app.features legacy switch in SPRING_APPLICATION_JSON (A2 N2)' $SteadyOn 'legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON' {
     $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"features":{"nf01-dual-confirmation":{"enabled":true}}}}'; $td }
   Case 'app.features non-legacy key in SPRING_APPLICATION_JSON (A2 N2)' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"features":{"other":"x"}}}'; $td }
-  Case 'app.import-center.admission in SPRING_APPLICATION_JSON' $SteadyOn 'legacy feature switches and moved approval settings must not be set in SPRING_APPLICATION_JSON' {
+  Case 'app.import-center.admission in SPRING_APPLICATION_JSON' $SteadyOn 'legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON' {
     $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"import-center":{"admission":{"decision-id":"DO-NF06-2026-001"}}}}'; $td }
   Case 'privacy-trust mounted at /app/config (A2 N1)' $Initial 'privacy-trust must not mount at /, /app, /app/config' {
     $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/config'; $td }
@@ -832,11 +832,11 @@ try {
   Case 'ses-manager workingDirectory override' $Initial 'ses-manager must keep the image working directory' {
     $td = New-Initial; Set-Prop (App $td) 'workingDirectory' '/app/privacy-trust'; $td }
   # recheck fe-e-code P3-3: names that hit only the wildcard of Test-LegacyKey (not in either array), in both phases
-  Case 'FEATURE_NF99_ENABLED (wildcard only)' $Initial 'legacy feature switches and moved approval settings must not be set in any phase' {
+  Case 'FEATURE_NF99_ENABLED (wildcard only)' $Initial 'legacy feature switches and retired settings must not be set in any phase' {
     $td = New-Initial; Set-Env (App $td) 'FEATURE_NF99_ENABLED' 'true'; $td }
-  Case 'APP_FEATURES_NF05_INBOUND_ENABLED (wildcard only)' $SteadyOn 'legacy feature switches and moved approval settings must not be set in any phase' {
+  Case 'APP_FEATURES_NF05_INBOUND_ENABLED (wildcard only)' $SteadyOn 'legacy feature switches and retired settings must not be set in any phase' {
     $td = New-Steady 'true'; Set-Env (App $td) 'APP_FEATURES_NF05_INBOUND_ENABLED' 'false'; $td }
-  Case 'FEATURE_NF07_RETENTION_ENABLED from the secret store (wildcard only)' $Initial 'legacy feature switches and moved approval settings must not be set in any phase' {
+  Case 'FEATURE_NF07_RETENTION_ENABLED from the secret store (wildcard only)' $Initial 'legacy feature switches and retired settings must not be set in any phase' {
     $td = New-Initial; Add-Secret (App $td) 'FEATURE_NF07_RETENTION_ENABLED'; $td }
 
   # ---- negative cases kept from earlier rounds

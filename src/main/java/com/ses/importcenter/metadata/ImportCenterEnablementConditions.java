@@ -88,7 +88,7 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
             return List.of(check);
         }
         return check.detailCodes().stream().map(violation -> new FeatureConditionCheck(prefix + violation, check.category(),
-                check.scope(), check.status(), check.temporal(), check.validUntil(), List.of(violation))).toList();
+                check.scope(), check.status(), check.validUntil(), List.of(violation))).toList();
     }
 
     /** (a) 取り込みを許す元のシステムの名単。 */
@@ -97,7 +97,7 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
         if (!evaluation.complete()) {
             List<String> violations = evaluation.violations();
             return new FeatureConditionCheck(CODE_ADMISSION + "." + violations.get(0), FeatureConditionCheck.Category.SETTING,
-                    FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, false, null, violations);
+                    FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, null, violations);
         }
         return FeatureConditionCheck.satisfied(CODE_ADMISSION + ".complete", FeatureConditionCheck.Category.SETTING, null);
     }
@@ -110,7 +110,7 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
                     FeatureConditionCheck.Category.AUTO, null);
         }
         return new FeatureConditionCheck(CODE_ROW_REFERENCE_KEY + ".notUsable", FeatureConditionCheck.Category.AUTO,
-                FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, false, null,
+                FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, null,
                 List.of("state=" + state));
     }
 
@@ -162,7 +162,7 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
                     null);
         }
         return new FeatureConditionCheck(violations.get(0), FeatureConditionCheck.Category.AUTO,
-                FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, false, null, violations);
+                FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, null, violations);
     }
 
     /** (d) 単一法人。 */
@@ -180,7 +180,7 @@ public class ImportCenterEnablementConditions implements FeatureConditionEvaluat
             return FeatureConditionCheck.satisfied(CODE_LEGAL_ENTITY + ".single", FeatureConditionCheck.Category.AUTO, null);
         }
         return new FeatureConditionCheck(CODE_LEGAL_ENTITY + ".notSingle", FeatureConditionCheck.Category.AUTO,
-                FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, false, null,
+                FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, null,
                 List.of("count=" + count));
     }
 }

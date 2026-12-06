@@ -261,7 +261,7 @@ class MenuPermissionFilterTest {
             "POST,/api/feature-enablement/units/NF04/open,feature-enablement.create",
             "POST,/api/feature-enablement/units/NF04/close,feature-enablement.create",
             "PUT,/api/feature-enablement/settings/nf02-customer-portal.visible-since,feature-enablement.update",
-            "GET,/api/feature-enablement/sign-offs/5/document,feature-enablement.view"
+            "GET,/api/feature-enablement/settings,feature-enablement.view"
     })
     void 機能の開放の画面とAPIは管理者には通りactionはnullにならない(String method, String uri, String action)
             throws Exception {

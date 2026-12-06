@@ -25,8 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>{@link Closure#TRANSIENT 一時の閉鎖}: 最後に読めた snapshot の開放状態が {@code OPEN} のままで、総スイッチが開で、自動閉鎖の
  *       書込み待ちでない（= producer の判定式）のに実効値が閉じている。原因は、{@code unverifiable_since}・この instance の memory の
  *       評価できない状態（overlay {@code EVALUATION_UNVERIFIABLE}）・commit の後の読直しの失敗（overlay {@code REFRESH_PENDING}）・
- *       snapshot の古さ・期限が来たが {@code AUTO_CLOSED} が未書込み（{@code openUntil} の経過）・要る署名の欠け（{@code openUntil=MIN}。
- *       次の書込みの transaction の先行の閉鎖で {@code AUTO_CLOSED} になる）・実行時条件の不成立。NF05 に親は無い（親の閉鎖は該当しない）。
+ *       snapshot の古さ・実行時条件の不成立。NF05 に親は無い（親の閉鎖は該当しない）。
  *       producer は outbox への書込みを続け、worker は claim を止め、処理中の配信を PENDING へ戻す。解ければ同じ process で再開する。
  *       起動の直後で開放状態が {@code OPEN_PENDING_RESTART} の間（起動の後の反映の前。{@link #markBootRecorded}）も一時の閉鎖に数える
  *       （producer は {@code OPEN} だけを見るため積まない）。snapshot を一度も読めていない間も一時の閉鎖（同じく積まない）。</li>

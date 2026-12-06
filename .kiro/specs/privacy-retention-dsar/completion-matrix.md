@@ -1,5 +1,7 @@
 # completion mapping
 
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+
 ## 2026-11-14 状態整合と production bridge 段階計画（基準 `1be03bea`）
 
 読み方（[`status-alignment.md`](status-alignment.md) §1）: 本書と tasks.md の「Astra PASS」「受理」表記は実装側の転記であり、正式なReview verdictではない（review-ledger.md:22。C-17）。repo内に受理記録が無いBatch 2 / Batch 3 / Batch 4a の独立CODE verdictは **UNKNOWN** とする。テスト件数は記載SHAでの歴史的固定証拠であり、別SHAの結果と合算しない。

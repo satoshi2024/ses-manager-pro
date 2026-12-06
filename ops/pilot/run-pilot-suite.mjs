@@ -341,14 +341,20 @@ async function runPilot() {
     const costCode = `CC-CONC-${ts}`;
     const costName = `並行原価部門-${ts}`;
 
-    const createRes = await clientA.request('POST', '/api/organizations/cost-centers', {
+    const costCenterBody = {
       code: costCode,
       name: costName,
       organizationId: 1,
       validFrom: '2026-08-01',
       status: '有効',
       version: 0
-    });
+    };
+    // 番号は組織 1 の法人の番号を受け継ぐ。組織 1 に番号が無く、ほかの組織に番号がある DB では、番号なしの登録に確認（409）が要る。
+    // この case は並行更新だけを見て原価部門を最後に消すため、画面で確認した時と同じに confirmed を付けて送り直す。
+    let createRes = await clientA.request('POST', '/api/organizations/cost-centers', costCenterBody);
+    if (createRes.statusCode === 409 && createRes.data?.data?.confirmationRequired === true) {
+      createRes = await clientA.request('POST', '/api/organizations/cost-centers', { ...costCenterBody, confirmed: true });
+    }
 
     if (createRes.statusCode !== 200 || createRes.data?.code !== 200) {
       throw new Error(`CostCenter setup failed: ${createRes.statusCode} - ${JSON.stringify(createRes.data)}`);

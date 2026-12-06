@@ -12,8 +12,8 @@
 
 ## 0. 前提の変更（2026-11-22 利用者決定、および 2026-11-23〜25 機能の開放への移行）
 
-- 2026-11-23〜25 の `feature-enablement-console`（FE-A〜E）により、prod では NF-02 本体（`NF02`）と子の顧客ポータルの問い合わせ（`NF02_CUSTOMER_PORTAL`）は既定 `CLOSED` で配備され、画面「機能の開放」（`/feature-enablement`）で署名（本体は `NF02_DG02` と全社共通カレンダー、子は `NF02_PORTAL_PUBLICATION`・`NF02_PORTAL_DG02_AC`・`NF02_PORTAL_VISIBLE_SINCE_DECISION`・`NF02_PORTAL_BROWSER_CHECK`、公開開始時刻を設定するなら `NF02_PORTAL_INVENTORY`）の二人確認と開放申請・承認を経て再起動なしで開く。公開開始時刻も環境変数ではなく同画面の「設定」タブ（`nf02-customer-portal.visible-since`）の申請・二人承認で変更する（旧い `FEATURE_NF02*_ENABLED`・`FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE` を prod に置くと起動しない）。
-- したがって DG-02 と子の署名は **go-live（初回配備）自体の前提ではなく、画面 `/feature-enablement` で `NF02`・`NF02_CUSTOMER_PORTAL` を開く前の前提**である（一方、顧客ポータル全体の Bootstrap 参照修正の実ブラウザ確認は初回配備から効くため go-live の前提のまま。`production-launch/deploy-runbook.md` §1.7。どれも**未取得**）。
+- 2026-11-23〜25 の `feature-enablement-console`（FE-A〜E）により、prod では NF-02 本体（`NF02`）と子の顧客ポータルの問い合わせ（`NF02_CUSTOMER_PORTAL`）は既定 `CLOSED` で配備され、管理者 1 名が画面「機能の開放」（`/feature-enablement`）で再起動なしで開く（本体は全社共通カレンダーが条件。署名の登録と二人の承認は 2026-11-29 の利用者決定で廃止した）。公開開始時刻も環境変数ではなく同画面の「設定」（`nf02-customer-portal.visible-since`）で、管理者 1 名が変更前・変更後を確かめて変える（旧い `FEATURE_NF02*_ENABLED`・`FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE` を prod に置くと起動しない）。
+- したがって DG-02 と子の決定は **go-live（初回配備）の前提ではなく、企業が画面 `/feature-enablement` で `NF02`・`NF02_CUSTOMER_PORTAL` を開く前に決めること**である（system は検査しない。本書の署名欄は、企業が決めた内容を記録する時の参考として残す）（一方、顧客ポータル全体の Bootstrap 参照修正の実ブラウザ確認は初回配備から効くため go-live の前提のまま。`production-launch/deploy-runbook.md` §1.7。どれも**未取得**）。
 - 本資料の本文と署名欄は旧前提（portal は第二段階）のまま残す（署名欄は変えない）。`NF02_CUSTOMER_PORTAL` を開く時は次の項目で意味が変わるため、**CS Owner が署名の前に再確認する（要再確認）**。どう読み替えるか・値を変えるかの判断は CS Owner が行い、ここでは決めない。
   - DG-02-A: 署名欄の「第二段階の値として記録」は、初回リリースの値になる。
   - DG-02-B4: 「portal からの返信による自動再開は第二段階」は、初回リリースから効く。
@@ -21,7 +21,7 @@
   - DG-02-D2: 「初回リリースは CSAT を収集しない」は成り立たず、CSAT は初回から portal で集まる。署名時の確認「初回は CSAT 要因なしで運用する」も見直す。
   - 3章「初回リリースの運用前提」の 1〜4・6: 代理起票・`INTERNAL` での記録・第二段階の公開開始時刻・CSAT を集めない、の各前提は portal を初回から開く前提で見直す。
   - 署名欄の「第二段階の公開開始時刻（`FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE`）」は、初回リリースで portal を開く時の公開範囲として決める（未設定なら portal から起票した問い合わせだけを出す。2026-11-13 の追加決定は変わらない）。
-- portal 側の受入（第二段階として書いた確認）は、画面で `NF02_CUSTOMER_PORTAL` を開く前に行う（証拠の署名 `NF02_PORTAL_BROWSER_CHECK` の内容。go-live は阻まない。**未取得**）: `g2r-browser-manual-acceptance.md` の「第二段階」の節、`production-launch/feature-switches.md` §4.3.1 の「必要な署名」。以前の本項は「go-live の前に行う」としていたが、上の 2 項目（子の署名は go-live の前提ではない）と合わないため直した（2026-11-28）。
+- portal 側の受入（第二段階として書いた確認）は、画面で `NF02_CUSTOMER_PORTAL` を開く前に行う（go-live は阻まない。**未取得**）: `g2r-browser-manual-acceptance.md` の「第二段階」の節、`production-launch/feature-switches.md` §4.3.1 の「企業が開く前に確かめること」。以前の本項は「go-live の前に行う」としていたが、上の 2 項目（子の署名は go-live の前提ではない）と合わないため直した（2026-11-28）。
 
 ## 1. 署名対象の一覧
 

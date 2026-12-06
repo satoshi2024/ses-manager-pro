@@ -5,6 +5,7 @@ import com.ses.entity.CostCenter;
 import com.ses.entity.OrganizationUnit;
 import com.ses.service.CostCenterService;
 import com.ses.service.OrganizationService;
+import com.ses.service.security.OrganizationLegalEntityGuard;
 import com.ses.service.security.OrganizationScopeService;
 import com.ses.mapper.UserOrganizationMapper;
 import org.junit.jupiter.api.Test;
@@ -50,6 +51,9 @@ class OrganizationApiControllerTest {
 
     @MockBean
     private UserOrganizationMapper userOrganizationMapper;
+
+    @MockBean
+    private OrganizationLegalEntityGuard organizationLegalEntityGuard;
 
     @Test
     @WithMockUser(username = "admin", roles = {"管理者"})

@@ -6,22 +6,19 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
  * 機能の開放の目録（feature-enablement-console design §4.1。code の正本で、文書は requirements §6）。
  *
- * <p>開放単位ごとに、親・再起動の要否・NF07 の印・要る署名の種別と類・条件になる鍵・固有の評価器の要否・開放の時だけの条件と開放の
- * 遷移の前提の code・副入口・出処を持つ。署名の種別ごとに、類（決定・証拠）・署名者の役割・参照の規則・構造化された値の項目・属する
- * 組を持つ。値（決定 ID・digest・鍵）は持たない。{@code database} の源（prod の既定）では全 13 件の開放単位を DB の開放状態で開閉する
- * （FE-E02）。</p>
+ * <p>開放単位ごとに、親・再起動の要否・NF07 の印・条件になる鍵・固有の評価器の要否・開放の時だけの条件と開放の遷移の前提の code・
+ * 副入口・出処を持つ。値（鍵）は持たない。{@code database} の源（prod の既定）では全 13 件の開放単位を DB の開放状態で開閉する
+ * （FE-E02）。総スイッチ・親と、開放単位ごとの技術の条件だけで開閉する（requirements §2 の D-12）。</p>
  */
 public final class FeatureEnablementCatalog {
 
@@ -46,7 +43,7 @@ public final class FeatureEnablementCatalog {
     public static final String CODE_NF05_BARRIER_OFF = "barrier.offRecorded";
 
     /**
-     * 手動の閉鎖の理由の区分（{@code closed_reason} に入る。system の理由（{@code SIGN_OFF_REVOKED}・{@code MASTER_SWITCH_CLOSED} 等）と
+     * 手動の閉鎖の理由の区分（{@code closed_reason} に入る。system の理由（{@code PARENT_CLOSED}・{@code MASTER_SWITCH_CLOSED} 等）と
      * 混ざらないよう {@code MANUAL_} で始まる値だけ。画面は選択肢で出す。review rb-fe-a1 P3-4）。
      */
     public static final List<String> MANUAL_CLOSE_REASONS = List.of("MANUAL_OWNER_DECISION", "MANUAL_SECURITY_INCIDENT",
@@ -64,14 +61,9 @@ public final class FeatureEnablementCatalog {
             Pattern.compile("^state=STATE_IO_ERROR$"));
 
     private final Map<Feature, UnitDefinition> units;
-    private final Map<String, SignOffKind> kinds;
-    private final Map<String, BundleKind> bundles;
 
-    private FeatureEnablementCatalog(Map<Feature, UnitDefinition> units, Map<String, SignOffKind> kinds,
-                                     Map<String, BundleKind> bundles) {
+    private FeatureEnablementCatalog(Map<Feature, UnitDefinition> units) {
         this.units = Collections.unmodifiableMap(new EnumMap<>(units));
-        this.kinds = Collections.unmodifiableMap(new LinkedHashMap<>(kinds));
-        this.bundles = Collections.unmodifiableMap(new LinkedHashMap<>(bundles));
     }
 
     /** 全ての開放単位（{@link Feature} の順）。 */
@@ -88,26 +80,6 @@ public final class FeatureEnablementCatalog {
         return unit;
     }
 
-    /** 全ての署名の種別（登録の順）。 */
-    public Collection<SignOffKind> kinds() {
-        return kinds.values();
-    }
-
-    /** 署名の種別（目録に無ければ空）。 */
-    public Optional<SignOffKind> kind(String code) {
-        return Optional.ofNullable(code == null ? null : kinds.get(code));
-    }
-
-    /** 全ての組の種類。 */
-    public Collection<BundleKind> bundleKinds() {
-        return bundles.values();
-    }
-
-    /** 組の種類（目録に無ければ空）。 */
-    public Optional<BundleKind> bundleKind(String code) {
-        return Optional.ofNullable(code == null ? null : bundles.get(code));
-    }
-
     /** 開放単位の子（親の閉鎖で自動閉鎖する。design §5.5）。 */
     public List<Feature> children(Feature parent) {
         List<Feature> children = new ArrayList<>();
@@ -117,28 +89,6 @@ public final class FeatureEnablementCatalog {
             }
         }
         return List.copyOf(children);
-    }
-
-    /** 署名の種別を要する開放単位（共用の種別は複数）。 */
-    public List<Feature> unitsRequiring(String kindCode) {
-        List<Feature> result = new ArrayList<>();
-        for (UnitDefinition unit : units.values()) {
-            if (unit.signOffs().stream().anyMatch(requirement -> requirement.kindCode().equals(kindCode))) {
-                result.add(unit.feature());
-            }
-        }
-        return List.copyOf(result);
-    }
-
-    /** 組の種類の member を要する開放単位。 */
-    public List<Feature> unitsRequiringBundle(String bundleKind) {
-        Set<Feature> result = new LinkedHashSet<>();
-        for (SignOffKind kind : kinds.values()) {
-            if (bundleKind.equals(kind.bundleKind())) {
-                result.addAll(unitsRequiring(kind.code()));
-            }
-        }
-        return List.copyOf(result);
     }
 
     /**
@@ -174,28 +124,6 @@ public final class FeatureEnablementCatalog {
         return false;
     }
 
-    /** 組の種類と、その member の種別を足した写し（組の流れの試験の組の種類。FE-A12）。 */
-    public FeatureEnablementCatalog withBundle(BundleKind bundle, List<SignOffKind> memberKinds, Feature requiringUnit) {
-        Map<String, SignOffKind> kindCopy = new LinkedHashMap<>(kinds);
-        for (SignOffKind kind : memberKinds) {
-            kindCopy.put(kind.code(), kind);
-        }
-        Map<String, BundleKind> bundleCopy = new LinkedHashMap<>(bundles);
-        bundleCopy.put(bundle.code(), bundle);
-        Map<Feature, UnitDefinition> unitCopy = new EnumMap<>(units);
-        if (requiringUnit != null) {
-            UnitDefinition unit = unitCopy.get(requiringUnit);
-            List<SignOffRequirement> requirements = new ArrayList<>(unit.signOffs());
-            for (SignOffKind kind : memberKinds) {
-                requirements.add(SignOffRequirement.always(kind.code()));
-            }
-            unitCopy.put(requiringUnit, new UnitDefinition(unit.feature(), unit.restartRequired(), unit.privacyUnit(),
-                    requirements, unit.keys(), unit.specificEvaluatorRequired(),
-                    unit.openOnlyCodes(), unit.openTransitionCodes(), unit.subgates(), unit.sources()));
-        }
-        return new FeatureEnablementCatalog(unitCopy, kindCopy, bundleCopy);
-    }
-
     // ---------------------------------------------------------------- 正本
 
     /**
@@ -204,8 +132,6 @@ public final class FeatureEnablementCatalog {
     public static FeatureEnablementCatalog standard() {
         Builder b = new Builder();
 
-        // ENT-FE-C1〜C3（requirements §2 の D-12）: どの開放単位も署名を要しない（signOffs を空にすると openUntil は失効なしになる。
-        // SignOffRequirements.openUntil）。総スイッチ・親と、下の各単位の技術の条件だけで開閉する
         // NF01 本体（requirements §6.1）
         b.unit(Feature.NF01, false, false, false, List.of(), List.of("FS 4.2"));
 
@@ -258,7 +184,7 @@ public final class FeatureEnablementCatalog {
                 List.of("ImportAdmissionPolicy.evaluate・ImportSourceRowReference.state", "FS 4.8"));
 
         // NF07 保持・保全（§6.11）。評価器は PrivacyProductionConfigurationValidator（prod だけ。FE-C05）。副入口（hold の開始・解除、保存
-        // 期間の規則の登録と有効化）は、それぞれの入口の技術の条件だけで要求ごとに開閉する（署名を持たない。ENT-FE-C3）
+        // 期間の規則の登録と有効化）は、それぞれの入口の技術の条件だけで要求ごとに開閉する（ENT-FE-C3）
         List<KeyRequirement> journalKeys = List.of(
                 new KeyRequirement("PRIVACY_JOURNAL_DATASOURCE_URL", "privacy.journal.datasource.url"),
                 new KeyRequirement("PRIVACY_JOURNAL_DATASOURCE_USERNAME", "privacy.journal.datasource.username"),
@@ -281,13 +207,14 @@ public final class FeatureEnablementCatalog {
         return b.build();
     }
 
-    /** 目録の組立て（全ての開放単位が署名を要しない。requirements §2 の D-12）。 */
+    /** 目録の組立て。 */
     private static final class Builder {
 
         private final Map<Feature, UnitDefinition> units = new EnumMap<>(Feature.class);
+
         void unit(Feature feature, boolean restartRequired, boolean privacyUnit, boolean specificEvaluatorRequired,
                   List<KeyRequirement> keys, List<String> sources) {
-            units.put(feature, new UnitDefinition(feature, restartRequired, privacyUnit, List.of(), keys,
+            units.put(feature, new UnitDefinition(feature, restartRequired, privacyUnit, keys,
                     specificEvaluatorRequired, Set.of(), Set.of(), List.of(), sources));
         }
 
@@ -295,32 +222,32 @@ public final class FeatureEnablementCatalog {
             UnitDefinition unit = units.get(feature);
             Set<String> codes = new LinkedHashSet<>(unit.openOnlyCodes());
             codes.add(code);
-            replace(unit, unit.signOffs(), codes, unit.openTransitionCodes(), unit.subgates());
+            replace(unit, codes, unit.openTransitionCodes(), unit.subgates());
         }
 
         void openTransition(Feature feature, String code) {
             UnitDefinition unit = units.get(feature);
             Set<String> codes = new LinkedHashSet<>(unit.openTransitionCodes());
             codes.add(code);
-            replace(unit, unit.signOffs(), unit.openOnlyCodes(), codes, unit.subgates());
+            replace(unit, unit.openOnlyCodes(), codes, unit.subgates());
         }
 
         void subgate(Subgate subgate) {
             UnitDefinition unit = units.get(subgate.unit());
             List<Subgate> subgates = new ArrayList<>(unit.subgates());
             subgates.add(subgate);
-            replace(unit, unit.signOffs(), unit.openOnlyCodes(), unit.openTransitionCodes(), subgates);
+            replace(unit, unit.openOnlyCodes(), unit.openTransitionCodes(), subgates);
         }
 
-        private void replace(UnitDefinition unit, List<SignOffRequirement> requirements, Set<String> openOnly,
-                             Set<String> openTransition, List<Subgate> subgates) {
+        private void replace(UnitDefinition unit, Set<String> openOnly, Set<String> openTransition,
+                             List<Subgate> subgates) {
             units.put(unit.feature(), new UnitDefinition(unit.feature(), unit.restartRequired(), unit.privacyUnit(),
-                    requirements, unit.keys(), unit.specificEvaluatorRequired(), openOnly,
-                    openTransition, subgates, unit.sources()));
+                    unit.keys(), unit.specificEvaluatorRequired(), openOnly, openTransition, subgates,
+                    unit.sources()));
         }
 
         FeatureEnablementCatalog build() {
-            return new FeatureEnablementCatalog(units, Map.of(), Map.of());
+            return new FeatureEnablementCatalog(units);
         }
     }
 }

@@ -11,7 +11,7 @@ import java.time.Clock;
  * NF07 の trust（{@link PrivacyTrustSource}）の Spring 登録。profile と機能スイッチに依存しない（prod 以外では verifier が
  * 作られないため、この Bean は照会・登録・解除のどれにも使われない）。
  *
- * <p>選択は設定の有無だけで決まる（NF07-TRUST。D-03 = AWS KMS 非対称署名、2026-11-18 決定）:
+ * <p>選択は設定の有無だけで決まる（NF07-TRUST。AWS KMS の非対称署名。2026-11-18 決定）:
  * <ul>
  *   <li>{@code privacy.trust.kms.anchor-file}（{@code PRIVACY_TRUST_KMS_ANCHOR_FILE}）が空（既定）: 第1期と同じ
  *       {@link UnconfiguredPrivacyTrustSource}（anchor 0件、失効状態は常に UNKNOWN。登録・有効化と解除の入口は404）。</li>

@@ -27,11 +27,9 @@ public enum FeatureConditionGuide {
 
     MASTER("master", null, "master."),
     PARENT("parent", FeatureConditionScreen.UNITS, "parent."),
-    SIGN_OFF("signOff", FeatureConditionScreen.SIGN_OFFS, "signoff."),
     /** 全社共通の暦を照会できない（{@link #CALENDAR} より先に判定する）。 */
     CALENDAR_UNVERIFIABLE("calendarUnverifiable", null, "calendar.companyWide.unverifiable"),
-    /** 全社の休日の登録の画面はまだ無い（ENT-UI で作る「休日の設定」。出来たら画面を付ける）。 */
-    CALENDAR("calendar", null, "calendar."),
+    CALENDAR("calendar", FeatureConditionScreen.WORK_CALENDAR, "calendar."),
     SCHEDULING("scheduling", null, "scheduling."),
     /**
      * 使えない種類の証跡を持つ template・task。旧い版・無効な版の template も案件の作成で選べるため、使われていない版も数える
@@ -59,17 +57,17 @@ public enum FeatureConditionGuide {
     IMPORT_SOURCES_LIMIT("importSourcesLimit", FeatureConditionScreen.SETTINGS, "importCenter.admission.sourceCodes.tooMany"),
     IMPORT_ENVIRONMENT("importEnvironment", null, "importCenter.admission.tenantId."),
     IMPORT_SOURCES("importSources", FeatureConditionScreen.SETTINGS, "importCenter.admission."),
-    /** 権限の割当ての画面はまだ無い（ENT-UI で作る）。 */
+    // グループの権限の行・有効かどうかを変える画面は無い（権限グループの割当ての画面は、利用者への割当てだけ）
     IMPORT_PERMISSION_OTHERS("importPermissionOthers", null, "importCenter.permission.otherGroupAllowed"),
     IMPORT_PERMISSION_GROUP("importPermissionGroup", null, "importCenter.permission.adminGroup.missing"),
     IMPORT_PERMISSION_UNREADABLE("importPermissionUnreadable", null, "importCenter.permission.unverifiable"),
     IMPORT_PERMISSION("importPermission", null, "importCenter.permission."),
     LEGAL_ENTITY_UNREADABLE("legalEntityUnreadable", null, "importCenter.legalEntity.unverifiable"),
-    /** 法人の設定の画面はまだ無い（ENT-UI で作る）。 */
-    LEGAL_ENTITY("legalEntity", null, "importCenter.legalEntity."),
+    LEGAL_ENTITY("legalEntity", FeatureConditionScreen.ORGANIZATION, "importCenter.legalEntity."),
     LEGAL_ENTITY_UNRESOLVED_UNREADABLE("legalEntityUnresolvedUnreadable", null, "legalEntity.unverifiable",
             "LEGAL_ENTITY_UNVERIFIABLE"),
-    LEGAL_ENTITY_UNRESOLVED("legalEntityUnresolved", null, "legalEntity.", "LEGAL_ENTITY_"),
+    /** 番号の無い記録の件数と扱いは、組織管理の「全ての組織に法人を割り当てる」の件数の確認に出る。 */
+    LEGAL_ENTITY_UNRESOLVED("legalEntityUnresolved", FeatureConditionScreen.ORGANIZATION, "legalEntity.", "LEGAL_ENTITY_"),
     // NF05 の接続の設定
     EXTERNAL_STOP_RECORD("externalStopRecord", null, "barrier.tenantFingerprint"),
     EXTERNAL_STOP("externalStop", null, "barrier."),
@@ -100,11 +98,11 @@ public enum FeatureConditionGuide {
     PRIVACY_DSAR_IDENTITY_RULE("dsarIdentityRule", FeatureConditionScreen.SETTINGS, "dsar.identityRule"),
     PRIVACY_DSAR_PROVIDERS("dsarProviders", null, "dsar.providers"),
     PRIVACY_DSAR("privacyDsar", null, "dsar."),
-    // NF07 の個人情報の管理者（割当て・権限の画面はまだ無い。ENT-UI で作る）
+    // NF07 の個人情報の管理者（利用者への割当ては画面で直せる。グループの権限の行・有効かどうかを変える画面は無い）
     PRIVACY_ADMINISTRATORS_UNREADABLE("privacyAdministratorsUnreadable", null, "privacyAdmins.unverifiable",
             "privacyAdminGroup.unverifiable", "privacyAllow.unverifiable"),
     PRIVACY_LOGIN("privacyLogin", null, "privacyAdmins.oidcProviderUnavailable"),
-    PRIVACY_ADMINISTRATORS("privacyAdministrators", null, "privacyAdmins."),
+    PRIVACY_ADMINISTRATORS("privacyAdministrators", FeatureConditionScreen.PERMISSION_GROUPS, "privacyAdmins."),
     PRIVACY_PERMISSION_GROUP("privacyPermissionGroup", null, "privacyAdminGroup."),
     PRIVACY_PERMISSION_OTHERS("privacyPermissionOthers", null, "privacyAllow."),
     // NF07 の保全の記録の保存先（Journal）。直し方（誰が何を直すか）ごとに分ける
@@ -131,8 +129,6 @@ public enum FeatureConditionGuide {
     public static final String REASON_CONDITION = "CONDITION";
     /** 条件の不成立だが、どの条件かの記録が無いもの。 */
     public static final String REASON_CONDITION_UNKNOWN = "CONDITION_UNKNOWN";
-    /** 署名に依る閉鎖（取消し・差替え・失効・欠落）の区分。 */
-    public static final String REASON_SIGN_OFF = "SIGN_OFF";
     /** 条件を確かめられなかった・確かめられるようになった（閉鎖ではない履歴。条件の名前を続ける）。 */
     public static final String REASON_UNVERIFIABLE = "UNVERIFIABLE";
     public static final String REASON_RECOVERED = "RECOVERED";
@@ -224,7 +220,8 @@ public enum FeatureConditionGuide {
         if (reasonCode.startsWith("state.")) {
             return REASON_BOOT_STATE;
         }
-        return reasonCode.startsWith("SIGN_OFF_") ? REASON_SIGN_OFF : REASON_CONDITION;
+        // 撤去した署名に依る閉鎖（古い履歴の行だけ。ENT-FE-C4）は、条件の名前を続けない
+        return reasonCode.startsWith("SIGN_OFF_") ? REASON_CONDITION_UNKNOWN : REASON_CONDITION;
     }
 
     /**
@@ -262,7 +259,6 @@ public enum FeatureConditionGuide {
         keys.addAll(SYSTEM_REASON_CODES.values());
         keys.addAll(EVENT_REASONS);
         keys.add(REASON_BOOT_STATE);
-        keys.add(REASON_SIGN_OFF);
         keys.add(REASON_CONDITION);
         return keys;
     }

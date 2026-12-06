@@ -496,8 +496,9 @@ $duplicates = @($byKey.Values | Where-Object { $_.Count -gt 1 } | ForEach-Object
 if ($duplicates.Count -gt 0) { Fail ('settings given more than once: ' + ($duplicates -join ', ')) }
 Ok 'each setting given once'
 
-# Legacy feature switches and approval values moved into in-system sign-offs and settings (feature-enablement-console
-# design section 10, deploy-runbook 1.0 row 42; FE-E01). All 13 units are opened inside /feature-enablement, so these
+# Legacy feature switches and retired settings (the values moved to the settings of /feature-enablement, and the former
+# sign-off and decision values that no longer exist; feature-enablement-console design section 10, deploy-runbook 1.0
+# row 42; FE-E01). All 13 units are opened by one administrator inside /feature-enablement, so these
 # names are refused in both phases, whether in environment, secrets or SPRING_APPLICATION_JSON, in any spelling. The
 # two arrays match FeatureEnablementProductionValidator (checked by FeatureEnablementLegacySettingTest). The wildcard in
 # Test-LegacyKey (FEATURENF*ENABLED, APPFEATURES*ENABLED) exists only on this side: it also refuses switch names the
@@ -533,7 +534,7 @@ function Test-LegacyKey([string]$k) {
 }
 $legacyFound = @($allNames | Where-Object { Test-LegacyKey (NameKey $_) })
 if ($legacyFound.Count -gt 0) {
-  Fail ('legacy feature switches and moved approval settings must not be set in any phase; open features inside the system (/feature-enablement; deploy-runbook 1.0 row 42): ' + ($legacyFound -join ','))
+  Fail ('legacy feature switches and retired settings must not be set in any phase; open features inside the system (/feature-enablement; deploy-runbook 1.0 row 42): ' + ($legacyFound -join ','))
 }
 
 # Settings judged by their value must be visible, so they belong in environment, not in the secret store.
@@ -879,7 +880,7 @@ foreach ($json in @(EnvValues 'SPRING_APPLICATION_JSON')) {
   $rawKeys = @(Get-JsonKeys $parsed '')
   $legacyJson = @($rawKeys | Where-Object { Test-LegacyKey ($_.ToUpperInvariant() -replace '[^A-Z0-9]', '') })
   if ($legacyJson.Count -gt 0) {
-    Fail ('legacy feature switches and moved approval settings must not be set in SPRING_APPLICATION_JSON; open features inside the system (/feature-enablement; deploy-runbook 1.0 row 42): ' + ($legacyJson -join ','))
+    Fail ('legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON; open features inside the system (/feature-enablement; deploy-runbook 1.0 row 42): ' + ($legacyJson -join ','))
   }
   $keys = @($rawKeys | ForEach-Object { ($_.ToLowerInvariant() -replace '[_-]', '') })
   $hit = @($keys | Where-Object { $k = $_; (Test-EnablementJsonKey $k) -or @($guarded | Where-Object { $k -eq $_ -or $k.StartsWith("$_.") }).Count -gt 0 })

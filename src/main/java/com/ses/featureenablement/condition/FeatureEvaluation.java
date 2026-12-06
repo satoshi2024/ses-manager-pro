@@ -81,7 +81,7 @@ public record FeatureEvaluation(Feature feature, FeatureEvaluationContext.Purpos
         return closingUnsatisfied().stream().map(FeatureConditionCheck::code).findFirst();
     }
 
-    /** 成り立つ最後の日の翌日（署名の最も早い失効日。無ければ空）。 */
+    /** 成り立つ最後の日の翌日（条件の中で最も早い日。無ければ空）。 */
     public Optional<LocalDate> validUntil() {
         return checks.stream().map(FeatureConditionCheck::validUntil).filter(java.util.Objects::nonNull)
                 .min(LocalDate::compareTo);

@@ -6,7 +6,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
 /**
- * policy envelope の digest 声明（NF07-TRUST。D-03 = AWS KMS 非対称署名）。
+ * policy envelope の digest 声明（NF07-TRUST。AWS KMS の非対称署名）。
  *
  * <p>AWS KMS の Ed25519（key spec {@code ECC_NIST_EDWARDS25519}、署名算法 {@code ED25519_SHA_512}、{@code MessageType=RAW}）は
  * 署名する message を 4096 bytes までしか受け付けない。policy envelope の canonical bytes（{@link ApprovalEnvelopeCanonicalizer}
@@ -18,7 +18,7 @@ import java.util.HexFormat;
  *
  * <p>正規形（{@code HoldReleaseBinding} と同じ {@code <UTF-8 の byte 長>:<値>} の field を区切り無しで連結）:
  * {@value #DOMAIN} の field、canonical bytes の SHA-256（小文字 hex 64桁）の field。例:
- * {@code 30:NF07-POLICY-ENVELOPE-DIGEST-V164:<hex>}。digest は登録の一覧・詳細の {@code envelopeDigest}（D-02 の決定書の digest）と
+ * {@code 30:NF07-POLICY-ENVELOPE-DIGEST-V164:<hex>}。digest は登録の一覧・詳細の {@code envelopeDigest}（保存期間の規則の envelope の digest）と
  * 同じ値。
  *
  * <p>canonical bytes そのものへの署名を検証するのは、本番ではない合成の {@link ApprovalEnvelopeVerifier}（第1期の合成層と試験）

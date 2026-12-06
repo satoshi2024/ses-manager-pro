@@ -5,8 +5,8 @@
 
 ## 前提の変更（2026-11-22 利用者決定、および 2026-11-23〜25 機能の開放への移行）
 
-- `feature-enablement-console`（FE-A〜E）により、prod では `NF02`（内部 desk）と `NF02_CUSTOMER_PORTAL`（顧客ポータルの問い合わせ）は既定 `CLOSED` で配備され、画面「機能の開放」（`/feature-enablement`）で署名の確認と二人承認を経て開く（旧い `FEATURE_NF02*_ENABLED` は prod では使わない）。
-- そのため下の「第一段階」は `NF02` を開く前、「第二段階」は `NF02_CUSTOMER_PORTAL` を開く前の確認（署名 `NF02_PORTAL_BROWSER_CHECK` の証跡）になる（どちらも**未取得**。なお顧客ポータル全体の Bootstrap 参照修正の確認は初回配備から効くため go-live 自体の前提。`production-launch/deploy-runbook.md` §1.7）。節の名前と項目は変えずに残す。
+- `feature-enablement-console`（FE-A〜E）により、prod では `NF02`（内部 desk）と `NF02_CUSTOMER_PORTAL`（顧客ポータルの問い合わせ）は既定 `CLOSED` で配備され、管理者 1 名が画面「機能の開放」（`/feature-enablement`）で開く（旧い `FEATURE_NF02*_ENABLED` は prod では使わない）。
+- そのため下の「第一段階」は `NF02` を開く前、「第二段階」は `NF02_CUSTOMER_PORTAL` を開く前に企業が行う確認になる（system は検査しない。どちらも**未取得**。なお顧客ポータル全体の Bootstrap 参照修正の確認は初回配備から効くため go-live 自体の前提。`production-launch/deploy-runbook.md` §1.7）。節の名前と項目は変えずに残す。
 - 第二段階の1つ目の「第一段階の内部desk公開条件には含めない」は、`NF02_CUSTOMER_PORTAL` を開くと CSAT の回答も公開の対象になるため、子を開く前に確かめる項目として読む。
 - 索引: `production-launch/deploy-runbook.md` §1.7 の NF02 の行、`production-launch/feature-switches.md` §4.3・§4.3.1。
 

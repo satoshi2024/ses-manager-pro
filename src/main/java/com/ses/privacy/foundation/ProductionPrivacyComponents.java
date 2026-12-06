@@ -66,7 +66,7 @@ public final class ProductionPrivacyComponents {
      * @param sourceEnabled 公開スイッチ（{@code privacy.retention.enabled} と決定ID束縛の有効期間）。判定のたびに読む
      * @param catalog       policy catalog
      * @param source        current policy source
-     * @param trustRegistry policy envelope の署名 anchor（D-03 の署名前は空）
+     * @param trustRegistry policy envelope の署名 anchor（trust 文書を設定しない間は空）
      * @param revocations   失効状態（第1期は常に UNKNOWN）
      * @param clock         検証の時計
      */
@@ -111,7 +111,7 @@ public final class ProductionPrivacyComponents {
      * dev・test profile の実行時に開かない）。生成時に registry・失効 provider へ触れない（検証のたびに読む）。
      *
      * @param environment 起動環境（prod profile 必須。prod 以外では {@link SecurityException}）
-     * @param registry    解除 authority の trust anchor（D-03 の署名前は空）
+     * @param registry    解除 authority の trust anchor（trust 文書を設定しない間は空）
      * @param revocations 失効状態（第1期は常に UNKNOWN）
      * @param clock       検証の時計
      */
@@ -130,7 +130,7 @@ public final class ProductionPrivacyComponents {
      * dev・test profile の実行時に開かない）。生成時に registry・失効 provider へ触れない（検証のたびに読む）。
      *
      * @param environment 起動環境（prod profile 必須。prod 以外では {@link SecurityException}）
-     * @param registry    policy envelope の署名 anchor（D-03 の署名前は空）
+     * @param registry    policy envelope の署名 anchor（trust 文書を設定しない間は空）
      * @param revocations 失効状態（第1期は常に UNKNOWN）
      * @param clock       検証の時計
      */

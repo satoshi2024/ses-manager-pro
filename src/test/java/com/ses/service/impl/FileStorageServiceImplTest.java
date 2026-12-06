@@ -198,10 +198,9 @@ class FileStorageServiceImplTest {
         com.ses.mapper.FileSecurityMetadataMapper mapper = org.mockito.Mockito.mock(
                 com.ses.mapper.FileSecurityMetadataMapper.class);
         org.mockito.Mockito.when(mapper.selectByStoredName("default", storedName)).thenReturn(metadata);
-        org.mockito.Mockito.when(mapper.updateScanResult(org.mockito.ArgumentMatchers.eq(10L),
-                org.mockito.ArgumentMatchers.eq("PUBLISHED"), org.mockito.ArgumentMatchers.eq("CLEAN"),
-                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.isNull())).thenReturn(1);
+        org.mockito.Mockito.when(mapper.publishAfterRescan(org.mockito.ArgumentMatchers.eq(10L),
+                org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("test-scanner"))).thenReturn(1);
         com.ses.service.security.FileScanner scanner = (path, kind) ->
                 com.ses.service.security.FileScanResult.clean("test-scanner");
         UploadProperties props = new UploadProperties();
@@ -212,6 +211,44 @@ class FileStorageServiceImplTest {
                 () -> rescannable.rescan(storedName)));
         assertTrue(java.nio.file.Files.exists(tempDir.resolve("published").resolve(storedName)));
         assertFalse(java.nio.file.Files.exists(tempDir.resolve("quarantine").resolve(storedName)));
+    }
+
+    /**
+     * ENT-UI-A 4: 検査できなかった再検査の結果は、まだ公開されていない行にだけ書く（ウイルスの判定は別。ENT-UI-B P2-6）。同時の別の再検査が先に公開していれば（0件）409 に
+     * し、公開済みの行を隔離へ戻さない（戻すと、実体は published にあるのに誰も読めなくなる）。
+     */
+    @Test
+    void rescan_検査できない結果は公開済みの行を隔離へ戻さない() throws java.io.IOException {
+        String storedName = "racing.txt";
+        java.nio.file.Files.createDirectories(tempDir.resolve("quarantine"));
+        java.nio.file.Files.writeString(tempDir.resolve("quarantine").resolve(storedName), "safe text");
+        com.ses.entity.FileSecurityMetadata metadata = new com.ses.entity.FileSecurityMetadata();
+        metadata.setId(11L);
+        metadata.setTenantId("default");
+        metadata.setStoredName(storedName);
+        metadata.setFileKind(FileKind.PROJECT_EMAIL.name());
+        metadata.setStorageState("QUARANTINED");
+        com.ses.mapper.FileSecurityMetadataMapper mapper = org.mockito.Mockito.mock(
+                com.ses.mapper.FileSecurityMetadataMapper.class);
+        org.mockito.Mockito.when(mapper.selectByStoredName("default", storedName)).thenReturn(metadata);
+        UploadProperties props = new UploadProperties();
+        props.setBasePath(tempDir.toString());
+        FileStorageServiceImpl storage = new FileStorageServiceImpl(props,
+                (path, kind) -> com.ses.service.security.FileScanResult.unavailable("engine down"), mapper);
+
+        org.mockito.Mockito.when(mapper.updateRescanRejected(org.mockito.ArgumentMatchers.eq(11L),
+                org.mockito.ArgumentMatchers.eq("UNAVAILABLE"), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("engine down"))).thenReturn(0, 1);
+        BusinessException conflict = assertThrows(BusinessException.class,
+                () -> AccountingTenantContextHolder.runWithTenant("default", () -> storage.rescan(storedName)));
+        assertEquals(409, conflict.getCode());
+        assertEquals("error.file.rescanConflict", conflict.getMessageKey());
+        assertFalse(AccountingTenantContextHolder.runWithTenant("default", () -> storage.rescan(storedName)));
+        assertTrue(java.nio.file.Files.exists(tempDir.resolve("quarantine").resolve(storedName)));
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never()).updateScanResult(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
     /** NF07-A2b review P2-1 (a): server 生成の種別は scan できなければ quarantine に残さず、拒否を書いた metadata を論理削除する。 */
@@ -245,58 +282,40 @@ class FileStorageServiceImplTest {
     }
 
     /**
-     * FE-A02（feature-enablement-console design §6.1）: 機能の開放の署名の文書（FEATURE_SIGN_OFF）は汎用の load・rescan では種別で
-     * 開かず（403）、専用の経路 loadDedicated は種別の一致を要する。server 生成の種別の専用経路（loadServerGenerated）でも開かない。
+     * ENT-FE-C4: 汎用の取得・再scan が拒む種別は、server 生成の種別（{@code isServerGeneratedOnly}）と同じ（全ての種別で確かめる。撤去した
+     * 判定 {@code isDedicatedPathOnly} と、残した判定が等価であること）。専用の経路 loadServerGenerated は、server 生成で種別が一致する時だけ。
      */
-    @Test
-    void load_汎用の取得と再scanは署名の文書を開かず専用の経路は種別の一致を要する() throws java.io.IOException {
-        String storedName = "featuresignoff000000000000000001.pdf";
-        byte[] pdf = "%PDF-1.7\n1 0 obj<<>>endobj\n%%EOF\n".getBytes(StandardCharsets.US_ASCII);
-        java.nio.file.Files.createDirectories(tempDir.resolve("published"));
-        java.nio.file.Files.write(tempDir.resolve("published").resolve(storedName), pdf);
-        com.ses.entity.FileSecurityMetadata metadata = new com.ses.entity.FileSecurityMetadata();
-        metadata.setId(40L);
-        metadata.setTenantId("default");
-        metadata.setStoredName(storedName);
-        metadata.setFileKind(FileKind.FEATURE_SIGN_OFF.name());
-        metadata.setStorageState("PUBLISHED");
-        metadata.setScanStatus("CLEAN");
-        com.ses.mapper.FileSecurityMetadataMapper mapper = org.mockito.Mockito.mock(
-                com.ses.mapper.FileSecurityMetadataMapper.class);
-        org.mockito.Mockito.when(mapper.selectByStoredName("default", storedName)).thenReturn(metadata);
-        UploadProperties props = new UploadProperties();
-        props.setBasePath(tempDir.toString());
-        FileStorageServiceImpl storage = new FileStorageServiceImpl(props,
-                (path, kind) -> com.ses.service.security.FileScanResult.clean("test-scanner"), mapper);
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(FileKind.class)
+    void 汎用の取得と再scanが拒む種別はserver生成の種別と同じ(FileKind kind) throws java.io.IOException {
+        String storedName = "kind" + String.format("%02d", kind.ordinal()) + "00000000000000000000000000.pdf";
+        com.ses.entity.FileSecurityMetadata metadata = stored(kind.name(), storedName, "PUBLISHED");
+        com.ses.mapper.FileSecurityMetadataMapper mapper = mapperOf(metadata);
+        FileStorageServiceImpl storage = storage(mapper);
 
-        BusinessException generic = assertThrows(BusinessException.class,
-                () -> AccountingTenantContextHolder.runWithTenant("default", () -> storage.load(storedName)));
-        assertEquals(403, generic.getCode());
-        assertEquals("error.forbidden", generic.getMessageKey());
-        assertNotNull(AccountingTenantContextHolder.runWithTenant("default",
-                () -> storage.loadDedicated(storedName, FileKind.FEATURE_SIGN_OFF)));
-        assertEquals(403, assertThrows(BusinessException.class, () -> AccountingTenantContextHolder.runWithTenant(
-                "default", () -> storage.loadDedicated(storedName, FileKind.PRIVACY_EXPORT))).getCode(),
-                "専用の経路でも種別が違えば開かない");
-        assertEquals(403, assertThrows(BusinessException.class, () -> AccountingTenantContextHolder.runWithTenant(
-                "default", () -> storage.loadDedicated(storedName, FileKind.SKILL_SHEET))).getCode(),
-                "専用の経路だけの種別でなければ開かない");
-        assertEquals(403, assertThrows(BusinessException.class, () -> AccountingTenantContextHolder.runWithTenant(
-                "default", () -> storage.loadServerGenerated(storedName, FileKind.FEATURE_SIGN_OFF))).getCode(),
-                "server 生成の専用経路は署名の文書を開かない");
+        if (kind.isServerGeneratedOnly()) {
+            assertForbidden(() -> storage.load(storedName));
+            assertNotNull(inTenant(() -> storage.loadServerGenerated(storedName, kind)));
+        } else {
+            assertNotNull(inTenant(() -> storage.load(storedName)));
+            assertForbidden(() -> storage.loadServerGenerated(storedName, kind));
+        }
 
         metadata.setStorageState("QUARANTINED");
-        java.nio.file.Files.createDirectories(tempDir.resolve("quarantine"));
-        java.nio.file.Files.write(tempDir.resolve("quarantine").resolve(storedName), pdf);
-        assertEquals(403, assertThrows(BusinessException.class, () -> AccountingTenantContextHolder.runWithTenant(
-                "default", () -> storage.rescan(storedName))).getCode());
-        assertTrue(java.nio.file.Files.exists(tempDir.resolve("quarantine").resolve(storedName)),
-                "署名の文書は再scanで公開しない");
+        if (kind.isServerGeneratedOnly()) {
+            assertForbidden(() -> storage.rescan(storedName));
+            assertTrue(java.nio.file.Files.exists(tempDir.resolve("quarantine").resolve(storedName)));
+        } else {
+            // 実体の形（拡張子・magic byte）が種別に合わなければ公開しないが、種別では拒まない（公開の移動先を空けて確かめる）
+            java.nio.file.Files.delete(tempDir.resolve("published").resolve(storedName));
+            inTenant(() -> storage.rescan(storedName));
+        }
     }
 
-    /** FE-A02（design §6.1）: 署名の文書は scan できなければ quarantine に残さず、拒否を書いた metadata を論理削除する。 */
-    @Test
-    void store_署名の文書はscanできなければ実体を残さずmetadataを論理削除する() throws java.io.IOException {
+    /** ENT-FE-C4: 保存に失敗した実体を残さず metadata を論理削除する種別は、server 生成の種別と同じ（全ての種別で確かめる）。 */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(FileKind.class)
+    void 保存に失敗した実体を残さない種別はserver生成の種別と同じ(FileKind kind) throws Exception {
         com.ses.mapper.FileSecurityMetadataMapper mapper = org.mockito.Mockito.mock(
                 com.ses.mapper.FileSecurityMetadataMapper.class);
         org.mockito.Mockito.doAnswer(invocation -> {
@@ -312,13 +331,120 @@ class FileStorageServiceImplTest {
         FileStorageServiceImpl unavailable = new FileStorageServiceImpl(
                 props, new com.ses.service.security.impl.UnavailableFileScanner(), mapper);
 
-        assertThrows(BusinessException.class, () -> AccountingTenantContextHolder.runWithTenant("default",
-                () -> unavailable.store("%PDF-1.7\n1 0 obj<<>>endobj\n%%EOF\n".getBytes(StandardCharsets.US_ASCII),
-                        "signoff.pdf", FileKind.FEATURE_SIGN_OFF)));
+        byte[] sample = sampleOf(kind);
+        BusinessException rejected = assertThrows(BusinessException.class, () -> inTenant(() -> unavailable.store(
+                sample, "sample." + extensionOf(kind), kind)));
 
-        assertEquals(0, regularFileCount(tempDir.resolve("quarantine")), "署名の文書の実体は quarantine に残さない");
-        assertEquals(0, regularFileCount(tempDir.resolve("published")));
-        org.mockito.Mockito.verify(mapper).markDeletedForTenant(41L, "default");
+        assertEquals("error.file.scanRejected", rejected.getMessageKey(), "scan まで進む実体で確かめる");
+        assertEquals(kind.isServerGeneratedOnly() ? 0 : 1, regularFileCount(tempDir.resolve("quarantine")));
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.times(kind.isServerGeneratedOnly() ? 1 : 0))
+                .markDeletedForTenant(41L, "default");
+    }
+
+    /**
+     * ENT-FE-C4: 撤去した機能の開放の署名の文書の metadata の行（{@code file_kind='FEATURE_SIGN_OFF'}）が残る DB でも、取得と再scan は拒む
+     * （署名の文書を汎用の経路で開かず、知らない種別の例外で止まらない）。server 生成の専用の経路でも開かない。enum に無くても現役の種別
+     * （{@code CONTRACT_DOCUMENT}）の取得は止めない。
+     */
+    @Test
+    void 撤去した署名の文書のmetadataの行が残っても取得と再scanは拒み他の種別の取得は止めない() throws java.io.IOException {
+        String storedName = "featuresignoff000000000000000001.pdf";
+        com.ses.entity.FileSecurityMetadata metadata = stored("FEATURE_SIGN_OFF", storedName, "PUBLISHED");
+        FileStorageServiceImpl storage = storage(mapperOf(metadata));
+
+        assertForbidden(() -> storage.load(storedName));
+        for (FileKind kind : FileKind.values()) {
+            assertForbidden(() -> storage.loadServerGenerated(storedName, kind));
+        }
+        metadata.setStorageState("QUARANTINED");
+        assertForbidden(() -> storage.rescan(storedName));
+        assertTrue(java.nio.file.Files.exists(tempDir.resolve("quarantine").resolve(storedName)), "公開しない");
+
+        String contract = "contractdocument0000000000000001.pdf";
+        FileStorageServiceImpl contracts = storage(mapperOf(stored("CONTRACT_DOCUMENT", contract, "PUBLISHED")));
+        assertNotNull(inTenant(() -> contracts.load(contract)));
+    }
+
+    /** ENT-FE-C4: 撤去した種別の古い行の実体は、行の持ち主の経路（保持期限の消去等）から従来どおり消せる（種別を解釈しない）。 */
+    @Test
+    void 撤去した署名の文書のmetadataの行が残っても実体の削除は例外で止まらない() throws java.io.IOException {
+        String storedName = "featuresignoff000000000000000002.pdf";
+        com.ses.entity.FileSecurityMetadata metadata = stored("FEATURE_SIGN_OFF", storedName, "PUBLISHED");
+        com.ses.mapper.FileSecurityMetadataMapper mapper = mapperOf(metadata);
+        org.mockito.Mockito.when(mapper.markDeletedForTenant(metadata.getId(), "default")).thenReturn(1);
+
+        inTenant(() -> {
+            storage(mapper).delete(storedName);
+            return null;
+        });
+
+        assertFalse(java.nio.file.Files.exists(tempDir.resolve("published").resolve(storedName)));
+        assertFalse(java.nio.file.Files.exists(tempDir.resolve("quarantine").resolve(storedName)));
+    }
+
+    private com.ses.entity.FileSecurityMetadata stored(String fileKind, String storedName, String state)
+            throws java.io.IOException {
+        writeFile("published", storedName);
+        writeFile("quarantine", storedName);
+        com.ses.entity.FileSecurityMetadata metadata = new com.ses.entity.FileSecurityMetadata();
+        metadata.setId(40L);
+        metadata.setTenantId("default");
+        metadata.setStoredName(storedName);
+        metadata.setFileKind(fileKind);
+        metadata.setStorageState(state);
+        metadata.setScanStatus("CLEAN");
+        return metadata;
+    }
+
+    private static com.ses.mapper.FileSecurityMetadataMapper mapperOf(com.ses.entity.FileSecurityMetadata metadata) {
+        com.ses.mapper.FileSecurityMetadataMapper mapper = org.mockito.Mockito.mock(
+                com.ses.mapper.FileSecurityMetadataMapper.class);
+        org.mockito.Mockito.when(mapper.selectByStoredName("default", metadata.getStoredName())).thenReturn(metadata);
+        org.mockito.Mockito.when(mapper.updateScanResult(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(1);
+        // 再scan の公開と拒否は専用の更新（ENT-UI-A 4。公開済みの行を隔離へ戻さない・同時のウイルスの判定を上書きしない）
+        org.mockito.Mockito.when(mapper.publishAfterRescan(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(1);
+        org.mockito.Mockito.when(mapper.updateRescanRejected(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(1);
+        return mapper;
+    }
+
+    private static <T> T inTenant(java.util.function.Supplier<T> action) {
+        return AccountingTenantContextHolder.runWithTenant("default", action);
+    }
+
+    private static void assertForbidden(java.util.function.Supplier<?> action) {
+        BusinessException forbidden = assertThrows(BusinessException.class, () -> inTenant(action));
+        assertEquals(403, forbidden.getCode());
+    }
+
+    private static String extensionOf(FileKind kind) {
+        for (String extension : java.util.List.of("pdf", "txt", "csv", "json", "png")) {
+            if (kind.isExtensionAllowed(extension)) {
+                return extension;
+            }
+        }
+        throw new IllegalStateException(kind.name());
+    }
+
+    /** 種別の拡張子と magic byte の検査を通る実体。 */
+    private static byte[] sampleOf(FileKind kind) throws java.io.IOException {
+        return switch (extensionOf(kind)) {
+            case "pdf" -> "%PDF-1.7\n1 0 obj<<>>endobj\n%%EOF\n".getBytes(StandardCharsets.US_ASCII);
+            case "json" -> "{\"format\":\"x\"}".getBytes(StandardCharsets.US_ASCII);
+            case "csv" -> "a,b\n1,2\n".getBytes(StandardCharsets.US_ASCII);
+            case "png" -> {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_RGB),
+                        "png", out);
+                yield out.toByteArray();
+            }
+            default -> "text".getBytes(StandardCharsets.US_ASCII);
+        };
     }
 
     /** NF07-A2b review P3-8・P2-1: 汎用の load と rescan は server 生成の種別を開かず、専用の経路は種別の一致を要する。 */
@@ -483,61 +609,6 @@ class FileStorageServiceImplTest {
         }
     }
 
-    // ---------------------------------------------------------------- 登録されなかった実体の削除（review rb-fe-a1 1a4fd48d 差分 P3-N1）
-
-    @Test
-    void discardUnregistered_metadataの行がどのtenantにも無い専用の経路の種別の実体だけを消す() throws java.io.IOException {
-        String storedName = "featuresignoff000000000000000002.pdf";
-        Path published = writeUnregistered("published", storedName);
-        Path quarantine = writeUnregistered("quarantine", storedName);
-        com.ses.mapper.FileSecurityMetadataMapper mapper = org.mockito.Mockito.mock(
-                com.ses.mapper.FileSecurityMetadataMapper.class);
-        FileStorageServiceImpl storage = storage(mapper);
-
-        storage.discardUnregistered(storedName, FileKind.SKILL_SHEET);
-        assertTrue(java.nio.file.Files.exists(published), "汎用の種別は消さない（metadata のある経路は delete）");
-
-        storage.discardUnregistered(storedName, FileKind.FEATURE_SIGN_OFF);
-
-        assertFalse(java.nio.file.Files.exists(published));
-        assertFalse(java.nio.file.Files.exists(quarantine));
-        org.mockito.Mockito.verify(mapper).countAnyByStoredName(storedName);
-    }
-
-    @Test
-    void discardUnregistered_metadataの行がある保存名と確かめられない保存名は消さない() throws java.io.IOException {
-        String storedName = "featuresignoff000000000000000003.pdf";
-        Path published = writeUnregistered("published", storedName);
-        com.ses.mapper.FileSecurityMetadataMapper mapper = org.mockito.Mockito.mock(
-                com.ses.mapper.FileSecurityMetadataMapper.class);
-        org.mockito.Mockito.when(mapper.countAnyByStoredName(storedName)).thenReturn(1L);
-
-        BusinessException registered = assertThrows(BusinessException.class,
-                () -> storage(mapper).discardUnregistered(storedName, FileKind.FEATURE_SIGN_OFF));
-        assertEquals(409, registered.getCode());
-        assertTrue(java.nio.file.Files.exists(published), "現存の原本（他の tenant・論理削除済みの行を含む）を誤って消さない");
-
-        assertEquals(409, assertThrows(BusinessException.class,
-                () -> service.discardUnregistered(storedName, FileKind.FEATURE_SIGN_OFF)).getCode(),
-                "metadata を読めない構成では消さない");
-        assertTrue(java.nio.file.Files.exists(published));
-    }
-
-    @Test
-    void discardUnregistered_backupの書込み静止の最中はpermitが無ければ消さない() throws Exception {
-        String storedName = "featuresignoff000000000000000004.pdf";
-        Path published = writeUnregistered("published", storedName);
-        FileStorageServiceImpl storage = storage(org.mockito.Mockito.mock(com.ses.mapper.FileSecurityMetadataMapper.class));
-        com.ses.backup.quiesce.BackupWriteGate gate = com.ses.backup.quiesce.BackupQuiesceTestSupport.openGate(false,
-                () -> 0L, java.time.Clock.systemUTC());
-        storage.setBackupWriteGate(gate);
-        com.ses.backup.quiesce.BackupQuiesceTestSupport.close(gate, 2, java.time.Duration.ofMinutes(5));
-
-        assertThrows(com.ses.backup.quiesce.BackupWriteQuiescedException.class,
-                () -> storage.discardUnregistered(storedName, FileKind.FEATURE_SIGN_OFF));
-        assertTrue(java.nio.file.Files.exists(published), "静止中は uploads を変えない（孤児の清掃に任せる）");
-    }
-
     private FileStorageServiceImpl storage(com.ses.mapper.FileSecurityMetadataMapper mapper) {
         UploadProperties props = new UploadProperties();
         props.setBasePath(tempDir.toString());
@@ -545,7 +616,7 @@ class FileStorageServiceImplTest {
                 (path, kind) -> com.ses.service.security.FileScanResult.clean("test-scanner"), mapper);
     }
 
-    private Path writeUnregistered(String directory, String storedName) throws java.io.IOException {
+    private Path writeFile(String directory, String storedName) throws java.io.IOException {
         java.nio.file.Files.createDirectories(tempDir.resolve(directory));
         Path path = tempDir.resolve(directory).resolve(storedName);
         java.nio.file.Files.write(path, "%PDF-1.7\n%%EOF\n".getBytes(StandardCharsets.US_ASCII));

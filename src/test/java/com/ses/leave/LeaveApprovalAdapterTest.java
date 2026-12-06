@@ -177,6 +177,55 @@ class LeaveApprovalAdapterTest {
         assertEquals(0, month.getLeaveMinutes());
     }
 
+    /** ENT-UI-B P2-1: 承認の後に休日の設定で所定時間が無くなっても、取消は承認した時の分数を戻す（残りが月に残らない）。 */
+    @Test
+    void 承認の後に日が休日に変わっても取消は承認した時の分数を戻す() {
+        insertGrant(960);
+        LeaveRequest leave = insertLeave("有給", "申請中", 480);
+        adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 0));
+        assertEquals(480, leaveMinutes("2026-08-01"));
+        jdbcTemplate.update("UPDATE m_work_calendar_day SET day_type = '所定休日', scheduled_minutes = NULL WHERE calendar_id = ?",
+                calendarId);
+
+        adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.CANCEL_REQUEST_TYPE, 1));
+
+        assertEquals("取消済", leaveRequestMapper.selectById(leave.getId()).getStatus());
+        assertEquals(0, leaveMinutes("2026-08-01"));
+    }
+
+    /** ENT-UI-B P2-1: 承認の後に所定時間が増えても、取消は承認した時の分数だけを戻す（以前は負になるため 409 で取り消せなかった）。 */
+    @Test
+    void 承認の後に所定時間が増えても取消できる() {
+        insertGrant(960);
+        LeaveRequest leave = insertLeave("有給", "申請中", 480);
+        adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 0));
+        jdbcTemplate.update("UPDATE m_work_calendar_day SET scheduled_minutes = 600 WHERE calendar_id = ?", calendarId);
+
+        adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.CANCEL_REQUEST_TYPE, 1));
+
+        assertEquals(0, leaveMinutes("2026-08-01"));
+    }
+
+    /** ENT-UI-B P2-1: 承認の後に休日の表が無効になっても取り消せる（以前は表が見つからず 400 で取り消せなかった）。 */
+    @Test
+    void 承認の後に休日の表が無効になっても月をまたぐ休暇を取り消せる() {
+        insertGrant(960);
+        jdbcTemplate.update("INSERT INTO m_work_calendar_day (calendar_id, calendar_date, day_type, scheduled_minutes) "
+                + "VALUES (?, '2026-08-31', '通常', 450), (?, '2026-09-01', '通常', 30)", calendarId, calendarId);
+        LeaveRequest leave = insertLeave("有給", "申請中", 480);
+        jdbcTemplate.update("UPDATE t_leave_request SET start_date = '2026-08-31', end_date = '2026-09-01' WHERE id = ?",
+                leave.getId());
+        adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.REQUEST_TYPE, 0));
+        assertEquals(450, leaveMinutes("2026-08-01"));
+        assertEquals(30, leaveMinutes("2026-09-01"));
+        jdbcTemplate.update("UPDATE m_work_calendar SET status = '無効' WHERE id = ?", calendarId);
+
+        adapter.applyApproved(approvalRequest(leave, LeaveApprovalAdapter.CANCEL_REQUEST_TYPE, 1));
+
+        assertEquals(0, leaveMinutes("2026-08-01"));
+        assertEquals(0, leaveMinutes("2026-09-01"));
+    }
+
     @Test
     void version不一致の承認は競合として拒否する() {
         LeaveRequest leave = insertLeave("有給", "申請中", 480);
@@ -202,6 +251,12 @@ class LeaveApprovalAdapterTest {
                 .build();
         leaveRequestMapper.insert(leave);
         return leave;
+    }
+
+    private int leaveMinutes(String workMonth) {
+        Integer minutes = jdbcTemplate.queryForObject("SELECT leave_minutes FROM t_attendance_month WHERE engineer_id = ? "
+                + "AND work_month = ?", Integer.class, engineerId, LocalDate.parse(workMonth));
+        return minutes == null ? 0 : minutes;
     }
 
     private void insertGrant(int minutes) {
