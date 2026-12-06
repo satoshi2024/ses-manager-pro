@@ -938,6 +938,15 @@ try {
     $td = New-Initial; (App $td).image = '123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/ses-manager-pro:latest'; $td }
   Case 'privacy-trust on the uploads access point' $Initial 'privacy-trust must use its own EFS access point' {
     $td = New-Initial; (Vol $td 'privacy-trust').efsVolumeConfiguration.authorizationConfig.accessPointId = 'fsap-0123456789abcdef0'; $td }
+  Case 'template secret in the parameter store' @() 'must be references to a JSON key of a Secrets Manager secret' {
+    $td = Read-Template
+    @((App $td).secrets | Where-Object { $_.name -eq 'SESSION_HASH_KEY' })[0].valueFrom = 'arn:aws:ssm:ap-northeast-1:ACCOUNT_ID:parameter/ses/prod/SESSION_HASH_KEY'; $td }
+  Case 'template secret without a JSON key' @() 'must be references to a JSON key of a Secrets Manager secret' {
+    $td = Read-Template
+    @((App $td).secrets | Where-Object { $_.name -eq 'MFA_ENCRYPTION_KEY' })[0].valueFrom = 'arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/app'; $td }
+  Case 'a real definition may keep a secret in the parameter store' $Initial 'PASS' {
+    $td = New-Initial
+    @((App $td).secrets | Where-Object { $_.name -eq 'SESSION_HASH_KEY' })[0].valueFrom = 'arn:aws:ssm:ap-northeast-1:123456789012:parameter/ses/prod/SESSION_HASH_KEY'; $td }
   Case 'template with an uploads rootDirectory (the inline EFS rule)' @() 'invalid EFS rootDirectory with accessPointId' {
     $td = Read-Template; Set-Prop (Vol $td 'uploads').efsVolumeConfiguration 'rootDirectory' '/ses-manager/uploads'; $td }
 } finally {

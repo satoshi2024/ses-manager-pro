@@ -1,0 +1,1091 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: '(2/4) 業務の data（DB・file・backup・鍵・秘密の値）。消す・作り直すと業務の data を失う物だけを集めています。'
+
+# この file の文字列のうち、AWS の resource に書き込まれる物は英数字だけにしている（日本語は画面の説明と、この comment だけ）。
+#
+# 作った後に変えてはいけない物（変えると resource が作り直しになり、data を失うか、別の物に替わる）は、parameter にせず Mappings に
+# 固定したか、名前を stack の名前から作っている。stack の名前は後から変えられない。stack を作る時に、同じ directory の
+# stack-policy-10-data.json を「stack policy」に指定すると、作り直しと削除を CloudFormation が拒む。
+#
+# DeletionPolicy の RetainExceptOnCreate は、Retain と同じく stack を消しても resource を残す指定で、最初の作成に失敗して取り消す時
+# だけは残さない（作りかけの物が残って、次の作成と名前が重なるのを防ぐ）。
+
+Metadata:
+  # 検査の道具（cfn-lint 1.60.1）は、Rules の Fn::Equals の中の Fn::ValueOf（AWS の文書で認められた書き方）を、Fn::Not の引数の誤り（E8005）と
+  # 数えるため、その番号だけを外す。外した検査は、製品の試験が同じ内容を確かめている。AWS の動きには関係しない
+  cfn-lint:
+    config:
+      ignore_checks:
+        - E8005
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: network（00-network の出力、または既にある VPC から選ぶ）
+        Parameters:
+          - VpcId
+          - AppSubnetA
+          - AppSubnetB
+          - DbSubnetA
+          - DbSubnetB
+      - Label:
+          default: DB
+        Parameters:
+          - DbInstanceClass
+          - DbAllocatedStorageGiB
+          - DbMaxAllocatedStorageGiB
+          - DbMultiAz
+      - Label:
+          default: 使う時だけ
+        Parameters:
+          - TrustDocumentWriterRoleArn
+          - TrustDocumentWriterSecurityGroupId
+      - Label:
+          default: 運用
+        Parameters:
+          - LogRetentionDays
+    ParameterLabels:
+      VpcId:
+        default: VPC
+      AppSubnetA:
+        default: app 用の subnet（1 つ目の AZ）
+      AppSubnetB:
+        default: app 用の subnet（2 つ目の AZ）
+      DbSubnetA:
+        default: DB 用の subnet（1 つ目の AZ）
+      DbSubnetB:
+        default: DB 用の subnet（2 つ目の AZ）
+      DbInstanceClass:
+        default: DB の instance class
+      DbAllocatedStorageGiB:
+        default: DB の容量（GiB）
+      DbMaxAllocatedStorageGiB:
+        default: DB の容量を自動で増やす上限（GiB）
+      DbMultiAz:
+        default: DB を 2 つの AZ に置く
+      TrustDocumentWriterRoleArn:
+        default: 個人情報の保全の信頼文書を書く担当者の IAM role
+      LogRetentionDays:
+        default: log を残す日数
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: DB と file を置く VPC。作った後は変えないでください。
+  AppSubnetA:
+    Type: AWS::EC2::Subnet::Id
+    Description: app を動かす subnet。30-app も同じ物を選びます。作った後は変えません（30-app がある間は、変えると更新に失敗します）。
+  AppSubnetB:
+    Type: AWS::EC2::Subnet::Id
+    Description: app を動かす subnet。AppSubnetA と別の AZ の物を選びます。作った後は変えません（30-app がある間は、変えると更新に失敗します）。
+  DbSubnetA:
+    Type: AWS::EC2::Subnet::Id
+    Description: DB を置く subnet。外へ出る経路の無い subnet を選びます。
+  DbSubnetB:
+    Type: AWS::EC2::Subnet::Id
+    Description: DB を置く subnet。DbSubnetA と別の AZ の物を選びます。
+  DbInstanceClass:
+    Type: String
+    Default: db.m7g.large
+    AllowedPattern: ^db\.[a-z0-9]+\.[a-z0-9]+$
+    ConstraintDescription: db.m7g.large の形で書いてください。
+    Description: 後から変えられます（変更の間、DB が短く止まります）。
+  DbAllocatedStorageGiB:
+    Type: Number
+    Default: 100
+    MinValue: 20
+    MaxValue: 65536
+    Description: 後から増やせます（減らせません）。
+  DbMaxAllocatedStorageGiB:
+    Type: Number
+    Default: 500
+    MinValue: 22
+    MaxValue: 65536
+    Description: 空きが少なくなった時に、この大きさまで自動で増やします。DbAllocatedStorageGiB より 1 割以上大きくします。
+  DbMultiAz:
+    Type: String
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 本番は true のままにします。false は検証の環境で費用を抑える時だけ使います。
+  TrustDocumentWriterRoleArn:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$
+    ConstraintDescription: IAM role の ARN を書くか、空のままにしてください。
+    Description: 個人情報の保全の解除を使う時だけ。信頼文書を書く担当者の role。app とは別の role にします。空なら書込みの口を作りません。
+  TrustDocumentWriterSecurityGroupId:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^sg-[0-9a-f]{8,17}$
+    ConstraintDescription: security group の ID を書くか、空のままにしてください。
+    Description: 信頼文書を書く端末（EC2 等）の security group。TrustDocumentWriterRoleArn と一緒に書きます。この端末だけが EFS に届きます。
+  LogRetentionDays:
+    Type: Number
+    Default: 400
+    AllowedValues:
+      - 60
+      - 90
+      - 120
+      - 150
+      - 180
+      - 365
+      - 400
+      - 545
+      - 731
+      - 1096
+      - 1827
+      - 3653
+    Description: app・移行用の task・WAF・DB の log を残す日数。DB を戻せる範囲（35 日）より長くします。
+
+Rules:
+  SubnetsBelongToTheVpc:
+    Assertions:
+      - Assert:
+          Fn::EachMemberEquals:
+            - Fn::ValueOfAll:
+                - AWS::EC2::Subnet::Id
+                - VpcId
+            - !Ref VpcId
+        AssertDescription: 4 つの subnet は、全て VpcId に選んだ VPC の物にしてください。
+  SubnetsAreInDifferentZones:
+    Assertions:
+      - Assert: !Not
+          - !Equals
+            - Fn::ValueOf:
+                - AppSubnetA
+                - AvailabilityZone
+            - Fn::ValueOf:
+                - AppSubnetB
+                - AvailabilityZone
+        AssertDescription: AppSubnetA と AppSubnetB は、別の AZ の subnet にしてください。
+      - Assert: !Not
+          - !Equals
+            - Fn::ValueOf:
+                - DbSubnetA
+                - AvailabilityZone
+            - Fn::ValueOf:
+                - DbSubnetB
+                - AvailabilityZone
+        AssertDescription: DbSubnetA と DbSubnetB は、別の AZ の subnet にしてください。
+
+  TrustDocumentWriterSettings:
+    Assertions:
+      - Assert: !Or
+          - !And
+            - !Equals [!Ref TrustDocumentWriterRoleArn, '']
+            - !Equals [!Ref TrustDocumentWriterSecurityGroupId, '']
+          - !And
+            - !Not [!Equals [!Ref TrustDocumentWriterRoleArn, '']]
+            - !Not [!Equals [!Ref TrustDocumentWriterSecurityGroupId, '']]
+        AssertDescription: TrustDocumentWriterRoleArn と TrustDocumentWriterSecurityGroupId は、両方を書くか、両方を空にしてください。
+
+Mappings:
+  # 作った後に変えない値。EngineVersion だけは、製品の新しい版に合わせて製品の提供元がこの file ごと替える（値だけを書き換えない）。
+  Database:
+    Fixed:
+      EngineVersion: 8.4.13
+      ParameterGroupFamily: mysql8.4
+      MasterUsername: sesadmin
+      Port: '3306'
+      SchemaName: ses_manager_db
+      StorageType: gp3
+      CaCertificate: rds-ca-rsa2048-g1
+      # 時刻は UTC（日本時間の 02:00〜02:30 と、日曜の 03:00〜04:00）
+      BackupWindow: 17:00-17:30
+      MaintenanceWindow: sat:18:00-sat:19:00
+      # app の接続の設定。TLS と接続先の証明書の検証（VERIFY_IDENTITY）を必ず含む
+      AppUrlOptions: useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Tokyo&sslMode=VERIFY_IDENTITY
+  # backup の保存期間（日）。DB を戻せる範囲と file を戻せる範囲を同じにする
+  Retention:
+    Days:
+      Database: 35
+      Files: 35
+  # app と移行用の image が動く uid・gid（image が決めている。変えない）
+  Files:
+    Fixed:
+      Uid: '10001'
+      Gid: '10001'
+      DirectoryMode: '0750'
+      UploadsPath: /ses-manager/files/uploads
+      PrivacyTrustPath: /ses-manager/privacy-trust
+
+Conditions:
+  HasTrustDocumentWriter: !And
+    - !Not [!Equals [!Ref TrustDocumentWriterRoleArn, '']]
+    - !Not [!Equals [!Ref TrustDocumentWriterSecurityGroupId, '']]
+
+Resources:
+  # ==== 鍵（KMS）。消すと、その鍵で暗号化した DB・file・backup・秘密の値が読めなくなる ====
+  DataKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Encrypts the database, the file system and the backups
+      EnableKeyRotation: true
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          # 鍵の policy の Resource の「*」は、この鍵だけを指す（KMS の書き方）。実際に使える人は IAM で決める
+          - Sid: EnableIamPolicies
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+
+  DataKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub alias/${AWS::StackName}-data
+      TargetKeyId: !Ref DataKey
+
+  SecretsKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Encrypts the secrets of the application
+      EnableKeyRotation: true
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          # 鍵の policy の Resource の「*」は、この鍵だけを指す（KMS の書き方）。実際に使える人は IAM で決める
+          - Sid: EnableIamPolicies
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+
+  SecretsKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub alias/${AWS::StackName}-secrets
+      TargetKeyId: !Ref SecretsKey
+
+  # ==== DB（RDS for MySQL） ====
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Database. Inbound rules are added by the application stack
+      VpcId: !Ref VpcId
+      # 外へ出る通信は要らない（何も書かないと全て許す規則が付くため、どこへも届かない規則を書く）
+      SecurityGroupEgress:
+        - IpProtocol: '-1'
+          CidrIp: 127.0.0.1/32
+          Description: No outbound traffic
+
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Subnets of the database
+      SubnetIds:
+        - !Ref DbSubnetA
+        - !Ref DbSubnetB
+
+  # 移行用の image が、この値を実行の前に確かめる（違えば DB を変えずに終わる）。画面で直接変えない。
+  # DB を snapshot やある時点から戻す時も、必ずこの parameter group を指定する（指定しないと時刻が UTC になる）。
+  DbParameterGroup:
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      Description: Required settings of the application
+      Family: !FindInMap [Database, Fixed, ParameterGroupFamily]
+      Parameters:
+        # 業務の時刻
+        time_zone: Asia/Tokyo
+        # 専用の利用者で trigger を作る（RDS では SUPER を持てない）
+        log_bin_trust_function_creators: '1'
+        # 変更の記録を行の単位で残す
+        binlog_format: ROW
+        # MySQL 8.4 の既定の全て。RDS の既定に頼らず明示する
+        sql_mode: ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,NO_ZERO_DATE,NO_ZERO_IN_DATE,ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES
+        character_set_server: utf8mb4
+        collation_server: utf8mb4_unicode_ci
+        # 暗号化していない接続を受け付けない
+        require_secure_transport: '1'
+        # 確定した変更を失わない
+        innodb_flush_log_at_trx_commit: '1'
+        sync_binlog: '1'
+        # 行の待合いの行き詰まりを error log に残す
+        innodb_print_all_deadlocks: '1'
+        # 長い変更の間に、適用の記録を書く接続を切らない
+        wait_timeout: '28800'
+        # 作業用の一時的な表に primary key が無い
+        sql_require_primary_key: '0'
+        # SQL の文を log に書かない（初期管理者の password の hash が残るのを防ぐ）
+        general_log: '0'
+        slow_query_log: '0'
+        log_queries_not_using_indexes: '0'
+        # 調査で slow_query_log を 1 にする時も、全ての SQL が残る 0 秒にしない
+        long_query_time: '10'
+
+  # RDS が書き出す前に、保存期間を付けて作っておく（RDS に作らせると無期限になる）
+  DbErrorLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub /aws/rds/instance/${AWS::StackName}-db/error
+      RetentionInDays: !Ref LogRetentionDays
+
+  Db:
+    Type: AWS::RDS::DBInstance
+    DependsOn: DbErrorLogGroup
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: !Sub ${AWS::StackName}-db
+      Engine: mysql
+      EngineVersion: !FindInMap [Database, Fixed, EngineVersion]
+      # 版は製品で確かめた物に固定する（自動では上げない）
+      AutoMinorVersionUpgrade: false
+      AllowMajorVersionUpgrade: false
+      DBInstanceClass: !Ref DbInstanceClass
+      AllocatedStorage: !Ref DbAllocatedStorageGiB
+      MaxAllocatedStorage: !Ref DbMaxAllocatedStorageGiB
+      StorageType: !FindInMap [Database, Fixed, StorageType]
+      StorageEncrypted: true
+      KmsKeyId: !GetAtt DataKey.Arn
+      MultiAZ: !Ref DbMultiAz
+      PubliclyAccessible: false
+      Port: !FindInMap [Database, Fixed, Port]
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VPCSecurityGroups:
+        - !Ref DbSecurityGroup
+      DBParameterGroupName: !Ref DbParameterGroup
+      # 初期の database は作らない（文字集合が違うため。schema は手順に従って作る）
+      MasterUsername: !FindInMap [Database, Fixed, MasterUsername]
+      ManageMasterUserPassword: true
+      MasterUserSecret:
+        KmsKeyId: !GetAtt SecretsKey.Arn
+      CACertificateIdentifier: !FindInMap [Database, Fixed, CaCertificate]
+      BackupRetentionPeriod: !FindInMap [Retention, Days, Database]
+      PreferredBackupWindow: !FindInMap [Database, Fixed, BackupWindow]
+      PreferredMaintenanceWindow: !FindInMap [Database, Fixed, MaintenanceWindow]
+      CopyTagsToSnapshot: true
+      DeleteAutomatedBackups: false
+      DeletionProtection: true
+      EnableCloudwatchLogsExports:
+        - error
+      # SQL の文を別の場所に残す機能は使わない
+      EnablePerformanceInsights: false
+
+  # ==== app の task role（file へ触る権限だけ。app は AWS の API を呼ばない） ====
+  AppTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Task role of the application (file system access only)
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+
+  # uploads は読書き、信頼文書は読取りだけ。この role は同じ task の ClamAV にも渡るため、uploads の外への書込みを明示して拒む。
+  AppTaskRoleFilePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: file-system
+      Roles:
+        - !Ref AppTaskRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: MountUploadsAndTrustDocuments
+            Effect: Allow
+            Action: elasticfilesystem:ClientMount
+            Resource: !GetAtt FileSystem.Arn
+            Condition:
+              StringEquals:
+                elasticfilesystem:AccessPointArn:
+                  - !GetAtt UploadsAccessPoint.Arn
+                  - !GetAtt PrivacyTrustAccessPoint.Arn
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: WriteUploads
+            Effect: Allow
+            Action: elasticfilesystem:ClientWrite
+            Resource: !GetAtt FileSystem.Arn
+            Condition:
+              StringEquals:
+                elasticfilesystem:AccessPointArn: !GetAtt UploadsAccessPoint.Arn
+              Bool:
+                aws:SecureTransport: 'true'
+          - Sid: DenyWriteOutsideUploads
+            Effect: Deny
+            Action:
+              - elasticfilesystem:ClientWrite
+              - elasticfilesystem:ClientRootAccess
+            Resource: !GetAtt FileSystem.Arn
+            Condition:
+              StringNotEquals:
+                elasticfilesystem:AccessPointArn: !GetAtt UploadsAccessPoint.Arn
+
+  # ==== file（EFS） ====
+  FileSystemSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: File system. Inbound rules are added by the application stack
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: '-1'
+          CidrIp: 127.0.0.1/32
+          Description: No outbound traffic
+
+  FileSystemFromTrustWriter:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasTrustDocumentWriter
+    Metadata:
+      # TrustDocumentWriterSecurityGroupId の既定は空だが、空の時はこの resource を作らない（検査の道具は、既定の値の形だけを見る）
+      cfn-lint:
+        config:
+          ignore_checks:
+            - W1030
+    Properties:
+      GroupId: !GetAtt FileSystemSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 2049
+      ToPort: 2049
+      SourceSecurityGroupId: !Ref TrustDocumentWriterSecurityGroupId
+      Description: Writer of the trust documents
+
+  FileSystem:
+    Type: AWS::EFS::FileSystem
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Encrypted: true
+      KmsKeyId: !GetAtt DataKey.Arn
+      PerformanceMode: generalPurpose
+      ThroughputMode: elastic
+      # EFS の自動 backup ではなく、下の BackupPlan で取る
+      BackupPolicy:
+        Status: DISABLED
+      FileSystemTags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-files
+      # 許可（Allow）は書かない。mount できるのは、IAM で EFS の client の権限を許された主体だけになる（匿名の mount は拒まれる）。
+      # 同じ account の中で EFS の全ての権限を持つ管理者までは、この policy では止まらない。届くのは、EFS の security group が許す app の
+      # task と、指定した時だけ信頼文書を書く担当者の端末だけである。
+      FileSystemPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyWithoutTls
+            Effect: Deny
+            Principal:
+              AWS: '*'
+            Action:
+              - elasticfilesystem:ClientMount
+              - elasticfilesystem:ClientWrite
+              - elasticfilesystem:ClientRootAccess
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+          - Sid: DenyWithoutAccessPoint
+            Effect: Deny
+            Principal:
+              AWS: '*'
+            Action:
+              - elasticfilesystem:ClientMount
+              - elasticfilesystem:ClientWrite
+              - elasticfilesystem:ClientRootAccess
+            Condition:
+              'Null':
+                elasticfilesystem:AccessPointArn: 'true'
+          - Sid: DenyRootAccess
+            Effect: Deny
+            Principal:
+              AWS: '*'
+            Action: elasticfilesystem:ClientRootAccess
+          # 補助。aws:PrincipalArn は、EFS が file の操作で判定すると AWS の文書に書かれている条件ではないため、これだけに頼らない
+          # （判定されない時に app まで止めないよう、値がある時だけ判定する）。
+          - Sid: DenyOtherRoles
+            Effect: Deny
+            Principal:
+              AWS: '*'
+            Action:
+              - elasticfilesystem:ClientMount
+              - elasticfilesystem:ClientWrite
+            Condition:
+              'Null':
+                aws:PrincipalArn: 'false'
+              ArnNotEquals:
+                aws:PrincipalArn:
+                  - !GetAtt AppTaskRole.Arn
+                  - !If [HasTrustDocumentWriter, !Ref TrustDocumentWriterRoleArn, !Ref AWS::NoValue]
+
+  FileSystemMountTargetA:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref FileSystem
+      SubnetId: !Ref AppSubnetA
+      SecurityGroups:
+        - !Ref FileSystemSecurityGroup
+
+  FileSystemMountTargetB:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref FileSystem
+      SubnetId: !Ref AppSubnetB
+      SecurityGroups:
+        - !Ref FileSystemSecurityGroup
+
+  UploadsAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      FileSystemId: !Ref FileSystem
+      PosixUser:
+        Uid: !FindInMap [Files, Fixed, Uid]
+        Gid: !FindInMap [Files, Fixed, Gid]
+      RootDirectory:
+        Path: !FindInMap [Files, Fixed, UploadsPath]
+        CreationInfo:
+          OwnerUid: !FindInMap [Files, Fixed, Uid]
+          OwnerGid: !FindInMap [Files, Fixed, Gid]
+          Permissions: !FindInMap [Files, Fixed, DirectoryMode]
+
+  # 読取り用。使わない間も app の task definition が mount するため、必ず作る（中身は空でよい）
+  PrivacyTrustAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      FileSystemId: !Ref FileSystem
+      PosixUser:
+        Uid: !FindInMap [Files, Fixed, Uid]
+        Gid: !FindInMap [Files, Fixed, Gid]
+      RootDirectory:
+        Path: !FindInMap [Files, Fixed, PrivacyTrustPath]
+        CreationInfo:
+          OwnerUid: !FindInMap [Files, Fixed, Uid]
+          OwnerGid: !FindInMap [Files, Fixed, Gid]
+          Permissions: !FindInMap [Files, Fixed, DirectoryMode]
+
+  # 信頼文書を書く担当者の role を指定した時だけ作る書込み用の口（同じ directory を指す）。app の role には許可が無い
+  PrivacyTrustWriterAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Condition: HasTrustDocumentWriter
+    Properties:
+      FileSystemId: !Ref FileSystem
+      PosixUser:
+        Uid: !FindInMap [Files, Fixed, Uid]
+        Gid: !FindInMap [Files, Fixed, Gid]
+      RootDirectory:
+        Path: !FindInMap [Files, Fixed, PrivacyTrustPath]
+        CreationInfo:
+          OwnerUid: !FindInMap [Files, Fixed, Uid]
+          OwnerGid: !FindInMap [Files, Fixed, Gid]
+          Permissions: !FindInMap [Files, Fixed, DirectoryMode]
+
+  # ==== file の backup（AWS Backup。1 時間ごと） ====
+  # 規則は 1 つだけにする。時間帯の重なる規則があると、AWS Backup は片方だけを取るため、1 時間ごとの backup が欠けることがある。
+  # DB は RDS の自動 backup を使うため、ここには入れない（両方を使うと、RDS の backup の設定を変えられなくなる）
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      BackupVaultName: !Sub ${AWS::StackName}-files
+      EncryptionKeyArn: !GetAtt DataKey.Arn
+
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Role that AWS Backup uses for the file system
+      # AWS Backup が role を引き受ける時に aws:SourceAccount を渡すことは AWS の文書に書かれていないため、条件を付けない
+      # （渡されなければ、backup の割当ての作成に失敗し、この stack 全体が作れない）
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: backup.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores
+
+  BackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: !Sub ${AWS::StackName}-files
+        BackupPlanRule:
+          - RuleName: hourly
+            TargetBackupVault: !Ref BackupVault
+            ScheduleExpression: cron(0 * * * ? *)
+            StartWindowMinutes: 60
+            CompletionWindowMinutes: 180
+            Lifecycle:
+              DeleteAfterDays: !FindInMap [Retention, Days, Files]
+
+  BackupSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref BackupPlan
+      BackupSelection:
+        SelectionName: files
+        IamRoleArn: !GetAtt BackupRole.Arn
+        Resources:
+          - !GetAtt FileSystem.Arn
+
+  # ==== log ====
+  # app の log には、DB を戻した後の照合に使う記録が残る。app の stack を作り直しても残るよう、ここに置く
+  AppLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub /ecs/${AWS::StackName}/app
+      RetentionInDays: !Ref LogRetentionDays
+
+  # 最後の行が、DB の作成・更新の証拠になる
+  MigratorLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub /ecs/${AWS::StackName}/migrator
+      RetentionInDays: !Ref LogRetentionDays
+
+  # WAF の log の名前は aws-waf-logs- で始める決まり
+  WafLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub aws-waf-logs-${AWS::StackName}
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ==== 秘密の値（Secrets Manager） ====
+  # 1 つの secret で自動生成できる値は 1 つなので、自動で作る値は 1 つずつ別の secret にする。値は JSON の 1 つの key に入る。
+  # GenerateSecretString を変えると値が作り直される（置換ではなく「変更」になる）。作り直すと暗号化した data が読めなくなる値があるため、
+  # 決して変えない。stack-policy-10-data.json は、自動で作る値と鍵について、置換だけでなく全ての変更を拒む。
+  # 自動で作る値は英数字だけ（PasswordLength は、app と移行用の image が求める長さを満たす）。
+  BatchTokenSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/BATCH_TOKEN_SECRET
+      Description: Generated. Signs the tokens of bulk operations
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: BATCH_TOKEN_SECRET
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  SessionHashKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/SESSION_HASH_KEY
+      Description: Generated. Hashes the session identifiers
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: SESSION_HASH_KEY
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  # 失うと、登録済みの二段階認証が全て使えなくなる
+  MfaEncryptionKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/MFA_ENCRYPTION_KEY
+      Description: Generated. Encrypts the second factors. Losing it loses them
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: MFA_ENCRYPTION_KEY
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  PwaContextSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/PWA_CONTEXT_SECRET
+      Description: Generated. Signs the context of the mobile screens
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: PWA_CONTEXT_SECRET
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  # 失うと、暗号化した口座番号が読めなくなる
+  BpBankAccountKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/BP_BANK_ACCOUNT_ENCRYPTION_KEY
+      Description: Generated. Encrypts bank account numbers. Losing it loses the data
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: BP_BANK_ACCOUNT_ENCRYPTION_KEY
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  # 次の 3 つは 32 byte の鍵を 43 文字（base64url、末尾の = なし）で書く形なので、長さは必ず 43。失うと、暗号化した data が読めなくなる
+  CertificationNumberKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/CERTIFICATION_NUMBER_CRYPTO_KEYS_V1
+      Description: Generated. Encrypts certification numbers. Losing it loses the data
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: CERTIFICATION_NUMBER_CRYPTO_KEYS_V1
+        PasswordLength: 43
+        ExcludePunctuation: true
+
+  ComplianceCredentialKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1
+      Description: Generated. Encrypts reviewer credentials. Losing it loses the data
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1
+        PasswordLength: 43
+        ExcludePunctuation: true
+
+  ComplianceFingerprintKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1
+      Description: Generated. Fingerprints the reviewers
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1
+        PasswordLength: 43
+        ExcludePunctuation: true
+
+  MetricsScraperPasswordSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/METRICS_SCRAPER_PASSWORD
+      Description: Generated. Password of the account that reads the metrics
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: METRICS_SCRAPER_PASSWORD
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  # freee 連携を使わない間も作っておく（使い始めた後に止めても、値を失わないようにする）
+  FreeeTokenKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/app/FREEE_TOKEN_ENCRYPTION_KEY
+      Description: Generated. Encrypts the freee tokens
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: FREEE_TOKEN_ENCRYPTION_KEY
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  # ---- DB の利用者（DB の中の利用者は、手順に従って同じ password で作る） ----
+  AppDatabaseSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/db-app
+      Description: Generated. Database user of the application
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"ses_app"}'
+        GenerateStringKey: password
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  # 接続先は秘密ではない。password と同じ secret に入れると、接続の設定を変えただけで password が作り直されるため、分ける
+  AppDatabaseUrlSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/db-app-url
+      Description: Connection of the application to the database (no password)
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      SecretString: !Sub
+        - '{"url":"jdbc:mysql://${Db.Endpoint.Address}:${Port}/${Schema}?${Options}"}'
+        - Port: !FindInMap [Database, Fixed, Port]
+          Schema: !FindInMap [Database, Fixed, SchemaName]
+          Options: !FindInMap [Database, Fixed, AppUrlOptions]
+
+  MigratorDatabaseSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/db-migrator
+      Description: Generated. Database user that creates and changes the tables
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"ses_migrator"}'
+        GenerateStringKey: password
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  # 初期管理者の最初の password。最初の login で必ず変更を求められる。その後は消してよい（README の「消す時の注意」）
+  InitialAdminSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/initial-admin
+      Description: Generated. First password of the first administrator
+      KmsKeyId: !GetAtt SecretsKey.Arn
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+
+  # ---- 人が値を入れる枠（値は書かない。parameter にもしない。入れ方は README） ----
+  OidcSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/oidc
+      Description: Enter by hand - JSON keys client_id and client_secret
+      KmsKeyId: !GetAtt SecretsKey.Arn
+
+  SmtpSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/smtp
+      Description: Enter by hand when mail is used - JSON keys username and password
+      KmsKeyId: !GetAtt SecretsKey.Arn
+
+  FreeeSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub ${AWS::StackName}/freee
+      Description: Enter by hand when freee is used - JSON key client_secret
+      KmsKeyId: !GetAtt SecretsKey.Arn
+
+Outputs:
+  DbHost:
+    Description: DB の host 名（移行用の image を実行する時に、接続先の確認に使う）
+    Value: !GetAtt Db.Endpoint.Address
+    Export:
+      Name: !Sub ${AWS::StackName}-DbHost
+  DbPort:
+    Description: DB の port
+    Value: !FindInMap [Database, Fixed, Port]
+    Export:
+      Name: !Sub ${AWS::StackName}-DbPort
+  DbSchemaName:
+    Description: DB の schema の名前
+    Value: !FindInMap [Database, Fixed, SchemaName]
+    Export:
+      Name: !Sub ${AWS::StackName}-DbSchemaName
+  DbInstanceIdentifier:
+    Description: DB instance の名前
+    Value: !Ref Db
+    Export:
+      Name: !Sub ${AWS::StackName}-DbInstanceIdentifier
+  DbParameterGroupName:
+    Description: DB を戻す時に必ず指定する parameter group
+    Value: !Ref DbParameterGroup
+  DbSubnetGroupName:
+    Description: DB を戻す時に指定する subnet group
+    Value: !Ref DbSubnetGroup
+  DbSecurityGroupId:
+    Description: DB を戻す時に指定する security group
+    Value: !GetAtt DbSecurityGroup.GroupId
+    Export:
+      Name: !Sub ${AWS::StackName}-DbSecurityGroupId
+  DbMasterSecretArn:
+    Description: DB の管理者（master）の secret。schema と利用者を作る時だけ使う
+    Value: !GetAtt Db.MasterUserSecret.SecretArn
+  VpcId:
+    Description: この stack を置いた VPC
+    Value: !Ref VpcId
+    Export:
+      Name: !Sub ${AWS::StackName}-VpcId
+  AppSubnetA:
+    Description: app を動かす subnet（30-app が別の subnet を選べないよう、名前に ID を含める）
+    Value: !Ref AppSubnetA
+    Export:
+      Name: !Sub ${AWS::StackName}-app-subnet-${AppSubnetA}
+  AppSubnetB:
+    Description: app を動かす subnet（同じ）
+    Value: !Ref AppSubnetB
+    Export:
+      Name: !Sub ${AWS::StackName}-app-subnet-${AppSubnetB}
+  FileSystemId:
+    Description: file を置く EFS
+    Value: !Ref FileSystem
+    Export:
+      Name: !Sub ${AWS::StackName}-FileSystemId
+  FileSystemSecurityGroupId:
+    Description: EFS の security group
+    Value: !GetAtt FileSystemSecurityGroup.GroupId
+    Export:
+      Name: !Sub ${AWS::StackName}-FileSystemSecurityGroupId
+  UploadsAccessPointId:
+    Description: app が file を読み書きする access point
+    Value: !Ref UploadsAccessPoint
+    Export:
+      Name: !Sub ${AWS::StackName}-UploadsAccessPointId
+  PrivacyTrustAccessPointId:
+    Description: app が信頼文書を読む access point
+    Value: !Ref PrivacyTrustAccessPoint
+    Export:
+      Name: !Sub ${AWS::StackName}-PrivacyTrustAccessPointId
+  PrivacyTrustWriterAccessPointId:
+    Condition: HasTrustDocumentWriter
+    Description: 信頼文書を書く担当者が mount する access point
+    Value: !Ref PrivacyTrustWriterAccessPoint
+  BackupVaultName:
+    Description: file の backup の vault
+    Value: !Ref BackupVault
+    Export:
+      Name: !Sub ${AWS::StackName}-BackupVaultName
+  AppLogGroupName:
+    Description: app と ClamAV の log
+    Value: !Ref AppLogGroup
+    Export:
+      Name: !Sub ${AWS::StackName}-AppLogGroupName
+  AppLogGroupArn:
+    Value: !GetAtt AppLogGroup.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-AppLogGroupArn
+  MigratorLogGroupName:
+    Description: 移行用の task の log
+    Value: !Ref MigratorLogGroup
+    Export:
+      Name: !Sub ${AWS::StackName}-MigratorLogGroupName
+  MigratorLogGroupArn:
+    Value: !GetAtt MigratorLogGroup.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-MigratorLogGroupArn
+  WafLogGroupName:
+    Description: WAF の log
+    Value: !Ref WafLogGroup
+    Export:
+      Name: !Sub ${AWS::StackName}-WafLogGroupName
+  AppTaskRoleArn:
+    Description: app の task role
+    Value: !GetAtt AppTaskRole.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-AppTaskRoleArn
+  SecretsKeyArn:
+    Description: 秘密の値を暗号化する鍵
+    Value: !GetAtt SecretsKey.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-SecretsKeyArn
+  BatchTokenSecretArn:
+    Value: !Ref BatchTokenSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-BatchTokenSecretArn
+  SessionHashKeySecretArn:
+    Value: !Ref SessionHashKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-SessionHashKeySecretArn
+  MfaEncryptionKeySecretArn:
+    Value: !Ref MfaEncryptionKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-MfaEncryptionKeySecretArn
+  PwaContextSecretArn:
+    Value: !Ref PwaContextSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-PwaContextSecretArn
+  BpBankAccountKeySecretArn:
+    Value: !Ref BpBankAccountKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-BpBankAccountKeySecretArn
+  CertificationNumberKeySecretArn:
+    Value: !Ref CertificationNumberKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-CertificationNumberKeySecretArn
+  ComplianceCredentialKeySecretArn:
+    Value: !Ref ComplianceCredentialKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-ComplianceCredentialKeySecretArn
+  ComplianceFingerprintKeySecretArn:
+    Value: !Ref ComplianceFingerprintKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-ComplianceFingerprintKeySecretArn
+  MetricsScraperPasswordSecretArn:
+    Value: !Ref MetricsScraperPasswordSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-MetricsScraperPasswordSecretArn
+  FreeeTokenKeySecretArn:
+    Value: !Ref FreeeTokenKeySecret
+    Export:
+      Name: !Sub ${AWS::StackName}-FreeeTokenKeySecretArn
+  AppDatabaseSecretArn:
+    Value: !Ref AppDatabaseSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-AppDatabaseSecretArn
+  AppDatabaseUrlSecretArn:
+    Value: !Ref AppDatabaseUrlSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-AppDatabaseUrlSecretArn
+  MigratorDatabaseSecretArn:
+    Value: !Ref MigratorDatabaseSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-MigratorDatabaseSecretArn
+  InitialAdminSecretArn:
+    Value: !Ref InitialAdminSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-InitialAdminSecretArn
+  OidcSecretArn:
+    Description: OIDC の client id と client secret を入れる secret
+    Value: !Ref OidcSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-OidcSecretArn
+  SmtpSecretArn:
+    Description: mail の server の利用者と password を入れる secret
+    Value: !Ref SmtpSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-SmtpSecretArn
+  FreeeSecretArn:
+    Description: freee の client secret を入れる secret
+    Value: !Ref FreeeSecret
+    Export:
+      Name: !Sub ${AWS::StackName}-FreeeSecretArn

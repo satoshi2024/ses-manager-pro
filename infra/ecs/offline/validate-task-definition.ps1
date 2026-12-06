@@ -626,7 +626,12 @@ $secretLike = @($envNames | Where-Object {
     ($u -match '(_SECRET|_PASSWORD|_KEY|_KEYS|_PEPPER)$' -or $u -match '_KEYS_' -or $u -match '^MFA_KEYRING_') -and @($secretLikeAllowed | Where-Object { $u -match $_ }).Count -eq 0
   })
 if ($secretLike.Count -gt 0) { Fail ('names that look like secrets must come from the secret store, not environment: ' + ($secretLike -join ',')) }
-Ok 'no secrets in environment[] (Secrets Manager/SSM placeholders only)'
+# The template keeps every secret in Secrets Manager (a JSON key of a secret), so that one kind of permission and one place cover them all.
+if ($Mode -eq 'Template') {
+  $otherStore = @($c.secrets | Where-Object { [string]$_.valueFrom -cnotmatch '\Aarn:aws:secretsmanager:[a-z0-9-]+:[A-Za-z0-9_]+:secret:[A-Za-z0-9/_+=.@-]+:[A-Za-z0-9_]+::\z' } | ForEach-Object { [string]$_.name })
+  if ($otherStore.Count -gt 0) { Fail ('template secrets must be references to a JSON key of a Secrets Manager secret (arn:aws:secretsmanager:...:secret:<name>:<json key>::): ' + ($otherStore -join ',')) }
+}
+Ok 'no secrets in environment[] (secret store references only)'
 
 # ENT-AUTH-F1 (deploy-runbook 1.0 row 43): the login mode. LOGIN_MODE is given once in environment as exactly OIDC or LOCAL
 # (case-sensitive, no space; the app compares the raw value). The app derives OIDC_ENABLED and LOCAL_LOGIN_ENABLED from it and
