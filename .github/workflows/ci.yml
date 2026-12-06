@@ -391,8 +391,8 @@ jobs:
         run: cfn-lint --version
 
       # 誤り（E）だけでなく警告（W）も失敗にする（informational は最も厳しい指定。情報の規則 I は、-c I で含めない限り動かない）。
-      # 外す規則は template の Metadata には書かず、下に 1 行に 1 つ、すぐ上の行に理由の comment を付けて「options+=(-i W0000)」の形で
-      # 足す。今は無い。
+      # 外す規則は、template の Metadata（cfn-lint の ignore_checks。E8005・E8006 と、resource 単位の W1030）にだけ、理由の
+      # comment を付けて書く。外す番号と場所は CloudFormationLintWorkflowTest が固定する。ここの引数では外さない。
       - name: Lint the templates
         run: |
           options=(--regions ap-northeast-1 --non-zero-exit-code informational)

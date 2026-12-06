@@ -815,6 +815,9 @@ Conditions:
   UsePartner: !Or
     - !Condition UsePartnerInbound
     - !Condition UsePartnerOutbound
+  HasPartnerCidr: !And
+    - !Condition UsePartnerInbound
+    - !Not [!Equals [!Ref PartnerCidr, '']]
   UsePartnerCidr2: !And
     - !Condition UsePartnerInbound
     - !Not [!Equals [!Ref PartnerCidr2, '']]
@@ -2864,7 +2867,8 @@ Resources:
       Scope: REGIONAL
       IPAddressVersion: IPV4
       Addresses:
-        - !Ref PartnerCidr
+        # PartnerCidr が空なら Rules が作成を拒む。条件でも空を渡さない形にする（検査の道具は resource の Condition を見ない）
+        - !If [HasPartnerCidr, !Ref PartnerCidr, !Ref AWS::NoValue]
         - !If [UsePartnerCidr2, !Ref PartnerCidr2, !Ref AWS::NoValue]
         - !If [UsePartnerCidr3, !Ref PartnerCidr3, !Ref AWS::NoValue]
 

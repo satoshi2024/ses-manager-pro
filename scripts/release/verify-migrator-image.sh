@@ -245,8 +245,14 @@ start_mysql ses-db
 start_mysql ses-journal
 wait_mysql ses-db
 wait_mysql ses-journal
+# RDS と同じく、master の名前の利用者は 1 つの接続元だけにする。image の root@localhost は、master（root@%）と同じ名前の
+# 別の利用者として「DB 全体を管理できる利用者」に数えられる（この script の接続は TCP なので root@% を使う）
 sql ses-db << SQL
 SET GLOBAL time_zone = 'Asia/Tokyo';
+DROP USER IF EXISTS 'root'@'localhost';
+SQL
+sql ses-journal << SQL
+DROP USER IF EXISTS 'root'@'localhost';
 SQL
 
 # schema と利用者を作る（master）。何度実行しても同じ。password の平文を binlog に残さない
