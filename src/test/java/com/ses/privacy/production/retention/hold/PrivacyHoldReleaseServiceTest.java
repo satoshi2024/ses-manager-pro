@@ -929,6 +929,22 @@ class PrivacyHoldReleaseServiceTest {
 
     // --- helpers ---
 
+    /** ENT-AUTH-F1 裁定9: 冷却の間の管理者は解除を求められず、Journal にも projection にも書かない。 */
+    @Test
+    void 冷却の間の管理者は解除を求められずJournalに書かない() {
+        PrivacyHoldStartResult started = startSubject("ENGINEER:7099");
+        com.ses.service.security.SensitiveActorPolicy cooling = mock(com.ses.service.security.SensitiveActorPolicy.class);
+        doThrow(com.ses.common.exception.BusinessException.of(403, "error.sensitiveActor.cooling")).when(cooling)
+                .requireSettled(any(), any(Long[].class));
+        release.setSensitiveActorPolicy(cooling);
+
+        assertBusiness(() -> release.release(started.holdId(), request(started.holdId(), newCommandId(), REASON)), 403,
+                "error.sensitiveActor.cooling");
+        assertThat(fixture.journal.eventCount(TENANT, "ENGINEER:7099")).isEqualTo(1);
+        assertThat(fixture.store.hold(TENANT, started.holdId()).orElseThrow().status()).isEqualTo("ACTIVE");
+        org.mockito.Mockito.verify(cooling).requireSettled(any(), any(Long[].class));
+    }
+
     private PrivacyHoldStartResult startSubject(String subjectRef) {
         return startSubject(subjectRef, "ACCEPT_RISK");
     }

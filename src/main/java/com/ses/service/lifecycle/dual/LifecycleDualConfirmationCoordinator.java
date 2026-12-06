@@ -193,6 +193,14 @@ public class LifecycleDualConfirmationCoordinator {
     private final DocumentMapper documentMapper;
     private final RetryPause retryPause;
 
+    /** 二人の確認の冷却（ENT-AUTH-F1 裁定9）。単体の生成（試験等）では未配線で、判定しない。 */
+    private com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSensitiveActorPolicy(com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy) {
+        this.sensitiveActorPolicy = sensitiveActorPolicy;
+    }
+
     @Autowired
     public LifecycleDualConfirmationCoordinator(ObjectProvider<FeatureSwitches> featureSwitches,
                                                 SysUserMapper sysUserMapper,
@@ -409,6 +417,8 @@ public class LifecycleDualConfirmationCoordinator {
                                 DualConfirmationDenyReason.NOT_FOUND_OR_FOREIGN));
                 deny.resolved(context, discoveredGeneration(actor.tenantId(), context), null);
                 preAuthorizeSubmitter(actor, channel, context);
+                // 冷却の間の利用者は提出できない（ENT-AUTH-F1 裁定9）
+                requireSettled(actor.userId());
                 requireDualTask(context);
                 requireVisibleToSubmitter(actor, documentId, context.engineerId());
                 EligibleVersion version = requireEligibleAtDiscovery(actor.tenantId(), documentId, documentVersionId,
@@ -462,6 +472,10 @@ public class LifecycleDualConfirmationCoordinator {
                 TaskContext context = dependencies.context();
                 deny.resolved(context, discoveredGeneration(actor.tenantId(), context), submissionId);
                 preAuthorizeConfirmer(actor, dependencies);
+                if (decision == Decision.CONFIRM) {
+                    // 確認する人と提出者のどちらかが冷却の間なら確認しない（差戻しは状態を減らす操作で止めない。ENT-AUTH-F1 裁定9）
+                    requireSettled(actor.userId(), dependencies.submitterUserId());
+                }
                 EligibleVersion version = eligibleOrNull(actor.tenantId(), dependencies);
                 if (version != null) {
                     requireStorageMatches(version);
@@ -531,6 +545,12 @@ public class LifecycleDualConfirmationCoordinator {
     }
 
     /** 確認者の前検査（roleと自己確認。残りの述語はattemptがlock下で判定する）。 */
+    private void requireSettled(Long actor, Long... others) {
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(actor, others);
+        }
+    }
+
     private void preAuthorizeConfirmer(ExplicitActor actor, ConfirmDependencies dependencies) {
         if (!isConfirmerRole(actor)) {
             throw DualConfirmationRejection.of(403, "error.lifecycle.confirmerRoleDenied",

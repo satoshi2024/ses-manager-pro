@@ -666,6 +666,30 @@ class PrivacyExportPackageServiceTest {
                 com.ses.common.enums.FileKind.PRIVACY_EXPORT)).isNotNull();
     }
 
+    /** ENT-AUTH-F1 裁定9: 審査・承認する人・請求の作成者・草案の作成者の誰かが冷却の間なら、草案を見せず承認もしない。 */
+    @Test
+    void 冷却の間の管理者は草案の確認も承認もできず状態を変えない() {
+        long id = previewedRequest("T-COOLING");
+        PrivacyExportPackage pkg = onlyPackage(id);
+        actor.set(adminB());
+        com.ses.service.security.SensitiveActorPolicy cooling = mock(com.ses.service.security.SensitiveActorPolicy.class);
+        org.mockito.Mockito.doThrow(com.ses.common.exception.BusinessException.of(403, "error.sensitiveActor.cooling")).when(cooling)
+                .requireSettled(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(Long[].class));
+        service.setSensitiveActorPolicy(cooling);
+
+        for (org.assertj.core.api.ThrowableAssert.ThrowingCallable call : java.util.List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(
+                () -> service.reviewDraft(id, pkg.getId(), pkg.getContentSha256()), () -> service.approve(id, approval(5L, pkg)))) {
+            assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class, e -> {
+                assertThat(e.getCode()).isEqualTo(403);
+                assertThat(e.getMessageKey()).isEqualTo("error.sensitiveActor.cooling");
+            });
+        }
+        org.mockito.Mockito.verify(cooling).requireSettled(ADMIN_B, ADMIN_A);
+        org.mockito.Mockito.verify(cooling).requireSettled(ADMIN_B, ADMIN_A, pkg.getCreatedBy());
+        assertThat(requestMapper.selectById(id).getStatus()).isEqualTo("PREVIEWED");
+        assertThat(packageMapper.selectById(pkg.getId()).getStatus()).isEqualTo("DRAFT");
+    }
+
     @Test
     void 承認者は承認前に草案の内容を確認でき作成者とhash違いと承認後は確認できない() throws Exception {
         rules.set(new ThirdPartyRedactor.Rules(RULE, Set.of("t_engineer_skill.skill_note")));

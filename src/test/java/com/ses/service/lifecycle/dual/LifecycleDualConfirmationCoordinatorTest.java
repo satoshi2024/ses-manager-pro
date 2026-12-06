@@ -568,6 +568,27 @@ class LifecycleDualConfirmationCoordinatorTest {
         verify(attempts, never()).submit(any());
     }
 
+    /** ENT-AUTH-F1 裁定9: 冷却の間の提出者・確認者は提出も確認もできず試行しない。差戻し（状態を減らす操作）は止めない。 */
+    @Test
+    void 冷却の間の利用者は提出と確認ができず差戻しは止めない() {
+        com.ses.service.security.SensitiveActorPolicy cooling = mock(com.ses.service.security.SensitiveActorPolicy.class);
+        doThrow(com.ses.common.exception.BusinessException.of(403, "error.sensitiveActor.cooling")).when(cooling)
+                .requireSettled(any(), any(Long[].class));
+        coordinator.setSensitiveActorPolicy(cooling);
+
+        assertBusiness(assertThrows(BusinessException.class, () -> submit(DualConfirmationChannel.INTERNAL, submitBody())), 403,
+                "error.sensitiveActor.cooling");
+        verify(attempts, never()).submit(any());
+        assertBusiness(assertThrows(BusinessException.class, () -> decide(decisionBody("CONFIRM"))), 403,
+                "error.sensitiveActor.cooling");
+        verify(attempts, never()).confirm(any());
+        verify(cooling).requireSettled(eq(CONFIRMER), any(Long[].class));
+
+        when(attempts.confirm(any())).thenReturn(DualConfirmationResultDto.builder().build());
+        decide(decisionBody("REJECT"));
+        verify(attempts).confirm(any());
+    }
+
     @Test
     void 確認者のroleが管理者HR以外と提出者本人の確認は403() {
         principalIs(CONFIRMER, "マネージャー");
