@@ -403,6 +403,13 @@ class FileStorageServiceImplTest {
         org.mockito.Mockito.when(mapper.updateScanResult(org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(1);
+        // 再scan の公開と拒否は専用の更新（ENT-UI-A 4。公開済みの行を隔離へ戻さない・同時のウイルスの判定を上書きしない）
+        org.mockito.Mockito.when(mapper.publishAfterRescan(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyBoolean(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(1);
+        org.mockito.Mockito.when(mapper.updateRescanRejected(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(1);
         return mapper;
     }
 
