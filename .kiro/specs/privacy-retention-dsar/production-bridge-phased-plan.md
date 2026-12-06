@@ -53,7 +53,25 @@
 - **外部で実施**: W-6 の Journal/Witness インスタンス（DBA/SRE）、W-12 の実 GRANT（DBA）。本計画は設定契約と GRANT 設計案だけを書く。
 - **権限（W-5）**: `privacy.*` を `privacy-admin`（管理者専用 group）以外の全 group で deny、`privacy-admin` だけが許可。管理者 role の短絡許可を `privacy.*` に適用しない。group 未割当の legacy fallback は `privacy.*` を常に拒否する。多重防御として、privacy の判定では `*` を許可の候補に数えない。
 
-> **機能の開放（`.kiro/specs/feature-enablement-console/`、2026-11-23〜25）による prod の変更（FE-C01〜FE-E03）**: prod では NF07 の開閉と決定 ID・DSAR 期限値の設定を環境変数から system 内（画面「機能の開放」`/feature-enablement`、行為者は `privacy-admin` のみ）へ移した。`PRIVACY_RETENTION_ENABLED`・`PRIVACY_DSAR_ENABLED`・`PRIVACY_APPROVAL_*`（`PRIVACY_APPROVAL_EXPIRY_WARNING_DAYS` を含む）・`PRIVACY_DSAR_DUE_DAYS`・`PRIVACY_DSAR_PACKAGE_MAX_AGE` を prod の配備の設定に置くと起動しない（`FeatureEnablementProductionValidator`・`validate-task-definition.ps1`）。D-01・(D-06)・D-09 は署名の組 `NF07_DECISION_BINDING`、D-02・D-03・D-05 は副入口（`HOLD_START`・`REL`・`REG`）の署名として登録・二人確認する。`PrivacyProductionConfigurationValidator`・`PrivacyJournalStartupVerifier`・`PrivacyTrustStartupValidator` は prod の起動を止めず、開放単位（`NF07_RETENTION`・`NF07_DSAR`）や副入口だけを閉じる。配備の設定に残るのは Journal 接続（`PRIVACY_JOURNAL_*`）・trust 文書（`PRIVACY_TRUST_KMS_*`）・通知の運用値（`PRIVACY_DSAR_DEADLINE_WARNING_DAYS`）だけである。運用手順の正本は `.kiro/specs/production-launch/feature-switches.md` §4.7 と `deploy-runbook.md` §1.0・§1.7・§4.4〜§4.6（本計画の §5・§7 の環境変数名は dev・test の property の源と当時の設計記録として残す）。
+> **現在の扱い（2026-11-30。ENT-FE-C3・C3b・C4。利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。本書の D-01〜D-09・DG-07・G-*・P-* の「署名」と「開放手順」より優先する**:
+>
+> - NF07 の 2 つの機能（`NF07_RETENTION`・`NF07_DSAR`）は、個人情報の管理者（`privacy-admin`）1 名が、画面「機能の開放」で条件・設定の値・今の状態を確かめ、理由を書いて開く。**D-01〜D-09 の決定 ID・署名の組 `NF07_DECISION_BINDING`・署名の登録と二人の確認・`privacy.approval.*` は廃止した**（`PrivacyDecisionBinding`・`PrivacyApprovalSource` ほかを撤去。表は V211 で撤去）。prod の配備の設定に旧い変数（`PRIVACY_RETENTION_ENABLED`・`PRIVACY_DSAR_ENABLED`・`PRIVACY_APPROVAL_*`・`PRIVACY_DSAR_DUE_DAYS`・`PRIVACY_DSAR_PACKAGE_MAX_AGE`・`PRIVACY_DSAR_IDENTITY_RULE_REF`）を置くと起動しない。
+> - 下の表のとおりに読み替える。
+>
+> | 以前の項目 | 今の扱い |
+> |---|---|
+> | D-01（正式 Privacy Owner） | 廃止。企業の個人情報の責任者を決めることは企業の体制の事項（system は検査しない） |
+> | D-02・DG-07（保存期間・trigger・法的根拠） | 企業が決め、KMS で署名した envelope を保存期間の規則として登録・有効化する（副入口 `REG`。登録する人と有効にする人は別） |
+> | D-03（Trust Anchor・KMS・失効） | 技術の条件として残る（trust 文書。`deploy-runbook.md` §4.6）。D-03 owner は「鍵の管理者」と読む。署名の登録は廃止 |
+> | D-04（処分方式） | 保存期間の規則の中の値として企業が決める |
+> | D-05（hold の権限者・SoD・種類・解除の規則） | hold を使える人は `privacy.hold.manage` の権限で決まる。対象の種類は配備の設定 `privacy.hold.allowed-target-types`。解除の承認者規則のうち、開始者との分離は prod で常に求め（緩められない）、開始者が不明の時の扱いだけ `privacy.hold.release.unknown-starter` で企業が決める。D-05 owner の受理事項は「企業の個人情報の責任者が知っておく残余」（`deploy-runbook.md` §4.4 の末尾）と読む |
+> | D-06（DSAR SOP） | 画面の設定 `nf07.dsar.due-days`・`nf07.dsar.package-max-age`・`nf07.dsar.identity-rule-ref`（企業が決めて入れる。`PrivacyDsarRules`）。redaction の規則は未定義のまま（自動の出力は 0 件） |
+> | D-07（unquarantine） | B2 の着手の時に決める（変更なし） |
+> | D-08（外部 AI・電子契約 DPA） | NF08 の側の事項（**NF08 の承認・署名は廃止の対象ではない**） |
+> | D-09（本番 flag 開放） | 廃止。画面で開く操作に置き換わった |
+>
+> - **変えていないもの（1 つも緩めていない）**: 業務の中の二人の確認（hold 解除の発行者と承認者、保存期間の規則の登録者と有効化者、開示する資料の作成者と承認者）と CHECK、hold の gate が開閉と独立に効くこと、Journal の event の形と V1 の検証（`request_hash` は V2 を足し、V1 と混ぜて検証する）、`t_privacy_request.identity_rule_ref`・`due_date`・`scope_snapshot_hash`（key `d06.decision-id` を含む）、開示 JSON の `identityRuleRef`、`PRIVACY_EXPORT` の 5 つの登録と D10・孤児の清掃。
+> - 以下の本文は、計画と実装の記録として残す（当時の名前のまま）。手順の正本は `.kiro/specs/production-launch/feature-switches.md` §4.7、`deploy-runbook.md` §1.7・§4.4〜4.6。
 
 ---
 
@@ -764,7 +782,7 @@ A1J（Journal 本番 adapter・接続 holder・起動時検査・専用 Flyway j
 
 ---
 
-## 4. 署名前に実装してよいが開放は署名後の batch と、署名後に着手する batch
+## 4. 署名前に実装してよいが開放は署名後の batch と、署名後に着手する batch（「署名」の条件は廃止。§0 の「現在の扱い」）
 
 | batch | 内容 | ファイル集合（見込み） | DDL 草案 | 依存 | 対象限定テスト | 完了条件 / Demo | 規模 |
 |---|---|---|---|---|---|---|---|
@@ -872,6 +890,8 @@ CREATE TABLE t_disposition_item (
 
 ### 5.1 flag
 
+> 「D-xx の決定ID」の欄は廃止した（§0 の「現在の扱い」）。prod の開閉は画面「機能の開放」、条件は `feature-switches.md` §4.7.2。下表の環境変数は dev・test（property の源）だけで使う。
+
 | key（環境変数） | 既定 | OFF のとき | ON にしたとき追加で要るもの（prod の起動時検査） |
 |---|---|---|---|
 | `privacy.retention.enabled`（`PRIVACY_RETENTION_ENABLED`） | false | `NF07_RETENTION` に登録した `/api/privacy/policies`・`/api/privacy/catalog`・`/api/privacy/holds`・`/privacy/holds` が 404（`FeatureSwitchFilter`・`PrivacyAccessGuard`）。未登録の `/api/privacy/<x>` は handler が無く guard を通らないため、privacy-admin 以外の管理者は 403、privacy-admin は Spring の 404（W3-14b で訂正）。policy source は読まずに `POLICY_UNKNOWN`/`SOURCE_DISABLED`。`PrivacyHoldGate` の判定は flag に依存しない（掛けた hold は OFF でも守る。§3.4.4） | D-01・D-09 の決定ID、`privacy-admin` group が存在し有効な管理者が2名以上所属、hold を使うなら journal 設定 |
@@ -888,6 +908,8 @@ CREATE TABLE t_disposition_item (
 - 運用手順は `.kiro/specs/production-launch/feature-switches.md` 4.7。最初の privacy-admin の割当は既存の privacy-admin がいないため、対象者以外の有効な管理者全員へ通知する（review P3-4）。break-glass username への `privacy-admin` 割当は 400（review P3-11）。
 
 ### 5.2 UNKNOWN の理由コード（capability 単位の拒否）
+
+> 「必要な決定・設定」の D-xx は廃止した（§0 の「現在の扱い」）。今の必要なものは、hold 開始: journal・`privacy.hold.allowed-target-types`・`privacy.clock.max-skew`、hold 解除・規則の登録: trust 文書と prod の verifier、DSAR の本人確認以降: 画面の設定 `nf07.dsar.identity-rule-ref`、草案 package: `nf07.dsar.package-max-age`。`privacy.approval.*` は無い。
 
 | capability | 必要な決定・設定 | 欠けたときの結果 |
 |---|---|---|
@@ -1055,7 +1077,7 @@ deny は所属 group 全体で優先されるため、`role-admin`（`privacy.*`
 
 ---
 
-## 7. 署名項目ごとの開放手順
+## 7. 署名項目ごとの開放手順（**廃止**。§0 の「現在の扱い」。以下は当時の記録）
 
 署名が届いた後に人（運用者）が行う。AI・実装者は値を設定しない。**prod では `feature-enablement-console`（FE-C01〜FE-E03）により、下表の `PRIVACY_APPROVAL_*`・`PRIVACY_RETENTION_ENABLED`・`PRIVACY_DSAR_ENABLED`・`privacy.dsar.due-days`・`package-max-age` は配備の環境変数ではなく画面 `/feature-enablement` の署名の組 `NF07_DECISION_BINDING`・個別の署名・開放申請と別の `privacy-admin` の承認で反映する（再起動は Journal 接続や trust 文書の path を配備設定に初めて足す時だけ。正本は `.kiro/specs/production-launch/feature-switches.md` §4.7）。下表の環境変数名は dev・test の property の源と W3-14 当時の対応を示す。**
 
@@ -1142,7 +1164,7 @@ NF07 の policy 値が確定した後の手順:
 | R-15 | 帰属できない行（未変換の取込、integration hub の payload、snapshot、参照元が物理削除された実体）にある held subject のデータは SUBJECT hold で守られない | hold 開始画面で該当 element と件数を示し、必要なら DATA_ELEMENT hold を足す。残余は D-05 owner が受理する（§7）。F2 の inventory で帰属を増やす |
 | R-16 | Journal の不達が続くと、hold を使った tenant の帰属可能な削除が止まり続け、期限超過の保持になる | 経路ごとの skip 件数と `UNAVAILABLE` の継続時間を監視し、閾値（SRE が決める）を超えたら通報する。reconciler が pending と projection 欠落を自動で解消する |
 | R-17 | batch の途中で開始された hold がその回に反映されない | 窓は最大1回分の実行時間（既知の残余として受け入れ、hold 開始画面に表示）。手動の文書処分は同一 tx で照会するので窓が無い |
-| R-18 | 機能の開放の署名者の氏名と署名の文書（`FEATURE_SIGN_OFF_SIGNER_NAME`・`FEATURE_SIGN_OFF_DOCUMENT`。V203、`NOT_ATTRIBUTABLE`）は、署名者が SUBJECT hold の本人でも SUBJECT hold で守られない（`signer_name` は自由記述で `sys_user`・要員と結ばず、F2 provider で本人を導出できない）。守るには DATA_ELEMENT hold を掛け、その間は署名の消去（RB §4.4 の D17）が止まり、孤児の清掃は D10 で署名の文書の保存名を守る（feature-enablement 実装 review rb-fe-a1 P2-1・P3-12） | SUBJECT hold の開始のたびにこの2件の element を選ぶ（DATA_ELEMENT_HOLD か ACCEPT_RISK）。**残余の受理は D-05 owner の署名項目、分類（`NOT_ATTRIBUTABLE`）は Plan Review で Privacy が確認する項目として扱う（未取得）**。`SubjectAttribution` の分類の変更は migration と Plan Review でだけ行う |
+| R-18 | **解消（ENT-FE-C4）**。機能の開放の署名者の氏名と署名の文書（`FEATURE_SIGN_OFF_SIGNER_NAME`・`FEATURE_SIGN_OFF_DOCUMENT`）は、表・文書・catalog の行ごと撤去した（V211）。その element の保全（hold）が有効な tenant、または保全の記録の書込みが途中の tenant では、catalog の行だけを残す（残っている間は、孤児の清掃が保存名を解決できずに止まり、実体を消さない）。新規導入では行が無い | — |
 
 ---
 

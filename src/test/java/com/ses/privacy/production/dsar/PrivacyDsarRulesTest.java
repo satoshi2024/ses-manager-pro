@@ -1,5 +1,6 @@
 package com.ses.privacy.production.dsar;
 
+import com.ses.common.util.VisibleText;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -67,15 +68,29 @@ class PrivacyDsarRulesTest {
         }
     }
 
-    /** 見た目に何も出ない文字は、理由の検査（FeatureEnablementText）と同じ集合で拒む（開示する資料に「見えない名称」を載せない）。 */
+    /** 見た目に何も出ない文字は、理由の検査と同じ集合（VisibleText）で拒む（開示する資料に「見えない名称」を載せない）。 */
     @Test
     void 手順書の名称は見えない文字を含めば拒む() {
-        for (String invisible : new String[]{"\u115F", "\u1160", "\u3164", "\uFFA0", "\u2800"}) {
-            assertThat(com.ses.featureenablement.service.FeatureEnablementText.isInvisible(invisible.codePointAt(0))).isTrue();
+        for (String invisible : new String[]{"\u115F", "\u1160", "\u3164", "\uFFA0", "\u2800", "\uD834\uDD59"}) {
+            assertThat(VisibleText.isInvisible(invisible.codePointAt(0))).isTrue();
             assertThat(PrivacyDsarRules.identityRule(invisible.repeat(4))).isNull();
             assertThat(PrivacyDsarRules.identityRule("手順書" + invisible + "第3版")).isNull();
         }
-        assertThat(com.ses.featureenablement.service.FeatureEnablementText.isInvisible('版')).isFalse();
+        assertThat(VisibleText.isInvisible('版')).isFalse();
+    }
+
+    /** ENT-FE-C4（c3b P3-6）: 異体字の選択等の結合文字は、見た目が同じで値の違う名称を作れるため使えない。 */
+    @Test
+    void 手順書の名称は異体字の選択と表示に出ない結合文字を含めば拒む() {
+        for (int mark : new int[]{0x034F, 0x17B4, 0x17B5, 0x180B, 0x180D, 0xFE00, 0xFE0E, 0xFE0F, 0xE0100, 0xE01EF}) {
+            assertThat(VisibleText.isDefaultIgnorableMark(mark)).as("U+%04X", mark).isTrue();
+            assertThat(PrivacyDsarRules.identityRule("手順書" + Character.toString(mark) + "第3版")).as("U+%04X", mark).isNull();
+        }
+        for (int usable : new int[]{0x0301, 0x3099, 0xFE20, '版'}) {
+            assertThat(VisibleText.isDefaultIgnorableMark(usable)).as("U+%04X", usable).isFalse();
+        }
+        assertThat(PrivacyDsarRules.identityRule("手順書\u2065第3版")).as("未割当て").isNull();
+        assertThat(PrivacyDsarRules.identityRule("手順書（\uFA10）第3版")).as("互換漢字は統合漢字になる").isEqualTo("手順書（\u585A）第3版");
     }
 
     /** 見た目が同じ名称を「変わった」と扱わない（NFC にそろえる。分解した濁点の入力・DB の値も同じ値になる）。 */

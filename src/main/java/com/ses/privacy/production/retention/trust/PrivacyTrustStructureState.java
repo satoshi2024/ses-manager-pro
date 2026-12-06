@@ -5,7 +5,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * NF07 の trust（D-03 = AWS KMS）の設定・文書の<b>構造的な不足</b>の状態（feature-enablement-console design §8.5 の 4。FE-C04）。
+ * NF07 の trust（AWS KMS）の設定・文書の<b>構造的な不足</b>の状態（feature-enablement-console design §8.5 の 4。FE-C04）。
  *
  * <p>KMS の trust を設定した prod の起動時に、{@link PrivacyTrustStartupValidator} が機能の開閉（flag）に関係なく検査して書く。
  * 不足は起動を止めず、副入口 REL（hold 解除）・REG（policy の登録と有効化）の条件にだけ使う（不足があれば両方とも 404 のまま）。

@@ -63,6 +63,6 @@ public class AdministratorRoleGrantNotifier {
         entry.setCreatedAt(now);
         auditLogService.recordDomainEventRequired(entry);
         notifier.notifyAdministrators("adminGranted", new Object[]{grantedUserId},
-                "FEATURE_ENABLEMENT:ADMIN_GRANTED:" + grantedUserId + ":" + now, null);
+                "FEATURE_ENABLEMENT:ADMIN_GRANTED:" + grantedUserId + ":" + now);
     }
 }

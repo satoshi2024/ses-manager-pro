@@ -32,6 +32,12 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     private static final Set<String> ADMIN_ONLY_ACTIONS =
             Set.of("permission.manage", "audit.security.view", "file.scan.retry", "mfa.reset",
                     "user.*", "identity-provider.*", "system-config.*");
+    /**
+     * group の許可の行として、管理者専用の権限を与えるもの（{@link #isAdminOnlyAction} の action のほか）。全体の baseline と、
+     * 管理者専用の action を含む resource wildcard、管理者の role を action と併せて要する取込センター。
+     */
+    private static final Set<String> ADMINISTRATOR_GRANTS =
+            Set.of("*", "permission.*", "mfa.*", "import.*", "import.metadata.*", "import.metadata.manage");
     /** NF07 privacy action の接頭辞と resource wildcard（V191 の privacy-admin だけが許可で持つ）。 */
     private static final String PRIVACY_PREFIX = "privacy.";
     private static final String PRIVACY_WILDCARD = "privacy.*";
@@ -222,13 +228,35 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         return actionKey.startsWith(PRIVACY_PREFIX);
     }
 
-    private boolean isAdminOnlyAction(String actionKey) {
+    /**
+     * group の許可の行（{@code deny_flag = 0}）が、管理者専用の権限を与えるか。割当ての画面が、role が管理者でない利用者へこの行を持つ
+     * group を割り当てないために使う（group の key ではなく行で判定する）。正は {@link #isAdminOnlyAction}。
+     *
+     * <p>{@code work-calendar.*} は HR の参照のための resource の行（V210）なので除く（登録・変更は action の側で管理者以外を拒む）。
+     * DB の照合は大文字小文字を区別しないため、同じく区別しない。</p>
+     */
+    public static boolean isAdministratorGrant(String actionKey) {
+        if (!StringUtils.hasText(actionKey)) {
+            return false;
+        }
+        String key = actionKey.trim().toLowerCase(java.util.Locale.ROOT);
+        return ADMINISTRATOR_GRANTS.contains(key) || isPrivacyAction(key)
+                || (isAdminOnlyAction(key) && !"work-calendar.*".equals(key));
+    }
+
+    private static boolean isAdminOnlyAction(String actionKey) {
         return ADMIN_ONLY_ACTIONS.contains(actionKey)
                 || actionKey.startsWith("user.")
                 || actionKey.startsWith("identity-provider.")
                 || actionKey.startsWith("system-config.")
                 // 機能の開放は管理者だけ（FE-RQ-012。group の無い利用者の legacyRoleAllows でも管理者以外を拒否する）
-                || actionKey.startsWith("feature-enablement.");
+                || actionKey.startsWith("feature-enablement.")
+                // 全ての組織への法人の割当て（候補・件数の確認を含む）は管理者だけ
+                || actionKey.startsWith("organization.legal-entity.")
+                // 隔離中のファイル（V210）は管理者だけ
+                || actionKey.startsWith("file-quarantine.")
+                // 休日の設定（V210）の登録・変更は管理者だけ。参照（view）だけを HR の group（work-calendar.*）と menu に任せる
+                || (actionKey.startsWith("work-calendar.") && !"work-calendar.view".equals(actionKey));
     }
 
     private boolean matches(Set<Long> enabledGroupIds, Set<String> candidates, int denyFlag) {

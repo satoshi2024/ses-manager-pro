@@ -78,7 +78,6 @@ class FileScopeValidationServiceTest {
     @Mock private DocumentLinkMapper documentLinkMapper;
     @Mock private Clock clock;
     @Mock private com.ses.mapper.privacy.PrivacyExportPackageMapper privacyExportPackageMapper;
-    @Mock private com.ses.mapper.FeatureSignOffMapper featureSignOffMapper;
 
     private FileScopeValidationService service;
 
@@ -108,9 +107,6 @@ class FileScopeValidationServiceTest {
         lenient().when(privacyExportPackageMapper.countByStoredNames(any(), any(), any())).thenReturn(0L);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "privacyExportPackageMapper",
                 privacyExportPackageMapper);
-        // FE-A02: 機能の開放の署名の文書の照合（無ければ全て拒否する fail-closed。mock は署名でない＝0件を返す）
-        lenient().when(featureSignOffMapper.countByStoredNames(any(), any())).thenReturn(0L);
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "featureSignOffMapper", featureSignOffMapper);
     }
 
     // ---------------------------------------------------------------- NF07-A2b: 汎用 file 経路の遮断（§3.5.2 P2-5）
@@ -134,31 +130,18 @@ class FileScopeValidationServiceTest {
         verify(engineerMapper, never()).selectOne(any());
     }
 
+    /**
+     * ENT-FE-C4: 署名の基盤を撤去した後に、署名の文書の実体と metadata（{@code file_kind='FEATURE_SIGN_OFF'}）だけが残る DB では、どの業務の
+     * 表にも無い保存名として、管理者を含む全ての role で取得を拒む（例外で止まらない）。
+     */
     @Test
-    void 機能の開放の署名の文書は全roleで汎用の取得と再scanを拒否し業務表を見ない() {
-        when(featureSignOffMapper.countByStoredNames("signoff.pdf", "signoff.pdf")).thenReturn(1L);
-        when(featureSignOffMapper.countByStoredNames("SIGNOFF.PDF. ", "signoff.pdf")).thenReturn(1L);
+    void 撤去した署名の文書の保存名はどの業務の表にも無いので全roleで取得を拒む() {
         for (String role : List.of("営業", "要員", "HR", "マネージャー", "管理者")) {
             loginAs(role);
             BusinessException download = assertThrows(BusinessException.class,
-                    () -> service.assertDownloadAllowed("signoff.pdf"), role);
+                    () -> service.assertDownloadAllowed("featuresignoff0000000000000000000.pdf"), role);
             assertEquals(403, download.getCode(), role);
-            assertEquals("error.forbidden", download.getMessageKey(), role);
-            BusinessException rescan = assertThrows(BusinessException.class,
-                    () -> service.assertRescanAllowed("signoff.pdf"), role);
-            assertEquals(403, rescan.getCode(), role);
-            // 大文字・末尾の . と空白の違いも正規化した名前で照合する
-            assertEquals(403, assertThrows(BusinessException.class,
-                    () -> service.assertDownloadAllowed("SIGNOFF.PDF. "), role).getCode(), role);
         }
-        verify(resumeIngestionMapper, never()).selectByStoredFileNameForTenant(any(), any());
-        verify(engineerMapper, never()).selectOne(any());
-
-        // 照会に失敗した・mapper が無い場合も拒否する（fail-closed）
-        when(featureSignOffMapper.countByStoredNames(any(), any())).thenThrow(new IllegalStateException("db"));
-        assertEquals(403, assertThrows(BusinessException.class, () -> service.assertRescanAllowed("other.pdf")).getCode());
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "featureSignOffMapper", null);
-        assertEquals(403, assertThrows(BusinessException.class, () -> service.assertRescanAllowed("other.pdf")).getCode());
     }
 
     @Test

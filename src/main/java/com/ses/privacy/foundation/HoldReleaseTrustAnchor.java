@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.util.Set;
 
 /**
- * hold 解除 authority の trust anchor（NF07-REL。D-03 の署名鍵と D-05 の権限者名簿から登録する）。
+ * hold 解除 authority の trust anchor（NF07-REL。鍵の管理者が、AWS KMS の鍵と解除の権限者の名簿から作る trust 文書で登録する）。
  *
  * <p>{@code principalRef} は authority の主体で、要求者・発行者・承認者・hold の開始者の分離（SoD）の比較に使う。形は
  * {@link #PRINCIPAL}（{@code sys_user:<sys_user.id>}、先頭の 0・大文字・他の名前空間は不可）に限り、合わなければ登録を拒否する

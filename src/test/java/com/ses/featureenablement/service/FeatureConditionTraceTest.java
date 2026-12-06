@@ -50,11 +50,11 @@ class FeatureConditionTraceTest {
         FeatureEvaluation evaluation = new FeatureEvaluation(Feature.NF06, FeatureEvaluationContext.Purpose.OPEN, List.of(
                 FeatureConditionCheck.satisfied("master.allowed", FeatureConditionCheck.Category.MASTER, null),
                 new FeatureConditionCheck("importCenter.permission.otherGroupAllowed[count=2]",
-                        FeatureConditionCheck.Category.AUTO, null, FeatureConditionCheck.Status.UNSATISFIED, false, null,
+                        FeatureConditionCheck.Category.AUTO, null, FeatureConditionCheck.Status.UNSATISFIED, null,
                         List.of("importCenter.permission.otherGroupAllowed[count=2]")),
                 FeatureConditionCheck.unverifiable("importCenter.legalEntity.unverifiable",
                         FeatureConditionCheck.Category.AUTO),
-                FeatureConditionCheck.unsatisfied("scheduling.disabled", FeatureConditionCheck.Category.ADVISORY, false)),
+                FeatureConditionCheck.unsatisfied("scheduling.disabled", FeatureConditionCheck.Category.ADVISORY)),
                 Instant.EPOCH);
 
         assertThat(FeatureConditionTrace.record("preview", Feature.NF06, "CONDITIONS_UNSATISFIED", evaluation))

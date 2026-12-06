@@ -2151,6 +2151,9 @@ class SecondFactorLoginProductionIntegrationTest {
     void 通知を書けない時はsavepointへ戻し操作は成立する() throws Exception {
         MockHttpSession admin = bootstrapAdministrator();
         defaultGroups();
+        // 管理者の変更の後の評価・通知（taskExecutor の thread）が spy を呼んでいる間に stub すると、stub をその thread に取られる
+        // （main の AdministratorChangeReevaluator との合流。ENT-AUTH-E5）。終わるのを待ってから stub する
+        awaitNotifications();
         doThrow(new IllegalStateException("outbox を書けない")).when(notificationOutboxService).enqueue(any());
         MockHttpServletResponse created = response(json(post("/api/users"), "{\"username\":\"" + CREATED
                 + "\",\"password\":\"Created-Admin-2026\",\"realName\":\"作成\",\"role\":\"管理者\"}"), admin);

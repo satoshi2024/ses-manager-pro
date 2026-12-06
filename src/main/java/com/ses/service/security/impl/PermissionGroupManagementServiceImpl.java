@@ -1,9 +1,16 @@
 package com.ses.service.security.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.common.exception.BusinessException;
+import com.ses.common.util.MessageUtils;
+import com.ses.common.util.PageUtils;
 import com.ses.common.util.SecurityUtils;
+import com.ses.config.AdministratorConditionCheck;
 import com.ses.config.OidcSecurityProperties;
+import com.ses.dto.user.PermissionAssignmentDto;
+import com.ses.dto.user.PrivacyAdministratorCountDto;
 import com.ses.entity.AuditLog;
 import com.ses.entity.PermissionGroup;
 import com.ses.entity.PermissionGroupAction;
@@ -15,12 +22,14 @@ import com.ses.mapper.PermissionGroupMapper;
 import com.ses.service.NotificationService;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
+import com.ses.privacy.production.PrivacyAdministratorCounter;
 import com.ses.service.security.AdministratorContinuityGuard;
 import com.ses.service.security.PermissionGroupManagementService;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.epoch.ActorEpochAnchors;
 import com.ses.service.security.epoch.AuthorizationEpochFence;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -28,8 +37,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -52,6 +64,8 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
     static final String PRIVACY_ADMIN_NOTIFICATION_TYPE = "PRIVACY_ADMIN_CHANGED";
     /** t_audit_log.before_state / after_state の列長（V136）。 */
     private static final int AUDIT_STATE_MAX_LENGTH = 255;
+    /** 割当の一覧の1頁の上限。 */
+    private static final long MAX_PAGE_SIZE = 100L;
 
     private final PermissionGroupMapper permissionGroupMapper;
     private final UserPermissionGroupMapper userPermissionGroupMapper;
@@ -100,13 +114,17 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
      */
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    public void replaceAssignments(Long userId, Set<Long> groupIds, Authentication authentication) {
+    public void replaceAssignments(Long userId, Set<Long> groupIds, Set<Long> expectedGroupIds,
+                                   Authentication authentication) {
         Long actorId = SecurityUtils.currentUserId();
         if (actorId == null || authentication == null || !authentication.isAuthenticated()) {
             throw BusinessException.of(403, "error.accessDenied");
         }
         if (actorId.equals(userId)) {
             throw BusinessException.of(403, "error.permission.selfChange");
+        }
+        if (containsNull(groupIds) || containsNull(expectedGroupIds)) {
+            throw BusinessException.of(400, "error.permission.invalidGroup");
         }
 
         // RB-ADMIN-GUARD: 本番では全管理者と対象利用者の行を（tenant, id）昇順でX lockしてから変更前の起動時条件を取る。
@@ -137,6 +155,10 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         // 既存の privacy-admin を書込み前に確定してから、同一transactionで監査・通知する（G-ID 署名までの暫定規則）。
         // 旧割当は対象利用者行のX lock保持下で読む（actor epochの増分判定にも使う）。
         Set<Long> beforeGroupIds = currentGroupIds(userId);
+        if (expectedGroupIds != null && !new TreeSet<>(expectedGroupIds).equals(new TreeSet<>(beforeGroupIds))) {
+            throw BusinessException.of(409, "error.permission.stale");
+        }
+        guardAdministratorGrants(target, requested, beforeGroupIds);
         Set<String> beforeKeys = groupKeysOf(beforeGroupIds);
         boolean privacyAdminChanged = beforeKeys.contains(PRIVACY_ADMIN_GROUP_KEY)
                 != requestedKeys.contains(PRIVACY_ADMIN_GROUP_KEY);
@@ -165,12 +187,79 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
             administratorContinuityGuard.verify(continuity);
         }
         persistentSessionService.revokeAllForUser(userId, "PERMISSION_CHANGED");
-        insertAudit(authentication.getName(), userId, now);
+        insertAudit(authentication.getName(), userId, beforeKeys, requestedKeys, now);
         if (privacyAdminChanged) {
             boolean granted = requestedKeys.contains(PRIVACY_ADMIN_GROUP_KEY);
             insertPrivacyAdminAudit(authentication.getName(), userId, beforeKeys, requestedKeys, now);
             notifyPrivacyAdmins(existingPrivacyAdmins, userId, granted, now);
         }
+    }
+
+    /** 編集の元の割当を照合しない置換（利用者の作成・role 変更に伴う既定の group への割当など）。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void replaceAssignments(Long userId, Set<Long> groupIds, Authentication authentication) {
+        replaceAssignments(userId, groupIds, null, authentication);
+    }
+
+    @Override
+    public IPage<PermissionAssignmentDto> pageAssignments(long current, long size, String keyword, String role) {
+        LambdaQueryWrapper<SysUser> query = new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getTenantId, tenantId())
+                .eq(StringUtils.hasText(role), SysUser::getRole, role);
+        if (StringUtils.hasText(keyword)) {
+            String value = keyword.trim();
+            query.and(w -> w.like(SysUser::getUsername, value).or().like(SysUser::getRealName, value));
+        }
+        query.orderByAsc(SysUser::getRole).orderByAsc(SysUser::getId);
+        Page<SysUser> users = sysUserMapper.selectPage(PageUtils.safePage(current, size, 20L, MAX_PAGE_SIZE), query);
+        Map<Long, List<Long>> assigned = new HashMap<>();
+        List<Long> userIds = users.getRecords().stream().map(SysUser::getId).toList();
+        if (!userIds.isEmpty()) {
+            userPermissionGroupMapper.selectList(new LambdaQueryWrapper<UserPermissionGroup>()
+                            .eq(UserPermissionGroup::getTenantId, tenantId())
+                            .in(UserPermissionGroup::getUserId, userIds)
+                            .orderByAsc(UserPermissionGroup::getId))
+                    .forEach(row -> assigned.computeIfAbsent(row.getUserId(), id -> new ArrayList<>())
+                            .add(row.getGroupId()));
+        }
+        Long actorId = SecurityUtils.currentUserId();
+        Page<PermissionAssignmentDto> result = new Page<>(users.getCurrent(), users.getSize(), users.getTotal());
+        result.setRecords(users.getRecords().stream().map(user -> {
+            PermissionAssignmentDto dto = new PermissionAssignmentDto();
+            dto.setUserId(user.getId());
+            dto.setUsername(user.getUsername());
+            dto.setRealName(user.getRealName());
+            dto.setRole(user.getRole());
+            dto.setStatus(user.getStatus());
+            dto.setGroupIds(assigned.getOrDefault(user.getId(), List.of()));
+            dto.setSelf(user.getId().equals(actorId));
+            return dto;
+        }).toList());
+        return result;
+    }
+
+    /** 数え方は本番の開放の条件と同じ部品に任せる。部品の無い環境（本番以外）では数えない。 */
+    @Override
+    public PrivacyAdministratorCountDto privacyAdministratorCount() {
+        PrivacyAdministratorCounter counter = privacyAdministratorCounterProvider == null ? null
+                : privacyAdministratorCounterProvider.getIfAvailable();
+        if (counter == null) {
+            return new PrivacyAdministratorCountDto(false, false, 0, 0, false, null);
+        }
+        AdministratorConditionCheck check = counter.currentPrivacyAdministrators();
+        return new PrivacyAdministratorCountDto(true, check.verifiable(), check.count(), check.required(),
+                check.verifiable() && check.satisfied(),
+                check.evaluated() ? null : PrivacyAdministratorCountDto.IDP_UNREGISTERED);
+    }
+
+    /** privacy-admin の人数を数える部品（本番だけ）。手動構築のテストと本番以外の環境では無い。 */
+    private ObjectProvider<PrivacyAdministratorCounter> privacyAdministratorCounterProvider;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPrivacyAdministratorCounterProvider(
+            ObjectProvider<PrivacyAdministratorCounter> privacyAdministratorCounterProvider) {
+        this.privacyAdministratorCounterProvider = privacyAdministratorCounterProvider;
     }
 
     /**
@@ -206,6 +295,32 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
                 .in(PermissionGroupAction::getActionKey, List.of(PRIVACY_WILDCARD, "*")));
         if (denying == null || denying > 0) {
             throw BusinessException.of(409, "error.permission.privacyGroupConflict");
+        }
+    }
+
+    /**
+     * role が管理者でない利用者へ、管理者専用の権限の行（許可の {@code '*'}・{@code user.*}・{@code permission.manage} など）を持つ group を
+     * 新しく割り当てない（400）。group の key ではなく行の action で判定するため、自分で作った group も対象になる。標準の group を外して
+     * {@code '*'} の group に替えると、標準の group の拒否の行（{@code contract.cost.view} など）も一緒に消えるため。
+     *
+     * <p>判定するのは今回足す group だけにする。既に誤って割り当てられた group を外す変更（片方ずつ外す変更を含む）は拒まない。</p>
+     */
+    private void guardAdministratorGrants(SysUser target, Set<Long> requested, Set<Long> before) {
+        if (ADMIN_ROLE.equals(target.getRole())) {
+            return;
+        }
+        Set<Long> added = new LinkedHashSet<>(requested);
+        added.removeAll(before);
+        if (added.isEmpty()) {
+            return;
+        }
+        boolean administrator = permissionGroupActionMapper.selectList(new LambdaQueryWrapper<PermissionGroupAction>()
+                        .eq(PermissionGroupAction::getTenantId, tenantId())
+                        .in(PermissionGroupAction::getGroupId, added)
+                        .eq(PermissionGroupAction::getDenyFlag, 0))
+                .stream().anyMatch(row -> AuthorizationServiceImpl.isAdministratorGrant(row.getActionKey()));
+        if (administrator) {
+            throw BusinessException.of(400, "error.permission.administratorOnlyActions");
         }
     }
 
@@ -246,7 +361,7 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
     }
 
     /**
-     * privacy-admin の割当・解除の required 監査。変更前後の group key を残す（既存の監査は group key を持たない）。
+     * privacy-admin の割当・解除の required 監査。変更前後の group key を残す（全ての変更に書く監査とは別の行）。
      * 書けなければ例外で割当ごと rollback する。本文に data subject の識別子は入れない。
      */
     private void insertPrivacyAdminAudit(String username, Long userId, Set<String> beforeKeys,
@@ -298,8 +413,10 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         if (recipients.isEmpty()) {
             return;
         }
-        String title = granted ? "プライバシー管理者の割当が追加されました" : "プライバシー管理者の割当が解除されました";
-        String message = "監査ログ（" + PRIVACY_ADMIN_AUDIT_CODE + "）で変更内容を確認してください";
+        // 題名は保存する時に決まる（受け手の言語は持たない）。本文は key で保存し、見る人の言語で出す（既存の通知と同じ作り方）。
+        String title = MessageUtils.getMessage(granted ? "notification.msg.PRIVACY_ADMIN_GRANTED_TITLE"
+                : "notification.msg.PRIVACY_ADMIN_REVOKED_TITLE");
+        String message = "[\"notification.msg.PRIVACY_ADMIN_CHANGED\"]";
         String change = granted ? "grant" : "revoke";
         for (Long recipient : recipients) {
             notificationService.publishToUser(recipient, PRIVACY_ADMIN_NOTIFICATION_TYPE, title, message,
@@ -333,7 +450,12 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         return group.getId();
     }
 
-    private void insertAudit(String username, Long userId, LocalDateTime now) {
+    private static boolean containsNull(Set<Long> ids) {
+        return ids != null && ids.stream().anyMatch(java.util.Objects::isNull);
+    }
+
+    private void insertAudit(String username, Long userId, Set<String> beforeKeys, Set<String> afterKeys,
+                             LocalDateTime now) {
         AuditLog entry = new AuditLog();
         entry.setUsername(username);
         entry.setMethod("SECURITY");
@@ -341,6 +463,10 @@ public class PermissionGroupManagementServiceImpl implements PermissionGroupMana
         entry.setStatus(200);
         entry.setApplicationCode("PERMISSION_GROUP_CHANGED");
         entry.setSuccessFlag(true);
+        entry.setReferenceType("SYS_USER");
+        entry.setReferenceId(userId);
+        entry.setBeforeState(auditState(beforeKeys));
+        entry.setAfterState(auditState(afterKeys));
         entry.setCreatedAt(now);
         if (auditLogMapper.insert(entry) != 1) {
             throw BusinessException.of("error.permission.auditFailed");

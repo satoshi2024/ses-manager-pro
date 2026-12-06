@@ -1,5 +1,7 @@
 # privacy-retention-dsar 設計（Discovery / Dry-run increment）
 
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+
 ## 2026-11-14 production bridge 段階計画の設計正本
 
 依頼者の決定 Q-1 / Q-7 / Q-8（2026-11-14）と B-NF07-1 / B-NF07-2（2026-11-13）に基づく production bridge（W-1〜W-12）の段階実施は、次の文書を正本とする。

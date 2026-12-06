@@ -298,7 +298,15 @@ public class SecurityConfig {
                     "/feature-enablement",
                     "/feature-enablement/**",
                     "/api/feature-enablement",
-                    "/api/feature-enablement/**"
+                    "/api/feature-enablement/**",
+                    // 隔離中のファイルの一覧と再検査は管理者だけ（共通の /api/files とは root を分ける）。
+                    "/file-quarantine",
+                    "/file-quarantine/**",
+                    "/api/file-quarantine",
+                    "/api/file-quarantine/**",
+                    // 全ての組織へ同じ法人を割り当てる操作は管理者だけ（組織の menu は営業・HR・マネージャーにも付与できる）。
+                    "/api/organizations/legal-entity",
+                    "/api/organizations/legal-entity/**"
                 ).hasRole("管理者")
                 .requestMatchers("/api/management-reports/schedules/*/enable",
                         "/api/management-reports/schedules/*/disable")
@@ -347,6 +355,17 @@ public class SecurityConfig {
                 // 本人申請 /my/leave は要員ロールの /my/** 規則が先に適用される。
                 .requestMatchers("/leave/**", "/api/leave/**")
                 .hasAnyRole("管理者", "HR", "マネージャー")
+                // 休日の設定（勤務の暦）。勤怠を締める HR には参照だけを開き、登録・変更は管理者だけにする
+                // （お問い合わせの期限・機能の開放の条件・全員の勤怠の計算に効くため）。
+                .requestMatchers(HttpMethod.GET, "/work-calendar", "/work-calendar/**",
+                        "/api/work-calendars", "/api/work-calendars/**")
+                .hasAnyRole("管理者", "HR")
+                .requestMatchers(HttpMethod.HEAD, "/work-calendar", "/work-calendar/**",
+                        "/api/work-calendars", "/api/work-calendars/**")
+                .hasAnyRole("管理者", "HR")
+                .requestMatchers("/work-calendar", "/work-calendar/**",
+                        "/api/work-calendars", "/api/work-calendars/**")
+                .hasRole("管理者")
                 // 要員本人のマイ勤怠は要員ロールのみ（本人の画面。管理側は勤怠グリッドで到達する）
                 .requestMatchers("/my/**", "/api/my/**").hasRole("要員")
                 // ===== HFP-01: freee給与連携の静的境界（menu権限は第三層。UI非表示だけを境界にしない） =====

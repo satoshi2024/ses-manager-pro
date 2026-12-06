@@ -1,5 +1,7 @@
 # privacy-retention-dsar 実施計画
 
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+
 ## 2026-11-14 production bridge 段階計画（W3-04 NF07-P）
 
 依頼者の決定 Q-1（段階化）と Q-8（署名前実装可: 値UNKNOWN・flag OFF・未知は一律拒否）により、F1〜M の実装着手は署名を待たない。第1期は W3-14「F1 + PERM」→ F2 provider / A1 Journal adapter → A1 保全hold → A2 DSAR（半手動）、署名後は B1 自動処分・B2 recovery・M release とする。詳細は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md)。下記 approval status の `FULL_FEATURE_PRODUCTION PLAN` は **本番承認** の状態として `BLOCKED` を維持する（本番開放・処分・実交付・外部送信は引き続き禁止）。実装着手の可否だけが変わった。

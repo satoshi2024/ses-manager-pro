@@ -45,3 +45,4 @@ LifecycleDualConfirmationEvidenceTypeMySqlTest
 MigratorMySqlTest
 PrivacyAdministratorOpenRaceMySqlTest
 PasswordChangeLoginRaceMySqlTest
+EnterpriseSettingsConcurrencyMySqlTest

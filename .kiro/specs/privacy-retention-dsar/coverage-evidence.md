@@ -143,7 +143,22 @@ privacy catalogの機械的未分類は0になったが、policy unknownは78件
 - **`policy unknown 86` は別の数である**: `pii-inventory.md` に行があり `catalogState=UNKNOWN/BLOCKED` と明記した表の数（登録済みで policy が未承認）で、未登録の表の数ではない。2026-08-28 の 78 件から 8 件増えている（その後に inventory へ足した行（DB の記録は 140 → 159 件）のうち、`catalogState=UNKNOWN/BLOCKED` と書いたものの分）。PR #136 の記録（「現行 repo は 86 表」）はこの数だけを書いており、構造の不足（未登録 90・未 mapping 101）を表していなかった。
 - 2026-08-28 の時点は `180 / 0 / 78`・不足 0 で構造 coverage が閉じていた。その後に足された migration（migration file は当時の 116 から 202 に、表は 180 から 291 に増えた）の表の多くが inventory・source coverage に登録されていないため、構造 coverage は閉じた状態から退行している。
 - **gate の状態**: `gate-evidence-validator.ps1` は、未登録の表が 0 でない、または source coverage の 6 種の不足（unmapped table・missing column・extra column・missing provider・extra provider・missing entity）のどれかが 0 でない時に blocker `STRUCTURAL_COVERAGE_NOT_CLOSED` を出して `HARD_STOP`（exit 2）にする。上の値では未登録 90・不足 5 種のため、**実 repo の `DEV_0_D0` は `STRUCTURAL_COVERAGE_NOT_CLOSED` で `HARD_STOP`** である（validator そのものは今回は実行していない。remote の Head を `git ls-remote` で読むため）。`gate-evidence-validator-test.ps1` の出力の読み方（RB-RECHECK-FIX の code の修正の後）: 途中の `DEV_ONLY_AUTHORIZED` と `validator behaviour checks PASS` は、構造の不足を 0 と書いた stub の coverage と一時の git repository を使う fixture の結果で、検査器の挙動の試験が通ったことだけを示す。実 repo が DEV gate を通ったことを意味しない。実 repo の状態は出力の最後の行に出る（現状は `THIS REPOSITORY: STRUCTURAL_COVERAGE_NOT_CLOSED (DEV gate HARD_STOP)`）。同 test は実 repo について件数を固定せず、「構造の不足が 1 件でもあれば exit 2 と `STRUCTURAL_COVERAGE_NOT_CLOSED` になる」ことを確かめる。
-- 影響: `pii-inventory.md` は NF07 の data element catalog の値の正本（V196・V198・V203 の注釈）で、D-01・D-02 等の署名が前提にする範囲である。未登録の表には NF07 自身の表（`t_privacy_request`・`t_legal_hold`・`m_retention_policy` 等）、NF02（`t_service_request`・`t_customer_csat` 等）、NF03（`t_engineer_certification` 等）、NF05（`m_api_client` 等）、NF06（`t_import_validation_row` 等）の表が含まれる。**NF07 を画面で開く前に、この不足を埋める（tasks 0.4）か、不足を署名者（Privacy Owner・D-02 owner）へ示して扱いを決める必要がある**。担当と時期は未決である（表・列の機械的な登録は実装側でできるが、owner・purpose・保存期間等の値は人が決める。統括の提案（2026-11-29。Privacy Owner と D-02 owner の確認は未取得）が `deploy-runbook.md` §1.7 B にある）。
+- 影響: `pii-inventory.md` は NF07 の data element catalog の値の正本（V196・V198 の注釈）で、企業が保存期間等の値を決める時の範囲である（D-01・D-02 等の署名は機能を開く条件としては廃止した。[`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0）。未登録の表には NF07 自身の表（`t_privacy_request`・`t_legal_hold`・`m_retention_policy` 等）、NF02（`t_service_request`・`t_customer_csat` 等）、NF03（`t_engineer_certification` 等）、NF05（`m_api_client` 等）、NF06（`t_import_validation_row` 等）の表が含まれる。**NF07 を画面で開く前に、この不足を埋める（tasks 0.4）か、不足を企業の個人情報の責任者へ示して扱いを決める必要がある**。担当と時期は未決である（表・列の機械的な登録は実装側でできるが、owner・purpose・保存期間等の値は人が決める。統括の提案（2026-11-29。Privacy Owner と D-02 owner の確認は未取得）が `deploy-runbook.md` §1.7 B にある）。
+
+### 2026-11-30 の再実行（ENT-FE-C4。V211 で署名・申請の 5 表を撤去した後）
+
+同じ command を、V211 を足した worktree で実行した（read-only。`providerCallCount` / `writeCount` は `0 / 0`）。照合は migration の `CREATE TABLE` を数え、`DROP TABLE` を見ないため、撤去した 5 表（`t_feature_enablement_request`・`t_feature_sign_off`・`t_feature_sign_off_extension`・`t_feature_sign_off_bundle`・`t_feature_sign_off_bundle_member`）も 291 表に数える。そのため `pii-inventory.md` の DB-151・152・155〜157 は、列の一覧を残したまま「廃止（撤去済み）」と書いた（行を消すと未登録の表に数えられる）。
+
+| field | 値 |
+|---|---:|
+| status / exit code | `BLOCKED_COVERAGE_INCOMPLETE` / `2` |
+| migration file / table / CREATE column record / ALTER column record | `204 / 291 / 6,065 / 275` |
+| entity table | `264`（撤去した 5 entity の分だけ減った） |
+| provider 候補 file | `1,104` |
+| privacy catalog explicit / unclassified / policy unknown table | `201 / 90 / 85` |
+| source coverage unmapped table / missing column / extra column / missing entity / missing provider / extra provider | `101 / 1,512 / 0 / 81 / 674 / 2` |
+
+未登録 90・未 mapping 101 は変わらない（撤去した 5 表は inventory に行があり、source coverage には無い側に数えられ続ける）。
 
 ### `pii-inventory.md` に未登録の表（90 件）
 

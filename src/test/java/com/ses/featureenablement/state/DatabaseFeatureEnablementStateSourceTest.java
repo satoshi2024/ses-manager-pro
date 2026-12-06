@@ -3,22 +3,16 @@ package com.ses.featureenablement.state;
 import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitches;
 import com.ses.entity.FeatureEnablementState;
-import com.ses.entity.FeatureSignOff;
-import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.mapper.FeatureEnablementGenerationMapper;
 import com.ses.mapper.FeatureEnablementSettingMapper;
 import com.ses.mapper.FeatureEnablementStateMapper;
-import com.ses.mapper.FeatureSignOffBundleMapper;
-import com.ses.mapper.FeatureSignOffBundleMemberMapper;
-import com.ses.mapper.FeatureSignOffMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -34,24 +28,17 @@ import static org.mockito.Mockito.when;
 
 /**
  * FE-A04（FE-AC-006-02・03）: DB の源は snapshot（memory）だけを読み、hot path の判定で DB に往復しない（照会の数を mapper の mock の
- * 呼出し回数で確かめる）。JST 0:00 の境で失効し、要る署名の欠落で閉じ、古さは最後に読めた時刻で判定し（世代の行が無いのは世代 0）、
+ * 呼出し回数で確かめる）。日が経っても閉じず、古さは最後に読めた時刻で判定し（世代の行が無いのは世代 0）、
  * 総スイッチ・{@code unverifiable_since}・この instance の一時の閉鎖で閉じる（段階 E の後は全ての開放単位が DB の開放状態だけで決まり、property の値へは戻らない）。
  */
 class DatabaseFeatureEnablementStateSourceTest {
 
     private static final String TENANT = "default";
-    private static final LocalDate SIGNED = LocalDate.of(2026, 11, 1);
-    private static final LocalDate EXPIRES = LocalDate.of(2026, 11, 24);
 
     private final FeatureEnablementGenerationMapper generationMapper = mock(FeatureEnablementGenerationMapper.class);
     private final FeatureEnablementStateMapper stateMapper = mock(FeatureEnablementStateMapper.class);
     private final FeatureEnablementSettingMapper settingMapper = mock(FeatureEnablementSettingMapper.class);
-    private final FeatureSignOffMapper signOffMapper = mock(FeatureSignOffMapper.class);
-    private final FeatureSignOffBundleMapper bundleMapper = mock(FeatureSignOffBundleMapper.class);
-    private final FeatureSignOffBundleMemberMapper memberMapper = mock(FeatureSignOffBundleMemberMapper.class);
     private final MutableClock clock = new MutableClock(Instant.parse("2026-11-23T01:00:00Z"));
-    private final FeatureEnablementCatalog catalog = com.ses.featureenablement.FeatureEnablementTestConfiguration
-            .catalogRequiring(Feature.NF03, "NF03_BUSINESS_OWNER");
     private final FeatureEnablementProperties properties = new FeatureEnablementProperties();
     private final FeatureEnablementOverlay overlay = new FeatureEnablementOverlay();
     private FeatureEnablementSnapshotHolder holder;
@@ -61,16 +48,13 @@ class DatabaseFeatureEnablementStateSourceTest {
     void setUp() {
         properties.setSource(FeatureEnablementProperties.Source.DATABASE);
         FeatureEnablementSnapshotLoader loader = new FeatureEnablementSnapshotLoader(generationMapper, stateMapper,
-                settingMapper, signOffMapper, bundleMapper, memberMapper, catalog, properties, clock);
+                settingMapper, properties, clock);
         holder = new FeatureEnablementSnapshotHolder(loader, FeatureEnablementTenant.fixed(TENANT), properties, overlay,
                 clock);
         source = new DatabaseFeatureEnablementStateSource(holder, overlay, properties, clock);
         when(generationMapper.selectGeneration(TENANT)).thenReturn(7L);
         when(stateMapper.selectByTenant(TENANT)).thenReturn(List.of(open("NF03")));
-        when(signOffMapper.selectConfirmedByTenant(TENANT)).thenReturn(List.of(signOff(1L, "NF03_BUSINESS_OWNER")));
         when(settingMapper.selectByTenant(anyString())).thenReturn(List.of());
-        when(bundleMapper.selectConfirmedByTenant(anyString())).thenReturn(List.of());
-        when(memberMapper.selectMembersOfConfirmedBundles(anyString())).thenReturn(List.of());
     }
 
     @Test
@@ -87,47 +71,17 @@ class DatabaseFeatureEnablementStateSourceTest {
 
         verify(generationMapper, times(1)).selectGeneration(TENANT);
         verify(stateMapper, times(1)).selectByTenant(TENANT);
-        verify(signOffMapper, times(1)).selectConfirmedByTenant(TENANT);
         verify(settingMapper, times(1)).selectByTenant(TENANT);
-        verify(bundleMapper, times(1)).selectConfirmedByTenant(TENANT);
-        verify(memberMapper, times(1)).selectMembersOfConfirmedBundles(TENANT);
     }
 
+    /** 開いた機能は期限を持たない（requirements §2 の D-12）。 */
     @Test
-    void 要る署名の失効日のJST0時から閉じる() {
+    void 日が経っても開いた機能は閉じない() {
         holder.reload();
-        clock.set(Instant.parse("2026-11-23T14:59:59Z"));
+        clock.advance(Duration.ofDays(3000));
         holder.replace(holder.get().verifiedAt(clock.instant()));
-        assertThat(source.isOpen(Feature.NF03)).as("2026-11-23T23:59:59+09:00").isTrue();
-        clock.set(Instant.parse("2026-11-23T15:00:00Z"));
-        holder.replace(holder.get().verifiedAt(clock.instant()));
-        assertThat(source.isOpen(Feature.NF03)).as("2026-11-24T00:00:00+09:00").isFalse();
-        assertThat(source.closedReasons(Feature.NF03)).containsExactly("signoff.window.closed");
-    }
-
-    /** ENT-FE-C1: 署名を要しない開放単位（本番の目録の NF03）は openUntil が失効なしで、署名が無くても開いたまま。 */
-    @Test
-    void 署名を要しない開放単位は署名が無くても失効せず開いたまま() {
-        when(signOffMapper.selectConfirmedByTenant(TENANT)).thenReturn(List.of());
-        FeatureEnablementSnapshotLoader loader = new FeatureEnablementSnapshotLoader(generationMapper, stateMapper,
-                settingMapper, signOffMapper, bundleMapper, memberMapper, FeatureEnablementCatalog.standard(), properties,
-                clock);
-        FeatureEnablementSnapshotHolder standard = new FeatureEnablementSnapshotHolder(loader,
-                FeatureEnablementTenant.fixed(TENANT), properties, overlay, clock);
-        standard.reload();
-
-        assertThat(standard.get().unit(Feature.NF03).openUntil()).isEqualTo(LocalDate.MAX);
-        assertThat(new DatabaseFeatureEnablementStateSource(standard, overlay, properties, clock).isOpen(Feature.NF03))
-                .isTrue();
-    }
-
-    @Test
-    void 要る署名が1つでも無ければopenUntilが閉で開かない() {
-        when(signOffMapper.selectConfirmedByTenant(TENANT)).thenReturn(List.of());
-        holder.reload();
-
-        assertThat(holder.get().unit(Feature.NF03).openUntil()).isEqualTo(LocalDate.MIN);
-        assertThat(source.isOpen(Feature.NF03)).isFalse();
+        assertThat(source.isOpen(Feature.NF03)).isTrue();
+        assertThat(source.closedReasons(Feature.NF03)).isEmpty();
     }
 
     @Test
@@ -216,19 +170,6 @@ class DatabaseFeatureEnablementStateSourceTest {
         state.setVersion(1);
         state.setOpenedBy(10L);
         return state;
-    }
-
-    private static FeatureSignOff signOff(long id, String kind) {
-        FeatureSignOff signOff = new FeatureSignOff();
-        signOff.setId(id);
-        signOff.setVersion(0);
-        signOff.setKindCode(kind);
-        signOff.setReference("REF-" + id);
-        signOff.setSignerRole("BUSINESS_OWNER");
-        signOff.setSignedOn(SIGNED);
-        signOff.setExpiresOn(EXPIRES);
-        signOff.setKindClass("DECISION");
-        return signOff;
     }
 
     /** 試験の時計（進められる）。 */

@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * FE-E01（feature-enablement-console design §10・§16、review rb-fe-int P3-5）:
  * <ul>
  *   <li>Java の {@link FeatureEnablementProductionValidator} の旧い開閉変数（全 13 件の {@link Feature} の環境変数名・property 名）と
- *       署名・設定へ移した承認値の接頭辞（{@link FeatureEnablementProductionValidator#LEGACY_SETTING_RULES}）が、
+ *       設定へ移したか廃止した承認値の接頭辞（{@link FeatureEnablementProductionValidator#LEGACY_SETTING_RULES}）が、
  *       {@code infra/ecs/offline/validate-task-definition.ps1} の {@code $legacySwitchKeys}・{@code $legacySettingPrefixes} と
  *       完全に一致すること。</li>
  *   <li>本番 task definition の雛形（{@code infra/ecs/task-definition.prod.json}）の {@code environment}・{@code secrets} の全変数名、

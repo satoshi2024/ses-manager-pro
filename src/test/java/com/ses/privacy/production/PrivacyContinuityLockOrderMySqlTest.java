@@ -45,6 +45,7 @@ import com.ses.mapper.UserOrganizationMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
 import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
 import com.ses.privacy.production.retention.hold.PrivacyJournalStartupVerifier;
+import com.ses.service.EngineerService;
 import com.ses.service.SysUserService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import com.ses.service.lifecycle.LifecycleCaseService;
@@ -115,8 +116,10 @@ import static org.mockito.Mockito.when;
  * <ul>
  *   <li>上長（管理者）の停止 × 部下の退社の完了: 停止は世代の行を持って部下の所属の行（上長解除）を待ち、完了は部下の所属の行を持つ。部下が
  *       管理者でなければ完了は世代の行を待たないため、循環せず両方が通る（修正の前は、ここで 1213 になる）。</li>
- *   <li>退社の完了（連携ユーザーが privacy-admin の管理者へ変更された口座）× NF07 を開く: 世代の行で直列になり、どちらの順でも「開いているのに
- *       2名未満」にならない。</li>
+ *   <li>上長（管理者）の停止 × 連携ユーザーが<b>管理者</b>の退社の完了（ENT-FE-C4。c3b P3-4）: 双方が世代の行を取る組合せ。世代の行より先に
+ *       連携ユーザーの行で直列になり、どちらの順でも循環しない。</li>
+ *   <li>退社の完了・要員の削除（連携ユーザーが privacy-admin の管理者へ変更された口座）× NF07 を開く: 世代の行で直列になり、どちらの順でも
+ *       「開いているのに2名未満」にならない。</li>
  * </ul>
  * <p>完了は本番の {@code LifecycleCaseService#completeCase}、停止は {@code SysUserService#updateUserStatus}、開く操作は本番の開く操作で、
  * prod の判定だけを {@code isActive} の差替えで有効にする。行は専用の container に commit する。</p>
@@ -161,6 +164,8 @@ class PrivacyContinuityLockOrderMySqlTest {
     private ExternalAccountProviderClient providerClient;
     @Autowired
     private LifecycleCaseService caseService;
+    @Autowired
+    private EngineerService engineerService;
     @Autowired
     private SysUserService users;
     @Autowired
@@ -365,6 +370,163 @@ class PrivacyContinuityLockOrderMySqlTest {
         assertThat(deniedAudits()).as("判定できない拒否の監査を残さない").isZero();
     }
 
+    /** 停止は世代の行まで取って止まり、完了は連携ユーザー（管理者）の行で待つ。停止の後に完了も通る。 */
+    @Test
+    void 上長の停止が先でも連携ユーザーが管理者の退社の完了は利用者の行で待ち両方が通る() throws Exception {
+        long manager = insertUser("管理者").getId();
+        Resignation resignation = resignation("管理者", manager);
+        CountDownLatch stopHoldsGeneration = new CountDownLatch(1);
+        CountDownLatch continueStop = new CountDownLatch(1);
+        AtomicLong stopConnection = new AtomicLong();
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            AdministratorContinuityGuard.Snapshot snapshot = invocation.getArgument(0);
+            if ("USER_STATUS".equals(snapshot.operation())) {
+                stopHoldsGeneration.countDown();
+                await(continueStop);
+            }
+            return null;
+        }).when(guard).verify(any());
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> stop = pool.submit(() -> stop(manager, stopConnection));
+            assertThat(stopHoldsGeneration.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("停止が世代の行まで取る").isTrue();
+            Future<?> complete = pool.submit(() -> complete(resignation));
+            awaitWait(stopConnection, "sys_user", complete);
+            continueStop.countDown();
+
+            stop.get(WAIT_SECONDS, TimeUnit.SECONDS);
+            complete.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        } finally {
+            continueStop.countDown();
+            shutdown(pool);
+        }
+        assertBothApplied(manager, resignation);
+    }
+
+    /** 完了は連携ユーザー（管理者）の行と世代の行まで取って止まり、停止は連携ユーザーの行で待つ。完了の後に停止も通る。 */
+    @Test
+    void 連携ユーザーが管理者の退社の完了が先でも上長の停止は利用者の行で待ち両方が通る() throws Exception {
+        long manager = insertUser("管理者").getId();
+        Resignation resignation = resignation("管理者", manager);
+        CountDownLatch completeHoldsGeneration = new CountDownLatch(1);
+        CountDownLatch continueComplete = new CountDownLatch(1);
+        AtomicLong stopConnection = new AtomicLong();
+        AtomicLong completeConnection = new AtomicLong();
+        doAnswer(invocation -> {
+            completeConnection.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
+            Object snapshot = invocation.callRealMethod();
+            completeHoldsGeneration.countDown();
+            await(continueComplete);
+            return snapshot;
+        }).when(guard).captureLocked(eq("RESIGNATION_COMPLETE"), any());
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> complete = pool.submit(() -> complete(resignation));
+            assertThat(completeHoldsGeneration.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("完了が世代の行まで取る").isTrue();
+            Future<?> stop = pool.submit(() -> stop(manager, stopConnection));
+            awaitWait(completeConnection, "sys_user", stop);
+            continueComplete.countDown();
+
+            complete.get(WAIT_SECONDS, TimeUnit.SECONDS);
+            stop.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        } finally {
+            continueComplete.countDown();
+            shutdown(pool);
+        }
+        assertBothApplied(manager, resignation);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Feature.class, names = {"NF07_DSAR", "NF07_RETENTION"})
+    void 要員の削除が先なら開く操作は世代の行で待ち減った人数を数えて開かない(Feature feature) throws Exception {
+        Resignation engineer = privacyAdminResignation();
+        FeatureEnablementOpenCommand command = command(feature);
+        CountDownLatch deleted = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        AtomicLong deleteConnection = new AtomicLong();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> delete = pool.submit(() -> {
+                bind(opener.userId(), "管理者");
+                try {
+                    readCommitted().executeWithoutResult(status -> {
+                        deleteConnection.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
+                        assertThat(engineerService.removeById(engineer.engineerId(), engineer.engineerVersion())).isTrue();
+                        deleted.countDown();
+                        await(commit);
+                    });
+                } finally {
+                    clearContexts();
+                }
+                return null;
+            });
+            assertThat(deleted.await(WAIT_SECONDS, TimeUnit.SECONDS)).as("削除が commit の前まで進む").isTrue();
+            Future<FeatureEnablementOpenResult> open = pool.submit(() -> readCommitted().execute(
+                    status -> opening.open(feature, command, opener)));
+            awaitWait(deleteConnection, "t_feature_enablement_generation", open);
+            commit.countDown();
+
+            delete.get(WAIT_SECONDS, TimeUnit.SECONDS);
+            assertThat(open.get(WAIT_SECONDS, TimeUnit.SECONDS).opened()).isFalse();
+        } finally {
+            commit.countDown();
+            shutdown(pool);
+        }
+        assertThat(fixture.state(feature)).isEqualTo("CLOSED");
+        assertThat(status(engineer.linkedUser())).isZero();
+        assertThat(deletedFlag(engineer.engineerId())).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Feature.class, names = {"NF07_DSAR", "NF07_RETENTION"})
+    void 開く操作が先なら要員の削除は世代の行で待ち開いた状態を読んで拒否する(Feature feature) throws Exception {
+        Resignation engineer = privacyAdminResignation();
+        FeatureEnablementOpenCommand command = command(feature);
+        CountDownLatch opened = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        AtomicLong openConnection = new AtomicLong();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<FeatureEnablementOpenResult> open = pool.submit(() -> readCommitted().execute(status -> {
+                openConnection.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
+                FeatureEnablementOpenResult result = opening.open(feature, command, opener);
+                opened.countDown();
+                await(commit);
+                return result;
+            }));
+            assertThat(opened.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+            Future<?> delete = pool.submit(() -> {
+                bind(opener.userId(), "管理者");
+                try {
+                    engineerService.removeById(engineer.engineerId(), engineer.engineerVersion());
+                } finally {
+                    clearContexts();
+                }
+                return null;
+            });
+            awaitWait(openConnection, "t_feature_enablement_generation", delete);
+            commit.countDown();
+
+            assertThat(open.get(WAIT_SECONDS, TimeUnit.SECONDS).opened()).isTrue();
+            ExecutionException failure = catchThrowableOfType(() -> delete.get(WAIT_SECONDS, TimeUnit.SECONDS),
+                    ExecutionException.class);
+            assertThat(failure.getCause()).isInstanceOfSatisfying(BusinessException.class, rejected -> {
+                assertThat(rejected.getCode()).isEqualTo(400);
+                assertThat(rejected.getMessageKey()).isEqualTo("error.user.adminContinuity.privacyAdministrators");
+                assertThat(rejected.getArgs()).containsExactly(1, 2);
+            });
+        } finally {
+            commit.countDown();
+            shutdown(pool);
+        }
+        assertThat(fixture.state(feature)).isEqualTo("OPEN");
+        assertThat(status(engineer.linkedUser())).as("削除ごと rollback する").isEqualTo(1);
+        assertThat(deletedFlag(engineer.engineerId())).isZero();
+    }
+
     @ParameterizedTest
     @EnumSource(value = Feature.class, names = {"NF07_DSAR", "NF07_RETENTION"})
     void 退社の完了が先なら開く操作は世代の行で待ち減った人数を数えて開かない(Feature feature) throws Exception {
@@ -454,14 +616,50 @@ class PrivacyContinuityLockOrderMySqlTest {
 
     // ---------------------------------------------------------------- helper
 
+    /** 上長を停止する（本番の service。connection を控える）。 */
+    private Object stop(long manager, AtomicLong connection) {
+        bind(opener.userId(), "管理者");
+        try {
+            readCommitted().executeWithoutResult(status -> {
+                connection.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
+                users.updateUserStatus(manager, 0, SecurityContextHolder.getContext().getAuthentication());
+            });
+        } finally {
+            clearContexts();
+        }
+        return null;
+    }
+
+    /** 退社の案件を完了する（本番の service）。 */
+    private Object complete(Resignation resignation) {
+        bind(hr.getId(), "HR");
+        try {
+            readCommitted().executeWithoutResult(status -> caseService.completeCase(resignation.caseId(), hr.getId()));
+        } finally {
+            clearContexts();
+        }
+        return null;
+    }
+
+    private void assertBothApplied(long manager, Resignation resignation) {
+        assertThat(status(manager)).as("上長は停止される").isZero();
+        assertThat(status(resignation.linkedUser())).as("部下は退社の完了で停止される").isZero();
+        assertThat(caseStatus(resignation.caseId())).isEqualTo("COMPLETED");
+        assertThat(deniedAudits()).as("判定できない拒否の監査を残さない").isZero();
+    }
+
+    private int deletedFlag(long engineerId) {
+        return jdbc.queryForObject("SELECT deleted_flag FROM t_engineer WHERE id = ?", Integer.class, engineerId);
+    }
+
     private FeatureEnablementOpenCommand command(Feature feature) {
         FeatureEnablementOpenPreviewService.Preview preview = previews.preview(feature, opener);
         assertThat(preview.allowed()).as("並行の前は開ける: %s", preview.evaluation()).isTrue();
         return FeatureEnablementOpening.command(preview);
     }
 
-    /** 退社の案件と、その連携ユーザー。 */
-    private record Resignation(long caseId, long linkedUser) {
+    /** 退社の案件と、その要員・連携ユーザー。 */
+    private record Resignation(long caseId, long linkedUser, long engineerId, int engineerVersion) {
     }
 
     /** 連携ユーザーが、後から管理者（privacy-admin の2人目）へ変更された退社の案件。 */
@@ -485,7 +683,9 @@ class PrivacyContinuityLockOrderMySqlTest {
         userOrganizationMapper.insert(UserOrganization.builder().tenantId(TENANT).userId(linkedUser)
                 .organizationId(organization).managerUserId(managerUserId).primaryFlag(1).validFrom(VALID_FROM).version(0)
                 .build());
-        return new Resignation(insertResignationCase(engineer.getId()), linkedUser);
+        Integer version = jdbc.queryForObject("SELECT version FROM t_engineer WHERE id = ?", Integer.class, engineer.getId());
+        return new Resignation(insertResignationCase(engineer.getId()), linkedUser, engineer.getId(),
+                version == null ? 0 : version);
     }
 
     private long insertResignationCase(long engineerId) {

@@ -7,22 +7,15 @@ import com.ses.common.util.PageUtils;
 import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitches;
 import com.ses.entity.FeatureEnablementEvent;
-import com.ses.entity.FeatureEnablementRequest;
 import com.ses.entity.FeatureEnablementState;
-import com.ses.entity.FeatureSignOffBundle;
-import com.ses.entity.FeatureSignOffBundleMember;
-import com.ses.featureenablement.catalog.BundleKind;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.catalog.KeyRequirement;
-import com.ses.featureenablement.catalog.SignOffKind;
-import com.ses.featureenablement.catalog.SignOffRequirement;
 import com.ses.featureenablement.catalog.UnitDefinition;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
 import com.ses.featureenablement.condition.FeatureConditionGuide;
 import com.ses.featureenablement.condition.FeatureConditionRegistry;
 import com.ses.featureenablement.condition.FeatureEvaluation;
 import com.ses.featureenablement.condition.FeatureEvaluationContext;
-import com.ses.featureenablement.condition.SignOffRequirements;
 import com.ses.featureenablement.evaluation.FeatureEnablementEvaluationResults;
 import com.ses.featureenablement.state.EnablementState;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
@@ -31,8 +24,6 @@ import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
 import com.ses.mapper.FeatureEnablementEventMapper;
 import com.ses.mapper.FeatureEnablementStateMapper;
-import com.ses.mapper.FeatureSignOffBundleMapper;
-import com.ses.mapper.FeatureSignOffBundleMemberMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -42,12 +33,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -55,7 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 画面「機能の開放」の読取り（feature-enablement-console design §15.1・FE-RQ-011）。DB の状態に加えて実効値と閉じている理由を返し、
  * 条件は最後の評価の結果（memory）を出す。「再評価」は1件だけを {@code Purpose.DISPLAY} で評価し、状態を遷移させない（1分に1回まで。
  * review P3-20）。条件と閉鎖の理由には、画面が業務の言葉で出すための区分（{@link FeatureConditionGuide}）を添える（ENT-FE-C1）。応答に
- * 署名者の氏名・元の file 名・保存名・鍵の値・digest の全体を含めない（FE-AC-011-02）。
+ * 鍵の値を含めない（FE-AC-011-02）。
  */
 @Slf4j
 @Service
@@ -75,8 +63,6 @@ public class FeatureEnablementQueryService {
     private final FeatureEnablementEvaluationResults results;
     private final FeatureEnablementStateMapper stateMapper;
     private final FeatureEnablementEventMapper eventMapper;
-    private final FeatureSignOffBundleMapper bundleMapper;
-    private final FeatureSignOffBundleMemberMapper memberMapper;
     private final FeatureEnablementTenant tenant;
     private final Clock clock;
     private final FeatureEnablementActorPolicy actorPolicy;
@@ -88,8 +74,7 @@ public class FeatureEnablementQueryService {
                                          FeatureSwitches switches, FeatureEnablementStateSource stateSource,
                                          FeatureConditionRegistry registry, FeatureEnablementEvaluationResults results,
                                          FeatureEnablementStateMapper stateMapper,
-                                         FeatureEnablementEventMapper eventMapper, FeatureSignOffBundleMapper bundleMapper,
-                                         FeatureSignOffBundleMemberMapper memberMapper, FeatureEnablementTenant tenant,
+                                         FeatureEnablementEventMapper eventMapper, FeatureEnablementTenant tenant,
                                          Clock clock, FeatureEnablementActorPolicy actorPolicy,
                                          ObjectProvider<FeatureEnablementCloseWarningSource> closeWarningSources) {
         this.closeWarningSources = closeWarningSources;
@@ -102,8 +87,6 @@ public class FeatureEnablementQueryService {
         this.results = results;
         this.stateMapper = stateMapper;
         this.eventMapper = eventMapper;
-        this.bundleMapper = bundleMapper;
-        this.memberMapper = memberMapper;
         this.tenant = tenant;
         this.clock = clock;
     }
@@ -116,8 +99,7 @@ public class FeatureEnablementQueryService {
     public record UnitSummary(String key, String displayName, String parentKey, boolean databaseManaged,
                               boolean restartRequired, boolean privacyUnit, String state, String closedReason,
                               String closedReasonKey, String closedReasonGuide, int version, boolean restartPending,
-                              LocalDate openUntil, boolean effectiveOpen, List<String> closedReasons,
-                              EvaluationView lastEvaluation, Long signOffDaysRemaining) {
+                              boolean effectiveOpen, List<String> closedReasons, EvaluationView lastEvaluation) {
     }
 
     /** 評価の結果（code と成否だけ）。 */
@@ -128,9 +110,8 @@ public class FeatureEnablementQueryService {
      * 条件の1件。{@code guide} は業務の言葉の区分（{@link FeatureConditionGuide#key()}）、{@code guideUnit} は文に入れる開放単位の key
      * （親の条件だけ）、{@code guideScreen} は直す画面の key（{@link FeatureConditionGuide#screen()}。画面で直せなければ null）。
      */
-    public record CheckView(String code, String category, String scope, String status, boolean temporal,
-                            LocalDate validUntil, List<String> detailCodes, String guide, String guideUnit,
-                            String guideScreen) {
+    public record CheckView(String code, String category, String scope, String status, LocalDate validUntil,
+                            List<String> detailCodes, String guide, String guideUnit, String guideScreen) {
     }
 
     /**
@@ -139,10 +120,9 @@ public class FeatureEnablementQueryService {
      * 閉鎖の確認の dialog に出す警告の件数。design §5.5。{@code reference} は足りない条件・使えない理由がある時の、log の code を追える番号
      * （無ければ null））。
      */
-    public record UnitDetail(UnitSummary unit, int version, String state, Opened opened, List<RequiredSignOff> signOffs,
-                             List<KeyView> keys, List<SettingValueView> settings, List<String> children,
-                             List<String> subgates, List<FeatureEnablementCloseWarningSource.CloseWarning> closeWarnings,
-                             String reference) {
+    public record UnitDetail(UnitSummary unit, int version, String state, Opened opened, List<KeyView> keys,
+                             List<SettingValueView> settings, List<String> children, List<String> subgates,
+                             List<FeatureEnablementCloseWarningSource.CloseWarning> closeWarnings, String reference) {
     }
 
     /** 最後に開いた操作（開いた管理者・時刻・理由。一度も開いていなければ null）。 */
@@ -164,21 +144,8 @@ public class FeatureEnablementQueryService {
         }
     }
 
-    /** 開放単位が要する署名の種別と現在の確認済みの署名（氏名を含めない）。 */
-    public record RequiredSignOff(String kindCode, String kindClass, List<String> signerRoles, String conditionSetting,
-                                  boolean applicable, String bundleKind, Long signOffId, Integer version,
-                                  LocalDate signedOn, LocalDate expiresOn, String status, Long daysRemaining) {
-    }
-
     /** 条件になる鍵（名前と、最後の評価で分かった有無だけ。値は持たない）。 */
     public record KeyView(String name, Boolean present) {
-    }
-
-    /** 署名の延長の申請（一覧・応答）。 */
-    public record RequestView(long id, String type, String target, String proposedValue, String status, Long requestedBy,
-                              boolean mine, LocalDateTime requestedAt, LocalDateTime expiresAt, Long decidedBy,
-                              LocalDateTime decidedAt, int version, String conditionSummary, String reason,
-                              String decisionReason) {
     }
 
     /**
@@ -196,27 +163,11 @@ public class FeatureEnablementQueryService {
     public record PageView<T>(List<T> records, long total, long current, long size) {
     }
 
-    /** 署名の組の一覧の1行（member は種別と署名 ID だけ）。 */
-    public record BundleView(long id, String bundleKind, String status, int version, Long registeredBy,
-                             LocalDateTime registeredAt, Long confirmedBy, LocalDateTime confirmedAt, String endReason,
-                             Map<String, Long> members, List<String> carriedOverKinds) {
-    }
-
     /** 目録（画面の選択肢）。 */
-    public record CatalogView(List<UnitCatalog> units, List<KindCatalog> kinds, List<BundleCatalog> bundles,
-                              List<String> manualCloseReasons, Long actorUserId) {
+    public record CatalogView(List<UnitCatalog> units, List<String> manualCloseReasons, Long actorUserId) {
     }
 
-    public record UnitCatalog(String key, String displayName, String parentKey, List<String> signOffKinds,
-                              List<String> keys) {
-    }
-
-    public record KindCatalog(String code, String kindClass, int maxValidityDays, List<String> signerRoles,
-                              List<String> structuredFields, String bundleKind, boolean privacy, boolean extendable,
-                              List<String> requiredBy) {
-    }
-
-    public record BundleCatalog(String code, List<String> requiredKinds, List<String> optionalKinds) {
+    public record UnitCatalog(String key, String displayName, String parentKey, List<String> keys) {
     }
 
     // ---------------------------------------------------------------- 読取り
@@ -238,23 +189,6 @@ public class FeatureEnablementQueryService {
         Feature feature = feature(key);
         UnitDefinition unit = catalog.unit(feature);
         FeatureEnablementSnapshot snapshot = holder.get();
-        LocalDate today = FeatureEvaluationContext.businessDate(clock);
-        Set<String> applicable = Set.copyOf(SignOffRequirements.applicableKinds(catalog, feature, snapshot.settings()));
-        List<RequiredSignOff> signOffs = new ArrayList<>();
-        for (SignOffRequirement requirement : unit.signOffs()) {
-            SignOffKind kind = catalog.kind(requirement.kindCode()).orElse(null);
-            FeatureEnablementSnapshot.ConfirmedSignOff confirmed = snapshot.signOffs().get(requirement.kindCode());
-            boolean isApplicable = applicable.contains(requirement.kindCode());
-            String status = !isApplicable ? "NOT_APPLICABLE" : confirmed == null ? "MISSING"
-                    : confirmed.signedOn().isAfter(today) ? "NOT_YET_SIGNED"
-                    : today.isBefore(confirmed.expiresOn()) ? "CONFIRMED" : "EXPIRED";
-            signOffs.add(new RequiredSignOff(requirement.kindCode(), kind == null ? null : kind.kindClass().name(),
-                    kind == null ? List.of() : kind.signerRoles(), requirement.whenSettingSet(), isApplicable,
-                    kind == null ? null : kind.bundleKind(), confirmed == null ? null : confirmed.id(),
-                    confirmed == null ? null : confirmed.version(), confirmed == null ? null : confirmed.signedOn(),
-                    confirmed == null ? null : confirmed.expiresOn(), status,
-                    confirmed == null ? null : ChronoUnit.DAYS.between(today, confirmed.expiresOn())));
-        }
         FeatureEvaluation evaluation = results.latest(feature).orElse(null);
         List<KeyView> keys = new ArrayList<>();
         for (KeyRequirement requirement : unit.keys()) {
@@ -277,7 +211,7 @@ public class FeatureEnablementQueryService {
                 row == null || row.getOpenedAt() == null ? null
                         : new Opened(row.getOpenedBy(), row.getOpenedAt(), restricted ? null : row.getOpenReason(),
                                 restricted && row.getOpenReason() != null),
-                signOffs, keys, List.copyOf(settings), children, subgates, closeWarnings(feature, snapshot),
+                keys, List.copyOf(settings), children, subgates, closeWarnings(feature, snapshot),
                 reference(summary, feature, evaluation));
     }
 
@@ -373,56 +307,16 @@ public class FeatureEnablementQueryService {
                 result.getTotal(), result.getCurrent(), result.getSize());
     }
 
-    /** 署名の組の一覧（新しい順。member は種別と署名 ID だけ）。 */
-    public List<BundleView> bundles(FeatureEnablementActor actor) {
-        requireActor(actor);
-        List<BundleView> list = new ArrayList<>();
-        for (FeatureSignOffBundle bundle : bundleMapper.selectList(new LambdaQueryWrapper<FeatureSignOffBundle>()
-                .eq(FeatureSignOffBundle::getTenantId, tenant.tenantId()).orderByDesc(FeatureSignOffBundle::getId)
-                .last("LIMIT 100"))) {
-            Map<String, Long> members = new LinkedHashMap<>();
-            List<String> carried = new ArrayList<>();
-            for (FeatureSignOffBundleMember member : memberMapper.selectByBundle(bundle.getId())) {
-                members.put(member.getKindCode(), member.getSignOffId());
-                if (Integer.valueOf(1).equals(member.getCarriedOver())) {
-                    carried.add(member.getKindCode());
-                }
-            }
-            list.add(new BundleView(bundle.getId(), bundle.getBundleKind(), bundle.getStatus(),
-                    bundle.getVersion() == null ? 0 : bundle.getVersion(), bundle.getRegisteredBy(),
-                    bundle.getRegisteredAt(), bundle.getConfirmedBy(), bundle.getConfirmedAt(), bundle.getEndReason(),
-                    members, carried));
-        }
-        return list;
-    }
-
-    /** 目録（種別・類・上限・役割・構造化された値の項目・組。画面の選択肢）。 */
+    /** 目録（開放単位と手動の閉鎖の理由。画面の選択肢）。 */
     public CatalogView catalog(FeatureEnablementActor actor) {
         requireActor(actor);
         List<UnitCatalog> units = new ArrayList<>();
         for (UnitDefinition unit : catalog.units()) {
             units.add(new UnitCatalog(unit.feature().name(), unit.feature().displayName(),
                     unit.feature().parent().map(Feature::name).orElse(null),
-                    unit.signOffs().stream().map(SignOffRequirement::kindCode).toList(),
                     unit.keys().stream().map(KeyRequirement::name).toList()));
         }
-        List<KindCatalog> kinds = new ArrayList<>();
-        for (SignOffKind kind : catalog.kinds()) {
-            kinds.add(new KindCatalog(kind.code(), kind.kindClass().name(), kind.kindClass().maxValidityDays(),
-                    kind.signerRoles(), kind.structuredFields(), kind.bundleKind(), kind.privacy(),
-                    kind.kindClass().extendable(), catalog.unitsRequiring(kind.code()).stream().map(Feature::name).toList()));
-        }
-        List<BundleCatalog> bundles = new ArrayList<>();
-        for (BundleKind bundle : catalog.bundleKinds()) {
-            bundles.add(new BundleCatalog(bundle.code(), bundle.requiredMembers(), bundle.optionalMembers()));
-        }
-        return new CatalogView(units, kinds, bundles, FeatureEnablementCatalog.MANUAL_CLOSE_REASONS, actor.userId());
-    }
-
-    /** 署名の延長の申請の応答の形。 */
-    public RequestView view(FeatureEnablementRequest request, FeatureEnablementActor actor) {
-        requireActor(actor);
-        return requestView(request, actor);
+        return new CatalogView(units, FeatureEnablementCatalog.MANUAL_CLOSE_REASONS, actor.userId());
     }
 
     // ---------------------------------------------------------------- helper
@@ -432,17 +326,13 @@ public class FeatureEnablementQueryService {
         boolean managed = stateSource.database();
         FeatureEnablementSnapshot.UnitView view = snapshot.unit(feature);
         boolean effective = switches.isEnabled(feature);
-        LocalDate openUntil = managed && !LocalDate.MIN.equals(view.openUntil()) && !LocalDate.MAX.equals(view.openUntil())
-                ? view.openUntil() : null;
-        Long daysRemaining = openUntil == null ? null
-                : ChronoUnit.DAYS.between(FeatureEvaluationContext.businessDate(clock), openUntil);
         String closedReasonKey = FeatureConditionGuide.closedReasonKey(view.closedReason());
         return new UnitSummary(feature.name(), feature.displayName(), feature.parent().map(Feature::name).orElse(null),
                 managed, unit.restartRequired(), unit.privacyUnit(), view.state().name(), view.closedReason(),
                 closedReasonKey, reasonGuide(closedReasonKey, view.closedReason()),
-                view.version(), view.restartPending(), openUntil, effective,
+                view.version(), view.restartPending(), effective,
                 effective ? List.of() : switches.closedReasons(feature),
-                results.latest(feature).map(FeatureEnablementQueryService::evaluationView).orElse(null), daysRemaining);
+                results.latest(feature).map(FeatureEnablementQueryService::evaluationView).orElse(null));
     }
 
     /** 理由の文に続ける条件の区分（条件の名前を続けない理由は null）。 */
@@ -477,16 +367,8 @@ public class FeatureEnablementQueryService {
         Feature parent = FeatureConditionGuide.parentOf(check.code());
         FeatureConditionGuide guide = FeatureConditionGuide.of(check.code());
         return new CheckView(check.code(), check.category().name(), check.scope().name(), check.status().name(),
-                check.temporal(), check.validUntil(), check.detailCodes(), guide.key(),
+                check.validUntil(), check.detailCodes(), guide.key(),
                 parent == null ? null : parent.name(), guide.screen() == null ? null : guide.screen().key());
-    }
-
-    private static RequestView requestView(FeatureEnablementRequest request, FeatureEnablementActor actor) {
-        return new RequestView(request.getId(), request.getRequestType(), request.getTargetKey(),
-                request.getProposedValue(), request.getStatus(), request.getRequestedBy(),
-                Objects.equals(request.getRequestedBy(), actor.userId()), request.getRequestedAt(), request.getExpiresAt(),
-                request.getDecidedBy(), request.getDecidedAt(), request.getVersion() == null ? 0 : request.getVersion(),
-                request.getConditionSummary(), request.getReason(), request.getDecisionReason());
     }
 
     /** 個人情報の機能の値・開いた時の内容を、個人情報の管理者でない管理者に出さないか（設定の名前と設定済みか否かまで）。 */

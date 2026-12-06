@@ -70,7 +70,7 @@ import java.util.TreeSet;
 @Component
 @Profile("prod")
 public class PrivacyProductionConfigurationValidator implements SmartInitializingSingleton,
-        AdministratorStartupConditions, FeatureConditionEvaluator {
+        AdministratorStartupConditions, FeatureConditionEvaluator, PrivacyAdministratorCounter {
 
     private static final Logger log = LoggerFactory.getLogger(PrivacyProductionConfigurationValidator.class);
 
@@ -309,12 +309,12 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
             case AVAILABLE -> List.of(FeatureConditionCheck.satisfied("journal.appender",
                     FeatureConditionCheck.Category.AUTO, null));
             case NOT_CONFIGURED -> List.of(FeatureConditionCheck.unsatisfied("journal.notConfigured",
-                    FeatureConditionCheck.Category.AUTO, false));
+                    FeatureConditionCheck.Category.AUTO));
             case UNAVAILABLE -> {
                 List<FeatureConditionCheck> checks = new ArrayList<>();
                 for (String code : result.violations()) {
                     checks.add(FeatureConditionCheck.unsatisfied(code.startsWith("journal.") ? code : "journal." + code,
-                            FeatureConditionCheck.Category.AUTO, false));
+                            FeatureConditionCheck.Category.AUTO));
                 }
                 if (checks.isEmpty()) {
                     checks.add(FeatureConditionCheck.unverifiable("journal.unverifiable",
@@ -367,7 +367,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
             return;
         }
         for (String code : violations) {
-            checks.add(FeatureConditionCheck.unsatisfied(code, FeatureConditionCheck.Category.AUTO, false));
+            checks.add(FeatureConditionCheck.unsatisfied(code, FeatureConditionCheck.Category.AUTO));
         }
     }
     /**
@@ -382,7 +382,8 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
      *
      * <p>provider が無い場合は {@link #validate} と同じく満たさない扱いにする。照会に失敗した場合（{@code validatePrivacyAdministrators}
      * が例外を握って {@code privacyAdmins.unverifiable} にする場合）は、人数を比べられないことを guard へ伝えるため
-     * {@link AdministratorConditionCheck#unverifiable} で返す（guard は拒否する）。DB へは書かない。</p>
+     * {@link AdministratorConditionCheck#unverifiable} で返す（guard は拒否する）。業務の行は書かないが、開放状態を読む前に機能の開放の
+     * 世代の行を X lock する（行が無ければ作る。{@link PrivacyEnablementStateReader#read}）。</p>
      */
     @Override
     public List<AdministratorConditionCheck> checkAdministratorConditions() {
@@ -410,6 +411,27 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         }
         return List.of(AdministratorConditionCheck.evaluated(condition, administrators, MIN_PRIVACY_ADMINISTRATORS,
                 missing.isEmpty()));
+    }
+
+    /**
+     * 権限グループの割当の画面向け: 開放の条件と同じ照会（{@code validatePrivacyAdministrators}）で、NF07 の開閉に関わらず今の人数を
+     * 数える（{@link #checkAdministratorConditions} は NF07 が閉じている間は判定しないため、開く前の案内に使えない）。参照の画面から
+     * 呼ぶため、開放状態（{@link PrivacyEnablementStateReader#read}。世代の行を lock する）は読まず、lock を取らない。
+     */
+    @Override
+    public AdministratorConditionCheck currentPrivacyAdministrators() {
+        List<String> missing = new ArrayList<>();
+        int administrators = validatePrivacyAdministrators(authorizationTenantId(), missing);
+        AdministratorConditionCheck.Condition condition = AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS;
+        if (missing.contains(UNVERIFIABLE_PRIVACY_ADMINS)) {
+            return AdministratorConditionCheck.unverifiable(condition, MIN_PRIVACY_ADMINISTRATORS);
+        }
+        if (administrators < 0) {
+            // シングルサインオンの接続（有効な OIDC の IdP）が未登録で数えられない。0 名として返すと、画面が理由を示せない。
+            return AdministratorConditionCheck.notEvaluated(condition, MIN_PRIVACY_ADMINISTRATORS);
+        }
+        return AdministratorConditionCheck.evaluated(condition, administrators, MIN_PRIVACY_ADMINISTRATORS,
+                missing.isEmpty());
     }
 
     /**

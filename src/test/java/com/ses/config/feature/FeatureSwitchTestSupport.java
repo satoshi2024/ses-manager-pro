@@ -47,7 +47,7 @@ final class FeatureSwitchTestSupport {
 
     /**
      * DB の源（feature-enablement-console design §3.1。本番の目録。全ての開放単位を DB の開放状態で開閉する）で、指定した機能の開放状態だけを
-     * 閉じ、それ以外は開いた（要る署名は無期限とした snapshot）FeatureSwitches。閉じた機能の応答が property の源と同じになることを
+     * 閉じ、それ以外は開いた FeatureSwitches。閉じた機能の応答が property の源と同じになることを
      * 確かめる変種に使う（FE-A04）。
      */
     static FeatureSwitches databaseDisabledOnly(Feature... disabled) {

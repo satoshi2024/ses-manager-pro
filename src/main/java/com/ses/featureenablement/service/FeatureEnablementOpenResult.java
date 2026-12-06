@@ -5,8 +5,8 @@ import com.ses.featureenablement.condition.FeatureConditionCheck;
 import java.util.List;
 
 /**
- * 開く操作の結果（ENT-FE-C1）。{@code CONTENT_CHANGED}・{@code CONDITIONS_UNSATISFIED} は 409 だが、世代の行の lock の直後の失効の先行の
- * 閉鎖を commit してから返すため、例外ではなく結果の値で返す（controller が 409 にし、成り立たない条件を添える）。
+ * 開く操作の結果（ENT-FE-C1）。{@code CONTENT_CHANGED}・{@code CONDITIONS_UNSATISFIED} は 409 だが、成り立たない条件と番号を
+ * 画面に返すため、例外ではなく結果の値で返す（状態は変えない。controller が 409 にし、成り立たない条件を添える）。
  *
  * @param outcome 結果
  * @param state   開いた後の開放状態（{@code OPENED} の時。NF05 は {@code OPEN_PENDING_RESTART}）

@@ -34,9 +34,9 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * D-03（AWS KMS 非対称署名、鍵 version 単位の失効。2026-11-18 決定）の {@link PrivacyTrustSource} の adapter（NF07-TRUST）。
+ * AWS KMS（非対称署名、鍵 version 単位の失効。2026-11-18 決定）の {@link PrivacyTrustSource} の adapter（NF07-TRUST）。
  *
- * <p>application は AWS を呼ばない（SDK も持たない）。署名は D-03 owner が KMS で行い（key spec {@code ECC_NIST_EDWARDS25519}、
+ * <p>application は AWS を呼ばない（SDK も持たない）。署名は鍵の管理者が KMS で行い（key spec {@code ECC_NIST_EDWARDS25519}、
  * 署名算法 {@code ED25519_SHA_512}、{@code MessageType=RAW}）、application は {@code GetPublicKey} の公開鍵を trust 文書
  * （{@link KmsTrustDocument}）から読み、JDK の Ed25519 で検証する。文書は {@code privacy.trust.kms.anchor-file} の file で、
  * anchor と、鍵（{@code authorityId:keyId}）・policy envelope の {@code revocationReference} の失効状態を同じ文書が持つ。

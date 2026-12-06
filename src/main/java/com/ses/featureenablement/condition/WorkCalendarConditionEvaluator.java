@@ -60,7 +60,7 @@ public class WorkCalendarConditionEvaluator implements FeatureConditionEvaluator
                     e.getClass().getSimpleName());
             return List.of(new FeatureConditionCheck(FeatureEnablementCatalog.CODE_NF02_CALENDAR_UNVERIFIABLE,
                     FeatureConditionCheck.Category.AUTO, FeatureConditionCheck.Scope.OPEN_ONLY,
-                    FeatureConditionCheck.Status.UNVERIFIABLE, false, null, List.of()));
+                    FeatureConditionCheck.Status.UNVERIFIABLE, null, List.of()));
         }
         Optional<WorkCalendar> current = calendars == null ? Optional.empty() : calendars.stream()
                 .filter(calendar -> covers(calendar, today))
@@ -68,12 +68,12 @@ public class WorkCalendarConditionEvaluator implements FeatureConditionEvaluator
         if (current.isEmpty()) {
             return List.of(new FeatureConditionCheck(FeatureEnablementCatalog.CODE_NF02_CALENDAR,
                     FeatureConditionCheck.Category.AUTO, FeatureConditionCheck.Scope.OPEN_ONLY,
-                    FeatureConditionCheck.Status.UNSATISFIED, false, null, List.of(DETAIL_MISSING)));
+                    FeatureConditionCheck.Status.UNSATISFIED, null, List.of(DETAIL_MISSING)));
         }
         LocalDate end = coverageEnd(current.get().getValidTo(), calendars);
         return List.of(new FeatureConditionCheck(FeatureEnablementCatalog.CODE_NF02_CALENDAR,
                 FeatureConditionCheck.Category.AUTO, FeatureConditionCheck.Scope.OPEN_ONLY,
-                FeatureConditionCheck.Status.SATISFIED, false, end == null ? null : end.plusDays(1),
+                FeatureConditionCheck.Status.SATISFIED, end == null ? null : end.plusDays(1),
                 List.of(DETAIL_FOUND)));
     }
 

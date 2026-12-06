@@ -1305,6 +1305,10 @@ $(function() {
                         // break-glass scope違反の受動API要求は画面を描画継続するためToastを抑止する
                         return;
                     }
+                    if (xhr.status === 409 && payload && payload.data && payload.data.confirmationRequired === true) {
+                        // 確認を求める応答（LegalEntityConfirmation）。画面が確認の dialog を出すので、失敗のToastを重ねない
+                        return;
+                    }
                 } catch (e) { /* non-JSON error pages are handled by CustomErrorController */ }
                 const fallback = {
                     400: '入力内容に誤りがあります。',

@@ -81,7 +81,8 @@ public class IntegrationHubBootConditions {
          * 閉じている理由: {@code nf05.boot.readFailed}（起動の前に DB を読めなかった）・{@code nf05.boot.closed}（起動の前の判定で閉。
          * 理由は履歴・log）・{@code nf05.boot.unverifiable}（評価できない条件だけで閉。状態は変えない）・{@code nf05.boot.safetyNet}
          * （起動の境界の検査の安全網で閉。評価できない違反だけなら {@code nf05.boot.unverifiable}）・{@code
-         * nf05.boot.superseded}（起動の後に別の接続の内容で開き直された。次の起動で新しい内容になる）・{@code
+         * nf05.boot.superseded}（起動の後に別の接続の内容で開き直された。この process の配備の設定がその内容と同じなら次の起動で開き、
+         * 違えば起動の前の照合で自動で閉じる）・{@code
          * nf05.boot.notRestarted}（property の源、または起動の後に開いた。次の起動で開く）。
          */
         @Override

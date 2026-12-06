@@ -1,0 +1,73 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: '(3/4) 納品された image を置く場所（ECR）。3 つの image を digest を変えずに写してから、30-app を作ります。'
+
+# この file の文字列のうち、AWS の resource に書き込まれる物は英数字だけにしている（日本語は画面の説明と、この comment だけ）。
+# image の自動の削除（lifecycle policy）は付けない。動いている app が使う image や、前の版へ戻すための image を消さないため。
+# EncryptionConfiguration を変えると repository が作り直しになるため、AWS の管理する鍵（AES256）に固定する。
+# 名前を変えると作り直しになるため、stack の名前から作る（stack の名前は後から変えられない。英小文字・数字・hyphen で付ける）。
+
+Resources:
+  AppRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: !Sub ${AWS::StackName}/app
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+
+  MigratorRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: !Sub ${AWS::StackName}/migrator
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+
+  ClamavRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: !Sub ${AWS::StackName}/clamav
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+
+Outputs:
+  AppRepositoryUri:
+    Description: app の image を写す先
+    Value: !GetAtt AppRepository.RepositoryUri
+    Export:
+      Name: !Sub ${AWS::StackName}-AppRepositoryUri
+  AppRepositoryArn:
+    Value: !GetAtt AppRepository.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-AppRepositoryArn
+  MigratorRepositoryUri:
+    Description: 移行用の image を写す先
+    Value: !GetAtt MigratorRepository.RepositoryUri
+    Export:
+      Name: !Sub ${AWS::StackName}-MigratorRepositoryUri
+  MigratorRepositoryArn:
+    Value: !GetAtt MigratorRepository.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-MigratorRepositoryArn
+  ClamavRepositoryUri:
+    Description: ClamAV の image を写す先
+    Value: !GetAtt ClamavRepository.RepositoryUri
+    Export:
+      Name: !Sub ${AWS::StackName}-ClamavRepositoryUri
+  ClamavRepositoryArn:
+    Value: !GetAtt ClamavRepository.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-ClamavRepositoryArn

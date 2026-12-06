@@ -1,0 +1,15 @@
+{
+  "Statement": [
+    { "Effect": "Allow", "Action": "Update:*", "Principal": "*", "Resource": "*" },
+    {
+      "Effect": "Deny",
+      "Action": ["Update:Replace", "Update:Delete"],
+      "Principal": "*",
+      "Resource": [
+        "LogicalResourceId/AppRepository",
+        "LogicalResourceId/MigratorRepository",
+        "LogicalResourceId/ClamavRepository"
+      ]
+    }
+  ]
+}
