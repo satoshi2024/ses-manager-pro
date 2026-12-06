@@ -24,6 +24,11 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -34,11 +39,11 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,7 +62,9 @@ import static org.mockito.Mockito.when;
  * </ul>
  *
  * <p>部品は試験の context の実物（mapper・監査・transaction・永続 session）で、prod の判定だけを {@link MockEnvironment} で与える。
- * 同時の起動は、各回で新しい ticket の入口を開いてから2つの task を同時に走らせ、それを数回くり返す。</p>
+ * 同時の起動は確定的に作る（F1d。F1c review P3-e）: 別の接続で incident の行を {@code SELECT … FOR UPDATE} で持ったまま2つの task を
+ * 始め、2つとも閉じる更新に入り（呼出しの数）、その行の lock を待っている（{@code performance_schema.data_lock_waits}）ことを確かめてから
+ * 放す。閉じる更新の結果は mapper を包んで数え、合計が1であることを断言する。</p>
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -84,7 +91,7 @@ class EmergencyAccessModeMySqlTest {
 
     private static final String TENANT = "default";
     private static final long WAIT_SECONDS = 60;
-    private static final int RACE_ROUNDS = 5;
+    private static final long LOCK_WAIT_SECONDS = 30;
     private static final AtomicLong SEQUENCE = new AtomicLong(System.nanoTime() % 1_000_000_000L);
 
     @Autowired
@@ -117,46 +124,71 @@ class EmergencyAccessModeMySqlTest {
     @Test
     void 設定を外した2つのtaskが同時に起動しても閉じるのは1件で必須の監査も1件() throws Exception {
         String emergency = emergencyAccount();
+        String ticket = "F1d-race-" + SEQUENCE.incrementAndGet();
+        EmergencyAccessMode opener = mode(emergency, ticket);
+        opener.validateAtStartup();
+        opener.openWhenReady();
+        assertThat(status(ticket)).isEqualTo("ACTIVE");
+        Long incidentId = jdbc.queryForObject("SELECT id FROM t_break_glass_incident WHERE tenant_id = ? AND incident_key = ?",
+                Long.class, TENANT, EmergencyAccessMode.INCIDENT_KEY_PREFIX + ticket);
+
+        AtomicInteger closeCalls = new AtomicInteger();
+        AtomicInteger closedRows = new AtomicInteger();
+        BreakGlassIncidentMapper counting = countingCloses(context.getBean(BreakGlassIncidentMapper.class), incidentId, closeCalls,
+                closedRows);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            for (int round = 0; round < RACE_ROUNDS; round++) {
-                String ticket = "F1c-race-" + SEQUENCE.incrementAndGet();
-                EmergencyAccessMode opener = mode(emergency, ticket);
-                opener.validateAtStartup();
-                opener.openWhenReady();
-                assertThat(status(ticket)).isEqualTo("ACTIVE");
-
-                CountDownLatch ready = new CountDownLatch(2);
-                CountDownLatch start = new CountDownLatch(1);
-                List<Future<Object>> tasks = new ArrayList<>();
+            List<Future<Object>> tasks = new ArrayList<>();
+            try (Connection holder = jdbc.getDataSource().getConnection()) {
+                // 別の接続で incident の行の排他 lock を持つ（主キーの一点。閉じる更新はこの行を待つ）
+                holder.setAutoCommit(false);
+                try (PreparedStatement lock = holder.prepareStatement("SELECT id FROM t_break_glass_incident WHERE id = ? FOR UPDATE")) {
+                    lock.setLong(1, incidentId);
+                    try (ResultSet locked = lock.executeQuery()) {
+                        assertThat(locked.next()).isTrue();
+                    }
+                }
                 for (int task = 0; task < 2; task++) {
-                    EmergencyAccessMode closer = mode(emergency, null);
+                    EmergencyAccessMode closer = mode(emergency, null, counting);
                     closer.validateAtStartup();
                     tasks.add(pool.submit(() -> {
-                        ready.countDown();
-                        if (!start.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
-                            throw new IllegalStateException("同時の起動を始められません");
-                        }
                         closer.openWhenReady();
                         return null;
                     }));
                 }
-                assertThat(ready.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
-                start.countDown();
-                for (Future<Object> task : tasks) {
-                    // どちらの task も起動を拒まない（先に閉じられていれば、後の task は何もしない）
-                    task.get(WAIT_SECONDS, TimeUnit.SECONDS);
+                // 2つの task が閉じる更新に入り（呼出しの数）、2つとも incident の行の lock を待っていることを確かめてから放す
+                // innodb_lock_wait_timeout（既定50秒）より短く待つ
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(LOCK_WAIT_SECONDS);
+                int waiting = 0;
+                while (System.nanoTime() < deadline) {
+                    for (Future<Object> task : tasks) {
+                        assertThat(task.isDone()).as("lock を放す前に task が終わった（待っていない）").isFalse();
+                    }
+                    waiting = waitingOnIncidents();
+                    if (closeCalls.get() == 2 && waiting == 2) {
+                        break;
+                    }
+                    Thread.sleep(50);
                 }
-
-                assertThat(status(ticket)).as("round %d", round).isEqualTo("CLOSED");
-                assertThat(jdbc.queryForObject("SELECT closed_at FROM t_break_glass_incident WHERE tenant_id = ? AND incident_key = ?",
-                        LocalDateTime.class, TENANT, EmergencyAccessMode.INCIDENT_KEY_PREFIX + ticket)).isNotNull();
-                assertThat(audits(EmergencyAccessMode.CLOSE_AUDIT_CODE, "%ticket=" + ticket + "&closed=restart%"))
-                        .as("閉じる更新と必須の監査は1件だけ（round %d）", round).isEqualTo(1);
+                assertThat(closeCalls.get()).as("閉じる更新に入った task の数").isEqualTo(2);
+                assertThat(waiting).as("incident の行の lock を待っている transaction の数").isEqualTo(2);
+                assertThat(closedRows.get()).as("lock を放す前は誰も閉じていない").isZero();
+                holder.rollback();
+            }
+            for (Future<Object> task : tasks) {
+                // どちらの task も起動を拒まない（後の task は0行で、監査ごと rollback する）
+                task.get(WAIT_SECONDS, TimeUnit.SECONDS);
             }
         } finally {
             pool.shutdownNow();
         }
+
+        assertThat(closedRows.get()).as("閉じる更新の合計").isEqualTo(1);
+        assertThat(status(ticket)).isEqualTo("CLOSED");
+        assertThat(jdbc.queryForObject("SELECT closed_at FROM t_break_glass_incident WHERE id = ?", LocalDateTime.class, incidentId))
+                .isNotNull();
+        assertThat(audits(EmergencyAccessMode.CLOSE_AUDIT_CODE, "%ticket=" + ticket + "&closed=restart%"))
+                .as("必須の監査は1件だけ（後の task の監査は rollback した）").isEqualTo(1);
     }
 
     // ---------------------------------------------------------------- helper
@@ -173,6 +205,10 @@ class EmergencyAccessModeMySqlTest {
     }
 
     private EmergencyAccessMode mode(String emergency, String ticket) {
+        return mode(emergency, ticket, context.getBean(BreakGlassIncidentMapper.class));
+    }
+
+    private EmergencyAccessMode mode(String emergency, String ticket, BreakGlassIncidentMapper incidents) {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("prod");
         if (ticket != null) {
@@ -185,10 +221,42 @@ class EmergencyAccessModeMySqlTest {
         oidc.setTenantId(TENANT);
         oidc.setBreakGlassUsernames(Set.of(emergency));
         return new EmergencyAccessMode(environment, clock, fixed(oidc), context.getBeanProvider(SysUserMapper.class),
-                context.getBeanProvider(BreakGlassIncidentMapper.class), context.getBeanProvider(AuditLogService.class),
+                fixed(incidents), context.getBeanProvider(AuditLogService.class),
                 fixed((SecurityNotifier) null), context.getBeanProvider(PlatformTransactionManager.class),
                 fixed((ProductionBootstrapMode) null), context.getBeanProvider(UserMfaMapper.class),
                 context.getBeanProvider(PersistentSessionService.class));
+    }
+
+    /** {@code t_break_glass_incident} の行の lock を待っている transaction の数（performance_schema）。 */
+    private int waitingOnIncidents() {
+        Integer count = jdbc.queryForObject("SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID) "
+                + "FROM performance_schema.data_lock_waits w JOIN performance_schema.data_locks req "
+                + "ON req.ENGINE = w.ENGINE AND req.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID "
+                + "WHERE req.OBJECT_SCHEMA = DATABASE() AND req.OBJECT_NAME = 't_break_glass_incident' AND req.LOCK_TYPE = 'RECORD'",
+                Integer.class);
+        return count == null ? 0 : count;
+    }
+
+    /** この incident の閉じる更新（{@code closeEmergency}）に入った数と、更新した行の合計を数える mapper（他は実物へ渡す）。 */
+    private static BreakGlassIncidentMapper countingCloses(BreakGlassIncidentMapper delegate, Long incidentId, AtomicInteger calls,
+                                                           AtomicInteger rows) {
+        return (BreakGlassIncidentMapper) Proxy.newProxyInstance(BreakGlassIncidentMapper.class.getClassLoader(),
+                new Class<?>[]{BreakGlassIncidentMapper.class}, (proxy, method, args) -> {
+                    boolean close = "closeEmergency".equals(method.getName()) && args != null && incidentId.equals(args[1]);
+                    if (close) {
+                        calls.incrementAndGet();
+                    }
+                    Object result;
+                    try {
+                        result = method.invoke(delegate, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                    if (close && result instanceof Integer updated) {
+                        rows.addAndGet(updated);
+                    }
+                    return result;
+                });
     }
 
     private String status(String ticket) {
