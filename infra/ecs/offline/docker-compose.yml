@@ -75,13 +75,14 @@ services:
       SESSION_HASH_KEY: sim-only-session-hash-key-00000001
       MFA_ENCRYPTION_KEY: sim-only-mfa-encryption-key-0000001
       MFA_CURRENT_KEY_VERSION: v1
-      OIDC_ENABLED: "true"
-      LOCAL_LOGIN_ENABLED: "false"
+      # ログインの方式（ENT-AUTH-F1）。OIDC_ENABLED・LOCAL_LOGIN_ENABLED は方式から導くため置かない（置くと起動しない）
+      LOGIN_MODE: OIDC
       BREAK_GLASS_LOGIN_ENABLED: "true"
       OIDC_REQUIRE_MFA_ASSURANCE: "true"
       MFA_ENABLED: "true"
       MFA_REQUIRED_FOR_BREAK_GLASS: "true"
-      BREAK_GLASS_USERNAMES: admin,breakglass2
+      # 緊急の口座はちょうど1つで admin と別（seed-breakglass-mfa.sql の breakglass2）
+      BREAK_GLASS_USERNAMES: breakglass2
       OIDC_ISSUER_URI: https://idp.sim.invalid/tenant/v2.0
       OIDC_AUTHORIZATION_URI: https://idp.sim.invalid/authorize
       OIDC_TOKEN_URI: https://idp.sim.invalid/token

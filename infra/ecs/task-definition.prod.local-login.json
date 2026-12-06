@@ -1,0 +1,268 @@
+{
+  "family": "ses-manager-prod",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "2048",
+  "memory": "6144",
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::ACCOUNT_ID:role/ecsTaskRole",
+  "containerDefinitions": [
+    {
+      "name": "ses-manager",
+      "image": "ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/ses-manager-pro@sha256:IMAGE_DIGEST",
+      "essential": true,
+      "cpu": 1024,
+      "memory": 2048,
+      "stopTimeout": 120,
+      "readonlyRootFilesystem": true,
+      "linuxParameters": {
+        "initProcessEnabled": true
+      },
+      "portMappings": [
+        {
+          "containerPort": 8080,
+          "protocol": "tcp"
+        }
+      ],
+      "environment": [
+        { "name": "SPRING_PROFILES_ACTIVE", "value": "prod" },
+        { "name": "AI_PROVIDER", "value": "mock" },
+        { "name": "AI_EXTERNAL_SEND_ENABLED", "value": "false" },
+        { "name": "CLOUDSIGN_ENABLED", "value": "false" },
+        { "name": "DIGITAL_INVOICE_PROVIDER", "value": "none" },
+        { "name": "SERVER_TOMCAT_THREADS_MAX", "value": "100" },
+        { "name": "DB_POOL_SIZE", "value": "10" },
+        { "name": "SHUTDOWN_TIMEOUT", "value": "30s" },
+        { "name": "TRUSTED_PROXIES", "value": "ALB_SUBNET_CIDRS_PLACEHOLDER" },
+        { "name": "LOGIN_MODE", "value": "LOCAL" },
+        { "name": "OIDC_TENANT_ID", "value": "default" },
+        { "name": "INTEGRATION_HUB_BOUND_TENANT_ID", "value": "default" },
+        { "name": "BREAK_GLASS_USERNAMES", "value": "" },
+        { "name": "ACCOUNTING_TENANT_IDS", "value": "default" },
+        { "name": "FREEE_ENABLED", "value": "false" },
+        { "name": "CERTIFICATION_NUMBER_CRYPTO_CURRENT_KEY_VERSION", "value": "v1" },
+        { "name": "COMPLIANCE_CREDENTIAL_CURRENT_KEY_VERSION", "value": "v1" },
+        { "name": "COMPLIANCE_GATE_FINGERPRINT_KEY_TENANTS", "value": "default" },
+        { "name": "COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_CURRENT_KEY_VERSION", "value": "v1" },
+        { "name": "TZ", "value": "Asia/Tokyo" },
+        { "name": "RESUME_LEDGER_COPY_ALIGNMENT_ENABLED", "value": "false" },
+        { "name": "APP_SCHEDULING_ENABLED", "value": "false" },
+        { "name": "SECURITY_BOOTSTRAP_ENABLED", "value": "true" },
+        { "name": "SECURITY_BOOTSTRAP_EXPIRES_AT", "value": "SECURITY_BOOTSTRAP_EXPIRES_AT_PLACEHOLDER" },
+        { "name": "FILE_SCANNER_HOST", "value": "127.0.0.1" },
+        { "name": "FILE_SCANNER_PORT", "value": "3310" },
+        { "name": "METRICS_SCRAPER_ENABLED", "value": "true" },
+        { "name": "METRICS_SCRAPER_USERNAME", "value": "METRICS_SCRAPER_USERNAME_PLACEHOLDER" },
+        { "name": "PRIVACY_TRUST_KMS_ANCHOR_FILE", "value": "" },
+        { "name": "UPLOAD_BASE_PATH", "value": "/app/uploads/current" },
+        { "name": "BACKUP_QUIESCE_ENABLED", "value": "true" },
+        { "name": "FEATURE_ENABLEMENT_ALLOWED", "value": "true" }
+      ],
+      "secrets": [
+        {
+          "name": "DB_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/db:password::"
+        },
+        {
+          "name": "DB_USERNAME",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/db:username::"
+        },
+        {
+          "name": "DB_URL",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/db:url::"
+        },
+        {
+          "name": "BATCH_TOKEN_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/app:BATCH_TOKEN_SECRET::"
+        },
+        {
+          "name": "SESSION_HASH_KEY",
+          "valueFrom": "arn:aws:ssm:ap-northeast-1:ACCOUNT_ID:parameter/ses/prod/SESSION_HASH_KEY"
+        },
+        {
+          "name": "MFA_ENCRYPTION_KEY",
+          "valueFrom": "arn:aws:ssm:ap-northeast-1:ACCOUNT_ID:parameter/ses/prod/MFA_ENCRYPTION_KEY"
+        },
+        {
+          "name": "PWA_CONTEXT_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/app:PWA_CONTEXT_SECRET::"
+        },
+        {
+          "name": "BP_BANK_ACCOUNT_ENCRYPTION_KEY",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/app:BP_BANK_ACCOUNT_ENCRYPTION_KEY::"
+        },
+        {
+          "name": "CERTIFICATION_NUMBER_CRYPTO_KEYS_V1",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/crypto:CERTIFICATION_NUMBER_CRYPTO_KEYS_V1::"
+        },
+        {
+          "name": "COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/crypto:COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1::"
+        },
+        {
+          "name": "COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/crypto:COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1::"
+        },
+        {
+          "name": "METRICS_SCRAPER_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/app:METRICS_SCRAPER_PASSWORD::"
+        }
+      ],
+      "mountPoints": [
+        {
+          "sourceVolume": "tmp",
+          "containerPath": "/tmp",
+          "readOnly": false
+        },
+        {
+          "sourceVolume": "uploads",
+          "containerPath": "/app/uploads",
+          "readOnly": false
+        },
+        {
+          "sourceVolume": "privacy-trust",
+          "containerPath": "/app/privacy-trust",
+          "readOnly": true
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/ses-manager-prod",
+          "awslogs-region": "ap-northeast-1",
+          "awslogs-stream-prefix": "ses",
+          "awslogs-create-group": "false"
+        }
+      },
+      "healthCheck": {
+        "command": [
+          "CMD-SHELL",
+          "test \"$(curl -sS -o /dev/null -m 4 -w '%{http_code}' http://127.0.0.1:8080/actuator/health/liveness)\" = 200 || exit 1"
+        ],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 180
+      }
+    },
+    {
+      "name": "clamav",
+      "image": "ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/ses-clamav@sha256:CLAMAV_IMAGE_DIGEST",
+      "essential": false,
+      "cpu": 1024,
+      "memory": 4096,
+      "restartPolicy": {
+        "enabled": true,
+        "restartAttemptPeriod": 60
+      },
+      "readonlyRootFilesystem": true,
+      "mountPoints": [
+        { "sourceVolume": "clamav-db", "containerPath": "/var/lib/clamav", "readOnly": false },
+        { "sourceVolume": "clamav-run", "containerPath": "/run/clamav", "readOnly": false },
+        { "sourceVolume": "clamav-log", "containerPath": "/var/log/clamav", "readOnly": false },
+        { "sourceVolume": "clamav-tmp", "containerPath": "/tmp", "readOnly": false }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/ses-manager-prod",
+          "awslogs-region": "ap-northeast-1",
+          "awslogs-stream-prefix": "clamav",
+          "awslogs-create-group": "false"
+        }
+      },
+      "healthCheck": {
+        "command": [
+          "CMD-SHELL",
+          "clamdcheck.sh || exit 1"
+        ],
+        "interval": 60,
+        "timeout": 10,
+        "retries": 10,
+        "startPeriod": 300
+      }
+    }
+  ],
+  "volumes": [
+    {
+      "name": "tmp"
+    },
+    { "name": "clamav-db" },
+    { "name": "clamav-run" },
+    { "name": "clamav-log" },
+    { "name": "clamav-tmp" },
+    {
+      "name": "uploads",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "fs-PLACEHOLDER",
+        "transitEncryption": "ENABLED",
+        "authorizationConfig": {
+          "accessPointId": "fsap-PLACEHOLDER",
+          "iam": "ENABLED"
+        }
+      }
+    },
+    {
+      "name": "privacy-trust",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "fs-PLACEHOLDER",
+        "transitEncryption": "ENABLED",
+        "authorizationConfig": {
+          "accessPointId": "fsap-TRUST_PLACEHOLDER",
+          "iam": "ENABLED"
+        }
+      }
+    }
+  ],
+  "_offlineAcceptanceNotes": {
+    "IMAGE_DIGEST": "PLACEHOLDER - replace with ECR registry digest after push; never use LOCAL_IMAGE_ID here. Decided 2026-11-18 (deploy-runbook section 1.6 item 5): the app image goes to a private ECR repository and is deployed by its registry digest; the docker save/load decision XB-10 covers the backup tool image only. Record the git SHA, the ECR tag and the digest together (runbook section 1.4)",
+    "CLAMAV_IMAGE_DIGEST": "PLACEHOLDER - the ClamAV sidecar image pinned by its registry digest: the image derived from the official one by infra/ecs/clamav/Dockerfile (the official image as is neither owns the bind volumes nor starts on a read-only root filesystem). Keeping it in ECR is the RB-DEPLOY initial design (SRE to confirm), not part of the 2026-11-18 decision (runbook section 1.6 item 6)",
+    "ACCOUNT_ID": "PLACEHOLDER",
+    "executionRoleArn": "PLACEHOLDER - OUT-OF-SCOPE until real IAM",
+    "taskRoleArn": "PLACEHOLDER - OUT-OF-SCOPE until real IAM",
+    "awslogs": "PLACEHOLDER - CloudWatch NOT verified offline",
+    "LOG_GROUP": "Create the log group (awslogs-group, /ecs/ses-manager-prod here) with a retention period BEFORE the task starts, by IaC or by the installation steps; awslogs-create-group is false, so the task does not create it. The managed policy AmazonECSTaskExecutionRolePolicy has no logs:CreateLogGroup, and a group created by the task would have no retention period. For the length of the retention see runbook SRE-12.",
+    "secrets": "PLACEHOLDER ARNs - no plaintext DB secrets in environment",
+    "loginMode": "LOCAL login mode (ENT-AUTH-F1, runbook sections 1.0 row 43 and 5): every user signs in with a password and an authenticator app; there is no IdP. The OIDC settings of rows 6-12 are absent (any OIDC_* name other than OIDC_TENANT_ID refuses the start). Daily administrators and the other users are issued setup codes and choose their own password and authenticator app at /activate (runbook section 5.3).",
+    "requiredSettings": "The canonical list of the settings prod refuses to start without is .kiro/specs/production-launch/deploy-runbook.md section 1.0 (rows 1-26 and 43 always, except rows 6-12 (the IdP), which the LOCAL login mode must not carry; rows 27-30 only with FREEE_ENABLED=true); this template only carries their names. Every *_PLACEHOLDER value and ARN must be replaced; left unreplaced, the app or the task refuses to start. Key-version suffixes (_V1) must match the *_CURRENT_KEY_VERSION values. COMPLIANCE_GATE_FINGERPRINT_KEY_TENANTS lists the tenants whose fingerprint keys are read from the COMPLIANCE_GATE_FINGERPRINT_KEYS_<TENANT>_* variables. LOGIN_MODE is exactly LOCAL (this template) or OIDC (task-definition.prod.json); the app derives OIDC_ENABLED and LOCAL_LOGIN_ENABLED from it and refuses them when they are given (runbook section 1.0 row 43). BREAK_GLASS_USERNAMES stays empty for the bootstrap start and gets exactly one name, the emergency account and not admin, at runbook section 5.5. EMERGENCY_ACCESS_EXPIRES_AT and EMERGENCY_ACCESS_TICKET are absent; set both only to open the emergency entry (runbook section 5.4, rows 44-45). FREEE_ENABLED=false keeps freee off; to turn it on, set FREEE_ENABLED=true and add FREEE_CLIENT_ID, FREEE_CLIENT_SECRET, FREEE_TOKEN_ENCRYPTION_KEY (secrets) and FREEE_REDIRECT_URI (HTTPS), or the app refuses to start. TZ=Asia/Tokyo is required (runbook sections 1.0 and 4; the image also sets it and -Duser.timezone): without it the JVM runs in UTC, a 30-minute account lock lasts about 9.5 hours and timestamps shift by 9 hours. If you override JAVA_TOOL_OPTIONS, keep -Duser.timezone=Asia/Tokyo. RESUME_LEDGER_COPY_ALIGNMENT_ENABLED=false until the Privacy owner and document owner sign the V197 copy-disposal policy (runbook section 4.3); switch it to true after the signature.",
+    "INTEGRATION_HUB_BOUND_TENANT_ID": "Not a secret. The deployment tenant, the same value from the first start on and at every later start (deploy-runbook section 1.0, the settings that do not stop the start, and SRE-10): default on a single-tenant deployment, like OIDC_TENANT_ID. The app starts without it, but then every start with NF05_OUTBOUND closed records the outbound OFF row with another fingerprint and NF05_OUTBOUND cannot be opened until a start with the right value. The validator therefore requires it in both phases, in environment and not empty; it does not compare it with OIDC_TENANT_ID.",
+    "initialStart": "This template is the FIRST start (runbook sections 4 and 4.2): APP_SCHEDULING_ENABLED=false (one task, scheduler off; SchedulingConfig treats a missing value as true, so the scheduler would run without it), SECURITY_BOOTSTRAP_ENABLED=true, SECURITY_BOOTSTRAP_EXPIRES_AT replaced by an offset ISO-8601 time no more than 24 hours after the start (left unreplaced, the app refuses to start), BREAK_GLASS_USERNAMES empty, SECURITY_BOOTSTRAP_REOPEN_TICKET, OIDC_ENABLED, LOCAL_LOGIN_ENABLED and EMERGENCY_ACCESS_* absent, and no legacy feature switch variables (features are opened inside /feature-enablement after bootstrap). At runbook section 5.5 remove SECURITY_BOOTSTRAP_ENABLED and SECURITY_BOOTSTRAP_EXPIRES_AT and set BREAK_GLASS_USERNAMES to exactly one name (the emergency account, not admin). Set APP_SCHEDULING_ENABLED=true only after the scheduler conditions of runbook section 4 are met: the start after bootstrap ended (section 5.5) and section 4.7 steps 1 to 4 done (the backup write quiesce instance row, the scheduled backup resumed, the first ONLINE checkpoint VALID). No sign-off by a person is one of these conditions.",
+    "FILE_SCANNER": "Decided 2026-11-18 (runbook section 1.6 item 6): ClamAV (clamd INSTREAM) runs as a sidecar in this task and the task memory grows for it; so FILE_SCANNER_HOST=127.0.0.1 and FILE_SCANNER_PORT=3310 (the task shares one network namespace). Everything else about the sidecar is the RB-DEPLOY initial design that SRE confirms and measures: task 2048 CPU / 6144 MiB = app 1024 / 2048 (hard limit, so the JVM heap stays at 75% of 2048) + clamav 1024 / 4096; essential=false (the app keeps serving and uploads stay in quarantine while clamd is down); restartPolicy enabled (see CLAMAV_RESTART; detection stays an SRE item); read-only root filesystem with the clamav-* bind volumes for the signature database, run, log and tmp; no secrets and no app settings in the sidecar; the derived image built from infra/ecs/clamav and pushed to ECR; clamdcheck.sh (the health script of the derived image) as the health command. clamd listens on 127.0.0.1 only (TCPAddr in clamd.conf of the derived image, infra/ecs/clamav). Uploads that arrived while clamd was down are not rescanned automatically; an administrator rescans them (runbook section 1.6 item 6).",
+    "TASK_SIZE": "The template keeps task 2048 CPU / 6144 MiB, app 1024 / 2048 and clamav 1024 / 4096. A deployment may use any Fargate (Linux) combination with the app at 2048 MiB or more (its hard limit is the base of the JVM heap, 75%) and clamav at 3072 MiB or more (the ClamAV documentation: 3 GiB minimum, 4 GiB preferred); the validator checks this in the Actual mode. The sizes are not measured yet.",
+    "WRITABLE_VOLUMES": "Both containers run as a non-root user on a read-only root filesystem. A Fargate bind volume is empty, owned by root with mode 0755, unless the Dockerfile of the image declares the same absolute path as a VOLUME and sets its owner before that declaration. So the bind volumes here are exactly the paths the images declare: /tmp owned by uid 10001 in the app image (Dockerfile), and /var/lib/clamav, /run/clamav, /var/log/clamav and /tmp owned by clamav in the derived ClamAV image (infra/ecs/clamav/Dockerfile). Do not override user, rename a containerPath or add a bind volume without changing the image. /app/uploads and /app/privacy-trust are EFS mounts whose owner comes from the access point. This follows the AWS documentation and is checked with Docker volumes in CI (scripts/release/verify-release-image.sh); it has NOT been run on real Fargate yet. Fallback if the owner of the bind volumes turns out not to hold on real Fargate: Linux tasks on Fargate support linuxParameters.tmpfs since 2026-01-06, so replace the bind volumes. For the app: { \"containerPath\": \"/tmp\", \"size\": 256, \"mountOptions\": [\"uid=10001\", \"gid=10001\", \"mode=1777\"] } (the form the offline compose runs; uid, gid and mode have not been tried on Fargate). For clamav the same four paths, with the numeric uid and gid that id clamav prints in the image (uid 100 in the official Alpine image; confirm both): /var/lib/clamav (size 1024 or more: an update holds two copies, mode=0750), /run/clamav (size 16, mode=0750), /var/log/clamav (size 64, mode=0750) and /tmp (size 256 or more, mode=1777); a tmpfs is empty, so the signatures in the image are not used and every start needs the network. This template does not use tmpfs, because a tmpfs takes the memory of the task instead of the ephemeral storage (the ClamAV database alone is several hundred MiB); the validator therefore refuses tmpfs, and a switch changes the template, the memory sizes and the validator together.",
+    "CLAMAV_RESTART": "ECS restarts a non-essential container only when it has a restartPolicy (supported for Linux containers on Fargate), and only when the container exits: an UNHEALTHY container is not restarted, and a container that exits before it ran for restartAttemptPeriod (60 to 1800 seconds, 300 when absent) is not restarted either. The entrypoint of the derived image (infra/ecs/clamav) therefore turns the exit of clamd into the exit of the container, after at least 90 seconds; so restartAttemptPeriod must be given and from 60 to 89 (60 here). The official entrypoint ends in tail -f /dev/null, so with it the container would never exit and the restartPolicy would do nothing. Do not override command, entryPoint or workingDirectory. The app has no restartPolicy (a refused start must stop the task, so that the service sees it) and neither container has dependsOn.",
+    "CLAMAV_SIGNATURES": "The entrypoint of the derived image runs freshclam once and then decides by the age of the signatures only: clamd starts when main and daily exist and daily was created no more than CLAMAV_MAX_SIGNATURE_AGE_HOURS ago (default 120; 1 to 168; the publication of daily has paused for days before, so a short limit stops uploads although the egress works). When daily is older than 48 hours (or than a shorter limit), the log carries the fixed words [ses-clamav] WARN signature-age at the start and then every hour while it lasts. A failed update with fresh signatures starts with a WARN in the log, and an update that reports success but leaves old signatures (429 and cool-down of the CDN) does not start; until then uploads stay in quarantine and the app is usable. The age stops clamd at the start only: SRE watches for [ses-clamav] WARN signature-age. Optional settings of the clamav container, all in environment and none of them secret: CLAMAV_MAX_SIGNATURE_AGE_HOURS, CLAMAV_PRIVATE_MIRROR (internal mirror; freshclam refuses *.clamav.net) and CLAMAV_HTTP_PROXY_SERVER with CLAMAV_HTTP_PROXY_PORT (proxy without a password). The image is linux/amd64 only, so runtimePlatform must not be ARM64.",
+    "CLAMAV_HEALTH": "ECS accepts a healthCheck.startPeriod of 0 to 300 seconds (interval 5 to 300, timeout 2 to 60, retries 1 to 10); a larger value is refused at RegisterTaskDefinition. clamd answers only after the signature database is downloaded and loaded, so the time beyond startPeriod is absorbed by retries: clamav becomes UNHEALTHY only after startPeriod 300 s + retries 10 x interval 60 s = 900 s without an answer. The container is non-essential, and the health of the task is derived from the essential containers only: while clamav is UNKNOWN or UNHEALTHY the app starts, stays healthy and serves requests; uploads stay in quarantine until clamd answers. The same retries mean that a clamd that hangs without exiting is reported only after about 10 minutes: SRE watches it separately (runbook section 1.6 item 6). SRE measures the real start time.",
+    "METRICS_SCRAPER": "Prometheus scrapes through the ALB over HTTPS with this machine account only (decided 2026-11-18, runbook section 1.6 item 7 and SRE-9), so METRICS_SCRAPER_ENABLED=true. METRICS_SCRAPER_USERNAME must not be admin or a break-glass name (always 401). METRICS_SCRAPER_PASSWORD comes from the secret store. The ALB listener rule / WAF restricts /actuator/prometheus to the scraper source.",
+    "PRIVACY_TRUST": "Decided 2026-11-18 (runbook section 1.6 item 11): NF07 trust documents live on EFS, the app mounts them read only, and the D-03 owner updates the file. The RB-DEPLOY initial design: mount path /app/privacy-trust (never /app or /app/config, which are Spring working-directory config locations) and an access point other than the uploads one. The read-only mount binds the app container only and is not an IAM boundary: ECS hands the task role credentials to every container in the task, the clamav sidecar included. Security confirms (runbook section 1.6 item 11): the EFS file system policy grants the task role ClientMount only on the privacy-trust access point and ClientWrite only on the uploads access point (condition elasticfilesystem:AccessPointArn), and the same policy lets the backup role write only through its one access point (uploads and backup staging under one root, so that both come from the same mount; the same POSIX user as the app, so the backup reads uploads read-only only through the :ro bind of its compose file, which Security accepts) and the restore principal write only the uploads access point; nobody writes through the privacy-trust read access point or the file system root, and only the D-03 owner role writes through the privacy-trust writer access point; the privacy-trust root is not contained in, and does not contain, the root of any other access point; both volumes mount with IAM authorization (iam ENABLED); the task role holds nothing else it does not need. PRIVACY_TRUST_KMS_ANCHOR_FILE stays empty in this template and at the initial (bootstrap) start; before using NF07 hold release (REL) or policy registration (NF07-REG), set it in a steady revision to the absolute path of the file under /app/privacy-trust/ (the NF07-TRUST section of the runbook).",
+    "BACKUP_QUIESCE": "Backup write quiesce (RB-QUIESCE, deploy-runbook section 1.0 rows 31-41): BACKUP_QUIESCE_ENABLED=true is stated explicitly. false is the emergency stop (U-7) and starts only together with BACKUP_QUIESCE_DISABLED_TICKET in the change-ticket form ^[A-Z][A-Z0-9]+-[0-9]+$ (for example CHG-1234); while it is in effect every backup fails and the RPO alert fires. The other BACKUP_QUIESCE_* values are optional and must stay within the ranges of section 1.0 (written as <number><unit>, unit ms, s, m, h or d). healthCheck.startPeriod must be at least BACKUP_QUIESCE_STARTUP_WAIT_MAX (60s) + 120 seconds, and stopTimeout (120) at least SHUTDOWN_TIMEOUT (30s) + 60 seconds (the task executor wait of 30 seconds and a margin for the 10-second drain before STOPPED). The DB_URL secret must not carry readOnlyPropagatesToServer=false: the app refuses to start.",
+    "FEATURE_ENABLEMENT": "Feature enablement (feature-enablement-console design section 10, deploy-runbook section 1.0 row 42): all 13 feature units are opened inside /feature-enablement by a request and a second administrator's approval. FEATURE_ENABLEMENT_ALLOWED is the emergency master switch, written exactly true or false (the app refuses yes, on, 1 and upper case) and given only here: the app also refuses to start when the effective value of app.feature-enablement.allowed differs from this environment variable. false closes every opened feature at the next start and cancels pending requests; use it for an emergency stop and for the first start after a restore (PITR). After it goes back to true, only the units whose closure is already written to the database stay closed (each feature is opened again by two administrators); a unit whose closure could not be written opens as the database says, without an approval. Before setting it back to true, confirm in the database that no unit is OPEN or OPEN_PENDING_RESTART and that the WARN errorCode=FEATURE_AUTO_CLOSE_PENDING has stopped (ops/backup/runbooks/restore-cutover.md section 4.7 step 3). Do not set APP_FEATURE_ENABLEMENT_* or other FEATURE_ENABLEMENT_* names, nor app.feature-enablement in SPRING_APPLICATION_JSON: the app and the validator refuse them. All legacy switch variables (FEATURE_NF*_ENABLED, PRIVACY_RETENTION_ENABLED, PRIVACY_DSAR_ENABLED, INTEGRATION_HUB_PUBLIC_API_ENABLED, INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED and their property spellings) and all approval values moved into in-system sign-offs and settings (FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF, IMPORT_ADMISSION_*, FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE even empty, PRIVACY_APPROVAL_*, PRIVACY_DSAR_DUE_DAYS, PRIVACY_DSAR_PACKAGE_MAX_AGE and INTEGRATION_HUB_(INBOUND|OUTBOUND)_(DECISION_ID|APPROVAL_DIGEST)) are refused by both the app and the validator in both phases. Operational values and keys such as PRIVACY_DSAR_DEADLINE_WARNING_DAYS, PRIVACY_JOURNAL_*, PRIVACY_TRUST_KMS_*, IMPORT_ROW_REFERENCE_HMAC_KEY and the NF05 allowed client CIDRs and destinations stay in the deployment.",
+    "validation": "pwsh infra/ecs/offline/validate-task-definition.ps1 checks this template. Check the definition with real values with -Mode Actual -TaskDefinitionPath <file> (-Phase Initial for the first start; -Phase Steady -Scheduler Enabled|Disabled from runbook section 5.5); evidence goes outside the repository unless -EvidenceRoot says otherwise (runbook section 4). Remove this _offlineAcceptanceNotes block before registering: ECS rejects unknown fields and the Actual mode fails on it.",
+    "TRUSTED_PROXIES": "PLACEHOLDER - replace with the ALB subnet CIDRs (comma separated; IPv4 must be RFC1918 or 100.64/10, /16 or narrower; IPv6 /48 or narrower). Left unreplaced, the app refuses to start (invalid CIDR). Never add 127.0.0.1: the container health check uses the plain-HTTP health path instead. See .kiro/specs/production-launch/forwarded-header-sanitize-notes.md",
+    "albTargetGroupHealthCheck": {
+      "path": "/actuator/health/readiness",
+      "matcher": "200",
+      "FORBIDDEN": "Do NOT use /actuator/health/liveness for ALB (REV-ECS-P1-001)"
+    },
+    "ecsContainerHealthCheck": {
+      "path": "/actuator/health/liveness",
+      "note": "Process liveness only; DB loss must not kill the task",
+      "strictStatus": "Healthy only on HTTP 200 (curl -w '%{http_code}' compared to 200). curl -f treats 302 as success, and no X-Forwarded-Proto is sent because a loopback peer is never trusted; /actuator/health{,/liveness,/readiness} answer over plain HTTP (FWD-SANITIZE P2-1)"
+    },
+    "efsUploads": {
+      "status": "EFS-ACTUAL=DEFERRED until real AWS",
+      "accessPointRootPath": "for example /ses-manager/files/uploads, under the root of the backup access point (runbook section 1.6 item 11 (b)(d)) - set on EFS Access Point (fsap-PLACEHOLDER), NOT in task efsVolumeConfiguration.rootDirectory when accessPointId is present",
+      "uploadBasePath": "Decided 2026-11-18 (runbook section 1.6 item 11 (f), choice A): UPLOAD_BASE_PATH=/app/uploads/current, where current is a relative one-segment symlink in the uploads access point root that points to a version directory (current -> v0 at the first deployment). Create v0 and current through the uploads access point BEFORE the app starts for the first time: the app creates its subdirectories at startup, so a missing current would become a real directory and the pointer would be lost silently. A restore writes a new version directory and switches current with one rename while the app is stopped. The validator requires this exact value in both modes",
+      "taskRootDirectory": "omit or \"/\" only when accessPointId is set (ECS API rule)"
+    },
+    "deferredExternalIac": [
+      "ALB target group / listener (readiness path)",
+      "security groups / private subnets",
+      "deployment circuit breaker (service-level)",
+      "autoscaling",
+      "ECR repository + digest pin deploy",
+      "EFS file system + access points (uploads, privacy-trust)",
+      "ECR repository for the ClamAV sidecar image"
+    ]
+  }
+}
