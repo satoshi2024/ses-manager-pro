@@ -101,6 +101,47 @@ public interface UserPermissionGroupMapper extends BaseMapper<UserPermissionGrou
                                                       @Param("providerId") Long providerId);
 
     /**
+     * LOCAL の方式（ENT-AUTH-F1 裁定8）の有効な privacy-admin の username。{@link #selectEffectivePrivacyAdminUsernames} と同じ数え方で、
+     * 「OIDC でログインできる」の代わりに「local でログインできる」（パスワードの hash を持つ。認証アプリの登録は数えない: 日常の管理者の
+     * 数え方と同じ。登録の前の人は最初の login で登録する）を条件にする。
+     */
+    @Select("""
+        SELECT DISTINCT u.username
+        FROM t_user_permission_group upg
+        JOIN m_permission_group pg ON pg.id = upg.group_id
+        JOIN sys_user u ON u.id = upg.user_id
+        WHERE upg.tenant_id = #{tenantId}
+          AND upg.deleted_flag = 0
+          AND pg.tenant_id = #{tenantId}
+          AND pg.group_key = 'privacy-admin'
+          AND pg.enabled = 1
+          AND pg.deleted_flag = 0
+          AND u.tenant_id = #{tenantId}
+          AND u.role = #{adminRole}
+          AND u.status = 1
+          AND u.deleted_flag = 0
+          AND u.password IS NOT NULL
+          AND u.password <> ''
+          AND NOT EXISTS (SELECT 1
+                          FROM t_user_permission_group o
+                          JOIN m_permission_group og ON og.id = o.group_id
+                          JOIN t_permission_group_action d ON d.group_id = og.id
+                          WHERE o.tenant_id = #{tenantId}
+                            AND o.user_id = u.id
+                            AND o.deleted_flag = 0
+                            AND og.tenant_id = #{tenantId}
+                            AND og.enabled = 1
+                            AND og.deleted_flag = 0
+                            AND d.tenant_id = #{tenantId}
+                            AND (d.action_key = '*' OR d.action_key LIKE 'privacy.%')
+                            AND d.deny_flag = 1
+                            AND d.deleted_flag = 0)
+        ORDER BY u.username
+        """)
+    List<String> selectEffectiveLocalPrivacyAdminUsernames(@Param("tenantId") String tenantId,
+                                                           @Param("adminRole") String adminRole);
+
+    /**
      * 利用者が {@code '*'}・{@code privacy.} 接頭辞の拒否行を持つ有効な group に所属する数（0 でなければ privacy の管理者として扱わない）。
      * 条件は {@link #selectEffectivePrivacyAdminUsernames} の {@code NOT EXISTS} と同じ（機能の開放の行為者の判定が、開放の条件の
      * 数え方と揃える。review rb-fe-c P3-3）。

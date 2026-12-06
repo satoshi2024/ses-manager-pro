@@ -53,6 +53,7 @@ public class BreakGlassServiceImpl implements BreakGlassService {
 
     /** 二人の確認の冷却。単体の生成（試験等）では未配線で、判定しない。 */
     private SensitiveActorPolicy sensitiveActorPolicy;
+    private final com.ses.config.ThinnedWarnings incidentWarnings = new com.ses.config.ThinnedWarnings();
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setSensitiveActorPolicy(SensitiveActorPolicy sensitiveActorPolicy) {
@@ -66,7 +67,9 @@ public class BreakGlassServiceImpl implements BreakGlassService {
             String tenantId = StringUtils.hasText(properties.getTenantId()) ? properties.getTenantId().trim() : tenantId();
             return incidentMapper.selectActive(tenantId, LocalDateTime.now(clock)) != null;
         } catch (RuntimeException e) {
-            log.warn("break-glass incidentを確認できないため無効として扱います: exceptionClass={}", e.getClass().getSimpleName());
+            // 匿名の login 画面ごとに呼ばれるため、DB の障害の間に log を溢れさせない（種類ごとに1分に1行。E4 review P3-4）
+            incidentWarnings.warn(log, "hasActiveIncident:" + e.getClass().getSimpleName(),
+                    "break-glass incidentを確認できないため無効として扱います: exceptionClass=" + e.getClass().getSimpleName());
             return false;
         }
     }

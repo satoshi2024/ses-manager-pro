@@ -69,6 +69,11 @@ public class LoginModePolicy {
         return mode() == LoginMode.LOCAL;
     }
 
+    /** prod の LOCAL の方式か（全員が local の login で、管理の変更に直前の確認が要る。ENT-AUTH-F1 裁定7）。 */
+    public boolean isLocalProduction() {
+        return isProduction() && isLocal();
+    }
+
     /** prod の profile か（{@code Environment.acceptsProfiles}）。 */
     public boolean isProduction() {
         return environment.acceptsProfiles(Profiles.of("prod"));

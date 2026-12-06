@@ -165,6 +165,44 @@ class FeatureEnablementActorPolicyTest {
         assertDenied(() -> policy().resolve(null, new MockHttpSession()));
     }
 
+    /**
+     * ENT-AUTH-F1 裁定7: prod の LOCAL の方式では、認証アプリ（TOTP）で確かめた local の session の管理者が行為者になれる（IdP 無しで機能を
+     * 開ける）。回復コードの session・第二要素の証拠の無い session・緊急の口座の session はなれない。方式を読めない生成は今までどおり不可。
+     */
+    @Test
+    void prodのLOCALの方式は認証アプリで確かめたlocalのsessionの管理者だけが行為者になれる() {
+        environment.setActiveProfiles("prod");
+        environment.setProperty(com.ses.config.LoginMode.PROPERTY, "LOCAL");
+        SysUser admin = user(1L, "管理者");
+        when(mapper.selectByIdAndTenant(1L, TENANT)).thenReturn(admin);
+        FeatureEnablementActorPolicy policy = policy();
+        policy.setPrivilegedSessionPolicy(new com.ses.service.security.PrivilegedSessionPolicy(
+                new com.ses.service.security.impl.SessionAuthenticationAssuranceResolver(), environment,
+                provider(new com.ses.config.LoginModePolicy(environment, Map::of, java.util.Properties::new)), provider(oidc),
+                provider(null), java.time.Clock.systemUTC()));
+        Authentication local = localAuthentication(admin);
+
+        assertThat(policy.resolve(local, localTotpVerified(1L)).userId()).isEqualTo(1L);
+        MockHttpSession recovery = new MockHttpSession();
+        recovery.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(1L, TENANT,
+                        com.ses.service.security.MfaEvidenceMethod.RECOVERY_CODE, java.time.Instant.now()));
+        assertDenied(() -> policy.resolve(local, recovery));
+        assertDenied(() -> policy.resolve(local, new MockHttpSession()));
+        MockHttpSession incident = localTotpVerified(1L);
+        incident.setAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE, 10L);
+        assertDenied(() -> policy.resolve(local, incident));
+        // 方式の判定を配線しない生成（単体の試験・slice）は、今までどおり prod の local の session を通さない
+        assertDenied(() -> policy().resolve(local, localTotpVerified(1L)));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
     /** FE-C05（J-05・design §11.3）: NF07 の行為者は有効な privacy-admin の所属者だけ。NF07 以外は所属を問わない。 */
     @Test
     void NF07ではprivacy_admin以外は403で所属を読めなければ403() {

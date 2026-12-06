@@ -17,6 +17,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class PwaSessionApiController {
     private final PwaUserContextService userContextService;
+    /** prod の LOCAL の方式の判定（slice の試験では無い。無ければ方式で絞らない）。 */
+    private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.PrivilegedSessionPolicy> sessionPolicy;
 
     /**
      * {@code restoreAvailable} は、ロック中の下書きをこのsessionで復元できるか（パスワード再認証に対応するか）。
@@ -32,6 +34,11 @@ public class PwaSessionApiController {
         return ApiResult.success(Map.of("userScope", resolution.context().userScope(),
                 "preserveQueue", resolution.preserveQueue(),
                 "restoreAvailable", PwaRestoreAuthorizationService.supportsPasswordReauthentication(
-                        authentication, request.getSession(false))));
+                        authentication, request.getSession(false), requireTotp())));
+    }
+
+    private boolean requireTotp() {
+        com.ses.service.security.PrivilegedSessionPolicy policy = sessionPolicy.getIfAvailable();
+        return policy != null && policy.localProduction();
     }
 }

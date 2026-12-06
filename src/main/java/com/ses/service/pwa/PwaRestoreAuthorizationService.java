@@ -99,13 +99,46 @@ public class PwaRestoreAuthorizationService {
      * （fail-closed。W3-09 R2-P3-1）。
      */
     public static boolean supportsPasswordReauthentication(Authentication authentication, HttpSession session) {
+        return supportsPasswordReauthentication(authentication, session, false);
+    }
+
+    /**
+     * {@link #supportsPasswordReauthentication(Authentication, HttpSession)} に加え、認証の強さ（ENT-AUTH-F1 裁定7。
+     * {@code AuthenticationAssuranceResolver} の判定）を見る。回復コードで入った session は復元に使えない（認証アプリを失った人が
+     * 登録し直すための session で、本人の下書きを開く確認にしない）。{@code requireTotp}（prod の LOCAL の方式）なら、認証アプリ（TOTP）で
+     * 確かめた session だけ。
+     */
+    public static boolean supportsPasswordReauthentication(Authentication authentication, HttpSession session,
+                                                           boolean requireTotp) {
         if (!supportsPasswordReauthentication(authentication) || session == null) return false;
         try {
-            return session.getAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE) == null
-                    && !ProductionBootstrapMode.isBootstrapSession(session);
+            if (session.getAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE) != null
+                    || ProductionBootstrapMode.isBootstrapSession(session)) return false;
         } catch (IllegalStateException invalidated) {
             return false;
         }
+        com.ses.service.security.AuthenticationAssurance.Level level =
+                ASSURANCE.resolve(authentication, session).level();
+        if (level == com.ses.service.security.AuthenticationAssurance.Level.LOCAL_RECOVERY_CODE) return false;
+        return !requireTotp || level == com.ses.service.security.AuthenticationAssurance.Level.LOCAL_TOTP;
+    }
+
+    /** 認証の強さの唯一の判定（状態を持たない）。 */
+    private static final com.ses.service.security.AuthenticationAssuranceResolver ASSURANCE =
+            new com.ses.service.security.impl.SessionAuthenticationAssuranceResolver();
+
+    /** prod の LOCAL の方式なら TOTP の session を求める（未配線なら求めない）。 */
+    private com.ses.service.security.PrivilegedSessionPolicy sessionPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPrivilegedSessionPolicy(com.ses.service.security.PrivilegedSessionPolicy sessionPolicy) {
+        this.sessionPolicy = sessionPolicy;
+    }
+
+    /** この session で復元できるか（画面の表示と復元の API が同じ判定を使う）。 */
+    public boolean restoreAvailable(Authentication authentication, HttpSession session) {
+        return supportsPasswordReauthentication(authentication, session,
+                sessionPolicy != null && sessionPolicy.localProduction());
     }
 
     public PwaRestoreProofResponse reauthenticate(PwaRestoreReauthenticateRequest request,
@@ -282,10 +315,10 @@ public class PwaRestoreAuthorizationService {
         }
     }
 
-    private static void rejectUnlessPasswordReauthentication(Authentication authentication, HttpSession session) {
+    private void rejectUnlessPasswordReauthentication(Authentication authentication, HttpSession session) {
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken) reject();
-        if (!supportsPasswordReauthentication(authentication, session)) throw new PwaRestoreReauthUnsupportedException();
+        if (!restoreAvailable(authentication, session)) throw new PwaRestoreReauthUnsupportedException();
     }
 
     private static void validateBoundary(String documentNonce, String userScope, HttpSession session,

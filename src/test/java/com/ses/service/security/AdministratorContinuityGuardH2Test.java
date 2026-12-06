@@ -97,6 +97,10 @@ class AdministratorContinuityGuardH2Test {
     private static final java.util.concurrent.atomic.AtomicReference<com.ses.privacy.production.PrivacyEnablementStateReader>
             STATE_READER = new java.util.concurrent.atomic.AtomicReference<>();
 
+    /** 起動時検査が読むログインの方式（ENT-AUTH-F1 裁定8。既定は無し = OIDC の数え方。試験ごとに戻す）。 */
+    private static final java.util.concurrent.atomic.AtomicReference<com.ses.config.LoginModePolicy> LOGIN_MODE =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
     @Autowired
     private com.ses.mapper.FeatureEnablementStateMapper featureStateMapper;
     @Autowired
@@ -115,7 +119,10 @@ class AdministratorContinuityGuardH2Test {
                     conditionProperties(), null, null, sysUserMapper, userMfaMapper, permissionGroupMapper, null, null);
             validator.setIdentityProviderMapper(identityProviderMapper);
             validator.setUserExternalIdentityMapper(userExternalIdentityMapper);
-            return validator::checkAdministratorConditions;
+            return () -> {
+                validator.setLoginModePolicy(LOGIN_MODE.get());
+                return validator.checkAdministratorConditions();
+            };
         }
 
         @Bean
@@ -127,6 +134,7 @@ class AdministratorContinuityGuardH2Test {
             // J-17 の試験が NF07 の開放状態を読む部品を差し替える（既定は無し = NF07 を DB で管理しない従来の判定）
             return () -> {
                 validator.setEnablementStateReader(STATE_READER.get());
+                validator.setLoginModePolicy(LOGIN_MODE.get());
                 return validator.checkAdministratorConditions();
             };
         }
@@ -155,6 +163,7 @@ class AdministratorContinuityGuardH2Test {
     @AfterEach
     void tearDown() {
         STATE_READER.set(null);
+        LOGIN_MODE.set(null);
         SecurityContextHolder.clearContext();
         AccountingTenantContextHolder.clear();
     }
@@ -340,6 +349,42 @@ class AdministratorContinuityGuardH2Test {
             assertEquals(active, counts(), role + " の停止で人数は変わらない");
             jdbc.update("UPDATE sys_user SET status = 1 WHERE id IN (?, ?)", other, breakGlass);
         }
+    }
+
+    /**
+     * ENT-AUTH-F1 裁定8: LOCAL の方式の三つの条件は、外部 ID の連携の代わりに「local でログインできる」（有効な管理者でパスワードを持つ）で
+     * 数える。認証アプリの登録は数えない。緊急の口座と管理者でない利用者・パスワードの無い利用者は数えない（seed の管理者がいるため差で見る）。
+     */
+    @Test
+    void LOCALの方式の三つの条件はパスワードを持つ有効な管理者を数え緊急の口座と管理者でない利用者を除く() {
+        org.springframework.mock.env.MockEnvironment environment = new org.springframework.mock.env.MockEnvironment();
+        environment.setActiveProfiles("prod");
+        environment.setProperty(com.ses.config.LoginMode.PROPERTY, "LOCAL");
+        LOGIN_MODE.set(new com.ses.config.LoginModePolicy(environment, java.util.Map::of, java.util.Properties::new));
+        java.util.Map<String, Integer> before = counts();
+
+        long a = user("rb-guard-h2-local-a", "管理者");
+        member(a, PRIVACY_ADMIN_GROUP);
+        long b = user("rb-guard-h2-local-b", "管理者");
+        member(b, PRIVACY_ADMIN_GROUP);
+        long breakGlass = breakGlassAdmin(BREAK_GLASS_A);
+        member(breakGlass, PRIVACY_ADMIN_GROUP);
+        long noPassword = user("rb-guard-h2-local-nopw", "管理者");
+        member(noPassword, PRIVACY_ADMIN_GROUP);
+        jdbc.update("UPDATE sys_user SET password = '' WHERE id = ?", noPassword);
+        long sales = user("rb-guard-h2-local-sales", "営業");
+        member(sales, PRIVACY_ADMIN_GROUP);
+
+        java.util.Map<String, Integer> after = counts();
+        assertEquals(before.get("DAILY_ADMINISTRATORS") + 2, after.get("DAILY_ADMINISTRATORS"), "外部 ID の連携は要らない");
+        assertEquals(before.get("PRIVACY_ADMINISTRATORS") + 2, after.get("PRIVACY_ADMINISTRATORS"));
+        assertEquals(1, after.get("BREAK_GLASS_ADMINISTRATORS"));
+
+        // 同じ利用者を OIDC の数え方で見ると、連携が無いため日常の管理者・privacy-admin に数えない
+        LOGIN_MODE.set(null);
+        java.util.Map<String, Integer> oidc = counts();
+        linkedAdmin("local-linked", PRIVACY_ADMIN_GROUP);
+        assertEquals(oidc.get("PRIVACY_ADMINISTRATORS") + 1, counts().get("PRIVACY_ADMINISTRATORS"));
     }
 
     /** 管理者でない利用者の停止・権限 group の置換は、NF07 の世代の行を lock しない（行も作らない）。管理者の変更は lock する。 */
