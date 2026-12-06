@@ -41,11 +41,14 @@ class SecurityMailNotifierTest {
 
     @Test
     void SMTPを設定しない構成は送らない() {
+        // メールの宛先を持つ利用者でも送らない（宛先の照会の前に、SMTP の設定で止める）
+        when(users.selectByIdAndTenant(5L, "default")).thenReturn(user(5L, "ops-a@example.invalid"));
         SecurityMailNotifier notifier = notifier("");
         assertThat(notifier.enabled()).isFalse();
         notifier.deliver(Set.of(5L), "securityNotice.secondFactorStopped.title", "securityNotice.secondFactorStopped.message",
                 new Object[0]);
         verify(mail, never()).send(anyString(), anyString(), anyString(), any());
+        verify(users, never()).selectByIdAndTenant(any(), any());
     }
 
     @Test
