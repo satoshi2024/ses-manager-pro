@@ -49,6 +49,14 @@ public class CustomUserDetailsService implements UserDetailsService {
         this.timingGuardHash = passwordEncoder.encode(TIMING_GUARD_INPUT);
     }
 
+    /** 知っている送信元の判定。未配線（単体の生成）なら、停止を常に見る。 */
+    private com.ses.service.security.LoginThrottle loginThrottle;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginThrottle(com.ses.service.security.LoginThrottle loginThrottle) {
+        this.loginThrottle = loginThrottle;
+    }
+
     private static final String TIMING_GUARD_INPUT = "ses-login-timing-guard";
 
     /**
@@ -64,7 +72,9 @@ public class CustomUserDetailsService implements UserDetailsService {
         // データベースからユーザーを検索
         SysUser sysUser = sysUserMapper.selectByUsername(username);
 
-        if (sysUser == null) {
+        // DB の照合順序は、アクセントや見えない文字の違いを区別しない。それだけで一致した行は、入力された名前の利用者ではない（節流の枠を
+        // 表記ごとに分けて、1つの口座への推測を増やせないように。ENT-AUTH-E2 P2-3）
+        if (sysUser == null || !com.ses.service.security.LoginThrottle.sameAccountName(username, sysUser.getUsername())) {
             throw new UsernameNotFoundException("ユーザーが見つかりません: " + username);
         }
         boolean breakGlassAllowed = breakGlassService.isLoginAllowed(username);
@@ -73,6 +83,14 @@ public class CustomUserDetailsService implements UserDetailsService {
             equalizeTiming();
             // パスワード照合前の拒否なので、LoginFailureHandler は失敗回数に数えない（D-P3-1）。
             throw new LocalLoginDisabledException();
+        }
+
+        // 他の送信元からの誤りによる停止に、以前にログインに成功した送信元の本人を巻き込まない（ENT-AUTH-E B11）。この送信元からの誤りは
+        // 送信元×口座の節流が数える。緊急の口座と初期管理者の停止は今のまま
+        if (sysUser.getLockedUntil() != null && loginThrottle != null
+                && !LocalPasswordLoginPolicy.isReservedAccount(oidcSecurityProperties, sysUser.getUsername())
+                && loginThrottle.isKnownSource(sysUser.getId())) {
+            sysUser.setLockedUntil(null);
         }
 
         // ロールをSpring SecurityのGrantedAuthorityにマッピング（ROLE_プレフィックス付き）
@@ -93,10 +111,12 @@ public class CustomUserDetailsService implements UserDetailsService {
     /**
      * 照合の前に拒否する経路でも、照合する経路と同じ回数（1回）だけ encoder の照合を行う（review P2-5）。しないと、BCrypt の時間の
      * 有無だけで、break-glass の名前・初期管理者・別 tenant・無効・lock 中の口座を外から見分けられる。未知の利用者は
-     * {@code DaoAuthenticationProvider} が同じ目的の照合を1回行うため、ここでは行わない。
+     * {@code DaoAuthenticationProvider} が同じ目的の照合を1回行うため、ここでは行わない。数える失敗が行う利用者行の lock の照会も1回行い、
+     * 数えない拒否（停止中・local login を許していない口座）との往復の差を縮める（ENT-AUTH-E C3。空の名前の行は無い）。
      */
     private void equalizeTiming() {
         passwordEncoder.matches(TIMING_GUARD_INPUT, timingGuardHash);
+        sysUserMapper.selectByUsernameForUpdate("");
     }
 
     /**

@@ -4,8 +4,11 @@ import com.ses.config.LocalPasswordLoginPolicy;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.entity.SysUser;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -23,6 +26,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** 再認証のパスワードの照合と失敗の計数（ENT-AUTH-A・A2）。パスワードの種は prod と同じ BCrypt。 */
 class PasswordReauthenticationServiceTest {
@@ -116,6 +120,29 @@ class PasswordReauthenticationServiceTest {
         assertThat(service.matches(locked, "wrong")).isFalse();
         assertThat(service.matches(null, PASSWORD)).isFalse();
         verifyNoInteractions(lock);
+    }
+
+    /** ENT-AUTH-E C1・B11: 照合の前に節流を払い、上限なら照合も計数もしない。知っている送信元では停止を見ない。 */
+    @Test
+    void 照合の前に節流を払い知っている送信元では停止を見ない() {
+        LoginThrottle throttle = mock(LoginThrottle.class);
+        service.setLoginThrottle(throttle);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try {
+            assertThat(service.verify(user(null), PASSWORD)).as("上限").isFalse();
+            verify(encoder, never()).matches(any(), any());
+            verifyNoInteractions(lock);
+            when(throttle.tryAcquire(LoginThrottle.Kind.REAUTH, "user:51", request)).thenReturn(true);
+            assertThat(service.verify(user(null), PASSWORD)).isTrue();
+            verify(throttle).succeed(LoginThrottle.Kind.REAUTH, "user:51", request);
+            LocalDateTime future = LocalDateTime.now(CLOCK).plusMinutes(20);
+            assertThat(service.verify(user(future), PASSWORD)).as("知らない送信元").isFalse();
+            when(throttle.isKnownSource(51L, request)).thenReturn(true);
+            assertThat(service.verify(user(future), PASSWORD)).as("知っている送信元").isTrue();
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
     }
 
     private SysUser user(LocalDateTime lockedUntil) {

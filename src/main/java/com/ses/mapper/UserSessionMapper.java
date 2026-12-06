@@ -78,4 +78,16 @@ public interface UserSessionMapper extends BaseMapper<UserSession> {
                      @Param("currentHash") String currentHash,
                      @Param("now") LocalDateTime now,
                      @Param("reason") String reason);
+
+    /** 有効な「第二要素の前」の行（古い順）。 */
+    @Select("SELECT * FROM t_user_session WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND second_factor_pending = 1 "
+            + "AND revoked_at IS NULL AND expires_at > #{now} AND deleted_flag = 0 ORDER BY id")
+    List<UserSession> selectPendingByUser(@Param("tenantId") String tenantId, @Param("userId") Long userId,
+                                          @Param("now") LocalDateTime now);
+
+    /** 期限を過ぎた「第二要素の前」の行を失効にする（件数に残さない）。 */
+    @Update("UPDATE t_user_session SET revoked_at = #{now}, revoke_reason = 'SECOND_FACTOR_EXPIRED', updated_at = CURRENT_TIMESTAMP "
+            + "WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND second_factor_pending = 1 AND revoked_at IS NULL "
+            + "AND expires_at <= #{now} AND deleted_flag = 0")
+    int expirePending(@Param("tenantId") String tenantId, @Param("userId") Long userId, @Param("now") LocalDateTime now);
 }

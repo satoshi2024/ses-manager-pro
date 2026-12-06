@@ -17,7 +17,9 @@
     </ol>
     <div id="mfa-message" class="small text-danger mb-3" role="alert" aria-live="polite"></div>
 
-    <section id="mfa-step-1">
+    <!-- 設定コードで管理する利用者の初めての登録は、設定コードの画面でだけ行う -->
+    <p class="alert alert-warning small" id="mfa-activation-required" th:if="${activationRequired}" th:text="#{mfaSetup.activationRequired}">認証アプリの登録には設定コードが必要です。管理者に発行を依頼してください。</p>
+    <section id="mfa-step-1" th:classappend="${activationRequired} ? 'd-none' : ''">
         <p th:text="#{mfaSetup.step1.description}">ログインの時に、パスワードに加えて、スマートフォンの認証アプリが表示する6桁の確認コードを入力します。</p>
         <p class="small text-muted" th:text="#{mfaSetup.step1.apps}">認証アプリが無い場合は、会社が指定するアプリ（Microsoft Authenticator、Google Authenticator など）を先に入れてください。</p>
         <button type="button" class="btn btn-primary w-100" id="mfa-setup-button" th:text="#{mfaSetup.start}">アプリの用意ができたので進む</button>

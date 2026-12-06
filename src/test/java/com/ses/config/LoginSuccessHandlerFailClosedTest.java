@@ -107,8 +107,6 @@ class LoginSuccessHandlerFailClosedTest {
                 failure -> doThrow(failure).when(breakGlassService).bindSession(any(), any()));
         assertFailsClosed("ops-user/audit", localLogin("ops-user", 0), failure -> doThrow(failure).when(auditLogService)
                 .record(anyString(), anyString(), anyString(), anyInt(), anyString(), anyBoolean()));
-        assertFailsClosed("oidc/onLoginSuccess", oidcLogin(),
-                failure -> doThrow(failure).when(accountLockService).onLoginSuccess(anyString()));
         assertFailsClosed("oidc/register", oidcLogin(),
                 this::failRegister);
     }
@@ -219,8 +217,9 @@ class LoginSuccessHandlerFailClosedTest {
             assertThat(contextRepository.loadDeferredContext(request).get().getAuthentication()).isSameAs(entry.getValue());
             verify(persistentSessionService, never()).revokeCurrent(any(), any(), any());
             boolean secondFactorFirst = entry.getKey().equals("/password/change") || entry.getKey().equals("/mfa/setup");
-            // 第一要素の成功だけで失敗回数を消さない（第二要素の必須の主体）。それ以外と OIDC は従来どおり消す
-            verify(accountLockService, secondFactorFirst ? never() : org.mockito.Mockito.times(1)).onLoginSuccess(anyString());
+            // 第一要素の成功だけで失敗回数を消さない（第二要素の必須の主体）。OIDC の login は local の失敗回数を消さない
+            boolean clears = !secondFactorFirst && !entry.getKey().equals("/ ");
+            verify(accountLockService, clears ? org.mockito.Mockito.times(1) : never()).onLoginSuccess(anyString());
             assertThat(session.getAttribute(com.ses.service.security.SecondFactorPending.SESSION_ATTRIBUTE) != null)
                     .as(entry.getKey()).isEqualTo(secondFactorFirst);
             if (entry.getKey().equals("/password/change")) {

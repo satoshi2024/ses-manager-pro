@@ -8,6 +8,8 @@ import com.ses.config.OidcSecurityProperties;
 import com.ses.config.PersistentSessionProperties;
 import com.ses.entity.MfaAttemptGuard;
 import com.ses.mapper.MfaAttemptGuardMapper;
+import com.ses.service.security.LoginThrottle;
+import com.ses.service.security.MfaAttemptLimit;
 import com.ses.service.security.MfaAttemptService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -54,28 +56,39 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
         }
     }
 
+    /** 知っている送信元の判定（送信元の合計は見ない。1人が同じ NAT の全員の確認を止められないように。ENT-AUTH-E2 P1-2）。 */
+    private LoginThrottle loginThrottle;
+
+    @Autowired(required = false)
+    public void setLoginThrottle(LoginThrottle loginThrottle) {
+        this.loginThrottle = loginThrottle;
+    }
+
     @Override
-    public LocalDateTime reserve(Long userId, HttpServletRequest request) {
-        Long userRow = ensureUserRow(userId);
+    public MfaAttemptLimit reserve(Long userId, HttpServletRequest request) {
+        MfaAttemptGuard row = ensurePrimaryRow(userId, request);
+        // 止まっていることが既に分かる要求は、行の lock を待たずに断る（並行の要求が1行の待ちで接続を埋めない。ENT-AUTH-E N5）
+        rejectIfLocked(row, LocalDateTime.now(clock));
+        Long userRow = row.getId();
         return ownTransaction().execute(status -> {
             LocalDateTime now = LocalDateTime.now(clock);
             // 本人全体の行を先に lock する。同じ本人の試行は、ここから commit まで1つずつになる
             MfaAttemptGuard user = lockUserRow(userRow);
             rejectIfLocked(user, now);
-            for (Scope scope : requestScopes(request)) {
+            for (Scope scope : secondaryScopes(userId, request)) {
                 rejectIfLocked(select(userId, scope), now);
             }
-            return count(user, now);
+            return countPrimary(user, now);
         });
     }
 
     @Override
     public void recordFailure(Long userId, HttpServletRequest request) {
-        Long userRow = ensureUserRow(userId);
+        Long userRow = ensurePrimaryRow(userId, request).getId();
         ownTransaction().executeWithoutResult(status -> {
             lockUserRow(userRow);
             LocalDateTime now = LocalDateTime.now(clock);
-            for (Scope scope : requestScopes(request)) {
+            for (Scope scope : secondaryScopes(userId, request)) {
                 MfaAttemptGuard guard = select(userId, scope);
                 if (guard == null) {
                     // 本人全体の行を lock しているので、同じ scope の行は並行して作られない
@@ -89,31 +102,72 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
 
     @Override
     public void recordSuccess(Long userId, HttpServletRequest request) {
-        MfaAttemptGuard userRow = select(userId, userScope());
-        if (userRow == null) {
+        MfaAttemptGuard primary = select(userId, primaryScope(userId, request));
+        if (primary == null) {
             return;
         }
         ownTransaction().executeWithoutResult(status -> {
-            lockUserRow(userRow.getId());
-            mapper.store(userRow.getId(), 0, null, null);
-            for (Scope scope : requestScopes(request)) {
+            MfaAttemptGuard locked = lockUserRow(primary.getId());
+            int longFailed = Math.max(0, number(locked.getLongFailedCount()) - 1);
+            mapper.store(locked.getId(), 0, null, null, longFailed == 0 ? null : locked.getLongWindowStartedAt(), longFailed);
+            for (Scope scope : secondaryScopes(userId, request)) {
                 MfaAttemptGuard guard = select(userId, scope);
                 if (guard != null) {
-                    mapper.store(guard.getId(), 0, null, null);
+                    mapper.store(guard.getId(), 0, null, null, null, 0);
                 }
             }
         });
     }
 
-    /** 1回数える。 @return この回で上限に達した時の、止める期限（達していなければ null） */
-    private LocalDateTime count(MfaAttemptGuard guard, LocalDateTime now) {
-        boolean newWindow = guard.getWindowStartedAt() == null
+    @Override
+    public void release(Long userId) {
+        mapper.release(tenantId(), userId);
+    }
+
+    @Override
+    public LocalDateTime lockedUntil(Long userId) {
+        return mapper.selectLockedUntil(tenantId(), userId, LocalDateTime.now(clock));
+    }
+
+    /** 本人の主の行を1回数える（短い窓と長い窓）。 @return この回で上限に達した時の期限（達していなければ null） */
+    private MfaAttemptLimit countPrimary(MfaAttemptGuard guard, LocalDateTime now) {
+        LocalDateTime shortLock = shortWindowLock(guard, now);
+        boolean newLongWindow = guard.getLongWindowStartedAt() == null
+                || !guard.getLongWindowStartedAt().plus(MfaSecurityProperties.LONG_WINDOW).isAfter(now);
+        int longFailed = newLongWindow ? 1 : number(guard.getLongFailedCount()) + 1;
+        boolean stopped = longFailed >= properties.getLongWindowMaxAttempts();
+        LocalDateTime until = stopped ? now.plus(MfaSecurityProperties.LONG_WINDOW) : shortLock;
+        mapper.store(guard.getId(), shortFailed(guard, now), shortWindowStart(guard, now),
+                until != null ? until : guard.getLockedUntil(), newLongWindow ? now : guard.getLongWindowStartedAt(), longFailed);
+        return until == null ? null : new MfaAttemptLimit(until, stopped);
+    }
+
+    private int shortFailed(MfaAttemptGuard guard, LocalDateTime now) {
+        return newShortWindow(guard, now) ? 1 : Math.max(0, number(guard.getFailedCount())) + 1;
+    }
+
+    private LocalDateTime shortWindowStart(MfaAttemptGuard guard, LocalDateTime now) {
+        return newShortWindow(guard, now) ? now : guard.getWindowStartedAt();
+    }
+
+    private LocalDateTime shortWindowLock(MfaAttemptGuard guard, LocalDateTime now) {
+        return shortFailed(guard, now) >= properties.getMaxAttempts() ? now.plusSeconds(properties.getLockSeconds()) : null;
+    }
+
+    private boolean newShortWindow(MfaAttemptGuard guard, LocalDateTime now) {
+        return guard.getWindowStartedAt() == null
                 || !guard.getWindowStartedAt().plusSeconds(properties.getAttemptWindowSeconds()).isAfter(now);
-        int failed = newWindow ? 1 : Math.max(0, guard.getFailedCount() == null ? 0 : guard.getFailedCount()) + 1;
-        boolean reached = failed >= properties.getMaxAttempts();
-        LocalDateTime lockedUntil = reached ? now.plusSeconds(properties.getLockSeconds()) : guard.getLockedUntil();
-        mapper.store(guard.getId(), failed, newWindow ? now : guard.getWindowStartedAt(), lockedUntil);
-        return reached ? lockedUntil : null;
+    }
+
+    private static int number(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    /** session・送信元の行を1回数える（短い窓だけ）。 */
+    private void count(MfaAttemptGuard guard, LocalDateTime now) {
+        LocalDateTime lock = shortWindowLock(guard, now);
+        mapper.store(guard.getId(), shortFailed(guard, now), shortWindowStart(guard, now),
+                lock != null ? lock : guard.getLockedUntil(), guard.getLongWindowStartedAt(), number(guard.getLongFailedCount()));
     }
 
     private static void rejectIfLocked(MfaAttemptGuard guard, LocalDateTime now) {
@@ -122,21 +176,22 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
         }
     }
 
-    /** 本人全体の行（1人に1つ）の ID。無ければ先に commit して作る（lock の対象を必ず「既にある行」にする）。 */
-    private Long ensureUserRow(Long userId) {
-        MfaAttemptGuard existing = select(userId, userScope());
+    /** 本人の主の行。無ければ先に commit して作る（lock の対象を必ず「既にある行」にする）。 */
+    private MfaAttemptGuard ensurePrimaryRow(Long userId, HttpServletRequest request) {
+        Scope primary = primaryScope(userId, request);
+        MfaAttemptGuard existing = select(userId, primary);
         if (existing == null) {
             try {
-                ownTransaction().executeWithoutResult(status -> mapper.insert(newGuard(userId, userScope())));
+                ownTransaction().executeWithoutResult(status -> mapper.insert(newGuard(userId, primary)));
             } catch (DuplicateKeyException e) {
                 log.debug("本人の最初の試行が並び、先の要求が行を作りました");
             }
-            existing = select(userId, userScope());
+            existing = select(userId, primary);
         }
         if (existing == null) {
             throw new IllegalStateException("第二要素の試行の行を用意できません");
         }
-        return existing.getId();
+        return existing;
     }
 
     private MfaAttemptGuard lockUserRow(Long id) {
@@ -154,6 +209,7 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
         guard.setSessionKeyHash(scope.sessionKeyHash());
         guard.setSourceHash(scope.sourceHash());
         guard.setFailedCount(0);
+        guard.setLongFailedCount(0);
         return guard;
     }
 
@@ -168,15 +224,17 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
         return template;
     }
 
-    /** session・送信元を問わない、本人全体。 */
-    private Scope userScope() {
-        return new Scope(scopedHash("ANY_SESSION"), scopedHash("ANY_SOURCE"));
+    /** 知っている送信元ではその送信元、それ以外では送信元を問わない1つの行。 */
+    private Scope primaryScope(Long userId, HttpServletRequest request) {
+        return new Scope(scopedHash("ANY_SESSION"), loginThrottle != null && loginThrottle.isKnownSource(userId, request)
+                ? sourceHash(request) : scopedHash("ANY_SOURCE"));
     }
 
-    /** この要求の session と、この要求の送信元。 */
-    private List<Scope> requestScopes(HttpServletRequest request) {
-        return List.of(new Scope(sessionHash(request), scopedHash("ANY_SOURCE")),
-                new Scope(scopedHash("ANY_SESSION"), sourceHash(request)));
+    /** この要求の session と、（主の行でなければ）この要求の送信元。 */
+    private List<Scope> secondaryScopes(Long userId, HttpServletRequest request) {
+        Scope session = new Scope(sessionHash(request), scopedHash("ANY_SOURCE"));
+        Scope source = new Scope(scopedHash("ANY_SESSION"), sourceHash(request));
+        return source.equals(primaryScope(userId, request)) ? List.of(session) : List.of(session, source);
     }
 
     private String sessionHash(HttpServletRequest request) {
@@ -186,7 +244,8 @@ public class MfaAttemptServiceImpl implements MfaAttemptService {
 
     private String sourceHash(HttpServletRequest request) {
         String source = clientIpResolver.resolve(request);
-        return scopedHash(StringUtils.hasText(source) && !"unknown".equals(source) ? source : "UNKNOWN_SOURCE");
+        // 知っている送信元の判定と同じ単位（IPv6 は /64）で数える
+        return scopedHash(StringUtils.hasText(source) && !"unknown".equals(source) ? LoginThrottle.network(source) : "UNKNOWN_SOURCE");
     }
 
     private String scopedHash(String value) {

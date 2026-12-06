@@ -1,4 +1,4 @@
-// 自分の安全の設定（templates/security/settings.html）。認証アプリの状態・回復コードの残数と作り直し・ログイン中の端末。
+// 自分の安全の設定（templates/security/settings.html）。認証アプリの状態・回復コードの残数と作り直し・ログイン中の端末・最近のログイン。
 document.addEventListener('DOMContentLoaded', function () {
     'use strict';
 
@@ -97,6 +97,39 @@ document.addEventListener('DOMContentLoaded', function () {
         others.disabled = list.filter(function (session) { return !session.current; }).length === 0;
     }
 
+    async function loadActivity() {
+        var result = await api.call('GET', '/api/security/activity');
+        var list = document.getElementById('security-activity');
+        list.textContent = '';
+        if (!result.ok || !result.data) {
+            return;
+        }
+        var pending = document.getElementById('security-pending-logins');
+        pending.textContent = result.data.pendingLogins
+            ? (root.dataset.pendingLogins || '').replace('{0}', result.data.pendingLogins) : '';
+        pending.classList.toggle('d-none', !result.data.pendingLogins);
+        var events = result.data.events || [];
+        events.forEach(function (event) {
+            var label = document.querySelector('#security-activity-labels [data-kind="' + event.kind + '"]');
+            var item = document.createElement('li');
+            item.className = 'list-group-item small d-flex flex-wrap justify-content-between gap-2';
+            var text = document.createElement('span');
+            text.textContent = label ? label.textContent : '';
+            var at = document.createElement('span');
+            at.className = 'text-muted';
+            at.textContent = formatTime(event.at);
+            item.appendChild(text);
+            item.appendChild(at);
+            list.appendChild(item);
+        });
+        if (!events.length) {
+            var empty = document.createElement('li');
+            empty.className = 'list-group-item small text-muted';
+            empty.textContent = root.dataset.activityEmpty || '';
+            list.appendChild(empty);
+        }
+    }
+
     async function finishRevoke(result) {
         if (!result.ok) {
             showError(result);
@@ -122,7 +155,11 @@ document.addEventListener('DOMContentLoaded', function () {
             showError(result);
             return;
         }
-        api.showRecoveryCodes(result.data.recoveryCodes, loadStatus);
+        // 作り直しで他の端末のログインは切れている。一覧も読み直す
+        api.showRecoveryCodes(result.data.recoveryCodes, function () {
+            loadStatus();
+            loadSessions();
+        });
     });
 
     others.addEventListener('click', async function () {
@@ -134,4 +171,5 @@ document.addEventListener('DOMContentLoaded', function () {
 
     loadStatus();
     loadSessions();
+    loadActivity();
 });

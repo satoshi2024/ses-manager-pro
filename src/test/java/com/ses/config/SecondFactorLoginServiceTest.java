@@ -61,7 +61,7 @@ class SecondFactorLoginServiceTest {
     private final AccountLockService accountLockService = mock(AccountLockService.class);
     private final MfaService mfaService = mock(MfaService.class);
     private final SecondFactorLoginService service = new SecondFactorLoginService(persistentSessionService,
-            accountLockService, new SecondFactorAccess(new DefaultMfaRequirementPolicy(mfaService, null), mfaService, null, false),
+            accountLockService, new SecondFactorAccess(new DefaultMfaRequirementPolicy(mfaService, null), mfaService, null, false), mfaService,
             Clock.fixed(NOW, ZoneOffset.UTC));
     private final SecurityContextRepository contextRepository = new DelegatingSecurityContextRepository(
             new RequestAttributeSecurityContextRepository(), new HttpSessionSecurityContextRepository());
@@ -152,10 +152,12 @@ class SecondFactorLoginServiceTest {
     void 先に済んだ確認と並んだ後の確認はsessionを壊さずに断る() {
         pending(NOW.plusSeconds(600));
         doThrow(new SecondFactorAlreadyCompletedException()).when(persistentSessionService).completeSecondFactor(any(), any());
+        String id = session.getId();
         assertThatThrownBy(() -> service.complete(request, new MockHttpServletResponse(), authentication,
                 MfaEvidenceMethod.TOTP)).isInstanceOf(BusinessException.class).hasMessage("error.mfa.alreadyCompleted")
                 .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(409));
         assertThat(session.isInvalid()).isFalse();
+        assertThat(session.getId()).as("成立しない確認は session ID を替えない（先に成立した応答の cookie を無効にしない）").isEqualTo(id);
         verify(persistentSessionService, never()).revokeCurrent(any(), any(), any());
         verify(accountLockService, never()).onLoginSuccess(anyString());
         assertThat(evidence()).isNull();
@@ -169,6 +171,7 @@ class SecondFactorLoginServiceTest {
             newSession();
             pending(NOW.plusSeconds(600));
             SecondFactorPending later = new SecondFactorPending(laterUser, NOW.plusSeconds(600));
+            String id = session.getId();
             doAnswer(call -> {
                 session.setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, later);
                 session.setAttribute(PersistentSessionService.SESSION_HASH_ATTRIBUTE, "hash-of-the-later-login");
@@ -179,6 +182,7 @@ class SecondFactorLoginServiceTest {
                     MfaEvidenceMethod.TOTP)).isInstanceOf(BusinessException.class).hasMessage("error.mfa.loginExpired");
 
             assertThat(session.isInvalid()).as("後の login の session").isFalse();
+            assertThat(session.getId()).isEqualTo(id);
             assertThat(session.getAttribute(SecondFactorPending.SESSION_ATTRIBUTE)).isEqualTo(later);
             assertThat(session.getAttribute(MfaEnforcementFilter.MFA_PENDING_ATTRIBUTE)).isEqualTo(Boolean.TRUE);
             assertThat(evidence()).isNull();

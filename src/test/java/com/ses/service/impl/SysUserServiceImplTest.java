@@ -101,6 +101,43 @@ class SysUserServiceImplTest {
         assertThat(fixture.countAudit("FEATURE_ADMIN_ROLE_GRANTED_NOTICE")).isEqualTo(before + 3);
     }
 
+    /** ENT-AUTH-E2 P3-1: password を受けない利用者の乱数も、BCrypt の上限（72 byte）に収める（新しい版の encoder は超えると例外）。 */
+    @Test
+    void passwordを受けない利用者の乱数は72byte以内() {
+        java.util.List<String> encoded = new java.util.ArrayList<>();
+        Object encoder = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(sysUserService);
+        Object original = org.springframework.test.util.ReflectionTestUtils.getField(encoder, "passwordEncoder");
+        Object policy = org.springframework.test.util.ReflectionTestUtils.getField(encoder, "localAccountPolicy");
+        org.springframework.security.crypto.password.PasswordEncoder recording =
+                org.mockito.Mockito.mock(org.springframework.security.crypto.password.PasswordEncoder.class);
+        org.mockito.Mockito.when(recording.encode(org.mockito.ArgumentMatchers.any())).thenAnswer(call -> {
+            encoded.add(String.valueOf((CharSequence) call.getArgument(0)));
+            return "encoded";
+        });
+        com.ses.service.security.LocalAccountPolicy managed =
+                org.mockito.Mockito.mock(com.ses.service.security.LocalAccountPolicy.class);
+        org.mockito.Mockito.when(managed.isManaged(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        FeatureEnablementH2Fixture fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
+        Authentication authentication = authentication(fixture.admin());
+        AccountingTenantContextHolder.setTenantId(FeatureEnablementH2Fixture.TENANT);
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(encoder, "passwordEncoder", recording);
+            org.springframework.test.util.ReflectionTestUtils.setField(encoder, "localAccountPolicy", managed);
+            SysUser created = new SysUser();
+            created.setUsername("random" + UUID.randomUUID().toString().substring(0, 8));
+            created.setRealName("乱数");
+            created.setRole("営業");
+            sysUserService.createUser(created, authentication);
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(encoder, "passwordEncoder", original);
+            org.springframework.test.util.ReflectionTestUtils.setField(encoder, "localAccountPolicy", policy);
+        }
+        assertThat(encoded).singleElement().satisfies(value -> {
+            assertThat(value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isBetween(32, 72);
+        });
+    }
+
     private Authentication authentication(FeatureEnablementActor actor) {
         SysUser operator = sysUserMapper.selectById(actor.userId());
         LoginUser principal = new LoginUser(operator, List.of(new SimpleGrantedAuthority("ROLE_管理者")),

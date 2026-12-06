@@ -359,7 +359,7 @@ public class IntegrationHubWebhookReplayAuthorizationServiceImpl
         if (authentication == null || authentication instanceof AnonymousAuthenticationToken
                 || !authentication.isAuthenticated() || !(authentication.getPrincipal() instanceof LoginUser loginUser)
                 || loginUser.getSysUser() == null || loginUser.getSysUser().getId() == null
-                || !loginUser.isEnabled() || !loginUser.isAccountNonLocked()
+                || !loginUser.isEnabled()
                 || !hasAuthority(authentication, "ROLE_管理者")
                 || internalAuthorizationService == null
                 || !internalAuthorizationService.isAllowed(authentication,

@@ -22,6 +22,10 @@
                 document.documentElement.setAttribute('data-bs-theme', theme);
                 document.documentElement.style.colorScheme = theme;
             } catch (e) {}
+            // 設定の画面からここへ戻された時、browser が URL の fragment（設定コード）を引き継ぐ。履歴と address bar に残さない
+            if (window.location.hash) {
+                window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            }
         })();
     </script>
 
@@ -116,12 +120,6 @@
             <span th:text="#{login.error}">ユーザーIDまたはパスワードが正しくありません</span>
         </div>
 
-        <!-- Locked Message -->
-        <div th:if="${param.locked}" class="alert alert-warning bg-warning bg-opacity-10 border border-warning text-warning py-2 px-3 small d-flex align-items-center mb-4 rounded-sm">
-            <i class="bi bi-lock-fill me-2"></i>
-            <span th:text="#{login.locked}">アカウントがロックされています。しばらくしてから再度お試しください。</span>
-        </div>
-
         <!-- OIDC Error Message -->
         <div th:if="${param.oidcError}" class="alert alert-danger bg-danger bg-opacity-10 border border-danger text-danger py-2 px-3 small d-flex align-items-center mb-4 rounded-sm">
             <i class="bi bi-shield-exclamation me-2"></i>
@@ -153,6 +151,9 @@
                 <i class="bi bi-box-arrow-in-right me-2"></i><span id="login-submit-label" th:text="#{login.button}">ログイン</span>
             </button>
         </form>
+        <p class="text-center small mt-3 mb-0" th:if="${localLoginEnabled}">
+            <a class="text-muted" th:if="${localLoginEnabled}" th:href="@{/activate}" th:text="#{login.activation}">設定コードをお持ちの方</a>
+        </p>
 
         <div th:if="${oidcEnabled}" class="mt-3">
             <a class="btn btn-outline-secondary w-100 rounded-sm" th:href="@{/oauth2/authorization/{registrationId}(registrationId=${oidcRegistrationId})}">

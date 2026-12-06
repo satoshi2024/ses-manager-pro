@@ -26,6 +26,10 @@ public class UserApiController {
     private final SysUserService sysUserService;
     private final com.ses.service.EngineerAccountLinkService engineerAccountLinkService;
 
+    /** 対象が管理者の操作の確認・理由・記録・通知（ENT-AUTH-E D1）。sliceで未配線の場合は従来どおり。 */
+    private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.AdministratorOperationService>
+            administratorOperations;
+
     /**
      * ユーザー一覧（ページネーション）
      */
@@ -95,8 +99,19 @@ public class UserApiController {
      * ユーザー登録
      */
     @PostMapping
-    public ApiResult<Boolean> save(@Valid @RequestBody SysUser sysUser, Authentication authentication) {
-        sysUserService.createUser(sysUser, authentication);
+    public ApiResult<Boolean> save(@Valid @RequestBody com.ses.dto.user.SysUserWriteRequest sysUser,
+                                   Authentication authentication, jakarta.servlet.http.HttpServletRequest request) {
+        com.ses.service.security.AdministratorOperationService operations = administratorOperations.getIfAvailable();
+        SysUser created = sysUser.toEntity();
+        if (operations == null || !"管理者".equals(sysUser.getRole())) {
+            sysUserService.createUser(created, authentication);
+            return ApiResult.success(true);
+        }
+        // 管理者の作成は role の付与として、確認・理由・記録・通知を通す（対象の id は作成の後に決まる）
+        operations.runForNewAdministrator(sysUser.getOperationReason(), authentication, request, () -> {
+            sysUserService.createUser(created, authentication);
+            return created.getId();
+        });
         return ApiResult.success(true);
     }
 
@@ -105,8 +120,35 @@ public class UserApiController {
      * パスワードが空の場合は既存パスワードを維持する
      */
     @PutMapping("/{id}")
-    public ApiResult<Boolean> update(@PathVariable Long id, @Valid @RequestBody SysUser sysUser, Authentication authentication) {
-        sysUserService.updateUser(id, sysUser, authentication);
+    public ApiResult<Boolean> update(@PathVariable Long id, @Valid @RequestBody com.ses.dto.user.SysUserWriteRequest sysUser,
+                                     Authentication authentication, jakarta.servlet.http.HttpServletRequest request) {
+        com.ses.service.security.AdministratorOperationService operations = administratorOperations.getIfAvailable();
+        SysUser old = operations == null ? null : sysUserService.getById(id);
+        SysUser changed = sysUser.toEntity();
+        boolean roleChanged = old != null && StringUtils.hasText(sysUser.getRole()) && !sysUser.getRole().equals(old.getRole());
+        boolean passwordSet = StringUtils.hasText(sysUser.getPassword());
+        boolean administrator = old != null && ("管理者".equals(old.getRole()) || "管理者".equals(sysUser.getRole()));
+        if (operations == null || old == null) {
+            sysUserService.updateUser(id, changed, authentication);
+            return ApiResult.success(true);
+        }
+        changed.setExpectedRole(old.getRole());
+        if (!roleChanged) {
+            // 画面は変えない role も送る。書くと、並んだ降格を記録なしに戻してしまう（ENT-AUTH-E3 P3-5）
+            changed.setRole(null);
+        }
+        if (!administrator || !roleChanged && !passwordSet) {
+            return ApiResult.success(operations.runOrdinary(id, administrator, () -> {
+                sysUserService.updateUser(id, changed, authentication);
+                return true;
+            }));
+        }
+        operations.run(roleChanged ? com.ses.service.security.AccountSecurityEventType.ROLE_CHANGED
+                        : com.ses.service.security.AccountSecurityEventType.PASSWORD_SET, id, true, sysUser.getOperationReason(),
+                authentication, request, () -> {
+                    sysUserService.updateUser(id, changed, authentication);
+                    return true;
+                });
         return ApiResult.success(true);
     }
 
@@ -114,8 +156,27 @@ public class UserApiController {
      * ユーザー有効/無効切替
      */
     @PutMapping("/{id}/status")
-    public ApiResult<Boolean> updateStatus(@PathVariable Long id, @RequestParam Integer status, Authentication authentication) {
-        sysUserService.updateUserStatus(id, status, authentication);
+    public ApiResult<Boolean> updateStatus(@PathVariable Long id, @RequestParam Integer status,
+                                           @RequestBody(required = false) com.ses.dto.user.UserStatusRequest body,
+                                           Authentication authentication,
+                                           jakarta.servlet.http.HttpServletRequest request) {
+        com.ses.service.security.AdministratorOperationService operations = administratorOperations.getIfAvailable();
+        // 有効化は管理者の能力を戻す操作。無効化（止める側）には確認を求めない
+        if (operations == null || !Integer.valueOf(1).equals(status)) {
+            sysUserService.updateUserStatus(id, status, authentication);
+            return ApiResult.success(true);
+        }
+        if (!operations.isAdministrator(id)) {
+            return ApiResult.success(operations.runOrdinary(id, () -> {
+                sysUserService.updateUserStatus(id, status, authentication);
+                return true;
+            }));
+        }
+        operations.run(com.ses.service.security.AccountSecurityEventType.ENABLED, id, true,
+                body == null ? null : body.operationReason(), authentication, request, () -> {
+            sysUserService.updateUserStatus(id, status, authentication);
+            return true;
+        });
         return ApiResult.success(true);
     }
 

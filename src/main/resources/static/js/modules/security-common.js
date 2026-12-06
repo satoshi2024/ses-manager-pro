@@ -134,6 +134,7 @@
     window.SesSecurity = {
         call: call,
         callWithStepUp: callWithStepUp,
+        stepUp: stepUp,
         copy: copy,
         showRecoveryCodes: showRecoveryCodes,
         groupByFour: groupByFour

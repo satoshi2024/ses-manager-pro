@@ -121,16 +121,19 @@ class ProductionSecurityConfigurationValidatorTest {
         settings.put("app.security.mfa.max-attempts", MfaSecurityProperties::setMaxAttempts);
         settings.put("app.security.mfa.attempt-window-seconds", MfaSecurityProperties::setAttemptWindowSeconds);
         settings.put("app.security.mfa.lock-seconds", MfaSecurityProperties::setLockSeconds);
+        settings.put("app.security.mfa.long-window-max-attempts", MfaSecurityProperties::setLongWindowMaxAttempts);
         java.util.Map<String, int[]> accepted = java.util.Map.of("MFA_DIGITS", new int[]{6},
                 "MFA_PERIOD_SECONDS", new int[]{30, 60}, "MFA_CLOCK_SKEW_STEPS", new int[]{0, 1},
                 "MFA_RECOVERY_CODE_COUNT", new int[]{5, 20}, "app.security.mfa.max-attempts", new int[]{1, 10},
-                "app.security.mfa.attempt-window-seconds", new int[]{60, 3600}, "app.security.mfa.lock-seconds", new int[]{300, 86400});
+                "app.security.mfa.attempt-window-seconds", new int[]{60, 3600}, "app.security.mfa.lock-seconds", new int[]{300, 86400},
+                "app.security.mfa.long-window-max-attempts", new int[]{5, 50});
         java.util.Map<String, int[]> refused = java.util.Map.of("MFA_DIGITS", new int[]{0, 5, 7, 8},
                 "MFA_PERIOD_SECONDS", new int[]{0, 29, 61}, "MFA_CLOCK_SKEW_STEPS", new int[]{-1, 2},
                 "MFA_RECOVERY_CODE_COUNT", new int[]{0, 4, 21}, "app.security.mfa.max-attempts", new int[]{0, -1, 11},
-                "app.security.mfa.attempt-window-seconds", new int[]{0, 59, 3601}, "app.security.mfa.lock-seconds", new int[]{0, 299, 86401});
+                "app.security.mfa.attempt-window-seconds", new int[]{0, 59, 3601}, "app.security.mfa.lock-seconds", new int[]{0, 299, 86401},
+                "app.security.mfa.long-window-max-attempts", new int[]{0, 4, 51});
         int[] defaults = {mfa.getDigits(), mfa.getPeriodSeconds(), mfa.getClockSkewSteps(), mfa.getRecoveryCodeCount(),
-                mfa.getMaxAttempts(), mfa.getAttemptWindowSeconds(), mfa.getLockSeconds()};
+                mfa.getMaxAttempts(), mfa.getAttemptWindowSeconds(), mfa.getLockSeconds(), mfa.getLongWindowMaxAttempts()};
         int index = 0;
         for (var setting : settings.entrySet()) {
             for (int value : accepted.get(setting.getKey())) {
@@ -149,6 +152,48 @@ class ProductionSecurityConfigurationValidatorTest {
     }
 
     // ---------------------------------------------------------------- NF07 W-5（§3.1.3）
+
+    /** ENT-AUTH-E2 P3-11: 節流と保存期間の値が範囲に無ければ起動しない。 */
+    @Test
+    void 節流と保存期間の値が安全な範囲に無ければ起動を拒否する() {
+        com.ses.mapper.PermissionGroupMapper permissionGroupMapper = mock(com.ses.mapper.PermissionGroupMapper.class);
+        when(permissionGroupMapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
+        ProductionSecurityConfigurationValidator validator = validProductionValidator(permissionGroupMapper);
+        java.util.List<java.util.function.BiConsumer<LoginThrottleProperties, AccountRecordProperties>> broken = java.util.List.of(
+                (throttle, records) -> throttle.setAccountPerSource(1000000), (throttle, records) -> throttle.setPerSource(1000000),
+                (throttle, records) -> throttle.setPerSource(1), (throttle, records) -> throttle.setPerSourceRestricted(0),
+                (throttle, records) -> throttle.setWindowSeconds(1), (throttle, records) -> throttle.setBlockSeconds(86400),
+                (throttle, records) -> throttle.setKnownSourceDays(3650), (throttle, records) -> records.setRetentionDays(0),
+                (throttle, records) -> records.setRetentionDays(89), (throttle, records) -> records.setRetentionDays(3651));
+        for (java.util.function.BiConsumer<LoginThrottleProperties, AccountRecordProperties> change : broken) {
+            LoginThrottleProperties throttle = new LoginThrottleProperties();
+            AccountRecordProperties records = new AccountRecordProperties();
+            change.accept(throttle, records);
+            validator.setLoginProtection(throttle, records);
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, validator::validate);
+        }
+        for (int days : new int[]{90, 3650}) {
+            AccountRecordProperties accepted = new AccountRecordProperties();
+            accepted.setRetentionDays(days);
+            validator.setLoginProtection(new LoginThrottleProperties(), accepted);
+            assertDoesNotThrow(validator::validate);
+        }
+    }
+
+    /** ENT-AUTH-E B17: 登録の鍵が設定に無い・値が違う時は、直し方を出して起動を止める。 */
+    @Test
+    void MFAの鍵と登録が合わなければ直し方を出して起動を拒否する() {
+        com.ses.mapper.PermissionGroupMapper permissionGroupMapper = mock(com.ses.mapper.PermissionGroupMapper.class);
+        when(permissionGroupMapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
+        com.ses.service.security.impl.MfaKeyInventory inventory = mock(com.ses.service.security.impl.MfaKeyInventory.class);
+        ProductionSecurityConfigurationValidator validator = validProductionValidator(permissionGroupMapper);
+        validator.setMfaKeyInventory(inventory);
+        when(inventory.problems()).thenReturn(java.util.List.of("認証アプリの登録の鍵（version v1）が設定にありません。戻してください"));
+        IllegalStateException refused = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, validator::validate);
+        org.junit.jupiter.api.Assertions.assertTrue(refused.getMessage().contains("version v1"), refused.getMessage());
+        when(inventory.problems()).thenReturn(java.util.List.of());
+        assertDoesNotThrow(validator::validate);
+    }
 
     @Test
     void 全体baselineを持つgroupが全てprivacyの拒否行を持てば起動を受理する() {

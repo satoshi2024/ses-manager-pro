@@ -128,14 +128,12 @@ final class SecurityContextCallerContextProvider {
     }
 
     private boolean isCurrentActiveAccount(SysUser sysUser) {
-        if (sysUser == null || sysUser.getId() == null
-                || !Integer.valueOf(1).equals(sysUser.getStatus())
-                || !Integer.valueOf(0).equals(sysUser.getDeletedFlag())
-                || !ADMIN_ROLE.equals(sysUser.getRole())) {
-            return false;
-        }
-        LocalDateTime lockedUntil = sysUser.getLockedUntil();
-        return lockedUntil == null || !lockedUntil.isAfter(LocalDateTime.now(identityObservationClock));
+        // ログインの失敗による停止（locked_until）は見ない。未認証の他人が起こせるため、見るとログイン済みの本人の授権を外から止められる
+        // （ENT-AUTH-E B1）。管理者による停止（status）・削除は見る
+        return sysUser != null && sysUser.getId() != null
+                && Integer.valueOf(1).equals(sysUser.getStatus())
+                && Integer.valueOf(0).equals(sysUser.getDeletedFlag())
+                && ADMIN_ROLE.equals(sysUser.getRole());
     }
 
     /** permission group の action 権限で判定する。判定部品が無い・例外は拒否（fail-closed）。 */

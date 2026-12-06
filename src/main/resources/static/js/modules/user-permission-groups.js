@@ -165,16 +165,23 @@
             cancelButtonText: t('common.btn.cancel')
         }).then(function (answer) {
             if (!answer.isConfirmed) { return; }
-            $.ajax({
-                url: '/api/permission-groups/users/' + row.userId, method: 'PUT', contentType: 'application/json',
-                data: JSON.stringify({groupIds: ids, expectedGroupIds: row.groupIds || []})
-            }).done(function (res) {
+            // 対象が管理者なら、server が求めた時に確認と理由を入れてやり直す（user-security.js の adminOperation。ENT-AUTH-E）
+            var send = function (reason) {
+                var body = {groupIds: ids, expectedGroupIds: row.groupIds || []};
+                if (reason) { body.operationReason = reason; }
+                return $.ajax({
+                    url: '/api/permission-groups/users/' + row.userId, method: 'PUT', contentType: 'application/json',
+                    data: JSON.stringify(body)
+                });
+            };
+            (window.adminOperation ? window.adminOperation(send) : send(null)).then(function (res) {
+                if (!res) { return; }
                 if (res.code !== 200) { Toast.error(res.message); return; }
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('permissionGroupModal')).hide();
                 Toast.success(t('permissionGroup.saved'));
                 load(currentPage);
                 loadCount();
-            }).fail(failed);
+            }, failed);
         });
     }
 

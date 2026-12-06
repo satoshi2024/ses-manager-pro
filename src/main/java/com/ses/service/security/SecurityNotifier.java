@@ -8,9 +8,14 @@ import com.ses.service.NotificationService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.MessageSource;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -24,15 +29,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
  * 口座の安全に関わる出来事のアプリ内の通知（ENT-AUTH-D B3・B4・D4）。本人（と、管理者の操作なら全管理者）へ送る。
  *
  * <ul>
- *   <li>transaction の中なら commit の後に送る（取り消された操作を通知しない）。送る時は宛先ごとに {@code REQUIRES_NEW} の transaction と
+ *   <li>対象が管理者の操作の通知は、操作と同じ transaction で書く（失われない）。それ以外は、transaction の中なら commit の後に送る（取り消された操作を通知しない）。送るのは別の thread（{@code taskExecutor}）で、宛先ごとに {@code REQUIRES_NEW} の transaction と
  *       設定の tenant の文脈で書く（{@code FeatureEnablementNotifier} と同じ規則）。</li>
  *   <li>通知の失敗は操作の結果を変えない（log だけ）。操作の記録は別に必須監査が残る。</li>
+ *   <li>本人宛で、menu に結ばない（通知の一覧は、この種類の本人宛を menu の有無に依らず出す。{@code NotificationMapper}）。</li>
  *   <li>文言に secret・code・利用者名を入れない。</li>
  * </ul>
  */
@@ -42,17 +49,19 @@ public class SecurityNotifier {
 
     /** 通知の種類（{@code t_notification.type}）。 */
     public static final String NOTIFICATION_TYPE = "ACCOUNT_SECURITY";
-    private static final String ENGINEER_ROLE = "要員";
 
     private final ObjectProvider<NotificationService> notificationService;
     private final ObjectProvider<PlatformTransactionManager> transactionManager;
     private final SysUserMapper sysUserMapper;
     private final OidcSecurityProperties oidcProperties;
     private final MessageSource messageSource;
+    private final ObjectProvider<TaskExecutor> taskExecutor;
 
     public SecurityNotifier(ObjectProvider<NotificationService> notificationService,
                             ObjectProvider<PlatformTransactionManager> transactionManager, SysUserMapper sysUserMapper,
-                            OidcSecurityProperties oidcProperties, MessageSource messageSource) {
+                            OidcSecurityProperties oidcProperties, MessageSource messageSource,
+                            @Qualifier("taskExecutor") ObjectProvider<TaskExecutor> taskExecutor) {
+        this.taskExecutor = taskExecutor;
         this.notificationService = notificationService;
         this.transactionManager = transactionManager;
         this.sysUserMapper = sysUserMapper;
@@ -84,6 +93,15 @@ public class SecurityNotifier {
                 new Object[0], "SECOND_FACTOR_LOCKED:" + lockedUntil);
     }
 
+    /** 確認コードの誤りが1日の上限に達して、確認を止めた（本人と、有効な管理者全員へ。管理者が解除できる）。 */
+    public void secondFactorStopped(Long userId, LocalDateTime until) {
+        send(() -> List.of(userId), "securityNotice.secondFactorStopped.title", "securityNotice.secondFactorStopped.message",
+                new Object[0], "SECOND_FACTOR_STOPPED:" + until);
+        send(() -> administratorsExcept(userId), "securityNotice.secondFactorStoppedAdmin.title",
+                "securityNotice.secondFactorStoppedAdmin.message", new Object[]{String.valueOf(userId)},
+                "SECOND_FACTOR_STOPPED_ADMIN:" + userId + ":" + until);
+    }
+
     /** 管理者が利用者の認証アプリの登録を解除した（本人と、有効な管理者全員へ）。 */
     public void authenticatorResetByAdministrator(Long targetUserId, LocalDateTime at) {
         send(() -> List.of(targetUserId), "securityNotice.authenticatorReset.title", "securityNotice.authenticatorReset.message",
@@ -91,6 +109,28 @@ public class SecurityNotifier {
         send(() -> administratorsExcept(targetUserId), "securityNotice.authenticatorResetAdmin.title",
                 "securityNotice.authenticatorResetAdmin.message", new Object[]{String.valueOf(targetUserId)},
                 "AUTHENTICATOR_RESET_ADMIN:" + targetUserId + ":" + at);
+    }
+
+    /** 管理者の口座（設定コードの発行・認証アプリの解除・停止の解除・role・権限 group・有効化）を別の管理者が変えた（本人と全ての管理者へ）。 */
+    public void administratorAccountChanged(Long targetUserId, AccountSecurityEventType event, LocalDateTime at) {
+        sendNow(() -> List.of(targetUserId), "securityNotice.accountChanged.title", event.isCooling()
+                        ? "securityNotice.accountChanged.message" : "securityNotice.accountChanged.messageWithoutCooling",
+                new Object[0], "ACCOUNT_" + event.name() + ":" + at);
+        sendNow(() -> administratorsExcept(targetUserId), "securityNotice.accountChangedAdmin.title",
+                "securityNotice.accountChangedAdmin.message", new Object[]{String.valueOf(targetUserId)},
+                "ACCOUNT_ADMIN_" + event.name() + ":" + targetUserId + ":" + at);
+    }
+
+    /** 設定コードで、パスワードか認証アプリが設定された（本人へ。本人でなければ、コードか本人の資格情報が漏れている）。 */
+    public void activationCompleted(Long userId, LocalDateTime at) {
+        send(() -> List.of(userId), "securityNotice.activationCompleted.title", "securityNotice.activationCompleted.message",
+                new Object[0], "ACTIVATION_COMPLETED:" + at);
+    }
+
+    /** 管理者がログインの停止を解除した（本人へ）。 */
+    public void loginStopReleased(Long userId, LocalDateTime at) {
+        send(() -> List.of(userId), "securityNotice.loginStopReleased.title", "securityNotice.loginStopReleased.message",
+                new Object[0], "LOGIN_STOP_RELEASED:" + at);
     }
 
     private List<Long> administratorsExcept(Long userId) {
@@ -110,11 +150,72 @@ public class SecurityNotifier {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    delivery.run();
+                    dispatch(delivery, titleKey);
                 }
             });
         } else {
+            dispatch(delivery, titleKey);
+        }
+    }
+
+    /**
+     * 要求の thread と別の thread で送る。commit の後でも要求の thread は接続を持ったままで、そこで送ると1つの要求が接続を2本持つ
+     * （pool を超える並行の登録で互いを待って詰まる。ENT-AUTH-E B18）。送れなくても操作の結果は変えない。{@code taskExecutor} が満杯だと
+     * 呼出元の thread で実行しようとするため、その時は送らずに log に残す（操作の記録は監査に残っている）。
+     */
+    private void dispatch(Runnable delivery, String titleKey) {
+        TaskExecutor executor = taskExecutor == null ? null : taskExecutor.getIfAvailable();
+        if (executor == null) {
             delivery.run();
+            return;
+        }
+        Thread caller = Thread.currentThread();
+        AtomicBoolean submitting = new AtomicBoolean(true);
+        try {
+            executor.execute(() -> {
+                if (submitting.get() && Thread.currentThread() == caller) {
+                    log.warn("[口座の安全] 非同期の処理が混んでいるため通知を送れません: event={}", titleKey);
+                    return;
+                }
+                delivery.run();
+            });
+        } catch (RuntimeException e) {
+            log.warn("[口座の安全] 通知を始められません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
+        } finally {
+            submitting.set(false);
+        }
+    }
+
+    /**
+     * 対象が管理者の操作の通知。操作と同じ transaction の savepoint で書く（ENT-AUTH-E2 P3-7）。非同期の処理を埋めてから操作して通知を
+     * 失わせることができず、別の接続も取らない。書けなくても操作の結果は変えない（savepoint へ戻す。記録と監査は残る）。
+     *
+     * <p>行の競合と transaction の例外だけは握らず、操作全体を失敗させる（409。E3 P2-B）。MySQL の deadlock は transaction 全体を戻すため、
+     * savepoint も消えている。握ると、役割の変更・記録・必須監査が全て消えたまま、画面は成功と答える。</p>
+     */
+    private void sendNow(Supplier<List<Long>> recipients, String titleKey, String messageKey, Object[] args, String dedupeKey) {
+        NotificationService notifications = notificationService.getIfAvailable();
+        if (notifications == null) {
+            return;
+        }
+        List<Long> targets;
+        try {
+            targets = recipients.get();
+        } catch (RuntimeException e) {
+            log.warn("[口座の安全] 通知の宛先を照会できません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
+            return;
+        }
+        String title = message(titleKey, args);
+        String body = message(messageKey, args);
+        for (Long userId : new LinkedHashSet<>(targets)) {
+            try {
+                AccountingTenantContextHolder.runWithTenant(tenantId(), () -> notifications.publishToUserAndGetOutboxIdWithoutDispatch(
+                        userId, NOTIFICATION_TYPE, title, body, null, "SECURITY:" + dedupeKey + ":" + userId, null));
+            } catch (PessimisticLockingFailureException | TransactionException e) {
+                throw new CannotAcquireLockException("口座の安全の通知を書く間に行の競合が起きました", e);
+            } catch (RuntimeException e) {
+                log.warn("[口座の安全] 通知を登録できません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
+            }
         }
     }
 
@@ -135,23 +236,16 @@ public class SecurityNotifier {
         String body = message(messageKey, args);
         for (Long userId : recipients) {
             try {
+                // 登録だけを行い、配信は outbox の job（毎分。tenant の文脈を持つ）に任せる。ここで配信すると、commit の後の（文脈の外の）
+                // 配信の失敗を登録の失敗と取り違え、webhook の送信の間この thread が接続を持つ（ENT-AUTH-E4）
                 inNewTransaction(() -> AccountingTenantContextHolder.runWithTenant(tenantId(),
-                        () -> notifications.publishToUser(userId, NOTIFICATION_TYPE, title, body, null,
-                                "SECURITY:" + dedupeKey + ":" + userId, menuKey(userId))));
+                        () -> notifications.publishToUserAndGetOutboxIdWithoutDispatch(userId, NOTIFICATION_TYPE, title, body, null,
+                                "SECURITY:" + dedupeKey + ":" + userId, null)));
             } catch (RuntimeException e) {
                 log.warn("[口座の安全] 通知を登録できません: event={} exceptionClass={}", titleKey,
                         e.getClass().getSimpleName());
             }
         }
-    }
-
-    /** 通知の一覧は管理者以外には menu のある通知だけを出すため、本人が持つ menu に紐付ける。 */
-    private String menuKey(Long userId) {
-        SysUser user = sysUserMapper.selectById(userId);
-        if (user == null || StatusConstants.ROLE_ADMIN.equals(user.getRole())) {
-            return null;
-        }
-        return ENGINEER_ROLE.equals(user.getRole()) ? "myProfile" : "dashboard";
     }
 
     private void inNewTransaction(Runnable action) {

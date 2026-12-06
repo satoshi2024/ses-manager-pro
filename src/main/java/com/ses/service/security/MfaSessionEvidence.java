@@ -16,9 +16,10 @@ import java.time.Instant;
  * @param tenantId   確かめた本人の tenant
  * @param method     確かめた方法
  * @param verifiedAt 確かめた時刻
+ * @param restrictedUntil この登録を権限の高い操作の確認に使えるようになる時刻（制限が無ければ null。{@link MfaService#restrictedUntil}）
  */
-public record MfaSessionEvidence(Long userId, String tenantId, MfaEvidenceMethod method, Instant verifiedAt)
-        implements Serializable {
+public record MfaSessionEvidence(Long userId, String tenantId, MfaEvidenceMethod method, Instant verifiedAt,
+                                 Instant restrictedUntil) implements Serializable {
 
     public static final String SESSION_ATTRIBUTE = "SES_MFA_EVIDENCE";
 
@@ -26,6 +27,11 @@ public record MfaSessionEvidence(Long userId, String tenantId, MfaEvidenceMethod
         if (userId == null || tenantId == null || tenantId.isBlank() || method == null || verifiedAt == null) {
             throw new IllegalArgumentException("第二要素の証拠には本人・tenant・方法・時刻が必要です");
         }
+    }
+
+    /** 制限の無い証拠。 */
+    public MfaSessionEvidence(Long userId, String tenantId, MfaEvidenceMethod method, Instant verifiedAt) {
+        this(userId, tenantId, method, verifiedAt, null);
     }
 
     /** 指定の本人に結び付いた証拠（無い・別の本人の・形の違う値なら null）。session が無効なら {@link IllegalStateException}。 */

@@ -13,7 +13,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -34,6 +37,17 @@ public class PersistentSessionFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
         // 静的リソース（/css/ /js/ /lib/ /img/ /favicon.ico）はDBアクセス・タッチおよびBreakGlass検証をスキップする
         if (SecurityInfrastructureUtils.isStaticResource(request)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        if (SessionRefusals.isActivation(request)) {
+            // 設定コードの入口は session の主体を使わない。残っている session が失効していても（解除は本人の session を全て失効させる）、
+            // 未認証の要求として通す。login の画面へ戻すと、browser が URL の fragment（コード）を引き継ぐ（ENT-AUTH-E2 P2-8）
+            SecurityContext anonymous = SecurityContextHolder.createEmptyContext();
+            anonymous.setAuthentication(new AnonymousAuthenticationToken("activation", "anonymousUser",
+                    AuthorityUtils.createAuthorityList("ROLE_ANONYMOUS")));
+            SecurityContextHolder.setContext(anonymous);
             filterChain.doFilter(request, response);
             return;
         }

@@ -192,6 +192,9 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         if (persistentSessionService != null) {
             persistentSessionService.revokeAllForUser(lockedUser.getId(), "ENGINEER_DELETED");
         }
+        if (accountCredentials != null) {
+            accountCredentials.onDisabled(lockedUser.getId(), "ENGINEER_DELETED");
+        }
     }
 
     private static Long linkedUserIdOf(EngineerAccountLink link) {
@@ -362,5 +365,13 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
             return left == right;
         }
         return left.compareTo(right) == 0;
+    }
+
+    /** 停止した利用者の設定コードと、信頼した送信元・端末の始末。未配線（単体の生成）なら何もしない。 */
+    private com.ses.service.security.AccountCredentialCleanup accountCredentials;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAccountCredentials(com.ses.service.security.AccountCredentialCleanup accountCredentials) {
+        this.accountCredentials = accountCredentials;
     }
 }

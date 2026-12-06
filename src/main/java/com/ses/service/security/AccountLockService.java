@@ -23,4 +23,7 @@ public interface AccountLockService {
      * ログイン成功時に失敗回数・ロックをリセットする。
      */
     void onLoginSuccess(String username);
+
+    /** 管理者の解除・設定コードの完了。失敗回数・ロックを消す。 */
+    void release(Long userId);
 }

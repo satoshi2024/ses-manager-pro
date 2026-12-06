@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *   <li>403 の STEP_UP_REQUIRED では共通の dialog で確かめてから同じ操作をやり直し、誤った code では閉じず、取り消したら何も送らない。</li>
  *   <li>回復コードは、保管の確認（checkbox）が付くまで完了できず、完了すると画面から消える。</li>
  *   <li>手入力の key は4文字ずつ区切る。secret・回復コードを URL・title・storage に書かない。</li>
+ *   <li>設定コードは URL の fragment から読んだらすぐに履歴から消し、要求の body だけで送り、終わったら画面から消す（ENT-AUTH-E A3）。</li>
  * </ul>
  */
 class SecurityScreensJsTest {
@@ -146,17 +147,182 @@ class SecurityScreensJsTest {
                     console.log('OK');
                 })().catch((error) => fail(String(error && error.stack || error)));
                 """;
-        Path file = Files.createTempFile("security-screens-", ".js");
-        try {
-            Files.writeString(file, script, StandardCharsets.UTF_8);
-            Process process = new ProcessBuilder("node", file.toString()).redirectErrorStream(true).start();
-            assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue();
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            assertThat(process.exitValue()).as(output).isZero();
-            assertThat(output).contains("OK");
-        } finally {
-            Files.deleteIfExists(file);
-        }
+        runNode(script);
+    }
+
+    /** ENT-AUTH-E A3: 設定の画面。 */
+    @Test
+    void 設定コードはfragmentから読んだらすぐに消しbodyだけで送り終わったら画面から消す() throws IOException, InterruptedException {
+        requireNode();
+        String common = Files.readString(MODULES.resolve("security-common.js"), StandardCharsets.UTF_8);
+        String activation = Files.readString(MODULES.resolve("activation.js"), StandardCharsets.UTF_8);
+        String script = """
+                const elements = {};
+                function el(id) {
+                    if (!elements[id]) {
+                        const listeners = {};
+                        const classes = new Set(['d-none']);
+                        elements[id] = { id: id, value: '', textContent: '', disabled: false, checked: false, children: [],
+                            dataset: { msgNetwork: 'NETWORK', msgMismatch: 'MISMATCH', titleInitial: 'INITIAL' }, classes: classes,
+                            addEventListener: (type, fn) => { listeners[type] = fn; },
+                            emit: (type) => listeners[type] && listeners[type]({ preventDefault: () => {} }),
+                            appendChild(child) { this.children.push(child); },
+                            focus: () => {}, select: () => {}, scrollIntoView: () => {},
+                            classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c),
+                                toggle: (c, on) => { if (on) { classes.add(c); } else { classes.delete(c); } } } };
+                    }
+                    return elements[id];
+                }
+                const CODE = 'ABCD-EFGH-2345-6777-ABCD-EFGH-2345-6777';
+                const replaced = [];
+                global.window = { print: () => {}, location: { hash: '#' + CODE, pathname: '/activate', search: '?lang=ja' },
+                    history: { replaceState: (a, b, url) => { replaced.push(url); window.location.hash = ''; } } };
+                global.document = { cookie: 'XSRF-TOKEN=t', getElementById: el, importNode: (node) => node,
+                    createElement: (tag) => ({ tagName: tag, textContent: '' }),
+                    addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') { setImmediate(fn); } } };
+                global.DOMParser = function () { this.parseFromString = () => ({ documentElement: { nodeName: 'svg' } }); };
+                const calls = [];
+                let responses = [{ code: 200, data: { purpose: 'INITIAL', username: 'sales-01', needsCurrentPassword: false,
+                        needsNewPassword: true, needsEnrollment: true, needsConfirmationCode: false } },
+                    { code: 200, data: { secret: 'JBSWY3DPEHPK3PXP', qrSvg: '<svg/>' } }];
+                global.fetch = (url, init) => {
+                    calls.push({ url: url, init: init });
+                    const next = responses.shift();
+                    return Promise.resolve({ status: next.code, headers: { get: () => null }, json: () => Promise.resolve(next) });
+                };
+                function fail(message) { console.error(message); process.exit(1); }
+                function same(actual, expected, label) {
+                    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+                        fail(label + ': ' + JSON.stringify(actual) + ' != ' + JSON.stringify(expected));
+                    }
+                }
+                const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+                """ + common + "\n" + activation + """
+
+                (async () => {
+                    await tick(); await tick();
+                    same(replaced, ['/activate?lang=ja'], 'fragment is removed from the history at once');
+                    same(calls.map((c) => c.init.method + ' ' + c.url),
+                        ['POST /api/auth/activation/inspect', 'POST /api/auth/activation/authenticator'], 'calls');
+                    calls.forEach((c) => same(JSON.parse(c.init.body), { code: CODE }, 'code only in the body'));
+                    same(el('activation-code').value, '', 'code is not shown');
+                    same(el('activation-account').textContent, 'sales-01', 'whose account it is');
+                    same(el('activation-secret').textContent, 'JBSW Y3DP EHPK 3PXP', 'secret');
+                    same(el('activation-form').classes.has('d-none'), false, 'form shown');
+                    same(el('activation-current').classes.has('d-none'), true, 'current password hidden');
+                    // 2回の入力が違えば送らない
+                    el('activation-new-password').value = 'Correct-Horse-2026';
+                    el('activation-new-password2').value = 'Correct-Horse-2027';
+                    el('activation-form').emit('submit');
+                    await tick();
+                    same(calls.length, 2, 'not sent');
+                    same(el('activation-message').textContent, 'MISMATCH', 'mismatch');
+                    // server の断りでは入力を残す
+                    el('activation-new-password2').value = 'Correct-Horse-2026';
+                    el('activation-confirmation-code').value = '123456';
+                    responses = [{ code: 400, message: 'wrong' }, { code: 200, data: { recoveryCodes: ['AAAA-BBBB'] } }];
+                    el('activation-form').emit('submit');
+                    await tick();
+                    same(el('activation-message').textContent, 'wrong', 'refused');
+                    same(el('activation-form').classes.has('d-none'), false, 'still shown');
+                    el('activation-form').emit('submit');
+                    await tick();
+                    same(JSON.parse(calls[3].init.body), { code: CODE, currentPassword: null, newPassword: 'Correct-Horse-2026',
+                        confirmationCode: '123456' }, 'complete body');
+                    ['activation-code', 'activation-new-password', 'activation-new-password2', 'activation-confirmation-code']
+                        .forEach((id) => same(el(id).value, '', id + ' cleared'));
+                    same(el('activation-secret').textContent, '', 'secret cleared');
+                    same(el('activation-form').classes.has('d-none'), true, 'form hidden');
+                    same(el('recovery-codes-list').children.map((c) => c.textContent), ['AAAA-BBBB'], 'recovery codes');
+                    same(calls.every((c) => c.url.indexOf(CODE) < 0), true, 'code never in a URL');
+                    el('recovery-codes-saved').checked = true;
+                    el('recovery-codes-saved').onchange();
+                    el('recovery-codes-done').onclick();
+                    same(el('activation-done').classes.has('d-none'), false, 'done');
+                    console.log('OK');
+                })().catch((error) => fail(String(error && error.stack || error)));
+                """;
+        runNode(script);
+    }
+
+    /**
+     * ENT-AUTH-E2 P2-1・P3-8: 理由の入力は、開いている modal の中に出す（Bootstrap の focus の枠が、modal の外の入力欄から focus を奪う）。
+     * 発行を待つ間に別の利用者へ切り替えたら、コードを出さない。
+     */
+    @Test
+    void 理由の入力は開いているmodalの中に出し別の利用者へ切り替えたらコードを出さない() throws IOException, InterruptedException {
+        requireNode();
+        String source = Files.readString(MODULES.resolve("user-security.js"), StandardCharsets.UTF_8);
+        String script = """
+                const state = {};
+                function $(selector) {
+                    if (typeof selector === 'function') { setImmediate(selector); return; }
+                    const key = selector;
+                    const node = state[key] = state[key] || { text: '', value: '', handlers: {} };
+                    const api = {
+                        text(value) { if (value === undefined) { return node.text; } node.text = value; return api; },
+                        val(value) { if (value === undefined) { return node.value; } node.value = value; return api; },
+                        addClass() { return api; }, removeClass() { return api; }, empty() { return api; }, append() { return api; },
+                        appendTo() { return api; }, prop() { return api; },
+                        on(type, fn) { node.handlers[type] = fn; return api; } };
+                    return api;
+                }
+                $.trim = (value) => String(value || '').trim();
+                global.$ = $;
+                const modal = { id: 'userModal' };
+                let openModal = modal;
+                global.document = { getElementById: () => ({}), body: { id: 'body' },
+                    querySelector: (selector) => selector === '.modal.show' ? openModal : null };
+                global.bootstrap = { Modal: { getOrCreateInstance: () => ({ show: () => {} }) } };
+                global.SES = { i18n: { t: (key) => key } };
+                global.Toast = { success: () => {} };
+                const fired = [];
+                global.Swal = { fire: (options) => { fired.push(options); return Promise.resolve({ isConfirmed: true, value: ' because ' }); } };
+                global.window = global;
+                window.location = { origin: 'https://ses.example' };
+                let pending = [];
+                window.SesSecurity = { call: () => Promise.resolve({ ok: true, data: { managed: true, enrolled: false, activations: [] } }),
+                    callWithStepUp: () => new Promise((resolve) => { pending.push(resolve); }), copy: () => {}, stepUp: () => Promise.resolve(true) };
+                function fail(message) { console.error(message); process.exit(1); }
+                function same(actual, expected, label) {
+                    if (JSON.stringify(actual) !== JSON.stringify(expected)) { fail(label + ': ' + JSON.stringify(actual) + ' != ' + JSON.stringify(expected)); }
+                }
+                const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+                """ + source + """
+
+                (async () => {
+                    const sent = [];
+                    await tick();
+                    await window.adminOperation((reason) => { sent.push(reason);
+                        return reason ? Promise.resolve({ code: 200 }) : Promise.reject({ responseJSON: { data: 'OPERATION_REASON_REQUIRED' } }); });
+                    same(sent, [null, 'because'], 'retried with the reason');
+                    same(fired.length, 1, 'asked once');
+                    if (fired[0].target !== modal) { fail('the prompt must be inside the open modal'); }
+                    openModal = null;
+                    await window.adminOperation((reason) => reason ? Promise.resolve({ code: 200 })
+                        : Promise.reject({ responseJSON: { data: 'OPERATION_REASON_REQUIRED' } }));
+                    if (fired[1].target !== global.document.body) { fail('without a modal the prompt belongs to the body'); }
+
+                    // 発行を待つ間に別の利用者を開いたら、前の利用者のコードを出さない
+                    window.openAccountSecurity(1, 'first');
+                    await tick();
+                    state['#account-security-issue-INITIAL'].handlers.click();
+                    await tick();
+                    window.openAccountSecurity(2, 'second');
+                    pending.shift()({ ok: true, data: { code: 'CODE-OF-FIRST', path: '/activate#CODE-OF-FIRST' } });
+                    await tick();
+                    same(state['#account-security-code'] ? state['#account-security-code'].text : '', '', 'no code under another name');
+                    state['#account-security-issue-INITIAL'].handlers.click();
+                    await tick();
+                    pending.shift()({ ok: true, data: { code: 'CODE-OF-SECOND', path: '/activate#CODE-OF-SECOND' } });
+                    await tick();
+                    same(state['#account-security-code'].text, 'CODE-OF-SECOND', 'own code is shown');
+                    console.log('OK');
+                })().catch((error) => fail(String(error && error.stack || error)));
+                """;
+        runNode(script);
     }
 
     /** secret・回復コードを、URL・title・storage・log に書く code が無い。画面は layout/base を使わず、外部の host を参照しない。 */
@@ -178,6 +344,41 @@ class SecurityScreensJsTest {
             String html = Files.readString(TEMPLATES.resolve(template), StandardCharsets.UTF_8);
             assertThat(html).as(template).doesNotContain("layout:decorate").doesNotContain("/js/common.js")
                     .doesNotContain("https://").doesNotContain("otpauth");
+        }
+    }
+
+    /** ENT-AUTH-E: 設定の画面と、利用者管理の口座の安全。コードを置くのは画面の text と要求の body だけ。 */
+    @Test
+    void 設定コードをURLやtitleやstorageに書かない() throws IOException {
+        for (String name : List.of("activation.js", "user-security.js")) {
+            String source = Files.readString(MODULES.resolve(name), StandardCharsets.UTF_8);
+            assertThat(source).as(name).doesNotContain("localStorage").doesNotContain("sessionStorage")
+                    .doesNotContain("document.title").doesNotContain("console.").doesNotContain("innerHTML")
+                    .doesNotContain(".html(").doesNotContain("otpauth").doesNotContain("eval(").doesNotContain("location.href")
+                    .doesNotContain("pushState").doesNotContain("$.ajax");
+        }
+        String activation = Files.readString(MODULES.resolve("activation.js"), StandardCharsets.UTF_8);
+        assertThat(activation.lines().filter(line -> line.contains("history.")).toList())
+                .containsExactly("        window.history.replaceState(null, '', window.location.pathname + window.location.search);");
+        String html = Files.readString(TEMPLATES.resolve("activation/activate.html"), StandardCharsets.UTF_8);
+        assertThat(html).doesNotContain("layout:decorate").doesNotContain("/js/common.js").doesNotContain("https://")
+                .doesNotContain("otpauth").doesNotContain("action=");
+        String list = Files.readString(TEMPLATES.resolve("user/list.html"), StandardCharsets.UTF_8);
+        assertThat(list).as("発行したコードは、画面の要素の text だけに置く").contains("id=\"account-security-code\"")
+                .doesNotContain("th:text=\"${code").doesNotContain("otpauth");
+    }
+
+    private static void runNode(String script) throws IOException, InterruptedException {
+        Path file = Files.createTempFile("security-screens-", ".js");
+        try {
+            Files.writeString(file, script, StandardCharsets.UTF_8);
+            Process process = new ProcessBuilder("node", file.toString()).redirectErrorStream(true).start();
+            assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue();
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(process.exitValue()).as(output).isZero();
+            assertThat(output).contains("OK");
+        } finally {
+            Files.deleteIfExists(file);
         }
     }
 

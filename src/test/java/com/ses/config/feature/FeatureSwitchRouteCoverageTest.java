@@ -143,6 +143,8 @@ class FeatureSwitchRouteCoverageTest {
      * feature-enablement-console design §7.2 の「UNGATED_SCHEDULERS に理由つきで登録する」をこの表で満たす）。
      */
     private static final Map<String, String> NON_NF_UNGATED_SCHEDULERS = Map.ofEntries(
+            Map.entry("com.ses.service.security.LoginProtectionCleanupScheduler",
+                    "ログインの節流の古い行（鍵付きの hash と回数だけ）の掃除で、どの機能のスイッチにも属さない"),
             Map.entry("com.ses.featureenablement.evaluation.FeatureEnablementConditionScheduler",
                     "開いている開放単位を条件の不成立・失効・評価できない状態で閉じる側の処理で、スイッチで止めると条件が外れても"
                             + "開いたままになる（design §7.2）"));

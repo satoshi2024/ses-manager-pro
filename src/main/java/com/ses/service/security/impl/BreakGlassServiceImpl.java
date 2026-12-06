@@ -14,6 +14,7 @@ import com.ses.common.util.SecurityInfrastructureUtils;
 import com.ses.service.security.BreakGlassService;
 import com.ses.service.security.ActionPermissionResolver;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.SensitiveActorPolicy;
 import com.ses.service.NotificationService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import jakarta.servlet.http.HttpServletRequest;
@@ -50,12 +51,22 @@ public class BreakGlassServiceImpl implements BreakGlassService {
     private final OidcSecurityProperties properties;
     private final Clock clock;
 
+    /** 二人の確認の冷却。単体の生成（試験等）では未配線で、判定しない。 */
+    private SensitiveActorPolicy sensitiveActorPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSensitiveActorPolicy(SensitiveActorPolicy sensitiveActorPolicy) {
+        this.sensitiveActorPolicy = sensitiveActorPolicy;
+    }
+
     @Override
     public boolean hasActiveIncident() {
         try {
-            return incidentMapper.selectActive(tenantId(), LocalDateTime.now(clock)) != null;
+            // 匿名の login 画面には利用者の tenant の文脈が無い。配備の tenant（prod では必須）で判定する（ENT-AUTH-E4）
+            String tenantId = StringUtils.hasText(properties.getTenantId()) ? properties.getTenantId().trim() : tenantId();
+            return incidentMapper.selectActive(tenantId, LocalDateTime.now(clock)) != null;
         } catch (RuntimeException e) {
-            log.warn("break-glass incidentを確認できないため無効として扱います", e);
+            log.warn("break-glass incidentを確認できないため無効として扱います: exceptionClass={}", e.getClass().getSimpleName());
             return false;
         }
     }
@@ -87,6 +98,9 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         if (!StringUtils.hasText(reason) || !StringUtils.hasText(correlationId)
                 || durationMinutes < 1 || durationMinutes > 120) {
             throw BusinessException.of(400, "error.breakGlass.invalidRequest");
+        }
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(actorId);
         }
         String serializedActions = validateAndSerializeActions(allowedActions);
         LocalDateTime now = LocalDateTime.now(clock);
@@ -121,6 +135,10 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         if (actorId.equals(incident.getRequestedBy())
                 || actorId.equals(incident.getApprovedBy1()) || actorId.equals(incident.getApprovedBy2())) {
             throw BusinessException.of(409, "error.breakGlass.distinctApproverRequired");
+        }
+        // 資格情報・権限を別の管理者に変えられてから24時間の管理者は、申請にも承認にも加われない（ENT-AUTH-E D2・E2 P2-5）
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(actorId, incident.getRequestedBy(), incident.getApprovedBy1());
         }
         if (incident.getApprovedBy1() == null) {
             incident.setApprovedBy1(actorId);

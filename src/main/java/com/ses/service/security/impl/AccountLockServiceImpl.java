@@ -29,6 +29,14 @@ public class AccountLockServiceImpl implements AccountLockService {
         this.authenticationMetrics = authenticationMetrics;
     }
 
+    /** 知っている送信元の判定。未配線なら全ての誤りを口座に数える。 */
+    private com.ses.service.security.LoginThrottle loginThrottle;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginThrottle(com.ses.service.security.LoginThrottle loginThrottle) {
+        this.loginThrottle = loginThrottle;
+    }
+
     public AccountLockServiceImpl(SysUserMapper sysUserMapper, Clock clock) {
         this.sysUserMapper = sysUserMapper;
         this.clock = clock;
@@ -37,7 +45,9 @@ public class AccountLockServiceImpl implements AccountLockService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void onLoginFailure(String username) {
-        recordFailure(sysUserMapper.selectByUsernameForUpdate(username));
+        SysUser user = sysUserMapper.selectByUsernameForUpdate(username);
+        // 照合順序だけで一致した行は、入力された名前の利用者ではない（ENT-AUTH-E2 P2-3）
+        recordFailure(user != null && com.ses.service.security.LoginThrottle.sameAccountName(username, user.getUsername()) ? user : null);
     }
 
     @Override
@@ -49,6 +59,11 @@ public class AccountLockServiceImpl implements AccountLockService {
     private void recordFailure(SysUser user) {
         if (user == null) {
             return; // 存在しないユーザーは無視（ユーザー列挙対策）
+        }
+        // 以前にログインに成功した送信元からの誤りは、口座の停止に数えない（送信元×口座の節流が数える。ENT-AUTH-E B11）。知らない送信元
+        // からの推測だけを、口座全体で数える
+        if (loginThrottle != null && loginThrottle.isKnownSource(user.getId())) {
+            return;
         }
         LocalDateTime now = LocalDateTime.now(clock);
         boolean lockExpired = user.getLockedUntil() != null && !user.getLockedUntil().isAfter(now);
@@ -79,5 +94,10 @@ public class AccountLockServiceImpl implements AccountLockService {
         if ((user.getFailedCount() != null && user.getFailedCount() > 0) || user.getLockedUntil() != null) {
             sysUserMapper.updateLockState(user.getId(), 0, null);
         }
+    }
+
+    @Override
+    public void release(Long userId) {
+        sysUserMapper.updateLockState(userId, 0, null);
     }
 }

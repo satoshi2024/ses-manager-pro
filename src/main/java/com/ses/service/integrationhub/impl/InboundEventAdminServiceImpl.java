@@ -182,8 +182,6 @@ public class InboundEventAdminServiceImpl implements InboundEventAdminService {
                 || !(authentication.getPrincipal() instanceof LoginUser loginUser)
                 || loginUser.getSysUser() == null || loginUser.getSysUser().getId() == null
                 || loginUser.getSysUser().getStatus() == null || loginUser.getSysUser().getStatus() != 1
-                || (loginUser.getSysUser().getLockedUntil() != null
-                && (now == null || loginUser.getSysUser().getLockedUntil().isAfter(now)))
                 || authentication.getAuthorities().stream().noneMatch(a -> "ROLE_管理者".equals(a.getAuthority()))) {
             throw new AccessDeniedException("admin permission required");
         }

@@ -28,6 +28,8 @@ import java.util.Set;
 public class PermissionGroupApiController {
 
     private final PermissionGroupManagementService permissionGroupManagementService;
+    private final org.springframework.beans.factory.ObjectProvider<com.ses.service.security.AdministratorOperationService>
+            administratorOperations;
 
     @GetMapping
     public ApiResult<List<PermissionGroup>> list() {
@@ -42,7 +44,8 @@ public class PermissionGroupApiController {
     @PutMapping("/users/{userId}")
     public ApiResult<Boolean> replace(@PathVariable Long userId,
                                       @RequestBody AssignmentRequest request,
-                                      Authentication authentication) {
+                                      Authentication authentication,
+                                      jakarta.servlet.http.HttpServletRequest httpRequest) {
         // 編集の元の割当は必須（送らないと、他の管理者が先に変えた割当を見ないまま上書きできてしまう）。
         if (request == null || request.expectedGroupIds() == null) {
             throw BusinessException.of(400, "error.permission.expectedRequired");
@@ -51,8 +54,24 @@ public class PermissionGroupApiController {
                 || (request.groupIds() != null && request.groupIds().contains(null))) {
             throw BusinessException.of(400, "error.permission.invalidGroup");
         }
-        permissionGroupManagementService.replaceAssignments(userId,
-                request.groupIds() == null ? Set.of() : request.groupIds(), request.expectedGroupIds(), authentication);
+        Set<Long> groupIds = request.groupIds() == null ? Set.of() : request.groupIds();
+        Set<Long> expectedGroupIds = request.expectedGroupIds();
+        com.ses.service.security.AdministratorOperationService operations = administratorOperations.getIfAvailable();
+        if (operations == null) {
+            permissionGroupManagementService.replaceAssignments(userId, groupIds, expectedGroupIds, authentication);
+            return ApiResult.success(true);
+        }
+        if (!operations.isAdministrator(userId)) {
+            return ApiResult.success(operations.runOrdinary(userId, () -> {
+                permissionGroupManagementService.replaceAssignments(userId, groupIds, expectedGroupIds, authentication);
+                return true;
+            }));
+        }
+        operations.run(com.ses.service.security.AccountSecurityEventType.PERMISSION_GROUP_CHANGED, userId, true,
+                request.operationReason(), authentication, httpRequest, () -> {
+                    permissionGroupManagementService.replaceAssignments(userId, groupIds, expectedGroupIds, authentication);
+                    return true;
+                });
         return ApiResult.success(true);
     }
 
@@ -72,7 +91,10 @@ public class PermissionGroupApiController {
         return ApiResult.success(permissionGroupManagementService.privacyAdministratorCount());
     }
 
-    /** {@code expectedGroupIds} は編集の元の割当（必須。割当ての無い利用者は空の配列）。 */
-    public record AssignmentRequest(Set<Long> groupIds, Set<Long> expectedGroupIds) {
+    /**
+     * {@code expectedGroupIds} は編集の元の割当（必須。割当ての無い利用者は空の配列）。{@code operationReason} は対象が管理者の時の理由
+     * （ENT-AUTH-E）。
+     */
+    public record AssignmentRequest(Set<Long> groupIds, Set<Long> expectedGroupIds, String operationReason) {
     }
 }

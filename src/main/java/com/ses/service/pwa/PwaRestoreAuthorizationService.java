@@ -11,6 +11,8 @@ import com.ses.dto.pwa.PwaRestoreProofResponse;
 import com.ses.dto.pwa.PwaRestoreReauthenticateRequest;
 import com.ses.service.pwa.PwaRestoreIdentityService.CurrentIdentity;
 import com.ses.service.security.BreakGlassService;
+import com.ses.service.security.LoginThrottle;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -59,6 +61,14 @@ public class PwaRestoreAuthorizationService {
     private final PwaRestoreSessionRegistry sessionRegistry;
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
+
+    /** 照合の前の節流。未配線（単体の生成）なら使わない。 */
+    private LoginThrottle loginThrottle;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginThrottle(LoginThrottle loginThrottle) {
+        this.loginThrottle = loginThrottle;
+    }
 
     /**
      * このsessionがローカルパスワードの再確認で下書きを復元できるか（NF04 P1-N4-1 方案A）。
@@ -113,6 +123,12 @@ public class PwaRestoreAuthorizationService {
             reject();
         }
         if (identity.locked()) reject();
+        // 照合の前に1回分を払う（知っている送信元からの誤りは口座の停止に数えないため、節流が無いと推測し放題になる。ENT-AUTH-E2 P2-2）
+        HttpServletRequest current = loginThrottle == null ? null : LoginThrottle.currentRequest();
+        String account = "user:" + userId;
+        if (current != null && !loginThrottle.tryAcquire(LoginThrottle.Kind.REAUTH, account, current)) {
+            reject();
+        }
         boolean passwordMatches;
         try {
             passwordMatches = passwordEncoder.matches(request.getPassword(), identity.passwordHash());
@@ -126,6 +142,9 @@ public class PwaRestoreAuthorizationService {
                 throw BusinessException.of(503, "error.pwa.restore.unavailable");
             }
             reject();
+        }
+        if (current != null) {
+            loginThrottle.succeed(LoginThrottle.Kind.REAUTH, account, current);
         }
         userContextService.assertRestoreScope(request.getUserScope(), tenantId, userId,
                 identity.engineerId(), identity.linkId(), identity.linkedAt());
@@ -142,8 +161,8 @@ public class PwaRestoreAuthorizationService {
                 identity.engineerId(), identity.linkId(), identity.linkedAt(), identity.role(),
                 digest(identity.passwordHash()), issuedAt, expiresAt, authentication, authSnapshot);
         // current identity readerのREQUIRES_NEW transactionがcommitしてからsessionへproofを登録する。
-        CurrentIdentity current = loadIdentity(userId, tenantId);
-        if (!sameIdentity(identity, current) || !isCurrentAuthentication(authentication, current)
+        CurrentIdentity reloaded = loadIdentity(userId, tenantId);
+        if (!sameIdentity(identity, reloaded) || !isCurrentAuthentication(authentication, reloaded)
                 || !sessionStillAuthenticated(session, sessionId, authentication)
                 || sessionRegistry.isDestroyed(sessionId)) reject();
         synchronized (sessionMutex) {
@@ -212,7 +231,7 @@ public class PwaRestoreAuthorizationService {
 
         try {
             CurrentIdentity current = loadIdentity(entry.userId, entry.tenantId);
-            if (!sameBinding(entry, current) || current.locked()
+            if (!sameBinding(entry, current)
                     || !constantTimeEquals(entry.passwordFingerprint, digest(current.passwordHash()))
                     || !isCurrentAuthentication(authentication, current)) reject();
             userContextService.assertRestoreScope(request.getUserScope(), entry.tenantId, entry.userId,
@@ -323,8 +342,7 @@ public class PwaRestoreAuthorizationService {
     private static boolean sameIdentity(CurrentIdentity first, CurrentIdentity second) {
         return first != null && sameBinding(first.userId(), first.tenantId(), first.role(), first.engineerId(),
                 first.linkId(), first.linkedAt(), second)
-                && constantTimeEquals(digest(first.passwordHash()), digest(second.passwordHash()))
-                && first.locked() == second.locked();
+                && constantTimeEquals(digest(first.passwordHash()), digest(second.passwordHash()));
     }
 
     private static boolean sameBinding(ProofEntry entry, CurrentIdentity current) {

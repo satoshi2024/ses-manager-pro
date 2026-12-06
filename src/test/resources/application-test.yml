@@ -119,6 +119,8 @@ spring:
         # V210: 企業の管理者の画面（休日の設定等）の menu・role・権限。V210 は列の追加を含むため H2 変種を使う
         #       （列は schema-attendance-h2.sql・engineer-schema-h2.sql の表の定義に含める。V203 の変種より後）
         - classpath:sql/schema-enterprise-admin-h2.sql
+        # V212: 設定コード・節流・知っている送信元・口座の安全の記録（t_mfa_attempt_guard の2列は schema-enterprise-identity-h2.sql）
+        - classpath:sql/schema-local-account-lifecycle-h2.sql
       data-locations:
         - classpath:sql/dummy.sql
 
@@ -204,6 +206,11 @@ app:
   security:
     webhook:
       allow-loopback: true
+    # 節流の行は要求の transaction と独立に commit するため、context を共有する試験の間で積もる。節流そのものの試験は値を明示する
+    login-throttle:
+      account-per-source: 1000000
+      per-source: 1000000
+      per-source-restricted: 1000000
     oidc:
       enabled: false
       local-login-enabled: true

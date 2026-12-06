@@ -120,7 +120,7 @@ class SecurityContextCallerContextProviderTest {
     }
 
     @Test
-    void rejectsMissingInvalidOrLockedSysUserEvenWhenAuthenticationIsAuthenticated() {
+    void rejectsMissingOrInvalidSysUserAndIgnoresLoginFailureLock() {
         setAuthentication(loginUser(null, authorities(), "tenant-a"), authorities());
         assertFalse(provider.getCallerContext().isPresent());
 
@@ -134,10 +134,11 @@ class SecurityContextCallerContextProviderTest {
         setAuthentication(loginUser(deleted, authorities(), "tenant-a"), authorities());
         assertFalse(provider.getCallerContext().isPresent());
 
+        // 他人が起こせるログインの失敗による停止は、ログイン済みの本人の授権を止めない（ENT-AUTH-E B1）
         SysUser locked = activeAdmin("tenant-a");
         locked.setLockedUntil(LocalDateTime.ofInstant(NOW.plusSeconds(60), ZoneOffset.UTC));
         setAuthentication(loginUser(locked, authorities(), "tenant-a"), authorities());
-        assertFalse(provider.getCallerContext().isPresent());
+        assertTrue(provider.getCallerContext().isPresent());
 
         when(sysUserMapper.selectByIdAndTenant(17L, "tenant-a")).thenReturn(null);
         setAuthentication(loginUser(activeAdmin("tenant-a"), authorities(), "tenant-a"), authorities());
@@ -159,7 +160,7 @@ class SecurityContextCallerContextProviderTest {
         currentlyLocked.setLockedUntil(LocalDateTime.ofInstant(NOW.plusSeconds(60), ZoneOffset.UTC));
         when(sysUserMapper.selectByIdAndTenant(17L, "tenant-a")).thenReturn(currentlyLocked);
         setAuthentication(loginUser(activeAdmin("tenant-a"), authorities(), "tenant-a"), authorities());
-        assertFalse(provider.getCallerContext().isPresent());
+        assertTrue(provider.getCallerContext().isPresent());
     }
 
     @Test

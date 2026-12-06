@@ -18,9 +18,6 @@ import org.springframework.core.env.Profiles;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 
-import java.time.Clock;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Objects;
 
@@ -39,7 +36,7 @@ import java.util.Objects;
  *       破棄済みも拒否。</li>
  *   <li>local の TOTP を確かめた印（session の属性）は見ない。OIDC の主体に印を要求すると、prod では誰も行為者になれない（独立再確認
  *       A-P1-1）。</li>
- *   <li>有効な管理者: 要求ごとに DB から読み直す（role {@code 管理者}・{@code status=1}・未削除・lock 中でない・設定の tenant。
+ *   <li>有効な管理者: 要求ごとに DB から読み直す（role {@code 管理者}・{@code status=1}・未削除・設定の tenant。
  *       {@code SecurityContextCallerContextProvider.isCurrentActiveAccount} と同じ判定）。</li>
  *   <li>NF07 の開放単位（開く・閉じる）と NF07 の設定（変える・値と理由を見る）の行為者は、有効な privacy-admin group の所属者に限る（J-05・design §11.3。FE-C05）。所属は要求ごとに DB から読み直す（照会できなければ
  *       拒否）。{@code '*'}・{@code privacy.} の拒否行を持つ有効な group にも所属する者は除く（開放の条件の数え方
@@ -63,27 +60,25 @@ public class FeatureEnablementActorPolicy {
     private final Environment environment;
     private final ObjectProvider<OidcSecurityProperties> oidcProperties;
     private final FeatureEnablementTenant tenant;
-    private final Clock clock;
     private final ObjectProvider<UserPermissionGroupMapper> privacyAdminMembers;
 
     /** privacy-admin の所属を読めない生成（NF07 の行為者は全て拒否する。既存の試験のため）。 */
     public FeatureEnablementActorPolicy(SysUserMapper sysUserMapper, Environment environment,
                                         ObjectProvider<OidcSecurityProperties> oidcProperties,
-                                        FeatureEnablementTenant tenant, Clock clock) {
-        this(sysUserMapper, environment, oidcProperties, tenant, clock, null);
+                                        FeatureEnablementTenant tenant) {
+        this(sysUserMapper, environment, oidcProperties, tenant, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public FeatureEnablementActorPolicy(SysUserMapper sysUserMapper, Environment environment,
                                         ObjectProvider<OidcSecurityProperties> oidcProperties,
-                                        FeatureEnablementTenant tenant, Clock clock,
+                                        FeatureEnablementTenant tenant,
                                         ObjectProvider<UserPermissionGroupMapper> privacyAdminMembers) {
         this.privacyAdminMembers = privacyAdminMembers;
         this.sysUserMapper = sysUserMapper;
         this.environment = environment;
         this.oidcProperties = oidcProperties;
         this.tenant = tenant;
-        this.clock = clock;
     }
 
     /** session の種別と有効な管理者を確かめて行為者を返す（不可なら 403）。 */
@@ -175,14 +170,12 @@ public class FeatureEnablementActorPolicy {
     }
 
     private boolean activeAdministrator(SysUser user) {
-        if (user == null || user.getId() == null || !Integer.valueOf(1).equals(user.getStatus())
-                || !Integer.valueOf(0).equals(user.getDeletedFlag())
-                || !StatusConstants.ROLE_ADMIN.equals(user.getRole())
-                || !tenant.tenantId().equals(user.getTenantId())) {
-            return false;
-        }
-        LocalDateTime lockedUntil = user.getLockedUntil();
-        return lockedUntil == null || !lockedUntil.isAfter(LocalDateTime.ofInstant(clock.instant(), ZoneId.systemDefault()));
+        // ログインの失敗による停止（locked_until）は見ない。未認証の他人が起こせるため、見るとログイン済みの本人の授権を外から止められる
+        // （ENT-AUTH-E B1）。管理者による停止（status）・削除は見る
+        return user != null && user.getId() != null && Integer.valueOf(1).equals(user.getStatus())
+                && Integer.valueOf(0).equals(user.getDeletedFlag())
+                && StatusConstants.ROLE_ADMIN.equals(user.getRole())
+                && tenant.tenantId().equals(user.getTenantId());
     }
 
     private static BusinessException denied() {

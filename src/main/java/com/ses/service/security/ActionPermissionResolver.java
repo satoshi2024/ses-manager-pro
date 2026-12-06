@@ -335,7 +335,8 @@ public final class ActionPermissionResolver {
             return true;
         }
         if ("GET".equals(method)) {
-            return uri.equals("/api/security/mfa/status") || uri.equals("/api/security/sessions");
+            return uri.equals("/api/security/mfa/status") || uri.equals("/api/security/sessions")
+                    || uri.equals("/api/security/activity");
         }
         if ("POST".equals(method)) {
             return uri.equals("/api/security/mfa/setup") || uri.equals("/api/security/mfa/enable")
