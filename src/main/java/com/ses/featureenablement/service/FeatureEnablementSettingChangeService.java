@@ -202,7 +202,7 @@ public class FeatureEnablementSettingChangeService {
         write.notifier().notifyAdministrators(privacy ? "settingChangedPrivate" : "settingChanged", privacy ? new Object[]{label}
                         : new Object[]{label, noticeValue(settingKey, before), noticeValue(settingKey, after),
                         shorten(FeatureEnablementText.singleLine(reasonText), NOTICE_REASON_MAX)},
-                "FEATURE_ENABLEMENT:SETTING_CHANGED:" + settingKey + ":" + context.correlationId(), List.of());
+                "FEATURE_ENABLEMENT:SETTING_CHANGED:" + settingKey + ":" + context.correlationId());
         return view(settingKey, row, false);
     }
 

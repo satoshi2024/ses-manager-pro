@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * NF07 の trust（D-03 = AWS KMS）の起動時の検査（NF07-TRUST）。prod でだけ動く。
+ * NF07 の trust（AWS KMS）の起動時の検査（NF07-TRUST）。prod でだけ動く。
  *
  * <p>機能の開閉（flag・開放状態）を読まない（feature-enablement-console design §8.5 の 4。FE-C04）。</p>
  * <ul>

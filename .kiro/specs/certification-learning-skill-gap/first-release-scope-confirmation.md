@@ -7,13 +7,13 @@
 
 ## 0. 前提の変更（2026-11-22 利用者決定、および 2026-11-23〜25 機能の開放への移行）
 
-- 2026-11-23〜25 の `feature-enablement-console`（FE-A〜E）により、prod では NF-03 本体（`NF03`）と子の資格番号（`NF03_CERTIFICATION_PII`）は既定 `CLOSED` で配備され、go-live 後に画面「機能の開放」（`/feature-enablement`）で署名（本体は `NF03_BUSINESS_OWNER`、資格番号は `NF03_DG07`・`NF03_EVIDENCE_PRIVACY`）の二人確認と開放申請・承認を経て再起動なしで開く（旧い環境変数 `FEATURE_NF03_ENABLED`・`FEATURE_NF03_CERTIFICATION_PII_ENABLED` を prod に置くと起動しない。dev・test は従来どおり property を使う）。したがって **NF-03 と資格番号の署名は go-live（初回配備）自体の前提ではなく、画面で各開放単位を開く前の前提**である（`production-launch/deploy-runbook.md` §1.7、`production-launch/feature-switches.md` §3・§4.6。署名はどれも**未取得**）。
+- 2026-11-23〜25 の `feature-enablement-console`（FE-A〜E）により、prod では NF-03 本体（`NF03`）と子の資格番号（`NF03_CERTIFICATION_PII`）は既定 `CLOSED` で配備され、go-live 後に、管理者 1 名が画面「機能の開放」（`/feature-enablement`）で再起動なしで開く（署名の登録と二人の承認は 2026-11-29 の利用者決定で廃止した）（旧い環境変数 `FEATURE_NF03_ENABLED`・`FEATURE_NF03_CERTIFICATION_PII_ENABLED` を prod に置くと起動しない。dev・test は従来どおり property を使う）。したがって **NF-03 と資格番号の確認は go-live（初回配備）の前提ではなく、企業が画面で各機能を開く前に決めること**である（system は検査しない。`production-launch/deploy-runbook.md` §1.7 B、`production-launch/feature-switches.md` §3・§4.6。どれも**未取得**）。本書の署名欄は、企業が決めた内容を記録する時の参考として残す。
 - 一方、資格番号の暗号鍵（`CERTIFICATION_NUMBER_CRYPTO_*`、`deploy-runbook.md` §1.0 の 19・20）は開放状態に関わらず prod の起動時に必須のままである（2.3）。
 - 本資料の本文と署名欄は旧前提のまま残す（署名欄は変えない）。次は意味が変わるため、各担当が画面で開放する前の署名・確認の時に**再確認する（要再確認）**。
   - 1章の表の「資格番号の入力」は、`NF03` と `NF03_CERTIFICATION_PII` の両方を開いた時点から公開される（入力欄が出て、暗号化して保存する）。
   - 2.1 の表の「初回リリースの処置」の欄は、`NF03_CERTIFICATION_PII` が閉のときの処置として読む。
   - 署名欄の「2.4 鍵なし起動の設計案」の採否は Security/SRE が要再確認とする（現状は常に起動時必須）。
-  - 署名欄の「2.1 資格番号の入力停止範囲・証憑の扱い」（Privacy/Legal）は、`NF03_CERTIFICATION_PII` を開く判断（`NF03_DG07`）と証憑の扱いの確認（`NF03_EVIDENCE_PRIVACY`）として署名する。
+  - 署名欄の「2.1 資格番号の入力停止範囲・証憑の扱い」（Privacy/Legal）は、企業が `NF03_CERTIFICATION_PII` を開く前に決める事項（保持年数・破棄の方針と証憑の扱い）に当たる。
 - 3章の Finance/HR の事後確認（B-NF03-2）は変わらない。
 
 ## 1. 初回リリースで公開する範囲

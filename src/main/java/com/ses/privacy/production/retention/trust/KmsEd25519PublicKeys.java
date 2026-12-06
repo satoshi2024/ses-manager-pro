@@ -12,7 +12,7 @@ import java.util.HexFormat;
 
 /**
  * AWS KMS の {@code GetPublicKey} が返す公開鍵（DER の SubjectPublicKeyInfo、CLI の出力は base64）を Ed25519 の公開鍵として
- * 厳格に読む（NF07-TRUST。D-03 = AWS KMS 非対称署名）。
+ * 厳格に読む（NF07-TRUST。AWS KMS の非対称署名）。
  *
  * <p>受け付けるのは、key spec {@code ECC_NIST_EDWARDS25519} の鍵の SubjectPublicKeyInfo（RFC 8410。algorithm OID
  * {@code 1.3.101.112}、parameter 無し、公開鍵 32 bytes、全体 44 bytes）だけ。RSA・ECC（NIST P 曲線・secp256k1）・Ed448・

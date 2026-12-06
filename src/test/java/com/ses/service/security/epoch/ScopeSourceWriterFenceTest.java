@@ -112,7 +112,9 @@ class ScopeSourceWriterFenceTest {
             ENGINEER_SALES_SERVICE_IMPL, Map.of("save", 1, "update", 3),
             // 接続済み（W3-16a後半）: 登録・削除は祖先鎖のlock後、組織行の更新（属性・子の付替・統合元・状態）は
             // lock済みの行のCAS。公開overrideの super.updateById は F-8 で削除した。
-            ORGANIZATION_SERVICE_IMPL, Map.of("super.save", 1, "baseMapper.updateById", 4, "super.removeById", 1));
+            // ENT-UI-A: 法人の一括の割当て（assignLegalEntity）は、全ての組織をID昇順にX lockした後に法人の列だけを書く
+            // （法人は組織部分木の述語が読まない列なのでepochは進めない）。
+            ORGANIZATION_SERVICE_IMPL, Map.of("super.save", 1, "baseMapper.updateById", 5, "super.removeById", 1));
 
     /** scope表のmapperを基底に持ってよいServiceImpl（それ以外に継承書込みの入口を増やさない）。 */
     private static final Map<String, String> GUARDED_SERVICE_IMPLS = Map.of(
@@ -403,6 +405,16 @@ class ScopeSourceWriterFenceTest {
         violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "removeById", organization,
                 "public boolean removeById(Serializable id)", "lockOrganizations(", "isReferenced(",
                 "super.removeById(", "advanceOrganizations("));
+        // ENT-UI-A 法人の一括の割当て: discovery → 6 X（全ての組織。TreeSetでID昇順）→ 読み直して増えていれば409。
+        // 書込みはlock済みの行の法人の列だけ（版番号のCAS）。
+        violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "lockAllOrganizations", organization,
+                "public List<OrganizationUnit> lockAllOrganizations()", "organizationIds()",
+                "baseMapper.selectByIdForUpdate(id)", "organizationIds()", "error.organization.versionConflict"));
+        violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "organizationIds", organization,
+                "private Set<Long> organizationIds()", "new TreeSet<>()"));
+        violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "assignLegalEntity", organization,
+                "public void assignLegalEntity(", "setVersion(locked.getVersion())",
+                "baseMapper.updateById(legalEntityPatch)", "markScopeChanged()"));
         // 統合: discovery → 3（影響ユーザーX・上長S）→ 6 → 7 → 読み直し → 8 → 書込み（7・8・11・葉）→ 増分
         violations.addAll(order(ORGANIZATION_SERVICE_IMPL, "merge", organization, "public boolean merge(",
                 "discoverMergeScope(", "lockUsers(", "lockOrganizations(", "lockEngineers(", "discoverMergeScope(",

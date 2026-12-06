@@ -966,6 +966,8 @@ W3-21a coordinator＋API ← W3-15, W3-16a, W3-16b, W3-17, W3-18, W3-02, W3-11
 
 ## 10. 外部署名が必要な事項
 
+> **読み方（2026-11-30。ENT-FE-C4）**: 本節の署名は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。事項そのものは、企業が `NF01`・`NF01_DUAL_CONFIRMATION` を開く前に決める・確かめること（`deploy-runbook.md` §1.7 B）と、企業の運用の手順の素材（同 §8）として残る。
+
 | 署名者 | 事項 |
 |---|---|
 | Identity/Security | 確認者 = 管理者・HRの運用承認（B-NF01-5の運用面）、1213/1205を含む3回予算と409の扱い、attemptのtimeout値、エラーkeyと拒否eventの項目、RR-1・RR-2・RR-4の受容、globalを進める認可キーの範囲（§12 O-1）、内部session台帳が記録するtenantの基準（`PersistentSessionServiceImpl.tenantId()` はOIDC設定のtenantを使う）、IdP側停止をNF01の外とすること、外部失効失敗の通知先、RR-8（DOCUMENT_LINKがfacadeを通らないこと）の受容、別法人所有の外部アカウントを各行の法人で失効要求すること（§5.13）、RR-11の受容、RR-14（単一tenant前提）の受容 |

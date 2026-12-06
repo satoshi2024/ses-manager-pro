@@ -8,7 +8,6 @@ import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitches;
 import com.ses.entity.privacy.PrivacyRequest;
 import com.ses.featureenablement.evaluation.FeatureEnablementDayStartHook;
-import com.ses.featureenablement.service.FeatureEnablementNotifier;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
 import com.ses.mapper.privacy.PrivacyRequestMapper;
 import com.ses.privacy.production.PrivacyBusinessDate;
@@ -38,6 +37,8 @@ public class PrivacyDsarClosedNotifier implements FeatureEnablementDayStartHook 
 
     static final String NOTIFICATION_TYPE = "PRIVACY_DSAR_CLOSED_PENDING";
     static final String LOG_CODE = "NF07_DSAR_CLOSED_PENDING";
+    /** 画面「機能の開放」の menu（遷移先を開ける宛先だけに見せる）。 */
+    static final String MENU_KEY = "feature-enablement";
 
     private final PrivacyRequestMapper requestMapper;
     private final PrivacyDsarRecipientResolver recipientResolver;
@@ -102,7 +103,7 @@ public class PrivacyDsarClosedNotifier implements FeatureEnablementDayStartHook 
         for (Long userId : recipients) {
             try {
                 notificationService.publishToUser(userId, NOTIFICATION_TYPE, title, message,
-                        NotificationLinks.FEATURE_ENABLEMENT, dedupeKey, FeatureEnablementNotifier.MENU_KEY);
+                        NotificationLinks.FEATURE_ENABLEMENT, dedupeKey, MENU_KEY);
                 attempted++;
             } catch (RuntimeException e) {
                 log.warn("[privacy-dsar] 閉じている間の通知を登録できません: exceptionClass={}", e.getClass().getSimpleName());

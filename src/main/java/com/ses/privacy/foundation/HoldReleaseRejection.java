@@ -22,9 +22,9 @@ public enum HoldReleaseRejection {
     NOT_YET_VALID,
     /** trust anchor の範囲（tenant・役割・対象種別）の外。 */
     SCOPE_MISMATCH,
-    /** 要求者・発行者・承認者が分離されていない、または発行者・承認者が hold の開始者と同じ（D-05 の規則で分離を求める場合）。 */
+    /** 要求者・発行者・承認者が分離されていない、または発行者・承認者が hold の開始者と同じ（解除の承認者規則で分離を求める場合）。 */
     SEPARATION_OF_DUTIES,
-    /** hold の開始者が不明で、D-05 の規則が不明の開始者の hold の解除を拒否する（開始者の値が戻るまで）。 */
+    /** hold の開始者が不明で、解除の承認者規則が不明の開始者の hold の解除を拒否する（開始者の値が戻るまで）。 */
     HOLD_STARTER_UNKNOWN,
     /** 束縛の tenant が呼出し元の tenant と一致しない。 */
     TENANT_MISMATCH,

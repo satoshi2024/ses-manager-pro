@@ -125,7 +125,7 @@ class PrivacyDsarSettingSourceTest {
 
     private static FeatureEnablementSnapshot snapshot(EnablementState state, String dueDays, String maxAge, String rule) {
         FeatureEnablementTestSnapshots.Builder builder = FeatureEnablementTestSnapshots
-                .builder(Instant.parse("2026-11-28T00:00:00Z")).unit(Feature.NF07_DSAR, state, LocalDate.MAX, null);
+                .builder(Instant.parse("2026-11-28T00:00:00Z")).unit(Feature.NF07_DSAR, state, null);
         if (dueDays != null) {
             builder.setting(FeatureEnablementCatalog.SETTING_NF07_DUE_DAYS, dueDays);
         }

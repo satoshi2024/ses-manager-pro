@@ -89,7 +89,7 @@ class IntegrationHubRuntimeSwitchTest {
 
         IntegrationHubRuntimeSwitch pending = runtime();
         snapshot(EnablementState.OPEN, true);
-        overlay.markAutoClosePending(Feature.NF05_OUTBOUND, "SIGN_OFF_EXPIRED");
+        overlay.markAutoClosePending(Feature.NF05_OUTBOUND, "nf05.outbound.configFingerprint.mismatch");
         assertThat(pending.outboundClosure()).isEqualTo(IntegrationHubRuntimeSwitch.Closure.DEFINITIVE);
         assertThat(pending.outboundProducerOpen()).isFalse();
     }
@@ -154,10 +154,9 @@ class IntegrationHubRuntimeSwitchTest {
 
     private void snapshot(EnablementState state, boolean masterAllowed) {
         Map<Feature, FeatureEnablementSnapshot.UnitView> units = new EnumMap<>(Feature.class);
-        units.put(Feature.NF05_INBOUND, new FeatureEnablementSnapshot.UnitView(state, 1, LocalDate.MAX, null, null));
-        units.put(Feature.NF05_OUTBOUND, new FeatureEnablementSnapshot.UnitView(state, 1, LocalDate.MAX, null, null));
-        when(holder.get()).thenReturn(new FeatureEnablementSnapshot(3L, NOW, NOW, masterAllowed, units, Map.of(), Map.of(),
-                Map.of()));
+        units.put(Feature.NF05_INBOUND, new FeatureEnablementSnapshot.UnitView(state, 1, null, null));
+        units.put(Feature.NF05_OUTBOUND, new FeatureEnablementSnapshot.UnitView(state, 1, null, null));
+        when(holder.get()).thenReturn(new FeatureEnablementSnapshot(3L, NOW, NOW, masterAllowed, units, Map.of()));
     }
 
     @SuppressWarnings("unchecked")

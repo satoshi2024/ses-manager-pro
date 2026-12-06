@@ -168,6 +168,11 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
             throw BusinessException.of(404, "error.organization.scope.notFound");
         }
         entity.setTenantId(current.getTenantId());
+        // 法人の空は「変更しない」（update-strategy が not_null のため、空を送っても列は変わらない）。検査も今の法人で行う
+        // （空のまま検査すると、親の法人との不一致・参照のある組織の法人の変更として、名称だけの編集まで拒否してしまう）。
+        if (entity.getLegalEntityId() == null) {
+            entity.setLegalEntityId(current.getLegalEntityId());
+        }
         validateOrganization(entity, entity.getId());
         entity.setVersion(expectedVersion);
         // OptimisticLockerInnerInterceptor が version を検査し、成功時に +1 する。
@@ -182,6 +187,64 @@ public class OrganizationServiceImpl extends ServiceImpl<OrganizationUnitMapper,
         }
         markScopeChanged();
         return true;
+    }
+
+    /**
+     * 全ての組織の行をID昇順にX lockする（rank 6）。discovery（通常読取）→ lock → 読み直しで、lockしていない組織が増えていれば
+     * 途中でlockを足さず409で止める（計画 §3.5 規則1と同じ扱い。管理操作のため自動再試行しない）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public List<OrganizationUnit> lockAllOrganizations() {
+        Set<Long> discovered = organizationIds();
+        List<OrganizationUnit> locked = new ArrayList<>();
+        for (Long id : discovered) {
+            OrganizationUnit row = baseMapper.selectByIdForUpdate(id);
+            if (row != null) {
+                locked.add(row);
+            }
+        }
+        if (!discovered.containsAll(organizationIds())) {
+            throw BusinessException.of(409, "error.organization.versionConflict");
+        }
+        return locked;
+    }
+
+    /** 論理削除されていない組織のID（昇順）。 */
+    private Set<Long> organizationIds() {
+        Set<Long> ids = new TreeSet<>();
+        list(new LambdaQueryWrapper<OrganizationUnit>().select(OrganizationUnit::getId))
+                .forEach(unit -> ids.add(unit.getId()));
+        return ids;
+    }
+
+    /**
+     * lock済みの組織の法人だけを書き換える。法人は組織部分木の述語（親・状態・有効期間・統合先）に含まれないため、組織部分木
+     * epochは進めず、可視範囲のcacheだけを捨てる（集計の画面が法人で絞るため）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public void assignLegalEntity(List<OrganizationUnit> lockedOrganizations, Long legalEntityId) {
+        if (legalEntityId == null) {
+            throw BusinessException.of(400, "error.organization.legalEntity.invalid");
+        }
+        boolean changed = false;
+        for (OrganizationUnit locked : lockedOrganizations) {
+            if (Objects.equals(locked.getLegalEntityId(), legalEntityId)) {
+                continue;
+            }
+            OrganizationUnit legalEntityPatch = new OrganizationUnit();
+            legalEntityPatch.setId(locked.getId());
+            legalEntityPatch.setLegalEntityId(legalEntityId);
+            legalEntityPatch.setVersion(locked.getVersion());
+            if (baseMapper.updateById(legalEntityPatch) != 1) {
+                throw BusinessException.of(409, "error.organization.versionConflict");
+            }
+            changed = true;
+        }
+        if (changed) {
+            markScopeChanged();
+        }
     }
 
     /**

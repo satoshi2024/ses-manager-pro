@@ -17,8 +17,10 @@ final class LatestMigrationVersion {
 
     /**
      * 現在の最新versioned migration（V212: local の口座の発行・再設定と節流の4表、TOTP の試行の2列・端末の版の1列。
-     * V207〜V209 は欠番（V210・V211 は別の変更が先に入る）。V206 は認証アプリ（TOTP）の登録し直し・回復コードの hash の鍵の version・第二要素の前の session の列（列の追加だけ）。
-     * V205 は欠番。V204 は機能の開放の開放状態と設定の2表を管理者1名の操作の形に作り直す（trigger は変えない）。
+     * V211 は機能の開放の署名の基盤（5表と trigger 4件）を撤去し、開いている NF05 の指紋の CHECK を足す。
+     * V210 は企業の管理者の画面（休日の設定・隔離中のファイル）の menu・権限と、暦の日の名称・承認した休暇の分の列。V207〜V209 は欠番。
+     * V206 は認証アプリ（TOTP）の登録し直し・回復コードの hash の鍵の version・第二要素の前の session の列（列の追加だけ）。V205 は欠番。
+     * V204 は機能の開放の開放状態と設定の2表を管理者1名の操作の形に作り直した（trigger は変えない）。
      * V203 は機能の開放を system 内で行う9表と追記専用3表の trigger 6件・menu・data element 2件。
      * V202 は backup の書込み静止の信号表（要求・instance・ack）、V201 は NF07 F1 の状態・区分の列の
      * CHECK、V200 は NF-06 取込 stage 照合の

@@ -77,7 +77,7 @@ class AdministratorTargetControllersTest {
                 eq(authentication), eq(request), any(), org.mockito.ArgumentMatchers.argThat(changed ->
                         changed.test(new ExternalIdentityProvisioningService.Provisioned(null, true))
                                 && !changed.test(new ExternalIdentityProvisioningService.Provisioned(null, false))));
-        groupController.replace(1L, new PermissionGroupApiController.AssignmentRequest(Set.of(3L), "交代"), authentication, request);
+        groupController.replace(1L, new PermissionGroupApiController.AssignmentRequest(new java.util.HashSet<>(Set.of(3L)), new java.util.HashSet<>(), "交代"), authentication, request);
         verify(operations).run(eq(AccountSecurityEventType.PERMISSION_GROUP_CHANGED), eq(1L), eq(true), eq("交代"), any(), any(), any());
         userController.updateStatus(1L, 1, new UserStatusRequest("復帰"), authentication, request);
         verify(operations).run(eq(AccountSecurityEventType.ENABLED), eq(1L), eq(true), eq("復帰"), any(), any(), any());
@@ -93,8 +93,8 @@ class AdministratorTargetControllersTest {
     void 対象が管理者でない操作は途中で管理者になったら成立しない入口を通る() {
         identityController.provision(10L, identity(2L, null), authentication, request);
         verify(identities).provision(eq(10L), any());
-        groupController.replace(2L, new PermissionGroupApiController.AssignmentRequest(Set.of(3L), null), authentication, request);
-        verify(groups).replaceAssignments(2L, Set.of(3L), authentication);
+        groupController.replace(2L, new PermissionGroupApiController.AssignmentRequest(new java.util.HashSet<>(Set.of(3L)), new java.util.HashSet<>(), null), authentication, request);
+        verify(groups).replaceAssignments(2L, Set.of(3L), Set.of(), authentication);
         assertThat(userController.updateStatus(2L, 1, null, authentication, request).getData()).isTrue();
         SysUserWriteRequest rename = new SysUserWriteRequest();
         rename.setRealName("改姓");

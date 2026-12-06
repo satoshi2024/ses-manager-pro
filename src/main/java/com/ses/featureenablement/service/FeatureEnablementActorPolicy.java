@@ -23,8 +23,8 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * 機能の開放の行為者の判定（feature-enablement-console design §11.2・§11.3。FE-RQ-003）。開く・閉じる・設定の変更・署名の
- * 登録と確認の全てに使う。
+ * 機能の開放の行為者の判定（feature-enablement-console design §11.2・§11.3。FE-RQ-003）。開く・閉じる・設定の変更の
+ * 全てに使う。
  *
  * <ul>
  *   <li>session: prod は OIDC の session（{@code OidcLoginUser}）で、IdP が MFA を保証した login（{@link OidcLoginUser#isMfaAssured}。
@@ -41,8 +41,7 @@ import java.util.Objects;
  *       local の TOTP の証拠を見るのは prod の LOCAL の方式の local の session だけ。</li>
  *   <li>有効な管理者: 要求ごとに DB から読み直す（role {@code 管理者}・{@code status=1}・未削除・設定の tenant。
  *       {@code SecurityContextCallerContextProvider.isCurrentActiveAccount} と同じ判定）。</li>
- *   <li>NF07 の開放単位（開く・閉じる）と、NF07 の署名の種別・組の登録・確認・却下・取消し・延長の行為者は、
- *       有効な privacy-admin group の所属者に限る（J-05・design §11.3。FE-C05）。所属は要求ごとに DB から読み直す（照会できなければ
+ *   <li>NF07 の開放単位（開く・閉じる）と NF07 の設定（変える・値と理由を見る）の行為者は、有効な privacy-admin group の所属者に限る（J-05・design §11.3。FE-C05）。所属は要求ごとに DB から読み直す（照会できなければ
  *       拒否）。{@code '*'}・{@code privacy.} の拒否行を持つ有効な group にも所属する者は除く（開放の条件の数え方
  *       {@code UserPermissionGroupMapper#selectEffectivePrivacyAdminUsernames} と揃える。OIDC の session と break-glass の除外は上の
  *       session の規則が受け持つ。review rb-fe-c P3-3）。</li>
@@ -122,7 +121,7 @@ public class FeatureEnablementActorPolicy {
     }
 
     /**
-     * NF07 の開放単位・署名の種別・組の行為者を privacy-admin に限る（J-05）。有効な privacy-admin group（有効・未削除）の、有効・
+     * NF07 の開放単位と設定の行為者を privacy-admin に限る（J-05）。有効な privacy-admin group（有効・未削除）の、有効・
      * 未削除の利用者の所属行（未削除）を要求ごとに読む。所属が無い・読めなければ 403。
      */
     public void requirePrivacyAdminIfRequired(boolean privacyTarget, FeatureEnablementActor actor) {

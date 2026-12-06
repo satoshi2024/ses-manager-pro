@@ -1,5 +1,7 @@
 # NF07 状態文書の整合一覧（N7-2 / S-1、2026-11-14）
 
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+
 状態: **整合済み（文書のみ）。テストの再実行、Review verdict の記録、承認状態の変更は行っていない。**
 2026-11-14 追記: R1（`3d59ffae`）に対する独立 Plan Review の結果は外部記録（本repo外の review 報告）にあり、本書には転記しない。R2 では X-3 の訳語だけを改めた。
 基準: `1be03bea`。`.kiro/specs/privacy-retention-dsar/` と `src/{main,test}/java/com/ses/privacy/` は `73aa7000` から無変更（`git diff --quiet 73aa7000 1be03bea -- <path>` で確認）。

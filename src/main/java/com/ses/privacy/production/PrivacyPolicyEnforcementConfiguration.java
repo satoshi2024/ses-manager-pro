@@ -22,7 +22,7 @@ import java.time.Clock;
  *
  * <ul>
  *   <li>prod: foundation の {@link ProductionPrivacyComponents#productionPolicyEnforcement} が生成する内部判定。
- *       catalog・source・trust anchor・失効状態と公開スイッチ（決定ID束縛の有効期間を含む）は、説明照会
+ *       catalog・source・trust anchor・失効状態と保持・保全の実効値（開放状態）は、説明照会
  *       （{@link PrivacyProductionConfiguration}）と同じ部品・同じ判定を使う（policy source は読み取りだけ）。
  *       trust anchor と失効状態は {@link PrivacyTrustSource#policyAnchorsOf}・{@link PrivacyTrustSource#revocationsOf} で包み、
  *       判定のたびに取る。Bean の構築時に DB・trust source へ触れない。</li>

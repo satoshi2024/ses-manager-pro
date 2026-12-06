@@ -114,6 +114,26 @@ class IntegrationHubOutboundStartupBarrierTest {
         assertThat(barrier.isReady()).as("一時の閉鎖が解ければ同じ process で戻る").isTrue();
     }
 
+    /** ENT-FE-C4（c12b P3-3）: 送信の可否の gauge は、memory の ready だけでなく、実行時の判定と合わせた値を出す。 */
+    @Test
+    void 送信の可否のgaugeは実行時に閉じている間は0を出す() {
+        SystemConfig row = new SystemConfig(IntegrationHubOutboundStartupBarrier.CONFIG_KEY, state("ON"), "synthetic");
+        when(configs.selectByIdForUpdate(IntegrationHubOutboundStartupBarrier.CONFIG_KEY)).thenReturn(row);
+        MeterRegistry registry = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        IntegrationHubOutboundStartupBarrier barrier = barrier(true, registry);
+        assertThat(registry.get("integration_hub_outbound_ready").gauge().value()).isZero();
+        barrier.start();
+        assertThat(registry.get("integration_hub_outbound_ready").gauge().value()).isEqualTo(1);
+
+        when(runtime.outboundClosure()).thenReturn(IntegrationHubRuntimeSwitch.Closure.TRANSIENT);
+        assertThat(registry.get("integration_hub_outbound_ready").gauge().value())
+                .as("別の内容で開き直された process・開放状態を読めない間").isZero();
+        when(runtime.outboundClosure()).thenReturn(IntegrationHubRuntimeSwitch.Closure.NONE);
+        assertThat(registry.get("integration_hub_outbound_ready").gauge().value()).isEqualTo(1);
+        barrier.stop();
+        assertThat(registry.get("integration_hub_outbound_ready").gauge().value()).isZero();
+    }
+
     @Test
     void 起動時の初期化が失敗した後に閉じたら初期化を再試行せず行をQUARANTININGに書き換えない() {
         when(configs.selectByIdForUpdate(IntegrationHubOutboundStartupBarrier.CONFIG_KEY))
@@ -143,11 +163,16 @@ class IntegrationHubOutboundStartupBarrierTest {
     }
 
     private IntegrationHubOutboundStartupBarrier barrier(boolean bootEnabled) {
+        return barrier(bootEnabled, null);
+    }
+
+    private IntegrationHubOutboundStartupBarrier barrier(boolean bootEnabled, MeterRegistry registry) {
         IntegrationHubExternalApiProperties properties = new IntegrationHubExternalApiProperties();
         properties.getExternalTransport().setEnabled(bootEnabled);
         properties.getTopology().setBoundTenantId(TENANT);
         @SuppressWarnings("unchecked")
         ObjectProvider<MeterRegistry> meters = mock(ObjectProvider.class);
+        when(meters.getIfAvailable()).thenReturn(registry);
         IntegrationHubOutboundStartupBarrier barrier = new IntegrationHubOutboundStartupBarrier(deliveries, audit, manager,
                 Clock.fixed(Instant.parse("2026-12-10T00:00:00Z"), ZoneOffset.UTC), configs, properties, meters);
         barrier.setRuntimeSwitch(runtime);

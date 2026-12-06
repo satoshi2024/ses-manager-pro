@@ -31,13 +31,18 @@ class FlywayNf06V184MetadataMigrationTest {
     /** V193（NF-06 取込センター画面）が明示的に seed する取込 action。V193 の最終状態は FlywayNf06ImportCenterMenuMigrationTest が見る。 */
     private static final String V193_IMPORT_ACTION = "import.metadata.manage";
 
+    /** V210 が HR の group に seed する休日の設定の action（管理者の group は {@code *} を持つため行を足さない）。 */
+    private static final String V210_CALENDAR_ACTION = "work-calendar.*";
+
     /**
      * V184 より後の migration が追加する permission action を除いた件数。V191（NF07 W-5）は privacy-admin group の
      * 許可行と、他の全 group の {@code privacy.*} deny 行を追加し、V193 は管理者専用 group の {@value #V193_IMPORT_ACTION}
-     * 許可行と、他の全 group の同 key の deny 行を追加するため、最新版まで上げた後の比較から除外する。
+     * 許可行と、他の全 group の同 key の deny 行を追加し、V210（休日の設定の画面）は HR の group の {@value #V210_CALENDAR_ACTION}
+     * 許可行を追加するため、最新版まで上げた後の比較から除外する。
      */
     private static final String PERMISSION_ACTIONS_BEFORE_V184_SCOPE = "SELECT COUNT(*) FROM t_permission_group_action a "
-            + "WHERE a.action_key <> 'privacy.*' AND a.action_key <> '" + V193_IMPORT_ACTION + "' AND a.group_id NOT IN "
+            + "WHERE a.action_key <> 'privacy.*' AND a.action_key <> '" + V193_IMPORT_ACTION + "' "
+            + "AND a.action_key <> '" + V210_CALENDAR_ACTION + "' AND a.group_id NOT IN "
             + "(SELECT g.id FROM m_permission_group g WHERE g.group_key = 'privacy-admin')";
 
     /**

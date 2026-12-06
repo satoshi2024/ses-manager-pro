@@ -26,9 +26,9 @@ public class PrivacyHoldDecisions {
     private final PrivacyClockProperties clockProperties;
     private final boolean starterSeparationEnforced;
 
-    /** 開始者との分離を固定しない生成（prod 以外。既存の試験のため）。 */
+    /** 開始者との分離を固定する生成（既定は厳しい側。緩める設定を使う dev・test は false を明示する）。 */
     public PrivacyHoldDecisions(PrivacyHoldProperties holdProperties, PrivacyClockProperties clockProperties) {
-        this(holdProperties, clockProperties, false);
+        this(holdProperties, clockProperties, true);
     }
 
     /**

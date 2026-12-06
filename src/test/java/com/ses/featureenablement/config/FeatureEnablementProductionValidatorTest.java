@@ -518,7 +518,7 @@ class FeatureEnablementProductionValidatorTest {
     }
 
     /**
-     * FE-C05・review rb-fe-c P2-3: 本番の目録では、NF07 の開閉の変数と、署名へ移した承認の値の
+     * FE-C05・review rb-fe-c P2-3: 本番の目録では、NF07 の開閉の変数と、廃止した承認の値・画面の設定へ移した値の
      * 旧い変数（{@code PRIVACY_APPROVAL_*}・{@code PRIVACY_DSAR_DUE_DAYS}・{@code PRIVACY_DSAR_PACKAGE_MAX_AGE}）が、環境変数・system
      * property・JSON のどの綴りでも起動を止め、message に値を出さない。運用値の {@code PRIVACY_DSAR_DEADLINE_WARNING_DAYS} は止めない。
      */
@@ -613,8 +613,8 @@ class FeatureEnablementProductionValidatorTest {
     }
 
     /**
-     * 段階の整合 M1: 段階 B・C・D の開閉以外の旧い変数の拒否を1つの表（{@code LEGACY_SETTING_RULES}）にまとめた後も、規則は署名・設定へ
-     * 移した承認の値だけに当たり、配備の設定に残る運用値には当たらない（当たると prod はその運用値で起動しなくなる）。
+     * 段階の整合 M1: 段階 B・C・D の開閉以外の旧い変数の拒否を1つの表（{@code LEGACY_SETTING_RULES}）にまとめた後も、規則は廃止した承認の値と
+     * 画面の設定へ移した値だけに当たり、配備の設定に残る運用値には当たらない（当たると prod はその運用値で起動しなくなる）。
      * {@code application.yml}・{@code application-prod.yml} の placeholder の変数名のうち、本番の目録の規則に当たるものは全て移した値の
      * 形で、運用値（DSAR の期限の警告日数・Journal・trust・行参照の鍵・公開 ID の鍵・NF05 の許可の一覧）は当たらない。
      */

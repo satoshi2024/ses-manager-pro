@@ -178,6 +178,16 @@ public class GlobalExceptionHandler {
                         e.getData()));
     }
 
+    /** 組織・原価部門の法人の番号の確認。確認に要る値（今の番号）を data へ返し、画面が影響を示して送り直せるようにする。 */
+    @ExceptionHandler(LegalEntityConfirmationRequiredException.class)
+    public ResponseEntity<ApiResult<com.ses.dto.organization.LegalEntityConfirmation>> handleLegalEntityConfirmation(
+            LegalEntityConfirmationRequiredException e) {
+        String message = SafeErrorPolicy.resolveBusinessMessage(
+                BusinessException.of(409, "error.organization.legalEntity.confirmRequired"), messageSource,
+                LocaleContextHolder.getLocale());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiResult<>(409, message, e.getConfirmation()));
+    }
+
     /**
      * 行lockの競合（MySQL 1213 deadlock・1205 lock待ちtimeout。Springでは {@link PessimisticLockingFailureException} の
      * 派生 {@code DeadlockLoserDataAccessException}・{@code CannotAcquireLockException}）。

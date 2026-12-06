@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
  * {@code MASTER_SWITCH_CLOSED}）。NF05 の再起動待ちは boot resolver の判定を §9.2 で反映するため、ここでは評価しない。
  *
  * <p>DB に書けなければ自動閉鎖の書込み待ち（sticky）で閉じ、定期の評価が書込みを再試行する。起動は止めない（評価の失敗は閉じる側に
- * 倒れる）。起動の log に {@code [機能の開放] 起動時の評価: NF01=OPEN, NF04=AUTO_CLOSED(signoff.NF04_SRE.expired), …}
+ * 倒れる）。起動の log に {@code [機能の開放] 起動時の評価: NF01=OPEN, NF04=AUTO_CLOSED(PARENT_CLOSED), …}
  * を出す（code だけ）。DB の源の時だけ動く。</p>
  */
 @Slf4j

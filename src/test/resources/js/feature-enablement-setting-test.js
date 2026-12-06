@@ -17,14 +17,14 @@ function functionSource(name) {
 }
 
 const NAMES = ['settingKind', 'settingText', 'periodText', 'codeList', 'visibleSinceText', 'toJstInput', 'changePeriodOrText',
-    'confirmSetting'];
+    'confirmSetting', 'eventDetail', 'partText', 'settingChange', 'settingChangeText', 'failure', 'failed', 'executeOpen'];
 const scope = new Function('env', 'with (env) {\n const PERIOD_KINDS = ["DAYS", "DURATION", "TEXT"]; const REASON_MAX = 500;\n'
     + NAMES.map(functionSource).join('\n') + '\nreturn {' + NAMES.join(', ') + '};\n}');
 
-const KINDS = {'nf07.dsar.due-days': 'DAYS', 'nf07.dsar.package-max-age': 'DURATION', 'nf07.dsar.identity-rule-ref': 'TEXT'};
+const KINDS = {'nf02-customer-portal.visible-since': 'DATETIME', 'nf07.dsar.due-days': 'DAYS', 'nf07.dsar.package-max-age': 'DURATION', 'nf07.dsar.identity-rule-ref': 'TEXT'};
 
 function harness() {
-    const h = {fields: {}, dialogs: [], previews: [], messages: []};
+    const h = {fields: {}, dialogs: [], previews: [], messages: [], errors: [], reopened: [], opening: null};
     const element = function (selector) {
         const field = h.fields[selector] || {};
         return {val: () => field.value, prop: (name) => field[name], length: h.fields[selector] ? 1 : 0, 0: field, get: () => field};
@@ -39,7 +39,10 @@ function harness() {
         Swal: {showValidationMessage: (text) => h.messages.push(text)},
         previewSetting: (key, value) => h.previews.push([key, value]),
         request: () => ({then: () => ({catch: () => ({then: () => {}})})}),
-        API: '', Toast: {}, reloadViews: () => {}
+        ajax: () => ({then: () => ({catch: (f) => f(h.opening)})}),
+        openUnit: (key, notice) => h.reopened.push([key, notice]),
+        unitName: (key) => key,
+        API: '', Toast: {error: (text) => h.errors.push(text)}, reloadViews: () => {}
     });
     return h;
 }
@@ -102,6 +105,44 @@ const tests = {
         assert.ok(shown('WIDEN').html.indexOf('settingWiden.nf07.dsar.due-days') >= 0);
         assert.ok(shown('NARROW').html.indexOf('settingNarrow.nf07.dsar.due-days') >= 0);
         ['SET', 'CLEAR', 'WIDEN'].forEach((direction) => assert.strictEqual(shown(direction).icon, 'warning', direction));
+    },
+    '手順書の名称は初めての設定と未設定に戻す変更でも進行中の請求の警告を出す（c3b P3-1）': function () {
+        const warning = 'featureEnablement.settingInProgress.nf07.dsar.identity-rule-ref';
+        const shown = function (key, direction) {
+            const h = harness();
+            h.api.confirmSetting(key, {direction: direction, before: null, after: null, version: 0});
+            return h.dialogs[0].html;
+        };
+        ['SET', 'CLEAR'].forEach((direction) => {
+            assert.ok(shown('nf07.dsar.identity-rule-ref', direction).indexOf(warning) >= 0, direction);
+            assert.ok(shown('nf07.dsar.due-days', direction).indexOf('settingInProgress') < 0, direction);
+        });
+        assert.ok(shown('nf07.dsar.identity-rule-ref', 'WIDEN').indexOf('settingWiden.nf07.dsar.identity-rule-ref') >= 0);
+    },
+    '設定の変更の履歴は以前の書き方の行も読める（c2 P3-18）': function () {
+        const api = harness().api;
+        const key = 'nf02-customer-portal.visible-since';
+        const shown = 'featureEnablement.setting.jst|2026-11-01 09:00';
+        assert.strictEqual(api.settingChangeText(key, 'before=-;after=2026-11-01T09:00:00+09:00'),
+            'featureEnablement.setting.unset → ' + shown);
+        assert.strictEqual(api.settingChangeText(key, 'before=2026-11-01T09:00:00+09:00;after=-'),
+            shown + ' → featureEnablement.setting.unset');
+        assert.strictEqual(api.settingChangeText(key, '{"before":null,"after":"2026-11-01T09:00:00+09:00"}'),
+            'featureEnablement.setting.unset → ' + shown);
+        assert.strictEqual(api.settingChangeText(key, 'broken'), '-');
+    },
+    '開く操作の失敗は log に同じ番号の行がある時だけ番号を出す（c12b P3-8）': function () {
+        const shown = function (status, body) {
+            const h = harness();
+            h.opening = h.api.failure({status: status, responseJSON: body, getResponseHeader: () => 'corr-1'});
+            h.api.executeOpen('NF04', {version: 0, operationFingerprint: 'f'}, '理由');
+            return h.errors;
+        };
+        const reference = ' featureEnablement.reference|corr-1';
+        assert.deepStrictEqual(shown(400, {code: 400, message: '使えない文字'}), ['使えない文字']);
+        assert.deepStrictEqual(shown(403, {code: 403, message: '権限'}), ['権限']);
+        assert.deepStrictEqual(shown(409, {code: 409, message: '総スイッチ'}), ['総スイッチ' + reference]);
+        assert.deepStrictEqual(shown(500, {code: 500, message: 'エラー'}), ['エラー' + reference]);
     }
 };
 

@@ -51,7 +51,6 @@ class FeatureEnablementAfterCommitRefreshTest {
     @AfterEach
     void cleanup() {
         jdbc.update("DELETE FROM t_feature_enablement_state WHERE tenant_id = ?", TENANT);
-        jdbc.update("DELETE FROM t_feature_enablement_request WHERE tenant_id = ?", TENANT);
         jdbc.update("DELETE FROM t_feature_enablement_generation WHERE tenant_id = ?", TENANT);
         holder.reload();
     }

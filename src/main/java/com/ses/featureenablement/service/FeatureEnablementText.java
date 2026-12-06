@@ -1,16 +1,18 @@
 package com.ses.featureenablement.service;
 
 import com.ses.common.exception.BusinessException;
+import com.ses.common.util.VisibleText;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 画面で入力する文（開く・閉じる・設定を変える理由、設定の値）の検査（ENT-FE-C1b）。
+ * 画面で入力する文（開く・閉じる・設定を変える理由、設定の値）の検査（ENT-FE-C1b。文字ごとの規則は {@link VisibleText}）。
  *
  * <ul>
  *   <li>改行（LF・CR）のほかの制御文字、零幅文字・双方向の制御文字など書式の文字（Unicode の {@code Cf}）、行・段落の区切り
- *       （U+2028・U+2029）、対にならない surrogate は 400。履歴・監査・通知の表示を、見た目と違う並びや見えない文字にさせない。</li>
+ *       （U+2028・U+2029）、対にならない surrogate、私用領域（外字）、未割当ての文字は 400。履歴・監査・通知の表示を、見た目と違う並びや
+ *       見えない文字、環境で変わる文字にさせない。</li>
  *   <li>全角の空白と改行は使える（CRLF は LF にそろえる）。</li>
  *   <li>目に見える文字が1つも無い理由（空白・結合文字・見えない文字だけ）は、入力されていないものとして 400。</li>
  * </ul>
@@ -19,8 +21,6 @@ public final class FeatureEnablementText {
 
     /** 理由の長さの上限（履歴・開放状態の列は VARCHAR(500)）。 */
     public static final int REASON_MAX = 500;
-    /** 見た目に何も出ない文字（分類は文字・記号だが、空白と同じに扱う）。 */
-    private static final String INVISIBLE = "\u115F\u1160\u3164\uFFA0\u2800";
 
     private FeatureEnablementText() {
     }
@@ -37,7 +37,7 @@ public final class FeatureEnablementText {
     /** 任意の理由（入力されていなければ null）。 */
     public static String optionalReason(String text) {
         String value = checked(text);
-        if (value == null || !hasVisible(value)) {
+        if (value == null || !VisibleText.hasVisible(value)) {
             return null;
         }
         value = value.strip();
@@ -78,23 +78,7 @@ public final class FeatureEnablementText {
         return parts;
     }
 
-    /** 見た目に何も出ない文字（分類は文字・記号）か。設定の文（本人確認の手順書の名称）も同じ集合を使う。 */
-    public static boolean isInvisible(int codePoint) {
-        return INVISIBLE.indexOf(codePoint) >= 0;
-    }
-
     private static boolean allowed(int codePoint) {
-        return switch (Character.getType(codePoint)) {
-            case Character.CONTROL -> codePoint == '\n' || codePoint == '\r';
-            case Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR, Character.SURROGATE -> false;
-            default -> true;
-        };
-    }
-
-    private static boolean hasVisible(String text) {
-        return text.codePoints().anyMatch(codePoint -> !Character.isWhitespace(codePoint)
-                && !Character.isSpaceChar(codePoint) && !isInvisible(codePoint)
-                && Character.getType(codePoint) != Character.NON_SPACING_MARK
-                && Character.getType(codePoint) != Character.ENCLOSING_MARK);
+        return codePoint == '\n' || codePoint == '\r' || !VisibleText.isUnusable(codePoint);
     }
 }

@@ -21,10 +21,10 @@ public class FeatureEnablementEvent {
 
     private String tenantId;
 
-    /** FEATURE / REQUEST / SIGN_OFF / BUNDLE / SETTING / SUBGATE / MASTER。 */
+    /** FEATURE / SETTING / SUBGATE（REQUEST / SIGN_OFF / BUNDLE は、申請と署名を撤去する前の行だけ）。 */
     private String subjectType;
 
-    /** 開放単位・種別・設定の key。 */
+    /** 開放単位・設定・副入口の key。 */
     private String subjectKey;
 
     private Long subjectId;

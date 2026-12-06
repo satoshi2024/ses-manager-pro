@@ -1,6 +1,8 @@
 # NF07 合成基盤から本番能力への接線・意思決定契約設計書
 （Production Wiring & Decision Contract）
 
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+
 状態: **PLAN PASS (R3 限定) / 本番接線路線確定、純粋カーネル抽出計画 ([pure-policy-verification-kernel-plan.md](pure-policy-verification-kernel-plan.md)) へ接続**
 本フェーズ基準（Base）: `aad2afeec71c2cb2eaa846bf02b2da0344990180`（Astra/総括 限定 PLAN PASS 承認コミット）
 直前基準（Previous Base）: `b2886c47a0c20716a37a08dffcfb847f5432a1f1`
