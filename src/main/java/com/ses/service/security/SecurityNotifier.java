@@ -127,6 +127,13 @@ public class SecurityNotifier {
                 new Object[0], "ACTIVATION_COMPLETED:" + at);
     }
 
+    /** 配備の設定による緊急の入口が開いた（有効な管理者全員へ。ticket ごとに1回）。 */
+    public void emergencyAccessOpened(String ticket, LocalDateTime until) {
+        send(() -> administratorsExcept(null), "securityNotice.emergencyAccessOpened.title",
+                "securityNotice.emergencyAccessOpened.message", new Object[]{until.toString().replace('T', ' ')},
+                "EMERGENCY_ACCESS_OPENED:" + ticket);
+    }
+
     /** 本番の管理者の人数が足りないまま起動した（有効な管理者全員へ。1日1回まで）。 */
     public void administratorsShort(java.time.LocalDate day) {
         send(() -> administratorsExcept(null), "securityNotice.administratorsShort.title",

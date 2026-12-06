@@ -41,6 +41,14 @@ public class RepairAuthorityResolverImpl implements RepairAuthorityResolver {
     private final MfaService mfaService;
     private final AuthenticationAssuranceResolver assuranceResolver = new SessionAuthenticationAssuranceResolver();
 
+    /** 二人の確認の冷却。単体の生成（試験等）では未配線で、判定しない。 */
+    private com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSensitiveActorPolicy(com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy) {
+        this.sensitiveActorPolicy = sensitiveActorPolicy;
+    }
+
     @Override
     public RepairAuthority requireAuthority() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -88,10 +96,19 @@ public class RepairAuthorityResolverImpl implements RepairAuthorityResolver {
                 || incident.getEnabledFrom() == null || incident.getEnabledUntil() == null
                 || incident.getEnabledFrom().isAfter(now) || !incident.getEnabledUntil().isAfter(now)
                 || !containsAction(incident.getAllowedActions(), REPAIR_ACTION)
-                || incident.getApprovedBy2() == null) {
+                || incident.getApprovedBy1() == null || incident.getApprovedBy1().equals(incident.getRequestedBy())) {
             throw denied();
         }
-        return new RepairAuthority(tenantId, incidentId, user.getId(), incident.getApprovedBy2());
+        // 修理に関わる人（使う緊急の口座・起票者・承認者）の誰かが冷却の間なら使わせない（ENT-AUTH-F1 裁定9）
+        if (sensitiveActorPolicy != null) {
+            try {
+                sensitiveActorPolicy.requireSettled(user.getId(), incident.getRequestedBy(), incident.getApprovedBy1());
+            } catch (BusinessException cooling) {
+                throw denied();
+            }
+        }
+        // 起票1＋承認1（ENT-AUTH-F1 裁定5）。修理の承認者は、起票者と別の承認者
+        return new RepairAuthority(tenantId, incidentId, user.getId(), incident.getApprovedBy1());
     }
 
     private String requireNonBlankTenant() {

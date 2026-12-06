@@ -132,31 +132,23 @@ public class BreakGlassServiceImpl implements BreakGlassService {
                 || !incident.getEnabledUntil().isAfter(now)) {
             throw BusinessException.of(409, "error.breakGlass.notApprovable");
         }
-        if (actorId.equals(incident.getRequestedBy())
-                || actorId.equals(incident.getApprovedBy1()) || actorId.equals(incident.getApprovedBy2())) {
+        if (actorId.equals(incident.getRequestedBy()) || incident.getApprovedBy1() != null) {
             throw BusinessException.of(409, "error.breakGlass.distinctApproverRequired");
         }
-        // 資格情報・権限を別の管理者に変えられてから24時間の管理者は、申請にも承認にも加われない（ENT-AUTH-E D2・E2 P2-5）
+        // 資格情報・権限を別の管理者に変えられてから24時間の管理者は、申請にも承認にも加われない（ENT-AUTH-E D2・E2 P2-5）。両者を見る
         if (sensitiveActorPolicy != null) {
-            sensitiveActorPolicy.requireSettled(actorId, incident.getRequestedBy(), incident.getApprovedBy1());
+            sensitiveActorPolicy.requireSettled(actorId, incident.getRequestedBy());
         }
-        if (incident.getApprovedBy1() == null) {
-            incident.setApprovedBy1(actorId);
-            incident.setApprovedAt1(now);
-        } else {
-            incident.setApprovedBy2(actorId);
-            incident.setApprovedAt2(now);
-            incident.setEnabledFrom(now);
-            incident.setStatus("ACTIVE");
-        }
+        // 起票者と別の日常の管理者1名の承認で有効になる（2026-11-29 の利用者の決定。日常の管理者は2名）
+        incident.setApprovedBy1(actorId);
+        incident.setApprovedAt1(now);
+        incident.setEnabledFrom(now);
+        incident.setStatus("ACTIVE");
         if (incidentMapper.updateById(incident) != 1) {
             throw BusinessException.of("error.breakGlass.saveFailed");
         }
-        boolean activated = "ACTIVE".equals(incident.getStatus());
-        auditRequired(actorId, incident, activated ? "BREAK_GLASS_ACTIVATED" : "BREAK_GLASS_APPROVED", 200);
-        if (activated) {
-            notifyActivation(incident);
-        }
+        auditRequired(actorId, incident, "BREAK_GLASS_ACTIVATED", 200);
+        notifyActivation(incident);
         return incident;
     }
 
@@ -284,8 +276,8 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         return incident != null && tenantId.equals(incident.getTenantId())
                 && "ACTIVE".equals(incident.getStatus())
                 && Integer.valueOf(1).equals(incident.getIdpOutageConfirmed())
-                && incident.getApprovedBy1() != null && incident.getApprovedBy2() != null
-                && !incident.getApprovedBy1().equals(incident.getApprovedBy2())
+                && (incident.getApprovedBy1() != null && !incident.getApprovedBy1().equals(incident.getRequestedBy())
+                || incident.getIncidentKey() != null && incident.getIncidentKey().startsWith("EMERGENCY:"))
                 && incident.getEnabledFrom() != null && !incident.getEnabledFrom().isAfter(now)
                 && incident.getEnabledUntil() != null && incident.getEnabledUntil().isAfter(now);
     }
@@ -352,7 +344,10 @@ public class BreakGlassServiceImpl implements BreakGlassService {
     }
 
     private void notifyActivation(BreakGlassIncident incident) {
-        Set<Long> recipients = Set.of(incident.getRequestedBy(), incident.getApprovedBy1(), incident.getApprovedBy2());
+        Set<Long> recipients = new java.util.LinkedHashSet<>();
+        recipients.add(incident.getRequestedBy());
+        recipients.add(incident.getApprovedBy1());
+        recipients.remove(null);
         AccountingTenantContextHolder.runWithTenant(incident.getTenantId(), () -> {
             for (Long userId : recipients) {
                 notificationService.publishToUser(userId, "BREAK_GLASS_ACTIVE", "緊急アクセスが有効になりました",

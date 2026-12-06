@@ -318,6 +318,11 @@ app:
         v2: ${MFA_KEYRING_V2:}
         v3: ${MFA_KEYRING_V3:}
       encryption-key: ${MFA_ENCRYPTION_KEY:dev-only-change-this-mfa-key}
+    # 配備の設定による緊急の入口（prod だけ。2つをそろえて設定する。起動から4時間以内の日本時間の日時と、変更の ticket の番号。
+    # 同じ ticket は1回だけ。作業が終わったら外して再起動する。ENT-AUTH-F1）
+    emergency-access:
+      expires-at: ${EMERGENCY_ACCESS_EXPIRES_AT:}
+      ticket: ${EMERGENCY_ACCESS_TICKET:}
     # 口座の安全の記録（知っている送信元・終わった設定コード・口座の安全の出来事）の保存期間（日。90〜3650）
     account-records:
       retention-days: ${ACCOUNT_RECORD_RETENTION_DAYS:400}

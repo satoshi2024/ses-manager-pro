@@ -25,6 +25,7 @@ import java.time.ZoneOffset;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -84,12 +85,12 @@ class BreakGlassServiceImplTest {
         BreakGlassIncident incident = pending();
         when(incidentMapper.selectByIdForUpdate("default", 10L)).thenReturn(incident);
         SensitiveActorPolicy policy = org.mockito.Mockito.mock(SensitiveActorPolicy.class);
-        org.mockito.Mockito.doThrow(BusinessException.of(403, "error.sensitiveActor.cooling")).when(policy).requireSettled(eq(1L), any(), any());
+        org.mockito.Mockito.doThrow(BusinessException.of(403, "error.sensitiveActor.cooling")).when(policy).requireSettled(eq(1L), any());
         service.setSensitiveActorPolicy(policy);
         assertThrows(BusinessException.class, () -> service.approve(1L, 10L));
         org.mockito.Mockito.verify(incidentMapper, org.mockito.Mockito.never()).updateById(org.mockito.ArgumentMatchers.<BreakGlassIncident>any());
-        // 対照: 冷却の外の管理者は承認できる
-        assertEquals("PENDING", service.approve(2L, 10L).getStatus());
+        // 対照: 冷却の外の管理者は承認できる（起票1＋承認1で有効になる）
+        assertEquals("ACTIVE", service.approve(2L, 10L).getStatus());
     }
 
     /** ENT-AUTH-E2 P2-5: 冷却は、承認者だけでなく申請者と先の承認者にも効く。 */
@@ -105,22 +106,23 @@ class BreakGlassServiceImplTest {
         assertEquals("error.sensitiveActor.cooling", assertThrows(BusinessException.class, () -> service.create(
                 incident.getRequestedBy(), "停止", true, 60, "corr", Set.of("engineer.view"))).getMessage());
         when(events.countChangesByOthers(any(), eq(incident.getRequestedBy()), any(), any())).thenReturn(0);
-        assertEquals("PENDING", service.approve(1L, 10L).getStatus());
         when(events.countChangesByOthers(any(), eq(1L), any(), any())).thenReturn(1);
         assertEquals("error.sensitiveActor.cooling",
-                assertThrows(BusinessException.class, () -> service.approve(2L, 10L)).getMessage());
+                assertThrows(BusinessException.class, () -> service.approve(1L, 10L)).getMessage());
         when(events.countChangesByOthers(any(), eq(1L), any(), any())).thenReturn(0);
-        assertEquals("ACTIVE", service.approve(2L, 10L).getStatus());
+        assertEquals("ACTIVE", service.approve(1L, 10L).getStatus());
     }
 
     @Test
-    void 二人の別管理者が承認した時だけactiveになる() {
+    void 起票者と別の管理者1名が承認した時にactiveになる() {
         BreakGlassIncident incident = pending();
         when(incidentMapper.selectByIdForUpdate("default", 10L)).thenReturn(incident);
 
-        assertEquals("PENDING", service.approve(1L, 10L).getStatus());
-        assertEquals("ACTIVE", service.approve(2L, 10L).getStatus());
-        verify(notificationService, times(3)).publishToUser(any(), eq("BREAK_GLASS_ACTIVE"),
+        assertEquals("ACTIVE", service.approve(1L, 10L).getStatus());
+        assertEquals(1L, incident.getApprovedBy1());
+        assertNull(incident.getApprovedBy2(), "2人目の承認の列は使わない");
+        assertThrows(BusinessException.class, () -> service.approve(2L, 10L), "有効になった後に承認を重ねない");
+        verify(notificationService, times(2)).publishToUser(any(), eq("BREAK_GLASS_ACTIVE"),
                 eq("緊急アクセスが有効になりました"), any(), eq("/audit-log"), any(), eq("audit-log"));
         when(incidentMapper.selectActive("default", java.time.LocalDateTime.now(clock))).thenReturn(incident);
         assertTrue(service.isLoginAllowed("BG-01"));
