@@ -129,7 +129,10 @@ class MigratorReadmeTest {
                 .contains("|DatabaseActivityStreams|SQLの文|**見つけられません**").contains("前のpasswordが残っている間は、もう一度は替えられません")
                 .contains("`migrate`の後にも実行してください")
                 .contains("**要らない権限だけを外すREVOKEの文が、検査の行に出ます**").contains("**`--client-cidr`は、後から変えられません。**")
-                .contains("**DB全体・schema・表・列・routineの単位の権限を全て見ます**").contains("`sys_backup_quiesce_request`）への`INSERT`・`UPDATE`");
+                .contains("**DB全体・schema・表・列・routineの単位の権限を全て見ます**").contains("`sys_backup_quiesce_request`）への`INSERT`・`UPDATE`")
+                .contains("**roleとして受け取った利用者**がいないこと").contains("**名前と接続元の組**で見ます").contains("`mysql`のschemaを書き換える権限")
+                .contains("実行する時は`\\\\`を`\\`1つに直してください")
+                .contains("拒む利用者には、渡されたpasswordでの接続も試しません");
     }
 
     /** 8〜10 章の命令の失敗を、snapshot からの復元や作り直しへ導かない。 */
@@ -139,7 +142,8 @@ class MigratorReadmeTest {
         assertThat(readme).contains("**この章は`migrate`・`verify`・`journalmigrate`・`journalverify`だけのものです。**")
                 .contains("**snapshotから戻さず、schemaを作り直さず**、4章の2つ目の表と`recovery.next`に従います")
                 .contains("**動いているappを止めず、DBをsnapshotから戻さず、schemaと利用者を削除せず**")
-                .contains("**同じ命令を同じ引数でもう一度実行する**");
+                .contains("**同じ命令を同じ引数でもう一度実行する**")
+                .contains("|1・137・143など、または証拠の最後の行が無い|taskが起動できなかったか、強制終了した|");
     }
 
     /** password を替える手順: 新しい値を先に AWSCURRENT にしない（app の task が、まだ DB に無い password で接続する）。 */
@@ -150,6 +154,11 @@ class MigratorReadmeTest {
         assertThat(section).containsSubsequence("--version-stages AWSPENDING", ":password:AWSPENDING:", "--rotate-password=app",
                 "--version-stage AWSCURRENT", "--force-new-deployment", "全ての task が入れ替わったことを確かめる", "--discard-old-password=app");
         assertThat(section).contains("新しい値を\nいきなり今の値（AWSCURRENT）にしないでください").contains("file://").doesNotContain("--secret-string '{");
+        // 前の password を捨てる時は、渡された password だけが残る。替えるのをやめる時も、今の値を読む revision で同じ命令を使う
+        String flat = section.replaceAll("\\s+", "");
+        assertThat(flat).contains("**渡したpasswordだけが残る**").contains("**3の後は、6か、下の「やめる時」を終えるまで、`AWSPENDING`に別の値を置かないでください**")
+                .containsSubsequence("**途中でやめる時**", "元の（今の値`AWSCURRENT`を読む。替える前の値）revisionで", "--discard-old-password=app",
+                        "替える前のpasswordだけが残り");
         assertThat(Files.readString(Path.of("infra/ecs/task-definition.migrator-admin.json"))).contains("…:password:AWSPENDING:")
                 .contains("ops/migrator/README.md 8.4");
     }

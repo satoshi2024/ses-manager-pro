@@ -211,12 +211,13 @@ DB の変更（表の追加など）は取り消せません。1つの変更の�
 | 5 | DB の変更か backup か、利用者を作る別の作業が動いている。何も変えていない | 終わってから、同じ命令を実行し直す |
 | 6 | 利用者か保存先を作る途中で失敗した | 理由を直し、**同じ命令を同じ引数でもう一度実行する**（何度実行しても同じ結果になる） |
 | 7 | 変更の後の確認か、確認・照合の命令の結果が期待と違う。届かない相手がある | 不合格の項目を直し、同じ命令を実行し直す |
+| 1・137・143 など、または証拠の最後の行が無い | task が起動できなかったか、強制終了した | ECS の停止の理由を確かめ、**同じ命令を同じ引数でもう一度実行する**（何度実行しても同じ結果になる。6 章の「強制終了」は使わない） |
 
 `verify` の `--mode`: 初回の作成の後で、app をまだ起動していなければ `fresh`、それ以外（更新の後・app を起動した後）は `upgrade` です。合わない形では
 合格しません（どちらを使うかが `recovery.next` に出ます）。
 
 これ以外の code（1・137・139・143 など）は、task が起動できなかったか強制終了しました。ECS の停止の理由と log を確かめ、証拠の最後の行が
-無ければ 6 章の「強制終了」として扱います。code が 0・3・7 なのに最後の行が無い時は、log の行だけが失われています。強制終了とは扱わず、`verify` で
+無ければ 6 章の「強制終了」として扱います（8〜10 章の命令は、上の2つ目の表のとおり、同じ命令を実行し直します）。code が 0・3・7 なのに最後の行が無い時は、log の行だけが失われています。強制終了とは扱わず、`verify` で
 状態を確かめます（合格すれば、そのまま進めます）。
 
 log に `errorCode=BACKUP_DDL_FREEZE_LOST` の WARN が出た時は、作業の途中で DB の変更の lock が失われた可能性があります（作業の結果は終了 code の
@@ -357,7 +358,7 @@ DB を作った後に1度だけ、RDS の master で実行します。以後の 
 | `--app-user=<名前>` | app 用の利用者（例 `ses_app`。保全の記録の DB では使わない） |
 | `--client-cidr=<範囲>` | login を許す接続元。**app と移行用の task を動かす全ての subnet を含む** private な範囲。**最初から VPC の CIDR 全体**（例 `10.0.0.0/16`）を書く（下の注意） |
 | `--rotate-password=migrator` か `app` | その利用者の password を、渡した値に替える（`create` だけ。8.4） |
-| `--discard-old-password=migrator` か `app` | 替える前の password を使えなくする（`create` だけ。8.4） |
+| `--discard-old-password=migrator` か `app` | 渡した password だけを残し、他の password を使えなくする（`create` だけ。8.4） |
 
 ```
 db accounts create --expect-host=<DB の host> --expect-schema=ses_manager_db --migrator-user=ses_migrator --app-user=ses_app --client-cidr=10.0.0.0/16
@@ -375,8 +376,10 @@ trigger が壊れます。1つの連続した範囲しか書けないので、ta
   password は変えません。
 - **利用者を削除・改名しません**。DB 全体への権限・他の schema への権限・role・渡せる権限・別の接続元の同じ名前が在れば、何も変えずに拒みます
   （終了 code 3。名前を間違えて、他の利用者の権限を剥がさないため）。正しい名前だと確かめたら、DB の管理者が直します。この schema への
-  `ALL PRIVILEGES` も直しません（外すと、要る権限まで一緒に外れて app が止まるため。**要らない権限だけを外す REVOKE の文が、検査の行に出ます**）。
-  この利用者だけの制限（password の期限・接続の数の上限・login の失敗での lock）も、後から app が止まるので拒みます。
+  `ALL PRIVILEGES` も直しません（外すと、要る権限まで一緒に外れて app が止まるため。**要らない権限だけを外す REVOKE の文が、検査の行に出ます**。
+  検査の行は JSON なので、`\` が `\\` と書かれています。実行する時は `\\` を `\` 1つに直してください。例 `ses\\_manager\\_db` → `ses\_manager\_db`）。
+  この利用者だけの制限（password の期限・接続の数の上限・login の失敗での lock・password の再利用の制限）も、後から app が止まるので拒みます。
+  拒む利用者には、渡された password での接続も試しません（login の失敗で lock される利用者を、動いている app ごと止めないため）。
 - 変更を始める時は、DB の変更・backup の lock を取り、取った後でもう一度状態を読みます。検査の時と違えば、何も変えずに拒みます。
 - 途中で失敗しても、**同じ命令をもう一度実行できます**（既に在る物は変えません）。期待どおりなら何も変えません（`schema.accountChanges` が 0）。
 
@@ -385,11 +388,15 @@ trigger が壊れます。1つの連続した範囲しか書けないので、ta
 `check` は読取り専用の接続で、次を確かめます。`migrate` の後にも実行してください（DB の変更に使う利用者からは見えない物を、ここで確かめます）。
 
 - schema の文字集合、利用者の形（接続元・暗号化・login の方式・lock）、権限が決めた物とちょうど同じこと。
-- 匿名の利用者、誰でも使える（名前の無い利用者への）schema の権限、master の外の DB 全体を管理できる利用者がいないこと。
+- 匿名の利用者、誰でも使える（名前の無い利用者への）schema の権限、master の外の DB 全体を管理できる利用者がいないこと。DB 全体を管理できる権限は、
+  強い権限（`SUPER`・`CREATE USER`・`GRANT OPTION` など）、`REPLICATION_APPLIER`・`CLONE_ADMIN` などの動的な権限、他の利用者として振る舞う権限
+  （`PROXY`）、`mysql` の schema を書き換える権限です。利用者は**名前と接続元の組**で見ます（master と同じ名前でも、接続元が違えば別の利用者として数えます）。
+- 決めた利用者と master を、**role として受け取った利用者**がいないこと（MySQL は利用者を role として渡せ、受け取った利用者は `SET ROLE` で同じ権限を
+  使えます。何段に渡しても、最初の段で見つかります）。
 - 決めた利用者の外に、この schema を書き換えられる利用者がいないこと。**DB 全体・schema・表・列・routine の単位の権限を全て見ます**。正当な物として
   除くのは次だけで、名前を記録します: backup の静止の要求の表（`sys_backup_quiesce_request`）への `INSERT`・`UPDATE`、保全の記録の DB の追記用の表の権限
   （`pj_head` の `INSERT`・`UPDATE`、`pj_event`・`pj_command`・`pj_action`・`pj_lease` の `INSERT`）。dump に要る schema の単位の `TRIGGER`・`EVENT` も除きます
-  （作った本人の権限でしか動かないため）。
+  （作った本人の権限でしか動かないため）。権限を渡す権限（`GRANT OPTION`）は、schema の単位でも表の単位でも数えます。
 - それ以外の利用者（読むだけの物など）は、名前を記録します。
 - event・procedure・function が無いこと、trigger の所有者が DB の変更に使う利用者だけであること（保全の記録の DB では trigger も無いこと）。
 
@@ -412,14 +419,24 @@ app を止めずに替えられます。1つの利用者ずつ行います（下
    "valueFrom": "arn:aws:secretsmanager:<region>:<account>:secret:ses/prod/db-<末尾の6文字>:password:AWSPENDING:"
    ```
 3. その revision で `db accounts create … --rotate-password=app` を実行する。**前の password も使えるまま残り**、app は止まりません。拒まれた時（終了 code 3 など）は
-   DB も app も変わっていないので、直してから実行し直します。
+   DB も app も変わっていないので、直してから実行し直します。**3 の後は、6 か、下の「やめる時」を終えるまで、`AWSPENDING` に別の値を置かないでください**
+   （置くと、3 で DB に入れた password の版が `AWSPENDING` の印を失い、探せなくなります）。
 4. **`AWSPENDING` の版を今の値にする**（`aws secretsmanager update-secret-version-stage --secret-id ses/prod/db --version-stage AWSCURRENT
    --move-to-version-id <新しい版> --remove-from-version-id <今の版>`）。
 5. app の service を入れ替え（`aws ecs update-service --force-new-deployment`）、**全ての task が入れ替わったことを確かめる**。
-6. 元の（今の値を読む）revision で `db accounts create … --discard-old-password=app` を実行する。前の password が使えなくなります。
+6. 元の（今の値 `AWSCURRENT` を読む）revision で `db accounts create … --discard-old-password=app` を実行する。**渡された password（今の値）だけが
+   残り**、前の password が使えなくなります。
 
-途中でやめる時は、4 の前なら、そのままで app は前の password で動き続けます。前の password が残っている間は、もう一度は替えられません（今の app が接続
-できなくなるため）。同じ命令を2つ同時に実行しても、後の方は何も変えずに終わります。
+`--discard-old-password` は、渡された password を今の password にしてから、他の password を使えなくします（2つの文）。**渡した password だけが残る**ので、
+今の値（`AWSCURRENT`）を読む revision で実行すれば、動いている app が使う password を捨てません。2つの文の間で止まった時は、渡された password が既に今の
+password になっていて、他の password もまだ使える場合があります。同じ命令を同じ引数で実行し直すと終わります。password の再利用の制限（DB parameter group の
+`password_history`・`password_reuse_interval`、利用者の `PASSWORD HISTORY`・`PASSWORD REUSE INTERVAL`）があると、始めません（渡された password を付け直す文が
+拒まれるため）。
+
+**途中でやめる時**: 4 の前なら、元の（今の値 `AWSCURRENT` を読む。替える前の値）revision で `db accounts create … --discard-old-password=app` を実行します。
+替える前の password だけが残り、3 で入れた新しい password が使えなくなります（app は替える前の password で動き続けています）。その後、初めから替え直せます。
+4 の後なら、やめずに 5・6 を終えます。前の password が残っている間は、もう一度は替えられません（今の app が接続できなくなるため）。同じ命令を2つ同時に
+実行しても、後の方は何も変えずに終わります。
 
 ### 8.5 password が残る場所
 
