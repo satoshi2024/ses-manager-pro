@@ -95,7 +95,7 @@ class UploadReferencesTest {
                 .filter(name -> !name.contains("Test")).collect(Collectors.toCollection(TreeSet::new));
         assertThat(names).as("FileReferenceProvider を足したら、UploadReferences.Kind と、この試験の行を足してください").containsExactly(
                 "BpAvailabilityFileReferenceProvider", "DocumentArchiveFileReferenceProvider", "EngineerFileReferenceProvider",
-                "FeatureSignOffFileReferenceProvider", "FileSecurityMetadataReferenceProvider", "PrivacyExportPackageFileReferenceProvider",
+                "FileSecurityMetadataReferenceProvider", "PrivacyExportPackageFileReferenceProvider",
                 HOLD.getSimpleName(), "ProjectIngestionFileReferenceProvider", "ProposalFileReferenceProvider",
                 "ResumeIngestionFileReferenceProvider", ServiceRequestFileReferenceProvider.class.getSimpleName());
     }
@@ -140,11 +140,7 @@ class UploadReferencesTest {
                             + "business_key, version_discriminator, deleted_flag) VALUES (?, ?, ?, ?, ?, 'original.pdf', ?, 'P34_TEST', ?, 'v', ?)",
                     BASE + index, TENANT, BASE, index + 1, index == 0 ? "p34/doc-live" : "p34/doc-deleted", "a".repeat(64), "p34:" + index, index);
         }
-        // 機能の開放の署名・DSAR の開示 package
-        jdbc.update("INSERT INTO t_feature_sign_off (id, tenant_id, kind_code, reference, signer_role, signer_name, signed_on, expires_on, kind_class, "
-                + "stored_name, original_name, content_sha256, size_bytes, status, registered_by, registered_at) VALUES (?, ?, 'P34_KIND', 'P34-1', 'SRE', "
-                + "'signer', DATE '2026-11-01', DATE '2027-11-01', 'EVIDENCE', 'p34-signoff.pdf ', 'signoff.pdf', ?, 10, 'REGISTERED', 1, TIMESTAMP '2026-11-01 00:00:00')",
-                BASE, TENANT, "b".repeat(64));
+        // DSAR の開示 package
         jdbc.update("INSERT INTO t_privacy_request (id, tenant_id, request_no, request_type, status, channel, received_at, intake_ticket_ref, identity_state, "
                 + "prepared_by, row_version, created_by, created_at, updated_at) VALUES (?, ?, 'P34-DSAR', 'ACCESS', 'PREVIEWED', 'EMAIL', "
                 + "TIMESTAMP '2026-11-01 00:00:00', 'T-P34', 'VERIFIED', 1, 5, 1, TIMESTAMP '2026-11-01 00:00:00', TIMESTAMP '2026-11-01 00:00:00')", BASE, TENANT);
@@ -154,6 +150,6 @@ class UploadReferencesTest {
                     BASE + Long.parseLong(row[0]), TENANT, BASE, row[1], "c".repeat(64), row[2], row[3]);
         }
         return Set.of("p34-photo.png", "p34-sheet.pdf", "p34-project.eml", "p34-resume.pdf", "p34-bp.eml", "p34-meta.pdf", "p34-meta-quarantined.pdf",
-                "contracts/34/p34.pdf", "p34/doc-live", "doc-live", "p34-signoff.pdf", "p34-package.json");
+                "contracts/34/p34.pdf", "p34/doc-live", "doc-live", "p34-package.json");
     }
 }

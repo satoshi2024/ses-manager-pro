@@ -468,9 +468,6 @@ final class UploadsVerification {
             counts.put(extra.name().toLowerCase(Locale.ROOT), count);
             evidence.observe(group, extra.label(), count + " 件（合否にしない。消さないでください）");
         });
-        for (Kind kind : references.missing()) {
-            evidence.observe(group, "対象なし（この版の DB に表が無い参照）", kind.name().toLowerCase(Locale.ROOT));
-        }
         evidence.schema("uploads", counts);
         listed.forEach((kind, entries) -> {
             String label = kind instanceof Problem problem ? problem.label() : ((Extra) kind).label();

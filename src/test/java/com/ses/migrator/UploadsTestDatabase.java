@@ -110,13 +110,6 @@ final class UploadsTestDatabase implements AutoCloseable {
                 id, name);
     }
 
-    void signOff(long id, String name, long size, String sha256) throws SQLException {
-        update("INSERT INTO t_feature_sign_off (id, tenant_id, kind_code, reference, signer_role, signer_name, signed_on, expires_on, kind_class, stored_name, "
-                + "original_name, content_sha256, size_bytes, status, registered_by, registered_at) VALUES (?, 'default', 'P34_KIND', ?, 'SRE', 'signer', "
-                + "DATE '2026-11-01', DATE '2027-11-01', 'EVIDENCE', ?, 'x.pdf', ?, ?, 'REGISTERED', 1, TIMESTAMP '2026-11-01 00:00:00')", id, "P34-" + id,
-                name, sha256, size);
-    }
-
     void privacyPackage(long id, String name, long size, String sha256) throws SQLException {
         update("INSERT INTO t_privacy_export_package (id, tenant_id, request_id, stored_name, content_sha256, size_bytes, status, purge_after, created_by, "
                 + "created_at) VALUES (?, 'default', ?, ?, ?, ?, 'DRAFT', TIMESTAMP '2026-12-01 00:00:00', 1, TIMESTAMP '2026-11-01 00:00:00')", id, id, name,

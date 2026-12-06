@@ -86,9 +86,6 @@ class UploadsVerificationTest {
         database.proposal(1, "legacy.pdf");
         file("legacy.pdf", "x");
         database.resume(1, "gone.pdf", "却下");
-        database.signOff(1, "signed.pdf", 4, sha256("sign"));
-        stored(5, "signed.pdf", "PUBLISHED");
-        file("published/signed.pdf", "sign");
         database.privacyPackage(1, "package.json", 4, sha256("dsar"));
         stored(6, "package.json", "PUBLISHED");
         file("published/package.json", "dsar");
@@ -108,20 +105,19 @@ class UploadsVerificationTest {
         assertThat(uploads.path(Extra.RECENT.name().toLowerCase(Locale.ROOT)).asLong()).isEqualTo(1);
         assertThat(uploads.path(Extra.DELETED.name().toLowerCase(Locale.ROOT)).asLong()).isEqualTo(2);
         assertThat(uploads.path(Extra.QUARANTINED_MISSING.name().toLowerCase(Locale.ROOT)).asLong()).isEqualTo(1);
-        assertThat(uploads.path("references").asLong()).isEqualTo(12);
-        assertThat(uploads.path("hashedBytes").asLong()).as("契約書・文書・署名・開示の package").isEqualTo(3 + 3 + 4 + 4);
+        assertThat(uploads.path("references").asLong()).isEqualTo(10);
+        assertThat(uploads.path("hashedBytes").asLong()).as("契約書・文書・開示の package").isEqualTo(3 + 3 + 4);
     }
 
     @Test
     void 無い物と大きさと内容と置き場所の違いを全て見つける() throws Exception {
-        // 無い: 公開の記録・文書・契約書・業務の表・署名・開示の package
+        // 無い: 公開の記録・文書・契約書・業務の表・開示の package
         stored(1, "m1.pdf", "PUBLISHED");
         document(1, "aa/missing", 3L, sha256("doc"), 0);
         database.contract(1, "/app/uploads/v3/contracts/7/none.pdf", null, "/x/contracts/7/none2.pdf", "contracts/7/none3.pdf");
         database.resume(1, "r1.pdf", "確定済");
         database.project(1, "p1.eml");
         database.availability(1, "b1.eml");
-        database.signOff(1, "s1.pdf", 4, sha256("sign"));
         database.privacyPackage(1, "k1.json", 4, sha256("dsar"));
         database.engineer(1, "e1.png");
         database.proposal(1, "q1.pdf");
@@ -132,13 +128,7 @@ class UploadsVerificationTest {
         file("documents/published/aa/hash", "dox");
         database.contract(2, "/app/uploads/current/contracts/7/changed.pdf", sha256("a"), null, null);
         file("contracts/7/changed.pdf", "b");
-        // 機能の開放の署名と開示の package: 隔離・公開の記録が在っても、切り詰め・置き換えを見つける
-        database.signOff(2, "s2.pdf", 4, sha256("sign"));
-        stored(11, "s2.pdf", "PUBLISHED");
-        file("published/s2.pdf", "sig");
-        database.signOff(3, "s3.pdf", 4, sha256("sign"));
-        stored(12, "s3.pdf", "PUBLISHED");
-        file("published/s3.pdf", "sigX");
+        // 開示の package: 隔離・公開の記録が在っても、切り詰め・置き換えを見つける
         database.privacyPackage(2, "k2.json", 4, sha256("dsar"));
         stored(13, "k2.json", "PUBLISHED");
         file("published/k2.json", "dsaX");
@@ -159,9 +149,9 @@ class UploadsVerificationTest {
 
         JsonNode uploads = run();
 
-        assertThat(uploads.path("missing").asLong()).isEqualTo(12);
-        assertThat(uploads.path("size").asLong()).as("文書・署名・開示の package").isEqualTo(3);
-        assertThat(uploads.path("hash").asLong()).as("文書・契約書・署名・開示の package").isEqualTo(4);
+        assertThat(uploads.path("missing").asLong()).isEqualTo(11);
+        assertThat(uploads.path("size").asLong()).as("文書・開示の package").isEqualTo(2);
+        assertThat(uploads.path("hash").asLong()).as("文書・契約書・開示の package").isEqualTo(3);
         assertThat(uploads.path("area").asLong()).isEqualTo(5);
         assertThat(uploads.path("name").asLong()).isZero();
         assertThat(failedTitles()).containsExactlyInAnyOrder(Problem.MISSING.label() + "ことが無い", Problem.SIZE.label() + "ことが無い",
@@ -259,31 +249,6 @@ class UploadsVerificationTest {
         stop = true;
         assertThatThrownBy(this::run).isInstanceOfSatisfying(MigratorException.class,
                 failure -> assertThat(failure.exit()).isEqualTo(MigratorExit.VERIFICATION_FAILED)).hasMessageContaining("停止の信号");
-    }
-
-    /** 後の版で無くなる表（機能の開放の署名）が無い DB では、失敗にせずに飛ばし、対象なしと残す。他の表が無ければ、読めないとして止まる。 */
-    @Test
-    void 無くなった表は対象なしと残して飛ばし他の表が無ければ止まる() throws Exception {
-        try (UploadsTestDatabase other = UploadsTestDatabase.create()) {
-            other.sql("DROP TABLE t_feature_sign_off CASCADE");
-            UploadReferences references = new UploadReferences(other.connection());
-            MigratorEvidence evidence = new MigratorEvidence(Clock.systemUTC(), new MigratorBuild(true, null, null, null), null, lines::add);
-            new UploadsVerification(references, version, Clock.fixed(NOW, ZoneOffset.UTC), false, () -> false, () -> {
-            }).run(evidence, UploadsCommands.GROUP);
-            assertThat(evidence.failedChecks()).isEmpty();
-            assertThat(references.missing()).containsExactly(UploadReferences.Kind.SIGN_OFF);
-            assertThat(MigratorProcess.checks(String.join("\n", lines))).anySatisfy(check -> {
-                assertThat(check.path("title").asText()).isEqualTo("対象なし（この版の DB に表が無い参照）");
-                assertThat(check.path("ok").isNull()).isTrue();
-                assertThat(check.path("observed").asText()).isEqualTo("sign_off");
-            });
-
-            other.sql("DROP TABLE t_file_security_metadata CASCADE");
-            assertThatThrownBy(() -> new UploadReferences(other.connection()).live(UploadReferences.Kind.STORED, reference -> {
-            })).isInstanceOf(SQLException.class);
-        }
-        assertThat(run()).isNotNull();
-        assertThat(lines).noneMatch(line -> line.contains("対象なし"));
     }
 
     /** 照合は、file を1つも作らず、変えず、消さない。 */
