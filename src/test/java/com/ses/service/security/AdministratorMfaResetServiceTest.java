@@ -101,7 +101,7 @@ class AdministratorMfaResetServiceTest {
         ArgumentCaptor<String> titles = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
-        verify(notificationService, org.mockito.Mockito.times(3)).publishToUser(recipients.capture(),
+        verify(notificationService, org.mockito.Mockito.times(3)).publishToUserAndGetOutboxIdWithoutDispatch(recipients.capture(),
                 eq("ACCOUNT_SECURITY"), titles.capture(), bodies.capture(), any(), keys.capture(), any());
         assertThat(recipients.getAllValues()).containsExactly(5L, 1L, 2L);
         assertThat(titles.getAllValues()).containsExactly("認証アプリの登録が解除されました",
@@ -145,7 +145,7 @@ class AdministratorMfaResetServiceTest {
     @Test
     void 通知の失敗は解除の結果を変えない() {
         doThrow(new IllegalStateException("notification")).when(notificationService)
-                .publishToUser(any(), any(), any(), any(), any(), any(), any());
+                .publishToUserAndGetOutboxIdWithoutDispatch(any(), any(), any(), any(), any(), any(), any());
         String before = AccountingTenantContextHolder.getExplicitTenantId();
         service.reset(1L, "admin-a", 5L, "紛失");
         verify(auditLogService).recordDomainEventRequired(any());
