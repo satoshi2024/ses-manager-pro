@@ -31,8 +31,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * ENT-UI-A 1: 組織・原価部門の法人の設定。空の更新は変更しない、参照のある組織の個別の変更は拒む、全ての組織への一括の割当ては
  * 件数の一致・別の番号の記録・コードの重なりを確かめ、監査を書き、組織部分木epochを進めないことを確かめる。
+ *
+ * <p>一括の割当ては tenant の全ての組織と、全ての業務の表の「別の番号の記録」を数える（製品の仕様）。共有の H2 では、他の試験が
+ * commit して残した記録で結果が変わる（CI の random の順で 2 件が赤くなった）ため、この class だけの DB を使う。</p>
  */
-@SpringBootTest
+@SpringBootTest(properties = "spring.datasource.url="
+        + "jdbc:h2:mem:org_legal_entity_h2;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE;MODE=MySQL")
 @ActiveProfiles("test")
 @Transactional
 @Sql("/sql/engineer-schema-h2.sql")
