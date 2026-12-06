@@ -78,7 +78,9 @@ class TestIsolationAuditTest {
             entry("com.ses.config.forwarded.ForwardedHeaderUntrustedPeerServletContainerIntegrationTest", "信頼しない接続元の転送ヘッダー無視の実Tomcat connector検証（RANDOM_PORTのHTTPはテストTXを共有できない）", false, "DB書込なし（認証不要のecho endpointだけを呼ぶ。起動時の初期化はクラス専用H2 DBに閉じ@DirtiesContextで破棄）", "forwarded-header-untrusted-servlet"),
             entry("com.ses.featureenablement.state.FeatureEnablementAfterCommitRefreshTest", "機能の開放の commit の後の snapshot の読直し（afterCommit はテストTXの rollback では動かない）", true, "専用H2 DBとテスト固有の開放状態・申請・世代の行を@AfterEachでdelete", "feature-enablement-after-commit"),
             entry("com.ses.featureenablement.service.FeatureEnablementNotificationDeliveryTest", "機能の開放の commit の後の通知と消去の後の文書の削除（REQUIRES_NEW の新しい transaction で書くため、テストTXの中では確かめられない）", true, "専用H2 DBとテスト固有の利用者・通知・outbox・開放状態・申請・署名・履歴・監査・文書の metadata の行を@AfterEachでdelete", "feature-enablement-notification-delivery"),
-            entry("com.ses.config.SecondFactorLoginProductionIntegrationTest", "二要素のloginと並行する要求（別threadの要求はテストTXの行を読めない）・commitの後の通知", true, "専用H2 DBとテスト固有のuser・session・MFA・監査・通知・incidentの行を@AfterEachでDELETE FROM", "ent-auth-second-factor")
+            entry("com.ses.config.SecondFactorLoginProductionIntegrationTest", "二要素のloginと並行する要求（別threadの要求はテストTXの行を読めない）・commitの後の通知", true, "専用H2 DBとテスト固有のuser・session・MFA・監査・通知・incidentの行を@AfterEachでDELETE FROM", "ent-auth-second-factor"),
+            entry("com.ses.config.LocalLoginModeProductionIntegrationTest", "本物の起動時検査が起動の前のDBを読み、緊急の入口が起動の最後にcommitする（テストTXの外）・login・設定コード・commitの後の通知", true, "専用H2 DB（ent_auth_f1_local_mode）を@DirtiesContextで破棄し、試験の時計をresetする。緊急の口座の認証アプリはDELETE FROMで登録し直す", "ent-auth-f1-local-mode"),
+            entry("com.ses.config.OidcLoginModeProductionIntegrationTest", "本物の起動時検査が起動の前のDBを読む・OIDCのloginの完了（永続session・監査）と機能の開放のcommit", true, "専用H2 DB（ent_auth_f1_oidc_mode）を@DirtiesContextで破棄し、試験の時計をresetする", "ent-auth-f1-oidc-mode")
     );
 
     /** テストTXの外でcommitする経路の目印。これらで確定した行はテストTXのrollbackでは消えない。 */
