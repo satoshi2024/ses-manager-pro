@@ -819,12 +819,30 @@ class CloudFormationSecurityTest {
         assertThat(external).contains("Name=deny-external-api").contains("Block").contains("AndStatement").contains("OrStatement").contains("NotStatement")
                 .contains("PositionalConstraint=STARTS_WITH").contains("SearchString=/external-api/").contains("IPSetReferenceStatement")
                 .contains("Type=NORMALIZE_PATH").contains("Type=LOWERCASE");
+        // 遮断: 書き方を揃えた path（小文字にもする）か、書かれたままの path が /external-api を含む。通す: 決めた送信元で、両方の path が /external-api/ で始まる
+        List<Object> both = asList(asMap(asMap(asMap(asList(partner.properties("WebAcl").get("Rules")).get(0)).get("Statement")).get("AndStatement")).get("Statements"));
+        List<Object> denied = asList(asMap(asMap(both.get(0)).get("OrStatement")).get("Statements"));
+        List<Object> allowed = asList(asMap(asMap(asMap(asMap(both.get(1)).get("NotStatement")).get("Statement")).get("AndStatement")).get("Statements"));
+        assertThat(denied).extracting(each -> byteMatch(each, "CONTAINS", "/external-api")).containsExactly("URL_DECODE NORMALIZE_PATH LOWERCASE", "NONE");
+        assertThat(allowed.get(0)).isEqualTo(Map.of("IPSetReferenceStatement", Map.of("Arn", partner.resolve(Map.of("Fn::GetAtt", List.of("PartnerIpSet", "Arn"))))));
+        assertThat(allowed.subList(1, allowed.size())).extracting(each -> byteMatch(each, "STARTS_WITH", "/external-api/"))
+                .containsExactly("NONE", "URL_DECODE NORMALIZE_PATH");
         assertThat(partner.properties("PartnerIpSet")).containsEntry("Addresses", List.of("203.0.113.64/28", "198.51.100.32/28"));
         assertThat(CfnFixtures.app(steady()).created("PartnerIpSet")).isFalse();
         assertThat(String.valueOf(asList(CfnFixtures.app(steady()).properties("WebAcl").get("Rules")).get(0))).doesNotContain("IPSetReferenceStatement");
         Map<String, Object> logging = CfnFixtures.app(steady()).properties("WebAclLogging");
         assertThat(String.valueOf(logging.get("LogDestinationConfigs"))).contains("log-group:aws-waf-logs-ses-prod-data");
         assertThat(String.valueOf(logging.get("RedactedFields"))).contains("authorization").contains("cookie").contains("QueryString");
+    }
+
+    /** path の照合（決めた位置と文字列）の、文字の変換の種類を順に並べた物。 */
+    private static String byteMatch(Object statement, String position, String search) {
+        Map<String, Object> match = asMap(asMap(statement).get("ByteMatchStatement"));
+        assertThat(match).containsEntry("PositionalConstraint", position).containsEntry("SearchString", search)
+                .containsEntry("FieldToMatch", Map.of("UriPath", Map.of()));
+        List<String> types = new ArrayList<>();
+        asList(match.get("TextTransformations")).forEach(each -> types.add(String.valueOf(asMap(each).get("Type"))));
+        return String.join(" ", types);
     }
 
     /** 同じ data に 2 つ目の 30-app を作ると、出力（Export）の名前が重なって作成の時に止まる。接続先の data は必ず人が書く。 */
