@@ -37,12 +37,14 @@ class CloudFormationLintWorkflowTest {
      * 認められた書き方だが、cfn-lint 1.60.1 は誤りと数える（E8005 = {@code Fn::Not}、E8006 = {@code Fn::Or} の引数の形）。外して失う検査は
      * {@code CloudFormationTemplateTest} の「条件と規則の関数の引数の形」が行う。足す時は、理由と代わりの試験を書いて、ここにも足す。
      */
-    private static final Map<String, List<String>> TEMPLATE_IGNORES = Map.of("10-data", List.of("E8005"), "30-app", List.of("E8005", "E8006"));
+    private static final Map<String, List<String>> TEMPLATE_IGNORES = Map.of("10-data", List.of("E8005"),
+            "15-hold-journal", List.of("E8005"), "30-app", List.of("E8005", "E8006"));
     /**
      * 外してよい物（resource 1 つだけ）。既定が空の任意の parameter を {@code Ref} する所で、空の時は resource を作らない（W1030 = 既定の値の
      * 形の検査）。{@code CloudFormationTemplateTest} の「既定が空の parameter」が、作る時に空でないことを確かめる。
      */
-    private static final Map<String, List<String>> RESOURCE_IGNORES = Map.of("10-data FileSystemFromTrustWriter", List.of("W1030"));
+    private static final Map<String, List<String>> RESOURCE_IGNORES = Map.of("10-data FileSystemFromTrustWriter", List.of("W1030"),
+            "10-data FileSystemFromIntegrationTrustWriter", List.of("W1030"));
     /** 規則を 1 つだけ外す。分類の全て（{@code -i W} など）は外せない。 */
     private static final Pattern IGNORE = Pattern.compile("options\\+=\\(-i [EWI][0-9]{4}\\)");
 
@@ -141,8 +143,8 @@ class CloudFormationLintWorkflowTest {
         // 検査の対象（*.yaml）に入らない template を置かない
         try (Stream<Path> files = Files.walk(Path.of("infra", "aws"))) {
             assertThat(files.filter(Files::isRegularFile).map(path -> path.getFileName().toString()))
-                    .containsExactlyInAnyOrder("00-network.yaml", "10-data.yaml", "20-registry.yaml", "30-app.yaml",
-                            "stack-policy-10-data.json", "stack-policy-20-registry.json", "README.md");
+                    .containsExactlyInAnyOrder("00-network.yaml", "10-data.yaml", "15-hold-journal.yaml", "20-registry.yaml", "30-app.yaml",
+                            "stack-policy-10-data.json", "stack-policy-15-hold-journal.json", "stack-policy-20-registry.json", "README.md");
         }
     }
 
@@ -156,7 +158,7 @@ class CloudFormationLintWorkflowTest {
         assertThat(asMap(uploads.get(0).get("with"))).containsEntry("overwrite", true).containsEntry("if-no-files-found", "error");
     }
 
-    /** 照合は、自己試験の後に行う。どちらの失敗も見逃さない。 */
+    /** 照合の後に、照合 script の自己試験も行う。どちらの失敗も見逃さない。 */
     @Test
     void 展開した物の照合のjobは自己試験と照合を両方行い失敗を見逃さない() throws IOException {
         Map<String, Object> job = asMap(jobs().get("cloudformation-guard"));

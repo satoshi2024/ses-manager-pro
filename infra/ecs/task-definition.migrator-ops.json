@@ -1,0 +1,76 @@
+{
+  "_usage": [
+    "移行用の image で、file の保存先（uploads）と network を確かめる task definition の雛形。app と同じ EFS の access point を mount し、app と同じ subnet・security group で実行する。登録する前に「_」で始まる項目を消す。手順は ops/migrator/README.md の 9・10 章。",
+    "command は登録の時は help のままにし、実行の時に run-task の overrides で渡す（下の例）。接続するつもりの DB は、この task definition から写さず、実行する人が別に確かめた値を書く。entryPoint と environment は上書きしない。",
+    "secret は app の DB の利用者だけ（uploads verify が読取り専用で使う）。executionRole は app とも移行用とも分ける。taskRoleArn は EFS の IAM の認可のためだけに付け（この access point への ClientMount と ClientWrite）、file system policy でも許す。AWS の API は使わない。",
+    "uploads init は、app を初めて起動する前に1度だけ実行する。clamd は app と同じ task の中で動くので、この task からは確かめない。"
+  ],
+  "_commandExamples": [
+    ["uploads", "init", "--uploads-root=/app/uploads"],
+    ["uploads", "status", "--uploads-root=/app/uploads"],
+    ["uploads", "verify", "--uploads-root=/app/uploads", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db"],
+    ["net", "preflight", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db", "--oidc-issuer=https://idp.example.com/tenant/v2.0", "--smtp=smtp.example.com:587", "--uploads-root=/app/uploads"]
+  ],
+  "family": "ses-manager-migrator-ops-prod",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "runtimePlatform": { "cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX" },
+  "cpu": "1024",
+  "memory": "2048",
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/sesMigratorOpsExecutionRole",
+  "taskRoleArn": "arn:aws:iam::ACCOUNT_ID:role/sesMigratorOpsTaskRole",
+  "containerDefinitions": [
+    {
+      "name": "ses-migrator",
+      "image": "ACCOUNT_ID.dkr.ecr.ap-northeast-1.amazonaws.com/ses-manager-migrator@sha256:IMAGE_DIGEST",
+      "essential": true,
+      "cpu": 1024,
+      "memory": 2048,
+      "stopTimeout": 120,
+      "readonlyRootFilesystem": true,
+      "linuxParameters": {
+        "initProcessEnabled": true
+      },
+      "command": ["help"],
+      "environment": [
+        { "name": "FLYWAY_URL", "value": "jdbc:mysql://DB_HOST_PLACEHOLDER:3306/ses_manager_db?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/app/rds-ca/rds-ca.p12&trustCertificateKeyStoreType=PKCS12&trustCertificateKeyStorePassword=changeit&serverTimezone=Asia/Tokyo" }
+      ],
+      "secrets": [
+        {
+          "name": "APP_DB_USERNAME",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/db:username::"
+        },
+        {
+          "name": "APP_DB_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/db:password::"
+        }
+      ],
+      "mountPoints": [
+        { "sourceVolume": "tmp", "containerPath": "/tmp", "readOnly": false },
+        { "sourceVolume": "uploads", "containerPath": "/app/uploads", "readOnly": false }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/ses-manager-migrator-ops-prod",
+          "awslogs-region": "ap-northeast-1",
+          "awslogs-stream-prefix": "migrator",
+          "awslogs-create-group": "false",
+          "mode": "non-blocking",
+          "max-buffer-size": "25m"
+        }
+      }
+    }
+  ],
+  "volumes": [
+    { "name": "tmp" },
+    {
+      "name": "uploads",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "fs-EFS_ID_PLACEHOLDER",
+        "transitEncryption": "ENABLED",
+        "authorizationConfig": { "accessPointId": "fsap-ACCESS_POINT_ID_PLACEHOLDER", "iam": "ENABLED" }
+      }
+    }
+  ]
+}

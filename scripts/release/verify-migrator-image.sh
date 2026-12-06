@@ -4,8 +4,9 @@
 #
 #   bash scripts/release/verify-migrator-image.sh <target の release の JAR>
 #
-# 1. image の設定  2. DB の無い条件の終了 code と出力  3. 実 MySQL での作成（途中の SIGTERM と作り直しを含む）・事後の確認・更新
-# 4. 保全の記録の DB（別の instance）。class から動かす細かい条件の試験は MigratorMySqlTest（mysql shard）が行う。
+# 1. image の設定  2. DB の無い条件の終了 code と出力  3. 実 MySQL での、schema と利用者の作成・作成（途中の SIGTERM と作り直しを含む）・
+# 事後の確認・更新  4. 保全の記録の DB（別の instance）  5. file の保存先（uploads）と network の確認。class から動かす細かい条件の試験は
+# MigratorMySqlTest・MigratorToolsMySqlTest（mysql shard）が行う。symlink・所有者・mode は、image の中（Linux・uid 10001）のここでしか確かめられない。
 # JAR の中の JAR（nested）から Java の変更（74.3）が見つかることは、ここでしか確かめられない。
 # 秘密は全て使い捨ての乱数で、TLS の証明書もここで作る。docker の呼出しには全て上限時間を付ける。
 set -euo pipefail
@@ -34,11 +35,14 @@ image="ses-manager-pro-migrator:release-guard"
 label="ses-migrator-guard=$$"
 net="ses-migrator-guard-$$"
 volume="ses-migrator-guard-tmp-$$"
+uploads="ses-migrator-guard-uploads-$$"
+# 利用者の login を許す接続元を絞れることを確かめるため、この network の範囲を決める（RFC 1918。他で使われていれば network の作成で失敗する）
+subnet='10.213.77.0/24'
 work="$(mktemp -d)"
 cleanup() {
   # 上限時間で client だけが止まり、container が残った時のため
   docker ps -aq --filter "label=$label" | xargs -r docker rm -fv > /dev/null 2>&1 || true
-  docker volume rm -f "$volume" > /dev/null 2>&1 || true
+  docker volume rm -f "$volume" "$uploads" > /dev/null 2>&1 || true
   docker network rm "$net" > /dev/null 2>&1 || true
   rm -rf "$work"
 }
@@ -74,7 +78,13 @@ expect 'image の ENTRYPOINT' "$(config '{{json .Config.Entrypoint}}')" \
 if config '{{range .Config.Env}}{{println .}}{{end}}' | grep -qE '^(JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS|CLASSPATH|LOADER_|SPRING_|FLYWAY_)'; then
   fail 'image の環境変数に、migrator が拒むものがある'
 fi
-expect '/app の中身' "$(dk run --rm --label "$label" --entrypoint ls "$image" -A /app | tr '\n' ' ' | sed 's/ $//')" 'app.jar'
+expect '/app の中身' "$(dk run --rm --label "$label" --entrypoint ls "$image" -A /app | tr '\n' ' ' | sed 's/ $//')" 'app.jar rds-ca'
+# RDS の証明書の truststore（公開の証明書だけ。root 所有・読取り専用）
+truststore=(-keystore /app/rds-ca/rds-ca.p12 -storetype PKCS12 -storepass changeit)
+expect 'truststore の owner と mode' "$(dk run --rm --label "$label" --entrypoint stat "$image" -c '%u:%g %a' /app/rds-ca/rds-ca.p12)" '0:0 444'
+expect 'truststore の証明書の枚数' "$(dk run --rm --label "$label" --entrypoint keytool "$image" -list "${truststore[@]}" | grep -c trustedCertEntry)" '114'
+expect 'truststore の東京 region の証明書' "$(dk run --rm --label "$label" --entrypoint keytool "$image" -list -v "${truststore[@]}" | grep -E '^Owner: ' | grep -oE 'Amazon RDS ap-northeast-1 Root CA (RSA2048|RSA4096|ECC384) G1' | sort | tr '\n' ';')" \
+  'Amazon RDS ap-northeast-1 Root CA ECC384 G1;Amazon RDS ap-northeast-1 Root CA RSA2048 G1;Amazon RDS ap-northeast-1 Root CA RSA4096 G1;'
 expect 'image の JAR' "$(dk run --rm --label "$label" --entrypoint sha256sum "$image" /app/app.jar | cut -d' ' -f1)" "$jar_sha"
 dk volume create "$volume" > /dev/null
 expect 'container の uid:gid' "$(dk run --rm --label "$label" --read-only --network none -v "$volume:/tmp" --entrypoint id "$image" -u):$(dk run --rm --label "$label" --read-only --network none -v "$volume:/tmp" --entrypoint id "$image" -g)" '10001:10001'
@@ -117,6 +127,11 @@ expect=(--expect-host=ses-db --expect-schema=ses_manager_db)
 env_file "$work/app.env" "${connection[@]}" "ADMIN_INITIAL_PASSWORD=$admin_password" "APP_DB_PASSWORD=$app_password"
 env_file "$work/no-app.env" "${connection[@]}" "ADMIN_INITIAL_PASSWORD=$admin_password"
 env_file "$work/no-admin.env" "${connection[@]}"
+# schema と利用者を作る命令（master の秘密を渡すのは、この環境変数の組だけ）と、file の保存先・network の命令
+env_file "$work/admin.env" "FLYWAY_URL=$app_url" 'DB_MASTER_USERNAME=root' "DB_MASTER_PASSWORD=$root_password" \
+  "MIGRATOR_DB_PASSWORD=$db_password" "APP_DB_PASSWORD=$app_password"
+env_file "$work/ops.env" "FLYWAY_URL=$app_url" 'APP_DB_USERNAME=ses_app' "APP_DB_PASSWORD=$app_password"
+accounts=("${expect[@]}" --migrator-user=ses_migrator --app-user=ses_app "--client-cidr=$subnet")
 
 # 出力に秘密が、値・base64・URL・16進のどの形でも出ていないこと
 no_secret() {
@@ -163,7 +178,7 @@ migrator() {
   local expected="$1" title="$2" network="$3" file="$4" rc=0
   shift 4
   timeout -k 10 900 docker run --rm --init --label "$label" --read-only --network "$network" -v "$volume:/tmp" -v "$work/certs:/certs:ro" \
-    --env-file "$file" "$image" "$@" > "$work/out.txt" 2>&1 || rc=$?
+    -v "$uploads:/app/uploads" --env-file "$file" "$image" "$@" > "$work/out.txt" 2>&1 || rc=$?
   expect "$title" "$rc" "$expected"
   expect "$title の証拠の終了 code" "$(result 'r["exitCode"]')" "$expected"
   no_secret "$title"
@@ -194,6 +209,9 @@ refused 'JAVA_TOOL_OPTIONS' 'JAVA_TOOL_OPTIONS=-Dx=y'
 refused 'JDK_JAVA_OPTIONS' 'JDK_JAVA_OPTIONS=-Dx=y'
 refused 'LOADER_PATH' 'LOADER_PATH=/tmp'
 refused 'EXPECTED_DB_HOST（引数へ移した）' 'EXPECTED_DB_HOST=ses-db'
+refused 'DB_MASTER_PASSWORD（master の秘密は利用者を作る命令だけ）' "DB_MASTER_PASSWORD=$root_password"
+migrator 2 '利用者を作る命令に、移行用の秘密は渡せない' none "$work/app.env" db accounts create "${accounts[@]}"
+migrator 2 'どこからでも login できる接続元' none "$work/admin.env" db accounts create "${expect[@]}" --migrator-user=ses_migrator --app-user=ses_app --client-cidr=0.0.0.0/0
 migrator 3 '接続先の取違え（host）' none "$work/no-app.env" migrate --mode=fresh --expect-host=other-db --expect-schema=ses_manager_db
 migrator 3 '接続先の取違え（port）' none "$work/no-app.env" migrate --mode=fresh --expect-host=ses-db:3307 --expect-schema=ses_manager_db
 migrator 3 '接続先の取違え（schema）' none "$work/no-app.env" migrate --mode=fresh --expect-host=ses-db --expect-schema=other_db
@@ -202,7 +220,7 @@ migrator 8 '接続できない' none "$work/no-app.env" migrate --mode=fresh "${
 expect_message '接続できない' 'DB の host 名を解決できません'
 
 # ---- 3. 実 MySQL（binlog・trigger の作成・日本時間・TLS の検証・root でない 14 の権限）
-dk network create "$net" > /dev/null
+dk network create --subnet "$subnet" "$net" > /dev/null
 env_file "$work/mysql.env" "MYSQL_ROOT_PASSWORD=$root_password"
 start_mysql() {
   dk run -d --label "$label" --name "$1-$$" --network "$net" --network-alias "$1" --tmpfs /var/lib/mysql --env-file "$work/mysql.env" \
@@ -227,15 +245,29 @@ start_mysql ses-db
 start_mysql ses-journal
 wait_mysql ses-db
 wait_mysql ses-journal
+# RDS と同じく、master の名前の利用者は 1 つの接続元だけにする。image の root@localhost は、master（root@%）と同じ名前の
+# 別の利用者として「DB 全体を管理できる利用者」に数えられる（この script の接続は TCP なので root@% を使う）
 sql ses-db << SQL
 SET GLOBAL time_zone = 'Asia/Tokyo';
-CREATE DATABASE ses_manager_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'ses_migrator'@'%' IDENTIFIED BY '$db_password' REQUIRE SSL;
-GRANT CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, CREATE ROUTINE, ALTER ROUTINE,
-  EXECUTE, TRIGGER ON ses_manager_db.* TO 'ses_migrator'@'%';
-CREATE USER 'ses_app'@'%' IDENTIFIED BY '$app_password' REQUIRE SSL;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'%';
+DROP USER IF EXISTS 'root'@'localhost';
 SQL
+sql ses-journal << SQL
+DROP USER IF EXISTS 'root'@'localhost';
+SQL
+
+# schema と利用者を作る（master）。何度実行しても同じ。password の平文を binlog に残さない
+migrator 7 '利用者を作る前の確認' "$net" "$work/admin.env" db accounts check "${accounts[@]}"
+migrator 0 'schema と利用者を作る' "$net" "$work/admin.env" db accounts create "${accounts[@]}"
+expect '行った変更の数' "$(result 'r["schema"]["accountChanges"]')" '5'
+migrator 0 'schema と利用者をもう一度作る' "$net" "$work/admin.env" db accounts create "${accounts[@]}"
+expect '2 回目に行った変更の数' "$(result 'r["schema"]["accountChanges"]')" '0'
+migrator 0 '利用者の確認' "$net" "$work/admin.env" db accounts check "${accounts[@]}"
+expect '利用者の接続元・login の方式・暗号化' \
+  "$(echo "SELECT GROUP_CONCAT(CONCAT_WS('/', user, host, plugin, ssl_type) ORDER BY user SEPARATOR ' ') FROM mysql.user WHERE user LIKE 'ses%';" | sql ses-db)" \
+  "ses_app/$subnet/caching_sha2_password/ANY ses_migrator/$subnet/caching_sha2_password/ANY"
+for log in $(echo 'SHOW BINARY LOGS;' | sql ses-db | cut -f1); do echo "SHOW BINLOG EVENTS IN '$log';" | sql ses-db; done > "$work/out.txt"
+if ! grep -q 'CREATE USER' "$work/out.txt"; then fail 'binlog を読めていない（この確認が何も確かめていない）'; fi
+no_secret 'binlog'
 
 # 初回の作成の途中で SIGTERM（ECS の task の停止）を受けたら、実行中の1つを終え、次の変更を始めずに止めて、証拠を出して 6 で終わる
 dk run -d --init --label "$label" --name "ses-migrate-$$" --read-only --network "$net" -v "$volume:/tmp" -v "$work/certs:/certs:ro" \
@@ -290,6 +322,11 @@ expect '初期管理者の password が hash' \
 app_uuid="$(result 'r["server"]["serverUuid"]')"
 
 migrator 0 '事後の確認' "$net" "$work/app.env" verify --mode=fresh --app-user=ses_app "${expect[@]}"
+# 移行用の利用者からは見えない物（event・他の利用者・trigger の所有者）を、master で確かめる
+migrator 0 '作成の後の利用者の確認' "$net" "$work/admin.env" db accounts check "${accounts[@]}"
+echo 'CREATE EVENT ses_manager_db.unexpected ON SCHEDULE EVERY 1 YEAR DO SET @x = 1;' | sql ses-db
+migrator 7 'event を見つける' "$net" "$work/admin.env" db accounts check "${accounts[@]}"
+echo 'DROP EVENT ses_manager_db.unexpected;' | sql ses-db
 migrator 3 '2 回目の初回の作成' "$net" "$work/no-app.env" migrate --mode=fresh "${expect[@]}"
 expect '作成済みの DB を削除させない' "$(result 'r["recovery"]["recreateSchema"]')" 'False'
 if grep -q 'schema を削除し、' "$work/out.txt"; then fail '作成済みの DB への誤った初回の作成が、削除へ誘っている'; fi
@@ -312,19 +349,78 @@ migrator 8 '証明書の名前と違う host' "$net" "$work/wrong-name.env" veri
 expect_message '証明書の名前と違う host（別名が効かない失敗と区別する）' '通信の暗号化の検証に失敗しました'
 
 # ---- 4. 保全の記録の DB（別の instance）
-sql ses-journal << SQL
-CREATE DATABASE privacy_journal CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;
-CREATE USER 'ses_journal_migrator'@'%' IDENTIFIED BY '$journal_password' REQUIRE SSL;
-GRANT CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE ON privacy_journal.* TO 'ses_journal_migrator'@'%';
-SQL
-env_file "$work/journal.env" "FLYWAY_URL=$(echo "$app_url" | sed 's/ses-db:3306\/ses_manager_db/ses-journal:3306\/privacy_journal/')" \
-  'FLYWAY_USER=ses_journal_migrator' "FLYWAY_PASSWORD=$journal_password"
+journal_url="$(echo "$app_url" | sed 's/ses-db:3306\/ses_manager_db/ses-journal:3306\/privacy_journal/')"
+env_file "$work/journal.env" "FLYWAY_URL=$journal_url" 'FLYWAY_USER=ses_journal_migrator' "FLYWAY_PASSWORD=$journal_password"
+env_file "$work/journal-admin.env" "FLYWAY_URL=$journal_url" 'DB_MASTER_USERNAME=root' "DB_MASTER_PASSWORD=$root_password" "MIGRATOR_DB_PASSWORD=$journal_password"
 journal=(--expect-host=ses-journal --expect-schema=privacy_journal)
+journal_accounts=("${journal[@]}" --migrator-user=ses_journal_migrator "--client-cidr=$subnet" "--app-server-uuid=$app_uuid" --app-db-host=ses-db)
+migrator 0 '保全の記録の DB の schema と利用者を作る' "$net" "$work/journal-admin.env" journal accounts create "${journal_accounts[@]}"
+migrator 0 '保全の記録の DB の利用者の確認' "$net" "$work/journal-admin.env" journal accounts check "${journal_accounts[@]}"
 journal_uuid="$(echo 'SELECT @@server_uuid;' | sql ses-journal)"
 migrator 3 '業務の DB と同じ instance への保全の記録の作成（server_uuid）' "$net" "$work/journal.env" journal migrate --mode=fresh "--app-server-uuid=$journal_uuid" --app-db-host=ses-db "${journal[@]}"
 migrator 3 '業務の DB と同じ instance への保全の記録の作成（host）' "$net" "$work/journal.env" journal migrate --mode=fresh "--app-server-uuid=$app_uuid" --app-db-host=ses-journal "${journal[@]}"
 migrator 0 '保全の記録の DB の作成' "$net" "$work/journal.env" journal migrate --mode=fresh "--app-server-uuid=$app_uuid" --app-db-host=ses-db "${journal[@]}"
 expect '保全の記録の DB の版' "$(result 'r["schema"]["latestVersion"]')" '1'
 migrator 0 '保全の記録の DB の事後の確認' "$net" "$work/journal.env" journal verify --mode=fresh "--app-server-uuid=$app_uuid" --app-db-host=ses-db "${journal[@]}"
+
+
+# ---- 5. file の保存先（EFS に見立てた volume。access point と同じく uid 10001 が所有する）と network の確認
+in_uploads() {
+  dk run --rm --label "$label" --user "$1" --network none -v "$uploads:/app/uploads" --entrypoint sh "$image" -c "$2"
+}
+root_option=(--uploads-root=/app/uploads)
+in_uploads 0 'chown 0:0 /app/uploads && chmod 0755 /app/uploads'
+migrator 3 '所有者の違う保存先' none "$work/ops.env" uploads init "${root_option[@]}"
+in_uploads 0 'chown 10001:10001 /app/uploads && chmod 0750 /app/uploads'
+migrator 7 '作る前の保存先の形' none "$work/ops.env" uploads status "${root_option[@]}"
+# network の確認が途中で切れた跡だけは、在っても作れる
+in_uploads 10001 'touch /app/uploads/.ses-preflight-3e11fa47-71ca-11e1-9e33-c80aa9429562'
+migrator 3 '作る前の保存先の照合' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
+migrator 0 '保存先の形を作る' none "$work/ops.env" uploads init "${root_option[@]}"
+in_uploads 10001 'rm /app/uploads/.ses-preflight-*'
+expect '保存先の形' "$(in_uploads 10001 'cd /app/uploads && ls -A | tr "\n" " "; readlink current; stat -c "%F %u:%g %a" v0; stat -c "%F %u:%g" current')" \
+  "$(printf 'current v0 v0\ndirectory 10001:10001 750\nsymbolic link 10001:10001')"
+migrator 3 '作った保存先をもう一度作る' none "$work/ops.env" uploads init "${root_option[@]}"
+migrator 0 '保存先の形の確認' none "$work/ops.env" uploads status "${root_option[@]}"
+migrator 0 '空の保存先の照合' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
+
+# 参照のある file が無い・内容が違う・置き場所が違う・symlink を見つけ、保存名を出さない
+content='ses-migrator-guard'
+content_sha="$(printf '%s' "$content" | sha256sum | cut -d' ' -f1)"
+sql ses-db << SQL
+INSERT INTO ses_manager_db.t_file_security_metadata (tenant_id, stored_name, file_kind, storage_state, scan_status) VALUES
+  ('default', 'guardsecretname1.pdf', 'SKILL_SHEET', 'PUBLISHED', 'CLEAN');
+INSERT INTO ses_manager_db.t_document (tenant_id, document_type, title, direction) VALUES ('default', 'CONTRACT', 'guard', 'IN');
+INSERT INTO ses_manager_db.t_document_version (tenant_id, document_id, version_no, storage_key, original_name, size_bytes, sha256, source_type, business_key,
+  version_discriminator, scan_status) SELECT 'default', MAX(id), 1, 'guard/key-1', 'taro-yamada-resume.pdf', ${#content}, '$content_sha', 'MANUAL', 'guard', 'v1', 'CLEAN'
+  FROM ses_manager_db.t_document;
+SQL
+migrator 7 '参照のある file が無い' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
+expect '無い file の数' "$(result 'r["schema"]["uploads"]["missing"]')" '2'
+if grep -qE 'guardsecretname1|taro-yamada|guard/key-1' "$work/out.txt"; then fail '照合の出力に保存名か元の file 名がある'; fi
+in_uploads 10001 "cd /app/uploads/current && mkdir -p published quarantine documents/published/guard && printf x > quarantine/guardsecretname1.pdf \
+  && printf 'ses-migrator-guarX' > documents/published/guard/key-1 && ln -s /etc/passwd published/link"
+migrator 7 '内容と置き場所の違いと symlink' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
+expect '違いの数（無い・内容・置き場所・symlink）' "$(result '[r["schema"]["uploads"][k] for k in ("missing", "hash", "area", "irregular")]')" '[0, 1, 1, 1]'
+in_uploads 10001 "cd /app/uploads/current && rm published/link && mv quarantine/guardsecretname1.pdf published/ && printf '%s' '$content' > documents/published/guard/key-1"
+# 途中の directory が symlink なら、外を読まずに「無い」と数える
+in_uploads 10001 'cd /app/uploads/current && mv documents/published/guard ../guard-real && ln -s ../../../guard-real documents/published/guard'
+migrator 7 '途中の directory の symlink' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
+expect '途中の directory の symlink の数（無い・内容・symlink）' "$(result '[r["schema"]["uploads"][k] for k in ("missing", "hash", "irregular")]')" '[1, 0, 1]'
+in_uploads 10001 'cd /app/uploads/current && rm documents/published/guard && mv ../guard-real documents/published/guard'
+migrator 0 '揃った保存先の照合' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
+expect '参照の無い file は無い' "$(result '[r["schema"]["uploads"][k] for k in ("old", "recent", "deleted")]')" '[0, 0, 0]'
+# 復元の時の切替えの途中・切替えの後の形
+in_uploads 10001 'cd /app/uploads && mkdir v1 && ln -sfn v1 current'
+migrator 7 '別の版を指す保存先の照合' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
+in_uploads 10001 'cd /app/uploads && ln -sfn v0 current && rmdir v1'
+migrator 0 '戻した保存先の照合' "$net" "$work/ops.env" uploads verify "${root_option[@]}" "${expect[@]}"
+
+# network: 届く相手・届かない相手・確かめていない相手
+migrator 2 '確かめる相手の無い network の確認' none "$work/ops.env" net preflight
+migrator 0 'network の確認' "$net" "$work/ops.env" net preflight "${expect[@]}" "${root_option[@]}"
+expect '保存先に一時 file を残さない' "$(in_uploads 10001 'ls -A /app/uploads | tr "\n" " "')" 'current v0 '
+migrator 7 '届かない相手' "$net" "$work/ops.env" net preflight "${expect[@]}" --clamd=no-such-host:3310
+if ! grep -q '名前を解決できない' "$work/out.txt"; then fail '届かない理由が出ていない'; fi
 
 echo "migrator image PASS"

@@ -139,6 +139,16 @@ try {
   docker run --rm -v offline_ses-offline-uploads:/data $MySqlImage `
     sh -c 'rm -rf /data/lost+found /data/* /data/.[!.]* 2>/dev/null; mkdir -p /data/sim && chown -R 10001:10001 /data'
 
+  # Throwaway TLS: prod refuses a connection without sslMode=VERIFY_IDENTITY (ENT-AWS-P34). The key of the CA is deleted at once.
+  docker volume create offline_ses-offline-tls 2>$null | Out-Null
+  Add-Cmd 'make a throwaway CA, server certificate and truststore (sim only)'
+  docker run --rm --user 0 -v offline_ses-offline-tls:/tls $MySqlImage `
+    sh -c 'set -e; cd /tls; rm -f ./*; openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=ses-offline-ca -keyout ca-key.pem -out ca.pem; openssl req -newkey rsa:2048 -nodes -subj /CN=mysql -keyout server-key.pem -out server.csr; echo subjectAltName=DNS:mysql > server.ext; openssl x509 -req -days 30 -in server.csr -CA ca.pem -CAkey ca-key.pem -CAcreateserial -extfile server.ext -out server-cert.pem; rm -f ca-key.pem server.csr server.ext ca.srl; chown 999:999 server-key.pem; chmod 0600 server-key.pem; chmod 0644 ca.pem server-cert.pem'
+  if ($LASTEXITCODE -ne 0) { throw 'TLS material failed' }
+  docker run --rm --user 0 -v offline_ses-offline-tls:/tls --entrypoint keytool $ImageTag `
+    -importcert -noprompt -alias ses-offline -file /tls/ca.pem -keystore /tls/ca.p12 -storetype PKCS12 -storepass changeit
+  if ($LASTEXITCODE -ne 0) { throw 'truststore failed' }
+
   Add-Cmd 'compose up mysql'
   docker compose -f $ComposeFile up -d mysql
   Wait-Healthy 'ses-offline-mysql' 120

@@ -93,9 +93,23 @@ class CloudFormationSecurityTest {
                 empty.add(id);
             }
         }
-        assertThat(empty).containsExactlyInAnyOrder("OidcSecret", "SmtpSecret", "FreeeSecret");
-        assertThat(generated).hasSize(13);
-        assertThat(data.ofType("AWS::SecretsManager::Secret")).hasSize(17);
+        assertThat(empty).containsExactlyInAnyOrder("OidcSecret", "SmtpSecret", "FreeeSecret", "IntegrationTruststoreSecret");
+        assertThat(generated).hasSize(17);
+        assertThat(data.ofType("AWS::SecretsManager::Secret")).hasSize(22);
+        // 使う時だけ作る物（既定では 1 つも作らない）
+        CfnStack plain = CfnFixtures.data(Map.of());
+        assertThat(data.ofType("AWS::SecretsManager::Secret").stream().filter(id -> !plain.created(id)).toList()).containsExactlyInAnyOrder(
+                "ImportRowReferenceKeySecret", "IntegrationPublicIdKeySecret", "IntegrationCryptoKeySecret", "IntegrationPepperSecret",
+                "IntegrationTruststoreSecret");
+        // 保全の記録の DB の secret は、その stack の鍵で暗号化し、自動で作る
+        CfnTemplate journal = CfnTemplate.load("15-hold-journal");
+        assertThat(journal.ofType("AWS::SecretsManager::Secret")).containsExactly("JournalMigratorSecret", "JournalAppSecret").allSatisfy(id -> {
+            assertThat(journal.properties(id)).containsEntry("KmsKeyId", Map.of("Fn::GetAtt", List.of("JournalKey", "Arn")))
+                    .containsKey("GenerateSecretString").doesNotContainKeys("SecretString", "Condition");
+            CloudFormationTemplateTest.walk(journal.properties(id).get("GenerateSecretString"), (function, argument) -> {
+                throw new AssertionError(id + " の GenerateSecretString は固定の値だけにします: " + function);
+            });
+        });
     }
 
     // ---- (d) 残す・暗号化・公開しない
@@ -117,14 +131,14 @@ class CloudFormationSecurityTest {
                 });
                 if (template.type(id).equals("AWS::RDS::DBInstance")) {
                     assertThat(policies).as(id).isEqualTo(snapshot);
-                } else if (retained.contains(template.type(id)) || Set.of("UploadsAccessPoint", "PrivacyTrustAccessPoint").contains(id)) {
+                } else if (retained.contains(template.type(id)) || Set.of("UploadsAccessPoint", "PrivacyTrustAccessPoint", "IntegrationTrustAccessPoint").contains(id)) {
                     assertThat(policies).as(id).isEqualTo(retain);
                 } else {
                     assertThat(policies).as(id).isEmpty();
                 }
             });
         }
-        for (String name : List.of("10-data", "20-registry")) {
+        for (String name : List.of("10-data", "15-hold-journal", "20-registry")) {
             CfnTemplate template = CfnTemplate.load(name);
             Set<String> expected = new TreeSet<>();
             template.resources().keySet().stream().filter(id -> template.resource(id).containsKey("DeletionPolicy"))
@@ -152,7 +166,7 @@ class CloudFormationSecurityTest {
             template.resources().keySet().stream().filter(id -> template.type(id).equals("AWS::KMS::Key")
                             || template.properties(id).containsKey("GenerateSecretString"))
                     .forEach(id -> expectedFrozen.add("LogicalResourceId/" + id));
-            assertThat(frozen).as("%s の変更も拒む物", name).isEqualTo(expectedFrozen).hasSize(name.equals("10-data") ? 15 : 0);
+            assertThat(frozen).as("%s の変更も拒む物", name).isEqualTo(expectedFrozen).hasSize(Map.of("10-data", 19, "15-hold-journal", 3, "20-registry", 0).get(name));
         }
     }
 
@@ -166,6 +180,7 @@ class CloudFormationSecurityTest {
         replacing.put("FileSystem", List.of("Encrypted", "KmsKeyId", "PerformanceMode"));
         replacing.put("UploadsAccessPoint", List.of("FileSystemId", "PosixUser", "RootDirectory"));
         replacing.put("PrivacyTrustAccessPoint", List.of("FileSystemId", "PosixUser", "RootDirectory"));
+        replacing.put("IntegrationTrustAccessPoint", List.of("FileSystemId", "PosixUser", "RootDirectory"));
         replacing.put("BackupVault", List.of("BackupVaultName", "EncryptionKeyArn"));
         for (String id : data.ofType("AWS::SecretsManager::Secret")) {
             replacing.put(id, List.of("Name"));
@@ -173,9 +188,24 @@ class CloudFormationSecurityTest {
         for (String id : data.ofType("AWS::Logs::LogGroup")) {
             replacing.put(id, List.of("LogGroupName"));
         }
-        Set<String> parameters = data.section("Parameters").keySet();
+        notFromParameters(data, replacing);
+        // 保全の記録の DB も同じ（stack の名前は記録の識別子にもなる）
+        CfnTemplate journal = CfnTemplate.load("15-hold-journal");
+        Map<String, List<String>> journalReplacing = new LinkedHashMap<>();
+        journalReplacing.put("Db", replacing.get("Db"));
+        journalReplacing.put("BackupVault", replacing.get("BackupVault"));
+        journalReplacing.put("JournalKeyAlias", List.of("AliasName"));
+        journal.ofType("AWS::SecretsManager::Secret").forEach(id -> journalReplacing.put(id, List.of("Name")));
+        journal.ofType("AWS::Logs::LogGroup").forEach(id -> journalReplacing.put(id, List.of("LogGroupName")));
+        notFromParameters(journal, journalReplacing);
+        CfnTemplate registry = CfnTemplate.load("20-registry");
+        assertThat(registry.section("Parameters")).isEmpty();
+    }
+
+    private static void notFromParameters(CfnTemplate template, Map<String, List<String>> replacing) {
+        Set<String> parameters = template.section("Parameters").keySet();
         replacing.forEach((id, properties) -> properties.forEach(property -> {
-            Object value = data.properties(id).get(property);
+            Object value = template.properties(id).get(property);
             assertThat(value).as("%s.%s", id, property).isNotNull();
             CloudFormationTemplateTest.walk(value, (function, argument) -> {
                 assertThat(function).as("%s.%s", id, property).isIn("Ref", "Fn::Sub", "Fn::GetAtt", "Fn::FindInMap");
@@ -186,8 +216,40 @@ class CloudFormationSecurityTest {
                 }
             });
         }));
-        CfnTemplate registry = CfnTemplate.load("20-registry");
-        assertThat(registry.section("Parameters")).isEmpty();
+    }
+
+    @Test
+    void 保全の記録のDBは業務のDBと別の鍵と置き場所に置き暗号化し公開しない() {
+        CfnStack journal = CfnFixtures.journal(Map.of());
+        CfnStack data = CfnFixtures.data(Map.of());
+        Map<String, Object> db = journal.properties("Db");
+        Map<String, Object> business = data.properties("Db");
+
+        assertThat(db).containsEntry("Engine", "mysql").containsEntry("EngineVersion", business.get("EngineVersion"))
+                .containsEntry("AutoMinorVersionUpgrade", false).containsEntry("AllowMajorVersionUpgrade", false).containsEntry("StorageEncrypted", true)
+                .containsEntry("PubliclyAccessible", false).containsEntry("MultiAZ", "true").containsEntry("DeletionProtection", true)
+                .containsEntry("BackupRetentionPeriod", 35).containsEntry("ManageMasterUserPassword", true).containsEntry("CopyTagsToSnapshot", true)
+                .containsEntry("DeleteAutomatedBackups", false).containsEntry("EnableCloudwatchLogsExports", List.of("error"))
+                .containsEntry("EnablePerformanceInsights", false).containsEntry("CACertificateIdentifier", business.get("CACertificateIdentifier"))
+                .containsEntry("Port", "3306").doesNotContainKeys("DBName", "MasterUserPassword", "DBSnapshotIdentifier", "SourceDBInstanceIdentifier");
+        // 業務の DB とは別の instance・鍵・backup の置き場所（業務の DB と一緒に巻き戻らない）
+        Object key = journal.resolve(Map.of("Fn::GetAtt", List.of("JournalKey", "Arn")));
+        assertThat(db).containsEntry("KmsKeyId", key).containsEntry("MasterUserSecret", Map.of("KmsKeyId", key));
+        assertThat(key).isNotEqualTo(business.get("KmsKeyId"));
+        assertThat(db.get("DBInstanceIdentifier")).isEqualTo("ses-prod-journal-db").isNotEqualTo(business.get("DBInstanceIdentifier"));
+        assertThat(journal.properties("BackupVault")).containsEntry("EncryptionKeyArn", key)
+                .doesNotContainEntry("BackupVaultName", data.properties("BackupVault").get("BackupVaultName"));
+        assertThat(asList(asMap(journal.properties("BackupPlan").get("BackupPlan")).get("BackupPlanRule"))).hasSize(1)
+                .allSatisfy(rule -> assertThat(asMap(rule)).containsEntry("Lifecycle", Map.of("DeleteAfterDays", 35)));
+        assertThat(asMap(journal.properties("BackupSelection").get("BackupSelection")).get("Resources"))
+                .isEqualTo(List.of("arn:aws:rds:ap-northeast-1:123456789012:db:ses-prod-journal-db"));
+        // master の secret は RDS が管理し、stack ごとに別
+        assertThat(String.valueOf(journal.exports().get("ses-prod-journal-DbMasterSecretArn"))).contains(":secret:rds!")
+                .isNotEqualTo(String.valueOf(data.exports().get("ses-prod-data-DbMasterSecretArn")));
+        // 入口は 30-app が足す物だけ。外へは出ない
+        assertThat(journal.properties("DbSecurityGroup")).doesNotContainKey("SecurityGroupIngress");
+        assertThat(journal.properties("DbErrorLogGroup")).containsEntry("LogGroupName", "/aws/rds/instance/ses-prod-journal-db/error");
+        assertThat(journal.exports()).containsEntry("ses-prod-journal-JournalId", "ses-prod-journal").containsEntry("ses-prod-journal-DbSchemaName", "privacy_journal");
     }
 
     @Test
@@ -254,10 +316,10 @@ class CloudFormationSecurityTest {
         assertThat(data.template().text()).contains("指定した時だけ信頼文書を書く担当者の端末だけ");
         // task role に他の権限は無い
         assertThat(data.template().properties("AppTaskRole")).doesNotContainKeys("Policies", "ManagedPolicyArns");
-        for (String id : data.template().ofType("AWS::IAM::Policy")) {
-            assertThat(id).isEqualTo("AppTaskRoleFilePolicy");
-        }
-        for (String id : List.of("UploadsAccessPoint", "PrivacyTrustAccessPoint", "PrivacyTrustWriterAccessPoint")) {
+        assertThat(data.template().ofType("AWS::IAM::Policy")).containsExactlyInAnyOrder("AppTaskRoleFilePolicy", "OpsTaskRoleFilePolicy");
+        assertThat(data.created("OpsTaskRoleFilePolicy")).isFalse();
+        for (String id : List.of("UploadsAccessPoint", "PrivacyTrustAccessPoint", "PrivacyTrustWriterAccessPoint", "IntegrationTrustAccessPoint",
+                "IntegrationTrustWriterAccessPoint")) {
             Map<String, Object> point = data.template().properties(id);
             assertThat(asMap(data.resolve(point.get("PosixUser")))).as(id).isEqualTo(Map.of("Uid", "10001", "Gid", "10001"));
             assertThat(asMap(asMap(data.resolve(point.get("RootDirectory"))).get("CreationInfo")))
@@ -268,6 +330,54 @@ class CloudFormationSecurityTest {
         String trustPath = rootPath(data, "PrivacyTrustAccessPoint");
         assertThat(uploadsPath + "/").doesNotStartWith(trustPath + "/");
         assertThat(trustPath + "/").doesNotStartWith(uploadsPath + "/");
+    }
+
+    /** 使う時だけの file の口: 外部システムの証明書（app は読むだけ）と、点検用の task（uploads だけを読み書き）。 */
+    @Test
+    void 追加の機能のfileの口はappが読むだけで点検用のtaskはuploadsだけに書ける() {
+        String writer = "arn:aws:iam::123456789012:role/partner-writer";
+        CfnStack data = CfnFixtures.data(Map.of("EnablePartnerIntegration", "true", "EnableOperationsTask", "true",
+                "IntegrationTrustWriterRoleArn", writer, "IntegrationTrustWriterSecurityGroupId", "sg-0123456789abcdef1"));
+        assertThat(data.ruleViolations()).isEmpty();
+        Object uploads = data.resolve(Map.of("Fn::GetAtt", List.of("UploadsAccessPoint", "Arn")));
+        Object trust = data.resolve(Map.of("Fn::GetAtt", List.of("PrivacyTrustAccessPoint", "Arn")));
+        Object partner = data.resolve(Map.of("Fn::GetAtt", List.of("IntegrationTrustAccessPoint", "Arn")));
+        Map<String, Map<String, Object>> app = statements(data.properties("AppTaskRoleFilePolicy").get("PolicyDocument"));
+        assertThat(condition(app.get("MountUploadsAndTrustDocuments"), "StringEquals"))
+                .isEqualTo(Map.of("elasticfilesystem:AccessPointArn", List.of(uploads, trust, partner)));
+        assertThat(condition(app.get("WriteUploads"), "StringEquals")).isEqualTo(Map.of("elasticfilesystem:AccessPointArn", uploads));
+        Map<String, Map<String, Object>> ops = statements(data.properties("OpsTaskRoleFilePolicy").get("PolicyDocument"));
+        assertThat(ops.keySet()).containsExactly("MountAndWriteUploads", "DenyOutsideUploads");
+        assertThat(asList(ops.get("MountAndWriteUploads").get("Action"))).containsExactly("elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite");
+        assertThat(condition(ops.get("MountAndWriteUploads"), "StringEquals")).isEqualTo(Map.of("elasticfilesystem:AccessPointArn", uploads));
+        assertThat(condition(ops.get("MountAndWriteUploads"), "Bool")).isEqualTo(Map.of("aws:SecureTransport", "true"));
+        assertThat(ops.get("DenyOutsideUploads")).containsEntry("Effect", "Deny");
+        assertThat(condition(ops.get("DenyOutsideUploads"), "StringNotEquals")).isEqualTo(Map.of("elasticfilesystem:AccessPointArn", uploads));
+        assertThat(data.properties("OpsTaskRole")).doesNotContainKeys("Policies", "ManagedPolicyArns");
+        Map<String, Map<String, Object>> fileSystem = statements(data.properties("FileSystem").get("FileSystemPolicy"));
+        assertThat(asMap(asMap(fileSystem.get("DenyOtherRoles").get("Condition")).get("ArnNotEquals"))).isEqualTo(Map.of("aws:PrincipalArn",
+                List.of(data.resolve(Map.of("Fn::GetAtt", List.of("AppTaskRole", "Arn"))), writer,
+                        data.resolve(Map.of("Fn::GetAtt", List.of("OpsTaskRole", "Arn"))))));
+        // 書く担当者の口は、証明書の directory と同じ所を指し、uploads・信頼文書の directory とは重ならない
+        assertThat(rootPath(data, "IntegrationTrustWriterAccessPoint")).isEqualTo(rootPath(data, "IntegrationTrustAccessPoint"));
+        for (String other : List.of("UploadsAccessPoint", "PrivacyTrustAccessPoint")) {
+            assertThat(rootPath(data, other) + "/").doesNotStartWith(rootPath(data, "IntegrationTrustAccessPoint") + "/");
+            assertThat(rootPath(data, "IntegrationTrustAccessPoint") + "/").doesNotStartWith(rootPath(data, other) + "/");
+        }
+        assertThat(data.properties("FileSystemFromIntegrationTrustWriter")).containsEntry("SourceSecurityGroupId", "sg-0123456789abcdef1")
+                .containsEntry("FromPort", 2049).containsEntry("ToPort", 2049);
+        // 口だけ（role だけ・security group だけ）の組は拒む
+        assertThat(CfnFixtures.data(Map.of("EnablePartnerIntegration", "true", "IntegrationTrustWriterRoleArn", writer)).ruleViolations()).isNotEmpty();
+        assertThat(CfnFixtures.data(Map.of("EnablePartnerIntegration", "true", "IntegrationTrustWriterSecurityGroupId", "sg-0123456789abcdef1"))
+                .ruleViolations()).isNotEmpty();
+        // 使わない時は 1 つも作らない
+        CfnStack plain = CfnFixtures.data(Map.of());
+        for (String id : List.of("OpsTaskRole", "OpsTaskRoleFilePolicy", "IntegrationTrustAccessPoint", "IntegrationTrustWriterAccessPoint",
+                "FileSystemFromIntegrationTrustWriter")) {
+            assertThat(plain.created(id)).as(id).isFalse();
+        }
+        assertThat(asMap(asMap(statements(plain.properties("FileSystem").get("FileSystemPolicy")).get("DenyOtherRoles").get("Condition"))
+                .get("ArnNotEquals"))).isEqualTo(Map.of("aws:PrincipalArn", List.of(plain.resolve(Map.of("Fn::GetAtt", List.of("AppTaskRole", "Arn"))))));
     }
 
     @Test
@@ -322,7 +432,7 @@ class CloudFormationSecurityTest {
         CfnStack app = CfnFixtures.app(with(steady(), "ClientCidr2", "203.0.113.20/32", "ClientCidr3", "203.0.113.30/32",
                 "MetricsScraperCidr", "198.51.100.8/32", "MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com",
                 "ClamavProxyServer", "proxy.example.com", "ClamavProxyPort", "3128"));
-        collectRules(data, app, actual);
+        collectRules(List.of(data, app), actual);
         assertThat(actual).containsExactlyInAnyOrder(
                 "AlbSecurityGroup <- 443 0.0.0.0/0", "AlbSecurityGroup <- 80 0.0.0.0/0", "AlbSecurityGroup <- 443 203.0.113.20/32",
                 "AlbSecurityGroup <- 80 203.0.113.20/32", "AlbSecurityGroup <- 443 203.0.113.30/32", "AlbSecurityGroup <- 80 203.0.113.30/32",
@@ -364,12 +474,18 @@ class CloudFormationSecurityTest {
                 {"MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com", "SmtpPort", "3128",
                         "ClamavProxyServer", "proxy.example.com", "ClamavProxyPort", "3128"},
                 {"MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com", "SmtpPort", "443",
-                        "ClamavProxyServer", "proxy.example.com", "ClamavProxyPort", "443"}};
+                        "ClamavProxyServer", "proxy.example.com", "ClamavProxyPort", "443"},
+                // 外部システムの範囲が、利用者・計測の範囲と同じ時（その範囲は既に 443 が開いている）
+                {"EnablePartnerInbound", "true", "PartnerCidr", "0.0.0.0/0"},
+                {"EnablePartnerInbound", "true", "PartnerCidr", "203.0.113.64/28", "PartnerCidr2", "198.51.100.8/32", "MetricsScraperCidr", "198.51.100.8/32"},
+                {"EnablePartnerInbound", "true", "PartnerCidr", "203.0.113.64/28", "PartnerCidr3", "203.0.113.40/32", "ClientCidr2", "203.0.113.40/32"},
+                // 点検用の task の mail の port が 443 の時
+                {"EnableOperationsTask", "true", "MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com", "SmtpPort", "443"}};
         List<String> duplicated = new ArrayList<>();
         for (String[] combination : combinations) {
             CfnStack app = CfnFixtures.app(with(steady(), combination));
             List<String> rules = new ArrayList<>();
-            collectRules(CfnFixtures.data(Map.of()), app, rules);
+            collectRules(List.of(CfnFixtures.dataFor(with(steady(), combination)), app), rules);
             if (app.ruleViolations().isEmpty() && new TreeSet<>(rules).size() != rules.size()) {
                 duplicated.add(String.join(" ", combination));
             }
@@ -382,18 +498,20 @@ class CloudFormationSecurityTest {
         assertThat(CfnFixtures.app(with(steady(), "ClientCidr", "203.0.113.40/32", "ClientCidr2", "203.0.113.40/32")).ruleViolations()).hasSize(1);
     }
 
-    private static void collectRules(CfnStack data, CfnStack app, List<String> actual) {
+    /** 作られる security group の規則（保全の記録の DB の security group は、名前の前に Journal を付ける）。 */
+    private static void collectRules(List<CfnStack> stacks, List<String> actual) {
         Map<Object, String> groups = new LinkedHashMap<>();
-        for (CfnStack stack : List.of(data, app)) {
-            stack.template().ofType("AWS::EC2::SecurityGroup").forEach(id -> groups.put(stack.resolve(Map.of("Ref", id)), id));
+        for (CfnStack stack : stacks) {
+            stack.template().ofType("AWS::EC2::SecurityGroup").stream().filter(stack::created)
+                    .forEach(id -> groups.put(stack.resolve(Map.of("Ref", id)), label(stack, id)));
         }
-        for (CfnStack stack : List.of(data, app)) {
-            for (String id : stack.template().ofType("AWS::EC2::SecurityGroup")) {
+        for (CfnStack stack : stacks) {
+            for (String id : stack.template().ofType("AWS::EC2::SecurityGroup").stream().filter(stack::created).toList()) {
                 Map<String, Object> group = stack.properties(id);
                 for (String direction : List.of("SecurityGroupIngress", "SecurityGroupEgress")) {
                     Object rules = group.get(direction);
                     if (rules != null) {
-                        asList(rules).forEach(rule -> rule(actual, id, direction, asMap(rule), groups));
+                        asList(rules).forEach(rule -> rule(actual, label(stack, id), direction, asMap(rule), groups));
                     }
                 }
                 assertThat(group).as("%s: 書かないと全て許す", id).containsKey("SecurityGroupEgress");
@@ -405,6 +523,45 @@ class CloudFormationSecurityTest {
                 }
             }
         }
+    }
+
+    private static String label(CfnStack stack, String id) {
+        return stack.template().name().equals("15-hold-journal") ? "Journal" + id : id;
+    }
+
+    /** 追加の機能と準備の作業の通信の許可。使わない時は 1 つも足さない。 */
+    @Test
+    void 追加の機能と準備の作業の通信の許可は許可表の物だけで使わない時は1つも足さない() {
+        Map<String, String> mail = with(steady(), "MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com");
+        Map<String, String> all = CfnFixtures.everything(mail);
+        CfnStack app = CfnFixtures.app(all);
+        assertThat(app.ruleViolations()).isEmpty();
+        List<String> actual = new ArrayList<>();
+        collectRules(List.of(CfnFixtures.dataFor(all), CfnFixtures.journal(Map.of()), app), actual);
+        List<String> plain = new ArrayList<>();
+        collectRules(List.of(CfnFixtures.data(Map.of()), CfnFixtures.app(mail)), plain);
+        plain.forEach(actual::remove);
+        assertThat(actual).containsExactlyInAnyOrder(
+                "AlbSecurityGroup <- 443 203.0.113.64/28", "AlbSecurityGroup <- 443 198.51.100.32/28",
+                "AppSecurityGroup -> 3306 JournalDbSecurityGroup",
+                // 保全の記録の DB: app と、その DB の移行用の task だけ（DB の管理者の task も同じ security group）
+                "JournalJobSecurityGroup -> 443 0.0.0.0/0", "JournalJobSecurityGroup -> 3306 JournalDbSecurityGroup",
+                "JournalDbSecurityGroup <- 3306 AppSecurityGroup", "JournalDbSecurityGroup <- 3306 JournalJobSecurityGroup",
+                "JournalDbSecurityGroup -> all 127.0.0.1/32");
+        // DB の管理者の task は、移行用の task と同じ security group（DB の 3306 と AWS の API の 443 だけ）
+        assertThat(String.valueOf(asMap(app.outputs().get("MigratorNetworkConfiguration")).get("Value")))
+                .contains(String.valueOf(app.resolve(Map.of("Fn::GetAtt", List.of("JobSecurityGroup", "GroupId")))));
+        // 点検用の task は、app と同じ subnet・security group（network の確認が、app と同じ経路で届くかを確かめる）。自分の security group も規則も持たない
+        assertThat(String.valueOf(asMap(app.outputs().get("OpsNetworkConfiguration")).get("Value")))
+                .isEqualTo("awsvpcConfiguration={subnets=[" + CfnFixtures.APP_A + "," + CfnFixtures.APP_B + "],securityGroups=["
+                        + app.resolve(Map.of("Fn::GetAtt", List.of("AppSecurityGroup", "GroupId"))) + "],assignPublicIp=DISABLED}");
+        assertThat(String.valueOf(app.properties("Service").get("NetworkConfiguration")))
+                .contains(String.valueOf(app.resolve(Map.of("Fn::GetAtt", List.of("AppSecurityGroup", "GroupId")))));
+        // 既定では、security group も規則も 1 つも増えない
+        CfnStack plainApp = CfnFixtures.app(steady());
+        assertThat(plainApp.template().resources().keySet().stream().filter(plainApp::created)
+                .filter(id -> plainApp.template().type(id).startsWith("AWS::EC2::SecurityGroup")).toList())
+                .containsExactlyInAnyOrder("AlbSecurityGroup", "AlbToApp", "AppSecurityGroup", "JobSecurityGroup", "DbFromApp", "DbFromJob", "FileSystemFromApp");
     }
 
     private static void rule(List<String> actual, String group, String direction, Map<String, Object> rule, Map<Object, String> groups) {
@@ -431,13 +588,16 @@ class CloudFormationSecurityTest {
             "10-data DataKey EnableIamPolicies", "10-data SecretsKey EnableIamPolicies",
             "30-app TopicKey EnableIamPolicies", "30-app TopicKey AllowNotifications", "30-app TopicKey AllowEventRules",
             // GetAuthorizationToken は repository を指定できない
-            "30-app AppExecutionRole RegistryLogin", "30-app MigratorExecutionRole RegistryLogin");
+            "30-app AppExecutionRole RegistryLogin", "30-app MigratorExecutionRole RegistryLogin", "30-app AdminExecutionRole RegistryLogin",
+            "30-app OpsExecutionRole RegistryLogin", "30-app JournalMigratorExecutionRole RegistryLogin", "30-app JournalAdminExecutionRole RegistryLogin",
+            "15-hold-journal JournalKey EnableIamPolicies");
 
     @Test
     void IAMのstarは許可表の所だけでservice全体の権限を渡さない() {
         Set<String> wildcard = new TreeSet<>();
+        Map<String, String> all = CfnFixtures.everything(steady());
         for (CfnStack stack : List.of(CfnFixtures.data(Map.of("TrustDocumentWriterRoleArn", "arn:aws:iam::123456789012:role/trust-writer")),
-                CfnFixtures.app(steady()), CfnFixtures.app(bootstrap()))) {
+                CfnFixtures.dataFor(all), CfnFixtures.journal(Map.of()), CfnFixtures.app(steady()), CfnFixtures.app(bootstrap()), CfnFixtures.app(all))) {
             for (String id : stack.template().resources().keySet()) {
                 if (!stack.created(id)) {
                     continue;
@@ -466,7 +626,7 @@ class CloudFormationSecurityTest {
         Map<String, Map<String, Object>> topicKey = statements(CfnFixtures.app(steady()).properties("TopicKey").get("KeyPolicy"));
         assertThat(condition(topicKey.get("AllowNotifications"), "StringEquals")).isEqualTo(Map.of("aws:SourceAccount", "123456789012"));
         assertThat(asMap(topicKey.get("AllowEventRules").get("Principal"))).isEqualTo(Map.of("Service", "events.amazonaws.com"));
-        // 管理 policy は AWS Backup の 2 つだけ
+        // 管理 policy は AWS Backup の物だけ（保全の記録の DB には、戻す権限を渡さない）
         List<String> managed = new ArrayList<>();
         for (CfnTemplate template : CloudFormationTemplateTest.templates()) {
             template.ofType("AWS::IAM::Role").forEach(id -> list(template.properties(id).get("ManagedPolicyArns"))
@@ -474,9 +634,10 @@ class CloudFormationSecurityTest {
         }
         assertThat(managed).containsExactly(
                 "BackupRole arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup",
-                "BackupRole arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores");
+                "BackupRole arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores",
+                "BackupRole arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup");
         // role を引き受けられるのは AWS の service だけで、他の account の task からは使えない
-        for (CfnStack stack : List.of(CfnFixtures.data(Map.of()), CfnFixtures.app(steady()))) {
+        for (CfnStack stack : List.of(CfnFixtures.dataFor(all), CfnFixtures.journal(Map.of()), CfnFixtures.app(all))) {
             for (String id : stack.template().ofType("AWS::IAM::Role")) {
                 Map<String, Object> trust = asMap(asList(asMap(stack.properties(id).get("AssumeRolePolicyDocument")).get("Statement")).get(0));
                 assertThat(asMap(trust.get("Principal")).get("Service")).as(id).isIn("ecs-tasks.amazonaws.com", "backup.amazonaws.com");
@@ -515,6 +676,65 @@ class CloudFormationSecurityTest {
                 .contains(secret + "smtp-Ab12Cd", secret + "freee-Ab12Cd", secret + "app/FREEE_TOKEN_ENCRYPTION_KEY-Ab12Cd").doesNotHaveDuplicates();
     }
 
+    /** 6 つの task は、それぞれ別の execution role で、自分の task definition が参照する secret だけを読む。master の secret は 2 つの Admin だけ。 */
+    @Test
+    void 準備と点検と保全の記録のtaskのroleはそれぞれのsecretだけを読みmasterはAdminだけが読める() {
+        Map<String, String> roles = new LinkedHashMap<>();
+        roles.put("AppExecutionRole", "AppTaskDefinition");
+        roles.put("MigratorExecutionRole", "MigratorTaskDefinition");
+        roles.put("AdminExecutionRole", "MigratorAdminTaskDefinition");
+        roles.put("OpsExecutionRole", "MigratorOpsTaskDefinition");
+        roles.put("JournalMigratorExecutionRole", "JournalMigratorTaskDefinition");
+        roles.put("JournalAdminExecutionRole", "JournalAdminTaskDefinition");
+        String businessMaster = String.valueOf(CfnFixtures.data(Map.of()).exports().get("ses-prod-data-DbMasterSecretArn"));
+        String journalMaster = String.valueOf(CfnFixtures.journal(Map.of()).exports().get("ses-prod-journal-DbMasterSecretArn"));
+        for (String rotate : List.of("none", "app", "migrator")) {
+            Map<String, String> parameters = with(CfnFixtures.everything(steady()), "DatabaseAdminRotate", rotate);
+            CfnStack stack = CfnFixtures.app(parameters);
+            assertThat(stack.ruleViolations()).isEmpty();
+            Set<String> executionRoles = new TreeSet<>();
+            roles.forEach((role, taskDefinition) -> {
+                JsonNode definition = EcsTaskDefinitionJson.render(stack.properties(taskDefinition));
+                assertThat(definition.path("executionRoleArn").asText()).as(taskDefinition)
+                        .isEqualTo(stack.resolve(Map.of("Fn::GetAtt", List.of(role, "Arn"))));
+                executionRoles.add(definition.path("executionRoleArn").asText());
+                Set<String> referenced = new TreeSet<>();
+                definition.path("containerDefinitions").get(0).path("secrets").forEach(entry -> {
+                    String reference = entry.path("valueFrom").asText();
+                    // 版の ID を指さない。版の label は、替える方の password の AWSPENDING だけ
+                    boolean pending = role.equals("AdminExecutionRole") && (rotate.equals("app") && entry.path("name").asText().equals("APP_DB_PASSWORD")
+                            || rotate.equals("migrator") && entry.path("name").asText().equals("MIGRATOR_DB_PASSWORD"));
+                    assertThat(reference).as("%s %s", taskDefinition, entry.path("name").asText()).endsWith(pending ? ":password:AWSPENDING:" : "::");
+                    referenced.add(reference.replaceFirst(":[^:]+:[^:]*:$", ""));
+                });
+                assertThat(new TreeSet<>(resources(stack, role, "ReadSecrets"))).as(role).isEqualTo(referenced);
+                assertThat(referenced.contains(businessMaster)).as("%s が業務の DB の master を読む", role).isEqualTo(role.equals("AdminExecutionRole"));
+                assertThat(referenced.contains(journalMaster)).as("%s が保全の記録の DB の master を読む", role).isEqualTo(role.equals("JournalAdminExecutionRole"));
+                assertThat(referenced.stream().filter(arn -> arn.contains(":secret:rds!")).count()).as(role)
+                        .isEqualTo(role.endsWith("AdminExecutionRole") ? 1 : 0);
+                assertThat(resources(stack, role, "PullImages")).as(role).hasSize(role.equals("AppExecutionRole") ? 2 : 1);
+                assertThat(resources(stack, role, "WriteLog")).as(role).containsExactly("arn:aws:logs:ap-northeast-1:123456789012:log-group:"
+                        + Map.of("AppExecutionRole", "/ecs/ses-prod-data/app", "JournalMigratorExecutionRole", "/ecs/ses-prod-journal/migrator",
+                        "JournalAdminExecutionRole", "/ecs/ses-prod-journal/migrator").getOrDefault(role, "/ecs/ses-prod-data/migrator") + ":*");
+            });
+            assertThat(executionRoles).hasSize(6);
+        }
+        // 点検用の task だけが task role（10-data の点検用の role）を持つ
+        Map<String, String> all = CfnFixtures.everything(steady());
+        CfnStack stack = CfnFixtures.app(all);
+        assertThat(EcsTaskDefinitionJson.render(stack.properties("MigratorOpsTaskDefinition")).path("taskRoleArn").asText())
+                .isEqualTo(CfnFixtures.dataFor(all).resolve(Map.of("Fn::GetAtt", List.of("OpsTaskRole", "Arn"))));
+        for (String taskDefinition : List.of("MigratorAdminTaskDefinition", "JournalMigratorTaskDefinition", "JournalAdminTaskDefinition")) {
+            assertThat(stack.properties(taskDefinition)).as(taskDefinition).doesNotContainKey("TaskRoleArn");
+        }
+        // 既定では、どの role・task definition も増えない
+        CfnStack plain = CfnFixtures.app(steady());
+        roles.keySet().stream().filter(role -> !role.equals("AppExecutionRole") && !role.equals("MigratorExecutionRole"))
+                .forEach(role -> assertThat(plain.created(role)).as(role).isFalse());
+        roles.values().stream().filter(td -> !td.equals("AppTaskDefinition") && !td.equals("MigratorTaskDefinition"))
+                .forEach(td -> assertThat(plain.created(td)).as(td).isFalse());
+    }
+
     // ---- 入口・app
 
     @Test
@@ -549,6 +769,14 @@ class CloudFormationSecurityTest {
                     ? List.of("DenyExternalApiRule", "MetricsRule", "DenyActuatorRule", "ForwardRule")
                     : List.of("DenyExternalApiRule", "DenyActuatorRule", "ForwardRule"));
         }
+        // 外部システムを使う時は、決めた送信元の /external-api/ の下だけを先に渡し、他の送信元の /external-api は今までどおり遮断する
+        CfnStack partner = CfnFixtures.app(with(steady(), CfnFixtures.PARTNER_INBOUND));
+        assertThat(partner.template().ofType("AWS::ElasticLoadBalancingV2::ListenerRule").stream().filter(partner::created)
+                .sorted(java.util.Comparator.comparing(id -> (Integer) partner.properties(id).get("Priority"))).toList())
+                .containsExactly("PartnerRule", "DenyExternalApiRule", "DenyActuatorRule", "ForwardRule");
+        assertThat(String.valueOf(partner.properties("PartnerRule").get("Conditions"))).contains("host-header").contains("ses.example.com")
+                .contains("/external-api/*").contains("source-ip").contains("203.0.113.64/28").contains("198.51.100.32/28");
+        assertThat(stack.created("PartnerRule")).isFalse();
         assertThat(String.valueOf(CfnFixtures.app(with(steady(), "MetricsScraperCidr", "198.51.100.8/32")).properties("MetricsRule").get("Conditions")))
                 .contains("/actuator/prometheus").contains("source-ip").contains("198.51.100.8/32");
         Map<String, Object> target = stack.properties("TargetGroup");
@@ -588,9 +816,36 @@ class CloudFormationSecurityTest {
         String scraper = String.valueOf(CfnFixtures.app(with(steady(), "MetricsScraperCidr", "198.51.100.8/32")).properties("WebAcl"));
         assertThat(scraper).contains("NotStatement").contains("EXACTLY").contains("SearchString=/actuator/prometheus").contains("IPSetReferenceStatement");
         assertThat(String.valueOf(CfnFixtures.app(steady()).properties("WebAcl"))).doesNotContain("NotStatement").doesNotContain("prometheus");
+        // 外部システムを使う時も、/external-api の下を通すのは決めた送信元だけ（書かれたままの path と、書き方を揃えた path の両方で確かめる）
+        CfnStack partner = CfnFixtures.app(with(steady(), CfnFixtures.PARTNER_INBOUND));
+        String external = String.valueOf(asList(partner.properties("WebAcl").get("Rules")).get(0));
+        assertThat(external).contains("Name=deny-external-api").contains("Block").contains("AndStatement").contains("OrStatement").contains("NotStatement")
+                .contains("PositionalConstraint=STARTS_WITH").contains("SearchString=/external-api/").contains("IPSetReferenceStatement")
+                .contains("Type=NORMALIZE_PATH").contains("Type=LOWERCASE");
+        // 遮断: 書き方を揃えた path（小文字にもする）か、書かれたままの path が /external-api を含む。通す: 決めた送信元で、両方の path が /external-api/ で始まる
+        List<Object> both = asList(asMap(asMap(asMap(asList(partner.properties("WebAcl").get("Rules")).get(0)).get("Statement")).get("AndStatement")).get("Statements"));
+        List<Object> denied = asList(asMap(asMap(both.get(0)).get("OrStatement")).get("Statements"));
+        List<Object> allowed = asList(asMap(asMap(asMap(asMap(both.get(1)).get("NotStatement")).get("Statement")).get("AndStatement")).get("Statements"));
+        assertThat(denied).extracting(each -> byteMatch(each, "CONTAINS", "/external-api")).containsExactly("URL_DECODE NORMALIZE_PATH LOWERCASE", "NONE");
+        assertThat(allowed.get(0)).isEqualTo(Map.of("IPSetReferenceStatement", Map.of("Arn", partner.resolve(Map.of("Fn::GetAtt", List.of("PartnerIpSet", "Arn"))))));
+        assertThat(allowed.subList(1, allowed.size())).extracting(each -> byteMatch(each, "STARTS_WITH", "/external-api/"))
+                .containsExactly("NONE", "URL_DECODE NORMALIZE_PATH");
+        assertThat(partner.properties("PartnerIpSet")).containsEntry("Addresses", List.of("203.0.113.64/28", "198.51.100.32/28"));
+        assertThat(CfnFixtures.app(steady()).created("PartnerIpSet")).isFalse();
+        assertThat(String.valueOf(asList(CfnFixtures.app(steady()).properties("WebAcl").get("Rules")).get(0))).doesNotContain("IPSetReferenceStatement");
         Map<String, Object> logging = CfnFixtures.app(steady()).properties("WebAclLogging");
         assertThat(String.valueOf(logging.get("LogDestinationConfigs"))).contains("log-group:aws-waf-logs-ses-prod-data");
         assertThat(String.valueOf(logging.get("RedactedFields"))).contains("authorization").contains("cookie").contains("QueryString");
+    }
+
+    /** path の照合（決めた位置と文字列）の、文字の変換の種類を順に並べた物。 */
+    private static String byteMatch(Object statement, String position, String search) {
+        Map<String, Object> match = asMap(asMap(statement).get("ByteMatchStatement"));
+        assertThat(match).containsEntry("PositionalConstraint", position).containsEntry("SearchString", search)
+                .containsEntry("FieldToMatch", Map.of("UriPath", Map.of()));
+        List<String> types = new ArrayList<>();
+        asList(match.get("TextTransformations")).forEach(each -> types.add(String.valueOf(asMap(each).get("Type"))));
+        return String.join(" ", types);
     }
 
     /** 同じ data に 2 つ目の 30-app を作ると、出力（Export）の名前が重なって作成の時に止まる。接続先の data は必ず人が書く。 */
@@ -630,10 +885,27 @@ class CloudFormationSecurityTest {
             }
         }
         assertThat(late).as("鍵より先に作られ得る物").isEmpty();
+        // 保全の記録の DB に届く・その secret を読む、使う時だけの物は、その DB の鍵の後に作る（2 つの app が 1 つの記録を使わない）
+        Map<String, Object> journalLock = template.resource("HoldJournalLockParameter");
+        assertThat(journalLock).containsEntry("Condition", "UseHoldJournal");
+        assertThat(asMap(journalLock.get("Properties"))).containsEntry("Name", Map.of("Fn::Sub", "/${HoldJournalStackName}/hold-journal-user"))
+                .containsEntry("Value", Map.of("Ref", "AWS::StackName"));
+        List<String> journal = new ArrayList<>();
+        for (String id : template.resources().keySet()) {
+            Object condition = template.resource(id).get("Condition");
+            if (("UseHoldJournal".equals(condition) || "UseJournalAdminTask".equals(condition)) && opening.contains(template.type(id))) {
+                assertThat(list(template.resource(id).get("DependsOn"))).as(id).contains("AppStackLockParameter", "HoldJournalLockParameter");
+                journal.add(id);
+            }
+        }
+        assertThat(journal).contains("JournalFromApp", "JournalFromJob", "JournalMigratorExecutionRole", "JournalAdminExecutionRole",
+                "JournalMigratorTaskDefinition", "JournalAdminTaskDefinition");
+        assertThat(CfnFixtures.app(with(steady(), CfnFixtures.HOLD_JOURNAL)).properties("HoldJournalLockParameter"))
+                .containsEntry("Name", "/ses-prod-journal/hold-journal-user").containsEntry("Value", "ses-prod-app");
         // 同じ data を指す 2 つの 30-app は、stack の名前が違っても鍵の名前が同じになる。別の data なら違う
         CfnStack first = CfnFixtures.app(steady());
         assertThat(first.properties("AppStackLockParameter")).containsEntry("Name", "/ses-prod-data/app-stack").containsEntry("Value", "ses-prod-app");
-        CfnStack second = new CfnStack(template, "another-app", steady(), CfnFixtures.imports());
+        CfnStack second = new CfnStack(template, "another-app", steady(), CfnFixtures.imports(steady()));
         assertThat(second.properties("AppStackLockParameter").get("Name")).isEqualTo(first.properties("AppStackLockParameter").get("Name"));
         // 鍵の名前の 1 つ目の区切りは aws・ssm で始められない（AWS の決まり）。10-data の名前で先に拒む
         for (String name : List.of("aws-prod-data", "AWSdata", "ssm-data", "Ssm1")) {
@@ -694,6 +966,16 @@ class CloudFormationSecurityTest {
         threeSteps(running, "BreakGlassUsernames", "other1,other2");
         threeSteps(running, "OidcAcceptedMfaAmr", "hwk");
         threeSteps(running, "AlbSubnetCidrs", "10.80.0.0/24,10.80.2.0/24");
+        // 追加の機能を使い始める・範囲や送信先を変える（10-data の側を先に有効にしておく）
+        threeSteps(running, CfnFixtures.DATA_IMPORT);
+        threeSteps(running, CfnFixtures.PARTNER_INBOUND);
+        threeSteps(running, CfnFixtures.PARTNER_OUTBOUND);
+        threeSteps(running, CfnFixtures.HOLD_JOURNAL);
+        Map<String, String> partner = with(with(running, CfnFixtures.PARTNER_INBOUND), CfnFixtures.PARTNER_OUTBOUND);
+        threeSteps(partner, "PartnerCidr3", "192.0.2.0/24");
+        threeSteps(partner, "PartnerInboundProviders", "partner-c");
+        threeSteps(partner, "PartnerDestinations", "api.partner.example.com:443");
+        threeSteps(partner, "PartnerTruststoreFile", "/app/integration-trust/partners-2027.p12");
         Map<String, String> bootstrapping = with(bootstrap(), "DesiredCount", "1");
         threeSteps(bootstrapping, "BootstrapExpiresAt", "2030-01-01T00:00:00+09:00");
         // 初回の準備の終わり（Bootstrap から Steady）も同じ。期限の過ぎた Bootstrap の app は起動を拒むため、戻る先が 1 であってはならない
@@ -707,7 +989,10 @@ class CloudFormationSecurityTest {
         for (String[] change : new String[][]{{"ClientCidr", "203.0.113.0/24"}, {"ClientCidr2", "203.0.113.0/24"}, {"ForwardedHeaderRuleAction", "BLOCK"},
                 {"RateLimitPerFiveMinutes", "30000"}, {"AlarmEmail", "ops@example.com"}, {"IncludeInitialAdminPassword", "false"},
                 {"DbConnectionsAlarm", "80"}, {"DbFreeStorageAlarmGiB", "30"}, {"MetricsScraperCidr", "198.51.100.8/32"},
-                {"CertificateArn", "arn:aws:acm:ap-northeast-1:123456789012:certificate/11111111-0000-0000-0000-000000000000"}}) {
+                {"CertificateArn", "arn:aws:acm:ap-northeast-1:123456789012:certificate/11111111-0000-0000-0000-000000000000"},
+                // 準備と点検の task は、使う間だけ作り、終わったら外す（app は止めない）
+                {"EnableDatabaseAdminTask", "true"}, {"EnableDatabaseAdminTask", "true", "DatabaseAdminRotate", "app"},
+                {"EnableDatabaseAdminTask", "true", "DatabaseAdminRotate", "migrator"}, {"EnableOperationsTask", "true"}}) {
             assertThat(differences(running, with(running, change))).as(String.join("=", change)).isNotEmpty()
                     .noneMatch(name -> name.startsWith("AppTaskDefinition.") || name.startsWith("Service."));
         }
@@ -822,7 +1107,7 @@ class CloudFormationSecurityTest {
         Map<String, Integer> thresholds = new LinkedHashMap<>();
         for (String id : stack.template().ofType("AWS::Logs::MetricFilter")) {
             Object metric = asMap(asList(stack.properties(id).get("MetricTransformations")).get(0)).get("MetricName");
-            List<Object> alarms = stack.template().ofType("AWS::CloudWatch::Alarm").stream().map(stack::properties)
+            List<Object> alarms = stack.template().ofType("AWS::CloudWatch::Alarm").stream().filter(stack::created).map(stack::properties)
                     .filter(alarm -> metric.equals(alarm.get("MetricName"))).map(alarm -> alarm.get("Threshold")).toList();
             assertThat(alarms).as(id).hasSize(1);
             Matcher word = Pattern.compile("\"errorCode=([A-Z_]+)\"").matcher(String.valueOf(stack.properties(id).get("FilterPattern")));
@@ -841,8 +1126,10 @@ class CloudFormationSecurityTest {
 
     @Test
     void 警報は全て通知先を持ち止めている間は鳴らさない() {
-        CfnStack running = CfnFixtures.app(with(steady(), "DesiredCount", "1"));
-        CfnStack stopped = CfnFixtures.app(steady());
+        // 全ての警報（使う時だけの物を含む）を作る組で確かめる
+        Map<String, String> all = CfnFixtures.everything(steady());
+        CfnStack running = CfnFixtures.app(with(all, "DesiredCount", "1"));
+        CfnStack stopped = CfnFixtures.app(all);
         Set<String> whileRunning = Set.of("AlbErrorAlarm", "AppErrorAlarm", "UnhealthyAlarm", "NoHealthyAlarm", "NoTaskAlarm", "AppMemoryAlarm");
         Set<String> numbers = new TreeSet<>();
         for (String id : running.template().ofType("AWS::CloudWatch::Alarm")) {
@@ -854,7 +1141,7 @@ class CloudFormationSecurityTest {
             assertThat(numbers.add(number)).as(number).isTrue();
             assertThat(alarm.getOrDefault("ActionsEnabled", true)).as(id).isEqualTo(true);
             // 総スイッチを自分で閉じている間は、そのことを知らせる警報だけを止める（自動の閉鎖の警報は止めない）
-            assertThat(CfnFixtures.app(with(steady(), "DesiredCount", "1", "FeatureEnablementAllowed", "false")).properties(id)
+            assertThat(CfnFixtures.app(with(all, "DesiredCount", "1", "FeatureEnablementAllowed", "false")).properties(id)
                     .getOrDefault("ActionsEnabled", true)).as(id).isEqualTo(!id.equals("FeatureMasterAlarm"));
             assertThat(stopped.properties(id).getOrDefault("ActionsEnabled", true)).as(id).isEqualTo(!whileRunning.contains(id));
         }
@@ -865,7 +1152,7 @@ class CloudFormationSecurityTest {
             assertThat(String.valueOf(running.properties(id).get("Targets"))).contains("ses-prod-app-alarms");
         }
         List<String> expected = new ArrayList<>();
-        for (int i = 1; i <= 31; i++) {
+        for (int i = 1; i <= 32; i++) {
             expected.add(String.format("A%02d", i));
         }
         assertThat(numbers).containsExactlyElementsOf(expected);
@@ -890,6 +1177,11 @@ class CloudFormationSecurityTest {
             assertThat(stopped.properties(id)).as(id).containsEntry("TreatMissingData", "notBreaching");
         }
         assertThat(running.properties("BackupMissingAlarm")).containsEntry("TreatMissingData", "breaching");
+        // 使う時だけの警報は、使わない時は作らない
+        assertThat(CfnFixtures.app(steady()).created("JournalFreeStorageAlarm")).isFalse();
+        // DB の event は、業務の DB と、使う時は保全の記録の DB の両方
+        assertThat(running.properties("DbEvents").get("SourceIds")).isEqualTo(List.of("ses-prod-data-db", "ses-prod-journal-db"));
+        assertThat(CfnFixtures.app(steady()).properties("DbEvents").get("SourceIds")).isEqualTo(List.of("ses-prod-data-db"));
         // mail を書いた時だけ購読を作る
         assertThat(running.created("AlarmSubscription")).isFalse();
         assertThat(CfnFixtures.app(with(steady(), "AlarmEmail", "ops@example.com")).properties("AlarmSubscription"))

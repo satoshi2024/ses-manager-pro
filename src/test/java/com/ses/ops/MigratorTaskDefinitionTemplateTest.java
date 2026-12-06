@@ -70,6 +70,49 @@ class MigratorTaskDefinitionTemplateTest {
         }
     }
 
+    /** master の secret を渡すのは、利用者を作る task definition だけ。EFS と task role を持つのは、保存先の task definition だけ。 */
+    @Test
+    void masterの秘密とEFSは専用の雛形だけが持つ() throws IOException {
+        JsonNode admin = JSON.readTree(Path.of("infra", "ecs", "task-definition.migrator-admin.json").toFile());
+        JsonNode ops = JSON.readTree(Path.of("infra", "ecs", "task-definition.migrator-ops.json").toFile());
+        JsonNode migrator = JSON.readTree(TEMPLATE.toFile());
+        JsonNode app = JSON.readTree(APP_TEMPLATE.toFile());
+
+        assertThat(fields(admin.path("containerDefinitions").get(0).path("secrets"), "name"))
+                .containsExactlyInAnyOrder("DB_MASTER_USERNAME", "DB_MASTER_PASSWORD", "MIGRATOR_DB_PASSWORD", "APP_DB_PASSWORD");
+        assertThat(fields(ops.path("containerDefinitions").get(0).path("secrets"), "name")).containsExactlyInAnyOrder("APP_DB_USERNAME", "APP_DB_PASSWORD");
+        List<String> roles = new ArrayList<>();
+        for (JsonNode task : List.of(admin, ops, migrator, app)) {
+            roles.add(task.path("executionRoleArn").asText());
+            JsonNode container = task.path("containerDefinitions").get(0);
+            boolean master = fields(container.path("secrets"), "valueFrom").stream().anyMatch(arn -> arn.contains("secret:rds!"));
+            assertThat(master).as(task.path("family").asText()).isEqualTo(task == admin);
+            if (task != app) {
+                assertThat(container.path("name").asText()).isEqualTo("ses-migrator");
+                assertThat(names(container.path("command"))).containsExactly("help");
+                assertThat(container.path("readonlyRootFilesystem").asBoolean()).isTrue();
+                assertThat(task.has("taskRoleArn")).as("EFS の IAM の認可のためだけ").isEqualTo(task == ops);
+                boolean efs = task.path("volumes").findValues("efsVolumeConfiguration").size() == 1;
+                assertThat(efs).isEqualTo(task == ops);
+            }
+        }
+        assertThat(new TreeSet<>(roles)).as("executionRole は全て別").hasSize(4);
+        // app の secret と同じ物を読む（別の値を作らない）
+        String appSecrets = app.path("containerDefinitions").get(0).path("secrets").toString();
+        for (JsonNode secret : ops.path("containerDefinitions").get(0).path("secrets")) {
+            assertThat(appSecrets).contains("\"" + secret.path("valueFrom").asText() + "\"");
+        }
+        assertThat(ops.path("containerDefinitions").get(0).path("mountPoints").get(1).path("containerPath").asText()).isEqualTo("/app/uploads");
+    }
+
+    @Test
+    void CIは3つの雛形を検査する() throws IOException {
+        String workflow = Files.readString(Path.of(".github", "workflows", "ci.yml"), StandardCharsets.UTF_8);
+        assertThat(workflow).contains("validate-migrator-task-definition.ps1 -Mode Template\n")
+                .contains("validate-migrator-task-definition.ps1 -Mode Template -Purpose Admin\n")
+                .contains("validate-migrator-task-definition.ps1 -Mode Template -Purpose Ops\n");
+    }
+
     @Test
     void 命令の例は実際の命令と同じ語で始まる() throws IOException {
         JsonNode examples = JSON.readTree(TEMPLATE.toFile()).path("_commandExamples");
@@ -78,6 +121,14 @@ class MigratorTaskDefinitionTemplateTest {
         for (JsonNode example : examples) {
             assertThat(String.join(" ", names(example))).matches("(migrate|verify|journal migrate|journal verify) --mode=(fresh|upgrade).*")
                     .contains(" --expect-host=").contains(" --expect-schema=");
+        }
+        for (String file : List.of("admin", "ops")) {
+            JsonNode others = JSON.readTree(Path.of("infra", "ecs", "task-definition.migrator-" + file + ".json").toFile()).path("_commandExamples");
+            assertThat(others).isNotEmpty();
+            for (JsonNode example : others) {
+                assertThat(String.join(" ", names(example))).matches(file.equals("admin") ? "(db|journal) accounts (create|check) --expect-host=.*"
+                        : "(uploads (init|status|verify) --uploads-root=|net preflight --expect-host=).*");
+            }
         }
     }
 

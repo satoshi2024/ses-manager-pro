@@ -19,3 +19,5 @@ ops/backup/tests/fixtures/bin/* text eol=lf
 Dockerfile text eol=lf
 # ClamAV の派生 image の設定（Windows の checkout で build しても CRLF にしない）
 infra/ecs/clamav/*.conf text eol=lf
+# RDS の証明書の束は byte を変えない（SHA-256 を試験と image の build が確かめる）
+infra/rds-ca/global-bundle.pem -text

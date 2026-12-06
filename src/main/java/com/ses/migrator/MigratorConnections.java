@@ -33,7 +33,16 @@ final class MigratorConnections {
         return open(target, user, password, false);
     }
 
+    /** RDS の master の接続（schema を選ばない）。利用者と schema を作る命令と、その確認だけが使う。 */
+    static Connection openServer(JdbcTarget target, String user, String password, boolean readOnly) throws MigratorException {
+        return open(target.serverUrl(), user, password, readOnly);
+    }
+
     private static Connection open(JdbcTarget target, String user, String password, boolean readOnly) throws MigratorException {
+        return open(target.url(), user, password, readOnly);
+    }
+
+    private static Connection open(String url, String user, String password, boolean readOnly) throws MigratorException {
         Properties properties = new Properties();
         properties.setProperty("user", user);
         properties.setProperty("password", password);
@@ -41,7 +50,7 @@ final class MigratorConnections {
         Connection connection = null;
         try {
             Class.forName(DRIVER);
-            connection = DriverManager.getConnection(target.url(), properties);
+            connection = DriverManager.getConnection(url, properties);
             if (readOnly) {
                 connection.setReadOnly(true);
             } else {

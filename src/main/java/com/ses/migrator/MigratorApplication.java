@@ -40,7 +40,9 @@ final class MigratorApplication {
 
     /** 納品する命令の一覧（後の版はここへ足す）。 */
     static List<MigratorCommand> commands() {
-        return Stream.concat(Stream.of(new MigrateCommand(), new VerifyCommand()), JournalCommands.all().stream()).toList();
+        return Stream.of(List.of(new MigrateCommand(), new VerifyCommand()), JournalCommands.all(), AccountCommands.all(),
+                        UploadsCommands.all(), List.<MigratorCommand>of(new NetPreflight()))
+                .flatMap(List::stream).toList();
     }
 
     /** 実行し、証拠の1行を最後に出して、終了 code を返す（{@link MigratorShutdown#finish} は呼び出し側が必ず呼ぶ）。 */

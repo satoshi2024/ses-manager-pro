@@ -1,6 +1,9 @@
 #Requires -Version 5.1
 # Runs the task definition validators on the task definitions that CloudFormationTaskDefinitionTest renders from
-# infra/aws/cloudformation/30-app.yaml (no AWS API calls). Render them first:
+# infra/aws/cloudformation/30-app.yaml (no AWS API calls). The app goes to validate-task-definition.ps1. Every task of the migrator image
+# goes to validate-migrator-task-definition.ps1 with its purpose (kind migrator = Application, journal = Journal, admin = Admin,
+# journal-admin = JournalAdmin, ops = Ops) and the execution roles that it must not use (the app, the migrator and the Admin task, from
+# index.json). Render them first:
 #   mvn -B test "-Dtest=CloudFormationTaskDefinitionTest"
 # It writes target/cloudformation-rendered/index.json and one JSON per parameter set (CI passes them from the fast-test job). The
 # first-start definitions carry a deadline 20 hours ahead of the test run, so validate them before that.
@@ -28,6 +31,7 @@ if ($listed.Count -eq 0 -or $listed.Count -ne $present.Count -or ($listed -join 
   Write-Host "FAIL index.json lists $($listed.Count) definitions [$($listed -join ', ')], the directory has $($present.Count) [$($present -join ', ')]"
   exit 1
 }
+$purposes = @{ 'migrator' = 'Application'; 'journal' = 'Journal'; 'admin' = 'Admin'; 'journal-admin' = 'JournalAdmin'; 'ops' = 'Ops' }
 $failed = 0
 $passed = 0
 foreach ($entry in @($index)) {
@@ -37,9 +41,12 @@ foreach ($entry in @($index)) {
   if ($entry.kind -eq 'app') {
     $arguments += @('-File', $appValidator, '-Mode', 'Actual', '-Phase', $entry.phase, '-Scheduler', $entry.scheduler,
       '-TaskDefinitionPath', $file, '-EvidenceRoot', (Join-Path $evidence $entry.file), '-SkipInlineNegativeSelfTest')
-  } elseif ($entry.kind -eq 'migrator') {
-    $arguments += @('-File', $migratorValidator, '-Mode', 'Actual', '-TaskDefinitionPath', $file,
-      '-AppExecutionRoleArn', $entry.appExecutionRoleArn)
+  } elseif ($purposes.Keys -ccontains [string]$entry.kind) {
+    $arguments += @('-File', $migratorValidator, '-Mode', 'Actual', '-Purpose', $purposes[[string]$entry.kind], '-TaskDefinitionPath', $file,
+      '-AppExecutionRoleArn', [string]$entry.appExecutionRoleArn)
+    # A role that the entry does not give is not passed: the validator then refuses the purpose that needs it.
+    if ([string]$entry.migratorExecutionRoleArn) { $arguments += @('-MigratorExecutionRoleArn', [string]$entry.migratorExecutionRoleArn) }
+    if ([string]$entry.adminExecutionRoleArn) { $arguments += @('-AdminExecutionRoleArn', [string]$entry.adminExecutionRoleArn) }
   } else {
     Write-Host "FAIL $($entry.file): unknown kind $($entry.kind)"
     $failed++

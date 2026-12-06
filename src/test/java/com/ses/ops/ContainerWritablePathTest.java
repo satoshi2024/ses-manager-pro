@@ -68,12 +68,13 @@ class ContainerWritablePathTest {
     }
 
     @Test
-    void Dockerfileの段はmigratorとappだけで既定のtargetはappである() throws IOException {
+    void Dockerfileの段は証明書とmigratorとappだけで既定のtargetはappである() throws IOException {
         List<String> all = instructions(Files.readString(APP_DOCKERFILE, StandardCharsets.UTF_8));
 
         assertThat(all.stream().filter(line -> line.startsWith("FROM "))).as("最後の段が既定の target")
-                .containsExactly("FROM ${JRE_BASE} AS migrator", "FROM ${JRE_BASE} AS app");
-        assertThat(all).as("段の間で file を渡さない").noneMatch(line -> line.contains("--from="));
+                .containsExactly("FROM ${JRE_BASE} AS rds-ca", "FROM ${JRE_BASE} AS migrator", "FROM ${JRE_BASE} AS app");
+        assertThat(all.stream().filter(line -> line.contains("--from=")).distinct()).as("app と migrator の間で file を渡さない（証明書だけ）")
+                .containsExactly("COPY --from=rds-ca /work/rds-ca.p12 /app/rds-ca/rds-ca.p12");
     }
 
     // ---- ClamAV の派生 image
