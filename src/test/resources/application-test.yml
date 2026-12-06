@@ -116,6 +116,9 @@ spring:
         #       trigger・表の作り直しを含むため、重ねた結果の H2 変種を使う（trigger は作らない。IF NOT EXISTS・NOT EXISTS で
         #       context ごとの再実行に備える。V202 の変種より後）
         - classpath:sql/schema-feature-enablement-h2.sql
+        # V210: 企業の管理者の画面（休日の設定等）の menu・role・権限。V210 は列の追加を含むため H2 変種を使う
+        #       （列は schema-attendance-h2.sql・engineer-schema-h2.sql の表の定義に含める。V203 の変種より後）
+        - classpath:sql/schema-enterprise-admin-h2.sql
       data-locations:
         - classpath:sql/dummy.sql
 

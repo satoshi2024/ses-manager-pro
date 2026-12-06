@@ -64,6 +64,9 @@ public final class ActionPermissionResolver {
             Map.entry("accounting", "accounting"),
             Map.entry("engineers", "engineer"),
             Map.entry("files", "file"),
+            // 隔離中のファイル（V210）。管理者専用で、非管理者の group へ file-quarantine.* を seed しない（group の無い利用者は
+            // AuthorizationServiceImpl.isAdminOnlyAction の接頭辞で拒否する）。menu の seed と対にする。
+            Map.entry("file-quarantine", "file-quarantine"),
             Map.entry("identity-providers", "identity-provider"),
             // NF-05 B2 inbound DLQ admin API。未登録だと/api/integration-hub/**が
             // 管理者bypassより前に403になる（CRM-R2-P1-01 / R-NF05 P1-001と同型）。
@@ -110,6 +113,9 @@ public final class ActionPermissionResolver {
             Map.entry("system-configs", "system-config"),
             Map.entry("users", "user"),
             Map.entry("work-records", "work-record"),
+            // 休日の設定（V210）。m_menu・HR の work-calendar.* の seed と対にする（未登録だと管理者を含む全roleで403になる）。
+            // 参照は管理者と HR、登録・変更は管理者だけ（AuthorizationServiceImpl.isAdminOnlyAction）。
+            Map.entry("work-calendars", "work-calendar"),
             Map.entry("search", "search"),
             Map.entry("tasks", "task"),
             Map.entry("saved-views", "saved-view"),
@@ -214,6 +220,12 @@ public final class ActionPermissionResolver {
         }
         if (matchesPrefix(uri, "/api/users")) {
             return action("user", method);
+        }
+        // 全ての組織への法人の割当ては、組織の登録（organization.create）と別の action にする。同じにすると、営業・HR・マネージャーの
+        // group の organization.* と、組織の登録だけを許した緊急アクセスで、全社の法人の付替えまで通ってしまう。
+        if (matchesPrefix(uri, "/api/organizations/legal-entity")) {
+            return "GET".equals(method) || "HEAD".equals(method)
+                    ? "organization.legal-entity.view" : "organization.legal-entity.manage";
         }
         if (matchesPrefix(uri, "/api/files") && uri.endsWith("/rescan") && "POST".equals(method)) {
             return "file.scan.retry";
@@ -483,7 +495,11 @@ public final class ActionPermissionResolver {
                 Map.entry("/ai", "ai"),
                 Map.entry("/lifecycle", "lifecycle"),
                 // 機能の開放（FE-RQ-012。V203 の m_menu feature-enablement と対）
-                Map.entry("/feature-enablement", "feature-enablement"));
+                Map.entry("/feature-enablement", "feature-enablement"),
+                // 休日の設定（V210 の m_menu work-calendar と対）
+                Map.entry("/work-calendar", "work-calendar"),
+                // 隔離中のファイル（V210 の m_menu file-quarantine と対）
+                Map.entry("/file-quarantine", "file-quarantine"));
         return pages.entrySet().stream()
                 .filter(entry -> uri.equals(entry.getKey()) || uri.startsWith(entry.getKey() + "/"))
                 .map(Map.Entry::getValue)

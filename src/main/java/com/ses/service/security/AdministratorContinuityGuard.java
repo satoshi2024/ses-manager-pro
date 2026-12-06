@@ -69,6 +69,9 @@ import java.util.stream.Collectors;
  *       する（行が無ければ作る。{@code PrivacyEnablementStateReader}）。管理者を含む変更は、NF07 が開いているかに関わらず本番では常に取り、
  *       transactionの終わりまで持つ。</li>
  *   <li>同じtransactionで入れ子に呼ばれた場合（利用者の更新から権限groupの再割当）は外側の判定に任せる。</li>
+ *   <li><b>commit の後の通知</b>: 管理者を含む変更を拒否しなかった時は、commit の後に {@link AdministratorChangeListener} へ知らせる（機能の
+ *       開放が、定期の評価を待たずに条件を評価し直す。FE review の P3-12）。この guard を経ない減員（外部の認証の取消し・DB の直接の変更）は、
+ *       次の管理者の変更か、定期の評価で閉じる。</li>
  *   <li><b>拒否</b>: {@link BusinessException}（400。既存の自己lockout防止と同じ）で、どの条件か・変更後の人数・必要な人数を
  *       返す。transactionをrollback-onlyにしてから投げ、rollback後に独立transactionで監査
  *       {@value #AUDIT_APPLICATION_CODE} を残す（best-effort。lock保持中に別transactionを開かない。NF01 §3.5 規則6）。</li>
@@ -120,6 +123,14 @@ public class AdministratorContinuityGuard {
     private final ObjectProvider<AdministratorStartupConditions> conditionSources;
     private final ObjectProvider<AuditLogService> auditLogService;
     private final ObjectProvider<PlatformTransactionManager> transactionManager;
+
+    /** 管理者を含む変更の commit の後の通知先（手で組み立てる試験では無い）。 */
+    private ObjectProvider<AdministratorChangeListener> administratorChangeListeners;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAdministratorChangeListeners(ObjectProvider<AdministratorChangeListener> administratorChangeListeners) {
+        this.administratorChangeListeners = administratorChangeListeners;
+    }
 
     /** 本番（{@code prod} profile）か。prod以外では判定しない。 */
     public boolean isActive() {
@@ -205,6 +216,7 @@ public class AdministratorContinuityGuard {
             List<AdministratorConditionCheck> after = evaluateOrReject(snapshot.operation(), snapshot.targetUserIds());
             List<Violation> violations = violations(snapshot.before(), after);
             if (violations.isEmpty()) {
+                notifyAfterCommit();
                 return;
             }
             Violation first = violations.get(0);
@@ -219,6 +231,16 @@ public class AdministratorContinuityGuard {
         } finally {
             // 同じtransactionで続く別の操作は、この操作の後の状態から判定し直す。
             TransactionSynchronizationManager.unbindResourceIfPossible(TRANSACTION_RESOURCE_KEY);
+        }
+    }
+
+    /**
+     * 拒否しなかった変更の commit の後に通知する。機能の開放の条件（個人情報の管理者の人数など）は世代の行を先に lock して評価するため、変更の
+     * transaction の中では評価しない（lock の順を変えない）。
+     */
+    private void notifyAfterCommit() {
+        if (administratorChangeListeners != null) {
+            TransactionSynchronizationManager.registerSynchronization(new CommittedNotice(administratorChangeListeners));
         }
     }
 
@@ -412,6 +434,29 @@ public class AdministratorContinuityGuard {
             return List.of();
         }
         return List.copyOf(targetUserIds.stream().filter(Objects::nonNull).collect(Collectors.toCollection(TreeSet::new)));
+    }
+
+    /** 管理者を含む変更の commit の後の通知。 */
+    public static final class CommittedNotice implements TransactionSynchronization {
+
+        private final ObjectProvider<AdministratorChangeListener> listeners;
+
+        private CommittedNotice(ObjectProvider<AdministratorChangeListener> listeners) {
+            this.listeners = listeners;
+        }
+
+        @Override
+        public void afterCommit() {
+            listeners.orderedStream().forEach(listener -> {
+                try {
+                    listener.onAdministratorChangeCommitted();
+                } catch (RuntimeException e) {
+                    // 変更は commit 済み。通知先の失敗を、変更した人の失敗にしない
+                    log.warn("[admin-continuity] 管理者の変更の後の通知に失敗しました: listener={} exceptionClass={}",
+                            listener.getClass().getSimpleName(), e.getClass().getSimpleName());
+                }
+            });
+        }
     }
 
     private record Violation(Condition condition, AdministratorConditionCheck before, AdministratorConditionCheck after) {

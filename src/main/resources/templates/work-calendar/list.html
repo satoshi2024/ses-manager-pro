@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/base}">
+<head>
+    <title th:text="#{workCalendar.title} + ' - ' + #{app.name}">休日の設定 - SES Manager Pro</title>
+</head>
+<body>
+<div layout:fragment="content" class="container-fluid py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h2 class="h3 mb-0 text-light"><i class="bi bi-calendar2-week me-2 text-info"></i><span th:text="#{workCalendar.title}">休日の設定</span></h2>
+        <button id="newWorkCalendarButton" class="btn btn-info text-white shadow-sm" type="button"
+                th:if="${#authorization.expression('hasRole(''管理者'')')}">
+            <i class="bi bi-plus-lg me-1"></i><span th:text="#{workCalendar.new}">休日の表を作る</span>
+        </button>
+    </div>
+    <div id="workCalendarConfig" class="d-none"
+         th:data-editable="${#authorization.expression('hasRole(''管理者'')')}"></div>
+
+    <div class="alert alert-info small">
+        <div th:text="#{workCalendar.guide.company}">全社の表は、お問い合わせの期限の計算と、機能「お問い合わせ管理と顧客満足度」を開く条件に使います。お問い合わせの期限は、法人の表があれば法人の表を先に使います。</div>
+        <div th:text="#{workCalendar.guide.attendance}">勤怠・休暇の計算は、個人、組織、法人の順に最初に見つかった表を使い、全社の表は使いません。勤怠を使う時は、全社の表を複製して範囲を法人に変えた表も作ってください。</div>
+    </div>
+
+    <div class="card bg-card border-dark shadow-sm mb-3">
+        <div class="card-body">
+            <form id="searchForm">
+                <div class="row g-3 align-items-end">
+                    <div class="col-md-3">
+                        <label for="searchScope" class="form-label text-muted small" th:text="#{workCalendar.scope}">範囲</label>
+                        <select id="searchScope" class="form-select bg-dark border-secondary text-light">
+                            <option value="" th:text="#{common.label.all}">すべて</option>
+                            <option value="COMPANY" th:text="#{workCalendar.scope.company}">全社</option>
+                            <option value="LEGAL_ENTITY" th:text="#{workCalendar.scope.legalEntity}">法人</option>
+                            <option value="ORGANIZATION" th:text="#{workCalendar.scope.organization}">組織</option>
+                            <option value="ENGINEER" th:text="#{workCalendar.scope.engineer}">個人</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label for="searchStatus" class="form-label text-muted small" th:text="#{workCalendar.status}">状態</label>
+                        <select id="searchStatus" class="form-select bg-dark border-secondary text-light">
+                            <option value="" th:text="#{common.label.all}">すべて</option>
+                            <option value="有効" th:text="#{workCalendar.status.active}">有効</option>
+                            <option value="無効" th:text="#{workCalendar.status.inactive}">無効</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label for="searchKeyword" class="form-label text-muted small" th:text="#{workCalendar.name}">名称</label>
+                        <input id="searchKeyword" type="text" maxlength="200" class="form-control bg-dark border-secondary text-light">
+                    </div>
+                    <div class="col-md-2">
+                        <button type="submit" class="btn btn-outline-info w-100"><i class="bi bi-search me-1"></i><span th:text="#{common.search}">検索</span></button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="card bg-card border-dark shadow-sm">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-dark table-hover align-middle mb-0">
+                    <thead><tr>
+                        <th class="ps-3" th:text="#{workCalendar.name}">名称</th>
+                        <th th:text="#{workCalendar.scope}">範囲</th>
+                        <th th:text="#{workCalendar.period}">有効期間</th>
+                        <th class="text-end" th:text="#{workCalendar.days}">日数（うち休日）</th>
+                        <th th:text="#{workCalendar.status}">状態</th>
+                        <th class="text-end pe-3" th:text="#{workCalendar.actions}">操作</th>
+                    </tr></thead>
+                    <tbody id="workCalendarTableBody"></tbody>
+                </table>
+            </div>
+            <div id="workCalendarPagination" class="card-footer border-dark bg-transparent py-3 d-flex flex-wrap justify-content-between align-items-center gap-2"></div>
+        </div>
+    </div>
+
+    <!--/* 登録・複製 */-->
+    <div class="modal fade" id="workCalendarCreateModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content bg-card text-light border-secondary">
+            <div class="modal-header border-secondary"><h5 class="modal-title" id="workCalendarCreateTitle" th:text="#{workCalendar.new}">休日の表を作る</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.cancel}"></button></div>
+            <div class="modal-body">
+                <input type="hidden" id="createCopyFromId">
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label for="createScope" class="form-label" th:text="#{workCalendar.scope}">範囲</label>
+                        <select id="createScope" class="form-select bg-dark border-secondary text-light">
+                            <option value="COMPANY" th:text="#{workCalendar.scope.company}">全社</option>
+                            <option value="LEGAL_ENTITY" th:text="#{workCalendar.scope.legalEntity}">法人</option>
+                            <option value="ORGANIZATION" th:text="#{workCalendar.scope.organization}">組織</option>
+                            <option value="ENGINEER" th:text="#{workCalendar.scope.engineer}">個人</option>
+                        </select>
+                    </div>
+                    <div class="col-md-8" id="createScopeTargetColumn">
+                        <label for="createScopeTarget" class="form-label" th:text="#{workCalendar.scopeTarget}">対象</label>
+                        <select id="createScopeTarget" class="form-select bg-dark border-secondary text-light"></select>
+                    </div>
+                    <div class="col-12">
+                        <label for="createName" class="form-label" th:text="#{workCalendar.name}">名称</label>
+                        <input id="createName" type="text" maxlength="200" class="form-control bg-dark border-secondary text-light" th:placeholder="#{workCalendar.name.placeholder}">
+                    </div>
+                    <div class="col-sm-6">
+                        <label for="createValidFrom" class="form-label" th:text="#{workCalendar.validFrom}">開始日</label>
+                        <input id="createValidFrom" type="date" class="form-control bg-dark border-secondary text-light">
+                    </div>
+                    <div class="col-sm-6">
+                        <label for="createValidTo" class="form-label" th:text="#{workCalendar.validTo}">終了日</label>
+                        <input id="createValidTo" type="date" class="form-control bg-dark border-secondary text-light">
+                        <div class="form-text text-muted" th:text="#{workCalendar.validTo.help}">1つの表は3年までです。</div>
+                    </div>
+                    <div class="col-12">
+                        <div class="form-label" th:text="#{workCalendar.weekRule}">曜日ごとの規則</div>
+                        <div class="table-responsive"><table class="table table-dark table-sm align-middle mb-0"><tbody id="createWeekRules"></tbody></table></div>
+                        <div class="form-text text-muted" th:text="#{workCalendar.weekRule.help}">「所定休日」は会社が定めた休日、「法定休日」は法律で定められた休日です。</div>
+                    </div>
+                    <div class="col-12">
+                        <label for="createHolidayCsv" class="form-label" th:text="#{workCalendar.holiday.list}">祝日の一覧（任意）</label>
+                        <textarea id="createHolidayCsv" rows="4" class="form-control bg-dark border-secondary text-light" th:placeholder="#{workCalendar.holiday.placeholder}"></textarea>
+                        <div class="form-text text-muted" th:text="#{workCalendar.holiday.help}">1行に「日付,名称」を書きます。空でも、曜日ごとの規則だけで使えます。</div>
+                        <div class="row g-2 mt-1">
+                            <div class="col-sm-6"><input id="createHolidayFile" type="file" accept=".csv,.txt,text/csv,text/plain" class="form-control form-control-sm bg-dark border-secondary text-light" th:aria-label="#{workCalendar.holiday.file}"></div>
+                            <div class="col-sm-6"><select id="createHolidayType" class="form-select form-select-sm bg-dark border-secondary text-light" th:aria-label="#{workCalendar.holiday.type}">
+                                <option value="所定休日" th:text="#{workCalendar.dayType.scheduledHoliday}">所定休日</option>
+                                <option value="法定休日" th:text="#{workCalendar.dayType.legalHoliday}">法定休日</option>
+                            </select></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-secondary"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button type="button" id="createWorkCalendarSave" class="btn btn-info text-white" th:text="#{workCalendar.create}">作る</button></div>
+        </div></div>
+    </div>
+
+    <!--/* 名称・有効期間の変更 */-->
+    <div class="modal fade" id="workCalendarEditModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog"><div class="modal-content bg-card text-light border-secondary">
+            <div class="modal-header border-secondary"><h5 class="modal-title" th:text="#{workCalendar.edit}">名称と期間を変える</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.cancel}"></button></div>
+            <div class="modal-body">
+                <div id="workCalendarEditOverridden" class="alert alert-info small d-none"></div>
+                <div class="row g-3">
+                    <div class="col-12"><label for="editName" class="form-label" th:text="#{workCalendar.name}">名称</label><input id="editName" type="text" maxlength="200" class="form-control bg-dark border-secondary text-light"></div>
+                    <div class="col-sm-6"><label for="editValidFrom" class="form-label" th:text="#{workCalendar.validFrom}">開始日</label><input id="editValidFrom" type="date" class="form-control bg-dark border-secondary text-light"></div>
+                    <div class="col-sm-6"><label for="editValidTo" class="form-label" th:text="#{workCalendar.validTo}">終了日</label><input id="editValidTo" type="date" class="form-control bg-dark border-secondary text-light"></div>
+                    <div class="col-12 form-text text-muted" th:text="#{workCalendar.edit.help}">期間を延ばした後は、日の編集で足りない日を作ってください。</div>
+                </div>
+            </div>
+            <div class="modal-footer border-secondary"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button><button type="button" id="editWorkCalendarSave" class="btn btn-info text-white" th:text="#{common.save}">保存</button></div>
+        </div></div>
+    </div>
+
+    <!--/* 日の編集 */-->
+    <div class="modal fade" id="workCalendarDaysModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content bg-card text-light border-secondary">
+            <div class="modal-header border-secondary"><h5 class="modal-title" id="workCalendarDaysTitle" th:text="#{workCalendar.days.edit}">日の編集</h5><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.cancel}"></button></div>
+            <div class="modal-body">
+                <div id="workCalendarDaysUsed" class="alert alert-warning small d-none"></div>
+                <div id="workCalendarDaysOverridden" class="alert alert-info small d-none"></div>
+                <div class="row g-2 align-items-end mb-3">
+                    <div class="col-sm-4"><label for="daysMonth" class="form-label" th:text="#{workCalendar.days.month}">月</label><input id="daysMonth" type="month" class="form-control bg-dark border-secondary text-light"></div>
+                </div>
+                <div class="table-responsive mb-3">
+                    <table class="table table-dark table-sm align-middle mb-0">
+                        <thead><tr><th th:text="#{workCalendar.days.date}">日付</th><th th:text="#{workCalendar.days.type}">区分</th><th th:text="#{workCalendar.days.minutes}">所定時間（分）</th><th th:text="#{workCalendar.days.name}">日の名称</th></tr></thead>
+                        <tbody id="workCalendarDaysBody"></tbody>
+                    </table>
+                </div>
+                <div id="workCalendarDayTools" class="row g-3">
+                    <div class="col-lg-6">
+                        <h6 th:text="#{workCalendar.generate.title}">曜日ごとの規則で作り直す</h6>
+                        <div class="table-responsive"><table class="table table-dark table-sm align-middle mb-2"><tbody id="generateWeekRules"></tbody></table></div>
+                        <div class="row g-2">
+                            <div class="col-6"><input id="generateFrom" type="date" class="form-control form-control-sm bg-dark border-secondary text-light" th:aria-label="#{workCalendar.validFrom}"></div>
+                            <div class="col-6"><input id="generateTo" type="date" class="form-control form-control-sm bg-dark border-secondary text-light" th:aria-label="#{workCalendar.validTo}"></div>
+                            <div class="col-12"><div class="form-check"><input id="generateOverwrite" type="checkbox" class="form-check-input"><label for="generateOverwrite" class="form-check-label small" th:text="#{workCalendar.generate.overwrite}">既にある日も置き換える（祝日や個別の変更も消えます）</label></div></div>
+                            <div class="col-12"><button type="button" id="generateDays" class="btn btn-sm btn-outline-warning" th:text="#{workCalendar.generate.execute}">この規則で日を作る</button></div>
+                        </div>
+                    </div>
+                    <div class="col-lg-6">
+                        <h6 th:text="#{workCalendar.holiday.title}">祝日の一覧を貼り付ける</h6>
+                        <textarea id="holidayCsv" rows="7" class="form-control bg-dark border-secondary text-light mb-2" th:placeholder="#{workCalendar.holiday.placeholder}" th:aria-label="#{workCalendar.holiday.title}"></textarea>
+                        <div class="row g-2">
+                            <div class="col-sm-6"><input id="holidayFile" type="file" accept=".csv,.txt,text/csv,text/plain" class="form-control form-control-sm bg-dark border-secondary text-light" th:aria-label="#{workCalendar.holiday.file}"></div>
+                            <div class="col-sm-6"><select id="holidayType" class="form-select form-select-sm bg-dark border-secondary text-light" th:aria-label="#{workCalendar.holiday.type}">
+                                <option value="所定休日" th:text="#{workCalendar.dayType.scheduledHoliday}">所定休日</option>
+                                <option value="法定休日" th:text="#{workCalendar.dayType.legalHoliday}">法定休日</option>
+                            </select></div>
+                            <div class="col-12"><button type="button" id="applyHolidays" class="btn btn-sm btn-outline-info" th:text="#{workCalendar.holiday.apply}">祝日を休日に変える</button></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-secondary"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal" th:text="#{workCalendar.close}">閉じる</button><button type="button" id="saveWorkCalendarDays" class="btn btn-info text-white" th:text="#{workCalendar.days.save}">変えた日を保存</button></div>
+        </div></div>
+    </div>
+</div>
+<th:block layout:fragment="page-js"><script th:src="@{/js/modules/work-calendar.js}"></script></th:block>
+</body>
+</html>

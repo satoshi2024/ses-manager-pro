@@ -409,6 +409,12 @@
                         <span th:text="#{menu.user}">ユーザー管理</span>
                     </a>
                 </li>
+                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('work-calendar')}">
+                    <a th:href="@{/work-calendar}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/work-calendar' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                        <i class="bi bi-calendar2-week me-2"></i>
+                        <span th:text="#{menu.workCalendar}">休日の設定</span>
+                    </a>
+                </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('system-config')}">
                     <a th:href="@{/system-config}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/system-config' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-sliders me-2"></i>
@@ -426,6 +432,12 @@
                     <a th:href="@{/import-center}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/import-center' ? 'active bg-tertiary text-white' : 'text-secondary'}">
                         <i class="bi bi-cloud-upload me-2"></i>
                         <span th:text="#{menu.importCenter}">取込センター</span>
+                    </a>
+                </li>
+                <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('file-quarantine')}">
+                    <a th:href="@{/file-quarantine}" class="nav-link px-3 py-2 rounded-md" th:classappend="${currentNavKey == '/file-quarantine' ? 'active bg-tertiary text-white' : 'text-secondary'}">
+                        <i class="bi bi-file-earmark-lock me-2"></i>
+                        <span th:text="#{menu.fileQuarantine}">隔離中のファイル</span>
                     </a>
                 </li>
                 <li class="nav-item" th:if="${allowedMenus != null and allowedMenus.contains('audit-log')}">

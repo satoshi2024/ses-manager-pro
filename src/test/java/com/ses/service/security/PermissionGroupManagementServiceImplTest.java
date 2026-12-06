@@ -46,6 +46,9 @@ class PermissionGroupManagementServiceImplTest {
     @Mock private com.ses.service.NotificationService notificationService;
     @Mock private com.ses.service.security.epoch.AuthorizationEpochFence authorizationEpochFence;
 
+    /** 本文は見る人の言語で出す（題名は通知の作り方に合わせ、bundle から引く。ENT-UI-C P3-11）。 */
+    private static final String PRIVACY_ADMIN_MESSAGE = "[\"notification.msg.PRIVACY_ADMIN_CHANGED\"]";
+
     private PermissionGroupManagementServiceImpl service;
     private Authentication authentication;
 
@@ -64,6 +67,10 @@ class PermissionGroupManagementServiceImplTest {
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();
+    }
+
+    private static String title(String change) {
+        return com.ses.common.util.MessageUtils.getMessage("notification.msg.PRIVACY_ADMIN_" + change + "_TITLE");
     }
 
     @Test
@@ -98,6 +105,100 @@ class PermissionGroupManagementServiceImplTest {
         verify(auditLogMapper).insert(audit.capture());
         assertEquals("PERMISSION_GROUP_CHANGED", audit.getValue().getApplicationCode());
         assertEquals("/api/permission-groups/users/7", audit.getValue().getUri());
+    }
+
+    /**
+     * ENT-UI-A 3: 割当の画面は編集の元の割当を送り、lock の後の割当と違えば 409 で何も書かない（他の管理者が先に変えた割当を、
+     * 見ていないまま上書きしない）。同じなら従来どおり置き換える。
+     */
+    @Test
+    void 編集の元の割当と違えば409で何も書かず同じなら置き換える() {
+        SysUser target = new SysUser();
+        target.setId(7L);
+        target.setTenantId("tenant-a");
+        target.setRole("営業");
+        PermissionGroup group = new PermissionGroup();
+        group.setId(10L);
+        group.setTenantId("tenant-a");
+        group.setGroupKey("role-sales");
+        group.setEnabled(1);
+        UserPermissionGroup current = new UserPermissionGroup();
+        current.setUserId(7L);
+        current.setGroupId(20L);
+        when(sysUserMapper.selectByIdForUpdate(7L)).thenReturn(target);
+        when(permissionGroupMapper.selectList(any())).thenReturn(List.of(group));
+        when(userPermissionGroupMapper.selectList(any())).thenReturn(List.of(current));
+
+        BusinessException stale = assertThrows(BusinessException.class,
+                () -> service.replaceAssignments(7L, Set.of(10L), Set.of(10L), authentication));
+
+        assertEquals(409, stale.getCode());
+        assertEquals("error.permission.stale", stale.getMessageKey());
+        verify(userPermissionGroupMapper, never()).deleteAllForUser(any(), any());
+        verify(persistentSessionService, never()).revokeAllForUser(any(), any());
+
+        when(userPermissionGroupMapper.insert(any(UserPermissionGroup.class))).thenReturn(1);
+        when(auditLogMapper.insert(any(AuditLog.class))).thenReturn(1);
+        service.replaceAssignments(7L, Set.of(10L), Set.of(20L), authentication);
+        verify(userPermissionGroupMapper).deleteAllForUser("tenant-a", 7L);
+    }
+
+    /** ENT-UI-A 3: 自分の割当は、編集の元の割当を送っても変えられない。 */
+    @Test
+    void 自分自身のgroup変更は編集の元の割当を送っても拒否する() {
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.replaceAssignments(1L, Set.of(10L), Set.of(10L), authentication));
+        assertEquals("error.permission.selfChange", error.getMessageKey());
+        verify(userPermissionGroupMapper, never()).deleteAllForUser(any(), any());
+    }
+
+    /** ENT-UI-A 3: 人数は本番の開放の条件と同じ部品に数えさせ、部品の無い環境では数えない。 */
+    @Test
+    void 個人情報の管理者の人数は部品の結果をそのまま返し部品が無ければ数えない() {
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(false, false, 0, 0, false, null),
+                service.privacyAdministratorCount());
+
+        com.ses.config.AdministratorConditionCheck.Condition condition =
+                com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS;
+        com.ses.privacy.production.PrivacyAdministratorCounter counter =
+                org.mockito.Mockito.mock(com.ses.privacy.production.PrivacyAdministratorCounter.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<com.ses.privacy.production.PrivacyAdministratorCounter> provider =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(counter);
+        service.setPrivacyAdministratorCounterProvider(provider);
+
+        when(counter.currentPrivacyAdministrators())
+                .thenReturn(com.ses.config.AdministratorConditionCheck.evaluated(condition, 1, 2, false));
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 1, 2, false, null),
+                service.privacyAdministratorCount());
+        when(counter.currentPrivacyAdministrators())
+                .thenReturn(com.ses.config.AdministratorConditionCheck.evaluated(condition, 2, 2, true));
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, true, 2, 2, true, null),
+                service.privacyAdministratorCount());
+        when(counter.currentPrivacyAdministrators())
+                .thenReturn(com.ses.config.AdministratorConditionCheck.unverifiable(condition, 2));
+        assertEquals(new com.ses.dto.user.PrivacyAdministratorCountDto(true, false, 0, 2, false, null),
+                service.privacyAdministratorCount());
+    }
+
+    /** ENT-UI-B P3-1: シングルサインオンの接続が未登録で数えられない時は、0 名ではなく理由を返す。 */
+    @Test
+    void 人数を数えられない時は理由を返す() {
+        com.ses.privacy.production.PrivacyAdministratorCounter counter = () ->
+                com.ses.config.AdministratorConditionCheck.notEvaluated(
+                        com.ses.config.AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS, 2);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<com.ses.privacy.production.PrivacyAdministratorCounter> provider =
+                org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(counter);
+        service.setPrivacyAdministratorCounterProvider(provider);
+
+        com.fasterxml.jackson.databind.JsonNode json =
+                new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(service.privacyAdministratorCount());
+
+        assertEquals("IDP_UNREGISTERED", json.path("reason").asText());
+        assertEquals(false, json.path("satisfied").asBoolean());
     }
 
     /**
@@ -198,7 +299,7 @@ class PermissionGroupManagementServiceImplTest {
         assertEquals("groups=privacy-admin", privacyAudit.getAfterState());
         for (Long recipient : List.of(3L, 4L)) {
             verify(notificationService).publishToUser(eq(recipient), eq("PRIVACY_ADMIN_CHANGED"),
-                    eq("プライバシー管理者の割当が追加されました"), any(), eq("/audit-log"), any(), eq("audit-log"));
+                    eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
         }
     }
 
@@ -221,7 +322,7 @@ class PermissionGroupManagementServiceImplTest {
         assertEquals("groups=privacy-admin", audits.getAllValues().get(1).getBeforeState());
         assertEquals("groups=role-sales", audits.getAllValues().get(1).getAfterState());
         verify(notificationService).publishToUser(eq(3L), eq("PRIVACY_ADMIN_CHANGED"),
-                eq("プライバシー管理者の割当が解除されました"), any(), eq("/audit-log"), any(), eq("audit-log"));
+                eq(title("REVOKED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
     }
 
     @Test
@@ -307,7 +408,7 @@ class PermissionGroupManagementServiceImplTest {
 
         for (Long recipient : List.of(1L, 5L)) {
             verify(notificationService).publishToUser(eq(recipient), eq("PRIVACY_ADMIN_CHANGED"),
-                    eq("プライバシー管理者の割当が追加されました"), any(), eq("/audit-log"), any(), eq("audit-log"));
+                    eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
         }
         verify(notificationService, never()).publishToUser(eq(7L), any(), any(), any(), any(), any(), any());
     }
@@ -329,7 +430,7 @@ class PermissionGroupManagementServiceImplTest {
 
         for (Long recipient : List.of(7L, 1L)) {
             verify(notificationService).publishToUser(eq(recipient), eq("PRIVACY_ADMIN_CHANGED"),
-                    eq("プライバシー管理者の割当が解除されました"), any(), eq("/audit-log"), any(), eq("audit-log"));
+                    eq(title("REVOKED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
         }
     }
 
@@ -348,7 +449,7 @@ class PermissionGroupManagementServiceImplTest {
 
         verify(sysUserMapper, never()).selectActiveByRoleAndTenant(any(), any());
         verify(notificationService).publishToUser(eq(3L), eq("PRIVACY_ADMIN_CHANGED"),
-                eq("プライバシー管理者の割当が追加されました"), any(), eq("/audit-log"), any(), eq("audit-log"));
+                eq(title("GRANTED")), eq(PRIVACY_ADMIN_MESSAGE), eq("/audit-log"), any(), eq("audit-log"));
     }
 
     private static SysUser target(Long id, String role) {

@@ -33,7 +33,8 @@
   - 機能の開放を system 内で行う（FE-A01〜FE-E05）: `V203__feature_enablement_console.sql`。今も使うのは、世代 `t_feature_enablement_generation`・開放状態 `t_feature_enablement_state`・画面で変える設定 `t_feature_enablement_setting`・履歴 `t_feature_enablement_event` の4表（開放状態と設定は V204 が作り直す）。同じ script が作る申請・署名・署名の延長・署名の組・組の member の5表と、その追記専用の trigger 4件、署名の data element の2行は、V211 が消す（新規導入では同じ job の中で作られて消える）。開放状態の行は作らない（行の無い開放単位は CLOSED）。履歴は UPDATE・DELETE を拒否する trigger 2件を持つ（アプリ側は `AppendOnlyMapper`）。時刻の列は `DATETIME(6)` で DEFAULT に `CURRENT_TIMESTAMP` を使わない。menu `feature-enablement` を管理者だけへ付与し、`t_permission_group_action` には足さない。個人情報の inventory の値の正本は `privacy-retention-dsar/pii-inventory.md` の DB-151〜DB-159。表は新規導入で空のため適用は失敗しない。設計は `.kiro/specs/feature-enablement-console/`。画面（`/feature-enablement`）と API（`/api/feature-enablement`）は管理者専用（行為者は IdP が MFA を保証した OIDC の session でログインした有効な管理者で、NF07 はさらに `privacy-admin`。break-glass・bootstrap・local の form login の session では使えない。判定の機構の正本は `feature-enablement-console/design.md` §11.2）。
   - 機能を開く操作を管理者1名にする（ENT-FE-C1）: `V204__feature_enablement_single_administrator.sql`（開放状態 `t_feature_enablement_state` と設定 `t_feature_enablement_setting` を、申請の参照・申請者と承認者の別の CHECK・申請の行への複合 FK を持たない形に作り直す。開いていた行は引き継がず、履歴に `AUTO_CLOSED`（理由 `SCHEMA_V204`）を残して世代を1つ上げる。設定の値は移す。申請・署名・履歴の表と trigger は変えない）。新規導入では2表とも空のため行を書かない。
   - 認証アプリ（TOTP）と回復コードの土台（ENT-AUTH-D）: `V206__login_second_factor_storage.sql`（列の追加だけ。`t_user_mfa` に登録し直しの途中の secret の3列（`pending_totp_secret`・`pending_key_version`・`pending_created_at`）と登録の由来の2列（`enrollment_origin`・`enrollment_origin_at`）、`t_mfa_recovery_code` に hash の鍵の version（`hash_key_version`）、`t_user_session` に第二要素の前の印（`second_factor_pending`。既定 0）を足す。行・表・trigger・routine は作らない）。新規導入では3表とも空のため、適用の時間は無視できる。V205 は使っていない番号（欠番）。
-  - 署名の基盤を撤去する（ENT-FE-C4）: `V211__feature_enablement_remove_sign_off.sql`（申請・署名・署名の延長・署名の組・組の member の5表と trigger 4件、catalog の署名の2行を消し、開放状態に「開いている NF05 は、開いた時の接続の内容の指紋（値と正規形の版の両方）を持つ」の CHECK `ck_fe_state_fingerprint` を足す。指紋の無いまま開いている NF05 の行は、先に `AUTO_CLOSED` にして履歴に残す。履歴・世代・開放状態・設定の表と履歴の trigger は残す。catalog の2行は、その element の保全（hold）が有効か、保全の記録の書込みが途中の tenant では残す。保全の有無は app の DB の記録（`t_legal_hold` と pending）だけで見るため、復元の直後のように保全の記録の DB（Journal）に app の DB が追い付いていない時に適用すると、その2行も消え、その保全が続く間は孤児の file の清掃が止まる（実体は消えない。保全を解除すると動く）。新規導入では起きない）。新規導入では5表も開放状態も空のため、catalog の2行を消すほかに業務の行を変えない。版の番号 V205・V207〜V210 は欠番である（V210 は V211 より先に main へ入る別の変更の番号で、合流の時に埋まる）。**V211 を適用した DB に、V210 以下の migration を後から足すことはできない**（Flyway が拒否する）。
+  - 企業の管理者の画面（ENT-UI）: `V210__enterprise_admin_screens.sql`（menu「休日の設定」「隔離中のファイル」と権限、既定の権限グループの名称、`m_work_calendar_day.day_name`・`t_leave_request.approved_month_minutes` の2列。trigger は変えない）。
+  - 署名の基盤を撤去する（ENT-FE-C4）: `V211__feature_enablement_remove_sign_off.sql`（申請・署名・署名の延長・署名の組・組の member の5表と trigger 4件、catalog の署名の2行を消し、開放状態に「開いている NF05 は、開いた時の接続の内容の指紋（値と正規形の版の両方）を持つ」の CHECK `ck_fe_state_fingerprint` を足す。指紋の無いまま開いている NF05 の行は、先に `AUTO_CLOSED` にして履歴に残す。履歴・世代・開放状態・設定の表と履歴の trigger は残す。catalog の2行は、その element の保全（hold）が有効か、保全の記録の書込みが途中の tenant では残す。保全の有無は app の DB の記録（`t_legal_hold` と pending）だけで見るため、復元の直後のように保全の記録の DB（Journal）に app の DB が追い付いていない時に適用すると、その2行も消え、その保全が続く間は孤児の file の清掃が止まる（実体は消えない。保全を解除すると動く）。新規導入では起きない）。新規導入では5表も開放状態も空のため、catalog の2行を消すほかに業務の行を変えない。版の番号 V205・V207〜V209 は欠番である。**V211 を適用した DB に、V210 以下の migration を後から足すことはできない**（Flyway が拒否する）。
   - 検証: `FlywayProdFreshInstallMySqlTest`（実MySQL、job設定そのものを読む）、`ProductionFlywayJobConfigurationTest`、`ProductionSchemaVersionGuardTest`、`PasswordChangeEnforcementIntegrationTest`、`ProductionBootstrapIntegrationTest`、`ProductionBootstrapModeTest`、`ProductionBootstrapPersistenceTest`、`ProductionSecurityConfigurationValidatorBootstrapTest` ほか。
 
 ## 0. 全体の流れ
@@ -237,6 +238,7 @@
   - `validate-task-definition.ps1` は、`TZ` が無い場合と、`JAVA_TOOL_OPTIONS` を上書きして `-Duser.timezone` を落とした場合に Fail する。
 - **`RESUME_LEDGER_COPY_ALIGNMENT_ENABLED=false`（初回配備の雛形の値）**: 副本の処分の方針（V197）を企業が決めるまで、副本の保存期限を縮めず、廃棄候補を毎日作り直さない。決めた後に `true` にする（§4.3）。
 - `FILE_SCANNER_HOST` / `FILE_SCANNER_PORT`: ClamAV。既定は `localhost:3310`。届かないとscanできず、uploadを公開できない。ClamAV は同じ task の sidecar で動かす（決定済み（2026-11-18）。§1.6 の6）ため、雛形は `FILE_SCANNER_HOST=127.0.0.1`・`FILE_SCANNER_PORT=3310`。
+  - `FILE_SCANNER_CONNECT_TIMEOUT_MS`（既定 2000）・`FILE_SCANNER_READ_TIMEOUT_MS`（既定 10000）は設定不要（雛形にも書かない）。prod の起動は、どちらかが 1000（1 秒）未満（0 を含む）なら拒否する（`ClamAvFileScanner`。0 は待ち続け、1 秒未満は全ての検査が時間切れになる設定の誤り）。1 件の検査の全体の上限は読取りの timeout の 3 倍（既定 30 秒）。
 - `METRICS_SCRAPER_ENABLED` / `METRICS_SCRAPER_USERNAME` / `METRICS_SCRAPER_PASSWORD`: metricsの取得用。adminのHTTP Basicは常に401になる（§1.7 SRE-9）。scrape は ALB 経由の HTTPS で scraper 口座を使う（決定済み（2026-11-18）。§1.6 の7）ため、雛形は `METRICS_SCRAPER_ENABLED=true`、username が placeholder、password が secret。
 - **`UPLOAD_BASE_PATH=/app/uploads/current`（必須。決定済み（2026-11-18）。§1.6 の11 (f)）**: app の upload root（`app.upload.base-path`。既定 `./uploads`）を、uploads の access point の root の下の相対 symlink `current` にする。restore の後、停止中に1回の rename で版を切り替えるためである。未設定だと app は mount root（`/app/uploads`）を直接使い、切り替える pointer が無くなる。`current` は app の初回起動より前に作る（§1.6 の11 (f)。確認は §4）。`validate-task-definition.ps1` は雛形・実値のどちらの mode でも、この名前と値が大文字小文字・空白まで一致しないとき（未設定、secrets に置いた場合、`APP_UPLOAD_BASE_PATH` 等の正規名や `SPRING_APPLICATION_JSON` で上書きした場合を含む）に Fail する。
 - `SMTP_HOST` 等: 通知メール。
@@ -701,6 +703,8 @@ DBA-6 とは別の項目である。`ops/backup/README.md` は、production 固�
 
 #### B. 画面「機能の開放」（`/feature-enablement`）で各機能を開く前の準備
 
+画面・通知の文の「システムの管理担当」は、このシステムを動かす企業の IT（自社の AWS を運用する部門）を指す。画面でできない作業（鍵・接続の設定、再起動など）の依頼先である（システムの中の役割「管理者」とは別）。
+
 各機能は go-live の時点では `CLOSED` のままで、下の準備が揃った機能から、管理者1名が画面で 1 件ずつ開く（手順は §5.5.1・`feature-switches.md` §3。準備はどれも**未取得**）。準備は 3 つに分かれる: (1) 基盤・DB の準備と、system が開く時に自動で検査する条件、(2) 企業が決めて画面に入れる値、(3) 企業が開く前に自分で確かめること（system は検査しない）。
 
 開く前の共通の事項:
@@ -891,7 +895,7 @@ mvn -B -o -Pprod-migrate clean compile flyway:info
 mvn -B -o -Pprod-migrate clean compile flyway:migrate
 ```
 - `compile` を先に行うのは、classpath location（`target/classes`）からJava migration（`db.migration.V74_3`）とcallback classを解決するため。
-- 実行順: V1〜V211（versioned 205件。SQL 204件＋Java migration `V74_3` 1件。V199・V205・V207〜V210 は欠番。V210 は V211 より先に main へ入る別の変更の番号で、合流の時に埋まれば件数を数え直す）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
+- 実行順: V1〜V211（versioned 206件。SQL 205件＋Java migration `V74_3` 1件。V199・V205・V207〜V209 は欠番）→ Repeatable（説明の昇順: `crm contact reconciliation` → `remove v2 sample data` → `update admin password bcrypt`）。
 - callback: `ProductionAdminInitialPasswordFlywayCallback`（hash検査）→ `ProductionBackupDdlFreezeFlywayCallback`（backup の DDL 凍結の lock）→ `LegacyDatabaseFlywayCallback`（空DBでは何もしない）。
 - **backup の DDL 凍結の lock（RB-QUIESCE BWQ-008。U-5）**: migrate（と repair）の前に、job は専用の DB 接続で `SELECT GET_LOCK('ses_backup_ddl_freeze', 120)` を実行し、backup の保持 process が同じ lock を持っていれば最長 120 秒待つ。取れなければ `backup が実行中のため migration を始めません（ses_backup_ddl_freeze）` で始まる message で失敗し、migration は1件も適用しない（§3.5）。lock は job の終わり（成功と migration の失敗のどちらでも）で返し、job の process が落ちた場合は MySQL が返す。待ち時間はコードの定数で、環境変数では変えない。§2 の0 で backup の定期起動を止め、実行中の job の終わりを確かめていれば待たずに取れる。2回目以降の release では §2 の5 の full（`--app-stopped`）が終わった後に job を始める（full の保持 process が lock を持つ間は job が待つ）。
 - 注意: Flyway は履歴表（`flyway_schema_history`）が無い DB では、migrate の前（lock を取る前）に履歴表を作る。これは初回の空の DB だけで起き、業務の表には触れない。
@@ -912,7 +916,7 @@ SELECT version FROM flyway_schema_history ORDER BY installed_rank LIMIT 1;      
 SELECT version FROM flyway_schema_history WHERE version IS NOT NULL
  ORDER BY installed_rank DESC LIMIT 1;                                                         -- '211'
 -- versioned migrationの適用件数（本releaseの総件数）
-SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 205
+SELECT COUNT(*) FROM flyway_schema_history WHERE version IS NOT NULL AND success = 1;          -- 206
 -- Repeatable 3本が成功
 SELECT script FROM flyway_schema_history WHERE version IS NULL AND success = 1 ORDER BY script;
 -- R__crm_contact_reconciliation.sql / R__remove_v2_sample_data.sql / R__update_admin_password_bcrypt.sql
