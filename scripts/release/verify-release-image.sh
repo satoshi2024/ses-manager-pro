@@ -52,7 +52,13 @@ timeout 900 docker build --build-arg "APP_JAR=$jar_name" -t "$image" "$root"
 # 1. image の設定: 非 root、書込み先は /tmp だけ、入っている app の file は JAR だけ
 expect 'image の USER' "$(dk image inspect --format '{{.Config.User}}' "$image")" 'ses:ses'
 expect 'image の VOLUME' "$(dk image inspect --format '{{range $path, $_ := .Config.Volumes}}{{println $path}}{{end}}' "$image" | tr -d '[:space:]')" '/tmp'
-expect '/app の中身' "$(dk run --rm --label "$label" --entrypoint ls "$image" -A /app | tr '\n' ' ' | sed 's/ $//')" 'app.jar'
+expect '/app の中身' "$(dk run --rm --label "$label" --entrypoint ls "$image" -A /app | tr '\n' ' ' | sed 's/ $//')" 'app.jar rds-ca'
+# RDS の証明書の truststore（公開の証明書だけ。root 所有・読取り専用）
+truststore=(-keystore /app/rds-ca/rds-ca.p12 -storetype PKCS12 -storepass changeit)
+expect 'truststore の owner と mode' "$(dk run --rm --label "$label" --entrypoint stat "$image" -c '%u:%g %a' /app/rds-ca/rds-ca.p12)" '0:0 444'
+expect 'truststore の証明書の枚数' "$(dk run --rm --label "$label" --entrypoint keytool "$image" -list "${truststore[@]}" | grep -c trustedCertEntry)" '114'
+expect 'truststore の東京 region の証明書' "$(dk run --rm --label "$label" --entrypoint keytool "$image" -list -v "${truststore[@]}" | grep -E '^Owner: ' | grep -oE 'Amazon RDS ap-northeast-1 Root CA (RSA2048|RSA4096|ECC384) G1' | sort | tr '\n' ';')" \
+  'Amazon RDS ap-northeast-1 Root CA ECC384 G1;Amazon RDS ap-northeast-1 Root CA RSA2048 G1;Amazon RDS ap-northeast-1 Root CA RSA4096 G1;'
 # 層の中の /tmp（VOLUME を宣言した path は run では必ず volume になるため、container を作るだけで export して見る）
 container="$(dk create --label "$label" "$image")"
 dk export "$container" | tar -tvf - --numeric-owner tmp/ > "$work/tmp.txt" || fail 'image の /tmp を読めない'
@@ -85,13 +91,15 @@ if run_tmp "$control:/tmp:nocopy" --entrypoint sh "$image" -c 'echo x > /tmp/fil
 fi
 echo 'OK   対照（root 所有・0755）の /tmp には書けない'
 
-# start <SPRING_PROFILES_ACTIVE の値>: 設定も DB も無いまま起動し、終了 code と出力を残す（必ず自分で止まる）
+# start <SPRING_PROFILES_ACTIVE の値> [docker run の引数…]: 設定も DB も無いまま起動し、終了 code と出力を残す（必ず自分で止まる）
 start() {
+  local profile="$1"
+  shift
   rc=0
-  run_tmp "$volume:/tmp" -e "SPRING_PROFILES_ACTIVE=$1" "$image" > "$work/start.txt" 2>&1 || rc=$?
+  run_tmp "$volume:/tmp" -e "SPRING_PROFILES_ACTIVE=$profile" "$@" "$image" > "$work/start.txt" 2>&1 || rc=$?
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
     tail -40 "$work/start.txt"
-    fail "SPRING_PROFILES_ACTIVE='$1' の起動が上限時間までに止まらない"
+    fail "SPRING_PROFILES_ACTIVE='$profile' の起動が上限時間までに止まらない"
   fi
 }
 
@@ -109,8 +117,25 @@ for profile in dev test prod,dev prod,staging staging ''; do
   echo "OK   SPRING_PROFILES_ACTIVE='$profile' では起動しない"
 done
 
-# 5. 正例: prod だけなら納品版の検査は通り、設定が無いので本番の起動時検査で止まる（検査が prod まで拒んでいないことの確認）
+# 5. prod だけでも、DB への通信の暗号化と証明書の検証の設定が無ければ（既定は開発用の localhost）、DB へ接続する前に止まる
+refused_connection() {
+  if [ "$rc" -eq 0 ] || ! grep -qF '[database]' "$work/start.txt"; then
+    tail -40 "$work/start.txt"
+    fail "$1 が DB の接続の検査で止まっていない"
+  fi
+  if grep -qE 'Root WebApplicationContext|db\.example\.invalid|HikariPool' "$work/start.txt"; then
+    fail "$1 で context を作り始めているか、接続先を出力している"
+  fi
+  echo "OK   $1 では起動しない"
+}
 start prod
+refused_connection 'DB_URL の無い prod'
+start prod -e 'DB_URL=jdbc:mysql://db.example.invalid:3306/ses_manager_db?sslMode=REQUIRED'
+refused_connection '証明書を検証しない DB_URL'
+
+# 6. 正例: prod だけで DB の接続の設定も適合なら、どちらの検査も通り、他の設定が無いので本番の起動時検査で止まる
+start prod -e 'DB_URL=jdbc:mysql://db.example.invalid:3306/ses_manager_db?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/app/rds-ca/rds-ca.p12&trustCertificateKeyStoreType=PKCS12&trustCertificateKeyStorePassword=changeit&serverTimezone=Asia/Tokyo'
+if grep -qF '[database]' "$work/start.txt"; then fail '適合する DB_URL を接続の検査が拒んでいる'; fi
 if grep -qF '[release]' "$work/start.txt"; then fail 'SPRING_PROFILES_ACTIVE=prod を納品版の検査が拒んでいる'; fi
 if [ "$rc" -eq 0 ] || ! grep -qF 'profile is active: "prod"' "$work/start.txt" || ! grep -qF 'Application run failed' "$work/start.txt"; then
   tail -60 "$work/start.txt"

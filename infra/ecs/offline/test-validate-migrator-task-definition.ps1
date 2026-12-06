@@ -20,7 +20,11 @@ New-Item -ItemType Directory -Force -Path $Work | Out-Null
 $script:Count = 0
 $script:Failed = New-Object System.Collections.Generic.List[string]
 
-function Read-Template { return ([System.IO.File]::ReadAllText($TemplatePath) | ConvertFrom-Json) }
+$Templates = @{ 'Application' = 'migrator'; 'Journal' = 'migrator'; 'Admin' = 'migrator-admin'; 'JournalAdmin' = 'migrator-admin'; 'Ops' = 'migrator-ops' }
+function Read-Template([string]$purpose = 'Application') {
+  $path = Join-Path (Split-Path $TemplatePath) "task-definition.$($Templates[$purpose]).json"
+  return ([System.IO.File]::ReadAllText($path) | ConvertFrom-Json)
+}
 function App($td) { @($td.containerDefinitions)[0] }
 function Set-Prop($obj, [string]$name, $value) { $obj | Add-Member -NotePropertyName $name -NotePropertyValue $value -Force }
 function Set-Env($td, [string]$name, [string]$value) {
@@ -53,6 +57,31 @@ $Expect = @('--expect-host=ses-db.abc.ap-northeast-1.rds.amazonaws.com', '--expe
 $JournalExpect = @('--expect-host=ses-db.abc.ap-northeast-1.rds.amazonaws.com', '--expect-schema=privacy_journal', '--app-db-host=app-db.example',
   '--app-server-uuid=3e11fa47-71ca-11e1-9e33-c80aa9429562')
 $AppRole = 'arn:aws:iam::123456789012:role/ses-app-execution'
+$MigratorRole = 'arn:aws:iam::123456789012:role/sesMigratorExecutionRole'
+$AdminRole = 'arn:aws:iam::123456789012:role/sesMigratorAdminExecutionRole'
+function Set-Secret($td, [string]$name, [string]$arn) { @((App $td).secrets | Where-Object { $_.name -ceq $name })[0].valueFrom = $arn }
+$SecretArn = 'arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:ses/prod/db-AbCdEf:password'
+$MasterArn = 'arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:rds!db-0f1e2d3c-4b5a-6978-AbCdEf:password::'
+$AdminExpect = $Expect + @('--migrator-user=ses_migrator', '--client-cidr=10.0.0.0/16')
+# The templates of Admin and Ops with real-looking values.
+function New-Filled([string]$purpose) {
+  $td = Read-Template $purpose
+  foreach ($note in @('_usage', '_commandExamples')) { $null = $td.PSObject.Properties.Remove($note) }
+  $td.executionRoleArn = ([string]$td.executionRoleArn).Replace('ACCOUNT_ID', '123456789012')
+  if ($td.PSObject.Properties.Name -contains 'taskRoleArn') { $td.taskRoleArn = ([string]$td.taskRoleArn).Replace('ACCOUNT_ID', '123456789012') }
+  $cd = App $td
+  $cd.image = '123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/ses-manager-migrator@sha256:' + ('a' * 64)
+  foreach ($s in @($cd.secrets)) { $s.valueFrom = ([string]$s.valueFrom).Replace('ACCOUNT_ID', '123456789012').Replace('MASTER_SECRET_PLACEHOLDER', '0f1e2d3c-4b5a-6978') }
+  Set-Env $td 'FLYWAY_URL' ([string]@($cd.environment)[0].value).Replace('DB_HOST_PLACEHOLDER', 'ses-db.abc.ap-northeast-1.rds.amazonaws.com')
+  if ($purpose -eq 'Ops') {
+    $efs = (Uploads $td).efsVolumeConfiguration
+    $efs.fileSystemId = 'fs-0123456789abcdef0'
+    $efs.authorizationConfig.accessPointId = 'fsap-0123456789abcdef0'
+  }
+  return $td
+}
+function Uploads($td) { @($td.volumes | Where-Object { $_.name -ceq 'uploads' })[0] }
+function New-JournalAdmin { $td = New-Filled 'Admin'; Remove-Secret $td 'APP_DB_PASSWORD'; return $td }
 function New-Journal {
   $td = New-Actual
   Remove-Secret $td 'ADMIN_INITIAL_PASSWORD'
@@ -60,13 +89,15 @@ function New-Journal {
   return $td
 }
 
-function Invoke-Validator($td, [string]$mode, [string]$purpose, [string]$appRole = $AppRole) {
+function Invoke-Validator($td, [string]$mode, [string]$purpose, [string]$appRole = $AppRole, [string]$migratorRole = $MigratorRole, [string]$adminRole = $AdminRole) {
   $file = Join-Path $Work ("td-$($script:Count).json")
   [System.IO.File]::WriteAllText($file, ($td | ConvertTo-Json -Depth 32), $Utf8)
   $arguments = @('-NoProfile')
   if ($PSVersionTable.PSEdition -eq 'Desktop') { $arguments += @('-ExecutionPolicy', 'Bypass') }
   $arguments += @('-File', $Validator, '-Mode', $mode, '-Purpose', $purpose, '-TaskDefinitionPath', $file)
   if ($mode -eq 'Actual' -and $appRole) { $arguments += @('-AppExecutionRoleArn', $appRole) }
+  if ($mode -eq 'Actual' -and $migratorRole -and @('Admin', 'JournalAdmin', 'Ops') -ccontains $purpose) { $arguments += @('-MigratorExecutionRoleArn', $migratorRole) }
+  if ($mode -eq 'Actual' -and $adminRole -and @('Admin', 'JournalAdmin') -cnotcontains $purpose) { $arguments += @('-AdminExecutionRoleArn', $adminRole) }
   $output = & $Self @arguments 2>&1 | Out-String
   return [pscustomobject]@{ Exit = $LASTEXITCODE; Output = $output }
 }
@@ -78,12 +109,13 @@ function Pass([string]$name, $td, [string]$mode = 'Actual', [string]$purpose = '
 }
 # The change blocks are not closures: a closure runs in a dynamic module and does not see the functions of this script when the script
 # itself does not run in the global scope (pwsh -Command ./this.ps1). A loop variable must not be named like a parameter of Refuse.
-function Refuse([string]$name, [string]$message, [scriptblock]$change, [string]$mode = 'Actual', [string]$purpose = 'Application', [string]$appRole = $AppRole) {
+function Refuse([string]$name, [string]$message, [scriptblock]$change, [string]$mode = 'Actual', [string]$purpose = 'Application', [string]$appRole = $AppRole, [string]$migratorRole = $MigratorRole, [string]$adminRole = $AdminRole) {
   if ($Filter -and $name -notlike "*$Filter*") { return }
   $script:Count++
-  $td = if ($mode -eq 'Template') { Read-Template } elseif ($purpose -eq 'Journal') { New-Journal } else { New-Actual }
+  $td = if ($mode -eq 'Template') { Read-Template $purpose } elseif ($purpose -eq 'Journal') { New-Journal } elseif ($purpose -eq 'JournalAdmin') { New-JournalAdmin
+  } elseif ($purpose -eq 'Application') { New-Actual } else { New-Filled $purpose }
   & $change $td
-  $r = Invoke-Validator $td $mode $purpose $appRole
+  $r = Invoke-Validator $td $mode $purpose $appRole $migratorRole $adminRole
   $failLine = @($r.Output -split "`r?`n" | Where-Object { $_.StartsWith('FAIL ') })
   if ($r.Exit -eq 0 -or $failLine.Count -ne 1 -or $failLine[0] -notmatch [regex]::Escape($message)) {
     $script:Failed.Add("$name`: expected FAIL '$message', exit $($r.Exit)`n$($r.Output)")
@@ -106,6 +138,105 @@ try {
   $td = New-Actual; Set-Env $td 'SES_MIGRATOR_IMAGE_DIGEST' ('sha256:' + ('a' * 64)); Pass 'image digest' $td
   $td = [pscustomobject]@{ taskDefinition = (New-Actual) }; Pass 'describe-task-definition output' $td
   $td = New-Actual; Set-Prop (App $td) 'portMappings' @(); Set-Prop (App $td) 'privileged' $false; Set-Prop (App $td) 'entryPoint' @(); Pass 'empty values filled in by describe-task-definition' $td
+
+  # ---- positive: the users of the database (Admin) and the uploads and the network (Ops)
+  Pass 'admin template' (Read-Template 'Admin') 'Template' 'Admin'
+  Pass 'admin actual' (New-Filled 'Admin') 'Actual' 'Admin'
+  Pass 'journal admin actual' (New-JournalAdmin) 'Actual' 'JournalAdmin'
+  Pass 'ops template' (Read-Template 'Ops') 'Template' 'Ops'
+  Pass 'ops actual' (New-Filled 'Ops') 'Actual' 'Ops'
+  foreach ($words in @((@('db', 'accounts', 'create', '--app-user=ses_app') + $AdminExpect), (@('db', 'accounts', 'check', '--app-user=ses_app') + $AdminExpect),
+      (@('db', 'accounts', 'create', '--app-user=ses_app', '--rotate-password=migrator') + $AdminExpect),
+      (@('journal', 'accounts', 'create') + $AdminExpect + @('--app-db-host=app-db.example', '--app-server-uuid=3e11fa47-71ca-11e1-9e33-c80aa9429562')))) {
+    $td = Read-Template 'Admin'; $td._commandExamples = @(, $words); Pass "admin example $($words -join ' ')" $td 'Template' 'Admin'
+  }
+  foreach ($words in @(@('uploads', 'init', '--uploads-root=/app/uploads'), @('uploads', 'status', '--uploads-root=/app/uploads'),
+      (@('uploads', 'verify', '--uploads-root=/app/uploads', '--names=show') + $Expect), @('net', 'preflight', '--clamd=clamd.internal:3310'),
+      (@('net', 'preflight', '--smtp=smtp.example.com:465', '--smtp-tls=implicit', '--https=https://api.example.com/') + $Expect))) {
+    $td = Read-Template 'Ops'; $td._commandExamples = @(, $words); Pass "ops example $($words -join ' ')" $td 'Template' 'Ops'
+  }
+
+  # ---- the version of a secret: AWSPENDING only for the passwords that Admin rotates (ops/migrator/README.md 8.4)
+  foreach ($key in @('APP_DB_PASSWORD', 'MIGRATOR_DB_PASSWORD')) {
+    $td = New-Filled 'Admin'; Set-Secret $td $key "${SecretArn}:AWSPENDING:"; Pass "admin: $key at AWSPENDING" $td 'Actual' 'Admin'
+  }
+  $td = New-JournalAdmin; Set-Secret $td 'MIGRATOR_DB_PASSWORD' "${SecretArn}:AWSPENDING:"; Pass 'journal admin: MIGRATOR_DB_PASSWORD at AWSPENDING' $td 'Actual' 'JournalAdmin'
+  $td = New-Actual; Set-Secret $td 'FLYWAY_PASSWORD' "${SecretArn}:AWSCURRENT:"; Pass 'secret at AWSCURRENT' $td
+  Refuse 'admin: secret of the master at AWSPENDING' 'must be read at its current version' { param($td) Set-Secret $td 'DB_MASTER_PASSWORD' $MasterArn.Replace('password::', 'password:AWSPENDING:') } 'Actual' 'Admin'
+  Refuse 'admin: AWSPREVIOUS' 'must be read at its current version' { param($td) Set-Secret $td 'APP_DB_PASSWORD' "${SecretArn}:AWSPREVIOUS:" } 'Actual' 'Admin'
+  Refuse 'admin: version id' 'must not be pinned to a version id' { param($td) Set-Secret $td 'APP_DB_PASSWORD' "${SecretArn}::0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" } 'Actual' 'Admin'
+  Refuse 'migrator: AWSPENDING' 'must be read at its current version' { param($td) Set-Secret $td 'FLYWAY_PASSWORD' "${SecretArn}:AWSPENDING:" }
+  Refuse 'migrator: APP_DB_PASSWORD at AWSPENDING' 'must be read at its current version' { param($td) Add-Secret $td 'APP_DB_PASSWORD'; Set-Secret $td 'APP_DB_PASSWORD' "${SecretArn}:AWSPENDING:" }
+  Refuse 'ops: AWSPENDING' 'must be read at its current version' { param($td) Set-Secret $td 'APP_DB_PASSWORD' "${SecretArn}:AWSPENDING:" } 'Actual' 'Ops'
+
+  # ---- the secret of the master, by its value and by the role that may read it
+  foreach ($key in @('FLYWAY_PASSWORD', 'FLYWAY_USER')) {
+    Refuse "migrator: $key is the secret of the master" 'must not be the secret of the master' { param($td) Set-Secret $td $key $MasterArn }
+    Refuse "journal migrator: $key is the secret of the master" 'must not be the secret of the master' { param($td) Set-Secret $td $key $MasterArn } 'Actual' 'Journal'
+  }
+  Refuse 'ops: the secret of the master' 'must not be the secret of the master' { param($td) Set-Secret $td 'APP_DB_PASSWORD' $MasterArn } 'Actual' 'Ops'
+  Refuse 'admin: the secret of the master as another password' 'must not be the secret of the master' { param($td) Set-Secret $td 'APP_DB_PASSWORD' $MasterArn } 'Actual' 'Admin'
+  Refuse 'admin: the master is another secret' 'must be the secret of the master that RDS manages' { param($td) Set-Secret $td 'DB_MASTER_PASSWORD' "${SecretArn}::" } 'Actual' 'Admin'
+  Refuse 'migrator: execution role of Admin' 'must not be the execution role of the Admin task' { param($td) $td.executionRoleArn = $AdminRole }
+  Refuse 'journal migrator: execution role of Admin' 'must not be the execution role of the Admin task' { param($td) $td.executionRoleArn = $AdminRole } 'Actual' 'Journal'
+  Refuse 'ops: execution role of Admin' 'must not be the execution role of the Admin task' { param($td) $td.executionRoleArn = 'arn:aws:iam::210987654321:role/path/sesMigratorAdminExecutionRole' } 'Actual' 'Ops'
+  Refuse 'migrator: Admin execution role not given' '-AdminExecutionRoleArn' { param($td) } 'Actual' 'Application' $AppRole $MigratorRole 'none'
+  Refuse 'migrator template: execution role of Admin' 'must not be the execution role of the Admin task' { param($td) $td.executionRoleArn = 'arn:aws:iam::ACCOUNT_ID:role/sesMigratorAdminExecutionRole' } 'Template'
+
+  # ---- negative: Admin. The secret of the master belongs to this task only.
+  Refuse 'admin: own execution role (app)' 'must not be the execution role of the app' { param($td) $td.executionRoleArn = $AppRole } 'Actual' 'Admin'
+  Refuse 'admin: own execution role (migrator)' 'must not be the execution role of the migrator' { param($td) $td.executionRoleArn = $MigratorRole } 'Actual' 'Admin'
+  Refuse 'admin: migrator execution role not given' '-MigratorExecutionRoleArn' { param($td) } 'Actual' 'Admin' $AppRole 'none'
+  Refuse 'admin: migrator role in the template' 'must not be the execution role of the migrator' { param($td) $td.executionRoleArn = 'arn:aws:iam::ACCOUNT_ID:role/sesMigratorExecutionRole' } 'Template' 'Admin'
+  Refuse 'admin: task role' 'taskRoleArn must not be set' { param($td) Set-Prop $td 'taskRoleArn' 'arn:aws:iam::123456789012:role/x' } 'Actual' 'Admin'
+  foreach ($key in @('DB_MASTER_USERNAME', 'DB_MASTER_PASSWORD', 'MIGRATOR_DB_PASSWORD', 'APP_DB_PASSWORD')) {
+    Refuse "admin: secret $key missing" "secret $key is required" { param($td) Remove-Secret $td $key } 'Actual' 'Admin'
+  }
+  foreach ($key in @('FLYWAY_USER', 'FLYWAY_PASSWORD', 'ADMIN_INITIAL_PASSWORD', 'APP_DB_USERNAME', 'MFA_ENCRYPTION_KEY')) {
+    Refuse "admin: secret $key" "secret $key must not be given" { param($td) Add-Secret $td $key } 'Actual' 'Admin'
+  }
+  foreach ($key in @('DB_MASTER_PASSWORD', 'MIGRATOR_DB_PASSWORD')) {
+    Refuse "admin: $key in environment" "environment $key is not used" { param($td) Remove-Secret $td $key; Set-Env $td $key 'x' } 'Actual' 'Admin'
+  }
+  foreach ($key in @('DB_MASTER_USERNAME', 'DB_MASTER_PASSWORD', 'MIGRATOR_DB_PASSWORD', 'APP_DB_USERNAME')) {
+    Refuse "migrator: secret $key" "secret $key must not be given" { param($td) Add-Secret $td $key }
+    Refuse "journal migrator: secret $key" "secret $key must not be given" { param($td) Add-Secret $td $key } 'Actual' 'Journal'
+  }
+  Refuse 'journal admin: password of the app user' 'secret APP_DB_PASSWORD must not be given' { param($td) Add-Secret $td 'APP_DB_PASSWORD' } 'Actual' 'JournalAdmin'
+  Refuse 'admin: EFS' 'volumes must be exactly tmp' { param($td) $td.volumes = @($td.volumes) + @([pscustomobject]@{ name = 'uploads'; efsVolumeConfiguration = [pscustomobject]@{ fileSystemId = 'fs-1' } }) } 'Actual' 'Admin'
+  Refuse 'admin: TLS' 'needs sslMode=VERIFY_IDENTITY' { param($td) Set-Env $td 'FLYWAY_URL' 'jdbc:mysql://ses-db.example:3306/x?sslMode=REQUIRED' } 'Actual' 'Admin'
+  Refuse 'admin: command' 'command must be help' { param($td) Set-Command $td (@('db', 'accounts', 'create', '--app-user=ses_app') + $AdminExpect) } 'Actual' 'Admin'
+  foreach ($words in @((@('db', 'accounts', 'create') + $AdminExpect), (@('db', 'accounts', 'create', '--app-user=ses_app') + $Expect), @('db', 'accounts'), (@('db', 'accounts', 'drop', '--app-user=ses_app') + $AdminExpect),
+      (@('db', 'accounts', 'check', '--app-user=ses_app', '--rotate-password=app') + $AdminExpect), (@('db', 'accounts', 'create', '--app-user=ses_app', '--rotate-password=root') + $AdminExpect),
+      (@('db', 'accounts', 'create', '--app-user=ses_app', '--migrator-user=ses_migrator', '--client-cidr=%') + $Expect),
+      (@('db', 'accounts', 'create', '--app-user=ses_app', '--migrator-user=ses_migrator', '--client-cidr=10.0.0.0/8') + $Expect), (@('migrate', '--mode=fresh') + $Expect), @('uploads', 'init', '--uploads-root=/app/uploads'))) {
+    Refuse "admin example $($words -join '_')" 'a command example' { param($td) $td._commandExamples = @(, $words) } 'Template' 'Admin'
+  }
+  Refuse 'migrator example of another task' 'a command example' { param($td) $td._commandExamples = @(, (@('db', 'accounts', 'check', '--app-user=ses_app') + $AdminExpect)) } 'Template'
+
+  # ---- negative: Ops
+  Refuse 'ops: no task role' 'taskRoleArn is required' { param($td) $null = $td.PSObject.Properties.Remove('taskRoleArn') } 'Actual' 'Ops'
+  Refuse 'ops: task role is the execution role' 'taskRoleArn must not be the execution role' { param($td) $td.taskRoleArn = $td.executionRoleArn } 'Actual' 'Ops'
+  Refuse 'ops: own execution role (migrator)' 'must not be the execution role of the migrator' { param($td) $td.executionRoleArn = $MigratorRole } 'Actual' 'Ops'
+  foreach ($key in @('FLYWAY_USER', 'FLYWAY_PASSWORD', 'DB_MASTER_PASSWORD', 'MIGRATOR_DB_PASSWORD', 'DB_PASSWORD')) {
+    Refuse "ops: secret $key" "secret $key must not be given" { param($td) Add-Secret $td $key } 'Actual' 'Ops'
+  }
+  foreach ($key in @('APP_DB_USERNAME', 'APP_DB_PASSWORD')) {
+    Refuse "ops: secret $key missing" "secret $key is required" { param($td) Remove-Secret $td $key } 'Actual' 'Ops'
+  }
+  Refuse 'ops: no EFS' 'volumes must be exactly tmp and uploads' { param($td) $td.volumes = @($td.volumes | Where-Object { $_.name -ceq 'tmp' }) } 'Actual' 'Ops'
+  Refuse 'ops: another volume' 'volumes must be exactly tmp and uploads' { param($td) $td.volumes = @($td.volumes) + @([pscustomobject]@{ name = 'x' }) } 'Actual' 'Ops'
+  Refuse 'ops: uploads without EFS' 'must use efsVolumeConfiguration' { param($td) $null = (Uploads $td).PSObject.Properties.Remove('efsVolumeConfiguration') } 'Actual' 'Ops'
+  Refuse 'ops: EFS without encryption' 'needs transitEncryption=ENABLED' { param($td) (Uploads $td).efsVolumeConfiguration.transitEncryption = 'DISABLED' } 'Actual' 'Ops'
+  Refuse 'ops: EFS without IAM' 'needs authorizationConfig.iam=ENABLED' { param($td) (Uploads $td).efsVolumeConfiguration.authorizationConfig.iam = 'DISABLED' } 'Actual' 'Ops'
+  Refuse 'ops: EFS root directory' 'must not set rootDirectory' { param($td) Set-Prop (Uploads $td).efsVolumeConfiguration 'rootDirectory' '/x' } 'Actual' 'Ops'
+  Refuse 'ops: EFS without the access point' 'the access point of the uploads' { param($td) (Uploads $td).efsVolumeConfiguration.authorizationConfig.accessPointId = '' } 'Actual' 'Ops'
+  Refuse 'ops: read-only uploads' 'uploads on /app/uploads, writable' { param($td) @((App $td).mountPoints | Where-Object { $_.sourceVolume -ceq 'uploads' })[0].readOnly = $true } 'Actual' 'Ops'
+  Refuse 'ops: uploads on another path' 'uploads on /app/uploads, writable' { param($td) @((App $td).mountPoints | Where-Object { $_.sourceVolume -ceq 'uploads' })[0].containerPath = '/app' } 'Actual' 'Ops'
+  foreach ($words in @(@('uploads', 'init'), @('uploads', 'stage', '--uploads-root=/app/uploads'), @('uploads', 'verify', '--uploads-root=/app/uploads'), @('net', 'preflight'),
+      (@('uploads', 'verify', '--uploads-root=/app/uploads', '--names=all') + $Expect), @('net', 'preflight', '--oidc-issuer=http://idp.example.com'), (@('db', 'accounts', 'check', '--app-user=ses_app') + $AdminExpect))) {
+    Refuse "ops example $($words -join '_')" 'a command example' { param($td) $td._commandExamples = @(, $words) } 'Template' 'Ops'
+  }
 
   # ---- negative: the task
   Refuse 'placeholder' 'a placeholder remains' { param($td) Set-Env $td 'FLYWAY_URL' 'jdbc:mysql://DB_HOST_PLACEHOLDER:3306/x?sslMode=VERIFY_IDENTITY' }

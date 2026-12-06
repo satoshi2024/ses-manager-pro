@@ -134,7 +134,15 @@ class UploadsMutationInventoryTest {
                     "上の一時 file の削除（文書台帳への登録は LocalDocumentStorage を通る）"),
             outside("nf01.preflight.LifecycleAuthorizationPreflight#write:Files.createDirectories",
                     "読むだけの CLI の報告の出力先（運用者が指定する directory。app の upload root ではない）"),
-            outside("nf01.preflight.LifecycleAuthorizationPreflight#write:Files.writeString", "上の報告の file を書く"));
+            outside("nf01.preflight.LifecycleAuthorizationPreflight#write:Files.writeString", "上の報告の file を書く"),
+            // 移行用の image の uploads init（app とは別の process。app を初めて起動する前に、空の保存先にだけ作る）
+            dir("migrator.UploadsLayout#createDirectory:Files.createDirectory",
+                    "access point の root の版の directory v0（app の upload root はその後に作る current）"),
+            outside("migrator.UploadsLayout#createLink:Files.createSymbolicLink",
+                    "access point の root の current（app の upload root そのものの pointer。空の保存先にだけ作り、在れば失敗する）"),
+            // 移行用の image の net preflight（access point の root の、自分で作った一時 file だけ。app の upload root の外）
+            outside("migrator.NetProbe#efs:Files.write", "access point の root に、新しい名前の一時 file を作る（在れば失敗する）"),
+            outside("migrator.NetProbe#efs:Files.deleteIfExists", "上の一時 file の削除"));
 
     @Test
     void mainのfileを変える呼出しは3分類の既知の一覧と一致しuploadsを変えるものはassertの下にある() throws IOException {

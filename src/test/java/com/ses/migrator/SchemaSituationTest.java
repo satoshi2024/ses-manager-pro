@@ -265,6 +265,23 @@ class SchemaSituationTest {
                 .as("本当の初回の作成（更新の前の版が無い）").isTrue();
     }
 
+    /** 保全の記録の DB を戻す案内は、どの命令でも「snapshot の後に記録が増えていないこと」を条件にする（増えた記録は、戻すと失われる）。 */
+    @Test
+    void 保全の記録のDBを戻す案内は記録が増えていないことを条件にする() {
+        for (SchemaFacts facts : List.of(new SchemaFacts(FULL, true, 2, 1, "1", UPGRADE, false, DatabaseKind.JOURNAL),
+                new SchemaFacts(FULL, true, 2, 1, "1", null, false, DatabaseKind.JOURNAL),
+                new SchemaFacts(FULL, true, 1, 0, "1", UPGRADE, false, DatabaseKind.JOURNAL))) {
+            for (SchemaSituation situation : List.of(SchemaSituation.fresh(facts, null), SchemaSituation.upgrade(facts, null),
+                    SchemaSituation.verify(facts, MigrationMode.UPGRADE, null), SchemaSituation.interrupted(facts, null, "x"))) {
+                assertKeep(situation);
+                assertThat(situation.fix()).contains("保全の記録が増えていないこと").contains("増えている・確かめられない").contains("戻さずに")
+                        .contains("app の全ての task が止まっていたこと").doesNotContain("作業の前に取った snapshot から DB を戻して");
+            }
+        }
+        SchemaFacts application = new SchemaFacts(FULL, true, 2, 1, "1", UPGRADE, false);
+        assertThat(SchemaSituation.interrupted(application, null, "x").fix()).isEqualTo(SchemaSituation.RESTORE);
+    }
+
     /** 適用は全て終わり、事後の確認だけが合格していない。snapshot から戻すと、その後の業務の data を失うので、戻させない。 */
     @Test
     void 適用が終わった印では確認の合格を求めsnapshotから戻させず更新は続けられる() {

@@ -325,6 +325,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template -Purpose Admin
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template -Purpose Ops
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
   # ENT-AWS-P5: 企業へ納品する CloudFormation（infra/aws/cloudformation）を展開した task definition を、既存の照合 script
   # （validate-task-definition.ps1・validate-migrator-task-definition.ps1）に通す。template の試験と展開は fast-test が行い、展開した

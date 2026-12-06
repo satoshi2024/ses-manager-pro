@@ -525,6 +525,14 @@ try {
     $td = New-Initial; Set-Env (App $td) 'app.features[nf01].enabled' 'true'; $td }
   Case 'bracket form in a secret name' $SteadyOn 'setting names must consist of letters, digits' {
     $td = New-Steady 'true'; Add-Secret (App $td) 'MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE[0]'; $td }
+  foreach ($n in @('SPRING_DATASOURCE_URL', 'SPRING_DATASOURCE_HIKARI_JDBC_URL', 'SPRING_DATASOURCE_HIKARI_DATASOURCEPROPERTIES_SSLMODE',
+      'spring.datasource.hikari.data-source-properties.sslMode', 'SPRING_DATASOURCE_TYPE', 'SPRING_DATASOURCE_DRIVER_CLASS_NAME', 'SPRING_DATASOURCE_HIKARI_DATASOURCECLASSNAME')) {
+    $connectionName = $n
+    Case "$connectionName in environment (the connection comes from DB_URL only)" $Initial 'the database connection must come from DB_URL only' {
+      $td = New-Initial; Set-Env (App $td) $connectionName 'x'; $td }
+  }
+  Case 'SPRING_DATASOURCE_URL in secrets (the connection comes from DB_URL only)' $SteadyOn 'the database connection must come from DB_URL only' {
+    $td = New-Steady 'true'; Add-Secret (App $td) 'SPRING_DATASOURCE_URL'; $td }
   Case 'SPRING_DATASOURCE_PASSWORD in environment' $Initial 'secrets in environment \(use the secret store\)' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_DATASOURCE_PASSWORD' 'plain-text'; $td }
   Case 'APP_BATCH_TOKEN_SECRET in environment' $Initial 'secrets in environment \(use the secret store\)' {

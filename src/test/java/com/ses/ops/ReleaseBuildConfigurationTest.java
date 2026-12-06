@@ -103,23 +103,27 @@ class ReleaseBuildConfigurationTest {
         assertThat(property("project.build.outputTimestamp")).as("既定の package には付けない").isNull();
     }
 
-    /** {@code COPY} の対象を app の JAR だけに絞る。context に入れるのも JAR だけ。 */
+    /** {@code COPY} の対象を app の JAR と RDS の証明書の束だけに絞る。context に入れるのもその2つだけ。 */
     @Test
-    void imageに入るのはreleaseのJARだけ() throws Exception {
+    void imageに入るのはreleaseのJARとRDSの証明書だけ() throws Exception {
         String dockerfile = Files.readString(Path.of("Dockerfile"), StandardCharsets.UTF_8);
         for (String target : List.of("app", "migrator")) {
             List<String> stage = ContainerWritablePathTest.stage(dockerfile, target);
             assertThat(stage.stream().filter(line -> line.startsWith("COPY ") || line.startsWith("ADD "))).as(target)
-                    .containsExactly("COPY target/${APP_JAR} /app/app.jar");
+                    .containsExactly("COPY target/${APP_JAR} /app/app.jar", "COPY --from=rds-ca /work/rds-ca.p12 /app/rds-ca/rds-ca.p12");
             assertThat(stage).as(target).contains("ARG APP_JAR=ses-manager-pro-" + property("revision") + "-release.jar");
         }
         assertThat(ContainerWritablePathTest.instructions(dockerfile).stream()
-                .filter(line -> line.startsWith("COPY ") || line.startsWith("ADD "))).as("段の外に COPY を置かない").hasSize(2);
+                .filter(line -> line.startsWith("COPY ") || line.startsWith("ADD "))).as("段の外に COPY を置かない").hasSize(5);
+        assertThat(ContainerWritablePathTest.stage(dockerfile, "rds-ca").stream()
+                .filter(line -> line.startsWith("COPY ") || line.startsWith("ADD "))).as("証明書の束だけ")
+                .containsExactly("COPY infra/rds-ca/global-bundle.pem /work/global-bundle.pem");
 
         List<String> ignore = Files.readString(Path.of(".dockerignore"), StandardCharsets.UTF_8).lines()
                 .map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#")).toList();
         assertThat(ignore.get(0)).as("既定は全て除く（許可する file だけを足す）").isEqualTo("*");
-        assertThat(ignore.stream().filter(line -> line.startsWith("!"))).containsExactly("!target/ses-manager-pro-*-release.jar");
+        assertThat(ignore.stream().filter(line -> line.startsWith("!")))
+                .containsExactly("!target/ses-manager-pro-*-release.jar", "!infra/rds-ca/global-bundle.pem");
         assertThat(ignore).as("verify-offline-sim.ps1 が確かめる名前と、repackage 前の JAR の除外")
                 .contains(".git", ".kiro", "target/*.jar.original");
 

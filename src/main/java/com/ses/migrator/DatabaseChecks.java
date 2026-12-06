@@ -66,6 +66,11 @@ final class DatabaseChecks {
         }
     }
 
+    /** server の値。 */
+    Map<String, String> values() {
+        return values;
+    }
+
     String serverUuid() {
         return values.get("server_uuid");
     }
@@ -87,13 +92,19 @@ final class DatabaseChecks {
      * app 用の利用者で接続し、権限を確かめる（自分の権限しか読めないため、その利用者で接続する）。接続できない・権限が違えば不合格。
      */
     static void applicationUser(SchemaVerification.AppUser app, JdbcTarget target, MigratorEvidence evidence) throws MigratorException {
-        String title = "app 用の利用者の権限が、決めた " + DatabasePrivileges.APPLICATION.size() + " の権限とちょうど同じ";
+        login(app.name(), app.password(), DatabasePrivileges.APPLICATION, target, "app 用の利用者の権限が、決めた "
+                + DatabasePrivileges.APPLICATION.size() + " の権限とちょうど同じ", "app 用の利用者の名前と password を確かめてください", evidence);
+    }
+
+    /** その利用者で接続できることと、権限が期待とちょうど同じことを確かめる。 */
+    static void login(String user, String password, Set<String> expected, JdbcTarget target, String title, String fix,
+                      MigratorEvidence evidence) throws MigratorException {
         Connection connection = null;
         try {
-            connection = MigratorConnections.openReadOnly(target, app.name(), app.password());
-            privileges(connection, DatabasePrivileges.APPLICATION, target, title, ServerConditions.read(connection), evidence);
+            connection = MigratorConnections.openReadOnly(target, user, password);
+            privileges(connection, expected, target, title, ServerConditions.read(connection), evidence);
         } catch (MigratorException refused) {
-            evidence.check(PRIVILEGES, title, false, refused.getMessage(), "app 用の利用者の名前と password を確かめてください");
+            evidence.check(PRIVILEGES, title, false, refused.getMessage(), fix);
         } catch (SQLException | RuntimeException failure) {
             throw unreadable(PRIVILEGES, failure);
         } finally {
@@ -371,7 +382,7 @@ final class DatabaseChecks {
                 + (failed.size() > MAX_TITLES ? " ほか" : "") + "）");
     }
 
-    private static MigratorException unreadable(String what, Exception failure) {
+    static MigratorException unreadable(String what, Exception failure) {
         return new MigratorException(MigratorExit.TARGET_MISMATCH,
                 "「" + what + "」を確かめられません（" + SafeFailure.describe(failure) + "）。DB の利用者の権限と接続を確かめてください");
     }
