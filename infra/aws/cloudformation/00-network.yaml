@@ -1,0 +1,335 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: '(1/4) 業務システムを置く network（VPC・subnet・NAT）。既にある VPC を使う時は、この stack を作りません。'
+
+# この file の文字列のうち、AWS の resource に書き込まれる物は英数字だけにしている（日本語は画面の説明と、この comment だけ）。
+# 作る物: 2 つの AZ に、ALB 用（public）・NAT 用（public）・app 用（private、NAT で外へ出る）・DB 用（private、外へ出ない）の subnet を
+# 1 つずつ。ALB 用の subnet には ALB だけを置く（その範囲が「転送ヘッダーを信頼する範囲」になるため）。
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: network
+        Parameters:
+          - VpcCidr
+          - NatGatewayMode
+    ParameterLabels:
+      VpcCidr:
+        default: VPC の範囲（CIDR）。作った後に変えない
+      NatGatewayMode:
+        default: NAT gateway の数
+
+Parameters:
+  VpcCidr:
+    Type: String
+    Default: 10.80.0.0/16
+    # 転送ヘッダーを信頼する範囲は private address（10/8・172.16/12・192.168/16）か 100.64/10 だけなので、VPC もその中に作る。
+    # subnet は /24 を 8 つ取る（/16〜/21）。
+    AllowedPattern: ^(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.0/(1[6-9]|2[01])$
+    ConstraintDescription: 10.0.0.0/8・172.16.0.0/12・192.168.0.0/16・100.64.0.0/10 の中の、/16 から /21 の範囲を書いてください。
+    Description: 社内の network と重ならない範囲。変えると VPC ごと作り直しになるため、作った後は変えないでください。
+  NatGatewayMode:
+    Type: String
+    Default: PerAz
+    AllowedValues:
+      - PerAz
+      - Single
+    Description: PerAz は AZ ごとに 1 つ（片方の AZ が止まっても外への通信が続く）。Single は全体で 1 つ（費用は半分。その AZ が止まると外への通信も止まる）。
+
+Conditions:
+  NatPerAz: !Equals [!Ref NatGatewayMode, PerAz]
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-vpc
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-igw
+
+  VpcGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  # ---- ALB 用（public）。この 2 つの範囲が「転送ヘッダーを信頼する範囲」になるため、ALB の他は何も置かない ----
+  AlbSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Select [0, !Cidr [!Ref VpcCidr, 8, 8]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-alb-a
+
+  AlbSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Select [1, !Cidr [!Ref VpcCidr, 8, 8]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-alb-b
+
+  # ---- NAT 用（public）。ALB 用の subnet と分ける ----
+  NatSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Select [6, !Cidr [!Ref VpcCidr, 8, 8]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-nat-a
+
+  NatSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Select [7, !Cidr [!Ref VpcCidr, 8, 8]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-nat-b
+
+  # ---- app 用（private） ----
+  AppSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Select [2, !Cidr [!Ref VpcCidr, 8, 8]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-app-a
+
+  AppSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Select [3, !Cidr [!Ref VpcCidr, 8, 8]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-app-b
+
+  # ---- DB 用（private。外へ出る経路を持たない） ----
+  DbSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: !Select [4, !Cidr [!Ref VpcCidr, 8, 8]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-db-a
+
+  DbSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: !Select [5, !Cidr [!Ref VpcCidr, 8, 8]]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-db-b
+
+  # ---- NAT ----
+  NatEipA:
+    Type: AWS::EC2::EIP
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      Domain: vpc
+
+  NatGatewayA:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatEipA.AllocationId
+      SubnetId: !Ref NatSubnetA
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-nat-a
+
+  NatEipB:
+    Type: AWS::EC2::EIP
+    Condition: NatPerAz
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      Domain: vpc
+
+  NatGatewayB:
+    Type: AWS::EC2::NatGateway
+    Condition: NatPerAz
+    Properties:
+      AllocationId: !GetAtt NatEipB.AllocationId
+      SubnetId: !Ref NatSubnetB
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-nat-b
+
+  # ---- 経路 ----
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-public
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  AlbRouteTableAssociationA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref AlbSubnetA
+
+  AlbRouteTableAssociationB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref AlbSubnetB
+
+  NatRouteTableAssociationA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref NatSubnetA
+
+  NatRouteTableAssociationB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref NatSubnetB
+
+  AppRouteTableA:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-app-a
+
+  AppDefaultRouteA:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref AppRouteTableA
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGatewayA
+
+  AppRouteTableAssociationA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref AppRouteTableA
+      SubnetId: !Ref AppSubnetA
+
+  AppRouteTableB:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-app-b
+
+  AppDefaultRouteB:
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref AppRouteTableB
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !If [NatPerAz, !Ref NatGatewayB, !Ref NatGatewayA]
+
+  AppRouteTableAssociationB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref AppRouteTableB
+      SubnetId: !Ref AppSubnetB
+
+  DbRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Sub ${AWS::StackName}-db
+
+  DbRouteTableAssociationA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref DbRouteTable
+      SubnetId: !Ref DbSubnetA
+
+  DbRouteTableAssociationB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref DbRouteTable
+      SubnetId: !Ref DbSubnetB
+
+  # image の層は S3 から取る。gateway endpoint は無料で、NAT の通信量を減らす。
+  S3Endpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Gateway
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.s3
+      RouteTableIds:
+        - !Ref AppRouteTableA
+        - !Ref AppRouteTableB
+
+Outputs:
+  VpcId:
+    Description: 10-data と 30-app の VpcId に選ぶ VPC
+    Value: !Ref Vpc
+  AlbSubnetA:
+    Description: 30-app の AlbSubnetA に選ぶ subnet
+    Value: !Ref AlbSubnetA
+  AlbSubnetB:
+    Description: 30-app の AlbSubnetB に選ぶ subnet
+    Value: !Ref AlbSubnetB
+  AlbSubnetCidrs:
+    Description: 30-app の AlbSubnetCidrs に写す値
+    Value: !Join [',', [!GetAtt AlbSubnetA.CidrBlock, !GetAtt AlbSubnetB.CidrBlock]]
+  AppSubnetA:
+    Description: 10-data と 30-app の AppSubnetA に選ぶ subnet
+    Value: !Ref AppSubnetA
+  AppSubnetB:
+    Description: 10-data と 30-app の AppSubnetB に選ぶ subnet
+    Value: !Ref AppSubnetB
+  DbSubnetA:
+    Description: 10-data の DbSubnetA に選ぶ subnet
+    Value: !Ref DbSubnetA
+  DbSubnetB:
+    Description: 10-data の DbSubnetB に選ぶ subnet
+    Value: !Ref DbSubnetB
+  NatPublicIps:
+    Description: app から外への通信の送信元の address（取引先の許可の一覧に載せる時に使う）
+    Value: !If
+      - NatPerAz
+      - !Join [',', [!Ref NatEipA, !Ref NatEipB]]
+      - !Ref NatEipA
