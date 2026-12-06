@@ -253,11 +253,14 @@ class LocalLoginModeProductionIntegrationTest {
         MockHttpServletResponse stale = response(post("/api/feature-enablement/units/NF03/open-preview").with(csrf()), opsA);
         assertThat(stale.getStatus()).isEqualTo(403);
         assertThat(stale.getHeader("X-SES-Error-Code")).isEqualTo(StepUpRequiredException.CODE);
-        // F1b P3-6: 組織・外部の口座の変更も同じく確認を求める（handler の前で止める）
-        for (String path : List.of("/api/organizations", "/api/external-accounts")) {
+        // F1b P3-6: 組織・外部の口座・会計の接続の変更と freee の接続の解除も同じく確認を求める（handler の前で止める）
+        for (String path : List.of("/api/organizations", "/api/external-accounts", "/api/accounting/connections/1/status")) {
             MockHttpServletResponse guarded = response(json(post(path), "{}"), opsA);
             assertThat(guarded.getHeader("X-SES-Error-Code")).as(path).isEqualTo(StepUpRequiredException.CODE);
         }
+        MockHttpServletResponse disconnect = response(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .delete("/integrations/freee").with(csrf()), opsA);
+        assertThat(disconnect.getHeader("X-SES-Error-Code")).as("freee の接続の解除").isEqualTo(StepUpRequiredException.CODE);
         assertThat(status(json(post("/api/security/step-up"), code(nextCode(secretA))), opsA)).isEqualTo(200);
         assertThat(status(post("/api/feature-enablement/units/NF03/open-preview").with(csrf()), opsA)).isEqualTo(200);
 

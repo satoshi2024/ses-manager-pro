@@ -18,7 +18,8 @@ import java.util.Set;
  * session・初回のパスワードの変更（変更の画面だけに止められた session）は対象外。
  *
  * <p>対象: 設定・外部 ID の連携先・緊急の incident・利用者と権限・機能の開放・NF07・管理者による認証アプリの解除・自分のパスワードの変更、
- * 外部連携（integration hub の client・認証情報・購読・再送）・外部の口座・会計の接続・NF02/NF03 の所有の修理・組織（ENT-AUTH-F1b P3-6）。
+ * 外部連携（integration hub の client・認証情報・購読・再送）・外部の口座・会計の接続と freee の接続の解除・NF02/NF03 の所有の修理・組織
+ * （ENT-AUTH-F1b P3-6。freee の接続の開始 {@code GET /integrations/freee/authorize} は画面の遷移のため対象にならない）。
  * 判定の部品が無い slice（{@code @WebMvcTest} 等）では何もしない（部品は {@code ObjectProvider} で受ける）。</p>
  */
 public class PrivilegedOperationStepUpInterceptor implements HandlerInterceptor {
@@ -27,8 +28,8 @@ public class PrivilegedOperationStepUpInterceptor implements HandlerInterceptor 
     public static final List<String> PATHS = List.of("/api/system-configs/**", "/api/identity-providers/**",
             "/api/security/break-glass/**", "/api/users/**", "/api/permission-groups/**", "/api/role-menus/**",
             "/api/feature-enablement/**", "/api/privacy/**", "/api/security/mfa/*/reset", "/api/profile/password",
-            // ENT-AUTH-F1b P3-6: 外部連携の client・認証情報の発行、外部の口座、会計の接続、所有の修理、組織
-            "/api/integration-hub/**", "/api/external-accounts/**", "/api/accounting/connections/**",
+            // ENT-AUTH-F1b P3-6: 外部連携の client・認証情報の発行、外部の口座、会計の接続と freee の接続の解除、所有の修理、組織
+            "/api/integration-hub/**", "/api/external-accounts/**", "/api/accounting/connections/**", "/integrations/freee/**",
             "/api/admin/nf02-nf03/ownership-repair/**", "/api/organizations/**");
 
     private static final Set<String> MUTATING_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
