@@ -61,9 +61,15 @@ class AdministratorContinuityNestingGuardTest {
     @Test
     void guardを開いた操作から利用者の管理の操作を呼ばない() throws IOException {
         assertThat(files("\\bSysUserService\\b")).doesNotContain(ENGINEERS, RESIGNATION, GROUPS);
+        // 画面の API は、対象が管理者かどうかで、確認と理由を通す経路（AdministratorOperationService）と通常の経路に分けて同じ操作を呼ぶ
+        // （ENT-AUTH-E。作成 2・更新 3・停止 3・削除 1）。どれも画面の API の中だけで、guard を開いた操作の中ではない
         assertThat(calls("\\bsysUserService\\s*\\.\\s*((?:createUser|updateUser|updateUserStatus|deleteUser)\\s*\\([^;]*?)\\);"))
-                .containsExactlyEntriesOf(Map.of(USER_API, List.of("createUser(sysUser, authentication",
-                        "updateUser(id, sysUser, authentication", "updateUserStatus(id, status, authentication",
+                .containsExactlyEntriesOf(Map.of(USER_API, List.of(
+                        "createUser(created, authentication", "createUser(created, authentication",
+                        "updateUser(id, changed, authentication", "updateUser(id, changed, authentication",
+                        "updateUser(id, changed, authentication",
+                        "updateUserStatus(id, status, authentication", "updateUserStatus(id, status, authentication",
+                        "updateUserStatus(id, status, authentication",
                         "deleteUser(id, authentication")));
         for (String file : List.of(ENGINEERS, RESIGNATION)) {
             assertThat(source(MAIN.resolve(file))).as(file).doesNotContain("PermissionGroupManagementService");
