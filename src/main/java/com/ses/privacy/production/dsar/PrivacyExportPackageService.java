@@ -304,16 +304,16 @@ public class PrivacyExportPackageService {
         if (reviewer.equals(request.getPreparedBy())) {
             throw BusinessException.of(403, ERROR_PREVIEW_BY_PREPARER);
         }
-        // 審査する人と作成者のどちらかが冷却の間なら草案を見せない（ENT-AUTH-F1 裁定9）
-        if (sensitiveActorPolicy != null) {
-            sensitiveActorPolicy.requireSettled(reviewer, request.getPreparedBy());
-        }
         PrivacyExportPackage draft = findPackage(context.tenantId(), requestId, requested);
         if (draft == null || !PACKAGE_DRAFT.equals(draft.getStatus()) || !sha.equals(draft.getContentSha256())) {
             throw BusinessException.of(409, ERROR_PACKAGE_MISMATCH);
         }
         if (reviewer.equals(draft.getCreatedBy())) {
             throw BusinessException.of(403, ERROR_PREVIEW_BY_PREPARER);
+        }
+        // 審査する人・請求の作成者・草案の作成者の誰かが冷却の間なら草案を見せない（承認と同じ3人。ENT-AUTH-F1 裁定9・F1b P3-4）
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(reviewer, request.getPreparedBy(), draft.getCreatedBy());
         }
         if (expired(draft, now())) {
             throw BusinessException.of(409, ERROR_PACKAGE_EXPIRED);

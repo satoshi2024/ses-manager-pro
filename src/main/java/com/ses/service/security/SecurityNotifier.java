@@ -144,6 +144,12 @@ public class SecurityNotifier {
                 "EMERGENCY_ACCESS_OPENED:" + ticket);
     }
 
+    /** 配備の設定を外した再起動で、緊急の入口を期限の前に閉じた（有効な管理者全員へ。ticket ごとに1回）。 */
+    public void emergencyAccessClosed(String ticket) {
+        send(() -> administratorsExcept(null), "securityNotice.emergencyAccessClosed.title",
+                "securityNotice.emergencyAccessClosed.message", new Object[0], "EMERGENCY_ACCESS_CLOSED:" + ticket);
+    }
+
     /** 本番の管理者の人数が足りないまま起動した（有効な管理者全員へ。1日1回まで）。 */
     public void administratorsShort(java.time.LocalDate day) {
         send(() -> administratorsExcept(null), "securityNotice.administratorsShort.title",

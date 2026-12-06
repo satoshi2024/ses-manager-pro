@@ -890,9 +890,13 @@ try {
   Case 'emergency deadline in UTC' $SteadyOn 'must be Japan time with \+09:00' {
     $td = New-Steady 'true'; Set-Emergency (App $td) 2
     Set-Env (App $td) 'EMERGENCY_ACCESS_EXPIRES_AT' ([DateTimeOffset]::UtcNow.AddHours(2).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)); $td }
-  Case 'emergency ticket with a space' $SteadyOn 'EMERGENCY_ACCESS_TICKET must be 3 to 64 characters' {
+  Case 'emergency ticket with a space' $SteadyOn 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters' {
     $td = New-Steady 'true'; Set-Emergency (App $td) 2 'SEC 2026'; $td }
-  Case 'emergency ticket too short' $SteadyOn 'EMERGENCY_ACCESS_TICKET must be 3 to 64 characters' {
+  Case 'emergency ticket of 54 characters (the longest the incident key holds)' $SteadyOn 'PASS' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) 2 ('T' * 54); $td }
+  Case 'emergency ticket of 55 characters' $SteadyOn 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 2 ('T' * 55); $td }
+  Case 'emergency ticket too short' $SteadyOn 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters' {
     $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) 2 'ab'; $td }
   Case 'emergency deadline as a secret' $SteadyOn 'settings checked by value must be in environment, not secrets: EMERGENCY_ACCESS_EXPIRES_AT' {
     $td = New-Steady 'true'; Set-Emergency (App $td) 2; Remove-Env (App $td) 'EMERGENCY_ACCESS_EXPIRES_AT'

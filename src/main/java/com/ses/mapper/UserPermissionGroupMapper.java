@@ -102,8 +102,8 @@ public interface UserPermissionGroupMapper extends BaseMapper<UserPermissionGrou
 
     /**
      * LOCAL の方式（ENT-AUTH-F1 裁定8）の有効な privacy-admin の username。{@link #selectEffectivePrivacyAdminUsernames} と同じ数え方で、
-     * 「OIDC でログインできる」の代わりに「local でログインできる」（パスワードの hash を持つ。認証アプリの登録は数えない: 日常の管理者の
-     * 数え方と同じ。登録の前の人は最初の login で登録する）を条件にする。
+     * 「OIDC でログインできる」の代わりに「local でログインできる」（パスワードの hash を持ち、初回の設定を終えた: 日常の管理者の数え方
+     * {@code SysUserMapper#selectLocalDailyAdministratorUsernames} と同じ。ENT-AUTH-F1b P3-1）を条件にする。
      */
     @Select("""
         SELECT DISTINCT u.username
@@ -122,6 +122,12 @@ public interface UserPermissionGroupMapper extends BaseMapper<UserPermissionGrou
           AND u.deleted_flag = 0
           AND u.password IS NOT NULL
           AND u.password <> ''
+          AND (EXISTS (SELECT 1 FROM t_user_mfa m
+                       WHERE m.tenant_id = u.tenant_id AND m.user_id = u.id
+                         AND m.encrypted_totp_secret IS NOT NULL AND m.enabled_at IS NOT NULL AND m.deleted_flag = 0)
+               OR EXISTS (SELECT 1 FROM t_user_activation a
+                          WHERE a.tenant_id = u.tenant_id AND a.user_id = u.id
+                            AND a.closed_reason = 'CONSUMED' AND a.deleted_flag = 0))
           AND NOT EXISTS (SELECT 1
                           FROM t_user_permission_group o
                           JOIN m_permission_group og ON og.id = o.group_id

@@ -40,6 +40,8 @@ public class LoginModePolicy {
     static final Set<String> LOCAL_ALLOWED_OIDC_KEYS = Set.of("OIDCTENANTID", "APPSECURITYOIDCTENANTID",
             "APPSECURITYOIDCBREAKGLASSUSERNAMES", "APPSECURITYOIDCBREAKGLASSLOGINENABLED");
     private static final String JSON_VARIABLE = "SPRINGAPPLICATIONJSON";
+    /** 方式の名前の正規形（{@code LOGIN_MODE} と {@code app.security.login-mode}）。 */
+    static final Set<String> MODE_KEYS = Set.of("LOGINMODE", "APPSECURITYLOGINMODE");
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final Environment environment;
@@ -110,10 +112,47 @@ public class LoginModePolicy {
         if (!oidcInLocal.isEmpty()) {
             problems.add("ログインの方式が LOCAL の時は OIDC の設定（OIDC_TENANT_ID を除く）を置かないでください: " + String.join(",", oidcInLocal));
         }
+        Set<String> aliases = modeAliases();
+        if (!aliases.isEmpty()) {
+            problems.add("ログインの方式は環境変数 " + LoginMode.VARIABLE + " だけで与えてください（別の綴り・SPRING_APPLICATION_JSON・system property では"
+                    + "与えない。配備の照合が見るのは " + LoginMode.VARIABLE + " だけです）: " + String.join(",", aliases));
+        }
         if (mode != null && (oidcEnabled != (mode == LoginMode.OIDC) || localLoginEnabled != (mode == LoginMode.LOCAL))) {
             problems.add("ログインの方式（" + mode + "）と OIDC・local のログインの実効値が食い違っています（他の出処で上書きしないでください）");
         }
         return problems;
+    }
+
+    /**
+     * 方式の別名（ENT-AUTH-F1b P3-5）: 環境変数は {@code LOGIN_MODE} の綴りだけを受け、正規名 {@code APP_SECURITY_LOGIN_MODE} 等の別の綴りと、
+     * system property・{@code SPRING_APPLICATION_JSON} の方式の名前（{@code LOGIN_MODE}・{@code app.security.login-mode}）は拒む。
+     */
+    private Set<String> modeAliases() {
+        Set<String> aliases = new TreeSet<>();
+        Map<String, String> env = systemEnvironment == null ? null : systemEnvironment.get();
+        if (env != null) {
+            for (Map.Entry<String, String> entry : env.entrySet()) {
+                String key = nameKey(entry.getKey());
+                if (MODE_KEYS.contains(key) && !LoginMode.VARIABLE.equals(entry.getKey())) {
+                    aliases.add(entry.getKey());
+                }
+                if (JSON_VARIABLE.equals(key) && entry.getValue() != null) {
+                    jsonKeys(entry.getValue()).stream().filter(name -> MODE_KEYS.contains(nameKey(name))).forEach(aliases::add);
+                }
+            }
+        }
+        Properties props = systemProperties == null ? null : systemProperties.get();
+        if (props != null) {
+            for (String name : props.stringPropertyNames()) {
+                if (MODE_KEYS.contains(nameKey(name))) {
+                    aliases.add(name);
+                }
+                if (JSON_VARIABLE.equals(nameKey(name)) && props.getProperty(name) != null) {
+                    jsonKeys(props.getProperty(name)).stream().filter(key -> MODE_KEYS.contains(nameKey(key))).forEach(aliases::add);
+                }
+            }
+        }
+        return aliases;
     }
 
     /** 配備の設定の名前（環境変数・system property・SPRING_APPLICATION_JSON の key）。 */

@@ -356,24 +356,32 @@ class AdministratorContinuityGuardH2Test {
      * 数える。認証アプリの登録は数えない。緊急の口座と管理者でない利用者・パスワードの無い利用者は数えない（seed の管理者がいるため差で見る）。
      */
     @Test
-    void LOCALの方式の三つの条件はパスワードを持つ有効な管理者を数え緊急の口座と管理者でない利用者を除く() {
+    void LOCALの方式の三つの条件は初回の設定を終えた有効な管理者を数え緊急の口座と管理者でない利用者と設定の前の管理者を除く() {
         org.springframework.mock.env.MockEnvironment environment = new org.springframework.mock.env.MockEnvironment();
         environment.setActiveProfiles("prod");
         environment.setProperty(com.ses.config.LoginMode.PROPERTY, "LOCAL");
         LOGIN_MODE.set(new com.ses.config.LoginModePolicy(environment, java.util.Map::of, java.util.Properties::new));
         java.util.Map<String, Integer> before = counts();
 
+        // 初回の設定を終えた管理者（a は認証アプリを登録済み、b は使い終えた設定コードがある。ENT-AUTH-F1b P3-1）
         long a = user("rb-guard-h2-local-a", "管理者");
         member(a, PRIVACY_ADMIN_GROUP);
+        enrolled(a);
         long b = user("rb-guard-h2-local-b", "管理者");
         member(b, PRIVACY_ADMIN_GROUP);
+        consumedActivation(b);
+        // 作成の時の誰も知らないパスワードのまま（初回の設定の前）の管理者は数えない
+        long notSetUp = user("rb-guard-h2-local-new", "管理者");
+        member(notSetUp, PRIVACY_ADMIN_GROUP);
         long breakGlass = breakGlassAdmin(BREAK_GLASS_A);
         member(breakGlass, PRIVACY_ADMIN_GROUP);
         long noPassword = user("rb-guard-h2-local-nopw", "管理者");
         member(noPassword, PRIVACY_ADMIN_GROUP);
+        enrolled(noPassword);
         jdbc.update("UPDATE sys_user SET password = '' WHERE id = ?", noPassword);
         long sales = user("rb-guard-h2-local-sales", "営業");
         member(sales, PRIVACY_ADMIN_GROUP);
+        enrolled(sales);
 
         java.util.Map<String, Integer> after = counts();
         assertEquals(before.get("DAILY_ADMINISTRATORS") + 2, after.get("DAILY_ADMINISTRATORS"), "外部 ID の連携は要らない");
@@ -385,6 +393,23 @@ class AdministratorContinuityGuardH2Test {
         java.util.Map<String, Integer> oidc = counts();
         linkedAdmin("local-linked", PRIVACY_ADMIN_GROUP);
         assertEquals(oidc.get("PRIVACY_ADMINISTRATORS") + 1, counts().get("PRIVACY_ADMINISTRATORS"));
+
+        // 初回の設定を終えると数える
+        LOGIN_MODE.set(new com.ses.config.LoginModePolicy(environment, java.util.Map::of, java.util.Properties::new));
+        consumedActivation(notSetUp);
+        assertEquals(after.get("DAILY_ADMINISTRATORS") + 1, counts().get("DAILY_ADMINISTRATORS"));
+    }
+
+    private void enrolled(long userId) {
+        jdbc.update("INSERT INTO t_user_mfa (tenant_id, user_id, encrypted_totp_secret, secret_key_version, enabled_at, "
+                + "deleted_flag) VALUES (?, ?, 'v1:rb-guard-h2', 'v1', ?, 0)", TENANT, userId, LocalDateTime.of(2026, 11, 1, 10, 0));
+    }
+
+    private void consumedActivation(long userId) {
+        jdbc.update("INSERT INTO t_user_activation (tenant_id, user_id, purpose, active_purpose, code_hash, hash_key_version, issued_by, "
+                        + "bootstrap, issued_at, expires_at, closed_at, closed_reason, deleted_flag) VALUES (?, ?, 'INITIAL', NULL, ?, 'v1', 1, 0, "
+                        + "?, ?, ?, 'CONSUMED', 0)", TENANT, userId, String.format("%064d", userId),
+                LocalDateTime.of(2026, 11, 1, 9, 0), LocalDateTime.of(2026, 11, 4, 9, 0), LocalDateTime.of(2026, 11, 1, 10, 0));
     }
 
     /** 管理者でない利用者の停止・権限 group の置換は、NF07 の世代の行を lock しない（行も作らない）。管理者の変更は lock する。 */

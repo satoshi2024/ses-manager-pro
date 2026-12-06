@@ -968,7 +968,8 @@ if ($Phase -eq 'Initial') {
 }
 
 # ENT-AUTH-F1 (deploy-runbook 1.0 rows 44-45, 5.4): the emergency entry opened by the deployment. Both settings or none; not with
-# the first bootstrap; the ticket is 3 to 64 characters of A-Z a-z 0-9 . _ : # / -; the deadline is Japan time (+09:00). With
+# the first bootstrap; the ticket is 3 to 54 characters of A-Z a-z 0-9 . _ : # / - (the incident key column holds 64 characters
+# including the 10-character prefix EMERGENCY:); the deadline is Japan time (+09:00). With
 # real values, the deadline must lie in the future and within 4 hours (the app refuses anything else at the start).
 $emergencyExpires = @(EnvValues 'EMERGENCY_ACCESS_EXPIRES_AT' | Where-Object { $_ })
 $emergencyTicket = @(EnvValues 'EMERGENCY_ACCESS_TICKET' | Where-Object { $_ })
@@ -977,8 +978,8 @@ if ($emergencyExpires.Count -gt 1 -or $emergencyTicket.Count -gt 1 -or $emergenc
 }
 if ($emergencyTicket.Count -eq 1) {
   if ($Phase -eq 'Initial') { Fail 'the emergency entry does not open with the first bootstrap start (deploy-runbook 5.4)' }
-  if ($emergencyTicket[0] -cnotmatch '^[A-Za-z0-9._:#/-]{3,64}$') {
-    Fail 'EMERGENCY_ACCESS_TICKET must be 3 to 64 characters of A-Z a-z 0-9 . _ : # / - (deploy-runbook 1.0 row 45)'
+  if ($emergencyTicket[0] -cnotmatch '^[A-Za-z0-9._:#/-]{3,54}$') {
+    Fail 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters of A-Z a-z 0-9 . _ : # / - (deploy-runbook 1.0 row 45)'
   }
   if ($emergencyExpires[0] -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?\+09:00$') {
     Fail 'EMERGENCY_ACCESS_EXPIRES_AT must be Japan time with +09:00, e.g. 2026-12-01T18:00:00+09:00 (deploy-runbook 1.0 row 44)'

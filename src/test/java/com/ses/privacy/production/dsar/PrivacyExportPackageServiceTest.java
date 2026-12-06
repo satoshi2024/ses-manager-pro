@@ -684,8 +684,8 @@ class PrivacyExportPackageServiceTest {
                 assertThat(e.getMessageKey()).isEqualTo("error.sensitiveActor.cooling");
             });
         }
-        org.mockito.Mockito.verify(cooling).requireSettled(ADMIN_B, ADMIN_A);
-        org.mockito.Mockito.verify(cooling).requireSettled(ADMIN_B, ADMIN_A, pkg.getCreatedBy());
+        // 草案の確認と承認は同じ3人を見る（F1b P3-4）
+        org.mockito.Mockito.verify(cooling, org.mockito.Mockito.times(2)).requireSettled(ADMIN_B, ADMIN_A, pkg.getCreatedBy());
         assertThat(requestMapper.selectById(id).getStatus()).isEqualTo("PREVIEWED");
         assertThat(packageMapper.selectById(pkg.getId()).getStatus()).isEqualTo("DRAFT");
     }

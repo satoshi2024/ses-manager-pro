@@ -17,7 +17,8 @@ import java.util.Set;
  * {@code STEP_UP_REQUIRED} で、画面は共通の modal で確かめてやり直す）。OIDC の方式・OIDC の session・prod 以外・本番初回の bootstrap の
  * session・初回のパスワードの変更（変更の画面だけに止められた session）は対象外。
  *
- * <p>対象: 設定・外部 ID の連携先・緊急の incident・利用者と権限・機能の開放・NF07・管理者による認証アプリの解除・自分のパスワードの変更。
+ * <p>対象: 設定・外部 ID の連携先・緊急の incident・利用者と権限・機能の開放・NF07・管理者による認証アプリの解除・自分のパスワードの変更、
+ * 外部連携（integration hub の client・認証情報・購読・再送）・外部の口座・会計の接続・NF02/NF03 の所有の修理・組織（ENT-AUTH-F1b P3-6）。
  * 判定の部品が無い slice（{@code @WebMvcTest} 等）では何もしない（部品は {@code ObjectProvider} で受ける）。</p>
  */
 public class PrivilegedOperationStepUpInterceptor implements HandlerInterceptor {
@@ -25,7 +26,10 @@ public class PrivilegedOperationStepUpInterceptor implements HandlerInterceptor 
     /** 対象の path（{@code WebConfig} が登録に使う）。 */
     public static final List<String> PATHS = List.of("/api/system-configs/**", "/api/identity-providers/**",
             "/api/security/break-glass/**", "/api/users/**", "/api/permission-groups/**", "/api/role-menus/**",
-            "/api/feature-enablement/**", "/api/privacy/**", "/api/security/mfa/*/reset", "/api/profile/password");
+            "/api/feature-enablement/**", "/api/privacy/**", "/api/security/mfa/*/reset", "/api/profile/password",
+            // ENT-AUTH-F1b P3-6: 外部連携の client・認証情報の発行、外部の口座、会計の接続、所有の修理、組織
+            "/api/integration-hub/**", "/api/external-accounts/**", "/api/accounting/connections/**",
+            "/api/admin/nf02-nf03/ownership-repair/**", "/api/organizations/**");
 
     private static final Set<String> MUTATING_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
 

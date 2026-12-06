@@ -26,12 +26,13 @@ import java.net.URISyntaxException;
  *
  * <p>ログインの方式（ENT-AUTH-F1）: {@code LOGIN_MODE} が必須。OIDC の方式は IdP の固定 metadata と多要素の保証の許可値を求め、LOCAL の方式は
  * OIDC の設定を置かせない（{@link LoginModePolicy#configurationProblems}）。日常の管理者は2名以上（OIDC は APPROVED の外部 ID、LOCAL は
- * 有効でパスワードを持つ管理者。認証アプリの登録は数えず、未登録の数を WARN と metric と画面の帯で出す）、緊急の口座はちょうど1つで
+ * 有効でパスワードを持ち、初回の設定を終えた管理者（認証アプリの登録か設定コードの使用の記録がある。F1b P3-1）。今の認証アプリの登録は
+ * 条件にせず、未登録の数を WARN と metric と画面の帯で出す）、緊急の口座はちょうど1つで
  * {@code admin} と別の口座。初回の bootstrap の完了の後は、人数の不足では起動を止めず（日常の管理者が0名の時だけ止める）、ERROR の log・
  * metric・画面の帯・管理者への通知で知らせる（{@link AdministratorReadinessMonitor}）。</p>
  *
  * <p>本番初回の期限付きbootstrap mode（{@link ProductionBootstrapMode}）の有効期間中だけ、break-glass管理者の
- * 登録検査（ちょうど2件・有効な管理者・MFA登録済み）と、OIDCでログインできる管理者の人数検査を省略し、
+ * 登録検査（ちょうど1件・有効な管理者・MFA登録済み）と、日常の管理者の人数検査を省略し、
  * 代わりにbootstrapの前提を検査する。通常local loginの無効化を含むその他の検査は常に行い、
  * bootstrapを無効にすれば完全な検査へ戻る。
  *
@@ -318,7 +319,8 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
     }
 
     /**
-     * LOCAL の方式の日常の管理者: 設定の tenant の有効な管理者で、パスワード（の hash）を持ち、緊急の口座と初期管理者 {@code admin} でない人。
+     * LOCAL の方式の日常の管理者: 設定の tenant の有効な管理者で、パスワード（の hash）を持ち、初回の設定を終え（ENT-AUTH-F1b P3-1。
+     * {@code SysUserMapper#selectLocalDailyAdministratorUsernames}）、緊急の口座と初期管理者 {@code admin} でない人。
      * 認証アプリの登録は数えない（登録し直しの途中で人数を割り、guard が登録し直しそのものを拒むことになるため。裁定4・inventory §4.3）。
      */
     private AdministratorConditionCheck validateLocalAdministrators(List<String> errors, List<String> shortages) {
@@ -335,7 +337,7 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
     }
 
     private Set<String> localDailyAdministrators() {
-        Set<String> administrators = normalizedNames(sysUserMapper.selectActiveUsernamesWithPasswordByRole(tenantId(), ADMIN_ROLE));
+        Set<String> administrators = normalizedNames(sysUserMapper.selectLocalDailyAdministratorUsernames(tenantId(), ADMIN_ROLE));
         administrators.removeAll(normalizedNames(oidcProperties.getBreakGlassUsernames()));
         administrators.remove(ProductionBootstrapMode.BOOTSTRAP_USERNAME);
         return administrators;
@@ -613,7 +615,7 @@ public class ProductionSecurityConfigurationValidator implements ApplicationRunn
 
     /**
      * break-glass管理者の検査（完全な検査だけ）。条件を満たすbreak-glass管理者の人数を返す（管理者の継続性guardも使う。
-     * {@link #checkAdministratorConditions}）。満たすのは、ちょうど2件で、2件とも以下の検査を全て通る場合だけ。
+     * {@link #checkAdministratorConditions}）。満たすのは、ちょうど1件で、その口座が以下の検査を全て通る場合だけ。
      */
     private AdministratorConditionCheck validateBreakGlassUsers(List<String> errors, List<String> shortages) {
         AdministratorConditionCheck.Condition condition = AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS;

@@ -56,7 +56,7 @@ class ProductionLoginModeValidatorTest {
         oidc.setBreakGlassUsernames(Set.of("emergency-01"));
         when(users.selectByUsername("emergency-01")).thenReturn(user(9L, "emergency-01"));
         when(mfa.countEnrolled("default", 9L)).thenReturn(1);
-        when(users.selectActiveUsernamesWithPasswordByRole("default", "管理者"))
+        when(users.selectLocalDailyAdministratorUsernames("default", "管理者"))
                 .thenReturn(List.of("ops-a", "ops-b", "emergency-01", "admin"));
         when(mfa.selectEnrolledActiveUsernamesByRole("default", "管理者")).thenReturn(List.of("ops-a", "emergency-01"));
         when(latch.findCompletedAt()).thenReturn(Optional.empty());
@@ -98,6 +98,26 @@ class ProductionLoginModeValidatorTest {
         assertThatThrownBy(validator()::validate).hasMessageContaining("app.security.oidc.enabled");
     }
 
+    /** F1b P3-5: 方式は環境変数 LOGIN_MODE の綴りだけで受ける（配備の照合が見る名前と揃える）。別名・JSON・system property は拒む。 */
+    @Test
+    void 方式の別名とJSONとsystem_propertyでの指定は起動しない() {
+        for (String alias : List.of("APP_SECURITY_LOGINMODE", "APP_SECURITY_LOGIN_MODE", "login_mode")) {
+            env.put(alias, "LOCAL");
+            assertThatThrownBy(validator()::validate).as(alias).hasMessageContaining("環境変数 LOGIN_MODE だけで")
+                    .hasMessageContaining(alias);
+            env.remove(alias);
+        }
+        env.put("SPRING_APPLICATION_JSON", "{\"app\":{\"security\":{\"login-mode\":\"LOCAL\"}}}");
+        assertThatThrownBy(validator()::validate).hasMessageContaining("app.security.login-mode");
+        env.put("SPRING_APPLICATION_JSON", "{\"LOGIN_MODE\":\"LOCAL\"}");
+        assertThatThrownBy(validator()::validate).hasMessageContaining("環境変数 LOGIN_MODE だけで");
+        env.remove("SPRING_APPLICATION_JSON");
+        systemProperties.setProperty("LOGIN_MODE", "LOCAL");
+        assertThatThrownBy(validator()::validate).hasMessageContaining("環境変数 LOGIN_MODE だけで");
+        systemProperties.clear();
+        assertThatCode(validator()::validate).as("LOGIN_MODE の環境変数だけなら通る").doesNotThrowAnyException();
+    }
+
     @Test
     void LOCALの方式でOIDCの設定が残っていれば起動しない() {
         env.put("OIDC_ISSUER_URI", "https://idp.example");
@@ -126,7 +146,7 @@ class ProductionLoginModeValidatorTest {
 
     @Test
     void 初回は人数の不足で起動せず完了の後は日常の管理者が1名以上なら起動を続けて知らせる() {
-        when(users.selectActiveUsernamesWithPasswordByRole("default", "管理者")).thenReturn(List.of("ops-a", "emergency-01", "admin"));
+        when(users.selectLocalDailyAdministratorUsernames("default", "管理者")).thenReturn(List.of("ops-a", "emergency-01", "admin"));
         when(mfa.countEnrolled("default", 9L)).thenReturn(0);
         assertThatThrownBy(validator()::validate).hasMessageContaining("現在1名").hasMessageContaining("MFA enrollment完了済み");
         verify(latch, never()).markCompletedIfAbsent();
@@ -137,7 +157,7 @@ class ProductionLoginModeValidatorTest {
         verify(monitor).reportStartup(anyList(), shortages.capture(), org.mockito.ArgumentMatchers.anyInt());
         assertThat(shortages.getValue()).hasSize(2);
 
-        when(users.selectActiveUsernamesWithPasswordByRole("default", "管理者")).thenReturn(List.of("emergency-01", "admin"));
+        when(users.selectLocalDailyAdministratorUsernames("default", "管理者")).thenReturn(List.of("emergency-01", "admin"));
         assertThatThrownBy(validator()::validate).as("日常の管理者が0名なら止める").hasMessageContaining("現在0名");
     }
 

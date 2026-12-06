@@ -26,6 +26,16 @@ public interface BreakGlassIncidentMapper extends BaseMapper<BreakGlassIncident>
             + "AND deleted_flag = 0")
     BreakGlassIncident selectByKey(@Param("tenantId") String tenantId, @Param("incidentKey") String incidentKey);
 
+    /** 開いたままの配備の設定による緊急の入口の incident（期限を過ぎた行も含む。ENT-AUTH-F1b P2-2）。 */
+    @Select("SELECT * FROM t_break_glass_incident WHERE tenant_id = #{tenantId} AND status = 'ACTIVE' "
+            + "AND incident_key LIKE 'EMERGENCY:%' AND deleted_flag = 0 ORDER BY id")
+    java.util.List<BreakGlassIncident> selectActiveEmergency(@Param("tenantId") String tenantId);
+
+    /** 緊急の入口の incident を閉じる（ACTIVE の行だけ。並んだ起動の片方だけが閉じる）。 */
+    @org.apache.ibatis.annotations.Update("UPDATE t_break_glass_incident SET status = 'CLOSED', closed_at = #{now} "
+            + "WHERE tenant_id = #{tenantId} AND id = #{id} AND status = 'ACTIVE' AND incident_key LIKE 'EMERGENCY:%' AND deleted_flag = 0")
+    int closeEmergency(@Param("tenantId") String tenantId, @Param("id") Long id, @Param("now") LocalDateTime now);
+
     @Select("SELECT * FROM t_break_glass_incident WHERE id = #{id} AND tenant_id = #{tenantId} "
             + "AND deleted_flag = 0")
     BreakGlassIncident selectByIdAndTenant(@Param("tenantId") String tenantId, @Param("id") Long id);

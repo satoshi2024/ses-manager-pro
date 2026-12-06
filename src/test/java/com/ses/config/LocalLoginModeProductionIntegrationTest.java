@@ -114,6 +114,8 @@ class LocalLoginModeProductionIntegrationTest {
     static final String TICKET = "ENT-F1-LOCAL";
     private static final String OPS_A = "f1-local-ops-a";
     private static final String OPS_B = "f1-local-ops-b";
+    /** 初回の設定の前の管理者（日常の管理者に数えない。ENT-AUTH-F1b P3-1）。 */
+    private static final String OPS_C = "f1-local-ops-c";
     private static final String EMERGENCY_PASSWORD = "Emergency-Account-2026";
     private static final String PASSWORD = "Local-Mode-First-2026";
 
@@ -143,7 +145,7 @@ class LocalLoginModeProductionIntegrationTest {
     @Autowired
     private AdministratorReadinessMonitor readinessMonitor;
     @Autowired
-    private EmergencyAccessMode emergencyAccessMode;
+    private org.springframework.context.ApplicationContext applicationContext;
     @Autowired
     private FeatureEnablementTestConfiguration.MutableTestClock clock;
 
@@ -179,6 +181,8 @@ class LocalLoginModeProductionIntegrationTest {
     void IdP無しで緊急の口座が設定コードを発行し日常の管理者が最初の設定とTOTPのloginで機能を1名で開ける() throws Exception {
         clock.reset();
         // 0. 起動: 本物の起動時検査が通り、初回の完了の印を書いた（認証アプリの未登録の日常の管理者2名を知らせる）
+        assertThat(localPrivacyAdministrators()).as("privacy-admin も日常の管理者と同じ数え方（初回の設定の前の %s を数えない）", OPS_C)
+                .containsExactly(OPS_A, OPS_B);
         assertThat(Mockito.mockingDetails(securityValidator).isMock()).isFalse();
         assertThat(completionLatch.findCompletedAt()).isPresent();
         AdministratorReadinessMonitor.Readiness readiness = readinessMonitor.current();
@@ -188,9 +192,9 @@ class LocalLoginModeProductionIntegrationTest {
         assertThat(readiness.unenrolled()).isEqualTo(2);
         assertThat(readiness.shortage()).isFalse();
         assertThat(securityValidator.checkAdministratorConditions()).allSatisfy(check -> assertThat(check.satisfied()).isTrue());
+        assertThat(dailyAdministrators()).as("初回の設定の前の %s は数えない", OPS_C).isEqualTo(2);
 
-        // 1. 緊急の入口: 必須の監査・緊急の口座の incident（期限まで）・管理者への通知
-        assertThat(emergencyAccessMode.isOpen()).isTrue();
+        // 1. 緊急の入口: 必須の監査・緊急の口座の incident（期限まで）・管理者への通知（開いているかは DB の incident で決める）
         Map<String, Object> incident = jdbc.queryForMap("SELECT * FROM t_break_glass_incident WHERE incident_key = ?",
                 EmergencyAccessMode.INCIDENT_KEY_PREFIX + TICKET);
         assertThat(incident.get("status")).isEqualTo("ACTIVE");
@@ -214,6 +218,7 @@ class LocalLoginModeProductionIntegrationTest {
         // 3. 設定コードの発行（対象が管理者: 理由と15分以内の確認。登録した直後なので確認は済んでいる）
         String codeA = issue(emergency, OPS_A);
         String codeB = issue(emergency, OPS_B);
+        String codeC = issue(emergency, OPS_C);
 
         // 4. 最初の設定: 設定コード → パスワード（BCrypt）と認証アプリ → 回復コード
         String secretA = activate(codeA).get(0);
@@ -221,6 +226,10 @@ class LocalLoginModeProductionIntegrationTest {
         String secretB = b.get(0);
         assertThat(jdbc.queryForObject("SELECT password FROM sys_user WHERE username = ?", String.class, OPS_A)).startsWith("$2");
         assertThat(securityValidator.countUnenrolledAdministrators()).isZero();
+        assertThat(dailyAdministrators()).as("%s は初回の設定を終えるまで数えない", OPS_C).isEqualTo(2);
+        activate(codeC);
+        assertThat(dailyAdministrators()).as("初回の設定を終えた %s を数える", OPS_C).isEqualTo(3);
+        assertThat(localPrivacyAdministrators()).containsExactly(OPS_A, OPS_B, OPS_C);
 
         // 5. 本物の POST /login → 確認コード
         MockHttpSession opsA = login(OPS_A, PASSWORD, "/mfa/challenge");
@@ -244,6 +253,11 @@ class LocalLoginModeProductionIntegrationTest {
         MockHttpServletResponse stale = response(post("/api/feature-enablement/units/NF03/open-preview").with(csrf()), opsA);
         assertThat(stale.getStatus()).isEqualTo(403);
         assertThat(stale.getHeader("X-SES-Error-Code")).isEqualTo(StepUpRequiredException.CODE);
+        // F1b P3-6: 組織・外部の口座の変更も同じく確認を求める（handler の前で止める）
+        for (String path : List.of("/api/organizations", "/api/external-accounts")) {
+            MockHttpServletResponse guarded = response(json(post(path), "{}"), opsA);
+            assertThat(guarded.getHeader("X-SES-Error-Code")).as(path).isEqualTo(StepUpRequiredException.CODE);
+        }
         assertThat(status(json(post("/api/security/step-up"), code(nextCode(secretA))), opsA)).isEqualTo(200);
         assertThat(status(post("/api/feature-enablement/units/NF03/open-preview").with(csrf()), opsA)).isEqualTo(200);
 
@@ -262,6 +276,58 @@ class LocalLoginModeProductionIntegrationTest {
         assertThat(status(json(post("/api/security/mfa/verify"), code(b.get(1))), recovery)).isEqualTo(200);
         assertThat(status(get("/api/feature-enablement/units"), recovery)).isEqualTo(403);
         assertThat(secretB).isNotBlank();
+
+        // 10. 設定を外して再起動すると、期限の前でも緊急の入口を閉じ、緊急の口座の session を終える（ENT-AUTH-F1b P2-2）
+        assertThat(status(get("/api/users"), emergency)).as("閉じる前は緊急の口座の session が使える").isEqualTo(200);
+        restartWithoutEmergencySettings();
+        Map<String, Object> closed = jdbc.queryForMap("SELECT status, closed_at FROM t_break_glass_incident WHERE incident_key = ?",
+                EmergencyAccessMode.INCIDENT_KEY_PREFIX + TICKET);
+        assertThat(closed.get("status")).isEqualTo("CLOSED");
+        assertThat(closed.get("closed_at")).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code = ?", Integer.class,
+                EmergencyAccessMode.CLOSE_AUDIT_CODE)).isEqualTo(1);
+        assertThat(status(get("/api/users"), emergency)).as("緊急の口座の session は失効した").isIn(401, 403);
+        MockHttpServletResponse refused = response(post("/login").param("username", EMERGENCY).param("password", EMERGENCY_PASSWORD)
+                .with(csrf()), new MockHttpSession());
+        assertThat(refused.getRedirectedUrl()).as("緊急の口座は login できない").contains("/login").doesNotContain("/mfa/");
+        assertThat(page("/login", new MockHttpSession())).doesNotContain("id=\"login-emergency-caption\"");
+        awaitCount("SELECT COUNT(*) FROM t_notification WHERE type = 'ACCOUNT_SECURITY' AND recipient_user_id = ? "
+                + "AND dedupe_key LIKE 'SECURITY:EMERGENCY_ACCESS_CLOSED:" + TICKET + ":%'", userId(OPS_A));
+        // もう一度起動しても、閉じた incident には何もしない（監査は1件のまま）
+        restartWithoutEmergencySettings();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code = ?", Integer.class,
+                EmergencyAccessMode.CLOSE_AUDIT_CODE)).isEqualTo(1);
+    }
+
+    /** EMERGENCY_ACCESS_* の無い prod の起動の最後（ApplicationReadyEvent）と同じ処理を、この context の部品で行う。 */
+    private void restartWithoutEmergencySettings() {
+        org.springframework.mock.env.MockEnvironment withoutSettings = new org.springframework.mock.env.MockEnvironment();
+        withoutSettings.setActiveProfiles("prod");
+        EmergencyAccessMode restarted = new EmergencyAccessMode(withoutSettings, clock,
+                applicationContext.getBeanProvider(OidcSecurityProperties.class),
+                applicationContext.getBeanProvider(com.ses.mapper.SysUserMapper.class),
+                applicationContext.getBeanProvider(com.ses.mapper.BreakGlassIncidentMapper.class),
+                applicationContext.getBeanProvider(com.ses.service.AuditLogService.class),
+                applicationContext.getBeanProvider(com.ses.service.security.SecurityNotifier.class),
+                applicationContext.getBeanProvider(org.springframework.transaction.PlatformTransactionManager.class),
+                applicationContext.getBeanProvider(ProductionBootstrapMode.class),
+                applicationContext.getBeanProvider(com.ses.mapper.UserMfaMapper.class),
+                applicationContext.getBeanProvider(com.ses.service.security.PersistentSessionService.class));
+        restarted.validateAtStartup();
+        restarted.openWhenReady();
+    }
+
+    /** 起動時検査と同じ照会で数えた日常の管理者の人数。 */
+    private int dailyAdministrators() {
+        return securityValidator.checkAdministratorConditions().stream()
+                .filter(check -> check.condition() == AdministratorConditionCheck.Condition.DAILY_ADMINISTRATORS)
+                .findFirst().orElseThrow().count();
+    }
+
+    /** NF07 の開放の条件が LOCAL の方式で数える privacy-admin（緊急の口座と admin を除く前の照会の結果）。 */
+    private List<String> localPrivacyAdministrators() {
+        return applicationContext.getBean(com.ses.mapper.UserPermissionGroupMapper.class)
+                .selectEffectiveLocalPrivacyAdminUsernames("default", "管理者");
     }
 
     // ---------------------------------------------------------------- helper

@@ -28,10 +28,19 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     List<SysUser> selectActiveByRoleAndTenant(@Param("role") String role,
                                                @Param("tenantId") String tenantId);
 
-    /** LOCAL の方式の日常の管理者の候補: 設定の tenant の有効な利用者で、指定の role・パスワード（の hash）を持つ人の username。 */
-    @Select("SELECT username FROM sys_user WHERE tenant_id = #{tenantId} AND role = #{role} AND status = 1 AND deleted_flag = 0 "
-            + "AND password IS NOT NULL AND password <> '' ORDER BY id")
-    List<String> selectActiveUsernamesWithPasswordByRole(@Param("tenantId") String tenantId, @Param("role") String role);
+    /**
+     * LOCAL の方式の日常の管理者の候補: 設定の tenant の有効な利用者で、指定の role・パスワード（の hash）を持ち、<b>初回の設定を終えた</b>人の
+     * username（ENT-AUTH-F1b P3-1）。作成の時のパスワードは誰も知らない乱数のため、設定コードで本人が設定するまでは数えない。終えたかは既存の表で
+     * 決める: 認証アプリを登録済み（{@code t_user_mfa}）か、使い終えた設定コード（{@code t_user_activation} の {@code CONSUMED}）がある。
+     * 認証アプリの登録の有無そのものは条件にしない（登録し直しの途中でも数える。未登録の人数は帯で知らせる）。
+     */
+    @Select("SELECT u.username FROM sys_user u WHERE u.tenant_id = #{tenantId} AND u.role = #{role} AND u.status = 1 "
+            + "AND u.deleted_flag = 0 AND u.password IS NOT NULL AND u.password <> '' "
+            + "AND (EXISTS (SELECT 1 FROM t_user_mfa m WHERE m.tenant_id = u.tenant_id AND m.user_id = u.id "
+            + "AND m.encrypted_totp_secret IS NOT NULL AND m.enabled_at IS NOT NULL AND m.deleted_flag = 0) "
+            + "OR EXISTS (SELECT 1 FROM t_user_activation a WHERE a.tenant_id = u.tenant_id AND a.user_id = u.id "
+            + "AND a.closed_reason = 'CONSUMED' AND a.deleted_flag = 0)) ORDER BY u.id")
+    List<String> selectLocalDailyAdministratorUsernames(@Param("tenantId") String tenantId, @Param("role") String role);
 
     /** ロール候補を現在tenant内だけで取得する（無効ユーザーも理由判定のため含める）。 */
     @Select("SELECT * FROM sys_user WHERE tenant_id = #{tenantId} AND role = #{role} "
