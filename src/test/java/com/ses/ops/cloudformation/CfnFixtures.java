@@ -1,11 +1,21 @@
 package com.ses.ops.cloudformation;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
+import org.springframework.core.io.ClassPathResource;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
 import static com.ses.ops.cloudformation.CfnTemplate.asMap;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -110,6 +120,51 @@ public final class CfnFixtures {
     public static final String[] HOLD_JOURNAL = {"HoldJournalStackName", JOURNAL};
     public static final String[] ADMIN_TASK = {"EnableDatabaseAdminTask", "true"};
     public static final String[] OPERATIONS_TASK = {"EnableOperationsTask", "true"};
+
+    /**
+     * 30-app の app の task definition の環境変数と、参照する secret の値（渡した物だけ）を持つ、prod の Environment。環境変数の短い名前を
+     * property に結び付ける yml も読む（application.yml は prod の時も読まれ、application-prod.yml が優先する）。
+     */
+    public static StandardEnvironment appEnvironment(Map<String, String> parameters, Map<String, String> secretValues) {
+        JsonNode container = EcsTaskDefinitionJson.render(app(parameters).properties("AppTaskDefinition")).path("containerDefinitions").get(0);
+        Map<String, Object> variables = new LinkedHashMap<>();
+        container.path("environment").forEach(entry -> variables.put(entry.path("name").asText(), entry.path("value").asText()));
+        container.path("secrets").forEach(entry -> {
+            String value = secretValues.get(entry.path("name").asText());
+            if (value != null) {
+                variables.put(entry.path("name").asText(), value);
+            }
+        });
+        StandardEnvironment environment = new StandardEnvironment();
+        environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+        environment.getPropertySources().replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                new SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, variables));
+        environment.setActiveProfiles("prod");
+        for (String yml : List.of("application-prod.yml", "application.yml")) {
+            try {
+                new YamlPropertySourceLoader().load(yml, new ClassPathResource(yml)).stream()
+                        .filter(source -> source.getProperty("spring.config.activate.on-profile") == null)
+                        .forEach(environment.getPropertySources()::addLast);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        assertThat(Set.of(environment.getActiveProfiles())).containsExactly("prod");
+        return environment;
+    }
+
+    /** 10-data（使う時だけの物を含む）の自動で作る secret を規則どおりに作った値（JSON の key ＝ 環境変数の名前 → 値）。 */
+    public static Map<String, String> generatedAppSecrets(Random random) {
+        CfnStack data = data(Map.of());
+        Map<String, String> values = new LinkedHashMap<>();
+        for (String id : data.template().ofType("AWS::SecretsManager::Secret")) {
+            Object generate = data.properties(id).get("GenerateSecretString");
+            if (String.valueOf(data.properties(id).get("Name")).startsWith(DATA + "/app/") && generate != null) {
+                values.put(String.valueOf(asMap(generate).get("GenerateStringKey")), generate(data, id, random));
+            }
+        }
+        return values;
+    }
 
     /** 追加の機能を全て使う組。 */
     public static Map<String, String> everything(Map<String, String> parameters) {

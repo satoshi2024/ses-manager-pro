@@ -2356,7 +2356,7 @@ Resources:
               awslogs-group:
                 Fn::ImportValue: !Sub ${DataStackName}-MigratorLogGroupName
               awslogs-region: !Ref AWS::Region
-              awslogs-stream-prefix: migrator-admin
+              awslogs-stream-prefix: migrator
               awslogs-create-group: 'false'
               mode: non-blocking
               max-buffer-size: 25m
@@ -2432,7 +2432,7 @@ Resources:
               awslogs-group:
                 Fn::ImportValue: !Sub ${DataStackName}-MigratorLogGroupName
               awslogs-region: !Ref AWS::Region
-              awslogs-stream-prefix: migrator-ops
+              awslogs-stream-prefix: migrator
               awslogs-create-group: 'false'
               mode: non-blocking
               max-buffer-size: 25m
@@ -2513,7 +2513,7 @@ Resources:
               awslogs-group:
                 Fn::ImportValue: !Sub ${HoldJournalStackName}-MigratorLogGroupName
               awslogs-region: !Ref AWS::Region
-              awslogs-stream-prefix: journal-migrator
+              awslogs-stream-prefix: migrator
               awslogs-create-group: 'false'
               mode: non-blocking
               max-buffer-size: 25m
@@ -2590,7 +2590,7 @@ Resources:
               awslogs-group:
                 Fn::ImportValue: !Sub ${HoldJournalStackName}-MigratorLogGroupName
               awslogs-region: !Ref AWS::Region
-              awslogs-stream-prefix: journal-admin
+              awslogs-stream-prefix: migrator
               awslogs-create-group: 'false'
               mode: non-blocking
               max-buffer-size: 25m
