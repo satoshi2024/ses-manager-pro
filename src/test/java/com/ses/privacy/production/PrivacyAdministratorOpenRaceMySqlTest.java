@@ -173,8 +173,6 @@ class PrivacyAdministratorOpenRaceMySqlTest {
     @Autowired
     private com.ses.featureenablement.service.FeatureEnablementService featureEnablementService;
     @Autowired
-    private com.ses.featureenablement.service.FeatureSignOffExtensionService extensions;
-    @Autowired
     private com.ses.featureenablement.evaluation.FeatureEnablementEvaluationWriter evaluationWriter;
     @Autowired
     private com.ses.featureenablement.service.FeatureEnablementNotifier notifier;
@@ -408,7 +406,7 @@ class PrivacyAdministratorOpenRaceMySqlTest {
         FeatureEnablementActor bystander = fixture.admin();
         ExecutorService pool = Executors.newSingleThreadExecutor();
         FeatureEnablementEvaluationService evaluation = new FeatureEnablementEvaluationService(featureProperties, holder,
-                new FeatureConditionRegistry(catalog, List.of(validator)), catalog, overlay, featureEnablementService, extensions,
+                new FeatureConditionRegistry(catalog, List.of(validator)), catalog, overlay, featureEnablementService,
                 evaluationWriter, notifier, systemConfig, dayStartHooks, FeatureEnablementTenant.fixed(TENANT), clock);
         AdministratorChangeReevaluator reevaluator = new AdministratorChangeReevaluator(evaluation, pool, transactionManager);
         guard.setAdministratorChangeListeners(new org.springframework.beans.factory.support.StaticListableBeanFactory(

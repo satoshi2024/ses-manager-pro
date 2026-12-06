@@ -1,5 +1,7 @@
 # privacy-retention-dsar tasks
 
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+
 読み方（2026-11-14、[`status-alignment.md`](status-alignment.md) §1）: 本書の「Astra PASS」「受理」表記は実装側の転記であり、正式なReview verdictではない（review-ledger.md:22、C-17）。production bridge の段階計画は末尾「F1〜M」節と [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md)。
 
 ## 2026-10-01 SYNTHETIC_FOUNDATION 作業列（未完了）

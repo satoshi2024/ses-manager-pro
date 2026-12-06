@@ -104,7 +104,7 @@ final class PrivacyHoldTestFixture {
             }
         };
         this.resolver = new HoldSubjectResolver(jdbc, new ProductionPrivacyProviderRegistry(providers));
-        this.decisions = new PrivacyHoldDecisions(holdProperties, clockProperties);
+        this.decisions = new PrivacyHoldDecisions(holdProperties, clockProperties, false);
         ObjectProvider<io.micrometer.core.instrument.MeterRegistry> noMetrics = emptyProvider();
         this.gate = new PrivacyHoldGate(store, holdJournal, resolver, noMetrics);
         this.independent = PrivacyHoldConfiguration.requiresNew(new DataSourceTransactionManager(dataSource));
@@ -138,7 +138,14 @@ final class PrivacyHoldTestFixture {
      */
     PrivacyHoldReleaseService releaseService(com.ses.privacy.foundation.HoldReleaseVerifier verifier,
                                              com.ses.privacy.foundation.HoldReleaseTrustRegistry registry) {
-        return new PrivacyHoldReleaseService(guard, null, decisions, holdJournal, store, resolver, projector, audit,
+        return releaseService(verifier, registry, decisions);
+    }
+
+    /** 判定の規則（{@code PrivacyHoldDecisions}）を差し替えた解除の service。 */
+    PrivacyHoldReleaseService releaseService(com.ses.privacy.foundation.HoldReleaseVerifier verifier,
+                                             com.ses.privacy.foundation.HoldReleaseTrustRegistry registry,
+                                             PrivacyHoldDecisions releaseDecisions) {
+        return new PrivacyHoldReleaseService(guard, null, releaseDecisions, holdJournal, store, resolver, projector, audit,
                 independent, clock, () -> actor, verifier, registry);
     }
 

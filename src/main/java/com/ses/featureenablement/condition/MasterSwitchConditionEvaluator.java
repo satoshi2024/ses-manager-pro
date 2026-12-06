@@ -19,6 +19,6 @@ public class MasterSwitchConditionEvaluator implements CommonFeatureConditionEva
     public List<FeatureConditionCheck> evaluate(Feature feature, FeatureEvaluationContext context) {
         return List.of(context.snapshot().masterAllowed()
                 ? FeatureConditionCheck.satisfied(CODE_ALLOWED, FeatureConditionCheck.Category.MASTER, null)
-                : FeatureConditionCheck.unsatisfied(CODE_CLOSED, FeatureConditionCheck.Category.MASTER, false));
+                : FeatureConditionCheck.unsatisfied(CODE_CLOSED, FeatureConditionCheck.Category.MASTER));
     }
 }

@@ -67,7 +67,7 @@ import java.util.regex.Pattern;
  * </ol>
  * 有効化された行の {@code REVOKED} への遷移は本 batch に無い（失効は失効 provider が判定し、照会は {@code POLICY_REVOKED} を返す）。
  * policy が使えるかどうかは説明照会だけで決まり、本 service は実行認可を付与しない。{@code APPROVED_ACTIVE} は処分の承認ではない
- * （D-04 は B1 の処分の入口が確かめる）。
+ * （処分の可否は B1 の処分の入口が確かめる）。
  */
 public class PrivacyPolicyRegistrationService {
 

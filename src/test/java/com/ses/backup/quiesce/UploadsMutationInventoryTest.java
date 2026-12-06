@@ -68,9 +68,7 @@ class UploadsMutationInventoryTest {
                     "再 scan の後に隔離へ戻す（公開の行を書けなかった時と、別の再 scan が先に公開した file をウイルスと判定した時）"),
             mutates("service.impl.FileStorageServiceImpl#deleteQuietly:Files.deleteIfExists",
                     "service.impl.FileStorageServiceImpl#storeBytes",
-                    "保存に失敗した実体の後始末。storeBytes の assert の後（discardServerGenerated を含む）と、登録されなかった"
-                            + "署名の文書の削除（discardUnregistered。自身も assert を呼んでから消す。review rb-fe-a1 1a4fd48d 差分"
-                            + " P3-N1）だけで呼ばれる"),
+                    "保存に失敗した実体の後始末。storeBytes の assert の後（discardServerGenerated を含む）だけで呼ばれる"),
             // LocalDocumentStorage（upload root/documents の quarantine・published）
             dir("service.storage.impl.LocalDocumentStorage#<init>:Files.createDirectories",
                     "bean の初期化の時の quarantine・published の directory（prod の UNARMED でも動く。D-P2-7）"),

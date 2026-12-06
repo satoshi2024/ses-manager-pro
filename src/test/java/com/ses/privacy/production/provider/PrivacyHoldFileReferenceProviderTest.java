@@ -158,51 +158,27 @@ class PrivacyHoldFileReferenceProviderTest {
     }
 
     /**
-     * review rb-fe-a1 P2-1: 機能の開放の署名の文書（{@code FEATURE_SIGN_OFF_DOCUMENT}、{@code t_feature_sign_off.stored_name}）の
-     * DATA_ELEMENT hold は、状態に依らず保存名の残る全ての署名の文書を守り、清掃を中止しない（他 tenant の行は含めない）。
+     * ENT-FE-C4: 撤去した機能の開放の署名の文書の catalog の行が、保全中のため V211 で残った tenant では、その element の保存名を解決できない
+     * ので孤児の清掃を止める（保全した実体を消さない側に倒す。保全を解除すれば動く）。表（{@code t_feature_sign_off}）を読みにいかない。
      */
     @Test
-    void 署名の文書のDATA_ELEMENT_holdは保存名の残る全ての署名の文書を守り清掃を中止しない() {
+    void 撤去した署名の文書のelementの保全が残る間は清掃を中止して実体を消さない() {
         catalog("FEATURE_SIGN_OFF_DOCUMENT", "FILE_OBJECT", "t_feature_sign_off.stored_name");
-        signOff(TENANT, "REVOKED", "fe-hold-revoked-751.pdf");
-        signOff(TENANT, "CONFIRMED", "fe-hold-confirmed-752.pdf");
-        signOff(OTHER_TENANT, "REVOKED", "fe-hold-other-753.pdf");
-        PrivacyHoldTestGuards.Stub stub = PrivacyHoldTestGuards.stub().tenant(TENANT, PrivacyHoldTestGuards.verified(
+        PrivacyHoldTestGuards.Stub held = PrivacyHoldTestGuards.stub().tenant(TENANT, PrivacyHoldTestGuards.verified(
                 Set.of(), Set.of("FEATURE_SIGN_OFF_DOCUMENT"), Map.of()));
 
-        Set<String> claims = provider(stub).referencedFileNames();
+        assertThatThrownBy(() -> provider(held).referencedFileNames())
+                .isInstanceOf(PrivacyHoldFileReferenceProvider.PrivacyHoldCleanupAbortedException.class);
+        assertThat(held.counter(PrivacyHoldFileReferenceProvider.ABORT_METRIC, "stage", "resolve")).isEqualTo(1.0);
 
-        assertThat(claims).contains("fe-hold-revoked-751.pdf", "fe-hold-confirmed-752.pdf")
-                .doesNotContain("fe-hold-other-753.pdf");
-        assertThat(stub.counter(PrivacyHoldFileReferenceProvider.ABORT_METRIC, "stage", "resolve")).isZero();
-    }
-
-    /**
-     * review rb-fe-a1 P2-1: SUBJECT hold だけの tenant では、帰属できない署名の文書（NOT_ATTRIBUTABLE）があっても清掃を中止せず、
-     * held な本人の保存名は守る（署名の文書は SUBJECT hold では守られない。残余は D-05 の受理事項。RB §4.5）。
-     */
-    @Test
-    void SUBJECT_holdは署名の文書があっても清掃を中止せずheldな本人の保存名を守る() {
-        catalog("FEATURE_SIGN_OFF_DOCUMENT", "FILE_OBJECT", "t_feature_sign_off.stored_name");
-        signOff(TENANT, "REVOKED", "fe-hold-subject-761.pdf");
-        long held = fx.document(BASE_ID + 762, TENANT, "CONTRACT", false);
-        fx.link(BASE_ID + 762, TENANT, held, "ENGINEER", ENGINEER_ID, false);
-        fx.version(BASE_ID + 762, TENANT, held, 1, "nf07/a1h2/held-762.pdf", false);
-        PrivacyHoldTestGuards.Stub stub = PrivacyHoldTestGuards.stub().tenant(TENANT, PrivacyHoldTestGuards.verified(
+        // その element の保全が無ければ（ほかの本人の保全だけなら）止めず、held な本人の保存名を守る
+        long document = fx.document(BASE_ID + 762, TENANT, "CONTRACT", false);
+        fx.link(BASE_ID + 762, TENANT, document, "ENGINEER", ENGINEER_ID, false);
+        fx.version(BASE_ID + 762, TENANT, document, 1, "nf07/a1h2/held-762.pdf", false);
+        PrivacyHoldTestGuards.Stub subject = PrivacyHoldTestGuards.stub().tenant(TENANT, PrivacyHoldTestGuards.verified(
                 Set.of("ENGINEER:" + ENGINEER_ID), Set.of(), Map.of()));
-
-        Set<String> claims = provider(stub).referencedFileNames();
-
-        assertThat(claims).contains("nf07/a1h2/held-762.pdf").doesNotContain("fe-hold-subject-761.pdf");
-        assertThat(stub.counter(PrivacyHoldFileReferenceProvider.ABORT_METRIC, "stage", "resolve")).isZero();
-    }
-
-    private void signOff(String tenantId, String status, String storedName) {
-        jdbc.update("INSERT INTO t_feature_sign_off (tenant_id, kind_code, reference, signer_role, signed_on, expires_on, "
-                        + "kind_class, content_sha256, size_bytes, stored_name, status, registered_by, registered_at, "
-                        + "confirmed_by, confirmed_at) VALUES (?, 'NF04_SRE', 'SRE-2026-11', 'SRE', DATE '2026-11-01', "
-                        + "DATE '2027-11-01', 'EVIDENCE', ?, 10, ?, ?, 990001, TIMESTAMP '2026-11-01 10:00:00', 990002, "
-                        + "TIMESTAMP '2026-11-01 11:00:00')", tenantId, "c".repeat(64), storedName, status);
+        assertThat(provider(subject).referencedFileNames()).contains("nf07/a1h2/held-762.pdf");
+        assertThat(subject.counter(PrivacyHoldFileReferenceProvider.ABORT_METRIC, "stage", "resolve")).isZero();
     }
 
     private PrivacyHoldFileReferenceProvider provider(com.ses.privacy.production.retention.hold.PrivacyHoldGate.Decision decision) {

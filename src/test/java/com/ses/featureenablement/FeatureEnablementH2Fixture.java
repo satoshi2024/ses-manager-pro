@@ -2,18 +2,13 @@ package com.ses.featureenablement;
 
 import com.ses.config.feature.Feature;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
-import com.ses.featureenablement.catalog.SignOffKind;
-import com.ses.featureenablement.condition.SignOffRequirements;
 import com.ses.featureenablement.service.FeatureEnablementActor;
 import com.ses.featureenablement.service.FeatureEnablementNotifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.time.LocalDate;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -64,63 +59,17 @@ public final class FeatureEnablementH2Fixture {
     }
 
     /**
-     * 開放単位が要する全ての種別の確認済みの署名を入れる（組に属する種別は確認済みの組も作る）。種別 → 署名 ID を返す。
-     */
-    public Map<String, Long> confirmedSignOffs(Feature feature, LocalDate signedOn, LocalDate expiresOn) {
-        Map<String, Long> ids = new LinkedHashMap<>();
-        Map<String, Map<String, Long>> bundles = new LinkedHashMap<>();
-        for (String kind : SignOffRequirements.applicableKinds(catalog, feature, Map.of())) {
-            Long existing = confirmedId(kind);
-            long id = existing != null ? existing : signOff(kind, "CONFIRMED", signedOn, expiresOn);
-            ids.put(kind, id);
-            catalog.kind(kind).flatMap(SignOffKind::bundle)
-                    .ifPresent(bundle -> bundles.computeIfAbsent(bundle, key -> new LinkedHashMap<>()).put(kind, id));
-        }
-        bundles.forEach((bundle, members) -> {
-            if (confirmedBundleId(bundle) == null) {
-                bundle(bundle, "CONFIRMED", members);
-            }
-        });
-        return ids;
-    }
-
-    /** 署名を1件入れる（登録者・確認者は別の利用者 ID）。 */
-    public long signOff(String kind, String status, LocalDate signedOn, LocalDate expiresOn) {
-        String stored = UUID.randomUUID().toString().replace("-", "") + ".pdf";
-        boolean confirmed = List.of("CONFIRMED", "SUPERSEDED", "EXPIRED").contains(status);
-        SignOffKind definition = catalog.kind(kind).orElseThrow();
-        jdbc.update("INSERT INTO t_feature_sign_off (tenant_id, kind_code, reference, signer_role, signed_on, expires_on, "
-                        + "kind_class, content_sha256, size_bytes, stored_name, status, registered_by, registered_at, "
-                        + "confirmed_by, confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 10, ?, ?, 990001, "
-                        + "TIMESTAMP '2026-11-01 10:00:00', ?, ?)", TENANT, kind, "REF-" + stored.substring(0, 8),
-                definition.signerRoles().get(0), signedOn, expiresOn, definition.kindClass().name(), "a".repeat(64),
-                stored, status, confirmed ? 990002L : null,
-                confirmed ? java.sql.Timestamp.valueOf("2026-11-01 11:00:00") : null);
-        return jdbc.queryForObject("SELECT id FROM t_feature_sign_off WHERE stored_name = ?", Long.class, stored);
-    }
-
-    /** 組を1件入れる（member は種別 → 署名 ID）。 */
-    public long bundle(String bundleKind, String status, Map<String, Long> members) {
-        boolean confirmed = List.of("CONFIRMED", "SUPERSEDED").contains(status);
-        jdbc.update("INSERT INTO t_feature_sign_off_bundle (tenant_id, bundle_kind, status, registered_by, registered_at, "
-                        + "confirmed_by, confirmed_at) VALUES (?, ?, ?, 990001, TIMESTAMP '2026-11-01 10:00:00', ?, ?)",
-                TENANT, bundleKind, status, confirmed ? 990002L : null,
-                confirmed ? java.sql.Timestamp.valueOf("2026-11-01 11:00:00") : null);
-        long id = jdbc.queryForObject("SELECT MAX(id) FROM t_feature_sign_off_bundle WHERE tenant_id = ? AND bundle_kind = ?",
-                Long.class, TENANT, bundleKind);
-        members.forEach((kind, signOffId) -> jdbc.update("INSERT INTO t_feature_sign_off_bundle_member (bundle_id, "
-                + "tenant_id, kind_code, sign_off_id, carried_over) VALUES (?, ?, ?, ?, 0)", id, TENANT, kind, signOffId));
-        return id;
-    }
-
-    /**
-     * 開放単位を条件の評価を経ずに開く（開放状態の行だけを入れる。継続評価・閉鎖の試験用）。
+     * 開放単位を条件の評価を経ずに開く（開放状態の行だけを入れる。継続評価・閉鎖の試験用）。NF05 は、開いている行が接続の内容の指紋を
+     * 持つ CHECK（V211）のため、仮の指紋を入れる（{@link #configFingerprint} で書き換える）。
      */
     public void openDirectly(Feature feature, FeatureEnablementActor opener) {
+        boolean fingerprint = FeatureEnablementCatalog.hasConfigFingerprint(feature);
         jdbc.update("INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, version, opened_by, opened_at, "
-                        + "open_reason, open_condition_summary, updated_at) VALUES (?, ?, 'OPEN', 1, ?, "
-                        + "TIMESTAMP '2026-11-20 10:00:00', 'fixture', 'fixture', TIMESTAMP '2026-11-20 10:00:00')",
-                TENANT, feature.name(), opener.userId());
+                        + "open_reason, open_condition_summary, config_fingerprint, config_fingerprint_format, updated_at) "
+                        + "VALUES (?, ?, 'OPEN', 1, ?, TIMESTAMP '2026-11-20 10:00:00', 'fixture', 'fixture', ?, ?, "
+                        + "TIMESTAMP '2026-11-20 10:00:00')",
+                TENANT, feature.name(), opener.userId(), fingerprint ? "0".repeat(64) : null,
+                fingerprint ? "fixture" : null);
     }
 
     /** 開いた時に残した配備の設定の指紋を行に書く（NF05 の継続評価・再起動の試験用）。 */
@@ -142,18 +91,6 @@ public final class FeatureEnablementH2Fixture {
                 + "changed_at) VALUES (?, ?, ?, 0, ?, TIMESTAMP '2026-11-20 10:00:00')", TENANT, key, value, actor.userId());
     }
 
-    public Long confirmedId(String kind) {
-        List<Long> ids = jdbc.queryForList("SELECT id FROM t_feature_sign_off WHERE tenant_id = ? AND kind_code = ? "
-                + "AND status = 'CONFIRMED'", Long.class, TENANT, kind);
-        return ids.isEmpty() ? null : ids.get(0);
-    }
-
-    public Long confirmedBundleId(String bundleKind) {
-        List<Long> ids = jdbc.queryForList("SELECT id FROM t_feature_sign_off_bundle WHERE tenant_id = ? "
-                + "AND bundle_kind = ? AND status = 'CONFIRMED'", Long.class, TENANT, bundleKind);
-        return ids.isEmpty() ? null : ids.get(0);
-    }
-
     /** 開放状態（行が無ければ CLOSED）。 */
     public String state(Feature feature) {
         List<String> states = jdbc.queryForList("SELECT state FROM t_feature_enablement_state WHERE tenant_id = ? "
@@ -164,14 +101,6 @@ public final class FeatureEnablementH2Fixture {
     public String closedReason(Feature feature) {
         return jdbc.queryForObject("SELECT closed_reason FROM t_feature_enablement_state WHERE tenant_id = ? "
                 + "AND feature_key = ?", String.class, TENANT, feature.name());
-    }
-
-    public String requestStatus(long id) {
-        return jdbc.queryForObject("SELECT status FROM t_feature_enablement_request WHERE id = ?", String.class, id);
-    }
-
-    public int requestVersion(long id) {
-        return jdbc.queryForObject("SELECT version FROM t_feature_enablement_request WHERE id = ?", Integer.class, id);
     }
 
     public long countAudit(String applicationCode) {
@@ -207,8 +136,8 @@ public final class FeatureEnablementH2Fixture {
     }
 
     /**
-     * 試験の transaction に登録された afterCommit を呼ぶ（試験の transaction は commit しないため、commit の後の snapshot の読直し・
-     * 文書の削除を同じ transaction の中で確かめる）。本機能の部品が登録したものだけを1回ずつ呼ぶ（MyBatis・接続の後始末の登録には
+     * 試験の transaction に登録された afterCommit を呼ぶ（試験の transaction は commit しないため、commit の後の snapshot の読直しを
+     * 同じ transaction の中で確かめる）。本機能の部品が登録したものだけを1回ずつ呼ぶ（MyBatis・接続の後始末の登録には
      * 触れない。rollback では afterCommit は呼ばれないため二重にならない）。通知は REQUIRES_NEW で共有の DB に commit するため呼ばず、
      * {@link #notices()} で確かめる。
      */

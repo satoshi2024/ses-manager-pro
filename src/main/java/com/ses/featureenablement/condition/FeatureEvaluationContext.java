@@ -33,7 +33,7 @@ public record FeatureEvaluationContext(String tenantId, LocalDate businessDate, 
         openAfterChange = openAfterChange == null ? Set.of() : Set.copyOf(openAfterChange);
     }
 
-    /** JST の業務日（署名日・失効日の判定に使う。JST 0:00 で変わる。design §3.6）。 */
+    /** JST の業務日（期日の判定に使う。JST 0:00 で変わる。design §3.6）。 */
     public static LocalDate businessDate(Clock clock) {
         return LocalDate.now(clock.withZone(java.time.ZoneId.of("Asia/Tokyo")));
     }

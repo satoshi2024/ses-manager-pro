@@ -41,7 +41,7 @@ public class SecretPresenceConditionEvaluator implements CommonFeatureConditionE
             }
             checks.add(present
                     ? FeatureConditionCheck.satisfied(prefix + ".present", FeatureConditionCheck.Category.SECRET, null)
-                    : FeatureConditionCheck.unsatisfied(prefix + ".missing", FeatureConditionCheck.Category.SECRET, false));
+                    : FeatureConditionCheck.unsatisfied(prefix + ".missing", FeatureConditionCheck.Category.SECRET));
         }
         return checks;
     }

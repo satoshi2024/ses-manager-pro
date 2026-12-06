@@ -23,7 +23,7 @@ import java.util.Objects;
  *   <li>Ed25519 署名（束縛の digest を含む {@link HoldReleaseAuthorityClaim#signedBytes}）。主体に関わる判定は署名を
  *       確かめた後に行う（署名の無い要求で「ある authority の主体が自分か」を探れないようにする）。</li>
  *   <li>要求者・発行者・承認者の分離（主体は trust anchor の登録値。authority・鍵の共有も拒否）。</li>
- *   <li>hold の開始者（D-05 の規則 {@link HoldReleaseRules}）: 開始者が不明なら既定で {@code HOLD_STARTER_UNKNOWN}。分かって
+ *   <li>hold の開始者（解除の承認者規則 {@link HoldReleaseRules}）: 開始者が不明なら既定で {@code HOLD_STARTER_UNKNOWN}。分かって
  *       いれば既定で発行者・承認者は開始者と別の主体（{@code SEPARATION_OF_DUTIES}）。要求者は開始者と同じでもよい。</li>
  *   <li>失効状態（両 trust anchor が {@code ACTIVE} であること。UNKNOWN・provider 無し・照会不能は拒否）。</li>
  * </ol>

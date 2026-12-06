@@ -109,6 +109,12 @@ public class AdministratorContinuityGuard {
      * 現在そのような経路は無い（guard付きのwriterはすべて REQUIRED で、判定を開いた後に REQUIRES_NEW の内側からguard付きの
      * writerを呼ばない。拒否の監査の REQUIRES_NEW はtransactionの完了後で、guard付きのwriterを呼ばない）。そのような経路を
      * 足す場合は、印をtransactionごとに持つ形へ改めること。</p>
+     *
+     * <p>制限（ENT-FE-C3b の P3-2）: 入れ子は、外側が判定を省いた（対象に管理者がいない）場合も外側に任せる。外側と別の利用者（管理者）を
+     * 内側で変更すると、判定がどこでも行われない。現在の入れ子は、利用者の作成・更新（{@code SysUserServiceImpl}）から権限groupの再割当
+     * （{@code replaceAssignments}）を<b>同じ利用者</b>で呼ぶ2か所だけで、そうならない。呼出しの関係は
+     * {@code AdministratorContinuityNestingGuardTest} が原文で固定する。別の利用者を入れ子で変更する経路を足す場合は、判定を省いた外側の
+     * 内側で管理者を変更する時に、入れ子として扱わない形へ改めること。</p>
      */
     private static final Object TRANSACTION_RESOURCE_KEY = new Object();
 

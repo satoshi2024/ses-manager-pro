@@ -1,5 +1,6 @@
 package com.ses.privacy.production.redaction;
 
+import com.ses.privacy.production.dsar.PrivacyDsarRules;
 import com.ses.privacy.production.dsar.PrivacyDsarSettingSource;
 import com.ses.privacy.production.dsar.PrivacyDsarSettings;
 import com.ses.privacy.production.provider.DsarDeliveryClass;
@@ -98,11 +99,12 @@ public class ThirdPartyRedactor {
         try {
             Rules rules = rulesSource.get();
             String bound = boundIdentityRule.get();
-            if (rules == null || rules.identityRuleRef() == null || rules.identityRuleRef().isBlank()
-                    || bound == null || bound.isBlank() || !bound.trim().equals(rules.identityRuleRef().trim())) {
+            if (rules == null) {
                 return null;
             }
-            return rules;
+            // 設定の値は NFC にそろえて保存している。規則の側の書き方の違い（分解した濁点）で、規則が無い扱いにしない
+            String required = PrivacyDsarRules.identityRule(rules.identityRuleRef());
+            return required != null && required.equals(PrivacyDsarRules.identityRule(bound)) ? rules : null;
         } catch (RuntimeException e) {
             log.warn("[privacy] 第三者redactionの規則を確認できないため、全fieldを要手動確認に回します", e);
             return null;

@@ -3,7 +3,7 @@ package com.ses.privacy.foundation;
 import java.time.Duration;
 
 /**
- * hold 解除 proof の判定規則（NF07-REL）。D-05「解除の承認者規則」と時計の許容ずれを、信頼できる設定から呼出しごとに渡す
+ * hold 解除 proof の判定規則（NF07-REL）。解除の承認者規則（{@code privacy.hold.release.*}）と時計の許容ずれを、信頼できる設定から呼出しごとに渡す
  * （要求の本文からは受け取らない）。
  *
  * @param starterSeparationRequired hold の開始者が分かっているとき、発行者・承認者が開始者と別の主体であることを求めるか

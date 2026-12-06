@@ -14,6 +14,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -31,7 +35,6 @@ class FeatureConditionGuideTest {
         Map<String, FeatureConditionGuide> expected = Map.ofEntries(
                 Map.entry("master.closed", FeatureConditionGuide.MASTER),
                 Map.entry("parent.NF02.closed", FeatureConditionGuide.PARENT),
-                Map.entry("signoff.NF05_SRE_LOAD.missing", FeatureConditionGuide.SIGN_OFF),
                 Map.entry("secret.PRIVACY_JOURNAL_DATASOURCE_URL.missing", FeatureConditionGuide.JOURNAL_SETTINGS),
                 Map.entry("secret.SOMETHING_NEW.missing", FeatureConditionGuide.SECRET_KEY),
                 Map.entry("secret.IMPORT_ROW_REFERENCE_HMAC_KEY.missing", FeatureConditionGuide.IMPORT_KEY),
@@ -250,6 +253,27 @@ class FeatureConditionGuideTest {
     }
 
     /**
+     * ENT-FE-C4: 画面の script が原文のまま使う文言の key は、4言語の全てにある（key が欠けると key の名前がそのまま画面に出る。連結して
+     * 作る key は {@code ComposedMessageKeyCoverageTest}、template の key は {@code FeatureEnablementTemplateRenderingTest}）。
+     */
+    @Test
+    void 画面のscriptが原文のまま使う文言のkeyは4言語の全てにある() throws IOException {
+        String script = Files.readString(Path.of("src/main/resources/static/js/modules/feature-enablement.js"),
+                StandardCharsets.UTF_8);
+        Matcher literal = Pattern.compile("'((?:featureEnablement|error\\.featureEnablement)\\.[\\w.-]*\\w)'")
+                .matcher(script);
+        Set<String> keys = new TreeSet<>();
+        while (literal.find()) {
+            keys.add(literal.group(1));
+        }
+        assertThat(keys).hasSizeGreaterThan(50)
+                .contains("featureEnablement.settingInProgress.nf07.dsar.identity-rule-ref");
+        for (String bundle : BUNDLES) {
+            assertThat(load(bundle).stringPropertyNames()).as(bundle).containsAll(keys);
+        }
+    }
+
+    /**
      * NF05 の条件の文は「何が・どこを・誰が」を1つずつ持つ: 名前と「何が足りないか」は区分ごとに違い、直す設定の名前（「」で括る）を文で
      * 指す。取込元のコードの説明は、先に名単へ登録し、開いた後に取込センターで登録する順番を書く（閉じている間は取込センターを開けない。
      * ENT-FE-C2b の P2-1・P2-2）。
@@ -306,7 +330,6 @@ class FeatureConditionGuideTest {
     private static final Map<FeatureConditionScreen, Screen> SCREENS = Map.of(
             FeatureConditionScreen.UNITS, tab("fe-units-tab", "featureEnablement.tab.units"),
             FeatureConditionScreen.SETTINGS, tab("fe-settings-tab", "featureEnablement.tab.settings"),
-            FeatureConditionScreen.SIGN_OFFS, tab("fe-signoffs-tab", "featureEnablement.tab.signOffs"),
             FeatureConditionScreen.WORK_CALENDAR, new Screen("work-calendar/list", "WorkCalendarPageController",
                     "/work-calendar", "/work-calendar", "workCalendar.title", null, null),
             FeatureConditionScreen.ORGANIZATION, new Screen("organization/list", "OrganizationPageController",
@@ -477,7 +500,9 @@ class FeatureConditionGuideTest {
         assertThat(FeatureConditionGuide.closedReasonKey("MANUAL_OTHER")).isEqualTo("MANUAL_OTHER");
         assertThat(FeatureConditionGuide.closedReasonKey("PARENT_CLOSED")).isEqualTo("PARENT_CLOSED");
         assertThat(FeatureConditionGuide.closedReasonKey("SCHEMA_V204")).isEqualTo("SCHEMA_V204");
-        assertThat(FeatureConditionGuide.closedReasonKey("SIGN_OFF_REPLACED_INVALID")).isEqualTo("SIGN_OFF");
+        // 撤去した署名に依る閉鎖の古い履歴（ENT-FE-C4。署名の文言は無い）
+        assertThat(FeatureConditionGuide.closedReasonKey("SIGN_OFF_REPLACED_INVALID")).isEqualTo("CONDITION_UNKNOWN");
+        assertThat(FeatureConditionGuide.closedReasonKeys()).doesNotContain("SIGN_OFF");
         assertThat(FeatureConditionGuide.closedReasonKey("importCenter.admission.complete")).isEqualTo("CONDITION");
         assertThat(FeatureConditionGuide.closedReasonKey(null)).isNull();
         // 条件の code ではない理由を「次の条件が足りなくなった」にしない（ENT-FE-C1b の P3-9）
@@ -507,8 +532,8 @@ class FeatureConditionGuideTest {
         }
         assertThat(FeatureConditionGuide.reasonCondition("CONDITION", null)).isNull();
         assertThat(FeatureConditionGuide.closedReasonKeys()).containsAll(FeatureEnablementCatalog.MANUAL_CLOSE_REASONS)
-                .contains("PARENT_CLOSED", "MASTER_SWITCH_CLOSED", "EVALUATION_UNVERIFIABLE", "SCHEMA_V204", "SIGN_OFF",
-                        "CONDITION");
+                .contains("PARENT_CLOSED", "MASTER_SWITCH_CLOSED", "EVALUATION_UNVERIFIABLE", "SCHEMA_V204",
+                        "CONDITION", "CONDITION_UNKNOWN");
     }
 
     /** 区分・閉鎖の理由・開放単位・副入口の文言が4言語にあり、内部の代号（開放単位の key・条件の code・開発の文書名）を含まない。 */

@@ -60,6 +60,22 @@ class ThirdPartyRedactorTest {
         }
     }
 
+    /** ENT-FE-C4（c3b P3-6）: 規則の側の名称が分解した濁点でも、同じ手順書の規則として扱う（設定の値は NFC）。 */
+    @Test
+    void 規則の手順書の名称は書き方の違いをそろえて比べる() {
+        String composed = "本人確認ガイド 第3版";
+        String decomposed = java.text.Normalizer.normalize(composed, java.text.Normalizer.Form.NFD);
+        assertThat(decomposed).isNotEqualTo(composed);
+        ThirdPartyRedactor redactor = new ThirdPartyRedactor(
+                () -> new ThirdPartyRedactor.Rules("  " + decomposed, Set.of("t_engineer.phone")), () -> composed);
+
+        ThirdPartyRedactor.Outcome outcome = redactor.redact(DsarDeliveryClass.SELF, FIELDS);
+
+        assertThat(outcome.reason()).isEqualTo(ThirdPartyRedactor.RULES_APPLIED);
+        assertThat(outcome.autoReleased()).extracting(ThirdPartyRedactor.Field::fieldId)
+                .containsExactly("t_engineer.phone");
+    }
+
     @Test
     void 規則があっても第三者のfieldは出さず帰属不明と規則外の本人fieldは要手動確認にする() {
         ThirdPartyRedactor redactor = new ThirdPartyRedactor(() -> new ThirdPartyRedactor.Rules(RULE,

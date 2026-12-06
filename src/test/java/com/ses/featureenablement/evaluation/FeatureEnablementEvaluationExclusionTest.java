@@ -7,7 +7,6 @@ import com.ses.featureenablement.condition.FeatureEvaluationContext;
 import com.ses.featureenablement.config.FeatureEnablementProperties;
 import com.ses.featureenablement.service.FeatureEnablementNotifier;
 import com.ses.featureenablement.service.FeatureEnablementService;
-import com.ses.featureenablement.service.FeatureSignOffExtensionService;
 import com.ses.featureenablement.state.FeatureEnablementOverlay;
 import com.ses.featureenablement.state.FeatureEnablementSnapshot;
 import com.ses.featureenablement.state.FeatureEnablementSnapshotHolder;
@@ -68,7 +67,7 @@ class FeatureEnablementEvaluationExclusionTest {
         when(hooks.orderedStream()).thenAnswer(invocation -> Stream.empty());
         FeatureEnablementEvaluationService evaluation = new FeatureEnablementEvaluationService(properties, holder,
                 mock(FeatureConditionRegistry.class), FeatureEnablementCatalog.standard(), new FeatureEnablementOverlay(),
-                mock(FeatureEnablementService.class), mock(FeatureSignOffExtensionService.class),
+                mock(FeatureEnablementService.class),
                 mock(FeatureEnablementEvaluationWriter.class), mock(FeatureEnablementNotifier.class), config, hooks,
                 FeatureEnablementTenant.fixed("default"), Clock.systemUTC());
         evaluation.setSubgateMonitor(subgates);

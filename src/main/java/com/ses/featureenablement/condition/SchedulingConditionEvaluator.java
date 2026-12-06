@@ -37,6 +37,6 @@ public class SchedulingConditionEvaluator implements FeatureConditionEvaluator {
         boolean enabled = value == null || "true".equalsIgnoreCase(value.trim());
         return List.of(enabled
                 ? FeatureConditionCheck.satisfied(CODE_ENABLED, FeatureConditionCheck.Category.ADVISORY, null)
-                : FeatureConditionCheck.unsatisfied(CODE_DISABLED, FeatureConditionCheck.Category.ADVISORY, false));
+                : FeatureConditionCheck.unsatisfied(CODE_DISABLED, FeatureConditionCheck.Category.ADVISORY));
     }
 }

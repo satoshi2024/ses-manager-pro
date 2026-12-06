@@ -39,7 +39,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 
 /**
- * ENT-UI-A 4: 隔離中の file の一覧と再検査。tenant の境界、専用の経路だけの種別（開示 package・署名の文書）を出さない・操作させない
+ * ENT-UI-A 4: 隔離中の file の一覧と再検査。tenant の境界、汎用の経路で扱わない種別（開示 package と、撤去した署名の文書の古い行）を出さない・操作させない
  * こと、検査中（upload の直後）を対象にしないこと、実際の保存の service での公開、監査と通知、件数の上限を確かめる。file は試験専用の
  * 一時 directory に置き、行は rollback で消す。
  */
@@ -90,7 +90,8 @@ class FileQuarantineServiceH2Test {
         long checking = file(FileKind.PROJECT_EMAIL, "txt", "QUARANTINED", "PENDING", 0, "default");
         file(FileKind.PHOTO, "png", "PUBLISHED", "CLEAN", 60, "default");
         file(FileKind.PRIVACY_EXPORT, "json", "QUARANTINED", "UNAVAILABLE", 60, "default");
-        file(FileKind.FEATURE_SIGN_OFF, "pdf", "QUARANTINED", "UNAVAILABLE", 60, "default");
+        // 撤去した機能の開放の署名の文書の古い行（enum に無い種別名のまま残る）
+        file("FEATURE_SIGN_OFF", "pdf", "QUARANTINED", "UNAVAILABLE", 60, "default");
         file(FileKind.SKILL_SHEET, "pdf", "QUARANTINED", "UNAVAILABLE", 60, "tenant-other");
         jdbc.update("UPDATE t_file_security_metadata SET deleted_flag = 1 WHERE id = ?",
                 file(FileKind.SKILL_SHEET, "pdf", "QUARANTINED", "UNAVAILABLE", 60, "default"));
@@ -167,10 +168,10 @@ class FileQuarantineServiceH2Test {
     }
 
     @Test
-    void 検査中と専用の経路だけの種別と他tenantの行は再検査しない() {
+    void 検査中と汎用の経路で扱わない種別と他tenantの行は再検査しない() {
         long checking = file(FileKind.PROJECT_EMAIL, "txt", "QUARANTINED", "PENDING", 0, "default");
         long dsar = file(FileKind.PRIVACY_EXPORT, "json", "QUARANTINED", "UNAVAILABLE", 60, "default");
-        long signOff = file(FileKind.FEATURE_SIGN_OFF, "pdf", "QUARANTINED", "UNAVAILABLE", 60, "default");
+        long signOff = file("FEATURE_SIGN_OFF", "pdf", "QUARANTINED", "UNAVAILABLE", 60, "default");
         long other = file(FileKind.PROJECT_EMAIL, "txt", "QUARANTINED", "UNAVAILABLE", 60, "tenant-other");
 
         List<QuarantineRescanResult> results = service.rescan(List.of(checking, dsar, signOff, other, -1L));
@@ -228,12 +229,17 @@ class FileQuarantineServiceH2Test {
     }
 
     @Test
-    void 専用の経路だけの種別は開示packageと署名の文書である() {
+    void 一覧と再検査で扱わない種別は開示packageと撤去した署名の文書である() {
         assertThat(FileQuarantineServiceImpl.dedicatedKinds()).containsExactlyInAnyOrder("PRIVACY_EXPORT", "FEATURE_SIGN_OFF");
     }
 
     /** metadata の行と、隔離の directory の実体を作る。{@code minutesAgo} は upload からの経過（行の時刻は JVM の時刻帯）。 */
     private long file(FileKind kind, String extension, String state, String scan, int minutesAgo, String tenant) {
+        return file(kind.name(), extension, state, scan, minutesAgo, tenant);
+    }
+
+    /** 種別の名前で作る（enum に無い、撤去した種別の古い行）。 */
+    private long file(String kind, String extension, String state, String scan, int minutesAgo, String tenant) {
         String name = UUID.randomUUID().toString().replace("-", "") + "." + extension;
         try {
             Path directory = uploads.resolve("PUBLISHED".equals(state) ? "published" : "quarantine");
@@ -242,7 +248,7 @@ class FileQuarantineServiceH2Test {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
-        return row(kind.name(), name, state, scan, minutesAgo, tenant);
+        return row(kind, name, state, scan, minutesAgo, tenant);
     }
 
     private long row(String kind, String name, String state, String scan, int minutesAgo, String tenant) {

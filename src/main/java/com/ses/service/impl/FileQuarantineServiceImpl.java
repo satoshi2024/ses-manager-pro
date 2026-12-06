@@ -170,7 +170,7 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
                 "FILE_RESCAN_REQUESTED", true);
         String outcome;
         try {
-            // 専用の経路だけの file（開示 package・署名の文書）は、種別の絞込みに加えて保存名でも拒む。
+            // 汎用の経路で扱わない file（開示 package と、撤去した署名の文書の古い行）は、種別の絞込みに加えて保存名でも拒む。
             fileScopeValidationService.assertRescanAllowed(metadata.getStoredName());
             outcome = outcomeOf(fileStorageService.rescanWithResult(metadata.getStoredName()));
         } catch (BackupWriteQuiescedException e) {
@@ -240,7 +240,7 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
 
     // ---------------------------------------------------------------- 照会
 
-    /** 設定 tenant の、公開されていない、専用の経路だけの種別でない行（論理削除は既定で除かれる）。 */
+    /** 設定 tenant の、公開されていない、汎用の経路で扱わない種別でない行（論理削除は既定で除かれる）。 */
     private LambdaQueryWrapper<FileSecurityMetadata> quarantined() {
         return new LambdaQueryWrapper<FileSecurityMetadata>()
                 .eq(FileSecurityMetadata::getTenantId, AccountingTenantContextHolder.requireTenantContext())
@@ -248,13 +248,15 @@ public class FileQuarantineServiceImpl implements FileQuarantineService {
                 .notIn(FileSecurityMetadata::getFileKind, dedicatedKinds());
     }
 
+    /** 一覧と再検査で扱わない種別（{@link FileKind#genericPathRefusedNames()}。撤去した種別の古い行も出さない）。 */
     static List<String> dedicatedKinds() {
-        return Arrays.stream(FileKind.values()).filter(FileKind::isDedicatedPathOnly).map(FileKind::name).toList();
+        return List.copyOf(new java.util.TreeSet<>(FileKind.genericPathRefusedNames()));
     }
 
-    /** 再検査できる種別（既知の種別のうち、専用の経路だけのものを除く）。 */
+    /** 再検査できる種別（既知の種別のうち、汎用の経路で扱わないものを除く）。 */
     static List<String> rescannableKinds() {
-        return Arrays.stream(FileKind.values()).filter(kind -> !kind.isDedicatedPathOnly()).map(FileKind::name).toList();
+        return Arrays.stream(FileKind.values()).map(FileKind::name)
+                .filter(name -> !FileKind.genericPathRefusedNames().contains(name)).toList();
     }
 
     /**

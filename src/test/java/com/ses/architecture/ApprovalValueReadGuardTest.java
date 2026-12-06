@@ -157,13 +157,8 @@ class ApprovalValueReadGuardTest {
                 "com/ses/featureenablement/service/FeatureEnablementQueryService.java"));
         rules.put("FeatureEnablementSettingRules\\s*(?:\\.|::)\\s*(?:keys|CHANGEABLE_KEYS)", Set.of(
                 "com/ses/featureenablement/service/FeatureEnablementSettingChangeService.java"));
-        // snapshot の設定の全件（署名の要否の判定だけが使う。値を1件ずつ読むのは源だけ）
-        rules.put("(?:(?<=\\.)settings\\s*\\(\\s*\\)|(?<=::)settings(?!\\w))", Set.of(
-                "com/ses/featureenablement/condition/FeatureOpenFingerprint.java",
-                "com/ses/featureenablement/condition/SignOffConditionEvaluator.java",
-                "com/ses/featureenablement/evaluation/FeatureEnablementEvaluationService.java",
-                "com/ses/featureenablement/service/FeatureEnablementQueryService.java",
-                "com/ses/featureenablement/service/FeatureSignOffTransitions.java"));
+        // snapshot の設定の全件（値を1件ずつ読むのは源だけ。許す場所は無い）
+        rules.put("(?:(?<=\\.)settings\\s*\\(\\s*\\)|(?<=::)settings(?!\\w))", Set.of());
         return rules;
     }
 

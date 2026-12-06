@@ -35,7 +35,7 @@ import static org.mockito.Mockito.mock;
 /**
  * NF07 hold の解除（NF07-REL）。専用の H2 と test 用 Journal、test-only 鍵（実行のたびに memory 上で生成）で、二者の署名付き
  * proof による解除、同じ command の再送が元の ACK を返すこと、head・hold revision の CAS、開始と同じ pending の直列化、
- * 開放の gate（D-03・D-05・trust anchor・verifier）、解除後に D1〜D10 の経路が従来どおり動くことを確かめる。
+ * 開放の gate（trust anchor・verifier）、解除後に D1〜D10 の経路が従来どおり動くことを確かめる。
  */
 class PrivacyHoldReleaseServiceTest {
 
@@ -541,6 +541,42 @@ class PrivacyHoldReleaseServiceTest {
         fixture.holdProperties.getRelease().setStarterSeparation("NOT_REQUIRED");
         assertThat(release.release(started.holdId(), request(started.holdId(), newCommandId(), REASON)).status())
                 .isEqualTo("RELEASED");
+    }
+
+    /**
+     * ENT-FE-C4（c3b P3-4）: prod の構成（{@code PrivacyHoldConfiguration} が作る規則）と、既定の生成（2引数）では、配備の設定で緩めても、
+     * 発行者・承認者のどちらかが開始者と同じなら解除 service が拒否し、監査に残す規則も REQUIRED になる。
+     */
+    @Test
+    void prodの構成と既定の生成では設定で緩めても発行者か承認者がholdの開始者なら拒否する() {
+        fixture.holdProperties.getRelease().setStarterSeparation("NOT_REQUIRED");
+        MockEnvironment prod = new MockEnvironment();
+        prod.setActiveProfiles("prod");
+        java.util.List<PrivacyHoldDecisions> enforced = java.util.List.of(
+                new PrivacyHoldConfiguration().privacyHoldDecisions(fixture.holdProperties, fixture.clockProperties, prod),
+                new PrivacyHoldDecisions(fixture.holdProperties, fixture.clockProperties));
+        long subject = 7091;
+        for (PrivacyHoldDecisions decisions : enforced) {
+            PrivacyHoldReleaseService strict = fixture.releaseService(verifier, authorities.registry(), decisions);
+            for (long starter : new long[]{20L, 30L}) {
+                String subjectRef = "ENGINEER:" + subject++;
+                fixture.actor = new PrivacyHoldService.Actor(TENANT, starter, "privacy-admin-starter");
+                PrivacyHoldStartResult started = startSubject(subjectRef);
+                fixture.actor = new PrivacyHoldService.Actor(TENANT, 1L, "privacy-admin-a");
+
+                assertBusiness(() -> strict.release(started.holdId(), request(started.holdId(), newCommandId(), REASON)),
+                        403, "error.privacy.holdReleaseSeparation");
+                assertThat(fixture.journal.eventCount(TENANT, subjectRef)).as("解除の event を書かない").isEqualTo(1);
+                assertThat(fixture.store.hold(TENANT, started.holdId()).orElseThrow().status()).isEqualTo("ACTIVE");
+            }
+        }
+        assertThat(fixture.auditUris).noneMatch(uri -> uri.contains("separation=NOT_REQUIRED"));
+
+        // 開始者が発行者・承認者のどちらとも違えば、prod の構成で解除できる（拒否が別の理由でないこと）
+        PrivacyHoldStartResult started = startSubject("ENGINEER:" + subject);
+        assertThat(fixture.releaseService(verifier, authorities.registry(), enforced.get(0))
+                .release(started.holdId(), request(started.holdId(), newCommandId(), REASON)).status()).isEqualTo("RELEASED");
+        assertThat(fixture.auditUris).anyMatch(uri -> uri.contains("#RELEASE_RULES?") && uri.contains("separation=REQUIRED"));
     }
 
     @Test

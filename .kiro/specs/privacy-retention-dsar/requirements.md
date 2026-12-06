@@ -1,5 +1,7 @@
 # privacy-retention-dsar 要件
 
+> **読み方（2026-11-30。ENT-FE-C4）**: 本書の D-01〜D-09・DG-07 の「署名」「受理」は、機能を開く条件としては廃止した（利用者決定 2026-11-29 `feature-enablement-console` D-11・D-12）。今の扱いと読み替えの表は [`production-bridge-phased-plan.md`](production-bridge-phased-plan.md) §0 の「現在の扱い」。業務の中の二人の確認（hold の解除・保存期間の規則・開示）は変えていない。NF08 の承認・署名は対象ではない。
+
 ## 2026-11-14 production bridge 段階化（W3-04 NF07-P）
 
 依頼者の決定 B-NF07-1 / B-NF07-2（2026-11-13）と Q-1 / Q-7 / Q-8（2026-11-14）により、production bridge（W-1〜W-12）を段階化して実装する。第1期は F1（表・読み取り専用 policy source Bean・flag OFF）、W-5 権限、A1 保全hold、A2 DSAR（半手動）とし、B1 自動処分と B2 recovery は署名後とする。D-01〜D-09 / DG-07 の署名前でも、値UNKNOWN・flag OFF・未知は一律拒否の形でコードをマージしてよい（Q-8）。この決定は tasks.md「F1〜M（DG-07完了まで実装禁止）」の**実装着手の停止条件だけ**を上書きし、本番開放（flag ON、実PIIの処理、処分、DSAR成果物の交付、外部送信）の停止条件は維持する。下記の要求・承認状態・placeholderは変更しない。

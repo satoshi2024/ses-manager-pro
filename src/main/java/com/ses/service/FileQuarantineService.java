@@ -9,8 +9,8 @@ import com.ses.dto.file.QuarantinedFileDto;
 import java.util.List;
 
 /**
- * 隔離中の file の一覧と再検査（管理者だけ）。設定 tenant の行だけを扱い、専用の経路だけの種別（server が生成する開示 package・
- * 機能の開放の署名の文書）は一覧にも出さず、操作もさせない。
+ * 隔離中の file の一覧と再検査（管理者だけ）。設定 tenant の行だけを扱い、汎用の経路で扱わない種別（{@code FileKind#genericPathRefusedNames}。
+ * server が生成する開示 package と、撤去した機能の開放の署名の文書の古い行）は一覧にも出さず、操作もさせない。
  */
 public interface FileQuarantineService {
 

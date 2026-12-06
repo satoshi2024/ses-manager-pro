@@ -275,21 +275,17 @@ class AdministratorContinuityGuardH2Test {
     }
 
     /**
-     * ENT-FE-C1: 開く操作は申請を経ないため、guard は開いているか（{@code openLike}）だけを見る。旧い版で残った未決の申請の行では解除を
-     * 拒まず、開いた後（NF07 の本人請求）は拒む。閉じれば再び拒まない。
+     * ENT-FE-C1: guard は開いているか（{@code openLike}）だけを見る。閉じている間は解除を拒まず、開いた後（NF07 の本人請求）は拒む。
+     * 閉じれば再び拒まない。
      */
     @Test
-    void 本番でNF07に申請の行が残っていても閉じていれば解除でき開いた後は拒否し閉じれば解除できる() {
+    void 本番でNF07が閉じていれば解除でき開いた後は拒否し閉じれば解除できる() {
         STATE_READER.set(databaseReader(featureStateMapper));
         long first = linkedAdmin("privacy-f", PRIVACY_ADMIN_GROUP);
         long second = linkedAdmin("privacy-g", PRIVACY_ADMIN_GROUP);
         linkedAdmin("privacy-h", PRIVACY_ADMIN_GROUP);
-        jdbc.update("INSERT INTO t_feature_enablement_request (tenant_id, request_type, target_key, status, "
-                        + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at, version) VALUES "
-                        + "(?, 'OPEN', 'NF07_DSAR', 'PENDING', ?, 'fixture', ?, TIMESTAMP '2026-11-23 09:00:00', "
-                        + "TIMESTAMP '2026-11-30 09:00:00', 0)", TENANT, "e".repeat(64), operator.getId());
         assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
-                authentication()), "申請の行だけでは判定しない");
+                authentication()), "閉じている間は判定しない");
 
         openNf07("NF07_DSAR");
         BusinessException rejected = assertThrows(BusinessException.class,
@@ -367,6 +363,37 @@ class AdministratorContinuityGuardH2Test {
         long admin = linkedAdmin("lock-a");
         assertDoesNotThrow(() -> sysUserService.updateUserStatus(admin, 0, authentication()));
         assertEquals(1, generations(), "管理者の停止は世代の行を lock する（無ければ作る）");
+    }
+
+    /**
+     * ENT-FE-C4（c3b P3-4）: 営業から管理者への昇格は人数を増やすだけなので判定せず（NF07 が開いていて1名でも通る）、世代の行にも触れない。
+     * 入れ子の権限 group の再割当も同じ。逆の降格は判定し、割るなら拒否する。
+     */
+    @Test
+    void 管理者への昇格は判定せず世代の行をlockしないが降格は判定する() {
+        STATE_READER.set(databaseReader(featureStateMapper));
+        openNf07("NF07_RETENTION");
+        linkedAdmin("promote-a", PRIVACY_ADMIN_GROUP);
+        linkedAdmin("promote-b", PRIVACY_ADMIN_GROUP);
+        jdbc.update("DELETE FROM t_feature_enablement_generation WHERE tenant_id = ?", TENANT);
+        long member = user("rb-guard-h2-promoted", "営業");
+        member(member, 2L);
+        SysUser promote = new SysUser();
+        promote.setRole("管理者");
+        assertDoesNotThrow(() -> sysUserService.updateUser(member, promote, authentication()));
+        assertEquals("管理者", jdbc.queryForObject("SELECT role FROM sys_user WHERE id = ?", String.class, member));
+        assertEquals(0, generations(), "昇格は世代の行に触れない");
+
+        long third = linkedAdmin("promote-c", PRIVACY_ADMIN_GROUP);
+        linkedAdmin("promote-d");
+        SysUser demote = new SysUser();
+        demote.setRole("マネージャー");
+        assertDoesNotThrow(() -> sysUserService.updateUser(third, demote, authentication()), "3名から2名は割らない");
+        assertEquals(1, generations(), "降格は世代の行を lock する");
+        long second = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'rb-guard-h2-promote-b'", Long.class);
+        BusinessException rejected = assertThrows(BusinessException.class,
+                () -> sysUserService.updateUser(second, demote, authentication()));
+        assertEquals(400, rejected.getCode());
     }
 
     private int generations() {

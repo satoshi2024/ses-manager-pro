@@ -14,8 +14,6 @@ public enum FeatureConditionScreen {
     UNITS("units"),
     /** 画面「機能の開放」の「設定」。 */
     SETTINGS("settings"),
-    /** 画面「機能の開放」の「署名・受理」（署名を要する機能が残る間だけ）。 */
-    SIGN_OFFS("signOffs"),
     /** 画面「休日の設定」（会社全体の年度の休日）。 */
     WORK_CALENDAR("workCalendar"),
     /** 画面「組織管理」（組織の法人の番号。全ての組織へ同じ番号を割り当てる操作がある）。 */

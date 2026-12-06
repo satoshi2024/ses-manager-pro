@@ -221,7 +221,7 @@ class ProductionTaskDefinitionTemplateTest {
                 .as("運用値は配備の設定で上書きしない（D-5）").isEmpty();
         assertThat(Files.readString(Path.of("src/main/resources/application-prod.yml"), StandardCharsets.UTF_8))
                 .contains("allowed: ${FEATURE_ENABLEMENT_ALLOWED:true}").contains("source: database");
-        // FE-E01: 全13件の旧い機能スイッチと、署名・設定へ移した承認の値は雛形に置かず、注記に書く。app の起動時検査と ps1 の両方が両 phase で拒否する
+        // FE-E01: 全13件の旧い機能スイッチと、廃止した値・画面の設定へ移した値は雛形に置かず、注記に書く。app の起動時検査と ps1 の両方が両 phase で拒否する
         assertThat(all).doesNotContain("FEATURE_NF01_ENABLED", "FEATURE_NF01_DUAL_CONFIRMATION_ENABLED",
                 "FEATURE_NF02_ENABLED", "FEATURE_NF02_CUSTOMER_PORTAL_ENABLED", "FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE",
                 "FEATURE_NF03_ENABLED", "FEATURE_NF03_CERTIFICATION_PII_ENABLED", "FEATURE_NF04_ENABLED",

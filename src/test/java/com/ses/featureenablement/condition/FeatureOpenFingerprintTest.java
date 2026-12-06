@@ -1,7 +1,6 @@
 package com.ses.featureenablement.condition;
 
 import com.ses.config.feature.Feature;
-import com.ses.featureenablement.FeatureEnablementTestConfiguration;
 import com.ses.featureenablement.FeatureEnablementTestSnapshots;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.state.EnablementState;
@@ -41,7 +40,7 @@ class FeatureOpenFingerprintTest {
         FeatureEnablementSnapshot empty = FeatureEnablementTestSnapshots.builder(NOW).build();
         // 条件は code の昇順（評価器の並びに依らない）
         FeatureEvaluation evaluation = evaluation(Feature.NF10,
-                FeatureConditionCheck.unsatisfied("scheduling.disabled", FeatureConditionCheck.Category.ADVISORY, false),
+                FeatureConditionCheck.unsatisfied("scheduling.disabled", FeatureConditionCheck.Category.ADVISORY),
                 FeatureConditionCheck.satisfied("master.allowed", FeatureConditionCheck.Category.MASTER, null));
         assertThat(FeatureOpenFingerprint.canonical(catalog, Feature.NF10, empty, evaluation, null)).isEqualTo(NF10_CANONICAL);
         assertThat(FeatureOpenFingerprint.of(catalog, Feature.NF10, empty, evaluation)).isEqualTo(NF10_DIGEST);
@@ -75,28 +74,10 @@ class FeatureOpenFingerprintTest {
         // 補足の code（件数等）と期日では変わらない
         FeatureEvaluation detail = evaluation(Feature.NF02_CUSTOMER_PORTAL,
                 new FeatureConditionCheck("master.allowed", FeatureConditionCheck.Category.MASTER,
-                        FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.SATISFIED, false,
+                        FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.SATISFIED,
                         LocalDate.of(2027, 1, 1), List.of("count=3")),
                 FeatureConditionCheck.satisfied("parent.NF02.open", FeatureConditionCheck.Category.PARENT, null));
         assertThat(portalFingerprint(portal(4, 0, VISIBLE_SINCE), detail)).isEqualTo(PORTAL_DIGEST);
-    }
-
-    /** 署名を要する開放単位が残る間は、署名の差替え（id・版）でも指紋が変わる（署名の基盤と一緒に消す）。 */
-    @Test
-    void 署名を要する開放単位は署名の差替えで指紋が変わる() {
-        FeatureEnablementCatalog required = FeatureEnablementTestConfiguration.catalogRequiring(Feature.NF03, "NF03_A");
-        FeatureEvaluation evaluation = evaluation(Feature.NF03);
-        LocalDate signed = LocalDate.of(2026, 11, 1);
-        LocalDate expires = LocalDate.of(2027, 11, 1);
-        FeatureEnablementSnapshot first = FeatureEnablementTestSnapshots.builder(NOW).signOff("NF03_A", 11, 0, signed, expires)
-                .build();
-        assertThat(FeatureOpenFingerprint.canonical(required, Feature.NF03, first, evaluation, null))
-                .contains("signoff.NF03_A=11:0\n");
-        String digest = FeatureOpenFingerprint.of(required, Feature.NF03, first, evaluation);
-        assertThat(FeatureOpenFingerprint.of(required, Feature.NF03, FeatureEnablementTestSnapshots.builder(NOW)
-                .signOff("NF03_A", 12, 0, signed, expires).build(), evaluation)).isNotEqualTo(digest);
-        assertThat(FeatureOpenFingerprint.canonical(required, Feature.NF03,
-                FeatureEnablementTestSnapshots.builder(NOW).build(), evaluation, null)).contains("signoff.NF03_A=-\n");
     }
 
     /** ENT-FE-C2: 配備の設定の指紋を持つ開放単位（NF05）だけ、その版と値を指紋に含める（計算できない時は -）。 */
@@ -139,12 +120,12 @@ class FeatureOpenFingerprintTest {
     }
 
     private static FeatureEnablementSnapshot.UnitView view(EnablementState state, int version) {
-        return new FeatureEnablementSnapshot.UnitView(state, version, LocalDate.MAX, null, null);
+        return new FeatureEnablementSnapshot.UnitView(state, version, null, null);
     }
 
     private static FeatureEnablementSnapshot snapshot(Map<Feature, FeatureEnablementSnapshot.UnitView> units,
                                                       String visibleSince) {
         return new FeatureEnablementSnapshot(1L, NOW, NOW, true, units, visibleSince == null ? Map.of()
-                : Map.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE, visibleSince), Map.of(), Map.of());
+                : Map.of(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE, visibleSince));
     }
 }

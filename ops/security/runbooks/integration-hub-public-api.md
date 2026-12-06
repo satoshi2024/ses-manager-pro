@@ -1,10 +1,9 @@
 # Integration Hub Public API 運用 runbook（NF-05 / M）
 
 本 runbook は公開 API（NF-05 inbound `NF05_INBOUND` / outbound `NF05_OUTBOUND`）の運用・障害対応手順である。
-prod では両方向とも既定 `CLOSED`（`integration.hub.provider.mode=MOCK`）で出荷し、画面「機能の開放」（`/feature-enablement`）で署名（`NF05_DG05_IN`・`NF05_DG05_OUT` ほか）の二人確認と開放申請・承認を行った後の**次の再起動**で開く（閉じる操作は再起動なしで即時に反映する。旧い `INTEGRATION_HUB_PUBLIC_API_ENABLED`・`INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED`・`*_DECISION_ID`・`*_APPROVAL_DIGEST` を prod の配備設定に置くと起動しない。dev・test は property の源を使う）。
-production enablement、実顧客 credential、実 provider 送信は DG-05 Owner 承認と Review PASS 後のみ実施する。
-開放は inbound（`DG-05-IN-*`）と outbound（`DG-05-OUT-*`）を別々に行う。承認項目と digest 正規形は
-`.kiro/specs/integration-hub-public-api/dg-05-enablement-decision-draft.md`（草案・未署名）、画面での開放・差替え手順は `.kiro/specs/production-launch/feature-switches.md` §4.10 と `deploy-runbook.md` §5.5.1 を正本とする。
+prod では両方向とも既定 `CLOSED`（`integration.hub.provider.mode=MOCK`）で出荷し、管理者 1 名が画面「機能の開放」（`/feature-enablement`）で接続の内容（許可する送信元・送信先・truststore の SHA-256 等）を確かめて開いた後の**次の再起動**で開く（閉じる操作は再起動なしで即時に反映する。旧い `INTEGRATION_HUB_PUBLIC_API_ENABLED`・`INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED`・`*_DECISION_ID`・`*_APPROVAL_DIGEST` を prod の配備設定に置くと起動しない。dev・test は property の源を使う）。
+開放は inbound と outbound を別々に行う。画面で開く手順・接続の内容を変える手順は `.kiro/specs/production-launch/feature-switches.md` §4.10 と `deploy-runbook.md` §5.5.1、開く前の準備は同 §1.7 B を正本とする。
+DG-05 の決定 ID・承認 digest（`DG-05-IN-*`・`DG-05-OUT-*`）は廃止した（2026-11-29 利用者決定 D-12。草案 `.kiro/specs/integration-hub-public-api/dg-05-enablement-decision-draft.md` は当時の記録）。本書に残る「DG-05」「OUT-n」「IN-n」の語は、技術の条件と企業が確かめる項目の番号として読む。
 
 ## 0. 配備前提 D-1（LB/WAF での `/external-api/**` 遮断）
 
@@ -15,7 +14,7 @@ LB 自身が 403/404 を返す。app 側も OFF 時は 404 を返すが、それ
 |---|---|
 | 理由 | 認証前の外部 traffic は誰でも送れる。app へ届くと DB 接続・CPU を消費する（認証前の rate 制限は無い: N5-P3-4）。OFF 時の app は監査 table へ書かないが（N5-P2-1）、metric と処理負荷は残る |
 | 確認 | production で `integration_hub_external_api_requests_total{outcome="DISABLED"}` と `integration_hub_external_api_audit_suppressed_total{reason="PUBLIC_API_DISABLED"}` が 0 のままであること。増えたら LB rule が効いていない（§1） |
-| 解除条件 | DG-05-IN 署名済み、かつ以下をすべて満たすこと。LB/WAF rule は承認済み送信元 CIDR だけを通す rule に置き換える（遮断を外すだけにしない） |
+| 解除条件 | `NF05_INBOUND` を画面で開いて再起動し `OPEN` を確かめ、かつ以下をすべて満たすこと。LB/WAF rule は取り決めた送信元 CIDR だけを通す rule に置き換える（遮断を外すだけにしない） |
 | 解除時の LB 設定 | WAF の認証前 rate 制限。ALB は `routing.http.xff_header_processing.mode=append`（client の X-Forwarded-For を保持したまま実 peer を右端へ追記）、`routing.http.xff_client_port.enabled=false`（port 付きは app が拒否する）。`preserve`/`remove` は不可 |
 | 解除時の app 設定 | `integration.hub.security.trusted-proxies` に LB の subnet を CIDR で設定、`security.forwarded-header=X_FORWARDED_FOR`。app は trusted proxy が追記した右端 1 hop だけを送信元として使い、左側（client が書ける値）は使わない。trusted proxy の前段にさらに proxy を置く構成は未対応（`UNSUPPORTED_PROXY_CHAIN` で拒否） |
 | outbound との関係 | outbound だけを開ける場合も D-1 は維持する（inbound を開けないため） |
@@ -72,7 +71,7 @@ delivery / inbound gaugeはいずれか一方向ON時だけ登録し、各6状�
 
 | 監査の authentication decision | 意味と初動 |
 |---|---|
-| `CLIENT_IP_NOT_ALLOWED` | 送信元が client の `allowed_cidrs`、または `public-api.approval.allowed-client-cidrs`（DG-05-IN の承認範囲）の外。両方を確認する |
+| `CLIENT_IP_NOT_ALLOWED` | 送信元が client の `allowed_cidrs`、または `public-api.approval.allowed-client-cidrs`（開いた時に確かめた範囲）の外。両方を確認する |
 | `UNTRUSTED_PROXY` | trusted proxy 以外の peer が転送 header 付きで接続した。LB を経由しない経路が無いか確認する |
 | `PROXY_HEADER_MISSING` | trusted proxy から設定 header（既定 X-Forwarded-For）が届かない。ALB の xff mode（`remove` になっていないか）と `security.forwarded-header` を確認する |
 | `DUPLICATE_PROXY_HEADER` | 転送headerが複数行。ALBの単一行正規化を確認する |
@@ -113,7 +112,7 @@ nonce は `max(受付時刻, 署名時刻) + 601 秒` まで保存し、±300 �
 
 - 外部 HTTP は DB transaction 外。DB 停止中も in-flight lease は expiry 後に recovery 可能。
 - provider 停止時: MOCK/STUB（無接続）または LOOPBACK（development/test のみ）。production は STUB/LOOPBACK を常に拒否し、
-  outbound無効時はMOCKかHTTPS（承認の前にHTTPSと承認の内容を配備の設定へ入れるため。transport のbeanはoutboundが閉なら作らない。feature-enablement-console FE-D01）。本番outboundはHTTPSだけを許可し、承認不足・不正な専用truststoreで起動を拒否する。
+  outbound無効時はMOCKかHTTPS（開く前にHTTPSと接続の内容を配備の設定へ入れるため。transport のbeanはoutboundが閉なら作らない。feature-enablement-console FE-D01）。本番outboundはHTTPSだけを許可し、接続の内容の不足・不正な専用truststoreではNF05だけを閉じる（app全体の起動は止めない）。
 - restore 後: `advanceRestoreEpoch` により purge checkpoint を invalid 化し、retention 対象を先頭から再評価する。
 - legal hold 中は purge を停止する。hold 解除後に cursor reset で再 purge する。
 
@@ -136,9 +135,9 @@ nonce は `max(受付時刻, 署名時刻) + 601 秒` まで保存し、±300 �
 1. **通常（画面・DB が使えるとき。再起動不要・即時反映）**: 管理者 1 名が画面 `/feature-enablement` で対象の開放単位（`NF05_INBOUND`・`NF05_OUTBOUND` の片方または両方）を「閉じる」（理由 `MANUAL_SECURITY_INCIDENT` 等）。
    - inbound は `ExternalApiSecurityConfig` の runtime switch により次の要求から 404 JSON になり（backup 静止中を除く）、`t_external_api_audit` に行が増えない。あわせて LB/WAF の `/external-api/**` 遮断（§0 D-1）を戻す。
    - outbound は新規 dispatch と in-flight の送信が止まり（処理中は `KILL_SWITCH`）、確定の閉鎖の後に barrier が未送信の配信を DLQ `STARTUP_REVALIDATION_REQUIRED` に移す（§13.3）。
-2. **画面・DB が使えない緊急時（総スイッチ）**: task definition の `FEATURE_ENABLEMENT_ALLOWED=false`（`deploy-runbook.md` §1.0 の 42。必要なら `integration.hub.provider.mode=MOCK` も）で全停止・再起動する（prod では `integration.hub.*.enabled` を置くと起動しないため使わない）。開いていた全ての開放単位が `AUTO_CLOSED(MASTER_SWITCH_CLOSED)` になり、開き直しには各開放単位の二人承認（NF05 はさらに再起動）が要る。**`true` に戻す前に、DB の上で全ての開放単位が `OPEN`・`OPEN_PENDING_RESTART` でないことと、WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING` が止まっていることを確かめる**（確認の SQL と対処は `ops/backup/runbooks/restore-cutover.md` §4.7 の 3。閉鎖が DB に書けていない間に戻すと、DB の値のまま承認なしに開く）。
+2. **画面・DB が使えない緊急時（総スイッチ）**: task definition の `FEATURE_ENABLEMENT_ALLOWED=false`（`deploy-runbook.md` §1.0 の 42。必要なら `integration.hub.provider.mode=MOCK` も）で全停止・再起動する（prod では `integration.hub.*.enabled` を置くと起動しないため使わない）。開いていた全ての開放単位が `AUTO_CLOSED(MASTER_SWITCH_CLOSED)` になり、開き直すには画面で 1 件ずつ開く（NF05 はさらに再起動）。**`true` に戻す前に、DB の上で全ての開放単位が `OPEN`・`OPEN_PENDING_RESTART` でないことと、WARN `errorCode=FEATURE_AUTO_CLOSE_PENDING` が止まっていることを確かめる**（確認の SQL と対処は `ops/backup/runbooks/restore-cutover.md` §4.7 の 3。閉鎖が DB に書けていない間に戻すと、DB の値のまま、誰の操作も無しに開く）。
 3. 停止後、`/external-api/v1/**` が 404 JSON を返し、worker・送信 scheduler が動いていないことを確認する。内部管理 API は管理者専用のまま。
-4. 再開手順: 原因解消後、outbound は §13.1 の OFF 永続化または閉鎖後の状態と `bound-tenant-id` の一致を確かめ、画面 `/feature-enablement` で申請＋別の管理者の承認（`OPEN_PENDING_RESTART`）→ 全停止で再起動（`OPEN`、OFF→ON は高水位以前の旧行を隔離）→ inbound なら LB/WAF の送信元 rule を戻す。
+4. 再開手順: 原因解消後、outbound は §13.1 の OFF 永続化または閉鎖後の状態と `bound-tenant-id` の一致を確かめ、画面 `/feature-enablement` で接続の内容を確かめて開く（`OPEN_PENDING_RESTART`）→ 全停止で再起動（`OPEN`、OFF→ON は高水位以前の旧行を隔離）→ inbound なら LB/WAF の送信元 rule を戻す。
 5. 両方向が起動時から閉のプロセスでは retention purge scheduler が生成されない（起動時に開で実行中に閉じた場合は、次の再起動まで purge bean は残る）。停止が長引く場合の payload・監査の扱いは DBA が判断する。
 
 ## 8. backup / restore 連携
@@ -168,7 +167,7 @@ nonce は `max(受付時刻, 署名時刻) + 601 秒` まで保存し、±300 �
 TLSの失効確認/pinning判断、v2 audience署名の受信側互換性、管理APIとone-time secret、thread drainと残件処理を記載する。
 WAFは正規化後pathも遮断し、encoded slash・dot segment・重複slashの迂回を実LBで検証する。FWD-SANITIZEは別batch。
 prod trusted proxyはIPv4 /24以上・IPv6 /64以上、client許可CIDRと重複不可。AJP / RemoteIpValveは起動時に拒否する。
-V192はUTC一年expiry、EXTERNAL_AUDIT hold/checkpoint付きの最大1000件purgeを追加する。独立Review・Runner・DG-05署名前はNO-GO。
+V192はUTC一年expiry、EXTERNAL_AUDIT hold/checkpoint付きの最大1000件purgeを追加する。独立Review・Runnerの前はNO-GO。
 
 ## 12. G3rの再開と運用判断
 
@@ -180,9 +179,9 @@ V192はUTC一年expiry、EXTERNAL_AUDIT hold/checkpoint付きの最大1000件pur
   24時間overlap内にoutbound subscriptionも必ず切り替える。同一clientでkeyIdを再使用しない（DB UNIQUE）。
 - client 90日期限の自動延長はない。期限前に新clientIdでscope/credential/subscriptionを構築し、新しいopaque IDへの移行を受信側と調整する。
   旧credentialを失効して旧subscriptionを止め、旧client bindingは期限で無効になる。失効後のclientを直接SQLで延命しない。
-- inbound/outboundの共用secretはcanonical用途分離付きで維持する。DG-05 OUT-6のSecurity受容が無ければ開放しない。
+- inbound/outboundの共用secretはcanonical用途分離付きで維持する。企業のSecurityが共用を認める時だけ開く（OUT-6）。
 - FWD-SANITIZEのapp.security.trusted-proxiesとNF05のintegration.hub.security.trusted-proxiesを同じALB経路に合わせる。
-  /20〜/22 subnetは承認済み複数/24へ分け、client CIDRとは重ねない。LBのsecurity groupとWAFの証跡を残す。
+  /20〜/22 subnetは取り決めた複数の/24へ分け、client CIDRとは重ねない。LBのsecurity groupとWAFの証跡を残す。
 - pinのpeer集合は検証済み公開IPだけを120秒/host64件まで保持する。新しい接続は最新DNS回答へ限定する。
 - 送信scheduler lockは最大5分。実dispatchは120秒経過後に次項を開始しないため、network上界は120秒＋最後の一項のDNS/connect/read/close。
   最大batch件数32は維持する。DB/quarantine/auditのlock待ち時間はこのnetwork予算で上限化しない。
@@ -216,13 +215,17 @@ V192はUTC一年expiry、EXTERNAL_AUDIT hold/checkpoint付きの最大1000件pur
 - integration_hub_startup_quarantine_pending=1が60秒継続、またはintegration_hub_outbound_state_events_totalのSTATE_IO_ERROR／MISSING_STATE／TENANT_STATE_MISMATCHが5分以内に増加したら、SRE当番へ即時通知する。
   5分継続またはQUARANTINE_PENDINGがlease最大時間を超えたらOwnerと運用管理者にもSEV-2として通知し、DB・監査・leaseを確認する。
 - enabled=ON予定の配備でintegration_hub_outbound_ready=0が続く場合も同じ宛先へ通知する。OFF予定のready=0自体は異常ではない。
+  integration_hub_outbound_readyは実際に送れるか（隔離の完了・process の稼働・実行時の開閉）を出す。起動の後に閉じた・別の接続の内容で開き直されたprocess、
+  開放状態を読めない間は0になる。別の内容で開き直されたprocessは評価のたびにWARN errorCode=FEATURE_JUDGED_ELSEWHERE（feature=NF05_*）を出す。
+  全てのprocessがこの状態だと、画面の一覧は開のまま、どこでも送受信できず、条件も判定されない。配備の設定が開き直した内容と同じかを確かめて再起動する
+  （違うまま再起動すると起動の前の照合で自動で閉じる）。このWARNもSRE当番へ通知する。
   OFF予定でもpending=1は永続化未確認なので、ON移行を禁止する。
 - reason labelは上記4種（STATE_IO_ERROR／MISSING_STATE／TENANT_STATE_MISMATCH／QUARANTINE_PENDING）と、CLOSED_DLQ_FAILEDの5種だけ。
   CLOSED_DLQ_FAILEDは、確定の閉鎖の間に未送信の配信をDLQにする処理（§13.3）の失敗で、次の周期で再試行する。outboundは閉じたままで送信は起きない。
   続く場合は未送信の写しが保存期間のpurgeの対象にならないため、SREはDB・監査を確認する（feature-enablement-console design §9.6）。
-  metricはメモリのgate状態で、scrapeからDBの反復走査を行わない。WARNはcomponentごと最大1分間隔。
+  metricはメモリの状態だけから作り、scrapeからDBの反復走査を行わない。WARNはcomponentごと最大1分間隔。
 - 通知方式はPrometheus/Alertmanager等からSREの連絡先への運用alert。アプリからのアプリ内通知や実際の通知配送を本修正で実装・実行したとは扱わない。
-  SREは宛先、routing、閾値、テスト通知、ack責任を設定して証拠化する。未接続のalertや未署名のOUT-7のままoutboundを開放しない。
+  SREは宛先、routing、閾値、テスト通知、ack責任を設定して証拠化する。未接続のalertのまま、送る量と間隔（OUT-7）を決めないまま、outboundを開放しない。
 
 ### 13.3 管理者の条件付きbulk replay
 
@@ -245,24 +248,25 @@ V192はUTC一年expiry、EXTERNAL_AUDIT hold/checkpoint付きの最大1000件pur
   updated_atを使って毎回期限を延長しない。元行がpurge済みなどでauditとのbindingを確認できなければ安全側でDLQに戻す。
   eventはat-least-onceかつ順序保証なし。同一秒の複数eventも並べ替えできないため、順序が必要な受信側はread APIで現在値を再取得する。
 
-## 14. RB-NF05：決定IDの承認内容 digest、credential pepper、lease 回収の間引き
+## 14. RB-NF05：接続の内容の指紋、credential pepper、lease 回収の間引き
 
-### 14.1 承認内容 digest（FINAL review b-13・FE-D02/D05）
+### 14.1 開いた時の接続の内容の指紋（ENT-FE-C2・C2b・C4。旧「承認内容 digest」）
 
-- 開ける方向ごとに承認内容の SHA-256（`approvalDigest`）が必須。prod では配備の環境変数ではなく画面 `/feature-enablement` の署名 `NF05_DG05_IN`・`NF05_DG05_OUT`（参照＝決定 ID、構造化された値 `approvalDigest`）として登録・二人確認する（`INTEGRATION_HUB_*_DECISION_ID`・`*_APPROVAL_DIGEST` を prod に置くと起動しない。dev・test は property から読む）。正規形・二人による再計算・golden vector の正本は DG-05 草案 §1.1。
-- 条件が不成立の場合の初動（prod では app 全体の起動は止めず、起動前の読取りまたは評価器が該当方向の NF05 を閉鎖し、画面の最後の評価に check code を出す）:
-  - `nf05.<方向>.approvalDigest.missing` / `invalid`: 未登録か形式外。決定書の値を署名の `approvalDigest` に登録・確認する。
-  - `nf05.<方向>.approvalDigest.mismatch`: 決定書（署名の `approvalDigest`）と配備の承認値（CIDR・送信先・truststore 等）のどちらかが違う。二人で正規形を作り直して照合する。**配備の値に合わせて digest を作り直して登録しない**（承認値を変えたなら新しい決定IDと署名が要る）。
+- 開ける方向ごとに、開く操作の確認画面に出した接続の内容（秘密でない値）の SHA-256 と正規形の版（`nf05-integration-hub-inbound-v2`・`nf05-integration-hub-outbound-v2`。`IntegrationHubConfigFingerprint`）を、開放状態の行（`t_feature_enablement_state.config_fingerprint`・`config_fingerprint_format`）に残す。内容そのものは履歴 `OPENED_CONFIGURATION` に残す。開いている NF05 の行にどちらかが無いことは DB の CHECK `ck_fe_state_fingerprint`（V211）が拒む。配備の設定に書く決定 ID・digest は無い（`INTEGRATION_HUB_*_DECISION_ID`・`*_APPROVAL_DIGEST` を prod に置くと起動しない）。
+- 照合は 3 か所: 起動の前の読取り（`IntegrationHubEnablementBootResolver`）、起動の境界の検査、定期の評価。違えば自動で閉じる。truststore を読めないだけなら閉じず、その起動・その評価の間だけ使えない。
+- 条件が不成立の場合の初動（prod では app 全体の起動は止めず、該当方向の NF05 だけを閉じ、画面に業務の言葉の案内、log の `FEATURE_ENABLEMENT_CONDITION` に code を出す）:
+  - `nf05.<方向>.configFingerprint.mismatch`: 開いた時に確かめた接続の内容と、今の配備の設定（CIDR・送信先・truststore 等）が違う。意図した変更なら、確認画面の内容が取り決めた値であることを確かめて開き直し、もう一度再起動する。意図しない変更なら、配備の設定を戻して再起動し、開き直す。履歴の `OPENED_CONFIGURATION` と見比べる。
+  - `nf05.<方向>.configFingerprint.missing`: 指紋の無いまま開いている行（新しい版では DB の CHECK で作れない）。確認画面で確かめて開き直す。
   - `nf05.outbound.truststore.unreadable` / `unverifiable`: truststore を読めない・空・1 MiB 超。
   - `bound-tenant-id` の形式不正・不一致: 設定と barrier の行を確認する。
-- **truststore や digest 対象の配備設定（CIDR・送信先・`batch-size`・`fixed-delay-ms`・`unauthenticated-audit-max-per-minute`）を差し替える手順（再起動 2 回。`deploy-runbook.md` §5.5.1）**:
-  1. 新しい DG-05 決定書（新しい決定 ID と新しい設定・truststore に対する `approvalDigest`）を取得する。
-  2. 画面 `/feature-enablement` で対象方向を閉じ（または次の起動で自動閉鎖になることを受容し）、新しい配備設定・truststore を入れた task definition で **1 回目の再起動**を行う（この起動では旧署名と新設定の digest が合わないため NF05 は閉で立ち上がり、新しい設定・truststore が process に読まれる）。
-  3. 画面 `/feature-enablement` で新しい署名（`NF05_DG05_IN` / `NF05_DG05_OUT`）を登録・二人確認し（旧署名は `SUPERSEDED`）、開放を申請・二人承認する（`OPEN_PENDING_RESTART`。現在の process の新設定と新署名の digest が一致するため承認が通る）。
+- **接続の内容（CIDR・中継・方式・受信を許す相手・送信先・truststore・`batch-size`・`fixed-delay-ms`・`unauthenticated-audit-max-per-minute`）を変える手順（再起動 2 回。`deploy-runbook.md` §5.5.1）**:
+  1. 変える値を相手と取り決める。
+  2. 画面 `/feature-enablement` で対象方向を閉じ（inbound なら先に LB/WAF の遮断 D-1 を戻す）、新しい配備設定・truststore を入れた task definition で **1 回目の再起動**を行う（NF05 は閉で立ち上がり、新しい設定・truststore が process に読まれる）。
+  3. 画面 `/feature-enablement` で、確認画面の接続の内容が取り決めた値であることを確かめて開く（`OPEN_PENDING_RESTART`）。
   4. 同じ task definition で **2 回目の再起動**を行い、`OPEN` に遷移したことを確認する。
-- 調整値（timeout・lease・purge 間隔、`inbound-lease-seconds` 等）は digest に含めない。`batch-size`・`fixed-delay-ms`（OUT-7）と `unauthenticated-audit-max-per-minute`（IN-7）は含めるため、変えるには新しい決定が要る（この運用負担は Owner/SRE の受理事項。未取得）。
-- **旧決定の再投入**（RB-NF05 review P3-4）: digest 自体には鍵も有効期間も無いが、prod では署名 `NF05_DG05_IN`・`NF05_DG05_OUT` の行に署名日・失効日（最長 366 日）と取消し（`REVOKED`）があり、失効・取消し後は自動で閉じる。旧決定書を新しい署名行として再登録しないよう変更管理で確かめる。署名日・失効日を digest 正規形そのものへ入れるか（v2）は Security/Owner の判断（未取得。DG-05 草案 §1.1）。
-- truststore は起動時の照合で1回だけ読み、digest を計算した byte 列を transport が読み込む。照合の後に file を差し替えても反映されない（RB-NF05 review P3-6）。替えるときは上の 2 回再起動の手順で行う。
+- 調整値（timeout・lease・purge 間隔、`inbound-lease-seconds` 等）は指紋に含めない。`batch-size`・`fixed-delay-ms`（OUT-7）と `unauthenticated-audit-max-per-minute`（IN-7）は含めるため、変えるには開き直しが要る。**版の更新で既定の値か正規形の版が変わると、更新の後の最初の起動で NF05 は自動で閉じる**（`deploy-runbook.md` §8）。
+- truststore は起動時の照合で1回だけ読み、指紋を計算した byte 列を transport が読み込む。照合の後に file を差し替えても送信には反映されないが、定期の評価が読み直して指紋と違えば自動で閉じる。替えるときは上の 2 回再起動の手順で行う。file を起動のたびに作る構成（PKCS12 は作るたびに byte 列が変わる）では outbound を開いたままにできない。固定の file を配る。
+- 以前の承認内容 digest（`approvalDigest`・署名 `NF05_DG05_IN`／`NF05_DG05_OUT`・二人による再計算）は廃止した。履歴に残る `nf05.<方向>.approvalDigest.*`・`SIGN_OFF_*` の理由、監査の `decision=` の検索は、古い行だけに当たる。
 
 ### 14.2 credential hash の pepper（N5-P3-2）
 
@@ -278,8 +282,8 @@ V192はUTC一年expiry、EXTERNAL_AUDIT hold/checkpoint付きの最大1000件pur
 - 個々の期限切れ PROCESSING 行は、同じ event の再送で claim が直接取り直す（`reclaimExpired`）ため、間引いても再送は滞らない。運用・試験の明示回収（`recoverExpiredLeases`）は間隔に関係なく実行する。
 - 同一 client の受信は client 行の `FOR UPDATE` で直列化される（失効との競合を防ぐ設計）。高頻度の取引先では SRE の負荷実測（deploy-runbook §1.7 の NF05 行、未取得）で確かめる。
 
-### 14.4 試験の範囲（実装は開放承認ではない）
+### 14.4 試験の範囲（企業の確認の代わりにはならない）
 
-- fast: `IntegrationHubApprovalDigestTest`（golden vector）、`IntegrationHubProductionEnablementPolicyTest`、`HttpsIntegrationHubWebhookTransportWireTlsTest`（JVM 内の TLS server へ実 wire で接続。期限切れ leaf・未信頼 CA・名前の不一致を HTTP 送信前に拒否、ClientHello が TLSv1.3/1.2 と承認済み AEAD cipher だけを提示）、`ExternalApiForwardedHeaderConnectorTest`（実 Tomcat connector と production の customizer・`ForwardedHeaderFilter` で XFF の信頼 proxy 経由・直接接続・偽装・複数行）。
+- fast: `IntegrationHubConfigFingerprintTest`（golden vector）、`IntegrationHubProductionEnablementPolicyTest`、`HttpsIntegrationHubWebhookTransportWireTlsTest`（JVM 内の TLS server へ実 wire で接続。期限切れ leaf・未信頼 CA・名前の不一致を HTTP 送信前に拒否、ClientHello が TLSv1.3/1.2 と承認済み AEAD cipher だけを提示）、`ExternalApiForwardedHeaderConnectorTest`（実 Tomcat connector と production の customizer・`ForwardedHeaderFilter` で XFF の信頼 proxy 経由・直接接続・偽装・複数行）。
 - mysql shard 3: `IntegrationHubV192AuditRetentionMySqlTest` に ownership の project・contract-status・invoice-status 分岐を追加（Runner 未実行）。
 - 代替しないもの: 宛先 guard は loopback を拒否するため TLS 試験では mock にしている。実ネットワークの peer・DNS・egress、ALB 経由の XFF、WAF の証跡は SRE が staging で取得する。

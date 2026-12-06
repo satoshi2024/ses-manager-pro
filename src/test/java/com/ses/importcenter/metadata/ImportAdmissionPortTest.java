@@ -225,7 +225,7 @@ class ImportAdmissionPortTest {
     private static FeatureEnablementSnapshot snapshot(String value) {
         Instant now = Instant.parse("2026-12-10T03:00:00Z");
         return new FeatureEnablementSnapshot(1L, now, now, true, Map.of(), value == null ? Map.of()
-                : Map.of("nf06.import-admission.source-codes", value), Map.of(), Map.of());
+                : Map.of("nf06.import-admission.source-codes", value));
     }
 
     private static void assertDenied(org.junit.jupiter.api.function.Executable call) {

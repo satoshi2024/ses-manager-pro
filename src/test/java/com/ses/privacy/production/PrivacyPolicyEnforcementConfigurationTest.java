@@ -94,7 +94,7 @@ class PrivacyPolicyEnforcementConfigurationTest {
         org.mockito.Mockito.when(dataElements.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
         org.mockito.Mockito.when(policies.selectList(org.mockito.ArgumentMatchers.any()))
                 .thenReturn(java.util.List.of(signed.row()));
-        // 保持・保全の実効値（開放状態と決定ID束縛の有効期間を含む。FE-C02）が開
+        // 保持・保全の実効値（開放状態。FE-C02）が開
         com.ses.config.feature.FeatureSwitches switches = mock(com.ses.config.feature.FeatureSwitches.class);
         org.mockito.Mockito.when(switches.isEnabled(com.ses.config.feature.Feature.NF07_RETENTION)).thenReturn(true);
         com.ses.service.ai.AiExternalSendApproval.Snapshot approval = com.ses.service.ai.AiExternalSendApproval.evaluate(
