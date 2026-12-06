@@ -88,7 +88,7 @@
 |---|---|---|---|---|---|---|
 | 43 | `LOGIN_MODE`（`app.security.login-mode`） | ログインの方式。`OIDC` は企業の IdP（日常の管理者は IdP の多要素の login）、`LOCAL` は全員が local のパスワードと認証アプリ（IdP 無し） | 正確に `OIDC` か `LOCAL`（大文字・前後の空白なし）。未設定・表記の違いは起動しない。実行中に切り替えず、IdP の障害で自動に local へ切り替えることもない。`app.security.oidc.enabled`・`local-login-enabled` は `application-prod.yml` がこの値から導く: **`OIDC_ENABLED`・`LOCAL_LOGIN_ENABLED`（綴りの違い・`SPRING_APPLICATION_JSON` を含む）を配備の設定で与えると、値が一致していても起動しない**。`LOCAL` で `OIDC_*`（`OIDC_TENANT_ID` を除く）が残っていても起動しない | OIDC・LOCAL | × | `application-prod.yml`、`LoginModePolicy.configurationProblems` |
 | 44 | `EMERGENCY_ACCESS_EXPIRES_AT`（`app.security.emergency-access.expires-at`） | 配備の設定による緊急の入口の期限（§5.4） | **既定は置かない**。開く時だけ45とそろえて置く。日本時間の offset 付き ISO-8601（例 `2026-12-01T18:00:00+09:00`）で、起動から4時間以内の未来。片方だけ・過ぎた期限・4時間より先・`+09:00` 以外・初回の bootstrap と同時は起動しない | OIDC・LOCAL | × | `application.yml`、`EmergencyAccessMode.validateAtStartup` |
-| 45 | `EMERGENCY_ACCESS_TICKET`（`app.security.emergency-access.ticket`） | 緊急の入口を開く変更 ticket の番号 | 英数字と `- _ . : # /` の3〜64文字。**同じ ticket は1回だけ開く**（閉じた後に同じ ticket で起動すると起動しない。再起動で期限は延びない） | OIDC・LOCAL | × | 同上 |
+| 45 | `EMERGENCY_ACCESS_TICKET`（`app.security.emergency-access.ticket`） | 緊急の入口を開く変更 ticket の番号 | 英数字と `- _ . : # /` の3〜54文字（incident の key の列は接頭辞 `EMERGENCY:` を含めて64文字）。**同じ ticket は1回だけ開く**（閉じた後に同じ ticket で起動すると起動しない。再起動で期限は延びない）。**外して再起動すると、期限の前でも閉じる**（§5.4） | OIDC・LOCAL | × | 同上 |
 
 - 雛形: OIDC の方式は `infra/ecs/task-definition.prod.json`（`LOGIN_MODE=OIDC`）、LOCAL の方式は `infra/ecs/task-definition.prod.local-login.json`（`LOGIN_MODE=LOCAL`。6〜12を持たない）。照合（`validate-task-definition.ps1`）は `LOGIN_MODE` の値で規則を切り替え、`OIDC_ENABLED`・`LOCAL_LOGIN_ENABLED`（どの綴りでも）、LOCAL の `OIDC_*`（`OIDC_TENANT_ID` を除く）、bootstrap 後の15の件数が1でないこと・`admin`、44・45の片方だけ・初回の bootstrap と同時・形式の誤り（Actual では期限の過去・4時間より先も）を FAIL にする。43〜45は値で判定するため environment に置く（secrets に置くと FAIL）。
 - **SMTP を設定した構成のメール**（任意。起動は止めない）: `SMTP_HOST` 等（`spring.mail.*`）を設定すると、口座の安全の出来事（利用者・管理者の口座の操作、確認コードの誤りによる停止、回復コードの使用、緊急の入口・管理者の人数の不足）を、アプリ内の通知と同じ宛先（本人と、管理者の操作なら全ての管理者）の `sys_user.email` へも送る（日本語・英語・韓国語・中国語の本文。secret・コード・URL を入れない。送れなくても操作は成り立つ。§5.6）。設定しなければ送らない。
@@ -1615,7 +1615,7 @@ bootstrap中にlocal password loginできるのは、OIDC の方式では初期�
 | D2 | `ops-daily-2` | 日常の管理者2（同上。D1 と別人） | OIDC | パスワード＋認証アプリ | 同上 | §5.3でAが作成 |
 | E | `emergency-01` | 緊急の口座（break-glass。IdP の障害・日常の管理者が誰も入れない時だけ） | incident か緊急の入口がある時だけ local login | 同左 | OIDC: §5.4 で保持者が bootstrap の間に登録。LOCAL: §5.3 で保持者が設定コードから登録 | §5.3でAが作成（パスワードは、OIDC は Security の初期値を §5.4 で保持者が変え、LOCAL は設定コードで保持者が決める） |
 
-- **日常の管理者は2名以上**（起動時検査。`ProductionSecurityConfigurationValidator.validateDailyAdministrators`）。数えるのは、OIDC の方式は設定tenant・issuerの有効なOIDC providerに APPROVED の外部identity linkを持つ有効な `管理者`、LOCAL の方式はパスワード（の hash）を持つ有効な `管理者`（認証アプリの未登録の人も数え、未登録の人数は WARN・metric・管理者の画面の帯で知らせる）。どちらも緊急の口座と `admin` は数えない。
+- **日常の管理者は2名以上**（起動時検査。`ProductionSecurityConfigurationValidator.validateDailyAdministrators`）。数えるのは、OIDC の方式は設定tenant・issuerの有効なOIDC providerに APPROVED の外部identity linkを持つ有効な `管理者`、LOCAL の方式はパスワード（の hash）を持ち、**初回の設定を終えた**有効な `管理者`（認証アプリを登録済みか、設定コードで設定を完了した記録がある人。作成しただけで、作成の時の誰も知らないパスワードのままの人は数えない。F1b）。設定コードの記録は終わってから400日で消える（§5.10）ため、その後は認証アプリの登録で数え、登録を解除された人は設定コードで設定し直すまで数えない。今の認証アプリの登録は条件にしない（登録し直しの途中の人も数え、未登録の人数は WARN・metric・管理者の画面の帯で知らせる）。どちらも緊急の口座と `admin` は数えない。起動時検査・利用者の管理の拒否（§5.6）・管理者の画面の帯・NF07 の privacy-admin の人数は、同じ照会で数える。
 - **緊急の口座はちょうど1つで、`admin` と別**（§1.0 の15）。名は ASCII の英数字と `.`・`_`・`-` だけにし、`BREAK_GLASS_USERNAMES` には DB の username を大文字小文字まで同じに書く。
 - 初回の完了の印（§5.5）の後は、人数の不足（日常の管理者が1名以上いる時）で起動を止めない。ERROR log・metric `ses.auth.administrators.short`・管理者の画面の帯・全ての管理者への通知で知らせる（認証アプリの登録し直しの途中の再起動などで、全員が使えなくなるのを避けるため）。**日常の管理者が0名の時だけ**、起動を止める。
 - 作成順: A（既存）→ D1 → D2 → E。日常の管理者を先に揃えておくと、E の準備中に問題が起きても D1・D2 から直せる（§5.8）。
@@ -1725,15 +1725,18 @@ bootstrap中にlocal password loginできるのは、OIDC の方式では初期�
 
 - **使う時**: 日常の管理者が誰もログインできない時（IdP の障害、日常の管理者全員の認証アプリの紛失、日常の管理者の口座の誤った停止）。OIDC の方式で日常の管理者が2名入れるなら、先に起票1名＋承認1名の break-glass incident（§5.6）を使う。
 - **開き方**: 企業の IT が、変更 ticket を起票してから、task definition に `EMERGENCY_ACCESS_EXPIRES_AT`（日本時間の offset 付き ISO-8601。起動から4時間以内の未来）と `EMERGENCY_ACCESS_TICKET`（変更 ticket の番号）の2つを足し、`-Mode Actual -Phase Steady` で照合してから全停止で再起動する（§1.0 の44・45）。
+- **E が認証アプリを登録していなければ開かない**（F1b）: 起動を止め、直し方を文言に出す（2つの設定を外して起動し、日常の管理者が E に認証アプリを登録させてから（OIDC の方式は incident（§5.6）で E が入って `/mfa/setup`、LOCAL の方式は初期設定の設定コード（§5.10））開き直す。日常の管理者が誰も入れない時は、承認を得て bootstrap を再開する（§5.7））。開く前に、§5.4 の3 の SQL で E の登録を確かめておく。
 - **起動の最後**（全ての起動時検査が通った後）に、必須の監査 `EMERGENCY_ACCESS_OPENED`（`uri` に ticket・期限・緊急の口座の id）を書いてから、緊急の口座 E の ACTIVE の incident（`incident_key = 'EMERGENCY:<ticket>'`、`enabled_until` = 期限）を作り、有効な管理者全員へ通知する（SMTP を設定していればメールも）。書けなければ起動しない。WARN log `[緊急の入口] 緊急の口座を期限 ... まで開きました` が出る。
 - **使える範囲は固定の最小**: 利用者の参照・作成・更新（設定コードの発行・停止の解除を含む）、権限 group、外部 ID（IdP の登録と link）、認証アプリの登録の解除（`user.view`・`user.create`・`user.update`・`permission.view`・`permission.manage`・`identity-provider.view/create/update`・`mfa.reset`）。業務の data・個人情報（NF07）・機能の開放・設定は含まない。E は login 画面の form からパスワードと認証アプリで入る。変更の前は15分以内の確認（step-up）が要る（LOCAL の方式）。
-- **閉じ方**: 期限で自動に閉じる（incident の `enabled_until`。E の session も次の要求で失効する）。作業が終わったら2つの設定を外して再起動する。**同じ ticket は1回だけ**: 再起動しても期限は延びず、閉じた後に同じ ticket のまま起動すると起動しない。時間が足りない時は、新しい ticket と期限で開き直す。
+- **閉じ方**: 期限で自動に閉じる（incident の `enabled_until`。E の session も次の要求で失効する）。作業が終わったら2つの設定を外して再起動する。**外して再起動すると、期限の前でも閉じる**（F1b）: その起動の最後に、開いたままの緊急の入口の incident を `CLOSED` にし（`closed_at`。必須の監査 `EMERGENCY_ACCESS_CLOSED`、`uri` に ticket と `closed=restart`）、E の session を永続の session も含めて失効させ（`revoke_reason = 'EMERGENCY_ACCESS_CLOSED'`）、有効な管理者全員へ通知する。監査か更新を書けなければ起動しない（`[緊急の入口] 開いたままの緊急の入口を閉じられないため起動しません`）。新しい ticket で開き直した時も、前の ticket の入口は同じように閉じる。**同じ ticket は1回だけ**: 再起動しても期限は延びず、閉じた後に同じ ticket のまま起動すると起動しない。時間が足りない時は、新しい ticket と期限で開き直す。
 - **確認**:
   ```sql
   SELECT incident_key, status, requested_by, enabled_from, enabled_until FROM t_break_glass_incident
    WHERE incident_key LIKE 'EMERGENCY:%' ORDER BY enabled_from DESC;
-  SELECT created_at, uri FROM t_audit_log WHERE application_code = 'EMERGENCY_ACCESS_OPENED' ORDER BY created_at;
+  SELECT created_at, uri, application_code FROM t_audit_log
+   WHERE application_code IN ('EMERGENCY_ACCESS_OPENED', 'EMERGENCY_ACCESS_CLOSED') ORDER BY created_at;
   ```
+- **OIDC の方式の login 画面**: 緊急の入口か break-glass incident が有効な間だけ、login 画面に username と password の form が出る（それ以外の間は企業の SSO だけ）。このため、匿名の閲覧者にも有効な incident があることが分かる（意図した挙動。form で入れるのは緊急の口座だけで、他の利用者の local login は拒否する）。LOCAL の方式は常に form が出る。
 - 初回の bootstrap と同時には開けない（起動しない）。片方だけ・期限切れ・4時間より先・`+09:00` 以外・ticket の形の誤りも起動しない。
 
 ### 5.5 bootstrapの終了と完了marker
@@ -1795,7 +1798,7 @@ bootstrap中にlocal password loginできるのは、OIDC の方式では初期�
 ### 5.6 運用上の注意・監査・アラート（Owner/Securityが確認する）
 
 - **緊急の口座 E に指定した管理者はOIDCではログインできなくなる**（OIDCのsessionもincident未束縛のbreak-glass sessionとして失効させる既存仕様）。E はIdP障害・緊急の入口の時のlocal login専用の口座になる。
-- **break-glass incident は起票者1名と、起票者と別の承認者1名で有効になる**（2026-11-29 の決定。日常の管理者は2名のため。`approved_by_2` の列は残すが使わない）。冷却（§5.10）は起票者と承認者の両方を見る。修理権限（NF02・NF03 の所有の修理）も、この承認者を承認者として使う。
+- **break-glass incident は起票者1名と、起票者と別の承認者1名で有効になる**（2026-11-29 の決定。日常の管理者は2名のため。`approved_by_2` の列は残すが使わない）。冷却（§5.10）は起票者と承認者の両方を見る。修理権限（NF02・NF03 の所有の修理）も、この承認者を承認者として使う。**旧い規則（承認者2名）の間に作り、承認者1名が承認した `PENDING` の incident は、今は承認できない**（409 `error.breakGlass.distinctApproverRequired`）。期限（最長120分）を待つか、閉じて（`POST /api/security/break-glass/incidents/{id}/close`）起票し直す。新しい本番の DB には無い。
 - **日常の管理者を2名未満にしない**。退職・異動で無効化・削除・role変更する前に、後任を作成して（OIDC は link を承認し、LOCAL は設定コードで設定させて）から行う。初回の完了の後は、1名に減っても起動は続くが、ERROR log・metric・帯・通知が続き、incident を起票・承認できない（起票者と別の承認者が要る）。0名になると次の起動で止まる。復旧は配備の設定による緊急の入口（§5.4）か bootstrap の再開（§5.7）。
 - **管理者の人数の監視（必須。SRE-13）**: metric `ses.auth.administrators{kind=daily}`（日常の管理者）・`{kind=emergency}`（緊急の口座の登録済みの数）・`{kind=daily_unenrolled}`（LOCAL の方式で認証アプリの未登録の日常の管理者）と `ses.auth.administrators.short`（1 = 不足。起動時と5分ごとに数え直す）。`ses.auth.administrators.short = 1` は warning、`daily < 1` は critical のアラートにする。起動時の不足は全ての管理者へ1日1回通知し（SMTP を設定していればメールも）、管理者の画面の上に帯を出す。アプリ内の通知とメールは outbox の job が届けるため、**操作から最大1分ほど遅れて届く**（`t_notification_outbox`。job が止まっていれば届かない）。集計の条件は起動時検査と同じ（OIDC の方式の日常の管理者を DB で数える例）:
   ```sql
@@ -1809,18 +1812,22 @@ bootstrap中にlocal password loginできるのは、OIDC の方式では初期�
      AND x.tenant_id = '<tenant>' AND x.review_status = 'APPROVED' AND x.deleted_flag = 0
      AND u.deleted_flag = 0 AND u.status = 1 AND u.role = '管理者'
      AND u.username NOT IN ('<bg>', 'admin');   -- 2以上であること
-  -- LOCAL の方式: パスワードを持つ有効な管理者（緊急の口座と admin を除く）
-  SELECT COUNT(*) AS local_daily_admins FROM sys_user
-   WHERE tenant_id = '<tenant>' AND role = '管理者' AND status = 1 AND deleted_flag = 0
-     AND password IS NOT NULL AND password <> '' AND username NOT IN ('<bg>', 'admin');   -- 2以上であること
+  -- LOCAL の方式: パスワードを持ち初回の設定を終えた有効な管理者（緊急の口座と admin を除く。§5.0）
+  SELECT COUNT(*) AS local_daily_admins FROM sys_user u
+   WHERE u.tenant_id = '<tenant>' AND u.role = '管理者' AND u.status = 1 AND u.deleted_flag = 0
+     AND u.password IS NOT NULL AND u.password <> '' AND u.username NOT IN ('<bg>', 'admin')
+     AND (EXISTS (SELECT 1 FROM t_user_mfa m WHERE m.tenant_id = u.tenant_id AND m.user_id = u.id
+                   AND m.encrypted_totp_secret IS NOT NULL AND m.enabled_at IS NOT NULL AND m.deleted_flag = 0)
+       OR EXISTS (SELECT 1 FROM t_user_activation a WHERE a.tenant_id = u.tenant_id AND a.user_id = u.id
+                   AND a.closed_reason = 'CONSUMED' AND a.deleted_flag = 0));   -- 2以上であること
   ```
   - 起動時検査は `sys_user.tenant_id` を見ない（D1 review N-6）ため、上のSQLも見ていない。単一tenant（`OIDC_TENANT_ID=default`、§1.7）の初回本番では差は出ない。
-  - **アプリでの拒否（RB-ADMIN-GUARD。実装済み）**: 本番（`prod` profile。`Environment.acceptsProfiles` で判定し、prod以外では判定しない）では、管理者の人数・状態に関する条件（下の (1)(2) は起動時検査、(3) は起動時検査ではなく NF07 の開放の条件）を**変更の前は満たし、変更の後は満たさなくなる**操作を、APIが実行せずに拒否する（HTTP 400。どの条件か・変更後の人数・必要な人数と、先に後任を作成してlinkを承認する案内を返す。transactionごとrollbackし、何も変わらない）。対象の条件は (1) OIDCでログインできる有効な管理者（break-glass username以外）3名以上、(2) break-glass管理者（ちょうど2件・有効な管理者・MFA登録済み）、(3) `privacy-admin` に所属しOIDCでログインできる有効な管理者2名以上。判定は `ProductionSecurityConfigurationValidator`・`PrivacyProductionConfigurationValidator` の同じ照会を変更の前後に同じtransactionで呼ぶ（`AdministratorContinuityGuard`。条件の写しを持たない）。起動時検査と同じく、bootstrap中は (1)(2) を、OIDCのtenant・issuerが未設定なら (1) を判定しない。**(3) は `NF07_RETENTION` または `NF07_DSAR` が開いている（`OPEN`）か未決の開放申請（`PENDING`）がある間だけ判定する**（両方とも閉じて未決申請も無い間は `privacy-admin` の人数変更を拒否しない。ただし **開放状態表 `t_feature_enablement_state` や申請表 `t_feature_enablement_request` を照会できない場合は、安全側として全ての利用者管理・権限 group 割当変更を HTTP 409 `error.user.adminContinuity.unverifiable` で拒否する**。`feature-enablement-console` design §14・J-17）。変更の前から満たしていない条件（bootstrapで人数を揃えている途中など）では拒否しない。変更の前・後のどちらかで条件を照会できない場合も、人数を比べられないため拒否する（HTTP 409。`error.user.adminContinuity.unverifiable`。fail-closed）。
+  - **アプリでの拒否（RB-ADMIN-GUARD。実装済み）**: 本番（`prod` profile。`Environment.acceptsProfiles` で判定し、prod以外では判定しない）では、管理者の人数・状態に関する条件（下の (1)(2) は起動時検査、(3) は起動時検査ではなく NF07 の開放の条件）を**変更の前は満たし、変更の後は満たさなくなる**操作を、APIが実行せずに拒否する（HTTP 400。どの条件か・変更後の人数・必要な人数と、先に後任を作成してlinkを承認する案内を返す。transactionごとrollbackし、何も変わらない）。対象の条件は (1) 日常の管理者2名以上（§5.0 の数え方）、(2) 緊急の口座（ちょうど1件・有効な管理者・認証アプリ登録済み）、(3) `privacy-admin` に所属し日常の管理者として数える有効な管理者2名以上（OIDC は APPROVED の link、LOCAL は §5.0 と同じ初回の設定を終えた人）。判定は `ProductionSecurityConfigurationValidator`・`PrivacyProductionConfigurationValidator` の同じ照会を変更の前後に同じtransactionで呼ぶ（`AdministratorContinuityGuard`。条件の写しを持たない）。起動時検査と同じく、bootstrap中は (1)(2) を、OIDCのtenant・issuerが未設定なら (1) を判定しない。**(3) は `NF07_RETENTION` または `NF07_DSAR` が開いている（`OPEN`）か未決の開放申請（`PENDING`）がある間だけ判定する**（両方とも閉じて未決申請も無い間は `privacy-admin` の人数変更を拒否しない。ただし **開放状態表 `t_feature_enablement_state` や申請表 `t_feature_enablement_request` を照会できない場合は、安全側として全ての利用者管理・権限 group 割当変更を HTTP 409 `error.user.adminContinuity.unverifiable` で拒否する**。`feature-enablement-console` design §14・J-17）。変更の前から満たしていない条件（bootstrapで人数を揃えている途中など）では拒否しない。変更の前・後のどちらかで条件を照会できない場合も、人数を比べられないため拒否する（HTTP 409。`error.user.adminContinuity.unverifiable`。fail-closed）。
     - 対象の入口: ユーザーの更新（role変更・username変更。`PUT /api/users/{id}`）・有効/無効の切替（`PUT /api/users/{id}/status`）・削除（`DELETE /api/users/{id}`）、権限groupの割当替え（`PUT /api/permission-groups/users/{userId}`。privacy-adminの解除）、要員の削除（`DELETE /api/engineers/{id}`）と退社案件の完了（`POST /api/lifecycle/cases/{id}/complete`）による連携ユーザーの無効化（連携ユーザーが後から管理者へrole変更されていた場合に人数が減る）。ユーザーの作成は人数を減らさないが、同じlockを取る。自分自身の削除・無効化・role変更の拒否（既存）は変わらない。
     - 並行: ユーザー管理の各操作と権限groupの割当替えは、全tenantの未削除の管理者と対象ユーザーの `sys_user` 行を `(tenant_id, id)` の昇順でX lockしてから数える（READ_COMMITTED。NF01 lock rank 3 の昇順。実際のtransactionが READ_COMMITTED でない呼出しは、lock後の照会が古い値を読み得るため、確認できないとして409で拒否する）。2名の管理者が同時に別々の管理者を無効化しても、後の操作は先の操作のcommitを待ってから数え直すため、両方が通って人数を割ることはない。lockを待つ間に別の操作が管理者を増やして（role変更・作成）commitした場合は、lockしていない管理者が居るため409（`error.common.optimisticLock`）で止める。何も変わらないため、再度実行すればよい。lockはcommitまで保持するため、その間（本番だけ、通常は1回のユーザー管理の処理の間）、ほかの管理者のloginの記録（失敗回数・lockの更新、sessionの登録）、取込の書込み（`ImportMetadataAuthorizationService` が操作者である管理者の行をlockする）、管理者の行を外部キーで参照する書込みは、その行のlockの解放を待つ。要員の削除・退社案件の完了は、NF01のlock計画を変えないため、既にX lockしている連携ユーザーの行だけで数える（ユーザー管理の操作とは連携ユーザーの行で直列化されるが、この2つの経路どうしが同時に別々の管理者を無効化する競合は直列化しない。管理者が要員に連携されているのは誤設定の場合だけ）。
     - 拒否の監査: `t_audit_log.application_code = 'ADMIN_CONTINUITY_DENIED'`（`method = 'SECURITY'`、`uri` に操作名・対象のid・条件ごとの変更前後の人数と必要な人数）。rollbackの後に独立transactionで書く（best-effort。書けない場合はapp logのWARN `[admin-continuity]` だけが残る）。
     - 対象外（アプリからは止めない・止められない）: IdP側のaccountの停止、DBの直接変更、`m_permission_group`・`t_permission_group_action` の変更（アプリに書込みの入口が無い）。これらによる減少はアプリが拒否できないため、上の定期集計は続ける。
-    - **break-glass管理者のMFAのresetと再登録はguardの対象外**（`POST /api/security/mfa/{userId}/reset`・`/mfa/setup`）。§5.8の「TOTPの喪失」（recovery codeで検証して `/mfa/setup` で登録し直す、OIDC管理者がresetして本人がbreak-glass loginで登録し直す）と「break-glass保持者の交代」の案B（OIDC管理者がresetし、後任がbreak-glass loginで登録する）の手順が、resetと登録し直しを前提にするため。`/mfa/setup` での登録し直しの途中は、6桁コードで確認するまで今の登録が残るため登録済みとして数える（ENT-AUTH-D）。resetの後、本人の再登録が終わるまでに再起動すると、起動時検査（`break-glass usernameはMFA enrollment完了済みでなければなりません`）で止まる。§5.8の手順の中では再起動せず、resetから再登録までを同じ作業枠で行う（止まった場合は§5.7の再開で登録する）。
+    - **break-glass管理者のMFAのresetと再登録はguardの対象外**（`POST /api/security/mfa/{userId}/reset`・`/mfa/setup`）。§5.8の「TOTPの喪失」（recovery codeで検証して `/mfa/setup` で登録し直す、日常の管理者がresetして E が incident か設定コードで登録し直す）と「緊急の口座の保持者の交代」の案B（日常の管理者がresetし、後任が登録する）の手順が、resetと登録し直しを前提にするため。`/mfa/setup` での登録し直しの途中は、6桁コードで確認するまで今の登録が残るため登録済みとして数える（ENT-AUTH-D）。resetの後、本人の再登録が終わるまでに再起動すると、初回の完了の後は起動を続けて不足を知らせ（§5.0。`break-glass usernameはMFA enrollment完了済みでなければなりません`）、完了の前（bootstrap の間）は起動しない。resetから再登録までを同じ作業枠で行う。
 - **機能の開放における二人の承認の既知の限界と運用規則（Security が確認する。`feature-enablement-console` design §11.1、review P3-N10）**:
   - アプリと DB（CHECK・複合 FK）は「申請者と承認者（署名は登録者と確認者）が同じ `sys_user.id` であること」を拒否するが、次の 2 点は DB の制約だけでは防げない既知の残余リスクである: (1) 同じ自然人が 2 つの OIDC 口座を持つ場合（口座管理と IdP 側の統制に委ねる）、(2) 管理者の作成・role 付与・再有効化は管理者 1 名で行えるため、侵害された管理者口座が別の OIDC 口座に `管理者` role を与えて自分で承認する場合。
   - (2) の緩和として、利用者の作成・role 変更で新たに `管理者` になった時と、無効だった `管理者` を有効に戻した時は、有効な管理者全員へ通知を送る（`SysUserServiceImpl`）。運用では必ず **「承認（および署名・組の確認）の前に、直近に管理者の role を得た利用者が承認者・確認者でないことを確かめる（全ての管理者への通知と監査ログで確認する）」** を守る。
@@ -1887,8 +1894,8 @@ bootstrap中にlocal password loginできるのは、OIDC の方式では初期�
 | 日常の管理者1名が IdP で入れない（OIDC） | IdP 側で直す。直るまでの SES の管理は、もう1名の日常の管理者が行う |
 | IdP の障害で日常の管理者が入れない（OIDC） | 起票者1名＋承認者1名の incident が作れないため、配備の設定による緊急の入口（§5.4）で E が入る |
 | 日常の管理者全員が入れない（LOCAL。全員の認証アプリの紛失・停止の誤り） | 配備の設定による緊急の入口（§5.4）で E が入り、日常の管理者の認証アプリの解除・設定コードの発行・停止の解除を行う |
-| E の認証アプリの紛失 | 日常の管理者が E の登録を解除し、E の保持者が incident か緊急の入口で入って登録し直す（解除の間に再起動しても、初回の完了の後は起動は続く） |
-| 緊急の入口も使えない（E も入れない・DB の口座の破損） | 承認を得た bootstrap の再開（§5.7） |
+| E の認証アプリの紛失 | 日常の管理者が E の登録を解除し、E の保持者が登録し直す（OIDC は incident で入って `/mfa/setup`、LOCAL は初期設定の設定コード）。緊急の入口は E が未登録の間は開かない。解除の間に再起動しても、初回の完了の後は起動は続く |
+| 緊急の入口も使えない（E も入れない・E が未登録・DB の口座の破損） | 承認を得た bootstrap の再開（§5.7） |
 
 **侵害の疑いの兆候**:
 - §5.1のパスワード変更で「現在のパスワードが正しくありません」（初期パスワードを他者が先に変えた）。
@@ -1922,10 +1929,13 @@ bootstrap中にlocal password loginできるのは、OIDC の方式では初期�
 - recovery codeが有る: `/mfa/challenge` の「認証アプリを使えない場合」でrecovery codeを入力して検証し、**15分以内に** `/mfa/setup` で登録し直す（新しいsecretとrecovery codeが発行される）。recovery codeで入ったsessionは、登録し直した後も「回復コードで入った」ままで、回復コードの作り直し・修理権限（break-glass）などの権限の高い操作に使えない。登録し直したら一度logoutし、認証アプリで入り直す（登録し直した時に、他のsessionは全て失効する）。
   - **回復コードから登録し直した認証アプリは、登録から24時間は、権限の高い操作の確認（step-up・回復コードの作り直し・登録し直し・修理権限）に使えない**（`t_user_mfa.enrollment_origin='RECOVERY_CODE'`。「自分の安全の設定」に期限が出る。ENT-AUTH-D2）。「回復コードで入ったsession」の制限は入り直すと外れるため、この24時間が無いと、パスワードと回復コード1つを知る者が登録し直して入り直すだけで全ての制限を外せる。loginと通常の業務には使える。24時間を待てない時は、別の管理者が登録を解除し、本人が登録し直す（本人確認は別の経路で行う。理由は監査に残る）。自分の登録の解除は、認証アプリで確かめたsessionで、この制限が無い時だけできる。
 - recovery codeも無い（bootstrap中）:
-  - 日常の管理者（D1・D2）が既にloginできる場合: その管理者のsession（bootstrap sessionではない）で、ユーザー管理画面の対象の行の「認証アプリの登録を解除」を押し、起動条件への影響を確かめ、理由を入れて解除する（管理者だけ。理由は監査 `MFA_RESET_BY_ADMIN` に残り、本人と他の管理者全員へアプリ内の通知が出る。対象の全sessionも失効する）。その後、本人が登録し直す（Aはbootstrap loginから、BはOIDC sessionから）。
+  - 日常の管理者（D1・D2）が既にloginできる場合: その管理者のsession（bootstrap sessionではない）で、ユーザー管理画面の対象の行の「認証アプリの登録を解除」を押し、起動条件への影響を確かめ、理由を入れて解除する（管理者だけ。理由は監査 `MFA_RESET_BY_ADMIN` に残り、本人と他の管理者全員へアプリ内の通知が出る。対象の全sessionも失効する）。その後、本人が登録し直す（A は bootstrap login から `/mfa/setup` で。OIDC の方式の E は bootstrap の間の OIDC の session から `/mfa/setup` で（§5.4 の1）。LOCAL の方式の D1・D2・E は、解除した管理者が発行する初期設定の設定コードで（§5.10））。
   - まだadminしか居ない場合: DBAが上の `t_user_mfa`・`t_mfa_recovery_code`・`t_user_session` のSQLでadminの登録を解除し、adminが再loginして `/mfa/setup` で登録し直す。
-- bootstrap終了後にbreak-glass管理者がTOTPとrecovery codeを両方失った場合: OIDC管理者が上のresetを行い、break-glass incident（起票C・承認D/E）を有効化して、本人がbreak-glass loginし `/mfa/setup` で登録し直す（未登録のbreak-glass loginはMFA登録へ進む既存の流れ）。再登録が済む前に再起動すると起動時検査（MFA enrollment完了済み）で止まるため、resetから再登録までを同じ作業枠で行う。止まった場合は§5.7の再開で登録する。
-- bootstrap終了後に、TOTPを登録済みのbreak-glassでないOIDC管理者（bootstrap中に登録した人、またはbreak-glassの指定から外れた人）のTOTPをresetする場合: **想定外の登録（§5.4の3で、AとB以外の登録が見つかった等）なら、resetより先に本節の「侵害の疑い」の手順で調べる**。想定どおりの登録なら、次のとおり。本人が自分のresetを実行しても403（`error.mfa.reauthenticationRequired`。自分のresetにはそのsessionでのTOTPの検証済みの印が要る）になり、印を立てる `/mfa/verify` もbreak-glass usernameだけのため403（`error.mfa.notRequired`）で、自分では進めない。**別の管理者が、ユーザー管理画面の「認証アプリの登録を解除」（`POST /api/security/mfa/<対象のsys_user.id>/reset`。理由が必須）を実行する**（対象の全sessionも失効する）。IdPのMFAの保証は、SESのTOTPを持っていることの代わりにはならない。
+- bootstrap終了後に緊急の口座 E が認証アプリと回復コードを両方失った場合: 日常の管理者が E の「認証アプリの登録を解除」を行い（起動条件の件数を割るため、残る件数の再入力と理由が要る。§5.10）、同じ作業枠で E が登録し直す。
+  - OIDC の方式: 起票者1名＋別の承認者1名の break-glass incident（§5.6）を有効にし、E の保持者が login 画面の form で入って `/mfa/setup` で登録し、回復コードを保管する（未登録の緊急の口座の login は認証アプリの登録へ進む）。incident の起票は IdP の障害の確認を必須とするため、障害の無い時にこの経路を使うのは手続上の例外であり、Owner/Security が事前に認め、incident の理由欄にその旨を記す。
+  - LOCAL の方式: 日常の管理者が E に初期設定の設定コードを発行し（§5.10）、E の保持者がパスワードと認証アプリを設定し直す（incident は要らない）。
+  - **配備の設定による緊急の入口（§5.4）は、この用途に使えない**（E が未登録の間は開かず、起動しない）。解除から再登録までの間に再起動しても、初回の完了の後は起動を続けて不足を知らせる（§5.0）。完了の前（bootstrap の間）は起動しないため、§5.7 の再開で登録する。
+- bootstrap終了後に、TOTPを登録済みの緊急の口座でない管理者（OIDC の方式で bootstrap 中に登録した人、または緊急の口座の指定から外れた人）のTOTPをresetする場合: **想定外の登録（§5.4の3で、A と E 以外（LOCAL の方式は A・D1・D2・E 以外）の登録が見つかった等）なら、resetより先に本節の「侵害の疑い」の手順で調べる**。想定どおりの登録なら、次のとおり。OIDC の方式では、本人が自分のresetを実行しても403（`error.mfa.reauthenticationRequired`。自分のresetにはそのsessionでのTOTPの検証済みの印が要る）になり、印を立てる `/mfa/verify` もbreak-glass usernameだけのため403（`error.mfa.notRequired`）で、自分では進めない。**別の管理者が、ユーザー管理画面の「認証アプリの登録を解除」（`POST /api/security/mfa/<対象のsys_user.id>/reset`。理由が必須）を実行する**（対象の全sessionも失効する）。IdPのMFAの保証は、SESのTOTPを持っていることの代わりにはならない。
 
 **adminのlock（5回失敗で30分）**:
 - 30分待つ（JVMのタイムゾーンが固定されていること。§4）。
@@ -1936,22 +1946,23 @@ bootstrap中にlocal password loginできるのは、OIDC の方式では初期�
   ```
 - 繰り返しlockされる場合は、作業端末以外から `/login` に到達している疑いがある。LBのアクセス元制限を確認し、侵害の疑いとして上の対応を検討する。
 
-**break-glass保持者の交代（例: Bの退職。D1 review N-9。草案・Owner/Securityの確認待ち）**:
+**緊急の口座の保持者の交代（例: E の保持者の退職）**:
 
-承認済みの変更ticket（§5.7の承認flow）の下で行う。既存の手順の組み合わせで、新しいcode経路は使わない。案Aを推奨する。
+承認済みの変更 ticket の下で行う。既存の手順の組み合わせで、新しい code の経路は使わない。案Aを推奨する。どちらも日常の管理者2名と E の1名（2+1）を保ち、口座名は例である。
 
-- **案A（後任用の新しい口座を作り、bootstrap再開の作業枠で準備する）**: §5.3〜§5.5と同じ経路を使う。
-  1. 通常運用中に、日常の管理者（D1・D2）のsessionで後任の口座（例 `bg-third`、role `管理者`）を作成する。初期パスワードはSecurityが生成して後任だけに渡す。続けて後任のIdPの `sub` で外部identity linkを登録・承認する（§5.3の4と同じAPI。口座の作成と登記はどちらも対象が管理者の操作なので、画面の作成では理由を入力し、登記の API では body に `operationReason` を入れる。無ければ 400）。
-  2. §5.7の承認flowでbootstrapを再開する（`BREAK_GLASS_USERNAMES` を空にする）。
-  3. 後任がOIDCでログインし、`/mfa/setup` でTOTPを登録し、local passwordを本人が変更する（§5.4の1・2）。
-  4. OIDC管理者のsessionで旧Bの口座を無効化し、ユーザー管理画面の「認証アプリの登録を解除」でTOTPとsessionを解除する。旧Bの外部identity linkは、DBAが上の `review_status = 'QUARANTINED'` のSQLで隔離する。
-  5. Securityが§5.4の3のSQLで、TOTPの登録者が `admin` と後任だけになったことを確かめる。
-  6. `SECURITY_BOOTSTRAP_*` を外し、`BREAK_GLASS_USERNAMES=admin,bg-third`（§5.5の1のとおりDBの表記どおり）で再起動し、§5.5の3の完全な起動検査が通ることを確かめる。
-  7. Securityが§5.6の監査SQLで、期間中の操作がticketの範囲と一致することを確かめてticketを閉じる。
-- **案B（同じ口座を後任へ引き継ぐ）**: 上の「bootstrap終了後にbreak-glass管理者がTOTPとrecovery codeを両方失った場合」と同じ経路を使う。
-  1. OIDC管理者のsessionで、ユーザー管理画面から旧Bの口座（`bg-second`）に新しいパスワード（Securityが生成し後任だけに渡す）を設定し、ユーザー管理画面の「認証アプリの登録を解除」でTOTPとsessionを解除する。
-  2. 同じ作業枠でbreak-glass incident（起票C・承認D/E）を有効化し、後任がbreak-glass loginして `/mfa/setup` で登録し、local passwordを本人が変更する。resetから再登録までの間に再起動すると、起動時検査（MFA enrollment完了済み）で止まる。
-  3. 注意: incidentの起票はIdP障害の確認（`idpOutageConfirmed`）を必須とする。IdP障害が無い交代でこの経路を使うのは手続上の例外であり、Owner/Securityが事前に認め、incidentの理由欄にその旨を記す。旧Bの外部identity linkが残る場合は案Aの4と同じく隔離する。
+- **案A（後任用の新しい口座を作り、`BREAK_GLASS_USERNAMES` を替える）**:
+  1. 日常の管理者（D1・D2）の session で、後任の口座（例 `emergency-02`、role `管理者`）を作成する（対象が管理者の操作のため、確認と理由が要る。§5.10）。
+     - LOCAL の方式: 初期設定の設定コードを発行して後任だけに渡し、後任がパスワードと認証アプリを設定して回復コードを保管する（この時点では日常の管理者として数える）。
+     - OIDC の方式: 初期パスワードは Security が生成して後任だけに渡す。外部 ID の link は登録しない（緊急の口座は OIDC では入らない）。
+  2. 企業の IT が `BREAK_GLASS_USERNAMES=emergency-02`（§5.5 の1のとおり DB の表記どおり）に替え、照合してから全停止で再起動する。OIDC の方式では後任がまだ認証アプリを登録していないため、緊急の口座の不足として起動を続け、ERROR log・metric・帯・通知が出る（§5.0。次の 4 で解消する）。
+  3. **再起動の直後に、旧 E（`emergency-01`）を無効化する**（指定から外れた旧 E は普通の管理者になり、LOCAL は日常の管理者として、OIDC は bootstrap の間に承認した link で入れるため）。続けて「認証アプリの登録を解除」で認証アプリと session を解除し、OIDC の方式では旧 E の外部 ID の link を、DBA が上の `review_status = 'QUARANTINED'` の SQL で隔離する（旧 E は緊急の口座の指定の間は無効化できない。§5.6 の拒否）。
+  4. OIDC の方式: 起票者1名＋別の承認者1名の incident（§5.6）を有効にし、後任が login 画面の form で入って `/mfa/setup` で登録し、回復コードを保管し、初期パスワードを本人が変える（§5.9）。incident を閉じる。IdP の障害の無い交代でこの経路を使うのは手続上の例外であり、Owner/Security が事前に認め、incident の理由欄にその旨を記す。
+  5. Security が §5.4 の3 の SQL で、認証アプリの登録者が想定どおり（OIDC は `admin` と後任、LOCAL は `admin`・D1・D2・後任）であることを確かめ、次の起動で緊急の口座の不足が出ないことを確かめる。
+  6. Security が §5.6 の監査の SQL で、期間中の操作が ticket の範囲と一致することを確かめて ticket を閉じる。
+- **案B（同じ口座を後任へ引き継ぐ）**: 上の「緊急の口座 E が認証アプリと回復コードを両方失った場合」と同じ経路を使う。
+  1. LOCAL の方式: 日常の管理者が E の「認証アプリの登録を解除」を行い（残る件数の再入力と理由）、初期設定の設定コードを発行して後任だけに渡す。後任がパスワードと認証アプリを設定し、回復コードを保管する（前の保持者のパスワード・回復コード・session は使えなくなる）。
+  2. OIDC の方式: 日常の管理者が、ユーザー管理画面から E に新しいパスワード（Security が生成し後任だけに渡す）を設定し、「認証アプリの登録を解除」で認証アプリと session を解除する。同じ作業枠で incident（起票者1名＋別の承認者1名）を有効にし、後任が login 画面の form で入って `/mfa/setup` で登録し、パスワードを本人が変える（§5.9）。incident の起票は IdP の障害の確認を必須とするため、障害の無い交代でこの経路を使うのは手続上の例外であり、Owner/Security が事前に認め、incident の理由欄にその旨を記す。E の外部 ID の link（前の保持者の IdP の口座）は、案Aの3と同じく隔離する。
+  3. 解除から再登録までの間に再起動しても、初回の完了の後は起動を続けて不足を知らせる（§5.0）。案Aの5・6と同じく確かめて ticket を閉じる。
 
 ### 5.9 break-glass sessionでの初回パスワード変更
 
@@ -1959,7 +1970,7 @@ break-glass管理者のlocal passwordに初回変更要求（`password_change_re
 
 ### 5.10 local の口座の発行・再設定・停止の解除（ENT-AUTH-E）
 
-この版では、本番の local のログインは開かない（`LOCAL_LOGIN_ENABLED=true` は起動しない。§1.0）。本番の設定では、次の「設定コード」で管理する利用者は居ない（利用者管理の画面の「口座の安全」は、停止の状態と解除だけが使える）。§5.1〜§5.9 の `admin`・緊急の口座の手順は変わらない。
+LOCAL の方式（§1.0 の43）では、全ての利用者を次の「設定コード」で発行・再設定する。OIDC の方式では設定コードで管理する利用者は居ない（`/activate` と `/api/auth/activation/**` は 404。利用者管理の画面の「口座の安全」は、停止の状態と解除だけが使える）。§5.1〜§5.9 の `admin`・緊急の口座の手順は変わらない。
 
 - **設定コード**: 管理者が、利用者管理の画面の「口座の安全」で発行し、画面に1回だけ出るコード（または `/activate#<コード>` の URL）を、本人へ直接渡す。mail は送らない。初期設定（72時間）・パスワードの再設定（24時間。登録済みなら認証アプリの確認も要る）・認証アプリの再設定（24時間。今のパスワードも要る）の3種。1人の1つの目的に有効なコードは1つで、再発行すると前のコードは使えない。role の変更・無効化・削除で全て取り消される。DB に残るのは HMAC だけ（鍵は MFA の鍵から導出する。新しい設定は無い）で、server・proxy の log にも出ない（URL の fragment は送られない）。認証アプリの登録の解除・設定の完了・停止（要員の削除、退社の完了を含む）でも、残っているコードは全て使えなくなる。画面には、誰の口座かが出る。local のログインを閉じている本番では、`/activate` も `/api/auth/activation/**` も 404 で、DB に何も書かない。
 - **パスワードと認証アプリの両方を失った利用者**: コードだけで両方を替える道は、初めての設定（認証アプリが未登録）だけにある。(1) 管理者が「認証アプリの登録を解除」し（理由が要る）、(2) 初期設定のコードを発行する。本人確認は別の経路で行う。
@@ -1967,10 +1978,10 @@ break-glass管理者のlocal passwordに初回変更要求（`password_change_re
 - **1日の停止と知っている送信元・端末**: 確認コードの24時間の停止は、第二要素まで済ませたログインをした送信元（90日）からの本人には及ばない。パスワードの停止も同じで、さらに、両方の要素を済ませた browser には署名した cookie（`SES_DEVICE`。`/login` だけへ送られる。HttpOnly・Secure・SameSite=Lax・90日。鍵は MFA の鍵から導出し、新しい設定は無い。DB には置かない）を出し、その browser の試行は、同じ送信元（社内の NAT）の合計とは別の枠（15分に10回）で数える。cookie は認証の代わりにならない。同じ名前の cookie が複数あれば10個まで順に確かめる。**失効**: 本人のパスワードの変更・認証アプリの登録し直し・「この端末以外を全てログアウトする」、管理者の解除・停止・パスワードの設定で、その利用者の cookie と知っている送信元は全て効かなくなる。1つの端末のログアウトと回復コードの作り直しでは、cookie だけが全て効かなくなる（`t_user_mfa.device_generation`）。全員の cookie を失効させるには MFA の鍵の版を替え、旧い版の鍵を外す（登録の書き直しが済んでから。§1.0）。緊急の口座と `admin` は、どの送信元でも停止する（cookie は出さない。以前に一般の利用者としてログインした送信元・cookie も、緊急の口座に指定した後は効かない）。
 - **節流**: 送信元×口座（15分に10回）と、login の送信元の合計（15分に300回。設定コードの入口の「存在しないコード」と metrics は30回）を、照合の前に数える。設定コードの入口は、先にコードを照会し、正しいコードは上限に達した送信元でも通す（数えるのは存在しない・終わったコードだけ）。再認証と確認コードは口座の分だけを数え、送信元の合計は見ない（1人が同じ NAT の全員を止められないように）。緊急の口座と `admin` の login も、送信元の合計を見ない。停止が始まると、監査 `LOGIN_THROTTLED`（入力された名前・種類・送信元の hash の先頭。実際に断った最初の1回だけで、上限の回が成功した時と、停止の間の2回目からの拒否は残さない）と app log の WARN（送信元の address）に残る。IPv6 は /64 を1つの送信元とする。値が範囲に無ければ prod は起動しない（送信元×口座 5〜20、送信元 50〜5000、設定コード・metrics 10〜300、窓と停止 60〜3600 秒、知っている送信元 1〜365 日）。応答は誤りと同じ文で、口座の有無では変わらない。値は property `app.security.login-throttle.*` の既定で、環境変数では渡さない（変える時は、`application-prod.yml` の変更として review する）。LB・proxy の `TRUSTED_PROXIES` が誤っていると、全ての要求が proxy の1つの送信元になり、送信元の上限（300）に達すると全員のログインが15分止まる（緩む側ではなく、止まる側に倒れる）。`reason="throttled"` が急に増えたら、まず `TRUSTED_PROXIES` を確かめる。
 - **対象が管理者の操作**: 設定コードの発行・認証アプリの解除・停止の解除・role の付与と変更・権限groupの変更・有効化・（緊急の口座の）パスワードの設定・**外部 ID（OIDC）の登記**は、直前の確認（15分以内の認証アプリ。OIDC は IdP の多要素の保証）と理由を求め、本人と全ての管理者へ通知し、`t_account_security_event` と監査 `ACCOUNT_*`（`ACCOUNT_ACTIVATION_ISSUED`・`ACCOUNT_ACTIVATION_REVOKED`・`ACCOUNT_MFA_RESET`・`ACCOUNT_LOGIN_STOP_RELEASED`・`ACCOUNT_ROLE_CHANGED`・`ACCOUNT_PERMISSION_GROUP_CHANGED`・`ACCOUNT_ENABLED`・`ACCOUNT_PASSWORD_SET`・`ACCOUNT_EXTERNAL_IDENTITY_LINKED`。method は `SECURITY`）に残す。本番初回の bootstrap の session（§5.1〜§5.5）は、認証アプリの登録の前の作業があるため確認と理由を求めず、記録に bootstrap の印を付ける。**完了の後の再開（§5.7）は免除しない**: 管理者を対象にする操作の前に認証アプリで確かめ直し、API では `operationReason` に変更 ticket の番号と理由を入れる（外部 ID の登記は `POST /api/identity-providers/{id}/external-identities` の body）。理由の無い要求は 400（`data` が `OPERATION_REASON_REQUIRED`）。管理者の口座の変更の通知は、操作と同じ transaction で書く。
-- **冷却**: 資格情報・role・権限group・外部 ID・有効化を別の管理者に変えられた管理者と、発行された設定コードを使った管理者（使った時から）は、24時間は break-glass incident の**起票者にも承認者にもなれない**（403 `error.sensitiveActor.cooling`。起票者・先の承認者・承認する人の誰か1人が冷却の間なら止まる。停止の解除・変化の無い外部 ID の再登記と、本番初回の bootstrap の間の変更は数えない。bootstrap の間に発行した設定コードは、bootstrap が終わった後に使えば数える）。通知で心当たりの無い変更に気付くための時間である。**日常の管理者が2名の間は、1人でも変えた当日は break-glass incident を有効にできない**: 管理者の口座を変える作業は、緊急の口座を使う見込みの無い日に1人ずつ行い、変更の後24時間は次の人を変えない。待てない時は、配備の設定による緊急の入口（§5.4）か、bootstrap の再開（§5.7。承認が要る）を使う。冷却は、保全 hold の解除、保存期間の規則の登録と有効化、DSAR の草案の審査と承認、NF01 の二者確認の提出と確認、文書の廃棄の承認、修理権限にも効く（関わる全員を見る。機能の開放には効かない。ENT-AUTH-F1 裁定9）。
+- **冷却**: 資格情報・role・権限group・外部 ID・有効化を別の管理者に変えられた管理者と、発行された設定コードを使った管理者（使った時から）は、24時間は break-glass incident の**起票者にも承認者にもなれない**（403 `error.sensitiveActor.cooling`。起票者・先の承認者・承認する人の誰か1人が冷却の間なら止まる。停止の解除・変化の無い外部 ID の再登記と、本番初回の bootstrap の間の変更は数えない。bootstrap の間に発行した設定コードは、bootstrap が終わった後に使えば数える）。通知で心当たりの無い変更に気付くための時間である。**日常の管理者が2名の間は、1人でも変えた当日は break-glass incident を有効にできない**: 管理者の口座を変える作業は、緊急の口座を使う見込みの無い日に1人ずつ行い、変更の後24時間は次の人を変えない。待てない時は、配備の設定による緊急の入口（§5.4）か、bootstrap の再開（§5.7。承認が要る）を使う。冷却は、保全 hold の解除、保存期間の規則の登録と有効化、DSAR の草案の審査と承認（草案を作った人も見る。F1b）、NF01 の二者確認の提出と確認、文書の廃棄の承認、修理権限にも効く（関わる全員を見る。機能の開放には効かない。ENT-AUTH-F1 裁定9）。**LOCAL で初回の設定をした利用者は 24 時間、二人の確認の操作（上の操作と break-glass incident）ができない**（管理者に限らず、設定コードを使った全ての利用者。設定コードを途中で奪った者が、その口座ですぐに確認に加わるのを止める乗っ取りへの防御として残す）。数えないのは、本番初回の bootstrap の間に発行し、その間に使ったコードだけである。bootstrap の後に設定した利用者は、設定から24時間が過ぎてから二人の確認の操作に加わる。
 - **起動条件を割る認証アプリの解除**（§5.8 の緊急の口座の交代・喪失）: 解除で緊急の口座の登録が起動条件（1件）を下回る時は、解除の後に残る件数の再入力と理由を求める。解除から再登録までの間に再起動すると、初回の完了の後は起動を続けて不足を知らせる（§5.0）。
 - **失効の理由**（`t_user_session.revoke_reason`）: `ACTIVATION_COMPLETED`（設定コードの完了で、本人の全ての session を失効させた）・`SECOND_FACTOR_LIMIT`（第二要素の前のログインが5つを超えたため、古いものを失効させた。パスワードを知る者が繰り返している疑い）・`SECOND_FACTOR_EXPIRED`（期限の10分を過ぎた第二要素の前のログイン）。
-- **MFA の鍵と登録の照合**（起動の時）: `t_user_mfa.secret_key_version` と使っていない回復コードの `hash_key_version` の鍵が設定に無い時と、鍵の値が登録した時と違う時（版ごとに新しい20行まで復号し、1行も復号できない）は、起動を止める（文言に version と直し方が出る。鍵と secret は出ない）。**直し方**: 登録した時の鍵を、同じ version の名前（`v1` は `MFA_ENCRYPTION_KEY`、`v2`・`v3` は `MFA_KEYRING_V2`・`MFA_KEYRING_V3`）に戻す。鍵を失った時（戻せない時）は、DBA が §5.8 の SQL で該当の登録と回復コードを解除する。**緊急の口座の登録も解除されるため、そのままでは起動時検査（緊急の口座2件の登録済み）で起動しない**。§5.7 の承認を得て bootstrap を再開し（`BREAK_GLASS_USERNAMES` を空にする）、`admin` と2人目の緊急の口座が登録し直してから、完了させて再起動する。照合は有効な利用者の登録だけを見る（無効・削除済みの利用者の登録と、1行しか無い版の破損では止まらない。1行だけの版は、他のどの登録も復号できない時だけ止まる）。**配備の設定を前の版へ戻す時も、新しい版の鍵で登録した人が居れば起動しない**: `MFA_KEYRING_V2`・`V3` は、その版の登録が無くなるまで task definition から外さない（`MFA_CURRENT_KEY_VERSION` だけを戻す）。
+- **MFA の鍵と登録の照合**（起動の時）: `t_user_mfa.secret_key_version` と使っていない回復コードの `hash_key_version` の鍵が設定に無い時と、鍵の値が登録した時と違う時（版ごとに新しい20行まで復号し、1行も復号できない）は、起動を止める（文言に version と直し方が出る。鍵と secret は出ない）。**直し方**: 登録した時の鍵を、同じ version の名前（`v1` は `MFA_ENCRYPTION_KEY`、`v2`・`v3` は `MFA_KEYRING_V2`・`MFA_KEYRING_V3`）に戻す。鍵を失った時（戻せない時）は、DBA が §5.8 の SQL で該当の登録と回復コードを解除する。**緊急の口座の登録も解除され、LOCAL の方式では設定コードの記録が消えた（400日）日常の管理者も数えなくなるため、日常の管理者が0名になれば起動しない**（緊急の口座の不足だけなら、初回の完了の後は起動を続けて知らせる。§5.0）。§5.7 の承認を得て bootstrap を再開し（`BREAK_GLASS_USERNAMES` を空にする）、`admin` が登録し直し、LOCAL の方式は D1・D2・E に初期設定の設定コードを発行して設定し直させ、OIDC の方式は E が bootstrap の間の OIDC の session で登録し直してから（§5.4 の1）、完了させて再起動する。照合は有効な利用者の登録だけを見る（無効・削除済みの利用者の登録と、1行しか無い版の破損では止まらない。1行だけの版は、他のどの登録も復号できない時だけ止まる）。**配備の設定を前の版へ戻す時も、新しい版の鍵で登録した人が居れば起動しない**: `MFA_KEYRING_V2`・`V3` は、その版の登録が無くなるまで task definition から外さない（`MFA_CURRENT_KEY_VERSION` だけを戻す）。
 - **復元（PITR）の後**: 復旧点より後に使った・取り消した設定コードと、忘れさせた端末の cookie が復元した DB では有効に戻る。app を公開する前に、全ての設定コードを取り消し、端末の cookie を失効させる（SQL は `ops/backup/runbooks/restore-cutover.md` §4.8）。
 - **旧い形式**: AAD の無い TOTP の暗号文と、鍵の無い回復コードの hash は、本番の既定で読まない（新規の DB には無い）。読む必要がある時だけ `MFA_LEGACY_FORMATS_READABLE=true` を一時的に渡し、全員が確認して書き直されたら外す。
 
