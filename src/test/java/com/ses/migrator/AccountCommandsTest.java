@@ -135,6 +135,93 @@ class AccountCommandsTest {
         assertThat(AccountState.TABLE_WRITES.get(DatabaseKind.APPLICATION)).isEqualTo(Map.of("sys_backup_quiesce_request", java.util.Set.of("Insert", "Update")));
     }
 
+    /** 変更の後の確認は、どの失敗も 7（確認が期待と違う）にし、次にすることを先に書いておく（4 章の2つ目の表。6 章の「戻す」に向かわせない）。 */
+    @Test
+    void 変更の後の確認の失敗は全て7で同じ命令の実行し直しを案内する() throws Exception {
+        List<AccountCommands.AfterChange> failures = List.of(
+                () -> {
+                    throw new java.sql.SQLException("x", "08S01");
+                },
+                () -> {
+                    throw new IllegalStateException("x");
+                },
+                () -> {
+                    throw new MigratorException(MigratorExit.TARGET_MISMATCH, "読めない");
+                },
+                () -> {
+                    throw new MigratorException(MigratorExit.CONNECTION_FAILED, "接続できない");
+                });
+        for (AccountCommands.AfterChange failure : failures) {
+            for (boolean changed : new boolean[]{true, false}) {
+                MigratorEvidence evidence = evidence();
+                MigratorException thrown = org.assertj.core.api.Assertions.catchThrowableOfType(
+                        () -> AccountCommands.afterChange(evidence, changed, failure), MigratorException.class);
+                assertThat(thrown.exit()).isEqualTo(MigratorExit.VERIFICATION_FAILED);
+                com.fasterxml.jackson.databind.JsonNode recovery = new com.fasterxml.jackson.databind.ObjectMapper()
+                        .readTree(evidence.line(thrown.exit(), thrown.getMessage()).substring(MigratorEvidence.PREFIX.length())).path("recovery");
+                assertThat(recovery.path("changedByThisRun").asBoolean(!changed)).isEqualTo(changed);
+                assertThat(recovery.path("rerunAsIs").asBoolean(false)).isTrue();
+                assertThat(recovery.path("recreateSchema").asBoolean(true)).isFalse();
+                assertThat(recovery.path("next").asText()).contains("同じ命令を同じ引数で").contains("snapshot から戻さず");
+            }
+        }
+        MigratorException verification = new MigratorException(MigratorExit.VERIFICATION_FAILED, "不合格");
+        assertThat(org.assertj.core.api.Assertions.catchThrowableOfType(() -> AccountCommands.afterChange(evidence(), true, () -> {
+            throw verification;
+        }), MigratorException.class)).isSameAs(verification);
+        AccountCommands.afterChange(evidence(), true, () -> {
+        });
+        // 変更を始めた後の、想定していない失敗は 6。始める前は 3（何も変えていない）
+        assertThat(AccountCommands.unexpected(true, new IllegalStateException("x")).exit()).isEqualTo(MigratorExit.MIGRATION_FAILED);
+        assertThat(AccountCommands.unexpected(false, new java.sql.SQLException("x")).exit()).isEqualTo(MigratorExit.TARGET_MISMATCH);
+    }
+
+    /** 前の password を捨てる2つの文の間で止まった時は、その状態（渡された password が今の物になった）と、同じ命令の実行し直しを案内する。 */
+    @Test
+    void 前のpasswordを捨てる2つの文の間で止まった時の案内() throws Exception {
+        DatabaseAccount account = new DatabaseAccount(DatabaseAccount.Role.APP, "ses_app", "10.0.0.0/16", DatabasePrivileges.APPLICATION, app);
+        for (int failAt : new int[]{1, 2}) {
+            List<String> executed = new ArrayList<>();
+            MigratorEvidence evidence = evidence();
+            MigratorException thrown = org.assertj.core.api.Assertions.catchThrowableOfType(
+                    () -> AccountCommands.apply(failingAt(failAt, executed), account.keepOnly(), evidence), MigratorException.class);
+            assertThat(thrown.exit()).isEqualTo(MigratorExit.MIGRATION_FAILED);
+            assertThat(executed).hasSize(failAt - 1);
+            com.fasterxml.jackson.databind.JsonNode recovery = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree(evidence.line(thrown.exit(), thrown.getMessage()).substring(MigratorEvidence.PREFIX.length())).path("recovery");
+            assertThat(recovery.path("rerunAsIs").asBoolean(false)).isTrue();
+            if (failAt == 1) {
+                assertThat(recovery.path("changedByThisRun").isNull()).as("失敗した文の結果だけが分からない").isTrue();
+                assertThat(recovery.path("next").asText()).doesNotContain("今の password になりました");
+            } else {
+                assertThat(recovery.path("changedByThisRun").asBoolean(false)).isTrue();
+                assertThat(recovery.path("next").asText()).contains("渡された password は今の password になりました").contains("同じ命令を同じ引数で");
+            }
+            MigratorApplicationTest.assertNoSecret(thrown.getMessage() + String.join("\n", output), app);
+        }
+    }
+
+    /** {@code failAt} 番目の文で失敗する接続（実行した文を数える。文そのものは持たない）。 */
+    private static java.sql.Connection failingAt(int failAt, List<String> executed) {
+        java.sql.Statement statement = (java.sql.Statement) java.lang.reflect.Proxy.newProxyInstance(AccountCommandsTest.class.getClassLoader(),
+                new Class<?>[]{java.sql.Statement.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("execute")) {
+                        if (executed.size() + 1 == failAt) {
+                            throw new java.sql.SQLException("lost", "08S01");
+                        }
+                        executed.add("ok");
+                        return false;
+                    }
+                    return null;
+                });
+        return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(AccountCommandsTest.class.getClassLoader(),
+                new Class<?>[]{java.sql.Connection.class}, (proxy, method, args) -> method.getName().equals("createStatement") ? statement : null);
+    }
+
+    private MigratorEvidence evidence() {
+        return new MigratorEvidence(Clock.systemUTC(), new MigratorBuild(true, null, null, null), null, output::add);
+    }
+
     @Test
     void schemaを選ばない接続のURLは検査した属性のまま() throws Exception {
         JdbcTarget target = JdbcTarget.parse("jdbc:mysql://ses_db.example:3306/ses_db?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo".replace("ses_db.", "ses-db."),

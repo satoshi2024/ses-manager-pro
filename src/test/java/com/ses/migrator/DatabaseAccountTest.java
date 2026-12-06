@@ -99,6 +99,7 @@ class DatabaseAccountTest {
                     Set.of(revoke.split(", ")).forEach(name -> assertThat(left.remove(name)).as("付いている権限だけを外す: %s", name).isTrue());
                     assertThat(left).as("案内のとおりに外すと、決めた権限がちょうど残る").isEqualTo(new java.util.TreeSet<>(account.privileges()));
                 });
+                assertThat(plan.statements()).as("拒む時は、直す文（create で直せる違い）を並べない").isEmpty();
             }
         }
     }
@@ -130,12 +131,28 @@ class DatabaseAccountTest {
             }
         }
         assertThat(APP.rotate().sql()).isEqualTo("ALTER USER 'ses_app'@'10.0.0.0/16' IDENTIFIED BY '" + PASSWORD + "' RETAIN CURRENT PASSWORD");
-        assertThat(APP.discard().sql()).isEqualTo("ALTER USER 'ses_app'@'10.0.0.0/16' DISCARD OLD PASSWORD");
+        assertThat(APP.keepOnly()).extracting(Statement::sql).containsExactly("ALTER USER 'ses_app'@'10.0.0.0/16' IDENTIFIED BY '" + PASSWORD + "'",
+                "ALTER USER 'ses_app'@'10.0.0.0/16' DISCARD OLD PASSWORD");
+    }
+
+    /**
+     * 前の password を使えなくする時は、渡された password を今の password にしてから捨てる。RETAIN を付けないので、1つ目の文では前の password が
+     * 変わらず、前の password と今の password のどちらを渡しても、残るのは渡した物だけになる（動いている app が使う物を捨てない）。
+     */
+    @Test
+    void 前のpasswordを捨てる時は渡されたpasswordだけを残す() {
+        List<Statement> statements = APP.keepOnly();
+        assertThat(statements).hasSize(2);
+        assertThat(statements.get(0).sql()).doesNotContain("RETAIN").doesNotContain("WITH").endsWith(" IDENTIFIED BY '" + PASSWORD + "'");
+        assertThat(statements.get(0).interrupted()).as("1つ目の失敗は、何も変わっていない").isNull();
+        assertThat(statements.get(1).interrupted()).as("2つの文の間で止まった時の案内").contains("渡された password").contains("同じ命令を同じ引数で")
+                .contains("snapshot から戻さず");
     }
 
     @Test
     void passwordは文の題名にも文字列にも出ない() {
-        for (Statement statement : List.of(APP.plan(State.absent(0), "x", true).statements().get(0), APP.rotate(), APP.discard())) {
+        for (Statement statement : List.of(APP.plan(State.absent(0), "x", true).statements().get(0), APP.rotate(), APP.keepOnly().get(0),
+                APP.keepOnly().get(1))) {
             assertThat(statement.title() + statement).doesNotContain(PASSWORD);
         }
         assertThat(APP.toString()).doesNotContain(PASSWORD).doesNotContain("ses_app");

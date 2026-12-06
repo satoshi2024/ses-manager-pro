@@ -91,7 +91,8 @@ class MigratorToolsMySqlTest {
 
     @BeforeAll
     static void 本番と同じserverの設定にする() throws Exception {
-        root("SET GLOBAL time_zone = 'Asia/Tokyo'", "SET GLOBAL require_secure_transport = ON");
+        // RDS と同じく、master の名前の利用者は1つの接続元だけにする（image の root@localhost は、master と同じ名前の別の利用者として数えられる）
+        root("SET GLOBAL time_zone = 'Asia/Tokyo'", "SET GLOBAL require_secure_transport = ON", "DROP USER IF EXISTS 'root'@'localhost'");
     }
 
     @AfterEach
@@ -172,7 +173,8 @@ class MigratorToolsMySqlTest {
                 {"ALTER USER " + app + " PASSWORD EXPIRE INTERVAL 90 DAY", "ALTER USER " + app + " PASSWORD EXPIRE DEFAULT"},
                 {"ALTER USER " + app + " WITH MAX_USER_CONNECTIONS 5", "ALTER USER " + app + " WITH MAX_USER_CONNECTIONS 0"},
                 {"ALTER USER " + app + " FAILED_LOGIN_ATTEMPTS 3 PASSWORD_LOCK_TIME 1",
-                        "ALTER USER " + app + " FAILED_LOGIN_ATTEMPTS 0 PASSWORD_LOCK_TIME 0"}}) {
+                        "ALTER USER " + app + " FAILED_LOGIN_ATTEMPTS 0 PASSWORD_LOCK_TIME 0"},
+                {"ALTER USER " + app + " PASSWORD HISTORY 5", "ALTER USER " + app + " PASSWORD HISTORY DEFAULT"}}) {
             around(change[0], change[1], () -> {
                 String before = text("SELECT GROUP_CONCAT(CONCAT_WS('/', user, host, account_locked, create_user_priv) ORDER BY user, host) FROM mysql.user");
                 assertThat(failedTitles(tool.refused(3, "create"))).containsExactly("app 用の利用者を作れるか、そのまま使える");
@@ -184,6 +186,12 @@ class MigratorToolsMySqlTest {
         for (String[] change : new String[][]{
                 {"CREATE USER ''@'localhost'", "DROP USER ''@'localhost'", "匿名の利用者がいない"},
                 {"CREATE USER acc_boss IDENTIFIED BY 'x'; GRANT CREATE USER ON *.* TO acc_boss", "DROP USER acc_boss", "DB 全体を管理できる"},
+                // master と同じ名前でも、接続元が違えば別の利用者として数える
+                {"CREATE USER 'root'@'192.0.2.0/24' IDENTIFIED BY 'x'; GRANT CREATE USER ON *.* TO 'root'@'192.0.2.0/24'", "DROP USER 'root'@'192.0.2.0/24'",
+                        "DB 全体を管理できる"},
+                {"CREATE USER acc_applier IDENTIFIED BY 'x'; GRANT REPLICATION_APPLIER ON *.* TO acc_applier", "DROP USER acc_applier", "DB 全体を管理できる"},
+                // 決めた利用者を role として受け取ると、SET ROLE で同じ権限を使える（表の権限の行は無い）
+                {"CREATE USER acc_rol IDENTIFIED BY 'x'; GRANT " + app + " TO acc_rol", "DROP USER acc_rol", "role として受け取った"},
                 {"CREATE USER acc_writer IDENTIFIED BY 'x'; GRANT INSERT ON ses_accounts.* TO acc_writer", "DROP USER acc_writer", "書き換えられる利用者"},
                 {"CREATE USER acc_etl IDENTIFIED BY 'x'; GRANT INSERT, UPDATE, DELETE, DROP ON *.* TO acc_etl", "DROP USER acc_etl", "書き換えられる利用者"},
                 {"CREATE TABLE ses_accounts.t (id INT); CREATE USER acc_tab IDENTIFIED BY 'x'; GRANT DELETE ON ses_accounts.t TO acc_tab",
@@ -272,12 +280,35 @@ class MigratorToolsMySqlTest {
         third.refused(3, "create", "--discard-old-password=app");
         assertThat(login("rot_app", appPassword, "ses_rotate")).isTrue();
 
-        assertExit(0, changed.run("create", "--discard-old-password=app"));
+        // 替えるのをやめる: 前の password（替える前の今の値）を渡して捨てると、前の物だけが残る（動いている app の password を捨てない）
+        MigratorProcess.Result back = tool.run("create", "--discard-old-password=app");
+        assertExit(0, back);
+        assertThat(back.evidence().path("schema").path("accountChanges").asInt()).isEqualTo(2);
+        assertThat(login("rot_app", appPassword, "ses_rotate")).as("前の物は残る").isTrue();
+        assertThat(login("rot_app", next, "ses_rotate")).as("新しい物は使えない").isFalse();
+        assertExit(0, tool.run("check"));
+
+        // 替え直し、新しい password を渡して捨てると、新しい物だけが残る
+        assertExit(0, changed.run("create", "--rotate-password=app"));
+        MigratorProcess.Result forward = changed.run("create", "--discard-old-password=app");
+        assertExit(0, forward);
+        assertThat(forward.evidence().path("schema").path("accountChanges").asInt()).isEqualTo(2);
         assertThat(login("rot_app", appPassword, "ses_rotate")).as("前の物は使えない").isFalse();
         assertThat(login("rot_app", next, "ses_rotate")).isTrue();
         MigratorProcess.Result nothing = changed.run("create", "--discard-old-password=app");
         assertExit(0, nothing);
         assertThat(nothing.evidence().path("schema").path("accountChanges").asInt(-1)).isZero();
+
+        // password の再利用の制限があれば、前の物を捨てる時に始めない（渡された password を付け直す文が拒まれるため）
+        around("SET GLOBAL password_history = 5", "SET GLOBAL password_history = 0", () -> assertThat(failedTitles(
+                changed.refused(3, "create", "--discard-old-password=app"))).singleElement().asString().contains("再利用の制限"));
+        // login の失敗で lock される利用者は、渡された password で接続を試さずに拒む（動いている app を lock させない）
+        String app = "'rot_app'@'" + tool.cidr + "'";
+        around("ALTER USER " + app + " FAILED_LOGIN_ATTEMPTS 1 PASSWORD_LOCK_TIME 1", "ALTER USER " + app + " FAILED_LOGIN_ATTEMPTS 0 PASSWORD_LOCK_TIME 0",
+                () -> {
+                    third.refused(3, "create", "--rotate-password=app");
+                    assertThat(login("rot_app", next, "ses_rotate")).as("違う password で接続を試していない（lock されていない）").isTrue();
+                });
         assertNoPlainText(next);
     }
 

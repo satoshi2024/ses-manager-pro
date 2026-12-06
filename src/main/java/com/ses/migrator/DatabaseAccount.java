@@ -50,8 +50,16 @@ record DatabaseAccount(Role role, String name, String host, Set<String> privileg
     private static final Pattern CIDR = Pattern.compile("([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})/([0-9]{1,2})");
     private static final int MIN_PREFIX = 16;
 
-    /** 実行する1つの文。{@code title} は証拠と log に出す（文そのものは出さない）。 */
-    record Statement(String title, String sql) {
+    /**
+     * 実行する1つの文。{@code title} は証拠と log に出す（文そのものは出さない）。
+     *
+     * @param interrupted この文が失敗した時（前の文までは行った）の、次にすること（無ければ {@code null}。一般の案内を使う）
+     */
+    record Statement(String title, String sql, String interrupted) {
+
+        Statement(String title, String sql) {
+            this(title, sql, null);
+        }
 
         /** password を含み得る文を出力へ混ぜない。 */
         @Override
@@ -108,7 +116,8 @@ record DatabaseAccount(Role role, String name, String host, Set<String> privileg
                     + "MAX_USER_CONNECTIONS 0、FAILED_LOGIN_ATTEMPTS 0 PASSWORD_LOCK_TIME 0）");
         }
         refusals.addAll(state.grants().irregular());
-        if (state.grants().privileges().stream().anyMatch(name -> name.startsWith("ALL"))) {
+        boolean all = state.grants().privileges().stream().anyMatch(name -> name.startsWith("ALL"));
+        if (all) {
             // 「ALL PRIVILEGES」を外すと、要る権限まで一緒に外れて、動いている app が止まる。自動では直さず、要らない物だけを外させる
             Set<String> unwanted = new TreeSet<>(DatabasePrivileges.SCHEMA_ALL);
             unwanted.removeAll(privileges);
@@ -136,7 +145,8 @@ record DatabaseAccount(Role role, String name, String host, Set<String> privileg
             statements.add(new Statement(role.label() + "から余分な権限を外す（" + DatabasePrivileges.describe(extra) + "）",
                     "REVOKE " + DatabasePrivileges.describe(extra) + " ON `" + form + "`.* FROM " + quoted()));
         }
-        return new Plan(refusals, statements);
+        // ALL PRIVILEGES は直さないので、直す文を並べない（check の「create で直せる違い」と矛盾させない）
+        return new Plan(refusals, all ? List.of() : statements);
     }
 
     /** 新しい password にする。前の password も使えるまま残す（app を順に替える間、止めないため）。 */
@@ -145,9 +155,19 @@ record DatabaseAccount(Role role, String name, String host, Set<String> privileg
                 "ALTER USER " + quoted() + " IDENTIFIED BY '" + password + "' RETAIN CURRENT PASSWORD");
     }
 
-    /** 前の password を使えなくする。 */
-    Statement discard() {
-        return new Statement(role.label() + "の前の password を使えなくする", "ALTER USER " + quoted() + " DISCARD OLD PASSWORD");
+    /**
+     * 渡された password だけを残す（前の password を使えなくする）。1つ目の文で渡された password を今の password にし（RETAIN を付けないので、
+     * 前の password はこの文では変わらない）、2つ目の文で前の password を捨てる。前の password（替える前の値）と今の password（新しい値）の
+     * どちらを渡しても、残るのは渡した物だけになる: 今の値（AWSCURRENT）を渡せば、替え終えたか、替えるのをやめたかに合わせて、動いている app が
+     * 使う password が残る。
+     */
+    List<Statement> keepOnly() {
+        return List.of(new Statement(role.label() + "の password を、渡された password にする（前の password は、まだ使える）",
+                        "ALTER USER " + quoted() + " IDENTIFIED BY '" + password + "'"),
+                new Statement(role.label() + "の、渡された password の外の password を使えなくする", "ALTER USER " + quoted() + " DISCARD OLD PASSWORD",
+                        "渡された password は今の password になりました（他の password も、まだ使える場合があります。app は止まっていません）。理由を直してから、"
+                                + "同じ命令を同じ引数で、もう一度実行してください（渡された password だけが残ります）。snapshot から戻さず、利用者と schema を削除しないで"
+                                + "ください"));
     }
 
     /** {@code SHOW GRANTS FOR} の文。 */
