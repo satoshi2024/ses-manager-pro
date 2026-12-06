@@ -121,38 +121,61 @@ class CloudFormationDatabaseTest {
         assertThat(count).isGreaterThanOrEqualTo(7);
     }
 
-    /** 企業の手順書（infra/aws）の命令を、移行用の image の本物の検査に通す。task definition が渡す設定も、その命令が受け付ける物だけ。 */
+    /**
+     * 企業の手順書（infra/aws）の命令を、移行用の image の本物の検査に通す。命令を実行する task definition が渡す設定は、その task で実行する
+     * 命令が受け付ける物だけ。
+     */
     @Test
     void 手順書の命令とtask_definitionの設定を移行用のimageが受け付ける() throws Exception {
         String text = Files.readString(Path.of("infra", "aws", "README.md"), StandardCharsets.UTF_8);
-        Map<String, Object> definition = asMap(((List<?>) CfnFixtures.app(CfnFixtures.bootstrap()).properties("MigratorTaskDefinition")
-                .get("ContainerDefinitions")).get(0));
-        Set<String> given = new TreeSet<>();
-        for (String kind : List.of("Environment", "Secrets")) {
-            ((List<?>) definition.get(kind)).forEach(entry -> given.add(String.valueOf(asMap(entry).get("Name"))));
-        }
+        CfnStack stack = CfnFixtures.app(CfnFixtures.everything(CfnFixtures.steady()));
+        // 命令を実行する task definition（命令の始めの語で決まる）
+        Map<String, String> runners = Map.of("migrate", "MigratorTaskDefinition", "verify", "MigratorTaskDefinition", "db", "MigratorAdminTaskDefinition",
+                "uploads", "MigratorOpsTaskDefinition", "net", "MigratorOpsTaskDefinition", "journal accounts", "JournalAdminTaskDefinition",
+                "journal migrate", "JournalMigratorTaskDefinition");
+        Map<String, Set<String>> accepted = new LinkedHashMap<>();
         int count = 0;
         Matcher written = Pattern.compile("\"command\":\\[([^\\]]+)]").matcher(text);
         while (written.find()) {
             for (String mode : List.of("fresh", "upgrade")) {
                 String[] words = Pattern.compile("\"([^\"]+)\"").matcher(written.group(1)).results().map(word -> word.group(1)
-                        .replace("<fresh か upgrade>", mode).replace("<今の DB の版>", "203").replaceAll("<[^>]+>", "db.example.com")).toArray(String[]::new);
+                        .replace("<fresh か upgrade>", mode).replace("<今の DB の版>", "203").replace("<VPC の CIDR>", "10.80.0.0/16")
+                        .replace("<業務の DB の server_uuid>", "00000000-0000-0000-0000-000000000000").replace("<OidcIssuerUri>", "https://login.example.com/t")
+                        .replaceAll("<[^>]+>", "db.example.com")).toArray(String[]::new);
                 MigratorArguments arguments = MigratorArguments.parse(words);
                 MigratorCommand command = MigratorApplication.commands().stream().filter(each -> each.name().equals(arguments.command()))
                         .findFirst().orElseThrow();
                 arguments.allowOnly(command.options());
-                MigrationMode parsed = MigrationMode.of(arguments);
-                if (command.options().contains(MigrationMode.FROM_VERSION)) {
-                    parsed.fromVersion(arguments);
+                if (command.options().contains(MigrationMode.OPTION)) {
+                    MigrationMode parsed = MigrationMode.of(arguments);
+                    if (command.options().contains(MigrationMode.FROM_VERSION)) {
+                        parsed.fromVersion(arguments);
+                    }
                 }
-                assertThat(arguments.required(JdbcTarget.EXPECT_HOST)).isEqualTo("db.example.com");
-                assertThat(arguments.required(JdbcTarget.EXPECT_SCHEMA)).isEqualTo("ses_manager_db");
-                assertThat(command.environment()).as(command.name()).containsAll(given);
+                if (command.options().contains(JdbcTarget.EXPECT_HOST)) {
+                    assertThat(arguments.required(JdbcTarget.EXPECT_HOST)).isEqualTo("db.example.com");
+                    assertThat(arguments.required(JdbcTarget.EXPECT_SCHEMA)).isEqualTo(command.name().startsWith("journal") ? "privacy_journal" : "ses_manager_db");
+                }
+                String[] parts = command.name().split(" ");
+                String runner = runners.containsKey(parts[0]) ? runners.get(parts[0]) : runners.get(parts[0] + " " + parts[1]);
+                assertThat(runner).as(command.name()).isNotNull();
+                accepted.computeIfAbsent(runner, ignored -> new TreeSet<>()).addAll(command.environment());
                 count++;
             }
         }
-        assertThat(count).isEqualTo(6);
-        assertThat(given).doesNotContain(MigratorEnvironment.APP_PASSWORD);
+        assertThat(count).isEqualTo(18);
+        // 各 task definition が渡す設定は、その task で実行する命令のどれかが受け付ける
+        assertThat(accepted.keySet()).containsExactlyInAnyOrderElementsOf(new TreeSet<>(runners.values()));
+        accepted.forEach((runner, names) -> {
+            Map<String, Object> definition = asMap(((List<?>) stack.properties(runner).get("ContainerDefinitions")).get(0));
+            Set<String> given = new TreeSet<>();
+            for (String kind : List.of("Environment", "Secrets")) {
+                ((List<?>) definition.get(kind)).forEach(entry -> given.add(String.valueOf(asMap(entry).get("Name"))));
+            }
+            assertThat(names).as(runner).containsAll(given);
+        });
+        Map<String, Object> migrator = asMap(((List<?>) CfnFixtures.app(CfnFixtures.bootstrap()).properties("MigratorTaskDefinition").get("ContainerDefinitions")).get(0));
+        assertThat(String.valueOf(migrator.get("Secrets"))).doesNotContain(MigratorEnvironment.APP_PASSWORD);
     }
 
     @Test
