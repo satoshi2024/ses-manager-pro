@@ -177,6 +177,10 @@ class SchedulingDisabledDrainTest {
             "ApplicationReadyEvent。公開API（inbound）/外部transport（outbound）/Copilotのどれかが有効な時だけ法人readinessを読取検証する（DB書込なし）",
             "com.ses.service.impl.BpCompanyServiceImpl#validateBankKeyConfig:EventListener",
             "ApplicationReadyEvent。prodの口座暗号化key設定を検証するだけ",
+            "com.ses.config.EmergencyAccessMode#openWhenReady:EventListener",
+            "ApplicationReadyEvent（全ての起動時検査の後）。prodだけ。設定のticket以外の緊急のincidentを閉じ、"
+                    + "EMERGENCY_ACCESS_EXPIRES_ATとEMERGENCY_ACCESS_TICKETがそろう時だけ必須の監査を書いてincidentを作る（DB書込あり。"
+                    + "同じticketは1回だけで、同時の起動も一意のkeyで1つになる）。周期の実行は無い",
             // RB-QUIESCE BWQ-003: 静止応答の起動と停止の hook（design.md §6.8・§6.11）。登録・有効な要求の読取り・startup permit の
             // 取得は SmartInitializingSingleton（port を開く前）、破棄は DisposableBean（状態機械の thread を止める）で行う
             "com.ses.backup.quiesce.BackupQuiesceResponder#onApplicationReady:EventListener",
