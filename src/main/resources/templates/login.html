@@ -132,7 +132,10 @@
             <span th:text="#{login.logout}">ログアウトしました</span>
         </div>
 
-        <!-- 本番初回の期限付きbootstrap中は初期管理者のlocal loginのためにformを表示する（ProductionBootstrapMode） -->
+        <!-- 本番初回の期限付きbootstrap中は初期管理者のlocal loginのためにformを表示する（ProductionBootstrapMode）。
+             OIDC の方式で form が出るのは緊急の口座と初回の設定の時だけ（日常の入口は企業の SSO。ENT-AUTH-F1） -->
+        <p th:if="${loginMode == 'OIDC' and (breakGlassLoginEnabled or (bootstrapLoginEnabled == true))}" id="login-emergency-caption"
+           class="small text-muted mb-2" th:text="#{login.emergencyEntrance}">緊急の口座・初回の設定の入口</p>
         <form th:if="${localLoginEnabled or breakGlassLoginEnabled or (bootstrapLoginEnabled == true)}" th:action="@{/login}" method="post">
             <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
             <div class="mb-4 position-relative">
@@ -152,10 +155,11 @@
             </button>
         </form>
         <p class="text-center small mt-3 mb-0" th:if="${localLoginEnabled}">
-            <a class="text-muted" th:if="${localLoginEnabled}" th:href="@{/activate}" th:text="#{login.activation}">設定コードをお持ちの方</a>
+            <a class="text-muted" id="login-activation-link" th:if="${localLoginEnabled}" th:href="@{/activate}"
+               th:text="${loginMode == 'LOCAL'} ? #{login.firstTime} : #{login.activation}">設定コードをお持ちの方</a>
         </p>
 
-        <div th:if="${oidcEnabled}" class="mt-3">
+        <div th:if="${oidcEnabled and loginMode != 'LOCAL'}" class="mt-3">
             <a class="btn btn-outline-secondary w-100 rounded-sm" th:href="@{/oauth2/authorization/{registrationId}(registrationId=${oidcRegistrationId})}">
                 <i class="bi bi-building me-2"></i><span th:text="#{login.sso}">企業SSOでログイン</span>
             </a>

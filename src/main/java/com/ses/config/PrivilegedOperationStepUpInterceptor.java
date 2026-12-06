@@ -15,7 +15,7 @@ import java.util.Set;
  * 管理の変更の直前の確認（step-up。ENT-AUTH-F1 裁定7）。prod の LOCAL の方式の local の session が、下の API の変更（POST・PUT・PATCH・
  * DELETE）を呼ぶ前に、15分以内の認証アプリの確認を求める（{@link PrivilegedSessionPolicy#requireStepUp}。古ければ 403
  * {@code STEP_UP_REQUIRED} で、画面は共通の modal で確かめてやり直す）。OIDC の方式・OIDC の session・prod 以外・本番初回の bootstrap の
- * session は対象外。
+ * session・初回のパスワードの変更（変更の画面だけに止められた session）は対象外。
  *
  * <p>対象: 設定・外部 ID の連携先・緊急の incident・利用者と権限・機能の開放・NF07・管理者による認証アプリの解除・自分のパスワードの変更。
  * 判定の部品が無い slice（{@code @WebMvcTest} 等）では何もしない（部品は {@code ObjectProvider} で受ける）。</p>
@@ -40,11 +40,29 @@ public class PrivilegedOperationStepUpInterceptor implements HandlerInterceptor 
         if (!(handler instanceof HandlerMethod) || !MUTATING_METHODS.contains(request.getMethod())) {
             return true;
         }
+        if (forcedPasswordChange(request)) {
+            // 初回・再設定の後のパスワードの変更（他の操作は止められた session。現在のパスワードも確かめる）。この間は確認の API も
+            // 止められているため、確認を求めると変更できない
+            return true;
+        }
         PrivilegedSessionPolicy current = policy.getIfAvailable();
         if (current != null) {
             // 確認が要らなければ何もしない。要るのに古い・使えない session なら例外（API の共通の例外 handler が 403 にする）
             current.requireStepUp(SecurityContextHolder.getContext().getAuthentication(), request);
         }
         return true;
+    }
+
+    private static boolean forcedPasswordChange(HttpServletRequest request) {
+        if (!PasswordChangeEnforcementFilter.isChangeEndpoint(request.getMethod(),
+                com.ses.common.util.RequestPaths.pathWithinApplication(request))) {
+            return false;
+        }
+        jakarta.servlet.http.HttpSession session = request.getSession(false);
+        try {
+            return session != null && session.getAttribute(PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE) != null;
+        } catch (IllegalStateException invalidated) {
+            return false;
+        }
     }
 }

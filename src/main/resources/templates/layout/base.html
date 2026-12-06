@@ -20,6 +20,8 @@
     
     <!-- Custom CSS -->
     <link th:href="@{/css/common.css}" rel="stylesheet">
+    <!-- 管理の変更の直前の確認（step-up）の共通の modal の見た目（ENT-AUTH-F1） -->
+    <link th:href="@{/css/account-security.css}" rel="stylesheet">
     
     <!-- Theme Initialization Script to prevent FOUC (Flash of Unstyled Content) -->
     <script>
@@ -145,6 +147,9 @@
         </div>
     </div>
 
+    <!-- 管理の変更の直前の確認（step-up）の共通の modal。API の 403 STEP_UP_REQUIRED で common.js が開く（ENT-AUTH-F1 裁定7） -->
+    <dialog th:replace="~{security/fragments :: stepUp}"></dialog>
+
     <!-- jQuery -->
     <script src="/lib/jquery/jquery.min.js"></script>
     
@@ -161,6 +166,7 @@
     <!-- Custom JS -->
     <script th:src="@{/js/i18n.js(lang=${#locale.toLanguageTag()},v=${#dates.createNow().getTime()})}"></script>
     <script th:src="@{/js/common.js}"></script>
+    <script th:src="@{/js/modules/security-common.js}"></script>
     <script sec:authorize="hasRole('要員')" th:src="@{/js/pwa-queue.js}"></script>
     <script th:src="@{/js/profile.js}"></script>
     

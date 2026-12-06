@@ -144,6 +144,19 @@ class PrivilegedSessionPolicyTest {
                     .isInstanceOfSatisfying(BusinessException.class,
                             denied -> assertThat(denied.getMessageKey()).isEqualTo("error.mfa.reauthenticationRequired"));
 
+            // 初回・再設定の後のパスワードの変更（変更の画面だけに止められた session）は確かめない（確認の API も止められているため）
+            MockHttpServletRequest forced = new MockHttpServletRequest("PUT", "/api/profile/password");
+            forced.setSession(evidence(1L, MfaEvidenceMethod.TOTP, null));
+            forced.getSession().setAttribute(com.ses.config.PasswordChangeEnforcementFilter.PASSWORD_CHANGE_REQUIRED_ATTRIBUTE,
+                    Boolean.TRUE);
+            doThrow(new StepUpRequiredException()).when(stepUp).requireRecentTotp(admin, forced);
+            assertThat(interceptor.preHandle(forced, new MockHttpServletResponse(), handler)).isTrue();
+            MockHttpServletRequest voluntary = new MockHttpServletRequest("PUT", "/api/profile/password");
+            voluntary.setSession(evidence(1L, MfaEvidenceMethod.TOTP, null));
+            doThrow(new StepUpRequiredException()).when(stepUp).requireRecentTotp(admin, voluntary);
+            assertThatThrownBy(() -> interceptor.preHandle(voluntary, new MockHttpServletResponse(), handler))
+                    .as("自分で替える時は確かめる").isInstanceOf(StepUpRequiredException.class);
+
             production("OIDC");
             assertThatCode(() -> policy().requireStepUp(admin, request("POST"))).doesNotThrowAnyException();
         } finally {

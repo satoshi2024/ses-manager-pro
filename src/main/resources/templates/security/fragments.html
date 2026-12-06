@@ -25,7 +25,7 @@
 
 <!-- 権限の高い操作の直前の確認（step-up）の共通の modal。security-common.js が 403 の STEP_UP_REQUIRED で開く。 -->
 <dialog th:fragment="stepUp" id="step-up-dialog" class="account-security-dialog" aria-labelledby="step-up-title">
-    <form id="step-up-form" novalidate th:attr="data-msg-network=#{error.networkError}">
+    <form id="step-up-form" novalidate th:attr="data-msg-network=#{error.networkError},data-msg-retry=#{stepUp.retry}">
         <h2 class="h5 fw-bold" id="step-up-title" th:text="#{stepUp.title}">確認コードの入力</h2>
         <p class="small text-muted" th:text="#{stepUp.description}">大切な設定を変える前に、認証アプリの確認コードを入力してください。</p>
         <label for="step-up-code" class="form-label small" th:text="#{mfaSetup.code.label}">確認コード（6桁）</label>
