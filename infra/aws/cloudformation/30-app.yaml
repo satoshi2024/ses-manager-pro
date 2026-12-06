@@ -95,6 +95,25 @@ Metadata:
           - PrivacyTrustAnchorFile
           - PrivacyTrustMaxDocumentAge
       - Label:
+          default: 追加の機能を使う時だけ（README の 7.6）
+        Parameters:
+          - EnableDataImport
+          - EnablePartnerInbound
+          - PartnerCidr
+          - PartnerCidr2
+          - PartnerCidr3
+          - PartnerInboundProviders
+          - EnablePartnerOutbound
+          - PartnerDestinations
+          - PartnerTruststoreFile
+          - HoldJournalStackName
+      - Label:
+          default: 準備と点検の task を使う間だけ
+        Parameters:
+          - EnableDatabaseAdminTask
+          - DatabaseAdminRotate
+          - EnableOperationsTask
+      - Label:
           default: 緊急の時だけ
         Parameters:
           - FeatureEnablementAllowed
@@ -428,6 +447,96 @@ Parameters:
     ConstraintDescription: 24h や 7d の形で書くか、空のままにしてください。
     Description: 信頼文書の有効な期間（5 分から 31 日。例 7d）。PrivacyTrustAnchorFile と一緒に書きます。
 
+  # ---- 追加の機能（使う時だけ。既定では何も増えない） ----
+  EnableDataImport:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 「データの一括取込」を使う時だけ true。先に 10-data の EnableDataImport を true にします。
+  EnablePartnerInbound:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 「外部システムからの参照・受信」を使う時だけ true。入口（/external-api）を、下の範囲からだけ開けます。先に 10-data の EnablePartnerIntegration を true にします。
+  PartnerCidr:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^([0-9]{1,3}\.){3}[0-9]{1,3}/(1[6-9]|2[0-9]|3[0-2])$
+    ConstraintDescription: 空のままにするか、/16 から /32 の範囲を書いてください。
+    Description: 外部システムの送信元の範囲。範囲の先頭の address で書きます。ここから開けるのは /external-api だけです（利用者の範囲と重なる所は、利用者の画面も開けます）。
+  PartnerCidr2:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^([0-9]{1,3}\.){3}[0-9]{1,3}/(1[6-9]|2[0-9]|3[0-2])$
+    ConstraintDescription: 空のままにするか、/16 から /32 の範囲を書いてください。
+    Description: 外部システムの送信元の範囲の 2 つ目（要らなければ空）。
+  PartnerCidr3:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^([0-9]{1,3}\.){3}[0-9]{1,3}/(1[6-9]|2[0-9]|3[0-2])$
+    ConstraintDescription: 空のままにするか、/16 から /32 の範囲を書いてください。
+    Description: 外部システムの送信元の範囲の 3 つ目（要らなければ空）。
+  PartnerInboundProviders:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[A-Za-z0-9._~-]{1,100}(,[A-Za-z0-9._~-]{1,100})*$
+    ConstraintDescription: 名前を空白を入れずに comma で区切って書くか、空のままにしてください。
+    Description: 連絡（webhook）を受け取る相手の名前。参照だけなら空のままにします（空なら、連絡は全て拒みます）。
+  EnablePartnerOutbound:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 「外部システムへの送信」を使う時だけ true。先に 10-data の EnablePartnerIntegration を true にし、証明書の file と、その password を入れます。
+  PartnerDestinations:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?:443(,([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?:443)*$
+    ConstraintDescription: 送信先を、英小文字の host 名と :443 で、空白を入れずに comma で区切って書くか、空のままにしてください（例 api.example.com:443）。
+    Description: 送信先の一覧（443 番だけ。internet から名前を引ける host 名）。
+  PartnerTruststoreFile:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^/app/integration-trust/[A-Za-z0-9][A-Za-z0-9._-]*$
+    ConstraintDescription: /app/integration-trust/ の下の file の名前を書くか、空のままにしてください。
+    Description: 送信先の証明書を確かめるための file（PKCS12。例 /app/integration-trust/partners.p12）。
+  HoldJournalStackName:
+    Type: String
+    Default: ''
+    # 鍵（HoldJournalLockParameter）の名前は、aws・ssm で始められない
+    AllowedPattern: ^$|^(?!(?i:aws|ssm))[a-zA-Z][a-zA-Z0-9-]{3,63}$
+    ConstraintDescription: stack の名前（4〜64 文字。aws・ssm で始まる名前は使えません）を書くか、空のままにしてください。
+    Description: 「個人情報の保存期間と保全」を使う時だけ、15-hold-journal を作った時の stack の名前（例 ses-prod-journal）。一度書いた後は、変えず、空にもしません。
+
+  # ---- 準備と点検の task（使う間だけ） ----
+  EnableDatabaseAdminTask:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: DB の schema と利用者を作る task を使う間だけ true。DB の管理者の secret を読める role ができるため、作業が終わったら false に戻します。
+  DatabaseAdminRotate:
+    Type: String
+    Default: none
+    AllowedValues:
+      - none
+      - app
+      - migrator
+    Description: DB の利用者の password を替える間だけ、替える利用者を選びます（新しい値の版 AWSPENDING を読みます）。通常は none。
+  EnableOperationsTask:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: 点検用の task（file の置き場所の初期化と照合、network の確認）を使う間だけ true。先に 10-data の EnableOperationsTask を true にします。
+
   # ---- 緊急 ----
   FeatureEnablementAllowed:
     Type: String
@@ -513,6 +622,33 @@ Rules:
             - !Not [!Equals [!Ref PrivacyTrustAnchorFile, '']]
             - !Not [!Equals [!Ref PrivacyTrustMaxDocumentAge, '']]
         AssertDescription: PrivacyTrustAnchorFile と PrivacyTrustMaxDocumentAge は、両方を書くか、両方を空にしてください。
+  PartnerInboundSettings:
+    RuleCondition: !Equals [!Ref EnablePartnerInbound, 'true']
+    Assertions:
+      - Assert: !Equals [!Ref Phase, Steady]
+        AssertDescription: EnablePartnerInbound は、Phase が Steady の時だけ true にできます（初回の準備の間は、外部システムへ入口を開けません）。
+      - Assert: !Not [!Equals [!Ref PartnerCidr, '']]
+        AssertDescription: EnablePartnerInbound が true の時は、PartnerCidr に外部システムの送信元の範囲を書いてください（空のままでは開けません）。
+      - Assert: !Not
+          - !Or
+            - !Equals [!Ref PartnerCidr, !Ref PartnerCidr2]
+            - !Equals [!Ref PartnerCidr, !Ref PartnerCidr3]
+            - !And
+              - !Not [!Equals [!Ref PartnerCidr2, '']]
+              - !Equals [!Ref PartnerCidr2, !Ref PartnerCidr3]
+        AssertDescription: PartnerCidr・PartnerCidr2・PartnerCidr3 には、別々の範囲を書いてください。
+  PartnerOutboundSettings:
+    RuleCondition: !Equals [!Ref EnablePartnerOutbound, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref PartnerDestinations, '']]
+        AssertDescription: EnablePartnerOutbound が true の時は、PartnerDestinations に送信先を書いてください。
+      - Assert: !Not [!Equals [!Ref PartnerTruststoreFile, '']]
+        AssertDescription: EnablePartnerOutbound が true の時は、PartnerTruststoreFile を書いてください。
+  DatabaseAdminSettings:
+    RuleCondition: !Not [!Equals [!Ref DatabaseAdminRotate, none]]
+    Assertions:
+      - Assert: !Equals [!Ref EnableDatabaseAdminTask, 'true']
+        AssertDescription: DatabaseAdminRotate は、EnableDatabaseAdminTask が true の時だけ選べます。
   SubnetsBelongToTheVpc:
     Assertions:
       - Assert:
@@ -613,7 +749,12 @@ Mappings:
       TenantId: default
       KeyVersion: v1
       # 移行用の image の接続の設定。TLS と接続先の証明書の検証（VERIFY_IDENTITY）は必須
-      MigratorUrlOptions: sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo
+      # DB の証明書は、image に入っている RDS の認証局の一覧で確かめる（password は公開されている固定の値で、秘密ではない）
+      MigratorUrlOptions: sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/app/rds-ca/rds-ca.p12&trustCertificateKeyStoreType=PKCS12&trustCertificateKeyStorePassword=changeit&serverTimezone=Asia/Tokyo
+      # 保全の記録の DB への app の接続。時刻帯は app が接続の側で決めるため、書くと app が拒む
+      JournalUrlOptions: sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/app/rds-ca/rds-ca.p12&trustCertificateKeyStoreType=PKCS12&trustCertificateKeyStorePassword=changeit
+      # password を読む版。替える間だけ、新しい値の版を読む
+      PendingStage: AWSPENDING
 
 Conditions:
   Bootstrap: !Equals [!Ref Phase, Bootstrap]
@@ -668,6 +809,58 @@ Conditions:
   FeaturesAllowed: !Equals [!Ref FeatureEnablementAllowed, 'true']
   QuiesceDisabled: !Not [!Equals [!Ref QuiesceDisabledTicket, '']]
   GiveInitialAdminPassword: !Equals [!Ref IncludeInitialAdminPassword, 'true']
+  UseDataImport: !Equals [!Ref EnableDataImport, 'true']
+  UsePartnerInbound: !Equals [!Ref EnablePartnerInbound, 'true']
+  UsePartnerOutbound: !Equals [!Ref EnablePartnerOutbound, 'true']
+  UsePartner: !Or
+    - !Condition UsePartnerInbound
+    - !Condition UsePartnerOutbound
+  HasPartnerCidr: !And
+    - !Condition UsePartnerInbound
+    - !Not [!Equals [!Ref PartnerCidr, '']]
+  UsePartnerCidr2: !And
+    - !Condition UsePartnerInbound
+    - !Not [!Equals [!Ref PartnerCidr2, '']]
+  UsePartnerCidr3: !And
+    - !Condition UsePartnerInbound
+    - !Not [!Equals [!Ref PartnerCidr3, '']]
+  HasPartnerProviders: !And
+    - !Condition UsePartnerInbound
+    - !Not [!Equals [!Ref PartnerInboundProviders, '']]
+  # 同じ許可を 2 回書くと EC2 が拒むため、利用者・計測の範囲と同じ時は足さない
+  PartnerCidrIsOpen: !Or
+    - !Equals [!Ref PartnerCidr, !Ref ClientCidr]
+    - !Equals [!Ref PartnerCidr, !Ref ClientCidr2]
+    - !Equals [!Ref PartnerCidr, !Ref ClientCidr3]
+    - !Equals [!Ref PartnerCidr, !Ref MetricsScraperCidr]
+  PartnerCidr2IsOpen: !Or
+    - !Equals [!Ref PartnerCidr2, !Ref ClientCidr]
+    - !Equals [!Ref PartnerCidr2, !Ref ClientCidr2]
+    - !Equals [!Ref PartnerCidr2, !Ref ClientCidr3]
+    - !Equals [!Ref PartnerCidr2, !Ref MetricsScraperCidr]
+  PartnerCidr3IsOpen: !Or
+    - !Equals [!Ref PartnerCidr3, !Ref ClientCidr]
+    - !Equals [!Ref PartnerCidr3, !Ref ClientCidr2]
+    - !Equals [!Ref PartnerCidr3, !Ref ClientCidr3]
+    - !Equals [!Ref PartnerCidr3, !Ref MetricsScraperCidr]
+  AddPartnerIngress: !And
+    - !Condition UsePartnerInbound
+    - !Not [!Equals [!Ref PartnerCidr, '']]
+    - !Not [!Condition PartnerCidrIsOpen]
+  AddPartnerIngress2: !And
+    - !Condition UsePartnerCidr2
+    - !Not [!Condition PartnerCidr2IsOpen]
+  AddPartnerIngress3: !And
+    - !Condition UsePartnerCidr3
+    - !Not [!Condition PartnerCidr3IsOpen]
+  UseHoldJournal: !Not [!Equals [!Ref HoldJournalStackName, '']]
+  UseDatabaseAdminTask: !Equals [!Ref EnableDatabaseAdminTask, 'true']
+  RotateAppPassword: !Equals [!Ref DatabaseAdminRotate, app]
+  RotateMigratorPassword: !Equals [!Ref DatabaseAdminRotate, migrator]
+  UseJournalAdminTask: !And
+    - !Condition UseHoldJournal
+    - !Condition UseDatabaseAdminTask
+  UseOperationsTask: !Equals [!Ref EnableOperationsTask, 'true']
 
 Resources:
   # ==== 2 つ目の 30-app を作らせないための鍵 ====
@@ -681,6 +874,16 @@ Resources:
       Type: String
       Value: !Ref AWS::StackName
       Description: The application stack that uses this data. Keeps a second one from being created
+
+  # 保全の記録の DB を、2 つの app（別の 10-data を使う物）が使わないための鍵。記録は 1 つの業務の DB だけの物で、混ざると正本でなくなる
+  HoldJournalLockParameter:
+    Type: AWS::SSM::Parameter
+    Condition: UseHoldJournal
+    Properties:
+      Name: !Sub /${HoldJournalStackName}/hold-journal-user
+      Type: String
+      Value: !Ref AWS::StackName
+      Description: The application stack that uses this hold journal. Keeps a second one from using it
 
   # ==== 通信の許可（security group） ====
   AlbSecurityGroup:
@@ -763,6 +966,31 @@ Resources:
             CidrIp: !Ref MetricsScraperCidr
             Description: HTTPS (metrics)
           - !Ref AWS::NoValue
+        # 外部システム（使う時だけ）。443 だけで、届くのは /external-api だけ（下の規則と WAF）
+        - !If
+          - AddPartnerIngress
+          - IpProtocol: tcp
+            FromPort: 443
+            ToPort: 443
+            CidrIp: !Ref PartnerCidr
+            Description: HTTPS (partner system)
+          - !Ref AWS::NoValue
+        - !If
+          - AddPartnerIngress2
+          - IpProtocol: tcp
+            FromPort: 443
+            ToPort: 443
+            CidrIp: !Ref PartnerCidr2
+            Description: HTTPS (partner system)
+          - !Ref AWS::NoValue
+        - !If
+          - AddPartnerIngress3
+          - IpProtocol: tcp
+            FromPort: 443
+            ToPort: 443
+            CidrIp: !Ref PartnerCidr3
+            Description: HTTPS (partner system)
+          - !Ref AWS::NoValue
       # 何も書かないと外への通信を全て許す規則が付くため、どこへも届かない規則を書き、app への規則だけを下で足す
       SecurityGroupEgress:
         - IpProtocol: '-1'
@@ -826,6 +1054,15 @@ Resources:
             CidrIp: 0.0.0.0/0
             Description: Proxy for the signatures
           - !Ref AWS::NoValue
+        - !If
+          - UseHoldJournal
+          - IpProtocol: tcp
+            FromPort: 3306
+            ToPort: 3306
+            DestinationSecurityGroupId:
+              Fn::ImportValue: !Sub ${HoldJournalStackName}-DbSecurityGroupId
+            Description: Hold journal database
+          - !Ref AWS::NoValue
 
   # 移行用の task（DB の作成・更新）。入口は無い
   JobSecurityGroup:
@@ -846,6 +1083,26 @@ Resources:
           DestinationSecurityGroupId:
             Fn::ImportValue: !Sub ${DataStackName}-DbSecurityGroupId
           Description: Database
+
+  # 保全の記録の DB の移行用の task（使う時だけ）。業務の DB には届かない
+  JournalJobSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: UseHoldJournal
+    Properties:
+      GroupDescription: Migrator task of the hold journal
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS to AWS
+        - IpProtocol: tcp
+          FromPort: 3306
+          ToPort: 3306
+          DestinationSecurityGroupId:
+            Fn::ImportValue: !Sub ${HoldJournalStackName}-DbSecurityGroupId
+          Description: Hold journal database
 
   DbFromApp:
     Type: AWS::EC2::SecurityGroupIngress
@@ -882,6 +1139,36 @@ Resources:
       ToPort: 2049
       SourceSecurityGroupId: !GetAtt AppSecurityGroup.GroupId
       Description: Application
+
+  JournalFromApp:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: UseHoldJournal
+    DependsOn:
+      - AppStackLockParameter
+      - HoldJournalLockParameter
+    Properties:
+      GroupId:
+        Fn::ImportValue: !Sub ${HoldJournalStackName}-DbSecurityGroupId
+      IpProtocol: tcp
+      FromPort: 3306
+      ToPort: 3306
+      SourceSecurityGroupId: !GetAtt AppSecurityGroup.GroupId
+      Description: Application
+
+  JournalFromJob:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: UseHoldJournal
+    DependsOn:
+      - AppStackLockParameter
+      - HoldJournalLockParameter
+    Properties:
+      GroupId:
+        Fn::ImportValue: !Sub ${HoldJournalStackName}-DbSecurityGroupId
+      IpProtocol: tcp
+      FromPort: 3306
+      ToPort: 3306
+      SourceSecurityGroupId: !GetAtt JournalJobSecurityGroup.GroupId
+      Description: Migrator
 
   # ==== role ====
   # 起動の時に image・secret・log を扱う role。app と移行用で分け、app の role は移行用の secret を読めない
@@ -959,6 +1246,30 @@ Resources:
                     - UseFreee
                     - Fn::ImportValue: !Sub ${DataStackName}-FreeeTokenKeySecretArn
                     - !Ref AWS::NoValue
+                  - !If
+                    - UseDataImport
+                    - Fn::ImportValue: !Sub ${DataStackName}-ImportRowReferenceKeySecretArn
+                    - !Ref AWS::NoValue
+                  - !If
+                    - UsePartner
+                    - Fn::ImportValue: !Sub ${DataStackName}-IntegrationPublicIdKeySecretArn
+                    - !Ref AWS::NoValue
+                  - !If
+                    - UsePartner
+                    - Fn::ImportValue: !Sub ${DataStackName}-IntegrationCryptoKeySecretArn
+                    - !Ref AWS::NoValue
+                  - !If
+                    - UsePartner
+                    - Fn::ImportValue: !Sub ${DataStackName}-IntegrationPepperSecretArn
+                    - !Ref AWS::NoValue
+                  - !If
+                    - UsePartnerOutbound
+                    - Fn::ImportValue: !Sub ${DataStackName}-IntegrationTruststoreSecretArn
+                    - !Ref AWS::NoValue
+                  - !If
+                    - UseHoldJournal
+                    - Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalAppSecretArn
+                    - !Ref AWS::NoValue
               - Sid: DecryptSecrets
                 Effect: Allow
                 Action: kms:Decrypt
@@ -967,6 +1278,17 @@ Resources:
                 Condition:
                   StringEquals:
                     kms:ViaService: !Sub secretsmanager.${AWS::Region}.${AWS::URLSuffix}
+              - !If
+                - UseHoldJournal
+                - Sid: DecryptJournalSecrets
+                  Effect: Allow
+                  Action: kms:Decrypt
+                  Resource:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub secretsmanager.${AWS::Region}.${AWS::URLSuffix}
+                - !Ref AWS::NoValue
 
   MigratorExecutionRole:
     Type: AWS::IAM::Role
@@ -1024,6 +1346,246 @@ Resources:
                 Action: kms:Decrypt
                 Resource:
                   Fn::ImportValue: !Sub ${DataStackName}-SecretsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub secretsmanager.${AWS::Region}.${AWS::URLSuffix}
+
+  # DB の schema と利用者を作る task（使う間だけ）。DB の管理者の secret を読めるのは、この role だけ
+  AdminExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: UseDatabaseAdminTask
+    DependsOn:
+      - AppStackLockParameter
+    Properties:
+      Description: Pulls the image, reads the secrets and writes the log of the database admin task
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: start
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # GetAuthorizationToken は repository を指定できない（AWS の仕様で「*」だけ）。image を取れるのは下の 1 つだけ
+              - Sid: RegistryLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Sid: PullImages
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource:
+                  - Fn::ImportValue: !Sub ${RegistryStackName}-MigratorRepositoryArn
+              - Sid: WriteLog
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  Fn::ImportValue: !Sub ${DataStackName}-MigratorLogGroupArn
+              - Sid: ReadSecrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub ${DataStackName}-DbMasterSecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-MigratorDatabaseSecretArn
+                  - Fn::ImportValue: !Sub ${DataStackName}-AppDatabaseSecretArn
+              - Sid: DecryptSecrets
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource:
+                  Fn::ImportValue: !Sub ${DataStackName}-SecretsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub secretsmanager.${AWS::Region}.${AWS::URLSuffix}
+
+  # 点検用の task（使う間だけ）。読めるのは app の DB の利用者だけ
+  OpsExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: UseOperationsTask
+    DependsOn:
+      - AppStackLockParameter
+    Properties:
+      Description: Pulls the image, reads the secrets and writes the log of the operations task
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: start
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # GetAuthorizationToken は repository を指定できない（AWS の仕様で「*」だけ）。image を取れるのは下の 1 つだけ
+              - Sid: RegistryLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Sid: PullImages
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource:
+                  - Fn::ImportValue: !Sub ${RegistryStackName}-MigratorRepositoryArn
+              - Sid: WriteLog
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  Fn::ImportValue: !Sub ${DataStackName}-MigratorLogGroupArn
+              - Sid: ReadSecrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub ${DataStackName}-AppDatabaseSecretArn
+              - Sid: DecryptSecrets
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource:
+                  Fn::ImportValue: !Sub ${DataStackName}-SecretsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub secretsmanager.${AWS::Region}.${AWS::URLSuffix}
+
+  # 保全の記録の DB の作成・更新（使う時だけ）。業務の DB の secret は読めない
+  JournalMigratorExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: UseHoldJournal
+    DependsOn:
+      - AppStackLockParameter
+      - HoldJournalLockParameter
+    Properties:
+      Description: Pulls the image, reads the secrets and writes the log of the hold journal migrator
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: start
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # GetAuthorizationToken は repository を指定できない（AWS の仕様で「*」だけ）。image を取れるのは下の 1 つだけ
+              - Sid: RegistryLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Sid: PullImages
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource:
+                  - Fn::ImportValue: !Sub ${RegistryStackName}-MigratorRepositoryArn
+              - Sid: WriteLog
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  Fn::ImportValue: !Sub ${HoldJournalStackName}-MigratorLogGroupArn
+              - Sid: ReadSecrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalMigratorSecretArn
+              - Sid: DecryptSecrets
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource:
+                  Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub secretsmanager.${AWS::Region}.${AWS::URLSuffix}
+
+  JournalAdminExecutionRole:
+    Type: AWS::IAM::Role
+    Condition: UseJournalAdminTask
+    DependsOn:
+      - AppStackLockParameter
+      - HoldJournalLockParameter
+    Properties:
+      Description: Pulls the image, reads the secrets and writes the log of the hold journal admin task
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+        - PolicyName: start
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # GetAuthorizationToken は repository を指定できない（AWS の仕様で「*」だけ）。image を取れるのは下の 1 つだけ
+              - Sid: RegistryLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Sid: PullImages
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource:
+                  - Fn::ImportValue: !Sub ${RegistryStackName}-MigratorRepositoryArn
+              - Sid: WriteLog
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  Fn::ImportValue: !Sub ${HoldJournalStackName}-MigratorLogGroupArn
+              - Sid: ReadSecrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - Fn::ImportValue: !Sub ${HoldJournalStackName}-DbMasterSecretArn
+                  - Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalMigratorSecretArn
+              - Sid: DecryptSecrets
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource:
+                  Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalKeyArn
                 Condition:
                   StringEquals:
                     kms:ViaService: !Sub secretsmanager.${AWS::Region}.${AWS::URLSuffix}
@@ -1207,6 +1769,66 @@ Resources:
               - !Ref AWS::NoValue
             - Name: FEATURE_ENABLEMENT_ALLOWED
               Value: !Ref FeatureEnablementAllowed
+            # ---- 追加の機能の設定（使う時だけ）。機能を開くのは、画面「機能の開放」 ----
+            - !If
+              - UsePartner
+              - Name: INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION
+                Value: !FindInMap [Deployment, Fixed, KeyVersion]
+              - !Ref AWS::NoValue
+            - !If
+              - UsePartnerInbound
+              - Name: INTEGRATION_HUB_PUBLICAPI_APPROVAL_ALLOWEDCLIENTCIDRS
+                Value: !Join
+                  - ','
+                  - - !Ref PartnerCidr
+                    - !If [UsePartnerCidr2, !Ref PartnerCidr2, !Ref AWS::NoValue]
+                    - !If [UsePartnerCidr3, !Ref PartnerCidr3, !Ref AWS::NoValue]
+              - !Ref AWS::NoValue
+            # 送信元の address は、ALB が足した値だけを使う（ALB 専用の subnet だけを信頼する）
+            - !If
+              - UsePartnerInbound
+              - Name: INTEGRATION_HUB_SECURITY_TRUSTEDPROXIES
+                Value: !Ref AlbSubnetCidrs
+              - !Ref AWS::NoValue
+            - !If
+              - HasPartnerProviders
+              - Name: INTEGRATION_HUB_PROVIDER_APPROVEDINBOUNDPROVIDERS
+                Value: !Ref PartnerInboundProviders
+              - !Ref AWS::NoValue
+            - !If
+              - UsePartnerOutbound
+              - Name: INTEGRATION_HUB_PROVIDER_MODE
+                Value: HTTPS
+              - !Ref AWS::NoValue
+            - !If
+              - UsePartnerOutbound
+              - Name: INTEGRATION_HUB_EXTERNALTRANSPORT_APPROVAL_ALLOWEDDESTINATIONS
+                Value: !Ref PartnerDestinations
+              - !Ref AWS::NoValue
+            - !If
+              - UsePartnerOutbound
+              - Name: INTEGRATION_HUB_TRUSTSTORE_PATH
+                Value: !Ref PartnerTruststoreFile
+              - !Ref AWS::NoValue
+            - !If
+              - UseHoldJournal
+              - Name: PRIVACY_JOURNAL_DATASOURCE_URL
+                Value: !Sub
+                  - jdbc:mysql://${Host}:${Port}/${Schema}?${Options}
+                  - Host:
+                      Fn::ImportValue: !Sub ${HoldJournalStackName}-DbHost
+                    Port:
+                      Fn::ImportValue: !Sub ${HoldJournalStackName}-DbPort
+                    Schema:
+                      Fn::ImportValue: !Sub ${HoldJournalStackName}-DbSchemaName
+                    Options: !FindInMap [Deployment, Fixed, JournalUrlOptions]
+              - !Ref AWS::NoValue
+            - !If
+              - UseHoldJournal
+              - Name: PRIVACY_JOURNAL_JOURNALID
+                Value:
+                  Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalId
+              - !Ref AWS::NoValue
           Secrets:
             - Name: DB_PASSWORD
               ValueFrom: !Sub
@@ -1316,6 +1938,62 @@ Resources:
                   - Secret:
                       Fn::ImportValue: !Sub ${DataStackName}-FreeeTokenKeySecretArn
               - !Ref AWS::NoValue
+            - !If
+              - UseDataImport
+              - Name: IMPORT_ROW_REFERENCE_HMAC_KEY
+                ValueFrom: !Sub
+                  - '${Secret}:IMPORT_ROW_REFERENCE_HMAC_KEY::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-ImportRowReferenceKeySecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UsePartner
+              - Name: INTEGRATION_HUB_PUBLIC_ID_KEY
+                ValueFrom: !Sub
+                  - '${Secret}:INTEGRATION_HUB_PUBLIC_ID_KEY::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-IntegrationPublicIdKeySecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UsePartner
+              - Name: INTEGRATION_HUB_CRYPTO_KEYS_V1
+                ValueFrom: !Sub
+                  - '${Secret}:INTEGRATION_HUB_CRYPTO_KEYS_V1::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-IntegrationCryptoKeySecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UsePartner
+              - Name: INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER
+                ValueFrom: !Sub
+                  - '${Secret}:INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-IntegrationPepperSecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UsePartnerOutbound
+              - Name: INTEGRATION_HUB_TRUSTSTORE_PASSWORD
+                ValueFrom: !Sub
+                  - '${Secret}:password::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-IntegrationTruststoreSecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UseHoldJournal
+              - Name: PRIVACY_JOURNAL_DATASOURCE_USERNAME
+                ValueFrom: !Sub
+                  - '${Secret}:username::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalAppSecretArn
+              - !Ref AWS::NoValue
+            - !If
+              - UseHoldJournal
+              - Name: PRIVACY_JOURNAL_DATASOURCE_PASSWORD
+                ValueFrom: !Sub
+                  - '${Secret}:password::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalAppSecretArn
+              - !Ref AWS::NoValue
           MountPoints:
             - SourceVolume: tmp
               ContainerPath: /tmp
@@ -1326,6 +2004,12 @@ Resources:
             - SourceVolume: privacy-trust
               ContainerPath: /app/privacy-trust
               ReadOnly: true
+            - !If
+              - UsePartnerOutbound
+              - SourceVolume: integration-trust
+                ContainerPath: /app/integration-trust
+                ReadOnly: true
+              - !Ref AWS::NoValue
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -1431,6 +2115,18 @@ Resources:
               AccessPointId:
                 Fn::ImportValue: !Sub ${DataStackName}-PrivacyTrustAccessPointId
               IAM: ENABLED
+        - !If
+          - UsePartnerOutbound
+          - Name: integration-trust
+            EFSVolumeConfiguration:
+              FilesystemId:
+                Fn::ImportValue: !Sub ${DataStackName}-FileSystemId
+              TransitEncryption: ENABLED
+              AuthorizationConfig:
+                AccessPointId:
+                  Fn::ImportValue: !Sub ${DataStackName}-IntegrationTrustAccessPointId
+                IAM: ENABLED
+          - !Ref AWS::NoValue
 
   # DB の作成・更新・事後の確認を行う 1 回だけの task。service にはしない。命令は実行の時に渡す（登録の値は使い方の表示）
   MigratorTaskDefinition:
@@ -1505,6 +2201,336 @@ Resources:
               awslogs-stream-prefix: migrator
               awslogs-create-group: 'false'
               # log の基盤が遅くても、DB の変更を待たせない
+              mode: non-blocking
+              max-buffer-size: 25m
+      Volumes:
+        - Name: tmp
+
+  # DB の schema と利用者を作る・確かめる・password を替える（使う間だけ）。DB の管理者の secret を渡すのは、この task definition だけ
+  MigratorAdminTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Condition: UseDatabaseAdminTask
+    DependsOn:
+      - AppStackLockParameter
+    Properties:
+      Family: !Sub ${AWS::StackName}-migrator-admin
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      Cpu: '1024'
+      Memory: '2048'
+      ExecutionRoleArn: !GetAtt AdminExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: ses-migrator
+          Image: !Sub
+            - ${Repository}@${MigratorImageDigest}
+            - Repository:
+                Fn::ImportValue: !Sub ${RegistryStackName}-MigratorRepositoryUri
+          Essential: true
+          Cpu: 1024
+          Memory: 2048
+          StopTimeout: 120
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            InitProcessEnabled: true
+          Command:
+            - help
+          Environment:
+            - Name: FLYWAY_URL
+              Value: !Sub
+                - jdbc:mysql://${Host}:${Port}/${Schema}?${Options}
+                - Host:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbHost
+                  Port:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbPort
+                  Schema:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbSchemaName
+                  Options: !FindInMap [Deployment, Fixed, MigratorUrlOptions]
+          Secrets:
+            - Name: DB_MASTER_USERNAME
+              ValueFrom: !Sub
+                - '${Secret}:username::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbMasterSecretArn
+            - Name: DB_MASTER_PASSWORD
+              ValueFrom: !Sub
+                - '${Secret}:password::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbMasterSecretArn
+            - Name: MIGRATOR_DB_PASSWORD
+              ValueFrom: !If
+                - RotateMigratorPassword
+                - !Sub
+                  - '${Secret}:password:${Stage}:'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-MigratorDatabaseSecretArn
+                    Stage: !FindInMap [Deployment, Fixed, PendingStage]
+                - !Sub
+                  - '${Secret}:password::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-MigratorDatabaseSecretArn
+            - Name: APP_DB_PASSWORD
+              ValueFrom: !If
+                - RotateAppPassword
+                - !Sub
+                  - '${Secret}:password:${Stage}:'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-AppDatabaseSecretArn
+                    Stage: !FindInMap [Deployment, Fixed, PendingStage]
+                - !Sub
+                  - '${Secret}:password::'
+                  - Secret:
+                      Fn::ImportValue: !Sub ${DataStackName}-AppDatabaseSecretArn
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Fn::ImportValue: !Sub ${DataStackName}-MigratorLogGroupName
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: migrator
+              awslogs-create-group: 'false'
+              mode: non-blocking
+              max-buffer-size: 25m
+      Volumes:
+        - Name: tmp
+
+  # file の置き場所の初期化と照合、network の確認（使う間だけ）。app と同じ access point を使い、app と同じ subnet・security group で動かす
+  # （network の確認が、app と同じ経路で届くかを確かめるため）
+  MigratorOpsTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Condition: UseOperationsTask
+    DependsOn:
+      - AppStackLockParameter
+    Properties:
+      Family: !Sub ${AWS::StackName}-migrator-ops
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      Cpu: '1024'
+      Memory: '2048'
+      ExecutionRoleArn: !GetAtt OpsExecutionRole.Arn
+      TaskRoleArn:
+        Fn::ImportValue: !Sub ${DataStackName}-OpsTaskRoleArn
+      ContainerDefinitions:
+        - Name: ses-migrator
+          Image: !Sub
+            - ${Repository}@${MigratorImageDigest}
+            - Repository:
+                Fn::ImportValue: !Sub ${RegistryStackName}-MigratorRepositoryUri
+          Essential: true
+          Cpu: 1024
+          Memory: 2048
+          StopTimeout: 120
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            InitProcessEnabled: true
+          Command:
+            - help
+          Environment:
+            - Name: FLYWAY_URL
+              Value: !Sub
+                - jdbc:mysql://${Host}:${Port}/${Schema}?${Options}
+                - Host:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbHost
+                  Port:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbPort
+                  Schema:
+                    Fn::ImportValue: !Sub ${DataStackName}-DbSchemaName
+                  Options: !FindInMap [Deployment, Fixed, MigratorUrlOptions]
+          Secrets:
+            - Name: APP_DB_USERNAME
+              ValueFrom: !Sub
+                - '${Secret}:username::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-AppDatabaseSecretArn
+            - Name: APP_DB_PASSWORD
+              ValueFrom: !Sub
+                - '${Secret}:password::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${DataStackName}-AppDatabaseSecretArn
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+            - SourceVolume: uploads
+              ContainerPath: /app/uploads
+              ReadOnly: false
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Fn::ImportValue: !Sub ${DataStackName}-MigratorLogGroupName
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: migrator
+              awslogs-create-group: 'false'
+              mode: non-blocking
+              max-buffer-size: 25m
+      Volumes:
+        - Name: tmp
+        - Name: uploads
+          EFSVolumeConfiguration:
+            FilesystemId:
+              Fn::ImportValue: !Sub ${DataStackName}-FileSystemId
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId:
+                Fn::ImportValue: !Sub ${DataStackName}-UploadsAccessPointId
+              IAM: ENABLED
+
+  # 保全の記録の DB の作成・更新・事後の確認（使う時だけ）。業務の DB の移行用とは、family・role・secret・log を分ける
+  JournalMigratorTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Condition: UseHoldJournal
+    DependsOn:
+      - AppStackLockParameter
+      - HoldJournalLockParameter
+    Properties:
+      Family: !Sub ${AWS::StackName}-journal-migrator
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      Cpu: '1024'
+      Memory: '2048'
+      ExecutionRoleArn: !GetAtt JournalMigratorExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: ses-migrator
+          Image: !Sub
+            - ${Repository}@${MigratorImageDigest}
+            - Repository:
+                Fn::ImportValue: !Sub ${RegistryStackName}-MigratorRepositoryUri
+          Essential: true
+          Cpu: 1024
+          Memory: 2048
+          StopTimeout: 120
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            InitProcessEnabled: true
+          Command:
+            - help
+          Environment:
+            - Name: FLYWAY_URL
+              Value: !Sub
+                - jdbc:mysql://${Host}:${Port}/${Schema}?${Options}
+                - Host:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-DbHost
+                  Port:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-DbPort
+                  Schema:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-DbSchemaName
+                  Options: !FindInMap [Deployment, Fixed, MigratorUrlOptions]
+          Secrets:
+            - Name: FLYWAY_USER
+              ValueFrom: !Sub
+                - '${Secret}:username::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalMigratorSecretArn
+            - Name: FLYWAY_PASSWORD
+              ValueFrom: !Sub
+                - '${Secret}:password::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalMigratorSecretArn
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Fn::ImportValue: !Sub ${HoldJournalStackName}-MigratorLogGroupName
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: migrator
+              awslogs-create-group: 'false'
+              mode: non-blocking
+              max-buffer-size: 25m
+      Volumes:
+        - Name: tmp
+
+  # 保全の記録の DB の schema と利用者を作る・確かめる（使う間だけ）
+  JournalAdminTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Condition: UseJournalAdminTask
+    DependsOn:
+      - AppStackLockParameter
+      - HoldJournalLockParameter
+    Properties:
+      Family: !Sub ${AWS::StackName}-journal-admin
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      Cpu: '1024'
+      Memory: '2048'
+      ExecutionRoleArn: !GetAtt JournalAdminExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: ses-migrator
+          Image: !Sub
+            - ${Repository}@${MigratorImageDigest}
+            - Repository:
+                Fn::ImportValue: !Sub ${RegistryStackName}-MigratorRepositoryUri
+          Essential: true
+          Cpu: 1024
+          Memory: 2048
+          StopTimeout: 120
+          ReadonlyRootFilesystem: true
+          LinuxParameters:
+            InitProcessEnabled: true
+          Command:
+            - help
+          Environment:
+            - Name: FLYWAY_URL
+              Value: !Sub
+                - jdbc:mysql://${Host}:${Port}/${Schema}?${Options}
+                - Host:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-DbHost
+                  Port:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-DbPort
+                  Schema:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-DbSchemaName
+                  Options: !FindInMap [Deployment, Fixed, MigratorUrlOptions]
+          Secrets:
+            - Name: DB_MASTER_USERNAME
+              ValueFrom: !Sub
+                - '${Secret}:username::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-DbMasterSecretArn
+            - Name: DB_MASTER_PASSWORD
+              ValueFrom: !Sub
+                - '${Secret}:password::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-DbMasterSecretArn
+            - Name: MIGRATOR_DB_PASSWORD
+              ValueFrom: !Sub
+                - '${Secret}:password::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalMigratorSecretArn
+          MountPoints:
+            - SourceVolume: tmp
+              ContainerPath: /tmp
+              ReadOnly: false
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group:
+                Fn::ImportValue: !Sub ${HoldJournalStackName}-MigratorLogGroupName
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: migrator
+              awslogs-create-group: 'false'
               mode: non-blocking
               max-buffer-size: 25m
       Volumes:
@@ -1649,7 +2675,33 @@ Resources:
             ContentType: text/plain
             MessageBody: Not Found
 
-  # 取引先向けの API は、使い始めるまで入口で止める（app の判定に頼らない）
+  # 外部システム（使う時だけ）。決めた送信元からの、決めた host の /external-api/ の下だけを app へ渡す
+  PartnerRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Condition: UsePartnerInbound
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 5
+      Conditions:
+        - Field: host-header
+          HostHeaderConfig:
+            Values:
+              - !Ref PublicHostName
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /external-api/*
+        - Field: source-ip
+          SourceIpConfig:
+            Values:
+              - !Ref PartnerCidr
+              - !If [UsePartnerCidr2, !Ref PartnerCidr2, !Ref AWS::NoValue]
+              - !If [UsePartnerCidr3, !Ref PartnerCidr3, !Ref AWS::NoValue]
+      Actions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  # 外部システム向けの API は、使い始めるまで入口で止める（app の判定に頼らない）。使う時も、決めた送信元の他は止める
   DenyExternalApiRule:
     Type: AWS::ElasticLoadBalancingV2::ListenerRule
     Properties:
@@ -1720,6 +2772,16 @@ Resources:
           HostHeaderConfig:
             Values:
               - !Ref PublicHostName
+        # 外部システムへ入口を開けた時も、外部システムの送信元からは画面を開けない（利用者の範囲だけを渡す）
+        - !If
+          - UsePartnerInbound
+          - Field: source-ip
+            SourceIpConfig:
+              Values:
+                - !Ref ClientCidr
+                - !If [UseClientCidr2, !Ref ClientCidr2, !Ref AWS::NoValue]
+                - !If [UseClientCidr3, !Ref ClientCidr3, !Ref AWS::NoValue]
+          - !Ref AWS::NoValue
       Actions:
         - Type: forward
           TargetGroupArn: !Ref TargetGroup
@@ -1733,6 +2795,18 @@ Resources:
       IPAddressVersion: IPV4
       Addresses:
         - !Ref MetricsScraperCidr
+
+  PartnerIpSet:
+    Type: AWS::WAFv2::IPSet
+    Condition: UsePartnerInbound
+    Properties:
+      Scope: REGIONAL
+      IPAddressVersion: IPV4
+      Addresses:
+        # PartnerCidr が空なら Rules が作成を拒む。条件でも空を渡さない形にする（検査の道具は resource の Condition を見ない）
+        - !If [HasPartnerCidr, !Ref PartnerCidr, !Ref AWS::NoValue]
+        - !If [UsePartnerCidr2, !Ref PartnerCidr2, !Ref AWS::NoValue]
+        - !If [UsePartnerCidr3, !Ref PartnerCidr3, !Ref AWS::NoValue]
 
   # 標本の要求（SampledRequests）は、log の伏せ字が効かず、cookie・認証・query がそのまま見えるため、取らない。
   # 大文字・符号化・「..」の書き方を揃えてから比べる（ALB の規則は書き方の違いを揃えないため、両方で止める）
@@ -1755,19 +2829,70 @@ Resources:
             SampledRequestsEnabled: false
             CloudWatchMetricsEnabled: true
             MetricName: deny-external-api
-          Statement:
-            ByteMatchStatement:
-              FieldToMatch:
-                UriPath: {}
-              PositionalConstraint: CONTAINS
-              SearchString: /external-api
-              TextTransformations:
-                - Priority: 0
-                  Type: URL_DECODE
-                - Priority: 1
-                  Type: NORMALIZE_PATH
-                - Priority: 2
-                  Type: LOWERCASE
+          # 使う時は、決めた送信元からの /external-api/ の下だけを通す。書かれたままの path と、書き方を揃えた path の両方で確かめる
+          # （/external-api/ で始まるように書いて、.. で別の path を開くのを防ぐ）
+          Statement: !If
+            - UsePartnerInbound
+            - AndStatement:
+                Statements:
+                  - OrStatement:
+                      Statements:
+                        - ByteMatchStatement:
+                            FieldToMatch:
+                              UriPath: {}
+                            PositionalConstraint: CONTAINS
+                            SearchString: /external-api
+                            TextTransformations:
+                              - Priority: 0
+                                Type: URL_DECODE
+                              - Priority: 1
+                                Type: NORMALIZE_PATH
+                              - Priority: 2
+                                Type: LOWERCASE
+                        - ByteMatchStatement:
+                            FieldToMatch:
+                              UriPath: {}
+                            PositionalConstraint: CONTAINS
+                            SearchString: /external-api
+                            TextTransformations:
+                              - Priority: 0
+                                Type: NONE
+                  - NotStatement:
+                      Statement:
+                        AndStatement:
+                          Statements:
+                            - IPSetReferenceStatement:
+                                Arn: !GetAtt PartnerIpSet.Arn
+                            - ByteMatchStatement:
+                                FieldToMatch:
+                                  UriPath: {}
+                                PositionalConstraint: STARTS_WITH
+                                SearchString: /external-api/
+                                TextTransformations:
+                                  - Priority: 0
+                                    Type: NONE
+                            - ByteMatchStatement:
+                                FieldToMatch:
+                                  UriPath: {}
+                                PositionalConstraint: STARTS_WITH
+                                SearchString: /external-api/
+                                TextTransformations:
+                                  - Priority: 0
+                                    Type: URL_DECODE
+                                  - Priority: 1
+                                    Type: NORMALIZE_PATH
+            - ByteMatchStatement:
+                FieldToMatch:
+                  UriPath: {}
+                PositionalConstraint: CONTAINS
+                SearchString: /external-api
+                TextTransformations:
+                  - Priority: 0
+                    Type: URL_DECODE
+                  - Priority: 1
+                    Type: NORMALIZE_PATH
+                  - Priority: 2
+                    Type: LOWERCASE
         - Name: deny-actuator
           Priority: 1
           Action:
@@ -2693,6 +3818,11 @@ Resources:
       SourceType: db-instance
       SourceIds:
         - Fn::ImportValue: !Sub ${DataStackName}-DbInstanceIdentifier
+        # 保全の記録の DB（使う時だけ）。止まっている間は、削除の処理も止まる
+        - !If
+          - UseHoldJournal
+          - Fn::ImportValue: !Sub ${HoldJournalStackName}-DbInstanceIdentifier
+          - !Ref AWS::NoValue
       EventCategories:
         - availability
         - configuration change
@@ -2799,6 +3929,28 @@ Resources:
           Arn: !Ref AlarmTopic
 
   # ---- 証明書 ----
+  JournalFreeStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: UseHoldJournal
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-A32-journal-free-storage
+      AlarmDescription: See A32 in the alarm table of the README
+      Namespace: AWS/RDS
+      MetricName: FreeStorageSpace
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value:
+            Fn::ImportValue: !Sub ${HoldJournalStackName}-DbInstanceIdentifier
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 3
+      # 2 GiB
+      Threshold: 2147483648
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
   CertificateAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -2855,3 +4007,27 @@ Outputs:
   AlarmTopicArn:
     Description: 警報の topic（mail の他の送り先を足す時に使う）
     Value: !Ref AlarmTopic
+  MigratorAdminTaskDefinitionArn:
+    Condition: UseDatabaseAdminTask
+    Description: DB の schema と利用者を作る task definition（--network-configuration は MigratorNetworkConfiguration）
+    Value: !Ref MigratorAdminTaskDefinition
+  MigratorOpsTaskDefinitionArn:
+    Condition: UseOperationsTask
+    Description: 点検用の task definition
+    Value: !Ref MigratorOpsTaskDefinition
+  OpsNetworkConfiguration:
+    Condition: UseOperationsTask
+    Description: 点検用の task を run-task で実行する時の --network-configuration（app と同じ subnet と security group）
+    Value: !Sub awsvpcConfiguration={subnets=[${AppSubnetA},${AppSubnetB}],securityGroups=[${AppSecurityGroup.GroupId}],assignPublicIp=DISABLED}
+  JournalMigratorTaskDefinitionArn:
+    Condition: UseHoldJournal
+    Description: 保全の記録の DB の移行用の task definition
+    Value: !Ref JournalMigratorTaskDefinition
+  JournalAdminTaskDefinitionArn:
+    Condition: UseJournalAdminTask
+    Description: 保全の記録の DB の schema と利用者を作る task definition
+    Value: !Ref JournalAdminTaskDefinition
+  JournalNetworkConfiguration:
+    Condition: UseHoldJournal
+    Description: 保全の記録の DB の task を run-task で実行する時の --network-configuration
+    Value: !Sub awsvpcConfiguration={subnets=[${AppSubnetA},${AppSubnetB}],securityGroups=[${JournalJobSecurityGroup.GroupId}],assignPublicIp=DISABLED}

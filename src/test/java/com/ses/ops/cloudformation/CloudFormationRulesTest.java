@@ -209,7 +209,10 @@ class CloudFormationRulesTest {
         for (Map<String, String> wrong : List.of(with(steady(), "Phase", "Bootstrap", "SchedulerEnabled", "true", "PrivacyTrustAnchorFile",
                         "/app/privacy-trust/trust.json", "ClientCidr2", "0.0.0.0/0", "ClamavProxyPort", "3128", "MailEnabled", "true", "FreeeEnabled", "true",
                         "AlbSubnetB", CfnFixtures.ALB_A, "AppSubnetA", CfnFixtures.ALB_A, "AppSubnetB", CfnFixtures.ALB_A),
-                with(bootstrap(), "Phase", "Steady"))) {
+                with(bootstrap(), "Phase", "Steady"),
+                // 追加の機能と準備の task
+                with(bootstrap(), "EnablePartnerInbound", "true", "EnablePartnerOutbound", "true", "DatabaseAdminRotate", "app"),
+                with(steady(), "EnablePartnerInbound", "true", "PartnerCidr", "203.0.113.64/28", "PartnerCidr2", "203.0.113.64/28"))) {
             CfnStack stack = CfnFixtures.app(wrong);
             stack.awsAttribute(CfnFixtures.ALB_A, "VpcId", "vpc-0bbbbbbbbbbbbbbbb");
             observed.addAll(stack.ruleViolations());
@@ -221,6 +224,39 @@ class CloudFormationRulesTest {
         CfnTemplate.load("30-app").section("Rules").values().forEach(rule -> CfnTemplate.asList(asMap(rule).get("Assertions"))
                 .forEach(assertion -> all.add(String.valueOf(asMap(assertion).get("AssertDescription")))));
         assertThat(observed).containsAll(all);
+    }
+
+    /** 追加の機能と準備・点検の task を全て使う組も通る。範囲や送信先の形の誤りは parameter の形で拒む。 */
+    @Test
+    void 追加の機能の正しい組は通り誤った形は拒む() {
+        for (Map<String, String> parameters : List.of(CfnFixtures.everything(steady()), with(CfnFixtures.everything(steady()), "DatabaseAdminRotate", "migrator"),
+                with(steady(), CfnFixtures.PARTNER_OUTBOUND), with(bootstrap(), CfnFixtures.HOLD_JOURNAL), with(bootstrap(), CfnFixtures.DATA_IMPORT))) {
+            CfnStack stack = CfnFixtures.app(parameters);
+            assertThat(stack.parameterProblems()).as(parameters.toString()).isEmpty();
+            assertThat(stack.ruleViolations()).as(parameters.toString()).isEmpty();
+        }
+        Map<String, Object> definitions = CfnTemplate.load("30-app").section("Parameters");
+        for (String[] wrong : new String[][]{{"PartnerCidr", "0.0.0.0/0"}, {"PartnerCidr", "10.0.0.0/8"}, {"PartnerCidr", "203.0.113.64"},
+                {"PartnerDestinations", "api.example.com"}, {"PartnerDestinations", "api.example.com:8443"}, {"PartnerDestinations", "API.example.com:443"},
+                {"PartnerDestinations", "api.example.com:443, b.example.com:443"}, {"PartnerDestinations", "10.0.0.1:443"},
+                {"PartnerTruststoreFile", "/app/privacy-trust/a.p12"}, {"PartnerTruststoreFile", "/app/integration-trust/../a.p12"},
+                {"PartnerInboundProviders", "a b"}, {"HoldJournalStackName", "aws-journal"}, {"HoldJournalStackName", "j"},
+                {"DatabaseAdminRotate", "master"}}) {
+            assertThat(CfnStack.parameterProblem(asMap(definitions.get(wrong[0])), wrong[1])).as(String.join("=", wrong)).isNotNull();
+        }
+        Map<String, Object> journal = CfnTemplate.load("15-hold-journal").section("Parameters");
+        assertThat(CfnStack.parameterProblem(asMap(journal.get("DbMaxAllocatedStorageGiB")), "21")).isNotNull();
+        // 保全の記録の DB の subnet の規則も、実際に拒む
+        CfnStack sameZone = CfnFixtures.journal(Map.of("DbSubnetB", CfnFixtures.DB_A));
+        CfnStack otherVpc = CfnFixtures.journal(Map.of());
+        otherVpc.awsAttribute(CfnFixtures.DB_A, "VpcId", "vpc-0bbbbbbbbbbbbbbbb");
+        List<String> observed = new ArrayList<>(sameZone.ruleViolations());
+        observed.addAll(otherVpc.ruleViolations());
+        List<String> all = new ArrayList<>();
+        CfnTemplate.load("15-hold-journal").section("Rules").values().forEach(rule -> CfnTemplate.asList(asMap(rule).get("Assertions"))
+                .forEach(assertion -> all.add(String.valueOf(asMap(assertion).get("AssertDescription")))));
+        assertThat(observed).containsAll(all);
+        assertThat(CfnFixtures.journal(Map.of()).ruleViolations()).isEmpty();
     }
 
     /** app の起動時の検査（prod）が、転送ヘッダーを信頼する範囲について返す誤り。 */

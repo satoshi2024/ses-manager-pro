@@ -25,7 +25,7 @@ import java.util.Map;
 public final class CfnTemplate {
 
     public static final Path DIRECTORY = Path.of("infra", "aws", "cloudformation");
-    public static final List<String> NAMES = List.of("00-network", "10-data", "20-registry", "30-app");
+    public static final List<String> NAMES = List.of("00-network", "10-data", "15-hold-journal", "20-registry", "30-app");
 
     private final String name;
     private final String text;

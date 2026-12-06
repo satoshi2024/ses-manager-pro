@@ -25,7 +25,7 @@ class CloudFormationReadmeTest {
 
     @Test
     void parameterの表はtemplateの全てのparameterを既定まで同じに載せる() throws IOException {
-        for (String name : List.of("00-network", "10-data", "30-app")) {
+        for (String name : List.of("00-network", "10-data", "15-hold-journal", "30-app")) {
             Map<String, String> documented = new LinkedHashMap<>();
             Matcher row = Pattern.compile("(?m)^\\| `([A-Za-z0-9]+)` \\| ([^|]+) \\| [^|]+ \\|$").matcher(section(name));
             while (row.find()) {
@@ -44,26 +44,29 @@ class CloudFormationReadmeTest {
 
     @Test
     void 秘密の値の表はtemplateの全てのsecretを作り方とkeyまで載せる() throws IOException {
-        CfnStack data = CfnFixtures.data(Map.of());
+        // 10-data（使う時だけの物を含む）と 15-hold-journal の secret。名前は stack の名前の後の部分
+        Map<String, Object> names = new LinkedHashMap<>();
         Map<String, String> expected = new LinkedHashMap<>();
-        for (String id : data.template().ofType("AWS::SecretsManager::Secret")) {
-            Map<String, Object> properties = data.properties(id);
-            expected.put(String.valueOf(properties.get("Name")).replace("ses-prod-data/", ""),
-                    properties.containsKey("GenerateSecretString") || properties.containsKey("SecretString") ? "自動" : "人が入れる");
+        for (CfnStack stack : List.of(CfnFixtures.data(Map.of()), CfnFixtures.journal(Map.of()))) {
+            for (String id : stack.template().ofType("AWS::SecretsManager::Secret")) {
+                Map<String, Object> properties = stack.properties(id);
+                String name = String.valueOf(properties.get("Name")).replaceFirst("^ses-prod-(data|journal)/", "");
+                names.put(name, properties.get("GenerateSecretString"));
+                expected.put(name, properties.containsKey("GenerateSecretString") || properties.containsKey("SecretString") ? "自動" : "人が入れる");
+            }
         }
         Map<String, String> documented = new LinkedHashMap<>();
-        Matcher row = Pattern.compile("(?m)^\\| `([A-Za-z0-9_/-]+)` \\| (?:\\*\\*)?(自動|人が入れる)[^|]* \\| (`[^|]+`) \\|$").matcher(text());
+        Matcher row = Pattern.compile("(?m)^\\| `([A-Za-z0-9_/-]+)` \\| (?:\\*\\*)?(自動|人が入れる)[^|]* \\| (`[^|]+`)[^|]* \\|$").matcher(chapter("## 5.", "## 6."));
         while (row.find()) {
-            documented.put(row.group(1), row.group(2));
-            String id = data.template().ofType("AWS::SecretsManager::Secret").stream()
-                    .filter(each -> String.valueOf(data.properties(each).get("Name")).equals("ses-prod-data/" + row.group(1))).findFirst().orElseThrow();
-            Object generate = data.properties(id).get("GenerateSecretString");
+            assertThat(documented.put(row.group(1), row.group(2))).as(row.group(1)).isNull();
+            assertThat(names).as(row.group(1)).containsKey(row.group(1));
+            Object generate = names.get(row.group(1));
             if (generate != null) {
                 assertThat(row.group(3)).as(row.group(1)).contains("`" + asMap(generate).get("GenerateStringKey") + "`");
             }
         }
         assertThat(documented).isEqualTo(expected);
-        assertThat(text()).contains("Secrets Manager（17 個と、DB の管理者の 1 個）").contains("自動の 13 個に値があり");
+        assertThat(text()).contains("Secrets Manager（既定で 17 個と、DB の管理者の 1 個）").contains("自動の 13 個に値があり");
     }
 
     @Test
@@ -78,12 +81,13 @@ class CloudFormationReadmeTest {
         while (number.find()) {
             expected.add(number.group(1));
         }
-        assertThat(documented).containsExactlyElementsOf(expected).hasSize(31);
-        assertThat(text()).contains("CloudWatch の警報（" + CfnTemplate.load("30-app").ofType("AWS::CloudWatch::Alarm").size() + " 個）");
+        assertThat(documented).containsExactlyElementsOf(expected).hasSize(32);
+        assertThat(text()).contains("CloudWatch の警報（" + CfnTemplate.load("30-app").ofType("AWS::CloudWatch::Alarm").size() + " 個。うち 1 個は保全の記録の DB を使う時だけ）");
         // 止めている間に鳴らさない警報の範囲
         CfnStack stopped = CfnFixtures.app(CfnFixtures.steady());
         Set<String> silent = new TreeSet<>();
-        stopped.template().ofType("AWS::CloudWatch::Alarm").stream().filter(id -> Boolean.FALSE.equals(stopped.properties(id).get("ActionsEnabled")))
+        stopped.template().ofType("AWS::CloudWatch::Alarm").stream().filter(stopped::created)
+                .filter(id -> Boolean.FALSE.equals(stopped.properties(id).get("ActionsEnabled")))
                 .forEach(id -> silent.add(String.valueOf(stopped.properties(id).get("AlarmDescription")).substring(4, 7)));
         assertThat(silent).containsExactly("A13", "A14", "A15", "A16", "A17", "A18");
     }
@@ -92,10 +96,10 @@ class CloudFormationReadmeTest {
     void 変えると作り直しになる物と残る物と作る順番を書いている() throws IOException {
         String text = text();
         for (String expected : List.of("Db", "FileSystem", "UploadsAccessPoint", "PrivacyTrustAccessPoint", "DataKey", "SecretsKey", "BackupVault",
-                "AppLogGroup", "GenerateSecretString", "VpcCidr")) {
+                "AppLogGroup", "GenerateSecretString", "VpcCidr", "IntegrationTrustAccessPoint", "JournalKey")) {
             assertThat(chapter("## 6.", "## 7.")).as(expected).contains("`" + expected + "`");
         }
-        assertThat(text).contains("stack-policy-10-data.json", "stack-policy-20-registry.json", "確認の mail", "削除保護", "--expect-host", "--expect-schema=ses_manager_db", "DbParameterGroupName", "X-Forwarded-Ssl");
+        assertThat(text).contains("stack-policy-10-data.json", "stack-policy-15-hold-journal.json", "stack-policy-20-registry.json", "確認の mail", "削除保護", "--expect-host", "--expect-schema=ses_manager_db", "DbParameterGroupName", "X-Forwarded-Ssl");
         int previous = -1;
         for (String heading : List.of("### 3.2 00-network", "### 3.3 10-data", "### 3.4 20-registry", "### 3.5 30-app", "### 3.6 DB を作る",
                 "### 3.7 初回の起動", "### 3.8 初回の準備を終える", "### 3.9 入口の確認", "## 4.", "## 5.", "## 6.", "## 7.", "## 8.", "## 9.",
@@ -165,9 +169,20 @@ class CloudFormationReadmeTest {
         return steps;
     }
 
-    /** 手順に書いた移行用の命令は、そのまま実行できる形（必須の引数が全てあり、知らない引数が無い）。 */
+    /** 手順に書いた移行用の image の命令は、そのまま実行できる形（必須の引数が全てあり、知らない引数が無い。照合 script と同じ決まり）。 */
     @Test
     void 移行用の命令は必須の引数を全て持つ() throws IOException {
+        Set<String> target = Set.of("expect-host", "expect-schema");
+        Set<String> journal = Set.of("app-db-host", "app-server-uuid");
+        Map<String, Set<String>> required = new LinkedHashMap<>();
+        required.put("migrate", union(target, Set.of("mode")));
+        required.put("verify", union(target, Set.of("mode")));
+        required.put("db accounts create", union(target, Set.of("migrator-user", "app-user", "client-cidr")));
+        required.put("db accounts check", union(target, Set.of("migrator-user", "app-user", "client-cidr")));
+        required.put("journal accounts create", union(union(target, journal), Set.of("migrator-user", "client-cidr")));
+        required.put("journal migrate", union(union(target, journal), Set.of("mode")));
+        required.put("uploads init", Set.of("uploads-root"));
+        required.put("net preflight", union(target, Set.of("oidc-issuer", "uploads-root")));
         List<String> commands = new ArrayList<>();
         Matcher command = Pattern.compile("\"command\":\\[([^\\]]+)]").matcher(text());
         while (command.find()) {
@@ -176,19 +191,40 @@ class CloudFormationReadmeTest {
             while (word.find()) {
                 words.add(word.group(1));
             }
+            List<String> name = words.stream().filter(each -> !each.startsWith("-")).toList();
+            assertThat(words.subList(0, name.size())).as("命令の語は引数の前").isEqualTo(name);
             Map<String, String> options = new LinkedHashMap<>();
-            words.subList(1, words.size()).forEach(option -> {
+            words.subList(name.size(), words.size()).forEach(option -> {
                 assertThat(option).matches("--[a-z-]+=.+");
                 assertThat(options.put(option.substring(2, option.indexOf('=')), option.substring(option.indexOf('=') + 1))).isNull();
             });
-            boolean upgrade = "upgrade".equals(options.get("mode"));
-            assertThat(options.keySet()).as(words.toString()).containsExactlyInAnyOrderElementsOf(upgrade && words.get(0).equals("migrate")
-                    ? Set.of("mode", "from-version", "expect-host", "expect-schema") : Set.of("mode", "expect-host", "expect-schema"));
-            assertThat(options).containsEntry("expect-schema", "ses_manager_db");
-            commands.add(words.get(0) + " " + options.get("mode"));
+            String joined = String.join(" ", name);
+            boolean upgrade = "upgrade".equals(options.get("mode")) && joined.equals("migrate");
+            assertThat(options.keySet()).as(words.toString()).containsExactlyInAnyOrderElementsOf(upgrade ? union(required.get(joined), Set.of("from-version"))
+                    : required.get(joined));
+            if (options.containsKey("expect-schema")) {
+                assertThat(options).containsEntry("expect-schema", joined.startsWith("journal") ? "privacy_journal" : "ses_manager_db");
+            }
+            if (options.containsKey("client-cidr")) {
+                assertThat(options).containsEntry("client-cidr", "<VPC の CIDR>");
+            }
+            if (options.containsKey("uploads-root")) {
+                assertThat(options).containsEntry("uploads-root", "/app/uploads");
+            }
+            commands.add(joined + (options.containsKey("mode") ? " " + options.get("mode") : ""));
         }
-        assertThat(commands).containsExactly("migrate fresh", "verify <fresh か upgrade>", "migrate upgrade");
+        assertThat(commands).containsExactly("net preflight", "db accounts create", "migrate fresh", "verify <fresh か upgrade>", "db accounts check",
+                "uploads init", "migrate upgrade", "journal accounts create", "journal migrate fresh");
         assertThat(text()).contains("aws ecs wait tasks-stopped", "aws ecs describe-tasks");
+        // client-cidr は VPC の CIDR 全体（security group は書けない）。準備と点検の task は、使い終えたら外す
+        assertThat(chapter("### 3.6", "### 3.7")).contains("**VPC の CIDR 全体**", "security group は書けず", "`false` に戻して更新し",
+                "`MigratorAdminTaskDefinitionArn` と `MigratorNetworkConfiguration`", "`MigratorOpsTaskDefinitionArn` と `OpsNetworkConfiguration`");
+    }
+
+    private static Set<String> union(Set<String> left, Set<String> right) {
+        Set<String> all = new TreeSet<>(left);
+        all.addAll(right);
+        return all;
     }
 
     /** DB の命令・終了 code・証拠・失敗した時の判断は DB の手順書だけに書き、ここからは章の番号で参照する（同じ事を 2 か所に書かない）。 */
@@ -217,7 +253,7 @@ class CloudFormationReadmeTest {
         assertThat(between(migrator, "### 3.3 ", "## 4. ")).contains("deploy や cluster の作業と重ねないでください");
         // 警報の表が書く、app の起動を止める文の始まり
         assertThat(between(text(), "## 8.", "## 9.")).contains("`[schema guard]` で始まる時は 3 通り", "「途中で終わっている」なら DB の手順書の 6 章",
-                "「artifactと一致しない」なら、log の案内のとおりに `migrate` を実行せず、まず `verify`（3.6 の 4）", "「確認できない」なら DB の状態・接続・権限");
+                "「artifactと一致しない」なら、log の案内のとおりに `migrate` を実行せず、まず `verify`（3.6 の 6）", "「確認できない」なら DB の状態・接続・権限");
         assertThat(Files.readString(Path.of("src", "main", "java", "com", "ses", "config", "ProductionSchemaVersionGuard.java"), StandardCharsets.UTF_8))
                 .contains("\"[schema guard] DBの更新が途中で終わっているため起動を中止します", "\"[schema guard] DBのschemaがartifactと一致しないため起動を中止します",
                         "\"[schema guard] flyway_schema_historyを確認できないため起動を中止します");
@@ -236,8 +272,9 @@ class CloudFormationReadmeTest {
     /** 復元の手順書ができるまで、DB を戻す作業と演習を手順として書かない。 */
     @Test
     void この版で行えない作業を書き復元の演習を実行できる形で残さない() throws IOException {
-        assertThat(text().substring(0, text().indexOf("## 目次"))).contains("この版ではまだ行えない作業", "DB の schema と利用者の作成", "file の置き場所の初期化",
-                "RDS の証明書の認証局", "DB を戻す作業と、その演習", "製品を新しい版にする作業");
+        assertThat(text().substring(0, text().indexOf("## 目次"))).contains("この版ではまだ行えない作業", "保全の記録の DB の、app が使う利用者の作成",
+                "「個人情報の保存期間と保全」は開けません", "backup の task", "`VERIFY_IDENTITY`", "DB を戻す作業と、その演習", "製品を新しい版にする作業")
+                .doesNotContain("DB の schema と利用者の作成", "file の置き場所の初期化", "RDS の証明書の認証局");
         assertThat(chapter("### 7.1", "### 7.2")).contains("既に `0` の時（3.7 など）は、2 から始めます", "template の値が `1` のままなので、\n1 から始めます");
         assertThat(chapter("### 7.4", "### 7.5")).contains("**この版では行いません**").contains("失敗した時に DB を戻す手順が、まだありません");
         assertThat(chapter("## 9.", "## 10.")).contains("この版では、DB を戻す作業も、その演習も行いません").contains("最大で 2 時間ほど");
@@ -260,7 +297,7 @@ class CloudFormationReadmeTest {
         assertThat(chapter("## 2.", "## 3.")).contains("iam:PassRole", "logs:CreateLogDelivery", "logs:PutResourcePolicy", "flow log", "CloudTrail", "vault lock",
                 "`ssm:PutParameter`", "`ssm:GetParameters`", "`ssm:DeleteParameter`", "`ssm:AddTagsToResource`");
         assertThat(chapter("### 7.5", "## 8.")).contains("get-stack-policy", "set-stack-policy", "file://stack-policy-10-data.json",
-                "file://stack-policy-20-registry.json", "作る時に貼り忘れたら", "template と一緒に policy も入れ替えます", "製品の提供元の指示がある時だけ",
+                "file://stack-policy-20-registry.json", "file://stack-policy-15-hold-journal.json", "作る時に貼り忘れたら", "template と一緒に policy も入れ替えます", "製品の提供元の指示がある時だけ",
                 "--stack-policy-during-update-body");
         // 守れていない事を、守れていると書かない
         assertThat(text()).doesNotContain("管理者の権限を持っていても");
@@ -274,8 +311,18 @@ class CloudFormationReadmeTest {
     void 元の値と誤った値を消さず起動し直していたら連絡する手順を書く() throws IOException {
         CfnStack data = CfnFixtures.data(Map.of());
         Set<String> generated = new TreeSet<>();
-        data.template().ofType("AWS::SecretsManager::Secret").stream().map(data::properties).filter(each -> each.containsKey("GenerateSecretString"))
-                .forEach(each -> generated.add(String.valueOf(each.get("Name")).replace("ses-prod-data/", "")));
+        Set<String> optional = new TreeSet<>();
+        data.template().ofType("AWS::SecretsManager::Secret").stream().filter(id -> data.properties(id).containsKey("GenerateSecretString"))
+                .forEach(id -> (data.created(id) ? generated : optional).add(String.valueOf(data.properties(id).get("Name")).replace("ses-prod-data/", "")));
+        // 使う時だけ作る値と、保全の記録の DB の値にも、作った時に同じ label を付ける（7.6）
+        Matcher later = Pattern.compile("(?s)for s in (.+?); do").matcher(chapter("### 7.6", "### 7.7"));
+        assertThat(later.find()).isTrue();
+        assertThat(new TreeSet<>(List.of(later.group(1).replace("\\", " ").trim().split("\\s+")))).isEqualTo(optional).hasSize(4);
+        assertThat(later.find()).isTrue();
+        CfnStack journal = CfnFixtures.journal(Map.of());
+        assertThat(new TreeSet<>(List.of(later.group(1).replace("\\", " ").trim().split("\\s+")))).isEqualTo(new TreeSet<>(journal.template()
+                .ofType("AWS::SecretsManager::Secret").stream().map(id -> String.valueOf(journal.properties(id).get("Name")).replace("ses-prod-journal/", "")).toList()));
+        assertThat(chapter("### 7.6", "### 7.7")).contains("--version-stage SES_ORIGINAL --move-to-version-id");
         String creation = chapter("### 3.3 10-data", "### 3.4 20-registry");
         Matcher loop = Pattern.compile("(?s)for s in (.+?); do").matcher(creation);
         assertThat(loop.find()).isTrue();
@@ -319,12 +366,55 @@ class CloudFormationReadmeTest {
         for (String output : List.of("AlbSubnetCidrs", "NatPublicIps", "DbHost", "DbMasterSecretArn", "AlbDnsName", "JobSecurityGroupId",
                 "ClusterName", "MigratorTaskDefinitionArn", "MigratorNetworkConfiguration", "MigratorLogGroupName", "WafLogGroupName",
                 "ServiceName", "MigratorExecutionRoleArn",
-                "DbParameterGroupName", "DbSubnetGroupName", "DbSecurityGroupId", "AppLogGroupName")) {
+                "DbParameterGroupName", "DbSubnetGroupName", "DbSecurityGroupId", "AppLogGroupName", "MigratorAdminTaskDefinitionArn",
+                "MigratorOpsTaskDefinitionArn", "OpsNetworkConfiguration", "JournalAdminTaskDefinitionArn", "JournalMigratorTaskDefinitionArn",
+                "JournalNetworkConfiguration", "IntegrationTrustWriterAccessPointId")) {
             assertThat(text()).contains(output);
             assertThat(outputs).contains(output);
         }
         assertThat(String.valueOf(asMap(CfnFixtures.app(CfnFixtures.steady()).outputs().get("MigratorNetworkConfiguration")).get("Value")))
                 .matches("awsvpcConfiguration=\\{subnets=\\[subnet-[0-9a-f]+,subnet-[0-9a-f]+],securityGroups=\\[sg-[0-9a-f]+],assignPublicIp=DISABLED}");
+    }
+
+    /** 追加の機能の表: 開く前に有効にする parameter が template にあり、使わない時は何も作らないと書く。費用の増える物に印を付ける。 */
+    @Test
+    void 追加の機能は開く前に有効にするparameterと費用を表に書き使わない時は何も作らない() throws IOException {
+        String section = chapter("### 7.6", "### 7.7");
+        assertThat(section).contains("**使わない機能の parameter は既定のままにしてください。秘密の値・role・security group・入口の規則・DB のどれも\n作られず、費用も増えません。**");
+        Map<String, String> rows = new LinkedHashMap<>();
+        Matcher row = Pattern.compile("(?m)^\\| ([^|`]+) \\| ([^|]+) \\| [^|]+ \\| ([^|]+) \\|$").matcher(section);
+        while (row.find()) {
+            if (!row.group(1).startsWith("機能") && !row.group(1).startsWith("---")) {
+                rows.put(row.group(1).trim(), row.group(2) + " / " + row.group(3));
+            }
+        }
+        // 機能の名前は、画面「機能の開放」の名前と同じ
+        java.util.Properties messages = new java.util.Properties();
+        try (var reader = Files.newBufferedReader(Path.of("src", "main", "resources", "messages.properties"), StandardCharsets.UTF_8)) {
+            messages.load(reader);
+        }
+        assertThat(rows.keySet()).containsExactly(messages.getProperty("featureEnablement.unitName.NF06"),
+                messages.getProperty("featureEnablement.unitName.NF05_INBOUND"), messages.getProperty("featureEnablement.unitName.NF05_OUTBOUND"),
+                messages.getProperty("featureEnablement.unitName.NF07_RETENTION"));
+        Set<String> parameters = new TreeSet<>();
+        for (String stack : List.of("10-data", "30-app")) {
+            parameters.addAll(CfnTemplate.load(stack).section("Parameters").keySet());
+        }
+        rows.forEach((feature, cells) -> {
+            Matcher name = Pattern.compile("`([A-Za-z0-9]+)`").matcher(cells);
+            while (name.find()) {
+                assertThat(parameters).as(feature).contains(name.group(1));
+            }
+            assertThat(cells).as(feature).contains("増える");
+        });
+        assertThat(rows.get(messages.getProperty("featureEnablement.unitName.NF07_RETENTION"))).contains("15-hold-journal").contains("**大きく増える**");
+        assertThat(section).contains("他の 9 つ").contains(messages.getProperty("featureEnablement.unitName.NF07_DSAR"));
+        // 受信だけでも 10-data は送信と共用の 4 個を作る。受信なら ALB の subnet は /24〜/27。password を替える権限。stack の名前の決まり
+        assertThat(rows.get(messages.getProperty("featureEnablement.unitName.NF05_INBOUND"))).contains("秘密の値 4 個");
+        assertThat(chapter("## 2.", "## 3.")).contains("**/24〜/27**", "`secretsmanager:GetRandomPassword`", "`secretsmanager:PutSecretValue`");
+        assertThat(section).contains("/24〜/27", "**stack の名前は、4 文字以上で、`aws`・`ssm` で始めません**");
+        assertThat(chapter("## 13.", "| B31 |")).isNotEmpty();
+        assertThat(chapter("### 3.6", "### 3.7")).contains("app と同じ subnet・security group");
     }
 
     private static String section(String stack) throws IOException {

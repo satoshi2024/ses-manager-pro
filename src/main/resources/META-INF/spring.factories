@@ -1,5 +1,7 @@
 # 機能の開放（feature-enablement-console design §9.1）: NF05 の起動の前の読取り。context の refresh の前に DB を読み、NF05 の property を決める
 # 納品する JAR を prod だけの profile でしか起動させない（ENT-AWS-P01）: ReleaseArtifactProfileGuard。順序は各 class の Ordered で決まる
+# prod では DB への通信の暗号化と証明書の検証が無ければ、DB へ接続する前に止める（ENT-AWS-P34）: ProductionDatabaseConnectionGuard
 org.springframework.boot.env.EnvironmentPostProcessor=\
   com.ses.config.ReleaseArtifactProfileGuard,\
+  com.ses.config.ProductionDatabaseConnectionGuard,\
   com.ses.featureenablement.nf05.IntegrationHubEnablementBootResolver

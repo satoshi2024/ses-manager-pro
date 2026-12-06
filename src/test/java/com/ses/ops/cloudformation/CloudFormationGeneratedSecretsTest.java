@@ -1,26 +1,21 @@
 package com.ses.ops.cloudformation;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.ses.config.ProductionSecurityConfigurationValidator;
+import com.ses.importcenter.metadata.ImportSourceRowReference;
+import com.ses.service.integrationhub.crypto.EnvironmentIntegrationHubKeyring;
 import com.ses.service.certification.CertificationNumberKeyProviderImpl;
 import com.ses.service.compliance.ComplianceGateCredentialKeyProviderImpl;
 import com.ses.service.compliance.ComplianceReviewerFingerprintKeyProviderImpl;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.env.StandardEnvironment;
-import org.springframework.core.env.SystemEnvironmentPropertySource;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.Set;
 import java.util.TreeMap;
 
 import static com.ses.ops.cloudformation.CfnTemplate.asMap;
@@ -72,12 +67,22 @@ class CloudFormationGeneratedSecretsTest {
             fingerprint.afterPropertiesSet();
             assertThat(fingerprint.getCurrentKeyVersion("default")).isEqualTo("v1");
             assertThat(fingerprint.getKey("default", "v1")).hasSize(32);
+
+            // 使う時だけの鍵: データの一括取込の行の参照（32 byte 以上）と、外部システムの鍵・pepper（32 byte。互いに別の値）・公開の ID の鍵
+            assertThat(new ImportSourceRowReference(environment).state()).isEqualTo(ImportSourceRowReference.KeyState.AVAILABLE);
+            EnvironmentIntegrationHubKeyring keyring = new EnvironmentIntegrationHubKeyring(environment);
+            assertThat(keyring.currentKeyVersion()).isEqualTo("v1");
+            assertThat(keyring.key("v1")).hasSize(32);
+            assertThat(keyring.credentialHashPepper()).hasSize(32).isNotEqualTo(keyring.key("v1"));
+            assertThat(environment.getProperty("integration.hub.public-api.public-id-key")).hasSizeGreaterThanOrEqualTo(32);
         }
         assertThat(new TreeMap<>(lengths())).isEqualTo(new TreeMap<>(Map.ofEntries(
                 Map.entry("BATCH_TOKEN_SECRET", 64), Map.entry("SESSION_HASH_KEY", 64), Map.entry("MFA_ENCRYPTION_KEY", 64),
                 Map.entry("PWA_CONTEXT_SECRET", 64), Map.entry("BP_BANK_ACCOUNT_ENCRYPTION_KEY", 64), Map.entry("FREEE_TOKEN_ENCRYPTION_KEY", 64),
                 Map.entry("METRICS_SCRAPER_PASSWORD", 48), Map.entry("CERTIFICATION_NUMBER_CRYPTO_KEYS_V1", 43),
-                Map.entry("COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1", 43), Map.entry("COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1", 43))));
+                Map.entry("COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1", 43), Map.entry("COMPLIANCE_GATE_FINGERPRINT_KEYS_DEFAULT_KEYS_V1", 43),
+                Map.entry("IMPORT_ROW_REFERENCE_HMAC_KEY", 64), Map.entry("INTEGRATION_HUB_PUBLIC_ID_KEY", 64),
+                Map.entry("INTEGRATION_HUB_CRYPTO_KEYS_V1", 43), Map.entry("INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER", 43))));
     }
 
     /** 自動で作る secret の名前は、stack の名前と環境変数の名前だけから決まり、重ならない。 */
@@ -121,35 +126,9 @@ class CloudFormationGeneratedSecretsTest {
         return ids;
     }
 
-    /** task definition の環境変数と、参照する secret の値を持つ、prod の Environment。 */
+    /** 追加の機能を全て使う時の task definition の環境変数と、参照する secret の値を持つ、prod の Environment。 */
     private static StandardEnvironment environment(Map<String, String> generated) {
-        JsonNode container = EcsTaskDefinitionJson.render(CfnFixtures.app(CfnFixtures.steady()).properties("AppTaskDefinition"))
-                .path("containerDefinitions").get(0);
-        Map<String, Object> variables = new LinkedHashMap<>();
-        container.path("environment").forEach(entry -> variables.put(entry.path("name").asText(), entry.path("value").asText()));
-        container.path("secrets").forEach(entry -> {
-            String value = generated.get(entry.path("name").asText());
-            if (value != null) {
-                variables.put(entry.path("name").asText(), value);
-            }
-        });
-        StandardEnvironment environment = new StandardEnvironment();
-        environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
-        environment.getPropertySources().replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
-                new SystemEnvironmentPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, variables));
-        environment.setActiveProfiles("prod");
-        // 環境変数の短い名前を property に結び付ける yml（application.yml は prod の時も読まれ、application-prod.yml が優先する）
-        for (String yml : List.of("application-prod.yml", "application.yml")) {
-            try {
-                new YamlPropertySourceLoader().load(yml, new ClassPathResource(yml)).stream()
-                        .filter(source -> source.getProperty("spring.config.activate.on-profile") == null)
-                        .forEach(environment.getPropertySources()::addLast);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-        }
-        assertThat(Set.of(environment.getActiveProfiles())).containsExactly("prod");
-        return environment;
+        return CfnFixtures.appEnvironment(CfnFixtures.everything(CfnFixtures.steady()), generated);
     }
 
     private static List<String> secretProblems(String value) {

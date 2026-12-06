@@ -13,9 +13,14 @@ import java.util.List;
  * @param applied 成功した変更の件数（版のある変更と繰返しの変更）
  * @param latest  成功した最新の版（無ければ {@code null}）
  * @param mark    変更が終わっていない印（無ければ {@code null}）
+ * @param kind    DB の種類（戻す時の案内が違う）
  */
 record SchemaFacts(Objects objects, boolean historyTable, long applied, long failed, String latest, MigrationMark mark,
-                   boolean provenNoData) {
+                   boolean provenNoData, DatabaseKind kind) {
+
+    SchemaFacts(Objects objects, boolean historyTable, long applied, long failed, String latest, MigrationMark mark, boolean provenNoData) {
+        this(objects, historyTable, applied, failed, latest, mark, provenNoData, DatabaseKind.APPLICATION);
+    }
 
     /** schema の中の物の数。権限が無く見えない種類は {@code null}（0 とは書かない）。 */
     record Objects(long tables, long views, Long triggers, Long routines) {
@@ -47,14 +52,14 @@ record SchemaFacts(Objects objects, boolean historyTable, long applied, long fai
         Objects objects = Objects.read(connection, kind);
         String history = kind.historyTable();
         if (!DatabaseChecks.tableExists(connection, history)) {
-            return new SchemaFacts(objects, false, 0, 0, null, null, objects.total() == 0);
+            return new SchemaFacts(objects, false, 0, 0, null, null, objects.total() == 0, kind);
         }
         MigrationRun.History records = MigrationRun.History.read(connection, history);
         MigrationMark mark = MigrationMark.parse(MigrationMark.read(connection, history));
         SchemaFacts facts = new SchemaFacts(objects, true, records.versioned() + records.repeatable(), records.failed(), records.latest(),
-                mark, false);
+                mark, false, kind);
         return new SchemaFacts(objects, true, facts.applied, facts.failed, facts.latest, mark,
-                facts.onlyEmptyHistory() || noData(connection, kind));
+                facts.onlyEmptyHistory() || noData(connection, kind), kind);
     }
 
     /** 空の適用の記録の表だけがある（変更を1件も始めず、印も書いていない）。 */

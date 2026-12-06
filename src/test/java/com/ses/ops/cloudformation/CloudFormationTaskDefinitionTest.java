@@ -22,7 +22,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import static com.ses.ops.cloudformation.CfnFixtures.DATA_IMPORT;
+import static com.ses.ops.cloudformation.CfnFixtures.HOLD_JOURNAL;
+import static com.ses.ops.cloudformation.CfnFixtures.PARTNER_INBOUND;
+import static com.ses.ops.cloudformation.CfnFixtures.PARTNER_OUTBOUND;
 import static com.ses.ops.cloudformation.CfnFixtures.bootstrap;
+import static com.ses.ops.cloudformation.CfnFixtures.everything;
 import static com.ses.ops.cloudformation.CfnFixtures.digest;
 import static com.ses.ops.cloudformation.CfnFixtures.steady;
 import static com.ses.ops.cloudformation.CfnFixtures.with;
@@ -36,7 +41,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>展開した JSON は {@code target/cloudformation-rendered} に書き出す。既存の照合 script
  * （{@code validate-task-definition.ps1}・{@code validate-migrator-task-definition.ps1}）に通すのは
  * {@code scripts/release/validate-rendered-task-definitions.ps1}（CI の job {@code cloudformation-guard}。fast-test が書き出した
- * JSON を artifact で受け取る）で、この試験は script を動かさない。</p>
+ * JSON を artifact で受け取る）で、この試験は script を動かさない。移行用の image の task（業務の DB・DB の管理者・点検・保全の記録の DB）は、
+ * どれも移行用の照合 script に、目的（{@code -Purpose}）と、分けるべき role（app・移行用・DB の管理者）の ARN を付けて渡す。</p>
  */
 class CloudFormationTaskDefinitionTest {
 
@@ -49,6 +55,18 @@ class CloudFormationTaskDefinitionTest {
     /** 展開して照合 script に通す組。 */
     private record Scenario(String file, String kind, String phase, String scheduler, Map<String, String> parameters) {
     }
+
+    /** 種類ごとの task definition と、照合 script に渡す「分けるべき role」（移行用・DB の管理者）。app の role は全ての種類に渡す。 */
+    private record Kind(String resource, String migratorRole, String adminRole) {
+    }
+
+    private static final Map<String, Kind> KINDS = Map.of(
+            "app", new Kind("AppTaskDefinition", "", ""),
+            "migrator", new Kind("MigratorTaskDefinition", "", "AdminExecutionRole"),
+            "journal", new Kind("JournalMigratorTaskDefinition", "", "JournalAdminExecutionRole"),
+            "admin", new Kind("MigratorAdminTaskDefinition", "MigratorExecutionRole", ""),
+            "journal-admin", new Kind("JournalAdminTaskDefinition", "JournalMigratorExecutionRole", ""),
+            "ops", new Kind("MigratorOpsTaskDefinition", "MigratorExecutionRole", "AdminExecutionRole"));
 
     private static List<Scenario> scenarios() {
         String[] network = {"ClamavPrivateMirror", "mirror.example.com", "ClamavProxyServer", "http://proxy.example.com", "ClamavProxyPort",
@@ -68,8 +86,23 @@ class CloudFormationTaskDefinitionTest {
                 new Scenario("app-steady-optional.json", "app", "Steady", "Disabled", with(steady(), optional)),
                 new Scenario("app-steady-optional-network.json", "app", "Steady", "Enabled",
                         with(with(with(steady(), optional), network), "SchedulerEnabled", "true")),
+                // 追加の機能（1 つずつと、全部）
+                new Scenario("app-steady-data-import.json", "app", "Steady", "Disabled", with(steady(), DATA_IMPORT)),
+                new Scenario("app-steady-partner-inbound.json", "app", "Steady", "Disabled", with(steady(), PARTNER_INBOUND)),
+                new Scenario("app-steady-partner-outbound.json", "app", "Steady", "Disabled", with(steady(), PARTNER_OUTBOUND)),
+                new Scenario("app-steady-hold-journal.json", "app", "Steady", "Disabled", with(steady(), HOLD_JOURNAL)),
+                new Scenario("app-initial-everything.json", "app", "Initial", "Disabled", with(with(with(bootstrap(), DATA_IMPORT), PARTNER_OUTBOUND), HOLD_JOURNAL)),
+                new Scenario("app-steady-everything.json", "app", "Steady", "Enabled", with(with(everything(steady()), optional), "SchedulerEnabled", "true")),
                 new Scenario("migrator-first.json", "migrator", "", "", bootstrap()),
-                new Scenario("migrator-later.json", "migrator", "", "", with(steady(), "IncludeInitialAdminPassword", "false")));
+                new Scenario("migrator-later.json", "migrator", "", "", with(steady(), "IncludeInitialAdminPassword", "false")),
+                new Scenario("migrator-everything.json", "migrator", "", "", everything(steady())),
+                // DB の管理者・点検・保全の記録の DB の task（使う間だけ作る物）
+                new Scenario("migrator-admin.json", "admin", "", "", with(bootstrap(), "EnableDatabaseAdminTask", "true")),
+                new Scenario("migrator-admin-rotate-app.json", "admin", "", "", with(everything(steady()), "DatabaseAdminRotate", "app")),
+                new Scenario("migrator-admin-rotate-migrator.json", "admin", "", "", with(everything(steady()), "DatabaseAdminRotate", "migrator")),
+                new Scenario("migrator-ops.json", "ops", "", "", with(bootstrap(), "EnableOperationsTask", "true")),
+                new Scenario("journal-migrator.json", "journal", "", "", with(steady(), HOLD_JOURNAL)),
+                new Scenario("journal-admin.json", "journal-admin", "", "", everything(steady())));
     }
 
     @Test
@@ -86,17 +119,81 @@ class CloudFormationTaskDefinitionTest {
             CfnStack stack = CfnFixtures.app(scenario.parameters());
             assertThat(stack.parameterProblems()).as(scenario.file()).isEmpty();
             assertThat(stack.ruleViolations()).as(scenario.file()).isEmpty();
-            String resource = scenario.kind().equals("app") ? "AppTaskDefinition" : "MigratorTaskDefinition";
-            write(scenario.file(), taskDefinition(stack, resource));
+            Kind kind = KINDS.get(scenario.kind());
+            write(scenario.file(), taskDefinition(stack, kind.resource()));
             ObjectNode entry = index.addObject();
             entry.put("file", scenario.file());
             entry.put("kind", scenario.kind());
             entry.put("phase", scenario.phase());
             entry.put("scheduler", scenario.scheduler());
-            entry.put("appExecutionRoleArn", String.valueOf(stack.resolve(Map.of("Fn::GetAtt", List.of("AppExecutionRole", "Arn")))));
+            entry.put("appExecutionRoleArn", roleArn(scenario.parameters(), "AppExecutionRole"));
+            entry.put("migratorExecutionRoleArn", roleArn(scenario.parameters(), kind.migratorRole()));
+            entry.put("adminExecutionRoleArn", roleArn(scenario.parameters(), kind.adminRole()));
         }
         write("index.json", index);
         assertThat(OUTPUT.resolve("index.json")).exists();
+    }
+
+    /**
+     * 照合 script に渡す role の ARN。DB の管理者の task を作っていない組では、作った時の role（同じ stack の同じ論理 ID）を渡す（その role と
+     * 同じでないことを確かめるため）。
+     */
+    private static String roleArn(Map<String, String> parameters, String role) {
+        if (role.isEmpty()) {
+            return "";
+        }
+        CfnStack stack = CfnFixtures.app(with(parameters, "EnableDatabaseAdminTask", "true"));
+        return String.valueOf(stack.resolve(Map.of("Fn::GetAtt", List.of(role, "Arn"))));
+    }
+
+    /** 種類ごとに、移行用の image の雛形（infra/ecs）と同じ形になる（置き換えるべき場所と、使う時だけの値の他）。 */
+    @Test
+    void DBの管理者と点検のtask_definitionは移行用のimageの雛形と1対1で一致する() throws IOException {
+        for (String[] pair : new String[][]{{"MigratorAdminTaskDefinition", "task-definition.migrator-admin.json"},
+                {"MigratorOpsTaskDefinition", "task-definition.migrator-ops.json"}}) {
+            ObjectNode template = read(Path.of("infra", "ecs", pair[1])).deepCopy();
+            template.remove(List.of("_usage", "_commandExamples"));
+            JsonNode rendered = taskDefinition(CfnFixtures.app(everything(steady())), pair[0]);
+            assertThat(normalized(rendered, template)).as(pair[0]).isEqualTo(normalized(template, template));
+        }
+        // 保全の記録の DB の task は、業務の DB の雛形を写し、接続先と secret を替え、初期管理者・app の password を外した物
+        JsonNode journal = taskDefinition(CfnFixtures.app(everything(steady())), "JournalMigratorTaskDefinition");
+        assertThat(secrets(journal).keySet()).containsExactly("FLYWAY_USER", "FLYWAY_PASSWORD");
+        assertThat(environment(journal, "FLYWAY_URL")).isEqualTo("jdbc:mysql://ses-prod-journal-db.abcdefghijkl.ap-northeast-1.rds.amazonaws.com:3306/"
+                + "privacy_journal?" + TRUST + "&serverTimezone=Asia/Tokyo");
+        JsonNode journalAdmin = taskDefinition(CfnFixtures.app(everything(steady())), "JournalAdminTaskDefinition");
+        assertThat(secrets(journalAdmin).keySet()).containsExactly("DB_MASTER_USERNAME", "DB_MASTER_PASSWORD", "MIGRATOR_DB_PASSWORD");
+        assertThat(environment(journalAdmin, "FLYWAY_URL")).isEqualTo(environment(journal, "FLYWAY_URL"));
+    }
+
+    /** DB の証明書の確かめ方（RDS の認証局の一覧）。JVM の既定の一覧には無いため、どの接続にも要る。 */
+    private static final String TRUST = "sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/app/rds-ca/rds-ca.p12&trustCertificateKeyStoreType=PKCS12"
+            + "&trustCertificateKeyStorePassword=changeit";
+
+    /** 全ての DB の接続（app・移行用・DB の管理者・点検・保全の記録の DB）が、host 1 つで、証明書の検証と RDS の認証局の一覧を持つ。 */
+    @Test
+    void 全てのDBの接続は証明書を検証しRDSの認証局の一覧を使う() throws IOException {
+        CfnStack stack = CfnFixtures.app(everything(steady()));
+        Map<String, String> urls = new LinkedHashMap<>();
+        urls.put("DB_URL", read(String.valueOf(CfnFixtures.dataFor(everything(steady())).properties("AppDatabaseUrlSecret").get("SecretString"))).path("url").asText());
+        urls.put("PRIVACY_JOURNAL_DATASOURCE_URL", environment(taskDefinition(stack, "AppTaskDefinition"), "PRIVACY_JOURNAL_DATASOURCE_URL"));
+        for (Kind kind : KINDS.values()) {
+            if (!kind.resource().equals("AppTaskDefinition")) {
+                urls.put(kind.resource(), environment(taskDefinition(stack, kind.resource()), "FLYWAY_URL"));
+            }
+        }
+        assertThat(urls).hasSize(7);
+        urls.forEach((name, url) -> {
+            assertThat(url).as(name).startsWith("jdbc:mysql://").contains("?" + TRUST);
+            assertThat(ConnectorJUrl.inspect(url, new Properties())).as(name).isEqualTo(ConnectorJUrl.SINGLE_HOST);
+            ConnectorJUrl.Effective effective = ConnectorJUrl.effectiveProperties(url, new Properties());
+            assertThat(effective.properties()).as(name).containsEntry("sslMode", "VERIFY_IDENTITY")
+                    .containsEntry("trustCertificateKeyStoreUrl", "file:/app/rds-ca/rds-ca.p12").containsEntry("trustCertificateKeyStoreType", "PKCS12");
+        });
+        // 雛形（infra/ecs）の 3 つの移行用の task definition とも同じ
+        for (String file : List.of("task-definition.migrator.json", "task-definition.migrator-admin.json", "task-definition.migrator-ops.json")) {
+            assertThat(environment(read(Path.of("infra", "ecs", file)), "FLYWAY_URL")).as(file).contains("?" + TRUST);
+        }
     }
 
     /** 初回の準備の間の既定の parameter では、雛形そのものになる（置き換えるべき場所だけが違う）。 */
@@ -129,8 +226,8 @@ class CloudFormationTaskDefinitionTest {
                     + "[A-Za-z0-9_/-]+-[A-Za-z0-9]{6}:" + Pattern.quote(key) + "::");
         });
         // secret の JSON の中に、参照した key がある（自動で作る値の key か、利用者名などの固定の値）
-        CfnStack data = CfnFixtures.data(Map.of());
         Map<String, Set<String>> keys = new LinkedHashMap<>();
+        for (CfnStack data : List.of(CfnFixtures.data(Map.of()), CfnFixtures.journal(Map.of())))
         for (String id : data.template().ofType("AWS::SecretsManager::Secret")) {
             Map<String, Object> properties = data.properties(id);
             Set<String> names = new LinkedHashSet<>();
@@ -149,15 +246,21 @@ class CloudFormationTaskDefinitionTest {
             }
             keys.put(String.valueOf(properties.get("Name")), names);
         }
+        // DB の管理者（master）の secret は RDS が作り、username と password を持つ
+        for (CfnStack data : List.of(CfnFixtures.data(Map.of()), CfnFixtures.journal(Map.of()))) {
+            String master = String.valueOf(data.resolve(Map.of("Fn::GetAtt", List.of("Db", "MasterUserSecret.SecretArn")))).split(":")[6];
+            keys.put(master.replaceAll("-[A-Za-z0-9]{6}$", ""), Set.of("username", "password"));
+        }
         for (Scenario scenario : scenarios()) {
-            String resource = scenario.kind().equals("app") ? "AppTaskDefinition" : "MigratorTaskDefinition";
+            String resource = KINDS.get(scenario.kind()).resource();
             secrets(taskDefinition(CfnFixtures.app(scenario.parameters()), resource)).forEach((name, reference) -> {
                 String[] parts = reference.split(":");
                 String secret = parts[6].replaceAll("-[A-Za-z0-9]{6}$", "");
                 assertThat(keys).as(name).containsKey(secret);
                 assertThat(keys.get(secret)).as("%s の %s", secret, name).contains(parts[7]);
-                // 版の label・ID を指さない（いつも今の値）。9 つの組の全て、移行用も
-                assertThat(reference).as("%s: %s", scenario.file(), name).endsWith(":" + parts[7] + "::");
+                // 版の ID を指さない。版の label も指さない（いつも今の値）。例外は、DB の管理者の task で替える password の新しい版だけ
+                assertThat(reference).as("%s: %s", scenario.file(), name).endsWith(scenario.kind().equals("admin") && scenario.file().contains("rotate")
+                        && name.equals(scenario.file().contains("rotate-app") ? "APP_DB_PASSWORD" : "MIGRATOR_DB_PASSWORD") ? ":password:AWSPENDING:" : ":" + parts[7] + "::");
             });
         }
     }
@@ -193,6 +296,50 @@ class CloudFormationTaskDefinitionTest {
                         "RESUME_LEDGER_COPY_ALIGNMENT_ENABLED", "true"));
                 expectedSecrets.addAll(List.of("SMTP_USERNAME", "SMTP_PASSWORD", "FREEE_CLIENT_SECRET", "FREEE_TOKEN_ENCRYPTION_KEY"));
             }
+            // 追加の機能は、使う時だけ、決めた設定だけを足す
+            boolean inbound = "true".equals(given.get("EnablePartnerInbound"));
+            boolean outbound = "true".equals(given.get("EnablePartnerOutbound"));
+            boolean journal = given.containsKey("HoldJournalStackName");
+            if ("true".equals(given.get("EnableDataImport"))) {
+                expectedSecrets.add("IMPORT_ROW_REFERENCE_HMAC_KEY");
+            }
+            if (inbound || outbound) {
+                expected.put("INTEGRATION_HUB_CRYPTO_CURRENT_KEY_VERSION", "v1");
+                expectedSecrets.addAll(List.of("INTEGRATION_HUB_PUBLIC_ID_KEY", "INTEGRATION_HUB_CRYPTO_KEYS_V1", "INTEGRATION_HUB_CRYPTO_CREDENTIAL_HASH_PEPPER"));
+            }
+            if (inbound) {
+                expected.putAll(Map.of("INTEGRATION_HUB_PUBLICAPI_APPROVAL_ALLOWEDCLIENTCIDRS", "203.0.113.64/28,198.51.100.32/28",
+                        "INTEGRATION_HUB_SECURITY_TRUSTEDPROXIES", given.get("AlbSubnetCidrs"),
+                        "INTEGRATION_HUB_PROVIDER_APPROVEDINBOUNDPROVIDERS", "partner-a,partner-b"));
+            }
+            if (outbound) {
+                expected.putAll(Map.of("INTEGRATION_HUB_PROVIDER_MODE", "HTTPS",
+                        "INTEGRATION_HUB_EXTERNALTRANSPORT_APPROVAL_ALLOWEDDESTINATIONS", "api.partner.example.com:443,hook.example.com:443",
+                        "INTEGRATION_HUB_TRUSTSTORE_PATH", "/app/integration-trust/partners.p12"));
+                expectedSecrets.add("INTEGRATION_HUB_TRUSTSTORE_PASSWORD");
+            }
+            if (journal) {
+                expected.putAll(Map.of("PRIVACY_JOURNAL_DATASOURCE_URL", "jdbc:mysql://ses-prod-journal-db.abcdefghijkl.ap-northeast-1.rds.amazonaws.com:3306/"
+                        + "privacy_journal?" + TRUST, "PRIVACY_JOURNAL_JOURNALID", "ses-prod-journal"));
+                expectedSecrets.addAll(List.of("PRIVACY_JOURNAL_DATASOURCE_USERNAME", "PRIVACY_JOURNAL_DATASOURCE_PASSWORD"));
+            }
+            // 外部システムへの送信の時だけ、証明書の file の置き場所を読むだけで mount する（app と別の access point）
+            JsonNode trust = null;
+            for (JsonNode volume : rendered.path("volumes")) {
+                if (volume.path("name").asText().equals("integration-trust")) {
+                    trust = volume;
+                }
+            }
+            assertThat(trust != null).as(scenario.file()).isEqualTo(outbound);
+            if (outbound) {
+                assertThat(trust.path("efsVolumeConfiguration").path("transitEncryption").asText()).isEqualTo("ENABLED");
+                assertThat(trust.path("efsVolumeConfiguration").path("authorizationConfig").path("iam").asText()).isEqualTo("ENABLED");
+                assertThat(volume(rendered, "integration-trust").path("accessPointId").asText()).startsWith("fsap-")
+                        .isNotEqualTo(volume(rendered, "uploads").path("accessPointId").asText())
+                        .isNotEqualTo(volume(rendered, "privacy-trust").path("accessPointId").asText());
+                assertThat(container(rendered, "ses-manager").path("mountPoints").toString())
+                        .contains("{\"sourceVolume\":\"integration-trust\",\"containerPath\":\"/app/integration-trust\",\"readOnly\":true}");
+            }
             assertThat(new TreeMap<>(environments(rendered))).as(scenario.file()).isEqualTo(new TreeMap<>(expected));
             assertThat(secrets(rendered).keySet()).as(scenario.file()).containsExactlyInAnyOrderElementsOf(expectedSecrets);
             Map<String, String> clamav = new TreeMap<>();
@@ -223,7 +370,7 @@ class CloudFormationTaskDefinitionTest {
                 .containsOnlyKeys("FLYWAY_USER", "FLYWAY_PASSWORD");
         assertThat(rendered.path("executionRoleArn")).isNotEqualTo(taskDefinition(CfnFixtures.app(bootstrap()), "AppTaskDefinition").path("executionRoleArn"));
         assertThat(environment(rendered, "FLYWAY_URL")).isEqualTo("jdbc:mysql://ses-prod-data-db.abcdefghijkl.ap-northeast-1.rds.amazonaws.com:3306/"
-                + "ses_manager_db?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Tokyo");
+                + "ses_manager_db?" + TRUST + "&serverTimezone=Asia/Tokyo");
     }
 
     /** runbook §1.0 の必須の設定（1〜26。freee を使う時は 30 まで。31 と 42 は明示する）が、どの段階でも task definition に現れる。 */
@@ -256,7 +403,7 @@ class CloudFormationTaskDefinitionTest {
         String url = read(String.valueOf(data.properties("AppDatabaseUrlSecret").get("SecretString"))).path("url").asText();
 
         assertThat(url).isEqualTo("jdbc:mysql://ses-prod-data-db.abcdefghijkl.ap-northeast-1.rds.amazonaws.com:3306/ses_manager_db"
-                + "?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Tokyo&sslMode=VERIFY_IDENTITY");
+                + "?" + TRUST + "&useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Tokyo");
         for (String each : List.of(url, environment(taskDefinition(CfnFixtures.app(bootstrap()), "MigratorTaskDefinition"), "FLYWAY_URL"))) {
             assertThat(ConnectorJUrl.inspect(each, new Properties())).isEqualTo(ConnectorJUrl.SINGLE_HOST);
             ConnectorJUrl.Effective effective = ConnectorJUrl.effectiveProperties(each, new Properties());
@@ -311,10 +458,25 @@ class CloudFormationTaskDefinitionTest {
         return copy;
     }
 
+    /** 設定（環境変数・secret・大きさ）と、外部システムの証明書の file の置き場所（使う時だけ）を除いた物。 */
     private static JsonNode withoutSettings(JsonNode definition) {
         ObjectNode copy = definition.deepCopy();
         copy.remove(List.of("cpu", "memory"));
-        copy.path("containerDefinitions").forEach(container -> ((ObjectNode) container).remove(List.of("environment", "secrets", "cpu", "memory")));
+        copy.path("containerDefinitions").forEach(container -> {
+            ((ObjectNode) container).remove(List.of("environment", "secrets", "cpu", "memory"));
+            ArrayNode mounts = (ArrayNode) container.path("mountPoints");
+            for (int i = mounts.size() - 1; i >= 0; i--) {
+                if (mounts.get(i).path("sourceVolume").asText().equals("integration-trust")) {
+                    mounts.remove(i);
+                }
+            }
+        });
+        ArrayNode volumes = (ArrayNode) copy.path("volumes");
+        for (int i = volumes.size() - 1; i >= 0; i--) {
+            if (volumes.get(i).path("name").asText().equals("integration-trust")) {
+                volumes.remove(i);
+            }
+        }
         return copy;
     }
 

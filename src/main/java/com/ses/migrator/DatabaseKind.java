@@ -8,22 +8,34 @@ import java.util.Set;
 enum DatabaseKind {
 
     /** 業務の DB。 */
-    APPLICATION(FlywayJob.APPLICATION, DatabasePrivileges.MIGRATOR, ProductionBackupDdlFreezeFlywayCallback.LOCK_NAME, true, "event"),
+    APPLICATION(FlywayJob.APPLICATION, DatabasePrivileges.MIGRATOR, ProductionBackupDdlFreezeFlywayCallback.LOCK_NAME, true, "event",
+            "utf8mb4_unicode_ci"),
     /** 保全の記録の DB（Journal）。決めた 9 権限には trigger・routine を見る権限が無い。 */
-    JOURNAL(FlywayJob.JOURNAL, DatabasePrivileges.JOURNAL_MIGRATOR, "ses_migrator_journal", false, "trigger・routine・event");
+    JOURNAL(FlywayJob.JOURNAL, DatabasePrivileges.JOURNAL_MIGRATOR, "ses_migrator_journal", false, "trigger・routine・event",
+            "utf8mb4_0900_bin");
+
+    /** どちらの schema も同じ文字集合。 */
+    static final String CHARACTER_SET = "utf8mb4";
 
     private final String resource;
     private final Set<String> privileges;
     private final String lockName;
     private final boolean seesTriggersAndRoutines;
     private final String unseen;
+    private final String collation;
 
-    DatabaseKind(String resource, Set<String> privileges, String lockName, boolean seesTriggersAndRoutines, String unseen) {
+    DatabaseKind(String resource, Set<String> privileges, String lockName, boolean seesTriggersAndRoutines, String unseen, String collation) {
         this.resource = resource;
         this.privileges = privileges;
         this.lockName = lockName;
         this.seesTriggersAndRoutines = seesTriggersAndRoutines;
         this.unseen = unseen;
+        this.collation = collation;
+    }
+
+    /** schema の照合順序。 */
+    String collation() {
+        return collation;
     }
 
     /** Flyway の設定 file（JAR の中）。 */

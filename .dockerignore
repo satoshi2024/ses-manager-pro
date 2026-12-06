@@ -1,7 +1,8 @@
-# app の image の context は許可する file だけ（ENT-AWS-P01）。Dockerfile が COPY するのは release の JAR だけなので、他は全て除く。
+# app の image の context は許可する file だけ（ENT-AWS-P01）。Dockerfile が COPY するのは release の JAR と RDS の証明書の束だけなので、他は全て除く。
 # source・文書・秘密を含み得る file を daemon へ送らない。後の行が優先する。
 *
 !target/ses-manager-pro-*-release.jar
+!infra/rds-ca/global-bundle.pem
 
 # 既定の package の JAR（名前に -release が無い）・repackage の前の JAR は入れない
 target/*.jar.original

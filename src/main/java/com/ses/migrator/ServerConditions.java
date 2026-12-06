@@ -110,8 +110,19 @@ final class ServerConditions {
         return kind == DatabaseKind.APPLICATION ? application(values) : journal(values);
     }
 
+    /** server だけの条件（schema をまだ作っていなくても確かめられる物）。 */
+    static List<Finding> server(DatabaseKind kind, Map<String, String> values) {
+        return kind == DatabaseKind.APPLICATION ? applicationServer(values) : journalServer(values);
+    }
+
     /** 業務の DB の条件。 */
     static List<Finding> application(Map<String, String> values) {
+        List<Finding> findings = new ArrayList<>(applicationServer(values));
+        findings.add(schemaCharset(values, DatabaseKind.APPLICATION));
+        return findings;
+    }
+
+    private static List<Finding> applicationServer(Map<String, String> values) {
         List<Finding> findings = new ArrayList<>(common(values));
         findings.add(new Finding("時刻が日本時間（UTC との差が9時間）",
                 String.valueOf(TOKYO_OFFSET_MINUTES).equals(values.get("offset_minutes")),
@@ -128,12 +139,17 @@ final class ServerConditions {
         findings.add(new Finding("行の待合いの行き詰まりを error log に出す", on(values.get("innodb_print_all_deadlocks")),
                 "innodb_print_all_deadlocks=" + values.get("innodb_print_all_deadlocks"),
                 GROUP + "innodb_print_all_deadlocks を 1 にしてください"));
-        findings.add(schemaCharset(values, "utf8mb4", "utf8mb4_unicode_ci"));
         return findings;
     }
 
     /** 保全の記録の DB（Journal）の条件。記録を失わない設定を求める（時刻帯は接続の側が決めるため問わない）。 */
     static List<Finding> journal(Map<String, String> values) {
+        List<Finding> findings = new ArrayList<>(journalServer(values));
+        findings.add(schemaCharset(values, DatabaseKind.JOURNAL));
+        return findings;
+    }
+
+    private static List<Finding> journalServer(Map<String, String> values) {
         List<Finding> findings = new ArrayList<>(common(values));
         findings.add(new Finding("変更の記録（binlog）を取る", on(values.get("log_bin")), "log_bin=" + values.get("log_bin"),
                 "RDS の自動 backup の保存期間を 1 日以上にしてください（binlog が有効になります）"));
@@ -147,7 +163,6 @@ final class ServerConditions {
         findings.add(new Finding("表の保存の方式の既定が InnoDB", "InnoDB".equals(values.get("default_storage_engine")),
                 "default_storage_engine=" + values.get("default_storage_engine"),
                 GROUP + "default_storage_engine を InnoDB にしてください"));
-        findings.add(schemaCharset(values, "utf8mb4", "utf8mb4_0900_bin"));
         return findings;
     }
 
@@ -203,7 +218,9 @@ final class ServerConditions {
         return findings;
     }
 
-    private static Finding schemaCharset(Map<String, String> values, String characterSet, String collation) {
+    static Finding schemaCharset(Map<String, String> values, DatabaseKind kind) {
+        String characterSet = DatabaseKind.CHARACTER_SET;
+        String collation = kind.collation();
         String actualSet = values.get("schema_character_set");
         String actualCollation = values.get("schema_collation");
         return new Finding("schema の文字集合と照合順序が " + characterSet + " / " + collation,

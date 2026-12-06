@@ -13,6 +13,7 @@
         "LogicalResourceId/FileSystem",
         "LogicalResourceId/UploadsAccessPoint",
         "LogicalResourceId/PrivacyTrustAccessPoint",
+        "LogicalResourceId/IntegrationTrustAccessPoint",
         "LogicalResourceId/BackupVault",
         "LogicalResourceId/AppLogGroup",
         "LogicalResourceId/MigratorLogGroup",
@@ -33,7 +34,12 @@
         "LogicalResourceId/InitialAdminSecret",
         "LogicalResourceId/OidcSecret",
         "LogicalResourceId/SmtpSecret",
-        "LogicalResourceId/FreeeSecret"
+        "LogicalResourceId/FreeeSecret",
+        "LogicalResourceId/IntegrationTruststoreSecret",
+        "LogicalResourceId/ImportRowReferenceKeySecret",
+        "LogicalResourceId/IntegrationPublicIdKeySecret",
+        "LogicalResourceId/IntegrationCryptoKeySecret",
+        "LogicalResourceId/IntegrationPepperSecret"
       ]
     },
     {
@@ -55,7 +61,11 @@
         "LogicalResourceId/FreeeTokenKeySecret",
         "LogicalResourceId/AppDatabaseSecret",
         "LogicalResourceId/MigratorDatabaseSecret",
-        "LogicalResourceId/InitialAdminSecret"
+        "LogicalResourceId/InitialAdminSecret",
+        "LogicalResourceId/ImportRowReferenceKeySecret",
+        "LogicalResourceId/IntegrationPublicIdKeySecret",
+        "LogicalResourceId/IntegrationCryptoKeySecret",
+        "LogicalResourceId/IntegrationPepperSecret"
       ]
     }
   ]

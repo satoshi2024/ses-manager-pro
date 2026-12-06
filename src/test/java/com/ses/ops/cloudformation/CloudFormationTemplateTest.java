@@ -234,8 +234,10 @@ class CloudFormationTemplateTest {
                 imported.add(String.valueOf(asMap(argument).get("Fn::Sub")));
             }
         });
-        assertThat(imported).allMatch(name -> name.startsWith("${DataStackName}-") || name.startsWith("${RegistryStackName}-"));
-        for (Map.Entry<String, String> source : Map.of("10-data", "${DataStackName}-", "20-registry", "${RegistryStackName}-").entrySet()) {
+        assertThat(imported).allMatch(name -> name.startsWith("${DataStackName}-") || name.startsWith("${RegistryStackName}-")
+                || name.startsWith("${HoldJournalStackName}-"));
+        for (Map.Entry<String, String> source : Map.of("10-data", "${DataStackName}-", "15-hold-journal", "${HoldJournalStackName}-",
+                "20-registry", "${RegistryStackName}-").entrySet()) {
             CfnTemplate template = CfnTemplate.load(source.getKey());
             Set<String> expected = new TreeSet<>(imported);
             expected.removeIf(name -> !name.startsWith(source.getValue()));

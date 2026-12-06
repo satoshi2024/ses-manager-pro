@@ -30,6 +30,10 @@ pwsh infra/ecs/offline/verify-offline-sim.ps1 -EgressNegativeSelfTestOnly
 pwsh infra/ecs/offline/verify-offline-sim.ps1
 ```
 
+## TLS
+
+prod の app は `sslMode=VERIFY_IDENTITY` の無い `DB_URL` を、DB へ接続する前に拒む。`verify-offline-sim.ps1` が使い捨ての CA・server の証明書・truststore を volume `offline_ses-offline-tls` に作り（CA の鍵はその場で消す）、compose の MySQL と app がそれを使う。`docker compose up` だけでは、この volume が無いので起動しない。
+
 ## MySQL image
 
 - 既定は本番と同じ MySQL 8.4 LTS の 8.4.13 を digest で固定した `mysql:8.4.13@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902`（Docker Hub の tag `8.4.13` は 2026-11-24 に別の build へ付け替えられた（`deploy-runbook.md` §1.1）ため、tag だけでは指定しない。`docker-compose.yml` と `verify-offline-sim.ps1` の補助imageの両方。test の既定値 `src/test/java/com/ses/test/MySqlTestImages.java` と揃える）。

@@ -23,8 +23,14 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --log-bin-trust-function-creators=1
+      # prod の app は証明書の検証の無い接続を拒む（本番の RDS と同じ）。証明書は verify-offline-sim.ps1 が作る使い捨て
+      - --ssl-ca=/tls/ca.pem
+      - --ssl-cert=/tls/server-cert.pem
+      - --ssl-key=/tls/server-key.pem
+      - --require-secure-transport=ON
     volumes:
       - ses-offline-mysql-data:/var/lib/mysql
+      - ses-offline-tls:/tls:ro
     networks:
       - ses-offline-internal
     healthcheck:
@@ -50,12 +56,13 @@ services:
     volumes:
       # Named volume (NOT tmpfs) — REV-ECS-P1-002. Chown to 10001 before first start.
       - ses-offline-uploads:/app/uploads
+      - ses-offline-tls:/tls:ro
     environment:
       SPRING_PROFILES_ACTIVE: prod
       SERVER_PORT: "8080"
       # Faster readiness DOWN when MySQL is stopped (Hikari validation).
       DB_CONNECTION_TIMEOUT: "3000"
-      DB_URL: jdbc:mysql://mysql:3306/ses_manager_db?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Tokyo
+      DB_URL: jdbc:mysql://mysql:3306/ses_manager_db?sslMode=VERIFY_IDENTITY&trustCertificateKeyStoreUrl=file:/tls/ca.p12&trustCertificateKeyStoreType=PKCS12&trustCertificateKeyStorePassword=changeit&useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Tokyo
       DB_USERNAME: ses
       DB_PASSWORD: sim-only-db-not-prod
       DB_POOL_SIZE: "10"
@@ -121,4 +128,8 @@ volumes:
   # Pre-created + chowned by verify-offline-sim.ps1 (uid 10001)
   ses-offline-uploads:
     name: offline_ses-offline-uploads
+    external: true
+  # Throwaway CA, server certificate and truststore, made by verify-offline-sim.ps1
+  ses-offline-tls:
+    name: offline_ses-offline-tls
     external: true

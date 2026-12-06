@@ -113,7 +113,7 @@ final class CfnNestedSchema {
             WafAction  Allow=WafEmpty Block=WafEmpty Count=WafEmpty
             WafEmpty
             WafVisibility  SampledRequestsEnabled CloudWatchMetricsEnabled MetricName
-            WafStatement  ByteMatchStatement=WafByteMatch SizeConstraintStatement=WafSizeConstraint RateBasedStatement=WafRateBased IPSetReferenceStatement=WafIpSetReference AndStatement=WafAnd NotStatement=WafNot
+            WafStatement  ByteMatchStatement=WafByteMatch SizeConstraintStatement=WafSizeConstraint RateBasedStatement=WafRateBased IPSetReferenceStatement=WafIpSetReference AndStatement=WafAnd OrStatement=WafOr NotStatement=WafNot
             WafByteMatch  FieldToMatch=WafFieldToMatch PositionalConstraint SearchString TextTransformations=WafTransformation
             WafSizeConstraint  FieldToMatch=WafFieldToMatch ComparisonOperator Size TextTransformations=WafTransformation
             WafFieldToMatch  UriPath=WafEmpty QueryString=WafEmpty SingleHeader=WafSingleHeader
@@ -122,6 +122,7 @@ final class CfnNestedSchema {
             WafRateBased  AggregateKeyType Limit
             WafIpSetReference  Arn
             WafAnd  Statements=WafStatement
+            WafOr  Statements=WafStatement
             WafNot  Statement=WafStatement
             """);
 
@@ -158,7 +159,7 @@ final class CfnNestedSchema {
             AWS::WAFv2::WebACL.Scope  REGIONAL
             AWS::WAFv2::IPSet.Scope  REGIONAL
             AWS::WAFv2::IPSet.IPAddressVersion  IPV4
-            WafByteMatch.PositionalConstraint  CONTAINS EXACTLY
+            WafByteMatch.PositionalConstraint  CONTAINS EXACTLY STARTS_WITH
             WafSizeConstraint.ComparisonOperator  GE
             WafTransformation.Type  NONE URL_DECODE NORMALIZE_PATH LOWERCASE
             WafRateBased.AggregateKeyType  IP

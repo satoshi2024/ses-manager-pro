@@ -55,11 +55,14 @@ function Expect([string]$name, [string]$path, [int]$exit, [string]$message) {
 
 $mismatch = 'FAIL index.json lists'
 $migrator = 'migrator-first.json'
+$admin = 'migrator-admin.json'
+$ops = 'migrator-ops.json'
 try {
-  $total = @(Read-Index $source).Count
-  if ($total -ne 9) {
-    $script:Mismatched.Add('nine definitions')
-    Write-Host "NG  index.json lists $total definitions, expected 9 (app 7, migrator 2)"
+  $kinds = @(Read-Index $source | ForEach-Object { [string]$_.kind })
+  $counts = (@('app', 'migrator', 'admin', 'ops', 'journal', 'journal-admin') | ForEach-Object { $kind = $_; "$kind=" + @($kinds | Where-Object { $_ -ceq $kind }).Count }) -join ','
+  if ($kinds.Count -ne 22 -or $counts -cne 'app=13,migrator=3,admin=3,ops=1,journal=1,journal-admin=1') {
+    $script:Mismatched.Add('twenty-two definitions')
+    Write-Host "NG  index.json lists $($kinds.Count) definitions ($counts), expected 22 (app=13,migrator=3,admin=3,ops=1,journal=1,journal-admin=1)"
   }
 
   $path = New-Copy
@@ -116,14 +119,63 @@ try {
   $definition = Get-Content (Join-Path $path $migrator) -Raw | ConvertFrom-Json
   $definition.containerDefinitions[0].command = @('verify')
   Write-Json (Join-Path $path $migrator) $definition
-  Expect 'a definition that the validator refuses' $path 1 'rendered task definitions: 0 passed, 1 failed'
+  Expect 'a definition that the validator refuses' $path 1 'FAIL command must be help'
 
   $path = New-Copy $migrator
   $definition = Get-Content (Join-Path $path $migrator) -Raw | ConvertFrom-Json
   $entries = @(Read-Index $path)
   $entries[0].appExecutionRoleArn = $definition.executionRoleArn
   Write-Json (Join-Path $path 'index.json') $entries
-  Expect 'the migrator with the execution role of the app' $path 1 'rendered task definitions: 0 passed, 1 failed'
+  Expect 'the migrator with the execution role of the app' $path 1 'FAIL executionRoleArn must not be the execution role of the app'
+
+  $path = New-Copy $migrator
+  $definition = Get-Content (Join-Path $path $migrator) -Raw | ConvertFrom-Json
+  $entries = @(Read-Index $path)
+  $entries[0].adminExecutionRoleArn = $definition.executionRoleArn
+  Write-Json (Join-Path $path 'index.json') $entries
+  Expect 'the migrator with the execution role of the Admin task' $path 1 'FAIL executionRoleArn must not be the execution role of the Admin task'
+
+  $path = New-Copy $migrator
+  $entries = @(Read-Index $path)
+  $entries[0].adminExecutionRoleArn = ''
+  Write-Json (Join-Path $path 'index.json') $entries
+  Expect 'the migrator without the role of the Admin task' $path 1 'FAIL -AdminExecutionRoleArn'
+
+  Expect 'one Admin definition and its entry' (New-Copy $admin) 0 'rendered task definitions: 1 passed, 0 failed'
+
+  $path = New-Copy $admin
+  $definition = Get-Content (Join-Path $path $admin) -Raw | ConvertFrom-Json
+  $entries = @(Read-Index $path)
+  $entries[0].migratorExecutionRoleArn = $definition.executionRoleArn
+  Write-Json (Join-Path $path 'index.json') $entries
+  Expect 'the Admin task with the execution role of the migrator' $path 1 'FAIL executionRoleArn must not be the execution role of the migrator'
+
+  $path = New-Copy $admin
+  $entries = @(Read-Index $path)
+  $entries[0].migratorExecutionRoleArn = ''
+  Write-Json (Join-Path $path 'index.json') $entries
+  Expect 'the Admin task without the role of the migrator' $path 1 'FAIL -MigratorExecutionRoleArn'
+
+  $path = New-Copy $admin
+  $entries = @(Read-Index $path)
+  $entries[0].kind = 'migrator'
+  $entries[0].adminExecutionRoleArn = 'arn:aws:iam::123456789012:role/other-admin'
+  Write-Json (Join-Path $path 'index.json') $entries
+  Expect 'the Admin task checked as the migrator' $path 1 'must not be given to this task'
+
+  Expect 'one Ops definition and its entry' (New-Copy $ops) 0 'rendered task definitions: 1 passed, 0 failed'
+
+  $path = New-Copy $ops
+  $definition = Get-Content (Join-Path $path $ops) -Raw | ConvertFrom-Json
+  $definition.containerDefinitions[0].secrets[1].valueFrom = $definition.containerDefinitions[0].secrets[1].valueFrom -replace ':secret:[^:]+:', ':secret:rds!db-0123abcd-Ab12Cd:'
+  Write-Json (Join-Path $path $ops) $definition
+  Expect 'the secret of the master in the Ops task' $path 1 'FAIL secret APP_DB_PASSWORD must not be the secret of the master'
+
+  $path = New-Copy $ops
+  $entries = @(Read-Index $path)
+  $entries[0].kind = 'Ops'
+  Write-Json (Join-Path $path 'index.json') $entries
+  Expect 'a kind in another case' $path 1 'unknown kind Ops'
 } finally {
   Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }

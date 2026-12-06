@@ -201,20 +201,8 @@ final class JournalCommands {
 
         static Access of(MigratorContext context) throws MigratorException {
             MigratorEnvironment environment = context.environment();
-            String uuid = context.arguments().required(APP_SERVER_UUID);
-            if (!UUID.matcher(uuid).matches()) {
-                throw new MigratorException(MigratorExit.USAGE, "--" + APP_SERVER_UUID
-                        + " は、業務の DB の migrate か verify の証拠に出る server.serverUuid の値です");
-            }
-            String applicationHost = JdbcTarget.hostName(context.arguments().required(APP_DB_HOST));
-            if (applicationHost == null) {
-                throw new MigratorException(MigratorExit.USAGE, "--" + APP_DB_HOST + " は業務の DB の host 名だけを書きます");
-            }
             JdbcTarget target = JdbcTarget.of(context);
-            if (applicationHost.equalsIgnoreCase(target.host())) {
-                throw new MigratorException(MigratorExit.TARGET_MISMATCH, "保全の記録の DB の host が、業務の DB の host と同じです。保全の記録は、業務の DB とは"
-                        + "別の DB instance に作ってください（DB には接続していません）");
-            }
+            String uuid = applicationServer(context, target);
             return new Access(target, environment.required(MigratorEnvironment.USER),
                     environment.requiredPassword(MigratorEnvironment.PASSWORD), uuid, context.evidence());
         }
@@ -226,9 +214,7 @@ final class JournalCommands {
         /** 対象・権限・server の条件（変更の前と事後で同じ）。 */
         DatabaseChecks check(Connection connection) throws MigratorException {
             DatabaseChecks checks = DatabaseChecks.open(connection, KIND, evidence);
-            evidence.check(DatabaseChecks.TARGET, "業務の DB とは別の DB instance", separate(checks.serverUuid()),
-                    separate(checks.serverUuid()) ? "server_uuid と host が異なる" : "server_uuid が業務の DB と同じ",
-                    "保全の記録は、業務の DB とは別の DB instance に作ってください");
+            separate(checks.serverUuid(), applicationUuid, evidence);
             try {
                 long application = MigratorConnections.count(connection, APPLICATION_TABLES_SQL);
                 evidence.check(DatabaseChecks.TARGET, "schema に業務の表が無い", application == 0, "業務の表 " + application + " 件",
@@ -239,10 +225,6 @@ final class JournalCommands {
             }
             checks.environment(target);
             return checks;
-        }
-
-        private boolean separate(String serverUuid) {
-            return serverUuid != null && !serverUuid.isBlank() && !serverUuid.equalsIgnoreCase(applicationUuid);
         }
 
         /** 失敗の後の、保全の記録の数（戻す前に、snapshot の後に増えていないことを確かめるため）。 */
@@ -299,6 +281,32 @@ final class JournalCommands {
             }
             log.info("事後の確認が全て合格しました（{} 項目）", evidence.passedChecks());
         }
+    }
+
+    /** 業務の DB の host と {@code server_uuid} の引数を読み、host が同じなら接続せずに拒む。{@code server_uuid} を返す。 */
+    static String applicationServer(MigratorContext context, JdbcTarget target) throws MigratorException {
+        String uuid = context.arguments().required(APP_SERVER_UUID);
+        if (!UUID.matcher(uuid).matches()) {
+            throw new MigratorException(MigratorExit.USAGE, "--" + APP_SERVER_UUID
+                    + " は、業務の DB の migrate か verify の証拠に出る server.serverUuid の値です");
+        }
+        String applicationHost = JdbcTarget.hostName(context.arguments().required(APP_DB_HOST));
+        if (applicationHost == null) {
+            throw new MigratorException(MigratorExit.USAGE, "--" + APP_DB_HOST + " は業務の DB の host 名だけを書きます");
+        }
+        if (applicationHost.equalsIgnoreCase(target.host())) {
+            throw new MigratorException(MigratorExit.TARGET_MISMATCH, "保全の記録の DB の host が、業務の DB の host と同じです。保全の記録は、業務の DB とは"
+                    + "別の DB instance に作ってください（DB には接続していません）");
+        }
+        return uuid;
+    }
+
+    /** 接続した server が、業務の DB の server と別か。 */
+    static void separate(String serverUuid, String applicationUuid, MigratorEvidence evidence) {
+        boolean separate = serverUuid != null && !serverUuid.isBlank() && !serverUuid.equalsIgnoreCase(applicationUuid);
+        evidence.check(DatabaseChecks.TARGET, "業務の DB とは別の DB instance", separate,
+                separate ? "server_uuid と host が異なる" : "server_uuid が業務の DB と同じ",
+                "保全の記録は、業務の DB とは別の DB instance に作ってください");
     }
 
     static List<MigratorCommand> all() {
