@@ -129,7 +129,7 @@ class FeatureEnablementNotificationDeliveryTest {
     }
 
     @Test
-    void commitの後の通知は新しいtransactionで書きoutboxの即時配信が動く() {
+    void commitの後の通知は新しいtransactionで書きoutboxに積み配信はjobに任せる() {
         FeatureEnablementActor opener = admin();
         FeatureEnablementActor other = admin();
 
@@ -146,7 +146,9 @@ class FeatureEnablementNotificationDeliveryTest {
         assertThat(jdbc.queryForObject("SELECT CONCAT(title, '|', message) FROM t_notification WHERE type = "
                 + "'FEATURE_ENABLEMENT' AND recipient_user_id = ?", String.class, other.userId()))
                 .contains("資格・学習・不足スキルの管理").doesNotContain("NF03").doesNotContain("{0}");
-        verify(outbox, atLeastOnce()).dispatchOne(anyLong());
+        // 配信は outbox の job（tenant の文脈を持つ）に任せる。通知を書いた thread では配信しない（ENT-AUTH-E4）
+        verify(outbox, atLeastOnce()).enqueue(org.mockito.ArgumentMatchers.any());
+        verify(outbox, org.mockito.Mockito.never()).dispatchOne(anyLong());
     }
 
     @Test
