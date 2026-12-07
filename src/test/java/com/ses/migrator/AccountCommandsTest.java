@@ -91,8 +91,37 @@ class AccountCommandsTest {
         assertThat(same.exit).isEqualTo(MigratorExit.TARGET_MISMATCH);
         assertThat(same.message).contains("業務の DB の host と同じ");
         assertUsage(run(command, environment, join(base, UUID, "--app-db-host=db.example", "--rotate-password=app")), "rotate-password は migrator");
-        assertUsage(run(command, with(environment, MigratorEnvironment.APP_PASSWORD, app), join(base, UUID, "--app-db-host=db.example")),
-                MigratorEnvironment.APP_PASSWORD);
+        // app 用の利用者（表の単位の権限だけ）は任意。CloudFormation の task は、その secret の username・password を、
+        // 表を作る前の create にも、check にも渡す
+        Map<String, String> secret = with(with(environment, MigratorEnvironment.APP_PASSWORD, app), MigratorEnvironment.APP_USER, "ses_journal_appender");
+        for (MigratorCommand journal : AccountCommands.all().subList(2, 4)) {
+            Result accepted = run(journal, secret, join(base, UUID, "--app-db-host=JOURNAL.example:3307"));
+            assertThat(accepted.exit).as(journal.name() + accepted.message).isEqualTo(MigratorExit.TARGET_MISMATCH);
+        }
+        String[] appUser = join(base, UUID, "--app-db-host=db.example", "--app-user=ses_journal_appender");
+        Map<String, String> named = with(environment, MigratorEnvironment.APP_USER, "ses_journal_appender");
+        assertUsage(run(command, named, appUser), MigratorEnvironment.APP_PASSWORD);
+        assertUsage(run(command, with(named, MigratorEnvironment.APP_PASSWORD, migrator), appUser), "別の値");
+        assertUsage(run(command, with(named, MigratorEnvironment.APP_PASSWORD, master), appUser), "別の値");
+        assertUsage(run(command, with(with(named, MigratorEnvironment.APP_PASSWORD, app), MigratorEnvironment.APP_USER, "ses_journal_migrator"),
+                join(base, UUID, "--app-db-host=db.example", "--app-user=ses_journal_migrator")), "別の名前");
+        assertUsage(run(command, secret, join(base, UUID, "--app-db-host=db.example", "--app-user=root")), "app-user");
+        // --app-user は secret の username と同じ名前だけ（違えば app は接続できず、余分な利用者が残る）。check も同じ
+        for (MigratorCommand journal : AccountCommands.all().subList(2, 4)) {
+            assertUsage(run(journal, with(environment, MigratorEnvironment.APP_PASSWORD, app), appUser), MigratorEnvironment.APP_USER + " が必要");
+            for (String other : List.of("nf07_journal_appender", "SES_JOURNAL_APPENDER", "ses_journal_appender2")) {
+                Result mismatch = run(journal, with(secret, MigratorEnvironment.APP_USER, other), appUser);
+                assertUsage(mismatch, MigratorEnvironment.APP_USER + "（app が保全の記録の DB へ接続する利用者");
+                assertThat(mismatch.message).as("名前の値は出さない").doesNotContain(other);
+            }
+            assertThat(journal.options()).as(journal.name()).contains(AccountCommands.APP_USER);
+            assertThat(journal.environment()).as(journal.name()).contains(MigratorEnvironment.APP_USER, MigratorEnvironment.APP_PASSWORD);
+            assertThat(journal.usage()).as(journal.name()).contains("[--app-user=", "APP_DB_USERNAME と同じ名前");
+        }
+        for (MigratorCommand db : AccountCommands.all().subList(0, 2)) {
+            assertThat(db.environment()).as("業務の DB の管理者の task は app の username を持たない: " + db.name())
+                    .doesNotContain(MigratorEnvironment.APP_USER);
+        }
     }
 
     @Test

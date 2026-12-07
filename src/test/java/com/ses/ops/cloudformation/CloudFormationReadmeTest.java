@@ -169,6 +169,55 @@ class CloudFormationReadmeTest {
         return steps;
     }
 
+    /**
+     * 緊急の入口（7.8）: 2 つの parameter を、開ける・閉じるとも 7.1 の 3 段で変え、閉じる時は両方を空にする。障害の時も {@code LoginMode} は
+     * 変えない。期限の値は作業の前に CloudShell で確かめ、緊急の口座の認証アプリの登録は、平時に管理者の画面の帯で確かめる（企業の IT は DB に
+     * SQL を打たない）。付録A で、平時に 1 回ずつ開け閉めする。
+     */
+    @Test
+    void 緊急の入口は2つのparameterを3段で開け両方を空にして閉じ付録Aで予行する() throws IOException {
+        String section = chapter("### 7.8", "## 8.");
+        Map<String, Object> parameters = CfnTemplate.load("30-app").section("Parameters");
+        for (String name : List.of("EmergencyAccessTicket", "EmergencyAccessExpiresAt", "BreakGlassUsernames", "LoginMode")) {
+            assertThat(section).contains("`" + name + "`");
+            assertThat(parameters).containsKey(name);
+        }
+        assertThat(section).contains("**障害の時も `LoginMode` は変えません**");
+        int open = section.indexOf("**開ける**: 7.1 の 3 段");
+        int close = section.indexOf("**閉じる**: ");
+        assertThat(open).isNotNegative();
+        assertThat(close).isGreaterThan(open);
+        assertThat(section.substring(close)).contains("7.1 の 3 段");
+        List<String> opening = numbered(section.substring(open, close));
+        List<String> closing = numbered(section.substring(close));
+        for (List<String> steps : List.of(opening, closing)) {
+            assertThat(steps).hasSize(3);
+            assertThat(steps.get(0)).contains("`DesiredCount` だけを `0`").doesNotContain("Emergency");
+            assertThat(steps.get(1)).contains("`DesiredCount` が `0` のまま", "`EmergencyAccessTicket`", "`EmergencyAccessExpiresAt`");
+            assertThat(steps.get(2)).contains("`DesiredCount` だけを `1`").doesNotContain("Emergency");
+        }
+        assertThat(opening.get(1)).doesNotContain("空");
+        assertThat(closing.get(1)).contains("両方とも空にして");
+        // 期限の値の確かめ（日付として読めるかと残りの時間）と、緊急の口座の登録の確かめ方（画面の帯の文言）
+        assertThat(section).contains("TZ=JST-9 date -d \"$V\"", "残り", "240 分以下", "**平時に**", "「緊急の口座 0/1 件」")
+                .doesNotContain("確かめ方は製品の手順書", "SELECT ");
+        java.util.Properties messages = new java.util.Properties();
+        try (java.io.Reader reader = Files.newBufferedReader(Path.of("src", "main", "resources", "messages.properties"), StandardCharsets.UTF_8)) {
+            messages.load(reader);
+        }
+        assertThat(messages.getProperty("admin.readiness.shortage")).contains("緊急の口座 {2}/{3} 件");
+        assertThat(String.valueOf(asMap(parameters.get("BreakGlassUsernames")).get("Description"))).contains("日常の管理者が login できない時")
+                .doesNotContain("single sign-on");
+        // 付録A: LOCAL の方式の作成、緊急の入口の開け閉め、保全の記録の DB の app 用の利用者と開放の条件
+        assertThat(chapter("### A.3", "## 13.")).contains("`LoginMode` を `LOCAL`", "3.7・3.8 を通し", "開ける 3 段と閉じる 3 段を 1 回ずつ",
+                "`[緊急の入口] 緊急の口座を期限 ... まで開きました`", "画面「機能の開放」で、保全の記録の DB の条件が\n    合格する", "終了 code 2",
+                // 緊急の口座は、入口を開けていない間は方式に依らず login できない（LocalPasswordLoginPolicy）。予行で誤りと取らせない
+                "緊急の口座は、緊急の入口を開けていない間は login できない（拒まれる）")
+                .doesNotContain("日常の管理者 2 名と\n    緊急の口座が、パスワードと認証アプリで login できる");
+        // 帯が出ないのは、数え直しに失敗している時もある（AdministratorReadinessMonitor）
+        assertThat(section).contains("`[管理者] 管理者の人数を数え直せません`");
+    }
+
     /** 手順に書いた移行用の image の命令は、そのまま実行できる形（必須の引数が全てあり、知らない引数が無い。照合 script と同じ決まり）。 */
     @Test
     void 移行用の命令は必須の引数を全て持つ() throws IOException {
@@ -180,7 +229,10 @@ class CloudFormationReadmeTest {
         required.put("db accounts create", union(target, Set.of("migrator-user", "app-user", "client-cidr")));
         required.put("db accounts check", union(target, Set.of("migrator-user", "app-user", "client-cidr")));
         required.put("journal accounts create", union(union(target, journal), Set.of("migrator-user", "client-cidr")));
+        required.put("journal accounts check", union(union(target, journal), Set.of("migrator-user", "client-cidr")));
         required.put("journal migrate", union(union(target, journal), Set.of("mode")));
+        // 保全の記録の DB の app 用の利用者は、表を作った後に --app-user を付けて作る
+        Map<String, Set<String>> optional = Map.of("journal accounts create", Set.of("app-user"), "journal accounts check", Set.of("app-user"));
         required.put("uploads init", Set.of("uploads-root"));
         required.put("net preflight", union(target, Set.of("oidc-issuer", "uploads-root")));
         List<String> commands = new ArrayList<>();
@@ -200,8 +252,12 @@ class CloudFormationReadmeTest {
             });
             String joined = String.join(" ", name);
             boolean upgrade = "upgrade".equals(options.get("mode")) && joined.equals("migrate");
-            assertThat(options.keySet()).as(words.toString()).containsExactlyInAnyOrderElementsOf(upgrade ? union(required.get(joined), Set.of("from-version"))
-                    : required.get(joined));
+            Set<String> expected = upgrade ? union(required.get(joined), Set.of("from-version")) : required.get(joined);
+            if (optional.containsKey(joined) && options.keySet().containsAll(optional.get(joined))) {
+                expected = union(expected, optional.get(joined));
+                assertThat(options).containsEntry("app-user", "ses_journal_appender");
+            }
+            assertThat(options.keySet()).as(words.toString()).containsExactlyInAnyOrderElementsOf(expected);
             if (options.containsKey("expect-schema")) {
                 assertThat(options).containsEntry("expect-schema", joined.startsWith("journal") ? "privacy_journal" : "ses_manager_db");
             }
@@ -211,10 +267,11 @@ class CloudFormationReadmeTest {
             if (options.containsKey("uploads-root")) {
                 assertThat(options).containsEntry("uploads-root", "/app/uploads");
             }
-            commands.add(joined + (options.containsKey("mode") ? " " + options.get("mode") : ""));
+            commands.add(joined + (options.containsKey("mode") ? " " + options.get("mode") : "") + (joined.startsWith("journal accounts") && options.containsKey("app-user") ? " app" : ""));
         }
         assertThat(commands).containsExactly("net preflight", "db accounts create", "migrate fresh", "verify <fresh か upgrade>", "db accounts check",
-                "uploads init", "migrate upgrade", "journal accounts create", "journal migrate fresh");
+                "uploads init", "migrate upgrade", "journal accounts create", "journal migrate fresh", "journal accounts create app",
+                "journal accounts check app");
         assertThat(text()).contains("aws ecs wait tasks-stopped", "aws ecs describe-tasks");
         // client-cidr は VPC の CIDR 全体（security group は書けない）。準備と点検の task は、使い終えたら外す
         assertThat(chapter("### 3.6", "### 3.7")).contains("**VPC の CIDR 全体**", "security group は書けず", "`false` に戻して更新し",
@@ -272,9 +329,14 @@ class CloudFormationReadmeTest {
     /** 復元の手順書ができるまで、DB を戻す作業と演習を手順として書かない。 */
     @Test
     void この版で行えない作業を書き復元の演習を実行できる形で残さない() throws IOException {
-        assertThat(text().substring(0, text().indexOf("## 目次"))).contains("この版ではまだ行えない作業", "保全の記録の DB の、app が使う利用者の作成",
-                "「個人情報の保存期間と保全」は開けません", "backup の task", "`VERIFY_IDENTITY`", "DB を戻す作業と、その演習", "製品を新しい版にする作業")
-                .doesNotContain("DB の schema と利用者の作成", "file の置き場所の初期化", "RDS の証明書の認証局");
+        // 保全の記録の DB の app 用の利用者は、移行用の image で作れる（7.6）。backup の task は置かない（RDS と AWS Backup で取る。9 章）
+        assertThat(text().substring(0, text().indexOf("## 目次"))).contains("この版ではまだ行えない作業", "DB を戻す作業と、その演習", "製品を新しい版にする作業",
+                        "保全の記録の DB の利用者の password の入替え")
+                .doesNotContain("DB の schema と利用者の作成", "file の置き場所の初期化", "RDS の証明書の認証局", "app が使う利用者の作成", "開けません",
+                        "backup の task");
+        assertThat(chapter("### 7.6", "### 7.7")).contains("--app-user=ses_journal_appender").contains("**5 の後に行います**")
+                .doesNotContain("この版では作れません");
+        assertThat(chapter("## 9.", "## 10.")).contains("**backup の task はありません。**").contains("DB は RDS の自動 backup で、file は AWS Backup で取ります");
         assertThat(chapter("### 7.1", "### 7.2")).contains("既に `0` の時（3.7 など）は、2 から始めます", "template の値が `1` のままなので、\n1 から始めます");
         assertThat(chapter("### 7.4", "### 7.5")).contains("**この版では行いません**").contains("失敗した時に DB を戻す手順が、まだありません");
         assertThat(chapter("## 9.", "## 10.")).contains("この版では、DB を戻す作業も、その演習も行いません").contains("最大で 2 時間ほど");

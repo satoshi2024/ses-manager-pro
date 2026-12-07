@@ -31,7 +31,7 @@ DB の利用者の作成（8 章）・file の保存先（9 章）・network の
 | `journal verify --mode=fresh` ＋下の2つ | 保全の記録の DB の事後の確認だけを行う（記録を始める前。始めた後は `--mode=upgrade`） |
 | `db accounts create` ＋ 8 章の引数 | schema と DB の利用者を作り、権限を決めた物とちょうど同じにする（master で実行する。何度実行しても同じ） |
 | `db accounts check` ＋ 8 章の引数 | schema と利用者と権限、余分な利用者を確かめる（master で実行する。読むだけ） |
-| `journal accounts create` ＋下の2つと 8 章の引数 | 保全の記録の DB の schema と利用者を作る |
+| `journal accounts create` ＋下の2つと 8 章の引数 | 保全の記録の DB の schema と利用者を作る（app 用の利用者は、`journal migrate --mode=fresh` の後に作る。8.6） |
 | `journal accounts check` ＋下の2つと 8 章の引数 | 保全の記録の DB の schema と利用者を確かめる（読むだけ） |
 | `uploads init` ＋ 9 章の引数 | 空の file の保存先（EFS）に、初回の形を作る（app を初めて起動する前に1度だけ） |
 | `uploads status` ＋ 9 章の引数 | file の保存先の形・所有者・書込みの可否を確かめる（読むだけ） |
@@ -119,16 +119,16 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'10.0.0.0/
 | `FLYWAY_PASSWORD` | secrets | 上の利用者の password（12 文字以上） |
 | `ADMIN_INITIAL_PASSWORD` | secrets | 初期管理者 `admin` の最初の password の平文（下の注意） |
 | `FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH` | secrets | 上の代わりに BCrypt の hash を渡す場合だけ。**両方は渡せません** |
-| `APP_DB_PASSWORD` | secrets | `--app-user` を使う時と、8・9 章の命令。app 用の利用者の password（12 文字以上） |
-| `APP_DB_USERNAME` | secrets | `uploads verify` だけ。app 用の利用者（app の secret と同じ物） |
+| `APP_DB_PASSWORD` | secrets | `--app-user` を使う時と、8・9 章の命令。app 用の利用者の password（12 文字以上。`journal accounts` では、保全の記録の DB の app 用の利用者の password） |
+| `APP_DB_USERNAME` | secrets | `uploads verify`・`net preflight`・`journal accounts`。app 用の利用者（app の secret と同じ物。`journal accounts` では保全の記録の DB の app 用の secret の `username` で、`--app-user` がこれと違えば止まる。8.6） |
 | `DB_MASTER_USERNAME` | secrets | `db accounts`・`journal accounts` だけ。RDS の master の利用者（RDS が管理する secret の `username`） |
 | `DB_MASTER_PASSWORD` | secrets | 同じ secret の `password` |
 | `MIGRATOR_DB_PASSWORD` | secrets | `db accounts`・`journal accounts` だけ。DB の変更に使う利用者を作る時の password（`FLYWAY_PASSWORD` と同じ値の secret） |
 | `SES_MIGRATOR_IMAGE_DIGEST` | environment | 任意。実行した image の digest（`sha256:` と 64 桁）。証拠に写すだけで、image の中からは確かめられません |
 
 これ以外の `FLYWAY_` で始まる名前、`SPRING_`・`LOADER_`・`LOGGING_`・`LOGBACK_` で始まる名前、`JAVA_TOOL_OPTIONS`・`JDK_JAVA_OPTIONS`・
-`_JAVA_OPTIONS`・`CLASSPATH`・`EXPECTED_DB_HOST`・`EXPECTED_SCHEMA` が1つでもあれば実行しません。`journal` の命令では、初期管理者と app の
-password も渡せません。**master の secret を渡せるのは 8 章の命令だけ**です（別の task definition と executionRole にします）。
+`_JAVA_OPTIONS`・`CLASSPATH`・`EXPECTED_DB_HOST`・`EXPECTED_SCHEMA` が1つでもあれば実行しません。`journal migrate`・`journal verify` には、
+初期管理者と app の password も渡せません（`journal accounts` は、保全の記録の DB の app 用の利用者の password を受け取ります。8.6）。**master の secret を渡せるのは 8 章の命令だけ**です（別の task definition と executionRole にします）。
 
 - **接続**: 通信の暗号化と接続先の証明書の検証（`sslMode=VERIFY_IDENTITY`）は必須で、弱くする設定はありません。RDS の証明書の認証局は
   image に入っています（`/app/rds-ca/rds-ca.p12`）。上の3つの `trustCertificateKeyStore…` をそのまま書いてください。`changeit` は公開されている
@@ -322,6 +322,7 @@ GRANT CREATE, ALTER, DROP, INDEX, REFERENCES, SELECT, INSERT, UPDATE, DELETE ON 
   `general_log`・`lower_case_table_names` は 2.1 と同じ。自動 backup の保存期間を 1 日以上にします（binlog が有効になります）。
 - task definition は別の family にし、`FLYWAY_URL`・`FLYWAY_USER`・`FLYWAY_PASSWORD` をこの DB のものにします。初期管理者と app の password は
   渡しません。
+- app が使う利用者は、表ごとの権限だけを持ちます。表を作った後に `journal accounts create --app-user=…` で作ります（8.6）。
 - `--app-db-host` に業務の DB の host、`--app-server-uuid` に業務の DB の証拠の `server.serverUuid` を渡します。同じ host・同じ instance なら
   拒みます（`server_uuid` は snapshot から戻すと変わるため、両方を比べます。業務の DB を戻した後は、`verify` の新しい証拠の値を使います）。
 
@@ -355,7 +356,7 @@ DB を作った後に1度だけ、RDS の master で実行します。以後の 
 | 引数 | 内容 |
 |---|---|
 | `--migrator-user=<名前>` | DB の変更に使う利用者（例 `ses_migrator`） |
-| `--app-user=<名前>` | app 用の利用者（例 `ses_app`。保全の記録の DB では使わない） |
+| `--app-user=<名前>` | app 用の利用者（例 `ses_app`。保全の記録の DB では任意で、表を作った後に付ける。8.6） |
 | `--client-cidr=<範囲>` | login を許す接続元。**app と移行用の task を動かす全ての subnet を含む** private な範囲。**最初から VPC の CIDR 全体**（例 `10.0.0.0/16`）を書く（下の注意） |
 | `--rotate-password=migrator` か `app` | その利用者の password を、渡した値に替える（`create` だけ。8.4） |
 | `--discard-old-password=migrator` か `app` | 渡した password だけを残し、他の password を使えなくする（`create` だけ。8.4） |
@@ -453,8 +454,42 @@ password を含む SQL は、この命令の log・証拠・引数・例外に�
 
 ### 8.6 保全の記録の DB
 
-`journal accounts create`・`journal accounts check` に、業務の DB と同じ `--app-db-host`・`--app-server-uuid`（1 章）を足します。`--app-user` と
-`APP_DB_PASSWORD` は使いません。作るのは、schema と、DB の変更に使う利用者（9 の権限）だけです。
+`journal accounts create`・`journal accounts check` に、業務の DB と同じ `--app-db-host`・`--app-server-uuid`（1 章）を足します。`create` は、表を
+作る前と後の2回に分けて実行します。
+
+1. `--app-user` を付けずに `journal accounts create` を実行し、schema と、DB の変更に使う利用者（9 の権限）を作ります。
+2. `journal migrate --mode=fresh` で、保全の記録の DB の表を作ります（7 章）。
+3. `--app-user=<名前>`（例 `ses_journal_appender`）を付けて `journal accounts create` を実行し、app が使う利用者を作ります。password は
+   `APP_DB_PASSWORD`（保全の記録の DB の app 用の secret の今の値。`AWSPENDING` の版は検査が拒みます）から読みます。表がまだ無ければ、何も変えずに
+   止まります（終了 code 3。MySQL は無い表に権限を付けられないため）。
+   **`--app-user` は、`APP_DB_USERNAME`（同じ secret の `username`。app はこの名前で接続します）と同じ名前にします**。違えば、`create`・`check` の
+   どちらも何も変えずに止まります（終了 code 2。別の名前で作ると、app が接続できず、余分な利用者も残るため）。AWS の配備では `ses_journal_appender`
+   です。task definition には、`APP_DB_USERNAME`・`APP_DB_PASSWORD` を同じ secret の `username`・`password` から、両方とも渡します（検査
+   `-Purpose JournalAdmin` が確かめます）。
+4. 同じ引数で `journal accounts check` を実行して確かめます（表がまだ無い時は 7）。
+
+```
+journal accounts create --expect-host=<保全の記録の DB の host> --expect-schema=privacy_journal --migrator-user=ses_journal_migrator --client-cidr=10.0.0.0/16 --app-db-host=<業務の DB の host> --app-server-uuid=<業務の DB の server_uuid> --app-user=ses_journal_appender
+journal accounts check  --expect-host=<保全の記録の DB の host> --expect-schema=privacy_journal --migrator-user=ses_journal_migrator --client-cidr=10.0.0.0/16 --app-db-host=<業務の DB の host> --app-server-uuid=<業務の DB の server_uuid> --app-user=ses_journal_appender
+```
+
+app が使う利用者には、schema の単位の権限を付けず、次の表の権限だけを付けます（app が起動の時に確かめる権限と同じです）。記録を消す権限（`DELETE`）は
+どの表にもなく、直せるのは先頭の記録の表（`pj_head`）だけです。
+
+| 表 | 権限 |
+|---|---|
+| `flyway_schema_history_privacy_journal` | `SELECT` |
+| `pj_action` | `SELECT`・`INSERT` |
+| `pj_command` | `SELECT`・`INSERT` |
+| `pj_event` | `SELECT`・`INSERT` |
+| `pj_head` | `SELECT`・`INSERT`・`UPDATE` |
+| `pj_lease` | `SELECT`・`INSERT` |
+
+- 何度実行しても同じです。足りない権限だけを付けます（期待どおりなら `schema.accountChanges` が 0）。
+- **この表の外の権限（`DELETE`・schema の単位の権限・列の単位の権限・他の表への権限など）が付いていれば、外さずに止まります**（終了 code 3。`check` は 7）。
+  要らない物か確かめ、DB の管理者が `REVOKE` で外してから実行し直します。記録を守る権限の過不足を、この命令は黙って直しません。
+- password は作る時にだけ使い、在る利用者の password は変えません。secret の値が今の利用者の物と違えば、最後の接続の確認で止まります（終了 code 7。8.4 と
+  同じ手順で、正しい値を secret に入れるか、`--rotate-password=app` で替えます）。
 
 ## 9. file の保存先（uploads）
 

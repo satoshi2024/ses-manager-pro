@@ -58,8 +58,9 @@ Metadata:
           - SchedulerEnabled
           - IncludeInitialAdminPassword
       - Label:
-          default: OIDC（single sign-on）
+          default: login の方式（Oidc で始まる項目は OIDC の時だけ）
         Parameters:
+          - LoginMode
           - OidcIssuerUri
           - OidcAuthorizationUri
           - OidcTokenUri
@@ -118,6 +119,8 @@ Metadata:
         Parameters:
           - FeatureEnablementAllowed
           - QuiesceDisabledTicket
+          - EmergencyAccessExpiresAt
+          - EmergencyAccessTicket
     ParameterLabels:
       DataStackName:
         default: 10-data の stack の名前
@@ -127,6 +130,8 @@ Metadata:
         default: 段階（Bootstrap は初回の準備の間、Steady はその後）
       DesiredCount:
         default: app の数（0 は停止、1 は稼働）
+      LoginMode:
+        default: login の方式（OIDC は企業の IdP、LOCAL はパスワードと認証アプリ）
 
 Parameters:
   # ---- 先に作った stack ----
@@ -274,7 +279,7 @@ Parameters:
     Default: ''
     AllowedPattern: ^$|^(?!(?i:admin)$)[A-Za-z0-9._-]+$
     ConstraintDescription: 初期管理者 admin と別の利用者名をちょうど 1 つ、空白を入れずに書くか、空のままにしてください。
-    Description: Steady の時だけ。single sign-on が使えない時に使う緊急の口座の利用者名 1 つ（初期管理者 admin と別。例 emergency1。管理者は日常の 2 名と緊急の 1 つ）。
+    Description: Steady の時だけ。日常の管理者が login できない時に使う緊急の口座の利用者名 1 つ（初期管理者 admin と別。例 emergency1。管理者は日常の 2 名と緊急の 1 つ）。
   SchedulerEnabled:
     Type: String
     Default: 'false'
@@ -290,44 +295,58 @@ Parameters:
       - 'false'
     Description: 移行用の task に初期管理者の password を渡すか。初回の作成では true。初期管理者の password を変えた後は false にできます。
 
-  # ---- OIDC ----
+  # ---- login の方式 ----
+  # 既定は置かない（導入する人が必ず選ぶ。誤った方式のまま作ると、日常の管理者が login できない）
+  LoginMode:
+    Type: String
+    AllowedValues:
+      - OIDC
+      - LOCAL
+    Description: login の方式。OIDC は企業の IdP の single sign-on（下の Oidc で始まる項目と、10-data の oidc の secret が要る）。LOCAL は全員がパスワードと認証アプリで login する（IdP を使わない。Oidc で始まる項目は空のまま）。作った後は変えません。
+
+  # ---- OIDC（LoginMode が OIDC の時だけ。LOCAL の時は空のまま） ----
   OidcIssuerUri:
     Type: String
-    AllowedPattern: ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
-    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。
-    Description: IdP の issuer（IdP の管理画面、または /.well-known/openid-configuration の issuer）。末尾の / の有無まで同じに書きます。
+    Default: ''
+    AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。LoginMode が LOCAL の時は空のままにします。
+    Description: OIDC の時は必須（LOCAL の時は空）。IdP の issuer（IdP の管理画面、または /.well-known/openid-configuration の issuer）。末尾の / の有無まで同じに書きます。
   OidcAuthorizationUri:
     Type: String
-    AllowedPattern: ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
-    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。
-    Description: IdP の authorization_endpoint。
+    Default: ''
+    AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。LoginMode が LOCAL の時は空のままにします。
+    Description: OIDC の時は必須（LOCAL の時は空）。IdP の authorization_endpoint。
   OidcTokenUri:
     Type: String
-    AllowedPattern: ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
-    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。
-    Description: IdP の token_endpoint。
+    Default: ''
+    AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。LoginMode が LOCAL の時は空のままにします。
+    Description: OIDC の時は必須（LOCAL の時は空）。IdP の token_endpoint。
   OidcJwkSetUri:
     Type: String
-    AllowedPattern: ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
-    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。
-    Description: IdP の jwks_uri。
+    Default: ''
+    AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。LoginMode が LOCAL の時は空のままにします。
+    Description: OIDC の時は必須（LOCAL の時は空）。IdP の jwks_uri。
   OidcUserInfoUri:
     Type: String
-    AllowedPattern: ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
-    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。
-    Description: IdP の userinfo_endpoint。
+    Default: ''
+    AllowedPattern: ^$|^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s@]*)?$
+    ConstraintDescription: https:// で始まる URL を書いてください（利用者名・password・空白を含めない）。LoginMode が LOCAL の時は空のままにします。
+    Description: OIDC の時は必須（LOCAL の時は空）。IdP の userinfo_endpoint。
   OidcAcceptedMfaAmr:
     Type: String
     Default: ''
     AllowedPattern: ^$|^(?!(.*,)?(?i:pwd|pin|kba|user|rba|geo|wia)(,|$))[A-Za-z0-9:/._-]+(,[A-Za-z0-9:/._-]+)*$
     ConstraintDescription: 値を空白を入れずに comma で区切って書いてください。多要素を意味しない値（pwd・pin・kba・user・rba・geo・wia）は使えません。
-    Description: IdP が二段階認証の時だけ返す amr の値。空なら既定（mfa,otp,fido,fido2）。IdP の値を確かめて、違う時だけ書きます。
+    Description: OIDC の時だけ。IdP が二段階認証の時だけ返す amr の値。空なら既定（mfa,otp,fido,fido2）。IdP の値を確かめて、違う時だけ書きます。
   OidcAcceptedMfaAcr:
     Type: String
     Default: ''
     AllowedPattern: ^$|^(?!(.*,)?0(,|$))[A-Za-z0-9:/._-]+(,[A-Za-z0-9:/._-]+)*$
     ConstraintDescription: 値を空白を入れずに comma で区切って書いてください。0 は使えません。
-    Description: IdP が二段階認証の時だけ返す acr の値。IdP が amr でなく acr で示す時だけ書きます。
+    Description: OIDC の時だけ。IdP が二段階認証の時だけ返す acr の値。IdP が amr でなく acr で示す時だけ書きます。
 
   # ---- mail・freee ----
   MailEnabled:
@@ -551,6 +570,20 @@ Parameters:
     AllowedPattern: ^$|^[A-Z][A-Z0-9]+-[0-9]+$
     ConstraintDescription: 承認された変更の番号を CHG-1234 の形で書くか、空のままにしてください。
     Description: 通常は空。更新の一時停止の仕組みの不具合で業務に支障が出た時だけ、承認された変更の番号を書いて仕組みを止めます。
+  # 緊急の入口（README の 7.8）。値は秘密ではないので parameter で渡す。形は app の起動時の検査と同じ（期限は日本時間、番号は 3〜54 文字）
+  EmergencyAccessExpiresAt:
+    Type: String
+    Default: ''
+    # 月 01〜12・日 01〜31・時 00〜23・分 00〜59・秒 00〜59 だけを通す（月ごとの日数は見ない。2 月 30 日などは app の起動が拒む）
+    AllowedPattern: '^$|^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,9})?)?\+09:00$'
+    ConstraintDescription: 日本時間で 2026-01-31T18:00:00+09:00 の形（月 01〜12・日 01〜31・時 00〜23・分と秒 00〜59）で書くか、空のままにしてください。
+    Description: 通常は空。日常の管理者が誰も login できない時だけ、緊急の入口の期限（app を起動する時から 4 時間以内の日本時間の時刻。例 2026-01-31T18:00:00+09:00）。EmergencyAccessTicket と一緒に書き、作業が終わったら両方を空に戻します。Steady の時だけ。
+  EmergencyAccessTicket:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[A-Za-z0-9._:#/-]{3,54}$'
+    ConstraintDescription: 承認された変更の番号を、英数字と記号（._:#/-）の 3〜54 文字で書くか、空のままにしてください。
+    Description: 通常は空。緊急の入口を開く、承認された変更の番号（英数字と記号（._:#/-）の 3〜54 文字）。同じ番号で開けるのは 1 回だけです。EmergencyAccessExpiresAt と一緒に書きます。
 
 Rules:
   BootstrapSettings:
@@ -566,6 +599,10 @@ Rules:
         AssertDescription: Phase が Bootstrap の間は、PrivacyTrustAnchorFile を空にしてください。
       - Assert: !Not [!Equals [!Ref BootstrapClientCidr, '']]
         AssertDescription: Phase が Bootstrap の時は、BootstrapClientCidr に作業する端末の範囲（/24〜/32）を書いてください。
+      - Assert: !And
+          - !Equals [!Ref EmergencyAccessExpiresAt, '']
+          - !Equals [!Ref EmergencyAccessTicket, '']
+        AssertDescription: Phase が Bootstrap の間は、EmergencyAccessExpiresAt と EmergencyAccessTicket を空にしてください（緊急の入口は、初回の準備を終えた後だけ開けます）。
   SteadySettings:
     RuleCondition: !Equals [!Ref Phase, Steady]
     Assertions:
@@ -575,6 +612,38 @@ Rules:
         AssertDescription: Phase が Steady の時は、BootstrapExpiresAt を空にしてください。
       - Assert: !Not [!Equals [!Ref ClientCidr, '']]
         AssertDescription: Phase が Steady の時は、ClientCidr に利用者の範囲を書いてください。
+  OidcSettings:
+    RuleCondition: !Equals [!Ref LoginMode, OIDC]
+    Assertions:
+      - Assert: !And
+          - !Not [!Equals [!Ref OidcIssuerUri, '']]
+          - !Not [!Equals [!Ref OidcAuthorizationUri, '']]
+          - !Not [!Equals [!Ref OidcTokenUri, '']]
+          - !Not [!Equals [!Ref OidcJwkSetUri, '']]
+          - !Not [!Equals [!Ref OidcUserInfoUri, '']]
+        AssertDescription: LoginMode が OIDC の時は、IdP の 5 つの URL（OidcIssuerUri・OidcAuthorizationUri・OidcTokenUri・OidcJwkSetUri・OidcUserInfoUri）を全て書いてください。
+  LocalSettings:
+    RuleCondition: !Equals [!Ref LoginMode, LOCAL]
+    Assertions:
+      - Assert: !And
+          - !Equals [!Ref OidcIssuerUri, '']
+          - !Equals [!Ref OidcAuthorizationUri, '']
+          - !Equals [!Ref OidcTokenUri, '']
+          - !Equals [!Ref OidcJwkSetUri, '']
+          - !Equals [!Ref OidcUserInfoUri, '']
+          - !Equals [!Ref OidcAcceptedMfaAmr, '']
+          - !Equals [!Ref OidcAcceptedMfaAcr, '']
+        AssertDescription: LoginMode が LOCAL の時は、Oidc で始まる 7 つの parameter を全て空にしてください（IdP を使わない方式で、書いても app には渡しません）。
+  EmergencyAccessSettings:
+    Assertions:
+      - Assert: !Or
+          - !And
+            - !Equals [!Ref EmergencyAccessExpiresAt, '']
+            - !Equals [!Ref EmergencyAccessTicket, '']
+          - !And
+            - !Not [!Equals [!Ref EmergencyAccessExpiresAt, '']]
+            - !Not [!Equals [!Ref EmergencyAccessTicket, '']]
+        AssertDescription: EmergencyAccessExpiresAt と EmergencyAccessTicket は、両方を書くか、両方を空にしてください（片方だけでは app が起動しません）。
   MailSettings:
     RuleCondition: !Equals [!Ref MailEnabled, 'true']
     Assertions:
@@ -739,11 +808,6 @@ Mappings:
       AppMemory: 8192
       ClamavCpu: 1024
       ClamavMemory: 4096
-  # login の方式。今は OIDC（single sign-on）だけ。app へは LOGIN_MODE として渡す（LOCAL の方式の配備は
-  # task-definition.prod.local-login.json の形で、この stack の次の変更で足す）
-  Login:
-    Fixed:
-      Mode: OIDC
   # 配備の固定の値
   Deployment:
     Fixed:
@@ -761,9 +825,19 @@ Conditions:
   Bootstrap: !Equals [!Ref Phase, Bootstrap]
   Steady: !Equals [!Ref Phase, Steady]
   Running: !Equals [!Ref DesiredCount, '1']
-  LoginByOidc: !Equals [!FindInMap [Login, Fixed, Mode], OIDC]
-  HasAcceptedMfaAmr: !Not [!Equals [!Ref OidcAcceptedMfaAmr, '']]
-  HasAcceptedMfaAcr: !Not [!Equals [!Ref OidcAcceptedMfaAcr, '']]
+  # login の方式。LOCAL の時は、IdP の項目と client の secret を app に渡さない（渡すと app が起動しない）
+  LoginByOidc: !Equals [!Ref LoginMode, OIDC]
+  HasAcceptedMfaAmr: !And
+    - !Condition LoginByOidc
+    - !Not [!Equals [!Ref OidcAcceptedMfaAmr, '']]
+  HasAcceptedMfaAcr: !And
+    - !Condition LoginByOidc
+    - !Not [!Equals [!Ref OidcAcceptedMfaAcr, '']]
+  # 緊急の入口は、初回の準備を終えた後（Steady）で、期限と変更の番号の両方がある時だけ開く
+  OpenEmergencyAccess: !And
+    - !Condition Steady
+    - !Not [!Equals [!Ref EmergencyAccessExpiresAt, '']]
+    - !Not [!Equals [!Ref EmergencyAccessTicket, '']]
   UseMail: !Equals [!Ref MailEnabled, 'true']
   UseFreee: !Equals [!Ref FreeeEnabled, 'true']
   # 範囲が空の時は、入口を開けない
@@ -1576,12 +1650,14 @@ Resources:
                   - logs:PutLogEvents
                 Resource:
                   Fn::ImportValue: !Sub ${HoldJournalStackName}-MigratorLogGroupArn
+              # app 用の利用者（表の単位の権限だけ）も、この task が作るので、その password も読む
               - Sid: ReadSecrets
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue
                 Resource:
                   - Fn::ImportValue: !Sub ${HoldJournalStackName}-DbMasterSecretArn
                   - Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalMigratorSecretArn
+                  - Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalAppSecretArn
               - Sid: DecryptSecrets
                 Effect: Allow
                 Action: kms:Decrypt
@@ -1648,12 +1724,12 @@ Resources:
               Value: !Ref AlbSubnetCidrs
             # ログインの方式（OIDC_ENABLED・LOCAL_LOGIN_ENABLED は app がこの値から導く。渡すと起動しない）
             - Name: LOGIN_MODE
-              Value: !FindInMap [Login, Fixed, Mode]
+              Value: !Ref LoginMode
             - Name: OIDC_TENANT_ID
               Value: !FindInMap [Deployment, Fixed, TenantId]
             - Name: INTEGRATION_HUB_BOUND_TENANT_ID
               Value: !FindInMap [Deployment, Fixed, TenantId]
-            # ---- login の方式の設定（OIDC） ----
+            # ---- login の方式の設定（OIDC の時だけ。LOCAL の時は 1 つも渡さない） ----
             - !If
               - LoginByOidc
               - Name: OIDC_ISSUER_URI
@@ -1692,6 +1768,17 @@ Resources:
             # Bootstrap の間は必ず空（parameter に何が書かれていても渡さない）
             - Name: BREAK_GLASS_USERNAMES
               Value: !If [Steady, !Ref BreakGlassUsernames, '']
+            # 緊急の入口（README の 7.8）。期限と変更の番号の両方がある時だけ渡す（Bootstrap の間は渡さない）
+            - !If
+              - OpenEmergencyAccess
+              - Name: EMERGENCY_ACCESS_EXPIRES_AT
+                Value: !Ref EmergencyAccessExpiresAt
+              - !Ref AWS::NoValue
+            - !If
+              - OpenEmergencyAccess
+              - Name: EMERGENCY_ACCESS_TICKET
+                Value: !Ref EmergencyAccessTicket
+              - !Ref AWS::NoValue
             # ---- login の方式の設定はここまで ----
             - Name: ACCOUNTING_TENANT_IDS
               Value: !FindInMap [Deployment, Fixed, TenantId]
@@ -2523,6 +2610,18 @@ Resources:
                 - '${Secret}:password::'
                 - Secret:
                     Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalMigratorSecretArn
+            # app 用の利用者（journal accounts create|check の --app-user。保全の記録の DB を作った後）。
+            # username は --app-user と照合し（違えば止まる）、password は create が新しい利用者に設定する
+            - Name: APP_DB_USERNAME
+              ValueFrom: !Sub
+                - '${Secret}:username::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalAppSecretArn
+            - Name: APP_DB_PASSWORD
+              ValueFrom: !Sub
+                - '${Secret}:password::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalAppSecretArn
           MountPoints:
             - SourceVolume: tmp
               ContainerPath: /tmp

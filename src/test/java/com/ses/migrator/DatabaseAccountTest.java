@@ -23,6 +23,16 @@ class DatabaseAccountTest {
     private static final DatabaseAccount APP = new DatabaseAccount(Role.APP, "ses_app", HOST, DatabasePrivileges.APPLICATION, PASSWORD);
     private static final DatabaseAccount MIGRATOR =
             new DatabaseAccount(Role.MIGRATOR, "ses_migrator", HOST, DatabasePrivileges.MIGRATOR, PASSWORD);
+    private static final DatabaseAccount APPENDER =
+            new DatabaseAccount(Role.APP, "ses_journal_appender", HOST, Set.of(), DatabasePrivileges.JOURNAL_APPENDER, PASSWORD);
+    private static final List<String> APPENDER_GRANTS = List.of(
+            "GRANT USAGE ON *.* TO `ses_journal_appender`@`10.0.0.0/16`",
+            "GRANT SELECT ON `privacy_journal`.`flyway_schema_history_privacy_journal` TO `ses_journal_appender`@`10.0.0.0/16`",
+            "GRANT SELECT, INSERT ON `privacy_journal`.`pj_action` TO `ses_journal_appender`@`10.0.0.0/16`",
+            "GRANT SELECT, INSERT ON `privacy_journal`.`pj_command` TO `ses_journal_appender`@`10.0.0.0/16`",
+            "GRANT SELECT, INSERT ON `privacy_journal`.`pj_event` TO `ses_journal_appender`@`10.0.0.0/16`",
+            "GRANT SELECT, INSERT, UPDATE ON `privacy_journal`.`pj_head` TO `ses_journal_appender`@`10.0.0.0/16`",
+            "GRANT SELECT, INSERT ON `privacy_journal`.`pj_lease` TO `ses_journal_appender`@`10.0.0.0/16`");
     private static final String USAGE = "GRANT USAGE ON *.* TO `ses_app`@`10.0.0.0/16`";
     private static final String FULL = "GRANT SELECT, INSERT, UPDATE, DELETE ON `ses\\_manager\\_db`.* TO `ses_app`@`10.0.0.0/16`";
 
@@ -149,6 +159,66 @@ class DatabaseAccountTest {
                 .contains("snapshot から戻さず");
     }
 
+    /** 保全の記録の DB の app 用の利用者: 表ごとの権限だけで作り、何度実行しても同じ。足りない権限だけを付け、余分な権限は外さずに拒む。 */
+    @Test
+    void 表の単位の利用者はいなければ表ごとの権限で作り期待どおりなら何もしない() {
+        Plan plan = APPENDER.plan(State.absent(0), "privacy_journal", true);
+        assertThat(plan.refusals()).isEmpty();
+        assertThat(sql(plan)).containsExactly(
+                "CREATE USER 'ses_journal_appender'@'10.0.0.0/16' IDENTIFIED WITH caching_sha2_password BY '" + PASSWORD + "' REQUIRE SSL",
+                "GRANT SELECT ON `privacy_journal`.`flyway_schema_history_privacy_journal` TO 'ses_journal_appender'@'10.0.0.0/16'",
+                "GRANT INSERT, SELECT ON `privacy_journal`.`pj_action` TO 'ses_journal_appender'@'10.0.0.0/16'",
+                "GRANT INSERT, SELECT ON `privacy_journal`.`pj_command` TO 'ses_journal_appender'@'10.0.0.0/16'",
+                "GRANT INSERT, SELECT ON `privacy_journal`.`pj_event` TO 'ses_journal_appender'@'10.0.0.0/16'",
+                "GRANT INSERT, SELECT, UPDATE ON `privacy_journal`.`pj_head` TO 'ses_journal_appender'@'10.0.0.0/16'",
+                "GRANT INSERT, SELECT ON `privacy_journal`.`pj_lease` TO 'ses_journal_appender'@'10.0.0.0/16'");
+        assertThat(sql(plan)).noneMatch(sql -> sql.contains("DELETE") || sql.contains("`privacy_journal`.*") || sql.contains("ON *.*"));
+        // partial_revokes の有無で表の単位の GRANT の書き方は変わらない（表の単位では下線は文字どおり）
+        assertThat(sql(APPENDER.plan(State.absent(0), "privacy_journal", false))).isEqualTo(sql(plan));
+
+        Plan same = APPENDER.plan(appender(APPENDER_GRANTS), "privacy_journal", true);
+        assertThat(same.refusals()).isEmpty();
+        assertThat(same.statements()).isEmpty();
+    }
+
+    @Test
+    void 表の単位の利用者は足りない権限だけを付け余分な権限は外さずに拒む() {
+        List<String> missing = APPENDER_GRANTS.stream().filter(line -> !line.contains("`pj_lease`"))
+                .map(line -> line.replace("SELECT, INSERT, UPDATE ON", "SELECT, INSERT ON")).toList();
+        assertThat(sql(APPENDER.plan(appender(missing), "privacy_journal", true))).containsExactly(
+                "GRANT UPDATE ON `privacy_journal`.`pj_head` TO 'ses_journal_appender'@'10.0.0.0/16'",
+                "GRANT INSERT, SELECT ON `privacy_journal`.`pj_lease` TO 'ses_journal_appender'@'10.0.0.0/16'");
+
+        List<String> extra = APPENDER_GRANTS.stream().map(line -> line.replace("SELECT, INSERT ON `privacy_journal`.`pj_event`",
+                "SELECT, INSERT, DELETE ON `privacy_journal`.`pj_event`")).toList();
+        Plan refused = APPENDER.plan(appender(extra), "privacy_journal", true);
+        assertThat(refused.refusals()).singleElement().asString().contains("pj_event の DELETE").contains("自動では外しません")
+                .contains("REVOKE <権限> ON `privacy_journal`.`<表>` FROM");
+        assertThat(sql(refused)).noneMatch(sql -> sql.startsWith("REVOKE"));
+
+        for (String irregular : List.of("GRANT SELECT ON `privacy_journal`.* TO `ses_journal_appender`@`10.0.0.0/16`",
+                "GRANT SELECT ON `privacy\\_journal`.* TO `ses_journal_appender`@`10.0.0.0/16`",
+                "GRANT INSERT ON *.* TO `ses_journal_appender`@`10.0.0.0/16`",
+                "GRANT UPDATE (`seq`) ON `privacy_journal`.`pj_event` TO `ses_journal_appender`@`10.0.0.0/16`",
+                "GRANT SELECT ON `ses_manager_db`.`sys_user` TO `ses_journal_appender`@`10.0.0.0/16`",
+                "GRANT `rds_superuser_role`@`%` TO `ses_journal_appender`@`10.0.0.0/16`")) {
+            List<String> lines = new java.util.ArrayList<>(APPENDER_GRANTS);
+            lines.add(irregular);
+            Plan plan = APPENDER.plan(appender(lines), "privacy_journal", true);
+            assertThat(plan.refusals()).as(irregular).isNotEmpty();
+            assertThat(sql(plan)).as(irregular).noneMatch(sql -> sql.startsWith("REVOKE") || sql.contains("DROP USER"));
+        }
+        // 利用者の形（lock・方式・別の接続元）は、schema の単位の利用者と同じく直さずに拒む
+        DatabasePrivileges.Reading grants = DatabasePrivileges.readTables("privacy_journal", APPENDER_GRANTS);
+        for (State state : List.of(new State(true, 0, "mysql_native_password", "ANY", false, false, false, "", grants),
+                new State(true, 0, "caching_sha2_password", "ANY", true, false, false, "", grants),
+                new State(true, 1, "caching_sha2_password", "ANY", false, false, false, "", grants), State.absent(1))) {
+            assertThat(APPENDER.plan(state, "privacy_journal", true).refusals()).as(state.toString()).isNotEmpty();
+        }
+        assertThat(sql(APPENDER.plan(new State(true, 0, "caching_sha2_password", "", false, false, false, "", grants), "privacy_journal", true)))
+                .containsExactly("ALTER USER 'ses_journal_appender'@'10.0.0.0/16' REQUIRE SSL");
+    }
+
     @Test
     void passwordは文の題名にも文字列にも出ない() {
         for (Statement statement : List.of(APP.plan(State.absent(0), "x", true).statements().get(0), APP.rotate(), APP.keepOnly().get(0),
@@ -213,6 +283,10 @@ class DatabaseAccountTest {
 
     private static List<String> sql(Plan plan) {
         return plan.statements().stream().map(Statement::sql).toList();
+    }
+
+    private static State appender(List<String> grants) {
+        return new State(true, 0, "caching_sha2_password", "ANY", false, false, false, "", DatabasePrivileges.readTables("privacy_journal", grants));
     }
 
     private static State existing(String... grants) {

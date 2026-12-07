@@ -9,11 +9,10 @@ source code・build の道具・Terraform 等は要りません。template は�
 | 作業 | 章 | 理由 |
 |---|---|---|
 | image を自社の置き場所へ写す命令 | 3.4 | 納品の一式の手順書に書きます |
-| 保全の記録の DB の、app が使う利用者の作成 | 7.6 | 表ごとの権限が要り、作る道具がまだありません。それまで「個人情報の保存期間と保全」は開けません |
 | DB を戻す作業と、その演習 | 9 | 復元の手順書がまだありません |
 | 製品を新しい版にする作業 | 7.4 | 失敗した時に DB を戻す手順が、まだありません |
 | 二段階認証の鍵の入替え（輪番） | 5 | 次の鍵を渡す枠が、まだ template にありません |
-| DB と file を別の所へ写す backup の task | 9 | template にまだありません。入れる時は、DB の証明書の検証（`VERIFY_IDENTITY`）の設定も要ります |
+| 保全の記録の DB の利用者の password の入替え | 7.7 | DB の管理者の task に新しい版（`AWSPENDING`）を渡す枠が、保全の記録の DB には、まだ template にありません |
 
 ## 目次
 
@@ -62,7 +61,7 @@ source code・build の道具・Terraform 等は要りません。template は�
 | AWS account と region | 1 つの account・region に 1 組。検証用は別の account を推奨します |
 | 作業する人の権限 | CloudFormation と、上の表の物を作る権限（下の一覧を含む）。作成の画面で「IAM リソースを作成する場合があることを承認」に印を付けます |
 | host 名と証明書 | 利用者が開く host 名（例 `ses.example.com`）と、同じ region の ACM の証明書（DNS での検証なら自動で更新されます） |
-| single sign-on（OIDC） | IdP に登録した client の id と secret、5 つの URL（issuer・authorization・token・jwks・userinfo）。IdP が二段階認証を必須にしていること |
+| login の方式 | `OIDC`（企業の IdP の single sign-on）か `LOCAL`（全員がパスワードと認証アプリ）の 1 つ。**作った後は変えません**。`OIDC` なら、IdP に登録した client の id と secret、5 つの URL（issuer・authorization・token・jwks・userinfo）と、IdP が二段階認証を必須にしていること。`LOCAL` なら IdP の物は要りません |
 | 納品された image | app・移行用・ClamAV の 3 つと、その digest の一覧 |
 | 警報を受ける mail address | 運用の担当者に届く address（group の address を推奨） |
 | network | 新しい VPC を作るか、既にある VPC を使うか（下） |
@@ -88,7 +87,7 @@ source code・build の道具・Terraform 等は要りません。template は�
 - **ALB 専用の subnet が 2 つ**（別々の AZ。/27 以上。他の物を置かない）。app が「経路のヘッダーを信頼する範囲」になるためです。
   「外部システムからの参照・受信」（7.6）を使うなら、**/24〜/27** にします（/24 より広いと、画面「機能の開放」で開けません。subnet は後から
   替えにくいので、初めから決めます）。
-- app 用の subnet が 2 つ（別々の AZ で、**ALB の 2 つの subnet と同じ AZ**。NAT 等で外の 443 番へ出られる）。出る先は IdP・AWS の API（ECR・
+- app 用の subnet が 2 つ（別々の AZ で、**ALB の 2 つの subnet と同じ AZ**。NAT 等で外の 443 番へ出られる）。出る先は IdP（`OIDC` の時）・AWS の API（ECR・
   Secrets Manager・CloudWatch Logs）・ClamAV の署名の配布元・freee（使う時）・mail の server（使う時）です。
 - DB 用の subnet が 2 つ（別々の AZ。外へ出る経路が無い）。
 - VPC の DNS の 2 つの設定（DNS 解決・DNS ホスト名）が有効。
@@ -164,10 +163,13 @@ AWS の管理する WAF の規則、AWS Config 等。
 **同じ 10-data を使う 30-app が既にあります**。2 つ目の 30-app は作れません。
 
 1. `DataStackName`・`RegistryStackName` に、3.3 と 3.4 の stack の名前を書きます。
-2. `Phase` を `Bootstrap`、`DesiredCount` を `0`、`BootstrapExpiresAt` をとりあえず明日の時刻、`BootstrapClientCidr` を作業する端末の address
+2. `LoginMode` に、2 章で決めた login の方式（`OIDC` か `LOCAL`）を選びます（既定はありません）。`OIDC` なら `Oidc` で始まる 5 つの URL
+   （`OidcIssuerUri`〜`OidcUserInfoUri`）を書きます。`LOCAL` なら `Oidc` で始まる項目を全て空のままにします（書くと作成が拒まれます）。
+   **作った後は変えません**（日常の管理者の login の仕方が全て変わるためです。変える必要が出た時は、製品の提供元へ相談します）。
+3. `Phase` を `Bootstrap`、`DesiredCount` を `0`、`BootstrapExpiresAt` をとりあえず明日の時刻、`BootstrapClientCidr` を作業する端末の address
    （`/32`）にします。Bootstrap の間は、`ClientCidr` に何を書いても、ここからだけ開けます。
-3. 作った後、警報の mail address に **AWS からの確認の mail** が届きます。mail の中の link を開くまで、警報は届きません。
-4. 出力の `AlbDnsName` を、社内の DNS に host 名（`PublicHostName`）の CNAME として登録します。
+4. 作った後、警報の mail address に **AWS からの確認の mail** が届きます。mail の中の link を開くまで、警報は届きません。
+5. 出力の `AlbDnsName` を、社内の DNS に host 名（`PublicHostName`）の CNAME として登録します。
 
 ### 3.6 DB を作る
 
@@ -179,7 +181,8 @@ network の確認、DB の schema と利用者、DB の表、file の置き場�
    （master）の secret を読める** ので、作業が終わったら 9 で外します。
 2. network を確かめます（DB の手順書の 10 章）。点検の task を、出力の `MigratorOpsTaskDefinitionArn` と `OpsNetworkConfiguration` で、4 と同じ形で
    実行します（app と同じ subnet・security group なので、app と同じ経路で届くかを確かめられます）。命令は次のとおりです。mail を使う時は `--smtp=<SmtpHost>:<SmtpPort>` を足し、
-   port が 465 なら `--smtp-tls=implicit` も足します。
+   port が 465 なら `--smtp-tls=implicit` も足します。`LoginMode` が `LOCAL` の時は `--oidc-issuer=<OidcIssuerUri>` を外します（IdP へは
+   繋ぎません）。
 
    ```json
    "command":["net","preflight","--expect-host=<RDS の画面の host 名>","--expect-schema=ses_manager_db","--oidc-issuer=<OidcIssuerUri>","--uploads-root=/app/uploads"]
@@ -250,14 +253,14 @@ network の確認、DB の schema と利用者、DB の表、file の置き場�
 2. `DesiredCount` だけを `1` にして更新します。
 3. 作業する端末から `https://<PublicHostName>/login` を開き、初期管理者で login します。password は Secrets Manager の
    `<10-data の名前>/initial-admin` の値です。最初の login で変更を求められます。
-4. 製品の手順書に従って、管理者の登録・二段階認証・IdP の登録と結び付けを行います。
+4. 製品の手順書に従って、管理者の登録・二段階認証・（`OIDC` の時は）IdP の登録と結び付けを行います。
 5. 期限までに終わらなければ、7.1 の 3 段で、新しい期限に変えます。
 
 ### 3.8 初回の準備を終える
 
 1. 7.1 の 3 段で更新します。2 段目で、`Phase` を `Steady`、`BootstrapExpiresAt` を空、`BreakGlassUsernames` を緊急の口座 1 つ（初期管理者 `admin` と別）、`ClientCidr` を
    利用者の範囲にします。
-2. single sign-on で login できることを確かめます。
+2. 日常の管理者が login できることを確かめます（`OIDC` は single sign-on、`LOCAL` はパスワードと認証アプリ）。
 3. 定期の処理を始める前に、DB の「最新の復元可能時刻」が 10 分以内であることと、AWS Backup の画面に file の復旧ポイントが 1 つ以上あることを
    確かめ、7.1 の 3 段で `SchedulerEnabled` を `true` にします。
 4. 初期管理者の password を変えた後は、`IncludeInitialAdminPassword` を `false` にできます（app は変わらないので、そのまま更新できます）。
@@ -368,16 +371,17 @@ parameter はありません。
 | `Phase` | 必須 | `Bootstrap`（初回の準備）か `Steady`（その後） |
 | `DesiredCount` | `0` | app の数。`0`（停止）か `1`（稼働） |
 | `BootstrapExpiresAt` | 空 | Bootstrap の時だけ。準備の期限（app を起動する時から 24 時間以内。例 `2026-01-31T18:00:00+09:00`） |
-| `BreakGlassUsernames` | 空 | Steady の時だけ。single sign-on が使えない時の緊急の口座 1 つ（`admin` と別。日常の管理者 2 名と緊急の口座 1 つ） |
+| `BreakGlassUsernames` | 空 | Steady の時だけ。日常の管理者が login できない時の緊急の口座 1 つ（`admin` と別。日常の管理者 2 名と緊急の口座 1 つ。7.8） |
 | `SchedulerEnabled` | `false` | 定期の処理（file の清掃・契約の更新・通知など）。通常の運用では `true` |
 | `IncludeInitialAdminPassword` | `true` | 移行用の task に初期管理者の password を渡すか |
-| `OidcIssuerUri` | 必須 | IdP の issuer。末尾の `/` の有無まで同じに書く |
-| `OidcAuthorizationUri` | 必須 | IdP の authorization_endpoint |
-| `OidcTokenUri` | 必須 | IdP の token_endpoint |
-| `OidcJwkSetUri` | 必須 | IdP の jwks_uri |
-| `OidcUserInfoUri` | 必須 | IdP の userinfo_endpoint |
-| `OidcAcceptedMfaAmr` | 空 | IdP が二段階認証の時だけ返す `amr` の値。空なら既定（`mfa,otp,fido,fido2`） |
-| `OidcAcceptedMfaAcr` | 空 | IdP が二段階認証の時だけ返す `acr` の値 |
+| `LoginMode` | 必須 | login の方式。`OIDC`（企業の IdP の single sign-on）か `LOCAL`（全員がパスワードと認証アプリ）。**作った後は変えない** |
+| `OidcIssuerUri` | 空 | `OIDC` の時は必須（`LOCAL` の時は空のまま。下の 6 つも同じ）。IdP の issuer。末尾の `/` の有無まで同じに書く |
+| `OidcAuthorizationUri` | 空 | `OIDC` の時は必須。IdP の authorization_endpoint |
+| `OidcTokenUri` | 空 | `OIDC` の時は必須。IdP の token_endpoint |
+| `OidcJwkSetUri` | 空 | `OIDC` の時は必須。IdP の jwks_uri |
+| `OidcUserInfoUri` | 空 | `OIDC` の時は必須。IdP の userinfo_endpoint |
+| `OidcAcceptedMfaAmr` | 空 | `OIDC` の時だけ。IdP が二段階認証の時だけ返す `amr` の値。空なら既定（`mfa,otp,fido,fido2`） |
+| `OidcAcceptedMfaAcr` | 空 | `OIDC` の時だけ。IdP が二段階認証の時だけ返す `acr` の値 |
 | `MailEnabled` | `false` | mail を送るか |
 | `SmtpHost` | 空 | mail の server |
 | `SmtpPort` | `587` | mail の server の port（STARTTLS） |
@@ -398,6 +402,8 @@ parameter はありません。
 | `PrivacyTrustMaxDocumentAge` | 空 | 信頼文書の有効な期間（5 分〜31 日。例 `7d`） |
 | `FeatureEnablementAllowed` | `true` | 追加の機能の緊急の総スイッチ。`false` で起動すると、開いている追加の機能が全て閉じる（7.3） |
 | `QuiesceDisabledTicket` | 空 | 更新の一時停止の仕組みの不具合の時だけ、承認された変更の番号（`CHG-1234` の形） |
+| `EmergencyAccessExpiresAt` | 空 | 通常は空。緊急の入口を開く時だけ、その期限（日本時間。app を起動する時から 4 時間以内。7.8） |
+| `EmergencyAccessTicket` | 空 | 通常は空。緊急の入口を開く時だけ、承認された変更の番号（英数字と `. _ : # / -` の 3〜54 文字。同じ番号は 1 回だけ。7.8） |
 | `EnableDataImport` | `false` | 「データの一括取込」を使う時だけ `true`（7.6）。先に 10-data の同じ名前の parameter を `true` にする |
 | `EnablePartnerInbound` | `false` | 「外部システムからの参照・受信」を使う時だけ `true`（7.6）。Steady の時だけ |
 | `PartnerCidr` | 空 | 外部システムの送信元の範囲（/16〜/32）。`EnablePartnerInbound` が `true` の時は必須。ここから届くのは `/external-api/` の下だけ |
@@ -439,7 +445,7 @@ proxy を使えるのは ClamAV の署名の取得だけです。
 | `db-app-url` | 自動（秘密ではない。app の接続先） | `url` |
 | `db-migrator` | 自動 | `username`・`password` |
 | `initial-admin` | 自動 | `password` |
-| `oidc` | **人が入れる（必須）** | `client_id`・`client_secret` |
+| `oidc` | **人が入れる（`LoginMode` が `OIDC` の時。`LOCAL` なら空のまま）** | `client_id`・`client_secret` |
 | `smtp` | **人が入れる（mail を使う時）** | `username`・`password` |
 | `freee` | **人が入れる（freee を使う時）** | `client_secret` |
 | `integration-truststore` | **人が入れる（外部システムへ送信する時だけ作る）** | `password`（`PartnerTruststoreFile` の file の password） |
@@ -743,9 +749,24 @@ done
    "command":["journal","migrate","--mode=fresh","--expect-host=<保全の記録の DB の host 名>","--expect-schema=privacy_journal","--app-db-host=<RDS の画面の host 名>","--app-server-uuid=<業務の DB の server_uuid>"]
    ```
 
-6. **app が使う利用者（`<15-hold-journal の名前>/journal-app`）は、この版では作れません**（冒頭の表）。作れるまで、画面「機能の開放」の開放の条件で
-   止まり、この機能は開けません。
-7. 30-app の `EnableDatabaseAdminTask` を `false` に戻します。
+6. app が使う利用者（`ses_journal_appender`。password は自動で作られた `<15-hold-journal の名前>/journal-app`）を作ります。**5 の後に行います**
+   （表ごとの権限だけを付けるため、表が無いと作れません。5 の前に実行すると、何も変えずに止まります）。4 と同じ task で、4 の命令に
+   `--app-user=ses_journal_appender` を足して実行し、続けて同じ引数の `check` で確かめます（DB の手順書の 8.6）。何度実行しても同じです。
+   名前は `ses_journal_appender` だけを使います。task は同じ secret の `username` を受け取り、`--app-user` がそれと違えば何も変えずに止まります
+   （終了 code 2。app はその `username` で接続するため）。
+   決めた表の外の権限（記録を消す権限など）が付いていれば、外さずに止まります。その時は、要らない物か確かめ、DB の管理者が外してから実行し直します。
+
+   ```json
+   "command":["journal","accounts","create","--expect-host=<保全の記録の DB の host 名>","--expect-schema=privacy_journal","--migrator-user=ses_journal_migrator","--client-cidr=<VPC の CIDR>","--app-db-host=<RDS の画面の host 名>","--app-server-uuid=<業務の DB の server_uuid>","--app-user=ses_journal_appender"]
+   ```
+
+   ```json
+   "command":["journal","accounts","check","--expect-host=<保全の記録の DB の host 名>","--expect-schema=privacy_journal","--migrator-user=ses_journal_migrator","--client-cidr=<VPC の CIDR>","--app-db-host=<RDS の画面の host 名>","--app-server-uuid=<業務の DB の server_uuid>","--app-user=ses_journal_appender"]
+   ```
+
+7. app を入れ替えます（ECS の画面で service の「新しいデプロイの強制」。7.7 の 5 と同じ）。app は起動の時に、この利用者の権限と保全の記録の DB を
+   確かめます。その後、画面「機能の開放」で、この機能の開放の条件を確かめます（AWS の外の条件も、画面に出ます）。
+8. 30-app の `EnableDatabaseAdminTask` を `false` に戻します。
 
 保全の記録の DB の更新が失敗した時の判断は、DB の手順書の 7.1 です。この DB は、業務の DB と一緒に戻しません（9 章）。
 
@@ -790,6 +811,54 @@ app を止めずに、1 つの利用者ずつ替えます（DB の手順書の 8
 
 **途中でやめる時**: 4 の前なら、30-app の `DatabaseAdminRotate` を `none` に戻して更新し、DB の管理者の task で `--discard-old-password=app` を実行します
 （替える前の password だけが残ります）。その後、初めから替え直せます。4 の後なら、やめずに 5・6 を終えます。
+
+### 7.8 緊急の入口を開ける・閉じる
+
+日常の管理者が誰も login できない時（`OIDC` なら IdP の障害。どちらの方式でも、日常の管理者全員の認証アプリの紛失や、口座の誤った停止）に、
+緊急の口座（`BreakGlassUsernames`）だけが、期限まで login の画面からパスワードと認証アプリで入れるようにします。入った後にできるのは、
+利用者・権限・IdP の登録・認証アプリの登録の解除だけです（業務の data・個人情報・機能の開放・設定は扱えません）。`OIDC` で日常の管理者が
+2 名とも入れる時は、これを使わず、製品の手順書の緊急の手続（起票 1 名と承認 1 名）を使います。
+
+**障害の時も `LoginMode` は変えません**（`OIDC` を `LOCAL` にするなど）。変えると日常の管理者全員の login の仕方が変わり、方式ごとに要る値も
+変わるため、更新が拒まれるか、app が起動しないことがあります。日常の管理者が入れない時に使うのは、この緊急の入口だけです。
+
+開く前に確かめること:
+
+- 社内の変更の手続で、変更の番号を取ってあること。番号は英数字と `. _ : # / -` の 3〜54 文字です。**同じ番号で開けるのは 1 回だけです**
+  （閉じた後に同じ番号のまま起動すると、app は起動しません）。
+- 緊急の口座が認証アプリを登録してあること（登録が無いと app は起動しません）。障害の時は日常の管理者が入れないため、**平時に**、
+  日常の管理者が管理者の画面で確かめておきます。画面の上の帯に「緊急の口座 0/1 件」が出ていれば、緊急の口座が有効な管理者でないか、
+  認証アプリを登録していません（帯は 5 分ごとに数え直します）。帯が出ていないか、帯の緊急の口座が `1/1` 件なら登録済みです。
+  ただし、数え直しに失敗している間も帯は出ません。帯が出ていない時は、app の log（CloudWatch Logs）に
+  `[管理者] 管理者の人数を数え直せません` が出ていないことも確かめます。出ている時は、登録済みとは言えません。
+  登録の仕方は製品の手順書（緊急の口座の準備）です。
+- `Phase` が `Steady` であること（初回の準備の間は開けません）。
+
+**開ける**: 7.1 の 3 段で行います。
+
+1. `DesiredCount` だけを `0` にして更新します。
+2. `DesiredCount` が `0` のまま、`EmergencyAccessTicket` に変更の番号を、`EmergencyAccessExpiresAt` に期限を書いて更新します。期限は日本時間で
+   `2026-01-31T18:00:00+09:00` の形で書き、**3 の更新を始める時から 4 時間以内** にします（作業に要る時間だけにします）。過ぎた時刻・4 時間より
+   先の時刻・無い日付（2 月 30 日など）では、app は起動しません。`+09:00` 以外・形の誤り（13 月・24 時など）・片方だけは、更新が拒まれます。
+   書く前に、CloudShell で値を確かめます。日付として読めない値は `date` が `invalid date` で止まり、読めれば日本時間の時刻と残りの分を出します
+   （残りは 240 分以下で、作業に要る時間より長くします）。
+
+   ```bash
+   V='2026-01-31T18:00:00+09:00'; TZ=JST-9 date -d "$V" && echo "残り $(( ($(date -d "$V" +%s) - $(date +%s)) / 60 )) 分"
+   ```
+
+3. `DesiredCount` だけを `1` にして更新します。起動すると、有効な管理者全員に通知が届き（mail を使う時は mail も）、app の log に
+   `[緊急の入口] 緊急の口座を期限 ... まで開きました` が出ます。
+
+**閉じる**: 作業が終わったら、期限を待たずに、7.1 の 3 段で閉じます。
+
+1. `DesiredCount` だけを `0` にして更新します。
+2. `DesiredCount` が `0` のまま、`EmergencyAccessTicket` と `EmergencyAccessExpiresAt` を両方とも空にして更新します。
+3. `DesiredCount` だけを `1` にして更新します。この起動で緊急の入口が閉じ、緊急の口座の login が全て切れ、有効な管理者全員に通知が届きます。
+
+期限が過ぎると、緊急の口座は自動で入れなくなります。ただし、**期限の過ぎた 2 つの値を残したままにすると、次に app が起動し直す時（ECS が
+task を入れ替える時を含む）に、app は起動しません**。期限が過ぎたら、すぐに「閉じる」を行います。時間が足りない時は、新しい変更の番号と新しい
+期限で「開ける」を 1 から行います（新しい番号で開けると、前の番号の入口は閉じます）。
 
 ## 8. 警報の一覧
 
@@ -843,6 +912,9 @@ login の失敗・lock・二段階認証の失敗などの数（計測値の名�
 | DB | RDS の自動 backup（35 日） | 5 分ほど前までの、任意の時点 |
 | file | AWS Backup（1 時間ごと。35 日） | 最後の backup まで。開始の幅（1 時間）を含め、最大で 2 時間ほど前 |
 | 保全の記録の DB（使う時だけ） | RDS の自動 backup（35 日）と AWS Backup（1 日 1 回。35 日。業務の data と別の置き場所） | 5 分ほど前までの、任意の時点 |
+
+**backup の task はありません。** 上の表のとおり、DB は RDS の自動 backup で、file は AWS Backup で取ります（保全の記録の DB は、その両方）。
+自社の server で動かす MySQL のための backup の道具は、AWS では使いません。
 
 **この版では、DB を戻す作業も、その演習も行いません**（復元の手順書ができるまで）。戻す必要が起きたら、まず 7.3 で app を止め、何も消さずに製品の
 提供元へ連絡してください。自分で戻すと、次の所で取り返しが付かなくなることがあります。
@@ -959,7 +1031,19 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
 17. 追加の機能（7.6）を 1 つずつ有効にし、変更セットで増える物が 7.6 の表のとおりで、既定に戻すと消える（保全の記録の DB の stack は消さない）。
     外部システムの受信では、決めた送信元からの `/external-api/` の下だけが届き、他の送信元と、書き方を変えた path（`/External-API/`・
     `/x/../external-api/`）が 403 か 404 になる（B29）。
-18. 最後に 10 章の順で消し、残った物が一覧のとおりであることを確かめる。
+18. 保全の記録の DB（7.6 の 1〜8）: 4 と 6 の `journal accounts create`・`check` が終了 code 0（6 を 5 の前に行うと終了 code 3 で何も変わらない）。
+    `--app-user` を `ses_journal_appender` 以外にすると、何も変えずに終了 code 2。6・7 の後、画面「機能の開放」で、保全の記録の DB の条件が
+    合格する（app 用の利用者の権限と、保全の記録の DB の確かめ）。
+19. 緊急の入口（7.8。`Phase` が `Steady` の時）: 先に、管理者の画面の帯に「緊急の口座 0/1 件」が出ていないことを見る。7.8 の 2 の 1 行で期限の値を
+    確かめてから、開ける 3 段と閉じる 3 段を 1 回ずつ行う。開けた時に、有効な管理者全員に通知が届き、app の log に
+    `[緊急の入口] 緊急の口座を期限 ... まで開きました` が出て、緊急の口座が login の画面からパスワードと認証アプリで入れる。閉じた時に、緊急の
+    口座の login が切れ、通知が届く。
+20. 10 章の順で消し、残った物が一覧のとおりであることを確かめる。
+21. LOCAL の方式: 3 章の順に、別の名前の 10-data と 30-app を、`LoginMode` を `LOCAL` にして作る（`Oidc` で始まる項目は空、10-data の `oidc`
+    の秘密の値は入れない。消したばかりの名前は、削除を待つ物と重なることがあるため別の名前にする）。3.7・3.8 を通し、日常の管理者 2 名が
+    パスワードと認証アプリで login できる。緊急の口座は設定コードで最初の設定を終え、画面の上の帯に「緊急の口座 0/1 件」が出ない。
+    緊急の口座は、緊急の入口を開けていない間は login できない（拒まれる）ことも確かめる（入れることは 19 と同じ開け閉めで確かめる）。
+    終わったら、10 章の順で消す。
 
 **DB を任意の時点に戻す確認は、この版では行いません**（9 章）。
 

@@ -4,14 +4,16 @@
     "command は登録の時は help のままにし、実行の時に run-task の overrides で渡す（下の例）。接続するつもりの DB は、この task definition から写さず、実行する人が別に確かめた値を書く。entryPoint と environment は上書きしない。",
     "DB_MASTER_USERNAME・DB_MASTER_PASSWORD は、RDS が管理する master の secret（ManageMasterUserPassword）の username・password。executionRole は、app とも移行用（task-definition.migrator.json）とも分け、master の secret を読めるのをこの role だけにする。作業が終わったら、この role から master の secret の許可を外してよい。",
     "MIGRATOR_DB_PASSWORD・APP_DB_PASSWORD は、移行用と app の task definition が読む secret と同じ物（普段は今の値 AWSCURRENT）。password を替える時だけ、替える方の valueFrom を新しい値の版（…:password:AWSPENDING:）にした別の revision を登録する（ops/migrator/README.md 8.4。新しい値をいきなり AWSCURRENT にすると、app が接続できなくなる）。",
-    "保全の記録の DB（journal accounts）は、別の family にこの雛形を写し、接続先と secret を保全の記録の DB のものに替え、APP_DB_PASSWORD を外す。"
+    "保全の記録の DB（journal accounts）は、別の family にこの雛形を写し、接続先・master・MIGRATOR_DB_PASSWORD を保全の記録の DB のものに替える。APP_DB_PASSWORD は保全の記録の DB の app の secret の password（今の値。AWSPENDING にしない）に替え、同じ secret の username を APP_DB_USERNAME として足す（--app-user は、この username と同じ名前だけを受け付ける）。app 用の利用者を作らない間は、APP_DB_USERNAME・APP_DB_PASSWORD を両方とも外してよい。"
   ],
   "_commandExamples": [
     ["db", "accounts", "create", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db", "--migrator-user=ses_migrator", "--app-user=ses_app", "--client-cidr=10.0.0.0/16"],
     ["db", "accounts", "check", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db", "--migrator-user=ses_migrator", "--app-user=ses_app", "--client-cidr=10.0.0.0/16"],
     ["db", "accounts", "create", "--expect-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=ses_manager_db", "--migrator-user=ses_migrator", "--app-user=ses_app", "--client-cidr=10.0.0.0/16", "--rotate-password=app"],
     ["journal", "accounts", "create", "--expect-host=ses-journal.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=privacy_journal", "--migrator-user=ses_journal_migrator", "--client-cidr=10.0.0.0/16", "--app-db-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--app-server-uuid=00000000-0000-0000-0000-000000000000"],
-    ["journal", "accounts", "check", "--expect-host=ses-journal.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=privacy_journal", "--migrator-user=ses_journal_migrator", "--client-cidr=10.0.0.0/16", "--app-db-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--app-server-uuid=00000000-0000-0000-0000-000000000000"]
+    ["journal", "accounts", "check", "--expect-host=ses-journal.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=privacy_journal", "--migrator-user=ses_journal_migrator", "--client-cidr=10.0.0.0/16", "--app-db-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--app-server-uuid=00000000-0000-0000-0000-000000000000"],
+    ["journal", "accounts", "create", "--expect-host=ses-journal.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=privacy_journal", "--migrator-user=ses_journal_migrator", "--client-cidr=10.0.0.0/16", "--app-db-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--app-server-uuid=00000000-0000-0000-0000-000000000000", "--app-user=ses_journal_appender"],
+    ["journal", "accounts", "check", "--expect-host=ses-journal.example.ap-northeast-1.rds.amazonaws.com", "--expect-schema=privacy_journal", "--migrator-user=ses_journal_migrator", "--client-cidr=10.0.0.0/16", "--app-db-host=ses-db.example.ap-northeast-1.rds.amazonaws.com", "--app-server-uuid=00000000-0000-0000-0000-000000000000", "--app-user=ses_journal_appender"]
   ],
   "family": "ses-manager-migrator-admin-prod",
   "networkMode": "awsvpc",

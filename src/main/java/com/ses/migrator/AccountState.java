@@ -94,8 +94,10 @@ final class AccountState {
                     limits.add("password の再利用の制限");
                 }
                 List<String> grants = MigratorConnections.rows(master, account.showGrants()).stream().map(row -> row.get(0)).toList();
+                // 表の単位の権限だけを持つ利用者（保全の記録の DB の app 用の利用者）は、表ごとに読む
                 return new DatabaseAccount.State(true, others, plugin, tls == null ? "" : tls, locked, expired, second,
-                        String.join("、", limits), DatabasePrivileges.read(schema, grants));
+                        String.join("、", limits), account.tables().isEmpty() ? DatabasePrivileges.read(schema, grants)
+                        : DatabasePrivileges.readTables(schema, grants));
             }
         }
     }
@@ -107,6 +109,20 @@ final class AccountState {
             statement.setString(1, schema);
             try (ResultSet result = statement.executeQuery()) {
                 return result.next() ? Map.of("schema_character_set", result.getString(1), "schema_collation", result.getString(2)) : null;
+            }
+        }
+    }
+
+    /** schema にある表の名前（schema が無ければ空）。 */
+    static Set<String> tables(Connection master, String schema) throws SQLException {
+        try (PreparedStatement statement = master.prepareStatement("SELECT table_name FROM information_schema.tables WHERE table_schema = ?")) {
+            statement.setString(1, schema);
+            try (ResultSet result = statement.executeQuery()) {
+                Set<String> names = new TreeSet<>();
+                while (result.next()) {
+                    names.add(result.getString(1));
+                }
+                return names;
             }
         }
     }

@@ -163,7 +163,7 @@ class CloudFormationDatabaseTest {
                 count++;
             }
         }
-        assertThat(count).isEqualTo(18);
+        assertThat(count).isEqualTo(22);
         // 各 task definition が渡す設定は、その task で実行する命令のどれかが受け付ける
         assertThat(accepted.keySet()).containsExactlyInAnyOrderElementsOf(new TreeSet<>(runners.values()));
         accepted.forEach((runner, names) -> {
