@@ -18,6 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -30,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 起動の仕方・権限（書込みなし）・第三者の action の SHA の固定・secret の渡し方（信頼できる context の条件と Environment release）・
  * 署名の前の作り直しの照合・手順の順・外へ公開しないこと・納品する image そのものの検査を確かめる。あわせて、
  * release の job が success を求める CI の check の一覧（{@code scripts/release/required-checks.txt}）が {@code ci.yml} の job と過不足なく
- * 一致すること、公開鍵の置き場所に秘密鍵や余計な file が無いこと、DB の表の版を 1 か所から読めることを確かめる。
+ * 一致すること、公開鍵の置き場所に秘密鍵や余計な file が無いこと、DB の表の版を 1 か所から読めること、repo に gitlink が無いことを確かめる。
  * 道具そのものの動きは {@link DeliveryToolScriptTest} が確かめる。
  */
 class ReleaseWorkflowTest {
@@ -387,6 +388,42 @@ class ReleaseWorkflowTest {
                     assertThat(privateKey.matcher(body).find()).as("秘密鍵を repo に置かない: %s", file).isFalse();
                 }
             }
+        }
+    }
+
+    @Test
+    void repoにgitlinkを置かずreleaseのcheckoutを止めない() throws Exception {
+        // release.yml の checkout は persist-credentials: false なので、checkout の step の中で submodule を走査して認証を外す。
+        // .gitmodules に URL の無い gitlink（mode 160000）があると、そこで git が exit 128 になり、納品物を作る前に止まる
+        // （2026-12-07 の手動の試し。.agents/skills/ の下の path が gitlink として入っていた）。ci.yml の checkout は同じ走査を
+        // job の後片付けでするので、失敗が警告になるだけで CI は気付かない。release の checkout の設定は変えず、gitlink を置かない。
+        Path listed = Files.createTempFile("git-ls-files", ".txt");
+        try {
+            Process git = new ProcessBuilder("git", "ls-files", "--stage").redirectErrorStream(true)
+                    .redirectOutput(listed.toFile()).start();
+            if (!git.waitFor(30, TimeUnit.SECONDS)) {
+                git.destroyForcibly();
+                throw new AssertionError("git ls-files が 30 秒で終わらない");
+            }
+            String out = Files.readString(listed, StandardCharsets.UTF_8);
+            assertThat(git.exitValue()).as(out).isZero();
+            assertThat(out.lines().filter(line -> line.startsWith("160000 ")).toList()).as("gitlink（submodule）を repo に置かない").isEmpty();
+        } finally {
+            Files.deleteIfExists(listed);
+        }
+    }
+
+    @Test
+    void releaseのcheckoutは資格情報を残さずsubmoduleを取らない() throws IOException {
+        // 署名の job は secret を持つので、checkout の資格情報を .git/config に残さない（どの job も同じ設定にそろえる）。
+        Map<String, Object> jobs = map(load(RELEASE).get("jobs"));
+        assertThat(jobs).isNotEmpty();
+        for (Map.Entry<String, Object> job : jobs.entrySet()) {
+            List<Map<String, Object>> checkouts = steps(job.getValue()).stream()
+                    .filter(step -> String.valueOf(step.get("uses")).startsWith("actions/checkout@")).toList();
+            assertThat(checkouts).as("%s の checkout は 1 つ", job.getKey()).hasSize(1);
+            assertThat(map(checkouts.get(0).get("with"))).as("%s の checkout は資格情報を残さず submodule を取らない", job.getKey())
+                    .containsEntry("persist-credentials", false).doesNotContainKey("submodules");
         }
     }
 
