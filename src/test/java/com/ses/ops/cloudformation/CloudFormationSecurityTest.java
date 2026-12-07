@@ -19,6 +19,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static com.ses.ops.cloudformation.CfnFixtures.bootstrap;
+import static com.ses.ops.cloudformation.CfnFixtures.emergency;
+import static com.ses.ops.cloudformation.CfnFixtures.local;
 import static com.ses.ops.cloudformation.CfnFixtures.steady;
 import static com.ses.ops.cloudformation.CfnFixtures.with;
 import static com.ses.ops.cloudformation.CfnTemplate.asList;
@@ -674,6 +676,15 @@ class CloudFormationSecurityTest {
         assertThat(resources(CfnFixtures.app(with(steady(), "MailEnabled", "true", "SmtpHost", "smtp.example.com", "MailFrom", "a@example.com",
                 "FreeeEnabled", "true", "FreeeClientId", "c", "FreeeRedirectUri", "https://ses.example.com/f")), "AppExecutionRole", "ReadSecrets"))
                 .contains(secret + "smtp-Ab12Cd", secret + "freee-Ab12Cd", secret + "app/FREEE_TOKEN_ENCRYPTION_KEY-Ab12Cd").doesNotHaveDuplicates();
+        // LOCAL の方式では、app は IdP の client の secret を読まない（task definition が参照しない物は読めない）
+        for (Map<String, String> parameters : List.of(local(bootstrap()), local(steady()))) {
+            CfnStack stack = CfnFixtures.app(parameters);
+            Set<String> referenced = new TreeSet<>();
+            EcsTaskDefinitionJson.render(stack.properties("AppTaskDefinition")).path("containerDefinitions").get(0).path("secrets")
+                    .forEach(entry -> referenced.add(entry.path("valueFrom").asText().replaceFirst(":[^:]+::$", "")));
+            assertThat(new TreeSet<>(resources(stack, "AppExecutionRole", "ReadSecrets"))).isEqualTo(referenced).noneMatch(arn -> arn.contains("/oidc-"));
+        }
+        assertThat(resources(CfnFixtures.app(steady()), "AppExecutionRole", "ReadSecrets")).contains(secret + "oidc-Ab12Cd");
     }
 
     /** 6 つの task は、それぞれ別の execution role で、自分の task definition が参照する secret だけを読む。master の secret は 2 つの Admin だけ。 */
@@ -980,6 +991,12 @@ class CloudFormationSecurityTest {
         threeSteps(bootstrapping, "BootstrapExpiresAt", "2030-01-01T00:00:00+09:00");
         // 初回の準備の終わり（Bootstrap から Steady）も同じ。期限の過ぎた Bootstrap の app は起動を拒むため、戻る先が 1 であってはならない
         threeSteps(bootstrapping, "Phase", "Steady", "BootstrapExpiresAt", "", "BreakGlassUsernames", "emergency1", "ClientCidr", "0.0.0.0/0");
+        threeSteps(local(bootstrapping), "Phase", "Steady", "BootstrapExpiresAt", "", "BreakGlassUsernames", "emergency1", "ClientCidr", "0.0.0.0/0");
+        // 緊急の入口を開く・閉じる（閉じる時も 3 段。期限の過ぎた設定が残ると、次の起動で app が起動しないため、使い終えたら必ず外す）
+        for (Map<String, String> each : List.of(running, local(running))) {
+            Map<String, String> opened = threeSteps(each, emergency());
+            threeSteps(opened, "EmergencyAccessExpiresAt", "", "EmergencyAccessTicket", "");
+        }
     }
 
     /** task definition と service に触らない変更は、app を止めずに 1 回で行える（変更セットの見方の根拠）。 */

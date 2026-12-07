@@ -29,16 +29,19 @@ import static com.ses.ops.cloudformation.CfnFixtures.PARTNER_OUTBOUND;
 import static com.ses.ops.cloudformation.CfnFixtures.bootstrap;
 import static com.ses.ops.cloudformation.CfnFixtures.everything;
 import static com.ses.ops.cloudformation.CfnFixtures.digest;
+import static com.ses.ops.cloudformation.CfnFixtures.emergency;
+import static com.ses.ops.cloudformation.CfnFixtures.local;
 import static com.ses.ops.cloudformation.CfnFixtures.steady;
 import static com.ses.ops.cloudformation.CfnFixtures.with;
 import static com.ses.ops.cloudformation.CfnTemplate.asMap;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 30-app の task definition を parameter の組で展開し、登録する JSON の雛形（{@code infra/ecs/task-definition.prod.json}・
- * {@code task-definition.migrator.json}）と 1 対 1 で一致することの静的検査（AWS・Docker 不要）。
+ * 30-app の task definition を parameter の組で展開し、登録する JSON の雛形（login の方式ごとに {@code infra/ecs/task-definition.prod.json}（OIDC）・
+ * {@code task-definition.prod.local-login.json}（LOCAL）、{@code task-definition.migrator.json}）と 1 対 1 で一致することの静的検査（AWS・Docker 不要）。
  *
- * <p>展開した JSON は {@code target/cloudformation-rendered} に書き出す。既存の照合 script
+ * <p>展開した JSON は {@code target/cloudformation-rendered} に書き出す（LOCAL の方式と緊急の入口を開く組は
+ * {@code target/cloudformation-rendered-login}。照合 script の自己試験が、既定の directory の組の数を固定で確かめるため）。既存の照合 script
  * （{@code validate-task-definition.ps1}・{@code validate-migrator-task-definition.ps1}）に通すのは
  * {@code scripts/release/validate-rendered-task-definitions.ps1}（CI の job {@code cloudformation-guard}。fast-test が書き出した
  * JSON を artifact で受け取る）で、この試験は script を動かさない。移行用の image の task（業務の DB・DB の管理者・点検・保全の記録の DB）は、
@@ -47,13 +50,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CloudFormationTaskDefinitionTest {
 
     private static final Path OUTPUT = Path.of("target", "cloudformation-rendered");
+    private static final Path LOGIN_OUTPUT = Path.of("target", "cloudformation-rendered-login");
     private static final Path APP_TEMPLATE = Path.of("infra", "ecs", "task-definition.prod.json");
+    private static final Path LOCAL_TEMPLATE = Path.of("infra", "ecs", "task-definition.prod.local-login.json");
     private static final Path MIGRATOR_TEMPLATE = Path.of("infra", "ecs", "task-definition.migrator.json");
     private static final Path RUNBOOK = Path.of(".kiro", "specs", "production-launch", "deploy-runbook.md");
     private static final String SITE = "<site>";
 
     /** 展開して照合 script に通す組。 */
     private record Scenario(String file, String kind, String phase, String scheduler, Map<String, String> parameters) {
+
+        /** LOCAL の方式と緊急の入口を開く組は、別の directory に書き出す（CI は同じ照合 script に {@code -Directory} で渡す）。 */
+        Path output() {
+            return file.contains("-local") || file.contains("-emergency") ? LOGIN_OUTPUT : OUTPUT;
+        }
     }
 
     /** 種類ごとの task definition と、照合 script に渡す「分けるべき role」（移行用・DB の管理者）。app の role は全ての種類に渡す。 */
@@ -74,25 +84,38 @@ class CloudFormationTaskDefinitionTest {
                 "AlbScheme", "internal", "MetricsScraperCidr", "198.51.100.8/32"};
         String[] optional = {"MailEnabled", "true", "SmtpHost", "smtp.example.com", "SmtpPort", "465", "MailFrom", "ses@example.com",
                 "FreeeEnabled", "true", "FreeeClientId", "client-1", "FreeeRedirectUri", "https://ses.example.com/freee/callback",
-                "OidcAcceptedMfaAmr", "mfa,hwk", "OidcAcceptedMfaAcr", "urn:example:acr:2", "PrivacyTrustAnchorFile",
-                "/app/privacy-trust/trust.json", "PrivacyTrustMaxDocumentAge", "7d", "QuiesceDisabledTicket", "CHG-1234",
+                "PrivacyTrustAnchorFile", "/app/privacy-trust/trust.json", "PrivacyTrustMaxDocumentAge", "7d", "QuiesceDisabledTicket", "CHG-1234",
                 "FeatureEnablementAllowed", "false", "ResumeLedgerCopyAlignmentEnabled", "true"};
+        // IdP の二段階認証の値は OIDC の時だけ書ける
+        String[] mfa = {"OidcAcceptedMfaAmr", "mfa,hwk", "OidcAcceptedMfaAcr", "urn:example:acr:2"};
         return List.of(
                 new Scenario("app-initial.json", "app", "Initial", "Disabled", bootstrap()),
                 new Scenario("app-initial-running-network.json", "app", "Initial", "Disabled", with(with(bootstrap(), network), "DesiredCount", "1")),
                 new Scenario("app-steady-scheduler-off.json", "app", "Steady", "Disabled", steady()),
                 new Scenario("app-steady-scheduler-on.json", "app", "Steady", "Enabled", with(steady(), "SchedulerEnabled", "true", "DesiredCount", "1")),
                 new Scenario("app-steady-network.json", "app", "Steady", "Enabled", with(with(steady(), network), "SchedulerEnabled", "true")),
-                new Scenario("app-steady-optional.json", "app", "Steady", "Disabled", with(steady(), optional)),
+                new Scenario("app-steady-optional.json", "app", "Steady", "Disabled", with(with(steady(), optional), mfa)),
                 new Scenario("app-steady-optional-network.json", "app", "Steady", "Enabled",
-                        with(with(with(steady(), optional), network), "SchedulerEnabled", "true")),
+                        with(with(with(with(steady(), optional), mfa), network), "SchedulerEnabled", "true")),
                 // 追加の機能（1 つずつと、全部）
                 new Scenario("app-steady-data-import.json", "app", "Steady", "Disabled", with(steady(), DATA_IMPORT)),
                 new Scenario("app-steady-partner-inbound.json", "app", "Steady", "Disabled", with(steady(), PARTNER_INBOUND)),
                 new Scenario("app-steady-partner-outbound.json", "app", "Steady", "Disabled", with(steady(), PARTNER_OUTBOUND)),
                 new Scenario("app-steady-hold-journal.json", "app", "Steady", "Disabled", with(steady(), HOLD_JOURNAL)),
                 new Scenario("app-initial-everything.json", "app", "Initial", "Disabled", with(with(with(bootstrap(), DATA_IMPORT), PARTNER_OUTBOUND), HOLD_JOURNAL)),
-                new Scenario("app-steady-everything.json", "app", "Steady", "Enabled", with(with(everything(steady()), optional), "SchedulerEnabled", "true")),
+                new Scenario("app-steady-everything.json", "app", "Steady", "Enabled",
+                        with(with(with(everything(steady()), optional), mfa), "SchedulerEnabled", "true")),
+                // login の方式が LOCAL（IdP の項目と client の secret を渡さない）
+                new Scenario("app-initial-local.json", "app", "Initial", "Disabled", local(bootstrap())),
+                new Scenario("app-steady-local.json", "app", "Steady", "Enabled", with(local(steady()), "SchedulerEnabled", "true", "DesiredCount", "1")),
+                new Scenario("app-steady-local-optional-network.json", "app", "Steady", "Disabled", with(with(local(steady()), optional), network)),
+                new Scenario("app-initial-local-everything.json", "app", "Initial", "Disabled",
+                        with(with(with(local(bootstrap()), DATA_IMPORT), PARTNER_OUTBOUND), HOLD_JOURNAL)),
+                new Scenario("app-steady-local-everything.json", "app", "Steady", "Enabled",
+                        with(with(everything(local(steady())), optional), "SchedulerEnabled", "true")),
+                // 緊急の入口を開く（どちらの方式でも同じ 2 つだけを足す）
+                new Scenario("app-steady-emergency.json", "app", "Steady", "Enabled", with(with(steady(), emergency()), "SchedulerEnabled", "true")),
+                new Scenario("app-steady-local-emergency.json", "app", "Steady", "Disabled", with(local(steady()), emergency())),
                 new Scenario("migrator-first.json", "migrator", "", "", bootstrap()),
                 new Scenario("migrator-later.json", "migrator", "", "", with(steady(), "IncludeInitialAdminPassword", "false")),
                 new Scenario("migrator-everything.json", "migrator", "", "", everything(steady())),
@@ -107,21 +130,24 @@ class CloudFormationTaskDefinitionTest {
 
     @Test
     void 展開したtask_definitionを照合scriptに渡すfileとして書き出す() throws IOException {
-        Files.createDirectories(OUTPUT);
-        // 前の実行の file が残ると、照合 script が index と合わないとして拒む
-        try (Stream<Path> old = Files.list(OUTPUT)) {
-            for (Path file : old.filter(path -> path.toString().endsWith(".json")).toList()) {
-                Files.delete(file);
+        Map<Path, ArrayNode> indexes = new LinkedHashMap<>();
+        for (Path output : List.of(OUTPUT, LOGIN_OUTPUT)) {
+            Files.createDirectories(output);
+            // 前の実行の file が残ると、照合 script が index と合わないとして拒む
+            try (Stream<Path> old = Files.list(output)) {
+                for (Path file : old.filter(path -> path.toString().endsWith(".json")).toList()) {
+                    Files.delete(file);
+                }
             }
+            indexes.put(output, EcsTaskDefinitionJson.JSON.createArrayNode());
         }
-        ArrayNode index = EcsTaskDefinitionJson.JSON.createArrayNode();
         for (Scenario scenario : scenarios()) {
             CfnStack stack = CfnFixtures.app(scenario.parameters());
             assertThat(stack.parameterProblems()).as(scenario.file()).isEmpty();
             assertThat(stack.ruleViolations()).as(scenario.file()).isEmpty();
             Kind kind = KINDS.get(scenario.kind());
-            write(scenario.file(), taskDefinition(stack, kind.resource()));
-            ObjectNode entry = index.addObject();
+            write(scenario.output().resolve(scenario.file()), taskDefinition(stack, kind.resource()));
+            ObjectNode entry = indexes.get(scenario.output()).addObject();
             entry.put("file", scenario.file());
             entry.put("kind", scenario.kind());
             entry.put("phase", scenario.phase());
@@ -130,8 +156,12 @@ class CloudFormationTaskDefinitionTest {
             entry.put("migratorExecutionRoleArn", roleArn(scenario.parameters(), kind.migratorRole()));
             entry.put("adminExecutionRoleArn", roleArn(scenario.parameters(), kind.adminRole()));
         }
-        write("index.json", index);
-        assertThat(OUTPUT.resolve("index.json")).exists();
+        for (Map.Entry<Path, ArrayNode> index : indexes.entrySet()) {
+            write(index.getKey().resolve("index.json"), index.getValue());
+        }
+        // 既定の directory は照合 script の自己試験が数を固定で確かめる 22 組（app 13）。LOCAL の方式と緊急の入口は別の 7 組（全て app）
+        assertThat(indexes.get(OUTPUT)).hasSize(22);
+        assertThat(indexes.get(LOGIN_OUTPUT)).hasSize(7).allMatch(entry -> entry.get("kind").asText().equals("app"));
     }
 
     /**
@@ -196,13 +226,20 @@ class CloudFormationTaskDefinitionTest {
         }
     }
 
-    /** 初回の準備の間の既定の parameter では、雛形そのものになる（置き換えるべき場所だけが違う）。 */
+    /** 初回の準備の間の既定の parameter では、login の方式ごとの雛形そのものになる（置き換えるべき場所だけが違う）。 */
     @Test
     void 初回の準備の間は雛形のtask_definitionと1対1で一致する() throws IOException {
         JsonNode rendered = taskDefinition(CfnFixtures.app(bootstrap()), "AppTaskDefinition");
         JsonNode template = read(APP_TEMPLATE);
 
         assertThat(normalized(rendered, template)).isEqualTo(normalized(template, template));
+        // LOCAL の方式は、LOCAL の雛形と 1 対 1（IdP の 5 項目と client の 2 つの secret が無く、LOGIN_MODE だけが違う）
+        JsonNode local = taskDefinition(CfnFixtures.app(local(bootstrap())), "AppTaskDefinition");
+        JsonNode localTemplate = read(LOCAL_TEMPLATE);
+        assertThat(normalized(local, localTemplate)).isEqualTo(normalized(localTemplate, localTemplate));
+        assertThat(environment(local, "LOGIN_MODE")).isEqualTo("LOCAL");
+        assertThat(environments(local).keySet()).noneMatch(name -> name.startsWith("OIDC_") && !name.equals("OIDC_TENANT_ID"));
+        assertThat(secrets(local).keySet()).noneMatch(name -> name.startsWith("OIDC_"));
         assertThat(rendered.path("containerDefinitions").get(0).path("image").asText())
                 .isEqualTo("123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/ses-prod-registry/app@" + digest('a'));
         assertThat(rendered.path("containerDefinitions").get(1).path("image").asText())
@@ -214,17 +251,19 @@ class CloudFormationTaskDefinitionTest {
 
     @Test
     void secretの参照はJSONの鍵まで雛形と一致しそれぞれの役割のsecretだけを指す() throws IOException {
-        JsonNode template = read(APP_TEMPLATE);
-        JsonNode rendered = taskDefinition(CfnFixtures.app(bootstrap()), "AppTaskDefinition");
-        Map<String, String> actual = secrets(rendered);
+        for (boolean localLogin : List.of(false, true)) {
+            JsonNode template = read(localLogin ? LOCAL_TEMPLATE : APP_TEMPLATE);
+            JsonNode rendered = taskDefinition(CfnFixtures.app(localLogin ? local(bootstrap()) : bootstrap()), "AppTaskDefinition");
+            Map<String, String> actual = secrets(rendered);
 
-        assertThat(actual.keySet()).containsExactlyElementsOf(secrets(template).keySet());
-        secrets(template).forEach((name, reference) -> {
-            assertThat(reference).as(name).startsWith("arn:aws:secretsmanager:");
-            String key = reference.split(":")[7];
-            assertThat(actual.get(name)).as(name).matches("arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:ses-prod-data/"
-                    + "[A-Za-z0-9_/-]+-[A-Za-z0-9]{6}:" + Pattern.quote(key) + "::");
-        });
+            assertThat(actual.keySet()).containsExactlyElementsOf(secrets(template).keySet());
+            secrets(template).forEach((name, reference) -> {
+                assertThat(reference).as(name).startsWith("arn:aws:secretsmanager:");
+                String key = reference.split(":")[7];
+                assertThat(actual.get(name)).as(name).matches("arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:ses-prod-data/"
+                        + "[A-Za-z0-9_/-]+-[A-Za-z0-9]{6}:" + Pattern.quote(key) + "::");
+            });
+        }
         // secret の JSON の中に、参照した key がある（自動で作る値の key か、利用者名などの固定の値）
         Map<String, Set<String>> keys = new LinkedHashMap<>();
         for (CfnStack data : List.of(CfnFixtures.data(Map.of()), CfnFixtures.journal(Map.of())))
@@ -268,14 +307,18 @@ class CloudFormationTaskDefinitionTest {
     /** 段階・scheduler・任意の設定の差は、決めた環境変数だけに出る。他は雛形のまま。 */
     @Test
     void 段階や任意の設定の差は決めた設定だけに出る() throws IOException {
-        JsonNode template = read(APP_TEMPLATE);
-        JsonNode initial = taskDefinition(CfnFixtures.app(bootstrap()), "AppTaskDefinition");
+        JsonNode oidcInitial = taskDefinition(CfnFixtures.app(bootstrap()), "AppTaskDefinition");
+        JsonNode localInitial = taskDefinition(CfnFixtures.app(local(bootstrap())), "AppTaskDefinition");
         for (Scenario scenario : scenarios()) {
             if (!scenario.kind().equals("app")) {
                 continue;
             }
             JsonNode rendered = taskDefinition(CfnFixtures.app(scenario.parameters()), "AppTaskDefinition");
             Map<String, String> given = scenario.parameters();
+            // login の方式ごとの雛形と初回の形から比べる（方式による差は、雛形どうしの差だけ）
+            boolean localLogin = given.get("LoginMode").equals("LOCAL");
+            JsonNode template = read(localLogin ? LOCAL_TEMPLATE : APP_TEMPLATE);
+            JsonNode initial = localLogin ? localInitial : oidcInitial;
             boolean steady = given.get("Phase").equals("Steady");
             Map<String, String> expected = new LinkedHashMap<>(environments(initial));
             expected.put("SECURITY_BOOTSTRAP_EXPIRES_AT", given.getOrDefault("BootstrapExpiresAt", ""));
@@ -289,12 +332,19 @@ class CloudFormationTaskDefinitionTest {
             Set<String> expectedSecrets = new LinkedHashSet<>(secrets(template).keySet());
             if (given.containsKey("MailEnabled")) {
                 expected.putAll(Map.of("SMTP_HOST", "smtp.example.com", "SMTP_PORT", "465", "MAIL_FROM", "ses@example.com", "FREEE_ENABLED", "true",
-                        "FREEE_CLIENT_ID", "client-1", "FREEE_REDIRECT_URI", "https://ses.example.com/freee/callback",
-                        "OIDC_ACCEPTED_MFA_AMR", "mfa,hwk", "OIDC_ACCEPTED_MFA_ACR", "urn:example:acr:2"));
+                        "FREEE_CLIENT_ID", "client-1", "FREEE_REDIRECT_URI", "https://ses.example.com/freee/callback"));
                 expected.putAll(Map.of("PRIVACY_TRUST_KMS_ANCHOR_FILE", "/app/privacy-trust/trust.json", "PRIVACY_TRUST_KMS_MAX_DOCUMENT_AGE", "7d",
                         "BACKUP_QUIESCE_ENABLED", "false", "BACKUP_QUIESCE_DISABLED_TICKET", "CHG-1234", "FEATURE_ENABLEMENT_ALLOWED", "false",
                         "RESUME_LEDGER_COPY_ALIGNMENT_ENABLED", "true"));
                 expectedSecrets.addAll(List.of("SMTP_USERNAME", "SMTP_PASSWORD", "FREEE_CLIENT_SECRET", "FREEE_TOKEN_ENCRYPTION_KEY"));
+            }
+            if (given.containsKey("OidcAcceptedMfaAmr")) {
+                expected.putAll(Map.of("OIDC_ACCEPTED_MFA_AMR", "mfa,hwk", "OIDC_ACCEPTED_MFA_ACR", "urn:example:acr:2"));
+            }
+            // 緊急の入口は、2 つの parameter の値をそのまま渡す（Steady の時だけ）
+            if (!given.getOrDefault("EmergencyAccessTicket", "").isEmpty()) {
+                assertThat(steady).as(scenario.file()).isTrue();
+                expected.putAll(Map.of("EMERGENCY_ACCESS_EXPIRES_AT", given.get("EmergencyAccessExpiresAt"), "EMERGENCY_ACCESS_TICKET", "CHG-1234"));
             }
             // 追加の機能は、使う時だけ、決めた設定だけを足す
             boolean inbound = "true".equals(given.get("EnablePartnerInbound"));
@@ -375,7 +425,7 @@ class CloudFormationTaskDefinitionTest {
 
     /**
      * runbook §1.0 の必須の設定（1〜26 と 43。freee を使う時は 30 まで。31 と 42 は明示する）が、どの段階でも task definition に現れる。
-     * 44・45（緊急の入口）は既定では置かない（ENT-AUTH-F1）。
+     * 6〜12（IdP の 5 項目と client）は OIDC の方式だけで、LOCAL の方式には現れない。44・45（緊急の入口）は、開く組の時だけ置く（ENT-AUTH-F1）。
      */
     @Test
     void runbookの必須の設定は全てtask_definitionに現れる() throws IOException {
@@ -389,14 +439,22 @@ class CloudFormationTaskDefinitionTest {
             Set<String> names = new LinkedHashSet<>(environments(rendered).keySet());
             names.addAll(secrets(rendered).keySet());
             boolean freee = scenario.parameters().getOrDefault("FreeeEnabled", "false").equals("true");
+            boolean localLogin = scenario.parameters().get("LoginMode").equals("LOCAL");
+            boolean emergencyOpen = !scenario.parameters().getOrDefault("EmergencyAccessTicket", "").isEmpty();
             rows.forEach((number, name) -> {
-                if (number <= 26 || number <= 30 && freee || number == 31 || number == 42 || number == 43) {
+                boolean oidcOnly = number >= 6 && number <= 12;
+                if ((number <= 26 || number <= 30 && freee || number == 31 || number == 42 || number == 43) && !(oidcOnly && localLogin)) {
                     assertThat(names).as("%s: %d 番の設定", scenario.file(), number).contains(name.replace("<VERSION>", "V1"));
+                }
+                if (oidcOnly && localLogin) {
+                    assertThat(names).as("%s: %d 番の設定（OIDC の方式だけ）", scenario.file(), number).doesNotContain(name);
                 }
             });
             assertThat(names).contains("INTEGRATION_HUB_BOUND_TENANT_ID", "TZ", "FILE_SCANNER_HOST", "METRICS_SCRAPER_PASSWORD");
-            assertThat(names).doesNotContain(rows.get(44), rows.get(45), "OIDC_ENABLED", "LOCAL_LOGIN_ENABLED");
-            assertThat(environment(rendered, "LOGIN_MODE")).isEqualTo("OIDC");
+            assertThat(names).doesNotContain("OIDC_ENABLED", "LOCAL_LOGIN_ENABLED");
+            assertThat(names.contains(rows.get(44))).as(scenario.file()).isEqualTo(emergencyOpen);
+            assertThat(names.contains(rows.get(45))).as(scenario.file()).isEqualTo(emergencyOpen);
+            assertThat(environment(rendered, "LOGIN_MODE")).isEqualTo(localLogin ? "LOCAL" : "OIDC");
             assertThat(environment(rendered, "SECURITY_BOOTSTRAP_ENABLED")).isEqualTo(scenario.phase().equals("Initial") ? "true" : null);
         }
     }
@@ -568,8 +626,8 @@ class CloudFormationTaskDefinitionTest {
         return EcsTaskDefinitionJson.JSON.readTree(json);
     }
 
-    private static void write(String file, JsonNode json) throws IOException {
-        Files.writeString(OUTPUT.resolve(file), EcsTaskDefinitionJson.JSON.writerWithDefaultPrettyPrinter().writeValueAsString(json) + "\n",
+    private static void write(Path file, JsonNode json) throws IOException {
+        Files.writeString(file, EcsTaskDefinitionJson.JSON.writerWithDefaultPrettyPrinter().writeValueAsString(json) + "\n",
                 StandardCharsets.UTF_8);
     }
 }

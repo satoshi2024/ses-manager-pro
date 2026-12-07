@@ -73,6 +73,25 @@ public final class CfnFixtures {
         return parameters;
     }
 
+    /** login の方式が OIDC の時だけ書く 30-app の parameter（LOCAL の時は全て空）。 */
+    public static final List<String> OIDC_PARAMETERS = List.of("OidcIssuerUri", "OidcAuthorizationUri", "OidcTokenUri", "OidcJwkSetUri",
+            "OidcUserInfoUri", "OidcAcceptedMfaAmr", "OidcAcceptedMfaAcr");
+
+    /** 同じ組を、login の方式を LOCAL（パスワードと認証アプリ。IdP を使わない）にして作る。 */
+    public static Map<String, String> local(Map<String, String> parameters) {
+        Map<String, String> result = with(parameters, "LoginMode", "LOCAL");
+        OIDC_PARAMETERS.forEach(result::remove);
+        return result;
+    }
+
+    /**
+     * 緊急の入口を開く 2 つの parameter。期限は今から 3 時間 50 分後（照合 script は、照合する時から 4 時間以内の未来だけを通す。
+     * 展開した後に照合するため、その間の時間の分だけ短くする）。
+     */
+    public static String[] emergency() {
+        return new String[]{"EmergencyAccessExpiresAt", inMinutes(230), "EmergencyAccessTicket", "CHG-1234"};
+    }
+
     /** 通常の運用（Steady）の 30-app の parameter。 */
     public static Map<String, String> steady() {
         Map<String, String> parameters = common();
@@ -176,7 +195,11 @@ public final class CfnFixtures {
     }
 
     static String inHours(int hours) {
-        return OffsetDateTime.now(ZoneOffset.ofHours(9)).plusHours(hours).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX"));
+        return inMinutes(hours * 60);
+    }
+
+    static String inMinutes(int minutes) {
+        return OffsetDateTime.now(ZoneOffset.ofHours(9)).plusMinutes(minutes).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX"));
     }
 
     static String digest(char hex) {
@@ -218,7 +241,7 @@ public final class CfnFixtures {
                 Map.entry("PublicHostName", "ses.example.com"),
                 Map.entry("CertificateArn", "arn:aws:acm:ap-northeast-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"),
                 Map.entry("AppImageDigest", digest('a')), Map.entry("MigratorImageDigest", digest('b')),
-                Map.entry("ClamavImageDigest", digest('c')),
+                Map.entry("ClamavImageDigest", digest('c')), Map.entry("LoginMode", "OIDC"),
                 Map.entry("OidcIssuerUri", "https://login.example.com/tenant/v2.0"),
                 Map.entry("OidcAuthorizationUri", "https://login.example.com/tenant/oauth2/v2.0/authorize"),
                 Map.entry("OidcTokenUri", "https://login.example.com/tenant/oauth2/v2.0/token"),

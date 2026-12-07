@@ -1,5 +1,6 @@
 package com.ses.ops.cloudformation;
 
+import com.ses.config.EmergencyAccessMode;
 import com.ses.config.ProductionSecurityConfigurationValidator;
 import com.ses.config.forwarded.ForwardedHeaderProductionValidator;
 import org.junit.jupiter.api.Test;
@@ -11,8 +12,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import static com.ses.ops.cloudformation.CfnFixtures.bootstrap;
+import static com.ses.ops.cloudformation.CfnFixtures.emergency;
+import static com.ses.ops.cloudformation.CfnFixtures.local;
 import static com.ses.ops.cloudformation.CfnFixtures.steady;
 import static com.ses.ops.cloudformation.CfnFixtures.with;
 import static com.ses.ops.cloudformation.CfnTemplate.asMap;
@@ -28,7 +32,8 @@ class CloudFormationRulesTest {
     @Test
     void 正しい組は通る() {
         for (Map<String, String> parameters : List.of(bootstrap(), steady(), with(steady(), "SchedulerEnabled", "true", "DesiredCount", "1"),
-                with(bootstrap(), "DesiredCount", "1", "FeatureEnablementAllowed", "false"))) {
+                with(bootstrap(), "DesiredCount", "1", "FeatureEnablementAllowed", "false"), local(bootstrap()), local(steady()),
+                with(steady(), emergency()), with(local(steady()), emergency()))) {
             assertThat(CfnFixtures.app(parameters).ruleViolations()).isEmpty();
             assertThat(CfnFixtures.app(parameters).parameterProblems()).isEmpty();
         }
@@ -139,13 +144,17 @@ class CloudFormationRulesTest {
             "AlbSubnetCidrs|0.0.0.0/0", "AlbSubnetCidrs|10.0.0.0/8", "AlbSubnetCidrs|127.0.0.1/32", "AlbSubnetCidrs|203.0.113.0/24",
             "AlbSubnetCidrs|10.80.0.0/24, 10.80.1.0/24", "AlbSubnetCidrs|10.80.0.0/24,", "AlbSubnetCidrs|10.80.0.0/28",
             "OidcIssuerUri|http://login.example.com", "OidcIssuerUri|https://user:pass@login.example.com", "OidcTokenUri|https://a b.example.com",
-            "OidcIssuerUri|''", "OidcAcceptedMfaAmr|pwd", "OidcAcceptedMfaAmr|mfa,PWD", "OidcAcceptedMfaAmr|otp,wia,mfa", "OidcAcceptedMfaAcr|0",
+            "OidcAcceptedMfaAmr|pwd", "OidcAcceptedMfaAmr|mfa,PWD", "OidcAcceptedMfaAmr|otp,wia,mfa", "OidcAcceptedMfaAcr|0",
             "OidcAcceptedMfaAcr|1,0", "MetricsScraperUsername|admin", "MetricsScraperUsername|Admin", "MetricsScraperCidr|0.0.0.0/0",
             "ClientCidr|0.0.0.0/1", "ClientCidr|any",
             "BootstrapClientCidr|0.0.0.0/0", "BootstrapClientCidr|10.0.0.0/8", "BootstrapClientCidr|203.0.113.0/23", "BootstrapClientCidr|any", "SmtpPort|0", "ClamavPrivateMirror|database.clamav.net",
             "ClamavPrivateMirror|https://Mirror.CLAMAV.net", "ClamavMaxSignatureAgeHours|0", "ClamavMaxSignatureAgeHours|169",
             "PrivacyTrustAnchorFile|/app/config/trust.json", "PrivacyTrustAnchorFile|/app/privacy-trust/../config/x", "PrivacyTrustMaxDocumentAge|30",
-            "QuiesceDisabledTicket|chg-1", "TaskSize|Small", "AlbScheme|public", "ForwardedHeaderRuleAction|ALLOW", "FreeeRedirectUri|http://ses.example.com/f"})
+            "QuiesceDisabledTicket|chg-1", "TaskSize|Small", "AlbScheme|public", "ForwardedHeaderRuleAction|ALLOW", "FreeeRedirectUri|http://ses.example.com/f",
+            "LoginMode|''", "LoginMode|oidc", "LoginMode|SAML", "EmergencyAccessTicket|ab", "EmergencyAccessTicket|CHG 1234", "EmergencyAccessTicket|CHG-1234?",
+            "EmergencyAccessTicket|abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcde", "EmergencyAccessExpiresAt|2026-12-01T18:00:00Z",
+            "EmergencyAccessExpiresAt|2026-12-01T18:00:00+00:00", "EmergencyAccessExpiresAt|2026-12-01 18:00:00+09:00", "EmergencyAccessExpiresAt|2026-12-01T18+09:00",
+            "EmergencyAccessExpiresAt|2026-12-01T18:00:00.1234567890+09:00", "EmergencyAccessExpiresAt|tomorrow"})
     void 誤った形のparameterは拒む(String name, String value) {
         Map<String, Object> definition = asMap(CfnTemplate.load("30-app").section("Parameters").get(name));
 
@@ -160,7 +169,11 @@ class CloudFormationRulesTest {
             "ClamavPrivateMirror|https://mirror.example.com", "ClamavMaxSignatureAgeHours|1", "ClamavMaxSignatureAgeHours|99",
             "ClamavMaxSignatureAgeHours|168", "OidcIssuerUri|https://login.example.com", "OidcIssuerUri|https://login.example.com:8443/a/b/",
             "PublicHostName|ses.internal.example.com", "ClientCidr|10.0.0.0/8", "ClientCidr|''",
-            "BootstrapClientCidr|203.0.113.10/32", "BootstrapClientCidr|203.0.113.0/24"})
+            "BootstrapClientCidr|203.0.113.10/32", "BootstrapClientCidr|203.0.113.0/24", "OidcIssuerUri|''", "OidcUserInfoUri|''", "LoginMode|OIDC",
+            "LoginMode|LOCAL", "EmergencyAccessTicket|''", "EmergencyAccessTicket|CHG-1234", "EmergencyAccessTicket|INC#12/a:b.c_d",
+            "EmergencyAccessTicket|abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcd", "EmergencyAccessExpiresAt|''",
+            "EmergencyAccessExpiresAt|2026-12-01T18:00+09:00", "EmergencyAccessExpiresAt|2026-12-01T18:00:00+09:00",
+            "EmergencyAccessExpiresAt|2026-12-01T18:00:00.123456789+09:00"})
     void 正しい形のparameterは通る(String name, String value) {
         Map<String, Object> definition = asMap(CfnTemplate.load("30-app").section("Parameters").get(name));
 
@@ -202,6 +215,41 @@ class CloudFormationRulesTest {
                 assertThat(CfnStack.parameterProblem(asMap(parameters.get("OidcAcceptedMfaAcr")), value)).as(value).isNotNull());
     }
 
+    /** login の方式: OIDC は IdP の 5 つの URL が全て要り、LOCAL は Oidc で始まる 7 つを全て空にする。方式に既定は無い。 */
+    @Test
+    void loginの方式とIdPの項目の組を確かめる() {
+        assertThat(asMap(CfnTemplate.load("30-app").section("Parameters").get("LoginMode"))).doesNotContainKey("Default")
+                .containsEntry("AllowedValues", List.of("OIDC", "LOCAL"));
+        for (String name : List.of("OidcIssuerUri", "OidcAuthorizationUri", "OidcTokenUri", "OidcJwkSetUri", "OidcUserInfoUri")) {
+            assertThat(CfnFixtures.app(with(steady(), name, "")).ruleViolations()).as(name).hasSize(1).first().asString().contains("5 つの URL");
+        }
+        for (String name : CfnFixtures.OIDC_PARAMETERS) {
+            String value = name.startsWith("OidcAcceptedMfa") ? "mfa" : "https://login.example.com";
+            assertThat(CfnFixtures.app(with(local(steady()), name, value)).ruleViolations()).as(name).hasSize(1).first().asString()
+                    .contains("7 つの parameter を全て空");
+        }
+        // OIDC の組のまま LOCAL にしても、IdP の値は app に渡らない（その前に template が拒む）
+        assertThat(CfnFixtures.app(with(steady(), "LoginMode", "LOCAL")).ruleViolations()).hasSize(1);
+        assertThat(CfnFixtures.app(with(local(bootstrap()), "LoginMode", "OIDC")).ruleViolations()).hasSize(1).first().asString().contains("5 つの URL");
+    }
+
+    /** 緊急の入口: 期限と変更の番号は両方か、どちらも空。初回の準備の間は開けない。形は app の起動時の検査と同じ。 */
+    @Test
+    void 緊急の入口の2つのparameterは両方か空でSteadyの時だけ() {
+        String[] open = emergency();
+        assertThat(CfnFixtures.app(with(steady(), open[0], open[1])).ruleViolations()).hasSize(1).first().asString().contains("両方を書くか、両方を空");
+        assertThat(CfnFixtures.app(with(steady(), open[2], open[3])).ruleViolations()).hasSize(1).first().asString().contains("両方を書くか、両方を空");
+        assertThat(CfnFixtures.app(with(bootstrap(), open)).ruleViolations()).hasSize(1).first().asString().contains("Phase が Bootstrap の間は、EmergencyAccess");
+        assertThat(CfnFixtures.app(with(steady(), open)).ruleViolations()).isEmpty();
+        Map<String, Object> parameters = CfnTemplate.load("30-app").section("Parameters");
+        Pattern ticket = (Pattern) ReflectionTestUtils.getField(EmergencyAccessMode.class, "TICKET_PATTERN");
+        for (String value : List.of("ab", "abc", "CHG-1234", "INC#12/a:b.c_d", "a".repeat(EmergencyAccessMode.MAX_TICKET_LENGTH),
+                "a".repeat(EmergencyAccessMode.MAX_TICKET_LENGTH + 1), "CHG 1", "CHG-1234!", "日本")) {
+            assertThat(CfnStack.parameterProblem(asMap(parameters.get("EmergencyAccessTicket")), value) == null).as(value)
+                    .isEqualTo(ticket.matcher(value).matches());
+        }
+    }
+
     /** 作成の前に拒む規則は、どれか 1 つの組で実際に拒む（条件が決して成り立たない規則が無い）。 */
     @Test
     void 全てのassertionが実際に拒む組を持つ() {
@@ -212,7 +260,10 @@ class CloudFormationRulesTest {
                 with(bootstrap(), "Phase", "Steady"),
                 // 追加の機能と準備の task
                 with(bootstrap(), "EnablePartnerInbound", "true", "EnablePartnerOutbound", "true", "DatabaseAdminRotate", "app"),
-                with(steady(), "EnablePartnerInbound", "true", "PartnerCidr", "203.0.113.64/28", "PartnerCidr2", "203.0.113.64/28"))) {
+                with(steady(), "EnablePartnerInbound", "true", "PartnerCidr", "203.0.113.64/28", "PartnerCidr2", "203.0.113.64/28"),
+                // login の方式と、緊急の入口
+                with(steady(), "OidcIssuerUri", "", "EmergencyAccessTicket", "CHG-1"),
+                with(local(bootstrap()), "OidcAcceptedMfaAmr", "mfa", "EmergencyAccessTicket", "CHG-1", "EmergencyAccessExpiresAt", "2030-01-01T00:00:00+09:00"))) {
             CfnStack stack = CfnFixtures.app(wrong);
             stack.awsAttribute(CfnFixtures.ALB_A, "VpcId", "vpc-0bbbbbbbbbbbbbbbb");
             observed.addAll(stack.ruleViolations());

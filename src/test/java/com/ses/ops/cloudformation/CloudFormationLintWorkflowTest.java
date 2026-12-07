@@ -150,12 +150,22 @@ class CloudFormationLintWorkflowTest {
 
     @Test
     void 展開したtask_definitionのartifactはやり直しで置き換わる() throws IOException {
-        List<Map<String, Object>> uploads = asList(asMap(jobs().get("fast-test")).get("steps")).stream().map(CfnTemplate::asMap)
-                .filter(step -> String.valueOf(step.get("uses")).startsWith("actions/upload-artifact@")
-                        && "cfn-rendered".equals(asMap(step.get("with")).get("name"))).toList();
+        // LOCAL の方式と緊急の入口を開く組は、別の directory と artifact（照合の job が同じ directory へ受け取る）
+        Map<String, String> directories = Map.of("cfn-rendered", "target/cloudformation-rendered", "cfn-rendered-login", "target/cloudformation-rendered-login");
+        List<Map<String, Object>> downloads = asList(asMap(jobs().get("cloudformation-guard")).get("steps")).stream().map(CfnTemplate::asMap)
+                .filter(step -> String.valueOf(step.get("uses")).startsWith("actions/download-artifact@")).toList();
+        assertThat(downloads).hasSize(2);
+        List<Map<String, Object>> fastTest = asList(asMap(jobs().get("fast-test")).get("steps")).stream().map(CfnTemplate::asMap).toList();
+        directories.forEach((name, directory) -> {
+            List<Map<String, Object>> uploads = fastTest.stream()
+                    .filter(step -> String.valueOf(step.get("uses")).startsWith("actions/upload-artifact@")
+                            && name.equals(asMap(step.get("with")).get("name"))).toList();
 
-        assertThat(uploads).hasSize(1);
-        assertThat(asMap(uploads.get(0).get("with"))).containsEntry("overwrite", true).containsEntry("if-no-files-found", "error");
+            assertThat(uploads).as(name).hasSize(1);
+            assertThat(asMap(uploads.get(0).get("with"))).containsEntry("overwrite", true).containsEntry("if-no-files-found", "error")
+                    .containsEntry("path", directory + "/*.json");
+            assertThat(downloads).as(name).anyMatch(step -> asMap(step.get("with")).equals(Map.of("name", name, "path", directory)));
+        });
     }
 
     /** 照合の後に、照合 script の自己試験も行う。どちらの失敗も見逃さない。 */
@@ -168,6 +178,7 @@ class CloudFormationLintWorkflowTest {
         assertThat(steps).noneMatch(step -> step.containsKey("continue-on-error") || step.containsKey("if"));
         assertThat(steps.stream().filter(step -> step.containsKey("run")).map(step -> step.get("shell") + " " + String.valueOf(step.get("run")).strip()))
                 .containsExactly("powershell ./scripts/release/validate-rendered-task-definitions.ps1\nif ($LASTEXITCODE -ne 0) { exit 1 }",
+                        "powershell ./scripts/release/validate-rendered-task-definitions.ps1 -Directory target/cloudformation-rendered-login\nif ($LASTEXITCODE -ne 0) { exit 1 }",
                         "powershell ./scripts/release/test-validate-rendered-task-definitions.ps1\nif ($LASTEXITCODE -ne 0) { exit 1 }");
     }
 

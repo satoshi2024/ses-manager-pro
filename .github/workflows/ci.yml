@@ -52,6 +52,16 @@ jobs:
           # 失敗した job だけをやり直した時に、前の回の artifact を置き換える
           overwrite: true
 
+      # LOCAL の方式と緊急の入口を開く組は別の directory（照合 script の自己試験が、既定の directory の組の数を固定で確かめるため）
+      - name: Upload rendered task definitions (login modes)
+        uses: actions/upload-artifact@v4
+        with:
+          name: cfn-rendered-login
+          path: target/cloudformation-rendered-login/*.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
       - name: Upload fast-test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -353,10 +363,24 @@ jobs:
           name: cfn-rendered
           path: target/cloudformation-rendered
 
+      - name: Download the rendered task definitions (login modes)
+        uses: actions/download-artifact@v4
+        with:
+          name: cfn-rendered-login
+          path: target/cloudformation-rendered-login
+
       - name: Validate the rendered task definitions
         shell: powershell
         run: |
           ./scripts/release/validate-rendered-task-definitions.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      # LOCAL の方式と緊急の入口を開く組。緊急の入口の期限は展開から 3 時間 50 分（app が許す 4 時間の中）なので、それより後に
+      # この job だけをやり直すと期限切れで失敗する（fast-test からやり直す）
+      - name: Validate the rendered task definitions (login modes)
+        shell: powershell
+        run: |
+          ./scripts/release/validate-rendered-task-definitions.ps1 -Directory target/cloudformation-rendered-login
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       # 照合 script が、一覧と file の食い違い・壊した定義を拒むこと
