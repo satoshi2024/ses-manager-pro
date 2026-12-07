@@ -136,29 +136,55 @@ class AiFeedbackLearningSchemaTest {
         versionMapper.insert(first);
         versionMapper.insert(second);
 
+        // 2 つの昇格を、どちらも旧 ACTIVE を読んだ後に、その行の CAS で競わせる。片方が読む前に他方が commit まで終えると、順に 2 回
+        // 昇格したことになり、どちらも成功する（CI の mysql shard 1、seed 180635985267 で起きた）。そこで別の接続が旧 ACTIVE の行を
+        // FOR UPDATE で押さえ、2 つの昇格がその行の更新で待っているのを見てから放す（読むだけの SELECT は、押さえた行でも待たない）
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch go = new CountDownLatch(1);
         AtomicInteger success = new AtomicInteger();
         AtomicInteger conflict = new AtomicInteger();
-        try {
+        try (Connection holder = dataSource.getConnection()) {
+            assertEquals("H2", holder.getMetaData().getDatabaseProductName(),
+                    "待ちは H2 の INFORMATION_SCHEMA.SESSIONS.BLOCKER_ID で見る");
+            holder.setAutoCommit(false);
             List<Future<?>> futures = new ArrayList<>();
-            for (Long id : List.of(first.getId(), second.getId())) {
-                futures.add(pool.submit(() -> {
-                    ready.countDown();
-                    go.await();
-                    try {
-                        versionService.promoteToActive(id);
-                        success.incrementAndGet();
-                    } catch (BusinessException ex) {
-                        assertEquals(409, ex.getCode());
-                        conflict.incrementAndGet();
+            try {
+                long holderSession;
+                try (PreparedStatement lock = holder.prepareStatement(
+                        "SELECT status_version FROM m_ai_artifact_version WHERE id = ? FOR UPDATE");
+                     PreparedStatement session = holder.prepareStatement("SELECT SESSION_ID()")) {
+                    lock.setLong(1, baseline.getId());
+                    try (ResultSet rs = lock.executeQuery()) {
+                        assertTrue(rs.next(), "旧 ACTIVE の行を押さえられない");
                     }
-                    return null;
-                }));
+                    try (ResultSet rs = session.executeQuery()) {
+                        assertTrue(rs.next());
+                        holderSession = rs.getLong(1);
+                    }
+                }
+                for (Long id : List.of(first.getId(), second.getId())) {
+                    futures.add(pool.submit(() -> {
+                        ready.countDown();
+                        go.await();
+                        try {
+                            versionService.promoteToActive(id);
+                            success.incrementAndGet();
+                        } catch (BusinessException ex) {
+                            assertEquals(409, ex.getCode());
+                            conflict.incrementAndGet();
+                        }
+                        return null;
+                    }));
+                }
+                assertTrue(ready.await(5, TimeUnit.SECONDS));
+                go.countDown();
+                awaitBlockedBy(holder, holderSession, 2, futures);
+            } finally {
+                // 押さえた行は変えていない。放すと、待っていた片方が CAS に勝ち、もう片方は変わった status_version で 0 件になる
+                holder.rollback();
+                holder.setAutoCommit(true);
             }
-            assertTrue(ready.await(5, TimeUnit.SECONDS));
-            go.countDown();
             for (Future<?> future : futures) {
                 future.get(10, TimeUnit.SECONDS);
             }
@@ -312,6 +338,37 @@ class AiFeedbackLearningSchemaTest {
         AiRecommendationRun loaded = runMapper.selectById(run.getId());
         assertNotNull(loaded);
         assertNull(loaded.getRedactedSummaryJson());
+    }
+
+    /**
+     * holder の session が押さえた行を、count 個の session が待つまで待つ。H2 の既定の lock の待ち時間（約 2 秒）より短い 1.5 秒で
+     * 諦める（先に待ち始めた昇格が、待ちの上限で落ちる前に放せるように）。待つ前に終わった昇格があれば、その結果を出して止める。
+     */
+    private static void awaitBlockedBy(Connection holder, long holderSession, int count, List<Future<?>> futures)
+            throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1500);
+        int blocked = 0;
+        try (PreparedStatement waiting = holder.prepareStatement(
+                "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID = ?")) {
+            waiting.setLong(1, holderSession);
+            while (System.nanoTime() < deadline) {
+                for (Future<?> future : futures) {
+                    if (future.isDone()) {
+                        future.get();
+                        throw new AssertionError("昇格が、旧 ACTIVE の行の更新で待たずに終わった");
+                    }
+                }
+                try (ResultSet rs = waiting.executeQuery()) {
+                    rs.next();
+                    blocked = rs.getInt(1);
+                }
+                if (blocked == count) {
+                    return;
+                }
+                Thread.sleep(5);
+            }
+        }
+        throw new AssertionError("旧 ACTIVE の行の更新で待つ昇格が " + count + " つにならない（" + blocked + " つ）");
     }
 
     private static String uniqueUseCase() {

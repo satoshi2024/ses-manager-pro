@@ -4,8 +4,10 @@
 #
 #   bash scripts/release/verify-oci-images.sh <target の release の JAR> <OCI layout の親の directory>
 #
-# - layout を納品物と同じ形の tar（oci_layout.write_tar）に固めて docker load し、読み込んだ image の ID が、その layout の manifest か
-#   設定の digest と同じであることを確かめてから、検査用の名前を付ける（同じ名前の別の image を検査しない）。
+# - layout を納品物と同じ形の tar（oci_layout.write_tar）に固めて docker load し、その layout の manifest か設定の digest で image を引き、
+#   ID がその digest と同じであることを確かめてから、検査用の名前を付ける（同じ名前の別の image を検査しない）。docker load が出す名前は
+#   使わない: 形が store と docker の版で変わり、出た名前で引けないことがある（buildx の OCI layout には ref.name「latest」が付き、
+#   GitHub の runner の containerd の store は「Loaded image: latest:latest」と出したが、その名前では引けなかった。release の試し 47855619207）。
 # - app: verify-release-image.sh の全て（user・/tmp・読取り専用の root filesystem・起動の検査。network 無し）。
 # - migrator: verify-migrator-image.sh の 1（image の設定）と 2（DB の無い条件）。実 MySQL の 3〜5 は、同じ Dockerfile の build で
 #   ci.yml の release-artifact-guard が行う。
@@ -40,7 +42,7 @@ trap cleanup EXIT
 
 # load <名前>: layout を tar に固めて読み込み、digest を確かめて名前を付ける（付けた名前は変数 tag に入れる）
 load() {
-  local name="$1" digests id loaded
+  local name="$1" digests digest found id
   # 1 行目: manifest の digest、2 行目: 設定の digest（Windows の Python でも行末に CR を付けない。自己試験は Windows でも動かす）
   digests="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$here" "$layouts/$name" "$work/$name.oci.tar" << 'PYTHON'
 import sys
@@ -54,11 +56,23 @@ PYTHON
 )" || fail "$name の OCI layout を読めない"
   timeout 600 docker load -i "$work/$name.oci.tar" > "$work/$name.load.txt" 2>&1 || { cat "$work/$name.load.txt" >&2; fail "$name の image を docker に読み込めない"; }
   rm -f "$work/$name.oci.tar"
-  # 名前の無い image は「Loaded image ID: sha256:…」、名前の付いた image は「Loaded image: 名前」になる
-  loaded="$(sed -n 's/^Loaded image ID: \(sha256:[0-9a-f]\{64\}\)$/\1/p; s/^Loaded image: \(.*\)$/\1/p' "$work/$name.load.txt")"
-  [ "$(printf '%s\n' "$loaded" | grep -c .)" -eq 1 ] || { cat "$work/$name.load.txt" >&2; fail "$name: 読み込んだ image が 1 つでない"; }
-  id="$(timeout 120 docker image inspect --format '{{.Id}}' "$loaded")" || fail "$name: 読み込んだ image を調べられない: $loaded"
-  printf '%s\n' "$digests" | grep -qxF "$id" || fail "$name: 読み込んだ image の ID（$id）が、OCI layout の manifest・設定の digest と違う"
+  sed 's/^/     docker load: /' "$work/$name.load.txt"
+  # image の ID は、containerd の store では manifest の digest、従来の store では設定の digest になる。その順に引き、ID が引いた
+  # digest と同じ物だけを使う（digest は中身から決まるので、その ID の image は納品する image と同じ中身）
+  id=''
+  : > "$work/$name.inspect.txt"
+  for digest in $digests; do
+    found="$(timeout 120 docker image inspect --format '{{.Id}}' "$digest" 2>> "$work/$name.inspect.txt")" || continue
+    if [ "$found" = "$digest" ]; then
+      id="$digest"
+      break
+    fi
+    echo "$digest で引いた image の ID が $found" >> "$work/$name.inspect.txt"
+  done
+  [ -n "$id" ] || {
+    cat "$work/$name.inspect.txt" >&2
+    fail "$name: 読み込んだ後に、OCI layout の manifest・設定の digest を ID に持つ image が無い"
+  }
   tag="ses-release-oci-$name:verify-$$"
   timeout 120 docker tag "$id" "$tag" || fail "$name: 検査用の名前を付けられない"
   [ "$(timeout 120 docker image inspect --format '{{.Id}}' "$tag")" = "$id" ] || fail "$name: 検査用の名前が、読み込んだ image を指していない"
