@@ -16,7 +16,7 @@ import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.context.NullSecurityContextRepository;
-import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 
@@ -81,8 +81,8 @@ public class ExternalApiSecurityConfig {
         AccessDeniedHandler deniedHandler = this::writeForbidden;
         http
                 .securityMatcher(new OrRequestMatcher(
-                        new AntPathRequestMatcher("/external-api/v1"),
-                        new AntPathRequestMatcher("/external-api/v1/**")))
+                        PathPatternRequestMatcher.withDefaults().matcher("/external-api/v1"),
+                        PathPatternRequestMatcher.withDefaults().matcher("/external-api/v1/**")))
                 .addFilterBefore(auditBoundary, SecurityContextHolderFilter.class)
                 .addFilterAfter(correlationFilter, ExternalApiAuditBoundary.class)
                 .addFilterAfter(disabledFilter, ExternalApiCorrelationFilter.class)

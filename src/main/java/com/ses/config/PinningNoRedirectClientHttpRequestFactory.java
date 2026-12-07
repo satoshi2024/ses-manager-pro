@@ -23,6 +23,7 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -68,7 +69,7 @@ public class PinningNoRedirectClientHttpRequestFactory implements ClientHttpRequ
         CloseableHttpClient httpClient = buildPinnedClient(expectedHost, safeAddresses);
         HttpComponentsClientHttpRequestFactory delegate = new HttpComponentsClientHttpRequestFactory(httpClient);
         if (connectTimeout >= 0) {
-            delegate.setConnectTimeout(connectTimeout);
+            delegate.setConnectTimeout(Duration.ofMillis(connectTimeout));
         }
         if (readTimeout >= 0) {
             delegate.setConnectionRequestTimeout(readTimeout);

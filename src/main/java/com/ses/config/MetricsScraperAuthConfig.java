@@ -42,8 +42,8 @@ public final class MetricsScraperAuthConfig {
                 .roles(ROLE_METRICS_SCRAPER)
                 .build();
         // InMemoryUserDetailsManager はここでローカルに閉じ、UserDetailsService Bean にはしない
-        DaoAuthenticationProvider provider = new DaoAuthenticationProvider();
-        provider.setUserDetailsService(new InMemoryUserDetailsManager(scraper));
+        // Spring Security 6.5 で引数の無い constructor と setUserDetailsService は非推奨になったため constructor で渡す
+        DaoAuthenticationProvider provider = new DaoAuthenticationProvider(new InMemoryUserDetailsManager(scraper));
         provider.setPasswordEncoder(passwordEncoder);
         return provider;
     }

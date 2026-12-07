@@ -12,13 +12,14 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.access.intercept.FilterSecurityInterceptor;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import jakarta.servlet.FilterChain;
@@ -61,9 +62,10 @@ public class PortalSecurityConfig {
 
         http
             .securityMatcher("/portal/**", "/api/portal/**")
-            // 認証前フィルタ（session解決 → rate limit。認可の前に実行する）
-            .addFilterBefore(portalSessionFilter, FilterSecurityInterceptor.class)
-            .addFilterBefore(portalRateLimitFilter, FilterSecurityInterceptor.class)
+            // 認証前フィルタ（session解決 → rate limit。認可の前に実行する）。基準は authorizeHttpRequests の AuthorizationFilter
+            // （非推奨の FilterSecurityInterceptor を基準にしていた時と同じく ExceptionTranslationFilter の後・認可の前に入る）
+            .addFilterBefore(portalSessionFilter, AuthorizationFilter.class)
+            .addFilterBefore(portalRateLimitFilter, AuthorizationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 // 認証不要（login・招待受諾・MFA有効化（session発行前の続き）・静的資産）
                 .requestMatchers(
@@ -90,10 +92,10 @@ public class PortalSecurityConfig {
             .exceptionHandling(ex -> ex
                 .defaultAuthenticationEntryPointFor(
                     new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED),
-                    new org.springframework.security.web.util.matcher.AntPathRequestMatcher("/api/portal/**"))
+                    PathPatternRequestMatcher.withDefaults().matcher("/api/portal/**"))
                 .defaultAuthenticationEntryPointFor(
                     new LoginUrlAuthenticationEntryPoint("/portal/login"),
-                    new org.springframework.security.web.util.matcher.AntPathRequestMatcher("/portal/**"))
+                    PathPatternRequestMatcher.withDefaults().matcher("/portal/**"))
                 // 認可失敗: APIは403 JSON、画面は403エラーページ
                 .accessDeniedHandler((request, response, denied) -> {
                     if (RequestPaths.pathWithinApplication(request).startsWith("/api/portal/")) {

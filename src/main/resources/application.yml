@@ -83,8 +83,9 @@ management:
           include:
             - readinessState
             - db
+    # Spring Boot 3.4 で management.endpoint.<id>.enabled は access へ改名された（true は unrestricted と同じ）。
     prometheus:
-      enabled: true
+      access: unrestricted
   prometheus:
     metrics:
       export:
