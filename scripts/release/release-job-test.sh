@@ -79,7 +79,12 @@ shift
 endpoint="$1"
 [ "${2:-}" = --jq ] && [ $# -eq 3 ] || { echo "unexpected: $*" >&2; exit 2; }
 case "$endpoint" in
-  */actions/runs\?head_sha=*) file=runs.json; [ "${FAKE_FAIL:-}" != runs ] || { echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; } ;;
+  */actions/workflows/ci.yml) file=workflow.json; [ "${FAKE_FAIL:-}" != workflow ] || { echo 'HTTP 404: Not Found' >&2; exit 1; } ;;
+  # 読んだ workflow の番号の実行だけを返す（違う番号で読めば、file が無く 404 になる）
+  */actions/workflows/*/runs\?head_sha=*)
+    file="runs-$(printf '%s' "$endpoint" | sed 's#.*/actions/workflows/\([^/]*\)/runs.*#\1#').json"
+    [ "${FAKE_FAIL:-}" != runs ] || { echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; }
+    ;;
   */actions/runs/*/jobs\?per_page=100)
     file="jobs-$(printf '%s' "$endpoint" | sed 's#.*/actions/runs/\([0-9]*\)/jobs.*#\1#').json"
     [ "${FAKE_FAIL:-}" != jobs ] || { echo 'HTTP 404: Not Found' >&2; exit 1; }
@@ -100,17 +105,23 @@ while IFS= read -r line || [ -n "$line" ]; do
 done < "$here/required-checks.txt"
 repo=owner/repository
 first="${required[0]}"
-# run_json <番号> <起動の仕方> <branch> <状態> <結果> [path] [repository]: workflow の実行の 1 件（API の形）
+# ci.yml の workflow の番号（/actions/workflows/ci.yml の応答）と、別の workflow の番号
+workflow_id=161803
+other_workflow_id=271828
+workflow() {
+  printf '{"id": %s, "node_id": "W_x", "name": "CI", "path": ".github/workflows/ci.yml", "state": "active"}\n' "$1" > "$FAKE_API/workflow.json"
+}
+# run_json <番号> <起動の仕方> <branch> <状態> <結果> [path] [repository] [workflow の番号]: workflow の実行の 1 件（API の形）
 run_json() {
   local conclusion='null'
   [ "$5" = null ] || conclusion="\"$5\""
-  printf '{"id": %s, "name": "CI", "path": "%s", "event": "%s", "head_branch": "%s", "head_sha": "%s", "status": "%s", "conclusion": %s, "run_attempt": 1, "head_repository": {"full_name": "%s"}}' \
-    "$1" "${6:-.github/workflows/ci.yml}" "$2" "$3" "$sha" "$4" "$conclusion" "${7:-$repo}"
+  printf '{"id": %s, "name": "CI", "workflow_id": %s, "path": "%s", "event": "%s", "head_branch": "%s", "head_sha": "%s", "status": "%s", "conclusion": %s, "run_attempt": 1, "head_repository": {"full_name": "%s"}}' \
+    "$1" "${8:-$workflow_id}" "${6:-.github/workflows/ci.yml}" "$2" "$3" "$sha" "$4" "$conclusion" "${7:-$repo}"
 }
-# runs <実行の JSON...>: /actions/runs?head_sha= の応答
+# runs <実行の JSON...>: ci.yml の workflow の /actions/workflows/<番号>/runs?head_sha= の応答
 runs() {
   local IFS=,
-  printf '{"total_count": %d, "workflow_runs": [%s]}\n' "$#" "$*" > "$FAKE_API/runs.json"
+  printf '{"total_count": %d, "workflow_runs": [%s]}\n' "$#" "$*" > "$FAKE_API/runs-$workflow_id.json"
 }
 # jobs <実行の番号> [名前=状態/結果 ...]: 必須の job を全て success で書き、引数で足すか置き換える（-名前 で除く）
 jobs() {
@@ -140,6 +151,7 @@ ci() {
 }
 standard() {
   rm -f "$FAKE_API"/*.json
+  workflow "$workflow_id"
   runs "$(run_json 501 push main completed success)"
   jobs 501
   compare ahead
@@ -151,11 +163,20 @@ run '全ての必須の check が success' 0 "CI checks PASS（.github/workflows
 lacks 'token を出さない' token-value-for-test
 run 'main に入っている' 0 'main に入っている' ci "$repo" "$sha" --on-main
 cases=$((cases + 1))
-if grep -vE '^api (--paginate repos/owner/repository/actions/runs\?head_sha=[0-9a-f]{40}&per_page=100 --jq .+|--paginate repos/owner/repository/actions/runs/[0-9]+/jobs\?per_page=100 --jq .+|repos/owner/repository/compare/[0-9a-f]{40}\.\.\.main --jq \.status)$' "$FAKE_LOG"; then
-  echo 'NG gh は読むだけ（決めた 3 つの API の GET だけ）'
+if grep -vE '^api (repos/owner/repository/actions/workflows/ci\.yml --jq \.id \| tostring|--paginate repos/owner/repository/actions/workflows/161803/runs\?head_sha=[0-9a-f]{40}&per_page=100 --jq .+|--paginate repos/owner/repository/actions/runs/[0-9]+/jobs\?per_page=100 --jq .+|repos/owner/repository/compare/[0-9a-f]{40}\.\.\.main --jq \.status)$' "$FAKE_LOG"; then
+  echo 'NG gh は読むだけ（決めた 4 つの API の GET だけ）'
   mismatched=$((mismatched + 1))
 else
-  echo 'OK gh は読むだけ（決めた 3 つの API の GET だけ）'
+  echo 'OK gh は読むだけ（決めた 4 つの API の GET だけ）'
+fi
+cases=$((cases + 1))
+if grep -q '^api repos/owner/repository/actions/workflows/ci\.yml ' "$FAKE_LOG" \
+  && grep -q '^api --paginate repos/owner/repository/actions/workflows/161803/runs?head_sha=' "$FAKE_LOG" \
+  && ! grep -q 'actions/runs?head_sha=' "$FAKE_LOG"; then
+  echo 'OK 実行は、読んだ workflow の番号で選ぶ（全ての workflow の実行の一覧を読まない）'
+else
+  echo 'NG 実行は、読んだ workflow の番号で選ぶ（全ての workflow の実行の一覧を読まない）'
+  mismatched=$((mismatched + 1))
 fi
 
 # job の結果
@@ -187,12 +208,33 @@ standard; runs "$(run_json 501 push main completed failure)"
 run 'ci.yml の実行が失敗' 1 '実行 501 が success でない（failure）' ci "$repo" "$sha"
 standard; runs "$(run_json 501 push main completed cancelled)"
 run 'ci.yml の実行が取り消された' 1 '実行 501 が success でない（cancelled）' ci "$repo" "$sha"
-standard; runs "$(run_json 600 push main completed success .github/workflows/release.yml)"
-run '別の workflow の実行だけ（ci.yml の物が無い）' 1 'この commit に .github/workflows/ci.yml の実行が無い' ci "$repo" "$sha"
-standard; runs "$(run_json 501 push main completed success)" "$(run_json 600 push main completed failure .github/workflows/release.yml)"
-run '別の workflow の失敗は見ない' 0 'CI checks PASS' ci "$repo" "$sha"
-standard; runs "$(run_json 501 push main completed success .github/workflows/ci.yml.bak)"
-run 'path が ci.yml と完全に一致しない実行は使わない' 1 '実行が無い' ci "$repo" "$sha"
+standard; runs "$(run_json 600 push main completed success .github/workflows/release.yml "$repo" "$other_workflow_id")"
+run '別の workflow の番号の実行だけ（ci.yml の物が無い）' 1 'この commit に .github/workflows/ci.yml の実行が無い' ci "$repo" "$sha"
+standard; runs "$(run_json 600 push main completed success .github/workflows/ci.yml "$repo" "$other_workflow_id")"
+run 'path が ci.yml でも、別の workflow の番号の実行は使わない' 1 'この commit に .github/workflows/ci.yml の実行が無い' ci "$repo" "$sha"
+standard; runs "$(run_json 501 push main completed success)" "$(run_json 600 push main completed failure .github/workflows/release.yml "$repo" "$other_workflow_id")"
+run '別の workflow の番号の、新しい実行の失敗は見ない' 0 'CI checks PASS（.github/workflows/ci.yml の実行 501' ci "$repo" "$sha"
+standard; runs "$(run_json 501 push main completed success .github/workflows/ci.yml@refs/heads/main)"; jobs 501
+run 'path に @ と ref が付いた形でも、workflow の番号で選ぶ' 0 'CI checks PASS（.github/workflows/ci.yml の実行 501' ci "$repo" "$sha" --on-main
+standard; runs "$(run_json 501 push main completed success .github/workflows/ci.yml@0123456789abcdef0123456789abcdef01234567)"
+run 'path に @ と commit が付いた形でも、workflow の番号で選ぶ' 0 'CI checks PASS' ci "$repo" "$sha"
+standard; workflow "$other_workflow_id"
+run '実行の一覧は、読んだ workflow の番号で読む（番号を決め打ちしない）' 1 'CI の実行を読めない' ci "$repo" "$sha"
+standard; : > "$FAKE_LOG"
+FAKE_FAIL=workflow run 'ci.yml の workflow を読めない' 1 '.github/workflows/ci.yml の workflow を読めない（token の権限 actions: read と、default の branch に ci.yml があることを確かめる）' ci "$repo" "$sha"
+cases=$((cases + 1))
+if grep -q '/runs' "$FAKE_LOG"; then
+  echo 'NG workflow を読めない時は、実行の一覧を読まない'
+  mismatched=$((mismatched + 1))
+else
+  echo 'OK workflow を読めない時は、実行の一覧を読まない'
+fi
+for bad in null '"ci"' 0 -5 1.5; do
+  standard; printf '{"id": %s, "path": ".github/workflows/ci.yml"}\n' "$bad" > "$FAKE_API/workflow.json"
+  run "workflow の番号の形（$bad）" 1 '.github/workflows/ci.yml の workflow の番号が読めない' ci "$repo" "$sha"
+done
+standard; printf '{"message": "Not Found"}\n' > "$FAKE_API/workflow.json"
+run 'workflow の応答に番号が無い' 1 'workflow の番号が読めない（null）' ci "$repo" "$sha"
 standard; runs "$(run_json 501 pull_request feature completed success .github/workflows/ci.yml someone/fork)"
 run 'fork の実行は使わない' 1 'この commit に .github/workflows/ci.yml の実行が無い' ci "$repo" "$sha"
 standard; runs "$(run_json 501 push main completed success)" "$(run_json 502 push main completed failure)"; jobs 502

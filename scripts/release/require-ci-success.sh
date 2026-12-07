@@ -4,9 +4,11 @@
 #
 #   GH_TOKEN=<読むだけの token> bash scripts/release/require-ci-success.sh <owner/repository> <40 桁の commit> [--on-main]
 #
-# 1. その commit の workflow の実行（/actions/runs?head_sha=）から、path が .github/workflows/ci.yml で、この repository の物
-#    （fork でない物）を選ぶ。--on-main の時は、main への push で動いた物だけを選ぶ。複数あれば一番新しい物（re-run は同じ実行の
-#    次の試行なので、その結果が使われる）。その実行が完了し、success でなければ失敗する。
+# 1. ci.yml の workflow の番号を /actions/workflows/ci.yml から読み、その workflow の、その commit の実行
+#    （/actions/workflows/<番号>/runs?head_sha=）から、この repository の物（fork でない物）を選ぶ。実行の path の書き方
+#    （@ と ref が付くか）には依らない。応答に別の workflow の番号の実行が混ざっても使わない。--on-main の時は、main への push で
+#    動いた物だけを選ぶ。複数あれば一番新しい物（re-run は同じ実行の次の試行なので、その結果が使われる）。その実行が完了し、
+#    success でなければ失敗する。
 # 2. その実行の job（/actions/runs/<id>/jobs。最後の試行の物）に、scripts/release/required-checks.txt の名前が全てあり、completed・
 #    success である。同じ名前が複数あれば全て success でなければならない。一覧に無い job（CI に後から足された物）も、completed・success
 #    でなければ失敗する（skipped も拒む）。
@@ -36,9 +38,13 @@ workflow=.github/workflows/ci.yml
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# ---- 1. ci.yml の実行（番号・起動の仕方・branch・repository・状態・結果。tab 区切り。空の欄を作らない）
-gh api --paginate "repos/$repository/actions/runs?head_sha=$sha&per_page=100" \
-  --jq ".workflow_runs[] | select(.path == \"$workflow\") | [(.id | tostring), .event, (.head_branch // \"none\"), (.head_repository.full_name // \"none\"), .status, (.conclusion // \"none\")] | join(\"\\t\")" \
+# ---- 1. ci.yml の workflow の番号と、その workflow の実行（番号・起動の仕方・branch・repository・状態・結果。tab 区切り。
+#         空の欄を作らない）
+workflow_id="$(gh api "repos/$repository/actions/workflows/${workflow##*/}" --jq '.id | tostring' | tr -d '\r')" \
+  || fail "$workflow の workflow を読めない（token の権限 actions: read と、default の branch に ci.yml があることを確かめる）"
+[[ "$workflow_id" =~ ^[1-9][0-9]*$ ]] || fail "$workflow の workflow の番号が読めない（${workflow_id:-空}）"
+gh api --paginate "repos/$repository/actions/workflows/$workflow_id/runs?head_sha=$sha&per_page=100" \
+  --jq ".workflow_runs[] | select(.workflow_id == $workflow_id) | [(.id | tostring), .event, (.head_branch // \"none\"), (.head_repository.full_name // \"none\"), .status, (.conclusion // \"none\")] | join(\"\\t\")" \
   > "$work/runs.txt" || fail 'CI の実行を読めない（commit と token の権限 actions: read を確かめる）'
 tr -d '\r' < "$work/runs.txt" | awk -F'\t' -v repository="$repository" -v main="$on_main" \
   'NF == 6 && $1 ~ /^[0-9]+$/ && $4 == repository && (main == "no" || ($2 == "push" && $3 == "main"))' | sort -t'	' -k1,1n > "$work/candidates.txt"
