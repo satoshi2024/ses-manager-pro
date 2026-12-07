@@ -1,0 +1,595 @@
+#!/usr/bin/env python3
+"""generate_sbom.py・assemble_delivery.py・inspect_delivery.py・oci_layout.py の自己試験（ENT-AWS-P8。delivery-test.sh が呼ぶ）。
+
+release_fixture.py の小さい JAR と OCI layout だけを使い、docker・network・署名の鍵は使わない。正しい物が通ることと、1 つずつ壊した物が、その
+理由で止まることを確かめる。
+"""
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+import assemble_delivery
+import generate_sbom
+import inspect_delivery
+import oci_layout
+import release_fixture
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+VERSION, COMMIT, STAMP = "v2026.12.1", "0123456789ab", "2026-12-01T00:00:00Z"
+cases, mismatched = 0, 0
+
+
+def call(function, arguments):
+    """(終了 code, 出力) を返す。"""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            code = function([str(argument) for argument in arguments])
+        except SystemExit as stopped:
+            code = stopped.code
+    return code, out.getvalue()
+
+
+def report(title, good, output=""):
+    global cases, mismatched
+    cases += 1
+    if good:
+        print("OK " + title)
+        return
+    mismatched += 1
+    print("NG " + title)
+    for line in str(output).splitlines()[-25:]:
+        print("    " + line)
+
+
+def expect(title, function, arguments, code, text=""):
+    actual, output = call(function, arguments)
+    report(title, actual == code and text in output, "rc=%s（期待 %s: %s）\n%s" % (actual, code, text, output))
+
+
+class World:
+    """一式を作るための材料（JAR・layout・SBOM・repo の写し）。"""
+
+    def __init__(self, base):
+        self.base = base
+        self.jar = os.path.join(base, "ses-manager-pro-%s-release.jar" % VERSION)
+        self.groups = os.path.join(base, "groups.txt")
+        self.images = os.path.join(base, "images")
+        self.sbom = os.path.join(base, "sbom")
+        self.root = os.path.join(base, "repo")
+        call(release_fixture.main, ["jar", "--version", VERSION, "--commit", COMMIT, "--out", self.jar, "--groups", self.groups])
+        for name, padding in (("app", 0), ("migrator", 64), ("clamav", 0)):
+            self.layout(self.images, name, padding=padding)
+        for pattern, _, _ in assemble_delivery.CONTENTS:
+            for source in assemble_delivery.sources(pattern):
+                self.copy(source)
+        self.copy(assemble_delivery.TEMPLATE)
+        # template が repo に入る前でも、入った後と同じ形を試す
+        self.write("infra/aws/README.md", "# AWS に置く\n\n`infra/aws/cloudformation/` と `ops/migrator/README.md` を読みます。連絡先の例 ops@example.com。\n")
+        for name in inspect_delivery.REQUIRED_CLOUDFORMATION[1:]:
+            self.write("infra/aws/" + name, "{}\n")
+
+    def layout(self, directory, name, version=VERSION, commit=COMMIT, padding=0, placeholder=False, jar=None):
+        target = os.path.join(directory, name)
+        code, output = call(release_fixture.main, ["layout", "--name", name, "--version", version, "--commit", commit, "--out", target,
+                                                   "--jar", jar or self.jar, "--padding", padding] + (["--placeholder"] if placeholder else []))
+        if code != 0:
+            raise RuntimeError(output)
+        return target
+
+    def copy(self, source):
+        target = os.path.join(self.root, *source.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(os.path.join(ROOT, *source.split("/")), target)
+
+    def write(self, path, text):
+        target = os.path.join(self.root, *path.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+
+    def sbom_arguments(self, out=None, jar=None, images=None, names=("app", "migrator", "clamav"), **options):
+        arguments = ["--jar", jar or self.jar, "--version", VERSION, "--commit", COMMIT, "--timestamp", options.get("timestamp", STAMP),
+                     "--groups", options.get("groups", self.groups), "--out", out or os.path.join(self.base, "unused")]
+        for name in names:
+            arguments += ["--image", "%s=%s" % (name, os.path.join(images or self.images, name))]
+        if "bundled" in options:
+            arguments += ["--bundled", options["bundled"]]
+        return arguments
+
+    def assemble_arguments(self, out, **options):
+        arguments = ["assemble", "--version", options.get("version", VERSION), "--commit", options.get("commit", COMMIT),
+                     "--jar", options.get("jar", self.jar), "--images", options.get("images", self.images), "--sbom", options.get("sbom", self.sbom),
+                     "--timestamp", options.get("timestamp", STAMP), "--out", out, "--root", options.get("root", self.root)]
+        return arguments + options.get("extra", [])
+
+
+def rewritten_zip(source, target, change):
+    """zip を写し、change(名前, 中身) の結果に変える。None なら除く。"""
+    with zipfile.ZipFile(source) as before, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as after:
+        for info in before.infolist():
+            body = change(info.filename, before.read(info))
+            if body is not None:
+                after.writestr(info, body)
+
+
+# ---- SBOM
+
+def sbom_cases(world):
+    expect("SBOM を作る", generate_sbom.main, world.sbom_arguments(world.sbom), 0, "library 4 件")
+    read = lambda name: json.load(open(os.path.join(world.sbom, "sbom", name), encoding="utf-8"))
+    application, image = read("application.cdx.json"), read("image-app.cdx.json")
+    report("CycloneDX 1.5 の JSON", all(
+        item["bomFormat"] == "CycloneDX" and item["specVersion"] == "1.5" and item["version"] == 1
+        and re.match(r"urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", item["serialNumber"])
+        and item["metadata"]["timestamp"] == STAMP and item["metadata"]["component"]["version"] == VERSION
+        for item in (application, image)), application["serialNumber"])
+    libraries = {item["name"]: item for item in application["components"] if item.get("group")}
+    ids = lambda item: [entry["license"].get("id") or entry["license"]["name"] for entry in item["licenses"]]
+    report("pom.xml の license と Maven の purl", ids(libraries["sample-library"]) == ["Apache-2.0"]
+           and libraries["sample-library"]["purl"] == "pkg:maven/org.example.sample/sample-library@1.2.3?type=jar"
+           and re.match(r"[0-9a-f]{64}$", libraries["sample-library"]["hashes"][0]["content"]) is not None, libraries)
+    report("含まれる別の library（親の版を継ぐ）", [(item["group"], item["name"], item["version"], ids(item)) for item in libraries["sample-library"]["components"]]
+           == [("org.example.inner", "inner-library", "7.7", ["NOASSERTION"])], libraries["sample-library"])
+    report("MANIFEST の Bundle-License（折返しと複数）", ids(libraries["bundle-library"]) == ["BSD-3-Clause", "LGPL-2.1"], libraries["bundle-library"])
+    report("LICENSE の file の文と、表の groupId", ids(libraries["text-library"]) == ["MIT"] and libraries["text-library"]["group"] == "org.example.text"
+           and libraries["text-library"]["version"] == "3.1-RC1", libraries["text-library"])
+    report("分からない license は NOASSERTION", ids(libraries["silent-library"]) == ["NOASSERTION"], libraries["silent-library"])
+    assets = {item["name"]: item for item in application["components"] if not item.get("group")}
+    table = json.load(open(os.path.join(HERE, "bundled-components.json"), encoding="utf-8"))
+    report("同梱の frontend・font・data が全てある", sorted(assets) == sorted(item["name"] for item in table["components"]) and "jquery" in assets
+           and "IPAexGothic" in assets, sorted(assets))
+    packages = {item["name"]: item for item in image["components"]}
+    report("image の OS の package（削除済みを除く）", sorted(packages) == ["gcc-12-base", "libc6", "libgcc-s1", "openjdk-jre", "ses-manager-pro", "ubuntu"], sorted(packages))
+    report("package の purl と license（symbolic link の先も読む）", packages["libc6"]["purl"] == "pkg:deb/ubuntu/libc6@2.35-0ubuntu3?arch=amd64&distro=ubuntu-22.04"
+           and ids(packages["libc6"]) == ["LGPL-2.1+", "BSD-3-clause"] and ids(packages["libgcc-s1"]) == ["GPL-3+"], packages)
+    report("JRE", ids(packages["openjdk-jre"]) == ["GPL-2.0-only WITH Classpath-exception-2.0"] and packages["openjdk-jre"]["version"] == "21.0.5", packages["openjdk-jre"])
+    alpine = {item["name"]: item for item in read("image-clamav.cdx.json")["components"]}
+    report("Alpine の package と ClamAV の版", ids(alpine["busybox"]) == ["GPL-2.0-only"] and alpine["musl"]["purl"].startswith("pkg:apk/alpine/musl@1.2.5-r9")
+           and alpine["clamav"]["version"] == "1.4.7", alpine)
+    with open(os.path.join(world.sbom, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8") as stream:
+        text = stream.read()
+    report("license の一覧に全文・不足・NOTICE がある", "Permission is hereby granted, free of charge" in text and "Sample notice" in text
+           and "- IPAexGothic 004.01 : IPA" in text.split("3. license の全文をこの一式に含めていない物")[1], text[-2000:])
+    gaps = json.load(open(os.path.join(world.sbom, "license-gaps.json"), encoding="utf-8"))
+    report("不足の一覧", {"silent-library", "inner-library"} <= {item["name"].split(":")[-1] for item in gaps["unknownLicense"]}
+           and "IPAexGothic" in [item["name"] for item in gaps["missingText"]]
+           and "org.example.text:text-library" not in [item["name"] for item in gaps["missingText"]], gaps)
+    again = os.path.join(world.base, "sbom-again")
+    call(generate_sbom.main, world.sbom_arguments(again))
+    report("同じ入力から同じ byte 列", all(
+        open(os.path.join(world.sbom, name), "rb").read() == open(os.path.join(again, name), "rb").read()
+        for name in ("THIRD-PARTY-NOTICES.txt", "sbom/application.cdx.json", "sbom/image-app.cdx.json", "sbom/image-clamav.cdx.json")))
+
+    def broken_jar(title, change, text, add=None, **options):
+        target = os.path.join(world.base, "broken.jar")
+        rewritten_zip(world.jar, target, change)
+        if add:
+            with zipfile.ZipFile(target, "a") as jar:
+                jar.writestr(*add)
+        expect(title, generate_sbom.main, world.sbom_arguments(jar=target, **options), 1, text)
+
+    same = lambda name, body: body
+    broken_jar("static/lib に file が増えた", same, "表に無い: static/lib/new/new.min.js", ("BOOT-INF/classes/static/lib/new/new.min.js", "x"))
+    broken_jar("font が増えた", same, "表に無い: fonts/other.ttf", ("BOOT-INF/classes/fonts/other.ttf", "x"))
+    broken_jar("static/lib の file が減った", lambda name, body: None if name.endswith("/jquery.min.js") else body, "JAR に無い: static/lib/jquery/jquery.min.js")
+    broken_jar("static/lib の中身が変わった", lambda name, body: body + b"//" if name.endswith("/jquery.min.js") else body, "中身が違う: static/lib/jquery/jquery.min.js")
+    broken_jar("groupId の分からない library", same, "maven-groups.txt に足す）: other", ("BOOT-INF/lib/other-1.0.jar", release_fixture.archive([("a", "b")])))
+    broken_jar("版の読めない library", same, "library の名前から版を読めない", ("BOOT-INF/lib/other.jar", release_fixture.archive([("a", "b")])))
+    broken_jar("開けない library", same, "library を開けない", ("BOOT-INF/lib/other-1.0.jar", "x"))
+    broken_jar("表に残った、JAR に無い library", lambda name, body: None if "silent-library" in name else body, "JAR に無い library の行がある: silent-library")
+    broken_jar("library の無い JAR（repackage の前）", lambda name, body: None if name.startswith("BOOT-INF/lib/") else body, "JAR に library が無い")
+    other = os.path.join(world.base, "other.jar")
+    rewritten_zip(world.jar, other, lambda name, body: body + b"\n" if name.endswith("application.yml") else body)
+    expect("image の中の JAR が、検査した JAR と違う", generate_sbom.main, world.sbom_arguments(jar=other), 1, "image app の JAR が、検査した release の JAR と違う")
+    expect("image が足りない", generate_sbom.main, world.sbom_arguments(names=("app", "migrator")), 1, "--image が足りない: clamav")
+    expect("時刻の形", generate_sbom.main, world.sbom_arguments(timestamp="2026-12-01"), 1, "--timestamp")
+    strange = os.path.join(world.base, "strange")
+    shutil.copytree(os.path.join(world.images, "app"), os.path.join(strange, "app"))
+    for name in ("migrator", "clamav"):
+        shutil.copytree(os.path.join(world.images, name), os.path.join(strange, name))
+    layout = oci_layout.OciLayout(os.path.join(strange, "clamav"))
+    path = os.path.join(strange, "clamav", "blobs", "sha256", layout.layers[0]["digest"][7:])
+    body = open(path, "rb").read()
+    open(path, "wb").write(body[:-1] + bytes([body[-1] ^ 1]))
+    expect("層の byte 列が digest と違う", generate_sbom.main, world.sbom_arguments(images=strange), 1, "層の digest が違う")
+    missing_text = json.load(open(os.path.join(HERE, "bundled-components.json"), encoding="utf-8"))
+    missing_text["components"][0]["licenseText"] = "scripts/release/none.txt"
+    target = os.path.join(world.base, "bundled.json")
+    json.dump(missing_text, open(target, "w", encoding="utf-8"))
+    expect("license の全文の file が無い", generate_sbom.main, world.sbom_arguments(bundled=target), 1, "license の全文の file が無い")
+
+
+# ---- OCI layout
+
+def layout_cases(world):
+    def broken(title, text, change):
+        target = os.path.join(world.base, "layout")
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(os.path.join(world.images, "app"), target)
+        change(target)
+        try:
+            oci_layout.OciLayout(target)
+            report(title, False, "通ってしまった")
+        except oci_layout.LayoutError as error:
+            report(title, text in str(error), error)
+
+    def edit_index(change):
+        def edit(target):
+            path = os.path.join(target, "index.json")
+            index = json.load(open(path, encoding="utf-8"))
+            change(index)
+            json.dump(index, open(path, "w", encoding="utf-8"))
+        return edit
+
+    good = oci_layout.OciLayout(os.path.join(world.images, "app"))
+    tar = os.path.join(world.base, "app.oci.tar")
+    oci_layout.write_tar(os.path.join(world.images, "app"), tar)
+    report("固めた tar も同じ digest", oci_layout.OciLayout(tar).digest == good.digest)
+    again = os.path.join(world.base, "app2.oci.tar")
+    oci_layout.write_tar(os.path.join(world.images, "app"), again)
+    report("同じ layout から同じ byte 列の tar", open(tar, "rb").read() == open(again, "rb").read())
+    contents, hashes, paths, links = good.read_files(lambda p: p == "etc/os-release", lambda p: p == "app/app.jar")
+    report("層を重ねて読む（消した file は無い）", "tmp/removed-later" not in paths and "app/app.jar" in hashes
+           and b"ubuntu" in contents["etc/os-release"] and links == {"usr/share/doc/libgcc-s1": "gcc-12-base"}, sorted(paths))
+    manifest = "blobs/sha256/" + good.digest[7:]
+    broken("oci-layout が無い", "file が無い: oci-layout", lambda t: os.remove(os.path.join(t, "oci-layout")))
+    broken("layout に余分な file", "無いはずの file: ingest/x", lambda t: (os.makedirs(os.path.join(t, "ingest")), open(os.path.join(t, "ingest", "x"), "w").close()))
+    broken("指されていない blob", "指されていない blob", lambda t: open(os.path.join(t, "blobs", "sha256", "0" * 64), "w").close())
+    broken("image が 2 つ", "image が 1 つでない", edit_index(lambda index: index["manifests"].append(dict(index["manifests"][0]))))
+    broken("image の一覧（index）を指す", "manifest でない", edit_index(lambda index: index["manifests"][0].update(mediaType="application/vnd.oci.image.index.v1+json")))
+    broken("manifest の大きさが違う", "大きさが違う", edit_index(lambda index: index["manifests"][0].update(size=1)))
+    broken("digest の形", "digest の形が違う", edit_index(lambda index: index["manifests"][0].update(digest="sha256:../../x")))
+    broken("manifest が変わった", "manifest の digest が違う", lambda t: open(os.path.join(t, *manifest.split("/")), "ab").write(b" "))
+    broken("層が無い", "blob が無い", lambda t: os.remove(os.path.join(t, "blobs", "sha256", good.layers[0]["digest"][7:])))
+    broken("層の大きさが違う", "大きさが違う", lambda t: open(os.path.join(t, "blobs", "sha256", good.layers[0]["digest"][7:]), "ab").write(b"x"))
+    broken("設定が変わった", "digest が違う", lambda t: rewrite_same_size(os.path.join(t, "blobs", "sha256", good.manifest["config"]["digest"][7:])))
+    linked = os.path.join(world.base, "linked.tar")
+    with tarfile.open(linked, "w") as out:
+        info = tarfile.TarInfo("oci-layout")
+        info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+        out.addfile(info)
+    try:
+        oci_layout.OciLayout(linked)
+        report("tar の中の symbolic link", False)
+    except oci_layout.LayoutError as error:
+        report("tar の中の symbolic link", "通常の file でない" in str(error), error)
+
+
+def rewrite_same_size(path):
+    body = open(path, "rb").read()
+    open(path, "wb").write(body.replace(b"fixture", b"fixturE", 1))
+
+
+# ---- 組立て
+
+def assemble_cases(world):
+    out = os.path.join(world.base, "out")
+    package = "ses-manager-pro-%s-%s" % (VERSION, COMMIT)
+    stage = os.path.join(out, package)
+    expect("正式の一式を組み立てる", assemble_delivery.main, world.assemble_arguments(out), 0, package)
+    text = open(os.path.join(stage, "cloudformation", "README.md"), encoding="utf-8").read()
+    report("手順書の path を納品物の path に直す", "`cloudformation/` と `migrator/README.md`" in text, text)
+    text = open(os.path.join(stage, "migrator", "README.md"), encoding="utf-8").read()
+    report("移行の手順書の path", "task-definitions/task-definition.migrator.json" in text and "infra/" not in text)
+    template = json.load(open(os.path.join(stage, "task-definitions", "task-definition.prod.json"), encoding="utf-8"))
+    report("app の雛形は、検査が読む注記だけを残す", sorted(template["_offlineAcceptanceNotes"]) == sorted(assemble_delivery.KEPT_NOTES)
+           and template["family"] == json.load(open(os.path.join(ROOT, "infra", "ecs", "task-definition.prod.json"), encoding="utf-8"))["family"])
+    declared = open(os.path.join(stage, "task-definitions", "offline", "declared-env.txt"), encoding="utf-8").read()
+    report("設定の名前は JAR から取る", declared == "DB_PASSWORD\nDB_URL\nOIDC_ISSUER_URI\n", declared)
+    manifest = json.load(open(os.path.join(stage, "release-manifest.json"), encoding="utf-8"))
+    report("DB の版は数で比べた最後の版", manifest["database"] == {"engine": "MySQL", "engineVersion": "8.4.13", "schemaVersion": "206", "journalSchemaVersion": "1"}, manifest)
+    report("image の一覧", [(item["name"], item["tag"]) for item in manifest["images"]] == [(name, "%s-%s" % (VERSION, COMMIT)) for name in ("app", "migrator", "clamav")])
+    readme = open(os.path.join(stage, "README.md"), encoding="utf-8").read()
+    report("README の表紙と中身の一覧", "| 版 | `%s` |" % VERSION in readme and "| 識別（commit） | `%s` |" % COMMIT in readme and "正式の納品物（署名あり）" in readme
+           and all(item["digest"] in readme for item in manifest["images"]) and "`cloudformation/`" in readme and "{{" not in readme and "試し" not in readme.split("## 1.")[0], readme[:1500])
+    again = os.path.join(world.base, "out-again")
+    call(assemble_delivery.main, world.assemble_arguments(again))
+    report("同じ材料から同じ SHA256SUMS", open(os.path.join(stage, "SHA256SUMS"), "rb").read() == open(os.path.join(again, package, "SHA256SUMS"), "rb").read())
+
+    counter = [0]
+
+    def refused(title, text, **options):
+        counter[0] += 1
+        expect(title, assemble_delivery.main, world.assemble_arguments(os.path.join(world.base, "refused", str(counter[0])), **options), 1, text)
+
+    refused("版の形", "版が v<年>", version="2026.12.1")
+    for version in ("v2026.0.1", "v2026.13.1", "v2026.01.1", "v2026.1.0", "v2026.1", "v2026.1.1-rc1", "v2026.1.1\n"):
+        refused("版の形（%r）" % version, "版が v<年>", version=version)
+    refused("JAR と違う版", "SES-Product-Version が違う", version="v2026.12.2", extra=["--trial"])
+    refused("JAR と違う commit", "SES-Product-Commit が違う", commit="fedcba987654")
+    refused("commit の形", "commit が 12 桁", commit="0123")
+    refused("時刻の形", "--timestamp", timestamp="today")
+    refused("CHANGELOG に節の無い版", "CHANGELOG.md に「## v2026.12.2」の節が無い", version="v2026.12.2")
+    plain = os.path.join(world.base, "plain.jar")
+    rewritten_zip(world.jar, plain, lambda name, body: body.replace(b"Artifact: true", b"Artifact: false") if name.endswith("MANIFEST.MF") else body)
+    refused("release の JAR でない", "SES-Release-Artifact が違う", jar=plain)
+    changed = os.path.join(world.base, "changed.jar")
+    rewritten_zip(world.jar, changed, lambda name, body: body + b"\n" if name.endswith("application.yml") else body)
+    refused("SBOM が別の JAR の物", "SBOM が別の JAR か image の物: application.cdx.json", jar=changed)
+    for title, text, build in (
+            ("image の label の版が違う", "label org.opencontainers.image.version が違う", dict(version="v2026.12.2")),
+            ("image の label の commit が違う", "label org.opencontainers.image.revision が違う", dict(commit="fedcba987654")),
+            ("本物でない image", "ses.placeholder）が指定と違う", dict(placeholder=True)),
+            ("SBOM が別の image の物", "SBOM が別の JAR か image の物: image-clamav.cdx.json", dict(padding=10))):
+        directory = os.path.join(world.base, "images-%d" % len(title) + str(counter[0]))
+        for name in ("app", "migrator"):
+            shutil.copytree(os.path.join(world.images, name), os.path.join(directory, name))
+        world.layout(directory, "clamav", **build)
+        refused(title, text, images=directory)
+        if build.get("placeholder"):
+            refused("本物でない image を、正式の一式に入れる", "--placeholder は試しだけで使える", images=directory, extra=["--placeholder", "clamav"])
+    directory = os.path.join(world.base, "images-same")
+    for name in ("app", "migrator", "clamav"):
+        shutil.copytree(os.path.join(world.images, "app" if name == "migrator" else name), os.path.join(directory, name))
+    refused("app と migrator が同じ image", "image の digest が重なる", images=directory)
+    refused("本物の image に、本物でない印を指定した試し", "ses.placeholder）が指定と違う", extra=["--trial", "--placeholder", "clamav"])
+    refused("正式の一式から template を外す", "--without-cloudformation は試しだけで使える", extra=["--without-cloudformation"])
+    refused("template があるのに外す", "infra/aws があるので", extra=["--trial", "--without-cloudformation"])
+
+    def other_root(title, text, change, **options):
+        root = os.path.join(world.base, "root")
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.copytree(world.root, root)
+        change(lambda path: os.path.join(root, *path.split("/")))
+        refused(title, text, root=root, **options)
+
+    other_root("template が無い（PR が main に入る前）", "納品物に要る file が repo に無い: infra/aws/README.md", lambda at: shutil.rmtree(at("infra/aws")))
+    other_root("stack policy が無い", "stack-policy-*.json", lambda at: [os.remove(at("infra/aws/cloudformation/" + name)) for name in os.listdir(at("infra/aws/cloudformation")) if name.endswith(".json")])
+    other_root("CHANGELOG が無い", "納品物に要る file が repo に無い: CHANGELOG.md", lambda at: os.remove(at("CHANGELOG.md")))
+    for path in ("infra/aws/README.md", "ops/migrator/README.md", "infra/ecs/task-definition.migrator.json"):
+        other_root("手順書に納品物に無い path が残る（%s）" % path, "納品物に無い path が残っている",
+                   lambda at, path=path: open(at(path), "a", encoding="utf-8").write("scripts/release/x.sh を見る\n"))
+    other_root("app の雛形の注記が無い", "app の雛形の注記が無い",
+               lambda at: open(at("infra/ecs/task-definition.prod.json"), "w", encoding="utf-8").write('{"_offlineAcceptanceNotes": {}}'))
+    other_root("README の雛形に知らない差込み", "納品物を組み立てられない", lambda at: open(at(assemble_delivery.TEMPLATE), "a", encoding="utf-8").write("{{UNKNOWN}}"))
+    expect("同じ出力先へ 2 回は作らない", assemble_delivery.main, world.assemble_arguments(out), 1, "出力先が既にある")
+
+    # 検査だけ（時間の掛かる build の前）
+    expect("preflight", assemble_delivery.main, ["preflight", "--version", VERSION, "--root", world.root], 0)
+    expect("preflight: 版の節が無い", assemble_delivery.main, ["preflight", "--version", "v2027.1.1", "--root", world.root], 1, "節が無い")
+    expect("preflight: 試しは節が無くてもよい", assemble_delivery.main, ["preflight", "--version", "v2027.1.1", "--trial", "--root", world.root], 0)
+    return stage
+
+
+def pack_cases(world, stage):
+    expect("署名の無い正式の一式は固めない", assemble_delivery.main, ["pack", "--stage", stage, "--out", os.path.join(world.base, "zip")], 1, "署名（SHA256SUMS.sig）が無い")
+    with open(os.path.join(stage, "SHA256SUMS.sig"), "wb") as stream:
+        stream.write(b"s" * 64)
+
+    def refused(title, text, change):
+        copy = os.path.join(world.base, "stage", os.path.basename(stage))
+        shutil.rmtree(os.path.dirname(copy), ignore_errors=True)
+        shutil.copytree(stage, copy)
+        change(copy)
+        expect(title, assemble_delivery.main, ["pack", "--stage", copy, "--out", os.path.join(world.base, "refused-zip")], 1, text)
+
+    refused("署名の後に file が変わった", "SHA256SUMS の後に変わった file: README.md", lambda at: open(os.path.join(at, "README.md"), "a").write("x"))
+    refused("署名の後に file が増えた", "SHA256SUMS と一式の file が違う", lambda at: open(os.path.join(at, "extra.txt"), "w").write("x"))
+    refused("署名の後に file が減った", "SHA256SUMS と一式の file が違う", lambda at: os.remove(os.path.join(at, "CHANGELOG.md")))
+    renamed = os.path.join(world.base, "renamed")
+    shutil.copytree(stage, renamed)
+    expect("directory の名前が一覧と違う", assemble_delivery.main, ["pack", "--stage", renamed, "--out", os.path.join(world.base, "refused-zip")], 1, "名前が一覧と違う")
+    expect("正式の一式を固める", assemble_delivery.main, ["pack", "--stage", stage, "--out", os.path.join(world.base, "zip")], 0, ".zip")
+    return os.path.join(world.base, "zip", os.path.basename(stage) + ".zip")
+
+
+# ---- zip の検査
+
+def inspect_cases(world, package):
+    empty = os.path.join(world.base, "allow.txt")
+    open(empty, "w", encoding="utf-8").close()
+    stem = os.path.basename(package)[:-4]
+    arguments = lambda path, *extra: [path, "--version", VERSION, "--commit", COMMIT, "--allowlist", empty] + list(extra)
+    expect("正式の納品物", inspect_delivery.main, arguments(package), 0, "delivery inspection PASS")
+    expect("repo の許可表", inspect_delivery.main, [package, "--version", VERSION, "--commit", COMMIT], 0, "delivery inspection PASS")
+    expect("別の版として検査する", inspect_delivery.main, [package, "--version", "v2026.12.2", "--commit", COMMIT, "--allowlist", empty], 1, "zip の名前")
+    expect("試しとして検査する", inspect_delivery.main, arguments(package, "--trial"), 1, "zip の名前")
+    expect("template の無い正式の納品物は無い", inspect_delivery.main, arguments(package, "--without-cloudformation"), 2, "試しだけで使える")
+    directory = os.path.join(world.base, "inspect")
+    os.makedirs(directory)
+    target = os.path.join(directory, os.path.basename(package))
+
+    def broken(title, text, change=None, add=(), infos=(), resum=True, extra=()):
+        """change と add を当てた zip を作る。resum なら SHA256SUMS も合わせる（組立ての誤りを、checksum に頼らずに見つける）。"""
+        with zipfile.ZipFile(package) as before:
+            entries = []
+            for info in before.infolist():
+                body = before.read(info)
+                name = info.filename[len(stem) + 1:]
+                if change:
+                    body = change(name, body)
+                if body is not None:
+                    entries.append((name, body, info.external_attr))
+            entries += [(name, body, 0o100644 << 16) for name, body in add]
+            if resum:
+                sums = "".join("%s  %s\n" % (generate_sbom.sha256(body), name) for name, body, _ in sorted(entries) if name not in ("SHA256SUMS", "SHA256SUMS.sig"))
+                entries = [(name, sums.encode() if name == "SHA256SUMS" else body, mode) for name, body, mode in entries]
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as after:
+            for name, body, mode in entries:
+                info = zipfile.ZipInfo("%s/%s" % (stem, name))
+                info.external_attr = mode
+                info.create_system = 3
+                after.writestr(info, body)
+            for info, body in infos:
+                with contextlib.suppress(UserWarning):
+                    after.writestr(info, body)
+        expect(title, inspect_delivery.main, arguments(target, *extra), 1, text)
+
+    for name in (".kiro/specs/x.md", "src/main/java/A.txt", "pom.xml", ".git/config", "CLAUDE.md", "AGENTS.md", "tools/x.txt", "db/migration-dev/x.txt",
+                 "migrator/V1__x.sql", "x/application-dev.yml", "a/B.class", "a/B.java", "x.py", ".github/workflows/x", "deep/.env", "a/key.p8", "a/server.key"):
+        broken("入れてはいけない file（%s）" % name, "使えない名前" if name.startswith(".") or "/." in name else "入れてはいけない file", add=[(name, b"x")])
+    for name in ("README.md", "CHANGELOG.md", "push-image.sh", "verify-delivery.sh", "verify-delivery.ps1", "images/clamav.oci.tar", "sbom/application.cdx.json",
+                 "THIRD-PARTY-NOTICES.txt", "cloudformation/30-app.yaml", "cloudformation/stack-policy-10-data.json", "migrator/README.md", "SHA256SUMS", "release-manifest.json",
+                 "task-definitions/task-definition.prod.json"):
+        broken("必要な file（%s）が無い" % name, "必要な file が無い: " + name, lambda n, b, name=name: None if n == name else b)
+    broken("署名が無い", "署名の file", lambda n, b: None if n == "SHA256SUMS.sig" else b)
+    broken("署名の大きさが違う", "署名の大きさ", lambda n, b: b"short" if n == "SHA256SUMS.sig" else b)
+
+    # 文の中の内部の文字列
+    added = "内部の文字列が許可表に無い（種類 件数 path）: "
+    for kind, text in (("kiro", ".kiro/specs"), ("home", "C:" + "\\Users\\someone"), ("home", "C:" + "\\\\Users\\\\someone"), ("home", "/home/" + "someone/x"),
+                       ("home", "/Users/" + "someone/x"), ("mail", "someone@" + "company.co.jp"), ("dev-only", "dev-only-" + "change-this"),
+                       ("private-key", "-----BEGIN " + "PRIVATE KEY-----"), ("aws-key", "AKIA" + "ABCDEFGHIJKLMNOP")):
+        broken("文の中の %s（%s）" % (kind, text), "%s%s 1 migrator/README.md" % (added, kind), lambda n, b, text=text: b + text.encode() + b"\n" if n == "migrator/README.md" else b)
+    broken("script の中の mail address", added + "mail 1 push-image.sh", lambda n, b: b + b"# someone@" + b"company.com\n" if n == "push-image.sh" else b)
+    broken("--forbid の文字列（大文字と小文字の違いを問わない）", "入れてはいけない文字列（--forbid）がある: CHANGELOG.md",
+           lambda n, b: b + b"made by Some-Owner\n" if n == "CHANGELOG.md" else b, extra=("--forbid", "some-owner"))
+    broken("第三者の表示の中の秘密鍵", added + "private-key 1 THIRD-PARTY-NOTICES.txt",
+           lambda n, b: b + b"-----BEGIN " + b"RSA PRIVATE KEY-----\n" if n == "THIRD-PARTY-NOTICES.txt" else b)
+    with zipfile.ZipFile(package) as before, zipfile.ZipFile(target, "w") as after:
+        bodies = {info.filename: before.read(info) for info in before.infolist()}
+        name = stem + "/THIRD-PARTY-NOTICES.txt"
+        bodies[name] += b"Author <author@" + b"project.org> /home/" + b"builder/x\n"
+        sums = "".join("%s  %s\n" % (generate_sbom.sha256(body), path[len(stem) + 1:]) for path, body in sorted(bodies.items()) if not path.endswith(("/SHA256SUMS", "/SHA256SUMS.sig")))
+        bodies[stem + "/SHA256SUMS"] = sums.encode()
+        for info in before.infolist():
+            after.writestr(info, bodies[info.filename])
+    expect("第三者の license の表示の mail address は残す", inspect_delivery.main, arguments(target), 0, "PASS")
+    stale = os.path.join(world.base, "stale.txt")
+    open(stale, "w", encoding="utf-8").write("# 注\nkiro 1 migrator/README.md  # 理由\n")
+    expect("許可表の行が古い", inspect_delivery.main, [package, "--version", VERSION, "--commit", COMMIT, "--allowlist", stale], 1, "許可表の行が実際と違う")
+
+    # 版・commit・digest の食い違い
+    swap = lambda target_name, before, after: (lambda n, b: b.replace(before, after) if n == target_name else b)
+    broken("表紙の版", "README の表紙の版が違う", swap("README.md", b"| `v2026.12.1` |", b"| `v2026.12.2` |"))
+    broken("表紙の commit", "README の表紙のcommitが違う", swap("README.md", b"| `0123456789ab` |", b"| `fedcba987654` |"))
+    broken("表紙に試しの注意", "README の表紙の試しの注意", lambda n, b: "署名がありません\n".encode() + b if n == "README.md" else b)
+    broken("CHANGELOG の節", "CHANGELOG に版の節が無い", swap("CHANGELOG.md", b"## v2026.12.1", b"## v2026.12.3"))
+    broken("一覧の版", "一覧の版", swap("release-manifest.json", b'"version": "v2026.12.1"', b'"version": "v2026.12.2"'))
+    broken("一覧の commit", "一覧の commit", swap("release-manifest.json", b'"commit": "0123456789ab"', b'"commit": "fedcba987654"'))
+    broken("一覧の試しの印", "一覧の試しの印", swap("release-manifest.json", b'"trial": false', b'"trial": true'))
+    broken("一覧の DB の版", "一覧の DB の版が無い: schemaVersion", swap("release-manifest.json", b'"schemaVersion": "206"', b'"schemaVersion": ""'))
+    broken("一覧の tag", "image app の tag", swap("release-manifest.json", b'"tag": "v2026.12.1-0123456789ab"', b'"tag": "latest"'))
+    digest = oci_layout.OciLayout(os.path.join(world.images, "app")).digest.encode()
+    broken("一覧の digest", "image app の digest", swap("release-manifest.json", digest, b"sha256:" + b"0" * 64))
+    broken("README の digest", "image app の digest が README にある", swap("README.md", digest, b"sha256:" + b"0" * 64))
+    broken("image の一覧（images.txt）", "images.txt は一覧と同じ", swap("images/images.txt", digest, b"sha256:" + b"0" * 64))
+    broken("SBOM の digest", "image app の SBOM の digest", swap("sbom/image-app.cdx.json", digest[7:], b"0" * 64))
+    broken("image の順番の入替え", "images.txt は一覧と同じ", lambda n, b: b"".join(reversed(b.splitlines(True))) if n == "images/images.txt" else b)
+    with zipfile.ZipFile(package) as archive:
+        migrator = archive.read(stem + "/images/migrator.oci.tar")
+    broken("image の file の取違え", "image app の digest", lambda n, b: migrator if n == "images/app.oci.tar" else b)
+    broken("壊れた image の file", "image app を読めない", lambda n, b: b[:2000] if n == "images/app.oci.tar" else b)
+
+    def image_with(name, **changes):
+        """1 つの image を作り直した tar と、その digest。一覧・README・SBOM・images.txt も合わせる。"""
+        layout_dir = os.path.join(world.base, "image-with")
+        shutil.rmtree(layout_dir, ignore_errors=True)
+        original = release_fixture.DEBIAN
+        release_fixture.DEBIAN = original + changes.get("files", [])
+        real_dumps = release_fixture.json.dumps
+
+        def dumps(value, *positional, **named):
+            if isinstance(value, dict) and "rootfs" in value:
+                value["config"].update(changes.get("config", {}))
+                value["history"] += changes.get("history", [])
+            return real_dumps(value, *positional, **named)
+
+        release_fixture.json.dumps = dumps
+        try:
+            world.layout(layout_dir, name)
+        finally:
+            release_fixture.DEBIAN = original
+            release_fixture.json.dumps = real_dumps
+        layout = oci_layout.OciLayout(os.path.join(layout_dir, name))
+        path = os.path.join(layout_dir, name + ".tar")
+        oci_layout.write_tar(os.path.join(layout_dir, name), path)
+        body = open(path, "rb").read()
+        before = oci_layout.OciLayout(os.path.join(world.images, name)).digest.encode()
+
+        def change(entry, data):
+            if entry == "images/%s.oci.tar" % name:
+                return body
+            data = data.replace(before, layout.digest.encode()).replace(before[7:], layout.digest.encode()[7:]) if not entry.endswith(".oci.tar") else data
+            return data
+
+        return change
+
+    sized = lambda change: change
+    for path in ("app/pom.xml", "app/x.sql", "app/extra.txt", "opt/.kiro/x", "CLAUDE.md", "srv/db/migration-dev/x.sql", "home/.git/config"):
+        broken("image の層に入れてはいけない file（%s）" % path, "image app に入れてはいけない file", sized(image_with("app", files=[(path, b"x")])))
+    for title, changes in (("環境変数の秘密", {"config": {"Env": ["DB_PASSWORD=x"]}}), ("label の秘密", {"config": {"Cmd": ["--token=x"]}})):
+        broken("image の設定（%s）" % title, "image app の設定に、秘密らしい値がある", image_with("app", **changes))
+    broken("image の設定の個人の directory", "入れてはいけない文字列がある: home", image_with("app", config={"Env": ["X=/home/" + "someone/x"]}))
+    broken("image の build の履歴の内部の path", "入れてはいけない文字列がある: kiro", image_with("app", history=[{"created_by": "COPY .kiro/specs /x"}]))
+    broken("image の設定の --forbid の文字列", "（--forbid）がある", image_with("app", history=[{"created_by": "by Some-Owner"}]), extra=("--forbid", "some-owner"))
+    broken("image の label が違う", "image app の label の版", image_with("app", config={"Labels": {"org.opencontainers.image.version": "v1", "org.opencontainers.image.revision": COMMIT}}))
+    broken("image の本物でない印", "image app の本物でない印", image_with("app", config={"Labels": {
+        "org.opencontainers.image.version": VERSION, "org.opencontainers.image.revision": COMMIT, "ses.placeholder": "true"}}))
+    other = os.path.join(world.base, "other-app.jar")
+    rewritten_zip(world.jar, other, lambda name, body: body + b"\n" if name.endswith("application.yml") else body)
+    real_jar, world.jar = world.jar, other
+    change = image_with("app")
+    world.jar = real_jar
+    broken("image の JAR が違う", "image app の JAR", change)
+
+    # SHA256SUMS・zip の形
+    broken("SHA256SUMS に無い file", "SHA256SUMS の file の一覧", add=[("extra.txt", b"x")], resum=False)
+    broken("SHA256SUMS と違う file", "SHA256SUMS と違う: CHANGELOG.md", lambda n, b: b + b"\n" if n == "CHANGELOG.md" else b, resum=False)
+    broken("SHA256SUMS の行の形", "SHA256SUMS の行が違う", lambda n, b: b + b"x  ../y\n" if n == "SHA256SUMS" else b, resum=False)
+    broken("CRLF の script", "push-image.sh は LF", lambda n, b: b.replace(b"\n", b"\r\n") if n == "push-image.sh" else b)
+    link = zipfile.ZipInfo(stem + "/link")
+    link.create_system, link.external_attr = 3, 0o120777 << 16
+    broken("symbolic link", "通常の file でない物", infos=[(link, b"/etc/passwd")])
+    for name in ("../outside", "/absolute", "other/README.md", stem + "/../x", stem + "/a b", stem + "/日本語", stem + "/directory/", stem):
+        broken("zip の中の名前（%s）" % name.replace(stem, "<top>"), "FAIL", infos=[(zipfile.ZipInfo(name), b"x")])
+    duplicated = zipfile.ZipInfo(stem + "/readme.MD")
+    broken("大文字と小文字だけが違う名前", "名前の重複が無い", infos=[(duplicated, b"x")])
+    plain = os.path.join(directory, "not.zip")
+    open(plain, "w").write("x")
+    expect("zip でない", inspect_delivery.main, arguments(plain), 1, "納品物を読めない")
+
+
+def trial_cases(world):
+    """試し: template が無い repo と、本物でない image。"""
+    images = os.path.join(world.base, "trial-images")
+    for name in ("app", "migrator"):
+        shutil.copytree(os.path.join(world.images, name), os.path.join(images, name))
+    world.layout(images, "clamav", placeholder=True)
+    sbom = os.path.join(world.base, "trial-sbom")
+    expect("試しの SBOM（本物でない image は package が無くてよい）", generate_sbom.main, world.sbom_arguments(sbom, images=images), 0)
+    root = os.path.join(world.base, "trial-root")
+    shutil.copytree(world.root, root)
+    shutil.rmtree(os.path.join(root, "infra", "aws"))
+    out = os.path.join(world.base, "trial")
+    extra = ["--trial", "--without-cloudformation", "--placeholder", "clamav"]
+    expect("試しの一式", assemble_delivery.main, world.assemble_arguments(out, images=images, sbom=sbom, root=root, extra=extra), 0, "-TRIAL-UNSIGNED")
+    stage = os.path.join(out, "ses-manager-pro-%s-%s-TRIAL-UNSIGNED" % (VERSION, COMMIT))
+    readme = open(os.path.join(stage, "README.md"), encoding="utf-8").read()
+    report("試しの表紙", "**これは試しの一式です。署名がありません。**" in readme and "試し（署名なし）" in readme and "`cloudformation/`" not in readme.split("## 2.")[0], readme[:800])
+    expect("試しを固める", assemble_delivery.main, ["pack", "--stage", stage, "--out", out], 0, "-TRIAL-UNSIGNED.zip")
+    check = [stage + ".zip", "--version", VERSION, "--commit", COMMIT]
+    expect("試しの検査", inspect_delivery.main, check + ["--trial", "--without-cloudformation"], 0, "delivery inspection PASS")
+    expect("試しを正式として検査する", inspect_delivery.main, check, 1, "zip の名前")
+    with open(os.path.join(stage, "SHA256SUMS.sig"), "wb") as stream:
+        stream.write(b"s" * 64)
+    expect("試しに署名を付けて固めない", assemble_delivery.main, ["pack", "--stage", stage, "--out", os.path.join(out, "signed")], 1, "試しに署名がある")
+
+
+def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    with tempfile.TemporaryDirectory() as base:
+        world = World(base)
+        sbom_cases(world)
+        layout_cases(world)
+        stage = assemble_cases(world)
+        package = pack_cases(world, stage)
+        inspect_cases(world, package)
+        trial_cases(world)
+    print("delivery self-test: %d cases, %d mismatched" % (cases, mismatched))
+    return 1 if mismatched else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
