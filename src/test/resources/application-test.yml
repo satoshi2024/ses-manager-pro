@@ -162,8 +162,10 @@ organization:
     enabled: true
 
 # MyBatis Plus for test
+# mapper-locations は書かない（本番と同じく MyBatis-Plus の既定 classpath*:/mapper/**/*.xml）。classpath*: 以外（星なしの classpath:・接頭辞の無い path）は、
+# Spring 6.2 の resolver の cache に最初の Tomcat の class loader を残し、その context を閉じた後の context の起動を
+# 全て失敗させる（MyBatisMapperLocationsTest）。
 mybatis-plus:
-  mapper-locations: classpath:mapper/**/*.xml
   type-aliases-package: com.ses.entity
   global-config:
     db-config:

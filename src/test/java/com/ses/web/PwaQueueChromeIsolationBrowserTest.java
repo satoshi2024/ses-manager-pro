@@ -130,11 +130,7 @@ class PwaQueueChromeIsolationBrowserTest {
             server.stop(0);
             httpExecutor.shutdownNow();
             assertTrue(httpExecutor.awaitTermination(5, TimeUnit.SECONDS), "HTTP test executorを期限内に終了する");
-            try (var paths = Files.walk(profile)) {
-                paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
-                    try { Files.deleteIfExists(path); } catch (Exception ignored) { }
-                });
-            }
+            ChromeProfiles.deleteQuietly(profile);
         }
     }
 
@@ -562,11 +558,7 @@ class PwaQueueChromeIsolationBrowserTest {
             httpExecutor.shutdownNow();
             assertTrue(httpExecutor.awaitTermination(5, TimeUnit.SECONDS), "HTTP test executorを期限内に終了する");
             // Chrome profileはtest実行用一時ディレクトリ。ユーザーデータや既存profileは使わない。
-            try (var paths = Files.walk(profile)) {
-                paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
-                    try { Files.deleteIfExists(path); } catch (Exception ignored) { }
-                });
-            }
+            ChromeProfiles.deleteQuietly(profile);
         }
     }
 

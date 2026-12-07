@@ -28,7 +28,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -282,10 +281,6 @@ class AccountActivationBrowserTest {
     }
 
     private static void deleteRecursively(Path directory) {
-        try (var paths = Files.walk(directory)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
-        } catch (IOException ignored) {
-            // Windows での Chrome の終了直後の lock は best effort で片付ける
-        }
+        ChromeProfiles.deleteQuietly(directory);
     }
 }
