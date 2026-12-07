@@ -27,7 +27,7 @@ class BackupQuiesceReadOnlyViolationTest {
     }
 
     /**
-     * fix E: Connector/J（8.3.0）は読取り専用の接続の DML を server へ送る前に、SQLSTATE S1009・vendor code 0 で拒否する。文言は
+     * fix E: Connector/J（8.3.0〜9.7.0）は読取り専用の接続の DML を server へ送る前に、SQLSTATE S1009・vendor code 0 で拒否する。文言は
      * driver の bundle から読む（driver の版を上げて文言が変われば、この試験が失敗して判定の見直しを求める）。
      */
     @Test

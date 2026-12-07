@@ -13,7 +13,7 @@ import java.util.Set;
  *   <li><b>server の拒否</b>: MySQL は読取り専用の transaction の中の永続表への書込みを ERROR 1792（SQLSTATE {@code 25006}、
  *       {@code ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION}）で拒否する。原因の連鎖のどこかに vendor code 1792 か SQLSTATE
  *       {@code 25006} があれば該当。</li>
- *   <li><b>Connector/J の client 側の拒否</b>: Connector/J（8.3.0 で確かめた）は {@code setReadOnly(true)} の接続で
+ *   <li><b>Connector/J の client 側の拒否</b>: Connector/J（8.3.0〜9.7.0 で確かめた）は {@code setReadOnly(true)} の接続で
  *       {@code Statement#executeUpdate}・{@code execute} や {@code ClientPreparedStatement#execute}（MyBatis の更新が通る）の DML を
  *       server へ送る前に拒否し、SQLSTATE {@code S1009}・vendor code 0・message「{@value #CONNECTOR_J_READ_ONLY_PREFIX} …
  *       {@value #CONNECTOR_J_DATA_MODIFICATION}…」（{@code LocalizedErrorMessages} の {@code PreparedStatement.20}+{@code .21} 等。

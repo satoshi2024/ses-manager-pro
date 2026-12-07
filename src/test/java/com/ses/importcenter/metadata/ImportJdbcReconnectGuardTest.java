@@ -114,7 +114,7 @@ class ImportJdbcReconnectGuardTest {
      *
      * <p>RB-NF05 delta review N-P3-1 による期待値の訂正: 以前ここで「通す」としていた
      * {@code jdbc:mysql://app:p%40ss,word@db-a:3306/...} は、Connector/J が authority を {@code ,} で先に分けてから user 情報を
-     * 取るため、{@code app:p%40ss} と {@code word@db-a:3306} の2つの host になる（8.3.0 では解析に失敗する）。単一 host という
+     * 取るため、{@code app:p%40ss} と {@code word@db-a:3306} の2つの host になる（8.3.0〜9.7.0 では解析に失敗する）。単一 host という
      * 期待値そのものが誤りだったため、拒否の側（下の試験）へ移した。
      * assertを緩めたのではない。
      */
@@ -139,7 +139,7 @@ class ImportJdbcReconnectGuardTest {
     }
 
     /**
-     * RB-NF05 delta review N-P3-1: 自前の文字列判定だけでは通っていたが、Connector/J 8.3.0 が複数 host・load-balance として
+     * RB-NF05 delta review N-P3-1: 自前の文字列判定だけでは通っていたが、Connector/J 8.3.0〜9.7.0 が複数 host・load-balance として
      * 解析する（または解析できない）URL。判定の正本は Connector/J の解析結果であり、各 URL の前提として Connector/J 自身の
      * 解析結果も検証する（Connector/J を上げて解析が変われば、この試験が気付く）。
      */
@@ -160,7 +160,7 @@ class ImportJdbcReconnectGuardTest {
         driverVerdicts.put("jdbc:mysql://app:p%40ss,word@db-a:3306/ses_manager_db?sessionVariables=a=1,b=2", "ERROR");
         driverVerdicts.put("jdbc:mysql://app:p;w,x@db-a:3306/ses_manager_db", "ERROR");
         driverVerdicts.forEach((url, verdict) -> {
-            assertEquals(verdict, driver(url), "前提: Connector/J 8.3.0 の解析結果: " + url);
+            assertEquals(verdict, driver(url), "前提: Connector/J 8.3.0〜9.7.0 の解析結果: " + url);
             List<String> violations = ImportJdbcReconnectGuard.violations(
                     new MockEnvironment().withProperty("spring.datasource.url", url));
             assertEquals(1, violations.size(), url + " " + violations);
@@ -217,7 +217,7 @@ class ImportJdbcReconnectGuardTest {
         }
     }
 
-    /** Connector/J 8.3.0 自身の解析結果（判定の正本）。{@code SINGLE} は単一接続かつ host 1件。DNS の照会はしない。 */
+    /** Connector/J 8.3.0〜9.7.0 自身の解析結果（判定の正本）。{@code SINGLE} は単一接続かつ host 1件。DNS の照会はしない。 */
     private static String driver(String url) {
         return driver(url, new Properties());
     }
@@ -254,7 +254,7 @@ class ImportJdbcReconnectGuardTest {
         }
         // user 情報（@ より前）の ; と、path・query・fragment の後ろの ; や , は host 部ではない。
         // 期待値の訂正（delta review N-P3-1）: 以前ここで通していた jdbc:mysql://app:p;w,x@db-a:3306/... は、Connector/J が
-        // authority を , で先に分けるため2つの host になる（8.3.0 では解析に失敗する）。誤った期待値だったため拒否の試験へ移した。
+        // authority を , で先に分けるため2つの host になる（8.3.0〜9.7.0 では解析に失敗する）。誤った期待値だったため拒否の試験へ移した。
         for (String url : List.of("jdbc:mysql://app:p;w@db-a:3306/ses_manager_db",
                 "jdbc:mysql://db-a:3306/ses_manager_db;x,y",
                 "jdbc:mysql://db-a:3306?sessionVariables=a=1;b=2",
@@ -279,7 +279,7 @@ class ImportJdbcReconnectGuardTest {
         }
         assertEquals(List.of(), ImportJdbcReconnectGuard.violations(new MockEnvironment()
                 .withProperty("spring.datasource.url", DEFAULT_URL + "&autoReconnect=%66alse")));
-        // 期待値の訂正（delta review N-P3-1）: 不正な百分率符号化は Connector/J 8.3.0 自身が解析できない
+        // 期待値の訂正（delta review N-P3-1）: 不正な百分率符号化は Connector/J 8.3.0〜9.7.0 自身が解析できない
         // （IllegalArgumentException）。driver が解析できない URL は接続もできないため、判定の正本に合わせて拒否する。
         assertEquals("ERROR", driver(DEFAULT_URL + "&note=%ZZ"));
         assertEquals(List.of("spring.datasource.url(unparsable)"), ImportJdbcReconnectGuard.violations(new MockEnvironment()
@@ -528,7 +528,7 @@ class ImportJdbcReconnectGuardTest {
         assertFalse(failure.getMessage().contains("localhost"));
     }
 
-    /** Connector/J 8.3.0 が解析時に展開した後の main host の有効な属性（接続はこの属性で初期化される）。 */
+    /** Connector/J 8.3.0〜9.7.0 が解析時に展開した後の main host の有効な属性（接続はこの属性で初期化される）。 */
     private static Map<String, String> effective(String url, Properties info) {
         return com.mysql.cj.conf.ConnectionUrl.getConnectionUrlInstance(url, info).getMainHost().getHostProperties();
     }

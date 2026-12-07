@@ -212,7 +212,7 @@ public class ImportJdbcReconnectGuard implements InitializingBean {
     static final String CONNECTION_TOPOLOGY = "connectionTopology";
 
     /**
-     * data-source-properties に置くと、接続の型・接続先・切替えの動作を変える Connector/J 8.3.0 の key（小文字。{@code PropertyKey}
+     * data-source-properties に置くと、接続の型・接続先・切替えの動作を変える Connector/J 8.3.0〜9.7.0 の key（小文字。{@code PropertyKey}
      * の key 名を照合して選んだ。RB-NF05 delta review D-P3-1）。値に関係なく拒否する。
      * <ul>
      *   <li>型を変える: {@code dnsSrv}（info で true なら DNS SRV の failover になる）、{@code xdevapi.dns-srv}。</li>
@@ -230,7 +230,7 @@ public class ImportJdbcReconnectGuard implements InitializingBean {
      *   <li>属性そのものを書き換える: {@code propertiesTransform}（classpath の {@code ConnectionPropertiesTransform} 実装が解析時に
      *       任意の属性・host を書き換える。RB-NF05 delta review E-P3-1）。</li>
      * </ul>
-     * 接続先は検査した JDBC URL の host:port だけで決め、Properties で上書きさせない（8.3.0 では {@code host}・{@code port} は
+     * 接続先は検査した JDBC URL の host:port だけで決め、Properties で上書きさせない（8.3.0〜9.7.0 では {@code host}・{@code port} は
      * URL の host 部が空の時に使われる）。照合して拒否の対象から外した key: {@code localSocketAddress}（ローカル側の bind address）、
      * {@code socksProxyHost}・{@code socksProxyPort}・{@code socksProxyRemoteDns}（TCP の中継で、切断は driver へそのまま
      * 失敗として届き、別の接続へ切り替えない）、{@code resourceId}（XA の識別）。
