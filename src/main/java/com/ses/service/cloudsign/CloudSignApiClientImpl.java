@@ -141,7 +141,7 @@ public class CloudSignApiClientImpl implements CloudSignApiClient {
                 return value;
             } catch (RestClientResponseException e) {
                 CloudSignApiException classified = classifier.classifyResponse(
-                        e.getRawStatusCode(), e.getResponseBodyAsByteArray(), mutation);
+                        e.getStatusCode().value(), e.getResponseBodyAsByteArray(), mutation);
                 if (classified.getCode() == CloudSignErrorCode.UNAUTHORIZED && attempt == 1) {
                     // 401はrequestが受理されていないため、token再取得後の再実行で外部重複を生まない。
                     tokenProvider.invalidateAndGetOnce();
@@ -193,7 +193,7 @@ public class CloudSignApiClientImpl implements CloudSignApiClient {
                             if (!response.getStatusCode().is2xxSuccessful()) {
                                 byte[] body = readLimited(response.getBody(), 64 * 1024);
                                 throw classifier.classifyResponse(
-                                        response.getRawStatusCode(), body, false);
+                                        response.getStatusCode().value(), body, false);
                             }
                             String contentType = response.getHeaders().getContentType() == null
                                     ? "" : response.getHeaders().getContentType().toString();
@@ -203,7 +203,7 @@ public class CloudSignApiClientImpl implements CloudSignApiClient {
                 return result;
             } catch (RestClientResponseException e) {
                 CloudSignApiException classified = classifier.classifyResponse(
-                        e.getRawStatusCode(), e.getResponseBodyAsByteArray(), false);
+                        e.getStatusCode().value(), e.getResponseBodyAsByteArray(), false);
                 if (classified.getCode() == CloudSignErrorCode.UNAUTHORIZED && attempt == 1) {
                     tokenProvider.invalidateAndGetOnce();
                     continue;

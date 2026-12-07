@@ -1,6 +1,6 @@
 package com.ses.service.impl;
 
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.ses.entity.EngineerFollowup;
 import com.ses.mapper.EngineerFollowupMapper;
 import com.ses.service.EngineerFollowupService;

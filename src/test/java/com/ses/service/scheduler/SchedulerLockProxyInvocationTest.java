@@ -123,7 +123,7 @@ class SchedulerLockProxyInvocationTest {
         new org.springframework.boot.test.context.runner.ApplicationContextRunner()
                 .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
                         org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration.class,
-                        org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration.class))
+                        org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration.class))
                 .withUserConfiguration(com.ses.config.SchedulerLockConfig.class)
                 .withBean(com.ses.backup.quiesce.BackupWriteGate.class, () -> gate)
                 .withBean(QuiesceProbe.class)

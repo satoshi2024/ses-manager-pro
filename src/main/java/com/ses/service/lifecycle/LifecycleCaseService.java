@@ -1,6 +1,6 @@
 package com.ses.service.lifecycle;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.ses.dto.lifecycle.CreateLifecycleCaseCommand;
 import com.ses.dto.lifecycle.LifecycleCaseDto;
 import com.ses.dto.lifecycle.ResignationGateResultDto;

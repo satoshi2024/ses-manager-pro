@@ -18,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.FactorGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -390,11 +391,18 @@ public class PwaRestoreAuthorizationService {
                 && linkId.equals(current.linkId()) && linkedAt.equals(current.linkedAt());
     }
 
+    /**
+     * 権限は「要員」の役割だけであること。Spring Security 7 は password で認証した時に、認証の方法を表す
+     * {@link FactorGrantedAuthority}（{@code FACTOR_PASSWORD}）を権限に足す。これは役割ではないため比べる対象から外す
+     * （外さないと、画面の login で入った要員は全て拒否される）。
+     */
     private static boolean isCurrentAuthentication(Authentication authentication, CurrentIdentity identity) {
         if (identity == null || SecurityContextHolder.getContext().getAuthentication() != authentication
                 || !authentication.isAuthenticated() || !identity.username().equals(authentication.getName())) return false;
         Set<String> authorities = new TreeSet<>();
-        authentication.getAuthorities().forEach(authority -> authorities.add(authority.getAuthority()));
+        authentication.getAuthorities().forEach(authority -> {
+            if (!(authority instanceof FactorGrantedAuthority)) authorities.add(authority.getAuthority());
+        });
         return authorities.equals(Set.of("ROLE_要員"));
     }
 

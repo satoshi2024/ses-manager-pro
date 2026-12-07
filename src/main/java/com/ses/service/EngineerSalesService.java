@@ -1,6 +1,6 @@
 package com.ses.service;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.ses.dto.engineersales.EngineerSalesDto;
 import com.ses.dto.engineersales.EngineerPrimarySalesDto;
 import com.ses.dto.engineersales.SalesUserOptionDto;

@@ -110,6 +110,27 @@ class PwaRestoreAuthorizationServiceTest {
         }
     }
 
+    /**
+     * ENT-BOOT42: Spring Security 7 の画面の login（DaoAuthenticationProvider）は権限に FACTOR_PASSWORD を足す。役割ではないため
+     * 要員の再認証を拒否しない。役割が要員だけでない時は従来どおり拒否する。
+     */
+    @Test
+    void 認証の方法の権限FACTOR_PASSWORDは役割に数えず要員以外の役割は拒否する() {
+        UsernamePasswordAuthenticationToken withFactor = UsernamePasswordAuthenticationToken.authenticated(
+                authentication.getPrincipal(), "", List.of(new SimpleGrantedAuthority("ROLE_要員"),
+                        org.springframework.security.core.authority.FactorGrantedAuthority.fromAuthority("FACTOR_PASSWORD")));
+        SecurityContextHolder.getContext().setAuthentication(withFactor);
+        assertThat(service.reauthenticate(reauth(nonce(1), "scope-v2"), session, withFactor).proof()).isNotBlank();
+
+        UsernamePasswordAuthenticationToken extraRole = UsernamePasswordAuthenticationToken.authenticated(
+                authentication.getPrincipal(), "", List.of(new SimpleGrantedAuthority("ROLE_要員"),
+                        new SimpleGrantedAuthority("ROLE_管理者"),
+                        org.springframework.security.core.authority.FactorGrantedAuthority.fromAuthority("FACTOR_PASSWORD")));
+        SecurityContextHolder.getContext().setAuthentication(extraRole);
+        assertThatThrownBy(() -> service.reauthenticate(reauth(nonce(2), "scope-v2"), session, extraRole))
+                .hasMessage("error.pwa.restore.rejected");
+    }
+
     @Test
     void proofはdigestだけをsessionへ保存しconfirmで単回消費される() {
         PwaRestoreReauthenticateRequest reauth = reauth(nonce(1), "scope-v2");

@@ -48,9 +48,9 @@ public interface LifecycleEventMapper extends BaseMapper<LifecycleEvent> {
         throw new UnsupportedOperationException("t_lifecycle_event はイミュータブルです。DELETE は禁止されています。");
     }
 
-    /** イミュータブル保護: 一括 DELETE は禁止 */
+    /** イミュータブル保護: 一括 DELETE は禁止（MyBatis-Plus 3.5.19 で deleteBatchIds は無くなり deleteByIds だけになった） */
     @Override
-    default int deleteBatchIds(java.util.Collection<?> idList) {
+    default int deleteByIds(java.util.Collection<?> idList) {
         throw new UnsupportedOperationException("t_lifecycle_event はイミュータブルです。DELETE は禁止されています。");
     }
 

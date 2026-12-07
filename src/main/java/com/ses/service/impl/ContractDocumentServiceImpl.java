@@ -1,6 +1,6 @@
 package com.ses.service.impl;
 
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.lowagie.text.*;
 import com.lowagie.text.pdf.PdfWriter;
 import com.ses.common.exception.BusinessException;

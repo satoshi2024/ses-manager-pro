@@ -74,12 +74,6 @@ public interface AppendOnlyMapper<T> extends BaseMapper<T> {
 
     /** 追記専用: DELETE は禁止 */
     @Override
-    default int deleteBatchIds(Collection<?> idList) {
-        throw appendOnly(appendOnlyTable(), "DELETE");
-    }
-
-    /** 追記専用: DELETE は禁止 */
-    @Override
     default int deleteByIds(Collection<?> idList) {
         throw appendOnly(appendOnlyTable(), "DELETE");
     }

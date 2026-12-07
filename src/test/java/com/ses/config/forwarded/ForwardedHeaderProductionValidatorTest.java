@@ -19,8 +19,15 @@ class ForwardedHeaderProductionValidatorTest {
     private static ForwardedHeaderProductionValidator validator(String strategy, String trustedProxies) {
         MockEnvironment environment = new MockEnvironment();
         if (strategy != null) {
-            environment.setProperty("server.forward-headers-strategy", strategy);
+            environment.setProperty("server.request.header.forwarded.strategy", strategy);
         }
+        return new ForwardedHeaderProductionValidator(environment, new ClientIpResolver(trustedProxies));
+    }
+
+    /** Spring Boot 4.1 までの名前（server.forward-headers-strategy）だけを置いた環境。 */
+    private static ForwardedHeaderProductionValidator legacyNameValidator(String strategy, String trustedProxies) {
+        MockEnvironment environment = new MockEnvironment();
+        environment.setProperty("server.forward-headers-strategy", strategy);
         return new ForwardedHeaderProductionValidator(environment, new ClientIpResolver(trustedProxies));
     }
 
@@ -45,7 +52,19 @@ class ForwardedHeaderProductionValidatorTest {
             IllegalStateException error = assertThrows(IllegalStateException.class,
                     () -> validator(strategy, "10.0.1.0/24").validate(), String.valueOf(strategy));
 
-            assertTrue(error.getMessage().contains("forward-headers-strategy"), error.getMessage());
+            assertTrue(error.getMessage().contains("server.request.header.forwarded.strategy"), error.getMessage());
+        }
+    }
+
+    /** 新名が無い時は Boot と同じく旧名を読む（Boot 標準の filter の条件と食い違わない）。 */
+    @Test
+    void 旧名のstrategyだけでもframework以外は起動を拒否しframeworkは起動できる() {
+        assertDoesNotThrow(() -> legacyNameValidator("framework", "10.0.1.0/24").validate());
+        for (String strategy : new String[]{"native", "none"}) {
+            IllegalStateException error = assertThrows(IllegalStateException.class,
+                    () -> legacyNameValidator(strategy, "10.0.1.0/24").validate(), strategy);
+
+            assertTrue(error.getMessage().contains("server.request.header.forwarded.strategy"), error.getMessage());
         }
     }
 
@@ -121,7 +140,7 @@ class ForwardedHeaderProductionValidatorTest {
 
     private final ApplicationContextRunner prodRunner = new ApplicationContextRunner()
             .withUserConfiguration(ClientIpResolver.class, ForwardedHeaderProductionValidator.class)
-            .withPropertyValues("spring.profiles.active=prod", "server.forward-headers-strategy=framework");
+            .withPropertyValues("spring.profiles.active=prod", "server.request.header.forwarded.strategy=framework");
 
     @Test
     void prodのcontextは信頼プロキシ未設定なら起動しない() {

@@ -3,6 +3,7 @@ package com.ses.config;
 import com.ses.common.security.OutboundUrlException;
 import com.ses.common.security.OutboundUrlGuard;
 import org.apache.hc.client5.http.DnsResolver;
+import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
@@ -23,7 +24,6 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
-import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -68,9 +68,8 @@ public class PinningNoRedirectClientHttpRequestFactory implements ClientHttpRequ
         String expectedHost = normalizeHost(uri.getHost());
         CloseableHttpClient httpClient = buildPinnedClient(expectedHost, safeAddresses);
         HttpComponentsClientHttpRequestFactory delegate = new HttpComponentsClientHttpRequestFactory(httpClient);
-        if (connectTimeout >= 0) {
-            delegate.setConnectTimeout(Duration.ofMillis(connectTimeout));
-        }
+        // 接続の timeout は buildPinnedClient が connection manager の ConnectionConfig に入れる。Spring Framework 7 は
+        // HttpComponentsClientHttpRequestFactory#setConnectTimeout を削除した（6.2 までは request の RequestConfig に入れていた）。
         if (readTimeout >= 0) {
             delegate.setConnectionRequestTimeout(readTimeout);
         }
@@ -106,6 +105,11 @@ public class PinningNoRedirectClientHttpRequestFactory implements ClientHttpRequ
 
         var cmBuilder = PoolingHttpClientConnectionManagerBuilder.create()
                 .setDnsResolver(resolver);
+        if (connectTimeout >= 0) {
+            cmBuilder.setDefaultConnectionConfig(ConnectionConfig.custom()
+                    .setConnectTimeout(Timeout.ofMilliseconds(connectTimeout))
+                    .build());
+        }
         if (sslSocketFactory != null) {
             cmBuilder.setSSLSocketFactory(sslSocketFactory);
         }

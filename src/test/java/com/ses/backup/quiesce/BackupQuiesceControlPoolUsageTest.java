@@ -112,8 +112,8 @@ class BackupQuiesceControlPoolUsageTest {
 
     @Test
     void 制御用の接続は短いtimeoutを持ち業務のpoolとは別の名前で作る() {
-        org.springframework.boot.autoconfigure.jdbc.DataSourceProperties properties =
-                new org.springframework.boot.autoconfigure.jdbc.DataSourceProperties();
+        org.springframework.boot.jdbc.autoconfigure.DataSourceProperties properties =
+                new org.springframework.boot.jdbc.autoconfigure.DataSourceProperties();
         properties.setUrl("jdbc:mysql://db.invalid:3306/ses_manager_db?serverTimezone=Asia/Tokyo");
         properties.setUsername("ses_app");
         properties.setPassword("not-used");

@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.5.16</version>
+        <version>4.2.0</version>
         <relativePath/>
     </parent>
 
@@ -24,8 +24,8 @@
              環境でも build できるように既定は unknown とし、CI の release-artifact-guard は unknown のままの JAR を拒む。 -->
         <release.commit>unknown</release.commit>
         <java.version>17</java.version>
-        <mybatis-plus.version>3.5.7</mybatis-plus.version>
-        <shedlock.version>5.10.2</shedlock.version>
+        <mybatis-plus.version>3.5.19</mybatis-plus.version>
+        <shedlock.version>7.12.0</shedlock.version>
         <caffeine.version>3.1.8</caffeine.version>
         <testcontainers.version>1.20.6</testcontainers.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -43,9 +43,20 @@
 
     <dependencies>
         <!-- ========== Spring Boot コア ========== -->
+        <!-- Spring Boot 4 は module に分かれた。Spring MVC の starter は spring-boot-starter-webmvc（旧 spring-boot-starter-web）。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <!-- JSON は Jackson 2（com.fasterxml.jackson）のまま使う（ENT-BOOT42）。Boot 4 の既定は Jackson 3（tools.jackson）だが、
+             app の code は Jackson 2 の ObjectMapper・JsonNode を前提にしており（JsonNode#textValue が文字列でない値で null を返す、
+             読み書きの例外が IOException の下にある、既定の機能の値など）、Jackson 3 ではその意味が変わる。Boot の ObjectMapper の
+             bean と HTTP の message converter（server・client）を Jackson 2 で作らせるため spring-boot-jackson2 を置き、
+             application.yml の spring.http.converters.preferred-json-mapper を jackson2 にする。Jackson 3 も classpath に残る
+             （Flyway 12 と spring-boot-starter-webmvc が要る）。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-jackson2</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -55,9 +66,20 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
+        <!-- Boot 4 の名前（旧 spring-boot-starter-oauth2-client）。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-oauth2-client</artifactId>
+            <artifactId>spring-boot-starter-security-oauth2-client</artifactId>
+        </dependency>
+        <!-- RestTemplateBuilder の自動構成（AppConfig）。Boot 4 では spring-boot-restclient に分かれた。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-restclient</artifactId>
+        </dependency>
+        <!-- DataSource（HikariCP）・JdbcTemplate・transaction の自動構成。app が直に使うので明示する。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -100,10 +122,16 @@
             <artifactId>thymeleaf-layout-dialect</artifactId>
         </dependency>
 
-        <!-- ========== MyBatis Plus (Spring Boot 3対応) ========== -->
+        <!-- ========== MyBatis Plus (Spring Boot 4対応) ========== -->
         <dependency>
             <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
+            <version>${mybatis-plus.version}</version>
+        </dependency>
+        <!-- PaginationInnerInterceptor（paging）は 3.5.9 から mybatis-plus-jsqlparser に分かれた。 -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-jsqlparser</artifactId>
             <version>${mybatis-plus.version}</version>
         </dependency>
 
@@ -136,6 +164,11 @@
         </dependency>
 
         <!-- ========== Flyway (DBマイグレーション管理) ========== -->
+        <!-- Boot 4 では Flyway の自動構成が spring-boot-flyway に分かれた。この starter が無いと起動の時に Flyway が動かない。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-core</artifactId>
@@ -187,16 +220,35 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Boot 4 は試験の自動構成も module に分かれた。@WebMvcTest・@AutoConfigureMockMvc は spring-boot-webmvc-test、
+             TestRestTemplate は spring-boot-resttestclient、@LocalServerPort は spring-boot-web-server-test。
+             spring-boot-starter-webmvc-test は Jackson 3 の試験の starter を引くため使わず、module を直に置く。 -->
         <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-test</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-resttestclient</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-web-server-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-test</artifactId>
             <scope>test</scope>
         </dependency>
         <!-- Testcontainers: 実MySQL上でFlywayマイグレーションを検証するスモークテスト用。
              Docker不在の環境では @Testcontainers(disabledWithoutDocker=true) により自動スキップされる。
 
              バージョンは下の testcontainers-bom で一括管理する。モジュールだけを個別指定すると
-             spring-boot-starter-parent の BOM が持つ core（Spring Boot 3.5.16 では 1.21.4）と混在するため。
+             spring-boot-starter-parent の BOM が持つ core（Spring Boot 4.2.0 では 2.0.5。2.x は module の artifactId が
+             testcontainers-mysql 等に変わった）と混在するため。上の testcontainers.version は Boot の BOM の import にも効く。
              なお同梱の docker-java は版によらず既定APIバージョン1.32で接続しにいくので、
              MinAPIVersion 1.40 の新しいDocker Engine（29系）では 400 "client version 1.32 is too old"
              となり、Dockerが動いていてもTestcontainersが「Dockerなし」と判断してsmokeが黙ってskipされる。

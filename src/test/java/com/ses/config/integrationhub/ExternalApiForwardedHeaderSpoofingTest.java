@@ -26,7 +26,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * N5-P2-2: 本番と同じ {@code forward-headers-strategy: framework}（実ForwardedHeaderFilter）を前段に置いても、
+ * N5-P2-2: 本番と同じ {@code server.request.header.forwarded.strategy: framework}（実ForwardedHeaderFilter）を前段に置いても、
  * clientが先頭に書いたX-Forwarded-Forでclient CIDR allow-listを通過できないことを示す。
  *
  * <p>ALB（trusted proxy 10.0.0.1）は実際のpeer 198.51.100.7を右端へ追記する。攻撃者は

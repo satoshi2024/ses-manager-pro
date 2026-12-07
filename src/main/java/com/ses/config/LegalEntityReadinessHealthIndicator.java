@@ -2,8 +2,8 @@ package com.ses.config;
 
 import com.ses.service.security.LegalEntityReadinessService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.actuate.health.Health;
-import org.springframework.boot.actuate.health.HealthIndicator;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.stereotype.Component;
 
 /** 法人不整合をhealthにも反映し、起動後に投入された不正行を隠さない。 */

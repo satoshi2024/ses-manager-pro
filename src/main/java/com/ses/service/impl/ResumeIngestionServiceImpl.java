@@ -43,7 +43,7 @@ import java.util.List;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.extension.service.impl.ServiceImpl<ResumeIngestionMapper, ResumeIngestion>
+public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.service.impl.ServiceImpl<ResumeIngestionMapper, ResumeIngestion>
         implements ResumeIngestionService {
 
     private static final String STATUS_PENDING = "取込待ち";

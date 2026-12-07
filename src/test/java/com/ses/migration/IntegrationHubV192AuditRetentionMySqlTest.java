@@ -82,7 +82,7 @@ class IntegrationHubV192AuditRetentionMySqlTest {
                 + "VALUES(?,'OUTBOUND','resource.changed','https://web.example:443/hook','key-1','synthetic','v1',?,1)", client, scope);
         var configuration = new com.baomidou.mybatisplus.core.MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
-        var factory = new com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean();
+        var factory = new com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean();
         factory.setDataSource(source); factory.setConfiguration(configuration);
         var sqlFactory = factory.getObject();
         for (Class<?> mapper : List.of(ApiDeliveryMapper.class, com.ses.mapper.ApiClientMapper.class,
@@ -149,7 +149,7 @@ class IntegrationHubV192AuditRetentionMySqlTest {
                 + "VALUES(?,?,'NF05 ownership item',100000)", invoice, work);
         var configuration = new com.baomidou.mybatisplus.core.MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
-        var factory = new com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean();
+        var factory = new com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean();
         factory.setDataSource(source);
         factory.setConfiguration(configuration);
         var sqlFactory = factory.getObject();
@@ -221,7 +221,7 @@ class IntegrationHubV192AuditRetentionMySqlTest {
                 + "VALUES(?,?,?,'integration.project.read','v192-tenant','resource.changed','v1',?,'{}',?,?,'2026-11-01 00:00:00')",event,subscription,client,event,hash,hash);
         long original=jdbc.queryForObject("SELECT id FROM t_api_delivery WHERE event_id=?",Long.class,event);
         var configuration=new com.baomidou.mybatisplus.core.MybatisConfiguration(); configuration.setMapUnderscoreToCamelCase(true);
-        var factory=new com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean(); factory.setDataSource(source); factory.setConfiguration(configuration);
+        var factory=new com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean(); factory.setDataSource(source); factory.setConfiguration(configuration);
         var sqlFactory=factory.getObject();
         for(Class<?> mapper:List.of(ApiDeliveryMapper.class,com.ses.mapper.SystemConfigMapper.class,com.ses.mapper.AuditLogMapper.class)) sqlFactory.getConfiguration().addMapper(mapper);
         var session=new org.mybatis.spring.SqlSessionTemplate(sqlFactory);

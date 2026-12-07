@@ -1,6 +1,6 @@
 package com.ses.service.integration;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.ses.dto.accounting.IntegrationTokensDto;
 import com.ses.entity.IntegrationConnection;
 

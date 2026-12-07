@@ -22,7 +22,7 @@ import static org.mockito.Mockito.*;
         "integration.hub.public-api.public-id-key=synthetic-failure-boot-public-id-key-at-least-32-bytes"})
 @ActiveProfiles("test")
 @Transactional
-@org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+@org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 @org.springframework.test.annotation.DirtiesContext(classMode=org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class IntegrationHubOutboundFailureBootTest {
     @TestConfiguration static class Fault {

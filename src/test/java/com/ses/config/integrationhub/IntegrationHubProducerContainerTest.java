@@ -54,7 +54,7 @@ import static org.mockito.Mockito.*;
 @ActiveProfiles("test")
 @Transactional
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
-@org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+@org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 class IntegrationHubProducerContainerTest {
     @Autowired org.springframework.context.ApplicationContext context;
     @Autowired IntegrationHubOutboundStartupBarrier originalBarrier;

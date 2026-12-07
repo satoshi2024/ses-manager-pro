@@ -106,7 +106,7 @@ public class CloudSignTokenProvider {
                     expiresInSeconds, marginSeconds);
             return new CachedToken(token.accessToken(), expiresAt);
         } catch (RestClientResponseException e) {
-            throw classifier.classifyResponse(e.getRawStatusCode(), e.getResponseBodyAsByteArray(), false);
+            throw classifier.classifyResponse(e.getStatusCode().value(), e.getResponseBodyAsByteArray(), false);
         } catch (RuntimeException e) {
             throw classifier.classify(e, false);
         }
