@@ -2846,11 +2846,16 @@ class SecondFactorLoginProductionIntegrationTest {
         };
     }
 
-    /** ALB（信頼する proxy）経由の HTTPS の要求。 */
+    /**
+     * ALB（信頼する proxy）経由の HTTPS の要求。session は cookie で届いた有効なものとして扱う（実の container と同じく、login の
+     * session 固定の保護が ID を替える）。Spring 7.1 の mock は、要求の session ID を持たない要求の session を「無効」と答え、
+     * login で ID を替えなくなったため、6.2 までの mock の既定（有効）をここで明示する。
+     */
     private static org.springframework.test.web.servlet.request.RequestPostProcessor viaAlb() {
         return request -> {
             request.setRemoteAddr("10.0.0.5");
             request.addHeader("X-Forwarded-Proto", "https");
+            request.setRequestedSessionIdValid(true);
             return request;
         };
     }

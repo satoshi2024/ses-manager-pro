@@ -119,7 +119,8 @@ public class OidcLoginUserService implements OAuth2UserService<OidcUserRequest, 
      * 優先し、ID token に無い名前は UserInfo の値になる）で、ID token だけではない。どちらも同じ IdP から TLS で受け取り、信頼の境界は
      * 同じ。
      *
-     * <p>claim の形が異常で読めない時（{@code "amr": null} 等。Spring Security の変換が例外を投げる）は、その claim だけを「無い」として
+     * <p>claim の形が異常で読めない時（文字列にできない値等。Spring Security の変換が例外を投げる。{@code "amr": null} は Spring Security 7
+     * から例外でなく null として読める）は、その claim だけを「無い」として
      * 扱い、もう片方を見る（UserInfo が {@code "amr": null} を返す IdP でも、{@code acr} で保証を示せるように）。どちらも読めない・一致
      * しない時は「保証なし」で、保証を要求する設定（prod は必須）では認証の失敗になり、例外のまま 500 にしない（fail-closed）。
      */

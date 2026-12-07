@@ -19,7 +19,7 @@ CREATE TABLE t_external_api_audit (
     status                   SMALLINT NOT NULL,
     result_code              VARCHAR(64) NOT NULL,
     success_flag             BOOLEAN NOT NULL,
-    created_at               TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at               DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, -- V135 と同じ DATETIME（MySQL と同じく秒の精度）
     CONSTRAINT chk_external_audit_principal CHECK (pre_auth_principal = 'UNAUTHENTICATED'),
     CONSTRAINT chk_external_audit_status CHECK (status >= 100 AND status <= 599)
 );

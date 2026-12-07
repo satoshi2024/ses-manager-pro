@@ -29,6 +29,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -236,23 +237,37 @@ class OidcLoginUserServiceTest {
      */
     @Test
     void amrのclaimが読めない形なら例外にせず保証なしとして扱う() {
+        // 読むと例外になる形。Spring Security 6.5 では {@code "amr": null} も読むと例外だったが、7 は null を「無い」として
+        // null を返す（下の nullAmr）。文字列にできない値は 7 でも変換の中で例外になる（ENT-BOOT42）。
+        Object unreadable = new Object() {
+            @Override
+            public String toString() {
+                throw new IllegalStateException("claim を文字列にできない");
+            }
+        };
+        Map<String, Object> unreadableAmr = new java.util.HashMap<>();
+        unreadableAmr.put("amr", unreadable);
+        OidcUser broken = oidcUser("subject-1", provider.getIssuerUri(), unreadableAmr);
+        assertThrows(RuntimeException.class, () -> broken.getClaimAsStringList("amr"), "前提: 読むと例外になる形");
         Map<String, Object> nullAmr = new java.util.HashMap<>();
         nullAmr.put("amr", null);
-        OidcUser broken = oidcUser("subject-1", provider.getIssuerUri(), nullAmr);
-        assertThrows(RuntimeException.class, () -> broken.getClaimAsStringList("amr"), "前提: 読むと例外になる形");
-        when(delegate.loadUser(request)).thenReturn(broken);
+        OidcUser nullUser = oidcUser("subject-1", provider.getIssuerUri(), nullAmr);
+        assertNull(nullUser.getClaimAsStringList("amr"), "前提: UserInfo の \"amr\": null は無いものとして読める");
 
-        properties.setEnabled(true);
-        properties.setRequireMfaAssurance(true);
-        OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
-                () -> service().loadUser(request));
-        assertEquals("oidc_mfa_assurance_missing", exception.getError().getErrorCode());
-
-        properties.setRequireMfaAssurance(false);
         when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
                 .thenReturn(link(99L, 10L));
         when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
-        assertFalse(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
+        properties.setEnabled(true);
+        for (OidcUser user : List.of(broken, nullUser)) {
+            when(delegate.loadUser(request)).thenReturn(user);
+            properties.setRequireMfaAssurance(true);
+            OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
+                    () -> service().loadUser(request));
+            assertEquals("oidc_mfa_assurance_missing", exception.getError().getErrorCode());
+
+            properties.setRequireMfaAssurance(false);
+            assertFalse(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
+        }
     }
 
     /**

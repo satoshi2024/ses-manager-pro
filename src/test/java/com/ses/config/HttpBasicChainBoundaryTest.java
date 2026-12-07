@@ -54,7 +54,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -154,7 +153,10 @@ class HttpBasicChainBoundaryTest {
                         .accept(MediaType.TEXT_HTML)
                         .header(HttpHeaders.AUTHORIZATION, basic(ADMIN_USER, ADMIN_PASS)))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                // Spring Security 7 の login の入口は相対の "/login" を返す（6.5 までは要求の host を付けた絶対 URL）。
+                // 実 server では server.tomcat.servlet.use-relative-redirects=false の Tomcat（proxy の header がある時は
+                // ForwardedHeaderFilter）が絶対 URL にするので、通信の上の Location は前と同じ。MockMvc はその手前を見る。
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test

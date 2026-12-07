@@ -38,6 +38,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -345,8 +346,13 @@ class ExportApiControllerTest {
                 .when(excelExportService).streamEngineers(
                         org.mockito.ArgumentMatchers.<Iterable<List<Engineer>>>any(), any(OutputStream.class));
 
-        org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
-                () -> mockMvc.perform(get("/api/engineers/export")));
+        // 書出しの失敗は API の 500（ApiResult）になる。DispatcherServlet は例外の処理の前に controller が置いた xlsx の
+        // Content-Type を消し、GlobalExceptionHandler が JSON を書く。Spring 6.2 の MockHttpServletResponse はこの消去で
+        // Content-Type を残したため JSON を書けず例外が MockMvc の外へ出ていたが、Tomcat と Spring 7.1 の mock は消す（ENT-BOOT42）。
+        mockMvc.perform(get("/api/engineers/export"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(content().contentTypeCompatibleWith(org.springframework.http.MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.code").value(500));
 
         doNothing().when(excelExportService)
                 .streamEngineers(org.mockito.ArgumentMatchers.<Iterable<List<Engineer>>>any(), any(OutputStream.class));
