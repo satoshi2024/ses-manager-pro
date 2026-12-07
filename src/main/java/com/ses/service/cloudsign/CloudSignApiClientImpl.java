@@ -169,9 +169,19 @@ public class CloudSignApiClientImpl implements CloudSignApiClient {
     private HttpEntity<?> entityWithBearer(MultiValueMap<?, ?> body) {
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(tokenProvider.getToken());
-        // Content-TypeはFormHttpMessageConverterがbody内容から決定する
-        // （Stringのみ→application/x-www-form-urlencoded / binary含む→multipart/form-data）。
+        // 文字列だけの form（作成・宛先追加・送信。送信は空 body）は application/x-www-form-urlencoded と明示し、
+        // file を含む upload は指定せず変換器に multipart/form-data と boundary を決めさせる。
+        // Spring Framework 6.2 までは FormHttpMessageConverter が中身を見て urlencoded を選んだが、7.1 は Content-Type の無い
+        // MultiValueMap を全て MultipartHttpMessageConverter で multipart にするため、明示しないと CloudSign との契約が変わる。
+        if (isTextOnlyForm(body)) {
+            headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+        }
         return new HttpEntity<>(body, headers);
+    }
+
+    private static boolean isTextOnlyForm(MultiValueMap<?, ?> body) {
+        return body != null && body.values().stream()
+                .allMatch(values -> values.stream().allMatch(value -> value == null || value instanceof String));
     }
 
     private <T> T requireBody(T body, String what) {

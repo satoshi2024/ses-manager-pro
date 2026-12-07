@@ -52,6 +52,11 @@ public class OidcClientRegistrationConfiguration {
                 .userNameAttributeName("sub")
                 .issuerUri(properties.getIssuerUri())
                 .clientName("Enterprise OIDC")
+                // Spring Security 7 は authorization_code の client に PKCE（S256 の code_challenge と token の交換の
+                // code_verifier）を既定で付けるようになった（6.5 までは client 認証の無い public client だけ）。
+                // IdP との取り決め（client_secret_basic の confidential client。nonce で id token を結ぶ）を Spring Boot 3.5 の
+                // 時と同じに保つため、明示して付けない。付けるなら IdP 側で受け付けることを確かめてから true にする。
+                .clientSettings(ClientRegistration.ClientSettings.builder().requireProofKey(false).build())
                 .build();
         return new InMemoryClientRegistrationRepository(registration);
     }

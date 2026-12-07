@@ -10,6 +10,8 @@ import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.mock.http.client.MockClientHttpResponse;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
 import org.springframework.security.oauth2.client.endpoint.OAuth2AccessTokenResponseClient;
 import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCodeGrantRequest;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
@@ -64,6 +66,36 @@ class OidcClientRegistrationConfigurationTest {
 
         assertEquals("http://127.0.0.1:1/unreachable", registration.getProviderDetails().getIssuerUri());
         assertEquals("http://127.0.0.1:1/jwks", registration.getProviderDetails().getJwkSetUri());
+    }
+
+    /**
+     * Spring Security 7 は authorization_code の client に PKCE を既定で付けるが、IdP との取り決めを Spring Boot 3.5 の時と
+     * 同じに保つため付けない（認可の要求に code_challenge が無く、OIDC の nonce は付く）。
+     */
+    @Test
+    void 認可の要求はSpringBoot3_5の時と同じくPKCEを付けずnonceを付ける() {
+        OidcSecurityProperties properties = new OidcSecurityProperties();
+        properties.setEnabled(true);
+        properties.setIssuerUri("https://idp.example");
+        properties.setAuthorizationUri("https://idp.example/authorize");
+        properties.setTokenUri(TOKEN_URI);
+        properties.setJwkSetUri("https://idp.example/jwks");
+        properties.setUserInfoUri("https://idp.example/userinfo");
+        properties.setClientId("test-client");
+        properties.setClientSecret("test-secret");
+        ClientRegistrationRepository repository = new OidcClientRegistrationConfiguration()
+                .oidcClientRegistrationRepository(properties);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/oauth2/authorization/enterprise");
+        request.setServletPath("/oauth2/authorization/enterprise");
+
+        OAuth2AuthorizationRequest authorization = new DefaultOAuth2AuthorizationRequestResolver(repository,
+                "/oauth2/authorization").resolve(request);
+
+        assertThat(repository.findByRegistrationId("enterprise").getClientSettings().isRequireProofKey()).isFalse();
+        assertThat(authorization.getAdditionalParameters()).containsKey("nonce")
+                .doesNotContainKeys("code_challenge", "code_challenge_method");
+        assertThat(authorization.getAttributes()).doesNotContainKey("code_verifier");
+        assertThat(authorization.getAuthorizationRequestUri()).doesNotContain("code_challenge");
     }
 
     /**
