@@ -66,6 +66,9 @@ function Invoke-OpenSsl([string]$Program, [string[]]$Arguments) {
   return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $output }
 }
 
+# An argument this script does not know is a mistake: stop before checking anything (as verify-delivery.sh does).
+if ($args.Count -gt 0) { Stop-Check 2 "Unknown argument: $($args[0])" }
+
 $root = (Resolve-Path -LiteralPath $PSScriptRoot).ProviderPath
 $sums = Join-Path $root 'SHA256SUMS'
 $signature = Join-Path $root 'SHA256SUMS.sig'
@@ -104,6 +107,7 @@ if (Test-Path -LiteralPath $signature) {
 
 # 2. The list names only plain files below this directory
 $text = [System.IO.File]::ReadAllText($sums, [System.Text.Encoding]::ASCII)
+if ($text.Length -eq 0) { Stop-Check 1 'SHA256SUMS is empty.' }
 $listed = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::Ordinal)
 foreach ($line in ($text.TrimEnd("`n") -split "`n")) {
   $row = [regex]::Match($line, '\A([0-9a-f]{64})  ([A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*)\z')

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # delivery/verify-delivery.sh と sign-delivery.sh の試験（ENT-AWS-P8）。鍵は試験の中で作る使い捨てで、終わったら消える。network は使わない。
 #   bash scripts/release/verify-delivery-test.sh [<一式を残す directory>]
-# directory を渡すと、署名した一式・公開鍵・指紋をそこへ残す（PowerShell 版の試験が同じ物を使う。秘密鍵は残さない）。
+# directory を渡すと、確かめる場合の表（cases.tsv）と場合ごとの一式・署名した一式・公開鍵・指紋をそこへ残す（PowerShell 版の試験が
+# 同じ表を流す。秘密鍵は残さない）。
 set -euo pipefail
 export LC_ALL=C
 
@@ -90,47 +91,104 @@ else
   echo 'OK 秘密鍵を出力にも file にも残さない'
 fi
 
-# ---- 2. 確かめる（verify-delivery.sh）
-run '正しい一式' 0 '提供元が作った物のままです' check
-run '正しい一式の版を示す' 0 '版: v2026.12.1（0123456789ab）' check
+# ---- 2. 確かめる（verify-delivery.sh）。PowerShell 版（verify-delivery.ps1）と同じ表で確かめる
+# 表の 1 行 = vcase <名前> <終了 code> <bash 版の出力に要る文> <PowerShell 版の出力に要る文> <引数の記号...>。今の $package を確かめる。
+# 記号: KEY・RELKEY（作業の directory からの相対の path）・OTHERKEY・NOKEYFILE・BADKEY（公開鍵の file）、FP・UPPERFP・OTHERFP・
+# ZEROFP・SHORTFP（指紋）、TRIAL（試しとして）、UNKNOWN（知らない指定）、OLDSSL・LIBRESSL（OpenSSL 3 でない openssl を先に見つける）。
+# directory を渡された時は、場合ごとの一式の写しと表（cases.tsv）を残し、DeliveryToolScriptTest が同じ表を PowerShell 版に流す。
+other_fp="$(fingerprint "$work/other-public.txt")"
+printf 'not a public key\n' > "$work/not-a-key.txt"
+for kind in old-openssl:'OpenSSL 1.1.1w  11 Sep 2023' libressl:'LibreSSL 3.3.6'; do
+  mkdir -p "$work/bin-${kind%%:*}"
+  printf '#!/bin/sh\necho "%s"\n' "${kind#*:}" > "$work/bin-${kind%%:*}/openssl"
+  chmod +x "$work/bin-${kind%%:*}/openssl"
+done
+number=0
+if [ -n "$keep" ]; then
+  mkdir -p "$keep/cases"
+  : > "$keep/cases.tsv"
+fi
+vcase() {
+  local title="$1" expected="$2" text="$3" ps_text="$4" token path_prefix=''
+  shift 4
+  local arguments=()
+  for token in "$@"; do
+    case "$token" in
+      KEY) arguments+=(--public-key "$work/public.txt") ;;
+      RELKEY) arguments+=(--public-key public.txt) ;;
+      OTHERKEY) arguments+=(--public-key "$work/other-public.txt") ;;
+      NOKEYFILE) arguments+=(--public-key "$work/none") ;;
+      BADKEY) arguments+=(--public-key "$work/not-a-key.txt") ;;
+      FP) arguments+=(--public-key-sha256 "$fp") ;;
+      UPPERFP) arguments+=(--public-key-sha256 "${fp^^}") ;;
+      OTHERFP) arguments+=(--public-key-sha256 "$other_fp") ;;
+      ZEROFP) arguments+=(--public-key-sha256 "$(printf '%064d' 0)") ;;
+      SHORTFP) arguments+=(--public-key-sha256 abc) ;;
+      TRIAL) arguments+=(--allow-unsigned-trial) ;;
+      UNKNOWN) arguments+=(--force) ;;
+      OLDSSL) path_prefix="$work/bin-old-openssl:" ;;
+      LIBRESSL) path_prefix="$work/bin-libressl:" ;;
+      *)
+        echo "NG 試験の誤り: 知らない記号 $token（$title）"
+        mismatched=$((mismatched + 1))
+        return
+        ;;
+    esac
+  done
+  PATH="$path_prefix$PATH" run "$title" "$expected" "$text" bash "$verify" "${arguments[@]}"
+  if [ -n "$keep" ]; then
+    number=$((number + 1))
+    mkdir -p "$keep/cases/$number case dir"
+    cp -r "$package" "$keep/cases/$number case dir/package"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$number case dir" "$title" "$expected" "$ps_text" "$*" >> "$keep/cases.tsv"
+  fi
+}
+# 作業の directory（公開鍵がある所）から動かす。RELKEY はここからの相対の path
 cd "$work"
-run '別の directory から、相対の path の公開鍵で' 0 '提供元が作った物のままです' bash "$verify" --public-key public.txt --public-key-sha256 "${fp^^}"
-run '指紋が違う' 2 '公開鍵の指紋が違います' bash "$verify" --public-key "$work/public.txt" --public-key-sha256 "$(printf '%064d' 0)"
-run '別の公開鍵（指紋も別の鍵の物）' 1 '署名が正しくありません' bash "$verify" --public-key "$work/other-public.txt" --public-key-sha256 "$(fingerprint "$work/other-public.txt")"
-run '公開鍵が無い' 2 '公開鍵の file がありません' bash "$verify" --public-key "$work/none" --public-key-sha256 "$fp"
-run '公開鍵として読めない' 2 '公開鍵' bash "$verify" --public-key "$work/sums" --public-key-sha256 "$fp"
-run '指紋を書かない' 2 '両方書いてください' bash "$verify" --public-key "$work/public.txt"
-run '指定が無い' 2 '両方書いてください' bash "$verify"
-run '指紋の形が違う' 2 '64 桁' bash "$verify" --public-key "$work/public.txt" --public-key-sha256 abc
-run '知らない指定' 2 '知らない指定' check --force
-run '署名のある一式を、試しとして確かめない' 2 'この一式には署名があります' bash "$verify" --allow-unsigned-trial
 
-# 壊した一式。署名の後に変えた物は全て止まる
 signed() {
   new false
   sign > /dev/null
 }
+signed
+vcase '正しい一式' 0 '提供元が作った物のままです' 'Done. This package is unchanged' KEY FP
+vcase '正しい一式の版を示す' 0 '版: v2026.12.1（0123456789ab）' 'Version: v2026.12.1 (0123456789ab)' KEY FP
+vcase '相対の path の公開鍵と、大文字の指紋で' 0 '提供元が作った物のままです' 'Done. This package is unchanged' RELKEY UPPERFP
+vcase '指紋が違う' 2 '公開鍵の指紋が違います' 'fingerprint of the public key differs' KEY ZEROFP
+vcase '指紋が別の鍵の物' 2 '公開鍵の指紋が違います' 'fingerprint of the public key differs' KEY OTHERFP
+vcase '別の公開鍵（指紋も別の鍵の物）' 1 '署名が正しくありません' 'The signature is not valid' OTHERKEY OTHERFP
+vcase '公開鍵が無い' 2 '公開鍵の file がありません' 'The public key file is missing' NOKEYFILE FP
+vcase '公開鍵として読めない' 2 '公開鍵' 'The public key file cannot be read' BADKEY FP
+vcase '指紋を書かない' 2 '両方書いてください' 'Give both -PublicKey and -PublicKeySha256' KEY
+vcase '指定が無い' 2 '両方書いてください' 'Give both -PublicKey and -PublicKeySha256'
+vcase '指紋の形が違う' 2 '64 桁' '64 hexadecimal digits' KEY SHORTFP
+vcase '知らない指定' 2 '知らない指定' 'Unknown argument' KEY FP UNKNOWN
+vcase '署名のある一式を、試しとして確かめない' 2 'この一式には署名があります' 'This package is signed' TRIAL
+vcase '古い OpenSSL' 2 'OpenSSL の version 3.0 以上が要ります' 'openssl 3.0 or later is needed' KEY FP OLDSSL
+vcase 'OpenSSL でない物' 2 'OpenSSL の version 3.0 以上が要ります' 'openssl 3.0 or later is needed' KEY FP LIBRESSL
+
+# 壊した一式。署名の後に変えた物は全て止まる
 signed; printf x >> "$package/images/app.oci.tar"
-run 'file が変わった' 1 'file が一覧と違います: images/app.oci.tar' check
+vcase 'file が変わった' 1 'file が一覧と違います: images/app.oci.tar' 'A file differs from the list: images/app.oci.tar' KEY FP
 signed; rm "$package/sbom/application.cdx.json"
-run 'file が無い' 1 '一覧にある file がありません: sbom/application.cdx.json' check
+vcase 'file が無い' 1 '一覧にある file がありません: sbom/application.cdx.json' 'A file of the list is missing: sbom/application.cdx.json' KEY FP
 signed; printf x > "$package/images/extra.sh"
-run '一覧に無い file' 1 '一覧に無い file があります: images/extra.sh' check
+vcase '一覧に無い file' 1 '一覧に無い file があります: images/extra.sh' 'A file is not in the list: images/extra.sh' KEY FP
 signed; printf x > "$package/.hidden"
-run '一覧に無い、名前が . で始まる file' 1 '一覧に無い file があります: .hidden' check
+vcase '一覧に無い、名前が . で始まる file' 1 '一覧に無い file があります: .hidden' 'A file is not in the list: .hidden' KEY FP
 signed; mkdir "$package/.git"; printf x > "$package/.git/config"
-run '一覧に無い directory の中の file' 1 '一覧に無い file があります: .git/config' check
+vcase '一覧に無い directory の中の file' 1 '一覧に無い file があります: .git/config' 'A file is not in the list: .git/config' KEY FP
 signed; printf x >> "$package/images/app.oci.tar"; sums "$package"
-run 'file と一覧の両方を変えた' 1 '署名が正しくありません' check
+vcase 'file と一覧の両方を変えた' 1 '署名が正しくありません' 'The signature is not valid' KEY FP
 signed; printf x >> "$package/SHA256SUMS.sig"
-run '署名が変わった' 1 '署名が正しくありません' check
+vcase '署名が変わった' 1 '署名が正しくありません' 'The signature is not valid' KEY FP
 signed; : > "$package/SHA256SUMS.sig"
-run '署名が空' 1 '署名が正しくありません' check
+vcase '署名が空' 1 '署名が正しくありません' 'The signature is not valid' KEY FP
 signed; rm "$package/SHA256SUMS.sig"
-run '署名が無い' 1 '署名（SHA256SUMS.sig）がありません' check
-run '署名を消した正式の一式を、試しとして通さない' 1 '正式の納品物なのに、署名（SHA256SUMS.sig）がありません' bash "$verify" --allow-unsigned-trial
+vcase '署名が無い' 1 '署名（SHA256SUMS.sig）がありません' 'The signature (SHA256SUMS.sig) is missing' KEY FP
+vcase '署名を消した正式の一式を、試しとして通さない' 1 '正式の納品物なのに、署名（SHA256SUMS.sig）がありません' 'This is a formal delivery, but the signature' TRIAL
 signed; rm "$package/SHA256SUMS"
-run '一覧が無い' 1 'SHA256SUMS がありません' check
+vcase '一覧が無い' 1 'SHA256SUMS がありません' 'SHA256SUMS is missing' KEY FP
 # 一覧の形（別の鍵を持つ人が作った一覧でも、directory の外を指させない）
 resigned() {
   cp "$work/sums" "$package/SHA256SUMS"
@@ -141,19 +199,15 @@ for line in '../outside' '/etc/passwd' 'images/../x' '-option' 'a b' './x' 'imag
   new false
   { cat "$package/SHA256SUMS"; printf '%064d  %s\n' 1 "$line"; } > "$work/sums"
   resigned
-  run "一覧の名前「$line」" 1 'SHA256SUMS の行の形が違います' check
+  vcase "一覧の名前「$line」" 1 'SHA256SUMS の行の形が違います' 'A line of SHA256SUMS has a wrong form' KEY FP
 done
 new false
 { cat "$package/SHA256SUMS"; head -n 1 "$package/SHA256SUMS"; } > "$work/sums"
 resigned
-run '一覧に同じ名前が 2 回' 1 '同じ名前が 2 回あります' check
+vcase '一覧に同じ名前が 2 回' 1 '同じ名前が 2 回あります' 'SHA256SUMS lists a name twice' KEY FP
 new true
 : > "$package/SHA256SUMS"
-run '一覧が空' 1 'SHA256SUMS が空です' bash "$verify" --allow-unsigned-trial
-if ln -s "$work/key" "$work/link" 2> /dev/null && [ -L "$work/link" ]; then
-  signed; ln -s "$work/key" "$package/images/link"
-  run 'symbolic link' 1 'symbolic link があります: images/link' check
-fi
+vcase '一覧が空' 1 'SHA256SUMS が空です' 'SHA256SUMS is empty' TRIAL
 # 署名はあるが、中身が試し
 new true
 sed -i 's/"trial": true/"trial": false/' "$package/release-manifest.json"
@@ -162,35 +216,40 @@ sed -i 's/"trial": false/"trial": true/' "$package/release-manifest.json"
 rm "$package/SHA256SUMS.sig"
 sums "$package"
 openssl pkeyutl -sign -rawin -inkey "$work/key" -in "$package/SHA256SUMS" -out "$package/SHA256SUMS.sig"
-run '署名のある試し' 1 '中身は試しの一式です' check
+vcase '署名のある試し' 1 '中身は試しの一式です' 'The package is signed, but its content is a trial' KEY FP
 
 # 試し（署名なし）
 new true
-run '試し' 0 '確かめ終わりました（試し。署名は確かめていません）' bash "$verify" --allow-unsigned-trial
-run '試しの注意が出る' 0 '本番に使わないでください' bash "$verify" --allow-unsigned-trial
-run '試しを、指定なしでは通さない' 1 '署名（SHA256SUMS.sig）がありません' check
+vcase '試し' 0 '確かめ終わりました（試し。署名は確かめていません）' 'Done (trial; the signature was not checked)' TRIAL
+vcase '試しの注意が出る' 0 '本番に使わないでください' 'Do not use it in production' TRIAL
+vcase '試しを、指定なしでは通さない' 1 '署名（SHA256SUMS.sig）がありません' 'The signature (SHA256SUMS.sig) is missing' KEY FP
 printf x >> "$package/images/app.oci.tar"
-run '試しの file が変わった' 1 'file が一覧と違います' bash "$verify" --allow-unsigned-trial
+vcase '試しの file が変わった' 1 'file が一覧と違います' 'A file differs from the list' TRIAL
 
-# 道具が無い・古い
-signed
-mkdir "$work/bin"
-printf '#!/bin/sh\necho "OpenSSL 1.1.1w  11 Sep 2023"\n' > "$work/bin/openssl"
-chmod +x "$work/bin/openssl"
-old_openssl() {
-  PATH="$work/bin:$PATH" check
-}
-run '古い OpenSSL' 2 'OpenSSL の version 3.0 以上が要ります' old_openssl
-printf '#!/bin/sh\necho "LibreSSL 3.3.6"\n' > "$work/bin/openssl"
-run 'OpenSSL でない物' 2 'OpenSSL の version 3.0 以上が要ります' old_openssl
+# symbolic link は表に入れない（写しで link が保たれない環境がある）。DeliveryToolScriptTest が PowerShell 版でも作って確かめる
+if ln -s "$work/key" "$work/link" 2> /dev/null && [ -L "$work/link" ]; then
+  signed; ln -s "$work/key" "$package/images/link"
+  run 'symbolic link' 1 'symbolic link があります: images/link' check
+elif [ "$(uname -s)" = Linux ]; then
+  echo 'NG Linux で symbolic link を作れない'
+  mismatched=$((mismatched + 1))
+else
+  echo "SKIP symbolic link: この環境（$(uname -s)）の ln -s は link を作らない（Git for Windows は写しを作る）"
+fi
 
 if [ -n "$keep" ]; then
   signed
-  mkdir -p "$keep"
   cp -r "$package" "$keep/package"
   cp "$work/public.txt" "$keep/public.txt"
   cp "$work/other-public.txt" "$keep/other-public.txt"
-  printf '%s\n%s\n' "$fp" "$(fingerprint "$work/other-public.txt")" > "$keep/fingerprints.txt"
+  cp "$work/not-a-key.txt" "$keep/not-a-key.txt"
+  printf '%s\n%s\n' "$fp" "$other_fp" > "$keep/fingerprints.txt"
+  # PowerShell 版の -OpenSsl に渡す偽の openssl（Linux は sh、Windows は cmd）
+  for kind in old-openssl:'OpenSSL 1.1.1w  11 Sep 2023' libressl:'LibreSSL 3.3.6'; do
+    cp "$work/bin-${kind%%:*}/openssl" "$keep/${kind%%:*}"
+    printf '@echo %s\r\n' "${kind#*:}" > "$keep/${kind%%:*}.cmd"
+  done
+  echo "PowerShell 版の表: $number 行（$keep/cases.tsv）"
 fi
 echo "verify-delivery self-test: $cases cases, $mismatched mismatched"
 [ "$mismatched" -eq 0 ]

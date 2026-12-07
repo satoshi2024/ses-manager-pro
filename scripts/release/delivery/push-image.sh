@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # 納品された image（images/ の OCI の形式の file）を、自社の置き場所（ECR）へ、1 byte も変えずに写す。
 #
-#   bash push-image.sh --account <AWS account の 12 桁> --region <region> --registry <20-registry の stack の名前> [--only app|migrator|clamav] [--check-only]
+#   bash push-image.sh --account <AWS account の 12 桁> --region <region> --registry <20-registry の stack の名前> [--only app|migrator|clamav] [--check-only] [--allow-unsigned-trial]
 #
-# 要る物: bash・AWS CLI v2・tar・sha256sum（CloudShell と Git Bash に入っている）。Docker は要らない。
+# 要る物: bash 4 以上・AWS CLI v2・tar・sha256sum（CloudShell と Git Bash に入っている）。Docker は要らない。
 # 何度実行してもよい（既にある部分は飛ばし、途中で止まった続きから写す）。--check-only は、確かめるだけで何も書かない。
-# 写す前に、納品物が壊れていないこと、接続している account・region・置き場所が指定と同じこと、同じ名前（tag）の別の image が
-# 無いことを全て確かめ、1 つでも違えば何も書かずに止まる。写した後に、置き場所の digest が納品の一覧と同じことを確かめる。
+# 写す前に、納品物が壊れていないこと、署名のある正式の納品物であること、接続している account・region・置き場所が指定と同じこと、
+# 同じ名前（tag）の別の image が無いことを全て確かめ、1 つでも違えば何も書かずに止まる。写した後に、置き場所の digest が納品の一覧と
+# 同じことを確かめる。署名が正しいことは、先に verify-delivery.sh で確かめておく。
+# 署名の無い試しの一式（release-manifest.json の trial が true。tag の末尾が -trial）は、試しの置き場所へ写す時だけ
+# --allow-unsigned-trial を付けて写せる（警告を出す）。付けなければ、何も書かずに止まる。
 #
 # 終了 code: 0=終わった、2=指定か道具の誤り、3=確かめた結果が違う（何も書いていない）、4=写す途中で失敗した（直して、もう一度実行できる）。
 # password や token は扱わない（ECR への login もしない）。AWS CLI の error の全文は、秘密を含み得るため表示しない。
@@ -39,11 +42,14 @@ usage() {
 }
 
 writing=no
+# 引数を読む前に確かめる（下の連想配列は bash 4 から）
+[ "${BASH_VERSINFO[0]:-0}" -ge 4 ] || stop 2 'bash の version 4 以上が要ります（CloudShell と Git Bash は満たしています）。'
 account=''
 region=''
 registry=''
 only=''
 check_only=no
+allow_trial=no
 while [ $# -gt 0 ]; do
   case "$1" in
     --account | --region | --registry | --only)
@@ -58,6 +64,10 @@ while [ $# -gt 0 ]; do
       ;;
     --check-only)
       check_only=yes
+      shift
+      ;;
+    --allow-unsigned-trial)
+      allow_trial=yes
       shift
       ;;
     *)
@@ -149,6 +159,22 @@ blob() {
   tar -xOf - "blobs/sha256/$2" < "$1" > "$3" 2> /dev/null
 }
 
+# 正式の納品物か、署名の無い試しか（release-manifest.json の trial）。試しは明示した時だけ写す
+check_listed release-manifest.json
+case "$(grep -oE '"trial"[[:space:]]*:[[:space:]]*(true|false)' "$here/release-manifest.json" | grep -oE '(true|false)$' | tr '\n' ' ')" in
+  'true ') trial=yes ;;
+  'false ') trial=no ;;
+  *) stop 3 'release-manifest.json の試しの印（trial）を読めません。納品物を展開し直してください。' ;;
+esac
+if [ "$trial" = no ]; then
+  [ -f "$here/SHA256SUMS.sig" ] || stop 3 '署名（SHA256SUMS.sig）がありません。正式の納品物は署名と一緒に届きます。受け取り直し、verify-delivery.sh で確かめてから実行してください。'
+  [ "$allow_trial" = no ] || stop 2 '正式の納品物には --allow-unsigned-trial を付けないでください。'
+else
+  [ ! -e "$here/SHA256SUMS.sig" ] || stop 3 '試しの一式なのに署名の file があります。納品物を受け取り直してください。'
+  [ "$allow_trial" = yes ] || stop 3 'これは署名の無い試しの一式です。本番の置き場所へは写しません。試しの置き場所へ写す時だけ、--allow-unsigned-trial を付けてください。'
+  printf '\n警告: 署名の無い試しの一式を写します（--allow-unsigned-trial）。本番には使わないでください。\n\n' >&2
+fi
+
 names=()
 declare -A file digest media tag
 check_listed images/images.txt
@@ -157,6 +183,12 @@ while IFS='	' read -r name path value type size label || [ -n "${name:-}" ]; do
   label="${label%$'\r'}"
   [[ "$name	$path	$value	$type	$size	$label" =~ $pattern ]] || stop 3 'images/images.txt の形が違います。納品物を展開し直してください。'
   [ -z "${file[$name]:-}" ] || stop 3 'images/images.txt に同じ image が 2 回あります。'
+  # 試しの image の tag は末尾が -trial（正式の版の tag を、試しの image が先に取らない）
+  if [ "$trial" = yes ]; then
+    [[ "$label" == *-trial ]] || stop 3 "試しの一式なのに、$name の image の tag（$label）の末尾が -trial ではありません。"
+  else
+    [[ "$label" != *-trial ]] || stop 3 "正式の納品物なのに、$name の image の tag（$label）の末尾が -trial です。"
+  fi
   names+=("$name")
   file[$name]="$path"
   digest[$name]="$value"
@@ -250,6 +282,7 @@ upload() {
     [ "$(size_of "$work/part.bin")" -eq $((last - first + 1)) ] || stop 4 '一時的な directory に書けません。空きを確かめてください。'
     call ecr upload-layer-part --registry-id "$account" --repository-name "$repository" --upload-id "$id" \
       --part-first-byte "$first" --part-last-byte "$last" --layer-part-blob fileb://part.bin --query lastByteReceived || stop 4 "$(explain "$repository: ")"
+    [ "$AWS_OUT" = "$last" ] || stop 4 "$repository: AWS が受け取った位置（$AWS_OUT）が、送った部分の終わり（$last）と違います。もう一度実行してください。"
     first=$((last + 1))
     index=$((index + 1))
   done

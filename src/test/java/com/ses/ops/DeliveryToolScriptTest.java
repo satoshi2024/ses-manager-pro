@@ -7,12 +7,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
-import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -27,7 +24,8 @@ import static org.assertj.core.api.Assertions.fail;
  *   <li>{@code push-image-test.sh}: image を ECR へ写す script（偽の aws）</li>
  *   <li>{@code release-job-test.sh}: release の job の入口（版・commit・CI の check。偽の gh）</li>
  *   <li>{@code verify-delivery-test.sh}: 署名と、企業の確認の script（bash 版）</li>
- *   <li>{@code verify-delivery.ps1}: 企業の確認の script（PowerShell 版）を、使える PowerShell（Windows PowerShell 5.1・PowerShell 7）の全てで</li>
+ *   <li>{@code verify-delivery.ps1}: 企業の確認の script（PowerShell 版）を、使える PowerShell（Windows PowerShell 5.1・PowerShell 7）の全てで。
+ *   否定の場合は、bash 版の試験が書き出す表（cases.tsv）と場合ごとの一式をそのまま流す（同じ一式を同じに判定する）</li>
  * </ul>
  * bash（Windows では Git Bash）・Python 3.8 以上・OpenSSL 3・PowerShell が無い環境では、試験をせずに成功にせず、理由を出して失敗する。
  * Windows の {@code bash} は WSL を指すことがあるため使わず、Git for Windows の bash を探す（環境変数 {@code SES_TEST_BASH} で指定できる）。
@@ -59,61 +57,70 @@ class DeliveryToolScriptTest {
     }
 
     @Test
-    void 署名と確認のscriptの自己試験が通りPowerShell版も同じ一式を同じに判定する() throws Exception {
+    void 署名と確認のscriptの自己試験が通りPowerShell版も同じ表の一式を同じに判定する() throws Exception {
         Path kept = directory.resolve("kept");
         assertSelfTest("verify-delivery-test.sh", "verify-delivery self-test: ", kept.toAbsolutePath().toString());
-        Path signed = kept.resolve("package");
-        Path key = kept.resolve("public.txt");
-        Path other = kept.resolve("other-public.txt");
         List<String> fingerprints = Files.readAllLines(kept.resolve("fingerprints.txt"), StandardCharsets.US_ASCII);
-        String fingerprint = fingerprints.get(0);
-        String otherFingerprint = fingerprints.get(1);
-        assertThat(fingerprint).matches("[0-9a-f]{64}");
+        assertThat(fingerprints.get(0)).matches("[0-9a-f]{64}");
+        // bash 版が確かめた場合の表（場所・名前・終了 code・PowerShell 版の出力に要る文・引数の記号）。bash 版と同じ一式を流す
+        List<String[]> cases = Files.readAllLines(kept.resolve("cases.tsv"), StandardCharsets.UTF_8).stream()
+                .filter(line -> !line.isEmpty()).map(line -> line.split("\t", -1)).toList();
+        assertThat(cases).as("bash 版の場合の表").hasSizeGreaterThanOrEqualTo(30).allSatisfy(row -> assertThat(row).hasSize(5));
+        assertThat(cases.stream().map(row -> row[2]).distinct().sorted().toList()).as("表に 0・1・2 の全ての終了 code がある")
+                .containsExactly("0", "1", "2");
 
         List<String> powerShells = powerShells();
         assertThat(powerShells).as("PowerShell（Windows PowerShell 5.1 か PowerShell 7 の pwsh）が無い。企業の確認の道具を試さずに成功にしない")
                 .isNotEmpty();
         for (String powerShell : powerShells) {
-            assertThat(verify(powerShell, copy(signed, "ok"), "-PublicKey", key.toString(), "-PublicKeySha256", fingerprint))
-                    .as(powerShell).contains("OK signature").contains("Done. This package is unchanged").endsWith("rc=0");
-            assertThat(verify(powerShell, copy(signed, "upper"), "-PublicKey", key.toString(), "-PublicKeySha256", fingerprint.toUpperCase(Locale.ROOT)))
-                    .as("%s 指紋の大文字", powerShell).endsWith("rc=0");
-            assertThat(verify(powerShell, copy(signed, "wrong-fp"), "-PublicKey", key.toString(), "-PublicKeySha256", otherFingerprint))
-                    .as("%s 指紋が鍵と違う", powerShell).contains("fingerprint of the public key differs").endsWith("rc=2");
-            assertThat(verify(powerShell, copy(signed, "other-key"), "-PublicKey", other.toString(), "-PublicKeySha256", otherFingerprint))
-                    .as("%s 別の鍵", powerShell).contains("signature is not valid").contains("Do not use this package").endsWith("rc=1");
-            assertThat(verify(powerShell, copy(signed, "no-key")))
-                    .as("%s 公開鍵の指定なし", powerShell).contains("Give both -PublicKey and -PublicKeySha256").endsWith("rc=2");
-            assertThat(verify(powerShell, copy(signed, "short-fp"), "-PublicKey", key.toString(), "-PublicKeySha256", fingerprint.substring(1)))
-                    .as("%s 指紋の形", powerShell).contains("64 hexadecimal digits").endsWith("rc=2");
-            assertThat(verify(powerShell, copy(signed, "signed-trial"), "-AllowUnsignedTrial"))
-                    .as("%s 署名のある一式を試しとして確かめない", powerShell).contains("This package is signed").endsWith("rc=2");
-
-            Path tampered = copy(signed, "tampered");
-            Files.write(tampered.resolve("images").resolve("app.oci.tar"), new byte[] {'x'}, java.nio.file.StandardOpenOption.APPEND);
-            assertThat(verify(powerShell, tampered, "-PublicKey", key.toString(), "-PublicKeySha256", fingerprint))
-                    .as("%s 変わった file", powerShell).contains("A file differs from the list: images/app.oci.tar").endsWith("rc=1");
-            Path extra = copy(signed, "extra");
-            Files.writeString(extra.resolve("sbom").resolve("added.json"), "{}\n");
-            assertThat(verify(powerShell, extra, "-PublicKey", key.toString(), "-PublicKeySha256", fingerprint))
-                    .as("%s 一覧に無い file", powerShell).contains("A file is not in the list: sbom/added.json").endsWith("rc=1");
-            Path missing = copy(signed, "missing");
-            Files.delete(missing.resolve("sbom").resolve("application.cdx.json"));
-            assertThat(verify(powerShell, missing, "-PublicKey", key.toString(), "-PublicKeySha256", fingerprint))
-                    .as("%s 一覧にある file が無い", powerShell).contains("A file of the list is missing").endsWith("rc=1");
-            Path unsigned = copy(signed, "unsigned");
-            Files.delete(unsigned.resolve("SHA256SUMS.sig"));
-            assertThat(verify(powerShell, unsigned, "-PublicKey", key.toString(), "-PublicKeySha256", fingerprint))
-                    .as("%s 署名が無い", powerShell).contains("The signature (SHA256SUMS.sig) is missing").endsWith("rc=1");
-            assertThat(verify(powerShell, unsigned, "-AllowUnsignedTrial"))
-                    .as("%s 署名の無い正式の一式を試しとして通さない", powerShell).contains("formal delivery").endsWith("rc=1");
-
-            Path trial = trial(signed, "trial");
-            assertThat(verify(powerShell, trial, "-AllowUnsignedTrial"))
-                    .as("%s 試し", powerShell).contains("unsigned trial package").contains("Done (trial").endsWith("rc=0");
-            assertThat(verify(powerShell, trial, "-PublicKey", key.toString(), "-PublicKeySha256", fingerprint))
-                    .as("%s 試しを正式として通さない", powerShell).contains("The signature (SHA256SUMS.sig) is missing").endsWith("rc=1");
+            for (String[] row : cases) {
+                List<String> arguments = new ArrayList<>();
+                for (String token : row[4].isBlank() ? new String[0] : row[4].trim().split(" ")) {
+                    arguments.addAll(powerShellArguments(token, kept, fingerprints));
+                }
+                assertThat(verify(powerShell, kept, kept.resolve("cases").resolve(row[0]).resolve("package"), arguments.toArray(String[]::new)))
+                        .as("%s: %s（%s）", powerShell, row[1], row[4]).contains(row[3]).endsWith("rc=" + row[2]);
+            }
+            symbolicLink(powerShell, kept, fingerprints.get(0));
         }
+    }
+
+    /** 表の引数の記号を、PowerShell 版の引数にする（verify-delivery-test.sh の vcase と同じ意味）。 */
+    private static List<String> powerShellArguments(String token, Path kept, List<String> fingerprints) {
+        String fingerprint = fingerprints.get(0);
+        return switch (token) {
+            case "KEY" -> List.of("-PublicKey", kept.resolve("public.txt").toString());
+            case "RELKEY" -> List.of("-PublicKey", "public.txt");
+            case "OTHERKEY" -> List.of("-PublicKey", kept.resolve("other-public.txt").toString());
+            case "NOKEYFILE" -> List.of("-PublicKey", kept.resolve("none").toString());
+            case "BADKEY" -> List.of("-PublicKey", kept.resolve("not-a-key.txt").toString());
+            case "FP" -> List.of("-PublicKeySha256", fingerprint);
+            case "UPPERFP" -> List.of("-PublicKeySha256", fingerprint.toUpperCase(Locale.ROOT));
+            case "OTHERFP" -> List.of("-PublicKeySha256", fingerprints.get(1));
+            case "ZEROFP" -> List.of("-PublicKeySha256", "0".repeat(64));
+            case "SHORTFP" -> List.of("-PublicKeySha256", "abc");
+            case "TRIAL" -> List.of("-AllowUnsignedTrial");
+            case "UNKNOWN" -> List.of("-Force");
+            case "OLDSSL" -> List.of("-OpenSsl", kept.resolve(WINDOWS ? "old-openssl.cmd" : "old-openssl").toString());
+            case "LIBRESSL" -> List.of("-OpenSsl", kept.resolve(WINDOWS ? "libressl.cmd" : "libressl").toString());
+            default -> fail("表に知らない引数の記号がある: " + token);
+        };
+    }
+
+    /** symbolic link のある一式。Windows で link を作る権限が無い時だけ、理由を出して飛ばす（Linux の pwsh では必ず確かめる）。 */
+    private void symbolicLink(String powerShell, Path kept, String fingerprint) throws Exception {
+        Path linked = copy(kept.resolve("package"), "link");
+        try {
+            Files.createSymbolicLink(linked.resolve("images").resolve("link"), kept.resolve("public.txt").toAbsolutePath());
+        } catch (IOException | UnsupportedOperationException refused) {
+            if (WINDOWS) {
+                System.out.println("SKIP " + powerShell + " symbolic link: Windows で link を作れない（開発者 mode か権限が要る）: " + refused);
+                return;
+            }
+            throw refused;
+        }
+        assertThat(verify(powerShell, kept, linked, "-PublicKey", kept.resolve("public.txt").toString(), "-PublicKeySha256", fingerprint))
+                .as("%s symbolic link", powerShell).contains("There is a link: link").endsWith("rc=1");
     }
 
     @Test
@@ -207,8 +214,8 @@ class DeliveryToolScriptTest {
         return available;
     }
 
-    /** 一式の中の verify-delivery.ps1 を動かし、出力の末尾に終了 code を付けて返す。折返しと色を除いて照合する。 */
-    private String verify(String powerShell, Path packageDirectory, String... arguments) throws Exception {
+    /** 一式の中の verify-delivery.ps1 を作業の directory から動かし、出力の末尾に終了 code を付けて返す。折返しと色を除いて照合する。 */
+    private String verify(String powerShell, Path workingDirectory, Path packageDirectory, String... arguments) throws Exception {
         List<String> command = new ArrayList<>(List.of(powerShell, "-NoProfile"));
         if (powerShell.equals("powershell.exe")) {
             command.addAll(List.of("-ExecutionPolicy", "Bypass"));
@@ -216,7 +223,7 @@ class DeliveryToolScriptTest {
         command.addAll(List.of("-File", packageDirectory.resolve("verify-delivery.ps1").toAbsolutePath().toString()));
         command.addAll(List.of(arguments));
         Path log = Files.createTempFile(directory, "ps", ".txt");
-        Process process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        Process process = new ProcessBuilder(command).directory(workingDirectory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
         process.getOutputStream().close();
         assertThat(process.waitFor(180, TimeUnit.SECONDS)).as("%s が終わる", command).isTrue();
         String output = new String(Files.readAllBytes(log), StandardCharsets.ISO_8859_1)
@@ -239,27 +246,6 @@ class DeliveryToolScriptTest {
             }
         }
         return target;
-    }
-
-    /** 署名した一式から、署名の無い試しを作る（一覧を作り直す）。 */
-    private Path trial(Path signed, String name) throws Exception {
-        Path trial = copy(signed, name);
-        Files.delete(trial.resolve("SHA256SUMS.sig"));
-        Path manifest = trial.resolve("release-manifest.json");
-        Files.writeString(manifest, Files.readString(manifest, StandardCharsets.UTF_8).replace("\"trial\": false", "\"trial\": true"), StandardCharsets.UTF_8);
-        TreeMap<String, String> sums = new TreeMap<>();
-        try (Stream<Path> files = Files.walk(trial)) {
-            for (Path file : files.filter(Files::isRegularFile).toList()) {
-                String relative = trial.relativize(file).toString().replace('\\', '/');
-                if (!relative.equals("SHA256SUMS")) {
-                    sums.put(relative, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file))));
-                }
-            }
-        }
-        StringBuilder text = new StringBuilder();
-        sums.forEach((relative, digest) -> text.append(digest).append("  ").append(relative).append('\n'));
-        Files.writeString(trial.resolve("SHA256SUMS"), text.toString(), StandardCharsets.US_ASCII);
-        return trial;
     }
 
     private static String tail(String output) {

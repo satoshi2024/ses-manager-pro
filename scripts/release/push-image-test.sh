@@ -96,7 +96,7 @@ case "$operation" in
     [ "$size" -le 20971520 ] || error InvalidLayerPartException
     cat part.bin >> "$FAKE/upload.bin"
     printf '%s\n' "$size" >> "$FAKE/parts.txt"
-    line "${option[--part-last-byte]}"
+    line "${FAKE_LAST_BYTE:-${option[--part-last-byte]}}"
     ;;
   complete-layer-upload)
     # 最後のほかの部分は 5 MiB 以上
@@ -161,8 +161,11 @@ make_image() {
 make_image app $((45 * 1024 * 1024))
 make_image migrator 1000
 make_image clamav 2000
+# 正式の納品物（署名あり）。署名の中身は verify-delivery.sh が確かめるので、ここでは file があることだけを使う
+printf '{\n  "product": "ses-manager-pro",\n  "version": "v2026.12.1",\n  "trial": false,\n  "images": []\n}\n' > "$package/release-manifest.json"
+head -c 64 /dev/zero > "$package/SHA256SUMS.sig"
 sums() {
-  (cd "$package" && sha256sum images/app.oci.tar images/clamav.oci.tar images/images.txt images/migrator.oci.tar push-image.sh | sed 's/ \*/  /') > "$package/SHA256SUMS"
+  (cd "$package" && sha256sum images/app.oci.tar images/clamav.oci.tar images/images.txt images/migrator.oci.tar push-image.sh release-manifest.json | sed 's/ \*/  /') > "$package/SHA256SUMS"
 }
 sums
 digest_of() {
@@ -341,11 +344,14 @@ keep() {
   rm -rf "$work/keep"
   cp -r "$package/images" "$work/keep"
   cp "$package/SHA256SUMS" "$work/keep-sums"
+  cp "$package/release-manifest.json" "$work/keep-manifest"
 }
 restore() {
   rm -rf "$package/images"
   cp -r "$work/keep" "$package/images"
   cp "$work/keep-sums" "$package/SHA256SUMS"
+  cp "$work/keep-manifest" "$package/release-manifest.json"
+  head -c 64 /dev/zero > "$package/SHA256SUMS.sig"
 }
 keep
 reset
@@ -403,6 +409,81 @@ for line in 'other	images/app.oci.tar' 'app	../app.oci.tar'; do
   restore
 done
 
+# ---- 8b. 署名の無い一式・試しの一式（AWS を 1 回も呼ばない。--allow-unsigned-trial を付けた試しだけ写す）
+# trial_package: 試しの一式にする（一覧の trial を true、tag の末尾を -trial、署名なし）
+trial_package() {
+  sed -i 's/"trial": false/"trial": true/' "$package/release-manifest.json"
+  sed -i "s/\t$tag\$/\t$tag-trial/" "$package/images/images.txt"
+  rm -f "$package/SHA256SUMS.sig"
+  sums
+}
+reset
+rm "$package/SHA256SUMS.sig"
+title='正式の納品物に署名が無い'
+run 3 '署名（SHA256SUMS.sig）がありません' "${standard[@]}"
+broken "$title"
+title='正式の納品物に署名が無い（--allow-unsigned-trial を付けても写さない）'
+run 3 '署名（SHA256SUMS.sig）がありません' "${standard[@]}" --allow-unsigned-trial
+broken "$title"
+restore
+reset
+title='正式の納品物に --allow-unsigned-trial を付けた'
+run 2 '--allow-unsigned-trial を付けないでください' "${standard[@]}" --allow-unsigned-trial
+broken "$title"
+reset
+trial_package
+title='試しの一式は --allow-unsigned-trial が無ければ写さない'
+run 3 'これは署名の無い試しの一式です' "${standard[@]}"
+broken "$title"
+title='試しの一式は --check-only でも --allow-unsigned-trial が要る'
+run 3 'これは署名の無い試しの一式です' "${standard[@]}" --check-only
+broken "$title"
+title='試しの一式を --allow-unsigned-trial で写す（警告を出す）'
+run 0 '警告: 署名の無い試しの一式を写します' "${standard[@]}" --allow-unsigned-trial --only clamav
+expect '試しの image は -trial の tag で登録する' "$(ls "$FAKE/repositories/$registry/clamav/tags")" "$tag-trial"
+restore
+reset
+trial_package
+head -c 64 /dev/zero > "$package/SHA256SUMS.sig"
+title='試しの一式に署名の file がある'
+run 3 '試しの一式なのに署名の file があります' "${standard[@]}" --allow-unsigned-trial
+broken "$title"
+restore
+reset
+trial_package
+sed -i "s/\t$tag-trial\$/\t$tag/" "$package/images/images.txt"
+sums
+title='試しの一式の tag の末尾が -trial でない'
+run 3 "app の image の tag（$tag）の末尾が -trial ではありません" "${standard[@]}" --allow-unsigned-trial --only migrator
+broken "$title"
+restore
+reset
+sed -i "s/\t$tag\$/\t$tag-trial/" "$package/images/images.txt"
+sums
+title='正式の納品物の tag の末尾が -trial'
+run 3 '正式の納品物なのに、app の image の tag' "${standard[@]}"
+broken "$title"
+restore
+reset
+printf '{"trial": false, "trial": true}\n' > "$package/release-manifest.json"
+sums
+title='一覧の試しの印を 1 つに読めない'
+run 3 '試しの印（trial）を読めません' "${standard[@]}"
+broken "$title"
+restore
+reset
+sed -i 's/"trial": false/"trial": true/' "$package/release-manifest.json"
+title='一覧が SHA256SUMS と違う（試しに書き換えた）'
+run 3 'release-manifest.json が壊れています' "${standard[@]}" --allow-unsigned-trial
+broken "$title"
+restore
+
+# ---- 8c. AWS が受け取った位置が、送った部分の終わりと違う
+reset
+title='lastByteReceived が送った部分の終わりと違う'
+FAKE_LAST_BYTE=17 run 4 'AWS が受け取った位置（17）が、送った部分の終わり' "${standard[@]}" --only clamav
+expect 'lastByteReceived が違えば、登録まで進まない' "$(grep -c '^put-image ' "$FAKE/calls.txt" || true)" 0
+
 # ---- 9. 指定と道具の誤り
 reset
 for arguments in '' '--account 12345 --region ap-northeast-1 --registry a' '--account 123456789012 --region tokyo --registry a' \
@@ -416,6 +497,16 @@ broken '指定の誤り'
 title='AWS CLI の version 1'
 FAKE_VERSION='aws-cli/1.32.0 Python/3.8' run 2 'AWS CLI の version 2 が要ります' "${standard[@]}"
 broken "$title"
+# bash の版は、引数を読む前に確かめる（古い bash では、引数の読み方そのものが動かないため）
+cases=$((cases + 1))
+version_line="$(grep -n 'BASH_VERSINFO' "$package/push-image.sh" | head -n 1 | cut -d: -f1)"
+parse_line="$(grep -n '^while \[ \$# -gt 0 \]' "$package/push-image.sh" | head -n 1 | cut -d: -f1)"
+if [ -n "$version_line" ] && [ -n "$parse_line" ] && [ "$version_line" -lt "$parse_line" ]; then
+  echo 'OK bash の版の確認は、引数の解析より前'
+else
+  : > "$work/out.txt"
+  ng 'bash の版の確認の位置' "版の確認 ${version_line:-無し} 行・引数の解析 ${parse_line:-無し} 行"
+fi
 
 # ---- 10. script の中身: 秘密を扱わず、使う道具は bash・AWS CLI・coreutils・tar だけ
 cases=$((cases + 1))

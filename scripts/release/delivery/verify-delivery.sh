@@ -24,6 +24,8 @@ stop() {
   exit "$code"
 }
 
+# 引数を読む前に確かめる（引数の読み方 ${2,,} が bash 4 から）
+if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then stop 2 'bash の version 4 以上が要ります。'; fi
 public_key=''
 fingerprint=''
 trial=no
@@ -44,7 +46,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then stop 2 'bash の version 4 以上が要ります。'; fi
 command -v sha256sum > /dev/null 2>&1 || stop 2 'sha256sum が見つかりません。CloudShell か Git Bash で実行してください。'
 if [ "$trial" = no ]; then
   command -v openssl > /dev/null 2>&1 || stop 2 'openssl が見つかりません。CloudShell か Git Bash で実行してください。'
