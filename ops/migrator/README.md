@@ -120,7 +120,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'10.0.0.0/
 | `ADMIN_INITIAL_PASSWORD` | secrets | 初期管理者 `admin` の最初の password の平文（下の注意） |
 | `FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH` | secrets | 上の代わりに BCrypt の hash を渡す場合だけ。**両方は渡せません** |
 | `APP_DB_PASSWORD` | secrets | `--app-user` を使う時と、8・9 章の命令。app 用の利用者の password（12 文字以上。`journal accounts` では、保全の記録の DB の app 用の利用者の password） |
-| `APP_DB_USERNAME` | secrets | `uploads verify` と `journal accounts`。app 用の利用者（app の secret と同じ物。`journal accounts` では保全の記録の DB の app 用の secret の `username` で、`--app-user` がこれと違えば止まる。8.6） |
+| `APP_DB_USERNAME` | secrets | `uploads verify`・`net preflight`・`journal accounts`。app 用の利用者（app の secret と同じ物。`journal accounts` では保全の記録の DB の app 用の secret の `username` で、`--app-user` がこれと違えば止まる。8.6） |
 | `DB_MASTER_USERNAME` | secrets | `db accounts`・`journal accounts` だけ。RDS の master の利用者（RDS が管理する secret の `username`） |
 | `DB_MASTER_PASSWORD` | secrets | 同じ secret の `password` |
 | `MIGRATOR_DB_PASSWORD` | secrets | `db accounts`・`journal accounts` だけ。DB の変更に使う利用者を作る時の password（`FLYWAY_PASSWORD` と同じ値の secret） |

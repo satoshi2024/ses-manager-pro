@@ -344,9 +344,10 @@ jobs:
   # （validate-task-definition.ps1・validate-migrator-task-definition.ps1）に通す。template の試験と展開は fast-test が行い、展開した
   # JSON を artifact で受け取る（compile し直さない）。照合 script は、期限の日時を読むため Windows PowerShell 5.1 か PowerShell 7.5 以上を
   # 要する。runner の pwsh の版に依らないよう、Windows の runner の Windows PowerShell 5.1 で動かす。AWS・Docker は使わない。
-  # 既定の組（cfn-rendered）の JSON の期限は展開から 20 時間。それより後にやり直す時は、fast-test を含めて workflow の全体をやり直す
-  # （`gh run rerun --failed`・画面の "Re-run failed jobs" は前の attempt の artifact を使うので、期限切れのまま失敗する）。
-  # 緊急の入口の組（cfn-rendered-login）の期限は、照合の直前にこの job が書き換えるので、この job だけをやり直しても通る（下の step）。
+  # 初回の準備の期限は、どちらの組（cfn-rendered・cfn-rendered-login）の JSON も展開から 20 時間。それより後にやり直す時は、fast-test を
+  # 含めて workflow の全体をやり直す（`gh run rerun --failed`・画面の "Re-run failed jobs" は前の attempt の artifact を使うので、期限切れの
+  # まま失敗する）。20 時間以内なら、緊急の入口の期限（展開から 230 分）は照合の直前にこの job が書き換えるので、この job だけをやり直しても
+  # 通る（下の step）。
   # fast-test が失敗すると、この job は skipped になる（失敗にはならない）。必須の check にする時は、fast-test も必須にする。
   cloudformation-guard:
     name: CloudFormation guard (rendered task definitions)
