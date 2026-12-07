@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # release の job の入口の試験（ENT-AWS-P8）: resolve-release-inputs.sh（版・commit・種類）と require-ci-success.sh（CI の check）。
-# GitHub の API は呼ばない。PATH の先頭に置いた偽の gh が、決めた結果を返し、呼ばれ方を記録する。
+# GitHub の API は呼ばない。PATH の先頭に置いた偽の gh が、API の形の JSON を本物の jq で --jq の式に通して返し、呼ばれ方を記録する。
+# jq が無い環境では、試験をせずに成功にせず、理由を出して失敗する（CI の ubuntu には jq がある）。
 #   bash scripts/release/release-job-test.sh
 set -euo pipefail
 export LC_ALL=C
@@ -61,90 +62,167 @@ for bad in "${sha^^}" "${sha:0:39}" main "$sha$sha" "${sha:0:39}g" ''; do
   run "commit の形（'$bad'）" 1 'commit が 40 桁の hash' resolve workflow_dispatch branch main "$sha" "$bad" v2026.12.1
 done
 
-# ---- 2. require-ci-success.sh（偽の gh）
-mkdir -p "$work/bin"
+# ---- 2. require-ci-success.sh（偽の gh。GitHub の API の JSON を、本物の jq で --jq の式に通す）
+# gh の --jq の式そのものを試すため、jq が無い環境では試験をせずに成功にしない
+if ! command -v jq > /dev/null 2>&1 || ! printf '{"a":["x"]}' | jq -r '.a[]' 2> /dev/null | grep -qx x; then
+  echo 'FAIL jq が無い。require-ci-success.sh の gh の --jq の式を、本物の jq で試せない（Linux は apt の jq、Windows は jq を PATH に置く）'
+  exit 1
+fi
+mkdir -p "$work/bin" "$work/api"
 cat > "$work/bin/gh" << 'FAKE_GH'
 #!/usr/bin/env bash
-# 偽の gh: 引数を記録し、FAKE_CHECKS（check run の 5 列）か FAKE_COMPARE を返す
+# 偽の gh: 引数を記録し、API の path に当たる JSON（$FAKE_API の下）を、本物の jq で --jq の式に通して返す
 printf '%s\n' "$*" >> "$FAKE_LOG"
 [ "${1:-}" = api ] || { echo "unexpected: $*" >&2; exit 2; }
-case "$*" in
-  *check-runs*)
-    [ "${FAKE_FAIL:-}" != checks ] || { echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; }
-    cat "$FAKE_CHECKS"
+shift
+[ "${1:-}" != --paginate ] || shift
+endpoint="$1"
+[ "${2:-}" = --jq ] && [ $# -eq 3 ] || { echo "unexpected: $*" >&2; exit 2; }
+case "$endpoint" in
+  */actions/runs\?head_sha=*) file=runs.json; [ "${FAKE_FAIL:-}" != runs ] || { echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; } ;;
+  */actions/runs/*/jobs\?per_page=100)
+    file="jobs-$(printf '%s' "$endpoint" | sed 's#.*/actions/runs/\([0-9]*\)/jobs.*#\1#').json"
+    [ "${FAKE_FAIL:-}" != jobs ] || { echo 'HTTP 404: Not Found' >&2; exit 1; }
     ;;
-  *compare/*)
-    [ "${FAKE_FAIL:-}" != compare ] || { echo 'HTTP 404: Not Found' >&2; exit 1; }
-    printf '%s\r\n' "$FAKE_COMPARE"
-    ;;
-  *) echo "unexpected: $*" >&2; exit 2 ;;
+  */compare/*) file=compare.json; [ "${FAKE_FAIL:-}" != compare ] || { echo 'HTTP 404: Not Found' >&2; exit 1; } ;;
+  *) echo "unexpected: $endpoint" >&2; exit 2 ;;
 esac
+[ -f "$FAKE_API/$file" ] || { echo "HTTP 404: Not Found ($file)" >&2; exit 1; }
+# Windows の gh は CRLF で出すことがある
+jq -r "$3" < "$FAKE_API/$file" | sed 's/$/\r/'
 FAKE_GH
 chmod +x "$work/bin/gh"
-export FAKE_LOG="$work/gh.log" FAKE_CHECKS="$work/checks.txt" FAKE_COMPARE=ahead
+export FAKE_LOG="$work/gh.log" FAKE_API="$work/api"
 required=()
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in '' | \#*) continue ;; esac
   required+=("$line")
 done < "$here/required-checks.txt"
-# checks [名前=状態/結果/app/suite ...]: 必須の check を全て success（suite 11）で書き、引数で足すか置き換える
-checks() {
-  local name
-  : > "$FAKE_CHECKS"
+repo=owner/repository
+first="${required[0]}"
+# run_json <番号> <起動の仕方> <branch> <状態> <結果> [path] [repository]: workflow の実行の 1 件（API の形）
+run_json() {
+  local conclusion='null'
+  [ "$5" = null ] || conclusion="\"$5\""
+  printf '{"id": %s, "name": "CI", "path": "%s", "event": "%s", "head_branch": "%s", "head_sha": "%s", "status": "%s", "conclusion": %s, "run_attempt": 1, "head_repository": {"full_name": "%s"}}' \
+    "$1" "${6:-.github/workflows/ci.yml}" "$2" "$3" "$sha" "$4" "$conclusion" "${7:-$repo}"
+}
+# runs <実行の JSON...>: /actions/runs?head_sha= の応答
+runs() {
+  local IFS=,
+  printf '{"total_count": %d, "workflow_runs": [%s]}\n' "$#" "$*" > "$FAKE_API/runs.json"
+}
+# jobs <実行の番号> [名前=状態/結果 ...]: 必須の job を全て success で書き、引数で足すか置き換える（-名前 で除く）
+jobs() {
+  local id="$1" name items=() conclusion
+  shift
   declare -A rows=()
-  for name in "${required[@]}"; do rows["$name"]="completed	success	github-actions	11"; done
+  for name in "${required[@]}"; do rows["$name"]="completed/success"; done
   for name in "$@"; do
     case "$name" in
       -*) unset 'rows[${name#-}]' ;;
-      *) rows["${name%%=*}"]="$(printf '%s' "${name#*=}" | tr '/' '\t')" ;;
+      *) rows["${name%%=*}"]="${name#*=}" ;;
     esac
   done
-  for name in "${!rows[@]}"; do printf '%s\t%s\r\n' "$name" "${rows[$name]}" >> "$FAKE_CHECKS"; done
+  for name in "${!rows[@]}"; do
+    conclusion="${rows[$name]#*/}"
+    [ "$conclusion" = null ] || conclusion="\"$conclusion\""
+    items+=("$(printf '{"id": %d, "run_id": %s, "name": "%s", "status": "%s", "conclusion": %s}' "${#items[@]}" "$id" "$name" "${rows[$name]%%/*}" "$conclusion")")
+  done
+  local IFS=,
+  printf '{"total_count": %d, "jobs": [%s]}\n' "${#items[@]}" "${items[*]}" > "$FAKE_API/jobs-$id.json"
+}
+compare() {
+  printf '{"status": "%s", "ahead_by": 0, "behind_by": 0}\n' "$1" > "$FAKE_API/compare.json"
 }
 ci() {
   PATH="$work/bin:$PATH" GH_TOKEN=token-value-for-test bash "$here/require-ci-success.sh" "$@"
 }
-repo=owner/repository
-first="${required[0]}"
-checks
-run '全ての必須の check が success' 0 "CI checks PASS（${#required[@]} 件の必須の check）" ci "$repo" "$sha"
+standard() {
+  rm -f "$FAKE_API"/*.json
+  runs "$(run_json 501 push main completed success)"
+  jobs 501
+  compare ahead
+}
+
+standard
+: > "$FAKE_LOG"
+run '全ての必須の check が success' 0 "CI checks PASS（.github/workflows/ci.yml の実行 501・${#required[@]} 件の必須の check）" ci "$repo" "$sha"
 lacks 'token を出さない' token-value-for-test
+run 'main に入っている' 0 'main に入っている' ci "$repo" "$sha" --on-main
 cases=$((cases + 1))
-if grep -vE '^api (--paginate repos/owner/repository/commits/[0-9a-f]{40}/check-runs\?per_page=100 --jq .+|repos/owner/repository/compare/[0-9a-f]{40}\.\.\.main --jq \.status)$' "$FAKE_LOG"; then
-  echo 'NG gh は読むだけ（決めた 2 つの API の GET だけ）'
+if grep -vE '^api (--paginate repos/owner/repository/actions/runs\?head_sha=[0-9a-f]{40}&per_page=100 --jq .+|--paginate repos/owner/repository/actions/runs/[0-9]+/jobs\?per_page=100 --jq .+|repos/owner/repository/compare/[0-9a-f]{40}\.\.\.main --jq \.status)$' "$FAKE_LOG"; then
+  echo 'NG gh は読むだけ（決めた 3 つの API の GET だけ）'
   mismatched=$((mismatched + 1))
 else
-  echo 'OK gh は読むだけ（決めた 2 つの API の GET だけ）'
+  echo 'OK gh は読むだけ（決めた 3 つの API の GET だけ）'
 fi
-checks "-$first"
+
+# job の結果
+standard; jobs 501 "-$first"
 run '必須の check が無い' 1 "check が無い: $first" ci "$repo" "$sha"
-checks "$first=completed/failure/github-actions/11"
+standard; jobs 501 "$first=completed/failure"
 run '必須の check が失敗' 1 "check が success でない: $first" ci "$repo" "$sha"
-checks "$first=completed/skipped/github-actions/11"
+standard; jobs 501 "$first=completed/skipped"
 run '必須の check が skipped' 1 "check が success でない: $first" ci "$repo" "$sha"
-checks "$first=in_progress/none/github-actions/11"
+standard; jobs 501 "$first=in_progress/null"
 run '必須の check が終わっていない' 1 "check が success でない: $first" ci "$repo" "$sha"
-checks "$first=completed/success/other-app/11"
-run '同じ名前でも GitHub Actions の物でない' 1 "check が無い: $first" ci "$repo" "$sha"
-checks
-printf '%s\tcompleted\tfailure\tgithub-actions\t12\n' "$first" >> "$FAKE_CHECKS"
-run '同じ名前の check の 1 つが失敗（push と pull request）' 1 "check が success でない: $first" ci "$repo" "$sha"
-checks 'job added later=completed/failure/github-actions/11'
-run '同じ CI の実行の、一覧に無い check が失敗' 1 '同じ CI の実行に、success でない check がある: job added later' ci "$repo" "$sha"
-checks 'job added later=completed/skipped/github-actions/11'
-run '同じ CI の実行の、一覧に無い check が skipped' 1 '同じ CI の実行に、success でない check がある' ci "$repo" "$sha"
-checks 'other workflow=completed/failure/github-actions/99'
+standard; jobs 501 'job added later=completed/failure'
+run '同じ CI の実行の、一覧に無い job が失敗' 1 '同じ CI の実行に、success でない job がある: job added later' ci "$repo" "$sha"
+standard; jobs 501 'job added later=completed/skipped'
+run '同じ CI の実行の、一覧に無い job が skipped' 1 '同じ CI の実行に、success でない job がある' ci "$repo" "$sha"
+standard; jobs 501 'job added later=completed/success'
+run '一覧に無い job が success なら通る' 0 'CI checks PASS' ci "$repo" "$sha"
+standard
+jq --arg name "$first" '.jobs += [{"id": 99, "run_id": 501, "name": $name, "status": "completed", "conclusion": "failure"}] | .total_count += 1' \
+  "$FAKE_API/jobs-501.json" > "$work/jobs.json" && mv "$work/jobs.json" "$FAKE_API/jobs-501.json"
+run '同じ名前の job の 1 つが失敗' 1 "check が success でない: $first" ci "$repo" "$sha"
+standard; printf '{"total_count": 0, "jobs": []}\n' > "$FAKE_API/jobs-501.json"
+run 'job が 1 つも無い' 1 '実行 501 に job が無い' ci "$repo" "$sha"
+
+# 実行の選び方
+standard; runs "$(run_json 501 push main in_progress null)"
+run 'ci.yml の実行が終わっていない' 1 '実行 501 が終わっていない（in_progress）。CI の完了を待ってから re-run する' ci "$repo" "$sha"
+standard; runs "$(run_json 501 push main completed failure)"
+run 'ci.yml の実行が失敗' 1 '実行 501 が success でない（failure）' ci "$repo" "$sha"
+standard; runs "$(run_json 501 push main completed cancelled)"
+run 'ci.yml の実行が取り消された' 1 '実行 501 が success でない（cancelled）' ci "$repo" "$sha"
+standard; runs "$(run_json 600 push main completed success .github/workflows/release.yml)"
+run '別の workflow の実行だけ（ci.yml の物が無い）' 1 'この commit に .github/workflows/ci.yml の実行が無い' ci "$repo" "$sha"
+standard; runs "$(run_json 501 push main completed success)" "$(run_json 600 push main completed failure .github/workflows/release.yml)"
 run '別の workflow の失敗は見ない' 0 'CI checks PASS' ci "$repo" "$sha"
-: > "$FAKE_CHECKS"
-run 'check が 1 つも無い' 1 'この commit に CI の check が無い' ci "$repo" "$sha"
-checks
-run 'main に入っている' 0 'main に入っている' ci "$repo" "$sha" --on-main
-FAKE_COMPARE=identical run 'main の先頭' 0 'main に入っている' ci "$repo" "$sha" --on-main
-FAKE_COMPARE=diverged run 'main に入っていない commit' 1 'main に入っていない commit（diverged）' ci "$repo" "$sha" --on-main
-FAKE_COMPARE=behind run 'main より新しい commit' 1 'main に入っていない commit（behind）' ci "$repo" "$sha" --on-main
-FAKE_FAIL=compare run 'main との関係を読めない' 1 'main との関係を読めない' ci "$repo" "$sha" --on-main
-FAKE_FAIL=checks run 'check を読めない（権限）' 1 'check の結果を読めない' ci "$repo" "$sha"
+standard; runs "$(run_json 501 push main completed success .github/workflows/ci.yml.bak)"
+run 'path が ci.yml と完全に一致しない実行は使わない' 1 '実行が無い' ci "$repo" "$sha"
+standard; runs "$(run_json 501 pull_request feature completed success .github/workflows/ci.yml someone/fork)"
+run 'fork の実行は使わない' 1 'この commit に .github/workflows/ci.yml の実行が無い' ci "$repo" "$sha"
+standard; runs "$(run_json 501 push main completed success)" "$(run_json 502 push main completed failure)"; jobs 502
+run '新しい実行が失敗していれば、古い実行の成功では通さない' 1 '実行 502 が success でない' ci "$repo" "$sha"
+standard; runs "$(run_json 502 push main completed failure)" "$(run_json 1001 push main completed success)"; jobs 1001
+run '新しい実行（番号で比べる）が成功' 0 'CI checks PASS（.github/workflows/ci.yml の実行 1001' ci "$repo" "$sha"
+standard; runs "$(run_json 701 pull_request feature completed success)"; jobs 701
+run '手動の試しは pull request の実行でもよい' 0 'CI checks PASS（.github/workflows/ci.yml の実行 701' ci "$repo" "$sha"
+run '正式の版は main への push の実行だけ' 1 'main への push で動いた .github/workflows/ci.yml の実行が無い' ci "$repo" "$sha" --on-main
+standard; runs "$(run_json 501 push main completed success)" "$(run_json 702 pull_request feature completed failure)"; jobs 702
+run '正式の版は、pull request の実行を見ない' 0 'CI checks PASS（.github/workflows/ci.yml の実行 501' ci "$repo" "$sha" --on-main
+standard; runs "$(run_json 501 push feature completed success)"
+run 'main でない branch への push は、正式の版に使わない' 1 'main への push で動いた' ci "$repo" "$sha" --on-main
+standard; runs
+run '実行が 1 つも無い' 1 'この commit に .github/workflows/ci.yml の実行が無い' ci "$repo" "$sha"
+
+# main との関係
+for status in identical:0:'main に入っている' diverged:1:'main に入っていない commit（diverged）' behind:1:'main に入っていない commit（behind）'; do
+  standard; compare "${status%%:*}"
+  rest="${status#*:}"
+  run "main との関係（${status%%:*}）" "${rest%%:*}" "${rest#*:}" ci "$repo" "$sha" --on-main
+done
+
+# 読めない・指定の誤り
+standard; FAKE_FAIL=compare run 'main との関係を読めない' 1 'main との関係を読めない' ci "$repo" "$sha" --on-main
+standard; FAKE_FAIL=runs run '実行を読めない（権限）' 1 'CI の実行を読めない（commit と token の権限 actions: read を確かめる）' ci "$repo" "$sha"
+standard; FAKE_FAIL=jobs run 'job を読めない' 1 '実行 501 の job を読めない' ci "$repo" "$sha"
+standard
 run '知らない指定' 1 '知らない指定' ci "$repo" "$sha" --force
+run '指定が多い' 1 '知らない指定' ci "$repo" "$sha" --on-main extra
 run 'repository の形' 1 'repository の指定が違う' ci 'owner/repo;x' "$sha"
 run 'commit の形' 1 'commit が 40 桁の hash でない' ci "$repo" "${sha:0:12}"
 
