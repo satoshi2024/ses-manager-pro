@@ -609,9 +609,13 @@ public class SecurityConfig {
                     .toArray(org.springframework.security.web.util.matcher.RequestMatcher[]::new);
             // health probe 以外の HTTP の要求を全て HTTPS へ redirect する。Spring Security 6.5 で requiresChannel
             // （ChannelProcessingFilter）は非推奨になったため、同じ位置に入る HttpsRedirectFilter（redirectToHttps）へ移した。
-            // 判定（転送 header を反映した後の scheme が https か）と redirect 先（同じ host・path・query、port は 80→443・
-            // 8080→8443）は従来と同じ。対応の無い port（例 8081）への HTTP は、従来は同じ URI への相対 redirect（繰り返し）
-            // だったが、今は 500 になる（本番の container は 8080、ALB は 80/443 なので当たらない）。
+            // 対象と判定（転送 header を反映した後の scheme が https か）と redirect 先の host・port（80→443・8080→8443）は
+            // 従来と同じ。違いは 2 つ。(1) redirect 先の URL の encode が変わる（HttpsRedirectFilter は URL を組み直して encode
+            // するため、encode 済みの path・query の %XX が二重に encode され %25XX になる。例 ?keyword=%E7%94%B0 の検索語が
+            // 「%E7%94%B0」という文字列になる）。(2) 対応の無い port（例 8081）への HTTP は、従来は同じ URI への相対 redirect
+            // （繰り返し）だったが、今は 500 になる。どちらも本番では届かない: ALB の 80 は ALB 自身が HTTPS へ 301 し、app へは
+            // HTTPS の listener からだけ来る（信頼する proxy の X-Forwarded-Proto: https で https と判断する）。redirect されるのは
+            // VPC の中から 8080 へ直に HTTP で来た時だけで、その redirect 先は従来と同じく存在しない 8443。
             http.redirectToHttps(https -> https.requestMatchers(
                 new org.springframework.security.web.util.matcher.NegatedRequestMatcher(
                     new org.springframework.security.web.util.matcher.OrRequestMatcher(healthProbes))));
