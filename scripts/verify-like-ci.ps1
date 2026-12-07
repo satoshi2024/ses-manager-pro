@@ -14,6 +14,7 @@ param(
     [string[]]$MavenArgs = @(),
     [string]$MavenExecutable = '',
     [string]$BashExecutable = '',
+    [string]$PwshExecutable = '',
     [switch]$PreflightOnly,
     [string]$EvidenceDir = '',
     [string]$CustomPitrWorkDir = '',
@@ -156,6 +157,66 @@ if (-not [string]::IsNullOrWhiteSpace($bashExec)) {
 } else {
     Write-Host 'Bash   : なし  -> backup integration suiteを実行できません.'
 }
+
+# Tools for the release self-tests in the fast suite (DeliveryToolScriptTest). jq and OpenSSL 3 are looked up
+# through Bash, because those self-tests run in Bash (stdin is closed so that no probe waits for input).
+# PowerShell 7 (pwsh) is looked up in PATH, or given with -PwshExecutable.
+function Test-BashTool {
+    param([string]$Probe)
+    if ([string]::IsNullOrWhiteSpace($bashExec)) {
+        return $false
+    }
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $bashExec -c $Probe *> $null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+$jqOk = Test-BashTool 'jq --version < /dev/null'
+$opensslOk = Test-BashTool 'openssl version < /dev/null | grep -q ^OpenSSL.[3-9]'
+$pwshVersion = ''
+$pwshPath = $PwshExecutable
+if ([string]::IsNullOrWhiteSpace($pwshPath)) {
+    $pwshCommand = Get-Command pwsh -ErrorAction SilentlyContinue
+    if ($null -ne $pwshCommand) {
+        $pwshPath = $pwshCommand.Source
+    }
+}
+if (-not [string]::IsNullOrWhiteSpace($pwshPath)) {
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $pwshOutput = @(& $pwshPath -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()' 2> $null)
+        if ($LASTEXITCODE -eq 0 -and $pwshOutput.Count -gt 0 -and ("$($pwshOutput[0])".Trim() -match '^([7-9]|[1-9][0-9])\.')) {
+            $pwshVersion = "$($pwshOutput[0])".Trim()
+        }
+    } catch {
+        $pwshVersion = ''
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+$pwshOk = -not [string]::IsNullOrWhiteSpace($pwshVersion)
+if ($jqOk) {
+    Write-Host 'jq     : found in Bash  -> release job self-test (release-job-test.sh) runs.'
+} else {
+    Write-Host 'jq     : missing in Bash  -> CI fast suite cannot run (release-job-test.sh tests gh --jq with a real jq).'
+}
+if ($opensslOk) {
+    Write-Host 'OpenSSL: 3 or later in Bash  -> signing self-test (verify-delivery-test.sh) runs.'
+} else {
+    Write-Host 'OpenSSL: no OpenSSL 3 in Bash  -> CI fast suite cannot run (verify-delivery-test.sh signs with a throwaway key).'
+}
+if ($pwshOk) {
+    Write-Host ('pwsh   : ' + $pwshVersion + '  -> verify-delivery.ps1 is tested on PowerShell 7 as well.')
+} else {
+    Write-Host 'pwsh   : missing  -> CI fast suite cannot run (verify-delivery.ps1 must be tested on PowerShell 7).'
+}
 Write-Host ''
 
 if ($PreflightOnly) {
@@ -190,6 +251,23 @@ if (-not $chromeOk) {
 }
 if ([string]::IsNullOrWhiteSpace($bashExec)) {
     Write-Error 'CI backup integration gateにはBash（Git Bash可）が必須です.'
+    exit 1
+}
+$missingTools = @()
+if (-not $jqOk) {
+    $missingTools += 'jq in Bash (release-job-test.sh tests the gh --jq expressions with a real jq)'
+}
+if (-not $opensslOk) {
+    $missingTools += 'OpenSSL 3 in Bash (verify-delivery-test.sh signs and verifies with a throwaway key)'
+}
+if (-not $pwshOk) {
+    $missingTools += 'PowerShell 7 pwsh in PATH (DeliveryToolScriptTest runs verify-delivery.ps1 on PowerShell 7)'
+}
+if ($missingTools.Count -gt 0) {
+    foreach ($missingTool in $missingTools) {
+        Write-Host ('Missing tool: ' + $missingTool)
+    }
+    Write-Error 'CI fast suite needs the missing tools above. Install them and run again.'
     exit 1
 }
 

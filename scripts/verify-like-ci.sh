@@ -35,8 +35,35 @@ else
   echo "Node   : なし  -> CI fast suiteは実行できません"
 fi
 
+# fast suite の DeliveryToolScriptTest が動かす、release の道具の自己試験が使う道具（無ければ試験は理由を出して失敗する）
+if printf '{"a":["x"]}' | jq -r '.a[]' 2> /dev/null | grep -qx x; then
+  jq_ok=1
+  echo "jq     : $(jq --version 2> /dev/null < /dev/null)  -> release の job の入口の自己試験（release-job-test.sh）が実行されます"
+else
+  jq_ok=0
+  echo "jq     : なし  -> CI fast suiteは実行できません（release-job-test.sh が gh の --jq の式を本物の jq で試す）"
+fi
+
+openssl_version=$(openssl version 2> /dev/null < /dev/null | head -n 1)
+if printf '%s\n' "$openssl_version" | grep -qE '^OpenSSL [3-9]\.'; then
+  openssl_ok=1
+  echo "OpenSSL: $openssl_version  -> 署名の自己試験（verify-delivery-test.sh）が実行されます"
+else
+  openssl_ok=0
+  echo "OpenSSL: 3 以上が無い（${openssl_version:-なし}）  -> CI fast suiteは実行できません（verify-delivery-test.sh が使い捨ての鍵で署名する）"
+fi
+
+pwsh_version=$(pwsh -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()' 2> /dev/null < /dev/null | tr -d '\r' | head -n 1)
+if printf '%s\n' "$pwsh_version" | grep -qE '^([7-9]|[1-9][0-9])\.'; then
+  pwsh_ok=1
+  echo "pwsh   : $pwsh_version  -> 企業の確認の道具（verify-delivery.ps1）を PowerShell 7 で試します"
+else
+  pwsh_ok=0
+  echo "pwsh   : なし  -> CI fast suiteは実行できません（verify-delivery.ps1 を PowerShell 7 で試す）"
+fi
+
 chrome_ok=0
-for chrome_candidate in "$CHROME_BIN" /usr/bin/google-chrome /usr/bin/google-chrome-stable /usr/bin/chromium /usr/bin/chromium-browser /snap/bin/chromium; do
+for chrome_candidate in "${CHROME_BIN:-}" /usr/bin/google-chrome /usr/bin/google-chrome-stable /usr/bin/chromium /usr/bin/chromium-browser /snap/bin/chromium; do
   if [ -n "$chrome_candidate" ] && [ -x "$chrome_candidate" ]; then
     chrome_ok=1
     echo "Chrome : $chrome_candidate  -> browser demo (T093) gateが実行できます"
@@ -48,8 +75,15 @@ if [ "$chrome_ok" -ne 1 ]; then
 fi
 echo
 
-if [ "$docker_ok" -ne 1 ] || [ "$node_ok" -ne 1 ] || [ "$chrome_ok" -ne 1 ]; then
-  echo "Docker・Node.js・Chromeを準備してから再実行してください。" >&2
+missing=''
+[ "$docker_ok" -eq 1 ] || missing="${missing}Docker・"
+[ "$node_ok" -eq 1 ] || missing="${missing}Node.js・"
+[ "$jq_ok" -eq 1 ] || missing="${missing}jq・"
+[ "$openssl_ok" -eq 1 ] || missing="${missing}OpenSSL 3・"
+[ "$pwsh_ok" -eq 1 ] || missing="${missing}PowerShell 7（pwsh）・"
+[ "$chrome_ok" -eq 1 ] || missing="${missing}Chrome・"
+if [ -n "$missing" ]; then
+  echo "${missing%・}を準備してから再実行してください（使う試験は上の「なし」の行に書いた）。" >&2
   exit 1
 fi
 

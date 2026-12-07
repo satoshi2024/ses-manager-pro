@@ -90,6 +90,9 @@ class VerifyLikeCiPowerShellCompatibilityTest {
                 assertTrue(skipDiagnosis < 0 || buildFailure < skipDiagnosis, result.output());
                 assertTrue(result.output().contains("Picked up JAVA_TOOL_OPTIONS: " + JAVA_TOOL_OPTIONS), result.output());
                 assertTrue(result.output().contains("Mock Maven build stderr diagnostic"), result.output());
+                assertTrue(result.output().contains("jq     : found in Bash"), result.output());
+                assertTrue(result.output().contains("OpenSSL: 3 or later in Bash"), result.output());
+                assertTrue(result.output().contains("pwsh   : 7.4.6"), result.output());
                 String suiteState = readUtf8Strict(evidence.resolve("fast-tests/state.json"));
                 assertEquals(7, new ObjectMapper().readTree(suiteState).path("exitCode").asInt(-1), suiteState);
                 String suiteLog = readTextWithEncodingBom(evidence.resolve("fast-tests/fast-tests.log"));
@@ -122,6 +125,37 @@ class VerifyLikeCiPowerShellCompatibilityTest {
         }
     }
 
+    @Test
+    void jqとOpenSSL_3とpwshが無ければsuiteの前に理由を出して止める() throws Exception {
+        List<String> executables = availablePowerShellExecutables();
+        if (executables.isEmpty()) {
+            assertStaticCompatibilityContract();
+            return;
+        }
+
+        try (FixtureRepository fixture = createFixtureRepository()) {
+            Path repository = fixture.repository();
+            Path mockMaven = createMockMaven(repository);
+            // Bash の中に jq も OpenSSL も無く、pwsh も動かない機械
+            Files.writeString(repository.resolve("tools/bash.cmd"), "@echo off\r\nexit /b 1\r\n", StandardCharsets.US_ASCII);
+            Files.writeString(repository.resolve("tools/pwsh.cmd"), "@echo off\r\nexit /b 1\r\n", StandardCharsets.US_ASCII);
+            commitFixtureTools(repository);
+            for (String executable : executables) {
+                Files.deleteIfExists(repository.resolve("maven-build-invoked.txt"));
+                Path evidence = fixture.root().resolve("missing-tools-evidence-" + executable.replaceAll("[^A-Za-z0-9]", ""));
+                ProcessResult result = run(powerShellCommand(executable, repository, mockMaven, false, evidence));
+                assertTrue(result.exitCode() != 0, result.output());
+                assertTrue(result.output().contains("Missing tool: jq in Bash"), result.output());
+                assertTrue(result.output().contains("Missing tool: OpenSSL 3 in Bash"), result.output());
+                assertTrue(result.output().contains("Missing tool: PowerShell 7 pwsh in PATH"), result.output());
+                assertTrue(result.output().contains("jq     : missing in Bash"), result.output());
+                assertTrue(result.output().contains("pwsh   : missing"), result.output());
+                assertFalse(Files.exists(repository.resolve("maven-build-invoked.txt")), "suite を始める前に止める\n" + result.output());
+                assertFalse(Files.exists(evidence), "証跡の directory を作る前に止める\n" + result.output());
+            }
+        }
+    }
+
     private List<String> powerShellCommand(String executable, Path fixture, Path mockMaven, boolean preflightOnly) {
         return powerShellCommand(executable, fixture, mockMaven, preflightOnly, null);
     }
@@ -133,7 +167,9 @@ class VerifyLikeCiPowerShellCompatibilityTest {
         if (preflightOnly) {
             command.add("-PreflightOnly");
         } else {
+            // PowerShell 7 の Get-Command は PATH の順より拡張子の順（.exe が先）で探すので、偽の pwsh は名前を渡す
             command.addAll(List.of("-BashExecutable", fixture.resolve("tools/bash.cmd").toString(),
+                    "-PwshExecutable", fixture.resolve("tools/pwsh.cmd").toString(),
                     "-EvidenceDir", evidence.toString()));
         }
         return command;
@@ -195,6 +231,7 @@ class VerifyLikeCiPowerShellCompatibilityTest {
         Files.writeString(fixture.resolve("tools/docker.cmd"), "@echo off\r\nexit /b 0\r\n", StandardCharsets.US_ASCII);
         Files.writeString(fixture.resolve("tools/node.cmd"), "@echo off\r\necho v24.0.0\r\nexit /b 0\r\n", StandardCharsets.US_ASCII);
         Files.writeString(fixture.resolve("tools/bash.cmd"), "@echo off\r\nexit /b 0\r\n", StandardCharsets.US_ASCII);
+        Files.writeString(fixture.resolve("tools/pwsh.cmd"), "@echo off\r\necho 7.4.6\r\nexit /b 0\r\n", StandardCharsets.US_ASCII);
         Files.writeString(fixture.resolve("tools/chrome.exe"), "mock", StandardCharsets.US_ASCII);
     }
 
@@ -273,6 +310,16 @@ class VerifyLikeCiPowerShellCompatibilityTest {
         assertTrue(script.contains("RedirectStandardError"));
         assertTrue(script.contains("Console]::OutputEncoding"));
         assertTrue(script.contains("UTF8_BODY_START"));
+        assertTrue(script.contains("Test-BashTool 'jq --version < /dev/null'"));
+        assertTrue(script.contains("Test-BashTool 'openssl version < /dev/null | grep -q ^OpenSSL.[3-9]'"));
+        assertTrue(script.contains("Get-Command pwsh"));
+        assertTrue(script.contains("PwshExecutable"));
+        assertTrue(script.contains("CI fast suite needs the missing tools above"));
+        String shell = Files.readString(REPO.resolve("scripts/verify-like-ci.sh"), StandardCharsets.UTF_8);
+        assertTrue(shell.contains("jq -r '.a[]'"));
+        assertTrue(shell.contains("^OpenSSL [3-9]\\."));
+        assertTrue(shell.contains("pwsh -NoProfile -NonInteractive"));
+        assertTrue(shell.contains("[ \"$jq_ok\" -eq 1 ] || missing="));
     }
 
     private String readUtf8Strict(Path path) throws IOException {

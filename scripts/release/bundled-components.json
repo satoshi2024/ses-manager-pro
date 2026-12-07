@@ -1,0 +1,235 @@
+{
+  "_comment": "製品の JAR に同梱する、Maven の library でない第三者の物の一覧（手で保つ。ENT-AWS-P8）。watched の下の file と files は、過不足も中身（SHA-256）も一致していなければならない（release と CI の試しの一式では generate_sbom.py が、fast の試験では ReleaseBundledComponentsTest が、repo の src/main/resources の下の file と照らして確かめる）。入れ替えた時は、版・license・著作権の表示を file の中で確かめてから直す。licenseText は license の全文の file（repo の中の path）。無ければ null で、THIRD-PARTY-NOTICES の「全文を含めていない物」に出る。",
+  "watched": [
+    "static/lib/",
+    "static/data/",
+    "fonts/"
+  ],
+  "components": [
+    {
+      "name": "bootstrap",
+      "version": "5.3.3",
+      "license": [
+        "MIT"
+      ],
+      "licenseSource": "file の先頭の comment",
+      "copyright": "Copyright 2011-2024 The Bootstrap Authors",
+      "type": "library",
+      "purl": "pkg:npm/bootstrap@5.3.3",
+      "licenseText": null,
+      "files": {
+        "static/lib/bootstrap/bootstrap.bundle.min.js": "0833b2e9c3a26c258476c46266e6877fc75218625162e0460be9a3a098a61c6c",
+        "static/lib/bootstrap/bootstrap.min.css": "3c8f27e6009ccfd710a905e6dcf12d0ee3c6f2ac7da05b0572d3e0d12e736fc8"
+      },
+      "bundled": [
+        {
+          "name": "@popperjs/core",
+          "version": "NOASSERTION",
+          "license": [
+            "NOASSERTION"
+          ],
+          "licenseSource": "file に表示が無い",
+          "copyright": null,
+          "licenseText": null,
+          "note": "bootstrap.bundle.min.js に含まれる。版と著作権の表示は file の中に無い"
+        }
+      ]
+    },
+    {
+      "name": "bootstrap-icons",
+      "version": "1.11.3",
+      "license": [
+        "MIT"
+      ],
+      "licenseSource": "file の先頭の comment",
+      "copyright": "Copyright 2019-2024 The Bootstrap Authors",
+      "type": "library",
+      "purl": "pkg:npm/bootstrap-icons@1.11.3",
+      "licenseText": null,
+      "files": {
+        "static/lib/bootstrap-icons/bootstrap-icons.min.css": "f643d6fe7e679f9de3e16311600c5ef5cd6b098f7a3a8828fcc29255d2b33e62",
+        "static/lib/bootstrap-icons/fonts/bootstrap-icons.woff": "bb1de989b83970f6f4e54de1cd974c5cba55b73582da5e1b225a6d0edf029483",
+        "static/lib/bootstrap-icons/fonts/bootstrap-icons.woff2": "476adf42b40325098fcfa8b36ab3e769186bb4f6ce6a249753e2e1a9c22bf99e"
+      }
+    },
+    {
+      "name": "chart.js",
+      "version": "4.5.1",
+      "license": [
+        "MIT"
+      ],
+      "licenseSource": "file の先頭の comment",
+      "copyright": "(c) 2025 Chart.js Contributors",
+      "type": "library",
+      "purl": "pkg:npm/chart.js@4.5.1",
+      "licenseText": null,
+      "files": {
+        "static/lib/chartjs/chart.umd.min.js": "ecc3cd1eeb8c34d2178e3f59fd63ec5a3d84358c11730af0b9958dc886d7652a"
+      },
+      "bundled": [
+        {
+          "name": "@kurkle/color",
+          "version": "0.3.2",
+          "license": [
+            "MIT"
+          ],
+          "licenseSource": "file の中の comment",
+          "copyright": "(c) 2023 Jukka Kurkela",
+          "licenseText": null,
+          "purl": "pkg:npm/%40kurkle/color@0.3.2"
+        }
+      ]
+    },
+    {
+      "name": "chartjs-adapter-date-fns",
+      "version": "3.0.0",
+      "license": [
+        "MIT"
+      ],
+      "licenseSource": "file の先頭の comment",
+      "copyright": "(c) 2022 chartjs-adapter-date-fns Contributors",
+      "type": "library",
+      "purl": "pkg:npm/chartjs-adapter-date-fns@3.0.0",
+      "licenseText": null,
+      "files": {
+        "static/lib/chartjs-adapter/chartjs-adapter-date-fns.bundle.min.js": "ea7ab30d26c38dcf1f2d26bb43e73a94537b58f1906f55e1a546dd09321b5615"
+      },
+      "bundled": [
+        {
+          "name": "date-fns",
+          "version": "NOASSERTION",
+          "license": [
+            "NOASSERTION"
+          ],
+          "licenseSource": "file に表示が無い",
+          "copyright": null,
+          "licenseText": null,
+          "note": "bundle に含まれる。版と著作権の表示は file の中に無い"
+        }
+      ]
+    },
+    {
+      "name": "dompurify",
+      "version": "3.4.12",
+      "license": [
+        "Apache-2.0",
+        "MPL-2.0"
+      ],
+      "licenseSource": "file の先頭の comment",
+      "copyright": "(c) Cure53 and other contributors",
+      "type": "library",
+      "purl": "pkg:npm/dompurify@3.4.12",
+      "licenseText": null,
+      "files": {
+        "static/lib/dompurify/purify.min.js": "c45ba939765574f96cbf35ee9b6d89f73756a17921814425e74b82f7c54603ce"
+      }
+    },
+    {
+      "name": "frappe-gantt",
+      "version": "NOASSERTION",
+      "license": [
+        "NOASSERTION"
+      ],
+      "licenseSource": "file に表示が無い",
+      "copyright": null,
+      "type": "library",
+      "note": "版と著作権の表示が file の中に無い",
+      "licenseText": null,
+      "files": {
+        "static/lib/frappe-gantt/frappe-gantt.css": "75f4bb33e97b531b1666f518f837d6880eaacc3c78c535643285ce74dec44ed5",
+        "static/lib/frappe-gantt/frappe-gantt.min.js": "1419f92040bc2368ab445382de21c6f77de20c4740b600e116eccfc056be5a13"
+      }
+    },
+    {
+      "name": "jquery",
+      "version": "3.7.1",
+      "license": [
+        "NOASSERTION"
+      ],
+      "licenseSource": "先頭の comment は URL（jquery.org/license）だけで、license の名前が無い",
+      "copyright": "(c) OpenJS Foundation and other contributors",
+      "type": "library",
+      "purl": "pkg:npm/jquery@3.7.1",
+      "licenseText": null,
+      "files": {
+        "static/lib/jquery/jquery.min.js": "fc9a93dd241f6b045cbff0481cf4e1901becd0e12fb45166a8f17f95823f0b1a"
+      }
+    },
+    {
+      "name": "marked",
+      "version": "18.0.7",
+      "license": [
+        "MIT"
+      ],
+      "licenseSource": "file の先頭の comment",
+      "copyright": "Copyright (c) 2018-2026, MarkedJS. / Copyright (c) 2011-2018, Christopher Jeffrey.",
+      "type": "library",
+      "purl": "pkg:npm/marked@18.0.7",
+      "licenseText": null,
+      "files": {
+        "static/lib/marked/marked.min.js": "7a1f8c5e7226b75ff16644bdb2c0130d2ae7371e7ea3106c2d6dac77ab0ff7b6"
+      }
+    },
+    {
+      "name": "sortablejs",
+      "version": "1.15.0",
+      "license": [
+        "MIT"
+      ],
+      "licenseSource": "file の先頭の comment",
+      "copyright": null,
+      "type": "library",
+      "purl": "pkg:npm/sortablejs@1.15.0",
+      "licenseText": null,
+      "files": {
+        "static/lib/sortablejs/Sortable.min.js": "8a9889aecc2f011e15031fed87eeb35ac75e62655a7b4889ba247ee8ea872474"
+      }
+    },
+    {
+      "name": "sweetalert2",
+      "version": "11.26.25",
+      "license": [
+        "MIT"
+      ],
+      "licenseSource": "file の先頭の comment",
+      "copyright": null,
+      "type": "library",
+      "purl": "pkg:npm/sweetalert2@11.26.25",
+      "licenseText": null,
+      "files": {
+        "static/lib/sweetalert2/sweetalert2.all.min.js": "4e86f0e22e4771b5b8aac24c613c661806a678b1afa284d03cf6ad03d3e21a0a",
+        "static/lib/sweetalert2/sweetalert2.min.css": "a1173e56fd474be04ddbefa81bd75cc465627ef2f5db261792e7d25fb7871743"
+      }
+    },
+    {
+      "name": "IPAexGothic",
+      "version": "004.01",
+      "license": [
+        "IPA"
+      ],
+      "licenseSource": "font の name 表（license の URL は https://opensource.org/licenses/IPA/）",
+      "copyright": "Copyright(c) Information-technology Promotion Agency, Japan (IPA), 2003-2019.",
+      "type": "file",
+      "note": "IPA Font License Agreement v1.0 は、配布する時に license の全文を添えることを求める",
+      "licenseText": null,
+      "files": {
+        "fonts/ipaexg.ttf": "3b9955a5e437ffb24c41548e79296fa724822da21ee75dc1b94f6ccdb8f400dd"
+      }
+    },
+    {
+      "name": "station_names",
+      "version": "NOASSERTION",
+      "license": [
+        "NOASSERTION"
+      ],
+      "licenseSource": "出所の記録が repo に無い",
+      "copyright": null,
+      "type": "data",
+      "note": "駅名の一覧。出所と利用の条件を確かめる",
+      "licenseText": null,
+      "files": {
+        "static/data/station_names.json": "0a099a53e70e80e6ec1ed4ae78584014e177c074247cd91f3bb1d77a50387971"
+      }
+    }
+  ]
+}
