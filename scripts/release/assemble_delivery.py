@@ -7,7 +7,8 @@
         [--trial] [--without-cloudformation] [--placeholder clamav]
     python3 scripts/release/assemble_delivery.py pack --stage <assemble が作った directory> --out <親 directory>
 
-assemble は、版・commit が JAR の MANIFEST・image の label・SBOM・README の表紙・一覧で一致しなければ失敗する。pack は、SHA256SUMS と
+assemble は、版・commit が JAR の MANIFEST・image の label・SBOM・README の表紙・一覧で一致しなければ失敗する。一覧に書く DB の表の版は
+JAR の中の最後の変更の版で、LatestMigrationVersion.LATEST（唯一の定義）と違えば失敗する。pack は、SHA256SUMS と
 一式が一致し、正式の納品物なら署名（SHA256SUMS.sig）がある時だけ、zip を作る。zip の中身の検査は inspect_delivery.py が別に行う。
 
 - `--trial`: 署名の無い「試し」。名前・表紙・一覧に印が付く。
@@ -48,8 +49,12 @@ CONTENTS = (
     ("infra/aws/README.md", "cloudformation/README.md", "document"),
     ("infra/aws/cloudformation/*.yaml", "cloudformation/", "copy"),
     ("infra/aws/cloudformation/stack-policy-*.json", "cloudformation/", "copy"),
+    # app の雛形は 2 つ（single sign-on の方式と、password と認証アプリの方式）。企業は自社のログインの方式の方を使う
     ("infra/ecs/task-definition.prod.json", "task-definitions/task-definition.prod.json", "app-template"),
+    ("infra/ecs/task-definition.prod.local-login.json", "task-definitions/task-definition.prod.local-login.json", "app-template"),
+    # 移行用の image の task（DB の作成・更新、DB の管理者の作業、点検）の雛形 3 つ
     ("infra/ecs/task-definition.migrator*.json", "task-definitions/", "document"),
+    # 企業が登録する前の JSON を確かめる照合の script だけを入れる（開発の自己試験 test-*.ps1・展開した template の照合は入れない）
     ("infra/ecs/offline/validate-task-definition.ps1", "task-definitions/offline/", "copy"),
     ("infra/ecs/offline/validate-migrator-task-definition.ps1", "task-definitions/offline/", "copy"),
     ("ops/migrator/README.md", "migrator/README.md", "document"),
@@ -66,8 +71,11 @@ REWRITES = (
     ("ops/migrator/README.md", "migrator/README.md"),
 )
 LEFTOVER = re.compile(r"(?<![\w/.-])(?:infra|ops|scripts|src|docs|tools|sql|\.kiro|\.github)/[\w.-]")
-# 企業へ渡す app の task definition の雛形に残す注記（検査の script が読む物だけ。開発の中の記録は渡さない）
-KEPT_NOTES = ("albTargetGroupHealthCheck", "ecsContainerHealthCheck")
+# 企業へ渡す app の task definition の雛形に残す注記と、その中の項目（照合の script が読む物と、ALB・ECS に写す値だけ。
+# 開発の中の記録・作業の番号は渡さない）
+KEPT_NOTES = {"albTargetGroupHealthCheck": ("path", "matcher"), "ecsContainerHealthCheck": ("path",)}
+# DB の表の版の唯一の定義（試験と配備の手順がこれを使う）。JAR の中の最後の版と違えば、一覧に書かずに止める
+LATEST_MIGRATION = "src/test/java/com/ses/migration/LatestMigrationVersion.java"
 
 
 class AssembleError(Exception):
@@ -125,9 +133,21 @@ def changelog_section(version):
     return any(re.match(r"\A## %s(?:（[^）]*）)?\Z" % re.escape(version), line) for line in lines)
 
 
+def expected_schema():
+    """LatestMigrationVersion.LATEST（DB の表の最新の版の唯一の定義）。"""
+    path = os.path.join(ROOT, *LATEST_MIGRATION.split("/"))
+    if not os.path.isfile(path):
+        raise AssembleError("DB の表の版の定義が無い: " + LATEST_MIGRATION)
+    found = re.findall(r"^\s*static final String LATEST = \"([0-9]+(?:\.[0-9]+)*)\";\s*$", read_text(path), re.MULTILINE)
+    if len(found) != 1:
+        raise AssembleError("DB の表の版の定義（LATEST）を 1 つに読めない: " + LATEST_MIGRATION)
+    return found[0]
+
+
 def preflight(version, trial, without_cloudformation):
     if not VERSION.match(version):
         raise AssembleError("版が v<年>.<月>.<連番> の形でない: " + version)
+    expected_schema()
     present = os.path.isdir(os.path.join(ROOT, *CLOUDFORMATION.split("/")))
     if without_cloudformation and not trial:
         raise AssembleError("--without-cloudformation は試しだけで使える")
@@ -208,14 +228,15 @@ def check_sbom(directory, version, commit, jar_sha256, layouts):
             raise AssembleError("SBOM が別の JAR か image の物: " + name)
 
 
-def app_template(text):
+def app_template(text, name):
     template = json.loads(text)
     notes = template.get("_offlineAcceptanceNotes", {})
-    missing = [key for key in KEPT_NOTES if key not in notes]
+    missing = ["%s.%s" % (key, item) for key, items in KEPT_NOTES.items() for item in items
+               if not isinstance(notes.get(key), dict) or not isinstance(notes[key].get(item), str)]
     if missing:
-        raise AssembleError("app の雛形の注記が無い: " + "、".join(missing))
-    template["_offlineAcceptanceNotes"] = {key: notes[key] for key in KEPT_NOTES}
-    return rewritten(json.dumps(template, ensure_ascii=False, indent=2) + "\n", "task-definition.prod.json")
+        raise AssembleError("app の雛形の注記が無い（%s）: %s" % (name, "、".join(missing)))
+    template["_offlineAcceptanceNotes"] = {key: {item: notes[key][item] for item in items} for key, items in KEPT_NOTES.items()}
+    return rewritten(json.dumps(template, ensure_ascii=False, indent=2) + "\n", name)
 
 
 def copy_contents(stage, without_cloudformation):
@@ -230,7 +251,7 @@ def copy_contents(stage, without_cloudformation):
             if kind == "document":
                 write_text(destination, rewritten(read_text(path), source))
             elif kind == "app-template":
-                write_text(destination, app_template(read_text(path)))
+                write_text(destination, app_template(read_text(path), source.rpartition("/")[2]))
             else:
                 os.makedirs(os.path.dirname(destination), exist_ok=True)
                 with open(path, "rb") as stream:
@@ -262,7 +283,7 @@ CONTENT_GUIDE = (
     ("images/", "image 3 つ（OCI の形式の file）と、その一覧"),
     ("cloudformation/", "AWS に作る物の template と、その手順書"),
     ("migrator/", "DB の作成・更新の手順書"),
-    ("task-definitions/", "ECS の task definition の雛形と、値の誤りを確かめる道具"),
+    ("task-definitions/", "ECS の task definition の雛形（app はログインの方式ごとに 2 つ、移行用の task は 3 つ）と、値の誤りを確かめる道具"),
     ("sbom/", "使っている software の一覧（CycloneDX の形式）"),
     ("THIRD-PARTY-NOTICES.txt", "第三者の software の license の一覧"),
 )
@@ -316,6 +337,8 @@ def assemble(arguments):
     if arguments.placeholder and not arguments.trial:
         raise AssembleError("--placeholder は試しだけで使える")
     jar = jar_facts(arguments.jar, arguments.version, arguments.commit)
+    if jar["schema"] != expected_schema():
+        raise AssembleError("JAR の DB の変更の最後の版 V%s が、LatestMigrationVersion.LATEST（V%s）と違う" % (jar["schema"], expected_schema()))
     layouts = images(arguments.images, arguments.version, arguments.commit, set(arguments.placeholder))
     check_sbom(arguments.sbom, arguments.version, arguments.commit, jar["sha256"], layouts)
     package = package_name(arguments.version, arguments.commit, arguments.trial)

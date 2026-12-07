@@ -24,6 +24,7 @@ import release_fixture
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 VERSION, COMMIT, STAMP = "v2026.12.1", "0123456789ab", "2026-12-01T00:00:00Z"
+LATEST_SOURCE = "package com.ses.migration;\n\nfinal class LatestMigrationVersion {\n\n    static final String LATEST = \"%s\";\n}\n"
 cases, mismatched = 0, 0
 
 
@@ -68,19 +69,19 @@ class World:
         call(release_fixture.main, ["jar", "--version", VERSION, "--commit", COMMIT, "--out", self.jar, "--groups", self.groups])
         for name, padding in (("app", 0), ("migrator", 64), ("clamav", 0)):
             self.layout(self.images, name, padding=padding)
+        # 納品物に入る repo の file は本物を写す（手順書の path の直し・内部の文字列の検査を、本物の文で確かめる）
         for pattern, _, _ in assemble_delivery.CONTENTS:
             for source in assemble_delivery.sources(pattern):
                 self.copy(source)
         self.copy(assemble_delivery.TEMPLATE)
-        # template が repo に入る前でも、入った後と同じ形を試す
-        self.write("infra/aws/README.md", "# AWS に置く\n\n`infra/aws/cloudformation/` と `ops/migrator/README.md` を読みます。連絡先の例 ops@example.com。\n")
-        for name in inspect_delivery.REQUIRED_CLOUDFORMATION[1:]:
-            self.write("infra/aws/" + name, "{}\n")
+        # DB の表の版の定義は、小さい JAR の最後の版（V206）に合わせる
+        self.write(assemble_delivery.LATEST_MIGRATION, LATEST_SOURCE % "206")
 
-    def layout(self, directory, name, version=VERSION, commit=COMMIT, padding=0, placeholder=False, jar=None):
+    def layout(self, directory, name, version=VERSION, commit=COMMIT, padding=0, placeholder=False, jar=None, without_truststore=False):
         target = os.path.join(directory, name)
         code, output = call(release_fixture.main, ["layout", "--name", name, "--version", version, "--commit", commit, "--out", target,
-                                                   "--jar", jar or self.jar, "--padding", padding] + (["--placeholder"] if placeholder else []))
+                                                   "--jar", jar or self.jar, "--padding", padding] + (["--placeholder"] if placeholder else [])
+                            + (["--without-truststore"] if without_truststore else []))
         if code != 0:
             raise RuntimeError(output)
         return target
@@ -148,7 +149,18 @@ def sbom_cases(world):
     report("同梱の frontend・font・data が全てある", sorted(assets) == sorted(item["name"] for item in table["components"]) and "jquery" in assets
            and "IPAexGothic" in assets, sorted(assets))
     packages = {item["name"]: item for item in image["components"]}
-    report("image の OS の package（削除済みを除く）", sorted(packages) == ["gcc-12-base", "libc6", "libgcc-s1", "openjdk-jre", "ses-manager-pro", "ubuntu"], sorted(packages))
+    report("image の OS の package（削除済みを除く）", sorted(packages) == ["amazon-rds-ca-global-bundle", "gcc-12-base", "libc6", "libgcc-s1", "openjdk-jre",
+                                                                     "ses-manager-pro", "ubuntu"], sorted(packages))
+    bundle = open(os.path.join(ROOT, "infra", "rds-ca", "global-bundle.pem"), "rb").read()
+    authority = packages["amazon-rds-ca-global-bundle"]
+    properties = {item["name"]: item["value"] for item in authority["properties"]}
+    report("RDS の証明書の束（同梱の公開の CA）", authority["type"] == "data" and ids(authority) == ["NOASSERTION"]
+           and authority["hashes"] == [{"alg": "SHA-256", "content": generate_sbom.sha256(bundle)}]
+           and re.match(r"\d{4}-\d{2}-\d{2}\Z", authority["version"]) is not None
+           and properties["ses:certificates"] == str(bundle.count(b"-----BEGIN CERTIFICATE-----"))
+           and properties["ses:truststore-sha256"] == generate_sbom.sha256(b"fixture truststore\n")
+           and authority["externalReferences"][0]["url"].startswith("https://"), authority)
+    report("移行用の image にも RDS の証明書の束", "amazon-rds-ca-global-bundle" in {item["name"] for item in read("image-migrator.cdx.json")["components"]})
     report("package の purl と license（symbolic link の先も読む）", packages["libc6"]["purl"] == "pkg:deb/ubuntu/libc6@2.35-0ubuntu3?arch=amd64&distro=ubuntu-22.04"
            and ids(packages["libc6"]) == ["LGPL-2.1+", "BSD-3-clause"] and ids(packages["libgcc-s1"]) == ["GPL-3+"], packages)
     report("JRE", ids(packages["openjdk-jre"]) == ["GPL-2.0-only WITH Classpath-exception-2.0"] and packages["openjdk-jre"]["version"] == "21.0.5", packages["openjdk-jre"])
@@ -160,7 +172,7 @@ def sbom_cases(world):
     report("license の一覧に全文・不足・NOTICE がある", "Permission is hereby granted, free of charge" in text and "Sample notice" in text
            and "- IPAexGothic 004.01 : IPA" in text.split("3. license の全文をこの一式に含めていない物")[1], text[-2000:])
     gaps = json.load(open(os.path.join(world.sbom, "license-gaps.json"), encoding="utf-8"))
-    report("不足の一覧", {"silent-library", "inner-library"} <= {item["name"].split(":")[-1] for item in gaps["unknownLicense"]}
+    report("不足の一覧", {"silent-library", "inner-library", "amazon-rds-ca-global-bundle"} <= {item["name"].split(":")[-1] for item in gaps["unknownLicense"]}
            and "IPAexGothic" in [item["name"] for item in gaps["missingText"]]
            and "org.example.text:text-library" not in [item["name"] for item in gaps["missingText"]], gaps)
     again = os.path.join(world.base, "sbom-again")
@@ -201,6 +213,12 @@ def sbom_cases(world):
     body = open(path, "rb").read()
     open(path, "wb").write(body[:-1] + bytes([body[-1] ^ 1]))
     expect("層の byte 列が digest と違う", generate_sbom.main, world.sbom_arguments(images=strange), 1, "層の digest が違う")
+    lacking = os.path.join(world.base, "lacking")
+    for name in ("app", "clamav"):
+        shutil.copytree(os.path.join(world.images, name), os.path.join(lacking, name))
+    world.layout(lacking, "migrator", without_truststore=True)
+    expect("RDS の証明書の truststore の無い image", generate_sbom.main, world.sbom_arguments(images=lacking), 1,
+           "image migrator に RDS の証明書の truststore（/app/rds-ca/rds-ca.p12）が無い")
     missing_text = json.load(open(os.path.join(HERE, "bundled-components.json"), encoding="utf-8"))
     missing_text["components"][0]["licenseText"] = "scripts/release/none.txt"
     target = os.path.join(world.base, "bundled.json")
@@ -277,12 +295,25 @@ def assemble_cases(world):
     stage = os.path.join(out, package)
     expect("正式の一式を組み立てる", assemble_delivery.main, world.assemble_arguments(out), 0, package)
     text = open(os.path.join(stage, "cloudformation", "README.md"), encoding="utf-8").read()
-    report("手順書の path を納品物の path に直す", "`cloudformation/` と `migrator/README.md`" in text, text)
+    report("手順書の path を納品物の path に直す", "cloudformation/30-app.yaml" in text and "migrator/README.md" in text and "infra/" not in text, text[:600])
     text = open(os.path.join(stage, "migrator", "README.md"), encoding="utf-8").read()
-    report("移行の手順書の path", "task-definitions/task-definition.migrator.json" in text and "infra/" not in text)
-    template = json.load(open(os.path.join(stage, "task-definitions", "task-definition.prod.json"), encoding="utf-8"))
-    report("app の雛形は、検査が読む注記だけを残す", sorted(template["_offlineAcceptanceNotes"]) == sorted(assemble_delivery.KEPT_NOTES)
-           and template["family"] == json.load(open(os.path.join(ROOT, "infra", "ecs", "task-definition.prod.json"), encoding="utf-8"))["family"])
+    report("移行の手順書の path", all("task-definitions/task-definition.migrator%s.json" % kind in text for kind in ("", "-admin", "-ops"))
+           and "task-definitions/offline/validate-migrator-task-definition.ps1" in text and "infra/" not in text and "ops/" not in text)
+    for name in ("task-definition.prod.json", "task-definition.prod.local-login.json"):
+        template = json.load(open(os.path.join(stage, "task-definitions", name), encoding="utf-8"))
+        source = json.load(open(os.path.join(ROOT, "infra", "ecs", name), encoding="utf-8"))
+        notes = source["_offlineAcceptanceNotes"]
+        report("app の雛形（%s）は、照合が読む注記の値だけを残す" % name, template["_offlineAcceptanceNotes"] == {
+            "albTargetGroupHealthCheck": {"path": notes["albTargetGroupHealthCheck"]["path"], "matcher": notes["albTargetGroupHealthCheck"]["matcher"]},
+            "ecsContainerHealthCheck": {"path": notes["ecsContainerHealthCheck"]["path"]}}
+               and {key: value for key, value in template.items() if key != "_offlineAcceptanceNotes"}
+               == {key: value for key, value in source.items() if key != "_offlineAcceptanceNotes"}, template["_offlineAcceptanceNotes"])
+    present = sorted(os.listdir(os.path.join(stage, "task-definitions")))
+    report("task definition は企業が使う物だけ（雛形 5 つと照合の script）", present == [
+        "offline", "task-definition.migrator-admin.json", "task-definition.migrator-ops.json", "task-definition.migrator.json",
+        "task-definition.prod.json", "task-definition.prod.local-login.json"]
+           and sorted(os.listdir(os.path.join(stage, "task-definitions", "offline"))) == [
+               "declared-env.txt", "validate-migrator-task-definition.ps1", "validate-task-definition.ps1"], present)
     declared = open(os.path.join(stage, "task-definitions", "offline", "declared-env.txt"), encoding="utf-8").read()
     report("設定の名前は JAR から取る", declared == "DB_PASSWORD\nDB_URL\nOIDC_ISSUER_URI\n", declared)
     manifest = json.load(open(os.path.join(stage, "release-manifest.json"), encoding="utf-8"))
@@ -348,8 +379,18 @@ def assemble_cases(world):
     for path in ("infra/aws/README.md", "ops/migrator/README.md", "infra/ecs/task-definition.migrator.json"):
         other_root("手順書に納品物に無い path が残る（%s）" % path, "納品物に無い path が残っている",
                    lambda at, path=path: open(at(path), "a", encoding="utf-8").write("scripts/release/x.sh を見る\n"))
-    other_root("app の雛形の注記が無い", "app の雛形の注記が無い",
+    other_root("app の雛形の注記が無い", "app の雛形の注記が無い（task-definition.prod.json）",
                lambda at: open(at("infra/ecs/task-definition.prod.json"), "w", encoding="utf-8").write('{"_offlineAcceptanceNotes": {}}'))
+    other_root("LOCAL の方式の雛形の注記の値が無い", "app の雛形の注記が無い（task-definition.prod.local-login.json）: ecsContainerHealthCheck.path",
+               lambda at: open(at("infra/ecs/task-definition.prod.local-login.json"), "w", encoding="utf-8").write(
+                   '{"_offlineAcceptanceNotes": {"albTargetGroupHealthCheck": {"path": "/a", "matcher": "200"}, "ecsContainerHealthCheck": {}}}'))
+    other_root("LOCAL の方式の雛形が無い", "納品物に要る file が repo に無い: infra/ecs/task-definition.prod.local-login.json",
+               lambda at: os.remove(at("infra/ecs/task-definition.prod.local-login.json")))
+    other_root("DB の表の版の定義と JAR の最後の版が違う", "JAR の DB の変更の最後の版 V206 が、LatestMigrationVersion.LATEST（V212）と違う",
+               lambda at: open(at(assemble_delivery.LATEST_MIGRATION), "w", encoding="utf-8").write(LATEST_SOURCE % "212"))
+    other_root("DB の表の版の定義を読めない", "DB の表の版の定義（LATEST）を 1 つに読めない",
+               lambda at: open(at(assemble_delivery.LATEST_MIGRATION), "w", encoding="utf-8").write("final class LatestMigrationVersion {}\n"))
+    other_root("DB の表の版の定義が無い", "DB の表の版の定義が無い", lambda at: os.remove(at(assemble_delivery.LATEST_MIGRATION)))
     other_root("README の雛形に知らない差込み", "納品物を組み立てられない", lambda at: open(at(assemble_delivery.TEMPLATE), "a", encoding="utf-8").write("{{UNKNOWN}}"))
     expect("同じ出力先へ 2 回は作らない", assemble_delivery.main, world.assemble_arguments(out), 1, "出力先が既にある")
 
@@ -429,7 +470,8 @@ def inspect_cases(world, package):
         broken("入れてはいけない file（%s）" % name, "使えない名前" if name.startswith(".") or "/." in name else "入れてはいけない file", add=[(name, b"x")])
     for name in ("README.md", "CHANGELOG.md", "push-image.sh", "verify-delivery.sh", "verify-delivery.ps1", "images/clamav.oci.tar", "sbom/application.cdx.json",
                  "THIRD-PARTY-NOTICES.txt", "cloudformation/30-app.yaml", "cloudformation/stack-policy-10-data.json", "migrator/README.md", "SHA256SUMS", "release-manifest.json",
-                 "task-definitions/task-definition.prod.json"):
+                 "task-definitions/task-definition.prod.json", "task-definitions/task-definition.prod.local-login.json", "cloudformation/15-hold-journal.yaml",
+                 "task-definitions/task-definition.migrator-ops.json"):
         broken("必要な file（%s）が無い" % name, "必要な file が無い: " + name, lambda n, b, name=name: None if n == name else b)
     broken("署名が無い", "署名の file", lambda n, b: None if n == "SHA256SUMS.sig" else b)
     broken("署名の大きさが違う", "署名の大きさ", lambda n, b: b"short" if n == "SHA256SUMS.sig" else b)
@@ -496,7 +538,7 @@ def inspect_cases(world, package):
 
         release_fixture.json.dumps = dumps
         try:
-            world.layout(layout_dir, name)
+            world.layout(layout_dir, name, without_truststore=changes.get("without_truststore", False))
         finally:
             release_fixture.DEBIAN = original
             release_fixture.json.dumps = real_dumps
@@ -515,8 +557,14 @@ def inspect_cases(world, package):
         return change
 
     sized = lambda change: change
-    for path in ("app/pom.xml", "app/x.sql", "app/extra.txt", "opt/.kiro/x", "CLAUDE.md", "srv/db/migration-dev/x.sql", "home/.git/config"):
+    for path in ("app/pom.xml", "app/x.sql", "app/extra.txt", "app/rds-ca/global-bundle.pem", "app/rds-ca/other.p12", "opt/.kiro/x", "CLAUDE.md",
+                 "srv/db/migration-dev/x.sql", "home/.git/config"):
         broken("image の層に入れてはいけない file（%s）" % path, "image app に入れてはいけない file", sized(image_with("app", files=[(path, b"x")])))
+    broken("RDS の証明書の truststore の無い image", "image migrator の RDS の証明書の truststore", image_with("migrator", without_truststore=True))
+    broken("app と移行用の image の取違え", "image app の起動の命令が、app の image の物でない", image_with("app", config=release_fixture.ROLES["migrator"]))
+    broken("移行用の image に app の起動の命令", "image migrator の起動の命令が、migrator の image の物でない",
+           image_with("migrator", config=release_fixture.ROLES["app"]))
+    broken("root で動く image", "image clamav の user が違う", image_with("clamav", config={"User": "root"}))
     for title, changes in (("環境変数の秘密", {"config": {"Env": ["DB_PASSWORD=x"]}}), ("label の秘密", {"config": {"Cmd": ["--token=x"]}})):
         broken("image の設定（%s）" % title, "image app の設定に、秘密らしい値がある", image_with("app", **changes))
     broken("image の設定の個人の directory", "入れてはいけない文字列がある: home", image_with("app", config={"Env": ["X=/home/" + "someone/x"]}))

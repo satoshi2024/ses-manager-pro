@@ -10,7 +10,8 @@
 3. 必要な file がある。
 4. 文の中の内部の文字列（.kiro/・個人の directory・mail address・開発の既定値・--forbid の文字列）が、許可表
    （delivery-allowlist.txt の「種類 件数 path」）と一致する。増えても減っても失敗する。
-5. 版・commit・image の digest が、一覧・README の表紙・image の label・image の一覧・SBOM で一致する。
+5. 版・commit・image の digest が、一覧・README の表紙・image の label・image の一覧・SBOM で一致する。image の user と起動の命令が
+   その名前の image の物で（app と移行用の取違えが無い）、app と移行用の image に JAR と RDS の証明書の truststore がある。
 6. SHA256SUMS が全ての file を含み、一致する。署名の file は、正式の納品物にだけある。
 
 Python の標準 library だけを使い、docker・network は使わない。署名が正しいことは verify-delivery.sh が確かめる。
@@ -33,15 +34,25 @@ IMAGES = ("app", "migrator", "clamav")
 REQUIRED = (
     "README.md", "CHANGELOG.md", "release-manifest.json", "SHA256SUMS", "verify-delivery.sh", "verify-delivery.ps1", "push-image.sh",
     "THIRD-PARTY-NOTICES.txt", "images/images.txt", "images/app.oci.tar", "images/migrator.oci.tar", "images/clamav.oci.tar",
-    "migrator/README.md", "task-definitions/task-definition.prod.json", "task-definitions/task-definition.migrator.json",
+    "migrator/README.md", "task-definitions/task-definition.prod.json", "task-definitions/task-definition.prod.local-login.json",
+    "task-definitions/task-definition.migrator.json", "task-definitions/task-definition.migrator-admin.json",
+    "task-definitions/task-definition.migrator-ops.json",
     "task-definitions/offline/validate-task-definition.ps1", "task-definitions/offline/validate-migrator-task-definition.ps1",
     "task-definitions/offline/declared-env.txt", "sbom/application.cdx.json", "sbom/image-app.cdx.json", "sbom/image-migrator.cdx.json",
     "sbom/image-clamav.cdx.json",
 )
 REQUIRED_CLOUDFORMATION = (
-    "cloudformation/README.md", "cloudformation/00-network.yaml", "cloudformation/10-data.yaml", "cloudformation/20-registry.yaml",
-    "cloudformation/30-app.yaml", "cloudformation/stack-policy-10-data.json", "cloudformation/stack-policy-20-registry.json",
+    "cloudformation/README.md", "cloudformation/00-network.yaml", "cloudformation/10-data.yaml", "cloudformation/15-hold-journal.yaml",
+    "cloudformation/20-registry.yaml", "cloudformation/30-app.yaml", "cloudformation/stack-policy-10-data.json",
+    "cloudformation/stack-policy-15-hold-journal.json", "cloudformation/stack-policy-20-registry.json",
 )
+# image ごとの起動の形（Dockerfile の target）。app と移行用の image を取り違えた一式を通さない
+TRUSTSTORE = "app/rds-ca/rds-ca.p12"
+ROLES = {
+    "app": ("ses:ses", lambda entry: "-jar" in entry and "/app/app.jar" in entry and not any(item.startswith("-Dloader.main=") for item in entry)),
+    "migrator": ("ses:ses", lambda entry: "-Dloader.main=com.ses.migrator.MigratorMain" in entry and "/app/app.jar" in entry),
+    "clamav": ("clamav:clamav", lambda entry: entry == ["/usr/local/bin/ses-clamav-entrypoint.sh"]),
+}
 # 納品物のどこにも、image の層の中にも、あってはならない path
 DENIED = re.compile(
     r"(?:^|/)(?:\.kiro|\.git|\.github|\.claude|\.idea|\.vscode|src|tools|node_modules|target|__pycache__)(?:/|$)"
@@ -52,7 +63,8 @@ DENIED = re.compile(
 DENIED_IN_LAYER = re.compile(
     r"(?:^|/)(?:\.kiro|\.git|\.github|\.claude)(?:/|$)|(?:^|/)(?:CLAUDE\.md|AGENTS\.md|\.env)$|(?:^|/)db/migration-dev(?:/|$)"
     r"|^app/(?:.*/)?(?:pom\.xml|[^/]*\.(?:java|sql|yml|py|sh|key|pem))$")
-APP_FILES = re.compile(r"^app/(?!app\.jar$|rds-ca/)")
+# app と移行用の image の /app に置くのは、JAR と RDS の証明書の truststore だけ
+APP_FILES = re.compile(r"^app/(?!app\.jar$|rds-ca/rds-ca\.p12$)")
 MAIL = re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 # 説明の例に使う、誰の物でもない domain（RFC 2606）
 EXAMPLE_MAIL = re.compile(rb"@(?:[A-Za-z0-9-]+\.)*example(?:\.(?:com|net|org|jp|co\.jp))?$", re.IGNORECASE)
@@ -211,6 +223,18 @@ def inspect(arguments):
     return check
 
 
+def role_problems(name, settings):
+    """image の設定（user・起動の命令）が、その名前の image の物でない時の理由（build-oci-images.sh も使う）。"""
+    user, entry_matches = ROLES[name]
+    entry = settings.get("Entrypoint") or []
+    problems = []
+    if settings.get("User") != user:
+        problems.append("image %s の user が違う: %r（期待 %r）" % (name, settings.get("User"), user))
+    if not isinstance(entry, list) or not entry_matches([str(item) for item in entry]):
+        problems.append("image %s の起動の命令が、%s の image の物でない: %r" % (name, name, entry))
+    return problems
+
+
 def inspect_image(check, archive, stem, item, manifest, arguments):
     # zip の中の tar は seek できないので、一度 file に出す（memory に載せない）
     with tempfile.TemporaryFile() as copy:
@@ -235,6 +259,9 @@ def inspect_image(check, archive, stem, item, manifest, arguments):
         check.fail("image %s に入れてはいけない file: %s" % (name, "、".join(denied[:5])))
     if name != "clamav":
         check.expect("image %s の JAR" % name, hashes.get("app/app.jar"), manifest["jar"]["sha256"])
+        check.expect("image %s の RDS の証明書の truststore" % name, TRUSTSTORE in paths, True)
+    for problem in role_problems(name, layout.config.get("config") or {}):
+        check.fail(problem)
     # 設定（環境変数・label・命令）と build の履歴に、秘密・内部の path・指定した文字列が無い。履歴は base の image の物も含むので、
     # 個人の directory と秘密らしい名前は、この製品が決める設定だけを見る
     settings = json.dumps(layout.config.get("config") or {}, ensure_ascii=False).encode("utf-8")

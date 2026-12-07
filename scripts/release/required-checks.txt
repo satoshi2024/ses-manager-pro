@@ -1,5 +1,5 @@
 # 納品物を作る commit で success でなければならない CI の check（check run の名前。require-ci-success.sh が読む）。
-# ReleaseWorkflowTest が、ci.yml の job の名前（matrix を展開した物）に全てあることを確かめる。
+# ci.yml の全ての job の名前（matrix を展開した物）と一致させる。ReleaseWorkflowTest が、過不足の無いことを確かめる。
 fast tests (H2 / unit / MVC)
 MySQL integration / Flyway (shard 1)
 MySQL integration / Flyway (shard 2)
@@ -8,3 +8,5 @@ performance regression
 browser demo (real Chrome, T093)
 backup integration (real MySQL PITR)
 release artifact guard (delivered JAR / image)
+CloudFormation guard (rendered task definitions)
+CloudFormation lint (cfn-lint)

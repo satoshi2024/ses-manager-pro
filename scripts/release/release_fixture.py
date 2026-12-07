@@ -3,7 +3,7 @@
 
     python3 scripts/release/release_fixture.py jar --version <版> --commit <12桁> --out <JAR> --groups <作る groups の file>
     python3 scripts/release/release_fixture.py layout --name app --version <版> --commit <12桁> --out <directory> [--jar <JAR>]
-        [--placeholder] [--padding <byte>]
+        [--placeholder] [--padding <byte>] [--without-truststore]
 
 `--placeholder` は、CI の試し（trial-delivery.sh）で、上流の registry に依る image を取らずに一式の形を確かめるための印を付ける。印の付いた
 image は、試しの時に名前を挙げた場合だけ一式に入る（assemble_delivery.py）。
@@ -113,6 +113,13 @@ DEBIAN = [
     ("opt/java/openjdk/legal/java.base/LICENSE", b'The GNU General Public License (GPL)\nVersion 2, June 1991\n"CLASSPATH" EXCEPTION TO THE GPL\n'),
     ("tmp/removed-later", b"x"),
 ]
+# Dockerfile の target ごとの起動の形（inspect_delivery.py が、app と移行用の image の取違えを見つけるために読む）
+ROLES = {
+    "app": {"User": "ses:ses", "Entrypoint": ["java", "-Dserver.shutdown=graceful", "-jar", "/app/app.jar"]},
+    "migrator": {"User": "ses:ses", "Entrypoint": ["java", "-Dloader.main=com.ses.migrator.MigratorMain", "-cp", "/app/app.jar",
+                                                   "org.springframework.boot.loader.launch.PropertiesLauncher"], "Cmd": ["help"]},
+    "clamav": {"User": "clamav:clamav", "Entrypoint": ["/usr/local/bin/ses-clamav-entrypoint.sh"]},
+}
 ALPINE = [
     ("etc/os-release", b"ID=alpine\nVERSION_ID=3.21.0\n"),
     ("lib/apk/db/installed", b"C:Q1x=\nP:musl\nV:1.2.5-r9\nA:x86_64\nL:MIT\n\nC:Q1y=\nP:busybox\nV:1.37.0-r13\nA:x86_64\nL:GPL-2.0-only\n\n"),
@@ -123,7 +130,11 @@ def make_layout(arguments):
     layers = [layer(ALPINE if arguments.name == "clamav" else DEBIAN)]
     if arguments.name != "clamav":
         with open(arguments.jar, "rb") as stream:
-            layers.append(layer([("tmp/.wh.removed-later", b""), ("app", None), ("app/app.jar", stream.read())]))
+            files = [("tmp/.wh.removed-later", b""), ("app", None), ("app/app.jar", stream.read())]
+        # 本物の image は、Dockerfile の rds-ca の段で作る RDS の証明書の truststore を持つ（--without-truststore は欠けた image の試験）
+        if not arguments.without_truststore:
+            files += [("app/rds-ca", None), ("app/rds-ca/rds-ca.p12", b"fixture truststore\n")]
+        layers.append(layer(files))
     if arguments.padding:
         # 縮まない byte 列（分割の試験に使う）。同じ入力から同じ byte 列になる
         body, block = bytearray(), hashlib.sha256(b"padding").digest()
@@ -145,8 +156,10 @@ def make_layout(arguments):
             stream.write(body)
         return {"digest": "sha256:" + digest, "size": len(body)}
 
+    settings = {"Labels": labels, "Env": ["PATH=/usr/bin"]}
+    settings.update(ROLES[arguments.name])
     config = put(json.dumps({
-        "architecture": "amd64", "os": "linux", "config": {"Labels": labels, "Env": ["PATH=/usr/bin"]},
+        "architecture": "amd64", "os": "linux", "config": settings,
         "rootfs": {"type": "layers", "diff_ids": [diff for _, diff in layers]},
         "history": [{"created_by": "fixture"} for _ in layers],
     }).encode())
@@ -181,6 +194,7 @@ def main(argv):
     image.add_argument("--jar")
     image.add_argument("--placeholder", action="store_true")
     image.add_argument("--padding", type=int, default=0)
+    image.add_argument("--without-truststore", action="store_true")
     image.set_defaults(run=make_layout)
     arguments = parser.parse_args(argv)
     arguments.run(arguments)

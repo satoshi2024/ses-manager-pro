@@ -8,6 +8,8 @@
 # - 出力の形式 oci は、既定の docker driver では containerd の image store の時だけ使える。別の builder（docker-container driver）は、新しい
 #   第三者の image（moby/buildkit）を取るため使わない。image store が違えば、CI の runner（CI=true で sudo が使える）でだけ切り替える。
 # - base は Dockerfile の digest の固定のまま。cache は使わない（--no-cache。OS の package は build の時の物になり、SBOM に記録する）。
+# - app と migrator は、Dockerfile の rds-ca の段（同じ JRE の base）で作る RDS の証明書の truststore を持つ。build の context は repo の
+#   root で、.dockerignore が release の JAR と証明書の束（infra/rds-ca/global-bundle.pem）だけを入れる。
 # - docker の呼出しには全て上限時間を付ける。
 set -euo pipefail
 
@@ -74,12 +76,22 @@ build() {
     --output "type=oci,dest=$out/$name,tar=false" "$@" "$context"
   # 使わない一時の物（layout の外）が残っていれば、次の検査（oci_layout.py）が拒む
   rm -rf "$out/$name/ingest"
-  PYTHONDONTWRITEBYTECODE=1 python3 - "$root/scripts/release" "$out/$name" << 'PYTHON'
+  # 層の digest と、その名前の image の形（user・起動の命令。app と移行用の image は JAR と RDS の証明書の truststore）を確かめる。
+  # truststore の枚数と SHA-256 は、Dockerfile の rds-ca の段が build の中で確かめる（違えば build が失敗する）
+  PYTHONDONTWRITEBYTECODE=1 python3 - "$root/scripts/release" "$out/$name" "$name" << 'PYTHON'
 import sys
 sys.path.insert(0, sys.argv[1])
+import inspect_delivery
 import oci_layout
 layout = oci_layout.OciLayout(sys.argv[2])
 layout.verify_layers()
+name = sys.argv[3]
+problems = inspect_delivery.role_problems(name, layout.config.get("config") or {})
+if name != "clamav":
+    paths = layout.read_files(lambda path: False)[2]
+    problems += ["image %s に /%s が無い" % (name, path) for path in ("app/app.jar", inspect_delivery.TRUSTSTORE) if path not in paths]
+if problems:
+    sys.exit("FAIL " + "; ".join(problems))
 print("OK   %s: %s（%d 層・%d byte）" % (sys.argv[2], layout.digest, len(layout.layers), layout.size))
 PYTHON
 }

@@ -5,10 +5,10 @@
         --image app=<OCI layout> --image migrator=<OCI layout> --image clamav=<OCI layout> --timestamp <ISO 8601 の UTC> --out <出力先>
 
 作る物: <出力先>/sbom/application.cdx.json（JAR の library と同梱の frontend・font）、sbom/image-<名前>.cdx.json（image の OS の package・
-JRE 等）、THIRD-PARTY-NOTICES.txt、license-gaps.json（分からない license と、全文を含めていない物。報告のためで、納品物には入れない）。
+JRE・RDS の認証局の証明書の束 等）、THIRD-PARTY-NOTICES.txt、license-gaps.json（分からない license と、全文を含めていない物。報告のためで、納品物には入れない）。
 
 Python の標準 library だけを使う。network・docker・package の道具は使わない。読むのは、納品する JAR と OCI layout の byte 列と、repo の中の
-2 つの表（bundled-components.json・maven-groups.txt）だけである。image の OS の package は、layout の層の中の package の一覧
+2 つの表（bundled-components.json・maven-groups.txt）と、image に入れる RDS の証明書の束（infra/rds-ca）だけである。image の OS の package は、layout の層の中の package の一覧
 （dpkg の status か apk の installed）を読む。dpkg-query の出力と同じ物で、納品する image そのものから取れる。
 license は、JAR の中の pom.xml、MANIFEST の Bundle-License、LICENSE の file の順に探し、どれも無ければ NOASSERTION と書く（推測で埋めない）。
 """
@@ -32,6 +32,8 @@ NOASSERTION = "NOASSERTION"
 NOT_INCLUDED = "全文を含めていない"
 IMAGES = ("app", "migrator", "clamav")
 JRE_LICENSE = "opt/java/openjdk/legal/java.base/LICENSE"
+# app と移行用の image の truststore の元（AWS が公開している Amazon RDS の認証局の証明書の束。repo に同梱し、SHA-256 を固定している）
+RDS_CA, RDS_CA_README, TRUSTSTORE = "infra/rds-ca/global-bundle.pem", "infra/rds-ca/README.md", "app/rds-ca/rds-ca.p12"
 LIBRARY = re.compile(r"\A(.+?)-(\d[\w.\-]*)\.jar\Z")
 LICENSE_FILE = re.compile(r"\A(?:META-INF/)?(?:licen[sc]es?/[^/]+|(?:licen[sc]es?|notices?|copying)(?:[-._][^/]*)?)\Z", re.IGNORECASE)
 
@@ -437,9 +439,38 @@ def wanted_in_image(path):
             or (path.startswith("usr/share/doc/") and path.endswith("/copyright")))
 
 
-def image_sbom(name, layout, version, commit, timestamp, jar_digest, collected):
+def rds_ca_bundle():
+    """app と移行用の image の truststore の元の束。README の表の SHA-256 と一致しなければ失敗する（取得日・取得元も表から読む）。"""
+    with open(os.path.join(ROOT, *RDS_CA.split("/")), "rb") as stream:
+        data = stream.read()
+    with open(os.path.join(ROOT, *RDS_CA_README.split("/")), "rb") as stream:
+        readme = decode(stream.read())
+    recorded = re.search(r"^\| SHA-256 \| `([0-9a-f]{64})` \|$", readme, re.MULTILINE)
+    fetched = re.search(r"^\| 取得日 \| ([0-9]{4}-[0-9]{2}-[0-9]{2}) \|$", readme, re.MULTILINE)
+    source = re.search(r"^\| 取得元 \| `(https://[^`]+)` \|$", readme, re.MULTILINE)
+    if not (recorded and fetched and source):
+        raise SbomError("RDS の証明書の束の README に、SHA-256・取得日・取得元の行が無い")
+    if recorded.group(1) != sha256(data):
+        raise SbomError("RDS の証明書の束の SHA-256 が README と違う")
+    return {"sha256": recorded.group(1), "fetched": fetched.group(1), "source": source.group(1),
+            "certificates": data.count(b"-----BEGIN CERTIFICATE-----")}
+
+
+def rds_ca_component(name, bundle, truststore, collected):
+    collected.row("image の証明書の束（%s）" % name, "amazon-rds-ca-global-bundle", bundle["fetched"], [NOASSERTION],
+                  "AWS が公開している Amazon RDS の認証局の証明書 %d 枚" % bundle["certificates"])
+    return {
+        "type": "data", "bom-ref": "rds-ca:" + name, "name": "amazon-rds-ca-global-bundle", "version": bundle["fetched"],
+        "supplier": {"name": "Amazon Web Services"}, "hashes": [{"alg": "SHA-256", "content": bundle["sha256"]}],
+        "licenses": license_entries([NOASSERTION]), "externalReferences": [{"type": "distribution", "url": bundle["source"]}],
+        "properties": property_list(certificates=bundle["certificates"], truststore="/" + TRUSTSTORE, truststore_sha256=truststore),
+    }
+
+
+def image_sbom(name, layout, version, commit, timestamp, jar_digest, collected, bundle):
     layout.verify_layers()
-    contents, hashes, _, links = layout.read_files(wanted_in_image, lambda path: path.startswith("app/") and path.endswith(".jar"))
+    contents, hashes, _, links = layout.read_files(
+        wanted_in_image, lambda path: (path.startswith("app/") and path.endswith(".jar")) or path == TRUSTSTORE)
     placeholder = layout.labels.get("ses.placeholder") == "true"
     release = key_values(contents.get("etc/os-release") or contents.get("usr/lib/os-release") or b"")
     packages = list(deb_packages(contents, links, release)) + list(apk_packages(contents, release))
@@ -477,10 +508,13 @@ def image_sbom(name, layout, version, commit, timestamp, jar_digest, collected):
         collected.row("image の application（clamav）", "clamav-signatures", NOASSERTION, [NOASSERTION], "/var/lib/clamav")
         components.append({"type": "application", "bom-ref": "clamav", "name": "clamav", "version": clamav_version, "licenses": license_entries([NOASSERTION])})
         components.append({"type": "data", "bom-ref": "clamav-signatures", "name": "clamav-signatures", "version": NOASSERTION, "licenses": license_entries([NOASSERTION])})
-    jars = {path: digest for path, digest in hashes.items()}
+    jars = {path: digest for path, digest in hashes.items() if path.endswith(".jar")}
     if name in ("app", "migrator"):
         if jars != {"app/app.jar": jar_digest}:
             raise SbomError("image %s の JAR が、検査した release の JAR と違う: %s" % (name, sorted(jars)))
+        if TRUSTSTORE not in hashes:
+            raise SbomError("image %s に RDS の証明書の truststore（/%s）が無い" % (name, TRUSTSTORE))
+        components.append(rds_ca_component(name, bundle, hashes[TRUSTSTORE], collected))
         components.append({
             "type": "application", "bom-ref": "application", "name": "ses-manager-pro", "version": version,
             "hashes": [{"alg": "SHA-256", "content": jar_digest}], "properties": property_list(file="app/app.jar", sbom="application.cdx.json"),
@@ -621,7 +655,8 @@ def generate(arguments):
         "type": "application", "bom-ref": "application", "group": "com.ses", "name": "ses-manager-pro", "version": arguments.version,
         "hashes": [{"alg": "SHA-256", "content": jar_digest}], "properties": property_list(commit=arguments.commit),
     }, components)
-    images = {name: image_sbom(name, layouts[name], arguments.version, arguments.commit, arguments.timestamp, jar_digest, collected)
+    bundle = rds_ca_bundle()
+    images = {name: image_sbom(name, layouts[name], arguments.version, arguments.commit, arguments.timestamp, jar_digest, collected, bundle)
               for name in IMAGES}
     gap = gaps(collected)
     os.makedirs(os.path.join(arguments.out, "sbom"), exist_ok=True)
