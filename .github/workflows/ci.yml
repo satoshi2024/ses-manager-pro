@@ -344,7 +344,9 @@ jobs:
   # （validate-task-definition.ps1・validate-migrator-task-definition.ps1）に通す。template の試験と展開は fast-test が行い、展開した
   # JSON を artifact で受け取る（compile し直さない）。照合 script は、期限の日時を読むため Windows PowerShell 5.1 か PowerShell 7.5 以上を
   # 要する。runner の pwsh の版に依らないよう、Windows の runner の Windows PowerShell 5.1 で動かす。AWS・Docker は使わない。
-  # JSON の期限は展開から 20 時間。それより後にこの job だけをやり直すと期限切れで失敗する（fast-test からやり直す）。
+  # 既定の組（cfn-rendered）の JSON の期限は展開から 20 時間。それより後にやり直す時は、fast-test を含めて workflow の全体をやり直す
+  # （`gh run rerun --failed`・画面の "Re-run failed jobs" は前の attempt の artifact を使うので、期限切れのまま失敗する）。
+  # 緊急の入口の組（cfn-rendered-login）の期限は、照合の直前にこの job が書き換えるので、この job だけをやり直しても通る（下の step）。
   # fast-test が失敗すると、この job は skipped になる（失敗にはならない）。必須の check にする時は、fast-test も必須にする。
   cloudformation-guard:
     name: CloudFormation guard (rendered task definitions)
@@ -375,8 +377,27 @@ jobs:
           ./scripts/release/validate-rendered-task-definitions.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      # LOCAL の方式と緊急の入口を開く組。緊急の入口の期限は展開から 3 時間 50 分（app が許す 4 時間の中）なので、それより後に
-      # この job だけをやり直すと期限切れで失敗する（fast-test からやり直す）
+      # 緊急の入口の期限は、展開の時刻から 230 分後（app が許す 4 時間の中）で書き出される。この job だけをやり直すと
+      # （`gh run rerun --failed`・"Re-run failed jobs"）前の attempt の artifact を使うので、照合の直前に、緊急の入口の 2 つの JSON の
+      # EMERGENCY_ACCESS_EXPIRES_AT の値だけを「今から 230 分後（+09:00）」に書き換える。CloudFormation が parameter の値をそのまま渡すことは
+      # fast-test（CloudFormationTaskDefinitionTest）が確かめるので、照合の意味は変わらない。他の値には触れない（CloudFormationLintWorkflowTest が
+      # この step を動かして確かめる）。照合 script には、期限の検査を迂回する引数を足さない
+      - name: Reset the expiry of the emergency access (login modes)
+        shell: powershell
+        run: |
+          $expires = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9)).AddMinutes(230).ToString("yyyy-MM-dd'T'HH:mm:ss'+09:00'", [Globalization.CultureInfo]::InvariantCulture)
+          $pattern = '("name"\s*:\s*"EMERGENCY_ACCESS_EXPIRES_AT"\s*,\s*"value"\s*:\s*")[^"]*(")'
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          foreach ($name in @('app-steady-emergency.json', 'app-steady-local-emergency.json')) {
+            $path = (Resolve-Path (Join-Path 'target/cloudformation-rendered-login' $name)).Path
+            $text = [System.IO.File]::ReadAllText($path, $utf8)
+            $found = [regex]::Matches($text, $pattern).Count
+            if ($found -ne 1) { Write-Output "FAIL $name has EMERGENCY_ACCESS_EXPIRES_AT $found times (expected once)"; exit 1 }
+            [System.IO.File]::WriteAllText($path, [regex]::Replace($text, $pattern, '${1}' + $expires + '${2}'), $utf8)
+            Write-Output "PASS $name EMERGENCY_ACCESS_EXPIRES_AT"
+          }
+
+      # LOCAL の方式と緊急の入口を開く組
       - name: Validate the rendered task definitions (login modes)
         shell: powershell
         run: |
