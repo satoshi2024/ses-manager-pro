@@ -340,6 +340,20 @@ jobs:
           ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template -Purpose Ops
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      # ENT-AWS-P8: 企業へ渡す一式の試し（署名なし）。CHANGELOG.md の一番上の版で JAR を作り直し、本物でない印の image と合わせて、
+      # SBOM・一覧・zip を作って検査し、展開した一式を企業と同じ手順で確かめる。本物の image の build と署名は release.yml だけが行う。
+      # 道具の自己試験は fast-test（DeliveryToolScriptTest）が動かす
+      - name: Assemble and inspect an unsigned trial delivery
+        run: |
+          version=$(sed -n 's/^## \(v[0-9][0-9.]*\).*/\1/p' CHANGELOG.md | head -n 1)
+          if [ -z "$version" ]; then
+            echo "Error: CHANGELOG.md に版の節が無い"
+            exit 1
+          fi
+          mvn -B -q clean package -Prelease -DskipTests -Drevision="$version" -Drelease.commit="${GITHUB_SHA::12}"
+          timeout 900 bash scripts/release/trial-delivery.sh "target/ses-manager-pro-$version-release.jar" "$version" "${GITHUB_SHA::12}" \
+            "$RUNNER_TEMP/trial-delivery" --forbid "$GITHUB_REPOSITORY_OWNER"
+
   # ENT-AWS-P5: 企業へ納品する CloudFormation（infra/aws/cloudformation）を展開した task definition を、既存の照合 script
   # （validate-task-definition.ps1・validate-migrator-task-definition.ps1）に通す。template の試験と展開は fast-test が行い、展開した
   # JSON を artifact で受け取る（compile し直さない）。照合 script は、期限の日時を読むため Windows PowerShell 5.1 か PowerShell 7.5 以上を

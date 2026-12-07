@@ -584,10 +584,21 @@ Ok 'SPRING_PROFILES_ACTIVE=prod alone; value-checked settings in environment; no
 # not among them: opening NF05 sets approval lists and the provider mode that have no short name (DG-05 draft
 # section 4), and its two switches are caught above in any spelling.
 $declared = New-Object System.Collections.Generic.HashSet[string]
-foreach ($yml in @('application.yml', 'application-prod.yml')) {
-  $ymlPath = Join-Path $RepoRoot "src\main\resources\$yml"
-  if (-not (Test-Path $ymlPath)) { Fail "cannot read $yml to learn the declared environment variable names" }
-  foreach ($m in [regex]::Matches((Get-Content $ymlPath -Raw), '\$\{([A-Z][A-Z0-9_]*)')) { $null = $declared.Add($m.Groups[1].Value) }
+# The delivered package has no source code: the release job writes the same names next to this script (declared-env.txt, taken from
+# the application*.yml inside the release JAR). The repository never holds that file, so here the names always come from the yml.
+$declaredList = Join-Path $PSScriptRoot 'declared-env.txt'
+if (Test-Path -LiteralPath $declaredList -PathType Leaf) {
+  foreach ($name in [System.IO.File]::ReadAllLines($declaredList)) {
+    if ($name -cnotmatch '\A[A-Z][A-Z0-9_]*\z') { Fail "declared-env.txt has a line that is not a setting name: $name" }
+    $null = $declared.Add($name)
+  }
+  if ($declared.Count -lt 1) { Fail 'declared-env.txt is empty' }
+} else {
+  foreach ($yml in @('application.yml', 'application-prod.yml')) {
+    $ymlPath = Join-Path $RepoRoot "src\main\resources\$yml"
+    if (-not (Test-Path $ymlPath)) { Fail "cannot read $yml to learn the declared environment variable names" }
+    foreach ($m in [regex]::Matches((Get-Content $ymlPath -Raw), '\$\{([A-Z][A-Z0-9_]*)')) { $null = $declared.Add($m.Groups[1].Value) }
+  }
 }
 $null = $declared.Add('APP_SCHEDULING_ENABLED')
 # APPBACKUPQUIESCE: APP_BACKUP_QUIESCE_* / APP_BACKUPQUIESCE_* would bypass the BACKUP_QUIESCE_* checks below.
@@ -780,7 +791,7 @@ if ($envNames -ccontains 'OIDC_ACCEPTED_MFA_AMR' -and -not (Test-ClaimValueGiven
 }
 Ok 'accepted MFA claim values: defaults, or at least one value given and none that does not mean multi-factor authentication'
 
-# Backup write quiesce (deploy-runbook 1.0 rows 31-41; .kiro/specs/backup-write-quiesce design 12.1-12.3). The app checks the
+# Backup write quiesce (deploy-runbook 1.0 rows 31-41). The app checks the
 # same ranges when it binds them and refuses BACKUP_QUIESCE_ENABLED=false without a change ticket (U-7); checked here so that
 # the definition fails before it is registered. Durations must be written as <number><unit> (ms, s, m, h, d): Spring would
 # also take ISO-8601 and a bare number (milliseconds), which this validator refuses rather than guess.

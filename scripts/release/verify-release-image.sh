@@ -8,6 +8,9 @@
 # 0755 になる（AWS の文書 bind-mounts）。Docker の空の named volume は同じ規則で image の中身と owner を写すため、これで確かめる。
 # 実 Fargate の証拠ではない。対照として、写さない volume（root 所有・0755）では書けないこと（= VOLUME が無い時の Fargate）も確かめる。
 # docker の呼出しには全て上限時間を付ける（止まった container で job の上限まで待たない）。
+# 環境変数 SES_VERIFY_PREBUILT_IMAGE に image の名前があれば build せず、その image（verify-oci-images.sh が納品する OCI layout から
+# 読み込んだ物）を確かめる（ENT-AWS-P8c）。
+# どちらでも、全ての検査を network 無しで行う。
 set -euo pipefail
 
 jar_file="${1:?使い方: verify-release-image.sh <target の release の JAR>}"
@@ -47,7 +50,14 @@ dk() {
   timeout -k 5 120 docker "$@"
 }
 
-timeout 900 docker build --build-arg "APP_JAR=$jar_name" -t "$image" "$root"
+prebuilt="${SES_VERIFY_PREBUILT_IMAGE:-}"
+if [ -n "$prebuilt" ]; then
+  image="$prebuilt"
+  dk image inspect "$image" > /dev/null || fail "確かめる image が無い: $image"
+  echo "build せず、納品する image を確かめる: $image"
+else
+  timeout 900 docker build --build-arg "APP_JAR=$jar_name" -t "$image" "$root"
+fi
 
 # 1. image の設定: 非 root、書込み先は /tmp だけ、入っている app の file は JAR だけ
 expect 'image の USER' "$(dk image inspect --format '{{.Config.User}}' "$image")" 'ses:ses'
