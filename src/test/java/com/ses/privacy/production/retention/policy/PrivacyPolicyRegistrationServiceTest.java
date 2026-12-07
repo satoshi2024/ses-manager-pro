@@ -284,6 +284,28 @@ class PrivacyPolicyRegistrationServiceTest {
         assertThat(auditUris).anyMatch(uri -> uri.contains("reason=SOD_VIOLATION"));
     }
 
+    /** ENT-AUTH-F1 裁定9: 冷却の間の登録者は登録できず、有効にする人か登録者が冷却の間なら有効にしない（何も書かない）。 */
+    @Test
+    void 冷却の間の管理者は登録できず有効化は有効にする人と登録者の両方を見る() {
+        com.ses.service.security.SensitiveActorPolicy cooling = mock(com.ses.service.security.SensitiveActorPolicy.class);
+        doThrow(com.ses.common.exception.BusinessException.of(403, "error.sensitiveActor.cooling")).when(cooling)
+                .requireSettled(any(), any(Long[].class));
+        service.setSensitiveActorPolicy(cooling);
+        assertBusiness(() -> service.register(signer.sign(POLICY_ID, "r1").request()), 403, "error.sensitiveActor.cooling");
+        assertThat(policyMapper.selectCount(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<RetentionPolicy>()
+                .eq(RetentionPolicy::getTenantId, tenant))).isZero();
+
+        org.mockito.Mockito.reset(cooling);
+        PrivacyPolicyRegistrationResult registered = service.register(signer.sign(POLICY_ID, "r1").request());
+        as(ACTIVATOR);
+        doThrow(com.ses.common.exception.BusinessException.of(403, "error.sensitiveActor.cooling")).when(cooling)
+                .requireSettled(any(), any(Long[].class));
+        assertBusiness(() -> service.activate(registered.id(), new PrivacyPolicyActivationRequest(null)), 403,
+                "error.sensitiveActor.cooling");
+        org.mockito.Mockito.verify(cooling).requireSettled(ACTIVATOR, REGISTRANT);
+        assertThat(policyMapper.selectById(registered.id()).getStatus()).isEqualTo("CANDIDATE");
+    }
+
     // --- 二重 current の CAS ---
 
     @Test

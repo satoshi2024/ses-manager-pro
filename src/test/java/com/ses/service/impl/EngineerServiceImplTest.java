@@ -188,7 +188,7 @@ class EngineerServiceImplTest {
         com.ses.service.security.AdministratorContinuityGuard.Snapshot snapshot =
                 new com.ses.service.security.AdministratorContinuityGuard.Snapshot("ENGINEER_DELETE",
                         java.util.List.of(3L), java.util.List.of(), true);
-        doThrow(BusinessException.of(400, "error.user.adminContinuity.oidcAdministrators", 2, 3))
+        doThrow(BusinessException.of(400, "error.user.adminContinuity.dailyAdministrators", 2, 3))
                 .when(guard).verify(snapshot);
         service.setAdministratorContinuityGuard(guard);
         Engineer current = engineerWithLe(1L, 10L, 0);
@@ -204,7 +204,7 @@ class EngineerServiceImplTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.removeById(1L, 0));
 
-        assertEquals("error.user.adminContinuity.oidcAdministrators", ex.getMessageKey());
+        assertEquals("error.user.adminContinuity.dailyAdministrators", ex.getMessageKey());
         InOrder order = inOrder(sysUserMapper, guard, authorizationEpochFence);
         order.verify(sysUserMapper).selectByIdAndTenantForUpdate(3L, "default");
         order.verify(guard).captureLocked("ENGINEER_DELETE", linked);

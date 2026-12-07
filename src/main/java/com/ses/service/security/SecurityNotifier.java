@@ -41,6 +41,8 @@ import java.util.function.Supplier;
  *   <li>通知の失敗は操作の結果を変えない（log だけ）。操作の記録は別に必須監査が残る。</li>
  *   <li>本人宛で、menu に結ばない（通知の一覧は、この種類の本人宛を menu の有無に依らず出す。{@code NotificationMapper}）。</li>
  *   <li>文言に secret・code・利用者名を入れない。</li>
+ *   <li>SMTP を設定した構成では、同じ宛先へ同じ文言のメールも送る（{@link SecurityMailNotifier}。commit の後・別の thread。ENT-AUTH-F1
+ *       裁定10）。</li>
  * </ul>
  */
 @Slf4j
@@ -67,6 +69,14 @@ public class SecurityNotifier {
         this.sysUserMapper = sysUserMapper;
         this.oidcProperties = oidcProperties;
         this.messageSource = messageSource;
+    }
+
+    /** SMTP を設定した構成のメール（ENT-AUTH-F1 裁定10。未配線・SMTP 未設定なら送らない）。 */
+    private SecurityMailNotifier mailNotifier;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setMailNotifier(SecurityMailNotifier mailNotifier) {
+        this.mailNotifier = mailNotifier;
     }
 
     /** 回復コードを使った（本人へ）。 */
@@ -125,6 +135,25 @@ public class SecurityNotifier {
     public void activationCompleted(Long userId, LocalDateTime at) {
         send(() -> List.of(userId), "securityNotice.activationCompleted.title", "securityNotice.activationCompleted.message",
                 new Object[0], "ACTIVATION_COMPLETED:" + at);
+    }
+
+    /** 配備の設定による緊急の入口が開いた（有効な管理者全員へ。ticket ごとに1回）。 */
+    public void emergencyAccessOpened(String ticket, LocalDateTime until) {
+        send(() -> administratorsExcept(null), "securityNotice.emergencyAccessOpened.title",
+                "securityNotice.emergencyAccessOpened.message", new Object[]{until.toString().replace('T', ' ')},
+                "EMERGENCY_ACCESS_OPENED:" + ticket);
+    }
+
+    /** 配備の設定を外した再起動で、緊急の入口を期限の前に閉じた（有効な管理者全員へ。ticket ごとに1回）。 */
+    public void emergencyAccessClosed(String ticket) {
+        send(() -> administratorsExcept(null), "securityNotice.emergencyAccessClosed.title",
+                "securityNotice.emergencyAccessClosed.message", new Object[0], "EMERGENCY_ACCESS_CLOSED:" + ticket);
+    }
+
+    /** 本番の管理者の人数が足りないまま起動した（有効な管理者全員へ。1日1回まで）。 */
+    public void administratorsShort(java.time.LocalDate day) {
+        send(() -> administratorsExcept(null), "securityNotice.administratorsShort.title",
+                "securityNotice.administratorsShort.message", new Object[0], "ADMINISTRATORS_SHORT:" + day);
     }
 
     /** 管理者がログインの停止を解除した（本人へ）。 */
@@ -217,11 +246,45 @@ public class SecurityNotifier {
                 log.warn("[口座の安全] 通知を登録できません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
             }
         }
+        // メールは操作の commit の後に別の thread で送る（取り消された操作を知らせない・送信の失敗で操作を戻さない）
+        Set<Long> mailTargets = new LinkedHashSet<>(targets);
+        mailTargets.removeIf(Objects::isNull);
+        if (mailEnabled() && !mailTargets.isEmpty()) {
+            Runnable mail = () -> mail(mailTargets, titleKey, messageKey, args);
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        dispatch(mail, titleKey);
+                    }
+                });
+            } else {
+                dispatch(mail, titleKey);
+            }
+        }
+    }
+
+    private boolean mailEnabled() {
+        SecurityMailNotifier mailer = mailNotifier;
+        return mailer != null && mailer.enabled();
+    }
+
+    /** 宛先へメールを送る（SMTP を設定した構成だけ。失敗は log だけで、通知と操作の結果を変えない）。 */
+    private void mail(Set<Long> recipients, String titleKey, String messageKey, Object[] args) {
+        SecurityMailNotifier mailer = mailNotifier;
+        if (mailer == null || !mailer.enabled() || recipients.isEmpty()) {
+            return;
+        }
+        try {
+            mailer.deliver(recipients, titleKey, messageKey, args);
+        } catch (RuntimeException e) {
+            log.warn("[口座の安全] メールを送れません: event={} exceptionClass={}", titleKey, e.getClass().getSimpleName());
+        }
     }
 
     private void deliver(Supplier<List<Long>> recipientLookup, String titleKey, String messageKey, Object[] args, String dedupeKey) {
         NotificationService notifications = notificationService.getIfAvailable();
-        if (notifications == null) {
+        if (notifications == null && !mailEnabled()) {
             return;
         }
         Set<Long> recipients = new LinkedHashSet<>();
@@ -234,7 +297,7 @@ public class SecurityNotifier {
         }
         String title = message(titleKey, args);
         String body = message(messageKey, args);
-        for (Long userId : recipients) {
+        for (Long userId : notifications == null ? Set.<Long>of() : recipients) {
             try {
                 // 登録だけを行い、配信は outbox の job（毎分。tenant の文脈を持つ）に任せる。ここで配信すると、commit の後の（文脈の外の）
                 // 配信の失敗を登録の失敗と取り違え、webhook の送信の間この thread が接続を持つ（ENT-AUTH-E4）
@@ -246,6 +309,7 @@ public class SecurityNotifier {
                         e.getClass().getSimpleName());
             }
         }
+        mail(recipients, titleKey, messageKey, args);
     }
 
     private void inNewTransaction(Runnable action) {

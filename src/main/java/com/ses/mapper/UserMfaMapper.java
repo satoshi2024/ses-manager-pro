@@ -14,6 +14,12 @@ public interface UserMfaMapper extends BaseMapper<UserMfa> {
             + "AND encrypted_totp_secret IS NOT NULL AND enabled_at IS NOT NULL AND deleted_flag = 0")
     int countEnrolled(@Param("tenantId") String tenantId, @Param("userId") Long userId);
 
+    /** 設定の tenant の有効な利用者で、指定の role・認証アプリを登録済みの人の username（LOCAL の方式の管理者の数え方）。 */
+    @Select("SELECT u.username FROM sys_user u JOIN t_user_mfa m ON m.user_id = u.id AND m.tenant_id = u.tenant_id "
+            + "WHERE u.tenant_id = #{tenantId} AND u.role = #{role} AND u.status = 1 AND u.deleted_flag = 0 "
+            + "AND m.encrypted_totp_secret IS NOT NULL AND m.enabled_at IS NOT NULL AND m.deleted_flag = 0 ORDER BY u.id")
+    java.util.List<String> selectEnrolledActiveUsernamesByRole(@Param("tenantId") String tenantId, @Param("role") String role);
+
     /** 端末の cookie の版（登録済みの人だけ。無ければ null）。 */
     @Select("SELECT device_generation FROM t_user_mfa WHERE tenant_id = #{tenantId} AND user_id = #{userId} "
             + "AND encrypted_totp_secret IS NOT NULL AND enabled_at IS NOT NULL AND deleted_flag = 0")

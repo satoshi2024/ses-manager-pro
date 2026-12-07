@@ -27,11 +27,14 @@ public record AdministratorConditionCheck(Condition condition, boolean evaluated
 
     /** 起動時検査の条件の種類。並びは拒否の文言を選ぶ優先順でもある。 */
     public enum Condition {
-        /** break-glass username以外でOIDCでログインできる有効な管理者（3名以上）。 */
-        OIDC_ADMINISTRATORS,
-        /** break-glass管理者（ちょうど2件。有効な管理者・MFA登録済み）。 */
+        /**
+         * 日常の管理者（2名以上）。OIDC の方式は APPROVED の外部 ID を持つ有効な管理者、LOCAL の方式は有効でパスワードを持つ管理者。
+         * 緊急の口座と初期管理者 {@code admin} は数えない（ENT-AUTH-F1。旧名 {@code OIDC_ADMINISTRATORS}）。
+         */
+        DAILY_ADMINISTRATORS,
+        /** 緊急の口座（ちょうど1件。admin と別の、有効な管理者・認証アプリ登録済み）。 */
         BREAK_GLASS_ADMINISTRATORS,
-        /** privacy-adminに所属しOIDCでログインできる有効な管理者（2名以上）。 */
+        /** privacy-adminに所属しログインできる有効な管理者（2名以上。LOCAL の方式は認証アプリの登録も要る）。 */
         PRIVACY_ADMINISTRATORS
     }
 

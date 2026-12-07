@@ -91,6 +91,13 @@ public class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(localeChangeInterceptor())
                 .excludePathPatterns("/js/**", "/css/**", "/lib/**", "/img/**", "/api/**");
+        // 管理の変更の直前の確認（prod の LOCAL の方式。ENT-AUTH-F1 裁定7）
+        registry.addInterceptor(new PrivilegedOperationStepUpInterceptor(privilegedSessionPolicy))
+                .addPathPatterns(PrivilegedOperationStepUpInterceptor.PATHS);
     }
+
+    /** 判定の部品（slice の試験では無い）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.ses.service.security.PrivilegedSessionPolicy> privilegedSessionPolicy;
 }
 

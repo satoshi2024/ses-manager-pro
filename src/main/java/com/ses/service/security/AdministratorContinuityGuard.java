@@ -36,8 +36,8 @@ import java.util.stream.Collectors;
 /**
  * 管理者の継続性guard（RB-ADMIN-GUARD、deploy-runbook §5.6）。
  *
- * <p>本番で、管理者の人数・状態に関する起動時検査（OIDCでログインできる管理者（break-glass以外）3名以上、
- * break-glass管理者2名（有効な管理者・MFA登録済み）、privacy-adminに所属しOIDCでログインできる有効な管理者2名以上）を
+ * <p>本番で、管理者の人数・状態に関する起動時検査（日常の管理者2名以上、緊急の口座1件（有効な管理者・
+ * 認証アプリ登録済み）、privacy-adminに所属しログインできる有効な管理者2名以上。ENT-AUTH-F1）を
  * <b>変更の前は満たし、変更の後は満たさなくなる</b>書込みを、transactionごとrollbackして拒否する。人数の不足は従来、
  * 次の再起動で初めて起動時検査が止めて分かり、復旧にDBAかbootstrapの再開（§5.7）が要った。</p>
  *
@@ -96,7 +96,7 @@ public class AdministratorContinuityGuard {
 
     /** 条件ごとの拒否の文言（引数: 変更後の人数、必要な人数）。 */
     static final Map<Condition, String> MESSAGE_KEYS = Map.of(
-            Condition.OIDC_ADMINISTRATORS, "error.user.adminContinuity.oidcAdministrators",
+            Condition.DAILY_ADMINISTRATORS, "error.user.adminContinuity.dailyAdministrators",
             Condition.BREAK_GLASS_ADMINISTRATORS, "error.user.adminContinuity.breakGlassAdministrators",
             Condition.PRIVACY_ADMINISTRATORS, "error.user.adminContinuity.privacyAdministrators");
 

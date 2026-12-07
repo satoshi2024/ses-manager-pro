@@ -281,6 +281,9 @@ app:
     # 含まれるときだけ、プロキシが右端に追記した1要素を採用する。空=転送ヘッダーを一切信頼しない（fail-closed）。
     # 構文不正の要素は起動時に拒否する。本番では未設定・広すぎる範囲も起動時に拒否する（ForwardedHeaderProductionValidator）。
     trusted-proxies: ${TRUSTED_PROXIES:}
+    # ログインの方式（OIDC か LOCAL。prod は必須。dev・test は未設定のままで、下の2つの真偽で決まる。LOCAL にすると全ての local の利用者に
+    # 認証アプリを求める）
+    login-mode: ${LOGIN_MODE:}
     oidc:
       enabled: ${OIDC_ENABLED:false}
       local-login-enabled: ${LOCAL_LOGIN_ENABLED:true}
@@ -315,6 +318,11 @@ app:
         v2: ${MFA_KEYRING_V2:}
         v3: ${MFA_KEYRING_V3:}
       encryption-key: ${MFA_ENCRYPTION_KEY:dev-only-change-this-mfa-key}
+    # 配備の設定による緊急の入口（prod だけ。2つをそろえて設定する。起動から4時間以内の日本時間の日時と、変更の ticket の番号。
+    # 同じ ticket は1回だけ。作業が終わったら外して再起動する。ENT-AUTH-F1）
+    emergency-access:
+      expires-at: ${EMERGENCY_ACCESS_EXPIRES_AT:}
+      ticket: ${EMERGENCY_ACCESS_TICKET:}
     # 口座の安全の記録（知っている送信元・終わった設定コード・口座の安全の出来事）の保存期間（日。90〜3650）
     account-records:
       retention-days: ${ACCOUNT_RECORD_RETENTION_DAYS:400}

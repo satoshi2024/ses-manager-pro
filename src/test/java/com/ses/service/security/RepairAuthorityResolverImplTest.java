@@ -78,7 +78,7 @@ class RepairAuthorityResolverImplTest {
 
         assertThat(authority.actorId()).isEqualTo(1L);
         assertThat(authority.incidentId()).isEqualTo(10L);
-        assertThat(authority.approverId()).isEqualTo(12L);
+        assertThat(authority.approverId()).as("起票者と別の承認者（起票1＋承認1）").isEqualTo(11L);
     }
 
     @Test

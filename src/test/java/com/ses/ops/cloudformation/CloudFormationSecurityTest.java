@@ -963,7 +963,7 @@ class CloudFormationSecurityTest {
         threeSteps(running, "TaskSize", "Large");
         threeSteps(running, "AppImageDigest", CfnFixtures.digest('d'));
         threeSteps(running, "ClamavImageDigest", CfnFixtures.digest('e'));
-        threeSteps(running, "BreakGlassUsernames", "other1,other2");
+        threeSteps(running, "BreakGlassUsernames", "other1");
         threeSteps(running, "OidcAcceptedMfaAmr", "hwk");
         threeSteps(running, "AlbSubnetCidrs", "10.80.0.0/24,10.80.2.0/24");
         // 追加の機能を使い始める・範囲や送信先を変える（10-data の側を先に有効にしておく）
@@ -979,7 +979,7 @@ class CloudFormationSecurityTest {
         Map<String, String> bootstrapping = with(bootstrap(), "DesiredCount", "1");
         threeSteps(bootstrapping, "BootstrapExpiresAt", "2030-01-01T00:00:00+09:00");
         // 初回の準備の終わり（Bootstrap から Steady）も同じ。期限の過ぎた Bootstrap の app は起動を拒むため、戻る先が 1 であってはならない
-        threeSteps(bootstrapping, "Phase", "Steady", "BootstrapExpiresAt", "", "BreakGlassUsernames", "emergency1,emergency2", "ClientCidr", "0.0.0.0/0");
+        threeSteps(bootstrapping, "Phase", "Steady", "BootstrapExpiresAt", "", "BreakGlassUsernames", "emergency1", "ClientCidr", "0.0.0.0/0");
     }
 
     /** task definition と service に触らない変更は、app を止めずに 1 回で行える（変更セットの見方の根拠）。 */

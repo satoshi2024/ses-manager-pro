@@ -28,6 +28,20 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
     List<SysUser> selectActiveByRoleAndTenant(@Param("role") String role,
                                                @Param("tenantId") String tenantId);
 
+    /**
+     * LOCAL の方式の日常の管理者の候補: 設定の tenant の有効な利用者で、指定の role・パスワード（の hash）を持ち、<b>初回の設定を終えた</b>人の
+     * username（ENT-AUTH-F1b P3-1・F1c P2-N1）。作成の時のパスワードは誰も知らない乱数のため、本人が設定するまでは数えない。終えたかは
+     * {@code t_user_mfa} で決める: 今の登録があるか、一度でも登録した記録（{@code enrollment_origin}。登録の時に書き、管理者の解除でも行と
+     * 値（{@code ADMIN_RESET}）が残り、purge されない）がある。使い終えた設定コードの行は保存期間で消えるため使わない（消えた後に解除された
+     * 管理者を0名と数え、起動を止めないため）。今の登録の有無そのものは条件にしない（未登録の人数は帯で知らせる）。
+     */
+    @Select("SELECT u.username FROM sys_user u WHERE u.tenant_id = #{tenantId} AND u.role = #{role} AND u.status = 1 "
+            + "AND u.deleted_flag = 0 AND u.password IS NOT NULL AND u.password <> '' "
+            + "AND EXISTS (SELECT 1 FROM t_user_mfa m WHERE m.tenant_id = u.tenant_id AND m.user_id = u.id AND m.deleted_flag = 0 "
+            + "AND ((m.encrypted_totp_secret IS NOT NULL AND m.enabled_at IS NOT NULL) OR m.enrollment_origin IS NOT NULL)) "
+            + "ORDER BY u.id")
+    List<String> selectLocalDailyAdministratorUsernames(@Param("tenantId") String tenantId, @Param("role") String role);
+
     /** ロール候補を現在tenant内だけで取得する（無効ユーザーも理由判定のため含める）。 */
     @Select("SELECT * FROM sys_user WHERE tenant_id = #{tenantId} AND role = #{role} "
             + "AND deleted_flag = 0 ORDER BY id")

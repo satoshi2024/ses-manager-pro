@@ -37,7 +37,7 @@ class ProductionSecurityConfigurationValidatorTest {
         oidc.setBreakGlassLoginEnabled(true);
         // prodではtenant-idが常に必須（review P2-B）
         oidc.setTenantId("default");
-        oidc.setBreakGlassUsernames(Set.of("admin-a", "admin-b"));
+        oidc.setBreakGlassUsernames(Set.of("admin-b"));
         oidc.setIssuerUri("https://idp.example/tenant/v2.0");
         oidc.setAuthorizationUri("https://idp.example/authorize");
         oidc.setTokenUri("https://idp.example/token");
@@ -70,7 +70,7 @@ class ProductionSecurityConfigurationValidatorTest {
         ProductionSecurityConfigurationValidator validator =
                 new ProductionSecurityConfigurationValidator(oidc, mfa, session, mapper, userMfaMapper, permissionGroupMapper,
                         aiConfig, outboundUrlGuard);
-        // break-glass以外にOIDCでログインできる管理者3名（起票1名・承認2名）と、初回bootstrapの完了marker
+        // 緊急の口座以外にOIDCでログインできる日常の管理者（起票1名・承認1名）と、初回bootstrapの完了marker
         com.ses.entity.IdentityProvider provider = new com.ses.entity.IdentityProvider();
         provider.setId(7L);
         provider.setProviderType("OIDC");
@@ -320,22 +320,22 @@ class ProductionSecurityConfigurationValidatorTest {
         ProductionSecurityConfigurationValidator satisfied = administratorValidator(permissionGroupMapper,
                 java.util.List.of("ops-a", "ops-b", "ops-c"), 1);
         org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(
-                AdministratorConditionCheck.evaluated(AdministratorConditionCheck.Condition.OIDC_ADMINISTRATORS, 3, 3, true),
+                AdministratorConditionCheck.evaluated(AdministratorConditionCheck.Condition.DAILY_ADMINISTRATORS, 3, 2, true),
                 AdministratorConditionCheck.evaluated(
-                        AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS, 2, 2, true)),
+                        AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS, 1, 1, true)),
                 satisfied.checkAdministratorConditions());
         assertDoesNotThrow(satisfied::validate);
 
-        // OIDC管理者が2名（break-glass usernameは数えない）・admin-b のMFAが未登録: 起動時検査と同じく両方を満たさない。
+        // 日常の管理者が1名（緊急の口座 admin-b と admin は数えない）・admin-b のMFAが未登録: 起動時検査と同じく両方を満たさない。
         ProductionSecurityConfigurationValidator broken = administratorValidator(permissionGroupMapper,
-                java.util.List.of("ops-a", "ops-b", "admin-a"), 0);
+                java.util.List.of("ops-a", "admin-b", "admin"), 0);
         java.util.List<AdministratorConditionCheck> checks = broken.checkAdministratorConditions();
         org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(
-                AdministratorConditionCheck.evaluated(AdministratorConditionCheck.Condition.OIDC_ADMINISTRATORS, 2, 3, false),
+                AdministratorConditionCheck.evaluated(AdministratorConditionCheck.Condition.DAILY_ADMINISTRATORS, 1, 2, false),
                 AdministratorConditionCheck.evaluated(
-                        AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS, 1, 2, false)), checks);
+                        AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS, 0, 1, false)), checks);
         IllegalStateException error = assertThrows(IllegalStateException.class, broken::validate);
-        org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains("現在2名"), error.getMessage());
+        org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains("現在1名"), error.getMessage());
         org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains("MFA enrollment完了済み"),
                 error.getMessage());
 
@@ -354,7 +354,7 @@ class ProductionSecurityConfigurationValidatorTest {
         com.ses.mapper.PermissionGroupMapper permissionGroupMapper = mock(com.ses.mapper.PermissionGroupMapper.class);
         when(permissionGroupMapper.selectCount(org.mockito.ArgumentMatchers.any())).thenReturn(1L);
         when(permissionGroupMapper.selectWildcardGroupKeysMissingPrivacyDeny("default")).thenReturn(java.util.List.of());
-        // admin-b の DB の行だけを変える（admin-a は有効な管理者でMFA登録済み）: 条件ごとに validate と同じ理由で満たさない。
+        // 緊急の口座 admin-b の DB の行だけを変える: 条件ごとに validate と同じ理由で満たさない。
         java.util.Map<String, java.util.function.Consumer<SysUser>> adminB = new java.util.LinkedHashMap<>();
         adminB.put("role", user -> user.setRole("営業"));
         adminB.put("status", user -> user.setStatus(0));
@@ -376,21 +376,25 @@ class ProductionSecurityConfigurationValidatorTest {
             });
             org.springframework.test.util.ReflectionTestUtils.setField(validator, "sysUserMapper", users);
 
-            assertBreakGlass(validator, 1, "有効な管理者ユーザーのusername（大文字小文字も一致）でなければなりません: admin-b",
+            assertBreakGlass(validator, 0, "有効な管理者ユーザーのusername（大文字小文字も一致）でなければなりません: admin-b",
                     breaking.getKey());
         }
 
-        // MFA未登録、名がASCIIの英数字と「.」「_」「-」以外を含む、件数が2件でない設定も同じく満たさない。
+        // MFA未登録、名がASCIIの英数字と「.」「_」「-」以外を含む、件数が1件でない、admin を緊急の口座にする設定も同じく満たさない。
         assertBreakGlass(administratorValidator(permissionGroupMapper, java.util.List.of("ops-a", "ops-b", "ops-c"), 0),
-                1, "MFA enrollment完了済みでなければなりません: admin-b", "mfa");
+                0, "MFA enrollment完了済みでなければなりません: admin-b", "mfa");
         ProductionSecurityConfigurationValidator nonAscii = administratorValidator(permissionGroupMapper,
                 java.util.List.of("ops-a", "ops-b", "ops-c"), 1);
-        oidcOf(nonAscii).setBreakGlassUsernames(new java.util.LinkedHashSet<>(java.util.List.of("admin-a", "admin-é")));
-        assertBreakGlass(nonAscii, 1, "ASCIIの英数字", "ascii");
-        ProductionSecurityConfigurationValidator single = administratorValidator(permissionGroupMapper,
+        oidcOf(nonAscii).setBreakGlassUsernames(new java.util.LinkedHashSet<>(java.util.List.of("admin-é")));
+        assertBreakGlass(nonAscii, 0, "ASCIIの英数字", "ascii");
+        ProductionSecurityConfigurationValidator two = administratorValidator(permissionGroupMapper,
                 java.util.List.of("ops-a", "ops-b", "ops-c"), 1);
-        oidcOf(single).setBreakGlassUsernames(java.util.Set.of("admin-a"));
-        assertBreakGlass(single, 0, "ちょうど2件", "count");
+        oidcOf(two).setBreakGlassUsernames(new java.util.LinkedHashSet<>(java.util.List.of("admin-a", "admin-b")));
+        assertBreakGlass(two, 0, "ちょうど1件", "count");
+        ProductionSecurityConfigurationValidator bootstrapAccount = administratorValidator(permissionGroupMapper,
+                java.util.List.of("ops-a", "ops-b", "ops-c"), 1);
+        oidcOf(bootstrapAccount).setBreakGlassUsernames(java.util.Set.of("Admin"));
+        assertBreakGlass(bootstrapAccount, 0, "初期管理者adminと別の口座", "admin");
     }
 
     @Test
@@ -405,7 +409,7 @@ class ProductionSecurityConfigurationValidatorTest {
                 oidcOf(validator).setIssuerUri(" ");
             }
             org.junit.jupiter.api.Assertions.assertEquals(AdministratorConditionCheck.notEvaluated(
-                            AdministratorConditionCheck.Condition.OIDC_ADMINISTRATORS, 3),
+                            AdministratorConditionCheck.Condition.DAILY_ADMINISTRATORS, 2),
                     validator.checkAdministratorConditions().get(0), unset);
         }
 
@@ -415,7 +419,7 @@ class ProductionSecurityConfigurationValidatorTest {
         withoutMapper.setUserExternalIdentityMapper(null);
         AdministratorConditionCheck oidc = withoutMapper.checkAdministratorConditions().get(0);
         org.junit.jupiter.api.Assertions.assertEquals(AdministratorConditionCheck.unverifiable(
-                AdministratorConditionCheck.Condition.OIDC_ADMINISTRATORS, 3), oidc);
+                AdministratorConditionCheck.Condition.DAILY_ADMINISTRATORS, 2), oidc);
         org.junit.jupiter.api.Assertions.assertTrue(oidc.blocksStartup(), "起動時検査と同じく起動を止める側");
         IllegalStateException error = assertThrows(IllegalStateException.class, withoutMapper::validate);
         org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains("管理者の人数を確認できません"),
@@ -426,7 +430,7 @@ class ProductionSecurityConfigurationValidatorTest {
                                          String label) {
         AdministratorConditionCheck breakGlass = validator.checkAdministratorConditions().get(1);
         org.junit.jupiter.api.Assertions.assertEquals(AdministratorConditionCheck.evaluated(
-                AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS, valid, 2, false), breakGlass, label);
+                AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS, valid, 1, false), breakGlass, label);
         IllegalStateException error = assertThrows(IllegalStateException.class, validator::validate, label);
         org.junit.jupiter.api.Assertions.assertTrue(error.getMessage().contains(reason), label + ": " + error.getMessage());
     }
@@ -436,7 +440,7 @@ class ProductionSecurityConfigurationValidatorTest {
                 "oidcProperties");
     }
 
-    /** OIDC管理者の照会結果と admin-b のMFA登録数だけを変えた本番設定（admin-a は常にMFA登録済み）。 */
+    /** OIDC管理者の照会結果と、緊急の口座 admin-b のMFA登録数だけを変えた本番設定。 */
     private static ProductionSecurityConfigurationValidator administratorValidator(
             com.ses.mapper.PermissionGroupMapper permissionGroupMapper, java.util.List<String> oidcAdministrators,
             int adminBEnrolled) {
@@ -468,7 +472,7 @@ class ProductionSecurityConfigurationValidatorTest {
         oidc.setLocalLoginEnabled(false);
         oidc.setBreakGlassLoginEnabled(true);
         oidc.setTenantId("default");
-        oidc.setBreakGlassUsernames(Set.of("admin-a", "admin-b"));
+        oidc.setBreakGlassUsernames(Set.of("admin-b"));
         oidc.setIssuerUri("https://idp.example/tenant/v2.0");
         oidc.setAuthorizationUri("https://idp.example/authorize");
         oidc.setTokenUri("https://idp.example/token");

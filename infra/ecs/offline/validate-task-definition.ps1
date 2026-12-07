@@ -3,7 +3,8 @@
 #
 #   -Mode Template (default): checks infra/ecs/task-definition.prod.json, the repository template whose values
 #     are placeholders (images @sha256:IMAGE_DIGEST / @sha256:CLAMAV_IMAGE_DIGEST, fs-PLACEHOLDER,
-#     fsap-*PLACEHOLDER, *_PLACEHOLDER).
+#     fsap-*PLACEHOLDER, *_PLACEHOLDER). That template is the OIDC login mode; check the LOCAL login mode template with
+#     -TaskDefinitionPath infra/ecs/task-definition.prod.local-login.json. The rules follow LOGIN_MODE in the definition.
 #   -Mode Actual: checks a definition with real values (the JSON you register, or the output of
 #     `aws ecs describe-task-definition`). No placeholder may remain, every image must be pinned by a registry
 #     digest and the EFS IDs must be real.
@@ -544,7 +545,7 @@ $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY
   'LOCAL_LOGIN_ENABLED', 'OIDC_ENABLED', 'BREAK_GLASS_LOGIN_ENABLED', 'OIDC_REQUIRE_MFA_ASSURANCE', 'MFA_ENABLED',
   'MFA_REQUIRED_FOR_BREAK_GLASS', 'ALLOW_UNTRACKED_SESSIONS', 'AI_EXTERNAL_SEND_ENABLED', 'UPLOAD_BASE_PATH', 'SHUTDOWN_TIMEOUT',
   'FEATURE_ENABLEMENT_ALLOWED', 'INTEGRATION_HUB_BOUND_TENANT_ID', 'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR',
-  'PERSISTENT_SESSION_ENABLED', 'MFA_CURRENT_KEY_VERSION')
+  'PERSISTENT_SESSION_ENABLED', 'MFA_CURRENT_KEY_VERSION', 'LOGIN_MODE', 'EMERGENCY_ACCESS_EXPIRES_AT', 'EMERGENCY_ACCESS_TICKET')
 $visibleKeys = @($mustBeVisible | ForEach-Object { NameKey $_ })
 # BACKUP_QUIESCE_* (deploy-runbook 1.0 rows 31-41) are all judged by value.
 $hidden = @($secretNames | Where-Object { $k = NameKey $_; $visibleKeys -contains $k -or $k.StartsWith('BACKUPQUIESCE') })
@@ -639,11 +640,37 @@ if ($Mode -eq 'Template') {
 }
 Ok 'no secrets in environment[] (secret store references only)'
 
-# deploy-runbook.md section 1.0: rows 1-26 are always required; rows 27-30 (freee) only with FREEE_ENABLED=true.
-# Only the presence of each name is checked here; values stay placeholders in the template.
-$requiredStartup = @('DB_URL','DB_USERNAME','DB_PASSWORD','TRUSTED_PROXIES','OIDC_TENANT_ID',
-  'OIDC_ISSUER_URI','OIDC_AUTHORIZATION_URI','OIDC_TOKEN_URI','OIDC_JWK_SET_URI','OIDC_USER_INFO_URI',
-  'OIDC_CLIENT_ID','OIDC_CLIENT_SECRET','MFA_ENCRYPTION_KEY','SESSION_HASH_KEY','BREAK_GLASS_USERNAMES',
+# ENT-AUTH-F1 (deploy-runbook 1.0 row 43): the login mode. LOGIN_MODE is given once in environment as exactly OIDC or LOCAL
+# (case-sensitive, no space; the app compares the raw value). The app derives OIDC_ENABLED and LOCAL_LOGIN_ENABLED from it and
+# refuses to start when either is given in any spelling, so they are refused here too. LOCAL keeps no OIDC setting other
+# than the tenant (and the break-glass names and entry, which are read in both modes).
+$loginModeValues = @($c.environment | Where-Object { [string]$_.name -ceq 'LOGIN_MODE' } | ForEach-Object { [string]$_.value })
+if ($loginModeValues.Count -ne 1 -or ($loginModeValues[0] -cne 'OIDC' -and $loginModeValues[0] -cne 'LOCAL')) {
+  Fail 'LOGIN_MODE must be given once in environment as exactly OIDC or LOCAL (deploy-runbook 1.0 row 43)'
+}
+$loginMode = $loginModeValues[0]
+$derivedLoginKeys = @('OIDCENABLED', 'LOCALLOGINENABLED', 'APPSECURITYOIDCENABLED', 'APPSECURITYOIDCLOCALLOGINENABLED')
+$derivedLogin = @($allNames | Where-Object { $k = NameKey $_; ($derivedLoginKeys -contains $k) -or $k.StartsWith('APPSECURITYLOGINMODES') })
+if ($derivedLogin.Count -gt 0) {
+  Fail ('OIDC_ENABLED and LOCAL_LOGIN_ENABLED follow LOGIN_MODE and must not be set (deploy-runbook 1.0 row 43): ' + ($derivedLogin -join ','))
+}
+if ($loginMode -ceq 'LOCAL') {
+  $localOidcAllowed = @('OIDCTENANTID', 'APPSECURITYOIDCTENANTID', 'APPSECURITYOIDCBREAKGLASSUSERNAMES', 'APPSECURITYOIDCBREAKGLASSLOGINENABLED')
+  $oidcLeft = @($allNames | Where-Object { $k = NameKey $_; ($k.StartsWith('OIDC') -or $k.StartsWith('APPSECURITYOIDC')) -and ($localOidcAllowed -notcontains $k) })
+  if ($oidcLeft.Count -gt 0) {
+    Fail ('LOGIN_MODE=LOCAL keeps no OIDC setting other than OIDC_TENANT_ID (deploy-runbook 1.0 rows 6-12): ' + ($oidcLeft -join ','))
+  }
+}
+Ok "login mode $loginMode (OIDC_ENABLED and LOCAL_LOGIN_ENABLED not set)"
+
+# deploy-runbook.md section 1.0: rows 1-26 are always required, except rows 6-12 (the IdP) in the LOCAL login mode; rows 27-30
+# (freee) only with FREEE_ENABLED=true. Only the presence of each name is checked here; values stay placeholders in the template.
+$requiredStartup = @('DB_URL','DB_USERNAME','DB_PASSWORD','TRUSTED_PROXIES','OIDC_TENANT_ID','LOGIN_MODE')
+if ($loginMode -ceq 'OIDC') {
+  $requiredStartup += @('OIDC_ISSUER_URI','OIDC_AUTHORIZATION_URI','OIDC_TOKEN_URI','OIDC_JWK_SET_URI','OIDC_USER_INFO_URI',
+    'OIDC_CLIENT_ID','OIDC_CLIENT_SECRET')
+}
+$requiredStartup += @('MFA_ENCRYPTION_KEY','SESSION_HASH_KEY','BREAK_GLASS_USERNAMES',
   'BATCH_TOKEN_SECRET','PWA_CONTEXT_SECRET','BP_BANK_ACCOUNT_ENCRYPTION_KEY',
   'CERTIFICATION_NUMBER_CRYPTO_CURRENT_KEY_VERSION','CERTIFICATION_NUMBER_CRYPTO_KEYS_V1',
   'COMPLIANCE_CREDENTIAL_CURRENT_KEY_VERSION','COMPLIANCE_GATE_CREDENTIAL_CRYPTO_KEYS_V1',
@@ -695,7 +722,7 @@ Ok 'INTEGRATION_HUB_BOUND_TENANT_ID in environment, in the form of a deployment 
 
 # deploy-runbook.md section 1.0 "values that must not be set": each of these stops the prod start.
 $forbidden = [ordered]@{
-  'LOCAL_LOGIN_ENABLED' = 'true'; 'OIDC_ENABLED' = 'false'; 'BREAK_GLASS_LOGIN_ENABLED' = 'false';
+  'BREAK_GLASS_LOGIN_ENABLED' = 'false';
   'OIDC_REQUIRE_MFA_ASSURANCE' = 'false'; 'MFA_ENABLED' = 'false'; 'MFA_REQUIRED_FOR_BREAK_GLASS' = 'false';
   'ALLOW_UNTRACKED_SESSIONS' = 'true'; 'PERSISTENT_SESSION_ENABLED' = 'false'; 'AI_EXTERNAL_SEND_ENABLED' = 'true'
 }
@@ -858,7 +885,8 @@ $guarded = @('app.scheduling', 'app.security', 'spring.flyway', 'spring.profiles
   'app.importcenter', 'privacy', 'ai', 'server.forwardheadersstrategy', 'integration.hub', 'cloudsign', 'freee',
   'management', 'spring.config', 'spring.main', 'compliance', 'app.upload', 'app.backupquiesce', 'spring.lifecycle',
   'app.featureenablement', 'oidcacceptedmfaamr', 'oidcacceptedmfaacr', 'integrationhubboundtenantid',
-  'persistentsessionenabled', 'mfakeyringv2', 'mfakeyringv3', 'mfacurrentkeyversion')
+  'persistentsessionenabled', 'mfakeyringv2', 'mfakeyringv3', 'mfacurrentkeyversion', 'loginmode', 'oidcenabled',
+  'localloginenabled', 'emergencyaccessexpiresat', 'emergencyaccessticket')
 # The feature-enablement settings, the master switch included, never come through SPRING_APPLICATION_JSON (deploy-runbook
 # 1.0 row 42): app.feature-enablement.* and the FEATURE_ENABLEMENT_ALLOWED placeholder name in any spelling.
 function Test-EnablementJsonKey([string]$k) {
@@ -924,7 +952,8 @@ if ($Phase -eq 'Initial') {
   if ($anchorFile.Count -ne 1 -or $anchorFile[0] -ne '') { Fail 'PRIVACY_TRUST_KMS_ANCHOR_FILE must be empty for the initial bootstrap start; set it from a steady start (deploy-runbook 1.6 item 11)' }
   Ok 'first start: bootstrap mode on, BREAK_GLASS_USERNAMES empty, NF07 trust empty'
 } else {
-  # deploy-runbook.md section 5.5: bootstrap off and exactly two break-glass names.
+  # deploy-runbook.md section 5.5: bootstrap off and exactly one break-glass name, the emergency account, not admin
+  # (ENT-AUTH-F1: two daily administrators and one emergency account).
   if ((EnvValues 'SECURITY_BOOTSTRAP_ENABLED' | ForEach-Object { $_.ToLowerInvariant() }) | Where-Object { $_ -ne 'false' }) {
     Fail 'SECURITY_BOOTSTRAP_ENABLED must be removed once bootstrap ends (deploy-runbook 5.5)'
   }
@@ -932,15 +961,47 @@ if ($Phase -eq 'Initial') {
     if ($allNames -contains $name) { Fail "$name must be removed once bootstrap ends (deploy-runbook 5.5)" }
   }
   $names = @(if ($breakGlass.Count -eq 1) { $breakGlass[0] -split ',' | ForEach-Object { $_.Trim() } })
-  $distinct = @($names | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique)
-  if ($names.Count -ne 2 -or $distinct.Count -ne 2 -or @($names | Where-Object { $_ -notmatch '^[A-Za-z0-9._-]+$' }).Count -gt 0) {
-    Fail 'BREAK_GLASS_USERNAMES must hold exactly two distinct names of [A-Za-z0-9._-] after bootstrap (deploy-runbook 1.0 row 15, 5.5)'
+  if ($names.Count -ne 1 -or @($names | Where-Object { $_ -notmatch '^[A-Za-z0-9._-]+$' }).Count -gt 0) {
+    Fail 'BREAK_GLASS_USERNAMES must hold exactly one name of [A-Za-z0-9._-] after bootstrap (deploy-runbook 1.0 row 15, 5.5)'
+  }
+  if ($names[0].ToLowerInvariant() -eq 'admin') {
+    Fail 'BREAK_GLASS_USERNAMES must name the emergency account, not the bootstrap account admin (deploy-runbook 1.0 row 15)'
   }
   if ($anchorFile.Count -ne 1) { Fail 'PRIVACY_TRUST_KMS_ANCHOR_FILE must be given once' }
   if ($anchorFile[0] -ne '' -and (-not $anchorFile[0].StartsWith("$trustPath/") -or $anchorFile[0] -match '(^|/)\.\.(/|$)' -or $anchorFile[0].Length -le ($trustPath.Length + 1))) {
     Fail 'PRIVACY_TRUST_KMS_ANCHOR_FILE must be empty or a file under the read-only privacy-trust mount (deploy-runbook 1.6 item 11)'
   }
-  Ok 'after bootstrap: bootstrap settings removed, BREAK_GLASS_USERNAMES has two names, NF07 trust file empty or under the read-only mount'
+  Ok 'after bootstrap: bootstrap settings removed, BREAK_GLASS_USERNAMES has one name, NF07 trust file empty or under the read-only mount'
+}
+
+# ENT-AUTH-F1 (deploy-runbook 1.0 rows 44-45, 5.4): the emergency entry opened by the deployment. Both settings or none; not with
+# the first bootstrap; the ticket is 3 to 54 characters of A-Z a-z 0-9 . _ : # / - (the incident key column holds 64 characters
+# including the 10-character prefix EMERGENCY:); the deadline is Japan time (+09:00). With
+# real values, the deadline must lie in the future and within 4 hours (the app refuses anything else at the start).
+$emergencyExpires = @(EnvValues 'EMERGENCY_ACCESS_EXPIRES_AT' | Where-Object { $_ })
+$emergencyTicket = @(EnvValues 'EMERGENCY_ACCESS_TICKET' | Where-Object { $_ })
+if ($emergencyExpires.Count -gt 1 -or $emergencyTicket.Count -gt 1 -or $emergencyExpires.Count -ne $emergencyTicket.Count) {
+  Fail 'EMERGENCY_ACCESS_EXPIRES_AT and EMERGENCY_ACCESS_TICKET go together, once each (deploy-runbook 1.0 rows 44-45)'
+}
+if ($emergencyTicket.Count -eq 1) {
+  if ($Phase -eq 'Initial') { Fail 'the emergency entry does not open with the first bootstrap start (deploy-runbook 5.4)' }
+  if ($emergencyTicket[0] -cnotmatch '^[A-Za-z0-9._:#/-]{3,54}$') {
+    Fail 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters of A-Z a-z 0-9 . _ : # / - (deploy-runbook 1.0 row 45)'
+  }
+  if ($emergencyExpires[0] -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?\+09:00$') {
+    Fail 'EMERGENCY_ACCESS_EXPIRES_AT must be Japan time with +09:00, e.g. 2026-12-01T18:00:00+09:00 (deploy-runbook 1.0 row 44)'
+  }
+  if ($Mode -eq 'Actual') {
+    $emergencyDeadline = [DateTimeOffset]::Parse($emergencyExpires[0], [System.Globalization.CultureInfo]::InvariantCulture)
+    $emergencyNow = [DateTimeOffset]::UtcNow
+    if ($emergencyDeadline -le $emergencyNow) { Fail 'EMERGENCY_ACCESS_EXPIRES_AT is already past (deploy-runbook 5.4)' }
+    if ($emergencyDeadline -gt $emergencyNow.AddHours(4)) {
+      Fail 'EMERGENCY_ACCESS_EXPIRES_AT must be within 4 hours of the start (deploy-runbook 1.0 row 44, 5.4)'
+    }
+  }
+  Ok 'emergency entry: both settings, ticket and deadline in form'
+} else {
+  Ok 'emergency entry closed (EMERGENCY_ACCESS_* not set)'
 }
 
 if ($Mode -eq 'Actual') {

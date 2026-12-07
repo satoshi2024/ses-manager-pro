@@ -6,6 +6,7 @@ import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitchFilter;
 import com.ses.config.feature.FeatureSwitches;
 import com.ses.service.security.AuthorizationService;
+import com.ses.service.security.PrivilegedSessionPolicy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
@@ -44,11 +45,18 @@ public class PrivacyAccessGuard {
 
     private final ObjectProvider<FeatureSwitches> featureSwitchesProvider;
     private final ObjectProvider<AuthorizationService> authorizationServiceProvider;
+    /** session の判定（ENT-AUTH-F1 裁定7）。単体の生成（試験）では未配線で、判定しない。 */
+    private PrivilegedSessionPolicy sessionPolicy;
 
     public PrivacyAccessGuard(ObjectProvider<FeatureSwitches> featureSwitchesProvider,
                               ObjectProvider<AuthorizationService> authorizationServiceProvider) {
         this.featureSwitchesProvider = featureSwitchesProvider;
         this.authorizationServiceProvider = authorizationServiceProvider;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPrivilegedSessionPolicy(PrivilegedSessionPolicy sessionPolicy) {
+        this.sessionPolicy = sessionPolicy;
     }
 
     /**
@@ -77,6 +85,24 @@ public class PrivacyAccessGuard {
         if (!allowed) {
             throw BusinessException.of(403, "error.accessDenied");
         }
+        // 認証の強さ（prod だけ。ENT-AUTH-F1 裁定7）: 緊急の口座・bootstrap の session は使えない。IdP が多要素を保証した OIDC の session か、
+        // LOCAL の方式の認証アプリで確かめた local の session だけ（回復コードの session・登録し直して24時間の間は使えない）。prod 以外は
+        // 今までどおり action 権限だけで判定する
+        if (sessionPolicy != null && sessionPolicy.production() && !sessionPolicy.allows(authentication, currentSession())) {
+            throw BusinessException.of(403, "error.accessDenied");
+        }
+    }
+
+    private static jakarta.servlet.http.HttpSession currentSession() {
+        if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()
+                instanceof org.springframework.web.context.request.ServletRequestAttributes attributes) {
+            try {
+                return attributes.getRequest().getSession(false);
+            } catch (IllegalStateException invalidated) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** 公開スイッチの実効値。判定部品が取れない場合はOFF（fail-closed）。 */

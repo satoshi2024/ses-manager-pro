@@ -101,6 +101,14 @@ public class PrivacyHoldReleaseService {
     private final TransactionTemplate requiresNew;
     private final Clock clock;
     private final Supplier<PrivacyHoldService.Actor> actorSource;
+
+    /** 二人の確認の冷却（ENT-AUTH-F1 裁定9）。単体の生成（試験等）では未配線で、判定しない。 */
+    private com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSensitiveActorPolicy(com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy) {
+        this.sensitiveActorPolicy = sensitiveActorPolicy;
+    }
     private final HoldReleaseVerifier verifier;
     private final HoldReleaseTrustRegistry registry;
     private final java.util.function.BooleanSupplier subgateConditions;
@@ -163,6 +171,11 @@ public class PrivacyHoldReleaseService {
         String tenantId = requireCallerTenant(actor);
         if (actor.userId() == null || actor.userId() <= 0) {
             throw BusinessException.of(403, "error.accessDenied");
+        }
+        // 資格情報・権限を別の管理者に変えられてから24時間の管理者は解除を求められない（解除の発行者・承認者は system の外の authority の
+        // 署名で、SES の利用者は求める人だけ。ENT-AUTH-F1 裁定9）
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(actor.userId());
         }
         if (verifier == null || !subgateConditionsHold() || !anchorsConfigured() || !trustReady()) {
             // 開放の前（trust 文書の構造の不足、trust anchor 未登録・失効状態を ACTIVE と確認できない、prod 以外）は入口が無いのと同じ404

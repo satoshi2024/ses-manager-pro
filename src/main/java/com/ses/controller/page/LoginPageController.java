@@ -36,6 +36,10 @@ public class LoginPageController {
     private org.springframework.beans.factory.ObjectProvider<com.ses.config.ProductionBootstrapMode>
             bootstrapModeProvider;
 
+    /** ログインの方式（slice の試験では無い）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.ses.config.LoginModePolicy> loginModeProvider;
+
     /**
      * ログインページを表示する
      *
@@ -52,6 +56,10 @@ public class LoginPageController {
                 bootstrapModeProvider == null ? null : bootstrapModeProvider.getIfAvailable();
         model.addAttribute("bootstrapLoginEnabled", bootstrapMode != null && bootstrapMode.isActive());
         model.addAttribute("oidcRegistrationId", oidcSecurityProperties.getProviderRegistrationId());
+        // ログインの方式ごとに日常の入口を1つにする（ENT-AUTH-F1。LOCAL は form と「初めての方」、OIDC は企業の SSO）。未設定は従来どおり
+        com.ses.config.LoginModePolicy loginModePolicy = loginModeProvider == null ? null : loginModeProvider.getIfAvailable();
+        com.ses.config.LoginMode loginMode = loginModePolicy == null ? null : loginModePolicy.mode();
+        model.addAttribute("loginMode", loginMode == null ? null : loginMode.name());
         return "login";
     }
 

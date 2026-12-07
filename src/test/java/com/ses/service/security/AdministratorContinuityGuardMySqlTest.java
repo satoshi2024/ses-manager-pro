@@ -174,9 +174,9 @@ class AdministratorContinuityGuardMySqlTest {
 
     @Test
     void 二人の管理者が同時に別々の管理者を無効化しても後の操作は先のcommitを待って数え直し片方だけが通る() throws Exception {
+        // 日常の管理者は2名以上（ENT-AUTH-F1 裁定4）。3名から先の無効化で2名、後の無効化は1名になるため拒む
         SysUser first = linkedAdmin();
         SysUser second = linkedAdmin();
-        linkedAdmin();
         linkedAdmin();
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch firstHoldsLocks = new CountDownLatch(1);
@@ -216,8 +216,8 @@ class AdministratorContinuityGuardMySqlTest {
                     () -> secondDisable.get(WAIT_SECONDS, TimeUnit.SECONDS));
             BusinessException rejected = assertInstanceOf(BusinessException.class, failure.getCause());
             assertEquals(400, rejected.getCode());
-            assertEquals("error.user.adminContinuity.oidcAdministrators", rejected.getMessageKey());
-            assertArrayEquals(new Object[] {2, 3}, rejected.getArgs(), "先のcommit後の3名から数え直して2名になる");
+            assertEquals("error.user.adminContinuity.dailyAdministrators", rejected.getMessageKey());
+            assertArrayEquals(new Object[] {1, 2}, rejected.getArgs(), "先のcommit後の2名から数え直して1名になる");
         } finally {
             releaseFirst.countDown();
             pool.shutdownNow();
@@ -235,17 +235,16 @@ class AdministratorContinuityGuardMySqlTest {
     void 拒否した削除はrollbackされ起動時検査を満たす人数が残る() {
         SysUser first = linkedAdmin();
         linkedAdmin();
-        linkedAdmin();
         int before = oidcAdministrators();
 
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.deleteUser(first.getId(), authentication()));
 
-        assertEquals("error.user.adminContinuity.oidcAdministrators", rejected.getMessageKey());
+        assertEquals("error.user.adminContinuity.dailyAdministrators", rejected.getMessageKey());
         assertEquals(0, jdbc.queryForObject("SELECT deleted_flag FROM sys_user WHERE id = ?", Integer.class,
                 first.getId()), "削除はrollbackされる");
         assertEquals(before, oidcAdministrators());
-        assertFalse(before < 3, "fixtureの管理者は3名以上");
+        assertFalse(before < 2, "fixtureの管理者は2名以上");
     }
 
     /** 後の無効化が、先の無効化のtransactionが持つ {@code sys_user} 行のlockを待っていることを確かめる。 */

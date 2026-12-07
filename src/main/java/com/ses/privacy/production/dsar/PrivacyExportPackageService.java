@@ -155,6 +155,14 @@ public class PrivacyExportPackageService {
     private final Clock clock;
     private final Supplier<PrivacyRequestService.Actor> actorSource;
 
+    /** 二人の確認の冷却（ENT-AUTH-F1 裁定9）。単体の生成（試験等）では未配線で、判定しない。 */
+    private com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSensitiveActorPolicy(com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy) {
+        this.sensitiveActorPolicy = sensitiveActorPolicy;
+    }
+
     PrivacyExportPackageService(PrivacyAccessGuard accessGuard, OidcSecurityProperties oidcProperties,
                                 PrivacyDsarDecisions decisions, PrivacyRequestMapper requestMapper,
                                 PrivacyRequestSubjectLinkMapper linkMapper, PrivacyActionMapper actionMapper,
@@ -303,6 +311,10 @@ public class PrivacyExportPackageService {
         if (reviewer.equals(draft.getCreatedBy())) {
             throw BusinessException.of(403, ERROR_PREVIEW_BY_PREPARER);
         }
+        // 審査する人・請求の作成者・草案の作成者の誰かが冷却の間なら草案を見せない（承認と同じ3人。ENT-AUTH-F1 裁定9・F1b P3-4）
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(reviewer, request.getPreparedBy(), draft.getCreatedBy());
+        }
         if (expired(draft, now())) {
             throw BusinessException.of(409, ERROR_PACKAGE_EXPIRED);
         }
@@ -400,6 +412,10 @@ public class PrivacyExportPackageService {
         requireApprovable(request, version, approver);
         PrivacyRequestService.requireSameIdentityRule(request, readiness);
         PrivacyExportPackage target = requireDraft(context.tenantId(), requestId, packageId, sha, approver, now);
+        // 承認する人・請求の作成者・草案の作成者の誰かが冷却の間なら承認しない（ENT-AUTH-F1 裁定9）
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(approver, request.getPreparedBy(), target.getCreatedBy());
+        }
         // 承認するのは保存されている実体そのもの（内容 hash と大きさが一致しなければ承認しない）
         readVerified(target);
         return execute(() -> {

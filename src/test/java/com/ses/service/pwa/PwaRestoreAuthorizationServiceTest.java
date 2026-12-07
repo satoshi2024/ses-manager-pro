@@ -535,6 +535,37 @@ class PwaRestoreAuthorizationServiceTest {
         verify(identityService, never()).load(any(), any());
     }
 
+    /**
+     * ENT-AUTH-F1 裁定7: 回復コードで入った session は復元に使えない。prod の LOCAL の方式（{@code requireTotp}）は、認証アプリ（TOTP）で
+     * 確かめた session だけ。方式の判定を配線した service も同じ判定で拒む。
+     */
+    @Test
+    void 回復コードのsessionは復元できずLOCALの方式は認証アプリで確かめたsessionだけ() {
+        MockHttpSession recovery = new MockHttpSession();
+        recovery.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(7L, "tenant-a",
+                        com.ses.service.security.MfaEvidenceMethod.RECOVERY_CODE, NOW));
+        assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, recovery)).isFalse();
+        MockHttpSession totp = new MockHttpSession();
+        totp.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(7L, "tenant-a",
+                        com.ses.service.security.MfaEvidenceMethod.TOTP, NOW));
+        assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, totp, true)).isTrue();
+        assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, session, true))
+                .as("第二要素の証拠の無い session").isFalse();
+        assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, session, false)).isTrue();
+
+        com.ses.service.security.PrivilegedSessionPolicy local = mock(com.ses.service.security.PrivilegedSessionPolicy.class);
+        when(local.localProduction()).thenReturn(true);
+        service.setPrivilegedSessionPolicy(local);
+        assertThat(service.restoreAvailable(authentication, totp)).isTrue();
+        assertThat(service.restoreAvailable(authentication, session)).isFalse();
+        PwaRestoreReauthenticateRequest request = reauth(nonce(50), "scope-v2");
+        assertThatThrownBy(() -> service.reauthenticate(request, session, authentication))
+                .isInstanceOf(PwaRestoreReauthUnsupportedException.class);
+        verify(identityService, never()).load(any(), any());
+    }
+
     private static OAuth2AuthenticationToken oidcAuthentication() {
         var authorities = List.of(new SimpleGrantedAuthority("ROLE_要員"));
         OidcIdToken idToken = OidcIdToken.withTokenValue("pwa-restore-test-id-token")

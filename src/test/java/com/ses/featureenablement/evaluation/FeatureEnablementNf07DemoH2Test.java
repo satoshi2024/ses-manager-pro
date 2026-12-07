@@ -197,7 +197,7 @@ class FeatureEnablementNf07DemoH2Test {
         when(journalVerifier.protectionResult()).thenReturn(available);
         when(fileScanner.scan(any(), any())).thenReturn(FileScanResult.clean("synthetic-clean"));
         when(productionSecurityConfigurationValidator.checkAdministratorConditions()).thenReturn(List.of(
-                AdministratorConditionCheck.notEvaluated(AdministratorConditionCheck.Condition.OIDC_ADMINISTRATORS, 3),
+                AdministratorConditionCheck.notEvaluated(AdministratorConditionCheck.Condition.DAILY_ADMINISTRATORS, 3),
                 AdministratorConditionCheck.notEvaluated(
                         AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS, 2)));
 

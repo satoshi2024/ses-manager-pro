@@ -167,9 +167,12 @@ class PwaAssetContractTest {
         String prompt = common.substring(promptStart, common.indexOf("clearUserScope: function()", promptStart));
         assertThat(prompt).contains("pwa.update.text", "pwa.update.confirmPlain")
                 .doesNotContain("保存済みの下書きは維持されます");
+        // 復元の入口の表示は、復元の API（PwaRestoreAuthorizationService#restoreAvailable）と同じく、prod の LOCAL の方式なら
+        // 認証アプリで確かめた session だけを数える（ENT-AUTH-F1 裁定7）
         assertThat(sessionApi).contains("@RequestHeader(value = \"X-User-Scope\", required = false)",
                 "resolve(presentedScope)", "preserveQueue", "\"restoreAvailable\"",
-                "supportsPasswordReauthentication(", "authentication, request.getSession(false))");
+                "supportsPasswordReauthentication(", "authentication, request.getSession(false), requireTotp())",
+                "policy != null && policy.localProduction()");
     }
 
     @Test

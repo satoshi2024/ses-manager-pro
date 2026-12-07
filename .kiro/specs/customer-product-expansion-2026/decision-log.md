@@ -6,7 +6,7 @@
 | ID | blocking | 決めること | 推奨既定 | 影響spec | 状態 |
 |---|---|---|---|---|---|
 | G0 | yes | 顧客ごと単独DBか、共有DB SaaSマルチテナントか | 当面は顧客ごと単独DB。共有DB販売が確定した時だけ全表tenant_id化 | 全spec | 決定済（2026-07-26） |
-| G1 | yes | 第1IdPとMFA方式 | Entra ID OIDC、全内部user MFA、管理者FIDO2、local TOTP break-glass 2アカウント | identity/portal | 決定済（2026-07-26） |
+| G1 | yes | 第1IdPとMFA方式 | Entra ID OIDC、全内部user MFA、管理者FIDO2、local TOTP break-glass 2アカウント | identity/portal | 決定済（2026-07-26）。2026-11-29 改訂（ログインの方式 OIDC/LOCAL、管理者 2+1。下の「G1 改訂記録」） |
 | G2 | yes | 派遣・準委任・フリーランス・取適法の法務監修者 | 公式資料+L0+独立Reviewでprovisional開発を進め、workplace実actor承認+動的policyを満たす実在external ReviewをM/本番gate化 | BP/compliance/archive | 開発gate決定済。R19実装decision deltaはR10 acceptance待ち |
 | G3 | yes | 外部ポータルの公開ドメイン、利用規約、本人確認 | 別subdomain/chain、招待制、別identity、全portal user TOTP MFA | portal | 決定済（2026-07-26） |
 | G4 | yes | freeeの契約プランと利用可能API、仕訳方針 | freeeを会計の正、公式OAuth/API+CSV fallback、legal entity別connection | accounting | 決定済（2026-07-26） |
@@ -57,6 +57,18 @@
 - 原則: 外部契約・専門家署名が未取得でも、公式contract fixture、mock、WireMock、provisional field mappingで
   基盤実装を進められる。実環境を確認したと虚偽記録してはならない。
 - 影響するspec: identity、archive、BP、dispatch、portal、accounting、JP PINT、attendance、engineer portal。
+
+## G1 改訂記録（2026-11-29）
+
+- ID: G1（改訂）
+- 決定: ログインの方式を配備の設定 `LOGIN_MODE`（`OIDC`・`LOCAL`）で1つに決める。管理者は日常の管理者2名と緊急の口座1つ（`admin` と別）。
+  break-glass incident は起票1名＋承認1名。配備の設定による緊急の入口（4時間以内・ticket ごとに1回）を設ける。LOCAL の方式の権限の高い
+  操作は TOTP の session と15分以内の確認を求める。詳細は `gate-decisions-g1-g6.md` §2.1。
+- 決定日: 2026-11-29
+- 決定者: 利用者（発注者）
+- 理由: 1つの企業へ納品し、その企業の IT が自社の AWS へ配備する形で、IdP を持たない企業でも全ての機能（NF07 を含む）を使えるようにし、
+  少人数の管理者（2+1）で運用と緊急時の回復ができるようにするため。
+- 実装: ENT-AUTH-F1（`codex/ent-login-mode-20261130`）。配備の手順は `production-launch/deploy-runbook.md` §1.0（43〜45）・§5。
 
 ## G2 開発gate改訂記録
 

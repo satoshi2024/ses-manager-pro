@@ -16,6 +16,7 @@ param([string]$Filter = '')
 $ErrorActionPreference = 'Stop'
 $Validator = (Resolve-Path (Join-Path $PSScriptRoot 'validate-task-definition.ps1')).Path
 $TemplatePath = (Resolve-Path (Join-Path $PSScriptRoot '..\task-definition.prod.json')).Path
+$LocalTemplatePath = (Resolve-Path (Join-Path $PSScriptRoot '..\task-definition.prod.local-login.json')).Path
 $Self = (Get-Process -Id $PID).Path
 $Utf8 = New-Object System.Text.UTF8Encoding $false
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ('ses-td-selftest-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -33,8 +34,8 @@ function ConvertTo-CommandLine([string[]]$arguments) {
   $quoted -join ' '
 }
 
-function Read-Template {
-  $raw = [System.IO.File]::ReadAllText($TemplatePath)
+function Read-Template([string]$path = $TemplatePath) {
+  $raw = [System.IO.File]::ReadAllText($path)
   if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { return ($raw | ConvertFrom-Json -DateKind String) }
   return ($raw | ConvertFrom-Json)
 }
@@ -53,9 +54,10 @@ function Add-Secret($cd, [string]$name) {
   Set-Prop $cd 'secrets' (@($cd.secrets | Where-Object { $_ }) + [pscustomobject]@{ name = $name; valueFrom = $arn })
 }
 
-# The template with real-looking values: passes -Mode Actual -Phase Initial.
-function New-Initial {
-  $td = Read-Template
+# The template with real-looking values: passes -Mode Actual -Phase Initial. -path picks the login mode template (OIDC by
+# default; the LOCAL template has no IdP settings to fill in).
+function New-Initial([string]$path = $TemplatePath) {
+  $td = Read-Template $path
   $null = $td.PSObject.Properties.Remove('_offlineAcceptanceNotes')
   $td.executionRoleArn = 'arn:aws:iam::123456789012:role/ecsTaskExecutionRole'
   $td.taskRoleArn = 'arn:aws:iam::123456789012:role/ecsTaskRole'
@@ -65,7 +67,9 @@ function New-Initial {
   $scan.image = '123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/ses-clamav@sha256:' + ('b' * 64)
   Set-Env $app 'TRUSTED_PROXIES' '10.0.0.0/16'
   foreach ($n in @('OIDC_ISSUER_URI', 'OIDC_AUTHORIZATION_URI', 'OIDC_TOKEN_URI', 'OIDC_JWK_SET_URI', 'OIDC_USER_INFO_URI')) {
-    Set-Env $app $n ('https://idp.example.invalid/' + $n.ToLowerInvariant())
+    if (@($app.environment | Where-Object { $_.name -ceq $n }).Count -gt 0) {
+      Set-Env $app $n ('https://idp.example.invalid/' + $n.ToLowerInvariant())
+    }
   }
   Set-Env $app 'METRICS_SCRAPER_USERNAME' 'prometheus-scraper'
   $expires = [DateTimeOffset]::Now.AddHours(2).ToString("yyyy-MM-dd'T'HH:mm:sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
@@ -80,15 +84,22 @@ function New-Initial {
   return $td
 }
 
-# After deploy-runbook section 5.5: bootstrap settings removed, two break-glass names, scheduler as given.
-function New-Steady([string]$scheduler) {
-  $td = New-Initial
+# After deploy-runbook section 5.5: bootstrap settings removed, one break-glass name (the emergency account), scheduler as given.
+function New-Steady([string]$scheduler, [string]$path = $TemplatePath) {
+  $td = New-Initial $path
   $app = App $td
   Remove-Env $app 'SECURITY_BOOTSTRAP_ENABLED'
   Remove-Env $app 'SECURITY_BOOTSTRAP_EXPIRES_AT'
-  Set-Env $app 'BREAK_GLASS_USERNAMES' 'bg-admin1,bg-admin2'
+  Set-Env $app 'BREAK_GLASS_USERNAMES' 'bg-emergency1'
   Set-Env $app 'APP_SCHEDULING_ENABLED' $scheduler
   return $td
+}
+
+# The emergency entry (deploy-runbook 5.4): a Japan-time deadline $hours from now and a change ticket.
+function Set-Emergency($cd, [double]$hours, [string]$ticket = 'SEC-2026-12') {
+  $jst = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9)).AddHours($hours)
+  Set-Env $cd 'EMERGENCY_ACCESS_EXPIRES_AT' $jst.ToString("yyyy-MM-dd'T'HH:mm:sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
+  Set-Env $cd 'EMERGENCY_ACCESS_TICKET' $ticket
 }
 
 $Initial = @('-Mode', 'Actual', '-Phase', 'Initial')
@@ -838,6 +849,66 @@ try {
     $td = New-Steady 'true'; Set-Env (App $td) 'APP_FEATURES_NF05_INBOUND_ENABLED' 'false'; $td }
   Case 'FEATURE_NF07_RETENTION_ENABLED from the secret store (wildcard only)' $Initial 'legacy feature switches and retired settings must not be set in any phase' {
     $td = New-Initial; Add-Secret (App $td) 'FEATURE_NF07_RETENTION_ENABLED'; $td }
+
+  # ---- login mode, break-glass name and emergency entry (ENT-AUTH-F1; deploy-runbook 1.0 rows 15 and 43-45, 5.4)
+  Case 'local login template as is (-Mode Template)' @() 'PASS' { $LocalTemplatePath }
+  Case 'local login, actual first start' $Initial 'PASS' { New-Initial $LocalTemplatePath }
+  Case 'local login, steady with the emergency entry' $SteadyOn 'PASS' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) 2; $td }
+  Case 'oidc login, steady with the emergency entry' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 3.5 'INC#2026/12-01'; $td }
+  Case 'LOGIN_MODE missing' $Initial 'LOGIN_MODE must be given once in environment as exactly OIDC or LOCAL' {
+    $td = New-Initial; Remove-Env (App $td) 'LOGIN_MODE'; $td }
+  Case 'LOGIN_MODE missing in the local template' @() 'LOGIN_MODE must be given once in environment as exactly OIDC or LOCAL' {
+    $td = Read-Template $LocalTemplatePath; Remove-Env (App $td) 'LOGIN_MODE'; $td }
+  Case 'LOGIN_MODE in lower case' $Initial 'LOGIN_MODE must be given once in environment as exactly OIDC or LOCAL' {
+    $td = New-Initial $LocalTemplatePath; Set-Env (App $td) 'LOGIN_MODE' 'local'; $td }
+  Case 'LOGIN_MODE with a space' $SteadyOn 'LOGIN_MODE must be given once in environment as exactly OIDC or LOCAL' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'LOGIN_MODE' 'OIDC '; $td }
+  Case 'LOGIN_MODE as a secret' $Initial 'settings checked by value must be in environment, not secrets: LOGIN_MODE' {
+    $td = New-Initial; Remove-Env (App $td) 'LOGIN_MODE'; Add-Secret (App $td) 'LOGIN_MODE'; $td }
+  Case 'LOGIN_MODE in SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
+    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"LOGIN_MODE":"LOCAL"}'; $td }
+  Case 'OIDC_ENABLED given with LOGIN_MODE=OIDC' $Initial 'OIDC_ENABLED and LOCAL_LOGIN_ENABLED follow LOGIN_MODE' {
+    $td = New-Initial; Set-Env (App $td) 'OIDC_ENABLED' 'true'; $td }
+  Case 'LOCAL_LOGIN_ENABLED given with LOGIN_MODE=LOCAL' $SteadyOn 'OIDC_ENABLED and LOCAL_LOGIN_ENABLED follow LOGIN_MODE' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Env (App $td) 'LOCAL_LOGIN_ENABLED' 'true'; $td }
+  Case 'local_login_enabled in another spelling' $Initial 'OIDC_ENABLED and LOCAL_LOGIN_ENABLED follow LOGIN_MODE' {
+    $td = New-Initial $LocalTemplatePath; Set-Env (App $td) 'local_login_enabled' 'false'; $td }
+  Case 'OIDC_ISSUER_URI left with LOGIN_MODE=LOCAL' $Initial 'LOGIN_MODE=LOCAL keeps no OIDC setting other than OIDC_TENANT_ID' {
+    $td = New-Initial $LocalTemplatePath; Set-Env (App $td) 'OIDC_ISSUER_URI' 'https://idp.example.invalid/issuer'; $td }
+  Case 'OIDC_CLIENT_SECRET left in secrets with LOGIN_MODE=LOCAL' $SteadyOn 'LOGIN_MODE=LOCAL keeps no OIDC setting other than OIDC_TENANT_ID' {
+    $td = New-Steady 'true' $LocalTemplatePath; Add-Secret (App $td) 'OIDC_CLIENT_SECRET'; $td }
+  Case 'IdP settings missing with LOGIN_MODE=OIDC' $Initial 'prod startup settings missing \(deploy-runbook 1.0\): OIDC_ISSUER_URI' {
+    $td = New-Initial; Remove-Env (App $td) 'OIDC_ISSUER_URI'; $td }
+  Case 'two break-glass names after bootstrap' $SteadyOn 'BREAK_GLASS_USERNAMES must hold exactly one name' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'BREAK_GLASS_USERNAMES' 'bg-emergency1,bg-emergency2'; $td }
+  Case 'admin as the break-glass name after bootstrap' $SteadyOn 'not the bootstrap account admin' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Env (App $td) 'BREAK_GLASS_USERNAMES' 'Admin'; $td }
+  Case 'emergency deadline without a ticket' $SteadyOn 'EMERGENCY_ACCESS_EXPIRES_AT and EMERGENCY_ACCESS_TICKET go together' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 2; Remove-Env (App $td) 'EMERGENCY_ACCESS_TICKET'; $td }
+  Case 'emergency ticket without a deadline' $SteadyOn 'EMERGENCY_ACCESS_EXPIRES_AT and EMERGENCY_ACCESS_TICKET go together' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) 2; Set-Env (App $td) 'EMERGENCY_ACCESS_EXPIRES_AT' ''; $td }
+  Case 'emergency entry at the first start' $Initial 'the emergency entry does not open with the first bootstrap start' {
+    $td = New-Initial $LocalTemplatePath; Set-Emergency (App $td) 2; $td }
+  Case 'emergency deadline 5 hours ahead' $SteadyOn 'must be within 4 hours of the start' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 5; $td }
+  Case 'emergency deadline already past' $SteadyOn 'EMERGENCY_ACCESS_EXPIRES_AT is already past' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) -1; $td }
+  Case 'emergency deadline in UTC' $SteadyOn 'must be Japan time with \+09:00' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 2
+    Set-Env (App $td) 'EMERGENCY_ACCESS_EXPIRES_AT' ([DateTimeOffset]::UtcNow.AddHours(2).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)); $td }
+  Case 'emergency ticket with a space' $SteadyOn 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 2 'SEC 2026'; $td }
+  Case 'emergency ticket of 54 characters (the longest the incident key holds)' $SteadyOn 'PASS' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) 2 ('T' * 54); $td }
+  Case 'emergency ticket of 55 characters' $SteadyOn 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 2 ('T' * 55); $td }
+  Case 'emergency ticket too short' $SteadyOn 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) 2 'ab'; $td }
+  Case 'emergency deadline as a secret' $SteadyOn 'settings checked by value must be in environment, not secrets: EMERGENCY_ACCESS_EXPIRES_AT' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 2; Remove-Env (App $td) 'EMERGENCY_ACCESS_EXPIRES_AT'
+    Add-Secret (App $td) 'EMERGENCY_ACCESS_EXPIRES_AT'; $td }
 
   # ---- negative cases kept from earlier rounds
   Case 'profile prod,dev' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {

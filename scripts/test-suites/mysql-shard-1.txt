@@ -46,3 +46,4 @@ FeatureEnablementConcurrencyMySqlTest
 MigratorToolsMySqlTest
 SecondFactorStorageMySqlTest
 PrivacyContinuityLockOrderMySqlTest
+EmergencyAccessModeMySqlTest

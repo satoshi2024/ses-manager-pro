@@ -44,8 +44,13 @@ public class LocalAccountPolicy {
         subject.setRole(user.getRole());
         subject.setTenantId(tenantId());
         List<SimpleGrantedAuthority> authorities = List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole()));
+        // 緊急の口座と初期管理者は設定コードで管理しない。それ以外は、判定の部品が「必須」と答えれば管理する（確かめられず緊急の口座
+        // として答えた時も、管理する側＝管理者がパスワードを決められない側に倒す。ENT-AUTH-E review の LOGIN_MODE の一覧 6）
+        if (com.ses.config.LocalPasswordLoginPolicy.isReservedAccount(oidcProperties, user.getUsername())) {
+            return false;
+        }
         return secondFactorAccess.requirementFor(UsernamePasswordAuthenticationToken.authenticated(
-                new LoginUser(subject, authorities, tenantId()), null, authorities)) == Requirement.LOCAL_USER;
+                new LoginUser(subject, authorities, tenantId()), null, authorities)).required();
     }
 
     /** 利用者を作成する時の password の扱い（{@code SysUserServiceImpl#createUser} の条件と同じ。画面の案内に使う）。 */

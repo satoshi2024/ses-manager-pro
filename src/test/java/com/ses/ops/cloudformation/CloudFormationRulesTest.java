@@ -38,7 +38,7 @@ class CloudFormationRulesTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-            "BreakGlassUsernames=emergency1,emergency2|BreakGlassUsernames を空",
+            "BreakGlassUsernames=emergency1|BreakGlassUsernames を空",
             "BootstrapExpiresAt=|BootstrapExpiresAt に期限",
             "SchedulerEnabled=true|SchedulerEnabled を false",
             "PrivacyTrustAnchorFile=/app/privacy-trust/trust.json;PrivacyTrustMaxDocumentAge=7d|PrivacyTrustAnchorFile を空",
@@ -134,8 +134,8 @@ class CloudFormationRulesTest {
             "CertificateArn|arn:aws:iam::123456789012:server-certificate/x",
             "DesiredCount|2", "Phase|Prod", "SchedulerEnabled|yes", "FeatureEnablementAllowed|TRUE",
             "BootstrapExpiresAt|2026-12-01 18:00", "BootstrapExpiresAt|2026-12-01T18:00:00", "BootstrapExpiresAt|tomorrow",
-            "BreakGlassUsernames|one", "BreakGlassUsernames|one,two,three", "BreakGlassUsernames|one, two", "BreakGlassUsernames|same,same",
-            "BreakGlassUsernames|Same,sAME", "BreakGlassUsernames|one,",
+            "BreakGlassUsernames|one,two", "BreakGlassUsernames|one,two,three", "BreakGlassUsernames|one, two", "BreakGlassUsernames|same,same",
+            "BreakGlassUsernames|one,", "BreakGlassUsernames|admin", "BreakGlassUsernames|Admin", "BreakGlassUsernames|' one'",
             "AlbSubnetCidrs|0.0.0.0/0", "AlbSubnetCidrs|10.0.0.0/8", "AlbSubnetCidrs|127.0.0.1/32", "AlbSubnetCidrs|203.0.113.0/24",
             "AlbSubnetCidrs|10.80.0.0/24, 10.80.1.0/24", "AlbSubnetCidrs|10.80.0.0/24,", "AlbSubnetCidrs|10.80.0.0/28",
             "OidcIssuerUri|http://login.example.com", "OidcIssuerUri|https://user:pass@login.example.com", "OidcTokenUri|https://a b.example.com",
@@ -154,7 +154,7 @@ class CloudFormationRulesTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-            "BootstrapExpiresAt|2026-12-01T18:00:00+09:00", "BootstrapExpiresAt|2026-12-01T09:00:00Z", "BreakGlassUsernames|a.b,c_d",
+            "BootstrapExpiresAt|2026-12-01T18:00:00+09:00", "BootstrapExpiresAt|2026-12-01T09:00:00Z", "BreakGlassUsernames|a.b_c-d", "BreakGlassUsernames|emergency-admin",
             "AlbSubnetCidrs|10.0.0.0/24", "AlbSubnetCidrs|100.64.0.0/20,172.31.0.0/16,192.168.10.0/27", "OidcAcceptedMfaAmr|mfa,otp,hwk",
             "OidcAcceptedMfaAcr|10", "OidcAcceptedMfaAcr|https://example.com/acr/mfa", "MetricsScraperUsername|administrator-metrics",
             "ClamavPrivateMirror|https://mirror.example.com", "ClamavMaxSignatureAgeHours|1", "ClamavMaxSignatureAgeHours|99",

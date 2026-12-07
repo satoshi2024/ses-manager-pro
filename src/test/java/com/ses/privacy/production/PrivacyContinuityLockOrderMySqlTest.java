@@ -242,9 +242,9 @@ class PrivacyContinuityLockOrderMySqlTest {
         @Bean
         AdministratorStartupConditions otherStartupConditions() {
             return () -> List.of(
-                    AdministratorConditionCheck.notEvaluated(AdministratorConditionCheck.Condition.OIDC_ADMINISTRATORS, 3),
+                    AdministratorConditionCheck.notEvaluated(AdministratorConditionCheck.Condition.DAILY_ADMINISTRATORS, 2),
                     AdministratorConditionCheck.notEvaluated(
-                            AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS, 2));
+                            AdministratorConditionCheck.Condition.BREAK_GLASS_ADMINISTRATORS, 1));
         }
     }
 

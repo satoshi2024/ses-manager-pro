@@ -255,7 +255,7 @@ network の確認、DB の schema と利用者、DB の表、file の置き場�
 
 ### 3.8 初回の準備を終える
 
-1. 7.1 の 3 段で更新します。2 段目で、`Phase` を `Steady`、`BootstrapExpiresAt` を空、`BreakGlassUsernames` を緊急用の管理者 2 名、`ClientCidr` を
+1. 7.1 の 3 段で更新します。2 段目で、`Phase` を `Steady`、`BootstrapExpiresAt` を空、`BreakGlassUsernames` を緊急の口座 1 つ（初期管理者 `admin` と別）、`ClientCidr` を
    利用者の範囲にします。
 2. single sign-on で login できることを確かめます。
 3. 定期の処理を始める前に、DB の「最新の復元可能時刻」が 10 分以内であることと、AWS Backup の画面に file の復旧ポイントが 1 つ以上あることを
@@ -368,7 +368,7 @@ parameter はありません。
 | `Phase` | 必須 | `Bootstrap`（初回の準備）か `Steady`（その後） |
 | `DesiredCount` | `0` | app の数。`0`（停止）か `1`（稼働） |
 | `BootstrapExpiresAt` | 空 | Bootstrap の時だけ。準備の期限（app を起動する時から 24 時間以内。例 `2026-01-31T18:00:00+09:00`） |
-| `BreakGlassUsernames` | 空 | Steady の時だけ。single sign-on が使えない時の、緊急用の管理者 2 名 |
+| `BreakGlassUsernames` | 空 | Steady の時だけ。single sign-on が使えない時の緊急の口座 1 つ（`admin` と別。日常の管理者 2 名と緊急の口座 1 つ） |
 | `SchedulerEnabled` | `false` | 定期の処理（file の清掃・契約の更新・通知など）。通常の運用では `true` |
 | `IncludeInitialAdminPassword` | `true` | 移行用の task に初期管理者の password を渡すか |
 | `OidcIssuerUri` | 必須 | IdP の issuer。末尾の `/` の有無まで同じに書く |

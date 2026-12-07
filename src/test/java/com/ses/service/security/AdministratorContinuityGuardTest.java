@@ -116,7 +116,7 @@ class AdministratorContinuityGuardTest {
         BusinessException rejected = assertThrows(BusinessException.class, () -> guard.verify(snapshot));
 
         assertEquals(400, rejected.getCode());
-        assertEquals("error.user.adminContinuity.oidcAdministrators", rejected.getMessageKey());
+        assertEquals("error.user.adminContinuity.dailyAdministrators", rejected.getMessageKey());
         assertArrayEquals(new Object[] {2, 3}, rejected.getArgs());
     }
 
@@ -216,7 +216,7 @@ class AdministratorContinuityGuardTest {
         AdministratorContinuityGuard.Snapshot snapshot = guard.captureLocked("RESIGNATION_COMPLETE", administrator(30L));
         BusinessException rejected = assertThrows(BusinessException.class, () -> guard.verify(snapshot));
 
-        assertEquals("error.user.adminContinuity.oidcAdministrators", rejected.getMessageKey());
+        assertEquals("error.user.adminContinuity.dailyAdministrators", rejected.getMessageKey());
         assertEquals(List.of(30L), snapshot.targetUserIds());
         verify(sysUserMapper, never()).selectAdministratorContinuityLockTargets(any(), any());
         verify(sysUserMapper, never()).selectByIdForUpdateIncludingDeleted(anyLong());
@@ -241,7 +241,7 @@ class AdministratorContinuityGuardTest {
         verify(auditLogService).record(eq("ops-operator"), eq("SECURITY"), uri.capture(), eq(400),
                 eq(AdministratorContinuityGuard.AUDIT_APPLICATION_CODE), eq(false));
         assertEquals("/internal/admin-continuity/deny?operation=USER_STATUS&targets=10"
-                + "&violations=OIDC_ADMINISTRATORS(before=3,after=2,required=3)", uri.getValue());
+                + "&violations=DAILY_ADMINISTRATORS(before=3,after=2,required=3)", uri.getValue());
     }
 
     @Test
@@ -532,7 +532,7 @@ class AdministratorContinuityGuardTest {
     }
 
     private static AdministratorConditionCheck oidc(int count) {
-        return AdministratorConditionCheck.evaluated(Condition.OIDC_ADMINISTRATORS, count, 3, count >= 3);
+        return AdministratorConditionCheck.evaluated(Condition.DAILY_ADMINISTRATORS, count, 3, count >= 3);
     }
 
     private static AdministratorConditionCheck breakGlass(int count) {

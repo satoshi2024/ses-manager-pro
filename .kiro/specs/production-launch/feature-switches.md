@@ -81,8 +81,8 @@
 ### 3.1 操作できる主体と初回配備（go-live）の位置づけ
 
 - **操作できる主体（`FeatureEnablementActorPolicy`）**:
-  - prod では **IdP が MFA を保証した OIDC の session でログインした有効な `管理者`** に限る。break-glass の口座・break-glass incident の session・初回 bootstrap（再開を含む）の session・local の form login の session では使えない（403）。MFA の根拠は IdP の保証（login の時に、ID token と UserInfo を合わせた claim（同じ名前は ID token の値が優先）の `amr`／`acr` を設定の許可値と照合した結果。`amr` と `acr` は別々に判定し、読めない claim だけを無いものとして扱う。どちらも成り立たなければ「保証なし」。`OidcLoginUser.isMfaAssured`。許可値は `deploy-runbook.md` §1.0）で、SES の local の TOTP の登録・検証は要らない（local の TOTP を登録するのは break-glass の口座だけである）。判定の機構の正本は `feature-enablement-console/design.md` §11.2。
-  - **`NF07_RETENTION`・`NF07_DSAR` を開く・閉じる操作と、NF07 の設定（`nf07.dsar.*`）を変える操作・値と理由の閲覧**は、上記に加えて有効な **`privacy-admin` group の所属者**に限る（開く条件として 2 名以上。推奨は `deploy-runbook.md` §5.0 の OIDC 管理者 C〜E の 3 名全員）。個人情報の管理者でない管理者には、NF07 の設定は「設定済み／未設定」だけを見せ、履歴の値と理由も見せない。
+  - prod では、ログインの方式（`LOGIN_MODE`。`deploy-runbook.md` §1.0 の43）が `OIDC` なら **IdP が MFA を保証した OIDC の session でログインした有効な `管理者`**、`LOCAL` なら **認証アプリ（TOTP）で確かめた local の session でログインした有効な `管理者`**（回復コードで入った session と、回復コードから登録し直して24時間の間は不可。変更の前は15分以内の確認（step-up）が要る。ENT-AUTH-F1）に限る。break-glass の口座・break-glass incident（配備の設定による緊急の入口を含む）の session・初回 bootstrap（再開を含む）の session では使えない（403）。判定は `PrivilegedSessionPolicy`（認証の強さの唯一の判定 `AuthenticationAssuranceResolver`）。MFA の根拠は IdP の保証（login の時に、ID token と UserInfo を合わせた claim（同じ名前は ID token の値が優先）の `amr`／`acr` を設定の許可値と照合した結果。`amr` と `acr` は別々に判定し、読めない claim だけを無いものとして扱う。どちらも成り立たなければ「保証なし」。`OidcLoginUser.isMfaAssured`。許可値は `deploy-runbook.md` §1.0）で、SES の local の TOTP の登録・検証は要らない（local の TOTP を登録するのは break-glass の口座だけである）。判定の機構の正本は `feature-enablement-console/design.md` §11.2。
+  - **`NF07_RETENTION`・`NF07_DSAR` を開く・閉じる操作と、NF07 の設定（`nf07.dsar.*`）を変える操作・値と理由の閲覧**は、上記に加えて有効な **`privacy-admin` group の所属者**に限る（開く条件として 2 名以上。日常の管理者 2 名）。個人情報の管理者でない管理者には、NF07 の設定は「設定済み／未設定」だけを見せ、履歴の値と理由も見せない。
   - **二人目の承認は無い**（要件 §2 の D-11）。代わりに、全ての操作が履歴（`t_feature_enablement_event`。追記専用）・必須監査・全ての管理者への通知に残り、条件を system が自動で検査する。**業務の中の二人の確認（hold の解除、保存期間の規則、開示、NF01 の二者確認、文書の廃棄）は変わらない**。
 - **初回配備（go-live）との関係（`deploy-runbook.md` §1.7）**:
   - 初回配備と初回 bootstrap（同 §3〜§5）は全 13 件の開放単位が `CLOSED` のまま完了し、**go-live（利用者への公開）の必須前提は「基盤・中核機能・常時有効の部分」だけ**である。
@@ -207,7 +207,7 @@
 | # | 条件 | 欠けたときの違反コード（例） |
 |---|---|---|
 | 2 | `privacy-admin` group が有効・未削除で `privacy.*` を許可し、`'*'`・`privacy.` 接頭辞の拒否行を持たない | `privacyAdminGroup.notGrantingPrivacy` |
-| 3 | `privacy-admin` の有効な OIDC 管理者（break-glass 口座と `'*'`/`privacy.` 拒否 group 所属者を除く。一時的なアカウントロック中も数える）が **2 名以上**（推奨 3 名）。`AdministratorContinuityGuard` は `NF07_RETENTION`・`NF07_DSAR` のどちらかが開いている間だけ 2 名未満への変更を拒否する（変更の対象に管理者がいる時だけ判定する。状態表を読めなければ 409 で拒否） | `privacyAdmins.insufficient[current=1;required=2]` / `privacyAdmins.oidcProviderUnavailable` |
+| 3 | `privacy-admin` の有効な管理者（OIDC の方式は OIDC でログインできる管理者、LOCAL の方式はパスワードを持ち初回の設定を終えた管理者で `admin` を除く。ENT-AUTH-F1。break-glass 口座と `'*'`/`privacy.` 拒否 group 所属者を除く。一時的なアカウントロック中も数える）が **2 名以上**（日常の管理者 2 名）。`AdministratorContinuityGuard` は `NF07_RETENTION`・`NF07_DSAR` のどちらかが開いている間だけ 2 名未満への変更を拒否する（変更の対象に管理者がいる時だけ判定する。状態表を読めなければ 409 で拒否） | `privacyAdmins.insufficient[current=1;required=2]` / `privacyAdmins.oidcProviderUnavailable` |
 | 4 | `privacy-admin` 以外の有効な group が `privacy.` 接頭辞の許可行を持たない | `privacyAllow.outsidePrivacyAdmin[<group key>;…]` |
 | 5 | DSAR: 画面の設定の回答の日数（1〜366）・保存期間（1時間〜366日）・本人確認の手順書の名称が有効で、F2 provider が 1 件以上登録済み | `dsar.dueDaysUnset` / `dsar.packageMaxAgeUnset` / `dsar.identityRuleUnset` / `dsar.providersUnregistered` |
 | 6 | 保持・保全: Journal の開放条件（`PrivacyJournalStartupVerifier.enablementResult`、appender 権限）が適合（最低 `app.feature-enablement.journal-reverify-interval`＝既定 10 分間隔で再検査） | `journal.notConfigured` / `journal.privilege.missing:pj_head.INSERT` / `journal.unreachable`（評価できない類） |

@@ -211,7 +211,7 @@ class UserApiControllerTest {
     @Test
     @WithMockUser(username = "admin", roles = "管理者")
     void updateStatus_管理者の継続性guardの拒否は400と人数と後任の案内を返す() throws Exception {
-        doThrow(BusinessException.of(400, "error.user.adminContinuity.oidcAdministrators", 2, 3))
+        doThrow(BusinessException.of(400, "error.user.adminContinuity.dailyAdministrators", 2, 3))
                 .when(sysUserService).updateUserStatus(eq(5L), eq(0), any());
 
         mockMvc.perform(put("/api/users/5/status?status=0").with(csrf()))
