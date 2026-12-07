@@ -16,7 +16,7 @@
 - **Spring Boot 4.2.x**: アプリケーションフレームワーク
 - **Spring Security**: ログイン認証、ロール別メニューアクセス制御、パスワードのハッシュ化（本番BCrypt / 開発平文の環境別切替）
 - **MyBatis-Plus**: O/Rマッパー（ページネーション、自動タイムスタンプ機能活用）
-- **H2 Database / MySQL 8.0**: リレーショナルデータベース
+- **H2 Database / MySQL 8.4**: リレーショナルデータベース
 
 ### フロントエンド (Frontend)
 - **HTML5 / CSS3 / Vanilla JavaScript**: ピュアで高速なフロントエンドロジック（jQuery/AJAXベース）
