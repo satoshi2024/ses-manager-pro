@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.3.5</version>
+        <version>3.5.16</version>
         <relativePath/>
     </parent>
 
@@ -196,7 +196,7 @@
              Docker不在の環境では @Testcontainers(disabledWithoutDocker=true) により自動スキップされる。
 
              バージョンは下の testcontainers-bom で一括管理する。モジュールだけを個別指定すると
-             spring-boot-starter-parent の BOM が持つ core(1.19.8) と混在するため。
+             spring-boot-starter-parent の BOM が持つ core（Spring Boot 3.5.16 では 1.21.4）と混在するため。
              なお同梱の docker-java は版によらず既定APIバージョン1.32で接続しにいくので、
              MinAPIVersion 1.40 の新しいDocker Engine（29系）では 400 "client version 1.32 is too old"
              となり、Dockerが動いていてもTestcontainersが「Dockerなし」と判断してsmokeが黙ってskipされる。

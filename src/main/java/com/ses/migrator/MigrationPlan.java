@@ -1,6 +1,7 @@
 package com.ses.migrator;
 
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.CoreErrorCode;
 import org.flywaydb.core.api.ErrorCode;
 import org.flywaydb.core.api.MigrationInfo;
 import org.flywaydb.core.api.MigrationState;
@@ -53,8 +54,9 @@ record MigrationPlan(String current, String latest, List<String> pending, List<S
         for (ValidateOutput invalid : inspection.validateWithResult().invalidMigrations) {
             ErrorCode code = invalid.errorDetails == null ? null : invalid.errorDetails.errorCode;
             // Repeatable の未適用・内容の変更は、適用の対象（初期管理者の hash を変えた時を含む）なので照合の失敗にしない
-            if (code == ErrorCode.OUTDATED_REPEATABLE_MIGRATION
-                    || code == ErrorCode.RESOLVED_REPEATABLE_MIGRATION_NOT_APPLIED) {
+            // （Flyway 11 から ErrorCode は interface になり、値は CoreErrorCode の enum にある）
+            if (code == CoreErrorCode.OUTDATED_REPEATABLE_MIGRATION
+                    || code == CoreErrorCode.RESOLVED_REPEATABLE_MIGRATION_NOT_APPLIED) {
                 continue;
             }
             String version = invalid.version == null || invalid.version.isEmpty() ? "" : "（版 " + invalid.version + "）";
