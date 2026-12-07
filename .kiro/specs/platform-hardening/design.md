@@ -160,7 +160,7 @@ public interface SystemConfigService {
 
 ## 9. 本番HTTPSとCookie
 
-- `server.forward-headers-strategy: framework` を有効にし、信頼するリバースプロキシが付与する `X-Forwarded-Proto` をSpringが認識できるようにする。
+- `server.request.header.forwarded.strategy: framework`（Spring Boot 4.2 で `server.forward-headers-strategy` から改名。新旧の両方を置くと起動しない）を有効にし、信頼するリバースプロキシが付与する `X-Forwarded-Proto` をSpringが認識できるようにする。
 - HTTPS強制とHSTSはprodプロファイルで有効化する。ローカル開発・H2テストはHTTPのまま動作できるよう、設定値で切り替える。
 - `server.servlet.session.cookie.secure: true`、`http-only: true`、`same-site: lax` をprodで設定する。CSRF用Cookieにも `Secure` と明示的な `SameSite=Lax` を設定する。外部OAuthコールバックとの互換性を優先し、`Strict` は採用しない。
 - HTTP→HTTPSのリダイレクトはアプリ設定だけに依存せず、Nginx/ロードバランサー側でも実施する。アプリ側の自動テストでは転送ヘッダーを含むsecure requestとCookie属性を確認する。

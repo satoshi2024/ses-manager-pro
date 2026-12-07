@@ -340,7 +340,8 @@ freee=sim placeholders only; no outbound credential use
   if ($combined -match 'GracefulShutdownModeReporter|c\.s\.config\.GracefulShutdownModeReporter') {
     throw 'custom GracefulShutdownModeReporter must not appear — use native Tomcat GracefulShutdown only'
   }
-  $hasNativeLogger = $combined -match 'org\.springframework\.boot\.tomcat\.GracefulShutdown|o\.s\.b\.t\.GracefulShutdown'
+  # Boot 4.2 logger org.springframework.boot.tomcat.GracefulShutdown; the default console pattern (%logger{39}) prints o.s.boot.tomcat.GracefulShutdown
+  $hasNativeLogger = $combined -match '(?:org|o)\.(?:springframework|s)\.(?:boot|b)\.(?:tomcat|t)\.GracefulShutdown'
   $hasCommence = $combined -match 'Commencing graceful shutdown'
   $hasComplete = $combined -match 'Graceful shutdown complete'
   $shutdownSlice = $combined

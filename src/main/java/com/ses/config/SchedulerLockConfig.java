@@ -48,7 +48,7 @@ public class SchedulerLockConfig {
             builder.usingDbTime();
         }
         // test profileのH2ではJVM時刻を使う。H2/プロキシDataSourceが未知のDB productを返す場合、
-        // ShedLock 5.10.2のusingDbTime()はUnsupportedOperationExceptionを投げるためである。
+        // ShedLockのusingDbTime()はUnsupportedOperationExceptionを投げるためである（5.10.2で確認し、7.12も同じ分岐）。
         BackupQuiesceProperties quiesce = backupQuiesceProperties.getIfAvailable(BackupQuiesceProperties::new);
         return new BackupQuiesceLockProvider(new JdbcTemplateLockProvider(builder.build()),
                 backupWriteGate::getIfAvailable, backupQuiesceMetrics::getIfAvailable, quiesce.longestHold());
