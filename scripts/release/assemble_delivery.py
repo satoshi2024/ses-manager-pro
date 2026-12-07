@@ -88,7 +88,7 @@ KEPT_NOTES = {"albTargetGroupHealthCheck": ("path", "matcher"), "ecsContainerHea
 LATEST_MIGRATION = "src/test/java/com/ses/migration/LatestMigrationVersion.java"
 # 企業へ渡さない開発の用語（開発の手順書の名前・作業や判断の番号・開発の directory・照合の内部の手順）。正式の版では、納品物に入れる
 # repo の file に 1 つでもあれば止める。inspect_delivery.py の DEV_TERMS と同じ式（delivery_selftest.py が一致を確かめる）
-DEV_TERMS = re.compile(r"deploy-runbook|ENT-[A-Z]+-|\bNF[0-9]{2}\b|DG-[0-9]|SRE-[0-9]|DBA-[0-9]|\.kiro|recheck")
+DEV_TERMS = re.compile(r"deploy-runbook|\bENT-[A-Z]+-[A-Z0-9]|\bNF[0-9]{2}\b|\bDG-[0-9]|\bSRE-[0-9]|\bDBA-[0-9]|\.kiro\b|\brecheck\b")
 
 
 class AssembleError(Exception):

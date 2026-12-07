@@ -46,6 +46,8 @@ repository secret には置きません。repository secret は、どの branch�
    を `v*` にします。branch の規則は足しません（branch からの実行は、この Environment の secret を読めなくなります）。
 3. 推奨: Required reviewers に、署名を承認する人を 1〜2 人入れ、Prevent self-review を有効にします。入れると、tag の push の後、
    承認されるまで署名の job が待ちます（build の job は待たずに動きます）。workflow は、reviewer が居ても居なくても同じように動きます。
+   承認は tag を打ってから 7 日以内に行います（署名の前の一式は 7 日で消えます）。過ぎた時は、その release の実行を
+   Re-run all jobs で build からやり直します（Re-run failed jobs では、消えた一式を取得できず直りません）。
 4. 推奨: Allow administrators to bypass configured protection rules を外します（管理者も同じ規則で承認を受けます）。
 
 ### 2.2 secret を登録する
@@ -82,6 +84,8 @@ deployment の規則は tag の名前しか見ないため、`v*` の tag を作
 2. その commit に `v<年>.<月>.<連番>` の tag を打って push します。
 3. release の job が「CI の実行が終わっていない」「success でない」で止まった時は、新しい tag を打たず、CI の完了（失敗なら直して
    成功）を待ってから、その release の実行を re-run します（Re-run all jobs）。
+4. Environment に reviewer を入れた時、承認は tag を打ってから 7 日以内に行います（署名の前の一式は 7 日で消えます）。過ぎた時は、その release の実行を
+   Re-run all jobs で build からやり直します（Re-run failed jobs では、消えた一式を取得できず直りません）。
 
 ## 3. 公開鍵を repo に置く
 

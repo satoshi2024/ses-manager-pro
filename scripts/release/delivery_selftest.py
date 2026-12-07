@@ -493,6 +493,15 @@ def assemble_cases(world):
     expect("今の repo の file でも、試しは警告と件数を出して続く", assemble_delivery.main, ["preflight", "--version", top, "--trial", "--root", ROOT], 0,
            "WARN 納品物に入れる file に開発の用語が")
     report("組立てと検査の開発の用語の式が同じ", assemble_delivery.DEV_TERMS.pattern == inspect_delivery.DEV_TERMS.pattern.decode("ascii"))
+    # 本当の用語には当たり、普通の語（大文字と hyphen の名前・precheck・rechecked 等）には当たらない
+    for word in ("deploy-runbook.md", "ENT-AWS-P8c", "(ENT-AUTH-3)", "NF07", "DG-0", "SRE-9", "DBA-4", ".kiro/specs", "recheck",
+                 "the recheck step"):
+        report("開発の用語に当たる: " + word, bool(assemble_delivery.DEV_TERMS.search(word))
+               and bool(inspect_delivery.DEV_TERMS.search(word.encode("ascii"))))
+    for word in ("DEPLOYMENT-ROLE-x", "CLIENT-SECRET-1", "precheck", "rechecked", "rechecking", "NF070", "ANF07", "CDG-0", "PSRE-1",
+                 "ODBA-4", "ENT-AWS-", "x.kirocode", "ses-ent-release"):
+        report("開発の用語に当たらない: " + word, not assemble_delivery.DEV_TERMS.search(word)
+               and not inspect_delivery.DEV_TERMS.search(word.encode("ascii")))
     expect("preflight: 版の節が無い", assemble_delivery.main, ["preflight", "--version", "v2027.1.1", "--root", world.root], 1, "節が無い")
     expect("preflight: 試しは節が無くてもよい", assemble_delivery.main, ["preflight", "--version", "v2027.1.1", "--trial", "--root", world.root], 0)
     return stage

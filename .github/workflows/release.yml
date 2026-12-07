@@ -161,13 +161,14 @@ jobs:
           fi
           echo "package=$(basename "$stage")" >> "$GITHUB_OUTPUT"
 
-      # 次の job へ渡すだけ（1 日で消す）。image の層は圧縮済みなので、もう一度圧縮しない
+      # 次の job へ渡すだけ。署名の job が Environment の承認を待てるよう、7 日で消す（過ぎたら Re-run all jobs で build から
+      # やり直す）。image の層は圧縮済みなので、もう一度圧縮しない
       - name: Upload the unsigned stage
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-stage
           path: ${{ runner.temp }}/stage/
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
           if-no-files-found: error
 

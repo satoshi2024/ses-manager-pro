@@ -1,4 +1,4 @@
 {
-  "_comment": "人が確かめて許した license の不足だけを書く表（ENT-AWS-P8c）。generate_sbom.py は、正式の版で license-gaps.json の formalBlocking に残る物のうち、ここに同じ gap・kind・name・version の行がある物だけを外す。どの不足にも当たらない行も失敗にする。行の項目: gap（unknownLicense か missingText）・kind・name・version・reason（許した理由）・checkedBy（確かめた人）・checkedOn（YYYY-MM-DD）。推測で行を足さない。",
+  "_comment": "人が確かめて許した license の不足だけを書く表（ENT-AWS-P8c）。generate_sbom.py は、正式の版で license-gaps.json の formalBlocking に残る物のうち、ここに同じ gap・kind・name・version の行がある物だけを外す。どの不足にも当たらない行も失敗にする。行の項目: gap（unknownLicense か missingText）・kind・name・version・reason（許した理由）・checkedBy（確かめた人）・checkedOn（YYYY-MM-DD）。license の分からない物で全文も無い物は、unknownLicense と missingText の 2 行を書く（1 行では、もう片方の不足で止まる）。推測で行を足さない。",
   "allowances": []
 }

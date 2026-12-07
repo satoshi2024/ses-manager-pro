@@ -82,7 +82,7 @@ TEXT_RULES = (
 # 第三者の license の表示には、作者の mail address や例の path が入る（消してはいけない）。内部の文字列だけを見る
 THIRD_PARTY = ("THIRD-PARTY-NOTICES.txt", "sbom/")
 # 企業へ渡さない開発の用語。assemble_delivery.py の DEV_TERMS と同じ式（組立ての code は読まない。delivery_selftest.py が一致を確かめる）
-DEV_TERMS = re.compile(rb"deploy-runbook|ENT-[A-Z]+-|\bNF[0-9]{2}\b|DG-[0-9]|SRE-[0-9]|DBA-[0-9]|\.kiro|recheck")
+DEV_TERMS = re.compile(rb"deploy-runbook|\bENT-[A-Z]+-[A-Z0-9]|\bNF[0-9]{2}\b|\bDG-[0-9]|\bSRE-[0-9]|\bDBA-[0-9]|\.kiro\b|\brecheck\b")
 SIGNATURE = "SHA256SUMS.sig"
 
 

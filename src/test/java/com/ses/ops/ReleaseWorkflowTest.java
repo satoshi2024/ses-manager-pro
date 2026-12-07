@@ -257,7 +257,7 @@ class ReleaseWorkflowTest {
                 .as("試しの job は署名しない").doesNotContain("sign-delivery.sh").doesNotContain("--public-key").doesNotContain("--before-signing");
 
         Map<String, Object> stage = upload(jobs.get("build"), "release-stage");
-        assertThat(stage).as("署名の前の一式は次の job へ渡すだけ").containsEntry("retention-days", 1);
+        assertThat(stage).as("署名の前の一式は次の job へ渡すだけ。Environment の承認を 7 日まで待てる").containsEntry("retention-days", 7);
         assertThat(upload(jobs.get("build"), "license-gaps")).containsEntry("retention-days", 30).containsEntry("if-no-files-found", "error");
         Map<String, Object> delivery = upload(jobs.get("sign"), "${{ env.RELEASE_PACKAGE }}");
         assertThat(delivery).as("納品物は、この実行の artifact に 30 日だけ置く").containsEntry("retention-days", 30)
