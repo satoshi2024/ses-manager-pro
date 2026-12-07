@@ -312,7 +312,7 @@ for form in named latest two none short; do
 done
 FAKE_LOAD=latest run 'runner の形の load（引けない名前）' 0 'OCI images verify PASS' verify "$images"
 cases=$((cases + 1))
-if grep -qF '     docker load: Loaded image: latest:latest' "$work/out.txt"; then ok 'load の出力を記録に出す'; else ng 'load の出力を記録に出す'; fi
+if grep -qF '     load の出力: Loaded image: latest:latest' "$work/out.txt"; then ok 'load の出力を記録に出す'; else ng 'load の出力を記録に出す'; fi
 FAKE_LOAD=named FAKE_ID=config run '名前の付いた load・ID は設定の digest' 0 'OCI images verify PASS' verify "$images"
 checked '名前の付いた load・設定の digest でも、3 つの検査を読み込んだ image で動かす' 3
 FAKE_ONLY=migrator FAKE_LOAD=latest FAKE_ID=config run '1 つだけ形が違っても、それぞれの形で確かめる' 0 'OCI images verify PASS' verify "$images"

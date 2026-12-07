@@ -282,8 +282,11 @@ class ReleaseWorkflowTest {
         String verify = Files.readString(Path.of("scripts", "release", "verify-oci-images.sh"), StandardCharsets.UTF_8);
         assertThat(verify.lines().map(String::strip).filter(line -> !line.startsWith("#")).filter(line -> line.contains("docker "))
                 .filter(line -> !line.contains("timeout "))).as("docker の呼出しには上限時間を付ける").isEmpty();
+        assertThat(verify.lines().map(String::strip).filter(line -> !line.startsWith("#")).filter(line -> line.contains("Loaded image")))
+                .as("docker load が出す名前は使わず、layout の digest で引く（runner の名前は引けないことがある）").isEmpty();
         assertThat(verify).contains("oci_layout.write_tar").contains("layout.verify_layers()").contains("docker load -i")
-                .contains("layout.manifest[\"config\"][\"digest\"]").contains("grep -qxF \"$id\"").contains("linux/amd64")
+                .contains("layout.manifest[\"config\"][\"digest\"]").contains("for digest in $digests")
+                .contains("[ \"$found\" = \"$digest\" ]").contains("linux/amd64")
                 .containsSubsequence("load app", "SES_VERIFY_PREBUILT_IMAGE=\"$tag\" bash \"$here/verify-release-image.sh\" \"$jar_file\"",
                         "load migrator", "SES_VERIFY_PREBUILT_IMAGE=\"$tag\" bash \"$here/verify-migrator-image.sh\" \"$jar_file\"",
                         "load clamav", "SES_VERIFY_PREBUILT_IMAGE=\"$tag\" bash \"$here/verify-clamav-image.sh\"")

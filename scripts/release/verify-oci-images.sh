@@ -56,7 +56,7 @@ PYTHON
 )" || fail "$name の OCI layout を読めない"
   timeout 600 docker load -i "$work/$name.oci.tar" > "$work/$name.load.txt" 2>&1 || { cat "$work/$name.load.txt" >&2; fail "$name の image を docker に読み込めない"; }
   rm -f "$work/$name.oci.tar"
-  sed 's/^/     docker load: /' "$work/$name.load.txt"
+  sed 's/^/     load の出力: /' "$work/$name.load.txt"
   # image の ID は、containerd の store では manifest の digest、従来の store では設定の digest になる。その順に引き、ID が引いた
   # digest と同じ物だけを使う（digest は中身から決まるので、その ID の image は納品する image と同じ中身）
   id=''

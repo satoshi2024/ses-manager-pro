@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.fail;
  *   <li>{@code push-image-test.sh}: image を ECR へ写す script（偽の aws）</li>
  *   <li>{@code release-job-test.sh}: release の job の入口（版・commit・CI の check。偽の gh）</li>
  *   <li>{@code verify-oci-images-test.sh}: 納品する image（OCI layout）を docker に読み込んで確かめる script（偽の docker。load の出力の
- *   2 つの形・manifest と設定の digest・別の ID・platform）</li>
+ *   各形（runner の引けない名前を含む）・manifest と設定の digest で引く・digest の image が無い・別の ID・platform）</li>
  *   <li>{@code verify-delivery-test.sh}: 署名と、企業の確認の script（bash 版）</li>
  *   <li>{@code verify-delivery.ps1}: 企業の確認の script（PowerShell 版）を、使える PowerShell（Windows PowerShell 5.1・PowerShell 7）の全てで。
  *   否定の場合は、bash 版の試験が書き出す表（cases.tsv）と場合ごとの一式をそのまま流す（同じ一式を同じに判定する）</li>
@@ -61,7 +61,7 @@ class DeliveryToolScriptTest {
     @Test
     void 納品するimageを読み込んで確かめるscriptの自己試験が通る() throws Exception {
         assertThat(assertSelfTest("verify-oci-images-test.sh", "verify-oci-images self-test: "))
-                .as("docker load の 2 つの形・2 つの image・manifest と設定の digest・別の ID・platform の違いなどの場合を全て試す")
+                .as("docker load の出力の各形・manifest と設定の digest で引く・digest の image が無い・別の ID・platform の違いなどの場合を全て試す")
                 .isGreaterThanOrEqualTo(50);
     }
 
