@@ -169,6 +169,50 @@ class CloudFormationReadmeTest {
         return steps;
     }
 
+    /**
+     * 緊急の入口（7.8）: 2 つの parameter を、開ける・閉じるとも 7.1 の 3 段で変え、閉じる時は両方を空にする。障害の時も {@code LoginMode} は
+     * 変えない。期限の値は作業の前に CloudShell で確かめ、緊急の口座の認証アプリの登録は、平時に管理者の画面の帯で確かめる（企業の IT は DB に
+     * SQL を打たない）。付録A で、平時に 1 回ずつ開け閉めする。
+     */
+    @Test
+    void 緊急の入口は2つのparameterを3段で開け両方を空にして閉じ付録Aで予行する() throws IOException {
+        String section = chapter("### 7.8", "## 8.");
+        Map<String, Object> parameters = CfnTemplate.load("30-app").section("Parameters");
+        for (String name : List.of("EmergencyAccessTicket", "EmergencyAccessExpiresAt", "BreakGlassUsernames", "LoginMode")) {
+            assertThat(section).contains("`" + name + "`");
+            assertThat(parameters).containsKey(name);
+        }
+        assertThat(section).contains("**障害の時も `LoginMode` は変えません**");
+        int open = section.indexOf("**開ける**: 7.1 の 3 段");
+        int close = section.indexOf("**閉じる**: ");
+        assertThat(open).isNotNegative();
+        assertThat(close).isGreaterThan(open);
+        assertThat(section.substring(close)).contains("7.1 の 3 段");
+        List<String> opening = numbered(section.substring(open, close));
+        List<String> closing = numbered(section.substring(close));
+        for (List<String> steps : List.of(opening, closing)) {
+            assertThat(steps).hasSize(3);
+            assertThat(steps.get(0)).contains("`DesiredCount` だけを `0`").doesNotContain("Emergency");
+            assertThat(steps.get(1)).contains("`DesiredCount` が `0` のまま", "`EmergencyAccessTicket`", "`EmergencyAccessExpiresAt`");
+            assertThat(steps.get(2)).contains("`DesiredCount` だけを `1`").doesNotContain("Emergency");
+        }
+        assertThat(opening.get(1)).doesNotContain("空");
+        assertThat(closing.get(1)).contains("両方とも空にして");
+        // 期限の値の確かめ（日付として読めるかと残りの時間）と、緊急の口座の登録の確かめ方（画面の帯の文言）
+        assertThat(section).contains("TZ=JST-9 date -d \"$V\"", "残り", "240 分以下", "**平時に**", "「緊急の口座 0/1 件」")
+                .doesNotContain("確かめ方は製品の手順書", "SELECT ");
+        java.util.Properties messages = new java.util.Properties();
+        try (java.io.Reader reader = Files.newBufferedReader(Path.of("src", "main", "resources", "messages.properties"), StandardCharsets.UTF_8)) {
+            messages.load(reader);
+        }
+        assertThat(messages.getProperty("admin.readiness.shortage")).contains("緊急の口座 {2}/{3} 件");
+        assertThat(String.valueOf(asMap(parameters.get("BreakGlassUsernames")).get("Description"))).contains("日常の管理者が login できない時")
+                .doesNotContain("single sign-on");
+        // 付録A: LOCAL の方式の作成、緊急の入口の開け閉め、保全の記録の DB の app 用の利用者と開放の条件
+        assertThat(chapter("### A.3", "## 13.")).contains("`LoginMode` を `LOCAL`", "3.7・3.8 を通し", "開ける 3 段と閉じる 3 段を 1 回ずつ",
+                "`[緊急の入口] 緊急の口座を期限 ... まで開きました`", "画面「機能の開放」で、保全の記録の DB の条件が\n    合格する", "終了 code 2");
+    }
+
     /** 手順に書いた移行用の image の命令は、そのまま実行できる形（必須の引数が全てあり、知らない引数が無い。照合 script と同じ決まり）。 */
     @Test
     void 移行用の命令は必須の引数を全て持つ() throws IOException {

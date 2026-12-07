@@ -8,6 +8,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -247,6 +250,34 @@ class CloudFormationRulesTest {
                 "a".repeat(EmergencyAccessMode.MAX_TICKET_LENGTH + 1), "CHG 1", "CHG-1234!", "日本")) {
             assertThat(CfnStack.parameterProblem(asMap(parameters.get("EmergencyAccessTicket")), value) == null).as(value)
                     .isEqualTo(ticket.matcher(value).matches());
+        }
+        // 期限: CloudFormation が通す形は、app が読める（OffsetDateTime.parse）日本時間の時刻と同じ。打ち間違いは作成・更新の前に拒む
+        Map<String, Object> expires = asMap(parameters.get("EmergencyAccessExpiresAt"));
+        for (String value : List.of("2026-01-31T18:00:00+09:00", "2026-01-31T18:00+09:00", "2026-12-31T23:59:59+09:00", "2026-01-01T00:00:00+09:00",
+                "2026-10-09T09:09:09+09:00", "2026-01-31T18:00:00.5+09:00", "2026-01-31T18:00:00.123456789+09:00", "2028-02-29T12:00+09:00",
+                "2026-01-31T19:59:59+09:00", "2026-11-30T20:30+09:00",
+                // 不正
+                "2026-13-01T18:00:00+09:00", "2026-00-10T18:00:00+09:00", "2026-01-32T18:00:00+09:00", "2026-01-00T18:00:00+09:00",
+                "2026-01-40T18:00:00+09:00", "2026-01-31T24:00:00+09:00", "2026-01-31T30:00:00+09:00", "2026-01-31T18:60:00+09:00",
+                "2026-01-31T18:00:60+09:00", "2026-01-31T18:00:00.1234567890+09:00", "2026-1-31T18:00:00+09:00", "2026-01-31 18:00:00+09:00",
+                "2026-01-31T18+09:00", "2026-01-31T18:00:00", "2026-01-31T09:00:00Z", "2026-01-31T18:00:00+08:00", "2026-01-31T18:00:00-09:00",
+                "26-01-31T18:00:00+09:00", " 2026-01-31T18:00:00+09:00", "2026-01-31T18:00:00+09:00\n")) {
+            assertThat(CfnStack.parameterProblem(expires, value) == null).as(value).isEqualTo(readsAsJapanTime(value));
+        }
+        // 月ごとの日数は形では見ない（CloudFormation は通し、app の起動が拒む。README 7.8 の 2 の 1 行で、作業の前に確かめる）
+        for (String value : List.of("2026-02-30T18:00:00+09:00", "2026-04-31T18:00:00+09:00", "2027-02-29T18:00:00+09:00")) {
+            assertThat(CfnStack.parameterProblem(expires, value)).as(value).isNull();
+            assertThat(readsAsJapanTime(value)).as(value).isFalse();
+        }
+        assertThat(CfnStack.parameterProblem(expires, "")).isNull();
+    }
+
+    /** app（{@code EmergencyAccessMode}）が読める日本時間（+09:00）の時刻で、前後に空白が無いか（app は空白を除いて読むが、CloudFormation では書かせない）。 */
+    private static boolean readsAsJapanTime(String value) {
+        try {
+            return value.equals(value.strip()) && OffsetDateTime.parse(value).getOffset().equals(ZoneOffset.ofHours(9));
+        } catch (DateTimeParseException refused) {
+            return false;
         }
     }
 

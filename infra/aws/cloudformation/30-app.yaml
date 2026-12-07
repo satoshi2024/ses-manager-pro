@@ -279,7 +279,7 @@ Parameters:
     Default: ''
     AllowedPattern: ^$|^(?!(?i:admin)$)[A-Za-z0-9._-]+$
     ConstraintDescription: 初期管理者 admin と別の利用者名をちょうど 1 つ、空白を入れずに書くか、空のままにしてください。
-    Description: Steady の時だけ。single sign-on が使えない時に使う緊急の口座の利用者名 1 つ（初期管理者 admin と別。例 emergency1。管理者は日常の 2 名と緊急の 1 つ）。
+    Description: Steady の時だけ。日常の管理者が login できない時に使う緊急の口座の利用者名 1 つ（初期管理者 admin と別。例 emergency1。管理者は日常の 2 名と緊急の 1 つ）。
   SchedulerEnabled:
     Type: String
     Default: 'false'
@@ -574,8 +574,9 @@ Parameters:
   EmergencyAccessExpiresAt:
     Type: String
     Default: ''
-    AllowedPattern: ^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,9})?)?\+09:00$
-    ConstraintDescription: 日本時間で 2026-01-31T18:00:00+09:00 の形で書くか、空のままにしてください。
+    # 月 01〜12・日 01〜31・時 00〜23・分 00〜59・秒 00〜59 だけを通す（月ごとの日数は見ない。2 月 30 日などは app の起動が拒む）
+    AllowedPattern: '^$|^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,9})?)?\+09:00$'
+    ConstraintDescription: 日本時間で 2026-01-31T18:00:00+09:00 の形（月 01〜12・日 01〜31・時 00〜23・分と秒 00〜59）で書くか、空のままにしてください。
     Description: 通常は空。日常の管理者が誰も login できない時だけ、緊急の入口の期限（app を起動する時から 4 時間以内の日本時間の時刻。例 2026-01-31T18:00:00+09:00）。EmergencyAccessTicket と一緒に書き、作業が終わったら両方を空に戻します。Steady の時だけ。
   EmergencyAccessTicket:
     Type: String
