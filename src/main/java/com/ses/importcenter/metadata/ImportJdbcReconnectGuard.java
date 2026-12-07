@@ -222,7 +222,8 @@ public class ImportJdbcReconnectGuard implements InitializingBean {
      *       {@code secondsBeforeRetrySource}・{@code queriesBeforeRetrySource}・{@code allowSourceDownConnections}・
      *       {@code allowReplicaDownConnections}・{@code readFromSourceWhenNoReplicas}・{@code ha.loadBalanceStrategy}・
      *       {@code ha.enableJMX}・{@code loadBalance*} の10件・{@code replicationConnectionGroup}・{@code serverAffinityOrder}、
-     *       再接続の {@code maxReconnects}・{@code reconnectAtTxEnd}。旧名（{@code secondsBeforeRetryMaster} 等）も含める。</li>
+     *       再接続の {@code maxReconnects}・{@code reconnectAtTxEnd}。旧名（{@code secondsBeforeRetryMaster} 等）も含める
+     *       （Connector/J 9.7.0 は旧名を解さないため効かないが、拒否は続ける）。</li>
      *   <li>{@code PropertyKey} ではないが接続先を決める {@code MysqlDataSource} の bean property: {@code serverName}・
      *       {@code portNumber}（{@code data-source-class-name} で MysqlDataSource を使うと setter で設定され、JDBC URL の代わりに
      *       接続先になる）。</li>

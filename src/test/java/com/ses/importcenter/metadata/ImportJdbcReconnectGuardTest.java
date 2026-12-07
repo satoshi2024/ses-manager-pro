@@ -345,11 +345,16 @@ class ImportJdbcReconnectGuardTest {
 
     /**
      * RB-NF05 delta review D-P3-1 (b): data-source-properties に置くと接続の型・接続先・failover／load-balance／replication の
-     * 動作を変える key を、値と大文字小文字に関係なく拒否する。全ての key について、前提として Connector/J 8.3.0 の key
-     * （{@code PropertyKey} の key 名か旧名、または {@code MysqlDataSource} の setter）であることと、その Properties での
+     * 動作を変える key を、値と大文字小文字に関係なく拒否する。全ての key について、前提として Connector/J の key
+     * （9.7.0 の {@code PropertyKey} の key 名、8.3.0 までの旧名、または {@code MysqlDataSource} の setter）であることと、その Properties での
      * driver 自身の解析結果を検証してから拒否を検証する。{@code dnsSrv} 以外は driver の解析では単一接続のままで、
      * 型の判定だけでは見えないため key で拒否する。
      */
+    /** Connector/J 8.3.0 は旧名として解したが、9.7.0 の {@code PropertyKey} には無い key（拒否の対象には残す）。 */
+    private static final Set<String> LEGACY_NAMES_UNKNOWN_TO_DRIVER = Set.of(
+            "secondsBeforeRetryMaster", "queriesBeforeRetryMaster", "allowMasterDownConnections",
+            "allowSlaveDownConnections", "readFromMasterWhenNoSlaves", "loadBalanceBlacklistTimeout");
+
     @Test
     void data_source_propertiesの接続の型と接続先と切替えを変えるkeyは値と大文字小文字に関係なく拒否する() {
         Map<String, String> keys = new LinkedHashMap<>();
@@ -406,8 +411,11 @@ class ImportJdbcReconnectGuardTest {
                 assertNull(com.mysql.cj.conf.PropertyKey.fromValue(name), name);
                 assertTrue(dataSourceSetters.contains("set" + Character.toUpperCase(name.charAt(0)) + name.substring(1)),
                         "前提: MysqlDataSource の bean property: " + name);
+            } else if (LEGACY_NAMES_UNKNOWN_TO_DRIVER.contains(name)) {
+                // Connector/J 9.7.0 の PropertyKey には旧名が無い（8.3.0 にはあった）。今の driver では効かないが、拒否は続ける
+                assertNull(com.mysql.cj.conf.PropertyKey.fromValue(name), "前提: Connector/J 9.7.0 は旧名を解さない: " + name);
             } else {
-                assertNotNull(com.mysql.cj.conf.PropertyKey.fromValue(name), "前提: Connector/J 8.3.0 の key（旧名を含む）: " + name);
+                assertNotNull(com.mysql.cj.conf.PropertyKey.fromValue(name), "前提: Connector/J 9.7.0 の key: " + name);
             }
             boolean typeChanging = "dnsSrv".equals(name);
             assertEquals(typeChanging ? "ERROR" : "SINGLE", driver(DEFAULT_URL, info(name, value)),
