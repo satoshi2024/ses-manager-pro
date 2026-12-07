@@ -41,7 +41,7 @@ trap cleanup EXIT
 # load <名前>: layout を tar に固めて読み込み、digest を確かめて名前を付ける（付けた名前は変数 tag に入れる）
 load() {
   local name="$1" digests id loaded
-  # 1 行目: manifest の digest、2 行目: 設定の digest
+  # 1 行目: manifest の digest、2 行目: 設定の digest（Windows の Python でも行末に CR を付けない。自己試験は Windows でも動かす）
   digests="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$here" "$layouts/$name" "$work/$name.oci.tar" << 'PYTHON'
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -49,8 +49,7 @@ import oci_layout
 layout = oci_layout.OciLayout(sys.argv[2])
 layout.verify_layers()
 oci_layout.write_tar(sys.argv[2], sys.argv[3])
-print(layout.digest)
-print(layout.manifest["config"]["digest"])
+sys.stdout.buffer.write(("%s\n%s\n" % (layout.digest, layout.manifest["config"]["digest"])).encode("ascii"))
 PYTHON
 )" || fail "$name の OCI layout を読めない"
   timeout 600 docker load -i "$work/$name.oci.tar" > "$work/$name.load.txt" 2>&1 || { cat "$work/$name.load.txt" >&2; fail "$name の image を docker に読み込めない"; }

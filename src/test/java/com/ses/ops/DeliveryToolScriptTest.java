@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.fail;
  *   <li>{@code delivery-test.sh}: SBOM・一式の組立て・zip・検査（Python の標準 library）</li>
  *   <li>{@code push-image-test.sh}: image を ECR へ写す script（偽の aws）</li>
  *   <li>{@code release-job-test.sh}: release の job の入口（版・commit・CI の check。偽の gh）</li>
+ *   <li>{@code verify-oci-images-test.sh}: 納品する image（OCI layout）を docker に読み込んで確かめる script（偽の docker。load の出力の
+ *   2 つの形・manifest と設定の digest・別の ID・platform）</li>
  *   <li>{@code verify-delivery-test.sh}: 署名と、企業の確認の script（bash 版）</li>
  *   <li>{@code verify-delivery.ps1}: 企業の確認の script（PowerShell 版）を、使える PowerShell（Windows PowerShell 5.1・PowerShell 7）の全てで。
  *   否定の場合は、bash 版の試験が書き出す表（cases.tsv）と場合ごとの一式をそのまま流す（同じ一式を同じに判定する）</li>
@@ -54,6 +56,13 @@ class DeliveryToolScriptTest {
     @Test
     void releaseのjobの入口の自己試験が通る() throws Exception {
         assertSelfTest("release-job-test.sh", "release job self-test: ");
+    }
+
+    @Test
+    void 納品するimageを読み込んで確かめるscriptの自己試験が通る() throws Exception {
+        assertThat(assertSelfTest("verify-oci-images-test.sh", "verify-oci-images self-test: "))
+                .as("docker load の 2 つの形・2 つの image・manifest と設定の digest・別の ID・platform の違いなどの場合を全て試す")
+                .isGreaterThanOrEqualTo(50);
     }
 
     @Test
@@ -135,7 +144,8 @@ class DeliveryToolScriptTest {
                 .contains("終了 code: 0=一致した、1=一致しない（使わない）、2=指定か道具の誤り（確かめていない）");
     }
 
-    private void assertSelfTest(String script, String summary, String... arguments) throws Exception {
+    /** 自己試験を動かし、全ての場合が通ったことを確かめて、場合の数を返す。 */
+    private int assertSelfTest(String script, String summary, String... arguments) throws Exception {
         List<String> command = new ArrayList<>(List.of(bash(), unix(RELEASE.resolve(script).toAbsolutePath())));
         for (String argument : arguments) {
             command.add(unix(Path.of(argument)));
@@ -151,8 +161,11 @@ class DeliveryToolScriptTest {
         String output = Files.readString(log, StandardCharsets.UTF_8);
         assertThat(finished).as("%s が 15 分で終わる", script).isTrue();
         assertThat(process.exitValue()).as("%s が成功する。出力の末尾:%n%s", script, tail(output)).isZero();
-        assertThat(output).as(script).containsPattern(java.util.regex.Pattern.quote(summary) + "[1-9][0-9]* cases, 0 mismatched");
+        java.util.regex.Matcher counted = java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(summary) + "([1-9][0-9]*) cases, 0 mismatched")
+                .matcher(output);
+        assertThat(counted.find()).as("%s の要約（%s<件数> cases, 0 mismatched）。出力の末尾:%n%s", script, summary, tail(output)).isTrue();
         assertThat(output.lines().filter(line -> line.startsWith("NG "))).as(script).isEmpty();
+        return Integer.parseInt(counted.group(1));
     }
 
     /** bash（Windows では Git for Windows の bash。WSL の bash は使わない）。 */
