@@ -101,21 +101,30 @@ public class CustomUserDetailsService implements UserDetailsService {
             Collections.singletonList(authority),
             oidcSecurityProperties.getTenantId()
         );
-        // 無効・lock中の利用者は、DaoAuthenticationProvider が照合の前に拒否する（isEnabled・isAccountNonLocked）
+        // 無効・lock中の利用者は、DaoAuthenticationProvider が照合の前の検査で拒否する（isEnabled・isAccountNonLocked）。
+        // Spring Security 6.5 から、その拒否でも provider が利用者の hash との照合を1回行う（alwaysPerformAdditionalChecksOnUser の
+        // 既定が true）。ここでも照合すると2回になり、時間で見分けられるため、encoder の照合はせず lock の照会だけを合わせる
         if (!loginUser.isEnabled() || !loginUser.isAccountNonLocked()) {
-            equalizeTiming();
+            equalizeLockQuery();
         }
         return loginUser;
     }
 
     /**
      * 照合の前に拒否する経路でも、照合する経路と同じ回数（1回）だけ encoder の照合を行う（review P2-5）。しないと、BCrypt の時間の
-     * 有無だけで、break-glass の名前・初期管理者・別 tenant・無効・lock 中の口座を外から見分けられる。未知の利用者は
-     * {@code DaoAuthenticationProvider} が同じ目的の照合を1回行うため、ここでは行わない。数える失敗が行う利用者行の lock の照会も1回行い、
-     * 数えない拒否（停止中・local login を許していない口座）との往復の差を縮める（ENT-AUTH-E C3。空の名前の行は無い）。
+     * 有無だけで、break-glass の名前・初期管理者・別 tenant の口座を外から見分けられる。未知の利用者と、無効・lock 中の口座は
+     * {@code DaoAuthenticationProvider} が同じ目的の照合を1回行うため、ここでは行わない。
      */
     private void equalizeTiming() {
         passwordEncoder.matches(TIMING_GUARD_INPUT, timingGuardHash);
+        equalizeLockQuery();
+    }
+
+    /**
+     * 数える失敗が行う利用者行の lock の照会を1回行い、数えない拒否（停止中・local login を許していない口座）との往復の差を縮める
+     * （ENT-AUTH-E C3。空の名前の行は無い）。
+     */
+    private void equalizeLockQuery() {
         sysUserMapper.selectByUsernameForUpdate("");
     }
 
