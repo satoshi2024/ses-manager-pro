@@ -141,6 +141,11 @@ class ImportValidationSealRealMySqlTest {
 
         createSchema(jdbc);
         cleanTables();
+        // 各 method を、空にした表の統計から始める（新しい container で最初に走る method と同じ状態）。
+        // posW3d_mysql100k… が 10 万行を書いて統計を取り直すと、次の method の cleanTables で行を消しても
+        // InnoDB の永続統計は 10 万行のまま残り、後の method の振舞いが method の順に依って変わる
+        // （Runner の seed 20261207 で、その 2 つ後の negW3c_finalRowLockWait… が 2 回とも落ち、取り直さない親の commit では通った）。
+        analyzeRowTable();
 
         authorization = mock(ImportMetadataAuthorizationService.class);
         when(authorization.requireCurrentAuthorization()).thenReturn(context);
@@ -840,12 +845,11 @@ class ImportValidationSealRealMySqlTest {
         String contents = csv.toString();
         var fixture = setupFixture(contents);
         var sealedLease = service.seal(fixture.capability);
-        // EXPLAIN の計画は InnoDB の統計に依る。10 万行を書いた直後は統計の自動の再計算（非同期）が間に合わず、
-        // それより前の小さな表の統計のまま全表走査を選ぶことがある（surefire 3.6.1 で method の順が乱数になり、
-        // CI の seed 158958398715 で rows=500 の見積りの type=ALL として出た）。統計を確定させてから、
-        // 最大件数で row の index が選ばれることを確かめる。
-        List<Map<String, Object>> analyzed = jdbc.queryForList("ANALYZE TABLE t_import_validation_row");
-        assertEquals("OK", analyzed.get(analyzed.size() - 1).get("Msg_text"), "統計の更新: " + analyzed);
+        // EXPLAIN の計画は InnoDB の統計に依る。試験の container では、10 万行を書いた後も統計が書いた行数に
+        // 追い付いていないことがあり、それより前の小さな表の統計のまま全表走査を選ぶ（surefire 3.6.1 で method の順が
+        // 乱数になり、CI の seed 158958398715 で rows=500 の見積りの type=ALL として出た）。統計を取り直してから、
+        // 最大件数で row の index が選ばれることを確かめる（後の method へは setUp の取り直しで持ち越さない）。
+        analyzeRowTable();
         Map<String, Object> rowPagePlan = jdbc.queryForMap("""
                 EXPLAIN SELECT source_row_number,source_row_sha256,canonical_fingerprint,disposition,finding_codes,row_commit_sha256
                 FROM t_import_validation_row WHERE tenant_id=? AND job_id=? AND validation_run_id=?
@@ -2255,6 +2259,11 @@ class ImportValidationSealRealMySqlTest {
             return (ImportValidationAppendService.ValidatedChunk) ctor.newInstance(
                     chunkLease, service.appendSnapshot(chunkLease), rows);
         } catch (Exception e) { throw new RuntimeException(e); }
+    }
+
+    private void analyzeRowTable() {
+        List<Map<String, Object>> analyzed = jdbc.queryForList("ANALYZE TABLE t_import_validation_row");
+        assertEquals("OK", analyzed.get(analyzed.size() - 1).get("Msg_text"), "統計の更新: " + analyzed);
     }
 
     private void cleanTables() {
