@@ -4,8 +4,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpRequest;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.ClientHttpResponse;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.mock.http.client.MockClientHttpResponse;
 import org.springframework.security.oauth2.client.endpoint.OAuth2AccessTokenResponseClient;
@@ -17,8 +19,13 @@ import org.springframework.security.oauth2.core.endpoint.OAuth2AccessTokenRespon
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationExchange;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationResponse;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.RestClient;
 
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -118,6 +125,49 @@ class OidcClientRegistrationConfigurationTest {
         assertThatThrownBy(() -> client.getTokenResponse(grant()))
                 .isInstanceOfSatisfying(OAuth2AuthorizationException.class,
                         failure -> assertThat(failure.getError().getErrorCode()).isEqualTo("invalid_token_response"));
+    }
+
+    /**
+     * bean の oidcTokenResponseClient は、設定の connect/read の timeout を token の交換の接続に配線する。RestClient と request
+     * factory は外から読めないため reflection で取り出し、接続の object を作るだけにする（HttpURLConnection は connect するまで
+     * socket を開かない）。
+     */
+    @Test
+    void beanのtokenの交換のclientは設定のconnectとreadのtimeoutを接続に配線する() throws IOException {
+        OidcSecurityProperties properties = new OidcSecurityProperties();
+        properties.setConnectTimeoutMillis(1234);
+        properties.setReadTimeoutMillis(5678);
+
+        HttpURLConnection connection = tokenConnection(new OidcClientRegistrationConfiguration().oidcTokenResponseClient(properties));
+
+        assertThat(connection.getConnectTimeout()).isEqualTo(1234);
+        assertThat(connection.getReadTimeout()).isEqualTo(5678);
+    }
+
+    /** 100ms 未満（0 は無限の待ちになる）の設定は、従来どおり 100ms に上げる。 */
+    @Test
+    void beanのtokenの交換のclientは100ms未満のtimeoutを100msに上げる() throws IOException {
+        OidcSecurityProperties properties = new OidcSecurityProperties();
+        properties.setConnectTimeoutMillis(0);
+        properties.setReadTimeoutMillis(99);
+
+        HttpURLConnection connection = tokenConnection(new OidcClientRegistrationConfiguration().oidcTokenResponseClient(properties));
+
+        assertThat(connection.getConnectTimeout()).isEqualTo(100);
+        assertThat(connection.getReadTimeout()).isEqualTo(100);
+    }
+
+    /** client の RestClient が使う request factory で token URI への接続の object を作る（connect はしない）。 */
+    private static HttpURLConnection tokenConnection(
+            OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest> client) throws IOException {
+        Object restClient = ReflectionTestUtils.getField(client, "restClient");
+        assertThat(restClient).as("client の RestClient").isInstanceOf(RestClient.class);
+        Object factory = ReflectionTestUtils.getField(restClient, "clientRequestFactory");
+        assertThat(factory).as("RestClient の request factory").isInstanceOf(SimpleClientHttpRequestFactory.class);
+        ClientHttpRequest request = ((ClientHttpRequestFactory) factory).createRequest(URI.create(TOKEN_URI), HttpMethod.POST);
+        Object connection = ReflectionTestUtils.getField(request, "connection");
+        assertThat(connection).as("request の接続").isInstanceOf(HttpURLConnection.class);
+        return (HttpURLConnection) connection;
     }
 
     /** 送った request を {@code sent} に残し、決めた status と JSON を返す request factory。socket は開かない。 */
