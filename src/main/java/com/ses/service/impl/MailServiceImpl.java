@@ -47,6 +47,8 @@ public class MailServiceImpl implements MailService {
      * 自分自身のproxy（{@code executeSend} の {@code @Async} を効かせるため）。{@code @EnableAsync} 既定のinterface proxyでは
      * beanはJDK proxyになり {@code MailServiceImpl} 型へ解決できないため、interface型で取得する（RB-PRERUN 2。
      * 実装class型の {@code @Lazy} 自己注入は初回送信時に {@code BeanNotOfRequiredTypeException} になり、配信がQUEUEDのまま残った）。
+     * Spring Framework 7 では Spring Boot の {@code spring.aop.proxy-target-class}（既定 true）が {@code @Async} の proxy にも効き、
+     * beanはCGLIB proxyになるが、proxyの方式に依らずproxyを通るようinterface型のままにする。
      * Springを使わない単体テストでは注入されずnullのまま。
      */
     @Autowired
