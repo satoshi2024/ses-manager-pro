@@ -340,7 +340,7 @@ jobs:
             echo "Error: CHANGELOG.md に版の節が無い"
             exit 1
           fi
-          mvn -B -q package -Prelease -DskipTests -Drevision="$version" -Drelease.commit="${GITHUB_SHA::12}"
+          mvn -B -q clean package -Prelease -DskipTests -Drevision="$version" -Drelease.commit="${GITHUB_SHA::12}"
           timeout 900 bash scripts/release/trial-delivery.sh "target/ses-manager-pro-$version-release.jar" "$version" "${GITHUB_SHA::12}" \
             "$RUNNER_TEMP/trial-delivery" --forbid "$GITHUB_REPOSITORY_OWNER"
 

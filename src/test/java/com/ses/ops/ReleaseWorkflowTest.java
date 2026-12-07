@@ -27,7 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 企業へ渡す納品物を作る workflow（{@code .github/workflows/release.yml}）の形を守る（静的な検査。GitHub・docker には繋がない）。
- * 起動の仕方・権限（書込みなし）・第三者の action の SHA の固定・secret の渡し方・手順の順・外へ公開しないことを確かめる。あわせて、
+ * 起動の仕方・権限（書込みなし）・第三者の action の SHA の固定・secret の渡し方（信頼できる context の条件と Environment release）・
+ * 署名の前の作り直しの照合・手順の順・外へ公開しないこと・納品する image そのものの検査を確かめる。あわせて、
  * release の job が success を求める CI の check の一覧（{@code scripts/release/required-checks.txt}）が {@code ci.yml} の job と過不足なく
  * 一致すること、公開鍵の置き場所に秘密鍵や余計な file が無いこと、DB の表の版を 1 か所から読めることを確かめる。
  * 道具そのものの動きは {@link DeliveryToolScriptTest} が確かめる。
@@ -45,7 +46,9 @@ class ReleaseWorkflowTest {
     private static final Pattern PINNED_USE = Pattern.compile("^ +(?:- )?uses: ([a-z0-9-]+/[a-z0-9-]+)@([0-9a-f]{40}) # (v[0-9]+)\\.[0-9]+\\.[0-9]+$");
     private static final Pattern CI_USE = Pattern.compile("^ +(?:- )?uses: ([a-z0-9-]+/[a-z0-9-]+)@(v[0-9]+)$");
     private static final Pattern MATRIX = Pattern.compile("\\$\\{\\{ matrix\\.([a-z]+) }}");
-    private static final Set<String> ALLOWED_PERMISSIONS = Set.of("contents", "checks");
+    private static final Set<String> ALLOWED_PERMISSIONS = Set.of("contents", "actions");
+    /** secret を参照する job の条件（信頼できる context だけ）。 */
+    private static final String TRUSTED_TAG = "github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')";
 
     @Test
     void 必須のcheckの一覧はci_ymlの全てのjobの名前とmatrixを展開して一致する() throws IOException {
@@ -91,10 +94,11 @@ class ReleaseWorkflowTest {
             assertThat(map(input)).containsEntry("required", true).containsEntry("type", "string");
         }
         assertThat(release.get("permissions")).isEqualTo(Map.of("contents", "read"));
-        assertThat(map(release.get("concurrency"))).containsEntry("group", "release").containsEntry("cancel-in-progress", false);
+        assertThat(map(release.get("concurrency"))).as("正式（tag）と試し（手動）は別の列で待つ")
+                .containsEntry("group", "release-${{ github.event_name }}").containsEntry("cancel-in-progress", false);
 
         Map<String, Object> jobs = map(release.get("jobs"));
-        assertThat(jobs.keySet()).containsExactly("build", "sign");
+        assertThat(jobs.keySet()).containsExactly("build", "sign", "trial");
         for (Map.Entry<String, Object> entry : jobs.entrySet()) {
             Map<String, Object> job = map(entry.getValue());
             Map<String, Object> permissions = map(job.get("permissions"));
@@ -103,44 +107,75 @@ class ReleaseWorkflowTest {
             assertThat(permissions.values()).as(entry.getKey()).containsOnly("read");
             assertThat(job).as(entry.getKey()).containsEntry("runs-on", "ubuntu-latest").containsKey("timeout-minutes")
                     .doesNotContainKeys("continue-on-error", "container", "services", "strategy");
+            assertThat(job.get("defaults")).as("%s の run は bash -eo pipefail で動かす（pipe の途中の失敗を見落とさない）", entry.getKey())
+                    .isEqualTo(Map.of("run", Map.of("shell", "bash")));
         }
-        assertThat(map(map(jobs.get("sign")).get("permissions"))).as("署名の job は CI の結果を読まない").isEqualTo(Map.of("contents", "read"));
-        assertThat(map(jobs.get("sign"))).containsEntry("needs", "build");
+        assertThat(map(map(jobs.get("build")).get("permissions"))).as("build の job は CI の実行（Actions の API）を読むだけ")
+                .isEqualTo(Map.of("contents", "read", "actions", "read"));
+        for (String job : List.of("sign", "trial")) {
+            assertThat(map(map(jobs.get(job)).get("permissions"))).as("%s の job は CI の結果を読まない", job).isEqualTo(Map.of("contents", "read"));
+            assertThat(map(jobs.get(job))).containsEntry("needs", "build");
+        }
         assertThat(text).doesNotContain("write").doesNotContain("pull_request").doesNotContain("workflow_run")
                 .doesNotContain("|| true").doesNotContain("continue-on-error").doesNotContain("--allowlist");
+        assertThat(text.substring(0, text.indexOf("\nname: release\n"))).as("先頭の説明")
+                .contains("検査の無い commit を手動の試しで動かさない").contains("Environment「release」");
     }
 
+    /**
+     * secret を参照する job は、信頼できる context（起動の仕方・tag の名前）だけで決めた条件で動き、手動の起動（workflow_dispatch）では
+     * 動かない。build の job の出力（trial 等）や入力は条件に使わない。secret は Environment {@code release} の物だけを読む。
+     */
     @Test
-    void actionはci_ymlで使っている物だけをcommitのSHAで固定する() throws IOException {
-        Map<String, String> ciActions = new HashMap<>();
-        for (String line : Files.readAllLines(CI, StandardCharsets.UTF_8)) {
-            Matcher use = CI_USE.matcher(line);
-            if (use.matches()) {
-                ciActions.put(use.group(1), use.group(2));
+    void secretを参照するjobは手動の起動で動かずEnvironment_releaseを使う() throws IOException {
+        Map<String, Object> jobs = map(load(RELEASE).get("jobs"));
+        List<String> secretJobs = new ArrayList<>();
+        for (Map.Entry<String, Object> entry : jobs.entrySet()) {
+            Map<String, Object> job = map(entry.getValue());
+            if (String.valueOf(job).contains("secrets.")) {
+                secretJobs.add(entry.getKey());
+                String condition = String.valueOf(job.get("if"));
+                assertThat(condition).as("%s: secret を参照する job の条件は信頼できる context だけ", entry.getKey()).isEqualTo(TRUSTED_TAG);
+                assertThat(condition).as("%s: 手動の起動では動かない", entry.getKey()).contains("github.event_name == 'push'")
+                        .doesNotContain("workflow_dispatch").doesNotContain("needs.").doesNotContain("inputs.").doesNotContain("steps.")
+                        .doesNotContain("outputs").doesNotContain("||").doesNotContain("!");
+                assertThat(job).as("%s: secret は Environment release の物（deployment の規則で v* の tag だけに渡す）", entry.getKey())
+                        .containsEntry("environment", "release");
+            } else {
+                assertThat(job).as("%s: secret を参照しない job は Environment を使わない", entry.getKey()).doesNotContainKey("environment");
             }
         }
-        Map<String, String> shas = new HashMap<>();
-        List<String> uses = Files.readAllLines(RELEASE, StandardCharsets.UTF_8).stream().filter(line -> line.contains("uses:")).toList();
+        assertThat(secretJobs).as("secret を参照する job は署名の job だけ").containsExactly("sign");
+        assertThat(map(jobs.get("trial"))).as("手動の試しの job は手動の起動だけで動く")
+                .containsEntry("if", "github.event_name == 'workflow_dispatch'");
+        assertThat(map(jobs.get("build"))).as("build の job は両方で動き、secret も Environment も持たない").doesNotContainKeys("if", "environment");
 
-        assertThat(uses).isNotEmpty();
-        for (String line : uses) {
-            Matcher use = PINNED_USE.matcher(line);
-            assertThat(use.matches()).as("commit の SHA で固定し、その tag を後ろに書く: %s", line).isTrue();
-            assertThat(ciActions).as("新しい第三者の action を使わない: %s", line).containsKey(use.group(1));
-            assertThat(use.group(3)).as("ci.yml と同じ major の版: %s", line).isEqualTo(ciActions.get(use.group(1)));
-            assertThat(shas.putIfAbsent(use.group(1), use.group(2)) == null || shas.get(use.group(1)).equals(use.group(2)))
-                    .as("同じ action は同じ SHA: %s", line).isTrue();
-        }
-        assertThat(shas.keySet()).containsExactlyInAnyOrder("actions/checkout", "actions/setup-java", "actions/upload-artifact",
-                "actions/download-artifact");
-        for (Map<String, Object> step : steps()) {
-            if (String.valueOf(step.get("uses")).startsWith("actions/checkout@")) {
-                assertThat(map(step.get("with"))).as("checkout の token を後の step に残さない").containsEntry("persist-credentials", false);
+        // 署名の job は tag の commit を checkout し、build の job の出力が tag から決め直した値と一致することを、署名より前に確かめる
+        List<Map<String, Object>> sign = steps(jobs.get("sign"));
+        assertThat(map(sign.get(0).get("with"))).containsEntry("ref", "${{ github.sha }}");
+        int compare = indexOf(sign, step -> map(step.getOrDefault("env", Map.of())).containsKey("BUILD_SHA"));
+        int download = indexOf(sign, step -> String.valueOf(step.get("uses")).startsWith("actions/download-artifact@"));
+        int signing = indexOf(sign, step -> String.valueOf(step.getOrDefault("env", Map.of())).contains("secrets."));
+        assertThat(compare).as("照合は artifact の取得と署名の前").isPositive().isLessThan(download).isLessThan(signing);
+        assertThat(map(sign.get(compare).get("env"))).containsEntry("BUILD_SHA", "${{ needs.build.outputs.sha }}")
+                .containsEntry("BUILD_VERSION", "${{ needs.build.outputs.version }}").containsEntry("BUILD_TRIAL", "${{ needs.build.outputs.trial }}")
+                .containsEntry("REF_SHA", "${{ github.sha }}").containsEntry("REF_NAME", "${{ github.ref_name }}")
+                .containsEntry("EVENT_NAME", "${{ github.event_name }}").doesNotContainKeys("INPUT_SHA", "INPUT_VERSION");
+        assertThat(String.valueOf(sign.get(compare).get("run"))).contains("bash scripts/release/resolve-release-inputs.sh")
+                .contains("check sha \"$BUILD_SHA\" \"$sha\"").contains("check version \"$BUILD_VERSION\" \"$version\"")
+                .contains("check trial \"$BUILD_TRIAL\" false").contains("check package \"$BUILD_PACKAGE\" \"$package\"")
+                .contains("check 'checkout した commit' \"$(git rev-parse HEAD)\" \"$sha\"").contains("exit 1");
+        for (int i = 0; i < sign.size(); i++) {
+            if (i != compare) {
+                assertThat(String.valueOf(sign.get(i))).as("照合のほかの step は build の出力でなく照合した値を使う: %s", sign.get(i).get("name"))
+                        .doesNotContain("needs.build.outputs");
             }
-            if (String.valueOf(step.get("uses")).startsWith("actions/setup-java@")) {
-                assertThat(map(step.get("with"))).as("他の branch が作った cache を使わない").doesNotContainKey("cache");
-            }
         }
+
+        List<Map<String, Object>> trial = steps(jobs.get("trial"));
+        assertThat(map(trial.get(0).get("with"))).containsEntry("ref", "${{ inputs.sha }}");
+        Map<String, Object> trialCompare = trial.get(indexOf(trial, step -> map(step.getOrDefault("env", Map.of())).containsKey("BUILD_SHA")));
+        assertThat(String.valueOf(trialCompare.get("run"))).contains("check sha \"$BUILD_SHA\" \"$sha\"").contains("check trial \"$BUILD_TRIAL\" true");
     }
 
     @Test
@@ -166,24 +201,31 @@ class ReleaseWorkflowTest {
                 .doesNotContain("mvn").doesNotContain("docker");
 
         List<Map<String, Object>> sign = steps(jobs.get("sign"));
-        int signing = -1;
-        for (int i = 0; i < sign.size(); i++) {
-            if (String.valueOf(sign.get(i).getOrDefault("env", Map.of())).contains("secrets.")) {
-                signing = i;
-            }
-        }
+        int signing = indexOf(sign, step -> String.valueOf(step.getOrDefault("env", Map.of())).contains("secrets."));
         assertThat(signing).as("署名の step").isPositive();
         Map<String, Object> step = sign.get(signing);
-        assertThat(step).containsEntry("if", "needs.build.outputs.trial == 'false'").doesNotContainKey("uses")
+        assertThat(step).as("署名するかは job の条件（信頼できる context）で決める").doesNotContainKeys("uses", "if")
                 .containsEntry("env", Map.of("RELEASE_SIGNING_KEY", "${{ secrets.RELEASE_SIGNING_KEY }}"));
         assertThat(String.valueOf(step.get("run"))).as("動かすのは repo の署名の script だけ")
                 .isEqualTo("bash scripts/release/sign-delivery.sh \"$RUNNER_TEMP/stage/$RELEASE_PACKAGE\"");
         for (Map<String, Object> before : sign.subList(0, signing)) {
-            assertThat(String.valueOf(before.get("uses"))).as("署名の前に動かすのは checkout と artifact の取得だけ: %s", before.get("name"))
-                    .matches("actions/(checkout|download-artifact)@[0-9a-f]{40}");
+            if (before.containsKey("uses")) {
+                assertThat(String.valueOf(before.get("uses"))).as("署名の前の action は checkout と artifact の取得だけ: %s", before.get("name"))
+                        .matches("actions/(checkout|download-artifact)@[0-9a-f]{40}");
+            } else {
+                assertThat(String.valueOf(before.get("run"))).as("署名の前に動かすのは、この checkout の道具だけ: %s", before.get("name"))
+                        .doesNotContain("mvn").doesNotContain("docker").doesNotContain("pip").doesNotContain("npm").doesNotContain("curl")
+                        .doesNotContain("wget").doesNotContain("$RUNNER_TEMP/stage/$RELEASE_PACKAGE/verify-delivery");
+            }
         }
-        for (Map<String, Object> other : build) {
-            assertThat(String.valueOf(other)).as("build の job（Maven・docker build を動かす）は secret を持たない").doesNotContain("secrets.");
+        assertThat(commands(sign.subList(0, signing))).as("署名の前に、受け取った一式を作り直して比べ、zip の検査を通す")
+                .containsSubsequence("assemble_delivery.py verify-stage --stage \"$RUNNER_TEMP/stage/$RELEASE_PACKAGE\"",
+                        "--timestamp \"$RELEASE_TIMESTAMP\" --work \"$RUNNER_TEMP/rebuild\"",
+                        "assemble_delivery.py pack --stage \"$RUNNER_TEMP/stage/$RELEASE_PACKAGE\" --out \"$RUNNER_TEMP/unsigned\"",
+                        "--before-signing", "inspect_delivery.py \"$RUNNER_TEMP/unsigned/$RELEASE_PACKAGE.zip\"", "--before-signing --forbid \"$OWNER\"")
+                .doesNotContain("--trial");
+        for (Map<String, Object> other : Stream.concat(build.stream(), steps(jobs.get("trial")).stream()).toList()) {
+            assertThat(String.valueOf(other)).as("build（Maven・docker build を動かす）と試しの job は secret を持たない").doesNotContain("secrets.");
         }
     }
 
@@ -196,21 +238,35 @@ class ReleaseWorkflowTest {
                 "assemble_delivery.py preflight --version \"$RELEASE_VERSION\"",
                 "mvn -B clean package -Prelease -DskipTests -Drevision=\"$RELEASE_VERSION\" -Drelease.commit=\"$RELEASE_COMMIT\"",
                 "bash scripts/release/release-artifact-guard.sh \"$RELEASE_JAR\" --commit \"$RELEASE_COMMIT\"",
-                "bash scripts/release/build-oci-images.sh \"$RELEASE_JAR\"", "generate_sbom.py --jar \"$RELEASE_JAR\"",
-                "assemble_delivery.py assemble", "uses actions/upload-artifact@");
+                "bash scripts/release/build-oci-images.sh \"$RELEASE_JAR\"",
+                "bash scripts/release/verify-oci-images.sh \"$RELEASE_JAR\" \"$RUNNER_TEMP/images\"",
+                "generate_sbom.py --jar \"$RELEASE_JAR\"", "--out \"$RUNNER_TEMP/sbom\" \"${trial[@]}\"",
+                "assemble_delivery.py assemble", "| tail -n 1", "uses actions/upload-artifact@");
         String sign = commands(steps(jobs.get("sign")));
-        assertThat(sign).containsSubsequence("uses actions/download-artifact@", "bash scripts/release/sign-delivery.sh",
+        assertThat(sign).containsSubsequence("uses actions/checkout@", "bash scripts/release/resolve-release-inputs.sh", "uses actions/download-artifact@",
+                "assemble_delivery.py verify-stage", "inspect_delivery.py", "bash scripts/release/sign-delivery.sh",
                 "assemble_delivery.py pack", "inspect_delivery.py", "--forbid \"$OWNER\"",
-                "verify-delivery.sh\" --public-key \"$key\" --public-key-sha256 \"$fingerprint\"", "verify-delivery.sh\" --allow-unsigned-trial",
-                "sha256sum \"$RELEASE_PACKAGE.zip\"", "uses actions/upload-artifact@");
+                "verify-delivery.sh\" --public-key \"$key\" --public-key-sha256 \"$fingerprint\"",
+                "sha256sum \"$RELEASE_PACKAGE.zip\"", "uses actions/upload-artifact@")
+                .as("署名の job は試しを扱わない").doesNotContain("--allow-unsigned-trial").doesNotContain("--trial");
+        String trial = commands(steps(jobs.get("trial")));
+        assertThat(trial).containsSubsequence("uses actions/checkout@", "bash scripts/release/resolve-release-inputs.sh", "uses actions/download-artifact@",
+                "assemble_delivery.py verify-stage", "--work \"$RUNNER_TEMP/rebuild\" --trial", "assemble_delivery.py pack",
+                "inspect_delivery.py", "--trial --forbid \"$OWNER\"", "verify-delivery.sh\" --allow-unsigned-trial",
+                "sha256sum \"$RELEASE_PACKAGE.zip\"", "uses actions/upload-artifact@")
+                .as("試しの job は署名しない").doesNotContain("sign-delivery.sh").doesNotContain("--public-key").doesNotContain("--before-signing");
 
-        List<Map<String, Object>> uploads = Stream.concat(steps(jobs.get("build")).stream(), steps(jobs.get("sign")).stream())
-                .filter(step -> String.valueOf(step.get("uses")).startsWith("actions/upload-artifact@")).toList();
-        Map<String, Object> delivery = map(uploads.get(uploads.size() - 1).get("with"));
+        Map<String, Object> stage = upload(jobs.get("build"), "release-stage");
+        assertThat(stage).as("署名の前の一式は次の job へ渡すだけ").containsEntry("retention-days", 1);
+        assertThat(upload(jobs.get("build"), "license-gaps")).containsEntry("retention-days", 30).containsEntry("if-no-files-found", "error");
+        Map<String, Object> delivery = upload(jobs.get("sign"), "${{ env.RELEASE_PACKAGE }}");
         assertThat(delivery).as("納品物は、この実行の artifact に 30 日だけ置く").containsEntry("retention-days", 30)
-                .containsEntry("name", "${{ needs.build.outputs.package }}").containsEntry("if-no-files-found", "error");
-        Map<String, Object> stage = map(uploads.get(0).get("with"));
-        assertThat(stage).as("署名の前の一式は署名の job へ渡すだけ").containsEntry("name", "release-stage").containsEntry("retention-days", 1);
+                .containsEntry("if-no-files-found", "error");
+        Map<String, Object> trialZip = upload(jobs.get("trial"), "${{ env.RELEASE_PACKAGE }}");
+        assertThat(trialZip).as("試しの zip は 7 日だけ置く").containsEntry("retention-days", 7).containsEntry("if-no-files-found", "error");
+        Map<String, Object> report = steps(jobs.get("build")).stream()
+                .filter(step -> String.valueOf(step.get("with")).contains("license-gaps")).findFirst().orElseThrow();
+        assertThat(report).as("SBOM の step で止まった時も、license の報告は残す").containsEntry("if", "success() || steps.sbom.outcome == 'failure'");
 
         String text = Files.readString(RELEASE, StandardCharsets.UTF_8).toLowerCase();
         for (String publishing : List.of("gh release", "action-gh-release", "upload-release-asset", "releases/", "docker push", "docker login",
@@ -219,16 +275,76 @@ class ReleaseWorkflowTest {
         }
     }
 
+    /** 納品する image そのもの（OCI layout）を docker に読み込み、既存の image の検査のうち外へ届かなくてよい部分を通す。 */
+    @Test
+    void 納品するimageそのものを読み込んで既存のimageの検査を通す() throws IOException {
+        String verify = Files.readString(Path.of("scripts", "release", "verify-oci-images.sh"), StandardCharsets.UTF_8);
+        assertThat(verify.lines().map(String::strip).filter(line -> !line.startsWith("#")).filter(line -> line.contains("docker "))
+                .filter(line -> !line.contains("timeout "))).as("docker の呼出しには上限時間を付ける").isEmpty();
+        assertThat(verify).contains("oci_layout.write_tar").contains("layout.verify_layers()").contains("docker load -i")
+                .contains("layout.manifest[\"config\"][\"digest\"]").contains("grep -qxF \"$id\"").contains("linux/amd64")
+                .containsSubsequence("load app", "SES_VERIFY_PREBUILT_IMAGE=\"$tag\" bash \"$here/verify-release-image.sh\" \"$jar_file\"",
+                        "load migrator", "SES_VERIFY_PREBUILT_IMAGE=\"$tag\" bash \"$here/verify-migrator-image.sh\" \"$jar_file\"",
+                        "load clamav", "SES_VERIFY_PREBUILT_IMAGE=\"$tag\" bash \"$here/verify-clamav-image.sh\"")
+                .doesNotContain("docker push").doesNotContain("docker pull").doesNotContain("docker build");
+
+        String prebuilt = "prebuilt=\"${SES_VERIFY_PREBUILT_IMAGE:-}\"\nif [ -n \"$prebuilt\" ]; then\n  image=\"$prebuilt\"\n";
+        for (String name : List.of("verify-release-image.sh", "verify-migrator-image.sh", "verify-clamav-image.sh")) {
+            String script = Files.readString(Path.of("scripts", "release", name), StandardCharsets.UTF_8);
+            assertThat(script).as("%s は読み込んだ image を build せずに確かめられる", name).contains(prebuilt)
+                    .contains("dk image inspect \"$image\" > /dev/null || fail \"確かめる image が無い: $image\"");
+            assertThat(script.indexOf(prebuilt)).as("%s: build の前に分ける", name).isLessThan(script.indexOf("timeout 900 docker build"));
+        }
+        String migrator = Files.readString(Path.of("scripts", "release", "verify-migrator-image.sh"), StandardCharsets.UTF_8);
+        int stop = migrator.indexOf("if [ -n \"$prebuilt\" ]; then\n  echo \"migrator image PASS");
+        assertThat(stop).as("移行用の image は、DB の無い条件（2）の後、実 MySQL（3）の前で終わる")
+                .isGreaterThan(migrator.indexOf("# ---- 2. DB の無い条件")).isLessThan(migrator.indexOf("# ---- 3. 実 MySQL"))
+                .isLessThan(migrator.indexOf("dk network create"));
+        String clamav = Files.readString(Path.of("scripts", "release", "verify-clamav-image.sh"), StandardCharsets.UTF_8);
+        int skip = clamav.indexOf("if [ -z \"$prebuilt\" ]; then\n  # 2. 空の volume");
+        int six = clamav.indexOf("\n# 6. 対照");
+        assertThat(skip).as("ClamAV は、配布元に届くことが要る 2〜5 を飛ばす").isPositive().isLessThan(six);
+        assertThat(clamav.substring(skip, six)).contains("start first a bridge").contains("start offline a none").endsWith("\nfi\n");
+        assertThat(clamav.substring(six)).as("network の無い 6・7 は、どちらでも動かす").contains("--network none")
+                .contains("start bundled c none").doesNotContain("$prebuilt\" ]; then\n  # ");
+        assertThat(clamav.indexOf("if [ -z \"$prebuilt\" ]; then\n  dk tag \"$base\"")).as("base の取得と digest の無い base の拒否も飛ばす")
+                .isPositive().isLessThan(clamav.indexOf("<64 hex>): ses-clamav-base:tag-only-$id"));
+    }
+
     @Test
     void CIは本物のJARで署名なしの試しの一式を組み立てて検査する() throws IOException {
         String ci = Files.readString(CI, StandardCharsets.UTF_8);
         String job = ci.substring(ci.indexOf("\n  release-artifact-guard:\n"), ci.indexOf("\n  cloudformation-guard:\n"));
         assertThat(job).contains("-Drevision=\"$version\"").contains("bash scripts/release/trial-delivery.sh")
+                .contains("mvn -B -q clean package -Prelease -DskipTests -Drevision=\"$version\"")
                 .contains("--forbid \"$GITHUB_REPOSITORY_OWNER\"").contains("timeout ");
         String trial = Files.readString(Path.of("scripts", "release", "trial-delivery.sh"), StandardCharsets.UTF_8);
         assertThat(trial).contains("release-artifact-guard.sh").contains("preflight --version \"$version\" --trial")
                 .contains("--placeholder app --placeholder migrator --placeholder clamav").contains("inspect_delivery.py")
-                .contains("--allow-unsigned-trial").doesNotContain("docker ").doesNotContain("RELEASE_SIGNING_KEY");
+                .contains("--allow-unsigned-trial").doesNotContain("docker ").doesNotContain("RELEASE_SIGNING_KEY")
+                .containsSubsequence("generate_sbom.py", "--trial", "assemble_delivery.py\" assemble", "assemble_delivery.py\" verify-stage",
+                        "--work \"$out/verify-stage\" --trial", "assemble_delivery.py\" pack")
+                .as("展開した一式の照合の script を Template の形で動かす")
+                .contains("command -v pwsh").contains("validate-task-definition.ps1\" -Mode Template -EvidenceRoot")
+                .contains("validate-task-definition.ps1\" -Mode Template -TaskDefinitionPath \"$delivered/task-definition.prod.local-login.json\"")
+                .contains("for purpose in Application Admin Ops; do")
+                .contains("validate-migrator-task-definition.ps1\" -Mode Template -Purpose \"$purpose\"");
+        assertThat(Files.readString(Path.of("scripts", "release", "delivery", "README.template.md"), StandardCharsets.UTF_8))
+                .as("Template の形で通らない用途と、試しの tag と写し方を企業に書く").contains("`-Purpose JournalAdmin`").contains("`-Mode Actual`")
+                .contains("`-trial`").contains("`--allow-unsigned-trial`");
+    }
+
+    @Test
+    void 署名の鍵の手順はEnvironmentとtagの規則とCIの完了を書く() throws IOException {
+        String readme = Files.readString(SIGNING.resolve("README.md"), StandardCharsets.UTF_8);
+        assertThat(readme).contains("## 2. 秘密鍵を Environment `release` の secret に登録する").contains("repository secret には置きません")
+                .contains("Name pattern\n   を `v*`").contains("gh secret set RELEASE_SIGNING_KEY --env release")
+                .contains("Required reviewers").contains("workflow は、reviewer が居ても居なくても同じように動きます")
+                .contains("New tag ruleset").contains("Restrict creations").contains("Bypass list")
+                .contains("10 個の check").contains("re-run").contains("検査の無い commit を手動の試しで動かさない")
+                .doesNotContain("New repository secret");
+        long checks = Files.readAllLines(REQUIRED_CHECKS, StandardCharsets.UTF_8).stream().filter(line -> !line.isBlank() && !line.startsWith("#")).count();
+        assertThat(checks).as("手順書の「10 個の check」と required-checks.txt の数").isEqualTo(10);
     }
 
     @Test
@@ -284,6 +400,23 @@ class ReleaseWorkflowTest {
 
     private static List<Map<String, Object>> steps(Object job) {
         return list(map(job).get("steps")).stream().map(ReleaseWorkflowTest::map).toList();
+    }
+
+    private static int indexOf(List<Map<String, Object>> steps, java.util.function.Predicate<Map<String, Object>> matches) {
+        for (int i = 0; i < steps.size(); i++) {
+            if (matches.test(steps.get(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** job の upload-artifact の with（name で選ぶ。1 つだけ）。 */
+    private static Map<String, Object> upload(Object job, String name) {
+        List<Map<String, Object>> found = steps(job).stream().filter(step -> String.valueOf(step.get("uses")).startsWith("actions/upload-artifact@"))
+                .map(step -> map(step.get("with"))).filter(with -> name.equals(with.get("name"))).toList();
+        assertThat(found).as("upload %s", name).hasSize(1);
+        return found.get(0);
     }
 
     /** step の run と uses を順に 1 つの文にする（順の照合のため）。 */

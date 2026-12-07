@@ -1,12 +1,14 @@
 # 納品物の署名の鍵
 
 企業へ渡す納品物（zip）の中の checksum の一覧 `SHA256SUMS` に、OpenSSL の Ed25519 で署名します（`SHA256SUMS.sig`）。署名は
-`.github/workflows/release.yml` が、`v*` の tag の時だけ行います（`sign-delivery.sh`）。手動の実行（workflow_dispatch）は署名の無い
-「試し」で、名前の末尾が `-TRIAL-UNSIGNED` になります。
+`.github/workflows/release.yml` の署名の job が、`v*` の tag の push の時だけ行います（`sign-delivery.sh`）。その job だけが
+Environment `release` を使い、署名の鍵（secret）を読めます。手動の実行（workflow_dispatch）は署名の無い「試し」で、secret を参照しない
+別の job が固めます（名前の末尾が `-TRIAL-UNSIGNED`、image の tag の末尾が `-trial`）。検査の無い commit を手動の試しで動かさないで
+ください（CI の check が全て success になった commit だけを指定します。そうでなければ release の job が止まります）。
 
 | 物 | 置き場所 | 秘密か |
 |---|---|---|
-| 秘密鍵（PEM・passphrase なし） | GitHub の Actions の secret `RELEASE_SIGNING_KEY` だけ。repo・CI の log・手元の作業 directory に残さない | 秘密 |
+| 秘密鍵（PEM・passphrase なし） | GitHub の Environment `release` の secret `RELEASE_SIGNING_KEY` だけ（repository secret にしない）。repo・CI の log・手元の作業 directory に残さない | 秘密 |
 | 公開鍵（PEM） | この directory の `release-signing-public-key.txt` | 秘密ではない |
 | 公開鍵の指紋（DER の SHA-256。64 桁） | 企業への連絡と、配備の記録 | 秘密ではない |
 
@@ -27,21 +29,59 @@ openssl pkey -in release-signing-key.pem -pubout -out release-signing-public-key
 openssl pkey -pubin -in release-signing-public-key.txt -outform DER | sha256sum
 ```
 
-- 秘密鍵に passphrase を付けません（GitHub の secret から、人の入力なしに使うため）。そのぶん、file の扱いを下の 2 章のとおりにします。
+- 秘密鍵に passphrase を付けません（GitHub の secret から、人の入力なしに使うため）。そのぶん、file と secret の扱いを下の 2 章のとおりにします。
 - 秘密鍵の控えは、会社の秘密の保管の決まり（金庫・秘密の管理の service 等）に従って、offline で 1 つだけ持ちます。控えを持たない
   場合、失った時は 5 章の手順で鍵を替えます。
 
-## 2. 秘密鍵を GitHub の secret に登録する
+## 2. 秘密鍵を Environment `release` の secret に登録する
 
-GitHub の repository の Settings → Secrets and variables → Actions → New repository secret で、名前を `RELEASE_SIGNING_KEY`、値を
+repository secret には置きません。repository secret は、どの branch・どの workflow の job からも読めるためです。Environment `release`
+の secret にし、その deployment の規則で `v*` の tag だけに渡します。`release.yml` では、署名の job だけが `environment: release` を
+持ち、その job は tag の push の時だけ動きます（起動の仕方と tag の名前だけで決め、手動の実行では動きません）。
+
+### 2.1 Environment を作る
+
+1. repository の Settings → Environments → New environment で、名前を `release` にします。
+2. Deployment branches and tags を Selected branches and tags にし、Add deployment branch or tag rule で Ref type を Tag、Name pattern
+   を `v*` にします。branch の規則は足しません（branch からの実行は、この Environment の secret を読めなくなります）。
+3. 推奨: Required reviewers に、署名を承認する人を 1〜2 人入れ、Prevent self-review を有効にします。入れると、tag の push の後、
+   承認されるまで署名の job が待ちます（build の job は待たずに動きます）。workflow は、reviewer が居ても居なくても同じように動きます。
+4. 推奨: Allow administrators to bypass configured protection rules を外します（管理者も同じ規則で承認を受けます）。
+
+### 2.2 secret を登録する
+
+Environment `release` の画面の Environment secrets → Add environment secret で、名前を `RELEASE_SIGNING_KEY`、値を
 `release-signing-key.pem` の中身全体（`-----BEGIN PRIVATE KEY-----` の行から `-----END PRIVATE KEY-----` の行まで）にします。
 gh を使う時は、値を画面に出さずに登録できます。
 
 ```bash
-gh secret set RELEASE_SIGNING_KEY --repo <owner>/<repository> < release-signing-key.pem
+gh secret set RELEASE_SIGNING_KEY --env release --repo <owner>/<repository> < release-signing-key.pem
+# Environment の secret にあり、repository secret には無いことを確かめる（値は出ない）
+gh secret list --env release --repo <owner>/<repository>
+gh secret list --repo <owner>/<repository>
 ```
 
-登録の後、手元の `release-signing-key.pem` は、1 章の控えのほかは消します。値を chat・mail・issue・PR に貼りません。
+同じ名前の repository secret が残っていれば消します（`gh secret delete RELEASE_SIGNING_KEY --repo <owner>/<repository>`）。登録の後、
+手元の `release-signing-key.pem` は、1 章の控えのほかは消します。値を chat・mail・issue・PR に貼りません。
+
+### 2.3 `v*` の tag を作れる人を絞る（tag の ruleset）
+
+deployment の規則は tag の名前しか見ないため、`v*` の tag を作れる人を ruleset で絞ります。
+
+1. Settings → Rules → Rulesets → New ruleset → New tag ruleset で、名前を `release tags`、Enforcement status を Active にします。
+2. Target tags → Add target → Include by pattern で `v*` を足します。
+3. Rules で Restrict creations・Restrict updates・Restrict deletions を有効にします（tag を作る・動かす・消すことを、bypass の一覧の
+   人だけに許します）。
+4. Bypass list に、版を出すことを任された人（または team）だけを足します。
+5. 確かめる: 一覧に無い人の `git push origin v<版>` が拒まれる。`gh api repos/<owner>/<repository>/rulesets` に、この ruleset がある。
+
+### 2.4 tag を打つ
+
+1. main の CI（`ci.yml`）の 10 個の check（`scripts/release/required-checks.txt` の名前）が、tag を打つ commit で全て success になった
+   ことを確かめます（GitHub の commit の画面、または `gh run list --workflow ci.yml --branch main --commit <40 桁の commit>`）。
+2. その commit に `v<年>.<月>.<連番>` の tag を打って push します。
+3. release の job が「CI の実行が終わっていない」「success でない」で止まった時は、新しい tag を打たず、CI の完了（失敗なら直して
+   成功）を待ってから、その release の実行を re-run します（Re-run all jobs）。
 
 ## 3. 公開鍵を repo に置く
 
@@ -64,7 +104,7 @@ gh secret set RELEASE_SIGNING_KEY --repo <owner>/<repository> < release-signing-
 - 替える時: 1〜3 章で新しい鍵を作り、secret と `release-signing-public-key.txt` を同じ時に替えます（片方だけ替えると、
   `sign-delivery.sh` が対でないとして止まります）。企業へ、新しい公開鍵と指紋を 4 章の経路で渡し、どの版から新しい鍵かを伝えます。
   前の版の一式は、前の公開鍵で確かめます。
-- 秘密鍵が漏れた（漏れたかもしれない）時: 直ちに secret `RELEASE_SIGNING_KEY` を消し、新しい鍵に替えます。企業へ、漏れた鍵の指紋と、
+- 秘密鍵が漏れた（漏れたかもしれない）時: 直ちに Environment `release` の secret `RELEASE_SIGNING_KEY` を消し、新しい鍵に替えます。企業へ、漏れた鍵の指紋と、
   それを使わないことを連絡し、必要な版を新しい鍵で作り直して渡します。
 
 ## 6. 確かめ方（鍵を使わずに）

@@ -9,6 +9,9 @@
 # MigratorMySqlTest・MigratorToolsMySqlTest（mysql shard）が行う。symlink・所有者・mode は、image の中（Linux・uid 10001）のここでしか確かめられない。
 # JAR の中の JAR（nested）から Java の変更（74.3）が見つかることは、ここでしか確かめられない。
 # 秘密は全て使い捨ての乱数で、TLS の証明書もここで作る。docker の呼出しには全て上限時間を付ける。
+# 環境変数 SES_VERIFY_PREBUILT_IMAGE に image の名前があれば build せず、その image（verify-oci-images.sh が納品する OCI layout から
+# 読み込んだ物）を確かめる（ENT-AWS-P8c）。
+# その時は、network の要らない 1 と 2 だけを確かめて終わる（実 MySQL の 3〜5 は、同じ Dockerfile の build で release-artifact-guard が行う）。
 set -euo pipefail
 
 jar_file="${1:?使い方: verify-migrator-image.sh <target の release の JAR>}"
@@ -61,7 +64,14 @@ dk() {
   timeout -k 5 180 docker "$@"
 }
 
-timeout 900 docker build --target migrator --build-arg "APP_JAR=$jar_name" -t "$image" "$root"
+prebuilt="${SES_VERIFY_PREBUILT_IMAGE:-}"
+if [ -n "$prebuilt" ]; then
+  image="$prebuilt"
+  dk image inspect "$image" > /dev/null || fail "確かめる image が無い: $image"
+  echo "build せず、納品する image を確かめる: $image"
+else
+  timeout 900 docker build --target migrator --build-arg "APP_JAR=$jar_name" -t "$image" "$root"
+fi
 jar_sha="$(sha256sum "$root/target/$jar_name" | cut -d' ' -f1)"
 
 # ---- 1. image の設定
@@ -218,6 +228,11 @@ migrator 3 '接続先の取違え（schema）' none "$work/no-app.env" migrate -
 migrator 4 '初期管理者の password が無い' none "$work/no-admin.env" migrate --mode=fresh "${expect[@]}"
 migrator 8 '接続できない' none "$work/no-app.env" migrate --mode=fresh "${expect[@]}"
 expect_message '接続できない' 'DB の host 名を解決できません'
+
+if [ -n "$prebuilt" ]; then
+  echo "migrator image PASS（納品する image: 1. image の設定・2. DB の無い条件。実 MySQL の 3〜5 は release-artifact-guard が行う）"
+  exit 0
+fi
 
 # ---- 3. 実 MySQL（binlog・trigger の作成・日本時間・TLS の検証・root でない 14 の権限）
 dk network create --subnet "$subnet" "$net" > /dev/null

@@ -29,6 +29,11 @@ image は次の 3 つです。**digest は、自社の置き場所（ECR）へ�
 4. DB を作る（`migrator/README.md`）。
 5. 同じ 3 章の続きで、起動して最初の管理者で login する。
 
+`task-definitions/offline/` の照合の道具（PowerShell）は、値を入れる前の雛形を `-Mode Template` で、値を入れた JSON を `-Mode Actual` で
+確かめます。移行用の task の `-Purpose Journal`・`-Purpose JournalAdmin`（保全の記録の DB 用）は、雛形が業務の DB 用と共通で、業務の DB の
+secret を持つため、`-Mode Template` では通りません。保全の記録の DB 用の値を入れた JSON を `-Mode Actual` で確かめてください
+（`migrator/README.md`）。
+
 ## 3. 受け取った一式を確かめる
 
 製品の提供元から、**この一式とは別の経路で**（例: 一式は file の受渡しの service、鍵と指紋は契約の担当者どうしの連絡）、次の 3 つを受け取ります。
@@ -91,6 +96,8 @@ bash push-image.sh --account <AWS account の 12 桁> --region <region> --regist
 - 接続している account・region・置き場所が指定と違う時、同じ名前の別の image がある時は、何も書かずに止まります。
 - 途中で止まったら、原因を直して、同じ命令をもう一度実行します（写し終わった部分は飛ばします）。
 - 名前（tag）は `{{TAG}}` です。置き場所の tag は上書きできない設定なので、同じ版を別の中身で写すことはできません。
+- 試しの一式は tag の末尾が `-trial` で、署名がありません。署名の無い一式は `--allow-unsigned-trial` を付けなければ写しません（正式の一式には
+  付けません）。試しの一式を本番の置き場所へ写さないでください。
 - 最後に表示される 3 つの digest を、30-app の parameter（`AppImageDigest`・`MigratorImageDigest`・`ClamavImageDigest`）に写します。1 章の表と
   同じことを確かめてください。
 

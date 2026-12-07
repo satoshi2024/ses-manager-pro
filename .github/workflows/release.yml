@@ -1,13 +1,20 @@
 # 企業へ渡す納品物（zip）を作る（ENT-AWS-P8）。中身と企業の手順は scripts/release/delivery/README.template.md、鍵は scripts/release/signing/README.md。
-# - v<年>.<月>.<連番> の tag の push: 正式の納品物。main に入った commit からだけ作り、署名する（secret RELEASE_SIGNING_KEY と repo の
-#   公開鍵が無ければ失敗する）。
-# - 手動（workflow_dispatch）: 指定した commit と版の「試し」。署名しない（名前の末尾が -TRIAL-UNSIGNED。README の表紙にも書く）。
-# どちらも、その commit の CI の check（scripts/release/required-checks.txt）が全て success であることを、GITHUB_TOKEN で読むだけで
-# 確かめてから作る。結果は、この実行の artifact（保存 30 日）だけに置く。GitHub Release・registry・外部への公開はしない。
+# - v<年>.<月>.<連番> の tag の push: 正式の納品物。main に入った commit からだけ作り、署名する（Environment「release」の secret
+#   RELEASE_SIGNING_KEY と repo の公開鍵が無ければ失敗する）。
+# - 手動（workflow_dispatch）: 指定した commit と版の「試し」。署名しない（名前の末尾が -TRIAL-UNSIGNED。README の表紙にも書く。image の
+#   tag の末尾は -trial）。検査の無い commit を手動の試しで動かさない（CI の check が全て success になった commit だけを指定する。
+#   require-ci-success.sh が確かめ、違えば止まる）。
+# どちらも、その commit の CI（ci.yml の実行）の check（scripts/release/required-checks.txt）が全て success であることを、GITHUB_TOKEN で
+# 読むだけで確かめてから作る。結果は、この実行の artifact（正式は 30 日・試しは 7 日）だけに置く。GitHub Release・registry・外部への
+# 公開はしない。
 # 第三者の action は ci.yml で使っている物だけを、commit の SHA で固定して使う（後ろのコメントは、その SHA の tag）。
 # workflow の式の値は、run の中に直接書かず、環境変数で渡す（値が命令として読まれないように）。
-# job を 2 つに分ける: build は secret を持たない（Maven・docker build を動かす）。sign は secret を署名の 1 step だけに渡し、その前には
-# checkout と artifact の取得のほかに何も動かさない。
+# job を 3 つに分ける:
+# - build は secret を持たない（Maven・docker build・納品する image の起動の検査を動かす）。
+# - sign は、署名するかを信頼できる context（起動の仕方・tag）だけで決め（build の出力は照合にだけ使う）、Environment「release」の
+#   secret を署名の 1 step だけに渡す。署名の前に、受け取った一式を信頼できる checkout の道具で作り直して byte で比べる。
+# - trial は手動の試しだけで動き、secret を参照しない。
+# run は全て bash -eo pipefail で動かす（job の defaults）。
 name: release
 
 on:
@@ -17,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: 納品物を作る commit（40 桁の hash）
+        description: 納品物を作る commit（40 桁の hash。CI の check が全て success になった物）
         required: true
         type: string
       version:
@@ -28,18 +35,22 @@ on:
 permissions:
   contents: read
 
+# 正式（tag）と試し（手動）は別の列で待つ（試しが正式の版を待たせない）
 concurrency:
-  group: release
+  group: release-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
   build:
     name: build the delivery
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     permissions:
       contents: read
-      checks: read
+      actions: read
+    defaults:
+      run:
+        shell: bash
     outputs:
       version: ${{ steps.inputs.outputs.version }}
       sha: ${{ steps.inputs.outputs.sha }}
@@ -78,6 +89,7 @@ jobs:
           # 一式の作成の時刻は commit の時刻（UTC）にする（同じ commit からは同じ一覧になる）
           echo "RELEASE_TIMESTAMP=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD)" >> "$GITHUB_ENV"
 
+      # CI が終わっていない・失敗した時は止まる。CI の完了（失敗なら直して成功）を待ってから、この実行を re-run する
       - name: Require CI success on the commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,6 +101,7 @@ jobs:
             bash scripts/release/require-ci-success.sh "$REPOSITORY" "$RELEASE_SHA"
           fi
 
+      # 正式の版は、納品物に入れる file に開発の用語が残れば止まる（試しは警告と件数だけ）
       - name: Check the version and the delivery sources
         run: |
           if [ "$RELEASE_TRIAL" = false ]; then
@@ -114,13 +127,25 @@ jobs:
       - name: Build images as OCI layouts
         run: bash scripts/release/build-oci-images.sh "$RELEASE_JAR" "$RELEASE_VERSION" "$RELEASE_COMMIT" "$RUNNER_TEMP/images"
 
+      # 納品する image そのもの（OCI layout）を docker に読み込み、起動・user・/tmp・読取り専用の root filesystem を確かめる（network 無し）
+      - name: Verify the delivered images
+        run: bash scripts/release/verify-oci-images.sh "$RELEASE_JAR" "$RUNNER_TEMP/images"
+
+      # 正式の版は、license が分からない物・全文の無い物が残れば止まる（試しは報告だけ）。止まった時も報告は残す
       - name: Generate SBOM
+        id: sbom
         run: |
+          trial=()
+          if [ "$RELEASE_TRIAL" = true ]; then trial=(--trial); fi
+          mkdir -p "$RUNNER_TEMP/report"
+          rc=0
           python3 scripts/release/generate_sbom.py --jar "$RELEASE_JAR" --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --image "app=$RUNNER_TEMP/images/app" --image "migrator=$RUNNER_TEMP/images/migrator" --image "clamav=$RUNNER_TEMP/images/clamav" \
-            --timestamp "$RELEASE_TIMESTAMP" --out "$RUNNER_TEMP/sbom"
-          mkdir -p "$RUNNER_TEMP/report"
-          cp "$RUNNER_TEMP/sbom/license-gaps.json" "$RUNNER_TEMP/report/license-gaps.json"
+            --timestamp "$RELEASE_TIMESTAMP" --out "$RUNNER_TEMP/sbom" "${trial[@]}" || rc=$?
+          if [ -f "$RUNNER_TEMP/sbom/license-gaps.json" ]; then
+            cp "$RUNNER_TEMP/sbom/license-gaps.json" "$RUNNER_TEMP/report/license-gaps.json"
+          fi
+          exit "$rc"
 
       - name: Assemble the delivery
         id: assemble
@@ -130,9 +155,13 @@ jobs:
           stage=$(python3 scripts/release/assemble_delivery.py assemble --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --jar "$RELEASE_JAR" --images "$RUNNER_TEMP/images" --sbom "$RUNNER_TEMP/sbom" --timestamp "$RELEASE_TIMESTAMP" \
             --out "$RUNNER_TEMP/stage" "${trial[@]}" | tail -n 1)
+          if [ ! -d "$stage" ]; then
+            echo "FAIL 一式の directory が無い: $stage"
+            exit 1
+          fi
           echo "package=$(basename "$stage")" >> "$GITHUB_OUTPUT"
 
-      # 署名の job へ渡すだけ（1 日で消す）。image の層は圧縮済みなので、もう一度圧縮しない
+      # 次の job へ渡すだけ（1 日で消す）。image の層は圧縮済みなので、もう一度圧縮しない
       - name: Upload the unsigned stage
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -142,8 +171,9 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      # license の分からない物・全文を含めていない物（報告のため。納品物には入れない）
+      # license の分からない物・全文を含めていない物（報告のため。納品物には入れない）。SBOM の step で止まった時も残す
       - name: Upload the license report
+        if: success() || steps.sbom.outcome == 'failure'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: license-gaps
@@ -154,21 +184,61 @@ jobs:
   sign:
     name: sign and pack the delivery
     needs: build
+    # 署名するかは信頼できる context（起動の仕方と tag）だけで決める。build の job の出力（trial など）は、下の照合にだけ使う
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # 署名の鍵は Environment「release」の secret。deployment の規則で v* の tag だけに渡す（scripts/release/signing/README.md の 2 章）
+    environment: release
     permissions:
       contents: read
-    env:
-      RELEASE_VERSION: ${{ needs.build.outputs.version }}
-      RELEASE_COMMIT: ${{ needs.build.outputs.commit }}
-      RELEASE_TRIAL: ${{ needs.build.outputs.trial }}
-      RELEASE_PACKAGE: ${{ needs.build.outputs.package }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.build.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+
+      # 版と commit を tag から決め直し、build の job の出力と 1 つでも違えば署名しない
+      - name: Check the build against the tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_SHA: ${{ github.sha }}
+          BUILD_VERSION: ${{ needs.build.outputs.version }}
+          BUILD_SHA: ${{ needs.build.outputs.sha }}
+          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+          BUILD_TRIAL: ${{ needs.build.outputs.trial }}
+          BUILD_PACKAGE: ${{ needs.build.outputs.package }}
+        run: |
+          bash scripts/release/resolve-release-inputs.sh > "$RUNNER_TEMP/release-inputs.txt"
+          version=$(sed -n 's/^version=//p' "$RUNNER_TEMP/release-inputs.txt")
+          sha=$(sed -n 's/^sha=//p' "$RUNNER_TEMP/release-inputs.txt")
+          commit=$(sed -n 's/^commit=//p' "$RUNNER_TEMP/release-inputs.txt")
+          package="ses-manager-pro-$version-$commit"
+          check() {
+            if [ "$2" != "$3" ]; then
+              echo "FAIL build の job の $1（$2）が、tag から決めた値（$3）と違う。署名しない"
+              exit 1
+            fi
+            echo "OK   $1: $3"
+          }
+          check sha "$BUILD_SHA" "$sha"
+          check version "$BUILD_VERSION" "$version"
+          check commit "$BUILD_COMMIT" "$commit"
+          check trial "$BUILD_TRIAL" false
+          check package "$BUILD_PACKAGE" "$package"
+          check 'checkout した commit' "$(git rev-parse HEAD)" "$sha"
+          {
+            echo "RELEASE_VERSION=$version"
+            echo "RELEASE_COMMIT=$commit"
+            echo "RELEASE_PACKAGE=$package"
+            echo "RELEASE_TIMESTAMP=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD)"
+          } >> "$GITHUB_ENV"
 
       - name: Download the unsigned stage
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -176,9 +246,22 @@ jobs:
           name: release-stage
           path: ${{ runner.temp }}/stage
 
+      # 署名の前に: 受け取った一式を、この checkout の道具と元の file で作り直して byte で比べ（SHA256SUMS を含む）、zip の検査を通す
+      - name: Rebuild and inspect the stage before signing
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          python3 scripts/release/assemble_delivery.py verify-stage --stage "$RUNNER_TEMP/stage/$RELEASE_PACKAGE" \
+            --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" --timestamp "$RELEASE_TIMESTAMP" --work "$RUNNER_TEMP/rebuild"
+          rm -rf "$RUNNER_TEMP/rebuild"
+          python3 scripts/release/assemble_delivery.py pack --stage "$RUNNER_TEMP/stage/$RELEASE_PACKAGE" --out "$RUNNER_TEMP/unsigned" \
+            --before-signing
+          python3 scripts/release/inspect_delivery.py "$RUNNER_TEMP/unsigned/$RELEASE_PACKAGE.zip" --version "$RELEASE_VERSION" \
+            --commit "$RELEASE_COMMIT" --before-signing --forbid "$OWNER"
+          rm -rf "$RUNNER_TEMP/unsigned"
+
       # secret はこの step だけに渡す。動かすのは repo の sign-delivery.sh と openssl だけ
       - name: Sign SHA256SUMS
-        if: needs.build.outputs.trial == 'false'
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: bash scripts/release/sign-delivery.sh "$RUNNER_TEMP/stage/$RELEASE_PACKAGE"
@@ -188,34 +271,121 @@ jobs:
           OWNER: ${{ github.repository_owner }}
         run: |
           python3 scripts/release/assemble_delivery.py pack --stage "$RUNNER_TEMP/stage/$RELEASE_PACKAGE" --out "$RUNNER_TEMP/delivery"
-          trial=()
-          if [ "$RELEASE_TRIAL" = true ]; then trial=(--trial); fi
           python3 scripts/release/inspect_delivery.py "$RUNNER_TEMP/delivery/$RELEASE_PACKAGE.zip" --version "$RELEASE_VERSION" \
-            --commit "$RELEASE_COMMIT" "${trial[@]}" --forbid "$OWNER"
+            --commit "$RELEASE_COMMIT" --forbid "$OWNER"
 
-      # 企業と同じ手順で確かめる（展開した一式の verify-delivery.sh。正式の納品物は repo の公開鍵と、その指紋で）
+      # 企業と同じ手順で確かめる（展開した一式の verify-delivery.sh を、repo の公開鍵と、その指紋で）
       - name: Verify the delivery as the enterprise does
         run: |
           python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
             "$RUNNER_TEMP/delivery/$RELEASE_PACKAGE.zip" "$RUNNER_TEMP/extracted"
-          if [ "$RELEASE_TRIAL" = false ]; then
-            key="$PWD/scripts/release/signing/release-signing-public-key.txt"
-            fingerprint=$(openssl pkey -pubin -in "$key" -outform DER | sha256sum | cut -d' ' -f1)
-            bash "$RUNNER_TEMP/extracted/$RELEASE_PACKAGE/verify-delivery.sh" --public-key "$key" --public-key-sha256 "$fingerprint"
-            echo "公開鍵の指紋: $fingerprint"
-          else
-            bash "$RUNNER_TEMP/extracted/$RELEASE_PACKAGE/verify-delivery.sh" --allow-unsigned-trial
-          fi
+          key="$PWD/scripts/release/signing/release-signing-public-key.txt"
+          fingerprint=$(openssl pkey -pubin -in "$key" -outform DER | sha256sum | cut -d' ' -f1)
+          bash "$RUNNER_TEMP/extracted/$RELEASE_PACKAGE/verify-delivery.sh" --public-key "$key" --public-key-sha256 "$fingerprint"
+          echo "公開鍵の指紋: $fingerprint"
           (cd "$RUNNER_TEMP/delivery" && sha256sum "$RELEASE_PACKAGE.zip" > "$RELEASE_PACKAGE.zip.sha256" && cat "$RELEASE_PACKAGE.zip.sha256")
 
       # zip とその SHA-256（企業へは、SHA-256 を zip と別の経路で渡す）。zip は圧縮済みなので、もう一度圧縮しない
       - name: Upload the delivery
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ needs.build.outputs.package }}
+          name: ${{ env.RELEASE_PACKAGE }}
           path: |
-            ${{ runner.temp }}/delivery/${{ needs.build.outputs.package }}.zip
-            ${{ runner.temp }}/delivery/${{ needs.build.outputs.package }}.zip.sha256
+            ${{ runner.temp }}/delivery/${{ env.RELEASE_PACKAGE }}.zip
+            ${{ runner.temp }}/delivery/${{ env.RELEASE_PACKAGE }}.zip.sha256
           retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
+
+  trial:
+    name: pack the unsigned trial
+    needs: build
+    # 手動の試しだけ。secret も Environment も参照しない
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      # 版と commit を手動の入力から決め直し、build の job の出力と 1 つでも違えば止める
+      - name: Check the build against the inputs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_VERSION: ${{ inputs.version }}
+          BUILD_VERSION: ${{ needs.build.outputs.version }}
+          BUILD_SHA: ${{ needs.build.outputs.sha }}
+          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+          BUILD_TRIAL: ${{ needs.build.outputs.trial }}
+          BUILD_PACKAGE: ${{ needs.build.outputs.package }}
+        run: |
+          bash scripts/release/resolve-release-inputs.sh > "$RUNNER_TEMP/release-inputs.txt"
+          version=$(sed -n 's/^version=//p' "$RUNNER_TEMP/release-inputs.txt")
+          sha=$(sed -n 's/^sha=//p' "$RUNNER_TEMP/release-inputs.txt")
+          commit=$(sed -n 's/^commit=//p' "$RUNNER_TEMP/release-inputs.txt")
+          package="ses-manager-pro-$version-$commit-TRIAL-UNSIGNED"
+          check() {
+            if [ "$2" != "$3" ]; then
+              echo "FAIL build の job の $1（$2）が、手動の入力から決めた値（$3）と違う"
+              exit 1
+            fi
+            echo "OK   $1: $3"
+          }
+          check sha "$BUILD_SHA" "$sha"
+          check version "$BUILD_VERSION" "$version"
+          check commit "$BUILD_COMMIT" "$commit"
+          check trial "$BUILD_TRIAL" true
+          check package "$BUILD_PACKAGE" "$package"
+          check 'checkout した commit' "$(git rev-parse HEAD)" "$sha"
+          {
+            echo "RELEASE_VERSION=$version"
+            echo "RELEASE_COMMIT=$commit"
+            echo "RELEASE_PACKAGE=$package"
+            echo "RELEASE_TIMESTAMP=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD)"
+          } >> "$GITHUB_ENV"
+
+      - name: Download the unsigned stage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-stage
+          path: ${{ runner.temp }}/stage
+
+      # 受け取った一式を、この checkout の道具と元の file で作り直して byte で比べてから固める
+      - name: Rebuild, pack and inspect the trial
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          python3 scripts/release/assemble_delivery.py verify-stage --stage "$RUNNER_TEMP/stage/$RELEASE_PACKAGE" \
+            --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" --timestamp "$RELEASE_TIMESTAMP" --work "$RUNNER_TEMP/rebuild" --trial
+          rm -rf "$RUNNER_TEMP/rebuild"
+          python3 scripts/release/assemble_delivery.py pack --stage "$RUNNER_TEMP/stage/$RELEASE_PACKAGE" --out "$RUNNER_TEMP/delivery"
+          python3 scripts/release/inspect_delivery.py "$RUNNER_TEMP/delivery/$RELEASE_PACKAGE.zip" --version "$RELEASE_VERSION" \
+            --commit "$RELEASE_COMMIT" --trial --forbid "$OWNER"
+
+      - name: Verify the trial as the enterprise does
+        run: |
+          python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+            "$RUNNER_TEMP/delivery/$RELEASE_PACKAGE.zip" "$RUNNER_TEMP/extracted"
+          bash "$RUNNER_TEMP/extracted/$RELEASE_PACKAGE/verify-delivery.sh" --allow-unsigned-trial
+          (cd "$RUNNER_TEMP/delivery" && sha256sum "$RELEASE_PACKAGE.zip" > "$RELEASE_PACKAGE.zip.sha256" && cat "$RELEASE_PACKAGE.zip.sha256")
+
+      # 試しの zip は 7 日だけ置く（企業へ渡す物ではない）
+      - name: Upload the trial
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ env.RELEASE_PACKAGE }}
+          path: |
+            ${{ runner.temp }}/delivery/${{ env.RELEASE_PACKAGE }}.zip
+            ${{ runner.temp }}/delivery/${{ env.RELEASE_PACKAGE }}.zip.sha256
+          retention-days: 7
           compression-level: 0
           if-no-files-found: error

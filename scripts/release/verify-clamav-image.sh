@@ -7,6 +7,10 @@
 #
 # 条件: 読取り専用の root filesystem・image の user（非 root）・空の named volume 4つ（Fargate の bind volume と同じく、image の VOLUME の
 # owner を写す）・memory 4 GiB。実 Fargate の証拠ではない。docker の呼出しには全て上限時間を付ける。
+# 環境変数 SES_VERIFY_PREBUILT_IMAGE に image の名前があれば build せず、その image（verify-oci-images.sh が納品する OCI layout から
+# 読み込んだ物）を確かめる（ENT-AWS-P8c）。
+# その時は、配布元にも Docker Hub にも届かなくてよい検査（USER・VOLUME と、network の無い 6・7）だけを行う。base の取得・digest の無い
+# base の拒否・配布元からの署名の取得（2〜5）は、workflow「ClamAV image」が同じ Dockerfile の build で行う。
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -49,21 +53,30 @@ base="$(sed -n 's/^ARG CLAMAV_BASE=//p' "$context/Dockerfile" | head -1)"
 if ! printf '%s' "$base" | grep -Eq '@sha256:[0-9a-f]{64}$'; then
   fail "infra/ecs/clamav/Dockerfile の CLAMAV_BASE が digest 付きでない: '$base'"
 fi
-if ! timeout 900 docker pull -q "$base"; then
-  fail "ClamAV の base image を取得できない: $base。digest が registry から消えた（上流の image の入替え）か、Docker Hub に届かない（429 を含む）。前者なら新しい版の digest を確かめて Dockerfile の CLAMAV_BASE を更新する"
+prebuilt="${SES_VERIFY_PREBUILT_IMAGE:-}"
+if [ -n "$prebuilt" ]; then
+  image="$prebuilt"
+  dk image inspect "$image" > /dev/null || fail "確かめる image が無い: $image"
+  echo "build せず、納品する image を確かめる: $image"
+else
+  if ! timeout 900 docker pull -q "$base"; then
+    fail "ClamAV の base image を取得できない: $base。digest が registry から消えた（上流の image の入替え）か、Docker Hub に届かない（429 を含む）。前者なら新しい版の digest を確かめて Dockerfile の CLAMAV_BASE を更新する"
+  fi
+  timeout 900 docker build -t "$image" "$context"
 fi
-timeout 900 docker build -t "$image" "$context"
 expect 'image の USER' "$(dk image inspect --format '{{.Config.User}}' "$image")" 'clamav:clamav'
 expect 'image の VOLUME' "$(dk image inspect --format '{{range $path, $_ := .Config.Volumes}}{{println $path}}{{end}}' "$image" | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ *$//')" \
   '/run/clamav /tmp /var/lib/clamav /var/log/clamav'
-dk tag "$base" "ses-clamav-base:tag-only-$id"
-if timeout 300 docker build --progress=plain --no-cache --build-arg "CLAMAV_BASE=ses-clamav-base:tag-only-$id" "$context" > "$work/tag-only.txt" 2>&1; then
-  fail 'digest の無い CLAMAV_BASE で build できてしまう'
+if [ -z "$prebuilt" ]; then
+  dk tag "$base" "ses-clamav-base:tag-only-$id"
+  if timeout 300 docker build --progress=plain --no-cache --build-arg "CLAMAV_BASE=ses-clamav-base:tag-only-$id" "$context" > "$work/tag-only.txt" 2>&1; then
+    fail 'digest の無い CLAMAV_BASE で build できてしまう'
+  fi
+  dk rmi "ses-clamav-base:tag-only-$id" > /dev/null
+  # BuildKit は RUN の行（展開前の変数）も出力するため、値を展開した後の文言と一致させる
+  grep -qF "<64 hex>): ses-clamav-base:tag-only-$id" "$work/tag-only.txt" || { tail -20 "$work/tag-only.txt"; fail 'digest の無い CLAMAV_BASE の拒み方が違う'; }
+  echo 'OK   digest の無い CLAMAV_BASE では build できない'
 fi
-dk rmi "ses-clamav-base:tag-only-$id" > /dev/null
-# BuildKit は RUN の行（展開前の変数）も出力するため、値を展開した後の文言と一致させる
-grep -qF "<64 hex>): ses-clamav-base:tag-only-$id" "$work/tag-only.txt" || { tail -20 "$work/tag-only.txt"; fail 'digest の無い CLAMAV_BASE の拒み方が違う'; }
-echo 'OK   digest の無い CLAMAV_BASE では build できない'
 
 volumes() {
   local name
@@ -105,72 +118,75 @@ exited() {
   timeout -k 5 "$2" docker wait "$1" || failed_container "$1" "$1 が $2 秒以内に終わらない"
 }
 
-# 2. 空の volume・非 root・読取り専用の root filesystem で起動する
-volumes a
-c="ses-clamav-$id-first"
-start first a bridge
-wait_healthy "$c" 900
-expect '入口（PID 1）の uid が 0 でない' "$(dk exec "$c" sh -c "awk '/^Uid:/ { print (\$2 == 0 ? \"root\" : \"non-root\") }' /proc/1/status")" 'non-root'
-expect 'clamd の uid が 0 でない' "$(dk exec "$c" sh -c "awk '/^Uid:/ { print (\$2 == 0 ? \"root\" : \"non-root\") }' /proc/\$(pidof clamd)/status")" 'non-root'
-for path in /var/lib/clamav /run/clamav /var/log/clamav /tmp; do
-  expect "$path の owner" "$(dk exec "$c" stat -c '%U:%G' "$path")" 'clamav:clamav'
-done
-updater_alive "$c"
-# 非 root では読取り専用でなくても /etc に書けないため、root で書いて確かめる（対照: volume には root で書ける）
-expect 'ReadonlyRootfs' "$(dk inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$c")" 'true'
-dk exec -u 0 "$c" sh -c 'echo x > /run/clamav/ses-guard && rm /run/clamav/ses-guard' || fail '対照: root が volume に書けない'
-if dk exec -u 0 "$c" sh -c 'echo x > /etc/ses-guard' 2> "$work/readonly.txt"; then fail 'root filesystem に書けてしまう'; fi
-grep -qi 'read-only file system' "$work/readonly.txt" || fail "root filesystem に書けない理由が読取り専用でない: $(cat "$work/readonly.txt")"
-echo 'OK   root filesystem は読取り専用'
+# 2〜5 は配布元（database.clamav.net）に届くことが要る（納品する image そのものを確かめる時は、network の無い 6・7 だけを行う）
+if [ -z "$prebuilt" ]; then
+  # 2. 空の volume・非 root・読取り専用の root filesystem で起動する
+  volumes a
+  c="ses-clamav-$id-first"
+  start first a bridge
+  wait_healthy "$c" 900
+  expect '入口（PID 1）の uid が 0 でない' "$(dk exec "$c" sh -c "awk '/^Uid:/ { print (\$2 == 0 ? \"root\" : \"non-root\") }' /proc/1/status")" 'non-root'
+  expect 'clamd の uid が 0 でない' "$(dk exec "$c" sh -c "awk '/^Uid:/ { print (\$2 == 0 ? \"root\" : \"non-root\") }' /proc/\$(pidof clamd)/status")" 'non-root'
+  for path in /var/lib/clamav /run/clamav /var/log/clamav /tmp; do
+    expect "$path の owner" "$(dk exec "$c" stat -c '%U:%G' "$path")" 'clamav:clamav'
+  done
+  updater_alive "$c"
+  # 非 root では読取り専用でなくても /etc に書けないため、root で書いて確かめる（対照: volume には root で書ける）
+  expect 'ReadonlyRootfs' "$(dk inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$c")" 'true'
+  dk exec -u 0 "$c" sh -c 'echo x > /run/clamav/ses-guard && rm /run/clamav/ses-guard' || fail '対照: root が volume に書けない'
+  if dk exec -u 0 "$c" sh -c 'echo x > /etc/ses-guard' 2> "$work/readonly.txt"; then fail 'root filesystem に書けてしまう'; fi
+  grep -qi 'read-only file system' "$work/readonly.txt" || fail "root filesystem に書けない理由が読取り専用でない: $(cat "$work/readonly.txt")"
+  echo 'OK   root filesystem は読取り専用'
 
-# 3310 は 127.0.0.1 だけで受ける（/proc/net/tcp の 0A = LISTEN、0CEE = 3310）
-expect '3310 で受ける address' \
-  "$(dk exec "$c" sh -c 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null' | awk '$4 == "0A" && $2 ~ /:0CEE$/ { print $2 }' | tr '\n' ' ' | sed 's/ *$//')" '0100007F:0CEE'
+  # 3310 は 127.0.0.1 だけで受ける（/proc/net/tcp の 0A = LISTEN、0CEE = 3310）
+  expect '3310 で受ける address' \
+    "$(dk exec "$c" sh -c 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null' | awk '$4 == "0A" && $2 ~ /:0CEE$/ { print $2 }' | tr '\n' ' ' | sed 's/ *$//')" '0100007F:0CEE'
 
-# app と同じ INSTREAM（zINSTREAM・4 byte の長さ・中身・長さ0）で検査する。EICAR の試験文字列は source に続けて書かない（手元の
-# ウイルス対策が file ごと隔離するため）
-instream() {
-  local length="${#1}"
-  {
-    printf 'zINSTREAM\0'
-    # shellcheck disable=SC2059
-    printf "$(printf '\\x%02x\\x%02x\\x%02x\\x%02x' $((length >> 24 & 255)) $((length >> 16 & 255)) $((length >> 8 & 255)) $((length & 255)))"
-    printf '%s' "$1"
-    printf '\0\0\0\0'
-  } | timeout 60 docker exec -i "$c" nc 127.0.0.1 3310 | tr -d '\0'
-}
-eicar="$(printf '%s%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}' '$EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE!$H+H*')"
-expect 'EICAR の試験文字列の長さ' "${#eicar}" '68'
-infected="$(instream "$eicar")" || failed_container "$c" 'EICAR の検査（INSTREAM）が応答しない'
-case "$infected" in
-  stream:*FOUND) echo "OK   EICAR を検出: $infected" ;;
-  *) failed_container "$c" "EICAR を検出しない: '$infected'" ;;
-esac
-clean="$(instream 'hello, this is a clean text')" || failed_container "$c" '害の無い内容の検査（INSTREAM）が応答しない'
-expect '害の無い内容' "$clean" 'stream: OK'
+  # app と同じ INSTREAM（zINSTREAM・4 byte の長さ・中身・長さ0）で検査する。EICAR の試験文字列は source に続けて書かない（手元の
+  # ウイルス対策が file ごと隔離するため）
+  instream() {
+    local length="${#1}"
+    {
+      printf 'zINSTREAM\0'
+      # shellcheck disable=SC2059
+      printf "$(printf '\\x%02x\\x%02x\\x%02x\\x%02x' $((length >> 24 & 255)) $((length >> 16 & 255)) $((length >> 8 & 255)) $((length & 255)))"
+      printf '%s' "$1"
+      printf '\0\0\0\0'
+    } | timeout 60 docker exec -i "$c" nc 127.0.0.1 3310 | tr -d '\0'
+  }
+  eicar="$(printf '%s%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}' '$EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE!$H+H*')"
+  expect 'EICAR の試験文字列の長さ' "${#eicar}" '68'
+  infected="$(instream "$eicar")" || failed_container "$c" 'EICAR の検査（INSTREAM）が応答しない'
+  case "$infected" in
+    stream:*FOUND) echo "OK   EICAR を検出: $infected" ;;
+    *) failed_container "$c" "EICAR を検出しない: '$infected'" ;;
+  esac
+  clean="$(instream 'hello, this is a clean text')" || failed_container "$c" '害の無い内容の検査（INSTREAM）が応答しない'
+  expect '害の無い内容' "$clean" 'stream: OK'
 
-# 3. docker stop（SIGTERM）に 30 秒以内に応じ、0 で終わる（ECS の既定の stopTimeout は 30 秒）
-begin="$(date +%s)"
-dk stop -t 60 "$c" > /dev/null
-elapsed=$(($(date +%s) - begin))
-expect 'docker stop の後の終了 code' "$(dk inspect --format '{{.State.ExitCode}}' "$c")" '0'
-if [ "$elapsed" -gt 30 ]; then failed_container "$c" "docker stop に $elapsed 秒掛かった（上限 30 秒）"; fi
-echo "OK   docker stop は $elapsed 秒"
-dk rm -v "$c" > /dev/null
+  # 3. docker stop（SIGTERM）に 30 秒以内に応じ、0 で終わる（ECS の既定の stopTimeout は 30 秒）
+  begin="$(date +%s)"
+  dk stop -t 60 "$c" > /dev/null
+  elapsed=$(($(date +%s) - begin))
+  expect 'docker stop の後の終了 code' "$(dk inspect --format '{{.State.ExitCode}}' "$c")" '0'
+  if [ "$elapsed" -gt 30 ]; then failed_container "$c" "docker stop に $elapsed 秒掛かった（上限 30 秒）"; fi
+  echo "OK   docker stop は $elapsed 秒"
+  dk rm -v "$c" > /dev/null
 
-# 4. 配布元に届かなくても、手元の署名が新しければ起動する（同じ volume。restartPolicy で起こし直された時と同じ）
-c="ses-clamav-$id-offline"
-start offline a none
-wait_healthy "$c" 900
-dk logs "$c" > "$work/offline.txt" 2>&1
-grep -qF '[ses-clamav] WARN freshclam が失敗しました' "$work/offline.txt" || failed_container "$c" '配布元に届かないのに freshclam の失敗の WARN が無い'
-updater_alive "$c"
-echo 'OK   network が無くても署名が新しければ起動し、WARN を出す'
+  # 4. 配布元に届かなくても、手元の署名が新しければ起動する（同じ volume。restartPolicy で起こし直された時と同じ）
+  c="ses-clamav-$id-offline"
+  start offline a none
+  wait_healthy "$c" 900
+  dk logs "$c" > "$work/offline.txt" 2>&1
+  grep -qF '[ses-clamav] WARN freshclam が失敗しました' "$work/offline.txt" || failed_container "$c" '配布元に届かないのに freshclam の失敗の WARN が無い'
+  updater_alive "$c"
+  echo 'OK   network が無くても署名が新しければ起動し、WARN を出す'
 
-# 5. clamd が落ちたら container が 1 で終わる（restartPolicy が働く条件）
-dk exec "$c" sh -c 'kill -KILL "$(pidof clamd)"'
-expect 'clamd を殺した後の container の終了 code' "$(exited "$c" 200)" '1'
-dk rm -v "$c" > /dev/null
+  # 5. clamd が落ちたら container が 1 で終わる（restartPolicy が働く条件）
+  dk exec "$c" sh -c 'kill -KILL "$(pidof clamd)"'
+  expect 'clamd を殺した後の container の終了 code' "$(exited "$c" 200)" '1'
+  dk rm -v "$c" > /dev/null
+fi
 
 # 6. 対照: owner を写さない volume（root 所有・0755。VOLUME が無い時の Fargate）では起動せず、最短稼働の後に 1 で終わる
 dk volume create --label "$label" "ses-clamav-$id-control" > /dev/null
@@ -212,4 +228,8 @@ else
   echo "OK   同梱の署名（$((age / 3600)) 時間前。上限 168 時間を越えた）だけでは起動せず、network が戻るまで待つ"
 fi
 
-echo "clamav image PASS"
+if [ -n "$prebuilt" ]; then
+  echo "clamav image PASS（納品する image: USER・VOLUME と、network の無い 6・7。配布元に届くことが要る 2〜5 は workflow「ClamAV image」が行う）"
+else
+  echo "clamav image PASS"
+fi
