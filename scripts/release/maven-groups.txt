@@ -1,6 +1,7 @@
 # JAR の中に META-INF/maven が無い library の groupId（1行が「artifactId groupId」。generate_sbom.py が読む。ENT-AWS-P8）。
 # 版は file の名前から取るので、版を上げただけでは直さなくてよい。表に無い library が増えると SBOM の生成が失敗する。
-# ReleaseBundledComponentsTest が、試験の classpath の path（<groupId>/<artifactId>/<版>）と一致することを確かめる。
+# fast の試験の ReleaseBundledComponentsTest が、試験の classpath の JAR の path（<groupId>/<artifactId>/<版>/<artifactId>-<版>.jar）と
+# 一致することを確かめる。
 asm org.ow2.asm
 attoparser org.attoparser
 caffeine com.github.ben-manes.caffeine

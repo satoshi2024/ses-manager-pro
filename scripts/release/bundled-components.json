@@ -1,5 +1,5 @@
 {
-  "_comment": "製品の JAR に同梱する、Maven の library でない第三者の物の一覧（手で保つ。ENT-AWS-P8）。watched の下の file と files は、過不足も中身（SHA-256）も一致していなければならない（generate_sbom.py と ReleaseBundledComponentsTest が確かめる）。入れ替えた時は、版・license・著作権の表示を file の中で確かめてから直す。licenseText は license の全文の file（repo の中の path）。無ければ null で、THIRD-PARTY-NOTICES の「全文を含めていない物」に出る。",
+  "_comment": "製品の JAR に同梱する、Maven の library でない第三者の物の一覧（手で保つ。ENT-AWS-P8）。watched の下の file と files は、過不足も中身（SHA-256）も一致していなければならない（release と CI の試しの一式では generate_sbom.py が、fast の試験では ReleaseBundledComponentsTest が、repo の src/main/resources の下の file と照らして確かめる）。入れ替えた時は、版・license・著作権の表示を file の中で確かめてから直す。licenseText は license の全文の file（repo の中の path）。無ければ null で、THIRD-PARTY-NOTICES の「全文を含めていない物」に出る。",
   "watched": [
     "static/lib/",
     "static/data/",
