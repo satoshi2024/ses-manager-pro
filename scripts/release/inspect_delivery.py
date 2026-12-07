@@ -2,17 +2,19 @@
 """企業へ渡す納品物（zip）を開き、入れてはいけない物・欠けた物・食い違いが無いことを確かめる（ENT-AWS-P8）。
 
     python3 scripts/release/inspect_delivery.py <zip> --version <版> --commit <12桁> [--trial] [--without-cloudformation] \
-        [--forbid <文字列>]... [--allowlist <file>]
+        [--before-signing] [--forbid <文字列>]... [--allowlist <file>]
 
 組立て（assemble_delivery.py）の誤りを見逃さないように、組立ての code を使わずに zip だけを読む。
 1. 名前: 1 つの directory の下だけ。絶対 path・..・symbolic link・重複・許可した文字のほかを使う名前が無い。
 2. 入れてはいけない path（開発の文書・source・build の定義・開発用の data）が、zip にも image の層にも無い。
-3. 必要な file がある。
-4. 文の中の内部の文字列（.kiro/・個人の directory・mail address・開発の既定値・--forbid の文字列）が、許可表
-   （delivery-allowlist.txt の「種類 件数 path」）と一致する。増えても減っても失敗する。
+3. file の一覧が、許可した一覧（REQUIRED・REQUIRED_CLOUDFORMATION・正式の版の署名）と完全に一致する（足りなくても余分でも失敗する）。
+4. 文の中の内部の文字列（.kiro/・個人の directory・drive の名前の付いた絶対 path・mail address・開発の既定値・--forbid の文字列）が、
+   許可表（delivery-allowlist.txt の「種類 件数 path」）と一致する。増えても減っても失敗する。開発の用語（DEV_TERMS）は、正式の版では
+   1 つでも失敗、試しでは警告と件数の報告にする。
 5. 版・commit・image の digest が、一覧・README の表紙・image の label・image の一覧・SBOM で一致する。image の user と起動の命令が
    その名前の image の物で（app と移行用の取違えが無い）、app と移行用の image に JAR と RDS の証明書の truststore がある。
-6. SHA256SUMS が全ての file を含み、一致する。署名の file は、正式の納品物にだけある。
+6. SHA256SUMS が全ての file を含み、一致する。署名の file は、正式の納品物にだけある（--before-signing は署名の前の正式の一式で、
+   署名の file が無いことを確かめる）。試しの image の tag は末尾が -trial。
 
 Python の標準 library だけを使い、docker・network は使わない。署名が正しいことは verify-delivery.sh が確かめる。
 """
@@ -70,13 +72,18 @@ MAIL = re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-
 EXAMPLE_MAIL = re.compile(rb"@(?:[A-Za-z0-9-]+\.)*example(?:\.(?:com|net|org|jp|co\.jp))?$", re.IGNORECASE)
 TEXT_RULES = (
     ("kiro", re.compile(rb"\.kiro/")),
-    ("home", re.compile(rb"[A-Za-z]:(?:\\\\?|/)Users(?:\\\\?|/)|/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/", re.IGNORECASE)),
+    ("home", re.compile(rb"/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/", re.IGNORECASE)),
+    # drive の名前の付いた絶対 path（C:\…・C:/…・JSON の中の C:\\…。開発の機械の path を渡さない）
+    ("drive", re.compile(rb"(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,2}|/)[A-Za-z0-9._$-]")),
     ("dev-only", re.compile(rb"dev-only-change-this")),
     ("private-key", re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("aws-key", re.compile(rb"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])")),
 )
 # 第三者の license の表示には、作者の mail address や例の path が入る（消してはいけない）。内部の文字列だけを見る
 THIRD_PARTY = ("THIRD-PARTY-NOTICES.txt", "sbom/")
+# 企業へ渡さない開発の用語。assemble_delivery.py の DEV_TERMS と同じ式（組立ての code は読まない。delivery_selftest.py が一致を確かめる）
+DEV_TERMS = re.compile(rb"deploy-runbook|ENT-[A-Z]+-|\bNF[0-9]{2}\b|DG-[0-9]|SRE-[0-9]|DBA-[0-9]|\.kiro|recheck")
+SIGNATURE = "SHA256SUMS.sig"
 
 
 class Inspection:
@@ -130,28 +137,38 @@ def inspect(arguments):
         else:
             print("OK   入れてはいけない path が無い（%d 件を見た）" % len(names))
 
-        # 3. 必要な file
-        required = set(REQUIRED) | (set() if arguments.without_cloudformation else set(REQUIRED_CLOUDFORMATION))
-        missing = sorted(required - name_set)
+        # 3. file の一覧（許可した一覧と完全に一致する）
+        signed = not arguments.trial and not arguments.before_signing
+        allowed_names = set(REQUIRED) | (set() if arguments.without_cloudformation else set(REQUIRED_CLOUDFORMATION)) | ({SIGNATURE} if signed else set())
+        missing, extra = sorted(allowed_names - name_set), sorted(name_set - allowed_names - {SIGNATURE})
         if missing:
             check.fail("必要な file が無い: " + "、".join(missing))
+        if extra:
+            check.fail("許可した一覧に無い file がある: " + "、".join(extra[:10]))
+        if missing or extra:
             return check
-        check.expect("署名の file", "SHA256SUMS.sig" in name_set, not arguments.trial)
+        print("OK   file の一覧が許可した一覧と一致する（%d 件）" % len(names))
+        check.expect("署名の file", SIGNATURE in name_set, signed)
         for name in ("verify-delivery.sh", "push-image.sh"):
             check.expect("%s を実行できる" % name, bool(archive.getinfo("%s/%s" % (stem, name)).external_attr >> 16 & 0o100), True)
             check.expect("%s は LF" % name, b"\r" in archive.read("%s/%s" % (stem, name)), False)
 
         # 4. 文の中の内部の文字列（image の tar のほかの全ての file）
         found = {}
+        terms = {}
         texts = sorted(name for name in names if not name.endswith(".oci.tar"))
         for name in texts:
             body = archive.read("%s/%s" % (stem, name))
             third_party = name.startswith(THIRD_PARTY)
             for kind, pattern in TEXT_RULES:
-                # 第三者の file の中の例の path（/home/… 等）は、個人の物ではない
-                count = 0 if third_party and kind == "home" else len(pattern.findall(body))
+                # 第三者の file の中の例の path（/home/…・C:\… 等）は、個人の物ではない
+                count = 0 if third_party and kind in ("home", "drive") else len(pattern.findall(body))
                 if count:
                     found["%s %d %s" % (kind, count, name)] = True
+            if not third_party:
+                matches = DEV_TERMS.findall(body)
+                if matches:
+                    terms[name] = (len(matches), sorted({match.decode("ascii") for match in matches})[:3])
             if not third_party:
                 mails = [mail for mail in MAIL.findall(body) if not EXAMPLE_MAIL.search(mail)]
                 if mails:
@@ -168,6 +185,15 @@ def inspect(arguments):
             check.fail("許可表の行が実際と違う。減ったなら表を直す（種類 件数 path）: " + "; ".join(removed))
         if not added and not removed:
             print("OK   内部の文字列は許可表と一致（%d 件の file を見た）" % len(texts))
+        if terms:
+            detail = "; ".join("%s %d 件（例: %s）" % (name, count, "・".join(samples)) for name, (count, samples) in sorted(terms.items()))
+            total = sum(count for count, _ in terms.values())
+            if arguments.trial:
+                print("WARN 開発の用語が %d 件（%d file）残っている（試しのため続ける。正式の版では失敗する）: %s" % (total, len(terms), detail))
+            else:
+                check.fail("開発の用語が %d 件残っている（正式の版では企業向けの言葉に直すまで渡さない）: %s" % (total, detail))
+        else:
+            print("OK   開発の用語が無い")
         if not texts or b"SES Manager Pro" not in archive.read(stem + "/README.md"):
             check.fail("文を読めていない（数え方が壊れている）")
 
@@ -192,7 +218,7 @@ def inspect(arguments):
             check.fail("CHANGELOG に版の節が無い")
         check.expect("一覧の image", [item.get("name") for item in manifest.get("images", [])], list(IMAGES))
         rows = []
-        tag = "%s-%s" % (arguments.version, arguments.commit)
+        tag = "%s-%s%s" % (arguments.version, arguments.commit, "-trial" if arguments.trial else "")
         for item in manifest.get("images", []):
             rows.append("\t".join((item["name"], item["file"], item["digest"], item["mediaType"], str(item["size"]), item["tag"])) + "\n")
             check.expect("image %s の tag" % item["name"], item["tag"], tag)
@@ -218,8 +244,8 @@ def inspect(arguments):
                     if digest_of(stream) != expected:
                         check.fail("SHA256SUMS と違う: " + name)
         print("OK   SHA256SUMS を %d 件照合した" % len(sums))
-        if not arguments.trial:
-            check.expect("署名の大きさ（Ed25519）", len(archive.read(stem + "/SHA256SUMS.sig")), 64)
+        if signed:
+            check.expect("署名の大きさ（Ed25519）", len(archive.read(stem + "/" + SIGNATURE)), 64)
     return check
 
 
@@ -267,7 +293,7 @@ def inspect_image(check, archive, stem, item, manifest, arguments):
     settings = json.dumps(layout.config.get("config") or {}, ensure_ascii=False).encode("utf-8")
     whole = json.dumps(layout.config, ensure_ascii=False).encode("utf-8")
     for kind, pattern in TEXT_RULES:
-        if pattern.search(settings if kind == "home" else whole):
+        if pattern.search(settings if kind in ("home", "drive") else whole):
             check.fail("image %s の設定に、入れてはいけない文字列がある: %s" % (name, kind))
     for word in arguments.forbid:
         if word and word.lower().encode("utf-8") in whole.lower():
@@ -288,11 +314,15 @@ def main(argv):
     parser.add_argument("--commit", required=True)
     parser.add_argument("--trial", action="store_true")
     parser.add_argument("--without-cloudformation", action="store_true")
+    parser.add_argument("--before-signing", action="store_true", help="署名の前の正式の一式（署名の file が無いことを確かめる）")
     parser.add_argument("--forbid", action="append", default=[])
     parser.add_argument("--allowlist", default=os.path.join(HERE, "delivery-allowlist.txt"))
     arguments = parser.parse_args(argv)
     if arguments.without_cloudformation and not arguments.trial:
         print("FAIL --without-cloudformation は試しだけで使える", file=sys.stderr)
+        return 2
+    if arguments.before_signing and arguments.trial:
+        print("FAIL --before-signing は正式の一式だけに使う（試しには署名しない）", file=sys.stderr)
         return 2
     try:
         failures = inspect(arguments).failures

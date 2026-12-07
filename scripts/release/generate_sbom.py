@@ -6,6 +6,8 @@
 
 作る物: <出力先>/sbom/application.cdx.json（JAR の library と同梱の frontend・font）、sbom/image-<名前>.cdx.json（image の OS の package・
 JRE・RDS の認証局の証明書の束 等）、THIRD-PARTY-NOTICES.txt、license-gaps.json（分からない license と、全文を含めていない物。報告のためで、納品物には入れない）。
+正式の版（--trial なし）は、license の分からない物と、全文が要る license で全文の無い物が、license-allowances.json で人が許した物の他に
+残れば、全ての出力を書いた後で失敗する。--trial は報告だけにする。
 
 Python の標準 library だけを使う。network・docker・package の道具は使わない。読むのは、納品する JAR と OCI layout の byte 列と、repo の中の
 2 つの表（bundled-components.json・maven-groups.txt）と、image に入れる RDS の証明書の束（infra/rds-ca）だけである。image の OS の package は、layout の層の中の package の一覧
@@ -39,22 +41,29 @@ LICENSE_FILE = re.compile(r"\A(?:META-INF/)?(?:licen[sc]es?/[^/]+|(?:licen[sc]es
 
 # SPDX の id として書く物だけ。これ以外は名前で書く
 SPDX = {
-    "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "EPL-1.0", "EPL-2.0", "GPL-2.0-only", "GPL-3.0-only",
+    "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "EPL-1.0", "EPL-2.0", "GPL-2.0-only", "GPL-2.0-or-later",
+    "GPL-3.0-only", "GPL-3.0-or-later", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later",
     "MPL-1.1", "MPL-2.0", "IPA", "ISC", "Zlib",
 }
-# license の文が決まっていて、1つ含めれば足りる物。MIT・BSD 等は、著作権の表示が物ごとに違うため含めない
+# SPDX の例外（「<license> WITH <例外>」の形でだけ書く。単独の license として並べない）
+EXCEPTIONS = {"Classpath-exception-2.0", "Universal-FOSS-exception-1.0"}
+# license の文が決まっていて、1つ含めれば足りる物（GNU の物は版ごと。only と or-later は同じ文）。MIT・BSD 等は、著作権の表示が物ごとに
+# 違うため含めない
 FIXED_TEXT = {
     "Apache-2.0": ("apache license", "terms and conditions for use, reproduction, and distribution"),
     "EPL-1.0": ("eclipse public license - v 1.0", "1. definitions"),
     "EPL-2.0": ("eclipse public license - v 2.0", "1. definitions"),
-    "GPL-2.0-only": ("gnu general public license", "version 2, june 1991", "terms and conditions for copying"),
-    "GPL-3.0-only": ("gnu general public license", "version 3, 29 june 2007", "terms and conditions"),
+    "GPL-2.0": ("gnu general public license", "version 2, june 1991", "terms and conditions for copying"),
+    "GPL-3.0": ("gnu general public license", "version 3, 29 june 2007", "terms and conditions"),
     "LGPL-2.1": ("gnu lesser general public license", "version 2.1, february 1999", "terms and conditions for copying"),
+    "LGPL-3.0": ("gnu lesser general public license", "version 3, 29 june 2007"),
     "MPL-1.1": ("mozilla public license", "version 1.1", "1. definitions"),
     "MPL-2.0": ("mozilla public license", "version 2.0", "1. definitions"),
     "CC0-1.0": ("cc0 1.0 universal", "statement of purpose"),
     "IPA": ("ipa font license agreement", "article 1"),
 }
+# 再配布の時に全文を添えなくてよい物（正式の納品物で、全文が無くても止めない）
+TEXT_NOT_REQUIRED = {"CC0-1.0"}
 NAMES = {
     "apache-2.0": "Apache-2.0",
     "apache 2.0": "Apache-2.0",
@@ -74,9 +83,8 @@ NAMES = {
     "epl 2.0": "EPL-2.0",
     "eclipse public license - v 1.0": "EPL-1.0",
     "eclipse public license - v 2.0": "EPL-2.0",
+    # Jakarta EE・GlassFish の表記。上流の source の SPDX-License-Identifier が「GPL-2.0 WITH Classpath-exception-2.0」（版 2 だけ）
     "gpl2 w/ cpe": "GPL-2.0-only WITH Classpath-exception-2.0",
-    "lgpl 2.1": "LGPL-2.1",
-    "gnu library or lesser general public license (lgpl) v2.1": "LGPL-2.1",
     "mpl 1.1": "MPL-1.1",
     "mpl 2.0": "MPL-2.0",
     "public domain, per creative commons cc0": "CC0-1.0",
@@ -92,18 +100,18 @@ URLS = (
     ("eclipse.org/legal/epl-v10", "EPL-1.0"),
     ("eclipse.org/legal/epl-2.0", "EPL-2.0"),
     ("eclipse.org/legal/epl-v20", "EPL-2.0"),
+    # GNU Classpath の license の頁（版 2 と例外の組。上と同じく上流の SPDX-License-Identifier に従う）
     ("gnu.org/software/classpath/license", "GPL-2.0-only WITH Classpath-exception-2.0"),
-    ("gnu.org/licenses/lgpl-2.1", "LGPL-2.1"),
-    ("gnu.org/licenses/old-licenses/lgpl-2.1", "LGPL-2.1"),
     ("mozilla.org/mpl/mpl-1.1", "MPL-1.1"),
     ("mozilla.org/mpl/2.0", "MPL-2.0"),
     ("mozilla.org/en-us/mpl/2.0", "MPL-2.0"),
     ("creativecommons.org/publicdomain/zero/1.0", "CC0-1.0"),
 )
-# LICENSE の file の文から分かる物。file に複数の license が並ぶ時は、最初に現れた物（その library 自身の物）を採る
+# LICENSE の file の文から分かる物。file に複数の license が並ぶ時は、最初に現れた物（その library 自身の物）を採る。GNU の物は版と
+# 「or later」を別に見る（gnu_license）
 TEXTS = (
-    (r"gnu lesser general public license", "LGPL-2.1"),
-    (r"(?:gnu general public license version 2|version 2 of\s+the gnu general public license)", "GPL-2.0-only"),
+    (r"gnu (?:lesser|library) general public license", "GNU"),
+    (r"(?:gnu general public license version [0-9]|version [0-9] of\s+the gnu general public license)", "GNU"),
     (r"eclipse public license - v 2\.0", "EPL-2.0"),
     (r"eclipse public license - v 1\.0", "EPL-1.0"),
     (r"mozilla public license(?:,)? version 2\.0", "MPL-2.0"),
@@ -111,6 +119,7 @@ TEXTS = (
     (r"permission is hereby granted, free of charge", "MIT"),
     (r"redistribution and use in source and binary forms(?:(?!redistribution and use).){0,1200}neither the name", "BSD-3-Clause"),
 )
+GNU_NAME = re.compile(r"(?:\b|_)(?:a?l?gpl)(?:v?[0-9]|\b)|general public license|gnu\.org/licenses/", re.IGNORECASE)
 
 
 class SbomError(Exception):
@@ -129,27 +138,70 @@ def decode(data):
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def gnu_license(text):
+    """GNU の GPL・LGPL の名前か短い表示から、版と「only／or later」の両方が分かる時だけ SPDX の id にする。分からなければ NOASSERTION。
+
+    license の全文そのものは、末尾の使い方の例に「or (at your option) any later version」を含むため、選んだ方の証拠にならない。
+    """
+    lowered = re.sub(r"\s+", " ", text.lower())
+    if "affero" in lowered or "agpl" in lowered:
+        return NOASSERTION
+    lesser = bool(re.search(r"lesser|library|lgpl", lowered))
+    version = re.search(r"(?:version|gpl|licen[sc]e|\bv)[\s,-]*v?([1-3])(?:\.([0-9]))?(?![0-9])", lowered)
+    if not version:
+        return NOASSERTION
+    major, minor = version.group(1), version.group(2) or "0"
+    number = "%s.%s" % (major, minor)
+    if number not in (("2.0", "2.1", "3.0") if lesser else ("1.0", "2.0", "3.0")):
+        return NOASSERTION
+    later = bool(re.search(r"or (?:\(at your option\) )?(?:any )?later|-or-later|[0-9]\+", lowered))
+    only = bool(re.search(r"\bonly\b", lowered))
+    if later == only:
+        return NOASSERTION
+    identifier = "%s-%s-%s" % ("LGPL" if lesser else "GPL", number, "or-later" if later else "only")
+    if identifier not in SPDX:
+        return NOASSERTION
+    if "classpath exception" in lowered or "classpath-exception" in lowered or re.search(r"\bw(?:ith|/) ?cpe\b", lowered):
+        return identifier + " WITH Classpath-exception-2.0"
+    if "universal foss exception" in lowered:
+        return identifier + " WITH Universal-FOSS-exception-1.0"
+    return identifier
+
+
+def spdx_expression(name):
+    """SPDX の id か、「<id> WITH <例外>」の形か。"""
+    base, _, exception = name.partition(" WITH ")
+    return base in SPDX and (not exception or exception in EXCEPTIONS)
+
+
+def text_family(name):
+    """全文の照合に使う名前（GNU の only と or-later は同じ文）。"""
+    return re.sub(r"-(?:only|or-later)\Z", "", name.split(" WITH ")[0])
+
+
 def normalized(name, url=""):
-    """pom や MANIFEST に書かれた license の名前と URL を、SPDX の id か、書かれたままの名前にする。"""
+    """pom や MANIFEST に書かれた license の名前と URL を、SPDX の id（か WITH の形）、NOASSERTION、または書かれたままの名前にする。"""
     known = NAMES.get(re.sub(r"\s+", " ", (name or "")).strip().lower())
     if known:
         return known
-    if name in SPDX:
+    if name and spdx_expression(name):
         return name
     for text in (url or "", name or ""):
         bare = re.sub(r"\Ahttps?://(?:www\.)?", "", text.strip().lower())
         for prefix, spdx in URLS:
             if bare.startswith(prefix):
                 return spdx
+    if GNU_NAME.search(name or "") or GNU_NAME.search(url or ""):
+        return gnu_license("%s %s" % (name or "", url or ""))
     return (name or url or "").strip() or None
 
 
 def from_manifest(manifest):
-    """MANIFEST の Bundle-License（「<名前か URL>;link=...,...」。折返しは連結済み）。"""
+    """MANIFEST の Bundle-License（「<名前か URL>;link=...,...」。折返しは連結済み）。(license, 書かれたままの名前) を返す。"""
     match = re.search(r"^Bundle-License: (.+)$", manifest, re.MULTILINE)
     if not match:
-        return []
-    found = []
+        return [], []
+    found, declared = [], []
     for clause in re.split(r",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)", match.group(1)):
         parts = clause.split(";")
         name = parts[0].strip().strip('"')
@@ -161,7 +213,8 @@ def from_manifest(manifest):
         value = normalized(name, link)
         if value and value not in found:
             found.append(value)
-    return found
+            declared.append(name or link)
+    return found, declared
 
 
 def from_text(text):
@@ -173,14 +226,22 @@ def from_text(text):
             matches.append((match.start(), spdx))
     if not matches:
         return []
-    found = [min(matches)[1]]
-    if found == ["GPL-2.0-only"] and "universal foss exception" in lowered:
-        found.append("Universal-FOSS-exception-1.0")
-    return found
+    found = min(matches)[1]
+    if found == "GNU":
+        # 全文（条項の見出しがある物）は、どちらを選んだかを示さない。短い表示だけを読む
+        if "terms and conditions" in lowered:
+            return [NOASSERTION]
+        return [gnu_license(text)]
+    return [found]
 
 
 def license_entries(names):
-    """CycloneDX の licenses。SPDX の id でない物は名前で書く。"""
+    """CycloneDX 1.5 の licenses。全てが SPDX の id か WITH の形なら、1 つは id か expression、複数は OR の expression（pom に複数の
+    license が並ぶのは、どれかを選べるという意味）。それ以外は license の object を並べる（SPDX の id でない物は名前で書く）。"""
+    if all(spdx_expression(name) for name in names):
+        if len(names) == 1 and " WITH " not in names[0]:
+            return [{"license": {"id": names[0]}}]
+        return [{"expression": " OR ".join(names)}]
     return [{"license": {"id": name}} if name in SPDX else {"license": {"name": name}} for name in names]
 
 
@@ -219,20 +280,28 @@ class Collected:
 # ---- JAR の library
 
 def pom_license(inner, path):
+    """(license, 版, 書かれたままの名前)。"""
     try:
         root = ElementTree.fromstring(inner.read(path))
     except ElementTree.ParseError:
-        return [], None
-    found = []
+        return [], None, []
+    found, declared = [], []
     for element in root.findall("{*}licenses/{*}license"):
-        value = normalized((element.findtext("{*}name") or "").strip(), (element.findtext("{*}url") or "").strip())
+        name, url = (element.findtext("{*}name") or "").strip(), (element.findtext("{*}url") or "").strip()
+        value = normalized(name, url)
         if value and value not in found:
             found.append(value)
+            declared.append(name or url)
     version = (root.findtext("{*}version") or root.findtext("{*}parent/{*}version") or "").strip()
-    return found, version or None
+    return found, version or None, declared
 
 
-def maven_component(group, artifact, version, licenses, source, file_name, digest=None, reference=None):
+def declared_note(licenses, declared):
+    """GNU の物の版か「or later」が分からず NOASSERTION にした時、書かれていた名前を残す（推測では埋めない）。"""
+    return "; ".join(declared) if NOASSERTION in licenses and any(declared) else None
+
+
+def maven_component(group, artifact, version, licenses, source, file_name, digest=None, reference=None, declared=None):
     purl = "pkg:maven/%s/%s@%s?type=jar" % (quote(group, safe="."), quote(artifact, safe=""), quote(version, safe=""))
     component = {
         "type": "library",
@@ -245,7 +314,7 @@ def maven_component(group, artifact, version, licenses, source, file_name, diges
         component["hashes"] = [{"alg": "SHA-256", "content": digest}]
     component["licenses"] = license_entries(licenses)
     component["purl"] = purl
-    component["properties"] = property_list(file=file_name, license_source=source)
+    component["properties"] = property_list(file=file_name, license_source=source, license_declared=declared)
     return component
 
 
@@ -282,13 +351,13 @@ def library_component(name, data, groups, used_groups, collected):
     for entry in entries:
         if LICENSE_FILE.match(entry) and not entry.endswith((".class", "/")):
             texts.append((entry, decode(inner.read(entry))))
-    licenses, source = [], None
+    licenses, source, declared = [], None, []
     if own:
-        licenses = pom_license(inner, poms[own[0]])[0]
+        licenses, _, declared = pom_license(inner, poms[own[0]])
         source = "pom.xml" if licenses else None
     if not licenses and "META-INF/MANIFEST.MF" in entries:
         manifest = re.sub(r"\n ", "", decode(inner.read("META-INF/MANIFEST.MF")))
-        licenses = from_manifest(manifest)
+        licenses, declared = from_manifest(manifest)
         source = "MANIFEST の Bundle-License" if licenses else None
     if not licenses:
         for entry, text in texts:
@@ -304,12 +373,12 @@ def library_component(name, data, groups, used_groups, collected):
         if text.strip():
             collected.text(owner, entry, text, "notice" not in entry.lower())
     collected.row("library", owner[0], version, licenses, source)
-    component = maven_component(group, artifact, version, licenses, source, name, sha256(data))
+    component = maven_component(group, artifact, version, licenses, source, name, sha256(data), declared=declared_note(licenses, declared))
     nested = []
     for (inner_group, inner_artifact), path in sorted(poms.items()):
         if (inner_group, inner_artifact) in own:
             continue
-        found, inner_version = pom_license(inner, path)
+        found, inner_version, inner_declared = pom_license(inner, path)
         properties = path.replace("pom.xml", "pom.properties")
         if properties in entries:
             match = re.search(r"^version=(.+)$", decode(inner.read(properties)), re.MULTILINE)
@@ -318,7 +387,8 @@ def library_component(name, data, groups, used_groups, collected):
         inner_version = inner_version or NOASSERTION
         collected.row("library", "%s:%s" % (inner_group, inner_artifact), inner_version, found, "%s に含まれる" % file_name)
         nested.append(maven_component(inner_group, inner_artifact, inner_version, found, "pom.xml", name + "!/" + path,
-                                      reference="pkg:maven/%s/%s@%s#in:%s" % (inner_group, inner_artifact, inner_version, file_name)))
+                                      reference="pkg:maven/%s/%s@%s#in:%s" % (inner_group, inner_artifact, inner_version, file_name),
+                                      declared=declared_note(found, inner_declared)))
     if nested:
         component["components"] = nested
     return component
@@ -342,7 +412,9 @@ def bundled_components(jar, table, collected):
             listed[path] = digest
         owner = (item["name"], item["version"])
         component = bundled_component(item, "asset:" + item["name"], collected)
-        component["hashes"] = [{"alg": "SHA-256", "content": digest} for digest in item["files"].values()]
+        # CycloneDX の hashes は 1 つの物の hash。複数の file から成る物は、file ごとの SHA-256 を property（ses:file）だけで持つ
+        if len(item["files"]) == 1:
+            component["hashes"] = [{"alg": "SHA-256", "content": digest} for digest in item["files"].values()]
         component["properties"] += [{"name": "ses:file", "value": "%s sha256:%s" % pair} for pair in item["files"].items()]
         component["components"] = [bundled_component(part, "asset:%s#%s" % (item["name"], part["name"]), collected, owner[0])
                                    for part in item.get("bundled", [])]
@@ -565,10 +637,50 @@ def gaps(collected):
         if kind not in ("library", "同梱の file") or (name, version) in collected.own_text:
             continue
         # 複数の license が書かれた物は、どれか1つの全文があればよいとは限らないので、無い物を全て挙げる
-        lacking = [license_name for license_name in licenses if license_name != NOASSERTION and license_name.split(" WITH ")[0] not in included]
+        lacking = [license_name for license_name in licenses if license_name != NOASSERTION and text_family(license_name) not in included]
         if lacking or licenses == (NOASSERTION,):
             missing.append({"kind": kind, "name": name, "version": version, "license": list(licenses), "lacking": lacking, "source": source})
     return {"unknownLicense": unknown, "missingText": missing}
+
+
+ALLOWANCE_FIELDS = ("gap", "kind", "name", "version", "reason", "checkedBy", "checkedOn")
+
+
+def read_allowances(path):
+    """人が確かめて許した不足の表（license-allowances.json）。形が違えば、試しでも失敗する。"""
+    with open(path, encoding="utf-8") as stream:
+        table = json.load(stream)
+    items = table.get("allowances") if isinstance(table, dict) else None
+    if not isinstance(items, list):
+        raise SbomError("license-allowances.json に allowances の配列が無い")
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict) or sorted(item) != sorted(ALLOWANCE_FIELDS):
+            raise SbomError("license-allowances.json の行の項目が違う（%s）: %r" % ("・".join(ALLOWANCE_FIELDS), item))
+        if any(not isinstance(item[field], str) or not item[field].strip() for field in ALLOWANCE_FIELDS):
+            raise SbomError("license-allowances.json の行に空の項目がある: %r" % (item,))
+        if item["gap"] not in ("unknownLicense", "missingText"):
+            raise SbomError("license-allowances.json の gap は unknownLicense か missingText: %r" % (item,))
+        if not re.match(r"\A20[0-9]{2}-[01][0-9]-[0-3][0-9]\Z", item["checkedOn"]):
+            raise SbomError("license-allowances.json の checkedOn は YYYY-MM-DD: %r" % (item,))
+        key = (item["gap"], item["kind"], item["name"], item["version"])
+        if key in seen:
+            raise SbomError("license-allowances.json に同じ行が 2 つある: %r" % (item,))
+        seen.add(key)
+    return items
+
+
+def blocking(gap, allowances):
+    """正式の納品物を止める不足（license の分からない物と、全文が要る license で全文の無い物）から、許した物を除く。
+    (止める物, 何にも当たらない許可の行) を返す。"""
+    found = [("unknownLicense", item) for item in gap["unknownLicense"]]
+    found += [("missingText", item) for item in gap["missingText"]
+              if item["license"] == [NOASSERTION] or any(text_family(name) not in TEXT_NOT_REQUIRED for name in item["lacking"])]
+    keys = {(item["gap"], item["kind"], item["name"], item["version"]) for item in allowances}
+    remaining = [dict(item, gap=kind) for kind, item in found if (kind, item["kind"], item["name"], item["version"]) not in keys]
+    used = {(kind, item["kind"], item["name"], item["version"]) for kind, item in found}
+    stale = [item for item in allowances if (item["gap"], item["kind"], item["name"], item["version"]) not in used]
+    return remaining, stale
 
 
 def notices(collected, version, commit, gap):
@@ -627,6 +739,7 @@ def write_json(path, value):
 def generate(arguments):
     if not re.match(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z", arguments.timestamp):
         raise SbomError("--timestamp は UTC の 2026-12-01T00:00:00Z の形で書く")
+    allowances = read_allowances(arguments.allowances)
     layouts = {}
     for value in arguments.image:
         name, _, path = value.partition("=")
@@ -659,13 +772,14 @@ def generate(arguments):
     images = {name: image_sbom(name, layouts[name], arguments.version, arguments.commit, arguments.timestamp, jar_digest, collected, bundle)
               for name in IMAGES}
     gap = gaps(collected)
+    remaining, stale = blocking(gap, allowances)
     os.makedirs(os.path.join(arguments.out, "sbom"), exist_ok=True)
     write_json(os.path.join(arguments.out, "sbom", "application.cdx.json"), application)
     for name, value in images.items():
         write_json(os.path.join(arguments.out, "sbom", "image-%s.cdx.json" % name), value)
     with open(os.path.join(arguments.out, "THIRD-PARTY-NOTICES.txt"), "w", encoding="utf-8", newline="\n") as stream:
         stream.write(notices(collected, arguments.version, arguments.commit, gap))
-    write_json(os.path.join(arguments.out, "license-gaps.json"), gap)
+    write_json(os.path.join(arguments.out, "license-gaps.json"), dict(gap, formalBlocking=remaining, staleAllowances=stale))
     print("SBOM: library %d 件・同梱の file %d 項目・image %s" % (
         len(libraries), len(table["components"]), "、".join("%s %d 件" % (name, len(value["components"])) for name, value in images.items())))
     print("license が分からない物 %d 件・全文を含めていない物 %d 件（license-gaps.json）" % (len(gap["unknownLicense"]), len(gap["missingText"])))
@@ -674,6 +788,17 @@ def generate(arguments):
             print("  NOASSERTION: %s %s" % (item["name"], item["version"]))
     for item in gap["missingText"]:
         print("  %s: %s %s（%s）" % (NOT_INCLUDED, item["name"], item["version"], "、".join(item["license"])))
+    # 正式の納品物は、license の分からない物と、全文が要る license で全文の無い物を、人が確かめて許した物（license-allowances.json）の
+    # 他に残さない。試しは報告だけ
+    print("正式の納品物を止める不足 %d 件・どの不足にも当たらない許可の行 %d 件" % (len(remaining), len(stale)))
+    if remaining or stale:
+        if arguments.trial:
+            print("WARN 試しのため続ける（正式の版では、この不足を補うか、確かめて license-allowances.json に書くまで失敗する）", file=sys.stderr)
+        else:
+            names = ["%s %s %s" % (item["gap"], item["name"], item["version"]) for item in remaining]
+            names += ["使われない許可 %s %s" % (item["name"], item["version"]) for item in stale]
+            raise SbomError("正式の納品物に license の不足が残る（%d 件。license-gaps.json の formalBlocking）: %s" % (
+                len(names), "、".join(names[:10]) + ("、…" if len(names) > 10 else "")))
 
 
 def main(argv):
@@ -690,6 +815,8 @@ def main(argv):
     parser.add_argument("--out", required=True)
     parser.add_argument("--bundled", default=os.path.join(HERE, "bundled-components.json"))
     parser.add_argument("--groups", default=os.path.join(HERE, "maven-groups.txt"))
+    parser.add_argument("--allowances", default=os.path.join(HERE, "license-allowances.json"))
+    parser.add_argument("--trial", action="store_true", help="手動の試し（license の不足を報告だけにする）")
     arguments = parser.parse_args(argv)
     try:
         generate(arguments)

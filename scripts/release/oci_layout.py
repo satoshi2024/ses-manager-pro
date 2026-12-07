@@ -251,6 +251,21 @@ def write_tar(directory, destination):
                 tar.addfile(info, stream)
 
 
+def extract(path, directory):
+    """OCI layout の tar を、層の digest を確かめてから directory に展開する（write_tar の逆。名前は検査済みの物だけ）。"""
+    layout = OciLayout(path)
+    layout.verify_layers()
+    if os.path.exists(directory):
+        raise LayoutError("展開先が既にある: " + directory)
+    for name in sorted(layout.store.names()):
+        target = os.path.join(directory, *name.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with layout.store.open(name) as source, open(target, "wb") as stream:
+            for chunk in iter(lambda: source.read(CHUNK), b""):
+                stream.write(chunk)
+    return OciLayout(directory)
+
+
 def read_tar_stream(stream):
     """seek できる stream（zip の中の tar を取り出した物など）から開く。"""
     return OciLayout(stream=stream if stream.seekable() else io.BytesIO(stream.read()))

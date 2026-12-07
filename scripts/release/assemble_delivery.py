@@ -5,13 +5,22 @@
     python3 scripts/release/assemble_delivery.py assemble --version <版> --commit <12桁> --jar <release の JAR> \
         --images <app・migrator・clamav の OCI layout の親> --sbom <generate_sbom.py の出力先> --timestamp <UTC> --out <親 directory> \
         [--trial] [--without-cloudformation] [--placeholder clamav]
-    python3 scripts/release/assemble_delivery.py pack --stage <assemble が作った directory> --out <親 directory>
+    python3 scripts/release/assemble_delivery.py verify-stage --stage <assemble が作った directory> --version <版> --commit <12桁> \
+        --timestamp <UTC> --work <空の作業 directory> [--trial] [--without-cloudformation]
+    python3 scripts/release/assemble_delivery.py pack --stage <assemble が作った directory> --out <親 directory> [--before-signing]
 
 assemble は、版・commit が JAR の MANIFEST・image の label・SBOM・README の表紙・一覧で一致しなければ失敗する。一覧に書く DB の表の版は
 JAR の中の最後の変更の版で、LatestMigrationVersion.LATEST（唯一の定義）と違えば失敗する。pack は、SHA256SUMS と
 一式が一致し、正式の納品物なら署名（SHA256SUMS.sig）がある時だけ、zip を作る。zip の中身の検査は inspect_delivery.py が別に行う。
 
-- `--trial`: 署名の無い「試し」。名前・表紙・一覧に印が付く。
+verify-stage は、署名の前に、受け取った一式（別の job が作った物）を、信頼できる checkout の道具と元の file で作り直して比べる。
+一式の image の tar を開いて層の digest を確かめ、app の image の中の JAR と image から、SBOM と一式を同じ道具（generate_sbom.py と
+assemble）で作り直し、全ての file（image の tar・SHA256SUMS を含む）を byte で比べる。1 つでも違えば失敗する（署名しない）。
+
+正式の版（--trial なし）は、納品物に入れる repo の file（写す物・手順書・雛形・README の雛形）に開発の用語（deploy-runbook・作業の番号・
+.kiro 等。DEV_TERMS）が残れば、preflight で失敗する。試しは警告と件数の報告だけにする。
+
+- `--trial`: 署名の無い「試し」。名前・表紙・一覧に印が付き、image の tag の末尾に -trial が付く（正式の版の tag を試しが先に取らない）。
 - `--without-cloudformation`: 企業の AWS の template が repo に無い間だけ、試しで使える（template が入った後は拒む）。
 - `--placeholder`: CI の試しで、その image を本物でなく印の付いた物にする（release_fixture.py）。正式の納品物には使えない。
 """
@@ -25,6 +34,7 @@ import re
 import sys
 import zipfile
 
+import generate_sbom
 import oci_layout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -76,6 +86,9 @@ LEFTOVER = re.compile(r"(?<![\w/.-])(?:infra|ops|scripts|src|docs|tools|sql|\.ki
 KEPT_NOTES = {"albTargetGroupHealthCheck": ("path", "matcher"), "ecsContainerHealthCheck": ("path",)}
 # DB の表の版の唯一の定義（試験と配備の手順がこれを使う）。JAR の中の最後の版と違えば、一覧に書かずに止める
 LATEST_MIGRATION = "src/test/java/com/ses/migration/LatestMigrationVersion.java"
+# 企業へ渡さない開発の用語（開発の手順書の名前・作業や判断の番号・開発の directory・照合の内部の手順）。正式の版では、納品物に入れる
+# repo の file に 1 つでもあれば止める。inspect_delivery.py の DEV_TERMS と同じ式（delivery_selftest.py が一致を確かめる）
+DEV_TERMS = re.compile(r"deploy-runbook|ENT-[A-Z]+-|\bNF[0-9]{2}\b|DG-[0-9]|SRE-[0-9]|DBA-[0-9]|\.kiro|recheck")
 
 
 class AssembleError(Exception):
@@ -144,6 +157,41 @@ def expected_schema():
     return found[0]
 
 
+def delivered_body(source, kind):
+    """repo の file を、納品物に入れる形（byte 列）にする。"""
+    path = os.path.join(ROOT, *source.split("/"))
+    if kind == "document":
+        return rewritten(read_text(path), source).encode("utf-8")
+    if kind == "app-template":
+        return app_template(read_text(path), source.rpartition("/")[2]).encode("utf-8")
+    with open(path, "rb") as stream:
+        body = stream.read()
+    # script は LF で渡す（Windows の checkout が CRLF でも、Linux で動くように）
+    return body if source.endswith(".ps1") else body.replace(b"\r\n", b"\n")
+
+
+def dev_terms(trial, without_cloudformation):
+    """納品物に入れる repo の file（写す物・手順書・雛形）と README の雛形に、開発の用語が無いこと。正式は失敗、試しは警告と件数。"""
+    found = []
+    targets = [(TEMPLATE, "copy")]
+    for pattern, _, kind in CONTENTS:
+        if without_cloudformation and pattern.startswith(CLOUDFORMATION + "/"):
+            continue
+        targets += [(source, kind) for source in sources(pattern)]
+    for source, kind in targets:
+        matches = DEV_TERMS.findall(delivered_body(source, kind).decode("utf-8", errors="replace"))
+        if matches:
+            found.append((source, len(matches), sorted(set(matches))[:3]))
+    if not found:
+        return
+    total = sum(count for _, count, _ in found)
+    detail = "、".join("%s %d 件（例: %s）" % (source, count, "・".join(samples)) for source, count, samples in found)
+    if not trial:
+        raise AssembleError("納品物に入れる file に開発の用語が %d 件残っている。正式の版では、企業向けの言葉に直すまで作らない: %s" % (total, detail))
+    print("WARN 納品物に入れる file に開発の用語が %d 件（%d file）残っている（試しのため続ける。正式の版では失敗する）: %s" % (
+        total, len(found), detail), file=sys.stderr)
+
+
 def preflight(version, trial, without_cloudformation):
     if not VERSION.match(version):
         raise AssembleError("版が v<年>.<月>.<連番> の形でない: " + version)
@@ -160,6 +208,7 @@ def preflight(version, trial, without_cloudformation):
             raise AssembleError("納品物に要る file が repo に無い: " + pattern)
     if not trial and not changelog_section(version):
         raise AssembleError("CHANGELOG.md に「## %s」の節が無い" % version)
+    dev_terms(trial, without_cloudformation)
 
 
 # ---- 中身
@@ -245,22 +294,11 @@ def copy_contents(stage, without_cloudformation):
             continue
         for source in sources(pattern):
             destination = os.path.join(stage, *(target + source.rpartition("/")[2] if target.endswith("/") else target).split("/"))
-            path = os.path.join(ROOT, *source.split("/"))
             if os.path.exists(destination):
                 raise AssembleError("同じ path へ 2 回写している: " + target)
-            if kind == "document":
-                write_text(destination, rewritten(read_text(path), source))
-            elif kind == "app-template":
-                write_text(destination, app_template(read_text(path), source.rpartition("/")[2]))
-            else:
-                os.makedirs(os.path.dirname(destination), exist_ok=True)
-                with open(path, "rb") as stream:
-                    body = stream.read()
-                # script は LF で渡す（Windows の checkout が CRLF でも、Linux で動くように）
-                if not source.endswith(".ps1"):
-                    body = body.replace(b"\r\n", b"\n")
-                with open(destination, "wb") as stream:
-                    stream.write(body)
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            with open(destination, "wb") as stream:
+                stream.write(delivered_body(source, kind))
 
 
 def listed(stage):
@@ -364,7 +402,8 @@ def assemble(arguments):
         },
         "images": [],
     }
-    tag = "%s-%s" % (arguments.version, arguments.commit)
+    # 試しの image の tag は末尾に -trial を付ける（同じ版の正式の image の tag を、置き場所で先に取らない）
+    tag = "%s-%s%s" % (arguments.version, arguments.commit, "-trial" if arguments.trial else "")
     for name, layout, placeholder in layouts:
         file_name = "images/%s.oci.tar" % name
         destination = os.path.join(stage, "images", name + ".oci.tar")
@@ -388,7 +427,77 @@ def assemble(arguments):
     write_text(os.path.join(stage, MANIFEST), json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     readme(stage, manifest, arguments.trial)
     write_sums(stage)
-    print(stage.replace(os.sep, "/"))
+    return stage
+
+
+# ---- 署名の前の照合（受け取った一式を、信頼できる checkout で作り直して比べる）
+
+def sums_text(stage):
+    return "".join("%s  %s\n" % (sha256_file(os.path.join(stage, *name.split("/"))), name)
+                   for name in listed(stage) if name not in (SUMS, SIGNATURE))
+
+
+def verify_stage(arguments):
+    stage = os.path.normpath(arguments.stage)
+    work = os.path.normpath(arguments.work)
+    if os.path.exists(work) and os.listdir(work):
+        raise AssembleError("作業の directory が空でない: " + work)
+    manifest = json.loads(read_text(os.path.join(stage, MANIFEST)))
+    package = package_name(arguments.version, arguments.commit, arguments.trial)
+    expected = {"package": package, "version": arguments.version, "commit": arguments.commit, "trial": arguments.trial,
+                "builtAt": arguments.timestamp}
+    for key, value in expected.items():
+        if manifest.get(key) != value:
+            raise AssembleError("一式の一覧の %s が、信頼できる値と違う: %r（期待 %r）" % (key, manifest.get(key), value))
+    if os.path.basename(stage) != package:
+        raise AssembleError("一式の directory の名前が違う: " + os.path.basename(stage))
+    if SIGNATURE in listed(stage):
+        raise AssembleError("署名の前の一式に、署名（%s）がある" % SIGNATURE)
+    # SHA256SUMS を作り直して比べる
+    if read_text(os.path.join(stage, SUMS)) != sums_text(stage):
+        raise AssembleError("SHA256SUMS が一式の file と違う")
+    # image の tar を開き（層の digest を確かめ）、作り直しの入力にする
+    placeholders = [item["name"] for item in manifest.get("images", []) if item.get("placeholder")]
+    images = os.path.join(work, "images")
+    for name in IMAGES:
+        oci_layout.extract(os.path.join(stage, "images", name + ".oci.tar"), os.path.join(images, name))
+    contents, _, _, _ = oci_layout.OciLayout(os.path.join(images, "app")).read_files(lambda path: path == "app/app.jar")
+    if "app/app.jar" not in contents:
+        raise AssembleError("app の image に JAR（app/app.jar）が無い")
+    jar_file = manifest.get("jar", {}).get("file", "")
+    if not re.match(r"\A[A-Za-z0-9][A-Za-z0-9._-]*\.jar\Z", jar_file):
+        raise AssembleError("一覧の JAR の名前が違う: %r" % (jar_file,))
+    jar = os.path.join(work, "jar", jar_file)
+    os.makedirs(os.path.dirname(jar))
+    with open(jar, "wb") as stream:
+        stream.write(contents.pop("app/app.jar"))
+    if sha256_file(jar) != manifest["jar"].get("sha256"):
+        raise AssembleError("app の image の JAR が、一覧の JAR と違う")
+    # 同じ道具で SBOM と一式を作り直す
+    sbom = os.path.join(work, "sbom")
+    options = ["--jar", jar, "--version", arguments.version, "--commit", arguments.commit, "--timestamp", arguments.timestamp,
+               "--out", sbom] + [item for name in IMAGES for item in ("--image", "%s=%s" % (name, os.path.join(images, name)))]
+    for option in ("groups", "bundled", "allowances"):
+        if getattr(arguments, option):
+            options += ["--" + option, getattr(arguments, option)]
+    if arguments.trial:
+        options.append("--trial")
+    if generate_sbom.main(options) != 0:
+        raise AssembleError("SBOM を作り直せない（上の FAIL を見る）")
+    rebuilt = assemble(argparse.Namespace(
+        version=arguments.version, commit=arguments.commit, jar=jar, images=images, sbom=sbom, timestamp=arguments.timestamp,
+        out=os.path.join(work, "rebuilt"), trial=arguments.trial, without_cloudformation=arguments.without_cloudformation,
+        placeholder=placeholders))
+    names, again = listed(stage), listed(rebuilt)
+    if names != again:
+        raise AssembleError("一式の file が、作り直した物と違う: 余分 %s・不足 %s" % (sorted(set(names) - set(again))[:3], sorted(set(again) - set(names))[:3]))
+    different = [name for name in names
+                 if sha256_file(os.path.join(stage, *name.split("/"))) != sha256_file(os.path.join(rebuilt, *name.split("/")))]
+    if different:
+        # 中身の違う file を先に示す（SHA256SUMS は、それに連れて違う）
+        different.sort(key=lambda name: name == SUMS)
+        raise AssembleError("一式の file が、信頼できる checkout で作り直した物と違う: " + "、".join(different[:5]))
+    print("OK   一式の %d 個の file が、信頼できる checkout で作り直した物と byte で一致した（SHA256SUMS を含む）" % len(names))
 
 
 # ---- zip
@@ -401,7 +510,11 @@ def pack(arguments):
         raise AssembleError("directory の名前が一覧と違う: " + os.path.basename(stage))
     names = listed(stage)
     signed = SIGNATURE in names
-    if signed == manifest["trial"]:
+    if arguments.before_signing:
+        # 署名の前の検査のための zip（正式の版だけ。署名の後に作り直す）
+        if manifest["trial"] or signed:
+            raise AssembleError("--before-signing は、署名の前の正式の一式だけに使う")
+    elif signed == manifest["trial"]:
         raise AssembleError("試しに署名がある" if signed else "正式の納品物に署名（%s）が無い" % SIGNATURE)
     expected = {}
     for line in read_text(os.path.join(stage, SUMS)).splitlines():
@@ -452,12 +565,25 @@ def main(argv):
     build.add_argument("--timestamp", required=True)
     build.add_argument("--out", required=True)
     build.add_argument("--placeholder", action="append", default=[], choices=IMAGES)
-    build.set_defaults(run=assemble)
+    build.set_defaults(run=lambda a: print(assemble(a).replace(os.sep, "/")))
+    again = commands.add_parser("verify-stage", allow_abbrev=False)
+    again.add_argument("--stage", required=True)
+    again.add_argument("--version", required=True)
+    again.add_argument("--commit", required=True)
+    again.add_argument("--timestamp", required=True)
+    again.add_argument("--work", required=True)
+    again.add_argument("--trial", action="store_true")
+    again.add_argument("--without-cloudformation", action="store_true")
+    # 試験だけが使う（generate_sbom.py の表の場所）
+    for option in ("--groups", "--bundled", "--allowances"):
+        again.add_argument(option)
+    again.set_defaults(run=verify_stage)
     zipped = commands.add_parser("pack", allow_abbrev=False)
     zipped.add_argument("--stage", required=True)
     zipped.add_argument("--out", required=True)
+    zipped.add_argument("--before-signing", action="store_true")
     zipped.set_defaults(run=pack)
-    for command in (check, build):
+    for command in (check, build, again):
         # 試験だけが使う（repo の写しで、足りない file・入れてはいけない文を確かめる）
         command.add_argument("--root")
     arguments = parser.parse_args(argv)
