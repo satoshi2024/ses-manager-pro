@@ -596,7 +596,13 @@ class AssetMySqlIntegrationTest {
                 "MYSQL-INV-CONCUR-" + System.nanoTime(), "MySQL concurrent inventory", LocalDate.now(), 1L);
         List<AssetInventoryItem> items = assetInventoryItemMapper.selectByRunId(run.getId());
         assertFalse(items.isEmpty());
-        assetInventoryService.recordItemCheck(items.get(0).getId(), "IN_STOCK", "MYSQL", "MATCH", null, null, 1L);
+        // 他の method が残した資産の明細ではなく、自分で作った資産の明細を記録し照合する
+        List<AssetInventoryItem> ownItems = items.stream()
+                .filter(item -> asset.getId().equals(item.getAssetId()))
+                .toList();
+        assertEquals(1, ownItems.size(), "自分で作った資産の明細が棚卸に1件写ること");
+        AssetInventoryItem ownItem = ownItems.get(0);
+        assetInventoryService.recordItemCheck(ownItem.getId(), "IN_STOCK", "MYSQL", "MATCH", null, null, 1L);
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -616,7 +622,7 @@ class AssetMySqlIntegrationTest {
         assertEquals(1, success.get());
         assertEquals(1, failure.get());
         assertEquals("COMPLETED", assetInventoryRunMapper.selectById(run.getId()).getStatus());
-        assertEquals("MATCH", assetInventoryItemMapper.selectById(items.get(0).getId()).getDiscrepancyType());
+        assertEquals("MATCH", assetInventoryItemMapper.selectById(ownItem.getId()).getDiscrepancyType());
     }
 
     @Test

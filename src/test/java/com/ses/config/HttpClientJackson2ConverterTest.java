@@ -2,7 +2,9 @@ package com.ses.config;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.Module;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.ses.dto.cloudsign.CloudSignAccessToken;
 import com.ses.dto.cloudsign.CloudSignDocument;
@@ -14,13 +16,22 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
-import org.springframework.mock.http.MockHttpInputMessage;
+import org.springframework.mock.http.client.MockClientHttpRequest;
+import org.springframework.mock.http.client.MockClientHttpResponse;
+import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCodeGrantRequest;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AccessTokenResponse;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationExchange;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationResponse;
 import org.springframework.security.oauth2.core.http.converter.OAuth2AccessTokenResponseHttpMessageConverter;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -62,10 +73,15 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
  * {@code JsonNode}・token の {@code Map}・CloudSign の DTO・文字列）を実際に読む。付けた後は bean の request factory を元に戻し、
  * 同じ context を使う他の試験へ替身を残さない。</p>
  *
- * <p>main で RestTemplate 以外の HTTP client が JSON を読むのは OIDC の token の交換（{@code OidcClientRegistrationConfiguration}
- * の {@code RestClient}）だけで、その converter は Spring Security の {@link OAuth2AccessTokenResponseHttpMessageConverter}。
- * これは Spring Security 自身が選ぶ JSON の変換器（Jackson 3 があれば Jackson 3）で応答を {@code Map<String, Object>} へ読み、
- * Jackson 2 の型を使わないので、Jackson 3 のままで読める。最後の試験でそれを確かめる。</p>
+ * <p>main で {@code AppConfig} の RestTemplate 以外の HTTP client が読むのは OIDC の 3 つの経路で、どれも Jackson 2 の型を使わない。</p>
+ * <ul>
+ *   <li>token の交換（{@code OidcClientRegistrationConfiguration#tokenResponseClient} の {@code RestClient}）: converter は Spring
+ *       Security の {@link OAuth2AccessTokenResponseHttpMessageConverter} で、Spring Security 自身が選ぶ JSON の変換器（Jackson 3 が
+ *       あれば Jackson 3）で応答を {@code Map<String, Object>} へ読む。最後の試験で、prod の {@code tokenResponseClient} を通して確かめる。</li>
+ *   <li>user-info: {@code OidcLoginUserService} は {@code OidcUserService} に委ね、その {@code DefaultOAuth2UserService} は自前の
+ *       {@code new RestTemplate()}（既定の converter、Jackson 3）で応答を {@code Map<String, Object>} へ読む。</li>
+ *   <li>id_token の JWK: Spring Security の既定の {@code OidcIdTokenDecoderFactory} が JWK Set を文字列で取得し、Nimbus が解析する。</li>
+ * </ul>
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -148,7 +164,33 @@ class HttpClientJackson2ConverterTest {
         }
         assertThat(helper.getSerializationConfig().getTimeZone().getID())
                 .isEqualTo(objectMapper.getSerializationConfig().getTimeZone().getID()).isEqualTo("Asia/Tokyo");
-        // Boot が足す JsonComponentModule・JsonMixinModule は @JsonComponent・@JsonMixin の無いこの app では空
+        // spring.jackson2.parser.*・generator.*・locale・default-property-inclusion・property-naming-strategy が足されたら気付く
+        assertThat(helper.getFactory().getParserFeatures()).as("parser")
+                .isEqualTo(objectMapper.getFactory().getParserFeatures());
+        assertThat(helper.getFactory().getGeneratorFeatures()).as("generator")
+                .isEqualTo(objectMapper.getFactory().getGeneratorFeatures());
+        assertThat(helper.getSerializationConfig().getLocale()).as("locale")
+                .isEqualTo(objectMapper.getSerializationConfig().getLocale());
+        assertThat(helper.getSerializationConfig().getDefaultPropertyInclusion()).as("inclusion")
+                .isEqualTo(objectMapper.getSerializationConfig().getDefaultPropertyInclusion());
+        assertThat(helper.getPropertyNamingStrategy()).as("naming")
+                .isEqualTo(objectMapper.getPropertyNamingStrategy());
+        // Boot が足す JsonComponentModule・JsonMixinModule（id が org.springframework.boot. で始まる）は helper に入れないので、
+        // 中身が空であること（@JsonComponent・@JsonMixin が無いこと）を bean で確かめる。中身が入れば helper に足す必要がある。
+        List<Module> bootModules = context.getBeansOfType(Module.class).values().stream()
+                .filter(module -> module.getClass().getName().startsWith("org.springframework.boot."))
+                .toList();
+        assertThat(bootModules).extracting(module -> module.getClass().getSimpleName())
+                .containsExactlyInAnyOrder("JsonComponentModule", "JsonMixinModule");
+        for (Module module : bootModules) {
+            assertThat(module).isInstanceOf(SimpleModule.class);
+            for (String field : List.of("_serializers", "_deserializers", "_keySerializers", "_keyDeserializers",
+                    "_abstractTypes", "_valueInstantiators", "_deserializerModifier", "_serializerModifier", "_mixins",
+                    "_subtypes", "_namingStrategy")) {
+                assertThat(ReflectionTestUtils.getField(module, field)).as(module.getClass().getSimpleName() + "." + field)
+                        .isNull();
+            }
+        }
         assertThat(jacksonModules(helper)).isEqualTo(jacksonModules(objectMapper))
                 // 登録の id（JavaTimeModule と ParameterNamesModule は module の名前、Jdk8Module は class の名前を id にする）
                 .contains("jackson-datatype-jsr310",
@@ -173,13 +215,19 @@ class HttpClientJackson2ConverterTest {
 
     @Test
     void OIDCのtokenの応答はSpringSecurityの変換器がMapへ読みJackson2の型を使わない() throws Exception {
-        MockHttpInputMessage input = new MockHttpInputMessage(("{\"access_token\":\"at-1\",\"token_type\":\"Bearer\","
-                + "\"expires_in\":300,\"scope\":\"openid profile\",\"id_token\":\"h.p.s\",\"extra\":{\"nested\":true}}")
-                .getBytes(StandardCharsets.UTF_8));
-        input.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        String json = "{\"access_token\":\"at-1\",\"token_type\":\"Bearer\",\"expires_in\":300,"
+                + "\"scope\":\"openid profile\",\"id_token\":\"h.p.s\",\"extra\":{\"nested\":true}}";
+        ClientHttpRequestFactory factory = (uri, httpMethod) -> {
+            MockClientHttpRequest request = new MockClientHttpRequest(httpMethod, uri);
+            MockClientHttpResponse reply = new MockClientHttpResponse(json.getBytes(StandardCharsets.UTF_8), HttpStatus.OK);
+            reply.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+            request.setResponse(reply);
+            return request;
+        };
 
-        OAuth2AccessTokenResponse response = new OAuth2AccessTokenResponseHttpMessageConverter()
-                .read(OAuth2AccessTokenResponse.class, input);
+        // prod の token の交換の client（converter を Form と OAuth2AccessTokenResponseHttpMessageConverter に入れ替えた RestClient）を通す
+        OAuth2AccessTokenResponse response = OidcClientRegistrationConfiguration.tokenResponseClient(factory)
+                .getTokenResponse(oidcGrant());
 
         assertThat(response.getAccessToken().getTokenValue()).isEqualTo("at-1");
         assertThat(response.getAccessToken().getScopes()).containsExactlyInAnyOrder("openid", "profile");
@@ -248,6 +296,32 @@ class HttpClientJackson2ConverterTest {
 
         assertThat(rest.postForObject(base + "/text", "{}", String.class)).as(name).isEqualTo("{\"candidates\":[]}");
         server.verify();
+    }
+
+    /** 認可 code の交換の要求（client 認証は prod と同じ client_secret_basic）。 */
+    private static OAuth2AuthorizationCodeGrantRequest oidcGrant() {
+        String redirectUri = "https://app.example.test/login/oauth2/code/enterprise";
+        ClientRegistration registration = ClientRegistration.withRegistrationId("enterprise")
+                .clientId("client-1")
+                .clientSecret("secret-1")
+                .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                .redirectUri(redirectUri)
+                .scope("openid", "profile")
+                .authorizationUri("https://idp.example.test/authorize")
+                .tokenUri("https://idp.example.test/token")
+                .build();
+        OAuth2AuthorizationRequest request = OAuth2AuthorizationRequest.authorizationCode()
+                .authorizationUri(registration.getProviderDetails().getAuthorizationUri())
+                .clientId(registration.getClientId())
+                .redirectUri(redirectUri)
+                .state("state-1")
+                .build();
+        OAuth2AuthorizationResponse response = OAuth2AuthorizationResponse.success("code-1")
+                .redirectUri(redirectUri)
+                .state("state-1")
+                .build();
+        return new OAuth2AuthorizationCodeGrantRequest(registration, new OAuth2AuthorizationExchange(request, response));
     }
 
     private static ClientHttpRequestFactory rawRequestFactory(RestTemplate rest) {
