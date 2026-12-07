@@ -14,7 +14,8 @@ import java.util.List;
  * 本番の転送ヘッダー設定を起動時に検査する（FWD-SANITIZE）。不足・誤りがあれば起動を拒否する（fail-fast）。
  *
  * <ul>
- *   <li>{@code server.forward-headers-strategy} は {@code framework}。{@link ForwardedHeaderConfiguration} の
+ *   <li>{@code server.request.header.forwarded.strategy}（Spring Boot 4.2 で {@code server.forward-headers-strategy} から
+ *       改名。新名が無い時は Boot と同じく旧名を読む）は {@code framework}。{@link ForwardedHeaderConfiguration} の
  *       清浄化filterはframeworkのときだけ登録され、{@code native} ではTomcatのRemoteIpValveが
  *       clientの送った {@code X-Forwarded-Host} 等を信頼プロキシ経由として反映してしまう。</li>
  *   <li>{@code app.security.trusted-proxies}（環境変数 {@code TRUSTED_PROXIES}）にALBのsubnetを設定する。
@@ -62,10 +63,18 @@ public class ForwardedHeaderProductionValidator {
         this.clientIpResolver = clientIpResolver;
     }
 
+    /** Spring Boot 4.2 の名前。 */
+    static final String STRATEGY_PROPERTY = "server.request.header.forwarded.strategy";
+    /** Spring Boot 4.1 までの名前（4.2 で非推奨）。新名が無い時は Boot と同じくこちらを読む。 */
+    static final String LEGACY_STRATEGY_PROPERTY = "server.forward-headers-strategy";
+
     @PostConstruct
     void validate() {
-        List<String> errors = check(environment.getProperty("server.forward-headers-strategy"),
-                clientIpResolver.trustedProxies());
+        String strategy = environment.getProperty(STRATEGY_PROPERTY);
+        if (strategy == null) {
+            strategy = environment.getProperty(LEGACY_STRATEGY_PROPERTY);
+        }
+        List<String> errors = check(strategy, clientIpResolver.trustedProxies());
         if (!errors.isEmpty()) {
             throw new IllegalStateException("本番の転送ヘッダー設定が不正なため起動できません: " + String.join(" / ", errors));
         }
@@ -74,7 +83,7 @@ public class ForwardedHeaderProductionValidator {
     static List<String> check(String strategy, List<String> trustedProxies) {
         List<String> errors = new ArrayList<>();
         if (strategy == null || !"framework".equalsIgnoreCase(strategy.trim())) {
-            errors.add("server.forward-headers-strategyはframeworkにしてください（転送ヘッダーの清浄化filterはframeworkのときだけ有効）");
+            errors.add(STRATEGY_PROPERTY + "はframeworkにしてください（転送ヘッダーの清浄化filterはframeworkのときだけ有効）");
         }
         if (trustedProxies == null || trustedProxies.isEmpty()) {
             errors.add("app.security.trusted-proxies（環境変数TRUSTED_PROXIES）にALBのsubnet CIDRを設定してください");

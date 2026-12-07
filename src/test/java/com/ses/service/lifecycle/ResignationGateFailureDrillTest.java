@@ -722,7 +722,7 @@ class ResignationGateFailureDrillTest {
     void testLifecycleEventMapperImmutability() {
         // LifecycleEventMapper の更新・削除メソッドはすべて UnsupportedOperationException
         assertThrows(UnsupportedOperationException.class, () -> eventMapper.deleteById(1L));
-        assertThrows(UnsupportedOperationException.class, () -> eventMapper.deleteBatchIds(List.of(1L, 2L)));
+        assertThrows(UnsupportedOperationException.class, () -> eventMapper.deleteByIds(List.of(1L, 2L)));
         assertThrows(UnsupportedOperationException.class, () -> eventMapper.deleteByMap(java.util.Map.of("id", 1L)));
         assertThrows(UnsupportedOperationException.class, () -> eventMapper.updateById(new LifecycleEvent()));
     }

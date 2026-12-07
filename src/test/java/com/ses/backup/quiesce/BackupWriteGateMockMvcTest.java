@@ -14,8 +14,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.security.SecurityProperties;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -121,7 +121,7 @@ class BackupWriteGateMockMvcTest extends com.ses.portal.PortalTestSupport {
     @Test
     void filterの順はFeatureSwitchFilterの後でSpringSecurityより前() {
         assertThat(BackupWriteGateFilter.ORDER).isEqualTo(FeatureSwitchFilter.ORDER + 5)
-                .isLessThan(SecurityProperties.DEFAULT_FILTER_ORDER);
+                .isLessThan(SecurityFilterProperties.DEFAULT_FILTER_ORDER);
         assertThat(gate.mode()).isEqualTo(BackupWriteGate.Mode.ARMED);
     }
 

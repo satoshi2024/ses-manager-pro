@@ -7,6 +7,7 @@ import com.ses.entity.IntegrationConnection;
 import com.ses.service.FreeeIntegrationService;
 import com.ses.service.accounting.impl.FreeeAccountingConnectServiceImpl;
 import com.ses.service.integration.IntegrationConnectionService;
+import com.ses.test.ProductionHttpMessageConverters;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -62,7 +63,7 @@ class FreeeAccountingConnectServiceImplTest {
     void setUp() {
         freeeIntegrationService = mock(FreeeIntegrationService.class);
         connectionService = mock(IntegrationConnectionService.class);
-        RestTemplate restTemplate = new RestTemplate();
+        RestTemplate restTemplate = ProductionHttpMessageConverters.restTemplate();
         server = MockRestServiceServer.bindTo(restTemplate).build();
         service = new FreeeAccountingConnectServiceImpl(freeeIntegrationService, connectionService, restTemplate);
         ReflectionTestUtils.setField(service, "apiBaseUrl", "https://api.freee.co.jp");

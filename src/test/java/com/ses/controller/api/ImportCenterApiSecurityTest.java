@@ -21,10 +21,10 @@ import jakarta.servlet.http.Part;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -59,7 +59,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>共有H2を汚さないよう{@code @Transactional}で各testをrollbackする（TestIsolationAuditTest）。
  * MockMvcはtest threadで同期実行されるためfilter/controllerもtest transaction内で動くが、
- * ingestionは{@code @MockBean}で実{@code ImportCsvIngestionService}（外側transaction拒否の守衛）や
+ * ingestionは{@code @MockitoBean}で実{@code ImportCsvIngestionService}（外側transaction拒否の守衛）や
  * {@code ImportCsvUploadCommitService}へは到達しない。guard/CSRFの判定とGlobalExceptionHandlerの
  * status変換はDB transactionに依存しないため、検証内容は変わらない。
  */
@@ -72,10 +72,10 @@ class ImportCenterApiSecurityTest {
     @Autowired private MockMvc mockMvc;
     @Autowired private BodyTrackingFilter bodyTrackingFilter;
     @Autowired private OidcSecurityProperties oidcSecurityProperties;
-    @MockBean private AuthorizationService authorizationService;
-    @MockBean private ImportCsvIngestionService ingestion;
-    @MockBean private AuditLogService auditLogService;
-    @MockBean private com.ses.importcenter.metadata.ImportValidationRunService validationRuns;
+    @MockitoBean private AuthorizationService authorizationService;
+    @MockitoBean private ImportCsvIngestionService ingestion;
+    @MockitoBean private AuditLogService auditLogService;
+    @MockitoBean private com.ses.importcenter.metadata.ImportValidationRunService validationRuns;
     private UserDetails testPrincipal;
 
     @BeforeEach
@@ -267,7 +267,7 @@ class ImportCenterApiSecurityTest {
     }
 
     /**
-     * MockMvcではSpring BootのCharacterEncodingFilter（server.servlet.encoding.force=true）が
+     * MockMvcではSpring BootのCharacterEncodingFilter（spring.servlet.encoding.force=true）が
      * {@code setCharacterEncoding("UTF-8")}を呼び、MockHttpServletRequestはcharsetを持たないContent-Type headerへ
      * {@code ;charset=UTF-8}を付け足す（実Tomcatではrequest headerは書き換わらない）。guardの判定対象を固定するため、
      * 既定requestではcharsetを明示した{@code text/csv;charset=UTF-8}を送る。素の{@code text/csv}はguard単体testで確認する。

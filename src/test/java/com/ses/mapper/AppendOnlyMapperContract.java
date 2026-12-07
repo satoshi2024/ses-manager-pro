@@ -60,7 +60,7 @@ final class AppendOnlyMapperContract {
         assertThat(invokeReturning(appendOnlyTableMethod(), proxy)).as("appendOnlyTable() は表名").isEqualTo(table);
         List<Method> modifying = modifyingBaseMapperMethods();
         assertThat(modifying).extracting(Method::getName).as("BaseMapper の更新系 method を読めている")
-                .contains("updateById", "update", "deleteById", "delete", "deleteByMap", "deleteBatchIds", "insertOrUpdate");
+                .contains("updateById", "update", "deleteById", "delete", "deleteByMap", "deleteByIds", "insertOrUpdate");
         for (Method base : modifying) {
             String label = mapper.getSimpleName() + "#" + signature(base);
             Throwable thrown = invoke(base, proxy);

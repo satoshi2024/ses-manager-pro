@@ -31,7 +31,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -268,9 +268,9 @@ class DualConfirmationRaceMySqlTest {
     @Autowired private HookedLifecycleLockExecutor lockExecutor;
     @Autowired private com.ses.service.EngineerSalesService engineerSalesService;
     @Autowired private com.ses.service.DocumentService documentService;
-    @MockBean private DocumentEvidenceStorageVerifier storageVerifier;
-    @MockBean private LifecycleNotificationService notificationService;
-    @MockBean private LegalEntityContextService legalEntityContextService;
+    @MockitoBean private DocumentEvidenceStorageVerifier storageVerifier;
+    @MockitoBean private LifecycleNotificationService notificationService;
+    @MockitoBean private LegalEntityContextService legalEntityContextService;
 
     private DualConfirmationMySqlFixtures fixtures;
     private Pause pause;

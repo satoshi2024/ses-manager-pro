@@ -9,8 +9,8 @@ import com.ses.service.security.BreakGlassService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -37,12 +37,12 @@ class PwaSessionApiControllerTest {
     private static final Instant NOW = Instant.parse("2026-11-14T01:00:00Z");
 
     @Autowired private MockMvc mockMvc;
-    @MockBean private PwaUserContextService userContextService;
+    @MockitoBean private PwaUserContextService userContextService;
     /**
      * break-glass sessionの要求は、{@code ApiAuditFilter} が必須監査（BREAK_GLASS_ACCESS_ATTEMPT）を残せない限り
      * 503で止める（fail-closed）。WebMvcTestのsliceには監査beanが無いため、mockで監査を受け付けてcontrollerまで通す。
      */
-    @MockBean private AuditLogService auditLogService;
+    @MockitoBean private AuditLogService auditLogService;
 
     @BeforeEach
     void stubContext() {

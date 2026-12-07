@@ -5,6 +5,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.ses.common.util.CorrelationContext;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.context.support.StaticMessageSource;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -121,7 +122,7 @@ class GlobalExceptionHandlerTest {
         try {
             String secret = "SELECT password FROM accounts WHERE token='bodySecret'";
             HttpMessageNotReadableException exception = new HttpMessageNotReadableException(
-                    "読み取り失敗", new IllegalArgumentException(secret));
+                    "読み取り失敗", new IllegalArgumentException(secret), new MockHttpInputMessage(new byte[0]));
 
             var response = handler.handleUnreadableBody(exception);
 

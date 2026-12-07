@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * Tomcat connector境界で捕捉した転送ヘッダーの原文（N5-P2-2）。
  *
- * <p>{@code server.forward-headers-strategy: framework} の ForwardedHeaderFilter は
+ * <p>{@code server.request.header.forwarded.strategy: framework} の ForwardedHeaderFilter は
  * Forwarded/X-Forwarded-For を servlet から隠し、remoteAddr を最左（client が書ける値）へ書き換える。
  * そのため公開APIのsource IP判定は servlet の見え方を使わず、valve がfilter前に保存したこの値だけを使う。
  * 値はrequest attributeにだけ保持し、監査・log・metricsへ出さない。

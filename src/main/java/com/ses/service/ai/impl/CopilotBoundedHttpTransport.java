@@ -118,8 +118,14 @@ public final class CopilotBoundedHttpTransport implements AutoCloseable {
         this.clientDnsResolver = testLoopbackMode
                 ? new LoopbackOnlyDnsResolver(dnsResolver, testLoopbackRejectedObserver)
                 : dnsResolver;
+        // host の検証は handshake の直後（HTTP を送る前）に DefaultHostnameVerifier だけで行い、不一致を SSLPeerUnverifiedException
+        // （IDENTITY_REJECTED）として証明書の失敗と区別する（Boot 3.5 で実際に効いていた検証と同じ）。httpclient5 5.5 の非同期の経路は
+        // endpoint 識別の設定を SSLEngine に渡した後で積んでいたため、既定（BOTH）でも JSSE の識別は効いていなかった。5.6（Boot 4.2）で
+        // この順が直り、BOTH では JSSE が handshake の中で先に拒んで証明書・handshake の失敗に分かれるため、CLIENT を明示する。
+        // 5.6 は CLIENT で verifier を補わないので setHostnameVerifier は省略できない（loopback の TLS の試験が確かめる）。
         ClientTlsStrategyBuilder tlsBuilder = ClientTlsStrategyBuilder.create()
-                .setHostnameVerifier(new DefaultHostnameVerifier());
+                .setHostnameVerifier(new DefaultHostnameVerifier())
+                .setHostVerificationPolicy(org.apache.hc.client5.http.ssl.HostnameVerificationPolicy.CLIENT);
         if (testSslContext != null) tlsBuilder.setSslContext(testSslContext);
         this.connectionManager = PoolingAsyncClientConnectionManagerBuilder.create()
                 .setTlsStrategy(tlsBuilder.build())

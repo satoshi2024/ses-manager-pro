@@ -6,8 +6,8 @@ import com.ses.entity.SysUser;
 import com.ses.service.CustomerContactService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(CustomerContactApiController.class)
 class CustomerContactApiControllerTest {
     @Autowired private MockMvc mockMvc;
-    @MockBean private CustomerContactService customerContactService;
+    @MockitoBean private CustomerContactService customerContactService;
 
     @Test
     void screenAndCsvUseTheSameMaskedDto() throws Exception {

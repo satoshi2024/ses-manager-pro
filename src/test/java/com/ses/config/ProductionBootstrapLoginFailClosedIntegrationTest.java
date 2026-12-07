@@ -9,11 +9,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -116,20 +116,20 @@ class ProductionBootstrapLoginFailClosedIntegrationTest {
         }
     }
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
     // DB に依存する prod の起動時検査は単体・fixture の試験が確かめる（ProductionSecurityConfigurationTest と同じ）
-    @MockBean
+    @MockitoBean
     private ProductionSecurityConfigurationValidator productionSecurityConfigurationValidator;
-    @MockBean
+    @MockitoBean
     private ProductionSchemaVersionGuard productionSchemaVersionGuard;
-    @MockBean
+    @MockitoBean
     private BackupQuiesceProductionValidator backupQuiesceProductionValidator;
-    @SpyBean
+    @MockitoSpyBean
     private AccountLockService accountLockService;
-    @SpyBean
+    @MockitoSpyBean
     private PersistentSessionService persistentSessionService;
-    @SpyBean
+    @MockitoSpyBean
     private com.ses.service.security.MfaService mfaService;
 
     @Autowired
@@ -244,6 +244,8 @@ class ProductionBootstrapLoginFailClosedIntegrationTest {
         return request -> {
             request.setRemoteAddr(ALB_NODE);
             request.addHeader("X-Forwarded-Proto", "https");
+            // 実の container と同じく cookie で届いた session を有効として扱う（Spring 7.1 の mock の既定は無効で、login の session 固定の保護を通らない）。
+            request.setRequestedSessionIdValid(true);
             return request;
         };
     }

@@ -11,9 +11,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.PropertySource;
@@ -107,6 +107,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @ActiveProfiles("prod")
 @DisableDefaultTenantTestContext
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class LocalLoginModeProductionIntegrationTest {
 
@@ -119,11 +120,11 @@ class LocalLoginModeProductionIntegrationTest {
     private static final String EMERGENCY_PASSWORD = "Emergency-Account-2026";
     private static final String PASSWORD = "Local-Mode-First-2026";
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
-    @MockBean
+    @MockitoBean
     private ProductionSchemaVersionGuard productionSchemaVersionGuard;
-    @MockBean
+    @MockitoBean
     private BackupQuiesceProductionValidator backupQuiesceProductionValidator;
 
     @Autowired
@@ -423,6 +424,8 @@ class LocalLoginModeProductionIntegrationTest {
         return request -> {
             request.setRemoteAddr("10.0.0.5");
             request.addHeader("X-Forwarded-Proto", "https");
+            // 実の container と同じく cookie で届いた session を有効として扱う（Spring 7.1 の mock の既定は無効で、login の session 固定の保護を通らない）。
+            request.setRequestedSessionIdValid(true);
             return request;
         };
     }

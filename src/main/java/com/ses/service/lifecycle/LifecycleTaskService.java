@@ -1,6 +1,6 @@
 package com.ses.service.lifecycle;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.ses.dto.lifecycle.CompleteLifecycleTaskCommand;
 import com.ses.dto.lifecycle.LifecycleEvidenceVersionDto;
 import com.ses.dto.lifecycle.LifecycleTaskDto;

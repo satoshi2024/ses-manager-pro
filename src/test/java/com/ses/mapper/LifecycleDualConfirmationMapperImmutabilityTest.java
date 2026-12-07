@@ -92,7 +92,7 @@ class LifecycleDualConfirmationMapperImmutabilityTest {
         List<Method> modifying = modifyingBaseMapperMethods();
         assertThat(modifying).extracting(Method::getName)
                 .as("BaseMapperの更新系メソッドを読めていること")
-                .contains("updateById", "update", "deleteById", "delete", "deleteByMap", "deleteBatchIds", "deleteByIds",
+                .contains("updateById", "update", "deleteById", "delete", "deleteByMap", "deleteByIds",
                         "insertOrUpdate");
         List<String> missing = new ArrayList<>();
         for (Method base : modifying) {

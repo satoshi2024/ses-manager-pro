@@ -548,7 +548,7 @@ class PrivacyHoldServiceMySqlTest {
             throws Exception {
         var configuration = new com.baomidou.mybatisplus.core.MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
-        var factory = new com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean();
+        var factory = new com.baomidou.mybatisplus.spring.MybatisSqlSessionFactoryBean();
         factory.setDataSource(appPool);
         factory.setConfiguration(configuration);
         var sessions = factory.getObject();

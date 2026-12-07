@@ -11,8 +11,8 @@ import com.ses.service.security.OrganizationScopeService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -37,23 +37,23 @@ class EngineerDetailAccessTest {
 
     @Autowired
     private MockMvc mockMvc;
-    @MockBean
+    @MockitoBean
     private EngineerService engineerService;
-    @MockBean
+    @MockitoBean
     private EngineerSalesService engineerSalesService;
-    @MockBean
+    @MockitoBean
     private DataScopeService dataScopeService;
-    @MockBean
+    @MockitoBean
     private OrganizationScopeService organizationScopeService;
-    @MockBean
+    @MockitoBean
     private ProposalService proposalService;
-    @MockBean
+    @MockitoBean
     private RetentionRiskService retentionRiskService;
-    @MockBean
+    @MockitoBean
     private EngineerAccountLinkService engineerAccountLinkService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
-    @MockBean
+    @MockitoBean
     private com.ses.mapper.EngineerMapper engineerMapper;
 
     @BeforeEach

@@ -1,6 +1,6 @@
 package com.ses.service;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.ses.dto.engineer.EngineerSkillDetailDto;
 import com.ses.entity.EngineerSkill;
 import com.ses.dto.skill.SkillReplaceRequest;

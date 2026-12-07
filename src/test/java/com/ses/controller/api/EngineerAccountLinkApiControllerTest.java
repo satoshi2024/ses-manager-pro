@@ -7,8 +7,8 @@ import com.ses.service.EngineerAccountLinkService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
@@ -35,15 +35,15 @@ class EngineerAccountLinkApiControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private EngineerAccountLinkService linkService;
-    @MockBean
+    @MockitoBean
     private com.ses.mapper.SysUserMapper sysUserMapper;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.PersistentSessionService persistentSessionService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.AuthorizationService authorizationService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
 
     @BeforeEach

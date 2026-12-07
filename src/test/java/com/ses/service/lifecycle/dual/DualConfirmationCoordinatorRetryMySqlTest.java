@@ -23,7 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.dao.QueryTimeoutException;
@@ -116,8 +116,8 @@ class DualConfirmationCoordinatorRetryMySqlTest {
     @Autowired private LifecycleTaskMapper taskMapper;
     @Autowired private LifecycleTaskDepMapper taskDepMapper;
     @Autowired private HookedLifecycleLockExecutor lockExecutor;
-    @MockBean private DocumentEvidenceStorageVerifier storageVerifier;
-    @MockBean private LifecycleNotificationService notificationService;
+    @MockitoBean private DocumentEvidenceStorageVerifier storageVerifier;
+    @MockitoBean private LifecycleNotificationService notificationService;
 
     private DualConfirmationMySqlFixtures fixtures;
 

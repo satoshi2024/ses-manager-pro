@@ -141,7 +141,7 @@ public class CloudSignApiClientImpl implements CloudSignApiClient {
                 return value;
             } catch (RestClientResponseException e) {
                 CloudSignApiException classified = classifier.classifyResponse(
-                        e.getRawStatusCode(), e.getResponseBodyAsByteArray(), mutation);
+                        e.getStatusCode().value(), e.getResponseBodyAsByteArray(), mutation);
                 if (classified.getCode() == CloudSignErrorCode.UNAUTHORIZED && attempt == 1) {
                     // 401はrequestが受理されていないため、token再取得後の再実行で外部重複を生まない。
                     tokenProvider.invalidateAndGetOnce();
@@ -169,9 +169,19 @@ public class CloudSignApiClientImpl implements CloudSignApiClient {
     private HttpEntity<?> entityWithBearer(MultiValueMap<?, ?> body) {
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(tokenProvider.getToken());
-        // Content-TypeはFormHttpMessageConverterがbody内容から決定する
-        // （Stringのみ→application/x-www-form-urlencoded / binary含む→multipart/form-data）。
+        // 文字列だけの form（作成・宛先追加・送信。送信は空 body）は application/x-www-form-urlencoded と明示し、
+        // file を含む upload は指定せず変換器に multipart/form-data と boundary を決めさせる。
+        // Spring Framework 6.2 までは FormHttpMessageConverter が中身を見て urlencoded を選んだが、7.1 は Content-Type の無い
+        // MultiValueMap を全て MultipartHttpMessageConverter で multipart にするため、明示しないと CloudSign との契約が変わる。
+        if (isTextOnlyForm(body)) {
+            headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+        }
         return new HttpEntity<>(body, headers);
+    }
+
+    private static boolean isTextOnlyForm(MultiValueMap<?, ?> body) {
+        return body != null && body.values().stream()
+                .allMatch(values -> values.stream().allMatch(value -> value == null || value instanceof String));
     }
 
     private <T> T requireBody(T body, String what) {
@@ -193,7 +203,7 @@ public class CloudSignApiClientImpl implements CloudSignApiClient {
                             if (!response.getStatusCode().is2xxSuccessful()) {
                                 byte[] body = readLimited(response.getBody(), 64 * 1024);
                                 throw classifier.classifyResponse(
-                                        response.getRawStatusCode(), body, false);
+                                        response.getStatusCode().value(), body, false);
                             }
                             String contentType = response.getHeaders().getContentType() == null
                                     ? "" : response.getHeaders().getContentType().toString();
@@ -203,7 +213,7 @@ public class CloudSignApiClientImpl implements CloudSignApiClient {
                 return result;
             } catch (RestClientResponseException e) {
                 CloudSignApiException classified = classifier.classifyResponse(
-                        e.getRawStatusCode(), e.getResponseBodyAsByteArray(), false);
+                        e.getStatusCode().value(), e.getResponseBodyAsByteArray(), false);
                 if (classified.getCode() == CloudSignErrorCode.UNAUTHORIZED && attempt == 1) {
                     tokenProvider.invalidateAndGetOnce();
                     continue;

@@ -124,9 +124,7 @@ spring:
       data-locations:
         - classpath:sql/dummy.sql
 
-  h2:
-    console:
-      enabled: false
+  # H2 の console は Spring Boot 4 で別の module（spring-boot-h2console）になり、入れていないので無い（spring.h2.console.* は効かない）。
 
   # 001~008(現db/migration/V1~V9)は上のschema-locationsで直接投入するため、
   # MySQL向けのFlywayマイグレーションは適用しない(二重適用を防止)。

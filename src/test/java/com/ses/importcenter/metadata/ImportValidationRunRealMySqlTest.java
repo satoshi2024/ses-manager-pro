@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -117,7 +117,7 @@ class ImportValidationRunRealMySqlTest {
     @Autowired private ImportValidationRunService runs;
     @Autowired private ImportValidationResultService results;
     @Autowired private com.ses.mapper.SysUserMapper users;
-    @SpyBean private ImportValidationLifecycleService lifecycle;
+    @MockitoSpyBean private ImportValidationLifecycleService lifecycle;
     private SysUser actorUser;
     private long actorId;
     private long groupId;

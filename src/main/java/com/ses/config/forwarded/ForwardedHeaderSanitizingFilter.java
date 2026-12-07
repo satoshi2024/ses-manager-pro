@@ -25,7 +25,7 @@ import java.util.Set;
  * Springの {@link ForwardedHeaderFilter} の前段で、clientが送った転送ヘッダーを清浄化する
  * （FWD-SANITIZE PRE-P1-1 / PRE-P2-1）。
  *
- * <p>{@code server.forward-headers-strategy: framework} のForwardedHeaderFilterはTCP peerを確認せず、受信した
+ * <p>{@code server.request.header.forwarded.strategy: framework} のForwardedHeaderFilterはTCP peerを確認せず、受信した
  * {@code Forwarded} / {@code X-Forwarded-*} をそのままrequestへ反映する。ALBはX-Forwarded-For/Proto/Port以外を
  * 透過するため、clientが {@code X-Forwarded-Prefix: /x} を送るだけで {@code getRequestURI()} が {@code /x/api/...}
  * になり、URIで判定する自前filter（menu・action権限、監査、rate limit、MFA強制等）が判定を外していた。

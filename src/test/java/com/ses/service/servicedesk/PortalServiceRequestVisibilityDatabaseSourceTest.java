@@ -38,6 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(properties = "app.feature-enablement.source=database")
 @ActiveProfiles("test")
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @Transactional
 class PortalServiceRequestVisibilityDatabaseSourceTest {
 

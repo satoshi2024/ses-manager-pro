@@ -9,9 +9,9 @@ import com.ses.service.security.PersistentSessionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
@@ -61,8 +61,8 @@ class PwaRestoreOidcSessionIntegrationTest {
     @Autowired private MockMvc mockMvc;
     @Autowired private JdbcTemplate jdbc;
 
-    @MockBean private PersistentSessionService persistentSessionService;
-    @MockBean private AuditLogService auditLogService;
+    @MockitoBean private PersistentSessionService persistentSessionService;
+    @MockitoBean private AuditLogService auditLogService;
 
     private Long userId;
     private String username;

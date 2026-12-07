@@ -52,7 +52,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -111,6 +111,7 @@ import static org.mockito.Mockito.when;
 @SpringBootTest(properties = "app.feature-enablement.source=database")
 @ActiveProfiles("test")
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @Tag("mysql")
 @Testcontainers
 class PrivacyAdministratorOpenRaceMySqlTest {
@@ -136,7 +137,7 @@ class PrivacyAdministratorOpenRaceMySqlTest {
     private static final String ISSUER = "https://idp.example.invalid/ent-fe-c3-race";
     private static final long WAIT_SECONDS = 30;
 
-    @SpyBean
+    @MockitoSpyBean
     private AdministratorContinuityGuard guard;
     @Autowired
     private PermissionGroupManagementService permissionGroups;

@@ -37,7 +37,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -123,6 +123,7 @@ import static org.mockito.Mockito.when;
 })
 @ActiveProfiles("prod")
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @org.springframework.test.context.jdbc.Sql(scripts = "/sql/permission-group-seed-h2.sql")
 @Transactional(isolation = Isolation.READ_COMMITTED)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -138,17 +139,17 @@ class FeatureEnablementNf07DemoH2Test {
         registry.add("app.upload.base-path", () -> UPLOAD_DIR.toAbsolutePath().toString());
     }
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
-    @MockBean
+    @MockitoBean
     private ProductionSecurityConfigurationValidator productionSecurityConfigurationValidator;
-    @MockBean
+    @MockitoBean
     private ProductionSchemaVersionGuard productionSchemaVersionGuard;
-    @MockBean
+    @MockitoBean
     private BackupQuiesceProductionValidator backupQuiesceProductionValidator;
-    @MockBean
+    @MockitoBean
     private PrivacyJournalStartupVerifier journalVerifier;
-    @MockBean
+    @MockitoBean
     private FileScanner fileScanner;
 
     @Autowired

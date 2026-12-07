@@ -21,7 +21,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -46,7 +46,7 @@ import static org.mockito.Mockito.when;
  * NF-06 取込センター画面（W3-12）を desktop / 390px の実Chromeで確認する。
  *
  * <p>upload → mapping選択 → 検証（実行中は {@code GET /jobs/{id}} で状態を確認）→ preview を画面操作で一続きに行い、
- * console error が0件・横方向のoverflowが無いことを確認する。取込のservice層は {@code @MockBean} にし、合成の応答だけを
+ * console error が0件・横方向のoverflowが無いことを確認する。取込のservice層は {@code @MockitoBean} にし、合成の応答だけを
  * 返す（実際の取込・検証の正しさは service層のH2・MySQL testが見る）。controller・security chain・CSRF・JSは実物を使う。
  */
 @Tag("browser")
@@ -64,15 +64,15 @@ class ImportCenterBrowserMTest {
     @LocalServerPort
     private int port;
 
-    @MockBean
+    @MockitoBean
     private ImportCsvIngestionService ingestion;
-    @MockBean
+    @MockitoBean
     private ImportMetadataService metadata;
-    @MockBean
+    @MockitoBean
     private ImportCatalogService catalog;
-    @MockBean
+    @MockitoBean
     private ImportValidationRunService runs;
-    @MockBean
+    @MockitoBean
     private ImportValidationResultService results;
 
     private final AtomicReference<String> jobState = new AtomicReference<>("UPLOADED");

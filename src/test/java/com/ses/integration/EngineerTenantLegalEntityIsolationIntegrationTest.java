@@ -16,7 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -45,7 +45,7 @@ class EngineerTenantLegalEntityIsolationIntegrationTest extends BaseIntegrationT
     @Autowired private EngineerMapper engineerMapper;
     @Autowired private SysUserMapper sysUserMapper;
     @Autowired private TenantOwnershipResolver tenantOwnershipResolver;
-    @MockBean private LegalEntityContextService legalEntityContextService;
+    @MockitoBean private LegalEntityContextService legalEntityContextService;
 
     private Fixture tenantA;
     private Fixture tenantB;

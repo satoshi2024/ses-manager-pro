@@ -54,7 +54,7 @@ class AttendanceWorkflowServiceTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
-    @org.springframework.boot.test.mock.mockito.MockBean
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private ApprovalEngineService approvalEngineService;
 
     private long engineerId;

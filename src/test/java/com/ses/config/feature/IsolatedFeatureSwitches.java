@@ -10,7 +10,7 @@ import static org.mockito.Mockito.lenient;
  *
  * <p>共有の Spring context の {@link FeatureSwitchProperties} を試験の中で書き換えて {@code @AfterEach} で戻す方式は、
  * 同じ context を使う他の試験（JUnitの並列実行を有効にした場合を含む）へ切替えが漏れ得る。代わりに試験classは
- * {@code @MockBean FeatureSwitches} を宣言し（そのclass専用のcontextになる）、本補助で mock の判定を
+ * {@code @MockitoBean FeatureSwitches} を宣言し（そのclass専用のcontextになる）、本補助で mock の判定を
  * 試験専用の設定から作った実物の {@link FeatureSwitches} へ委ねる。親子の論理積と実行時条件
  * （{@link FeatureRuntimeCondition}。例: 起動の時の判定で閉じた NF05）の判定は実物が行うため、判定の規則そのものは
  * 置き換えない（RB-NF01 review RB-P3-4。条件は context の bean をそのまま渡す）。返した設定を試験の中で変えても
@@ -30,7 +30,7 @@ public final class IsolatedFeatureSwitches {
      * {@code source} の各機能の設定値を写した新しい設定を作り、{@code mock} の判定をその設定と {@code runtimeConditions} で
      * 作った実物へ委ねる。
      *
-     * @param mock              試験classの {@code @MockBean FeatureSwitches}（試験ごとにresetされるため {@code @BeforeEach} で呼ぶ）
+     * @param mock              試験classの {@code @MockitoBean FeatureSwitches}（試験ごとにresetされるため {@code @BeforeEach} で呼ぶ）
      * @param source            写す元の設定（test profile の値。読むだけで変えない）
      * @param runtimeConditions 実物の {@link FeatureSwitches} が受け取る実行時条件（context の bean。null は無し）
      * @return 試験の中で切り替える専用の設定

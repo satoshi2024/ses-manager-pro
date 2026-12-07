@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,16 +55,16 @@ class DigitalInvoiceSendTest {
     @Autowired
     private InvoiceService invoiceService;
 
-    @MockBean
+    @MockitoBean
     private InvoiceItemMapper invoiceItemMapper;
 
     @Autowired
     private com.ses.service.integration.IntegrationJobService integrationJobService;
 
-    @MockBean
+    @MockitoBean
     private DigitalInvoiceProvider digitalInvoiceProvider;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.DocumentService documentService;
 
     @BeforeEach

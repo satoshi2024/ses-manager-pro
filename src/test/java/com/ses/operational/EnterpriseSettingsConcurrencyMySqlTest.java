@@ -130,16 +130,18 @@ class EnterpriseSettingsConcurrencyMySqlTest {
 
     /**
      * この試験が作った行を消し、変えた法人の番号を戻す。各 method は自分の transaction で commit するため、消さないと method の順に依る
-     * （例: 自分で作った group が残ると、V210 の group が6件であることの照合が落ちる）。
+     * （例: 自分で作った group が残ると、V210 の group が6件であることの照合が落ちる）。利用者と group の鍵は
+     * {@code entuib-}（{@link #customGroup}・権限グループの並行の試験）で始まるので、その接頭辞で消す（以前の {@code entui-%} は
+     * 一致せず、surefire 3.6.1 が method の順も乱数にしてから V210 の照合が落ちた）。
      */
     private void cleanUp() {
         jdbc.update("DELETE FROM m_work_calendar_day");
         jdbc.update("DELETE FROM m_work_calendar");
-        jdbc.update("DELETE FROM t_user_permission_group WHERE user_id IN (SELECT id FROM sys_user WHERE username LIKE 'entui-%')");
+        jdbc.update("DELETE FROM t_user_permission_group WHERE user_id IN (SELECT id FROM sys_user WHERE username LIKE 'entuib-%')");
         jdbc.update("DELETE FROM t_user_permission_group WHERE group_id IN "
-                + "(SELECT id FROM m_permission_group WHERE group_key LIKE 'entui-%')");
-        jdbc.update("DELETE FROM m_permission_group WHERE group_key LIKE 'entui-%'");
-        jdbc.update("DELETE FROM sys_user WHERE username LIKE 'entui-%'");
+                + "(SELECT id FROM m_permission_group WHERE group_key LIKE 'entuib-%')");
+        jdbc.update("DELETE FROM m_permission_group WHERE group_key LIKE 'entuib-%'");
+        jdbc.update("DELETE FROM sys_user WHERE username LIKE 'entuib-%'");
         jdbc.update("DELETE FROM t_file_security_metadata WHERE stored_name LIKE 'entui%'");
         jdbc.update("DELETE FROM t_employee_attendance WHERE engineer_id IN (SELECT id FROM t_engineer WHERE full_name LIKE 'ENTUI%')");
         jdbc.update("DELETE FROM t_leave_request WHERE engineer_id IN (SELECT id FROM t_engineer WHERE full_name LIKE 'ENTUI%')");

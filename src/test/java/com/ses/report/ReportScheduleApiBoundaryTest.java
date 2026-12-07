@@ -8,6 +8,7 @@ import com.ses.dto.report.ReportScheduleCreateRequest;
 import com.ses.entity.ReportSchedule;
 import com.ses.mapper.ReportScheduleMapper;
 import com.ses.service.report.ReportScheduleService;
+import com.ses.test.ProductionHttpMessageConverters;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -46,7 +47,8 @@ class ReportScheduleApiBoundaryTest {
     @BeforeEach
     void setUp() {
         scheduleService = mock(ReportScheduleService.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new ManagementReportScheduleApiController(scheduleService)).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(new ManagementReportScheduleApiController(scheduleService))
+                .setMessageConverters(ProductionHttpMessageConverters.server()).build();
     }
 
     private ReportSchedule claimedSchedule() {

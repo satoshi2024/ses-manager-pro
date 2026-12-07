@@ -1,6 +1,6 @@
 package com.ses.service;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ses.dto.bpavailability.ReviewedBpAvailabilityDto;
 import com.ses.entity.BpAvailabilityIngestion;

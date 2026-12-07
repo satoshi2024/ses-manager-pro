@@ -1,6 +1,6 @@
 package com.ses.service;
 
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 import com.ses.dto.InvoiceDetailDto;
 import com.ses.dto.invoice.AgingReportDto;
 import com.ses.dto.mail.MailDispatchResult;

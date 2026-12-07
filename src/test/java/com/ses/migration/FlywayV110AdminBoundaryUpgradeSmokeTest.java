@@ -40,6 +40,16 @@ class FlywayV110AdminBoundaryUpgradeSmokeTest {
 
     @Test
     void migrateFrom108_3_quarantinesBindings_cleansPermissions_andIsIdempotent() throws Exception {
+        // 同じ class の container を共有するので、空の DB から始める。surefire 3.6.1 は method の順も乱数にするため、
+        // partialFailureOfV110_repairAndRemigrateSucceeds が先に filesystem の location（Java の V74_3 を含まない）で最新まで
+        // 進めていると、classpath の location の validate が「74.3 が未適用」で落ちる。
+        Flyway.configure()
+                .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .locations("classpath:db/migration")
+                .cleanDisabled(false)
+                .load()
+                .clean();
+
         Flyway to108_3 = Flyway.configure()
                 .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
                 .locations("classpath:db/migration")

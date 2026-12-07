@@ -16,8 +16,8 @@ import org.mockito.ArgumentMatchers;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -68,7 +68,7 @@ class NotificationOutboxReportDeliveryReconciliationMySqlIntegrationTest {
     @Autowired
     private ReportDeliveryMapper reportDeliveryMapper;
 
-    @SpyBean
+    @MockitoSpyBean
     private ReportDeliveryMapper reportDeliveryMapperSpy;
 
     @Autowired
@@ -80,7 +80,7 @@ class NotificationOutboxReportDeliveryReconciliationMySqlIntegrationTest {
     @Autowired
     private SqlSessionTemplate sqlSessionTemplate;
 
-    @MockBean
+    @MockitoBean
     private WebhookNotifier webhookNotifier;
 
     private Long notificationId;

@@ -22,8 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * MyBatis-Plus の mapper-locations には {@code classpath*:} の場所だけを置くこと。
  *
- * <p>MyBatis-Plus 3.5.7 の {@code MybatisPlusProperties} は JVM で 1 つの static な
- * {@code PathMatchingResourcePatternResolver} を使う。Spring Framework 6.2 からこの resolver は根の directory の
+ * <p>MyBatis-Plus の {@code MybatisPlusProperties}（3.5.7、Spring Boot 4 の 3.5.19 も同じ）は JVM で 1 つの static な
+ * {@code PathMatchingResourcePatternResolver} を使う。Spring Framework 6.2 から（7.1 も同じ）この resolver は根の directory の
  * Resource を cache する。星なしの {@code classpath:} や接頭辞の無い path の根は、解決した時の thread の class loader
  * を持つ Resource（{@code ClassPathResource} 等）になる。最初にそれを解決した context が埋め込みの Tomcat を起動して
  * いた（RANDOM_PORT 等）と、その Tomcat の class loader が cache に残り、その context を閉じた後に同じ JVM で起動する

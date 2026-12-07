@@ -7,7 +7,7 @@ import com.ses.service.storage.DocumentStorage;
 import com.ses.test.TenantTestSecurity;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -61,7 +61,7 @@ class ComplianceDocumentApiTest {
     @Autowired
     private com.ses.service.compliance.ComplianceMappingCanonicalizer canonicalizer;
 
-    @org.springframework.boot.test.mock.mockito.MockBean
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
     @org.junit.jupiter.api.BeforeEach
@@ -72,6 +72,21 @@ class ComplianceDocumentApiTest {
         // DROPしないため、前テストのseed行がm_workplaceのIDリセットと衝突して残る（shared H2 DB）。各テストの先頭で
         // G2 gate seedを掃除して他テストの行を参照しないこと（AGENTS.md: 自分でinsertした行以外を読まない）。
         clearGateSeed();
+        clearComplianceRenditions();
+    }
+
+    /**
+     * 帳票のrendition（t_document・t_document_version・t_document_link）は engineer-schema-h2.sql の外にあり残るが、
+     * 契約IDは毎回1から振り直される。前のテストが同じ契約ID・同じsnapshot hashで作ったrenditionが冪等の鍵
+     * （business_key・version_discriminator）で再利用されると、後のテストのarchiveが前のテストのPDFになり、
+     * t_document の件数も前のテストの行を数える。Spring Boot 4.2 の surefire 3.6.1 は runOrder=random で class の中の
+     * method の順も乱数にするため、順に依っていたこの共有が表に出た（ENT-BOOT42）。各テストの先頭と後で消す（後の class にも残さない）。
+     */
+    private void clearComplianceRenditions() {
+        String renditionDocuments = "SELECT document_id FROM t_document_version WHERE source_type='COMPLIANCE_DELIVERY_RENDITION'";
+        jdbcTemplate.update("DELETE FROM t_document_link WHERE document_id IN (" + renditionDocuments + ")");
+        jdbcTemplate.update("DELETE FROM t_document WHERE id IN (" + renditionDocuments + ")");
+        jdbcTemplate.update("DELETE FROM t_document_version WHERE source_type='COMPLIANCE_DELIVERY_RENDITION'");
     }
 
     private void clearGateSeed() {
@@ -90,6 +105,7 @@ class ComplianceDocumentApiTest {
     @org.junit.jupiter.api.AfterEach
     void cleanupFixtures() {
         clearGateSeed();
+        clearComplianceRenditions();
     }
 
     @Test

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -50,7 +50,7 @@ class AttendanceServiceOverviewSqlPageTest {
     @Autowired
     private EngineerMapper engineerMapper;
 
-    @SpyBean
+    @MockitoSpyBean
     private EmployeeAttendanceMapper employeeAttendanceMapper;
 
     @AfterEach

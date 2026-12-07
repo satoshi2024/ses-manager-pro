@@ -42,7 +42,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.ConnectionHolder;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -143,7 +143,7 @@ class ImportMetadataRealMySqlTest {
     @Autowired private SysUserMapper sysUserMapper;
     @Autowired private TestDocumentStorage storage;
     @Autowired private javax.sql.DataSource dataSource;
-    @SpyBean private ImportMetadataAuthorizationService metadataAuthorization;
+    @MockitoSpyBean private ImportMetadataAuthorizationService metadataAuthorization;
     private final ThreadLocal<AtomicReference<Long>> actualAuthorizationConnection = new ThreadLocal<>();
     private final ThreadLocal<AtomicReference<String>> actualAuthorizationIsolation = new ThreadLocal<>();
 

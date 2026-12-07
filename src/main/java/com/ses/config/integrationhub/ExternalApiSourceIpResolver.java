@@ -9,7 +9,7 @@ import java.util.List;
  * 公開APIのsource IP解決（N5-P2-2）。
  *
  * <p>servletの {@code getRemoteAddr()} と転送headerの見え方は使わない。
- * {@code server.forward-headers-strategy: framework} のForwardedHeaderFilterがX-Forwarded-Forを隠し、
+ * {@code server.request.header.forwarded.strategy: framework} のForwardedHeaderFilterがX-Forwarded-Forを隠し、
  * remoteAddrを最左（clientが自由に書ける値）へ書き換えるためである。代わりにTomcat valveが
  * filter前に捕捉したTCP peerと転送header原文だけを入力にする。
  *

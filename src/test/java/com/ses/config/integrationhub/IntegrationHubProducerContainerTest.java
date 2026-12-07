@@ -19,8 +19,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -54,7 +54,7 @@ import static org.mockito.Mockito.*;
 @ActiveProfiles("test")
 @Transactional
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
-@org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
+@org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 class IntegrationHubProducerContainerTest {
     @Autowired org.springframework.context.ApplicationContext context;
     @Autowired IntegrationHubOutboundStartupBarrier originalBarrier;
@@ -70,9 +70,9 @@ class IntegrationHubProducerContainerTest {
     @Autowired IntegrationHubResourceChangedProducer producer;
     @Autowired IntegrationHubSecretCryptoService crypto;
     @Autowired @Qualifier("integrationHubResourceProducerAdvisor") Advisor advisor;
-    @SpyBean ApiDeliveryService deliveries;
+    @MockitoSpyBean ApiDeliveryService deliveries;
     // 法人選択UIのfixtureを本試験の責務外にし、業務service/producer/ledger/transactionは全て実物を使う。
-    @MockBean LegalEntityContextService legalContext;
+    @MockitoBean LegalEntityContextService legalContext;
     private String client;
     private long engineer;
     private TransactionTemplate transactions;

@@ -70,7 +70,16 @@ class NotificationOutboxSchedulerIntegrationTest {
         notification.setCreatedAt(LocalDateTime.now());
         notificationMapper.insert(notification);
         assertNotNull(notification.getId());
-        assertNotNull(outboxService.enqueue(notification));
+        Long outboxId = outboxService.enqueue(notification);
+        assertNotNull(outboxId);
+        // H2 2.5 の MySQL mode の DATETIME は MySQL と同じく秒の精度で、小数の秒を丸める（0.5 秒以上は切り上げ）。enqueue の
+        // 直後の dispatch では、丸めで次の秒になった next_attempt_at がまだ due でなく拾われないことがある（2 回目の起動は
+        // ShedLock の lockAtLeastFor で走らない）。秒の丸めはこの試験の対象でないので、送信可能時刻を過去にして due を確定させる。
+        // 1 行を更新したことを確かめる（tenant や論理削除の条件が変わって 0 行になると、丸めに依る元の状態へ黙って戻るため）。
+        assertEquals(1, outboxMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<NotificationOutbox>()
+                        .eq("id", outboxId)
+                        .set("next_attempt_at", LocalDateTime.now().minusMinutes(1))));
 
         // dispatcherはREQUIRES_NEWのため、schedulerが読むfixtureを先にcommitする。
         TestTransaction.flagForCommit();
@@ -79,6 +88,8 @@ class NotificationOutboxSchedulerIntegrationTest {
                 List.of(new SimpleGrantedAuthority("ROLE_管理者")));
         SecurityContextHolder.getContext().setAuthentication(human);
 
+        // 2 回目の起動は、NotificationOutboxScheduler#dispatchPending の @SchedulerLock(lockAtLeastFor = "PT10S") で lock を
+        // 取れずに飛ばされる。したがってこの試験が確かめるのは ShedLock による起動の重複の防止で、outbox の claim の重複の防止ではない。
         scheduler.dispatchPending();
         scheduler.dispatchPending();
 

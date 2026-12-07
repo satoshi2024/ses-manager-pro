@@ -163,6 +163,15 @@ class FlywayAttendanceSchemaSmokeTest {
     /** T071のV98（t_leave_ledger + 休暇config/menu seed）をfresh/legacy共通shapeで検証する。 */
     @Test
     void 休暇残数台帳V98のshapeとconfigとmenuのseedがMySQLで成立する() throws Exception {
+        // V98 の DDL は t_engineer 等を参照するので、他の method と同じく先に V83 まで進める。surefire 3.6.1 は method の順も
+        // 乱数にするため、この method が最初に回ると空の DB に V98 を流すことになり、t_engineer が無いと落ちていた。
+        Flyway.configure()
+                .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .locations("classpath:db/migration")
+                .target("83")
+                .load()
+                .migrate();
+
         String v98 = new String(getClass().getClassLoader()
                 .getResourceAsStream("db/migration/V98__leave_ledger.sql").readAllBytes(),
                 StandardCharsets.UTF_8);

@@ -21,7 +21,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,7 +66,7 @@ class WorkRecordServiceMonthlyGridSqlPageTest {
     @Autowired
     private WorkRecordService workRecordService;
 
-    @SpyBean
+    @MockitoSpyBean
     private WorkRecordMapper workRecordMapper;
 
     @Autowired

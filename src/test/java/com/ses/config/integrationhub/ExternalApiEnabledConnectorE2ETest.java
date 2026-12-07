@@ -8,7 +8,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -30,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 手動raw target属性を注入せず、実Tomcat connectorからenabled chainへ到達するE2E。 */
+@AutoConfigureTestRestTemplate
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "integration.hub.public-api.enabled=true",
@@ -104,7 +106,7 @@ class ExternalApiEnabledConnectorE2ETest {
         ResponseEntity<String> response = restTemplate.getForEntity("/external-api/v1/projects", String.class);
 
         assertEquals(401, response.getStatusCode().value());
-        assertTrue(response.getHeaders().containsKey("X-Correlation-ID"));
+        assertTrue(response.getHeaders().containsHeader("X-Correlation-ID"));
         assertTrue(response.getBody() != null && response.getBody().contains("AUTHENTICATION_FAILED"));
         assertFalse(response.getBody() != null && response.getBody().contains("RAW_REQUEST_TARGET_UNAVAILABLE"));
     }
@@ -133,7 +135,7 @@ class ExternalApiEnabledConnectorE2ETest {
                 new HttpEntity<>(headers), String.class);
 
         assertEquals(200, response.getStatusCode().value(), auditDiagnostic(response));
-        assertTrue(response.getHeaders().containsKey("X-Correlation-ID"));
+        assertTrue(response.getHeaders().containsHeader("X-Correlation-ID"));
         assertTrue(response.getBody() != null && response.getBody().contains("publicProjectId"));
         assertTrue(response.getBody() != null && response.getBody().contains("2026-09-01"));
         assertTrue(response.getBody() != null && response.getBody().contains("\"status\":\"OPEN\""));

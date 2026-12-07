@@ -7,10 +7,10 @@ import jakarta.servlet.Filter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -54,7 +54,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrlPattern;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -101,11 +100,11 @@ class HttpBasicChainBoundaryTest {
     private FilterChainProxy filterChainProxy;
 
     /** 管理者が対象roleのaction権限を剥奪した状態（全actionをdeny）を再現する。 */
-    @MockBean
+    @MockitoBean
     private AuthorizationService authorizationService;
 
     /** DB利用者の認証がmetrics経路で一切呼ばれないこと（利用者の読込み＝パスワード照合の前段）を見る。 */
-    @SpyBean
+    @MockitoSpyBean
     private CustomUserDetailsService customUserDetailsService;
 
     @BeforeEach
@@ -154,7 +153,10 @@ class HttpBasicChainBoundaryTest {
                         .accept(MediaType.TEXT_HTML)
                         .header(HttpHeaders.AUTHORIZATION, basic(ADMIN_USER, ADMIN_PASS)))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrlPattern("**/login"));
+                // Spring Security 7 の login の入口は相対の "/login" を返す（6.5 までは要求の host を付けた絶対 URL）。
+                // 実 server では server.tomcat.servlet.use-relative-redirects=false の Tomcat（proxy の header がある時は
+                // ForwardedHeaderFilter）が絶対 URL にするので、通信の上の Location は前と同じ。MockMvc はその手前を見る。
+                .andExpect(redirectedUrl("/login"));
     }
 
     @Test

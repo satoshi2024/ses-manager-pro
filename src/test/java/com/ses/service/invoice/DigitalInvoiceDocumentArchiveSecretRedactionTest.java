@@ -37,7 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -112,19 +112,19 @@ class DigitalInvoiceDocumentArchiveSecretRedactionTest {
     @Autowired
     private DocumentVersionMapper documentVersionMapper;
 
-    @MockBean
+    @MockitoBean
     private DigitalInvoiceProvider digitalInvoiceProvider;
 
-    @MockBean
+    @MockitoBean
     private DocumentStorage documentStorage;
 
-    @MockBean
+    @MockitoBean
     private FileScanner fileScanner;
 
-    @MockBean
+    @MockitoBean
     private com.ses.mapper.FileSecurityMetadataMapper fileSecurityMetadataMapper;
 
-    @MockBean
+    @MockitoBean
     private com.ses.mapper.InvoiceItemMapper invoiceItemMapper;
 
     private ListAppender<ILoggingEvent> appender;

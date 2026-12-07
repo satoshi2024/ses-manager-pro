@@ -6,7 +6,11 @@
 
 server:
   # 転送ヘッダーの清浄化filterはframeworkのときだけ有効（FWD-SANITIZE）。native/noneは起動時に拒否する。
-  forward-headers-strategy: framework
+  # Spring Boot 4.2 で server.forward-headers-strategy から改名された（旧名と新名を両方置くと Boot は起動を止める）。
+  request:
+    header:
+      forwarded:
+        strategy: framework
   servlet:
     session:
       cookie:
@@ -60,7 +64,7 @@ logging:
     com.baomidou.mybatisplus: WARN
     org.springframework.security: WARN
     # ECS/ALB 排水時のネイティブ Tomcat GracefulShutdown を CloudWatch に残す（カスタム reporter 不要）
-    org.springframework.boot.web.embedded.tomcat.GracefulShutdown: INFO
+    org.springframework.boot.tomcat.GracefulShutdown: INFO
     # HttpClient5のwire/header logは署名・Idempotency-Key・payloadを出すため、障害調査でDEBUGを上げても出さない
     # （NF05 TLS P3-3）。NF08 Copilot送信も同じHttpClient5を使う。
     org.apache.hc.client5.http.wire: "OFF"

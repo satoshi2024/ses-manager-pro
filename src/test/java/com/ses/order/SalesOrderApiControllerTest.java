@@ -7,9 +7,9 @@ import com.ses.service.SalesOrderService;
 import com.ses.service.approval.ApprovalTargetAdapterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
@@ -43,8 +43,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class SalesOrderApiControllerTest {
 
     @Autowired MockMvc mockMvc;
-    @MockBean SalesOrderService salesOrderService;
-    @MockBean ApprovalTargetAdapterRegistry approvalRegistry;
+    @MockitoBean SalesOrderService salesOrderService;
+    @MockitoBean ApprovalTargetAdapterRegistry approvalRegistry;
 
     @Test
     void create_returnsPoWarningWhenDuplicate() throws Exception {

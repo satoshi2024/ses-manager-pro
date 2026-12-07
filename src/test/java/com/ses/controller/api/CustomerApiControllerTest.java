@@ -11,8 +11,8 @@ import com.ses.service.ProposalService;
 import com.ses.service.SalesActivityService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -48,29 +48,29 @@ class CustomerApiControllerTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @MockBean
+    @MockitoBean
     private CustomerService customerService;
-    @MockBean
+    @MockitoBean
     private ProjectService projectService;
-    @MockBean
+    @MockitoBean
     private ProposalService proposalService;
-    @MockBean
+    @MockitoBean
     private ContractService contractService;
-    @MockBean
+    @MockitoBean
     private SalesActivityService salesActivityService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.DataScopeService dataScopeService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.AuthorizationService authorizationService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
-    @MockBean
+    @MockitoBean
     private com.ses.mapper.ProjectMapper projectMapper;
-    @MockBean
+    @MockitoBean
     private com.ses.mapper.ContractMapper contractMapper;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
     @BeforeEach

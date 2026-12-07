@@ -7,7 +7,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.dao.QueryTimeoutException;
@@ -351,7 +351,7 @@ class BackupQuiesceResponderMySqlTest {
                 .withInitializer(context -> context.getEnvironment().setActiveProfiles("prod"))
                 .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
                         org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration.class,
-                        org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration.class))
+                        org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration.class))
                 .withUserConfiguration(com.ses.config.AsyncConfig.class, BackupQuiesceConfiguration.class)
                 .withPropertyValues(stopProperties());
     }
@@ -403,7 +403,7 @@ class BackupQuiesceResponderMySqlTest {
     @org.springframework.context.annotation.Configuration(proxyBeanMethods = false)
     @org.springframework.boot.autoconfigure.ImportAutoConfiguration({
             org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration.class,
-            org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration.class})
+            org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration.class})
     @org.springframework.context.annotation.Import({com.ses.config.AsyncConfig.class, BackupQuiesceConfiguration.class})
     static class RunnerFailureApplication {
         @org.springframework.context.annotation.Bean

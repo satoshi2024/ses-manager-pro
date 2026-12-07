@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -73,7 +73,7 @@ class TrainingPlanCompletionConcurrencyMySqlTest {
     @Autowired private EngineerMapper engineerMapper;
     @Autowired private TrainingCourseMapper courseMapper;
     @Autowired private TrainingEnrollmentMapper enrollmentMapper;
-    @SpyBean private LearningPlanEventMapper eventMapper;
+    @MockitoSpyBean private LearningPlanEventMapper eventMapper;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactionManager;
 

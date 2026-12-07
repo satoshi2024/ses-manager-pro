@@ -229,7 +229,15 @@ class FlywayPortalSchemaSmokeTest {
             assertEquals(1, queryInt(statement,
                     "SELECT COUNT(*) FROM m_menu WHERE menu_key='portal-admin'"));
 
-            // fresh（V1統合baseline）とlegacy（V104順方向適用）でshapeが一致する
+            // fresh（V1統合baseline）とlegacy（V104順方向適用）でshapeが一致する。MYSQL はもう一方の method と共有するので、
+            // 空にしてから V104_4 まで進める（surefire 3.6.1 は method の順も乱数にするため、もう一方が先に最新まで進めていると、
+            // V104_4 ではなく最新の shape と比べてしまう）。
+            Flyway.configure()
+                    .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                    .locations("classpath:db/migration")
+                    .cleanDisabled(false)
+                    .load()
+                    .clean();
             Flyway.configure()
                     .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
                     .locations("classpath:db/migration")

@@ -6,7 +6,7 @@
 
 ## 1. 何が起きていたか
 
-`server.forward-headers-strategy: framework` でBootが登録するSpringの `ForwardedHeaderFilter` は、TCP peerを確認せずに受信した `Forwarded` / `X-Forwarded-*` を反映する。ALBは `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Port` 以外をそのまま透過する。
+`server.request.header.forwarded.strategy: framework`（Spring Boot 4.2 で `server.forward-headers-strategy` から改名。新旧の両方を置くと起動しない）でBootが登録するSpringの `ForwardedHeaderFilter` は、TCP peerを確認せずに受信した `Forwarded` / `X-Forwarded-*` を反映する。ALBは `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Port` 以外をそのまま透過する。
 
 - clientが `X-Forwarded-Prefix: /x` を送ると `getRequestURI()` が `/x/api/...` になる。Spring SecurityのmatcherとMVCはprefixを除いたpathで照合するのでcontrollerには到達するが、`getRequestURI()` で判定していた自前filterは判定を外していた。
   - `MenuPermissionFilter`: 営業・HR・マネージャーがm_menuとaction denyを迂回（例: 管理者・マネージャー限定の `/api/compliance/**`）。
@@ -25,10 +25,10 @@
 | 監査・logの表記 | 監査（`t_audit_log.uri`）と `API操作監査` 等のlogへは、復号で現れた制御文字・書式文字（ESC、bidi制御等）を `%XX` へ戻した表記（`RequestPaths.forAudit`）で書く。判定には使わない |
 | client IPの統一 | `ClientIpResolver` は「信頼プロキシが追記したXFF右端1 hop」だけを採用し、それ以外はTCP peerを返す。Portal rate limit・Portal監査・Portal session・永続sessionのIP hash・MFA試行の送信元scopeは全てこの結果を使う。Portal login・招待受諾のIP単位rate limitは、IPv6を `/64` へ集約する |
 | health probeのHTTP許可 | `/actuator/health`・`/actuator/health/liveness`・`/actuator/health/readiness` のGETだけは、HTTPS強制（`requiresSecure`）の対象外とした。ECSのcontainer health check（task内の127.0.0.1から）とALBのtarget group health checkは `X-Forwarded-Proto` を持たないため、HTTPS強制のままだと302になる。応答は `show-details/show-components: never` によりUP/DOWNだけ。他のactuator・`/actuator/health/**` の他のpath・画面とAPIは従来どおりHTTPSへredirectする |
-| 本番起動時の検査 | `ForwardedHeaderProductionValidator`（prod profile）が次の場合に起動を拒否する: `server.forward-headers-strategy` がframework以外、`TRUSTED_PROXIES` 未設定、IPv4で `/16` より広い・IPv6で `/48` より広い範囲、IPv4がprivate address（RFC 1918の `10/8`・`172.16/12`・`192.168/16`）またはshared address（RFC 6598の `100.64/10`）に収まらない範囲（公開IPv4・`127.0.0.0/8` 等）、IPv6でloopback（`::1`）・未指定（`::`）・link-local（`fe80::/10`）・multicast（`ff00::/8`）と重なる範囲、host部にbitがあるCIDR（`10.0.1.5/24` 等）。構文不正のCIDRは全profileで起動時に拒否する |
+| 本番起動時の検査 | `ForwardedHeaderProductionValidator`（prod profile）が次の場合に起動を拒否する: `server.request.header.forwarded.strategy`（旧名 `server.forward-headers-strategy` も読む）がframework以外、`TRUSTED_PROXIES` 未設定、IPv4で `/16` より広い・IPv6で `/48` より広い範囲、IPv4がprivate address（RFC 1918の `10/8`・`172.16/12`・`192.168/16`）またはshared address（RFC 6598の `100.64/10`）に収まらない範囲（公開IPv4・`127.0.0.0/8` 等）、IPv6でloopback（`::1`）・未指定（`::`）・link-local（`fe80::/10`）・multicast（`ff00::/8`）と重なる範囲、host部にbitがあるCIDR（`10.0.1.5/24` 等）。構文不正のCIDRは全profileで起動時に拒否する |
 | 判定に生のpathを使わせない検査 | `RequestUriDecisionGuardTest` が `src/main/java` 全体で `getRequestURI()`・`getServletPath()`・`getRequestURL()` の呼出しとメソッド参照を数え、許可表（表示・log・ledger用、context path考慮済み等の理由と件数付き）以外を失敗にする |
 
-`forward-headers-strategy` を `native` に切り替える案は採らない。TomcatのRemoteIpValveは信頼プロキシ経由のrequestについてclientが送った `X-Forwarded-Host` を反映し、内部proxyの指定もCIDRではなく正規表現になる。またNF-05公開APIのTomcat valveとの順序（W6A-P3-6）を変えることになる。
+forwarded の strategy を `native` に切り替える案は採らない。TomcatのRemoteIpValveは信頼プロキシ経由のrequestについてclientが送った `X-Forwarded-Host` を反映し、内部proxyの指定もCIDRではなく正規表現になる。またNF-05公開APIのTomcat valveとの順序（W6A-P3-6）を変えることになる。
 
 health checkのために `127.0.0.1/32` を `TRUSTED_PROXIES` へ入れる案も採らない。同じtask内の任意のprocessがHTTPS判定とclient IPを偽装できるようになり、validatorもloopbackを拒否する。
 

@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.sql.init.data-locations=classpath:sql/feature-enablement-startup-seed.sql"})
 @ActiveProfiles("test")
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Transactional
 class FeatureEnablementSnapshotHolderStartupTest {

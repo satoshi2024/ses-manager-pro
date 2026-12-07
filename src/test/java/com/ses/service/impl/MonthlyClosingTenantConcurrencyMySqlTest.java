@@ -69,7 +69,7 @@ class MonthlyClosingTenantConcurrencyMySqlTest {
     @Autowired private PlatformTransactionManager transactionManager;
 
     /** 外部会計照合は本テストの境界外。同時実行のtenantロック境界に集中する。 */
-    @org.springframework.boot.test.mock.mockito.MockBean
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.ses.service.accounting.AccountingReconciliationService accountingReconciliationService;
 
     @AfterEach

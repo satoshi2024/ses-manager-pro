@@ -11,6 +11,7 @@ import com.ses.service.cloudsign.CloudSignApiClientImpl;
 import com.ses.service.cloudsign.CloudSignApiException;
 import com.ses.service.cloudsign.CloudSignErrorClassifier;
 import com.ses.service.cloudsign.CloudSignTokenProvider;
+import com.ses.test.ProductionHttpMessageConverters;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -53,7 +54,7 @@ class CloudSignClientContractTest {
 
     @BeforeEach
     void setUp() {
-        rest = new RestTemplate();
+        rest = ProductionHttpMessageConverters.restTemplate();
         server = MockRestServiceServer.bindTo(rest).build();
         properties = new CloudSignProperties();
         properties.setEnabled(true);
@@ -128,13 +129,18 @@ class CloudSignClientContractTest {
     void 公式4工程を厳密な順序で直列実行する() {
         server.expect(requestTo(BASE + "/token")).andExpect(method(HttpMethod.POST))
                 .andRespond(withSuccess(TOKEN_BODY, MediaType.APPLICATION_JSON));
+        // 作成と宛先追加は文字列だけの form なので urlencoded（Spring Framework 7.1 は Content-Type の無い form を
+        // multipart にするため、client が明示している。ENT-BOOT42）。
         server.expect(requestTo(BASE + "/documents")).andExpect(method(HttpMethod.POST))
+                .andExpect(request -> assertUrlEncodedForm(request, "title=", "note=", "can_transfer=false", "private=false"))
                 .andRespond(withSuccess(documentJson("0"), MediaType.APPLICATION_JSON));
         server.expect(requestTo(BASE + "/documents/" + DOC_ID + "/files"))
                 .andExpect(method(HttpMethod.POST))
                 .andRespond(withSuccess(documentJson("0"), MediaType.APPLICATION_JSON));
         server.expect(requestTo(BASE + "/documents/" + DOC_ID + "/participants"))
                 .andExpect(method(HttpMethod.POST))
+                .andExpect(request -> assertUrlEncodedForm(request,
+                        "email=recipient-masked%40example.invalid", "language_code=ja"))
                 .andRespond(withSuccess(documentJson("0"), MediaType.APPLICATION_JSON));
         server.expect(requestTo(BASE + "/documents/" + DOC_ID))
                 .andExpect(method(HttpMethod.POST))
@@ -398,5 +404,16 @@ class CloudSignClientContractTest {
         byte[] result = new byte[length];
         System.arraycopy(body, start, result, 0, length);
         return result;
+    }
+
+    /** 文字列だけの form が application/x-www-form-urlencoded で、body に各項目を urlencoded の形で含む。 */
+    private static void assertUrlEncodedForm(org.springframework.http.client.ClientHttpRequest request, String... fields) {
+        MediaType ct = request.getHeaders().getContentType();
+        assertNotNull(ct, "formのContent-Typeが必要");
+        assertTrue(ct.toString().startsWith("application/x-www-form-urlencoded"), "form-urlencoded契約だが " + ct);
+        String body = new String(((MockClientHttpRequest) request).getBodyAsBytes(), StandardCharsets.UTF_8);
+        for (String field : fields) {
+            assertTrue(body.contains(field), field + " を含む: " + body);
+        }
     }
 }

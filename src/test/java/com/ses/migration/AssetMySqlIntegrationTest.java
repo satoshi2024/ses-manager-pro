@@ -582,11 +582,27 @@ class AssetMySqlIntegrationTest {
     @Test
     @DisplayName("MySQL concurrency: inventory completion has one winner and freezes details")
     void testConcurrentInventoryCompletionOnMySQL() throws Exception {
+        // 棚卸は開始時点の廃棄以外の資産を写すので、照合する資産を自分で作る。以前は同じ class の他の method が作った資産に
+        // 頼っており、surefire 3.6.1 が method の順も乱数にしてから、この method が最初に回ると明細が空で落ち得た。
+        Asset asset = Asset.builder()
+                .assetTag("MYSQL-INV-CONCUR-AST-" + System.nanoTime())
+                .assetName("MySQL Inventory Concurrency Test")
+                .category("PC")
+                .status("IN_STOCK")
+                .build();
+        assetService.createAsset(asset, 1L);
+
         AssetInventoryRun run = assetInventoryService.startInventoryRun(
                 "MYSQL-INV-CONCUR-" + System.nanoTime(), "MySQL concurrent inventory", LocalDate.now(), 1L);
         List<AssetInventoryItem> items = assetInventoryItemMapper.selectByRunId(run.getId());
         assertFalse(items.isEmpty());
-        assetInventoryService.recordItemCheck(items.get(0).getId(), "IN_STOCK", "MYSQL", "MATCH", null, null, 1L);
+        // 他の method が残した資産の明細ではなく、自分で作った資産の明細を記録し照合する
+        List<AssetInventoryItem> ownItems = items.stream()
+                .filter(item -> asset.getId().equals(item.getAssetId()))
+                .toList();
+        assertEquals(1, ownItems.size(), "自分で作った資産の明細が棚卸に1件写ること");
+        AssetInventoryItem ownItem = ownItems.get(0);
+        assetInventoryService.recordItemCheck(ownItem.getId(), "IN_STOCK", "MYSQL", "MATCH", null, null, 1L);
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -606,7 +622,7 @@ class AssetMySqlIntegrationTest {
         assertEquals(1, success.get());
         assertEquals(1, failure.get());
         assertEquals("COMPLETED", assetInventoryRunMapper.selectById(run.getId()).getStatus());
-        assertEquals("MATCH", assetInventoryItemMapper.selectById(items.get(0).getId()).getDiscrepancyType());
+        assertEquals("MATCH", assetInventoryItemMapper.selectById(ownItem.getId()).getDiscrepancyType());
     }
 
     @Test

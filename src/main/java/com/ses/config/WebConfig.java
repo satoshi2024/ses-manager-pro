@@ -2,7 +2,7 @@ package com.ses.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.converter.HttpMessageConverter;
+import org.springframework.http.converter.HttpMessageConverters;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.web.servlet.LocaleResolver;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -13,7 +13,6 @@ import org.springframework.web.servlet.i18n.LocaleChangeInterceptor;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
 import java.util.Locale;
 
 /**
@@ -40,16 +39,20 @@ public class WebConfig implements WebMvcConfigurer {
      * メッセージコンバーターの設定
      * デフォルトエンコーディングをUTF-8に設定（日本語文字化け防止）
      *
-     * @param converters コンバーターリスト
+     * <p>Spring Framework 7 は {@code configureMessageConverters(List)} を削除予定にし、Spring Boot 4 の MVC の自動構成も
+     * builder の形で converter を足す（List の形は空の list で呼ばれるだけになった）。Boot が足した converter にも
+     * 効くように builder の形で設定する。</p>
+     *
+     * @param builder サーバー側コンバーターのbuilder
      */
     @Override
-    public void configureMessageConverters(List<HttpMessageConverter<?>> converters) {
+    public void configureMessageConverters(HttpMessageConverters.ServerBuilder builder) {
         // 文字列レスポンスのエンコーディングをUTF-8に設定
-        converters.stream()
-                .filter(converter -> converter instanceof StringHttpMessageConverter)
-                .forEach(converter ->
-                    ((StringHttpMessageConverter) converter).setDefaultCharset(StandardCharsets.UTF_8)
-                );
+        builder.configureMessageConverters(converter -> {
+            if (converter instanceof StringHttpMessageConverter stringConverter) {
+                stringConverter.setDefaultCharset(StandardCharsets.UTF_8);
+            }
+        });
     }
 
     /**

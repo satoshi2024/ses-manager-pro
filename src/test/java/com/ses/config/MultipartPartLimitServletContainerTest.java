@@ -4,16 +4,15 @@ import org.apache.catalina.connector.Connector;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.embedded.EmbeddedWebServerFactoryCustomizerAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.servlet.HttpEncodingAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.servlet.MultipartAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.servlet.ServletWebServerFactoryAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
+import org.springframework.boot.servlet.autoconfigure.HttpEncodingAutoConfiguration;
+import org.springframework.boot.servlet.autoconfigure.MultipartAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.boot.web.embedded.tomcat.TomcatWebServer;
-import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.boot.tomcat.TomcatWebServer;
+import org.springframework.boot.tomcat.autoconfigure.servlet.TomcatServletWebServerAutoConfiguration;
+import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -38,9 +37,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * multipart の part の header の上限と part の数の上限（{@code server.tomcat.max-part-header-size} 2KB・
- * {@code server.tomcat.max-part-count} 10）を、app の {@code application.yml} の値のまま実 Tomcat の parser で確かめる
- * （ENT-BOOT35 review P2-1）。Spring Boot 3.5 の既定の 512B では、UTF-8 で長い日本語の file 名の upload が拒まれる。
- * MockMvc は Tomcat の multipart の parser を通らないため、RANDOM_PORT の実 connector へ HTTP で送る。
+ * {@code server.tomcat.max-part-count} 10）を、app の {@code application.yml} の値のまま確かめる（ENT-BOOT35 review P2-1、
+ * ENT-BOOT35 delta review P3-1）。Spring Boot の既定の 512B（3.5・4.2 とも同じ）では、UTF-8 で長い日本語の file 名の upload が
+ * 拒まれる。MockMvc は Tomcat の multipart の parser を通らないため、RANDOM_PORT の実 connector へ HTTP で送る。
+ *
+ * <ul>
+ *   <li>connector に入った値: part の header の上限 2KB と part の数の上限 10 を読む。</li>
+ *   <li>part の header の上限: header が 2KB に収まる request は届き、超える request は実 Tomcat の parser が止めて 413 になる。</li>
+ *   <li>part の数の上限: 10 part の request は届き、11 part の request は実 Tomcat の parser が止めて 413 になる
+ *       （Tomcat の {@code Request.parseParts} の上限は「{@code maxParameterCount} − query の引数の数」と {@code maxPartCount}
+ *       の小さい方。{@code maxParameterCount} は既定の 1000 なので 10 で止まる）。</li>
+ * </ul>
  *
  * <p>context は embedded Tomcat・DispatcherServlet・Spring MVC・multipart・文字コードの filter（app と同じ UTF-8 の強制）の
  * 自動構成と、試験用の controller だけを載せる。認証・CSRF・DB は載せない（上限は Tomcat の connector と parser の物で、
@@ -62,7 +69,7 @@ class MultipartPartLimitServletContainerTest {
     private static final String UPLOAD = "/__multipart-part-limit";
     private static final String BOUNDARY = "----SesMultipartPartLimitBoundary7f3a";
     private static final String XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-    /** Spring Boot 3.5 の {@code server.tomcat.max-part-header-size} の既定（application.yml で上書きする前の値）。 */
+    /** Spring Boot の {@code server.tomcat.max-part-header-size} の既定（3.5・4.2 とも同じ。application.yml で上書きする前の値）。 */
     private static final int BOOT_DEFAULT_PART_HEADER_SIZE = 512;
     /** application.yml の {@code server.tomcat.max-part-header-size: 2KB}。 */
     private static final int APPLICATION_PART_HEADER_SIZE = 2048;
@@ -89,7 +96,7 @@ class MultipartPartLimitServletContainerTest {
         byte[] content = "PK\u0003\u0004 test".getBytes(StandardCharsets.ISO_8859_1);
         Multipart multipart = multipart(fileName, XLSX, content);
         assertThat(multipart.fileHeaderBytes())
-                .as("前提: file の part の header は Boot 3.5 の既定 512B を超え、application.yml の 2KB に収まる")
+                .as("前提: file の part の header は Boot の既定 512B を超え、application.yml の 2KB に収まる")
                 .isGreaterThan(BOOT_DEFAULT_PART_HEADER_SIZE)
                 .isLessThanOrEqualTo(APPLICATION_PART_HEADER_SIZE);
         int before = UploadEcho.CALLS.get();
@@ -118,6 +125,26 @@ class MultipartPartLimitServletContainerTest {
         assertThat(UploadEcho.CALLS.get()).isEqualTo(before);
     }
 
+    @Test
+    void partが10個のmultipartは届き11個のmultipartは413で拒まれcontrollerに届かない() throws Exception {
+        byte[] content = "PK\u0003\u0004 test".getBytes(StandardCharsets.ISO_8859_1);
+        int before = UploadEcho.CALLS.get();
+
+        // file と candidateId に項目を 8 個足して 10 part（上限ちょうど）
+        HttpResponse<String> accepted = post(multipart("parts.xlsx", XLSX, content, 8).body());
+
+        assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(200);
+        assertThat(accepted.body()).isEqualTo("parts.xlsx\n" + content.length + "\ncandidate-1");
+        assertThat(UploadEcho.CALLS.get()).isEqualTo(before + 1);
+
+        // 項目を 9 個足して 11 part。Tomcat の parser が FileCountLimitExceededException で止め、Spring は
+        // MaxUploadSizeExceededException（413）に写す
+        HttpResponse<String> rejected = post(multipart("parts.xlsx", XLSX, content, 9).body());
+
+        assertThat(rejected.statusCode()).as(rejected.body()).isEqualTo(413);
+        assertThat(UploadEcho.CALLS.get()).isEqualTo(before + 1);
+    }
+
     private HttpResponse<String> post(byte[] body) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + UPLOAD))
                 .timeout(Duration.ofSeconds(10))
@@ -143,6 +170,11 @@ class MultipartPartLimitServletContainerTest {
      * {@code fileHeaderBytes} は Tomcat が上限と比べる file の part の header の byte 数（区切りの空行の CRLF まで含む）。
      */
     private static Multipart multipart(String fileName, String contentType, byte[] content) {
+        return multipart(fileName, contentType, content, 0);
+    }
+
+    /** {@link #multipart(String, String, byte[])} の後ろに項目 {@code note1}〜{@code noteN} の part を {@code extraFields} 個足す。 */
+    private static Multipart multipart(String fileName, String contentType, byte[] content, int extraFields) {
         String fileHeader = "Content-Disposition: form-data; name=\"file\"; filename=\"" + fileName + "\"\r\n"
                 + "Content-Type: " + contentType + "\r\n\r\n";
         ByteArrayOutputStream body = new ByteArrayOutputStream();
@@ -152,8 +184,13 @@ class MultipartPartLimitServletContainerTest {
         body.writeBytes(content);
         body.writeBytes(("\r\n--" + BOUNDARY + "\r\n"
                 + "Content-Disposition: form-data; name=\"candidateId\"\r\n\r\n"
-                + "candidate-1\r\n"
-                + "--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.US_ASCII));
+                + "candidate-1\r\n").getBytes(StandardCharsets.US_ASCII));
+        for (int i = 1; i <= extraFields; i++) {
+            body.writeBytes(("--" + BOUNDARY + "\r\n"
+                    + "Content-Disposition: form-data; name=\"note" + i + "\"\r\n\r\n"
+                    + "note-" + i + "\r\n").getBytes(StandardCharsets.US_ASCII));
+        }
+        body.writeBytes(("--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.US_ASCII));
         return new Multipart(body.toByteArray(), fileHeaderBytes.length);
     }
 
@@ -162,8 +199,7 @@ class MultipartPartLimitServletContainerTest {
 
     @Configuration(proxyBeanMethods = false)
     @ImportAutoConfiguration({
-            ServletWebServerFactoryAutoConfiguration.class,
-            EmbeddedWebServerFactoryCustomizerAutoConfiguration.class,
+            TomcatServletWebServerAutoConfiguration.class,
             DispatcherServletAutoConfiguration.class,
             WebMvcAutoConfiguration.class,
             MultipartAutoConfiguration.class,

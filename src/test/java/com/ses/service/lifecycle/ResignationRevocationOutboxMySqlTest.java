@@ -12,7 +12,7 @@ import com.ses.test.MySqlTestImages;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -64,10 +64,10 @@ class ResignationRevocationOutboxMySqlTest {
     @Autowired LifecycleCaseMapper cases;
     @Autowired PlatformTransactionManager manager;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
-    @MockBean ExternalAccountProviderClient provider;
+    @MockitoBean ExternalAccountProviderClient provider;
     // 完了とoutboxのcommit境界を対象とし、個別の退社ゲート項目はU10/既存回帰で検証する。
-    @MockBean ResignationGateChecker gate;
-    @MockBean com.ses.service.security.LegalEntityContextService legalContext;
+    @MockitoBean ResignationGateChecker gate;
+    @MockitoBean com.ses.service.security.LegalEntityContextService legalContext;
     String tenant;
     Engineer engineer;
     ExternalAccountSystem system;

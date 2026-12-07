@@ -10,8 +10,8 @@ import com.ses.service.ProposalService;
 import com.ses.service.OpportunityService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
@@ -38,27 +38,27 @@ class ProposalApiControllerTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @MockBean
+    @MockitoBean
     private ProposalService proposalService;
-    @MockBean
+    @MockitoBean
     private OpportunityService opportunityService;
-    @MockBean
+    @MockitoBean
     private EngineerService engineerService;
-    @MockBean
+    @MockitoBean
     private ProjectService projectService;
-    @MockBean
+    @MockitoBean
     private CustomerService customerService;
-    @MockBean
+    @MockitoBean
     private MailService mailService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.DataScopeService dataScopeService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.CrmScopeService crmScopeService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.skillsheet.SkillSheetGenerator skillSheetGenerator;
-    @MockBean
+    @MockitoBean
     private com.ses.service.FileStorageService fileStorageService;
 
     @BeforeEach

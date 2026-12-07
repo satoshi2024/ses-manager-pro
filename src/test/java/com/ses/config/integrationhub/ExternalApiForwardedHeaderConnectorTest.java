@@ -6,7 +6,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
+import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServer;
 import org.springframework.web.filter.ForwardedHeaderFilter;
 
@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  *
  * <p>Spring Boot の {@link TomcatServletWebServerFactory} に production の customizer
  * （{@link ExternalApiTomcatConfiguration}。engine valve で TCP peer と転送 header の原文を捕捉する）を掛け、production と
- * 同じ {@code forward-headers-strategy: framework} の実 {@link ForwardedHeaderFilter} を前段に置いた servlet から
+ * 同じ {@code server.request.header.forwarded.strategy: framework} の実 {@link ForwardedHeaderFilter} を前段に置いた servlet から
  * {@link ExternalApiSourceIpResolver} を呼ぶ。request は raw socket で書くため、header の行・順序・重複はそのまま connector へ届く。
  * Spring の application context と DB は使わない（fast suite で動く）。loopback の ephemeral port だけを使い、外部へは接続しない。
  *

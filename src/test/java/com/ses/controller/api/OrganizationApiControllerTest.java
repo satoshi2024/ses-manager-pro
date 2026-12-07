@@ -10,8 +10,8 @@ import com.ses.service.security.OrganizationScopeService;
 import com.ses.mapper.UserOrganizationMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
@@ -40,19 +40,19 @@ class OrganizationApiControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private OrganizationService organizationService;
 
-    @MockBean
+    @MockitoBean
     private OrganizationScopeService organizationScopeService;
 
-    @MockBean
+    @MockitoBean
     private CostCenterService costCenterService;
 
-    @MockBean
+    @MockitoBean
     private UserOrganizationMapper userOrganizationMapper;
 
-    @MockBean
+    @MockitoBean
     private OrganizationLegalEntityGuard organizationLegalEntityGuard;
 
     @Test

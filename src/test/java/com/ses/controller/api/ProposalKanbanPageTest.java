@@ -16,8 +16,8 @@ import com.ses.service.skillsheet.SkillSheetGenerator;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -36,27 +36,27 @@ class ProposalKanbanPageTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private ProposalService proposalService;
-    @MockBean
+    @MockitoBean
     private OpportunityService opportunityService;
-    @MockBean
+    @MockitoBean
     private EngineerService engineerService;
-    @MockBean
+    @MockitoBean
     private ProjectService projectService;
-    @MockBean
+    @MockitoBean
     private CustomerService customerService;
-    @MockBean
+    @MockitoBean
     private MailService mailService;
-    @MockBean
+    @MockitoBean
     private DataScopeService dataScopeService;
-    @MockBean
+    @MockitoBean
     private OrganizationScopeService organizationScopeService;
-    @MockBean
+    @MockitoBean
     private CrmScopeService crmScopeService;
-    @MockBean
+    @MockitoBean
     private SkillSheetGenerator skillSheetGenerator;
-    @MockBean
+    @MockitoBean
     private FileStorageService fileStorageService;
 
     @Test

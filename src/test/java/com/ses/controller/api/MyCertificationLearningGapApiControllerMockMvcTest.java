@@ -5,6 +5,7 @@ import com.ses.dto.certification.CertificationMasterView;
 import com.ses.dto.certificationlearninggap.TrainingCourseCatalogView;
 import com.ses.service.certificationlearninggap.CertificationEvidenceAccessService;
 import com.ses.service.certificationlearninggap.CertificationLearningGapSelfService;
+import com.ses.test.ProductionHttpMessageConverters;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,8 +41,9 @@ class MyCertificationLearningGapApiControllerMockMvcTest {
 
     @BeforeEach
     void setUp() {
+        // prod の Spring MVC と同じ converter（Jackson 2 の Boot の ObjectMapper・spring.jackson2.*）で JSON を書く。
         mockMvc = MockMvcBuilders.standaloneSetup(new MyCertificationLearningGapApiController(selfService,
-                evidenceAccessService)).build();
+                evidenceAccessService)).setMessageConverters(ProductionHttpMessageConverters.server()).build();
         SecurityContextHolder.getContext().setAuthentication(
                 new TestingAuthenticationToken("100", "n", "ROLE_要員"));
     }
@@ -66,12 +68,10 @@ class MyCertificationLearningGapApiControllerMockMvcTest {
                 .andExpect(jsonPath("$.data.id").value(12))
                 .andExpect(jsonPath("$.data.recordState").value("DRAFT"))
                 .andExpect(jsonPath("$.data.currentFlag").value(1))
-                .andExpect(jsonPath("$.data.acquiredOn[0]").value(2026))
-                .andExpect(jsonPath("$.data.acquiredOn[1]").value(8))
-                .andExpect(jsonPath("$.data.acquiredOn[2]").value(1))
-                .andExpect(jsonPath("$.data.expiresOn[0]").value(2027))
-                .andExpect(jsonPath("$.data.expiresOn[1]").value(7))
-                .andExpect(jsonPath("$.data.expiresOn[2]").value(31))
+                // prod は spring.jackson2.serialization.write-dates-as-timestamps: false で日付を ISO の文字列で書く
+                // （画面の my-certification-learning-skill-gap.js もこの文字列をそのまま表示し、訂正の要求へ返す）
+                .andExpect(jsonPath("$.data.acquiredOn").value("2026-08-01"))
+                .andExpect(jsonPath("$.data.expiresOn").value("2027-07-31"))
                 .andExpect(jsonPath("$.data.revision").value(2))
                 .andExpect(jsonPath("$.data.version").value(7))
                 .andExpect(jsonPath("$.data.certificateNumberMasked").value("****1234"))

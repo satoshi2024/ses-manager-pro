@@ -6,8 +6,8 @@ import com.ses.service.pwa.PwaRestoreAuthorizationService;
 import com.ses.service.pwa.PwaRestoreReauthUnsupportedException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -31,7 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(MyPwaRestoreApiController.class)
 class MyPwaRestoreApiControllerTest {
     @Autowired private MockMvc mockMvc;
-    @MockBean private PwaRestoreAuthorizationService authorizationService;
+    @MockitoBean private PwaRestoreAuthorizationService authorizationService;
 
     @Test
     @WithMockUser(username = "user-a", roles = "要員")

@@ -18,7 +18,7 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -55,10 +55,10 @@ public class ProposalServiceImplTest {
     @Autowired
     private com.ses.mapper.CustomerMapper customerMapper;
 
-    @MockBean
+    @MockitoBean
     private EngineerStatusService engineerStatusService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.DataScopeService dataScopeService;
 
     private Long seedEngineer(Long engineerId) {

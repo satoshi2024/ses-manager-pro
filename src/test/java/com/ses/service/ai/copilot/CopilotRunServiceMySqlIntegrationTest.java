@@ -28,7 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.junit.jupiter.api.Tag;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -93,8 +93,8 @@ class CopilotRunServiceMySqlIntegrationTest {
     @Autowired private CopilotRunService runService;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private DataSource dataSource;
-    @SpyBean private ObjectMapper objectMapper;
-    @SpyBean private AiRecommendationRunMapper runMapper;
+    @MockitoSpyBean private ObjectMapper objectMapper;
+    @MockitoSpyBean private AiRecommendationRunMapper runMapper;
     @Autowired private PlatformTransactionManager transactionManager;
 
     @AfterEach

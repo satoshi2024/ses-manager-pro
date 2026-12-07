@@ -15,8 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.web.servlet.MockMvc;
@@ -43,15 +43,15 @@ class AutocompleteApiControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean private EngineerService engineerService;
-    @MockBean private CustomerService customerService;
-    @MockBean private ProjectService projectService;
-    @MockBean private com.ses.mapper.SysUserMapper sysUserMapper;
-    @MockBean private DataScopeService dataScopeService;
-    @MockBean private OrganizationScopeService organizationScopeService;
-    @MockBean private CostCenterService costCenterService;
-    @MockBean private com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
-    @MockBean private com.ses.mapper.ProjectMapper projectMapper;
+    @MockitoBean private EngineerService engineerService;
+    @MockitoBean private CustomerService customerService;
+    @MockitoBean private ProjectService projectService;
+    @MockitoBean private com.ses.mapper.SysUserMapper sysUserMapper;
+    @MockitoBean private DataScopeService dataScopeService;
+    @MockitoBean private OrganizationScopeService organizationScopeService;
+    @MockitoBean private CostCenterService costCenterService;
+    @MockitoBean private com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
+    @MockitoBean private com.ses.mapper.ProjectMapper projectMapper;
 
     @BeforeEach
     void bindTenant() {

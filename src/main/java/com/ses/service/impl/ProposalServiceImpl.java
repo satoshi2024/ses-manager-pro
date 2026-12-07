@@ -1,6 +1,6 @@
 package com.ses.service.impl;
 
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.ses.dto.proposal.ProposalKanbanDto;
 import com.ses.entity.Proposal;
 import com.ses.entity.ProposalHistory;

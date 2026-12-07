@@ -19,7 +19,7 @@ LB 自身が 403/404 を返す。app 側も OFF 時は 404 を返すが、それ
 | 解除時の app 設定 | `integration.hub.security.trusted-proxies` に LB の subnet を CIDR で設定、`security.forwarded-header=X_FORWARDED_FOR`。app は trusted proxy が追記した右端 1 hop だけを送信元として使い、左側（client が書ける値）は使わない。trusted proxy の前段にさらに proxy を置く構成は未対応（`UNSUPPORTED_PROXY_CHAIN` で拒否） |
 | outbound との関係 | outbound だけを開ける場合も D-1 は維持する（inbound を開けないため） |
 
-> app 内の他機能（login 監査、portal、MFA 等）の remote address は従来どおり `server.forward-headers-strategy: framework`
+> app 内の他機能（login 監査、portal、MFA 等）の remote address は従来どおり `server.request.header.forwarded.strategy: framework`（Spring Boot 4.2 で `server.forward-headers-strategy` から改名）
 > の書換え値を使う。公開 API の source IP 判定だけが Tomcat valve で捕捉した原文を使う。
 
 ## 1. 監視と alert

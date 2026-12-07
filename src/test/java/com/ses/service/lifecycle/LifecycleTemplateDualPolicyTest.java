@@ -21,7 +21,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * （review P2-1）。子スイッチOFFの間はDUALを含むテンプレートを有効に戻せない（review P3-1）。
  *
  * <p>test profileは子スイッチON。OFFの試験は試験専用のスイッチ設定を切り替える（W3-21b review P3-4）。
- * 共有contextの {@link FeatureSwitchProperties} は書き換えず、{@code @MockBean FeatureSwitches} の判定を
+ * 共有contextの {@link FeatureSwitchProperties} は書き換えず、{@code @MockitoBean FeatureSwitches} の判定を
  * 試験ごとに作る専用の設定の実物へ委ねる（{@link IsolatedFeatureSwitches}。親子の論理積は実物が判定する）。</p>
  */
 @SpringBootTest
@@ -58,7 +58,7 @@ class LifecycleTemplateDualPolicyTest {
     @Autowired private SysUserMapper sysUserMapper;
     /** test profileの値を写す元（読むだけで変えない）。 */
     @Autowired private FeatureSwitchProperties featureSwitchProperties;
-    @MockBean private FeatureSwitches featureSwitches;
+    @MockitoBean private FeatureSwitches featureSwitches;
     /** 実物の FeatureSwitches と同じ実行時条件（context の bean。無ければ null）。 */
     @Autowired(required = false) private java.util.List<com.ses.config.feature.FeatureRuntimeCondition> runtimeConditions;
 

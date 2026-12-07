@@ -351,7 +351,8 @@ class SchedulingDisabledDrainTest {
         assertThat(beanNames(ScheduledTaskHolder.class)).isEmpty();
         assertThat(beanNames(TaskScheduler.class)).isEmpty();
         assertThat(beanNames(ScheduledExecutorService.class)).isEmpty();
-        // Spring Boot actuator の ScheduledTasksObservabilityAutoConfiguration は scheduling の有効・無効に
+        // Spring Boot の ScheduledTasksObservationAutoConfiguration（Spring Boot 4 で spring-boot-micrometer-observation へ移り
+        // 改名。3.5 は actuator の ScheduledTasksObservabilityAutoConfiguration）は scheduling の有効・無効に
         // 関係なく ObservabilitySchedulingConfigurer を登録する。これは ScheduledAnnotationBeanPostProcessor
         // から呼ばれて初めて registrar に observation 設定を載せるだけで、BPP・ScheduledTaskHolder・
         // TaskScheduler が無い（上で確認済み）限り何も実行しない。アプリ自身の SchedulingConfigurer は 0 件であること。
@@ -359,8 +360,8 @@ class SchedulingDisabledDrainTest {
         for (String name : beanNames(SchedulingConfigurer.class)) {
             Class<?> type = applicationContext.getType(name);
             String typeName = type == null ? "" : type.getName();
-            if (!typeName.equals("org.springframework.boot.actuate.autoconfigure.scheduling."
-                    + "ScheduledTasksObservabilityAutoConfiguration$ObservabilitySchedulingConfigurer")) {
+            if (!typeName.equals("org.springframework.boot.micrometer.observation.autoconfigure."
+                    + "ScheduledTasksObservationAutoConfiguration$ObservabilitySchedulingConfigurer")) {
                 appSchedulingConfigurers.add(name + "=" + typeName);
             }
         }

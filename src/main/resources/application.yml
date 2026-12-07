@@ -8,7 +8,12 @@ server:
   #   - X-Forwarded-Prefix / X-Forwarded-Host / X-Forwarded-Ssl / Forwarded は常に削除する。
   #   - X-Forwarded-For / Proto / Port は TCP peer が app.security.trusted-proxies に含まれるときだけ右端1要素を使う。
   # native へ変更しないこと（TomcatのRemoteIpValveはclientが送ったX-Forwarded-Hostを反映する。本番はvalidatorで拒否）。
-  forward-headers-strategy: framework
+  # Spring Boot 4.2 で server.forward-headers-strategy から server.request.header.forwarded.strategy へ改名された
+  # （旧名と新名を両方置くと Boot は起動を止める）。
+  request:
+    header:
+      forwarded:
+        strategy: framework
   # SIGTERM 後に処理中リクエストを排水してから終了する。本番は全停止配備でrolling更新は行わない
   # （手順は .kiro/specs/production-launch/deploy-runbook.md）。
   shutdown: graceful
@@ -33,20 +38,14 @@ server:
     # 実 Tomcat の parser で確かめる試験: com.ses.config.MultipartPartLimitServletContainerTest。
     max-part-header-size: 2KB
     max-part-count: 10
+    servlet:
+      # redirect の Location を絶対 URL のままにする（Spring Boot 3 までの既定）。Spring Boot 4.2 で
+      # server.tomcat.use-relative-redirects から改名され、既定が true（相対 URL）に変わった。
+      # ForwardedHeaderConfiguration の清浄化 filter も同じ値を読む。
+      use-relative-redirects: false
   servlet:
-    encoding:
-      charset: UTF-8
-      enabled: true
-      force: true
     session:
       timeout: 30m
-  # ===== エラー表示（顧客に生の情報を見せない） =====
-  error:
-    whitelabel:
-      enabled: false
-    include-message: never
-    include-stacktrace: never
-    include-exception: false
 
 # ===== Actuator（監視エンドポイント） ACC-OPS-P0-001 / ACC-OPS-P1-002 =====
 # 公開するのは health（+ liveness/readiness）と prometheus のみ。
@@ -123,6 +122,22 @@ spring:
     multipart:
       max-file-size: 10MB
       max-request-size: 12MB
+    # request・response の文字コードを UTF-8 に固定する（Spring Boot 4 で server.servlet.encoding から移った。
+    # 旧名は読まれない）。
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+
+  # ===== エラー表示（顧客に生の情報を見せない） =====
+  # Spring Boot 4 で server.error から spring.web.error へ移った（旧名は読まれない）。
+  web:
+    error:
+      whitelabel:
+        enabled: false
+      include-message: never
+      include-stacktrace: never
+      include-exception: false
 
   # ===== データソース（接続情報は環境変数で上書き可能。既定値はローカル開発用） =====
   datasource:
@@ -144,10 +159,8 @@ spring:
       # 接続が返却されずに滞留している箇所を検知する(0=無効)。既定60秒。
       leak-detection-threshold: ${DB_LEAK_DETECTION_MS:60000}
 
-  # H2 Console (Disabled since we use MySQL now)
-  h2:
-    console:
-      enabled: false
+  # H2 Console: Spring Boot 4 で spring-boot-h2console の module に分かれた。この app はその module を入れないので
+  # console は登録されず、spring.h2.console.* も効かない（Boot 3.5 までの spring.h2.console.enabled: false と同じ状態）。
 
   # ===== Flyway（DBマイグレーション。旧「001〜009を手動実行」手順を自動化） =====
   # 既存の手動構築済みDBに対して初めて導入する場合は baseline-on-migrate により
@@ -180,11 +193,25 @@ spring:
     use-code-as-default-message: true  # キー欠落でも画面が死なない(欠落はテストで検出)
 
   # ===== Jackson (JSON) =====
-  jackson:
+  # app の ObjectMapper と HTTP の message converter（API の JSON・RestTemplate）は Jackson 2 で作る（pom の spring-boot-jackson2 の注記）。
+  # Spring Boot 4 では Jackson 2 の設定は spring.jackson2.*、Jackson 3 の設定は spring.jackson.* で、互いに効かない。
+  jackson2:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Tokyo
     serialization:
       write-dates-as-timestamps: false
+  # Jackson 3 の JsonMapper の bean（Boot が作る。app と HTTP の変換は使わない）も同じ形にしておく。
+  # Jackson 3 では日付の機能が SerializationFeature から DateTimeFeature へ移った。
+  jackson:
+    use-jackson2-defaults: true
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Tokyo
+    datatype:
+      datetime:
+        write-dates-as-timestamps: false
+  http:
+    converters:
+      preferred-json-mapper: jackson2
 
   # ===== メール送信（SMTP。host未設定時はドライラン動作） =====
   mail:
