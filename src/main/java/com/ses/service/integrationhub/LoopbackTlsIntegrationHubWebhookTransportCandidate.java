@@ -158,9 +158,10 @@ final class LoopbackTlsIntegrationHubWebhookTransportCandidate
             throw new IllegalArgumentException("loopback TLS candidate requires a DNS resolver");
         }
         // host の検証は handshake の直後（HTTP を送る前）に DefaultHostnameVerifier だけで行い、不一致を SSLPeerUnverifiedException
-        // （IDENTITY_REJECTED）として証明書の失敗と区別する。Spring Boot 4.2 の httpclient5 5.6・httpcore5 5.4 は既定（BOTH）で JSSE の
-        // endpoint 識別を handshake の中でも効かせ、host の不一致が証明書・handshake の失敗として先に届くようになったため、CLIENT を明示する
-        // （Boot 3.5 の 5.5・5.3 と同じ分類。loopback の TLS の試験が確かめる）。
+        // （IDENTITY_REJECTED）として証明書の失敗と区別する（Boot 3.5 で実際に効いていた検証と同じ）。httpclient5 5.5 の非同期の経路は
+        // endpoint 識別の設定を SSLEngine に渡した後で積んでいたため、既定（BOTH）でも JSSE の識別は効いていなかった。5.6（Boot 4.2）で
+        // この順が直り、BOTH では JSSE が handshake の中で先に拒んで証明書・handshake の失敗に分かれるため、CLIENT を明示する。
+        // 5.6 は CLIENT で verifier を補わないので setHostnameVerifier は省略できない（loopback の TLS の試験が確かめる）。
         TlsStrategy tlsStrategy = new ConnectedPeerVerifyingTlsStrategy(ClientTlsStrategyBuilder.create()
                 .setSslContext(testOnlyTlsContext)
                 .setHostnameVerifier(new DefaultHostnameVerifier())
