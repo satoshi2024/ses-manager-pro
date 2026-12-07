@@ -113,7 +113,7 @@ class JournalAppenderAccountMySqlTest {
         String cidr = clientCidr();
         String user = "'" + APPENDER + "'@'" + cidr + "'";
 
-        // 1. DB の変更に使う利用者と schema（app 用の利用者は付けない。CloudFormation の task は、ここでも app の password を渡す）
+        // 1. DB の変更に使う利用者と schema（app 用の利用者は付けない。CloudFormation の task は、ここでも app の username・password を渡す）
         exit(0, environment, "create");
         // 2. 表がまだ無い: app 用の利用者を付けると、何も変えずに止まる
         assertThat(failedTitles(exit(3, environment, "create", "--app-user=" + APPENDER)))
@@ -125,11 +125,20 @@ class JournalAppenderAccountMySqlTest {
         // 3. 保全の記録の DB を作る（DB の変更に使う利用者で）
         Map<String, String> migrate = new LinkedHashMap<>(environment);
         List.of(MigratorEnvironment.MASTER_USER, MigratorEnvironment.MASTER_PASSWORD, MigratorEnvironment.MIGRATOR_PASSWORD,
-                MigratorEnvironment.APP_PASSWORD).forEach(migrate::remove);
+                MigratorEnvironment.APP_USER, MigratorEnvironment.APP_PASSWORD).forEach(migrate::remove);
         migrate.put(MigratorEnvironment.USER, "jap_migrator");
         migrate.put(MigratorEnvironment.PASSWORD, migratorPassword);
         assertExit(0, process(migrate, "journal", "migrate", "--expect-host=" + host(), "--expect-schema=" + SCHEMA, "--app-db-host=app-db.example",
                 "--mode=fresh", OTHER_SERVER));
+
+        // 4a. --app-user が secret の username と違えば、何も変えずに止まる（app は secret の username で接続するため）
+        Map<String, String> otherName = new LinkedHashMap<>(environment);
+        otherName.put(MigratorEnvironment.APP_USER, "nf07_journal_appender");
+        for (String action : List.of("create", "check")) {
+            assertThat(exit(2, otherName, action, "--app-user=" + APPENDER).output()).as(action)
+                    .contains("環境変数 " + MigratorEnvironment.APP_USER + "（app が保全の記録の DB へ接続する利用者");
+        }
+        assertThat(count("SELECT COUNT(*) FROM mysql.user WHERE user IN ('" + APPENDER + "', 'nf07_journal_appender')")).as("何も変えていない").isZero();
 
         // 4. 作る: CREATE USER と表ごとの GRANT（6 表）。schema の単位の権限・DELETE は付けない
         MigratorProcess.Result created = exit(0, environment, "create", "--app-user=" + APPENDER);
@@ -202,6 +211,7 @@ class JournalAppenderAccountMySqlTest {
         values.put(MigratorEnvironment.MASTER_USER, "root");
         values.put(MigratorEnvironment.MASTER_PASSWORD, MASTER_PASSWORD);
         values.put(MigratorEnvironment.MIGRATOR_PASSWORD, migratorPassword);
+        values.put(MigratorEnvironment.APP_USER, APPENDER);
         values.put(MigratorEnvironment.APP_PASSWORD, appPassword);
         return values;
     }

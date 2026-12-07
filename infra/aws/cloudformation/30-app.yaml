@@ -2609,7 +2609,13 @@ Resources:
                 - '${Secret}:password::'
                 - Secret:
                     Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalMigratorSecretArn
-            # app 用の利用者（journal accounts create の --app-user。保全の記録の DB を作った後）
+            # app 用の利用者（journal accounts create|check の --app-user。保全の記録の DB を作った後）。
+            # username は --app-user と照合し（違えば止まる）、password は create が新しい利用者に設定する
+            - Name: APP_DB_USERNAME
+              ValueFrom: !Sub
+                - '${Secret}:username::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalAppSecretArn
             - Name: APP_DB_PASSWORD
               ValueFrom: !Sub
                 - '${Secret}:password::'

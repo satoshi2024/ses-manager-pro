@@ -82,6 +82,13 @@ function New-Filled([string]$purpose) {
 }
 function Uploads($td) { @($td.volumes | Where-Object { $_.name -ceq 'uploads' })[0] }
 function New-JournalAdmin { $td = New-Filled 'Admin'; Remove-Secret $td 'APP_DB_PASSWORD'; return $td }
+# The username and the password of the secret of the app user of the hold record database (journal accounts --app-user).
+$JournalAppArn = 'arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:ses-prod-journal-app-AbCdEf'
+function Add-JournalApp($td) {
+  $cd = App $td
+  Set-Prop $cd 'secrets' (@($cd.secrets) + [pscustomobject]@{ name = 'APP_DB_USERNAME'; valueFrom = "${JournalAppArn}:username::" } +
+    [pscustomobject]@{ name = 'APP_DB_PASSWORD'; valueFrom = "${JournalAppArn}:password::" })
+}
 function New-Journal {
   $td = New-Actual
   Remove-Secret $td 'ADMIN_INITIAL_PASSWORD'
@@ -204,8 +211,18 @@ try {
     Refuse "migrator: secret $key" "secret $key must not be given" { param($td) Add-Secret $td $key }
     Refuse "journal migrator: secret $key" "secret $key must not be given" { param($td) Add-Secret $td $key } 'Actual' 'Journal'
   }
-  $td = New-JournalAdmin; Add-Secret $td 'APP_DB_PASSWORD'; Pass 'journal admin: password of the app user of the hold record database' $td 'Actual' 'JournalAdmin'
-  $td = New-JournalAdmin; Add-Secret $td 'APP_DB_PASSWORD'; Set-Secret $td 'APP_DB_PASSWORD' "${SecretArn}:AWSPENDING:"; Pass 'journal admin: APP_DB_PASSWORD at AWSPENDING' $td 'Actual' 'JournalAdmin'
+  # The app user of the hold record database: its username and password, both from the one secret that the app reads, at the current version.
+  $td = New-JournalAdmin; Add-JournalApp $td; Pass 'journal admin: username and password of the app user of the hold record database' $td 'Actual' 'JournalAdmin'
+  $td = New-JournalAdmin; Add-JournalApp $td; Set-Secret $td 'APP_DB_PASSWORD' "${JournalAppArn}:password:AWSCURRENT:"; Pass 'journal admin: app password at AWSCURRENT' $td 'Actual' 'JournalAdmin'
+  Refuse 'journal admin: APP_DB_PASSWORD at AWSPENDING' 'must be read at its current version' { param($td) Add-JournalApp $td; Set-Secret $td 'APP_DB_PASSWORD' "${JournalAppArn}:password:AWSPENDING:" } 'Actual' 'JournalAdmin'
+  Refuse 'journal admin: APP_DB_USERNAME at AWSPENDING' 'must be read at its current version' { param($td) Add-JournalApp $td; Set-Secret $td 'APP_DB_USERNAME' "${JournalAppArn}:username:AWSPENDING:" } 'Actual' 'JournalAdmin'
+  Refuse 'journal admin: app password without username' 'give both APP_DB_USERNAME and APP_DB_PASSWORD' { param($td) Add-JournalApp $td; Remove-Secret $td 'APP_DB_USERNAME' } 'Actual' 'JournalAdmin'
+  Refuse 'journal admin: app username without password' 'give both APP_DB_USERNAME and APP_DB_PASSWORD' { param($td) Add-JournalApp $td; Remove-Secret $td 'APP_DB_PASSWORD' } 'Actual' 'JournalAdmin'
+  Refuse 'journal admin: app username of another secret' 'keys username and password of one Secrets Manager secret' { param($td) Add-JournalApp $td; Set-Secret $td 'APP_DB_USERNAME' 'arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:ses-prod-db-AbCdEf:username::' } 'Actual' 'JournalAdmin'
+  Refuse 'journal admin: app username in another account' 'keys username and password of one Secrets Manager secret' { param($td) Add-JournalApp $td; Set-Secret $td 'APP_DB_USERNAME' "$($JournalAppArn.Replace('123456789012', '210987654321')):username::" } 'Actual' 'JournalAdmin'
+  Refuse 'journal admin: app keys swapped' 'keys username and password of one Secrets Manager secret' { param($td) Add-JournalApp $td; Set-Secret $td 'APP_DB_USERNAME' "${JournalAppArn}:password::"; Set-Secret $td 'APP_DB_PASSWORD' "${JournalAppArn}:username::" } 'Actual' 'JournalAdmin'
+  Refuse 'journal admin: app username without a key' 'keys username and password of one Secrets Manager secret' { param($td) Add-JournalApp $td; Set-Secret $td 'APP_DB_USERNAME' $JournalAppArn } 'Actual' 'JournalAdmin'
+  Refuse 'journal admin: app username in SSM' 'keys username and password of one Secrets Manager secret' { param($td) Add-JournalApp $td; Set-Secret $td 'APP_DB_USERNAME' 'arn:aws:ssm:ap-northeast-1:123456789012:parameter/ses/journal-app-user' } 'Actual' 'JournalAdmin'
   Refuse 'admin: EFS' 'volumes must be exactly tmp' { param($td) $td.volumes = @($td.volumes) + @([pscustomobject]@{ name = 'uploads'; efsVolumeConfiguration = [pscustomobject]@{ fileSystemId = 'fs-1' } }) } 'Actual' 'Admin'
   Refuse 'admin: TLS' 'needs sslMode=VERIFY_IDENTITY' { param($td) Set-Env $td 'FLYWAY_URL' 'jdbc:mysql://ses-db.example:3306/x?sslMode=REQUIRED' } 'Actual' 'Admin'
   Refuse 'admin: command' 'command must be help' { param($td) Set-Command $td (@('db', 'accounts', 'create', '--app-user=ses_app') + $AdminExpect) } 'Actual' 'Admin'

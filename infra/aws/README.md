@@ -752,6 +752,8 @@ done
 6. app が使う利用者（`ses_journal_appender`。password は自動で作られた `<15-hold-journal の名前>/journal-app`）を作ります。**5 の後に行います**
    （表ごとの権限だけを付けるため、表が無いと作れません。5 の前に実行すると、何も変えずに止まります）。4 と同じ task で、4 の命令に
    `--app-user=ses_journal_appender` を足して実行し、続けて同じ引数の `check` で確かめます（DB の手順書の 8.6）。何度実行しても同じです。
+   名前は `ses_journal_appender` だけを使います。task は同じ secret の `username` を受け取り、`--app-user` がそれと違えば何も変えずに止まります
+   （終了 code 2。app はその `username` で接続するため）。
    決めた表の外の権限（記録を消す権限など）が付いていれば、外さずに止まります。その時は、要らない物か確かめ、DB の管理者が外してから実行し直します。
 
    ```json

@@ -79,16 +79,23 @@ final class AccountCommands implements MigratorCommand {
 
     @Override
     public Set<String> environment() {
-        // 保全の記録の DB では、app 用の利用者の password（保全の記録の DB の app の secret）は --app-user を付けた create だけが使う
-        return new LinkedHashSet<>(List.of(MigratorEnvironment.URL, MigratorEnvironment.MASTER_USER, MigratorEnvironment.MASTER_PASSWORD,
-                MigratorEnvironment.MIGRATOR_PASSWORD, MigratorEnvironment.APP_PASSWORD));
+        Set<String> names = new LinkedHashSet<>(List.of(MigratorEnvironment.URL, MigratorEnvironment.MASTER_USER, MigratorEnvironment.MASTER_PASSWORD,
+                MigratorEnvironment.MIGRATOR_PASSWORD));
+        if (kind == DatabaseKind.JOURNAL) {
+            // 保全の記録の DB の app の secret の username・password。CloudFormation の task は create・check のどちらにも、
+            // --app-user の有無にかかわらず常に渡すので、どれでも受け付ける。使うのは --app-user を付けた時だけで、
+            // username は --app-user と照合し（create・check）、password は create だけが新しい利用者に設定する
+            names.add(MigratorEnvironment.APP_USER);
+        }
+        names.add(MigratorEnvironment.APP_PASSWORD);
+        return names;
     }
 
     @Override
     public String usage() {
         String target = " --expect-host=<DB の host> --expect-schema=<schema> --migrator-user=<DB の変更に使う利用者> "
                 + (kind == DatabaseKind.JOURNAL ? "--app-db-host=<業務の DB の host> --app-server-uuid=<業務の DB の server_uuid> "
-                + "[--app-user=<app 用の利用者（journal migrate --mode=fresh の後）>] " : "--app-user=<app 用の利用者> ")
+                + "[--app-user=<app 用の利用者（journal migrate --mode=fresh の後。環境変数 APP_DB_USERNAME と同じ名前）>] " : "--app-user=<app 用の利用者> ")
                 + "--client-cidr=<task を動かす subnet を含む範囲>";
         return name() + target + (create ? "\n      schema と利用者を作り、権限を決めた物とちょうど同じにする（何度実行しても同じ。RDS の master で実行する）"
                 : "\n      schema と利用者と権限、余分な利用者、他の利用者から見えない物を確かめる（読むだけ。RDS の master で実行する）");
@@ -182,8 +189,15 @@ final class AccountCommands implements MigratorCommand {
                 host, kind.privileges(), create ? DatabaseAccount.password(context.environment(), MigratorEnvironment.MIGRATOR_PASSWORD) : ""));
         String appUser = kind == DatabaseKind.APPLICATION ? context.arguments().required(APP_USER) : context.arguments().optional(APP_USER);
         if (appUser != null) {
+            String appName = DatabaseAccount.name(APP_USER, appUser);
+            if (kind == DatabaseKind.JOURNAL && !appName.equals(context.environment().required(MigratorEnvironment.APP_USER))) {
+                // 別の名前で作ると、app は secret の username で接続できず（1045）、余分な利用者も残る
+                throw new MigratorException(MigratorExit.USAGE, "--" + APP_USER + " が、環境変数 " + MigratorEnvironment.APP_USER
+                        + "（app が保全の記録の DB へ接続する利用者。保全の記録の DB の app の secret の username）と違います。"
+                        + "その secret の username と同じ名前にしてください");
+            }
             // 保全の記録の DB の app 用の利用者は、表の単位の権限だけ（app の起動時の検査の許可集合）
-            accounts.add(new DatabaseAccount(DatabaseAccount.Role.APP, DatabaseAccount.name(APP_USER, appUser), host,
+            accounts.add(new DatabaseAccount(DatabaseAccount.Role.APP, appName, host,
                     kind == DatabaseKind.APPLICATION ? DatabasePrivileges.APPLICATION : Set.of(),
                     kind == DatabaseKind.APPLICATION ? Map.of() : DatabasePrivileges.JOURNAL_APPENDER,
                     create ? DatabaseAccount.password(context.environment(), MigratorEnvironment.APP_PASSWORD) : ""));

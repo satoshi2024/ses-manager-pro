@@ -120,7 +120,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ses_manager_db.* TO 'ses_app'@'10.0.0.0/
 | `ADMIN_INITIAL_PASSWORD` | secrets | 初期管理者 `admin` の最初の password の平文（下の注意） |
 | `FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH` | secrets | 上の代わりに BCrypt の hash を渡す場合だけ。**両方は渡せません** |
 | `APP_DB_PASSWORD` | secrets | `--app-user` を使う時と、8・9 章の命令。app 用の利用者の password（12 文字以上。`journal accounts` では、保全の記録の DB の app 用の利用者の password） |
-| `APP_DB_USERNAME` | secrets | `uploads verify` だけ。app 用の利用者（app の secret と同じ物） |
+| `APP_DB_USERNAME` | secrets | `uploads verify` と `journal accounts`。app 用の利用者（app の secret と同じ物。`journal accounts` では保全の記録の DB の app 用の secret の `username` で、`--app-user` がこれと違えば止まる。8.6） |
 | `DB_MASTER_USERNAME` | secrets | `db accounts`・`journal accounts` だけ。RDS の master の利用者（RDS が管理する secret の `username`） |
 | `DB_MASTER_PASSWORD` | secrets | 同じ secret の `password` |
 | `MIGRATOR_DB_PASSWORD` | secrets | `db accounts`・`journal accounts` だけ。DB の変更に使う利用者を作る時の password（`FLYWAY_PASSWORD` と同じ値の secret） |
@@ -460,8 +460,12 @@ password を含む SQL は、この命令の log・証拠・引数・例外に�
 1. `--app-user` を付けずに `journal accounts create` を実行し、schema と、DB の変更に使う利用者（9 の権限）を作ります。
 2. `journal migrate --mode=fresh` で、保全の記録の DB の表を作ります（7 章）。
 3. `--app-user=<名前>`（例 `ses_journal_appender`）を付けて `journal accounts create` を実行し、app が使う利用者を作ります。password は
-   `APP_DB_PASSWORD`（保全の記録の DB の app 用の secret）から読みます。表がまだ無ければ、何も変えずに止まります（終了 code 3。MySQL は無い表に
-   権限を付けられないため）。
+   `APP_DB_PASSWORD`（保全の記録の DB の app 用の secret の今の値。`AWSPENDING` の版は検査が拒みます）から読みます。表がまだ無ければ、何も変えずに
+   止まります（終了 code 3。MySQL は無い表に権限を付けられないため）。
+   **`--app-user` は、`APP_DB_USERNAME`（同じ secret の `username`。app はこの名前で接続します）と同じ名前にします**。違えば、`create`・`check` の
+   どちらも何も変えずに止まります（終了 code 2。別の名前で作ると、app が接続できず、余分な利用者も残るため）。AWS の配備では `ses_journal_appender`
+   です。task definition には、`APP_DB_USERNAME`・`APP_DB_PASSWORD` を同じ secret の `username`・`password` から、両方とも渡します（検査
+   `-Purpose JournalAdmin` が確かめます）。
 4. 同じ引数で `journal accounts check` を実行して確かめます（表がまだ無い時は 7）。
 
 ```
