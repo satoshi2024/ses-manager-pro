@@ -6,7 +6,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -189,7 +192,7 @@ class ImportRawBodyTransportGuardFilterTest {
     @Test
     void duplicatedContentTypeHeadersAreRejectedAsAmbiguous() throws Exception {
         TrackingRequest request = validRequest();
-        request.addHeader("Content-Type", "text/csv");
+        request.addDuplicateContentTypeHeader("text/csv");
         MockHttpServletResponse response = new MockHttpServletResponse();
         AtomicBoolean continued = new AtomicBoolean();
 
@@ -240,7 +243,25 @@ class ImportRawBodyTransportGuardFilterTest {
         private boolean touched;
         private long declaredContentLength = -1;
 
+        private final List<String> duplicateContentTypes = new ArrayList<>();
+
         void declareContentLength(long contentLength) { declaredContentLength = contentLength; }
+
+        /**
+         * Content-Type の header をもう1つ足す。Spring Framework 6.2 から {@code MockHttpServletRequest#addHeader} は
+         * Content-Type を setContentType で置き換えて1つにするため、servlet container（Tomcat）が同名の header を
+         * 全部返すのと同じ形はここで作る。
+         */
+        void addDuplicateContentTypeHeader(String value) { duplicateContentTypes.add(value); }
+
+        @Override public Enumeration<String> getHeaders(String name) {
+            if (duplicateContentTypes.isEmpty() || !"Content-Type".equalsIgnoreCase(name)) {
+                return super.getHeaders(name);
+            }
+            List<String> values = Collections.list(super.getHeaders(name));
+            values.addAll(duplicateContentTypes);
+            return Collections.enumeration(values);
+        }
 
         @Override public long getContentLengthLong() {
             return declaredContentLength >= 0 ? declaredContentLength : super.getContentLengthLong();

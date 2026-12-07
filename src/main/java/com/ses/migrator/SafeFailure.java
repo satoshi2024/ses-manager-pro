@@ -1,6 +1,6 @@
 package com.ses.migrator;
 
-import org.flywaydb.core.internal.command.DbMigrate;
+import org.flywaydb.core.internal.exception.FlywayMigrateException;
 import org.flywaydb.core.internal.sqlscript.FlywaySqlScriptException;
 
 import java.sql.SQLException;
@@ -35,9 +35,9 @@ final class SafeFailure {
         return String.join(" ← ", parts);
     }
 
-    /** 失敗した変更の file 名（分からなければ {@code null}）。 */
+    /** 失敗した変更の file 名（分からなければ {@code null}）。Flyway 11 から例外は {@code DbMigrate} の入れ子ではなく独立の class。 */
     static String failedScript(Throwable failure) {
-        DbMigrate.FlywayMigrateException migrate = find(failure, DbMigrate.FlywayMigrateException.class);
+        FlywayMigrateException migrate = find(failure, FlywayMigrateException.class);
         return migrate == null || migrate.getMigration() == null ? null : migrate.getMigration().getScript();
     }
 

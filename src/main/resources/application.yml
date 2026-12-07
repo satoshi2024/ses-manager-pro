@@ -27,6 +27,12 @@ server:
     # keep-alive待機は従来のTomcat既定（connection-timeoutと同じ60秒）を明示して維持し、LB側idle timeoutとの関係を変えない。
     connection-timeout: ${TOMCAT_CONNECTION_TIMEOUT:20s}
     keep-alive-timeout: ${TOMCAT_KEEP_ALIVE_TIMEOUT:60s}
+    # multipart の上限（Spring Boot 3.5 で既定が入った）。1 つの part の header の既定 512B では、file 名が UTF-8 で長い
+    # （日本語でおよそ 120 字を超える）upload が拒まれるため 2KB にする（日本語でおよそ 600 字まで通る）。
+    # どの画面も multipart は file と 2 つまでの項目の 3 part までなので、part の数の上限は 10 にする（既定は 50）。
+    # 実 Tomcat の parser で確かめる試験: com.ses.config.MultipartPartLimitServletContainerTest。
+    max-part-header-size: 2KB
+    max-part-count: 10
   servlet:
     encoding:
       charset: UTF-8
@@ -83,8 +89,9 @@ management:
           include:
             - readinessState
             - db
+    # Spring Boot 3.4 で management.endpoint.<id>.enabled は access へ改名された（true は unrestricted と同じ）。
     prometheus:
-      enabled: true
+      access: unrestricted
   prometheus:
     metrics:
       export:

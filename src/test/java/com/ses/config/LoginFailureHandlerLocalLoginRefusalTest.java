@@ -342,8 +342,7 @@ class LoginFailureHandlerLocalLoginRefusalTest {
         }
         CustomUserDetailsService userDetailsService = new CustomUserDetailsService(sysUserMapper, properties,
                 breakGlassService, policy, NoOpPasswordEncoder.getInstance());
-        DaoAuthenticationProvider provider = new DaoAuthenticationProvider();
-        provider.setUserDetailsService(userDetailsService);
+        DaoAuthenticationProvider provider = new DaoAuthenticationProvider(userDetailsService);
         provider.setPasswordEncoder(NoOpPasswordEncoder.getInstance());
         return provider;
     }

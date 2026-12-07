@@ -659,11 +659,7 @@ class PwaQueueRestoreAvailabilityBrowserTest {
 
         private static void deleteProfile(Path profile) throws java.io.IOException {
             // Chrome profileはtest実行用の一時ディレクトリ。ユーザーデータや既存profileは使わない。
-            try (var paths = Files.walk(profile)) {
-                paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
-                    try { Files.deleteIfExists(path); } catch (Exception ignored) { }
-                });
-            }
+            ChromeProfiles.deleteQuietly(profile);
         }
     }
 

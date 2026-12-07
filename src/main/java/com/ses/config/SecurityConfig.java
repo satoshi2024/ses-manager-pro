@@ -25,7 +25,7 @@ import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.util.matcher.AndRequestMatcher;
-import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -58,6 +58,12 @@ public class SecurityConfig {
 
     /** Prometheus Basic challengeのrealm名（業務chain・metrics chainで共通）。 */
     private static final String METRICS_REALM = "SES Metrics";
+
+    /**
+     * 明示の request matcher の作り方。Spring Security 6.5 で AntPathRequestMatcher は削除予定の非推奨になったため、
+     * context path を除いた path を PathPattern で照らす（大小文字を区別し、末尾の「/」の有無を同一視しない点は従来と同じ）。
+     */
+    private static final PathPatternRequestMatcher.Builder PATHS = PathPatternRequestMatcher.withDefaults();
 
     @Value("${app.security.require-https:false}")
     private boolean requireHttps;
@@ -401,11 +407,11 @@ public class SecurityConfig {
             .exceptionHandling(ex -> {
                 ex.defaultAuthenticationEntryPointFor(
                     new org.springframework.security.web.authentication.HttpStatusEntryPoint(org.springframework.http.HttpStatus.UNAUTHORIZED),
-                    new AntPathRequestMatcher("/api/**")
+                    PATHS.matcher("/api/**")
                 );
                 ex.defaultAuthenticationEntryPointFor(
                     metricsEntryPoint(),
-                    new AntPathRequestMatcher(METRICS_ENDPOINT)
+                    PATHS.matcher(METRICS_ENDPOINT)
                 );
             })
             // HTTP Basicは本chainでは有効にしない（冒頭の不変条件を参照）。
@@ -445,7 +451,7 @@ public class SecurityConfig {
                         backupWriteGateProvider::getIfAvailable, backupQuiesceMetricsProvider::getIfAvailable);
         http.logout(logout -> {
             // POST 限定: GET /logout による外部サイトからの強制ログアウト（A7-27）を防ぐ。
-            logout.logoutRequestMatcher(new AntPathRequestMatcher("/logout", "POST"))
+            logout.logoutRequestMatcher(PATHS.matcher(HttpMethod.POST, "/logout"))
                 .addLogoutHandler((request, response, authentication) ->
                     logoutDeferral.revokeOnLogout(request, authentication))
                 .invalidateHttpSession(true)
@@ -507,7 +513,7 @@ public class SecurityConfig {
         http
             .securityMatcher(metricsBasicRequestMatcher())
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers(new AntPathRequestMatcher(METRICS_ENDPOINT, HttpMethod.GET.name()))
+                .requestMatchers(PATHS.matcher(HttpMethod.GET, METRICS_ENDPOINT))
                 .hasRole(MetricsScraperAuthConfig.ROLE_METRICS_SCRAPER)
                 .anyRequest().denyAll()
             )
@@ -560,7 +566,7 @@ public class SecurityConfig {
             // BasicAuthenticationConverterと同じく前後空白を除き、scheme名の大小文字を区別しない
             return header != null && StringUtils.startsWithIgnoreCase(header.trim(), "Basic");
         };
-        return new AndRequestMatcher(new AntPathRequestMatcher(METRICS_ENDPOINT), basicCredentials);
+        return new AndRequestMatcher(PATHS.matcher(METRICS_ENDPOINT), basicCredentials);
     }
 
     private static BasicAuthenticationEntryPoint metricsEntryPoint() {
@@ -599,12 +605,20 @@ public class SecurityConfig {
             org.springframework.security.web.util.matcher.RequestMatcher[] healthProbes =
                 java.util.Arrays.stream(PLAIN_HTTP_HEALTH_PROBES)
                     .map(path -> (org.springframework.security.web.util.matcher.RequestMatcher)
-                        new AntPathRequestMatcher(path, HttpMethod.GET.name()))
+                        PATHS.matcher(HttpMethod.GET, path))
                     .toArray(org.springframework.security.web.util.matcher.RequestMatcher[]::new);
-            http.requiresChannel(channel -> channel
-                .requestMatchers(healthProbes)
-                .requires(org.springframework.security.web.access.channel.ChannelDecisionManagerImpl.ANY_CHANNEL)
-                .anyRequest().requiresSecure());
+            // health probe 以外の HTTP の要求を全て HTTPS へ redirect する。Spring Security 6.5 で requiresChannel
+            // （ChannelProcessingFilter）は非推奨になったため、同じ位置に入る HttpsRedirectFilter（redirectToHttps）へ移した。
+            // 対象と判定（転送 header を反映した後の scheme が https か）と redirect 先の host・port（80→443・8080→8443）は
+            // 従来と同じ。違いは 2 つ。(1) redirect 先の URL の encode が変わる（HttpsRedirectFilter は URL を組み直して encode
+            // するため、encode 済みの path・query の %XX が二重に encode され %25XX になる。例 ?keyword=%E7%94%B0 の検索語が
+            // 「%E7%94%B0」という文字列になる）。(2) 対応の無い port（例 8081）への HTTP は、従来は同じ URI への相対 redirect
+            // （繰り返し）だったが、今は 500 になる。どちらも本番では届かない: ALB の 80 は ALB 自身が HTTPS へ 301 し、app へは
+            // HTTPS の listener からだけ来る（信頼する proxy の X-Forwarded-Proto: https で https と判断する）。redirect されるのは
+            // VPC の中から 8080 へ直に HTTP で来た時だけで、その redirect 先は従来と同じく存在しない 8443。
+            http.redirectToHttps(https -> https.requestMatchers(
+                new org.springframework.security.web.util.matcher.NegatedRequestMatcher(
+                    new org.springframework.security.web.util.matcher.OrRequestMatcher(healthProbes))));
         }
     }
 

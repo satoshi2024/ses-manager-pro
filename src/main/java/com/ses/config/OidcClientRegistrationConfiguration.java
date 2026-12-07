@@ -10,16 +10,15 @@ import org.springframework.security.oauth2.client.registration.InMemoryClientReg
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.util.StringUtils;
+import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.http.converter.FormHttpMessageConverter;
-import org.springframework.security.oauth2.client.endpoint.DefaultAuthorizationCodeTokenResponseClient;
 import org.springframework.security.oauth2.client.endpoint.OAuth2AccessTokenResponseClient;
 import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCodeGrantRequest;
+import org.springframework.security.oauth2.client.endpoint.RestClientAuthorizationCodeTokenResponseClient;
 import org.springframework.security.oauth2.client.http.OAuth2ErrorResponseErrorHandler;
 import org.springframework.security.oauth2.core.http.converter.OAuth2AccessTokenResponseHttpMessageConverter;
-import org.springframework.web.client.RestTemplate;
-
-import java.util.List;
+import org.springframework.web.client.RestClient;
 
 /** OIDC有効時も起動時のremote discoveryへ依存しない固定metadata設定。 */
 @Configuration
@@ -64,12 +63,31 @@ public class OidcClientRegistrationConfiguration {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Math.max(100, properties.getConnectTimeoutMillis()));
         requestFactory.setReadTimeout(Math.max(100, properties.getReadTimeoutMillis()));
-        RestTemplate restTemplate = new RestTemplate(List.of(
-                new FormHttpMessageConverter(), new OAuth2AccessTokenResponseHttpMessageConverter()));
-        restTemplate.setRequestFactory(requestFactory);
-        restTemplate.setErrorHandler(new OAuth2ErrorResponseErrorHandler());
-        DefaultAuthorizationCodeTokenResponseClient client = new DefaultAuthorizationCodeTokenResponseClient();
-        client.setRestOperations(restTemplate);
+        return tokenResponseClient(requestFactory);
+    }
+
+    /**
+     * Spring Security 6.4 で RestTemplate の DefaultAuthorizationCodeTokenResponseClient は削除予定の非推奨になった。
+     * RestClient の版へ移し、message converter と 4xx/5xx の扱い（OAuth2ErrorResponseErrorHandler）は既定と同じにして、
+     * timeout を持つ request factory だけを差す。client 認証は client_secret_basic のままで、form の中身も変わらない。
+     * ただし Accept と Content-Type の header に charset=UTF-8 は付かなくなる（従来は {@code application/json;charset=UTF-8} と
+     * {@code application/x-www-form-urlencoded;charset=UTF-8}、今は charset なし）。RFC 6749 の上では同じ意味で、form の値は
+     * ASCII だけなので、従来の header を保つ converter は書かない。
+     * 試験は request factory を差し替え、socket を開かずに送る内容と誤りの扱いを確かめる。
+     */
+    static OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest> tokenResponseClient(
+            ClientHttpRequestFactory requestFactory) {
+        RestClient restClient = RestClient.builder()
+                .requestFactory(requestFactory)
+                .messageConverters(converters -> {
+                    converters.clear();
+                    converters.add(new FormHttpMessageConverter());
+                    converters.add(new OAuth2AccessTokenResponseHttpMessageConverter());
+                })
+                .defaultStatusHandler(new OAuth2ErrorResponseErrorHandler())
+                .build();
+        RestClientAuthorizationCodeTokenResponseClient client = new RestClientAuthorizationCodeTokenResponseClient();
+        client.setRestClient(restClient);
         return client;
     }
 }

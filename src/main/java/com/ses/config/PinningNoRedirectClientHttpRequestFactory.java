@@ -23,8 +23,10 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Webhook 送信専用: 検証済み IP へ DNS を固定し、DNS リバインディング窓を塞ぐ。
@@ -67,7 +69,7 @@ public class PinningNoRedirectClientHttpRequestFactory implements ClientHttpRequ
         CloseableHttpClient httpClient = buildPinnedClient(expectedHost, safeAddresses);
         HttpComponentsClientHttpRequestFactory delegate = new HttpComponentsClientHttpRequestFactory(httpClient);
         if (connectTimeout >= 0) {
-            delegate.setConnectTimeout(connectTimeout);
+            delegate.setConnectTimeout(Duration.ofMillis(connectTimeout));
         }
         if (readTimeout >= 0) {
             delegate.setConnectionRequestTimeout(readTimeout);
@@ -162,6 +164,12 @@ public class PinningNoRedirectClientHttpRequestFactory implements ClientHttpRequ
         @Override
         public HttpHeaders getHeaders() {
             return delegate.getHeaders();
+        }
+
+        /** Spring Framework 6.2 で {@code HttpRequest} に足された request の属性。委譲先の属性をそのまま使う。 */
+        @Override
+        public Map<String, Object> getAttributes() {
+            return delegate.getAttributes();
         }
 
         @Override

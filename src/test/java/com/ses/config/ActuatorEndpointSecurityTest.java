@@ -3,6 +3,7 @@ package com.ses.config;
 import com.ses.test.DisableDefaultTenantTestContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.actuate.endpoint.web.PathMappedEndpoints;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -10,6 +11,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -33,6 +35,9 @@ class ActuatorEndpointSecurityTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private PathMappedEndpoints pathMappedEndpoints;
 
     @Test
     @DisableDefaultTenantTestContext
@@ -91,6 +96,25 @@ class ActuatorEndpointSecurityTest {
     void configprops_匿名では200にならない() throws Exception {
         mockMvc.perform(get("/actuator/configprops"))
                 .andExpect(status().is(org.hamcrest.Matchers.not(200)));
+    }
+
+    /**
+     * web で公開する actuator は health と prometheus の2つだけ（Spring Boot 3.4 の enabled→access の改名と 3.5 の版上げの後も
+     * 増えも減りもしない）。application-prod.yml と application-test.yml は management を上書きしないため、prod の公開範囲と同じ。
+     */
+    @Test
+    void web公開のactuatorはhealthとprometheusだけ() {
+        // path の割当て（management.endpoints.web.path-mapping）は使わないため、root path は endpoint の ID と同じ
+        assertThat(pathMappedEndpoints.getAllRootPaths()).containsExactlyInAnyOrder("health", "prometheus");
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void heapdumpとmappingsは管理者でも公開されない() throws Exception {
+        mockMvc.perform(get("/actuator/heapdump"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/actuator/mappings"))
+                .andExpect(status().isNotFound());
     }
 
     @Test

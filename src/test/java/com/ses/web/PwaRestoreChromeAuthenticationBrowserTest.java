@@ -176,11 +176,7 @@ class PwaRestoreChromeAuthenticationBrowserTest {
                     + JSON.writeValueAsString(requestId) + "&&x.status==='PENDING')})()").asBoolean()).isTrue();
         } finally {
             if (browser != null && !browser.closeGracefully(Duration.ofSeconds(10))) browser.close();
-            try (var paths = Files.walk(profile)) {
-                paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
-                    try { Files.deleteIfExists(path); } catch (Exception ignored) { }
-                });
-            }
+            ChromeProfiles.deleteQuietly(profile);
         }
     }
 
