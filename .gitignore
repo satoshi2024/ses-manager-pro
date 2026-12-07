@@ -46,3 +46,5 @@ ops/backup/tests/.integration-work/
 # 公開されている RDS の認証局の証明書（秘密鍵は無い）
 !infra/rds-ca/global-bundle.pem
 *.key
+# 手元の agent の skill（別の git repo）。repo に gitlink として入れない（release.yml の checkout が止まる。ReleaseWorkflowTest）
+.agents/skills/andrej-karpathy-skills/

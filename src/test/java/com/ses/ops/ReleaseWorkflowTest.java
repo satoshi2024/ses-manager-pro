@@ -18,6 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -30,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 起動の仕方・権限（書込みなし）・第三者の action の SHA の固定・secret の渡し方（信頼できる context の条件と Environment release）・
  * 署名の前の作り直しの照合・手順の順・外へ公開しないこと・納品する image そのものの検査を確かめる。あわせて、
  * release の job が success を求める CI の check の一覧（{@code scripts/release/required-checks.txt}）が {@code ci.yml} の job と過不足なく
- * 一致すること、公開鍵の置き場所に秘密鍵や余計な file が無いこと、DB の表の版を 1 か所から読めることを確かめる。
+ * 一致すること、公開鍵の置き場所に秘密鍵や余計な file が無いこと、DB の表の版を 1 か所から読めること、repo に gitlink が無いことを確かめる。
  * 道具そのものの動きは {@link DeliveryToolScriptTest} が確かめる。
  */
 class ReleaseWorkflowTest {
@@ -388,6 +389,20 @@ class ReleaseWorkflowTest {
                 }
             }
         }
+    }
+
+    @Test
+    void repoにgitlinkを置かずreleaseのcheckoutを止めない() throws Exception {
+        // release.yml の checkout は persist-credentials: false なので、checkout の step の中で submodule を走査して認証を外す。
+        // .gitmodules に URL の無い gitlink（mode 160000）があると、そこで git が exit 128 になり、納品物を作る前に止まる
+        // （2026-12-07 の手動の試し。.agents/skills/ の下の別の repo が gitlink として入っていた）。ci.yml の checkout は同じ走査を
+        // job の後片付けでするので、失敗が警告になるだけで CI は気付かない。release の checkout の設定は変えず、gitlink を置かない。
+        Process git = new ProcessBuilder("git", "ls-files", "--stage").redirectErrorStream(true).start();
+        String out = new String(git.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(git.waitFor(30, TimeUnit.SECONDS)).as("git ls-files が終わる").isTrue();
+        assertThat(git.exitValue()).as(out).isZero();
+        assertThat(out.lines().filter(line -> line.startsWith("160000 ")).toList()).as("gitlink（submodule）を repo に置かない").isEmpty();
+        assertThat(load(RELEASE).toString()).contains("persist-credentials=false");
     }
 
     private static List<Map<String, Object>> steps() throws IOException {
