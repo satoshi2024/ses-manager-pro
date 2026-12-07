@@ -23,8 +23,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -64,16 +64,16 @@ class ReportDeliveryTransactionIntegrationTest {
     private ReportRunMapper runMapper;
     @Autowired
     private JdbcTemplate jdbcTemplate;
-    @SpyBean
+    @MockitoSpyBean
     private ReportDeliveryMapper deliveryMapper;
 
-    @MockBean
+    @MockitoBean
     private NotificationService notificationService;
-    @MockBean
+    @MockitoBean
     private ReportRecipientPreviewService recipientPreviewService;
-    @MockBean
+    @MockitoBean
     private ReportDeliveryDocumentRegistrar documentRegistrar;
-    @MockBean
+    @MockitoBean
     private DocumentService documentService;
 
     private Long runId;

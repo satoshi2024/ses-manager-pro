@@ -9,7 +9,7 @@ import com.ses.service.security.OrganizationScopeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.mock.web.MockMultipartFile;
@@ -37,15 +37,15 @@ class ManagementAccountingApiControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private ManagementBudgetService budgetService;
-    @MockBean
+    @MockitoBean
     private ManagementAccountingService managementAccountingService;
-    @MockBean
+    @MockitoBean
     private ManagementBudgetMapper budgetMapper;
-    @MockBean
+    @MockitoBean
     private MonthlyAccountingDimensionMapper dimensionMapper;
-    @MockBean
+    @MockitoBean
     private OrganizationScopeService organizationScopeService;
 
     /**

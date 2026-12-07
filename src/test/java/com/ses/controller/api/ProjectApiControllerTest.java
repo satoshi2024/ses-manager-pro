@@ -12,7 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -48,17 +48,17 @@ class ProjectApiControllerTest {
     private MockMvc mockMvc;
     @Autowired
     private ObjectMapper objectMapper;
-    @MockBean
+    @MockitoBean
     private ProjectService projectService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.mapper.ProjectMapper projectMapper;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.DataScopeService dataScopeService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.TenantOwnershipResolver tenantOwnershipResolver;
 
     @BeforeEach

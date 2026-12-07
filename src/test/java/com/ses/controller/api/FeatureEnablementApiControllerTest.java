@@ -49,6 +49,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @Transactional
 class FeatureEnablementApiControllerTest {
 

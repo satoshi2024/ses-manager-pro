@@ -46,7 +46,7 @@ class MobileResponsiveLayoutTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @org.springframework.boot.test.mock.mockito.MockBean
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.ses.service.RoleMenuService roleMenuService;
 
     @org.junit.jupiter.api.BeforeEach

@@ -15,7 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -62,7 +62,7 @@ class TrainingPlanLifecycleIntegrationTest {
     @Autowired private EngineerAccountingHistoryMapper accountingHistory;
 
     // 外部freeeとの照合はこの非PII業務フローの対象外。計画・承認・費用・締め本体は実Beanを使う。
-    @MockBean private AccountingReconciliationService reconciliation;
+    @MockitoBean private AccountingReconciliationService reconciliation;
 
     @AfterEach
     void clearContext() {

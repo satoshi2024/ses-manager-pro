@@ -24,8 +24,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -181,43 +181,43 @@ class SecondFactorLoginProductionIntegrationTest {
         }
     }
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
-    @MockBean
+    @MockitoBean
     private ProductionSecurityConfigurationValidator productionSecurityConfigurationValidator;
-    @MockBean
+    @MockitoBean
     private ProductionSchemaVersionGuard productionSchemaVersionGuard;
-    @MockBean
+    @MockitoBean
     private BackupQuiesceProductionValidator backupQuiesceProductionValidator;
     /** 要求を「永続 session の検査の後・第二要素の判定の前」で止めるための spy。 */
-    @SpyBean
+    @MockitoSpyBean
     private AuthorizationService authorizationService;
     /** login・検証の完了の途中で止めるための spy。 */
-    @SpyBean
+    @MockitoSpyBean
     private PersistentSessionService persistentSessionService;
 
     /** 「必須か」の判定だけを替える試験のための spy。 */
-    @SpyBean
+    @MockitoSpyBean
     private MfaRequirementPolicy requirementPolicy;
 
     /** code の照合の直前で止める（先払いの上限を確かめる）ための spy。 */
-    @SpyBean
+    @MockitoSpyBean
     private MfaService mfaService;
 
     /** 行が済んだ（commit した）後・印を消す前で止めるための spy。 */
-    @SpyBean
+    @MockitoSpyBean
     private com.ses.service.security.AccountLockService accountLockService;
 
     /** 必須の監査を書けない時の試験のための spy。 */
-    @SpyBean
+    @MockitoSpyBean
     private AuditLogService auditLogService;
 
     /** 通知を書けない時の試験のための spy。 */
-    @SpyBean
+    @MockitoSpyBean
     private com.ses.service.notification.NotificationOutboxService notificationOutboxService;
 
     /** 優遇の記録を書けない時の試験のための spy。 */
-    @SpyBean
+    @MockitoSpyBean
     private com.ses.service.security.LoginThrottle loginThrottle;
 
     @Autowired

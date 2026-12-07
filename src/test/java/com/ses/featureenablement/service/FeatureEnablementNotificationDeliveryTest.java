@@ -12,7 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
@@ -37,6 +37,7 @@ import static org.mockito.Mockito.verify;
 @SpringBootTest(properties = "app.feature-enablement.source=database")
 @ActiveProfiles("test")
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class FeatureEnablementNotificationDeliveryTest {
 
@@ -49,7 +50,7 @@ class FeatureEnablementNotificationDeliveryTest {
                 + ";DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE;MODE=MySQL");
     }
 
-    @SpyBean
+    @MockitoSpyBean
     private NotificationOutboxService outbox;
     @Autowired
     private FeatureEnablementService service;

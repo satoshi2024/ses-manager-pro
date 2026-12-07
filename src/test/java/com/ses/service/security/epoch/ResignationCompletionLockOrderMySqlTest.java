@@ -55,7 +55,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -172,8 +172,8 @@ class ResignationCompletionLockOrderMySqlTest {
     @Autowired private PortalOrganizationMapper portalOrganizationMapper;
     @Autowired private PortalUserMapper portalUserMapper;
 
-    @MockBean private LegalEntityContextService legalEntityContextService;
-    @MockBean private ExternalAccountProviderClient providerClient;
+    @MockitoBean private LegalEntityContextService legalEntityContextService;
+    @MockitoBean private ExternalAccountProviderClient providerClient;
 
     private SysUser operator;
 

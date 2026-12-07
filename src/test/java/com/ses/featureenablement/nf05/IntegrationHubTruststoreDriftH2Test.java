@@ -59,6 +59,7 @@ import static org.mockito.Mockito.when;
 @SpringBootTest(properties = "app.feature-enablement.source=database")
 @ActiveProfiles("test")
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @Transactional
 class IntegrationHubTruststoreDriftH2Test {
 

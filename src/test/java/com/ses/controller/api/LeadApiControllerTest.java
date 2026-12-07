@@ -7,7 +7,7 @@ import com.ses.service.security.CrmScopeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -24,9 +24,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(LeadApiController.class)
 class LeadApiControllerTest {
     @Autowired private MockMvc mockMvc;
-    @MockBean private LeadService leadService;
-    @MockBean private SysUserMapper sysUserMapper;
-    @MockBean private CrmScopeService crmScopeService;
+    @MockitoBean private LeadService leadService;
+    @MockitoBean private SysUserMapper sysUserMapper;
+    @MockitoBean private CrmScopeService crmScopeService;
 
     @Test
     @WithMockUser(roles = "営業")

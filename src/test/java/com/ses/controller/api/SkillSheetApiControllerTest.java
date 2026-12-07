@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.http.MediaType;
@@ -36,13 +36,13 @@ class SkillSheetApiControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private SkillSheetGenerator skillSheetGenerator;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.DataScopeService dataScopeService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
     @org.junit.jupiter.api.BeforeEach

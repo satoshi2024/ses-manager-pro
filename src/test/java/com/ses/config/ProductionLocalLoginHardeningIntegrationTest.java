@@ -9,8 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpHeaders;
@@ -102,14 +102,14 @@ class ProductionLocalLoginHardeningIntegrationTest {
     private static final String ALB_NODE = "10.0.0.5";
     private static final String METRICS = "/actuator/prometheus";
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
     // DB に依存する prod の起動時検査は単体・fixture の試験が確かめる（ProductionSecurityConfigurationTest と同じ）
-    @MockBean
+    @MockitoBean
     private ProductionSecurityConfigurationValidator productionSecurityConfigurationValidator;
-    @MockBean
+    @MockitoBean
     private ProductionSchemaVersionGuard productionSchemaVersionGuard;
-    @MockBean
+    @MockitoBean
     private BackupQuiesceProductionValidator backupQuiesceProductionValidator;
 
     @Autowired
@@ -125,10 +125,10 @@ class ProductionLocalLoginHardeningIntegrationTest {
     @Autowired
     private ProductionBootstrapMode productionBootstrapMode;
     /** 照合の回数（時間）を数えるための spy（実物は BCrypt）。 */
-    @SpyBean
+    @MockitoSpyBean
     private PasswordEncoder passwordEncoder;
     /** 照合に使う hash を読んだ直後に、別の所でパスワードが変わる競合を作るための spy。 */
-    @SpyBean
+    @MockitoSpyBean
     private CustomUserDetailsService customUserDetailsService;
     @Autowired
     private com.ses.service.SysUserService sysUserService;

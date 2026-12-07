@@ -44,8 +44,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -92,7 +92,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * U12（NF01細粒度epoch計画 §6.2、W3-21a）: 二者確認APIのroute・menu・子スイッチ・未知property・Idempotency-Key・CSRF。
  *
- * <p>coordinatorは実物（{@link SpyBean}）で、協力部品だけをmockにする。子スイッチOFF・headerとbodyの形式違反はDBへ触れる前に
+ * <p>coordinatorは実物（{@link MockitoSpyBean}）で、協力部品だけをmockにする。子スイッチOFF・headerとbodyの形式違反はDBへ触れる前に
  * 拒否されるため、実物の判定順（スイッチ → Idempotency-Key → body → 主体）をMVC経由で確かめられる。route対応の試験だけは
  * coordinatorの結果を差し替える。</p>
  *
@@ -135,32 +135,32 @@ class LifecycleDualConfirmationApiControllerTest {
     @Autowired
     @org.springframework.beans.factory.annotation.Qualifier("requestMappingHandlerMapping")
     private RequestMappingHandlerMapping handlerMapping;
-    @SpyBean private LifecycleDualConfirmationCoordinator coordinator;
+    @MockitoSpyBean private LifecycleDualConfirmationCoordinator coordinator;
 
     // coordinatorの協力部品（DBに触れる前に拒否される試験では呼ばれない）
-    @MockBean private SysUserMapper sysUserMapper;
-    @MockBean private ExplicitActorAuthorizationEvaluator evaluator;
-    @MockBean private LifecycleDualConfirmationDependencyReader dependencyReader;
-    @MockBean private DocumentEvidenceStorageVerifier storageVerifier;
-    @MockBean private LifecycleDualConfirmationAttemptService attemptService;
-    @MockBean private LifecycleDualConfirmationDenyRecorder denyRecorder;
-    @MockBean private AuthorizationEpochMapper epochMapper;
-    @MockBean private LifecycleDualProjectionMapper projectionMapper;
-    @MockBean private LifecycleDualSubmissionDocumentMapper submissionDocumentMapper;
-    @MockBean private LifecycleDualConfirmationMapper confirmationMapper;
-    @MockBean private DocumentLinkMapper documentLinkMapper;
-    @MockBean private DocumentVersionMapper documentVersionMapper;
-    @MockBean private DocumentMapper documentMapper;
+    @MockitoBean private SysUserMapper sysUserMapper;
+    @MockitoBean private ExplicitActorAuthorizationEvaluator evaluator;
+    @MockitoBean private LifecycleDualConfirmationDependencyReader dependencyReader;
+    @MockitoBean private DocumentEvidenceStorageVerifier storageVerifier;
+    @MockitoBean private LifecycleDualConfirmationAttemptService attemptService;
+    @MockitoBean private LifecycleDualConfirmationDenyRecorder denyRecorder;
+    @MockitoBean private AuthorizationEpochMapper epochMapper;
+    @MockitoBean private LifecycleDualProjectionMapper projectionMapper;
+    @MockitoBean private LifecycleDualSubmissionDocumentMapper submissionDocumentMapper;
+    @MockitoBean private LifecycleDualConfirmationMapper confirmationMapper;
+    @MockitoBean private DocumentLinkMapper documentLinkMapper;
+    @MockitoBean private DocumentVersionMapper documentVersionMapper;
+    @MockitoBean private DocumentMapper documentMapper;
     // 文書の適格性・可視性は実物（DocumentEvidenceEligibility）で判定し、文書のmapperだけを差し替える（RB-NF01 review RB-P3-2）
-    @MockBean private com.ses.mapper.DocumentDisposalRequestMapper disposalRequestMapper;
+    @MockitoBean private com.ses.mapper.DocumentDisposalRequestMapper disposalRequestMapper;
 
     // web sliceのfilter・adviceが参照する部品（既存のWebMvcTestと同じ）
-    @MockBean private com.ses.service.security.DataScopeService dataScopeService;
-    @MockBean private com.ses.service.security.OrganizationScopeService organizationScopeService;
-    @MockBean private com.ses.service.security.AuthorizationService authorizationService;
-    @MockBean private com.ses.service.security.MfaService mfaService;
-    @MockBean private com.ses.service.security.PersistentSessionService persistentSessionService;
-    @MockBean private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
+    @MockitoBean private com.ses.service.security.DataScopeService dataScopeService;
+    @MockitoBean private com.ses.service.security.OrganizationScopeService organizationScopeService;
+    @MockitoBean private com.ses.service.security.AuthorizationService authorizationService;
+    @MockitoBean private com.ses.service.security.MfaService mfaService;
+    @MockitoBean private com.ses.service.security.PersistentSessionService persistentSessionService;
+    @MockitoBean private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
 
     @BeforeEach
     void setUp() {

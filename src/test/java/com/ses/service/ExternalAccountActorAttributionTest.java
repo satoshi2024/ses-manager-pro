@@ -21,7 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -78,7 +78,7 @@ class ExternalAccountActorAttributionTest extends BaseIntegrationTest {
     @Autowired
     private AssetEventMapper assetEventMapper;
 
-    @SpyBean
+    @MockitoSpyBean
     private AuditLogMapper auditLogMapper;
 
     @Autowired

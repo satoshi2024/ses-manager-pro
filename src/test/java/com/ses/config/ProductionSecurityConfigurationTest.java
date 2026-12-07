@@ -10,7 +10,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.hamcrest.Matchers.containsString;
@@ -72,21 +72,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_CLASS)
 class ProductionSecurityConfigurationTest {
 
-    @MockBean
+    @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
 
     // Cookie/HSTS context試験ではDB依存validatorを単体・fixture試験へ分離する。
-    @MockBean
+    @MockitoBean
     private ProductionSecurityConfigurationValidator productionSecurityConfigurationValidator;
 
     // H2（Flyway無し・flyway_schema_history無し）で起動するため、起動時schema guardは
     // ProductionSchemaVersionGuardTest / FlywayProdFreshInstallMySqlTest へ分離する。
-    @MockBean
+    @MockitoBean
     private ProductionSchemaVersionGuard productionSchemaVersionGuard;
 
     // backup の書込み静止の prod の起動時検査（停止口の ticket。BackupQuiesceProductionValidatorTest が単体で検証する）。
     // この context は application-test.yml の enabled=false を ticket 無しで使うため置き換える（design.md §12.2）
-    @MockBean
+    @MockitoBean
     private com.ses.backup.quiesce.BackupQuiesceProductionValidator backupQuiesceProductionValidator;
 
     @Autowired

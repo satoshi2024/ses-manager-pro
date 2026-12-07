@@ -110,7 +110,7 @@ class GlobalActorWriterFenceTest {
     private static final Pattern IMPL_WRITE_CALL = Pattern.compile(
             "(?<![\\w.])((?:this|super|baseMapper|getBaseMapper\\(\\))\\s*\\.\\s*)?(save|saveBatch|saveOrUpdate"
                     + "|saveOrUpdateBatch|update|updateById|updateBatchById|remove|removeById|removeByIds|removeByMap"
-                    + "|removeBatchByIds|lambdaUpdate|insert|insertOrUpdate|delete|deleteById|deleteBatchIds|deleteByMap)\\s*\\(");
+                    + "|removeBatchByIds|lambdaUpdate|insert|insertOrUpdate|delete|deleteById|deleteBatchIds|deleteByIds|deleteByMap)\\s*\\(");
     private static final String MAPPER_PACKAGE = "com/ses/mapper/";
 
     private static final Pattern MAPPER_WRITE_CALL = Pattern.compile(

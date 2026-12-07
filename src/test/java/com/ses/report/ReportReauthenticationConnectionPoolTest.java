@@ -8,7 +8,7 @@ import com.ses.service.report.ReportDeliveryService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
@@ -61,7 +61,7 @@ class ReportReauthenticationConnectionPoolTest {
     private JdbcTemplate jdbc;
     @Autowired
     private ReportDeliveryService deliveryService;
-    @MockBean
+    @MockitoBean
     private PasswordEncoder passwordEncoder;
 
     private final CyclicBarrier comparing = new CyclicBarrier(ATTEMPTS);

@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(properties = "app.feature-enablement.source=database")
 @ActiveProfiles("test")
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @Transactional
 @Sql(scripts = "/sql/permission-group-seed-h2.sql")
 class SysUserServiceImplTest {

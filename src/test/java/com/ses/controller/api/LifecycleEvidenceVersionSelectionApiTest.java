@@ -85,7 +85,7 @@ class LifecycleEvidenceVersionSelectionApiTest {
     @Autowired private LifecycleTemplateMapper templateMapper;
     /** test profileの値を写す元（読むだけで変えない。W3-21b review P3-4）。 */
     @Autowired private com.ses.config.feature.FeatureSwitchProperties featureSwitchProperties;
-    @org.springframework.boot.test.mock.mockito.MockBean
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.ses.config.feature.FeatureSwitches featureSwitches;
     /** 実物の FeatureSwitches と同じ実行時条件（context の bean。無ければ null）。 */
     @Autowired(required = false)

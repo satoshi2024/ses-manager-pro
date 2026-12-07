@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
@@ -36,19 +36,19 @@ class InvoiceApiControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private InvoiceService invoiceService;
 
-    @MockBean
+    @MockitoBean
     private BpPaymentService bpPaymentService;
 
-    @MockBean
+    @MockitoBean
     private InvoicePdfService invoicePdfService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.DataScopeService dataScopeService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
     @BeforeEach
@@ -59,19 +59,19 @@ class InvoiceApiControllerTest {
         when(invoiceService.getById(anyLong())).thenReturn(invoice);
     }
 
-    @MockBean
+    @MockitoBean
     private BpPaymentMapper bpPaymentMapper;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.export.ExcelExportService excelExportService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.EmailTemplateService emailTemplateService;
 
-    @MockBean
+    @MockitoBean
     private CustomerContactService customerContactService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
 
     @Test

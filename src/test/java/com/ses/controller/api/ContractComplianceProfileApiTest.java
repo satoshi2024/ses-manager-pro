@@ -48,7 +48,7 @@ class ContractComplianceProfileApiTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @org.springframework.boot.test.mock.mockito.MockBean
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
     @org.junit.jupiter.api.BeforeEach

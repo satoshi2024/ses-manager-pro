@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * M8・M9の試験用 {@link LifecycleLockExecutor}。lock取得の前後に試験のhookを差し込む（本class自身は試験ではない）。
  *
- * <p>{@code @SpyBean} で {@code Propagation.MANDATORY} のbeanを差し替えると、{@code doAnswer(..).when(field)} の
+ * <p>{@code @MockitoSpyBean} で {@code Propagation.MANDATORY} のbeanを差し替えると、{@code doAnswer(..).when(field)} の
  * 呼出しがSpringのAOP proxyを通り、transactionの無いsetUpで {@code IllegalTransactionStateException} になる
  * （W3-21a Runner 4f3583d4）。そのためMockitoを使わず、本classを {@link Configuration} で {@code @Primary} として
  * 登録し、試行の中では元の {@link LifecycleLockExecutor#acquire} をそのまま実行する。transactionの宣言は

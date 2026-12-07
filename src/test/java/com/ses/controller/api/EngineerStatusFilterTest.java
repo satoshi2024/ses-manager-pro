@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -36,11 +36,11 @@ class EngineerStatusFilterTest extends BaseIntegrationTest {
     private MockMvc mockMvc;
     @Autowired
     private JdbcTemplate jdbcTemplate;
-    @MockBean
+    @MockitoBean
     private com.ses.service.EngineerSalesService engineerSalesService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.RetentionRiskService retentionRiskService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.EngineerAccountLinkService engineerAccountLinkService;
 
     @BeforeEach

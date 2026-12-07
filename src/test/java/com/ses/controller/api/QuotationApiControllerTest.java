@@ -6,7 +6,7 @@ import com.ses.service.QuotationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -22,19 +22,19 @@ class QuotationApiControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private QuotationService quotationService;
 
-    @MockBean
+    @MockitoBean
     private QuotationPdfService quotationPdfService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.DataScopeService dataScopeService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.CustomerService customerService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
 
     @Test

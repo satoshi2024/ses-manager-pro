@@ -22,8 +22,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -76,9 +76,9 @@ class AdministratorContinuityGuardH2Test {
     private static final long PRIVACY_ADMIN_GROUP = 6L;
     private static final long BASE = 9_726_000L;
 
-    @SpyBean
+    @MockitoSpyBean
     private AdministratorContinuityGuard guard;
-    @MockBean
+    @MockitoBean
     private AuditLogService auditLogService;
     @Autowired
     private SysUserService sysUserService;

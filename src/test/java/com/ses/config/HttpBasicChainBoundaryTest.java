@@ -9,8 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -101,11 +101,11 @@ class HttpBasicChainBoundaryTest {
     private FilterChainProxy filterChainProxy;
 
     /** 管理者が対象roleのaction権限を剥奪した状態（全actionをdeny）を再現する。 */
-    @MockBean
+    @MockitoBean
     private AuthorizationService authorizationService;
 
     /** DB利用者の認証がmetrics経路で一切呼ばれないこと（利用者の読込み＝パスワード照合の前段）を見る。 */
-    @SpyBean
+    @MockitoSpyBean
     private CustomUserDetailsService customUserDetailsService;
 
     @BeforeEach

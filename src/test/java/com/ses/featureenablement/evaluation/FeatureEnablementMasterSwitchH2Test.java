@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 @SpringBootTest(properties = "app.feature-enablement.source=database")
 @ActiveProfiles("test")
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @Transactional
 class FeatureEnablementMasterSwitchH2Test {
 

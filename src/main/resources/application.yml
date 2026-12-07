@@ -159,10 +159,8 @@ spring:
       # 接続が返却されずに滞留している箇所を検知する(0=無効)。既定60秒。
       leak-detection-threshold: ${DB_LEAK_DETECTION_MS:60000}
 
-  # H2 Console (Disabled since we use MySQL now)
-  h2:
-    console:
-      enabled: false
+  # H2 Console: Spring Boot 4 で spring-boot-h2console の module に分かれた。この app はその module を入れないので
+  # console は登録されず、spring.h2.console.* も効かない（Boot 3.5 までの spring.h2.console.enabled: false と同じ状態）。
 
   # ===== Flyway（DBマイグレーション。旧「001〜009を手動実行」手順を自動化） =====
   # 既存の手動構築済みDBに対して初めて導入する場合は baseline-on-migrate により

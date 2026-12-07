@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
@@ -47,17 +47,17 @@ class ComplianceGateSecurityChainTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private ComplianceGateAdminService complianceGateAdminService;
-    @MockBean
+    @MockitoBean
     private ComplianceApprovalService complianceApprovalService;
-    @MockBean
+    @MockitoBean
     private ComplianceExternalReviewVerificationService verificationService;
-    @MockBean
+    @MockitoBean
     private ComplianceExternalReviewAdoptionService adoptionService;
-    @MockBean
+    @MockitoBean
     private ComplianceMappingService complianceMappingService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.compliance.ComplianceCapabilityService capabilityService;
 
     @Test

@@ -9,7 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
@@ -50,25 +50,25 @@ class ContractApiControllerTest {
     private MockMvc mockMvc;
     @Autowired
     private ObjectMapper objectMapper;
-    @MockBean
+    @MockitoBean
     private ContractService contractService;
-    @MockBean
+    @MockitoBean
     private ContractRenewalService contractRenewalService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.RenewalCalendarService renewalCalendarService;
-    @MockBean
+    @MockitoBean
     private ContractMapper contractMapper;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.DataScopeService dataScopeService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.AuthorizationService authorizationService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.MfaService mfaService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.PersistentSessionService persistentSessionService;
-    @MockBean
+    @MockitoBean
     private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
 
     @BeforeEach

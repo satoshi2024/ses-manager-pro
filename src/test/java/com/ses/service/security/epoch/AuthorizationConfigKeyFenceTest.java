@@ -44,7 +44,7 @@ class AuthorizationConfigKeyFenceTest {
     private static final Pattern MAPPER_READ = Pattern.compile(
             "\\b(\\w+)\\s*\\.\\s*(?:selectById|selectByIdForUpdate)\\s*\\(\\s*([^,)]+)\\)");
     private static final Pattern MAPPER_WRITE = Pattern.compile(
-            "\\b(\\w+)\\s*\\.\\s*(?:insert|insertOrUpdate|update|updateById|delete|deleteById|deleteBatchIds|deleteByMap)\\s*\\(");
+            "\\b(\\w+)\\s*\\.\\s*(?:insert|insertOrUpdate|update|updateById|delete|deleteById|deleteBatchIds|deleteByIds|deleteByMap)\\s*\\(");
     /** 直接書込みクラスでキーを渡す箇所（行の作成・キーの設定・キーでの照会）。 */
     private static final Pattern NEW_CONFIG = Pattern.compile("new\\s+(?:[\\w.]+\\.)?SystemConfig\\s*\\(");
     private static final Pattern SET_CONFIG_KEY = Pattern.compile("\\.\\s*setConfigKey\\s*\\(");

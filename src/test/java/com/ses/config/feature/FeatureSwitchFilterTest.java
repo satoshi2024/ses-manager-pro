@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.boot.security.autoconfigure.SecurityProperties;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties;
 import org.springframework.core.annotation.AnnotationUtils;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.ResponseEntity;
@@ -396,7 +396,7 @@ class FeatureSwitchFilterTest {
         assertThat(AnnotationUtils.findAnnotation(FeatureSwitchFilter.class, Component.class)).isNotNull();
         assertThat(order).isNotNull();
         assertThat(order.value()).isEqualTo(FeatureSwitchFilter.ORDER);
-        assertThat(FeatureSwitchFilter.ORDER).isLessThan(SecurityProperties.DEFAULT_FILTER_ORDER);
+        assertThat(FeatureSwitchFilter.ORDER).isLessThan(SecurityFilterProperties.DEFAULT_FILTER_ORDER);
         // CorrelationIdFilter（HIGHEST_PRECEDENCE）・PwaNoStoreFilter（+20）より後ろ。
         assertThat(FeatureSwitchFilter.ORDER).isGreaterThan(org.springframework.core.Ordered.HIGHEST_PRECEDENCE + 20);
     }

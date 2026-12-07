@@ -221,7 +221,7 @@
 - `OIDC_ACCEPTED_MFA_AMR` と `OIDC_ACCEPTED_MFA_ACR` の両方を空（空白・カンマだけを含む）にする（bootstrap の起動を含む。任意の設定で、`OIDC_ACCEPTED_MFA_AMR` を設定しなければ既定値があるため該当しない。`ProductionSecurityConfigurationValidator`。上の「IdP が返す多要素の保証の値」）。
 - `OIDC_ACCEPTED_MFA_AMR` に `pwd`・`pin`・`kba`・`user`・`rba`・`geo`・`wia`、`OIDC_ACCEPTED_MFA_ACR` に `0` を入れる（多要素を意味しない値。大文字小文字と前後の空白を問わない。bootstrap の起動を含む。同 `rejectNonMultiFactor`）。
 - 総スイッチの実効値（`app.feature-enablement.allowed`）または束縛済みの値を、system property・command line・追加の設定 file 等で、環境変数 `FEATURE_ENABLEMENT_ALLOWED` の値（無ければ `true`）と違う値にする（42。`FeatureEnablementProductionValidator`）。
-- `server.forward-headers-strategy` を `framework` 以外にする（`ForwardedHeaderProductionValidator.java:77`）。
+- `server.request.header.forwarded.strategy`（Spring Boot 4.2 で `server.forward-headers-strategy` から改名。旧名だけを置いた場合は旧名を読む）を `framework` 以外にする（`ForwardedHeaderProductionValidator`）。
 - `ai.outbound-probe.enabled=true`（`AiOutboundProbeProdGuardConfig.java:18-22`）。
 - `AI_EXTERNAL_SEND_ENABLED=true`（B2c-2 の完了まで常に拒否。冒頭の NF08 B2c-1 の項）。
 - `freee.*-base-url` を公式host以外にする（`FreeeIntegrationServiceImpl.java:192-195`）。

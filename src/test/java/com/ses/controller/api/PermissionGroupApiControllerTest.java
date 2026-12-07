@@ -7,7 +7,7 @@ import com.ses.service.security.PersistentSessionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,10 +25,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class PermissionGroupApiControllerTest {
 
     @Autowired private MockMvc mockMvc;
-    @MockBean private PermissionGroupManagementService permissionGroupManagementService;
-    @MockBean private AuthorizationService authorizationService;
-    @MockBean private MfaService mfaService;
-    @MockBean private PersistentSessionService persistentSessionService;
+    @MockitoBean private PermissionGroupManagementService permissionGroupManagementService;
+    @MockitoBean private AuthorizationService authorizationService;
+    @MockitoBean private MfaService mfaService;
+    @MockitoBean private PersistentSessionService persistentSessionService;
 
     @BeforeEach
     void setUp() {

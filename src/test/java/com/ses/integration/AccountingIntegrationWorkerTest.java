@@ -14,7 +14,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.AopTestUtils;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,13 +38,13 @@ class AccountingIntegrationWorkerTest {
     @Autowired
     private IntegrationConnectionService connectionService;
 
-    @MockBean
+    @MockitoBean
     private SalesInvoiceIntegrationService salesService;
 
-    @MockBean
+    @MockitoBean
     private PurchaseExpensePaymentIntegrationService purchaseService;
 
-    @MockBean
+    @MockitoBean
     private AccountingProviderFactory providerFactory;
 
     private Long connId;

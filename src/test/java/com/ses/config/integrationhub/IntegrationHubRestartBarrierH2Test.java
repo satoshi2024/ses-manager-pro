@@ -13,7 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.transaction.TestTransaction;
@@ -37,7 +37,7 @@ class IntegrationHubRestartBarrierH2Test {
     @Autowired ApiDeliveryMapper deliveries;
     @Autowired SystemConfigMapper configs;
     @Autowired PlatformTransactionManager manager;
-    @SpyBean AuditLogService audit;
+    @MockitoSpyBean AuditLogService audit;
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-15T00:00:00Z"), ZoneOffset.UTC);
     private TransactionTemplate tx;
     private String client;

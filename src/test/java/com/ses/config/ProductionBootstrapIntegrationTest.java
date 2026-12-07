@@ -13,7 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -98,13 +98,13 @@ class ProductionBootstrapIntegrationTest {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @MockBean
+    @MockitoBean
     private PersistentSessionService persistentSessionService;
-    @MockBean
+    @MockitoBean
     private MfaService mfaService;
-    @MockBean
+    @MockitoBean
     private MfaAttemptService mfaAttemptService;
-    @MockBean
+    @MockitoBean
     private AuditLogService auditLogService;
 
     @BeforeEach

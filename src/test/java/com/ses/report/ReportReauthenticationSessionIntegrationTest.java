@@ -17,8 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
@@ -55,11 +55,11 @@ class ReportReauthenticationSessionIntegrationTest {
     @Autowired private MockMvc mockMvc;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ReportReauthenticationGrant grants;
-    @MockBean private ReportRecipientPreviewService recipientPreviewService;
-    @MockBean private ReportSnapshotService snapshotService;
-    @MockBean private DocumentService documentService;
-    @MockBean private PasswordEncoder passwordEncoder;
-    @SpyBean private ReportDeliveryMapper deliveryMapper;
+    @MockitoBean private ReportRecipientPreviewService recipientPreviewService;
+    @MockitoBean private ReportSnapshotService snapshotService;
+    @MockitoBean private DocumentService documentService;
+    @MockitoBean private PasswordEncoder passwordEncoder;
+    @MockitoSpyBean private ReportDeliveryMapper deliveryMapper;
 
     private Long userId;
     private Long runId;

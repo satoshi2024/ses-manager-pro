@@ -61,7 +61,7 @@ class ComplianceDocumentApiTest {
     @Autowired
     private com.ses.service.compliance.ComplianceMappingCanonicalizer canonicalizer;
 
-    @org.springframework.boot.test.mock.mockito.MockBean
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
     @org.junit.jupiter.api.BeforeEach

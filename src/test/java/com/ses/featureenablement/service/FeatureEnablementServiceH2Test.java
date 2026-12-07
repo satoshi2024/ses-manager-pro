@@ -53,6 +53,7 @@ import static org.mockito.Mockito.doThrow;
 @SpringBootTest(properties = "app.feature-enablement.source=database")
 @ActiveProfiles("test")
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @Transactional
 class FeatureEnablementServiceH2Test {
 

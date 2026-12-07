@@ -64,8 +64,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -127,6 +127,7 @@ import static org.mockito.Mockito.when;
 @SpringBootTest(properties = "app.feature-enablement.source=database")
 @ActiveProfiles("test")
 @Import(FeatureEnablementTestConfiguration.class)
+@FeatureEnablementTestConfiguration.AuditLogSpy
 @Tag("mysql")
 @Testcontainers
 class PrivacyContinuityLockOrderMySqlTest {
@@ -156,11 +157,11 @@ class PrivacyContinuityLockOrderMySqlTest {
     private static final AtomicLong SEQUENCE = new AtomicLong(System.nanoTime() % 1_000_000_000L);
     private static final AtomicInteger TEMPLATE_VERSION = new AtomicInteger(900_000);
 
-    @SpyBean
+    @MockitoSpyBean
     private AdministratorContinuityGuard guard;
-    @MockBean
+    @MockitoBean
     private LegalEntityContextService legalEntityContextService;
-    @MockBean
+    @MockitoBean
     private ExternalAccountProviderClient providerClient;
     @Autowired
     private LifecycleCaseService caseService;

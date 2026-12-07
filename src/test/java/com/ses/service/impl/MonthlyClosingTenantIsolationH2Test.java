@@ -13,7 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
@@ -46,7 +46,7 @@ class MonthlyClosingTenantIsolationH2Test {
     @Autowired private JdbcTemplate jdbcTemplate;
 
     /** 外部会計照合は本テストの境界外。締め本体のtenant隔離に集中する。 */
-    @MockBean
+    @MockitoBean
     private AccountingReconciliationService accountingReconciliationService;
 
     private Fixture tenantA;

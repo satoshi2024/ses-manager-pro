@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>BWQ-007（BWQ-RQ-008・design.md §12.2）: 全ての {@code @SpringBootTest} は test profile（{@code application-test.yml} の
  * {@code enabled=false} で INERT。基底 class の {@code @ActiveProfiles} を含む）か、{@code app.backup-quiesce.enabled} の明示を
  * 持つこと。prod の profile では明示が必須で、{@code enabled=false}（停止口。ticket 無し）を明示した context は prod の起動時検査が
- * 止めるため {@code @MockBean BackupQuiesceProductionValidator} を持つこと。
+ * 止めるため {@code @MockitoBean BackupQuiesceProductionValidator} を持つこと。
  *
  * <p>2c review P3-3: 走査は注釈（{@code //}・{@code /* *}{@code /}）を除いた source で行い（注釈の中の明示は数えない）、prod の
  * profile は test profile と同じく基底 class を {@value #MAX_SUPER_DEPTH} 段まで辿る（基底 class の {@code @ActiveProfiles("prod")}
@@ -46,7 +46,7 @@ class BackupQuiesceTestContextInventoryTest {
             "@ActiveProfiles\\s*\\(\\s*(?:value\\s*=\\s*|profiles\\s*=\\s*)?\\{?[^)]*\"test\"");
     private static final Pattern EXPLICIT_QUIESCE = Pattern.compile("app\\.backup-quiesce\\.enabled\\s*=\\s*(true|false)\\b");
     private static final Pattern VALIDATOR_MOCK = Pattern.compile(
-            "@MockBean\\s+(?:private\\s+)?(?:[\\w.]+\\.)?BackupQuiesceProductionValidator\\b");
+            "@MockitoBean\\s+(?:private\\s+)?(?:[\\w.]+\\.)?BackupQuiesceProductionValidator\\b");
     private static final Pattern EXTENDS = Pattern.compile("\\bclass\\s+\\w+(?:<[^>]*>)?\\s+extends\\s+([\\w.]+)");
     private static final Pattern H2_URL = Pattern.compile("spring\\.datasource\\.url\\s*=\\s*jdbc:h2:mem:([A-Za-z0-9_\\-]+)");
     private static final Pattern DIRTIES_CONTEXT = Pattern.compile("@(?:[\\w.]*\\.)?DirtiesContext\\b");
@@ -91,7 +91,7 @@ class BackupQuiesceTestContextInventoryTest {
         assertThat(violations)
                 .as("@SpringBootTest の context が静止応答の thread を動かすかどうかを明示していません（test profile にするか、"
                         + "app.backup-quiesce.enabled を明示し、prod の enabled=false は BackupQuiesceProductionValidator を "
-                        + "@MockBean にする）")
+                        + "@MockitoBean にする）")
                 .isEmpty();
     }
 
@@ -135,7 +135,7 @@ class BackupQuiesceTestContextInventoryTest {
                 @SpringBootTest(properties = "app.backup-quiesce.enabled=false")
                 @ActiveProfiles("prod")
                 class G {
-                    @MockBean
+                    @MockitoBean
                     private com.ses.backup.quiesce.BackupQuiesceProductionValidator validator;
                 }
                 """;
@@ -170,7 +170,7 @@ class BackupQuiesceTestContextInventoryTest {
                 """, "BaseProdWithMock", """
                 @ActiveProfiles("prod")
                 abstract class BaseProdWithMock {
-                    @MockBean
+                    @MockitoBean
                     private BackupQuiesceProductionValidator validator;
                 }
                 """);
@@ -222,9 +222,9 @@ class BackupQuiesceTestContextInventoryTest {
         assertThat(quiesceDeclarationViolation(inheritedProdWithoutDeclaration, bases)).as("継いだ prod にも明示を求める")
                 .isNotNull();
         assertThat(quiesceDeclarationViolation(inheritedProdDisabledWithoutMock, bases))
-                .as("継いだ prod の enabled=false は @MockBean を求める").isNotNull();
+                .as("継いだ prod の enabled=false は @MockitoBean を求める").isNotNull();
         assertThat(quiesceDeclarationViolation(inheritedProdDisabledWithInheritedMock, bases))
-                .as("基底 class の @MockBean も数える").isNull();
+                .as("基底 class の @MockitoBean も数える").isNull();
         assertThat(quiesceDeclarationViolation(inheritedProdEnabled, bases))
                 .as("profile は継がれて合わさる（inheritProfiles）ため test を足しても prod の規則").isNull();
         assertThat(quiesceDeclarationViolation(urlWithSlashes, bases)).as("文字列の中の // は注釈ではない").isNull();
@@ -241,7 +241,7 @@ class BackupQuiesceTestContextInventoryTest {
                 return "prod の profile（基底 class から継いだものを含む）で app.backup-quiesce.enabled の明示が無い";
             }
             if ("false".equals(explicit.group(1)) && !hasValidatorMock(source, bySimpleName, 0)) {
-                return "prod の profile の enabled=false で BackupQuiesceProductionValidator の @MockBean が無い";
+                return "prod の profile の enabled=false で BackupQuiesceProductionValidator の @MockitoBean が無い";
             }
             return null;
         }

@@ -21,7 +21,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -51,16 +51,16 @@ class ContractPaginationTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean private ContractService contractService;
-    @MockBean private ContractRenewalService contractRenewalService;
-    @MockBean private RenewalCalendarService renewalCalendarService;
-    @MockBean private ContractMapper contractMapper;
-    @MockBean private DataScopeService dataScopeService;
-    @MockBean private OrganizationScopeService organizationScopeService;
-    @MockBean private AuthorizationService authorizationService;
-    @MockBean private MfaService mfaService;
-    @MockBean private PersistentSessionService persistentSessionService;
-    @MockBean private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
+    @MockitoBean private ContractService contractService;
+    @MockitoBean private ContractRenewalService contractRenewalService;
+    @MockitoBean private RenewalCalendarService renewalCalendarService;
+    @MockitoBean private ContractMapper contractMapper;
+    @MockitoBean private DataScopeService dataScopeService;
+    @MockitoBean private OrganizationScopeService organizationScopeService;
+    @MockitoBean private AuthorizationService authorizationService;
+    @MockitoBean private MfaService mfaService;
+    @MockitoBean private PersistentSessionService persistentSessionService;
+    @MockitoBean private com.ses.service.approval.ApprovalTargetAdapterRegistry approvalTargetAdapterRegistry;
 
     private long datasetTotal;
 

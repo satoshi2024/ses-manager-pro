@@ -10,7 +10,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import com.ses.entity.Task;
 import com.ses.service.TaskService;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -33,7 +33,7 @@ public class TaskApiControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private TaskService taskService;
 
     @Test

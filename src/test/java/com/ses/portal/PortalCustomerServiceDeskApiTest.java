@@ -36,7 +36,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayInputStream;
@@ -90,10 +90,10 @@ class PortalCustomerServiceDeskApiTest extends PortalTestSupport {
     @Autowired
     private ServiceAttachmentLinkMapper attachmentLinkMapper;
 
-    @MockBean
+    @MockitoBean
     private DocumentService documentService;
 
-    @MockBean
+    @MockitoBean
     private ServiceRequestAttachmentService attachmentService;
 
     @Override

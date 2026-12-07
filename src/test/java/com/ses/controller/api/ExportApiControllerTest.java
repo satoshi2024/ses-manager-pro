@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -54,40 +54,40 @@ class ExportApiControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private EngineerService engineerService;
 
-    @MockBean
+    @MockitoBean
     private ContractMapper contractMapper;
 
-    @MockBean
+    @MockitoBean
     private ProjectMapper projectMapper;
 
-    @MockBean
+    @MockitoBean
     private CustomerMapper customerMapper;
 
-    @MockBean
+    @MockitoBean
     private WorkRecordMapper workRecordMapper;
 
-    @MockBean
+    @MockitoBean
     private ExcelExportService excelExportService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.billing.MonthlyRevenueCalcService monthlyRevenueCalcService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.DataScopeService dataScopeService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.AuthorizationService authorizationService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.MfaService mfaService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.security.PersistentSessionService persistentSessionService;
 
     @BeforeEach
@@ -97,7 +97,7 @@ class ExportApiControllerTest {
         when(persistentSessionService.validateAndTouch(any(), any())).thenReturn(true);
     }
 
-    @MockBean
+    @MockitoBean
     private com.ses.service.RetentionRiskService retentionRiskService;
 
     @Test

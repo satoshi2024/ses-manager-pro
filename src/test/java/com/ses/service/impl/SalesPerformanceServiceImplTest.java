@@ -18,7 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 import org.mockito.ArgumentMatchers;
@@ -42,13 +42,13 @@ import static org.mockito.Mockito.when;
 @EnableDefaultTenantTestContext
 public class SalesPerformanceServiceImplTest {
 
-    @MockBean private SysUserService sysUserService;
-    @MockBean private SystemConfigService systemConfigService;
-    @MockBean private ContractMapper contractMapper;
-    @MockBean private ProposalMapper proposalMapper;
-    @MockBean private WorkRecordMapper workRecordMapper;
-    @MockBean private EngineerSalesMapper engineerSalesMapper;
-    @MockBean private SysUserMapper sysUserMapper;
+    @MockitoBean private SysUserService sysUserService;
+    @MockitoBean private SystemConfigService systemConfigService;
+    @MockitoBean private ContractMapper contractMapper;
+    @MockitoBean private ProposalMapper proposalMapper;
+    @MockitoBean private WorkRecordMapper workRecordMapper;
+    @MockitoBean private EngineerSalesMapper engineerSalesMapper;
+    @MockitoBean private SysUserMapper sysUserMapper;
 
     @Autowired
     private SalesPerformanceServiceImpl service;

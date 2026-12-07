@@ -45,7 +45,7 @@ class PortalAdminApiTest extends PortalTestSupport {
     protected com.ses.service.portal.PortalContactInvalidationService invalidationService;
     @Autowired
     protected com.ses.service.AcceptanceService acceptanceService;
-    @org.springframework.boot.test.mock.mockito.MockBean
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     protected com.ses.service.MailService mailService;
     @Autowired
     protected org.springframework.transaction.support.TransactionTemplate transactionTemplate;

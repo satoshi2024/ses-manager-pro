@@ -30,8 +30,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -125,19 +125,19 @@ class DigitalInvoiceLogRedactionRegressionTest {
     @Autowired
     private AccountingIntegrationWorker accountingIntegrationWorker;
 
-    @SpyBean
+    @MockitoSpyBean
     private DigitalInvoiceService digitalInvoiceService;
 
-    @MockBean
+    @MockitoBean
     private InvoiceDeliveryDispatcher deliveryDispatcher;
 
-    @MockBean
+    @MockitoBean
     private DigitalInvoiceProvider digitalInvoiceProvider;
 
-    @MockBean
+    @MockitoBean
     private DocumentService documentService;
 
-    @MockBean
+    @MockitoBean
     private com.ses.mapper.InvoiceItemMapper invoiceItemMapper;
 
     private ListAppender<ILoggingEvent> appender;

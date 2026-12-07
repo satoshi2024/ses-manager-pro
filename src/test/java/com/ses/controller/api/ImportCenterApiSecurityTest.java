@@ -24,7 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -59,7 +59,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>共有H2を汚さないよう{@code @Transactional}で各testをrollbackする（TestIsolationAuditTest）。
  * MockMvcはtest threadで同期実行されるためfilter/controllerもtest transaction内で動くが、
- * ingestionは{@code @MockBean}で実{@code ImportCsvIngestionService}（外側transaction拒否の守衛）や
+ * ingestionは{@code @MockitoBean}で実{@code ImportCsvIngestionService}（外側transaction拒否の守衛）や
  * {@code ImportCsvUploadCommitService}へは到達しない。guard/CSRFの判定とGlobalExceptionHandlerの
  * status変換はDB transactionに依存しないため、検証内容は変わらない。
  */
@@ -72,10 +72,10 @@ class ImportCenterApiSecurityTest {
     @Autowired private MockMvc mockMvc;
     @Autowired private BodyTrackingFilter bodyTrackingFilter;
     @Autowired private OidcSecurityProperties oidcSecurityProperties;
-    @MockBean private AuthorizationService authorizationService;
-    @MockBean private ImportCsvIngestionService ingestion;
-    @MockBean private AuditLogService auditLogService;
-    @MockBean private com.ses.importcenter.metadata.ImportValidationRunService validationRuns;
+    @MockitoBean private AuthorizationService authorizationService;
+    @MockitoBean private ImportCsvIngestionService ingestion;
+    @MockitoBean private AuditLogService auditLogService;
+    @MockitoBean private com.ses.importcenter.metadata.ImportValidationRunService validationRuns;
     private UserDetails testPrincipal;
 
     @BeforeEach

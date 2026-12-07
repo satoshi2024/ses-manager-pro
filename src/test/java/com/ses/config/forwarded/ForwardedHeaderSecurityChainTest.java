@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.ApplicationContext;
 import org.springframework.mock.web.MockHttpSession;
@@ -59,15 +59,15 @@ class ForwardedHeaderSecurityChainTest {
     @Autowired
     private ApplicationContext applicationContext;
 
-    @MockBean
+    @MockitoBean
     private MenuCacheService menuCacheService;
-    @MockBean
+    @MockitoBean
     private AuthorizationService authorizationService;
-    @MockBean
+    @MockitoBean
     private AuditLogService auditLogService;
-    @MockBean
+    @MockitoBean
     private LaborComplianceService laborComplianceService;
-    @MockBean
+    @MockitoBean
     private ComplianceRuleEngine complianceRuleEngine;
 
     @BeforeEach

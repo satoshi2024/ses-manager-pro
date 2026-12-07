@@ -16,7 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -54,7 +54,7 @@ class FileQuarantineRescanH2Test {
         registry.add("app.upload.base-path", () -> uploads.toString());
     }
 
-    @MockBean
+    @MockitoBean
     private FileScanner scanner;
     @Autowired
     private FileStorageService storage;
