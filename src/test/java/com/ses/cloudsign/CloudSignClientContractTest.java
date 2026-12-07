@@ -11,6 +11,7 @@ import com.ses.service.cloudsign.CloudSignApiClientImpl;
 import com.ses.service.cloudsign.CloudSignApiException;
 import com.ses.service.cloudsign.CloudSignErrorClassifier;
 import com.ses.service.cloudsign.CloudSignTokenProvider;
+import com.ses.test.ProductionHttpMessageConverters;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -53,7 +54,7 @@ class CloudSignClientContractTest {
 
     @BeforeEach
     void setUp() {
-        rest = new RestTemplate();
+        rest = ProductionHttpMessageConverters.restTemplate();
         server = MockRestServiceServer.bindTo(rest).build();
         properties = new CloudSignProperties();
         properties.setEnabled(true);

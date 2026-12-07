@@ -1,5 +1,6 @@
 package com.ses.controller;
 
+import com.ses.test.ProductionHttpMessageConverters;
 import jakarta.servlet.RequestDispatcher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,7 @@ class CustomErrorControllerTest {
         viewResolver.setPrefix("/WEB-INF/views/");
         viewResolver.setSuffix(".html");
         mockMvc = MockMvcBuilders.standaloneSetup(new CustomErrorController())
+                .setMessageConverters(ProductionHttpMessageConverters.server())
                 .setViewResolvers(viewResolver)
                 .build();
     }
@@ -80,6 +82,7 @@ class CustomErrorControllerTest {
         viewResolver.setSuffix(".html");
         MockMvc localized = MockMvcBuilders.standaloneSetup(
                         new CustomErrorController(beans.getBeanProvider(org.springframework.context.MessageSource.class)))
+                .setMessageConverters(ProductionHttpMessageConverters.server())
                 .setViewResolvers(viewResolver)
                 .build();
 

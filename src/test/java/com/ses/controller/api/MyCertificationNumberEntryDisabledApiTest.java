@@ -22,6 +22,7 @@ import com.ses.service.certification.EngineerCertificationServiceImpl;
 import com.ses.service.certificationlearninggap.CertificationEvidenceAccessService;
 import com.ses.service.certificationlearninggap.CertificationLearningGapSelfServiceImpl;
 import com.ses.service.training.TrainingPlanService;
+import com.ses.test.ProductionHttpMessageConverters;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -82,6 +83,7 @@ class MyCertificationNumberEntryDisabledApiTest {
 
         mockMvc = MockMvcBuilders.standaloneSetup(new MyCertificationLearningGapApiController(selfService,
                         mock(CertificationEvidenceAccessService.class)))
+                .setMessageConverters(ProductionHttpMessageConverters.server())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
         SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("100", "n", "ROLE_要員"));

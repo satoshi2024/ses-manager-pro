@@ -10,6 +10,7 @@ import com.ses.mapper.EngineerMapper;
 import com.ses.mapper.FreeeConnectionMapper;
 import com.ses.mapper.FreeeEmployeeLinkMapper;
 import com.ses.service.FreeeIntegrationService;
+import com.ses.test.ProductionHttpMessageConverters;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -71,7 +72,7 @@ class FreeeEmployeeMappingTest {
         connectionMapper = mock(FreeeConnectionMapper.class);
         linkMapper = mock(FreeeEmployeeLinkMapper.class);
         engineerMapper = mock(EngineerMapper.class);
-        restTemplate = new RestTemplate();
+        restTemplate = ProductionHttpMessageConverters.restTemplate();
         server = MockRestServiceServer.bindTo(restTemplate).build();
         ApplicationContext applicationContext = mock(ApplicationContext.class);
         service = new FreeeIntegrationServiceImpl(connectionMapper, linkMapper, engineerMapper,

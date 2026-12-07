@@ -8,6 +8,7 @@ import com.ses.service.certificationlearninggap.CertificationLearningGapQuerySer
 import com.ses.service.certificationlearninggap.CertificationLearningGapTrainingApprovalService;
 import com.ses.service.skillgap.AiLearningCandidateService;
 import com.ses.service.training.TrainingCourseMasterService;
+import com.ses.test.ProductionHttpMessageConverters;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,7 +48,8 @@ class CertificationLearningGapCandidateMockMvcTest {
                 queryService, trainingApprovalService, evidenceAccessService, aiService,
                 certificationMasterService, engineerCertificationService, trainingCourseMasterService);
         ReflectionTestUtils.setField(controller, "aiLearningCandidateService", candidateService);
-        mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setMessageConverters(ProductionHttpMessageConverters.server()).build();
         SecurityContextHolder.getContext().setAuthentication(
                 new TestingAuthenticationToken("100", "n", "ROLE_マネージャー"));
     }

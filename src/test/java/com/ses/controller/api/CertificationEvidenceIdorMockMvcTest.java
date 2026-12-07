@@ -14,6 +14,7 @@ import com.ses.service.certificationlearninggap.CertificationLearningGapSelfServ
 import com.ses.service.certificationlearninggap.CertificationLearningGapTrainingApprovalService;
 import com.ses.service.security.impl.FileScopeValidationService;
 import com.ses.service.training.TrainingCourseMasterService;
+import com.ses.test.ProductionHttpMessageConverters;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,16 +71,19 @@ class CertificationEvidenceIdorMockMvcTest {
 
         myMvc = MockMvcBuilders.standaloneSetup(
                         new MyCertificationLearningGapApiController(selfService, evidenceAccessService))
+                .setMessageConverters(ProductionHttpMessageConverters.server())
                 .setControllerAdvice(handler).build();
         managementMvc = MockMvcBuilders.standaloneSetup(
                         new CertificationLearningGapApiController(
                                 queryService, trainingApprovalService, evidenceAccessService, aiService,
                                 certificationMasterService, engineerCertificationService,
                                 trainingCourseMasterService))
+                .setMessageConverters(ProductionHttpMessageConverters.server())
                 .setControllerAdvice(handler).build();
         documentsMvc = MockMvcBuilders.standaloneSetup(
                         new DocumentApiController(documentService, documentExportService,
                                 fileScopeValidationService))
+                .setMessageConverters(ProductionHttpMessageConverters.server())
                 .setControllerAdvice(handler).build();
     }
 

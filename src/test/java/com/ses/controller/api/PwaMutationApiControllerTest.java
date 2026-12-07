@@ -41,6 +41,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import com.ses.service.accounting.AccountingTenantContextHolder;
+import com.ses.test.ProductionHttpMessageConverters;
 
 @ExtendWith(MockitoExtension.class)
 class PwaMutationApiControllerTest {
@@ -212,7 +213,10 @@ class PwaMutationApiControllerTest {
         messages.setFallbackToSystemLocale(false);
         org.springframework.test.util.ReflectionTestUtils.setField(advice, "messageSource", messages);
         org.springframework.test.web.servlet.MockMvc mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders
-                .standaloneSetup(controller).setControllerAdvice(advice).build();
+                .standaloneSetup(controller).setControllerAdvice(advice)
+                // prod の Spring MVC と同じ Jackson 2 の converter。既定の converter（Jackson 3）は payload の Jackson 2 の
+                // JsonNode を作れず、要求の読込みで 500 になる。
+                .setMessageConverters(ProductionHttpMessageConverters.server()).build();
         String body = "{\"screen\":\"timesheet\",\"month\":\"2026-08\",\"payload\":{\"contractId\":100,"
                 + "\"workMonth\":\"2026-08\",\"workDate\":\"2026-08-01\",\"startTime\":\"09:00\","
                 + "\"endTime\":\"18:00\",\"breakMinutes\":60}}";

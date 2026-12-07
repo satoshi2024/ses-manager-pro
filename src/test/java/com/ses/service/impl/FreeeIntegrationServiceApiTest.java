@@ -7,6 +7,7 @@ import com.ses.mapper.FreeeConnectionMapper;
 import com.ses.mapper.FreeeEmployeeLinkMapper;
 import com.ses.mapper.EngineerMapper;
 import com.ses.service.FreeeIntegrationService;
+import com.ses.test.ProductionHttpMessageConverters;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationContext;
@@ -60,7 +61,7 @@ class FreeeIntegrationServiceApiTest {
         connectionMapper = mock(FreeeConnectionMapper.class);
         FreeeEmployeeLinkMapper linkMapper = mock(FreeeEmployeeLinkMapper.class);
         EngineerMapper engineerMapper = mock(EngineerMapper.class);
-        restTemplate = new RestTemplate();
+        restTemplate = ProductionHttpMessageConverters.restTemplate();
         server = MockRestServiceServer.bindTo(restTemplate).build();
         ApplicationContext applicationContext = mock(ApplicationContext.class);
         service = new FreeeIntegrationServiceImpl(connectionMapper, linkMapper, engineerMapper,
