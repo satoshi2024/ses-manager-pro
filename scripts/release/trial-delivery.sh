@@ -89,14 +89,17 @@ for name in app migrator clamav; do
 done
 
 step '4. SBOM と THIRD-PARTY-NOTICES'
-py "$here/generate_sbom.py" --jar "$jar" --version "$version" --commit "$commit" "${images[@]}" --timestamp "$timestamp" --out "$out/sbom"   --trial
+py "$here/generate_sbom.py" --jar "$jar" --version "$version" --commit "$commit" "${images[@]}" --timestamp "$timestamp" --out "$out/sbom" \
+  --trial
 
 step '5. 一式と zip（試し。署名なし）'
 stage="$(py "$here/assemble_delivery.py" assemble --version "$version" --commit "$commit" --jar "$jar" --images "$out/images" \
   --sbom "$out/sbom" --timestamp "$timestamp" --out "$out/stage" --trial --placeholder app --placeholder migrator --placeholder clamav \
   | tail -n 1)"
 [ -d "$stage" ] || fail "一式の directory が無い: $stage"
-py "$here/assemble_delivery.py" verify-stage --stage "$stage" --version "$version" --commit "$commit" --timestamp "$timestamp"   --work "$out/verify-stage" --trial
+# 作業の directory の名前は短くする（Windows の path の長さの上限 260 文字に、作り直した一式の深い file が掛からないように）
+py "$here/assemble_delivery.py" verify-stage --stage "$stage" --version "$version" --commit "$commit" --timestamp "$timestamp" \
+  --work "$out/vs" --trial
 py "$here/assemble_delivery.py" pack --stage "$stage" --out "$out/zip"
 package="$(basename "$stage")"
 zip="$out/zip/$package.zip"
@@ -112,7 +115,8 @@ validate() {
   timeout 600 pwsh -NoProfile -NonInteractive -File "$@" || fail "照合の script が失敗した: $(basename "$1") ${*:2}"
 }
 validate "$delivered/offline/validate-task-definition.ps1" -Mode Template -EvidenceRoot "$out/evidence/single-sign-on"
-validate "$delivered/offline/validate-task-definition.ps1" -Mode Template -TaskDefinitionPath "$delivered/task-definition.prod.local-login.json"   -EvidenceRoot "$out/evidence/local-login"
+validate "$delivered/offline/validate-task-definition.ps1" -Mode Template -TaskDefinitionPath "$delivered/task-definition.prod.local-login.json" \
+  -EvidenceRoot "$out/evidence/local-login"
 for purpose in Application Admin Ops; do
   validate "$delivered/offline/validate-migrator-task-definition.ps1" -Mode Template -Purpose "$purpose"
 done

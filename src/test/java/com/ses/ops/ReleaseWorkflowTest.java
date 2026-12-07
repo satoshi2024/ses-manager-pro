@@ -323,7 +323,7 @@ class ReleaseWorkflowTest {
                 .contains("--placeholder app --placeholder migrator --placeholder clamav").contains("inspect_delivery.py")
                 .contains("--allow-unsigned-trial").doesNotContain("docker ").doesNotContain("RELEASE_SIGNING_KEY")
                 .containsSubsequence("generate_sbom.py", "--trial", "assemble_delivery.py\" assemble", "assemble_delivery.py\" verify-stage",
-                        "--work \"$out/verify-stage\" --trial", "assemble_delivery.py\" pack")
+                        "--work \"$out/vs\" --trial", "assemble_delivery.py\" pack")
                 .as("展開した一式の照合の script を Template の形で動かす")
                 .contains("command -v pwsh").contains("validate-task-definition.ps1\" -Mode Template -EvidenceRoot")
                 .contains("validate-task-definition.ps1\" -Mode Template -TaskDefinitionPath \"$delivered/task-definition.prod.local-login.json\"")
