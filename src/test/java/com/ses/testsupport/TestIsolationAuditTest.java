@@ -58,7 +58,7 @@ class TestIsolationAuditTest {
             entry("com.ses.service.cloudsign.CloudSignDispatchIntegrationTest", "CloudSign派遣の並行可視性", true, "テスト固有dispatchをdelete", "cloudsign-dispatch"),
             entry("com.ses.service.ai.AiExecutionGatewayPiiTest", "provider HTTPをTX外で検証", false, "DB書込なし", "ai-gateway-pii"),
             entry("com.ses.service.impl.FreeeReauthPersistenceTest", "REQUIRES_NEW永続化可視性", true, "テスト固有freee tokenをdelete", "freee-reauth"),
-            entry("com.ses.controller.api.ComplianceDocumentApiTest", "文書配布のcommit可視性", true, "テスト固有document/deliveryをdelete", "compliance-document"),
+            entry("com.ses.controller.api.ComplianceDocumentApiTest", "文書配布のcommit可視性", true, "G2 gate seedと帳票renditionを各テストの前後に全件delete", "compliance-document"),
             entry("com.ses.expense.ExpenseRequestFlowIntegrationTest", "expenseの外部commit可視性", true, "テスト固有expenseをdelete", "expense-flow"),
             entry("com.ses.controller.api.SystemConfigScopeInvalidationTest", "rollback境界を明示検証", true, "テスト固有configをdelete", "system-config-scope"),
             entry("com.ses.service.accounting.FreeeAccountingProviderTest", "MockRestとDB再読込の可視性", true, "テスト固有accounting rowをdelete", "freee-accounting"),

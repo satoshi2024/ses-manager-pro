@@ -267,7 +267,7 @@ class ImportCenterApiSecurityTest {
     }
 
     /**
-     * MockMvcではSpring BootのCharacterEncodingFilter（server.servlet.encoding.force=true）が
+     * MockMvcではSpring BootのCharacterEncodingFilter（spring.servlet.encoding.force=true）が
      * {@code setCharacterEncoding("UTF-8")}を呼び、MockHttpServletRequestはcharsetを持たないContent-Type headerへ
      * {@code ;charset=UTF-8}を付け足す（実Tomcatではrequest headerは書き換わらない）。guardの判定対象を固定するため、
      * 既定requestではcharsetを明示した{@code text/csv;charset=UTF-8}を送る。素の{@code text/csv}はguard単体testで確認する。

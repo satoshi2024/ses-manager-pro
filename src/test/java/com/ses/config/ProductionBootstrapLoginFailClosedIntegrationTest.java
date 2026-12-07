@@ -244,6 +244,8 @@ class ProductionBootstrapLoginFailClosedIntegrationTest {
         return request -> {
             request.setRemoteAddr(ALB_NODE);
             request.addHeader("X-Forwarded-Proto", "https");
+            // 実の container と同じく cookie で届いた session を有効として扱う（Spring 7.1 の mock の既定は無効で、login の session 固定の保護を通らない）。
+            request.setRequestedSessionIdValid(true);
             return request;
         };
     }

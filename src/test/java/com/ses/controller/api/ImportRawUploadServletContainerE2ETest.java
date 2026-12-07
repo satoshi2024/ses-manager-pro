@@ -44,7 +44,7 @@ import static org.mockito.Mockito.when;
 /**
  * 取込raw uploadを実Servlet container（Tomcat）・実Spring Security chain・実GlobalExceptionHandlerでエンドツーエンドに確認する（A-NF06-5）。
  *
- * <p>MockMvcではCharacterEncodingFilter（{@code server.servlet.encoding.force=true}）がcharsetの無いContent-Typeへ
+ * <p>MockMvcではCharacterEncodingFilter（{@code spring.servlet.encoding.force=true}）がcharsetの無いContent-Typeへ
  * {@code ;charset=UTF-8}を付け足すため、本番で最も多い素の{@code text/csv}をguardへ届けられない。実Tomcatはrequest headerを
  * 書き換えないことを、ここで実HTTP要求により確認する。chunked転送（Content-Length無し）がguardを通過し、service層の
  * 上限超過（413）がHTTP 413のまま返ることも確認する。ingestionは{@code @MockitoBean}で、DB上の取込metadataは作らない。
