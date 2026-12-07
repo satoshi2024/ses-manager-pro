@@ -343,6 +343,11 @@ class ImportJdbcReconnectGuardTest {
                 "spring.datasource.username", "app", "spring.datasource.password", "pw")));
     }
 
+    /** Connector/J 8.3.0 は旧名として解したが、9.7.0 の {@code PropertyKey} には無い key（拒否の対象には残す）。 */
+    private static final Set<String> LEGACY_NAMES_UNKNOWN_TO_DRIVER = Set.of(
+            "secondsBeforeRetryMaster", "queriesBeforeRetryMaster", "allowMasterDownConnections",
+            "allowSlaveDownConnections", "readFromMasterWhenNoSlaves", "loadBalanceBlacklistTimeout");
+
     /**
      * RB-NF05 delta review D-P3-1 (b): data-source-properties に置くと接続の型・接続先・failover／load-balance／replication の
      * 動作を変える key を、値と大文字小文字に関係なく拒否する。全ての key について、前提として Connector/J の key
@@ -350,11 +355,6 @@ class ImportJdbcReconnectGuardTest {
      * driver 自身の解析結果を検証してから拒否を検証する。{@code dnsSrv} 以外は driver の解析では単一接続のままで、
      * 型の判定だけでは見えないため key で拒否する。
      */
-    /** Connector/J 8.3.0 は旧名として解したが、9.7.0 の {@code PropertyKey} には無い key（拒否の対象には残す）。 */
-    private static final Set<String> LEGACY_NAMES_UNKNOWN_TO_DRIVER = Set.of(
-            "secondsBeforeRetryMaster", "queriesBeforeRetryMaster", "allowMasterDownConnections",
-            "allowSlaveDownConnections", "readFromMasterWhenNoSlaves", "loadBalanceBlacklistTimeout");
-
     @Test
     void data_source_propertiesの接続の型と接続先と切替えを変えるkeyは値と大文字小文字に関係なく拒否する() {
         Map<String, String> keys = new LinkedHashMap<>();
