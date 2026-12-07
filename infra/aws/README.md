@@ -9,11 +9,10 @@ source code・build の道具・Terraform 等は要りません。template は�
 | 作業 | 章 | 理由 |
 |---|---|---|
 | image を自社の置き場所へ写す命令 | 3.4 | 納品の一式の手順書に書きます |
-| 保全の記録の DB の、app が使う利用者の作成 | 7.6 | 表ごとの権限が要り、作る道具がまだありません。それまで「個人情報の保存期間と保全」は開けません |
 | DB を戻す作業と、その演習 | 9 | 復元の手順書がまだありません |
 | 製品を新しい版にする作業 | 7.4 | 失敗した時に DB を戻す手順が、まだありません |
 | 二段階認証の鍵の入替え（輪番） | 5 | 次の鍵を渡す枠が、まだ template にありません |
-| DB と file を別の所へ写す backup の task | 9 | template にまだありません。入れる時は、DB の証明書の検証（`VERIFY_IDENTITY`）の設定も要ります |
+| 保全の記録の DB の利用者の password の入替え | 7.7 | DB の管理者の task に新しい版（`AWSPENDING`）を渡す枠が、保全の記録の DB には、まだ template にありません |
 
 ## 目次
 
@@ -750,9 +749,22 @@ done
    "command":["journal","migrate","--mode=fresh","--expect-host=<保全の記録の DB の host 名>","--expect-schema=privacy_journal","--app-db-host=<RDS の画面の host 名>","--app-server-uuid=<業務の DB の server_uuid>"]
    ```
 
-6. **app が使う利用者（`<15-hold-journal の名前>/journal-app`）は、この版では作れません**（冒頭の表）。作れるまで、画面「機能の開放」の開放の条件で
-   止まり、この機能は開けません。
-7. 30-app の `EnableDatabaseAdminTask` を `false` に戻します。
+6. app が使う利用者（`ses_journal_appender`。password は自動で作られた `<15-hold-journal の名前>/journal-app`）を作ります。**5 の後に行います**
+   （表ごとの権限だけを付けるため、表が無いと作れません。5 の前に実行すると、何も変えずに止まります）。4 と同じ task で、4 の命令に
+   `--app-user=ses_journal_appender` を足して実行し、続けて同じ引数の `check` で確かめます（DB の手順書の 8.6）。何度実行しても同じです。
+   決めた表の外の権限（記録を消す権限など）が付いていれば、外さずに止まります。その時は、要らない物か確かめ、DB の管理者が外してから実行し直します。
+
+   ```json
+   "command":["journal","accounts","create","--expect-host=<保全の記録の DB の host 名>","--expect-schema=privacy_journal","--migrator-user=ses_journal_migrator","--client-cidr=<VPC の CIDR>","--app-db-host=<RDS の画面の host 名>","--app-server-uuid=<業務の DB の server_uuid>","--app-user=ses_journal_appender"]
+   ```
+
+   ```json
+   "command":["journal","accounts","check","--expect-host=<保全の記録の DB の host 名>","--expect-schema=privacy_journal","--migrator-user=ses_journal_migrator","--client-cidr=<VPC の CIDR>","--app-db-host=<RDS の画面の host 名>","--app-server-uuid=<業務の DB の server_uuid>","--app-user=ses_journal_appender"]
+   ```
+
+7. app を入れ替えます（ECS の画面で service の「新しいデプロイの強制」。7.7 の 5 と同じ）。app は起動の時に、この利用者の権限と保全の記録の DB を
+   確かめます。その後、画面「機能の開放」で、この機能の開放の条件を確かめます（AWS の外の条件も、画面に出ます）。
+8. 30-app の `EnableDatabaseAdminTask` を `false` に戻します。
 
 保全の記録の DB の更新が失敗した時の判断は、DB の手順書の 7.1 です。この DB は、業務の DB と一緒に戻しません（9 章）。
 
@@ -883,6 +895,9 @@ login の失敗・lock・二段階認証の失敗などの数（計測値の名�
 | DB | RDS の自動 backup（35 日） | 5 分ほど前までの、任意の時点 |
 | file | AWS Backup（1 時間ごと。35 日） | 最後の backup まで。開始の幅（1 時間）を含め、最大で 2 時間ほど前 |
 | 保全の記録の DB（使う時だけ） | RDS の自動 backup（35 日）と AWS Backup（1 日 1 回。35 日。業務の data と別の置き場所） | 5 分ほど前までの、任意の時点 |
+
+**backup の task はありません。** 上の表のとおり、DB は RDS の自動 backup で、file は AWS Backup で取ります（保全の記録の DB は、その両方）。
+自社の server で動かす MySQL のための backup の道具は、AWS では使いません。
 
 **この版では、DB を戻す作業も、その演習も行いません**（復元の手順書ができるまで）。戻す必要が起きたら、まず 7.3 で app を止め、何も消さずに製品の
 提供元へ連絡してください。自分で戻すと、次の所で取り返しが付かなくなることがあります。

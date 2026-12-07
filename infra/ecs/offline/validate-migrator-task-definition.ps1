@@ -9,6 +9,8 @@
 #     must not carry the initial password of the administrator nor the password of the app user.
 #   -Purpose Admin: the task that creates the schema and the users of the business database as the RDS master (db accounts).
 #     -Purpose JournalAdmin: the same for the hold record database. Only these two may carry the secret of the master.
+#     JournalAdmin may also carry APP_DB_PASSWORD: the password of the app user of the hold record database, which it creates with
+#     table privileges only (journal accounts create --app-user, after journal migrate --mode=fresh created the tables).
 #   -Purpose Ops: the task of the uploads and network checks (uploads, net preflight). Only this one mounts the EFS of the app and has
 #     a task role (for the IAM authorization of EFS).
 #   -AppExecutionRoleArn <arn>: the execution role of the app task (required with -Mode Actual). The migrator must use another one,
@@ -161,8 +163,8 @@ $commands = @{
   'journal migrate' = @('Journal', ($target + $journal + @('mode')), @('from-version')); 'journal verify' = @('Journal', ($target + $journal + @('mode')), @())
   'db accounts create' = @('Admin', ($target + @('migrator-user', 'app-user', 'client-cidr')), $passwords)
   'db accounts check' = @('Admin', ($target + @('migrator-user', 'app-user', 'client-cidr')), @())
-  'journal accounts create' = @('JournalAdmin', ($target + $journal + @('migrator-user', 'client-cidr')), $passwords)
-  'journal accounts check' = @('JournalAdmin', ($target + $journal + @('migrator-user', 'client-cidr')), @())
+  'journal accounts create' = @('JournalAdmin', ($target + $journal + @('migrator-user', 'client-cidr')), ($passwords + @('app-user')))
+  'journal accounts check' = @('JournalAdmin', ($target + $journal + @('migrator-user', 'client-cidr')), @('app-user'))
   'uploads init' = @('Ops', @('uploads-root'), @()); 'uploads status' = @('Ops', @('uploads-root'), @())
   'uploads verify' = @('Ops', ($target + @('uploads-root')), @('names'))
   'net preflight' = @('Ops', @(), ($target + @('oidc-issuer', 'smtp', 'smtp-tls', 'clamd', 'https', 'uploads-root')))
@@ -222,6 +224,7 @@ $requiredSecrets = switch ($Purpose) {
 }
 $allowedSecrets = @($requiredSecrets)
 if ($Purpose -eq 'Application') { $allowedSecrets += @('ADMIN_INITIAL_PASSWORD', 'FLYWAY_PLACEHOLDERS_ADMIN_INITIAL_PASSWORD_HASH', 'APP_DB_PASSWORD') }
+if ($Purpose -eq 'JournalAdmin') { $allowedSecrets += @('APP_DB_PASSWORD') }
 foreach ($name in $secrets.Keys) {
   if ($allowedSecrets -cnotcontains $name) { Fail "secret $name must not be given to this task" }
   $arn = $secrets[$name]

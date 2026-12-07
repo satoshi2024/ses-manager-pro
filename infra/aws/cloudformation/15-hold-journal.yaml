@@ -351,7 +351,8 @@ Resources:
         PasswordLength: 48
         ExcludePunctuation: true
 
-  # app が使う利用者。記録を足すことと読むことだけができる（直す・消す権限は持たせない）
+  # app が使う利用者。記録を足すことと読むことだけができる（消す権限は持たせない。直せるのは先頭の記録の表だけ）。
+  # 30-app の保全の記録の DB の管理者の task が、表を作った後に表ごとの権限で作る
   JournalAppSecret:
     Type: AWS::SecretsManager::Secret
     DeletionPolicy: RetainExceptOnCreate

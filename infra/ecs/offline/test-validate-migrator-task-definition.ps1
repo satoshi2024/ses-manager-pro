@@ -147,7 +147,9 @@ try {
   Pass 'ops actual' (New-Filled 'Ops') 'Actual' 'Ops'
   foreach ($words in @((@('db', 'accounts', 'create', '--app-user=ses_app') + $AdminExpect), (@('db', 'accounts', 'check', '--app-user=ses_app') + $AdminExpect),
       (@('db', 'accounts', 'create', '--app-user=ses_app', '--rotate-password=migrator') + $AdminExpect),
-      (@('journal', 'accounts', 'create') + $AdminExpect + @('--app-db-host=app-db.example', '--app-server-uuid=3e11fa47-71ca-11e1-9e33-c80aa9429562')))) {
+      (@('journal', 'accounts', 'create') + $AdminExpect + @('--app-db-host=app-db.example', '--app-server-uuid=3e11fa47-71ca-11e1-9e33-c80aa9429562')),
+      (@('journal', 'accounts', 'create') + $AdminExpect + @('--app-db-host=app-db.example', '--app-server-uuid=3e11fa47-71ca-11e1-9e33-c80aa9429562', '--app-user=ses_journal_appender')),
+      (@('journal', 'accounts', 'check') + $AdminExpect + @('--app-db-host=app-db.example', '--app-server-uuid=3e11fa47-71ca-11e1-9e33-c80aa9429562', '--app-user=ses_journal_appender')))) {
     $td = Read-Template 'Admin'; $td._commandExamples = @(, $words); Pass "admin example $($words -join ' ')" $td 'Template' 'Admin'
   }
   foreach ($words in @(@('uploads', 'init', '--uploads-root=/app/uploads'), @('uploads', 'status', '--uploads-root=/app/uploads'),
@@ -202,7 +204,8 @@ try {
     Refuse "migrator: secret $key" "secret $key must not be given" { param($td) Add-Secret $td $key }
     Refuse "journal migrator: secret $key" "secret $key must not be given" { param($td) Add-Secret $td $key } 'Actual' 'Journal'
   }
-  Refuse 'journal admin: password of the app user' 'secret APP_DB_PASSWORD must not be given' { param($td) Add-Secret $td 'APP_DB_PASSWORD' } 'Actual' 'JournalAdmin'
+  $td = New-JournalAdmin; Add-Secret $td 'APP_DB_PASSWORD'; Pass 'journal admin: password of the app user of the hold record database' $td 'Actual' 'JournalAdmin'
+  $td = New-JournalAdmin; Add-Secret $td 'APP_DB_PASSWORD'; Set-Secret $td 'APP_DB_PASSWORD' "${SecretArn}:AWSPENDING:"; Pass 'journal admin: APP_DB_PASSWORD at AWSPENDING' $td 'Actual' 'JournalAdmin'
   Refuse 'admin: EFS' 'volumes must be exactly tmp' { param($td) $td.volumes = @($td.volumes) + @([pscustomobject]@{ name = 'uploads'; efsVolumeConfiguration = [pscustomobject]@{ fileSystemId = 'fs-1' } }) } 'Actual' 'Admin'
   Refuse 'admin: TLS' 'needs sslMode=VERIFY_IDENTITY' { param($td) Set-Env $td 'FLYWAY_URL' 'jdbc:mysql://ses-db.example:3306/x?sslMode=REQUIRED' } 'Actual' 'Admin'
   Refuse 'admin: command' 'command must be help' { param($td) Set-Command $td (@('db', 'accounts', 'create', '--app-user=ses_app') + $AdminExpect) } 'Actual' 'Admin'

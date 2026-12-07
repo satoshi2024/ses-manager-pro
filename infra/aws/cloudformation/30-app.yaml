@@ -1649,12 +1649,14 @@ Resources:
                   - logs:PutLogEvents
                 Resource:
                   Fn::ImportValue: !Sub ${HoldJournalStackName}-MigratorLogGroupArn
+              # app 用の利用者（表の単位の権限だけ）も、この task が作るので、その password も読む
               - Sid: ReadSecrets
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue
                 Resource:
                   - Fn::ImportValue: !Sub ${HoldJournalStackName}-DbMasterSecretArn
                   - Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalMigratorSecretArn
+                  - Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalAppSecretArn
               - Sid: DecryptSecrets
                 Effect: Allow
                 Action: kms:Decrypt
@@ -2607,6 +2609,12 @@ Resources:
                 - '${Secret}:password::'
                 - Secret:
                     Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalMigratorSecretArn
+            # app 用の利用者（journal accounts create の --app-user。保全の記録の DB を作った後）
+            - Name: APP_DB_PASSWORD
+              ValueFrom: !Sub
+                - '${Secret}:password::'
+                - Secret:
+                    Fn::ImportValue: !Sub ${HoldJournalStackName}-JournalAppSecretArn
           MountPoints:
             - SourceVolume: tmp
               ContainerPath: /tmp

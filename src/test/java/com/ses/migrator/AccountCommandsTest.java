@@ -91,8 +91,22 @@ class AccountCommandsTest {
         assertThat(same.exit).isEqualTo(MigratorExit.TARGET_MISMATCH);
         assertThat(same.message).contains("業務の DB の host と同じ");
         assertUsage(run(command, environment, join(base, UUID, "--app-db-host=db.example", "--rotate-password=app")), "rotate-password は migrator");
-        assertUsage(run(command, with(environment, MigratorEnvironment.APP_PASSWORD, app), join(base, UUID, "--app-db-host=db.example")),
-                MigratorEnvironment.APP_PASSWORD);
+        // app 用の利用者（表の単位の権限だけ）は任意。CloudFormation の task は、その password を、表を作る前の create にも渡す
+        Result accepted = run(command, with(environment, MigratorEnvironment.APP_PASSWORD, app), join(base, UUID, "--app-db-host=JOURNAL.example:3307"));
+        assertThat(accepted.exit).as(accepted.message).isEqualTo(MigratorExit.TARGET_MISMATCH);
+        String[] appUser = join(base, UUID, "--app-db-host=db.example", "--app-user=ses_journal_appender");
+        assertUsage(run(command, environment, appUser), MigratorEnvironment.APP_PASSWORD);
+        assertUsage(run(command, with(environment, MigratorEnvironment.APP_PASSWORD, migrator), appUser), "別の値");
+        assertUsage(run(command, with(environment, MigratorEnvironment.APP_PASSWORD, master), appUser), "別の値");
+        assertUsage(run(command, with(environment, MigratorEnvironment.APP_PASSWORD, app),
+                join(base, UUID, "--app-db-host=db.example", "--app-user=ses_journal_migrator")), "別の名前");
+        assertUsage(run(command, with(environment, MigratorEnvironment.APP_PASSWORD, app),
+                join(base, UUID, "--app-db-host=db.example", "--app-user=root")), "app-user");
+        for (MigratorCommand journal : AccountCommands.all().subList(2, 4)) {
+            assertThat(journal.options()).as(journal.name()).contains(AccountCommands.APP_USER);
+            assertThat(journal.environment()).as(journal.name()).contains(MigratorEnvironment.APP_PASSWORD);
+            assertThat(journal.usage()).as(journal.name()).contains("[--app-user=");
+        }
     }
 
     @Test

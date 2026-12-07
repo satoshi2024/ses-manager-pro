@@ -191,8 +191,11 @@ class CloudFormationTaskDefinitionTest {
         assertThat(secrets(journal).keySet()).containsExactly("FLYWAY_USER", "FLYWAY_PASSWORD");
         assertThat(environment(journal, "FLYWAY_URL")).isEqualTo("jdbc:mysql://ses-prod-journal-db.abcdefghijkl.ap-northeast-1.rds.amazonaws.com:3306/"
                 + "privacy_journal?" + TRUST + "&serverTimezone=Asia/Tokyo");
+        // DB の管理者の task は、app の利用者（ses_journal_appender）も作るため、その password も読む
         JsonNode journalAdmin = taskDefinition(CfnFixtures.app(everything(steady())), "JournalAdminTaskDefinition");
-        assertThat(secrets(journalAdmin).keySet()).containsExactly("DB_MASTER_USERNAME", "DB_MASTER_PASSWORD", "MIGRATOR_DB_PASSWORD");
+        assertThat(secrets(journalAdmin).keySet()).containsExactly("DB_MASTER_USERNAME", "DB_MASTER_PASSWORD", "MIGRATOR_DB_PASSWORD", "APP_DB_PASSWORD");
+        assertThat(secrets(journalAdmin).get("APP_DB_PASSWORD")).matches("arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:ses-prod-journal/journal-app-"
+                + "[A-Za-z0-9]{6}:password::");
         assertThat(environment(journalAdmin, "FLYWAY_URL")).isEqualTo(environment(journal, "FLYWAY_URL"));
     }
 

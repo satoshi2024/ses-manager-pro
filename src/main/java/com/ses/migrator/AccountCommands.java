@@ -17,7 +17,8 @@ import java.util.stream.Collectors;
 
 /**
  * schema と DB の利用者（{@code db accounts create|check}・{@code journal accounts create|check}）。RDS の master で1度だけ実行し、以後の
- * migrate と app は、ここで作った専用の利用者だけを使う。
+ * migrate と app は、ここで作った専用の利用者だけを使う。保全の記録の DB の app 用の利用者（{@code journal accounts} の {@code --app-user}）は
+ * 表の単位の権限だけを持つので、{@code journal migrate --mode=fresh} で表を作った後に作る。
  *
  * <ul>
  *   <li>{@code create} は何度実行しても同じ結果になる（期待どおりなら何も変えない）。検査（読取りだけ）が全て合格した時だけ変更を始める。</li>
@@ -68,7 +69,8 @@ final class AccountCommands implements MigratorCommand {
     @Override
     public Set<String> options() {
         Set<String> options = new LinkedHashSet<>(List.of(JdbcTarget.EXPECT_HOST, JdbcTarget.EXPECT_SCHEMA, MIGRATOR_USER, CLIENT_CIDR));
-        options.addAll(kind == DatabaseKind.JOURNAL ? List.of(JournalCommands.APP_DB_HOST, JournalCommands.APP_SERVER_UUID) : List.of(APP_USER));
+        // 保全の記録の DB では --app-user は任意（表を作った後に足す）
+        options.addAll(kind == DatabaseKind.JOURNAL ? List.of(JournalCommands.APP_DB_HOST, JournalCommands.APP_SERVER_UUID, APP_USER) : List.of(APP_USER));
         if (create) {
             options.addAll(List.of(ROTATE, DISCARD));
         }
@@ -77,19 +79,17 @@ final class AccountCommands implements MigratorCommand {
 
     @Override
     public Set<String> environment() {
-        Set<String> names = new LinkedHashSet<>(List.of(MigratorEnvironment.URL, MigratorEnvironment.MASTER_USER,
-                MigratorEnvironment.MASTER_PASSWORD, MigratorEnvironment.MIGRATOR_PASSWORD));
-        if (kind == DatabaseKind.APPLICATION) {
-            names.add(MigratorEnvironment.APP_PASSWORD);
-        }
-        return names;
+        // 保全の記録の DB では、app 用の利用者の password（保全の記録の DB の app の secret）は --app-user を付けた create だけが使う
+        return new LinkedHashSet<>(List.of(MigratorEnvironment.URL, MigratorEnvironment.MASTER_USER, MigratorEnvironment.MASTER_PASSWORD,
+                MigratorEnvironment.MIGRATOR_PASSWORD, MigratorEnvironment.APP_PASSWORD));
     }
 
     @Override
     public String usage() {
         String target = " --expect-host=<DB の host> --expect-schema=<schema> --migrator-user=<DB の変更に使う利用者> "
                 + (kind == DatabaseKind.JOURNAL ? "--app-db-host=<業務の DB の host> --app-server-uuid=<業務の DB の server_uuid> "
-                : "--app-user=<app 用の利用者> ") + "--client-cidr=<task を動かす subnet を含む範囲>";
+                + "[--app-user=<app 用の利用者（journal migrate --mode=fresh の後）>] " : "--app-user=<app 用の利用者> ")
+                + "--client-cidr=<task を動かす subnet を含む範囲>";
         return name() + target + (create ? "\n      schema と利用者を作り、権限を決めた物とちょうど同じにする（何度実行しても同じ。RDS の master で実行する）"
                 : "\n      schema と利用者と権限、余分な利用者、他の利用者から見えない物を確かめる（読むだけ。RDS の master で実行する）");
     }
@@ -117,6 +117,7 @@ final class AccountCommands implements MigratorCommand {
                 schema(schema, evidence);
             }
             client(connection, accounts.get(0).host(), evidence);
+            tables(connection, target.schema(), accounts, evidence);
             change = Change.compute(connection, kind, target, accounts, password);
             report(change, evidence);
             if (!create) {
@@ -179,9 +180,13 @@ final class AccountCommands implements MigratorCommand {
         List<DatabaseAccount> accounts = new ArrayList<>();
         accounts.add(new DatabaseAccount(DatabaseAccount.Role.MIGRATOR, DatabaseAccount.name(MIGRATOR_USER, context.arguments().required(MIGRATOR_USER)),
                 host, kind.privileges(), create ? DatabaseAccount.password(context.environment(), MigratorEnvironment.MIGRATOR_PASSWORD) : ""));
-        if (kind == DatabaseKind.APPLICATION) {
-            accounts.add(new DatabaseAccount(DatabaseAccount.Role.APP, DatabaseAccount.name(APP_USER, context.arguments().required(APP_USER)),
-                    host, DatabasePrivileges.APPLICATION, create ? DatabaseAccount.password(context.environment(), MigratorEnvironment.APP_PASSWORD) : ""));
+        String appUser = kind == DatabaseKind.APPLICATION ? context.arguments().required(APP_USER) : context.arguments().optional(APP_USER);
+        if (appUser != null) {
+            // 保全の記録の DB の app 用の利用者は、表の単位の権限だけ（app の起動時の検査の許可集合）
+            accounts.add(new DatabaseAccount(DatabaseAccount.Role.APP, DatabaseAccount.name(APP_USER, appUser), host,
+                    kind == DatabaseKind.APPLICATION ? DatabasePrivileges.APPLICATION : Set.of(),
+                    kind == DatabaseKind.APPLICATION ? Map.of() : DatabasePrivileges.JOURNAL_APPENDER,
+                    create ? DatabaseAccount.password(context.environment(), MigratorEnvironment.APP_PASSWORD) : ""));
         }
         Set<String> names = accounts.stream().map(account -> account.name().toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
         if (names.size() != accounts.size() || names.contains(master.toLowerCase(Locale.ROOT))) {
@@ -246,6 +251,20 @@ final class AccountCommands implements MigratorCommand {
             evidence.check(RECORDS, title, ok, observed, fix);
         } else {
             evidence.observe(RECORDS, title, observed);
+        }
+    }
+
+    /** 表の単位の権限を付ける利用者は、表を作った後でなければ作れない（MySQL は無い表への GRANT を拒む）。 */
+    private void tables(Connection connection, String schema, List<DatabaseAccount> accounts, MigratorEvidence evidence) throws SQLException {
+        for (DatabaseAccount account : accounts) {
+            if (account.tables().isEmpty()) {
+                continue;
+            }
+            Set<String> missing = new TreeSet<>(account.tables().keySet());
+            missing.removeAll(AccountState.tables(connection, schema));
+            evidence.check(DatabaseChecks.SHAPE, account.role().label() + "に権限を付ける表がある（保全の記録の DB を作った後）", missing.isEmpty(),
+                    missing.isEmpty() ? "ある（" + account.tables().size() + "）" : "無い表: " + String.join("、", missing),
+                    "先に journal migrate --mode=fresh で保全の記録の DB を作り、その後で --" + APP_USER + " を付けて、この命令を実行してください");
         }
     }
 
@@ -384,8 +403,13 @@ final class AccountCommands implements MigratorCommand {
                 DatabaseAccount.Plan plan = account.plan(state, target.schema(), wildcard);
                 boolean same = plan.refusals().isEmpty() && plan.statements().isEmpty();
                 evidence.check(DatabaseChecks.PRIVILEGES, account.role().label() + "が期待とちょうど同じ", same, same ? "同じ" : "違う");
-                DatabaseChecks.login(account.name(), account.password(), account.privileges(), target, account.role().label()
-                        + "で接続でき、権限が決めた " + account.privileges().size() + " の権限とちょうど同じ", password.fix(account), evidence);
+                if (account.tables().isEmpty()) {
+                    DatabaseChecks.login(account.name(), account.password(), account.privileges(), target, account.role().label()
+                            + "で接続でき、権限が決めた " + account.privileges().size() + " の権限とちょうど同じ", password.fix(account), evidence);
+                } else {
+                    DatabaseChecks.tableLogin(account.name(), account.password(), account.tables(), target, account.role().label()
+                            + "で接続でき、権限が決めた " + account.tables().size() + " の表の権限とちょうど同じ", password.fix(account), evidence);
+                }
             }
             DatabaseChecks.requirePassed(evidence, MigratorExit.VERIFICATION_FAILED, "作った利用者の確認が期待と違います");
         });

@@ -180,7 +180,10 @@ class CloudFormationReadmeTest {
         required.put("db accounts create", union(target, Set.of("migrator-user", "app-user", "client-cidr")));
         required.put("db accounts check", union(target, Set.of("migrator-user", "app-user", "client-cidr")));
         required.put("journal accounts create", union(union(target, journal), Set.of("migrator-user", "client-cidr")));
+        required.put("journal accounts check", union(union(target, journal), Set.of("migrator-user", "client-cidr")));
         required.put("journal migrate", union(union(target, journal), Set.of("mode")));
+        // 保全の記録の DB の app 用の利用者は、表を作った後に --app-user を付けて作る
+        Map<String, Set<String>> optional = Map.of("journal accounts create", Set.of("app-user"), "journal accounts check", Set.of("app-user"));
         required.put("uploads init", Set.of("uploads-root"));
         required.put("net preflight", union(target, Set.of("oidc-issuer", "uploads-root")));
         List<String> commands = new ArrayList<>();
@@ -200,8 +203,12 @@ class CloudFormationReadmeTest {
             });
             String joined = String.join(" ", name);
             boolean upgrade = "upgrade".equals(options.get("mode")) && joined.equals("migrate");
-            assertThat(options.keySet()).as(words.toString()).containsExactlyInAnyOrderElementsOf(upgrade ? union(required.get(joined), Set.of("from-version"))
-                    : required.get(joined));
+            Set<String> expected = upgrade ? union(required.get(joined), Set.of("from-version")) : required.get(joined);
+            if (optional.containsKey(joined) && options.keySet().containsAll(optional.get(joined))) {
+                expected = union(expected, optional.get(joined));
+                assertThat(options).containsEntry("app-user", "ses_journal_appender");
+            }
+            assertThat(options.keySet()).as(words.toString()).containsExactlyInAnyOrderElementsOf(expected);
             if (options.containsKey("expect-schema")) {
                 assertThat(options).containsEntry("expect-schema", joined.startsWith("journal") ? "privacy_journal" : "ses_manager_db");
             }
@@ -211,10 +218,11 @@ class CloudFormationReadmeTest {
             if (options.containsKey("uploads-root")) {
                 assertThat(options).containsEntry("uploads-root", "/app/uploads");
             }
-            commands.add(joined + (options.containsKey("mode") ? " " + options.get("mode") : ""));
+            commands.add(joined + (options.containsKey("mode") ? " " + options.get("mode") : "") + (joined.startsWith("journal accounts") && options.containsKey("app-user") ? " app" : ""));
         }
         assertThat(commands).containsExactly("net preflight", "db accounts create", "migrate fresh", "verify <fresh か upgrade>", "db accounts check",
-                "uploads init", "migrate upgrade", "journal accounts create", "journal migrate fresh");
+                "uploads init", "migrate upgrade", "journal accounts create", "journal migrate fresh", "journal accounts create app",
+                "journal accounts check app");
         assertThat(text()).contains("aws ecs wait tasks-stopped", "aws ecs describe-tasks");
         // client-cidr は VPC の CIDR 全体（security group は書けない）。準備と点検の task は、使い終えたら外す
         assertThat(chapter("### 3.6", "### 3.7")).contains("**VPC の CIDR 全体**", "security group は書けず", "`false` に戻して更新し",
@@ -272,9 +280,14 @@ class CloudFormationReadmeTest {
     /** 復元の手順書ができるまで、DB を戻す作業と演習を手順として書かない。 */
     @Test
     void この版で行えない作業を書き復元の演習を実行できる形で残さない() throws IOException {
-        assertThat(text().substring(0, text().indexOf("## 目次"))).contains("この版ではまだ行えない作業", "保全の記録の DB の、app が使う利用者の作成",
-                "「個人情報の保存期間と保全」は開けません", "backup の task", "`VERIFY_IDENTITY`", "DB を戻す作業と、その演習", "製品を新しい版にする作業")
-                .doesNotContain("DB の schema と利用者の作成", "file の置き場所の初期化", "RDS の証明書の認証局");
+        // 保全の記録の DB の app 用の利用者は、移行用の image で作れる（7.6）。backup の task は置かない（RDS と AWS Backup で取る。9 章）
+        assertThat(text().substring(0, text().indexOf("## 目次"))).contains("この版ではまだ行えない作業", "DB を戻す作業と、その演習", "製品を新しい版にする作業",
+                        "保全の記録の DB の利用者の password の入替え")
+                .doesNotContain("DB の schema と利用者の作成", "file の置き場所の初期化", "RDS の証明書の認証局", "app が使う利用者の作成", "開けません",
+                        "backup の task");
+        assertThat(chapter("### 7.6", "### 7.7")).contains("--app-user=ses_journal_appender").contains("**5 の後に行います**")
+                .doesNotContain("この版では作れません");
+        assertThat(chapter("## 9.", "## 10.")).contains("**backup の task はありません。**").contains("DB は RDS の自動 backup で、file は AWS Backup で取ります");
         assertThat(chapter("### 7.1", "### 7.2")).contains("既に `0` の時（3.7 など）は、2 から始めます", "template の値が `1` のままなので、\n1 から始めます");
         assertThat(chapter("### 7.4", "### 7.5")).contains("**この版では行いません**").contains("失敗した時に DB を戻す手順が、まだありません");
         assertThat(chapter("## 9.", "## 10.")).contains("この版では、DB を戻す作業も、その演習も行いません").contains("最大で 2 時間ほど");

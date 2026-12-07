@@ -2,6 +2,7 @@ package com.ses.migrator;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -15,9 +16,19 @@ import java.util.regex.Pattern;
  * 利用者を DROP しない・改名しない（trigger の所有者がいなくなり、業務の書込みが失敗する）。password は、作る時と、引数で求められた時だけ変える。
  * 文に入る値は決めた文字だけにし（{@link #NAME}・{@link #host}・{@link #PASSWORD}）、文の組立てで意味が変わらないようにする。</p>
  *
- * @param host login を許す接続元（MySQL 8.0.23 からの CIDR の書き方）
+ * <p>表の単位の権限だけを持つ利用者（保全の記録の DB の app 用の利用者。{@code tables} が空でない）は、足りない権限だけを付け、余分な権限は
+ * 外さずに拒む（記録を守る権限の過不足を、黙って直さない）。表は先に作ってある物だけ（MySQL は無い表への GRANT を拒む）。</p>
+ *
+ * @param host       login を許す接続元（MySQL 8.0.23 からの CIDR の書き方）
+ * @param privileges 対象の schema への権限（表の単位の利用者では空）
+ * @param tables     表ごとの権限（schema の単位の利用者では空）
  */
-record DatabaseAccount(Role role, String name, String host, Set<String> privileges, String password) {
+record DatabaseAccount(Role role, String name, String host, Set<String> privileges, Map<String, Set<String>> tables, String password) {
+
+    /** schema の単位の権限を持つ利用者。 */
+    DatabaseAccount(Role role, String name, String host, Set<String> privileges, String password) {
+        this(role, name, host, privileges, Map.of(), password);
+    }
 
     /** 利用者の役割。 */
     enum Role {
@@ -90,31 +101,18 @@ record DatabaseAccount(Role role, String name, String host, Set<String> privileg
 
     /** 期待とちょうど同じにする文。 */
     Plan plan(State state, String schema, boolean wildcard) {
+        if (!tables.isEmpty()) {
+            return planTables(state, schema);
+        }
         List<String> refusals = new ArrayList<>();
         List<Statement> statements = new ArrayList<>();
-        if (state.otherHosts() > 0) {
-            refusals.add("同じ名前で接続元（host）の違う利用者が " + state.otherHosts() + " 件あります。1つの名前には1つの接続元だけを使います");
-        }
+        otherHosts(state, refusals);
         if (!state.exists()) {
-            statements.add(new Statement(role.label() + "を作る", "CREATE USER " + quoted() + " IDENTIFIED WITH " + PLUGIN + " BY '" + password
-                    + "' REQUIRE SSL"));
+            statements.add(create());
             statements.add(grant(privileges, form(schema, wildcard)));
             return new Plan(refusals, statements);
         }
-        if (!PLUGIN.equals(state.plugin())) {
-            refusals.add("login の方式が " + PLUGIN + " ではありません");
-        }
-        if (state.locked()) {
-            refusals.add("利用者が lock されています（誰かが止めた可能性があります）");
-        }
-        if (state.expired()) {
-            refusals.add("password の期限が切れています");
-        }
-        if (!state.limits().isEmpty()) {
-            refusals.add("この利用者だけの制限が付いています（" + state.limits() + "）。後から接続できなくなるのを防ぐため、DB の管理者が ALTER USER で外して"
-                    + "ください（PASSWORD EXPIRE DEFAULT、WITH MAX_QUERIES_PER_HOUR 0 MAX_UPDATES_PER_HOUR 0 MAX_CONNECTIONS_PER_HOUR 0 "
-                    + "MAX_USER_CONNECTIONS 0、FAILED_LOGIN_ATTEMPTS 0 PASSWORD_LOCK_TIME 0）");
-        }
+        unusable(state, refusals);
         refusals.addAll(state.grants().irregular());
         boolean all = state.grants().privileges().stream().anyMatch(name -> name.startsWith("ALL"));
         if (all) {
@@ -128,11 +126,7 @@ record DatabaseAccount(Role role, String name, String host, Set<String> privileg
         if (state.grants().forms().size() > 1) {
             refusals.add("同じ schema への権限が、下線の書き方の違う2つの形で付いています");
         }
-        if (state.tls().isEmpty()) {
-            statements.add(new Statement(role.label() + "の接続に暗号化を必須にする", "ALTER USER " + quoted() + " REQUIRE SSL"));
-        } else if (!ANY_TLS.equals(state.tls())) {
-            refusals.add("接続に、証明書の指定のある暗号化を求めています（" + state.tls() + "）");
-        }
+        tls(state, refusals, statements);
         String form = state.grants().forms().isEmpty() ? form(schema, wildcard) : state.grants().forms().iterator().next();
         Set<String> missing = new TreeSet<>(privileges);
         missing.removeAll(state.grants().privileges());
@@ -147,6 +141,72 @@ record DatabaseAccount(Role role, String name, String host, Set<String> privileg
         }
         // ALL PRIVILEGES は直さないので、直す文を並べない（check の「create で直せる違い」と矛盾させない）
         return new Plan(refusals, all ? List.of() : statements);
+    }
+
+    /** 表の単位の権限だけを持つ利用者の、期待とちょうど同じにする文。足りない権限だけを付け、余分な権限は拒む（自動では外さない）。 */
+    private Plan planTables(State state, String schema) {
+        List<String> refusals = new ArrayList<>();
+        List<Statement> statements = new ArrayList<>();
+        otherHosts(state, refusals);
+        if (!state.exists()) {
+            statements.add(create());
+            tables.forEach((table, names) -> statements.add(grant(names, schema, table)));
+            return new Plan(refusals, statements);
+        }
+        unusable(state, refusals);
+        refusals.addAll(state.grants().irregular());
+        tls(state, refusals, statements);
+        Map<String, Set<String>> actual = state.grants().tables();
+        tables.forEach((table, names) -> {
+            Set<String> missing = new TreeSet<>(names);
+            missing.removeAll(actual.getOrDefault(table, Set.of()));
+            if (!missing.isEmpty()) {
+                statements.add(grant(missing, schema, table));
+            }
+        });
+        List<String> extra = DatabasePrivileges.differences(actual, tables);
+        if (!extra.isEmpty()) {
+            refusals.add("決めた物の外の権限が付いています（" + String.join("、", extra) + "）。自動では外しません。要らない物か確かめ、DB の管理者が REVOKE <権限> ON `"
+                    + schema + "`.`<表>` FROM <この利用者> で外してから、この命令を実行し直してください");
+        }
+        return new Plan(refusals, statements);
+    }
+
+    private void otherHosts(State state, List<String> refusals) {
+        if (state.otherHosts() > 0) {
+            refusals.add("同じ名前で接続元（host）の違う利用者が " + state.otherHosts() + " 件あります。1つの名前には1つの接続元だけを使います");
+        }
+    }
+
+    /** 在る利用者の、直さずに拒む形（login の方式・lock・password の期限・この利用者だけの制限）。 */
+    private static void unusable(State state, List<String> refusals) {
+        if (!PLUGIN.equals(state.plugin())) {
+            refusals.add("login の方式が " + PLUGIN + " ではありません");
+        }
+        if (state.locked()) {
+            refusals.add("利用者が lock されています（誰かが止めた可能性があります）");
+        }
+        if (state.expired()) {
+            refusals.add("password の期限が切れています");
+        }
+        if (!state.limits().isEmpty()) {
+            refusals.add("この利用者だけの制限が付いています（" + state.limits() + "）。後から接続できなくなるのを防ぐため、DB の管理者が ALTER USER で外して"
+                    + "ください（PASSWORD EXPIRE DEFAULT、WITH MAX_QUERIES_PER_HOUR 0 MAX_UPDATES_PER_HOUR 0 MAX_CONNECTIONS_PER_HOUR 0 "
+                    + "MAX_USER_CONNECTIONS 0、FAILED_LOGIN_ATTEMPTS 0 PASSWORD_LOCK_TIME 0）");
+        }
+    }
+
+    /** 接続の暗号化。必須でなければ必須にし、証明書の指定のある形なら拒む。 */
+    private void tls(State state, List<String> refusals, List<Statement> statements) {
+        if (state.tls().isEmpty()) {
+            statements.add(new Statement(role.label() + "の接続に暗号化を必須にする", "ALTER USER " + quoted() + " REQUIRE SSL"));
+        } else if (!ANY_TLS.equals(state.tls())) {
+            refusals.add("接続に、証明書の指定のある暗号化を求めています（" + state.tls() + "）");
+        }
+    }
+
+    private Statement create() {
+        return new Statement(role.label() + "を作る", "CREATE USER " + quoted() + " IDENTIFIED WITH " + PLUGIN + " BY '" + password + "' REQUIRE SSL");
     }
 
     /** 新しい password にする。前の password も使えるまま残す（app を順に替える間、止めないため）。 */
@@ -178,6 +238,12 @@ record DatabaseAccount(Role role, String name, String host, Set<String> privileg
     private Statement grant(Set<String> names, String form) {
         return new Statement(role.label() + "に権限を付ける（" + DatabasePrivileges.describe(names) + "）",
                 "GRANT " + DatabasePrivileges.describe(names) + " ON `" + form + "`.* TO " + quoted());
+    }
+
+    /** 表の単位の GRANT（表の名前は code の定数だけ。表の単位では下線は文字どおり）。 */
+    private Statement grant(Set<String> names, String schema, String table) {
+        return new Statement(role.label() + "に表 " + table + " の権限を付ける（" + DatabasePrivileges.describe(names) + "）",
+                "GRANT " + DatabasePrivileges.describe(names) + " ON `" + schema + "`.`" + table + "` TO " + quoted());
     }
 
     /** schema の単位の GRANT では下線が任意の1文字に一致するため、escape する（server がそう読む設定の時）。 */

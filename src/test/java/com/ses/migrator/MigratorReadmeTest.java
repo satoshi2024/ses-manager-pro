@@ -105,6 +105,15 @@ class MigratorReadmeTest {
         assertThat(grants(readme, "ses_migrator")).isEqualTo(new TreeSet<>(DatabasePrivileges.MIGRATOR));
         assertThat(grants(readme, "ses_app")).isEqualTo(new TreeSet<>(DatabasePrivileges.APPLICATION));
         assertThat(grants(readme, "ses_journal_migrator")).isEqualTo(new TreeSet<>(DatabasePrivileges.JOURNAL_MIGRATOR));
+        // 保全の記録の DB の app 用の利用者（8.6 の表ごとの権限の表）
+        String appender = readme.substring(readme.indexOf("### 8.6"), readme.indexOf("## 9."));
+        java.util.Map<String, Set<String>> tables = new java.util.TreeMap<>();
+        Matcher table = Pattern.compile("\\| `(\\w+)` \\| (`[A-Z]+`(?:・`[A-Z]+`)*) \\|").matcher(appender);
+        while (table.find()) {
+            tables.put(table.group(1), new TreeSet<>(Arrays.asList(table.group(2).replace("`", "").split("・"))));
+        }
+        assertThat(tables).isEqualTo(DatabasePrivileges.JOURNAL_APPENDER);
+        assertThat(appender).contains("journal accounts create").contains("--app-user=ses_journal_appender").contains("journal migrate --mode=fresh");
         Matcher mode = Pattern.compile("\\| `sql_mode` \\| `([A-Z_,]+)` \\|").matcher(readme);
         assertThat(mode.find()).isTrue();
         assertThat(new TreeSet<>(Arrays.asList(mode.group(1).split(",")))).isEqualTo(new TreeSet<>(ServerConditions.SQL_MODE));

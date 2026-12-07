@@ -112,6 +112,26 @@ final class DatabaseChecks {
         }
     }
 
+    /** 表の単位の権限だけを持つ利用者（保全の記録の DB の app 用の利用者）で接続でき、表ごとの権限が期待とちょうど同じことを確かめる。 */
+    static void tableLogin(String user, String password, Map<String, Set<String>> expected, JdbcTarget target, String title, String fix,
+                           MigratorEvidence evidence) throws MigratorException {
+        Connection connection = null;
+        try {
+            connection = MigratorConnections.openReadOnly(target, user, password);
+            Map<String, String> values = ServerConditions.read(connection);
+            List<String> grants = MigratorConnections.rows(connection, "SHOW GRANTS").stream().map(row -> row.get(0)).toList();
+            List<String> problems = DatabasePrivileges.tableProblems(expected, target.schema(), grants, values.get("current_user"),
+                    values.get("current_role"), values.get("mandatory_roles"));
+            evidence.check(PRIVILEGES, title, problems.isEmpty(), problems.isEmpty() ? "一致（表 " + expected.size() + "）" : String.join("。", problems), fix);
+        } catch (MigratorException refused) {
+            evidence.check(PRIVILEGES, title, false, refused.getMessage(), fix);
+        } catch (SQLException | RuntimeException failure) {
+            throw unreadable(PRIVILEGES, failure);
+        } finally {
+            MigratorConnections.closeQuietly(connection);
+        }
+    }
+
     private static void privileges(Connection connection, Set<String> expected, JdbcTarget target, String title,
                                    Map<String, String> values, MigratorEvidence evidence) throws MigratorException {
         try {
