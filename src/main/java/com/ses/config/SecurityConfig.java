@@ -74,6 +74,7 @@ public class SecurityConfig {
     private final PasswordChangeEnforcementFilter passwordChangeEnforcementFilter;
     private final BootstrapSessionFilter bootstrapSessionFilter;
     private final PersistentSessionFilter persistentSessionFilter;
+    private final LoginThrottleFilter loginThrottleFilter;
     private final InternalTenantContextFilter internalTenantContextFilter;
     private final ImportRawBodyTransportGuardFilter importRawBodyTransportGuardFilter;
     private final com.ses.service.AuditLogService auditLogService;
@@ -165,6 +166,14 @@ public class SecurityConfig {
         return registrationBean;
     }
 
+    /** 節流 filter のServletコンテナへの自動登録を無効化する（chain の中だけで動かす）。 */
+    @Bean
+    public FilterRegistrationBean<LoginThrottleFilter> disableLoginThrottleAutoRegistration(LoginThrottleFilter filter) {
+        FilterRegistrationBean<LoginThrottleFilter> registrationBean = new FilterRegistrationBean<>(filter);
+        registrationBean.setEnabled(false);
+        return registrationBean;
+    }
+
     /** 内部tenant context filterのServletコンテナへの自動登録を無効化する。 */
     @Bean
     public FilterRegistrationBean<InternalTenantContextFilter> disableInternalTenantAutoRegistration(
@@ -194,6 +203,8 @@ public class SecurityConfig {
         // HttpBasicChainBoundaryTest がこの不変条件を固定する。
         http
             .addFilterBefore(importRawBodyTransportGuardFilter, CsrfFilter.class)
+            // パスワードの照合の前の節流（POST /login だけ。CSRF の検査の後）
+            .addFilterBefore(loginThrottleFilter, UsernamePasswordAuthenticationFilter.class)
             // 認証済みLoginUserのtenantを以降の内部Security/業務チェーン全体へ固定する
             .addFilterAfter(internalTenantContextFilter, UsernamePasswordAuthenticationFilter.class)
             // break-glassを認証主体・incident tenantで再検証してから、業務tenantを固定する。
@@ -214,6 +225,7 @@ public class SecurityConfig {
                 // 認証不要のパス（ログインページ、静的リソース、認証API）
                 .requestMatchers(
                     "/login",
+                    "/activate",
                     "/error",
                     "/css/**",
                     "/js/**",
@@ -286,7 +298,15 @@ public class SecurityConfig {
                     "/feature-enablement",
                     "/feature-enablement/**",
                     "/api/feature-enablement",
-                    "/api/feature-enablement/**"
+                    "/api/feature-enablement/**",
+                    // 隔離中のファイルの一覧と再検査は管理者だけ（共通の /api/files とは root を分ける）。
+                    "/file-quarantine",
+                    "/file-quarantine/**",
+                    "/api/file-quarantine",
+                    "/api/file-quarantine/**",
+                    // 全ての組織へ同じ法人を割り当てる操作は管理者だけ（組織の menu は営業・HR・マネージャーにも付与できる）。
+                    "/api/organizations/legal-entity",
+                    "/api/organizations/legal-entity/**"
                 ).hasRole("管理者")
                 .requestMatchers("/api/management-reports/schedules/*/enable",
                         "/api/management-reports/schedules/*/disable")
@@ -335,6 +355,17 @@ public class SecurityConfig {
                 // 本人申請 /my/leave は要員ロールの /my/** 規則が先に適用される。
                 .requestMatchers("/leave/**", "/api/leave/**")
                 .hasAnyRole("管理者", "HR", "マネージャー")
+                // 休日の設定（勤務の暦）。勤怠を締める HR には参照だけを開き、登録・変更は管理者だけにする
+                // （お問い合わせの期限・機能の開放の条件・全員の勤怠の計算に効くため）。
+                .requestMatchers(HttpMethod.GET, "/work-calendar", "/work-calendar/**",
+                        "/api/work-calendars", "/api/work-calendars/**")
+                .hasAnyRole("管理者", "HR")
+                .requestMatchers(HttpMethod.HEAD, "/work-calendar", "/work-calendar/**",
+                        "/api/work-calendars", "/api/work-calendars/**")
+                .hasAnyRole("管理者", "HR")
+                .requestMatchers("/work-calendar", "/work-calendar/**",
+                        "/api/work-calendars", "/api/work-calendars/**")
+                .hasRole("管理者")
                 // 要員本人のマイ勤怠は要員ロールのみ（本人の画面。管理側は勤怠グリッドで到達する）
                 .requestMatchers("/my/**", "/api/my/**").hasRole("要員")
                 // ===== HFP-01: freee給与連携の静的境界（menu権限は第三層。UI非表示だけを境界にしない） =====
@@ -483,6 +514,8 @@ public class SecurityConfig {
             // authenticationManagerを明示し、親AuthenticationManager（DB利用者の照合）を持たせない
             .authenticationManager(metricsAuthenticationManager())
             .httpBasic(basic -> basic.authenticationEntryPoint(entryPoint))
+            .addFilterBefore(loginThrottleFilter.forMetrics(),
+                    org.springframework.security.web.authentication.www.BasicAuthenticationFilter.class)
             .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))

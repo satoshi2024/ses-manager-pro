@@ -7,6 +7,7 @@ import com.ses.entity.SysUser;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
 import com.ses.mapper.SysUserMapper;
 import com.ses.mapper.UserPermissionGroupMapper;
+import com.ses.service.security.PrivilegedSessionPolicy;
 import com.ses.service.security.BreakGlassService;
 import com.ses.config.ProductionBootstrapMode;
 import com.ses.config.LoginUser;
@@ -18,32 +19,29 @@ import org.springframework.core.env.Profiles;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
 
-import java.time.Clock;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * 機能の開放の行為者の判定（feature-enablement-console design §11.2・§11.3。FE-RQ-003）。開く・閉じる・設定の変更・署名の
- * 登録と確認の全てに使う。
+ * 機能の開放の行為者の判定（feature-enablement-console design §11.2・§11.3。FE-RQ-003）。開く・閉じる・設定の変更の
+ * 全てに使う。
  *
  * <ul>
  *   <li>session: prod は OIDC の session（{@code OidcLoginUser}）で、IdP が MFA を保証した login（{@link OidcLoginUser#isMfaAssured}。
  *       ID token と UserInfo を合わせた claim の amr／acr が設定の許可値に一致。{@code OidcLoginUserService} が login の時に確かめて
  *       主体に持たせる）だけ。
  *       prod は起動時検査が {@code require-mfa-assurance} を必須にするため、成立した OIDC の login は全て保証を持つ。prod 以外は
- *       local の form login（{@code LoginUser}）も許す。break-glass の incident の属性（{@link BreakGlassService#INCIDENT_ID_ATTRIBUTE}）・
+ *       local の form login（{@code LoginUser}）も許す。prod の LOCAL の方式（ENT-AUTH-F1 裁定7）は、認証アプリ（TOTP）で確かめた local の
+ *       session（回復コードの session と、回復コードから登録し直して24時間の間を除く）を許す。判定は {@link PrivilegedSessionPolicy#allows}
+ *       （認証の強さの唯一の判定 {@code AuthenticationAssuranceResolver} を使う）。break-glass の incident の属性（{@link BreakGlassService#INCIDENT_ID_ATTRIBUTE}）・
  *       bootstrap の session（{@link ProductionBootstrapMode#isBootstrapSession}）・break-glass の username の session は使えない
  *       （理由は design §11.2: break-glass は IdP 障害時の限られた操作の口座で、bootstrap は最初の管理者を作るためだけの session）。session が無い・
  *       破棄済みも拒否。</li>
- *   <li>local の TOTP の検証済みの印（session の {@code SES_MFA_VERIFIED}）は見ない。この印を立てられるのは break-glass の username と
- *       bootstrap の最中の session だけ（{@code SecuritySessionApiController} の {@code requireMfaUser}）で、どちらも上の規則で拒否
- *       する。OIDC の主体にこの印を要求すると、prod では誰も行為者になれない（独立再確認 A-P1-1）。</li>
- *   <li>有効な管理者: 要求ごとに DB から読み直す（role {@code 管理者}・{@code status=1}・未削除・lock 中でない・設定の tenant。
+ *   <li>OIDC の主体には local の TOTP の印を求めない（求めると、prod の OIDC の方式では誰も行為者になれない。独立再確認 A-P1-1）。
+ *       local の TOTP の証拠を見るのは prod の LOCAL の方式の local の session だけ。</li>
+ *   <li>有効な管理者: 要求ごとに DB から読み直す（role {@code 管理者}・{@code status=1}・未削除・設定の tenant。
  *       {@code SecurityContextCallerContextProvider.isCurrentActiveAccount} と同じ判定）。</li>
- *   <li>NF07 の開放単位（開く・閉じる）と、NF07 の署名の種別・組の登録・確認・却下・取消し・延長の行為者は、
- *       有効な privacy-admin group の所属者に限る（J-05・design §11.3。FE-C05）。所属は要求ごとに DB から読み直す（照会できなければ
+ *   <li>NF07 の開放単位（開く・閉じる）と NF07 の設定（変える・値と理由を見る）の行為者は、有効な privacy-admin group の所属者に限る（J-05・design §11.3。FE-C05）。所属は要求ごとに DB から読み直す（照会できなければ
  *       拒否）。{@code '*'}・{@code privacy.} の拒否行を持つ有効な group にも所属する者は除く（開放の条件の数え方
  *       {@code UserPermissionGroupMapper#selectEffectivePrivacyAdminUsernames} と揃える。OIDC の session と break-glass の除外は上の
  *       session の規則が受け持つ。review rb-fe-c P3-3）。</li>
@@ -65,27 +63,35 @@ public class FeatureEnablementActorPolicy {
     private final Environment environment;
     private final ObjectProvider<OidcSecurityProperties> oidcProperties;
     private final FeatureEnablementTenant tenant;
-    private final Clock clock;
     private final ObjectProvider<UserPermissionGroupMapper> privacyAdminMembers;
+    private PrivilegedSessionPolicy sessionPolicy;
 
     /** privacy-admin の所属を読めない生成（NF07 の行為者は全て拒否する。既存の試験のため）。 */
     public FeatureEnablementActorPolicy(SysUserMapper sysUserMapper, Environment environment,
                                         ObjectProvider<OidcSecurityProperties> oidcProperties,
-                                        FeatureEnablementTenant tenant, Clock clock) {
-        this(sysUserMapper, environment, oidcProperties, tenant, clock, null);
+                                        FeatureEnablementTenant tenant) {
+        this(sysUserMapper, environment, oidcProperties, tenant, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public FeatureEnablementActorPolicy(SysUserMapper sysUserMapper, Environment environment,
                                         ObjectProvider<OidcSecurityProperties> oidcProperties,
-                                        FeatureEnablementTenant tenant, Clock clock,
+                                        FeatureEnablementTenant tenant,
                                         ObjectProvider<UserPermissionGroupMapper> privacyAdminMembers) {
         this.privacyAdminMembers = privacyAdminMembers;
         this.sysUserMapper = sysUserMapper;
         this.environment = environment;
         this.oidcProperties = oidcProperties;
         this.tenant = tenant;
-        this.clock = clock;
+        this.sessionPolicy = PrivilegedSessionPolicy.withoutLoginMode(environment, oidcProperties);
+    }
+
+    /** session の判定（ENT-AUTH-F1 裁定7。認証の強さの唯一の判定を使う。未配線なら prod の local の session は使えない）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPrivilegedSessionPolicy(PrivilegedSessionPolicy sessionPolicy) {
+        if (sessionPolicy != null) {
+            this.sessionPolicy = sessionPolicy;
+        }
     }
 
     /** session の種別と有効な管理者を確かめて行為者を返す（不可なら 403）。 */
@@ -96,7 +102,7 @@ public class FeatureEnablementActorPolicy {
             throw denied();
         }
         Long userId = loginUser.getSysUser().getId();
-        if (!sessionAllowed(loginUser, session)) {
+        if (!sessionPolicy.allows(authentication, session)) {
             throw denied();
         }
         return requireActiveAdministrator(userId);
@@ -115,7 +121,7 @@ public class FeatureEnablementActorPolicy {
     }
 
     /**
-     * NF07 の開放単位・署名の種別・組の行為者を privacy-admin に限る（J-05）。有効な privacy-admin group（有効・未削除）の、有効・
+     * NF07 の開放単位と設定の行為者を privacy-admin に限る（J-05）。有効な privacy-admin group（有効・未削除）の、有効・
      * 未削除の利用者の所属行（未削除）を要求ごとに読む。所属が無い・読めなければ 403。
      */
     public void requirePrivacyAdminIfRequired(boolean privacyTarget, FeatureEnablementActor actor) {
@@ -152,39 +158,13 @@ public class FeatureEnablementActorPolicy {
                 .filter(this::activeAdministrator).map(SysUser::getId).filter(Objects::nonNull).toList();
     }
 
-    boolean sessionAllowed(LoginUser loginUser, HttpSession session) {
-        if (session == null) {
-            return false;
-        }
-        try {
-            if (session.getAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE) != null
-                    || ProductionBootstrapMode.isBootstrapSession(session)) {
-                return false;
-            }
-        } catch (IllegalStateException invalidated) {
-            return false;
-        }
-        OidcSecurityProperties properties = oidcProperties == null ? null : oidcProperties.getIfAvailable();
-        if (properties != null && properties.isBreakGlassUsername(loginUser.getUsername())) {
-            return false;
-        }
-        if (loginUser instanceof OidcLoginUser oidcLoginUser) {
-            // IdP が MFA を保証した login だけ（local の TOTP の印は OIDC の login では立たないため要求しない。A-P1-1）
-            return oidcLoginUser.isMfaAssured();
-        }
-        // local の form login は prod 以外だけ（dev の Demo と試験）
-        return environment == null || !environment.acceptsProfiles(Profiles.of("prod"));
-    }
-
     private boolean activeAdministrator(SysUser user) {
-        if (user == null || user.getId() == null || !Integer.valueOf(1).equals(user.getStatus())
-                || !Integer.valueOf(0).equals(user.getDeletedFlag())
-                || !StatusConstants.ROLE_ADMIN.equals(user.getRole())
-                || !tenant.tenantId().equals(user.getTenantId())) {
-            return false;
-        }
-        LocalDateTime lockedUntil = user.getLockedUntil();
-        return lockedUntil == null || !lockedUntil.isAfter(LocalDateTime.ofInstant(clock.instant(), ZoneId.systemDefault()));
+        // ログインの失敗による停止（locked_until）は見ない。未認証の他人が起こせるため、見るとログイン済みの本人の授権を外から止められる
+        // （ENT-AUTH-E B1）。管理者による停止（status）・削除は見る
+        return user != null && user.getId() != null && Integer.valueOf(1).equals(user.getStatus())
+                && Integer.valueOf(0).equals(user.getDeletedFlag())
+                && StatusConstants.ROLE_ADMIN.equals(user.getRole())
+                && tenant.tenantId().equals(user.getTenantId());
     }
 
     private static BusinessException denied() {

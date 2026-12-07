@@ -12,7 +12,7 @@ import java.util.Objects;
  * <p>署名の対象は {@link #signedBytes(HoldReleaseBinding)}（domain・audience・action・role・authority・key・発行日時・期限と、
  * 束縛の digest）で、鍵は {@link HoldReleaseTrustAnchor} が登録した Ed25519 公開鍵で検証する。claim は
  * 「誰が」を自分で名乗らない: 主体（principal）は trust anchor の登録値だけを使い、actor 名・role 文字列・caller の
- * 真偽値から proof を作らない。署名は system の外（D-03 で決める方式）で行い、本 class は鍵を持たない。
+ * 真偽値から proof を作らない。署名は system の外（AWS KMS の鍵）で行い、本 class は鍵を持たない。
  */
 public record HoldReleaseAuthorityClaim(Role role, String authorityId, String keyId, Instant issuedAt,
                                         Instant expiresAt, byte[] signature) {

@@ -113,7 +113,7 @@ class LocalLoginRefusalLockoutIntegrationTest {
     }
 
     @Test
-    void break_glass利用者のパスワード誤りは従来どおり5回でロックしロック中は照会者として拒否する() throws Exception {
+    void break_glass利用者のパスワード誤りは従来どおり5回でロックしログイン済みの授権は止めない() throws Exception {
         for (int attempt = 0; attempt < 4; attempt++) {
             mockMvc.perform(formLogin("/login").user(BREAK_GLASS).password("wrong-" + attempt))
                     .andExpect(redirectedUrl("/login?error"));
@@ -127,11 +127,11 @@ class LocalLoginRefusalLockoutIntegrationTest {
 
         // ロック中は正しいパスワードでもロック画面へ
         mockMvc.perform(formLogin("/login").user(BREAK_GLASS).password("BreakGlass2026x"))
-                .andExpect(redirectedUrl("/login?locked"));
+                .andExpect(redirectedUrl("/login?error"));
 
         SysUser persisted = sysUserMapper.selectByUsername(BREAK_GLASS);
         authenticate(new LoginUser(persisted, authorities(), TENANT));
-        assertThat(callerProvider().getCallerContext()).as("ロック中の local login 利用者は従来どおり拒否").isEmpty();
+        assertThat(callerProvider().getCallerContext()).as("停止は新しい login だけを止める（ENT-AUTH-E B1）").isPresent();
     }
 
     @Test
@@ -150,22 +150,21 @@ class LocalLoginRefusalLockoutIntegrationTest {
                 .andExpect(redirectedUrl("/login?error"));
         assertThat(lockState(BREAK_GLASS).get("locked_until")).as("表記の違う5回目でもロック").isNotNull();
         mockMvc.perform(formLogin("/login").user(BREAK_GLASS).password("BreakGlass2026x"))
-                .andExpect(redirectedUrl("/login?locked"));
+                .andExpect(redirectedUrl("/login?error"));
     }
 
     /**
-     * ENT-AUTH-A2（review P2-2）: login は lock を解く（DB の locked_until を消す）が、OIDC の主体はその前に読んだ行を持つため、解いた後も
-     * snapshot に未来の lockedUntil が残り、snapshot を見る判定（privacy・integration hub）が session の間ずっと本人を拒否していた。
+     * ENT-AUTH-E B1・B3: OIDC の login は、local のパスワードの失敗の計数・停止を消さない（OIDC で入れることは、パスワードの推測が
+     * 本人の誤りだった証拠にならない）。停止が残っていても、ログイン済みの本人の授権は止まらない。
      */
     @Test
-    void lockが残っていたOIDC管理者もloginの後はsnapshotのlockで拒否されない() throws Exception {
+    void OIDCのloginはlocalの失敗の計数と停止を消さず授権も止まらない() throws Exception {
         jdbcTemplate.update("UPDATE sys_user SET failed_count = 3, locked_until = ? WHERE username = ?",
                 LocalDateTime.now().plusMinutes(25), OIDC_ADMIN);
         SysUser persisted = sysUserMapper.selectByUsername(OIDC_ADMIN);
         OidcUser delegate = mock(OidcUser.class);
         when(delegate.getClaims()).thenReturn(Map.of("tenant_id", TENANT));
         OidcLoginUser principal = new OidcLoginUser(persisted, delegate, authorities());
-        assertThat(principal.isAccountNonLocked()).isFalse();
         org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken authentication =
                 new org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken(principal,
                         authorities(), "enterprise");
@@ -174,10 +173,9 @@ class LocalLoginRefusalLockoutIntegrationTest {
         loginSuccessHandler.onAuthenticationSuccess(new org.springframework.mock.web.MockHttpServletRequest(),
                 new org.springframework.mock.web.MockHttpServletResponse(), authentication);
 
-        assertThat(lockState(OIDC_ADMIN).get("locked_until")).as("login は DB の lock を解く（従来どおり）").isNull();
-        assertThat(principal.isAccountNonLocked()).as("snapshot も DB と揃える").isTrue();
-        assertThat(principal.getSysUser().getFailedCount()).isZero();
-        assertThat(callerProvider().getCallerContext()).as("privacy の判定が古い snapshot の lock で拒否しない").isPresent();
+        assertThat(lockState(OIDC_ADMIN).get("locked_until")).isNotNull();
+        assertThat(((Number) lockState(OIDC_ADMIN).get("failed_count")).intValue()).isEqualTo(3);
+        assertThat(callerProvider().getCallerContext()).as("停止が残っていても、ログイン済みの本人の授権は止まらない").isPresent();
     }
 
     private SecurityContextCallerContextProvider callerProvider() {

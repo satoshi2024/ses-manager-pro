@@ -151,6 +151,55 @@ class ProductionLocalLoginHardeningIntegrationTest {
         SecurityContextHolder.clearContext();
     }
 
+    /** ENT-AUTH-E2 P3-13: local のログインを閉じている本番では、設定コードの画面も API も無く、DB に何も書かない。 */
+    @Test
+    void localのログインを閉じている本番では設定コードの入口が無くDBに書かない() throws Exception {
+        jdbc.update("DELETE FROM t_login_throttle");
+        oidcSecurityProperties.setLocalLoginEnabled(false);
+        try {
+            assertThat(activationPage()).isEqualTo(404);
+            for (String step : List.of("inspect", "authenticator", "complete")) {
+                assertThat(mockMvc.perform(post("/api/auth/activation/" + step).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH\"}").with(viaAlb()).with(csrf()))
+                        .andReturn().getResponse().getStatus()).as(step).isEqualTo(404);
+            }
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_login_throttle", Integer.class)).isZero();
+        } finally {
+            oidcSecurityProperties.setLocalLoginEnabled(true);
+        }
+        assertThat(activationPage()).as("対照: 開いている構成では画面がある").isEqualTo(200);
+    }
+
+    /**
+     * ENT-AUTH-E4: 通常の local のログインを閉じている本番でも、有効な incident の間は、匿名の login 画面に緊急の入口（利用者名とパスワードの欄）が
+     * 出る。匿名の要求には利用者の tenant の文脈が無いため、配備の tenant で判定する。incident が無い・別の tenant の incident では出ない。
+     */
+    @Test
+    void 有効なincidentの間だけ匿名のlogin画面に緊急の入口が出る() throws Exception {
+        oidcSecurityProperties.setLocalLoginEnabled(false);
+        try {
+            assertThat(loginPage()).as("incident が無い").doesNotContain("name=\"password\"");
+            insertActiveIncident();
+            assertThat(loginPage()).as("有効な incident").contains("name=\"password\"");
+            jdbc.update("UPDATE t_break_glass_incident SET tenant_id = 'other-tenant'");
+            assertThat(loginPage()).as("別の tenant の incident").doesNotContain("name=\"password\"");
+            jdbc.update("UPDATE t_break_glass_incident SET tenant_id = 'default', enabled_until = ?", LocalDateTime.now().minusMinutes(1));
+            assertThat(loginPage()).as("期限切れ").doesNotContain("name=\"password\"");
+        } finally {
+            oidcSecurityProperties.setLocalLoginEnabled(true);
+        }
+    }
+
+    private String loginPage() throws Exception {
+        return mockMvc.perform(get("/login").accept(org.springframework.http.MediaType.TEXT_HTML).with(viaAlb()))
+                .andReturn().getResponse().getContentAsString();
+    }
+
+    private int activationPage() throws Exception {
+        return mockMvc.perform(get("/activate").accept(org.springframework.http.MediaType.TEXT_HTML).with(viaAlb()))
+                .andReturn().getResponse().getStatus();
+    }
+
     @Test
     void prodの構成は明示した値になっている() {
         assertThat(environment.acceptsProfiles(Profiles.of("prod"))).isTrue();

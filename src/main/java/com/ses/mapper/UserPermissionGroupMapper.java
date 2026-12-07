@@ -46,8 +46,8 @@ public interface UserPermissionGroupMapper extends BaseMapper<UserPermissionGrou
      *
      * <p>アカウントロック（{@code locked_until}）は条件にしない。ロックは未認証者がlogin失敗で起こせる一時的な状態で、
      * 起動時の人数に含めないと外部からアプリ全体の起動を止められるため（W3-14b review P2-1。既存の
-     * {@code ProductionSecurityConfigurationValidator#validateOidcAdministrators} も見ない）。ロック中の利用者は
-     * 実行時に {@code SecurityContextCallerContextProvider} が要求ごとに拒否する。
+     * {@code ProductionSecurityConfigurationValidator#validateOidcAdministrators} も見ない）。実行時の授権の判定
+     * （{@code SecurityContextCallerContextProvider}）も同じ理由で見ない（ENT-AUTH-E B1。新しい login だけを止める）。
      *
      * <p>拒否行の扱いは実行時の判定（{@code AuthorizationServiceImpl}）と次のとおり揃える（A1H-1 delta review P3-N3・P3-N4）。
      * (1) 無効（{@code enabled = 0}）・論理削除の group、論理削除の所属行・拒否行は、実行時も許可・拒否のどちらにも使わないため、
@@ -99,6 +99,50 @@ public interface UserPermissionGroupMapper extends BaseMapper<UserPermissionGrou
                                                       @Param("adminRole") String adminRole,
                                                       @Param("identityTenantId") String identityTenantId,
                                                       @Param("providerId") Long providerId);
+
+    /**
+     * LOCAL の方式（ENT-AUTH-F1 裁定8）の有効な privacy-admin の username。{@link #selectEffectivePrivacyAdminUsernames} と同じ数え方で、
+     * 「OIDC でログインできる」の代わりに「local でログインできる」（パスワードの hash を持ち、初回の設定を終えた: 日常の管理者の数え方
+     * {@code SysUserMapper#selectLocalDailyAdministratorUsernames} と同じ文。ENT-AUTH-F1b P3-1・F1c P2-N1）を条件にする。
+     */
+    @Select("""
+        SELECT DISTINCT u.username
+        FROM t_user_permission_group upg
+        JOIN m_permission_group pg ON pg.id = upg.group_id
+        JOIN sys_user u ON u.id = upg.user_id
+        WHERE upg.tenant_id = #{tenantId}
+          AND upg.deleted_flag = 0
+          AND pg.tenant_id = #{tenantId}
+          AND pg.group_key = 'privacy-admin'
+          AND pg.enabled = 1
+          AND pg.deleted_flag = 0
+          AND u.tenant_id = #{tenantId}
+          AND u.role = #{adminRole}
+          AND u.status = 1
+          AND u.deleted_flag = 0
+          AND u.password IS NOT NULL
+          AND u.password <> ''
+          AND EXISTS (SELECT 1 FROM t_user_mfa m
+                      WHERE m.tenant_id = u.tenant_id AND m.user_id = u.id AND m.deleted_flag = 0
+                        AND ((m.encrypted_totp_secret IS NOT NULL AND m.enabled_at IS NOT NULL) OR m.enrollment_origin IS NOT NULL))
+          AND NOT EXISTS (SELECT 1
+                          FROM t_user_permission_group o
+                          JOIN m_permission_group og ON og.id = o.group_id
+                          JOIN t_permission_group_action d ON d.group_id = og.id
+                          WHERE o.tenant_id = #{tenantId}
+                            AND o.user_id = u.id
+                            AND o.deleted_flag = 0
+                            AND og.tenant_id = #{tenantId}
+                            AND og.enabled = 1
+                            AND og.deleted_flag = 0
+                            AND d.tenant_id = #{tenantId}
+                            AND (d.action_key = '*' OR d.action_key LIKE 'privacy.%')
+                            AND d.deny_flag = 1
+                            AND d.deleted_flag = 0)
+        ORDER BY u.username
+        """)
+    List<String> selectEffectiveLocalPrivacyAdminUsernames(@Param("tenantId") String tenantId,
+                                                           @Param("adminRole") String adminRole);
 
     /**
      * 利用者が {@code '*'}・{@code privacy.} 接頭辞の拒否行を持つ有効な group に所属する数（0 でなければ privacy の管理者として扱わない）。

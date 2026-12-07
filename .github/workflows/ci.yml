@@ -41,6 +41,17 @@ jobs:
             exit 1
           fi
 
+      # cloudformation-guard が照合する、展開した task definition（CloudFormationTaskDefinitionTest が書き出す）
+      - name: Upload rendered task definitions
+        uses: actions/upload-artifact@v4
+        with:
+          name: cfn-rendered
+          path: target/cloudformation-rendered/*.json
+          if-no-files-found: error
+          retention-days: 1
+          # 失敗した job だけをやり直した時に、前の回の artifact を置き換える
+          overwrite: true
+
       - name: Upload fast-test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -314,3 +325,75 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template -Purpose Admin
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./infra/ecs/offline/validate-migrator-task-definition.ps1 -Mode Template -Purpose Ops
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  # ENT-AWS-P5: 企業へ納品する CloudFormation（infra/aws/cloudformation）を展開した task definition を、既存の照合 script
+  # （validate-task-definition.ps1・validate-migrator-task-definition.ps1）に通す。template の試験と展開は fast-test が行い、展開した
+  # JSON を artifact で受け取る（compile し直さない）。照合 script は、期限の日時を読むため Windows PowerShell 5.1 か PowerShell 7.5 以上を
+  # 要する。runner の pwsh の版に依らないよう、Windows の runner の Windows PowerShell 5.1 で動かす。AWS・Docker は使わない。
+  # JSON の期限は展開から 20 時間。それより後にこの job だけをやり直すと期限切れで失敗する（fast-test からやり直す）。
+  # fast-test が失敗すると、この job は skipped になる（失敗にはならない）。必須の check にする時は、fast-test も必須にする。
+  cloudformation-guard:
+    name: CloudFormation guard (rendered task definitions)
+    runs-on: windows-latest
+    needs: fast-test
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download the rendered task definitions
+        uses: actions/download-artifact@v4
+        with:
+          name: cfn-rendered
+          path: target/cloudformation-rendered
+
+      - name: Validate the rendered task definitions
+        shell: powershell
+        run: |
+          ./scripts/release/validate-rendered-task-definitions.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      # 照合 script が、一覧と file の食い違い・壊した定義を拒むこと
+      - name: Self-test of the validation
+        shell: powershell
+        run: |
+          ./scripts/release/test-validate-rendered-task-definitions.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+  # ENT-AWS-P5c: 企業へ納品する CloudFormation（infra/aws/cloudformation）を、AWS の公開の schema（道具に同梱）で検査する。AWS には接続しない。
+  # 入れる道具は版と SHA-256 を固定し、ここに書いた物のほかは入れない（scripts/release/cfn-lint-requirements.txt）。
+  # この形は CloudFormationLintWorkflowTest が守る。
+  cfn-lint:
+    name: CloudFormation lint (cfn-lint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install cfn-lint (pinned versions and hashes)
+        run: 'python -m pip install --require-hashes --only-binary :all: --no-deps -r scripts/release/cfn-lint-requirements.txt'
+
+      - name: Show the version
+        run: cfn-lint --version
+
+      # 誤り（E）だけでなく警告（W）も失敗にする（informational は最も厳しい指定。情報の規則 I は、-c I で含めない限り動かない）。
+      # 外す規則は、template の Metadata（cfn-lint の ignore_checks。E8005・E8006 と、resource 単位の W1030）にだけ、理由の
+      # comment を付けて書く。外す番号と場所は CloudFormationLintWorkflowTest が固定する。ここの引数では外さない。
+      - name: Lint the templates
+        run: |
+          options=(--regions ap-northeast-1 --non-zero-exit-code informational)
+          cfn-lint "${options[@]}" -- infra/aws/cloudformation/*.yaml

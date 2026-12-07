@@ -73,7 +73,7 @@ public class LifecycleDualConfirmationEnablementConditions implements FeatureCon
                     null);
         }
         return new FeatureConditionCheck(CODE_EVIDENCE_TYPES + ".outsideAllowed", FeatureConditionCheck.Category.AUTO,
-                FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, false, null,
+                FeatureConditionCheck.Scope.CONTINUOUS, FeatureConditionCheck.Status.UNSATISFIED, null,
                 List.of("templateTasks[count=" + templateTasks + "]", "tasks[count=" + tasks + "]"));
     }
 

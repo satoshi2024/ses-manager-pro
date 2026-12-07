@@ -148,8 +148,12 @@ class EngineerServiceImplTest {
         when(engineerMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(current);
         when(engineerMapper.deleteByIdForTenant(1L, "default", 0)).thenReturn(1);
         when(sysUserMapper.update(isNull(), any())).thenReturn(1);
+        com.ses.service.security.AccountCredentialCleanup cleanup = mock(com.ses.service.security.AccountCredentialCleanup.class);
+        service.setAccountCredentials(cleanup);
 
         assertTrue(service.removeById(1L, 0));
+        // 停止した利用者の設定コードを残さない（後で有効に戻した時に、前のコードがまた使える。ENT-AUTH-E2 P3-6）
+        verify(cleanup).onDisabled(3L, "ENGINEER_DELETED");
 
         // 計画 §4.2: discovery → 3 X{連携ユーザー} → 7 X{要員} → 削除 → 増分 → 9 → 10（子行もrank順）→ 連携ユーザーのstatus
         InOrder order = inOrder(engineerAccountLinkService, sysUserMapper, engineerMapper, authorizationEpochFence,
@@ -184,7 +188,7 @@ class EngineerServiceImplTest {
         com.ses.service.security.AdministratorContinuityGuard.Snapshot snapshot =
                 new com.ses.service.security.AdministratorContinuityGuard.Snapshot("ENGINEER_DELETE",
                         java.util.List.of(3L), java.util.List.of(), true);
-        doThrow(BusinessException.of(400, "error.user.adminContinuity.oidcAdministrators", 2, 3))
+        doThrow(BusinessException.of(400, "error.user.adminContinuity.dailyAdministrators", 2, 3))
                 .when(guard).verify(snapshot);
         service.setAdministratorContinuityGuard(guard);
         Engineer current = engineerWithLe(1L, 10L, 0);
@@ -200,7 +204,7 @@ class EngineerServiceImplTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> service.removeById(1L, 0));
 
-        assertEquals("error.user.adminContinuity.oidcAdministrators", ex.getMessageKey());
+        assertEquals("error.user.adminContinuity.dailyAdministrators", ex.getMessageKey());
         InOrder order = inOrder(sysUserMapper, guard, authorizationEpochFence);
         order.verify(sysUserMapper).selectByIdAndTenantForUpdate(3L, "default");
         order.verify(guard).captureLocked("ENGINEER_DELETE", linked);

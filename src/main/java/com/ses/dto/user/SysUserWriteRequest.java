@@ -1,0 +1,26 @@
+package com.ses.dto.user;
+
+import com.ses.entity.SysUser;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
+import org.springframework.beans.BeanUtils;
+
+/**
+ * 利用者の作成・更新の入力。対象が管理者の操作の理由を足す（列ではない）。
+ */
+@Data
+@EqualsAndHashCode(callSuper = true)
+@ToString(callSuper = false)
+public class SysUserWriteRequest extends SysUser {
+
+    /** 対象が管理者の操作の理由（role の付与・変更・パスワードの設定。それ以外は不要）。 */
+    private String operationReason;
+
+    /** 保存に使う entity（理由を持たない）。 */
+    public SysUser toEntity() {
+        SysUser entity = new SysUser();
+        BeanUtils.copyProperties(this, entity);
+        return entity;
+    }
+}

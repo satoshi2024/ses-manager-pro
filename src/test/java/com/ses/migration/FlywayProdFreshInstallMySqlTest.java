@@ -143,6 +143,7 @@ class FlywayProdFreshInstallMySqlTest {
             assertBackupQuiesceSignalTables(st);
             assertFeatureEnablementFreshInstall(st);
             assertLoginSecondFactorColumns(st);
+            assertLocalAccountLifecycle(st);
             assertEquals(List.of(), rows(st, "SELECT routine_name FROM information_schema.routines "
                             + "WHERE routine_schema = DATABASE() ORDER BY routine_name"),
                     "migration用のhelper procedure（V102_1の残置分・admin scriptの一時procedureを含む）が残らないこと");
@@ -549,8 +550,9 @@ class FlywayProdFreshInstallMySqlTest {
             assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM " + table),
                     "NF07 F1表はfresh installで0件であること（法的な値をseedしない）: " + table);
         }
-        assertEquals(38L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
-                + "AND data_element_id NOT LIKE 'DOCUMENT:%'"), "catalog は文書以外が固定38件（V196 の27件と V198 の9件と V203 の2件）");
+        assertEquals(36L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
+                + "AND data_element_id NOT LIKE 'DOCUMENT:%'"),
+                "catalog は文書以外が固定36件（V196 の27件と V198 の9件。V203 が入れる2件は V211 が消す）");
         // V198: NF01 二者確認（B0）の7表と自由記述2列は provider 未登録・分類 UNKNOWN の構造行（保持期間は持たない）
         assertEquals(9L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
                 + "AND data_element_id LIKE 'LIFECYCLE_DUAL_%' AND storage_kind = 'DB_COLUMN' AND provider_id IS NULL "
@@ -611,45 +613,58 @@ class FlywayProdFreshInstallMySqlTest {
                         + "ORDER BY table_name, column_name"), "V206 の列");
     }
 
+    /** V212（ENT-AUTH-E）: 設定コード・節流・知っている送信元・口座の安全の記録の4表（空・unique）と、第二要素の長い窓の列。 */
+    private void assertLocalAccountLifecycle(Statement st) throws Exception {
+        for (String table : List.of("t_user_activation", "t_login_throttle", "t_login_known_source", "t_account_security_event")) {
+            assertEquals(List.of("0"), rows(st, "SELECT COUNT(*) FROM " + table), table);
+        }
+        assertEquals(List.of("uk_login_known_source|tenant_id,user_id,source_hash",
+                        "uk_login_throttle_scope|tenant_id,kind,account_hash,source_hash",
+                        "uk_user_activation_active|tenant_id,user_id,active_purpose", "uk_user_activation_code|code_hash"),
+                rows(st, "SELECT CONCAT(index_name, '|', GROUP_CONCAT(column_name ORDER BY seq_in_index)) "
+                        + "FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name LIKE 'uk\\_%' "
+                        + "AND table_name IN ('t_user_activation', 't_login_throttle', 't_login_known_source') "
+                        + "GROUP BY index_name ORDER BY index_name"), "V212 の unique");
+        assertEquals(List.of("int|NO|0"), rows(st, "SELECT CONCAT_WS('|', column_type, is_nullable, column_default) "
+                + "FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 't_user_mfa' "
+                + "AND column_name = 'device_generation'"), "V212 の端末の cookie の版");
+        assertEquals(List.of("long_failed_count|int|NO|0", "long_window_started_at|datetime|YES|NULL"),
+                rows(st, "SELECT CONCAT_WS('|', column_name, column_type, is_nullable, COALESCE(column_default, 'NULL')) "
+                        + "FROM information_schema.columns WHERE table_schema = DATABASE() "
+                        + "AND table_name = 't_mfa_attempt_guard' AND column_name LIKE 'long%' ORDER BY column_name"), "V212 の列");
+    }
+
     /**
-     * V203（FE-A01）と V204（ENT-FE-C1。開放状態と設定を作り直す）: 機能の開放の9表が空で作られ、未決の申請・確認済みの署名・確認済みの組の生成列は STORED（本番の job の接続で
-     * 作った生成式の introducer は utf8mb4）で、追記専用の3表に UPDATE・DELETE の trigger が各1件（計6件）あり、列は DEFAULT に
-     * CURRENT_TIMESTAMP を持たない。menu は管理者だけに付き、data element の catalog 行が2件ある。全体の trigger 件数は
-     * deploy-runbook §1.2・§3.4 の73件（{@code DeployRunbookMigrationCountTest} が migration から数えた値と照合する）。
-     * CHECK・複合 FK・trigger の拒否の負例は {@code FeatureEnablementSchemaMySqlTest}（mysql shard 1）が確かめる。
+     * V203（FE-A01）・V204（ENT-FE-C1。開放状態と設定を作り直す）・V211（ENT-FE-C4。署名と申請の5表を消す）の後に、機能の開放の4表が空で
+     * 残り、生成列と FK が無く、追記専用の履歴に UPDATE・DELETE の trigger が各1件あり、列は DEFAULT に CURRENT_TIMESTAMP を持たない。
+     * menu は管理者だけに付き、署名の data element の catalog 行は残らない。全体の trigger 件数は deploy-runbook §1.2・§3.4 の69件
+     * （{@code DeployRunbookMigrationCountTest} が migration から数えた値と照合する）。CHECK・trigger の拒否の負例と、V211 の前の行の
+     * 扱いは {@code FeatureEnablementSchemaMySqlTest}（mysql shard 1）が確かめる。
      */
     private void assertFeatureEnablementFreshInstall(Statement st) throws Exception {
-        List<String> tables = List.of("t_feature_enablement_generation", "t_feature_enablement_request",
-                "t_feature_enablement_state", "t_feature_enablement_setting", "t_feature_sign_off",
-                "t_feature_sign_off_extension", "t_feature_sign_off_bundle", "t_feature_sign_off_bundle_member",
-                "t_feature_enablement_event");
+        List<String> tables = List.of("t_feature_enablement_event", "t_feature_enablement_generation",
+                "t_feature_enablement_setting", "t_feature_enablement_state");
         for (String table : tables) {
-            assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM " + table), "V203 の表は空で作られる: " + table);
+            assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM " + table), "機能の開放の表は空で作られる: " + table);
         }
-        assertEquals(9L, scalar(st, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() "
-                + "AND table_name LIKE 't\\_feature\\_%'"), "V203 の9表");
-        assertEquals(3L, scalar(st, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "
-                + "AND table_name LIKE 't\\_feature\\_%' AND column_name IN ('pending_slot', 'active_slot') "
-                + "AND extra = 'STORED GENERATED' AND generation_expression LIKE '%_utf8mb4%' "
-                + "AND generation_expression NOT LIKE '%_latin1%'"), "生成列3件は STORED で introducer は utf8mb4");
+        assertEquals(tables, rows(st, "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() "
+                + "AND table_name LIKE 't\\_feature\\_%' ORDER BY table_name"), "残る4表");
+        assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "
+                + "AND table_name LIKE 't\\_feature\\_%' AND extra LIKE '%GENERATED%'"), "生成列は残らない");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "
                 + "AND table_name LIKE 't\\_feature\\_%' AND UPPER(COALESCE(column_default, '')) LIKE '%CURRENT_TIMESTAMP%'"),
                 "時刻の列は DEFAULT に CURRENT_TIMESTAMP を使わない");
-        assertEquals(List.of(
-                        "t_feature_enablement_event|DELETE", "t_feature_enablement_event|UPDATE",
-                        "t_feature_sign_off_bundle_member|DELETE", "t_feature_sign_off_bundle_member|UPDATE",
-                        "t_feature_sign_off_extension|DELETE", "t_feature_sign_off_extension|UPDATE"),
+        assertEquals(List.of("t_feature_enablement_event|DELETE", "t_feature_enablement_event|UPDATE"),
                 // event_manipulation は ENUM('INSERT','UPDATE','DELETE') で、そのまま ORDER BY すると定義の順
                 // （UPDATE が DELETE の前）になる。文字列として並べ、期待の列（字母順）と比べる。
                 rows(st, "SELECT CONCAT_WS('|', event_object_table, event_manipulation) FROM information_schema.triggers "
                         + "WHERE trigger_schema = DATABASE() AND event_object_table LIKE 't\\_feature\\_%' "
                         + "AND action_timing = 'BEFORE' ORDER BY event_object_table, CAST(event_manipulation AS CHAR)"),
-                "追記専用の3表の BEFORE UPDATE・DELETE の trigger");
-        assertEquals(73L, scalar(st, "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()"),
+                "追記専用の履歴の BEFORE UPDATE・DELETE の trigger");
+        assertEquals(69L, scalar(st, "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()"),
                 "trigger の総数（deploy-runbook §1.2・§3.4）");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM information_schema.referential_constraints "
-                + "WHERE constraint_schema = DATABASE() AND table_name IN ('t_feature_enablement_state', "
-                + "'t_feature_enablement_setting')"), "V204: 開放状態と設定は申請の行を参照しない");
+                + "WHERE constraint_schema = DATABASE() AND table_name LIKE 't\\_feature\\_%'"), "機能の開放の表は FK を持たない");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "
                 + "AND table_name IN ('t_feature_enablement_state', 't_feature_enablement_setting') "
                 + "AND column_name IN ('open_request_id', 'approved_by', 'request_id', 'requested_by', 'approved_at')"),
@@ -658,10 +673,10 @@ class FlywayProdFreshInstallMySqlTest {
                 + "WHERE m.menu_key = 'feature-enablement' ORDER BY r.role"), "menu は管理者だけ");
         assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM t_permission_group_action WHERE action_key LIKE 'feature-enablement%'"),
                 "権限 group の action は足さない");
-        assertEquals(2L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE tenant_id = 'default' "
-                + "AND data_element_id IN ('FEATURE_SIGN_OFF_SIGNER_NAME', 'FEATURE_SIGN_OFF_DOCUMENT') AND provider_id IS NULL "
-                + "AND subject_attribution = 'NOT_ATTRIBUTABLE' AND inventory_ref = 'pii-inventory.md#DB-151'"),
-                "V203 の data element 2件");
+        assertEquals(0L, scalar(st, "SELECT COUNT(*) FROM m_pii_data_element WHERE data_element_id IN "
+                + "('FEATURE_SIGN_OFF_SIGNER_NAME', 'FEATURE_SIGN_OFF_DOCUMENT')"), "V211: 署名の data element は残らない");
+        assertEquals(1L, scalar(st, "SELECT COUNT(*) FROM information_schema.check_constraints WHERE constraint_schema = "
+                + "DATABASE() AND constraint_name = 'ck_fe_state_fingerprint'"), "V211: NF05 の指紋の CHECK");
     }
 
     /**

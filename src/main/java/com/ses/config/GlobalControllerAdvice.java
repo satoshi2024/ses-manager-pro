@@ -43,6 +43,8 @@ public class GlobalControllerAdvice {
             new NavRoute("/compliance-gate", "/compliance-gate"),
             new NavRoute("/portal-admin", "/portal-admin"),
             new NavRoute("/work-record/attendance", "/work-record/attendance"),
+            new NavRoute("/work-calendar", "/work-calendar"),
+            new NavRoute("/file-quarantine", "/file-quarantine"),
             new NavRoute("/approval/routes", "/approval/routes"),
             new NavRoute("/crm/leads", "/crm/leads"),
             new NavRoute("/crm/opportunities", "/crm/opportunities"),
@@ -202,6 +204,27 @@ public class GlobalControllerAdvice {
     @ModelAttribute("privacyDsarMenuAllowed")
     public boolean privacyDsarMenuAllowed(Authentication authentication) {
         return privacyMenuAllowed(authentication, com.ses.config.feature.Feature.NF07_DSAR, PRIVACY_DSAR_VIEW_ACTION);
+    }
+
+    /** 管理者の人数の不足（ENT-AUTH-F1 裁定4）。スライスでは存在しないためObjectProvider経由で取得し、未取得時は帯を出さない。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private ObjectProvider<AdministratorReadinessMonitor> administratorReadinessProvider;
+
+    /** 管理者の画面の帯（人数の不足・認証アプリを登録していない日常の管理者）。管理者でなければ・不足が無ければ null。 */
+    @ModelAttribute("administratorReadiness")
+    public AdministratorReadinessMonitor.Readiness administratorReadiness(Authentication authentication) {
+        if (authentication == null || authentication.getAuthorities().stream()
+                .noneMatch(authority -> "ROLE_管理者".equals(authority.getAuthority()))) {
+            return null;
+        }
+        AdministratorReadinessMonitor monitor =
+                administratorReadinessProvider == null ? null : administratorReadinessProvider.getIfAvailable();
+        try {
+            return monitor == null ? null : monitor.current();
+        } catch (RuntimeException e) {
+            log.warn("[管理者] 管理者の人数の帯を作れません: exceptionClass={}", e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     /** 第二要素の規則。スライスでは存在しないためObjectProvider経由で取得し、未取得時は導線を出さない。 */

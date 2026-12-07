@@ -5,6 +5,20 @@
 # ECS container HEALTHCHECK = liveness; ALB TG must use /actuator/health/readiness.
 ARG JRE_BASE=eclipse-temurin:21-jre-jammy@sha256:eebd356ad7358b7094758e5787a6726f332917cfd56feab6457c56dab895cdbf
 
+# ==== 段: rds-ca（RDS の証明書の束から、両方の image が使う truststore を作る。infra/rds-ca/README.md）====
+# password の changeit は秘密ではない（公開されている認証局の証明書だけを入れ、秘密鍵を入れない）。束の SHA-256 と枚数が違えば build を止める。
+FROM ${JRE_BASE} AS rds-ca
+COPY infra/rds-ca/global-bundle.pem /work/global-bundle.pem
+RUN set -eu; \
+    cd /work; \
+    echo '90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b  global-bundle.pem' | sha256sum -c -; \
+    csplit -s -z -f cert- -b '%03d.pem' global-bundle.pem '/^-----BEGIN CERTIFICATE-----$/' '{*}'; \
+    for file in cert-*.pem; do \
+      keytool -importcert -noprompt -alias "rds-${file%.pem}" -file "$file" -keystore rds-ca.p12 -storetype PKCS12 -storepass changeit; \
+    done; \
+    test "$(keytool -list -keystore rds-ca.p12 -storetype PKCS12 -storepass changeit | grep -c trustedCertEntry)" = 114; \
+    chmod 0444 rds-ca.p12
+
 # ==== target: migrator（移行用の image。DB の作成・更新・事後の確認を ECS の one-off task で行う。ops/migrator/README.md）====
 # docker build --target migrator で作る。既定の target は最後の app。app と同じ release の JAR を、専用の main で起動する。
 # app の段と層を共有しない（app の image の中身を変えない。curl も入れない）。
@@ -17,6 +31,7 @@ RUN groupadd --gid 10001 ses \
 WORKDIR /app
 COPY target/${APP_JAR} /app/app.jar
 RUN chmod 0444 /app/app.jar
+COPY --from=rds-ca /work/rds-ca.p12 /app/rds-ca/rds-ca.p12
 
 # 書込み先は /tmp だけ（app と同じ。VOLUME の宣言の前に owner を付ける）。
 RUN chown ses:ses /tmp && chmod 1777 /tmp
@@ -47,6 +62,7 @@ RUN groupadd --gid 10001 ses \
 WORKDIR /app
 COPY target/${APP_JAR} /app/app.jar
 RUN chown ses:ses /app/app.jar
+COPY --from=rds-ca /work/rds-ca.p12 /app/rds-ca/rds-ca.p12
 
 # 書込み先は /tmp だけ（root filesystem は読取り専用。upload と trust 文書は EFS の mount なので VOLUME にしない）。
 # Fargate の bind volume は既定で root 所有・0755 で、image が同じ絶対 path を VOLUME で宣言し、その前に owner を付けている時だけ

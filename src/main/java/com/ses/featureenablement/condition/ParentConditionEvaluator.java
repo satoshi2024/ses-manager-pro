@@ -22,7 +22,7 @@ public class ParentConditionEvaluator implements CommonFeatureConditionEvaluator
                     ? FeatureConditionCheck.satisfied("parent." + parent.name() + ".open",
                             FeatureConditionCheck.Category.PARENT, null)
                     : FeatureConditionCheck.unsatisfied("parent." + parent.name() + ".closed",
-                            FeatureConditionCheck.Category.PARENT, false));
+                            FeatureConditionCheck.Category.PARENT));
         }).orElse(List.of());
     }
 }

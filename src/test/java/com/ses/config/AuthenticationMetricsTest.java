@@ -47,8 +47,9 @@ class AuthenticationMetricsTest {
             handler.onAuthenticationFailure(request, new MockHttpServletResponse(), failure);
         }
         // local login を許していない利用者への拒否も、パスワードの誤りと同じ種類で数える（利用者名の有無を計数から読ませない）
-        assertThat(count("ses.auth.login.failures", "reason", "bad_credentials")).isEqualTo(2);
-        assertThat(count("ses.auth.login.failures", "reason", "locked")).isEqualTo(1);
+        // 停止中の拒否も同じ種類で数える（応答で区別しないのに、数で区別させない。ENT-AUTH-E2 P3-19）
+        assertThat(count("ses.auth.login.failures", "reason", "bad_credentials")).isEqualTo(3);
+        assertThat(registry.find("ses.auth.login.failures").tag("reason", "locked").counter()).isNull();
         assertThat(registry.find("ses.auth.login.failures").tag("reason", "refused").counter()).isNull();
         assertNoPersonalTags();
     }
@@ -76,10 +77,11 @@ class AuthenticationMetricsTest {
             assertThat(((io.micrometer.core.instrument.Counter) meter).count()).isZero();
         }
         assertThat(registered).containsExactlyInAnyOrder(
-                "ses.auth.login.failures[bad_credentials]", "ses.auth.login.failures[locked]", "ses.auth.login.failures[oidc]",
+                "ses.auth.login.failures[bad_credentials]", "ses.auth.login.failures[oidc]",
+                "ses.auth.login.failures[throttled]",
                 "ses.auth.locks[password]", "ses.auth.locks[second_factor]",
                 "ses.auth.second.factor.failures[verify]", "ses.auth.second.factor.failures[enable]",
-                "ses.auth.second.factor.failures[step_up]", "ses.auth.recovery.code.used[]");
+                "ses.auth.second.factor.failures[step_up]", "ses.auth.recovery.code.used[]", "ses.auth.mfa.key.mismatch[]");
         assertNoPersonalTags();
     }
 
@@ -88,6 +90,7 @@ class AuthenticationMetricsTest {
         SysUserMapper mapper = mock(SysUserMapper.class);
         SysUser user = new SysUser();
         user.setId(987654L);
+        user.setUsername("secret-user-name");
         user.setFailedCount(AccountLockService.MAX_FAILED - 2);
         when(mapper.selectByUsernameForUpdate(anyString())).thenReturn(user);
         AccountLockServiceImpl service = new AccountLockServiceImpl(mapper, Clock.systemDefaultZone());
@@ -118,7 +121,7 @@ class AuthenticationMetricsTest {
     @Test
     void registryの無いcontextでは何もしない() {
         AuthenticationMetrics without = new AuthenticationMetrics(provider(null));
-        without.loginFailed(AuthenticationMetrics.LoginFailure.LOCKED);
+        without.loginFailed(AuthenticationMetrics.LoginFailure.BAD_CREDENTIALS);
         without.locked(AuthenticationMetrics.LockKind.PASSWORD);
         without.secondFactorFailed(AuthenticationMetrics.SecondFactorOperation.VERIFY);
         without.recoveryCodeUsed();
@@ -137,7 +140,8 @@ class AuthenticationMetricsTest {
     private void assertNoPersonalTags() {
         Map<String, Set<String>> allowed = Map.of(
                 "ses.auth.login.failures", Set.of("reason"), "ses.auth.locks", Set.of("kind"),
-                "ses.auth.second.factor.failures", Set.of("operation"), "ses.auth.recovery.code.used", Set.of());
+                "ses.auth.second.factor.failures", Set.of("operation"), "ses.auth.recovery.code.used", Set.of(),
+                "ses.auth.mfa.key.mismatch", Set.of());
         for (Meter meter : registry.getMeters()) {
             Set<String> keys = new TreeSet<>();
             for (Tag tag : meter.getId().getTags()) {

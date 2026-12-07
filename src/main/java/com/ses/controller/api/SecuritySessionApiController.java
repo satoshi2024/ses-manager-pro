@@ -14,15 +14,19 @@ import com.ses.dto.security.MfaSetupResponse;
 import com.ses.dto.security.MfaStatusResponse;
 import com.ses.dto.security.SessionSummary;
 import com.ses.service.AuditLogService;
+import com.ses.service.security.AccountSecurityEventType;
 import com.ses.service.security.AdministratorMfaResetService;
+import com.ses.service.security.AdministratorOperationService;
 import com.ses.service.security.AuthenticationAssuranceResolver;
 import com.ses.service.security.AuthenticationMetrics;
 import com.ses.service.security.AuthenticationMetrics.SecondFactorOperation;
 import com.ses.service.security.AuthenticationSubjects;
+import com.ses.service.security.MfaAttemptLimit;
 import com.ses.service.security.MfaAttemptService;
 import com.ses.service.security.MfaChangeContext;
 import com.ses.service.security.MfaEvidenceMethod;
 import com.ses.service.security.MfaOverview;
+import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.MfaSessionEvidence;
 import com.ses.service.security.MfaVerification;
@@ -66,6 +70,7 @@ public class SecuritySessionApiController {
     private final SecondFactorLoginService secondFactorLoginService;
     private final StepUpService stepUpService;
     private final AdministratorMfaResetService administratorMfaResetService;
+    private final AdministratorOperationService administratorOperations;
     private final SecurityNotifier securityNotifier;
     private final AuthenticationMetrics metrics;
 
@@ -102,13 +107,13 @@ public class SecuritySessionApiController {
                                                                    HttpServletResponse httpResponse) {
         requireEnrollmentAccess(authentication, httpRequest);
         Long userId = currentUserId();
-        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
+        MfaAttemptLimit limit = mfaAttemptService.reserve(userId, httpRequest);
         MfaSetupResponse response;
         try {
             response = mfaService.enable(userId, request.code(),
                     change(authentication, httpRequest, auditCode(authentication, httpRequest, "MFA_ENABLED")));
         } catch (BusinessException e) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.ENABLE, lockedUntil);
+            recordFailure(userId, httpRequest, SecondFactorOperation.ENABLE, limit);
             throw e;
         }
         mfaAttemptService.recordSuccess(userId, httpRequest);
@@ -124,13 +129,13 @@ public class SecuritySessionApiController {
                                      HttpServletResponse httpResponse) {
         requireMfaUser(authentication, httpRequest);
         Long userId = currentUserId();
-        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
+        MfaAttemptLimit limit = mfaAttemptService.reserve(userId, httpRequest);
         // 済んだ session は認証アプリの6桁だけを受ける（回復コードで session の強さを替えさせない。ENT-AUTH-D2 P3-6）
         boolean completed = assuranceResolver.localEvidence(authentication, httpRequest.getSession(false)) != null;
         MfaVerification verification = !completed ? mfaService.authenticate(userId, request.code())
                 : mfaService.verifyTotp(userId, request.code()) ? MfaVerification.TOTP : MfaVerification.REJECTED;
         if (!verification.accepted()) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.VERIFY, lockedUntil);
+            recordFailure(userId, httpRequest, SecondFactorOperation.VERIFY, limit);
             throw BusinessException.of(401, "error.mfa.invalidCode");
         }
         if (verification == MfaVerification.RECOVERY_CODE) {
@@ -160,9 +165,9 @@ public class SecuritySessionApiController {
         }
         stepUpService.requireUnrestricted(authentication);
         Long userId = currentUserId();
-        LocalDateTime lockedUntil = mfaAttemptService.reserve(userId, httpRequest);
+        MfaAttemptLimit limit = mfaAttemptService.reserve(userId, httpRequest);
         if (!mfaService.verifyTotp(userId, request.code())) {
-            recordFailure(userId, httpRequest, SecondFactorOperation.STEP_UP, lockedUntil);
+            recordFailure(userId, httpRequest, SecondFactorOperation.STEP_UP, limit);
             throw BusinessException.of(401, "error.mfa.invalidCode");
         }
         auditLogService.recordRequired(authentication.getName(), "AUTH", "/api/security/step-up", 200,
@@ -207,7 +212,12 @@ public class SecuritySessionApiController {
         if (currentUserId.equals(userId)) {
             requireOwnReset(authentication, request);
         }
-        administratorMfaResetService.reset(currentUserId, authentication.getName(), userId, resetRequest.reason());
+        administratorOperations.run(AccountSecurityEventType.MFA_RESET, userId, administratorOperations.isAdministrator(userId),
+                resetRequest.reason(), authentication, request, () -> {
+                    administratorMfaResetService.reset(currentUserId, authentication.getName(), userId, resetRequest.reason(),
+                            resetRequest.confirmedRemaining());
+                    return true;
+                });
         return ApiResult.success(true);
     }
 
@@ -219,6 +229,10 @@ public class SecuritySessionApiController {
     @DeleteMapping("/sessions/{sessionId}")
     public ApiResult<Boolean> revoke(@PathVariable Long sessionId, Authentication authentication,
                                      HttpServletRequest request) {
+        if (loginThrottle != null) {
+            // 失効させた端末だけを選べないため、全ての端末の cookie を効かなくする。失効と別の commit なので、先に行う
+            loginThrottle.forgetDevices(currentUserId());
+        }
         persistentSessionService.revoke(sessionId, currentUserId(), currentHash(request), "USER_REVOKED");
         return ApiResult.success(true);
     }
@@ -226,12 +240,14 @@ public class SecuritySessionApiController {
     @PostMapping("/sessions/revoke-others")
     public ApiResult<Boolean> revokeOthers(Authentication authentication, HttpServletRequest request) {
         persistentSessionService.revokeOthers(currentUserId(), currentHash(request), "USER_REVOKED_OTHERS");
+        forgetTrust(currentUserId());
         return ApiResult.success(true);
     }
 
     @PostMapping("/sessions/revoke-all")
     public ApiResult<Boolean> revokeAll(Authentication authentication, HttpServletRequest request) {
         persistentSessionService.revokeAllForUser(currentUserId(), "USER_REVOKED_ALL");
+        forgetTrust(currentUserId());
         HttpSession session = request.getSession(false);
         if (session != null) {
             session.invalidate();
@@ -269,11 +285,20 @@ public class SecuritySessionApiController {
     private void requireEnrollmentAccess(Authentication authentication, HttpServletRequest request) {
         requireMfaUser(authentication, request);
         if (!mfaService.isConfigured(currentUserId())) {
+            // 設定コードで管理する利用者は、パスワードだけで認証アプリを登録できない（初期パスワードを知る者の先取りを止める。B5）
+            if (secondFactorAccess.requirementFor(authentication) == MfaRequirementPolicy.Requirement.LOCAL_USER) {
+                throw BusinessException.of(403, "error.activation.required");
+            }
             return;
         }
         if (AuthenticationSubjects.isFederated(authentication)) {
-            if (assuranceResolver.localEvidence(authentication, request.getSession(false)) == null) {
+            MfaSessionEvidence evidence = assuranceResolver.localEvidence(authentication, request.getSession(false));
+            if (evidence == null) {
                 throw BusinessException.of(403, "error.mfa.reauthenticationRequired");
+            }
+            // 回復コードから登録し直した認証アプリで確かめ直すだけで、24時間の制限を外せないようにする（ENT-AUTH-E N4）
+            if (evidence.method() == MfaEvidenceMethod.TOTP) {
+                stepUpService.requireUnrestricted(authentication);
             }
             return;
         }
@@ -296,15 +321,36 @@ public class SecuritySessionApiController {
         return bootstrap ? "BOOTSTRAP_" + code : code;
     }
 
-    /** @param lockedUntil 先払いで上限に達した時の、本人の確認を止める期限（達していなければnull） */
+    /** 他の端末をログアウトする本人の操作では、それまでに信頼した送信元と端末も忘れる（ENT-AUTH-E2 P1-2 の失効の手段）。 */
+    private void forgetTrust(Long userId) {
+        if (loginThrottle != null) {
+            loginThrottle.forgetTrust(userId);
+        }
+    }
+
+    /** 未配線（単体の生成）なら何もしない。 */
+    private com.ses.service.security.LoginThrottle loginThrottle;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginThrottle(com.ses.service.security.LoginThrottle loginThrottle) {
+        this.loginThrottle = loginThrottle;
+    }
+
+    /** @param limit 先払いで上限に達した時の、本人の確認を止める期限（達していなければnull） */
     private void recordFailure(Long userId, HttpServletRequest request, SecondFactorOperation operation,
-                               LocalDateTime lockedUntil) {
+                               MfaAttemptLimit limit) {
         metrics.secondFactorFailed(operation);
         mfaAttemptService.recordFailure(userId, request);
-        if (lockedUntil != null) {
-            metrics.locked(AuthenticationMetrics.LockKind.SECOND_FACTOR);
+        if (limit == null) {
+            return;
+        }
+        metrics.locked(AuthenticationMetrics.LockKind.SECOND_FACTOR);
+        if (limit.stopped()) {
+            // 長い窓の上限。本人と全ての管理者に知らせ、管理者が解除できるようにする（ENT-AUTH-E B16）
+            securityNotifier.secondFactorStopped(userId, limit.until());
+        } else {
             // パスワードを知る他人が本人の確認を止め続けられるため、本人に知らせる（B4）
-            securityNotifier.secondFactorLocked(userId, lockedUntil);
+            securityNotifier.secondFactorLocked(userId, limit.until());
         }
     }
 

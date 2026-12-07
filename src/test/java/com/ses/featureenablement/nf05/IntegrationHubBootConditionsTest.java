@@ -106,7 +106,6 @@ class IntegrationHubBootConditionsTest {
 
     private void snapshot(long generation, EnablementState state, String format, String fingerprint) {
         when(holder.get()).thenReturn(new FeatureEnablementSnapshot(generation, NOW, NOW, true, Map.of(Feature.NF05_OUTBOUND,
-                new FeatureEnablementSnapshot.UnitView(state, 1, LocalDate.MAX, null, null, format, fingerprint)), Map.of(),
-                Map.of(), Map.of()));
+                new FeatureEnablementSnapshot.UnitView(state, 1, null, null, format, fingerprint)), Map.of()));
     }
 }

@@ -8,16 +8,20 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.support.StaticMessageSource;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -36,7 +40,7 @@ class SecurityNotifierTest {
     @BeforeEach
     void setUp() {
         notifier = new SecurityNotifier(provider(notifications), provider(transactionManager), sysUserMapper,
-                new OidcSecurityProperties(), new StaticMessageSource());
+                new OidcSecurityProperties(), new StaticMessageSource(), null);
     }
 
     @Test
@@ -52,7 +56,7 @@ class SecurityNotifierTest {
         when(sysUserMapper.selectActiveByRoleAndTenant(any(), any())).thenThrow(new IllegalStateException("DB"));
         assertThatCode(() -> notifier.authenticatorResetByAdministrator(5L, AT)).doesNotThrowAnyException();
         verifySent(5L);
-        verify(notifications, never()).publishToUser(eq(1L), any(), any(), any(), any(), any(), any());
+        verify(notifications, never()).publishToUserAndGetOutboxIdWithoutDispatch(eq(1L), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -71,8 +75,73 @@ class SecurityNotifierTest {
         verifySent(5L);
     }
 
+    /** B18: 要求の thread では送らず、executor に渡す。渡せなくても・満杯で戻されても、要求の thread で送らず、操作を失敗させない。 */
+    @Test
+    void 送るのは要求と別のthreadで渡せなくても操作を失敗させない() {
+        List<Runnable> queued = new ArrayList<>();
+        dispatchingTo(queued::add).recoveryCodesReissued(5L, AT);
+        verify(notifications, never()).publishToUserAndGetOutboxIdWithoutDispatch(any(), any(), any(), any(), any(), any(), any());
+        queued.forEach(Runnable::run);
+        verifySent(5L);
+        assertThatCode(() -> dispatchingTo(task -> {
+            throw new TaskRejectedException("停止");
+        }).recoveryCodesReissued(6L, AT)).doesNotThrowAnyException();
+        dispatchingTo(Runnable::run).recoveryCodesReissued(7L, AT);
+        verify(notifications, never()).publishToUserAndGetOutboxIdWithoutDispatch(eq(6L), any(), any(), any(), any(), any(), any());
+        verify(notifications, never()).publishToUserAndGetOutboxIdWithoutDispatch(eq(7L), any(), any(), any(), any(), any(), any());
+    }
+
+    /** B13: 本人宛は menu に結ばない（menu の無い role にも届く）。 */
+    @Test
+    void 本人宛の通知はmenuに結ばない() {
+        notifier.recoveryCodesReissued(5L, AT);
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(5L), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), isNull());
+    }
+
+    /**
+     * ENT-AUTH-E2 P3-7: 対象が管理者の操作の通知は、操作と同じ transaction（savepoint）で書く。非同期の処理が混んでいても失われず、書けなくても
+     * 操作を失敗させない。
+     */
+    @Test
+    void 管理者の口座の変更の通知は操作と同じtransactionで書き失われない() {
+        when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "default")).thenReturn(List.of(user(1L), user(5L)));
+        when(notifications.publishToUserAndGetOutboxIdWithoutDispatch(eq(1L), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("DB"));
+        assertThatCode(() -> dispatchingTo(task -> {
+            throw new TaskRejectedException("満杯");
+        }).administratorAccountChanged(5L, AccountSecurityEventType.ROLE_CHANGED, AT)).doesNotThrowAnyException();
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(5L), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), isNull());
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(1L), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), isNull());
+        verify(notifications, never()).publishToUser(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    /**
+     * ENT-AUTH-E3 P2-B: savepoint の中の行の競合と transaction の例外は握らない。MySQL の deadlock は transaction 全体を戻すため、握ると、外側の
+     * 操作が「成功した」と答えたまま何も残らない。409（再試行できる）になる例外で操作全体を失敗させる。
+     */
+    @Test
+    void 行の競合とtransactionの例外は操作全体を失敗させる() {
+        when(sysUserMapper.selectActiveByRoleAndTenant("管理者", "default")).thenReturn(List.of(user(1L)));
+        for (RuntimeException broken : List.of(new org.springframework.dao.DeadlockLoserDataAccessException("1213", null),
+                new org.springframework.dao.CannotAcquireLockException("1205"),
+                new org.springframework.transaction.TransactionSystemException("1305: savepoint が無い"))) {
+            org.mockito.Mockito.reset(notifications);
+            when(notifications.publishToUserAndGetOutboxIdWithoutDispatch(any(), any(), any(), any(), any(), any(), any()))
+                    .thenThrow(broken);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> dispatchingTo(Runnable::run)
+                            .administratorAccountChanged(5L, AccountSecurityEventType.ROLE_CHANGED, AT))
+                    .as(broken.getClass().getSimpleName())
+                    .isInstanceOf(org.springframework.dao.PessimisticLockingFailureException.class);
+        }
+    }
+
+    private SecurityNotifier dispatchingTo(TaskExecutor executor) {
+        return new SecurityNotifier(provider(notifications), provider(transactionManager), sysUserMapper,
+                new OidcSecurityProperties(), new StaticMessageSource(), provider(executor));
+    }
+
     private void verifySent(Long userId) {
-        verify(notifications).publishToUser(eq(userId), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), any());
+        verify(notifications).publishToUserAndGetOutboxIdWithoutDispatch(eq(userId), eq("ACCOUNT_SECURITY"), any(), any(), any(), any(), any());
     }
 
     private static SysUser user(Long id) {

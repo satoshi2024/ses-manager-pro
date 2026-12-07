@@ -12,9 +12,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 
 /**
  * 機能の開放の metric（design §7.5）。tag に ID・氏名・値を載せない（開放単位・状態・理由の code だけ）。
@@ -25,13 +22,10 @@ import java.time.temporal.ChronoUnit;
  *   <li>{@code ses.feature.enablement.auto.closed{feature,reason}}: 自動閉鎖の件数</li>
  *   <li>{@code ses.feature.enablement.snapshot.age.seconds}: 最後に DB を読めた時刻からの秒数（一度も読めていなければ -1）</li>
  *   <li>{@code ses.feature.enablement.master.allowed}: 総スイッチ（0/1）</li>
- *   <li>{@code ses.feature.enablement.sign.off.days.remaining{feature}}: 要る署名の最も早い失効日までの日数（要る署名が欠けていれば -1）</li>
  * </ul>
  */
 @Component
 public class FeatureEnablementMetrics {
-
-    private static final ZoneId JST = ZoneId.of("Asia/Tokyo");
 
     private final ObjectProvider<MeterRegistry> registryProvider;
     private final ObjectProvider<FeatureSwitches> switchesProvider;
@@ -59,8 +53,6 @@ public class FeatureEnablementMetrics {
         for (Feature feature : Feature.values()) {
             Gauge.builder("ses.feature.enablement.open", () -> open(feature)).tag("feature", feature.name())
                     .register(registry);
-            Gauge.builder("ses.feature.enablement.sign.off.days.remaining", () -> daysRemaining(feature))
-                    .tag("feature", feature.name()).register(registry);
             for (EnablementState state : EnablementState.values()) {
                 Gauge.builder("ses.feature.enablement.state", () -> holder.get().unit(feature).state() == state ? 1 : 0)
                         .tag("feature", feature.name()).tag("state", state.name()).register(registry);
@@ -98,17 +90,6 @@ public class FeatureEnablementMetrics {
     private double open(Feature feature) {
         FeatureSwitches switches = switchesProvider == null ? null : switchesProvider.getIfAvailable();
         return switches != null && switches.isEnabled(feature) ? 1 : 0;
-    }
-
-    private double daysRemaining(Feature feature) {
-        LocalDate openUntil = holder.get().unit(feature).openUntil();
-        if (openUntil == null || openUntil.equals(LocalDate.MIN)) {
-            return -1;
-        }
-        if (openUntil.equals(LocalDate.MAX)) {
-            return Double.MAX_VALUE;
-        }
-        return ChronoUnit.DAYS.between(LocalDate.now(clock.withZone(JST)), openUntil);
     }
 
     private double snapshotAgeSeconds() {

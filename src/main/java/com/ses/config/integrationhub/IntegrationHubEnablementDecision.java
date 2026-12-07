@@ -271,7 +271,7 @@ public final class IntegrationHubEnablementDecision {
                 checks.add(FeatureConditionCheck.unverifiable(unverifiable.get(), FeatureConditionCheck.Category.AUTO));
                 continue;
             }
-            checks.add(FeatureConditionCheck.unsatisfied(violation.code(), FeatureConditionCheck.Category.AUTO, false));
+            checks.add(FeatureConditionCheck.unsatisfied(violation.code(), FeatureConditionCheck.Category.AUTO));
         }
         if (violations.isEmpty()) {
             checks.add(FeatureConditionCheck.satisfied(prefix + ".policy", FeatureConditionCheck.Category.AUTO, null));
@@ -291,16 +291,16 @@ public final class IntegrationHubEnablementDecision {
             checks.add(FeatureConditionCheck.unverifiable(CODE_STATE_IO_ERROR, FeatureConditionCheck.Category.AUTO));
         } else if (barrier.value() == null) {
             checks.add(FeatureConditionCheck.unsatisfied(CODE_BARRIER_FINGERPRINT + ".missing",
-                    FeatureConditionCheck.Category.AUTO, false));
+                    FeatureConditionCheck.Category.AUTO));
         } else {
             java.util.regex.Matcher matcher = BARRIER_VALUE.matcher(barrier.value());
             if (!matcher.matches()) {
                 checks.add(FeatureConditionCheck.unsatisfied(CODE_BARRIER_FINGERPRINT + ".invalid",
-                        FeatureConditionCheck.Category.AUTO, false));
+                        FeatureConditionCheck.Category.AUTO));
             } else if (!matcher.group(2).equals(barrierFingerprint(inputs.properties()))) {
                 // 全ての起動で同じ bound-tenant-id を設定する規則（RB §1.7）。値を変えた起動は閉じる
                 checks.add(FeatureConditionCheck.unsatisfied(CODE_BARRIER_FINGERPRINT + ".mismatch",
-                        FeatureConditionCheck.Category.AUTO, false));
+                        FeatureConditionCheck.Category.AUTO));
             } else {
                 phase = matcher.group(1);
                 checks.add(FeatureConditionCheck.satisfied(CODE_BARRIER_FINGERPRINT, FeatureConditionCheck.Category.AUTO,
@@ -317,7 +317,7 @@ public final class IntegrationHubEnablementDecision {
                 String detail = !"OFF".equals(phase) ? "barrier.phase." + (phase == null ? "UNKNOWN" : phase)
                         : "barrier.offAudit.missing";
                 checks.add(new FeatureConditionCheck(code, FeatureConditionCheck.Category.AUTO,
-                        FeatureConditionCheck.Scope.OPEN_TRANSITION, FeatureConditionCheck.Status.UNSATISFIED, false, null,
+                        FeatureConditionCheck.Scope.OPEN_TRANSITION, FeatureConditionCheck.Status.UNSATISFIED, null,
                         List.of(detail)));
             }
         }
@@ -387,7 +387,7 @@ public final class IntegrationHubEnablementDecision {
                                                     Feature feature) {
         Instant start = inputs.today().atStartOfDay(JST).toInstant();
         FeatureEnablementSnapshot snapshot = new FeatureEnablementSnapshot(0L, start, start, inputs.masterAllowed(),
-                Map.of(), Map.of(), Map.of(), Map.of());
+                Map.of(), Map.of());
         return new FeatureEvaluationContext(inputs.tenantId(), inputs.today(), Clock.fixed(start, JST), snapshot, purpose,
                 Set.of(feature), false);
     }

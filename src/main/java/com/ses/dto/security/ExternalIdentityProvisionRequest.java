@@ -18,4 +18,8 @@ public class ExternalIdentityProvisionRequest {
 
     @Size(max = 255)
     private String emailSnapshot;
+
+    /** 対象が管理者の時の理由。 */
+    @Size(max = 200)
+    private String operationReason;
 }

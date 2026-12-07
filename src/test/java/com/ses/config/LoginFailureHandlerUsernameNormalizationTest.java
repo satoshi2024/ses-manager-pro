@@ -109,7 +109,7 @@ class LoginFailureHandlerUsernameNormalizationTest {
         BadCredentialsException failure = new BadCredentialsException("bad credentials");
         handler.onAuthenticationFailure(first, firstResponse, failure);
 
-        org.assertj.core.api.Assertions.assertThat(interleavedResponse.getRedirectedUrl()).isEqualTo("/login?locked");
+        org.assertj.core.api.Assertions.assertThat(interleavedResponse.getRedirectedUrl()).isEqualTo("/login?error");
         org.assertj.core.api.Assertions.assertThat(firstResponse.getRedirectedUrl()).isEqualTo("/login?error");
         // 既存の挙動: 失敗の例外は従来どおり session に保存される
         org.assertj.core.api.Assertions.assertThat(first.getSession().getAttribute(

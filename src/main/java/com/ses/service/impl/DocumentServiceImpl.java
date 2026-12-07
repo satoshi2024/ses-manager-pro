@@ -92,6 +92,14 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
     /** NF07 保全hold（subject・data element 単位。正本は Journal）の判定。廃棄の申請・執行（D1・D2）で使う（A1H-2）。 */
     private final com.ses.privacy.production.retention.hold.PrivacyHoldPathGuard privacyHoldPathGuard;
 
+    /** 二人の確認の冷却（ENT-AUTH-F1 裁定9）。単体の生成（試験等）では未配線で、判定しない。 */
+    private com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSensitiveActorPolicy(com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy) {
+        this.sensitiveActorPolicy = sensitiveActorPolicy;
+    }
+
     private static final Set<String> HASH_CLAIM_DOCUMENT_TYPES = Set.of(
             "ORDER_RECEIVED", "ORDER_ACKNOWLEDGEMENT", "ACCEPTANCE");
     /** FileScopeValidationService と同一の専用ACL文書種別（decision table §6.2）。 */
@@ -719,6 +727,10 @@ private final com.ses.mapper.SalesOrderMapper salesOrderMapper;
         Long currentUserId = SecurityUtils.currentUserId();
         if (currentUserId != null && currentUserId.equals(req.getRequestedBy())) {
             throw BusinessException.of(400, "error.document.disposalSelfApproval");
+        }
+        // 承認する人と申請者のどちらかが冷却の間なら承認しない（ENT-AUTH-F1 裁定9）
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(currentUserId, req.getRequestedBy());
         }
 
         // 文書行のX lock → 申請CAS（PENDING→APPROVED）→ 証跡利用可否epochの増分（NF01 F3）

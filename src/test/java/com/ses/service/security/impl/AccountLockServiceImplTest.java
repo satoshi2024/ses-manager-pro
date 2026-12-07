@@ -50,6 +50,20 @@ class AccountLockServiceImplTest {
         verify(mapper).updateLockState(eq(1L), eq(3), isNull());
     }
 
+    /** ENT-AUTH-E2 P2-3: DB の照合順序だけで一致した行（アクセント・見えない文字の違い）は、入力された名前の利用者ではない。 */
+    @Test
+    void onLoginFailure_照合順序だけで一致した行は数えない() {
+        for (String input : new String[]{"t\u00e9ster", "tes\u00adter"}) {
+            when(mapper.selectByUsernameForUpdate(input)).thenReturn(user(2));
+            service.onLoginFailure(input);
+        }
+        verify(mapper, never()).updateLockState(any(), anyInt(), any());
+        // 対照: 大文字小文字・全角・前後の空白の違いは同じ名前
+        when(mapper.selectByUsernameForUpdate("ＴＥＳＴＥＲ")).thenReturn(user(2));
+        service.onLoginFailure("ＴＥＳＴＥＲ");
+        verify(mapper).updateLockState(eq(1L), eq(3), isNull());
+    }
+
     @Test
     void onLoginFailure_5回目でロックしlocked_untilは30分後() {
         when(mapper.selectByUsernameForUpdate("tester")).thenReturn(user(4)); // 4 → 5でロック

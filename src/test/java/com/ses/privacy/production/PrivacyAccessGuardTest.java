@@ -167,6 +167,39 @@ class PrivacyAccessGuardTest {
         assertFalse(switches.isEnabled(Feature.NF07_RETENTION), "注入が無ければ既定OFF");
     }
 
+    /**
+     * ENT-AUTH-F1 裁定7: prod では action 権限に加えて認証の強さを見る（{@code PrivilegedSessionPolicy#allows}。LOCAL の方式は認証アプリで
+     * 確かめた session、要求の無い呼出しは session が無いものとして拒否）。prod 以外は今までどおり action 権限だけ。
+     */
+    @Test
+    void prodでは認証の強さが足りないsessionを403にしprod以外は見ない() {
+        when(authorizationService.isAllowed(any(), eq("privacy.policy.view"))).thenReturn(true);
+        com.ses.service.security.PrivilegedSessionPolicy sessionPolicy = mock(com.ses.service.security.PrivilegedSessionPolicy.class);
+        PrivacyAccessGuard guard = guard(switches(true), authorizationService);
+        guard.setPrivilegedSessionPolicy(sessionPolicy);
+        org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest();
+        org.springframework.mock.web.MockHttpSession session = new org.springframework.mock.web.MockHttpSession();
+        request.setSession(session);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            when(sessionPolicy.production()).thenReturn(true);
+            when(sessionPolicy.allows(authentication, session)).thenReturn(false);
+            assertForbidden(guard, "privacy.policy.view");
+            when(sessionPolicy.allows(authentication, session)).thenReturn(true);
+            assertDoesNotThrow(() -> guard.requireAllowed(PrivacyAccessGuard.Capability.RETENTION, "privacy.policy.view"));
+
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+            when(sessionPolicy.allows(authentication, null)).thenReturn(false);
+            assertForbidden(guard, "privacy.policy.view");
+
+            when(sessionPolicy.production()).thenReturn(false);
+            assertDoesNotThrow(() -> guard.requireAllowed(PrivacyAccessGuard.Capability.RETENTION, "privacy.policy.view"));
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
     private static void assertForbidden(PrivacyAccessGuard guard, String action) {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> guard.requireAllowed(PrivacyAccessGuard.Capability.RETENTION, action));

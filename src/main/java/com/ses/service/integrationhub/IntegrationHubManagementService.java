@@ -226,7 +226,7 @@ public class IntegrationHubManagementService {
     private String requireAdministrator() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof LoginUser user)
-                || user.getSysUser() == null || user.getSysUser().getId() == null || !user.isEnabled() || !user.isAccountNonLocked()
+                || user.getSysUser() == null || user.getSysUser().getId() == null || !user.isEnabled()
                 || auth.getAuthorities().stream().noneMatch(a -> "ROLE_管理者".equals(a.getAuthority()))) {
             throw new org.springframework.security.access.AccessDeniedException("NF05管理者権限が必要です");
         }

@@ -27,9 +27,9 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * NF07 の trust 文書（D-03 = AWS KMS 非対称署名、鍵 version 単位の失効）。{@link KmsPrivacyTrustSource} が file から読む。
+ * NF07 の trust 文書（AWS KMS の非対称署名、鍵 version 単位の失効）。{@link KmsPrivacyTrustSource} が file から読む。
  *
- * <p>文書は D-03 owner が作る JSON で、署名鍵ごとに1件の anchor（authority ID・key ID・KMS key ARN・公開鍵・役割・有効期間・
+ * <p>文書は鍵の管理者が作る JSON で、署名鍵ごとに1件の anchor（authority ID・key ID・KMS key ARN・公開鍵・役割・有効期間・
  * tenant・状態）と、policy envelope の {@code revocationReference} ごとの状態を持つ。鍵の失効は anchor の {@code status} を
  * {@code REVOKED} にする（鍵 version ＝ KMS key 1つ ＝ anchor 1件。CRL / OCSP は使わない）。形式は deploy-runbook §4.6。
  *

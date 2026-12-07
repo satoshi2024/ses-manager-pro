@@ -23,7 +23,7 @@ import java.time.Instant;
  *   <li><b>OIDC の session は対象外</b>: local の TOTP を持たず、IdP の login の時点の保証（{@code isMfaAssured}）で判定する
  *       （保証の無い OIDC の session は使えない）。</li>
  * </ul>
- * 今は、TOTP を持つ session の「認証アプリの登録し直し」と「回復コードの作り直し」だけが使う。
+ * 認証アプリの登録し直し・回復コードの作り直しと、対象が管理者の口座の操作（{@code AdministratorOperationService}）が使う。
  */
 @Service
 @RequiredArgsConstructor

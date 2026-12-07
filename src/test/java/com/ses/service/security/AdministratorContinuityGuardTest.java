@@ -116,7 +116,7 @@ class AdministratorContinuityGuardTest {
         BusinessException rejected = assertThrows(BusinessException.class, () -> guard.verify(snapshot));
 
         assertEquals(400, rejected.getCode());
-        assertEquals("error.user.adminContinuity.oidcAdministrators", rejected.getMessageKey());
+        assertEquals("error.user.adminContinuity.dailyAdministrators", rejected.getMessageKey());
         assertArrayEquals(new Object[] {2, 3}, rejected.getArgs());
     }
 
@@ -216,7 +216,7 @@ class AdministratorContinuityGuardTest {
         AdministratorContinuityGuard.Snapshot snapshot = guard.captureLocked("RESIGNATION_COMPLETE", administrator(30L));
         BusinessException rejected = assertThrows(BusinessException.class, () -> guard.verify(snapshot));
 
-        assertEquals("error.user.adminContinuity.oidcAdministrators", rejected.getMessageKey());
+        assertEquals("error.user.adminContinuity.dailyAdministrators", rejected.getMessageKey());
         assertEquals(List.of(30L), snapshot.targetUserIds());
         verify(sysUserMapper, never()).selectAdministratorContinuityLockTargets(any(), any());
         verify(sysUserMapper, never()).selectByIdForUpdateIncludingDeleted(anyLong());
@@ -241,7 +241,7 @@ class AdministratorContinuityGuardTest {
         verify(auditLogService).record(eq("ops-operator"), eq("SECURITY"), uri.capture(), eq(400),
                 eq(AdministratorContinuityGuard.AUDIT_APPLICATION_CODE), eq(false));
         assertEquals("/internal/admin-continuity/deny?operation=USER_STATUS&targets=10"
-                + "&violations=OIDC_ADMINISTRATORS(before=3,after=2,required=3)", uri.getValue());
+                + "&violations=DAILY_ADMINISTRATORS(before=3,after=2,required=3)", uri.getValue());
     }
 
     @Test
@@ -253,6 +253,91 @@ class AdministratorContinuityGuardTest {
                 () -> securityOnly.lockAndCapture("USER_STATUS", List.of(10L)));
         assertUnverifiable(error);
         assertDeniedAudit("unverifiable=SOURCES_MISSING", 409);
+    }
+
+    // ---------------------------------------------------------------- commit の後の通知（ENT-UI-D。FE review の P3-12）
+
+    /** 管理者を含む変更を拒否しなかった時は、commit の後に1回だけ通知する（commit の前には通知しない。世代の行の lock の順を変えない）。 */
+    @Test
+    void 管理者を含む変更はcommitの後に一回だけ通知する() {
+        AdministratorChangeListener listener = listener(guard);
+        when(security.checkAdministratorConditions()).thenReturn(List.of(oidc(3), breakGlass(2)));
+
+        guard.verify(guard.lockAndCapture("PERMISSION_GROUP_REPLACE", List.of(10L)));
+        verifyNoInteractions(listener);
+
+        List<TransactionSynchronization> synchronizations = TransactionSynchronizationManager.getSynchronizations();
+        synchronizations.forEach(TransactionSynchronization::afterCommit);
+        verify(listener, times(1)).onAdministratorChangeCommitted();
+        synchronizations.forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
+        verify(listener, times(1)).onAdministratorChangeCommitted();
+    }
+
+    /** 前から条件を満たさず、拒否しなかった変更も通知する（guard を経ない減員の後に、開いたままの機能を閉じる機会になる）。 */
+    @Test
+    void 前から満たさない条件でも変更が通れば通知し呼出側がlock済みの経路も通知する() {
+        AdministratorChangeListener listener = listener(guard);
+        when(security.checkAdministratorConditions()).thenReturn(List.of(oidc(3), breakGlass(2)));
+        when(privacy.checkAdministratorConditions()).thenReturn(List.of(privacy(1)));
+
+        guard.verify(guard.captureLocked("RESIGNATION_COMPLETE", administrator(30L)));
+        TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+
+        verify(listener).onAdministratorChangeCommitted();
+    }
+
+    /** rollback（拒否を含む）・管理者を含まない変更・本番でない時は通知しない。 */
+    @Test
+    void 拒否とrollbackと管理者を含まない変更と本番以外では通知しない() {
+        AdministratorChangeListener listener = listener(guard);
+        when(security.checkAdministratorConditions())
+                .thenReturn(List.of(oidc(3), breakGlass(2)), List.of(oidc(2), breakGlass(2)));
+        AdministratorContinuityGuard.Snapshot rejected = guard.lockAndCapture("USER_STATUS", List.of(10L));
+        assertThrows(BusinessException.class, () -> guard.verify(rejected));
+
+        when(sysUserMapper.selectAdministratorContinuityLockTargets("管理者", List.of(40L)))
+                .thenReturn(List.of(user(10L, "default"), user(40L, "default")));
+        when(sysUserMapper.selectByIdForUpdateIncludingDeleted(10L)).thenReturn(administrator(10L));
+        when(sysUserMapper.selectByIdForUpdateIncludingDeleted(40L)).thenReturn(user(40L, "default", "営業"));
+        guard.verify(guard.lockAndCapture("USER_STATUS", List.of(40L)));
+        guard.verify(guard.captureLocked("ENGINEER_DELETE", user(41L, "default", "要員")));
+        guard.verify(guard.lockAndCapture("USER_CREATE", List.of()));
+        when(environment.acceptsProfiles(any(Profiles.class))).thenReturn(false);
+        guard.verify(guard.lockAndCapture("USER_STATUS", List.of(10L)));
+
+        TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+        verifyNoInteractions(listener);
+    }
+
+    /** 変更は既に commit されているため、通知先の例外は変更した人の結果に影響しない（残りの通知先は呼ぶ）。 */
+    @Test
+    void 通知先の例外は変更の結果に影響しない() {
+        AdministratorChangeListener failing = mock(AdministratorChangeListener.class);
+        AdministratorChangeListener next = mock(AdministratorChangeListener.class);
+        org.mockito.Mockito.doThrow(new IllegalStateException("x")).when(failing).onAdministratorChangeCommitted();
+        guard.setAdministratorChangeListeners(listeners(failing, next));
+        when(security.checkAdministratorConditions()).thenReturn(List.of(oidc(3), breakGlass(2)));
+
+        guard.verify(guard.lockAndCapture("USER_STATUS", List.of(10L)));
+        TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+
+        verify(failing).onAdministratorChangeCommitted();
+        verify(next).onAdministratorChangeCommitted();
+    }
+
+    private static AdministratorChangeListener listener(AdministratorContinuityGuard guard) {
+        AdministratorChangeListener listener = mock(AdministratorChangeListener.class);
+        guard.setAdministratorChangeListeners(listeners(listener));
+        return listener;
+    }
+
+    private static ObjectProvider<AdministratorChangeListener> listeners(AdministratorChangeListener... values) {
+        org.springframework.beans.factory.support.StaticListableBeanFactory beans =
+                new org.springframework.beans.factory.support.StaticListableBeanFactory();
+        for (AdministratorChangeListener value : values) {
+            beans.addBean("listener" + beans.getBeanDefinitionCount(), value);
+        }
+        return beans.getBeanProvider(AdministratorChangeListener.class);
     }
 
     // ---------------------------------------------------------------- 管理者を含まない変更は判定しない（ENT-FE-C3b の P2-1）
@@ -447,7 +532,7 @@ class AdministratorContinuityGuardTest {
     }
 
     private static AdministratorConditionCheck oidc(int count) {
-        return AdministratorConditionCheck.evaluated(Condition.OIDC_ADMINISTRATORS, count, 3, count >= 3);
+        return AdministratorConditionCheck.evaluated(Condition.DAILY_ADMINISTRATORS, count, 3, count >= 3);
     }
 
     private static AdministratorConditionCheck breakGlass(int count) {

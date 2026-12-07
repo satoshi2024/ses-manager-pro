@@ -1,6 +1,7 @@
 package com.ses.config;
 
 import com.ses.service.security.AccountLockService;
+import com.ses.service.security.AuthenticationSubjects;
 import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
 import com.ses.service.security.PersistentSessionService;
@@ -67,6 +68,10 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SecondFactorAccess secondFactorAccess;
 
+    /** 照合の前の節流。sliceで未配線の場合は何もしない。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.LoginThrottle loginThrottle;
+
     /** 第二要素の前のsessionの期限の時計。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private Clock clock;
@@ -89,6 +94,11 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             // 追跡済みのsessionが同じcookieで使えてしまう。
             discardSession(request, response, authentication);
             throw e;
+        }
+        // 照合の前に払った試行を戻す。第二要素が残っている login では戻さず、済んだ時に戻す（SecondFactorLoginService）。パスワードだけを
+        // 知る者が login を繰り返して、本人の第二要素の前の行を押し出し続けられないようにする（ENT-AUTH-E B9）
+        if (loginThrottle != null && !AuthenticationSubjects.isFederated(authentication) && !awaitsSecondFactor(request)) {
+            loginThrottle.succeed(com.ses.service.security.LoginThrottle.Kind.LOGIN, request.getParameter("username"), request);
         }
         clearAuthenticationAttributes(request);
         getRedirectStrategy().sendRedirect(request, response, targetUrl);
@@ -141,13 +151,21 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
             }
             // 行の種類は、ここで作った印を引数で渡して決める（sessionの印は、並んだ別のloginの確認の末尾が消しうる。D2 P3-2）
             SecondFactorPending pending = new SecondFactorPending(userId, now().plus(SecondFactorPending.LIFETIME));
-            request.getSession(true).setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, pending);
             persistentSessionService.register(request, authentication, pending);
+            // 登録した行のhandleを印に入れてから置く。確認は印だけを読み、同じsessionの後のloginのhandleと取り違えない（それまでの間は、
+            // 印の無い必須の主体としてMfaEnforcementFilterが止める。ENT-AUTH-E N3）
+            jakarta.servlet.http.HttpSession session = request.getSession(true);
+            session.setAttribute(SecondFactorPending.SESSION_ATTRIBUTE, pending.withSessionHash((String) session.getAttribute(
+                    PersistentSessionService.SESSION_HASH_ATTRIBUTE)).withTrustedDevice(
+                    com.ses.service.security.LoginThrottle.isTrustedDevice(userId, request)));
         } else {
             persistentSessionService.register(request, authentication);
-            // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）
-            accountLockService.onLoginSuccess(authentication.getName());
-            syncUnlockedSnapshot(authentication);
+            // sessionを登録できたloginだけがlockを解く（古いパスワードのloginの失敗回数・lockは戻さない）。OIDCのloginは、localの
+            // パスワードの失敗回数・停止に触れない（OIDCで入れることは、推測が本人の誤りだった証拠にならない。ENT-AUTH-E B3）
+            if (!AuthenticationSubjects.isFederated(authentication)) {
+                accountLockService.onLoginSuccess(authentication.getName());
+                syncUnlockedSnapshot(authentication);
+            }
         }
         if (breakGlass && !breakGlassService.bindSession(request, authentication.getName())) {
             persistentSessionService.revokeCurrent(request, authentication, "BREAK_GLASS_INCIDENT_UNAVAILABLE");
@@ -193,6 +211,11 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         return targetUrl;
     }
 
+    private static boolean awaitsSecondFactor(HttpServletRequest request) {
+        jakarta.servlet.http.HttpSession session = request.getSession(false);
+        return session != null && session.getAttribute(SecondFactorPending.SESSION_ATTRIBUTE) != null;
+    }
+
     /**
      * 成立させないloginのsessionと認証を、次の要求でも（500のerror dispatchでも）使えない状態にする。まず認証を消し（thread・request・
      * session）、登録した永続sessionの取り消し（DB。best-effort）を試み、その成否に関わらずsessionを破棄する。どの後始末の失敗も、
@@ -228,11 +251,7 @@ public class LoginSuccessHandler extends SimpleUrlAuthenticationSuccessHandler {
         }
     }
 
-    /**
-     * loginがDBのlockを解いた後、principalが持つ（loginの前に読んだ）行のlockも揃える（review P2-2）。OIDCのloginはlockを見ずに
-     * 成立するため、揃えないとsnapshotに未来の {@code lockedUntil} が残り、snapshotを見る認可の判定（privacy・integration hub）が
-     * lockを解いた後もsessionの間ずっと本人を拒否する。
-     */
+    /** loginがDBの失敗回数・停止を消した後、principalが持つ（loginの前に読んだ）行の値も揃える（review P2-2）。 */
     private static void syncUnlockedSnapshot(Authentication authentication) {
         if (authentication.getPrincipal() instanceof LoginUser loginUser && loginUser.getSysUser() != null) {
             loginUser.getSysUser().setFailedCount(0);

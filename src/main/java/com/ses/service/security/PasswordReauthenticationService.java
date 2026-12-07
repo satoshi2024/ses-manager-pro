@@ -36,6 +36,14 @@ public class PasswordReauthenticationService {
     private final LocalPasswordLoginPolicy localPasswordLoginPolicy;
     private final Clock clock;
 
+    /** 照合の前の節流と、知っている送信元の判定。未配線（単体の生成）なら使わない。 */
+    private LoginThrottle loginThrottle;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginThrottle(LoginThrottle loginThrottle) {
+        this.loginThrottle = loginThrottle;
+    }
+
     /**
      * 再認証のパスワードを確かめる。誤りは（数える利用者なら）失敗回数に数える。
      *
@@ -47,10 +55,20 @@ public class PasswordReauthenticationService {
                 || !localPasswordLoginPolicy.isPasswordUsableForLogin(user.getUsername())) {
             return matches(user, rawPassword);
         }
-        if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(LocalDateTime.now(clock))) {
+        jakarta.servlet.http.HttpServletRequest request = loginThrottle == null ? null : LoginThrottle.currentRequest();
+        boolean knownSource = request != null && loginThrottle.isKnownSource(user.getId(), request);
+        if (!knownSource && user.getLockedUntil() != null && user.getLockedUntil().isAfter(LocalDateTime.now(clock))) {
+            return false;
+        }
+        // 照合の前に1回分を払う（ENT-AUTH-E C1）。上限の間は、誤りと同じ応答になる
+        String account = "user:" + user.getId();
+        if (request != null && !loginThrottle.tryAcquire(LoginThrottle.Kind.REAUTH, account, request)) {
             return false;
         }
         if (matches(user, rawPassword)) {
+            if (request != null) {
+                loginThrottle.succeed(LoginThrottle.Kind.REAUTH, account, request);
+            }
             return true;
         }
         if (StringUtils.hasText(user.getPassword()) && rawPassword != null) {

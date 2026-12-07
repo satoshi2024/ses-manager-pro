@@ -30,11 +30,10 @@ import java.util.regex.Pattern;
  *
  * <ul>
  *   <li>全て READ COMMITTED（条件の評価で他の表の最新の commit を読むため。{@code WriterIsolationPolicyTest}）。</li>
- *   <li>世代の行を最初に lock し、同じ transaction の中で読み直した状態で条件を評価・指紋を計算する（review P2-3）。読み直しの直後に
- *       失効した開いている開放単位を先に自動閉鎖する（review P2-2 (b)）。</li>
- *   <li>開く順序: 行為者と総スイッチ → 外部への検査（lock の前）→ 世代の行の lock → 失効の先行の閉鎖 → 読直し → 状態 → 条件の評価
+ *   <li>世代の行を最初に lock し、同じ transaction の中で読み直した状態で条件を評価・指紋を計算する（review P2-3）。</li>
+ *   <li>開く順序: 行為者と総スイッチ → 外部への検査（lock の前）→ 世代の行の lock → 読直し → 状態 → 条件の評価
  *       → 版と操作の指紋の照合 → 条件の成否 → 開放状態の行 → 履歴 {@code OPENED}・監査 {@code FEATURE_OPENED}（監査の失敗は全体を
- *       rollback）→ commit の後に全ての管理者へ通知。版・指紋の不一致と条件の不成立は結果の値で返す（失効の先行の閉鎖は commit する）。
+ *       rollback）→ commit の後に全ての管理者へ通知。版・指紋の不一致と条件の不成立は結果の値で返す（状態は変えない）。
  *       条件は開く遷移の目的（{@code Purpose.OPEN}）で評価し、開く遷移の前提（NF05 outbound の {@code barrier.offRecorded}）も含む。
  *       NF05 は OPEN_PENDING_RESTART にし、確認画面に出した接続の内容の指紋（{@code config_fingerprint}）を行に残す（以後、配備の
  *       設定と合わなければ自動で閉じる。ENT-FE-C2）。確かめた内容そのもの（秘密でない値）は、{@code OPENED} に続く履歴
@@ -42,7 +41,8 @@ import java.util.regex.Pattern;
  *   <li>閉鎖は管理者1名で版と理由の区分（code）が必須、自由記述の理由は任意。子を AUTO_CLOSED(PARENT_CLOSED) にし、全ての管理者へ通知
  *       する。</li>
  *   <li>開いた・閉じた理由は履歴の行（{@code t_feature_enablement_event.reason}）と監査に残る（開放状態の {@code open_reason} は最後の
- *       1回だけ）。開くのを拒んだ時は、成り立たない条件の code を INFO log に1行残す（{@link FeatureConditionTrace}）。</li>
+ *       1回だけ）。条件・状態のために開くのを拒んだ時（結果の値と 409）は、成り立たない条件・状態の code を INFO log に1行残す
+ *       （{@link FeatureConditionTrace}。画面はその時だけ番号を出す）。入力の誤り（400）と権限の不足（403）には残さない。</li>
  *   <li>NF07 の行為者は privacy-admin（{@link FeatureEnablementActorPolicy#PRIVACY_ADMIN_RULE_ENABLED}）。権限の規則で、二人目の確認では
  *       ない。閉鎖の hook は {@link FeatureEnablementClosureHook}。</li>
  * </ul>
@@ -87,7 +87,7 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         FeatureEnablementActor checked = actorPolicy.requireActiveAdministrator(actor == null ? null : actor.userId());
         UnitDefinition unit = catalog.unit(feature);
         actorPolicy.requirePrivacyAdminIfRequired(unit.privacyUnit(), checked);
-        requireDatabaseSource();
+        requireDatabaseSource(feature);
         requireMasterAllowed(feature);
         String reason = FeatureEnablementText.requiredReason(command == null ? null : command.reason());
         if (!command.acknowledged()) {
@@ -121,7 +121,7 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         if (before.version() != command.expectedVersion()
                 || !FeatureOpenFingerprint.of(catalog, feature, snapshot, evaluation, configuration)
                         .equals(command.operationFingerprint())) {
-            // 画面で確かめた内容と違う（失効の先行の閉鎖は commit する）
+            // 画面で確かめた内容と違う（状態は変えない）
             write.finish(context);
             return FeatureEnablementOpenResult.contentChanged(FeatureConditionTrace.record("open", feature,
                     FeatureEnablementOpenResult.Outcome.CONTENT_CHANGED.name(), evaluation));
@@ -165,6 +165,7 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
                     .set("closed_by", null).set("closed_at", null).set("unverifiable_since", null)
                     .set("unverifiable_reason", null).set("version", version).set("updated_at", context.now());
             if (stateMapper.update(null, update) != 1) {
+                FeatureConditionTrace.record("open", feature, "CONCURRENT_CHANGE", List.of(), List.of("state.version"));
                 throw BusinessException.of(409, "error.featureEnablement.concurrentChange");
             }
             rowId = row.getId();
@@ -188,8 +189,7 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         context.markChanged(feature);
         write.finish(context);
         write.notifier().notifyAdministrators(unit.restartRequired() ? "openedPendingRestart" : "opened",
-                new Object[]{feature}, "FEATURE_ENABLEMENT:OPENED:" + feature.name() + ":" + context.correlationId(),
-                List.of());
+                new Object[]{feature}, "FEATURE_ENABLEMENT:OPENED:" + feature.name() + ":" + context.correlationId());
         return FeatureEnablementOpenResult.openedAs(newState, version);
     }
 
@@ -220,7 +220,7 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         }
         write.finish(context);
         write.notifier().notifyAdministrators("closed", new Object[]{feature},
-                "FEATURE_ENABLEMENT:CLOSED:" + feature.name() + ":" + context.correlationId(), List.of());
+                "FEATURE_ENABLEMENT:CLOSED:" + feature.name() + ":" + context.correlationId());
     }
 
     @Override
@@ -234,15 +234,16 @@ public class FeatureEnablementServiceImpl implements FeatureEnablementService {
         write.lockStates(context, affected);
         boolean closed = write.closeUnit(context, feature, reasonCode, null);
         write.finish(context);
-        // 自動閉鎖の通知は closeUnit が開放単位ごとに登録する（世代の lock の直後の失効の先行の閉鎖も含む）
+        // 自動閉鎖の通知は closeUnit が開放単位ごとに登録する
         return closed;
     }
 
     // ---------------------------------------------------------------- helper
 
     /** DB の源で開閉している時だけ開く（property の源では、書いても動きは変わらない）。 */
-    private void requireDatabaseSource() {
+    private void requireDatabaseSource(Feature feature) {
         if (stateSource == null || !stateSource.database()) {
+            FeatureConditionTrace.record("open", feature, "NOT_DATABASE_MANAGED", List.of(), List.of("source.property"));
             throw BusinessException.of(409, "error.featureEnablement.notDatabaseManaged");
         }
     }

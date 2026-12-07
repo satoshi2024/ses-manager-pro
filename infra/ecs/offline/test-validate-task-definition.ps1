@@ -16,6 +16,7 @@ param([string]$Filter = '')
 $ErrorActionPreference = 'Stop'
 $Validator = (Resolve-Path (Join-Path $PSScriptRoot 'validate-task-definition.ps1')).Path
 $TemplatePath = (Resolve-Path (Join-Path $PSScriptRoot '..\task-definition.prod.json')).Path
+$LocalTemplatePath = (Resolve-Path (Join-Path $PSScriptRoot '..\task-definition.prod.local-login.json')).Path
 $Self = (Get-Process -Id $PID).Path
 $Utf8 = New-Object System.Text.UTF8Encoding $false
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ('ses-td-selftest-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -33,8 +34,8 @@ function ConvertTo-CommandLine([string[]]$arguments) {
   $quoted -join ' '
 }
 
-function Read-Template {
-  $raw = [System.IO.File]::ReadAllText($TemplatePath)
+function Read-Template([string]$path = $TemplatePath) {
+  $raw = [System.IO.File]::ReadAllText($path)
   if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { return ($raw | ConvertFrom-Json -DateKind String) }
   return ($raw | ConvertFrom-Json)
 }
@@ -53,9 +54,10 @@ function Add-Secret($cd, [string]$name) {
   Set-Prop $cd 'secrets' (@($cd.secrets | Where-Object { $_ }) + [pscustomobject]@{ name = $name; valueFrom = $arn })
 }
 
-# The template with real-looking values: passes -Mode Actual -Phase Initial.
-function New-Initial {
-  $td = Read-Template
+# The template with real-looking values: passes -Mode Actual -Phase Initial. -path picks the login mode template (OIDC by
+# default; the LOCAL template has no IdP settings to fill in).
+function New-Initial([string]$path = $TemplatePath) {
+  $td = Read-Template $path
   $null = $td.PSObject.Properties.Remove('_offlineAcceptanceNotes')
   $td.executionRoleArn = 'arn:aws:iam::123456789012:role/ecsTaskExecutionRole'
   $td.taskRoleArn = 'arn:aws:iam::123456789012:role/ecsTaskRole'
@@ -65,7 +67,9 @@ function New-Initial {
   $scan.image = '123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/ses-clamav@sha256:' + ('b' * 64)
   Set-Env $app 'TRUSTED_PROXIES' '10.0.0.0/16'
   foreach ($n in @('OIDC_ISSUER_URI', 'OIDC_AUTHORIZATION_URI', 'OIDC_TOKEN_URI', 'OIDC_JWK_SET_URI', 'OIDC_USER_INFO_URI')) {
-    Set-Env $app $n ('https://idp.example.invalid/' + $n.ToLowerInvariant())
+    if (@($app.environment | Where-Object { $_.name -ceq $n }).Count -gt 0) {
+      Set-Env $app $n ('https://idp.example.invalid/' + $n.ToLowerInvariant())
+    }
   }
   Set-Env $app 'METRICS_SCRAPER_USERNAME' 'prometheus-scraper'
   $expires = [DateTimeOffset]::Now.AddHours(2).ToString("yyyy-MM-dd'T'HH:mm:sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
@@ -80,15 +84,22 @@ function New-Initial {
   return $td
 }
 
-# After deploy-runbook section 5.5: bootstrap settings removed, two break-glass names, scheduler as given.
-function New-Steady([string]$scheduler) {
-  $td = New-Initial
+# After deploy-runbook section 5.5: bootstrap settings removed, one break-glass name (the emergency account), scheduler as given.
+function New-Steady([string]$scheduler, [string]$path = $TemplatePath) {
+  $td = New-Initial $path
   $app = App $td
   Remove-Env $app 'SECURITY_BOOTSTRAP_ENABLED'
   Remove-Env $app 'SECURITY_BOOTSTRAP_EXPIRES_AT'
-  Set-Env $app 'BREAK_GLASS_USERNAMES' 'bg-admin1,bg-admin2'
+  Set-Env $app 'BREAK_GLASS_USERNAMES' 'bg-emergency1'
   Set-Env $app 'APP_SCHEDULING_ENABLED' $scheduler
   return $td
+}
+
+# The emergency entry (deploy-runbook 5.4): a Japan-time deadline $hours from now and a change ticket.
+function Set-Emergency($cd, [double]$hours, [string]$ticket = 'SEC-2026-12') {
+  $jst = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9)).AddHours($hours)
+  Set-Env $cd 'EMERGENCY_ACCESS_EXPIRES_AT' $jst.ToString("yyyy-MM-dd'T'HH:mm:sszzz", [System.Globalization.CultureInfo]::InvariantCulture)
+  Set-Env $cd 'EMERGENCY_ACCESS_TICKET' $ticket
 }
 
 $Initial = @('-Mode', 'Actual', '-Phase', 'Initial')
@@ -439,51 +450,51 @@ try {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'PROD'; $td }
   Case 'profile Prod (mixed case)' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_PROFILES_ACTIVE' 'Prod'; $td }
-  Case 'FEATURE_NF01_ENABLED at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'FEATURE_NF01_ENABLED at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'FEATURE_NF01_ENABLED' 'true'; $td }
-  Case 'FEATURE_NF01_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'FEATURE_NF01_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF01_ENABLED' 'false'; $td }
-  Case 'PRIVACY_RETENTION_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_RETENTION_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_RETENTION_ENABLED' 'true'; $td }
-  Case 'INTEGRATION_HUB_PUBLIC_API_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'INTEGRATION_HUB_PUBLIC_API_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_PUBLIC_API_ENABLED' 'true'; $td }
-  Case 'INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED after bootstrap (steady)' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_EXTERNAL_TRANSPORT_ENABLED' 'false'; $td }
-  Case 'APP_FEATURES_NF01_ENABLED at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'APP_FEATURES_NF01_ENABLED at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'APP_FEATURES_NF01_ENABLED' 'true'; $td }
-  Case 'APP_FEATURES_NF01_ENABLED after bootstrap' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'APP_FEATURES_NF01_ENABLED after bootstrap' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'APP_FEATURES_NF01_ENABLED' 'true'; $td }
-  Case 'app.features.nf02-customer-portal.enabled at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'app.features.nf02-customer-portal.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'app.features.nf02-customer-portal.enabled' 'true'; $td }
-  Case 'privacy.retention.enabled at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'privacy.retention.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'privacy.retention.enabled' 'true'; $td }
-  Case 'integration.hub.public-api.enabled at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'integration.hub.public-api.enabled at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'integration.hub.public-api.enabled' 'true'; $td }
-  Case 'INTEGRATION_HUB_PUBLICAPI_ENABLED at the first start' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'INTEGRATION_HUB_PUBLICAPI_ENABLED at the first start' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_PUBLICAPI_ENABLED' 'false'; $td }
-  Case 'FEATURE_NF01_ENABLED from the secret store' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'FEATURE_NF01_ENABLED from the secret store' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Add-Secret (App $td) 'FEATURE_NF01_ENABLED'; $td }
-  Case 'FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF01_DUAL_CONFIRMATION_PRIVACY_SIGN_OFF_REF' 'PRIV-1'; $td }
-  Case 'IMPORT_ADMISSION_DECISION_ID in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'IMPORT_ADMISSION_DECISION_ID in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'IMPORT_ADMISSION_DECISION_ID' 'DO-NF06-2026-001'; $td }
-  Case 'IMPORT_ADMISSION_APPROVAL_DIGEST in secrets' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'IMPORT_ADMISSION_APPROVAL_DIGEST in secrets' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Add-Secret (App $td) 'IMPORT_ADMISSION_APPROVAL_DIGEST'; $td }
-  Case 'FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE empty in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE empty in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE' ''; $td }
-  Case 'PRIVACY_APPROVAL_D01_DECISION_ID in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_APPROVAL_D01_DECISION_ID in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_APPROVAL_D01_DECISION_ID' 'D01-1'; $td }
-  Case 'PRIVACY_DSAR_DUE_DAYS in initial' $Initial 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_DSAR_DUE_DAYS in initial' $Initial 'legacy feature switches and retired settings must not be set' {
     $td = New-Initial; Set-Env (App $td) 'PRIVACY_DSAR_DUE_DAYS' '30'; $td }
-  Case 'PRIVACY_DSAR_PACKAGE_MAX_AGE in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_DSAR_PACKAGE_MAX_AGE in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_DSAR_PACKAGE_MAX_AGE' 'P7D'; $td }
-  Case 'PRIVACY_DSAR_IDENTITY_RULE_REF in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_DSAR_IDENTITY_RULE_REF in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'PRIVACY_DSAR_IDENTITY_RULE_REF' 'SOP-1'; $td }
-  Case 'PRIVACY_DSAR_IDENTITY_RULE_REF in secrets' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'PRIVACY_DSAR_IDENTITY_RULE_REF in secrets' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Add-Secret (App $td) 'PRIVACY_DSAR_IDENTITY_RULE_REF'; $td }
-  Case 'INTEGRATION_HUB_INBOUND_DECISION_ID in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'INTEGRATION_HUB_INBOUND_DECISION_ID in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_INBOUND_DECISION_ID' 'DG-05-IN-20261201-01'; $td }
-  Case 'INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST in steady' $SteadyOn 'legacy feature switches and moved approval settings must not be set' {
+  Case 'INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST in steady' $SteadyOn 'legacy feature switches and retired settings must not be set' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_OUTBOUND_APPROVAL_DIGEST' ('a' * 64); $td }
   Case 'app_scheduling_enabled from the secret store' $SteadyOn 'settings checked by value must be in environment' {
     $td = New-Steady 'true'; Remove-Env (App $td) 'APP_SCHEDULING_ENABLED'; Add-Secret (App $td) 'app_scheduling_enabled'; $td }
@@ -525,6 +536,14 @@ try {
     $td = New-Initial; Set-Env (App $td) 'app.features[nf01].enabled' 'true'; $td }
   Case 'bracket form in a secret name' $SteadyOn 'setting names must consist of letters, digits' {
     $td = New-Steady 'true'; Add-Secret (App $td) 'MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE[0]'; $td }
+  foreach ($n in @('SPRING_DATASOURCE_URL', 'SPRING_DATASOURCE_HIKARI_JDBC_URL', 'SPRING_DATASOURCE_HIKARI_DATASOURCEPROPERTIES_SSLMODE',
+      'spring.datasource.hikari.data-source-properties.sslMode', 'SPRING_DATASOURCE_TYPE', 'SPRING_DATASOURCE_DRIVER_CLASS_NAME', 'SPRING_DATASOURCE_HIKARI_DATASOURCECLASSNAME')) {
+    $connectionName = $n
+    Case "$connectionName in environment (the connection comes from DB_URL only)" $Initial 'the database connection must come from DB_URL only' {
+      $td = New-Initial; Set-Env (App $td) $connectionName 'x'; $td }
+  }
+  Case 'SPRING_DATASOURCE_URL in secrets (the connection comes from DB_URL only)' $SteadyOn 'the database connection must come from DB_URL only' {
+    $td = New-Steady 'true'; Add-Secret (App $td) 'SPRING_DATASOURCE_URL'; $td }
   Case 'SPRING_DATASOURCE_PASSWORD in environment' $Initial 'secrets in environment \(use the secret store\)' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_DATASOURCE_PASSWORD' 'plain-text'; $td }
   Case 'APP_BATCH_TOKEN_SECRET in environment' $Initial 'secrets in environment \(use the secret store\)' {
@@ -790,11 +809,11 @@ try {
     $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"feature-enablement":{"max-staleness":"PT300S"}}}'; $td }
   Case 'FEATURE_ENABLEMENT_ALLOWED in the environment SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"FEATURE_ENABLEMENT_ALLOWED":"true"}'; $td }
-  Case 'app.features legacy switch in SPRING_APPLICATION_JSON (A2 N2)' $SteadyOn 'legacy feature switches and moved approval settings must not be set in SPRING_APPLICATION_JSON' {
+  Case 'app.features legacy switch in SPRING_APPLICATION_JSON (A2 N2)' $SteadyOn 'legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON' {
     $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"features":{"nf01-dual-confirmation":{"enabled":true}}}}'; $td }
   Case 'app.features non-legacy key in SPRING_APPLICATION_JSON (A2 N2)' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
     $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"features":{"other":"x"}}}'; $td }
-  Case 'app.import-center.admission in SPRING_APPLICATION_JSON' $SteadyOn 'legacy feature switches and moved approval settings must not be set in SPRING_APPLICATION_JSON' {
+  Case 'app.import-center.admission in SPRING_APPLICATION_JSON' $SteadyOn 'legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON' {
     $td = New-Steady 'true'; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"app":{"import-center":{"admission":{"decision-id":"DO-NF06-2026-001"}}}}'; $td }
   Case 'privacy-trust mounted at /app/config (A2 N1)' $Initial 'privacy-trust must not mount at /, /app, /app/config' {
     $td = New-Initial; (@((App $td).mountPoints | Where-Object { $_.sourceVolume -eq 'privacy-trust' })[0]).containerPath = '/app/config'; $td }
@@ -824,12 +843,72 @@ try {
   Case 'ses-manager workingDirectory override' $Initial 'ses-manager must keep the image working directory' {
     $td = New-Initial; Set-Prop (App $td) 'workingDirectory' '/app/privacy-trust'; $td }
   # recheck fe-e-code P3-3: names that hit only the wildcard of Test-LegacyKey (not in either array), in both phases
-  Case 'FEATURE_NF99_ENABLED (wildcard only)' $Initial 'legacy feature switches and moved approval settings must not be set in any phase' {
+  Case 'FEATURE_NF99_ENABLED (wildcard only)' $Initial 'legacy feature switches and retired settings must not be set in any phase' {
     $td = New-Initial; Set-Env (App $td) 'FEATURE_NF99_ENABLED' 'true'; $td }
-  Case 'APP_FEATURES_NF05_INBOUND_ENABLED (wildcard only)' $SteadyOn 'legacy feature switches and moved approval settings must not be set in any phase' {
+  Case 'APP_FEATURES_NF05_INBOUND_ENABLED (wildcard only)' $SteadyOn 'legacy feature switches and retired settings must not be set in any phase' {
     $td = New-Steady 'true'; Set-Env (App $td) 'APP_FEATURES_NF05_INBOUND_ENABLED' 'false'; $td }
-  Case 'FEATURE_NF07_RETENTION_ENABLED from the secret store (wildcard only)' $Initial 'legacy feature switches and moved approval settings must not be set in any phase' {
+  Case 'FEATURE_NF07_RETENTION_ENABLED from the secret store (wildcard only)' $Initial 'legacy feature switches and retired settings must not be set in any phase' {
     $td = New-Initial; Add-Secret (App $td) 'FEATURE_NF07_RETENTION_ENABLED'; $td }
+
+  # ---- login mode, break-glass name and emergency entry (ENT-AUTH-F1; deploy-runbook 1.0 rows 15 and 43-45, 5.4)
+  Case 'local login template as is (-Mode Template)' @() 'PASS' { $LocalTemplatePath }
+  Case 'local login, actual first start' $Initial 'PASS' { New-Initial $LocalTemplatePath }
+  Case 'local login, steady with the emergency entry' $SteadyOn 'PASS' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) 2; $td }
+  Case 'oidc login, steady with the emergency entry' $SteadyOn 'PASS' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 3.5 'INC#2026/12-01'; $td }
+  Case 'LOGIN_MODE missing' $Initial 'LOGIN_MODE must be given once in environment as exactly OIDC or LOCAL' {
+    $td = New-Initial; Remove-Env (App $td) 'LOGIN_MODE'; $td }
+  Case 'LOGIN_MODE missing in the local template' @() 'LOGIN_MODE must be given once in environment as exactly OIDC or LOCAL' {
+    $td = Read-Template $LocalTemplatePath; Remove-Env (App $td) 'LOGIN_MODE'; $td }
+  Case 'LOGIN_MODE in lower case' $Initial 'LOGIN_MODE must be given once in environment as exactly OIDC or LOCAL' {
+    $td = New-Initial $LocalTemplatePath; Set-Env (App $td) 'LOGIN_MODE' 'local'; $td }
+  Case 'LOGIN_MODE with a space' $SteadyOn 'LOGIN_MODE must be given once in environment as exactly OIDC or LOCAL' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'LOGIN_MODE' 'OIDC '; $td }
+  Case 'LOGIN_MODE as a secret' $Initial 'settings checked by value must be in environment, not secrets: LOGIN_MODE' {
+    $td = New-Initial; Remove-Env (App $td) 'LOGIN_MODE'; Add-Secret (App $td) 'LOGIN_MODE'; $td }
+  Case 'LOGIN_MODE in SPRING_APPLICATION_JSON' $Initial 'SPRING_APPLICATION_JSON sets guarded properties' {
+    $td = New-Initial; Set-Env (App $td) 'SPRING_APPLICATION_JSON' '{"LOGIN_MODE":"LOCAL"}'; $td }
+  Case 'OIDC_ENABLED given with LOGIN_MODE=OIDC' $Initial 'OIDC_ENABLED and LOCAL_LOGIN_ENABLED follow LOGIN_MODE' {
+    $td = New-Initial; Set-Env (App $td) 'OIDC_ENABLED' 'true'; $td }
+  Case 'LOCAL_LOGIN_ENABLED given with LOGIN_MODE=LOCAL' $SteadyOn 'OIDC_ENABLED and LOCAL_LOGIN_ENABLED follow LOGIN_MODE' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Env (App $td) 'LOCAL_LOGIN_ENABLED' 'true'; $td }
+  Case 'local_login_enabled in another spelling' $Initial 'OIDC_ENABLED and LOCAL_LOGIN_ENABLED follow LOGIN_MODE' {
+    $td = New-Initial $LocalTemplatePath; Set-Env (App $td) 'local_login_enabled' 'false'; $td }
+  Case 'OIDC_ISSUER_URI left with LOGIN_MODE=LOCAL' $Initial 'LOGIN_MODE=LOCAL keeps no OIDC setting other than OIDC_TENANT_ID' {
+    $td = New-Initial $LocalTemplatePath; Set-Env (App $td) 'OIDC_ISSUER_URI' 'https://idp.example.invalid/issuer'; $td }
+  Case 'OIDC_CLIENT_SECRET left in secrets with LOGIN_MODE=LOCAL' $SteadyOn 'LOGIN_MODE=LOCAL keeps no OIDC setting other than OIDC_TENANT_ID' {
+    $td = New-Steady 'true' $LocalTemplatePath; Add-Secret (App $td) 'OIDC_CLIENT_SECRET'; $td }
+  Case 'IdP settings missing with LOGIN_MODE=OIDC' $Initial 'prod startup settings missing \(deploy-runbook 1.0\): OIDC_ISSUER_URI' {
+    $td = New-Initial; Remove-Env (App $td) 'OIDC_ISSUER_URI'; $td }
+  Case 'two break-glass names after bootstrap' $SteadyOn 'BREAK_GLASS_USERNAMES must hold exactly one name' {
+    $td = New-Steady 'true'; Set-Env (App $td) 'BREAK_GLASS_USERNAMES' 'bg-emergency1,bg-emergency2'; $td }
+  Case 'admin as the break-glass name after bootstrap' $SteadyOn 'not the bootstrap account admin' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Env (App $td) 'BREAK_GLASS_USERNAMES' 'Admin'; $td }
+  Case 'emergency deadline without a ticket' $SteadyOn 'EMERGENCY_ACCESS_EXPIRES_AT and EMERGENCY_ACCESS_TICKET go together' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 2; Remove-Env (App $td) 'EMERGENCY_ACCESS_TICKET'; $td }
+  Case 'emergency ticket without a deadline' $SteadyOn 'EMERGENCY_ACCESS_EXPIRES_AT and EMERGENCY_ACCESS_TICKET go together' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) 2; Set-Env (App $td) 'EMERGENCY_ACCESS_EXPIRES_AT' ''; $td }
+  Case 'emergency entry at the first start' $Initial 'the emergency entry does not open with the first bootstrap start' {
+    $td = New-Initial $LocalTemplatePath; Set-Emergency (App $td) 2; $td }
+  Case 'emergency deadline 5 hours ahead' $SteadyOn 'must be within 4 hours of the start' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 5; $td }
+  Case 'emergency deadline already past' $SteadyOn 'EMERGENCY_ACCESS_EXPIRES_AT is already past' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) -1; $td }
+  Case 'emergency deadline in UTC' $SteadyOn 'must be Japan time with \+09:00' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 2
+    Set-Env (App $td) 'EMERGENCY_ACCESS_EXPIRES_AT' ([DateTimeOffset]::UtcNow.AddHours(2).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)); $td }
+  Case 'emergency ticket with a space' $SteadyOn 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 2 'SEC 2026'; $td }
+  Case 'emergency ticket of 54 characters (the longest the incident key holds)' $SteadyOn 'PASS' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) 2 ('T' * 54); $td }
+  Case 'emergency ticket of 55 characters' $SteadyOn 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 2 ('T' * 55); $td }
+  Case 'emergency ticket too short' $SteadyOn 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters' {
+    $td = New-Steady 'true' $LocalTemplatePath; Set-Emergency (App $td) 2 'ab'; $td }
+  Case 'emergency deadline as a secret' $SteadyOn 'settings checked by value must be in environment, not secrets: EMERGENCY_ACCESS_EXPIRES_AT' {
+    $td = New-Steady 'true'; Set-Emergency (App $td) 2; Remove-Env (App $td) 'EMERGENCY_ACCESS_EXPIRES_AT'
+    Add-Secret (App $td) 'EMERGENCY_ACCESS_EXPIRES_AT'; $td }
 
   # ---- negative cases kept from earlier rounds
   Case 'profile prod,dev' $Initial 'SPRING_PROFILES_ACTIVE must be exactly prod' {
@@ -871,6 +950,15 @@ try {
     $td = New-Initial; (App $td).image = '123456789012.dkr.ecr.ap-northeast-1.amazonaws.com/ses-manager-pro:latest'; $td }
   Case 'privacy-trust on the uploads access point' $Initial 'privacy-trust must use its own EFS access point' {
     $td = New-Initial; (Vol $td 'privacy-trust').efsVolumeConfiguration.authorizationConfig.accessPointId = 'fsap-0123456789abcdef0'; $td }
+  Case 'template secret in the parameter store' @() 'must be references to a JSON key of a Secrets Manager secret' {
+    $td = Read-Template
+    @((App $td).secrets | Where-Object { $_.name -eq 'SESSION_HASH_KEY' })[0].valueFrom = 'arn:aws:ssm:ap-northeast-1:ACCOUNT_ID:parameter/ses/prod/SESSION_HASH_KEY'; $td }
+  Case 'template secret without a JSON key' @() 'must be references to a JSON key of a Secrets Manager secret' {
+    $td = Read-Template
+    @((App $td).secrets | Where-Object { $_.name -eq 'MFA_ENCRYPTION_KEY' })[0].valueFrom = 'arn:aws:secretsmanager:ap-northeast-1:ACCOUNT_ID:secret:ses/prod/app'; $td }
+  Case 'a real definition may keep a secret in the parameter store' $Initial 'PASS' {
+    $td = New-Initial
+    @((App $td).secrets | Where-Object { $_.name -eq 'SESSION_HASH_KEY' })[0].valueFrom = 'arn:aws:ssm:ap-northeast-1:123456789012:parameter/ses/prod/SESSION_HASH_KEY'; $td }
   Case 'template with an uploads rootDirectory (the inline EFS rule)' @() 'invalid EFS rootDirectory with accessPointId' {
     $td = Read-Template; Set-Prop (Vol $td 'uploads').efsVolumeConfiguration 'rootDirectory' '/ses-manager/uploads'; $td }
 } finally {

@@ -33,6 +33,7 @@ class ProductionTaskDefinitionTemplateTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Path TEMPLATE = Path.of("infra", "ecs", "task-definition.prod.json");
+    private static final Path LOCAL_TEMPLATE = Path.of("infra", "ecs", "task-definition.prod.local-login.json");
     private static final Path VALIDATOR = Path.of("infra", "ecs", "offline", "validate-task-definition.ps1");
     private static final Path SELF_TEST = Path.of("infra", "ecs", "offline", "test-validate-task-definition.ps1");
     private static final Pattern FEATURE_SWITCH =
@@ -50,6 +51,36 @@ class ProductionTaskDefinitionTemplateTest {
                 .doesNotContain("SECURITY_BOOTSTRAP_REOPEN_TICKET", "LOCAL_LOGIN_ENABLED");
         assertThat(names(app.path("environment")).stream().filter(name -> FEATURE_SWITCH.matcher(name).matches()))
                 .as("機能の開閉は画面 /feature-enablement で行うため、旧い機能スイッチの環境変数は置かない（deploy-runbook §1.0 の42）").isEmpty();
+    }
+
+    /**
+     * ENT-AUTH-F1（deploy-runbook §1.0 の43）: 雛形は方式ごとに1つ。OIDC は {@code LOGIN_MODE=OIDC} と IdP の設定を持ち、LOCAL は
+     * {@code LOGIN_MODE=LOCAL} で IdP の設定（{@code OIDC_TENANT_ID} を除く）を持たない。どちらも方式から導く値と緊急の入口を持たず、
+     * LOCAL の雛形の他の項目は OIDC の雛形と同じ。
+     */
+    @Test
+    void 雛形はログインの方式ごとに1つで方式から導く値と緊急の入口を持たない() throws IOException {
+        JsonNode oidc = appContainer();
+        JsonNode local = container(LOCAL_TEMPLATE, "ses-manager");
+        assertThat(environment(oidc, "LOGIN_MODE")).isEqualTo("OIDC");
+        assertThat(environment(local, "LOGIN_MODE")).isEqualTo("LOCAL");
+        for (JsonNode app : List.of(oidc, local)) {
+            List<String> all = new ArrayList<>(names(app.path("environment")));
+            all.addAll(names(app.path("secrets")));
+            assertThat(all).doesNotContain("OIDC_ENABLED", "LOCAL_LOGIN_ENABLED", "EMERGENCY_ACCESS_EXPIRES_AT",
+                    "EMERGENCY_ACCESS_TICKET");
+            assertThat(environment(app, "BREAK_GLASS_USERNAMES")).isEmpty();
+        }
+        List<String> localNames = new ArrayList<>(names(local.path("environment")));
+        localNames.addAll(names(local.path("secrets")));
+        assertThat(localNames.stream().filter(name -> name.startsWith("OIDC_"))).containsExactly("OIDC_TENANT_ID");
+        assertThat(names(oidc.path("environment"))).contains("OIDC_ISSUER_URI", "OIDC_TENANT_ID");
+        assertThat(names(oidc.path("secrets"))).contains("OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET");
+        List<String> oidcOthers = new ArrayList<>(names(oidc.path("environment")));
+        oidcOthers.addAll(names(oidc.path("secrets")));
+        oidcOthers.removeIf(name -> name.startsWith("OIDC_") && !name.equals("OIDC_TENANT_ID") || name.equals("LOGIN_MODE"));
+        localNames.remove("LOGIN_MODE");
+        assertThat(localNames).as("LOCAL の雛形は IdP の設定の他は OIDC の雛形と同じ").containsExactlyInAnyOrderElementsOf(oidcOthers);
     }
 
     @Test
@@ -221,7 +252,7 @@ class ProductionTaskDefinitionTemplateTest {
                 .as("運用値は配備の設定で上書きしない（D-5）").isEmpty();
         assertThat(Files.readString(Path.of("src/main/resources/application-prod.yml"), StandardCharsets.UTF_8))
                 .contains("allowed: ${FEATURE_ENABLEMENT_ALLOWED:true}").contains("source: database");
-        // FE-E01: 全13件の旧い機能スイッチと、署名・設定へ移した承認の値は雛形に置かず、注記に書く。app の起動時検査と ps1 の両方が両 phase で拒否する
+        // FE-E01: 全13件の旧い機能スイッチと、廃止した値・画面の設定へ移した値は雛形に置かず、注記に書く。app の起動時検査と ps1 の両方が両 phase で拒否する
         assertThat(all).doesNotContain("FEATURE_NF01_ENABLED", "FEATURE_NF01_DUAL_CONFIRMATION_ENABLED",
                 "FEATURE_NF02_ENABLED", "FEATURE_NF02_CUSTOMER_PORTAL_ENABLED", "FEATURE_NF02_CUSTOMER_PORTAL_VISIBLE_SINCE",
                 "FEATURE_NF03_ENABLED", "FEATURE_NF03_CERTIFICATION_PII_ENABLED", "FEATURE_NF04_ENABLED",
@@ -289,7 +320,8 @@ class ProductionTaskDefinitionTemplateTest {
                 "app.backupquiesce", "FEATURE_ENABLEMENT_ALLOWED", "APPFEATUREENABLEMENT", "FEATUREENABLEMENT",
                 "app.featureenablement", "app.features", "app.importcenter", "INTEGRATION_HUB_BOUND_TENANT_ID",
                 "INTEGRATIONHUBTOPOLOGYBOUNDTENANTID", "OIDC_ACCEPTED_MFA_AMR", "OIDC_ACCEPTED_MFA_ACR",
-                "PERSISTENT_SESSION_ENABLED", "MFA_CURRENT_KEY_VERSION", "MFA_KEYRING_V2", "MFA_KEYRING_V3")) {
+                "PERSISTENT_SESSION_ENABLED", "MFA_CURRENT_KEY_VERSION", "MFA_KEYRING_V2", "MFA_KEYRING_V3", "LOGIN_MODE",
+                "EMERGENCY_ACCESS_EXPIRES_AT", "EMERGENCY_ACCESS_TICKET", "OIDCENABLED", "LOCALLOGINENABLED", "OIDCTENANTID")) {
             assertThat(validator).as("validate-task-definition.ps1 が %s を検査する", name).contains("'" + name + "'");
         }
         assertThat(validator).contains("$legacySwitchKeys").contains("$legacySettingPrefixes")
@@ -349,7 +381,11 @@ class ProductionTaskDefinitionTemplateTest {
     }
 
     private static JsonNode container(String name) throws IOException {
-        for (JsonNode container : taskDefinition().path("containerDefinitions")) {
+        return container(TEMPLATE, name);
+    }
+
+    private static JsonNode container(Path template, String name) throws IOException {
+        for (JsonNode container : JSON.readTree(Files.readString(template, StandardCharsets.UTF_8)).path("containerDefinitions")) {
             if (name.equals(container.path("name").asText())) {
                 return container;
             }

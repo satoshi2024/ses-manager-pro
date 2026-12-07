@@ -67,7 +67,7 @@ import java.util.regex.Pattern;
  * </ol>
  * 有効化された行の {@code REVOKED} への遷移は本 batch に無い（失効は失効 provider が判定し、照会は {@code POLICY_REVOKED} を返す）。
  * policy が使えるかどうかは説明照会だけで決まり、本 service は実行認可を付与しない。{@code APPROVED_ACTIVE} は処分の承認ではない
- * （D-04 は B1 の処分の入口が確かめる）。
+ * （処分の可否は B1 の処分の入口が確かめる）。
  */
 public class PrivacyPolicyRegistrationService {
 
@@ -102,6 +102,14 @@ public class PrivacyPolicyRegistrationService {
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final Supplier<Actor> actorSource;
+
+    /** 二人の確認の冷却（ENT-AUTH-F1 裁定9）。単体の生成（試験等）では未配線で、判定しない。 */
+    private com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSensitiveActorPolicy(com.ses.service.security.SensitiveActorPolicy sensitiveActorPolicy) {
+        this.sensitiveActorPolicy = sensitiveActorPolicy;
+    }
 
     /** @param trustStructureSound trust 文書の構造に不足が無いか（判定できなければ false を返すこと） */
     PrivacyPolicyRegistrationService(PrivacyAccessGuard accessGuard, OidcSecurityProperties oidcProperties,
@@ -158,6 +166,10 @@ public class PrivacyPolicyRegistrationService {
         accessGuard.requireAllowed(PrivacyAccessGuard.Capability.RETENTION, MANAGE_ACTION);
         Actor actor = requireActor();
         requireOpen();
+        // 冷却の間の管理者は登録できない（登録者と別の privacy-admin が有効にする二人の確認の片方。ENT-AUTH-F1 裁定9）
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(actor.userId());
+        }
         byte[] canonical = decode(request == null ? null : request.envelope(), MAX_ENVELOPE_BASE64);
         byte[] signature = decode(request == null ? null : request.signature(), MAX_SIGNATURE_BASE64);
         VerifiedPolicyRegistration verified;
@@ -351,6 +363,10 @@ public class PrivacyPolicyRegistrationService {
         if (actor.userId().equals(target.getRegisteredBy())) {
             throw new Rejected("SEPARATION_OF_DUTIES",
                     BusinessException.of(403, "error.privacy.policyActivationSeparation"));
+        }
+        // 有効にする人と登録者のどちらかが冷却の間なら有効にしない（ENT-AUTH-F1 裁定9。何も書く前に止める）
+        if (sensitiveActorPolicy != null) {
+            sensitiveActorPolicy.requireSettled(actor.userId(), target.getRegisteredBy());
         }
         RetentionPolicy stored = policyMapper.selectOne(new LambdaQueryWrapper<RetentionPolicy>()
                 .eq(RetentionPolicy::getTenantId, tenantId)

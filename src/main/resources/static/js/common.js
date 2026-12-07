@@ -58,6 +58,25 @@ const SES = {
     },
     
     /**
+     * 管理の変更の直前の確認（step-up。ENT-AUTH-F1 裁定7）。security-common.js の共通の modal を開き、確かめたら true。同時に複数の要求が
+     * 確認を求めても modal は1つだけ開く。modal が無い画面（未ログイン等）は false。
+     */
+    stepUp: {
+        pending: null,
+        confirm: function() {
+            if (!window.SesSecurity || typeof window.SesSecurity.stepUp !== 'function') {
+                return Promise.resolve(false);
+            }
+            if (!SES.stepUp.pending) {
+                SES.stepUp.pending = Promise.resolve(window.SesSecurity.stepUp()).finally(function() {
+                    SES.stepUp.pending = null;
+                });
+            }
+            return SES.stepUp.pending;
+        }
+    },
+
+    /**
      * API呼出ユーティリティ
      * fetch APIのラッパー。CSRF対策、共通エラーハンドリングを含む。
      */
@@ -138,6 +157,12 @@ const SES = {
                     throw new Error('Unauthorized');
                 }
                 if (response.status === 403) {
+                    // 管理の変更の直前の確認（ENT-AUTH-F1 裁定7）: 認証アプリの6桁を確かめたら、同じ要求を1回だけやり直す
+                    if (response.headers.get('X-SES-Error-Code') === 'STEP_UP_REQUIRED' && !options.stepUpRetried
+                            && SES.stepUp && await SES.stepUp.confirm()) {
+                        options.stepUpRetried = true;
+                        return this._fetch(url, options);
+                    }
                     SES.toast.error('アクセス権限がありません。');
                     throw new Error('Forbidden');
                 }
@@ -1254,6 +1279,19 @@ SES.csrf = {
 // ================== jQuery グローバルAjaxハンドラー ==================
 // セッション切れ・未認証時に自動でログインページへリダイレクトする
 $(function() {
+    // 管理の変更の直前の確認（ENT-AUTH-F1 裁定7）: jQuery の要求が 403 STEP_UP_REQUIRED を受けたら、共通の modal で認証アプリの6桁を
+    // 確かめ、もう一度操作するよう案内する（画面ごとの成功の処理を持つ要求は、ここで勝手にやり直さない）
+    $(document).ajaxError(function(event, xhr) {
+        if (xhr && xhr.status === 403 && xhr.getResponseHeader('X-SES-Error-Code') === 'STEP_UP_REQUIRED' && SES.stepUp) {
+            SES.stepUp.confirm().then(function(confirmed) {
+                var form = document.getElementById('step-up-form');
+                if (confirmed && form && form.dataset.msgRetry) {
+                    SES.toast.success(form.dataset.msgRetry);
+                }
+            });
+        }
+    });
+
     $.ajaxSetup({
         beforeSend: function(xhr, settings) {
             // GET/HEAD/OPTIONS 以外にCSRFヘッダーを付与
@@ -1303,6 +1341,10 @@ $(function() {
                         (payload && (payload.data === 'BREAK_GLASS_SCOPE_VIOLATION' || payload.message === 'error.breakGlass.scopeViolation' || payload.message === 'break-glass scope違反です'));
                     if (isScopeViolation) {
                         // break-glass scope違反の受動API要求は画面を描画継続するためToastを抑止する
+                        return;
+                    }
+                    if (xhr.status === 409 && payload && payload.data && payload.data.confirmationRequired === true) {
+                        // 確認を求める応答（LegalEntityConfirmation）。画面が確認の dialog を出すので、失敗のToastを重ねない
                         return;
                     }
                 } catch (e) { /* non-JSON error pages are handled by CustomErrorController */ }

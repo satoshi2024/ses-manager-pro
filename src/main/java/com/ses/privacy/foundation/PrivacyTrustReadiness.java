@@ -12,7 +12,7 @@ import java.util.Map;
  * <p>数えるのは、registry の key が anchor 自身の {@code authorityId:keyId} と一致し、鍵が Ed25519 で（{@link Ed25519PublicKeys}）、
  * 判定の時刻に有効期間内（{@code validFrom <= now < validUntil}。verifier の有効期間の検査と同じ半開区間）で、授権 tenant
  * （呼出し側の権限評価の設定 tenant）を範囲に含み、失効 provider が {@link RevocationStatus#ACTIVE} と答える anchor だけ。
- * UNKNOWN・REVOKED・null・例外・provider 無しは数えない（第1期の常に UNKNOWN の provider では常に開かない）。D-03 の方式の adapter が
+ * UNKNOWN・REVOKED・null・例外・provider 無しは数えない（第1期の常に UNKNOWN の provider では常に開かない）。AWS KMS の adapter が
  * {@code Configured*TrustRegistry} を使わずに registry を実装しても、key の食い違い・Ed25519 以外の鍵の anchor で入口が開かない
  * （RB-NF07-REG review P3-1・P3-2）。有効期間と tenant は anchor だけで決まる verifier の条件で、これを見ないと唯一の組が期限切れ・
  * tenant 外でも入口が開き、要求が毎回403（{@code EXPIRED}／{@code SCOPE_MISMATCH}）になる（RB-NF07-REG delta review P3-1）。

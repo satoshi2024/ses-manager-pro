@@ -149,7 +149,7 @@ SELECT COUNT(*) FROM information_schema.table_constraints WHERE constraint_schem
 
 -- @title 個人情報の項目の一覧（文書の外）の件数
 -- @scope fresh
--- @expect 38
+-- @expect 36
 SELECT COUNT(*) FROM m_pii_data_element
  WHERE tenant_id = 'default' AND data_element_id NOT LIKE 'DOCUMENT:%';
 
@@ -285,31 +285,31 @@ SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE
 
 -- @title 機能の開放の表がある
 -- @scope always
--- @expect 9
+-- @expect 4
 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 't\_feature\_%';
 
 -- @title 機能の開放の記録が無い
 -- @scope fresh
 -- @expect 0
-SELECT (SELECT COUNT(*) FROM t_feature_enablement_generation) + (SELECT COUNT(*) FROM t_feature_enablement_request)
-     + (SELECT COUNT(*) FROM t_feature_enablement_state) + (SELECT COUNT(*) FROM t_feature_enablement_setting)
-     + (SELECT COUNT(*) FROM t_feature_sign_off) + (SELECT COUNT(*) FROM t_feature_sign_off_extension)
-     + (SELECT COUNT(*) FROM t_feature_sign_off_bundle) + (SELECT COUNT(*) FROM t_feature_sign_off_bundle_member)
-     + (SELECT COUNT(*) FROM t_feature_enablement_event);
-
--- @title 機能の開放の申請と署名を1つに限る列がある
--- @scope always
--- @expect 3
-SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE()
-   AND table_name LIKE 't\_feature\_%' AND column_name IN ('pending_slot', 'active_slot')
-   AND extra LIKE '%STORED GENERATED%';
+SELECT (SELECT COUNT(*) FROM t_feature_enablement_generation) + (SELECT COUNT(*) FROM t_feature_enablement_state)
+     + (SELECT COUNT(*) FROM t_feature_enablement_setting) + (SELECT COUNT(*) FROM t_feature_enablement_event);
 
 -- @title 機能の開放の記録の変更と削除を拒む trigger がある
 -- @scope always
--- @expect 6
+-- @expect 2
 SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE()
-   AND event_object_table IN ('t_feature_enablement_event', 't_feature_sign_off_bundle_member',
-   't_feature_sign_off_extension');
+   AND event_object_table = 't_feature_enablement_event';
+
+-- @title 外部システムとの接続を開いた時の内容の記録を求める制約がある
+-- @scope always
+-- @expect 1
+SELECT COUNT(*) FROM information_schema.table_constraints WHERE constraint_schema = DATABASE()
+   AND constraint_type = 'CHECK' AND constraint_name = 'ck_fe_state_fingerprint';
+
+-- @title 廃止した署名の個人情報の項目が無い
+-- @scope fresh
+-- @expect 0
+SELECT COUNT(*) FROM m_pii_data_element WHERE data_element_id LIKE 'FEATURE\_SIGN\_OFF%';
 
 -- @title 機能の開放の menu は管理者だけに見える
 -- @scope fresh
@@ -324,7 +324,7 @@ SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE
 
 -- @title trigger の件数がこの製品の件数と同じ
 -- @scope always
--- @expect 73
+-- @expect 69
 SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();
 
 -- @title 表ごとの trigger の件数

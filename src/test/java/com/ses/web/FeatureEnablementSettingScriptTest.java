@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * 機能の開放の設定の入力と表示（ENT-FE-C3b の P3-6〜8）。実体は Node.js の script {@code src/test/resources/js/feature-enablement-setting-test.js}
+ * 機能の開放の設定の入力と表示、開く操作の失敗の番号（ENT-FE-C3b の P3-6〜8、ENT-FE-C4）。実体は Node.js の script {@code src/test/resources/js/feature-enablement-setting-test.js}
  * で、{@code feature-enablement.js} の関数を原文から取り出して呼ぶ。{@link AutocompleteSuggestMatchTest} と同じく Node.js が必要で、CI では必須。
  */
 class FeatureEnablementSettingScriptTest {

@@ -7,8 +7,6 @@ import com.ses.featureenablement.config.FeatureEnablementProperties;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -23,15 +21,12 @@ import java.util.Optional;
  * if now - s.verifiedAt &gt; maxStaleness: 閉（fail-closed）
  * if !s.masterAllowed: 閉
  * u = s.units[f]; if u.state != OPEN: 閉                    // OPEN_PENDING_RESTART は閉
- * if !(today(JST) &lt; u.openUntil): 閉                       // 要る署名の失効・欠落
  * if u.unverifiableSince != null: 閉                         // 評価できない（全 instance で共有）
  * if overlay.contains(f): 閉                                  // この instance の一時の閉鎖
  * 開
  * </pre>
  */
 public class DatabaseFeatureEnablementStateSource implements FeatureEnablementStateSource {
-
-    private static final ZoneId JST = ZoneId.of("Asia/Tokyo");
 
     private final FeatureEnablementSnapshotHolder holder;
     private final FeatureEnablementOverlay overlay;
@@ -57,9 +52,6 @@ public class DatabaseFeatureEnablementStateSource implements FeatureEnablementSt
         }
         FeatureEnablementSnapshot.UnitView unit = snapshot.unit(feature);
         if (unit.state() != EnablementState.OPEN) {
-            return false;
-        }
-        if (!today().isBefore(unit.openUntil())) {
             return false;
         }
         if (unit.unverifiableSince() != null) {
@@ -95,8 +87,8 @@ public class DatabaseFeatureEnablementStateSource implements FeatureEnablementSt
 
     /**
      * 閉じている理由の code（開いていれば空。画面の実効値の表示。design §15.1 の review P3-10）: {@code snapshot.stale}・
-     * {@code master.closed}・{@code state.<状態>}（理由の code があれば添える）・{@code signoff.window.closed}（期限の経過で自動閉鎖の
-     * 書込みの前）・{@code evaluation.unverifiable}・{@code overlay.<理由>}。
+     * {@code master.closed}・{@code state.<状態>}（理由の code があれば添える）・{@code evaluation.unverifiable}・
+     * {@code overlay.<理由>}。
      */
     @Override
     public List<String> closedReasons(Feature feature) {
@@ -115,8 +107,6 @@ public class DatabaseFeatureEnablementStateSource implements FeatureEnablementSt
         if (unit.state() != EnablementState.OPEN) {
             reasons.add("state." + unit.state().name()
                     + (unit.closedReason() == null ? "" : "(" + unit.closedReason() + ")"));
-        } else if (!today().isBefore(unit.openUntil())) {
-            reasons.add("signoff.window.closed");
         }
         if (unit.unverifiableSince() != null) {
             reasons.add("evaluation.unverifiable");
@@ -132,9 +122,5 @@ public class DatabaseFeatureEnablementStateSource implements FeatureEnablementSt
         Instant verifiedAt = snapshot.verifiedAt();
         return verifiedAt == null
                 || Duration.between(verifiedAt, clock.instant()).compareTo(properties.getMaxStaleness()) > 0;
-    }
-
-    private LocalDate today() {
-        return LocalDate.now(clock.withZone(JST));
     }
 }

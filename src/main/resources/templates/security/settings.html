@@ -13,7 +13,8 @@
                data-session-revoke=#{securitySettings.sessions.revoke},data-session-last=#{securitySettings.sessions.lastSeen},
                data-session-unknown=#{securitySettings.sessions.unknownDevice},data-sessions-empty=#{securitySettings.sessions.empty},
                data-confirm-others=#{securitySettings.sessions.confirmOthers},data-confirm-reissue=#{securitySettings.codes.confirmReissue},
-               data-done-sessions=#{securitySettings.sessions.revoked}">
+               data-done-sessions=#{securitySettings.sessions.revoked},
+               data-pending-logins=#{securitySettings.activity.pending},data-activity-empty=#{securitySettings.activity.empty}">
     <h1 class="h4 fw-bold mb-3">
         <i class="bi bi-shield-check me-2" aria-hidden="true"></i><span th:text="#{securitySettings.title}">自分の安全の設定</span>
     </h1>
@@ -41,6 +42,25 @@
         <h2 class="h6 fw-bold" id="security-sessions-title" th:text="#{securitySettings.sessions.title}">ログイン中の端末</h2>
         <ul class="list-group mb-2" id="security-sessions"></ul>
         <button type="button" class="btn btn-outline-danger btn-sm" id="security-sessions-others" th:text="#{securitySettings.sessions.revokeOthers}">この端末以外を全てログアウトする</button>
+    </section>
+
+    <section class="mb-3" aria-labelledby="security-activity-title">
+        <h2 class="h6 fw-bold" id="security-activity-title" th:text="#{securitySettings.activity.title}">最近のログイン</h2>
+        <p class="small text-warning-emphasis mb-2 d-none" id="security-pending-logins"></p>
+        <ul class="list-group mb-2" id="security-activity"></ul>
+        <!-- 種類ごとの文言（AccountActivityResponse.Kind と1対1） -->
+        <ul class="d-none" id="security-activity-labels">
+            <li data-kind="SIGNED_IN" th:text="#{securitySettings.activity.signedIn}">ログインしました</li>
+            <li data-kind="PASSWORD_CONFIRMED" th:text="#{securitySettings.activity.passwordConfirmed}">パスワードを確認しました（確認コードの入力の前）</li>
+            <li data-kind="FAILED" th:text="#{securitySettings.activity.failed}">ログインに失敗しました</li>
+            <li data-kind="STOPPED" th:text="#{securitySettings.activity.stopped}">停止中のためログインを断りました</li>
+            <li data-kind="RECOVERY_CODE_USED" th:text="#{securitySettings.activity.recoveryCodeUsed}">回復コードを使いました</li>
+            <li data-kind="RECOVERY_CODES_REISSUED" th:text="#{securitySettings.activity.recoveryCodesReissued}">回復コードを作り直しました</li>
+            <li data-kind="AUTHENTICATOR_REGISTERED" th:text="#{securitySettings.activity.authenticatorRegistered}">認証アプリを登録しました</li>
+            <li data-kind="ACTIVATED" th:text="#{securitySettings.activity.activated}">設定コードで口座を設定しました</li>
+            <li data-kind="RELEASED_BY_ADMINISTRATOR" th:text="#{securitySettings.activity.released}">管理者がログインの停止を解除しました</li>
+            <li data-kind="CHANGED_BY_ADMINISTRATOR" th:text="#{securitySettings.activity.changed}">管理者があなたの口座を変更しました</li>
+        </ul>
     </section>
 
     <a class="btn btn-link px-0" href="/" th:text="#{securitySettings.back}">元の画面へ戻る</a>

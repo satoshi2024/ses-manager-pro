@@ -16,6 +16,8 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.List;
 
 /**
  * MFA の鍵（{@code MFA_ENCRYPTION_KEY} と keyring）で行う暗号と hash（ENT-AUTH-D B2・B3）。
@@ -24,7 +26,8 @@ import java.util.HexFormat;
  *   <li>TOTP の secret は AES-256-GCM。新しい形式 {@code a1:<鍵の版>:<IV>:<暗号文>} は、tenant・本人・用途・鍵の版を AAD に束縛し、
  *       別の利用者・別の用途（登録の途中と本番）の値に置き換えられた行を復号できない。</li>
  *   <li>旧い形式 {@code <鍵の版>:<IV>:<暗号文>}（AAD なし）は読める。検証に成功した時に新しい形式へ書き直す
- *       （{@link MfaServiceImpl}。登録の途中の値には旧い形式を認めない）。</li>
+ *       （{@link MfaServiceImpl}。登録の途中の値には旧い形式を認めない）。{@code legacy-formats-readable=false}（prod の既定）では読まない
+ *       （ENT-AUTH-E B12）。</li>
  *   <li>回復コードの hash は、同じ鍵から導出した別の鍵による HMAC（新しい必須の設定を増やさない）。</li>
  * </ul>
  * 設定値・secret・code を log と例外の文言に出さない。
@@ -54,6 +57,8 @@ final class MfaKeyMaterial {
     private static final String DEFAULT_KEY_VERSION = "v1";
     private static final String TOTP_KEY_LABEL = "ses-manager-pro:mfa:totp-aes-gcm:a1";
     private static final String RECOVERY_KEY_LABEL = "ses-manager-pro:mfa:recovery-code-hmac:1";
+    private static final String DEVICE_KEY_LABEL = "ses-manager-pro:account:device-cookie-hmac:1";
+    private static final String ACTIVATION_KEY_LABEL = "ses-manager-pro:account:activation-code-hmac:1";
 
     private final MfaSecurityProperties properties;
     private final SecureRandom secureRandom = new SecureRandom();
@@ -95,7 +100,7 @@ final class MfaKeyMaterial {
                 cipher.updateAAD(associatedData(tenantId, userId, purpose, parts[1]));
                 return new String(cipher.doFinal(Base64.getUrlDecoder().decode(parts[3])), StandardCharsets.UTF_8);
             }
-            if (parts.length == 3 && purpose == Purpose.ACTIVE) {
+            if (parts.length == 3 && purpose == Purpose.ACTIVE && properties.isLegacyFormatsReadable()) {
                 Cipher cipher = Cipher.getInstance(AES_TRANSFORMATION);
                 cipher.init(Cipher.DECRYPT_MODE, legacyKey(parts[0]),
                         new GCMParameterSpec(GCM_TAG_BITS, Base64.getUrlDecoder().decode(parts[1])));
@@ -126,6 +131,31 @@ final class MfaKeyMaterial {
         } catch (IOException e) {
             throw new IllegalStateException("回復コードのhashを計算できません", e);
         }
+    }
+
+    /** 設定コードの hash（小文字の hex）。コードは 160 bit の乱数で、本人を入れなくても取り違えない（行を hash で探す）。 */
+    String activationCodeHash(String keyVersion, String tenantId, String normalizedCode) {
+        return HexFormat.of().formatHex(hmac(derive(keyVersion, ACTIVATION_KEY_LABEL),
+                (tenantId + "\n" + normalizedCode).getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** 端末の cookie の署名（tenant と鍵の版を入れる）。 */
+    byte[] deviceCookieMac(String keyVersion, String tenantId, byte[] payload) {
+        byte[] prefix = (tenantId + "\n" + keyVersion + "\n").getBytes(StandardCharsets.UTF_8);
+        byte[] message = java.util.Arrays.copyOf(prefix, prefix.length + payload.length);
+        System.arraycopy(payload, 0, message, prefix.length, payload.length);
+        return hmac(derive(keyVersion, DEVICE_KEY_LABEL), message);
+    }
+
+    /** 設定されている鍵の版（今の版が先頭）。 */
+    List<String> keyVersions() {
+        LinkedHashSet<String> versions = new LinkedHashSet<>();
+        versions.add(currentKeyVersion());
+        versions.add(DEFAULT_KEY_VERSION);
+        if (properties.getKeyring() != null) {
+            versions.addAll(properties.getKeyring().keySet());
+        }
+        return versions.stream().filter(this::hasKey).toList();
     }
 
     /** 鍵の版の設定があるか（外された版の hash は照合しない）。 */

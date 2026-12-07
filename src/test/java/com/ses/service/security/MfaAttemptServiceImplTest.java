@@ -67,7 +67,7 @@ class MfaAttemptServiceImplTest {
 
         InOrder order = inOrder(mapper);
         order.verify(mapper).selectByIdForUpdate(10L);
-        order.verify(mapper).store(10L, 3, user.getWindowStartedAt(), null);
+        order.verify(mapper).store(10L, 3, user.getWindowStartedAt(), null, now, 1);
         verify(transactionManager, atLeastOnce()).getTransaction(argThat(
                 definition -> definition.getPropagationBehavior() == TransactionDefinition.PROPAGATION_REQUIRES_NEW));
         verify(mapper, never()).insert(any(MfaAttemptGuard.class));
@@ -76,13 +76,17 @@ class MfaAttemptServiceImplTest {
     @Test
     void 上限の回は払った時に止め期限を返し次は払わせない() {
         MfaAttemptGuard user = row(10L, 4, now.minusSeconds(30), "ANY_SESSION", "ANY_SOURCE");
-        assertEquals(now.plusSeconds(900), service.reserve(7L, request));
-        verify(mapper).store(10L, 5, user.getWindowStartedAt(), now.plusSeconds(900));
+        assertEquals(new MfaAttemptLimit(now.plusSeconds(900), false), service.reserve(7L, request));
+        verify(mapper).store(10L, 5, user.getWindowStartedAt(), now.plusSeconds(900), now, 1);
 
         user.setLockedUntil(now.plusSeconds(900));
+        org.mockito.Mockito.clearInvocations(mapper, transactionManager);
         BusinessException refused = assertThrows(BusinessException.class, () -> service.reserve(7L, request));
         assertEquals(429, refused.getCode());
-        verify(mapper, org.mockito.Mockito.times(1)).store(anyLong(), anyInt(), any(), any());
+        // 止まっている間の要求は、行の lock も transaction も取らずに断る（接続を1行の待ちで埋めない。ENT-AUTH-E N5）
+        verify(mapper, never()).selectByIdForUpdate(any());
+        verify(transactionManager, never()).getTransaction(any());
+        verify(mapper, never()).store(anyLong(), anyInt(), any(), any(), any(), anyInt());
     }
 
     @Test
@@ -90,7 +94,7 @@ class MfaAttemptServiceImplTest {
         MfaAttemptGuard user = row(10L, 5, now.minusSeconds(300), "ANY_SESSION", "ANY_SOURCE");
         user.setLockedUntil(now);
         assertNull(service.reserve(7L, request));
-        verify(mapper).store(10L, 1, now, now);
+        verify(mapper).store(10L, 1, now, now, now, 1);
     }
 
     @Test
@@ -103,7 +107,7 @@ class MfaAttemptServiceImplTest {
         MfaAttemptGuard source = row(12L, 5, now, "ANY_SESSION", "192.0.2.10");
         source.setLockedUntil(now.plusMinutes(1));
         assertThrows(BusinessException.class, () -> service.reserve(7L, request));
-        verify(mapper, never()).store(anyLong(), anyInt(), any(), any());
+        verify(mapper, never()).store(anyLong(), anyInt(), any(), any(), any(), anyInt());
 
         MfaAttemptGuard user = row(10L, 5, now, "ANY_SESSION", "ANY_SOURCE");
         user.setLockedUntil(now.plusMinutes(1));
@@ -114,7 +118,7 @@ class MfaAttemptServiceImplTest {
         // 対照: どの行も止まっていなければ払える
         user.setLockedUntil(null);
         service.reserve(7L, another);
-        verify(mapper).store(10L, 6, now, now.plusSeconds(900));
+        verify(mapper).store(10L, 6, now, now.plusSeconds(900), now, 1);
     }
 
     @Test
@@ -132,9 +136,9 @@ class MfaAttemptServiceImplTest {
         service.recordFailure(7L, request);
 
         verify(mapper).selectByIdForUpdate(10L);
-        verify(mapper).store(11L, 5, now.minusSeconds(30), now.plusSeconds(900));
-        verify(mapper).store(12L, 1, now, null);
-        verify(mapper, never()).store(org.mockito.ArgumentMatchers.eq(10L), anyInt(), any(), any());
+        verify(mapper).store(11L, 5, now.minusSeconds(30), now.plusSeconds(900), null, 0);
+        verify(mapper).store(12L, 1, now, null, null, 0);
+        verify(mapper, never()).store(org.mockito.ArgumentMatchers.eq(10L), anyInt(), any(), any(), any(), anyInt());
     }
 
     @Test
@@ -144,11 +148,53 @@ class MfaAttemptServiceImplTest {
 
         service.recordSuccess(7L, request);
 
-        verify(mapper).store(10L, 0, null, null);
-        verify(mapper).store(11L, 0, null, null);
+        verify(mapper).store(10L, 0, null, null, null, 0);
+        verify(mapper).store(11L, 0, null, null, null, 0);
         // 対照: 行が無ければ何もしない
         service.recordSuccess(8L, request);
-        verify(mapper, org.mockito.Mockito.times(2)).store(anyLong(), anyInt(), any(), any());
+        verify(mapper, org.mockito.Mockito.times(2)).store(anyLong(), anyInt(), any(), any(), any(), anyInt());
+    }
+
+    /** B16: 短い窓で止まらない速さの推測も、24時間で20回で止める（24時間か、管理者の解除まで）。 */
+    @Test
+    void 長い窓の上限に達したら24時間止め成功は1回分だけを戻す() {
+        MfaAttemptGuard user = row(10L, 0, null, "ANY_SESSION", "ANY_SOURCE");
+        user.setLongWindowStartedAt(now.minusHours(23));
+        user.setLongFailedCount(18);
+        assertNull(service.reserve(7L, request));
+        verify(mapper).store(10L, 1, now, null, now.minusHours(23), 19);
+        user.setLongFailedCount(19);
+        assertEquals(new MfaAttemptLimit(now.plusHours(24), true), service.reserve(7L, request));
+        verify(mapper).store(10L, 1, now, now.plusHours(24), now.minusHours(23), 20);
+
+        user.setLongFailedCount(20);
+        service.recordSuccess(7L, request);
+        verify(mapper).store(10L, 0, null, null, now.minusHours(23), 19);
+
+        // 24時間を過ぎたら数え直す
+        user.setLongWindowStartedAt(now.minusHours(24));
+        assertNull(service.reserve(7L, request));
+        verify(mapper).store(10L, 1, now, null, now, 1);
+    }
+
+    /** B11: 以前にログインに成功した送信元は、その送信元の行で数える。知らない送信元の誤りで止まっても巻き込まれない。 */
+    @Test
+    void 知っている送信元は知らない送信元からの停止に巻き込まれない() {
+        LoginThrottle throttle = mock(LoginThrottle.class);
+        when(throttle.isKnownSource(7L, request)).thenReturn(true);
+        service.setLoginThrottle(throttle);
+        row(10L, 5, now, "ANY_SESSION", "ANY_SOURCE").setLockedUntil(now.plusHours(24));
+        row(12L, 0, null, "ANY_SESSION", "192.0.2.10");
+
+        assertNull(service.reserve(7L, request));
+        verify(mapper).store(12L, 1, now, null, now, 1);
+
+        // 対照: 知らない送信元は止まっている
+        when(throttle.isKnownSource(7L, request)).thenReturn(false);
+        assertEquals(429, assertThrows(BusinessException.class, () -> service.reserve(7L, request)).getCode());
+        // 送信元の合計は払わない（1人が同じ NAT の全員の確認を止められないように。ENT-AUTH-E2 P1-2・P3-9）
+        verify(throttle, never()).tryAcquire(any(), any(), any());
+        verify(throttle, never()).succeed(any(), any(), any());
     }
 
     @Test
@@ -160,7 +206,7 @@ class MfaAttemptServiceImplTest {
 
         assertNull(service.reserve(7L, request));
 
-        verify(mapper).store(10L, 1, now, null);
+        verify(mapper).store(10L, 1, now, null, now, 1);
     }
 
     private MfaAttemptGuard row(long id, int failed, LocalDateTime window, String session, String source) {

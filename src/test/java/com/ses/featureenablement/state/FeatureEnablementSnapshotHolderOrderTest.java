@@ -166,6 +166,6 @@ class FeatureEnablementSnapshotHolderOrderTest {
     }
 
     private static FeatureEnablementSnapshot snapshot(long generation) {
-        return new FeatureEnablementSnapshot(generation, NOW, NOW, true, Map.of(), Map.of(), Map.of(), Map.of());
+        return new FeatureEnablementSnapshot(generation, NOW, NOW, true, Map.of(), Map.of());
     }
 }

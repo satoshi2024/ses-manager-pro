@@ -1,7 +1,9 @@
 package com.ses.controller.page;
 
 import com.ses.service.security.AuthenticationSubjects;
+import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.MfaService;
+import com.ses.service.security.SecondFactorAccess;
 import com.ses.service.security.SecondFactorPending;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -21,10 +23,15 @@ import java.time.Instant;
 public class MfaPageController {
 
     private final ObjectProvider<Clock> clock;
+    private final ObjectProvider<SecondFactorAccess> secondFactorAccess;
 
     @GetMapping("/mfa/setup")
     public String setup(Authentication authentication, HttpServletRequest request, Model model) {
         model.addAttribute("setupMinutes", setupMinutes(authentication, request));
+        SecondFactorAccess access = secondFactorAccess.getIfAvailable();
+        // 設定コードで管理する利用者の初めての登録は、設定コードの画面でだけ行う（この画面は案内だけを出す）
+        model.addAttribute("activationRequired", access != null && !access.isEnrolled(authentication)
+                && access.requirementFor(authentication) == MfaRequirementPolicy.Requirement.LOCAL_USER);
         return "mfa/setup";
     }
 

@@ -84,6 +84,32 @@ class PwaRestoreAuthorizationServiceTest {
     @AfterEach
     void clearContext() { SecurityContextHolder.clearContext(); }
 
+    /** ENT-AUTH-E2 P2-2: 照合の前に節流を払う。知っている送信元からの誤りは口座の停止に数えないため、無いと推測し放題になる。 */
+    @Test
+    void 再認証は照合の前に節流を払い上限なら照合も計数もしない() {
+        com.ses.service.security.LoginThrottle throttle = mock(com.ses.service.security.LoginThrottle.class);
+        service.setLoginThrottle(throttle);
+        PwaRestoreReauthenticateRequest wrong = reauth(nonce(1), "scope-v2");
+        wrong.setPassword("wrong");
+        org.springframework.mock.web.MockHttpServletRequest http = new org.springframework.mock.web.MockHttpServletRequest();
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(http));
+        try {
+            assertThatThrownBy(() -> service.reauthenticate(wrong, session, authentication))
+                    .hasMessage("error.pwa.restore.rejected");
+            verify(failureRecorder, never()).record(any(), any());
+            when(throttle.tryAcquire(com.ses.service.security.LoginThrottle.Kind.REAUTH, "user:7", http)).thenReturn(true);
+            assertThatThrownBy(() -> service.reauthenticate(wrong, session, authentication))
+                    .hasMessage("error.pwa.restore.rejected");
+            verify(failureRecorder).record(7L, "tenant-a");
+            verify(throttle, never()).succeed(any(), any(), any());
+            assertThat(service.reauthenticate(reauth(nonce(1), "scope-v2"), session, authentication).proof()).isNotBlank();
+            verify(throttle).succeed(com.ses.service.security.LoginThrottle.Kind.REAUTH, "user:7", http);
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
     @Test
     void proofはdigestだけをsessionへ保存しconfirmで単回消費される() {
         PwaRestoreReauthenticateRequest reauth = reauth(nonce(1), "scope-v2");
@@ -336,8 +362,8 @@ class PwaRestoreAuthorizationServiceTest {
         when(identityService.load(7L, "tenant-a")).thenReturn(new CurrentIdentity(7L, "user-a", "tenant-a",
                 "要員", "pw", java.time.LocalDateTime.ofInstant(NOW.plusSeconds(1800), ZoneOffset.UTC),
                 44L, 9L, identity.linkedAt(), true));
-        assertThatThrownBy(() -> service.confirm(confirm(lockProof.proof(), nonce(19), "scope-v2"),
-                session, authentication)).hasMessage("error.pwa.restore.rejected");
+        // 再認証の後に他人の誤りで起きた停止は、確認済みの本人の復元を止めない（ENT-AUTH-E B1）
+        service.confirm(confirm(lockProof.proof(), nonce(19), "scope-v2"), session, authentication);
     }
 
     @Test
@@ -506,6 +532,37 @@ class PwaRestoreAuthorizationServiceTest {
         // sessionを確かめられない場合もfail-closed（R2-P3-1）。
         assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, null)).isFalse();
         verify(failureRecorder, never()).record(any(), any());
+        verify(identityService, never()).load(any(), any());
+    }
+
+    /**
+     * ENT-AUTH-F1 裁定7: 回復コードで入った session は復元に使えない。prod の LOCAL の方式（{@code requireTotp}）は、認証アプリ（TOTP）で
+     * 確かめた session だけ。方式の判定を配線した service も同じ判定で拒む。
+     */
+    @Test
+    void 回復コードのsessionは復元できずLOCALの方式は認証アプリで確かめたsessionだけ() {
+        MockHttpSession recovery = new MockHttpSession();
+        recovery.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(7L, "tenant-a",
+                        com.ses.service.security.MfaEvidenceMethod.RECOVERY_CODE, NOW));
+        assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, recovery)).isFalse();
+        MockHttpSession totp = new MockHttpSession();
+        totp.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(7L, "tenant-a",
+                        com.ses.service.security.MfaEvidenceMethod.TOTP, NOW));
+        assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, totp, true)).isTrue();
+        assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, session, true))
+                .as("第二要素の証拠の無い session").isFalse();
+        assertThat(PwaRestoreAuthorizationService.supportsPasswordReauthentication(authentication, session, false)).isTrue();
+
+        com.ses.service.security.PrivilegedSessionPolicy local = mock(com.ses.service.security.PrivilegedSessionPolicy.class);
+        when(local.localProduction()).thenReturn(true);
+        service.setPrivilegedSessionPolicy(local);
+        assertThat(service.restoreAvailable(authentication, totp)).isTrue();
+        assertThat(service.restoreAvailable(authentication, session)).isFalse();
+        PwaRestoreReauthenticateRequest request = reauth(nonce(50), "scope-v2");
+        assertThatThrownBy(() -> service.reauthenticate(request, session, authentication))
+                .isInstanceOf(PwaRestoreReauthUnsupportedException.class);
         verify(identityService, never()).load(any(), any());
     }
 

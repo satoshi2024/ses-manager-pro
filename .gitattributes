@@ -23,3 +23,5 @@ infra/ecs/clamav/*.conf text eol=lf
 scripts/release/*.py text eol=lf
 scripts/release/*.txt text eol=lf
 scripts/release/**/*.txt text eol=lf
+# RDS の証明書の束は byte を変えない（SHA-256 を試験と image の build が確かめる）
+infra/rds-ca/global-bundle.pem -text

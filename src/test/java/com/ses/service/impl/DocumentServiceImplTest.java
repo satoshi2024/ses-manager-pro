@@ -445,6 +445,31 @@ class DocumentServiceImplTest {
         assertEquals("error.document.disposalSelfApproval", ex.getMessageKey());
     }
 
+    /** ENT-AUTH-F1 裁定9: 承認する人と申請者のどちらかが冷却の間なら承認しない。 */
+    @Test
+    void approveDisposal_coolingActor_throws403BeforeApproving() {
+        DocumentDisposalRequest req = new DocumentDisposalRequest();
+        req.setId(201L);
+        req.setDocumentId(5L);
+        req.setStatus("PENDING");
+        req.setRequestedBy(2L);
+        when(documentDisposalRequestMapper.selectById(201L)).thenReturn(req);
+        Document doc = new Document();
+        doc.setId(5L);
+        doc.setTenantId("default");
+        doc.setDocumentType("CONTRACT");
+        when(documentMapper.selectOne(any())).thenReturn(doc);
+        com.ses.service.security.SensitiveActorPolicy cooling = mock(com.ses.service.security.SensitiveActorPolicy.class);
+        doThrow(com.ses.common.exception.BusinessException.of(403, "error.sensitiveActor.cooling")).when(cooling)
+                .requireSettled(any(), any(Long[].class));
+        sut.setSensitiveActorPolicy(cooling);
+
+        var ex = assertThrows(BusinessException.class, () -> sut.approveDisposal(201L));
+        assertEquals(403, ex.getCode());
+        assertEquals("error.sensitiveActor.cooling", ex.getMessageKey());
+        verify(cooling).requireSettled(1L, 2L);
+    }
+
     @Test
     void computeRetentionUntil_undeterminedStartRule_returnsNull() {
         Document doc = new Document();

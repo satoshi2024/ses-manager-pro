@@ -124,6 +124,24 @@ class MfaServiceImplTest {
                 call -> call.getArgument(1).equals(mfa.getEncryptedTotpSecret()) ? 1 : 0);
     }
 
+    /** ENT-AUTH-E3 P3-9・P3-10: lock の順は利用者行 → 登録の行。登録し直しは端末と送信元を、回復コードの作り直しは端末を忘れる。 */
+    @Test
+    void 登録と作り直しは利用者行を先にlockし端末と送信元を忘れる() {
+        LoginThrottle throttle = org.mockito.Mockito.mock(LoginThrottle.class);
+        service.setLoginThrottle(throttle);
+        service.enable(1L, TotpUtil.code(service.setup(1L).secret(), CURRENT_STEP, 6), CONTEXT);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(sysUserMapper, userMfaMapper, recoveryCodeMapper);
+        order.verify(sysUserMapper).selectByIdForUpdate(1L);
+        order.verify(userMfaMapper).activatePending(eq(10L), anyString(), anyString(), anyString(), any(), anyLong(), anyString());
+        verify(throttle, never()).forgetTrust(any());
+        service.reissueRecoveryCodes(1L, CONTEXT);
+        order.verify(sysUserMapper).selectByIdForUpdate(1L);
+        order.verify(recoveryCodeMapper).revokeAvailable(eq(TENANT), eq(1L), any());
+        verify(throttle).forgetDevices(1L);
+        service.enable(1L, TotpUtil.code(service.setup(1L).secret(), CURRENT_STEP, 6), CONTEXT);
+        verify(throttle).forgetTrust(1L);
+    }
+
     @Test
     void breakGlassだけMFA必須である() {
         UsernamePasswordAuthenticationToken authentication =
@@ -359,6 +377,23 @@ class MfaServiceImplTest {
         verify(userMfaMapper, org.mockito.Mockito.times(1)).rewriteSecret(anyLong(), anyString(), anyString(), anyString());
     }
 
+    /** ENT-AUTH-E B12: 旧い形式を読まない構成（prod の既定）では、旧い形式の TOTP・回復コードは使えない。 */
+    @Test
+    void 旧い形式を読まない構成では旧い形式の登録と回復コードを認めない() {
+        String secret = TotpUtil.generateSecret();
+        mfa.setEncryptedTotpSecret(legacyCipher("v1", "test-only-mfa-key", secret));
+        mfa.setEnabledAt(LocalDateTime.now(clock));
+        when(recoveryCodeMapper.selectAvailable(TENANT, 1L)).thenReturn(List.of(legacyCode(22L, "ABCD-1234")));
+        lenient().when(recoveryCodeMapper.markUsed(eq(22L), any())).thenReturn(1);
+        mfaProperties.setLegacyFormatsReadable(false);
+        assertThat(service.authenticate(1L, TotpUtil.code(secret, CURRENT_STEP, 6))).isEqualTo(MfaVerification.REJECTED);
+        assertThat(service.authenticate(1L, "ABCD-1234")).isEqualTo(MfaVerification.REJECTED);
+        assertThat(service.overview(1L).remainingRecoveryCodes()).isZero();
+        // 対照: 読む構成では使える
+        mfaProperties.setLegacyFormatsReadable(true);
+        assertThat(service.authenticate(1L, "ABCD-1234")).isEqualTo(MfaVerification.RECOVERY_CODE);
+    }
+
     /** B2: 鍵の輪番。旧い鍵が残っていれば読めて新しい鍵で書き直し、旧い鍵を外した後も書き直した値は読める。 */
     @Test
     void 鍵を替えた後は検証に成功した時に新しい鍵で書き直し旧い鍵が無ければ復号しない() {
@@ -373,8 +408,12 @@ class MfaServiceImplTest {
         assertThat(rewritten.getValue()).startsWith("a1:v2:");
 
         mfaProperties.setEncryptionKey("rotated-away");
-        assertThatThrownBy(() -> service.authenticate(1L, TotpUtil.code(secret, CURRENT_STEP, 6)))
-                .as("旧い鍵を外すと、書き直していない値は読めない").isInstanceOf(IllegalStateException.class);
+        assertThat(service.authenticate(1L, TotpUtil.code(secret, CURRENT_STEP, 6)))
+                .as("旧い鍵を外すと、書き直していない値は読めない").isEqualTo(MfaVerification.REJECTED);
+        // 復号できなくても、回復コードは照合する（ENT-AUTH-E N1）
+        when(recoveryCodeMapper.selectAvailable(TENANT, 1L)).thenReturn(List.of(legacyCode(22L, "ABCD-1234")));
+        when(recoveryCodeMapper.markUsed(eq(22L), any())).thenReturn(1);
+        assertThat(service.authenticate(1L, "ABCD-1234")).isEqualTo(MfaVerification.RECOVERY_CODE);
         mfa.setEncryptedTotpSecret(rewritten.getValue());
         assertThat(service.authenticate(1L, TotpUtil.code(secret, CURRENT_STEP, 6))).isEqualTo(MfaVerification.TOTP);
     }
@@ -385,14 +424,15 @@ class MfaServiceImplTest {
         String secret = enroll();
         String mine = mfa.getEncryptedTotpSecret();
         mfa.setUserId(2L);
-        assertThatThrownBy(() -> service.authenticate(2L, TotpUtil.code(secret, CURRENT_STEP, 6)))
-                .as("別の利用者の行へ移した暗号文").isInstanceOf(IllegalStateException.class);
+        assertThat(service.authenticate(2L, TotpUtil.code(secret, CURRENT_STEP, 6)))
+                .as("別の利用者の行へ移した暗号文").isEqualTo(MfaVerification.REJECTED);
         mfa.setUserId(1L);
 
         MfaSetupResponse pending = service.setup(1L);
         mfa.setEncryptedTotpSecret(mfa.getPendingTotpSecret());
-        assertThatThrownBy(() -> service.authenticate(1L, TotpUtil.code(pending.secret(), CURRENT_STEP, 6)))
-                .as("登録の途中の暗号文を本番の列へ移した").isInstanceOf(IllegalStateException.class);
+        assertThat(service.authenticate(1L, TotpUtil.code(pending.secret(), CURRENT_STEP, 6)))
+                .as("登録の途中の暗号文を本番の列へ移した").isEqualTo(MfaVerification.REJECTED);
+        assertThat(service.verifyTotp(1L, TotpUtil.code(pending.secret(), CURRENT_STEP, 6))).isFalse();
         mfa.setEncryptedTotpSecret(mine);
         mfa.setPendingTotpSecret(mine);
         assertThatThrownBy(() -> service.enable(1L, TotpUtil.code(secret, CURRENT_STEP, 6), CONTEXT))

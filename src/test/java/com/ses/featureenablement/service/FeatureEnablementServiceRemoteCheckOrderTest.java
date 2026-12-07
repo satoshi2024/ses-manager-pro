@@ -1,6 +1,10 @@
 package com.ses.featureenablement.service;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.ses.config.feature.Feature;
+import com.ses.entity.FeatureEnablementState;
 import com.ses.featureenablement.FeatureEnablementTestSnapshots;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.condition.FeatureConditionCheck;
@@ -15,9 +19,11 @@ import com.ses.featureenablement.state.FeatureEnablementSnapshotLoader;
 import com.ses.featureenablement.state.FeatureEnablementStateSource;
 import com.ses.featureenablement.state.FeatureEnablementTenant;
 import com.ses.mapper.FeatureEnablementStateMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -61,15 +67,20 @@ class FeatureEnablementServiceRemoteCheckOrderTest {
     private final FeatureEnablementSnapshot snapshot = FeatureEnablementTestSnapshots.builder(NOW).build();
     /** 条件を満たさない評価で止める（順序だけを見る）。 */
     private final FeatureEvaluation unsatisfied = new FeatureEvaluation(Feature.NF04, FeatureEvaluationContext.Purpose.OPEN,
-            List.of(FeatureConditionCheck.unsatisfied("fixture.unsatisfied", FeatureConditionCheck.Category.AUTO, false)),
+            List.of(FeatureConditionCheck.unsatisfied("fixture.unsatisfied", FeatureConditionCheck.Category.AUTO)),
             NOW);
     private final FeatureEnablementStateSource databaseSource = mock(FeatureEnablementStateSource.class);
+    private final FeatureEnablementStateMapper stateMapper = mock(FeatureEnablementStateMapper.class);
+    private final Logger traceLogger = (Logger) LoggerFactory.getLogger(FeatureConditionTrace.class);
+    private final ListAppender<ILoggingEvent> traceLog = new ListAppender<>();
     private FeatureEnablementServiceImpl service;
 
     @BeforeEach
     void setUp() {
+        traceLog.start();
+        traceLogger.addAppender(traceLog);
         service = new FeatureEnablementServiceImpl(write, actorPolicy, registry, catalog,
-                mock(FeatureEnablementStateMapper.class), databaseSource, new FeatureEnablementProperties());
+                stateMapper, databaseSource, new FeatureEnablementProperties());
         when(databaseSource.database()).thenReturn(true);
         when(actorPolicy.requireActiveAdministrator(any())).thenReturn(admin);
         when(write.begin(any())).thenReturn(context);
@@ -80,6 +91,11 @@ class FeatureEnablementServiceRemoteCheckOrderTest {
         when(context.today()).thenReturn(TODAY);
         when(context.now()).thenReturn(NOW_LOCAL);
         when(registry.evaluate(any(), any())).thenReturn(unsatisfied);
+    }
+
+    @AfterEach
+    void detachTraceLog() {
+        traceLogger.detachAppender(traceLog);
     }
 
     @Test
@@ -124,8 +140,33 @@ class FeatureEnablementServiceRemoteCheckOrderTest {
                 com.ses.common.exception.BusinessException.class);
         assertThat(rejected.getCode()).isEqualTo(409);
         assertThat(rejected.getMessageKey()).isEqualTo("error.featureEnablement.notDatabaseManaged");
+        assertThat(traceLog.list).as("画面の番号から追える行").singleElement().satisfies(line ->
+                assertThat(line.getFormattedMessage()).contains("operation=open feature=NF04 outcome=NOT_DATABASE_MANAGED "
+                        + "failing=[] reasons=[source.property] reference=corr-"));
         verify(registry, never()).refreshRemote(any());
         verify(write, never()).begin(any());
+    }
+
+    /** ENT-FE-C4（c12b P3-8）: 行の版が変わっていて更新できない 409 にも、画面の番号から追える行を残す（履歴は書かない）。 */
+    @Test
+    void 開放状態の行の更新が版の違いで0件なら409にし番号から追える行を残す() {
+        FeatureEvaluation satisfied = new FeatureEvaluation(Feature.NF04, FeatureEvaluationContext.Purpose.OPEN,
+                List.of(FeatureConditionCheck.satisfied("fixture.satisfied", FeatureConditionCheck.Category.AUTO, null)), NOW);
+        when(registry.evaluate(any(), any())).thenReturn(satisfied);
+        FeatureEnablementState row = new FeatureEnablementState();
+        row.setId(7L);
+        row.setVersion(3);
+        when(write.lockState(context, Feature.NF04)).thenReturn(row);
+        when(stateMapper.update(any(), any())).thenReturn(0);
+        com.ses.common.exception.BusinessException rejected = org.assertj.core.api.Assertions.catchThrowableOfType(
+                () -> service.open(Feature.NF04, new FeatureEnablementOpenCommand(-1, FeatureOpenFingerprint.of(catalog,
+                        Feature.NF04, snapshot, satisfied), "版の違い", true), admin),
+                com.ses.common.exception.BusinessException.class);
+        assertThat(rejected.getCode()).isEqualTo(409);
+        assertThat(rejected.getMessageKey()).isEqualTo("error.featureEnablement.concurrentChange");
+        assertThat(traceLog.list).singleElement().satisfies(line -> assertThat(line.getFormattedMessage()).contains(
+                "operation=open feature=NF04 outcome=CONCURRENT_CHANGE failing=[] reasons=[state.version] reference=corr-"));
+        verify(write, never()).event(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     /** ENT-FE-C1b（P3-7）: 開いている開放単位の内容の確認（開く遷移の前提を含む評価）は、一覧に出す最後の結果にしない。 */

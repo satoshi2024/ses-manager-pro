@@ -49,13 +49,13 @@ import java.util.function.Supplier;
  *       で始まる名前と、綴りが完全に {@code FEATURE_ENABLEMENT_ALLOWED} である名前以外の {@code FEATUREENABLEMENT} で始まる名前があれば止める
  *       （{@code SPRING_APPLICATION_JSON}・{@code spring.application.json} の {@code app.feature-enablement} と
  *       {@code FEATURE_ENABLEMENT_*} は総スイッチを含めて止める）。D-5: 配備の設定は鍵と総スイッチだけで、{@code max-staleness} を
- *       大きくして fail-closed を外すことも防ぐ。{@code evaluation-initial-delay}・{@code sign-off-purge-cron} も同じ（review rb-fe-a1
+ *       大きくして fail-closed を外すことも防ぐ。{@code evaluation-initial-delay} も、撤去した設定の名前も同じ（review rb-fe-a1
  *       P3-5）。JSON の key は環境変数・system property と同じ名前でも別に判定する: Spring は JSON の値を環境変数より優先するため、
  *       環境変数が {@code FEATURE_ENABLEMENT_ALLOWED=false} でも JSON に同名の key があれば JSON の値で起動する（名前で1つにまとめると
  *       JSON の key を見落とし、緊急の総スイッチが開のまま起動する。独立再確認 fe-e-code P2-1）。</li>
  *   <li><b>旧い変数</b>（prod）: 全 13 開放単位の旧い開閉の変数（{@link Feature#environmentVariable()}・
  *       {@link Feature#propertyName()} の全ての綴り）が環境変数・system property・{@code SPRING_APPLICATION_JSON} にあれば止める
- *       （§18 J-12・FE-E02。無視すると運用者が開閉を誤解する）。開閉以外の旧い変数（画面の署名・設定へ移したか、廃止した値。
+ *       （§18 J-12・FE-E02。無視すると運用者が開閉を誤解する）。開閉以外の旧い変数（画面の設定へ移したか、廃止した値。
  *       {@link #LEGACY_SETTING_RULES}）も同じく無条件に拒否する。</li>
  * </ul>
  *
@@ -80,7 +80,7 @@ public class FeatureEnablementProductionValidator implements SmartInitializingSi
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /**
-     * 開閉以外の旧い変数の規則（画面の署名・設定へ移したか、廃止した値。D-5・FE-E02）。段階 B・C・D がそれぞれ足した拒否を1つの表に
+     * 開閉以外の旧い変数の規則（画面の設定へ移したか、廃止した値。D-5・FE-E02）。段階 B・C・D がそれぞれ足した拒否を1つの表に
      * まとめた（段階の整合 M1）。各行は対応する開放単位（参照情報）と名前（環境変数と property の綴り）で、正規化した名前がどれかの名前
      * （正規化）で始まる変数を無条件に拒否する（前方一致のため list の添字の付いた綴りも拾う。review rb-fe-c P3-8）。
      * 配備の設定に残る運用値（{@code PRIVACY_DSAR_DEADLINE_WARNING_DAYS}・Journal・trust・行参照の鍵・NF05 の許可の一覧等）は、どの行の

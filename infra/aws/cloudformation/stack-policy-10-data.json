@@ -1,0 +1,72 @@
+{
+  "Statement": [
+    { "Effect": "Allow", "Action": "Update:*", "Principal": "*", "Resource": "*" },
+    {
+      "Effect": "Deny",
+      "Action": ["Update:Replace", "Update:Delete"],
+      "Principal": "*",
+      "Resource": [
+        "LogicalResourceId/DataKey",
+        "LogicalResourceId/SecretsKey",
+        "LogicalResourceId/DbErrorLogGroup",
+        "LogicalResourceId/Db",
+        "LogicalResourceId/FileSystem",
+        "LogicalResourceId/UploadsAccessPoint",
+        "LogicalResourceId/PrivacyTrustAccessPoint",
+        "LogicalResourceId/IntegrationTrustAccessPoint",
+        "LogicalResourceId/BackupVault",
+        "LogicalResourceId/AppLogGroup",
+        "LogicalResourceId/MigratorLogGroup",
+        "LogicalResourceId/WafLogGroup",
+        "LogicalResourceId/BatchTokenSecret",
+        "LogicalResourceId/SessionHashKeySecret",
+        "LogicalResourceId/MfaEncryptionKeySecret",
+        "LogicalResourceId/PwaContextSecret",
+        "LogicalResourceId/BpBankAccountKeySecret",
+        "LogicalResourceId/CertificationNumberKeySecret",
+        "LogicalResourceId/ComplianceCredentialKeySecret",
+        "LogicalResourceId/ComplianceFingerprintKeySecret",
+        "LogicalResourceId/MetricsScraperPasswordSecret",
+        "LogicalResourceId/FreeeTokenKeySecret",
+        "LogicalResourceId/AppDatabaseSecret",
+        "LogicalResourceId/AppDatabaseUrlSecret",
+        "LogicalResourceId/MigratorDatabaseSecret",
+        "LogicalResourceId/InitialAdminSecret",
+        "LogicalResourceId/OidcSecret",
+        "LogicalResourceId/SmtpSecret",
+        "LogicalResourceId/FreeeSecret",
+        "LogicalResourceId/IntegrationTruststoreSecret",
+        "LogicalResourceId/ImportRowReferenceKeySecret",
+        "LogicalResourceId/IntegrationPublicIdKeySecret",
+        "LogicalResourceId/IntegrationCryptoKeySecret",
+        "LogicalResourceId/IntegrationPepperSecret"
+      ]
+    },
+    {
+      "Effect": "Deny",
+      "Action": "Update:*",
+      "Principal": "*",
+      "Resource": [
+        "LogicalResourceId/DataKey",
+        "LogicalResourceId/SecretsKey",
+        "LogicalResourceId/BatchTokenSecret",
+        "LogicalResourceId/SessionHashKeySecret",
+        "LogicalResourceId/MfaEncryptionKeySecret",
+        "LogicalResourceId/PwaContextSecret",
+        "LogicalResourceId/BpBankAccountKeySecret",
+        "LogicalResourceId/CertificationNumberKeySecret",
+        "LogicalResourceId/ComplianceCredentialKeySecret",
+        "LogicalResourceId/ComplianceFingerprintKeySecret",
+        "LogicalResourceId/MetricsScraperPasswordSecret",
+        "LogicalResourceId/FreeeTokenKeySecret",
+        "LogicalResourceId/AppDatabaseSecret",
+        "LogicalResourceId/MigratorDatabaseSecret",
+        "LogicalResourceId/InitialAdminSecret",
+        "LogicalResourceId/ImportRowReferenceKeySecret",
+        "LogicalResourceId/IntegrationPublicIdKeySecret",
+        "LogicalResourceId/IntegrationCryptoKeySecret",
+        "LogicalResourceId/IntegrationPepperSecret"
+      ]
+    }
+  ]
+}

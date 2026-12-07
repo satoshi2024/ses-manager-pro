@@ -19,11 +19,9 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 
-import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 
@@ -129,9 +127,7 @@ class FeatureEnablementActorPolicyTest {
     }
 
     @Test
-    void lock中と無効と削除済みと管理者以外と別tenantは不可() {
-        SysUser locked = user(1L, "管理者");
-        locked.setLockedUntil(LocalDateTime.ofInstant(NOW, ZoneId.systemDefault()).plusMinutes(5));
+    void 無効と削除済みと管理者以外と別tenantは不可でログインの失敗による停止は見ない() {
         SysUser disabled = user(2L, "管理者");
         disabled.setStatus(0);
         SysUser deleted = user(3L, "管理者");
@@ -139,17 +135,17 @@ class FeatureEnablementActorPolicyTest {
         SysUser sales = user(4L, "営業");
         SysUser otherTenant = user(5L, "管理者");
         otherTenant.setTenantId("tenant-x");
-        for (SysUser user : List.of(locked, disabled, deleted, sales, otherTenant)) {
+        for (SysUser user : List.of(disabled, deleted, sales, otherTenant)) {
             when(mapper.selectByIdAndTenant(user.getId(), TENANT)).thenReturn(user);
             assertDenied(() -> policy().requireActiveAdministrator(user.getId()));
         }
         assertDenied(() -> policy().requireActiveAdministrator(9L));
         assertDenied(() -> policy().requireActiveAdministrator(null));
 
-        // lock の期限を過ぎていれば可
-        SysUser unlocked = user(6L, "管理者");
-        unlocked.setLockedUntil(LocalDateTime.ofInstant(NOW, ZoneId.systemDefault()).minusMinutes(1));
-        when(mapper.selectByIdAndTenant(6L, TENANT)).thenReturn(unlocked);
+        // 他人がパスワードを誤り続けて起こせる停止は、ログイン済みの本人の授権を止めない（ENT-AUTH-E B1）
+        SysUser locked = user(6L, "管理者");
+        locked.setLockedUntil(LocalDateTime.ofInstant(NOW, ZoneId.systemDefault()).plusMinutes(5));
+        when(mapper.selectByIdAndTenant(6L, TENANT)).thenReturn(locked);
         assertThat(policy().requireActiveAdministrator(6L).userId()).isEqualTo(6L);
     }
 
@@ -167,6 +163,44 @@ class FeatureEnablementActorPolicyTest {
         assertDenied(() -> policy().resolve(local, localTotpVerified(1L)));
         // 未認証・principal の無い認証も不可
         assertDenied(() -> policy().resolve(null, new MockHttpSession()));
+    }
+
+    /**
+     * ENT-AUTH-F1 裁定7: prod の LOCAL の方式では、認証アプリ（TOTP）で確かめた local の session の管理者が行為者になれる（IdP 無しで機能を
+     * 開ける）。回復コードの session・第二要素の証拠の無い session・緊急の口座の session はなれない。方式を読めない生成は今までどおり不可。
+     */
+    @Test
+    void prodのLOCALの方式は認証アプリで確かめたlocalのsessionの管理者だけが行為者になれる() {
+        environment.setActiveProfiles("prod");
+        environment.setProperty(com.ses.config.LoginMode.PROPERTY, "LOCAL");
+        SysUser admin = user(1L, "管理者");
+        when(mapper.selectByIdAndTenant(1L, TENANT)).thenReturn(admin);
+        FeatureEnablementActorPolicy policy = policy();
+        policy.setPrivilegedSessionPolicy(new com.ses.service.security.PrivilegedSessionPolicy(
+                new com.ses.service.security.impl.SessionAuthenticationAssuranceResolver(), environment,
+                provider(new com.ses.config.LoginModePolicy(environment, Map::of, java.util.Properties::new)), provider(oidc),
+                provider(null), java.time.Clock.systemUTC()));
+        Authentication local = localAuthentication(admin);
+
+        assertThat(policy.resolve(local, localTotpVerified(1L)).userId()).isEqualTo(1L);
+        MockHttpSession recovery = new MockHttpSession();
+        recovery.setAttribute(com.ses.service.security.MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new com.ses.service.security.MfaSessionEvidence(1L, TENANT,
+                        com.ses.service.security.MfaEvidenceMethod.RECOVERY_CODE, java.time.Instant.now()));
+        assertDenied(() -> policy.resolve(local, recovery));
+        assertDenied(() -> policy.resolve(local, new MockHttpSession()));
+        MockHttpSession incident = localTotpVerified(1L);
+        incident.setAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE, 10L);
+        assertDenied(() -> policy.resolve(local, incident));
+        // 方式の判定を配線しない生成（単体の試験・slice）は、今までどおり prod の local の session を通さない
+        assertDenied(() -> policy().resolve(local, localTotpVerified(1L)));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
     }
 
     /** FE-C05（J-05・design §11.3）: NF07 の行為者は有効な privacy-admin の所属者だけ。NF07 以外は所属を問わない。 */
@@ -214,7 +248,10 @@ class FeatureEnablementActorPolicyTest {
         SysUser locked = user(2L, "管理者");
         locked.setLockedUntil(LocalDateTime.ofInstant(NOW, ZoneId.systemDefault()).plusHours(1));
         when(mapper.selectActiveByRoleAndTenant("管理者", TENANT)).thenReturn(List.of(active, locked));
-        assertThat(policy().activeAdministratorIds()).containsExactly(1L);
+        SysUser disabled = user(3L, "管理者");
+        disabled.setStatus(0);
+        when(mapper.selectActiveByRoleAndTenant("管理者", TENANT)).thenReturn(List.of(active, locked, disabled));
+        assertThat(policy().activeAdministratorIds()).as("ログインの失敗による停止の間も届く").containsExactly(1L, 2L);
     }
 
     // ---------------------------------------------------------------- helper
@@ -223,8 +260,7 @@ class FeatureEnablementActorPolicyTest {
     private FeatureEnablementActorPolicy policy() {
         ObjectProvider<OidcSecurityProperties> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(oidc);
-        return new FeatureEnablementActorPolicy(mapper, environment, provider, FeatureEnablementTenant.fixed(TENANT),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+        return new FeatureEnablementActorPolicy(mapper, environment, provider, FeatureEnablementTenant.fixed(TENANT));
     }
 
     @SuppressWarnings("unchecked")
@@ -234,7 +270,7 @@ class FeatureEnablementActorPolicyTest {
         ObjectProvider<com.ses.mapper.UserPermissionGroupMapper> membersProvider = mock(ObjectProvider.class);
         when(membersProvider.getIfAvailable()).thenReturn(members);
         return new FeatureEnablementActorPolicy(mapper, environment, provider, FeatureEnablementTenant.fixed(TENANT),
-                Clock.fixed(NOW, ZoneOffset.UTC), membersProvider);
+                membersProvider);
     }
 
     private static SysUser user(Long id, String role) {

@@ -61,7 +61,7 @@ public class SessionAuthenticationAssuranceResolver implements AuthenticationAss
             return none(breakGlass, bootstrap);
         }
         return new AuthenticationAssurance(evidence.method() == MfaEvidenceMethod.TOTP ? Level.LOCAL_TOTP
-                : Level.LOCAL_RECOVERY_CODE, evidence.verifiedAt(), breakGlass, bootstrap);
+                : Level.LOCAL_RECOVERY_CODE, evidence.verifiedAt(), breakGlass, bootstrap, evidence.restrictedUntil());
     }
 
     private static AuthenticationAssurance none(boolean breakGlass, boolean bootstrap) {

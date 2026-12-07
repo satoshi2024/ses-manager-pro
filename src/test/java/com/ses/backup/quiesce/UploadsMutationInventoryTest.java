@@ -60,14 +60,15 @@ class UploadsMutationInventoryTest {
                     "scan が CLEAN なら published へ移す"),
             mutates("service.impl.FileStorageServiceImpl#delete:Files.deleteIfExists",
                     "service.impl.FileStorageServiceImpl#delete", "実体の削除"),
-            dir("service.impl.FileStorageServiceImpl#rescan:Files.createDirectories", "published の directory"),
-            mutates("service.impl.FileStorageServiceImpl#rescan:Files.move", "service.impl.FileStorageServiceImpl#rescan",
-                    "再 scan が CLEAN なら published へ移す（metadata を書けなければ戻す）"),
+            dir("service.impl.FileStorageServiceImpl#rescanWithResult:Files.createDirectories", "published の directory"),
+            mutates("service.impl.FileStorageServiceImpl#rescanWithResult:Files.move", "service.impl.FileStorageServiceImpl#rescanWithResult",
+                    "再 scan が CLEAN なら published へ移す"),
+            mutates("service.impl.FileStorageServiceImpl#moveBackToQuarantine:Files.move",
+                    "service.impl.FileStorageServiceImpl#moveBackToQuarantine",
+                    "再 scan の後に隔離へ戻す（公開の行を書けなかった時と、別の再 scan が先に公開した file をウイルスと判定した時）"),
             mutates("service.impl.FileStorageServiceImpl#deleteQuietly:Files.deleteIfExists",
                     "service.impl.FileStorageServiceImpl#storeBytes",
-                    "保存に失敗した実体の後始末。storeBytes の assert の後（discardServerGenerated を含む）と、登録されなかった"
-                            + "署名の文書の削除（discardUnregistered。自身も assert を呼んでから消す。review rb-fe-a1 1a4fd48d 差分"
-                            + " P3-N1）だけで呼ばれる"),
+                    "保存に失敗した実体の後始末。storeBytes の assert の後（discardServerGenerated を含む）だけで呼ばれる"),
             // LocalDocumentStorage（upload root/documents の quarantine・published）
             dir("service.storage.impl.LocalDocumentStorage#<init>:Files.createDirectories",
                     "bean の初期化の時の quarantine・published の directory（prod の UNARMED でも動く。D-P2-7）"),
@@ -134,7 +135,15 @@ class UploadsMutationInventoryTest {
                     "上の一時 file の削除（文書台帳への登録は LocalDocumentStorage を通る）"),
             outside("nf01.preflight.LifecycleAuthorizationPreflight#write:Files.createDirectories",
                     "読むだけの CLI の報告の出力先（運用者が指定する directory。app の upload root ではない）"),
-            outside("nf01.preflight.LifecycleAuthorizationPreflight#write:Files.writeString", "上の報告の file を書く"));
+            outside("nf01.preflight.LifecycleAuthorizationPreflight#write:Files.writeString", "上の報告の file を書く"),
+            // 移行用の image の uploads init（app とは別の process。app を初めて起動する前に、空の保存先にだけ作る）
+            dir("migrator.UploadsLayout#createDirectory:Files.createDirectory",
+                    "access point の root の版の directory v0（app の upload root はその後に作る current）"),
+            outside("migrator.UploadsLayout#createLink:Files.createSymbolicLink",
+                    "access point の root の current（app の upload root そのものの pointer。空の保存先にだけ作り、在れば失敗する）"),
+            // 移行用の image の net preflight（access point の root の、自分で作った一時 file だけ。app の upload root の外）
+            outside("migrator.NetProbe#efs:Files.write", "access point の root に、新しい名前の一時 file を作る（在れば失敗する）"),
+            outside("migrator.NetProbe#efs:Files.deleteIfExists", "上の一時 file の削除"));
 
     @Test
     void mainのfileを変える呼出しは3分類の既知の一覧と一致しuploadsを変えるものはassertの下にある() throws IOException {

@@ -86,8 +86,13 @@ class LifecycleResignationGateActionsUnitTest {
         when(sysUserMapper.update(isNull(), any())).thenReturn(1);
         when(portalUserEngineerLinkMapper.selectActiveForEngineerInTenant(ENGINEER_ID, TENANT))
                 .thenReturn(List.of(portalLink(301L)));
+        com.ses.service.security.AccountCredentialCleanup cleanup =
+                org.mockito.Mockito.mock(com.ses.service.security.AccountCredentialCleanup.class);
+        checker.setAccountCredentials(cleanup);
 
         checker.executeAutomaticGateActions(resignationCase(), engineer());
+        // 停止した利用者の設定コードを残さない（ENT-AUTH-E2 P3-6）
+        verify(cleanup).onDisabled(USER_ID, "RESIGNATION_COMPLETED");
 
         // W3-16b（計画 §3.4・§3.5 規則5）: 3（停止）→ 8（所属）→ 9（紐付け）→ 10（担当営業）の後に葉（session）。
         InOrder order = inOrder(sysUserMapper, authorizationEpochFence, organizationService, engineerAccountLinkService,
@@ -113,7 +118,7 @@ class LifecycleResignationGateActionsUnitTest {
         com.ses.service.security.AdministratorContinuityGuard.Snapshot snapshot =
                 new com.ses.service.security.AdministratorContinuityGuard.Snapshot("RESIGNATION_COMPLETE",
                         List.of(USER_ID), List.of(), true);
-        org.mockito.Mockito.doThrow(BusinessException.of(400, "error.user.adminContinuity.oidcAdministrators", 2, 3))
+        org.mockito.Mockito.doThrow(BusinessException.of(400, "error.user.adminContinuity.dailyAdministrators", 2, 3))
                 .when(guard).verify(snapshot);
         checker.setAdministratorContinuityGuard(guard);
         SysUser promoted = activeUser(null);
@@ -125,7 +130,7 @@ class LifecycleResignationGateActionsUnitTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> checker.executeAutomaticGateActions(resignationCase(), engineer()));
 
-        assertEquals("error.user.adminContinuity.oidcAdministrators", ex.getMessageKey());
+        assertEquals("error.user.adminContinuity.dailyAdministrators", ex.getMessageKey());
         InOrder order = inOrder(sysUserMapper, guard, authorizationEpochFence);
         order.verify(sysUserMapper).selectByIdAndTenantForUpdate(USER_ID, TENANT);
         order.verify(guard).captureLocked("RESIGNATION_COMPLETE", promoted);

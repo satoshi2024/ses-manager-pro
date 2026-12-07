@@ -14,7 +14,9 @@ import com.ses.entity.SysUser;
 import com.ses.service.AuditLogService;
 import com.ses.service.security.AccountLockService;
 import com.ses.service.security.AdministratorMfaResetService;
+import com.ses.service.security.AdministratorOperationService;
 import com.ses.service.security.AuthenticationMetrics;
+import com.ses.service.security.MfaAttemptLimit;
 import com.ses.service.security.MfaAttemptService;
 import com.ses.service.security.MfaChangeContext;
 import com.ses.service.security.MfaEvidenceMethod;
@@ -85,6 +87,8 @@ class SecuritySessionApiControllerTest {
     @Mock
     private AdministratorMfaResetService administratorMfaResetService;
     @Mock
+    private AdministratorOperationService administratorOperations;
+    @Mock
     private SecurityNotifier securityNotifier;
     @Mock
     private ObjectProvider<MeterRegistry> registries;
@@ -98,12 +102,15 @@ class SecuritySessionApiControllerTest {
     @BeforeEach
     void setUp() {
         lenient().when(registries.getIfAvailable()).thenReturn(registry);
+        // 確認・理由・記録・通知は AdministratorOperationServiceTest が見る。ここでは変更をそのまま実行する
+        lenient().when(administratorOperations.run(any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any(), any(), any()))
+                .thenAnswer(call -> ((java.util.function.Supplier<?>) call.getArgument(6)).get());
         SecondFactorAccess policy = new SecondFactorAccess(new DefaultMfaRequirementPolicy(mfaService, null), mfaService, null,
                 false);
         SessionAuthenticationAssuranceResolver resolver = new SessionAuthenticationAssuranceResolver();
         controller = new SecuritySessionApiController(mfaService, persistentSessionService, mfaAttemptService, auditLogService,
-                policy, resolver, new SecondFactorLoginService(persistentSessionService, accountLockService, policy, clock),
-                new StepUpService(resolver, mfaService, clock), administratorMfaResetService, securityNotifier,
+                policy, resolver, new SecondFactorLoginService(persistentSessionService, accountLockService, policy, mfaService, clock),
+                new StepUpService(resolver, mfaService, clock), administratorMfaResetService, administratorOperations, securityNotifier,
                 new AuthenticationMetrics(registries));
         request = new MockHttpServletRequest();
         response = new MockHttpServletResponse();
@@ -134,11 +141,11 @@ class SecuritySessionApiControllerTest {
 
         assertThrows(BusinessException.class,
                 () -> controller.reset(1L, new MfaResetRequest("紛失"), current(), request));
-        verify(administratorMfaResetService, never()).reset(any(), any(), any(), any());
+        verify(administratorMfaResetService, never()).reset(any(), any(), any(), any(), any());
 
         // 対照: 他人の解除は管理者の操作として通す（理由を渡す）
         controller.reset(2L, new MfaResetRequest("紛失"), current(), request);
-        verify(administratorMfaResetService).reset(1L, "admin", 2L, "紛失");
+        verify(administratorMfaResetService).reset(1L, "admin", 2L, "紛失", null);
     }
 
     @Test
@@ -163,12 +170,26 @@ class SecuritySessionApiControllerTest {
         LocalDateTime lockedUntil = LocalDateTime.of(2026, 11, 29, 1, 15);
         when(mfaService.isRequired(any())).thenReturn(true);
         when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
-        when(mfaAttemptService.reserve(1L, request)).thenReturn(lockedUntil);
+        when(mfaAttemptService.reserve(1L, request)).thenReturn(new MfaAttemptLimit(lockedUntil, false));
 
         assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
 
         verify(securityNotifier).secondFactorLocked(1L, lockedUntil);
         assertThat(registry.counter("ses.auth.locks", "kind", "second_factor").count()).isEqualTo(1);
+    }
+
+    /** B16: 1日の上限に達したら、本人と全ての管理者へ知らせる。 */
+    @Test
+    void 一日の上限に達したら本人と管理者へ知らせる() {
+        LocalDateTime until = LocalDateTime.of(2026, 11, 30, 1, 0);
+        when(mfaService.isRequired(any())).thenReturn(true);
+        when(mfaService.authenticate(1L, "000000")).thenReturn(MfaVerification.REJECTED);
+        when(mfaAttemptService.reserve(1L, request)).thenReturn(new MfaAttemptLimit(until, true));
+
+        assertThrows(BusinessException.class, () -> controller.verify(new MfaCodeRequest("000000"), current(), request, response));
+
+        verify(securityNotifier).secondFactorStopped(1L, until);
+        verify(securityNotifier, never()).secondFactorLocked(any(), any());
     }
 
     @Test
@@ -338,12 +359,12 @@ class SecuritySessionApiControllerTest {
         when(mfaService.restrictedUntil(1L)).thenReturn(LocalDateTime.of(2026, 11, 30, 1, 0));
         assertThatThrownBy(() -> controller.reset(1L, new MfaResetRequest("紛失"), current(), request))
                 .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.restricted");
-        verify(administratorMfaResetService, never()).reset(any(), any(), any(), any());
+        verify(administratorMfaResetService, never()).reset(any(), any(), any(), any(), any());
 
         // 対照: 制限が無ければ、認証アプリで確かめた session で解除できる
         when(mfaService.restrictedUntil(1L)).thenReturn(null);
         controller.reset(1L, new MfaResetRequest("紛失"), current(), request);
-        verify(administratorMfaResetService).reset(1L, "admin", 1L, "紛失");
+        verify(administratorMfaResetService).reset(1L, "admin", 1L, "紛失", null);
     }
 
     /** P3-7: 第二要素を確かめるまでは、登録済みかと「第二要素の前」かだけを返し、登録の情報を照会もしない。 */
@@ -381,6 +402,12 @@ class SecuritySessionApiControllerTest {
         assertThatThrownBy(() -> controller.setup(current(), request))
                 .isInstanceOf(BusinessException.class).hasMessage("error.mfa.reauthenticationRequired");
         putEvidence(1L, MfaEvidenceMethod.TOTP, NOW.minus(Duration.ofHours(1)));
+        // 回復コードから登録し直した認証アプリで確かめた OIDC の session からの登録し直しで、24時間の制限を外せない（ENT-AUTH-E N4）
+        when(mfaService.restrictedUntil(1L)).thenReturn(LocalDateTime.of(2026, 11, 30, 1, 0));
+        assertThatThrownBy(() -> controller.setup(current(), request))
+                .isInstanceOf(BusinessException.class).hasMessage("error.stepUp.restricted");
+        verify(mfaService, never()).setup(1L);
+        when(mfaService.restrictedUntil(1L)).thenReturn(null);
         controller.setup(current(), request);
         verify(mfaService).setup(1L);
         assertThat(new SessionAuthenticationAssuranceResolver().resolve(current(), request.getSession()).level())

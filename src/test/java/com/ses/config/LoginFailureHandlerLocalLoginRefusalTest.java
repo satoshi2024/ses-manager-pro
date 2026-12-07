@@ -134,7 +134,7 @@ class LoginFailureHandlerLocalLoginRefusalTest {
 
         MockHttpServletResponse locked = new MockHttpServletResponse();
         handler.onAuthenticationFailure(loginRequest("locked-user"), locked, new LockedException("locked"));
-        assertThat(locked.getRedirectedUrl()).isEqualTo("/login?locked");
+        assertThat(locked.getRedirectedUrl()).as("停止中かどうかを応答で区別させない").isEqualTo("/login?error");
         verify(accountLockService, never()).onLoginFailure("locked-user");
     }
 

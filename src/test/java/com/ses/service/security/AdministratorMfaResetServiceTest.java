@@ -53,6 +53,8 @@ class AdministratorMfaResetServiceTest {
     private final AuditLogService auditLogService = mock(AuditLogService.class);
     private final NotificationService notificationService = mock(NotificationService.class);
     private final AdministratorStartupConditions conditions = mock(AdministratorStartupConditions.class);
+    private final UserActivationService activations = mock(UserActivationService.class);
+    private final LoginThrottle loginThrottle = mock(LoginThrottle.class);
     private final OidcSecurityProperties oidcProperties = new OidcSecurityProperties();
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     private AdministratorMfaResetService service;
@@ -66,9 +68,9 @@ class AdministratorMfaResetServiceTest {
         messages.setDefaultEncoding("UTF-8");
         messages.setFallbackToSystemLocale(false);
         SecurityNotifier notifier = new SecurityNotifier(provider(notificationService),
-                provider((PlatformTransactionManager) null), sysUserMapper, oidcProperties, messages);
+                provider((PlatformTransactionManager) null), sysUserMapper, oidcProperties, messages, null);
         service = new AdministratorMfaResetService(mfaService, sysUserMapper, oidcProperties, auditLogService, notifier,
-                streamProvider(conditions), new ObjectMapper(), clock);
+                streamProvider(conditions), new ObjectMapper(), activations, loginThrottle, clock);
         SysUser target = user(5L, "bg-1", "管理者");
         when(sysUserMapper.selectByIdAndTenant(5L, "default")).thenReturn(target);
         when(sysUserMapper.selectById(any())).thenAnswer(call -> user(call.getArgument(0), "someone", "管理者"));
@@ -99,7 +101,7 @@ class AdministratorMfaResetServiceTest {
         ArgumentCaptor<String> titles = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
-        verify(notificationService, org.mockito.Mockito.times(3)).publishToUser(recipients.capture(),
+        verify(notificationService, org.mockito.Mockito.times(3)).publishToUserAndGetOutboxIdWithoutDispatch(recipients.capture(),
                 eq("ACCOUNT_SECURITY"), titles.capture(), bodies.capture(), any(), keys.capture(), any());
         assertThat(recipients.getAllValues()).containsExactly(5L, 1L, 2L);
         assertThat(titles.getAllValues()).containsExactly("認証アプリの登録が解除されました",
@@ -108,6 +110,16 @@ class AdministratorMfaResetServiceTest {
         assertThat(new TreeSet<>(keys.getAllValues())).as("宛先ごとに別の重複を除く key").hasSize(3);
         assertThat(String.join("", titles.getAllValues()) + String.join("", bodies.getAllValues()))
                 .doesNotContain("紛失").doesNotContain("bg-1");
+    }
+
+    /** ENT-AUTH-E2 P2-6・P3-17: 解除は、発行済みの設定コードを全て終え、それまでの送信元と端末を忘れる。 */
+    @Test
+    void 解除は発行済みの設定コードを終え送信元と端末を忘れる() {
+        service.reset(1L, "admin-a", 5L, "紛失");
+        InOrder order = inOrder(mfaService, activations, loginThrottle);
+        order.verify(mfaService).reset(5L, "MFA_RESET_BY_ADMIN");
+        order.verify(activations).revokeAll(1L, "admin-a", 5L, "MFA_RESET_BY_ADMIN");
+        order.verify(loginThrottle).forgetTrust(5L);
     }
 
     @Test
@@ -133,17 +145,37 @@ class AdministratorMfaResetServiceTest {
     @Test
     void 通知の失敗は解除の結果を変えない() {
         doThrow(new IllegalStateException("notification")).when(notificationService)
-                .publishToUser(any(), any(), any(), any(), any(), any(), any());
+                .publishToUserAndGetOutboxIdWithoutDispatch(any(), any(), any(), any(), any(), any(), any());
         String before = AccountingTenantContextHolder.getExplicitTenantId();
         service.reset(1L, "admin-a", 5L, "紛失");
         verify(auditLogService).recordDomainEventRequired(any());
         assertThat(AccountingTenantContextHolder.getExplicitTenantId()).as("文脈を元へ戻す").isEqualTo(before);
     }
 
+    /** D3・B7: 解除で起動の条件を割る時は、確かめた「解除した後の数」が一致した時だけ通す。最後の1つと確かめられない時は通さない。 */
+    @Test
+    void 起動の条件を割る解除は確かめた数が一致した時だけ通し最後の1つは通さない() {
+        when(conditions.checkAdministratorConditions()).thenReturn(List.of(
+                AdministratorConditionCheck.evaluated(Condition.BREAK_GLASS_ADMINISTRATORS, 2, 2, true)));
+        for (Integer wrong : new Integer[]{null, 0, 2}) {
+            assertThatThrownBy(() -> service.reset(1L, "admin-a", 5L, "紛失", wrong)).hasMessage("error.mfaReset.confirmationRequired");
+        }
+        verify(mfaService, never()).reset(any(), anyString());
+        service.reset(1L, "admin-a", 5L, "紛失", 1);
+        verify(mfaService).reset(5L, "MFA_RESET_BY_ADMIN");
+
+        when(conditions.checkAdministratorConditions()).thenReturn(List.of(
+                AdministratorConditionCheck.evaluated(Condition.BREAK_GLASS_ADMINISTRATORS, 1, 2, true)));
+        assertThatThrownBy(() -> service.reset(1L, "admin-a", 5L, "紛失", 0)).hasMessage("error.mfaReset.lastBreakGlass");
+        when(conditions.checkAdministratorConditions()).thenThrow(new IllegalStateException("DB"));
+        assertThatThrownBy(() -> service.reset(1L, "admin-a", 5L, "紛失", 1)).hasMessage("error.mfaReset.unverifiable");
+        verify(mfaService, org.mockito.Mockito.times(1)).reset(any(), anyString());
+    }
+
     @Test
     void 影響は緊急の口座の登録済みの数の前後を示す() {
         when(conditions.checkAdministratorConditions()).thenReturn(List.of(
-                AdministratorConditionCheck.evaluated(Condition.OIDC_ADMINISTRATORS, 3, 3, true),
+                AdministratorConditionCheck.evaluated(Condition.DAILY_ADMINISTRATORS, 3, 3, true),
                 AdministratorConditionCheck.evaluated(Condition.BREAK_GLASS_ADMINISTRATORS, 2, 2, true)));
         assertThat(service.impact(5L)).isEqualTo(
                 new MfaResetImpactResponse(5L, true, true, true, true, 2, 1, 2, true, false));

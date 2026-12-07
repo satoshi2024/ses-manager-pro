@@ -24,7 +24,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -46,8 +45,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Transactional
 class FeatureEnablementEasyUnitsH2Test {
 
-    private static final LocalDate SIGNED = LocalDate.of(2026, 11, 1);
-    private static final LocalDate EXPIRES = LocalDate.of(2027, 10, 1);
     private static final Set<Feature> EASY_UNITS = Collections.unmodifiableSet(EnumSet.of(
             Feature.NF01, Feature.NF02, Feature.NF02_CUSTOMER_PORTAL, Feature.NF03, Feature.NF03_CERTIFICATION_PII,
             Feature.NF04, Feature.NF10));
@@ -78,8 +75,6 @@ class FeatureEnablementEasyUnitsH2Test {
         clock.reset();
         fixture = new FeatureEnablementH2Fixture(jdbc, catalog);
         requester = fixture.admin();
-        // NF04 だけが、署名の基盤の試験用の目録で署名を要する（本番の目録の容易な7件はどれも署名を要しない。ENT-FE-C1）
-        fixture.confirmedSignOffs(Feature.NF04, SIGNED, EXPIRES);
         database = new FeatureSwitches(new DatabaseFeatureEnablementStateSource(holder, overlay, properties, clock));
     }
 

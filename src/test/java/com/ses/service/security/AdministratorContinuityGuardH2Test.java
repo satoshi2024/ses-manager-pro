@@ -87,6 +87,8 @@ class AdministratorContinuityGuardH2Test {
     @Autowired
     private SysUserMapper sysUserMapper;
     @Autowired
+    private UserPermissionGroupMapper userPermissionGroupMapper;
+    @Autowired
     private JdbcTemplate jdbc;
 
     private long nextId;
@@ -96,6 +98,10 @@ class AdministratorContinuityGuardH2Test {
     /** guard 経由の起動時検査が読む NF07 の開放状態の部品（J-17。試験ごとに戻す）。 */
     private static final java.util.concurrent.atomic.AtomicReference<com.ses.privacy.production.PrivacyEnablementStateReader>
             STATE_READER = new java.util.concurrent.atomic.AtomicReference<>();
+
+    /** 起動時検査が読むログインの方式（ENT-AUTH-F1 裁定8。既定は無し = OIDC の数え方。試験ごとに戻す）。 */
+    private static final java.util.concurrent.atomic.AtomicReference<com.ses.config.LoginModePolicy> LOGIN_MODE =
+            new java.util.concurrent.atomic.AtomicReference<>();
 
     @Autowired
     private com.ses.mapper.FeatureEnablementStateMapper featureStateMapper;
@@ -115,7 +121,10 @@ class AdministratorContinuityGuardH2Test {
                     conditionProperties(), null, null, sysUserMapper, userMfaMapper, permissionGroupMapper, null, null);
             validator.setIdentityProviderMapper(identityProviderMapper);
             validator.setUserExternalIdentityMapper(userExternalIdentityMapper);
-            return validator::checkAdministratorConditions;
+            return () -> {
+                validator.setLoginModePolicy(LOGIN_MODE.get());
+                return validator.checkAdministratorConditions();
+            };
         }
 
         @Bean
@@ -127,6 +136,7 @@ class AdministratorContinuityGuardH2Test {
             // J-17 の試験が NF07 の開放状態を読む部品を差し替える（既定は無し = NF07 を DB で管理しない従来の判定）
             return () -> {
                 validator.setEnablementStateReader(STATE_READER.get());
+                validator.setLoginModePolicy(LOGIN_MODE.get());
                 return validator.checkAdministratorConditions();
             };
         }
@@ -135,7 +145,7 @@ class AdministratorContinuityGuardH2Test {
             OidcSecurityProperties properties = new OidcSecurityProperties();
             properties.setTenantId(TENANT);
             properties.setIssuerUri(ISSUER);
-            properties.setBreakGlassUsernames(new LinkedHashSet<>(List.of(BREAK_GLASS_A, BREAK_GLASS_B)));
+            properties.setBreakGlassUsernames(new LinkedHashSet<>(List.of(BREAK_GLASS_A)));
             return properties;
         }
     }
@@ -155,22 +165,22 @@ class AdministratorContinuityGuardH2Test {
     @AfterEach
     void tearDown() {
         STATE_READER.set(null);
+        LOGIN_MODE.set(null);
         SecurityContextHolder.clearContext();
         AccountingTenantContextHolder.clear();
     }
 
     @Test
-    void 本番では無効化でOIDC管理者が3名を割るなら拒否し割らない無効化は通す() {
+    void 本番では無効化で日常の管理者が2名を割るなら拒否し割らない無効化は通す() {
         long first = linkedAdmin("ops-a");
         long second = linkedAdmin("ops-b");
         linkedAdmin("ops-c");
-        linkedAdmin("ops-d");
 
         assertDoesNotThrow(() -> sysUserService.updateUserStatus(first, 0, authentication()));
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUserStatus(second, 0, authentication()));
 
-        assertRejected(rejected, "error.user.adminContinuity.oidcAdministrators", 2, 3);
+        assertRejected(rejected, "error.user.adminContinuity.dailyAdministrators", 1, 2);
     }
 
     @Test
@@ -201,42 +211,39 @@ class AdministratorContinuityGuardH2Test {
     }
 
     @Test
-    void 本番では削除でOIDC管理者が3名を割るなら拒否する() {
+    void 本番では削除で日常の管理者が2名を割るなら拒否する() {
         long first = linkedAdmin("ops-a");
         linkedAdmin("ops-b");
-        linkedAdmin("ops-c");
 
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.deleteUser(first, authentication()));
 
-        assertRejected(rejected, "error.user.adminContinuity.oidcAdministrators", 2, 3);
+        assertRejected(rejected, "error.user.adminContinuity.dailyAdministrators", 1, 2);
     }
 
     @Test
-    void 本番ではrole変更でOIDC管理者が3名を割るなら拒否する() {
+    void 本番ではrole変更で日常の管理者が2名を割るなら拒否する() {
         long first = linkedAdmin("ops-a");
         linkedAdmin("ops-b");
-        linkedAdmin("ops-c");
         SysUser body = new SysUser();
         body.setRole("マネージャー");
 
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUser(first, body, authentication()));
 
-        assertRejected(rejected, "error.user.adminContinuity.oidcAdministrators", 2, 3);
+        assertRejected(rejected, "error.user.adminContinuity.dailyAdministrators", 1, 2);
     }
 
     @Test
     void 本番ではbreak_glass管理者のusername変更は起動時検査の照合を外すため拒否する() {
         long breakGlass = breakGlassAdmin(BREAK_GLASS_A);
-        breakGlassAdmin(BREAK_GLASS_B);
         SysUser body = new SysUser();
         body.setUsername(BREAK_GLASS_A + "-renamed");
 
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUser(breakGlass, body, authentication()));
 
-        assertRejected(rejected, "error.user.adminContinuity.breakGlassAdministrators", 1, 2);
+        assertRejected(rejected, "error.user.adminContinuity.breakGlassAdministrators", 0, 1);
     }
 
     @Test
@@ -275,21 +282,17 @@ class AdministratorContinuityGuardH2Test {
     }
 
     /**
-     * ENT-FE-C1: 開く操作は申請を経ないため、guard は開いているか（{@code openLike}）だけを見る。旧い版で残った未決の申請の行では解除を
-     * 拒まず、開いた後（NF07 の本人請求）は拒む。閉じれば再び拒まない。
+     * ENT-FE-C1: guard は開いているか（{@code openLike}）だけを見る。閉じている間は解除を拒まず、開いた後（NF07 の本人請求）は拒む。
+     * 閉じれば再び拒まない。
      */
     @Test
-    void 本番でNF07に申請の行が残っていても閉じていれば解除でき開いた後は拒否し閉じれば解除できる() {
+    void 本番でNF07が閉じていれば解除でき開いた後は拒否し閉じれば解除できる() {
         STATE_READER.set(databaseReader(featureStateMapper));
         long first = linkedAdmin("privacy-f", PRIVACY_ADMIN_GROUP);
         long second = linkedAdmin("privacy-g", PRIVACY_ADMIN_GROUP);
         linkedAdmin("privacy-h", PRIVACY_ADMIN_GROUP);
-        jdbc.update("INSERT INTO t_feature_enablement_request (tenant_id, request_type, target_key, status, "
-                        + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at, version) VALUES "
-                        + "(?, 'OPEN', 'NF07_DSAR', 'PENDING', ?, 'fixture', ?, TIMESTAMP '2026-11-23 09:00:00', "
-                        + "TIMESTAMP '2026-11-30 09:00:00', 0)", TENANT, "e".repeat(64), operator.getId());
         assertDoesNotThrow(() -> permissionGroupManagementService.replaceAssignments(first, Set.of(ROLE_ADMIN_GROUP),
-                authentication()), "申請の行だけでは判定しない");
+                authentication()), "閉じている間は判定しない");
 
         openNf07("NF07_DSAR");
         BusinessException rejected = assertThrows(BusinessException.class,
@@ -330,21 +333,96 @@ class AdministratorContinuityGuardH2Test {
     void 三つの条件はどれも管理者だけを数え管理者でない利用者の停止で変わらない() {
         linkedAdmin("count-a", PRIVACY_ADMIN_GROUP);
         linkedAdmin("count-b", PRIVACY_ADMIN_GROUP);
-        breakGlassAdmin(BREAK_GLASS_A);
-        long breakGlass = breakGlassAdmin(BREAK_GLASS_B);
+        long breakGlass = breakGlassAdmin(BREAK_GLASS_A);
         long other = linkedAdmin("count-c", PRIVACY_ADMIN_GROUP);
         java.util.Map<String, Integer> all = counts();
-        assertEquals(java.util.Map.of("OIDC_ADMINISTRATORS", 3, "BREAK_GLASS_ADMINISTRATORS", 2, "PRIVACY_ADMINISTRATORS", 3),
+        assertEquals(java.util.Map.of("DAILY_ADMINISTRATORS", 3, "BREAK_GLASS_ADMINISTRATORS", 1, "PRIVACY_ADMINISTRATORS", 3),
                 all);
         for (String role : List.of("要員", "営業", "HR", "マネージャー")) {
             jdbc.update("UPDATE sys_user SET role = ? WHERE id IN (?, ?)", role, other, breakGlass);
             java.util.Map<String, Integer> active = counts();
-            assertEquals(java.util.Map.of("OIDC_ADMINISTRATORS", 2, "BREAK_GLASS_ADMINISTRATORS", 1,
+            assertEquals(java.util.Map.of("DAILY_ADMINISTRATORS", 2, "BREAK_GLASS_ADMINISTRATORS", 0,
                     "PRIVACY_ADMINISTRATORS", 2), active, role + " は OIDC の連携・MFA・privacy-admin の所属があっても数えない");
             jdbc.update("UPDATE sys_user SET status = 0 WHERE id IN (?, ?)", other, breakGlass);
             assertEquals(active, counts(), role + " の停止で人数は変わらない");
             jdbc.update("UPDATE sys_user SET status = 1 WHERE id IN (?, ?)", other, breakGlass);
         }
+    }
+
+    /**
+     * ENT-AUTH-F1 裁定8: LOCAL の方式の三つの条件は、外部 ID の連携の代わりに「local でログインできる」（有効な管理者でパスワードを持つ）で
+     * 数える。認証アプリの登録は数えない。緊急の口座と管理者でない利用者・パスワードの無い利用者は数えない（seed の管理者がいるため差で見る）。
+     */
+    @Test
+    void LOCALの方式の三つの条件は初回の設定を終えた有効な管理者を数え緊急の口座と管理者でない利用者と設定の前の管理者を除く() {
+        org.springframework.mock.env.MockEnvironment environment = new org.springframework.mock.env.MockEnvironment();
+        environment.setActiveProfiles("prod");
+        environment.setProperty(com.ses.config.LoginMode.PROPERTY, "LOCAL");
+        LOGIN_MODE.set(new com.ses.config.LoginModePolicy(environment, java.util.Map::of, java.util.Properties::new));
+        java.util.Map<String, Integer> before = counts();
+
+        // 初回の設定を終えた管理者（a は認証アプリを登録済み。b は管理者に解除され、使い終えた設定コードの行も保存期間で消えた。
+        // 登録の由来 ADMIN_RESET が残るため数える。ENT-AUTH-F1b P3-1・F1c P2-N1）
+        long a = user("rb-guard-h2-local-a", "管理者");
+        member(a, PRIVACY_ADMIN_GROUP);
+        enrolled(a);
+        long b = user("rb-guard-h2-local-b", "管理者");
+        member(b, PRIVACY_ADMIN_GROUP);
+        resetByAdministrator(b);
+        // 一度も登録していない管理者（作成の時の誰も知らないパスワードのまま・登録の途中の secret だけ）は数えない
+        long notSetUp = user("rb-guard-h2-local-new", "管理者");
+        member(notSetUp, PRIVACY_ADMIN_GROUP);
+        long pendingOnly = user("rb-guard-h2-local-pending", "管理者");
+        member(pendingOnly, PRIVACY_ADMIN_GROUP);
+        jdbc.update("INSERT INTO t_user_mfa (tenant_id, user_id, pending_totp_secret, pending_key_version, pending_created_at, "
+                + "deleted_flag) VALUES (?, ?, 'v1:rb-guard-h2-pending', 'v1', ?, 0)", TENANT, pendingOnly, LocalDateTime.of(2026, 11, 1, 10, 0));
+        long breakGlass = breakGlassAdmin(BREAK_GLASS_A);
+        member(breakGlass, PRIVACY_ADMIN_GROUP);
+        long noPassword = user("rb-guard-h2-local-nopw", "管理者");
+        member(noPassword, PRIVACY_ADMIN_GROUP);
+        enrolled(noPassword);
+        jdbc.update("UPDATE sys_user SET password = '' WHERE id = ?", noPassword);
+        long sales = user("rb-guard-h2-local-sales", "営業");
+        member(sales, PRIVACY_ADMIN_GROUP);
+        enrolled(sales);
+
+        java.util.Map<String, Integer> after = counts();
+        assertEquals(before.get("DAILY_ADMINISTRATORS") + 2, after.get("DAILY_ADMINISTRATORS"), "外部 ID の連携は要らない");
+        assertEquals(before.get("PRIVACY_ADMINISTRATORS") + 2, after.get("PRIVACY_ADMINISTRATORS"));
+        assertEquals(1, after.get("BREAK_GLASS_ADMINISTRATORS"));
+        // F1c P3-c: 日常の管理者と privacy-admin の2つの照会は、privacy-admin だけに属する同じ利用者を同じに数える（条件の片方だけを
+        // 変えたら分かる）
+        Set<String> onlyPrivacyGroup = Set.of("rb-guard-h2-local-a", "rb-guard-h2-local-b", "rb-guard-h2-local-new",
+                "rb-guard-h2-local-pending", "rb-guard-h2-local-nopw");
+        Set<String> daily = new java.util.TreeSet<>(sysUserMapper.selectLocalDailyAdministratorUsernames(TENANT, "管理者"));
+        daily.retainAll(onlyPrivacyGroup);
+        Set<String> privacy = new java.util.TreeSet<>(userPermissionGroupMapper.selectEffectiveLocalPrivacyAdminUsernames(TENANT, "管理者"));
+        privacy.retainAll(onlyPrivacyGroup);
+        assertEquals(Set.of("rb-guard-h2-local-a", "rb-guard-h2-local-b"), daily);
+        assertEquals(daily, privacy);
+
+        // 同じ利用者を OIDC の数え方で見ると、連携が無いため日常の管理者・privacy-admin に数えない
+        LOGIN_MODE.set(null);
+        java.util.Map<String, Integer> oidc = counts();
+        linkedAdmin("local-linked", PRIVACY_ADMIN_GROUP);
+        assertEquals(oidc.get("PRIVACY_ADMINISTRATORS") + 1, counts().get("PRIVACY_ADMINISTRATORS"));
+
+        // 初回の設定を終えると数える
+        LOGIN_MODE.set(new com.ses.config.LoginModePolicy(environment, java.util.Map::of, java.util.Properties::new));
+        enrolled(notSetUp);
+        assertEquals(after.get("DAILY_ADMINISTRATORS") + 1, counts().get("DAILY_ADMINISTRATORS"));
+    }
+
+    private void enrolled(long userId) {
+        jdbc.update("INSERT INTO t_user_mfa (tenant_id, user_id, encrypted_totp_secret, secret_key_version, enabled_at, "
+                + "deleted_flag) VALUES (?, ?, 'v1:rb-guard-h2', 'v1', ?, 0)", TENANT, userId, LocalDateTime.of(2026, 11, 1, 10, 0));
+    }
+
+    /** 管理者の解除の後（{@code UserMfaMapper#clear} と同じ列: secret と登録日時を消し、登録の由来 ADMIN_RESET を残す）。 */
+    private void resetByAdministrator(long userId) {
+        jdbc.update("INSERT INTO t_user_mfa (tenant_id, user_id, encrypted_totp_secret, secret_key_version, enabled_at, enrollment_origin, "
+                + "enrollment_origin_at, deleted_flag) VALUES (?, ?, NULL, NULL, NULL, 'ADMIN_RESET', ?, 0)", TENANT, userId,
+                LocalDateTime.of(2026, 11, 10, 9, 0));
     }
 
     /** 管理者でない利用者の停止・権限 group の置換は、NF07 の世代の行を lock しない（行も作らない）。管理者の変更は lock する。 */
@@ -367,6 +445,37 @@ class AdministratorContinuityGuardH2Test {
         long admin = linkedAdmin("lock-a");
         assertDoesNotThrow(() -> sysUserService.updateUserStatus(admin, 0, authentication()));
         assertEquals(1, generations(), "管理者の停止は世代の行を lock する（無ければ作る）");
+    }
+
+    /**
+     * ENT-FE-C4（c3b P3-4）: 営業から管理者への昇格は人数を増やすだけなので判定せず（NF07 が開いていて1名でも通る）、世代の行にも触れない。
+     * 入れ子の権限 group の再割当も同じ。逆の降格は判定し、割るなら拒否する。
+     */
+    @Test
+    void 管理者への昇格は判定せず世代の行をlockしないが降格は判定する() {
+        STATE_READER.set(databaseReader(featureStateMapper));
+        openNf07("NF07_RETENTION");
+        linkedAdmin("promote-a", PRIVACY_ADMIN_GROUP);
+        linkedAdmin("promote-b", PRIVACY_ADMIN_GROUP);
+        jdbc.update("DELETE FROM t_feature_enablement_generation WHERE tenant_id = ?", TENANT);
+        long member = user("rb-guard-h2-promoted", "営業");
+        member(member, 2L);
+        SysUser promote = new SysUser();
+        promote.setRole("管理者");
+        assertDoesNotThrow(() -> sysUserService.updateUser(member, promote, authentication()));
+        assertEquals("管理者", jdbc.queryForObject("SELECT role FROM sys_user WHERE id = ?", String.class, member));
+        assertEquals(0, generations(), "昇格は世代の行に触れない");
+
+        long third = linkedAdmin("promote-c", PRIVACY_ADMIN_GROUP);
+        linkedAdmin("promote-d");
+        SysUser demote = new SysUser();
+        demote.setRole("マネージャー");
+        assertDoesNotThrow(() -> sysUserService.updateUser(third, demote, authentication()), "3名から2名は割らない");
+        assertEquals(1, generations(), "降格は世代の行を lock する");
+        long second = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'rb-guard-h2-promote-b'", Long.class);
+        BusinessException rejected = assertThrows(BusinessException.class,
+                () -> sysUserService.updateUser(second, demote, authentication()));
+        assertEquals(400, rejected.getCode());
     }
 
     private int generations() {
@@ -403,9 +512,8 @@ class AdministratorContinuityGuardH2Test {
 
     @Test
     void 本番でも前から満たさない条件は拒否せず作成も通す() {
-        // OIDC管理者は2名（bootstrapで揃えている途中）。break-glass・privacy-adminも前から満たさない。
+        // 日常の管理者は1名（bootstrapで揃えている途中）。緊急の口座・privacy-adminも前から満たさない。
         long first = linkedAdmin("ops-a");
-        linkedAdmin("ops-b");
 
         assertDoesNotThrow(() -> sysUserService.updateUserStatus(first, 0, authentication()));
         SysUser created = new SysUser();

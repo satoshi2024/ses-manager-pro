@@ -11,6 +11,8 @@ import com.ses.dto.pwa.PwaRestoreProofResponse;
 import com.ses.dto.pwa.PwaRestoreReauthenticateRequest;
 import com.ses.service.pwa.PwaRestoreIdentityService.CurrentIdentity;
 import com.ses.service.security.BreakGlassService;
+import com.ses.service.security.LoginThrottle;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -60,6 +62,14 @@ public class PwaRestoreAuthorizationService {
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
 
+    /** 照合の前の節流。未配線（単体の生成）なら使わない。 */
+    private LoginThrottle loginThrottle;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginThrottle(LoginThrottle loginThrottle) {
+        this.loginThrottle = loginThrottle;
+    }
+
     /**
      * このsessionがローカルパスワードの再確認で下書きを復元できるか（NF04 P1-N4-1 方案A）。
      *
@@ -89,13 +99,46 @@ public class PwaRestoreAuthorizationService {
      * （fail-closed。W3-09 R2-P3-1）。
      */
     public static boolean supportsPasswordReauthentication(Authentication authentication, HttpSession session) {
+        return supportsPasswordReauthentication(authentication, session, false);
+    }
+
+    /**
+     * {@link #supportsPasswordReauthentication(Authentication, HttpSession)} に加え、認証の強さ（ENT-AUTH-F1 裁定7。
+     * {@code AuthenticationAssuranceResolver} の判定）を見る。回復コードで入った session は復元に使えない（認証アプリを失った人が
+     * 登録し直すための session で、本人の下書きを開く確認にしない）。{@code requireTotp}（prod の LOCAL の方式）なら、認証アプリ（TOTP）で
+     * 確かめた session だけ。
+     */
+    public static boolean supportsPasswordReauthentication(Authentication authentication, HttpSession session,
+                                                           boolean requireTotp) {
         if (!supportsPasswordReauthentication(authentication) || session == null) return false;
         try {
-            return session.getAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE) == null
-                    && !ProductionBootstrapMode.isBootstrapSession(session);
+            if (session.getAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE) != null
+                    || ProductionBootstrapMode.isBootstrapSession(session)) return false;
         } catch (IllegalStateException invalidated) {
             return false;
         }
+        com.ses.service.security.AuthenticationAssurance.Level level =
+                ASSURANCE.resolve(authentication, session).level();
+        if (level == com.ses.service.security.AuthenticationAssurance.Level.LOCAL_RECOVERY_CODE) return false;
+        return !requireTotp || level == com.ses.service.security.AuthenticationAssurance.Level.LOCAL_TOTP;
+    }
+
+    /** 認証の強さの唯一の判定（状態を持たない）。 */
+    private static final com.ses.service.security.AuthenticationAssuranceResolver ASSURANCE =
+            new com.ses.service.security.impl.SessionAuthenticationAssuranceResolver();
+
+    /** prod の LOCAL の方式なら TOTP の session を求める（未配線なら求めない）。 */
+    private com.ses.service.security.PrivilegedSessionPolicy sessionPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPrivilegedSessionPolicy(com.ses.service.security.PrivilegedSessionPolicy sessionPolicy) {
+        this.sessionPolicy = sessionPolicy;
+    }
+
+    /** この session で復元できるか（画面の表示と復元の API が同じ判定を使う）。 */
+    public boolean restoreAvailable(Authentication authentication, HttpSession session) {
+        return supportsPasswordReauthentication(authentication, session,
+                sessionPolicy != null && sessionPolicy.localProduction());
     }
 
     public PwaRestoreProofResponse reauthenticate(PwaRestoreReauthenticateRequest request,
@@ -113,6 +156,12 @@ public class PwaRestoreAuthorizationService {
             reject();
         }
         if (identity.locked()) reject();
+        // 照合の前に1回分を払う（知っている送信元からの誤りは口座の停止に数えないため、節流が無いと推測し放題になる。ENT-AUTH-E2 P2-2）
+        HttpServletRequest current = loginThrottle == null ? null : LoginThrottle.currentRequest();
+        String account = "user:" + userId;
+        if (current != null && !loginThrottle.tryAcquire(LoginThrottle.Kind.REAUTH, account, current)) {
+            reject();
+        }
         boolean passwordMatches;
         try {
             passwordMatches = passwordEncoder.matches(request.getPassword(), identity.passwordHash());
@@ -126,6 +175,9 @@ public class PwaRestoreAuthorizationService {
                 throw BusinessException.of(503, "error.pwa.restore.unavailable");
             }
             reject();
+        }
+        if (current != null) {
+            loginThrottle.succeed(LoginThrottle.Kind.REAUTH, account, current);
         }
         userContextService.assertRestoreScope(request.getUserScope(), tenantId, userId,
                 identity.engineerId(), identity.linkId(), identity.linkedAt());
@@ -142,8 +194,8 @@ public class PwaRestoreAuthorizationService {
                 identity.engineerId(), identity.linkId(), identity.linkedAt(), identity.role(),
                 digest(identity.passwordHash()), issuedAt, expiresAt, authentication, authSnapshot);
         // current identity readerのREQUIRES_NEW transactionがcommitしてからsessionへproofを登録する。
-        CurrentIdentity current = loadIdentity(userId, tenantId);
-        if (!sameIdentity(identity, current) || !isCurrentAuthentication(authentication, current)
+        CurrentIdentity reloaded = loadIdentity(userId, tenantId);
+        if (!sameIdentity(identity, reloaded) || !isCurrentAuthentication(authentication, reloaded)
                 || !sessionStillAuthenticated(session, sessionId, authentication)
                 || sessionRegistry.isDestroyed(sessionId)) reject();
         synchronized (sessionMutex) {
@@ -212,7 +264,7 @@ public class PwaRestoreAuthorizationService {
 
         try {
             CurrentIdentity current = loadIdentity(entry.userId, entry.tenantId);
-            if (!sameBinding(entry, current) || current.locked()
+            if (!sameBinding(entry, current)
                     || !constantTimeEquals(entry.passwordFingerprint, digest(current.passwordHash()))
                     || !isCurrentAuthentication(authentication, current)) reject();
             userContextService.assertRestoreScope(request.getUserScope(), entry.tenantId, entry.userId,
@@ -263,10 +315,10 @@ public class PwaRestoreAuthorizationService {
         }
     }
 
-    private static void rejectUnlessPasswordReauthentication(Authentication authentication, HttpSession session) {
+    private void rejectUnlessPasswordReauthentication(Authentication authentication, HttpSession session) {
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken) reject();
-        if (!supportsPasswordReauthentication(authentication, session)) throw new PwaRestoreReauthUnsupportedException();
+        if (!restoreAvailable(authentication, session)) throw new PwaRestoreReauthUnsupportedException();
     }
 
     private static void validateBoundary(String documentNonce, String userScope, HttpSession session,
@@ -323,8 +375,7 @@ public class PwaRestoreAuthorizationService {
     private static boolean sameIdentity(CurrentIdentity first, CurrentIdentity second) {
         return first != null && sameBinding(first.userId(), first.tenantId(), first.role(), first.engineerId(),
                 first.linkId(), first.linkedAt(), second)
-                && constantTimeEquals(digest(first.passwordHash()), digest(second.passwordHash()))
-                && first.locked() == second.locked();
+                && constantTimeEquals(digest(first.passwordHash()), digest(second.passwordHash()));
     }
 
     private static boolean sameBinding(ProofEntry entry, CurrentIdentity current) {

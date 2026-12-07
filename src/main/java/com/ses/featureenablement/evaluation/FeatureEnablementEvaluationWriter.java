@@ -2,15 +2,10 @@ package com.ses.featureenablement.evaluation;
 
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.ses.config.feature.Feature;
-import com.ses.entity.FeatureEnablementRequest;
 import com.ses.entity.FeatureEnablementState;
-import com.ses.entity.FeatureSignOff;
 import com.ses.featureenablement.service.FeatureEnablementWriteSupport;
-import com.ses.featureenablement.service.FeatureSignOffTransitions;
 import com.ses.featureenablement.state.EnablementState;
-import com.ses.mapper.FeatureEnablementRequestMapper;
 import com.ses.mapper.FeatureEnablementStateMapper;
-import com.ses.mapper.FeatureSignOffMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,27 +14,19 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 
 /**
- * 継続評価の書込み（feature-enablement-console design §7.4。それぞれ1つの transaction で、世代の行を最初に lock し、失効の先行の
- * 閉鎖を含む）。全て system の行為者（定期は {@code system:feature-enablement/scheduler}、起動時は {@code …/startup}）。
+ * 継続評価の書込み（feature-enablement-console design §7.4。それぞれ1つの transaction で、世代の行を最初に lock する）。
+ * 全て system の行為者（定期は {@code system:feature-enablement/scheduler}、起動時は {@code …/startup}）。
  */
 @Service
 public class FeatureEnablementEvaluationWriter {
 
     private final FeatureEnablementWriteSupport write;
-    private final FeatureSignOffTransitions transitions;
     private final FeatureEnablementStateMapper stateMapper;
-    private final FeatureEnablementRequestMapper requestMapper;
-    private final FeatureSignOffMapper signOffMapper;
 
-    public FeatureEnablementEvaluationWriter(FeatureEnablementWriteSupport write, FeatureSignOffTransitions transitions,
-                                             FeatureEnablementStateMapper stateMapper,
-                                             FeatureEnablementRequestMapper requestMapper,
-                                             FeatureSignOffMapper signOffMapper) {
+    public FeatureEnablementEvaluationWriter(FeatureEnablementWriteSupport write,
+                                             FeatureEnablementStateMapper stateMapper) {
         this.write = write;
-        this.transitions = transitions;
         this.stateMapper = stateMapper;
-        this.requestMapper = requestMapper;
-        this.signOffMapper = signOffMapper;
     }
 
     /**
@@ -100,37 +87,6 @@ public class FeatureEnablementEvaluationWriter {
         context.markChanged(feature);
         write.finish(context);
         return true;
-    }
-
-    /** 失効日を過ぎた確認済みの署名を {@code EXPIRED} にする（それを要する開放単位は世代の lock の直後に先に閉じる）。 */
-    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    public int markExpiredSignOffs() {
-        FeatureEnablementWriteSupport.WriteContext context = write.begin(FeatureEnablementWriteSupport.Actor.scheduler());
-        int expired = 0;
-        for (FeatureSignOff found : signOffMapper.selectExpiredConfirmed(context.tenantId(), context.today())) {
-            FeatureSignOff row = signOffMapper.selectByIdForUpdate(found.getId());
-            if (row != null && "CONFIRMED".equals(row.getStatus()) && !row.getExpiresOn().isAfter(context.today())) {
-                transitions.endSignOff(context, row, "EXPIRED", null, "EXPIRES_ON_REACHED", null);
-                expired++;
-            }
-        }
-        write.finish(context);
-        return expired;
-    }
-
-    /**
-     * 未決の申請を全て {@code CANCELLED} にする（総スイッチが閉じた時）。申請を作るのは署名の延長だけ（開く操作と設定の変更は申請を
-     * 使わない）だが、旧い版で作られて残った申請も終えるため種類を絞らない。署名の基盤と一緒に消す。
-     */
-    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    public int cancelAllPending(String reasonCode, boolean startup) {
-        FeatureEnablementWriteSupport.WriteContext context = write.begin(actor(startup));
-        int cancelled = 0;
-        for (FeatureEnablementRequest pending : requestMapper.selectPending(context.tenantId())) {
-            cancelled += write.cancelPending(context, pending.getTargetKey(), reasonCode);
-        }
-        write.finish(context);
-        return cancelled;
     }
 
     /**

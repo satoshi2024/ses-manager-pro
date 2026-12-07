@@ -25,8 +25,10 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 /**
  * review rb-fe-a1 1a4fd48d 差分 P3-N3: catalog（{@code m_pii_data_element}）に入る {@code FILE_OBJECT} の data element のうち、保存先が
  * application の表（{@code storage_ref} が {@code t_} で始まる）のものは、全て {@link HoldSubjectResolver#resolveElementStoredNames} が
- * 保存名を解決できる（解決規則の無い element を migration で足すと、DATA_ELEMENT hold の間の孤児の清掃（D10）が毎回中止し、署名の文書の
- * 消去（D17）も止まる。P2-1 と同じ事故を次の migration で繰り返さない）。
+ * 保存名を解決できる（解決規則の無い element を migration で足すと、DATA_ELEMENT hold の間の孤児の清掃（D10）が毎回中止する。P2-1 と同じ
+ * 事故を次の migration で繰り返さない）。catalog から消した element は、{@link #REMOVED}（消した migration と element の固定の一覧。V211 の
+ * 署名の2件。保全中の tenant に残った行は解決できないまま清掃を止める。ENT-FE-C4）だけを差し引く。ほかの migration が catalog の行を消す・
+ * 論理削除する・作り直す文を持てば落とす（条件付きの削除で element が検査から黙って外れるのを防ぐ。review ent-fe-c4 P3-1）。
  *
  * <p>migration（classpath の {@code db/migration}）を走査して element を集め、H2 の catalog にも同じ element があることを確かめた上で
  * 解決する（H2 の replay に無い migration の element は、解決を確かめられないため落とす）。{@code CONCAT('DOCUMENT:', …)} で文書種別
@@ -58,6 +60,17 @@ class HoldSubjectResolverFileObjectCoverageTest {
     private static final Pattern IN_LIST = Pattern.compile("(?i)\\bstorage_kind\\s+(?:NOT\\s+)?IN\\s*\\(([^)]*)\\)");
     /** migration の中の全ての {@code 'FILE_OBJECT'}（上のどの形にも当たらないものがあれば落とす）。 */
     private static final Pattern ANY = Pattern.compile("'FILE_OBJECT'");
+    /** catalog から element を消した migration と、消した element（全て。足す時は、その element の file の扱いを確かめてから書く）。 */
+    private static final Map<String, Set<String>> REMOVED = Map.of("V211__feature_enablement_remove_sign_off.sql",
+            Set.of("FEATURE_SIGN_OFF_SIGNER_NAME", "FEATURE_SIGN_OFF_DOCUMENT"));
+    /** catalog の行を消す・作り直す・論理削除する文（1文ずつ見る）。 */
+    private static final Pattern CATALOG_REMOVAL = Pattern.compile("(?is)\\b(?:DELETE|TRUNCATE|REPLACE\\s+INTO|(?:DROP|RENAME)\\s+TABLE)"
+            + "\\b.*\\bm_pii_data_element\\b|\\bUPDATE\\b.*\\bm_pii_data_element\\b.*\\bSET\\b(?:(?!\\bWHERE\\b).)*"
+            + "\\b(?:deleted_flag|data_element_id|storage_kind|storage_ref)\\s*=|\\bm_pii_data_element\\b.*\\bON\\s+DUPLICATE\\s+KEY\\s+"
+            + "UPDATE\\b.*\\b(?:deleted_flag|data_element_id|storage_kind|storage_ref)\\s*=");
+    /** 差し引ける削除の形（{@link #REMOVED} の migration だけ）。 */
+    private static final Pattern LISTED_REMOVAL = Pattern.compile(
+            "(?is)^\\s*DELETE\\s+FROM\\s+m_pii_data_element\\s+WHERE\\s+data_element_id\\s+IN\\s*\\(([^)]*)\\)\\s+AND\\s+NOT\\s+EXISTS\\b");
     /** 注釈（行末までの注釈とブロック注釈）。注釈の中の語は数えない。 */
     private static final Pattern COMMENT = Pattern.compile("(?s)/\\*.*?\\*/|--[^\\n]*");
 
@@ -70,15 +83,24 @@ class HoldSubjectResolverFileObjectCoverageTest {
     void migrationが入れるFILE_OBJECTのapplication表のelementは全て保存名を解決でき清掃を中止させない() throws IOException {
         Set<String> migrationElements = new TreeSet<>();
         List<String> unknownForms = new ArrayList<>();
+        List<String> unknownRemovals = new ArrayList<>();
+        Set<String> seeded = new TreeSet<>();
         Resource[] scripts = new PathMatchingResourcePatternResolver().getResources("classpath*:db/migration/V*.sql");
         assertThat(scripts).as("migration を classpath から読めない").isNotEmpty();
+        java.util.Arrays.sort(scripts, java.util.Comparator.comparing(script -> version(script.getFilename())));
         for (Resource script : scripts) {
             scan(script.getFilename(), script.getContentAsString(StandardCharsets.UTF_8), migrationElements, unknownForms);
+            seeded.addAll(migrationElements);
+            removeListed(script.getFilename(), script.getContentAsString(StandardCharsets.UTF_8), migrationElements,
+                    unknownRemovals);
         }
         assertThat(unknownForms).as("解決規則を確かめられない形の FILE_OBJECT の行。HoldSubjectResolver の規則と本試験を足す")
                 .isEmpty();
-        assertThat(migrationElements).as("走査の自己確認（V196 の要員の写真・V203 の署名の文書）")
-                .contains("ENGINEER_PHOTO", "FEATURE_SIGN_OFF_DOCUMENT");
+        assertThat(unknownRemovals).as("catalog の行を消す文。消す element を REMOVED に書き、その element の file の扱い（保全・孤児の清掃）を確かめる")
+                .isEmpty();
+        assertThat(migrationElements).as("走査の自己確認（V196 の要員の写真。V203 の署名の文書は V211 が消した）")
+                .contains("ENGINEER_PHOTO").doesNotContain("FEATURE_SIGN_OFF_DOCUMENT");
+        assertThat(seeded).contains("FEATURE_SIGN_OFF_DOCUMENT");
 
         Set<String> catalogElements = new TreeSet<>();
         for (Map<String, Object> row : jdbc.queryForList("SELECT data_element_id, storage_ref FROM m_pii_data_element "
@@ -98,6 +120,50 @@ class HoldSubjectResolverFileObjectCoverageTest {
             }).as("%s の保存名を解決できない（HoldSubjectResolver.resolveElementStoredNames に規則を足す）", element)
                     .doesNotThrowAnyException();
         }
+    }
+
+    /** review ent-fe-c4 P3-1: 固定の一覧の migration の、一覧と同じ element だけを差し引き、ほかの消し方は全て落とす。 */
+    @Test
+    void 固定の一覧で消したelementだけを差し引き他の消し方は落とす() {
+        String listed = REMOVED.keySet().iterator().next();
+        Set<String> elements = new TreeSet<>(Set.of("ENGINEER_PHOTO", "FEATURE_SIGN_OFF_DOCUMENT"));
+        List<String> unknown = new ArrayList<>();
+        String statement = "DELETE FROM m_pii_data_element\nWHERE data_element_id IN ('FEATURE_SIGN_OFF_SIGNER_NAME', "
+                + "'FEATURE_SIGN_OFF_DOCUMENT')\n  AND NOT EXISTS (SELECT 1 FROM t_legal_hold);";
+        removeListed(listed, "-- DELETE FROM m_pii_data_element WHERE data_element_id IN ('ENGINEER_PHOTO');\n" + statement,
+                elements, unknown);
+        assertThat(unknown).isEmpty();
+        assertThat(elements).containsExactly("ENGINEER_PHOTO");
+
+        for (String other : List.of(statement,
+                "DELETE FROM m_pii_data_element WHERE data_element_id IN ('ENGINEER_PHOTO') AND tenant_id = 'x';",
+                "DELETE FROM m_pii_data_element WHERE data_element_id = 'ENGINEER_PHOTO';",
+                "DELETE e FROM m_pii_data_element e WHERE e.data_element_id = 'ENGINEER_PHOTO';",
+                "delete from `m_pii_data_element`;", "TRUNCATE TABLE m_pii_data_element;", "DROP TABLE m_pii_data_element;",
+                "REPLACE INTO m_pii_data_element (tenant_id) VALUES ('x');",
+                "UPDATE m_pii_data_element SET deleted_flag = 1 WHERE data_element_id = 'ENGINEER_PHOTO';",
+                "UPDATE m_pii_data_element e JOIN t_x x ON x.id = e.id SET e.storage_kind = 'DB_COLUMN';",
+                "CREATE PROCEDURE p() BEGIN DELETE FROM m_pii_data_element; END",
+                "INSERT INTO m_pii_data_element (tenant_id) VALUES ('x') ON DUPLICATE KEY UPDATE deleted_flag = 1;")) {
+            unknown.clear();
+            removeListed("V999__other.sql", "SELECT 1;\n" + other, elements, unknown);
+            assertThat(unknown).as(other).hasSize(1);
+            assertThat(elements).as(other).contains("ENGINEER_PHOTO");
+        }
+        // 一覧の migration でも、element が一覧と違う・形が違う・2つ目の削除は落とす
+        for (String script : List.of("DELETE FROM m_pii_data_element WHERE data_element_id IN ('ENGINEER_PHOTO') AND NOT EXISTS (SELECT 1);",
+                statement.replace("\n  AND NOT EXISTS (SELECT 1 FROM t_legal_hold)", ""),
+                statement + "\nDELETE FROM m_pii_data_element WHERE data_element_id = 'ENGINEER_PHOTO';")) {
+            unknown.clear();
+            removeListed(listed, script, elements, unknown);
+            assertThat(unknown).as(script).hasSize(1);
+        }
+        unknown.clear();
+        removeListed("V998__harmless.sql", "UPDATE m_pii_data_element SET purge_rule = 'X' WHERE storage_kind = 'FILE_OBJECT';\n"
+                + "INSERT INTO m_pii_data_element (tenant_id) SELECT 'x' WHERE NOT EXISTS (SELECT 1 FROM m_pii_data_element);\n"
+                + "DELETE FROM t_other WHERE id = 1;", elements, unknown);
+        assertThat(unknown).isEmpty();
+        assertThat(version("V211__x.sql")).isGreaterThan(version("V99_2__y.sql"));
     }
 
     /** A2 の復審 P3-7: 走査が UPDATE … SET の形と列の並びが隣り合わない形を落とし、比較と CHECK の一覧は落とさないことの自己確認。 */
@@ -162,5 +228,37 @@ class HoldSubjectResolverFileObjectCoverageTest {
                 unknownForms.add(filename + ":" + line + "（注釈を除いた行）: 既知の形でない 'FILE_OBJECT'");
             }
         }
+    }
+
+    /**
+     * {@link #REMOVED} の migration が一覧と同じ element を消していれば差し引く。catalog の行を消す・作り直す・論理削除する文のうち、それ
+     * 以外のものを {@code unknownRemovals} に足す。
+     */
+    static void removeListed(String filename, String script, Set<String> elements, List<String> unknownRemovals) {
+        boolean removed = false;
+        for (String statement : COMMENT.matcher(script).replaceAll(" ").split(";")) {
+            if (!CATALOG_REMOVAL.matcher(statement).find()) {
+                continue;
+            }
+            Set<String> listed = new TreeSet<>();
+            Matcher removal = LISTED_REMOVAL.matcher(statement);
+            if (removal.find()) {
+                Matcher id = Pattern.compile("'([^']+)'").matcher(removal.group(1));
+                while (id.find()) {
+                    listed.add(id.group(1));
+                }
+            }
+            if (!removed && !listed.isEmpty() && listed.equals(REMOVED.get(filename))) {
+                removed = true;
+                elements.removeAll(listed);
+            } else {
+                unknownRemovals.add(filename + ": " + statement.strip().replaceAll("\\s+", " "));
+            }
+        }
+    }
+
+    private static org.flywaydb.core.api.MigrationVersion version(String filename) {
+        return org.flywaydb.core.api.MigrationVersion.fromVersion(filename.substring(1, filename.indexOf("__"))
+                .replace('_', '.'));
     }
 }

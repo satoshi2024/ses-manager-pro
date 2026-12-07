@@ -152,6 +152,20 @@ public class GlobalExceptionHandler {
                         LocaleContextHolder.getLocale()), com.ses.service.security.StepUpRequiredException.CODE));
     }
 
+    /** 対象が管理者の操作に理由が要る（ENT-AUTH-E D1）。画面は理由を入力させて、同じ操作をやり直す。 */
+    @ExceptionHandler(com.ses.service.security.OperationReasonRequiredException.class)
+    public ResponseEntity<ApiResult<String>> handleOperationReasonRequired(
+            com.ses.service.security.OperationReasonRequiredException e) {
+        CorrelationContext.put(CorrelationContext.ERROR_CODE, com.ses.service.security.OperationReasonRequiredException.CODE);
+        CorrelationContext.put(CorrelationContext.ERROR_CATEGORY, "BUSINESS");
+        log.info("操作の理由が必要です: httpCode=400 {}", contextFields());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .header("X-SES-Error-Code", com.ses.service.security.OperationReasonRequiredException.CODE)
+                .body(new ApiResult<>(400, messageSource.getMessage(
+                        com.ses.service.security.OperationReasonRequiredException.MESSAGE_KEY, null,
+                        LocaleContextHolder.getLocale()), com.ses.service.security.OperationReasonRequiredException.CODE));
+    }
+
     /** PWAの競合はclient/server差分をdataへ返し、クライアントがlast-write-winsを選べないようにする。 */
     @ExceptionHandler(PwaConflictException.class)
     public ResponseEntity<ApiResult<Object>> handlePwaConflict(PwaConflictException e) {
@@ -162,6 +176,16 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(new ApiResult<>(409, SafeErrorPolicy.statusMessage(409, messageSource, LocaleContextHolder.getLocale()),
                         e.getData()));
+    }
+
+    /** 組織・原価部門の法人の番号の確認。確認に要る値（今の番号）を data へ返し、画面が影響を示して送り直せるようにする。 */
+    @ExceptionHandler(LegalEntityConfirmationRequiredException.class)
+    public ResponseEntity<ApiResult<com.ses.dto.organization.LegalEntityConfirmation>> handleLegalEntityConfirmation(
+            LegalEntityConfirmationRequiredException e) {
+        String message = SafeErrorPolicy.resolveBusinessMessage(
+                BusinessException.of(409, "error.organization.legalEntity.confirmRequired"), messageSource,
+                LocaleContextHolder.getLocale());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiResult<>(409, message, e.getConfirmation()));
     }
 
     /**

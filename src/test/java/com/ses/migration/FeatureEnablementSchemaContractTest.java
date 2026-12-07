@@ -9,7 +9,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -25,26 +24,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 /**
- * FE-A01・ENT-FE-C1: 機能の開放の9表（V203 と、開放状態・設定の2表を作り直す V204 を重ねた結果）と、H2 の試験 schema の2つの定義
- * （{@code schema-feature-enablement-h2.sql}・{@code engineer-schema-h2.sql} の V203 の節）が、列名・型・NULL 可否・生成式・主キー・
- * 一意索引・索引・CHECK・FK（複合 FK を含む）で一致することを Docker なしで固定する（先例 {@link BackupQuiesceSchemaContractTest} の
- * 構文の読取りを使う。{@code CREATE TABLE} だけを読むため、後の版の {@code CREATE TABLE} で置き換える）。V203 の trigger の件数と単文の
- * SIGNAL、時刻の DEFAULT を使わないこと、V204 の文の順、H2 の上での負例（未決の申請の2件目・申請者による承認・開いた管理者の無い
- * 開放状態・複合 FK の不一致・生成列への書込み）も確かめる。実 MySQL 8.4 での負例と trigger の拒否は {@code FeatureEnablementSchemaMySqlTest}（mysql shard 1）が確かめる。
+ * FE-A01・ENT-FE-C1・ENT-FE-C4: 機能の開放の4表（V203 と、開放状態・設定の2表を作り直す V204 と、署名と申請の5表を消す V211 を重ねた
+ * 結果）と、H2 の試験 schema の2つの定義（{@code schema-feature-enablement-h2.sql}・{@code engineer-schema-h2.sql} の V203 の節）が、
+ * 列名・型・NULL 可否・生成式・主キー・一意索引・索引・CHECK・FK で一致することを Docker なしで固定する（先例
+ * {@link BackupQuiesceSchemaContractTest} の構文の読取りを使う。{@code CREATE TABLE} だけを読むため、V204 の {@code CREATE TABLE} で
+ * 置き換え、V211 の {@code DROP TABLE} と CHECK の追加を重ねる）。V203 の trigger の件数と単文の SIGNAL、時刻の DEFAULT を使わないこと、
+ * V204・V211 の文の順、H2 の上での負例（開いた管理者の無い開放状態・接続の内容の指紋の無い NF05）も確かめる。実 MySQL 8.4 での負例と
+ * trigger の拒否は {@code FeatureEnablementSchemaMySqlTest}（mysql shard 1）が確かめる。
  */
 class FeatureEnablementSchemaContractTest {
 
     private static final Path V203 = Path.of("src/main/resources/db/migration/V203__feature_enablement_console.sql");
     private static final Path V204 =
             Path.of("src/main/resources/db/migration/V204__feature_enablement_single_administrator.sql");
+    private static final Path V211 =
+            Path.of("src/main/resources/db/migration/V211__feature_enablement_remove_sign_off.sql");
     private static final Path H2_VARIANT = Path.of("src/test/resources/sql/schema-feature-enablement-h2.sql");
     private static final Path ENGINEER_SCHEMA = Path.of("src/test/resources/sql/engineer-schema-h2.sql");
     private static final Path TEST_CONFIG = Path.of("src/test/resources/application-test.yml");
-    /** V203 の作成の順（FK の向き。design §2.1）。 */
-    private static final List<String> TABLES = List.of("t_feature_enablement_generation", "t_feature_enablement_request",
-            "t_feature_enablement_state", "t_feature_enablement_setting", "t_feature_sign_off",
-            "t_feature_sign_off_extension", "t_feature_sign_off_bundle", "t_feature_sign_off_bundle_member",
-            "t_feature_enablement_event");
+    /** 残る4表（作成の順。design §2.1）。 */
+    private static final List<String> TABLES = List.of("t_feature_enablement_generation", "t_feature_enablement_state",
+            "t_feature_enablement_setting", "t_feature_enablement_event");
+    /** V211 が消す5表（FK の子から親の順）。 */
+    private static final List<String> DROPPED = List.of("t_feature_sign_off_bundle_member", "t_feature_sign_off_bundle",
+            "t_feature_sign_off_extension", "t_feature_sign_off", "t_feature_enablement_request");
     private static final List<String> APPEND_ONLY = List.of("t_feature_enablement_event",
             "t_feature_sign_off_bundle_member", "t_feature_sign_off_extension");
     private static final String V203_SECTION_MARKER = "-- V203（機能の開放を system 内で行う。FE-A01）";
@@ -52,7 +55,7 @@ class FeatureEnablementSchemaContractTest {
     // ---------------------------------------------------------------- 定義の一致
 
     @Test
-    void V203とV204を重ねた結果とH2の2つの定義は列_型_NULL可否_生成式_索引_CHECK_FKが一致する() throws Exception {
+    void V203とV204とV211を重ねた結果とH2の2つの定義は列_型_NULL可否_生成式_索引_CHECK_FKが一致する() throws Exception {
         Map<String, BackupQuiesceSchemaContractTest.TableShape> mysql =
                 new LinkedHashMap<>(BackupQuiesceSchemaContractTest.parse(read(V203)));
         Map<String, BackupQuiesceSchemaContractTest.TableShape> recreated =
@@ -61,12 +64,13 @@ class FeatureEnablementSchemaContractTest {
                 "t_feature_enablement_setting");
         mysql.putAll(recreated);
         addEventReason(mysql.get("t_feature_enablement_event").columns());
+        removeSignOff(mysql);
         Map<String, BackupQuiesceSchemaContractTest.TableShape> h2 =
                 BackupQuiesceSchemaContractTest.parse(read(H2_VARIANT));
         Map<String, BackupQuiesceSchemaContractTest.TableShape> engineer =
                 BackupQuiesceSchemaContractTest.parse(engineerSchemaSection());
 
-        assertThat(mysql.keySet()).as("V203 の表と作成の順").containsExactlyElementsOf(TABLES);
+        assertThat(mysql.keySet()).as("残る表と作成の順").containsExactlyElementsOf(TABLES);
         assertThat(h2).as("schema-feature-enablement-h2.sql").isEqualTo(mysql);
         assertThat(engineer).as("engineer-schema-h2.sql の V203 の節").isEqualTo(mysql);
         for (String table : TABLES) {
@@ -83,15 +87,6 @@ class FeatureEnablementSchemaContractTest {
             }
         }
 
-        BackupQuiesceSchemaContractTest.TableShape request = mysql.get("t_feature_enablement_request");
-        assertThat(request.columns().get("pending_slot")).isEqualTo(new BackupQuiesceSchemaContractTest.Column(
-                "TINYINT", true, "CASEWHENSTATUS='PENDING'THEN1ELSENULLEND", false));
-        assertThat(request.uniqueKeys()).containsEntry("uk_fe_request_pending", List.of("tenant_id", "target_key",
-                "pending_slot")).containsEntry("uk_fe_request_actors", List.of("id", "requested_by", "decided_by"));
-        assertThat(mysql.get("t_feature_sign_off").columns().get("active_slot").generated())
-                .isEqualTo("CASEWHENSTATUS='CONFIRMED'THEN1ELSENULLEND");
-        assertThat(mysql.get("t_feature_sign_off_bundle").columns().get("active_slot").generated())
-                .isEqualTo("CASEWHENSTATUS='CONFIRMED'THEN1ELSENULLEND");
         // ENT-FE-C1: 開放状態と設定は申請の行に依らず、開いた（変えた）管理者1名だけを持つ
         BackupQuiesceSchemaContractTest.TableShape state = mysql.get("t_feature_enablement_state");
         assertThat(state.foreignKeys()).isEmpty();
@@ -101,7 +96,12 @@ class FeatureEnablementSchemaContractTest {
         assertThat(state.checks().get("ck_fe_state_open")).isEqualTo("(STATENOTIN('OPEN','OPEN_PENDING_RESTART')"
                 + "OR(OPENED_BYISNOTNULLANDOPENED_ATISNOTNULL))");
         assertThat(state.checks().keySet()).containsExactlyInAnyOrder("ck_fe_state_key", "ck_fe_state_value",
-                "ck_fe_state_open", "ck_fe_state_restart", "ck_fe_state_closed", "ck_fe_state_manual");
+                "ck_fe_state_open", "ck_fe_state_restart", "ck_fe_state_closed", "ck_fe_state_manual",
+                "ck_fe_state_fingerprint");
+        // ENT-FE-C4: 開いている NF05 は、開いた時の接続の内容の指紋（値と版の両方）を持つ
+        assertThat(state.checks().get("ck_fe_state_fingerprint")).isEqualTo("(FEATURE_KEYNOTIN('NF05_INBOUND','NF05_OUTBOUND')"
+                + "ORSTATENOTIN('OPEN','OPEN_PENDING_RESTART')OR(CONFIG_FINGERPRINTISNOTNULLANDCONFIG_FINGERPRINT_FORMAT"
+                + "ISNOTNULL))");
         // ENT-FE-C1b: 開いた・閉じた・設定を変えた理由は履歴の行に残る（最後の1回で上書きしない）
         assertThat(mysql.get("t_feature_enablement_event").columns().get("reason").type()).isEqualTo("VARCHAR(500)");
         BackupQuiesceSchemaContractTest.TableShape setting = mysql.get("t_feature_enablement_setting");
@@ -110,14 +110,9 @@ class FeatureEnablementSchemaContractTest {
         assertThat(setting.columns().get("setting_value").type()).isEqualTo("VARCHAR(4000)");
         assertThat(setting.columns().keySet()).containsExactly("id", "tenant_id", "setting_key", "setting_value", "version",
                 "changed_by", "changed_at");
-        assertThat(mysql.get("t_feature_sign_off_extension").foreignKeys()).containsEntry("fk_fe_extension_request",
-                "(REQUEST_ID,REQUESTED_BY,CONFIRMED_BY)REFERENCEST_FEATURE_ENABLEMENT_REQUEST(ID,REQUESTED_BY,DECIDED_BY)");
-        assertThat(mysql.get("t_feature_sign_off_bundle_member").foreignKeys()).containsEntry(
-                "fk_fe_bundle_member_sign_off",
-                "(SIGN_OFF_ID,KIND_CODE,TENANT_ID)REFERENCEST_FEATURE_SIGN_OFF(ID,KIND_CODE,TENANT_ID)");
         for (BackupQuiesceSchemaContractTest.TableShape table : mysql.values()) {
-            assertThat(table.foreignKeys().values()).as("FK に参照動作を付けない")
-                    .noneMatch(fk -> fk.contains("ONDELETE") || fk.contains("ONUPDATE"));
+            assertThat(table.foreignKeys()).as("残る4表は FK を持たない").isEmpty();
+            assertThat(table.columns().values()).as("残る4表は生成列を持たない").allMatch(column -> column.generated() == null);
         }
     }
 
@@ -179,17 +174,61 @@ class FeatureEnablementSchemaContractTest {
                 .doesNotContain("TEMPORARY").doesNotContain("PROCEDURE");
     }
 
+    /**
+     * ENT-FE-C4: V211 は、指紋の無いまま開いている NF05 を世代・履歴・開放状態の順に閉じ（最初の DDL の前）、catalog の2行を保全中でない
+     * tenant だけで消し、trigger 4件を名前で消してから、5表を子から親の順に消す。履歴・世代の表と履歴の trigger・ほかの catalog の行には
+     * 触れない。
+     */
     @Test
-    void V203はmenuを管理者だけに付け権限groupのactionを足さずdata_elementを2件入れる() throws Exception {
+    void V211は指紋の無いNF05を閉じて履歴に残してから署名と申請の5表とtrigger4件だけを消す() throws Exception {
+        String sql = withoutComments(read(V211));
+        List<String> order = new ArrayList<>(List.of("INSERT INTO t_feature_enablement_generation",
+                "INSERT INTO t_feature_enablement_event", "UPDATE t_feature_enablement_state",
+                "DELETE FROM m_pii_data_element", "DROP TRIGGER trg_fe_bundle_member_no_update;",
+                "DROP TRIGGER trg_fe_bundle_member_no_delete;", "DROP TRIGGER trg_fe_extension_no_update;",
+                "DROP TRIGGER trg_fe_extension_no_delete;"));
+        DROPPED.forEach(table -> order.add("DROP TABLE " + table + ";"));
+        order.add("ALTER TABLE t_feature_enablement_state");
+        int previous = -1;
+        for (String statement : order) {
+            int position = sql.indexOf(statement, previous + 1);
+            assertThat(position).as("V211 の文の順: " + statement).isGreaterThan(previous);
+            previous = position;
+        }
+        assertThat(countMatches(sql, ";")).as("文は14件だけ").isEqualTo(order.size()).isEqualTo(14);
+        String unfingerprinted = "feature_key IN ('NF05_INBOUND', 'NF05_OUTBOUND') AND ";
+        assertThat(countMatches(sql, Pattern.quote(unfingerprinted))).as("閉じる対象の条件は3文とも同じ").isEqualTo(3);
+        assertThat(countMatches(sql, "state IN \\('OPEN', 'OPEN_PENDING_RESTART'\\)\\s+AND \\((?:s\\.)?config_fingerprint IS "
+                + "NULL OR (?:s\\.)?config_fingerprint_format IS NULL\\)")).isEqualTo(3);
+        assertThat(sql).contains("generation = t_feature_enablement_generation.generation + 1")
+                .contains("'AUTO_CLOSED', s.state, 'AUTO_CLOSED',").contains("'SYSTEM', NULL, NULL, g.generation, NOW(6)")
+                .contains("h.status = 'ACTIVE'").contains("p.pending_command_id IS NOT NULL")
+                .contains("data_element_id IN ('FEATURE_SIGN_OFF_SIGNER_NAME', 'FEATURE_SIGN_OFF_DOCUMENT')");
+        for (String reason : List.of("nf05.inbound.configFingerprint.missing", "nf05.outbound.configFingerprint.missing")) {
+            assertThat(countMatches(sql, Pattern.quote("'" + reason + "'"))).as("理由の code は条件の code: " + reason).isEqualTo(2);
+        }
+        assertThat(sql.toUpperCase(Locale.ROOT)).doesNotContain("TRG_FE_EVENT").doesNotContain("IF EXISTS")
+                .doesNotContain("CASCADE").doesNotContain("T_FILE_SECURITY_METADATA").doesNotContain("CREATE ")
+                .doesNotContain("T_FEATURE_ENABLEMENT_SETTING").doesNotContain("CURRENT_TIMESTAMP");
+        // 消す5表と trigger は、V203 が作ったものと過不足なく一致する
+        String created = withoutComments(read(V203));
+        for (String table : DROPPED) {
+            assertThat(created).contains("CREATE TABLE " + table + " (");
+        }
+    }
+
+    @Test
+    void V203はmenuを管理者だけに付け権限groupのactionを足さずH2はdata_elementを入れない() throws Exception {
         String sql = withoutComments(read(V203));
         String h2 = withoutComments(read(H2_VARIANT));
         for (String script : List.of(sql, h2)) {
             assertThat(script).contains("SELECT 'feature-enablement', '機能の開放', '/feature-enablement', "
                     + "'/api/feature-enablement', 263");
             assertThat(script).contains("SELECT '管理者', m.id").doesNotContain("t_permission_group_action");
-            assertThat(script).contains("'FEATURE_SIGN_OFF_SIGNER_NAME'").contains("'FEATURE_SIGN_OFF_DOCUMENT'")
-                    .contains("'pii-inventory.md#DB-151'");
         }
+        assertThat(sql).contains("'FEATURE_SIGN_OFF_SIGNER_NAME'").contains("'FEATURE_SIGN_OFF_DOCUMENT'");
+        assertThat(h2).as("V211 が catalog の2行を消した後の形").doesNotContain("m_pii_data_element")
+                .doesNotContain("FEATURE_SIGN_OFF");
     }
 
     @Test
@@ -202,10 +241,8 @@ class FeatureEnablementSchemaContractTest {
         assertThat(v203).as("V202 の変種の後").isGreaterThan(v202);
         assertThat(replay).doesNotContain("classpath:db/migration/V203__");
         String engineer = engineerSchemaSection();
-        List<String> dropOrder = List.of("t_feature_enablement_event", "t_feature_sign_off_bundle_member",
-                "t_feature_sign_off_bundle", "t_feature_sign_off_extension", "t_feature_sign_off",
-                "t_feature_enablement_setting", "t_feature_enablement_state", "t_feature_enablement_request",
-                "t_feature_enablement_generation");
+        List<String> dropOrder = List.of("t_feature_enablement_event", "t_feature_enablement_setting",
+                "t_feature_enablement_state", "t_feature_enablement_generation");
         int previous = -1;
         for (String table : dropOrder) {
             int position = engineer.indexOf("DROP TABLE IF EXISTS " + table + " CASCADE;");
@@ -216,38 +253,9 @@ class FeatureEnablementSchemaContractTest {
 
     // ---------------------------------------------------------------- H2 の上での負例
 
+    /** ENT-FE-C1・C4: 開いている行は開いた管理者と時刻を必ず持ち、NF05 は接続の内容の指紋も持つ。設定の key は CHECK の値だけ。 */
     @Test
-    void H2では未決の申請は対象ごとに1件で申請者本人の決定が拒否される() throws Exception {
-        try (Connection connection = h2(); Statement st = connection.createStatement()) {
-            st.executeUpdate(request(1, "NF01", "PENDING", 10, "NULL"));
-            assertThat(scalar(st, "SELECT pending_slot FROM t_feature_enablement_request WHERE id = 1")).isEqualTo(1L);
-            assertRejected(st, request(2, "NF01", "PENDING", 11, "NULL"), "23505", "uk_fe_request_pending");
-            // 生成列へは書けない
-            SQLException generated = catchThrowableOfType(() -> st.executeUpdate(
-                    "UPDATE t_feature_enablement_request SET pending_slot = NULL WHERE id = 1"), SQLException.class);
-            assertThat((Throwable) generated).isNotNull();
-            assertThat(generated.getErrorCode()).as(generated.getMessage()).isEqualTo(90154);
-
-            // 申請者本人の承認・却下、申請者以外の取下げ
-            assertRejected(st, "UPDATE t_feature_enablement_request SET status = 'APPROVED', decided_by = 10, "
-                    + "decided_at = TIMESTAMP '2026-11-23 10:00:00' WHERE id = 1", "23513", "ck_fe_request_decision");
-            assertRejected(st, "UPDATE t_feature_enablement_request SET status = 'REJECTED', decided_by = 10, "
-                    + "decided_at = TIMESTAMP '2026-11-23 10:00:00' WHERE id = 1", "23513", "ck_fe_request_decision");
-            assertRejected(st, "UPDATE t_feature_enablement_request SET status = 'WITHDRAWN', decided_by = 20, "
-                    + "decided_at = TIMESTAMP '2026-11-23 10:00:00' WHERE id = 1", "23513", "ck_fe_request_decision");
-            st.executeUpdate("UPDATE t_feature_enablement_request SET status = 'APPROVED', decided_by = 20, "
-                    + "decided_at = TIMESTAMP '2026-11-23 10:00:00' WHERE id = 1");
-            assertThat(scalar(st, "SELECT COUNT(*) FROM t_feature_enablement_request WHERE pending_slot IS NULL"))
-                    .isEqualTo(1L);
-            assertThat(st.executeUpdate(request(3, "NF01", "PENDING", 11, "NULL"))).as("終えると次を申請できる")
-                    .isEqualTo(1);
-
-        }
-    }
-
-    /** ENT-FE-C1: 開いている行は開いた管理者と時刻を必ず持ち、申請の行が無くても書ける。設定の key は CHECK の値だけ。 */
-    @Test
-    void H2では開いている行に開いた管理者と時刻が要り申請の行が無くても書け設定のkeyはCHECKの値だけ() throws Exception {
+    void H2では開いている行に開いた管理者と時刻が要りNF05は指紋も要り設定のkeyはCHECKの値だけ() throws Exception {
         try (Connection connection = h2(); Statement st = connection.createStatement()) {
             String openedAt = "TIMESTAMP '2026-11-29 10:00:00'";
             assertRejected(st, state("NF01", "OPEN", "NULL", openedAt), "23513", "ck_fe_state_open");
@@ -259,7 +267,21 @@ class FeatureEnablementSchemaContractTest {
                     + "closed_at, updated_at) VALUES ('default', 'NF03', 'MANUALLY_CLOSED', 'MANUAL_OTHER', " + openedAt
                     + ", " + openedAt + ")", "23513", "ck_fe_state_manual");
             assertThat(st.executeUpdate(state("NF01", "OPEN", "10", openedAt))).isEqualTo(1);
-            assertThat(st.executeUpdate(state("NF05_INBOUND", "OPEN_PENDING_RESTART", "10", openedAt))).isEqualTo(1);
+            for (String feature : List.of("NF05_INBOUND", "NF05_OUTBOUND")) {
+                for (String opened : List.of("OPEN", "OPEN_PENDING_RESTART")) {
+                    for (String[] missing : new String[][]{{null, null}, {"a".repeat(64), null},
+                            {null, "nf05-integration-hub-inbound-v2"}}) {
+                        assertRejected(st, fingerprintedState(feature, opened, missing[0], missing[1]), "23513",
+                                "ck_fe_state_fingerprint");
+                    }
+                }
+                assertThat(st.executeUpdate(fingerprintedState(feature, "OPEN_PENDING_RESTART", "a".repeat(64),
+                        "nf05-integration-hub-inbound-v2"))).isEqualTo(1);
+                // 閉じた行は指紋が無くてもよい（閉じる操作は指紋に触れない）
+                assertThat(st.executeUpdate("UPDATE t_feature_enablement_state SET state = 'AUTO_CLOSED', closed_reason = 'X', "
+                        + "closed_at = " + openedAt + ", config_fingerprint = NULL WHERE feature_key = '" + feature + "'"))
+                        .isEqualTo(1);
+            }
             assertRejected(st, state("NF01", "OPEN", "20", openedAt), "23505", "uk_fe_state");
 
             for (String key : List.of("nf02-customer-portal.visible-since", "nf06.import-admission.source-codes",
@@ -271,45 +293,6 @@ class FeatureEnablementSchemaContractTest {
             SQLException noActor = catchThrowableOfType(() -> st.executeUpdate(setting("nf07.dsar.due-days", "NULL")),
                     SQLException.class);
             assertThat((Throwable) noActor).as("変えた管理者は必須").isNotNull();
-        }
-    }
-
-    @Test
-    void H2では確認済みの署名は種別ごとに1件で登録者本人の確認と組のmemberの種別の不一致が拒否される() throws Exception {
-        try (Connection connection = h2(); Statement st = connection.createStatement()) {
-            st.executeUpdate(signOff(1, "NF04_SRE", "CONFIRMED", 10, "20"));
-            assertRejected(st, signOff(2, "NF04_SRE", "CONFIRMED", 10, "20"), "23505", "uk_fe_sign_off_active");
-            assertRejected(st, signOff(3, "NF04_PRIVACY", "CONFIRMED", 10, "10"), "23513", "ck_fe_sign_off_separation");
-            assertRejected(st, signOff(4, "NF04_PRIVACY", "CONFIRMED", 10, "NULL"), "23513", "ck_fe_sign_off_confirmed");
-            assertRejected(st, "INSERT INTO t_feature_sign_off (tenant_id, kind_code, reference, signer_role, signed_on, "
-                    + "expires_on, kind_class, content_sha256, size_bytes, status, registered_by, registered_at) VALUES "
-                    + "('default', 'NF04_SECURITY', 'SEC-1', 'SECURITY', DATE '2026-11-23', DATE '2026-11-23', 'DECISION', '"
-                    + "a".repeat(64) + "', 10, 'REGISTERED', 10, TIMESTAMP '2026-11-23 10:00:00')", "23513",
-                    "ck_fe_sign_off_dates");
-            assertRejected(st, "UPDATE t_feature_sign_off SET status = 'PURGED', purged_at = TIMESTAMP '2026-11-23 10:00:00' "
-                    + "WHERE id = 1", "23513", "ck_fe_sign_off_purged");
-
-            st.executeUpdate("INSERT INTO t_feature_sign_off_bundle (id, tenant_id, bundle_kind, status, registered_by, "
-                    + "registered_at) VALUES (1, 'default', 'TEST_BUNDLE', 'REGISTERED', 10, TIMESTAMP '2026-11-23 10:00:00')");
-            assertRejected(st, "INSERT INTO t_feature_sign_off_bundle_member (bundle_id, tenant_id, kind_code, sign_off_id, "
-                    + "carried_over) VALUES (1, 'default', 'NF04_PRIVACY', 1, 0)", "23506", "fk_fe_bundle_member_sign_off");
-            assertRejected(st, "INSERT INTO t_feature_sign_off_bundle_member (bundle_id, tenant_id, kind_code, sign_off_id, "
-                    + "carried_over) VALUES (1, 'tenant-x', 'NF04_SRE', 1, 0)", "23506", "fk_fe_bundle_member");
-            assertThat(st.executeUpdate("INSERT INTO t_feature_sign_off_bundle_member (bundle_id, tenant_id, kind_code, "
-                    + "sign_off_id, carried_over) VALUES (1, 'default', 'NF04_SRE', 1, 0)")).isEqualTo(1);
-        }
-    }
-
-    @Test
-    void H2では延長の記録の承認者と期限と申請の複合FKが検査される() throws Exception {
-        try (Connection connection = h2(); Statement st = connection.createStatement()) {
-            st.executeUpdate(signOff(1, "NF04_SRE", "CONFIRMED", 10, "20"));
-            st.executeUpdate(request(1, "signoff:1", "PENDING", 30, "NULL"));
-            st.executeUpdate("UPDATE t_feature_enablement_request SET request_type = 'SIGN_OFF_EXTENSION', status = 'APPROVED', "
-                    + "decided_by = 40, decided_at = TIMESTAMP '2026-11-23 10:00:00' WHERE id = 1");
-            assertRejected(st, extension(1, 1, "2027-11-23", "2027-11-23", 30, 40), "23513", "ck_fe_extension_dates");
-            assertRejected(st, extension(1, 1, "2027-11-23", "2028-11-23", 30, 50), "23506", "fk_fe_extension_request");
-            assertThat(st.executeUpdate(extension(1, 1, "2027-11-23", "2028-11-23", 30, 40))).isEqualTo(1);
         }
     }
 
@@ -352,6 +335,25 @@ class FeatureEnablementSchemaContractTest {
         assertThat(added.find()).isFalse();
     }
 
+    /** V211 の表の削除と CHECK の追加を重ねる（{@code parse} は CREATE TABLE だけを読む）。 */
+    private static void removeSignOff(Map<String, BackupQuiesceSchemaContractTest.TableShape> tables) throws Exception {
+        String sql = withoutComments(read(V211));
+        Matcher dropped = Pattern.compile("DROP TABLE (\\w+);").matcher(sql);
+        List<String> names = new ArrayList<>();
+        while (dropped.find()) {
+            names.add(dropped.group(1));
+        }
+        assertThat(names).containsExactlyElementsOf(DROPPED);
+        assertThat(tables.keySet()).containsAll(names);
+        names.forEach(tables::remove);
+        // 足した CHECK は、CREATE TABLE と同じ読み方で読む
+        Matcher check = Pattern.compile("ALTER TABLE t_feature_enablement_state\\s+ADD (CONSTRAINT \\w+ CHECK \\(.*\\));",
+                Pattern.DOTALL).matcher(sql);
+        assertThat(check.find()).as("V211 は開放状態に CHECK だけを足す").isTrue();
+        tables.get("t_feature_enablement_state").checks().putAll(BackupQuiesceSchemaContractTest.parse(
+                "CREATE TABLE x (\n" + check.group(1) + "\n);").get("x").checks());
+    }
+
     private static int countMatches(String text, String regex) {
         Matcher matcher = Pattern.compile(regex).matcher(text);
         int count = 0;
@@ -361,7 +363,7 @@ class FeatureEnablementSchemaContractTest {
         return count;
     }
 
-    /** H2 変種の表の部分だけ（seed の m_menu・m_pii_data_element・sys_user は素の H2 に無い）を作る。 */
+    /** H2 変種の表の部分だけ（seed の m_menu は素の H2 に無い）を作る。 */
     private static Connection h2() throws Exception {
         Connection connection = DriverManager.getConnection("jdbc:h2:mem:fe_contract_"
                 + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL", "sa", "");
@@ -378,45 +380,21 @@ class FeatureEnablementSchemaContractTest {
         assertThat(rejected.getMessage()).containsIgnoringCase(constraint);
     }
 
-    private static String request(long id, String target, String status, long requestedBy, String decidedBy) {
-        return "INSERT INTO t_feature_enablement_request (id, tenant_id, request_type, target_key, status, "
-                + "condition_fingerprint, condition_summary, requested_by, requested_at, expires_at, decided_by) VALUES ("
-                + id + ", 'default', 'OPEN', '" + target + "', '" + status + "', '" + "0".repeat(64) + "', 'ok', "
-                + requestedBy + ", TIMESTAMP '2026-11-23 09:00:00', TIMESTAMP '2026-11-30 09:00:00', " + decidedBy + ")";
-    }
-
     private static String state(String feature, String value, String openedBy, String openedAt) {
         return "INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, opened_by, opened_at, updated_at) "
                 + "VALUES ('default', '" + feature + "', '" + value + "', " + openedBy + ", " + openedAt
                 + ", TIMESTAMP '2026-11-29 10:00:00')";
     }
 
+    private static String fingerprintedState(String feature, String value, String fingerprint, String format) {
+        return "INSERT INTO t_feature_enablement_state (tenant_id, feature_key, state, opened_by, opened_at, config_fingerprint, "
+                + "config_fingerprint_format, updated_at) VALUES ('default', '" + feature + "', '" + value + "', 10, "
+                + "TIMESTAMP '2026-11-29 10:00:00', " + (fingerprint == null ? "NULL" : "'" + fingerprint + "'") + ", "
+                + (format == null ? "NULL" : "'" + format + "'") + ", TIMESTAMP '2026-11-29 10:00:00')";
+    }
+
     private static String setting(String key, String changedBy) {
         return "INSERT INTO t_feature_enablement_setting (tenant_id, setting_key, setting_value, changed_by, changed_at) "
                 + "VALUES ('default', '" + key + "', NULL, " + changedBy + ", TIMESTAMP '2026-11-29 10:00:00')";
-    }
-
-    private static String signOff(long id, String kind, String status, long registeredBy, String confirmedBy) {
-        String confirmedAt = "NULL".equals(confirmedBy) ? "NULL" : "TIMESTAMP '2026-11-23 10:00:00'";
-        return "INSERT INTO t_feature_sign_off (id, tenant_id, kind_code, reference, signer_role, signed_on, expires_on, "
-                + "kind_class, content_sha256, size_bytes, stored_name, status, registered_by, registered_at, confirmed_by, "
-                + "confirmed_at) VALUES (" + id + ", 'default', '" + kind + "', 'REF-" + id + "', 'SRE', DATE '2026-11-20', "
-                + "DATE '2027-11-20', 'EVIDENCE', '" + "a".repeat(64) + "', 10, 'doc" + id + ".pdf', '" + status + "', "
-                + registeredBy + ", TIMESTAMP '2026-11-23 09:00:00', " + confirmedBy + ", " + confirmedAt + ")";
-    }
-
-    private static String extension(long signOffId, long requestId, String oldExpires, String newExpires,
-                                     long requestedBy, long confirmedBy) {
-        return "INSERT INTO t_feature_sign_off_extension (tenant_id, sign_off_id, request_id, old_expires_on, "
-                + "new_expires_on, requested_by, confirmed_by, confirmed_at) VALUES ('default', " + signOffId + ", "
-                + requestId + ", DATE '" + oldExpires + "', DATE '" + newExpires + "', " + requestedBy + ", " + confirmedBy
-                + ", TIMESTAMP '2026-11-23 10:00:00')";
-    }
-
-    private static long scalar(Statement st, String sql) throws SQLException {
-        try (ResultSet rs = st.executeQuery(sql)) {
-            assertThat(rs.next()).as(sql).isTrue();
-            return rs.getLong(1);
-        }
     }
 }

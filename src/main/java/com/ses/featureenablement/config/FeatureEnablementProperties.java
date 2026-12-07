@@ -44,9 +44,6 @@ public class FeatureEnablementProperties implements InitializingBean {
      */
     private Duration evaluationInitialDelay = Duration.ofMinutes(1);
 
-    /** 終わった署名の消去の cron（既定 {@code 0 40 3 * * *}、Asia/Tokyo。{@code @Scheduled(cron)} が同じ key を読む）。 */
-    private String signOffPurgeCron = "0 40 3 * * *";
-
     /** 世代の poll の専用 thread を起動するか（試験では起動せず、試験が明示的に読み直す。design §13）。 */
     private boolean refreshThreadEnabled = true;
 
@@ -70,10 +67,6 @@ public class FeatureEnablementProperties implements InitializingBean {
                 Duration.ofMinutes(1), Duration.ofMinutes(60));
         requireRange("app.feature-enablement.evaluation-initial-delay", evaluationInitialDelay, Duration.ZERO,
                 Duration.ofMinutes(60));
-        if (signOffPurgeCron == null || !org.springframework.scheduling.support.CronExpression.isValidExpression(
-                signOffPurgeCron)) {
-            throw new IllegalStateException("app.feature-enablement.sign-off-purge-cron は cron の式で指定してください");
-        }
         if (refreshInterval.multipliedBy(2).compareTo(maxStaleness) >= 0) {
             throw new IllegalStateException(
                     "app.feature-enablement.refresh-interval は max-staleness の半分より短くしてください");

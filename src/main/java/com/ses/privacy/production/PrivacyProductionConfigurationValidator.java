@@ -3,6 +3,7 @@ package com.ses.privacy.production;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.config.AdministratorConditionCheck;
 import com.ses.config.AdministratorStartupConditions;
+import com.ses.config.LoginModePolicy;
 import com.ses.config.OidcSecurityProperties;
 import com.ses.config.feature.Feature;
 import com.ses.config.feature.FeatureSwitchProperties;
@@ -49,7 +50,9 @@ import java.util.TreeSet;
  * <ol>
  *   <li>{@code privacy-admin} group が有効で {@code privacy.*} を許可し、privacy の拒否行を持たない。</li>
  *   <li>{@code privacy-admin} の有効な管理者（{@link UserPermissionGroupMapper#selectEffectivePrivacyAdminUsernames}。
- *       OIDC でログインできる管理者だけを数え、break-glass username は大文字小文字を区別せず除く）が
+ *       OIDC でログインできる管理者だけを数え、break-glass username は大文字小文字を区別せず除く。LOCAL の方式は local でログインできる
+ *       管理者を数え、緊急の口座と {@code admin} を除く。{@link UserPermissionGroupMapper#selectEffectiveLocalPrivacyAdminUsernames}。
+ *       ENT-AUTH-F1 裁定8）が
  *       {@value #MIN_PRIVACY_ADMINISTRATORS} 名以上（業務の中の二人の確認の前提）。アカウントロックは数え方に影響しない（review P2-1）。</li>
  *   <li>{@code privacy-admin} 以外の有効な group が {@code privacy.} 接頭辞の許可行を持たない（review P3-2）。</li>
  *   <li>{@code dsar}: 画面で管理者が入れる設定（{@code PrivacyDsarRules}）: 請求への回答の日数が 1〜366（{@code dsar.dueDaysUnset}）、
@@ -70,7 +73,7 @@ import java.util.TreeSet;
 @Component
 @Profile("prod")
 public class PrivacyProductionConfigurationValidator implements SmartInitializingSingleton,
-        AdministratorStartupConditions, FeatureConditionEvaluator {
+        AdministratorStartupConditions, FeatureConditionEvaluator, PrivacyAdministratorCounter {
 
     private static final Logger log = LoggerFactory.getLogger(PrivacyProductionConfigurationValidator.class);
 
@@ -104,6 +107,8 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     private volatile RetentionPolicyMapper retentionPolicyMapper;
     /** 保全の解除の規則（確認画面に出す。無ければ出さない）。 */
     private volatile PrivacyHoldDecisions holdDecisions;
+    /** ログインの方式（ENT-AUTH-F1 裁定8。無ければ OIDC の数え方）。 */
+    private volatile LoginModePolicy loginModePolicy;
     /** 継続性 guard が NF07 の開放状態を DB から読む部品（無ければ従来どおり常に判定する）。 */
     private volatile PrivacyEnablementStateReader enablementStateReader;
 
@@ -164,6 +169,11 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
     @Autowired(required = false)
     public void setEnablementStateReader(PrivacyEnablementStateReader enablementStateReader) {
         this.enablementStateReader = enablementStateReader;
+    }
+
+    @Autowired(required = false)
+    public void setLoginModePolicy(LoginModePolicy loginModePolicy) {
+        this.loginModePolicy = loginModePolicy;
     }
 
     @Override
@@ -309,12 +319,12 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
             case AVAILABLE -> List.of(FeatureConditionCheck.satisfied("journal.appender",
                     FeatureConditionCheck.Category.AUTO, null));
             case NOT_CONFIGURED -> List.of(FeatureConditionCheck.unsatisfied("journal.notConfigured",
-                    FeatureConditionCheck.Category.AUTO, false));
+                    FeatureConditionCheck.Category.AUTO));
             case UNAVAILABLE -> {
                 List<FeatureConditionCheck> checks = new ArrayList<>();
                 for (String code : result.violations()) {
                     checks.add(FeatureConditionCheck.unsatisfied(code.startsWith("journal.") ? code : "journal." + code,
-                            FeatureConditionCheck.Category.AUTO, false));
+                            FeatureConditionCheck.Category.AUTO));
                 }
                 if (checks.isEmpty()) {
                     checks.add(FeatureConditionCheck.unverifiable("journal.unverifiable",
@@ -367,7 +377,7 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
             return;
         }
         for (String code : violations) {
-            checks.add(FeatureConditionCheck.unsatisfied(code, FeatureConditionCheck.Category.AUTO, false));
+            checks.add(FeatureConditionCheck.unsatisfied(code, FeatureConditionCheck.Category.AUTO));
         }
     }
     /**
@@ -382,7 +392,8 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
      *
      * <p>provider が無い場合は {@link #validate} と同じく満たさない扱いにする。照会に失敗した場合（{@code validatePrivacyAdministrators}
      * が例外を握って {@code privacyAdmins.unverifiable} にする場合）は、人数を比べられないことを guard へ伝えるため
-     * {@link AdministratorConditionCheck#unverifiable} で返す（guard は拒否する）。DB へは書かない。</p>
+     * {@link AdministratorConditionCheck#unverifiable} で返す（guard は拒否する）。業務の行は書かないが、開放状態を読む前に機能の開放の
+     * 世代の行を X lock する（行が無ければ作る。{@link PrivacyEnablementStateReader#read}）。</p>
      */
     @Override
     public List<AdministratorConditionCheck> checkAdministratorConditions() {
@@ -410,6 +421,27 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         }
         return List.of(AdministratorConditionCheck.evaluated(condition, administrators, MIN_PRIVACY_ADMINISTRATORS,
                 missing.isEmpty()));
+    }
+
+    /**
+     * 権限グループの割当の画面向け: 開放の条件と同じ照会（{@code validatePrivacyAdministrators}）で、NF07 の開閉に関わらず今の人数を
+     * 数える（{@link #checkAdministratorConditions} は NF07 が閉じている間は判定しないため、開く前の案内に使えない）。参照の画面から
+     * 呼ぶため、開放状態（{@link PrivacyEnablementStateReader#read}。世代の行を lock する）は読まず、lock を取らない。
+     */
+    @Override
+    public AdministratorConditionCheck currentPrivacyAdministrators() {
+        List<String> missing = new ArrayList<>();
+        int administrators = validatePrivacyAdministrators(authorizationTenantId(), missing);
+        AdministratorConditionCheck.Condition condition = AdministratorConditionCheck.Condition.PRIVACY_ADMINISTRATORS;
+        if (missing.contains(UNVERIFIABLE_PRIVACY_ADMINS)) {
+            return AdministratorConditionCheck.unverifiable(condition, MIN_PRIVACY_ADMINISTRATORS);
+        }
+        if (administrators < 0) {
+            // シングルサインオンの接続（有効な OIDC の IdP）が未登録で数えられない。0 名として返すと、画面が理由を示せない。
+            return AdministratorConditionCheck.notEvaluated(condition, MIN_PRIVACY_ADMINISTRATORS);
+        }
+        return AdministratorConditionCheck.evaluated(condition, administrators, MIN_PRIVACY_ADMINISTRATORS,
+                missing.isEmpty());
     }
 
     /**
@@ -458,6 +490,10 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
      * （設定tenant・issuer の有効な OIDC provider に APPROVED の外部identity link を持つ）。
      */
     private int validatePrivacyAdministrators(String tenantId, List<String> missing) {
+        LoginModePolicy mode = loginModePolicy;
+        if (mode != null && mode.isLocal()) {
+            return validateLocalPrivacyAdministrators(tenantId, missing);
+        }
         String identityTenantId = trimmed(oidcProperties == null ? null : oidcProperties.getTenantId());
         String issuer = trimmed(oidcProperties == null ? null : oidcProperties.getIssuerUri());
         if (identityTenantId == null || issuer == null) {
@@ -480,6 +516,27 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
             missing.add(UNVERIFIABLE_PRIVACY_ADMINS);
             return -1;
         }
+        return countPrivacyAdministrators(usernames, Set.of(), missing);
+    }
+
+    /**
+     * LOCAL の方式（ENT-AUTH-F1 裁定8）: 有効な privacy-admin のうち local でログインできる管理者（パスワードを持つ）を数える。緊急の口座と、
+     * 本番初回の bootstrap の口座 {@code admin} は数えない（日常の管理者の数え方 {@code ProductionSecurityConfigurationValidator} と同じ）。
+     */
+    private int validateLocalPrivacyAdministrators(String tenantId, List<String> missing) {
+        List<String> usernames;
+        try {
+            usernames = userPermissionGroupMapper.selectEffectiveLocalPrivacyAdminUsernames(tenantId, ADMIN_ROLE);
+        } catch (RuntimeException e) {
+            log.error("[privacy] privacy-adminの所属者を照会できません", e);
+            missing.add(UNVERIFIABLE_PRIVACY_ADMINS);
+            return -1;
+        }
+        return countPrivacyAdministrators(usernames,
+                Set.of(com.ses.config.ProductionBootstrapMode.BOOTSTRAP_USERNAME.toLowerCase(Locale.ROOT)), missing);
+    }
+
+    private int countPrivacyAdministrators(List<String> usernames, Set<String> excluded, List<String> missing) {
         if (usernames == null) {
             missing.add(UNVERIFIABLE_PRIVACY_ADMINS);
             return -1;
@@ -491,8 +548,8 @@ public class PrivacyProductionConfigurationValidator implements SmartInitializin
         usernames.stream()
                 .filter(StringUtils::hasText)
                 .map(String::trim)
-                .filter(username -> !breakGlass.contains(username.toLowerCase(Locale.ROOT)))
                 .map(username -> username.toLowerCase(Locale.ROOT))
+                .filter(username -> !breakGlass.contains(username) && !excluded.contains(username))
                 .forEach(administrators::add);
         if (administrators.size() < MIN_PRIVACY_ADMINISTRATORS) {
             missing.add("privacyAdmins.insufficient[current=" + administrators.size()

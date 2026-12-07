@@ -73,7 +73,7 @@ class PortalVisibleSinceConditionEvaluatorTest {
             settings.put(FeatureEnablementCatalog.SETTING_NF02_VISIBLE_SINCE, setting);
         }
         return new FeatureEvaluationContext("default", LocalDate.of(2026, 11, 29), Clock.fixed(NOW, ZoneOffset.UTC),
-                new FeatureEnablementSnapshot(1L, NOW, NOW, true, Map.of(), settings, Map.of(), Map.of()), purpose, Set.of(),
+                new FeatureEnablementSnapshot(1L, NOW, NOW, true, Map.of(), settings), purpose, Set.of(),
                 true);
     }
 }

@@ -61,10 +61,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *   <li>回復コードは、並行して使っても1回だけ成立する。TOTP の同じ区切りも1回だけ。</li>
  *   <li>旧い形式の書き直し（CAS）は、並行する登録し直しを上書きしない。</li>
  *   <li>第二要素の完了は、利用者行の lock の下でパスワードの変更と直列になり、先に変更が commit すれば成立しない。</li>
+ *   <li>設定コードは、並行して使っても1回だけ成立し、取消し・再発行と並んでも片方だけが成立する。節流の先払いは上限の回数だけ
+ *       （ENT-AUTH-E。長い窓・停止の解除も同じ本人の行の lock で直列になる）。</li>
  * </ul>
  */
 @SpringBootTest(properties = {"app.security.oidc.local-login-enabled=true",
-        "app.security.mfa.encryption-key=mysql-test-mfa-encryption-key-000001"})
+        "app.security.mfa.encryption-key=mysql-test-mfa-encryption-key-000001",
+        "app.security.login-throttle.account-per-source=10"})
 @ActiveProfiles("test")
 @Tag("mysql")
 @Testcontainers(disabledWithoutDocker = true)
@@ -99,6 +102,13 @@ class SecondFactorStorageMySqlTest {
         Clock secondFactorMySqlTestClock() {
             return CLOCK;
         }
+
+        /** 一般の local の利用者（次の batch で判定の部品が返す値）。 */
+        @Bean
+        @Primary
+        MfaRequirementPolicy localUserRequirementPolicy() {
+            return authentication -> MfaRequirementPolicy.Requirement.LOCAL_USER;
+        }
     }
 
     private static final class TestClock extends Clock {
@@ -129,6 +139,22 @@ class SecondFactorStorageMySqlTest {
     @Autowired
     private MfaAttemptService mfaAttemptService;
     @Autowired
+    private com.ses.config.CustomUserDetailsService userDetailsService;
+    @Autowired
+    private AccountLockService accountLockService;
+    @Autowired
+    private com.ses.mapper.AccountSecurityEventMapper eventMapper;
+    @Autowired
+    private com.ses.mapper.LoginKnownSourceMapper knownSourceMapper;
+    @Autowired
+    private com.ses.mapper.UserActivationMapper activationMapper;
+    @Autowired
+    private com.ses.mapper.LoginThrottleMapper throttleMapper;
+    @Autowired
+    private UserActivationService activationService;
+    @Autowired
+    private LoginThrottle loginThrottle;
+    @Autowired
     private MfaSecurityProperties mfaProperties;
     @Autowired
     private SysUserService sysUserService;
@@ -142,6 +168,10 @@ class SecondFactorStorageMySqlTest {
     private JdbcTemplate jdbc;
     @Autowired
     private PlatformTransactionManager transactionManager;
+    @Autowired
+    private AdministratorOperationService administratorOperations;
+    @Autowired
+    private com.ses.service.NotificationService notificationService;
 
     @AfterEach
     void clearSecurityContext() {
@@ -355,6 +385,315 @@ class SecondFactorStorageMySqlTest {
                 user.getId())).as("同じ送信元の4回の失敗").isEqualTo(4);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_mfa_attempt_guard WHERE user_id = ?", Integer.class, user.getId()))
                 .as("本人1行・送信元1行・session 4行").isEqualTo(6);
+    }
+
+    // ---------------------------------------------------------------- ENT-AUTH-E
+
+    /** 設定コードの二重使用: 片方だけが成立し、パスワード・認証アプリ・回復コードは成立した側のものになる。 */
+    @Test
+    void 設定コードは並行して使っても1回だけ成立する() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            SysUser user = insertUser();
+            String code = issue(user);
+            String secret = activationService.prepareAuthenticator(code).secret();
+            String confirmation = nextCode(secret);
+            List<Object> results = together(() -> completes(code, "First-Horse-2026", confirmation),
+                    () -> completes(code, "Second-Horse-2026", confirmation));
+            assertThat(results).containsExactlyInAnyOrder("OK", "error.activation.invalid");
+            assertThat(sysUserMapper.selectById(user.getId()).getPassword())
+                    .isEqualTo("OK".equals(results.get(0)) ? "First-Horse-2026" : "Second-Horse-2026");
+            assertThat(availableCodes(user)).isEqualTo(mfaProperties.getRecoveryCodeCount());
+            assertThat(activationRow(user).get("closed_reason")).isEqualTo("CONSUMED");
+            assertThat(activationRow(user).get("active_purpose")).isNull();
+            assertThat(activationRow(user).get("pending_totp_secret")).isNull();
+        }
+    }
+
+    /** 使用と並ぶ取消し・再発行: 使用が先なら後の操作は成立せず、後の操作が先なら使用は成立しない（どちらも片方だけ）。 */
+    @Test
+    void 設定コードの使用と並ぶ取消しと再発行は片方だけが成立する() throws Exception {
+        for (int round = 0; round < 6; round++) {
+            boolean reissue = round % 2 == 0;
+            SysUser user = insertUser();
+            String code = issue(user);
+            String secret = activationService.prepareAuthenticator(code).secret();
+            String confirmation = nextCode(secret);
+            List<Object> results = together(() -> completes(code, "First-Horse-2026", confirmation), () -> {
+                try {
+                    return reissue ? (Object) issue(user).length()
+                            : activationService.revoke(user.getId(), "admin", user.getId(), UserActivationPurpose.INITIAL);
+                } catch (BusinessException e) {
+                    return e.getMessage();
+                }
+            });
+            boolean used = "OK".equals(results.get(0));
+            if (!used) {
+                assertThat(results.get(0)).isEqualTo("error.activation.invalid");
+                assertThat(mfaService.isConfigured(user.getId())).isFalse();
+                assertThat(sysUserMapper.selectById(user.getId()).getPassword()).isEqualTo(OLD);
+            }
+            assertThat(results.get(1)).isEqualTo(reissue ? used ? "error.activation.alreadyEnrolled" : (Object) 39 : !used);
+        }
+    }
+
+    /** 1人の1つの目的に有効なコードは1つ（並行する発行でも、後のものだけが有効）。 */
+    @Test
+    void 並行する発行でも有効なコードは1つだけになる() throws Exception {
+        SysUser user = insertUser();
+        List<Object> codes = together(() -> issue(user), () -> issue(user));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_activation WHERE user_id = ? AND active_purpose = 'INITIAL'",
+                Integer.class, user.getId())).isEqualTo(1);
+        assertThat(codes.stream().filter(code -> {
+            try {
+                return activationService.inspect((String) code) != null;
+            } catch (BusinessException invalid) {
+                return false;
+            }
+        })).hasSize(1);
+    }
+
+    /** 節流の先払い: 並行しても上限の回数だけが払え、deadlock しない（最初の試行が並んでも同じ）。成功で口座の分が戻る。 */
+    @Test
+    void 並行するloginの試行は上限の回数だけ払え成功で戻る() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            String account = "throttle-" + UUID.randomUUID();
+            MockHttpServletRequest request = attempt("198.51.100." + round);
+            ExecutorService executor = Executors.newFixedThreadPool(16);
+            CountDownLatch start = new CountDownLatch(1);
+            try {
+                List<Future<Boolean>> attempts = new ArrayList<>();
+                for (int i = 0; i < 16; i++) {
+                    attempts.add(executor.submit(() -> {
+                        await(start);
+                        return loginThrottle.tryAcquire(LoginThrottle.Kind.LOGIN, account, request);
+                    }));
+                }
+                start.countDown();
+                int paid = 0;
+                for (Future<Boolean> attempt : attempts) {
+                    paid += attempt.get(60, TimeUnit.SECONDS) ? 1 : 0;
+                }
+                assertThat(paid).isEqualTo(10);
+            } finally {
+                start.countDown();
+                executor.shutdownNow();
+            }
+            assertThat(loginThrottle.tryAcquire(LoginThrottle.Kind.LOGIN, account, request)).isFalse();
+            loginThrottle.succeed(LoginThrottle.Kind.LOGIN, account, request);
+            assertThat(loginThrottle.tryAcquire(LoginThrottle.Kind.LOGIN, account, request)).isTrue();
+        }
+    }
+
+    /** 停止と解除: 解除は、数えている試行の commit を待ち、その結果の停止も消す（停止の途中に割り込んで消し損ねない）。 */
+    @Test
+    void 解除は数えている試行のcommitを待ってその停止も消す() throws Exception {
+        SysUser user = insertUser();
+        assertThat(reserves(user.getId(), "192.0.2.1")).isTrue();
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch counted = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        AtomicLong counting = new AtomicLong();
+        try {
+            Future<?> stop = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                counting.set(jdbc.queryForObject("SELECT CONNECTION_ID()", Long.class));
+                jdbc.queryForList("SELECT id FROM t_mfa_attempt_guard WHERE user_id = ? FOR UPDATE", user.getId());
+                jdbc.update("UPDATE t_mfa_attempt_guard SET failed_count = 5, long_failed_count = 20, locked_until = ? "
+                        + "WHERE user_id = ?", java.time.LocalDateTime.now(CLOCK).plusHours(24), user.getId());
+                counted.countDown();
+                await(commit);
+            }));
+            assertThat(counted.await(30, TimeUnit.SECONDS)).isTrue();
+            Future<?> release = executor.submit(() -> mfaAttemptService.release(user.getId()));
+            List<InnoDbRecordLockWaits.WaitEdge> edges = List.of();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (edges.isEmpty() && System.nanoTime() < deadline) {
+                assertThat(release.isDone()).isFalse();
+                edges = InnoDbRecordLockWaits.waitEdgesOwnedBy(jdbc, counting.get(), "t_mfa_attempt_guard", null);
+                java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+            }
+            assertThat(edges).as("解除が行の lock を待つ").isNotEmpty();
+            commit.countDown();
+            stop.get(30, TimeUnit.SECONDS);
+            release.get(30, TimeUnit.SECONDS);
+        } finally {
+            commit.countDown();
+            executor.shutdownNow();
+        }
+        assertThat(mfaAttemptService.lockedUntil(user.getId())).isNull();
+        assertThat(reserves(user.getId(), "192.0.2.1")).isTrue();
+    }
+
+    // ---------------------------------------------------------------- ENT-AUTH-E2
+
+    /** P2-3: 本番の照合順序は、アクセントと見えない文字を区別しない。それだけで一致した行を、入力された名前の利用者としない。 */
+    @Test
+    void 照合順序だけで一致する名前は別の利用者として扱う() {
+        SysUser user = insertUser();
+        String accented = user.getUsername().replace("sfrace", "sfrac\u00e9");
+        assertThat(sysUserMapper.selectByUsername(accented)).as("照合順序では一致する").isNotNull();
+        assertThatThrownBy(() -> userDetailsService.loadUserByUsername(accented))
+                .isInstanceOf(org.springframework.security.core.userdetails.UsernameNotFoundException.class);
+        accountLockService.onLoginFailure(accented);
+        assertThat(sysUserMapper.selectById(user.getId()).getFailedCount()).isZero();
+        assertThat(userDetailsService.loadUserByUsername(user.getUsername().toUpperCase()).getUsername()).isEqualTo(user.getUsername());
+        accountLockService.onLoginFailure(user.getUsername().toUpperCase());
+        assertThat(sysUserMapper.selectById(user.getId()).getFailedCount()).isEqualTo(1);
+    }
+
+    /** P3-12: 冷却の照会（他人による・24時間以内の・冷却の種類だけ）。 */
+    @Test
+    void 冷却の照会は他人による24時間以内の冷却の種類だけを数える() {
+        SysUser user = insertUser();
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(CLOCK);
+        List<String> types = AccountSecurityEventType.coolingTypes();
+        eventMapper.insert("default", user.getId(), "LOGIN_STOP_RELEASED", 1L, null, 0, now);
+        eventMapper.insert("default", user.getId(), "ROLE_CHANGED", user.getId(), null, 0, now);
+        eventMapper.insert("default", user.getId(), "ROLE_CHANGED", 1L, null, 1, now);
+        eventMapper.insert("default", user.getId(), "ROLE_CHANGED", 1L, null, 0, now.minusHours(25));
+        eventMapper.insert("other", user.getId(), "ROLE_CHANGED", 1L, null, 0, now);
+        assertThat(eventMapper.countChangesByOthers("default", user.getId(), now.minusHours(24), types)).isZero();
+        eventMapper.insert("default", user.getId(), "EXTERNAL_IDENTITY_LINKED", 1L, "理由", 0, now);
+        eventMapper.insert("default", user.getId(), "ACTIVATION_COMPLETED", null, null, 0, now);
+        assertThat(eventMapper.countChangesByOthers("default", user.getId(), now.minusHours(24), types)).isEqualTo(2);
+        assertThat(eventMapper.selectLatestAt("default", user.getId(), "EXTERNAL_IDENTITY_LINKED")).isNotNull();
+        assertThat(eventMapper.selectLatestAt("default", user.getId(), "USERNAME_CHANGED")).isNull();
+    }
+
+    /** 掃除は、期間を過ぎた行を指定の件数までだけ消す（有効な設定コードは消さない）。 */
+    @Test
+    void 掃除は期間を過ぎた行を件数を限って消す() {
+        SysUser user = insertUser();
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(CLOCK);
+        for (int i = 0; i < 3; i++) {
+            eventMapper.insert("default", user.getId(), "ROLE_CHANGED", 1L, null, 0, now.minusDays(500));
+            knownSourceMapper.insert("default", user.getId(), UUID.randomUUID().toString().replace("-", "").repeat(2), now.minusDays(500));
+        }
+        assertThat(eventMapper.purge(now.minusDays(400), 2)).isEqualTo(2);
+        assertThat(eventMapper.purge(now.minusDays(400), 2)).isEqualTo(1);
+        assertThat(knownSourceMapper.purge(now.minusDays(400), 1000)).isEqualTo(3);
+        String code = issue(user);
+        activationService.revoke(user.getId(), "admin", user.getId(), UserActivationPurpose.INITIAL);
+        jdbc.update("UPDATE t_user_activation SET closed_at = ? WHERE user_id = ?", now.minusDays(500), user.getId());
+        String active = issue(user);
+        assertThat(activationMapper.purge(now.minusDays(400), 1000)).isEqualTo(1);
+        assertThat(activationService.inspect(active).username()).isEqualTo(user.getUsername());
+        assertThat(code).isNotEqualTo(active);
+        assertThat(throttleMapper.purge(now.plusDays(1), 1)).isBetween(0, 1);
+    }
+
+    /** 端末の cookie の版は、登録し直しと失効で進む。 */
+    @Test
+    void 端末の版は登録し直しと失効で進み解除の後は無い() {
+        SysUser user = insertUser();
+        assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).isNull();
+        mfaService.enable(user.getId(), currentCode(mfaService.setup(user.getId()).secret()), change(user));
+        int first = userMfaMapper.selectDeviceGeneration("default", user.getId());
+        loginThrottle.forgetTrust(user.getId());
+        assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).isEqualTo(first + 1);
+        mfaService.enable(user.getId(), nextCode(mfaService.setup(user.getId()).secret()), change(user));
+        assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).as("登録し直しの切替えと、端末・送信元の失効")
+                .isEqualTo(first + 3);
+        mfaService.reset(user.getId(), "MFA_RESET_BY_ADMIN");
+        assertThat(userMfaMapper.selectDeviceGeneration("default", user.getId())).isNull();
+    }
+
+    // ---------------------------------------------------------------- ENT-AUTH-E3
+
+    /**
+     * P2-B: 管理者の操作の通知（savepoint）で deadlock になったら、操作全体が失敗する。MySQL は transaction 全体を戻すため、握ると「成功した」と
+     * 答えたまま、操作・記録・必須監査が全て消える。
+     */
+    @Test
+    void 通知のsavepointの中のdeadlockは操作全体を失敗させる() throws Exception {
+        SysUser operator = insertUser();
+        SysUser target = insertUser();
+        java.time.LocalDateTime at = java.time.LocalDateTime.now(CLOCK);
+        String dedupeKey = "SECURITY:ACCOUNT_ROLE_CHANGED:" + at + ":" + target.getId();
+        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                (LoginUser) userDetailsService.loadUserByUsername(operator.getUsername()), null, List.of());
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/users");
+        request.getSession(true).setAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new MfaSessionEvidence(operator.getId(), "default", MfaEvidenceMethod.TOTP, CLOCK.instant()));
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch changed = new CountDownLatch(1);
+        CountDownLatch prepared = new CountDownLatch(1);
+        try {
+            Future<Object> operation = executor.submit(() -> administratorOperations.run(AccountSecurityEventType.ROLE_CHANGED,
+                    target.getId(), true, "試験", authentication, request, () -> {
+                        jdbc.update("UPDATE sys_user SET real_name = '操作' WHERE id = ?", target.getId());
+                        changed.countDown();
+                        await(prepared);
+                        return true;
+                    }));
+            Future<?> rival = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                await(changed);
+                // 重い transaction にして、deadlock の時に操作の側が取り消されるようにする
+                for (int i = 0; i < 200; i++) {
+                    jdbc.update("INSERT INTO t_login_known_source (tenant_id, user_id, source_hash, last_success_at) "
+                            + "VALUES ('default', ?, ?, ?)", operator.getId(), String.format("%064d", i), at);
+                }
+                com.ses.service.accounting.AccountingTenantContextHolder.runWithTenant("default", () ->
+                        notificationService.publishToUserAndGetOutboxIdWithoutDispatch(target.getId(), "ACCOUNT_SECURITY", "先", "先",
+                                null, dedupeKey, null));
+                prepared.countDown();
+                jdbc.update("UPDATE sys_user SET real_name = '競合' WHERE id = ?", target.getId());
+            }));
+            rival.get(60, TimeUnit.SECONDS);
+            assertThatThrownBy(() -> operation.get(60, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(org.springframework.dao.PessimisticLockingFailureException.class);
+        } finally {
+            changed.countDown();
+            prepared.countDown();
+            executor.shutdownNow();
+        }
+        assertThat(sysUserMapper.selectById(target.getId()).getRealName()).isEqualTo("競合");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_account_security_event WHERE user_id = ?", Integer.class, target.getId()))
+                .as("操作の記録も残らない").isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code = 'ACCOUNT_ROLE_CHANGED' "
+                + "AND reference_id = ?", Integer.class, target.getId())).isZero();
+    }
+
+    /** P3-15: 通知を書けない時は savepoint だけを戻し、操作・記録・監査は成立する。 */
+    @Test
+    void 通知を書けない時はsavepointだけを戻し操作は成立する() {
+        SysUser operator = insertUser();
+        SysUser target = insertUser();
+        UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                (LoginUser) userDetailsService.loadUserByUsername(operator.getUsername()), null, List.of());
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/users");
+        request.getSession(true).setAttribute(MfaSessionEvidence.SESSION_ATTRIBUTE,
+                new MfaSessionEvidence(operator.getId(), "default", MfaEvidenceMethod.TOTP, CLOCK.instant()));
+        jdbc.execute("RENAME TABLE t_notification_outbox TO t_notification_outbox_ent_auth_e3");
+        try {
+            administratorOperations.run(AccountSecurityEventType.ENABLED, target.getId(), true, "試験", authentication, request, () -> {
+                jdbc.update("UPDATE sys_user SET real_name = '操作' WHERE id = ?", target.getId());
+                return true;
+            });
+        } finally {
+            jdbc.execute("RENAME TABLE t_notification_outbox_ent_auth_e3 TO t_notification_outbox");
+        }
+        assertThat(sysUserMapper.selectById(target.getId()).getRealName()).isEqualTo("操作");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_account_security_event WHERE user_id = ?", Integer.class, target.getId()))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_notification WHERE recipient_user_id = ?", Integer.class, target.getId()))
+                .as("savepoint へ戻した通知は残らない").isZero();
+    }
+
+    private String issue(SysUser user) {
+        return activationService.issue(user.getId(), "admin", user.getId(), UserActivationPurpose.INITIAL, false).code();
+    }
+
+    private Object completes(String code, String password, String confirmation) {
+        try {
+            activationService.complete(code, null, password, confirmation, attempt("192.0.2.9"));
+            return "OK";
+        } catch (BusinessException e) {
+            return e.getMessage();
+        }
+    }
+
+    private Map<String, Object> activationRow(SysUser user) {
+        return jdbc.queryForMap("SELECT * FROM t_user_activation WHERE user_id = ?", user.getId());
     }
 
     private boolean reserves(Long userId, String remoteAddress) {
