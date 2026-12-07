@@ -21,6 +21,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -194,10 +195,21 @@ class LocalLoginModeFirstSetupBrowserTest {
     }
 
     private static void deleteRecursively(Path directory) {
-        try (var paths = Files.walk(directory)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
-        } catch (IOException ignored) {
-            // Windows での Chrome の終了直後の lock は best effort で片付ける
+        // Chrome の終了の直後は、子の process が profile の中の file を消している最中のことがある。Files.walk の走査中に
+        // file が消えると UncheckedIOException（NoSuchFileException）になるので、少し待ってやり直す。片付けは best effort で、
+        // 試験の成否を決めない（Windows での終了直後の lock も同じ）。
+        for (int attempt = 0; attempt < 5 && Files.exists(directory); attempt++) {
+            try (var paths = Files.walk(directory)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+                return;
+            } catch (IOException | UncheckedIOException retry) {
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
         }
     }
 }
