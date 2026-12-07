@@ -582,6 +582,16 @@ class AssetMySqlIntegrationTest {
     @Test
     @DisplayName("MySQL concurrency: inventory completion has one winner and freezes details")
     void testConcurrentInventoryCompletionOnMySQL() throws Exception {
+        // 棚卸は開始時点の廃棄以外の資産を写すので、照合する資産を自分で作る。以前は同じ class の他の method が作った資産に
+        // 頼っており、surefire 3.6.1 が method の順も乱数にしてから、この method が最初に回ると明細が空で落ち得た。
+        Asset asset = Asset.builder()
+                .assetTag("MYSQL-INV-CONCUR-AST-" + System.nanoTime())
+                .assetName("MySQL Inventory Concurrency Test")
+                .category("PC")
+                .status("IN_STOCK")
+                .build();
+        assetService.createAsset(asset, 1L);
+
         AssetInventoryRun run = assetInventoryService.startInventoryRun(
                 "MYSQL-INV-CONCUR-" + System.nanoTime(), "MySQL concurrent inventory", LocalDate.now(), 1L);
         List<AssetInventoryItem> items = assetInventoryItemMapper.selectByRunId(run.getId());

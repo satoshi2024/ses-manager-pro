@@ -585,6 +585,15 @@ assertTableExists(statement, table);
      */
     @Test
     void V102適用済みDBをV102_3へupgradeするとfirst_slotのUNIQUEと新規オブジェクトが追加される() throws Exception {
+        // 同じ class の container を共有するので、空の DB から V102 まで進める。surefire 3.6.1 は method の順も乱数にするため、
+        // もう一方の method が先に V102_3 まで進めていると、V102 → V102_3 の upgrade を通らずに照合だけが通ってしまう。
+        Flyway.configure()
+                .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .locations("classpath:db/migration")
+                .cleanDisabled(false)
+                .load()
+                .clean();
+
         Flyway.configure()
                 .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
                 .locations("classpath:db/migration")
