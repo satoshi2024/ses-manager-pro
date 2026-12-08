@@ -1617,15 +1617,25 @@ def assemble_cases(world):
         actual, output = call(assemble_delivery.main, ["preflight", "--version", top, "--root", ROOT] + extra + offer_options(OFFER))
         report(title, actual == 0 and "開発の用語" not in output and "WARN" not in output, "rc=%s\n%s" % (actual, output))
     report("組立てと検査の開発の用語の式が同じ", assemble_delivery.DEV_TERMS.pattern == inspect_delivery.DEV_TERMS.pattern.decode("ascii"))
-    # 本当の用語には当たり、普通の語（大文字と hyphen の名前・precheck・rechecked 等）には当たらない
+    # 語の境目の意味も同じ（組立ては str、検査は bytes。どちらも re.ASCII で、ASCII の英数字だけを語の文字とする）
+    report("組立てと検査の開発の用語の式が、どちらも ASCII の語の境目", bool(assemble_delivery.DEV_TERMS.flags & re.ASCII)
+           and bool(inspect_delivery.DEV_TERMS.flags & re.ASCII))
+    # 本当の用語には当たり、普通の語（大文字と hyphen の名前・precheck・rechecked 等）には当たらない。日本語の文字に続く・挟まれる語も、
+    # 組立て（str）と検査（UTF-8 の bytes）で同じ答えになる
     for word in ("deploy-runbook.md", "ENT-AWS-P8c", "(ENT-AUTH-3)", "NF07", "DG-0", "SRE-9", "DBA-4", ".kiro/specs", "recheck",
-                 "the recheck step"):
+                 "the recheck step", "機能NF05を", "（ENT-AUTH-F1）", "手順はrecheckで", "番号DBA-4の"):
         report("開発の用語に当たる: " + word, bool(assemble_delivery.DEV_TERMS.search(word))
-               and bool(inspect_delivery.DEV_TERMS.search(word.encode("ascii"))))
+               and bool(inspect_delivery.DEV_TERMS.search(word.encode("utf-8"))))
     for word in ("DEPLOYMENT-ROLE-x", "CLIENT-SECRET-1", "precheck", "rechecked", "rechecking", "NF070", "ANF07", "CDG-0", "PSRE-1",
-                 "ODBA-4", "ENT-AWS-", "x.kirocode", "ses-ent-release"):
+                 "ODBA-4", "ENT-AWS-", "x.kirocode", "ses-ent-release", "機能NF050を", "機能ANF05を"):
         report("開発の用語に当たらない: " + word, not assemble_delivery.DEV_TERMS.search(word)
-               and not inspect_delivery.DEV_TERMS.search(word.encode("ascii")))
+               and not inspect_delivery.DEV_TERMS.search(word.encode("utf-8")))
+    # 書換えの後に残った repo の path の式も ASCII の語の境目。日本語の文字の直後の path も見逃さず、英数字や path の一部の後の語は拾わない
+    report("組立ての repo の path の式が ASCII の語の境目", bool(assemble_delivery.LEFTOVER.flags & re.ASCII))
+    for word in ("docs/delivery/x.md", "手順はdocs/delivery/x.md", "見るscripts/release/x.sh", "「infra/aws/README.md」"):
+        report("repo の path に当たる: " + word, bool(assemble_delivery.LEFTOVER.search(word)))
+    for word in ("mydocs/x", "ses-ops/x", "a/docs/x", "x.docs/y", "docs/", "manual/admin-guide.md"):
+        report("repo の path に当たらない: " + word, not assemble_delivery.LEFTOVER.search(word))
     expect("preflight: 版の節が無い", assemble_delivery.main,
            ["preflight", "--version", "v2027.1.1", "--root", world.root] + offer_options(OFFER), 1, "節が無い")
     expect("preflight: 試しは節が無くてもよい", assemble_delivery.main, ["preflight", "--version", "v2027.1.1", "--trial", "--root", world.root], 0)

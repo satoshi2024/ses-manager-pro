@@ -254,7 +254,7 @@ network の確認、DB の schema と利用者、DB の表、file の置き場�
 2. `DesiredCount` だけを `1` にして更新します。
 3. 作業する端末から `https://<PublicHostName>/login` を開き、初期管理者で login します。password は Secrets Manager の
    `<10-data の名前>/initial-admin` の値です。最初の login で変更を求められます。
-4. 製品の手順書に従って、管理者の登録・二段階認証・（`OIDC` の時は）IdP の登録と結び付けを行います。
+4. 管理者の手順書（`docs/delivery/admin-guide.md`）の 2 章に従って、管理者の登録・二段階認証・（`OIDC` の時は）IdP の登録と結び付けを行います。
 5. 期限までに終わらなければ、7.1 の 3 段で、新しい期限に変えます。
 
 ### 3.8 初回の準備を終える
@@ -736,7 +736,7 @@ done
    （5 章）。
 3. 30-app の `EnablePartnerOutbound` を `true` にし、`PartnerDestinations`（英小文字の host 名と `:443`）と `PartnerTruststoreFile`
    （`/app/integration-trust/<file の名前>`）を書きます。app から外への通信は 443 番が既に開いているので、security group は変わりません。
-4. 画面「機能の開放」で開きます（開く・閉じるは、app の次の起動で効きます）。
+4. 画面「機能の開放」で開きます（開くのは app の次の起動で効き、閉じるのはすぐ効きます）。
 
 **個人情報の保存期間と保全**（保全の記録の DB）:
 
