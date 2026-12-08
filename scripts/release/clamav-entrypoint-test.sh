@@ -39,8 +39,10 @@ sed -e "s#/var/lib/clamav#$root/var/lib/clamav#g; s#/run/clamav#$root/run/clamav
   -e "s#log/clamav /tmp; do#log/clamav $root/tmp; do#" \
   -e 's/^min_run_seconds=90$/min_run_seconds=2/; s/^update_max_seconds=600$/update_max_seconds=2/; s/^delay=60$/delay=30/' \
   -e 's/^updater_retry_seconds=60$/updater_retry_seconds=30/; s/^watch_interval_seconds=3600$/watch_interval_seconds=2/' \
+  -e 's/^full_update_max_seconds=3600$/full_update_max_seconds=5/' \
   "$source_dir/ses-clamav-entrypoint.sh" > "$work/entry.sh"
-for replaced in 'min_run_seconds=2' 'update_max_seconds=2' 'delay=30' 'updater_retry_seconds=30' 'watch_interval_seconds=2' "log/clamav $root/tmp; do"; do
+for replaced in 'min_run_seconds=2' 'update_max_seconds=2' 'full_update_max_seconds=5' 'delay=30' 'updater_retry_seconds=30' 'watch_interval_seconds=2' \
+  "log/clamav $root/tmp; do"; do
   if ! grep -qF "$replaced" "$work/entry.sh"; then
     echo "NG 入口の置換え（$replaced）に失敗した: 試験を入口に合わせて直す"
     exit 1
@@ -180,6 +182,20 @@ reset; signature main.cvd 60; expect_wait 'daily が無い → 待つ' 'daily �
 reset; expect_wait '署名が1つも無い → 待つ' 'main の署名がありません'
 reset; expect_wait '署名が1つも無く freshclam も失敗（配布元に届かない） → 待つ' 'main の署名がありません。freshclam の終了 code は 17' STUB_FRESHCLAM_CODE=17
 reset; expect_wait '署名が1つも無く取得が応答しない → 打ち切って待つ' 'main の署名がありません。freshclam の終了 code は 124' STUB_FRESHCLAM_HANG=1
+# 署名の全てを取る取得（main が無い時）は、差分の取得（main がある時）より長く待ってから打ち切る（縮めて 5 秒と 2 秒）。打ち切った時は、
+# 経路が遅いことが分かる WARN を出す
+reset; begin=$(date +%s); start STUB_FRESHCLAM_HANG=1; state=ng
+if logged "$work/out.txt" 'WARN 署名の取得が 5 秒で終わらないため止めました' 10; then
+  elapsed=$(($(date +%s) - begin))
+  if [ "$elapsed" -ge 4 ] && logged "$work/out.txt" 'main の署名がありません。freshclam の終了 code は 124' 2 && ! started 1; then state=ok; fi
+fi
+finish; result 'main が無い時（署名の全ての取得）は長い上限（縮めて 5 秒）で打ち切り、WARN を出して待つ' "$state"
+fresh; begin=$(date +%s); start STUB_FRESHCLAM_HANG=1; state=ng
+if started 8; then
+  elapsed=$(($(date +%s) - begin))
+  if [ "$elapsed" -le 4 ] && grep -qF 'WARN 署名の取得が 2 秒で終わらないため止めました' "$work/out.txt"; then state=ok; fi
+fi
+finish; result 'main がある時（差分の取得）は短い上限（縮めて 2 秒）で打ち切り、手元の署名で起動する' "$state"
 # image は署名を持たないため、新しい task は署名の無い volume から始め、最初の取得で全てを取ってから clamd を起動する
 reset; start STUB_FRESHCLAM_FETCHES=1; state=ng
 if started 8 && logged "$work/out.txt" 'clamd を起動します（daily の署名は 0 時間前）' 2 && ! grep -qF 'WARN' "$work/out.txt" \
