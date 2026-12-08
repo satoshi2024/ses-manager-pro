@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""generate_sbom.py・assemble_delivery.py・inspect_delivery.py・oci_layout.py の自己試験（ENT-AWS-P8。delivery-test.sh が呼ぶ）。
+"""generate_sbom.py・assemble_delivery.py・inspect_delivery.py・oci_layout.py と、駅名の data を作る scripts/data/build_station_names.py の
+自己試験（ENT-AWS-P8。delivery-test.sh が呼ぶ）。
 
 release_fixture.py の小さい JAR と OCI layout だけを使い、docker・network・署名の鍵は使わない。正しい物が通ることと、1 つずつ壊した物が、その
 理由で止まることを確かめる。
@@ -23,6 +24,8 @@ import release_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(1, os.path.join(ROOT, "scripts", "data"))
+import build_station_names  # noqa: E402（scripts/data の script。納品物には入れない）
 VERSION, COMMIT, STAMP = "v2026.12.1", "0123456789ab", "2026-12-01T00:00:00Z"
 LATEST_SOURCE = "package com.ses.migration;\n\nfinal class LatestMigrationVersion {\n\n    static final String LATEST = \"%s\";\n}\n"
 cases, mismatched = 0, 0
@@ -171,7 +174,7 @@ def sbom_cases(world):
            == [("org.example.inner", "inner-library", "7.7", ["NOASSERTION"]), ("org.example.licensed", "licensed-part", "3.0", ["MIT"]),
                ("org.example.sample", "sample-old", "0.9", ["NOASSERTION"]), ("org.example.sample", "sample-shaded", "1.2.3", ["Apache-2.0"]),
                ("org.example.sample", "sample-unlisted", "1.2.3", ["NOASSERTION"])]
-           and source_of(nested["sample-shaded"]) == "maven-licenses.json の nested の行（org.example.sample:sample-parent:1.2.3 の pom）"
+           and source_of(nested["sample-shaded"]) == "org.example.sample:sample-parent:1.2.3 の pom（含まれる pom.xml には license が無い）"
            and source_of(nested["licensed-part"]) == "pom.xml", libraries["sample-library"])
     report("JAR の pom.xml に license が無い時は、maven-licenses の表（Maven の repository の親の pom の license）を MANIFEST より先に読む",
            ids(libraries["parented-library"]) == ["MIT"]
@@ -205,8 +208,17 @@ def sbom_cases(world):
            and properties["ses:truststore-sha256"] == generate_sbom.sha256(b"fixture truststore\n")
            and authority["externalReferences"][0]["url"].startswith("https://"), authority)
     report("移行用の image にも RDS の証明書の束", "amazon-rds-ca-global-bundle" in {item["name"] for item in read("image-migrator.cdx.json")["components"]})
-    report("package の purl と license（symbolic link の先も読む）", packages["libc6"]["purl"] == "pkg:deb/ubuntu/libc6@2.35-0ubuntu3?arch=amd64&distro=ubuntu-22.04"
-           and ids(packages["libc6"]) == ["LGPL-2.1+", "BSD-3-clause"] and ids(packages["libgcc-s1"]) == ["GPL-3+"], packages)
+    # 利用者の決定（license-allowances.json の delegations）が無い時は、copyright がある dpkg の package も NOASSERTION。copyright の中の
+    # License: 欄は参考の property にだけ残す（決定がある時は delegation_cases が確かめる）
+    image_properties = lambda item: {entry["name"]: entry["value"] for entry in item.get("properties", [])}
+    report("dpkg の package の purl と license（決定が無ければ NOASSERTION。copyright の License: 欄は参考に残し、symbolic link の先も読む）",
+           packages["libc6"]["purl"] == "pkg:deb/ubuntu/libc6@2.35-0ubuntu3?arch=amd64&distro=ubuntu-22.04"
+           and ids(packages["libc6"]) == ["NOASSERTION"] and ids(packages["libgcc-s1"]) == ["NOASSERTION"]
+           and image_properties(packages["libc6"]) == {"ses:license-referenced": "LGPL-2.1+; BSD-3-clause",
+                                                       "ses:license-source": "/usr/share/doc/libc6/copyright"}
+           and image_properties(packages["libgcc-s1"]) == {
+               "ses:license-referenced": "GPL-3+",
+               "ses:license-source": "/usr/share/doc/gcc-12-base/copyright（/usr/share/doc/libgcc-s1 の symbolic link を辿った）"}, packages)
     report("JRE", ids(packages["openjdk-jre"]) == ["GPL-2.0-only WITH Classpath-exception-2.0"] and packages["openjdk-jre"]["version"] == "21.0.5", packages["openjdk-jre"])
     alpine = {item["name"]: item for item in read("image-clamav.cdx.json")["components"]}
     report("Alpine の package と ClamAV の版", ids(alpine["busybox"]) == ["GPL-2.0-only"] and alpine["musl"]["purl"].startswith("pkg:apk/alpine/musl@1.2.5-r9")
@@ -224,6 +236,12 @@ def sbom_cases(world):
            "IPAexGothic 004.01（licenses/IPA_Font_License_Agreement_v1.0.txt）" in text and "IPA Font License Agreement v1.0" in text
            and "bootstrap 5.3.3（licenses/bootstrap-5.3.3-LICENSE.txt）" in text and "@popperjs/core 2.11.8（licenses/popperjs-core-2.11.8-LICENSE.txt）" in text
            and "IPAexGothic" not in lacking_section and "bootstrap" not in lacking_section and "jquery" not in lacking_section, lacking_section)
+    # date-fns 2.19.0 の公式の LICENSE.md は名前と link だけなので、後の版の公式の全文を足した（両方を写し、全文に数えるのは後の物）
+    report("licenseText の配列は全てを写す（date-fns の 2.19.0 の表示と、2.23.0 の MIT の全文）",
+           "date-fns 2.19.0（licenses/date-fns-2.19.0-LICENSE.txt）" in text and "date-fns 2.19.0（licenses/date-fns-2.23.0-LICENSE.txt）" in text
+           and "Copyright (C) 2020 Sasha Koss and Lesha Koss" in text and "date-fns" not in lacking_section, lacking_section)
+    report("決定の無い時は、dpkg の package を NOASSERTION と書くと一覧に書く（委ねたとは書かない）",
+           "あります（この一覧では NOASSERTION と書きました）。" in text and "LicenseRef-debian-copyright" not in text, text[:3000])
     report("JAR に含めた別の物の license の file（<名前>-LICENSE）も全文として写す",
            "org.example.parented:parented-library 5.0（META-INF/vendored-LICENSE）" in text and "Vendored Thing License" in text, text[-3000:])
     gaps = json.load(open(os.path.join(world.sbom, "license-gaps.json"), encoding="utf-8"))
@@ -245,7 +263,10 @@ def sbom_cases(world):
     license_cases(world, gaps)
     maven_license_cases(world)
     election_cases(world)
-    deb_license_cases()
+    source_cases(world)
+    deb_copyright_cases()
+    delegation_cases(world)
+    text_cases()
     again = os.path.join(world.base, "sbom-again")
     call(generate_sbom.main, world.sbom_arguments(again))
     report("同じ入力から同じ byte 列", all(
@@ -309,6 +330,27 @@ def sbom_cases(world):
         json.dump(missing_text, stream)
     expect("含まれる物の license の全文の file が JAR に無い", generate_sbom.main, world.sbom_arguments(bundled=target), 1,
            "license の全文の file が無い（JAR の BOOT-INF/classes/licenses/none.txt）: @popperjs/core")
+    for title, value in (("空の配列", []), ("重なる path", ["licenses/bootstrap-5.3.3-LICENSE.txt"] * 2), ("path でも配列でもない", 5)):
+        broken = json.load(open(os.path.join(HERE, "bundled-components.json"), encoding="utf-8"))
+        broken["components"][0]["licenseText"] = value
+        with open(target, "w", encoding="utf-8") as stream:
+            json.dump(broken, stream)
+        expect("licenseText の形: " + title, generate_sbom.main, world.sbom_arguments(bundled=target), 1, "licenseText は、file の path 1 つか")
+    # 名前と link だけの文（date-fns 2.19.0 の公式の LICENSE.md）は、その license の全文に数えない（全文は別の物に付け替えて、全ての file を指す）
+    swapped = json.load(open(os.path.join(HERE, "bundled-components.json"), encoding="utf-8"))
+    adapter = [item for item in swapped["components"] if item["name"] == "chartjs-adapter-date-fns"][0]
+    adapter["bundled"][0]["licenseText"] = ["licenses/date-fns-2.19.0-LICENSE.txt"]
+    adapter["licenseText"] = [adapter["licenseText"], "licenses/date-fns-2.23.0-LICENSE.txt"]
+    with open(target, "w", encoding="utf-8") as stream:
+        json.dump(swapped, stream)
+    out = os.path.join(world.base, "sbom-link-only")
+    expect("名前と link だけの licenseText（試し）", generate_sbom.main, world.sbom_arguments(out, bundled=target), 0)
+    link_only = json.load(open(os.path.join(out, "license-gaps.json"), encoding="utf-8"))
+    report("名前と link だけの licenseText は全文に数えず、全文の不足に出す（文は表示として写す）",
+           {item["name"]: item["lacking"] for item in link_only["missingText"]}.get("date-fns") == ["MIT"]
+           and "chartjs-adapter-date-fns" not in [item["name"] for item in link_only["missingText"]]
+           and "date-fns is licensed under the [MIT license]" in open(os.path.join(out, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8").read(),
+           link_only["missingText"])
 
 
 def license_cases(world, gaps):
@@ -488,6 +530,16 @@ DUAL_NOTICE = "Dual License Notice\nThis library may be used under the Apache Li
 # 自己試験の材料（Apache-2.0 の全文の印だけを持つ短い文。本物の全文ではない）
 APACHE_TEXT = ("Apache License\nVersion 2.0, January 2004\n\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n"
                "1. Definitions.\n(self-test material)\n")
+# 含める JAR（outer-library）に、選べる 2 つの license を宣言する別の pom（dual-inner）が含まれる形（本物の mybatis の中の javassist の形）
+OUTER_POM = """<project><groupId>org.example.outer</groupId><artifactId>outer-library</artifactId><version>1.0</version>
+<licenses><license><name>Apache License, Version 2.0</name><url>https://www.apache.org/licenses/LICENSE-2.0.txt</url></license></licenses></project>"""
+INNER_DUAL_POM = DUAL_POM.replace("<artifactId>dual-library</artifactId><version>1.0</version>", "<artifactId>dual-inner</artifactId><version>3.0</version>")
+# license が MPL-2.0 だけの library と、Apache-2.0 と MPL-2.0 から選べる library
+MPL_POM = """<project><groupId>org.example.mpl</groupId><artifactId>mpl-library</artifactId><version>1.0</version>
+<licenses><license><name>Mozilla Public License, Version 2.0</name><url>https://www.mozilla.org/MPL/2.0/</url></license></licenses></project>"""
+MPL_DUAL_POM = """<project><groupId>org.example.mpl</groupId><artifactId>mpl-dual</artifactId><version>1.0</version>
+<licenses><license><name>Apache License, Version 2.0</name><url>https://www.apache.org/licenses/LICENSE-2.0.txt</url></license>
+<license><name>Mozilla Public License, Version 2.0</name><url>https://www.mozilla.org/MPL/2.0/</url></license></licenses></project>"""
 
 
 def election_cases(world):
@@ -501,6 +553,10 @@ def election_cases(world):
                 ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n"),
                 ("META-INF/maven/org.example.dual/dual-library/pom.xml", DUAL_POM),
                 ("META-INF/LICENSE.txt", DUAL_NOTICE)]))
+            jar.writestr("BOOT-INF/lib/outer-library-1.0.jar", release_fixture.archive([
+                ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n"),
+                ("META-INF/maven/org.example.outer/outer-library/pom.xml", OUTER_POM),
+                ("META-INF/maven/org.example.dual/dual-inner/pom.xml", INNER_DUAL_POM)]))
             for entry, text in extra:
                 jar.writestr(entry, text)
         images = os.path.join(world.base, name + "-images")
@@ -510,6 +566,7 @@ def election_cases(world):
 
     plain, plain_images = jar_with("dual.jar", [])
     texted, texted_images = jar_with("dual-text.jar", [("BOOT-INF/classes/licenses/fixture-apache-2.0.txt", APACHE_TEXT)])
+    headed, headed_images = jar_with("dual-heading.jar", [("BOOT-INF/classes/licenses/fixture-apache-heading.txt", "Apache License, Version 2.0\n")])
 
     def written(name, value):
         target = os.path.join(world.base, name)
@@ -535,7 +592,8 @@ def election_cases(world):
                 "chosen": "Apache-2.0", "reason": "自己試験の材料", "checkedBy": "self-test", "checkedOn": "2026-12-08"}
     bundle_row = dict(dual_row, name="org.example.bundle:bundle-library", version="2.0", declared=["BSD-3-Clause", "NOASSERTION"], chosen="BSD-3-Clause")
     dompurify_row = dict(dual_row, kind="同梱の file", name="dompurify", version="3.4.12", declared=["Apache-2.0", "MPL-2.0"])
-    good = [dual_row, bundle_row, dompurify_row]
+    inner_row = dict(dual_row, name="org.example.dual:dual-inner", version="3.0")
+    good = [dual_row, bundle_row, dompurify_row, inner_row]
     text_row = {"coordinate": "org.example.dual:dual-library:1.0", "license": "Apache-2.0", "licenseText": "licenses/fixture-apache-2.0.txt",
                 "source": "https://example.org/self-test/LICENSE"}
 
@@ -556,21 +614,72 @@ def election_cases(world):
     report("pom の宣言の library は、選んだ license になり、宣言と選んだことを property に残す",
            dual["licenses"] == [{"license": {"id": "Apache-2.0"}}]
            and properties(dual)["ses:license-declared"] == "Apache License, Version 2.0; MIT License"
-           and properties(dual)["ses:license-elected"] == "Apache-2.0（license-allowances.json の elections。self-test が 2026-12-08 に選んだ）"
+           and properties(dual)["ses:license-elected"] == "Apache-2.0。提供元が確認（2026-12-08）"
            and properties(dual)["ses:license-source"] == "pom.xml", dual)
     report("MANIFEST の宣言（NOASSERTION を含む）の library も、選べば license が決まり、license の分からない物から外れる",
            bundle["licenses"] == [{"license": {"id": "BSD-3-Clause"}}] and "lgpl-2.1" in properties(bundle)["ses:license-declared"]
            and "org.example.bundle:bundle-library" not in [item["name"] for item in gaps["unknownLicense"]], bundle)
     report("bundled-components.json の宣言の物も、選んだ license になり、宣言を property に残す",
            dompurify["licenses"] == [{"license": {"id": "Apache-2.0"}}] and properties(dompurify)["ses:license-declared"] == "Apache-2.0; MPL-2.0"
-           and properties(dompurify)["ses:license-elected"].startswith("Apache-2.0（"), dompurify)
+           and properties(dompurify)["ses:license-elected"] == "Apache-2.0。提供元が確認（2026-12-08）", dompurify)
+    inner = [item for item in components["outer-library"]["components"] if item["name"] == "dual-inner"][0]
+    report("含まれる pom（nested）の宣言の物も、選んだ license になり、宣言と選んだことを property に残す（mybatis の中の javassist の形）",
+           inner["licenses"] == [{"license": {"id": "Apache-2.0"}}]
+           and properties(inner)["ses:license-declared"] == "Apache License, Version 2.0; MIT License"
+           and properties(inner)["ses:license-elected"] == "Apache-2.0。提供元が確認（2026-12-08）"
+           and "- org.example.dual:dual-inner 3.0 : Apache-2.0（outer-library-1.0.jar に含まれる。宣言は Apache License, Version 2.0・MIT License で、"
+               "Apache-2.0 を選んだ。提供元が確認（2026-12-08））" in text, inner)
+    raw = open(os.path.join(elected, "sbom", "application.cdx.json"), encoding="utf-8").read()
+    names = ("self-test", "license-allowances.json", "maven-licenses.json", "bundled-components.json")
+    report("納品物（SBOM と一覧）に、確かめた人の名前と repo の表の名前を出さない（「提供元が確認（日付）」とだけ書く）",
+           all(name not in body for body in (raw, text) for name in names), [name for body in (raw, text) for name in names if name in body])
     # 選んだ license が全文の決まった物（Apache-2.0）なら、「どちらかを選べる」と書くだけの自分の file では足りず、その全文が要る
     report("選んだ license が全文の決まった物なら、その全文が一覧に要る（選ばなかった MPL-2.0 の全文は求めない）",
-           lacking(gaps).get("org.example.dual:dual-library") == ["Apache-2.0"] and lacking(gaps).get("dompurify") == ["Apache-2.0"], lacking(gaps))
-    report("一覧の出所に、宣言と選んだ license を書く",
-           "- org.example.dual:dual-library 1.0 : Apache-2.0（pom.xml。宣言は Apache License, Version 2.0・MIT License で、Apache-2.0 を選んだ"
-           "（license-allowances.json の elections））" in text
-           and "- dompurify 3.4.12 : Apache-2.0（file の先頭の comment。宣言は Apache-2.0・MPL-2.0 で、Apache-2.0 を選んだ" in text, text[:3000])
+           lacking(gaps).get("org.example.dual:dual-library") == ["Apache-2.0"] and lacking(gaps).get("dompurify") == ["Apache-2.0"]
+           and lacking(gaps).get("org.example.dual:dual-inner") == ["Apache-2.0"], lacking(gaps))
+    report("一覧の出所に、宣言と選んだ license と、決定の印を書く",
+           "- org.example.dual:dual-library 1.0 : Apache-2.0（pom.xml。宣言は Apache License, Version 2.0・MIT License で、Apache-2.0 を選んだ。"
+           "提供元が確認（2026-12-08））" in text
+           and "- dompurify 3.4.12 : Apache-2.0（file の先頭の comment。宣言は Apache-2.0・MPL-2.0 で、Apache-2.0 を選んだ。提供元が確認（2026-12-08））" in text,
+           text[:3000])
+
+    # 正式の版では、選んだ license の全文が無い物は formalBlocking に残り、止まる
+    formal = os.path.join(world.base, "sbom-elected-formal")
+    expect("選んだ license の全文が無い時、正式の版は止まる", generate_sbom.main,
+           world.sbom_arguments(formal, jar=plain, images=plain_images, formal=True, allowances=written("elections.json", {"allowances": [], "elections": good})),
+           1, "正式の納品物に license の不足が残る")
+    blocking = {(item["gap"], item["name"]): item["lacking"] for item in json.load(open(os.path.join(formal, "license-gaps.json"), encoding="utf-8"))["formalBlocking"]
+                if item["gap"] == "missingText"}
+    report("選んだ license の全文が無い物は、正式の版の formalBlocking に残る（library・含まれる pom・同梱の file）",
+           blocking.get(("missingText", "org.example.dual:dual-library")) == ["Apache-2.0"]
+           and blocking.get(("missingText", "org.example.dual:dual-inner")) == ["Apache-2.0"]
+           and blocking.get(("missingText", "dompurify")) == ["Apache-2.0"], blocking)
+
+    # 選んだ license が全文の決まっていない物（MIT）でも、自分の文が選んだ license と読めなければ（「どちらかを選べる」と書くだけ）全文の不足に出る
+    mit = os.path.join(world.base, "sbom-elected-mit")
+    expect("選んだ license が MIT の時（試し）", generate_sbom.main,
+           world.sbom_arguments(mit, jar=plain, images=plain_images, allowances=written("elections.json", {"allowances": [], "elections": [dict(dual_row, chosen="MIT")]})), 0)
+    _, gaps, _ = produced(mit)
+    report("選んだ MIT の文が自分の file に無ければ、全文の不足に出る（選ばなかった方の文や「どちらか」の文では足りない）",
+           lacking(gaps).get("org.example.dual:dual-library") == ["MIT"], lacking(gaps))
+
+    # 包む側の中の物（bundled）の宣言も選べる。自分の文が選んだ MIT と読めれば全文の不足に出ず、全文の決まった Apache-2.0 を選べばその全文が要る
+    bundled_table = json.load(open(os.path.join(HERE, "bundled-components.json"), encoding="utf-8"))
+    bundled_table["components"][0]["bundled"][0]["license"] = ["MIT", "Apache-2.0"]
+    bundled_path = written("bundled-dual.json", bundled_table)
+    popper_row = dict(dual_row, kind="同梱の file", name="@popperjs/core", version="2.11.8", declared=["MIT", "Apache-2.0"], chosen="MIT")
+    for chosen, expected in (("MIT", None), ("Apache-2.0", ["Apache-2.0"])):
+        out = os.path.join(world.base, "sbom-bundled-elected")
+        expect("包む側の中の物の宣言から %s を選んだ時（試し）" % chosen, generate_sbom.main,
+               world.sbom_arguments(out, jar=plain, images=plain_images, bundled=bundled_path,
+                                    allowances=written("elections.json", {"allowances": [], "elections": [dict(popper_row, chosen=chosen)]})), 0)
+        components, gaps, text = produced(out)
+        popper = components["bootstrap"]["components"][0]
+        report("包む側の中の物の宣言から %s を選ぶと、その license と決定の印になり、全文の扱いが選んだ license に従う" % chosen,
+               popper["licenses"] == [{"license": {"id": chosen}}] and properties(popper)["ses:license-declared"] == "MIT; Apache-2.0"
+               and properties(popper)["ses:license-elected"] == "%s。提供元が確認（2026-12-08）" % chosen
+               and "- @popperjs/core 2.11.8 : %s（bootstrap に含まれる。宣言は MIT・Apache-2.0 で、%s を選んだ。提供元が確認（2026-12-08））" % (chosen, chosen) in text
+               and lacking(gaps).get("@popperjs/core") == expected, (popper, lacking(gaps)))
 
     # repo に置いた全文（maven-licenses.json の texts）で、選んだ license の全文を補う
     supplied = os.path.join(world.base, "sbom-supplied")
@@ -610,6 +719,8 @@ def election_cases(world):
             ("版の違う行", [dict(text_row, coordinate="org.example.dual:dual-library:0.9")], "texts に、JAR に無い library の行がある"),
             ("library の license に無い license", [dict(text_row, license="BSD-3-Clause")], "texts の license が、library の license に無い"),
             ("全文がその license の文と読めない", [dict(text_row, license="MIT")], "texts の全文が、その license の文と読めない"),
+            ("全文の決まった license で、全文の印が足りない（見出しだけ）", [dict(text_row, licenseText="licenses/fixture-apache-heading.txt")],
+             "texts の全文が、その license の文と読めない"),
             ("全文の file が JAR に無い", [dict(text_row, licenseText="licenses/none.txt")],
              "license の全文の file が無い（JAR の BOOT-INF/classes/licenses/none.txt）: org.example.dual:dual-library:1.0"),
             ("licenses/ の下でない path", [dict(text_row, licenseText="static/lib/jquery/jquery.min.js")], "license の全文の path は licenses/ の直下の file"),
@@ -622,39 +733,243 @@ def election_cases(world):
             ("同じ行が 2 つ", [text_row, text_row], "texts に同じ行が 2 つある"),
             ("texts が配列でない", {"rows": []}, "texts は配列"),
             ("どの表も指さない licenses/ の file", [], "どの表も指さない license の file がある: licenses/fixture-apache-2.0.txt")):
+        on_heading = isinstance(texts, list) and texts and texts[0].get("licenseText") == "licenses/fixture-apache-heading.txt"
         expect("repo に置いた全文の行（試しでも止まる）: " + title, generate_sbom.main,
-               world.sbom_arguments(os.path.join(world.base, "sbom-texts-bad"), jar=texted, images=texted_images, maven_licenses=maven(texts)), 1, text)
+               world.sbom_arguments(os.path.join(world.base, "sbom-texts-bad"), jar=headed if on_heading else texted,
+                                    images=headed_images if on_heading else texted_images, maven_licenses=maven(texts)), 1, text)
 
 
-def deb_license_cases():
-    """image の OS の package の copyright（DEP-5 と、自由な書式の /usr/share/common-licenses への参照）と、copyright の symbolic link。"""
+def source_cases(world):
+    """license が MPL-2.0 だけの物（選んだ物を含む）の source の入手先（maven-licenses.json の sources。MPL-2.0 §3.2(a)）。無ければ試しでも
+    止まり、あれば SBOM の externalReferences と一覧の 4 節に書く。選べる別の license がある物は、MPL-2.0 を選ばない限り求めない。"""
+    target = os.path.join(world.base, "mpl.jar")
+    shutil.copyfile(world.jar, target)
+    with zipfile.ZipFile(target, "a") as jar:
+        for artifact, pom in (("mpl-library", MPL_POM), ("mpl-dual", MPL_DUAL_POM)):
+            jar.writestr("BOOT-INF/lib/%s-1.0.jar" % artifact, release_fixture.archive([
+                ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n"), ("META-INF/maven/org.example.mpl/%s/pom.xml" % artifact, pom)]))
+    images = os.path.join(world.base, "mpl-images")
+    for image in ("app", "migrator", "clamav"):
+        world.layout(images, image, jar=target)
+
+    def written(name, value):
+        path = os.path.join(world.base, name)
+        with open(path, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False)
+        return path
+
+    def run(out, sources=None, elections=(), code=0, text=""):
+        table = json.load(open(world.maven_licenses, encoding="utf-8"))
+        if sources is not None:
+            table["sources"] = sources
+        expect("source の入手先: " + out, generate_sbom.main,
+               world.sbom_arguments(os.path.join(world.base, out), jar=target, images=images, maven_licenses=written("maven-sources.json", table),
+                                    allowances=written("elections-mpl.json", {"allowances": [], "elections": list(elections)})), code, text)
+
+    row = {"coordinate": "org.example.mpl:mpl-library:1.0", "license": "MPL-2.0",
+           "urls": ["https://example.org/self-test/mpl-library-1.0-sources.jar", "https://example.org/self-test/tree/1.0"]}
+    dual_row = dict(row, coordinate="org.example.mpl:mpl-dual:1.0", urls=["https://example.org/self-test/mpl-dual-1.0-sources.jar"])
+    election = {"kind": "library", "name": "org.example.mpl:mpl-dual", "version": "1.0", "declared": ["Apache-2.0", "MPL-2.0"], "chosen": "MPL-2.0",
+                "reason": "自己試験の材料", "checkedBy": "self-test", "checkedOn": "2026-12-08"}
+    run("sbom-mpl-none", code=1, text="MPL-2.0 の物に source の入手先が無い（MPL-2.0 §3.2(a)。")
+    run("sbom-mpl-library", sources=[row])
+    out = os.path.join(world.base, "sbom-mpl-library")
+    components = {item["name"]: item for item in json.load(open(os.path.join(out, "sbom", "application.cdx.json"), encoding="utf-8"))["components"]}
+    text = open(os.path.join(out, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8").read()
+    report("MPL-2.0 だけの library の入手先を SBOM の externalReferences と一覧の 4 節に書く（選べる別の license がある物には求めない）",
+           components["mpl-library"]["externalReferences"] == [{"type": "distribution", "url": url, "comment": "source の入手先（MPL-2.0 §3.2(a)）"}
+                                                               for url in row["urls"]]
+           and "externalReferences" not in components["mpl-dual"]
+           and "4. source の入手先" in text and "- org.example.mpl:mpl-library 1.0（MPL-2.0）\n  https://example.org/self-test/mpl-library-1.0-sources.jar\n"
+                                                 "  https://example.org/self-test/tree/1.0\n" in text and "mpl-dual" not in text.split("4. source の入手先")[1],
+           (components["mpl-library"], text[-600:]))
+    run("sbom-mpl-elected-without", sources=[row], elections=[election], code=1, text="org.example.mpl:mpl-dual 1.0")
+    run("sbom-mpl-elected", sources=[row, dual_row], elections=[election])
+    components = {item["name"]: item for item in json.load(open(os.path.join(world.base, "sbom-mpl-elected", "sbom", "application.cdx.json"),
+                                                                encoding="utf-8"))["components"]}
+    report("選べる宣言から MPL-2.0 を選んだ物にも入手先が要り、書く", components["mpl-dual"]["externalReferences"][0]["url"] == dual_row["urls"][0],
+           components["mpl-dual"])
+    run("sbom-mpl-unused", sources=[row, dual_row], code=1, text="sources に、license が MPL-2.0 だけの library に当たらない行がある")
+    for title, sources, text in (
+            ("項目が足りない", [{key: value for key, value in row.items() if key != "urls"}], "sources の行の項目が違う"),
+            ("license が MPL-2.0 でない", [dict(row, license="Apache-2.0")], "sources の license は MPL-2.0"),
+            ("coordinate の形", [dict(row, coordinate="org.example.mpl:mpl-library")], "sources の coordinate は"),
+            ("URL が無い", [dict(row, urls=[])], "sources の urls は"),
+            ("https でない URL", [dict(row, urls=["http://example.org/x.jar"])], "sources の urls は"),
+            ("重なる URL", [dict(row, urls=[row["urls"][0]] * 2)], "sources の urls は"),
+            ("同じ coordinate が 2 つ", [row, row], "sources に同じ coordinate が 2 つある"),
+            ("sources が配列でない", {"rows": []}, "sources は配列")):
+        run("sbom-mpl-bad（%s）" % title, sources=sources, code=1, text=text)
+
+
+def deb_copyright_cases():
+    """image の dpkg の package の copyright の file（参照された license の名前は参考に残すだけで、license にしない）と、symbolic link。"""
     path = "usr/share/doc/pkg/copyright"
     free = ("This package was debianized by someone.\n\nLicense:\n\n  On Debian systems, the complete text of the GNU General Public License\n"
             "  version 2 can be found in `/usr/share/common-licenses/GPL-2'.\n  The manual is under /usr/share/common-licenses/GFDL-1.3.\n"
             "  See also /usr/share/common-licenses/GPL-2, /usr/share/common-licenses/Unknown-1.0 and /usr/share/common-licenses/LGPL-2.1.\n").encode()
-    referred = "（/usr/share/common-licenses/ への参照だけを読んだ。参照の無い license の文は数えていない）"
+    referred = ["GPL-2", "GFDL-1.3", "Unknown-1.0", "LGPL-2.1"]
     dep5 = (b"Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n\nFiles: *\nCopyright: 2020 Someone\nLicense: GPL-2+\n"
             b" On Debian systems, the full text is in /usr/share/common-licenses/GPL-2.\n")
-    license_of = generate_sbom.deb_license
+    other = "/usr/share/doc/other/copyright"
+    followed = other + "（/usr/share/doc/pkg/copyright の symbolic link を辿った）"
     for title, contents, links, expected in (
-            ("自由な書式の参照（現れた順・重ならず・文の終わりの「.」と base-files に無い名前は除く）", {path: free}, {},
-             (["GPL-2", "GFDL-1.3", "LGPL-2.1"], "/" + path + referred)),
-            ("自由な書式で参照が無い物は NOASSERTION のまま（文から推測しない）", {path: b"Copyright 2020 Someone\nPermission is hereby granted.\n"}, {},
-             (["NOASSERTION"], "/" + path)),
-            ("DEP-5 は License: 欄だけを読む（参照は読まない）", {path: dep5}, {}, (["GPL-2+"], "/" + path)),
-            ("copyright の file が相対の symbolic link", {"usr/share/doc/other/copyright": free}, {path: "../other/copyright"},
-             (["GPL-2", "GFDL-1.3", "LGPL-2.1"], "/usr/share/doc/other/copyright" + referred)),
-            ("copyright の file が絶対の symbolic link", {"usr/share/doc/other/copyright": free}, {path: "/usr/share/doc/other/copyright"},
-             (["GPL-2", "GFDL-1.3", "LGPL-2.1"], "/usr/share/doc/other/copyright" + referred)),
-            ("symbolic link が root の外を指す", {"usr/share/doc/other/copyright": free}, {path: "../../../../../other/copyright"}, (["NOASSERTION"], None)),
-            ("copyright が無い", {}, {}, (["NOASSERTION"], None))):
-        actual = license_of(contents, links, "pkg")
-        report("image の package の copyright: " + title, (list(actual[0]), actual[1]) == expected, actual)
+            ("自由な書式の参照は、名前を参考に残すだけ（現れた順・重ならず・文の終わりの「.」を除く）", {path: free}, {}, ("/" + path, "/" + path, referred)),
+            ("参照が無い物", {path: b"Copyright 2020 Someone\nPermission is hereby granted.\n"}, {}, ("/" + path, "/" + path, [])),
+            ("DEP-5 の License: 欄と参照も、参考に残すだけ", {path: dep5}, {}, ("/" + path, "/" + path, ["GPL-2+", "GPL-2"])),
+            ("copyright の file が相対の symbolic link（出所に辿ったことを書く）", {other[1:]: free}, {path: "../other/copyright"}, (other, followed, referred)),
+            ("copyright の file が絶対の symbolic link", {other[1:]: free}, {path: other}, (other, followed, referred)),
+            ("doc の dir が symbolic link（同じ source の package）", {other[1:]: free}, {"usr/share/doc/pkg": "other"},
+             (other, other + "（/usr/share/doc/pkg の symbolic link を辿った）", referred)),
+            ("symbolic link が root の外を指す", {other[1:]: free}, {path: "../../../../../other/copyright"}, (None, None, [])),
+            ("copyright が無い", {}, {}, (None, None, []))):
+        actual = generate_sbom.deb_copyright(contents, links, "pkg")
+        report("image の dpkg の package の copyright: " + title, actual == expected, actual)
+
+    # libffi の形: library は copyright に直に書かれた MIT で、参照は Debian の packaging の GPL だけ。参照を license にしない（P1-1 の回帰）
+    libffi = (b"This is the Debian GNU/Linux prepackaged version of libffi.\n\nlibffi - Copyright (c) 1996-2021  Anthony Green, Red Hat, Inc and others.\n\n"
+              b"Permission is hereby granted, free of charge, to any person obtaining a copy of this software (self-test material).\n\n"
+              b"The Debian packaging is (C) 2008 Someone and is licensed under the GPL, see `/usr/share/common-licenses/GPL'.\n")
+    status = b"Package: libffi8\nStatus: install ok installed\nArchitecture: amd64\nVersion: 3.4.2-4\n"
+    release = {"ID": "ubuntu", "VERSION_ID": "22.04"}
+    contents = {"var/lib/dpkg/status": status, "usr/share/doc/libffi8/copyright": libffi}
+    delegation = {"manager": "dpkg", "license": "LicenseRef-debian-copyright", "reason": "自己試験の材料", "checkedBy": "self-test", "checkedOn": "2026-12-08"}
+    without = list(generate_sbom.deb_packages(contents, {}, release))[0]
+    delegated = list(generate_sbom.deb_packages(contents, {}, release, delegation))[0]
+    report("copyright の中の packaging の GPL の参照を、package の license にしない（libffi の形。決定が無ければ NOASSERTION、あれば LicenseRef）",
+           without["licenses"] == ["NOASSERTION"] and delegated["licenses"] == ["LicenseRef-debian-copyright"]
+           and without["referenced"] == delegated["referenced"] == ["GPL"] and without["delegated"] is None
+           and delegated["delegated"] == "提供元が確認（2026-12-08）" and delegated["source"] == "/usr/share/doc/libffi8/copyright", (without, delegated))
+    missing = list(generate_sbom.deb_packages({"var/lib/dpkg/status": status}, {}, release, delegation))[0]
+    report("copyright の file が image に無い package は、決定があっても NOASSERTION（openssl の形）",
+           missing["licenses"] == ["NOASSERTION"] and missing["source"] is None and missing["delegated"] is None, missing)
     entries = generate_sbom.license_entries
-    report("image の package の複数の license は OR にせず並べる（全てに従う物もある）",
-           entries(["Apache-2.0", "MIT"], choice=False) == [{"license": {"id": "Apache-2.0"}}, {"license": {"id": "MIT"}}]
-           and entries(["Apache-2.0"], choice=False) == [{"license": {"id": "Apache-2.0"}}]
+    report("LicenseRef- の license は名前で書く（CycloneDX 1.5 の id は SPDX の一覧の物だけ）",
+           entries(["LicenseRef-debian-copyright"]) == [{"license": {"name": "LicenseRef-debian-copyright"}}]
            and entries(["Apache-2.0", "MIT"]) == [{"expression": "Apache-2.0 OR MIT"}])
+
+
+def delegation_cases(world):
+    """image の dpkg の package の license を、image の中の各 package の copyright の file に委ねる利用者の決定（license-allowances.json の
+    delegations）。決定がある時だけ LicenseRef-debian-copyright にし、形の誤りは試しでも止まる。"""
+    row = {"manager": "dpkg", "license": "LicenseRef-debian-copyright", "reason": "自己試験の材料", "checkedBy": "self-test", "checkedOn": "2026-12-08"}
+
+    def written(name, rows):
+        path = os.path.join(world.base, name)
+        with open(path, "w", encoding="utf-8") as stream:
+            json.dump({"allowances": [], "elections": [], "delegations": rows}, stream, ensure_ascii=False)
+        return path
+
+    out = os.path.join(world.base, "sbom-delegated")
+    expect("dpkg の package の license を copyright に委ねる決定がある時（試し）", generate_sbom.main,
+           world.sbom_arguments(out, allowances=written("delegations.json", [row])), 0)
+    raw = open(os.path.join(out, "sbom", "image-app.cdx.json"), encoding="utf-8").read()
+    packages = {item["name"]: item for item in json.loads(raw)["components"]}
+    alpine = {item["name"]: item for item in json.load(open(os.path.join(out, "sbom", "image-clamav.cdx.json"), encoding="utf-8"))["components"]}
+    gaps = json.load(open(os.path.join(out, "license-gaps.json"), encoding="utf-8"))
+    text = open(os.path.join(out, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8").read()
+    properties = lambda item: {entry["name"]: entry["value"] for entry in item.get("properties", [])}
+    report("copyright がある dpkg の package は LicenseRef-debian-copyright の 1 つになり、参照した名前と決定の印を property に残す",
+           packages["libc6"]["licenses"] == packages["libgcc-s1"]["licenses"] == [{"license": {"name": "LicenseRef-debian-copyright"}}]
+           and properties(packages["libc6"]) == {"ses:license-delegated": "提供元が確認（2026-12-08）", "ses:license-referenced": "LGPL-2.1+; BSD-3-clause",
+                                                 "ses:license-source": "/usr/share/doc/libc6/copyright"}
+           and "self-test" not in raw and "license-allowances.json" not in raw, packages)
+    report("委ねた dpkg の package は license の分からない物に出ない（apk の package は installed の L: 欄のまま）",
+           not [item for item in gaps["unknownLicense"] if item["kind"].startswith("image の OS の package")]
+           and alpine["busybox"]["licenses"] == [{"license": {"id": "GPL-2.0-only"}}], gaps["unknownLicense"])
+    report("一覧に、委ねたこと・copyright の場所・参照した名前を license とみなさないことと決定の印を書く（人と表の名前は出さない）",
+           "- libc6 2.35-0ubuntu3 : LicenseRef-debian-copyright（/usr/share/doc/libc6/copyright）" in text
+           and "- image の OS の package（dpkg）は、LicenseRef-debian-copyright と書きました。" in text
+           and "それぞれの image の中の /usr/share/doc/<package>/copyright に" in text and "参考として残しました（提供元が確認（2026-12-08））" in text
+           and "self-test" not in text and "license-allowances.json" not in text, text[:4000])
+    for title, rows, message in (
+            ("manager が dpkg でない（apk は委ねない）", [dict(row, manager="apk")], "delegations の manager と license は"),
+            ("license の名前が違う", [dict(row, license="GPL-2.0-only")], "delegations の manager と license は"),
+            ("項目が足りない", [{key: value for key, value in row.items() if key != "reason"}], "delegations の行の項目が違う"),
+            ("余分な項目", [dict(row, note="x")], "delegations の行の項目が違う"),
+            ("空の項目", [dict(row, checkedBy=" ")], "delegations の行に空の項目がある"),
+            ("日付の形", [dict(row, checkedOn="2026/12/08")], "delegations の checkedOn は YYYY-MM-DD"),
+            ("同じ manager の行が 2 つ", [row, dict(row, reason="別の理由")], "delegations に同じ manager の行が 2 つある"),
+            ("delegations が配列でない", {"dpkg": row}, "delegations は配列")):
+        expect("委ねる決定の行（試しでも止まる）: " + title, generate_sbom.main,
+               world.sbom_arguments(os.path.join(world.base, "sbom-delegations-bad"), allowances=written("delegations-bad.json", rows)), 1, message)
+
+
+def text_cases():
+    """license の文の読み方（全文の決まった物は印が全て要る。名前と link だけの文は読まない。MPL-2.0 の全文を MPL-1.1 と数えない）。"""
+    read = lambda name: open(os.path.join(ROOT, "src", "main", "resources", "licenses", name), encoding="utf-8").read()
+    mpl2 = read("MPL-2.0.txt")
+    collected = generate_sbom.Collected()
+    collected.text(("self-test", "1"), "MPL-2.0", mpl2)
+    report("MPL-2.0 の全文（「version 1.1」を含む）を MPL-1.1 の全文に数えない", collected.included_fixed_texts() == {"MPL-2.0"},
+           collected.included_fixed_texts())
+    mpl11 = "MOZILLA PUBLIC LICENSE\nVersion 1.1\n\n1. Definitions.\n1.0.1. \"Commercial Use\" means distribution (self-test material).\n"
+    collected = generate_sbom.Collected()
+    collected.text(("self-test", "1"), "MPL-1.1", mpl11)
+    report("MPL-1.1 の印（Commercial Use）がある文は MPL-1.1 に数える", collected.included_fixed_texts() == {"MPL-1.1"}, collected.included_fixed_texts())
+    reads = generate_sbom.reads_as
+    gpl2 = "GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n\nTERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION\n"
+    report("全文の決まった license は印が全て要る（見出しだけは読まない。GNU は版ごとの全文の印で読み、only と or-later は同じ文）",
+           reads(mpl2, "MPL-2.0") and not reads("Mozilla Public License, version 2.0\n", "MPL-2.0")
+           and reads(gpl2, "GPL-2.0-only") and reads(gpl2, "GPL-2.0-or-later") and not reads(gpl2, "LGPL-2.1-only"))
+    report("名前と link だけの文は MIT と読まず、許諾の文がある物は読む（date-fns の 2.19.0 と 2.23.0 の公式の LICENSE.md）",
+           not reads(read("date-fns-2.19.0-LICENSE.txt"), "MIT") and reads(read("date-fns-2.23.0-LICENSE.txt"), "MIT")
+           and reads(read("IPA_Font_License_Agreement_v1.0.txt"), "IPA"))
+
+
+def station_cases():
+    """駅名の data を作る script（scripts/data/build_station_names.py）を、小さい CSV で確かめる。"""
+    base = tempfile.mkdtemp(prefix="stations-")
+    stations_header = "station_cd,station_g_cd,station_name,station_name_k,station_name_r,line_cd,pref_cd,post,address,lon,lat,open_ymd,close_ymd,e_status,e_sort\n"
+    lines_header = "line_cd,company_cd,line_name,line_name_k,line_name_h,line_color_c,line_color_t,line_type,lon,lat,zoom,e_status,e_sort\n"
+
+    def station(code, name, line, pref, status="0"):
+        return "%s,%s,%s,,,%s,%s,,,0,0,,,%s,%s\n" % (code, code, name, line, pref, status, code)
+
+    def line(code, name, status="0"):
+        return "%s,1,%s,,%s,,,,0,0,0,%s,%s\n" % (code, name, name, status, code)
+
+    def files(stations, lines, stations_text=None, lines_text=None):
+        paths = []
+        for name, text in (("stations.csv", stations_text or stations_header + "".join(stations or [])),
+                           ("lines.csv", lines_text or lines_header + "".join(lines or []))):
+            path = os.path.join(base, name)
+            with open(path, "w", encoding="utf-8-sig" if name == "stations.csv" else "utf-8", newline="") as stream:
+                stream.write(text)
+            paths.append(path)
+        return ["--stations", paths[0], "--lines", paths[1], "--out", os.path.join(base, "out.json")]
+
+    good_lines = [line("11302", "JR山手線"), line("99999", "廃止線", "2"), line("28001", "東京メトロ銀座線")]
+    good_stations = [station("1", "東京", "11302", "13"), station("2", "東京", "11302", "13"), station("3", "上野", "28001", "13"),
+                     station("4", "上野", "11302", "13"), station("5", "廃止駅", "11302", "13", "2"), station("6", "古い駅", "99999", "1"),
+                     station("7", "札幌 駅前", "28001", "1")]
+    out = os.path.join(base, "out.json")
+    expect("駅名の data を作る（BOM 付きの CSV も読む）", build_station_names.main, files(good_stations, good_lines), 0,
+           "運用中でない路線の運用中の駅 1（使わない）")
+    with open(out, "rb") as stream:
+        body = stream.read()
+    expected = json.dumps([{"name": "上野", "pref": "東京都 JR山手線"}, {"name": "上野", "pref": "東京都 東京メトロ銀座線"},
+                           {"name": "札幌 駅前", "pref": "北海道 東京メトロ銀座線"}, {"name": "東京", "pref": "東京都 JR山手線"}],
+                          ensure_ascii=False, separators=(",", ":")) + "\n"
+    report("運用中の駅と路線だけを使い、重なりを除き、name・pref の順に、空白の無い JSON と改行 1 つで書く（UTF-8・BOM なし・LF）",
+           body == expected.encode("utf-8"), body.decode("utf-8"))
+    for title, arguments, text in (
+            ("駅データの列が無い", lambda: files(None, good_lines, stations_text=stations_header.replace(",e_status", ",status") + "1,1,東京,,,11302,13,,,0,0,,,0,1\n"),
+             "stations.csv に列が無い: e_status"),
+            ("路線データの列が無い", lambda: files(good_stations, None, lines_text=lines_header.replace("line_name_h", "name_h") + "11302,1,x,,x,,,,0,0,0,0,1\n"),
+             "lines.csv に列が無い: line_name_h"),
+            ("都道府県の番号が 48", lambda: files([station("1", "東京", "11302", "48")], good_lines), "pref_cd が 1〜47 でない行がある"),
+            ("都道府県の番号が 0", lambda: files([station("1", "東京", "11302", "0")], good_lines), "pref_cd が 1〜47 でない行がある"),
+            ("駅名が空", lambda: files([station("1", " ", "11302", "13")], good_lines), "station_name が空の行がある"),
+            ("路線データの line_cd が重なる", lambda: files(good_stations, good_lines + [line("11302", "別の線", "2")]), "lines.csv の line_cd が重なる: 11302"),
+            ("運用中の駅の line_cd が路線データに無い", lambda: files([station("1", "東京", "55555", "13")], good_lines), "運用中の駅の line_cd が、路線データに無い"),
+            ("運用中の駅が無い", lambda: files([station("1", "東京", "11302", "13", "1")], good_lines), "運用中の駅が 1 つも無い")):
+        if os.path.exists(out):
+            os.remove(out)
+        # CSV は 1 つの場所に書くので、場合ごとに書いてから走らせる
+        expect("駅名の data を作らない: " + title, build_station_names.main, arguments(), 1, text)
+        report("駅名の data を作らない時は、何も書かない: " + title, not os.path.exists(out))
+    shutil.rmtree(base, ignore_errors=True)
 
 
 # ---- OCI layout
@@ -1185,6 +1500,7 @@ def main():
         package = pack_cases(world, stage)
         inspect_cases(world, package)
         trial_cases(world)
+    station_cases()
     print("delivery self-test: %d cases, %d mismatched" % (cases, mismatched))
     return 1 if mismatched else 0
 

@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -48,7 +49,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   （Bundle-License は、groupId と版が含める JAR と同じ部品だけ）。</li>
  *   <li>{@code src/main/resources/licenses}: repo に置いた第三者の license の全文（同じ版の公式の文を LF にした物。JAR の licenses/ の下に
  *   入る）。bundled-components.json の licenseText と maven-licenses.json の texts が指す物と、過不足なく一致する。texts の library は
- *   試験の classpath にある。</li>
+ *   試験の classpath にある（JAR そのものか、classpath の JAR に含まれる物）。maven-licenses.json の sources（MPL-2.0 だけの library の
+ *   source の入手先）は、classpath の library を指し、https の URL を持つ。</li>
+ *   <li>bundled-components.json の origin（取ってきた data の出所の記録）: 出所と規約の URL・日付・入力の SHA-256・作り方の script を持つ。</li>
  * </ul>
  * どれも generate_sbom.py が release と CI の試しの一式で確かめるが、file を足した・消した・入れ替えた時に fast の試験で先に赤くする。
  */
@@ -138,7 +141,7 @@ class ReleaseBundledComponentsTest {
             String coordinate = row.path("coordinate").asText();
             assertThat(COORDINATE.matcher(coordinate).matches()).as("texts の「groupId:artifactId:版」の形: %s", coordinate).isTrue();
             assertThat(row.path("source").asText()).as("%s の全文を取った公式の URL", coordinate).startsWith("https://");
-            jarOnClasspath(classpath, coordinate);
+            libraryOnClasspath(classpath, coordinate);
             referenced.add(row.path("licenseText").asText());
         }
         assertThat(referenced).as("全文の path は licenses/ の直下の file").allMatch(path -> path.startsWith(LICENSE_DIRECTORY)
@@ -164,18 +167,81 @@ class ReleaseBundledComponentsTest {
         assertThat(missing).as("表が指すが repo に無い license の全文").isEmpty();
     }
 
-    /** component と、その中に含まれる物（bundled）の licenseText（null でない物）。 */
+    /** component と、その中に含まれる物（bundled）の licenseText（null でない物。path 1 つか、path の配列）。 */
     private static List<String> licenseTexts(JsonNode component) {
         List<String> found = new ArrayList<>();
         List<JsonNode> parts = new ArrayList<>(List.of(component));
         component.path("bundled").forEach(parts::add);
         for (JsonNode part : parts) {
             JsonNode licenseText = part.path("licenseText");
-            if (!licenseText.isNull() && !licenseText.isMissingNode()) {
+            if (licenseText.isArray()) {
+                assertThat(licenseText.isEmpty()).as("%s の licenseText の配列が空でない", part.path("name").asText()).isFalse();
+                licenseText.forEach(path -> found.add(path.asText()));
+            } else if (!licenseText.isNull() && !licenseText.isMissingNode()) {
                 found.add(licenseText.asText());
             }
         }
         return found;
+    }
+
+    /**
+     * maven-licenses.json の sources（license が MPL-2.0 だけの library の source の入手先。MPL-2.0 §3.2(a)）は、試験の classpath の library を
+     * 指し、重ならない https の URL を 1 つ以上持つ（入手先の無い MPL-2.0 だけの library と、使われない行は generate_sbom.py が止める）。
+     */
+    @Test
+    void sourceの入手先の表はclasspathのlibraryを指しhttpsのURLを持つ() throws Exception {
+        Set<String> classpath = classpath();
+        JsonNode sources = new ObjectMapper().readTree(Files.readString(MAVEN_LICENSES, StandardCharsets.UTF_8)).path("sources");
+        assertThat(sources.isArray()).as("maven-licenses.json の sources の配列").isTrue();
+        Set<String> coordinates = new LinkedHashSet<>();
+        for (JsonNode row : sources) {
+            String coordinate = row.path("coordinate").asText();
+            assertThat(COORDINATE.matcher(coordinate).matches()).as("sources の「groupId:artifactId:版」の形: %s", coordinate).isTrue();
+            assertThat(coordinates.add(coordinate)).as("同じ coordinate を 2 回書かない: %s", coordinate).isTrue();
+            assertThat(row.path("license").asText()).as("%s の license", coordinate).isEqualTo("MPL-2.0");
+            List<String> urls = new ArrayList<>();
+            row.path("urls").forEach(url -> urls.add(url.asText()));
+            assertThat(urls).as("%s の入手先の URL", coordinate).isNotEmpty().doesNotHaveDuplicates()
+                    .allMatch(url -> url.startsWith("https://") && !url.contains(" "));
+            libraryOnClasspath(classpath, coordinate);
+        }
+    }
+
+    /**
+     * 取ってきた data の出所の記録（bundled-components.json の origin。SBOM には出さない）は、出所と規約の https の URL・規約の改定日・取得日
+     * （版と同じ）・入力の file ごとの SHA-256・作り方（repo の script）・変換の規則を持つ。
+     */
+    @Test
+    void 取ってきたdataのoriginは出所と取得日と入力のSHA256と作り方を持つ() throws Exception {
+        Pattern date = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
+        int count = 0;
+        for (JsonNode component : new ObjectMapper().readTree(Files.readString(TABLE, StandardCharsets.UTF_8)).get("components")) {
+            JsonNode origin = component.path("origin");
+            if (origin.isMissingNode()) {
+                continue;
+            }
+            count++;
+            String name = component.path("name").asText();
+            List<String> fields = new ArrayList<>();
+            origin.fieldNames().forEachRemaining(fields::add);
+            assertThat(fields).as("%s の origin の項目", name)
+                    .containsExactlyInAnyOrder("provider", "url", "terms", "termsRevised", "fetchedOn", "inputs", "build", "rules");
+            assertThat(origin.path("provider").asText()).as("%s の出所", name).isNotBlank();
+            assertThat(origin.path("url").asText()).as("%s の出所の URL", name).startsWith("https://");
+            assertThat(origin.path("terms").asText()).as("%s の規約の URL", name).startsWith("https://");
+            assertThat(origin.path("termsRevised").asText()).as("%s の規約の改定日", name).matches(date);
+            assertThat(origin.path("fetchedOn").asText()).as("%s の取得日（版と同じ）", name).matches(date)
+                    .isEqualTo(component.path("version").asText());
+            JsonNode inputs = origin.path("inputs");
+            assertThat(inputs.isObject() && !inputs.isEmpty()).as("%s の入力", name).isTrue();
+            inputs.fields().forEachRemaining(input -> assertThat(input.getValue().asText()).as("%s の %s の SHA-256", name, input.getKey())
+                    .matches(SHA256));
+            Matcher script = Pattern.compile("\\bpython3 -I (scripts/data/[A-Za-z0-9_]+\\.py)\\b").matcher(origin.path("build").asText());
+            assertThat(script.find()).as("%s の作り方は repo の scripts/data の script", name).isTrue();
+            assertThat(Path.of(script.group(1))).as("%s の作り方の script", name).isRegularFile();
+            assertThat(origin.path("rules").asText()).as("%s の変換の規則", name).isNotBlank();
+        }
+        assertThat(count).as("origin を持つ物（駅名の data）").isPositive();
     }
 
     @Test
@@ -358,6 +424,35 @@ class ReleaseBundledComponentsTest {
 
     private static String unquoted(String value) {
         return value.strip().replaceAll("^\"+|\"+$", "");
+    }
+
+    /**
+     * coordinate の library が試験の classpath にある: その JAR そのものか、classpath の JAR に含まれる物（META-INF/maven の下の
+     * pom.properties の版が同じ物。generate_sbom.py は含まれる物にも texts・sources の行を許す）。
+     */
+    private static void libraryOnClasspath(Set<String> classpath, String coordinate) throws IOException {
+        String[] parts = coordinate.split(":");
+        String suffix = "/" + parts[0].replace('.', '/') + "/" + parts[1] + "/" + parts[2] + "/" + parts[1] + "-" + parts[2] + ".jar";
+        boolean found = classpath.stream().anyMatch(entry -> entry.endsWith(suffix));
+        String entryName = "META-INF/maven/" + parts[0] + "/" + parts[1] + "/pom.properties";
+        for (Iterator<String> it = classpath.iterator(); !found && it.hasNext(); ) {
+            String entry = it.next();
+            if (!entry.endsWith(".jar")) {
+                continue;
+            }
+            try (JarFile file = new JarFile(localPath(entry).toFile())) {
+                JarEntry properties = file.getJarEntry(entryName);
+                if (properties != null) {
+                    Properties values = new Properties();
+                    try (InputStream stream = file.getInputStream(properties)) {
+                        values.load(stream);
+                    }
+                    found = parts[2].equals(values.getProperty("version"));
+                }
+            }
+        }
+        assertThat(found).as("%s: 試験の classpath に …%s も、それを含む JAR も無い（版を上げた・使わなくなった時は行を直す）", coordinate, suffix)
+                .isTrue();
     }
 
     /** 試験の classpath の、coordinate の JAR（Maven の置き場所の {@code <groupId>/<artifactId>/<版>/<artifactId>-<版>.jar}）。 */

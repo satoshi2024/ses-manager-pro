@@ -13,7 +13,8 @@ repo に入れない。
 - pref は、pref_cd（JIS X 0401 の 1〜47）の都道府県名と、路線の line_name_h を半角の空白 1 つで繋いだ物。
 - (name, pref) の重なりを除き、name・pref の順（文字の番号の順）に並べる。
 - 出力は空白の無い JSON（ASCII にしない）に改行 1 つを付けた物。UTF-8・BOM なし・LF。
-列が無い・値が空・都道府県の番号が 1〜47 でない時は、何も書かずに止める。
+列が無い・値が空・都道府県の番号が 1〜47 でない・路線データの line_cd が重なる・運用中の駅の line_cd が路線データに無い（data の食い違い）
+時は、何も書かずに止める。運用中でない路線の運用中の駅は使わず、件数を報告する。
 
 Python の標準 library だけを使う。network は使わない。
 """
@@ -57,13 +58,23 @@ def value(row, column, path):
 
 def build(stations_path, lines_path):
     """(出力の行の list, 件数の報告) を返す。"""
-    lines = {}
+    lines, known = {}, set()
     for row in read_rows(lines_path, ("line_cd", "line_name_h", "e_status")):
+        code = value(row, "line_cd", lines_path)
+        if code in known:
+            raise BuildError("%s の line_cd が重なる: %s" % (os.path.basename(lines_path), code))
+        known.add(code)
         if row["e_status"].strip() == ACTIVE:
-            lines[value(row, "line_cd", lines_path)] = value(row, "line_name_h", lines_path)
-    found, used = set(), 0
+            lines[code] = value(row, "line_name_h", lines_path)
+    found, used, inactive_line = set(), 0, 0
     for row in read_rows(stations_path, ("station_name", "line_cd", "pref_cd", "e_status")):
-        if row["e_status"].strip() != ACTIVE or row["line_cd"].strip() not in lines:
+        if row["e_status"].strip() != ACTIVE:
+            continue
+        line = row["line_cd"].strip()
+        if line not in known:
+            raise BuildError("%s の運用中の駅の line_cd が、路線データに無い: %r" % (os.path.basename(stations_path), row))
+        if line not in lines:
+            inactive_line += 1
             continue
         code = value(row, "pref_cd", stations_path)
         if not code.isdigit() or not 1 <= int(code) <= len(PREFECTURES):
@@ -72,10 +83,11 @@ def build(stations_path, lines_path):
         name = row["station_name"]
         if not name.strip():
             raise BuildError("%s の station_name が空の行がある: %r" % (os.path.basename(stations_path), row))
-        found.add((name, "%s %s" % (PREFECTURES[int(code) - 1], lines[row["line_cd"].strip()])))
+        found.add((name, "%s %s" % (PREFECTURES[int(code) - 1], lines[line])))
         used += 1
     items = [{"name": name, "pref": pref} for name, pref in sorted(found)]
-    return items, {"lines": len(lines), "stations": used, "rows": len(items), "names": len({name for name, _ in found})}
+    return items, {"lines": len(lines), "stations": used, "rows": len(items), "names": len({name for name, _ in found}),
+                   "inactiveLine": inactive_line}
 
 
 def sha256(path):
@@ -103,7 +115,8 @@ def main(argv):
     with open(arguments.out, "w", encoding="utf-8", newline="\n") as stream:
         stream.write(json.dumps(items, ensure_ascii=False, separators=(",", ":")) + "\n")
     print("入力: 駅データ sha256 %s・路線データ sha256 %s" % (sha256(arguments.stations), sha256(arguments.lines)))
-    print("運用中の路線 %d・運用中の路線の運用中の駅 %d → 行 %d（駅名 %d）" % (counts["lines"], counts["stations"], counts["rows"], counts["names"]))
+    print("運用中の路線 %d・運用中の路線の運用中の駅 %d → 行 %d（駅名 %d）。運用中でない路線の運用中の駅 %d（使わない）"
+          % (counts["lines"], counts["stations"], counts["rows"], counts["names"], counts["inactiveLine"]))
     print("出力: %s sha256 %s" % (arguments.out, sha256(arguments.out)))
     return 0
 

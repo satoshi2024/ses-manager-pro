@@ -108,8 +108,9 @@ def make_jar(arguments):
         (classes + "db/privacy-journal/V1__journal.sql", "select 1;\n"),
     ]
     # 同梱の物の license の全文（licenseText。licenses/ の下）も本物を入れる。maven-licenses.json の texts だけが指す物（本物の library の
-    # 全文）は、偽物の library には当たらないので入れない
-    texts = sorted({part["licenseText"] for item in table["components"] for part in [item] + item.get("bundled", []) if part.get("licenseText")})
+    # 全文）は、偽物の library には当たらないので入れない。licenseText は path 1 つか path の配列
+    texts = sorted({path for item in table["components"] for part in [item] + item.get("bundled", []) if part.get("licenseText")
+                    for path in ([part["licenseText"]] if isinstance(part["licenseText"], str) else part["licenseText"])})
     for item in table["components"]:
         for path in item["files"]:
             with open(os.path.join(ROOT, "src", "main", "resources", *path.split("/")), "rb") as stream:
