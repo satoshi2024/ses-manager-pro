@@ -21,15 +21,22 @@ import org.springframework.security.oauth2.core.endpoint.OAuth2AccessTokenRespon
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationExchange;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationResponse;
+import org.springframework.security.oauth2.core.endpoint.PkceParameterNames;
+import org.springframework.security.oauth2.core.oidc.endpoint.OidcParameterNames;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.concurrent.atomic.AtomicReference;
@@ -69,33 +76,31 @@ class OidcClientRegistrationConfigurationTest {
     }
 
     /**
-     * Spring Security 7 は authorization_code の client に PKCE を既定で付けるが、IdP との取り決めを Spring Boot 3.5 の時と
-     * 同じに保つため付けない（認可の要求に code_challenge が無く、OIDC の nonce は付く）。
+     * 認可の要求は PKCE（RFC 7636）の S256 の code_challenge と OIDC の nonce を付ける。code_verifier は認可の要求の属性（HTTP session に
+     * 保存される側）にだけ残し、IdP へ送る URI には載せない。
      */
     @Test
-    void 認可の要求はSpringBoot3_5の時と同じくPKCEを付けずnonceを付ける() {
-        OidcSecurityProperties properties = new OidcSecurityProperties();
-        properties.setEnabled(true);
-        properties.setIssuerUri("https://idp.example");
-        properties.setAuthorizationUri("https://idp.example/authorize");
-        properties.setTokenUri(TOKEN_URI);
-        properties.setJwkSetUri("https://idp.example/jwks");
-        properties.setUserInfoUri("https://idp.example/userinfo");
-        properties.setClientId("test-client");
-        properties.setClientSecret("test-secret");
+    void 認可の要求はPKCEのS256のcode_challengeとnonceを付けcode_verifierは属性だけに残す() {
         ClientRegistrationRepository repository = new OidcClientRegistrationConfiguration()
-                .oidcClientRegistrationRepository(properties);
-        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/oauth2/authorization/enterprise");
-        request.setServletPath("/oauth2/authorization/enterprise");
+                .oidcClientRegistrationRepository(enterpriseProperties("test-client", "test-secret"));
 
-        OAuth2AuthorizationRequest authorization = new DefaultOAuth2AuthorizationRequestResolver(repository,
-                "/oauth2/authorization").resolve(request);
+        OAuth2AuthorizationRequest authorization = resolveAuthorization(repository);
 
-        assertThat(repository.findByRegistrationId("enterprise").getClientSettings().isRequireProofKey()).isFalse();
-        assertThat(authorization.getAdditionalParameters()).containsKey("nonce")
-                .doesNotContainKeys("code_challenge", "code_challenge_method");
-        assertThat(authorization.getAttributes()).doesNotContainKey("code_verifier");
-        assertThat(authorization.getAuthorizationRequestUri()).doesNotContain("code_challenge");
+        assertThat(repository.findByRegistrationId("enterprise").getClientSettings().isRequireProofKey()).isTrue();
+        String verifier = authorization.getAttribute(PkceParameterNames.CODE_VERIFIER);
+        assertThat(verifier).as("code_verifier（RFC 7636 §4.1 の文字と長さ）").matches("[A-Za-z0-9._~-]{43,128}");
+        assertThat(authorization.getAdditionalParameters())
+                .containsEntry(PkceParameterNames.CODE_CHALLENGE, s256(verifier))
+                .containsEntry(PkceParameterNames.CODE_CHALLENGE_METHOD, "S256")
+                .containsKey(OidcParameterNames.NONCE)
+                .doesNotContainKey(PkceParameterNames.CODE_VERIFIER);
+        assertThat(authorization.getAttributes()).containsKey(OidcParameterNames.NONCE);
+        assertThat(authorization.getAuthorizationRequestUri())
+                .contains("code_challenge=" + s256(verifier))
+                .contains("code_challenge_method=S256")
+                .contains("nonce=")
+                .doesNotContain(PkceParameterNames.CODE_VERIFIER)
+                .doesNotContain(verifier);
     }
 
     /**
@@ -128,6 +133,40 @@ class OidcClientRegistrationConfigurationTest {
                 .contains("code=code-1")
                 .contains("redirect_uri=" + URLEncoder.encode(REDIRECT_URI, StandardCharsets.UTF_8))
                 .doesNotContain("client_secret");
+    }
+
+    /**
+     * token の交換は、認可の要求の属性に残した code_verifier を form に載せる（RFC 7636 §4.5）。client 認証は client_secret_basic のまま
+     * （Basic の header）で、form に client_secret も client_id も載せない。認可の要求は実際の registration と resolver で作る。
+     */
+    @Test
+    void tokenの交換は認可の要求のcode_verifierをformに載せclient認証はclient_secret_basicのまま() {
+        AtomicReference<MockClientHttpRequest> sent = new AtomicReference<>();
+        ClientHttpRequestFactory factory = respondWith(sent, HttpStatus.OK,
+                "{\"access_token\":\"at-1\",\"token_type\":\"Bearer\",\"expires_in\":300,"
+                        + "\"scope\":\"openid profile email\"}");
+        ClientRegistrationRepository repository = new OidcClientRegistrationConfiguration()
+                .oidcClientRegistrationRepository(enterpriseProperties(CLIENT_ID, CLIENT_SECRET));
+        OAuth2AuthorizationRequest authorization = resolveAuthorization(repository);
+
+        OidcClientRegistrationConfiguration.tokenResponseClient(factory)
+                .getTokenResponse(grant(repository.findByRegistrationId("enterprise"), authorization));
+
+        MockClientHttpRequest request = sent.get();
+        String basic = URLEncoder.encode(CLIENT_ID, StandardCharsets.UTF_8) + ":"
+                + URLEncoder.encode(CLIENT_SECRET, StandardCharsets.UTF_8);
+        assertThat(request.getHeaders().getFirst("Authorization"))
+                .isEqualTo("Basic " + Base64.getEncoder().encodeToString(basic.getBytes(StandardCharsets.UTF_8)));
+        String verifier = authorization.getAttribute(PkceParameterNames.CODE_VERIFIER);
+        assertThat(verifier).as("認可の要求の属性の code_verifier").isNotBlank();
+        MultiValueMap<String, String> form = formParameters(request.getBodyAsString(StandardCharsets.UTF_8));
+        assertThat(form.get(PkceParameterNames.CODE_VERIFIER)).containsExactly(verifier);
+        assertThat(form.toSingleValueMap())
+                .containsEntry("grant_type", "authorization_code")
+                .containsEntry("code", "code-1")
+                .containsEntry("redirect_uri", REDIRECT_URI)
+                .doesNotContainKeys("client_secret", "client_id", PkceParameterNames.CODE_CHALLENGE,
+                        PkceParameterNames.CODE_CHALLENGE_METHOD, OidcParameterNames.NONCE);
     }
 
     @Test
@@ -216,6 +255,29 @@ class OidcClientRegistrationConfigurationTest {
     }
 
     private static OAuth2AuthorizationCodeGrantRequest grant() {
+        ClientRegistration registration = new OidcClientRegistrationConfiguration()
+                .oidcClientRegistrationRepository(enterpriseProperties(CLIENT_ID, CLIENT_SECRET))
+                .findByRegistrationId("enterprise");
+        OAuth2AuthorizationRequest request = OAuth2AuthorizationRequest.authorizationCode()
+                .authorizationUri(registration.getProviderDetails().getAuthorizationUri())
+                .clientId(registration.getClientId())
+                .redirectUri(REDIRECT_URI)
+                .state("state-1")
+                .build();
+        return grant(registration, request);
+    }
+
+    /** 認可の要求に対し、IdP が認可 code「code-1」を返した後の交換の要求。 */
+    private static OAuth2AuthorizationCodeGrantRequest grant(ClientRegistration registration,
+                                                             OAuth2AuthorizationRequest authorization) {
+        OAuth2AuthorizationResponse response = OAuth2AuthorizationResponse.success("code-1")
+                .redirectUri(authorization.getRedirectUri())
+                .state(authorization.getState())
+                .build();
+        return new OAuth2AuthorizationCodeGrantRequest(registration, new OAuth2AuthorizationExchange(authorization, response));
+    }
+
+    private static OidcSecurityProperties enterpriseProperties(String clientId, String clientSecret) {
         OidcSecurityProperties properties = new OidcSecurityProperties();
         properties.setEnabled(true);
         properties.setIssuerUri("https://idp.example/issuer");
@@ -223,20 +285,51 @@ class OidcClientRegistrationConfigurationTest {
         properties.setTokenUri(TOKEN_URI);
         properties.setJwkSetUri("https://idp.example/jwks");
         properties.setUserInfoUri("https://idp.example/userinfo");
-        properties.setClientId(CLIENT_ID);
-        properties.setClientSecret(CLIENT_SECRET);
-        ClientRegistration registration = new OidcClientRegistrationConfiguration()
-                .oidcClientRegistrationRepository(properties).findByRegistrationId("enterprise");
-        OAuth2AuthorizationRequest request = OAuth2AuthorizationRequest.authorizationCode()
-                .authorizationUri(registration.getProviderDetails().getAuthorizationUri())
-                .clientId(registration.getClientId())
-                .redirectUri(REDIRECT_URI)
-                .state("state-1")
-                .build();
-        OAuth2AuthorizationResponse response = OAuth2AuthorizationResponse.success("code-1")
-                .redirectUri(REDIRECT_URI)
-                .state("state-1")
-                .build();
-        return new OAuth2AuthorizationCodeGrantRequest(registration, new OAuth2AuthorizationExchange(request, response));
+        properties.setClientId(clientId);
+        properties.setClientSecret(clientSecret);
+        return properties;
+    }
+
+    /**
+     * login の画面の入口（{@code /oauth2/authorization/enterprise}）への要求から、oauth2Login の既定の resolver が作る認可の要求。
+     * redirect URI の {@code {baseUrl}} は {@link #REDIRECT_URI} の origin になる。
+     */
+    private static OAuth2AuthorizationRequest resolveAuthorization(ClientRegistrationRepository repository) {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/oauth2/authorization/enterprise");
+        request.setServletPath("/oauth2/authorization/enterprise");
+        request.setScheme("https");
+        request.setServerName("ses.example");
+        request.setServerPort(443);
+        request.setSecure(true);
+        OAuth2AuthorizationRequest authorization = new DefaultOAuth2AuthorizationRequestResolver(repository,
+                "/oauth2/authorization").resolve(request);
+        assertThat(authorization).as("認可の要求").isNotNull();
+        assertThat(authorization.getRedirectUri()).isEqualTo(REDIRECT_URI);
+        return authorization;
+    }
+
+    /** RFC 7636 §4.2 の S256: BASE64URL(SHA-256(ASCII(code_verifier)))（padding なし）。 */
+    static String s256(String verifier) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** application/x-www-form-urlencoded の body を名前ごとの値に戻す。 */
+    static MultiValueMap<String, String> formParameters(String body) {
+        MultiValueMap<String, String> parameters = new LinkedMultiValueMap<>();
+        for (String pair : body.split("&")) {
+            if (pair.isEmpty()) {
+                continue;
+            }
+            int separator = pair.indexOf('=');
+            String name = separator < 0 ? pair : pair.substring(0, separator);
+            String value = separator < 0 ? "" : pair.substring(separator + 1);
+            parameters.add(URLDecoder.decode(name, StandardCharsets.UTF_8), URLDecoder.decode(value, StandardCharsets.UTF_8));
+        }
+        return parameters;
     }
 }

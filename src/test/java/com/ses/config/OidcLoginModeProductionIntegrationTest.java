@@ -15,25 +15,35 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.PropertySource;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.http.client.MockClientHttpRequest;
+import org.springframework.mock.http.client.MockClientHttpResponse;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.client.endpoint.OAuth2AccessTokenResponseClient;
+import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCodeGrantRequest;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -47,7 +57,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * login は開かない。IdP が多要素を保証した OIDC の管理者は、直前の確認（LOCAL の方式だけ）なしに1名で機能を開ける（OIDC の流れは変えない）。
  *
  * <p>新しい context にする理由と、方式から導く値の確かめ方は {@link LocalLoginModeProductionIntegrationTest} と同じ。IdP との往復は
- * 行わない（{@link OidcLoginTestSupport}。主体は context の {@link OidcLoginUserService} が作る）。</p>
+ * 行わない（{@link OidcLoginTestSupport}。主体は context の {@link OidcLoginUserService} が作る）。ENT-PKCE の試験だけは、login の入口と
+ * IdP からの戻りを実際の filter の鎖に通し、IdP の token endpoint の代わりに socket を開かない request factory が応答する。</p>
  */
 @SpringBootTest(properties = {
         "spring.config.import=optional:classpath:application-test.yml",
@@ -103,6 +114,9 @@ class OidcLoginModeProductionIntegrationTest {
 
     @MockitoBean
     private ClientRegistrationRepository clientRegistrationRepository;
+    /** token の交換の client（ENT-PKCE の試験だけが、socket を開かない実物の client へ委ねる）。 */
+    @MockitoBean
+    private OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest> tokenResponseClient;
     @MockitoBean
     private ProductionSchemaVersionGuard productionSchemaVersionGuard;
     @MockitoBean
@@ -192,6 +206,64 @@ class OidcLoginModeProductionIntegrationTest {
             }
         });
         assertThat(privacyChecks).containsExactly("privacyAdmins.valid=SATISFIED");
+    }
+
+    /**
+     * ENT-PKCE: 実際の filter の鎖で、login の入口（{@code /oauth2/authorization}）が作った PKCE の code_verifier が HTTP session に残り、
+     * IdP からの戻り（{@code /login/oauth2/code}）の token の交換の form に載る。その code_verifier の S256 が、IdP へ送った
+     * code_challenge と一致する。registration は本物の設定（{@link OidcClientRegistrationConfiguration}）で作り、token の交換は本物の
+     * client に socket を開かない request factory を差して、IdP が invalid_grant で断った形にする（IdP へは通信しない）。
+     */
+    @Test
+    void loginの入口で作ったPKCEのcode_verifierはsessionに残りIdPからの戻りのtokenの交換のformに載る() throws Exception {
+        ClientRegistration registration = new OidcClientRegistrationConfiguration()
+                .oidcClientRegistrationRepository(oidcSecurityProperties).findByRegistrationId("enterprise");
+        Mockito.when(clientRegistrationRepository.findByRegistrationId("enterprise")).thenReturn(registration);
+        AtomicReference<MockClientHttpRequest> sent = new AtomicReference<>();
+        OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest> client =
+                OidcClientRegistrationConfiguration.tokenResponseClient((uri, method) -> {
+                    MockClientHttpRequest request = new MockClientHttpRequest(method, uri);
+                    MockClientHttpResponse response = new MockClientHttpResponse(
+                            "{\"error\":\"invalid_grant\"}".getBytes(StandardCharsets.UTF_8), HttpStatus.BAD_REQUEST);
+                    response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+                    request.setResponse(response);
+                    sent.set(request);
+                    return request;
+                });
+        Mockito.when(tokenResponseClient.getTokenResponse(Mockito.any()))
+                .thenAnswer(invocation -> client.getTokenResponse(invocation.getArgument(0)));
+        MockHttpSession session = new MockHttpSession();
+
+        MockHttpServletResponse authorize = response(get("/oauth2/authorization/enterprise"), session);
+
+        assertThat(authorize.getStatus()).isEqualTo(302);
+        assertThat(authorize.getRedirectedUrl()).startsWith("https://idp.invalid/ent-auth-f1-oidc/authorize?");
+        MultiValueMap<String, String> query = UriComponentsBuilder.fromUriString(authorize.getRedirectedUrl()).build()
+                .getQueryParams();
+        String challenge = query.getFirst("code_challenge");
+        assertThat(challenge).as("code_challenge").isNotBlank();
+        assertThat(query.getFirst("code_challenge_method")).isEqualTo("S256");
+        assertThat(query).containsKey("nonce").doesNotContainKey("code_verifier");
+        String state = UriUtils.decode(query.getFirst("state"), StandardCharsets.UTF_8);
+
+        MockHttpServletResponse callback = response(get("/login/oauth2/code/enterprise")
+                .param("code", "code-1").param("state", state), session);
+
+        assertThat(callback.getRedirectedUrl()).as("IdP が断った交換は OIDC の失敗の画面へ").endsWith("/login?oidcError");
+        MockClientHttpRequest exchange = sent.get();
+        assertThat(exchange).as("IdP の token endpoint への交換").isNotNull();
+        assertThat(exchange.getURI().toString()).isEqualTo("https://idp.invalid/ent-auth-f1-oidc/token");
+        assertThat(exchange.getHeaders().getFirst("Authorization")).as("client_secret_basic").isEqualTo("Basic "
+                + java.util.Base64.getEncoder().encodeToString("ent-auth-f1-oidc-client:ent-auth-f1-oidc-secret"
+                .getBytes(StandardCharsets.UTF_8)));
+        MultiValueMap<String, String> form = OidcClientRegistrationConfigurationTest.formParameters(
+                exchange.getBodyAsString(StandardCharsets.UTF_8));
+        assertThat(form.get("code_verifier")).as("code_verifier").hasSize(1);
+        assertThat(OidcClientRegistrationConfigurationTest.s256(form.getFirst("code_verifier")))
+                .as("交換の code_verifier の S256 は、認可の要求の code_challenge").isEqualTo(challenge);
+        assertThat(form.toSingleValueMap()).containsEntry("grant_type", "authorization_code").containsEntry("code", "code-1")
+                .containsEntry("redirect_uri", UriUtils.decode(query.getFirst("redirect_uri"), StandardCharsets.UTF_8))
+                .doesNotContainKeys("client_secret", "client_id");
     }
 
     // ---------------------------------------------------------------- helper
