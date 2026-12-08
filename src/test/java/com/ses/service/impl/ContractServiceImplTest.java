@@ -106,8 +106,8 @@ class ContractServiceImplTest {
                     return old;
                 });
         when(contractMapper.updateById(any(Contract.class))).thenReturn(1);
-        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString(), eq("tenant-a")))
-                .thenAnswer(invocation -> contractMapper.selectMaxContractNoIncludingDeleted(invocation.getArgument(0)));
+        // 契約番号の最後の番号は tenant を問わず引く（UNIQUE が DB 全体）ため、各試験は接頭辞だけの
+        // selectMaxContractNoIncludingDeleted(prefix) を直接 stub する。
         when(contractMapper.selectByIdForTenant(anyLong(), eq("tenant-a")))
                 .thenAnswer(invocation -> {
                     Contract current = contractMapper.selectById(invocation.getArgument(0));

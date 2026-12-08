@@ -667,12 +667,26 @@ public interface ContractMapper extends BaseMapper<Contract> {
             + CONTRACT_REFERENCE_OWNERSHIP_C)
     List<ContractDateRangeDto> selectActiveDateRanges(@org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
-    @Select("SELECT MAX(c.contract_no) FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
-            + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.tenant_id IS NOT NULL "
-            + "AND c.tenant_id = #{tenantId} AND c.contract_no LIKE CONCAT(#{prefix}, '%')"
-            + CONTRACT_REFERENCE_OWNERSHIP_C)
-    String selectMaxContractNoIncludingDeleted(@org.apache.ibatis.annotations.Param("prefix") String prefix,
-                                                @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+    /**
+     * 契約番号の採番に使う、その接頭辞（{@code C-yyyyMM-}）の最後の番号。無ければ {@code null}。
+     * <p>
+     * 範囲は {@code t_contract.contract_no} の UNIQUE（V1。tenant を問わず DB 全体で一意）と同じ、{@code t_contract} の全行にする。
+     * 論理削除した契約、顧客・要員・案件・案件の作成者・担当営業のどれかが論理削除された契約、{@code tenant_id} が NULL か別の
+     * tenant の契約も含める。範囲を UNIQUE より狭めると、除いた契約がその月の最大の番号を持つ時に毎回その番号を作り、
+     * {@code ContractServiceImpl#saveWithBusinessRules} の3回の再試行も同じ番号で UNIQUE に当たるので、その開始月の契約
+     * （手での作成・提案や見積や注文からの契約化・自動更新の草案）が作れなくなり続ける。辞めた営業の口座や要員を消すのは普通の
+     * 運用なので、一覧や参照の SQL と同じ ownership の条件（{@link #CONTRACT_REFERENCE_OWNERSHIP_C}）をここに付けてはいけない。
+     * <p>
+     * tenant でも絞らない。この system は 1 社 1 tenant で納品するが、UNIQUE が DB 全体なので、tenant で絞ると別の tenant や
+     * tenant を特定できなかった旧行（V177 が NULL のまま残す）の番号と衝突する。この文が返すのは番号の文字列だけで、契約の中身は
+     * 返さない（複数の tenant が同じ DB に居れば、振られた番号の飛びから別の tenant の件数の目安が分かる程度）。
+     * <p>
+     * MyBatis-Plus の論理削除（{@code logic-delete-field: deletedFlag}）は BaseMapper が注入した文と Wrapper にだけ条件を足し、
+     * 手書きの {@code @Select} には足さない（tenant の条件を書き足す interceptor も登録していない。{@code MyBatisPlusConfig}）。
+     * そのため、この文は名前の通り論理削除した行も読む。
+     */
+    @Select("SELECT MAX(c.contract_no) FROM t_contract c WHERE c.contract_no LIKE CONCAT(#{prefix}, '%')")
+    String selectMaxContractNoIncludingDeleted(@org.apache.ibatis.annotations.Param("prefix") String prefix);
 
     @Select("SELECT COUNT(*) FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
             + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.renewed_from_contract_id = #{originalId} "
@@ -922,12 +936,6 @@ public interface ContractMapper extends BaseMapper<Contract> {
     @Deprecated
     default List<ContractDateRangeDto> selectActiveDateRanges() {
         return selectActiveDateRanges(com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
-    }
-
-    @Deprecated
-    default String selectMaxContractNoIncludingDeleted(String prefix) {
-        return selectMaxContractNoIncludingDeleted(prefix,
-                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
     }
 
     @Deprecated

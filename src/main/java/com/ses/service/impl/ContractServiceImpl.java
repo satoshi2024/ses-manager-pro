@@ -138,9 +138,12 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
 
     @Override
     public String generateContractNo(LocalDate baseDate) {
-        String tenantId = requireTenant();
+        // 契約は tenant の文脈でだけ作る（文脈の無い呼出しは従来通り拒む）。
+        requireTenant();
         String prefix = "C-" + baseDate.format(DateTimeFormatter.ofPattern("yyyyMM")) + "-";
-        String maxNo = this.baseMapper.selectMaxContractNoIncludingDeleted(prefix, tenantId);
+        // 契約番号の UNIQUE は DB 全体なので、最後の番号も tenant・論理削除・関連の削除を問わず全ての契約から引く
+        // （ContractMapper#selectMaxContractNoIncludingDeleted の comment）。
+        String maxNo = this.baseMapper.selectMaxContractNoIncludingDeleted(prefix);
         if (maxNo == null) {
             return prefix + "0001";
         }
