@@ -64,12 +64,17 @@ DB と file を過去の時点へ戻す手順は、同じ場所の `restore.md`�
 - 各段の開始と終了の時刻を、15 章の表に書きながら進めます。
 - CloudShell は、操作の無い時間が続くと session が切れ、変数（`TASK`・`JOB` など）が消えます（B50）。長い待ち（6.3・6.4・7.3・11.3）の間は、
   時々 CloudShell の画面を操作します。待ちの命令が切れた時は、同じ命令をもう一度実行すれば、続きから待てます。task を実行した時は、
-  `echo "$TASK"` で出た ARN を 3.2 の表に控えます（切れた後は、`TASK=<控えた ARN>` と入れ直してから続けます）。
+  `echo "$TASK"` で出た ARN を 3.2 の表に控えます（切れた後は、`TASK=<控えた ARN>` と入れ直してから続けます）。6.4 の `JOB` も同じに、
+  切れた後は `JOB=<控えた ID>` と入れ直します。
+- DB と snapshot の待ちの命令は、待っても変わらない状態（`available`、または `failed`・`incompatible-` で始まる物など）になると止まり、
+  最後にその状態を表示します。`available` 以外が出た時は、その段で止め、RDS の画面の「ログとイベント」で理由を確かめて、製品の提供元へ
+  知らせます。
 
 ## 2. 戻せる変更と戻せない変更
 
 版上げで変わる物ごとに、前の版へ戻せるかと、そのための決まりです。製品の提供元は、新しい版を、この決まりに合う形で出します。下の表で「別の版」と
-書いた変更を含む版は、その版の `CHANGELOG.md` にそう書き、その版だけの手順を渡します（この手順書だけでは行いません）。
+書いた変更を含む版は、その版の `CHANGELOG.md` にそう書き、その版だけの手順を渡します（この手順書だけでは行いません）。ただし、DB の版を
+上げる版が失敗した時に前の版へ戻すのは、この手順書の 11 章です（その時だけの違いは、11.7 の 2 と 13.2 の 5 に書きます）。
 
 | 変わる物 | 前の版へ戻せるか | 決まり・戻し方 |
 |---|---|---|
@@ -80,11 +85,17 @@ DB と file を過去の時点へ戻す手順は、同じ場所の `restore.md`�
 | 10-data・15-hold-journal・20-registry の template | 戻さない | 新しい版は、resource・出力・parameter を **足すだけ** にし、消したり名前を変えたりしない。旧い 30-app が、新しい 10-data の出力を読めるようにするため（30-app が読んでいる出力は、CloudFormation も消させない）。前の版へ戻す時も、新しい template のまま使う（DB の版を上げる版を除く。下） |
 | 秘密の値・鍵 | 増やせても消せない | stack policy が、削除と作り直しを拒む（自動で作る物は、変更も拒む）。消すと、その値で暗号化した data が読めなくなる。新しい版で増えた秘密の値は、前の版へ戻しても残る（使われないだけ） |
 | stack policy | 戻さない | 新しい版の policy は、増えた秘密の値・鍵も守る。前の版へ戻す時も、新しい policy のまま |
-| DB の版（`EngineVersion`） | **下げられない**（RDS は DB の版を下げられない） | DB の版を上げる版は、製品の他の変更と分けた **別の版** にする。その版が失敗した時は、6 章の snapshot から戻す（snapshot の版で作られる。B57）。その時だけ、10-data も旧い template で更新し直す（11.7） |
-| file の置き場所の形（EFS の中の directory の分け方と、file の名前の付け方） | 版上げでは変えない | EFS は入れ替えられない（stack policy と残す設定）ので、形を変える時は **別の版** にし、その版だけの手順を渡す。file の中身も、版上げでは変わらない（11.10 の照合で確かめる） |
+| DB の版（`EngineVersion`） | **下げられない**（RDS は DB の版を下げられない） | DB の版を上げる版は、製品の他の変更と分けた **別の版** にし、DB の版の上げ方は、その版の手順に従う。その版が失敗した時は、11 章で 6 章の snapshot から戻す（snapshot の版で作られる。11.5 の 1 で確かめる。B57）。その時だけ、10-data（と 15-hold-journal）も旧い template で更新し直す（11.7 の 2・13.2 の 5） |
+| file の置き場所の形（EFS の中の directory の分け方と、file の名前の付け方。`current` が指す版の directory を切り替えることを含む） | 版上げでは変えない | EFS は入れ替えられない（stack policy と残す設定）ので、形を変える時は **別の版** にし、その版だけの手順を渡す。file の中身も、版上げでは変わらない（11.10 の照合で確かめる） |
 | 追加の機能の開閉・設定 | DB と一緒に戻る | DB に持つので、11 章で DB を戻すと、6 章の時点の状態に戻る |
 
-10-data・15-hold-journal・20-registry の変更セットに「削除」が出た時は、この決まりに合わない版です。実行せずに製品の提供元へ問い合わせます（7.1）。
+次の時は、この決まりに合わない版です。実行せずに製品の提供元へ問い合わせます（7.1）。後の 3 つは、変更セットに「削除」として出ないので、
+7.1 の 1 で、template と stack policy を比べて見つけます。
+
+- 10-data・15-hold-journal・20-registry の変更セットに「削除」が出た
+- 新しい stack policy で、拒む文（Deny）が減った
+- 新しい template で、出力が減った（出力は resource ではありません）
+- `Db` か DB の parameter group の「変更」が出て、新しい一式の `CHANGELOG.md` に、その変更と、前の版の app でも使えることが書かれていない
 
 ## 3. 準備（平時に済ませる物と、作業の前に控える値）
 
@@ -103,15 +114,17 @@ DB と file を過去の時点へ戻す手順は、同じ場所の `restore.md`�
   - DB の管理者の password を RDS に管理させるため: `secretsmanager:CreateSecret`・`secretsmanager:TagResource`・`secretsmanager:RotateSecret`、
     10-data の鍵（`<SecretsKeyArn>`）と保全の記録の DB の鍵（`<JournalKeyArn>`）への `kms:DescribeKey`・`kms:CreateGrant`・
     `kms:GenerateDataKey`・`kms:Decrypt`
-  - 旧い template・parameter・stack policy の記録と、DB の設定の確かめ: `cloudformation:GetTemplate`・`cloudformation:GetStackPolicy`・
-    `cloudformation:SetStackPolicy`・`cloudformation:DescribeChangeSet`・`cloudformation:DetectStackResourceDrift`・
-    `cloudformation:DescribeStackResourceDrifts`
+  - 旧い template・parameter・stack policy の記録と、DB の設定の確かめ: `cloudformation:DescribeStacks`・`cloudformation:GetTemplate`・
+    `cloudformation:GetStackPolicy`・`cloudformation:SetStackPolicy`・`cloudformation:DescribeChangeSet`・`cloudformation:DescribeStackResource`・
+    `cloudformation:DetectStackResourceDrift`・`cloudformation:DescribeStackResourceDrifts`
   - image: 納品の一式の手順書の 4 章の物と、`ecr:DescribeImages`・`ecs:DescribeTaskDefinition`
-  - file の backup（6.4）: `backup:StartBackupJob`・`backup:DescribeBackupJob`・`backup:ListRecoveryPointsByBackupVault`・`iam:ListRoles`、
-    10-data の backup の role（名前が `<10-data の名前>-BackupRole-` で始まる物）への `iam:PassRole`
-  - task の取り直し: `ecs:ListTasks`
+  - file の backup（6.4）: `backup:StartBackupJob`・`backup:DescribeBackupJob`・`backup:ListRecoveryPointsByBackupVault`、10-data の backup の
+    role（10-data の resource の `BackupRole`）への `iam:PassRole`
+  - 移行用の task の実行と、app の止まり方の確かめ（README の 3.6 と同じ）: `ecs:RunTask`・`ecs:DescribeTasks`・`ecs:DescribeServices`・
+    `ecs:ListTasks`
   - log の照合と保存期間: `logs:StartQuery`・`logs:GetQueryResults`・`logs:FilterLogEvents`・`logs:DescribeLogGroups`・
     `logs:PutRetentionPolicy`
+  - file を補う時（11.10 の 2 で `missing` が 1 以上の時）: 戻す手順書の 3.1 の「file を補う時（7 章）」の権限と、同じ 3.1 の補う端末の用意
   - 足りない権限があれば、演習で分かります（README の付録B の B59）。
 - 版上げの間に変える 30-app の parameter の、今の値を控えておく（`ClientCidr`・`ClientCidr2`・`ClientCidr3`・`SchedulerEnabled`）。10 章（前の版へ
   戻した時は 11.12）で、この値に戻します。
@@ -126,15 +139,15 @@ DB と file を過去の時点へ戻す手順は、同じ場所の `restore.md`�
 | `DbInstanceClass`・`DbMaxAllocatedStorageGiB`・`DbAllocatedStorageGiB`・`DbRestoreMark` | 10-data の parameter | |
 | `<ClusterName>`・`<ServiceName>`・`<MigratorTaskDefinitionArn>`・`<MigratorNetworkConfiguration>` | 30-app の出力（30-app を更新する度に読み直す。task definition の ARN は、image を替える度に変わる） | |
 | `<MigratorOpsTaskDefinitionArn>`・`<OpsNetworkConfiguration>` | 30-app の出力（11.10 の 2 で点検の task を作った後に出る） | |
-| `<JournalMigratorTaskDefinitionArn>`・`<JournalNetworkConfiguration>` | 30-app の出力（保全の記録の DB を使う時） | |
+| `<JournalMigratorTaskDefinitionArn>`・`<JournalNetworkConfiguration>` | 30-app の出力（保全の記録の DB を使う時。task definition の ARN は、30-app を更新する度に変わるので読み直す） | |
 | `<保全の記録の DB の host 名>`・`<保全の記録の DB の log>`・`<保全の記録の DB の backup の置き場所>`・`<JournalKeyArn>` | 15-hold-journal の出力の `DbHost`・`MigratorLogGroupName`・`BackupVaultName`・`JournalKeyArn` | |
 | `<保全の記録の DB の parameter group>`・`<保全の記録の DB の subnet group>`・`<保全の記録の DB の security group>` | 15-hold-journal の出力の `DbParameterGroupName`・`DbSubnetGroupName`・`DbSecurityGroupId` | |
 | `<15-hold-journal の DbInstanceClass の値>`・`<15-hold-journal の DbMaxAllocatedStorageGiB の値>`・15-hold-journal の `DbRestoreMark` | 15-hold-journal の parameter | |
 | `<RDS の画面の host 名>` | RDS の画面で、人が確かめて書く（README の 3.6 の 4。`<DbHost>` と同じ値になる） | |
 | `<PublicHostName>` | 30-app の parameter | |
 | `<AWS の region>`・`<AWS の account ID>` | CloudShell の画面の右上 | |
-| `<新しい一式の directory>` | 4 章で、新しい一式を展開した directory | |
-| 旧い版・新しい版 | 旧い一式と新しい一式の `CHANGELOG.md`（納品の連絡の版と同じこと） | |
+| `<新しい一式の directory>` | 4 章の 1 で、新しい一式の `cloudformation/` を写した先（`~/delivery-<新しい版>`） | |
+| 旧い版・`<新しい版>` | 旧い一式と新しい一式の `CHANGELOG.md`（納品の連絡の版と同じこと） | |
 | 新しい image の 3 つの digest | 4 章の 4（写す道具が最後に表示する） | |
 | `<今の DB の版>`・`<業務の DB の server_uuid>`・`server.hostname` | 6.2 の `verify` の証拠の `schema.latestVersion`・`server.serverUuid`・`server.hostname`（前の版へ戻した後の `server_uuid` は 11.10 の新しい値） | |
 | `<保全の記録の DB の今の版>` | 6.2 の `journal verify` の証拠の `schema.latestVersion` | |
@@ -149,16 +162,29 @@ app を止める前に行えます（作業の日より前に済ませてかま�
 
 1. 新しい一式を、納品の一式の手順書の 3 章のとおりに確かめます。公開鍵は版が変わっても同じなので、旧い一式を受け取った時の公開鍵と指紋を使います。
    zip の SHA-256 は、新しい一式の物を、製品の提供元から別の経路で受け取ります。表示された版が、納品の連絡の版と同じことを確かめます。
-2. 新しい一式の `CHANGELOG.md` で、この版の変更と、版上げの前に要る作業（新しい parameter・追加の機能の扱い）を読みます。2 章の「別の版」に当たる
-   変更が書かれている時は、この手順書だけで進めず、その版の手順に従います。
-3. 新しい一式の 20-registry の template と stack policy が、今の物と違うかを比べます（2 つとも「同じ」と出れば、何もしません）。違う時は、写す
-   前に、7.1 の 2 の形（stack policy を入れ替えてから、変更セットを見て更新）で 20-registry を更新します（20-registry は app に関わらないので、
-   app を止めずに更新できます）。
+   確かめた後、展開した directory で次を実行し、新しい一式の `cloudformation/` を CloudShell の保存される領域（home）へ写します。写した先
+   （`~/delivery-<新しい版>`）を、3.2 の表に `<新しい一式の directory>` として控えます。納品の一式の手順書のとおり `/tmp` に展開した時は、
+   CloudShell を閉じると消えるので、4 章と 7 章を別の日に行うと、7.1・7.2 で使えなくなるためです（image は写さないので、home の容量は足ります）。
 
    ```bash
-   aws cloudformation get-template --stack-name <20-registry の名前> --template-stage Original --query TemplateBody --output text      | diff -B -q - <新しい一式の directory>/cloudformation/20-registry.yaml && echo 同じ
-   diff <(aws cloudformation get-stack-policy --stack-name <20-registry の名前> --query StackPolicyBody --output text | jq -S .)      <(jq -S . <新しい一式の directory>/cloudformation/stack-policy-20-registry.json) && echo 同じ
+   mkdir -p ~/delivery-<新しい版> && cp -r cloudformation ~/delivery-<新しい版>/ && ls ~/delivery-<新しい版>/cloudformation
    ```
+
+2. 新しい一式の `CHANGELOG.md` で、この版の変更と、版上げの前に要る作業（新しい parameter・追加の機能の扱い）を読みます。2 章の「別の版」に当たる
+   変更が書かれている時は、この手順書だけで進めず、その版の手順に従います。
+3. 20-registry の今の template と stack policy を保存し、新しい一式の物と違うかを比べます（2 つとも「同じ」と出れば、何もしません）。
+
+   ```bash
+   cd <新しい一式の directory>
+   aws cloudformation get-template --stack-name <20-registry の名前> --template-stage Original --query TemplateBody --output text \
+     > <20-registry の名前>.yaml
+   aws cloudformation get-stack-policy --stack-name <20-registry の名前> --query StackPolicyBody --output text > <20-registry の名前>.policy.json
+   diff -B -q <20-registry の名前>.yaml cloudformation/20-registry.yaml && echo 同じ
+   diff <(jq -S . <20-registry の名前>.policy.json) <(jq -S . cloudformation/stack-policy-20-registry.json) && echo 同じ
+   ```
+
+   違う時は、写す前に、同じ directory で 7.1 の 1 の 2 つの確かめ（拒む文と出力が減っていないこと）を行い、7.1 の 2 の形（stack policy を
+   入れ替えてから、変更セットを見て更新）で 20-registry を更新します（20-registry は app に関わらないので、app を止めずに更新できます）。
 
 4. 新しい image を、納品の一式の手順書の 4 章のとおりに 20-registry の置き場所へ写します（`--check-only` で確かめてから写します）。最後に表示される
    3 つの digest を、3.2 の表に控えます。
@@ -197,7 +223,12 @@ app を止める前に行えます（作業の日より前に済ませてかま�
 
 ## 6. 版上げの前の記録
 
-前の版へ戻す時に要る物を、ここで全て残します。**6 章を終えるまで、7 章へ進みません。**
+前の版へ戻す時に要る物を、ここで全て残します。**6.1〜6.3 と、6.4 の job の開始（job の ID を 3.2 の表に控える）と、6.5 の記録（6.4 の
+復旧ポイントの ARN を除く）を終えるまで、7 章へ進みません。** 6.4 の `COMPLETED` と、6.5 への復旧ポイントの ARN の書き足しは、8 章の前に
+確かめます（6.4 の job は時間が掛かるので、待つ間に 7 章を進めてかまいません。DB の更新は file を変えません）。
+
+6 章で版上げを取りやめる時（6.2 の `verify` が直せない、snapshot や file の backup を取れない時）は、30-app も DB もまだ変わっていません。
+11.1 の表の「6 章で取りやめた」の行に従います（app は止めたままです）。
 
 ### 6.1 旧い template・parameter・stack policy と、旧い image の digest
 
@@ -243,7 +274,8 @@ aws logs tail <MigratorLogGroupName> --log-stream-names "migrator/ses-migrator/$
 ```
 
 以下、移行用の task は全て、この形で実行し、この形で確かめます（替えるのは `--task-definition`・`--network-configuration`・`command` と、log の
-置き場所だけ。`environment` は上書きしません）。終了 code が 0 でなければ、版上げを始めずに、DB の手順書の 4 章に従います。
+置き場所だけ。`environment` は上書きしません）。終了 code が 0 でなければ、7 章へ進まずに、DB の手順書の 4 章のとおりに直して実行し直します
+（`verify` は DB を変えません）。直せずに版上げを取りやめる時は、11.1 の表の「6 章で取りやめた」の行に従います。
 
 保全の記録の DB を使う時は、保全の記録の DB の移行用の task（`<JournalMigratorTaskDefinitionArn>` と `<JournalNetworkConfiguration>`。log は
 `<保全の記録の DB の log>`）で `journal verify` を実行し、証拠の `schema.latestVersion`（`<保全の記録の DB の今の版>`）を記録します。
@@ -264,11 +296,14 @@ app が止まった後に取ります（DB の手順書の 3.2 の 2。保全の
      --query 'DBInstances[0].[DBInstanceStatus,DbiResourceId,AllocatedStorage,MasterUserSecret.SecretArn,EngineVersion]' --output text
    ```
 
-2. 業務の DB の snapshot を手で取り、`available` になるまで待ちます（時間は容量で変わります。B53）。
+2. 業務の DB の snapshot を手で取り、`available` になるまで待ちます（時間は容量で変わります。B53）。`available` 以外で止まった時は、
+   7 章へ進まずに、11.1 の表の「6 章で取りやめた」の行に従います。
 
    ```bash
    aws rds create-db-snapshot --db-instance-identifier <10-data の名前>-db --db-snapshot-identifier <10-data の名前>-pre-<印>
-   until [ "$(aws rds describe-db-snapshots --db-snapshot-identifier <10-data の名前>-pre-<印> --query 'DBSnapshots[0].Status' --output text)" = available ]; do sleep 60; done
+   until s=$(aws rds describe-db-snapshots --db-snapshot-identifier <10-data の名前>-pre-<印> --query 'DBSnapshots[0].Status' --output text)
+     case "$s" in available|failed) true ;; *) false ;; esac
+   do sleep 60; done; echo "$s"
    aws rds describe-db-snapshots --db-snapshot-identifier <10-data の名前>-pre-<印> \
      --query 'DBSnapshots[0].[Status,SnapshotCreateTime,EngineVersion,AllocatedStorage]' --output text
    ```
@@ -281,24 +316,37 @@ app が止まった後に取ります（DB の手順書の 3.2 の 2。保全の
 AWS Backup で、file のオンデマンドの backup を取ります。前の版へ戻した時に file が欠けていれば、この復旧ポイントから補います（11.10 の 2）。
 保持期間は、file の backup と同じ 35 日にします。
 
-```bash
-ROLE=$(aws iam list-roles --query "Roles[?starts_with(RoleName, '<10-data の名前>-BackupRole-')].Arn | [0]" --output text)
-echo "$ROLE"                    # 10-data の backup の role（何も出なければ、名前を確かめる）
-JOB=$(aws backup start-backup-job --backup-vault-name <BackupVaultName> \
-  --resource-arn arn:aws:elasticfilesystem:<AWS の region>:<AWS の account ID>:file-system/<FileSystemId> \
-  --iam-role-arn "$ROLE" --lifecycle DeleteAfterDays=35 --query BackupJobId --output text)
-echo "$JOB"                     # 3.2 の表に控える
-until s=$(aws backup describe-backup-job --backup-job-id "$JOB" --query State --output text); [ "$s" != CREATED ] && [ "$s" != PENDING ] && [ "$s" != RUNNING ]; do sleep 60; done; echo "$s"
-aws backup describe-backup-job --backup-job-id "$JOB" --query RecoveryPointArn --output text
-```
+1. job を始めます。10-data の backup の role は、名前を CloudFormation が付けるので（長い stack 名では切られます）、10-data の resource の
+   `BackupRole` から名前を読みます。
 
-最後の前の行が `COMPLETED` なら済みです。復旧ポイントの ARN（最後の行）を 6.5 の記録に書きます。それ以外の値の時は、AWS Backup の画面の
-「ジョブ」で理由を確かめ、取り直します（B58）。**`COMPLETED` になるまで、8 章（app の起動）へ進みません。** 7 章は、待つ間に進めてかまいません
-（DB の更新は file を変えません）。
+   ```bash
+   ROLE=$(aws cloudformation describe-stack-resource --stack-name <10-data の名前> --logical-resource-id BackupRole \
+     --query StackResourceDetail.PhysicalResourceId --output text)
+   echo "$ROLE"                    # 10-data の backup の role の名前（何も出なければ、stack の名前を確かめる）
+   JOB=$(aws backup start-backup-job --backup-vault-name <BackupVaultName> \
+     --resource-arn arn:aws:elasticfilesystem:<AWS の region>:<AWS の account ID>:file-system/<FileSystemId> \
+     --iam-role-arn "arn:aws:iam::<AWS の account ID>:role/$ROLE" --lifecycle DeleteAfterDays=35 --query BackupJobId --output text)
+   echo "$JOB"                     # 3.2 の表に控える（何も出なければ job は始まっていない。上の error を確かめる）
+   ```
+
+   job の ID を控えたら、7 章へ進んでかまいません（6 章の始めの決まり）。
+2. 8 章の前に、job が終わったことを確かめます（終わっていなければ待ちます）。
+
+   ```bash
+   until s=$(aws backup describe-backup-job --backup-job-id "$JOB" --query State --output text); [ "$s" != CREATED ] && [ "$s" != PENDING ] && [ "$s" != RUNNING ]; do sleep 60; done; echo "$s"
+   aws backup describe-backup-job --backup-job-id "$JOB" --query RecoveryPointArn --output text
+   ```
+
+   最後の前の行が `COMPLETED` なら済みです。復旧ポイントの ARN（最後の行）を 6.5 の記録に書き足します。それ以外の値の時は、AWS Backup の画面の
+   「ジョブ」で理由を確かめ、1 から取り直します（B58）。**`COMPLETED` になるまで、8 章（app の起動）へ進みません。** 取り直しても
+   `COMPLETED` にならない時は、7.3 の前なら版上げを取りやめ、11.1 の表に従います（7.1・7.2 で stack を更新する前なら「6 章で取りやめた」の行、
+   更新した後なら「7.1・7.2」の行）。7.3 の後なら、5 章の 5 の時刻より後に始まった 1 時間ごとの file の backup（README の 9 章）が
+   `COMPLETED` になるのを AWS Backup の画面で待ち、その復旧ポイントの ARN を代わりに書きます。
 
 ### 6.5 記録を残す
 
-次の書式に書き、15 章の表と一緒に、社内の記録に残します（CloudShell の外にも残します）。
+次の書式に書き、15 章の表と一緒に、社内の記録に残します（CloudShell の外にも残します）。7 章の前に、分かっている所まで書いて残します。
+6.4 の復旧ポイントの ARN は 6.4 の 2 の後（8 章の前）に、DB の更新を始めた時刻は 7.3 で、書き足します。
 
 ```text
 版上げの前の記録
@@ -330,12 +378,27 @@ aws backup describe-backup-job --backup-job-id "$JOB" --query RecoveryPointArn -
    ```
 
    15-hold-journal（`15-hold-journal.yaml`・`stack-policy-15-hold-journal.json`）と 20-registry（`20-registry.yaml`・
-   `stack-policy-20-registry.json`）も、名前を替えて同じに比べます。
+   `stack-policy-20-registry.json`。4 章の 3 で更新した時は「同じ」と出ます）も、名前を替えて同じに比べます。
+
+   違う stack は、次の 2 つを確かめます（どちらも変更セットには出ません。2 章。15-hold-journal・20-registry は、名前を替えて同じに確かめます）。
+   何も出なければ、減っていません。行が出た時は、実行せずに製品の提供元へ問い合わせます。
+   - 今の stack policy で拒んでいる変更（1 行に、変更の種類と resource が 1 つずつ）が、新しい policy でも拒まれていること。
+   - 今の template の出力が、新しい template にも全てあること。
+
+   ```bash
+   deny() { jq -r '.Statement[] | select(.Effect == "Deny") | ([.Action] | flatten[]) as $a | ([.Resource] | flatten[]) as $r | "\($a) \($r)"' "$1" | sort -u; }
+   outputs() { awk '/^Outputs:/{f=1;next} /^[^ #]/{f=0} f && /^  [A-Za-z0-9]+:/{print $1}' "$1" | sort; }
+   comm -23 <(deny <10-data の名前>.policy.json) <(deny <新しい一式の directory>/cloudformation/stack-policy-10-data.json)
+   comm -23 <(outputs <10-data の名前>.yaml) <(outputs <新しい一式の directory>/cloudformation/10-data.yaml)
+   ```
+
 2. 違う stack は、10-data、15-hold-journal、20-registry の順に、README の 7.5 のとおり、**stack policy を新しい file に入れ替えてから**、変更セットを
    見て更新します（app は止まったままです。README の 7.5 の命令は、`<新しい一式の directory>/cloudformation` に移ってから実行します）。
    - 10-data は README の 7.2 の見方のとおりです（「置換」が True の物、`AppDatabaseUrlSecret` 以外の秘密の値・鍵の「変更」が出たら中止）。
    - 15-hold-journal も同じです（「置換」が True の物、秘密の値・鍵の「変更」が出たら中止）。
    - どの stack も、「削除」が出たら中止します（2 章の決まりに合わない版です）。
+   - 10-data・15-hold-journal で、`Db` か DB の parameter group の「変更」が出た時は、新しい一式の `CHANGELOG.md` に、その変更と、前の版の
+     app でも使えることが書かれていることを確かめます。書かれていない時は中止します（前の版へ戻しても、この 2 つは新しい template のままです）。
    - 新しい版で増えた parameter は、新しい一式の `CHANGELOG.md` の指示が無ければ既定のままにします。
 3. 中止した時・更新に失敗して元に戻った時は、DB は変わっていません。11.1 の表に従います。
 
@@ -383,9 +446,20 @@ DB の手順書の 7.1 の 3 を行います。保全の記録の DB の移行�
   `schema.journalBefore` を、6.5 の記録に書きます。
 - 失敗した時は、11.1 の表に従います。
 
+### 7.5 その版だけに要る段（`CHANGELOG.md` に書かれている時だけ）
+
+新しい一式の `CHANGELOG.md` に、版上げの間に行う段が書かれている時は、7.4 の後、8 章の前に行います（`CHANGELOG.md` に別の時機が書かれていれば、
+そのとおりにします）。例えば、保全の記録の DB に表が増えた版では、app が使う利用者に、増えた表への権限を付けます（表ごとの権限のため。
+README の 7.6 の `journal accounts create` と `journal accounts check`）。
+
+- `EnableDatabaseAdminTask` を `true` にして行った時は、終わったら `false` に戻してから 8 章へ進みます。`true` のままでは、11 章へ進んだ時に、
+  11.7 と 13.2 の 5 の更新が失敗します。
+- 失敗した時は、app を止めたまま、`CHANGELOG.md` の案内に従います。案内が無ければ、製品の提供元へ問い合わせます。
+
 ## 8. app を起動する（作業の端末だけ・定期の処理は止めたまま）
 
-**7.3（使う時は 7.4 も）が終了 code 0 で終わり、6.4 の file の backup が `COMPLETED` になってから行います。**
+**7.3（使う時は 7.4 も）が終了 code 0 で終わり、6.4 の file の backup が `COMPLETED` になってから行います。** 6.5 の記録に 6.4 の復旧
+ポイントの ARN を書き足してあることと、7.5 の段がある時は、それも終えたことを確かめます。
 
 1. 30-app を、`DesiredCount` だけを `1` にして更新します（5 章の 3 段の 3 段目）。`SchedulerEnabled` は `false`、送信元は作業する端末だけの
    ままです。
@@ -454,7 +528,8 @@ file の受け取り、保全と本人からの請求の操作、mail・請求�
 | 起きたこと | どうするか |
 |---|---|
 | 4 章で、新しい一式の確かめか、image を写すことに失敗した | 版上げを始めない（app は動いたまま）。製品の提供元へ |
-| 7.1・7.2 の更新を中止した、または更新が失敗して元に戻った（7.3 の前） | DB は変わっていない。DB は戻さない。30-app が新しい版になっていれば 11.4 で戻し、11.11・11.12 を行う |
+| 6 章で取りやめた（5 章で app を止めた後。6.2 の `verify` が直せない、snapshot か file の backup を取れない） | 30-app も DB も変わっていない。DB は戻さない。DB の手順書が、app を起動しないと案内した時（直せない終了 code 7 など）と「製品の提供元へ」と案内した時は、app を止めたまま製品の提供元へ問い合わせる。それ以外は 11.11・11.12 を行う（5 章の 2 で閉じた機能も、11.12 の 2 で開き直す） |
+| 7.1・7.2 の更新を中止した、または更新が失敗して元に戻った（7.3 の前） | DB は変わっていない。DB は戻さない。30-app が新しい版になっていれば 11.4 で戻し、11.11・11.12 を行う（5 章の 2 で閉じた機能も、11.12 の 2 で開き直す） |
 | 7.3 の DB の更新が失敗した | DB の手順書の 6 章に従う。「snapshot から戻す」と案内された時は 11.2 から。DB が変わっていない（`changedByThisRun` が `false`）時は、上の行と同じ。続きの実行を案内された時は、その案内のとおり（30-app を変えずに、同じ image で）。「製品の提供元へ」と案内された時は、app を止めたまま待つ |
 | 7.3 が終了 code 7 で終わり、直して `verify` を合格させられない（または時間枠に収まらない） | 11.2 から（6 章の snapshot は DB の更新の前の物なので、版上げを取りやめるのと同じ） |
 | 7.4 の保全の記録の DB の更新が失敗した | 業務の DB は 11.2 から戻す。保全の記録の DB は 13 章 |
@@ -505,10 +580,13 @@ aws rds restore-db-instance-from-db-snapshot \
 - 命令が指定を受け付けずに止まった時（`Unknown options` など）は、その指定だけを外して実行し直し、11.5 で合わせます（B51）。parameter group・
   subnet group・security group の 3 つは外しません（受け付けない時は、ここで止めて製品の提供元へ知らせます）。
 - 10-data の stack にタグを付けている時は、同じタグを `--tags Key=<名前>,Value=<値>` で付けます。
-- 作り終わるまで待ちます（時間は容量で変わります。B53）。待つ間に 11.4 を行ってかまいません。
+- 作り終わるまで待ちます（時間は容量で変わります。B53）。待つ間に 11.4 を行ってかまいません。最後に `available` 以外が出た時は、ここで止め、
+  製品の提供元へ知らせます（まだ何も入れ替えていません。1 章）。
 
   ```bash
-  until [ "$(aws rds describe-db-instances --db-instance-identifier <10-data の名前>-db-r<印> --query 'DBInstances[0].DBInstanceStatus' --output text)" = available ]; do sleep 60; done
+  until s=$(aws rds describe-db-instances --db-instance-identifier <10-data の名前>-db-r<印> --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)
+    case "$s" in available|failed|storage-full|restore-error|incompatible-*|inaccessible-*|insufficient-*) true ;; *) false ;; esac
+  do sleep 60; done; echo "$s"
   ```
 
 ### 11.4 30-app を旧い版に戻す
@@ -561,7 +639,7 @@ aws rds restore-db-instance-from-db-snapshot \
      --manage-master-user-password --master-user-secret-kms-key-id <SecretsKeyArn> --apply-immediately
    ```
 
-5. `available` に戻るのを待ちます（11.3 と同じ命令）。
+5. `available` に戻るのを待ちます（11.3 と同じ命令。`available` 以外が出た時は、ここで止めます）。
 
 ### 11.6 名前を入れ替える
 
@@ -569,9 +647,18 @@ aws rds restore-db-instance-from-db-snapshot \
 
 ```bash
 aws rds modify-db-instance --db-instance-identifier <10-data の名前>-db --new-db-instance-identifier <10-data の名前>-db-ng-<印> --apply-immediately
-until [ "$(aws rds describe-db-instances --db-instance-identifier <10-data の名前>-db-ng-<印> --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)" = available ]; do sleep 30; done
+until s=$(aws rds describe-db-instances --db-instance-identifier <10-data の名前>-db-ng-<印> --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)
+  case "$s" in available|failed|storage-full|restore-error|incompatible-*|inaccessible-*|insufficient-*) true ;; *) false ;; esac
+do sleep 30; done; echo "$s"
+```
+
+1 つ目の最後に `available` が出てから、2 つ目を行います。
+
+```bash
 aws rds modify-db-instance --db-instance-identifier <10-data の名前>-db-r<印> --new-db-instance-identifier <10-data の名前>-db --apply-immediately
-until [ "$(aws rds describe-db-instances --db-instance-identifier <10-data の名前>-db --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)" = available ]; do sleep 30; done
+until s=$(aws rds describe-db-instances --db-instance-identifier <10-data の名前>-db --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)
+  case "$s" in available|failed|storage-full|restore-error|incompatible-*|inaccessible-*|insufficient-*) true ;; *) false ;; esac
+do sleep 30; done; echo "$s"
 ```
 
 入れ替わったことを確かめます。`Endpoint.Address` が 10-data の出力の `<DbHost>` と同じで、`DbiResourceId` が 6.3 の 1 の値と **違う** こと。
@@ -647,12 +734,15 @@ aws rds add-source-identifier-to-subscription --subscription-name <その行の�
    "command":["verify","--mode=upgrade","--expect-host=<RDS の画面の host 名>","--expect-schema=ses_manager_db"]
    ```
 
-   - 終了 code が 0。証拠の `product.version` が旧い版、`schema.latestVersion` が 6.2 の `<今の DB の版>`、`server.timeZone` が `Asia/Tokyo`。
-   - 証拠の `server.serverUuid` と `server.hostname` の **どちらかが** 6.2 の値と違えば、作った instance に繋がっています（B60）。両方が同じなら、
-     まだ名前を変えた instance に繋がっています（B35）。10 分ほど置いて、もう一度実行します。
+   - **終了 code に関わらず、先に** 証拠の `server.serverUuid` と `server.hostname` を見ます。両方が 6.2 の値と同じなら、まだ名前を変えた
+     instance（新しい版の表を持つ）に繋がっていて、旧い版の image は「DB の版が新しい」として終了 code 0 になりません（B35）。10 分ほど置いて、
+     もう一度実行します。`server` が空（繋がらなかった）の時も、同じに 10 分ほど置いて実行し直します。**どちらかが** 6.2 の値と違えば、
+     作った instance に繋がっています（B60）。
+   - 作った instance に繋がった時: 終了 code が 0。証拠の `product.version` が旧い版、`schema.latestVersion` が 6.2 の `<今の DB の版>`、
+     `server.timeZone` が `Asia/Tokyo`。
    - 新しい `server.serverUuid` を、3.2 の表の `<業務の DB の server_uuid>` に書き直します（13.3 と、後の保全の記録の DB の命令で使います）。
-   - それ以外の失敗は、DB の手順書の 4 章に従います。**DB の手順書が「snapshot から戻す」と案内しても、もう一度戻さずに**、app を止めたまま
-     製品の提供元へ問い合わせます。
+   - 作った instance に繋がって失敗した時と、30 分ほど実行し直しても `server` が変わらない・空のままの時は、DB の手順書の 4 章に従います。
+     **DB の手順書が「snapshot から戻す」と案内しても、もう一度戻さずに**、app を止めたまま製品の提供元へ問い合わせます。
 2. file を照合します。30-app を、`EnableOperationsTask` だけを `true` にして更新し（app は変わらないので、そのまま更新できます）、出力の
    `<MigratorOpsTaskDefinitionArn>` と `<OpsNetworkConfiguration>` の点検の task で実行します（DB の手順書の 9.3。読むだけです）。
 
@@ -676,11 +766,13 @@ aws rds add-source-identifier-to-subscription --subscription-name <その行の�
 
 1. 30-app を、README の 7.1 の 3 段で更新します。2 段目で、`SchedulerEnabled` と `ClientCidr`・`ClientCidr2`・`ClientCidr3` を 3.2 の表に控えた
    元の値に戻し、`EnableOperationsTask` を `false` に戻します。その後で、10-data の `EnableOperationsTask` を `false` に戻します（逆の順では、
-   30-app が 10-data の出力を読んだままなので、10-data の更新が失敗します）。3 段目が終わった時刻を、15 章の表に書きます。
+   30-app が 10-data の出力を読んだままなので、10-data の更新が失敗します）。11.7・11.10 を行っていない時（6 章や 7.1・7.2 で取りやめた時）は、
+   `EnableOperationsTask` を変えていないので、この 2 つは飛ばします。3 段目が終わった時刻を、15 章の表に書きます。
 2. 5 章の 2 で「外部システムからの参照・受信」を閉じた時は、外部システムの担当者に知らせてから、画面「機能の開放」で開き直し、README の 7.6 の
    とおり起動し直します。
 3. 利用者に、前の版のまま使えるようになったことを知らせます。
-4. 7.3・7.4 の証拠の行と、8 章の後の app の log を、製品の提供元へ送ります。直した版を受け取ったら、この手順書で、もう一度版を上げます。
+4. 7.3・7.4 の証拠の行と、8 章の後の app の log を、製品の提供元へ送ります（7.3 の前に取りやめた時は、取りやめた理由と、その時の証拠の行や
+   画面の error を送ります）。直した版を受け取ったら、この手順書で、もう一度版を上げます。
 
 ## 12. 片付け
 
@@ -693,7 +785,7 @@ aws rds add-source-identifier-to-subscription --subscription-name <その行の�
      ```
 
    - 6.4 の file の backup は、保持期間（35 日）を過ぎると AWS Backup が消します。
-   - 旧い一式・CloudShell の `~/upgrade-<印>` は、新しい版を業務の責任者が受け入れるまで残します。20-registry の旧い版の image は、消さなくて
+   - 旧い一式・CloudShell の `~/upgrade-<印>` と `~/delivery-<新しい版>` は、新しい版を業務の責任者が受け入れるまで残します。20-registry の旧い版の image は、消さなくて
      かまいません（容量の分だけ費用が掛かります）。消す時も、一つ前の版の image は残します。
 2. 前の版へ戻した時（11 章を終えた時）:
    - 名前を変えた instance（`<10-data の名前>-db-ng-<印>`。13.2 を行った時は `<15-hold-journal の名前>-db-ng-<印>` も）は、製品の提供元が原因を
@@ -724,7 +816,8 @@ aws rds add-source-identifier-to-subscription --subscription-name <その行の�
 | 実行していない（7.3 までに失敗した） | 戻さない（変わっていない） |
 | 終了 code 0 で、`schema.appliedVersioned` と `schema.appliedRepeatable` が両方 `0` | 戻さない（表は変わっていない） |
 | 終了 code 0 で、どちらかが 1 以上 | 下の確かめの後に戻す（13.2）。旧い版の app は、新しい版の表の保全の記録の DB を使えず、保全の対象かを確かめられない削除を拒み続けるため |
-| 失敗した | DB の手順書の 7.1 の 4 の条件（`schema.journalBefore` と `schema.journalAfter` が同じで、`journalAfter` が空でない）を満たす時だけ、下の確かめの後に戻す（13.2）。満たさない時は戻さず、製品の提供元へ |
+| 失敗して、証拠の `recovery.changedByThisRun` が `false` | 戻さない（表を変える前に止まったので、変わっていない） |
+| 失敗して、`recovery.changedByThisRun` が `true` か空 | DB の手順書の 7.1 の 4 の条件（`schema.journalBefore` と `schema.journalAfter` が同じで、`journalAfter` が空でない）を満たす時だけ、下の確かめの後に戻す（13.2）。満たさない時は戻さず、製品の提供元へ |
 
 戻す前に、6.3 の snapshot の後に保全の記録が増えていないことを確かめます。Logs Insights（9 章の 5 と同じ形）で、時刻の範囲を 5 章で app を
 止めた時刻から今までにして、次を実行します。
@@ -765,10 +858,12 @@ fields @timestamp, @message
      --no-auto-minor-version-upgrade
    ```
 
-   作り終わるまで待ちます。
+   作り終わるまで待ちます（`available` 以外が出た時は、ここで止めます。1 章）。
 
    ```bash
-   until [ "$(aws rds describe-db-instances --db-instance-identifier <15-hold-journal の名前>-db-r<印> --query 'DBInstances[0].DBInstanceStatus' --output text)" = available ]; do sleep 60; done
+   until s=$(aws rds describe-db-instances --db-instance-identifier <15-hold-journal の名前>-db-r<印> --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)
+     case "$s" in available|failed|storage-full|restore-error|incompatible-*|inaccessible-*|insufficient-*) true ;; *) false ;; esac
+   do sleep 60; done; echo "$s"
    ```
 
 3. 設定をそろえます。11.5 の 1 と同じ確かめ方で、時間帯と鍵は、保全の記録の DB の物です（`pg`・`subnet`・`sg` は 3.2 の表の保全の記録の DB の
@@ -781,8 +876,11 @@ fields @timestamp, @message
      --no-enable-performance-insights --apply-immediately
    ```
 
+   11.5 の 1 の確かめ方の `apply` が `pending-reboot` の時だけ、11.5 の 3 と同じに再起動し（instance の名前は
+   `<15-hold-journal の名前>-db-r<印>`）、`in-sync` になるのを待ちます。
+
    DB の管理者の secret が空の時だけ、次を実行します（値があり、その `KmsKeyId` が `<JournalKeyArn>` と同じなら何もしません。**別の鍵なら、
-   ここで止めます**）。`available` に戻るのを待ちます。
+   ここで止めます**）。`available` に戻るのを待ちます（2 の待ちの命令。`available` 以外が出た時は、ここで止めます）。
 
    ```bash
    aws rds modify-db-instance --db-instance-identifier <15-hold-journal の名前>-db-r<印> \
@@ -793,12 +891,22 @@ fields @timestamp, @message
 
    ```bash
    aws rds modify-db-instance --db-instance-identifier <15-hold-journal の名前>-db --new-db-instance-identifier <15-hold-journal の名前>-db-ng-<印> --apply-immediately
-   until [ "$(aws rds describe-db-instances --db-instance-identifier <15-hold-journal の名前>-db-ng-<印> --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)" = available ]; do sleep 30; done
-   aws rds modify-db-instance --db-instance-identifier <15-hold-journal の名前>-db-r<印> --new-db-instance-identifier <15-hold-journal の名前>-db --apply-immediately
-   until [ "$(aws rds describe-db-instances --db-instance-identifier <15-hold-journal の名前>-db --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)" = available ]; do sleep 30; done
+   until s=$(aws rds describe-db-instances --db-instance-identifier <15-hold-journal の名前>-db-ng-<印> --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)
+     case "$s" in available|failed|storage-full|restore-error|incompatible-*|inaccessible-*|insufficient-*) true ;; *) false ;; esac
+   do sleep 30; done; echo "$s"
    ```
 
-5. 15-hold-journal を、今の template のまま、`DbRestoreMark` を `<印>` にして、変更セットを見てから更新します。`Db` が「変更」で「置換」が False で、
+   1 つ目の最後に `available` が出てから、2 つ目を行います。
+
+   ```bash
+   aws rds modify-db-instance --db-instance-identifier <15-hold-journal の名前>-db-r<印> --new-db-instance-identifier <15-hold-journal の名前>-db --apply-immediately
+   until s=$(aws rds describe-db-instances --db-instance-identifier <15-hold-journal の名前>-db --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)
+     case "$s" in available|failed|storage-full|restore-error|incompatible-*|inaccessible-*|insufficient-*) true ;; *) false ;; esac
+   do sleep 30; done; echo "$s"
+   ```
+
+5. 15-hold-journal を、今の template のまま、`DbRestoreMark` を `<印>` にして、変更セットを見てから更新します。**DB の版を上げる版（2 章）を
+   戻す時だけ**、「既存テンプレートを置き換える」で、6.1 で保存した `<15-hold-journal の名前>.yaml` にします（11.7 の 2 と同じ。B57）。`Db` が「変更」で「置換」が False で、
    他に何も出ないことを確かめます（他の物が出たら中止します）。更新の後、出力の `DbMasterSecretArn` が作った instance の secret と同じことと
    （B55）、drift の検出で差が無いことを確かめます（差が出た時は、戻す手順書の 5.6 の 5 の表のとおり、保全の記録の DB の値で合わせます）。
 
@@ -841,7 +949,7 @@ fields @timestamp, @message
 
 | 送信 | 版上げの間 | 前の版へ戻した時 |
 |---|---|---|
-| 通知の外への転送（社内の chat。管理者の画面で転送先を設定している時） | 定期の処理が止まっているので送らない。10 章の 2（戻した時は 11.12 の 1）の後に、溜まった通知が送られる | 6 章の後に作られた通知は、戻した DB に無い |
+| 通知の外への転送（社内の chat。管理者の画面で転送先を設定している時） | 溜まった通知は、定期の処理が止まっているので送らない。10 章の 2（戻した時は 11.12 の 1）の後に送られる。ただし、画面の操作で作られた通知は、その操作の直後に送られる（9 章で登録などの操作をした時だけ） | 6 章の後に作られた通知は、戻した DB に無い。9 章の操作で送られた通知は、社内の chat の読み手に、無い物として扱うよう知らせる |
 | mail（請求書の送付・提案の mail など） | 自動では出ない（利用者が送る操作をした時だけ）。9 章では送らない | 9 章で送ってしまった物は、戻した DB では未送付。同じ物をもう一度送らない |
 | 定期の管理の報告（使う時） | 止まる。10 章の 2 の後の、次の予定の時刻に作られる | 同じ（11.12 の 1 の後） |
 | 外部システムへの送信（使う時） | 定期の処理が止まっているので送らない（閉じない。5 章の 2） | 送っていないので、外部システムへの知らせは要らない |
@@ -875,6 +983,12 @@ fields @timestamp, @message
 - それでも前の版へ戻すと業務の責任者が決めた時は、戻す手順書に従います。戻す時点は、5 章で app を止めた時刻から、7.3 で DB の更新を始めた時刻
   までの間です（その間、DB は変わっていません）。戻す手順書と違う所は、次のとおりです。
   - 戻す手順書の 6 章の前に、11.4 で 30-app を旧い版に戻し、戻す手順書の 6.2 の `verify` は旧い版の移行用の image で行います。
+  - その時の 11.4 の 2・3 の「6.1 で保存した値」は、次のとおりに読み替えます。`SchedulerEnabled`・`FeatureEnablementAllowed`・`ClientCidr`・
+    `ClientCidr2`・`ClientCidr3` は、戻す手順書の 4 章の 3 で変えた今の値のままにします（`FeatureEnablementAllowed` を `false` のままにしないと、
+    戻した DB で開いていた機能が、閉じられないまま起動します）。10 章の後に変えた parameter（変えた記録がある物）も、今の値のままにします。
+    11.4 の 3 の `diff` には、これらの行だけが出ます。
+  - 戻す手順書の 10 章・11 章で、戻す手順書の 3.2 の表に控えた値へ戻す時も、旧い template に無い parameter（新しい版で増えた物）は、30-app に
+    無いので戻しません。
   - 戻す手順書の 6.6 の 1 は、`--compare-host` を外して実行します（古い instance は新しい版の表を持ち、比べられません）。戻す手順書の 6.6 の 2 の
     一覧は作れないので、戻す手順書の 9 章の 3 の操作の一覧と、社内の記録から作ります。
   - 7.4 で保全の記録の DB の表を変えた版では、保全の記録の DB を戻せず（利用者の操作で記録が増えているため。13.1）、旧い版の app は、保全の対象か
