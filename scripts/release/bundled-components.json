@@ -1,5 +1,5 @@
 {
-  "_comment": "製品の JAR に同梱する、Maven の library でない第三者の物の一覧（手で保つ。ENT-AWS-P8）。watched の下の file と files は、過不足も中身（SHA-256）も一致していなければならない（release と CI の試しの一式では generate_sbom.py が、fast の試験では ReleaseBundledComponentsTest が、repo の src/main/resources の下の file と照らして確かめる）。入れ替えた時は、版・license・著作権の表示を file の中で確かめてから直す。licenseText は license の全文の file（同じ版の公式の文を LF にした物。src/main/resources の下からの path で、licenses/ の直下に置く。JAR にも入り、generate_sbom.py は JAR の中の物を読む）。無ければ null で、THIRD-PARTY-NOTICES の「全文を含めていない物」に出る。licenses/ の下の file は、この表の licenseText と maven-licenses.json の texts のどれかが指さなければならない。選べる複数の license は license に全て書き、人が選んだ 1 つは license-allowances.json の elections に書く。",
+  "_comment": "製品の JAR に同梱する、Maven の library でない第三者の物の一覧（手で保つ。ENT-AWS-P8）。watched の下の file と files は、過不足も中身（SHA-256）も一致していなければならない（release と CI の試しの一式では generate_sbom.py が、fast の試験では ReleaseBundledComponentsTest が、repo の src/main/resources の下の file と照らして確かめる）。入れ替えた時は、版・license・著作権の表示を file の中で確かめてから直す。licenseText は license の全文の file（同じ版の公式の文を LF にした物。src/main/resources の下からの path で、licenses/ の直下に置く。JAR にも入り、generate_sbom.py は JAR の中の物を読む）。無ければ null で、THIRD-PARTY-NOTICES の「全文を含めていない物」に出る。licenses/ の下の file は、この表の licenseText と maven-licenses.json の texts のどれかが指さなければならない。選べる複数の license は license に全て書き、人が選んだ 1 つは license-allowances.json の elections に書く。origin は、取ってきた data の出所・利用の条件・取得日・入力の SHA-256・作り方の記録（SBOM には出さない。SBOM には licenseSource と note を出す）。",
   "watched": [
     "static/lib/",
     "static/data/",
@@ -221,17 +221,30 @@
     },
     {
       "name": "station_names",
-      "version": "NOASSERTION",
+      "version": "2026-12-08",
       "license": [
-        "NOASSERTION"
+        "LicenseRef-ekidata-agreement"
       ],
-      "licenseSource": "出所の記録が repo に無い",
+      "licenseSource": "出典: 駅データ.jp（https://ekidata.jp/ 、株式会社バリューアンドビジョン）。利用規約（https://ekidata.jp/agreement.php 、2025-06-04 改定）の第4条で商用・非商用を問わず連絡なしに利用でき（出典の明記は要らない）、第5条で加工して利用でき、第6条で第三者へ提供できる",
       "copyright": null,
       "type": "data",
-      "note": "駅名の一覧。出所と利用の条件を確かめる",
+      "note": "最寄り駅の候補（駅名と「都道府県 路線」）。駅データ.jp の無料の data（2026-12-08 に取得した駅データと路線データの CSV）から、駅も路線も運用中（e_status が 0）の物だけを使い、駅名はそのまま、pref は都道府県名（pref_cd）と路線名（line_name_h）を空白で繋いで作った。file に版が無いので、版は取得日",
+      "origin": {
+        "provider": "駅データ.jp（株式会社バリューアンドビジョン）",
+        "url": "https://ekidata.jp/",
+        "terms": "https://ekidata.jp/agreement.php",
+        "termsRevised": "2025-06-04",
+        "fetchedOn": "2026-12-08",
+        "inputs": {
+          "駅データ.csv": "0e679ce1a254d78134b0e903ddb0a7449cf688ae7c2637baea8940b34e2af030",
+          "路線データ.csv": "4671cae35b839b2efd5cb42788816a130a3b0e9859514f7cc41b67827a067850"
+        },
+        "build": "python3 -I scripts/data/build_station_names.py --stations 駅データ.csv --lines 路線データ.csv --out src/main/resources/static/data/station_names.json",
+        "rules": "駅も路線も e_status が 0（運用中）の物だけ。name は station_name のまま。pref は pref_cd（JIS X 0401）の都道府県名 + 半角の空白 + 路線の line_name_h。(name, pref) の重なりを除き、name・pref の順に並べる"
+      },
       "licenseText": null,
       "files": {
-        "static/data/station_names.json": "0a099a53e70e80e6ec1ed4ae78584014e177c074247cd91f3bb1d77a50387971"
+        "static/data/station_names.json": "13838fada78701b96065d6e5bfdd4b4a0a66da4a2bd62cd39b7fcda72cd99414"
       }
     }
   ]

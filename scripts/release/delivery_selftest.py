@@ -215,7 +215,10 @@ def sbom_cases(world):
         text = stream.read()
     lacking_section = text.split("3. license の全文をこの一式に含めていない物")[1]
     report("license の一覧に全文・不足・NOTICE がある", "Permission is hereby granted, free of charge" in text and "Sample notice" in text
-           and "- station_names NOASSERTION : NOASSERTION" in lacking_section, text[-2000:])
+           and "- station_names 2026-12-08 : LicenseRef-ekidata-agreement" in lacking_section, text[-2000:])
+    # 駅名の data は駅データ.jp の物。規約は出典の明記を求めないが、一覧の出所に任意の表示として書く
+    report("駅名の data の出所（駅データ.jp）を一覧に書く",
+           "- station_names 2026-12-08 : LicenseRef-ekidata-agreement（出典: 駅データ.jp（https://ekidata.jp/ 、" in text, text[:3000])
     # 同梱の物の licenseText は、JAR の licenses/ の下の公式の文を写し、その path を出所に書く（全文を含めていない物には出ない）
     report("同梱の物の license の全文（JAR の licenses/ の下の公式の文）を写す",
            "IPAexGothic 004.01（licenses/IPA_Font_License_Agreement_v1.0.txt）" in text and "IPA Font License Agreement v1.0" in text
@@ -224,9 +227,11 @@ def sbom_cases(world):
     report("JAR に含めた別の物の license の file（<名前>-LICENSE）も全文として写す",
            "org.example.parented:parented-library 5.0（META-INF/vendored-LICENSE）" in text and "Vendored Thing License" in text, text[-3000:])
     gaps = json.load(open(os.path.join(world.sbom, "license-gaps.json"), encoding="utf-8"))
-    report("不足の一覧", {"silent-library", "inner-library", "sample-unlisted", "amazon-rds-ca-global-bundle", "station_names"}
+    report("不足の一覧", {"silent-library", "inner-library", "sample-unlisted", "amazon-rds-ca-global-bundle"}
            <= {item["name"].split(":")[-1] for item in gaps["unknownLicense"]}
-           and "station_names" in [item["name"] for item in gaps["missingText"]]
+           and "station_names" not in [item["name"] for item in gaps["unknownLicense"]]
+           and {"name": "station_names", "lacking": ["LicenseRef-ekidata-agreement"]}
+           in [{"name": item["name"], "lacking": item["lacking"]} for item in gaps["missingText"]]
            and not {"org.example.text:text-library", "IPAexGothic", "bootstrap", "jquery", "frappe-gantt", "date-fns"}
            & {item["name"] for item in gaps["missingText"] + gaps["unknownLicense"]}, gaps)
     lacking = {item["name"]: item["lacking"] for item in gaps["missingText"]}
