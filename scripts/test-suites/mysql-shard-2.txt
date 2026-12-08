@@ -46,3 +46,4 @@ MigratorMySqlTest
 PrivacyAdministratorOpenRaceMySqlTest
 PasswordChangeLoginRaceMySqlTest
 EnterpriseSettingsConcurrencyMySqlTest
+RestoreCommandsMySqlTest

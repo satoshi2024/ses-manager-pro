@@ -120,6 +120,29 @@ record JdbcTarget(String url, String host, String schema, String trustStorePassw
         return new JdbcTarget(url, expected.group(1), expectSchema, parameters.get(TRUST_STORE_PASSWORD));
     }
 
+    /**
+     * 同じ schema・同じ接続の設定（TLS の検証を含む）のまま、host だけを替えた接続先（DB を戻した後に、名前を変えて残した古い instance と比べる時）。
+     *
+     * @param option     引数の名前（message に出す）
+     * @param hostOption {@code host} か {@code host:port}（port を省くと 3306）
+     */
+    JdbcTarget withHost(String option, String hostOption) throws MigratorException {
+        Matcher other = HOST.matcher(hostOption);
+        if (!other.matches()) {
+            throw usage("--" + option + " は DB の host 名（3306 でなければ host:port）だけを書きます（利用者・空白を含めない）");
+        }
+        if (other.group(1).equalsIgnoreCase(host) && port(other.group(2)) == port()) {
+            throw usage("--" + option + " が --" + EXPECT_HOST + " と同じです。比べる、もう1つの DB の host 名を書きます");
+        }
+        Matcher matcher = URL.matcher(url);
+        if (!matcher.matches()) {
+            throw new IllegalStateException("確かめた接続先の形が変わりました");
+        }
+        int end = matcher.group(2) == null ? matcher.end(1) : matcher.end(2);
+        String replaced = "jdbc:mysql://" + other.group(1) + (other.group(2) == null ? "" : ":" + other.group(2)) + url.substring(end);
+        return new JdbcTarget(replaced, other.group(1), schema, trustStorePassword);
+    }
+
     /** 接続する port。 */
     int port() {
         Matcher matcher = URL.matcher(url);
