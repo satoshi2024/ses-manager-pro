@@ -508,7 +508,7 @@ def verify_stage(arguments):
     sbom = os.path.join(work, "sbom")
     options = ["--jar", jar, "--version", arguments.version, "--commit", arguments.commit, "--timestamp", arguments.timestamp,
                "--out", sbom] + [item for name in IMAGES for item in ("--image", "%s=%s" % (name, os.path.join(images, name)))]
-    for option in ("groups", "bundled", "allowances", "maven-licenses"):
+    for option in ("groups", "bundled", "allowances", "maven-licenses", "image-licenses"):
         value = getattr(arguments, option.replace("-", "_"), None)
         if value:
             options += ["--" + option, value]
@@ -618,7 +618,7 @@ def main(argv):
     again.add_argument("--source-offer-provider")
     again.add_argument("--source-offer-address")
     # 試験だけが使う（generate_sbom.py の表の場所）
-    for option in ("--groups", "--bundled", "--allowances", "--maven-licenses"):
+    for option in ("--groups", "--bundled", "--allowances", "--maven-licenses", "--image-licenses"):
         again.add_argument(option)
     again.set_defaults(run=verify_stage)
     zipped = commands.add_parser("pack", allow_abbrev=False)

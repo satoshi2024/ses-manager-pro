@@ -112,8 +112,12 @@ def make_jar(arguments):
     ]
     # 同梱の物の license の全文（licenseText。licenses/ の下）も本物を入れる。maven-licenses.json の texts だけが指す物（本物の library の
     # 全文）は、偽物の library には当たらないので入れない。licenseText は path 1 つか path の配列
-    texts = sorted({path for item in table["components"] for part in [item] + item.get("bundled", []) if part.get("licenseText")
-                    for path in ([part["licenseText"]] if isinstance(part["licenseText"], str) else part["licenseText"])})
+    texts = {path for item in table["components"] for part in [item] + item.get("bundled", []) if part.get("licenseText")
+             for path in ([part["licenseText"]] if isinstance(part["licenseText"], str) else part["licenseText"])}
+    # image の application（ClamAV）の license の全文（image-licenses.json の texts）も本物を入れる
+    with open(os.path.join(HERE, "image-licenses.json"), encoding="utf-8") as stream:
+        texts |= {row["licenseText"] for row in json.load(stream)["clamav"]["texts"]}
+    texts = sorted(texts)
     for item in table["components"]:
         for path in item["files"]:
             with open(os.path.join(ROOT, "src", "main", "resources", *path.split("/")), "rb") as stream:
@@ -176,12 +180,20 @@ ALPINE = [
     ("lib/apk/db/installed", b"C:Q1x=\nP:musl\nV:1.2.5-r9\nA:x86_64\nL:MIT\no:musl\nc:" + b"1" * 40 + b"\n\n"
                              b"C:Q1y=\nP:busybox\nV:1.37.0-r13\nA:x86_64\nL:GPL-2.0-only\no:busybox\nc:" + b"2" * 40 + b"\n\n"),
 ]
-# ClamAV の image の base（版は tag から読む。自己試験は、版の無い物に替えて入手先の無い場合を確かめる）
-CLAMAV_BASE = "docker.io/clamav/clamav:1.4.7@sha256:" + "0" * 64
+# ClamAV の image の base（署名を含まない _base の tag。版は tag から読む。自己試験は、版の無い物に替えて入手先の無い場合を確かめる）
+CLAMAV_BASE = "docker.io/clamav/clamav:1.4.7_base@sha256:" + "0" * 64
+# ClamAV の image の ClamAV の file（公式の image と同じく UnRAR の library を持つ。署名の dir は空。自己試験は、UnRAR の無い物と署名の
+# file のある物に替えて確かめる）
+CLAMAV_FILES = [
+    ("usr/lib/libclamav.so.12", b"fixture libclamav\n"),
+    ("usr/lib/libclamunrar.so.12", b"fixture libclamunrar\n"),
+    ("usr/lib/libclamunrar_iface.so.12", b"fixture libclamunrar_iface\n"),
+    ("var/lib/clamav", None),
+]
 
 
 def make_layout(arguments):
-    layers = [layer(ALPINE if arguments.name == "clamav" else DEBIAN)]
+    layers = [layer(ALPINE + CLAMAV_FILES if arguments.name == "clamav" else DEBIAN)]
     if arguments.name != "clamav":
         with open(arguments.jar, "rb") as stream:
             files = [("tmp/.wh.removed-later", b""), ("app", None), ("app/app.jar", stream.read())]

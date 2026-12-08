@@ -12,7 +12,8 @@ JRE・RDS の認証局の証明書の束 等）、THIRD-PARTY-NOTICES.txt、lice
 書かずに失敗する（--trial は置き換えの文にする）。
 
 Python の標準 library だけを使う。network・docker・package の道具は使わない。読むのは、納品する JAR と OCI layout の byte 列と、repo の中の
-4 つの表（bundled-components.json・maven-groups.txt・maven-licenses.json・license-allowances.json）と、image に入れる RDS の証明書の束（infra/rds-ca）だけである。image の OS の package は、layout の層の中の package の一覧
+5 つの表（bundled-components.json・maven-groups.txt・maven-licenses.json・license-allowances.json・image-licenses.json）と、image に入れる RDS の
+証明書の束（infra/rds-ca）だけである。image の OS の package は、layout の層の中の package の一覧
 （dpkg の status か apk の installed）を読む。dpkg-query の出力と同じ物で、納品する image そのものから取れる。dpkg の package の license は、
 image の中のその package の /usr/share/doc/<package>/copyright に委ねる。license-allowances.json の delegations に利用者の決定がある時だけ、
 license を LicenseRef-debian-copyright の 1 つにし、copyright が無い（空を含む）物と、決定の無い時は NOASSERTION と書く。copyright の中の
@@ -48,6 +49,11 @@ source code の完全な写しを機械で読める形で、媒体と送付の�
 2026-12-08。--source-offer-provider と --source-offer-address で渡し、repo には書かない。正式の版は 2 つとも要り、試しは無い物を置き換えの
 文にする）。入手先が無い物は license-gaps.json の missingSource に出し、正式の版を止める（許可の表では許せない）。library と同梱の物の入手先の
 無い物は、JAR と表だけで決まるので、試しでも止める。表の使われない行と形の誤りも、試しでも失敗する。
+ClamAV（公式の image は source から作って置くため、OS の package の一覧に出ない）の license は image-licenses.json の行（base の tag と同じ版の
+上流の tag の COPYING.txt と COPYING/ の下の文。全文は JAR の licenses/ の下）の全てで、選ぶ物ではない（AND の expression）。UnRAR の license
+（onlyWith が libclamunrar の行）は、image に libclamunrar の library がある時だけ入れ、有無を一覧と SBOM に書く。base の版が表の版と違えば
+失敗する（版の分からない base は、NOASSERTION と入手先の無い物にする）。ウイルスの定義（署名）は配布物に含めない: ClamAV の image に署名の
+file（CVD・CLD・CUD・cdiff と、clamav の dir の下の定義の file）があれば、試しでも正式でも失敗する。
 納品物（SBOM と一覧）には、人の決定を「提供元が確認（日付）」とだけ書き、確かめた人の名前と repo の表の名前を出さない。
 """
 import argparse
@@ -104,6 +110,20 @@ JRE_SOURCE = {"Eclipse Adoptium": ("https://github.com/adoptium/temurin%(feature
                                    "https://github.com/adoptium/jdk%(feature)su/tree/jdk-%(plain)s_adopt")}
 # ClamAV の source の入手先（上流の tag。base の image の版で作る）
 CLAMAV_SOURCE = "https://github.com/Cisco-Talos/clamav/tree/clamav-%s"
+# ClamAV の license の全文を取った所（上流の tag の COPYING.txt と COPYING/ の下の file。image-licenses.json の source はこの形で、版と tag の
+# 中の path で作る）
+CLAMAV_TEXT_SOURCE = "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-%s/%s"
+# image-licenses.json の license に書ける物: SPDX の id（下の SPDX の表の物と、SPDX の一覧にあり COPYING/ の文と同じ形の NCSA・curl）か、
+# SPDX の id にできない物と版を文から決められない物の LicenseRef-<名前>
+IMAGE_LICENSE_IDS = {"NCSA", "curl"}
+LICENSE_REF = re.compile(r"\ALicenseRef-[A-Za-z0-9.-]+\Z")
+# UnRAR の library（ClamAV の RAR 形式の展開。license に使い方の制限がある）。image にある時だけ、その license を一覧と SBOM に入れる
+UNRAR_LIBRARY = re.compile(r"(?:\A|/)libclamunrar(?:_iface)?\.so(?:\.[0-9]+)*\Z")
+# ClamAV のウイルスの定義（署名）の file。配布物に含めない（ClamAV の image にあれば、試しでも正式でも失敗する）。CVD・CLD・CUD と差分の
+# cdiff はどこにあっても、他の定義の形（ClamAV の文書の Signatures の拡張子の一覧）は clamav の dir の下にある時に数える
+SIGNATURE_CONTAINERS = (".cvd", ".cld", ".cud", ".cdiff")
+SIGNATURE_FILES = (".cfg", ".cat", ".crb", ".ftm", ".ndb", ".ndu", ".ldb", ".ldu", ".idb", ".cdb", ".cbc", ".pdb", ".gdb", ".wdb", ".hdb",
+                   ".hsb", ".hdu", ".hsu", ".mdb", ".msb", ".mdu", ".msu", ".yar", ".yara", ".fp", ".sfp", ".ign", ".ign2", ".pwdb", ".info")
 # Maven Central の sources の JAR の URL（sources の行の URL がこの置き場所なら、coordinate の物と一字一句同じでなければならない）
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2/"
 # 納品物（SBOM と一覧）に書く、人の決定の印（確かめた人の名前と repo の表の名前は出さない）
@@ -418,6 +438,7 @@ class Collected:
         self.missing_sources = []  # source の入手先が要るのに無い物（分類・名前・版・license）
         self.managers = set()   # image の中にあった package の仕組み（dpkg・apk）と JRE・ClamAV（一覧の注と 4 節の前書きを、ある物だけに書く）
         self.systems = {}       # package の仕組み -> 実行環境の OS の名前の集合（一覧に書く）
+        self.clamav = None      # ClamAV の license を表から書いたか（licensed）と UnRAR の library の path の list（unrar）。無ければ None
 
     def row(self, kind, name, version, licenses, source):
         self.rows.append((kind, name, version, tuple(licenses), source))
@@ -962,11 +983,73 @@ def jre_sources(java):
     return [pattern % values for pattern in patterns]
 
 
-def image_sbom(name, layout, version, commit, timestamp, jar_digest, collected, bundle, delegations=None):
+def signature_files(paths):
+    """image の中の ClamAV のウイルスの定義（署名）の file（/ で始まる path）。CVD・CLD・CUD・cdiff はどこにあっても、他の定義の形は
+    clamav の dir の下にある時に数える。"""
+    found = []
+    for path in sorted(paths):
+        lowered = path.lower()
+        if lowered.endswith(SIGNATURE_CONTAINERS) or ("clamav" in lowered.split("/")[:-1] and lowered.endswith(SIGNATURE_FILES)):
+            found.append("/" + path)
+    return found
+
+
+def clamav_component(layout, paths, collected, table):
+    """ClamAV 本体（公式の image は source から作って置くため、OS の package の一覧には出ない）。版は base の tag から取る。license は
+    image-licenses.json の行（同じ版の上流の tag の COPYING.txt と COPYING/ の下の文）の全てで、選ぶ物ではない（AND の expression）。UnRAR の
+    license は image に libclamunrar がある時だけ入れ、有無を一覧の出所と SBOM の property に書く。表の版が base の版と違えば失敗する。版の
+    分からない base は NOASSERTION と書き、入手先の無い物にする（正式の版を止める）。"""
+    base = layout.labels.get("org.opencontainers.image.base.name", "")
+    match = re.search(r"clamav:([0-9][0-9.]*)", base)
+    clamav_version = match.group(1) if match else NOASSERTION
+    unrar = sorted("/" + path for path in paths if UNRAR_LIBRARY.search(path))
+    unrar_note = "image にある（%s）" % "、".join(unrar) if unrar else "image に無い（UnRAR の license は含めない）"
+    kind = "image の application（clamav）"
+    owner = ("clamav", clamav_version)
+    collected.managers.add("clamav")
+    texts = []
+    if clamav_version == NOASSERTION:
+        licenses, source = [NOASSERTION], "base の image（%s）" % (base or NOASSERTION)
+    else:
+        if table is None or table["version"] != clamav_version:
+            raise SbomError("ClamAV の版（base の image の %s）が、license の表（image-licenses.json）の版（%s）と違う（版を上げた時は、その版の"
+                            "上流の tag の COPYING.txt と COPYING/ の文を取り直して表を直す）" % (clamav_version, table["version"] if table else "無し"))
+        # 本体の license（COPYING.txt）を先に、他は表の順に並べる。UnRAR の行は library がある時だけ
+        texts = sorted((row for row in table["texts"] if not row.get("onlyWith") or unrar), key=lambda row: row["file"] != "COPYING.txt")
+        licenses = []
+        for row in texts:
+            if row["license"] not in licenses:
+                licenses.append(row["license"])
+        source = ("base の image（%s）。license は ClamAV %s の公式の source の COPYING.txt と COPYING/ の文（2 節）。UnRAR の部品"
+                  "（libclamunrar）は %s" % (base, clamav_version, unrar_note))
+    collected.clamav = {"licensed": clamav_version != NOASSERTION, "unrar": unrar}
+    collected.row(kind, "clamav", clamav_version, licenses, source)
+    # 全文は一覧の 2 節に写す。library・同梱の物の固定の文（FIXED_TEXT）の有無には数えない（image の有無で library の不足が変わらない）
+    for row in texts:
+        collected.text(owner, "%s（%s）" % (row["file"], row["source"]), row["body"], fixed=False)
+    # ClamAV 本体は license の判断に依らず source の入手先を書く（D7）
+    urls = collected.source(kind, owner, licenses, [CLAMAV_SOURCE % clamav_version] if clamav_version != NOASSERTION else None)
+    component = {"type": "application", "bom-ref": "clamav", "name": "clamav", "version": clamav_version,
+                 "licenses": [{"expression": " AND ".join(licenses)}] if len(licenses) > 1 else license_entries(licenses)}
+    if urls:
+        component["externalReferences"] = source_references(urls)
+    component["properties"] = property_list(
+        license_source="ClamAV %s の公式の source の COPYING.txt と COPYING/" % clamav_version if texts else None,
+        unrar=unrar_note, signatures="含めていない（ClamAV が起動の時に、配布元か社内の mirror・proxy から取る）")
+    return component
+
+
+def image_sbom(name, layout, version, commit, timestamp, jar_digest, collected, bundle, delegations=None, image_licenses=None):
     layout.verify_layers()
-    contents, hashes, _, links = layout.read_files(
+    contents, hashes, paths, links = layout.read_files(
         wanted_in_image, lambda path: (path.startswith("app/") and path.endswith(".jar")) or path == TRUSTSTORE)
     placeholder = layout.labels.get("ses.placeholder") == "true"
+    if name == "clamav":
+        # ウイルスの定義（署名）は配布物に含めない。試しでも正式でも、本物でない印の image でも止める
+        found = signature_files(paths)
+        if found:
+            raise SbomError("ClamAV の image にウイルスの定義（署名）の file がある（署名は配布物に含めず、起動の時に取る。base は署名を含まない"
+                            " _base の tag にする）: %s" % ("、".join(found[:10]) + ("、…" if len(found) > 10 else "")))
     release = key_values(contents.get("etc/os-release") or contents.get("usr/lib/os-release") or b"")
     packages = list(deb_packages(contents, links, release, (delegations or {}).get("dpkg"))) + list(apk_packages(contents, release))
     if not packages and not placeholder:
@@ -1012,22 +1095,7 @@ def image_sbom(name, layout, version, commit, timestamp, jar_digest, collected, 
         component["properties"] = property_list(license_source=source, runtime_version=java.get("JAVA_RUNTIME_VERSION"))
         components.append(component)
     if name == "clamav" and not placeholder:
-        # 公式の image は ClamAV を source から作って置くため、OS の package の一覧には出ない。版は base の tag から取る
-        base = layout.labels.get("org.opencontainers.image.base.name", "")
-        match = re.search(r"clamav:([0-9][0-9.]*)", base)
-        clamav_version = match.group(1) if match else NOASSERTION
-        kind = "image の application（clamav）"
-        collected.managers.add("clamav")
-        collected.row(kind, "clamav", clamav_version, [NOASSERTION], "base の image（%s）" % (base or NOASSERTION))
-        collected.row(kind, "clamav-signatures", NOASSERTION, [NOASSERTION], "/var/lib/clamav")
-        # ClamAV 本体は license の判断に依らず source の入手先を書く（D7）。署名の data は software でないので対象にしない
-        urls = collected.source(kind, ("clamav", clamav_version), [NOASSERTION],
-                                [CLAMAV_SOURCE % clamav_version] if clamav_version != NOASSERTION else None)
-        component = {"type": "application", "bom-ref": "clamav", "name": "clamav", "version": clamav_version, "licenses": license_entries([NOASSERTION])}
-        if urls:
-            component["externalReferences"] = source_references(urls)
-        components.append(component)
-        components.append({"type": "data", "bom-ref": "clamav-signatures", "name": "clamav-signatures", "version": NOASSERTION, "licenses": license_entries([NOASSERTION])})
+        components.append(clamav_component(layout, paths, collected, (image_licenses or {}).get("clamav")))
     jars = {path: digest for path, digest in hashes.items() if path.endswith(".jar")}
     if name in ("app", "migrator"):
         if jars != {"app/app.jar": jar_digest}:
@@ -1234,6 +1302,24 @@ def source_offer(provider, address, trial):
     return provider or OFFER_PLACEHOLDER[0], lines or [OFFER_PLACEHOLDER[1]], missing
 
 
+def clamav_notes(clamav):
+    """一覧の 1 節の終わりの、ClamAV の注（業務の言葉で書く）。license を表から書いた時は全てに従うことと UnRAR の有無を、いつも、ウイルスの
+    定義（署名）が一式に含まれず起動の時に取ることを書く。"""
+    notes = []
+    if clamav.get("licensed"):
+        notes += ["ClamAV（受け取った file の検査に使う software）は、1 節に並べた license の全てに従います（どれかを選ぶ物ではありません）。",
+                  "全文は 2 節にあります（ClamAV の公式の source の COPYING.txt と COPYING/ の文）。GPL-2.0-only の文の末尾に、OpenSSL と",
+                  "組み合わせることを許す例外の文がありますが、その例外が掛かるのは、その旨を書いた source の file だけです。"]
+        if clamav.get("unrar"):
+            notes += ["ClamAV の RAR 形式の展開の部品（UnRAR）の license には、使い方の制限があります。この部品は、RAR の",
+                      "圧縮の方式を作り直すことと、RAR（WinRAR）と互換の圧縮の software を作ることには使えません（2 節の COPYING/COPYING.unrar）。"]
+        else:
+            notes.append("ClamAV の RAR 形式の展開の部品（UnRAR）は、この版の image に含まれていないため、その license は載せていません。")
+    notes += ["ClamAV のウイルスの定義（署名）は、この一式に含まれていません（この一覧にも載せていません）。ClamAV が起動のたびに、ClamAV の",
+              "配布元（または、社内の mirror・proxy）から取ります。"]
+    return notes
+
+
 def notices(collected, version, commit, gap, delegations=None, offer=None):
     """offer は (提供元の会社名, 宛先の行の list)。無ければ置き換えの文（試しの形）。"""
     provider, address = offer or (OFFER_PLACEHOLDER[0], [OFFER_PLACEHOLDER[1]])
@@ -1282,6 +1368,8 @@ def notices(collected, version, commit, gap, delegations=None, offer=None):
         notes.append("JRE（Java の実行環境）の license の全文は、image の中の /opt/java/openjdk/legal にあります。")
     if "apk" in collected.managers:
         notes.append("実行環境の OS（%s）の package は、OS の package の一覧に書かれた license の名前だけを書きました。" % os_label(collected, "apk"))
+    if "clamav" in collected.managers:
+        notes += clamav_notes(collected.clamav or {})
     if notes:
         lines += [""] + notes
     lines += ["", "=" * 100, "2. license と著作権の表示の全文（配布された file に入っている物と、公式の配布元の文）", "=" * 100]
@@ -1300,7 +1388,7 @@ def notices(collected, version, commit, gap, delegations=None, offer=None):
         if "jre" in collected.managers:
             scope.append("JRE（Java の実行環境）")
         if "clamav" in collected.managers:
-            scope.append("ClamAV")
+            scope.append("ClamAV（ウイルスの定義（署名）は、この一式に含まれていないため、この節の対象ではありません）")
         lines += ["", "=" * 100, "4. source の入手先", "=" * 100, "",
                   "この節の物は、次の物です。対応する source code は、各物の下の所から入手できます。"]
         lines += ["- " + item for item in scope]
@@ -1454,6 +1542,56 @@ def read_license_sources(table):
     return sources
 
 
+IMAGE_TEXT_FIELDS = ("file", "license", "licenseText", "source")
+
+
+def read_image_licenses(path, tables):
+    """image-licenses.json（image の OS の package の一覧に出ない application の license。今は ClamAV だけ）。全文は JAR の licenses/ の
+    下の物を読み（使った物に数える）、全文の決まった license と TEXTS の形のある license は、その license の文と読めることを確かめる。形が
+    違えば、試しでも失敗する。{"clamav": {"version": 版, "texts": [行（body に全文）]}} を返す。"""
+    with open(path, encoding="utf-8") as stream:
+        table = json.load(stream)
+    if not isinstance(table, dict) or sorted(key for key in table if key != "_comment") != ["clamav"]:
+        raise SbomError("image-licenses.json は clamav の行だけを持つ")
+    item = table["clamav"]
+    if not isinstance(item, dict) or sorted(item) != ["texts", "version"]:
+        raise SbomError("image-licenses.json の clamav の項目が違う（version・texts）: %r" % (sorted(item) if isinstance(item, dict) else item,))
+    version, texts = item["version"], item["texts"]
+    if not isinstance(version, str) or not re.match(r"\A[0-9]+(?:\.[0-9]+)+\Z", version):
+        raise SbomError("image-licenses.json の clamav の version は版（1.4.7 の形）: %r" % (version,))
+    if not isinstance(texts, list) or not texts:
+        raise SbomError("image-licenses.json の clamav の texts は配列（1 つ以上）")
+    rows, files = [], set()
+    for row in texts:
+        if not isinstance(row, dict) or sorted(set(row) - {"onlyWith"}) != sorted(IMAGE_TEXT_FIELDS):
+            raise SbomError("image-licenses.json の texts の行の項目が違う（%s と、任意の onlyWith）: %r" % ("・".join(IMAGE_TEXT_FIELDS), row))
+        if any(not isinstance(row[field], str) or not row[field].strip() for field in IMAGE_TEXT_FIELDS):
+            raise SbomError("image-licenses.json の texts の行に空の項目がある: %r" % (row,))
+        if "onlyWith" in row and row["onlyWith"] != "libclamunrar":
+            raise SbomError("image-licenses.json の texts の onlyWith は libclamunrar だけ: %r" % (row,))
+        name = row["license"]
+        if not (name in IMAGE_LICENSE_IDS or LICENSE_REF.match(name) or (spdx_expression(name) and " WITH " not in name)):
+            raise SbomError("image-licenses.json の texts の license は SPDX の id か LicenseRef-<名前>: %r" % (row,))
+        if not re.match(r"\A(?:COPYING\.txt|COPYING/COPYING\.[A-Za-z0-9]+)\Z", row["file"]) or row["file"] in files:
+            raise SbomError("image-licenses.json の texts の file は、COPYING.txt か COPYING/ の下の file（重ならない）: %r" % (row,))
+        files.add(row["file"])
+        if row["source"] != CLAMAV_TEXT_SOURCE % (version, row["file"]):
+            raise SbomError("image-licenses.json の texts の source は、その版の上流の tag の file（%s）: %r"
+                            % (CLAMAV_TEXT_SOURCE % (version, row["file"]), row))
+        body = tables.read(row["licenseText"], "clamav " + version)
+        family = text_family(name)
+        if (family in FIXED_TEXT or any(spdx == family for _, spdx in TEXTS)) and not reads_as(body, name):
+            raise SbomError("image-licenses.json の texts の全文が、その license の文と読めない: %s（%s・%s）" % (row["file"], name, row["licenseText"]))
+        rows.append(dict(row, body=body))
+    if "COPYING.txt" not in files:
+        raise SbomError("image-licenses.json の texts に、ClamAV 本体の license（COPYING.txt）の行が無い")
+    conditional = [row["file"] for row in rows if "onlyWith" in row]
+    if conditional != ["COPYING/COPYING.unrar"]:
+        raise SbomError("image-licenses.json の texts の onlyWith（libclamunrar）は、UnRAR の license（COPYING/COPYING.unrar）の行だけに付ける: %r"
+                        % (conditional,))
+    return {"clamav": {"version": version, "texts": rows}}
+
+
 def write_json(path, value):
     with open(path, "w", encoding="utf-8", newline="\n") as stream:
         stream.write(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=False) + "\n")
@@ -1503,6 +1641,8 @@ def generate(arguments):
         if unused:
             raise SbomError("maven-licenses.json の nested に、JAR に含まれない pom の行がある（版を上げた時は根拠から直す）: " + "、".join(unused))
         components += bundled_components(jar, table, collected, tables)
+        # image の application の license の全文も JAR の licenses/ の下から読む（本物でない印の image の試しでも、表と全文を確かめる）
+        image_licenses = read_image_licenses(arguments.image_licenses, tables)
         tables.check_used()
     application = document(arguments.version, arguments.timestamp, {
         "type": "application", "bom-ref": "application", "group": "com.ses", "name": "ses-manager-pro", "version": arguments.version,
@@ -1510,7 +1650,7 @@ def generate(arguments):
     }, components)
     bundle = rds_ca_bundle()
     images = {name: image_sbom(name, layouts[name], arguments.version, arguments.commit, arguments.timestamp, jar_digest, collected, bundle,
-                               delegations)
+                               delegations, image_licenses)
               for name in IMAGES}
     gap = gaps(collected)
     remaining, stale = blocking(gap, allowances)
@@ -1568,6 +1708,7 @@ def main(argv):
     parser.add_argument("--groups", default=os.path.join(HERE, "maven-groups.txt"))
     parser.add_argument("--maven-licenses", default=os.path.join(HERE, "maven-licenses.json"))
     parser.add_argument("--allowances", default=os.path.join(HERE, "license-allowances.json"))
+    parser.add_argument("--image-licenses", default=os.path.join(HERE, "image-licenses.json"))
     parser.add_argument("--trial", action="store_true", help="手動の試し（license の不足を報告だけにする）")
     # 一覧の 4 節の source code の提供の申し出に書く値（利用者の決定 D8。repo に書かず、release の workflow が repository の Actions variables
     # から渡す。正式の版は 2 つとも要る）

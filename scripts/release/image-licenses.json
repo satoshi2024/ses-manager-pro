@@ -1,0 +1,34 @@
+{
+  "_comment": "image に入る application のうち、image の OS の package の一覧に出ない物の license の表（手で保つ）。今は ClamAV だけ: 公式の image は ClamAV を source から作って置くため、apk の installed に出ない。generate_sbom.py が読み、release と CI の試しの一式で確かめる。version は ClamAV の派生 image の base（infra/ecs/clamav/Dockerfile の CLAMAV_BASE の tag）の版と同じでなければならず、image の base の label の版と違えば SBOM の生成が失敗する（版を上げた時は、その版の tag の COPYING.txt と COPYING/ の下の file を取り直し、行を直す）。texts は、その版の公式の source の tag（clamav-<版>）の COPYING.txt と COPYING/ の下の全ての file の文を LF にした物（src/main/resources/licenses の直下に置き、JAR にも入る。generate_sbom.py は JAR の中の物を読む）。file は tag の中の path、source はその file を取った URL、license はその文の license（SPDX の id。SPDX の id にできない物と、どの版かを文から決められない物は LicenseRef-clamav-<名前>）。ClamAV は、全ての行の license に従う（選ぶ物ではない）。onlyWith が libclamunrar の行（UnRAR の license）は、image に libclamunrar の library がある時だけ一覧と SBOM に入れる（無い時は、無いことを一覧に書く）。ウイルスの定義（署名）は配布物に含めない: image に署名の file があれば、試しでも正式でも SBOM の生成が失敗する。",
+  "clamav": {
+    "version": "1.4.7",
+    "texts": [
+      {"file": "COPYING.txt", "license": "GPL-2.0-only", "licenseText": "licenses/clamav-1.4.7-COPYING.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING.txt"},
+      {"file": "COPYING/COPYING.bzip2", "license": "LicenseRef-clamav-bzip2", "licenseText": "licenses/clamav-1.4.7-COPYING.bzip2.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.bzip2"},
+      {"file": "COPYING/COPYING.curl", "license": "curl", "licenseText": "licenses/clamav-1.4.7-COPYING.curl.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.curl"},
+      {"file": "COPYING/COPYING.file", "license": "LicenseRef-clamav-file", "licenseText": "licenses/clamav-1.4.7-COPYING.file.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.file"},
+      {"file": "COPYING/COPYING.getopt", "license": "MIT", "licenseText": "licenses/clamav-1.4.7-COPYING.getopt.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.getopt"},
+      {"file": "COPYING/COPYING.LGPL", "license": "LicenseRef-clamav-lgpl-2.1", "licenseText": "licenses/clamav-1.4.7-COPYING.LGPL.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.LGPL"},
+      {"file": "COPYING/COPYING.llvm", "license": "NCSA", "licenseText": "licenses/clamav-1.4.7-COPYING.llvm.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.llvm"},
+      {"file": "COPYING/COPYING.lzma", "license": "LicenseRef-clamav-lzma", "licenseText": "licenses/clamav-1.4.7-COPYING.lzma.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.lzma"},
+      {"file": "COPYING/COPYING.pcre", "license": "BSD-3-Clause", "licenseText": "licenses/clamav-1.4.7-COPYING.pcre.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.pcre"},
+      {"file": "COPYING/COPYING.regex", "license": "BSD-3-Clause", "licenseText": "licenses/clamav-1.4.7-COPYING.regex.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.regex"},
+      {"file": "COPYING/COPYING.unrar", "license": "LicenseRef-clamav-unrar", "licenseText": "licenses/clamav-1.4.7-COPYING.unrar.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.unrar", "onlyWith": "libclamunrar"},
+      {"file": "COPYING/COPYING.YARA", "license": "Apache-2.0", "licenseText": "licenses/clamav-1.4.7-COPYING.YARA.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.YARA"},
+      {"file": "COPYING/COPYING.zlib", "license": "Zlib", "licenseText": "licenses/clamav-1.4.7-COPYING.zlib.txt",
+       "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-1.4.7/COPYING/COPYING.zlib"}
+    ]
+  }
+}

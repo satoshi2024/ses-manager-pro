@@ -36,7 +36,7 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 納品物の SBOM の元になる 3 つの表と license の全文の置き場所を、repo の file と試験の classpath に照らす（静的な検査。ENT-AWS-P8c）。
+ * 納品物の SBOM の元になる 4 つの表と license の全文の置き場所を、repo の file と試験の classpath に照らす（静的な検査。ENT-AWS-P8c）。
  * <ul>
  *   <li>{@code scripts/release/bundled-components.json}: 製品の JAR に同梱する、Maven の library でない第三者の物。watched の下の
  *   {@code src/main/resources} の file と、表の files が過不足なく一致し、SHA-256 も一致する。</li>
@@ -47,8 +47,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   （release の build の後の照合は Maven の repository を持たないので、表を repo に置き、ここで pom に照らす）。nested の行（JAR に含まれる
  *   license の無い pom.xml の license）は、含める JAR の中の pom.xml の親の pom か、含める JAR の MANIFEST の Bundle-License に照らす
  *   （Bundle-License は、groupId と版が含める JAR と同じ部品だけ）。</li>
+ *   <li>{@code scripts/release/image-licenses.json}: image の OS の package の一覧に出ない application（ClamAV）の license。版は ClamAV の
+ *   派生 image の base（署名を含まない _base の tag）の版と同じで、行はその版の上流の tag の COPYING.txt と COPYING/ の下の file を指す。</li>
  *   <li>{@code src/main/resources/licenses}: repo に置いた第三者の license の全文（同じ版の公式の文を LF にした物。JAR の licenses/ の下に
- *   入る）。bundled-components.json の licenseText と maven-licenses.json の texts が指す物と、過不足なく一致する。texts の library は
+ *   入る）。bundled-components.json の licenseText と maven-licenses.json・image-licenses.json の texts が指す物と、過不足なく一致する。texts の library は
  *   試験の classpath にある（JAR そのものか、classpath の JAR に含まれる物）。maven-licenses.json の sources（license が GPL・LGPL・AGPL・
  *   EPL・MPL・CDDL・EUPL・CPL・OSL・Sleepycat の系統の library の source の入手先。利用者の決定 D7）は、classpath の library を指し、版を
  *   含む https の URL を持つ（Maven Central の URL は、その coordinate の sources の JAR の置き場所）。</li>
@@ -61,6 +63,8 @@ class ReleaseBundledComponentsTest {
     private static final Path TABLE = Path.of("scripts", "release", "bundled-components.json");
     private static final Path GROUPS = Path.of("scripts", "release", "maven-groups.txt");
     private static final Path MAVEN_LICENSES = Path.of("scripts", "release", "maven-licenses.json");
+    private static final Path IMAGE_LICENSES = Path.of("scripts", "release", "image-licenses.json");
+    private static final Path CLAMAV_DOCKERFILE = Path.of("infra", "ecs", "clamav", "Dockerfile");
     private static final Pattern COORDINATE = Pattern.compile("([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)");
     private static final Path RESOURCES = Path.of("src", "main", "resources");
     /** repo に置いた license の全文の置き場所（src/main/resources の下。JAR では BOOT-INF/classes/licenses/）。 */
@@ -145,6 +149,9 @@ class ReleaseBundledComponentsTest {
             libraryOnClasspath(classpath, coordinate);
             referenced.add(row.path("licenseText").asText());
         }
+        // image の application（ClamAV）の license の全文（image-licenses.json の texts。形は imageのapplicationの… の試験が見る）
+        mapper.readTree(Files.readString(IMAGE_LICENSES, StandardCharsets.UTF_8)).path("clamav").path("texts")
+                .forEach(row -> referenced.add(row.path("licenseText").asText()));
         assertThat(referenced).as("全文の path は licenses/ の直下の file").allMatch(path -> path.startsWith(LICENSE_DIRECTORY)
                 && path.indexOf('/', LICENSE_DIRECTORY.length()) < 0 && !path.contains(".."));
 
@@ -166,6 +173,56 @@ class ReleaseBundledComponentsTest {
         missing.removeAll(actual);
         assertThat(unreferenced).as("どの表も指さない license の全文（要らなくなった時は消す）").isEmpty();
         assertThat(missing).as("表が指すが repo に無い license の全文").isEmpty();
+    }
+
+    /**
+     * image-licenses.json（ClamAV の license）の版は、ClamAV の派生 image の base（infra/ecs/clamav/Dockerfile の CLAMAV_BASE。署名を含まない
+     * _base の tag）の版と同じ。行は、その版の上流の tag の COPYING.txt と COPYING/ の下の file を、重ならず、取った URL と共に指し、全文は
+     * {@code licenses/clamav-<版>-} で始まる。UnRAR の license の行（COPYING/COPYING.unrar）だけが onlyWith: libclamunrar を持つ（image に
+     * libclamunrar がある時だけ一覧に入れる）。本体の license は GPL-2.0-only。全文の読め方と image の中身は generate_sbom.py が確かめる。
+     */
+    @Test
+    void imageのapplicationのlicenseの表はClamAVのbaseと同じ版の公式の文を指す() throws Exception {
+        Matcher base = Pattern.compile("(?m)^ARG CLAMAV_BASE=clamav/clamav:([0-9]+(?:\\.[0-9]+)+)(?:-[0-9]+)?_base@sha256:[0-9a-f]{64}$")
+                .matcher(Files.readString(CLAMAV_DOCKERFILE, StandardCharsets.UTF_8));
+        assertThat(base.find()).as("ClamAV の派生 image の base は署名を含まない _base の tag を digest で固定する").isTrue();
+        String version = base.group(1);
+
+        JsonNode table = new ObjectMapper().readTree(Files.readString(IMAGE_LICENSES, StandardCharsets.UTF_8));
+        List<String> keys = new ArrayList<>();
+        table.fieldNames().forEachRemaining(keys::add);
+        assertThat(keys).as("image-licenses.json の項目").containsExactlyInAnyOrder("_comment", "clamav");
+        JsonNode clamav = table.path("clamav");
+        assertThat(clamav.path("version").asText()).as("ClamAV の license の表の版は base の版と同じ（版を上げた時は、その版の文を取り直す）")
+                .isEqualTo(version);
+        Set<String> files = new LinkedHashSet<>();
+        List<String> conditional = new ArrayList<>();
+        Pattern license = Pattern.compile("[A-Za-z0-9.+-]+|LicenseRef-[A-Za-z0-9.-]+");
+        for (JsonNode row : clamav.path("texts")) {
+            String file = row.path("file").asText();
+            List<String> fields = new ArrayList<>();
+            row.fieldNames().forEachRemaining(fields::add);
+            fields.remove("onlyWith");
+            assertThat(fields).as("%s の項目", file).containsExactlyInAnyOrder("file", "license", "licenseText", "source");
+            assertThat(file).as("COPYING.txt か COPYING/ の下の file").matches("COPYING\\.txt|COPYING/COPYING\\.[A-Za-z0-9]+");
+            assertThat(files.add(file)).as("同じ file を 2 回書かない: %s", file).isTrue();
+            assertThat(row.path("source").asText()).as("%s を取った URL（その版の上流の tag）", file)
+                    .isEqualTo("https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-" + version + "/" + file);
+            assertThat(row.path("licenseText").asText()).as("%s の全文の置き場所", file).startsWith(LICENSE_DIRECTORY + "clamav-" + version + "-");
+            assertThat(RESOURCES.resolve(row.path("licenseText").asText())).as("%s の全文の file", file).isRegularFile();
+            assertThat(row.path("license").asText()).as("%s の license（SPDX の id か LicenseRef-）", file).matches(license);
+            if (row.has("onlyWith")) {
+                assertThat(row.path("onlyWith").asText()).as("%s の onlyWith", file).isEqualTo("libclamunrar");
+                conditional.add(file);
+            }
+        }
+        assertThat(files).as("本体の license（COPYING.txt）を含む").contains("COPYING.txt");
+        assertThat(conditional).as("onlyWith は UnRAR の license の行だけ").containsExactly("COPYING/COPYING.unrar");
+        for (JsonNode row : clamav.path("texts")) {
+            if (row.path("file").asText().equals("COPYING.txt")) {
+                assertThat(row.path("license").asText()).as("ClamAV 本体の license").isEqualTo("GPL-2.0-only");
+            }
+        }
     }
 
     /** component と、その中に含まれる物（bundled）の licenseText（null でない物。path 1 つか、path の配列）。 */
