@@ -25,18 +25,31 @@ POM = """<project><modelVersion>4.0.0</modelVersion><groupId>org.example.sample<
 <licenses><license><name>The Apache Software License, Version 2.0</name><url>https://www.apache.org/licenses/LICENSE-2.0.txt</url></license></licenses></project>"""
 INNER_POM = """<project><parent><groupId>org.example.inner</groupId><artifactId>parent</artifactId><version>7.7</version></parent>
 <artifactId>inner-library</artifactId></project>"""
-# 同じ JAR に含めた、groupId も版も同じ物（license を書かない。JAR の license を継ぐ）と、版の違う物（継がない）
+# 同じ JAR に含めた、license を書かない pom。groupId も版も JAR と同じでも、maven-licenses の nested の行がある物（sample-shaded）だけが
+# その行の license になり、行の無い物（sample-unlisted）と版の違う物（sample-old）は NOASSERTION のまま
 SHADED_POM = """<project><parent><groupId>org.example.sample</groupId><artifactId>sample-parent</artifactId><version>1.2.3</version></parent>
 <artifactId>sample-shaded</artifactId></project>"""
+UNLISTED_POM = """<project><parent><groupId>org.example.sample</groupId><artifactId>other-parent</artifactId><version>1.2.3</version></parent>
+<artifactId>sample-unlisted</artifactId></project>"""
 OLD_POM = """<project><groupId>org.example.sample</groupId><artifactId>sample-old</artifactId><version>0.9</version></project>"""
+# 同じ JAR に含めた、自分の license を書く pom（その license を使う。nested の行は要らない）
+LICENSED_PART_POM = """<project><groupId>org.example.licensed</groupId><artifactId>licensed-part</artifactId><version>3.0</version>
+<licenses><license><name>MIT License</name><url>https://opensource.org/licenses/MIT</url></license></licenses></project>"""
 # license を書かず親の pom に任せる library（Maven の repository の親の pom の license は、maven-licenses の表から読む）
 PARENTED_POM = """<project><parent><groupId>org.example.parented</groupId><artifactId>parent</artifactId><version>5.0</version></parent>
 <artifactId>parented-library</artifactId></project>"""
-# JAR に含めた別の物の license の file（全文として写すが、library の license の判断には使わない）
-VENDORED = "Vendored Thing License\n\nLicensed under the Apache License, Version 2.0 (only the vendored part).\n"
-MAVEN_LICENSES = {"libraries": [{"coordinate": "org.example.parented:parented-library:5.0", "declaredIn": "org.example.parented:parent:5.0",
-                                 "licenses": [{"name": "MIT License", "url": "https://opensource.org/licenses/MIT"}]}]}
-MIT ="""The MIT License
+# JAR に含めた別の物の license の file（全文として写すが、library の license の判断にも、全文の有無にも、固定の文の有無にも使わない。
+# MPL-2.0 の固定の文の印を含めても、MPL-2.0 の全文があるとは数えない）
+VENDORED = ("Vendored Thing License\n\nLicensed under the Apache License, Version 2.0 (only the vendored part).\n"
+            "Parts: Mozilla Public License Version 2.0\n1. Definitions\n")
+MAVEN_LICENSES = {
+    "libraries": [{"coordinate": "org.example.parented:parented-library:5.0", "declaredIn": "org.example.parented:parent:5.0",
+                   "licenses": [{"name": "MIT License", "url": "https://opensource.org/licenses/MIT"}]}],
+    "nested": [{"coordinate": "org.example.sample:sample-shaded:1.2.3", "in": "org.example.sample:sample-library:1.2.3", "evidence": "pom",
+                "declaredIn": "org.example.sample:sample-parent:1.2.3",
+                "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]}],
+}
+MIT = """The MIT License
 
 Copyright (c) 2026 Sample Authors
 
@@ -63,7 +76,10 @@ def make_jar(arguments):
             ("META-INF/maven/org.example.inner/inner-library/pom.xml", INNER_POM),
             ("META-INF/maven/org.example.sample/sample-shaded/pom.xml", SHADED_POM),
             ("META-INF/maven/org.example.sample/sample-shaded/pom.properties", "version=1.2.3\n"),
+            ("META-INF/maven/org.example.sample/sample-unlisted/pom.xml", UNLISTED_POM),
+            ("META-INF/maven/org.example.sample/sample-unlisted/pom.properties", "version=1.2.3\n"),
             ("META-INF/maven/org.example.sample/sample-old/pom.xml", OLD_POM),
+            ("META-INF/maven/org.example.licensed/licensed-part/pom.xml", LICENSED_PART_POM),
         ])),
         ("bundle-library-2.0.jar", archive([
             ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nBundle-License: \"BSD-3-Clause\";link=\"https://asm.ow2.io/LICE\r\n NSE.txt\", http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html\r\n\r\n"),

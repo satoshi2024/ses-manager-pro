@@ -14,8 +14,10 @@ Python の標準 library だけを使う。network・docker・package の道具�
 （dpkg の status か apk の installed）を読む。dpkg-query の出力と同じ物で、納品する image そのものから取れる。
 license は、JAR の中の pom.xml、maven-licenses.json（JAR の pom.xml に license が無い時の、Maven の repository の pom と親の pom の license。
 試験が pom と照らす）、MANIFEST の Bundle-License、LICENSE の file の順に探し、どれも無ければ NOASSERTION と書く（推測で埋めない）。
-JAR の中に含まれる別の pom.xml は、license が書かれていなければ、その JAR と groupId も版も同じ物（同じ版の一部）だけが JAR の license を継ぐ。
-「<名前>-LICENSE」等の、JAR に含まれる別の物の license の file は、全文として一覧に写すが、その library の license の判断には使わない。
+JAR の中に含まれる別の pom.xml は、license が書かれていなければ、maven-licenses.json の nested の行（含める JAR と、根拠: その pom の
+親の pom か、含める JAR の MANIFEST の Bundle-License。試験が照らす）に書かれた物だけを使い、無ければ NOASSERTION と書く。
+「<名前>-LICENSE」等の、JAR に含まれる別の物の license の file は、全文として一覧に写すが、その library の license の判断にも、全文の有無にも、
+固定の文（FIXED_TEXT）の有無にも使わない。
 """
 import argparse
 import hashlib
@@ -42,12 +44,19 @@ RDS_CA, RDS_CA_README, TRUSTSTORE = "infra/rds-ca/global-bundle.pem", "infra/rds
 LIBRARY = re.compile(r"\A(.+?)-(\d[\w.\-]*)\.jar\Z")
 LICENSE_FILE = re.compile(r"\A(?:META-INF/)?(?:licen[sc]es?/[^/]+|(?:licen[sc]es?|notices?|copying)(?:[-._][^/]*)?)\Z", re.IGNORECASE)
 # JAR に含まれる別の物の license の file（META-INF/FastDoubleParser-LICENSE・META-INF/misc_licenses.txt 等）。全文として写すだけで、
-# その library の license の判断にも、その library 自身の全文にも数えない
+# その library の license の判断にも、その library 自身の全文にも、固定の文の有無にも数えない（複数の license を連ねた file の印を拾わない）
 OTHER_LICENSE_FILE = re.compile(r"\A(?:META-INF/)?[^/]*[-_](?:licen[sc]es?|notices?|copying)(?:[-._][^/]*)?\Z", re.IGNORECASE)
 COORDINATE = re.compile(r"\A[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.+-]+\Z")
-# GNU の license の全文の前に、版の選択を明示した文（MySQL Connector/J の「Election of GPLv2」）。全文そのものは選択を示さないので、
-# この明示の文があり、例外の名前が同じ前書きにある時だけ、その組で書く
+# maven-licenses.json の nested の行の根拠（含まれる pom の親の pom か、含める JAR の MANIFEST の Bundle-License）
+NESTED_EVIDENCE = ("pom", "Bundle-License")
+# GNU の全文を含む LICENSE で GPL の版 2 だけと決めるための文（MySQL Connector/J の LICENSE の形）。全文そのものは選択を示さないので、
+# 全文の前に、製品そのものを版 2 で出すと書いた文と、版 2 だけを選ぶと明示した文の両方が要る（elected_gnu_license）
+GPL2_RELEASED = re.compile(r"\bthis (?:software|program|library) is released under version 2 of the gnu general public license\b")
 GPL2_ONLY_ELECTION = re.compile(r"elects to use only the (?:gnu )?general public license,? version 2(?:\.0)?\b")
+# GNU の license の全文の見出し（名前・版・日付）
+GNU_TITLE = re.compile(r"\bgnu (lesser |library )?general public license,? version ([0-9.]+), ([a-z]+) ([0-9]{4})\b")
+# Universal FOSS Exception の全文の印（名前だけでは WITH の形にしない）
+UNIVERSAL_FOSS_TEXT = ("the universal foss exception, version 1.0", "other foss", "interoperability")
 
 # SPDX の id として書く物だけ。これ以外は名前で書く
 SPDX = {
@@ -240,22 +249,34 @@ def from_text(text):
     if found == "GNU":
         # 全文（条項の見出しがある物）は、どちらを選んだかを示さない。短い表示だけを読む
         if "terms and conditions" in lowered:
-            return [elected_gnu_license(lowered.split("terms and conditions", 1)[0])]
+            return [elected_gnu_license(lowered)]
         return [gnu_license(text)]
     return [found]
 
 
-def elected_gnu_license(preamble):
-    """GNU の全文の前書きに、GPL の版 2 だけを選ぶと明示した文がある時だけ GPL-2.0-only（例外の名前が前書きにあれば WITH の形）。
-    無ければ NOASSERTION（全文の末尾の使い方の例は、選択の証拠にならない）。"""
-    preamble = re.sub(r"\s+", " ", preamble)
-    if not GPL2_ONLY_ELECTION.search(preamble):
+def elected_gnu_license(text):
+    """GNU の全文を含む LICENSE の file で、次の全てが揃う時だけ GPL-2.0-only（Universal FOSS Exception の名前が前書きにあり、その全文も
+    ある時は WITH の形）。1 つでも欠ければ NOASSERTION（全文の末尾の使い方の例は、選択の証拠にならない）。
+    - 最初の全文の見出しが GPL の版 2（June 1991）で、Lesser・Library でない
+    - その見出しより前（前書き）に、製品そのものを GPL の版 2 で出すと書いた文があり、その文に「later」が無い
+    - 同じ前書きに、版 2 だけを選ぶと明示した文がある
+    - 見出しから後に GPL-2.0 の全文の印（FIXED_TEXT）がある
+    - 前書きに、書き表せない別の例外の名前が無い"""
+    text = re.sub(r"\s+", " ", text.lower())
+    title = GNU_TITLE.search(text)
+    if not title or title.group(1) or title.group(2) not in ("2", "2.0") or (title.group(3), title.group(4)) != ("june", "1991"):
         return NOASSERTION
-    universal = "universal foss exception, version 1.0" in preamble
-    # 書き表せない別の例外が前書きにあれば、組を決めない
+    preamble, body = text[:title.start()], text[title.start():]
+    released = GPL2_RELEASED.search(preamble)
+    if not released or "later" in re.split(r"[.:;] ", preamble[released.end():], maxsplit=1)[0]:
+        return NOASSERTION
+    if not GPL2_ONLY_ELECTION.search(preamble) or not all(marker in body for marker in FIXED_TEXT["GPL-2.0"]):
+        return NOASSERTION
     if "exception" in re.sub(r"universal[ -]foss[ -]exception", "", preamble):
         return NOASSERTION
-    return "GPL-2.0-only WITH Universal-FOSS-exception-1.0" if universal else "GPL-2.0-only"
+    if "universal foss exception, version 1.0" not in preamble:
+        return "GPL-2.0-only"
+    return "GPL-2.0-only WITH Universal-FOSS-exception-1.0" if all(marker in body for marker in UNIVERSAL_FOSS_TEXT) else NOASSERTION
 
 
 def license_entries(names):
@@ -279,20 +300,26 @@ class Collected:
         self.rows = []          # (分類, 名前, 版, license の list, 出所)
         self.texts = {}         # SHA-256 -> (文, [対象])
         self.own_text = set()   # 自分の license の文を持つ（名前, 版）
+        self.fixed_sources = set()  # 固定の文の有無を見る文の SHA-256（別の物の license の file だけから来た文は見ない）
 
     def row(self, kind, name, version, licenses, source):
         self.rows.append((kind, name, version, tuple(licenses), source))
 
-    def text(self, owner, label, text, is_license=True):
+    def text(self, owner, label, text, is_license=True, fixed=True):
         body = text.strip("\n").rstrip() + "\n"
-        entry = self.texts.setdefault(sha256(body.encode("utf-8")), (body, []))
+        digest = sha256(body.encode("utf-8"))
+        entry = self.texts.setdefault(digest, (body, []))
         entry[1].append("%s %s（%s）" % (owner[0], owner[1], label))
         if is_license:
             self.own_text.add(owner)
+        if fixed:
+            self.fixed_sources.add(digest)
 
     def included_fixed_texts(self):
         included = set()
-        for body, _ in self.texts.values():
+        for digest, (body, _) in self.texts.items():
+            if digest not in self.fixed_sources:
+                continue
             lowered = re.sub(r"\s+", " ", body.lower())
             for spdx, markers in FIXED_TEXT.items():
                 if all(marker in lowered for marker in markers):
@@ -342,7 +369,10 @@ def maven_component(group, artifact, version, licenses, source, file_name, diges
 
 
 def library_component(name, data, groups, used_groups, collected, pom_table=None, used_poms=None):
-    pom_table = {} if pom_table is None else pom_table
+    """pom_table は read_maven_licenses の結果（libraries: coordinate -> 行、nested: (含める JAR の coordinate, 含まれる pom の coordinate) -> 行）。
+    使った行の鍵を used_poms に足す。"""
+    pom_table = {"libraries": {}, "nested": {}} if pom_table is None else pom_table
+    libraries_table, nested_table = pom_table["libraries"], pom_table["nested"]
     used_poms = set() if used_poms is None else used_poms
     file_name = name.rsplit("/", 1)[1]
     parsed = LIBRARY.match(file_name)
@@ -372,32 +402,32 @@ def library_component(name, data, groups, used_groups, collected, pom_table=None
     else:
         raise SbomError("groupId が分からない library（maven-groups.txt に足す）: " + artifact)
 
-    # (entry, 文, その library 自身の license の file か)。別の物の license の file は、全文として写すだけ
+    # (entry, 文, その library 自身の license の file か, 固定の文の有無に数えるか)。別の物の license の file は、全文として写すだけ
     texts = []
     for entry in entries:
         if entry.endswith((".class", "/")):
             continue
         if LICENSE_FILE.match(entry):
-            texts.append((entry, decode(inner.read(entry)), "notice" not in entry.lower()))
+            texts.append((entry, decode(inner.read(entry)), "notice" not in entry.lower(), True))
         elif OTHER_LICENSE_FILE.match(entry):
-            texts.append((entry, decode(inner.read(entry)), False))
+            texts.append((entry, decode(inner.read(entry)), False, False))
     licenses, source, declared = [], None, []
     if own:
         licenses, _, declared = pom_license(inner, poms[own[0]])
         source = "pom.xml" if licenses else None
     coordinate = "%s:%s:%s" % (group, artifact, version)
-    if coordinate in pom_table:
+    if coordinate in libraries_table:
         if licenses:
             raise SbomError("maven-licenses.json の行は要らない（JAR の中の pom.xml に license がある）: " + coordinate)
         used_poms.add(coordinate)
-        licenses, declared = pom_table[coordinate]["licenses"], pom_table[coordinate]["declared"]
-        source = "Maven の repository の pom（%s）" % pom_table[coordinate]["declaredIn"]
+        licenses, declared = libraries_table[coordinate]["licenses"], libraries_table[coordinate]["declared"]
+        source = "Maven の repository の pom（%s）" % libraries_table[coordinate]["declaredIn"]
     if not licenses and "META-INF/MANIFEST.MF" in entries:
         manifest = re.sub(r"\n ", "", decode(inner.read("META-INF/MANIFEST.MF")))
         licenses, declared = from_manifest(manifest)
         source = "MANIFEST の Bundle-License" if licenses else None
     if not licenses:
-        for entry, text, is_own in texts:
+        for entry, text, is_own, _ in texts:
             if is_own:
                 licenses = from_text(text)
                 if licenses:
@@ -406,9 +436,9 @@ def library_component(name, data, groups, used_groups, collected, pom_table=None
     if not licenses:
         licenses, source = [NOASSERTION], None
     owner = ("%s:%s" % (group, artifact), version)
-    for entry, text, is_own in texts:
+    for entry, text, is_own, fixed in texts:
         if text.strip():
-            collected.text(owner, entry, text, is_own)
+            collected.text(owner, entry, text, is_own, fixed)
     collected.row("library", owner[0], version, licenses, source)
     component = maven_component(group, artifact, version, licenses, source, name, sha256(data), declared=declared_note(licenses, declared))
     nested = []
@@ -423,13 +453,20 @@ def library_component(name, data, groups, used_groups, collected, pom_table=None
         inner_version = inner_version or NOASSERTION
         inner_name = "%s:%s" % (inner_group, inner_artifact)
         inner_source, inherited = "%s に含まれる" % file_name, None
-        if not found and source and inner_group == group and inner_version == version:
-            # license を書かない pom は、groupId も版も同じ JAR（同じ版の一部として含めた物）の license と、JAR の中の全文を継ぐ。
-            # 別の groupId・版の物は継がない（別の物を含めた JAR の license は、その物の license ではない）
-            found, inner_declared = list(licenses), list(declared)
-            inherited = "%s の license（groupId と版が同じ物として継ぐ）" % file_name
-            inner_source = "%s に含まれる（groupId と版が同じ。JAR の license を継ぐ）" % file_name
-            if owner in collected.own_text:
+        # license を書かない含まれる pom は、maven-licenses.json の nested の行（含める JAR と根拠を書き、試験が照らす）に書かれた物だけを
+        # 使う。groupId や版が JAR と同じでも、行が無ければ NOASSERTION のまま（同じ groupId・版で license の違う module がある）
+        key = (coordinate, "%s:%s" % (inner_name, inner_version))
+        if key in nested_table:
+            if found:
+                raise SbomError("maven-licenses.json の nested の行は要らない（含まれる pom.xml に license がある）: %s（%s に含まれる）" % (key[1], key[0]))
+            used_poms.add(key)
+            row = nested_table[key]
+            found, inner_declared = list(row["licenses"]), list(row["declared"])
+            evidence = ("%s の pom" if row["evidence"] == "pom" else "%s の MANIFEST の Bundle-License") % row["declaredIn"]
+            inherited = "maven-licenses.json の nested の行（%s）" % evidence
+            inner_source = "%s に含まれる（license は %s）" % (file_name, evidence)
+            # JAR の中の全文は、license が JAR と同じ組の時だけ、含まれる物の全文にも数える
+            if owner in collected.own_text and set(found) == set(licenses):
                 collected.own_text.add((inner_name, inner_version))
         found = found or [NOASSERTION]
         collected.row("library", inner_name, inner_version, found, inner_source)
@@ -778,35 +815,60 @@ def read_groups(path):
     return groups
 
 
+def maven_license_rows(item):
+    """maven-licenses.json の行の licenses（name と url）を、(license, 書かれたままの名前) にする。"""
+    rows = item["licenses"]
+    if (not isinstance(rows, list) or not rows
+            or any(not isinstance(row, dict) or sorted(row) != ["name", "url"] or not all(isinstance(row[key], str) for key in row)
+                   or not (row["name"].strip() or row["url"].strip()) or "${" in row["name"] + row["url"] for row in rows)):
+        raise SbomError("maven-licenses.json の licenses は、name と url（どちらかは空でない。${} を含まない）の配列: %r" % (item,))
+    found, declared = [], []
+    for row in rows:
+        value = normalized(row["name"], row["url"])
+        if value not in found:
+            found.append(value)
+            declared.append(row["name"] or row["url"])
+    return found, declared
+
+
 def read_maven_licenses(path):
-    """maven-licenses.json（Maven の repository の pom と親の pom に書かれた license）。coordinate -> licenses・declared・declaredIn。
-    形が違えば、試しでも失敗する。"""
+    """maven-licenses.json。libraries（JAR の pom.xml に license が無い library の、Maven の repository の pom と親の pom の license）は
+    coordinate -> licenses・declared・declaredIn、nested（JAR に含まれる license の無い pom の license と、その根拠）は
+    (含める JAR の coordinate, 含まれる pom の coordinate) -> licenses・declared・declaredIn・evidence。形が違えば、試しでも失敗する。"""
     with open(path, encoding="utf-8") as stream:
         table = json.load(stream)
     items = table.get("libraries") if isinstance(table, dict) else None
     if not isinstance(items, list):
         raise SbomError("maven-licenses.json に libraries の配列が無い")
-    result = {}
+    libraries = {}
     for item in items:
         if not isinstance(item, dict) or sorted(item) != ["coordinate", "declaredIn", "licenses"]:
             raise SbomError("maven-licenses.json の行の項目が違う（coordinate・declaredIn・licenses）: %r" % (item,))
         if not all(isinstance(item[key], str) and COORDINATE.match(item[key]) for key in ("coordinate", "declaredIn")):
             raise SbomError("maven-licenses.json の coordinate と declaredIn は「groupId:artifactId:版」: %r" % (item,))
-        if item["coordinate"] in result:
+        if item["coordinate"] in libraries:
             raise SbomError("maven-licenses.json に同じ coordinate が 2 つある: " + item["coordinate"])
-        rows = item["licenses"]
-        if (not isinstance(rows, list) or not rows
-                or any(not isinstance(row, dict) or sorted(row) != ["name", "url"] or not all(isinstance(row[key], str) for key in row)
-                       or not (row["name"].strip() or row["url"].strip()) or "${" in row["name"] + row["url"] for row in rows)):
-            raise SbomError("maven-licenses.json の licenses は、name と url（どちらかは空でない。${} を含まない）の配列: %r" % (item,))
-        found, declared = [], []
-        for row in rows:
-            value = normalized(row["name"], row["url"])
-            if value not in found:
-                found.append(value)
-                declared.append(row["name"] or row["url"])
-        result[item["coordinate"]] = {"licenses": found, "declared": declared, "declaredIn": item["declaredIn"]}
-    return result
+        found, declared = maven_license_rows(item)
+        libraries[item["coordinate"]] = {"licenses": found, "declared": declared, "declaredIn": item["declaredIn"]}
+    items = table.get("nested", [])
+    if not isinstance(items, list):
+        raise SbomError("maven-licenses.json の nested は配列")
+    nested = {}
+    for item in items:
+        if not isinstance(item, dict) or sorted(item) != ["coordinate", "declaredIn", "evidence", "in", "licenses"]:
+            raise SbomError("maven-licenses.json の nested の行の項目が違う（coordinate・in・evidence・declaredIn・licenses）: %r" % (item,))
+        if not all(isinstance(item[key], str) and COORDINATE.match(item[key]) for key in ("coordinate", "in", "declaredIn")):
+            raise SbomError("maven-licenses.json の nested の coordinate・in・declaredIn は「groupId:artifactId:版」: %r" % (item,))
+        if item["evidence"] not in NESTED_EVIDENCE:
+            raise SbomError("maven-licenses.json の nested の evidence は %s のどれか: %r" % ("・".join(NESTED_EVIDENCE), item))
+        if item["evidence"] == "Bundle-License" and item["declaredIn"] != item["in"]:
+            raise SbomError("maven-licenses.json の nested の Bundle-License の行は、declaredIn を in（MANIFEST を持つ JAR）と同じにする: %r" % (item,))
+        key = (item["in"], item["coordinate"])
+        if key in nested:
+            raise SbomError("maven-licenses.json の nested に同じ行が 2 つある: %s（%s に含まれる）" % (key[1], key[0]))
+        found, declared = maven_license_rows(item)
+        nested[key] = {"licenses": found, "declared": declared, "declaredIn": item["declaredIn"], "evidence": item["evidence"]}
+    return {"libraries": libraries, "nested": nested}
 
 
 def write_json(path, value):
@@ -842,9 +904,12 @@ def generate(arguments):
         unused = sorted(set(groups) - used)
         if unused:
             raise SbomError("maven-groups.txt に、JAR に無い library の行がある: " + "、".join(unused))
-        unused = sorted(set(pom_table) - used_poms)
+        unused = sorted(set(pom_table["libraries"]) - used_poms)
         if unused:
             raise SbomError("maven-licenses.json に、JAR に無い library の行がある（版を上げた時は Maven の repository の pom から直す）: " + "、".join(unused))
+        unused = ["%s（%s に含まれる）" % (inner, container) for container, inner in sorted(set(pom_table["nested"]) - used_poms)]
+        if unused:
+            raise SbomError("maven-licenses.json の nested に、JAR に含まれない pom の行がある（版を上げた時は根拠から直す）: " + "、".join(unused))
         components += bundled_components(jar, table, collected)
     application = document(arguments.version, arguments.timestamp, {
         "type": "application", "bom-ref": "application", "group": "com.ses", "name": "ses-manager-pro", "version": arguments.version,
