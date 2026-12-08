@@ -190,13 +190,19 @@ CLAMAV_FILES = [
     ("usr/lib/libclamunrar_iface.so.12", b"fixture libclamunrar_iface\n"),
     ("var/lib/clamav", None),
 ]
+# 後の層（自己試験が、下の層の file を消した印（whiteout）を置いて確かめる）。ClamAV の image は空でなければ 2 つ目の層を足し、app と
+# 移行用の image は JAR の層に足す
+CLAMAV_UPPER = []
+APP_UPPER = []
 
 
 def make_layout(arguments):
     layers = [layer(ALPINE + CLAMAV_FILES if arguments.name == "clamav" else DEBIAN)]
+    if arguments.name == "clamav" and CLAMAV_UPPER:
+        layers.append(layer(CLAMAV_UPPER))
     if arguments.name != "clamav":
         with open(arguments.jar, "rb") as stream:
-            files = [("tmp/.wh.removed-later", b""), ("app", None), ("app/app.jar", stream.read())]
+            files = [("tmp/.wh.removed-later", b""), ("app", None), ("app/app.jar", stream.read())] + APP_UPPER
         # 本物の image は、Dockerfile の rds-ca の段で作る RDS の証明書の truststore を持つ（--without-truststore は欠けた image の試験）
         if not arguments.without_truststore:
             files += [("app/rds-ca", None), ("app/rds-ca/rds-ca.p12", b"fixture truststore\n")]

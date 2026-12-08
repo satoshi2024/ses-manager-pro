@@ -6,8 +6,10 @@ release_fixture.py の小さい JAR と OCI layout だけを使い、docker・ne
 理由で止まることを確かめる。
 """
 import contextlib
+import gzip
 import io
 import json
+import lzma
 import os
 import re
 import shutil
@@ -1090,9 +1092,11 @@ def clamav_cases(world):
            len(labels) == 13 and all(re.search(re.escape(label).replace("%d", "[0-9]+"), text) for label in labels)
            and "REGARDING OPENSSL" in text and "UnRAR - free utility for RAR archives" in text and "LZMA SDK is written and placed in the public domain" in text,
            [label for label in labels if not re.search(re.escape(label).replace("%d", "[0-9]+"), text)])
-    report("一覧の 1 節の注に、全てに従うこと・UnRAR の license の制限・署名を含めず起動の時に取ることを業務の言葉で書く",
+    report("一覧の 1 節の注に、全てに従うこと・UnRAR の license がオープンソースの license でないことと制限・署名を含めず起動の時に取ることを"
+           "業務の言葉で書く",
            "ClamAV（受け取った file の検査に使う software）は、1 節に並べた license の全てに従います（どれかを選ぶ物ではありません）。" in text
-           and "圧縮の方式を作り直すことと、RAR（WinRAR）と互換の圧縮の software を作ることには使えません（2 節の COPYING/COPYING.unrar）。" in text
+           and "ClamAV の RAR 形式の展開の部品（UnRAR）の license は、オープンソースの license（自由な software の license）では\nありません。" in text
+           and "作ることには使えません（2 節の COPYING/COPYING.unrar）。" in text
            and "ClamAV のウイルスの定義（署名）は、この一式に含まれていません（この一覧にも載せていません）。ClamAV が起動のたびに、ClamAV の\n"
            "配布元（または、社内の mirror・proxy）から取ります。" in text
            and not any(term in text for term in ("image-licenses", "satoshi2024", "freshclam", "generate_sbom")), text[:6000])
@@ -1101,16 +1105,18 @@ def clamav_cases(world):
 
     saved = release_fixture.CLAMAV_FILES, release_fixture.CLAMAV_BASE
 
-    def clamav_images(directory, files=None, base=None, placeholder=False):
+    def clamav_images(directory, files=None, base=None, placeholder=False, upper=()):
         shutil.rmtree(directory, ignore_errors=True)
         for name in ("app", "migrator"):
             shutil.copytree(os.path.join(world.images, name), os.path.join(directory, name))
         try:
             release_fixture.CLAMAV_FILES = saved[0] if files is None else files
             release_fixture.CLAMAV_BASE = base or saved[1]
+            release_fixture.CLAMAV_UPPER = list(upper)
             world.layout(directory, "clamav", placeholder=placeholder)
         finally:
             release_fixture.CLAMAV_FILES, release_fixture.CLAMAV_BASE = saved
+            release_fixture.CLAMAV_UPPER = []
         return directory
 
     # UnRAR の library の無い image: UnRAR の license を入れず、無いことを書く（正式の版も通る）
@@ -1130,25 +1136,56 @@ def clamav_cases(world):
            world.sbom_arguments(os.path.join(world.base, "sbom-without-unrar-formal"), images=images, formal=True, allowances=world.allowances),
            0, "止める不足 0 件")
 
-    # ウイルスの定義（署名）の file のある image は、試しでも正式でも止まる（本物でない印の image でも）
-    for title, extra, placeholder in (
-            ("署名の dir の CVD", [("var/lib/clamav/main.cvd", b"ClamAV-VDB:fixture")], False),
-            ("別の dir の CLD", [("usr/local/share/clamav/daily.cld", b"ClamAV-VDB:fixture")], False),
-            ("差分の cdiff", [("tmp/daily-27800.cdiff", b"fixture")], False),
-            ("署名の dir の定義（ndb）", [("var/lib/clamav/local.ndb", b"fixture")], False),
-            ("本物でない印の image の CVD", [("var/lib/clamav/main.cvd", b"ClamAV-VDB:fixture")], True)):
-        images = clamav_images(os.path.join(world.base, "clamav-signature"), saved[0] + extra, placeholder=placeholder)
+    # ウイルスの定義（署名）の file のある image は、試しでも正式でも止まる（本物でない印の image でも）。後の層で消した（whiteout）署名も、
+    # 下の層の blob として一式に入るので止める。拡張子に依らず先頭が CVD・CLD・CUD の header の file と、圧縮・tar の中の物も数える
+    header = b"ClamAV-VDB:08 Dec 2026 03-24 -0500:27000:1:90:x:x:builder:1765000000" + b" " * 440 + b"fixture body"
+    tar_of = lambda name: release_fixture.layer([(name, header)])[0]
+    for title, extra, upper, placeholder, shown in (
+            ("署名の dir の CVD", [("var/lib/clamav/main.cvd", header)], (), False, "/var/lib/clamav/main.cvd"),
+            ("別の dir の CLD", [("usr/local/share/clamav/daily.cld", header)], (), False, "/usr/local/share/clamav/daily.cld"),
+            ("差分の cdiff", [("tmp/daily-27800.cdiff", b"fixture")], (), False, "/tmp/daily-27800.cdiff"),
+            ("署名の dir の定義（ndb）", [("var/lib/clamav/local.ndb", b"fixture")], (), False, "/var/lib/clamav/local.ndb"),
+            ("署名の dir の PE の import の定義（imp）", [("var/lib/clamav/local.imp", b"fixture")], (), False, "/var/lib/clamav/local.imp"),
+            ("大文字の拡張子", [("var/lib/clamav/MAIN.CVD", header)], (), False, "/var/lib/clamav/MAIN.CVD"),
+            ("gzip で圧縮した CVD", [("var/lib/clamav/main.cvd.gz", gzip.compress(header, mtime=0))], (), False, "/var/lib/clamav/main.cvd.gz"),
+            ("xz で圧縮した CLD（別の dir）", [("opt/sigs/daily.cld.xz", lzma.compress(header))], (), False, "/opt/sigs/daily.cld.xz"),
+            ("名前を替えた CVD（header で見る）", [("opt/data/blob.bin", header)], (), False, "/opt/data/blob.bin"),
+            ("名前を替えて gzip で圧縮した CVD（header で見る）", [("opt/data/blob.dat", gzip.compress(header, mtime=0))], (), False, "/opt/data/blob.dat"),
+            ("名前を替えて tar に入れた CVD（header で見る）", [("opt/data/sigs.bin", tar_of("main.bin"))], (), False, "/opt/data/sigs.bin"),
+            ("本物でない印の image の CVD", [("var/lib/clamav/main.cvd", header)], (), True, "/var/lib/clamav/main.cvd"),
+            ("後の層で消した CVD（下の層に残る）", [("var/lib/clamav/main.cvd", header), ("var/lib/clamav/daily.cvd", header)],
+             [("var/lib/clamav/.wh.main.cvd", b""), ("var/lib/clamav/.wh.daily.cvd", b"")], False, "/var/lib/clamav/daily.cvd"),
+            ("後の層で dir ごと消した CVD（不透明の印）", [("var/lib/clamav/main.cvd", header)], [("var/lib/clamav/.wh..wh..opq", b"")], False,
+             "/var/lib/clamav/main.cvd"),
+            ("本物でない印の image の、後の層で消した CVD", [("var/lib/clamav/main.cvd", header)], [("var/lib/clamav/.wh.main.cvd", b"")], True,
+             "/var/lib/clamav/main.cvd")):
+        images = clamav_images(os.path.join(world.base, "clamav-signature"), saved[0] + extra, placeholder=placeholder, upper=upper)
         for formal in (False, True):
             out = os.path.join(world.base, "sbom-signature")
             shutil.rmtree(out, ignore_errors=True)
             code, output = call(generate_sbom.main, world.sbom_arguments(out, images=images, formal=formal,
                                                                          allowances=world.allowances if formal else world.default_allowances))
             report("ClamAV の image に署名の file があれば止まる（%s）: %s" % ("正式" if formal else "試し", title),
-                   code == 1 and "ClamAV の image にウイルスの定義（署名）の file がある" in output and "/" + extra[0][0] in output
+                   code == 1 and "ClamAV の image にウイルスの定義（署名）の file がある" in output and shown in output
                    and not os.path.exists(os.path.join(out, "THIRD-PARTY-NOTICES.txt")), output)
-    # 署名でない file（設定・文書）と空の署名の dir は止めない（既定の材料は空の /var/lib/clamav を持つ）
-    images = clamav_images(os.path.join(world.base, "clamav-config"), saved[0] + [("etc/clamav/freshclam.conf", b"x"), ("usr/share/doc/x/readme.info", b"x")])
+    # 署名でない file（設定・文書・圧縮した文書・ClamAV の header で始まらない tar）と空の署名の dir は止めない（既定の材料は空の
+    # /var/lib/clamav を持つ）
+    images = clamav_images(os.path.join(world.base, "clamav-config"), saved[0] + [
+        ("etc/clamav/freshclam.conf", b"x"), ("usr/share/doc/x/readme.info", b"x"), ("usr/share/doc/x/changelog.gz", gzip.compress(b"ClamAV 1.4.7\n", mtime=0)),
+        ("usr/share/x/data.tar", release_fixture.layer([("x.txt", b"not a database")])[0])])
     expect("署名でない file と空の署名の dir は止めない", generate_sbom.main, world.sbom_arguments(os.path.join(world.base, "sbom-config"), images=images), 0)
+
+    # UnRAR の library を後の層で消しても、下の層の blob として一式に入るので、UnRAR の license を入れ、下の層にあることを書く
+    images = clamav_images(os.path.join(world.base, "clamav-unrar-whiteout"),
+                           upper=[("usr/lib/.wh.libclamunrar.so.12", b""), ("usr/lib/.wh.libclamunrar_iface.so.12", b"")])
+    out = os.path.join(world.base, "sbom-unrar-whiteout")
+    expect("UnRAR の library を後の層で消した ClamAV の image（試し）", generate_sbom.main, world.sbom_arguments(out, images=images), 0)
+    hidden = {item["name"]: item for item in json.load(open(os.path.join(out, "sbom", "image-clamav.cdx.json"), encoding="utf-8"))["components"]}
+    text = open(os.path.join(out, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8").read()
+    report("UnRAR の library を後の層で消しても、UnRAR の license を入れ、下の層にあることを書く",
+           hidden["clamav"]["licenses"] == clamav["licenses"]
+           and "後の層で消されているが、下の層に含まれる" in properties(hidden["clamav"])["ses:unrar"]
+           and "UnRAR - free utility" in text and "この版の image に含まれていないため" not in text, (hidden["clamav"], text[:5000]))
 
     # base の版が表の版と違えば止まる（版を上げた時は、その版の COPYING の文を取り直して表を直す）
     images = clamav_images(os.path.join(world.base, "clamav-other-version"), base="docker.io/clamav/clamav:1.4.8_base@sha256:" + "0" * 64)
@@ -1974,6 +2011,7 @@ def inspect_cases(world, package):
         shutil.rmtree(layout_dir, ignore_errors=True)
         original = release_fixture.DEBIAN
         release_fixture.DEBIAN = original + changes.get("files", [])
+        release_fixture.APP_UPPER = list(changes.get("upper", []))
         real_dumps = release_fixture.json.dumps
 
         def dumps(value, *positional, **named):
@@ -1987,6 +2025,7 @@ def inspect_cases(world, package):
             world.layout(layout_dir, name, without_truststore=changes.get("without_truststore", False))
         finally:
             release_fixture.DEBIAN = original
+            release_fixture.APP_UPPER = []
             release_fixture.json.dumps = real_dumps
         layout = oci_layout.OciLayout(os.path.join(layout_dir, name))
         path = os.path.join(layout_dir, name + ".tar")
@@ -2006,6 +2045,10 @@ def inspect_cases(world, package):
     for path in ("app/pom.xml", "app/x.sql", "app/extra.txt", "app/rds-ca/global-bundle.pem", "app/rds-ca/other.p12", "opt/.kiro/x", "CLAUDE.md",
                  "srv/db/migration-dev/x.sql", "home/.git/config"):
         broken("image の層に入れてはいけない file（%s）" % path, "image app に入れてはいけない file", sized(image_with("app", files=[(path, b"x")])))
+    # 後の層で消した（whiteout）file も、下の層の blob として一式に入るので拒む
+    for path, upper in (("CLAUDE.md", ".wh.CLAUDE.md"), ("app/extra.txt", "app/.wh.extra.txt"), ("opt/.kiro/x", "opt/.wh..kiro")):
+        broken("image の下の層にあり、後の層で消した入れてはいけない file（%s）" % path, "image app に入れてはいけない file: " + path,
+               sized(image_with("app", files=[(path, b"x")], upper=[(upper, b"")])))
     broken("RDS の証明書の truststore の無い image", "image migrator の RDS の証明書の truststore", image_with("migrator", without_truststore=True))
     broken("app と移行用の image の取違え", "image app の起動の命令が、app の image の物でない", image_with("app", config=release_fixture.ROLES["migrator"]))
     broken("移行用の image に app の起動の命令", "image migrator の起動の命令が、migrator の image の物でない",

@@ -51,15 +51,19 @@ source code の完全な写しを機械で読める形で、媒体と送付の�
 無い物は、JAR と表だけで決まるので、試しでも止める。表の使われない行と形の誤りも、試しでも失敗する。
 ClamAV（公式の image は source から作って置くため、OS の package の一覧に出ない）の license は image-licenses.json の行（base の tag と同じ版の
 上流の tag の COPYING.txt と COPYING/ の下の文。全文は JAR の licenses/ の下）の全てで、選ぶ物ではない（AND の expression）。UnRAR の license
-（onlyWith が libclamunrar の行）は、image に libclamunrar の library がある時だけ入れ、有無を一覧と SBOM に書く。base の版が表の版と違えば
-失敗する（版の分からない base は、NOASSERTION と入手先の無い物にする）。ウイルスの定義（署名）は配布物に含めない: ClamAV の image に署名の
-file（CVD・CLD・CUD・cdiff と、clamav の dir の下の定義の file）があれば、試しでも正式でも失敗する。
+（onlyWith が libclamunrar の行）は、image のどれかの層に libclamunrar の library がある時だけ入れ、有無を一覧と SBOM に書く。base の版が
+表の版と違えば失敗する（版の分からない base は、NOASSERTION と入手先の無い物にする）。ウイルスの定義（署名）は配布物に含めない: ClamAV の
+image のどれかの層に署名の file（CVD・CLD・CUD・cdiff と、clamav の dir の下の定義の file。圧縮・固めた形の拡張子の内側も見る。名前に
+依らず先頭が CVD・CLD・CUD の header の物も）があれば、試しでも正式でも失敗する。後の層で消した（whiteout）file も、下の層の blob として
+一式に入るので、層の libclamunrar と署名は、消した印を反映する前の全ての層の名前と先頭で見る。
 納品物（SBOM と一覧）には、人の決定を「提供元が確認（日付）」とだけ書き、確かめた人の名前と repo の表の名前を出さない。
 """
 import argparse
+import bz2
 import hashlib
 import io
 import json
+import lzma
 import os
 import posixpath
 import re
@@ -68,6 +72,7 @@ import unicodedata
 import uuid
 import xml.etree.ElementTree as ElementTree
 import zipfile
+import zlib
 from urllib.parse import quote
 
 import oci_layout
@@ -120,10 +125,17 @@ LICENSE_REF = re.compile(r"\ALicenseRef-[A-Za-z0-9.-]+\Z")
 # UnRAR の library（ClamAV の RAR 形式の展開。license に使い方の制限がある）。image にある時だけ、その license を一覧と SBOM に入れる
 UNRAR_LIBRARY = re.compile(r"(?:\A|/)libclamunrar(?:_iface)?\.so(?:\.[0-9]+)*\Z")
 # ClamAV のウイルスの定義（署名）の file。配布物に含めない（ClamAV の image にあれば、試しでも正式でも失敗する）。CVD・CLD・CUD と差分の
-# cdiff はどこにあっても、他の定義の形（ClamAV の文書の Signatures の拡張子の一覧）は clamav の dir の下にある時に数える
+# cdiff はどこにあっても、他の定義の形（ClamAV の文書の Signatures の拡張子の一覧と、古い zmd・rmd、1.5 の外付けの署名の sign）は clamav の
+# dir の下にある時に数える。名前は大文字と小文字を区別せず、圧縮・固めた形の拡張子（SIGNATURE_WRAPPERS）を外した内側の拡張子も見る。
+# 名前に依らず、先頭が CVD・CLD・CUD の header（SIGNATURE_HEADER）の file と、gzip・xz・bzip2 で圧縮した物・tar の最初の file の先頭が
+# その header の物も数える（zstd 等の標準の library で開けない圧縮の中は、名前だけで見る）
 SIGNATURE_CONTAINERS = (".cvd", ".cld", ".cud", ".cdiff")
 SIGNATURE_FILES = (".cfg", ".cat", ".crb", ".ftm", ".ndb", ".ndu", ".ldb", ".ldu", ".idb", ".cdb", ".cbc", ".pdb", ".gdb", ".wdb", ".hdb",
-                   ".hsb", ".hdu", ".hsu", ".mdb", ".msb", ".mdu", ".msu", ".yar", ".yara", ".fp", ".sfp", ".ign", ".ign2", ".pwdb", ".info")
+                   ".hsb", ".hdu", ".hsu", ".mdb", ".msb", ".mdu", ".msu", ".imp", ".yar", ".yara", ".fp", ".sfp", ".ign", ".ign2", ".pwdb",
+                   ".info", ".zmd", ".rmd", ".sign")
+SIGNATURE_WRAPPERS = (".gz", ".gzip", ".xz", ".bz2", ".zst", ".zstd", ".lz4", ".lzma", ".z", ".tgz", ".tar", ".zip", ".7z", ".sign")
+SIGNATURE_HEADER = b"ClamAV-VDB:"
+GZIP_MAGIC, XZ_MAGIC, NUL = bytes([0x1F, 0x8B]), bytes([0xFD]) + b"7zXZ" + bytes([0]), bytes([0])
 # Maven Central の sources の JAR の URL（sources の行の URL がこの置き場所なら、coordinate の物と一字一句同じでなければならない）
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2/"
 # 納品物（SBOM と一覧）に書く、人の決定の印（確かめた人の名前と repo の表の名前は出さない）
@@ -983,15 +995,52 @@ def jre_sources(java):
     return [pattern % values for pattern in patterns]
 
 
-def signature_files(paths):
-    """image の中の ClamAV のウイルスの定義（署名）の file（/ で始まる path）。CVD・CLD・CUD・cdiff はどこにあっても、他の定義の形は
-    clamav の dir の下にある時に数える。"""
-    found = []
-    for path in sorted(paths):
-        lowered = path.lower()
-        if lowered.endswith(SIGNATURE_CONTAINERS) or ("clamav" in lowered.split("/")[:-1] and lowered.endswith(SIGNATURE_FILES)):
-            found.append("/" + path)
-    return found
+def signature_name(path):
+    """名前が ClamAV のウイルスの定義（署名）の file の物か。大文字と小文字を区別せず、圧縮・固めた形の拡張子を外した内側の拡張子も見る。"""
+    lowered = path.lower()
+    under_clamav = "clamav" in lowered.split("/")[:-1]
+    name = lowered.rpartition("/")[2]
+    while name:
+        if name.endswith(SIGNATURE_CONTAINERS) or (under_clamav and name.endswith(SIGNATURE_FILES)):
+            return True
+        wrapper = next((suffix for suffix in SIGNATURE_WRAPPERS if name.endswith(suffix) and len(name) > len(suffix)), None)
+        if wrapper is None:
+            return False
+        name = name[:-len(wrapper)]
+    return False
+
+
+def unwrapped_head(head):
+    """gzip・xz・bzip2 で圧縮した file の先頭の、展開した後の先頭（読めなければ b""）。"""
+    try:
+        if head[:2] == GZIP_MAGIC:
+            return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(head, 1024)
+        if head[:6] == XZ_MAGIC:
+            return lzma.LZMADecompressor().decompress(head, 1024)
+        if head[:3] == b"BZh":
+            return bz2.BZ2Decompressor().decompress(head, 1024)
+    except (zlib.error, lzma.LZMAError, OSError, EOFError, ValueError):
+        return b""
+    return b""
+
+
+def signature_head(head):
+    """file の先頭が、ClamAV の CVD・CLD・CUD の header か（gzip・xz・bzip2 の中と、tar の最初の file の名前と先頭も見る）。"""
+    for data in (head, unwrapped_head(head)):
+        if data.startswith(SIGNATURE_HEADER):
+            return True
+        if len(data) >= 512 and data[257:262] == b"ustar":
+            if signature_name(data[:100].split(NUL)[0].decode("latin-1")) or data[512:].startswith(SIGNATURE_HEADER):
+                return True
+    return False
+
+
+def signature_files(paths, heads=None):
+    """image の中の ClamAV のウイルスの定義（署名）の file（/ で始まる path）。名前（signature_name）か先頭（signature_head。heads は
+    path -> 先頭の byte 列の list）で数える。paths と heads は、後の層で消した物も含む全ての層の物を渡す（消しても一式に入る）。"""
+    found = {path for path in paths if signature_name(path)}
+    found.update(path for path, blocks in (heads or {}).items() if any(signature_head(block) for block in blocks))
+    return ["/" + path for path in sorted(found)]
 
 
 def clamav_component(layout, paths, collected, table):
@@ -1002,8 +1051,14 @@ def clamav_component(layout, paths, collected, table):
     base = layout.labels.get("org.opencontainers.image.base.name", "")
     match = re.search(r"clamav:([0-9][0-9.]*)", base)
     clamav_version = match.group(1) if match else NOASSERTION
-    unrar = sorted("/" + path for path in paths if UNRAR_LIBRARY.search(path))
-    unrar_note = "image にある（%s）" % "、".join(unrar) if unrar else "image に無い（UnRAR の license は含めない）"
+    # 後の層で消した library も下の層の blob として一式に入るので、全ての層の名前で見る
+    unrar = sorted("/" + path for path in layout.layer_paths if UNRAR_LIBRARY.search(path))
+    hidden = [path for path in unrar if path[1:] not in paths]
+    unrar_note = "image に無い（UnRAR の license は含めない）"
+    if unrar:
+        unrar_note = "image にある（%s）" % "、".join(unrar)
+        if hidden:
+            unrar_note += "。うち %s は、後の層で消されているが、下の層に含まれる" % "、".join(hidden)
     kind = "image の application（clamav）"
     owner = ("clamav", clamav_version)
     collected.managers.add("clamav")
@@ -1041,12 +1096,14 @@ def clamav_component(layout, paths, collected, table):
 
 def image_sbom(name, layout, version, commit, timestamp, jar_digest, collected, bundle, delegations=None, image_licenses=None):
     layout.verify_layers()
+    heads = {} if name == "clamav" else None
     contents, hashes, paths, links = layout.read_files(
-        wanted_in_image, lambda path: (path.startswith("app/") and path.endswith(".jar")) or path == TRUSTSTORE)
+        wanted_in_image, lambda path: (path.startswith("app/") and path.endswith(".jar")) or path == TRUSTSTORE, heads=heads)
     placeholder = layout.labels.get("ses.placeholder") == "true"
     if name == "clamav":
-        # ウイルスの定義（署名）は配布物に含めない。試しでも正式でも、本物でない印の image でも止める
-        found = signature_files(paths)
+        # ウイルスの定義（署名）は配布物に含めない。試しでも正式でも、本物でない印の image でも止める。後の層で消した物も下の層の blob として
+        # 一式に入るので、全ての層の名前と先頭で見る
+        found = signature_files(layout.layer_paths, heads)
         if found:
             raise SbomError("ClamAV の image にウイルスの定義（署名）の file がある（署名は配布物に含めず、起動の時に取る。base は署名を含まない"
                             " _base の tag にする）: %s" % ("、".join(found[:10]) + ("、…" if len(found) > 10 else "")))
@@ -1311,8 +1368,9 @@ def clamav_notes(clamav):
                   "全文は 2 節にあります（ClamAV の公式の source の COPYING.txt と COPYING/ の文）。GPL-2.0-only の文の末尾に、OpenSSL と",
                   "組み合わせることを許す例外の文がありますが、その例外が掛かるのは、その旨を書いた source の file だけです。"]
         if clamav.get("unrar"):
-            notes += ["ClamAV の RAR 形式の展開の部品（UnRAR）の license には、使い方の制限があります。この部品は、RAR の",
-                      "圧縮の方式を作り直すことと、RAR（WinRAR）と互換の圧縮の software を作ることには使えません（2 節の COPYING/COPYING.unrar）。"]
+            notes += ["ClamAV の RAR 形式の展開の部品（UnRAR）の license は、オープンソースの license（自由な software の license）では",
+                      "ありません。使い方に制限があり、この部品は、RAR の圧縮の方式を作り直すことと、RAR（WinRAR）と互換の圧縮の software を",
+                      "作ることには使えません（2 節の COPYING/COPYING.unrar）。"]
         else:
             notes.append("ClamAV の RAR 形式の展開の部品（UnRAR）は、この版の image に含まれていないため、その license は載せていません。")
     notes += ["ClamAV のウイルスの定義（署名）は、この一式に含まれていません（この一覧にも載せていません）。ClamAV が起動のたびに、ClamAV の",

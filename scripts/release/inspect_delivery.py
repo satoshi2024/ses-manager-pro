@@ -63,7 +63,8 @@ DENIED = re.compile(
     r"|(?:^|/)(?:pom\.xml|CLAUDE\.md|AGENTS\.md|\.gitignore|\.gitattributes|\.env[^/]*|application[^/]*\.yml|id_rsa[^/]*|id_ed25519[^/]*)$"
     r"|(?:^|/)db/migration-dev(?:/|$)"
     r"|\.(?:java|class|py|pyc|key|p8|jks|sql)$", re.IGNORECASE)
-# 層の中は base の image の物も含むので、この製品の開発の物だけを拒む
+# 層の中は base の image の物も含むので、この製品の開発の物だけを拒む。後の層で消した（whiteout）file も下の層の blob として一式に
+# 入るので、消した印を反映する前の、全ての層の名前で見る（APP_FILES も同じ）
 DENIED_IN_LAYER = re.compile(
     r"(?:^|/)(?:\.kiro|\.git|\.github|\.claude)(?:/|$)|(?:^|/)(?:CLAUDE\.md|AGENTS\.md|\.env)$|(?:^|/)db/migration-dev(?:/|$)"
     r"|^app/(?:.*/)?(?:pom\.xml|[^/]*\.(?:java|sql|yml|py|sh|key|pem))$")
@@ -283,7 +284,7 @@ def inspect_image(check, archive, stem, item, manifest, arguments):
     check.expect("image %s の label の版" % name, layout.labels.get("org.opencontainers.image.version"), arguments.version)
     check.expect("image %s の label の commit" % name, layout.labels.get("org.opencontainers.image.revision"), arguments.commit)
     check.expect("image %s の本物でない印" % name, layout.labels.get("ses.placeholder") == "true", bool(item.get("placeholder")))
-    denied = sorted(path for path in paths if DENIED_IN_LAYER.search(path) or (name != "clamav" and APP_FILES.search(path)))
+    denied = sorted(path for path in layout.layer_paths if DENIED_IN_LAYER.search(path) or (name != "clamav" and APP_FILES.search(path)))
     if denied:
         check.fail("image %s に入れてはいけない file: %s" % (name, "、".join(denied[:5])))
     if name != "clamav":
