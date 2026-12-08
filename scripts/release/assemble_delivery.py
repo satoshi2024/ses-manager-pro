@@ -84,7 +84,9 @@ REWRITES = (
     ("ops/migrator/README.md", "migrator/README.md"),
     ("docs/delivery/admin-guide.md", "manual/admin-guide.md"),
 )
-LEFTOVER = re.compile(r"(?<![\w/.-])(?:infra|ops|scripts|src|docs|tools|sql|\.kiro|\.github)/[\w.-]")
+# 書換えの後に残った repo の path。語の境目は DEV_TERMS と同じく ASCII の英数字だけを語の文字とする（re.ASCII。日本語の文字の直後の
+# 「手順はdocs/…」も見逃さない）
+LEFTOVER = re.compile(r"(?<![\w/.-])(?:infra|ops|scripts|src|docs|tools|sql|\.kiro|\.github)/[\w.-]", re.ASCII)
 # 企業へ渡す app の task definition の雛形に残す注記と、その中の項目（照合の script が読む物と、ALB・ECS に写す値だけ。
 # 開発の中の記録・作業の番号は渡さない）
 KEPT_NOTES = {"albTargetGroupHealthCheck": ("path", "matcher"), "ecsContainerHealthCheck": ("path",)}

@@ -24,7 +24,8 @@ image は次の 3 つです。**digest は、自社の置き場所（ECR）へ�
 ## 2. 最初にすること
 
 1. この一式が、製品の提供元が作った物のままであることを確かめる（3 章）。
-2. `cloudformation/README.md` の 1 章・2 章を読み、決めることと用意する物をそろえる。
+2. `cloudformation/README.md` の 1 章・2 章を読み、決めることと用意する物をそろえる。login の方式を `OIDC` にする時は、AWS に作る前に、
+   `manual/admin-guide.md`（管理者の手順書）の 4.1 の値で、IdP に client を登録する。
 3. `cloudformation/README.md` の 3 章の順に、AWS に作る。image の置き場所（20-registry）を作った後に、image を写す（4 章）。
 4. DB を作る（`migrator/README.md`）。
 5. 同じ 3 章の続きで、起動して最初の管理者で login する。

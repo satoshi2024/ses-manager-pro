@@ -1,11 +1,25 @@
 package com.ses.ops;
 
+import com.ses.config.OidcClientRegistrationConfiguration;
+import com.ses.config.OidcSecurityProperties;
+import com.ses.config.ProductionSecurityConfigurationValidator;
 import com.ses.config.feature.Feature;
 import com.ses.featureenablement.catalog.FeatureEnablementCatalog;
 import com.ses.featureenablement.catalog.UnitDefinition;
+import com.ses.privacy.production.PrivacyProductionConfigurationValidator;
+import com.ses.service.security.AccountLockService;
+import com.ses.service.security.MfaService;
+import com.ses.service.security.StepUpService;
+import com.ses.service.security.UserActivationPurpose;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,7 +38,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 納品物の管理者の手順書（{@code docs/delivery/admin-guide.md}。納品物では {@code manual/admin-guide.md}）が、画面の表示・開放単位の目録・
- * 役割と一致し、開発の用語と repository の path を含まず、納品物の組立てと AWS の手順書から参照されること。
+ * 役割・時間と人数の定数・single sign-on の設定と一致し、開発の用語と repository の path を含まず、納品物の組立てと AWS の手順書から
+ * 参照されること。
  */
 class AdminGuideTest {
 
@@ -35,13 +50,19 @@ class AdminGuideTest {
     private static final Path ERROR_CONTROLLER = Path.of("src/main/java/com/ses/controller/CustomErrorController.java");
     private static final Path USER_LIST = Path.of("src/main/resources/templates/user/list.html");
     private static final Path MIGRATIONS = Path.of("src/main/resources/db/migration");
+    private static final Path AWS_README = Path.of("infra/aws/README.md");
+    private static final Path DELIVERY_README = Path.of("scripts/release/delivery/README.template.md");
 
-    /** 組立てと検査（{@code scripts/release/assemble_delivery.py}・{@code inspect_delivery.py}）の開発の用語の式と同じ。 */
-    private static final Pattern DEV_TERMS = Pattern.compile(
-            "deploy-runbook|\\bENT-[A-Z]+-[A-Z0-9]|\\bNF[0-9]{2}\\b|\\bDG-[0-9]|\\bSRE-[0-9]|\\bDBA-[0-9]|\\.kiro\\b|\\brecheck\\b");
-    /** 組立ての repository の path の残りの式と同じ。 */
+    /** ASCII の英数字と {@code _} だけを語の文字とする境目（JDK の版で {@code \b} の意味が変わらないよう、明示する）。 */
+    private static final String NOT_AFTER_WORD = "(?<![A-Za-z0-9_])";
+    private static final String NOT_BEFORE_WORD = "(?![A-Za-z0-9_])";
+    /** 組立てと検査（{@code scripts/release/assemble_delivery.py}・{@code inspect_delivery.py}。どちらも re.ASCII）の開発の用語の式と同じ。 */
+    private static final Pattern DEV_TERMS = Pattern.compile("deploy-runbook|" + NOT_AFTER_WORD + "ENT-[A-Z]+-[A-Z0-9]|"
+            + NOT_AFTER_WORD + "NF[0-9]{2}" + NOT_BEFORE_WORD + "|" + NOT_AFTER_WORD + "DG-[0-9]|" + NOT_AFTER_WORD + "SRE-[0-9]|"
+            + NOT_AFTER_WORD + "DBA-[0-9]|\\.kiro" + NOT_BEFORE_WORD + "|" + NOT_AFTER_WORD + "recheck" + NOT_BEFORE_WORD);
+    /** 組立ての repository の path の残りの式（re.ASCII）と同じ。 */
     private static final Pattern LEFTOVER = Pattern.compile(
-            "(?<![\\w/.-])(?:infra|ops|scripts|src|docs|tools|sql|\\.kiro|\\.github)/[\\w.-]");
+            "(?<![A-Za-z0-9_/.-])(?:infra|ops|scripts|src|docs|tools|sql|\\.kiro|\\.github)/[A-Za-z0-9_.-]");
 
     private static final List<String> ROLES = List.of("管理者", "営業", "HR", "マネージャー", "要員");
 
@@ -121,6 +142,34 @@ class AdminGuideTest {
         }
     }
 
+    /** 管理者の人数・設定コードの有効な時間・再確認・ログインの停止・回復コードの後の制限は、code の定数と同じ数を書く。 */
+    @Test
+    void 人数と時間はcodeの定数と同じである() throws Exception {
+        String guide = Files.readString(GUIDE);
+        String roles = section(guide, "### 1.2 ", "## 2. ");
+        assertThat(roles).contains("| 日常の管理者 | 「ロール」が「管理者」の口座。**" + constant("MIN_DAILY_ADMINISTRATORS") + " 名以上** |")
+                .contains("**ちょうど " + (constant("BREAK_GLASS_ADMINISTRATORS") == 1 ? "1 つ" : "?") + "**")
+                .contains("「個人情報の管理（管理者だけ）」にした人。**" + PrivacyProductionConfigurationValidator.MIN_PRIVACY_ADMINISTRATORS + " 名以上**");
+        assertThat(section(guide, "### 3.5 ", "## 4. ")).contains("日常の管理者が " + constant("MIN_DAILY_ADMINISTRATORS") + " 名を")
+                .contains("が " + constant("BREAK_GLASS_ADMINISTRATORS") + " 件を")
+                .contains("個人情報の管理者が " + PrivacyProductionConfigurationValidator.MIN_PRIVACY_ADMINISTRATORS + " 名")
+                .contains("15 分を過ぎていると".replace("15", String.valueOf(StepUpService.WINDOW.toMinutes())));
+
+        Map<String, String> messages = messageValues();
+        String codes = section(guide, "### 5.1 ", "### 5.2 ");
+        for (UserActivationPurpose purpose : UserActivationPurpose.values()) {
+            String button = messages.get("user.security.purpose." + purpose.name());
+            assertThat(button).as("設定コードの発行のボタン " + purpose).isNotBlank();
+            String row = codes.lines().filter(line -> line.startsWith("| ") && line.contains("「" + button + "」")).findFirst().orElse("");
+            assertThat(row).as("5.1 の表の " + button).contains("| " + purpose.lifetime().toHours() + " 時間 |");
+        }
+        assertThat(section(guide, "### 2.6 ", "### 2.7 "))
+                .contains("コードは " + UserActivationPurpose.INITIAL.lifetime().toHours() + " 時間有効");
+        assertThat(codes).contains(MfaService.RECOVERY_ENROLLMENT_RESTRICTION.toHours() + " 時間は確認コードの再入力が要る操作");
+        assertThat(section(guide, "### 5.2 ", "### 5.3 "))
+                .contains("パスワードを " + AccountLockService.MAX_FAILED + " 回誤ると、その口座のログインは " + AccountLockService.LOCK_MINUTES + " 分止まります");
+    }
+
     @Test
     void システムの設定の表のキーは実在する() throws Exception {
         String seeds;
@@ -138,11 +187,15 @@ class AdminGuideTest {
 
     @Test
     void 開発の用語とrepositoryのpathと内部の宛先と秘密を含まない() throws Exception {
+        assertThat(DEV_TERMS.matcher("機能NF05を（ENT-AUTH-F1）手順はrecheckで番号DBA-4の").results().count()).as("日本語の隣の用語").isEqualTo(4);
+        assertThat(DEV_TERMS.matcher("機能NF050を ANF05 rechecked x.kirocode").find()).isFalse();
+        assertThat(LEFTOVER.matcher("手順はdocs/delivery/x.md").find()).as("日本語の直後の path").isTrue();
+
         String guide = Files.readString(GUIDE);
         assertThat(DEV_TERMS.matcher(guide).results().map(m -> m.group()).toList()).as("開発の用語").isEmpty();
         assertThat(LEFTOVER.matcher(guide).results().map(m -> m.group()).toList()).as("repository の path").isEmpty();
         assertThat(guide).doesNotContain("/api/").doesNotContain("admin123").doesNotContain("github").doesNotContain("GitHub")
-                .doesNotContain("\r").doesNotStartWith("﻿");
+                .doesNotContain("\r").doesNotStartWith(String.valueOf((char) 0xFEFF));
         byte[] raw = Files.readAllBytes(GUIDE);
         assertThat(new String(raw, StandardCharsets.UTF_8).getBytes(StandardCharsets.UTF_8)).as("UTF-8").isEqualTo(raw);
     }
@@ -154,21 +207,90 @@ class AdminGuideTest {
                 .contains("(\"docs/delivery/admin-guide.md\", \"manual/admin-guide.md\"),")
                 .contains("(\"manual/\", ");
         assertThat(Files.readString(Path.of("scripts/release/inspect_delivery.py"))).contains("\"manual/admin-guide.md\"");
-        assertThat(Files.readString(Path.of("scripts/release/delivery/README.template.md"))).contains("`manual/admin-guide.md`");
+        String steps = section(Files.readString(DELIVERY_README), "## 2. 最初にすること", "## 3. ").replaceAll("\\s+", "");
+        assertThat(steps).as("IdP の登録は AWS に作る前")
+                .contains("loginの方式を`OIDC`にする時は、AWSに作る前に、`manual/admin-guide.md`（管理者の手順書）の4.1の値で、IdPにclientを登録する")
+                .contains("`manual/admin-guide.md`（管理者の手順書）に従う");
 
-        String aws = Files.readString(Path.of("infra/aws/README.md"));
+        String aws = Files.readString(AWS_README);
         assertThat(section(aws, "### 3.7 ", "### 3.8 ")).contains("管理者の手順書（`docs/delivery/admin-guide.md`）の 2 章");
         String guide = Files.readString(GUIDE);
-        assertThat(guide).startsWith("# 管理者の手順書").contains("**緊急の口座の準備**").contains("製品の手順書");
+        assertThat(guide).startsWith("# 管理者の手順書").contains("製品の手順書");
+        // AWS の手順書の 7.8 が「緊急の口座の準備」を指す。準備の期間（2 つの方式）と、その後（5.4）の受け皿がある
+        assertThat(section(guide, "### 2.5 ", "### 2.6 ")).contains("**緊急の口座の準備**");
+        assertThat(section(guide, "### 2.6 ", "### 2.7 ")).contains("**緊急の口座の準備**");
+        assertThat(section(guide, "### 5.4 ", "## 6. ")).contains("**緊急の口座の準備（準備の期間の後）**");
     }
 
+    /** 外部への送信の 2 つの時: 開くのは次の起動、閉じるのはすぐ（AWS の手順書と手引きが同じことを言う）。 */
     @Test
-    void シングルサインオンの章はPKCEの注意と実際のIdPでの確認を書く() throws Exception {
+    void 次の起動で効く機能は閉じるのがすぐだと両方の手順書に書く() throws Exception {
+        List<String> restart = new ArrayList<>();
+        for (UnitDefinition unit : FeatureEnablementCatalog.standard().units()) {
+            if (unit.restartRequired()) {
+                restart.add(unit.feature().name());
+            }
+        }
+        assertThat(restart).as("次の起動で効く機能").containsExactly("NF05_INBOUND", "NF05_OUTBOUND");
+        assertThat(section(Files.readString(GUIDE), "### 6.4 ", "### 6.5 ")).contains("閉じるのは、すぐ効きます");
+        String aws = section(Files.readString(AWS_README), "### 7.6 ", "### 7.7 ");
+        assertThat(aws).contains("開くのは app の次の起動で効き、閉じるのはすぐ効きます").doesNotContain("開く・閉じるは、app の次の起動で効きます");
+    }
+
+    /** 4.1 の IdP に登録する値は、OIDC の client の登録（code）と同じ。PKCE（S256）を常に送り、二段階認証の値の既定も同じ。 */
+    @Test
+    void シングルサインオンの章はIdPに登録する値とPKCEと二段階認証の値をcodeと同じに書く() throws Exception {
+        OidcSecurityProperties properties = new OidcSecurityProperties();
+        properties.setEnabled(true);
+        properties.setIssuerUri("https://idp.example.com");
+        properties.setAuthorizationUri("https://idp.example.com/authorize");
+        properties.setTokenUri("https://idp.example.com/token");
+        properties.setJwkSetUri("https://idp.example.com/jwks");
+        properties.setUserInfoUri("https://idp.example.com/userinfo");
+        properties.setClientId("guide-client");
+        properties.setClientSecret("guide-secret");
+        Method factory = OidcClientRegistrationConfiguration.class.getDeclaredMethod("oidcClientRegistrationRepository", OidcSecurityProperties.class);
+        factory.setAccessible(true);
+        ClientRegistrationRepository repository = (ClientRegistrationRepository) factory.invoke(new OidcClientRegistrationConfiguration(), properties);
+        ClientRegistration registration = repository.findByRegistrationId(properties.getProviderRegistrationId());
+        assertThat(registration).isNotNull();
+        assertThat(registration.getClientSettings().isRequireProofKey()).as("PKCE を常に送る").isTrue();
+        assertThat(registration.getAuthorizationGrantType()).isEqualTo(AuthorizationGrantType.AUTHORIZATION_CODE);
+        assertThat(registration.getClientAuthenticationMethod()).isEqualTo(ClientAuthenticationMethod.CLIENT_SECRET_BASIC);
+
         String guide = Files.readString(GUIDE);
-        String sso = section(guide, "### 4.1 ", "### 4.2 ").replaceAll("\\s+", "");
-        assertThat(sso).contains("`plain`に固定している時は、`S256`にするか、指定なし（任意）にします")
-                .contains("知らない値（parameter）を拒む設定の時や、IdPの前にWAF").contains("実際のIdPを相手に1度ログインが成立することを確かめます");
-        assertThat(section(guide, "## 9. ", "## 付録 A")).contains("IdP の登録を終えた後の最初のログインが成立しない").contains("`plain`");
+        String table = section(guide, "### 4.1 ", "### 4.2 ");
+        String redirect = registration.getRedirectUri().replace("{baseUrl}", "https://<PublicHostName>")
+                .replace("{registrationId}", registration.getRegistrationId());
+        assertThat(table).contains("| redirect URI（ログインの戻り先） | `" + redirect + "` |")
+                .contains("| scope | " + registration.getScopes().stream().map(s -> "`" + s + "`").collect(Collectors.joining("・")) + " |")
+                .contains("| 許す流れ | authorization code |").contains("client secret basic");
+        assertThat(registration.getScopes()).containsExactly("openid", "profile", "email");
+
+        String compact = table.replaceAll("\\s+", "");
+        assertThat(compact).contains("PKCE（方式は`S256`）").contains("`plain`に固定している時は、`S256`にするか、指定なし（任意）にします")
+                .contains("知らない値（parameter）を拒む設定の時や、IdPの前にWAF").contains("実際のIdPを相手に1度ログインが成立することを確かめます")
+                .contains("この登録は、AWSの手順書でAWSに作る前に行います");
+        // 既定の値（集合。並びは比べない）
+        Set<String> defaults = new TreeSet<>(new OidcSecurityProperties().getAcceptedMfaAmr());
+        Matcher guideDefaults = Pattern.compile("`OidcAcceptedMfaAmr`に入れた値（空なら((?:`[a-z0-9]+`・?)+)）").matcher(compact);
+        assertThat(guideDefaults.find()).as("4.1 の amr の既定").isTrue();
+        assertThat(new TreeSet<>(List.of(guideDefaults.group(1).replace("`", "").split("・")))).isEqualTo(defaults);
+        assertThat(compact).contains("`OidcAcceptedMfaAcr`に入れた値");
+        assertThat(new OidcSecurityProperties().getAcceptedMfaAcr()).as("acr の既定は空").isEmpty();
+
+        String troubles = section(guide, "## 9. ", "## 付録 A");
+        assertThat(troubles).contains("IdP の登録を終えた後の最初のログインが成立しない").contains("`plain`")
+                .contains("`OidcAcceptedMfaAmr`・`OidcAcceptedMfaAcr`").contains("`amr` か `acr`");
+        Matcher awsDefaults = Pattern.compile("\\| `OidcAcceptedMfaAmr` \\| 空 \\| [^|]*空なら既定（`([a-z0-9,]+)`）").matcher(Files.readString(AWS_README));
+        assertThat(awsDefaults.find()).as("AWS の手順書の amr の既定").isTrue();
+        assertThat(new TreeSet<>(List.of(awsDefaults.group(1).split(",")))).isEqualTo(defaults);
+    }
+
+    private static int constant(String name) throws ReflectiveOperationException {
+        Field field = ProductionSecurityConfigurationValidator.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.getInt(null);
     }
 
     private static String unitName(Map<String, String> messages, Feature feature) {

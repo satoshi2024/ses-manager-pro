@@ -36,7 +36,8 @@ IMAGES = ("app", "migrator", "clamav")
 REQUIRED = (
     "README.md", "CHANGELOG.md", "release-manifest.json", "SHA256SUMS", "verify-delivery.sh", "verify-delivery.ps1", "push-image.sh",
     "THIRD-PARTY-NOTICES.txt", "images/images.txt", "images/app.oci.tar", "images/migrator.oci.tar", "images/clamav.oci.tar",
-    "migrator/README.md", "manual/admin-guide.md", "task-definitions/task-definition.prod.json", "task-definitions/task-definition.prod.local-login.json",
+    "migrator/README.md", "manual/admin-guide.md", "task-definitions/task-definition.prod.json",
+    "task-definitions/task-definition.prod.local-login.json",
     "task-definitions/task-definition.migrator.json", "task-definitions/task-definition.migrator-admin.json",
     "task-definitions/task-definition.migrator-ops.json",
     "task-definitions/offline/validate-task-definition.ps1", "task-definitions/offline/validate-migrator-task-definition.ps1",

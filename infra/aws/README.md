@@ -718,7 +718,7 @@ done
    （5 章）。
 3. 30-app の `EnablePartnerOutbound` を `true` にし、`PartnerDestinations`（英小文字の host 名と `:443`）と `PartnerTruststoreFile`
    （`/app/integration-trust/<file の名前>`）を書きます。app から外への通信は 443 番が既に開いているので、security group は変わりません。
-4. 画面「機能の開放」で開きます（開く・閉じるは、app の次の起動で効きます）。
+4. 画面「機能の開放」で開きます（開くのは app の次の起動で効き、閉じるのはすぐ効きます）。
 
 **個人情報の保存期間と保全**（保全の記録の DB）:
 

@@ -642,6 +642,12 @@ def assemble_cases(world):
                  "ODBA-4", "ENT-AWS-", "x.kirocode", "ses-ent-release", "機能NF050を", "機能ANF05を"):
         report("開発の用語に当たらない: " + word, not assemble_delivery.DEV_TERMS.search(word)
                and not inspect_delivery.DEV_TERMS.search(word.encode("utf-8")))
+    # 書換えの後に残った repo の path の式も ASCII の語の境目。日本語の文字の直後の path も見逃さず、英数字や path の一部の後の語は拾わない
+    report("組立ての repo の path の式が ASCII の語の境目", bool(assemble_delivery.LEFTOVER.flags & re.ASCII))
+    for word in ("docs/delivery/x.md", "手順はdocs/delivery/x.md", "見るscripts/release/x.sh", "「infra/aws/README.md」"):
+        report("repo の path に当たる: " + word, bool(assemble_delivery.LEFTOVER.search(word)))
+    for word in ("mydocs/x", "ses-ops/x", "a/docs/x", "x.docs/y", "docs/", "manual/admin-guide.md"):
+        report("repo の path に当たらない: " + word, not assemble_delivery.LEFTOVER.search(word))
     expect("preflight: 版の節が無い", assemble_delivery.main, ["preflight", "--version", "v2027.1.1", "--root", world.root], 1, "節が無い")
     expect("preflight: 試しは節が無くてもよい", assemble_delivery.main, ["preflight", "--version", "v2027.1.1", "--trial", "--root", world.root], 0)
     return stage
