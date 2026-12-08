@@ -76,7 +76,7 @@ class World:
             for source in assemble_delivery.sources(pattern):
                 self.copy(source)
         self.copy(assemble_delivery.TEMPLATE)
-        # 正式の版の場合を確かめるため、写しからは開発の用語を除く（本物の file で正式が止まることは assemble_cases が別に確かめる）
+        # 正式の版の場合を確かめるため、写しからは開発の用語を除く（本物の file で正式が通ることは assemble_cases が別に確かめる）
         self.scrubbed = []
         for base, _, files in os.walk(self.root):
             for name in files:
@@ -546,21 +546,20 @@ def assemble_cases(world):
                        (assemble_delivery.TEMPLATE, "NF07"), ("CHANGELOG.md", "SRE-12"), ("infra/aws/cloudformation/30-app.yaml", "# recheck")):
         other_root("正式の版は、写す file の開発の用語で止まる（%s）" % path, "開発の用語が 1 件残っている",
                    lambda at, path=path, word=word: open(at(path), "a", encoding="utf-8").write("\n%s\n" % word))
-    report("試験の写しから除いた開発の用語は、照合の script と、app の雛形の渡さない注記の物だけ",
-           "infra/ecs/offline/validate-task-definition.ps1" in world.scrubbed and set(world.scrubbed) <= {
-               "infra/ecs/offline/validate-task-definition.ps1", "infra/ecs/task-definition.prod.json", "infra/ecs/task-definition.prod.local-login.json"},
+    report("試験の写しから除いた開発の用語は、app の雛形の渡さない注記の物だけ（照合の script には無い）",
+           "infra/ecs/offline/validate-task-definition.ps1" not in world.scrubbed and set(world.scrubbed) <= {
+               "infra/ecs/task-definition.prod.json", "infra/ecs/task-definition.prod.local-login.json"},
            world.scrubbed)
     expect("同じ出力先へ 2 回は作らない", assemble_delivery.main, world.assemble_arguments(out), 1, "出力先が既にある")
 
     # 検査だけ（時間の掛かる build の前）
     expect("preflight", assemble_delivery.main, ["preflight", "--version", VERSION, "--root", world.root], 0)
-    # 本物の repo の file（照合の script が開発の手順書を指す）では、正式の版は止まり、試しは警告だけで続く。照合の script の言葉を
-    # 企業向けに直した時は、この 2 つを「正式も通る」に書き換える
+    # 本物の repo の file（照合の script も企業向けの言葉にした）では、正式の版も試しも開発の用語を 1 件も出さずに通る。
+    # 開発の用語が戻ると、ここで正式の版の tag の前に止まる
     top = re.search(r"^## (v[0-9.]+)", open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8").read(), re.MULTILINE).group(1)
-    expect("今の repo の file では、正式の版は開発の用語で止まる", assemble_delivery.main, ["preflight", "--version", top, "--root", ROOT], 1,
-           "infra/ecs/offline/validate-task-definition.ps1")
-    expect("今の repo の file でも、試しは警告と件数を出して続く", assemble_delivery.main, ["preflight", "--version", top, "--trial", "--root", ROOT], 0,
-           "WARN 納品物に入れる file に開発の用語が")
+    for title, extra in (("今の repo の file で、正式の版の preflight が通る", []), ("今の repo の file で、試しの preflight も警告を出さずに通る", ["--trial"])):
+        actual, output = call(assemble_delivery.main, ["preflight", "--version", top, "--root", ROOT] + extra)
+        report(title, actual == 0 and "開発の用語" not in output and "WARN" not in output, "rc=%s\n%s" % (actual, output))
     report("組立てと検査の開発の用語の式が同じ", assemble_delivery.DEV_TERMS.pattern == inspect_delivery.DEV_TERMS.pattern.decode("ascii"))
     # 本当の用語には当たり、普通の語（大文字と hyphen の名前・precheck・rechecked 等）には当たらない
     for word in ("deploy-runbook.md", "ENT-AWS-P8c", "(ENT-AUTH-3)", "NF07", "DG-0", "SRE-9", "DBA-4", ".kiro/specs", "recheck",

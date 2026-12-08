@@ -8,15 +8,15 @@
 #   -Mode Actual: checks a definition with real values (the JSON you register, or the output of
 #     `aws ecs describe-task-definition`). No placeholder may remain, every image must be pinned by a registry
 #     digest and the EFS IDs must be real.
-#     -Phase Initial (default): the first start in bootstrap mode (deploy-runbook sections 4 and 4.2).
-#     -Phase Steady -Scheduler Enabled|Disabled: the start that ends bootstrap (deploy-runbook section 5.5) and
-#       every later start. -Scheduler is the expected APP_SCHEDULING_ENABLED: Disabled until the scheduler conditions
-#       of section 4 are met (no sign-off by a person is one of them) and for the drain revision of a release
-#       (section 2), Enabled for the normal state.
-#   The bootstrap reopen of deploy-runbook section 5.7 is not covered.
+#     -Phase Initial (default): the first start in bootstrap mode (the initial setup).
+#     -Phase Steady -Scheduler Enabled|Disabled: the start that ends bootstrap and every later start. -Scheduler is
+#       the expected APP_SCHEDULING_ENABLED: Disabled while the scheduled jobs must stay stopped (before the scheduler
+#       is turned on after the initial setup, and for the drain revision of a version upgrade), Enabled for the
+#       normal state.
+#   Reopening bootstrap after the initial setup is not covered.
 #
 # The task holds exactly two containers, the app (ses-manager) and the ClamAV sidecar (clamav), and the app
-# mounts the uploads volume read-write and the NF07 trust volume (privacy-trust) read-only. The app writes under
+# mounts the uploads volume read-write and the privacy trust documents volume (privacy-trust) read-only. The app writes under
 # UPLOAD_BASE_PATH=/app/uploads/current, a symlink on the uploads volume (checked here by value only).
 #
 # Evidence goes to -EvidenceRoot, by default a new directory under the system temp directory (never inside the
@@ -47,13 +47,13 @@ if (-not $EvidenceRoot) {
   $EvidenceRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ses-task-definition-validation-$stamp-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 }
 if ($Mode -eq 'Template' -and $Phase -ne 'Initial') {
-  throw 'Template mode checks the first-start template only; use -Mode Actual -Phase Steady for the start of deploy-runbook section 5.5'
+  throw 'Template mode checks the first-start template only; use -Mode Actual -Phase Steady for the start that ends bootstrap and every later start'
 }
 if ($Phase -eq 'Steady' -and -not $Scheduler) {
-  throw '-Phase Steady needs -Scheduler Enabled or -Scheduler Disabled: the expected APP_SCHEDULING_ENABLED (deploy-runbook sections 2 and 4)'
+  throw '-Phase Steady needs -Scheduler Enabled or -Scheduler Disabled: the expected APP_SCHEDULING_ENABLED'
 }
 if ($Phase -eq 'Initial' -and $Scheduler -and $Scheduler -ne 'Disabled') {
-  throw 'the first start always runs with the scheduler disabled (deploy-runbook 4); drop -Scheduler or use Disabled'
+  throw 'the first start always runs with the scheduler disabled; drop -Scheduler or use Disabled'
 }
 $ExpectedScheduler = if ($Phase -eq 'Initial') { 'Disabled' } else { $Scheduler }
 
@@ -177,7 +177,7 @@ try {
 if ($td.networkMode -ne 'awsvpc') { Fail 'networkMode!=awsvpc' } else { Ok 'networkMode=awsvpc' }
 if ($td.requiresCompatibilities -notcontains 'FARGATE') { Fail 'missing FARGATE' } else { Ok 'FARGATE' }
 
-# Task size: app 1024 CPU / 2048 MiB + ClamAV sidecar 1024 / 4096 (deploy-runbook section 1.6 item 6). The template keeps these
+# Task size: app 1024 CPU / 2048 MiB + ClamAV sidecar 1024 / 4096. The template keeps these
 # values; a definition with real values may use any combination that Fargate (Linux) offers (AWS document fargate-tasks-services,
 # read on 2026-11-29), written in CPU units and MiB like the template.
 function Test-FargateSize([string]$cpuText, [string]$memoryText) {
@@ -213,7 +213,7 @@ $c = @($td.containerDefinitions | Where-Object { $_.name -eq $AppContainer })[0]
 $scanner = @($td.containerDefinitions | Where-Object { $_.name -eq $ScannerContainer })[0]
 Ok 'containers ses-manager and clamav, nothing else'
 
-# ECS API and Fargate limits (ENT-AWS-P01): RegisterTaskDefinition refuses the definition when a value is outside them, or
+# ECS API and Fargate limits: RegisterTaskDefinition refuses the definition when a value is outside them, or
 # the field does not exist on Fargate. Ranges from the AWS documents API_HealthCheck, API_ContainerDefinition,
 # API_ContainerRestartPolicy, API_EphemeralStorage, API_LinuxParameters, API_KernelCapabilities and fargate-tasks-services,
 # read on 2026-11-29. An absent value takes the ECS default.
@@ -398,10 +398,10 @@ if ($Mode -eq 'Template') {
   if ($doc.PSObject.Properties.Name -contains '_offlineAcceptanceNotes' -or $td.PSObject.Properties.Name -contains '_offlineAcceptanceNotes') {
     Fail '_offlineAcceptanceNotes must be removed before registering (ECS rejects unknown fields)'
   }
-  Info 'the ALB target group health check is not part of a task definition: confirm /actuator/health/readiness with matcher 200 on the target group (forwarded-header-sanitize-notes 3.2)'
+  Info 'the ALB target group health check is not part of a task definition: confirm /actuator/health/readiness with matcher 200 on the target group'
 }
 
-# Volumes: uploads (read-write) and the NF07 trust documents (read-only), both on EFS with transit encryption.
+# Volumes: uploads (read-write) and the privacy trust documents (read-only), both on EFS with transit encryption.
 $volumeAp = @{}
 foreach ($volumeName in @('uploads', $TrustVolume)) {
   $volume = @($td.volumes | Where-Object { $_.name -eq $volumeName })[0]
@@ -417,8 +417,8 @@ foreach ($volumeName in @('uploads', $TrustVolume)) {
     if ($ap -notmatch '^fsap-[0-9a-f]{8,}$') { Fail "volume ${volumeName}: EFS accessPointId must be a real fsap-<hex> id" }
   }
   if ([string]$efs.transitEncryption -ne 'ENABLED') { Fail "volume ${volumeName}: EFS transitEncryption must be ENABLED" }
-  # The file system policy grants by the task role (deploy-runbook 1.6 item 11); without IAM the mount is anonymous.
-  if ([string]$efs.authorizationConfig.iam -ne 'ENABLED') { Fail "volume ${volumeName}: EFS authorizationConfig.iam must be ENABLED (deploy-runbook 1.6 item 11)" }
+  # The file system policy grants by the task role; without IAM the mount is anonymous.
+  if ([string]$efs.authorizationConfig.iam -ne 'ENABLED') { Fail "volume ${volumeName}: EFS authorizationConfig.iam must be ENABLED" }
   $volumeAp[$volumeName] = $ap
   (Assert-EfsRootDirectoryRule $volumeName $efs) | ForEach-Object { $lines.Add($_) }
 }
@@ -426,12 +426,12 @@ if ($volumeAp['uploads'] -eq $volumeAp[$TrustVolume]) { Fail 'privacy-trust must
 $uploadsMount = @($c.mountPoints | Where-Object { $_.sourceVolume -eq 'uploads' })[0]
 $trustMount = @($c.mountPoints | Where-Object { $_.sourceVolume -eq $TrustVolume })[0]
 if (-not $uploadsMount -or $uploadsMount.containerPath -ne '/app/uploads' -or $uploadsMount.readOnly -eq $true) { Fail 'ses-manager must mount uploads read-write at /app/uploads' }
-if (-not $trustMount -or $trustMount.readOnly -ne $true -or [string]$trustMount.containerPath -notmatch '^/[^.]') { Fail 'ses-manager must mount privacy-trust read-only at an absolute path (deploy-runbook 1.6 item 11)' }
+if (-not $trustMount -or $trustMount.readOnly -ne $true -or [string]$trustMount.containerPath -notmatch '^/[^.]') { Fail 'ses-manager must mount privacy-trust read-only at an absolute path' }
 $trustPath = ([string]$trustMount.containerPath).TrimEnd('/')
 if ($trustPath -eq '' -or $trustPath -eq '/app' -or $trustPath -eq '/app/config' -or $trustPath.StartsWith('/app/config/') -or $trustPath -eq '/app/uploads' -or $trustPath.StartsWith('/app/uploads/')) {
-  Fail 'privacy-trust must not mount at /, /app, /app/config (Spring working-directory config location) or /app/uploads (deploy-runbook 1.6 item 11)'
+  Fail 'privacy-trust must not mount at /, /app, /app/config (Spring working-directory config location) or /app/uploads'
 }
-# The same rule for every mount of ses-manager, not only privacy-trust (recheck fe-e-code P3-1): no volume may land on a
+# The same rule for every mount of ses-manager, not only privacy-trust: no volume may land on a
 # Spring working-directory config location (/app, /app/config and below; the image WORKDIR is /app), and containerPath
 # must be written in normal form, because the container runtime normalizes //, /./ and /../ before it mounts
 # (/app//config, /app/./config and /app/privacy-trust/../config all become /app/config).
@@ -454,10 +454,10 @@ if ($null -ne $c.workingDirectory -and [string]$c.workingDirectory -ne '') {
 Ok 'uploads (read-write) and privacy-trust (read-only, own access point, outside /app/config) on EFS with transit encryption and IAM authorization'
 Ok 'no ses-manager mount on a Spring config location, mount paths in normal form, image working directory kept'
 
-# Writable paths under the read-only root filesystem (ENT-AWS-P01). A Fargate bind volume belongs to root with mode 0755
+# Writable paths under the read-only root filesystem. A Fargate bind volume belongs to root with mode 0755
 # unless the Dockerfile of the image declares the same absolute path as a VOLUME and gives it an owner before that (AWS
-# document bind-mounts, read on 2026-11-29). So the bind volumes are exactly the paths that the images declare (Dockerfile and
-# infra/ecs/clamav/Dockerfile; ContainerWritablePathTest compares them), and the containers run as the user of the image.
+# document bind-mounts, read on 2026-11-29). So the bind volumes are exactly the paths that the images declare (the Dockerfiles
+# of the app and ClamAV images; the product's tests compare them), and the containers run as the user of the image.
 $declaredPaths = @{ $AppContainer = @('/tmp'); $ScannerContainer = @('/run/clamav', '/tmp', '/var/lib/clamav', '/var/log/clamav') }
 foreach ($cd in @($c, $scanner)) {
   $mounted = @(foreach ($m in @($cd.mountPoints)) {
@@ -497,14 +497,13 @@ $duplicates = @($byKey.Values | Where-Object { $_.Count -gt 1 } | ForEach-Object
 if ($duplicates.Count -gt 0) { Fail ('settings given more than once: ' + ($duplicates -join ', ')) }
 Ok 'each setting given once'
 
-# Legacy feature switches and retired settings (the values moved to the settings of /feature-enablement, and the former
-# sign-off and decision values that no longer exist; feature-enablement-console design section 10, deploy-runbook 1.0
-# row 42; FE-E01). All 13 units are opened by one administrator inside /feature-enablement, so these
-# names are refused in both phases, whether in environment, secrets or SPRING_APPLICATION_JSON, in any spelling. The
-# two arrays match FeatureEnablementProductionValidator (checked by FeatureEnablementLegacySettingTest). The wildcard in
-# Test-LegacyKey (FEATURENF*ENABLED, APPFEATURES*ENABLED) exists only on this side: it also refuses switch names the
-# app does not bind to anything (FEATURE_NF08_ENABLED, FEATURE_NF07_RETENTION_ENABLED, ...), which is stricter than the
-# app and is covered by the self-test cases that hit only the wildcard.
+# Legacy feature switches and retired settings (the values moved to the settings of the feature enablement screen
+# /feature-enablement, and the former sign-off and decision values that no longer exist). Every additional feature is
+# opened by one administrator inside /feature-enablement, so these names are refused in both phases, whether in
+# environment, secrets or SPRING_APPLICATION_JSON, in any spelling. The two arrays match the check that the app runs at
+# start (the product's tests compare them). The wildcard in Test-LegacyKey (FEATURENF*ENABLED, APPFEATURES*ENABLED)
+# exists only on this side: it also refuses switch names the app does not bind to anything (FEATURE_NF08_ENABLED,
+# FEATURE_NF07_RETENTION_ENABLED, ...), which is stricter than the app.
 $legacySwitchKeys = @(
   'FEATURENF01ENABLED', 'APPFEATURESNF01ENABLED',
   'FEATURENF01DUALCONFIRMATIONENABLED', 'APPFEATURESNF01DUALCONFIRMATIONENABLED',
@@ -535,7 +534,7 @@ function Test-LegacyKey([string]$k) {
 }
 $legacyFound = @($allNames | Where-Object { Test-LegacyKey (NameKey $_) })
 if ($legacyFound.Count -gt 0) {
-  Fail ('legacy feature switches and retired settings must not be set in any phase; open features inside the system (/feature-enablement; deploy-runbook 1.0 row 42): ' + ($legacyFound -join ','))
+  Fail ('legacy feature switches and retired settings must not be set in any phase; open features inside the system (/feature-enablement): ' + ($legacyFound -join ','))
 }
 
 # Settings judged by their value must be visible, so they belong in environment, not in the secret store.
@@ -547,42 +546,42 @@ $mustBeVisible = @('SPRING_PROFILES_ACTIVE', 'APP_SCHEDULING_ENABLED', 'SECURITY
   'FEATURE_ENABLEMENT_ALLOWED', 'INTEGRATION_HUB_BOUND_TENANT_ID', 'OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR',
   'PERSISTENT_SESSION_ENABLED', 'MFA_CURRENT_KEY_VERSION', 'LOGIN_MODE', 'EMERGENCY_ACCESS_EXPIRES_AT', 'EMERGENCY_ACCESS_TICKET')
 $visibleKeys = @($mustBeVisible | ForEach-Object { NameKey $_ })
-# BACKUP_QUIESCE_* (deploy-runbook 1.0 rows 31-41) are all judged by value.
+# BACKUP_QUIESCE_* are all judged by value.
 $hidden = @($secretNames | Where-Object { $k = NameKey $_; $visibleKeys -contains $k -or $k.StartsWith('BACKUPQUIESCE') })
 if ($hidden.Count -gt 0) { Fail ('settings checked by value must be in environment, not secrets: ' + ($hidden -join ',')) }
 
-# Feature enablement (feature-enablement-console design section 10, deploy-runbook 1.0 row 42): features are opened inside
+# Feature enablement: features are opened inside
 # the system, and the deployment carries only the emergency master switch. The app reads its raw text and refuses
 # anything but true or false (yes, on, 1 and upper case bind as booleans in Spring, so they are refused here too); the
 # operational values (APP_FEATURE_ENABLEMENT_*, FEATURE_ENABLEMENT_* other than the switch) must not be overridden.
 $enablementAllowed = @($c.environment | Where-Object { $_.name -ceq 'FEATURE_ENABLEMENT_ALLOWED' } | ForEach-Object { [string]$_.value })
-if ($enablementAllowed.Count -ne 1) { Fail 'FEATURE_ENABLEMENT_ALLOWED missing: set true (false only for the emergency stop and the first start after a restore) (deploy-runbook 1.0 row 42)' }
-if ($enablementAllowed[0] -cne 'true' -and $enablementAllowed[0] -cne 'false') { Fail 'FEATURE_ENABLEMENT_ALLOWED must be exactly true or false: the app refuses yes, on, 1, upper case and spaces (deploy-runbook 1.0 row 42)' }
+if ($enablementAllowed.Count -ne 1) { Fail 'FEATURE_ENABLEMENT_ALLOWED missing: set true (false only for the emergency stop and the first start after a restore)' }
+if ($enablementAllowed[0] -cne 'true' -and $enablementAllowed[0] -cne 'false') { Fail 'FEATURE_ENABLEMENT_ALLOWED must be exactly true or false: the app refuses yes, on, 1, upper case and spaces' }
 $enablementOverrides = @($allNames | Where-Object {
     $k = NameKey $_
     $k.StartsWith('APPFEATUREENABLEMENT') -or ($k.StartsWith('FEATUREENABLEMENT') -and $_ -cne 'FEATURE_ENABLEMENT_ALLOWED')
   })
-if ($enablementOverrides.Count -gt 0) { Fail ('feature-enablement operational settings must not be set; only FEATURE_ENABLEMENT_ALLOWED (deploy-runbook 1.0 row 42): ' + ($enablementOverrides -join ',')) }
+if ($enablementOverrides.Count -gt 0) { Fail ('feature-enablement operational settings must not be set; only FEATURE_ENABLEMENT_ALLOWED: ' + ($enablementOverrides -join ',')) }
 Ok "FEATURE_ENABLEMENT_ALLOWED=$($enablementAllowed[0]) in environment; no feature-enablement operational override"
 
-# deploy-runbook.md section 4: prod alone, and no other profile or configuration source the validator cannot read.
+# SPRING_PROFILES_ACTIVE: prod alone, and no other profile or configuration source the validator cannot read.
 $profiles = @($c.environment | Where-Object { $_.name -eq 'SPRING_PROFILES_ACTIVE' } | ForEach-Object { ([string]$_.value).Trim() })
-if ($profiles.Count -ne 1 -or $profiles[0] -cne 'prod') { Fail 'SPRING_PROFILES_ACTIVE must be exactly prod (deploy-runbook 4)' }
+if ($profiles.Count -ne 1 -or $profiles[0] -cne 'prod') { Fail 'SPRING_PROFILES_ACTIVE must be exactly prod' }
 $configSources = @($allNames | Where-Object {
     $k = NameKey $_
     $k -eq 'SPRINGPROFILESINCLUDE' -or $k.StartsWith('SPRINGPROFILESGROUP') -or $k.StartsWith('SPRINGCONFIG')
   })
 if ($configSources.Count -gt 0) { Fail ('extra profile or configuration sources must not be set: ' + ($configSources -join ',')) }
 $flyway = @($allNames | Where-Object { (NameKey $_).StartsWith('SPRINGFLYWAY') })
-if ($flyway.Count -gt 0) { Fail ('spring.flyway settings such as SPRING_FLYWAY_ENABLED must not be set (deploy-runbook 4): ' + ($flyway -join ',')) }
+if ($flyway.Count -gt 0) { Fail ('spring.flyway settings such as SPRING_FLYWAY_ENABLED must not be set: ' + ($flyway -join ',')) }
 Ok 'SPRING_PROFILES_ACTIVE=prod alone; value-checked settings in environment; no extra profile or config source; no Flyway setting'
 
 # Canonical property names bind just like the short names declared in application*.yml and win over the yml
 # defaults (APP_SECURITY_BOOTSTRAP_ENABLED reaches the property behind SECURITY_BOOTSTRAP_ENABLED, MANAGEMENT_* opens
 # actuator endpoints). Under these property trees only the declared short names are allowed, so every such setting is
 # one this validator reads (APP_UPLOAD_BASE_PATH would move the upload root off the current symlink). integration.hub is
-# not among them: opening NF05 sets approval lists and the provider mode that have no short name (DG-05 draft
-# section 4), and its two switches are caught above in any spelling.
+# not among them: opening the external system integration sets approval lists and the provider mode that have no short
+# name, and its two switches are caught above in any spelling.
 $declared = New-Object System.Collections.Generic.HashSet[string]
 # The delivered package has no source code: the release job writes the same names next to this script (declared-env.txt, taken from
 # the application*.yml inside the release JAR). The repository never holds that file, so here the names always come from the yml.
@@ -611,8 +610,8 @@ $canonical = @($allNames | Where-Object {
     @($guardedTrees | Where-Object { $k.StartsWith($_) }).Count -gt 0 -and -not $declared.Contains($n)
   })
 if ($canonical.Count -gt 0) { Fail ('settings under guarded property trees must use the short names declared in application.yml: ' + ($canonical -join ',')) }
-# The connection of the business database comes from DB_URL only (ENT-AWS-P34): another URL, driver, pool or driver property could
-# weaken sslMode=VERIFY_IDENTITY. The app refuses that at start too (ProductionDatabaseConnectionGuard).
+# The connection of the business database comes from DB_URL only: another URL, driver, pool or driver property could
+# weaken sslMode=VERIFY_IDENTITY. The app refuses that at start too.
 $connectionKeys = @('SPRINGDATASOURCEURL', 'SPRINGDATASOURCETYPE', 'SPRINGDATASOURCEDRIVERCLASSNAME', 'SPRINGDATASOURCEHIKARIJDBCURL',
   'SPRINGDATASOURCEHIKARIDRIVERCLASSNAME', 'SPRINGDATASOURCEHIKARIDATASOURCE')
 $connection = @($allNames | Where-Object { $k = NameKey $_; @($connectionKeys | Where-Object { $k.StartsWith($_) }).Count -gt 0 })
@@ -651,31 +650,31 @@ if ($Mode -eq 'Template') {
 }
 Ok 'no secrets in environment[] (secret store references only)'
 
-# ENT-AUTH-F1 (deploy-runbook 1.0 row 43): the login mode. LOGIN_MODE is given once in environment as exactly OIDC or LOCAL
+# The login mode. LOGIN_MODE is given once in environment as exactly OIDC or LOCAL
 # (case-sensitive, no space; the app compares the raw value). The app derives OIDC_ENABLED and LOCAL_LOGIN_ENABLED from it and
 # refuses to start when either is given in any spelling, so they are refused here too. LOCAL keeps no OIDC setting other
 # than the tenant (and the break-glass names and entry, which are read in both modes).
 $loginModeValues = @($c.environment | Where-Object { [string]$_.name -ceq 'LOGIN_MODE' } | ForEach-Object { [string]$_.value })
 if ($loginModeValues.Count -ne 1 -or ($loginModeValues[0] -cne 'OIDC' -and $loginModeValues[0] -cne 'LOCAL')) {
-  Fail 'LOGIN_MODE must be given once in environment as exactly OIDC or LOCAL (deploy-runbook 1.0 row 43)'
+  Fail 'LOGIN_MODE must be given once in environment as exactly OIDC or LOCAL'
 }
 $loginMode = $loginModeValues[0]
 $derivedLoginKeys = @('OIDCENABLED', 'LOCALLOGINENABLED', 'APPSECURITYOIDCENABLED', 'APPSECURITYOIDCLOCALLOGINENABLED')
 $derivedLogin = @($allNames | Where-Object { $k = NameKey $_; ($derivedLoginKeys -contains $k) -or $k.StartsWith('APPSECURITYLOGINMODES') })
 if ($derivedLogin.Count -gt 0) {
-  Fail ('OIDC_ENABLED and LOCAL_LOGIN_ENABLED follow LOGIN_MODE and must not be set (deploy-runbook 1.0 row 43): ' + ($derivedLogin -join ','))
+  Fail ('OIDC_ENABLED and LOCAL_LOGIN_ENABLED follow LOGIN_MODE and must not be set: ' + ($derivedLogin -join ','))
 }
 if ($loginMode -ceq 'LOCAL') {
   $localOidcAllowed = @('OIDCTENANTID', 'APPSECURITYOIDCTENANTID', 'APPSECURITYOIDCBREAKGLASSUSERNAMES', 'APPSECURITYOIDCBREAKGLASSLOGINENABLED')
   $oidcLeft = @($allNames | Where-Object { $k = NameKey $_; ($k.StartsWith('OIDC') -or $k.StartsWith('APPSECURITYOIDC')) -and ($localOidcAllowed -notcontains $k) })
   if ($oidcLeft.Count -gt 0) {
-    Fail ('LOGIN_MODE=LOCAL keeps no OIDC setting other than OIDC_TENANT_ID (deploy-runbook 1.0 rows 6-12): ' + ($oidcLeft -join ','))
+    Fail ('LOGIN_MODE=LOCAL keeps no OIDC setting other than OIDC_TENANT_ID: ' + ($oidcLeft -join ','))
   }
 }
 Ok "login mode $loginMode (OIDC_ENABLED and LOCAL_LOGIN_ENABLED not set)"
 
-# deploy-runbook.md section 1.0: rows 1-26 are always required, except rows 6-12 (the IdP) in the LOCAL login mode; rows 27-30
-# (freee) only with FREEE_ENABLED=true. Only the presence of each name is checked here; values stay placeholders in the template.
+# The settings that the prod start requires: always required, except the IdP settings in the LOCAL login mode; the freee
+# settings only with FREEE_ENABLED=true. Only the presence of each name is checked here; values stay placeholders in the template.
 $requiredStartup = @('DB_URL','DB_USERNAME','DB_PASSWORD','TRUSTED_PROXIES','OIDC_TENANT_ID','LOGIN_MODE')
 if ($loginMode -ceq 'OIDC') {
   $requiredStartup += @('OIDC_ISSUER_URI','OIDC_AUTHORIZATION_URI','OIDC_TOKEN_URI','OIDC_JWK_SET_URI','OIDC_USER_INFO_URI',
@@ -693,8 +692,8 @@ if ($freeeOn) {
   $requiredStartup += @('FREEE_CLIENT_ID','FREEE_CLIENT_SECRET','FREEE_REDIRECT_URI','FREEE_TOKEN_ENCRYPTION_KEY')
 }
 $missing = @($requiredStartup | Where-Object { $allNames -notcontains $_ })
-if ($missing.Count -gt 0) { Fail ("prod startup settings missing (deploy-runbook 1.0): " + ($missing -join ',')) }
-if ($freeeOn) { Ok 'prod startup settings present (deploy-runbook 1.0 rows 1-30, freee on)' } else { Ok 'prod startup settings present (deploy-runbook 1.0 rows 1-26, freee off)' }
+if ($missing.Count -gt 0) { Fail ("prod startup settings missing: " + ($missing -join ',')) }
+if ($freeeOn) { Ok 'prod startup settings present (freee on)' } else { Ok 'prod startup settings present (freee off)' }
 
 function EnvValues([string]$name) {
   @($c.environment | Where-Object { $_.name -eq $name } | ForEach-Object {
@@ -703,52 +702,52 @@ function EnvValues([string]$name) {
     })
 }
 
-# deploy-runbook.md section 1.0 operational settings and the 2026-11-18 decisions (section 1.6 items 6, 7, 11).
+# The operational settings that the deployment must give.
 $requiredOperational = @('FILE_SCANNER_HOST','FILE_SCANNER_PORT','METRICS_SCRAPER_ENABLED','METRICS_SCRAPER_USERNAME','METRICS_SCRAPER_PASSWORD','PRIVACY_TRUST_KMS_ANCHOR_FILE','UPLOAD_BASE_PATH','INTEGRATION_HUB_BOUND_TENANT_ID')
 $missingOperational = @($requiredOperational | Where-Object { $allNames -notcontains $_ })
-if ($missingOperational.Count -gt 0) { Fail ("operational settings missing (deploy-runbook 1.0): " + ($missingOperational -join ',')) }
+if ($missingOperational.Count -gt 0) { Fail ("operational settings missing: " + ($missingOperational -join ',')) }
 if (-not ((@(EnvValues 'FILE_SCANNER_HOST') | Where-Object { $_ -eq '127.0.0.1' -or $_ -eq 'localhost' }))) { Fail 'FILE_SCANNER_HOST must be the sidecar on the loopback (127.0.0.1)' }
 if (-not ((@(EnvValues 'FILE_SCANNER_PORT')) -contains '3310')) { Fail 'FILE_SCANNER_PORT must be clamd 3310' }
-if (-not ((@(EnvValues 'METRICS_SCRAPER_ENABLED') | ForEach-Object { $_.ToLowerInvariant() }) -contains 'true')) { Fail 'METRICS_SCRAPER_ENABLED=true missing: metrics are scraped through the ALB with the scraper account (deploy-runbook 1.6 item 7)' }
-# Decided 2026-11-18 (deploy-runbook 1.6 item 11 (f)): the app writes under the relative symlink current, so that a
+if (-not ((@(EnvValues 'METRICS_SCRAPER_ENABLED') | ForEach-Object { $_.ToLowerInvariant() }) -contains 'true')) { Fail 'METRICS_SCRAPER_ENABLED=true missing: metrics are scraped through the ALB with the scraper account' }
+# The app writes under the relative symlink current, so that a
 # restore switches versions with one rename. Both modes, exact name and value (no trimming, case-sensitive).
 $uploadBase = @($c.environment | Where-Object { [string]$_.name -ceq 'UPLOAD_BASE_PATH' } | ForEach-Object { [string]$_.value })
 if ($uploadBase.Count -ne 1 -or $uploadBase[0] -cne '/app/uploads/current') {
-  Fail 'UPLOAD_BASE_PATH must be exactly /app/uploads/current (the current symlink under the uploads mount; deploy-runbook 1.6 item 11 (f))'
+  Fail 'UPLOAD_BASE_PATH must be exactly /app/uploads/current (the current symlink under the uploads mount)'
 }
 Ok 'ClamAV sidecar on 127.0.0.1:3310, metrics scraper on, PRIVACY_TRUST_KMS_ANCHOR_FILE present, UPLOAD_BASE_PATH=/app/uploads/current'
-# The deployment tenant of NF05 (deploy-runbook 1.0, SRE-10): the same value from the first start on. The app starts without
+# The deployment tenant of the external system integration: the same value from the first start on. The app starts without
 # it, so only this check finds a missing one. Both modes and phases, exact name, and the raw value (no trimming) must have
-# the form that the DG-05 digest accepts (IntegrationHubApprovalDigest.TENANT): the app does not trim the value for the OFF
-# row fingerprint and the tenant binding, so a space around it would keep NF05 closed. A placeholder is refused with the
+# the form that the app accepts for the tenant: the app does not trim the value for the fingerprint of the closed
+# state and the tenant binding, so a space around it would keep the integration closed. A placeholder is refused with the
 # others in the actual mode, and the value is not compared with OIDC_TENANT_ID. The canonical spelling of the property would
 # win over this one (integration.hub is not among the guarded trees), so it is refused as well.
 $boundTenant = @($c.environment | Where-Object { [string]$_.name -ceq 'INTEGRATION_HUB_BOUND_TENANT_ID' } | ForEach-Object { [string]$_.value })
 if ($boundTenant.Count -ne 1 -or $boundTenant[0] -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}\z') {
-  Fail 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment with the deployment tenant (1 to 100 characters of A-Z a-z 0-9 . _ : -, starting with a letter or digit, no space around it), the same value at every start (deploy-runbook 1.0, SRE-10)'
+  Fail 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment with the deployment tenant (1 to 100 characters of A-Z a-z 0-9 . _ : -, starting with a letter or digit, no space around it), the same value at every start'
 }
 $boundTenantOther = @($allNames | Where-Object { (NameKey $_) -eq 'INTEGRATIONHUBTOPOLOGYBOUNDTENANTID' })
-if ($boundTenantOther.Count -gt 0) { Fail ('the NF05 deployment tenant must be given only as INTEGRATION_HUB_BOUND_TENANT_ID: ' + ($boundTenantOther -join ',')) }
+if ($boundTenantOther.Count -gt 0) { Fail ('the deployment tenant of the external system integration must be given only as INTEGRATION_HUB_BOUND_TENANT_ID: ' + ($boundTenantOther -join ',')) }
 Ok 'INTEGRATION_HUB_BOUND_TENANT_ID in environment, in the form of a deployment tenant'
 
-# deploy-runbook.md section 1.0 "values that must not be set": each of these stops the prod start.
+# Values that must not be set: each of these stops the prod start.
 $forbidden = [ordered]@{
   'BREAK_GLASS_LOGIN_ENABLED' = 'false';
   'OIDC_REQUIRE_MFA_ASSURANCE' = 'false'; 'MFA_ENABLED' = 'false'; 'MFA_REQUIRED_FOR_BREAK_GLASS' = 'false';
   'ALLOW_UNTRACKED_SESSIONS' = 'true'; 'PERSISTENT_SESSION_ENABLED' = 'false'; 'AI_EXTERNAL_SEND_ENABLED' = 'true'
 }
 foreach ($name in $forbidden.Keys) {
-  if ((EnvValues $name | ForEach-Object { $_.ToLowerInvariant() }) -contains $forbidden[$name]) { Fail "$name=$($forbidden[$name]) stops the prod start (deploy-runbook 1.0)" }
+  if ((EnvValues $name | ForEach-Object { $_.ToLowerInvariant() }) -contains $forbidden[$name]) { Fail "$name=$($forbidden[$name]) stops the prod start" }
 }
 if (((EnvValues 'CLOUDSIGN_ENABLED') | ForEach-Object { $_.ToLowerInvariant() }) -contains 'true' -and $allNames -notcontains 'CLOUDSIGN_CLIENT_ID') {
-  Fail 'CLOUDSIGN_ENABLED=true without CLOUDSIGN_CLIENT_ID stops the prod start (deploy-runbook 1.0)'
+  Fail 'CLOUDSIGN_ENABLED=true without CLOUDSIGN_CLIENT_ID stops the prod start'
 }
 # Spring also binds no, off and 0 as false, so the only value accepted for the persistent sessions is true (any case, no space).
 $persistentSession = @($c.environment | Where-Object { (NameKey ([string]$_.name)) -eq 'PERSISTENTSESSIONENABLED' } | ForEach-Object { [string]$_.value })
-if (@($persistentSession | Where-Object { $_ -ne 'true' }).Count -gt 0) { Fail 'PERSISTENT_SESSION_ENABLED must be true when it is given: no, off, 0 and other values disable the persistent sessions or stop the prod start (deploy-runbook 1.0)' }
-Ok 'no value that deploy-runbook 1.0 forbids'
+if (@($persistentSession | Where-Object { $_ -ne 'true' }).Count -gt 0) { Fail 'PERSISTENT_SESSION_ENABLED must be true when it is given: no, off, 0 and other values disable the persistent sessions or stop the prod start' }
+Ok 'no value that stops the prod start'
 
-# MFA key rotation (deploy-runbook 1.0): a current version other than v1 needs its own key, given only as MFA_KEYRING_V2 or
+# MFA key rotation: a current version other than v1 needs its own key, given only as MFA_KEYRING_V2 or
 # MFA_KEYRING_V3 from the secret store. v1 is MFA_ENCRYPTION_KEY, which is always required. The app refuses to start without
 # the key of the current version, so a version without a key name (v4, V2) stops the start as well.
 $mfaKeyNames = [ordered]@{ 'v1' = 'MFA_ENCRYPTION_KEY'; 'v2' = 'MFA_KEYRING_V2'; 'v3' = 'MFA_KEYRING_V3' }
@@ -758,7 +757,7 @@ foreach ($mfaVersion in @($mfaVersions | Where-Object { $_ -ne '' })) {
   $mfaKeyName = $null
   foreach ($known in $mfaKeyNames.Keys) { if ($known -ceq $mfaVersion) { $mfaKeyName = $mfaKeyNames[$known] } }
   if ($null -eq $mfaKeyName -or $secretNames -cnotcontains $mfaKeyName) {
-    Fail 'MFA_CURRENT_KEY_VERSION must be v1, v2 or v3 with its key in secrets (MFA_ENCRYPTION_KEY, MFA_KEYRING_V2, MFA_KEYRING_V3): the app refuses to start without the key of the current version (deploy-runbook 1.0)'
+    Fail 'MFA_CURRENT_KEY_VERSION must be v1, v2 or v3 with its key in secrets (MFA_ENCRYPTION_KEY, MFA_KEYRING_V2, MFA_KEYRING_V3): the app refuses to start without the key of the current version'
   }
 }
 Ok 'the key of the current MFA key version is given in secrets'
@@ -768,8 +767,8 @@ Ok 'the key of the current MFA key version is given in secrets'
 # values off, so OIDC_ACCEPTED_MFA_ACR must then give one; with neither, nobody could log in and the app refuses to start.
 # Commas alone count as empty. Another spelling is not read by the app (or only on some hosts), so it is refused.
 # Values that do not mean multi-factor authentication are refused in any case (RFC 8176 amr values of one factor, of no
-# factor or of an environment check, and acr 0 of OpenID Connect Core). The two lists match NON_MULTI_FACTOR_AMR and
-# NON_MULTI_FACTOR_ACR of ProductionSecurityConfigurationValidator (checked by ProductionTaskDefinitionTemplateTest).
+# factor or of an environment check, and acr 0 of OpenID Connect Core). The two lists match the lists that
+# the app checks at start (the product's tests compare them).
 $mfaClaimNames = @('OIDC_ACCEPTED_MFA_AMR', 'OIDC_ACCEPTED_MFA_ACR')
 $mfaClaimKeys = @($mfaClaimNames | ForEach-Object { NameKey $_ })
 $mfaClaimOdd = @($allNames | Where-Object { $mfaClaimKeys -contains (NameKey $_) -and $mfaClaimNames -cnotcontains $_ })
@@ -781,18 +780,18 @@ function Test-ClaimValueGiven([string]$name) { @(Get-ClaimValues $name).Count -g
 $nonMultiFactorAmr = @('pwd', 'pin', 'kba', 'user', 'rba', 'geo', 'wia')
 $nonMultiFactorAcr = @('0')
 if (@(Get-ClaimValues 'OIDC_ACCEPTED_MFA_AMR' | Where-Object { $nonMultiFactorAmr -contains $_ }).Count -gt 0) {
-  Fail 'OIDC_ACCEPTED_MFA_AMR holds a value that does not mean multi-factor authentication: the app refuses to start (deploy-runbook 1.0)'
+  Fail 'OIDC_ACCEPTED_MFA_AMR holds a value that does not mean multi-factor authentication: the app refuses to start'
 }
 if (@(Get-ClaimValues 'OIDC_ACCEPTED_MFA_ACR' | Where-Object { $nonMultiFactorAcr -contains $_ }).Count -gt 0) {
-  Fail 'OIDC_ACCEPTED_MFA_ACR holds a value that does not mean multi-factor authentication: the app refuses to start (deploy-runbook 1.0)'
+  Fail 'OIDC_ACCEPTED_MFA_ACR holds a value that does not mean multi-factor authentication: the app refuses to start'
 }
 if ($envNames -ccontains 'OIDC_ACCEPTED_MFA_AMR' -and -not (Test-ClaimValueGiven 'OIDC_ACCEPTED_MFA_AMR') -and -not (Test-ClaimValueGiven 'OIDC_ACCEPTED_MFA_ACR')) {
-  Fail 'OIDC_ACCEPTED_MFA_AMR is empty and OIDC_ACCEPTED_MFA_ACR gives no value: no OIDC login could carry the MFA assurance and the app refuses to start (deploy-runbook 1.0)'
+  Fail 'OIDC_ACCEPTED_MFA_AMR is empty and OIDC_ACCEPTED_MFA_ACR gives no value: no OIDC login could carry the MFA assurance and the app refuses to start'
 }
 Ok 'accepted MFA claim values: defaults, or at least one value given and none that does not mean multi-factor authentication'
 
-# Backup write quiesce (deploy-runbook 1.0 rows 31-41). The app checks the
-# same ranges when it binds them and refuses BACKUP_QUIESCE_ENABLED=false without a change ticket (U-7); checked here so that
+# Backup write pause (BACKUP_QUIESCE_*). The app checks the
+# same ranges when it binds them and refuses BACKUP_QUIESCE_ENABLED=false without a change ticket; checked here so that
 # the definition fails before it is registered. Durations must be written as <number><unit> (ms, s, m, h, d): Spring would
 # also take ISO-8601 and a bare number (milliseconds), which this validator refuses rather than guess.
 $quiesceNames = @('BACKUP_QUIESCE_ENABLED', 'BACKUP_QUIESCE_DISABLED_TICKET', 'BACKUP_QUIESCE_POLL_INTERVAL',
@@ -800,29 +799,29 @@ $quiesceNames = @('BACKUP_QUIESCE_ENABLED', 'BACKUP_QUIESCE_DISABLED_TICKET', 'B
   'BACKUP_QUIESCE_DRAIN_TIMEOUT_FULL', 'BACKUP_QUIESCE_MAX_HOLD_CHECKPOINT', 'BACKUP_QUIESCE_MAX_HOLD_FULL',
   'BACKUP_QUIESCE_STARTUP_WAIT_MAX', 'BACKUP_QUIESCE_RETENTION')
 $quiesceOdd = @($allNames | Where-Object { (NameKey $_).StartsWith('BACKUPQUIESCE') -and $quiesceNames -cnotcontains $_ })
-if ($quiesceOdd.Count -gt 0) { Fail ('backup quiesce settings must use the documented names (deploy-runbook 1.0 rows 31-41): ' + ($quiesceOdd -join ',')) }
+if ($quiesceOdd.Count -gt 0) { Fail ('backup quiesce settings must use the documented names: ' + ($quiesceOdd -join ',')) }
 $quiesceEnabled = @(EnvValues 'BACKUP_QUIESCE_ENABLED')
 $quiesceTicket = @(EnvValues 'BACKUP_QUIESCE_DISABLED_TICKET' | Where-Object { $_ -ne '' })
-if ($quiesceEnabled.Count -ne 1) { Fail 'BACKUP_QUIESCE_ENABLED must be given once in environment: true, or false only with BACKUP_QUIESCE_DISABLED_TICKET (deploy-runbook 1.0 row 31)' }
+if ($quiesceEnabled.Count -ne 1) { Fail 'BACKUP_QUIESCE_ENABLED must be given once in environment: true, or false only with BACKUP_QUIESCE_DISABLED_TICKET' }
 if ($Mode -eq 'Template') {
   if ($quiesceEnabled[0] -cne 'true' -or $quiesceTicket.Count -gt 0) {
-    Fail 'the template must state BACKUP_QUIESCE_ENABLED=true without BACKUP_QUIESCE_DISABLED_TICKET (deploy-runbook 1.0 row 31)'
+    Fail 'the template must state BACKUP_QUIESCE_ENABLED=true without BACKUP_QUIESCE_DISABLED_TICKET'
   }
 } elseif ($quiesceEnabled[0] -ceq 'true') {
-  if ($quiesceTicket.Count -gt 0) { Fail 'BACKUP_QUIESCE_DISABLED_TICKET belongs only to BACKUP_QUIESCE_ENABLED=false: remove it when the emergency stop ends (deploy-runbook 1.0 row 32)' }
+  if ($quiesceTicket.Count -gt 0) { Fail 'BACKUP_QUIESCE_DISABLED_TICKET belongs only to BACKUP_QUIESCE_ENABLED=false: remove it when the emergency stop ends' }
 } elseif ($quiesceEnabled[0] -ceq 'false') {
   if ($quiesceTicket.Count -ne 1 -or $quiesceTicket[0] -cnotmatch '^[A-Z][A-Z0-9]+-[0-9]+$') {
-    Fail 'BACKUP_QUIESCE_ENABLED=false needs BACKUP_QUIESCE_DISABLED_TICKET in the change-ticket form ^[A-Z][A-Z0-9]+-[0-9]+$ such as CHG-1234 (the emergency stop; deploy-runbook 1.0 row 32)'
+    Fail 'BACKUP_QUIESCE_ENABLED=false needs BACKUP_QUIESCE_DISABLED_TICKET in the change-ticket form ^[A-Z][A-Z0-9]+-[0-9]+$ such as CHG-1234 (the emergency stop)'
   }
-  Info 'BACKUP_QUIESCE_ENABLED=false with a change ticket: the emergency stop is in effect, every backup fails and the RPO alert fires until it is set back to true (deploy-runbook 1.0)'
+  Info 'BACKUP_QUIESCE_ENABLED=false with a change ticket: the emergency stop is in effect, every backup fails and the RPO alert fires until it is set back to true'
 } else {
-  Fail 'BACKUP_QUIESCE_ENABLED must be true or false (deploy-runbook 1.0 row 31)'
+  Fail 'BACKUP_QUIESCE_ENABLED must be true or false'
 }
 function DurationSeconds([string]$name, [string]$default) {
   $given = @(EnvValues $name)
   $value = if ($given.Count -gt 0) { $given[0] } else { $default }
   $m = [regex]::Match($value, '^([0-9]{1,9})(ms|s|m|h|d)$')
-  if (-not $m.Success) { Fail "$name must be a whole number with a unit ms, s, m, h or d, such as 300s (deploy-runbook 1.0)" }
+  if (-not $m.Success) { Fail "$name must be a whole number with a unit ms, s, m, h or d, such as 300s" }
   $n = [double]$m.Groups[1].Value
   switch -CaseSensitive ($m.Groups[2].Value) {
     'ms' { return $n / 1000 }
@@ -843,31 +842,31 @@ $startupWait = DurationSeconds 'BACKUP_QUIESCE_STARTUP_WAIT_MAX' '60s'
 $retention = DurationSeconds 'BACKUP_QUIESCE_RETENTION' '30d'
 $shutdown = DurationSeconds 'SHUTDOWN_TIMEOUT' '30s'
 if (-not ($poll -ge 0.2 -and $poll -lt $heartbeat -and $heartbeat -lt $fence -and $fence -le 30)) {
-  Fail 'BACKUP_QUIESCE_POLL_INTERVAL must be at least 200ms and shorter than BACKUP_QUIESCE_HEARTBEAT_INTERVAL, which must be shorter than BACKUP_QUIESCE_FENCE_AFTER, at most 30s (deploy-runbook 1.0 rows 33-35)'
+  Fail 'BACKUP_QUIESCE_POLL_INTERVAL must be at least 200ms and shorter than BACKUP_QUIESCE_HEARTBEAT_INTERVAL, which must be shorter than BACKUP_QUIESCE_FENCE_AFTER, at most 30s'
 }
 if (-not (($fence - $heartbeat) -gt 13)) {
-  Fail 'BACKUP_QUIESCE_FENCE_AFTER minus BACKUP_QUIESCE_HEARTBEAT_INTERVAL must be longer than 13 seconds, the longest a control statement can block (deploy-runbook 1.0 row 35)'
+  Fail 'BACKUP_QUIESCE_FENCE_AFTER minus BACKUP_QUIESCE_HEARTBEAT_INTERVAL must be longer than 13 seconds, the longest a control statement can block'
 }
 if (-not ($holdCheckpoint -ge 30 -and $holdCheckpoint -le 900 -and $drainCheckpoint -gt 0 -and $drainCheckpoint -lt $holdCheckpoint)) {
-  Fail 'BACKUP_QUIESCE_MAX_HOLD_CHECKPOINT must be 30s to 900s and BACKUP_QUIESCE_DRAIN_TIMEOUT_CHECKPOINT positive and shorter (deploy-runbook 1.0 rows 36 and 38)'
+  Fail 'BACKUP_QUIESCE_MAX_HOLD_CHECKPOINT must be 30s to 900s and BACKUP_QUIESCE_DRAIN_TIMEOUT_CHECKPOINT positive and shorter'
 }
 if (-not ($holdFull -ge 60 -and $holdFull -le 14400 -and $drainFull -gt 0 -and $drainFull -lt $holdFull)) {
-  Fail 'BACKUP_QUIESCE_MAX_HOLD_FULL must be 60s to 4h and BACKUP_QUIESCE_DRAIN_TIMEOUT_FULL positive and shorter (deploy-runbook 1.0 rows 37 and 39)'
+  Fail 'BACKUP_QUIESCE_MAX_HOLD_FULL must be 60s to 4h and BACKUP_QUIESCE_DRAIN_TIMEOUT_FULL positive and shorter'
 }
-if (-not ($startupWait -ge 10 -and $startupWait -le 120)) { Fail 'BACKUP_QUIESCE_STARTUP_WAIT_MAX must be 10s to 120s (deploy-runbook 1.0 row 40)' }
-if (-not ($retention -ge 86400 -and $retention -le 31536000)) { Fail 'BACKUP_QUIESCE_RETENTION must be 1d to 365d (deploy-runbook 1.0 row 41)' }
-# A start that waits for a running quiesce must not be killed by the container health check (design 12.3).
+if (-not ($startupWait -ge 10 -and $startupWait -le 120)) { Fail 'BACKUP_QUIESCE_STARTUP_WAIT_MAX must be 10s to 120s' }
+if (-not ($retention -ge 86400 -and $retention -le 31536000)) { Fail 'BACKUP_QUIESCE_RETENTION must be 1d to 365d' }
+# A start that waits for a running quiesce must not be killed by the container health check.
 $startPeriod = 0
 if ($null -ne $c.healthCheck.startPeriod) { $startPeriod = [double]$c.healthCheck.startPeriod }
 if ($startPeriod -lt ($startupWait + 120)) {
-  Fail 'ses-manager healthCheck startPeriod must be at least BACKUP_QUIESCE_STARTUP_WAIT_MAX + 120 seconds (deploy-runbook 1.0 row 40)'
+  Fail 'ses-manager healthCheck startPeriod must be at least BACKUP_QUIESCE_STARTUP_WAIT_MAX + 120 seconds'
 }
 # ECS stops the container after stopTimeout: graceful shutdown (SHUTDOWN_TIMEOUT), the task executor (30 s) and a margin
-# for the 10-second drain before the instance row is set to STOPPED (design 12.3). Fargate allows at most 120 seconds.
+# for the 10-second drain before the instance row is set to STOPPED. Fargate allows at most 120 seconds.
 $stopTimeout = 0
 if ($null -ne $c.stopTimeout) { $stopTimeout = [double]$c.stopTimeout }
 if ($stopTimeout -lt ($shutdown + 60)) {
-  Fail 'ses-manager stopTimeout must be at least SHUTDOWN_TIMEOUT + 60 seconds (90 with the default 30s; at most 120 on Fargate, so keep SHUTDOWN_TIMEOUT at 60s or less; deploy-runbook 1.0)'
+  Fail 'ses-manager stopTimeout must be at least SHUTDOWN_TIMEOUT + 60 seconds (90 with the default 30s; at most 120 on Fargate, so keep SHUTDOWN_TIMEOUT at 60s or less)'
 }
 Ok 'backup write quiesce: BACKUP_QUIESCE_ENABLED as required, BACKUP_QUIESCE_* within range, startPeriod >= startup wait + 120 s, stopTimeout >= SHUTDOWN_TIMEOUT + 60 s'
 
@@ -876,21 +875,21 @@ Ok 'backup write quiesce: BACKUP_QUIESCE_ENABLED as required, BACKUP_QUIESCE_* w
 foreach ($name in @('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS')) {
   if ($secretNames -contains $name) { Fail "$name must not come from the secret store: its contents could not be checked" }
   foreach ($value in @(EnvValues $name)) {
-    if ($value -match '(^|\s)["'']?@') { Fail "$name must not read an @argfile: its contents could not be checked (deploy-runbook 1.0)" }
-    if ($value -match '-XX:(VMOptionsFile|Flags)=') { Fail "$name must not read JVM options from a file (-XX:VMOptionsFile / -XX:Flags): its contents could not be checked (deploy-runbook 1.0)" }
+    if ($value -match '(^|\s)["'']?@') { Fail "$name must not read an @argfile: its contents could not be checked" }
+    if ($value -match '-XX:(VMOptionsFile|Flags)=') { Fail "$name must not read JVM options from a file (-XX:VMOptionsFile / -XX:Flags): its contents could not be checked" }
     $props = @([regex]::Matches($value, '(?:^|\s)["'']?-D([^=\s"'']+)') | ForEach-Object { $_.Groups[1].Value })
     $other = @($props | Where-Object { $_ -ne 'user.timezone' })
-    if ($other.Count -gt 0) { Fail ("$name sets system properties other than user.timezone: " + ($other -join ',') + ' (use environment variables; deploy-runbook 1.0)') }
+    if ($other.Count -gt 0) { Fail ("$name sets system properties other than user.timezone: " + ($other -join ',') + ' (use environment variables)') }
   }
 }
 # Spring also reads SPRING_APPLICATION_JSON as spring.application.json or spring_application_json; only the name read
 # below is allowed. From the secret store its contents could not be checked. compliance.* covers the fingerprint keys
-# (deploy-runbook 1.0 rows 23-25), which go by their own variables so that the key stays in the secret store.
+# (COMPLIANCE_GATE_FINGERPRINT_*), which go by their own variables so that the key stays in the secret store.
 $jsonNames = @($allNames | Where-Object { (NameKey $_) -eq 'SPRINGAPPLICATIONJSON' })
 $jsonOther = @($jsonNames | Where-Object { $_ -cne 'SPRING_APPLICATION_JSON' })
 if ($jsonOther.Count -gt 0) { Fail ('SPRING_APPLICATION_JSON must be spelt exactly so that it is checked: ' + ($jsonOther -join ',')) }
 if ($secretNames -contains 'SPRING_APPLICATION_JSON') {
-  Fail 'SPRING_APPLICATION_JSON must not come from the secret store: its contents could not be checked; pass the fingerprint keys by their environment variable names (deploy-runbook 1.0 rows 23-25)'
+  Fail 'SPRING_APPLICATION_JSON must not come from the secret store: its contents could not be checked; pass the fingerprint keys by their environment variable names'
 }
 $guarded = @('app.scheduling', 'app.security', 'spring.flyway', 'spring.profiles', 'feature', 'app.features',
   'app.importcenter', 'privacy', 'ai', 'server.forwardheadersstrategy', 'integration.hub', 'cloudsign', 'freee',
@@ -898,8 +897,8 @@ $guarded = @('app.scheduling', 'app.security', 'spring.flyway', 'spring.profiles
   'app.featureenablement', 'oidcacceptedmfaamr', 'oidcacceptedmfaacr', 'integrationhubboundtenantid',
   'persistentsessionenabled', 'mfakeyringv2', 'mfakeyringv3', 'mfacurrentkeyversion', 'loginmode', 'oidcenabled',
   'localloginenabled', 'emergencyaccessexpiresat', 'emergencyaccessticket')
-# The feature-enablement settings, the master switch included, never come through SPRING_APPLICATION_JSON (deploy-runbook
-# 1.0 row 42): app.feature-enablement.* and the FEATURE_ENABLEMENT_ALLOWED placeholder name in any spelling.
+# The feature-enablement settings, the master switch included, never come through SPRING_APPLICATION_JSON:
+# app.feature-enablement.* and the FEATURE_ENABLEMENT_ALLOWED placeholder name in any spelling.
 function Test-EnablementJsonKey([string]$k) {
   $flat = $k -replace '\.', ''
   $flat.StartsWith('featureenablement') -or $flat.StartsWith('appfeatureenablement')
@@ -919,7 +918,7 @@ foreach ($json in @(EnvValues 'SPRING_APPLICATION_JSON')) {
   $rawKeys = @(Get-JsonKeys $parsed '')
   $legacyJson = @($rawKeys | Where-Object { Test-LegacyKey ($_.ToUpperInvariant() -replace '[^A-Z0-9]', '') })
   if ($legacyJson.Count -gt 0) {
-    Fail ('legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON; open features inside the system (/feature-enablement; deploy-runbook 1.0 row 42): ' + ($legacyJson -join ','))
+    Fail ('legacy feature switches and retired settings must not be set in SPRING_APPLICATION_JSON; open features inside the system (/feature-enablement): ' + ($legacyJson -join ','))
   }
   $keys = @($rawKeys | ForEach-Object { ($_.ToLowerInvariant() -replace '[_-]', '') })
   $hit = @($keys | Where-Object { $k = $_; (Test-EnablementJsonKey $k) -or @($guarded | Where-Object { $k -eq $_ -or $k.StartsWith("$_.") }).Count -gt 0 })
@@ -932,82 +931,82 @@ $anchorFile = @(EnvValues 'PRIVACY_TRUST_KMS_ANCHOR_FILE')
 $schedulerValues = @(EnvValues 'APP_SCHEDULING_ENABLED' | ForEach-Object { $_.ToLowerInvariant() })
 if ($ExpectedScheduler -eq 'Disabled') {
   if ($schedulerValues.Count -ne 1 -or $schedulerValues[0] -ne 'false') {
-    Fail 'APP_SCHEDULING_ENABLED=false expected (-Scheduler Disabled): a missing value turns the scheduler on (deploy-runbook 2 and 4)'
+    Fail 'APP_SCHEDULING_ENABLED=false expected (-Scheduler Disabled): a missing value turns the scheduler on'
   }
 } else {
   if ($schedulerValues.Count -gt 0 -and $schedulerValues[0] -ne 'true') {
-    Fail 'APP_SCHEDULING_ENABLED must be true or unset (-Scheduler Enabled): the core jobs would stay stopped (deploy-runbook 2 and 4)'
+    Fail 'APP_SCHEDULING_ENABLED must be true or unset (-Scheduler Enabled): the core jobs would stay stopped'
   }
 }
 Ok "scheduler as expected ($ExpectedScheduler)"
 
 if ($Phase -eq 'Initial') {
-  # deploy-runbook.md sections 4 and 4.2: one task in bootstrap mode, NF07 trust file empty. Features are opened inside
+  # The first start: one task in bootstrap mode, the privacy trust file empty. Features are opened inside
   # /feature-enablement after bootstrap ends (legacy switch variables are refused in both phases above).
-  if (-not ((EnvValues 'SECURITY_BOOTSTRAP_ENABLED') -contains 'true')) { Fail 'SECURITY_BOOTSTRAP_ENABLED=true missing for the first start (deploy-runbook 4.2)' }
+  if (-not ((EnvValues 'SECURITY_BOOTSTRAP_ENABLED') -contains 'true')) { Fail 'SECURITY_BOOTSTRAP_ENABLED=true missing for the first start' }
   $expires = @(EnvValues 'SECURITY_BOOTSTRAP_EXPIRES_AT')
-  if ($expires.Count -ne 1 -or -not $expires[0]) { Fail 'SECURITY_BOOTSTRAP_EXPIRES_AT missing for the first start (deploy-runbook 4.2)' }
+  if ($expires.Count -ne 1 -or -not $expires[0]) { Fail 'SECURITY_BOOTSTRAP_EXPIRES_AT missing for the first start' }
   if ($Mode -eq 'Actual') {
     if ($expires[0] -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$') {
-      Fail 'SECURITY_BOOTSTRAP_EXPIRES_AT must be ISO-8601 with an offset, e.g. 2026-11-14T18:00:00+09:00 (deploy-runbook 4.2)'
+      Fail 'SECURITY_BOOTSTRAP_EXPIRES_AT must be ISO-8601 with an offset, e.g. 2026-11-14T18:00:00+09:00'
     }
     $deadline = [DateTimeOffset]::Parse($expires[0], [System.Globalization.CultureInfo]::InvariantCulture)
     $now = [DateTimeOffset]::UtcNow
-    if ($deadline -le $now) { Fail 'SECURITY_BOOTSTRAP_EXPIRES_AT is already past (deploy-runbook 4.2)' }
+    if ($deadline -le $now) { Fail 'SECURITY_BOOTSTRAP_EXPIRES_AT is already past' }
     if ($deadline -gt $now.AddHours(24)) {
-      Fail 'SECURITY_BOOTSTRAP_EXPIRES_AT is more than 24 hours ahead: the start refuses it; set it right before the start and validate again (deploy-runbook 4.2)'
+      Fail 'SECURITY_BOOTSTRAP_EXPIRES_AT is more than 24 hours ahead: the start refuses it; set it right before the start and validate again'
     }
   }
-  if ($breakGlass.Count -ne 1 -or $breakGlass[0] -ne '') { Fail 'BREAK_GLASS_USERNAMES must be present and empty during bootstrap (deploy-runbook 4.2)' }
-  if ($allNames -contains 'SECURITY_BOOTSTRAP_REOPEN_TICKET') { Fail 'SECURITY_BOOTSTRAP_REOPEN_TICKET must not be set for the first bootstrap (deploy-runbook 4.2; 5.7 only)' }
-  if ($anchorFile.Count -ne 1 -or $anchorFile[0] -ne '') { Fail 'PRIVACY_TRUST_KMS_ANCHOR_FILE must be empty for the initial bootstrap start; set it from a steady start (deploy-runbook 1.6 item 11)' }
-  Ok 'first start: bootstrap mode on, BREAK_GLASS_USERNAMES empty, NF07 trust empty'
+  if ($breakGlass.Count -ne 1 -or $breakGlass[0] -ne '') { Fail 'BREAK_GLASS_USERNAMES must be present and empty during bootstrap' }
+  if ($allNames -contains 'SECURITY_BOOTSTRAP_REOPEN_TICKET') { Fail 'SECURITY_BOOTSTRAP_REOPEN_TICKET must not be set for the first bootstrap (only to reopen bootstrap)' }
+  if ($anchorFile.Count -ne 1 -or $anchorFile[0] -ne '') { Fail 'PRIVACY_TRUST_KMS_ANCHOR_FILE must be empty for the initial bootstrap start; set it from a steady start' }
+  Ok 'first start: bootstrap mode on, BREAK_GLASS_USERNAMES empty, privacy trust file empty'
 } else {
-  # deploy-runbook.md section 5.5: bootstrap off and exactly one break-glass name, the emergency account, not admin
-  # (ENT-AUTH-F1: two daily administrators and one emergency account).
+  # After bootstrap: bootstrap off and exactly one break-glass name, the emergency account, not admin
+  # (two daily administrators and one emergency account).
   if ((EnvValues 'SECURITY_BOOTSTRAP_ENABLED' | ForEach-Object { $_.ToLowerInvariant() }) | Where-Object { $_ -ne 'false' }) {
-    Fail 'SECURITY_BOOTSTRAP_ENABLED must be removed once bootstrap ends (deploy-runbook 5.5)'
+    Fail 'SECURITY_BOOTSTRAP_ENABLED must be removed once bootstrap ends'
   }
   foreach ($name in @('SECURITY_BOOTSTRAP_EXPIRES_AT', 'SECURITY_BOOTSTRAP_REOPEN_TICKET')) {
-    if ($allNames -contains $name) { Fail "$name must be removed once bootstrap ends (deploy-runbook 5.5)" }
+    if ($allNames -contains $name) { Fail "$name must be removed once bootstrap ends" }
   }
   $names = @(if ($breakGlass.Count -eq 1) { $breakGlass[0] -split ',' | ForEach-Object { $_.Trim() } })
   if ($names.Count -ne 1 -or @($names | Where-Object { $_ -notmatch '^[A-Za-z0-9._-]+$' }).Count -gt 0) {
-    Fail 'BREAK_GLASS_USERNAMES must hold exactly one name of [A-Za-z0-9._-] after bootstrap (deploy-runbook 1.0 row 15, 5.5)'
+    Fail 'BREAK_GLASS_USERNAMES must hold exactly one name of [A-Za-z0-9._-] after bootstrap'
   }
   if ($names[0].ToLowerInvariant() -eq 'admin') {
-    Fail 'BREAK_GLASS_USERNAMES must name the emergency account, not the bootstrap account admin (deploy-runbook 1.0 row 15)'
+    Fail 'BREAK_GLASS_USERNAMES must name the emergency account, not the bootstrap account admin'
   }
   if ($anchorFile.Count -ne 1) { Fail 'PRIVACY_TRUST_KMS_ANCHOR_FILE must be given once' }
   if ($anchorFile[0] -ne '' -and (-not $anchorFile[0].StartsWith("$trustPath/") -or $anchorFile[0] -match '(^|/)\.\.(/|$)' -or $anchorFile[0].Length -le ($trustPath.Length + 1))) {
-    Fail 'PRIVACY_TRUST_KMS_ANCHOR_FILE must be empty or a file under the read-only privacy-trust mount (deploy-runbook 1.6 item 11)'
+    Fail 'PRIVACY_TRUST_KMS_ANCHOR_FILE must be empty or a file under the read-only privacy-trust mount'
   }
-  Ok 'after bootstrap: bootstrap settings removed, BREAK_GLASS_USERNAMES has one name, NF07 trust file empty or under the read-only mount'
+  Ok 'after bootstrap: bootstrap settings removed, BREAK_GLASS_USERNAMES has one name, privacy trust file empty or under the read-only mount'
 }
 
-# ENT-AUTH-F1 (deploy-runbook 1.0 rows 44-45, 5.4): the emergency entry opened by the deployment. Both settings or none; not with
+# The emergency entry opened by the deployment. Both settings or none; not with
 # the first bootstrap; the ticket is 3 to 54 characters of A-Z a-z 0-9 . _ : # / - (the incident key column holds 64 characters
 # including the 10-character prefix EMERGENCY:); the deadline is Japan time (+09:00). With
 # real values, the deadline must lie in the future and within 4 hours (the app refuses anything else at the start).
 $emergencyExpires = @(EnvValues 'EMERGENCY_ACCESS_EXPIRES_AT' | Where-Object { $_ })
 $emergencyTicket = @(EnvValues 'EMERGENCY_ACCESS_TICKET' | Where-Object { $_ })
 if ($emergencyExpires.Count -gt 1 -or $emergencyTicket.Count -gt 1 -or $emergencyExpires.Count -ne $emergencyTicket.Count) {
-  Fail 'EMERGENCY_ACCESS_EXPIRES_AT and EMERGENCY_ACCESS_TICKET go together, once each (deploy-runbook 1.0 rows 44-45)'
+  Fail 'EMERGENCY_ACCESS_EXPIRES_AT and EMERGENCY_ACCESS_TICKET go together, once each'
 }
 if ($emergencyTicket.Count -eq 1) {
-  if ($Phase -eq 'Initial') { Fail 'the emergency entry does not open with the first bootstrap start (deploy-runbook 5.4)' }
+  if ($Phase -eq 'Initial') { Fail 'the emergency entry does not open with the first bootstrap start' }
   if ($emergencyTicket[0] -cnotmatch '^[A-Za-z0-9._:#/-]{3,54}$') {
-    Fail 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters of A-Z a-z 0-9 . _ : # / - (deploy-runbook 1.0 row 45)'
+    Fail 'EMERGENCY_ACCESS_TICKET must be 3 to 54 characters of A-Z a-z 0-9 . _ : # / -'
   }
   if ($emergencyExpires[0] -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?\+09:00$') {
-    Fail 'EMERGENCY_ACCESS_EXPIRES_AT must be Japan time with +09:00, e.g. 2026-12-01T18:00:00+09:00 (deploy-runbook 1.0 row 44)'
+    Fail 'EMERGENCY_ACCESS_EXPIRES_AT must be Japan time with +09:00, e.g. 2026-12-01T18:00:00+09:00'
   }
   if ($Mode -eq 'Actual') {
     $emergencyDeadline = [DateTimeOffset]::Parse($emergencyExpires[0], [System.Globalization.CultureInfo]::InvariantCulture)
     $emergencyNow = [DateTimeOffset]::UtcNow
-    if ($emergencyDeadline -le $emergencyNow) { Fail 'EMERGENCY_ACCESS_EXPIRES_AT is already past (deploy-runbook 5.4)' }
+    if ($emergencyDeadline -le $emergencyNow) { Fail 'EMERGENCY_ACCESS_EXPIRES_AT is already past' }
     if ($emergencyDeadline -gt $emergencyNow.AddHours(4)) {
-      Fail 'EMERGENCY_ACCESS_EXPIRES_AT must be within 4 hours of the start (deploy-runbook 1.0 row 44, 5.4)'
+      Fail 'EMERGENCY_ACCESS_EXPIRES_AT must be within 4 hours of the start'
     }
   }
   Ok 'emergency entry: both settings, ticket and deadline in form'
@@ -1029,29 +1028,29 @@ if ($Mode -eq 'Actual') {
   Ok 'no placeholder left in environment, secrets, roles or images'
 
   $trusted = @(EnvValues 'TRUSTED_PROXIES')
-  if (($trusted -join ',') -match '(^|,)\s*(127\.|::1)') { Fail 'TRUSTED_PROXIES must not contain a loopback address (deploy-runbook SRE-3)' }
+  if (($trusted -join ',') -match '(^|,)\s*(127\.|::1)') { Fail 'TRUSTED_PROXIES must not contain a loopback address' }
   Ok 'TRUSTED_PROXIES has no loopback'
 
-  # deploy-runbook.md SRE-9: admin and the break-glass names are always refused (401) on the scrape endpoint.
+  # admin and the break-glass names are always refused (401) on the metrics scrape endpoint.
   $scraper = @(EnvValues 'METRICS_SCRAPER_USERNAME')
   $refused = @('admin') + @(if ($breakGlass.Count -eq 1) { $breakGlass[0] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ } })
   foreach ($u in $scraper) {
-    if ($refused | Where-Object { $_.ToLowerInvariant() -eq $u.ToLowerInvariant() }) { Fail 'METRICS_SCRAPER_USERNAME must not be admin or a break-glass name (deploy-runbook SRE-9)' }
+    if ($refused | Where-Object { $_.ToLowerInvariant() -eq $u.ToLowerInvariant() }) { Fail 'METRICS_SCRAPER_USERNAME must not be admin or a break-glass name' }
   }
   Ok 'METRICS_SCRAPER_USERNAME is not admin or a break-glass name'
 }
 
-# deploy-runbook.md sections 1.0 / 4: the JVM time zone must be Asia/Tokyo (account lock expiry and audit timestamps use it).
+# The JVM time zone must be Asia/Tokyo (account lock expiry and audit timestamps use it).
 # TZ=Asia/Tokyo is required; a JAVA_TOOL_OPTIONS override must also keep -Duser.timezone=Asia/Tokyo.
 $tz = @(EnvValues 'TZ')
-if (-not ($tz -contains 'Asia/Tokyo')) { Fail 'TZ=Asia/Tokyo missing in environment (deploy-runbook 1.0 / 4)' }
+if (-not ($tz -contains 'Asia/Tokyo')) { Fail 'TZ=Asia/Tokyo missing in environment' }
 foreach ($value in @(EnvValues 'JAVA_TOOL_OPTIONS')) {
   if ($value -notmatch '-Duser\.timezone=Asia/Tokyo') { Fail 'JAVA_TOOL_OPTIONS override drops -Duser.timezone=Asia/Tokyo' }
 }
 Ok 'JVM time zone Asia/Tokyo (TZ)'
 
 if ($c.logConfiguration.logDriver -ne 'awslogs') { Fail 'awslogs driver' } else { Ok 'awslogs placeholder present' }
-# The log group is created before the task, with a retention period (IaC or the installation steps; ENT-AWS-P01). The managed
+# The log group is created before the task, with a retention period (IaC or the installation steps). The managed
 # policy AmazonECSTaskExecutionRolePolicy has no logs:CreateLogGroup, so with that policy alone a task cannot create it, and a
 # group created this way never expires. Refused in both modes: the offline compose and infra/local-aws do not read this
 # template (local-aws creates its log group itself), so no flow needs it. The other options are required on Fargate.
@@ -1070,7 +1069,7 @@ if ($Mode -eq 'Template') {
   Ok 'ALB/SG/circuit-breaker/autoscaling=DEFERRED external IaC'
   Ok 'ECR push/registryDigest=OUT-OF-SCOPE (no AWS account)'
 } else {
-  Info 'not checked here: secret values behind the ARNs (the start validators check them), ALB, security groups, service desired count and deployment settings (deploy-runbook SRE-5)'
+  Info 'not checked here: secret values behind the ARNs (the start validators check them), ALB, security groups, service desired count and deployment settings'
 }
 } catch {
   $message = $_.Exception.Message
