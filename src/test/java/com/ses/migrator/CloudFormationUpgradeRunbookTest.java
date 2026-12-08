@@ -40,7 +40,7 @@ class CloudFormationUpgradeRunbookTest {
     private static final Path DELIVERY_README = Path.of("scripts", "release", "delivery", "README.template.md");
 
     /** 手順書に書く、template の外の名前（RDS が返す項目・ECS が返す止まった理由）。 */
-    private static final Set<String> AWS_NAMES = Set.of("DbiResourceId", "KmsKeyId", "CannotPullContainerError");
+    private static final Set<String> AWS_NAMES = Set.of("DbiResourceId", "KmsKeyId", "CannotPullContainerError", "NotFound");
 
     /** 3.2 の表に無くてよい差し込み（使う場所で、何を書くかを決めている物）。 */
     private static final Set<String> LOCAL_PLACEHOLDERS = Set.of("名前", "値", "その行の名前", "変更セットの名前", "控えた ARN", "控えた ID", "日付");
@@ -211,19 +211,37 @@ class CloudFormationUpgradeRunbookTest {
         assertThat(text).doesNotContain("wait db-instance-available");
         // DB と snapshot の待ちは、待っても変わらない状態でも止まり、その状態を表示する（永久に待たない）
         assertThat(text).doesNotContain("= available ]");
-        Matcher wait = Pattern.compile("until s=\\$\\(aws rds (describe-db-instances|describe-db-snapshots) [^\\n]+\\n\\s*case \"\\$s\" in ([^)]+)\\) true ;; "
+        Matcher wait = Pattern.compile("until s=\\$\\(aws rds (describe-db-instances|describe-db-snapshots) ([^\\n]+)\\)\\n\\s*case \"\\$s\" in ([^)]+)\\) true ;; "
                 + "\\*\\) false ;; esac\\n\\s*do sleep [0-9]+; done; echo \"\\$s\"").matcher(text);
-        long waits = 0;
+        Map<String, Integer> kinds = new LinkedHashMap<>();
         while (wait.find()) {
-            List<String> states = List.of(wait.group(2).split("\\|"));
+            List<String> states = List.of(wait.group(3).split("\\|"));
+            String call = wait.group(2);
             assertThat(states).as(wait.group()).contains("available", "failed");
-            if (wait.group(1).equals("describe-db-instances")) {
-                assertThat(states).as(wait.group()).contains("incompatible-*", "inaccessible-*", "restore-error", "storage-full");
+            String kind;
+            if (wait.group(1).equals("describe-db-snapshots")) {
+                // snapshot は、消されている時と、無い時（error の文に NotFound）も止まる
+                kind = "snapshot";
+                assertThat(states).as(wait.group()).contains("deleting", "*NotFound*");
+                assertThat(call).as(wait.group()).endsWith(" 2>&1");
+            } else if (call.contains("-db-r<印> ")) {
+                // snapshot から作る DB は、消されている・止まっている・無い時も止まる
+                kind = "作る";
+                assertThat(states).as(wait.group()).contains("deleting", "stopped", "*NotFound*", "incompatible-*", "inaccessible-*", "restore-error", "storage-full");
+                assertThat(call).as(wait.group()).endsWith(" 2>&1");
+            } else {
+                // 名前の入替えは、新しい名前がまだ無い間は待ち続ける
+                kind = "名前の入替え";
+                assertThat(states).as(wait.group()).contains("incompatible-*", "inaccessible-*", "restore-error", "storage-full").doesNotContain("*NotFound*");
+                assertThat(call).as(wait.group()).endsWith(" 2>/dev/null");
             }
-            waits++;
+            kinds.merge(kind, 1, Integer::sum);
         }
         // 6.3 の snapshot、11.3・13.2 の作る待ち、11.6・13.2 の名前の入替えの待ち（2 つずつ）
-        assertThat(waits).isEqualTo(7L).isEqualTo(Pattern.compile("until s=\\$\\(aws rds ").matcher(text).results().count());
+        assertThat(kinds).isEqualTo(Map.of("snapshot", 1, "作る", 2, "名前の入替え", 4));
+        assertThat(Pattern.compile("until s=\\$\\(aws rds ").matcher(text).results().count()).isEqualTo(7L);
+        assertThat(flat(section(text, "## 1."))).contains("作る DB と snapshot の待ちは、相手が無い時も、`NotFound` を含む error の文を表示して止まります",
+                "名前の入替えの待ちは、新しい名前がまだ無い間は待ち続けます");
         assertThat(section(text, "## 1.")).contains("`available` 以外が出た時は、その段で止め");
         assertThat(section(text, "### 11.6")).contains("`DbiResourceId` が 6.3 の 1 の値と **違う**", "B35");
         // stack の名前は 40 文字まで（README の 3.1）。最も長い名前でも RDS の 63 文字に収まる
@@ -349,14 +367,32 @@ class CloudFormationUpgradeRunbookTest {
         // 起動しない。2 つの決まりが食い違わない
         String record = flat(section(text, "## 6."));
         assertThat(record).doesNotContain("**6 章を終えるまで、7 章へ進みません。**").contains(
-                "**6.1〜6.3 と、6.4 の job の開始（job の ID を 3.2 の表に控える）と、6.5 の記録（6.4 の復旧ポイントの ARN を除く）を終えるまで、7 章へ進みません。**",
-                "6.4 の `COMPLETED` と、6.5 への復旧ポイントの ARN の書き足しは、8 章の前に確かめます");
+                "**6.1〜6.3 と、6.4 の job の開始（job の ID を 3.2 の表に控える）と、6.5 の記録（後で書き足す欄を除く）を終えるまで、7 章へ進みません。**",
+                "6.5 に書いた file の backup の復旧ポイント（6.4 の 2 の代わりの物を含む）の `COMPLETED`は、8 章の前に確かめます");
+        // 6.5 を飛ばして 7 章へ進まない。8 章の前に待つのは、6.5 に書いた復旧ポイント（1 時間ごとの backup の代わりの物を含む）
         assertThat(flat(section(text, "### 6.4"))).containsSubsequence("--logical-resource-id BackupRole", "aws backup start-backup-job", "--lifecycle DeleteAfterDays=35",
-                "echo \"$JOB\"", "job の ID を控えたら、7 章へ進んでかまいません", "8 章の前に、job が終わったことを確かめます", "aws backup describe-backup-job",
-                "`COMPLETED`", "6.5 の記録に書き足します", "B58", "**`COMPLETED` になるまで、8 章（app の起動）へ進みません。**");
-        assertThat(flat(section(text, "### 6.5"))).contains("7 章の前に、分かっている所まで書いて残します", "6.4 の復旧ポイントの ARN は 6.4 の 2 の後（8 章の前）に");
-        assertThat(flat(section(text, "## 8."))).contains("**7.3（使う時は 7.4 も）が終了 code 0 で終わり、6.4 の file の backup が `COMPLETED` になってから行います。**",
-                "6.5 の記録に 6.4 の復旧ポイントの ARN を書き足してあること", "7.5 の段がある時は、それも終えた", "`SchedulerEnabled` は `false`、送信元は作業する端末だけの");
+                "echo \"$JOB\"", "job の ID を控え、6.5 の記録を書いて残したら", "7 章へ進んでかまいません", "6.5 を飛ばして 7 章へ進みません",
+                "8 章の前に、job が終わったことを確かめます", "aws backup describe-backup-job", "`COMPLETED`", "6.5 の記録に書き足します", "B58",
+                "**6.5 に書いた復旧ポイント（下の代わりの物を含む）が `COMPLETED` になるまで、8 章（app の起動）へ進みません。**",
+                "その復旧ポイントの ARN を、代わりの物として6.5 に書きます（6.5 の書式の「代わりの物か」に、そう書きます）");
+        // 後で書き足す欄（6.4 の復旧ポイント、7.3・7.4 の証拠）も、書式に欄がある
+        String format = flat(section(text, "### 6.5"));
+        assertThat(format).contains("7 章の前に、分かっている所まで書いて残します", "6.4 の復旧ポイントの ARN は 6.4 の 2 の後（8 章の前）に",
+                "DB の更新を始めた時刻と業務の DB の更新の証拠は 7.3 で、保全の記録の DB の更新の証拠は 7.4 で書き足します",
+                "- file のオンデマンドの backup: job の ID / 復旧ポイントの ARN（6.4 の 2 の後に書き足す） / 代わりの物か（6.4 の 2）",
+                "DB の更新を始めた時刻は 7.3 で書き足す",
+                "- 業務の DB の更新（7.3 で書き足す）: 終了 code / product.version / schema.latestVersion / schema.appliedVersioned / snapshot <10-data の名前>-post-<印>",
+                "- 保全の記録の DB の更新（使う時。7.4 で書き足す）: 終了 code / schema.appliedVersioned / schema.appliedRepeatable / schema.journalBefore /"
+                        + "（失敗した時）schema.journalAfter と recovery.changedByThisRun");
+        assertThat(flat(section(text, "### 7.3"))).contains("「DB の更新を始めた時刻」として書き、6.5 の記録にも書き足します", "`schema.appliedVersioned` を、6.5 の記録に書きます",
+                "その名前も 6.5 の記録に書きます");
+        assertThat(flat(section(text, "### 7.4"))).contains("`schema.journalBefore` を、6.5 の記録に書きます",
+                "証拠の `schema.journalAfter` と `recovery.changedByThisRun` も 6.5 の記録に書き");
+        assertThat(flat(section(text, "## 8."))).contains(
+                "**7.3（使う時は 7.4 も）が終了 code 0 で終わり、6.5 に書いた file の backup の復旧ポイント（6.4 の 2 の代わりの物を含む）が `COMPLETED` になってから行います。**",
+                "6.5 の記録に、その復旧ポイントの ARN を書き足してあること", "7.5 の段がある時は、それも終えた", "`SchedulerEnabled` は `false`、送信元は作業する端末だけの");
+        // 11.10 の 2 で補う元も、6.5 に書いた復旧ポイント（代わりの物を含む）
+        assertThat(flat(section(text, "### 11.10"))).contains("6.5 に書いた復旧ポイント（6.4 の物か、6.4 の 2 の代わりの物。");
         // その版だけに要る段は 7.4 の後・8 章の前。DB の管理者の task は 11 章の更新の前提なので、外してから進む
         assertThat(text).containsSubsequence("### 7.4 保全の記録の DB を更新する", "### 7.5 その版だけに要る段", "## 8. app を起動する");
         assertThat(flat(section(text, "### 7.5"))).contains("`journal accounts create`", "`EnableDatabaseAdminTask` を `true` にして行った時は、終わったら `false` に戻してから 8 章へ進みます",
@@ -368,7 +404,8 @@ class CloudFormationUpgradeRunbookTest {
         for (String abort : List.of("## 6.", "### 6.2", "### 6.3")) {
             assertThat(section(text, abort)).as(abort).contains("11.1 の表の「6 章で取りやめた」の行に従います");
         }
-        assertThat(flat(section(text, "### 6.4"))).contains("7.3 の前なら版上げを取りやめ、11.1 の表に従います（7.1・7.2 で stack を更新する前なら「6 章で取りやめた」の行");
+        assertThat(flat(section(text, "### 6.4"))).containsSubsequence("7.3 の前なら版上げを取りやめ、11.1 の表に従います（7.1・7.2 で",
+                "stack を更新する前なら「6 章で取りやめた」の行", "更新した後なら「7.1・7.2」の行");
         assertThat(flat(section(text, "### 11.12"))).contains("11.7・11.10 を行っていない時（6 章や 7.1・7.2 で取りやめた時）は、`EnableOperationsTask` を変えていないので、この 2 つは飛ばします");
         // 利用者を入れた後は戻れない。戻すのは利用者を入れる前だけ
         assertThat(section(text, "## 10.")).contains("**この章の 2 を終えると、11 章（前の版へ戻す）はできなくなります**", "14.3");
@@ -409,15 +446,23 @@ class CloudFormationUpgradeRunbookTest {
         String b57 = Files.readString(README, StandardCharsets.UTF_8).lines().filter(line -> line.startsWith("| B57 |")).findFirst().orElseThrow();
         assertThat(b57).contains("版上げの手順書の 11.5 の 1 で（名前を入れ替える前に）止め", "版上げの手順書の 11.7 の 3 のとおり中止して名前を逆に入れ替え");
         // 変更セットに「削除」として出ない変更（拒む文・出力・DB と parameter group の変更）も、7.1 で見つけて問い合わせる
-        assertThat(flat(text)).contains("後の 3 つは、変更セットに「削除」として出ないので、7.1 の 1 で、template と stack policy を比べて見つけます",
+        assertThat(flat(text)).contains("後の 3 つは、変更セットに「削除」として出ません。2 つ目と 3 つ目は 7.1 の 1 で template と stack policy を比べて、"
+                        + "4 つ目は 7.1 の 2 で変更セットの「変更」を見て見つけます",
                 "- 新しい stack policy で、拒む文（Deny）が減った", "- 新しい template で、出力が減った", "- `Db` か DB の parameter group の「変更」が出て");
         String update = section(text(), "### 7.1");
         assertThat(update).contains(DENY_PAIRS, OUTPUT_NAMES, "comm -23 <(deny <10-data の名前>.policy.json) <(deny <新しい一式の directory>/cloudformation/stack-policy-10-data.json)",
                 "comm -23 <(outputs <10-data の名前>.yaml) <(outputs <新しい一式の directory>/cloudformation/10-data.yaml)");
-        assertThat(flat(update)).contains("`Db` か DB の parameter group の「変更」が出た時は、新しい一式の `CHANGELOG.md` に、その変更と、前の版の",
+        assertThat(flat(update)).containsSubsequence("2. 違う stack は", "`Db` か DB の parameter group の「変更」が出た時は、新しい一式の `CHANGELOG.md` に、その変更と、前の版の",
                 "でも使えることが書かれていることを確かめます。書かれていない時は中止します");
-        assertThat(flat(section(text(), "## 4."))).contains("同じ directory で 7.1 の 1 の 2 つの確かめ（拒む文と出力が減っていないこと）を行い",
-                "> <20-registry の名前>.yaml", "> <20-registry の名前>.policy.json", "cp -r cloudformation ~/delivery-<新しい版>/");
+        // 4 章の 3 は、比べる命令の定義を、使う前に自分で持つ（7.1 は後の章なので、まだ定義されていない）
+        String receive = section(text(), "## 4.");
+        assertThat(flat(receive)).contains("同じ directory で、7.1 の 1 と同じ 2 つの確かめ（拒む文と出力が減っていないこと）を次の命令で行います",
+                "> <20-registry の名前>.yaml", "> <20-registry の名前>.policy.json", "cp -r cloudformation CHANGELOG.md ~/delivery-<新しい版>/",
+                "以後、「新しい一式の `CHANGELOG.md`」は、写した `<新しい一式の directory>/CHANGELOG.md` を読みます");
+        assertThat(receive).containsSubsequence(DENY_PAIRS, OUTPUT_NAMES, "comm -23 <(deny <20-registry の名前>.policy.json) <(deny cloudformation/stack-policy-20-registry.json)",
+                "comm -23 <(outputs <20-registry の名前>.yaml) <(outputs cloudformation/20-registry.yaml)");
+        assertThat(Pattern.compile(Pattern.quote(DENY_PAIRS)).matcher(text()).results().count()).isEqualTo(2L);
+        assertThat(Pattern.compile(Pattern.quote(OUTPUT_NAMES)).matcher(text()).results().count()).isEqualTo(2L);
         // 7.1 の awk は、template の出力の名前を全て拾う（出力の名前は、Outputs の下に 2 文字下げて書く）。jq は、拒む文の変更の種類と resource
         // を全て拾う（文字か一覧の Action と Resource だけを使い、条件や除外を付けない）
         for (String name : List.of("10-data", "15-hold-journal", "20-registry")) {

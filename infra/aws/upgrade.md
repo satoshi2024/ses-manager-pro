@@ -66,9 +66,10 @@ DB と file を過去の時点へ戻す手順は、同じ場所の `restore.md`�
   時々 CloudShell の画面を操作します。待ちの命令が切れた時は、同じ命令をもう一度実行すれば、続きから待てます。task を実行した時は、
   `echo "$TASK"` で出た ARN を 3.2 の表に控えます（切れた後は、`TASK=<控えた ARN>` と入れ直してから続けます）。6.4 の `JOB` も同じに、
   切れた後は `JOB=<控えた ID>` と入れ直します。
-- DB と snapshot の待ちの命令は、待っても変わらない状態（`available`、または `failed`・`incompatible-` で始まる物など）になると止まり、
-  最後にその状態を表示します。`available` 以外が出た時は、その段で止め、RDS の画面の「ログとイベント」で理由を確かめて、製品の提供元へ
-  知らせます。
+- DB と snapshot の待ちの命令は、待っても変わらない状態（`available`、または `failed`・`deleting`・`incompatible-` で始まる物など）になると
+  止まり、最後にその状態を表示します。作る DB と snapshot の待ちは、相手が無い時も、`NotFound` を含む error の文を表示して止まります
+  （作った直後に出た時は、同じ待ちの命令をもう一度実行します）。名前の入替えの待ちは、新しい名前がまだ無い間は待ち続けます。
+  `available` 以外が出た時は、その段で止め、RDS の画面の「ログとイベント」で理由を確かめて、製品の提供元へ知らせます。
 
 ## 2. 戻せる変更と戻せない変更
 
@@ -89,8 +90,8 @@ DB と file を過去の時点へ戻す手順は、同じ場所の `restore.md`�
 | file の置き場所の形（EFS の中の directory の分け方と、file の名前の付け方。`current` が指す版の directory を切り替えることを含む） | 版上げでは変えない | EFS は入れ替えられない（stack policy と残す設定）ので、形を変える時は **別の版** にし、その版だけの手順を渡す。file の中身も、版上げでは変わらない（11.10 の照合で確かめる） |
 | 追加の機能の開閉・設定 | DB と一緒に戻る | DB に持つので、11 章で DB を戻すと、6 章の時点の状態に戻る |
 
-次の時は、この決まりに合わない版です。実行せずに製品の提供元へ問い合わせます（7.1）。後の 3 つは、変更セットに「削除」として出ないので、
-7.1 の 1 で、template と stack policy を比べて見つけます。
+次の時は、この決まりに合わない版です。実行せずに製品の提供元へ問い合わせます（7.1）。後の 3 つは、変更セットに「削除」として出ません。
+2 つ目と 3 つ目は 7.1 の 1 で template と stack policy を比べて、4 つ目は 7.1 の 2 で変更セットの「変更」を見て見つけます。
 
 - 10-data・15-hold-journal・20-registry の変更セットに「削除」が出た
 - 新しい stack policy で、拒む文（Deny）が減った
@@ -146,7 +147,7 @@ DB と file を過去の時点へ戻す手順は、同じ場所の `restore.md`�
 | `<RDS の画面の host 名>` | RDS の画面で、人が確かめて書く（README の 3.6 の 4。`<DbHost>` と同じ値になる） | |
 | `<PublicHostName>` | 30-app の parameter | |
 | `<AWS の region>`・`<AWS の account ID>` | CloudShell の画面の右上 | |
-| `<新しい一式の directory>` | 4 章の 1 で、新しい一式の `cloudformation/` を写した先（`~/delivery-<新しい版>`） | |
+| `<新しい一式の directory>` | 4 章の 1 で、新しい一式の `cloudformation/` と `CHANGELOG.md` を写した先（`~/delivery-<新しい版>`） | |
 | 旧い版・`<新しい版>` | 旧い一式と新しい一式の `CHANGELOG.md`（納品の連絡の版と同じこと） | |
 | 新しい image の 3 つの digest | 4 章の 4（写す道具が最後に表示する） | |
 | `<今の DB の版>`・`<業務の DB の server_uuid>`・`server.hostname` | 6.2 の `verify` の証拠の `schema.latestVersion`・`server.serverUuid`・`server.hostname`（前の版へ戻した後の `server_uuid` は 11.10 の新しい値） | |
@@ -162,12 +163,13 @@ app を止める前に行えます（作業の日より前に済ませてかま�
 
 1. 新しい一式を、納品の一式の手順書の 3 章のとおりに確かめます。公開鍵は版が変わっても同じなので、旧い一式を受け取った時の公開鍵と指紋を使います。
    zip の SHA-256 は、新しい一式の物を、製品の提供元から別の経路で受け取ります。表示された版が、納品の連絡の版と同じことを確かめます。
-   確かめた後、展開した directory で次を実行し、新しい一式の `cloudformation/` を CloudShell の保存される領域（home）へ写します。写した先
-   （`~/delivery-<新しい版>`）を、3.2 の表に `<新しい一式の directory>` として控えます。納品の一式の手順書のとおり `/tmp` に展開した時は、
-   CloudShell を閉じると消えるので、4 章と 7 章を別の日に行うと、7.1・7.2 で使えなくなるためです（image は写さないので、home の容量は足ります）。
+   確かめた後、展開した directory で次を実行し、新しい一式の `cloudformation/` と `CHANGELOG.md` を CloudShell の保存される領域（home）へ
+   写します。写した先（`~/delivery-<新しい版>`）を、3.2 の表に `<新しい一式の directory>` として控えます。納品の一式の手順書のとおり `/tmp` に
+   展開した時は、CloudShell を閉じると消えるので、4 章と 7 章を別の日に行うと、7 章・9 章で使えなくなるためです（image は写さないので、
+   home の容量は足ります）。以後、「新しい一式の `CHANGELOG.md`」は、写した `<新しい一式の directory>/CHANGELOG.md` を読みます。
 
    ```bash
-   mkdir -p ~/delivery-<新しい版> && cp -r cloudformation ~/delivery-<新しい版>/ && ls ~/delivery-<新しい版>/cloudformation
+   mkdir -p ~/delivery-<新しい版> && cp -r cloudformation CHANGELOG.md ~/delivery-<新しい版>/ && ls ~/delivery-<新しい版> ~/delivery-<新しい版>/cloudformation
    ```
 
 2. 新しい一式の `CHANGELOG.md` で、この版の変更と、版上げの前に要る作業（新しい parameter・追加の機能の扱い）を読みます。2 章の「別の版」に当たる
@@ -183,8 +185,19 @@ app を止める前に行えます（作業の日より前に済ませてかま�
    diff <(jq -S . <20-registry の名前>.policy.json) <(jq -S . cloudformation/stack-policy-20-registry.json) && echo 同じ
    ```
 
-   違う時は、写す前に、同じ directory で 7.1 の 1 の 2 つの確かめ（拒む文と出力が減っていないこと）を行い、7.1 の 2 の形（stack policy を
-   入れ替えてから、変更セットを見て更新）で 20-registry を更新します（20-registry は app に関わらないので、app を止めずに更新できます）。
+   違う時は、写す前に、同じ directory で、7.1 の 1 と同じ 2 つの確かめ（拒む文と出力が減っていないこと）を次の命令で行います。何も出なければ、
+   減っていません。行が出た時は、実行せずに製品の提供元へ問い合わせます。初めの 2 行は、比べる命令の定義です（7.1 の 1 の物と同じ。CloudShell を
+   開き直した時は、もう一度実行します）。
+
+   ```bash
+   deny() { jq -r '.Statement[] | select(.Effect == "Deny") | ([.Action] | flatten[]) as $a | ([.Resource] | flatten[]) as $r | "\($a) \($r)"' "$1" | sort -u; }
+   outputs() { awk '/^Outputs:/{f=1;next} /^[^ #]/{f=0} f && /^  [A-Za-z0-9]+:/{print $1}' "$1" | sort; }
+   comm -23 <(deny <20-registry の名前>.policy.json) <(deny cloudformation/stack-policy-20-registry.json)
+   comm -23 <(outputs <20-registry の名前>.yaml) <(outputs cloudformation/20-registry.yaml)
+   ```
+
+   続けて、7.1 の 2 の形（stack policy を入れ替えてから、変更セットを見て更新）で 20-registry を更新します（20-registry は app に関わらないので、
+   app を止めずに更新できます）。
 
 4. 新しい image を、納品の一式の手順書の 4 章のとおりに 20-registry の置き場所へ写します（`--check-only` で確かめてから写します）。最後に表示される
    3 つの digest を、3.2 の表に控えます。
@@ -223,9 +236,9 @@ app を止める前に行えます（作業の日より前に済ませてかま�
 
 ## 6. 版上げの前の記録
 
-前の版へ戻す時に要る物を、ここで全て残します。**6.1〜6.3 と、6.4 の job の開始（job の ID を 3.2 の表に控える）と、6.5 の記録（6.4 の
-復旧ポイントの ARN を除く）を終えるまで、7 章へ進みません。** 6.4 の `COMPLETED` と、6.5 への復旧ポイントの ARN の書き足しは、8 章の前に
-確かめます（6.4 の job は時間が掛かるので、待つ間に 7 章を進めてかまいません。DB の更新は file を変えません）。
+前の版へ戻す時に要る物を、ここで全て残します。**6.1〜6.3 と、6.4 の job の開始（job の ID を 3.2 の表に控える）と、6.5 の記録（後で
+書き足す欄を除く）を終えるまで、7 章へ進みません。** 6.5 に書いた file の backup の復旧ポイント（6.4 の 2 の代わりの物を含む）の `COMPLETED`
+は、8 章の前に確かめます（6.4 の job は時間が掛かるので、待つ間に 7 章を進めてかまいません。DB の更新は file を変えません）。
 
 6 章で版上げを取りやめる時（6.2 の `verify` が直せない、snapshot や file の backup を取れない時）は、30-app も DB もまだ変わっていません。
 11.1 の表の「6 章で取りやめた」の行に従います（app は止めたままです）。
@@ -301,8 +314,8 @@ app が止まった後に取ります（DB の手順書の 3.2 の 2。保全の
 
    ```bash
    aws rds create-db-snapshot --db-instance-identifier <10-data の名前>-db --db-snapshot-identifier <10-data の名前>-pre-<印>
-   until s=$(aws rds describe-db-snapshots --db-snapshot-identifier <10-data の名前>-pre-<印> --query 'DBSnapshots[0].Status' --output text)
-     case "$s" in available|failed) true ;; *) false ;; esac
+   until s=$(aws rds describe-db-snapshots --db-snapshot-identifier <10-data の名前>-pre-<印> --query 'DBSnapshots[0].Status' --output text 2>&1)
+     case "$s" in available|failed|deleting|*NotFound*) true ;; *) false ;; esac
    do sleep 60; done; echo "$s"
    aws rds describe-db-snapshots --db-snapshot-identifier <10-data の名前>-pre-<印> \
      --query 'DBSnapshots[0].[Status,SnapshotCreateTime,EngineVersion,AllocatedStorage]' --output text
@@ -329,7 +342,8 @@ AWS Backup で、file のオンデマンドの backup を取ります。前の�
    echo "$JOB"                     # 3.2 の表に控える（何も出なければ job は始まっていない。上の error を確かめる）
    ```
 
-   job の ID を控えたら、7 章へ進んでかまいません（6 章の始めの決まり）。
+   job の ID を控え、6.5 の記録を書いて残したら（復旧ポイントの ARN は、2 の後に書き足します）、7 章へ進んでかまいません（6 章の始めの
+   決まり）。6.5 を飛ばして 7 章へ進みません。
 2. 8 章の前に、job が終わったことを確かめます（終わっていなければ待ちます）。
 
    ```bash
@@ -338,15 +352,17 @@ AWS Backup で、file のオンデマンドの backup を取ります。前の�
    ```
 
    最後の前の行が `COMPLETED` なら済みです。復旧ポイントの ARN（最後の行）を 6.5 の記録に書き足します。それ以外の値の時は、AWS Backup の画面の
-   「ジョブ」で理由を確かめ、1 から取り直します（B58）。**`COMPLETED` になるまで、8 章（app の起動）へ進みません。** 取り直しても
-   `COMPLETED` にならない時は、7.3 の前なら版上げを取りやめ、11.1 の表に従います（7.1・7.2 で stack を更新する前なら「6 章で取りやめた」の行、
-   更新した後なら「7.1・7.2」の行）。7.3 の後なら、5 章の 5 の時刻より後に始まった 1 時間ごとの file の backup（README の 9 章）が
-   `COMPLETED` になるのを AWS Backup の画面で待ち、その復旧ポイントの ARN を代わりに書きます。
+   「ジョブ」で理由を確かめ、1 から取り直します（B58）。**6.5 に書いた復旧ポイント（下の代わりの物を含む）が `COMPLETED` になるまで、
+   8 章（app の起動）へ進みません。** 取り直しても `COMPLETED` にならない時は、7.3 の前なら版上げを取りやめ、11.1 の表に従います（7.1・7.2 で
+   stack を更新する前なら「6 章で取りやめた」の行、更新した後なら「7.1・7.2」の行）。7.3 の後なら、5 章の 5 の時刻より後に始まった 1 時間
+   ごとの file の backup（README の 9 章）が `COMPLETED` になるのを AWS Backup の画面で待ち、その復旧ポイントの ARN を、代わりの物として
+   6.5 に書きます（6.5 の書式の「代わりの物か」に、そう書きます）。
 
 ### 6.5 記録を残す
 
 次の書式に書き、15 章の表と一緒に、社内の記録に残します（CloudShell の外にも残します）。7 章の前に、分かっている所まで書いて残します。
-6.4 の復旧ポイントの ARN は 6.4 の 2 の後（8 章の前）に、DB の更新を始めた時刻は 7.3 で、書き足します。
+後で書き足す欄は 3 つです。6.4 の復旧ポイントの ARN は 6.4 の 2 の後（8 章の前）に、DB の更新を始めた時刻と業務の DB の更新の証拠は 7.3 で、
+保全の記録の DB の更新の証拠は 7.4 で書き足します。
 
 ```text
 版上げの前の記録
@@ -360,9 +376,12 @@ AWS Backup で、file のオンデマンドの backup を取ります。前の�
 - 業務の DB の verify: schema.latestVersion / server.serverUuid / server.hostname / product.version
 - 業務の DB の snapshot: <10-data の名前>-pre-<印>（作った時刻）
 - 保全の記録の DB（使う時）: journal verify の schema.latestVersion / snapshot <15-hold-journal の名前>-pre-<印>
-- file のオンデマンドの backup: job の ID / 復旧ポイントの ARN
+- file のオンデマンドの backup: job の ID / 復旧ポイントの ARN（6.4 の 2 の後に書き足す） / 代わりの物か（6.4 の 2）
 - 10-data の今の DbRestoreMark / 15-hold-journal の今の DbRestoreMark:
-- app を止めた時刻 / DB の更新を始めた時刻（UTC・日本時間）:
+- app を止めた時刻 / DB の更新を始めた時刻（UTC・日本時間。DB の更新を始めた時刻は 7.3 で書き足す）:
+- 業務の DB の更新（7.3 で書き足す）: 終了 code / product.version / schema.latestVersion / schema.appliedVersioned / snapshot <10-data の名前>-post-<印>
+- 保全の記録の DB の更新（使う時。7.4 で書き足す）: 終了 code / schema.appliedVersioned / schema.appliedRepeatable / schema.journalBefore /
+  （失敗した時）schema.journalAfter と recovery.changedByThisRun
 ```
 
 ## 7. stack と DB を新しい版にする
@@ -420,16 +439,17 @@ AWS Backup で、file のオンデマンドの backup を取ります。前の�
 ### 7.3 業務の DB を更新する
 
 DB の手順書の 3.2 の 3 と 4 を行います。新しい版の移行用の task（7.2 の 3 で読み直した `<MigratorTaskDefinitionArn>`）で、6.2 と同じ形で
-実行します。始めた時刻を、15 章の表と 3.2 の表に「DB の更新を始めた時刻」として書きます。task が終わるまで、どの stack も更新しません
-（DB の手順書の 3.3）。
+実行します。始めた時刻を、15 章の表と 3.2 の表に「DB の更新を始めた時刻」として書き、6.5 の記録にも書き足します。task が終わるまで、
+どの stack も更新しません（DB の手順書の 3.3）。
 
 ```json
 "command":["migrate","--mode=upgrade","--from-version=<今の DB の版>","--expect-host=<RDS の画面の host 名>","--expect-schema=ses_manager_db"]
 ```
 
-- 終了 code が 0 で、証拠の `product.version` が新しい版、`schema.latestVersion` が新しい DB の版になったこと。`schema.appliedVersioned` を
-  6.5 の記録に書きます。
-- 成功したら、もう一度 snapshot を取ります（DB の手順書の 3.2 の 4。6.3 の 2 の命令の `-pre-<印>` を `-post-<印>` に替えます）。
+- 終了 code が 0 で、証拠の `product.version` が新しい版、`schema.latestVersion` が新しい DB の版になったこと。この 3 つと
+  `schema.appliedVersioned` を、6.5 の記録に書きます。
+- 成功したら、もう一度 snapshot を取ります（DB の手順書の 3.2 の 4。6.3 の 2 の命令の `-pre-<印>` を `-post-<印>` に替えます）。その
+  名前も 6.5 の記録に書きます。
 - **終了 code が 0 になるまで、`DesiredCount` を `0` のままにします**。失敗した時・証拠の最後の行が無い時は、11.1 の表に従います。
 
 ### 7.4 保全の記録の DB を更新する（使う時だけ）
@@ -444,7 +464,7 @@ DB の手順書の 7.1 の 3 を行います。保全の記録の DB の移行�
 
 - 終了 code が 0。証拠の `schema.appliedVersioned`・`schema.appliedRepeatable`（この版で保全の記録の DB の表を変えたか。13.1 で使う）と
   `schema.journalBefore` を、6.5 の記録に書きます。
-- 失敗した時は、11.1 の表に従います。
+- 失敗した時は、証拠の `schema.journalAfter` と `recovery.changedByThisRun` も 6.5 の記録に書き、11.1 の表に従います。
 
 ### 7.5 その版だけに要る段（`CHANGELOG.md` に書かれている時だけ）
 
@@ -458,8 +478,9 @@ README の 7.6 の `journal accounts create` と `journal accounts check`）。
 
 ## 8. app を起動する（作業の端末だけ・定期の処理は止めたまま）
 
-**7.3（使う時は 7.4 も）が終了 code 0 で終わり、6.4 の file の backup が `COMPLETED` になってから行います。** 6.5 の記録に 6.4 の復旧
-ポイントの ARN を書き足してあることと、7.5 の段がある時は、それも終えたことを確かめます。
+**7.3（使う時は 7.4 も）が終了 code 0 で終わり、6.5 に書いた file の backup の復旧ポイント（6.4 の 2 の代わりの物を
+含む）が `COMPLETED` になってから行います。** 6.5 の記録に、その復旧ポイントの ARN を書き足してあることと、7.5 の段がある時は、
+それも終えたことを確かめます。
 
 1. 30-app を、`DesiredCount` だけを `1` にして更新します（5 章の 3 段の 3 段目）。`SchedulerEnabled` は `false`、送信元は作業する端末だけの
    ままです。
@@ -584,8 +605,8 @@ aws rds restore-db-instance-from-db-snapshot \
   製品の提供元へ知らせます（まだ何も入れ替えていません。1 章）。
 
   ```bash
-  until s=$(aws rds describe-db-instances --db-instance-identifier <10-data の名前>-db-r<印> --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)
-    case "$s" in available|failed|storage-full|restore-error|incompatible-*|inaccessible-*|insufficient-*) true ;; *) false ;; esac
+  until s=$(aws rds describe-db-instances --db-instance-identifier <10-data の名前>-db-r<印> --query 'DBInstances[0].DBInstanceStatus' --output text 2>&1)
+    case "$s" in available|failed|deleting|stopped|storage-full|restore-error|incompatible-*|inaccessible-*|insufficient-*|*NotFound*) true ;; *) false ;; esac
   do sleep 60; done; echo "$s"
   ```
 
@@ -751,7 +772,8 @@ aws rds add-source-identifier-to-subscription --subscription-name <その行の�
    ```
 
    - `missing`（参照のある file が無い）が 0 であること。版上げでは file を変えないので、通常は 0 です。1 以上の時は、戻す手順書の 7 章の方法で、
-     6.4 の復旧ポイント（戻す手順書の 7.1 の 1 の「戻す時点より後で最も早い物」の代わり）から補います。
+     6.5 に書いた復旧ポイント（6.4 の物か、6.4 の 2 の代わりの物。戻す手順書の 7.1 の 1 の「戻す時点より後で最も早い物」の代わり）から
+     補います。
    - `old`・`recent`（参照の無い file）は消しません（確かめの間に新しい版の app が受け取った file などです）。
 3. 保全の記録の DB を使う時は、13.3 の `journal verify` を行います。
 4. 9 章の 5 で行が出ていた時は、14.2 の 2 を行います。
@@ -861,8 +883,8 @@ fields @timestamp, @message
    作り終わるまで待ちます（`available` 以外が出た時は、ここで止めます。1 章）。
 
    ```bash
-   until s=$(aws rds describe-db-instances --db-instance-identifier <15-hold-journal の名前>-db-r<印> --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null)
-     case "$s" in available|failed|storage-full|restore-error|incompatible-*|inaccessible-*|insufficient-*) true ;; *) false ;; esac
+   until s=$(aws rds describe-db-instances --db-instance-identifier <15-hold-journal の名前>-db-r<印> --query 'DBInstances[0].DBInstanceStatus' --output text 2>&1)
+     case "$s" in available|failed|deleting|stopped|storage-full|restore-error|incompatible-*|inaccessible-*|insufficient-*|*NotFound*) true ;; *) false ;; esac
    do sleep 60; done; echo "$s"
    ```
 
