@@ -213,6 +213,9 @@ class CloudFormationTemplateTest {
         render(CfnFixtures.data(Map.of()));
         render(CfnFixtures.data(Map.of("TrustDocumentWriterRoleArn", "arn:aws:iam::123456789012:role/trust-writer",
                 "TrustDocumentWriterSecurityGroupId", "sg-0123456789abcdef0", "DbMultiAz", "false")));
+        // DB と file を戻す時だけの値（戻す手順書）
+        render(CfnFixtures.data(Map.of("DbRestoreMark", "20261208", "FileRestoreRoleArn", "arn:aws:iam::123456789012:role/file-restore",
+                "FileRestoreSecurityGroupId", "sg-0123456789abcdef2")));
         render(CfnFixtures.registry());
         for (Map<String, String> parameters : List.of(bootstrap(), steady())) {
             render(CfnFixtures.app(parameters));

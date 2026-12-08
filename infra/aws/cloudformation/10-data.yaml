@@ -45,6 +45,12 @@ Metadata:
           - IntegrationTrustWriterSecurityGroupId
           - EnableOperationsTask
       - Label:
+          default: DB と file を戻す時だけ（戻す手順書）
+        Parameters:
+          - DbRestoreMark
+          - FileRestoreRoleArn
+          - FileRestoreSecurityGroupId
+      - Label:
           default: 運用
         Parameters:
           - LogRetentionDays
@@ -77,6 +83,10 @@ Metadata:
         default: 外部システムの証明書の file を書く担当者の IAM role
       EnableOperationsTask:
         default: 点検用の task の role を作る
+      DbRestoreMark:
+        default: DB を戻した作業の印
+      FileRestoreRoleArn:
+        default: file を補う端末の IAM role
       LogRetentionDays:
         default: log を残す日数
 
@@ -166,6 +176,24 @@ Parameters:
       - 'true'
       - 'false'
     Description: 点検用の task（file の置き場所の初期化と照合、network の確認）を使う間だけ true。30-app の EnableOperationsTask と同じ値にします。
+  DbRestoreMark:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[a-z0-9][a-z0-9-]{0,39}$
+    ConstraintDescription: 英小文字・数字・hyphen の 40 文字まで（英小文字か数字で始める）で書くか、空のままにしてください。
+    Description: 通常は空。DB を戻して instance の名前を入れ替えた後（戻す手順書）だけ、作業の印（例 20261208）を書いて更新します。DB に印のタグが付き、CloudFormation が入れ替えた DB の値（管理者の secret など）を読み直します。印は次に戻す時まで、そのまま残します。
+  FileRestoreRoleArn:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$
+    ConstraintDescription: IAM role の ARN を書くか、空のままにしてください。
+    Description: 通常は空。DB を戻した後に、無くなった file を backup の写しから補う間だけ（戻す手順書）。補う端末（EC2）の role。app とも、信頼文書・証明書の file を書く担当者とも別の role にします。終わったら空に戻します。
+  FileRestoreSecurityGroupId:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^sg-[0-9a-f]{8,17}$
+    ConstraintDescription: security group の ID を書くか、空のままにしてください。
+    Description: 上の端末の security group。FileRestoreRoleArn と一緒に書き、一緒に空に戻します。書いている間だけ、この端末が EFS に届きます。
   LogRetentionDays:
     Type: Number
     Default: 400
@@ -240,6 +268,28 @@ Rules:
           - !Equals [!Ref IntegrationTrustWriterRoleArn, '']
           - !Not [!Equals [!Ref IntegrationTrustWriterRoleArn, !Ref TrustDocumentWriterRoleArn]]
         AssertDescription: IntegrationTrustWriterRoleArn は、TrustDocumentWriterRoleArn とは別の role にしてください（信頼文書を書ける人を増やさないため）。
+  FileRestoreWorkerSettings:
+    Assertions:
+      - Assert: !Or
+          - !And
+            - !Equals [!Ref FileRestoreRoleArn, '']
+            - !Equals [!Ref FileRestoreSecurityGroupId, '']
+          - !And
+            - !Not [!Equals [!Ref FileRestoreRoleArn, '']]
+            - !Not [!Equals [!Ref FileRestoreSecurityGroupId, '']]
+        AssertDescription: FileRestoreRoleArn と FileRestoreSecurityGroupId は、両方を書くか、両方を空にしてください。
+      - Assert: !Or
+          - !Equals [!Ref FileRestoreRoleArn, '']
+          - !And
+            - !Not [!Equals [!Ref FileRestoreRoleArn, !Ref TrustDocumentWriterRoleArn]]
+            - !Not [!Equals [!Ref FileRestoreRoleArn, !Ref IntegrationTrustWriterRoleArn]]
+        AssertDescription: FileRestoreRoleArn は、信頼文書や証明書の file を書く担当者とは別の role にしてください（それらの file を書ける人を増やさないため）。
+      - Assert: !Or
+          - !Equals [!Ref FileRestoreSecurityGroupId, '']
+          - !And
+            - !Not [!Equals [!Ref FileRestoreSecurityGroupId, !Ref TrustDocumentWriterSecurityGroupId]]
+            - !Not [!Equals [!Ref FileRestoreSecurityGroupId, !Ref IntegrationTrustWriterSecurityGroupId]]
+        AssertDescription: FileRestoreSecurityGroupId は、信頼文書や証明書の file を書く担当者の端末とは別の security group にしてください（同じ通信の許可は 2 回書けないため）。
 
 Mappings:
   # 作った後に変えない値。EngineVersion だけは、製品の新しい版に合わせて製品の提供元がこの file ごと替える（値だけを書き換えない）。
@@ -288,6 +338,10 @@ Conditions:
     - !Condition HasIntegrationTrustWriter
     - !Not [!Equals [!Ref IntegrationTrustWriterSecurityGroupId, !Ref TrustDocumentWriterSecurityGroupId]]
   UseOperationsTask: !Equals [!Ref EnableOperationsTask, 'true']
+  HasDbRestoreMark: !Not [!Equals [!Ref DbRestoreMark, '']]
+  HasFileRestoreWorker: !And
+    - !Not [!Equals [!Ref FileRestoreRoleArn, '']]
+    - !Not [!Equals [!Ref FileRestoreSecurityGroupId, '']]
 
 Resources:
   # ==== 鍵（KMS）。消すと、その鍵で暗号化した DB・file・backup・秘密の値が読めなくなる ====
@@ -452,6 +506,12 @@ Resources:
         - error
       # SQL の文を別の場所に残す機能は使わない
       EnablePerformanceInsights: false
+      # DB を戻して名前を入れ替えた後だけ、作業の印のタグを付ける。この変更で、CloudFormation が入れ替えた DB の値を読み直す（戻す手順書）
+      Tags: !If
+        - HasDbRestoreMark
+        - - Key: ses-db-restore-mark
+            Value: !Ref DbRestoreMark
+        - !Ref AWS::NoValue
 
   # ==== app の task role（file へ触る権限だけ。app は AWS の API を呼ばない） ====
   AppTaskRole:
@@ -608,6 +668,23 @@ Resources:
       SourceSecurityGroupId: !Ref IntegrationTrustWriterSecurityGroupId
       Description: Writer of the partner certificates
 
+  FileSystemFromFileRestoreWorker:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasFileRestoreWorker
+    Metadata:
+      # FileRestoreSecurityGroupId の既定は空だが、空の時はこの resource を作らない（検査の道具は、既定の値の形だけを見る）
+      cfn-lint:
+        config:
+          ignore_checks:
+            - W1030
+    Properties:
+      GroupId: !GetAtt FileSystemSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 2049
+      ToPort: 2049
+      SourceSecurityGroupId: !Ref FileRestoreSecurityGroupId
+      Description: Worker that adds back files from a backup copy
+
   FileSystem:
     Type: AWS::EFS::FileSystem
     DeletionPolicy: RetainExceptOnCreate
@@ -626,7 +703,7 @@ Resources:
       # 許可（Allow）は書かない。mount できるのは、IAM で EFS の client の権限を許された主体だけになる（匿名の mount は拒まれる）。
       # 同じ account の中で EFS の全ての権限を持つ管理者までは、この policy では止まらない。届くのは、EFS の security group が許す app の
       # task と、指定した時だけ信頼文書を書く担当者の端末だけである（使う時だけ作る、点検用の task（app と同じ security group）と、外部システムの
-      # 証明書の file を書く担当者の端末も届く）。
+      # 証明書の file を書く担当者の端末と、DB を戻した後に file を補う間だけの端末も届く）。
       FileSystemPolicy:
         Version: '2012-10-17'
         Statement:
@@ -675,6 +752,7 @@ Resources:
                   - !If [HasTrustDocumentWriter, !Ref TrustDocumentWriterRoleArn, !Ref AWS::NoValue]
                   - !If [HasIntegrationTrustWriter, !Ref IntegrationTrustWriterRoleArn, !Ref AWS::NoValue]
                   - !If [UseOperationsTask, !GetAtt OpsTaskRole.Arn, !Ref AWS::NoValue]
+                  - !If [HasFileRestoreWorker, !Ref FileRestoreRoleArn, !Ref AWS::NoValue]
 
   FileSystemMountTargetA:
     Type: AWS::EFS::MountTarget
