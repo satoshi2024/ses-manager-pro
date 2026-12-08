@@ -1,15 +1,19 @@
 package com.ses.service.impl;
 
 import com.ses.entity.Contract;
+import com.ses.mapper.ContractMapper;
+import com.ses.service.ContractRenewalService;
 import com.ses.service.ContractService;
 import com.ses.test.EnableDefaultTenantTestContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -17,18 +21,28 @@ import java.time.LocalDate;
 import java.util.function.BiConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
- * 契約番号の採番（ENT-CONTRACT-NO）: その月の最後の番号は、{@code t_contract.contract_no} の UNIQUE（DB 全体）と同じ範囲から引く。
+ * 契約番号の採番と自動更新の草案の有無（ENT-CONTRACT-NO）: 数える範囲を、その数を使う判断と UNIQUE に揃える。
  * <p>
- * 担当営業・顧客・要員・案件・案件の作成者のどれかが論理削除された契約、{@code tenant_id} が NULL か別の tenant の契約、
- * 論理削除した契約がその月の最大の番号を持っていても、次の契約はその次の番号で作れること。以前は最後の番号を引く SQL が
- * これらの契約を除いていたため、除かれた契約と同じ番号を毎回作り、3回の再試行も同じ番号で UNIQUE に当たって、
- * その開始月の契約が作れなくなり続けた。
+ * 1. その月の最後の番号は、{@code t_contract.contract_no} の UNIQUE（DB 全体）と同じ範囲から引く。担当営業・顧客・要員・
+ * 案件・案件の作成者のどれかが論理削除された契約、{@code tenant_id} が NULL か別の tenant の契約、論理削除した契約が
+ * その月の最大の番号を持っていても、次の契約はその次の番号で作れること。以前は最後の番号を引く SQL がこれらの契約を
+ * 除いていたため、除かれた契約と同じ番号を毎回作り、3回の再試行も同じ番号で UNIQUE に当たって、その開始月の契約が
+ * 作れなくなり続けた。
  * <p>
- * 共有の H2 では、他の試験の {@code engineer-schema-h2.sql} が t_contract を UNIQUE の無い形で作り直していることがあるため、
- * UNIQUE 違反（再試行の尽き）に頼らず、振られた番号そのものを確かめる。
+ * 2. 手で入れた番号（API の {@code contractNo}）が同じ接頭辞で形の違う物でも、採番は末尾が4桁の数字の番号だけを数える。
+ * 以前は {@code MAX} が文字列の比較でそれを選び、{@code Integer.parseInt} が {@code NumberFormatException} で落ちていた。
+ * <p>
+ * 3. 自動更新の草案の有無は、同じ元の契約を指す全ての契約（論理削除・関連の削除・tenant を問わない）から数える。以前は
+ * 草案の担当営業などが論理削除されると草案を数えず、2つ目の草案を作ろうとして {@code uk_contract_active_renewal_source}
+ * に当たり、毎日の自動更新が止まり続けた。
+ * <p>
+ * 共有の H2 では、他の試験の {@code engineer-schema-h2.sql} が t_contract を UNIQUE の無い形で作り直していることがあり、
+ * {@code uk_contract_active_renewal_source}（V18）はそもそも H2 に無い。このため UNIQUE 違反（再試行の尽き）に頼らず、
+ * 振られた番号と草案の件数そのものを確かめる。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -43,6 +57,12 @@ class ContractNumberingScopeTest {
 
     @Autowired
     private ContractService contractService;
+
+    @Autowired
+    private ContractMapper contractMapper;
+
+    @Autowired
+    private ContractRenewalService contractRenewalService;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -62,6 +82,24 @@ class ContractNumberingScopeTest {
         private final BiConsumer<JdbcTemplate, HiddenContract> apply;
 
         Exclusion(BiConsumer<JdbcTemplate, HiddenContract> apply) {
+            this.apply = apply;
+        }
+    }
+
+    /**
+     * 自動更新の草案を、通常の一覧・参照の範囲から外す方法。草案は元の契約と同じ顧客・案件を持ち、要員と担当営業は
+     * 草案の作成後に人が変えた物とする（元の契約は自動更新の対象のまま残る）。
+     */
+    enum DraftExclusion {
+        草案の担当営業の口座を論理削除((jdbc, draft) -> jdbc.update("UPDATE sys_user SET deleted_flag = 1 WHERE id = ?", draft.salesUserId())),
+        草案の要員を論理削除((jdbc, draft) -> jdbc.update("UPDATE t_engineer SET deleted_flag = 1 WHERE id = ?", draft.engineerId())),
+        草案のtenantがNULL((jdbc, draft) -> jdbc.update("UPDATE t_contract SET tenant_id = NULL WHERE id = ?", draft.contractId())),
+        /** 人が消した草案も数え、毎日作り直さない（直す前から通る）。 */
+        草案自身を論理削除((jdbc, draft) -> jdbc.update("UPDATE t_contract SET deleted_flag = 1 WHERE id = ?", draft.contractId()));
+
+        private final BiConsumer<JdbcTemplate, HiddenContract> apply;
+
+        DraftExclusion(BiConsumer<JdbcTemplate, HiddenContract> apply) {
             this.apply = apply;
         }
     }
@@ -105,6 +143,50 @@ class ContractNumberingScopeTest {
                 "範囲から外れた契約と同じ番号を振らない");
     }
 
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"C-209301-ABC", "C-209301-0A01", "C-209301-0009x", "C-209301-00010"})
+    void 同じ接頭辞に形の違う手入力の番号があっても末尾が4桁の数字の番号だけを数える(String manualNo) {
+        insertContract(PREFIX + "0001", liveCustomerId, liveProjectId, liveEngineerId, null);
+        // 手で入れた番号は形を問わずそのまま保存される（ContractApiController#create が contractNo を写す経路と同じ）
+        Contract manual = newContract();
+        manual.setContractNo(manualNo);
+        contractService.saveWithBusinessRules(manual);
+        assertEquals(manualNo, jdbcTemplate.queryForObject(
+                "SELECT contract_no FROM t_contract WHERE id = ?", String.class, manual.getId()));
+
+        assertEquals(PREFIX + "0002", contractService.generateContractNo(START),
+                "形の違う番号を最後の番号に選ばない: " + manualNo);
+
+        Contract created = newContract();
+        contractService.saveWithBusinessRules(created);
+
+        assertEquals(PREFIX + "0002", created.getContractNo());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(DraftExclusion.class)
+    void 自動更新の草案が通常の範囲から外れていても同じ元の契約の草案を2つ目は作らない(DraftExclusion exclusion) {
+        long originalId = insertContract("C-209210-0001", liveCustomerId, liveProjectId, liveEngineerId, null,
+                null, LocalDate.of(2092, 10, 1), START.minusDays(1), "稼動中");
+        String key = "draft-" + System.nanoTime();
+        long draftSalesUserId = insertSalesUser(key);
+        long draftEngineerId = insertEngineer(key);
+        long draftId = insertContract(PREFIX + "0001", liveCustomerId, liveProjectId, draftEngineerId, draftSalesUserId,
+                originalId, START, null, "準備中");
+        exclusion.apply.accept(jdbcTemplate, new HiddenContract(draftId, liveCustomerId, liveProjectId,
+                draftEngineerId, draftSalesUserId, 0L));
+
+        assertEquals(1, contractMapper.countRenewedDraftsIncludingDeleted(originalId),
+                "同じ元の契約を指す草案は範囲を問わず数える: " + exclusion);
+
+        // REQUIRES_NEW の proxy を通すと試験の tx の fixture が見えないため、本体を同じ tx で呼ぶ
+        ContractRenewalService target = AopTestUtils.getUltimateTargetObject(contractRenewalService);
+        Contract original = contractMapper.selectById(originalId);
+        assertFalse(target.processSingleRenewal(original), "草案があるので作らない: " + exclusion);
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_contract WHERE renewed_from_contract_id = ?", Integer.class, originalId));
+    }
+
     private HiddenContract insertHiddenContract(String contractNo) {
         String key = "hid-" + System.nanoTime();
         long salesUserId = insertSalesUser(key + "-s");
@@ -130,10 +212,17 @@ class ContractNumberingScopeTest {
     }
 
     private long insertContract(String contractNo, long customerId, long projectId, long engineerId, Long salesUserId) {
+        return insertContract(contractNo, customerId, projectId, engineerId, salesUserId, null, START, null, "準備中");
+    }
+
+    private long insertContract(String contractNo, long customerId, long projectId, long engineerId, Long salesUserId,
+                                Long renewedFromId, LocalDate startDate, LocalDate endDate, String status) {
         jdbcTemplate.update("INSERT INTO t_contract (tenant_id, contract_no, engineer_id, project_id, customer_id, "
-                        + "start_date, selling_price, cost_price, status, sales_user_id, deleted_flag) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, 600000, 400000, '準備中', ?, 0)",
-                TENANT, contractNo, engineerId, projectId, customerId, START, salesUserId);
+                        + "start_date, end_date, selling_price, cost_price, status, sales_user_id, "
+                        + "renewed_from_contract_id, auto_renew, deleted_flag) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, 600000, 400000, ?, ?, ?, 1, 0)",
+                TENANT, contractNo, engineerId, projectId, customerId, startDate, endDate, status, salesUserId,
+                renewedFromId);
         return jdbcTemplate.queryForObject("SELECT id FROM t_contract WHERE contract_no = ?", Long.class, contractNo);
     }
 

@@ -684,16 +684,41 @@ public interface ContractMapper extends BaseMapper<Contract> {
      * MyBatis-Plus の論理削除（{@code logic-delete-field: deletedFlag}）は BaseMapper が注入した文と Wrapper にだけ条件を足し、
      * 手書きの {@code @Select} には足さない（tenant の条件を書き足す interceptor も登録していない。{@code MyBatisPlusConfig}）。
      * そのため、この文は名前の通り論理削除した行も読む。
+     * <p>
+     * 数えるのは、接頭辞の後が4桁の数字だけの番号（採番が振る形）に限る。契約の番号は API の {@code contractNo} で任意の文字列に
+     * できる（{@code ContractApiController#create} / {@code #update} が写し、{@code saveWithBusinessRules} はそのまま保存する）ため、
+     * 同じ接頭辞で形の違う番号（{@code C-202607-ABC}・{@code C-202607-0009x} 等）があると、{@code MAX} が文字列の比較でそれを選び、
+     * {@code generateContractNo} の {@code Integer.parseInt} が落ちて、その月の契約が作れなくなる。形の違う番号は採番が振る番号と
+     * 一致しないので、数えなくても普通は UNIQUE に当たらない（例外は、MySQL の照合順序の上でだけ等しい、末尾に空白を付けた番号や
+     * 全角の数字の番号を API で入れた時で、その時も parse では落ちず、3回の再試行の後に numberGenerateFailed になる）。
+     * 長さの条件で接頭辞の後をちょうど4文字に限り、{@code REGEXP} でその4文字（末尾の4文字）が数字であることを確かめる。
+     * 接頭辞の形を正規表現に書かないのは、番号の形を {@code generateContractNo} の1か所に保つため（接頭辞は数字で終わらない）。
+     * 長さの条件は、{@code $} が末尾の改行の前でも一致する（MySQL の ICU も H2 の Java の正規表現も同じ）ことへの備えも兼ねる。
+     * 4桁の数字に揃えた番号の中では、文字列の {@code MAX} が数の最大と一致する。{@code REGEXP} と {@code CHAR_LENGTH} は
+     * MySQL 8 と H2 の MySQL mode の両方で動く。
      */
-    @Select("SELECT MAX(c.contract_no) FROM t_contract c WHERE c.contract_no LIKE CONCAT(#{prefix}, '%')")
+    @Select("SELECT MAX(c.contract_no) FROM t_contract c WHERE c.contract_no LIKE CONCAT(#{prefix}, '%') "
+            + "AND CHAR_LENGTH(c.contract_no) = CHAR_LENGTH(#{prefix}) + 4 "
+            + "AND c.contract_no REGEXP '[0-9]{4}$'")
     String selectMaxContractNoIncludingDeleted(@org.apache.ibatis.annotations.Param("prefix") String prefix);
 
-    @Select("SELECT COUNT(*) FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
-            + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.renewed_from_contract_id = #{originalId} "
-            + "AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}"
-            + CONTRACT_REFERENCE_OWNERSHIP_C)
-    int countRenewedDraftsIncludingDeleted(@org.apache.ibatis.annotations.Param("originalId") Long originalId,
-                                            @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
+    /**
+     * 自動更新の草案の有無（{@code ContractRenewalServiceImpl#processSingleRenewal} が 1 件以上なら作らない）に使う、
+     * その元の契約を指す契約の件数。
+     * <p>
+     * 範囲は {@code renewed_from_contract_id = originalId} の全行にする。論理削除した草案（人が消した草案を毎日作り直さないため。
+     * 監査 A7-08 で決めた仕様）、要員・案件・顧客・担当営業のどれかが論理削除された草案、{@code tenant_id} が NULL か別の
+     * tenant の草案も数える。草案を作る時に当たる {@code uk_contract_active_renewal_source}（V18。論理削除していない行の
+     * {@code renewed_from_contract_id} で DB 全体に一意）の範囲を必ず含むようにするため。以前は一覧と同じ ownership の条件で
+     * 絞っていたので、人が草案の担当営業や要員を変え、その口座や要員を後で消すと 0 件と数え、2 つ目の草案の INSERT が
+     * この UNIQUE に当たった。{@code saveWithBusinessRules} はそれを番号の衝突と見なして3回再試行し、
+     * {@code error.contract.numberGenerateFailed} で止まるので、毎日の自動更新が同じ契約で失敗し続けた。
+     * <p>
+     * tenant で絞らない。{@code originalId} は呼出元が tenant で絞って選んだ元の契約の ID で、返すのは件数だけ。
+     * 論理削除の条件は手書きの {@code @Select} に足されない（{@link #selectMaxContractNoIncludingDeleted} の comment）。
+     */
+    @Select("SELECT COUNT(*) FROM t_contract c WHERE c.renewed_from_contract_id = #{originalId}")
+    int countRenewedDraftsIncludingDeleted(@org.apache.ibatis.annotations.Param("originalId") Long originalId);
 
     /** 旧呼出しを残さず、更新系は selectByIdForUpdateForTenant を使用する。 */
 
@@ -936,12 +961,6 @@ public interface ContractMapper extends BaseMapper<Contract> {
     @Deprecated
     default List<ContractDateRangeDto> selectActiveDateRanges() {
         return selectActiveDateRanges(com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
-    }
-
-    @Deprecated
-    default int countRenewedDraftsIncludingDeleted(Long originalId) {
-        return countRenewedDraftsIncludingDeleted(originalId,
-                com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
     }
 
     @Deprecated
