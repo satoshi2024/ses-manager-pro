@@ -13,10 +13,11 @@ Python の標準 library だけを使う。network・docker・package の道具�
 4 つの表（bundled-components.json・maven-groups.txt・maven-licenses.json・license-allowances.json）と、image に入れる RDS の証明書の束（infra/rds-ca）だけである。image の OS の package は、layout の層の中の package の一覧
 （dpkg の status か apk の installed）を読む。dpkg-query の出力と同じ物で、納品する image そのものから取れる。dpkg の package の license は、
 image の中のその package の /usr/share/doc/<package>/copyright に委ねる。license-allowances.json の delegations に利用者の決定がある時だけ、
-license を LicenseRef-debian-copyright の 1 つにし、copyright が無い物と、決定の無い時は NOASSERTION と書く。copyright の中の License: 欄と
-/usr/share/common-licenses/<名前> への参照は、package の一部の file・文書・packaging にだけ掛かることがあるので、license の判断に使わず、
-property の ses:license-referenced に参考として残す（copyright が symbolic link なら 1 段だけ辿り、出所に辿ったことを書く）。apk の package は
-installed の L: 欄の license を書き、無ければ NOASSERTION と書く。
+license を LicenseRef-debian-copyright の 1 つにし、copyright が無い（空を含む）物と、決定の無い時は NOASSERTION と書く。copyright の中の
+License: 欄と /usr/share/common-licenses/<名前> への参照は、package の一部の file・文書・packaging にだけ掛かることがあるので、license の
+判断に使わず、property の ses:license-referenced に参考として残す。doc の dir か copyright の file が symbolic link の物は、行き先が image の
+root の中の /usr/share/doc/<別の package>（の copyright）で、その package が dpkg の status の Source: で同じ source package の時だけ 1 段辿り、
+出所に辿ったことを書く（他は辿らず、copyright が無いと数える）。apk の package は installed の L: 欄の license を書き、無ければ NOASSERTION と書く。
 JAR の library の license は、JAR の中の pom.xml、maven-licenses.json（JAR の pom.xml に license が無い時の、Maven の repository の pom と親の pom の license。
 試験が pom と照らす）、MANIFEST の Bundle-License、LICENSE の file の順に探し、どれも無ければ NOASSERTION と書く（推測で埋めない）。
 選べる複数の license が宣言された物は、license-allowances.json の elections に人が選んだ 1 つを書いた時だけ、その license にする（宣言は
@@ -33,8 +34,14 @@ Bundle-License を根拠にする行は、含まれる部品の groupId と版�
 同梱の物の licenseText（1 つの path か path の配列）と texts の文は、その license の文と読める物（全文の決まった物は FIXED_TEXT の印が全て
 ある物、他は TEXTS の形がある物）だけを全文に数える。名前と link だけの文は、表示として写すだけで、全文に数えない。人が選んだ license は、
 自分の文が選んだ license と読める時だけ全文があるとする。
-license が MPL-2.0 だけと分かった物（選んだ物を含む）は、MPL-2.0 §3.2(a) のため、source の入手先（maven-licenses.json の sources。同じ版の
-sources の JAR と上流の tag の URL）が要り、無ければ試しでも失敗する。入手先は SBOM の externalReferences と一覧の 4 節に書く。
+source の入手の知らせ（利用者の決定 D7、2026-12-08）: license が GPL・LGPL・AGPL・EPL・MPL・CDDL の系統の物（人が選んだ物は選んだ license
+だけで数え、選ばなかった方は数えない。選んでいない複数の license は 1 つでも当たれば対象）と、image の OS の package（dpkg。license に依らず
+全て）・JRE・ClamAV は、source の入手先が要る。JAR の library は maven-licenses.json の sources の行（同じ版の Maven Central の sources の
+JAR か上流の tag の URL）、dpkg の package は dpkg の status の Source: 欄（無ければ package の名前と版）から作る Ubuntu の source package の
+頁、JRE は release の file の版から作る Eclipse Adoptium の公式の tag、ClamAV は base の image の版から作る上流の tag、apk の package は
+installed の c: 欄（aports の commit）から作る aports の tree。入手先は SBOM の externalReferences と一覧の 4 節に書き、4 節の前書きに提供元の
+書面の申し出（納品の日から 3 年）を書く。入手先が無い物は license-gaps.json の missingSource に出し、正式の版を止める（許可の表では許せない）。
+表の使われない行と形の誤りは、試しでも失敗する。
 納品物（SBOM と一覧）には、人の決定を「提供元が確認（日付）」とだけ書き、確かめた人の名前と repo の表の名前を出さない。
 """
 import argparse
@@ -65,8 +72,22 @@ COMMON_LICENSE = re.compile(r"/usr/share/common-licenses/([0-9A-Za-z_.+-]+)")
 # image の OS の package の license を、image の中の各 package の copyright の file に委ねる時に書く名前（license-allowances.json の
 # delegations に利用者の決定がある時だけ）。apk の package は installed の L: 欄の license を書くので、委ねない
 DELEGATED = {"dpkg": "LicenseRef-debian-copyright"}
-# 受領者に Source Code Form の入手方法を知らせる必要がある license（MPL-2.0 §3.2(a)）。この license だけと分かった物は、入手先が要る
-SOURCE_REQUIRED = {"MPL-2.0"}
+# source の入手先を知らせる license の系統（利用者の決定 D7。GPL・LGPL・AGPL・EPL・MPL・CDDL）。SPDX の id・WITH の形・apk の L: の
+# expression・書かれたままの名前のどれでも、系統の名前が 1 つでも含まれれば当たる（広く当てる方が安全）
+COPYLEFT = re.compile(r"(?<![a-z])(?:a?gpl|lgpl|epl|mpl|cddl)(?:v?[0-9]|(?![a-z]))|general public license|eclipse public license"
+                      r"|mozilla public license|common development and distribution license", re.IGNORECASE)
+# image の OS の package の source の入手先（os-release の ID ごと。dpkg の status の Source: 欄の source package の名前と版で作る）。
+# 他の ID は作れないので、入手先の無い物になる
+DEB_SOURCE = {"ubuntu": "https://launchpad.net/ubuntu/+source/%s/%s"}
+# apk の package の source の入手先（installed の c: 欄の aports の commit。APKBUILD は main/<origin> か community/<origin> の下）
+APK_SOURCE = "https://gitlab.alpinelinux.org/alpine/aports/-/tree/%s"
+# JRE の source の入手先（release の file の IMPLEMENTOR ごと。JAVA_RUNTIME_VERSION の「<版>+<build>」で作る。他の配布元は作れない）
+JRE_SOURCE = {"Eclipse Adoptium": ("https://github.com/adoptium/temurin%(feature)s-binaries/releases/tag/jdk-%(tag)s",
+                                   "https://github.com/adoptium/jdk%(feature)su/tree/jdk-%(plain)s_adopt")}
+# ClamAV の source の入手先（上流の tag。base の image の版で作る）
+CLAMAV_SOURCE = "https://github.com/Cisco-Talos/clamav/tree/clamav-%s"
+# Maven Central の sources の JAR の URL（sources の行の URL がこの置き場所なら、coordinate の物と一字一句同じでなければならない）
+MAVEN_CENTRAL = "https://repo1.maven.org/maven2/"
 # 納品物（SBOM と一覧）に書く、人の決定の印（確かめた人の名前と repo の表の名前は出さない）
 DECISION = "提供元が確認（%s）"
 JRE_LICENSE = "opt/java/openjdk/legal/java.base/LICENSE"
@@ -323,6 +344,16 @@ def reads_as(text, name):
     return any(spdx == family and re.search(pattern, lowered, re.DOTALL) for pattern, spdx in TEXTS)
 
 
+def needs_source(licenses):
+    """source の入手先が要る license の組か（D7。選んだ物は選んだ後の license の組を渡す）。"""
+    return any(COPYLEFT.search(name) for name in licenses if name != NOASSERTION)
+
+
+def maven_sources_url(coordinate):
+    group, artifact, version = coordinate.split(":")
+    return "%s%s/%s/%s/%s-%s-sources.jar" % (MAVEN_CENTRAL, group.replace(".", "/"), artifact, version, artifact, version)
+
+
 def license_entries(names):
     """CycloneDX 1.5 の licenses。全てが SPDX の id か WITH の形なら、1 つは id か expression、複数は OR の expression（pom に複数の
     license が並ぶのは、どれかを選べるという意味）。それ以外は license の object を並べる（SPDX の id でない物と LicenseRef- は名前で書く）。"""
@@ -347,10 +378,22 @@ class Collected:
         self.fixed_sources = set()  # 固定の文の有無を見る文の SHA-256（別の物の license の file だけから来た文は見ない）
         self.elected = set()    # 人が選んだ license の物（分類, 名前, 版）
         self.own_bodies = {}    # （名前, 版）-> 自分の license の文の list（人が選んだ license と読めるかを見る）
-        self.sources = {}       # （名前, 版）-> (license, source の入手先の URL の list)（MPL-2.0 だけの物）
+        self.sources = {}       # （名前, 版）-> (license の list, source の入手先の URL の list)（D7 の対象の物）
+        self.missing_sources = []  # source の入手先が要るのに無い物（分類・名前・版・license）
+        self.managers = set()   # image の中にあった package の仕組み（dpkg・apk）と JRE（一覧の注を、ある物だけに書く）
 
     def row(self, kind, name, version, licenses, source):
         self.rows.append((kind, name, version, tuple(licenses), source))
+
+    def source(self, kind, owner, licenses, urls):
+        """D7 の対象の物の source の入手先を記録する。urls が無ければ、入手先の無い物に足す（同じ物は 1 回）。"""
+        if urls:
+            self.sources[owner] = (list(licenses), list(urls))
+            return list(urls)
+        item = {"kind": kind, "name": owner[0], "version": owner[1], "license": list(licenses)}
+        if item not in self.missing_sources:
+            self.missing_sources.append(item)
+        return None
 
     def text(self, owner, label, text, is_license=True, fixed=True):
         body = text.strip("\n").rstrip() + "\n"
@@ -421,19 +464,16 @@ class LicenseTables:
             self.used_texts.add((coordinate, index))
             collected.text(owner, "%s（%s）" % (row["licenseText"], row["source"]), text)
 
-    def source_of(self, coordinate, owner, licenses, collected):
-        """license が MPL-2.0 だけと分かった物（NOASSERTION の他に知られた license が 1 つ）の source の入手先の URL の list。要らない物は
-        None。入手先の行（maven-licenses.json の sources。同梱の file には欄が無い）が無ければ、試しでも失敗する（MPL-2.0 §3.2(a)）。"""
-        known = [name for name in licenses if name != NOASSERTION]
-        if len(known) != 1 or known[0] not in SOURCE_REQUIRED:
+    def source_of(self, coordinate, owner, licenses, collected, kind="library"):
+        """license が D7 の系統の物（needs_source）の source の入手先の URL の list。要らない物は None。入手先の行（maven-licenses.json の
+        sources。同梱の file には欄が無い）が無ければ None を返し、入手先の無い物（license-gaps.json の missingSource。正式の版を止める）に足す。"""
+        if not needs_source(licenses):
             return None
         row = self.sources.get(coordinate) if coordinate else None
-        if row is None or row["license"] != known[0]:
-            raise SbomError("%s の物に source の入手先が無い（%s §3.2(a)。maven-licenses.json の sources に、同じ版の sources の JAR か上流の tag の"
-                            " URL を書く。同梱の file は、選べる別の license を選ぶか、欄を足す）: %s %s" % (known[0], known[0], owner[0], owner[1]))
+        if row is None:
+            return collected.source(kind, owner, licenses, None)
         self.used_sources.add(coordinate)
-        collected.sources[owner] = (known[0], list(row["urls"]))
-        return list(row["urls"])
+        return collected.source(kind, owner, licenses, row["urls"])
 
     def check_used(self):
         unused = ["%s %s" % (key[1], key[2]) for key in sorted(set(self.elections) - self.used_elections)]
@@ -448,8 +488,8 @@ class LicenseTables:
             raise SbomError("JAR の %s の下に、どの表も指さない license の file がある: %s" % (LICENSE_DIRECTORY, "、".join(unused)))
         unused = sorted(set(self.sources) - self.used_sources)
         if unused:
-            raise SbomError("maven-licenses.json の sources に、license が MPL-2.0 だけの library に当たらない行がある（版を上げた時は、その版の"
-                            "入手先に直す）: " + "、".join(unused))
+            raise SbomError("maven-licenses.json の sources に、license が GPL・LGPL・AGPL・EPL・MPL・CDDL の系統の library に当たらない行がある"
+                            "（版を上げた時は、その版の入手先に直す）: " + "、".join(unused))
 
 
 def elected_source(source, row, declared_names):
@@ -507,8 +547,8 @@ def maven_component(group, artifact, version, licenses, source, file_name, diges
 
 
 def source_references(urls):
-    """source の入手先（MPL-2.0 §3.2(a)）。CycloneDX 1.5 には source-distribution の種類が無い（1.6 から）ので、distribution と注記で書く。"""
-    return [{"type": "distribution", "url": url, "comment": "source の入手先（MPL-2.0 §3.2(a)）"} for url in urls]
+    """source の入手先（D7）。CycloneDX 1.5 には source-distribution の種類が無い（1.6 から）ので、distribution と注記で書く。"""
+    return [{"type": "distribution", "url": url, "comment": "source の入手先"} for url in urls]
 
 
 def chosen_license(tables, collected, name, version, licenses, declared):
@@ -701,7 +741,8 @@ def bundled_component(item, reference, collected, tables, container=None):
         # 数え、読めない物（名前と link だけの物等）は表示として写すだけにする
         text = tables.read(path, item["name"])
         collected.text(owner, path, text, is_license=any(reads_as(text, name) for name in licenses if name != NOASSERTION))
-    sources = tables.source_of(None, owner, licenses, collected)
+    # 同梱の物には入手先の欄が無いので、D7 の系統の license の物は入手先の無い物になる（選べる別の license を選ぶか、欄を足す）
+    sources = tables.source_of(None, owner, licenses, collected, "同梱の file")
     if sources:
         component["externalReferences"] = source_references(sources)
     source = "%s に含まれる" % container if container else item["licenseSource"]
@@ -711,24 +752,50 @@ def bundled_component(item, reference, collected, tables, container=None):
 
 # ---- image の OS の package
 
-def deb_copyright(contents, links, package):
+DOC_DIRECTORY = re.compile(r"\Ausr/share/doc/([^/]+)\Z")
+DOC_COPYRIGHT = re.compile(r"\Ausr/share/doc/([^/]+)/copyright\Z")
+
+
+def resolved_link(link, target):
+    """image の中の symbolic link の行き先（root からの path）。相対は link の dir から解き、root の外を指す物は None。"""
+    joined = target.lstrip("/") if target.startswith("/") else posixpath.join(posixpath.dirname(link), target)
+    normalized_path = posixpath.normpath(joined) if joined else ""
+    if not normalized_path or normalized_path == "." or normalized_path == ".." or normalized_path.startswith(("../", "/")):
+        return None
+    return normalized_path
+
+
+def deb_copyright(contents, links, package, origins=None):
     """dpkg の package の copyright の file。(image の中の path か None, 一覧の出所, 参照された license の名前の list)。
     参照された名前（DEP-5 の License: 欄の値と、/usr/share/common-licenses/<名前> への参照。現れた順で重ならず、文の終わりの「.」を除く）は、
-    package の一部の file・文書・packaging にだけ掛かることがあるので、license の判断に使わない（property に参考として残すだけ）。"""
+    package の一部の file・文書・packaging にだけ掛かることがあるので、license の判断に使わない（property に参考として残すだけ）。
+    doc の dir（Debian policy §12.5 が同じ source の package に許す形）か copyright の file（§12.5 は許さない）が symbolic link の物は、行き先が
+    root の中の /usr/share/doc/<別の package>（の copyright）で、origins（dpkg の status の package -> source package の名前）でその package が
+    同じ source package と分かる時だけ 1 段辿る。他（root の外・別の形の行き先・別の source・判定できない物）は辿らず、copyright が無いと数える。
+    空（空白だけ）の copyright も無いと数える。"""
+    origins = origins or {}
     path = "usr/share/doc/%s/copyright" % package
-    followed = None
-    link = links.get("usr/share/doc/" + package)
-    if path not in contents and link:
-        # doc の dir が別の package の dir への symbolic link の物（Debian policy §12.5 が、同じ source の package に許す形）
-        path, followed = "usr/share/doc/%s/copyright" % link.strip("/").split("/")[-1], "usr/share/doc/" + package
+    directory = "usr/share/doc/" + package
+    followed, target = None, None
+    if path not in contents and directory in links:
+        resolved = resolved_link(directory, links[directory])
+        if resolved and DOC_DIRECTORY.match(resolved):
+            target, followed = resolved + "/copyright", directory
+        else:
+            return None, None, []
     elif path not in contents and path in links:
-        # copyright の file そのものが symbolic link の物（policy §12.5 は許さないので、例外の時だけ）は、1 段だけ辿る（相対は link の dir から）
-        target = links[path]
-        target = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-        if not target.startswith("../"):
-            path, followed = target, path
+        resolved = resolved_link(path, links[path])
+        if resolved and DOC_COPYRIGHT.match(resolved):
+            target, followed = resolved, path
+        else:
+            return None, None, []
+    if target:
+        other = DOC_COPYRIGHT.match(target).group(1)
+        if origins.get(package) is None or origins.get(other) != origins.get(package):
+            return None, None, []
+        path = target
     data = contents.get(path)
-    if data is None:
+    if data is None or not decode(data).strip():
         return None, None, []
     text = decode(data)
     referenced = []
@@ -740,26 +807,44 @@ def deb_copyright(contents, links, package):
     return "/" + path, source, referenced
 
 
-def deb_packages(contents, links, release, delegation=None):
-    """dpkg の package。delegation（license-allowances.json の delegations の dpkg の行）がある時だけ、copyright の file がある物の license を
-    LicenseRef-debian-copyright にする（その file の通りという意味）。copyright が無い物と、決定の無い時は NOASSERTION。"""
-    distribution = "%s-%s" % (release.get("ID", "debian"), release.get("VERSION_ID", ""))
+def deb_status(contents):
+    """dpkg の status の入れてある package（Package・Version・Architecture と、source package の名前と版）。Source: 欄が無ければ binary と同じ
+    名前と版、「<名前> (<版>)」の形なら括弧の中が source の版（dpkg の決まり）。"""
     sources = [contents[path] for path in sorted(contents) if path == "var/lib/dpkg/status" or path.startswith("var/lib/dpkg/status.d/")]
     for block in re.split(r"\n\s*\n", "\n\n".join(decode(source) for source in sources)):
         fields = dict(re.findall(r"^([A-Za-z-]+):[ \t]*([^\n]*)$", block, re.MULTILINE))
         if not fields.get("Package") or "installed" not in fields.get("Status", "install ok installed").split():
             continue
-        name, version, arch = fields["Package"], fields["Version"], fields.get("Architecture", "all")
-        path, source, referenced = deb_copyright(contents, links, name)
+        origin = re.match(r"\A(\S+)(?:\s+\((\S+)\))?\Z", fields.get("Source", "").strip())
+        source_name = origin.group(1) if origin else fields["Package"]
+        source_version = origin.group(2) if origin and origin.group(2) else fields["Version"]
+        yield fields["Package"], fields["Version"], fields.get("Architecture", "all"), source_name, source_version
+
+
+def deb_packages(contents, links, release, delegation=None):
+    """dpkg の package。delegation（license-allowances.json の delegations の dpkg の行）がある時だけ、copyright の file がある物の license を
+    LicenseRef-debian-copyright にする（その file の通りという意味）。copyright が無い物と、決定の無い時は NOASSERTION。source の入手先（D7）は
+    license に依らず全ての package に、os-release の ID と source package の名前と版から作る（作れない ID なら None）。"""
+    identifier = release.get("ID", "debian")
+    distribution = "%s-%s" % (identifier, release.get("VERSION_ID", ""))
+    installed = list(deb_status(contents))
+    origins = {name: source_name for name, _, _, source_name, _ in installed}
+    for name, version, arch, source_name, source_version in installed:
+        path, source, referenced = deb_copyright(contents, links, name, origins)
         delegated = bool(path and delegation)
+        pattern = DEB_SOURCE.get(identifier)
         yield {
             "name": name, "version": version, "licenses": [DELEGATED["dpkg"]] if delegated else [NOASSERTION], "source": source,
             "referenced": referenced, "delegated": DECISION % delegation["checkedOn"] if delegated else None,
-            "purl": "pkg:deb/%s/%s@%s?arch=%s&distro=%s" % (release.get("ID", "debian"), quote(name, safe=""), quote(version, safe=""), arch, distribution),
+            "purl": "pkg:deb/%s/%s@%s?arch=%s&distro=%s" % (identifier, quote(name, safe=""), quote(version, safe=""), arch, distribution),
+            "manager": "dpkg", "origin": "%s %s" % (source_name, source_version),
+            "sources": [pattern % (quote(source_name, safe=""), quote(source_version, safe=":~"))] if pattern else None,
         }
 
 
 def apk_packages(contents, release):
+    """apk の package。license は installed の L: 欄（無ければ NOASSERTION）。source の入手先（D7）は、license が D7 の系統の物だけに、c: 欄の
+    aports の commit から作る（欄が無ければ None）。"""
     distribution = "%s-%s" % (release.get("ID", "alpine"), release.get("VERSION_ID", ""))
     for path in ("lib/apk/db/installed", "usr/lib/apk/db/installed"):
         if path not in contents:
@@ -768,10 +853,13 @@ def apk_packages(contents, release):
             fields = dict(re.findall(r"^([A-Za-z]):([^\n]*)$", block, re.MULTILINE))
             if not fields.get("P"):
                 continue
+            commit = fields.get("c", "").strip()
             yield {
                 "name": fields["P"], "version": fields["V"], "licenses": [fields.get("L") or NOASSERTION],
                 "source": "/" + path if fields.get("L") else None, "referenced": [], "delegated": None,
                 "purl": "pkg:apk/%s/%s@%s?arch=%s&distro=%s" % (release.get("ID", "alpine"), quote(fields["P"], safe=""), quote(fields["V"], safe=""), fields.get("A", "x86_64"), distribution),
+                "manager": "apk", "origin": fields.get("o", "").strip() or None,
+                "sources": [APK_SOURCE % commit] if re.match(r"\A[0-9a-f]{40}\Z", commit) else None,
             }
 
 
@@ -814,6 +902,17 @@ def rds_ca_component(name, bundle, truststore, collected):
     }
 
 
+def jre_sources(java):
+    """JRE の source の入手先（D7）。release の file の IMPLEMENTOR が JRE_SOURCE にあり、JAVA_RUNTIME_VERSION が「<版>+<build>」（末尾の
+    -LTS 等は除く）の時だけ作る。作れなければ None（入手先の無い物になる）。"""
+    patterns = JRE_SOURCE.get(java.get("IMPLEMENTOR", ""))
+    match = re.match(r"\A(([0-9]+)(?:\.[0-9]+)*\+[0-9]+)(?:-[A-Za-z0-9.]+)?\Z", java.get("JAVA_RUNTIME_VERSION", ""))
+    if not patterns or not match:
+        return None
+    values = {"feature": match.group(2), "tag": quote(match.group(1), safe=""), "plain": match.group(1)}
+    return [pattern % values for pattern in patterns]
+
+
 def image_sbom(name, layout, version, commit, timestamp, jar_digest, collected, bundle, delegations=None):
     layout.verify_layers()
     contents, hashes, _, links = layout.read_files(
@@ -828,33 +927,54 @@ def image_sbom(name, layout, version, commit, timestamp, jar_digest, collected, 
         components.append({"type": "operating-system", "bom-ref": "os:" + name, "name": release["ID"], "version": release.get("VERSION_ID", NOASSERTION)})
     kind = "image の OS の package（%s）" % name
     for package in sorted(packages, key=lambda item: (item["name"], item["version"])):
+        collected.managers.add(package["manager"])
         collected.row(kind, package["name"], package["version"], package["licenses"], package["source"])
-        components.append({
+        # source の入手先（D7）: dpkg の package は license に依らず全て、apk の package は license が D7 の系統の物だけ
+        urls = None
+        if package["manager"] == "dpkg" or needs_source(package["licenses"]):
+            urls = collected.source(kind, (package["name"], package["version"]), package["licenses"], package["sources"])
+        component = {
             "type": "library", "bom-ref": package["purl"], "name": package["name"], "version": package["version"],
             "licenses": license_entries(package["licenses"]), "purl": package["purl"],
-            "properties": property_list(license_source=package["source"], license_referenced="; ".join(package["referenced"]) or None,
-                                        license_delegated=package["delegated"]),
-        })
+        }
+        if urls:
+            component["externalReferences"] = source_references(urls)
+        component["properties"] = property_list(license_source=package["source"], license_referenced="; ".join(package["referenced"]) or None,
+                                                license_delegated=package["delegated"], source_package=package["origin"])
+        components.append(component)
     if "opt/java/openjdk/release" in contents:
         java = key_values(contents["opt/java/openjdk/release"])
         text = re.sub(r"\s+", " ", decode(contents.get(JRE_LICENSE, b""))).lower()
         known = "gnu general public license" in text and "version 2, june 1991" in text and '"classpath" exception to the gpl' in text
         licenses = ["GPL-2.0-only WITH Classpath-exception-2.0"] if known else [NOASSERTION]
         source = "/" + JRE_LICENSE if known else None
-        collected.row("image の JRE（%s）" % name, "openjdk-jre", java.get("JAVA_VERSION", NOASSERTION), licenses, source)
-        components.append({
+        kind = "image の JRE（%s）" % name
+        collected.managers.add("jre")
+        collected.row(kind, "openjdk-jre", java.get("JAVA_VERSION", NOASSERTION), licenses, source)
+        urls = collected.source(kind, ("openjdk-jre", java.get("JAVA_VERSION", NOASSERTION)), licenses, jre_sources(java))
+        component = {
             "type": "platform", "bom-ref": "jre:" + name, "name": "openjdk-jre", "version": java.get("JAVA_VERSION", NOASSERTION),
             "supplier": {"name": java.get("IMPLEMENTOR", NOASSERTION)}, "licenses": license_entries(licenses),
-            "properties": property_list(license_source=source, runtime_version=java.get("JAVA_RUNTIME_VERSION")),
-        })
+        }
+        if urls:
+            component["externalReferences"] = source_references(urls)
+        component["properties"] = property_list(license_source=source, runtime_version=java.get("JAVA_RUNTIME_VERSION"))
+        components.append(component)
     if name == "clamav" and not placeholder:
         # 公式の image は ClamAV を source から作って置くため、OS の package の一覧には出ない。版は base の tag から取る
         base = layout.labels.get("org.opencontainers.image.base.name", "")
         match = re.search(r"clamav:([0-9][0-9.]*)", base)
         clamav_version = match.group(1) if match else NOASSERTION
-        collected.row("image の application（clamav）", "clamav", clamav_version, [NOASSERTION], "base の image（%s）" % (base or NOASSERTION))
-        collected.row("image の application（clamav）", "clamav-signatures", NOASSERTION, [NOASSERTION], "/var/lib/clamav")
-        components.append({"type": "application", "bom-ref": "clamav", "name": "clamav", "version": clamav_version, "licenses": license_entries([NOASSERTION])})
+        kind = "image の application（clamav）"
+        collected.row(kind, "clamav", clamav_version, [NOASSERTION], "base の image（%s）" % (base or NOASSERTION))
+        collected.row(kind, "clamav-signatures", NOASSERTION, [NOASSERTION], "/var/lib/clamav")
+        # ClamAV 本体は license の判断に依らず source の入手先を書く（D7）。署名の data は software でないので対象にしない
+        urls = collected.source(kind, ("clamav", clamav_version), [NOASSERTION],
+                                [CLAMAV_SOURCE % clamav_version] if clamav_version != NOASSERTION else None)
+        component = {"type": "application", "bom-ref": "clamav", "name": "clamav", "version": clamav_version, "licenses": license_entries([NOASSERTION])}
+        if urls:
+            component["externalReferences"] = source_references(urls)
+        components.append(component)
         components.append({"type": "data", "bom-ref": "clamav-signatures", "name": "clamav-signatures", "version": NOASSERTION, "licenses": license_entries([NOASSERTION])})
     jars = {path: digest for path, digest in hashes.items() if path.endswith(".jar")}
     if name in ("app", "migrator"):
@@ -924,7 +1044,7 @@ def gaps(collected):
         lacking = [license_name for license_name in licenses if license_name != NOASSERTION and text_family(license_name) not in included]
         if lacking or licenses == (NOASSERTION,):
             missing.append({"kind": kind, "name": name, "version": version, "license": list(licenses), "lacking": lacking, "source": source})
-    return {"unknownLicense": unknown, "missingText": missing}
+    return {"unknownLicense": unknown, "missingText": missing, "missingSource": list(collected.missing_sources)}
 
 
 ALLOWANCE_FIELDS = ("gap", "kind", "name", "version", "reason", "checkedBy", "checkedOn")
@@ -1020,11 +1140,12 @@ def read_elections(path):
 
 
 def blocking(gap, allowances):
-    """正式の納品物を止める不足（license の分からない物と、全文が要る license で全文の無い物）から、許した物を除く。
-    (止める物, 何にも当たらない許可の行) を返す。"""
+    """正式の納品物を止める不足（license の分からない物と、全文が要る license で全文の無い物と、source の入手先が要るのに無い物）から、
+    許した物を除く（入手先の無い物は、許可の表の gap に書けないので、許せない）。(止める物, 何にも当たらない許可の行) を返す。"""
     found = [("unknownLicense", item) for item in gap["unknownLicense"]]
     found += [("missingText", item) for item in gap["missingText"]
               if item["license"] == [NOASSERTION] or any(text_family(name) not in TEXT_NOT_REQUIRED for name in item["lacking"])]
+    found += [("missingSource", item) for item in gap.get("missingSource", [])]
     keys = {(item["gap"], item["kind"], item["name"], item["version"]) for item in allowances}
     remaining = [dict(item, gap=kind) for kind, item in found if (kind, item["kind"], item["name"], item["version"]) not in keys]
     used = {(kind, item["kind"], item["name"], item["version"]) for kind, item in found}
@@ -1033,7 +1154,8 @@ def blocking(gap, allowances):
 
 
 def notices(collected, version, commit, gap, delegations=None):
-    dpkg = (delegations or {}).get("dpkg")
+    # dpkg の注は、image に dpkg の package がある時だけ書く（委ねる決定があっても、dpkg の package が無ければ書かない）
+    dpkg = (delegations or {}).get("dpkg") if "dpkg" in collected.managers else None
     lines = [
         "第三者の software の license の一覧",
         "",
@@ -1062,18 +1184,23 @@ def notices(collected, version, commit, gap, delegations=None):
         lines += ["", "[%s]" % kind, ""]
         for name, item_version, licenses, source in sorted({row[1:] for row in collected.rows if row[0] == kind}, key=lambda r: (r[0], r[1], r[2], r[3] or "")):
             lines.append("- %s %s : %s%s" % (name, item_version, "、".join(licenses), "（%s）" % source if source else ""))
+    notes = []
     if dpkg:
-        lines += ["", "image の OS の package（dpkg）の license と著作権の表示は、それぞれの image の中の /usr/share/doc/<package>/copyright に",
+        notes += ["image の OS の package（dpkg）の license と著作権の表示は、それぞれの image の中の /usr/share/doc/<package>/copyright に",
                   "あります（上の出所の path）。%s は、その file に書かれた license に従うという意味です。file の中の License: 欄と" % DELEGATED["dpkg"],
                   "/usr/share/common-licenses/ への参照は、package の一部の file・文書・packaging にだけ掛かることがあるので、package の license とは",
                   "みなさず、SBOM の ses:license-referenced に参考として残しました（%s）。copyright の file が image に無い package は" % (DECISION % dpkg["checkedOn"]),
                   "NOASSERTION です。"]
-    else:
-        lines += ["", "image の OS の package（dpkg）の license と著作権の表示は、それぞれの image の中の /usr/share/doc/<package>/copyright に",
+    elif "dpkg" in collected.managers:
+        notes += ["image の OS の package（dpkg）の license と著作権の表示は、それぞれの image の中の /usr/share/doc/<package>/copyright に",
                   "あります（この一覧では NOASSERTION と書きました）。"]
-    lines += ["JRE の license の全文は、image の中の /opt/java/openjdk/legal にあります。Alpine の package は、package の一覧（apk の installed）の",
-              "license の名前だけです。", "",
-              "=" * 100, "2. license と著作権の表示の全文（配布された file に入っている物と、公式の配布元の文）", "=" * 100]
+    if "jre" in collected.managers:
+        notes.append("JRE の license の全文は、image の中の /opt/java/openjdk/legal にあります。")
+    if "apk" in collected.managers:
+        notes.append("Alpine の package は、package の一覧（apk の installed）の license の名前だけです。")
+    if notes:
+        lines += [""] + notes
+    lines += ["", "=" * 100, "2. license と著作権の表示の全文（配布された file に入っている物と、公式の配布元の文）", "=" * 100]
     for number, (body, owners) in enumerate(collected.texts.values(), 1):
         lines += ["", "-" * 100, "[%d] %s" % (number, "、".join(owners)), "-" * 100, "", body]
     lines += ["", "=" * 100, "3. license の全文をこの一式に含めていない物", "=" * 100, "",
@@ -1082,9 +1209,12 @@ def notices(collected, version, commit, gap, delegations=None):
         lines.append("- %s %s : %s" % (item["name"], item["version"], "、".join(item["license"])))
     if collected.sources:
         lines += ["", "=" * 100, "4. source の入手先", "=" * 100, "",
-                  "MPL-2.0 の物は、Source Code Form（source code）を次の所から入手できます（MPL-2.0 §3.2(a)）。", ""]
-        for (name, item_version), (license_name, urls) in sorted(collected.sources.items()):
-            lines.append("- %s %s（%s）" % (name, item_version, license_name))
+                  "この節の物は、license が GPL・LGPL・AGPL・EPL・MPL・CDDL の系統の物（選べる license の物は、提供元が選んだ license か、並べた",
+                  "license のどれかがこの系統の物）と、image の OS の package（dpkg）・JRE・ClamAV です。対応する source code は、次の所から入手できます。",
+                  "提供元は、この版を受け取った方の求めに応じ、この版の納品の日から 3 年の間、この節の物の対応する source code を提供します。",
+                  "求めは、この製品の契約の窓口へお送りください。", ""]
+        for (name, item_version), (licenses, urls) in sorted(collected.sources.items()):
+            lines.append("- %s %s（%s）" % (name, item_version, "、".join(licenses)))
             lines += ["  " + url for url in urls]
     return "\n".join(lines) + "\n"
 
@@ -1192,13 +1322,13 @@ def read_license_texts(table):
     return texts
 
 
-SOURCE_FIELDS = ("coordinate", "license", "urls")
+SOURCE_FIELDS = ("coordinate", "urls")
 
 
 def read_license_sources(table):
-    """maven-licenses.json の sources（license が MPL-2.0 だけの library の source の入手先。MPL-2.0 §3.2(a) は、Executable Form で配る時に、
-    Source Code Form の入手方法を受領者に知らせることを求める）。coordinate -> 行。urls は、同じ版の sources の JAR か上流の tag の https の
-    URL（1 つ以上・重ならない）。形が違えば、試しでも失敗する。"""
+    """maven-licenses.json の sources（license が GPL・LGPL・AGPL・EPL・MPL・CDDL の系統の library の source の入手先。利用者の決定 D7）。
+    coordinate -> 行。urls は、同じ版の Maven Central の sources の JAR（無ければ上流の tag）の https の URL（1 つ以上・重ならない・coordinate
+    の版の文字列を含む。Maven Central の URL は、その coordinate の sources の JAR の置き場所と一字一句同じ）。形が違えば、試しでも失敗する。"""
     items = table.get("sources", [])
     if not isinstance(items, list):
         raise SbomError("maven-licenses.json の sources は配列")
@@ -1208,12 +1338,16 @@ def read_license_sources(table):
             raise SbomError("maven-licenses.json の sources の行の項目が違う（%s）: %r" % ("・".join(SOURCE_FIELDS), item))
         if not isinstance(item["coordinate"], str) or not COORDINATE.match(item["coordinate"]):
             raise SbomError("maven-licenses.json の sources の coordinate は「groupId:artifactId:版」: %r" % (item,))
-        if item["license"] not in SOURCE_REQUIRED:
-            raise SbomError("maven-licenses.json の sources の license は %s: %r" % ("・".join(sorted(SOURCE_REQUIRED)), item))
         urls = item["urls"]
         if (not isinstance(urls, list) or not urls or len(set(map(str, urls))) != len(urls)
                 or any(not isinstance(url, str) or not re.match(r"\Ahttps://\S+\Z", url) for url in urls)):
             raise SbomError("maven-licenses.json の sources の urls は、重ならない https の URL の配列（1 つ以上）: %r" % (item,))
+        version = item["coordinate"].split(":")[2]
+        if any(version not in url for url in urls):
+            raise SbomError("maven-licenses.json の sources の urls は、coordinate の版（%s）を含む: %r" % (version, item))
+        if any(url.startswith(MAVEN_CENTRAL) and url != maven_sources_url(item["coordinate"]) for url in urls):
+            raise SbomError("maven-licenses.json の sources の Maven Central の URL は、coordinate の sources の JAR の置き場所（%s）: %r"
+                            % (maven_sources_url(item["coordinate"]), item))
         if item["coordinate"] in sources:
             raise SbomError("maven-licenses.json の sources に同じ coordinate が 2 つある: %r" % (item,))
         sources[item["coordinate"]] = item
@@ -1287,14 +1421,17 @@ def generate(arguments):
     write_json(os.path.join(arguments.out, "license-gaps.json"), dict(gap, formalBlocking=remaining, staleAllowances=stale))
     print("SBOM: library %d 件・同梱の file %d 項目・image %s" % (
         len(libraries), len(table["components"]), "、".join("%s %d 件" % (name, len(value["components"])) for name, value in images.items())))
-    print("license が分からない物 %d 件・全文を含めていない物 %d 件（license-gaps.json）" % (len(gap["unknownLicense"]), len(gap["missingText"])))
+    print("license が分からない物 %d 件・全文を含めていない物 %d 件・source の入手先の無い物 %d 件（license-gaps.json）"
+          % (len(gap["unknownLicense"]), len(gap["missingText"]), len(gap["missingSource"])))
     for item in gap["unknownLicense"]:
         if item["kind"] in ("library", "同梱の file"):
             print("  NOASSERTION: %s %s" % (item["name"], item["version"]))
     for item in gap["missingText"]:
         print("  %s: %s %s（%s）" % (NOT_INCLUDED, item["name"], item["version"], "、".join(item["license"])))
+    for item in gap["missingSource"]:
+        print("  source の入手先が無い: %s %s（%s・%s）" % (item["name"], item["version"], item["kind"], "、".join(item["license"])))
     # 正式の納品物は、license の分からない物と、全文が要る license で全文の無い物を、人が確かめて許した物（license-allowances.json）の
-    # 他に残さない。試しは報告だけ
+    # 他に残さず、source の入手先が要るのに無い物を残さない。試しは報告だけ
     print("正式の納品物を止める不足 %d 件・どの不足にも当たらない許可の行 %d 件" % (len(remaining), len(stale)))
     if remaining or stale:
         if arguments.trial:

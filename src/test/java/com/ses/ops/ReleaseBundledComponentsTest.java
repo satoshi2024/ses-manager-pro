@@ -49,8 +49,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   （Bundle-License は、groupId と版が含める JAR と同じ部品だけ）。</li>
  *   <li>{@code src/main/resources/licenses}: repo に置いた第三者の license の全文（同じ版の公式の文を LF にした物。JAR の licenses/ の下に
  *   入る）。bundled-components.json の licenseText と maven-licenses.json の texts が指す物と、過不足なく一致する。texts の library は
- *   試験の classpath にある（JAR そのものか、classpath の JAR に含まれる物）。maven-licenses.json の sources（MPL-2.0 だけの library の
- *   source の入手先）は、classpath の library を指し、https の URL を持つ。</li>
+ *   試験の classpath にある（JAR そのものか、classpath の JAR に含まれる物）。maven-licenses.json の sources（license が GPL・LGPL・AGPL・
+ *   EPL・MPL・CDDL の系統の library の source の入手先。利用者の決定 D7）は、classpath の library を指し、版を含む https の URL を持つ
+ *   （Maven Central の URL は、その coordinate の sources の JAR の置き場所）。</li>
  *   <li>bundled-components.json の origin（取ってきた data の出所の記録）: 出所と規約の URL・日付・入力の SHA-256・作り方の script を持つ。</li>
  * </ul>
  * どれも generate_sbom.py が release と CI の試しの一式で確かめるが、file を足した・消した・入れ替えた時に fast の試験で先に赤くする。
@@ -185,8 +186,10 @@ class ReleaseBundledComponentsTest {
     }
 
     /**
-     * maven-licenses.json の sources（license が MPL-2.0 だけの library の source の入手先。MPL-2.0 §3.2(a)）は、試験の classpath の library を
-     * 指し、重ならない https の URL を 1 つ以上持つ（入手先の無い MPL-2.0 だけの library と、使われない行は generate_sbom.py が止める）。
+     * maven-licenses.json の sources（license が GPL・LGPL・AGPL・EPL・MPL・CDDL の系統の library の source の入手先。利用者の決定 D7）は、
+     * coordinate と urls だけを持ち、試験の classpath の library を指し、coordinate の版を含む重ならない https の URL を 1 つ以上持つ。Maven
+     * Central の URL は、その coordinate の sources の JAR の置き場所と一字一句同じ（入手先の無い対象の library は正式の版を止め、使われない
+     * 行は generate_sbom.py が止める）。
      */
     @Test
     void sourceの入手先の表はclasspathのlibraryを指しhttpsのURLを持つ() throws Exception {
@@ -196,13 +199,19 @@ class ReleaseBundledComponentsTest {
         Set<String> coordinates = new LinkedHashSet<>();
         for (JsonNode row : sources) {
             String coordinate = row.path("coordinate").asText();
+            List<String> fields = new ArrayList<>();
+            row.fieldNames().forEachRemaining(fields::add);
+            assertThat(fields).as("%s の項目", coordinate).containsExactlyInAnyOrder("coordinate", "urls");
             assertThat(COORDINATE.matcher(coordinate).matches()).as("sources の「groupId:artifactId:版」の形: %s", coordinate).isTrue();
             assertThat(coordinates.add(coordinate)).as("同じ coordinate を 2 回書かない: %s", coordinate).isTrue();
-            assertThat(row.path("license").asText()).as("%s の license", coordinate).isEqualTo("MPL-2.0");
+            String[] parts = coordinate.split(":");
+            String central = "https://repo1.maven.org/maven2/" + parts[0].replace('.', '/') + "/" + parts[1] + "/" + parts[2] + "/"
+                    + parts[1] + "-" + parts[2] + "-sources.jar";
             List<String> urls = new ArrayList<>();
             row.path("urls").forEach(url -> urls.add(url.asText()));
             assertThat(urls).as("%s の入手先の URL", coordinate).isNotEmpty().doesNotHaveDuplicates()
-                    .allMatch(url -> url.startsWith("https://") && !url.contains(" "));
+                    .allMatch(url -> url.startsWith("https://") && !url.contains(" ") && url.contains(parts[2]))
+                    .allMatch(url -> !url.startsWith("https://repo1.maven.org/maven2/") || url.equals(central));
             libraryOnClasspath(classpath, coordinate);
         }
     }

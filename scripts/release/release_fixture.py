@@ -147,14 +147,16 @@ def layer(files):
 DEBIAN = [
     ("etc", None),
     ("etc/os-release", b'ID=ubuntu\nVERSION_ID="22.04"\n'),
-    ("var/lib/dpkg/status", b"Package: libc6\nStatus: install ok installed\nArchitecture: amd64\nVersion: 2.35-0ubuntu3\n\n"
+    # Source: は source package の名前（binary と違う物）。libgcc-s1 の doc の dir は、同じ source（gcc-12）の gcc-12-base への symbolic link
+    ("var/lib/dpkg/status", b"Package: libc6\nStatus: install ok installed\nArchitecture: amd64\nSource: glibc\nVersion: 2.35-0ubuntu3\n\n"
                             b"Package: removed\nStatus: deinstall ok config-files\nArchitecture: amd64\nVersion: 1\n\n"
-                            b"Package: libgcc-s1\nStatus: install ok installed\nArchitecture: amd64\nVersion: 12-20220319-1ubuntu1\n\n"
-                            b"Package: gcc-12-base\nStatus: install ok installed\nArchitecture: amd64\nVersion: 12-20220319-1ubuntu1\n"),
+                            b"Package: libgcc-s1\nStatus: install ok installed\nArchitecture: amd64\nSource: gcc-12\nVersion: 12-20220319-1ubuntu1\n\n"
+                            b"Package: gcc-12-base\nStatus: install ok installed\nArchitecture: amd64\nSource: gcc-12\nVersion: 12-20220319-1ubuntu1\n"),
     ("usr/share/doc/libc6/copyright", b"Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n\nFiles: *\nLicense: LGPL-2.1+\n text\n\nLicense: BSD-3-clause\n"),
     ("usr/share/doc/gcc-12-base/copyright", b"Format: x\nLicense: GPL-3+\n"),
     ("usr/share/doc/libgcc-s1", "gcc-12-base"),
-    ("opt/java/openjdk/release", b'IMPLEMENTOR="Sample"\nJAVA_VERSION="21.0.5"\nJAVA_RUNTIME_VERSION="21.0.5+11-LTS"\n'),
+    ("opt/java/openjdk/release", b'IMPLEMENTOR="Eclipse Adoptium"\nIMPLEMENTOR_VERSION="Temurin-21.0.5+11"\nJAVA_VERSION="21.0.5"\n'
+                                 b'JAVA_RUNTIME_VERSION="21.0.5+11-LTS"\n'),
     ("opt/java/openjdk/legal/java.base/LICENSE", b'The GNU General Public License (GPL)\nVersion 2, June 1991\n"CLASSPATH" EXCEPTION TO THE GPL\n'),
     ("tmp/removed-later", b"x"),
 ]
@@ -167,7 +169,9 @@ ROLES = {
 }
 ALPINE = [
     ("etc/os-release", b"ID=alpine\nVERSION_ID=3.21.0\n"),
-    ("lib/apk/db/installed", b"C:Q1x=\nP:musl\nV:1.2.5-r9\nA:x86_64\nL:MIT\n\nC:Q1y=\nP:busybox\nV:1.37.0-r13\nA:x86_64\nL:GPL-2.0-only\n\n"),
+    # o: は aports の origin、c: は aports の commit（source の入手先を作る）
+    ("lib/apk/db/installed", b"C:Q1x=\nP:musl\nV:1.2.5-r9\nA:x86_64\nL:MIT\no:musl\nc:" + b"1" * 40 + b"\n\n"
+                             b"C:Q1y=\nP:busybox\nV:1.37.0-r13\nA:x86_64\nL:GPL-2.0-only\no:busybox\nc:" + b"2" * 40 + b"\n\n"),
 ]
 
 
