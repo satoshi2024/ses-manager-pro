@@ -233,17 +233,19 @@ class ReleaseWorkflowTest {
 
     /**
      * 一覧の 4 節の source code の提供の申し出に書く提供元の会社名と宛先（利用者の決定 D8）は、repo に書かず、repository の Actions
-     * variables から env で渡す。一覧を作る step と、作り直して比べる 2 つの step に同じ形で渡し、run に workflow の式を書かない。
+     * variables から env で渡す。最初の確かめ（preflight。正式の版だけ値を渡し、JAR と image を作る前に止める）と、一覧を作る step と、
+     * 作り直して比べる 2 つの step に同じ形で渡し、run に workflow の式を書かない。
      */
     @Test
-    void 申し出の会社名と宛先はrepositoryのvariablesからenvで一覧を作る所と作り直す所に渡す() throws IOException {
+    void 申し出の会社名と宛先はrepositoryのvariablesからenvで確かめと一覧を作る所と作り直す所に渡す() throws IOException {
         Map<String, Object> jobs = map(load(RELEASE).get("jobs"));
         String arguments = "--source-offer-provider=\"$SOURCE_OFFER_PROVIDER\" --source-offer-address=\"$SOURCE_OFFER_ADDRESS\"";
         List<String> found = new ArrayList<>();
         for (Map.Entry<String, Object> job : jobs.entrySet()) {
             for (Map<String, Object> step : steps(job.getValue())) {
                 String run = String.valueOf(step.getOrDefault("run", ""));
-                if (!run.contains("generate_sbom.py") && !run.contains("assemble_delivery.py verify-stage")) {
+                if (!run.contains("generate_sbom.py") && !run.contains("assemble_delivery.py verify-stage")
+                        && !run.contains("assemble_delivery.py preflight")) {
                     continue;
                 }
                 found.add(job.getKey() + ": " + step.get("name"));
@@ -253,11 +255,19 @@ class ReleaseWorkflowTest {
                         .containsEntry("SOURCE_OFFER_ADDRESS", "${{ vars.SOURCE_OFFER_ADDRESS }}");
             }
         }
-        assertThat(found).as("一覧を作る build と、作り直して比べる署名・試しの job").containsExactlyInAnyOrder(
-                "build: Generate SBOM", "sign: Rebuild and inspect the stage before signing", "trial: Rebuild, pack and inspect the trial");
+        assertThat(found).as("最初の確かめと一覧を作る build と、作り直して比べる署名・試しの job").containsExactlyInAnyOrder(
+                "build: Check the version and the delivery sources", "build: Generate SBOM",
+                "sign: Rebuild and inspect the stage before signing", "trial: Rebuild, pack and inspect the trial");
+        List<Map<String, Object>> build = steps(jobs.get("build"));
+        String preflight = String.valueOf(build.get(indexOf(build, step -> "Check the version and the delivery sources".equals(step.get("name")))).get("run"));
+        assertThat(preflight).as("正式の版の preflight だけが値を受け取って確かめる（試しは値なしで通る）")
+                .contains("preflight --version \"$RELEASE_VERSION\" \\\n    " + arguments + "\nelse\n")
+                .endsWith("preflight --version \"$RELEASE_VERSION\" --trial\nfi\n");
+        assertThat(indexOf(build, step -> "Check the version and the delivery sources".equals(step.get("name"))))
+                .as("値の確かめは、JDK・Maven の build の前").isLessThan(indexOf(build, step -> "Set up JDK 21".equals(step.get("name"))));
         assertThat(map(jobs.get("build"))).as("build の job に Environment を足さない").doesNotContainKey("environment");
         String text = Files.readString(RELEASE, StandardCharsets.UTF_8);
-        assertThat(Pattern.compile("vars\\.").matcher(text).results().count()).as("variables は、申し出の 2 つを 3 つの step で読むだけ").isEqualTo(6);
+        assertThat(Pattern.compile("vars\\.").matcher(text).results().count()).as("variables は、申し出の 2 つを 4 つの step で読むだけ").isEqualTo(8);
     }
 
     @Test
@@ -381,7 +391,7 @@ class ReleaseWorkflowTest {
                 .contains("### 2.4 source code の提供の申し出の会社名と宛先を設定する（repository の variables）")
                 .contains("Settings → Secrets and variables → Actions → Variables").contains("`SOURCE_OFFER_PROVIDER`")
                 .contains("`SOURCE_OFFER_ADDRESS`").contains("Environment の variables にはしません").contains("### 2.5 tag を打つ");
-        long checks =Files.readAllLines(REQUIRED_CHECKS, StandardCharsets.UTF_8).stream().filter(line -> !line.isBlank() && !line.startsWith("#")).count();
+        long checks = Files.readAllLines(REQUIRED_CHECKS, StandardCharsets.UTF_8).stream().filter(line -> !line.isBlank() && !line.startsWith("#")).count();
         assertThat(checks).as("手順書の「10 個の check」と required-checks.txt の数").isEqualTo(10);
     }
 

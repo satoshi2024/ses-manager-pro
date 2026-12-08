@@ -89,10 +89,12 @@ deployment の規則は tag の名前しか見ないため、`v*` の tag を作
    - `SOURCE_OFFER_ADDRESS`: 求めの宛先。住所・部署・会社の連絡用の mail address 等（複数の行にしてよい）。個人の名前・個人の mail address
      は書きません。
 2. gh を使う時は `gh variable set SOURCE_OFFER_PROVIDER --repo <owner>/<repository> --body "<会社名>"` 等で登録し、
-   `gh variable list --repo <owner>/<repository>` で 2 つがあることを確かめます。
+   `gh variable list --repo <owner>/<repository>` で 2 つがあることを確かめます。複数の行の宛先は、画面の Value の欄で改行を入れるか、
+   1 行ずつ書いた file から `gh variable set SOURCE_OFFER_ADDRESS --repo <owner>/<repository> < 宛先.txt` で登録します（CRLF の改行も使えます）。
 
-- 正式の版（`v*` の tag）は、どちらかが空（空白だけを含む）なら SBOM の step で止まり、一式を作りません。手動の試しは、無い物を
-  「（正式の版では、…がここに入ります）」の置き換えの文にして続けます。
+- 正式の版（`v*` の tag）は、どちらかが空（空白だけを含む）か、使えない文字（制御文字・双方向の制御文字等。宛先の行の区切りは改行だけ）を
+  含むなら、最初の確かめの step（Check the version and the delivery sources）で、JAR と image を作る前に止まります（SBOM の step でも同じ
+  ことを確かめます）。手動の試しは、無い物を「（正式の版では、…がここに入ります）」の置き換えの文にして続けます。
 - build の job が一覧を作り、署名の job と試しの job が同じ値で作り直して byte で比べます。repository の variables はどの job からも同じ
   値で読めるので、この形にします。Environment `release` に同じ名前の variable を作ると、署名の job だけ値が変わり、照合で止まります。
 - 値を変えた後に作った版から、一覧の文が変わります。前に渡した版の一覧は変わりません。

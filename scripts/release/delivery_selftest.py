@@ -1087,10 +1087,33 @@ def offer_cases(world):
     text = open(os.path.join(out, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8").read()
     report("値の前後の空白と空の行を除き、宛先の 2 行目からは字下げして書く",
            "\n提供元: -株式会社サンプル提供元\n求めの宛先: 〒100-0000 東京都千代田区\n  総務部\n\n" in text, text[-3000:])
-    for title, offer in (("会社名が複数の行", ("株式会社サンプル\n提供元", OFFER[1])), ("宛先に制御文字", (OFFER[0], "〒100-0000\t東京都"))):
-        expect("申し出の値（試しでも止まる）: " + title, generate_sbom.main,
-               world.sbom_arguments(os.path.join(world.base, "sbom-offer-bad"), offer=offer), 1,
-               "--source-offer-provider（提供元の会社名）は 1 行で、会社名と宛先は制御文字を含まない")
+    out = os.path.join(world.base, "sbom-offer-crlf")
+    expect("宛先の行を CRLF で分けた値（Windows で作った file。正式の版）", generate_sbom.main,
+           world.sbom_arguments(out, formal=True, allowances=world.allowances, offer=("株式会社　サンプル提供元", "〒100-0000 東京都千代田区\r\n総務部\r\n")),
+           0, "止める不足 0 件")
+    text = open(os.path.join(out, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8", newline="").read()
+    report("CRLF の改行は行の区切りとして読み、全角の空白は会社名の中にそのまま書く",
+           "\n提供元: 株式会社　サンプル提供元\n求めの宛先: 〒100-0000 東京都千代田区\n  総務部\n\n" in text and "\r" not in text, text[-3000:])
+    # 会社名と宛先に入れない文字は、分類（C0・C1 の制御文字、双方向の制御文字等の書式の文字、行と段落の区切り）で拒み、文字の番号を示す
+    refused = "--source-offer-provider（提供元の会社名）は 1 行で、会社名と宛先は制御文字を含まない（"
+    for title, offer, codes in (
+            ("会社名が複数の行", ("株式会社サンプル\n提供元", OFFER[1]), "U+000A"),
+            ("宛先に C0 の制御文字（tab）", (OFFER[0], "〒100-0000\t東京都"), "U+0009"),
+            ("宛先の行の中の CR だけ（CRLF でない）", (OFFER[0], "〒100-0000\r東京都"), "U+000D"),
+            ("会社名に C1 の制御文字（NEL）", ("株式会社サンプル\x85提供元", OFFER[1]), "U+0085"),
+            ("宛先に C1 の制御文字（CSI）", (OFFER[0], "〒100-0000\x9b東京都"), "U+009B"),
+            ("会社名に双方向の制御文字（RLO・PDF）", ("株式会社\u202eサンプル\u202c", OFFER[1]), "U+202C・U+202E"),
+            ("会社名に双方向の制御文字（LRE）", ("\u202a株式会社サンプル", OFFER[1]), "U+202A"),
+            ("会社名に双方向の制御文字（LRI・PDI）", ("株式会社\u2066サンプル\u2069", OFFER[1]), "U+2066・U+2069"),
+            ("宛先に双方向の制御文字（FSI）", (OFFER[0], "〒100-0000\u2068東京都"), "U+2068"),
+            ("宛先に方向の印（RLM）", (OFFER[0], "〒100-0000\u200f東京都"), "U+200F"),
+            ("宛先に幅の無い空白（U+200B）", (OFFER[0], "〒100-0000\u200b東京都"), "U+200B"),
+            ("宛先の行の中の行の区切り（U+2028）", (OFFER[0], "〒100-0000\u2028東京都"), "U+2028"),
+            ("宛先の行の中の段落の区切り（U+2029）", (OFFER[0], "〒100-0000\u2029東京都"), "U+2029")):
+        out = os.path.join(world.base, "sbom-offer-bad")
+        actual, output = call(generate_sbom.main, world.sbom_arguments(out, offer=offer))
+        report("申し出の値（試しでも止まる）: " + title, actual == 1 and refused in output and "）: " + codes + "\n" in output
+               and not os.path.exists(out), "rc=%s（期待 1: %s）\n%s" % (actual, codes, output))
 
 
 def deb_copyright_cases():
@@ -1309,6 +1332,37 @@ def text_cases():
            and from_text(bsd3) == ["BSD-3-Clause"] and reads(bsd3, "BSD-3-Clause") and not reads(bsd3, "BSD-2-Clause")
            and from_text(cc0) == ["CC0-1.0"] and reads(cc0, "CC0-1.0") and not reads(cc0, "MIT"),
            (from_text(bsd2), from_text(bsd3), from_text(cc0)))
+    # 新 P3-1: BSD-2-Clause の全文（2 つの条項と保証の否認。行の折返しのある形）は BSD-2 と読む。条項の多い BSD の文（BSD-4 の広告の条項、
+    # 古い形の BSD-3・BSD-4 の「The name of … may not be used to endorse or promote」の条項）は BSD-2 と読まず、文だけからは license を
+    # 決めない（NOASSERTION になり、人が確かめるまで止まる）。BSD-4 の全文の「Neither the name」の条項も、広告の条項があれば BSD-3 と読まない
+    preamble = ("Copyright (c) 2026 Sample Authors\nAll rights reserved.\n\nRedistribution and use in source and binary forms, with or without\n"
+                "modification, are permitted provided that the following conditions are met:\n\n"
+                "1. Redistributions of source code must retain the above copyright notice, this\n"
+                "   list of conditions and the following disclaimer.\n\n"
+                "2. Redistributions in binary form must reproduce the above copyright notice,\n"
+                "   this list of conditions and the following disclaimer in the documentation\n"
+                "   and/or other materials provided with the distribution.\n\n")
+    disclaimer = ("THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\"\nAND ANY EXPRESS OR IMPLIED WARRANTIES, "
+                  "INCLUDING, BUT NOT LIMITED TO, THE\nIMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE\n"
+                  "DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE\nFOR ANY DIRECT, INDIRECT, INCIDENTAL, "
+                  "SPECIAL, EXEMPLARY, OR CONSEQUENTIAL\nDAMAGES (self-test material).\n")
+    advertising = ("3. All advertising materials mentioning features or use of this software\n   must display the following acknowledgement:\n"
+                   "   This product includes software developed by the Sample Authors.\n\n")
+    full_bsd2 = preamble + disclaimer
+    bsd4 = preamble + advertising + ("4. Neither the name of the copyright holder nor the names of its\n   contributors may be used to "
+                                     "endorse or promote products derived from\n   this software without specific prior written permission.\n\n") + disclaimer
+    bsd4_university = preamble + advertising + ("4. The name of the University may not be used to endorse or promote products\n"
+                                                "   derived from this software without specific prior written permission.\n\n") + disclaimer
+    old_bsd3 = preamble + ("3. The name of the author may not be used to endorse or promote products\n   derived from this software "
+                           "without specific prior written permission.\n\n") + disclaimer
+    report("BSD-2-Clause の全文（行の折返しのある形）を BSD-2-Clause と読む",
+           from_text(full_bsd2) == ["BSD-2-Clause"] and reads(full_bsd2, "BSD-2-Clause") and not reads(full_bsd2, "BSD-3-Clause"),
+           from_text(full_bsd2))
+    for title, text in (("BSD-4 の全文（広告の条項と Neither the name の条項）", bsd4),
+                        ("BSD-4 の古い形（広告の条項と The name of the University の条項）", bsd4_university),
+                        ("古い形の BSD-3（The name of the author の条項）", old_bsd3)):
+        report("条項の多い BSD の文を BSD-2-Clause・BSD-3-Clause と読まず、文だけからは license を決めない: " + title,
+               from_text(text) == [] and not reads(text, "BSD-2-Clause") and not reads(text, "BSD-3-Clause"), from_text(text))
 
 
 def station_cases():
@@ -1544,12 +1598,23 @@ def assemble_cases(world):
     expect("同じ出力先へ 2 回は作らない", assemble_delivery.main, world.assemble_arguments(out), 1, "出力先が既にある")
 
     # 検査だけ（時間の掛かる build の前）
-    expect("preflight", assemble_delivery.main, ["preflight", "--version", VERSION, "--root", world.root], 0)
+    expect("preflight", assemble_delivery.main, ["preflight", "--version", VERSION, "--root", world.root] + offer_options(OFFER), 0)
+    # 正式の版の preflight は、一覧の 4 節の申し出の提供元の会社名と宛先も、generate_sbom.py と同じ決まりで確かめる（release の workflow の
+    # 最初の確かめで、JAR と image を作る前に止める）。試しは値が無くても通る
+    preflight = ["preflight", "--version", VERSION, "--root", world.root]
+    expect("preflight: 正式の版で申し出の値を渡さない", assemble_delivery.main, preflight, 1,
+           "FAIL 納品物を組み立てられない: 正式の版には、一覧の 4 節の source code の提供の申し出に書く提供元の会社名と宛先が要る"
+           "（--source-offer-provider（提供元の会社名）・--source-offer-address（宛先） が空。")
+    expect("preflight: 正式の版で宛先が空白と空の行だけ", assemble_delivery.main, preflight + offer_options((OFFER[0], " \n \n")), 1,
+           "（--source-offer-address（宛先） が空。")
+    expect("preflight: 正式の版で会社名に双方向の制御文字", assemble_delivery.main, preflight + offer_options(("株式会社\u202eサンプル", OFFER[1])), 1,
+           "会社名と宛先は制御文字を含まない（C0・C1 の制御文字、双方向の制御文字等の書式の文字、行と段落の区切り。宛先の行は改行で分ける）: U+202E")
+    expect("preflight: 試しは申し出の値が無くても通る", assemble_delivery.main, preflight + ["--trial"], 0)
     # 本物の repo の file（照合の script も企業向けの言葉にした）では、正式の版も試しも開発の用語を 1 件も出さずに通る。
     # 開発の用語が戻ると、ここで正式の版の tag の前に止まる
     top = re.search(r"^## (v[0-9.]+)", open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8").read(), re.MULTILINE).group(1)
     for title, extra in (("今の repo の file で、正式の版の preflight が通る", []), ("今の repo の file で、試しの preflight も警告を出さずに通る", ["--trial"])):
-        actual, output = call(assemble_delivery.main, ["preflight", "--version", top, "--root", ROOT] + extra)
+        actual, output = call(assemble_delivery.main, ["preflight", "--version", top, "--root", ROOT] + extra + offer_options(OFFER))
         report(title, actual == 0 and "開発の用語" not in output and "WARN" not in output, "rc=%s\n%s" % (actual, output))
     report("組立てと検査の開発の用語の式が同じ", assemble_delivery.DEV_TERMS.pattern == inspect_delivery.DEV_TERMS.pattern.decode("ascii"))
     # 本当の用語には当たり、普通の語（大文字と hyphen の名前・precheck・rechecked 等）には当たらない
@@ -1561,7 +1626,8 @@ def assemble_cases(world):
                  "ODBA-4", "ENT-AWS-", "x.kirocode", "ses-ent-release"):
         report("開発の用語に当たらない: " + word, not assemble_delivery.DEV_TERMS.search(word)
                and not inspect_delivery.DEV_TERMS.search(word.encode("ascii")))
-    expect("preflight: 版の節が無い", assemble_delivery.main, ["preflight", "--version", "v2027.1.1", "--root", world.root], 1, "節が無い")
+    expect("preflight: 版の節が無い", assemble_delivery.main,
+           ["preflight", "--version", "v2027.1.1", "--root", world.root] + offer_options(OFFER), 1, "節が無い")
     expect("preflight: 試しは節が無くてもよい", assemble_delivery.main, ["preflight", "--version", "v2027.1.1", "--trial", "--root", world.root], 0)
     return stage
 

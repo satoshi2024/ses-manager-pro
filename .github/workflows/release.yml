@@ -101,11 +101,16 @@ jobs:
             bash scripts/release/require-ci-success.sh "$REPOSITORY" "$RELEASE_SHA"
           fi
 
-      # 正式の版は、納品物に入れる file に開発の用語が残れば止まる（試しは警告と件数だけ）
+      # 正式の版は、納品物に入れる file に開発の用語が残れば止まる（試しは警告と件数だけ）。一覧の source code の提供の申し出の提供元の
+      # 会社名と宛先（repository の Actions variables）が無い時も、JAR と image を作る前にここで止まる（Generate SBOM の step でも確かめる）
       - name: Check the version and the delivery sources
+        env:
+          SOURCE_OFFER_PROVIDER: ${{ vars.SOURCE_OFFER_PROVIDER }}
+          SOURCE_OFFER_ADDRESS: ${{ vars.SOURCE_OFFER_ADDRESS }}
         run: |
           if [ "$RELEASE_TRIAL" = false ]; then
-            python3 scripts/release/assemble_delivery.py preflight --version "$RELEASE_VERSION"
+            python3 scripts/release/assemble_delivery.py preflight --version "$RELEASE_VERSION" \
+              --source-offer-provider="$SOURCE_OFFER_PROVIDER" --source-offer-address="$SOURCE_OFFER_ADDRESS"
           else
             python3 scripts/release/assemble_delivery.py preflight --version "$RELEASE_VERSION" --trial
           fi

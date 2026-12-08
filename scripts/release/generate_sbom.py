@@ -2,7 +2,8 @@
 """納品物の SBOM（CycloneDX JSON 1.5）と、第三者の license の一覧を作る（ENT-AWS-P8）。
 
     python3 scripts/release/generate_sbom.py --jar <release の JAR> --version <版> --commit <12桁> \
-        --image app=<OCI layout> --image migrator=<OCI layout> --image clamav=<OCI layout> --timestamp <ISO 8601 の UTC> --out <出力先>         --source-offer-provider=<提供元の会社名> --source-offer-address=<宛先> [--trial]
+        --image app=<OCI layout> --image migrator=<OCI layout> --image clamav=<OCI layout> --timestamp <ISO 8601 の UTC> --out <出力先> \
+        --source-offer-provider=<提供元の会社名> --source-offer-address=<宛先> [--trial]
 
 作る物: <出力先>/sbom/application.cdx.json（JAR の library と同梱の frontend・font）、sbom/image-<名前>.cdx.json（image の OS の package・
 JRE・RDS の認証局の証明書の束 等）、THIRD-PARTY-NOTICES.txt、license-gaps.json（分からない license と、全文を含めていない物。報告のためで、納品物には入れない）。
@@ -57,6 +58,7 @@ import os
 import posixpath
 import re
 import sys
+import unicodedata
 import uuid
 import xml.etree.ElementTree as ElementTree
 import zipfile
@@ -87,7 +89,9 @@ COPYLEFT = re.compile(r"(?<![a-z])(?:a?gpl|lgpl|epl|eupl|cpl|osl|mpl|cddl)(?:v?[
 COPYLEFT_FAMILIES = "GPL・LGPL・AGPL・EPL・MPL・CDDL・EUPL・CPL・OSL・Sleepycat"
 # 一覧の 4 節の申し出に書く提供元の会社名と宛先を、試しで渡さなかった時の置き換えの文（利用者の決定 D8。正式の版は値が無ければ止まる）
 OFFER_PLACEHOLDER = ("（正式の版では、提供元の会社名がここに入ります）", "（正式の版では、提供元の宛先がここに入ります）")
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# 申し出の値に入れない文字の Unicode の分類（C0・C1 の制御文字、双方向の制御文字・幅の無い文字等の書式の文字、行と段落の区切り）。
+# 一覧の表示を乱し、文の向きを変えて偽る余地を作らない
+UNSAFE_CATEGORIES = ("Cc", "Cf", "Zl", "Zp")
 # 一覧に書く実行環境の OS の名前（image の os-release の NAME。無ければ ID から）
 OS_NAMES = {"ubuntu": "Ubuntu", "debian": "Debian", "alpine": "Alpine Linux"}
 # image の OS の package の source の入手先（os-release の ID ごと。dpkg の status の Source: 欄の source package の名前と版で作る）。
@@ -210,9 +214,15 @@ TEXTS = (
     (r"mozilla public license(?:,)? version 2\.0", "MPL-2.0"),
     (r"apache license[\s,]*version 2\.0", "Apache-2.0"),
     (r"permission is hereby granted, free of charge", "MIT"),
-    (r"redistribution and use in source and binary forms(?:(?!redistribution and use).){0,1200}neither the name", "BSD-3-Clause"),
-    # BSD-2-Clause は、同じ段落（次の「redistribution and use」まで）に「neither the name」の条項が無く、保証の否認がある形
-    (r"redistribution\s+and\s+use\s+in\s+source\s+and\s+binary\s+forms(?!(?:(?!redistribution\s+and\s+use).){0,1200}neither\s+the\s+name)"
+    # BSD-3-Clause は、同じ段落に「neither the name」の条項があり、BSD-4 の広告の条項（「advertising materials」）が無い形（BSD-4 の全文の
+    # 4 番目の条項も「neither the name」なので、広告の条項で除かないと、広告の義務を落として BSD-3 と読む）
+    (r"redistribution and use in source and binary forms(?!(?:(?!redistribution and use).){0,1200}advertising\s+materials)"
+     r"(?:(?!redistribution and use).){0,1200}neither the name", "BSD-3-Clause"),
+    # BSD-2-Clause は、同じ段落（次の「redistribution and use」まで）に、「neither the name」（BSD-3）・「advertising materials」（BSD-4 の
+    # 広告の条項）・「endorse or promote」（古い形の BSD-3 と BSD-4 の名前の条項）のどれも無く、保証の否認がある形。どれかがあれば BSD-2 と
+    # 読まない（文から license を決める道で、条項の多い license を BSD-2 として通さない）
+    (r"redistribution\s+and\s+use\s+in\s+source\s+and\s+binary\s+forms"
+     r"(?!(?:(?!redistribution\s+and\s+use).){0,1200}(?:neither\s+the\s+name|advertising\s+materials|endorse\s+or\s+promote))"
      r"(?:(?!redistribution\s+and\s+use).){0,1200}this\s+software\s+is\s+provided\s+by", "BSD-2-Clause"),
     (r"cc0\s+1\.0\s+universal", "CC0-1.0"),
 )
@@ -1200,15 +1210,23 @@ def os_label(collected, manager):
     return "・".join(sorted(collected.systems.get(manager, ()))) or OS_NAMES[{"dpkg": "debian", "apk": "alpine"}[manager]]
 
 
+def unsafe_characters(value):
+    """申し出の値に入れない文字（UNSAFE_CATEGORIES）の「U+XXXX」の list。"""
+    return ["U+%04X" % ord(character) for character in value if unicodedata.category(character) in UNSAFE_CATEGORIES]
+
+
 def source_offer(provider, address, trial):
     """一覧の 4 節の申し出に書く (提供元の会社名, 宛先の行の list, 置き換えた物の list)（利用者の決定 D8）。値は repo に書かず、release の
     workflow が repository の Actions variables（SOURCE_OFFER_PROVIDER・SOURCE_OFFER_ADDRESS）から渡す。前後の空白を除き、正式の版は 2 つとも
-    要る（無ければ止まる）。試しは、無い物を置き換えの文にする。会社名は 1 行、宛先（住所・部署・会社の連絡用の mail address 等）は複数の行
-    でもよく、どちらも制御文字を含まない。"""
+    要る（無ければ止まる）。試しは、無い物を置き換えの文にする。会社名は 1 行、宛先（住所・部署・会社の連絡用の mail address 等）は改行（LF か
+    CRLF）で分けた複数の行でもよい。どちらも、C0・C1 の制御文字、双方向の制御文字等の書式の文字、行と段落の区切りを含まない
+    （UNSAFE_CATEGORIES）。assemble_delivery.py の preflight も、正式の版ならこれで確かめる。"""
     provider = (provider or "").strip()
-    lines = [line.strip() for line in (address or "").splitlines() if line.strip()]
-    if CONTROL.search(provider) or any(CONTROL.search(line) for line in lines):
-        raise SbomError("--source-offer-provider（提供元の会社名）は 1 行で、会社名と宛先は制御文字を含まない")
+    lines = [line.strip() for line in re.split(r"\r?\n", address or "") if line.strip()]
+    unsafe = unsafe_characters(provider) + [code for line in lines for code in unsafe_characters(line)]
+    if unsafe:
+        raise SbomError("--source-offer-provider（提供元の会社名）は 1 行で、会社名と宛先は制御文字を含まない（C0・C1 の制御文字、双方向の"
+                        "制御文字等の書式の文字、行と段落の区切り。宛先の行は改行で分ける）: " + "・".join(sorted(set(unsafe))))
     missing = [name for name, value in (("--source-offer-provider（提供元の会社名）", provider), ("--source-offer-address（宛先）", lines)) if not value]
     if missing and not trial:
         raise SbomError("正式の版には、一覧の 4 節の source code の提供の申し出に書く提供元の会社名と宛先が要る（%s が空。release の workflow は、"
@@ -1299,6 +1317,7 @@ def notices(collected, version, commit, gap, delegations=None, offer=None):
             lines.append("- %s %s（%s）" % (name, item_version, "、".join(licenses)))
             lines += ["  " + url for url in urls]
     return "\n".join(lines) + "\n"
+
 
 def read_groups(path):
     groups = {}
