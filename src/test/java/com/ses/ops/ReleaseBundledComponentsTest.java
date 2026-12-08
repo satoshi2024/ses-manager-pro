@@ -50,8 +50,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>{@code src/main/resources/licenses}: repo に置いた第三者の license の全文（同じ版の公式の文を LF にした物。JAR の licenses/ の下に
  *   入る）。bundled-components.json の licenseText と maven-licenses.json の texts が指す物と、過不足なく一致する。texts の library は
  *   試験の classpath にある（JAR そのものか、classpath の JAR に含まれる物）。maven-licenses.json の sources（license が GPL・LGPL・AGPL・
- *   EPL・MPL・CDDL の系統の library の source の入手先。利用者の決定 D7）は、classpath の library を指し、版を含む https の URL を持つ
- *   （Maven Central の URL は、その coordinate の sources の JAR の置き場所）。</li>
+ *   EPL・MPL・CDDL・EUPL・CPL・OSL・Sleepycat の系統の library の source の入手先。利用者の決定 D7）は、classpath の library を指し、版を
+ *   含む https の URL を持つ（Maven Central の URL は、その coordinate の sources の JAR の置き場所）。</li>
  *   <li>bundled-components.json の origin（取ってきた data の出所の記録）: 出所と規約の URL・日付・入力の SHA-256・作り方の script を持つ。</li>
  * </ul>
  * どれも generate_sbom.py が release と CI の試しの一式で確かめるが、file を足した・消した・入れ替えた時に fast の試験で先に赤くする。
@@ -186,10 +186,10 @@ class ReleaseBundledComponentsTest {
     }
 
     /**
-     * maven-licenses.json の sources（license が GPL・LGPL・AGPL・EPL・MPL・CDDL の系統の library の source の入手先。利用者の決定 D7）は、
-     * coordinate と urls だけを持ち、試験の classpath の library を指し、coordinate の版を含む重ならない https の URL を 1 つ以上持つ。Maven
-     * Central の URL は、その coordinate の sources の JAR の置き場所と一字一句同じ（入手先の無い対象の library は正式の版を止め、使われない
-     * 行は generate_sbom.py が止める）。
+     * maven-licenses.json の sources（license が GPL・LGPL・AGPL・EPL・MPL・CDDL・EUPL・CPL・OSL・Sleepycat の系統の library の source の
+     * 入手先。利用者の決定 D7）は、coordinate と urls だけを持ち、試験の classpath の library を指し、coordinate の版を含む重ならない https
+     * の URL を 1 つ以上持つ。Maven Central の URL は、その coordinate の sources の JAR の置き場所と一字一句同じ（入手先の無い対象の library
+     * は試しでも止め、使われない行も generate_sbom.py が止める）。
      */
     @Test
     void sourceの入手先の表はclasspathのlibraryを指しhttpsのURLを持つ() throws Exception {

@@ -6,7 +6,7 @@
         --images <app・migrator・clamav の OCI layout の親> --sbom <generate_sbom.py の出力先> --timestamp <UTC> --out <親 directory> \
         [--trial] [--without-cloudformation] [--placeholder clamav]
     python3 scripts/release/assemble_delivery.py verify-stage --stage <assemble が作った directory> --version <版> --commit <12桁> \
-        --timestamp <UTC> --work <空の作業 directory> [--trial] [--without-cloudformation]
+        --timestamp <UTC> --work <空の作業 directory> [--trial] [--without-cloudformation]         [--source-offer-provider=<提供元の会社名> --source-offer-address=<宛先>]
     python3 scripts/release/assemble_delivery.py pack --stage <assemble が作った directory> --out <親 directory> [--before-signing]
 
 assemble は、版・commit が JAR の MANIFEST・image の label・SBOM・README の表紙・一覧で一致しなければ失敗する。一覧に書く DB の表の版は
@@ -16,6 +16,9 @@ JAR の中の最後の変更の版で、LatestMigrationVersion.LATEST（唯一�
 verify-stage は、署名の前に、受け取った一式（別の job が作った物）を、信頼できる checkout の道具と元の file で作り直して比べる。
 一式の image の tar を開いて層の digest を確かめ、app の image の中の JAR と image から、SBOM と一式を同じ道具（generate_sbom.py と
 assemble）で作り直し、全ての file（image の tar・SHA256SUMS を含む）を byte で比べる。1 つでも違えば失敗する（署名しない）。
+一覧の 4 節の申し出の提供元の会社名と宛先（--source-offer-provider・--source-offer-address。利用者の決定 D8）は、generate_sbom.py にそのまま
+渡す。一式を作った時と同じ値（release の workflow では、repository の Actions variables）を渡す。違えば一覧が違って失敗し、正式の版で値が
+無ければ SBOM を作り直せずに失敗する。
 
 正式の版（--trial なし）は、納品物に入れる repo の file（写す物・手順書・雛形・README の雛形）に開発の用語（deploy-runbook・作業の番号・
 .kiro 等。DEV_TERMS）が残れば、preflight で失敗する。試しは警告と件数の報告だけにする。
@@ -482,6 +485,11 @@ def verify_stage(arguments):
         value = getattr(arguments, option.replace("-", "_"), None)
         if value:
             options += ["--" + option, value]
+    # 申し出の値は、空でも「-」で始まっても値として渡す（= で繋ぐ）。渡されなかった物は渡さない
+    for option in ("source-offer-provider", "source-offer-address"):
+        value = getattr(arguments, option.replace("-", "_"))
+        if value is not None:
+            options.append("--%s=%s" % (option, value))
     if arguments.trial:
         options.append("--trial")
     if generate_sbom.main(options) != 0:
@@ -576,6 +584,9 @@ def main(argv):
     again.add_argument("--work", required=True)
     again.add_argument("--trial", action="store_true")
     again.add_argument("--without-cloudformation", action="store_true")
+    # 一覧の 4 節の申し出の提供元の会社名と宛先（generate_sbom.py にそのまま渡す。一式を作った時と同じ値）
+    again.add_argument("--source-offer-provider")
+    again.add_argument("--source-offer-address")
     # 試験だけが使う（generate_sbom.py の表の場所）
     for option in ("--groups", "--bundled", "--allowances", "--maven-licenses"):
         again.add_argument(option)

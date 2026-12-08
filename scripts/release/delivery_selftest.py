@@ -27,6 +27,9 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(1, os.path.join(ROOT, "scripts", "data"))
 import build_station_names  # noqa: E402（scripts/data の script。納品物には入れない）
 VERSION, COMMIT, STAMP = "v2026.12.1", "0123456789ab", "2026-12-01T00:00:00Z"
+# 一覧の 4 節の source code の提供の申し出に書く提供元の会社名と宛先（利用者の決定 D8）の自己試験の値。本物の値は repo に書かず、release の
+# workflow が repository の Actions variables から渡す
+OFFER = ("株式会社サンプル提供元", "〒100-0000 東京都千代田区 サンプル部（自己試験の宛先）\nsource-offer@example.co.jp")
 LATEST_SOURCE = "package com.ses.migration;\n\nfinal class LatestMigrationVersion {\n\n    static final String LATEST = \"%s\";\n}\n"
 cases, mismatched = 0, 0
 
@@ -52,6 +55,11 @@ def report(title, good, output=""):
     print("NG " + title)
     for line in str(output).splitlines()[-25:]:
         print("    " + line)
+
+
+def offer_options(offer):
+    """generate_sbom.py と verify-stage に渡す申し出の値（「-」で始まる値も値として読むよう、= で繋ぐ）。None なら渡さない。"""
+    return [] if offer is None else ["--source-offer-provider=" + offer[0], "--source-offer-address=" + offer[1]]
 
 
 def expect(title, function, arguments, code, text=""):
@@ -128,6 +136,8 @@ class World:
         if "bundled" in options:
             arguments += ["--bundled", options["bundled"]]
         arguments += ["--allowances", options.get("allowances", self.default_allowances)]
+        # 申し出の値は、既定では自己試験の値を渡す（渡さない時と空の時は offer_cases が見る）
+        arguments += offer_options(options.get("offer", OFFER))
         # license の不足は、既定では試しとして報告だけにする（正式の場合は sbom_cases が別に確かめる）
         if not options.get("formal"):
             arguments.append("--trial")
@@ -260,13 +270,32 @@ def sbom_cases(world):
     report("決定の無い時は、dpkg の package を NOASSERTION と書くと一覧に書く（委ねたとは書かない）",
            "あります（この一覧では NOASSERTION と書きました）。" in text and "LicenseRef-debian-copyright" not in text, text[:3000])
     source_section = text.split("4. source の入手先")[1] if "4. source の入手先" in text else ""
-    report("一覧の 4 節に、提供元の書面の申し出（納品の日から 3 年・契約の窓口）と、image の物の入手先を書く（人の名前は出さない）",
-           "提供元は、この版を受け取った方の求めに応じ、この版の納品の日から 3 年の間、この節の物の対応する source code を提供します。" in source_section
-           and "求めは、この製品の契約の窓口へお送りください。" in source_section
-           and "- libc6 2.35-0ubuntu3（NOASSERTION）\n  https://launchpad.net/ubuntu/+source/glibc/2.35-0ubuntu3\n" in source_section
+    # 申し出の文は、相手（どなたからでも）・期間（最後に提供した日から少なくとも 3 年と、それより長い保守の期間）・中身（機械で読める完全な
+    # 写し）・費用（媒体と送付の実費まで）・連絡先（渡した会社名と宛先だけ）を書く（利用者の決定 D8。行の折返しは除いて比べる）
+    report("一覧の 4 節に、提供元の書面の申し出（どなたからの求めにも・最後に提供した日から少なくとも 3 年と保守の期間・完全な写し・実費）を書く",
+           "提供元は、この版を最後に提供した日から少なくとも 3 年の間（この製品の保守を提供する期間がそれより長い時は、その期間が終わるまで）、"
+           "どなたからの求めにも応じて、この節の物の対応する source code の完全な写しを、機械で読める形で提供します。費用は、媒体と送付の実費を"
+           "超えません。" in source_section.replace("\n", "")
+           and "契約の窓口" not in text and "受け取った方" not in text and "納品の日" not in text, source_section[:1500])
+    report("申し出の連絡先には、渡した提供元の会社名と宛先（複数の行）だけが出て、確かめた人の名前（checkedBy の値）と置き換えの文は出ない",
+           "\n提供元: 株式会社サンプル提供元\n求めの宛先: 〒100-0000 東京都千代田区 サンプル部（自己試験の宛先）\n  source-offer@example.co.jp\n"
+           in source_section and re.findall(r"[^\s（）]+@[^\s（）]+", source_section) == ["source-offer@example.co.jp"]
+           and DOMPURIFY_ELECTION["checkedBy"] not in text and "正式の版では" not in text, source_section[:1500])
+    # 前書きは、この版にある物の種類だけを、開発の用語（dpkg・SBOM の property の名前）でなく業務の言葉で挙げる
+    report("4 節の前書きに、この版にある物の種類（系統の license の物・実行環境の OS（Ubuntu）の package・JRE・ClamAV）を業務の言葉で挙げる",
+           "この節の物は、次の物です。対応する source code は、各物の下の所から入手できます。\n- license が %s の系統の物（"
+           % generate_sbom.COPYLEFT_FAMILIES in source_section
+           and "）\n- 実行環境の OS（Ubuntu）の package（license に依らず全て）\n- JRE（Java の実行環境）\n- ClamAV\n\n" in source_section
+           and "dpkg" not in text and "ses:license" not in text, source_section[:1500])
+    report("一覧の 4 節に、image の物の入手先を書く（aports の commit・ClamAV の tag。系統でない musl と、選んだ dompurify は書かない）",
+           "- libc6 2.35-0ubuntu3（NOASSERTION）\n  https://launchpad.net/ubuntu/+source/glibc/2.35-0ubuntu3\n" in source_section
            and "- clamav 1.4.7（NOASSERTION）\n  https://github.com/Cisco-Talos/clamav/tree/clamav-1.4.7\n" in source_section
            and "- busybox 1.37.0-r13（GPL-2.0-only）" in source_section and "musl" not in source_section and "dompurify" not in source_section
-           and "self-test" not in text and "@" not in source_section, source_section)
+           and "self-test" not in text, source_section)
+    # Bundle-License の版の分からない LGPL の URL は license を NOASSERTION にするが、元の名前が系統なので入手先が要る（新 P3-2）
+    report("版の分からない LGPL を宣言した library（license は NOASSERTION）も、元の名前が系統なので入手先を書く",
+           "- org.example.bundle:bundle-library 2.0（BSD-3-Clause、NOASSERTION）\n"
+           "  https://repo1.maven.org/maven2/org/example/bundle/bundle-library/2.0/bundle-library-2.0-sources.jar\n" in source_section, source_section)
     report("JAR に含めた別の物の license の file（<名前>-LICENSE）も全文として写す",
            "org.example.parented:parented-library 5.0（META-INF/vendored-LICENSE）" in text and "Vendored Thing License" in text, text[-3000:])
     gaps = json.load(open(os.path.join(world.sbom, "license-gaps.json"), encoding="utf-8"))
@@ -292,6 +321,8 @@ def sbom_cases(world):
     maven_license_cases(world)
     election_cases(world)
     source_cases(world)
+    image_source_cases(world)
+    offer_cases(world)
     deb_copyright_cases()
     delegation_cases(world)
     text_cases()
@@ -479,9 +510,13 @@ def maven_license_cases(world):
     nested_row = table["nested"][0]
 
     def written(name, rows, nested=None):
+        # 材料の JAR の bundle-library は source の入手先が要るので、sources の行は材料の表の物を残す
         path = os.path.join(world.base, name)
+        value = {"libraries": rows, "sources": table["sources"]}
+        if nested is not None:
+            value["nested"] = nested
         with open(path, "w", encoding="utf-8") as stream:
-            json.dump({"libraries": rows} if nested is None else {"libraries": rows, "nested": nested}, stream, ensure_ascii=False)
+            json.dump(value, stream, ensure_ascii=False)
         return path
 
     empty = os.path.join(world.base, "sbom-without-maven-licenses")
@@ -575,6 +610,13 @@ EPL_POM = """<project><groupId>org.example.copyleft</groupId><artifactId>epl-lib
 <licenses><license><name>EPL 2.0</name><url>https://www.eclipse.org/legal/epl-2.0/</url></license></licenses></project>"""
 GPL_POM = """<project><groupId>org.example.copyleft</groupId><artifactId>gpl-library</artifactId><version>3.0</version>
 <licenses><license><name>GPL-2.0-only</name><url>https://www.gnu.org/licenses/old-licenses/gpl-2.0.html</url></license></licenses></project>"""
+# 版の分からない GNU の物（新 P3-2）: 名前だけの AGPL（license は NOASSERTION）と、pom に license が無く、「or later」の分からない LGPL の
+# 全文だけを持つ library（license は NOASSERTION）。どちらも元の名前・文が系統なので、入手先が要る
+AGPL_POM = """<project><groupId>org.example.copyleft</groupId><artifactId>agpl-library</artifactId><version>1.0</version>
+<licenses><license><name>GNU Affero General Public License v3 or later</name></license></licenses></project>"""
+GNU_TEXT_POM = """<project><groupId>org.example.copyleft</groupId><artifactId>gnu-text-library</artifactId><version>1.0</version></project>"""
+GNU_TEXT = ("GNU LESSER GENERAL PUBLIC LICENSE\nVersion 2.1, February 1999\nTERMS AND CONDITIONS FOR COPYING\n"
+            "... or (at your option) any later version.\n(self-test material)\n")
 # repo の表と同じ、同梱の dompurify の選択（既定の人の決定の表に入れる）
 DOMPURIFY_ELECTION = {"kind": "同梱の file", "name": "dompurify", "version": "3.4.12", "declared": ["Apache-2.0", "MPL-2.0"], "chosen": "Apache-2.0",
                       "reason": "自己試験の材料（repo の表と同じ選択）", "checkedBy": "self-test", "checkedOn": "2026-12-08"}
@@ -612,9 +654,11 @@ def election_cases(world):
             json.dump(value, stream, ensure_ascii=False)
         return target
 
-    def maven(texts):
+    def maven(texts, sources=None):
         table = json.load(open(world.maven_licenses, encoding="utf-8"))
         table["texts"] = texts
+        if sources is not None:
+            table["sources"] = sources
         return written("maven-texts.json", table)
 
     def produced(out):
@@ -635,18 +679,30 @@ def election_cases(world):
     text_row = {"coordinate": "org.example.dual:dual-library:1.0", "license": "Apache-2.0", "licenseText": "licenses/fixture-apache-2.0.txt",
                 "source": "https://example.org/self-test/LICENSE"}
 
-    # 選ぶ前: OR の expression。自分の license の file があれば、全文の不足に出ない（今までの扱い）
+    # 選ぶ前: OR の expression。自分の license の file も、宣言のどれかの license の文と読める時だけ全文に数える（新 P3-4）。「どちらかを
+    # 選べる」と書くだけの file は、表示として写すだけで、全文の不足に出る（前は、自分の file があれば全文があるとしていた）
     before = os.path.join(world.base, "sbom-dual")
     expect("選べる 2 つの license の library を足した JAR（選ぶ前）", generate_sbom.main, world.sbom_arguments(before, jar=plain, images=plain_images), 0)
-    components, gaps, _ = produced(before)
-    report("選ぶ前は OR の expression で、自分の license の file があれば全文の不足に出ない",
-           components["dual-library"]["licenses"] == [{"expression": "Apache-2.0 OR MIT"}] and "org.example.dual:dual-library" not in lacking(gaps),
-           components["dual-library"])
+    components, gaps, text = produced(before)
+    report("選ぶ前は OR の expression で、どちらの license の文とも読めない自分の file は全文に数えず、全文の不足に出る（文は表示として写す）",
+           components["dual-library"]["licenses"] == [{"expression": "Apache-2.0 OR MIT"}]
+           and lacking(gaps).get("org.example.dual:dual-library") == ["Apache-2.0", "MIT"] and "Dual License Notice" in text,
+           (components["dual-library"], lacking(gaps)))
+
+    # bundle-library で BSD-3-Clause を選ぶと、選ばなかった版の分からない LGPL では入手先を求めないので、材料の表の sources の行は使われない
+    # 行になって止まる（試しでも）。選んだ時は、その行を除いた表を使う
+    expect("選んで入手先の要らなくなった library の sources の行が残る（試しでも止まる）", generate_sbom.main,
+           world.sbom_arguments(os.path.join(world.base, "sbom-elected-stale"), jar=plain, images=plain_images,
+                                allowances=written("elections.json", {"allowances": [], "elections": good})), 1,
+           "sources に、license が %s の系統の library に当たらない行がある（版を上げた時は、その版の入手先に直す）: "
+           "org.example.bundle:bundle-library:2.0" % generate_sbom.COPYLEFT_FAMILIES)
+    unsourced = written("maven-unsourced.json", dict(json.load(open(world.maven_licenses, encoding="utf-8")), sources=[]))
 
     # 選んだ後: component の license は選んだ 1 つ。宣言は ses:license-declared、選んだことは ses:license-elected に残す
     elected = os.path.join(world.base, "sbom-elected")
     expect("人が選んだ license の行がある時（試し）", generate_sbom.main,
-           world.sbom_arguments(elected, jar=plain, images=plain_images, allowances=written("elections.json", {"allowances": [], "elections": good})), 0)
+           world.sbom_arguments(elected, jar=plain, images=plain_images, maven_licenses=unsourced,
+                                allowances=written("elections.json", {"allowances": [], "elections": good})), 0)
     components, gaps, text = produced(elected)
     dual, bundle, dompurify = components["dual-library"], components["bundle-library"], components["dompurify"]
     report("pom の宣言の library は、選んだ license になり、宣言と選んだことを property に残す",
@@ -684,7 +740,8 @@ def election_cases(world):
     # 正式の版では、選んだ license の全文が無い物は formalBlocking に残り、止まる
     formal = os.path.join(world.base, "sbom-elected-formal")
     expect("選んだ license の全文が無い時、正式の版は止まる", generate_sbom.main,
-           world.sbom_arguments(formal, jar=plain, images=plain_images, formal=True, allowances=written("elections.json", {"allowances": [], "elections": good})),
+           world.sbom_arguments(formal, jar=plain, images=plain_images, formal=True, maven_licenses=unsourced,
+                                allowances=written("elections.json", {"allowances": [], "elections": good})),
            1, "正式の納品物に license の不足が残る")
     blocking = {(item["gap"], item["name"]): item["lacking"] for item in json.load(open(os.path.join(formal, "license-gaps.json"), encoding="utf-8"))["formalBlocking"]
                 if item["gap"] == "missingText"}
@@ -696,7 +753,8 @@ def election_cases(world):
     # 選んだ license が全文の決まっていない物（MIT）でも、自分の文が選んだ license と読めなければ（「どちらかを選べる」と書くだけ）全文の不足に出る
     mit = os.path.join(world.base, "sbom-elected-mit")
     expect("選んだ license が MIT の時（試し）", generate_sbom.main,
-           world.sbom_arguments(mit, jar=plain, images=plain_images, allowances=written("elections.json", {"allowances": [], "elections": [dict(dual_row, chosen="MIT")]})), 0)
+           world.sbom_arguments(mit, jar=plain, images=plain_images,
+                                allowances=written("elections.json", {"allowances": [], "elections": [dict(dual_row, chosen="MIT"), DOMPURIFY_ELECTION]})), 0)
     _, gaps, _ = produced(mit)
     report("選んだ MIT の文が自分の file に無ければ、全文の不足に出る（選ばなかった方の文や「どちらか」の文では足りない）",
            lacking(gaps).get("org.example.dual:dual-library") == ["MIT"], lacking(gaps))
@@ -710,7 +768,7 @@ def election_cases(world):
         out = os.path.join(world.base, "sbom-bundled-elected")
         expect("包む側の中の物の宣言から %s を選んだ時（試し）" % chosen, generate_sbom.main,
                world.sbom_arguments(out, jar=plain, images=plain_images, bundled=bundled_path,
-                                    allowances=written("elections.json", {"allowances": [], "elections": [dict(popper_row, chosen=chosen)]})), 0)
+                                    allowances=written("elections.json", {"allowances": [], "elections": [dict(popper_row, chosen=chosen), DOMPURIFY_ELECTION]})), 0)
         components, gaps, text = produced(out)
         popper = components["bootstrap"]["components"][0]
         report("包む側の中の物の宣言から %s を選ぶと、その license と決定の印になり、全文の扱いが選んだ license に従う" % chosen,
@@ -722,7 +780,7 @@ def election_cases(world):
     # repo に置いた全文（maven-licenses.json の texts）で、選んだ license の全文を補う
     supplied = os.path.join(world.base, "sbom-supplied")
     expect("repo に置いた全文の行がある時（試し）", generate_sbom.main,
-           world.sbom_arguments(supplied, jar=texted, images=texted_images, maven_licenses=maven([text_row]),
+           world.sbom_arguments(supplied, jar=texted, images=texted_images, maven_licenses=maven([text_row], sources=[]),
                                 allowances=written("elections.json", {"allowances": [], "elections": good})), 0)
     components, gaps, text = produced(supplied)
     report("repo に置いた全文を一覧に写し、出所（JAR の中の path と公式の URL）を書く。全文の不足から外れる",
@@ -778,17 +836,21 @@ def election_cases(world):
 
 
 def source_cases(world):
-    """source の入手の知らせ（利用者の決定 D7）。license が GPL・LGPL・AGPL・EPL・MPL・CDDL の系統の library（選んだ物は選んだ license
-    だけで数える）の入手先（maven-licenses.json の sources）を、SBOM の externalReferences と一覧の 4 節に書く。入手先が無ければ試しは報告し、
-    正式の版は止まる（許可の表では許せない）。選ばなかった方の license では求めない。表の形の誤りと使われない行は試しでも止まる。"""
+    """source の入手の知らせ（利用者の決定 D7）。license が generate_sbom.COPYLEFT_FAMILIES の系統の library（選んだ物は選んだ license
+    だけで数え、選んでいない物は NOASSERTION にした元の名前・文も数える）の入手先（maven-licenses.json の sources）を、SBOM の
+    externalReferences と一覧の 4 節に書く。library と同梱の物の入手先が無ければ、試しでも止まる（許可の表では許せない）。選ばなかった方の
+    license では求めない。表の形の誤りと使われない行も試しでも止まる。"""
     target = os.path.join(world.base, "copyleft.jar")
     shutil.copyfile(world.jar, target)
     with zipfile.ZipFile(target, "a") as jar:
         for group, artifact, version, pom in (("mpl", "mpl-library", "1.0", MPL_POM), ("mpl", "mpl-dual", "1.0", MPL_DUAL_POM),
                                               ("copyleft", "lgpl-library", "2.1", LGPL_POM), ("copyleft", "epl-library", "2.0", EPL_POM),
-                                              ("copyleft", "gpl-library", "3.0", GPL_POM)):
+                                              ("copyleft", "gpl-library", "3.0", GPL_POM), ("copyleft", "agpl-library", "1.0", AGPL_POM)):
             jar.writestr("BOOT-INF/lib/%s-%s.jar" % (artifact, version), release_fixture.archive([
                 ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n"), ("META-INF/maven/org.example.%s/%s/pom.xml" % (group, artifact), pom)]))
+        jar.writestr("BOOT-INF/lib/gnu-text-library-1.0.jar", release_fixture.archive([
+            ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n"),
+            ("META-INF/maven/org.example.copyleft/gnu-text-library/pom.xml", GNU_TEXT_POM), ("META-INF/LICENSE.txt", GNU_TEXT)]))
     images = os.path.join(world.base, "copyleft-images")
     for image in ("app", "migrator", "clamav"):
         world.layout(images, image, jar=target)
@@ -799,13 +861,17 @@ def source_cases(world):
             json.dump(value, stream, ensure_ascii=False)
         return path
 
-    def run(out, sources=None, elections=(), code=0, text="", formal=False):
+    def run(out, sources=None, elections=(), code=0, text="", formal=False, allowances=()):
+        # 渡した行は、材料の表の行（bundle-library）に足す（配列でない物は、そのまま置き換えて形の誤りを見る）
         table = json.load(open(world.maven_licenses, encoding="utf-8"))
-        if sources is not None:
+        if isinstance(sources, list):
+            table["sources"] = table["sources"] + sources
+        elif sources is not None:
             table["sources"] = sources
         expect("source の入手先: " + out, generate_sbom.main,
                world.sbom_arguments(os.path.join(world.base, out), jar=target, images=images, maven_licenses=written("maven-sources.json", table),
-                                    allowances=written("elections-copyleft.json", {"allowances": [], "elections": list(elections)}), formal=formal),
+                                    allowances=written("elections-copyleft.json", {"allowances": list(allowances), "elections": list(elections)}),
+                                    formal=formal),
                code, text)
 
     def produced(out):
@@ -821,24 +887,31 @@ def source_cases(world):
     lgpl = row("org.example.copyleft:lgpl-library:2.1", "https://repo1.maven.org/maven2/org/example/copyleft/lgpl-library/2.1/lgpl-library-2.1-sources.jar")
     epl = row("org.example.copyleft:epl-library:2.0", "https://example.org/self-test/epl-library/tree/v2.0")
     gpl = row("org.example.copyleft:gpl-library:3.0", "https://example.org/self-test/gpl-library-3.0-sources.jar")
+    agpl = row("org.example.copyleft:agpl-library:1.0", "https://example.org/self-test/agpl-library-1.0-sources.jar")
+    gnu_text = row("org.example.copyleft:gnu-text-library:1.0", "https://example.org/self-test/gnu-text-library/tree/1.0")
+    stopped = "source の入手先の無い library・同梱の物がある（試しでも止める。maven-licenses.json の sources に行を足すか、選べる license を選ぶ）: "
     election = {"kind": "library", "name": "org.example.mpl:mpl-dual", "version": "1.0", "declared": ["Apache-2.0", "MPL-2.0"], "chosen": "MPL-2.0",
                 "reason": "自己試験の材料", "checkedBy": "self-test", "checkedOn": "2026-12-08"}
     apache = dict(election, chosen="Apache-2.0")
 
-    # 表に行が無い時: 試しは入手先の無い物を報告する（選ばない複数の license は 1 つでも系統の物なら対象。同梱の dompurify も）
-    run("sbom-d7-none", elections=[])
+    # 表に行が無い時: library と同梱の物の入手先は JAR と表だけで決まるので、試しでも止まる（出力と不足の一覧は書いてから止まる）。選ばない
+    # 複数の license は 1 つでも系統の物なら対象（同梱の dompurify も）。版の分からない GNU の物（NOASSERTION）も、元の名前・文で対象にする
+    run("sbom-d7-none", elections=[], code=1, text=stopped)
     _, gaps, text = produced("sbom-d7-none")
     missing = {(item["kind"], item["name"]): item["license"] for item in gaps["missingSource"]}
-    report("入手先の無い物を missingSource に出す（MPL・LGPL・EPL・GPL の library、選ばない Apache-2.0 OR MPL-2.0 の library と同梱の物）",
+    report("入手先の無い物を missingSource に出す（MPL・LGPL・EPL・GPL の library、選ばない Apache-2.0 OR MPL-2.0 の library と同梱の物、"
+           "名前だけの AGPL と「or later」の分からない LGPL の全文で NOASSERTION にした library）",
            missing == {("library", "org.example.mpl:mpl-library"): ["MPL-2.0"], ("library", "org.example.mpl:mpl-dual"): ["Apache-2.0", "MPL-2.0"],
                        ("library", "org.example.copyleft:lgpl-library"): ["LGPL-2.1-only"], ("library", "org.example.copyleft:epl-library"): ["EPL-2.0"],
-                       ("library", "org.example.copyleft:gpl-library"): ["GPL-2.0-only"], ("同梱の file", "dompurify"): ["Apache-2.0", "MPL-2.0"]}
+                       ("library", "org.example.copyleft:gpl-library"): ["GPL-2.0-only"], ("同梱の file", "dompurify"): ["Apache-2.0", "MPL-2.0"],
+                       ("library", "org.example.copyleft:agpl-library"): ["NOASSERTION"],
+                       ("library", "org.example.copyleft:gnu-text-library"): ["NOASSERTION"]}
            and "gpl-library" not in text.split("4. source の入手先")[1], missing)
     # 別の物の license の file（vendored-LICENSE。MPL-2.0 の印を含む）は、MPL-2.0 の全文に数えない（選ばない dompurify は MPL-2.0 の全文が要る）
     report("別の物の license の file の MPL-2.0 の印を、MPL-2.0 の全文に数えない",
            "MPL-2.0" in {item["name"]: item["lacking"] for item in gaps["missingText"]}.get("dompurify", []), gaps["missingText"])
-    # 正式の版は止まる。入手先の無い物は許可の表の gap に書けないので、許せない
-    run("sbom-d7-none-formal", elections=[], formal=True, code=1, text="正式の納品物に license の不足が残る")
+    # 正式の版も止まる。入手先の無い物は許可の表の gap に書けないので、許せない
+    run("sbom-d7-none-formal", elections=[], formal=True, code=1, text=stopped)
     _, gaps, _ = produced("sbom-d7-none-formal")
     report("入手先の無い GPL の library は、正式の版の formalBlocking に残る",
            ("missingSource", "org.example.copyleft:gpl-library") in {(item["gap"], item["name"]) for item in gaps["formalBlocking"]}, gaps["formalBlocking"])
@@ -850,8 +923,22 @@ def source_cases(world):
                                 allowances=written("allow-source.json", {"allowances": rows, "elections": []}), formal=True),
            1, "license-allowances.json の gap は unknownLicense か missingText")
 
+    # license の分からない物（NOASSERTION の AGPL）の許可の行は、source の入手先の求めを消さない（新 P3-2）
+    unknown = {"gap": "unknownLicense", "kind": "library", "name": "org.example.copyleft:agpl-library", "version": "1.0", "reason": "自己試験の材料",
+               "checkedBy": "self-test", "checkedOn": "2026-12-08"}
+    run("sbom-d7-unknown-allowed", sources=[mpl, dual, lgpl, epl, gpl, gnu_text], elections=[election, DOMPURIFY_ELECTION], allowances=[unknown],
+        formal=True, code=1, text=stopped + "org.example.copyleft:agpl-library 1.0")
+    _, gaps, _ = produced("sbom-d7-unknown-allowed")
+    found = {(item["gap"], item["name"]) for item in gaps["formalBlocking"] if item["name"] == unknown["name"]}
+    report("license の分からない物を許しても、名前が AGPL の library の入手先の不足は formalBlocking に残る",
+           ("missingSource", unknown["name"]) in found and ("unknownLicense", unknown["name"]) not in found, gaps["formalBlocking"])
+    remaining, stale = generate_sbom.blocking({"unknownLicense": [dict(unknown, license=["NOASSERTION"])], "missingText": [],
+                                               "missingSource": [dict(unknown, license=["NOASSERTION"])]}, [unknown])
+    report("正式の版を止める不足の計算でも、unknownLicense の許可は missingSource を消さない",
+           [(item["gap"], item["name"]) for item in remaining] == [("missingSource", unknown["name"])] and stale == [], remaining)
+
     # 全ての行がある時: SBOM の externalReferences と一覧の 4 節。MPL-2.0 を選んだ物にも要る
-    run("sbom-d7-all", sources=[mpl, dual, lgpl, epl, gpl], elections=[election, DOMPURIFY_ELECTION])
+    run("sbom-d7-all", sources=[mpl, dual, lgpl, epl, gpl, agpl, gnu_text], elections=[election, DOMPURIFY_ELECTION])
     components, gaps, text = produced("sbom-d7-all")
     section = text.split("4. source の入手先")[1]
     report("系統の license の library の入手先を、SBOM の externalReferences（distribution と注記）と一覧の 4 節に書く",
@@ -863,14 +950,18 @@ def source_cases(world):
            and "- org.example.copyleft:lgpl-library 2.1（LGPL-2.1-only）\n  " + lgpl["urls"][0] + "\n" in section
            and "- org.example.copyleft:epl-library 2.0（EPL-2.0）\n" in section and "- org.example.mpl:mpl-dual 1.0（MPL-2.0）\n" in section
            and "dompurify" not in section and gaps["missingSource"] == [], (gaps["missingSource"], section[:1500]))
+    report("版の分からない GNU の物（NOASSERTION）の入手先も、SBOM と一覧の 4 節に書く",
+           refs(components["agpl-library"]) == agpl["urls"] and refs(components["gnu-text-library"]) == gnu_text["urls"]
+           and "- org.example.copyleft:agpl-library 1.0（NOASSERTION）\n  " + agpl["urls"][0] + "\n" in section
+           and "- org.example.copyleft:gnu-text-library 1.0（NOASSERTION）\n  " + gnu_text["urls"][0] + "\n" in section, section[:2000])
     # 選べる宣言から Apache-2.0 を選んだ物は、選ばなかった MPL-2.0 では求めない（入手先の行も要らず、あれば使われない行で止まる）
-    run("sbom-d7-apache", sources=[mpl, lgpl, epl, gpl], elections=[apache, DOMPURIFY_ELECTION])
+    run("sbom-d7-apache", sources=[mpl, lgpl, epl, gpl, agpl, gnu_text], elections=[apache, DOMPURIFY_ELECTION])
     components, gaps, text = produced("sbom-d7-apache")
     report("選ばなかった方の license（MPL-2.0）では入手先を求めない（library と同梱の物）",
            "externalReferences" not in components["mpl-dual"] and "externalReferences" not in components["dompurify"]
            and gaps["missingSource"] == [] and "mpl-dual" not in text.split("4. source の入手先")[1], gaps["missingSource"])
     run("sbom-d7-unused", sources=[mpl, dual, lgpl, epl, gpl], elections=[apache, DOMPURIFY_ELECTION], code=1,
-        text="sources に、license が GPL・LGPL・AGPL・EPL・MPL・CDDL の系統の library に当たらない行がある")
+        text="sources に、license が %s の系統の library に当たらない行がある" % generate_sbom.COPYLEFT_FAMILIES)
     run("sbom-d7-other", sources=[mpl, lgpl, epl, gpl, row("org.example.sample:sample-library:1.2.3", "https://example.org/self-test/1.2.3")],
         elections=[apache, DOMPURIFY_ELECTION], code=1, text="系統の library に当たらない行がある（版を上げた時は、その版の入手先に直す）: org.example.sample:sample-library:1.2.3")
     for title, sources, text in (
@@ -887,15 +978,119 @@ def source_cases(world):
             ("sources が配列でない", {"rows": []}, "sources は配列")):
         run("sbom-d7-bad（%s）" % title, sources=sources, elections=[election, DOMPURIFY_ELECTION], code=1, text=text)
 
-    # 系統の判定（SPDX の id・WITH・apk の L: の expression・書かれたままの名前。Apache・MIT・LicenseRef・NOASSERTION は当たらない）
+    # 系統の判定（SPDX の id・WITH・apk の L: の expression・書かれたままの名前と英国式の Licence の綴り。Apache・MIT・LicenseRef・NOASSERTION
+    # 等は当たらない）。NOASSERTION にした物は、宣言の元の名前（declared）で判定する
     needs = generate_sbom.needs_source
-    report("D7 の系統の判定",
+    report("D7 の系統の判定（EUPL・CPL・OSL・Sleepycat と Licence の綴りを含む）",
            all(needs([name]) for name in ("GPL-2.0-only", "LGPL-2.1-or-later", "AGPL-3.0-only", "EPL-2.0", "MPL-2.0", "CDDL-1.1",
                                           "GPL-2.0-only WITH Classpath-exception-2.0", "MIT AND GPL-2.0-or-later", "GPLv2",
-                                          "GNU Lesser General Public License", "Eclipse Public License - v 1.0", "CDDL + GPLv2 with classpath exception"))
+                                          "GNU Lesser General Public License", "Eclipse Public License - v 1.0", "CDDL + GPLv2 with classpath exception",
+                                          "EUPL-1.2", "CPL-1.0", "OSL-3.0", "Sleepycat", "European Union Public Licence v. 1.2",
+                                          "Common Public License Version 1.0", "Open Software License 3.0", "GNU General Public Licence",
+                                          "GNU Lesser General Public Licence, version 2.1", "Mozilla Public Licence 2.0"))
            and not any(needs([name]) for name in ("Apache-2.0", "MIT", "BSD-3-Clause", "LicenseRef-debian-copyright", "NOASSERTION", "IPA",
-                                                  "Sample License", "CC0-1.0"))
-           and needs(["Apache-2.0", "MPL-2.0"]) and not needs(["Apache-2.0"]))
+                                                  "Sample License", "CC0-1.0", "BSL-1.0", "PostgreSQL", "OpenSSL", "MIT-0", "Zlib", "ISC",
+                                                  "Boost Software License 1.0", "Python Software Foundation License"))
+           and needs(["Apache-2.0", "MPL-2.0"]) and not needs(["Apache-2.0"])
+           and needs(["NOASSERTION"], ["GNU Affero General Public License v3 or later"]) and not needs(["NOASSERTION"], ["NOASSERTION"])
+           and not needs(["NOASSERTION"], ["The Apache Software License, Version 2.0"]))
+    report("系統の名前の list は、一覧と失敗の文に書く名前と揃う",
+           generate_sbom.COPYLEFT_FAMILIES == "GPL・LGPL・AGPL・EPL・MPL・CDDL・EUPL・CPL・OSL・Sleepycat"
+           and all(needs([name]) for name in generate_sbom.COPYLEFT_FAMILIES.split("・")))
+
+
+def image_source_cases(world):
+    """image の物の source の入手先を作れない時（新 P3-3・P3-8）: Source: 欄を読めない dpkg の package・Ubuntu でない配布の dpkg の package・
+    Eclipse Adoptium でない JRE・c: 欄の無い apk の package・版の分からない ClamAV。試しは報告だけで続け（image の物は本物の image でしか
+    決まらない）、正式の版は、他の不足を全て許しても止まる。"""
+    def changed(entries, path, change):
+        return [(name, change(body) if name == path else body) for name, body in entries]
+
+    saved = release_fixture.DEBIAN, release_fixture.ALPINE, release_fixture.CLAMAV_BASE
+    images, partial = os.path.join(world.base, "unsourced-images"), os.path.join(world.base, "unsourced-partial-images")
+    try:
+        # app: libc6 の Source: 欄の版の括弧の中に空白がある（読めない）・JRE の配布元が Eclipse Adoptium でない
+        release_fixture.DEBIAN = changed(changed(saved[0], "var/lib/dpkg/status", lambda body: body.replace(b"Source: glibc\n", b"Source: glibc (2.35 0ubuntu3)\n")),
+                                         "opt/java/openjdk/release", lambda body: body.replace(b'IMPLEMENTOR="Eclipse Adoptium"', b'IMPLEMENTOR="Sample"'))
+        world.layout(images, "app")
+        world.layout(partial, "app")
+        # migrator: Ubuntu でない配布の dpkg の package
+        release_fixture.DEBIAN = changed(saved[0], "etc/os-release", lambda body: b'ID=debian\nVERSION_ID="12"\n')
+        world.layout(images, "migrator", padding=64)
+        world.layout(partial, "migrator", padding=64)
+        # clamav: busybox（GPL-2.0-only）の c: 欄が無い・base の image に版の tag が無い
+        release_fixture.ALPINE = changed(saved[1], "lib/apk/db/installed", lambda body: body.replace(b"c:" + b"2" * 40 + b"\n", b""))
+        release_fixture.CLAMAV_BASE = "docker.io/clamav/clamav@sha256:" + "0" * 64
+        world.layout(images, "clamav")
+    finally:
+        release_fixture.DEBIAN, release_fixture.ALPINE, release_fixture.CLAMAV_BASE = saved
+    shutil.copytree(os.path.join(world.images, "clamav"), os.path.join(partial, "clamav"))
+    expected = {("image の OS の package（app）", "libc6"), ("image の JRE（app）", "openjdk-jre"), ("image の OS の package（migrator）", "libc6"),
+                ("image の OS の package（migrator）", "libgcc-s1"), ("image の OS の package（migrator）", "gcc-12-base"),
+                ("image の OS の package（clamav）", "busybox"), ("image の application（clamav）", "clamav")}
+    trial = os.path.join(world.base, "sbom-unsourced")
+    expect("image の物の入手先を作れない時（試しは報告だけで続ける）", generate_sbom.main, world.sbom_arguments(trial, images=images), 0,
+           "source の入手先が無い: libc6 2.35-0ubuntu3（image の OS の package（app）・NOASSERTION）")
+    gaps = json.load(open(os.path.join(trial, "license-gaps.json"), encoding="utf-8"))
+    report("入手先を作れない image の物を、全て missingSource に出す", {(item["kind"], item["name"]) for item in gaps["missingSource"]} == expected,
+           gaps["missingSource"])
+    app = {item["name"]: item for item in json.load(open(os.path.join(trial, "sbom", "image-app.cdx.json"), encoding="utf-8"))["components"]}
+    properties = lambda item: {entry["name"]: entry["value"] for entry in item.get("properties", [])}
+    report("Source: 欄を読めない package は、binary の名前で入手先を作らず、source package も書かない（同じ image の他の package は今まで通り）",
+           "externalReferences" not in app["libc6"] and "ses:source-package" not in properties(app["libc6"])
+           and [entry["url"] for entry in app["libgcc-s1"]["externalReferences"]] == ["https://launchpad.net/ubuntu/+source/gcc-12/12-20220319-1ubuntu1"],
+           (app["libc6"], app["libgcc-s1"]))
+    formal = os.path.join(world.base, "sbom-unsourced-formal")
+    expect("image の物の入手先を作れない時、正式の版は止まる", generate_sbom.main,
+           world.sbom_arguments(formal, images=images, formal=True, allowances=world.allowances), 1, "正式の納品物に license の不足が残る")
+    blocking = json.load(open(os.path.join(formal, "license-gaps.json"), encoding="utf-8"))["formalBlocking"]
+    report("入手先を作れない image の物は、全て正式の版の formalBlocking に残る",
+           {(item["kind"], item["name"]) for item in blocking if item["gap"] == "missingSource"} == expected, blocking)
+    # clamav は本物の材料のまま（他の不足は world.allowances が全て許す）にして、入手先の不足だけで止まることを見る
+    formal = os.path.join(world.base, "sbom-unsourced-partial-formal")
+    expect("他の不足を全て許しても、image の物の入手先の不足だけで正式の版は止まる", generate_sbom.main,
+           world.sbom_arguments(formal, images=partial, formal=True, allowances=world.allowances), 1, "正式の納品物に license の不足が残る")
+    gaps = json.load(open(os.path.join(formal, "license-gaps.json"), encoding="utf-8"))
+    report("その時の formalBlocking は、入手先の不足だけ（使われない許可の行も無い）",
+           {(item["gap"], item["kind"], item["name"]) for item in gaps["formalBlocking"]}
+           == {("missingSource", kind, name) for kind, name in expected if "clamav" not in kind} and gaps["staleAllowances"] == [], gaps)
+
+
+def offer_cases(world):
+    """一覧の 4 節の source code の提供の申し出の提供元の会社名と宛先（利用者の決定 D8）。正式の版は値が無ければ何も作らずに止まり、試しは
+    置き換えの文にして警告する。値は前後の空白を除き、会社名は 1 行。"""
+    for title, offer, text in (
+            ("値を渡さない", None, "正式の版には、一覧の 4 節の source code の提供の申し出に書く提供元の会社名と宛先が要る"
+                                 "（--source-offer-provider（提供元の会社名）・--source-offer-address（宛先） が空。"),
+            ("会社名が空白だけ", (" \t ", OFFER[1]), "（--source-offer-provider（提供元の会社名） が空。"),
+            ("宛先が空白と空の行だけ", (OFFER[0], " \n \n"), "（--source-offer-address（宛先） が空。")):
+        out = os.path.join(world.base, "sbom-offer-formal")
+        expect("申し出の値（正式の版は止まる）: " + title, generate_sbom.main,
+               world.sbom_arguments(out, formal=True, allowances=world.allowances, offer=offer), 1, text)
+        report("申し出の値が無い正式の版は、何も書かずに止まる: " + title, not os.path.exists(out))
+    out = os.path.join(world.base, "sbom-offer-trial")
+    expect("申し出の値が無い試しは、置き換えの文にして警告する", generate_sbom.main, world.sbom_arguments(out, offer=None), 0,
+           "WARN 試しのため、一覧の 4 節の --source-offer-provider（提供元の会社名）・--source-offer-address（宛先） を置き換えの文にした")
+    text = open(os.path.join(out, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8").read()
+    report("試しの 4 節は、提供元の会社名と宛先を置き換えの文にする",
+           "\n提供元: （正式の版では、提供元の会社名がここに入ります）\n求めの宛先: （正式の版では、提供元の宛先がここに入ります）\n" in text, text[-3000:])
+    out = os.path.join(world.base, "sbom-offer-partial")
+    expect("宛先だけが無い試し", generate_sbom.main, world.sbom_arguments(out, offer=(OFFER[0], "")), 0,
+           "WARN 試しのため、一覧の 4 節の --source-offer-address（宛先） を置き換えの文にした")
+    text = open(os.path.join(out, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8").read()
+    report("渡した会社名はそのまま書き、無い宛先だけを置き換えの文にする",
+           "\n提供元: 株式会社サンプル提供元\n求めの宛先: （正式の版では、提供元の宛先がここに入ります）\n" in text, text[-3000:])
+    out = os.path.join(world.base, "sbom-offer-spaced")
+    expect("前後に空白のある値と「-」で始まる値（正式の版）", generate_sbom.main,
+           world.sbom_arguments(out, formal=True, allowances=world.allowances, offer=("  -株式会社サンプル提供元 ", "\n 〒100-0000 東京都千代田区 \n\n 総務部 \n")),
+           0, "止める不足 0 件")
+    text = open(os.path.join(out, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8").read()
+    report("値の前後の空白と空の行を除き、宛先の 2 行目からは字下げして書く",
+           "\n提供元: -株式会社サンプル提供元\n求めの宛先: 〒100-0000 東京都千代田区\n  総務部\n\n" in text, text[-3000:])
+    for title, offer in (("会社名が複数の行", ("株式会社サンプル\n提供元", OFFER[1])), ("宛先に制御文字", (OFFER[0], "〒100-0000\t東京都"))):
+        expect("申し出の値（試しでも止まる）: " + title, generate_sbom.main,
+               world.sbom_arguments(os.path.join(world.base, "sbom-offer-bad"), offer=offer), 1,
+               "--source-offer-provider（提供元の会社名）は 1 行で、会社名と宛先は制御文字を含まない")
 
 
 def deb_copyright_cases():
@@ -994,11 +1189,32 @@ def deb_copyright_cases():
     empty = generate_sbom.notices(generate_sbom.Collected(), "v", "c", {"missingText": []}, delegations)
     with_dpkg = generate_sbom.Collected()
     with_dpkg.managers.add("dpkg")
+    with_dpkg.systems["dpkg"] = {"Ubuntu"}
     present = generate_sbom.notices(with_dpkg, "v", "c", {"missingText": []}, delegations)
-    report("dpkg の package が無い image の一覧には dpkg の注・前書きの行・JRE・Alpine の注を書かず、ある時だけ書く",
-           "dpkg" not in empty and "/opt/java/openjdk/legal" not in empty and "apk の installed" not in empty and "4. source の入手先" not in empty
-           and "- image の OS の package（dpkg）は、LicenseRef-debian-copyright と書きました。" in present
-           and "/usr/share/doc/<package>/copyright に" in present and "/opt/java/openjdk/legal" not in present, (empty[:1200], present[:1500]))
+    report("OS の package が無い image の一覧には OS の package の注・前書きの行・JRE・Alpine の注を書かず、ある時だけ業務の言葉で書く",
+           "OS の package" not in empty and "/opt/java/openjdk/legal" not in empty and "4. source の入手先" not in empty
+           and "- 実行環境の OS（Ubuntu）の package は、LicenseRef-debian-copyright と書きました。" in present
+           and "/usr/share/doc/<package>/copyright に" in present and "/opt/java/openjdk/legal" not in present
+           and "SBOM の各 package の注記に参考として残しました（提供元が確認（2026-12-08））" in present
+           and "dpkg" not in present and "ses:license" not in present, (empty[:1200], present[:1500]))
+    # 4 節の前書き（新 P3-6）: library だけの版には、OS の package・JRE・ClamAV を挙げない。全てある版には全て挙げる
+    library_only = generate_sbom.Collected()
+    library_only.source("library", ("org.example:gpl-library", "1.0"), ["GPL-2.0-only"], ["https://example.org/self-test/gpl-library-1.0.tar.gz"])
+    section = generate_sbom.notices(library_only, "v", "c", {"missingText": []}, None, ("株式会社サンプル提供元", ["総務部"])).split("4. source の入手先")[1]
+    report("4 節の前書きは、この版にある物の種類だけを挙げる（OS の package・JRE・ClamAV の無い版には書かない）",
+           "- license が %s の系統の物" % generate_sbom.COPYLEFT_FAMILIES in section and "実行環境の OS" not in section
+           and "JRE" not in section and "ClamAV" not in section and "\n提供元: 株式会社サンプル提供元\n求めの宛先: 総務部\n" in section
+           and "- org.example:gpl-library 1.0（GPL-2.0-only）\n  https://example.org/self-test/gpl-library-1.0.tar.gz\n" in section, section)
+    everything = generate_sbom.Collected()
+    everything.managers.update(("dpkg", "apk", "jre", "clamav"))
+    everything.systems.update({"dpkg": {"Ubuntu"}, "apk": {"Alpine Linux"}})
+    everything.source("library", ("org.example:gpl-library", "1.0"), ["GPL-2.0-only"], ["https://example.org/self-test/gpl-library-1.0.tar.gz"])
+    text = generate_sbom.notices(everything, "v", "c", {"missingText": []})
+    report("OS の package・JRE・ClamAV のある版は、4 節の前書きに全て挙げ、1 節の注を業務の言葉で書く（値の無い申し出は置き換えの文）",
+           "（license に依らず全て）\n- JRE（Java の実行環境）\n- ClamAV\n" in text and "- 実行環境の OS（Ubuntu）の package（license に依らず全て）" in text
+           and "実行環境の OS（Alpine Linux）の package は、OS の package の一覧に書かれた license の名前だけを書きました。" in text
+           and "JRE（Java の実行環境）の license の全文は、image の中の /opt/java/openjdk/legal にあります。" in text
+           and "\n提供元: %s\n求めの宛先: %s\n" % generate_sbom.OFFER_PLACEHOLDER in text, text)
     entries = generate_sbom.license_entries
     report("LicenseRef- の license は名前で書く（CycloneDX 1.5 の id は SPDX の一覧の物だけ）",
            entries(["LicenseRef-debian-copyright"]) == [{"license": {"name": "LicenseRef-debian-copyright"}}]
@@ -1013,7 +1229,7 @@ def delegation_cases(world):
     def written(name, rows):
         path = os.path.join(world.base, name)
         with open(path, "w", encoding="utf-8") as stream:
-            json.dump({"allowances": [], "elections": [], "delegations": rows}, stream, ensure_ascii=False)
+            json.dump({"allowances": [], "elections": [DOMPURIFY_ELECTION], "delegations": rows}, stream, ensure_ascii=False)
         return path
 
     out = os.path.join(world.base, "sbom-delegated")
@@ -1035,7 +1251,7 @@ def delegation_cases(world):
            and alpine["busybox"]["licenses"] == [{"license": {"id": "GPL-2.0-only"}}], gaps["unknownLicense"])
     report("一覧に、委ねたこと・copyright の場所・参照した名前を license とみなさないことと決定の印を書く（人と表の名前は出さない）",
            "- libc6 2.35-0ubuntu3 : LicenseRef-debian-copyright（/usr/share/doc/libc6/copyright）" in text
-           and "- image の OS の package（dpkg）は、LicenseRef-debian-copyright と書きました。" in text
+           and "- 実行環境の OS（Ubuntu）の package は、LicenseRef-debian-copyright と書きました。" in text
            and "それぞれの image の中の /usr/share/doc/<package>/copyright に" in text and "参考として残しました（提供元が確認（2026-12-08））" in text
            and "self-test" not in text and "license-allowances.json" not in text, text[:4000])
     for title, rows, message in (
@@ -1071,6 +1287,28 @@ def text_cases():
     report("名前と link だけの文は MIT と読まず、許諾の文がある物は読む（date-fns の 2.19.0 と 2.23.0 の公式の LICENSE.md）",
            not reads(read("date-fns-2.19.0-LICENSE.txt"), "MIT") and reads(read("date-fns-2.23.0-LICENSE.txt"), "MIT")
            and reads(read("IPA_Font_License_Agreement_v1.0.txt"), "IPA"))
+    # 新 P3-4 の (1)・(2): OSI の単数形の URL と、BSD-2-Clause・CC0-1.0 の文の形
+    normalized = generate_sbom.normalized
+    report("OSI の単数形の URL（opensource.org/license/<id>。slf4j の Bundle-License の形）を読み、名前の後に -0 の付く別の license は当てない",
+           normalized("", "https://opensource.org/license/mit") == "MIT" and normalized("", "https://opensource.org/license/bsd-2-clause") == "BSD-2-Clause"
+           and normalized("", "https://opensource.org/license/bsd-3-clause") == "BSD-3-Clause"
+           and normalized("", "https://opensource.org/license/apache-2-0") == "Apache-2.0"
+           and normalized("", "https://opensource.org/license/mit-0") != "MIT" and normalized("", "https://opensource.org/licenses/MIT-0") != "MIT",
+           [normalized("", url) for url in ("https://opensource.org/license/mit", "https://opensource.org/license/mit-0")])
+    bsd2 = ("Copyright (c) 2026 Sample Authors\n\nRedistribution and use in source and binary forms, with or without modification, are permitted "
+            "provided that the following conditions are met:\n1. Redistributions of source code must retain the above copyright notice.\n"
+            "2. Redistributions in binary form must reproduce the above copyright notice.\n\nTHIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS "
+            "AND CONTRIBUTORS \"AS IS\" (self-test material)\n")
+    bsd3 = bsd2.replace("\n\nTHIS SOFTWARE", "\n3. Neither the name of the copyright holder nor the names of its contributors may be used.\n\n"
+                                              "THIS SOFTWARE")
+    # CC0-1.0 は全文の決まった物で、見出しと「Statement of Purpose」の印が要る
+    cc0 = "Creative Commons Legal Code\n\nCC0 1.0 Universal\n\nStatement of Purpose\n\n(self-test material)\n"
+    from_text = generate_sbom.from_text
+    report("BSD-2-Clause（neither the name の条項が無い形）と CC0-1.0 の文を読み、BSD-3-Clause の文を BSD-2-Clause と読まない",
+           from_text(bsd2) == ["BSD-2-Clause"] and reads(bsd2, "BSD-2-Clause") and not reads(bsd2, "BSD-3-Clause")
+           and from_text(bsd3) == ["BSD-3-Clause"] and reads(bsd3, "BSD-3-Clause") and not reads(bsd3, "BSD-2-Clause")
+           and from_text(cc0) == ["CC0-1.0"] and reads(cc0, "CC0-1.0") and not reads(cc0, "MIT"),
+           (from_text(bsd2), from_text(bsd3), from_text(cc0)))
 
 
 def station_cases():
@@ -1332,14 +1570,18 @@ def verify_stage_cases(world, stage):
     """署名の前に、一式を信頼できる checkout の道具と元の file で作り直して比べる（P2-5）。"""
     counter = [0]
 
-    def run(stage_path, version=VERSION, timestamp=STAMP, work=None, extra=()):
+    def run(stage_path, version=VERSION, timestamp=STAMP, work=None, extra=(), offer=OFFER):
         counter[0] += 1
         work = work or os.path.join(world.base, "verify-work", str(counter[0]))
         return ["verify-stage", "--stage", stage_path, "--version", version, "--commit", COMMIT, "--timestamp", timestamp, "--work", work,
                 "--root", world.root, "--groups", world.groups, "--maven-licenses", world.maven_licenses,
-                "--allowances", world.allowances] + list(extra)
+                "--allowances", world.allowances] + offer_options(offer) + list(extra)
 
     expect("署名の前の照合: 作り直した一式と byte で一致する", assemble_delivery.main, run(stage), 0, "byte で一致した")
+    # 申し出の値（利用者の決定 D8）は、build の時と同じ値を渡す。違えば一覧が違い、渡さなければ正式の版の SBOM を作り直せない
+    expect("署名の前の照合: 申し出の会社名が一式を作った時と違う", assemble_delivery.main, run(stage, offer=("株式会社別の提供元", OFFER[1])), 1,
+           "信頼できる checkout で作り直した物と違う: THIRD-PARTY-NOTICES.txt")
+    expect("署名の前の照合: 正式の版で申し出の値を渡さない", assemble_delivery.main, run(stage, offer=None), 1, "提供元の会社名と宛先が要る")
 
     def tampered(title, text, change, resum=True, **options):
         counter[0] += 1
@@ -1612,11 +1854,11 @@ def trial_cases(world):
     expect("試しの署名の前の照合", assemble_delivery.main, ["verify-stage", "--stage", stage, "--version", VERSION, "--commit", COMMIT, "--timestamp", STAMP,
                                                     "--work", os.path.join(world.base, "trial-verify"), "--trial", "--without-cloudformation",
                                                     "--root", root, "--groups", world.groups, "--maven-licenses", world.maven_licenses,
-                                                    "--allowances", world.default_allowances], 0, "byte で一致した")
+                                                    "--allowances", world.default_allowances] + offer_options(OFFER), 0, "byte で一致した")
     expect("試しを署名の前の照合で正式として扱わない", assemble_delivery.main, ["verify-stage", "--stage", stage, "--version", VERSION, "--commit", COMMIT,
                                                                 "--timestamp", STAMP, "--work", os.path.join(world.base, "trial-verify-formal"),
                                                                 "--without-cloudformation", "--root", root, "--groups", world.groups, "--maven-licenses", world.maven_licenses,
-                                                                "--allowances", world.default_allowances], 1, "信頼できる値と違う")
+                                                                "--allowances", world.default_allowances] + offer_options(OFFER), 1, "信頼できる値と違う")
     readme = open(os.path.join(stage, "README.md"), encoding="utf-8").read()
     report("試しの表紙", "**これは試しの一式です。署名がありません。**" in readme and "試し（署名なし）" in readme and "`cloudformation/`" not in readme.split("## 2.")[0], readme[:800])
     expect("試しを固める", assemble_delivery.main, ["pack", "--stage", stage, "--out", out], 0, "-TRIAL-UNSIGNED.zip")

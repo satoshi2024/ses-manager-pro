@@ -48,6 +48,9 @@ MAVEN_LICENSES = {
     "nested": [{"coordinate": "org.example.sample:sample-shaded:1.2.3", "in": "org.example.sample:sample-library:1.2.3", "evidence": "pom",
                 "declaredIn": "org.example.sample:sample-parent:1.2.3",
                 "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]}],
+    # Bundle-License に版の分からない LGPL の URL を並べる bundle-library は、license が NOASSERTION でも source の入手先が要る（D7）
+    "sources": [{"coordinate": "org.example.bundle:bundle-library:2.0",
+                 "urls": ["https://repo1.maven.org/maven2/org/example/bundle/bundle-library/2.0/bundle-library-2.0-sources.jar"]}],
 }
 MIT = """The MIT License
 
@@ -173,6 +176,8 @@ ALPINE = [
     ("lib/apk/db/installed", b"C:Q1x=\nP:musl\nV:1.2.5-r9\nA:x86_64\nL:MIT\no:musl\nc:" + b"1" * 40 + b"\n\n"
                              b"C:Q1y=\nP:busybox\nV:1.37.0-r13\nA:x86_64\nL:GPL-2.0-only\no:busybox\nc:" + b"2" * 40 + b"\n\n"),
 ]
+# ClamAV の image の base（版は tag から読む。自己試験は、版の無い物に替えて入手先の無い場合を確かめる）
+CLAMAV_BASE = "docker.io/clamav/clamav:1.4.7@sha256:" + "0" * 64
 
 
 def make_layout(arguments):
@@ -193,7 +198,7 @@ def make_layout(arguments):
         layers.append(layer([("padding.bin", bytes(body[:arguments.padding]))]))
     labels = {"org.opencontainers.image.version": arguments.version, "org.opencontainers.image.revision": arguments.commit}
     if arguments.name == "clamav":
-        labels["org.opencontainers.image.base.name"] = "docker.io/clamav/clamav:1.4.7@sha256:" + "0" * 64
+        labels["org.opencontainers.image.base.name"] = CLAMAV_BASE
     if arguments.placeholder:
         labels["ses.placeholder"] = "true"
     blobs = os.path.join(arguments.out, "blobs", "sha256")

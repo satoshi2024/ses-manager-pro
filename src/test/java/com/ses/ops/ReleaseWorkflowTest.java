@@ -29,7 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 企業へ渡す納品物を作る workflow（{@code .github/workflows/release.yml}）の形を守る（静的な検査。GitHub・docker には繋がない）。
  * 起動の仕方・権限（書込みなし）・第三者の action の SHA の固定・secret の渡し方（信頼できる context の条件と Environment release）・
- * 署名の前の作り直しの照合・手順の順・外へ公開しないこと・納品する image そのものの検査を確かめる。あわせて、
+ * 署名の前の作り直しの照合・一覧の source code の提供の申し出の値（repository の variables）の渡し方・手順の順・外へ公開しないこと・
+ * 納品する image そのものの検査を確かめる。あわせて、
  * release の job が success を求める CI の check の一覧（{@code scripts/release/required-checks.txt}）が {@code ci.yml} の job と過不足なく
  * 一致すること、公開鍵の置き場所に秘密鍵や余計な file が無いこと、DB の表の版を 1 か所から読めること、repo に gitlink が無いことを確かめる。
  * 道具そのものの動きは {@link DeliveryToolScriptTest} が確かめる。
@@ -230,6 +231,35 @@ class ReleaseWorkflowTest {
         }
     }
 
+    /**
+     * 一覧の 4 節の source code の提供の申し出に書く提供元の会社名と宛先（利用者の決定 D8）は、repo に書かず、repository の Actions
+     * variables から env で渡す。一覧を作る step と、作り直して比べる 2 つの step に同じ形で渡し、run に workflow の式を書かない。
+     */
+    @Test
+    void 申し出の会社名と宛先はrepositoryのvariablesからenvで一覧を作る所と作り直す所に渡す() throws IOException {
+        Map<String, Object> jobs = map(load(RELEASE).get("jobs"));
+        String arguments = "--source-offer-provider=\"$SOURCE_OFFER_PROVIDER\" --source-offer-address=\"$SOURCE_OFFER_ADDRESS\"";
+        List<String> found = new ArrayList<>();
+        for (Map.Entry<String, Object> job : jobs.entrySet()) {
+            for (Map<String, Object> step : steps(job.getValue())) {
+                String run = String.valueOf(step.getOrDefault("run", ""));
+                if (!run.contains("generate_sbom.py") && !run.contains("assemble_delivery.py verify-stage")) {
+                    continue;
+                }
+                found.add(job.getKey() + ": " + step.get("name"));
+                assertThat(run).as("%s: 値は env から = で繋いで渡し、run に式を書かない", step.get("name")).contains(arguments).doesNotContain("${{");
+                assertThat(map(step.get("env"))).as("%s: repository の variables から渡す", step.get("name"))
+                        .containsEntry("SOURCE_OFFER_PROVIDER", "${{ vars.SOURCE_OFFER_PROVIDER }}")
+                        .containsEntry("SOURCE_OFFER_ADDRESS", "${{ vars.SOURCE_OFFER_ADDRESS }}");
+            }
+        }
+        assertThat(found).as("一覧を作る build と、作り直して比べる署名・試しの job").containsExactlyInAnyOrder(
+                "build: Generate SBOM", "sign: Rebuild and inspect the stage before signing", "trial: Rebuild, pack and inspect the trial");
+        assertThat(map(jobs.get("build"))).as("build の job に Environment を足さない").doesNotContainKey("environment");
+        String text = Files.readString(RELEASE, StandardCharsets.UTF_8);
+        assertThat(Pattern.compile("vars\\.").matcher(text).results().count()).as("variables は、申し出の 2 つを 3 つの step で読むだけ").isEqualTo(6);
+    }
+
     @Test
     void 手順はCIの確認から署名と保存までの順で外へ公開しない() throws IOException {
         Map<String, Object> jobs = map(load(RELEASE).get("jobs"));
@@ -347,7 +377,11 @@ class ReleaseWorkflowTest {
                 .contains("New tag ruleset").contains("Restrict creations").contains("Bypass list")
                 .contains("10 個の check").contains("re-run").contains("検査の無い commit を手動の試しで動かさない")
                 .doesNotContain("New repository secret");
-        long checks = Files.readAllLines(REQUIRED_CHECKS, StandardCharsets.UTF_8).stream().filter(line -> !line.isBlank() && !line.startsWith("#")).count();
+        assertThat(readme).as("申し出の会社名と宛先は、repository の variables に入れる（利用者の決定 D8）")
+                .contains("### 2.4 source code の提供の申し出の会社名と宛先を設定する（repository の variables）")
+                .contains("Settings → Secrets and variables → Actions → Variables").contains("`SOURCE_OFFER_PROVIDER`")
+                .contains("`SOURCE_OFFER_ADDRESS`").contains("Environment の variables にはしません").contains("### 2.5 tag を打つ");
+        long checks =Files.readAllLines(REQUIRED_CHECKS, StandardCharsets.UTF_8).stream().filter(line -> !line.isBlank() && !line.startsWith("#")).count();
         assertThat(checks).as("手順書の「10 個の check」と required-checks.txt の数").isEqualTo(10);
     }
 
