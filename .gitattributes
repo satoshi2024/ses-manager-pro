@@ -29,3 +29,5 @@ scripts/data/*.py text eol=lf
 src/main/resources/licenses/* text eol=lf
 # RDS の証明書の束は byte を変えない（SHA-256 を試験と image の build が確かめる）
 infra/rds-ca/global-bundle.pem -text
+# この file 自身も LF に固定する（Windows の checkout で CRLF になると、行の末尾を LF で読む試験が落ちる）
+.gitattributes text eol=lf
