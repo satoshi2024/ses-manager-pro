@@ -240,6 +240,145 @@ class ContractServiceImplTest {
         verify(contractMapper, times(2)).insert(contract);
     }
 
+    // ===== 一意の制約ごとの扱い（ENT-CONTRACT-NO）: 再試行するのは契約番号の衝突だけ =====
+
+    /** Spring の翻訳と同じく、driver の一意制約違反（{@link java.sql.SQLIntegrityConstraintViolationException}）を原因に持つ例外。 */
+    private static DuplicateKeyException mysqlDuplicate(String key) {
+        return new DuplicateKeyException("### SQL: INSERT INTO t_contract (contract_no, proposal_id, order_line_id, "
+                + "renewed_from_contract_id) VALUES (?, ?, ?, ?)",
+                new java.sql.SQLIntegrityConstraintViolationException(
+                        "Duplicate entry '1' for key '" + key + "'", "23000", 1062));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+    @org.junit.jupiter.params.provider.CsvSource({
+            "t_contract.uk_contract_active_proposal, error.contract.proposalAlreadyContracted",
+            "t_contract.uk_contract_active_renewal_source, error.contract.renewalAlreadyCreated",
+            "t_contract.uk_contract_order_line, error.contract.orderLineAlreadyContracted",
+            "uk_contract_active_proposal, error.contract.proposalAlreadyContracted"
+    })
+    void saveWithBusinessRules_契約番号以外の一意の制約に当たったら再試行せず原因ごとのエラーにする(String key, String messageKey) {
+        Contract contract = contractFixture();
+        contract.setStartDate(LocalDate.of(2026, 7, 1));
+        contract.setProposalId(10L);
+        contract.setRenewedFromContractId(20L);
+        contract.setOrderLineId(30L);
+        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString())).thenReturn("C-202607-0001");
+        when(contractMapper.insert(contract)).thenThrow(mysqlDuplicate(key));
+        // 注文明細の一意に当たっても、勝者の契約が見えなければ（論理削除した契約など）返す物は無い
+        when(contractMapper.selectByOrderLineForUpdateForTenant(30L, "tenant-a")).thenReturn(null);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.saveWithBusinessRules(contract));
+
+        assertEquals(messageKey, ex.getMessage());
+        assertEquals(409, ex.getCode());
+        verify(contractMapper, times(1)).insert(contract);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"t_contract.contract_no", "contract_no", "PRIMARY"})
+    void saveWithBusinessRules_契約番号の衝突と取り出せない制約は新しい番号で再試行する(String key) {
+        Contract contract = contractFixture();
+        contract.setStartDate(LocalDate.of(2026, 7, 1));
+        contract.setProposalId(10L);
+        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString()))
+                .thenReturn("C-202607-0001")
+                .thenReturn("C-202607-0002");
+        when(contractMapper.insert(contract))
+                .thenThrow(mysqlDuplicate(key))
+                .thenReturn(1);
+
+        contractService.saveWithBusinessRules(contract);
+
+        assertEquals("C-202607-0003", contract.getContractNo());
+        verify(contractMapper, times(2)).insert(contract);
+    }
+
+    @Test
+    void saveWithBusinessRules_注文明細の一意に当たり勝者が見えれば以前の通り投げ直して呼出元が勝者を返す() {
+        Contract contract = contractFixture();
+        contract.setStartDate(LocalDate.of(2026, 7, 1));
+        contract.setOrderLineId(30L);
+        Contract winner = new Contract();
+        winner.setId(900L);
+        DuplicateKeyException duplicate = mysqlDuplicate("t_contract.uk_contract_order_line");
+        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString())).thenReturn(null);
+        when(contractMapper.insert(contract)).thenThrow(duplicate);
+        when(contractMapper.selectByOrderLineForUpdateForTenant(30L, "tenant-a")).thenReturn(winner);
+
+        DuplicateKeyException thrown = assertThrows(DuplicateKeyException.class,
+                () -> contractService.saveWithBusinessRules(contract));
+
+        assertSame(duplicate, thrown);
+        verify(contractMapper, times(1)).insert(contract);
+    }
+
+    @Test
+    void saveWithBusinessRules_手で入れた番号が既にあれば番号の重複のエラーにする() {
+        Contract contract = contractFixture();
+        contract.setContractNo("MANUAL-001");
+        when(contractMapper.insert(contract)).thenThrow(mysqlDuplicate("t_contract.contract_no"));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.saveWithBusinessRules(contract));
+
+        assertEquals("error.contract.numberDuplicate", ex.getMessage());
+        assertEquals(409, ex.getCode());
+        verify(contractMapper, times(1)).insert(contract);
+    }
+
+    @Test
+    void saveWithBusinessRules_手で入れた番号の保存で提案の一意に当たれば提案のエラーにし取り出せなければそのまま投げる() {
+        Contract withProposal = contractFixture();
+        withProposal.setContractNo("MANUAL-002");
+        withProposal.setProposalId(10L);
+        when(contractMapper.insert(withProposal)).thenThrow(mysqlDuplicate("t_contract.uk_contract_active_proposal"));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.saveWithBusinessRules(withProposal));
+        assertEquals("error.contract.proposalAlreadyContracted", ex.getMessage());
+
+        Contract unknown = contractFixture();
+        unknown.setContractNo("MANUAL-003");
+        DuplicateKeyException duplicate = new DuplicateKeyException("Duplicate");
+        when(contractMapper.insert(unknown)).thenThrow(duplicate);
+        assertSame(duplicate, assertThrows(DuplicateKeyException.class,
+                () -> contractService.saveWithBusinessRules(unknown)));
+    }
+
+    @Test
+    void createDraft_見えない契約が提案_見積_注文明細を使っていれば作らずに原因ごとのエラーにする() {
+        when(contractMapper.selectByProposalForTenant(11L, "tenant-a")).thenReturn(null);
+        when(contractMapper.countActiveByProposalIncludingHidden(11L)).thenReturn(1);
+        Proposal proposal = new Proposal();
+        proposal.setId(11L);
+        proposal.setProjectId(12L);
+        BusinessException byProposal = assertThrows(BusinessException.class,
+                () -> contractService.createDraftFromProposal(proposal));
+        assertEquals("error.contract.proposalAlreadyContracted", byProposal.getMessage());
+        assertEquals(409, byProposal.getCode());
+
+        when(contractMapper.selectByQuotationForTenant(21L, "tenant-a")).thenReturn(null);
+        when(contractMapper.countActiveByQuotationIncludingHidden(21L)).thenReturn(1);
+        BusinessException byQuotation = assertThrows(BusinessException.class,
+                () -> contractService.createDraftFromQuotation(quotation(21L, 2L, 9L, 4L, new BigDecimal("650000"))));
+        assertEquals("error.contract.quotationAlreadyContracted", byQuotation.getMessage());
+
+        com.ses.entity.SalesOrderLine line = new com.ses.entity.SalesOrderLine();
+        line.setId(31L);
+        line.setEngineerId(2L);
+        line.setProjectId(9L);
+        com.ses.entity.SalesOrder order = new com.ses.entity.SalesOrder();
+        order.setCustomerId(4L);
+        when(contractMapper.selectByOrderLineForTenant(31L, "tenant-a")).thenReturn(null);
+        when(contractMapper.countByOrderLineIncludingHidden(31L)).thenReturn(1);
+        BusinessException byOrderLine = assertThrows(BusinessException.class,
+                () -> contractService.createDraftFromSalesOrderLine(line, order));
+        assertEquals("error.contract.orderLineAlreadyContracted", byOrderLine.getMessage());
+
+        verify(contractMapper, never()).insert(any(Contract.class));
+    }
+
     @Test
     void saveWithBusinessRules_rejectsProjectCustomerMismatch() {
         Contract contract = contractFixture();

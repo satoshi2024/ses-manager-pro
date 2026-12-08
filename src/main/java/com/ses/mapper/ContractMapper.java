@@ -298,6 +298,30 @@ public interface ContractMapper extends BaseMapper<Contract> {
     Contract selectByOrderLineForTenant(@org.apache.ibatis.annotations.Param("sourceId") Long sourceId,
                                         @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
+    /**
+     * 提案から作った契約の数を、{@code uk_contract_active_proposal}（V18。論理削除していない行の {@code proposal_id}、DB 全体）と同じ範囲で
+     * 数える（ENT-CONTRACT-NO）。{@link #selectByProposalForTenant} は tenant と関連（顧客・案件・要員・担当営業・案件の作成者）の所有で
+     * 絞るので、その契約が見えないと冪等の返却ができず、2つ目を作ろうとして UNIQUE に当たっていた（UNIQUE の無い H2 では2つ目ができた）。
+     * 見えない契約は返せない（別の tenant のこともある）ので、件数だけを返す。tenant で絞らず、論理削除（{@code @TableLogic}）も手書きの
+     * {@code @Select} には掛からないので、条件はこの文の通り。
+     */
+    @Select("SELECT COUNT(*) FROM t_contract c WHERE c.proposal_id = #{proposalId} AND c.deleted_flag = 0")
+    int countActiveByProposalIncludingHidden(@org.apache.ibatis.annotations.Param("proposalId") Long proposalId);
+
+    /**
+     * 見積から作った契約の数（論理削除していない行、DB 全体）。{@code quotation_id} に一意の制約は無い（注文の明細ごとの契約も同じ見積を
+     * 持つ）が、見積からの冪等の範囲を提案と同じにし、{@link #selectByQuotationForTenant} で見えない契約があるのに2つ目を作らない。
+     */
+    @Select("SELECT COUNT(*) FROM t_contract c WHERE c.quotation_id = #{quotationId} AND c.deleted_flag = 0")
+    int countActiveByQuotationIncludingHidden(@org.apache.ibatis.annotations.Param("quotationId") Long quotationId);
+
+    /**
+     * 注文明細から作った契約の数を、{@code uk_contract_order_line}（V1・V80・V81。論理削除した行も含む DB 全体）と同じ範囲で数える。
+     * {@link #selectByOrderLineForTenant} で見えない契約（論理削除した契約を含む）があると、INSERT は必ずこの UNIQUE に当たる。
+     */
+    @Select("SELECT COUNT(*) FROM t_contract c WHERE c.order_line_id = #{orderLineId}")
+    int countByOrderLineIncludingHidden(@org.apache.ibatis.annotations.Param("orderLineId") Long orderLineId);
+
     /** 一意制約競合後、REPEATABLE READのsnapshotを避けて勝者行の現在値を取得する。 */
     @Select("SELECT c.* FROM t_contract c JOIN m_customer mc ON mc.id = c.customer_id "
             + "AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 WHERE c.order_line_id = #{sourceId} "

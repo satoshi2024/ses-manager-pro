@@ -274,14 +274,21 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                     success = true;
                     break;
                 } catch (DuplicateKeyException e) {
-                    // 注文明細の一意制約競合は採番競合として再試行しない。
-                    // 先行txのcommit後に勝者を可視化し、呼出元で同一契約を返す。
-                    if (contract.getOrderLineId() != null) {
+                    // 再試行するのは、当たった一意の制約が契約番号の時（と、制約を取り出せない時＝以前の振る舞い）だけ。
+                    // 提案・自動更新の元の契約・注文明細の一意は、番号を変えても同じ制約に当たるので再試行せず、原因ごとのエラーにする。
+                    ContractUniqueKey violated = ContractUniqueKey.violatedBy(e);
+                    if (violated == ContractUniqueKey.ORDER_LINE
+                            || (violated == ContractUniqueKey.UNKNOWN && contract.getOrderLineId() != null)) {
+                        // 注文明細の一意制約競合は採番競合として再試行しない。
+                        // 先行txのcommit後に勝者を可視化し、呼出元で同一契約を返す。
                         Contract winner = this.baseMapper.selectByOrderLineForUpdateForTenant(
                                 contract.getOrderLineId(), tenantId);
                         if (winner != null) {
                             throw e;
                         }
+                    }
+                    if (violated != ContractUniqueKey.CONTRACT_NO && violated != ContractUniqueKey.UNKNOWN) {
+                        throw sourceAlreadyContracted(violated);
                     }
                     // 契約番号だけの競合なら、新しい番号で再試行する。
                     contract.setId(null);
@@ -291,7 +298,19 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 throw BusinessException.of("error.contract.numberGenerateFailed");
             }
         } else {
-            this.baseMapper.insert(contract);
+            try {
+                this.baseMapper.insert(contract);
+            } catch (DuplicateKeyException e) {
+                // 手で入れた番号は再試行しない。当たった一意の制約が分かれば原因ごとのエラーにし、分からなければ以前の通り投げる。
+                ContractUniqueKey violated = ContractUniqueKey.violatedBy(e);
+                if (violated == ContractUniqueKey.CONTRACT_NO) {
+                    throw BusinessException.of(409, "error.contract.numberDuplicate");
+                }
+                if (violated != ContractUniqueKey.UNKNOWN) {
+                    throw sourceAlreadyContracted(violated);
+                }
+                throw e;
+            }
         }
 
         if ("稼動中".equals(contract.getStatus())) {
@@ -613,6 +632,11 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             validateLegalEntityRelations(existing, null);
             return existing;
         }
+        // 上の検索で見えない契約（tenant が違う・NULL、関連の顧客・案件・要員・担当営業が削除された）も、
+        // uk_contract_active_proposal（論理削除していない行。DB 全体）と同じ範囲で数え、2つ目を作らない。
+        if (this.baseMapper.countActiveByProposalIncludingHidden(proposal.getId()) > 0) {
+            throw BusinessException.of(409, "error.contract.proposalAlreadyContracted");
+        }
 
         Project project = projectMapper.selectByIdForTenant(proposal.getProjectId(), tenantId);
         if (project == null) {
@@ -645,6 +669,11 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (existing != null) {
             validateLegalEntityRelations(existing, existing);
             return existing;
+        }
+        // 見積の契約に一意の制約は無いが、冪等の範囲は提案と同じく論理削除していない全ての契約（tenant・関連の削除を問わない）にし、
+        // 上の検索で見えない契約があるのに2つ目を作らない。
+        if (this.baseMapper.countActiveByQuotationIncludingHidden(quotation.getId()) > 0) {
+            throw BusinessException.of(409, "error.contract.quotationAlreadyContracted");
         }
         // 見積受注からのドラフト生成は要員必須（要員なしでは契約を作れない）。
         if (quotation.getEngineerId() == null) {
@@ -684,6 +713,11 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         if (existing != null) {
             validateLegalEntityRelations(existing, existing);
             return existing;
+        }
+        // 上の検索で見えない契約（論理削除した契約を含む）も、uk_contract_order_line（DB 全体の全ての行）と同じ範囲で数える。
+        // 以前は INSERT が UNIQUE に当たり、番号の衝突として3回再試行した後「採番に失敗」になっていた。
+        if (this.baseMapper.countByOrderLineIncludingHidden(line.getId()) > 0) {
+            throw BusinessException.of(409, "error.contract.orderLineAlreadyContracted");
         }
         if (line.getEngineerId() == null) {
             throw BusinessException.of("error.order.engineerRequired");
@@ -759,6 +793,19 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             throw e;
         }
         return contract;
+    }
+
+    /**
+     * 契約番号以外の一意の制約（同じ提案・同じ自動更新の元の契約・同じ注文明細の契約が既にある）に当たった時のエラー。番号を変えても
+     * 同じ制約に当たるので、採番の失敗（再試行してください）とは分ける。
+     */
+    private static BusinessException sourceAlreadyContracted(ContractUniqueKey violated) {
+        return switch (violated) {
+            case ACTIVE_PROPOSAL -> BusinessException.of(409, "error.contract.proposalAlreadyContracted");
+            case ACTIVE_RENEWAL_SOURCE -> BusinessException.of(409, "error.contract.renewalAlreadyCreated");
+            case ORDER_LINE -> BusinessException.of(409, "error.contract.orderLineAlreadyContracted");
+            default -> throw new IllegalArgumentException(violated.name());
+        };
     }
 
     /** write時の会計日付は、現在tenantの会計timezoneでclock snapshotを解釈する。 */

@@ -40,6 +40,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  * 草案の担当営業などが論理削除されると草案を数えず、2つ目の草案を作ろうとして {@code uk_contract_active_renewal_source}
  * に当たり、毎日の自動更新が止まり続けた。
  * <p>
+ * 4. 提案・見積・注文明細から契約を作る時の冪等の検索は、見える契約を返し（以前の通り）、見えない契約（上の範囲から外れた契約）が
+ * その提案・見積・注文明細を使っていれば、作らずに原因の分かるエラー（409）にする。数える範囲は UNIQUE と同じ（提案は
+ * {@code uk_contract_active_proposal}＝論理削除していない行、注文明細は {@code uk_contract_order_line}＝論理削除した行も含む全ての行。
+ * 見積は UNIQUE が無いので提案と同じ）。以前は見えない契約を見落として2つ目を作ろうとし、MySQL では UNIQUE に当たって番号の衝突と
+ * 誤って3回再試行した後「採番に失敗」になり、UNIQUE の無い H2（提案）と見積では2つ目ができていた。
+ * <p>
  * 共有の H2 では、他の試験の {@code engineer-schema-h2.sql} が t_contract を UNIQUE の無い形で作り直していることがあり、
  * {@code uk_contract_active_renewal_source}（V18）はそもそも H2 に無い。このため UNIQUE 違反（再試行の尽き）に頼らず、
  * 振られた番号と草案の件数そのものを確かめる。
@@ -185,6 +191,109 @@ class ContractNumberingScopeTest {
         assertFalse(target.processSingleRenewal(original), "草案があるので作らない: " + exclusion);
         assertEquals(1, jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM t_contract WHERE renewed_from_contract_id = ?", Integer.class, originalId));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Exclusion.class)
+    void 提案から作った契約が通常の範囲から外れていても同じ提案から2つ目の契約を作らない(Exclusion exclusion) {
+        long proposalId = insertProposal(liveEngineerId, liveProjectId);
+        HiddenContract hidden = insertHiddenContract(PREFIX + "0002");
+        jdbcTemplate.update("UPDATE t_contract SET proposal_id = ? WHERE id = ?", proposalId, hidden.contractId());
+        exclusion.apply.accept(jdbcTemplate, hidden);
+        com.ses.entity.Proposal proposal = new com.ses.entity.Proposal();
+        proposal.setId(proposalId);
+        proposal.setEngineerId(liveEngineerId);
+        proposal.setProjectId(liveProjectId);
+        proposal.setProposedUnitPrice(new BigDecimal("600000"));
+
+        if (exclusion == Exclusion.契約自身を論理削除) {
+            // uk_contract_active_proposal は論理削除していない行だけなので、人が消した契約の提案からは作り直せる（以前の通り）
+            Contract created = contractService.createDraftFromProposal(proposal);
+            assertNotNull(created.getId());
+            assertEquals(1, liveContractsUsing("proposal_id", proposalId));
+            return;
+        }
+        com.ses.common.exception.BusinessException refused = org.junit.jupiter.api.Assertions.assertThrows(
+                com.ses.common.exception.BusinessException.class, () -> contractService.createDraftFromProposal(proposal));
+        assertEquals("error.contract.proposalAlreadyContracted", refused.getMessage(), exclusion.name());
+        assertEquals(409, refused.getCode());
+        assertEquals(1, contractsUsing("proposal_id", proposalId), "2つ目を作らない: " + exclusion);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Exclusion.class)
+    void 見積から作った契約が通常の範囲から外れていても同じ見積から2つ目の契約を作らない(Exclusion exclusion) {
+        // t_contract.quotation_id に外部キーは無いので、見積の行は作らず、他の試験と重ならない ID を使う
+        long quotationId = 2_093_010_001L;
+        HiddenContract hidden = insertHiddenContract(PREFIX + "0002");
+        jdbcTemplate.update("UPDATE t_contract SET quotation_id = ? WHERE id = ?", quotationId, hidden.contractId());
+        exclusion.apply.accept(jdbcTemplate, hidden);
+        com.ses.entity.Quotation quotation = new com.ses.entity.Quotation();
+        quotation.setId(quotationId);
+        quotation.setQuotationNo("Q-209301-0001");
+        quotation.setEngineerId(liveEngineerId);
+        quotation.setProjectId(liveProjectId);
+        quotation.setCustomerId(liveCustomerId);
+        quotation.setUnitPrice(new BigDecimal("600000"));
+
+        if (exclusion == Exclusion.契約自身を論理削除) {
+            Contract created = contractService.createDraftFromQuotation(quotation);
+            assertNotNull(created.getId());
+            assertEquals(1, liveContractsUsing("quotation_id", quotationId));
+            return;
+        }
+        com.ses.common.exception.BusinessException refused = org.junit.jupiter.api.Assertions.assertThrows(
+                com.ses.common.exception.BusinessException.class, () -> contractService.createDraftFromQuotation(quotation));
+        assertEquals("error.contract.quotationAlreadyContracted", refused.getMessage(), exclusion.name());
+        assertEquals(1, contractsUsing("quotation_id", quotationId), "2つ目を作らない: " + exclusion);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Exclusion.class)
+    void 注文明細から作った契約が論理削除を含め通常の範囲から外れていれば採番の失敗でなく注文明細のエラーにする(Exclusion exclusion) {
+        String orderNo = "O-209301-" + System.nanoTime();
+        jdbcTemplate.update("INSERT INTO t_sales_order (tenant_id, order_no, customer_id, order_date, status, deleted_flag) "
+                + "VALUES (?, ?, ?, ?, '受領確認', 0)", TENANT, orderNo, liveCustomerId, START);
+        long orderId = jdbcTemplate.queryForObject("SELECT id FROM t_sales_order WHERE order_no = ?", Long.class, orderNo);
+        jdbcTemplate.update("INSERT INTO t_sales_order_line (order_id, line_no, project_id, engineer_id, quantity, unit_price, "
+                + "deleted_flag) VALUES (?, 1, ?, ?, 1, 600000, 0)", orderId, liveProjectId, liveEngineerId);
+        long lineId = jdbcTemplate.queryForObject("SELECT id FROM t_sales_order_line WHERE order_id = ?", Long.class, orderId);
+        HiddenContract hidden = insertHiddenContract(PREFIX + "0002");
+        jdbcTemplate.update("UPDATE t_contract SET order_line_id = ? WHERE id = ?", lineId, hidden.contractId());
+        exclusion.apply.accept(jdbcTemplate, hidden);
+        com.ses.entity.SalesOrderLine line = new com.ses.entity.SalesOrderLine();
+        line.setId(lineId);
+        line.setLineNo(1);
+        line.setEngineerId(liveEngineerId);
+        line.setProjectId(liveProjectId);
+        line.setUnitPrice(new BigDecimal("600000"));
+        com.ses.entity.SalesOrder order = new com.ses.entity.SalesOrder();
+        order.setId(orderId);
+        order.setOrderNo(orderNo);
+        order.setCustomerId(liveCustomerId);
+
+        // uk_contract_order_line は論理削除した行も含むので、契約自身を論理削除しても同じ注文明細の契約は作れない
+        com.ses.common.exception.BusinessException refused = org.junit.jupiter.api.Assertions.assertThrows(
+                com.ses.common.exception.BusinessException.class, () -> contractService.createDraftFromSalesOrderLine(line, order));
+        assertEquals("error.contract.orderLineAlreadyContracted", refused.getMessage(), exclusion.name());
+        assertEquals(409, refused.getCode());
+        assertEquals(1, contractsUsing("order_line_id", lineId));
+    }
+
+    private int contractsUsing(String column, long sourceId) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_contract WHERE " + column + " = ?", Integer.class, sourceId);
+    }
+
+    private int liveContractsUsing(String column, long sourceId) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_contract WHERE " + column + " = ? AND deleted_flag = 0",
+                Integer.class, sourceId);
+    }
+
+    private long insertProposal(long engineerId, long projectId) {
+        jdbcTemplate.update("INSERT INTO t_proposal (engineer_id, project_id, status, deleted_flag) VALUES (?, ?, '成約', 0)",
+                engineerId, projectId);
+        return jdbcTemplate.queryForObject("SELECT MAX(id) FROM t_proposal WHERE engineer_id = ? AND project_id = ?",
+                Long.class, engineerId, projectId);
     }
 
     private HiddenContract insertHiddenContract(String contractNo) {
