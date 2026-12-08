@@ -1,0 +1,39 @@
+{
+  "_comment": "JAR の中から license が分からない Maven の library の、Maven の repository の pom（親の pom を含む）に書かれた license の表（generate_sbom.py が読む）。JAR の中の pom.xml に license が無いか、pom.xml が無い library だけを書き、MANIFEST・LICENSE の file より先に使う。coordinate は「groupId:artifactId:版」、declaredIn は license を書いている pom（coordinate の pom か、その親を辿った最初の物）、licenses は その pom の licenses の name と url を一字一句写した物（Maven の継承と同じく、子の pom に licenses があれば親を見ない）。fast の試験の ReleaseBundledComponentsTest が、試験の classpath の JAR の隣の pom（と親の pom）と一字一句照らす。使われない行・JAR の pom.xml に license がある library の行は、SBOM の生成が失敗する。依存の版を上げた時は、Maven の repository の pom から行を直す（libraries と、nested の evidence が pom の行は、Maven の継承という機械的な事実だけを写す。判断が要る物は license-allowances.json）。nested は、JAR の中に含まれる license の無い pom.xml（shade した物）の license。groupId と版が JAR と同じでも自動では継がず、ここに書いた物だけを使う（無ければ NOASSERTION）。in は含める JAR の coordinate、evidence は根拠: pom は含まれる pom.xml の親を Maven の repository で辿り license を書いた最初の pom（declaredIn）、Bundle-License は含める JAR（declaredIn は in と同じ）の MANIFEST の Bundle-License（name は各項の名前、url は link）。Bundle-License の行は機械的な事実ではなく、含める bundle の OSGi の Bundle-License の宣言が、その bundle に含めた部品にも及ぶという読みに頼る（今は angus-mail の imap・pop3・smtp の 3 行。親の providers の pom が Maven の repository に無い）。そのため、含まれる部品のgroupId と版が in と同じ時だけ許し（生成と試験が確かめる）、shade した別の project の部品（jackson-core の中の FastDoubleParser 等）には使わない。ReleaseBundledComponentsTest が、試験の classpath の含める JAR の中の pom.xml・MANIFEST と、親の pom に一字一句照らす。",
+  "libraries": [
+    {"coordinate": "ch.qos.logback:logback-classic:1.6.6", "declaredIn": "ch.qos.logback:logback-parent:1.6.6",
+     "licenses": [{"name": "EPL-2.0", "url": "https://www.eclipse.org/legal/epl-v20.html"}, {"name": "LGPL-2.1-only", "url": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html"}]},
+    {"coordinate": "ch.qos.logback:logback-core:1.6.6", "declaredIn": "ch.qos.logback:logback-parent:1.6.6",
+     "licenses": [{"name": "EPL-2.0", "url": "https://www.eclipse.org/legal/epl-v20.html"}, {"name": "LGPL-2.1-only", "url": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html"}]},
+    {"coordinate": "net.javacrumbs.shedlock:shedlock-core:7.12.0", "declaredIn": "net.javacrumbs.shedlock:shedlock-parent:7.12.0",
+     "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]},
+    {"coordinate": "net.javacrumbs.shedlock:shedlock-provider-jdbc-template:7.12.0", "declaredIn": "net.javacrumbs.shedlock:shedlock-parent:7.12.0",
+     "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]},
+    {"coordinate": "net.javacrumbs.shedlock:shedlock-spring:7.12.0", "declaredIn": "net.javacrumbs.shedlock:shedlock-parent:7.12.0",
+     "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]},
+    {"coordinate": "net.javacrumbs.shedlock:shedlock-sql-support:7.12.0", "declaredIn": "net.javacrumbs.shedlock:shedlock-parent:7.12.0",
+     "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]},
+    {"coordinate": "nz.net.ultraq.groovy:groovy-extensions:4.0.0", "declaredIn": "nz.net.ultraq.groovy:groovy-extensions:4.0.0",
+     "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]},
+    {"coordinate": "nz.net.ultraq.thymeleaf:thymeleaf-expression-processor:4.0.0", "declaredIn": "nz.net.ultraq.thymeleaf:thymeleaf-expression-processor:4.0.0",
+     "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]},
+    {"coordinate": "nz.net.ultraq.thymeleaf:thymeleaf-layout-dialect:4.0.1", "declaredIn": "nz.net.ultraq.thymeleaf:thymeleaf-layout-dialect:4.0.1",
+     "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]},
+    {"coordinate": "org.flywaydb:flyway-mysql:12.11.0", "declaredIn": "org.flywaydb:flyway-parent:12.11.0",
+     "licenses": [{"name": "Apache License, Version 2.0", "url": "https://github.com/flyway/flyway/blob/main/README.txt"}]},
+    {"coordinate": "org.thymeleaf:thymeleaf:3.1.7.RELEASE", "declaredIn": "org.thymeleaf:thymeleaf-parent:3.1.7.RELEASE",
+     "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]}
+  ],
+  "nested": [
+    {"coordinate": "org.eclipse.angus:angus-core:2.0.5", "in": "org.eclipse.angus:angus-mail:2.0.5", "evidence": "pom", "declaredIn": "org.eclipse.angus:all:2.0.5",
+     "licenses": [{"name": "EPL 2.0", "url": "http://www.eclipse.org/legal/epl-2.0"}, {"name": "GPL2 w/ CPE", "url": "https://www.gnu.org/software/classpath/license.html"}, {"name": "EDL 1.0", "url": "http://www.eclipse.org/org/documents/edl-v10.php"}]},
+    {"coordinate": "org.eclipse.angus:imap:2.0.5", "in": "org.eclipse.angus:angus-mail:2.0.5", "evidence": "Bundle-License", "declaredIn": "org.eclipse.angus:angus-mail:2.0.5",
+     "licenses": [{"name": "http://www.eclipse.org/legal/epl-2.0", "url": ""}, {"name": "https://www.gnu.org/software/classpath/license.html", "url": ""}, {"name": "http://www.eclipse.org/org/documents/edl-v10.php", "url": ""}]},
+    {"coordinate": "org.eclipse.angus:logging-mailhandler:2.0.5", "in": "org.eclipse.angus:angus-mail:2.0.5", "evidence": "pom", "declaredIn": "org.eclipse.angus:all:2.0.5",
+     "licenses": [{"name": "EPL 2.0", "url": "http://www.eclipse.org/legal/epl-2.0"}, {"name": "GPL2 w/ CPE", "url": "https://www.gnu.org/software/classpath/license.html"}, {"name": "EDL 1.0", "url": "http://www.eclipse.org/org/documents/edl-v10.php"}]},
+    {"coordinate": "org.eclipse.angus:pop3:2.0.5", "in": "org.eclipse.angus:angus-mail:2.0.5", "evidence": "Bundle-License", "declaredIn": "org.eclipse.angus:angus-mail:2.0.5",
+     "licenses": [{"name": "http://www.eclipse.org/legal/epl-2.0", "url": ""}, {"name": "https://www.gnu.org/software/classpath/license.html", "url": ""}, {"name": "http://www.eclipse.org/org/documents/edl-v10.php", "url": ""}]},
+    {"coordinate": "org.eclipse.angus:smtp:2.0.5", "in": "org.eclipse.angus:angus-mail:2.0.5", "evidence": "Bundle-License", "declaredIn": "org.eclipse.angus:angus-mail:2.0.5",
+     "licenses": [{"name": "http://www.eclipse.org/legal/epl-2.0", "url": ""}, {"name": "https://www.gnu.org/software/classpath/license.html", "url": ""}, {"name": "http://www.eclipse.org/org/documents/edl-v10.php", "url": ""}]}
+  ]
+}

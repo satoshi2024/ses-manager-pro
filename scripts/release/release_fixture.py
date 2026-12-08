@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """試験と「試し」だけで使う、小さな release の JAR と OCI layout を作る（ENT-AWS-P8）。納品物の job（release.yml）は使わない。
 
-    python3 scripts/release/release_fixture.py jar --version <版> --commit <12桁> --out <JAR> --groups <作る groups の file>
+    python3 scripts/release/release_fixture.py jar --version <版> --commit <12桁> --out <JAR> --groups <作る groups の file> \
+        --maven-licenses <作る maven-licenses の file>
     python3 scripts/release/release_fixture.py layout --name app --version <版> --commit <12桁> --out <directory> [--jar <JAR>]
         [--placeholder] [--padding <byte>] [--without-truststore]
 
@@ -24,6 +25,30 @@ POM = """<project><modelVersion>4.0.0</modelVersion><groupId>org.example.sample<
 <licenses><license><name>The Apache Software License, Version 2.0</name><url>https://www.apache.org/licenses/LICENSE-2.0.txt</url></license></licenses></project>"""
 INNER_POM = """<project><parent><groupId>org.example.inner</groupId><artifactId>parent</artifactId><version>7.7</version></parent>
 <artifactId>inner-library</artifactId></project>"""
+# 同じ JAR に含めた、license を書かない pom。groupId も版も JAR と同じでも、maven-licenses の nested の行がある物（sample-shaded）だけが
+# その行の license になり、行の無い物（sample-unlisted）と版の違う物（sample-old）は NOASSERTION のまま
+SHADED_POM = """<project><parent><groupId>org.example.sample</groupId><artifactId>sample-parent</artifactId><version>1.2.3</version></parent>
+<artifactId>sample-shaded</artifactId></project>"""
+UNLISTED_POM = """<project><parent><groupId>org.example.sample</groupId><artifactId>other-parent</artifactId><version>1.2.3</version></parent>
+<artifactId>sample-unlisted</artifactId></project>"""
+OLD_POM = """<project><groupId>org.example.sample</groupId><artifactId>sample-old</artifactId><version>0.9</version></project>"""
+# 同じ JAR に含めた、自分の license を書く pom（その license を使う。nested の行は要らない）
+LICENSED_PART_POM = """<project><groupId>org.example.licensed</groupId><artifactId>licensed-part</artifactId><version>3.0</version>
+<licenses><license><name>MIT License</name><url>https://opensource.org/licenses/MIT</url></license></licenses></project>"""
+# license を書かず親の pom に任せる library（Maven の repository の親の pom の license は、maven-licenses の表から読む）
+PARENTED_POM = """<project><parent><groupId>org.example.parented</groupId><artifactId>parent</artifactId><version>5.0</version></parent>
+<artifactId>parented-library</artifactId></project>"""
+# JAR に含めた別の物の license の file（全文として写すが、library の license の判断にも、全文の有無にも、固定の文の有無にも使わない。
+# MPL-2.0 の固定の文の印を含めても、MPL-2.0 の全文があるとは数えない）
+VENDORED = ("Vendored Thing License\n\nLicensed under the Apache License, Version 2.0 (only the vendored part).\n"
+            "Parts: Mozilla Public License Version 2.0\n1. Definitions\n")
+MAVEN_LICENSES = {
+    "libraries": [{"coordinate": "org.example.parented:parented-library:5.0", "declaredIn": "org.example.parented:parent:5.0",
+                   "licenses": [{"name": "MIT License", "url": "https://opensource.org/licenses/MIT"}]}],
+    "nested": [{"coordinate": "org.example.sample:sample-shaded:1.2.3", "in": "org.example.sample:sample-library:1.2.3", "evidence": "pom",
+                "declaredIn": "org.example.sample:sample-parent:1.2.3",
+                "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]}],
+}
 MIT = """The MIT License
 
 Copyright (c) 2026 Sample Authors
@@ -41,7 +66,7 @@ def archive(entries):
 
 
 def make_jar(arguments):
-    """同梱の file（bundled-components.json の watched）は repo の本物を入れ、library は 4 つの小さい偽物にする。"""
+    """同梱の file（bundled-components.json の watched）は repo の本物を入れ、library は 5 つの小さい偽物にする。"""
     with open(os.path.join(HERE, "bundled-components.json"), encoding="utf-8") as stream:
         table = json.load(stream)
     libraries = [
@@ -49,12 +74,23 @@ def make_jar(arguments):
             ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n"),
             ("META-INF/maven/org.example.sample/sample-library/pom.xml", POM),
             ("META-INF/maven/org.example.inner/inner-library/pom.xml", INNER_POM),
+            ("META-INF/maven/org.example.sample/sample-shaded/pom.xml", SHADED_POM),
+            ("META-INF/maven/org.example.sample/sample-shaded/pom.properties", "version=1.2.3\n"),
+            ("META-INF/maven/org.example.sample/sample-unlisted/pom.xml", UNLISTED_POM),
+            ("META-INF/maven/org.example.sample/sample-unlisted/pom.properties", "version=1.2.3\n"),
+            ("META-INF/maven/org.example.sample/sample-old/pom.xml", OLD_POM),
+            ("META-INF/maven/org.example.licensed/licensed-part/pom.xml", LICENSED_PART_POM),
         ])),
         ("bundle-library-2.0.jar", archive([
             ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nBundle-License: \"BSD-3-Clause\";link=\"https://asm.ow2.io/LICE\r\n NSE.txt\", http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html\r\n\r\n"),
         ])),
         ("text-library-3.1-RC1.jar", archive([("META-INF/LICENSE.txt", MIT), ("META-INF/NOTICE", "Sample notice\n")])),
         ("silent-library-4.jar", archive([("a/B.class", "x")])),
+        ("parented-library-5.0.jar", archive([
+            ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n"),
+            ("META-INF/maven/org.example.parented/parented-library/pom.xml", PARENTED_POM),
+            ("META-INF/vendored-LICENSE", VENDORED),
+        ])),
     ]
     manifest = ("Manifest-Version: 1.0\r\nSES-Release-Artifact: true\r\nSES-Product-Version: %s\r\nSES-Product-Commit: %s\r\n\r\n"
                 % (arguments.version, arguments.commit))
@@ -79,6 +115,8 @@ def make_jar(arguments):
         stream.write(archive(entries))
     with open(arguments.groups, "w", encoding="utf-8", newline="\n") as stream:
         stream.write("# 試験用\nbundle-library org.example.bundle\ntext-library org.example.text\nsilent-library org.example.silent\n")
+    with open(arguments.maven_licenses, "w", encoding="utf-8", newline="\n") as stream:
+        json.dump(MAVEN_LICENSES, stream, ensure_ascii=False, indent=2)
 
 
 def layer(files):
@@ -185,6 +223,7 @@ def main(argv):
     jar.add_argument("--commit", required=True)
     jar.add_argument("--out", required=True)
     jar.add_argument("--groups", required=True)
+    jar.add_argument("--maven-licenses", required=True)
     jar.set_defaults(run=make_jar)
     image = commands.add_parser("layout")
     image.add_argument("--name", choices=("app", "migrator", "clamav"), required=True)

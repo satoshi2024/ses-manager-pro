@@ -3,7 +3,12 @@ package com.ses.ops;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,27 +24,37 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 納品物の SBOM の元になる 2 つの表を、repo の file と試験の classpath に照らす（静的な検査。ENT-AWS-P8c）。
+ * 納品物の SBOM の元になる 3 つの表を、repo の file と試験の classpath に照らす（静的な検査。ENT-AWS-P8c）。
  * <ul>
  *   <li>{@code scripts/release/bundled-components.json}: 製品の JAR に同梱する、Maven の library でない第三者の物。watched の下の
  *   {@code src/main/resources} の file と、表の files が過不足なく一致し、SHA-256 も一致する。</li>
  *   <li>{@code scripts/release/maven-groups.txt}: JAR の中に META-INF/maven が無い library の groupId。試験の classpath の JAR の
  *   path（Maven の置き場所の {@code <groupId>/<artifactId>/<版>/<artifactId>-<版>.jar}）と一致する。</li>
+ *   <li>{@code scripts/release/maven-licenses.json}: JAR の中から license が分からない library の、Maven の repository の pom に書かれた
+ *   license。試験の classpath の JAR の隣の pom から親の pom を辿り、license を書いた最初の pom と、その name と url が一字一句一致する
+ *   （release の build の後の照合は Maven の repository を持たないので、表を repo に置き、ここで pom に照らす）。nested の行（JAR に含まれる
+ *   license の無い pom.xml の license）は、含める JAR の中の pom.xml の親の pom か、含める JAR の MANIFEST の Bundle-License に照らす
+ *   （Bundle-License は、groupId と版が含める JAR と同じ部品だけ）。</li>
  * </ul>
- * どちらも generate_sbom.py が release と CI の試しの一式で確かめるが、file を足した・消した・入れ替えた時に fast の試験で先に赤くする。
+ * どれも generate_sbom.py が release と CI の試しの一式で確かめるが、file を足した・消した・入れ替えた時に fast の試験で先に赤くする。
  */
 class ReleaseBundledComponentsTest {
 
     private static final Path TABLE = Path.of("scripts", "release", "bundled-components.json");
     private static final Path GROUPS = Path.of("scripts", "release", "maven-groups.txt");
+    private static final Path MAVEN_LICENSES = Path.of("scripts", "release", "maven-licenses.json");
+    private static final Pattern COORDINATE = Pattern.compile("([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)");
     private static final Path RESOURCES = Path.of("src", "main", "resources");
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern GROUP_LINE = Pattern.compile("([A-Za-z0-9._-]+) ([A-Za-z0-9._-]+)");
@@ -127,6 +142,218 @@ class ReleaseBundledComponentsTest {
                     .isTrue();
         }
         assertThat(count).as("表が空でない").isPositive();
+    }
+
+    @Test
+    void Mavenのlicenseの表は試験のclasspathのJARの隣のpomと親のpomに一字一句一致する() throws Exception {
+        Set<String> classpath = classpath();
+        JsonNode libraries = new ObjectMapper().readTree(Files.readString(MAVEN_LICENSES, StandardCharsets.UTF_8)).path("libraries");
+        assertThat(libraries.isArray() && !libraries.isEmpty()).as("libraries の配列").isTrue();
+        Set<String> coordinates = new LinkedHashSet<>();
+        for (JsonNode row : libraries) {
+            String coordinate = row.path("coordinate").asText();
+            assertThat(COORDINATE.matcher(coordinate).matches()).as("「groupId:artifactId:版」の形: %s", coordinate).isTrue();
+            assertThat(coordinates.add(coordinate)).as("同じ coordinate を 2 回書かない: %s", coordinate).isTrue();
+            Path jar = jarOnClasspath(classpath, coordinate);
+            Path repository = repositoryOf(jar, coordinate);
+            Path pom = pomPath(repository, coordinate);
+            assertThat(pom).as("%s: Maven の repository に pom が無い", coordinate).isRegularFile();
+            Licensed found;
+            try (InputStream stream = Files.newInputStream(pom)) {
+                found = licensedPom(repository, coordinate, parse(stream).getDocumentElement());
+            }
+            assertThat(row.path("declaredIn").asText()).as("%s の license を書いている pom", coordinate).isEqualTo(found.coordinate());
+            assertThat(rowLicenses(row)).as("%s の licenses（%s の pom の name と url）", coordinate, found.coordinate())
+                    .isEqualTo(found.licenses());
+        }
+    }
+
+    /**
+     * nested の行（JAR に含まれる license の無い pom.xml の license）を、試験の classpath の含める JAR に照らす。根拠が pom の行は、含まれる
+     * pom.xml の親を Maven の repository で辿って license を書いた最初の pom と、Bundle-License の行は、含める JAR の MANIFEST の
+     * Bundle-License（各項の名前と link）と、一字一句一致する。どちらも、含まれる pom.xml が JAR にあり、版が同じで、license を書いていない。
+     * Bundle-License の行は、bundle の宣言が含めた部品に及ぶという読みに頼るので、含まれる部品の groupId と版が含める JAR と同じ物だけ。
+     */
+    @Test
+    void Mavenのlicenseの表のnestedは含めるJARの中のpomとMANIFESTと親のpomに一字一句一致する() throws Exception {
+        Set<String> classpath = classpath();
+        JsonNode nested = new ObjectMapper().readTree(Files.readString(MAVEN_LICENSES, StandardCharsets.UTF_8)).path("nested");
+        assertThat(nested.isArray()).as("nested の配列").isTrue();
+        Set<String> keys = new LinkedHashSet<>();
+        for (JsonNode row : nested) {
+            String coordinate = row.path("coordinate").asText();
+            String container = row.path("in").asText();
+            String evidence = row.path("evidence").asText();
+            String declaredIn = row.path("declaredIn").asText();
+            var parts = COORDINATE.matcher(coordinate);
+            assertThat(parts.matches()).as("「groupId:artifactId:版」の形: %s", coordinate).isTrue();
+            var outer = COORDINATE.matcher(container);
+            assertThat(outer.matches()).as("in の形: %s", container).isTrue();
+            assertThat(keys.add(container + " " + coordinate)).as("同じ行を 2 回書かない: %s（%s）", coordinate, container).isTrue();
+            Path jar = jarOnClasspath(classpath, container);
+            try (JarFile file = new JarFile(jar.toFile())) {
+                String base = "META-INF/maven/" + parts.group(1) + "/" + parts.group(2) + "/";
+                JarEntry entry = file.getJarEntry(base + "pom.xml");
+                assertThat(entry).as("%s の中に %s の pom.xml が無い", container, coordinate).isNotNull();
+                Element project;
+                try (InputStream stream = file.getInputStream(entry)) {
+                    project = parse(stream).getDocumentElement();
+                }
+                String version = text(project, "version");
+                if (version.isEmpty() && child(project, "parent") != null) {
+                    version = text(child(project, "parent"), "version");
+                }
+                JarEntry properties = file.getJarEntry(base + "pom.properties");
+                if (properties != null) {
+                    Properties values = new Properties();
+                    try (InputStream stream = file.getInputStream(properties)) {
+                        values.load(stream);
+                    }
+                    version = values.getProperty("version", version).strip();
+                }
+                assertThat(version).as("%s の中の %s の版", container, coordinate).isEqualTo(parts.group(3));
+                assertThat(licenses(project)).as("%s の pom.xml に license がある（行は要らない）", coordinate).isEmpty();
+                if ("pom".equals(evidence)) {
+                    Licensed found = licensedPom(repositoryOf(jar, container), coordinate, project);
+                    assertThat(declaredIn).as("%s の license を書いている pom", coordinate).isEqualTo(found.coordinate());
+                    assertThat(rowLicenses(row)).as("%s の licenses（%s の pom の name と url）", coordinate, found.coordinate())
+                            .isEqualTo(found.licenses());
+                } else {
+                    assertThat(evidence).as("%s の根拠は pom か Bundle-License", coordinate).isEqualTo("Bundle-License");
+                    assertThat(declaredIn).as("%s の Bundle-License を持つ JAR", coordinate).isEqualTo(container);
+                    assertThat(List.of(parts.group(1), parts.group(3)))
+                            .as("%s の Bundle-License を根拠にできるのは、groupId と版が %s と同じ部品だけ", coordinate, container)
+                            .isEqualTo(List.of(outer.group(1), outer.group(3)));
+                    String header = file.getManifest() == null ? null : file.getManifest().getMainAttributes().getValue("Bundle-License");
+                    assertThat(header).as("%s の MANIFEST の Bundle-License", container).isNotNull();
+                    assertThat(rowLicenses(row)).as("%s の licenses（%s の Bundle-License の名前と link）", coordinate, container)
+                            .isEqualTo(bundleLicenses(header));
+                }
+            }
+        }
+    }
+
+    /** license を書いている pom の coordinate と、その licenses の name と url。 */
+    private record Licensed(String coordinate, List<List<String>> licenses) {
+    }
+
+    /** project（coordinate の pom）から親の pom を Maven の repository で辿り、license を書いた最初の pom を返す（Maven の継承と同じ）。 */
+    private static Licensed licensedPom(Path repository, String coordinate, Element project) throws Exception {
+        String current = coordinate;
+        for (int depth = 0; depth < 20; depth++) {
+            List<List<String>> licenses = licenses(project);
+            if (!licenses.isEmpty()) {
+                return new Licensed(current, licenses);
+            }
+            Element parent = child(project, "parent");
+            assertThat(parent).as("%s: 親を辿っても license を書いた pom が無い（表に書く物ではない）", coordinate).isNotNull();
+            current = text(parent, "groupId") + ":" + text(parent, "artifactId") + ":" + text(parent, "version");
+            assertThat(COORDINATE.matcher(current).matches()).as("%s: 親の pom の coordinate を読めない: %s", coordinate, current).isTrue();
+            Path pom = pomPath(repository, current);
+            assertThat(pom).as("%s: Maven の repository に %s の pom が無い", coordinate, current).isRegularFile();
+            try (InputStream stream = Files.newInputStream(pom)) {
+                project = parse(stream).getDocumentElement();
+            }
+        }
+        throw new AssertionError(coordinate + ": 親の pom を辿り過ぎる");
+    }
+
+    private static List<List<String>> licenses(Element project) {
+        List<List<String>> licenses = new ArrayList<>();
+        Element block = child(project, "licenses");
+        if (block != null) {
+            for (Element license : children(block, "license")) {
+                licenses.add(List.of(text(license, "name"), text(license, "url")));
+            }
+        }
+        return licenses;
+    }
+
+    private static List<List<String>> rowLicenses(JsonNode row) {
+        List<List<String>> licenses = new ArrayList<>();
+        row.path("licenses").forEach(license -> licenses.add(List.of(license.path("name").asText(), license.path("url").asText())));
+        return licenses;
+    }
+
+    /** Bundle-License の各項（「名前;link=...」を , で並べた物）の名前と link。generate_sbom.py の from_manifest と同じ読み方。 */
+    private static List<List<String>> bundleLicenses(String header) {
+        List<List<String>> licenses = new ArrayList<>();
+        for (String clause : header.split(",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)")) {
+            String[] parts = clause.split(";");
+            String link = "";
+            for (int i = 1; i < parts.length; i++) {
+                int equals = parts[i].indexOf('=');
+                if (equals > 0 && parts[i].substring(0, equals).strip().equals("link")) {
+                    link = unquoted(parts[i].substring(equals + 1));
+                }
+            }
+            licenses.add(List.of(unquoted(parts[0]), link));
+        }
+        return licenses;
+    }
+
+    private static String unquoted(String value) {
+        return value.strip().replaceAll("^\"+|\"+$", "");
+    }
+
+    /** 試験の classpath の、coordinate の JAR（Maven の置き場所の {@code <groupId>/<artifactId>/<版>/<artifactId>-<版>.jar}）。 */
+    private static Path jarOnClasspath(Set<String> classpath, String coordinate) {
+        String[] parts = coordinate.split(":");
+        String suffix = "/" + parts[0].replace('.', '/') + "/" + parts[1] + "/" + parts[2] + "/" + parts[1] + "-" + parts[2] + ".jar";
+        Path jar = classpath.stream().filter(entry -> entry.endsWith(suffix)).findFirst().map(ReleaseBundledComponentsTest::localPath).orElse(null);
+        assertThat(jar).as("%s: 試験の classpath に …%s が無い（版を上げた・使わなくなった時は行を直す）", coordinate, suffix).isNotNull();
+        return jar;
+    }
+
+    /** coordinate の JAR の path から、Maven の repository の根。 */
+    private static Path repositoryOf(Path jar, String coordinate) {
+        Path repository = jar;
+        for (int up = coordinate.split(":")[0].split("\\.").length + 3; up > 0; up--) {
+            repository = repository.getParent();
+        }
+        return repository;
+    }
+
+    private static Path pomPath(Path repository, String coordinate) {
+        String[] parts = coordinate.split(":");
+        return repository.resolve(Path.of(parts[0].replace('.', '/'), parts[1], parts[2], parts[1] + "-" + parts[2] + ".pom"));
+    }
+
+    /** 試験の classpath の項目（path か、MANIFEST.MF の場所から得た file: の URL）を file の path にする。 */
+    private static Path localPath(String entry) {
+        return Path.of(entry.startsWith("file:") ? entry.substring("file:".length()).replaceFirst("^/+(?=[A-Za-z]:)", "") : entry);
+    }
+
+    /** pom を読む（DTD と外の実体は読まない）。 */
+    private static Document parse(InputStream stream) throws Exception {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        factory.setXIncludeAware(false);
+        factory.setExpandEntityReferences(false);
+        factory.setNamespaceAware(true);
+        return factory.newDocumentBuilder().parse(stream);
+    }
+
+    /** 直下の子の要素（Maven の継承と同じく、孫の要素は見ない）。 */
+    private static List<Element> children(Element parent, String name) {
+        List<Element> found = new ArrayList<>();
+        for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (node instanceof Element element && name.equals(element.getLocalName())) {
+                found.add(element);
+            }
+        }
+        return found;
+    }
+
+    private static Element child(Element parent, String name) {
+        List<Element> found = children(parent, name);
+        return found.isEmpty() ? null : found.get(0);
+    }
+
+    private static String text(Element parent, String name) {
+        Element element = child(parent, name);
+        return element == null ? "" : element.getTextContent().strip();
     }
 
     /** 試験の classpath の JAR の path（/ 区切り）。surefire の manifest だけの JAR でも、各 JAR の MANIFEST.MF の場所から読む。 */
