@@ -120,7 +120,14 @@
             $('<div class="small text-muted"></div>').text(SES.i18n.t('breakGlass.list.correlation', [row.correlationId || '-']))
                 .appendTo(reason);
             tr.append(reason);
-            tr.append($('<td class="small"></td>').text(time(row.enabledUntil)));
+            const until = $('<td class="small"></td>');
+            if (row.status === 'ISSUED' && row.codeExpiresAt) {
+                // 発行済みの行は、申請の承認の期限ではなく、出した設定コードの期限を出す
+                until.text(SES.i18n.t('breakGlass.list.codeExpires', [time(row.codeExpiresAt)]));
+            } else {
+                until.text(time(row.enabledUntil));
+            }
+            tr.append(until);
             const actions = $('<td class="small"></td>');
             if (row.kind === 'ACCOUNT_RESET') {
                 actions.text(SES.i18n.t('breakGlass.list.noLogin'));

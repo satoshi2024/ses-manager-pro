@@ -17,6 +17,8 @@ import java.util.List;
  * @param allowedActions 許可した操作の key（登録し直しは空）
  * @param targetUserId   登録し直しの対象の利用者（登録し直しの行だけ）
  * @param enabledUntil   期限（通常の手続・緊急の入口は使える期限、登録し直しは承認の期限）
+ * @param codeExpiresAt  登録し直しで出した設定コードの期限（状態が {@code ISSUED} の行だけ。承認の時刻 + コードの有効期間。使った・取り消した
+ *                       コードも、この時刻を出す）
  */
 public record BreakGlassIncidentView(Long id, BreakGlassIncidentKind kind, String status, boolean closable, boolean requestedByMe,
                                      String reason, String correlationId, List<String> allowedActions,
@@ -25,5 +27,5 @@ public record BreakGlassIncidentView(Long id, BreakGlassIncidentKind kind, Strin
                                      Long closedBy, String closedByName,
                                      Long targetUserId, String targetName,
                                      LocalDateTime createdAt, LocalDateTime approvedAt, LocalDateTime enabledFrom,
-                                     LocalDateTime enabledUntil, LocalDateTime closedAt) {
+                                     LocalDateTime enabledUntil, LocalDateTime closedAt, LocalDateTime codeExpiresAt) {
 }

@@ -25,6 +25,7 @@ import java.time.ZoneOffset;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -574,6 +575,7 @@ class BreakGlassServiceImplTest {
         issued.setIncidentKey(BreakGlassIncidentKind.accountResetKey(1L));
         issued.setStatus("CLOSED");
         issued.setApprovedBy1(2L);
+        issued.setApprovedAt1(now.minusHours(3));
         issued.setClosedBy(2L);
         issued.setClosedAt(now);
         issued.setAllowedActions("");
@@ -617,6 +619,12 @@ class BreakGlassServiceImplTest {
         assertTrue(views.get(3).allowedActions().isEmpty(), "登録し直しの申請は login を許さない");
         assertFalse(views.get(3).closable());
         assertNull(views.get(0).targetUserId());
+        // 発行済みの行の期限の列は、申請の承認の期限ではなく、出した設定コードの期限（承認の時刻 + 24時間）。他の行には無い
+        assertEquals(now.minusHours(3).plusHours(24), views.get(3).codeExpiresAt());
+        assertNotEquals(views.get(3).enabledUntil(), views.get(3).codeExpiresAt());
+        for (int i : new int[] {0, 1, 2, 4}) {
+            assertNull(views.get(i).codeExpiresAt(), "row " + i);
+        }
 
         when(userMapper.selectByIdAndTenant(eq(77L), eq("default"))).thenAnswer(invocation -> {
             SysUser sales = admin(77L);

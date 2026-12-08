@@ -20,6 +20,7 @@ import com.ses.service.security.BreakGlassService;
 import com.ses.service.security.ActionPermissionResolver;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SensitiveActorPolicy;
+import com.ses.service.security.UserActivationPurpose;
 import com.ses.service.NotificationService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import jakarta.servlet.http.HttpServletRequest;
@@ -332,13 +333,17 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         boolean closed = "CLOSED".equals(incident.getStatus());
         List<String> actions = kind == BreakGlassIncidentKind.ACCOUNT_RESET ? List.of()
                 : List.copyOf(new TreeSet<>(allowedActions(incident)));
-        return new BreakGlassIncidentView(incident.getId(), kind, displayStatus(incident, kind, now), !closed,
+        String status = displayStatus(incident, kind, now);
+        // 発行した設定コードの期限は、承認（発行）の時刻からコードの有効期間（申請の行の期限は承認の期限で、コードの期限ではない）
+        LocalDateTime codeExpiresAt = "ISSUED".equals(status) && incident.getApprovedAt1() != null
+                ? incident.getApprovedAt1().plus(UserActivationPurpose.BREAK_GLASS_RESET.lifetime()) : null;
+        return new BreakGlassIncidentView(incident.getId(), kind, status, !closed,
                 actorId != null && actorId.equals(incident.getRequestedBy()), incident.getReason(), incident.getCorrelationId(),
                 actions, incident.getRequestedBy(), names.get(incident.getRequestedBy()),
                 incident.getApprovedBy1(), names.get(incident.getApprovedBy1()),
                 incident.getClosedBy(), names.get(incident.getClosedBy()), target, names.get(target),
                 incident.getCreatedAt(), incident.getApprovedAt1(), incident.getEnabledFrom(), incident.getEnabledUntil(),
-                incident.getClosedAt());
+                incident.getClosedAt(), codeExpiresAt);
     }
 
     /** 表示の状態。期限を過ぎた承認待ち・有効の行は、DB の状態を変えずに期限切れと出す。 */

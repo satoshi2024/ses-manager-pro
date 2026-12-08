@@ -41,7 +41,8 @@ public interface BreakGlassIncidentMapper extends BaseMapper<BreakGlassIncident>
      * lock してから呼ぶ（同じ口座の申請が並んでも、後の申請は先の commit の後の行を読む）。
      */
     @Select("SELECT * FROM t_break_glass_incident WHERE tenant_id = #{tenantId} AND status = 'PENDING' "
-            + "AND incident_key LIKE CONCAT(#{keyPrefix}, '%') AND enabled_until > #{now} AND deleted_flag = 0 "
+            + "AND incident_key LIKE CONCAT(REPLACE(#{keyPrefix}, '_', '!_'), '%') ESCAPE '!' "
+            + "AND enabled_until > #{now} AND deleted_flag = 0 "
             + "ORDER BY id LIMIT 1 FOR UPDATE")
     BreakGlassIncident selectOpenAccountResetForUpdate(@Param("tenantId") String tenantId, @Param("keyPrefix") String keyPrefix,
                                                        @Param("now") LocalDateTime now);

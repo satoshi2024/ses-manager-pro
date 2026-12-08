@@ -172,6 +172,7 @@ class EnterpriseAdminWordingTest {
             List<String> keys = bundle.getValue().stringPropertyNames().stream()
                     .filter(key -> key.startsWith("breakGlass.") || key.startsWith("error.breakGlassReset.")
                             || key.endsWith(".BREAK_GLASS_RESET") || key.equals("user.mfaReset.impactBreakGlass")
+                            || key.equals("user.mfaReset.lastBreakGlassBlocked") || key.equals("error.mfaReset.lastBreakGlass")
                             || key.equals("error.activation.breakGlassRequiresApproval"))
                     .sorted().toList();
             assertThat(keys).as(bundle.getKey()).hasSizeGreaterThan(60);

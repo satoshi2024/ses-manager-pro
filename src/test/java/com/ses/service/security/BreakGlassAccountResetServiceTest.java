@@ -252,6 +252,32 @@ class BreakGlassAccountResetServiceTest {
     }
 
     @Test
+    void 申請した管理者が無効化やロールの変更や削除で有効な管理者でなくなれば承認で拒み申請を閉じない() {
+        // 無効化
+        incidents.put(INCIDENT, pendingRow(OPS_A));
+        users.get(OPS_A).setStatus(0);
+        assertRejected(() -> service.approve(OPS_B, "ops-b", INCIDENT, EMERGENCY), 409, "error.breakGlassReset.requesterInactive");
+        assertThat(incidents.get(INCIDENT).getStatus()).isEqualTo("PENDING");
+
+        // ロールの変更
+        users.get(OPS_A).setStatus(1);
+        users.get(OPS_A).setRole("営業");
+        assertRejected(() -> service.approve(OPS_B, "ops-b", INCIDENT, EMERGENCY), 409, "error.breakGlassReset.requesterInactive");
+
+        // 削除（tenant の中に行が無い）
+        users.remove(OPS_A);
+        assertRejected(() -> service.approve(OPS_B, "ops-b", INCIDENT, EMERGENCY), 409, "error.breakGlassReset.requesterInactive");
+
+        verify(activationService, never()).issueBreakGlassReset(anyLong(), anyString(), anyLong());
+        verify(incidentMapper, never()).updateById(any(BreakGlassIncident.class));
+        verify(auditMapper, never()).insert(any(AuditLog.class));
+
+        // 申請した管理者が有効な管理者に戻れば、同じ申請を承認できる（拒否は申請者の状態だけによる）
+        users.put(OPS_A, user(OPS_A, "ops-a", "管理者"));
+        assertThat(service.approve(OPS_B, "ops-b", INCIDENT, EMERGENCY).code()).isEqualTo("CODE-0001");
+    }
+
+    @Test
     void 緊急の口座のログインの入口を閉じた構成では申請も承認も受け付けない() {
         when(accountPolicy.isBreakGlassResetOpen()).thenReturn(false);
         incidents.put(INCIDENT, pendingRow(OPS_A));

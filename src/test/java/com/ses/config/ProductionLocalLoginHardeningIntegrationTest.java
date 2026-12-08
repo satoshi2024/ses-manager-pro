@@ -159,6 +159,8 @@ class ProductionLocalLoginHardeningIntegrationTest {
     @Autowired
     private com.ses.service.security.LocalAccountPolicy localAccountPolicy;
     @Autowired
+    private com.ses.mapper.BreakGlassIncidentMapper incidentMapper;
+    @Autowired
     private com.ses.mapper.SysUserMapper sysUserMapper;
 
     @BeforeEach
@@ -564,7 +566,33 @@ class ProductionLocalLoginHardeningIntegrationTest {
         assertThat(login(LOCAL_USER, "Administrator-Set-2026")).isEqualTo(new LoginOutcome(302, "/", true));
     }
 
+    /**
+     * 承認待ちの登録し直しの申請を探す LIKE は、key の接頭辞の {@code _} を1文字の wildcard にせず、文字どおりに比べる（独立 review P3-10）。
+     */
+    @Test
+    void 登録し直しの承認待ちの申請はkeyの接頭辞を文字どおりに比べる() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        Long target = userId(BREAK_GLASS);
+        String prefix = com.ses.service.security.BreakGlassIncidentKind.ACCOUNT_RESET_PREFIX + target + ":";
+        assertThat(prefix).as("key の接頭辞は _ を含む").contains("_");
+        // _ の位置だけ違う key（_ を wildcard として比べれば一致する）
+        insertPendingIncident(prefix.replace('_', 'X') + "lookalike", now);
+        assertThat(incidentMapper.selectOpenAccountResetForUpdate("default", prefix, now)).isNull();
+
+        insertPendingIncident(prefix + "real", now);
+        com.ses.entity.BreakGlassIncident found = incidentMapper.selectOpenAccountResetForUpdate("default", prefix, now);
+        assertThat(found).isNotNull();
+        assertThat(found.getIncidentKey()).isEqualTo(prefix + "real");
+    }
+
     // ---------------------------------------------------------------- helper
+
+    private void insertPendingIncident(String key, LocalDateTime now) {
+        jdbc.update("INSERT INTO t_break_glass_incident (tenant_id, incident_key, status, reason, idp_outage_confirmed, "
+                        + "correlation_id, allowed_actions, requested_by, enabled_until, deleted_flag) "
+                        + "VALUES ('default', ?, 'PENDING', '試験', 0, 'P3-10', '', ?, ?, 0)",
+                key, userId(LOCAL_USER), now.plusHours(1));
+    }
 
     private static String hash() {
         return new BCryptPasswordEncoder(4).encode(PASSWORD);

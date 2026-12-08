@@ -36,8 +36,9 @@ import java.util.List;
  *       前の保持者のパスワード・認証アプリ・回復コード・session・覚えた端末は使えなくなる（{@code UserActivationServiceImpl#complete}）。</li>
  * </ol>
  *
- * <p>規則: 起票者・承認者は有効な管理者で、対象の緊急の口座自身ではない。資格情報を別の管理者に変えられてから24時間の管理者は、起票にも
- * 承認にも加われない（{@link SensitiveActorPolicy}。承認では起票者も見る）。同じ口座の承認待ちの申請は1つだけ。ログインの方式に依らず
+ * <p>規則: 起票者・承認者は有効な管理者で（起票者は承認の時にも有効な管理者であること）、対象の緊急の口座自身ではない。
+ * 資格情報を別の管理者に変えられてから24時間の管理者は、起票にも承認にも加われない（{@link SensitiveActorPolicy}。承認では起票者も見る）。
+ * 同じ口座の承認待ちの申請は1つだけ。ログインの方式に依らず
  * 受け付ける（{@link LocalAccountPolicy#isBreakGlassResetOpen}。シングルサインオンの方式では、{@code /activate} はこの目的のコードだけを
  * 受け付ける。利用者の決定 2026-12-08）。緊急の口座のログインの入口を閉じた構成（本番には無い）だけは受け付けない。</p>
  *
@@ -186,6 +187,11 @@ public class BreakGlassAccountResetService {
         if (actorId.equals(expectedTargetUserId)) {
             throw BusinessException.of(403, "error.breakGlassReset.selfNotAllowed");
         }
+        // 申請した管理者が今も有効な管理者か（申請の後に無効化・ロールの変更・削除された管理者の申請を、承認者1名だけで通さない。
+        // 独立 review P3-6）。申請は閉じない（この例外で transaction は戻る）。一覧の「取り下げる」か期限で終える
+        if (!isActiveAdministrator(incident.getRequestedBy())) {
+            throw BusinessException.of(409, "error.breakGlassReset.requesterInactive");
+        }
         sensitiveActorPolicy.requireSettled(actorId, incident.getRequestedBy());
         // 対象が今も緊急の口座（有効な管理者）かは、発行が利用者行の lock の下で確かめる
         UserActivationService.Issued issued = activationService.issueBreakGlassReset(actorId, actorName, expectedTargetUserId);
@@ -226,10 +232,15 @@ public class BreakGlassAccountResetService {
     }
 
     private void requireAdmin(Long actorId) {
-        SysUser user = actorId == null ? null : sysUserMapper.selectByIdAndTenant(actorId, tenantId());
-        if (user == null || !StatusConstants.ROLE_ADMIN.equals(user.getRole()) || !Integer.valueOf(1).equals(user.getStatus())) {
+        if (!isActiveAdministrator(actorId)) {
             throw BusinessException.of(403, "error.accessDenied");
         }
+    }
+
+    /** この tenant の、有効な（削除されていない）管理者か。 */
+    private boolean isActiveAdministrator(Long userId) {
+        SysUser user = userId == null ? null : sysUserMapper.selectByIdAndTenant(userId, tenantId());
+        return user != null && StatusConstants.ROLE_ADMIN.equals(user.getRole()) && Integer.valueOf(1).equals(user.getStatus());
     }
 
     private static String accountResetKeyPrefix(Long targetUserId) {

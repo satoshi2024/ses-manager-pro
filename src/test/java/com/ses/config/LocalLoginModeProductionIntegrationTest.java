@@ -39,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -408,9 +409,25 @@ class LocalLoginModeProductionIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code IN (?, ?)", Integer.class,
                 "BREAK_GLASS_ACCOUNT_RESET_REQUESTED", "BREAK_GLASS_ACCOUNT_RESET_APPROVED")).isEqualTo(2);
 
+        // 取消し: 発行して未使用のコードは、緊急の口座の「口座の安全」に出て、そこから取り消せる（独立 review P3-4）
+        long withdrawn = data(response(json(post("/api/security/break-glass/account-resets"),
+                "{\"targetUserId\":" + emergencyId + ",\"reason\":\"渡し誤り\",\"correlationId\":\"CHG-2026-14\"}"), opsB))
+                .asLong();
+        String toRevoke = data(response(post("/api/security/break-glass/account-resets/" + withdrawn + "/approve").with(csrf()), opsA))
+                .get("code").asText();
+        JsonNode beforeRevoke = data(response(get("/api/users/" + emergencyId + "/security"), opsA)).get("activations");
+        assertThat(beforeRevoke).hasSize(1);
+        assertThat(beforeRevoke.get(0).get("purpose").asText()).isEqualTo("BREAK_GLASS_RESET");
+        assertThat(data(response(delete("/api/users/" + emergencyId + "/security/activation")
+                .param("purpose", "BREAK_GLASS_RESET").with(csrf()), opsA)).asBoolean()).isTrue();
+        assertThat(data(response(get("/api/users/" + emergencyId + "/security"), opsA)).get("activations")).isEmpty();
+        assertThat(response(json(post("/api/auth/activation/inspect"), code(toRevoke)), new MockHttpSession()).getStatus())
+                .as("取り消したコードは使えない").isNotEqualTo(200);
+        assertThat(securityValidator.checkAdministratorConditions()).allSatisfy(check -> assertThat(check.satisfied()).isTrue());
+
         // 期限: 承認から24時間を過ぎた設定コードは使えない（新しい申請と承認。起票者と承認者を入れ替えても同じ規則）
         long second = data(response(json(post("/api/security/break-glass/account-resets"),
-                "{\"targetUserId\":" + emergencyId + ",\"reason\":\"保持者の交代\",\"correlationId\":\"CHG-2026-14\"}"), opsB))
+                "{\"targetUserId\":" + emergencyId + ",\"reason\":\"保持者の交代\",\"correlationId\":\"CHG-2026-15\"}"), opsB))
                 .asLong();
         String expiring = data(response(post("/api/security/break-glass/account-resets/" + second + "/approve").with(csrf()), opsA))
                 .get("code").asText();
