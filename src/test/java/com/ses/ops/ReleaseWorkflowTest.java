@@ -350,7 +350,8 @@ class ReleaseWorkflowTest {
         assertThat(skip).as("ClamAV は、配布元に届くことが要る 2〜5 を飛ばす").isPositive().isLessThan(six);
         assertThat(clamav.substring(skip, six)).contains("start first a bridge").contains("start offline a none").endsWith("\nfi\n");
         assertThat(clamav.substring(six)).as("network の無い 6・7 は、どちらでも動かす").contains("--network none")
-                .contains("start bundled c none").doesNotContain("$prebuilt\" ]; then\n  # ");
+                .contains("start empty c none").contains("[ses-clamav] WARN main の署名がありません")
+                .doesNotContain("$prebuilt\" ]; then\n  # ");
         assertThat(clamav.indexOf("if [ -z \"$prebuilt\" ]; then\n  dk tag \"$base\"")).as("base の取得と digest の無い base の拒否も飛ばす")
                 .isPositive().isLessThan(clamav.indexOf("<64 hex>): ses-clamav-base:tag-only-$id"));
     }

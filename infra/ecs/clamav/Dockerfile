@@ -3,11 +3,14 @@
 # 非 root で動く形にする。build はこの directory を context にして行う（配布の image と同じ release の手順で build・push する）:
 #   docker build infra/ecs/clamav
 #
-# - base は digest で固定する（既定は下の ARG。2026-11-29 に Docker Hub の clamav/clamav:1.4.7 の index digest と確かめた値。linux/amd64
-#   だけ）。tag だけの指定は上流の付け替えで別の build になるため、digest の無い CLAMAV_BASE では build を失敗させる。署名を含む tag
-#   （末尾が _base でないもの）を使い、最初の取得を差分だけで済ませる。ネットワーク無しで起動できるのは、同梱の署名が鮮度の上限
-#   （既定 120 時間、最長 168 時間）の内にある間だけである。同じ digest の同梱の署名は日が経つと古くなるため、release のたびに新しい
-#   digest を確かめて更新し、base も自前の registry へ写す（tag が別の digest へ移ると、古い digest は tag を失う）。
+# - base は署名を含まない公式の tag（末尾が _base）を digest で固定する。既定は下の ARG で、2026-12-08 に Docker Hub の registry の
+#   manifest と config の metadata だけを読んで（pull はしない）確かめた clamav/clamav:1.4.7_base の index digest（OCI の index。
+#   linux/amd64 を含み、その annotation の version は 1.4.7）。tag だけの指定は上流の付け替えで別の build になるため、digest の無い
+#   CLAMAV_BASE では build を失敗させる。base は自前の registry へも写す（tag が別の digest へ移ると、古い digest は tag を失う）。
+# - image は署名を持たない。入口は起動のたびに freshclam で署名を取り、main と daily の署名が揃って daily が鮮度の上限（既定 120 時間、
+#   最長 168 時間）の内にある時だけ clamd を起動する。署名の volume は task ごとに空から始まるため、新しい task は毎回、署名の全てを
+#   配布元（または社内の mirror・proxy）から取る。取れるまでは clamd を起動せずにやり直し（60 秒から倍にして最長 600 秒の間隔）、
+#   その間 health check は失敗し、upload は quarantine に留まる（app は使える）。
 # - 書込み先は4つの volume だけ（task definition の mountPoints と同じ絶対 path）。Fargate の bind volume は既定で root 所有・0755 で、
 #   VOLUME の宣言と、その前に付けた owner がある時だけ clamav が書ける。RUN は VOLUME より前に置く。
 # - 公式の入口（/init）は root で動き /run/lock・/var/lock を作るため、読取り専用の root では始まらない。また /init・/init-unprivileged
@@ -17,7 +20,7 @@
 # この file と設定は ContainerWritablePathTest が静的に、scripts/release/clamav-entrypoint-test.sh が入口を stub で、workflow
 # 「ClamAV image」（scripts/release/verify-clamav-image.sh）が実 container で確かめる。実 Fargate では未実施。
 # ============================================================
-ARG CLAMAV_BASE=clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d
+ARG CLAMAV_BASE=clamav/clamav:1.4.7_base@sha256:03622a4d335acc823d7775bb823267e5a9f2373f6f22a2e5c5d467b01a542a0a
 FROM ${CLAMAV_BASE}
 
 # FROM の後では ARG を宣言し直さないと値が見えない

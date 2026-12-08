@@ -91,13 +91,17 @@ class ContainerWritablePathTest {
         assertThat(container("clamav").path("user").isMissingNode()).isTrue();
     }
 
-    /** base は digest で固定し、digest の無い値では build を失敗させる。tag だけの指定は、上流の付け替えで別の build になる。 */
+    /**
+     * base は署名を含まない公式の tag（末尾が _base）を digest で固定し、digest の無い値では build を失敗させる。tag だけの指定は、上流の
+     * 付け替えで別の build になる。署名は配布物に含めず、起動のたびに取る（含まれていれば generate_sbom.py が試行・正式とも失敗にする）。
+     */
     @Test
-    void ClamAVの派生imageのbaseはdigestで固定し無ければbuildを失敗させる() throws IOException {
+    void ClamAVの派生imageのbaseは署名の無いtagをdigestで固定し無ければbuildを失敗させる() throws IOException {
         List<String> instructions = instructions(Files.readString(CLAMAV.resolve("Dockerfile"), StandardCharsets.UTF_8));
 
-        // 署名を含む tag（_base でないもの）。公式の build 番号の付いた tag（1.4.7-2 等）も許す
-        assertThat(instructions.get(0)).matches("ARG CLAMAV_BASE=clamav/clamav:[0-9]+(?:\\.[0-9]+)+(?:-[0-9]+)?@sha256:[0-9a-f]{64}");
+        // 署名を含まない tag（末尾が _base）。公式の build 番号の付いた tag（1.4.7-2_base 等）も許す
+        assertThat(instructions.get(0))
+                .matches("ARG CLAMAV_BASE=clamav/clamav:[0-9]+(?:\\.[0-9]+)+(?:-[0-9]+)?_base@sha256:[0-9a-f]{64}");
         assertThat(instructions.subList(1, 3)).as("FROM の後で ARG を宣言し直さないと値が見えない")
                 .containsExactly("FROM ${CLAMAV_BASE}", "ARG CLAMAV_BASE");
         assertThat(instructions.get(3)).startsWith("RUN printf '%s' \"${CLAMAV_BASE}\" | grep -Eq '@sha256:[0-9a-f]{64}$'")

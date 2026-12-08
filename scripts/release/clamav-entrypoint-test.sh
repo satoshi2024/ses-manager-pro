@@ -58,6 +58,12 @@ case "$*" in
     ;;
 esac
 ls -d "$STUB_DATABASE"/tmp* 2> /dev/null | sed 's#.*/#freshclam sees #' >> "$STUB_LOG"
+# 配布元から署名の全て（main・daily）を取った時と同じ形の file を書く（image は署名を持たないため、新しい task の最初の取得はこれ）
+if [ -n "${STUB_FRESHCLAM_FETCHES:-}" ]; then
+  for name in main daily; do
+    printf '%-512s' "ClamAV-VDB:08 Dec 2026 03-24 -0500:1:1:90:X:X:builder:$(date +%s)" > "$STUB_DATABASE/$name.cvd"
+  done
+fi
 [ -n "${STUB_FRESHCLAM_HANG:-}" ] && exec sleep 60
 exit "${STUB_FRESHCLAM_CODE:-0}"
 EOF
@@ -172,6 +178,13 @@ fresh $((2 * hour)); expect_wait '上限を 1 時間にすると待つ' '上限 
 reset; signature daily.cvd 60; expect_wait 'main が無い → 待つ' 'main の署名がありません'
 reset; signature main.cvd 60; expect_wait 'daily が無い → 待つ' 'daily の署名が無いか'
 reset; expect_wait '署名が1つも無い → 待つ' 'main の署名がありません'
+reset; expect_wait '署名が1つも無く freshclam も失敗（配布元に届かない） → 待つ' 'main の署名がありません。freshclam の終了 code は 17' STUB_FRESHCLAM_CODE=17
+reset; expect_wait '署名が1つも無く取得が応答しない → 打ち切って待つ' 'main の署名がありません。freshclam の終了 code は 124' STUB_FRESHCLAM_HANG=1
+# image は署名を持たないため、新しい task は署名の無い volume から始め、最初の取得で全てを取ってから clamd を起動する
+reset; start STUB_FRESHCLAM_FETCHES=1; state=ng
+if started 8 && logged "$work/out.txt" 'clamd を起動します（daily の署名は 0 時間前）' 2 && ! grep -qF 'WARN' "$work/out.txt" \
+  && [ -f "$root/var/lib/clamav/main.cvd" ] && [ "$(grep -c '^freshclam --stdout' "$stub_log")" -eq 1 ]; then state=ok; fi
+finish; result '署名が1つも無い状態から、最初の取得で全てを取れば WARN 無しで起動する' "$state"
 fresh; echo 'not a signature file:1:2:3:4:5:6:7:1764000000' > "$root/var/lib/clamav/daily.cvd"; expect_wait 'header が署名でない → 待つ' '作成時刻を読めません'
 fresh; printf 'ClamAV-VDB:29 Nov 2026 03-24 -0500:1:1:90:X:X:builder' > "$root/var/lib/clamav/daily.cvd"; expect_wait '作成時刻の無い古い形式 → 待つ' '作成時刻を読めません'
 fresh -200000; expect_wait '作成時刻が未来 → 待つ' '作成時刻が未来です'
