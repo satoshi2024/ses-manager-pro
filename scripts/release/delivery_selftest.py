@@ -63,10 +63,12 @@ class World:
         self.base = base
         self.jar = os.path.join(base, "ses-manager-pro-%s-release.jar" % VERSION)
         self.groups = os.path.join(base, "groups.txt")
+        self.maven_licenses = os.path.join(base, "maven-licenses.json")
         self.images = os.path.join(base, "images")
         self.sbom = os.path.join(base, "sbom")
         self.root = os.path.join(base, "repo")
-        call(release_fixture.main, ["jar", "--version", VERSION, "--commit", COMMIT, "--out", self.jar, "--groups", self.groups])
+        call(release_fixture.main, ["jar", "--version", VERSION, "--commit", COMMIT, "--out", self.jar, "--groups", self.groups,
+                                    "--maven-licenses", self.maven_licenses])
         for name, padding in (("app", 0), ("migrator", 64), ("clamav", 0)):
             self.layout(self.images, name, padding=padding)
         # 納品物に入る repo の file は本物を写す（手順書の path の直し・内部の文字列の検査を、本物の文で確かめる）
@@ -110,7 +112,8 @@ class World:
 
     def sbom_arguments(self, out=None, jar=None, images=None, names=("app", "migrator", "clamav"), **options):
         arguments = ["--jar", jar or self.jar, "--version", VERSION, "--commit", COMMIT, "--timestamp", options.get("timestamp", STAMP),
-                     "--groups", options.get("groups", self.groups), "--out", out or os.path.join(self.base, "unused")]
+                     "--groups", options.get("groups", self.groups), "--maven-licenses", options.get("maven_licenses", self.maven_licenses),
+                     "--out", out or os.path.join(self.base, "unused")]
         for name in names:
             arguments += ["--image", "%s=%s" % (name, os.path.join(images or self.images, name))]
         if "bundled" in options:
@@ -141,7 +144,7 @@ def rewritten_zip(source, target, change):
 # ---- SBOM
 
 def sbom_cases(world):
-    expect("SBOM を作る", generate_sbom.main, world.sbom_arguments(world.sbom), 0, "library 4 件")
+    expect("SBOM を作る", generate_sbom.main, world.sbom_arguments(world.sbom), 0, "library 5 件")
     read = lambda name: json.load(open(os.path.join(world.sbom, "sbom", name), encoding="utf-8"))
     application, image = read("application.cdx.json"), read("image-app.cdx.json")
     report("CycloneDX 1.5 の JSON", all(
@@ -155,8 +158,18 @@ def sbom_cases(world):
     report("pom.xml の license と Maven の purl", ids(libraries["sample-library"]) == ["Apache-2.0"]
            and libraries["sample-library"]["purl"] == "pkg:maven/org.example.sample/sample-library@1.2.3?type=jar"
            and re.match(r"[0-9a-f]{64}$", libraries["sample-library"]["hashes"][0]["content"]) is not None, libraries)
-    report("含まれる別の library（親の版を継ぐ）", [(item["group"], item["name"], item["version"], ids(item)) for item in libraries["sample-library"]["components"]]
-           == [("org.example.inner", "inner-library", "7.7", ["NOASSERTION"])], libraries["sample-library"])
+    # license を書かない含まれる pom は、groupId も版も同じ物だけが JAR の license を継ぐ。別の groupId（親の版を継ぐ物）・別の版の物は
+    # NOASSERTION のまま
+    report("含まれる別の library（groupId と版が同じ物だけが JAR の license を継ぐ）",
+           [(item["group"], item["name"], item["version"], ids(item)) for item in libraries["sample-library"]["components"]]
+           == [("org.example.inner", "inner-library", "7.7", ["NOASSERTION"]), ("org.example.sample", "sample-old", "0.9", ["NOASSERTION"]),
+               ("org.example.sample", "sample-shaded", "1.2.3", ["Apache-2.0"])]
+           and {entry["name"]: entry["value"] for entry in libraries["sample-library"]["components"][2]["properties"]}["ses:license-source"]
+           == "sample-library-1.2.3.jar の license（groupId と版が同じ物として継ぐ）", libraries["sample-library"])
+    source_of = lambda item: {entry["name"]: entry["value"] for entry in item["properties"]}.get("ses:license-source")
+    report("JAR の pom.xml に license が無い時は、maven-licenses の表（Maven の repository の親の pom の license）を MANIFEST より先に読む",
+           ids(libraries["parented-library"]) == ["MIT"]
+           and source_of(libraries["parented-library"]) == "Maven の repository の pom（org.example.parented:parent:5.0）", libraries["parented-library"])
     # LGPL-2.1 の頁の URL だけでは、「only」か「or later」かが分からない（推測で埋めない）。書かれていた物は property に残す
     declared = {item["name"]: item["value"] for item in libraries["bundle-library"]["properties"]}.get("ses:license-declared", "")
     report("MANIFEST の Bundle-License（折返しと複数。版の分からない LGPL は NOASSERTION）",
@@ -196,6 +209,8 @@ def sbom_cases(world):
         text = stream.read()
     report("license の一覧に全文・不足・NOTICE がある", "Permission is hereby granted, free of charge" in text and "Sample notice" in text
            and "- IPAexGothic 004.01 : IPA" in text.split("3. license の全文をこの一式に含めていない物")[1], text[-2000:])
+    report("JAR に含めた別の物の license の file（<名前>-LICENSE）も全文として写す",
+           "org.example.parented:parented-library 5.0（META-INF/vendored-LICENSE）" in text and "Vendored Thing License" in text, text[-3000:])
     gaps = json.load(open(os.path.join(world.sbom, "license-gaps.json"), encoding="utf-8"))
     report("不足の一覧", {"silent-library", "inner-library", "amazon-rds-ca-global-bundle"} <= {item["name"].split(":")[-1] for item in gaps["unknownLicense"]}
            and "IPAexGothic" in [item["name"] for item in gaps["missingText"]]
@@ -205,6 +220,7 @@ def sbom_cases(world):
            {("unknownLicense", "org.example.silent:silent-library"), ("missingText", "IPAexGothic"), ("missingText", "bootstrap")} <= blocking
            and gaps["staleAllowances"] == [], sorted(blocking))
     license_cases(world, gaps)
+    maven_license_cases(world)
     again = os.path.join(world.base, "sbom-again")
     call(generate_sbom.main, world.sbom_arguments(again))
     report("同じ入力から同じ byte 列", all(
@@ -274,6 +290,18 @@ def license_cases(world, gaps):
         "GNU LESSER GENERAL PUBLIC LICENSE\nVersion 2.1, February 1999\nTERMS AND CONDITIONS FOR COPYING\n... or (at your option) any later version.") == ["NOASSERTION"])
     report("短い表示の版と or later", generate_sbom.from_text(
         "This library is licensed under the GNU Lesser General Public License version 2.1 or any later version.") == ["LGPL-2.1-or-later"])
+    # 全文の前書きに、版 2 だけを選ぶと明示した文がある時（MySQL Connector/J の LICENSE の形）だけ、版と例外を決める
+    full = "\nGNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\nTERMS AND CONDITIONS FOR COPYING\n... or (at your option) any later version.\n"
+    released = "This software is released under version 2 of the GNU General Public License (GPLv2), as set forth below.\n"
+    universal = "This Connector is also subject to the Universal FOSS Exception, version 1.0, at http://oss.oracle.com/licenses/universal-foss-exception.\n"
+    election = "Election of GPLv2\nOracle elects to use only the General Public License version 2 (GPLv2) at this time.\n"
+    for title, text, expected in (
+            ("版 2 だけを選ぶ明示と Universal FOSS Exception", released + universal + election + full, ["GPL-2.0-only WITH Universal-FOSS-exception-1.0"]),
+            ("版 2 だけを選ぶ明示（例外なし）", released + election + full, ["GPL-2.0-only"]),
+            ("選ぶ明示が無い全文（例外の名前だけでは決めない）", released + universal + full, ["NOASSERTION"]),
+            ("書き表せない別の例外がある", released + "with the Classpath Exception.\n" + election + full, ["NOASSERTION"]),
+            ("選ぶ明示が全文の後にある（前書きでない）", released + full + election, ["NOASSERTION"])):
+        report("GNU の全文の前書き: " + title, generate_sbom.from_text(text) == expected, generate_sbom.from_text(text))
     entries = generate_sbom.license_entries
     report("license の書き方（id・WITH の expression・OR の expression・名前）",
            entries(["Apache-2.0"]) == [{"license": {"id": "Apache-2.0"}}]
@@ -304,6 +332,47 @@ def license_cases(world, gaps):
         expect("許可の表: " + title, generate_sbom.main, world.sbom_arguments(os.path.join(world.base, "sbom-bad"), formal=True, allowances=target), 1, text)
     repository = json.load(open(os.path.join(HERE, "license-allowances.json"), encoding="utf-8"))
     report("repo の許可の表は、今は空（人が確かめた物だけを足す）", repository["allowances"] == [], repository["allowances"])
+
+
+def maven_license_cases(world):
+    """maven-licenses の表（Maven の repository の pom と親の pom の license）。表に無ければ NOASSERTION のまま（推測で埋めない）、
+    表の誤り・使われない行・要らない行は失敗する。"""
+    table = json.load(open(world.maven_licenses, encoding="utf-8"))
+    row = table["libraries"][0]
+
+    def written(name, rows):
+        path = os.path.join(world.base, name)
+        with open(path, "w", encoding="utf-8") as stream:
+            json.dump({"libraries": rows}, stream, ensure_ascii=False)
+        return path
+
+    empty = os.path.join(world.base, "sbom-without-maven-licenses")
+    expect("表が空でも SBOM は作れる（試し）", generate_sbom.main, world.sbom_arguments(empty, maven_licenses=written("maven-empty.json", [])), 0)
+    application = json.load(open(os.path.join(empty, "sbom", "application.cdx.json"), encoding="utf-8"))
+    parented = [item for item in application["components"] if item.get("name") == "parented-library"][0]
+    gaps = json.load(open(os.path.join(empty, "license-gaps.json"), encoding="utf-8"))
+    # 別の物の license の file（vendored-LICENSE。Apache の文を含む）では、その library の license を決めない
+    report("表に無い library は、親の pom の license が分からず NOASSERTION のまま（別の物の license の file でも決めない）",
+           [entry["license"].get("id") or entry["license"].get("name") for entry in parented["licenses"]] == ["NOASSERTION"]
+           and "org.example.parented:parented-library" in [item["name"] for item in gaps["unknownLicense"]], parented)
+    for title, rows, text in (
+            ("JAR に無い library の行", [row, dict(row, coordinate="org.example.gone:gone:1.0")], "JAR に無い library の行がある（版を上げた時は"),
+            ("版の違う行（版を上げた後に残った行）", [dict(row, coordinate="org.example.parented:parented-library:4.0")], "JAR に無い library の行がある"),
+            ("JAR の pom.xml に license がある library の行", [row, dict(row, coordinate="org.example.sample:sample-library:1.2.3")],
+             "行は要らない（JAR の中の pom.xml に license がある）: org.example.sample:sample-library:1.2.3"),
+            ("項目が足りない", [{key: value for key, value in row.items() if key != "declaredIn"}], "行の項目が違う"),
+            ("coordinate の形", [dict(row, coordinate="org.example.parented:parented-library")], "「groupId:artifactId:版」"),
+            ("同じ coordinate が 2 つ", [row, row], "同じ coordinate が 2 つある"),
+            ("license が空", [dict(row, licenses=[])], "licenses は"),
+            ("name も url も空", [dict(row, licenses=[{"name": " ", "url": ""}])], "licenses は"),
+            ("pom の変数が残る", [dict(row, licenses=[{"name": "${license.name}", "url": ""}])], "licenses は")):
+        expect("maven-licenses の表: " + title, generate_sbom.main,
+               world.sbom_arguments(os.path.join(world.base, "sbom-maven-bad"), maven_licenses=written("maven-bad.json", rows)), 1, text)
+    broken = os.path.join(world.base, "maven-broken.json")
+    with open(broken, "w", encoding="utf-8") as stream:
+        json.dump({"rows": []}, stream)
+    expect("maven-licenses の表: libraries の配列が無い", generate_sbom.main,
+           world.sbom_arguments(os.path.join(world.base, "sbom-maven-bad"), maven_licenses=broken), 1, "libraries の配列が無い")
 
 
 # ---- OCI layout
@@ -515,7 +584,8 @@ def verify_stage_cases(world, stage):
         counter[0] += 1
         work = work or os.path.join(world.base, "verify-work", str(counter[0]))
         return ["verify-stage", "--stage", stage_path, "--version", version, "--commit", COMMIT, "--timestamp", timestamp, "--work", work,
-                "--root", world.root, "--groups", world.groups, "--allowances", world.allowances] + list(extra)
+                "--root", world.root, "--groups", world.groups, "--maven-licenses", world.maven_licenses,
+                "--allowances", world.allowances] + list(extra)
 
     expect("署名の前の照合: 作り直した一式と byte で一致する", assemble_delivery.main, run(stage), 0, "byte で一致した")
 
@@ -789,10 +859,10 @@ def trial_cases(world):
     report("試しの image の tag は末尾が -trial（一覧と images.txt）", tags == {"%s-%s-trial" % (VERSION, COMMIT)}, tags)
     expect("試しの署名の前の照合", assemble_delivery.main, ["verify-stage", "--stage", stage, "--version", VERSION, "--commit", COMMIT, "--timestamp", STAMP,
                                                     "--work", os.path.join(world.base, "trial-verify"), "--trial", "--without-cloudformation",
-                                                    "--root", root, "--groups", world.groups], 0, "byte で一致した")
+                                                    "--root", root, "--groups", world.groups, "--maven-licenses", world.maven_licenses], 0, "byte で一致した")
     expect("試しを署名の前の照合で正式として扱わない", assemble_delivery.main, ["verify-stage", "--stage", stage, "--version", VERSION, "--commit", COMMIT,
                                                                 "--timestamp", STAMP, "--work", os.path.join(world.base, "trial-verify-formal"),
-                                                                "--without-cloudformation", "--root", root, "--groups", world.groups], 1, "信頼できる値と違う")
+                                                                "--without-cloudformation", "--root", root, "--groups", world.groups, "--maven-licenses", world.maven_licenses], 1, "信頼できる値と違う")
     readme = open(os.path.join(stage, "README.md"), encoding="utf-8").read()
     report("試しの表紙", "**これは試しの一式です。署名がありません。**" in readme and "試し（署名なし）" in readme and "`cloudformation/`" not in readme.split("## 2.")[0], readme[:800])
     expect("試しを固める", assemble_delivery.main, ["pack", "--stage", stage, "--out", out], 0, "-TRIAL-UNSIGNED.zip")

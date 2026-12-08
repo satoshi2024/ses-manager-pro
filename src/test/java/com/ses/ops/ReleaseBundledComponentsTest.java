@@ -3,7 +3,12 @@ package com.ses.ops;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -27,19 +32,24 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 納品物の SBOM の元になる 2 つの表を、repo の file と試験の classpath に照らす（静的な検査。ENT-AWS-P8c）。
+ * 納品物の SBOM の元になる 3 つの表を、repo の file と試験の classpath に照らす（静的な検査。ENT-AWS-P8c）。
  * <ul>
  *   <li>{@code scripts/release/bundled-components.json}: 製品の JAR に同梱する、Maven の library でない第三者の物。watched の下の
  *   {@code src/main/resources} の file と、表の files が過不足なく一致し、SHA-256 も一致する。</li>
  *   <li>{@code scripts/release/maven-groups.txt}: JAR の中に META-INF/maven が無い library の groupId。試験の classpath の JAR の
  *   path（Maven の置き場所の {@code <groupId>/<artifactId>/<版>/<artifactId>-<版>.jar}）と一致する。</li>
+ *   <li>{@code scripts/release/maven-licenses.json}: JAR の中から license が分からない library の、Maven の repository の pom に書かれた
+ *   license。試験の classpath の JAR の隣の pom から親の pom を辿り、license を書いた最初の pom と、その name と url が一字一句一致する
+ *   （release の build の後の照合は Maven の repository を持たないので、表を repo に置き、ここで pom に照らす）。</li>
  * </ul>
- * どちらも generate_sbom.py が release と CI の試しの一式で確かめるが、file を足した・消した・入れ替えた時に fast の試験で先に赤くする。
+ * どれも generate_sbom.py が release と CI の試しの一式で確かめるが、file を足した・消した・入れ替えた時に fast の試験で先に赤くする。
  */
 class ReleaseBundledComponentsTest {
 
     private static final Path TABLE = Path.of("scripts", "release", "bundled-components.json");
     private static final Path GROUPS = Path.of("scripts", "release", "maven-groups.txt");
+    private static final Path MAVEN_LICENSES = Path.of("scripts", "release", "maven-licenses.json");
+    private static final Pattern COORDINATE = Pattern.compile("([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)");
     private static final Path RESOURCES = Path.of("src", "main", "resources");
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern GROUP_LINE = Pattern.compile("([A-Za-z0-9._-]+) ([A-Za-z0-9._-]+)");
@@ -127,6 +137,98 @@ class ReleaseBundledComponentsTest {
                     .isTrue();
         }
         assertThat(count).as("表が空でない").isPositive();
+    }
+
+    @Test
+    void Mavenのlicenseの表は試験のclasspathのJARの隣のpomと親のpomに一字一句一致する() throws Exception {
+        Set<String> classpath = classpath();
+        JsonNode libraries = new ObjectMapper().readTree(Files.readString(MAVEN_LICENSES, StandardCharsets.UTF_8)).path("libraries");
+        assertThat(libraries.isArray() && !libraries.isEmpty()).as("libraries の配列").isTrue();
+        Set<String> coordinates = new LinkedHashSet<>();
+        for (JsonNode row : libraries) {
+            String coordinate = row.path("coordinate").asText();
+            var matcher = COORDINATE.matcher(coordinate);
+            assertThat(matcher.matches()).as("「groupId:artifactId:版」の形: %s", coordinate).isTrue();
+            assertThat(coordinates.add(coordinate)).as("同じ coordinate を 2 回書かない: %s", coordinate).isTrue();
+            String group = matcher.group(1);
+            String artifact = matcher.group(2);
+            String version = matcher.group(3);
+            String suffix = "/" + group.replace('.', '/') + "/" + artifact + "/" + version + "/" + artifact + "-" + version + ".jar";
+            Path jar = classpath.stream().filter(entry -> entry.endsWith(suffix)).findFirst()
+                    .map(ReleaseBundledComponentsTest::localPath).orElse(null);
+            assertThat(jar).as("%s: 試験の classpath に …%s が無い（版を上げた・使わなくなった時は行を直す）", coordinate, suffix).isNotNull();
+            Path repository = jar;
+            for (int up = group.split("\\.").length + 3; up > 0; up--) {
+                repository = repository.getParent();
+            }
+
+            List<List<String>> expected = new ArrayList<>();
+            row.path("licenses").forEach(license -> expected.add(List.of(license.path("name").asText(), license.path("url").asText())));
+            String current = coordinate;
+            for (int depth = 0; ; depth++) {
+                assertThat(depth).as("%s: 親の pom を辿り過ぎる", coordinate).isLessThan(20);
+                var parts = COORDINATE.matcher(current);
+                assertThat(parts.matches()).as("%s: 親の pom の coordinate を読めない: %s", coordinate, current).isTrue();
+                Path pom = repository.resolve(Path.of(parts.group(1).replace('.', '/'), parts.group(2), parts.group(3),
+                        parts.group(2) + "-" + parts.group(3) + ".pom"));
+                assertThat(pom).as("%s: Maven の repository に %s の pom が無い", coordinate, current).isRegularFile();
+                Element project = parse(pom).getDocumentElement();
+                List<List<String>> licenses = new ArrayList<>();
+                Element block = child(project, "licenses");
+                if (block != null) {
+                    for (Element license : children(block, "license")) {
+                        licenses.add(List.of(text(license, "name"), text(license, "url")));
+                    }
+                }
+                if (!licenses.isEmpty()) {
+                    assertThat(row.path("declaredIn").asText()).as("%s の license を書いている pom", coordinate).isEqualTo(current);
+                    assertThat(expected).as("%s の licenses（%s の pom の name と url）", coordinate, current).isEqualTo(licenses);
+                    break;
+                }
+                Element parent = child(project, "parent");
+                assertThat(parent).as("%s: 親を辿っても license を書いた pom が無い（表に書く物ではない）", coordinate).isNotNull();
+                current = text(parent, "groupId") + ":" + text(parent, "artifactId") + ":" + text(parent, "version");
+            }
+        }
+    }
+
+    /** 試験の classpath の項目（path か、MANIFEST.MF の場所から得た file: の URL）を file の path にする。 */
+    private static Path localPath(String entry) {
+        return Path.of(entry.startsWith("file:") ? entry.substring("file:".length()).replaceFirst("^/+(?=[A-Za-z]:)", "") : entry);
+    }
+
+    /** pom を読む（DTD と外の実体は読まない）。 */
+    private static Document parse(Path pom) throws Exception {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        factory.setXIncludeAware(false);
+        factory.setExpandEntityReferences(false);
+        factory.setNamespaceAware(true);
+        try (InputStream stream = Files.newInputStream(pom)) {
+            return factory.newDocumentBuilder().parse(stream);
+        }
+    }
+
+    /** 直下の子の要素（Maven の継承と同じく、孫の要素は見ない）。 */
+    private static List<Element> children(Element parent, String name) {
+        List<Element> found = new ArrayList<>();
+        for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (node instanceof Element element && name.equals(element.getLocalName())) {
+                found.add(element);
+            }
+        }
+        return found;
+    }
+
+    private static Element child(Element parent, String name) {
+        List<Element> found = children(parent, name);
+        return found.isEmpty() ? null : found.get(0);
+    }
+
+    private static String text(Element parent, String name) {
+        Element element = child(parent, name);
+        return element == null ? "" : element.getTextContent().strip();
     }
 
     /** 試験の classpath の JAR の path（/ 区切り）。surefire の manifest だけの JAR でも、各 JAR の MANIFEST.MF の場所から読む。 */
