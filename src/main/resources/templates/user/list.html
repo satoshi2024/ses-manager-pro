@@ -283,7 +283,7 @@
                 <div class="card-body">
                     <h3 class="h6 text-light mb-2" th:text="#{breakGlass.reset.title}">緊急の口座の登録し直し</h3>
                     <p class="small text-muted" th:text="#{breakGlass.reset.description}">緊急の口座の認証アプリを無くした時や、口座を持つ人を交代する時に使います。1名が申請し、別の管理者が承認すると、緊急の口座用の設定コードが承認した管理者の画面に1回だけ出ます。</p>
-                    <p class="small text-warning mb-0" th:unless="${breakGlassAccountResetAvailable}" th:text="#{breakGlass.reset.unavailable}">この方式では、緊急の口座の登録し直しをこの画面から行えません。管理者の手引きの手順に従ってください。</p>
+                    <p class="small text-warning mb-0" th:unless="${breakGlassAccountResetAvailable}" th:text="#{breakGlass.reset.unavailable}">この構成では緊急の口座のログインの入口が閉じているため、緊急の口座の登録し直しを受け付けません。システムの管理担当に確認してください。</p>
                     <form id="break-glass-reset-form" class="row g-3" th:if="${breakGlassAccountResetAvailable}">
                         <div class="col-md-4">
                             <label for="break-glass-reset-target" class="form-label small"><th:block th:text="#{breakGlass.reset.target}">緊急の口座</th:block> <span class="text-danger">*</span></label>

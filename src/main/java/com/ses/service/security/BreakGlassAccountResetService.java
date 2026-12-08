@@ -37,8 +37,9 @@ import java.util.List;
  * </ol>
  *
  * <p>規則: 起票者・承認者は有効な管理者で、対象の緊急の口座自身ではない。資格情報を別の管理者に変えられてから24時間の管理者は、起票にも
- * 承認にも加われない（{@link SensitiveActorPolicy}。承認では起票者も見る）。同じ口座の承認待ちの申請は1つだけ。設定コードの入口が開いて
- * いる構成（ログインの方式が LOCAL）でだけ受け付ける（シングルサインオンの方式は、設定コードの入口が無い。報告の止めた判断）。</p>
+ * 承認にも加われない（{@link SensitiveActorPolicy}。承認では起票者も見る）。同じ口座の承認待ちの申請は1つだけ。ログインの方式に依らず
+ * 受け付ける（{@link LocalAccountPolicy#isBreakGlassResetOpen}。シングルサインオンの方式では、{@code /activate} はこの目的のコードだけを
+ * 受け付ける。利用者の決定 2026-12-08）。緊急の口座のログインの入口を閉じた構成（本番には無い）だけは受け付けない。</p>
  *
  * <p>lock の順は「対象の利用者行 → 申請の行 → 設定コードの行」（設定コードの使用・解除の「利用者行 → コードの行」と同じ向き）。</p>
  */
@@ -82,7 +83,7 @@ public class BreakGlassAccountResetService {
     }
 
     /**
-     * @param available この構成で登録し直しを受け付けるか（設定コードの入口が開いている）
+     * @param available この構成で登録し直しを受け付けるか（{@link LocalAccountPolicy#isBreakGlassResetOpen}）
      * @param accounts  対象にできる緊急の口座（有効な管理者で、設定の緊急の口座の名前の行）
      */
     public record Targets(boolean available, List<Target> accounts) {
@@ -94,7 +95,7 @@ public class BreakGlassAccountResetService {
 
     public Targets targets(Long actorId) {
         requireAdmin(actorId);
-        boolean available = localAccountPolicy.isActivationOpen();
+        boolean available = localAccountPolicy.isBreakGlassResetOpen();
         List<Target> accounts = new ArrayList<>();
         if (properties.getBreakGlassUsernames() != null) {
             for (String username : properties.getBreakGlassUsernames()) {
@@ -201,7 +202,7 @@ public class BreakGlassAccountResetService {
     }
 
     private void requireAvailable() {
-        if (!localAccountPolicy.isActivationOpen()) {
+        if (!localAccountPolicy.isBreakGlassResetOpen()) {
             throw BusinessException.of(409, "error.breakGlassReset.unavailable");
         }
     }

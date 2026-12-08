@@ -227,8 +227,11 @@ class AdminGuideTest {
     }
 
     /**
-     * 緊急の口座: 「緊急の手続」の tab（起票・承認・終了と一覧）と、パスワードの方式の登録し直し（二人の確認・設定コードの時間）を画面の名前で
-     * 書き、緊急の入口の緊急の口座の画面の印（盾は出る・ごみ箱は出ない）を画面と同じに書く。AWS の手順書の 7.8 は 5.4 の「緊急の手続」を指す。
+     * 緊急の口座: 「緊急の手続」の tab（起票・承認・終了と一覧）と、登録し直し（二人の確認・設定コードの時間）を画面の名前で書き、緊急の入口の
+     * 緊急の口座の画面の印（盾は出る・ごみ箱は出ない）を画面と同じに書く。AWS の手順書の 7.8 は 5.4 の「緊急の手続」を指す。
+     *
+     * <p>登録し直しは、シングルサインオンの方式でも同じ画面で行う（利用者の決定 2026-12-08）。企業に渡す文書は、緊急の口座の登録し直しを
+     * 「製品の提供元へ連絡」にしない（提供元は企業の AWS にも DB にも入れない）。</p>
      */
     @Test
     void 緊急の手続の章は画面の名前と登録し直しの時間をcodeと同じに書きAWSの手順書から指される() throws Exception {
@@ -237,7 +240,12 @@ class AdminGuideTest {
         String tab = messages.get("breakGlass.tab");
         String reset = messages.get("breakGlass.reset.title");
         String emergency = section(guide, "### 5.4 ", "## 6. ");
-        assertThat(emergency).contains("「" + tab + "」の tab").contains("**緊急の口座の登録し直し**（パスワードの方式）")
+        assertThat(emergency).doesNotContain("提供元").doesNotContain("この画面から登録し直せません");
+        assertThat(section(guide, "### 5.3 ", "### 5.4 ")).doesNotContain("提供元");
+        assertThat(section(guide, "### 2.5 ", "### 2.6 ")).contains("5.4 の「" + reset + "」").doesNotContain("準備の期間にしかできません");
+        assertThat(emergency).contains("**" + reset + "**（どちらの方式でも）").contains("渡された URL を開きます")
+                .contains("`https://<PublicHostName>/activate`");
+        assertThat(emergency).contains("「" + tab + "」の tab")
                 .contains("「" + reset + "」").contains("「" + messages.get("breakGlass.create.button") + "」")
                 .contains("「" + messages.get("breakGlass.approve.button") + "」").contains("「" + messages.get("breakGlass.close.button") + "」")
                 .contains("「" + messages.get("breakGlass.cancel.button") + "」").contains("「" + messages.get("breakGlass.reset.submit") + "」")
@@ -254,7 +262,8 @@ class AdminGuideTest {
         String aws = Files.readString(AWS_README);
         String section78 = section(aws, "### 7.8 ", "## 8. ");
         assertThat(section78).contains("製品の手順書の 5.4 の「" + tab + "」").contains("盾の印が出て、削除のごみ箱の印は出ません")
-                .contains("「" + reset + "」");
+                .contains("「" + reset + "」").contains("`OIDC` でも `LOCAL` でも").doesNotContain("提供元")
+                .contains("`OIDC` なら 2.5 の 4、`LOCAL` なら 2.6 の 5").contains("「緊急の口座の準備（準備の期間の後）」");
         // 7.6: 外部システムとの 2 つの機能は、開いた後に起動し直す（版上げの手順書が「README の 7.6 のとおり起動し直します」と指す）
         assertThat(section(aws, "### 7.6 ", "### 7.7 ")).contains("開いた後、7.1 の 1 と 3 で起動し直します")
                 .contains("開いた後、受信と同じく 7.1 の 1 と 3 で起動し直します");

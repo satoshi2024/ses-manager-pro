@@ -439,8 +439,21 @@ public class UserActivationServiceImpl implements UserActivationService {
         return null;
     }
 
+    /**
+     * 今使えるコードの行か。この構成で受け付けない目的のコード（シングルサインオンの方式の一般の目的）は、終わったコードと同じに扱う
+     * （照会の回数・応答・節流の数え方を、存在しないコード・終わったコードと変えない。ENT-BREAKGLASS-UI の OIDC の登録し直し）。
+     */
     private boolean usable(UserActivation activation) {
-        return activation != null && activation.getActivePurpose() != null && activation.getExpiresAt().isAfter(now());
+        return activation != null && activation.getActivePurpose() != null && activation.getExpiresAt().isAfter(now())
+                && localAccountPolicy.acceptsActivationPurpose(purposeOf(activation));
+    }
+
+    private static UserActivationPurpose purposeOf(UserActivation activation) {
+        try {
+            return activation.getPurpose() == null ? null : UserActivationPurpose.valueOf(activation.getPurpose());
+        } catch (IllegalArgumentException unknown) {
+            return null;
+        }
     }
 
     private UserActivation requireUsable(UserActivation activation) {

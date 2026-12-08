@@ -75,7 +75,7 @@ class BreakGlassAccountResetServiceTest {
         when(userMapper.selectByIdForUpdate(anyLong())).thenAnswer(invocation -> users.get(invocation.<Long>getArgument(0)));
         when(userMapper.selectByUsernameAndTenant(anyString(), eq("default"))).thenAnswer(invocation -> users.values().stream()
                 .filter(row -> row.getUsername().equals(invocation.getArgument(0))).findFirst().orElse(null));
-        when(accountPolicy.isActivationOpen()).thenReturn(true);
+        when(accountPolicy.isBreakGlassResetOpen()).thenReturn(true);
         when(accountPolicy.isBreakGlassResettable(any())).thenAnswer(invocation -> {
             SysUser row = invocation.getArgument(0);
             return row != null && "bg-01".equals(row.getUsername()) && "管理者".equals(row.getRole())
@@ -252,8 +252,8 @@ class BreakGlassAccountResetServiceTest {
     }
 
     @Test
-    void 設定コードの入口が無い方式では申請も承認も受け付けない() {
-        when(accountPolicy.isActivationOpen()).thenReturn(false);
+    void 緊急の口座のログインの入口を閉じた構成では申請も承認も受け付けない() {
+        when(accountPolicy.isBreakGlassResetOpen()).thenReturn(false);
         incidents.put(INCIDENT, pendingRow(OPS_A));
 
         assertRejected(() -> service.request(OPS_A, EMERGENCY, "理由", "CHG"), 409, "error.breakGlassReset.unavailable");

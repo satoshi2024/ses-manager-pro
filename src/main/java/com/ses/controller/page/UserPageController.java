@@ -46,8 +46,8 @@ public class UserPageController {
         com.ses.service.security.LocalAccountPolicy policy = localAccountPolicy.getIfAvailable();
         model.addAttribute("newUserPassword", policy == null ? "REQUIRED" : policy.newUserPassword().name());
         model.addAttribute("singleSignOnEnabled", singleSignOnEnabled());
-        // 「緊急の手続」の tab の、緊急の口座の登録し直し（設定コードの入口が開いている構成だけ。ENT-BREAKGLASS-UI B2）
-        model.addAttribute("breakGlassAccountResetAvailable", policy != null && policy.isActivationOpen());
+        // 「緊急の手続」の tab の、緊急の口座の登録し直し（両方式。緊急の口座のログインの入口を閉じた構成だけ出さない。ENT-BREAKGLASS-UI B2）
+        model.addAttribute("breakGlassAccountResetAvailable", policy != null && policy.isBreakGlassResetOpen());
         model.addAttribute("mfaResetAvailable", mfaResetAvailable(request, authentication));
         model.addAttribute("userDeleteAvailable", userDeleteAvailable(request, authentication));
         return "user/list";
