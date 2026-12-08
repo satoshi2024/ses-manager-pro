@@ -4,10 +4,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -187,13 +194,61 @@ class RestoreCommandsTest {
                 invoice(1, "INV-202612-0042", "送付済", false), invoice(2, "INV-202612-0043", "送付済", false),
                 invoice(3, "INV-202612-0045", "送付済", false), invoice(4, "INV-202612-0044", "未送付", false),
                 invoice(5, "INV-202611-0010", "送付済", true), invoice(6, "X-1", "送付済", false), invoice(7, null, null, false));
-        Map<String, List<String>> groups = LostRecords.invoiceNumbers(rows);
+        Map<String, List<String>> groups = LostRecords.numbers(LostRecords.INVOICE_NO, rows);
         assertThat(groups).containsExactly(
                 Map.entry("2026-11（送付済・取消）", List.of("INV-202611-0010")),
                 Map.entry("2026-12（未送付）", List.of("INV-202612-0044")),
                 Map.entry("2026-12（送付済）", List.of("INV-202612-0042〜0043", "INV-202612-0045")),
                 Map.entry("（形の違う番号）", List.of("X-1", "（番号なし）")));
-        assertThat(LostRecords.invoicePrefixes(rows)).containsExactly("INV-202611-", "INV-202612-");
+        assertThat(LostRecords.prefixes(LostRecords.INVOICE_NO, rows)).containsExactly("INV-202611-", "INV-202612-");
+        assertThat(LostRecords.month(LostRecords.INVOICE_NO, "INV-202611-")).isEqualTo("2026-11");
+    }
+
+    @Test
+    void 契約と見積と受注とお問い合わせの番号も番号の月ごとにまとめ削除した物と頭の違う番号を分ける() {
+        List<LostRecords.Row> contracts = List.of(invoice(1, "C-202701-0003", "準備中", false), invoice(2, "C-202701-0004", "準備中", false),
+                invoice(3, "C-202612-0010", "稼動中", false), invoice(4, "C-202612-0011", "準備中", true), invoice(5, "INV-202612-0001", "準備中", false));
+        assertThat(LostRecords.numbers(LostRecords.CONTRACT_NO, contracts)).containsExactly(
+                Map.entry("2026-12（準備中・削除）", List.of("C-202612-0011")),
+                Map.entry("2026-12（稼動中）", List.of("C-202612-0010")),
+                Map.entry("2027-01（準備中）", List.of("C-202701-0003〜0004")),
+                Map.entry("（形の違う番号）", List.of("INV-202612-0001")));
+        assertThat(LostRecords.prefixes(LostRecords.CONTRACT_NO, contracts)).containsExactly("C-202612-", "C-202701-");
+        assertThat(LostRecords.numbers(LostRecords.QUOTATION_NO, List.of(invoice(1, "Q-202612-0031", "提出済", false))))
+                .containsExactly(Map.entry("2026-12（提出済）", List.of("Q-202612-0031")));
+        assertThat(LostRecords.numbers(LostRecords.ORDER_NO, List.of(invoice(1, "O-202612-0007", "取消", false))))
+                .containsExactly(Map.entry("2026-12（取消）", List.of("O-202612-0007")));
+        // お問い合わせは状態の列を読まず（状態は英字の内部の値）、論理削除も無いので、月だけでまとめる
+        assertThat(LostRecords.numbers(LostRecords.REQUEST_NO, List.of(invoice(1, "REQ-202612-0005", null, false),
+                invoice(2, "REQ-202612-0006", null, false)))).containsExactly(Map.entry("2026-12", List.of("REQ-202612-0005〜0006")));
+        assertThat(LostRecords.month(LostRecords.REQUEST_NO, "REQ-202612-")).isEqualTo("2026-12");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> LostRecords.month(LostRecords.CONTRACT_NO, "C-2026-12-"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 番号の頭と月の区切りと最後の番号の読み方はappの採番と同じ() throws IOException {
+        String service = "src/main/java/com/ses/service/";
+        assertThat(source(service + "impl/InvoiceServiceImpl.java")).contains("String prefix = \"INV-\" + monthStr + \"-\";",
+                "selectMaxInvoiceNoIncludingDeleted(prefix)");
+        assertThat(source(service + "impl/ContractServiceImpl.java"))
+                .contains("String prefix = \"C-\" + baseDate.format(DateTimeFormatter.ofPattern(\"yyyyMM\")) + \"-\";",
+                        "selectMaxContractNoIncludingDeleted(prefix, tenantId)");
+        assertThat(source(service + "impl/QuotationServiceImpl.java")).contains("baseDate.format(DateTimeFormatter.ofPattern(\"yyyyMM\"))",
+                "String prefix = \"Q-\" + monthStr + \"-\";", "selectMaxQuotationNoIncludingDeleted(prefix)");
+        assertThat(source(service + "impl/SalesOrderServiceImpl.java"))
+                .contains("String prefix = \"O-\" + baseDate.format(DateTimeFormatter.ofPattern(\"yyyyMM\")) + \"-\";", "selectMaxOrderNo(prefix)");
+        assertThat(source(service + "servicedesk/impl/ServiceRequestServiceImpl.java")).contains("now.format(DateTimeFormatter.ofPattern(\"yyyyMM\"))",
+                "String.format(\"REQ-%s-%04d\", month, next)", "seqMapper.selectLastNumber(tenantId, month)");
+        // 最後の番号は、論理削除した物も含めて引く（一覧の「戻した DB の最後の番号」と同じ）
+        String mapper = "src/main/java/com/ses/mapper/";
+        assertThat(source(mapper + "InvoiceMapper.java")).contains("MAX(invoice_no)");
+        assertThat(source(mapper + "ContractMapper.java")).contains("SELECT MAX(c.contract_no) FROM t_contract c");
+        assertThat(source(mapper + "QuotationMapper.java")).contains("SELECT MAX(quotation_no) FROM t_quotation WHERE quotation_no LIKE");
+        assertThat(source(mapper + "SalesOrderMapper.java")).contains("SELECT MAX(order_no) FROM t_sales_order WHERE order_no LIKE");
+        assertThat(source(mapper + "ServiceRequestSequenceMapper.java")).contains(LostRecords.REQUEST_COUNTER, "last_number", "request_month");
+        assertThat(LostRecords.SOURCES).filteredOn(source -> source.numbering() != null).extracting(source -> source.numbering().head())
+                .containsExactly("C", "INV", "Q", "O", "REQ");
     }
 
     @Test
@@ -209,11 +264,68 @@ class RestoreCommandsTest {
     @Test
     void 一覧に読む表は外へ出たIDを持つ表で氏名などは読まない() {
         assertThat(LostRecords.SOURCES).extracting(LostRecords.Source::table).containsExactly("t_engineer", "t_candidate", "sys_user",
-                "t_bp_availability", "m_customer", "t_project", "t_contract", "t_invoice");
+                "t_bp_availability", "m_customer", "t_project", "t_contract", "t_invoice", "t_quotation", "t_sales_order", "t_service_request");
         assertThat(Set.copyOf(LostRecords.SOURCES.stream().map(LostRecords.Source::table).toList())).hasSize(LostRecords.SOURCES.size());
     }
 
+    // ---- lock の後の確かめ直し
+
+    @Test
+    void lockの後にappが起動していれば変更の接続を開かず一つも進めない() {
+        MigratorShutdown shutdown = new MigratorShutdown();
+        AtomicInteger opened = new AtomicInteger();
+        MigratorException refused = catchThrowableOfType(MigratorException.class, () -> RestoreCommands.AdvanceIds.advanceLocked(context(shutdown),
+                () -> 1L, () -> {
+                    opened.incrementAndGet();
+                    throw new SQLException("開かない");
+                }, List.of(step())));
+        assertThat(refused.exit()).isEqualTo(MigratorExit.TARGET_MISMATCH);
+        assertThat(refused.getMessage()).contains("app が起動しました", "何も変えていません");
+        assertThat(opened).hasValue(0);
+        assertThat(shutdown.changesStarted()).isFalse();
+    }
+
+    @Test
+    void lockの後にappが動いていなければ変更の接続を開き数えられなければ何も変えずに止める() {
+        MigratorShutdown shutdown = new MigratorShutdown();
+        AtomicInteger opened = new AtomicInteger();
+        MigratorException failed = catchThrowableOfType(MigratorException.class, () -> RestoreCommands.AdvanceIds.advanceLocked(context(shutdown),
+                () -> 0L, () -> {
+                    opened.incrementAndGet();
+                    throw new SQLException("接続できない");
+                }, List.of(step())));
+        // 生存の数が 0 なら変更の接続へ進む（ここでは開けないので、変更を始めずに止まる）
+        assertThat(opened).hasValue(1);
+        assertThat(failed.exit()).isEqualTo(MigratorExit.CONNECTION_FAILED);
+        assertThat(failed.getMessage()).contains("何も変えていません");
+        assertThat(shutdown.changesStarted()).isFalse();
+
+        MigratorException unreadable = catchThrowableOfType(MigratorException.class, () -> RestoreCommands.AdvanceIds.advanceLocked(context(shutdown),
+                () -> {
+                    throw new SQLException("数えられない");
+                }, () -> {
+                    opened.incrementAndGet();
+                    throw new SQLException("開かない");
+                }, List.of(step())));
+        assertThat(unreadable.exit()).isEqualTo(MigratorExit.CONNECTION_FAILED);
+        assertThat(opened).hasValue(1);
+    }
+
     // ---- 部品
+
+    private static MigratorContext context(MigratorShutdown shutdown) {
+        MigratorEvidence evidence = new MigratorEvidence(Clock.systemUTC(), new MigratorBuild(true, null, null, null), null, line -> {
+        });
+        return new MigratorContext(null, null, evidence, shutdown, null);
+    }
+
+    private static IdCounters.Step step() {
+        return new IdCounters.Step(counter("t_engineer", 5_004L, 5_003L), counter("t_engineer", 5_010L, 5_009L), 100_005_010L, true);
+    }
+
+    private static String source(String path) throws IOException {
+        return Files.readString(Path.of(path), StandardCharsets.UTF_8);
+    }
 
     private static MigratorArguments arguments(String... options) throws MigratorException {
         List<String> all = new ArrayList<>(List.of("restore", "advance-ids", "--expect-host=" + HOST, "--expect-schema=ses_manager_db"));

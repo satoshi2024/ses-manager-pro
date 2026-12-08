@@ -446,27 +446,46 @@ class CloudFormationRestoreRunbookTest {
     }
 
     /**
-     * 戻すと ID の続きと請求書の番号も戻るので、app を起動する前に ID の続きを進め、失われた登録を一覧にする。一覧の取り出し方は、命令が書く
-     * 証拠の行の形に合う。ID で外と結び付く 4 つの物（保全・公開の ID・契約書の PDF・請求書の番号）の扱いを、それぞれの章に書く。
+     * 戻すと ID の続きと月ごとの番号も戻るので、app を起動する前に ID の続きを進め、失われた登録を一覧にする。一覧の取り出し方は、命令が書く
+     * 証拠の行の形に合う。ID か番号で外と結び付く物（保全・公開の ID・契約書の PDF・請求書の番号・契約・見積・受注・お問い合わせの番号）の扱いを、
+     * それぞれの章に書く。表の番号の行は、一覧が番号を出す種類と同じ。
      */
     @Test
-    void 起動の前にIDの続きを進め失われた登録を一覧にして4つの物を扱う() throws IOException {
+    void 起動の前にIDの続きを進め失われた登録を一覧にしてIDと番号で外と結び付く物を扱う() throws IOException {
         String text = text();
         String rewind = section(text, "### 6.6");
         assertThat(text).containsSubsequence("### 6.5", "### 6.6 ID と番号の巻き戻りに備える（app を起動する前に必ず）", "\"restore\",\"advance-ids\"",
                 "\"restore\",\"lost-records\"", "## 7.", "## 8.", "**6.6 の 1（ID の続きを進める）が終了 code 0 で終わってから行います。**",
                 "`DesiredCount` だけを `1` にして更新します");
         assertThat(rewind).contains("| 保全（", "| 外部システムへの公開の ID（", "| 契約書の PDF（保存先 `contracts/<契約の ID>/`）", "| 請求書の番号（",
-                "（10.2 の 2）", "（11 章の 6）", "（9 章の 7）", "（9 章の 6）", "--compare-host` を外して実行します", "終了 code 6", "終了 code 7");
+                "| 契約・見積・受注・お問い合わせの番号（", "（10.2 の 2）", "（11 章の 6）", "（9 章の 7）", "（9 章の 6）", "（9 章の 8）",
+                "--compare-host` を外して実行します", "終了 code 6", "終了 code 7").doesNotContain("4 つ");
+        // 表の番号の行と 6.6 の書き出しは、一覧が番号を出す種類（請求書・契約・見積・受注・お問い合わせ）を全て挙げる
+        List<String> kinds = LostRecords.SOURCES.stream().filter(source -> source.numbering() != null)
+                .map(source -> source.numbering().title().replace("の番号", "")).toList();
+        assertThat(kinds).containsExactlyInAnyOrder("請求書", "契約", "見積", "受注", "お問い合わせ");
+        assertThat(rewind).contains("請求書・契約・見積・受注・お問い合わせの番号の続きも、戻す時点の値に戻ります");
+        for (LostRecords.Source source : LostRecords.SOURCES) {
+            if (source.numbering() != null) {
+                assertThat(rewind).as(source.table()).contains("「" + source.numbering().title());
+            }
+        }
         // 一覧は、命令が書く検査の行の group と題で取り出す
         assertThat(rewind).contains("select(.group == \"" + RestoreCommands.LOST + "\")", "「請求書の番号 2026-12（送付済）」", "（戻した DB の最後の")
                 .contains("`schema.changes`", "`schema.lastOperationAt`");
         String sources = Files.readString(Path.of("src", "main", "java", "com", "ses", "migrator", "RestoreCommands.java"), StandardCharsets.UTF_8);
-        assertThat(sources).contains("\"請求書の番号 \" + group.getKey()", "\"請求書の番号 \" + month + \"（戻した DB の最後の番号）\"", "evidence.schema(\"changes\"",
+        assertThat(sources).contains("numbering.title() + \" \" + group.getKey()",
+                "numbering.title() + \" \" + LostRecords.month(numbering, prefix) + \"（戻した DB の最後の番号）\"", "evidence.schema(\"changes\"",
                 "\"lastOperationAt\"");
-        assertThat(LostRecords.invoiceNumbers(List.of(new LostRecords.Row(1, "2026-12-01 10:00:00", "INV-202612-0042", "送付済", false),
+        assertThat(LostRecords.INVOICE_NO.title()).isEqualTo("請求書の番号");
+        assertThat(LostRecords.numbers(LostRecords.INVOICE_NO, List.of(new LostRecords.Row(1, "2026-12-01 10:00:00", "INV-202612-0042", "送付済", false),
                 new LostRecords.Row(2, "2026-12-01 10:00:00", "INV-202612-0043", "送付済", true))).keySet())
                 .containsExactly("2026-12（送付済・取消）", "2026-12（送付済）");
+        assertThat(LostRecords.numbers(LostRecords.CONTRACT_NO, List.of(new LostRecords.Row(1, "2026-12-01 10:00:00", "C-202612-0042", "準備中", true)))
+                .keySet()).containsExactly("2026-12（準備中・削除）");
+        assertThat(LostRecords.numbers(LostRecords.REQUEST_NO, List.of(new LostRecords.Row(1, "2026-12-01 10:00:00", "REQ-202612-0042", null, false)))
+                .keySet()).containsExactly("2026-12");
+        assertThat(rewind).contains("「・削除」", "「お問い合わせの番号 2026-12」");
         assertThat(section(text, "## 9.")).contains("「（送付済・取消）」");
         // 請求書: 同じ顧客に同じ番号で作り直すか、明示的に取り消す（番号は手で決められない）
         String business = section(text, "## 9.");
@@ -475,11 +494,33 @@ class CloudFormationRestoreRunbookTest {
         assertThat(mainSources()).contains("@PostMapping(\"/generate\")", "@PutMapping(\"/{id}/void\")", "\"invoice.void\"",
                 "String title = \"app の全ての instance が止まっている\";");
         assertThat(rewind).contains("「app の全ての instance が止まっている」が不合格なら");
+        // 時計のずれを許す・同じ server で拒まれたら 6.2〜6.4 をやり直す・古い instance は 11 章の後に止めてよい
+        assertThat(rewind).contains("1 分以上後なら、違う時点の DB です（記録の時刻は app の server の時計なので", "DNS の反映を待ち（5.5）、6.2〜6.4 をやり直して",
+                "11 章を終えたら、止めてかまいません（12 章の 1）");
+        assertThat(section(text, "### 5.5")).containsSubsequence("終了 code 8 で、message に `--compare-host` が出ない時", "6.5 で直した後",
+                "message に `--compare-host` が出る時は、古い instance に繋がらないので、3 の方法で確かめます");
         // 保全: 本人で確かめ、入れ直した後の新しい ID で始め直す。古い ID の保全は 11 章の後に解除する
         assertThat(section(text, "### 10.2")).contains("ID ではなく本人", "**新しい ID**", "古い ID の");
         assertThat(section(text, "## 11.")).contains("古い ID の保全");
         // 契約書の PDF: どの契約にも付かないので、入れ直した契約に添付し直す
         assertThat(business).contains("`contracts/` で始まる名前の物", "添付し直します");
+        // 他の番号: 11 章の 3 の前に決め、同じ番号で作り直すか、飛ばすか、相手に知らせる。契約の番号は自動更新の草案にも振られる
+        String numbers = business.substring(business.indexOf("8. 契約・見積・受注・お問い合わせの番号"));
+        assertThat(numbers).containsSubsequence("契約は契約の開始月、見積・受注・お問い合わせは作った日の月",
+                "**扱いは 11 章の 3 の前に決め、作り直す物も 11 章の 3 の前に作ります。**", "毎日 7:30 に作る自動更新の草案", "同じ番号で作り直す:",
+                "`uri=/api/contracts`", "`uri=/api/quotations`", "`uri=/api/sales-orders`", "`uri=/api/service-desk/requests`",
+                "`uri=/api/portal/customer/service-desk/requests`", "番号を飛ばす", "すぐに削除します", "お問い合わせは削除できないので、飛ばせません",
+                "相手に知らせる:", "（戻した DB の最後の番号）");
+        assertThat(mainSources()).contains("@Scheduled(cron = \"0 30 7 * * *\")", "contractRenewalDraftDaily", "@RequestMapping(\"/api/contracts\")",
+                "@RequestMapping(\"/api/quotations\")", "@RequestMapping(\"/api/sales-orders\")", "@RequestMapping(\"/api/service-desk/requests\")",
+                "@RequestMapping(\"/api/portal/customer/service-desk/requests\")", "error.quotation.deleteNonDraft", "error.order.deleteNotAllowed");
+        assertThat(section(text, "## 11.")).contains("3. 9 章の 8 の番号の扱いを済ませ、9 章の 6 の請求書の番号の扱いを決めてから行います",
+                "番号を飛ばすためだけに作った請求書・契約（9 章の 6 と 8 で控えた番号と時刻）の event も届く");
+        // 請求書の取消: 承認を経る・締めた月は作れず取り消せない・外部システムへ event が出る
+        assertThat(business).contains("取消は、承認されてから行われます", "月次の締めの画面で締めを解除し（承認が要ります）",
+                "番号を飛ばすためだけに作った請求書の、作成と取消の event も、11 章の 6 で外部システムへ届きます");
+        assertThat(mainSources()).contains("monthlyClosingService.assertOpenForUpdate(month);", "\"closing.reopen\"", "\"generate\", \"changeStatus\"",
+                "\"deletePayment\", \"voidInvoice\"");
     }
 
     /**

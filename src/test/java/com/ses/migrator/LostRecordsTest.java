@@ -16,8 +16,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class LostRecordsTest {
 
     private static final LostRecords.Source ENGINEERS = LostRecords.SOURCES.get(0);
-    private static final LostRecords.Source INVOICES = LostRecords.SOURCES.stream().filter(source -> source.table().equals(LostRecords.INVOICES))
-            .findFirst().orElseThrow();
+    private static final LostRecords.Source INVOICES = source(LostRecords.INVOICES);
+    private static final List<String> NUMBERED = List.of("t_invoice", "t_contract", "t_quotation", "t_sales_order", "t_service_request",
+            LostRecords.REQUEST_COUNTER);
 
     private UploadsTestDatabase restored;
     private UploadsTestDatabase old;
@@ -28,7 +29,9 @@ class LostRecordsTest {
         old = UploadsTestDatabase.create();
         for (UploadsTestDatabase database : List.of(restored, old)) {
             database.sql("DELETE FROM t_engineer");
-            database.sql("DELETE FROM t_invoice");
+            for (String table : NUMBERED) {
+                database.sql("DELETE FROM " + table);
+            }
         }
     }
 
@@ -53,7 +56,7 @@ class LostRecordsTest {
         assertThat(found.rows()).extracting(LostRecords.Row::id).containsExactly(5004L, 5006L, 5007L, 5009L);
         assertThat(found.rows()).allSatisfy(row -> {
             assertThat(row.createdAt()).startsWith("2026-12-08 10:");
-            assertThat(row.invoiceNo()).isNull();
+            assertThat(row.number()).isNull();
         });
         assertThat(LostRecords.ranges(found.rows().stream().map(LostRecords.Row::id).toList())).containsExactly("5004", "5006〜5007", "5009");
     }
@@ -77,13 +80,73 @@ class LostRecordsTest {
         invoice(old, 8005, "INV-202701-0001", "送付済", 0);
         LostRecords.Found found = LostRecords.compare(INVOICES, restored.connection(), old.connection());
         assertThat(found.rows()).extracting(LostRecords.Row::id).containsExactly(8003L, 8004L, 8005L);
-        Map<String, List<String>> groups = LostRecords.invoiceNumbers(found.rows());
+        Map<String, List<String>> groups = LostRecords.numbers(LostRecords.INVOICE_NO, found.rows());
         assertThat(groups).containsExactly(
                 Map.entry("2026-12（送付済・取消）", List.of("INV-202612-0004")),
                 Map.entry("2026-12（送付済）", List.of("INV-202612-0003")),
                 Map.entry("2027-01（送付済）", List.of("INV-202701-0001")));
-        assertThat(LostRecords.lastInvoiceNo(restored.connection(), "INV-202612-")).isEqualTo("INV-202612-0002");
-        assertThat(LostRecords.lastInvoiceNo(restored.connection(), "INV-202701-")).isNull();
+        assertThat(LostRecords.lastNumber(restored.connection(), INVOICES, "INV-202612-")).isEqualTo("INV-202612-0002");
+        assertThat(LostRecords.lastNumber(restored.connection(), INVOICES, "INV-202701-")).isNull();
+    }
+
+    @Test
+    void 契約と見積と受注は番号と状態と削除を読み戻したDBの最後の番号を削除した物も含めて引く() throws Exception {
+        contract(restored, 9001, "C-202612-0001", "稼動中", 0);
+        contract(restored, 9002, "C-202612-0002", "準備中", 1);
+        contract(old, 9001, "C-202612-0001", "稼動中", 0);
+        contract(old, 9002, "C-202612-0002", "準備中", 1);
+        contract(old, 9003, "C-202612-0003", "準備中", 0);
+        contract(old, 9004, "C-202701-0001", "準備中", 0);
+        LostRecords.Source contracts = source("t_contract");
+        LostRecords.Found found = LostRecords.compare(contracts, restored.connection(), old.connection());
+        assertThat(found.rows()).extracting(LostRecords.Row::id).containsExactly(9003L, 9004L);
+        assertThat(LostRecords.numbers(LostRecords.CONTRACT_NO, found.rows())).containsExactly(
+                Map.entry("2026-12（準備中）", List.of("C-202612-0003")),
+                Map.entry("2027-01（準備中）", List.of("C-202701-0001")));
+        // 削除した 0002 も、app は使った番号として数える
+        assertThat(LostRecords.lastNumber(restored.connection(), contracts, "C-202612-")).isEqualTo("C-202612-0002");
+        assertThat(LostRecords.lastNumber(restored.connection(), contracts, "C-202701-")).isNull();
+
+        quotation(restored, 9101, "Q-202612-0030", "提出済", 0);
+        quotation(old, 9101, "Q-202612-0030", "提出済", 0);
+        quotation(old, 9102, "Q-202612-0031", "提出済", 0);
+        quotation(old, 9103, "Q-202612-0032", "下書き", 1);
+        LostRecords.Source quotations = source("t_quotation");
+        LostRecords.Found quoted = LostRecords.compare(quotations, restored.connection(), old.connection());
+        assertThat(LostRecords.numbers(LostRecords.QUOTATION_NO, quoted.rows())).containsExactly(
+                Map.entry("2026-12（下書き・削除）", List.of("Q-202612-0032")),
+                Map.entry("2026-12（提出済）", List.of("Q-202612-0031")));
+        assertThat(LostRecords.lastNumber(restored.connection(), quotations, "Q-202612-")).isEqualTo("Q-202612-0030");
+
+        order(old, 9201, "O-202612-0001", "受領確認");
+        LostRecords.Source orders = source("t_sales_order");
+        LostRecords.Found ordered = LostRecords.compare(orders, restored.connection(), old.connection());
+        assertThat(LostRecords.numbers(LostRecords.ORDER_NO, ordered.rows())).containsExactly(Map.entry("2026-12（受領確認）", List.of("O-202612-0001")));
+        assertThat(LostRecords.lastNumber(restored.connection(), orders, "O-202612-")).isNull();
+    }
+
+    @Test
+    void お問い合わせの番号は月だけでまとめ戻したDBの最後の番号を月ごとの採番の表から引く() throws Exception {
+        request(restored, 9301, "REQ-202612-0001");
+        request(restored, 9302, "REQ-202612-0002");
+        restored.sql("INSERT INTO " + LostRecords.REQUEST_COUNTER + " (tenant_id, request_month, last_number) VALUES ('default', '202612', 2)");
+        restored.sql("INSERT INTO " + LostRecords.REQUEST_COUNTER + " (tenant_id, request_month, last_number) VALUES ('default', '202701', 0)");
+        request(old, 9301, "REQ-202612-0001");
+        request(old, 9302, "REQ-202612-0002");
+        request(old, 9303, "REQ-202612-0003");
+        request(old, 9304, "REQ-202612-0004");
+        request(old, 9305, "REQ-202701-0001");
+        LostRecords.Source requests = source("t_service_request");
+        LostRecords.Found found = LostRecords.compare(requests, restored.connection(), old.connection());
+        assertThat(found.rows()).extracting(LostRecords.Row::id).containsExactly(9303L, 9304L, 9305L);
+        assertThat(found.rows()).allSatisfy(row -> assertThat(row.status()).isNull());
+        assertThat(LostRecords.numbers(LostRecords.REQUEST_NO, found.rows())).containsExactly(
+                Map.entry("2026-12", List.of("REQ-202612-0003〜0004")),
+                Map.entry("2027-01", List.of("REQ-202701-0001")));
+        assertThat(LostRecords.lastNumber(restored.connection(), requests, "REQ-202612-")).isEqualTo("REQ-202612-0002");
+        // 採番の行が 0 か無ければ、その月はまだ振っていない
+        assertThat(LostRecords.lastNumber(restored.connection(), requests, "REQ-202701-")).isNull();
+        assertThat(LostRecords.lastNumber(restored.connection(), requests, "REQ-202702-")).isNull();
     }
 
     @Test
@@ -95,6 +158,32 @@ class LostRecordsTest {
         assertThat(found.rows()).isEmpty();
         restored.sql("DELETE FROM t_audit_log");
         assertThat(LostRecords.lastOperationAt(restored.connection())).isNull();
+    }
+
+    private static LostRecords.Source source(String table) {
+        return LostRecords.SOURCES.stream().filter(source -> source.table().equals(table)).findFirst().orElseThrow();
+    }
+
+    private static void contract(UploadsTestDatabase database, long id, String number, String status, int deleted) throws Exception {
+        database.sql("INSERT INTO t_contract (id, contract_no, engineer_id, project_id, customer_id, contract_type, start_date, selling_price, "
+                + "cost_price, status, deleted_flag, created_at) VALUES (" + id + ", '" + number + "', 1, 1, 1, '準委任', DATE '"
+                + number.substring(2, 6) + "-" + number.substring(6, 8) + "-01', 100, 50, '" + status + "', " + deleted
+                + ", TIMESTAMP '2026-12-08 10:40:00')");
+    }
+
+    private static void quotation(UploadsTestDatabase database, long id, String number, String status, int deleted) throws Exception {
+        database.sql("INSERT INTO t_quotation (id, quotation_no, customer_id, title, unit_price, status, deleted_flag, created_at) VALUES (" + id
+                + ", '" + number + "', 1, '件名は読まない', 100, '" + status + "', " + deleted + ", TIMESTAMP '2026-12-08 10:41:00')");
+    }
+
+    private static void order(UploadsTestDatabase database, long id, String number, String status) throws Exception {
+        database.sql("INSERT INTO t_sales_order (id, order_no, customer_id, order_date, status, created_at) VALUES (" + id + ", '" + number
+                + "', 1, DATE '2026-12-08', '" + status + "', TIMESTAMP '2026-12-08 10:42:00')");
+    }
+
+    private static void request(UploadsTestDatabase database, long id, String number) throws Exception {
+        database.sql("INSERT INTO t_service_request (id, request_no, customer_id, category, priority, channel, subject, description, created_at) "
+                + "VALUES (" + id + ", '" + number + "', 1, 'OTHER', 'P3', 'PORTAL', '件名は読まない', '本文は読まない', TIMESTAMP '2026-12-08 10:43:00')");
     }
 
     private static void engineer(UploadsTestDatabase database, long id) throws Exception {

@@ -113,9 +113,11 @@ class RestoreCommandsMySqlTest {
         }
         for (MySQLContainer<?> server : List.of(RESTORED, OLD)) {
             data(server, new long[]{5001, 5002, 5003, 5005}, 7001, 7002, 7003);
+            numbered(server, false);
         }
         // 古い instance にだけある登録（5004 は、戻す時点の直前に始まり、後で確定した登録）
         data(OLD, new long[]{5004, 5006, 5007, 5009}, 7004, 7005, 7006, 7007);
+        numbered(OLD, true);
     }
 
     @AfterAll
@@ -228,8 +230,12 @@ class RestoreCommandsMySqlTest {
         JsonNode lost = listed.evidence().path("schema").path("lostRecords");
         assertThat(lost.path("t_engineer").asInt()).isEqualTo(4);
         assertThat(lost.path("t_invoice").asInt()).isEqualTo(4);
-        assertThat(lost.path("t_contract").asInt(-1)).isZero();
-        assertThat(listed.evidence().path("message").asText()).contains("8 件");
+        assertThat(lost.path("t_contract").asInt()).isEqualTo(2);
+        assertThat(lost.path("t_quotation").asInt()).isEqualTo(1);
+        assertThat(lost.path("t_sales_order").asInt()).isEqualTo(1);
+        assertThat(lost.path("t_service_request").asInt()).isEqualTo(1);
+        assertThat(lost.path("m_customer").asInt(-1)).isZero();
+        assertThat(listed.evidence().path("message").asText()).contains("13 件");
         Map<String, String> observed = new LinkedHashMap<>();
         for (JsonNode check : MigratorProcess.checks(listed.output())) {
             if (check.path("group").asText().equals(RestoreCommands.LOST)) {
@@ -243,7 +249,20 @@ class RestoreCommandsMySqlTest {
                 .containsEntry("請求書の番号 2026-12（送付済・取消）", "INV-202612-0006")
                 .containsEntry("請求書の番号 2027-01（送付済）", "INV-202701-0001")
                 .containsEntry("請求書の番号 2026-12（戻した DB の最後の番号）", "INV-202612-0003（app が次に振るのは、この次の番号）")
-                .containsEntry("請求書の番号 2027-01（戻した DB の最後の番号）", "無い（app が次に振るのは INV-202701-0001）");
+                .containsEntry("請求書の番号 2027-01（戻した DB の最後の番号）", "無い（app が次に振るのは INV-202701-0001）")
+                // 契約・見積・受注・お問い合わせの番号も同じ形（契約の 0002 は削除した物で、最後の番号に数える）
+                .containsEntry("契約の ID", "6003〜6004")
+                .containsEntry("契約の番号 2026-12（準備中）", "C-202612-0003")
+                .containsEntry("契約の番号 2027-01（準備中）", "C-202701-0001")
+                .containsEntry("契約の番号 2026-12（戻した DB の最後の番号）", "C-202612-0002（app が次に振るのは、この次の番号）")
+                .containsEntry("契約の番号 2027-01（戻した DB の最後の番号）", "無い（app が次に振るのは C-202701-0001）")
+                .containsEntry("見積の番号 2026-12（提出済）", "Q-202612-0031")
+                .containsEntry("見積の番号 2026-12（戻した DB の最後の番号）", "Q-202612-0030（app が次に振るのは、この次の番号）")
+                .containsEntry("受注の番号 2026-12（受領確認）", "O-202612-0001")
+                .containsEntry("受注の番号 2026-12（戻した DB の最後の番号）", "無い（app が次に振るのは O-202612-0001）")
+                .containsEntry("お問い合わせの番号 2026-12", "REQ-202612-0002")
+                .containsEntry("お問い合わせの番号 2026-12（戻した DB の最後の番号）", "REQ-202612-0001（app が次に振るのは、この次の番号）");
+        assertThat(observed.get("契約（外部システムへの公開の ID・契約書の PDF の保存先（contracts/<契約の ID>/）・契約の番号）")).startsWith("2 件（作成 ");
         assertThat(observed.get("要員（保全の対象・外部システムへの公開の ID）")).startsWith("4 件（作成 2026-12-08 10:");
         // 個人情報は読まない。どちらの DB も変えない
         assertThat(listed.output()).doesNotContain(PII);
@@ -303,6 +322,35 @@ class RestoreCommandsMySqlTest {
             statements.add("INSERT INTO " + SCHEMA + ".t_invoice (id, invoice_no, customer_id, billing_month, subtotal, tax, total, status, deleted_flag, "
                     + "created_at) VALUES (" + id + ", '" + number + "', 1, '" + number.substring(4, 8) + "-" + number.substring(8, 10) + "', 100, 10, 110, '"
                     + status + "', " + (index == 6 ? 1 : 0) + ", TIMESTAMP '2026-12-08 10:30:00')");
+        }
+        root(server, statements.toArray(String[]::new));
+    }
+
+    /**
+     * 契約・見積・受注・お問い合わせの行と、お問い合わせの月ごとの採番の表。両方に入れる行（{@code oldOnly} が偽）と、古い instance にだけ入れる行
+     * （戻す時点より後に作った物）。件名・本文は個人情報に見立て、一覧に出ないことを確かめる。
+     */
+    private static void numbered(MySQLContainer<?> server, boolean oldOnly) throws SQLException {
+        List<String> statements = new ArrayList<>(List.of("SET SESSION FOREIGN_KEY_CHECKS = 0"));
+        String contract = "INSERT INTO " + SCHEMA + ".t_contract (id, contract_no, engineer_id, project_id, customer_id, contract_type, start_date, "
+                + "selling_price, cost_price, status, deleted_flag, created_at) VALUES ";
+        String quotation = "INSERT INTO " + SCHEMA + ".t_quotation (id, quotation_no, customer_id, title, unit_price, status, deleted_flag, created_at) VALUES ";
+        String request = "INSERT INTO " + SCHEMA + ".t_service_request (id, request_no, customer_id, category, priority, channel, subject, description, "
+                + "created_at) VALUES ";
+        if (!oldOnly) {
+            statements.add(contract + "(6001, 'C-202612-0001', 1, 1, 1, '準委任', DATE '2026-12-01', 100, 50, '稼動中', 0, TIMESTAMP '2026-12-08 09:40:00'), "
+                    + "(6002, 'C-202612-0002', 1, 1, 1, '準委任', DATE '2026-12-01', 100, 50, '準備中', 1, TIMESTAMP '2026-12-08 09:41:00')");
+            statements.add(quotation + "(6101, 'Q-202612-0030', 1, '" + PII + "', 100, '提出済', 0, TIMESTAMP '2026-12-08 09:42:00')");
+            statements.add(request + "(6301, 'REQ-202612-0001', 1, 'OTHER', 'P3', 'PORTAL', '" + PII + "', '" + PII + "', TIMESTAMP '2026-12-08 09:43:00')");
+            statements.add("INSERT INTO " + SCHEMA + "." + LostRecords.REQUEST_COUNTER + " (tenant_id, request_month, last_number) VALUES ('default', '202612', 1)");
+        } else {
+            statements.add(contract + "(6003, 'C-202612-0003', 1, 1, 1, '準委任', DATE '2026-12-01', 100, 50, '準備中', 0, TIMESTAMP '2026-12-08 10:40:00'), "
+                    + "(6004, 'C-202701-0001', 1, 1, 1, '準委任', DATE '2027-01-01', 100, 50, '準備中', 0, TIMESTAMP '2026-12-08 10:41:00')");
+            statements.add(quotation + "(6102, 'Q-202612-0031', 1, '" + PII + "', 100, '提出済', 0, TIMESTAMP '2026-12-08 10:42:00')");
+            statements.add("INSERT INTO " + SCHEMA + ".t_sales_order (id, order_no, customer_id, order_date, status, created_at) VALUES "
+                    + "(6201, 'O-202612-0001', 1, DATE '2026-12-08', '受領確認', TIMESTAMP '2026-12-08 10:43:00')");
+            statements.add(request + "(6302, 'REQ-202612-0002', 1, 'OTHER', 'P3', 'PORTAL', '" + PII + "', '" + PII + "', TIMESTAMP '2026-12-08 10:44:00')");
+            statements.add("UPDATE " + SCHEMA + "." + LostRecords.REQUEST_COUNTER + " SET last_number = 2 WHERE tenant_id = 'default' AND request_month = '202612'");
         }
         root(server, statements.toArray(String[]::new));
     }

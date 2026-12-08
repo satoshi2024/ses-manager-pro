@@ -14,7 +14,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * DB を過去の時点に戻した後、app を起動する前の命令（AWS の戻す手順書）。戻した DB では、表ごとの ID の続き（AUTO_INCREMENT）と請求書の番号が
+ * DB を過去の時点に戻した後、app を起動する前の命令（AWS の戻す手順書）。戻した DB では、表ごとの ID の続き（AUTO_INCREMENT）と月ごとの番号が
  * 戻した時点に戻り、その後に作られて失われた登録の ID と番号が、別の登録にもう一度振られる。{@code restore advance-ids} は ID の続きを先へ進め、
  * {@code restore lost-records} は、名前を変えて残した古い instance にだけある登録を一覧にする（読むだけ）。
  */
@@ -206,41 +206,61 @@ final class RestoreCommands {
 
         private static void advance(MigratorContext context, JdbcTarget target, String user, String password, List<IdCounters.Step> changes)
                 throws MigratorException {
-            MigratorEvidence evidence = context.evidence();
             try (MigratorLock lock = MigratorLock.acquire(target, user, password, KIND.lockName())) {
-                Connection check = null;
-                Connection alter = null;
-                int done = 0;
-                try {
-                    check = MigratorConnections.openReadOnly(target, user, password);
-                    if (DatabaseChecks.runningApplications(check) != 0) {
-                        throw new MigratorException(MigratorExit.TARGET_MISMATCH,
-                                "検査の後、ID の続きを進める前に、app が起動しました。app を止めてから実行し直してください。この実行では何も変えていません");
+                log.info("lock を取りました（lock の接続 {}）", lock.connectionId());
+                advanceLocked(context, () -> {
+                    try (Connection check = MigratorConnections.openReadOnly(target, user, password)) {
+                        return DatabaseChecks.runningApplications(check);
                     }
-                    alter = MigratorConnections.openForMark(target, user, password);
-                    context.shutdown().beginChanges();
-                    evidence.recovery(null, false, true, RERUN);
-                    log.info("{} 表の ID の続きを進めます（lock の接続 {}）", changes.size(), lock.connectionId());
-                    for (IdCounters.Step step : changes) {
-                        if (context.shutdown().stopping()) {
-                            throw new MigratorException(MigratorExit.MIGRATION_FAILED, "停止の信号を受けたため、" + done + " 表を進めた所で止めました");
-                        }
-                        try (Statement statement = alter.createStatement()) {
-                            statement.execute(IdCounters.alter(step));
-                        }
-                        done++;
-                    }
-                    log.info("{} 表の ID の続きを進めました", done);
-                } catch (SQLException failure) {
-                    if (!context.shutdown().changesStarted()) {
-                        throw new MigratorException(MigratorExit.CONNECTION_FAILED,
-                                "ID の続きを進める前に、接続が切れました（" + SafeFailure.describe(failure) + "）。何も変えていません");
-                    }
-                    throw new MigratorException(MigratorExit.MIGRATION_FAILED, done + " 表を進めた所で失敗しました（" + SafeFailure.describe(failure) + "）");
-                } finally {
-                    MigratorConnections.closeQuietly(alter);
-                    MigratorConnections.closeQuietly(check);
+                }, () -> MigratorConnections.openForMark(target, user, password), changes);
+            }
+        }
+
+        /** 接続の失敗を投げてよい供給（lock の後の処理を、接続と app の生存の数え方から切り離して確かめるため）。 */
+        @FunctionalInterface
+        interface SqlSupplier<T> {
+            T get() throws SQLException, MigratorException;
+        }
+
+        /**
+         * lock を取った後の処理。検査から lock までの間に app が起動していないかを数え直し、起動していれば、変更の接続を開かず、1 つも進めずに止める。
+         * 起動していなければ、表ごとに ID の続きを進める。
+         *
+         * @param running 動いている app の instance の数
+         * @param opener  ID の続きを進める接続
+         */
+        static void advanceLocked(MigratorContext context, SqlSupplier<Long> running, SqlSupplier<Connection> opener, List<IdCounters.Step> changes)
+                throws MigratorException {
+            MigratorEvidence evidence = context.evidence();
+            Connection alter = null;
+            int done = 0;
+            try {
+                if (running.get() != 0) {
+                    throw new MigratorException(MigratorExit.TARGET_MISMATCH,
+                            "検査の後、ID の続きを進める前に、app が起動しました。app を止めてから実行し直してください。この実行では何も変えていません");
                 }
+                alter = opener.get();
+                context.shutdown().beginChanges();
+                evidence.recovery(null, false, true, RERUN);
+                log.info("{} 表の ID の続きを進めます", changes.size());
+                for (IdCounters.Step step : changes) {
+                    if (context.shutdown().stopping()) {
+                        throw new MigratorException(MigratorExit.MIGRATION_FAILED, "停止の信号を受けたため、" + done + " 表を進めた所で止めました");
+                    }
+                    try (Statement statement = alter.createStatement()) {
+                        statement.execute(IdCounters.alter(step));
+                    }
+                    done++;
+                }
+                log.info("{} 表の ID の続きを進めました", done);
+            } catch (SQLException failure) {
+                if (!context.shutdown().changesStarted()) {
+                    throw new MigratorException(MigratorExit.CONNECTION_FAILED,
+                            "ID の続きを進める前に、接続が切れました（" + SafeFailure.describe(failure) + "）。何も変えていません");
+                }
+                throw new MigratorException(MigratorExit.MIGRATION_FAILED, done + " 表を進めた所で失敗しました（" + SafeFailure.describe(failure) + "）");
+            } finally {
+                MigratorConnections.closeQuietly(alter);
             }
         }
 
@@ -299,7 +319,8 @@ final class RestoreCommands {
         @Override
         public String usage() {
             return "restore lost-records --expect-host=<戻した DB の host> --expect-schema=<schema> --compare-host=<古い instance の host>\n"
-                    + "      古い instance にだけある（戻す時点より後に作られた）登録の ID と請求書の番号を一覧にする（どちらも読むだけ）";
+                    + "      古い instance にだけある（戻す時点より後に作られた）登録の ID と、請求書・契約・見積・受注・お問い合わせの番号を一覧にする"
+                    + "（どちらも読むだけ）";
         }
 
         @Override
@@ -364,14 +385,14 @@ final class RestoreCommands {
             }
             List<String> ranges = LostRecords.ranges(rows.stream().map(LostRecords.Row::id).toList());
             listed(evidence, source.title() + (source.title().matches(".*[A-Za-z]") ? " の ID" : "の ID"), ranges);
-            if (LostRecords.INVOICES.equals(source.table())) {
-                for (Map.Entry<String, List<String>> group : LostRecords.invoiceNumbers(rows).entrySet()) {
-                    listed(evidence, "請求書の番号 " + group.getKey(), group.getValue());
+            LostRecords.Numbering numbering = source.numbering();
+            if (numbering != null) {
+                for (Map.Entry<String, List<String>> group : LostRecords.numbers(numbering, rows).entrySet()) {
+                    listed(evidence, numbering.title() + " " + group.getKey(), group.getValue());
                 }
-                for (String prefix : LostRecords.invoicePrefixes(rows)) {
-                    String last = LostRecords.lastInvoiceNo(restored, prefix);
-                    String month = prefix.substring(4, 8) + "-" + prefix.substring(8, 10);
-                    evidence.observe(LOST, "請求書の番号 " + month + "（戻した DB の最後の番号）",
+                for (String prefix : LostRecords.prefixes(numbering, rows)) {
+                    String last = LostRecords.lastNumber(restored, source, prefix);
+                    evidence.observe(LOST, numbering.title() + " " + LostRecords.month(numbering, prefix) + "（戻した DB の最後の番号）",
                             last == null ? "無い（app が次に振るのは " + prefix + "0001）" : last + "（app が次に振るのは、この次の番号）");
                 }
             }
