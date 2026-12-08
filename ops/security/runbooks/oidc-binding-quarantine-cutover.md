@@ -73,7 +73,7 @@ WHERE e.deleted_flag = 0
 
 ## 3. 再承認手順（オペレーション）
 
-UI の inventory 画面は本バッチ範囲外。当面は inventory + API で実施する。
+inventory の画面は無い（inventory は下の SQL で出す）。再承認は、OIDC を有効にして起動している（`app.security.oidc.enabled=true` で、ログインの方式が `LOCAL` でない）間は、ユーザー管理画面（`/user/list`）の「シングルサインオン」tab で行う（ENT-AUTH-F2）。OIDC を設定で無効にしている間は tab が出ないため、下の API で行う。
 
 1. ローカル管理者でログインする（OIDC はまだ遮断、または未復帰）
 2. inventory をエクスポートする:
@@ -88,7 +88,7 @@ ORDER BY i.tenant_id, i.user_role, i.binding_id;
 ```
 
 3. 対象ユーザーの **正しい OIDC subject** を IdP 側で確認する（email 自動 link 禁止）
-4. 管理者が明示承認する:
+4. 管理者が明示承認する。画面では、「登録した利用者の一覧」の「保留中（ログインできない）」の行の「承認する」から開き、対象の利用者を選び、IdP で確かめた subject を確かめて「登録する」を押す（対象が管理者なら理由が要る）。誤った利用者に紐付いた行は、「解除する」で解除してから正しい利用者へ登録し直す。API で行う場合は次のとおり:
 
 ```http
 POST /api/identity-providers/{providerId}/external-identities
