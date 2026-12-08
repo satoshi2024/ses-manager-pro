@@ -54,7 +54,7 @@ class CloudFormationLintWorkflowTest {
      * 形の検査）。{@code CloudFormationTemplateTest} の「既定が空の parameter」が、作る時に空でないことを確かめる。
      */
     private static final Map<String, List<String>> RESOURCE_IGNORES = Map.of("10-data FileSystemFromTrustWriter", List.of("W1030"),
-            "10-data FileSystemFromIntegrationTrustWriter", List.of("W1030"));
+            "10-data FileSystemFromIntegrationTrustWriter", List.of("W1030"), "10-data FileSystemFromFileRestoreWorker", List.of("W1030"));
     /** 規則を 1 つだけ外す。分類の全て（{@code -i W} など）は外せない。 */
     private static final Pattern IGNORE = Pattern.compile("options\\+=\\(-i [EWI][0-9]{4}\\)");
 
@@ -154,7 +154,8 @@ class CloudFormationLintWorkflowTest {
         try (Stream<Path> files = Files.walk(Path.of("infra", "aws"))) {
             assertThat(files.filter(Files::isRegularFile).map(path -> path.getFileName().toString()))
                     .containsExactlyInAnyOrder("00-network.yaml", "10-data.yaml", "15-hold-journal.yaml", "20-registry.yaml", "30-app.yaml",
-                            "stack-policy-10-data.json", "stack-policy-15-hold-journal.json", "stack-policy-20-registry.json", "README.md");
+                            "stack-policy-10-data.json", "stack-policy-15-hold-journal.json", "stack-policy-20-registry.json", "README.md",
+                            "restore.md");
         }
     }
 

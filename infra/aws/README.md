@@ -9,7 +9,6 @@ source code・build の道具・Terraform 等は要りません。template は�
 | 作業 | 章 | 理由 |
 |---|---|---|
 | image を自社の置き場所へ写す命令 | 3.4 | 納品の一式の手順書に書きます |
-| DB を戻す作業と、その演習 | 9 | 復元の手順書がまだありません |
 | 製品を新しい版にする作業 | 7.4 | 失敗した時に DB を戻す手順が、まだありません |
 | 二段階認証の鍵の入替え（輪番） | 5 | 次の鍵を渡す枠が、まだ template にありません |
 | 保全の記録の DB の利用者の password の入替え | 7.7 | DB の管理者の task に新しい版（`AWSPENDING`）を渡す枠が、保全の記録の DB には、まだ template にありません |
@@ -24,7 +23,7 @@ source code・build の道具・Terraform 等は要りません。template は�
 6. 変えると作り直しになる物
 7. 更新と設定の変更
 8. 警報の一覧
-9. backup と、DB を戻す時の注意
+9. backup と、DB・file を戻す
 10. 消す時の注意
 11. 費用の注意
 12. 付録A 検証用の account での確認の手順
@@ -80,6 +79,7 @@ source code・build の道具・Terraform 等は要りません。template は�
   DB の利用者の password を替える時（7.7）は、`secretsmanager:GetRandomPassword`・`secretsmanager:PutSecretValue` も要ります。
 - 2 つ目の 30-app を作らせないための鍵（Parameter Store）: `ssm:PutParameter`・`ssm:GetParameters`・`ssm:DeleteParameter`・
   `ssm:AddTagsToResource`・`ssm:RemoveTagsFromResource`。
+- DB と file を過去の時点に戻す時の権限は、戻す手順書（9 章）の 3.1 にまとめてあります。演習で足りない物を確かめます。
 
 既にある VPC を使う時の条件:
 
@@ -223,7 +223,8 @@ network の確認、DB の schema と利用者、DB の表、file の置き場�
    確かめます（log の置き場所も同じです）。
 5. 終了 code を DB の手順書の 4 章で、証拠を DB の手順書の 5 章で確かめます。成功したら、DB の手順書の 3.1 のとおりに、すぐ snapshot を取ります
    （RDS の画面の「スナップショットの取得」）。**失敗した時・証拠の最後の行が無い時は、DB の手順書の 6 章に従います。** その案内が「schema を
-   作り直す」「snapshot から戻す」の時は、この版では行えないので（冒頭の表）、何もせずに製品の提供元へ連絡します。
+   作り直す」「snapshot から戻す」の時は、自分では行わず（戻す手順書（9 章）は、業務を始めた後に過去の時点へ戻すための物です）、何もせずに
+   製品の提供元へ連絡します。
 6. DB の手順書が `verify` を案内した時は、4 と同じ形で、命令だけを次に替えて実行します（`--mode` の選び方は DB の手順書の 4 章）。
 
    ```json
@@ -322,6 +323,9 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-Ssl: on' https://<host>
 | `IntegrationTrustWriterRoleArn` | 空 | 外部システムへの送信を使う時だけ、送信先の証明書の file を書く担当者の IAM role。その role には、出力の access point への mount と書込みの許可を自社で付ける |
 | `IntegrationTrustWriterSecurityGroupId` | 空 | 上の担当者の端末の security group。role と一緒に書く |
 | `EnableOperationsTask` | `false` | 点検の task（3.6）を使う間だけ `true`。30-app の同じ名前の parameter より先に `true` にし、後で `false` に戻す |
+| `DbRestoreMark` | 空 | DB を過去の時点に戻した時だけ、その作業の印（戻す手順書の 5.6）。DB にタグとして付き、名前を入れ替えた DB の値（DB の管理者の secret など）を CloudFormation が読み直す。次に戻すまで、そのまま残す |
+| `FileRestoreRoleArn` | 空 | DB を戻した後に、無くなった file を backup の写しから補う間だけ、補う端末の IAM role（戻す手順書の 7 章）。補い終わったら空に戻す |
+| `FileRestoreSecurityGroupId` | 空 | 上の端末の security group。role と一緒に書き、一緒に空に戻す |
 
 ### 4.3 15-hold-journal
 
@@ -905,7 +909,7 @@ task を入れ替える時を含む）に、app は起動しません**。期限
 login の失敗・lock・二段階認証の失敗などの数（計測値の名前が `ses.auth.` で始まる物）は、警報にしていません。`/actuator/prometheus` から企業の
 監視へ取り込んでください（4.5 の `MetricsScraperCidr`）。
 
-## 9. backup と、DB を戻す時の注意
+## 9. backup と、DB・file を戻す
 
 | 対象 | 方法 | 戻せる範囲 |
 |---|---|---|
@@ -916,18 +920,24 @@ login の失敗・lock・二段階認証の失敗などの数（計測値の名�
 **backup の task はありません。** 上の表のとおり、DB は RDS の自動 backup で、file は AWS Backup で取ります（保全の記録の DB は、その両方）。
 自社の server で動かす MySQL のための backup の道具は、AWS では使いません。
 
-**この版では、DB を戻す作業も、その演習も行いません**（復元の手順書ができるまで）。戻す必要が起きたら、まず 7.3 で app を止め、何も消さずに製品の
-提供元へ連絡してください。自分で戻すと、次の所で取り返しが付かなくなることがあります。
+**DB と file を過去の時点に戻す時は、同じ場所の `restore.md`（以下「戻す手順書」）に従います。** 戻す必要が起きたら、まず 7.3 で app を止め、
+何も消さずに、戻す手順書の 2 章で、戻すかと、戻す時点を決めます。**本番で初めて行わないでください。** 使い始める前に、戻す手順書の 16 章の演習を
+行い、各段の所要時間を記録しておきます（RTO 4 時間に収まるかは、その値で判断します）。
 
-- 10-data を別の名前でもう一度作っても、戻した DB は使えません。DB の利用者の password・鍵が新しく作られるため、接続できず、暗号化した data
-  （二段階認証・口座番号・資格の番号）も読めません。元の 10-data の秘密の値と鍵を使う必要があります。
+戻す手順書の要点です。手順を自分の判断で変えると、次の所で取り返しが付かなくなることがあります。
+
+- 戻した DB は、元の DB と **名前を入れ替えて** 使います（元の DB は名前を変えて残します）。10-data を別の名前でもう一度作っても、戻した DB は
+  使えません。DB の利用者の password・鍵が新しく作られるため、接続できず、暗号化した data（二段階認証・口座番号・資格の番号）も読めません。
 - 戻す DB には、parameter group（出力の `DbParameterGroupName`）・subnet group（`DbSubnetGroupName`）・security group（`DbSecurityGroupId`）だけで
   なく、2 つの AZ・削除の保護・自動 backup 35 日・error log の出力・容量の上限・管理者の password の管理も、元と同じに指定する必要があります。
   parameter group を指定し忘れると、時刻が UTC になり、業務の日時が 9 時間ずれます。
-- file は DB と一緒に戻しません。定期の処理を先に動かすと、戻した時点より後に受け取った file が「どこからも参照されていない」として消されます。
-- 戻した時点より後に行われた機能の開閉と、個人情報の削除を、log（10-data の出力の `AppLogGroupName`）で確かめてやり直す必要があります。
+- file は DB と一緒に戻しません。戻した時点より後に消えた file だけを、AWS Backup の写しから補います。定期の処理を先に動かすと、戻した時点より後に
+  受け取った file が「どこからも参照されていない」として消されるので、確かめ終わるまで止めたままにします。
+- 戻した時点より後に行われた機能の開閉と、個人情報の削除を、log（10-data の出力の `AppLogGroupName`）で確かめてやり直す必要があります。log は
+  `LogRetentionDays` の日数だけ残ります。
 - **保全の記録の DB は、業務の DB と一緒に戻しません**（戻すと、戻した時点より後に始めた保全が消え、止めるべき削除を止められなくなります）。この
   DB を戻すのは、DB の手順書の 7.1 の条件を満たし、製品の提供元の指示がある時だけです。
+- 利用者を入れる前なら、元の DB へ戻せます（切り戻し）。元の DB は、7 日以上残してから消します。
 
 ## 10. 消す時の注意
 
@@ -953,6 +963,7 @@ log の保存。金額は AWS の見積りの道具で確かめてください�
 
 - 追加の機能で増える費用は 7.6 の表のとおりです（保全の記録の DB は、DB 1 台・鍵 1 つ・秘密の値 3 個・backup が増えます）。使わない時は増えません。
 - 準備と点検の task（3.6）は、動かした時間だけ Fargate の費用が掛かります。
+- DB を戻した後は、元の DB を消すまで、DB の費用が 2 倍ほど掛かります。演習でも、一時の DB の分が掛かります（戻す手順書の 16.3）。
 
 - 検証の環境では、`DbMultiAz` を `false`、`NatGatewayMode` を `Single`、`DbInstanceClass` を小さくすると下がります（本番では使わない）。
 - 検証が終わったら、10 章の「残る物」まで消さないと費用が続きます。
@@ -1045,7 +1056,8 @@ aws rds describe-certificates --query 'Certificates[].CertificateIdentifier'
     緊急の口座は、緊急の入口を開けていない間は login できない（拒まれる）ことも確かめる（入れることは 19 と同じ開け閉めで確かめる）。
     終わったら、10 章の順で消す。
 
-**DB を任意の時点に戻す確認は、この版では行いません**（9 章）。
+22. DB と file を戻す: 20 か 21 で消す前の環境で、戻す手順書の 16.2（演習 2）を通し、B32〜B43 を確かめる。各段の所要時間を、戻す手順書の
+    15 章の表に書く。本番の account でも、使い始める前に戻す手順書の 16.1（演習 1。本番を止めない）を行い、本番と同じ量の DB を戻す時間を測る。
 
 ## 13. 付録B 実際の AWS で確かめる点
 
@@ -1084,3 +1096,15 @@ template は静的に検査してありますが、次の点は実際の AWS で
 | B29 | WAF の規則（書かれたままの path と、書き方を揃えた path の両方で確かめる）が、決めた送信元からの `/external-api/` の下だけを通す | 外部システムから届かないか、他の送信元から届く。製品の提供元へ知らせる |
 | B30 | 点検の task が、app と同じ access point で EFS を mount できる（file system policy と点検の role） | `uploads init` が失敗する |
 | B31 | parameter の形の検査（`AllowedPattern`）が、否定の先読みと大文字小文字を区別しない指定（`DataStackName`・`HoldJournalStackName` の `aws`・`ssm` で始まる名前を拒む形）を、試験と同じに解釈する | `aws`・`ssm` で始まる名前が作成の途中で失敗するか、正しい名前が拒まれる。製品の提供元へ知らせる |
+| B32 | 戻す時点を指定して作った DB が使えるようになる（`available`）までの時間（容量で変わる） | 戻す手順書の 15 章の判断を、測った値で行う |
+| B33 | 戻す時点を指定して DB を作る命令（戻す手順書の 5.2）が、全ての指定（parameter group・security group・容量の上限・証明書の認証局・log の出力・自動の版上げの無効・タグ）を受け付けて反映し、元の DB のタグを写すか | 戻す手順書の 5.3 で、DB の変更で合わせる。受け付けない指定を製品の提供元へ知らせる |
+| B34 | 戻した DB の、DB の管理者の password の管理（`MasterUserSecret`）が引き継がれるか、空になるか。空の時に、10-data の鍵（`SecretsKeyArn`）を指定して管理させられる | 別の鍵で作られた時は、名前を入れ替える前に止め、製品の提供元へ |
+| B35 | 名前を入れ替えた後、元の host 名（`DbHost`）が戻した DB を指すまでの時間 | 戻す手順書の 5.5 のとおり、置いてから確かめ直す |
+| B36 | 名前を入れ替えた後も、app と移行用の task が、DB の証明書の host 名を確かめて接続できる | 移行用の task が終了 code 8 で終わる。切り戻し（戻す手順書の 13 章）を考え、製品の提供元へ |
+| B37 | `DbRestoreMark` を変えた 10-data の更新で、DB が置換されず、出力の `DbMasterSecretArn` が戻した DB の secret に変わる。その後の drift の検出で、DB に想定外の差が出ない | 出力が古いままだと、DB の管理者の task を使えない（app は動く）。製品の提供元へ |
+| B38 | 名前を入れ替えた時、DB の event の通知（30-app）の対象が、どちらの DB に付くか | 戻す手順書の 5.7 で付け替える |
+| B39 | 名前を入れ替えた後、DB の警報（A19〜A24。DB の名前で見る）が、戻した DB の値を見る | 警報が「データ不足」のままになる。製品の提供元へ |
+| B40 | AWS Backup で新しい file system に戻した時の、中の directory の置き場所と、使える IAM role・鍵 | 戻す手順書の 7.3 の 1 の `find` で探す。戻せない時は製品の提供元へ |
+| B41 | file を補う端末が、本番の file system に uploads の access point を通して書け（10-data の file system の policy が、parameter に書いた role を通す）、戻した file system を読むだけで mount できる | file を補えない。無い file は利用者にもう一度受け取ってもらい、製品の提供元へ |
+| B42 | 戻す手順書の 3.1 の権限だけで、全ての段を行える | 足りない権限を記録し、製品の提供元へ知らせる |
+| B43 | 止めた古い DB が 7 日で自動で起動すること。古い DB を消した後も、自動 backup が保存期間の間残り、その時点へ戻せること | 費用の見込みを直す |
