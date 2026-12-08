@@ -34,7 +34,8 @@ public interface ExternalIdentityProvisioningService {
     Long revocationTarget(Long providerId, Long linkId);
 
     /**
-     * 外部 ID の登録を解除する（以後、その ID ではログインできない）。同じ transaction で必須監査を残し、利用者の session を全て失効させる。
+     * 外部 ID の登録を解除する（以後、その ID ではログインできない）。同じ transaction で必須監査を残し、承認済みの登録を解除した時は
+     * 利用者の session を全て失効させる（保留中・確認待ちの登録は、その ID でのログインを許していなかったため、session を切らない）。
      * 監査・失効のどちらかに失敗したら、解除ごと戻す。既に解除済みなら何も変えない。
      *
      * @param expectedUserId {@link #revocationTarget} で読んだ利用者（解除までに変わっていたら 409）

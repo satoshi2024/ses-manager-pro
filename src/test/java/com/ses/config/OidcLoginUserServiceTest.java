@@ -32,7 +32,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -74,7 +77,7 @@ class OidcLoginUserServiceTest {
         when(delegate.loadUser(request)).thenReturn(oidcUser);
         when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
                 .thenReturn(link);
-        when(sysUserMapper.selectById(99L)).thenReturn(user);
+        when(sysUserMapper.selectByIdAndTenant(99L, "tenant-a")).thenReturn(user);
 
         OidcLoginUser result = (OidcLoginUser) service().loadUser(request);
 
@@ -127,9 +130,27 @@ class OidcLoginUserServiceTest {
         assertEquals("oidc_identity_revoked", exception.getError().getErrorCode());
 
         link.setReviewStatus("APPROVED");
-        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+        when(sysUserMapper.selectByIdAndTenant(99L, "tenant-a")).thenReturn(user(99L, "alice", "営業"));
         OidcLoginUser result = (OidcLoginUser) service().loadUser(request);
         assertEquals(7L, result.getExternalIdentityId());
+    }
+
+    /** review P2-1: 登録が指す利用者が接続先と別の tenant にいれば、その利用者として入れない（利用者は tenant を付けて読む）。 */
+    @Test
+    void 登録の利用者が接続先と別のtenantにいればOIDCログインを拒否する() {
+        OidcUser oidcUser = oidcUser("subject-1", provider.getIssuerUri());
+        UserExternalIdentity link = link(55L, 10L);
+        when(delegate.loadUser(request)).thenReturn(oidcUser);
+        when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
+                .thenReturn(link);
+        when(sysUserMapper.selectByIdAndTenant(55L, "tenant-a")).thenReturn(null);
+        lenient().when(sysUserMapper.selectById(55L)).thenReturn(user(55L, "other-tenant", "管理者"));
+
+        OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
+                () -> service().loadUser(request));
+
+        assertEquals("oidc_user_inactive", exception.getError().getErrorCode());
+        verify(sysUserMapper, never()).selectById(55L);
     }
 
     @Test
@@ -142,7 +163,7 @@ class OidcLoginUserServiceTest {
         when(delegate.loadUser(request)).thenReturn(oidcUser);
         when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-admin"))
                 .thenReturn(link);
-        when(sysUserMapper.selectById(1L)).thenReturn(user);
+        when(sysUserMapper.selectByIdAndTenant(1L, "tenant-a")).thenReturn(user);
 
         OidcLoginUser result = (OidcLoginUser) service().loadUser(request);
 
@@ -204,7 +225,7 @@ class OidcLoginUserServiceTest {
         when(delegate.loadUser(request)).thenReturn(oidcUser);
         when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
                 .thenReturn(link(99L, 10L));
-        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+        when(sysUserMapper.selectByIdAndTenant(99L, "tenant-a")).thenReturn(user(99L, "alice", "営業"));
 
         OidcLoginUser result = (OidcLoginUser) service().loadUser(request);
 
@@ -220,7 +241,7 @@ class OidcLoginUserServiceTest {
         when(delegate.loadUser(request)).thenReturn(oidcUser);
         when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
                 .thenReturn(link(99L, 10L));
-        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+        when(sysUserMapper.selectByIdAndTenant(99L, "tenant-a")).thenReturn(user(99L, "alice", "営業"));
 
         OidcLoginUser result = (OidcLoginUser) service().loadUser(request);
 
@@ -237,7 +258,7 @@ class OidcLoginUserServiceTest {
         properties.setRequireMfaAssurance(false);
         when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
                 .thenReturn(link(99L, 10L));
-        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+        when(sysUserMapper.selectByIdAndTenant(99L, "tenant-a")).thenReturn(user(99L, "alice", "営業"));
 
         when(delegate.loadUser(request))
                 .thenReturn(oidcUser("subject-1", provider.getIssuerUri(), Map.of("amr", List.of("pwd"))));
@@ -277,7 +298,7 @@ class OidcLoginUserServiceTest {
 
         when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
                 .thenReturn(link(99L, 10L));
-        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+        when(sysUserMapper.selectByIdAndTenant(99L, "tenant-a")).thenReturn(user(99L, "alice", "営業"));
         properties.setEnabled(true);
         for (OidcUser user : List.of(broken, nullUser)) {
             when(delegate.loadUser(request)).thenReturn(user);
@@ -321,7 +342,7 @@ class OidcLoginUserServiceTest {
 
         when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
                 .thenReturn(link(99L, 10L));
-        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+        when(sysUserMapper.selectByIdAndTenant(99L, "tenant-a")).thenReturn(user(99L, "alice", "営業"));
         for (OidcUser accepted : List.of(claimUser(null, "urn:example:acr:mfa"), claimUser(List.of("mfa"), unreadable))) {
             when(delegate.loadUser(request)).thenReturn(accepted);
             assertTrue(((OidcLoginUser) service().loadUser(request)).isMfaAssured());
@@ -361,7 +382,7 @@ class OidcLoginUserServiceTest {
         properties.setRequireMfaAssurance(false);
         when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
                 .thenReturn(link(99L, 10L));
-        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+        when(sysUserMapper.selectByIdAndTenant(99L, "tenant-a")).thenReturn(user(99L, "alice", "営業"));
 
         when(delegate.loadUser(request)).thenReturn(oidcUser(Map.of(), Map.of("amr", List.of("pwd", "otp"))));
         assertTrue(((OidcLoginUser) service().loadUser(request)).isMfaAssured());

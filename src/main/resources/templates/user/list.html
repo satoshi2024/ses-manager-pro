@@ -260,10 +260,11 @@
                         <label for="sso-link-email" class="form-label small" th:text="#{user.sso.modal.email}">メールアドレス（任意）</label>
                         <input type="email" id="sso-link-email" maxlength="255" autocomplete="off" class="form-control form-control-dark bg-secondary text-white border-dark">
                     </div>
-                    <div class="mb-2">
-                        <label for="sso-link-reason" class="form-label small"><th:block th:text="#{user.sso.modal.reason}">理由</th:block> <span class="text-danger d-none" id="sso-link-reason-required">*</span></label>
+                    <!--/* 理由は、管理者を選んだ時だけ出して求める（server は管理者の登録の理由だけを口座の記録に残す。review P3-3） */-->
+                    <div class="mb-2 d-none" id="sso-link-reason-group">
+                        <label for="sso-link-reason" class="form-label small"><th:block th:text="#{user.sso.modal.reason}">理由</th:block> <span class="text-danger">*</span></label>
                         <textarea id="sso-link-reason" rows="2" maxlength="200" class="form-control form-control-dark bg-secondary text-white border-dark"></textarea>
-                        <div class="form-text text-muted" th:text="#{user.sso.modal.reasonAdmin}">管理者を登録する時は、理由が必要です。</div>
+                        <div class="form-text text-muted" th:text="#{user.sso.modal.reasonAdmin}">管理者を登録するため、理由が必要です（口座の記録に残ります）。</div>
                     </div>
                     <div id="sso-link-message" class="small text-danger" role="alert" aria-live="polite"></div>
                 </div>

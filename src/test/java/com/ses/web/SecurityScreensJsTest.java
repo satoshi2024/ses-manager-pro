@@ -325,6 +325,119 @@ class SecurityScreensJsTest {
         runNode(script);
     }
 
+    /**
+     * ENT-AUTH-F2 review P3-3: 外部 ID の登録の modal は、管理者を選んだ時だけ理由の欄を出して求める。管理者以外を選んだ時は欄を隠し、
+     * 前に入れた理由が残っていても送らない（server は管理者の登録の理由だけを口座の記録に残すため、入れた理由が黙って捨てられない）。
+     */
+    @Test
+    void 外部IDの登録は管理者を選んだ時だけ理由の欄を出して求め管理者以外では理由を送らない() throws IOException, InterruptedException {
+        requireNode();
+        String source = Files.readString(MODULES.resolve("user-sso.js"), StandardCharsets.UTF_8);
+        String script = """
+                const state = {};
+                const created = [];
+                function node(key) {
+                    const data = { key: key, text: '', value: '', hidden: false, handlers: {} };
+                    const methods = {
+                        text(value) { if (value === undefined) { return data.text; } data.text = String(value); return proxy; },
+                        val(value) { if (value === undefined) { return data.value; } data.value = value; return proxy; },
+                        on(type, fn) { data.handlers[type] = fn; return proxy; },
+                        toggleClass(name, on) { if (String(name).split(' ').includes('d-none')) { data.hidden = !!on; } return proxy; },
+                        addClass(name) { if (String(name || '').split(' ').includes('d-none')) { data.hidden = true; } return proxy; },
+                        removeClass(name) { if (String(name || '').split(' ').includes('d-none')) { data.hidden = false; } return proxy; }
+                    };
+                    const proxy = new Proxy({}, { get(target, name) {
+                        if (name === 'data') { return data; }
+                        if (name === 'then') { return undefined; }
+                        return methods[name] || (() => proxy);
+                    } });
+                    return proxy;
+                }
+                function $(selector) {
+                    if (typeof selector === 'function') { setImmediate(selector); return; }
+                    if (typeof selector === 'string' && selector.startsWith('<')) { const made = node(selector); created.push(made); return made; }
+                    const key = String(selector);
+                    return state[key] = state[key] || node(key);
+                }
+                $.trim = (value) => String(value || '').trim();
+                global.$ = $;
+                global.jQuery = $;
+                global.window = global;
+                global.document = { getElementById: () => ({}) };
+                global.bootstrap = { Modal: { getOrCreateInstance: () => ({ show: () => {}, hide: () => {} }) } };
+                global.SES = { i18n: { t: (key) => key, e: (type, value) => value }, pagination: { render: () => {} } };
+                global.Toast = { success: () => {}, error: () => {} };
+                const posted = [];
+                window.SesSecurity = {
+                    call: (method, url) => {
+                        if (url === '/api/identity-providers') {
+                            return Promise.resolve({ ok: true, data: [{ id: 10, providerType: 'OIDC', issuerUri: 'https://idp.example.test',
+                                clientId: 'client', enabled: 1 }] });
+                        }
+                        if (url.includes('/candidates')) {
+                            return Promise.resolve({ ok: true, data: [{ id: 20, username: 'sales', realName: 'Sales', role: '営業' },
+                                { id: 21, username: 'boss', realName: 'Boss', role: '管理者' }] });
+                        }
+                        return Promise.resolve({ ok: true, data: { records: [], total: 0, current: 1 } });
+                    },
+                    callWithStepUp: (method, url, body) => { posted.push(body); return Promise.resolve({ ok: true }); }
+                };
+                function fail(message) { console.error(message); process.exit(1); }
+                function same(actual, expected, label) {
+                    if (JSON.stringify(actual) !== JSON.stringify(expected)) { fail(label + ': ' + JSON.stringify(actual) + ' != ' + JSON.stringify(expected)); }
+                }
+                const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+                function candidate(prefix) {
+                    const found = created.filter((item) => item.data.text.startsWith(prefix) && item.data.handlers.click);
+                    if (!found.length) { fail('no candidate ' + prefix); }
+                    return found[found.length - 1];
+                }
+                const group = () => state['#sso-link-reason-group'].data;
+
+                """ + source + """
+
+                (async () => {
+                    await tick();
+                    state['#sso-tab'].data.handlers['shown.bs.tab']();
+                    await tick();
+                    state['#sso-links-add'].data.handlers.click();
+                    await tick();
+                    same(group().hidden, true, 'hidden before a user is chosen');
+
+                    // 管理者以外: 欄を隠し、残っている理由も送らない
+                    candidate('Sales (sales)').data.handlers.click();
+                    same(group().hidden, true, 'hidden for a user who is not an administrator');
+                    $('#sso-link-subject').val('subject-1');
+                    $('#sso-link-reason').val('stale reason');
+                    await state['#sso-link-submit'].data.handlers.click();
+                    await tick();
+                    same(posted.length, 1, 'registered without a reason');
+                    same(posted[0], { userId: 20, subject: 'subject-1', emailSnapshot: null, operationReason: null }, 'no reason is sent');
+
+                    // 管理者: 欄を出し、理由が無ければ送らない
+                    candidate('Boss (boss)').data.handlers.click();
+                    same(group().hidden, false, 'shown for an administrator');
+                    $('#sso-link-reason').val('  ');
+                    await state['#sso-link-submit'].data.handlers.click();
+                    await tick();
+                    same(posted.length, 1, 'not sent without a reason');
+                    same(state['#sso-link-message'].data.text, 'error.adminOperation.reasonRequired', 'asks for the reason');
+                    $('#sso-link-reason').val(' ticket-1 ');
+                    await state['#sso-link-submit'].data.handlers.click();
+                    await tick();
+                    same(posted.length, 2, 'sent with the reason');
+                    same(posted[1].operationReason, 'ticket-1', 'the reason is sent for an administrator');
+                    same(posted[1].userId, 21, 'the administrator is the target');
+
+                    // 管理者以外へ選び直したら、また隠す
+                    candidate('Sales (sales)').data.handlers.click();
+                    same(group().hidden, true, 'hidden again');
+                    console.log('OK');
+                })().catch((error) => fail(String(error && error.stack || error)));
+                """;
+        runNode(script);
+    }
+
     /** secret・回復コードを、URL・title・storage・log に書く code が無い。画面は layout/base を使わず、外部の host を参照しない。 */
     @Test
     void secretと回復コードをURLやtitleやstorageに書かない() throws IOException {

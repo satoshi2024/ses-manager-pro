@@ -58,7 +58,7 @@ class ExternalIdentityProvisioningServiceTest {
         provider.setEnabled(1);
         target = user(99L, "alice", null);
         lenient().when(identityProviderMapper.selectById(10L)).thenReturn(provider);
-        lenient().when(sysUserMapper.selectById(99L)).thenReturn(target);
+        lenient().when(sysUserMapper.selectByIdAndTenantForUpdate(99L, "tenant-a")).thenReturn(target);
         lenient().when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
                 .thenReturn(null);
         lenient().when(externalIdentityMapper.insert(
@@ -451,6 +451,52 @@ class ExternalIdentityProvisioningServiceTest {
         assertThrows(IllegalStateException.class, () -> service().revoke(10L, 7L, 99L));
     }
 
+    /** review P3-2: 保留中の登録は、その ID でのログインを許していなかった。解除しても誰の session も切らない（失効の部品が無くても解除できる）。 */
+    @Test
+    void 承認済みでない登録の解除はsessionを失効させない() {
+        for (String status : List.of("QUARANTINED", "PENDING_REVIEW")) {
+            UserExternalIdentity pending = approvedLink(7L, 99L);
+            pending.setReviewStatus(status);
+            when(externalIdentityMapper.selectByIdForUpdate(7L)).thenReturn(pending);
+            when(externalIdentityMapper.revokeIfNotRevoked(org.mockito.ArgumentMatchers.eq(7L),
+                    org.mockito.ArgumentMatchers.eq(99L), org.mockito.ArgumentMatchers.any())).thenReturn(1);
+            com.ses.service.security.PersistentSessionService sessions =
+                    org.mockito.Mockito.mock(com.ses.service.security.PersistentSessionService.class);
+            ExternalIdentityProvisioningServiceImpl service = service();
+            service.setPersistentSessionService(sessions);
+
+            ExternalIdentityProvisioningService.Revoked revoked = service.revoke(10L, 7L, 99L);
+            assertEquals(true, revoked.changed(), status);
+            assertEquals("REVOKED", revoked.link().getReviewStatus(), status);
+            verify(sessions, never()).revokeAllForUser(org.mockito.ArgumentMatchers.anyLong(),
+                    org.mockito.ArgumentMatchers.anyString());
+            verify(auditLogService).recordRequired(org.mockito.ArgumentMatchers.eq("admin"),
+                    org.mockito.ArgumentMatchers.eq("REVOKE"),
+                    org.mockito.ArgumentMatchers.contains("/internal/oidc-bindings/7/revoke?from=" + status + "&to=REVOKED"),
+                    org.mockito.ArgumentMatchers.eq(200), org.mockito.ArgumentMatchers.eq("OIDC_BINDING_REVOKED"),
+                    org.mockito.ArgumentMatchers.eq(true));
+            // 失効の部品が無くても、承認済みでない登録は解除できる
+            pending.setReviewStatus(status);
+            assertEquals(true, service().revoke(10L, 7L, 99L).changed(), status);
+        }
+    }
+
+    /** review P2-1: 登録先は接続先と同じ tenant の利用者だけ。別 tenant の利用者は 404 で、登録の行に触れない。 */
+    @Test
+    void 接続先と別のtenantの利用者へは登録できない() {
+        when(sysUserMapper.selectByIdAndTenantForUpdate(55L, "tenant-a")).thenReturn(null);
+        lenient().when(sysUserMapper.selectById(55L)).thenReturn(user(55L, "other-tenant", "管理者"));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service().provision(10L, request(55L, "subject-1", null)));
+
+        assertEquals(404, exception.getCode());
+        assertEquals("error.identity.userNotFound", exception.getMessageKey());
+        verify(externalIdentityMapper, never()).selectByTenantProviderAndSubject(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        verify(externalIdentityMapper, never()).insert(org.mockito.ArgumentMatchers.any(UserExternalIdentity.class));
+    }
+
     @Test
     void 自分の登録は解除できない() {
         when(externalIdentityMapper.selectById(7L)).thenReturn(approvedLink(7L, 1L));
@@ -566,6 +612,13 @@ class ExternalIdentityProvisioningServiceTest {
         assertEquals(99L, result.getUserId());
         assertEquals("APPROVED", result.getReviewStatus());
         assertEquals(null, result.getEmailSnapshot(), "元の利用者のメールアドレスを残さない");
+        // 新しい利用者の行を、登録の行より先に lock する（解除・login の session の登録と同じ順。review P3-1）
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(sysUserMapper, externalIdentityMapper);
+        order.verify(sysUserMapper).selectByIdAndTenantForUpdate(99L, "tenant-a");
+        order.verify(externalIdentityMapper).selectByIdForUpdate(7L);
+        order.verify(externalIdentityMapper).relinkRevoked(org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.eq(100L), org.mockito.ArgumentMatchers.eq(99L), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(1L), org.mockito.ArgumentMatchers.any());
         verify(externalIdentityMapper, never()).insert(org.mockito.ArgumentMatchers.any(UserExternalIdentity.class));
         verify(auditLogService).recordRequired(org.mockito.ArgumentMatchers.eq("admin"),
                 org.mockito.ArgumentMatchers.eq("APPROVE"),

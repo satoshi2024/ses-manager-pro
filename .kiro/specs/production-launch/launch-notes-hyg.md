@@ -64,18 +64,20 @@
 
 承認済みの変更ticket（§5.7の承認flow）の下で行う。既存の手順の組み合わせで、新しいcode経路は使わない。案Aを推奨する。どちらの案もOwner/Securityの確認待ちの草案である。
 
+> 注（ENT-AUTH-F2 で追記。本節の本文は当時の記録として残す）: 外部identity linkの登録と解除は、その後ユーザー管理画面の「シングルサインオン」tab で行えるようになった（`deploy-runbook.md` §5.3 の5）。下の案A・案Bの外部identity linkの登録と、旧Bのlinkの隔離のSQLは、現在はその画面の登録と「解除する」（理由を入れる）で行う。
+
 - **案A（後任用の新しい口座を作り、bootstrap再開の作業枠で準備する）**: §5.3〜§5.5と同じ経路を使う。
-  1. 通常運用中に、OIDC管理者（C〜E）のsessionで後任の口座（例 `bg-third`、role `管理者`）を作成する。初期パスワードはSecurityが生成して後任だけに渡す。続けて後任のIdPの `sub` で外部identity linkを登録・承認する（ユーザー管理画面の「シングルサインオン」tab。`deploy-runbook.md` §5.3 の5。ENT-AUTH-F2 で画面にした）。
+  1. 通常運用中に、OIDC管理者（C〜E）のsessionで後任の口座（例 `bg-third`、role `管理者`）を作成する。初期パスワードはSecurityが生成して後任だけに渡す。続けて後任のIdPの `sub` で外部identity linkを登録・承認する（§5.3の4と同じAPI）。
   2. §5.7の承認flowでbootstrapを再開する（`BREAK_GLASS_USERNAMES` を空にする）。
   3. 後任がOIDCでログインし、`/mfa/setup` でTOTPを登録し、local passwordを本人が変更する（§5.4の1・2）。
-  4. OIDC管理者のsessionで旧Bの口座を無効化し、`POST /api/security/mfa/<旧Bのsys_user.id>/reset` でTOTPとsessionを解除する。旧Bの外部identity linkは、ユーザー管理画面の「シングルサインオン」tab の「解除する」で理由を入れて解除する（`deploy-runbook.md` §5.3 の5。ENT-AUTH-F2 で DBA の SQL を置き換えた）。
+  4. OIDC管理者のsessionで旧Bの口座を無効化し、`POST /api/security/mfa/<旧Bのsys_user.id>/reset` でTOTPとsessionを解除する。旧Bの外部identity linkは、DBAが §5.8 の `review_status = 'QUARANTINED'` のSQLで隔離する。
   5. Securityが§5.4の3のSQLで、TOTPの登録者が `admin` と後任だけになったことを確かめる。
   6. `SECURITY_BOOTSTRAP_*` を外し、`BREAK_GLASS_USERNAMES=admin,bg-third`（§1のとおりDBの表記どおり）で再起動し、§5.5の3の完全な起動検査が通ることを確かめる。
   7. Securityが§5.6の監査SQLで、期間中の操作がticketの範囲と一致することを確かめてticketを閉じる。
 - **案B（同じ口座を後任へ引き継ぐ）**: §5.8「bootstrap終了後にbreak-glass管理者がTOTPとrecovery codeを両方失った場合」と同じ経路を使う。
   1. OIDC管理者のsessionで、ユーザー管理画面から旧Bの口座（`bg-second`）に新しいパスワード（Securityが生成し後任だけに渡す）を設定し、`POST /api/security/mfa/<id>/reset` でTOTPとsessionを解除する。
   2. 同じ作業枠でbreak-glass incident（起票C・承認D/E）を有効化し、後任がbreak-glass loginして `/mfa/setup` で登録し、local passwordを本人が変更する。resetから再登録までの間に再起動すると、起動時検査（MFA enrollment完了済み）で止まる。
-  3. 注意: incidentの起票はIdP障害の確認（`idpOutageConfirmed`）を必須とする。IdP障害が無い交代でこの経路を使うのは手続上の例外であり、Owner/Securityが事前に認め、incidentの理由欄にその旨を記す。また、旧Bの外部identity linkが残る場合は案Aの4と同じく画面で解除する。
+  3. 注意: incidentの起票はIdP障害の確認（`idpOutageConfirmed`）を必須とする。IdP障害が無い交代でこの経路を使うのは手続上の例外であり、Owner/Securityが事前に認め、incidentの理由欄にその旨を記す。また、旧Bの外部identity linkが残る場合は案Aの4と同じく隔離する。
 
 ## 5. 完了markerの確認SQLの補足（N-11。§5.5の4へ追記）
 

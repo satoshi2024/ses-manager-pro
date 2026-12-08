@@ -45,8 +45,8 @@ import java.util.stream.Collectors;
  * 承認は追責可能な reviewer と、失敗時にロールバックする追加監査を必須とする。
  *
  * <p>解除（ENT-AUTH-F2）は行を消さず状態を {@value #REVOKED} にする（subject の一意制約は論理削除した行も含む）。解除した subject は、同じ
- * 利用者へも、誤って登録した時の訂正として別の利用者へも登録し直せる。解除は管理者の継続性 guard（本番だけ）を通し、必須監査と利用者の
- * session の失効を同じ transaction で行う。</p>
+ * 利用者へも、誤って登録した時の訂正として別の利用者へも登録し直せる。解除は管理者の継続性 guard（本番だけ）を通し、必須監査と（承認済みの
+ * 登録なら）利用者の session の失効を同じ transaction で行う。登録先の利用者は接続先と同じ tenant に限る。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -60,6 +60,7 @@ public class ExternalIdentityProvisioningServiceImpl implements ExternalIdentity
 
     /** 解除した状態。OIDC の login は APPROVED だけを通す（{@code OidcLoginUserService}）。 */
     static final String REVOKED = "REVOKED";
+    private static final String APPROVED = "APPROVED";
     /** 解除に伴う session の失効の理由（{@code t_user_session.revoke_reason} は VARCHAR(100)）。 */
     static final String SESSION_REVOKE_REASON = "OIDC_BINDING_REVOKED";
     /** 解除の必須監査の method（{@code t_audit_log.method} は VARCHAR(10)）。 */
@@ -101,7 +102,11 @@ public class ExternalIdentityProvisioningServiceImpl implements ExternalIdentity
             throw BusinessException.of(403, "error.identity.providerNotAllowed");
         }
 
-        SysUser target = sysUserMapper.selectById(request.getUserId());
+        // 登録先は接続先と同じ tenant の利用者だけ（別 tenant の利用者は、管理者でも isAdministrator が管理者と見ず、確認・理由・記録の
+        // 無い経路を通ってしまう。review P2-1）。行を lock してから登録の行を lock する（解除・login の session の登録と同じ、利用者行 →
+        // 登録の行の順。解除済みの subject を別の利用者へ登録し直す時も、外部キーの照合で新しい利用者行を後から待たない。review P3-1）
+        SysUser target = request.getUserId() == null ? null
+                : sysUserMapper.selectByIdAndTenantForUpdate(request.getUserId(), provider.getTenantId());
         if (target == null) {
             throw BusinessException.of(404, "error.identity.userNotFound");
         }
@@ -191,7 +196,8 @@ public class ExternalIdentityProvisioningServiceImpl implements ExternalIdentity
 
     /**
      * 解除済みの登録を、別の利用者へ登録し直す。登録の行を lock して読み直し、解除済みのままの時だけ書き換える（並んだ再承認・訂正とは
-     * 行の lock で直列化する）。元の利用者の session は解除の時に失効済み。
+     * 行の lock で直列化する）。新しい利用者の行は呼出側（{@link #provisionReporting}）が先に lock 済みで、lock の順は利用者行 → 登録の行
+     * （書換えの外部キーの照合も、その行の lock の中で済む）。元の利用者の session は、承認済みの登録を解除した時に失効済み。
      */
     private Provisioned relinkRevoked(UserExternalIdentity existing, SysUser target, String email) {
         validateEmailCollision(target, email);
@@ -343,10 +349,14 @@ public class ExternalIdentityProvisioningServiceImpl implements ExternalIdentity
         recordRevocationAudit(locked, beforeStatus, revokerId);
         // OIDC でログインできる管理者の人数を割る解除は、ここで拒否して戻す（本番だけ）
         verifyContinuity(continuity);
-        if (persistentSessionService == null) {
-            throw new IllegalStateException("利用者のsessionを失効できないため、外部IDの登録の解除を中止します");
+        if (APPROVED.equals(beforeStatus)) {
+            // 承認済みの登録だけが、その外部 ID でのログインを許していた。保留中・確認待ちの登録の解除では、誰の session も切らない
+            // （誤った利用者に紐付いた保留中の行を解除する時に、その利用者を巻き込まない。review P3-2）
+            if (persistentSessionService == null) {
+                throw new IllegalStateException("利用者のsessionを失効できないため、外部IDの登録の解除を中止します");
+            }
+            persistentSessionService.revokeAllForUser(expectedUserId, SESSION_REVOKE_REASON);
         }
-        persistentSessionService.revokeAllForUser(expectedUserId, SESSION_REVOKE_REASON);
         return new Revoked(locked, true);
     }
 

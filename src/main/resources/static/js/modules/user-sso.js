@@ -263,11 +263,15 @@
 
     // ---------- 登録 ----------
 
+    function administratorSelected() {
+        return !!selected && selected.role === ADMIN_ROLE;
+    }
+
+    /** 理由の欄は、管理者を選んだ時だけ出す（管理者以外の登録では server が理由を残さないため、入れさせない）。 */
     function updateSelected() {
-        var administrator = !!selected && selected.role === ADMIN_ROLE;
         $('#sso-candidate-selected').text(selected
             ? t('user.sso.modal.selected', [userLabel(selected.username, selected.realName)]) : '');
-        $('#sso-link-reason-required').toggleClass('d-none', !administrator);
+        $('#sso-link-reason-group').toggleClass('d-none', !administratorSelected());
     }
 
     function choose(candidate, item) {
@@ -339,8 +343,9 @@
             message.text(t('user.sso.modal.subjectRequired'));
             return;
         }
-        var reason = $.trim($('#sso-link-reason').val());
-        if (selected.role === ADMIN_ROLE && !reason) {
+        var administrator = administratorSelected();
+        var reason = administrator ? $.trim($('#sso-link-reason').val()) : '';
+        if (administrator && !reason) {
             message.text(t('error.adminOperation.reasonRequired'));
             return;
         }
@@ -349,7 +354,7 @@
         var result;
         try {
             result = await api().callWithStepUp('POST', '/api/identity-providers/' + provider.id + '/external-identities',
-                { userId: selected.id, subject: subject, emailSnapshot: email || null, operationReason: reason || null });
+                { userId: selected.id, subject: subject, emailSnapshot: email || null, operationReason: administrator ? reason : null });
         } finally {
             button.prop('disabled', false);
         }

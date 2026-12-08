@@ -61,7 +61,7 @@ public class ExternalIdentityApiController {
         return ApiResult.success(provisioningService.candidates(providerId, keyword));
     }
 
-    /** 登録の解除。以後その外部 ID ではログインできず、利用者の session は全て失効する。 */
+    /** 登録の解除。以後その外部 ID ではログインできない。承認済みの登録の解除なら、利用者の session も全て失効する。 */
     @PostMapping("/{id}/revoke")
     public ApiResult<UserExternalIdentity> revoke(@PathVariable Long providerId, @PathVariable Long id,
                                                   @Valid @RequestBody OperationReasonRequest request,

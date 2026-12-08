@@ -294,6 +294,57 @@ class ExternalIdentityRevocationH2Test {
                 .andExpect(jsonPath("$.data.total").value(1));
     }
 
+    /** review P2-1: 接続先と別の tenant の利用者へは、外部 ID を登録できない（404）。登録の行も作らない。 */
+    @Test
+    void 接続先と別のtenantの利用者へは外部IDを登録できず行も作らない() throws Exception {
+        String subject = prefix + "-sub-cross-provision";
+
+        mockMvc.perform(asAdmin(provisionRequest(otherTenantUser, subject)))
+                .andExpect(status().isNotFound());
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_external_identity WHERE subject = ?",
+                Integer.class, subject)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code = 'OIDC_BINDING_APPROVED' "
+                + "AND uri LIKE ?", Integer.class, "%userId=" + otherTenantUser + "%")).isZero();
+    }
+
+    /** review P2-1: 登録が別の tenant の利用者を指していても、その利用者としてはログインできない。 */
+    @Test
+    void 登録の利用者が接続先と別のtenantにいればOIDCのログインを拒否する() {
+        String subject = prefix + "-sub-cross-login";
+        link("default", otherTenantUser, providerId, subject);
+
+        assertThatThrownBy(() -> loginService(subject).loadUser(loginRequest()))
+                .isInstanceOfSatisfying(OAuth2AuthenticationException.class,
+                        e -> assertThat(e.getError().getErrorCode()).isEqualTo("oidc_user_inactive"));
+    }
+
+    /** review P3-2: 保留中の登録はログインを許していなかったので、解除しても利用者のほかの session は切らない。 */
+    @Test
+    void 承認済みでない登録の解除は利用者のsessionを切らず記録は残す() throws Exception {
+        long quarantined = link("default", sales2, providerId, prefix + "-sub-quarantined");
+        jdbc.update("UPDATE t_user_external_identity SET review_status = 'QUARANTINED', reviewed_at = NULL, "
+                + "reviewed_by = NULL WHERE id = ?", quarantined);
+        LocalDateTime now = LocalDateTime.now();
+        jdbc.update("INSERT INTO t_user_session (tenant_id, session_id_hash, user_id, issued_at, last_seen_at, "
+                        + "idle_expires_at, expires_at, second_factor_pending, deleted_flag) "
+                        + "VALUES ('default', ?, ?, ?, ?, ?, ?, 0, 0)",
+                prefix + "-local-session", sales2, now, now, now.plusMinutes(30), now.plusHours(12));
+        assertThat(activeSessions(sales2)).isEqualTo(1);
+
+        mockMvc.perform(asAdmin(revokeRequest(providerId, quarantined, "誤って取り込んだ外部ID")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStatus").value("REVOKED"));
+
+        assertThat(reviewStatus(quarantined)).isEqualTo("REVOKED");
+        assertThat(activeSessions(sales2)).as("保留中の登録の解除では、ほかの方法のログインを切らない").isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT uri FROM t_audit_log WHERE application_code = 'OIDC_BINDING_REVOKED' "
+                + "AND uri LIKE ?", String.class, "/internal/oidc-bindings/" + quarantined + "/%"))
+                .contains("from=QUARANTINED", "to=REVOKED");
+        assertThat(jdbc.queryForList("SELECT reason FROM t_account_security_event WHERE user_id = ? "
+                + "AND event_type = 'EXTERNAL_IDENTITY_REVOKED'", String.class, sales2)).containsExactly("誤って取り込んだ外部ID");
+    }
+
     @Test
     void 利用者管理の画面はOIDCの構成でだけシングルサインオンのtabを出し文言をkeyのまま出さない() throws Exception {
         String hidden = page();

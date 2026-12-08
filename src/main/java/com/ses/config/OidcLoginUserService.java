@@ -108,9 +108,11 @@ public class OidcLoginUserService implements OAuth2UserService<OidcUserRequest, 
             throw authError("oidc_provider_mismatch", "OIDC providerの紐付けが一致しません");
         }
 
-        SysUser user = sysUserMapper.selectById(link.getUserId());
+        // 登録の利用者は、接続先と同じ tenant の利用者だけ（別 tenant の利用者に紐付いた登録では入れない。review P2-1）。lock は取らない
+        // （session の登録が、利用者行 → 登録の行の順で lock して確かめ直す）
+        SysUser user = sysUserMapper.selectByIdAndTenant(link.getUserId(), provider.getTenantId());
         if (user == null || user.getStatus() == null || user.getStatus() != 1) {
-            throw authError("oidc_user_inactive", "内部ユーザーが無効です");
+            throw authError("oidc_user_inactive", "内部ユーザーが無効か、接続先のtenantにありません");
         }
 
         SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + user.getRole());
