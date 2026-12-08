@@ -102,6 +102,15 @@ class ContractNumberingMySqlTest {
                     .isEqualTo(ContractUniqueKey.ACTIVE_PROPOSAL);
             assertThat(violated(single, insert, refs, "C-209302-0004", null, 2_093_020_002L, null))
                     .isEqualTo(ContractUniqueKey.ACTIVE_RENEWAL_SOURCE);
+            // 番号と注文明細の両方が重なる行（同じ注文明細の同時の契約化で、負けた方が勝者と同じ番号を作った形）は、InnoDB が先に
+            // 確かめる contract_no（V1 の列の UNIQUE。uk_contract_order_line より前に並ぶ）が報告される。このため
+            // saveWithBusinessRules は、報告された制約に関わらず注文明細の勝者を先に探す（review F1）
+            assertThat(violated(single, insert, refs, "C-209302-0001", null, null, 2_093_020_003L))
+                    .isEqualTo(ContractUniqueKey.CONTRACT_NO);
+            // utf8mb4_unicode_ci は全角と半角の数字を等しく比べるので、全角の数字の番号は採番の番号と UNIQUE で当たる
+            // （最後の番号の SQL は数えない。入口で正規化する理由。review F2）
+            assertThat(violated(single, insert, refs, "C-209302-０００１", null, null, null))
+                    .isEqualTo(ContractUniqueKey.CONTRACT_NO);
             single.execute("SET FOREIGN_KEY_CHECKS = 1");
         }
     }

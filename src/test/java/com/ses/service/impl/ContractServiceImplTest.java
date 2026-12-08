@@ -346,6 +346,209 @@ class ContractServiceImplTest {
                 () -> contractService.saveWithBusinessRules(unknown)));
     }
 
+    // ===== review（50dfaca0）F1・F5: 同時の採番の衝突 =====
+
+    @Test
+    void createDraftFromSalesOrderLine_契約番号の一意が報告されても注文明細の勝者が見えれば勝者を返す() {
+        // 同じ注文明細を2つの tx が同時に契約化すると、両方が同じ snapshot から同じ番号を作り、MySQL は先に確かめる
+        // contract_no の一意を報告する（uk_contract_order_line ではない）。直す前（50dfaca0）は勝者を探さず、同じ番号で
+        // 3回再試行して numberGenerateFailed になった（ConcurrentContractizationTest が MySQL で落ちた）。
+        com.ses.entity.SalesOrderLine line = new com.ses.entity.SalesOrderLine();
+        line.setId(700L);
+        line.setEngineerId(2L);
+        line.setProjectId(9L);
+        line.setUnitPrice(new BigDecimal("650000"));
+        line.setLineNo(1);
+        com.ses.entity.SalesOrder order = new com.ses.entity.SalesOrder();
+        order.setId(70L);
+        order.setOrderNo("O-70");
+        order.setCustomerId(4L);
+        Project project = new Project();
+        project.setCustomerId(4L);
+        Contract winner = new Contract();
+        winner.setId(900L);
+        winner.setOrderLineId(700L);
+        when(contractMapper.selectByOrderLineForTenant(700L, "tenant-a")).thenReturn(null);
+        when(contractMapper.selectByOrderLineForUpdateForTenant(700L, "tenant-a")).thenReturn(winner);
+        when(projectMapper.selectById(9L)).thenReturn(project);
+        when(engineerSalesService.findPrimarySalesUserId(2L)).thenReturn(null);
+        // snapshot の最後の番号は勝者の番号を含まない
+        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString())).thenReturn(null);
+        when(contractMapper.insert(any(Contract.class))).thenThrow(mysqlDuplicate("t_contract.contract_no"));
+        clearInvocations(contractMapper);
+
+        Contract result = contractService.createDraftFromSalesOrderLine(line, order);
+
+        assertEquals(900L, result.getId());
+        verify(contractMapper, times(1)).insert(any(Contract.class));
+    }
+
+    @Test
+    void saveWithBusinessRules_契約番号の一意と注文明細の勝者が見えれば再試行せず投げ直す() {
+        Contract contract = contractFixture();
+        contract.setStartDate(LocalDate.of(2026, 7, 1));
+        contract.setOrderLineId(30L);
+        Contract winner = new Contract();
+        winner.setId(900L);
+        DuplicateKeyException duplicate = mysqlDuplicate("t_contract.contract_no");
+        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString())).thenReturn(null);
+        when(contractMapper.insert(contract)).thenThrow(duplicate);
+        when(contractMapper.selectByOrderLineForUpdateForTenant(30L, "tenant-a")).thenReturn(winner);
+
+        assertSame(duplicate, assertThrows(DuplicateKeyException.class,
+                () -> contractService.saveWithBusinessRules(contract)));
+        verify(contractMapper, times(1)).insert(contract);
+    }
+
+    @Test
+    void saveWithBusinessRules_最後の番号がsnapshotで変わらなくても当たった番号の次で再試行する() {
+        // REPEATABLE READ の snapshot では、他の tx が後から確定した番号が最後の番号に見えない（毎回同じ値を返す）
+        Contract contract = contractFixture();
+        contract.setStartDate(LocalDate.of(2026, 7, 1));
+        java.util.Set<String> committedByOthers = java.util.Set.of("C-202607-0002", "C-202607-0003");
+        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString())).thenReturn("C-202607-0001");
+        java.util.List<String> tried = new java.util.ArrayList<>();
+        when(contractMapper.insert(contract)).thenAnswer(invocation -> {
+            String no = ((Contract) invocation.getArgument(0)).getContractNo();
+            tried.add(no);
+            if (committedByOthers.contains(no)) {
+                throw mysqlDuplicate("t_contract.contract_no");
+            }
+            return 1;
+        });
+
+        contractService.saveWithBusinessRules(contract);
+
+        assertEquals(java.util.List.of("C-202607-0002", "C-202607-0003", "C-202607-0004"), tried);
+        assertEquals("C-202607-0004", contract.getContractNo());
+    }
+
+    @Test
+    void nextContractNoForAttempt_読んだ番号が当たった番号より大きくなければ当たった番号の次にする() {
+        assertEquals("C-202607-0002", ContractServiceImpl.nextContractNoForAttempt("C-202607-0002", null));
+        assertEquals("C-202607-0003", ContractServiceImpl.nextContractNoForAttempt("C-202607-0002", "C-202607-0002"));
+        assertEquals("C-202607-0006", ContractServiceImpl.nextContractNoForAttempt("C-202607-0002", "C-202607-0005"));
+        // 最後の番号が新しく読めた（別の tx で読んだ等）なら、その次を使う
+        assertEquals("C-202607-0009", ContractServiceImpl.nextContractNoForAttempt("C-202607-0009", "C-202607-0005"));
+    }
+
+    // ===== review（50dfaca0）F2・F4: 手で入れた番号 =====
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+    @org.junit.jupiter.params.provider.CsvSource(delimiter = '|', value = {
+            "C-202607-０００５|C-202607-0005",
+            "　Ｃ－２０２６０７－０００６ |C-202607-0006",
+            "MANUAL-001 |MANUAL-001",
+            "ＣＴＲ－１００|CTR-100"
+    })
+    void saveWithBusinessRules_手で入れた番号は全角と前後の空白を正規化して保存する(String input, String stored) {
+        Contract contract = contractFixture();
+        contract.setContractNo(input);
+        when(contractMapper.insert(contract)).thenReturn(1);
+
+        contractService.saveWithBusinessRules(contract);
+
+        assertEquals(stored, contract.getContractNo());
+        verify(contractMapper, never()).selectMaxContractNoIncludingDeleted(anyString());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "C-2026-001", "c-202607-0005", "C-202607-0005\u200B", "C-202607-00051", "C-202607-ABCD", "C-20260-70005"})
+    void saveWithBusinessRules_C_で始まるのに採番の形でない番号は400で拒む(String raw) {
+        Contract contract = contractFixture();
+        // 3 \u3064\u76EE\u306E\u5024\u306E\u672B\u5C3E\u306F\u3001Java \u306E\u5B57\u53E5\u306E\u6BB5\u968E\u3067\u5E45\u306E\u7121\u3044\u7A7A\u767D\uFF08U+200B\u3002\u7167\u5408\u9806\u5E8F\u3067\u306F\u7121\u8996\u3055\u308C\u3046\u308B\u6587\u5B57\uFF09\u306B\u306A\u308B
+        contract.setContractNo(raw);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.saveWithBusinessRules(contract));
+
+        assertEquals("error.contract.numberFormatInvalid", ex.getMessage());
+        assertEquals(400, ex.getCode());
+        verify(contractMapper, never()).insert(any(Contract.class));
+    }
+
+    @Test
+    void saveWithBusinessRules_空白だけの番号は採番に任せる() {
+        Contract contract = contractFixture();
+        contract.setStartDate(LocalDate.of(2026, 7, 1));
+        contract.setContractNo(" 　");
+        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString())).thenReturn(null);
+        when(contractMapper.insert(contract)).thenReturn(1);
+
+        contractService.saveWithBusinessRules(contract);
+
+        assertEquals("C-202607-0001", contract.getContractNo());
+    }
+
+    private Contract lockedOldContract(String contractNo) {
+        Contract old = contractFixture();
+        old.setId(1L);
+        old.setVersion(2);
+        old.setStatus("準備中");
+        old.setContractNo(contractNo);
+        when(contractMapper.selectByIdForUpdate(1L)).thenReturn(old);
+        return old;
+    }
+
+    private Contract updateRequest(String contractNo) {
+        Contract update = contractFixture();
+        update.setId(1L);
+        update.setVersion(2);
+        update.setContractNo(contractNo);
+        return update;
+    }
+
+    @Test
+    void updateWithBusinessRules_手で入れた番号を正規化し形の違う新しい番号は拒み今の番号のままなら受ける() {
+        lockedOldContract("C-2026-001");
+        Contract normalized = updateRequest("C-202607-０００９");
+        when(contractMapper.updateById(normalized)).thenReturn(1);
+        contractService.updateWithBusinessRules(normalized);
+        assertEquals("C-202607-0009", normalized.getContractNo());
+
+        Contract malformed = updateRequest("C-2026-002");
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.updateWithBusinessRules(malformed));
+        assertEquals("error.contract.numberFormatInvalid", ex.getMessage());
+        verify(contractMapper, never()).updateById(malformed);
+
+        // 形の違う古い番号のままの更新は、番号を変えないので確かめない
+        Contract unchanged = updateRequest(" C-2026-001 ");
+        when(contractMapper.updateById(unchanged)).thenReturn(1);
+        contractService.updateWithBusinessRules(unchanged);
+        assertEquals("C-2026-001", unchanged.getContractNo());
+
+        // 番号を送らなければ今の番号を保つ
+        Contract absent = updateRequest(null);
+        when(contractMapper.updateById(absent)).thenReturn(1);
+        contractService.updateWithBusinessRules(absent);
+        assertEquals("C-2026-001", absent.getContractNo());
+    }
+
+    @Test
+    void updateWithBusinessRules_別の契約の番号に変えると409にし取り出せない一意はそのまま投げる() {
+        lockedOldContract("C-202607-0001");
+        Contract duplicateNo = updateRequest("C-202607-0002");
+        when(contractMapper.updateById(duplicateNo)).thenThrow(mysqlDuplicate("t_contract.contract_no"));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contractService.updateWithBusinessRules(duplicateNo));
+        assertEquals("error.contract.numberDuplicate", ex.getMessage());
+        assertEquals(409, ex.getCode());
+
+        Contract proposal = updateRequest(null);
+        proposal.setProposalId(10L);
+        when(contractMapper.updateById(proposal)).thenThrow(mysqlDuplicate("t_contract.uk_contract_active_proposal"));
+        assertEquals("error.contract.proposalAlreadyContracted", assertThrows(BusinessException.class,
+                () -> contractService.updateWithBusinessRules(proposal)).getMessage());
+
+        Contract unknown = updateRequest(null);
+        DuplicateKeyException duplicate = new DuplicateKeyException("Duplicate");
+        when(contractMapper.updateById(unknown)).thenThrow(duplicate);
+        assertSame(duplicate, assertThrows(DuplicateKeyException.class,
+                () -> contractService.updateWithBusinessRules(unknown)));
+    }
+
     @Test
     void createDraft_見えない契約が提案_見積_注文明細を使っていれば作らずに原因ごとのエラーにする() {
         when(contractMapper.selectByProposalForTenant(11L, "tenant-a")).thenReturn(null);

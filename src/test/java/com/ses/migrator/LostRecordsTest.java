@@ -141,6 +141,8 @@ class LostRecordsTest {
         contract(restored, 9405, "C-202612-0009x", "準備中", 0);
         contract(restored, 9406, "C-202612-00010", "準備中", 0);
         contract(restored, 9407, "C-202701-XYZ", "準備中", 0);
+        // 全角の数字の番号は、app が入口で半角に正規化するので新しくはできない。古い DB に残っていても app と同じく数えない
+        contract(restored, 9408, "C-202612-０００５", "準備中", 0);
         invoice(restored, 9411, "INV-202612-0003", "送付済", 0);
         invoice(restored, 9412, "INV-202612-0004", "送付済", 1);
         quotation(restored, 9421, "Q-202612-0005", "提出済", 0);
@@ -161,7 +163,7 @@ class LostRecordsTest {
                         .isEqualTo(appLastNumber(sql, prefix));
             }
         }
-        // 契約は、形の違う番号（ABC・0A01・0009x・00010・XYZ）を数えず、論理削除した 0002 を数える
+        // 契約は、形の違う番号（ABC・0A01・0009x・00010・XYZ・全角の数字）を数えず、論理削除した 0002 を数える
         assertThat(LostRecords.lastNumber(restored.connection(), source("t_contract"), "C-202612-")).isEqualTo("C-202612-0002");
         assertThat(LostRecords.lastNumber(restored.connection(), source("t_contract"), "C-202701-")).isNull();
         assertThat(LostRecords.lastNumber(restored.connection(), INVOICES, "INV-202612-")).isEqualTo("INV-202612-0004");

@@ -33,8 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  * 除いていたため、除かれた契約と同じ番号を毎回作り、3回の再試行も同じ番号で UNIQUE に当たって、その開始月の契約が
  * 作れなくなり続けた。
  * <p>
- * 2. 手で入れた番号（API の {@code contractNo}）が同じ接頭辞で形の違う物でも、採番は末尾が4桁の数字の番号だけを数える。
- * 以前は {@code MAX} が文字列の比較でそれを選び、{@code Integer.parseInt} が {@code NumberFormatException} で落ちていた。
+ * 2. 同じ接頭辞で形の違う番号が DB にあっても、採番は末尾が4桁の数字の番号だけを数える。以前は {@code MAX} が文字列の比較で
+ * それを選び、{@code Integer.parseInt} が {@code NumberFormatException} で落ちていた。手で入れる経路（API の {@code contractNo}）は、
+ * 全角・前後の空白を正規化し、{@code C-} で始まるのに採番の形でない番号を拒む（review F2）。
  * <p>
  * 3. 自動更新の草案の有無は、同じ元の契約を指す全ての契約（論理削除・関連の削除・tenant を問わない）から数える。以前は
  * 草案の担当営業などが論理削除されると草案を数えず、2つ目の草案を作ろうとして {@code uk_contract_active_renewal_source}
@@ -151,14 +152,16 @@ class ContractNumberingScopeTest {
 
     @ParameterizedTest(name = "{0}")
     @ValueSource(strings = {"C-209301-ABC", "C-209301-0A01", "C-209301-0009x", "C-209301-00010"})
-    void 同じ接頭辞に形の違う手入力の番号があっても末尾が4桁の数字の番号だけを数える(String manualNo) {
+    void 同じ接頭辞に形の違う番号が残っていても末尾が4桁の数字の番号だけを数え手入力では拒む(String manualNo) {
         insertContract(PREFIX + "0001", liveCustomerId, liveProjectId, liveEngineerId, null);
-        // 手で入れた番号は形を問わずそのまま保存される（ContractApiController#create が contractNo を写す経路と同じ）
+        // 手で入れる経路（ContractApiController#create が contractNo を写す経路と同じ）は、C- で始まる形の違う番号を拒む（review F2）
         Contract manual = newContract();
         manual.setContractNo(manualNo);
-        contractService.saveWithBusinessRules(manual);
-        assertEquals(manualNo, jdbcTemplate.queryForObject(
-                "SELECT contract_no FROM t_contract WHERE id = ?", String.class, manual.getId()));
+        com.ses.common.exception.BusinessException refused = org.junit.jupiter.api.Assertions.assertThrows(
+                com.ses.common.exception.BusinessException.class, () -> contractService.saveWithBusinessRules(manual));
+        assertEquals("error.contract.numberFormatInvalid", refused.getMessage());
+        // 入口の確かめより前に入った番号（直接の SQL・以前の版で入れた番号）が残っていても、採番は数えない
+        insertContract(manualNo, liveCustomerId, liveProjectId, liveEngineerId, null);
 
         assertEquals(PREFIX + "0002", contractService.generateContractNo(START),
                 "形の違う番号を最後の番号に選ばない: " + manualNo);
@@ -167,6 +170,19 @@ class ContractNumberingScopeTest {
         contractService.saveWithBusinessRules(created);
 
         assertEquals(PREFIX + "0002", created.getContractNo());
+    }
+
+    @org.junit.jupiter.api.Test
+    void 全角の数字で手入力した番号は半角に正規化して保存し次の採番はその次の番号にする() {
+        // utf8mb4_unicode_ci では全角と半角の番号が UNIQUE で等しい。全角のまま保存すると最後の番号（4 桁の ASCII の数字）に
+        // 数えられず、採番がその番号に届くと UNIQUE に当たり続ける（review F2）。入口で正規化して、採番が数える形で保存する。
+        Contract manual = newContract();
+        manual.setContractNo("C-209301-０００１");
+        contractService.saveWithBusinessRules(manual);
+
+        assertEquals(PREFIX + "0001", jdbcTemplate.queryForObject(
+                "SELECT contract_no FROM t_contract WHERE id = ?", String.class, manual.getId()));
+        assertEquals(PREFIX + "0002", contractService.generateContractNo(START));
     }
 
     @ParameterizedTest(name = "{0}")

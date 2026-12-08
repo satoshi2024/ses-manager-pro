@@ -152,6 +152,25 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         return prefix + String.format("%04d", nextSeq);
     }
 
+    /**
+     * 採番の再試行で振る番号。最後の番号の読み（{@code selectMaxContractNoIncludingDeleted}）は REPEATABLE READ の snapshot なので、
+     * 同じ tx の中では、他の tx が snapshot の後に確定した番号が見えず、同じ最後の番号を返し続ける（契約番号の一意は current で当たる）。
+     * そのまま再試行すると毎回同じ番号で当たって尽きるので、読んだ番号が前に当たった番号より大きくなければ、当たった番号の次にする。
+     * 錠は取らない（最後の番号を locking read で読むと、同じ月を採番する tx 同士が gap の錠で deadlock しうる）。
+     */
+    static String nextContractNoForAttempt(String generated, String lastTried) {
+        if (lastTried == null) {
+            return generated;
+        }
+        int split = lastTried.lastIndexOf('-') + 1;
+        String prefix = lastTried.substring(0, split);
+        int lastSeq = Integer.parseInt(lastTried.substring(split));
+        if (generated.startsWith(prefix) && Integer.parseInt(generated.substring(split)) > lastSeq) {
+            return generated;
+        }
+        return prefix + String.format("%04d", lastSeq + 1);
+    }
+
     private void validate(Contract c) {
         validate(c, null, requireTenant());
     }
@@ -261,36 +280,42 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             contract.setContractType("準委任");
         }
         contract.setStatus("準備中");
+        // 手で入れた番号は全角・前後の空白を正規化し、採番の頭（C-）で始まるなら採番と同じ形だけを受ける。
+        contract.setContractNo(normalizeContractNo(contract.getContractNo()));
+        requireContractNoForm(contract.getContractNo());
 
         if (contract.getContractNo() == null || contract.getContractNo().isEmpty()) {
             LocalDate baseDate = contract.getStartDate() != null ? contract.getStartDate() : LocalDate.now();
 
             boolean success = false;
+            String lastTried = null;
             for (int i = 0; i < 3; i++) {
-                String no = generateContractNo(baseDate);
+                String no = nextContractNoForAttempt(generateContractNo(baseDate), lastTried);
+                lastTried = no;
                 contract.setContractNo(no);
                 try {
                     this.baseMapper.insert(contract);
                     success = true;
                     break;
                 } catch (DuplicateKeyException e) {
-                    // 再試行するのは、当たった一意の制約が契約番号の時（と、制約を取り出せない時＝以前の振る舞い）だけ。
-                    // 提案・自動更新の元の契約・注文明細の一意は、番号を変えても同じ制約に当たるので再試行せず、原因ごとのエラーにする。
                     ContractUniqueKey violated = ContractUniqueKey.violatedBy(e);
-                    if (violated == ContractUniqueKey.ORDER_LINE
-                            || (violated == ContractUniqueKey.UNKNOWN && contract.getOrderLineId() != null)) {
-                        // 注文明細の一意制約競合は採番競合として再試行しない。
-                        // 先行txのcommit後に勝者を可視化し、呼出元で同一契約を返す。
+                    if (contract.getOrderLineId() != null) {
+                        // 注文明細の契約は、当たったと報告された制約に関わらず、先に勝者を current read（FOR UPDATE）で探す。
+                        // 同じ注文明細を2つの tx が同時に契約化すると、両方が同じ snapshot から同じ番号も作るので、MySQL は
+                        // uk_contract_order_line でなく契約番号の一意を報告しうる（1つの key だけを報告する）。勝者が見えれば
+                        // 投げ直し、呼出元（buildAndSaveDraft）が同じ契約を返す（以前の通り）。
                         Contract winner = this.baseMapper.selectByOrderLineForUpdateForTenant(
                                 contract.getOrderLineId(), tenantId);
                         if (winner != null) {
                             throw e;
                         }
                     }
+                    // 再試行するのは、当たった一意の制約が契約番号の時（と、制約を取り出せない時＝以前の振る舞い）だけ。
+                    // 提案・自動更新の元の契約・注文明細の一意は、番号を変えても同じ制約に当たるので再試行せず、原因ごとのエラーにする。
                     if (violated != ContractUniqueKey.CONTRACT_NO && violated != ContractUniqueKey.UNKNOWN) {
                         throw sourceAlreadyContracted(violated);
                     }
-                    // 契約番号だけの競合なら、新しい番号で再試行する。
+                    // 契約番号の競合なら、新しい番号で再試行する（次の番号は nextContractNoForAttempt）。
                     contract.setId(null);
                 }
             }
@@ -301,15 +326,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             try {
                 this.baseMapper.insert(contract);
             } catch (DuplicateKeyException e) {
-                // 手で入れた番号は再試行しない。当たった一意の制約が分かれば原因ごとのエラーにし、分からなければ以前の通り投げる。
-                ContractUniqueKey violated = ContractUniqueKey.violatedBy(e);
-                if (violated == ContractUniqueKey.CONTRACT_NO) {
-                    throw BusinessException.of(409, "error.contract.numberDuplicate");
-                }
-                if (violated != ContractUniqueKey.UNKNOWN) {
-                    throw sourceAlreadyContracted(violated);
-                }
-                throw e;
+                // 手で入れた番号は再試行しない。
+                throw duplicateOnManualNumber(e);
             }
         }
 
@@ -362,6 +380,12 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
 
+        // 手で入れた番号は作成と同じく正規化して形を確かめる。今の番号のままなら確かめない（形の違う古い番号の契約も更新できる）。
+        String requestedNo = normalizeContractNo(contract.getContractNo());
+        if (requestedNo != null && !requestedNo.equals(old.getContractNo())) {
+            requireContractNoForm(requestedNo);
+        }
+        contract.setContractNo(requestedNo);
         mergeAbsentRegularFields(contract, old);
         restoreAbsentAlwaysFields(contract, old, presentAlwaysFields);
         contract.setTenantId(tenantId);
@@ -377,7 +401,12 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
 
         validateReferencesForTenant(contract, tenantId);
         validate(contract, old);
-        int updated = this.baseMapper.updateByIdForTenant(contract, tenantId, old.getVersion());
+        int updated;
+        try {
+            updated = this.baseMapper.updateByIdForTenant(contract, tenantId, old.getVersion());
+        } catch (DuplicateKeyException e) {
+            throw duplicateOnManualNumber(e);
+        }
         if (updated != 1) {
             throw BusinessException.of(409, "error.common.optimisticLock");
         }
@@ -793,6 +822,50 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             throw e;
         }
         return contract;
+    }
+
+    /**
+     * 手で入れた番号の作成・更新が一意の制約に当たった時の例外。当たった制約が分かれば原因ごとのエラー（409）にし、分からなければ
+     * 以前の通りそのまま投げる。
+     */
+    private static RuntimeException duplicateOnManualNumber(DuplicateKeyException e) {
+        ContractUniqueKey violated = ContractUniqueKey.violatedBy(e);
+        if (violated == ContractUniqueKey.CONTRACT_NO) {
+            return BusinessException.of(409, "error.contract.numberDuplicate");
+        }
+        if (violated != ContractUniqueKey.UNKNOWN) {
+            return sourceAlreadyContracted(violated);
+        }
+        return e;
+    }
+
+    /** 採番が振る契約番号の形（{@link #generateContractNo}。数字は ASCII だけ）。 */
+    private static final java.util.regex.Pattern CONTRACT_NO_FORM = java.util.regex.Pattern.compile("C-[0-9]{6}-[0-9]{4}");
+
+    /**
+     * 手で入れた契約番号を NFKC で正規化し、前後の空白を取る（空なら {@code null}＝採番に任せる）。{@code contract_no} の照合順序
+     * （{@code utf8mb4_unicode_ci}）は全角と半角を等しく比べるので、全角の数字の番号は採番の番号と UNIQUE で当たる一方、採番の最後の
+     * 番号（4 桁の ASCII の数字だけを数える）には数えられず、その月の採番が止まり続ける（ENT-CONTRACT-NO review F2）。
+     */
+    static String normalizeContractNo(String contractNo) {
+        if (contractNo == null) {
+            return null;
+        }
+        String normalized = java.text.Normalizer.normalize(contractNo, java.text.Normalizer.Form.NFKC).strip();
+        return normalized.isEmpty() ? null : normalized;
+    }
+
+    /**
+     * 採番の頭（{@code C-}。照合順序が大文字小文字を同一視するので {@code c-} も）で始まる番号は、採番と同じ形
+     * （{@code C-yyyyMM-NNNN}、ASCII）だけを受け、それ以外は 400 で拒む。小文字の {@code c-} や照合順序で無視されうる文字を含む番号は
+     * 採番の番号と UNIQUE で等しくなりうるのに最後の番号に数えられず、桁や文字の違う番号は採番の頭の番号の形を崩すため。
+     * {@code C-} で始まらない番号（{@code MANUAL-001} など）はそのまま受ける。
+     */
+    static void requireContractNoForm(String normalized) {
+        if (normalized != null && normalized.regionMatches(true, 0, "C-", 0, 2)
+                && !CONTRACT_NO_FORM.matcher(normalized).matches()) {
+            throw BusinessException.of(400, "error.contract.numberFormatInvalid");
+        }
     }
 
     /**

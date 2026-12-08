@@ -709,12 +709,13 @@ public interface ContractMapper extends BaseMapper<Contract> {
      * 手書きの {@code @Select} には足さない（tenant の条件を書き足す interceptor も登録していない。{@code MyBatisPlusConfig}）。
      * そのため、この文は名前の通り論理削除した行も読む。
      * <p>
-     * 数えるのは、接頭辞の後が4桁の数字だけの番号（採番が振る形）に限る。契約の番号は API の {@code contractNo} で任意の文字列に
-     * できる（{@code ContractApiController#create} / {@code #update} が写し、{@code saveWithBusinessRules} はそのまま保存する）ため、
-     * 同じ接頭辞で形の違う番号（{@code C-202607-ABC}・{@code C-202607-0009x} 等）があると、{@code MAX} が文字列の比較でそれを選び、
-     * {@code generateContractNo} の {@code Integer.parseInt} が落ちて、その月の契約が作れなくなる。形の違う番号は採番が振る番号と
-     * 一致しないので、数えなくても普通は UNIQUE に当たらない（例外は、MySQL の照合順序の上でだけ等しい、末尾に空白を付けた番号や
-     * 全角の数字の番号を API で入れた時で、その時も parse では落ちず、3回の再試行の後に numberGenerateFailed になる）。
+     * 数えるのは、接頭辞の後が4桁の数字だけの番号（採番が振る形）に限る。契約の番号は API の {@code contractNo} で手で入れられる
+     * （{@code ContractApiController#create} / {@code #update} が写す）ため、同じ接頭辞で形の違う番号（{@code C-202607-ABC}・
+     * {@code C-202607-0009x} 等）があると、{@code MAX} が文字列の比較でそれを選び、{@code generateContractNo} の
+     * {@code Integer.parseInt} が落ちて、その月の契約が作れなくなる。形の違う番号は採番が振る番号と一致しないので、数えなくても
+     * UNIQUE に当たらない。照合順序（{@code utf8mb4_unicode_ci}）の上でだけ採番の番号と等しくなる番号（全角の数字・末尾の空白・
+     * 小文字の {@code c-}）は数えられずに UNIQUE に当たり続けるので、{@code ContractServiceImpl} が入口で NFKC と前後の空白の除去で
+     * 正規化し、{@code C-} で始まるのに採番の形でない番号を拒む（{@code normalizeContractNo} / {@code requireContractNoForm}）。
      * 長さの条件で接頭辞の後をちょうど4文字に限り、{@code REGEXP} でその4文字（末尾の4文字）が数字であることを確かめる。
      * 接頭辞の形を正規表現に書かないのは、番号の形を {@code generateContractNo} の1か所に保つため（接頭辞は数字で終わらない）。
      * 長さの条件は、{@code $} が末尾の改行の前でも一致する（MySQL の ICU も H2 の Java の正規表現も同じ）ことへの備えも兼ねる。
