@@ -5,6 +5,8 @@ Description: '(任意) 個人情報の保全の記録の DB。画面「機能の
 #
 # この DB は、保全（削除を止める指定）の記録の正本である。業務の DB と一緒に巻き戻ると、止めるべき削除を止められなくなるため、業務の DB
 # （10-data）とは別の instance・別の鍵・別の backup の置き場所・別の利用者にする。業務の DB を戻す時も、この DB は戻さない。
+# 例外は、この DB の表を変えた版上げが失敗した時だけで、版上げの前の snapshot から戻す（版上げの手順書。名前を入れ替え、DbRestoreMark で
+# CloudFormation に読み直させる）。
 #
 # 作った後に変えてはいけない物は、parameter にせず Mappings に固定したか、名前を stack の名前から作っている。stack の名前は、保全の記録の
 # 識別子（JournalId）にもなる。stack を作る時に、同じ directory の stack-policy-15-hold-journal.json を「stack policy」に指定すると、
@@ -33,6 +35,10 @@ Metadata:
           - DbMaxAllocatedStorageGiB
           - DbMultiAz
       - Label:
+          default: DB を戻す時だけ（版上げの手順書）
+        Parameters:
+          - DbRestoreMark
+      - Label:
           default: 運用
         Parameters:
           - LogRetentionDays
@@ -51,6 +57,8 @@ Metadata:
         default: DB の容量を自動で増やす上限（GiB）
       DbMultiAz:
         default: DB を 2 つの AZ に置く
+      DbRestoreMark:
+        default: DB を戻した作業の印
       LogRetentionDays:
         default: log を残す日数
 
@@ -89,6 +97,12 @@ Parameters:
       - 'true'
       - 'false'
     Description: 本番は true のままにします。止まっている間は、保全の対象かを確かめられないため、削除の処理が止まります。
+  DbRestoreMark:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[a-z0-9][a-z0-9-]{0,39}$
+    ConstraintDescription: 英小文字・数字・hyphen の 40 文字まで（英小文字か数字で始める）で書くか、空のままにしてください。
+    Description: 通常は空。版上げの失敗から、この DB を snapshot から戻して instance の名前を入れ替えた後（版上げの手順書）だけ、作業の印（例 20261208）を書いて更新します。DB に印のタグが付き、CloudFormation が入れ替えた DB の値（管理者の secret など）を読み直します。印は次に戻す時まで、そのまま残します。
   LogRetentionDays:
     Type: Number
     Default: 400
@@ -148,6 +162,9 @@ Mappings:
     Days:
       Database: 35
       Vault: 35
+
+Conditions:
+  HasDbRestoreMark: !Not [!Equals [!Ref DbRestoreMark, '']]
 
 Resources:
   # ==== 鍵（KMS）。業務の data の鍵とは別にする。消すと、この DB・backup・秘密の値が読めなくなる ====
@@ -274,6 +291,12 @@ Resources:
         - error
       # SQL の文を別の場所に残す機能は使わない
       EnablePerformanceInsights: false
+      # 版上げの失敗から snapshot で戻し、名前を入れ替えた後だけ付ける（値を変えた更新で、CloudFormation が入れ替えた DB の値を読み直す）
+      Tags: !If
+        - HasDbRestoreMark
+        - - Key: ses-db-restore-mark
+            Value: !Ref DbRestoreMark
+        - !Ref AWS::NoValue
 
   # ==== backup（AWS Backup。1 日 1 回。業務の file とは別の置き場所） ====
   # RDS の自動 backup（35 日）に加えて、snapshot を別の置き場所に残す。1 日 1 回の snapshot だけにする（AWS Backup に連続の backup も任せると、
@@ -388,6 +411,12 @@ Outputs:
     Value: !Ref Db
     Export:
       Name: !Sub ${AWS::StackName}-DbInstanceIdentifier
+  DbParameterGroupName:
+    Description: DB を snapshot から戻す時に必ず指定する parameter group
+    Value: !Ref DbParameterGroup
+  DbSubnetGroupName:
+    Description: DB を snapshot から戻す時に指定する subnet group
+    Value: !Ref DbSubnetGroup
   DbSecurityGroupId:
     Description: DB の security group
     Value: !GetAtt DbSecurityGroup.GroupId
