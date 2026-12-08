@@ -88,9 +88,10 @@ class EcsTaskDefinitionLimitsTest {
 
         assertThat(notes.path("WRITABLE_VOLUMES").asText()).doesNotContain("Fargate has no tmpfs")
                 .contains("linuxParameters.tmpfs").contains("\"uid=10001\"").contains("\"mode=1777\"")
-                .contains("/var/lib/clamav (size 1024").contains("the signatures in the image are not used");
+                .contains("/var/lib/clamav (size 1024").contains("the image carries no signatures");
+        // image は署名を持たない（base は _base の tag）ため、新しい task は毎回、署名の全てを取ってから clamd を起動する
         assertThat(notes.path("CLAMAV_SIGNATURES").asText()).contains("CLAMAV_MAX_SIGNATURE_AGE_HOURS").contains("default 120")
-                .contains(AGE_WARNING);
+                .contains(AGE_WARNING).contains("carries no signatures").contains("downloads the whole database");
         assertThat(notes.path("CLAMAV_RESTART").asText()).contains("from 60 to 89");
         // 入口と雛形・照合の値が揃う（最短稼働 90 秒 > restartAttemptPeriod の上限 89 秒）
         assertThat(Files.readString(Path.of("infra", "ecs", "clamav", "ses-clamav-entrypoint.sh"), StandardCharsets.UTF_8))

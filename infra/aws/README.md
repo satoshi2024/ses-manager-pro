@@ -39,7 +39,7 @@ source code・build の道具・Terraform 等は要りません。template は�
 | 30-app | `cloudformation/30-app.yaml` | app・入口（ALB・WAF）・警報・移行用の task | できる（data を持たない） |
 
 - app は ECS Fargate の task 1 つで動きます（同時に 2 つは動かせません。入替えの間は短く止まります）。同じ task の中で、受け取った file を検査する
-  ClamAV が動きます。
+  ClamAV が動きます。ClamAV は起動のたびに、署名（ウイルスの定義）の全てを外から取ります（4.5 の終わりの「ClamAV の署名（ウイルスの定義）について」）。
 - **1 つの 10-data に作れる 30-app は 1 つだけです**（2 つの app が同じ DB と file を使うと、業務の data を壊すことがあるためです）。2 つ目は、
   最初に作る鍵（Systems Manager の Parameter Store の `/<10-data の名前>/app-stack`）の名前が重なって、app や入口を作る前に失敗します。
 - DB は RDS for MySQL 8.4.13（2 つの AZ）、file は EFS です。DB の表は app ではなく、移行用の image（1 回だけ動く task）が作り、更新します。
@@ -425,6 +425,14 @@ parameter はありません。
 
 社内の proxy について: app 自身（IdP・freee・mail への通信）は proxy を使えません。app 用の subnet から直接外へ出られるようにしてください。
 proxy を使えるのは ClamAV の署名の取得だけです。
+
+ClamAV の署名（ウイルスの定義）について: 署名は納品物に含まれていません。ClamAV は task が起動するたびに（作り直し・入替えの後も）、署名の
+全て（数百 MiB）を ClamAV の配布元か、`ClamavPrivateMirror` の mirror・`ClamavProxyServer` の proxy から取ってから、検査を始めます。取り
+終わるまでの数分は file を検査できないため、その間に利用者が上げた file は保存を拒まれて隔離されます。画面には
+「ファイルの安全性を確認できないため保存を拒否しました」と出ます。この他の機能は、その間も使えます。検査が始まった後に、管理者が画面
+「隔離中のファイル」で再検査し、上げた人にもう一度上げるよう伝えます（管理者の手順書の 9 章）。配布元・mirror・proxy に届かない間は、署名を
+取れないため検査が始まりません（A12）。task を起動するたびに署名の全てを取るため、配布元が短い間の繰返しの取得を拒むことがあります。task を
+何度も作り直す時は、社内の mirror を使うことを勧めます。
 
 ## 5. 秘密の値
 
@@ -902,7 +910,7 @@ task を入れ替える時を含む）に、app は起動しません**。期限
 | A09 | app が起動に失敗した | app の log の最後の ERROR（設定の誤りなど）。`[schema guard]` で始まる時は 3 通り: 「途中で終わっている」なら DB の手順書の 6 章。「artifactと一致しない」なら、log の案内のとおりに `migrate` を実行せず、まず `verify`（3.6 の 6）。「確認できない」なら DB の状態・接続・権限 |
 | A10 | app の memory が足りない | `TaskSize` を `Large` にする。続くなら製品の提供元へ |
 | A11 | ClamAV の署名が古い（48 時間以上） | 外への通信（NAT・proxy・mirror） |
-| A12 | ClamAV の署名の取得・起動の警告が続く | app の log の `[ses-clamav] WARN`。その間、受け取った file は検査を待つ |
+| A12 | ClamAV の署名の取得・起動の警告が続く | app の log の `[ses-clamav] WARN`。外への通信（NAT・proxy・mirror）。その間に上げた file は保存を拒まれて隔離される（検査が始まった後に、管理者が「隔離中のファイル」で再検査する） |
 | A13 | 入口（ALB）の 5xx が多い | app が動いているか（A15〜A17） |
 | A14 | app の 5xx が多い | app の log |
 | A15 | app の状態の判定が不健康になった（300 秒ほど応答しない。この後 ECS が app を止めて作り直す） | app の log・DB の状態 |
