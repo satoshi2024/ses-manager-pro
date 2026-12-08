@@ -141,7 +141,7 @@ final class LostRecords {
 
     /**
      * 戻した DB の、その月の最後の番号（論理削除した物を含む。app は次にこの続きを振る）。無ければ {@code null}。お問い合わせの番号は、app と同じく
-     * 月ごとの採番の表の最後の番号から作る（DB 全体の最大。tenant が 1 つの前提）。
+     * 月ごとの採番の表の最後の番号から作る（DB 全体の最大。tenant が 1 つの時だけ正しいので、呼ぶ側が {@link #tenants} で確かめる）。
      */
     static String lastNumber(Connection restored, Source source, String prefix) throws SQLException {
         Numbering numbering = source.numbering();
@@ -156,6 +156,12 @@ final class LostRecords {
         }
         return MigratorConnections.scalar(restored, "SELECT MAX(" + numbering.column() + ") FROM " + source.table() + " WHERE " + numbering.column()
                 + " LIKE '" + prefix + "%'");
+    }
+
+    /** 表にある tenant の数（お問い合わせの番号は tenant ごとに振られるので、2 つ以上なら DB 全体では数えられない）。 */
+    static long tenants(Connection connection, String table) throws SQLException {
+        String count = MigratorConnections.scalar(connection, "SELECT COUNT(DISTINCT tenant_id) FROM " + table);
+        return count == null ? 0 : Long.parseLong(count);
     }
 
     /** 番号の頭の月（例 {@code INV-202612-} は {@code 2026-12}）。 */

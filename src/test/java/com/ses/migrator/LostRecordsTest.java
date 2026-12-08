@@ -4,6 +4,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -150,6 +152,42 @@ class LostRecordsTest {
     }
 
     @Test
+    void お問い合わせの番号はtenantが1つの時だけ出し2つ以上なら数えずに不合格にする() throws Exception {
+        request(restored, 9301, "REQ-202612-0001");
+        restored.sql("INSERT INTO " + LostRecords.REQUEST_COUNTER + " (tenant_id, request_month, last_number) VALUES ('default', '202612', 1)");
+        request(old, 9301, "REQ-202612-0001");
+        request(old, 9302, "REQ-202612-0002");
+        LostRecords.Source requests = source("t_service_request");
+
+        List<String> single = new ArrayList<>();
+        MigratorEvidence one = evidence(single);
+        RestoreCommands.LostRecordsCommand.report(LostRecords.compare(requests, restored.connection(), old.connection()), restored.connection(),
+                old.connection(), one);
+        assertThat(one.failedChecks()).isEmpty();
+        assertThat(String.join(System.lineSeparator(), single)).contains("お問い合わせの番号 2026-12", "REQ-202612-0002",
+                "REQ-202612-0001（app が次に振るのは、この次の番号）");
+
+        // 古い instance で別の tenant の行が増えた（採番の表は tenant ごとなので、DB 全体の最大では数えられない）
+        old.sql("INSERT INTO t_service_request (id, tenant_id, request_no, customer_id, category, priority, channel, subject, description, created_at) "
+                + "VALUES (9303, 'other', 'REQ-202612-0001', 2, 'OTHER', 'P3', 'PORTAL', '件名は読まない', '本文は読まない', TIMESTAMP '2026-12-08 10:44:00')");
+        List<String> two = new ArrayList<>();
+        MigratorEvidence refused = evidence(two);
+        RestoreCommands.LostRecordsCommand.report(LostRecords.compare(requests, restored.connection(), old.connection()), restored.connection(),
+                old.connection(), refused);
+        assertThat(refused.failedChecks()).extracting(MigratorEvidence.Check::title).containsExactly("お問い合わせの番号を振る tenant が 1 つ");
+        assertThat(String.join(System.lineSeparator(), two)).contains("お問い合わせの ID", "2 つ").doesNotContain("お問い合わせの番号 2026-12", "件名は読まない");
+
+        // 戻した DB の採番の表に tenant が 2 つある時も同じ
+        old.sql("DELETE FROM t_service_request WHERE id = 9303");
+        restored.sql("INSERT INTO " + LostRecords.REQUEST_COUNTER + " (tenant_id, request_month, last_number) VALUES ('other', '202612', 5)");
+        assertThat(LostRecords.tenants(restored.connection(), LostRecords.REQUEST_COUNTER)).isEqualTo(2);
+        MigratorEvidence counter = evidence(new ArrayList<>());
+        RestoreCommands.LostRecordsCommand.report(LostRecords.compare(requests, restored.connection(), old.connection()), restored.connection(),
+                old.connection(), counter);
+        assertThat(counter.failedChecks()).extracting(MigratorEvidence.Check::title).containsExactly("お問い合わせの番号を振る tenant が 1 つ");
+    }
+
+    @Test
     void 表が無ければ無いと返し最後の操作の時刻は操作の記録から読む() throws Exception {
         old.sql("DROP TABLE t_candidate");
         LostRecords.Source candidates = LostRecords.SOURCES.stream().filter(source -> source.table().equals("t_candidate")).findFirst().orElseThrow();
@@ -158,6 +196,10 @@ class LostRecordsTest {
         assertThat(found.rows()).isEmpty();
         restored.sql("DELETE FROM t_audit_log");
         assertThat(LostRecords.lastOperationAt(restored.connection())).isNull();
+    }
+
+    private static MigratorEvidence evidence(List<String> output) {
+        return new MigratorEvidence(Clock.systemUTC(), new MigratorBuild(true, null, null, null), null, output::add);
     }
 
     private static LostRecords.Source source(String table) {

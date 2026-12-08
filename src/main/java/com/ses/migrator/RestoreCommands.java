@@ -351,7 +351,7 @@ final class RestoreCommands {
                     LostRecords.Found found = LostRecords.compare(source, restored, old);
                     counts.put(source.table(), found.rows().size());
                     total += found.rows().size();
-                    report(found, restored, evidence);
+                    report(found, restored, old, evidence);
                 }
                 evidence.schema("lostRecords", counts);
             } catch (SQLException | RuntimeException failure) {
@@ -364,7 +364,8 @@ final class RestoreCommands {
             return total == 0 ? "見た表に、古い instance にだけある登録はありません" : "古い instance にだけある登録が " + total + " 件あります（一覧は検査の行）";
         }
 
-        private static void report(LostRecords.Found found, Connection restored, MigratorEvidence evidence) throws SQLException {
+        /** 1つの表の結果を、検査の行に書く。番号を tenant ごとに振る表は、tenant が 1 つの時だけ番号を出す（2 つ以上なら不合格）。 */
+        static void report(LostRecords.Found found, Connection restored, Connection old, MigratorEvidence evidence) throws SQLException {
             LostRecords.Source source = found.source();
             String title = source.title() + "（" + source.use() + "）";
             if (found.missing()) {
@@ -386,6 +387,15 @@ final class RestoreCommands {
             List<String> ranges = LostRecords.ranges(rows.stream().map(LostRecords.Row::id).toList());
             listed(evidence, source.title() + (source.title().matches(".*[A-Za-z]") ? " の ID" : "の ID"), ranges);
             LostRecords.Numbering numbering = source.numbering();
+            if (numbering != null && numbering.counter()) {
+                long tenants = Math.max(LostRecords.tenants(restored, LostRecords.REQUEST_COUNTER),
+                        Math.max(LostRecords.tenants(restored, source.table()), LostRecords.tenants(old, source.table())));
+                if (tenants > 1) {
+                    evidence.check(LOST, numbering.title() + "を振る tenant が 1 つ", false, tenants + " つ",
+                            "番号は tenant ごとに振られるので、この一覧では数えていません（ID の一覧は出ています）。証拠の行を製品の提供元へ送ってください");
+                    return;
+                }
+            }
             if (numbering != null) {
                 for (Map.Entry<String, List<String>> group : LostRecords.numbers(numbering, rows).entrySet()) {
                     listed(evidence, numbering.title() + " " + group.getKey(), group.getValue());
