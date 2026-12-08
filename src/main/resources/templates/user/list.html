@@ -32,6 +32,12 @@
                 <i class="bi bi-person-check me-1"></i><th:block th:text="#{permissionGroup.tab}">権限グループの割当て</th:block>
             </button>
         </li>
+        <!--/* シングルサインオン（ENT-AUTH-F2）。ログインの方式が LOCAL の時と、OIDC が無効の時は出さない */-->
+        <li class="nav-item" role="presentation" th:if="${singleSignOnEnabled}">
+            <button class="nav-link" id="sso-tab" data-bs-toggle="tab" data-bs-target="#sso-pane" type="button" role="tab">
+                <i class="bi bi-box-arrow-in-right me-1"></i><th:block th:text="#{user.sso.tab}">シングルサインオン</th:block>
+            </button>
+        </li>
     </ul>
 
     <div class="tab-content">
@@ -166,6 +172,104 @@
                         </table>
                     </div>
                     <div id="permissionGroupPagination" class="card-footer border-dark bg-transparent py-3 d-flex flex-wrap justify-content-between align-items-center gap-2"></div>
+                </div>
+            </div>
+        </div>
+
+        <!--/* シングルサインオンタブ（ENT-AUTH-F2）: 接続先の登録と、利用者の IdP の ID の登録・解除 */-->
+        <div class="tab-pane fade" id="sso-pane" role="tabpanel" th:if="${singleSignOnEnabled}">
+            <p class="small text-muted" th:text="#{user.sso.description}">会社のアカウント（IdP）でログインする利用者を登録します。登録した利用者だけが、シングルサインオンでログインできます。</p>
+            <div class="card bg-card border-dark shadow-sm mb-3">
+                <div class="card-body">
+                    <h3 class="h6 text-light mb-3" th:text="#{user.sso.provider.title}">シングルサインオンの接続先</h3>
+                    <div id="sso-provider-message" class="small mb-2" role="status" aria-live="polite"></div>
+                    <div id="sso-provider-select-group" class="mb-3 d-none" style="max-width: 420px;">
+                        <label for="sso-provider-select" class="form-label text-muted small" th:text="#{user.sso.provider.select}">接続先を選ぶ</label>
+                        <select id="sso-provider-select" class="form-select bg-dark border-secondary text-light"></select>
+                    </div>
+                    <dl id="sso-provider" class="row small mb-0 d-none">
+                        <dt class="col-sm-3 text-muted" th:text="#{user.sso.provider.issuer}">接続先のURL</dt>
+                        <dd class="col-sm-9 text-break" id="sso-provider-issuer" translate="no"></dd>
+                        <dt class="col-sm-3 text-muted" th:text="#{user.sso.provider.clientId}">クライアントID</dt>
+                        <dd class="col-sm-9 text-break" id="sso-provider-client" translate="no"></dd>
+                        <dt class="col-sm-3 text-muted" th:text="#{user.sso.provider.enabled}">状態</dt>
+                        <dd class="col-sm-9" id="sso-provider-enabled"></dd>
+                    </dl>
+                    <div id="sso-provider-register" class="d-none">
+                        <p class="small text-muted mb-2" th:text="#{user.sso.provider.none}">シングルサインオンの接続先がまだ登録されていません。起動時の設定に書かれた接続先を、そのまま登録します。</p>
+                        <button type="button" class="btn btn-info text-white btn-sm" id="sso-provider-register-button" th:text="#{user.sso.provider.register}">起動時の設定から登録</button>
+                    </div>
+                </div>
+            </div>
+            <div class="card bg-card border-dark shadow-sm d-none" id="sso-links-card">
+                <div class="card-body border-bottom border-dark d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <h3 class="h6 text-light mb-0" th:text="#{user.sso.links.title}">利用者の登録</h3>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span id="sso-links-filter" class="small text-info d-none"></span>
+                        <button type="button" class="btn btn-outline-secondary btn-sm d-none" id="sso-links-clear-filter" th:text="#{user.sso.links.clearFilter}">すべて表示</button>
+                        <button type="button" class="btn btn-info text-white btn-sm" id="sso-links-add"><i class="bi bi-plus-lg me-1"></i><th:block th:text="#{user.sso.links.add}">利用者を登録</th:block></button>
+                    </div>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-dark table-hover mb-0 align-middle">
+                            <thead class="table-dark-header border-bottom border-dark">
+                                <tr>
+                                    <th scope="col" class="ps-4" th:text="#{user.sso.col.user}">利用者</th>
+                                    <th scope="col" th:text="#{user.sso.col.subject}">IdPの利用者ID（sub）</th>
+                                    <th scope="col" th:text="#{user.sso.col.email}">メールアドレス</th>
+                                    <th scope="col" th:text="#{user.sso.col.status}">状態</th>
+                                    <th scope="col" th:text="#{user.sso.col.linkedAt}">登録日時</th>
+                                    <th scope="col" th:text="#{user.sso.col.reviewer}">承認した管理者</th>
+                                    <th scope="col" class="text-end pe-4" th:text="#{user.table.actions}">アクション</th>
+                                </tr>
+                            </thead>
+                            <tbody id="sso-links-body"></tbody>
+                        </table>
+                    </div>
+                    <div id="sso-links-pagination" class="card-footer border-dark bg-transparent py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div id="sso-links-total" class="text-muted small ps-2"></div>
+                        <nav id="sso-links-pages"></nav>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!--/* シングルサインオンの利用者の登録（ENT-AUTH-F2）。対象が管理者なら、直前の確認と理由を求める */-->
+    <div class="modal fade" id="ssoLinkModal" tabindex="-1" aria-hidden="true" aria-labelledby="ssoLinkTitle" th:if="${singleSignOnEnabled}">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content bg-card border-dark shadow-lg">
+                <div class="modal-header border-dark bg-dark">
+                    <h5 class="modal-title text-white fw-bold" id="ssoLinkTitle"><i class="bi bi-box-arrow-in-right me-2 text-info"></i><th:block th:text="#{user.sso.modal.title}">利用者の登録</th:block></h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.btn.cancel}"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="mb-3">
+                        <label for="sso-candidate-keyword" class="form-label small"><th:block th:text="#{user.sso.modal.user}">登録する利用者</th:block> <span class="text-danger">*</span></label>
+                        <input type="search" id="sso-candidate-keyword" maxlength="100" autocomplete="off" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{user.sso.modal.search}">
+                        <div id="sso-candidate-list" class="list-group mt-2" role="listbox" th:aria-label="#{user.sso.modal.user}"></div>
+                        <div id="sso-candidate-selected" class="small text-info mt-2" role="status" aria-live="polite"></div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="sso-link-subject" class="form-label small"><th:block th:text="#{user.sso.col.subject}">IdPの利用者ID（sub）</th:block> <span class="text-danger">*</span></label>
+                        <input type="text" id="sso-link-subject" maxlength="255" autocomplete="off" spellcheck="false" translate="no" class="form-control form-control-dark bg-secondary text-white border-dark">
+                        <div class="form-text text-muted" th:text="#{user.sso.modal.subjectHelp}">IdP の管理画面で確かめた、その人だけの変わらない ID を入力します（メールアドレスではありません）。</div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="sso-link-email" class="form-label small" th:text="#{user.sso.modal.email}">メールアドレス（任意）</label>
+                        <input type="email" id="sso-link-email" maxlength="255" autocomplete="off" class="form-control form-control-dark bg-secondary text-white border-dark">
+                    </div>
+                    <div class="mb-2">
+                        <label for="sso-link-reason" class="form-label small"><th:block th:text="#{user.sso.modal.reason}">理由</th:block> <span class="text-danger d-none" id="sso-link-reason-required">*</span></label>
+                        <textarea id="sso-link-reason" rows="2" maxlength="200" class="form-control form-control-dark bg-secondary text-white border-dark"></textarea>
+                        <div class="form-text text-muted" th:text="#{user.sso.modal.reasonAdmin}">管理者を登録する時は、理由が必要です。</div>
+                    </div>
+                    <div id="sso-link-message" class="small text-danger" role="alert" aria-live="polite"></div>
+                </div>
+                <div class="modal-footer border-dark bg-dark">
+                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-info text-white border-0 shadow-sm px-4" id="sso-link-submit" th:text="#{user.sso.modal.submit}">登録する</button>
                 </div>
             </div>
         </div>
@@ -317,6 +421,7 @@
     <script th:src="@{/js/modules/user-security.js}"></script>
     <script th:src="@{/js/modules/user.js}"></script>
     <script th:src="@{/js/modules/user-permission-groups.js}"></script>
+    <script th:if="${singleSignOnEnabled}" th:src="@{/js/modules/user-sso.js}"></script>
     <script>
         document.getElementById('userModal').addEventListener('hidden.bs.modal', function () {
             document.getElementById('user-form').reset();

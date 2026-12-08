@@ -83,6 +83,8 @@ class AdministratorContinuityGuardH2Test {
     @Autowired
     private SysUserService sysUserService;
     @Autowired
+    private com.ses.service.ExternalIdentityProvisioningService externalIdentityProvisioningService;
+    @Autowired
     private PermissionGroupManagementService permissionGroupManagementService;
     @Autowired
     private SysUserMapper sysUserMapper;
@@ -179,6 +181,22 @@ class AdministratorContinuityGuardH2Test {
         assertDoesNotThrow(() -> sysUserService.updateUserStatus(first, 0, authentication()));
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUserStatus(second, 0, authentication()));
+
+        assertRejected(rejected, "error.user.adminContinuity.dailyAdministrators", 1, 2);
+    }
+
+    /** ENT-AUTH-F2: 外部 ID の登録の解除も、OIDC でログインできる管理者（承認済みの登録を持つ管理者）が2名を割るなら拒否する。 */
+    @Test
+    void 本番では外部IDの登録の解除で日常の管理者が2名を割るなら拒否し割らない解除は通す() {
+        long first = linkedAdmin("ops-a");
+        long second = linkedAdmin("ops-b");
+        linkedAdmin("ops-c");
+
+        assertDoesNotThrow(() -> externalIdentityProvisioningService.revoke(providerId, linkOf(first), first));
+        assertEquals("REVOKED", jdbc.queryForObject("SELECT review_status FROM t_user_external_identity WHERE user_id = ?",
+                String.class, first));
+        BusinessException rejected = assertThrows(BusinessException.class,
+                () -> externalIdentityProvisioningService.revoke(providerId, linkOf(second), second));
 
         assertRejected(rejected, "error.user.adminContinuity.dailyAdministrators", 1, 2);
     }
@@ -556,6 +574,11 @@ class AdministratorContinuityGuardH2Test {
         jdbc.update("INSERT INTO t_user_mfa (tenant_id, user_id, encrypted_totp_secret, secret_key_version, enabled_at, "
                 + "deleted_flag) VALUES (?, ?, 'v1:rb-guard-h2', 'v1', ?, 0)", TENANT, id, LocalDateTime.of(2026, 11, 1, 10, 0));
         return id;
+    }
+
+    private long linkOf(long userId) {
+        return jdbc.queryForObject("SELECT id FROM t_user_external_identity WHERE user_id = ? AND provider_id = ?",
+                Long.class, userId, providerId);
     }
 
     private long user(String username, String role) {

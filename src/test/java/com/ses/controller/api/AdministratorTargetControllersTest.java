@@ -129,6 +129,33 @@ class AdministratorTargetControllersTest {
         verify(operations, never()).run(any(), any(), anyBoolean(), any(), any(), any(), any());
     }
 
+    /**
+     * ENT-AUTH-F2: 外部 ID の登録の解除は、対象が管理者かに関わらず理由つきで {@link AdministratorOperationService#run} を通る（管理者なら確認・
+     * 通知。どちらも口座の記録を残す）。解除する利用者は、解除の前に登録から読んだ人で、解除済みなら記録を残さない。
+     */
+    @Test
+    void 外部IDの登録の解除は理由つきで記録の入口を通り管理者なら確認を求める() {
+        UserExternalIdentity revokedLink = new UserExternalIdentity();
+        when(identities.revocationTarget(10L, 7L)).thenReturn(1L);
+        when(identities.revocationTarget(10L, 8L)).thenReturn(2L);
+        when(identities.revoke(any(), any(), any())).thenReturn(new ExternalIdentityProvisioningService.Revoked(revokedLink, true));
+
+        assertThat(identityController.revoke(10L, 7L, new com.ses.dto.security.OperationReasonRequest("退職"),
+                authentication, request).getData()).isSameAs(revokedLink);
+        verify(operations).run(eq(AccountSecurityEventType.EXTERNAL_IDENTITY_REVOKED), eq(1L), eq(true), eq("退職"),
+                eq(authentication), eq(request), any(), org.mockito.ArgumentMatchers.argThat(changed ->
+                        changed.test(new ExternalIdentityProvisioningService.Revoked(null, true))
+                                && !changed.test(new ExternalIdentityProvisioningService.Revoked(null, false))));
+        verify(identities).revoke(10L, 7L, 1L);
+
+        identityController.revoke(10L, 8L, new com.ses.dto.security.OperationReasonRequest("誤登録"), authentication, request);
+        verify(operations).run(eq(AccountSecurityEventType.EXTERNAL_IDENTITY_REVOKED), eq(2L), eq(false), eq("誤登録"),
+                eq(authentication), eq(request), any(), any());
+        verify(identities).revoke(10L, 8L, 2L);
+        verify(operations, never()).runOrdinary(any(), any());
+        verify(operations, never()).runOrdinary(any(), anyBoolean(), any());
+    }
+
     private static ExternalIdentityProvisionRequest identity(Long userId, String reason) {
         ExternalIdentityProvisionRequest body = new ExternalIdentityProvisionRequest();
         body.setUserId(userId);

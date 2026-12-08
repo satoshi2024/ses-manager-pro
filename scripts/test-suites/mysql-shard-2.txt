@@ -1,6 +1,7 @@
 AllocationConcurrentConfirmTest
 ConcurrentUpdateTest
 ExternalIdentityConcurrentApprovalMySqlTest
+ExternalIdentityRevocationMySqlTest
 FlywayEnvironmentEvidenceTest
 FlywayLegacyV60MigrationSmokeTest
 FlywayPortalSchemaSmokeTest

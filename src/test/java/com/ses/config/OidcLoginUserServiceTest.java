@@ -111,6 +111,27 @@ class OidcLoginUserServiceTest {
         assertEquals("oidc_identity_pending_review", exception.getError().getErrorCode());
     }
 
+    /** ENT-AUTH-F2: 管理者が解除した登録では入れない。主体は照合に使った登録を持ち、session の登録がもう一度確かめる。 */
+    @Test
+    void 解除済みのbindingはOIDCログインを拒否し承認済みの主体は照合した登録を持つ() {
+        OidcUser oidcUser = oidcUser("subject-1", provider.getIssuerUri());
+        UserExternalIdentity link = link(99L, 10L);
+        link.setId(7L);
+        link.setReviewStatus("REVOKED");
+        when(delegate.loadUser(request)).thenReturn(oidcUser);
+        when(externalIdentityMapper.selectByTenantProviderAndSubject("tenant-a", 10L, "subject-1"))
+                .thenReturn(link);
+
+        OAuth2AuthenticationException exception = assertThrows(OAuth2AuthenticationException.class,
+                () -> service().loadUser(request));
+        assertEquals("oidc_identity_revoked", exception.getError().getErrorCode());
+
+        link.setReviewStatus("APPROVED");
+        when(sysUserMapper.selectById(99L)).thenReturn(user(99L, "alice", "営業"));
+        OidcLoginUser result = (OidcLoginUser) service().loadUser(request);
+        assertEquals(7L, result.getExternalIdentityId());
+    }
+
     @Test
     void 再承認済みの管理者bindingだけが管理者roleへ解決される() {
         OidcUser oidcUser = oidcUser("subject-admin", provider.getIssuerUri());

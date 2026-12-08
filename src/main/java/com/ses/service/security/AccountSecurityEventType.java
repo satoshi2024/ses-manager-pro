@@ -14,6 +14,8 @@ public enum AccountSecurityEventType {
     ROLE_CHANGED(true), PERMISSION_GROUP_CHANGED(true), ENABLED(true), PASSWORD_SET(true),
     /** 外部 ID（OIDC）の登記。登記した人は、その ID で本人として入れる（ENT-AUTH-E2 P1-1）。 */
     EXTERNAL_IDENTITY_LINKED(true),
+    /** 外部 ID（OIDC）の登録の解除。入れる手段を減らすだけなので、冷却にしない（ENT-AUTH-F2）。 */
+    EXTERNAL_IDENTITY_REVOKED(false),
     /** 利用者名の変更（名前で引く「最近のログイン」の始まりにする）。 */
     USERNAME_CHANGED(false);
 

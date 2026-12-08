@@ -96,6 +96,10 @@ public class OidcLoginUserService implements OAuth2UserService<OidcUserRequest, 
         if (link == null || link.getUserId() == null) {
             throw authError("oidc_identity_not_linked", "この外部アカウントは管理者承認が必要です");
         }
+        if ("REVOKED".equals(link.getReviewStatus())) {
+            // 管理者が登録を解除した（ENT-AUTH-F2）。APPROVED 以外は全て拒否する
+            throw authError("oidc_identity_revoked", "この外部アカウントの登録は解除されています");
+        }
         if (!"APPROVED".equals(link.getReviewStatus())) {
             throw authError("oidc_identity_pending_review",
                     "この外部アカウントは隔離中です。管理者の再承認が必要です");
@@ -110,7 +114,7 @@ public class OidcLoginUserService implements OAuth2UserService<OidcUserRequest, 
         }
 
         SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + user.getRole());
-        return new OidcLoginUser(user, oidcUser, Collections.singletonList(authority), mfaAssured);
+        return new OidcLoginUser(user, oidcUser, Collections.singletonList(authority), mfaAssured, link.getId());
     }
 
     /**

@@ -24,6 +24,11 @@ public class OidcLoginUser extends LoginUser implements OidcUser {
     private final OidcUser delegate;
     /** IdP の MFA の保証（ID token と UserInfo を合わせた claim の amr／acr が設定の許可値に一致）を login の時に確かめたか。 */
     private final boolean mfaAssured;
+    /**
+     * login の照合に使った外部 ID の登録（{@code t_user_external_identity.id}）。session の登録が、利用者行の lock の下で登録がまだ承認済みかを
+     * 確かめる（照合の後に解除された login の session を残さない。ENT-AUTH-F2）。試験で作る主体では null で、確かめない。
+     */
+    private final Long externalIdentityId;
 
     /** IdP の MFA の保証を確かめていない主体を作る（保証なし。試験と、保証を問わない経路のため）。 */
     public OidcLoginUser(SysUser sysUser, OidcUser delegate,
@@ -37,9 +42,23 @@ public class OidcLoginUser extends LoginUser implements OidcUser {
      */
     public OidcLoginUser(SysUser sysUser, OidcUser delegate,
                          Collection<? extends GrantedAuthority> authorities, boolean mfaAssured) {
+        this(sysUser, delegate, authorities, mfaAssured, null);
+    }
+
+    /**
+     * @param externalIdentityId login の照合に使った外部 ID の登録の id（{@link OidcLoginUserService} だけが渡す）
+     */
+    public OidcLoginUser(SysUser sysUser, OidcUser delegate,
+                         Collection<? extends GrantedAuthority> authorities, boolean mfaAssured, Long externalIdentityId) {
         super(sysUser, authorities);
         this.delegate = delegate;
         this.mfaAssured = mfaAssured;
+        this.externalIdentityId = externalIdentityId;
+    }
+
+    /** login の照合に使った外部 ID の登録の id（試験で作る主体では null）。 */
+    public Long getExternalIdentityId() {
+        return externalIdentityId;
     }
 
     /**
