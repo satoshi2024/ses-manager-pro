@@ -70,6 +70,8 @@ CONTENTS = (
     ("infra/ecs/offline/validate-task-definition.ps1", "task-definitions/offline/", "copy"),
     ("infra/ecs/offline/validate-migrator-task-definition.ps1", "task-definitions/offline/", "copy"),
     ("ops/migrator/README.md", "migrator/README.md", "document"),
+    # 会社の管理者の手順書（最初の login・利用者と権限・single sign-on・口座の手当て・機能の開放）。AWS の手順書の 3.7 が参照する
+    ("docs/delivery/admin-guide.md", "manual/admin-guide.md", "document"),
     ("scripts/release/delivery/verify-delivery.sh", "verify-delivery.sh", "copy"),
     ("scripts/release/delivery/verify-delivery.ps1", "verify-delivery.ps1", "copy"),
     ("scripts/release/delivery/push-image.sh", "push-image.sh", "copy"),
@@ -81,16 +83,20 @@ REWRITES = (
     ("infra/aws/cloudformation/", "cloudformation/"),
     ("infra/aws/README.md", "cloudformation/README.md"),
     ("ops/migrator/README.md", "migrator/README.md"),
+    ("docs/delivery/admin-guide.md", "manual/admin-guide.md"),
 )
-LEFTOVER = re.compile(r"(?<![\w/.-])(?:infra|ops|scripts|src|docs|tools|sql|\.kiro|\.github)/[\w.-]")
+# 書換えの後に残った repo の path。語の境目は DEV_TERMS と同じく ASCII の英数字だけを語の文字とする（re.ASCII。日本語の文字の直後の
+# 「手順はdocs/…」も見逃さない）
+LEFTOVER = re.compile(r"(?<![\w/.-])(?:infra|ops|scripts|src|docs|tools|sql|\.kiro|\.github)/[\w.-]", re.ASCII)
 # 企業へ渡す app の task definition の雛形に残す注記と、その中の項目（照合の script が読む物と、ALB・ECS に写す値だけ。
 # 開発の中の記録・作業の番号は渡さない）
 KEPT_NOTES = {"albTargetGroupHealthCheck": ("path", "matcher"), "ecsContainerHealthCheck": ("path",)}
 # DB の表の版の唯一の定義（試験と配備の手順がこれを使う）。JAR の中の最後の版と違えば、一覧に書かずに止める
 LATEST_MIGRATION = "src/test/java/com/ses/migration/LatestMigrationVersion.java"
 # 企業へ渡さない開発の用語（開発の手順書の名前・作業や判断の番号・開発の directory・照合の内部の手順）。正式の版では、納品物に入れる
-# repo の file に 1 つでもあれば止める。inspect_delivery.py の DEV_TERMS と同じ式（delivery_selftest.py が一致を確かめる）
-DEV_TERMS = re.compile(r"deploy-runbook|\bENT-[A-Z]+-[A-Z0-9]|\bNF[0-9]{2}\b|\bDG-[0-9]|\bSRE-[0-9]|\bDBA-[0-9]|\.kiro\b|\brecheck\b")
+# repo の file に 1 つでもあれば止める。inspect_delivery.py の DEV_TERMS と同じ式（delivery_selftest.py が一致を確かめる）。語の境目（\b）は、
+# 検査の bytes の式と同じく ASCII の英数字だけを語の文字とする（re.ASCII。日本語の文字に続く「機能NF05を」も、検査と同じく当たる）
+DEV_TERMS = re.compile(r"deploy-runbook|\bENT-[A-Z]+-[A-Z0-9]|\bNF[0-9]{2}\b|\bDG-[0-9]|\bSRE-[0-9]|\bDBA-[0-9]|\.kiro\b|\brecheck\b", re.ASCII)
 
 
 class AssembleError(Exception):
@@ -323,6 +329,7 @@ CONTENT_GUIDE = (
     ("images/", "image 3 つ（OCI の形式の file）と、その一覧"),
     ("cloudformation/", "AWS に作る物の template と、その手順書"),
     ("migrator/", "DB の作成・更新の手順書"),
+    ("manual/", "管理者の手順書（最初の login・利用者と権限・single sign-on・口座の手当て・追加の機能の開放）"),
     ("task-definitions/", "ECS の task definition の雛形（app はログインの方式ごとに 2 つ、移行用の task は 3 つ）と、値の誤りを確かめる道具"),
     ("sbom/", "使っている software の一覧（CycloneDX の形式）"),
     ("THIRD-PARTY-NOTICES.txt", "第三者の software の license の一覧"),
