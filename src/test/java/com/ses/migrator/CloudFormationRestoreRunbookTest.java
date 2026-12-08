@@ -35,12 +35,20 @@ class CloudFormationRestoreRunbookTest {
     private static final Path README = Path.of("infra", "aws", "README.md");
     private static final Path MIGRATOR_README = Path.of("ops", "migrator", "README.md");
 
-    /** 手順書に書く、template の外の名前（RDS が返す項目・AWS の管理する policy）。 */
+    /** 手順書に書く、template の外の名前（RDS が返す項目・AWS の管理する policy・AWS の命令が返す error と指定）。 */
     private static final Set<String> AWS_NAMES = Set.of("MasterUserSecret", "LatestRestorableTime", "DbiResourceId", "KmsKeyId",
-            "AmazonSSMManagedInstanceCore");
+            "AmazonSSMManagedInstanceCore", "PolicyNotFound", "DependencyViolation", "DisableLogTypes");
+
+    /**
+     * 3.2 の表に無くてよい差し込み（使う場所で、何を書くかを決めている物）。新しい差し込みを書く時は、3.2 の表に足すか、使う場所で決めてここに足す。
+     */
+    private static final Set<String> LOCAL_PLACEHOLDERS = Set.of("戻す時点（UTC。例 2026-12-08T01:15:00Z）", "名前", "値", "その行の名前", "上の ID",
+            "上の一覧の名前", "上の一覧から選んだ ARN", "控えた ARN", "1 で見つけた directory", "演習の DB の host 名", "日付", "今より大きい値",
+            "元の DbiResourceId", "指定", "契約の ID", "6.6 の 2 の一覧の契約の ID");
 
     /** 命令の始めの語と、その命令を実行する task（手順書の同じ節に書く名前）。 */
-    private static final Map<String, String> RUNNERS = Map.of("verify", "移行用の task", "db", "DB の管理者の task", "uploads", "点検の task");
+    private static final Map<String, String> RUNNERS = Map.of("verify", "移行用の task", "db", "DB の管理者の task", "uploads", "点検の task",
+            "restore", "移行用の task");
 
     /**
      * 手順書の移行用の image の命令を、本物の引数の検査に通す。命令ごとに、それを実行する task を同じ節に書く（DB の管理者の task だけが
@@ -69,8 +77,12 @@ class CloudFormationRestoreRunbookTest {
                 counts.merge(command.name(), 1, Integer::sum);
             }
         }
-        // 戻す前と後の verify（本番と演習）、DB の利用者の確認と password の直し、file の照合（本番と演習）
-        assertThat(counts).isEqualTo(Map.of("verify", 3, "db accounts check", 1, "db accounts create", 2, "uploads verify", 2));
+        // 戻す前と後の verify（本番と演習）、DB の利用者の確認と password の直し、file の照合（本番と演習）、ID の続きと失われた登録（本番と演習）
+        assertThat(counts).isEqualTo(Map.of("verify", 3, "db accounts check", 1, "db accounts create", 2, "uploads verify", 2,
+                "restore advance-ids", 2, "restore lost-records", 2));
+        // 本番では、名前を変えた古い instance と比べる。演習では、本番の DB を古い instance の代わりにする（どちらも読むだけ）
+        assertThat(section(text, "### 6.6")).contains("\"--compare-host=<古い instance の host 名>\"", "<10-data の名前>-db-old-<印>");
+        assertThat(section(text, "### 16.1")).contains("\"--compare-host=<DbHost>\"", "\"--expect-host=<演習の DB の host 名>\"");
         // 本番の照合は、無い file を補うために保存名を出す。password の直しは、今の値に替えてから他の password を捨てる
         assertThat(section(text, "### 6.4")).contains("\"--names=show\"");
         assertThat(section(text, "### 6.5")).containsSubsequence("\"--rotate-password=app\"", "\"--discard-old-password=app\"")
@@ -167,9 +179,46 @@ class CloudFormationRestoreRunbookTest {
         assertThat(secret).containsEntry("--master-user-secret-kms-key-id", "<SecretsKeyArn>");
         assertThat(db).containsEntry("ManageMasterUserPassword", true);
         // 表で確かめる値も同じ
-        assertThat(section(text(), "### 5.3")).contains("`" + db.get("CACertificateIdentifier") + "`", "`<DbParameterGroupName>`・`in-sync`", "`DbMultiAz` の値");
+        assertThat(section(text(), "### 5.3")).contains("`" + db.get("CACertificateIdentifier") + "`", "`<DbParameterGroupName>`・`in-sync`", "`DbMultiAz` の値",
+                "`" + db.get("PreferredBackupWindow") + "`・`" + db.get("PreferredMaintenanceWindow") + "`", "`" + db.get("Port") + "`・`"
+                        + db.get("AutoMinorVersionUpgrade") + "`・`" + db.get("CopyTagsToSnapshot") + "`", "`" + db.get("StorageType") + "`",
+                "maxStorage:MaxAllocatedStorage", "minor:AutoMinorVersionUpgrade", "og:OptionGroupMemberships[0].OptionGroupName");
+        assertThat(db).doesNotContainKey("OptionGroupName");
         // 10-data の template が知らない値（戻した DB を表す parameter）は無い。名前を入れ替えた DB を、そのまま Db として管理する
         assertThat(CfnTemplate.load("10-data").text()).doesNotContain("SourceDBInstanceIdentifier", "RestoreTime", "UseLatestRestorableTime");
+    }
+
+    /**
+     * 戻した DB の設定は、10-data の更新では直らない（CloudFormation は template の値どうしを比べる）。名前を入れ替えて 10-data を更新した後、
+     * drift の検出で template の全ての項目を比べ、差の出た項目ごとの合わせ方を書く。表の項目は、template の DB の項目と過不足なく同じ。
+     */
+    @Test
+    void 戻したDBの設定はdriftの検出でtemplateの全ての項目と比べる() throws IOException {
+        Set<String> properties = new TreeSet<>(asMap(asMap(CfnTemplate.load("10-data").resources().get("Db")).get("Properties")).keySet());
+        assertThat(properties).contains("AutoMinorVersionUpgrade", "MaxAllocatedStorage", "Tags", "EngineVersion");
+        String update = section(text(), "### 5.6");
+        assertThat(update).contains("aws cloudformation detect-stack-resource-drift --stack-name <10-data の名前> --logical-resource-id Db",
+                "PropertyDifferences[].[PropertyPath,DifferenceType,ExpectedValue,ActualValue]", "`IN_SYNC`", "`MODIFIED`",
+                "aws rds modify-db-instance --db-instance-identifier <10-data の名前>-db <指定> --apply-immediately");
+        Set<String> rows = new TreeSet<>();
+        Matcher row = Pattern.compile("(?m)^   \\| ((?:`[A-Za-z]+`・?)+) \\| [^\\n]+ \\|$").matcher(update);
+        while (row.find()) {
+            Pattern.compile("`([A-Za-z]+)`").matcher(row.group(1)).results().forEach(name -> assertThat(rows.add(name.group(1))).as(name.group(1)).isTrue());
+        }
+        assertThat(rows).isEqualTo(properties);
+        // 合わせ方の指定は、template の値と同じ
+        Map<String, Object> db = CfnFixtures.data(Map.of()).properties("Db");
+        assertThat(update).contains("`--db-port-number " + db.get("Port") + "`", "`--storage-type " + db.get("StorageType") + "`",
+                "`--ca-certificate-identifier " + db.get("CACertificateIdentifier") + "`", "`--no-auto-minor-version-upgrade`", "`--copy-tags-to-snapshot`",
+                "`--deletion-protection`", "`--no-publicly-accessible`", "`--max-allocated-storage <DbMaxAllocatedStorageGiB の値>`",
+                "`--vpc-security-group-ids <DbSecurityGroupId>`", "`--db-parameter-group-name <DbParameterGroupName>`",
+                "'{\"EnableLogTypes\":[\"error\"]}'");
+        assertThat(db).containsEntry("AutoMinorVersionUpgrade", false).containsEntry("CopyTagsToSnapshot", true).containsEntry("DeletionProtection", true)
+                .containsEntry("PubliclyAccessible", false).containsEntry("EnableCloudwatchLogsExports", List.of("error"));
+        // drift の検出の前に、secret が付いていることを確かめ直す（無いと出力が作れず、更新も戻す処理も失敗する）
+        assertThat(update).containsSubsequence("MasterUserSecret.[SecretArn,SecretStatus,KmsKeyId]", "`DbRestoreMark` を `<印>`",
+                "`AppDatabaseUrlSecret`", "README の 7.2 の例外と同じ", "detect-stack-resource-drift");
+        assertThat(section(text(), "### 3.1")).contains("`cloudformation:DetectStackResourceDrift`");
     }
 
     /** 名前の入替えは、元の DB を先に退かしてから戻した DB を元の名前にする。名前は RDS の上限（63 文字）に収まり、印は parameter の形に合う。 */
@@ -224,6 +273,8 @@ class CloudFormationRestoreRunbookTest {
             known.addAll(template.section("Outputs").keySet());
             known.addAll(template.resources().keySet());
         }
+        // drift の検出の表（5.6 の 5）に書く、DB の項目の名前
+        known.addAll(asMap(asMap(CfnTemplate.load("10-data").resources().get("Db")).get("Properties")).keySet());
         Set<String> written = new TreeSet<>();
         Matcher name = Pattern.compile("`<?([A-Z][a-z]+[A-Za-z0-9]*)>?`|<([A-Z][a-z]+[A-Za-z0-9]*)>").matcher(text());
         while (name.find()) {
@@ -237,6 +288,56 @@ class CloudFormationRestoreRunbookTest {
                 "`FileRestoreRoleArn` と `FileRestoreSecurityGroupId` を空に戻して更新します");
         assertThat(section(text(), "### 16.4")).contains("`FileRestoreRoleArn`・`FileRestoreSecurityGroupId` が空", "`EnableOperationsTask` が `false`",
                 "`EnableDatabaseAdminTask`・`EnableOperationsTask` が `false`");
+        // 本番の作業でも、利用者を入れた後の最後の段で、補う端末の role が本番の file system に書けないことを確かめる
+        assertThat(section(text(), "## 11.")).contains("`FileRestoreRoleArn` と `FileRestoreSecurityGroupId` が空");
+    }
+
+    /** 命令の中の差し込み（{@code <…>}）は、3.2 の表で控える値か、使う場所で決める物だけ。表に無い値を、作業の途中で探さずに済む。 */
+    @Test
+    void 差し込みは3_2の表で控える値か使う場所で決める物() throws IOException {
+        String text = text();
+        String table = section(text, "### 3.2");
+        Set<String> missing = new TreeSet<>();
+        Matcher placeholder = Pattern.compile("<([^<>\\n]+)>").matcher(text);
+        int count = 0;
+        while (placeholder.find()) {
+            String written = placeholder.group(1);
+            String name = written.replaceFirst(" の値$", "");
+            count++;
+            if (!table.contains("<" + written + ">") && !table.contains("`" + name + "`") && !LOCAL_PLACEHOLDERS.contains(written)) {
+                missing.add(written);
+            }
+        }
+        assertThat(count).isGreaterThan(100);
+        assertThat(missing).isEmpty();
+        // 使う場所で決める物も、実際に使っている（古い名前を残さない）
+        for (String local : LOCAL_PLACEHOLDERS) {
+            assertThat(text).as(local).contains("<" + local + ">");
+        }
+    }
+
+    /** 補う端末の role の policy は、本番の file system に、uploads の access point を通す時だけ、暗号化した接続で書ける。 */
+    @Test
+    void 補う端末のroleはuploadsのaccess_pointを通す時だけ書ける() throws Exception {
+        String prepare = section(text(), "### 3.1");
+        Map<String, Object> policy = asMap(new com.fasterxml.jackson.databind.ObjectMapper().readValue(
+                codeBlockContaining(prepare, "elasticfilesystem:AccessPointArn"), Map.class));
+        List<?> statements = (List<?>) policy.get("Statement");
+        assertThat(statements).hasSize(1);
+        Map<String, Object> statement = asMap(statements.get(0));
+        assertThat(statement).containsEntry("Effect", "Allow").containsEntry("Action", List.of("elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"))
+                .containsEntry("Resource", "arn:aws:elasticfilesystem:<AWS の region>:<AWS の account ID>:file-system/<FileSystemId>");
+        Map<String, Object> condition = asMap(statement.get("Condition"));
+        assertThat(asMap(condition.get("StringEquals"))).containsEntry("elasticfilesystem:AccessPointArn",
+                "arn:aws:elasticfilesystem:<AWS の region>:<AWS の account ID>:access-point/<UploadsAccessPointId>");
+        assertThat(asMap(condition.get("Bool"))).containsEntry("aws:SecureTransport", "true");
+        // 本番の file system の policy が、端末の role を通す（他の role は拒む）
+        String data = CfnTemplate.load("10-data").text();
+        assertThat(data).contains("!If [HasFileRestoreWorker, !Ref FileRestoreRoleArn, !Ref AWS::NoValue]");
+        // 端末の出口と、足りなくなりがちな権限
+        assertThat(prepare).contains("`0.0.0.0/0` への 443 番", "`rds:StartDBInstance`", "`rds:CreateDBSnapshot`", "`rds:DeleteDBSnapshot`", "`ecs:ListTasks`",
+                "`logs:DescribeLogGroups`", "`elasticfilesystem:DescribeMountTargets`", "`elasticfilesystem:PutBackupPolicy`", "`ec2:RunInstances`",
+                "`ec2:DescribeSecurityGroups`", "`ssm:StartSession`", "補う端末の role（下）への `iam:PassRole`");
     }
 
     /** 確かめる log の語は、app が実際に出す物と同じ（語が違えば、やり直す操作を見落とす）。 */
@@ -332,7 +433,102 @@ class CloudFormationRestoreRunbookTest {
         assertThat(journal).contains("**業務の DB と一緒に戻しません。**", "`--app-server-uuid` に 6.2 で書いた新しい値", "DB の手順書の 7.1");
         assertThat(JournalCommands.APP_SERVER_UUID).isEqualTo("app-server-uuid");
         assertThat(Files.readString(MIGRATOR_README, StandardCharsets.UTF_8)).contains("業務の DB を戻した後は、`verify` の新しい証拠の値を使います");
-        assertThat(section(text(), "### 6.2")).contains("`server.serverUuid` が 5.1 の 2 の値と違う", "`server.timeZone` が `Asia/Tokyo`");
+        assertThat(section(text(), "### 6.2")).contains("戻した instance に繋がったことを、5.5 の方法で確かめる", "`server.timeZone` が `Asia/Tokyo`");
+        // DNS の反映の前に古い instance を確かめないよう、server_uuid と hostname の両方で見分ける。値が無い時は、古い instance の接続先と
+        // 比べる命令（同じ server なら拒む）で確かめ、それも無理なら測った時間を置く
+        String reached = section(text(), "### 5.5");
+        assertThat(reached).containsSubsequence("`server.serverUuid` と `server.hostname` の **どちらかが**", "B44", "`lost-records` を、6.2 の前に実行します",
+                "終了 code 3", "比べる instance が、戻した DB と別の server", "B35 の時間に 10 分を足した時間");
+        assertThat(section(text(), "### 5.1")).contains("`server.serverUuid` と `server.hostname` を記録します");
+        assertThat(Files.readString(Path.of("src", "main", "java", "com", "ses", "migrator", "RestoreCommands.java"), StandardCharsets.UTF_8))
+                .contains("\"比べる instance が、戻した DB と別の server\"");
+        assertThat(section(text(), "## 13.")).contains("`server.serverUuid` と `server.hostname` が 5.1 の 2 の値（元の instance）と同じこと");
+    }
+
+    /**
+     * 戻すと ID の続きと請求書の番号も戻るので、app を起動する前に ID の続きを進め、失われた登録を一覧にする。一覧の取り出し方は、命令が書く
+     * 証拠の行の形に合う。ID で外と結び付く 4 つの物（保全・公開の ID・契約書の PDF・請求書の番号）の扱いを、それぞれの章に書く。
+     */
+    @Test
+    void 起動の前にIDの続きを進め失われた登録を一覧にして4つの物を扱う() throws IOException {
+        String text = text();
+        String rewind = section(text, "### 6.6");
+        assertThat(text).containsSubsequence("### 6.5", "### 6.6 ID と番号の巻き戻りに備える（app を起動する前に必ず）", "\"restore\",\"advance-ids\"",
+                "\"restore\",\"lost-records\"", "## 7.", "## 8.", "**6.6 の 1（ID の続きを進める）が終了 code 0 で終わってから行います。**",
+                "`DesiredCount` だけを `1` にして更新します");
+        assertThat(rewind).contains("| 保全（", "| 外部システムへの公開の ID（", "| 契約書の PDF（保存先 `contracts/<契約の ID>/`）", "| 請求書の番号（",
+                "（10.2 の 2）", "（11 章の 6）", "（9 章の 7）", "（9 章の 6）", "--compare-host` を外して実行します", "終了 code 6", "終了 code 7");
+        // 一覧は、命令が書く検査の行の group と題で取り出す
+        assertThat(rewind).contains("select(.group == \"" + RestoreCommands.LOST + "\")", "「請求書の番号 2026-12（送付済）」", "（戻した DB の最後の")
+                .contains("`schema.changes`", "`schema.lastOperationAt`");
+        String sources = Files.readString(Path.of("src", "main", "java", "com", "ses", "migrator", "RestoreCommands.java"), StandardCharsets.UTF_8);
+        assertThat(sources).contains("\"請求書の番号 \" + group.getKey()", "\"請求書の番号 \" + month + \"（戻した DB の最後の番号）\"", "evidence.schema(\"changes\"",
+                "\"lastOperationAt\"");
+        assertThat(LostRecords.invoiceNumbers(List.of(new LostRecords.Row(1, "2026-12-01 10:00:00", "INV-202612-0042", "送付済", false),
+                new LostRecords.Row(2, "2026-12-01 10:00:00", "INV-202612-0043", "送付済", true))).keySet())
+                .containsExactly("2026-12（送付済・取消）", "2026-12（送付済）");
+        assertThat(section(text, "## 9.")).contains("「（送付済・取消）」");
+        // 請求書: 同じ顧客に同じ番号で作り直すか、明示的に取り消す（番号は手で決められない）
+        String business = section(text, "## 9.");
+        assertThat(business).contains("「（未送付）」の番号", "「（送付済）」の番号", "同じ顧客の同じ内容の請求書に、同じ番号を振り直します",
+                "その番号を明示的に取り消します", "「取消」を申請して承認します", "`uri=/api/invoices/generate`", "**この扱いが決まるまで、");
+        assertThat(mainSources()).contains("@PostMapping(\"/generate\")", "@PutMapping(\"/{id}/void\")", "\"invoice.void\"",
+                "String title = \"app の全ての instance が止まっている\";");
+        assertThat(rewind).contains("「app の全ての instance が止まっている」が不合格なら");
+        // 保全: 本人で確かめ、入れ直した後の新しい ID で始め直す。古い ID の保全は 11 章の後に解除する
+        assertThat(section(text, "### 10.2")).contains("ID ではなく本人", "**新しい ID**", "古い ID の");
+        assertThat(section(text, "## 11.")).contains("古い ID の保全");
+        // 契約書の PDF: どの契約にも付かないので、入れ直した契約に添付し直す
+        assertThat(business).contains("`contracts/` で始まる名前の物", "添付し直します");
+    }
+
+    /**
+     * 切り戻しができる間（11 章の前）は、外部システムとの連携を開かない。11 章で、外部システムの担当者に知らせてから開く。送信は種類ごとに、
+     * もう一度出る時と扱いを書く。
+     */
+    @Test
+    void 外部システムとの連携は11章の後に開き送信は種類ごとに扱う() throws IOException {
+        String text = text();
+        assertThat(section(text, "## 4.")).contains("`EnablePartnerInbound`・`PartnerCidr`・`PartnerCidr2`・`PartnerCidr3`）は変えない", "開き直すのは 11 章の 6");
+        assertThat(section(text, "### 10.1")).contains("は、ここでは開きません。**", "切り戻しが").doesNotContain("README の 7.6 のとおり起動し直します");
+        assertThat(section(text, "## 11.")).containsSubsequence("**この章を終えると、切り戻し（13 章）はできなくなります**", "6. 外部システムとの連携を使う時は",
+                "README の 7.6 のとおり起動し直します", "公開の ID は、", "もう一度送ってほしい", "同じ event の ID で再び届く");
+        String sends = section(text, "## 9.");
+        assertThat(sends).contains("| 通知の外への転送（社内の chat。", "| mail（請求書の送付・提案の mail など） | 自動では出ない", "| 定期の管理の報告（使う時） |",
+                "| 外部システムへの送信（使う時） | 11 章の 6 で開き直した後（同じ event の ID のまま送り直す） |", "| freee（使う時） |");
+        String sources = mainSources();
+        assertThat(sources).contains("notification.webhook-url", "class IntegrationHubWebhookDeliveryScheduler", "class ManagementReportScheduler",
+                "class AccountingIntegrationWorker");
+        // 2 人目の操作者は、2 つ目の送信元から入る
+        assertThat(section(text, "## 4.")).contains("`ClientCidr2` にその端末の address（/32）を書く");
+    }
+
+    /** CloudShell の session が切れても続けられ、一時の物は ID を控えるか名前で引いて片付け、写しを残さない。 */
+    @Test
+    void 長い待ちと一時の物の片付けはsessionが切れても続けられる() throws IOException {
+        String text = text();
+        assertThat(section(text, "## 1.")).contains("B50", "`TASK=<控えた ARN>`");
+        assertThat(section(text, "### 5.1")).contains("echo \"$TASK\"", "until aws ecs wait tasks-stopped --cluster <ClusterName> --tasks \"$TASK\"; do",
+                "--desired-status STOPPED");
+        // 5.7: 対象を指定しない購読でも、命令が失敗しない
+        assertThat(section(text, "### 5.7")).contains("join(`,`,SourceIdsList || `[]`)").doesNotContain("join(`,`,SourceIdsList)");
+        // 7 章: 写しの自動 backup を止め、mount target が消えてから file system と security group を消す
+        assertThat(section(text, "### 7.1")).contains("aws efs describe-backup-policy", "--backup-policy Status=DISABLED", "B49");
+        assertThat(section(text, "### 7.2")).contains("--group-name <10-data の名前>-restore-<印>", "echo \"$SG\"", "`FileSystemFromFileRestoreWorker` の「追加」");
+        assertThat(section(text, "### 7.3")).contains("grep -vF '（略）'", "`missing` の件数と比べます");
+        assertThat(section(text, "### 7.4")).containsSubsequence("aws efs delete-mount-target", "until [ -z \"$(aws efs describe-mount-targets",
+                "aws efs delete-file-system", "Name=group-name,Values=<10-data の名前>-restore-<印>", "aws ec2 delete-security-group", "`DependencyViolation`");
+        // 古い instance を消した後も戻せるよう DbiResourceId を控え、写し（最後の snapshot）は保存期間の後に消す
+        assertThat(section(text, "## 12.")).contains("--source-dbi-resource-id <元の DbiResourceId>", "aws rds delete-db-snapshot");
+        assertThat(section(text, "### 15.1")).contains("5.1 の 1 の `DbiResourceId`");
+        assertThat(section(text, "## 11.")).contains("保持期間は、file の backup と同じ 35 日");
+        // 切り戻しでも、30-app を先に戻してから 10-data を戻す
+        assertThat(section(text, "## 13.")).containsSubsequence("`EnableDatabaseAdminTask`・`EnableOperationsTask` を `false` に戻します。その後で、10-data の",
+                "逆の順では");
+        // 元の instance の名前を変えられない時の分かれ道
+        assertThat(section(text, "### 2.1")).contains("5.4 の終わりの「1 つ目の名前の変更ができない時」");
+        assertThat(section(text, "### 5.4")).contains("1 つ目の名前の変更（元の instance を `-db-old-<印>` にする）ができない時", "`storage-full`", "`incompatible-`",
+                "--source-dbi-resource-id <元の DbiResourceId>");
     }
 
     /** 演習は本番を止めず、本番の app・DB・file を変えない。作った物は片付ける。 */
@@ -346,7 +542,11 @@ class CloudFormationRestoreRunbookTest {
         assertThat(drill).containsSubsequence("5.2 と同じ命令で", "`EnableOperationsTask` を `true`", "\"verify\"", "\"uploads\",\"verify\"",
                 "delete-db-instance", "`EnableOperationsTask` を `false`");
         assertThat(text()).contains("### 16.3 費用の注意", "### 16.4 片付けの確認", "### 16.5 結果の記録の書式");
-        assertThat(section(text(), "### 16.5")).contains("各段の所要時間", "RTO 4 時間の判断", "付録B の確かめた点と結果（B32〜B43）");
+        assertThat(section(text(), "### 16.5")).contains("各段の所要時間", "RTO 4 時間の判断", "付録B の確かめた点と結果（B32〜B50）",
+                "失われた登録の件数（schema.lostRecords）");
+        // 演習 1 でも、ID の続きを進める命令と、file の backup を戻す時間を測る（RTO の判断に使う段を、推測で埋めない）
+        assertThat(drill).contains("15 章の表の 3 に書きます", "必ず行います", "利用の少ない時間").doesNotContain("（任意）");
+        assertThat(section(text(), "## 16.")).contains("| 演習 | 場所 | 確かめること | 業務への影響 |", "B32〜B50");
         // 所要時間は、演習で測った値だけで判断する
         assertThat(section(text(), "### 15.2")).contains("**4 時間に収まるかは、演習で測った値だけで判断します**");
     }
@@ -372,8 +572,8 @@ class CloudFormationRestoreRunbookTest {
         Set<String> rows = Pattern.compile("(?m)^\\| (B[0-9]+) \\|").matcher(readme).results().map(each -> each.group(1)).collect(Collectors.toCollection(TreeSet::new));
         Set<String> cited = Pattern.compile("\\bB([0-9]+)\\b").matcher(text).results().map(each -> "B" + each.group(1)).collect(Collectors.toCollection(TreeSet::new));
         assertThat(rows).containsAll(cited);
-        assertThat(cited).contains("B32", "B43");
-        for (int number = 32; number <= 43; number++) {
+        assertThat(cited).contains("B32", "B50");
+        for (int number = 32; number <= 50; number++) {
             assertThat(rows).contains("B" + number);
         }
         // 戻す手順書の中の章の参照（「N 章」「N.M」）が、手順書にある
