@@ -21,7 +21,7 @@ class MigratorReadmeTest {
     @Test
     void 終了codeの表は実際の終了codeと同じである() throws Exception {
         Matcher rows = Pattern.compile("(?m)^\\| ([0-9]+) \\| ([^|]+) \\| [^|]+ \\|$").matcher(
-                Files.readString(README).split("\\*\\*8〜10 章の命令", 2)[0]);
+                Files.readString(README).split("\\*\\*8〜11 章の命令", 2)[0]);
         StringBuilder documented = new StringBuilder();
         while (rows.find()) {
             documented.append(rows.group(1)).append(' ').append(rows.group(2)).append('\n');
@@ -45,7 +45,7 @@ class MigratorReadmeTest {
             assertThat(readme).as("引数").contains("--" + option);
         }
         Matcher used = Pattern.compile("(?<![\\w-])--(mode|from-version|expect-[a-z-]+|app-[a-z-]+|skip[a-z-]*|migrator-[a-z-]+|"
-                + "client-[a-z-]+|rotate-[a-z-]+|discard-[a-z-]+|uploads-[a-z-]+|names|"
+                + "client-[a-z-]+|rotate-[a-z-]+|discard-[a-z-]+|uploads-[a-z-]+|names|compare-[a-z-]+|margin|"
                 + "oidc-[a-z-]+|smtp[a-z-]*|clamd|https)").matcher(readme);
         while (used.find()) {
             assertThat(options).as("書いた引数は実在する").contains(used.group(1));
@@ -144,7 +144,7 @@ class MigratorReadmeTest {
                 .contains("拒む利用者には、渡されたpasswordでの接続も試しません");
     }
 
-    /** 8〜10 章の命令の失敗を、snapshot からの復元や作り直しへ導かない。 */
+    /** 8〜11 章の命令の失敗を、snapshot からの復元や作り直しへ導かない。 */
     @Test
     void 利用者と保存先の命令の失敗を復元へ導かない() throws Exception {
         String readme = Files.readString(README).replaceAll("\\R> ?|\\s+", "");

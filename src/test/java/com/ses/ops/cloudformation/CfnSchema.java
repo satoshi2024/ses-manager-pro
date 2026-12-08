@@ -84,7 +84,7 @@ final class CfnSchema {
                     "StorageEncrypted", "KmsKeyId", "MultiAZ", "PubliclyAccessible", "Port", "DBSubnetGroupName", "VPCSecurityGroups",
                     "DBParameterGroupName", "MasterUsername", "ManageMasterUserPassword", "MasterUserSecret", "CACertificateIdentifier",
                     "BackupRetentionPeriod", "PreferredBackupWindow", "PreferredMaintenanceWindow", "CopyTagsToSnapshot",
-                    "DeleteAutomatedBackups", "DeletionProtection", "EnableCloudwatchLogsExports", "EnablePerformanceInsights")),
+                    "DeleteAutomatedBackups", "DeletionProtection", "EnableCloudwatchLogsExports", "EnablePerformanceInsights", "Tags")),
             Map.entry("AWS::RDS::DBParameterGroup", Set.of("Description", "Family", "Parameters")),
             Map.entry("AWS::RDS::DBSubnetGroup", Set.of("DBSubnetGroupDescription", "SubnetIds")),
             Map.entry("AWS::RDS::EventSubscription", Set.of("SnsTopicArn", "SourceType", "SourceIds", "EventCategories", "Enabled")),

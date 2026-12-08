@@ -97,7 +97,7 @@ final class CfnNestedSchema {
             RolePolicy  PolicyName PolicyDocument=*
             AWS::KMS::Key  KeyPolicy=*
             AWS::SNS::TopicPolicy  PolicyDocument=*
-            AWS::RDS::DBInstance  MasterUserSecret=RdsMasterSecret
+            AWS::RDS::DBInstance  MasterUserSecret=RdsMasterSecret Tags=Tag
             RdsMasterSecret  KmsKeyId
             AWS::RDS::DBParameterGroup  Parameters=*
             AWS::SecretsManager::Secret  GenerateSecretString=GenerateSecretString
