@@ -90,7 +90,8 @@ deployment の規則は tag の名前しか見ないため、`v*` の tag を作
      は書きません。
 2. gh を使う時は `gh variable set SOURCE_OFFER_PROVIDER --repo <owner>/<repository> --body "<会社名>"` 等で登録し、
    `gh variable list --repo <owner>/<repository>` で 2 つがあることを確かめます。複数の行の宛先は、画面の Value の欄で改行を入れるか、
-   1 行ずつ書いた file から `gh variable set SOURCE_OFFER_ADDRESS --repo <owner>/<repository> < 宛先.txt` で登録します（CRLF の改行も使えます）。
+   1 行ずつ書いた file から `gh variable set SOURCE_OFFER_ADDRESS --repo <owner>/<repository> < 宛先.txt` で登録します。file は BOM の
+   無い UTF-8 で保存します（値の先頭に BOM（見えない文字 U+FEFF）が入ると、確かめの step で止まります。CRLF の改行は使えます）。
 
 - 正式の版（`v*` の tag）は、どちらかが空（空白だけを含む）か、使えない文字（制御文字・双方向の制御文字等。宛先の行の区切りは改行だけ）を
   含むなら、最初の確かめの step（Check the version and the delivery sources）で、JAR と image を作る前に止まります（SBOM の step でも同じ
