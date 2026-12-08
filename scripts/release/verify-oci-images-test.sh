@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # verify-oci-images.sh の試験（ENT-AWS-P8d）。PATH の先頭に置いた偽の docker で動かす。docker・network は使わない。
-# 偽の docker は、docker load の出力の 2 つの形（名前の付いた image の「Loaded image: 名前」・名前の無い image の「Loaded image ID:」）と、
-# 読み込んだ image の ID の 2 つの形（containerd の store は manifest の digest、従来の store は設定の digest）を真似る。
+# 偽の docker は、docker load の出力の形（名前の付いた image の「Loaded image: 名前」・名前の無い image の「Loaded image ID:」・GitHub の
+# runner で出た、引けない名前の「Loaded image: latest:latest」など）と、読み込んだ image の ID の 2 つの形（containerd の store は
+# manifest の digest、従来の store は設定の digest）を真似る。verify-oci-images.sh は出力の名前を使わず、digest で image を引く。
 # 既存の image の検査（verify-release-image.sh など）は、渡された image の名前と引数を記録するだけの物に置き換える。
 #   bash scripts/release/verify-oci-images-test.sh
 set -euo pipefail
@@ -56,9 +57,10 @@ fi
 # ---- 偽の docker。$FAKE_DOCKER_STATE に、呼出しの記録（calls.txt）と image（名前か ID から ID・ID から layout の名前と platform）を持つ
 cat > "$work/bin/docker" << 'FAKE_DOCKER'
 #!/usr/bin/env bash
-# 偽の docker: FAKE_LOAD（unnamed・named・two・none・short・fail）は docker load の出力の形、FAKE_ID（manifest・config・other）は
-# 読み込んだ image の ID、FAKE_PLATFORM は platform、FAKE_TAG（fail・other）は名前を付ける時の誤り、FAKE_INSPECT（fail）は名前を
-# 調べる時の誤り。FAKE_ONLY に layout の名前（app・migrator・clamav）を書くと、その image だけに FAKE_* を使う。
+# 偽の docker: FAKE_LOAD（unnamed・named・latest・two・none・short・fail）は docker load の出力の形（latest は、出した名前では引け
+# ない）、FAKE_ID（manifest・config・other）は読み込んだ image の ID、FAKE_LOOKUP（other）は digest で引いた image の ID が別の物、
+# FAKE_PLATFORM は platform、FAKE_TAG（fail・other）は名前を付ける時の誤り、FAKE_INSPECT（fail）は名前を調べる時の誤り。FAKE_ONLY に
+# layout の名前（app・migrator・clamav）を書くと、その image だけに FAKE_* を使う。
 set -euo pipefail
 state="$FAKE_DOCKER_STATE"
 printf '%s\n' "$*" >> "$state/calls.txt"
@@ -112,6 +114,8 @@ PYTHON
     case "$(knob FAKE_LOAD unnamed)" in
       unnamed) echo "Loaded image ID: $id" ;;
       named) printf '%s\n' "$id" > "$state/refs/$(key "$named")"; echo "Loaded image: $named" ;;
+      # GitHub の runner（containerd の store）の形: ref.name「latest」を出すが、その名前では引けない
+      latest) echo 'Loaded image: latest:latest' ;;
       two)
         printf '%s\n' "$id" > "$state/refs/$(key "$named")"
         printf '%s\n' "$id" > "$state/refs/$(key "$named-extra")"
@@ -128,6 +132,7 @@ PYTHON
         id="$(resolve "$5")"
         current="$(cat "$state/names/$(key "$id")")"
         case "$5" in sha256:*) ;; *) [ "$(knob FAKE_INSPECT ok)" != fail ] || { echo "Error: No such object: $5" >&2; exit 1; } ;; esac
+        case "$5" in sha256:*) [ "$(knob FAKE_LOOKUP ok)" != other ] || id="sha256:$(printf '%064d' 8)" ;; esac
         case "$4" in
           '{{.Id}}') printf '%s\n' "$id" ;;
           '{{.Os}}/{{.Architecture}}') cat "$state/platforms/$(key "$id")" ;;
@@ -279,34 +284,65 @@ if [ "$(grep -c '^tag sha256:' "$FAKE_DOCKER_STATE/calls.txt")" -eq 3 ] && ! gre
 else
   ng '検査用の名前は、確かめた ID に付ける'
 fi
+cases=$((cases + 1))
+if [ "$(grep -c '^image inspect --format {{.Id}} sha256:' "$FAKE_DOCKER_STATE/calls.txt")" -eq 3 ]; then
+  ok 'manifest の digest で引ければ、設定の digest は引かない'
+else
+  ng 'manifest の digest で引ければ、設定の digest は引かない'
+fi
 FAKE_ID=config run '名前の無い load・ID は設定の digest（従来の store）' 0 'OCI images verify PASS' verify "$images"
 checked '従来の store でも、3 つの検査を読み込んだ image で動かす' 3
-FAKE_LOAD=named run '名前の付いた load・ID は manifest の digest' 0 'OCI images verify PASS' verify "$images"
-checked '名前の付いた load でも、3 つの検査を読み込んだ image で動かす' 3
 cases=$((cases + 1))
-if [ "$(grep -c '^image inspect --format {{.Id}} ses-fixture-\(app\|migrator\|clamav\):1.0$' "$FAKE_DOCKER_STATE/calls.txt")" -eq 3 ]; then
-  ok '名前の付いた load は、出力の名前で ID を調べる'
+if [ "$(grep '^image inspect --format {{.Id}} sha256:' "$FAKE_DOCKER_STATE/calls.txt" | head -n 2 | sed 's/.* //')" = "$(digest app manifest; digest app config)" ]; then
+  ok '従来の store では、manifest の digest で引けず、次に設定の digest で引く'
 else
-  ng '名前の付いた load は、出力の名前で ID を調べる'
+  ng '従来の store では、manifest の digest で引けず、次に設定の digest で引く'
 fi
+# load の出力の形は store と docker の版で変わる（GitHub の runner は、引けない名前の「Loaded image: latest:latest」を出した）。
+# どの形でも出力の名前は使わず、digest で引いて通す
+for form in named latest two none short; do
+  FAKE_LOAD="$form" run "load の出力が $form の形でも通る" 0 'OCI images verify PASS' verify "$images"
+  checked "load の出力が $form の形でも、3 つの検査を読み込んだ image で動かす" 3
+  cases=$((cases + 1))
+  if grep -qE '^(image inspect|tag) .*(ses-fixture|latest)' "$FAKE_DOCKER_STATE/calls.txt"; then
+    ng "load の出力が $form の形の時、出力の名前では引かない"
+  else
+    ok "load の出力が $form の形の時、出力の名前では引かない"
+  fi
+done
+FAKE_LOAD=latest run 'runner の形の load（引けない名前）' 0 'OCI images verify PASS' verify "$images"
+cases=$((cases + 1))
+if grep -qF '     load の出力: Loaded image: latest:latest' "$work/out.txt"; then ok 'load の出力を記録に出す'; else ng 'load の出力を記録に出す'; fi
 FAKE_LOAD=named FAKE_ID=config run '名前の付いた load・ID は設定の digest' 0 'OCI images verify PASS' verify "$images"
 checked '名前の付いた load・設定の digest でも、3 つの検査を読み込んだ image で動かす' 3
-FAKE_ONLY=migrator FAKE_LOAD=named FAKE_ID=config run '1 つだけ形が違っても、それぞれの形で確かめる' 0 'OCI images verify PASS' verify "$images"
+FAKE_ONLY=migrator FAKE_LOAD=latest FAKE_ID=config run '1 つだけ形が違っても、それぞれの形で確かめる' 0 'OCI images verify PASS' verify "$images"
+checked '1 つだけ形が違っても、3 つの検査を読み込んだ image で動かす' 3
 
-# ---- 2. 読み込んだ物が 1 つでない・ID が違う（検査を動かさずに止める）
-FAKE_LOAD=two run '2 つの image を読み込んだ' 1 'app: 読み込んだ image が 1 つでない' verify "$images"
-checked '2 つの image の時は、検査を動かさない' 0
-cleaned '止まった時も、検査用の 3 つの名前を消す'
-FAKE_LOAD=none run '読み込んだ image の名前も ID も出ない' 1 'app: 読み込んだ image が 1 つでない' verify "$images"
-FAKE_LOAD=short run 'ID の形が違う（64 桁でない）' 1 'app: 読み込んだ image が 1 つでない' verify "$images"
-FAKE_ID=other run '名前の無い load で、ID が manifest・設定のどちらの digest とも違う' 1 'app: 読み込んだ image の ID（sha256:0000000000000000000000000000000000000000000000000000000000000007）が、OCI layout の manifest・設定の digest と違う' verify "$images"
-checked '別の ID の時は、検査を動かさない' 0
+# ---- 2. digest の image が無い・別の ID（検査を動かさずに止める）
+FAKE_ID=other run '読み込んだ後に、manifest・設定のどちらの digest の image も無い' 1 'app: 読み込んだ後に、OCI layout の manifest・設定の digest を ID に持つ image が無い' verify "$images"
 cases=$((cases + 1))
-if grep -q '^tag ' "$FAKE_DOCKER_STATE/calls.txt"; then ng '別の ID の時は、名前を付けない'; else ok '別の ID の時は、名前を付けない'; fi
-FAKE_LOAD=named FAKE_ID=other run '名前の付いた load で、その名前が別の ID を指す' 1 'の ID（sha256:0000000000000000000000000000000000000000000000000000000000000007）が、OCI layout の manifest・設定の digest と違う' verify "$images"
-FAKE_ONLY=clamav FAKE_ID=other run '3 つ目だけ ID が違う' 1 'clamav: 読み込んだ image の ID' verify "$images"
-checked '3 つ目だけ ID が違う時は、前の 2 つの検査だけが動く' 2
-FAKE_LOAD=named FAKE_INSPECT=fail run '読み込んだ名前を調べられない' 1 'app: 読み込んだ image を調べられない: ses-fixture-app:1.0' verify "$images"
+if grep -qF "No such image: $(digest app manifest)" "$work/out.txt" && grep -qF "No such image: $(digest app config)" "$work/out.txt"; then
+  ok '引けなかった理由（2 つの digest）を出す'
+else
+  ng '引けなかった理由（2 つの digest）を出す'
+fi
+checked 'digest の image が無い時は、検査を動かさない' 0
+cleaned '止まった時も、検査用の 3 つの名前を消す'
+cases=$((cases + 1))
+if grep -q '^tag ' "$FAKE_DOCKER_STATE/calls.txt"; then ng 'digest の image が無い時は、名前を付けない'; else ok 'digest の image が無い時は、名前を付けない'; fi
+FAKE_LOAD=latest FAKE_ID=other run 'runner の形の load で、digest の image が無い' 1 'app: 読み込んだ後に、OCI layout の manifest・設定の digest を ID に持つ image が無い' verify "$images"
+FAKE_LOOKUP=other run 'digest で引いた image の ID が、その digest と違う' 1 'app: 読み込んだ後に、OCI layout の manifest・設定の digest を ID に持つ image が無い' verify "$images"
+cases=$((cases + 1))
+if grep -qF "$(digest app manifest) で引いた image の ID が sha256:$(printf '%064d' 8)" "$work/out.txt"; then
+  ok '引いた image の ID が違う時は、その ID を出す'
+else
+  ng '引いた image の ID が違う時は、その ID を出す'
+fi
+checked '引いた image の ID が違う時は、検査を動かさない' 0
+FAKE_ONLY=clamav FAKE_ID=other run '3 つ目だけ digest の image が無い' 1 'clamav: 読み込んだ後に' verify "$images"
+checked '3 つ目だけ digest の image が無い時は、前の 2 つの検査だけが動く' 2
+FAKE_INSPECT=fail run '検査用の名前を調べられない' 1 'app: 検査用の名前が、読み込んだ image を指していない' verify "$images"
+checked '検査用の名前を調べられない時は、検査を動かさない' 0
 
 # ---- 3. platform・名前を付ける時の誤り
 FAKE_PLATFORM=linux/arm64 run 'platform が linux/arm64' 1 'app: platform が linux/amd64 でない' verify "$images"
