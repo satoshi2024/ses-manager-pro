@@ -36,7 +36,7 @@ IMAGES = ("app", "migrator", "clamav")
 REQUIRED = (
     "README.md", "CHANGELOG.md", "release-manifest.json", "SHA256SUMS", "verify-delivery.sh", "verify-delivery.ps1", "push-image.sh",
     "THIRD-PARTY-NOTICES.txt", "images/images.txt", "images/app.oci.tar", "images/migrator.oci.tar", "images/clamav.oci.tar",
-    "migrator/README.md", "task-definitions/task-definition.prod.json", "task-definitions/task-definition.prod.local-login.json",
+    "migrator/README.md", "manual/admin-guide.md", "task-definitions/task-definition.prod.json", "task-definitions/task-definition.prod.local-login.json",
     "task-definitions/task-definition.migrator.json", "task-definitions/task-definition.migrator-admin.json",
     "task-definitions/task-definition.migrator-ops.json",
     "task-definitions/offline/validate-task-definition.ps1", "task-definitions/offline/validate-migrator-task-definition.ps1",
@@ -81,8 +81,9 @@ TEXT_RULES = (
 )
 # 第三者の license の表示には、作者の mail address や例の path が入る（消してはいけない）。内部の文字列だけを見る
 THIRD_PARTY = ("THIRD-PARTY-NOTICES.txt", "sbom/")
-# 企業へ渡さない開発の用語。assemble_delivery.py の DEV_TERMS と同じ式（組立ての code は読まない。delivery_selftest.py が一致を確かめる）
-DEV_TERMS = re.compile(rb"deploy-runbook|\bENT-[A-Z]+-[A-Z0-9]|\bNF[0-9]{2}\b|\bDG-[0-9]|\bSRE-[0-9]|\bDBA-[0-9]|\.kiro\b|\brecheck\b")
+# 企業へ渡さない開発の用語。assemble_delivery.py の DEV_TERMS と同じ式・同じ re.ASCII（組立ての code は読まない。delivery_selftest.py が
+# 一致を確かめる）。bytes の式の \b は元から ASCII の境目で、組立ての str の式も re.ASCII で同じ境目にしている
+DEV_TERMS = re.compile(rb"deploy-runbook|\bENT-[A-Z]+-[A-Z0-9]|\bNF[0-9]{2}\b|\bDG-[0-9]|\bSRE-[0-9]|\bDBA-[0-9]|\.kiro\b|\brecheck\b", re.ASCII)
 SIGNATURE = "SHA256SUMS.sig"
 
 
