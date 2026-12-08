@@ -267,7 +267,8 @@ class ProductionLocalLoginHardeningIntegrationTest {
                 activationService.issue(operator, BOOTSTRAP_ADMIN, local, UserActivationPurpose.MFA_RESET, false).code());
         oidcSecurityProperties.setLocalLoginEnabled(false);
         try {
-            // 照会の段で、存在しないコード・終わったコードと同じに扱う（利用者の行を読みに行かず、照会の回数も同じ。時間で目的が分からない）
+            // 照会の段で、存在しないコード・終わったコードと同じに扱う（利用者の行を読みに行かない。コードの照会の回数は鍵の版の数で
+            // 一定で、鍵の版が複数の時も同じことは UserActivationLookupCountTest が確かめる）
             for (String code : general) {
                 assertThat(activationService.exists(code)).isFalse();
             }

@@ -423,25 +423,30 @@ public class UserActivationServiceImpl implements UserActivationService {
         return found;
     }
 
-    /** 今使えるコードの行（無ければ null）。 */
+    /**
+     * 今使えるコードの行（無ければ null）。見つかった版で止めず、鍵の全ての版を必ず引いてから判定する。コードが有るか無いかで照会の
+     * 回数を変えないため（MFA の鍵の版が複数ある間も。ENT-BREAKGLASS-UI の独立 review（6f7cab34）P3-2）。
+     */
     private UserActivation find(String code) {
         String normalized = normalize(code);
         if (normalized.length() < 16 || normalized.length() > 64) {
             return null;
         }
+        UserActivation found = null;
         for (String version : keyMaterial.keyVersions()) {
-            UserActivation found = activationMapper.selectByCodeHash(tenantId(),
+            UserActivation row = activationMapper.selectByCodeHash(tenantId(),
                     keyMaterial.activationCodeHash(version, tenantId(), normalized));
-            if (found != null) {
-                return usable(found) ? found : null;
+            if (found == null && row != null) {
+                found = row;
             }
         }
-        return null;
+        return found != null && usable(found) ? found : null;
     }
 
     /**
      * 今使えるコードの行か。この構成で受け付けない目的のコード（シングルサインオンの方式の一般の目的）は、終わったコードと同じに扱う
      * （照会の回数・応答・節流の数え方を、存在しないコード・終わったコードと変えない。ENT-BREAKGLASS-UI の OIDC の登録し直し）。
+     * この判定は DB を引かない。
      */
     private boolean usable(UserActivation activation) {
         return activation != null && activation.getActivePurpose() != null && activation.getExpiresAt().isAfter(now())

@@ -57,6 +57,9 @@ public class LocalAccountPolicy {
     /**
      * この構成で、その目的のコードを使えるか。受け付けない目的のコードは、存在しない・終わったコードと同じに扱う（応答と照会の回数を
      * 変えず、コードの有無や目的を外から分からないようにする）。シングルサインオンの方式で使えるのは緊急の口座の登録し直しのコードだけ。
+     * 照会の回数は、MFA の鍵の版が複数ある間も鍵の版の数で一定（{@code UserActivationServiceImpl#find} は見つかった版で止めない）。
+     * 残る差は、受け付ける目的（緊急の口座の登録し直し）の実在するコードで、対象が今は使えない利用者の時に利用者の行を読む分だけで、
+     * それを見るにはそのコードを持っている必要がある（目的の違いは、終わったコードと区別できない）。
      */
     public boolean acceptsActivationPurpose(UserActivationPurpose purpose) {
         if (purpose == null) {

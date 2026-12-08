@@ -36,6 +36,11 @@
         PENDING: 'status-warning', ACTIVE: 'status-danger', EXPIRED: 'status-secondary', ISSUED: 'status-success',
         CLOSED: 'status-secondary'
     };
+    // 登録し直しで出した設定コードの今の状態（server が発行の行から決める。決められない時は「口座の安全」へ案内する）
+    const CODE_STATE_LABELS = {
+        UNUSED: 'breakGlass.list.codeUnused', USED: 'breakGlass.list.codeUsed', REVOKED: 'breakGlass.list.codeRevoked',
+        REPLACED: 'breakGlass.list.codeReplaced', EXPIRED: 'breakGlass.list.codeExpired'
+    };
     const KIND_LABELS = {
         NORMAL: 'breakGlass.kind.normal', EMERGENCY: 'breakGlass.kind.emergency', ACCOUNT_RESET: 'breakGlass.kind.accountReset'
     };
@@ -124,6 +129,8 @@
             if (row.status === 'ISSUED' && row.codeExpiresAt) {
                 // 発行済みの行は、申請の承認の期限ではなく、出した設定コードの期限を出す
                 until.text(SES.i18n.t('breakGlass.list.codeExpires', [time(row.codeExpiresAt)]));
+                $('<div class="text-muted"></div>').attr('data-code-state', row.codeState || 'UNKNOWN')
+                    .text(SES.i18n.t(CODE_STATE_LABELS[row.codeState] || 'breakGlass.list.codeUnknown')).appendTo(until);
             } else {
                 until.text(time(row.enabledUntil));
             }

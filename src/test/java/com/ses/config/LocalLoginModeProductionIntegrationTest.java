@@ -385,6 +385,7 @@ class LocalLoginModeProductionIntegrationTest {
         assertThat(response(post("/api/security/break-glass/account-resets/" + incidentId + "/approve").with(csrf()), opsA)
                 .getStatus()).as("承認は1回だけ").isEqualTo(409);
         assertThat(resetCodes(emergencyId)).isEqualTo(1);
+        assertThat(codeState(opsB, incidentId)).as("一覧の行は、出したコードの今の状態を出す（review P3-3）").isEqualTo("UNUSED");
 
         // 使う前: 今の登録が残り、起動の条件（緊急の口座の登録済み1件）を満たしたまま
         assertThat(securityValidator.checkAdministratorConditions()).allSatisfy(check -> assertThat(check.satisfied()).isTrue());
@@ -408,6 +409,7 @@ class LocalLoginModeProductionIntegrationTest {
                 .as("2回目は使えない").isNotEqualTo(200);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code IN (?, ?)", Integer.class,
                 "BREAK_GLASS_ACCOUNT_RESET_REQUESTED", "BREAK_GLASS_ACCOUNT_RESET_APPROVED")).isEqualTo(2);
+        assertThat(codeState(opsB, incidentId)).as("設定を終えたコード").isEqualTo("USED");
 
         // 取消し: 発行して未使用のコードは、緊急の口座の「口座の安全」に出て、そこから取り消せる（独立 review P3-4）
         long withdrawn = data(response(json(post("/api/security/break-glass/account-resets"),
@@ -423,6 +425,10 @@ class LocalLoginModeProductionIntegrationTest {
         assertThat(data(response(get("/api/users/" + emergencyId + "/security"), opsA)).get("activations")).isEmpty();
         assertThat(response(json(post("/api/auth/activation/inspect"), code(toRevoke)), new MockHttpSession()).getStatus())
                 .as("取り消したコードは使えない").isNotEqualTo(200);
+        assertThat(codeState(opsB, withdrawn)).as("取り消したコード").isEqualTo("REVOKED");
+        assertThat(codeState(opsB, incidentId)).as("前の行は変わらない").isEqualTo("USED");
+        // 同じ承認者の次の承認と発行の時刻を分ける（一覧は、対象・承認者・承認の時刻の前後で発行の行を引く）
+        clock.advance(Duration.ofSeconds(10));
         assertThat(securityValidator.checkAdministratorConditions()).allSatisfy(check -> assertThat(check.satisfied()).isTrue());
 
         // 期限: 承認から24時間を過ぎた設定コードは使えない（新しい申請と承認。起票者と承認者を入れ替えても同じ規則）
@@ -431,10 +437,23 @@ class LocalLoginModeProductionIntegrationTest {
                 .asLong();
         String expiring = data(response(post("/api/security/break-glass/account-resets/" + second + "/approve").with(csrf()), opsA))
                 .get("code").asText();
+        assertThat(codeState(opsB, second)).isEqualTo("UNUSED");
+        assertThat(codeState(opsB, withdrawn)).as("同じ承認者の前の行は取り消しのまま").isEqualTo("REVOKED");
         clock.advance(Duration.ofHours(25));
         assertThat(response(json(post("/api/auth/activation/inspect"), code(expiring)), new MockHttpSession()).getStatus())
                 .as("期限の後は使えない").isNotEqualTo(200);
         assertThat(securityValidator.checkAdministratorConditions()).allSatisfy(check -> assertThat(check.satisfied()).isTrue());
+    }
+
+    /** 「緊急の手続」の一覧の、その行の設定コードの状態（出さない時は null）。 */
+    private String codeState(MockHttpSession session, long incidentId) throws Exception {
+        for (JsonNode row : data(response(get("/api/security/break-glass/incidents"), session)).get("records")) {
+            if (row.get("id").asLong() == incidentId) {
+                JsonNode state = row.get("codeState");
+                return state == null || state.isNull() ? null : state.asText();
+            }
+        }
+        throw new AssertionError("一覧に行が無い: " + incidentId);
     }
 
     private int resetCodes(Long userId) {

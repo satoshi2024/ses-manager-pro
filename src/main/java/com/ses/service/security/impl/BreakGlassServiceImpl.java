@@ -11,9 +11,11 @@ import com.ses.dto.security.BreakGlassIncidentView;
 import com.ses.entity.AuditLog;
 import com.ses.entity.BreakGlassIncident;
 import com.ses.entity.SysUser;
+import com.ses.entity.UserActivation;
 import com.ses.mapper.AuditLogMapper;
 import com.ses.mapper.BreakGlassIncidentMapper;
 import com.ses.mapper.SysUserMapper;
+import com.ses.mapper.UserActivationMapper;
 import com.ses.common.util.SecurityInfrastructureUtils;
 import com.ses.service.security.BreakGlassIncidentKind;
 import com.ses.service.security.BreakGlassService;
@@ -52,12 +54,18 @@ public class BreakGlassServiceImpl implements BreakGlassService {
     private static final String ADMIN_ROLE = "管理者";
     /** NF07 privacy action の接頭辞。break-glass の許可対象にしない。 */
     private static final String PRIVACY_ACTION_PREFIX = "privacy.";
+    /**
+     * 登録し直しの申請の承認の時刻と、同じ transaction で出したコードの発行の時刻の差の許容（承認の時刻は発行の直後に取り、DATETIME の
+     * 列はどちらも秒に丸める）。
+     */
+    private static final java.time.Duration ISSUED_CODE_MATCH_WINDOW = java.time.Duration.ofSeconds(2);
 
     private final BreakGlassIncidentMapper incidentMapper;
     private final SysUserMapper sysUserMapper;
     private final AuditLogMapper auditLogMapper;
     private final PersistentSessionService persistentSessionService;
     private final NotificationService notificationService;
+    private final UserActivationMapper activationMapper;
     private final OidcSecurityProperties properties;
     private final Clock clock;
 
@@ -291,6 +299,15 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         }
         // 監査が確定しない場合はtransaction全体をrollbackし、incidentを曖昧に終了させない。
         auditRequired(actorId, incident, "BREAK_GLASS_CLOSED", 200);
+        // login を許す別の有効な手続が残る時は、緊急の口座の全ての session をここで失効させない（利用者の決定 2026-12-09。
+        // ENT-BREAKGLASS-UI の独立 review P3-2）。session と手続の束ねは HttpSession にだけあり、ここでは引けない。終えた手続に
+        // 束ねた session と束ねの無い session は、次の要求で validateBoundSession が拒み、その session を失効させる。残る手続に
+        // 束ねた session は続く。他に無い時・確かめられない時は、今までどおり全てをここで失効させる。
+        if (otherLoginIncidentRemains(incident.getId(), now)) {
+            log.info("[緊急の手続] 別の有効な手続が残るため、緊急の口座の session は次の要求で判定します: closedIncidentId={}",
+                    incident.getId());
+            return;
+        }
         if (properties.getBreakGlassUsernames() != null) {
             for (String username : properties.getBreakGlassUsernames()) {
                 SysUser user = sysUserMapper.selectByUsernameAndTenant(username, tenantId());
@@ -337,13 +354,49 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         // 発行した設定コードの期限は、承認（発行）の時刻からコードの有効期間（申請の行の期限は承認の期限で、コードの期限ではない）
         LocalDateTime codeExpiresAt = "ISSUED".equals(status) && incident.getApprovedAt1() != null
                 ? incident.getApprovedAt1().plus(UserActivationPurpose.BREAK_GLASS_RESET.lifetime()) : null;
+        String codeState = "ISSUED".equals(status) ? codeState(incident, target, now) : null;
         return new BreakGlassIncidentView(incident.getId(), kind, status, !closed,
                 actorId != null && actorId.equals(incident.getRequestedBy()), incident.getReason(), incident.getCorrelationId(),
                 actions, incident.getRequestedBy(), names.get(incident.getRequestedBy()),
                 incident.getApprovedBy1(), names.get(incident.getApprovedBy1()),
                 incident.getClosedBy(), names.get(incident.getClosedBy()), target, names.get(target),
                 incident.getCreatedAt(), incident.getApprovedAt1(), incident.getEnabledFrom(), incident.getEnabledUntil(),
-                incident.getClosedAt(), codeExpiresAt);
+                incident.getClosedAt(), codeExpiresAt, codeState);
+    }
+
+    /**
+     * 登録し直しで出した設定コードの今の状態（ENT-BREAKGLASS-UI の独立 review（6f7cab34）P3-3）: {@code UNUSED}（使える）・
+     * {@code USED}（設定を終えた）・{@code REVOKED}（取り消した。他のコードでの設定の完了・認証アプリの解除などでの取消しを含む）・
+     * {@code REPLACED}（新しい登録し直しのコードで置き換えた）・{@code EXPIRED}（期限切れ）。発行の行を1つに決められない・引けない時は
+     * null（画面は「口座の安全」で確かめるよう案内する）。
+     */
+    private String codeState(BreakGlassIncident incident, Long target, LocalDateTime now) {
+        LocalDateTime approvedAt = incident.getApprovedAt1();
+        if (target == null || incident.getApprovedBy1() == null || approvedAt == null) {
+            return null;
+        }
+        try {
+            List<UserActivation> rows = activationMapper.selectBreakGlassResetIssued(tenantId(), target, incident.getApprovedBy1(),
+                    approvedAt.minus(ISSUED_CODE_MATCH_WINDOW), approvedAt.plus(ISSUED_CODE_MATCH_WINDOW));
+            if (rows == null || rows.size() != 1) {
+                return null;
+            }
+            UserActivation row = rows.get(0);
+            if (row.getActivePurpose() != null) {
+                return row.getExpiresAt() != null && row.getExpiresAt().isAfter(now) ? "UNUSED" : "EXPIRED";
+            }
+            return switch (String.valueOf(row.getClosedReason())) {
+                case "CONSUMED" -> "USED";
+                case "REVOKED" -> "REVOKED";
+                case "REISSUED" -> "REPLACED";
+                case "EXPIRED" -> "EXPIRED";
+                default -> null;
+            };
+        } catch (RuntimeException e) {
+            log.warn("[緊急の手続] 登録し直しのコードの状態を引けないため、一覧に出しません: incidentId={}, exceptionClass={}",
+                    incident.getId(), e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     /** 表示の状態。期限を過ぎた承認待ち・有効の行は、DB の状態を変えずに期限切れと出す。 */
@@ -374,6 +427,18 @@ public class BreakGlassServiceImpl implements BreakGlassService {
         } catch (RuntimeException e) {
             log.warn("break-glass incidentを取得出来ないためsessionを発行しません", e);
             return null;
+        }
+    }
+
+    /** 終えた手続の他に、緊急の口座の login を許す有効な手続があるか（確かめられない時は無いとして扱い、全て失効させる側に倒す）。 */
+    private boolean otherLoginIncidentRemains(Long closedIncidentId, LocalDateTime now) {
+        try {
+            BreakGlassIncident other = incidentMapper.selectActive(tenantId(), now);
+            return other != null && !closedIncidentId.equals(other.getId());
+        } catch (RuntimeException e) {
+            log.warn("[緊急の手続] 別の有効な手続を確かめられないため、緊急の口座の session を全て失効させます: exceptionClass={}",
+                    e.getClass().getSimpleName());
+            return false;
         }
     }
 

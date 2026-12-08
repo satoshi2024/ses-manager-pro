@@ -18,6 +18,19 @@ public interface UserActivationMapper extends BaseMapper<UserActivation> {
     @Select("SELECT * FROM t_user_activation WHERE tenant_id = #{tenantId} AND code_hash = #{codeHash} AND deleted_flag = 0")
     UserActivation selectByCodeHash(@Param("tenantId") String tenantId, @Param("codeHash") String codeHash);
 
+    /**
+     * 緊急の口座の登録し直しの承認で出したコードの行（緊急の手続の一覧に今の状態を出すため。ENT-BREAKGLASS-UI の独立 review（6f7cab34）
+     * P3-3）。申請の行は発行の行の id を持たないため、対象・発行した管理者・発行の時刻（承認の時刻の前後の窓。DATETIME の丸めを含む）で引く。
+     * コードの hash は読まない。
+     */
+    @Select("SELECT id, user_id, purpose, active_purpose, issued_by, issued_at, expires_at, closed_at, closed_reason "
+            + "FROM t_user_activation WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND purpose = 'BREAK_GLASS_RESET' "
+            + "AND issued_by = #{issuedBy} AND issued_at BETWEEN #{issuedFrom} AND #{issuedTo} AND deleted_flag = 0 ORDER BY id")
+    List<UserActivation> selectBreakGlassResetIssued(@Param("tenantId") String tenantId, @Param("userId") Long userId,
+                                                     @Param("issuedBy") Long issuedBy,
+                                                     @Param("issuedFrom") LocalDateTime issuedFrom,
+                                                     @Param("issuedTo") LocalDateTime issuedTo);
+
     @Select("SELECT * FROM t_user_activation WHERE id = #{id} AND deleted_flag = 0 FOR UPDATE")
     UserActivation selectByIdForUpdate(@Param("id") Long id);
 

@@ -106,6 +106,11 @@ class BreakGlassAccountResetMySqlTest {
         assertThat(resetCodes(emergency)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT status FROM t_break_glass_incident WHERE id = ?", String.class, incident))
                 .isEqualTo("CLOSED");
+        // 一覧の行は、DATETIME の列（承認の時刻と発行の時刻はどちらも秒に丸める）でも発行の行を1つに決め、コードの状態を出す（review P3-3）
+        var listed = withTenant(() -> breakGlassService.list(opsA, 1, 100)).getRecords().stream()
+                .filter(row -> incident.equals(row.id())).findFirst().orElseThrow();
+        assertThat(listed.status()).isEqualTo("ISSUED");
+        assertThat(listed.codeState()).isEqualTo("UNUSED");
     }
 
     @Test

@@ -36,6 +36,7 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.mockito.ArgumentMatchers.eq;
 
 class BreakGlassServiceImplTest {
@@ -45,6 +46,7 @@ class BreakGlassServiceImplTest {
     private final AuditLogMapper auditMapper = mock(AuditLogMapper.class);
     private final PersistentSessionService sessionService = mock(PersistentSessionService.class);
     private final NotificationService notificationService = mock(NotificationService.class);
+    private final com.ses.mapper.UserActivationMapper activationMapper = mock(com.ses.mapper.UserActivationMapper.class);
     private final OidcSecurityProperties properties = new OidcSecurityProperties();
     private final Clock clock = Clock.fixed(Instant.parse("2026-07-29T12:00:00Z"), ZoneOffset.UTC);
     private BreakGlassServiceImpl service;
@@ -71,7 +73,7 @@ class BreakGlassServiceImplTest {
         // 名前ごとに行を解決する（全ての名前へ同じ口座を返すと、解決した行が別口座の誤りを検出できない）
         when(userMapper.selectByUsername(any())).thenAnswer(invocation -> storedUser(invocation.getArgument(0)));
         service = new BreakGlassServiceImpl(incidentMapper, userMapper, auditMapper,
-                sessionService, notificationService, properties, clock);
+                sessionService, notificationService, activationMapper, properties, clock);
     }
 
     @Test
@@ -554,6 +556,131 @@ class BreakGlassServiceImplTest {
         verify(sessionService).revokeAllForUser(1L, "BREAK_GLASS_INCIDENT_CLOSED");
     }
 
+    /**
+     * 「コード発行済み」の行は、出したコードの今の状態を出す（独立 review（6f7cab34）P3-3）。発行の行は、対象・承認者・承認の時刻の前後で
+     * 引き、1行に決まらない・引けない時は出さない。
+     */
+    @Test
+    void コード発行済みの行は出したコードの今の状態を出す() {
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(clock);
+        java.time.LocalDateTime approvedAt = now.minusHours(3);
+        BreakGlassIncident issued = pending();
+        issued.setId(4L);
+        issued.setIncidentKey(BreakGlassIncidentKind.accountResetKey(1L));
+        issued.setStatus("CLOSED");
+        issued.setApprovedBy1(2L);
+        issued.setApprovedAt1(approvedAt);
+        issued.setClosedBy(2L);
+        issued.setClosedAt(approvedAt);
+        when(incidentMapper.selectPage(any(), any())).thenAnswer(invocation -> {
+            com.baomidou.mybatisplus.extension.plugins.pagination.Page<BreakGlassIncident> page = invocation.getArgument(0);
+            page.setRecords(java.util.List.of(issued));
+            page.setTotal(1);
+            return page;
+        });
+        when(userMapper.selectByIdsIncludingDeleted(any())).thenReturn(java.util.List.of(namedAdmin(1L, "BG-01"), namedAdmin(2L, "ops-b")));
+        java.util.Map<String, com.ses.entity.UserActivation> cases = new java.util.LinkedHashMap<>();
+        cases.put("UNUSED", activationRow(approvedAt, "BREAK_GLASS_RESET", null, now.plusHours(21)));
+        cases.put("EXPIRED", activationRow(approvedAt, "BREAK_GLASS_RESET", null, now.minusSeconds(1)));
+        cases.put("USED", activationRow(approvedAt, null, "CONSUMED", now.plusHours(21)));
+        cases.put("REVOKED", activationRow(approvedAt, null, "REVOKED", now.plusHours(21)));
+        cases.put("REPLACED", activationRow(approvedAt, null, "REISSUED", now.plusHours(21)));
+        cases.put("EXPIRED (sweep)", activationRow(approvedAt, null, "EXPIRED", now.minusHours(1)));
+        for (var entry : cases.entrySet()) {
+            when(activationMapper.selectBreakGlassResetIssued("default", 1L, 2L, approvedAt.minusSeconds(2), approvedAt.plusSeconds(2)))
+                    .thenReturn(java.util.List.of(entry.getValue()));
+            assertEquals(entry.getKey().replace(" (sweep)", ""), service.list(99L, 1, 10).getRecords().get(0).codeState(), entry.getKey());
+        }
+        // 1行に決まらない・知らない終わり方・引けない時は出さない
+        when(activationMapper.selectBreakGlassResetIssued(any(), any(), any(), any(), any())).thenReturn(java.util.List.of(
+                activationRow(approvedAt, "BREAK_GLASS_RESET", null, now.plusHours(21)), activationRow(approvedAt, null, "CONSUMED", now)));
+        assertNull(service.list(99L, 1, 10).getRecords().get(0).codeState(), "2 行");
+        when(activationMapper.selectBreakGlassResetIssued(any(), any(), any(), any(), any()))
+                .thenReturn(java.util.List.of(activationRow(approvedAt, null, "SOMETHING_ELSE", now)));
+        assertNull(service.list(99L, 1, 10).getRecords().get(0).codeState(), "知らない終わり方");
+        when(activationMapper.selectBreakGlassResetIssued(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("db"));
+        var row = service.list(99L, 1, 10).getRecords().get(0);
+        assertNull(row.codeState(), "引けない");
+        assertEquals("ISSUED", row.status(), "状態を引けなくても一覧は出る");
+    }
+
+    private static com.ses.entity.UserActivation activationRow(java.time.LocalDateTime issuedAt, String activePurpose,
+                                                               String closedReason, java.time.LocalDateTime expiresAt) {
+        com.ses.entity.UserActivation row = new com.ses.entity.UserActivation();
+        row.setUserId(1L);
+        row.setPurpose("BREAK_GLASS_RESET");
+        row.setActivePurpose(activePurpose);
+        row.setIssuedBy(2L);
+        row.setIssuedAt(issuedAt);
+        row.setExpiresAt(expiresAt);
+        row.setClosedReason(closedReason);
+        return row;
+    }
+
+    /**
+     * 利用者の決定（2026-12-09。独立 review P3-2 の B）: login を許す別の有効な手続が残る時、終えても緊急の口座の全ての
+     * session を即時に失効させない。終えた手続に束ねた session と束ねの無い session は、次の要求で拒み失効させ、残る手続に
+     * 束ねた session は続く。
+     */
+    @Test
+    void 別の有効な手続が残る時の終了は全てを即時に失効させず終えた手続の束ねは次の要求で拒む() {
+        BreakGlassIncident closing = active();
+        BreakGlassIncident remaining = active();
+        remaining.setId(11L);
+        when(incidentMapper.selectByIdForUpdate("default", 10L)).thenReturn(closing);
+        when(incidentMapper.selectActive("default", java.time.LocalDateTime.now(clock))).thenReturn(remaining);
+        when(userMapper.selectByUsernameAndTenant(any(), eq("default"))).thenAnswer(invocation -> storedUser(invocation.getArgument(0)));
+        org.mockito.ArgumentCaptor<com.ses.entity.AuditLog> audits = org.mockito.ArgumentCaptor.forClass(com.ses.entity.AuditLog.class);
+
+        service.close(2L, 10L);
+
+        assertEquals("CLOSED", closing.getStatus());
+        verify(auditMapper).insert(audits.capture());
+        assertEquals("BREAK_GLASS_CLOSED", audits.getValue().getApplicationCode());
+        verify(sessionService, never()).revokeAllForUser(any(), any());
+
+        // 次の要求: 終えた手続（10）に束ねた session は拒み、その session を失効させる
+        when(incidentMapper.selectByIdAndTenant("default", 10L)).thenReturn(closing);
+        when(incidentMapper.selectByIdAndTenant("default", 11L)).thenReturn(remaining);
+        var authentication = breakGlassAuthentication();
+        MockHttpServletRequest closedBound = boundRequest("dashboard.view");
+        assertEquals(BreakGlassService.BreakGlassDecision.REVOKE, service.validateBoundSession(closedBound, authentication));
+        verify(sessionService).revokeCurrent(closedBound, authentication, "BREAK_GLASS_INCIDENT_EXPIRED");
+        // 束ねの無い session も拒み失効させる
+        MockHttpServletRequest unbound = new MockHttpServletRequest("GET", "/dashboard");
+        unbound.setAttribute(ActionPermissionResolver.REQUEST_ACTION_ATTRIBUTE, "dashboard.view");
+        assertEquals(BreakGlassService.BreakGlassDecision.REVOKE, service.validateBoundSession(unbound, authentication));
+        verify(sessionService).revokeCurrent(unbound, authentication, "BREAK_GLASS_INCIDENT_UNBOUND");
+        // 残る手続（11）に束ねた session は続く
+        MockHttpServletRequest remainingBound = boundRequest("dashboard.view");
+        remainingBound.getSession().setAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE, 11L);
+        assertEquals(BreakGlassService.BreakGlassDecision.ALLOW, service.validateBoundSession(remainingBound, authentication));
+        verify(sessionService, never()).revokeCurrent(eq(remainingBound), any(), any());
+    }
+
+    /** 対照: 他に有効な手続が無い・引けたのが終えた手続そのもの・確かめられない時は、今までどおり全ての session を即時に失効させる。 */
+    @Test
+    void 他に有効な手続が無い時の終了は緊急の口座の全てのsessionを即時に失効させる() {
+        when(userMapper.selectByUsernameAndTenant(any(), eq("default"))).thenAnswer(invocation -> storedUser(invocation.getArgument(0)));
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(clock);
+        BreakGlassIncident sameRow = active();
+        java.util.List<Runnable> lookups = java.util.List.of(
+                () -> when(incidentMapper.selectActive("default", now)).thenReturn(null),
+                () -> when(incidentMapper.selectActive("default", now)).thenReturn(sameRow),
+                () -> when(incidentMapper.selectActive("default", now)).thenThrow(new IllegalStateException("db down")));
+        for (Runnable lookup : lookups) {
+            org.mockito.Mockito.reset(incidentMapper, sessionService);
+            when(incidentMapper.updateById(any(BreakGlassIncident.class))).thenReturn(1);
+            when(incidentMapper.selectByIdForUpdate("default", 10L)).thenReturn(active());
+            lookup.run();
+
+            service.close(2L, 10L);
+
+            verify(sessionService).revokeAllForUser(1L, "BREAK_GLASS_INCIDENT_CLOSED");
+            verify(sessionService).revokeAllForUser(2L, "BREAK_GLASS_INCIDENT_CLOSED");
+        }
+    }
+
     @Test
     void 一覧は管理者だけで状態は期限を見て出し名前と種類と許可した操作を付ける() {
         java.time.LocalDateTime now = java.time.LocalDateTime.now(clock);
@@ -624,7 +751,9 @@ class BreakGlassServiceImplTest {
         assertNotEquals(views.get(3).enabledUntil(), views.get(3).codeExpiresAt());
         for (int i : new int[] {0, 1, 2, 4}) {
             assertNull(views.get(i).codeExpiresAt(), "row " + i);
+            assertNull(views.get(i).codeState(), "row " + i);
         }
+        assertNull(views.get(3).codeState(), "発行の行を引けない時は状態を出さない（画面は「口座の安全」へ案内する）");
 
         when(userMapper.selectByIdAndTenant(eq(77L), eq("default"))).thenAnswer(invocation -> {
             SysUser sales = admin(77L);
