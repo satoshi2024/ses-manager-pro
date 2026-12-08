@@ -233,14 +233,15 @@ class RestoreCommandsTest {
                 "selectMaxInvoiceNoIncludingDeleted(prefix)");
         assertThat(source(service + "impl/ContractServiceImpl.java"))
                 .contains("String prefix = \"C-\" + baseDate.format(DateTimeFormatter.ofPattern(\"yyyyMM\")) + \"-\";",
-                        "selectMaxContractNoIncludingDeleted(prefix, tenantId)");
+                        "selectMaxContractNoIncludingDeleted(prefix)");
         assertThat(source(service + "impl/QuotationServiceImpl.java")).contains("baseDate.format(DateTimeFormatter.ofPattern(\"yyyyMM\"))",
                 "String prefix = \"Q-\" + monthStr + \"-\";", "selectMaxQuotationNoIncludingDeleted(prefix)");
         assertThat(source(service + "impl/SalesOrderServiceImpl.java"))
                 .contains("String prefix = \"O-\" + baseDate.format(DateTimeFormatter.ofPattern(\"yyyyMM\")) + \"-\";", "selectMaxOrderNo(prefix)");
         assertThat(source(service + "servicedesk/impl/ServiceRequestServiceImpl.java")).contains("now.format(DateTimeFormatter.ofPattern(\"yyyyMM\"))",
                 "String.format(\"REQ-%s-%04d\", month, next)", "seqMapper.selectLastNumber(tenantId, month)");
-        // 最後の番号は、論理削除した物も含めて引く（一覧の「戻した DB の最後の番号」と同じ）
+        // 最後の番号は、論理削除した物も含めて引く（一覧の「戻した DB の最後の番号」と同じ）。引く範囲が app の SQL と同じことは、
+        // LostRecordsTest#最後の番号を引く範囲はappの採番のSQLと同じ が、app の SQL をそのまま同じ DB で流して確かめる
         String mapper = "src/main/java/com/ses/mapper/";
         assertThat(source(mapper + "InvoiceMapper.java")).contains("MAX(invoice_no)");
         assertThat(source(mapper + "ContractMapper.java")).contains("SELECT MAX(c.contract_no) FROM t_contract c");

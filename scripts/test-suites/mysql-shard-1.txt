@@ -47,3 +47,4 @@ MigratorToolsMySqlTest
 SecondFactorStorageMySqlTest
 PrivacyContinuityLockOrderMySqlTest
 EmergencyAccessModeMySqlTest
+ContractNumberingMySqlTest

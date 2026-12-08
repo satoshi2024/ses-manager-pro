@@ -90,8 +90,9 @@ public class ContractRenewalServiceImpl implements ContractRenewalService {
     }
 
     private boolean hasExistingDraft(Long originalContractId) {
-        return contractMapper.countRenewedDraftsIncludingDeleted(originalContractId,
-                AccountingTenantContextHolder.requireTenantContext()) > 0;
+        // 元の契約を指す草案は、論理削除・関連の削除・tenant を問わず数える。草案の INSERT が当たる
+        // uk_contract_active_renewal_source（DB 全体）の範囲を含めるため（ContractMapper の comment）。
+        return contractMapper.countRenewedDraftsIncludingDeleted(originalContractId) > 0;
     }
 
     private Contract buildDraft(Contract original) {

@@ -29,8 +29,10 @@ final class LostRecords {
      * @param status  状態の列（無ければ {@code null}）
      * @param deleted 論理削除の行に付ける語（論理削除の列が無ければ {@code null}）
      * @param counter 次の番号を、月ごとの採番の表（{@code t_service_request_sequence}）の最後の番号から振る
+     * @param fourDigits 最後の番号に、頭の後が 4 桁の数字の番号だけを数える（契約の番号。画面と API から手で入れられるので、app の採番は形の違う
+     *                   番号を数えない。{@code ContractMapper.selectMaxContractNoIncludingDeleted} と同じ範囲）
      */
-    record Numbering(String column, String head, String title, String status, String deleted, boolean counter) {
+    record Numbering(String column, String head, String title, String status, String deleted, boolean counter, boolean fourDigits) {
 
         Pattern pattern() {
             return Pattern.compile("(" + head + "-([0-9]{4})([0-9]{2})-)([0-9]{1,9})");
@@ -49,11 +51,11 @@ final class LostRecords {
     /** お問い合わせの番号の、月ごとの採番の表（tenant と月ごとの最後の番号）。 */
     static final String REQUEST_COUNTER = "t_service_request_sequence";
 
-    static final Numbering INVOICE_NO = new Numbering("invoice_no", "INV", "請求書の番号", "status", "取消", false);
-    static final Numbering CONTRACT_NO = new Numbering("contract_no", "C", "契約の番号", "status", "削除", false);
-    static final Numbering QUOTATION_NO = new Numbering("quotation_no", "Q", "見積の番号", "status", "削除", false);
-    static final Numbering ORDER_NO = new Numbering("order_no", "O", "受注の番号", "status", "削除", false);
-    static final Numbering REQUEST_NO = new Numbering("request_no", "REQ", "お問い合わせの番号", null, null, true);
+    static final Numbering INVOICE_NO = new Numbering("invoice_no", "INV", "請求書の番号", "status", "取消", false, false);
+    static final Numbering CONTRACT_NO = new Numbering("contract_no", "C", "契約の番号", "status", "削除", false, true);
+    static final Numbering QUOTATION_NO = new Numbering("quotation_no", "Q", "見積の番号", "status", "削除", false, false);
+    static final Numbering ORDER_NO = new Numbering("order_no", "O", "受注の番号", "status", "削除", false, false);
+    static final Numbering REQUEST_NO = new Numbering("request_no", "REQ", "お問い合わせの番号", null, null, true, false);
 
     static final List<Source> SOURCES = List.of(
             new Source("t_engineer", "要員", "保全の対象・外部システムへの公開の ID"),
@@ -141,7 +143,8 @@ final class LostRecords {
 
     /**
      * 戻した DB の、その月の最後の番号（論理削除した物を含む。app は次にこの続きを振る）。無ければ {@code null}。お問い合わせの番号は、app と同じく
-     * 月ごとの採番の表の最後の番号から作る（DB 全体の最大。tenant が 1 つの時だけ正しいので、呼ぶ側が {@link #tenants} で確かめる）。
+     * 月ごとの採番の表の最後の番号から作る（DB 全体の最大。tenant が 1 つの時だけ正しいので、呼ぶ側が {@link #tenants} で確かめる）。契約の番号は、
+     * app と同じく頭の後が 4 桁の数字の番号だけを数える（{@link Numbering#fourDigits}。手で入れた形の違う番号を最後の番号として出さない）。
      */
     static String lastNumber(Connection restored, Source source, String prefix) throws SQLException {
         Numbering numbering = source.numbering();
@@ -154,8 +157,9 @@ final class LostRecords {
                     + form.group(2) + form.group(3) + "'");
             return last == null || Long.parseLong(last) < 1 ? null : prefix + String.format("%04d", Long.parseLong(last));
         }
-        return MigratorConnections.scalar(restored, "SELECT MAX(" + numbering.column() + ") FROM " + source.table() + " WHERE " + numbering.column()
-                + " LIKE '" + prefix + "%'");
+        String column = numbering.column();
+        return MigratorConnections.scalar(restored, "SELECT MAX(" + column + ") FROM " + source.table() + " WHERE " + column + " LIKE '" + prefix + "%'"
+                + (numbering.fourDigits() ? " AND CHAR_LENGTH(" + column + ") = " + (prefix.length() + 4) + " AND " + column + " REGEXP '[0-9]{4}$'" : ""));
     }
 
     /** 表にある tenant の数（お問い合わせの番号は tenant ごとに振られるので、2 つ以上なら DB 全体では数えられない）。 */
