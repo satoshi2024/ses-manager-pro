@@ -53,6 +53,18 @@ public class LocalAccountPolicy {
                 new LoginUser(subject, authorities, tenantId()), null, authorities)).required();
     }
 
+    /**
+     * 緊急の口座の登録し直しの設定コード（{@link UserActivationPurpose#BREAK_GLASS_RESET}。二人の確認の後だけ発行する）で設定できる口座か。
+     * 設定コードの入口が開いていて（local のログイン）、行の利用者名が設定の緊急の口座（{@code BREAK_GLASS_USERNAMES}。行の表記で照合）の、
+     * 有効な管理者。緊急の口座は {@link #isManaged} に含めない（一般の設定コードは出さない）ため、この目的だけをここで許す。
+     */
+    public boolean isBreakGlassResettable(SysUser user) {
+        return user != null && isActivationOpen() && StringUtils.hasText(user.getUsername())
+                && com.ses.common.constant.StatusConstants.ROLE_ADMIN.equals(user.getRole())
+                && Integer.valueOf(1).equals(user.getStatus())
+                && oidcProperties.isBreakGlassStoredUsername(user.getUsername());
+    }
+
     /** 利用者を作成する時の password の扱い（{@code SysUserServiceImpl#createUser} の条件と同じ。画面の案内に使う）。 */
     public enum NewUserPassword {
         /** 入力が要る（パスワードで入る構成）。 */

@@ -9,7 +9,13 @@ public enum UserActivationPurpose {
     /** パスワードの再設定（登録済みの人は認証アプリの確認も要る）。 */
     PASSWORD_RESET(Duration.ofHours(24)),
     /** 認証アプリの再設定（今のパスワードも要る）。 */
-    MFA_RESET(Duration.ofHours(24));
+    MFA_RESET(Duration.ofHours(24)),
+    /**
+     * 緊急の口座の登録し直し（パスワードと認証アプリの両方。端末の紛失・保持者の交代。ENT-BREAKGLASS-UI B2）。一般の発行
+     * （{@link UserActivationService#issue}）では出せず、起票1名と別の管理者1名の承認の後に、承認した管理者へだけ出す
+     * （{@code BreakGlassAccountResetService}）。今の登録とパスワードは、使い終えるまで残る。
+     */
+    BREAK_GLASS_RESET(Duration.ofHours(24));
 
     private final Duration lifetime;
 

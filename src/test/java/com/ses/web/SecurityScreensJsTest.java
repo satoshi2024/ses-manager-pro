@@ -463,8 +463,9 @@ class SecurityScreensJsTest {
     /** ENT-AUTH-E: 設定の画面と、利用者管理の口座の安全。コードを置くのは画面の text と要求の body だけ。 */
     @Test
     void 設定コードをURLやtitleやstorageに書かない() throws IOException {
-        // user-sso.js（ENT-AUTH-F2）も、IdP の利用者IDと理由を要求の body と画面の text にだけ置く
-        for (String name : List.of("activation.js", "user-security.js", "user-sso.js")) {
+        // user-sso.js（ENT-AUTH-F2）も、IdP の利用者IDと理由を要求の body と画面の text にだけ置く。user-break-glass.js
+        // （ENT-BREAKGLASS-UI）も、承認で発行した緊急の口座の設定コードを画面の要素の text にだけ置く
+        for (String name : List.of("activation.js", "user-security.js", "user-sso.js", "user-break-glass.js")) {
             String source = Files.readString(MODULES.resolve(name), StandardCharsets.UTF_8);
             assertThat(source).as(name).doesNotContain("localStorage").doesNotContain("sessionStorage")
                     .doesNotContain("document.title").doesNotContain("console.").doesNotContain("innerHTML")

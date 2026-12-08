@@ -155,6 +155,35 @@ class EnterpriseAdminWordingTest {
         }
     }
 
+    /**
+     * ENT-BREAKGLASS-UI G5-2: 二人で行う確認の待ちの期間の案内は、待つか別の管理者に頼むことを書き、初期設定の再開を勧めない（初期設定の
+     * 再開も資格情報を変えるため、待ちの期間を避ける手段にならない）。緊急の手続の画面の文は、内部の用語を含まない。
+     */
+    @Test
+    void 緊急の手続の文は内部の用語を含まず待ちの期間に初期設定の再開を勧めない() throws IOException {
+        Map<String, String> reopen = Map.of("messages.properties", "初期設定の再開", "messages_en.properties", "initial setup",
+                "messages_ko.properties", "초기 설정", "messages_zh_CN.properties", "初始设置");
+        Map<String, String> otherAdministrator = Map.of("messages.properties", "別の管理者", "messages_en.properties",
+                "another administrator", "messages_ko.properties", "다른 관리자", "messages_zh_CN.properties", "其他管理员");
+        for (Map.Entry<String, Properties> bundle : bundles().entrySet()) {
+            String cooling = bundle.getValue().getProperty("error.sensitiveActor.cooling");
+            assertThat(cooling).as(bundle.getKey()).isNotBlank().doesNotContainIgnoringCase(reopen.get(bundle.getKey()))
+                    .contains("24").containsIgnoringCase(otherAdministrator.get(bundle.getKey()));
+            List<String> keys = bundle.getValue().stringPropertyNames().stream()
+                    .filter(key -> key.startsWith("breakGlass.") || key.startsWith("error.breakGlassReset.")
+                            || key.endsWith(".BREAK_GLASS_RESET") || key.equals("user.mfaReset.impactBreakGlass")
+                            || key.equals("error.activation.breakGlassRequiresApproval"))
+                    .sorted().toList();
+            assertThat(keys).as(bundle.getKey()).hasSizeGreaterThan(60);
+            for (String key : keys) {
+                assertThat(bundle.getValue().getProperty(key)).as(bundle.getKey() + " " + key).isNotBlank()
+                        .doesNotContainIgnoringCase("break-glass").doesNotContainIgnoringCase("break glass")
+                        .doesNotContainIgnoringCase("incident").doesNotContainIgnoringCase("bootstrap")
+                        .doesNotContain("BREAK_GLASS");
+            }
+        }
+    }
+
     private static Map<String, Properties> bundles() throws IOException {
         Map<String, Properties> bundles = new LinkedHashMap<>();
         for (String name : List.of("messages.properties", "messages_en.properties", "messages_ko.properties",

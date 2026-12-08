@@ -121,6 +121,11 @@ public class UserActivationServiceImpl implements UserActivationService {
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose, boolean bootstrap) {
+        // 緊急の口座の登録し直しは、コードだけでパスワードと認証アプリの両方を替えられる。二人の確認の経路（issueBreakGlassReset）の外では
+        // 出さない（ENT-BREAKGLASS-UI B2）
+        if (purpose == UserActivationPurpose.BREAK_GLASS_RESET) {
+            throw BusinessException.of(409, "error.activation.breakGlassRequiresApproval");
+        }
         SysUser user = lockUser(userId);
         if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
             throw BusinessException.of(404, "error.user.notFound");
@@ -134,6 +139,24 @@ public class UserActivationServiceImpl implements UserActivationService {
         if (purpose == UserActivationPurpose.INITIAL && enrolled) {
             throw BusinessException.of(409, "error.activation.alreadyEnrolled");
         }
+        return insertCode(operatorId, operatorName, user, purpose, bootstrap);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public Issued issueBreakGlassReset(Long operatorId, String operatorName, Long userId) {
+        SysUser user = lockUser(userId);
+        if (user == null || !Integer.valueOf(1).equals(user.getStatus())) {
+            throw BusinessException.of(404, "error.user.notFound");
+        }
+        if (!localAccountPolicy.isBreakGlassResettable(user)) {
+            throw BusinessException.of(409, "error.breakGlassReset.notTarget");
+        }
+        return insertCode(operatorId, operatorName, user, UserActivationPurpose.BREAK_GLASS_RESET, false);
+    }
+
+    private Issued insertCode(Long operatorId, String operatorName, SysUser user, UserActivationPurpose purpose, boolean bootstrap) {
+        Long userId = user.getId();
         LocalDateTime now = now();
         boolean reissued = closeActive(user, purpose, "REISSUED", operatorId, now);
         String code = TotpUtil.generateActivationCode();
@@ -386,6 +409,9 @@ public class UserActivationServiceImpl implements UserActivationService {
             // 認証アプリを登録済みの人は、その確認も求める。未登録の人は同じ画面で登録する（パスワードだけで登録する道を残さない）
             case PASSWORD_RESET -> new State(purpose, username, false, true, !enrolled, enrolled, activation.getExpiresAt());
             case MFA_RESET -> new State(purpose, username, true, false, true, false, activation.getExpiresAt());
+            // 緊急の口座の登録し直し: 端末を失った人も、新しい保持者も、パスワードと認証アプリの両方を設定する（今の要素の確認は求めない。
+            // 二人の確認がその代わり。今の登録とパスワードは使い終えるまで残り、緊急の口座が使えない間を作らない）
+            case BREAK_GLASS_RESET -> new State(purpose, username, false, true, true, false, activation.getExpiresAt());
         };
     }
 
@@ -424,10 +450,14 @@ public class UserActivationServiceImpl implements UserActivationService {
         return activation;
     }
 
-    /** 停止中・削除済み・別 tenant・設定コードで管理しなくなった利用者のコードは使えない。設定済みになった人の初期設定も使えない。 */
+    /**
+     * 停止中・削除済み・別 tenant・設定コードで管理しなくなった利用者のコードは使えない。設定済みになった人の初期設定も使えない。
+     * 緊急の口座の登録し直しのコードは、その口座が今も緊急の口座（有効な管理者）の時だけ使え、他の目的のコードは緊急の口座では使えない。
+     */
     private void requireUsableUser(SysUser user, UserActivation activation) {
+        boolean breakGlassReset = UserActivationPurpose.BREAK_GLASS_RESET.name().equals(activation.getPurpose());
         if (user == null || !Integer.valueOf(1).equals(user.getStatus()) || !tenantId().equals(user.getTenantId())
-                || !localAccountPolicy.isManaged(user)
+                || (breakGlassReset ? !localAccountPolicy.isBreakGlassResettable(user) : !localAccountPolicy.isManaged(user))
                 || UserActivationPurpose.INITIAL.name().equals(activation.getPurpose()) && mfaService.isConfigured(user.getId())) {
             throw invalid();
         }
