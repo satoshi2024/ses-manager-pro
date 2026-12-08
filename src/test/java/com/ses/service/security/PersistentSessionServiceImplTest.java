@@ -132,6 +132,53 @@ class PersistentSessionServiceImplTest {
         verify(userSessionMapper).insert(any(UserSession.class));
     }
 
+    /**
+     * ENT-AUTH-F2: OIDC の照合の後に外部 ID の登録が解除された（別の利用者へ登録し直された）login の session は登録しない。登録の行は利用者行の
+     * lock の後で lock して読む（解除と同じ順）。確かめる部品が無ければ登録しない。
+     */
+    @Test
+    void 照合した外部IDの登録が承認済みでなければOIDCのsessionを登録しない() {
+        SysUser loaded = new SysUser();
+        loaded.setId(7L);
+        loaded.setUsername("admin");
+        loaded.setStatus(1);
+        com.ses.config.OidcLoginUser principal = new com.ses.config.OidcLoginUser(loaded,
+                org.mockito.Mockito.mock(org.springframework.security.oauth2.core.oidc.user.OidcUser.class), List.of(), true, 5L);
+        UsernamePasswordAuthenticationToken login = new UsernamePasswordAuthenticationToken(principal, null, List.of());
+        SecurityContextHolder.getContext().setAuthentication(login);
+        assertThrows(StaleLoginCredentialException.class, () -> service.register(new MockHttpServletRequest(), login),
+                "確かめる部品が無い");
+
+        com.ses.mapper.UserExternalIdentityMapper links = org.mockito.Mockito.mock(com.ses.mapper.UserExternalIdentityMapper.class);
+        service.setExternalIdentityMapper(links);
+        com.ses.entity.UserExternalIdentity link = new com.ses.entity.UserExternalIdentity();
+        link.setId(5L);
+        when(links.selectByIdForUpdate(5L)).thenReturn(link);
+        for (Object[] state : new Object[][]{{7L, "REVOKED"}, {7L, "QUARANTINED"}, {8L, "APPROVED"}}) {
+            link.setUserId((Long) state[0]);
+            link.setReviewStatus((String) state[1]);
+            MockHttpServletRequest request = new MockHttpServletRequest();
+            assertThrows(StaleLoginCredentialException.class, () -> service.register(request, login), state[1] + "/" + state[0]);
+            assertNull(request.getSession(false));
+        }
+        when(links.selectByIdForUpdate(5L)).thenReturn(null);
+        assertThrows(StaleLoginCredentialException.class, () -> service.register(new MockHttpServletRequest(), login));
+        verify(userSessionMapper, never()).insert(any(UserSession.class));
+
+        // 対照: 承認済みで同じ利用者なら登録する。利用者行を lock してから登録の行を lock する
+        org.mockito.Mockito.clearInvocations(sysUserMapper, links);
+        link.setUserId(7L);
+        link.setReviewStatus("APPROVED");
+        when(links.selectByIdForUpdate(5L)).thenReturn(link);
+        when(userSessionMapper.selectBySessionHash(anyString(), anyString())).thenReturn(null);
+        when(userSessionMapper.selectActiveByUser(anyString(), eq(7L), any())).thenReturn(List.of());
+        service.register(new MockHttpServletRequest(), login);
+        verify(userSessionMapper).insert(any(UserSession.class));
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(sysUserMapper, links);
+        order.verify(sysUserMapper).selectByIdForUpdate(7L);
+        order.verify(links).selectByIdForUpdate(5L);
+    }
+
     /** ENT-AUTH-D A4: 第一要素だけの login は、期限の短い「第二要素の前」の行にし、同時 session の上限に数えず、誰も押し出さない。 */
     @Test
     void 第二要素の前のloginは期限付きの行にし既存のsessionを押し出さない() {

@@ -64,6 +64,8 @@
 
 承認済みの変更ticket（§5.7の承認flow）の下で行う。既存の手順の組み合わせで、新しいcode経路は使わない。案Aを推奨する。どちらの案もOwner/Securityの確認待ちの草案である。
 
+> 注（ENT-AUTH-F2 で追記。本節の本文は当時の記録として残す）: 外部identity linkの登録と解除は、その後ユーザー管理画面の「シングルサインオン」tab で行えるようになった（`deploy-runbook.md` §5.3 の5）。下の案A・案Bの外部identity linkの登録と、旧Bのlinkの隔離のSQLは、現在はその画面の登録と「解除する」（理由を入れる）で行う。
+
 - **案A（後任用の新しい口座を作り、bootstrap再開の作業枠で準備する）**: §5.3〜§5.5と同じ経路を使う。
   1. 通常運用中に、OIDC管理者（C〜E）のsessionで後任の口座（例 `bg-third`、role `管理者`）を作成する。初期パスワードはSecurityが生成して後任だけに渡す。続けて後任のIdPの `sub` で外部identity linkを登録・承認する（§5.3の4と同じAPI）。
   2. §5.7の承認flowでbootstrapを再開する（`BREAK_GLASS_USERNAMES` を空にする）。

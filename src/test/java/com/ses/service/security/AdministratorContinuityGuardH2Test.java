@@ -74,7 +74,6 @@ class AdministratorContinuityGuardH2Test {
     /** permission-group-seed-h2.sql の role-admin・privacy-admin。 */
     private static final long ROLE_ADMIN_GROUP = 1L;
     private static final long PRIVACY_ADMIN_GROUP = 6L;
-    private static final long BASE = 9_726_000L;
 
     @MockitoSpyBean
     private AdministratorContinuityGuard guard;
@@ -82,6 +81,8 @@ class AdministratorContinuityGuardH2Test {
     private AuditLogService auditLogService;
     @Autowired
     private SysUserService sysUserService;
+    @Autowired
+    private com.ses.service.ExternalIdentityProvisioningService externalIdentityProvisioningService;
     @Autowired
     private PermissionGroupManagementService permissionGroupManagementService;
     @Autowired
@@ -91,7 +92,6 @@ class AdministratorContinuityGuardH2Test {
     @Autowired
     private JdbcTemplate jdbc;
 
-    private long nextId;
     private long providerId;
     private SysUser operator;
 
@@ -153,10 +153,10 @@ class AdministratorContinuityGuardH2Test {
     @BeforeEach
     void setUp() {
         doReturn(true).when(guard).isActive();
-        nextId = BASE;
-        providerId = nextId++;
-        jdbc.update("INSERT INTO m_identity_provider (id, tenant_id, provider_type, issuer_uri, client_id, enabled, "
-                + "deleted_flag) VALUES (?, ?, 'OIDC', ?, 'rb-guard-h2-client', 1, 0)", providerId, TENANT, ISSUER);
+        // fixture の id は DB に採番させる（固定の id を入れると、H2 の MySQL mode は採番の値をその id の次へ進めるため、試験の中で
+        // createUser が採番した id と、次に入れる固定の id が重なっていた。試験の行は transaction の rollback で消える）
+        providerId = insertReturningId("INSERT INTO m_identity_provider (tenant_id, provider_type, issuer_uri, client_id, "
+                + "enabled, deleted_flag) VALUES (?, 'OIDC', ?, 'rb-guard-h2-client', 1, 0)", TENANT, ISSUER);
         operator = sysUserMapper.selectById(user("rb-guard-h2-operator", "管理者"));
         AccountingTenantContextHolder.setTenantId(TENANT);
         SecurityContextHolder.getContext().setAuthentication(authentication());
@@ -179,6 +179,22 @@ class AdministratorContinuityGuardH2Test {
         assertDoesNotThrow(() -> sysUserService.updateUserStatus(first, 0, authentication()));
         BusinessException rejected = assertThrows(BusinessException.class,
                 () -> sysUserService.updateUserStatus(second, 0, authentication()));
+
+        assertRejected(rejected, "error.user.adminContinuity.dailyAdministrators", 1, 2);
+    }
+
+    /** ENT-AUTH-F2: 外部 ID の登録の解除も、OIDC でログインできる管理者（承認済みの登録を持つ管理者）が2名を割るなら拒否する。 */
+    @Test
+    void 本番では外部IDの登録の解除で日常の管理者が2名を割るなら拒否し割らない解除は通す() {
+        long first = linkedAdmin("ops-a");
+        long second = linkedAdmin("ops-b");
+        linkedAdmin("ops-c");
+
+        assertDoesNotThrow(() -> externalIdentityProvisioningService.revoke(providerId, linkOf(first), first));
+        assertEquals("REVOKED", jdbc.queryForObject("SELECT review_status FROM t_user_external_identity WHERE user_id = ?",
+                String.class, first));
+        BusinessException rejected = assertThrows(BusinessException.class,
+                () -> externalIdentityProvisioningService.revoke(providerId, linkOf(second), second));
 
         assertRejected(rejected, "error.user.adminContinuity.dailyAdministrators", 1, 2);
     }
@@ -558,11 +574,27 @@ class AdministratorContinuityGuardH2Test {
         return id;
     }
 
+    private long linkOf(long userId) {
+        return jdbc.queryForObject("SELECT id FROM t_user_external_identity WHERE user_id = ? AND provider_id = ?",
+                Long.class, userId, providerId);
+    }
+
     private long user(String username, String role) {
-        long id = nextId++;
-        jdbc.update("INSERT INTO sys_user (id, username, password, real_name, role, status, tenant_id, deleted_flag) "
-                + "VALUES (?, ?, 'unused', ?, ?, 1, ?, 0)", id, username, username, role, TENANT);
-        return id;
+        return insertReturningId("INSERT INTO sys_user (username, password, real_name, role, status, tenant_id, deleted_flag) "
+                + "VALUES (?, 'unused', ?, ?, 1, ?, 0)", username, username, role, TENANT);
+    }
+
+    /** 1行を入れ、DB が採番した id を返す。 */
+    private long insertReturningId(String sql, Object... args) {
+        org.springframework.jdbc.support.GeneratedKeyHolder keys = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            java.sql.PreparedStatement statement = connection.prepareStatement(sql, new String[] {"id"});
+            for (int i = 0; i < args.length; i++) {
+                statement.setObject(i + 1, args[i]);
+            }
+            return statement;
+        }, keys);
+        return keys.getKey().longValue();
     }
 
     private void member(long userId, long groupId) {

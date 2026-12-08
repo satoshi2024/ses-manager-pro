@@ -113,7 +113,7 @@ public final class OidcLoginTestSupport {
                 .thenReturn(link);
 
         SysUserMapper sysUserMapper = mock(SysUserMapper.class);
-        when(sysUserMapper.selectById(user.getId())).thenReturn(user);
+        when(sysUserMapper.selectByIdAndTenant(user.getId(), properties.getTenantId())).thenReturn(user);
 
         OidcLoginUserService service = new OidcLoginUserService(sysUserMapper, identityProviderMapper,
                 externalIdentityMapper, properties, new OidcUserService());

@@ -553,9 +553,9 @@ try {
     Set-Prop $app 'secrets' @($app.secrets | Where-Object { $_.name -ne 'DB_PASSWORD' }); $td }
 
   # ---- negative cases added for the a232cc12 review (UPLOAD_BASE_PATH of decision A, P3-6)
-  Case 'UPLOAD_BASE_PATH missing' $Initial 'operational settings missing \(deploy-runbook 1.0\): UPLOAD_BASE_PATH' {
+  Case 'UPLOAD_BASE_PATH missing' $Initial 'operational settings missing: UPLOAD_BASE_PATH' {
     $td = New-Initial; Remove-Env (App $td) 'UPLOAD_BASE_PATH'; $td }
-  Case 'UPLOAD_BASE_PATH missing in the template' @() 'operational settings missing \(deploy-runbook 1.0\): UPLOAD_BASE_PATH' {
+  Case 'UPLOAD_BASE_PATH missing in the template' @() 'operational settings missing: UPLOAD_BASE_PATH' {
     $td = Read-Template; Remove-Env (App $td) 'UPLOAD_BASE_PATH'; $td }
   Case 'UPLOAD_BASE_PATH is the mount root' $SteadyOn 'UPLOAD_BASE_PATH must be exactly /app/uploads/current' {
     $td = New-Steady 'true'; Set-Env (App $td) 'UPLOAD_BASE_PATH' '/app/uploads'; $td }
@@ -587,11 +587,11 @@ try {
     $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'default'; $td }
   Case 'INTEGRATION_HUB_BOUND_TENANT_ID other than OIDC_TENANT_ID (not compared)' $SteadyOn 'PASS' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' 'tenant-a'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing in the template' @() 'operational settings missing \(deploy-runbook 1.0\): INTEGRATION_HUB_BOUND_TENANT_ID' {
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing in the template' @() 'operational settings missing: INTEGRATION_HUB_BOUND_TENANT_ID' {
     $td = Read-Template; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing at the first start' $Initial 'operational settings missing \(deploy-runbook 1.0\): INTEGRATION_HUB_BOUND_TENANT_ID' {
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing at the first start' $Initial 'operational settings missing: INTEGRATION_HUB_BOUND_TENANT_ID' {
     $td = New-Initial; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
-  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing after bootstrap (steady)' $SteadyOn 'operational settings missing \(deploy-runbook 1.0\): INTEGRATION_HUB_BOUND_TENANT_ID' {
+  Case 'INTEGRATION_HUB_BOUND_TENANT_ID missing after bootstrap (steady)' $SteadyOn 'operational settings missing: INTEGRATION_HUB_BOUND_TENANT_ID' {
     $td = New-Steady 'true'; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
   Case 'INTEGRATION_HUB_BOUND_TENANT_ID empty at the first start' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
     $td = New-Initial; Set-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID' ''; $td }
@@ -617,7 +617,7 @@ try {
     $td = New-Steady 'true'; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; Add-Secret (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; $td }
   Case 'integration_hub_bound_tenant_id in lower case' $Initial 'INTEGRATION_HUB_BOUND_TENANT_ID must be given in environment' {
     $td = New-Initial; Remove-Env (App $td) 'INTEGRATION_HUB_BOUND_TENANT_ID'; Set-Env (App $td) 'integration_hub_bound_tenant_id' 'default'; $td }
-  Case 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID (canonical name)' $SteadyOn 'the NF05 deployment tenant must be given only as INTEGRATION_HUB_BOUND_TENANT_ID' {
+  Case 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID (canonical name)' $SteadyOn 'the deployment tenant of the external system integration must be given only as INTEGRATION_HUB_BOUND_TENANT_ID' {
     $td = New-Steady 'true'; Set-Env (App $td) 'INTEGRATION_HUB_TOPOLOGY_BOUNDTENANTID' 'tenant-a'; $td }
 
   # ---- accepted MFA claim values OIDC_ACCEPTED_MFA_AMR / OIDC_ACCEPTED_MFA_ACR (both optional; deploy-runbook 1.0)
@@ -879,7 +879,7 @@ try {
     $td = New-Initial $LocalTemplatePath; Set-Env (App $td) 'OIDC_ISSUER_URI' 'https://idp.example.invalid/issuer'; $td }
   Case 'OIDC_CLIENT_SECRET left in secrets with LOGIN_MODE=LOCAL' $SteadyOn 'LOGIN_MODE=LOCAL keeps no OIDC setting other than OIDC_TENANT_ID' {
     $td = New-Steady 'true' $LocalTemplatePath; Add-Secret (App $td) 'OIDC_CLIENT_SECRET'; $td }
-  Case 'IdP settings missing with LOGIN_MODE=OIDC' $Initial 'prod startup settings missing \(deploy-runbook 1.0\): OIDC_ISSUER_URI' {
+  Case 'IdP settings missing with LOGIN_MODE=OIDC' $Initial 'prod startup settings missing: OIDC_ISSUER_URI' {
     $td = New-Initial; Remove-Env (App $td) 'OIDC_ISSUER_URI'; $td }
   Case 'two break-glass names after bootstrap' $SteadyOn 'BREAK_GLASS_USERNAMES must hold exactly one name' {
     $td = New-Steady 'true'; Set-Env (App $td) 'BREAK_GLASS_USERNAMES' 'bg-emergency1,bg-emergency2'; $td }
