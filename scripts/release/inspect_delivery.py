@@ -44,7 +44,8 @@ REQUIRED = (
     "sbom/image-clamav.cdx.json",
 )
 REQUIRED_CLOUDFORMATION = (
-    "cloudformation/README.md", "cloudformation/restore.md", "cloudformation/00-network.yaml", "cloudformation/10-data.yaml", "cloudformation/15-hold-journal.yaml",
+    "cloudformation/README.md", "cloudformation/restore.md", "cloudformation/upgrade.md", "cloudformation/00-network.yaml",
+    "cloudformation/10-data.yaml", "cloudformation/15-hold-journal.yaml",
     "cloudformation/20-registry.yaml", "cloudformation/30-app.yaml", "cloudformation/stack-policy-10-data.json",
     "cloudformation/stack-policy-15-hold-journal.json", "cloudformation/stack-policy-20-registry.json",
 )

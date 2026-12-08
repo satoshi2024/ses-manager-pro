@@ -58,6 +58,7 @@ CONTENTS = (
     (CHANGELOG, "CHANGELOG.md", "copy"),
     ("infra/aws/README.md", "cloudformation/README.md", "document"),
     ("infra/aws/restore.md", "cloudformation/restore.md", "document"),
+    ("infra/aws/upgrade.md", "cloudformation/upgrade.md", "document"),
     ("infra/aws/cloudformation/*.yaml", "cloudformation/", "copy"),
     ("infra/aws/cloudformation/stack-policy-*.json", "cloudformation/", "copy"),
     # app の雛形は 2 つ（single sign-on の方式と、password と認証アプリの方式）。企業は自社のログインの方式の方を使う

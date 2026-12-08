@@ -155,7 +155,7 @@ class CloudFormationLintWorkflowTest {
             assertThat(files.filter(Files::isRegularFile).map(path -> path.getFileName().toString()))
                     .containsExactlyInAnyOrder("00-network.yaml", "10-data.yaml", "15-hold-journal.yaml", "20-registry.yaml", "30-app.yaml",
                             "stack-policy-10-data.json", "stack-policy-15-hold-journal.json", "stack-policy-20-registry.json", "README.md",
-                            "restore.md");
+                            "restore.md", "upgrade.md");
         }
     }
 
