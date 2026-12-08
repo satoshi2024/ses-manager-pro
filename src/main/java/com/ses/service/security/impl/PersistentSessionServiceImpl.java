@@ -12,7 +12,9 @@ import com.ses.config.PersistentSessionProperties;
 import com.ses.dto.security.SessionSummary;
 import com.ses.entity.UserSession;
 import com.ses.entity.SysUser;
+import com.ses.entity.UserExternalIdentity;
 import com.ses.mapper.SysUserMapper;
+import com.ses.mapper.UserExternalIdentityMapper;
 import com.ses.mapper.UserSessionMapper;
 import com.ses.service.security.PersistentSessionService;
 import com.ses.service.security.SecondFactorAlreadyCompletedException;
@@ -81,6 +83,14 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         this.backupQuiesceMetrics = backupQuiesceMetrics;
     }
 
+    /** OIDC の login の外部 ID の登録を、session の登録の前に確かめる（ENT-AUTH-F2）。既存の constructor を保つため setter 注入にする。 */
+    private UserExternalIdentityMapper externalIdentityMapper;
+
+    @Autowired(required = false)
+    public void setExternalIdentityMapper(UserExternalIdentityMapper externalIdentityMapper) {
+        this.externalIdentityMapper = externalIdentityMapper;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void register(HttpServletRequest request, Authentication authentication) {
@@ -119,6 +129,12 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
                 && !loginUser.isPasswordCurrent(lockedUser.getPassword())) {
             throw new StaleLoginCredentialException();
         }
+        // OIDC の照合の後、この行のlockを取る前に外部 ID の登録が解除されていたら発行しない（ENT-AUTH-F2）。解除は同じ行のlockの下で
+        // 登録済みのsessionを失効させるので、ここで止めないと解除した外部 ID のsessionが失効の後に登録されて残る。
+        if (authentication.getPrincipal() instanceof com.ses.config.OidcLoginUser oidcUser
+                && !externalIdentityStillApproved(oidcUser.getExternalIdentityId(), userId)) {
+            throw new StaleLoginCredentialException();
+        }
         HttpSession session = request.getSession(true);
         String sessionHash = sessionHash(session.getId());
         LocalDateTime now = LocalDateTime.now(clock);
@@ -150,6 +166,21 @@ public class PersistentSessionServiceImpl implements PersistentSessionService {
         insertSession(request, userId, sessionHash, now, idleExpiry, maxExpiry, 0);
         session.setAttribute(SESSION_HASH_ATTRIBUTE, sessionHash);
         session.setAttribute(TRACKED_ATTRIBUTE, Boolean.TRUE);
+    }
+
+    /**
+     * login の照合に使った外部 ID の登録が、まだ承認済みで同じ利用者のものか（行をlockして読む。解除・登録し直しと直列化する）。
+     * 照合した登録が分からない主体（試験で作る主体）は確かめない。確かめる部品が無ければ発行しない（fail-closed）。
+     */
+    private boolean externalIdentityStillApproved(Long externalIdentityId, Long userId) {
+        if (externalIdentityId == null) {
+            return true;
+        }
+        if (externalIdentityMapper == null) {
+            return false;
+        }
+        UserExternalIdentity link = externalIdentityMapper.selectByIdForUpdate(externalIdentityId);
+        return link != null && userId.equals(link.getUserId()) && "APPROVED".equals(link.getReviewStatus());
     }
 
     @Override

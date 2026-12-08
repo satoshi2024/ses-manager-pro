@@ -2,9 +2,12 @@ package com.ses.service;
 
 import com.ses.config.LoginUser;
 import com.ses.dto.security.ExternalIdentityProvisionRequest;
+import com.ses.entity.AuditLog;
 import com.ses.entity.SysUser;
 import com.ses.entity.UserExternalIdentity;
 import com.ses.mapper.UserExternalIdentityMapper;
+import com.ses.service.security.AccountSecurityEventType;
+import com.ses.service.security.AdministratorOperationService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,6 +17,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
@@ -25,6 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 
@@ -61,6 +67,8 @@ class ExternalIdentityProvisioningTransactionTest {
     private JdbcTemplate jdbcTemplate;
     @Autowired
     private PlatformTransactionManager transactionManager;
+    @Autowired
+    private AdministratorOperationService administratorOperations;
     @MockitoSpyBean
     private AuditLogService auditLogService;
 
@@ -90,8 +98,16 @@ class ExternalIdentityProvisioningTransactionTest {
         SecurityContextHolder.clearContext();
         for (String subject : trackedSubjects) {
             jdbcTemplate.update(
-                    "DELETE FROM t_audit_log WHERE application_code = 'OIDC_BINDING_APPROVED' AND uri LIKE ?",
+                    "DELETE FROM t_audit_log WHERE application_code IN ('OIDC_BINDING_APPROVED', 'OIDC_BINDING_REVOKED') "
+                            + "AND uri LIKE ?",
                     "%subjectSha256=" + sha256Hex(subject) + "%");
+        }
+        for (Long userId : jdbcTemplate.queryForList("SELECT id FROM sys_user WHERE username LIKE ?", Long.class,
+                suffix + "-admin%")) {
+            jdbcTemplate.update("DELETE FROM t_audit_log WHERE application_code = 'ACCOUNT_EXTERNAL_IDENTITY_REVOKED' "
+                    + "AND reference_id = ?", userId);
+            jdbcTemplate.update("DELETE FROM t_account_security_event WHERE user_id = ?", userId);
+            jdbcTemplate.update("DELETE FROM t_user_session WHERE user_id = ?", userId);
         }
         jdbcTemplate.update("DELETE FROM t_user_external_identity WHERE subject LIKE ?", suffix + "%");
         jdbcTemplate.update("DELETE FROM m_identity_provider WHERE client_id = ?", suffix + "-client");
@@ -177,6 +193,84 @@ class ExternalIdentityProvisioningTransactionTest {
         assertTrue(uri.contains("from=QUARANTINED"));
     }
 
+    /** ENT-AUTH-F2: 解除の必須監査に失敗したら、登録も session も元のまま。監査の行も残さない。 */
+    @Test
+    void 解除の監査失敗は登録もsessionも元のまま残し監査行も残さない() {
+        forceAuditFailureAfterInsert("OIDC_BINDING_REVOKED", new IllegalStateException("forced rollback after revoke audit"));
+        String subject = track(suffix + "-revoke");
+        long targetId = insertSales(suffix + "-admin-target");
+        long linkId = insertApproved(targetId, subject);
+        insertSession(targetId, suffix + "-session");
+
+        assertThrows(IllegalStateException.class, () -> provisioningService.revoke(providerId, linkId, targetId));
+
+        assertEquals("APPROVED", readInNewTransaction(subject).getReviewStatus());
+        assertEquals(1, activeSessions(targetId), "解除を戻したら session も失効させない");
+        assertEquals(0, countAudits("OIDC_BINDING_REVOKED", subject));
+    }
+
+    /** ENT-AUTH-F2: 口座の記録の監査（session の失効の後に書く）に失敗しても、解除・失効・登録の監査を全て戻す。 */
+    @Test
+    void 口座の記録の監査失敗は解除もsessionの失効も登録の監査も残さない() {
+        String subject = track(suffix + "-revoke-account");
+        long targetId = insertSales(suffix + "-admin-target2");
+        long linkId = insertApproved(targetId, subject);
+        insertSession(targetId, suffix + "-session2");
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            throw new IllegalStateException("forced rollback after account audit");
+        }).when(auditLogService).recordDomainEventRequired(
+                argThat((AuditLog entry) -> entry != null
+                        && "ACCOUNT_EXTERNAL_IDENTITY_REVOKED".equals(entry.getApplicationCode())));
+        UsernamePasswordAuthenticationToken authentication =
+                (UsernamePasswordAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
+
+        assertThrows(IllegalStateException.class, () -> administratorOperations.run(
+                AccountSecurityEventType.EXTERNAL_IDENTITY_REVOKED, targetId, false, "退職のため", authentication,
+                new MockHttpServletRequest(), () -> provisioningService.revoke(providerId, linkId, targetId),
+                ExternalIdentityProvisioningService.Revoked::changed));
+
+        assertEquals("APPROVED", readInNewTransaction(subject).getReviewStatus());
+        assertEquals(1, activeSessions(targetId));
+        assertEquals(0, countAudits("OIDC_BINDING_REVOKED", subject));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_account_security_event WHERE user_id = ?",
+                Integer.class, targetId));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code = "
+                + "'ACCOUNT_EXTERNAL_IDENTITY_REVOKED' AND reference_id = ?", Integer.class, targetId));
+    }
+
+    private long insertSales(String username) {
+        jdbcTemplate.update("INSERT INTO sys_user (username, password, real_name, role, status, deleted_flag) "
+                + "VALUES (?, 'secret-hash', '解除の対象', '営業', 1, 0)", username);
+        return jdbcTemplate.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class, username);
+    }
+
+    private long insertApproved(long userId, String subject) {
+        jdbcTemplate.update("INSERT INTO t_user_external_identity "
+                        + "(tenant_id, user_id, provider_id, subject, linked_at, review_status, reviewed_at, reviewed_by, "
+                        + "deleted_flag) VALUES ('default', ?, ?, ?, CURRENT_TIMESTAMP, 'APPROVED', CURRENT_TIMESTAMP, ?, 0)",
+                userId, providerId, subject, adminId);
+        return jdbcTemplate.queryForObject("SELECT id FROM t_user_external_identity WHERE subject = ?", Long.class, subject);
+    }
+
+    private void insertSession(long userId, String seed) {
+        LocalDateTime now = LocalDateTime.now();
+        jdbcTemplate.update("INSERT INTO t_user_session (tenant_id, session_id_hash, user_id, issued_at, last_seen_at, "
+                        + "idle_expires_at, expires_at, second_factor_pending, deleted_flag) "
+                        + "VALUES ('default', ?, ?, ?, ?, ?, ?, 0, 0)",
+                sha256Hex(seed), userId, now, now, now.plusMinutes(30), now.plusHours(12));
+    }
+
+    private int activeSessions(long userId) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_user_session WHERE user_id = ? AND revoked_at IS NULL",
+                Integer.class, userId);
+    }
+
+    private int countAudits(String code, String subject) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code = ? AND uri LIKE ?",
+                Integer.class, code, "%subjectSha256=" + sha256Hex(subject) + "%");
+    }
+
     private String track(String subject) {
         trackedSubjects.add(subject);
         return subject;
@@ -200,11 +294,15 @@ class ExternalIdentityProvisioningTransactionTest {
     }
 
     private void forceAuditFailureAfterInsert(RuntimeException failure) {
+        forceAuditFailureAfterInsert("OIDC_BINDING_APPROVED", failure);
+    }
+
+    private void forceAuditFailureAfterInsert(String applicationCode, RuntimeException failure) {
         doAnswer(invocation -> {
             invocation.callRealMethod();
             throw failure;
         }).when(auditLogService).recordRequired(any(), any(), any(), anyInt(),
-                eq("OIDC_BINDING_APPROVED"), anyBoolean());
+                eq(applicationCode), anyBoolean());
     }
 
     private UserExternalIdentity readInNewTransaction(String subject) {

@@ -24,6 +24,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 内側で<b>別の</b>管理者を変更すると、判定がどこでも行われない。今の入れ子は、利用者の作成・更新から同じ利用者の権限 group を再割当する
  * 2か所だけであることを原文で固定する。呼出しを足す時は、guard の Javadoc の「制限」を読み、入れ子で別の利用者を変更しないことを確かめてから
  * この一覧へ足す。</p>
+ *
+ * <p>外部 ID の登録の解除（ENT-AUTH-F2）は、解除する登録の利用者1人を対象に判定を開き、その中で別の guard 付きの操作を呼ばない。</p>
  */
 class AdministratorContinuityNestingGuardTest {
 
@@ -35,16 +37,20 @@ class AdministratorContinuityNestingGuardTest {
     private static final String RESIGNATION = "com/ses/service/lifecycle/ResignationGateChecker.java";
     private static final String GROUP_API = "com/ses/controller/api/PermissionGroupApiController.java";
     private static final String USER_API = "com/ses/controller/api/UserApiController.java";
+    private static final String EXTERNAL_IDENTITIES = "com/ses/service/impl/ExternalIdentityProvisioningServiceImpl.java";
 
     @Test
-    void guardを呼ぶのは四つのclassだけで対象の利用者も変わらない() throws IOException {
+    void guardを呼ぶのは五つのclassだけで対象の利用者も変わらない() throws IOException {
         assertThat(calls("\\.\\s*(?:lockAndCapture|captureLocked)\\s*\\(([^;]*?)\\);")).containsExactlyInAnyOrderEntriesOf(Map.of(
                 USERS, List.of("operation, targetUserId == null ? java.util.List.of() : java.util.List.of(targetUserId)"),
                 GROUPS, List.of("\"PERMISSION_GROUP_REPLACE\", List.of(userId)"),
                 ENGINEERS, List.of("\"ENGINEER_DELETE\", lockedUser"),
-                RESIGNATION, List.of("\"RESIGNATION_COMPLETE\", user")));
+                RESIGNATION, List.of("\"RESIGNATION_COMPLETE\", user"),
+                // 外部 ID の登録の解除（ENT-AUTH-F2）: 解除する登録の利用者1人だけを対象にし、判定の中で別の guard 付きの操作を呼ばない
+                EXTERNAL_IDENTITIES, List.of("\"OIDC_BINDING_REVOKE\", List.of(expectedUserId)")));
         // 引数を改行で書いても、method 参照にしても見落とさない
-        assertThat(files("lockAndCapture|captureLocked")).containsExactlyInAnyOrder(GUARD, USERS, GROUPS, ENGINEERS, RESIGNATION);
+        assertThat(files("lockAndCapture|captureLocked")).containsExactlyInAnyOrder(GUARD, USERS, GROUPS, ENGINEERS, RESIGNATION,
+                EXTERNAL_IDENTITIES);
         assertThat(calls("\\blockAdministratorContinuity\\(([^;{]*?)\\);")).containsExactlyEntriesOf(Map.of(USERS,
                 List.of("\"USER_CREATE\", null", "\"USER_UPDATE\", id", "\"USER_STATUS\", id", "\"USER_DELETE\", id")));
     }
