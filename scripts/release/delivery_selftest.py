@@ -258,7 +258,9 @@ def sbom_cases(world):
            and alpine["clamav"]["version"] == "1.4.7", alpine)
     report("apk の package は license が GPL 等の系統の物だけ aports の commit の入手先を持ち、ClamAV 本体は上流の tag を持つ",
            refs(alpine["busybox"]) == ["https://gitlab.alpinelinux.org/alpine/aports/-/tree/" + "2" * 40] and refs(alpine["musl"]) == []
-           and refs(alpine["clamav"]) == ["https://github.com/Cisco-Talos/clamav/tree/clamav-1.4.7"] and "clamav-signatures" not in alpine,
+           and refs(alpine["clamav"]) == ["https://github.com/Cisco-Talos/clamav/tree/clamav-1.4.7",
+                                          "https://github.com/Cisco-Talos/clamav/releases/download/clamav-1.4.7/clamav-1.4.7.tar.gz"]
+           and "clamav-signatures" not in alpine,
            {name: refs(item) for name, item in alpine.items()})
     with open(os.path.join(world.sbom, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8") as stream:
         text = stream.read()
@@ -333,6 +335,7 @@ def sbom_cases(world):
     source_cases(world)
     image_source_cases(world)
     clamav_cases(world)
+    crate_tool_cases(world)
     offer_cases(world)
     deb_copyright_cases()
     delegation_cases(world)
@@ -1077,15 +1080,18 @@ def clamav_cases(world):
     gaps = json.load(open(os.path.join(world.sbom, "license-gaps.json"), encoding="utf-8"))
     with open(os.path.join(HERE, "image-licenses.json"), encoding="utf-8") as stream:
         table = json.load(stream)
+    crates = table["clamav"]["crates"]
     unrar = "image にある（/usr/lib/libclamunrar.so.12、/usr/lib/libclamunrar_iface.so.12）"
     report("ClamAV の license は確かめた値（GPL-2.0-only と COPYING/ の license の全てを AND の expression。UnRAR の library があれば UnRAR も）",
            clamav["licenses"] == [{"expression": " AND ".join(CLAMAV_LICENSES)}]
            and properties(clamav) == {"ses:license-source": "ClamAV 1.4.7 の公式の source の COPYING.txt と COPYING/", "ses:unrar": unrar,
-                                      "ses:signatures": "含めていない（ClamAV が起動の時に、配布元か社内の mirror・proxy から取る）"}
+                                      "ses:signatures": "含めていない（ClamAV が起動の時に、配布元か社内の mirror・proxy から取る）",
+                                      "ses:rust-crates": "%d 件（この component の components）" % len(crates["rows"])}
            and [item["name"] for item in image["components"] if item["type"] == "data"] == [], clamav)
     report("一覧の 1 節の ClamAV の行に、license・base の image・COPYING の文・UnRAR の有無を書き、署名の行は無い",
            "- clamav 1.4.7 : %s（base の image（%s）。license は ClamAV 1.4.7 の公式の source の COPYING.txt と COPYING/ の文（2 節）。"
-           "UnRAR の部品（libclamunrar）は %s）\n" % ("、".join(CLAMAV_LICENSES), release_fixture.CLAMAV_BASE, unrar) in text
+           "UnRAR の部品（libclamunrar）は %s。組み込まれた Rust の部品（crate）は [%s] の行）\n"
+           % ("、".join(CLAMAV_LICENSES), release_fixture.CLAMAV_BASE, unrar, generate_sbom.CRATE_KIND) in text
            and "clamav-signatures" not in text and "/var/lib/clamav" not in text, text[:6000])
     labels = ["[%s] clamav 1.4.7（%s（%s））" % ("%d", row["file"], row["source"]) for row in table["clamav"]["texts"]]
     report("一覧の 2 節に、COPYING.txt と COPYING/ の全ての文（OpenSSL の例外の文と UnRAR の文を含む）を、取った URL と共に写す",
@@ -1099,9 +1105,58 @@ def clamav_cases(world):
            and "作ることには使えません（2 節の COPYING/COPYING.unrar）。" in text
            and "ClamAV のウイルスの定義（署名）は、この一式に含まれていません（この一覧にも載せていません）。ClamAV が起動のたびに、ClamAV の\n"
            "配布元（または、社内の mirror・proxy）から取ります。" in text
-           and not any(term in text for term in ("image-licenses", "satoshi2024", "freshclam", "generate_sbom")), text[:6000])
+           and not any(term in text for term in ("image-licenses", "satoshi2024", "freshclam", "generate_sbom", "clamav_crates")), text[:6000])
     report("ClamAV は license の分からない物にも入手先の無い物にも出ない",
            not [item for item in gaps["unknownLicense"] + gaps["missingSource"] if item["name"].startswith("clamav")], gaps)
+
+    # libclamav に組み込まれた Rust の部品（crate）: clamav の component の下の component・一覧の 1 節の行・2 節の全文・4 節の入手先（D7）
+    kind = generate_sbom.CRATE_KIND
+    refs = lambda item: [entry["url"] for entry in item.get("externalReferences", []) if entry.get("comment") == "source の入手先"]
+    rows = {(row["name"], row["version"]): row for row in crates["rows"]}
+    nested = {(item["name"], item["version"]): item for item in clamav.get("components", [])}
+    registry = lambda row: row["source"] == generate_sbom.CRATE_REGISTRY_SOURCE % (row["name"], row["name"], row["version"])
+    report("組み込まれた crate は全て clamav の component の下にあり、bom-ref・purl（crates.io の物だけ）・license（1 つは id、式は expression）は表の通り",
+           sorted(nested) == sorted(rows) and len(rows) == len(crates["rows"]) > 100
+           and all(item["bom-ref"] == "clamav-crate:%s@%s" % key and item["type"] == "library"
+                   and (item.get("purl") == "pkg:cargo/%s@%s" % key) == registry(rows[key]) and ("purl" in item) == registry(rows[key])
+                   and item["licenses"] == ([{"license": {"id": rows[key]["license"]}}] if " " not in rows[key]["license"]
+                                            else [{"expression": rows[key]["license"]}])
+                   for key, item in nested.items()),
+           sorted(set(nested) ^ set(rows))[:10])
+    copyleft = [key for key, row in rows.items() if generate_sbom.needs_source([row["license"]])]
+    tarball = generate_sbom.CLAMAV_TARBALL % ("1.4.7", "1.4.7")
+    report("license が D7 の系統の crate（onenote_parser の MPL-2.0）だけ、crate の source（GitHub の commit）と release の tarball を入手先に持ち、"
+           "4 節に出る",
+           [key[0] for key in copyleft] == ["onenote_parser"]
+           and all(refs(nested[key]) == [rows[key]["source"], tarball] and "\n- %s %s（%s）\n  %s\n  %s\n" % (key + (rows[key]["license"], rows[key]["source"], tarball)) in text
+                   for key in copyleft)
+           and all("externalReferences" not in item for key, item in nested.items() if key not in copyleft)
+           and rows[copyleft[0]]["source"].startswith("https://github.com/Cisco-Talos/onenote.rs/tree/"),
+           [(key, refs(nested[key])) for key in copyleft])
+    lines = ["- %s %s : %s（ClamAV 1.4.7 の公式の source の .cargo/vendor/%s/Cargo.toml%s）" % (
+        row["name"], row["version"], row["license"], row["vendor"],
+        "（Cargo.toml の宣言は「%s」。「/」は OR と読んだ）" % row["declared"] if row.get("declared") else "") for row in crates["rows"]]
+    report("一覧の 1 節に、crate ごとに license の式と、元の宣言（「/」で書いた物）を書く",
+           "\n[%s]\n" % kind in text and all(line + "\n" in text for line in lines) and any("「/」は OR と読んだ" in line for line in lines),
+           [line for line in lines if line + "\n" not in text][:5])
+    labels = []
+    for row in crates["rows"]:
+        for item in row["texts"]:
+            if item["file"] is None:
+                label = ("SPDX の標準の文（%s。crate に、この license の文が無いため補った）。著作者（crate の Cargo.toml の authors）: %s"
+                         % (item["licenses"][0], item["holders"] or "書かれていない"))
+            else:
+                label = "ClamAV 1.4.7 の公式の source の .cargo/vendor/%s/%s" % (row["vendor"], item["file"])
+            labels.append("%s %s（%s）" % (row["name"], row["version"], label))
+    report("一覧の 2 節に、crate の全ての license の文（crate に文の無い物は SPDX の標準の文と著作者）を写す",
+           all(label in text for label in labels) and any("SPDX の標準の文" in label for label in labels)
+           and "University of Illinois/NCSA Open Source License" in text and "Mozilla Public License Version 2.0" in text,
+           [label for label in labels if label not in text][:5])
+    report("一覧の 1 節の注に、組み込まれた crate の数と、OR と AND の読み方と、全文の場所を業務の言葉で書く",
+           "ClamAV には、Rust の言語で書かれた部品（crate）%d 件が組み込まれています（1 節の「%s」）。" % (len(rows), kind) in text
+           and "OR で並ぶ物は、どれかを選べる物、AND で並ぶ物は、全てに従う物です" in text, text[:6000])
+    report("crate は license の分からない物にも全文の無い物にも入手先の無い物にも出ない",
+           not [item for item in gaps["unknownLicense"] + gaps["missingText"] + gaps["missingSource"] if item["kind"] == kind], gaps)
 
     saved = release_fixture.CLAMAV_FILES, release_fixture.CLAMAV_BASE
 
@@ -1128,7 +1183,7 @@ def clamav_cases(world):
     report("UnRAR の library が無ければ、UnRAR の license を SBOM と一覧に入れず、無いことを書く",
            without["clamav"]["licenses"] == [{"expression": " AND ".join(item for item in CLAMAV_LICENSES if item != "LicenseRef-clamav-unrar")}]
            and properties(without["clamav"])["ses:unrar"] == "image に無い（UnRAR の license は含めない）"
-           and "UnRAR の部品（libclamunrar）は image に無い（UnRAR の license は含めない））\n" in text
+           and "UnRAR の部品（libclamunrar）は image に無い（UnRAR の license は含めない）。組み込まれた Rust の部品（crate）は [" in text
            and "ClamAV の RAR 形式の展開の部品（UnRAR）は、この版の image に含まれていないため、その license は載せていません。" in text
            and "UnRAR - free utility" not in text and "COPYING.unrar" not in text and "LicenseRef-clamav-unrar" not in text
            and "REGARDING OPENSSL" in text, (without["clamav"], text[:5000]))
@@ -1205,8 +1260,65 @@ def clamav_cases(world):
         return [item for item in changed["clamav"]["texts"] if item["file"] == file_name][0]
 
     texts = lambda changed: changed["clamav"]["texts"]
+    section = lambda changed: changed["clamav"]["crates"]
+    crate = lambda changed, name: [item for item in section(changed)["rows"] if item["name"] == name][0]
+    standard = lambda changed: [item for entry in section(changed)["rows"] for item in entry["texts"] if item["file"] is None][0]
     placeholder = clamav_images(os.path.join(world.base, "clamav-placeholder"), placeholder=True)
+
+    # crate の表（clamav.crates）が無ければ（全文も無い一式）、試しは license の分からない物と入手先の無い物を報告して続け、正式の版は止まる
+    jar = os.path.join(world.base, "release-without-crates.jar")
+    rewritten_zip(world.jar, jar, lambda name, body: None if re.search(r"/licenses/(?:clamav-[^/]*-crate-|spdx-)", name) else body)
+    images = os.path.join(world.base, "images-without-crates")
+    for name, padding in (("app", 0), ("migrator", 64)):
+        world.layout(images, name, padding=padding, jar=jar)
+    shutil.copytree(os.path.join(world.images, "clamav"), os.path.join(images, "clamav"))
+    target = edited(lambda c: c["clamav"].pop("crates"))
+    out = os.path.join(world.base, "sbom-without-crates")
+    expect("crate の表の無い ClamAV（試しは報告だけで続ける）", generate_sbom.main,
+           world.sbom_arguments(out, jar=jar, images=images, image_licenses=target), 0, "source の入手先の無い物 ")
+    gaps = json.load(open(os.path.join(out, "license-gaps.json"), encoding="utf-8"))
+    text = open(os.path.join(out, "THIRD-PARTY-NOTICES.txt"), encoding="utf-8").read()
+    report("crate の表が無ければ、crate を license の分からない物と入手先の無い物にし、一覧に分からないと書く",
+           [item["name"] for item in gaps["unknownLicense"] if item["kind"] == kind] == ["clamav-rust-crates"]
+           and [item["name"] for item in gaps["missingSource"] if item["kind"] == kind] == ["clamav-rust-crates"]
+           and "Rust の言語で書かれた部品（crate）の license は、この版の一覧では分かっていません（NOASSERTION）。" in text, (gaps, text[:4000]))
+    out = os.path.join(world.base, "sbom-without-crates-formal")
+    expect("crate の表の無い ClamAV は、他の不足を全て許しても正式の版で止まる", generate_sbom.main,
+           world.sbom_arguments(out, jar=jar, images=images, formal=True, allowances=world.allowances, image_licenses=target), 1,
+           "正式の納品物に license の不足が残る")
+    blocking = json.load(open(os.path.join(out, "license-gaps.json"), encoding="utf-8"))
+    report("その時の formalBlocking は crate の 2 件だけ（使われない許可の行も無い）",
+           sorted((item["gap"], item["kind"], item["name"]) for item in blocking["formalBlocking"])
+           == [("missingSource", kind, "clamav-rust-crates"), ("unknownLicense", kind, "clamav-rust-crates")] and blocking["staleAllowances"] == [],
+           blocking)
+    expect("crate の表の無い表と、crate の全文の残る JAR は、試しでも止まる（使われない全文）", generate_sbom.main,
+           world.sbom_arguments(image_licenses=target), 1, "どの表も指さない license の file がある: licenses/clamav-1.4.7-crate-")
+
     for title, change, message in (
+            ("全文の SHA-256 が表の値と違う（COPYING）", lambda c: row(c, "COPYING/COPYING.zlib").update(sha256="0" * 64),
+             "license の全文の SHA-256 が表の値と違う"),
+            ("COPYING の行に sha256 が無い", lambda c: row(c, "COPYING/COPYING.zlib").pop("sha256"), "texts の行の項目が違う"),
+            ("sha256 の形", lambda c: row(c, "COPYING.txt").update(sha256="ABC"), "texts の sha256 は"),
+            ("crate の表の形", lambda c: c["clamav"].update(crates=[]), "clamav.crates の項目が違う"),
+            ("crate の全文の SHA-256 が表の値と違う", lambda c: crate(c, "adler2")["texts"][0].update(sha256="0" * 64),
+             "license の全文の SHA-256 が表の値と違う"),
+            ("組み込む crate の行が欠ける", lambda c: section(c)["rows"].remove(crate(c, "onenote_parser")), "Cargo.lock の crate の数（196）と合わない"),
+            ("組み込まない crate の行が欠ける", lambda c: section(c)["excluded"].pop(), "Cargo.lock の crate の数（196）と合わない"),
+            ("crate の行が重なる", lambda c: section(c)["rows"].append(dict(crate(c, "adler2"))), "形が違うか、重なる"),
+            ("crate の license に書けない id", lambda c: crate(c, "adler2").update(license="GPL-3.0-only"), "license は SPDX の式"),
+            ("crate の license の式の形", lambda c: crate(c, "adler2").update(license="(MIT OR Apache-2.0"), "license は SPDX の式"),
+            ("crate の license の式を全文が満たさない", lambda c: crate(c, "adler2").update(license="MIT AND Zlib"), "license の式を満たさない"),
+            ("crate の全文の licenses が中身と違う", lambda c: crate(c, "adler2")["texts"][0].update(licenses=["Zlib"]), "全文の中身から分かる license"),
+            ("SPDX の標準の文の licenses が file の id でない", lambda c: standard(c).update(licenses=["Apache-2.0"]), "SPDX の標準の文は"),
+            ("SPDX の標準の文に著作者の項目が無い", lambda c: standard(c).pop("holders"), "texts の行の項目が違う"),
+            ("crate の source が crates.io でも GitHub の commit でもない", lambda c: crate(c, "adler2").update(source="https://example.com/a.crate"),
+             "source は crates.io の物"),
+            ("crate の余分な項目", lambda c: crate(c, "adler2").update(note="x"), "rows の行の項目が違う"),
+            ("tarball の URL が版の物でない", lambda c: section(c)["tarball"].update(url=section(c)["tarball"]["url"].replace("1.4.7", "1.4.6")),
+             "clamav.crates.tarball"),
+            ("署名を確かめた鍵が無い", lambda c: section(c)["tarball"].pop("signingKey"), "clamav.crates.tarball"),
+            ("組み込まない理由が決まった物でない", lambda c: section(c)["excluded"][0].update(reasons=["optional"]), "excluded の行は"),
+            ("target が Alpine の x86_64 の musl でない", lambda c: section(c).update(target="x86_64-unknown-linux-gnu"), "clamav.crates.target"),
             ("全文がその license の文と読めない", lambda c: row(c, "COPYING/COPYING.YARA").update(license="MIT"), "全文が、その license の文と読めない"),
             ("本体の COPYING.txt の行が無い", lambda c: texts(c).remove(row(c, "COPYING.txt")), "ClamAV 本体の license（COPYING.txt）の行が無い"),
             ("source が版の tag の file でない", lambda c: row(c, "COPYING/COPYING.zlib").update(source=row(c, "COPYING/COPYING.zlib")["source"].replace("1.4.7", "1.4.6")),
@@ -1226,6 +1338,165 @@ def clamav_cases(world):
         expect("ClamAV の license の表（試しでも止まる）: " + title, generate_sbom.main, world.sbom_arguments(image_licenses=target), 1, message)
         expect("ClamAV の license の表（本物でない印の image の試しでも止まる）: " + title, generate_sbom.main,
                world.sbom_arguments(images=placeholder, image_licenses=target), 1, message)
+
+
+CRATE_APACHE = "Apache License\nVersion 2.0, January 2004\n\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n(self-test)\n"
+CRATE_MIT = "Copyright (c) 2026 Alpha Authors\n\nPermission is hereby granted, free of charge, to any person (self-test)\n"
+CRATE_MPL = "Mozilla Public License Version 2.0\n==================================\n\n1. Definitions\n(self-test)\n"
+CRATE_ZLIB = ("Copyright (c) 2026 Fuzzy Authors\n\nThis software is provided 'as-is', without any express or implied warranty.\n"
+              "2. Altered source versions must be plainly marked as such (self-test)\n")
+CRATE_GIT = "1" * 40
+CRATE_REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+
+
+def crate_tarball(path, version="9.9.9", alpha="1.0.0", fuzzy_license="Zlib", copying_extra=(), beta_license='license = "MPL-2.0"'):
+    """ClamAV の release の tarball の形の小さい偽物（clamav_crates.py の試験用。workspace の member と、通常・改名・build・dev・proc-macro・
+    Windows だけ・判断の付かない cfg の依存と、版の付いた vendor の dir と、license の file の無い crate を持つ）。"""
+    lock = [("alpha", alpha, CRATE_REGISTRY, ["gamma 2.0.0"]), ("beta", "1.2.0", "git+https://github.com/example/beta.git?rev=x#" + CRATE_GIT, []),
+            ("builder", "1.0.0", CRATE_REGISTRY, ["gamma 1.0.0"]),
+            ("clamav_rust", "0.0.1", None, ["alpha", "beta", "builder", "fuzzy", "macro", "tester", "winonly"]),
+            ("fuzzy", "0.1.0", CRATE_REGISTRY, []), ("gamma", "1.0.0", CRATE_REGISTRY, []), ("gamma", "2.0.0", CRATE_REGISTRY, []),
+            ("macro", "1.0.0", CRATE_REGISTRY, ["quote"]), ("quote", "1.0.0", CRATE_REGISTRY, []), ("tester", "1.0.0", CRATE_REGISTRY, []),
+            ("winonly", "0.1.0", CRATE_REGISTRY, [])]
+    lock_text = "version = 4\n"
+    for name, item_version, source, dependencies in lock:
+        lock_text += '\n[[package]]\nname = "%s"\nversion = "%s"\n' % (name, item_version)
+        if source:
+            lock_text += 'source = "%s"\n' % source
+        if dependencies:
+            lock_text += "dependencies = [\n%s]\n" % "".join(' "%s",\n' % entry for entry in dependencies)
+    package = lambda name, item_version, extra="": '[package]\nname = "%s"\nversion = "%s"\n%s\n' % (name, item_version, extra)
+    vendor = ".cargo/vendor/"
+    files = [
+        ("Cargo.toml", '[workspace]\nmembers = ["libclamav_rust"]\n'),
+        ("Cargo.lock", lock_text),
+        ("COPYING.txt", "GNU GENERAL PUBLIC LICENSE (self-test)\n"),
+        ("libclamav_rust/Cargo.toml", package("clamav_rust", "0.0.1") + '[lib]\ncrate-type = ["staticlib"]\n\n[dependencies]\nalpha = "1"\n'
+         'renamed_beta = { package = "beta", git = "https://github.com/example/beta" }\nmacro = "1"\n\n'
+         "[target.'cfg(windows)'.dependencies]\nwinonly = \"0.1\"\n\n[target.'cfg(fuzzing)'.dependencies]\nfuzzy = \"0.1\"\n\n"
+         '[build-dependencies]\nbuilder = "1"\n\n[dev-dependencies]\ntester = "1"\n'),
+        (vendor + "alpha/Cargo.toml", package("alpha", alpha, 'license = "MIT/Apache-2.0"') + '[dependencies]\ngamma = "2"\n'),
+        (vendor + "alpha/LICENSE-APACHE", CRATE_APACHE),
+        # BOM と CRLF の文は、BOM を除き LF にして置く
+        (vendor + "alpha/LICENSE-MIT", "﻿" + CRATE_MIT.replace("\n", "\r\n")),
+        # 試験の dir の license の file は library に入らないので読まない
+        (vendor + "alpha/tests/LICENSE-TEST", CRATE_ZLIB),
+        (vendor + "beta/Cargo.toml", package("beta", "1.2.0", beta_license)),
+        (vendor + "beta/LICENSE", CRATE_MPL),
+        (vendor + "builder/Cargo.toml", package("builder", "1.0.0", 'license = "MIT"') + '[dependencies]\ngamma = "1"\n'),
+        (vendor + "fuzzy/Cargo.toml", package("fuzzy", "0.1.0", 'license = "%s"' % fuzzy_license)),
+        (vendor + "fuzzy/LICENSE-ZLIB", CRATE_ZLIB),
+        (vendor + "gamma/Cargo.toml", package("gamma", "1.0.0", 'license = "MIT"')),
+        (vendor + "gamma-2.0.0/Cargo.toml", package("gamma", "2.0.0", 'license = "MIT"\nauthors = ["Gamma Dev <gamma@example.com>"]')),
+        (vendor + "macro/Cargo.toml", package("macro", "1.0.0", 'license = "MIT"') + '[lib]\nproc-macro = true\n\n[dependencies]\nquote = "1"\n'),
+        (vendor + "quote/Cargo.toml", package("quote", "1.0.0", 'license = "MIT"')),
+        (vendor + "tester/Cargo.toml", package("tester", "1.0.0", 'license = "MIT"')),
+        (vendor + "winonly/Cargo.toml", package("winonly", "0.1.0", 'license = "MIT"')),
+    ] + list(copying_extra)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with tarfile.open(path, "w:gz") as tar:
+        for name, body in files:
+            data = body.encode("utf-8")
+            info = tarfile.TarInfo("clamav-%s/%s" % (version, name))
+            info.size, info.mtime = len(data), 0
+            tar.addfile(info, io.BytesIO(data))
+    return path
+
+
+def crate_tool_cases(world):
+    """clamav_crates.py（ClamAV の release の tarball から、libclamav に組み込む crate の license の表と全文を作る・照らす）。辿る依存と辿らない
+    依存、「/」の式、版の付いた vendor の dir、license の file の無い crate の SPDX の標準の文、照合の失敗（版・全文・COPYING の文）。"""
+    import clamav_crates
+    base = os.path.join(world.base, "crate-tool")
+    licenses = os.path.join(base, "licenses")
+    os.makedirs(licenses)
+    shutil.copy(os.path.join(ROOT, "src", "main", "resources", "licenses", "spdx-3.27.0-MIT.txt"), licenses)
+    with open(os.path.join(licenses, "clamav-9.9.9-COPYING.txt"), "w", encoding="utf-8", newline="\n") as stream:
+        stream.write("GNU GENERAL PUBLIC LICENSE (self-test)\n")
+    # 前の版の crate の全文は --write で消す
+    with open(os.path.join(licenses, "clamav-9.9.8-crate-old-0.1.0-LICENSE.txt"), "w", encoding="utf-8") as stream:
+        stream.write("old\n")
+    table = os.path.join(base, "image-licenses.json")
+    with open(table, "w", encoding="utf-8") as stream:
+        json.dump({"_comment": "self-test", "clamav": {"version": "9.9.9", "texts": [
+            {"file": "COPYING.txt", "license": "GPL-2.0-only", "licenseText": "licenses/clamav-9.9.9-COPYING.txt",
+             "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-9.9.9/COPYING.txt"}]}}, stream, ensure_ascii=False)
+    tarball = crate_tarball(os.path.join(base, "clamav-9.9.9.tar.gz"))
+    arguments = lambda *extra, tar=tarball: ["--tarball", tar, "--table", table, "--licenses", licenses] + list(extra)
+    key = "5BADCA2665EF59DCF8A23D8B707F0DB480836771"
+    read = lambda path: open(path, "rb").read()
+    expect("crate の表: 表に crate の表が無ければ、照合は失敗する", clamav_crates.main, arguments(), 1, "clamav.crates が無い")
+    expect("crate の表: --write は署名を確かめた鍵の fingerprint を求める", clamav_crates.main, arguments("--write"), 1, "--signing-key")
+    expect("crate の表: tarball から作る", clamav_crates.main, arguments("--write", "--signing-key", key), 0,
+           "書いた: crate 4 件（組み込まない物 6 件）・全文 4 file")
+    written = json.load(open(table, encoding="utf-8"))
+    crates = written["clamav"]["crates"]
+    rows = {(row["name"], row["version"]): row for row in crates["rows"]}
+    report("crate の表: 通常の依存と、改名した依存と、判断の付かない cfg（fuzzing）の依存を辿り、版の付いた vendor の dir の crate も読む",
+           sorted(rows) == [("alpha", "1.0.0"), ("beta", "1.2.0"), ("fuzzy", "0.1.0"), ("gamma", "2.0.0")]
+           and rows.get(("gamma", "2.0.0"), {}).get("vendor") == "gamma-2.0.0", sorted(rows))
+    report("crate の表: build・dev の依存、proc-macro、Windows だけの依存と、それらからだけ使われる crate は辿らず、理由を書く",
+           crates["excluded"] == [{"name": "builder", "version": "1.0.0", "reasons": ["build-dependencies"]},
+                                  {"name": "gamma", "version": "1.0.0", "reasons": ["only-via-excluded"]},
+                                  {"name": "macro", "version": "1.0.0", "reasons": ["proc-macro"]},
+                                  {"name": "quote", "version": "1.0.0", "reasons": ["only-via-excluded"]},
+                                  {"name": "tester", "version": "1.0.0", "reasons": ["dev-dependencies"]},
+                                  {"name": "winonly", "version": "0.1.0", "reasons": ["other-target"]}]
+           and crates["cargoLock"]["packages"] == 11 and crates["cargoLock"]["workspace"] == ["clamav_rust 0.0.1"], crates["excluded"])
+    alpha = rows.get(("alpha", "1.0.0"), {})
+    report("crate の表: 「/」の式は OR に直して元の形を残し、全文は file ごとに中身の license を書く（試験の dir の file は読まない）",
+           alpha.get("license") == "MIT OR Apache-2.0" and alpha.get("declared") == "MIT/Apache-2.0"
+           and [(item["file"], item["licenses"]) for item in alpha.get("texts", [])] == [("LICENSE-APACHE", ["Apache-2.0"]), ("LICENSE-MIT", ["MIT"])]
+           and alpha.get("source") == "https://static.crates.io/crates/alpha/alpha-1.0.0.crate", alpha)
+    beta = rows.get(("beta", "1.2.0"), {})
+    report("crate の表: git の source の crate は GitHub の commit の頁を source にする",
+           beta.get("source") == "https://github.com/example/beta/tree/" + CRATE_GIT and beta.get("license") == "MPL-2.0", beta)
+    gamma = rows.get(("gamma", "2.0.0"), {}).get("texts")
+    report("crate の表: license の file の無い crate は SPDX の標準の文を指し、著作者（mail address を除く）を書く",
+           gamma == [{"file": None, "licenses": ["MIT"], "licenseText": "licenses/spdx-3.27.0-MIT.txt",
+                      "sha256": generate_sbom.sha256(read(os.path.join(licenses, "spdx-3.27.0-MIT.txt")).replace(b"\r\n", b"\n")),
+                      "holders": "Gamma Dev"}], gamma)
+    stored = sorted(os.listdir(licenses))
+    report("crate の表: 全文を crate の名前・版・path の名前で置き、BOM を除き LF にし、前の版の crate の全文は消す",
+           stored == ["clamav-9.9.9-COPYING.txt", "clamav-9.9.9-crate-alpha-1.0.0-LICENSE-APACHE.txt", "clamav-9.9.9-crate-alpha-1.0.0-LICENSE-MIT.txt",
+                      "clamav-9.9.9-crate-beta-1.2.0-LICENSE.txt", "clamav-9.9.9-crate-fuzzy-0.1.0-LICENSE-ZLIB.txt", "spdx-3.27.0-MIT.txt"]
+           and read(os.path.join(licenses, "clamav-9.9.9-crate-alpha-1.0.0-LICENSE-MIT.txt")) == CRATE_MIT.encode("utf-8"), stored)
+    url = generate_sbom.CLAMAV_TARBALL % ("9.9.9", "9.9.9")
+    report("crate の表: tarball の URL・SHA-256・大きさ・署名・鍵と、ClamAV の license の文の SHA-256 を書く",
+           crates["tarball"] == {"url": url, "sha256": generate_sbom.sha256(read(tarball)), "size": os.path.getsize(tarball), "signature": url + ".sig",
+                                 "signingKey": key}
+           and written["clamav"]["texts"][0]["sha256"] == generate_sbom.sha256(b"GNU GENERAL PUBLIC LICENSE (self-test)\n"),
+           (crates["tarball"], written["clamav"]["texts"]))
+    expect("crate の表: 作った表は tarball と合う", clamav_crates.main, arguments(), 0, "OK   表は tarball と合う: crate 4 件")
+    # 照合の失敗
+    other = os.path.join(base, "other")
+    expect("crate の表: Cargo.lock の crate の版が表と違えば止まる", clamav_crates.main,
+           arguments(tar=crate_tarball(os.path.join(other, "clamav-9.9.9.tar.gz"), alpha="1.0.1")), 1,
+           "Cargo.lock の crate の版と表の版が違う: alpha（Cargo.lock 1.0.1・表 1.0.0）")
+    expect("crate の表: tarball の ClamAV の版が表と違えば止まる", clamav_crates.main,
+           arguments(tar=crate_tarball(os.path.join(other, "clamav-9.9.8.tar.gz"), version="9.9.8")), 1,
+           "tarball の ClamAV の版（9.9.8）が、表（image-licenses.json）の版（9.9.9）と違う")
+    expect("crate の表: tarball に表の無い ClamAV の license の文があれば止まる", clamav_crates.main,
+           arguments(tar=crate_tarball(os.path.join(other, "extra.tar.gz"), copying_extra=[("COPYING/COPYING.new", "new\n")])), 1,
+           "表の texts に無い ClamAV の license の文がある（全文を取って行を足す）: COPYING/COPYING.new")
+    expect("crate の表: license の式を crate の全文と SPDX の標準の文で満たせなければ止まる", clamav_crates.main,
+           arguments(tar=crate_tarball(os.path.join(other, "bsl.tar.gz"), fuzzy_license="BSL-1.0")), 1,
+           "crate の license の式を、crate の全文と SPDX の標準の文で満たせない: fuzzy 0.1.0（BSL-1.0・全文 Zlib）")
+    expect("crate の表: license の式の無い crate は止まる（人が確かめる）", clamav_crates.main,
+           arguments(tar=crate_tarball(os.path.join(other, "undeclared.tar.gz"), beta_license='license-file = "LICENSE"')), 1,
+           "crate の Cargo.toml に license の式が無い")
+    path = os.path.join(licenses, "clamav-9.9.9-crate-beta-1.2.0-LICENSE.txt")
+    original = read(path)
+    with open(path, "ab") as stream:
+        stream.write(b"changed\n")
+    expect("crate の表: repo の crate の全文が tarball の文と違えば止まる", clamav_crates.main, arguments(), 1,
+           "全文の file が tarball の文と違うか、無い: licenses/clamav-9.9.9-crate-beta-1.2.0-LICENSE.txt")
+    with open(path, "wb") as stream:
+        stream.write(original)
+    with open(os.path.join(licenses, "clamav-9.9.9-COPYING.txt"), "a", encoding="utf-8") as stream:
+        stream.write("changed\n")
+    expect("crate の表: repo の ClamAV の license の全文が tarball の文と違えば止まる", clamav_crates.main, arguments(), 1,
+           "repo の ClamAV の license の全文が、tarball の文と違う: licenses/clamav-9.9.9-COPYING.txt")
 
 
 def offer_cases(world):

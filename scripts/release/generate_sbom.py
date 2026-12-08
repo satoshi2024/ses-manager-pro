@@ -52,7 +52,11 @@ source code の完全な写しを機械で読める形で、媒体と送付の�
 ClamAV（公式の image は source から作って置くため、OS の package の一覧に出ない）の license は image-licenses.json の行（base の tag と同じ版の
 上流の tag の COPYING.txt と COPYING/ の下の文。全文は JAR の licenses/ の下）の全てで、選ぶ物ではない（AND の expression）。UnRAR の license
 （onlyWith が libclamunrar の行）は、image のどれかの層に libclamunrar の library がある時だけ入れ、有無を一覧と SBOM に書く。base の版が
-表の版と違えば失敗する（版の分からない base は、NOASSERTION と入手先の無い物にする）。ウイルスの定義（署名）は配布物に含めない: ClamAV の
+表の版と違えば失敗する（版の分からない base は、NOASSERTION と入手先の無い物にする）。全文は、取った文を LF にした byte 列の SHA-256 を
+表に固定し、JAR の file と照らす。libclamav に組み込まれた Rust の部品（crate）は image-licenses.json の clamav.crates（clamav_crates.py が、
+署名を確かめた上流の release の tarball の Cargo.lock と .cargo/vendor から作る。crate ごとの license の式と全文と SHA-256）から、一覧の行と
+clamav の component の下の component にする。表が無ければ license の分からない物と入手先の無い物にし（正式の版を止める）、表の形・数（Cargo.lock
+の crate の数との対応）・全文の SHA-256・式と全文の対応が違えば、試しでも失敗する。ウイルスの定義（署名）は配布物に含めない: ClamAV の
 image のどれかの層に署名の file（CVD・CLD・CUD・cdiff と、clamav の dir の下の定義の file。圧縮・固めた形の拡張子の内側も見る。名前に
 依らず先頭が CVD・CLD・CUD の header の物も）があれば、試しでも正式でも失敗する。後の層で消した（whiteout）file も、下の層の blob として
 一式に入るので、層の libclamunrar と署名は、消した印を反映する前の全ての層の名前と先頭で見る。
@@ -113,8 +117,39 @@ APK_SOURCE = "https://gitlab.alpinelinux.org/alpine/aports/-/tree/%s"
 # JRE の source の入手先（release の file の IMPLEMENTOR ごと。JAVA_RUNTIME_VERSION の「<版>+<build>」で作る。他の配布元は作れない）
 JRE_SOURCE = {"Eclipse Adoptium": ("https://github.com/adoptium/temurin%(feature)s-binaries/releases/tag/jdk-%(tag)s",
                                    "https://github.com/adoptium/jdk%(feature)su/tree/jdk-%(plain)s_adopt")}
-# ClamAV の source の入手先（上流の tag。base の image の版で作る）
+# ClamAV の source の入手先（上流の tag。base の image の版で作る）と、上流の release の source の tarball（libclamav に組み込む Rust の
+# 部品（crate）の source（.cargo/vendor）を含む。tag には無い）
 CLAMAV_SOURCE = "https://github.com/Cisco-Talos/clamav/tree/clamav-%s"
+CLAMAV_TARBALL = "https://github.com/Cisco-Talos/clamav/releases/download/clamav-%s/clamav-%s.tar.gz"
+# libclamav に組み込む Rust の部品（crate）の行（image-licenses.json の clamav.crates。clamav_crates.py が tarball から作る）。license は
+# Cargo.toml の SPDX の式（古い「/」は OR に直した物）で、書ける id と例外はこの表の物だけ。全文は crate の vendor の license の file か、
+# file の無い物と file が式を満たさない物は SPDX の標準の文（licenses/spdx-<SPDX の一覧の版>-<id>.txt）
+CRATE_LICENSE_IDS = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "ISC", "Zlib", "Unlicense", "CC0-1.0", "MPL-2.0", "NCSA",
+                     "Unicode-DFS-2016", "Unicode-3.0", "BSL-1.0"}
+CRATE_EXCEPTIONS = {"LLVM-exception"}
+# 組み込まない crate の理由（作る時だけに使う物・試験だけに使う物・他の OS や CPU だけの物・それらからだけ使われる物）
+CRATE_EXCLUSIONS = ("proc-macro", "build-dependencies", "dev-dependencies", "other-target", "only-via-excluded")
+CRATE_NAME = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+CRATE_VERSION = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?\Z")
+CRATE_REGISTRY_SOURCE = "https://static.crates.io/crates/%s/%s-%s.crate"
+CRATE_GIT_SOURCE = re.compile(r"\Ahttps://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/tree/[0-9a-f]{40}\Z")
+SPDX_TEXT = re.compile(r"\Alicenses/spdx-[0-9]+\.[0-9]+\.[0-9]+-([A-Za-z0-9.-]+)\.txt\Z")
+CRATE_TARGET = "x86_64-unknown-linux-musl"
+# crate の license の全文の中身から、その文の license を決める物（crate_text_licenses）。CRATE_READ_AS は reads_as（全文の決まった物と TEXTS
+# の形）で見る物、CRATE_TEXT_MARKERS は、その文だけにある語句（小文字・空白を 1 つにした文で探す）で見る物
+CRATE_READ_AS = ("Apache-2.0", "MIT", "BSD-3-Clause", "BSD-2-Clause", "CC0-1.0", "MPL-2.0")
+CRATE_TEXT_MARKERS = (
+    ("Apache-2.0 WITH LLVM-exception", ("llvm exceptions to the apache 2.0 license",)),
+    ("0BSD", ("permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted.",)),
+    ("ISC", ("permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided "
+             "that the above copyright notice and this permission notice appear in all copies",)),
+    ("Zlib", ("this software is provided 'as-is'", "altered source versions must be plainly marked")),
+    ("Unlicense", ("this is free and unencumbered software released into the public domain",)),
+    ("Unicode-DFS-2016", ("unicode, inc. license agreement - data files and software",)),
+    ("Unicode-3.0", ("unicode license v3",)),
+    ("NCSA", ("university of illinois/ncsa open source license",)),
+    ("BSL-1.0", ("boost software license - version 1.0",)),
+)
 # ClamAV の license の全文を取った所（上流の tag の COPYING.txt と COPYING/ の下の file。image-licenses.json の source はこの形で、版と tag の
 # 中の path で作る）
 CLAMAV_TEXT_SOURCE = "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-%s/%s"
@@ -318,6 +353,72 @@ def text_family(name):
     return re.sub(r"-(?:only|or-later)\Z", "", name.split(" WITH ")[0])
 
 
+def parse_license_expression(text, ids=None, exceptions=None):
+    """crate の license の SPDX の式を木にする（("id", 名前)・("with", 名前, 例外)・("and", [子])・("or", [子])）。WITH・AND・OR の順に強く結ぶ。
+    書ける id と例外（既定は CRATE_LICENSE_IDS・CRATE_EXCEPTIONS）の他と、形の誤りは ValueError。"""
+    ids = CRATE_LICENSE_IDS if ids is None else ids
+    exceptions = CRATE_EXCEPTIONS if exceptions is None else exceptions
+    tokens = re.findall(r"\(|\)|[^\s()]+", text or "")
+    position = [0]
+
+    def peek():
+        return tokens[position[0]] if position[0] < len(tokens) else None
+
+    def take():
+        position[0] += 1
+        return tokens[position[0] - 1]
+
+    def chain(operator, lower):
+        children = [lower()]
+        while peek() == operator:
+            take()
+            children.append(lower())
+        return children[0] if len(children) == 1 else (operator.lower(), children)
+
+    def atom():
+        token = take() if peek() is not None else None
+        if token == "(":
+            tree = chain("OR", lambda: chain("AND", atom))
+            closing = take() if peek() is not None else None
+            if closing != ")":
+                raise ValueError("括弧が閉じていない")
+            return tree
+        if token not in ids:
+            raise ValueError("書けない license の id: %r" % (token,))
+        if peek() == "WITH":
+            take()
+            exception = take() if peek() is not None else None
+            if exception not in exceptions:
+                raise ValueError("書けない例外: %r" % (exception,))
+            return ("with", token, exception)
+        return ("id", token)
+
+    tree = chain("OR", lambda: chain("AND", atom))
+    if peek() is not None:
+        raise ValueError("式の後に余分な語がある: %r" % (peek(),))
+    return tree
+
+
+def expression_leaf(tree):
+    """式の葉（id か「id WITH 例外」）の名前。"""
+    return tree[1] if tree[0] == "id" else "%s WITH %s" % (tree[1], tree[2])
+
+
+def expression_covered(tree, covered):
+    """式が、全文のある license の集合で満たされるか（AND は全て、OR はどれか）。"""
+    if tree[0] in ("id", "with"):
+        return expression_leaf(tree) in covered
+    results = [expression_covered(child, covered) for child in tree[1]]
+    return all(results) if tree[0] == "and" else any(results)
+
+
+def expression_ids(tree):
+    """式に現れる license の id（例外を除く）。"""
+    if tree[0] in ("id", "with"):
+        return [tree[1]]
+    return [name for child in tree[1] for name in expression_ids(child)]
+
+
 def normalized(name, url=""):
     """pom や MANIFEST に書かれた license の名前と URL を、SPDX の id（か WITH の形）、NOASSERTION、または書かれたままの名前にする。"""
     known = NAMES.get(re.sub(r"\s+", " ", (name or "")).strip().lower())
@@ -408,6 +509,22 @@ def reads_as(text, name):
     if family in FIXED_TEXT:
         return all(marker in lowered for marker in FIXED_TEXT[family])
     return any(spdx == family and re.search(pattern, lowered, re.DOTALL) for pattern, spdx in TEXTS)
+
+
+def crate_text_licenses(body):
+    """crate の license の全文の file の文から分かる license（複数の文を並べた file は全て）。分からない物（著作権の表示だけ等）は空。
+    LLVM の例外は、同じ file に Apache-2.0 の全文もある時だけ数え、他の license の文に含まれる語句で拾った物（ISC の中の 0BSD・NCSA の中の
+    MIT）は除く。"""
+    lowered = re.sub(r"\s+", " ", body.lower())
+    found = {name for name in CRATE_READ_AS if reads_as(body, name)}
+    found.update(name for name, markers in CRATE_TEXT_MARKERS if all(marker in lowered for marker in markers))
+    if "Apache-2.0" not in found:
+        found.discard("Apache-2.0 WITH LLVM-exception")
+    if "ISC" in found:
+        found.discard("0BSD")
+    if "NCSA" in found:
+        found.discard("MIT")
+    return sorted(found)
 
 
 def needs_source(licenses, declared=()):
@@ -1076,22 +1193,74 @@ def clamav_component(layout, paths, collected, table):
             if row["license"] not in licenses:
                 licenses.append(row["license"])
         source = ("base の image（%s）。license は ClamAV %s の公式の source の COPYING.txt と COPYING/ の文（2 節）。UnRAR の部品"
-                  "（libclamunrar）は %s" % (base, clamav_version, unrar_note))
-    collected.clamav = {"licensed": clamav_version != NOASSERTION, "unrar": unrar}
+                  "（libclamunrar）は %s。組み込まれた Rust の部品（crate）は [%s] の行" % (base, clamav_version, unrar_note, CRATE_KIND))
+    crates = table.get("crates") if clamav_version != NOASSERTION else None
+    collected.clamav = {"licensed": clamav_version != NOASSERTION, "unrar": unrar,
+                        "crates": len(crates) if crates is not None else None}
     collected.row(kind, "clamav", clamav_version, licenses, source)
     # 全文は一覧の 2 節に写す。library・同梱の物の固定の文（FIXED_TEXT）の有無には数えない（image の有無で library の不足が変わらない）
     for row in texts:
         collected.text(owner, "%s（%s）" % (row["file"], row["source"]), row["body"], fixed=False)
-    # ClamAV 本体は license の判断に依らず source の入手先を書く（D7）
-    urls = collected.source(kind, owner, licenses, [CLAMAV_SOURCE % clamav_version] if clamav_version != NOASSERTION else None)
+    # ClamAV 本体は license の判断に依らず source の入手先を書く（D7）。release の tarball は、組み込まれた crate の source も含む
+    urls = collected.source(kind, owner, licenses, [CLAMAV_SOURCE % clamav_version, CLAMAV_TARBALL % (clamav_version, clamav_version)]
+                            if clamav_version != NOASSERTION else None)
     component = {"type": "application", "bom-ref": "clamav", "name": "clamav", "version": clamav_version,
                  "licenses": [{"expression": " AND ".join(licenses)}] if len(licenses) > 1 else license_entries(licenses)}
     if urls:
         component["externalReferences"] = source_references(urls)
     component["properties"] = property_list(
         license_source="ClamAV %s の公式の source の COPYING.txt と COPYING/" % clamav_version if texts else None,
-        unrar=unrar_note, signatures="含めていない（ClamAV が起動の時に、配布元か社内の mirror・proxy から取る）")
+        unrar=unrar_note, signatures="含めていない（ClamAV が起動の時に、配布元か社内の mirror・proxy から取る）",
+        rust_crates=("%d 件（この component の components）" % len(crates)) if crates is not None else (
+            "表が無い（license の分からない物）" if clamav_version != NOASSERTION else None))
+    if clamav_version != NOASSERTION:
+        component["components"] = clamav_crates(clamav_version, crates, collected)
     return component
+
+
+CRATE_KIND = "image の application（clamav）に組み込まれた Rust の部品（crate）"
+
+
+def clamav_crates(version, crates, collected):
+    """ClamAV の libclamav に組み込まれた Rust の部品（crate）の一覧の行と、SBOM の component（clamav の component の下に入れる）。license は
+    crate の Cargo.toml の SPDX の式（OR は選べる、AND は全てに従う）、全文は crate の vendor の文か SPDX の標準の文。license が D7 の系統の
+    物（MPL-2.0 等）は、crate の source（crates.io か GitHub の commit）と ClamAV の release の tarball を入手先に書く。表（image-licenses.json
+    の clamav.crates）が無ければ、license の分からない物と入手先の無い物を 1 行ずつ足す（正式の版を止める。試しは報告だけ）。"""
+    tarball = CLAMAV_TARBALL % (version, version)
+    if crates is None:
+        owner = ("clamav-rust-crates", version)
+        source = "ClamAV %s の Rust の部品（crate）の license の表が無い" % version
+        collected.row(CRATE_KIND, owner[0], version, [NOASSERTION], source)
+        collected.source(CRATE_KIND, owner, [NOASSERTION], None)
+        return [{"type": "library", "bom-ref": "clamav-crate:unknown", "name": owner[0], "version": version, "licenses": license_entries([NOASSERTION]),
+                 "properties": property_list(license_source=source)}]
+    components = []
+    for row in crates:
+        owner = (row["name"], row["version"])
+        declared = "（Cargo.toml の宣言は「%s」。「/」は OR と読んだ）" % row["declared"] if row.get("declared") else ""
+        place = "ClamAV %s の公式の source の .cargo/vendor/%s" % (version, row["vendor"])
+        collected.row(CRATE_KIND, row["name"], row["version"], [row["license"]], "%s/Cargo.toml%s" % (place, declared))
+        for text in row["texts"]:
+            if text["file"] is None:
+                label = ("SPDX の標準の文（%s。crate に、この license の文が無いため補った）。著作者（crate の Cargo.toml の authors）: %s"
+                         % (text["licenses"][0], text["holders"] or "書かれていない"))
+            else:
+                label = "%s/%s" % (place, text["file"])
+            collected.text(owner, label, text["body"], fixed=False)
+        urls = None
+        if needs_source([row["license"]]):
+            urls = collected.source(CRATE_KIND, owner, [row["license"]], [row["source"], tarball])
+        tree = parse_license_expression(row["license"])
+        component = {"type": "library", "bom-ref": "clamav-crate:%s@%s" % owner, "name": row["name"], "version": row["version"],
+                     "licenses": [{"license": {"id": tree[1]}}] if tree[0] == "id" else [{"expression": row["license"]}]}
+        if row["source"] == CRATE_REGISTRY_SOURCE % (row["name"], row["name"], row["version"]):
+            component["purl"] = "pkg:cargo/%s@%s" % owner
+        if urls:
+            component["externalReferences"] = source_references(urls)
+        component["properties"] = property_list(license_source="%s（Cargo.toml と license の文）" % place, license_declared=row.get("declared"),
+                                                crate_source=row["source"])
+        components.append(component)
+    return components
 
 
 def image_sbom(name, layout, version, commit, timestamp, jar_digest, collected, bundle, delegations=None, image_licenses=None):
@@ -1373,6 +1542,13 @@ def clamav_notes(clamav):
                       "作ることには使えません（2 節の COPYING/COPYING.unrar）。"]
         else:
             notes.append("ClamAV の RAR 形式の展開の部品（UnRAR）は、この版の image に含まれていないため、その license は載せていません。")
+        if clamav.get("crates") is not None:
+            notes += ["ClamAV には、Rust の言語で書かれた部品（crate）%d 件が組み込まれています（1 節の「%s」）。" % (clamav["crates"], CRATE_KIND),
+                      "それぞれの license は、その部品が宣言した物です（OR で並ぶ物は、どれかを選べる物、AND で並ぶ物は、全てに従う物です）。",
+                      "全文は 2 節にあります（部品に入っている文。部品に license の文が無い物は、SPDX の一覧の標準の文を補い、部品に書かれた",
+                      "著作者を添えました）。"]
+        else:
+            notes += ["ClamAV に組み込まれた Rust の言語で書かれた部品（crate）の license は、この版の一覧では分かっていません（NOASSERTION）。"]
     notes += ["ClamAV のウイルスの定義（署名）は、この一式に含まれていません（この一覧にも載せていません）。ClamAV が起動のたびに、ClamAV の",
               "配布元（または、社内の mirror・proxy）から取ります。"]
     return notes
@@ -1600,20 +1776,111 @@ def read_license_sources(table):
     return sources
 
 
-IMAGE_TEXT_FIELDS = ("file", "license", "licenseText", "source")
+IMAGE_TEXT_FIELDS = ("file", "license", "licenseText", "sha256", "source")
+CRATES_FIELDS = ("cargoLock", "excluded", "rows", "tarball", "target")
+CRATE_ROW_FIELDS = ("license", "name", "source", "texts", "vendor", "version")
+CRATE_TEXT_FIELDS = ("file", "licenseText", "licenses", "sha256")
+SHA256 = re.compile(r"\A[0-9a-f]{64}\Z")
+
+
+def pinned_text(tables, path, digest, owner):
+    """JAR の licenses/ の下の全文。LF にした byte 列の SHA-256 が表の値（取った文を LF にした物）と違えば失敗する。"""
+    body = tables.read(path, owner)
+    actual = sha256(tables.files[path].replace(b"\r\n", b"\n"))
+    if actual != digest:
+        raise SbomError("license の全文の SHA-256 が表の値と違う（版を上げた時は、その版の文を取り直して表を直す）: %s（%s・表 %s・file %s）"
+                        % (owner, path, digest, actual))
+    return body
+
+
+def read_crates(crates, version, tables):
+    """image-licenses.json の clamav.crates（libclamav に組み込む Rust の部品。clamav_crates.py が上流の release の tarball から作る）。形・数・
+    全文の SHA-256・license の式と全文の対応が違えば、試しでも失敗する。行を返す（texts の各行の body に全文）。"""
+    if not isinstance(crates, dict) or sorted(crates) != sorted(CRATES_FIELDS):
+        raise SbomError("image-licenses.json の clamav.crates の項目が違う（%s）: %r" % ("・".join(CRATES_FIELDS), sorted(crates) if isinstance(crates, dict) else crates))
+    tarball, lock = crates["tarball"], crates["cargoLock"]
+    url = CLAMAV_TARBALL % (version, version)
+    if (not isinstance(tarball, dict) or sorted(tarball) != ["sha256", "signature", "signingKey", "size", "url"] or tarball["url"] != url
+            or tarball["signature"] != url + ".sig" or not SHA256.match(str(tarball["sha256"])) or not isinstance(tarball["size"], int)
+            or not re.match(r"\A[0-9A-F]{40}\Z", str(tarball["signingKey"]))):
+        raise SbomError("image-licenses.json の clamav.crates.tarball は、その版の上流の release の tarball（%s）の url・signature・sha256・size と、"
+                        "署名を確かめた鍵の signingKey: %r" % (url, tarball))
+    if (not isinstance(lock, dict) or sorted(lock) != ["packages", "sha256", "workspace"] or not SHA256.match(str(lock["sha256"]))
+            or not isinstance(lock["packages"], int) or not isinstance(lock["workspace"], list) or not lock["workspace"]):
+        raise SbomError("image-licenses.json の clamav.crates.cargoLock は sha256・packages・workspace: %r" % (lock,))
+    if crates["target"] != CRATE_TARGET:
+        raise SbomError("image-licenses.json の clamav.crates.target は %s: %r" % (CRATE_TARGET, crates["target"]))
+    seen = set()
+    for item in crates["excluded"] if isinstance(crates["excluded"], list) else [None]:
+        if (not isinstance(item, dict) or sorted(item) != ["name", "reasons", "version"] or not isinstance(item["reasons"], list) or not item["reasons"]
+                or any(reason not in CRATE_EXCLUSIONS for reason in item["reasons"])):
+            raise SbomError("image-licenses.json の clamav.crates.excluded の行は name・version・reasons（%s）: %r" % ("・".join(CRATE_EXCLUSIONS), item))
+        seen.add((item["name"], item["version"]))
+    rows = []
+    for row in crates["rows"] if isinstance(crates["rows"], list) and crates["rows"] else [None]:
+        if not isinstance(row, dict) or sorted(set(row) - {"declared"}) != sorted(CRATE_ROW_FIELDS):
+            raise SbomError("image-licenses.json の clamav.crates.rows の行の項目が違う（%s と、任意の declared）: %r" % ("・".join(CRATE_ROW_FIELDS), row))
+        owner = "%s %s（clamav %s の crate）" % (row["name"], row["version"], version)
+        if not CRATE_NAME.match(str(row["name"])) or not CRATE_VERSION.match(str(row["version"])) or (row["name"], row["version"]) in seen:
+            raise SbomError("image-licenses.json の clamav.crates の name と version の形が違うか、重なる: %r" % (row,))
+        seen.add((row["name"], row["version"]))
+        try:
+            tree = parse_license_expression(row["license"])
+        except (ValueError, TypeError) as error:
+            raise SbomError("image-licenses.json の clamav.crates の license は SPDX の式（%s・例外 %s）: %s（%s）"
+                            % ("・".join(sorted(CRATE_LICENSE_IDS)), "・".join(sorted(CRATE_EXCEPTIONS)), owner, error)) from None
+        registry = CRATE_REGISTRY_SOURCE % (row["name"], row["name"], row["version"])
+        if row["source"] != registry and not CRATE_GIT_SOURCE.match(str(row["source"])):
+            raise SbomError("image-licenses.json の clamav.crates の source は crates.io の物（%s）か GitHub の commit: %r" % (registry, row))
+        if not isinstance(row["texts"], list) or not row["texts"]:
+            raise SbomError("image-licenses.json の clamav.crates の texts は配列（1 つ以上）: %s" % owner)
+        covered, texts = set(), []
+        for text in row["texts"]:
+            standard = isinstance(text, dict) and text.get("file") is None
+            fields = sorted(CRATE_TEXT_FIELDS + (("holders",) if standard else ()))
+            if not isinstance(text, dict) or sorted(text) != fields or not isinstance(text["licenses"], list):
+                raise SbomError("image-licenses.json の clamav.crates の texts の行の項目が違う（%s。SPDX の標準の文は file を null にし holders を足す）: %s %r"
+                                % ("・".join(CRATE_TEXT_FIELDS), owner, text))
+            if standard:
+                match = SPDX_TEXT.match(str(text["licenseText"]))
+                if not match or text["licenses"] != [match.group(1)] or not (text["holders"] is None or isinstance(text["holders"], str)):
+                    raise SbomError("image-licenses.json の clamav.crates の SPDX の標準の文は licenses/spdx-<版>-<id>.txt で、licenses はその id だけ: %s %r" % (owner, text))
+            elif (not isinstance(text["file"], str) or text["file"].startswith("/") or ".." in text["file"].split("/")
+                  or not str(text["licenseText"]).startswith("licenses/clamav-%s-crate-" % version)):
+                raise SbomError("image-licenses.json の clamav.crates の texts の file は crate の中の path、licenseText は licenses/clamav-%s-crate-…: %s %r"
+                                % (version, owner, text))
+            body = pinned_text(tables, text["licenseText"], text["sha256"], owner)
+            # licenses は、全文の中身から分かる物（crate_text_licenses）だけ。file の文は分かる物と同じ、SPDX の標準の文はその id を含む
+            readable = crate_text_licenses(body)
+            if (text["licenses"] != readable) if not standard else (text["licenses"][0] not in readable):
+                raise SbomError("image-licenses.json の clamav.crates の texts の licenses が、全文の中身から分かる license（%s）と違う: %s %r"
+                                % ("・".join(readable) or "無し", owner, text["licenseText"]))
+            covered.update(text["licenses"])
+            texts.append(dict(text, body=body))
+        if not expression_covered(tree, covered):
+            raise SbomError("image-licenses.json の clamav.crates の全文が、license の式を満たさない（AND は全て、OR はどれかの全文が要る）: %s（%s・全文 %s）"
+                            % (owner, row["license"], "・".join(sorted(covered)) or "無し"))
+        rows.append(dict(row, texts=texts))
+    # Cargo.lock の crate は、組み込む物・組み込まない物・workspace の member のどれかに必ず数える（行が欠けていれば止める）
+    if len(seen) + len(lock["workspace"]) != lock["packages"]:
+        raise SbomError("image-licenses.json の clamav.crates の行（組み込む %d・組み込まない %d・workspace %d）が、Cargo.lock の crate の数（%d）と合わない"
+                        % (len(rows), len(seen) - len(rows), len(lock["workspace"]), lock["packages"]))
+    return rows
 
 
 def read_image_licenses(path, tables):
     """image-licenses.json（image の OS の package の一覧に出ない application の license。今は ClamAV だけ）。全文は JAR の licenses/ の
-    下の物を読み（使った物に数える）、全文の決まった license と TEXTS の形のある license は、その license の文と読めることを確かめる。形が
-    違えば、試しでも失敗する。{"clamav": {"version": 版, "texts": [行（body に全文）]}} を返す。"""
+    下の物を読み（使った物に数える）、LF にした byte 列の SHA-256 が表の値と同じこと、全文の決まった license と TEXTS の形のある license は、
+    その license の文と読めることを確かめる。crates（libclamav に組み込む Rust の部品）は read_crates が確かめる（無ければ None。一覧と SBOM で
+    license の分からない物になり、正式の版を止める）。形が違えば、試しでも失敗する。
+    {"clamav": {"version": 版, "texts": [行（body に全文）], "crates": [行] か None}} を返す。"""
     with open(path, encoding="utf-8") as stream:
         table = json.load(stream)
     if not isinstance(table, dict) or sorted(key for key in table if key != "_comment") != ["clamav"]:
         raise SbomError("image-licenses.json は clamav の行だけを持つ")
     item = table["clamav"]
-    if not isinstance(item, dict) or sorted(item) != ["texts", "version"]:
-        raise SbomError("image-licenses.json の clamav の項目が違う（version・texts）: %r" % (sorted(item) if isinstance(item, dict) else item,))
+    if not isinstance(item, dict) or sorted(set(item) - {"crates"}) != ["texts", "version"]:
+        raise SbomError("image-licenses.json の clamav の項目が違う（version・texts と、crates）: %r" % (sorted(item) if isinstance(item, dict) else item,))
     version, texts = item["version"], item["texts"]
     if not isinstance(version, str) or not re.match(r"\A[0-9]+(?:\.[0-9]+)+\Z", version):
         raise SbomError("image-licenses.json の clamav の version は版（1.4.7 の形）: %r" % (version,))
@@ -1636,7 +1903,9 @@ def read_image_licenses(path, tables):
         if row["source"] != CLAMAV_TEXT_SOURCE % (version, row["file"]):
             raise SbomError("image-licenses.json の texts の source は、その版の上流の tag の file（%s）: %r"
                             % (CLAMAV_TEXT_SOURCE % (version, row["file"]), row))
-        body = tables.read(row["licenseText"], "clamav " + version)
+        if not SHA256.match(row["sha256"]):
+            raise SbomError("image-licenses.json の texts の sha256 は、取った文を LF にした byte 列の SHA-256（64 桁の小文字の 16 進）: %r" % (row,))
+        body = pinned_text(tables, row["licenseText"], row["sha256"], "clamav " + version)
         family = text_family(name)
         if (family in FIXED_TEXT or any(spdx == family for _, spdx in TEXTS)) and not reads_as(body, name):
             raise SbomError("image-licenses.json の texts の全文が、その license の文と読めない: %s（%s・%s）" % (row["file"], name, row["licenseText"]))
@@ -1647,7 +1916,8 @@ def read_image_licenses(path, tables):
     if conditional != ["COPYING/COPYING.unrar"]:
         raise SbomError("image-licenses.json の texts の onlyWith（libclamunrar）は、UnRAR の license（COPYING/COPYING.unrar）の行だけに付ける: %r"
                         % (conditional,))
-    return {"clamav": {"version": version, "texts": rows}}
+    crates = read_crates(item["crates"], version, tables) if "crates" in item else None
+    return {"clamav": {"version": version, "texts": rows, "crates": crates}}
 
 
 def write_json(path, value):

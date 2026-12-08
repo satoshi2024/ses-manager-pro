@@ -48,7 +48,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   license の無い pom.xml の license）は、含める JAR の中の pom.xml の親の pom か、含める JAR の MANIFEST の Bundle-License に照らす
  *   （Bundle-License は、groupId と版が含める JAR と同じ部品だけ）。</li>
  *   <li>{@code scripts/release/image-licenses.json}: image の OS の package の一覧に出ない application（ClamAV）の license。版は ClamAV の
- *   派生 image の base（署名を含まない _base の tag）の版と同じで、行はその版の上流の tag の COPYING.txt と COPYING/ の下の file を指す。</li>
+ *   派生 image の base（署名を含まない _base の tag）の版と同じで、行はその版の上流の tag の COPYING.txt と COPYING/ の下の file を指し、
+ *   全文の SHA-256 を持つ。crates（libclamav に組み込まれる Rust の部品）は、その版の上流の release の tarball を指し、crate ごとの全文の
+ *   SHA-256 を持つ。</li>
  *   <li>{@code src/main/resources/licenses}: repo に置いた第三者の license の全文（同じ版の公式の文を LF にした物。JAR の licenses/ の下に
  *   入る）。bundled-components.json の licenseText と maven-licenses.json・image-licenses.json の texts が指す物と、過不足なく一致する。texts の library は
  *   試験の classpath にある（JAR そのものか、classpath の JAR に含まれる物）。maven-licenses.json の sources（license が GPL・LGPL・AGPL・
@@ -149,9 +151,11 @@ class ReleaseBundledComponentsTest {
             libraryOnClasspath(classpath, coordinate);
             referenced.add(row.path("licenseText").asText());
         }
-        // image の application（ClamAV）の license の全文（image-licenses.json の texts。形は imageのapplicationの… の試験が見る）
-        mapper.readTree(Files.readString(IMAGE_LICENSES, StandardCharsets.UTF_8)).path("clamav").path("texts")
-                .forEach(row -> referenced.add(row.path("licenseText").asText()));
+        // image の application（ClamAV）の license の全文（image-licenses.json の texts と、組み込まれた Rust の部品（crates）の texts。形は
+        // imageのapplicationの… と ClamAVに組み込まれる… の試験が見る）
+        JsonNode clamav = mapper.readTree(Files.readString(IMAGE_LICENSES, StandardCharsets.UTF_8)).path("clamav");
+        clamav.path("texts").forEach(row -> referenced.add(row.path("licenseText").asText()));
+        clamav.path("crates").path("rows").forEach(row -> row.path("texts").forEach(text -> referenced.add(text.path("licenseText").asText())));
         assertThat(referenced).as("全文の path は licenses/ の直下の file").allMatch(path -> path.startsWith(LICENSE_DIRECTORY)
                 && path.indexOf('/', LICENSE_DIRECTORY.length()) < 0 && !path.contains(".."));
 
@@ -203,13 +207,16 @@ class ReleaseBundledComponentsTest {
             List<String> fields = new ArrayList<>();
             row.fieldNames().forEachRemaining(fields::add);
             fields.remove("onlyWith");
-            assertThat(fields).as("%s の項目", file).containsExactlyInAnyOrder("file", "license", "licenseText", "source");
+            assertThat(fields).as("%s の項目", file).containsExactlyInAnyOrder("file", "license", "licenseText", "sha256", "source");
             assertThat(file).as("COPYING.txt か COPYING/ の下の file").matches("COPYING\\.txt|COPYING/COPYING\\.[A-Za-z0-9]+");
             assertThat(files.add(file)).as("同じ file を 2 回書かない: %s", file).isTrue();
             assertThat(row.path("source").asText()).as("%s を取った URL（その版の上流の tag）", file)
                     .isEqualTo("https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-" + version + "/" + file);
             assertThat(row.path("licenseText").asText()).as("%s の全文の置き場所", file).startsWith(LICENSE_DIRECTORY + "clamav-" + version + "-");
             assertThat(RESOURCES.resolve(row.path("licenseText").asText())).as("%s の全文の file", file).isRegularFile();
+            assertThat(sha256(RESOURCES.resolve(row.path("licenseText").asText())))
+                    .as("%s の全文の SHA-256 は表の値（取った文を LF にした物。入れ替えた時は、署名を確かめた tarball で clamav_crates.py が書き直す）", file)
+                    .isEqualTo(row.path("sha256").asText());
             assertThat(row.path("license").asText()).as("%s の license（SPDX の id か LicenseRef-）", file).matches(license);
             if (row.has("onlyWith")) {
                 assertThat(row.path("onlyWith").asText()).as("%s の onlyWith", file).isEqualTo("libclamunrar");
@@ -223,6 +230,56 @@ class ReleaseBundledComponentsTest {
                 assertThat(row.path("license").asText()).as("ClamAV 本体の license").isEqualTo("GPL-2.0-only");
             }
         }
+    }
+
+    /**
+     * image-licenses.json の clamav.crates（libclamav に組み込まれる Rust の部品の license。clamav_crates.py が、署名を確かめた上流の release の
+     * tarball から作る）は、表の版（= base の版）の tarball を指し、Alpine の x86_64 の musl を対象にし、組み込む crate・組み込まない crate・
+     * workspace の member の数の和が Cargo.lock の crate の数と同じで、crate ごとの全文の SHA-256 が repo の file と一致する。式と全文の対応と
+     * tarball との一字一句の照合は generate_sbom.py と clamav_crates.py が確かめる。
+     */
+    @Test
+    void ClamAVに組み込まれるcrateの表は表の版のtarballを指し全文のSHA256が一致する() throws Exception {
+        JsonNode clamav = new ObjectMapper().readTree(Files.readString(IMAGE_LICENSES, StandardCharsets.UTF_8)).path("clamav");
+        String version = clamav.path("version").asText();
+        JsonNode crates = clamav.path("crates");
+        List<String> keys = new ArrayList<>();
+        crates.fieldNames().forEachRemaining(keys::add);
+        assertThat(keys).as("clamav.crates の項目（無ければ正式の版の SBOM の生成が止まる）")
+                .containsExactlyInAnyOrder("tarball", "cargoLock", "target", "excluded", "rows");
+        String url = "https://github.com/Cisco-Talos/clamav/releases/download/clamav-" + version + "/clamav-" + version + ".tar.gz";
+        JsonNode tarball = crates.path("tarball");
+        assertThat(tarball.path("url").asText()).as("表の版の上流の release の tarball").isEqualTo(url);
+        assertThat(tarball.path("signature").asText()).as("tarball の署名").isEqualTo(url + ".sig");
+        assertThat(tarball.path("signingKey").asText()).as("署名を確かめた鍵の主鍵の fingerprint").matches("[0-9A-F]{40}");
+        assertThat(tarball.path("sha256").asText()).as("tarball の SHA-256").matches(SHA256);
+        assertThat(tarball.path("size").asLong()).as("tarball の大きさ").isPositive();
+        assertThat(crates.path("target").asText()).as("対象（Alpine の x86_64）").isEqualTo("x86_64-unknown-linux-musl");
+
+        Set<String> seen = new LinkedHashSet<>();
+        Pattern standard = Pattern.compile("licenses/spdx-[0-9]+\\.[0-9]+\\.[0-9]+-[A-Za-z0-9.-]+\\.txt");
+        for (JsonNode row : crates.path("excluded")) {
+            assertThat(seen.add(row.path("name").asText() + "@" + row.path("version").asText())).as("crate を 2 回書かない: %s", row).isTrue();
+            assertThat(row.path("reasons").isArray() && !row.path("reasons").isEmpty()).as("組み込まない理由: %s", row).isTrue();
+        }
+        int included = 0;
+        for (JsonNode row : crates.path("rows")) {
+            String owner = row.path("name").asText() + "@" + row.path("version").asText();
+            assertThat(seen.add(owner)).as("crate を 2 回書かない: %s", owner).isTrue();
+            assertThat(row.path("license").asText()).as("%s の license の式", owner).isNotBlank();
+            assertThat(row.path("texts").isArray() && !row.path("texts").isEmpty()).as("%s の全文", owner).isTrue();
+            for (JsonNode text : row.path("texts")) {
+                String path = text.path("licenseText").asText();
+                assertThat(path.startsWith(LICENSE_DIRECTORY + "clamav-" + version + "-crate-") || standard.matcher(path).matches())
+                        .as("%s の全文の置き場所（crate の文か SPDX の標準の文）: %s", owner, path).isTrue();
+                assertThat(sha256(RESOURCES.resolve(path))).as("%s の全文 %s の SHA-256", owner, path).isEqualTo(text.path("sha256").asText());
+            }
+            included++;
+        }
+        assertThat(included).as("組み込まれる crate の数").isPositive();
+        assertThat(seen.size() + crates.path("cargoLock").path("workspace").size())
+                .as("組み込む crate・組み込まない crate・workspace の member の数の和は、Cargo.lock の crate の数")
+                .isEqualTo(crates.path("cargoLock").path("packages").asInt());
     }
 
     /** component と、その中に含まれる物（bundled）の licenseText（null でない物。path 1 つか、path の配列）。 */
