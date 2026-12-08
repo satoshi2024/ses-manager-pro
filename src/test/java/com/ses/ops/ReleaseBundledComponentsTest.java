@@ -35,7 +35,7 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 納品物の SBOM の元になる 3 つの表を、repo の file と試験の classpath に照らす（静的な検査。ENT-AWS-P8c）。
+ * 納品物の SBOM の元になる 3 つの表と license の全文の置き場所を、repo の file と試験の classpath に照らす（静的な検査。ENT-AWS-P8c）。
  * <ul>
  *   <li>{@code scripts/release/bundled-components.json}: 製品の JAR に同梱する、Maven の library でない第三者の物。watched の下の
  *   {@code src/main/resources} の file と、表の files が過不足なく一致し、SHA-256 も一致する。</li>
@@ -46,6 +46,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   （release の build の後の照合は Maven の repository を持たないので、表を repo に置き、ここで pom に照らす）。nested の行（JAR に含まれる
  *   license の無い pom.xml の license）は、含める JAR の中の pom.xml の親の pom か、含める JAR の MANIFEST の Bundle-License に照らす
  *   （Bundle-License は、groupId と版が含める JAR と同じ部品だけ）。</li>
+ *   <li>{@code src/main/resources/licenses}: repo に置いた第三者の license の全文（同じ版の公式の文を LF にした物。JAR の licenses/ の下に
+ *   入る）。bundled-components.json の licenseText と maven-licenses.json の texts が指す物と、過不足なく一致する。texts の library は
+ *   試験の classpath にある。</li>
  * </ul>
  * どれも generate_sbom.py が release と CI の試しの一式で確かめるが、file を足した・消した・入れ替えた時に fast の試験で先に赤くする。
  */
@@ -56,6 +59,8 @@ class ReleaseBundledComponentsTest {
     private static final Path MAVEN_LICENSES = Path.of("scripts", "release", "maven-licenses.json");
     private static final Pattern COORDINATE = Pattern.compile("([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)");
     private static final Path RESOURCES = Path.of("src", "main", "resources");
+    /** repo に置いた license の全文の置き場所（src/main/resources の下。JAR では BOOT-INF/classes/licenses/）。 */
+    private static final String LICENSE_DIRECTORY = "licenses/";
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern GROUP_LINE = Pattern.compile("([A-Za-z0-9._-]+) ([A-Za-z0-9._-]+)");
     /**
@@ -78,9 +83,8 @@ class ReleaseBundledComponentsTest {
             assertThat(name).as("component の名前").isNotBlank();
             assertThat(component.path("version").asText()).as("%s の版", name).isNotBlank();
             assertThat(component.path("license").isArray() && !component.path("license").isEmpty()).as("%s の license", name).isTrue();
-            JsonNode licenseText = component.path("licenseText");
-            if (!licenseText.isNull() && !licenseText.isMissingNode()) {
-                assertThat(Path.of(licenseText.asText())).as("%s の license の全文の file", name).isRegularFile();
+            for (String licenseText : licenseTexts(component)) {
+                assertThat(RESOURCES.resolve(licenseText)).as("%s の license の全文の file（src/main/resources の下）", name).isRegularFile();
             }
             JsonNode files = component.path("files");
             assertThat(files.isObject() && !files.isEmpty()).as("%s の files", name).isTrue();
@@ -112,6 +116,66 @@ class ReleaseBundledComponentsTest {
             assertThat(actual.get(file.getKey())).as("%s の SHA-256（入れ替えた時は版と license を確かめて表を直す）", file.getKey())
                     .isEqualTo(file.getValue());
         }
+    }
+
+    /**
+     * repo に置いた license の全文（src/main/resources/licenses）は、bundled-components.json の licenseText（含まれる物を含む）と
+     * maven-licenses.json の texts が指す物と過不足なく一致し、licenses/ の直下に LF・BOM なしで置く（generate_sbom.py は JAR の中の文を読み、
+     * 指されない file・無い file で止まる。Windows の checkout でも JAR に同じ byte 列が入るよう、.gitattributes が LF にする）。
+     * texts の library は試験の classpath にある（版を上げた時は、その版の公式の文に取り替えて行を直す）。
+     */
+    @Test
+    void licenseの全文の置き場所は表が指すfileと過不足なく一致する() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        Set<String> referenced = new LinkedHashSet<>();
+        for (JsonNode component : mapper.readTree(Files.readString(TABLE, StandardCharsets.UTF_8)).get("components")) {
+            referenced.addAll(licenseTexts(component));
+        }
+        Set<String> classpath = classpath();
+        JsonNode texts = mapper.readTree(Files.readString(MAVEN_LICENSES, StandardCharsets.UTF_8)).path("texts");
+        assertThat(texts.isArray()).as("maven-licenses.json の texts の配列").isTrue();
+        for (JsonNode row : texts) {
+            String coordinate = row.path("coordinate").asText();
+            assertThat(COORDINATE.matcher(coordinate).matches()).as("texts の「groupId:artifactId:版」の形: %s", coordinate).isTrue();
+            assertThat(row.path("source").asText()).as("%s の全文を取った公式の URL", coordinate).startsWith("https://");
+            jarOnClasspath(classpath, coordinate);
+            referenced.add(row.path("licenseText").asText());
+        }
+        assertThat(referenced).as("全文の path は licenses/ の直下の file").allMatch(path -> path.startsWith(LICENSE_DIRECTORY)
+                && path.indexOf('/', LICENSE_DIRECTORY.length()) < 0 && !path.contains(".."));
+
+        Set<String> actual = new LinkedHashSet<>();
+        try (Stream<Path> list = Files.list(RESOURCES.resolve(LICENSE_DIRECTORY))) {
+            for (Path file : list.sorted().toList()) {
+                assertThat(file).as("licenses/ の下は file だけ（dir を作らない）").isRegularFile();
+                actual.add(LICENSE_DIRECTORY + file.getFileName());
+                byte[] bytes = Files.readAllBytes(file);
+                String text = new String(bytes, StandardCharsets.UTF_8);
+                assertThat(text.startsWith("\uFEFF")).as("%s に BOM が無い", file).isFalse();
+                assertThat(text.indexOf('\r')).as("%s の改行は LF（.gitattributes の eol=lf）", file).isNegative();
+                assertThat(text).as("%s が空でない", file).isNotBlank();
+            }
+        }
+        Set<String> unreferenced = new LinkedHashSet<>(actual);
+        unreferenced.removeAll(referenced);
+        Set<String> missing = new LinkedHashSet<>(referenced);
+        missing.removeAll(actual);
+        assertThat(unreferenced).as("どの表も指さない license の全文（要らなくなった時は消す）").isEmpty();
+        assertThat(missing).as("表が指すが repo に無い license の全文").isEmpty();
+    }
+
+    /** component と、その中に含まれる物（bundled）の licenseText（null でない物）。 */
+    private static List<String> licenseTexts(JsonNode component) {
+        List<String> found = new ArrayList<>();
+        List<JsonNode> parts = new ArrayList<>(List.of(component));
+        component.path("bundled").forEach(parts::add);
+        for (JsonNode part : parts) {
+            JsonNode licenseText = part.path("licenseText");
+            if (!licenseText.isNull() && !licenseText.isMissingNode()) {
+                found.add(licenseText.asText());
+            }
+        }
+        return found;
     }
 
     @Test

@@ -10,10 +10,17 @@ JRE・RDS の認証局の証明書の束 等）、THIRD-PARTY-NOTICES.txt、lice
 残れば、全ての出力を書いた後で失敗する。--trial は報告だけにする。
 
 Python の標準 library だけを使う。network・docker・package の道具は使わない。読むのは、納品する JAR と OCI layout の byte 列と、repo の中の
-3 つの表（bundled-components.json・maven-groups.txt・maven-licenses.json）と、image に入れる RDS の証明書の束（infra/rds-ca）だけである。image の OS の package は、layout の層の中の package の一覧
-（dpkg の status か apk の installed）を読む。dpkg-query の出力と同じ物で、納品する image そのものから取れる。
-license は、JAR の中の pom.xml、maven-licenses.json（JAR の pom.xml に license が無い時の、Maven の repository の pom と親の pom の license。
+4 つの表（bundled-components.json・maven-groups.txt・maven-licenses.json・license-allowances.json）と、image に入れる RDS の証明書の束（infra/rds-ca）だけである。image の OS の package は、layout の層の中の package の一覧
+（dpkg の status か apk の installed）を読む。dpkg-query の出力と同じ物で、納品する image そのものから取れる。deb の package の license は
+/usr/share/doc/<package>/copyright の DEP-5 の License: 欄を、DEP-5 でない物は /usr/share/common-licenses/<名前> への参照だけを読む
+（どちらも無ければ NOASSERTION。copyright が symbolic link なら 1 段だけ辿る）。複数の license は OR にせず並べる。
+JAR の library の license は、JAR の中の pom.xml、maven-licenses.json（JAR の pom.xml に license が無い時の、Maven の repository の pom と親の pom の license。
 試験が pom と照らす）、MANIFEST の Bundle-License、LICENSE の file の順に探し、どれも無ければ NOASSERTION と書く（推測で埋めない）。
+選べる複数の license が宣言された物は、license-allowances.json の elections に人が選んだ 1 つを書いた時だけ、その license にする（宣言は
+property の ses:license-declared に残す）。宣言が行と違えば失敗する。選んだ license が全文の決まった物（FIXED_TEXT）なら、その全文が一覧に
+要る（別の license の file があるだけでは足りない）。
+repo に置いた license の全文（公式の文。JAR の licenses/ の下に入る）は、bundled-components.json の licenseText と maven-licenses.json の
+texts が指し、JAR の中の物を読む。licenses/ の下の file と表の参照は、過不足なく一致しなければならない。
 JAR の中に含まれる別の pom.xml は、license が書かれていなければ、maven-licenses.json の nested の行（含める JAR と、根拠: その pom の
 親の pom か、含める JAR の MANIFEST の Bundle-License。試験が照らす）に書かれた物だけを使い、無ければ NOASSERTION と書く。
 Bundle-License を根拠にする行は、含まれる部品の groupId と版が含める JAR と同じ時だけ許す（bundle の宣言が同じ project の同じ版の
@@ -26,6 +33,7 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import sys
 import uuid
@@ -40,6 +48,15 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 NOASSERTION = "NOASSERTION"
 NOT_INCLUDED = "全文を含めていない"
 IMAGES = ("app", "migrator", "clamav")
+# repo に置いた第三者の license の全文の置き場所（src/main/resources の下。JAR では BOOT-INF/classes/licenses/）
+LICENSE_DIRECTORY = "licenses/"
+# DEP-5 でない（自由な書式の）copyright が参照する、Debian・Ubuntu の base-files の /usr/share/common-licenses の file の名前。
+# ここに無い名前は読まない（打ち間違いや、別の場所の file の名前を license にしない）
+COMMON_LICENSE = re.compile(r"/usr/share/common-licenses/([0-9A-Za-z_.+-]+)")
+COMMON_LICENSES = {
+    "Apache-2.0", "Artistic", "BSD", "CC0-1.0", "GFDL", "GFDL-1.2", "GFDL-1.3", "GPL", "GPL-1", "GPL-2", "GPL-3", "LGPL", "LGPL-2",
+    "LGPL-2.1", "LGPL-3", "MPL-1.1", "MPL-2.0",
+}
 JRE_LICENSE = "opt/java/openjdk/legal/java.base/LICENSE"
 # app と移行用の image の truststore の元（AWS が公開している Amazon RDS の認証局の証明書の束。repo に同梱し、SHA-256 を固定している）
 RDS_CA, RDS_CA_README, TRUSTSTORE = "infra/rds-ca/global-bundle.pem", "infra/rds-ca/README.md", "app/rds-ca/rds-ca.p12"
@@ -80,7 +97,8 @@ FIXED_TEXT = {
     "GPL-3.0": ("gnu general public license", "version 3, 29 june 2007", "terms and conditions"),
     "LGPL-2.1": ("gnu lesser general public license", "version 2.1, february 1999", "terms and conditions for copying"),
     "LGPL-3.0": ("gnu lesser general public license", "version 3, 29 june 2007"),
-    "MPL-1.1": ("mozilla public license", "version 1.1", "1. definitions"),
+    # MPL-2.0 の全文も「version 1.1」を含む（1.5 の「version 1.1 or earlier」）ので、MPL-1.1 だけが定める「Commercial Use」も見る
+    "MPL-1.1": ("mozilla public license", "version 1.1", "1. definitions", "commercial use"),
     "MPL-2.0": ("mozilla public license", "version 2.0", "1. definitions"),
     "CC0-1.0": ("cc0 1.0 universal", "statement of purpose"),
     "IPA": ("ipa font license agreement", "article 1"),
@@ -283,10 +301,11 @@ def elected_gnu_license(text):
     return "GPL-2.0-only WITH Universal-FOSS-exception-1.0" if all(marker in body for marker in UNIVERSAL_FOSS_TEXT) else NOASSERTION
 
 
-def license_entries(names):
+def license_entries(names, choice=True):
     """CycloneDX 1.5 の licenses。全てが SPDX の id か WITH の形なら、1 つは id か expression、複数は OR の expression（pom に複数の
-    license が並ぶのは、どれかを選べるという意味）。それ以外は license の object を並べる（SPDX の id でない物は名前で書く）。"""
-    if all(spdx_expression(name) for name in names):
+    license が並ぶのは、どれかを選べるという意味）。それ以外は license の object を並べる（SPDX の id でない物は名前で書く）。
+    choice=False（image の OS の package の copyright に現れた license。全てに従う物もある）は、複数を OR にせず並べる。"""
+    if all(spdx_expression(name) for name in names) and (choice or len(names) == 1):
         if len(names) == 1 and " WITH " not in names[0]:
             return [{"license": {"id": names[0]}}]
         return [{"expression": " OR ".join(names)}]
@@ -305,6 +324,7 @@ class Collected:
         self.texts = {}         # SHA-256 -> (文, [対象])
         self.own_text = set()   # 自分の license の文を持つ（名前, 版）
         self.fixed_sources = set()  # 固定の文の有無を見る文の SHA-256（別の物の license の file だけから来た文は見ない）
+        self.elected = set()    # 人が選んだ license の物（分類, 名前, 版）
 
     def row(self, kind, name, version, licenses, source):
         self.rows.append((kind, name, version, tuple(licenses), source))
@@ -331,6 +351,73 @@ class Collected:
         return included
 
 
+class LicenseTables:
+    """人が選んだ license（license-allowances.json の elections）と、repo に置いた license の全文（JAR の licenses/ の下の file と、
+    maven-licenses.json の texts）。使った物を覚え、使われない物は check_used で失敗にする（試しでも）。"""
+
+    def __init__(self, elections=None, texts=None, files=None):
+        self.elections = elections or {}   # (分類, 名前, 版) -> 行
+        self.texts = texts or {}           # coordinate -> [行]
+        self.files = files or {}           # JAR の中の path（licenses/…）-> byte 列
+        self.used_elections, self.used_texts, self.used_files = set(), set(), set()
+
+    def elect(self, kind, name, version, licenses, collected):
+        """(license, 選んだ行か None)。行があれば、宣言（今の license の組）が行の declared と同じ時だけ、選んだ 1 つにする。"""
+        key = (kind, name, version)
+        row = self.elections.get(key)
+        if row is None:
+            return list(licenses), None
+        if list(licenses) != row["declared"]:
+            raise SbomError("license-allowances.json の elections の declared が、今の宣言と違う（宣言が変わった時は人が選び直す）: %s %s（今 %s・行 %s）"
+                            % (name, version, "・".join(licenses), "・".join(row["declared"])))
+        self.used_elections.add(key)
+        collected.elected.add(key)
+        return [row["chosen"]], row
+
+    def read(self, path, owner):
+        """JAR の licenses/ の下の file の文。"""
+        if not isinstance(path, str) or not path.startswith(LICENSE_DIRECTORY) or "/" in path[len(LICENSE_DIRECTORY):] or ".." in path:
+            raise SbomError("license の全文の path は %s の直下の file（JAR の中の path）: %s（%s）" % (LICENSE_DIRECTORY, path, owner))
+        if path not in self.files:
+            raise SbomError("license の全文の file が無い（JAR の %s%s）: %s" % ("BOOT-INF/classes/", path, owner))
+        self.used_files.add(path)
+        return decode(self.files[path])
+
+    def attach_texts(self, coordinate, owner, licenses, collected):
+        """maven-licenses.json の texts の行（coordinate の library の license の全文を、repo に置いた公式の文で補う）を写す。"""
+        for index, row in enumerate(self.texts.get(coordinate, [])):
+            if row["license"] not in licenses:
+                raise SbomError("maven-licenses.json の texts の license が、library の license に無い: %s（%s・library は %s）"
+                                % (coordinate, row["license"], "・".join(licenses)))
+            text = self.read(row["licenseText"], coordinate)
+            if from_text(text) != [row["license"]]:
+                raise SbomError("maven-licenses.json の texts の全文が、その license の文と読めない: %s（%s・%s）" % (coordinate, row["license"], row["licenseText"]))
+            self.used_texts.add((coordinate, index))
+            collected.text(owner, "%s（%s）" % (row["licenseText"], row["source"]), text)
+
+    def check_used(self):
+        unused = ["%s %s" % (key[1], key[2]) for key in sorted(set(self.elections) - self.used_elections)]
+        if unused:
+            raise SbomError("license-allowances.json の elections に、どの物にも当たらない行がある（版を上げた時は、人が宣言を見て選び直す）: " + "、".join(unused))
+        unused = ["%s（%s）" % (coordinate, row["licenseText"]) for coordinate, rows in sorted(self.texts.items())
+                  for index, row in enumerate(rows) if (coordinate, index) not in self.used_texts]
+        if unused:
+            raise SbomError("maven-licenses.json の texts に、JAR に無い library の行がある（版を上げた時は、その版の公式の文に直す）: " + "、".join(unused))
+        unused = sorted(set(self.files) - self.used_files)
+        if unused:
+            raise SbomError("JAR の %s の下に、どの表も指さない license の file がある: %s" % (LICENSE_DIRECTORY, "、".join(unused)))
+
+
+def elected_source(source, row, declared_names):
+    """一覧（THIRD-PARTY-NOTICES）に書く出所。宣言と、選んだ license を残す。"""
+    return "%s。宣言は %s で、%s を選んだ（license-allowances.json の elections）" % (
+        source or NOASSERTION, "・".join(declared_names), row["chosen"])
+
+
+def election_note(row):
+    return "%s（license-allowances.json の elections。%s が %s に選んだ）" % (row["chosen"], row["checkedBy"], row["checkedOn"])
+
+
 # ---- JAR の library
 
 def pom_license(inner, path):
@@ -355,7 +442,7 @@ def declared_note(licenses, declared):
     return "; ".join(declared) if NOASSERTION in licenses and any(declared) else None
 
 
-def maven_component(group, artifact, version, licenses, source, file_name, digest=None, reference=None, declared=None):
+def maven_component(group, artifact, version, licenses, source, file_name, digest=None, reference=None, declared=None, elected=None):
     purl = "pkg:maven/%s/%s@%s?type=jar" % (quote(group, safe="."), quote(artifact, safe=""), quote(version, safe=""))
     component = {
         "type": "library",
@@ -368,16 +455,26 @@ def maven_component(group, artifact, version, licenses, source, file_name, diges
         component["hashes"] = [{"alg": "SHA-256", "content": digest}]
     component["licenses"] = license_entries(licenses)
     component["purl"] = purl
-    component["properties"] = property_list(file=file_name, license_source=source, license_declared=declared)
+    component["properties"] = property_list(file=file_name, license_source=source, license_declared=declared, license_elected=elected)
     return component
 
 
-def library_component(name, data, groups, used_groups, collected, pom_table=None, used_poms=None):
+def chosen_license(tables, collected, name, version, licenses, declared):
+    """人が選んだ license を当てる。(license, 選んだ行か None, ses:license-declared に書く物)。CycloneDX 1.5 の license には
+    宣言と結論を分ける項目（acknowledgement は 1.6 から）が無いので、宣言は property に残す。"""
+    chosen, row = tables.elect("library", name, version, licenses, collected)
+    if row is None:
+        return chosen, None, declared_note(licenses, declared)
+    return chosen, row, "; ".join(declared if any(declared) else licenses)
+
+
+def library_component(name, data, groups, used_groups, collected, pom_table=None, used_poms=None, tables=None):
     """pom_table は read_maven_licenses の結果（libraries: coordinate -> 行、nested: (含める JAR の coordinate, 含まれる pom の coordinate) -> 行）。
-    使った行の鍵を used_poms に足す。"""
+    使った行の鍵を used_poms に足す。tables は LicenseTables（人が選んだ license と、repo に置いた license の全文）。"""
     pom_table = {"libraries": {}, "nested": {}} if pom_table is None else pom_table
     libraries_table, nested_table = pom_table["libraries"], pom_table["nested"]
     used_poms = set() if used_poms is None else used_poms
+    tables = LicenseTables() if tables is None else tables
     file_name = name.rsplit("/", 1)[1]
     parsed = LIBRARY.match(file_name)
     if not parsed:
@@ -440,11 +537,16 @@ def library_component(name, data, groups, used_groups, collected, pom_table=None
     if not licenses:
         licenses, source = [NOASSERTION], None
     owner = ("%s:%s" % (group, artifact), version)
+    declared_licenses = list(licenses)
+    licenses, election, declared_text = chosen_license(tables, collected, owner[0], version, licenses, declared)
     for entry, text, is_own, fixed in texts:
         if text.strip():
             collected.text(owner, entry, text, is_own, fixed)
-    collected.row("library", owner[0], version, licenses, source)
-    component = maven_component(group, artifact, version, licenses, source, name, sha256(data), declared=declared_note(licenses, declared))
+    tables.attach_texts(coordinate, owner, licenses, collected)
+    collected.row("library", owner[0], version, licenses,
+                  elected_source(source, election, declared if any(declared) else declared_licenses) if election else source)
+    component = maven_component(group, artifact, version, licenses, source, name, sha256(data), declared=declared_text,
+                                elected=election_note(election) if election else None)
     nested = []
     for (inner_group, inner_artifact), path in sorted(poms.items()):
         if (inner_group, inner_artifact) in own:
@@ -473,17 +575,22 @@ def library_component(name, data, groups, used_groups, collected, pom_table=None
             if owner in collected.own_text and set(found) == set(licenses):
                 collected.own_text.add((inner_name, inner_version))
         found = found or [NOASSERTION]
-        collected.row("library", inner_name, inner_version, found, inner_source)
+        inner_licenses = list(found)
+        found, election, declared_text = chosen_license(tables, collected, inner_name, inner_version, found, inner_declared)
+        tables.attach_texts("%s:%s" % (inner_name, inner_version), (inner_name, inner_version), found, collected)
+        collected.row("library", inner_name, inner_version, found,
+                      elected_source(inner_source, election, inner_declared if any(inner_declared) else inner_licenses) if election else inner_source)
         nested.append(maven_component(inner_group, inner_artifact, inner_version, found, inherited or "pom.xml", name + "!/" + path,
                                       reference="pkg:maven/%s/%s@%s#in:%s" % (inner_group, inner_artifact, inner_version, file_name),
-                                      declared=declared_note(found, inner_declared)))
+                                      declared=declared_text, elected=election_note(election) if election else None))
     if nested:
         component["components"] = nested
     return component
 
 
-def bundled_components(jar, table, collected):
+def bundled_components(jar, table, collected, tables=None):
     """同梱の frontend・font・data。表と JAR の中身が、過不足なく、中身（SHA-256）まで一致しなければ失敗する。"""
+    tables = LicenseTables() if tables is None else tables
     prefix = "BOOT-INF/classes/"
     actual = {}
     for name in jar.namelist():
@@ -499,12 +606,12 @@ def bundled_components(jar, table, collected):
                 raise SbomError("表に 2 回書かれた file: " + path)
             listed[path] = digest
         owner = (item["name"], item["version"])
-        component = bundled_component(item, "asset:" + item["name"], collected)
+        component = bundled_component(item, "asset:" + item["name"], collected, tables)
         # CycloneDX の hashes は 1 つの物の hash。複数の file から成る物は、file ごとの SHA-256 を property（ses:file）だけで持つ
         if len(item["files"]) == 1:
             component["hashes"] = [{"alg": "SHA-256", "content": digest} for digest in item["files"].values()]
         component["properties"] += [{"name": "ses:file", "value": "%s sha256:%s" % pair} for pair in item["files"].items()]
-        component["components"] = [bundled_component(part, "asset:%s#%s" % (item["name"], part["name"]), collected, owner[0])
+        component["components"] = [bundled_component(part, "asset:%s#%s" % (item["name"], part["name"]), collected, tables, owner[0])
                                    for part in item.get("bundled", [])]
         if not component["components"]:
             del component["components"]
@@ -517,23 +624,23 @@ def bundled_components(jar, table, collected):
     return components
 
 
-def bundled_component(item, reference, collected, container=None):
+def bundled_component(item, reference, collected, tables, container=None):
+    licenses, election = tables.elect("同梱の file", item["name"], item["version"], item["license"], collected)
     component = {"type": item.get("type", "library"), "bom-ref": reference, "name": item["name"], "version": item["version"],
-                 "licenses": license_entries(item["license"])}
+                 "licenses": license_entries(licenses)}
     if item.get("copyright"):
         component["copyright"] = item["copyright"]
     if item.get("purl"):
         component["purl"] = item["purl"]
-    component["properties"] = property_list(license_source=item["licenseSource"], note=item.get("note"))
+    component["properties"] = property_list(license_source=item["licenseSource"], note=item.get("note"),
+                                            license_declared="; ".join(item["license"]) if election else None,
+                                            license_elected=election_note(election) if election else None)
     owner = (item["name"], item["version"])
     if item.get("licenseText"):
-        path = os.path.join(ROOT, item["licenseText"])
-        if not os.path.isfile(path):
-            raise SbomError("license の全文の file が無い: " + item["licenseText"])
-        with open(path, "rb") as stream:
-            collected.text(owner, "license の全文", decode(stream.read()))
+        # 全文は JAR の licenses/ の下の物を読む（一覧の文と、製品の JAR に入る文を同じにする）
+        collected.text(owner, item["licenseText"], tables.read(item["licenseText"], item["name"]))
     source = "%s に含まれる" % container if container else item["licenseSource"]
-    collected.row("同梱の file", item["name"], item["version"], item["license"], source)
+    collected.row("同梱の file", item["name"], item["version"], licenses, elected_source(source, election, item["license"]) if election else source)
     return component
 
 
@@ -544,6 +651,12 @@ def deb_license(contents, links, package):
     link = links.get("usr/share/doc/" + package)
     if path not in contents and link:
         path = "usr/share/doc/%s/copyright" % link.strip("/").split("/")[-1]
+    elif path not in contents and path in links:
+        # copyright の file そのものが symbolic link の物（別の package の copyright を指す）は、1 段だけ辿る（相対は link の dir から）
+        target = links[path]
+        target = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+        if not target.startswith("../"):
+            path = target
     data = contents.get(path)
     if data is None:
         return [NOASSERTION], None
@@ -554,7 +667,17 @@ def deb_license(contents, links, package):
             name = match.group(1).strip()
             if name not in found:
                 found.append(name)
-    return (found or [NOASSERTION]), "/" + path
+        return (found or [NOASSERTION]), "/" + path
+    # DEP-5 でない（自由な書式の）copyright は、/usr/share/common-licenses/<名前> への参照（その package の license の全文の場所）だけを読み、
+    # 参照された file の名前を、現れた順に書く。「or later」かどうか・どの file に当たるかは読まない（全文は image の copyright にある）。
+    # 文の終わりの「.」は名前に含めず、base-files に無い名前は読まない。参照が無ければ NOASSERTION のまま（文から推測しない）
+    for match in COMMON_LICENSE.finditer(text):
+        name = match.group(1).rstrip(".")
+        if name in COMMON_LICENSES and name not in found:
+            found.append(name)
+    if found:
+        return found, "/%s（/usr/share/common-licenses/ への参照だけを読んだ。参照の無い license の文は数えていない）" % path
+    return [NOASSERTION], "/" + path
 
 
 def deb_packages(contents, links, release):
@@ -644,7 +767,7 @@ def image_sbom(name, layout, version, commit, timestamp, jar_digest, collected, 
         collected.row(kind, package["name"], package["version"], package["licenses"], package["source"])
         components.append({
             "type": "library", "bom-ref": package["purl"], "name": package["name"], "version": package["version"],
-            "licenses": license_entries(package["licenses"]), "purl": package["purl"],
+            "licenses": license_entries(package["licenses"], choice=False), "purl": package["purl"],
             "properties": property_list(license_source=package["source"]),
         })
     if "opt/java/openjdk/release" in contents:
@@ -722,7 +845,12 @@ def gaps(collected):
     for kind, name, version, licenses, source in collected.rows:
         if NOASSERTION in licenses:
             unknown.append({"kind": kind, "name": name, "version": version, "source": source})
-        if kind not in ("library", "同梱の file") or (name, version) in collected.own_text:
+        if kind not in ("library", "同梱の file"):
+            continue
+        # 自分の license の file があれば足りるとする。ただし人が選んだ license が全文の決まった物なら、その全文が一覧に要る（宣言が
+        # 「どちらか」を書くだけの file では、選んだ方の全文にならない）
+        elected = (kind, name, version) in collected.elected and text_family(licenses[0]) in FIXED_TEXT
+        if (name, version) in collected.own_text and not elected:
             continue
         # 複数の license が書かれた物は、どれか1つの全文があればよいとは限らないので、無い物を全て挙げる
         lacking = [license_name for license_name in licenses if license_name != NOASSERTION and text_family(license_name) not in included]
@@ -756,6 +884,42 @@ def read_allowances(path):
             raise SbomError("license-allowances.json に同じ行が 2 つある: %r" % (item,))
         seen.add(key)
     return items
+
+
+ELECTION_FIELDS = ("kind", "name", "version", "declared", "chosen", "reason", "checkedBy", "checkedOn")
+ELECTION_KINDS = ("library", "同梱の file")
+
+
+def read_elections(path):
+    """license-allowances.json の elections（選べる複数の license が宣言された物で、人が選んだ 1 つ）。(分類, 名前, 版) -> 行。
+    declared は今の宣言の license の組（SBOM の一覧と同じ書き方・順。読めない物は NOASSERTION）、chosen はその中の SPDX の id 1 つ。
+    形が違えば、試しでも失敗する。"""
+    with open(path, encoding="utf-8") as stream:
+        table = json.load(stream)
+    items = table.get("elections", []) if isinstance(table, dict) else None
+    if not isinstance(items, list):
+        raise SbomError("license-allowances.json の elections は配列")
+    elections = {}
+    for item in items:
+        if not isinstance(item, dict) or sorted(item) != sorted(ELECTION_FIELDS):
+            raise SbomError("license-allowances.json の elections の行の項目が違う（%s）: %r" % ("・".join(ELECTION_FIELDS), item))
+        if any(not isinstance(item[field], str) or not item[field].strip() for field in ELECTION_FIELDS if field != "declared"):
+            raise SbomError("license-allowances.json の elections の行に空の項目がある: %r" % (item,))
+        declared = item["declared"]
+        if (not isinstance(declared, list) or len(declared) < 2 or len(set(map(str, declared))) != len(declared)
+                or any(not isinstance(name, str) or not name.strip() for name in declared)):
+            raise SbomError("license-allowances.json の elections の declared は、2 つ以上の重ならない license の配列: %r" % (item,))
+        if item["kind"] not in ELECTION_KINDS:
+            raise SbomError("license-allowances.json の elections の kind は %s のどれか: %r" % ("・".join(ELECTION_KINDS), item))
+        if item["chosen"] == NOASSERTION or item["chosen"] not in declared or not spdx_expression(item["chosen"]):
+            raise SbomError("license-allowances.json の elections の chosen は、declared の中の SPDX の id: %r" % (item,))
+        if not re.match(r"\A20[0-9]{2}-[01][0-9]-[0-3][0-9]\Z", item["checkedOn"]):
+            raise SbomError("license-allowances.json の elections の checkedOn は YYYY-MM-DD: %r" % (item,))
+        key = (item["kind"], item["name"], item["version"])
+        if key in elections:
+            raise SbomError("license-allowances.json の elections に同じ物の行が 2 つある: %r" % (item,))
+        elections[key] = item
+    return elections
 
 
 def blocking(gap, allowances):
@@ -876,7 +1040,36 @@ def read_maven_licenses(path):
             raise SbomError("maven-licenses.json の nested に同じ行が 2 つある: %s（%s に含まれる）" % (key[1], key[0]))
         found, declared = maven_license_rows(item)
         nested[key] = {"licenses": found, "declared": declared, "declaredIn": item["declaredIn"], "evidence": item["evidence"]}
-    return {"libraries": libraries, "nested": nested}
+    return {"libraries": libraries, "nested": nested, "texts": read_license_texts(table)}
+
+
+TEXT_FIELDS = ("coordinate", "license", "licenseText", "source")
+
+
+def read_license_texts(table):
+    """maven-licenses.json の texts（JAR の中に全文の無い library の license の全文を、同じ版の公式の文で補う行）。coordinate -> [行]。
+    licenseText は JAR の licenses/ の下の file、source は取った公式の URL（同じ版の tag か配布物）。形が違えば、試しでも失敗する。"""
+    items = table.get("texts", [])
+    if not isinstance(items, list):
+        raise SbomError("maven-licenses.json の texts は配列")
+    texts, seen = {}, set()
+    for item in items:
+        if not isinstance(item, dict) or sorted(item) != sorted(TEXT_FIELDS):
+            raise SbomError("maven-licenses.json の texts の行の項目が違う（%s）: %r" % ("・".join(TEXT_FIELDS), item))
+        if any(not isinstance(item[field], str) or not item[field].strip() for field in TEXT_FIELDS):
+            raise SbomError("maven-licenses.json の texts の行に空の項目がある: %r" % (item,))
+        if not COORDINATE.match(item["coordinate"]):
+            raise SbomError("maven-licenses.json の texts の coordinate は「groupId:artifactId:版」: %r" % (item,))
+        if not spdx_expression(item["license"]) or " WITH " in item["license"]:
+            raise SbomError("maven-licenses.json の texts の license は SPDX の id: %r" % (item,))
+        if not item["source"].startswith("https://"):
+            raise SbomError("maven-licenses.json の texts の source は、取った公式の https の URL: %r" % (item,))
+        key = (item["coordinate"], item["license"])
+        if key in seen:
+            raise SbomError("maven-licenses.json の texts に同じ行が 2 つある: %r" % (item,))
+        seen.add(key)
+        texts.setdefault(item["coordinate"], []).append(item)
+    return texts
 
 
 def write_json(path, value):
@@ -888,6 +1081,7 @@ def generate(arguments):
     if not re.match(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z", arguments.timestamp):
         raise SbomError("--timestamp は UTC の 2026-12-01T00:00:00Z の形で書く")
     allowances = read_allowances(arguments.allowances)
+    elections = read_elections(arguments.allowances)
     layouts = {}
     for value in arguments.image:
         name, _, path = value.partition("=")
@@ -908,7 +1102,12 @@ def generate(arguments):
         libraries = [name for name in sorted(jar.namelist()) if name.startswith("BOOT-INF/lib/") and not name.endswith("/")]
         if not libraries:
             raise SbomError("JAR に library が無い（repackage した release の JAR を渡す）")
-        components = [library_component(name, jar.read(name), groups, used, collected, pom_table, used_poms) for name in libraries]
+        # repo に置いた license の全文（src/main/resources/licenses）。表が指す物と過不足なく一致しなければ、最後に失敗する
+        prefix = "BOOT-INF/classes/"
+        files = {name[len(prefix):]: jar.read(name) for name in jar.namelist()
+                 if name.startswith(prefix + LICENSE_DIRECTORY) and not name.endswith("/")}
+        tables = LicenseTables(elections, pom_table["texts"], files)
+        components = [library_component(name, jar.read(name), groups, used, collected, pom_table, used_poms, tables) for name in libraries]
         unused = sorted(set(groups) - used)
         if unused:
             raise SbomError("maven-groups.txt に、JAR に無い library の行がある: " + "、".join(unused))
@@ -918,7 +1117,8 @@ def generate(arguments):
         unused = ["%s（%s に含まれる）" % (inner, container) for container, inner in sorted(set(pom_table["nested"]) - used_poms)]
         if unused:
             raise SbomError("maven-licenses.json の nested に、JAR に含まれない pom の行がある（版を上げた時は根拠から直す）: " + "、".join(unused))
-        components += bundled_components(jar, table, collected)
+        components += bundled_components(jar, table, collected, tables)
+        tables.check_used()
     application = document(arguments.version, arguments.timestamp, {
         "type": "application", "bom-ref": "application", "group": "com.ses", "name": "ses-manager-pro", "version": arguments.version,
         "hashes": [{"alg": "SHA-256", "content": jar_digest}], "properties": property_list(commit=arguments.commit),

@@ -107,10 +107,16 @@ def make_jar(arguments):
         (classes + "db/migration-prod/R__repeat.sql", "select 1;\n"),
         (classes + "db/privacy-journal/V1__journal.sql", "select 1;\n"),
     ]
+    # 同梱の物の license の全文（licenseText。licenses/ の下）も本物を入れる。maven-licenses.json の texts だけが指す物（本物の library の
+    # 全文）は、偽物の library には当たらないので入れない
+    texts = sorted({part["licenseText"] for item in table["components"] for part in [item] + item.get("bundled", []) if part.get("licenseText")})
     for item in table["components"]:
         for path in item["files"]:
             with open(os.path.join(ROOT, "src", "main", "resources", *path.split("/")), "rb") as stream:
                 entries.append((classes + path, stream.read()))
+    for path in texts:
+        with open(os.path.join(ROOT, "src", "main", "resources", *path.split("/")), "rb") as stream:
+            entries.append((classes + path, stream.read()))
     with open(arguments.out, "wb") as stream:
         stream.write(archive(entries))
     with open(arguments.groups, "w", encoding="utf-8", newline="\n") as stream:
