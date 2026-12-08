@@ -382,6 +382,49 @@ class CloudFormationSecurityTest {
                 .get("ArnNotEquals"))).isEqualTo(Map.of("aws:PrincipalArn", List.of(plain.resolve(Map.of("Fn::GetAtt", List.of("AppTaskRole", "Arn"))))));
     }
 
+    /**
+     * DB と file を戻す時だけの値（戻す手順書 {@code infra/aws/restore.md}）。file を補う端末は、指定した間だけ EFS に届き、補助の拒否の例外に
+     * なる（他の拒否はそのまま）。DB の印は、指定した時だけ DB のタグになり、作り直しになる property も出力も変えない。
+     */
+    @Test
+    void 戻す時だけの値は指定した間だけfileを補う端末を通しDBにはタグだけを付ける() {
+        String worker = "arn:aws:iam::123456789012:role/file-restore";
+        CfnStack data = CfnFixtures.data(Map.of("FileRestoreRoleArn", worker, "FileRestoreSecurityGroupId", "sg-0123456789abcdef2"));
+        assertThat(data.ruleViolations()).isEmpty();
+        assertThat(data.properties("FileSystemFromFileRestoreWorker"))
+                .containsEntry("GroupId", data.resolve(Map.of("Fn::GetAtt", List.of("FileSystemSecurityGroup", "GroupId"))))
+                .containsEntry("SourceSecurityGroupId", "sg-0123456789abcdef2").containsEntry("FromPort", 2049).containsEntry("ToPort", 2049);
+        Map<String, Map<String, Object>> fileSystem = statements(data.properties("FileSystem").get("FileSystemPolicy"));
+        assertThat(asMap(asMap(fileSystem.get("DenyOtherRoles").get("Condition")).get("ArnNotEquals"))).isEqualTo(Map.of("aws:PrincipalArn",
+                List.of(data.resolve(Map.of("Fn::GetAtt", List.of("AppTaskRole", "Arn"))), worker)));
+        // 補う端末にも、TLS の無い通信・access point を経ない mount・root の権限を許す例外は無い
+        assertThat(fileSystem.keySet()).containsExactlyInAnyOrder("DenyWithoutTls", "DenyWithoutAccessPoint", "DenyRootAccess", "DenyOtherRoles");
+        // 片方だけの組と、信頼文書や証明書の file を書く担当者と同じ role・security group の組は拒む
+        assertThat(CfnFixtures.data(Map.of("FileRestoreRoleArn", worker)).ruleViolations()).hasSize(1);
+        assertThat(CfnFixtures.data(Map.of("FileRestoreSecurityGroupId", "sg-0123456789abcdef2")).ruleViolations()).hasSize(1);
+        assertThat(CfnFixtures.data(Map.of("FileRestoreRoleArn", worker, "FileRestoreSecurityGroupId", "sg-0123456789abcdef2",
+                "TrustDocumentWriterRoleArn", worker, "TrustDocumentWriterSecurityGroupId", "sg-0123456789abcdef0")).ruleViolations()).hasSize(1);
+        assertThat(CfnFixtures.data(Map.of("FileRestoreRoleArn", worker, "FileRestoreSecurityGroupId", "sg-0123456789abcdef1",
+                "EnablePartnerIntegration", "true", "IntegrationTrustWriterRoleArn", "arn:aws:iam::123456789012:role/partner-writer",
+                "IntegrationTrustWriterSecurityGroupId", "sg-0123456789abcdef1")).ruleViolations()).hasSize(1);
+        // 既定では作らず、DB にもタグを付けない
+        CfnStack plain = CfnFixtures.data(Map.of());
+        assertThat(plain.created("FileSystemFromFileRestoreWorker")).isFalse();
+        assertThat(plain.properties("Db")).doesNotContainKey("Tags");
+        // 印は DB のタグだけ。作り直しになる property（名前・鍵等）と出力は変わらない
+        CfnStack marked = CfnFixtures.data(Map.of("DbRestoreMark", "20261208"));
+        assertThat(marked.properties("Db")).containsEntry("Tags", List.of(Map.of("Key", "ses-db-restore-mark", "Value", "20261208")));
+        Map<String, Object> after = new LinkedHashMap<>(marked.properties("Db"));
+        after.remove("Tags");
+        assertThat(after).isEqualTo(plain.properties("Db"));
+        assertThat(marked.exports()).isEqualTo(plain.exports());
+        Map<String, Object> mark = asMap(CfnTemplate.load("10-data").section("Parameters").get("DbRestoreMark"));
+        assertThat(CfnStack.parameterProblem(mark, "20261208-back")).isNull();
+        for (String wrong : List.of("-20261208", "R20261208", "2026 1208", "a".repeat(41))) {
+            assertThat(CfnStack.parameterProblem(mark, wrong)).as(wrong).isNotNull();
+        }
+    }
+
     @Test
     void backupはfileだけを1時間ごとに取り35日残す() {
         CfnStack data = CfnFixtures.data(Map.of());
