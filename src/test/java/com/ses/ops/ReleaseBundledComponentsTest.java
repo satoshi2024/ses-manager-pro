@@ -44,7 +44,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>{@code scripts/release/maven-licenses.json}: JAR の中から license が分からない library の、Maven の repository の pom に書かれた
  *   license。試験の classpath の JAR の隣の pom から親の pom を辿り、license を書いた最初の pom と、その name と url が一字一句一致する
  *   （release の build の後の照合は Maven の repository を持たないので、表を repo に置き、ここで pom に照らす）。nested の行（JAR に含まれる
- *   license の無い pom.xml の license）は、含める JAR の中の pom.xml の親の pom か、含める JAR の MANIFEST の Bundle-License に照らす。</li>
+ *   license の無い pom.xml の license）は、含める JAR の中の pom.xml の親の pom か、含める JAR の MANIFEST の Bundle-License に照らす
+ *   （Bundle-License は、groupId と版が含める JAR と同じ部品だけ）。</li>
  * </ul>
  * どれも generate_sbom.py が release と CI の試しの一式で確かめるが、file を足した・消した・入れ替えた時に fast の試験で先に赤くする。
  */
@@ -171,6 +172,7 @@ class ReleaseBundledComponentsTest {
      * nested の行（JAR に含まれる license の無い pom.xml の license）を、試験の classpath の含める JAR に照らす。根拠が pom の行は、含まれる
      * pom.xml の親を Maven の repository で辿って license を書いた最初の pom と、Bundle-License の行は、含める JAR の MANIFEST の
      * Bundle-License（各項の名前と link）と、一字一句一致する。どちらも、含まれる pom.xml が JAR にあり、版が同じで、license を書いていない。
+     * Bundle-License の行は、bundle の宣言が含めた部品に及ぶという読みに頼るので、含まれる部品の groupId と版が含める JAR と同じ物だけ。
      */
     @Test
     void Mavenのlicenseの表のnestedは含めるJARの中のpomとMANIFESTと親のpomに一字一句一致する() throws Exception {
@@ -185,7 +187,8 @@ class ReleaseBundledComponentsTest {
             String declaredIn = row.path("declaredIn").asText();
             var parts = COORDINATE.matcher(coordinate);
             assertThat(parts.matches()).as("「groupId:artifactId:版」の形: %s", coordinate).isTrue();
-            assertThat(COORDINATE.matcher(container).matches()).as("in の形: %s", container).isTrue();
+            var outer = COORDINATE.matcher(container);
+            assertThat(outer.matches()).as("in の形: %s", container).isTrue();
             assertThat(keys.add(container + " " + coordinate)).as("同じ行を 2 回書かない: %s（%s）", coordinate, container).isTrue();
             Path jar = jarOnClasspath(classpath, container);
             try (JarFile file = new JarFile(jar.toFile())) {
@@ -218,6 +221,9 @@ class ReleaseBundledComponentsTest {
                 } else {
                     assertThat(evidence).as("%s の根拠は pom か Bundle-License", coordinate).isEqualTo("Bundle-License");
                     assertThat(declaredIn).as("%s の Bundle-License を持つ JAR", coordinate).isEqualTo(container);
+                    assertThat(List.of(parts.group(1), parts.group(3)))
+                            .as("%s の Bundle-License を根拠にできるのは、groupId と版が %s と同じ部品だけ", coordinate, container)
+                            .isEqualTo(List.of(outer.group(1), outer.group(3)));
                     String header = file.getManifest() == null ? null : file.getManifest().getMainAttributes().getValue("Bundle-License");
                     assertThat(header).as("%s の MANIFEST の Bundle-License", container).isNotNull();
                     assertThat(rowLicenses(row)).as("%s の licenses（%s の Bundle-License の名前と link）", coordinate, container)

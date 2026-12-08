@@ -16,6 +16,8 @@ license は、JAR の中の pom.xml、maven-licenses.json（JAR の pom.xml に 
 試験が pom と照らす）、MANIFEST の Bundle-License、LICENSE の file の順に探し、どれも無ければ NOASSERTION と書く（推測で埋めない）。
 JAR の中に含まれる別の pom.xml は、license が書かれていなければ、maven-licenses.json の nested の行（含める JAR と、根拠: その pom の
 親の pom か、含める JAR の MANIFEST の Bundle-License。試験が照らす）に書かれた物だけを使い、無ければ NOASSERTION と書く。
+Bundle-License を根拠にする行は、含まれる部品の groupId と版が含める JAR と同じ時だけ許す（bundle の宣言が同じ project の同じ版の
+部品に及ぶという読みで、shade した別の project の部品には使えない）。
 「<名前>-LICENSE」等の、JAR に含まれる別の物の license の file は、全文として一覧に写すが、その library の license の判断にも、全文の有無にも、
 固定の文（FIXED_TEXT）の有無にも使わない。
 """
@@ -47,14 +49,16 @@ LICENSE_FILE = re.compile(r"\A(?:META-INF/)?(?:licen[sc]es?/[^/]+|(?:licen[sc]es
 # その library の license の判断にも、その library 自身の全文にも、固定の文の有無にも数えない（複数の license を連ねた file の印を拾わない）
 OTHER_LICENSE_FILE = re.compile(r"\A(?:META-INF/)?[^/]*[-_](?:licen[sc]es?|notices?|copying)(?:[-._][^/]*)?\Z", re.IGNORECASE)
 COORDINATE = re.compile(r"\A[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.+-]+\Z")
-# maven-licenses.json の nested の行の根拠（含まれる pom の親の pom か、含める JAR の MANIFEST の Bundle-License）
+# maven-licenses.json の nested の行の根拠（含まれる pom の親の pom か、含める JAR の MANIFEST の Bundle-License）。Bundle-License は、
+# 含める bundle の OSGi の宣言がその bundle に含めた部品にも及ぶという読みなので、groupId と版が含める JAR と同じ部品にだけ許す
 NESTED_EVIDENCE = ("pom", "Bundle-License")
 # GNU の全文を含む LICENSE で GPL の版 2 だけと決めるための文（MySQL Connector/J の LICENSE の形）。全文そのものは選択を示さないので、
 # 全文の前に、製品そのものを版 2 で出すと書いた文と、版 2 だけを選ぶと明示した文の両方が要る（elected_gnu_license）
 GPL2_RELEASED = re.compile(r"\bthis (?:software|program|library) is released under version 2 of the gnu general public license\b")
 GPL2_ONLY_ELECTION = re.compile(r"elects to use only the (?:gnu )?general public license,? version 2(?:\.0)?\b")
-# GNU の license の全文の見出し（名前・版・日付）
-GNU_TITLE = re.compile(r"\bgnu (lesser |library )?general public license,? version ([0-9.]+), ([a-z]+) ([0-9]{4})\b")
+# GNU の license の全文の見出し（名前・版・日付）。版 2 までの「Version 2, June 1991」と、版 3 の「Version 3, 29 June 2007」の形
+# （GPL-3・LGPL-3・AGPL-3）の両方を見出しと認め、最初の見出しが GPL の版 2 でなければ選択を読まない
+GNU_TITLE = re.compile(r"\bgnu (lesser |library |affero )?general public license,? version ([0-9.]+), (?:[0-9]{1,2} )?([a-z]+) ([0-9]{4})\b")
 # Universal FOSS Exception の全文の印（名前だけでは WITH の形にしない）
 UNIVERSAL_FOSS_TEXT = ("the universal foss exception, version 1.0", "other foss", "interoperability")
 
@@ -257,7 +261,7 @@ def from_text(text):
 def elected_gnu_license(text):
     """GNU の全文を含む LICENSE の file で、次の全てが揃う時だけ GPL-2.0-only（Universal FOSS Exception の名前が前書きにあり、その全文も
     ある時は WITH の形）。1 つでも欠ければ NOASSERTION（全文の末尾の使い方の例は、選択の証拠にならない）。
-    - 最初の全文の見出しが GPL の版 2（June 1991）で、Lesser・Library でない
+    - 最初の全文の見出し（版 3 の「Version 3, 29 June 2007」の形も見出しと認める）が GPL の版 2（June 1991）で、Lesser・Library・Affero でない
     - その見出しより前（前書き）に、製品そのものを GPL の版 2 で出すと書いた文があり、その文に「later」が無い
     - 同じ前書きに、版 2 だけを選ぶと明示した文がある
     - 見出しから後に GPL-2.0 の全文の印（FIXED_TEXT）がある
@@ -863,6 +867,10 @@ def read_maven_licenses(path):
             raise SbomError("maven-licenses.json の nested の evidence は %s のどれか: %r" % ("・".join(NESTED_EVIDENCE), item))
         if item["evidence"] == "Bundle-License" and item["declaredIn"] != item["in"]:
             raise SbomError("maven-licenses.json の nested の Bundle-License の行は、declaredIn を in（MANIFEST を持つ JAR）と同じにする: %r" % (item,))
+        inner, outer = item["coordinate"].split(":"), item["in"].split(":")
+        if item["evidence"] == "Bundle-License" and (inner[0], inner[2]) != (outer[0], outer[2]):
+            raise SbomError("maven-licenses.json の nested の Bundle-License の行は、含まれる部品の groupId と版が in と同じ物だけ"
+                            "（bundle の宣言は、別の project や別の版の部品の license にならない）: %r" % (item,))
         key = (item["in"], item["coordinate"])
         if key in nested:
             raise SbomError("maven-licenses.json の nested に同じ行が 2 つある: %s（%s に含まれる）" % (key[1], key[0]))

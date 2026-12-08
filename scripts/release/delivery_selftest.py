@@ -308,6 +308,12 @@ def license_cases(world, gaps):
             "facilitate interoperability with other software (collectively \"Other FOSS\").\n")
     election = "Election of GPLv2\nOracle elects to use only the General Public License version 2 (GPLv2) at this time.\n"
     commercial = "This software is licensed to you under the Oracle commercial license agreement. Third-party software:\n"
+    # 版 3 の見出しは「Version 3, 29 June 2007」の形（日が入る）。exception の語を含まない前書きだけにして、見出しの検査だけで止まることを見る
+    lesser3 = ("\nGNU LESSER GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\nThis version of the GNU Lesser General Public License incorporates "
+               "the terms and conditions of version 3 of the GNU General Public License.\n")
+    gpl3 = "\nGNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\nThe GNU General Public License is a free, copyleft license for software.\n"
+    agpl3 = ("\nGNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3, 19 November 2007\n"
+             "The GNU Affero General Public License is a free, copyleft license for software.\n")
     for title, text, expected in (
             ("版 2 で出す文・版 2 だけを選ぶ明示・Universal FOSS Exception の名前と全文", released + universal + election + full + foss,
              ["GPL-2.0-only WITH Universal-FOSS-exception-1.0"]),
@@ -322,7 +328,10 @@ def license_cases(world, gaps):
             ("版 2 で出す文と選ぶ明示があっても、全文が LGPL-2.1", released + election + lesser, ["NOASSERTION"]),
             ("商用の license の文・選ぶ明示・第三者の GPL の全文（製品を版 2 で出す文なし）",
              commercial + election + "\nGNU General Public License Version 2.0, June 1991\n" + full, ["NOASSERTION"]),
-            ("最初の全文が LGPL-2.1 で、GPL の全文が後にある", released + election + lesser + full, ["NOASSERTION"])):
+            ("最初の全文が LGPL-2.1 で、GPL の全文が後にある", released + election + lesser + full, ["NOASSERTION"]),
+            ("最初の全文が LGPL-3（版 3 の見出しの形）で、GPL-2 の全文が後にある", released + election + lesser3 + full, ["NOASSERTION"]),
+            ("最初の全文が GPL-3（版 3 の見出しの形）で、GPL-2 の全文が後にある", released + election + gpl3 + full, ["NOASSERTION"]),
+            ("最初の全文が AGPL-3（版 3 の見出しの形）で、GPL-2 の全文が後にある", released + election + agpl3 + full, ["NOASSERTION"])):
         report("GNU の全文の前書き: " + title, generate_sbom.from_text(text) == expected, generate_sbom.from_text(text))
     entries = generate_sbom.license_entries
     report("license の書き方（id・WITH の expression・OR の expression・名前）",
@@ -392,11 +401,28 @@ def maven_license_cases(world):
             ("根拠の名前が違う", [dict(nested_row, evidence="guess")], "nested の evidence は"),
             ("Bundle-License の根拠で declaredIn が含める JAR でない", [dict(nested_row, evidence="Bundle-License")],
              "declaredIn を in（MANIFEST を持つ JAR）と同じにする"),
+            # inner-library（groupId が違う）と sample-old（版が違う）は JAR に含まれ license も無いので、この規則が無ければ通ってしまう
+            ("Bundle-License の根拠で、含まれる部品の groupId が含める JAR と違う",
+             [dict(nested_row, coordinate="org.example.inner:inner-library:7.7", evidence="Bundle-License", declaredIn=nested_row["in"])],
+             "Bundle-License の行は、含まれる部品の groupId と版が in と同じ物だけ"),
+            ("Bundle-License の根拠で、含まれる部品の版が含める JAR と違う",
+             [dict(nested_row, coordinate="org.example.sample:sample-old:0.9", evidence="Bundle-License", declaredIn=nested_row["in"])],
+             "Bundle-License の行は、含まれる部品の groupId と版が in と同じ物だけ"),
             ("項目が足りない", [{key: value for key, value in nested_row.items() if key != "evidence"}], "nested の行の項目が違う"),
             ("同じ行が 2 つ", [nested_row, nested_row], "nested に同じ行が 2 つある"),
             ("nested が配列でない", {"rows": []}, "nested は配列")):
         expect("maven-licenses の表の nested: " + title, generate_sbom.main,
                world.sbom_arguments(os.path.join(world.base, "sbom-maven-bad"), maven_licenses=written("maven-bad.json", [row], nested)), 1, text)
+    bundle_row = dict(nested_row, evidence="Bundle-License", declaredIn=nested_row["in"])
+    bundled = os.path.join(world.base, "sbom-maven-bundle-license")
+    expect("maven-licenses の表の nested: Bundle-License の根拠で、groupId と版が含める JAR と同じ部品の行は使える", generate_sbom.main,
+           world.sbom_arguments(bundled, maven_licenses=written("maven-bundle.json", [row], [bundle_row])), 0)
+    sample = [item for item in json.load(open(os.path.join(bundled, "sbom", "application.cdx.json"), encoding="utf-8"))["components"]
+              if item.get("name") == "sample-library"][0]
+    shaded = [item for item in sample["components"] if item["name"] == "sample-shaded"][0]
+    report("Bundle-License の根拠の nested の行は、その行の license になり、出所に MANIFEST の Bundle-License と書く",
+           license_ids(shaded) == ["Apache-2.0"]
+           and any("の MANIFEST の Bundle-License" in prop["value"] for prop in shaded.get("properties", [])), shaded)
     for title, rows, text in (
             ("JAR に無い library の行", [row, dict(row, coordinate="org.example.gone:gone:1.0")], "JAR に無い library の行がある（版を上げた時は"),
             ("版の違う行（版を上げた後に残った行）", [dict(row, coordinate="org.example.parented:parented-library:4.0")], "JAR に無い library の行がある"),
