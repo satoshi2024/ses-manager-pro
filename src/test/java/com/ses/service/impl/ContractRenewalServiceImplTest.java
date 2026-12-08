@@ -67,8 +67,8 @@ class ContractRenewalServiceImplTest {
         }).when(notificationServiceProvider).ifAvailable(any());
         when(contractMapper.selectAutoRenewCandidatesForTenant(anyString(), any(), any()))
                 .thenAnswer(invocation -> contractMapper.selectList(null));
-        when(contractMapper.countRenewedDraftsIncludingDeleted(any(), anyString()))
-                .thenAnswer(invocation -> contractMapper.countRenewedDraftsIncludingDeleted(invocation.getArgument(0)));
+        // 草案の件数は tenant を問わず数える（UNIQUE が DB 全体）ため、各試験は元の契約の ID だけの
+        // countRenewedDraftsIncludingDeleted(originalId) を直接 stub する。
     }
 
     @AfterEach

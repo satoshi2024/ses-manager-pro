@@ -326,23 +326,27 @@ class CloudFormationReadmeTest {
         return text.substring(text.indexOf("\n" + from), text.indexOf("\n" + to));
     }
 
-    /** この版で行えない作業を冒頭に書く。DB と file を戻す作業と演習は、命令を README に置かず、戻す手順書（restore.md）へ導く。 */
+    /** この版で行えない作業を冒頭に書く。DB と file を戻す作業と版上げは、命令を README に置かず、戻す手順書（restore.md）と版上げの手順書（upgrade.md）へ導く。 */
     @Test
     void この版で行えない作業を書き戻す作業と演習は戻す手順書へ導く() throws IOException {
         // 保全の記録の DB の app 用の利用者は、移行用の image で作れる（7.6）。backup の task は置かない（RDS と AWS Backup で取る。9 章）
-        assertThat(text().substring(0, text().indexOf("## 目次"))).contains("この版ではまだ行えない作業", "製品を新しい版にする作業",
-                        "保全の記録の DB の利用者の password の入替え")
+        assertThat(text().substring(0, text().indexOf("## 目次"))).contains("この版ではまだ行えない作業", "保全の記録の DB の利用者の password の入替え")
                 .doesNotContain("DB の schema と利用者の作成", "file の置き場所の初期化", "RDS の証明書の認証局", "app が使う利用者の作成", "開けません",
-                        "backup の task", "DB を戻す作業と、その演習");
+                        "backup の task", "DB を戻す作業と、その演習", "製品を新しい版にする作業", "前の版へ戻す手順が、まだありません");
         assertThat(chapter("### 7.6", "### 7.7")).contains("--app-user=ses_journal_appender").contains("**5 の後に行います**")
                 .doesNotContain("この版では作れません");
         assertThat(chapter("## 9.", "## 10.")).contains("**backup の task はありません。**").contains("DB は RDS の自動 backup で、file は AWS Backup で取ります");
         assertThat(chapter("### 7.1", "### 7.2")).contains("既に `0` の時（3.7 など）は、2 から始めます", "template の値が `1` のままなので、\n1 から始めます");
-        // 版上げを開けない理由は、版を上げる作業の失敗から戻す手順が無いこと（戻す手順書は、業務を始めた後に過去の時点へ戻すための物）
-        assertThat(chapter("### 7.4", "### 7.5")).contains("**この版では行いません**").contains("版を上げる作業が失敗した時に、前の版へ戻す手順が、まだありません")
-                .contains("版を上げる作業の失敗から戻す手順ではありません");
-        assertThat(text().substring(0, text().indexOf("## 目次"))).contains("| 製品を新しい版にする作業 | 7.4 | 版を上げる作業が失敗した時に、前の版へ戻す手順が、まだありません |")
-                .doesNotContain("失敗した時に DB を戻す手順");
+        // 版上げは版上げの手順書に従う。利用者を入れた後は前の版へ戻れず、利用者を入れる前の失敗は、版上げの前の snapshot から名前を入れ替えて DB を
+        // 戻し、旧い template と旧い digest の 30-app と、旧い版の移行用の image で確かめる（戻す手順書は、業務を始めた後に過去の時点へ戻すための物）
+        assertThat(chapter("### 7.4", "### 7.5")).contains("**同じ場所の `upgrade.md`（以下「版上げの手順書」）に従います。**", "**本番で初めて行わないでください。**",
+                        "版上げの手順書の 16 章の演習", "**利用者を入れた後は、前の版へ戻せません**", "**この記録が無いと、前の版へ戻せません。**",
+                        "**名前を入れ替えて**", "10-data の `DbRestoreMark`", "旧い template と旧い digest", "**旧い版の移行用の image で DB を確かめて**",
+                        "`EngineVersion`", "file の置き場所の形は、版上げでは変わりません", "DB の手順書の 7.1", "戻す手順書ではなく、版上げの")
+                .doesNotContain("この版では行いません", "まだありません");
+        assertThat(text().substring(0, text().indexOf("## 目次"))).doesNotContain("| 7.4 |", "失敗した時に DB を戻す手順");
+        assertThat(chapter("## 9.", "## 10.")).contains("戻す手順書ではなく、版上げの手順書（7.4）の 11 章に従います");
+        assertThat(chapter("## 12.", "## 13.")).contains("版上げの手順書の 16.2（演習 2。", "B51〜B60", "版上げの手順書の 16.1（演習 1。本番を止めない）");
         // 戻す時は戻す手順書に従う。名前を入れ替えて使い、file は消えた物だけを補い、保全の記録の DB は戻さない。本番で初めて行わない
         assertThat(chapter("## 9.", "## 10.")).contains("`restore.md`（以下「戻す手順書」）", "まず 7.3 で app を止め", "**本番で初めて行わないでください。**",
                         "戻す手順書の 16 章の演習", "**名前を入れ替えて**", "戻した時点より後に消えた file だけを", "**保全の記録の DB は、業務の DB と一緒に戻しません**",

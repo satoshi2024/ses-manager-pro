@@ -127,6 +127,62 @@ class LostRecordsTest {
         assertThat(LostRecords.lastNumber(restored.connection(), orders, "O-202612-")).isNull();
     }
 
+    /**
+     * 一覧の「戻した DB の最後の番号」は、app が次の番号を振る時に引く最後の番号と同じでなければならない（違えば、手順書の「app が次に振るのは、
+     * この次の番号」が外れる）。app の採番の SQL（mapper の {@code @Select}）をそのまま同じ DB で流し、{@link LostRecords#lastNumber} と比べる。
+     * 契約の番号は画面と API から手で入れられるので、頭の後が 4 桁の数字でない番号と論理削除した番号も入れておく。
+     */
+    @Test
+    void 最後の番号を引く範囲はappの採番のSQLと同じ() throws Exception {
+        contract(restored, 9401, "C-202612-0001", "稼動中", 0);
+        contract(restored, 9402, "C-202612-0002", "準備中", 1);
+        contract(restored, 9403, "C-202612-ABC", "準備中", 0);
+        contract(restored, 9404, "C-202612-0A01", "準備中", 0);
+        contract(restored, 9405, "C-202612-0009x", "準備中", 0);
+        contract(restored, 9406, "C-202612-00010", "準備中", 0);
+        contract(restored, 9407, "C-202701-XYZ", "準備中", 0);
+        // 全角の数字の番号は、app が入口で半角に正規化するので新しくはできない。古い DB に残っていても app と同じく数えない
+        contract(restored, 9408, "C-202612-０００５", "準備中", 0);
+        invoice(restored, 9411, "INV-202612-0003", "送付済", 0);
+        invoice(restored, 9412, "INV-202612-0004", "送付済", 1);
+        quotation(restored, 9421, "Q-202612-0005", "提出済", 0);
+        quotation(restored, 9422, "Q-202612-0006", "下書き", 1);
+        order(restored, 9431, "O-202612-0007", "受領確認");
+
+        Map<LostRecords.Source, java.lang.reflect.Method> appSql = Map.of(
+                source("t_contract"), com.ses.mapper.ContractMapper.class.getMethod("selectMaxContractNoIncludingDeleted", String.class),
+                INVOICES, com.ses.mapper.InvoiceMapper.class.getMethod("selectMaxInvoiceNoIncludingDeleted", String.class),
+                source("t_quotation"), com.ses.mapper.QuotationMapper.class.getMethod("selectMaxQuotationNoIncludingDeleted", String.class),
+                source("t_sales_order"), com.ses.mapper.SalesOrderMapper.class.getMethod("selectMaxOrderNo", String.class));
+        for (Map.Entry<LostRecords.Source, java.lang.reflect.Method> entry : appSql.entrySet()) {
+            String head = entry.getKey().numbering().head();
+            String sql = String.join(" ", entry.getValue().getAnnotation(org.apache.ibatis.annotations.Select.class).value());
+            for (String prefix : List.of(head + "-202612-", head + "-202701-", head + "-202702-")) {
+                assertThat(LostRecords.lastNumber(restored.connection(), entry.getKey(), prefix))
+                        .as("%s の最後の番号", prefix)
+                        .isEqualTo(appLastNumber(sql, prefix));
+            }
+        }
+        // 契約は、形の違う番号（ABC・0A01・0009x・00010・XYZ・全角の数字）を数えず、論理削除した 0002 を数える
+        assertThat(LostRecords.lastNumber(restored.connection(), source("t_contract"), "C-202612-")).isEqualTo("C-202612-0002");
+        assertThat(LostRecords.lastNumber(restored.connection(), source("t_contract"), "C-202701-")).isNull();
+        assertThat(LostRecords.lastNumber(restored.connection(), INVOICES, "INV-202612-")).isEqualTo("INV-202612-0004");
+    }
+
+    /** app の採番の SQL を、MyBatis と同じく {@code #{prefix}} を bind して流す。 */
+    private String appLastNumber(String sql, String prefix) throws Exception {
+        String bound = sql.replace("#{prefix}", "?");
+        int parameters = bound.length() - bound.replace("?", "").length();
+        try (java.sql.PreparedStatement statement = restored.connection().prepareStatement(bound)) {
+            for (int index = 1; index <= parameters; index++) {
+                statement.setString(index, prefix);
+            }
+            try (java.sql.ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getString(1) : null;
+            }
+        }
+    }
+
     @Test
     void お問い合わせの番号は月だけでまとめ戻したDBの最後の番号を月ごとの採番の表から引く() throws Exception {
         request(restored, 9301, "REQ-202612-0001");
