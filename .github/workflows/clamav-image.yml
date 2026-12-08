@@ -4,6 +4,9 @@ name: ClamAV image
 # 非 root・空の volume 4つ）で動かす。署名の配布元と Docker Hub に届くことが要る（配布元の 429 等で落ちることがある）ため、関係する file を
 # 変えた時と手動（workflow_dispatch）だけで動かし、必須の check にはしない（path filter の付いた check を必須にすると、動かなかった
 # PR が待ち続ける）。配備する commit では手動で動かし、成功を配備記録に残す（deploy-runbook §1.6 の6）。
+# 配布元への負荷: image は署名を持たないため、手順 2 は走るたびに署名の全て（main・daily・bytecode）を GitHub の共有の runner
+# から取る。配布元の 429（取りすぎ）や cool-down（一定時間の拒否）に当たると、image に誤りが無くても落ちる。その時は時間を空けて
+# 手動で動かし直す（続けて動かさない）。image-licenses.json（中の clamd の版と照らす表）を変えた時も動かす。
 on:
   workflow_dispatch:
   push:
@@ -12,6 +15,7 @@ on:
       - 'infra/ecs/clamav/**'
       - 'scripts/release/clamav-entrypoint-test.sh'
       - 'scripts/release/verify-clamav-image.sh'
+      - 'scripts/release/image-licenses.json'
       - '.github/workflows/clamav-image.yml'
   pull_request:
     branches: [main]
@@ -19,6 +23,7 @@ on:
       - 'infra/ecs/clamav/**'
       - 'scripts/release/clamav-entrypoint-test.sh'
       - 'scripts/release/verify-clamav-image.sh'
+      - 'scripts/release/image-licenses.json'
       - '.github/workflows/clamav-image.yml'
 
 # 配備の証拠にする手動の実行を、後から来た push で止めない（止めるのは同じ PR の古い実行だけ）

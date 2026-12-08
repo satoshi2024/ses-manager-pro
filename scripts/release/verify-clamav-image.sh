@@ -9,7 +9,7 @@
 # owner を写す）・memory 4 GiB。実 Fargate の証拠ではない。docker の呼出しには全て上限時間を付ける。
 # 環境変数 SES_VERIFY_PREBUILT_IMAGE に image の名前があれば build せず、その image（verify-oci-images.sh が納品する OCI layout から
 # 読み込んだ物）を確かめる（ENT-AWS-P8c）。
-# その時は、配布元にも Docker Hub にも届かなくてよい検査（USER・VOLUME と、network の無い 6・7）だけを行う。base の取得・digest の無い
+# その時は、配布元にも Docker Hub にも届かなくてよい検査（USER・VOLUME・clamd の版と、network の無い 6・7）だけを行う。base の取得・digest の無い
 # base の拒否・配布元からの署名の取得（2〜5）は、workflow「ClamAV image」が同じ Dockerfile の build で行う。
 set -euo pipefail
 
@@ -67,6 +67,15 @@ fi
 expect 'image の USER' "$(dk image inspect --format '{{.Config.User}}' "$image")" 'clamav:clamav'
 expect 'image の VOLUME' "$(dk image inspect --format '{{range $path, $_ := .Config.Volumes}}{{println $path}}{{end}}' "$image" | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ *$//')" \
   '/run/clamav /tmp /var/lib/clamav /var/log/clamav'
+# image の中の clamd の版は、license の表（scripts/release/image-licenses.json の clamav.version。SBOM と一覧の ClamAV と、組み込まれた
+# Rust の部品の版の元）と同じ（base の tag と表の版の一致は ReleaseBundledComponentsTest と SBOM の生成が見る。ここは中の実行 file の版を見る）
+table_version="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["clamav"]["version"])' \
+  "$root/scripts/release/image-licenses.json")" || fail 'scripts/release/image-licenses.json から ClamAV の版を読めない（python3 が要る）'
+clamd_output="$(dk run --rm --label "$label" --network none --read-only --entrypoint clamd "$image" --version 2>&1)" \
+  || fail "clamd --version が動かない: $clamd_output"
+# 「ClamAV 1.4.7」か、手元に署名があれば「ClamAV 1.4.7/<署名の版>/<日付>」
+clamd_version="$(printf '%s\n' "$clamd_output" | sed -n 's/^ClamAV \([0-9][0-9.]*\).*/\1/p' | sed -n 1p)"
+expect 'clamd --version の版（license の表の版と同じ）' "$clamd_version" "$table_version"
 if [ -z "$prebuilt" ]; then
   dk tag "$base" "ses-clamav-base:tag-only-$id"
   if timeout 300 docker build --progress=plain --no-cache --build-arg "CLAMAV_BASE=ses-clamav-base:tag-only-$id" "$context" > "$work/tag-only.txt" 2>&1; then
@@ -207,10 +216,11 @@ dk rm -v "$c" > /dev/null
 
 # 7. image は署名を持たない（base は署名を含まない _base の tag）。署名の file が1つも無いことを確かめ、空の volume・network 無しでは
 # clamd を起動せず、署名を取れるまで待つ（その間 upload は quarantine に留まる）ことを確かめる。署名の DB の file が image に入って
-# いれば、SBOM の生成（generate_sbom.py）も試行・正式とも失敗にする。/var/lib/clamav は VOLUME なので、-xdev の find とは別に見る
-# （--rm の無名の volume には image の中身が写る）
+# いれば、SBOM の生成（generate_sbom.py）も試行・正式とも失敗にする（そちらは全ての層の名前と先頭の header で見る）。VOLUME の 4 つは
+# 別の filesystem なので、-xdev の find の起点に並べる（--rm の無名の volume には image の中身が写る）。名前は大文字と小文字を区別せず、
+# 圧縮した形（main.cvd.gz 等）も拾う。/var/lib/clamav は中身が 1 つでもあれば失敗にする
 dk run --rm --label "$label" --network none --read-only --user 0 --entrypoint sh "$image" -c \
-  'find / -xdev -type f \( -name "*.cvd" -o -name "*.cld" -o -name "*.cud" -o -name "*.cdiff" \) 2>/dev/null; find /var/lib/clamav -mindepth 1 2>/dev/null; true' \
+  'find / /var/lib/clamav /run/clamav /var/log/clamav /tmp -xdev -type f \( -iname "*.cvd" -o -iname "*.cld" -o -iname "*.cud" -o -iname "*.cdiff" -o -iname "*.cvd.*" -o -iname "*.cld.*" -o -iname "*.cud.*" -o -iname "*.cdiff.*" \) 2>/dev/null; find /var/lib/clamav -mindepth 1 2>/dev/null; true' \
   > "$work/signatures.txt" || fail '署名の file を探す container が動かない'
 if [ -s "$work/signatures.txt" ]; then
   cat "$work/signatures.txt"
@@ -232,7 +242,7 @@ if dk exec "$c" sh -c 'clamdcheck.sh' > /dev/null 2>&1; then failed_container "$
 echo 'OK   署名が無く network も無い時は clamd を起動せず、署名を取れるまで待つ'
 
 if [ -n "$prebuilt" ]; then
-  echo "clamav image PASS（納品する image: USER・VOLUME と、network の無い 6・7。配布元に届くことが要る 2〜5 は workflow「ClamAV image」が行う）"
+  echo "clamav image PASS（納品する image: USER・VOLUME・clamd の版と、network の無い 6・7。配布元に届くことが要る 2〜5 は workflow「ClamAV image」が行う）"
 else
   echo "clamav image PASS"
 fi

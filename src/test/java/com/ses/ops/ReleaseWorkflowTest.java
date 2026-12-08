@@ -352,6 +352,14 @@ class ReleaseWorkflowTest {
         assertThat(clamav.substring(six)).as("network の無い 6・7 は、どちらでも動かす").contains("--network none")
                 .contains("start empty c none").contains("[ses-clamav] WARN main の署名がありません")
                 .doesNotContain("$prebuilt\" ]; then\n  # ");
+        assertThat(clamav.substring(six)).as("署名の file は大文字と小文字を区別せず、圧縮した形も、VOLUME の 4 つの中も探す")
+                .contains("find / /var/lib/clamav /run/clamav /var/log/clamav /tmp -xdev -type f").contains("-iname \"*.cvd\"")
+                .contains("-iname \"*.cvd.*\"").doesNotContain("-name \"*.cvd\"").contains("find /var/lib/clamav -mindepth 1");
+        int tagOnly = clamav.indexOf("if [ -z \"$prebuilt\" ]; then\n  dk tag \"$base\"");
+        assertThat(clamav.substring(clamav.indexOf("expect 'image の VOLUME'"), tagOnly))
+                .as("中の clamd の版を license の表の版と照らす（build した image と納品する image の両方で動かす所）")
+                .contains("--entrypoint clamd \"$image\" --version").contains("\"$root/scripts/release/image-licenses.json\"")
+                .contains("expect 'clamd --version の版（license の表の版と同じ）' \"$clamd_version\" \"$table_version\"");
         assertThat(clamav.indexOf("if [ -z \"$prebuilt\" ]; then\n  dk tag \"$base\"")).as("base の取得と digest の無い base の拒否も飛ばす")
                 .isPositive().isLessThan(clamav.indexOf("<64 hex>): ses-clamav-base:tag-only-$id"));
     }

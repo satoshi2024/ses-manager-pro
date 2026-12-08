@@ -11,7 +11,7 @@
 # - app: verify-release-image.sh の全て（user・/tmp・読取り専用の root filesystem・起動の検査。network 無し）。
 # - migrator: verify-migrator-image.sh の 1（image の設定）と 2（DB の無い条件）。実 MySQL の 3〜5 は、同じ Dockerfile の build で
 #   ci.yml の release-artifact-guard が行う。
-# - clamav: verify-clamav-image.sh の USER・VOLUME と、network の無い 6（書けない volume）・7（署名の file が無く、署名を取れない間は
+# - clamav: verify-clamav-image.sh の USER・VOLUME・clamd の版（license の表の版と同じ）と、network の無い 6（書けない volume）・7（署名の file が無く、署名を取れない間は
 #   起動せずに待つ）。配布元に届くことが要る 2〜5 は、workflow「ClamAV image」が同じ Dockerfile の build で行う。
 # docker の呼出しには全て上限時間を付ける。
 set -euo pipefail
