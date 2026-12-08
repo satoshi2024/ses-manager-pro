@@ -216,6 +216,10 @@ class AdminGuideTest {
         assertThat(section(aws, "### 3.7 ", "### 3.8 ")).contains("管理者の手順書（`docs/delivery/admin-guide.md`）の 2 章");
         String guide = Files.readString(GUIDE);
         assertThat(guide).startsWith("# 管理者の手順書").contains("製品の手順書");
+        // 版上げの手順書への参照は、納品物に実際に入る path を指す
+        assertThat(guide).contains("納品物の `cloudformation/upgrade.md`（以下、版上げの手順書）");
+        assertThat(Files.readString(Path.of("scripts/release/assemble_delivery.py")))
+                .contains("(\"infra/aws/upgrade.md\", \"cloudformation/upgrade.md\", \"document\"),");
         // AWS の手順書の 7.8 が「緊急の口座の準備」を指す。準備の期間（2 つの方式）と、その後（5.4）の受け皿がある
         assertThat(section(guide, "### 2.5 ", "### 2.6 ")).contains("**緊急の口座の準備**");
         assertThat(section(guide, "### 2.6 ", "### 2.7 ")).contains("**緊急の口座の準備**");
