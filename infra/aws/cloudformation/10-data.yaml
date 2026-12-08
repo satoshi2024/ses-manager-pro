@@ -45,7 +45,7 @@ Metadata:
           - IntegrationTrustWriterSecurityGroupId
           - EnableOperationsTask
       - Label:
-          default: DB と file を戻す時だけ（戻す手順書）
+          default: DB と file を戻す時だけ（戻す手順書・版上げの手順書）
         Parameters:
           - DbRestoreMark
           - FileRestoreRoleArn
@@ -181,7 +181,7 @@ Parameters:
     Default: ''
     AllowedPattern: ^$|^[a-z0-9][a-z0-9-]{0,39}$
     ConstraintDescription: 英小文字・数字・hyphen の 40 文字まで（英小文字か数字で始める）で書くか、空のままにしてください。
-    Description: 通常は空。DB を戻して instance の名前を入れ替えた後（戻す手順書）だけ、作業の印（例 20261208）を書いて更新します。DB に印のタグが付き、CloudFormation が入れ替えた DB の値（管理者の secret など）を読み直します。印は次に戻す時まで、そのまま残します。
+    Description: 通常は空。DB を戻して instance の名前を入れ替えた後（戻す手順書・版上げの手順書）だけ、作業の印（例 20261208）を書いて更新します。DB に印のタグが付き、CloudFormation が入れ替えた DB の値（管理者の secret など）を読み直します。印は次に戻す時まで、そのまま残します。
   FileRestoreRoleArn:
     Type: String
     Default: ''
