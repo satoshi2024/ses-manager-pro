@@ -629,7 +629,7 @@ class CloudFormationRestoreRunbookTest {
         }
         // 戻す手順書の中の章の参照（「N 章」「N.M」）が、手順書にある
         Set<String> own = Pattern.compile("(?m)^#{2,3} ([0-9]+(?:\\.[0-9]+)?)[. ]").matcher(text).results().map(each -> each.group(1)).collect(Collectors.toSet());
-        Matcher chapter = Pattern.compile("(?<![の0-9.A-Z])([0-9]{1,2}) 章|(?<![の0-9.])([0-9]{1,2}\\.[0-9]{1,2}) の").matcher(text.replaceAll("README の[^）。、]*|DB の手順書の[^）。、]*", ""));
+        Matcher chapter = Pattern.compile("(?<![の0-9.A-Z])([0-9]{1,2}) 章|(?<![の0-9.])([0-9]{1,2}\\.[0-9]{1,2}) の").matcher(text.replaceAll("README の[^）。、]*|DB の手順書の[^）。、]*|版上げの手順書の[^）。、]*", ""));
         while (chapter.find()) {
             String number = chapter.group(1) != null ? chapter.group(1) : chapter.group(2);
             assertThat(own).as(number).contains(number);
