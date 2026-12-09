@@ -39,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -54,6 +55,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  *   <li>最初の設定: 日常の管理者は設定コードでパスワード（BCrypt）と認証アプリを設定し、本物の {@code POST /login} と確認コードで入る。</li>
  *   <li>1名で機能を開け、15分を過ぎた変更の前は確認（step-up）を求める。NF07 の privacy-admin も IdP 無しで数える。回復コードの
  *       session は機能の開放に使えない。</li>
+ *   <li>緊急の口座の登録し直し（ENT-BREAKGLASS-UI B2）: 日常の管理者1名が申請し、別の1名が承認すると、承認の応答にだけ緊急の口座用の
+ *       設定コードが1回出る。使い終えるとパスワードと認証アプリが入れ替わり、起動の条件（緊急の口座の登録済み1件）は途中も後も満たす。
+ *       一般の発行・承認の前・起票者の承認・2回目の使用・期限の後は拒む。</li>
  * </ol>
  *
  * <p>新しい context にする理由: 本物の起動時検査は、起動の前に DB にある管理者を読む。既存の2つの prod の context
@@ -215,6 +219,17 @@ class LocalLoginModeProductionIntegrationTest {
         String setup = data(response(json(post("/api/security/mfa/setup"), "{}"), emergency)).get("secret").asText();
         assertThat(status(json(post("/api/security/mfa/enable"), code(nextCode(setup))), emergency)).isEqualTo(200);
         assertThat(status(get("/api/feature-enablement/units"), emergency)).isEqualTo(403);
+        // ENT-BREAKGLASS-UI B3: 緊急の入口は認証アプリの解除を許すため、利用者の画面に解除の導線を出す。削除は許さないため出さない。
+        // 緊急の手続の tab（break-glass.manage）は緊急の口座の session には出さない
+        String emergencyUsers = page("/user/list", emergency);
+        assertThat(emergencyUsers).contains("id=\"mfa-reset-available\"").doesNotContain("id=\"user-delete-available\"")
+                .doesNotContain("id=\"break-glass-pane\"").doesNotContain("user-break-glass.js");
+        assertThat(status(get("/api/security/mfa/" + userId(OPS_A) + "/reset-impact"), emergency)).as("API も許す").isEqualTo(200);
+        MockHttpServletResponse deleted = response(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .delete("/api/users/" + userId(OPS_C)).with(csrf()), emergency);
+        assertThat(deleted.getStatus()).as("削除は API も拒む").isEqualTo(403);
+        assertThat(deleted.getHeader("X-SES-Error-Code")).as("緊急の手続の範囲で拒む（直前の確認の前）").isNotEqualTo(StepUpRequiredException.CODE);
+        assertThat(userId(OPS_C)).isNotNull();
 
         // 3. 設定コードの発行（対象が管理者: 理由と15分以内の確認。登録した直後なので確認は済んでいる）
         String codeA = issue(emergency, OPS_A);
@@ -301,6 +316,149 @@ class LocalLoginModeProductionIntegrationTest {
         restartWithoutEmergencySettings();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code = ?", Integer.class,
                 EmergencyAccessMode.CLOSE_AUDIT_CODE)).isEqualTo(1);
+
+        // 11. 緊急の口座の登録し直し（ENT-BREAKGLASS-UI B2）
+        resetEmergencyAccountByTwoAdministrators(secretA, secretB);
+    }
+
+    /**
+     * 緊急の口座の登録し直し: 申請（A）→ 承認（B。設定コードは応答にだけ1回）→ 保持者が /activate でパスワードと認証アプリを設定する。
+     * 設定が終わるまでは今の登録が残り、終えると入れ替わる（起動の条件は途中も後も満たす）。
+     */
+    private void resetEmergencyAccountByTwoAdministrators(String secretA, String secretB) throws Exception {
+        // A と B は緊急の口座が発行した設定コードで設定した（別の管理者が変えた口座）ため、24時間は二人の確認に加われない
+        clock.advance(Duration.ofHours(25));
+        MockHttpSession opsA = login(OPS_A, PASSWORD, "/mfa/challenge");
+        assertThat(status(json(post("/api/security/mfa/verify"), code(nextCode(secretA))), opsA)).isEqualTo(200);
+        MockHttpSession opsB = login(OPS_B, PASSWORD, "/mfa/challenge");
+        assertThat(status(json(post("/api/security/mfa/verify"), code(nextCode(secretB))), opsB)).isEqualTo(200);
+        Long emergencyId = userId(EMERGENCY);
+        String secretBefore = jdbc.queryForObject("SELECT encrypted_totp_secret FROM t_user_mfa WHERE user_id = ? AND deleted_flag = 0",
+                String.class, emergencyId);
+
+        // 画面: 日常の管理者には緊急の手続の tab と登録し直しの form を出す
+        assertThat(page("/user/list", opsA)).contains("id=\"break-glass-pane\"", "id=\"break-glass-reset-form\"",
+                "id=\"mfa-reset-available\"", "id=\"user-delete-available\"");
+        JsonNode targets = data(response(get("/api/security/break-glass/account-resets/targets"), opsA));
+        assertThat(targets.get("available").asBoolean()).isTrue();
+        assertThat(targets.get("accounts")).hasSize(1);
+        assertThat(targets.get("accounts").get(0).get("userId").asLong()).isEqualTo(emergencyId);
+        assertThat(targets.get("accounts").get(0).get("enrolled").asBoolean()).isTrue();
+
+        // 一般の発行では、緊急の口座用の目的も、緊急の口座への他の目的も出せない
+        MockHttpServletResponse generic = response(json(post("/api/users/" + emergencyId + "/security/activation"),
+                "{\"purpose\":\"BREAK_GLASS_RESET\",\"reason\":\"一般の発行\"}"), opsA);
+        assertThat(generic.getStatus()).as(generic.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(409);
+        MockHttpServletResponse other = response(json(post("/api/users/" + emergencyId + "/security/activation"),
+                "{\"purpose\":\"MFA_RESET\",\"reason\":\"一般の発行\"}"), opsA);
+        assertThat(other.getStatus()).as(other.getContentAsString(StandardCharsets.UTF_8)).isNotEqualTo(200);
+        assertThat(resetCodes(emergencyId)).isZero();
+
+        // 申請（承認の前は設定コードを出さない。重ねた申請と起票者の承認は拒む）
+        long incidentId = data(response(json(post("/api/security/break-glass/account-resets"),
+                "{\"targetUserId\":" + emergencyId + ",\"reason\":\"端末の紛失\",\"correlationId\":\"CHG-2026-12\"}"), opsA)).asLong();
+        assertThat(resetCodes(emergencyId)).as("承認の前は出さない").isZero();
+        assertThat(response(json(post("/api/security/break-glass/account-resets"),
+                "{\"targetUserId\":" + emergencyId + ",\"reason\":\"重ねた申請\",\"correlationId\":\"CHG-2026-13\"}"), opsB)
+                .getStatus()).isEqualTo(409);
+        assertThat(response(post("/api/security/break-glass/account-resets/" + incidentId + "/approve").with(csrf()), opsA)
+                .getStatus()).as("起票者は承認できない").isEqualTo(409);
+        JsonNode listed = data(response(get("/api/security/break-glass/incidents"), opsB)).get("records").get(0);
+        assertThat(listed.get("kind").asText()).isEqualTo("ACCOUNT_RESET");
+        assertThat(listed.get("status").asText()).isEqualTo("PENDING");
+        assertThat(listed.get("requestedByMe").asBoolean()).isFalse();
+        assertThat(listed.get("targetUserId").asLong()).isEqualTo(emergencyId);
+
+        // 承認（別の管理者）: 設定コードは応答にだけ1回。行は閉じ、login を許す行にならない
+        MockHttpServletResponse approved = response(post("/api/security/break-glass/account-resets/" + incidentId + "/approve")
+                .with(csrf()), opsB);
+        JsonNode issued = data(approved);
+        assertThat(approved.getHeader("Cache-Control")).contains("no-store");
+        String resetCode = issued.get("code").asText();
+        assertThat(issued.get("purpose").asText()).isEqualTo("BREAK_GLASS_RESET");
+        assertThat(issued.get("path").asText()).isEqualTo("/activate#" + resetCode);
+        Map<String, Object> row = jdbc.queryForMap("SELECT status, approved_by_1, idp_outage_confirmed FROM t_break_glass_incident "
+                + "WHERE id = ?", incidentId);
+        assertThat(row.get("status")).isEqualTo("CLOSED");
+        assertThat(((Number) row.get("approved_by_1")).longValue()).isEqualTo(userId(OPS_B));
+        assertThat(((Number) row.get("idp_outage_confirmed")).intValue()).isZero();
+        assertThat(response(post("/api/security/break-glass/account-resets/" + incidentId + "/approve").with(csrf()), opsA)
+                .getStatus()).as("承認は1回だけ").isEqualTo(409);
+        assertThat(resetCodes(emergencyId)).isEqualTo(1);
+        assertThat(codeState(opsB, incidentId)).as("一覧の行は、出したコードの今の状態を出す（review P3-3）").isEqualTo("UNUSED");
+
+        // 使う前: 今の登録が残り、起動の条件（緊急の口座の登録済み1件）を満たしたまま
+        assertThat(securityValidator.checkAdministratorConditions()).allSatisfy(check -> assertThat(check.satisfied()).isTrue());
+        JsonNode state = data(response(json(post("/api/auth/activation/inspect"), code(resetCode)), new MockHttpSession()));
+        assertThat(state.get("purpose").asText()).isEqualTo("BREAK_GLASS_RESET");
+        assertThat(state.get("needsCurrentPassword").asBoolean()).as("新しい保持者も使える").isFalse();
+        assertThat(state.get("needsNewPassword").asBoolean()).isTrue();
+        assertThat(state.get("needsEnrollment").asBoolean()).isTrue();
+
+        // 使う: パスワードと認証アプリが入れ替わる。起動の条件は後も満たす
+        List<String> replaced = activate(resetCode);
+        assertThat(passwordEncoder.matches(PASSWORD, jdbc.queryForObject("SELECT password FROM sys_user WHERE id = ?", String.class,
+                emergencyId))).isTrue();
+        assertThat(passwordEncoder.matches(EMERGENCY_PASSWORD, jdbc.queryForObject("SELECT password FROM sys_user WHERE id = ?",
+                String.class, emergencyId))).as("前の保持者のパスワードは使えない").isFalse();
+        assertThat(jdbc.queryForObject("SELECT encrypted_totp_secret FROM t_user_mfa WHERE user_id = ? AND deleted_flag = 0",
+                String.class, emergencyId)).isNotEqualTo(secretBefore);
+        assertThat(replaced.get(1)).as("新しい回復コード").isNotBlank();
+        assertThat(securityValidator.checkAdministratorConditions()).allSatisfy(check -> assertThat(check.satisfied()).isTrue());
+        assertThat(response(json(post("/api/auth/activation/inspect"), code(resetCode)), new MockHttpSession()).getStatus())
+                .as("2回目は使えない").isNotEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_audit_log WHERE application_code IN (?, ?)", Integer.class,
+                "BREAK_GLASS_ACCOUNT_RESET_REQUESTED", "BREAK_GLASS_ACCOUNT_RESET_APPROVED")).isEqualTo(2);
+        assertThat(codeState(opsB, incidentId)).as("設定を終えたコード").isEqualTo("USED");
+
+        // 取消し: 発行して未使用のコードは、緊急の口座の「口座の安全」に出て、そこから取り消せる（独立 review P3-4）
+        long withdrawn = data(response(json(post("/api/security/break-glass/account-resets"),
+                "{\"targetUserId\":" + emergencyId + ",\"reason\":\"渡し誤り\",\"correlationId\":\"CHG-2026-14\"}"), opsB))
+                .asLong();
+        String toRevoke = data(response(post("/api/security/break-glass/account-resets/" + withdrawn + "/approve").with(csrf()), opsA))
+                .get("code").asText();
+        JsonNode beforeRevoke = data(response(get("/api/users/" + emergencyId + "/security"), opsA)).get("activations");
+        assertThat(beforeRevoke).hasSize(1);
+        assertThat(beforeRevoke.get(0).get("purpose").asText()).isEqualTo("BREAK_GLASS_RESET");
+        assertThat(data(response(delete("/api/users/" + emergencyId + "/security/activation")
+                .param("purpose", "BREAK_GLASS_RESET").with(csrf()), opsA)).asBoolean()).isTrue();
+        assertThat(data(response(get("/api/users/" + emergencyId + "/security"), opsA)).get("activations")).isEmpty();
+        assertThat(response(json(post("/api/auth/activation/inspect"), code(toRevoke)), new MockHttpSession()).getStatus())
+                .as("取り消したコードは使えない").isNotEqualTo(200);
+        assertThat(codeState(opsB, withdrawn)).as("取り消したコード").isEqualTo("REVOKED");
+        assertThat(codeState(opsB, incidentId)).as("前の行は変わらない").isEqualTo("USED");
+        // 同じ承認者の次の承認と発行の時刻を分ける（一覧は、対象・承認者・承認の時刻の前後で発行の行を引く）
+        clock.advance(Duration.ofSeconds(10));
+        assertThat(securityValidator.checkAdministratorConditions()).allSatisfy(check -> assertThat(check.satisfied()).isTrue());
+
+        // 期限: 承認から24時間を過ぎた設定コードは使えない（新しい申請と承認。起票者と承認者を入れ替えても同じ規則）
+        long second = data(response(json(post("/api/security/break-glass/account-resets"),
+                "{\"targetUserId\":" + emergencyId + ",\"reason\":\"保持者の交代\",\"correlationId\":\"CHG-2026-15\"}"), opsB))
+                .asLong();
+        String expiring = data(response(post("/api/security/break-glass/account-resets/" + second + "/approve").with(csrf()), opsA))
+                .get("code").asText();
+        assertThat(codeState(opsB, second)).isEqualTo("UNUSED");
+        assertThat(codeState(opsB, withdrawn)).as("同じ承認者の前の行は取り消しのまま").isEqualTo("REVOKED");
+        clock.advance(Duration.ofHours(25));
+        assertThat(response(json(post("/api/auth/activation/inspect"), code(expiring)), new MockHttpSession()).getStatus())
+                .as("期限の後は使えない").isNotEqualTo(200);
+        assertThat(securityValidator.checkAdministratorConditions()).allSatisfy(check -> assertThat(check.satisfied()).isTrue());
+    }
+
+    /** 「緊急の手続」の一覧の、その行の設定コードの状態（出さない時は null）。 */
+    private String codeState(MockHttpSession session, long incidentId) throws Exception {
+        for (JsonNode row : data(response(get("/api/security/break-glass/incidents"), session)).get("records")) {
+            if (row.get("id").asLong() == incidentId) {
+                JsonNode state = row.get("codeState");
+                return state == null || state.isNull() ? null : state.asText();
+            }
+        }
+        throw new AssertionError("一覧に行が無い: " + incidentId);
+    }
+
+    private int resetCodes(Long userId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM t_user_activation WHERE user_id = ? AND purpose = 'BREAK_GLASS_RESET'",
+                Integer.class, userId);
     }
 
     /** EMERGENCY_ACCESS_* の無い prod の起動の最後（ApplicationReadyEvent）と同じ処理を、この context の部品で行う。 */

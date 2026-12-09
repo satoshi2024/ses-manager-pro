@@ -38,6 +38,12 @@
                 <i class="bi bi-box-arrow-in-right me-1"></i><th:block th:text="#{user.sso.tab}">シングルサインオン</th:block>
             </button>
         </li>
+        <!--/* 緊急の手続（ENT-BREAKGLASS-UI）。bootstrap・緊急の口座の session では API が使えないため出さない */-->
+        <li class="nav-item" role="presentation" th:if="${session == null or (session.SES_BOOTSTRAP_SESSION == null and session.SES_BREAK_GLASS_INCIDENT_ID == null)}">
+            <button class="nav-link" id="break-glass-tab" data-bs-toggle="tab" data-bs-target="#break-glass-pane" type="button" role="tab">
+                <i class="bi bi-life-preserver me-1"></i><th:block th:text="#{breakGlass.tab}">緊急の手続</th:block>
+            </button>
+        </li>
     </ul>
 
     <div class="tab-content">
@@ -58,7 +64,7 @@
                                 <option value="営業" th:text="#{user.role.sales}">営業</option>
                                 <option value="HR" th:text="#{user.role.hr}">HR</option>
                                 <option value="マネージャー" th:text="#{user.role.manager}">マネージャー</option>
-                                <option value="要員">要員</option>
+                                <option value="要員" th:text="#{user.role.member}">要員</option>
                             </select>
                         </div>
                         <div class="col-md-3">
@@ -234,6 +240,79 @@
                 </div>
             </div>
         </div>
+
+        <!--/* 緊急の手続タブ（ENT-BREAKGLASS-UI B1・B2）: 一覧・起票・承認・終了と、緊急の口座の登録し直し */-->
+        <div class="tab-pane fade" id="break-glass-pane" role="tabpanel" th:if="${session == null or (session.SES_BOOTSTRAP_SESSION == null and session.SES_BREAK_GLASS_INCIDENT_ID == null)}">
+            <p class="small text-muted" th:text="#{breakGlass.description}">通常のログインが使えない時に、緊急の口座でのログインを短い時間だけ許します。1名が起票し、別の管理者1名が承認すると有効になります。</p>
+            <div class="card bg-card border-dark shadow-sm mb-3">
+                <div class="card-body border-bottom border-dark d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <h3 class="h6 text-light mb-0" th:text="#{breakGlass.list.title}">緊急の手続の一覧</h3>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" id="break-glass-refresh"><i class="bi bi-arrow-clockwise me-1"></i><th:block th:text="#{breakGlass.list.refresh}">最新にする</th:block></button>
+                        <button type="button" class="btn btn-info text-white btn-sm" id="break-glass-create"><i class="bi bi-plus-lg me-1"></i><th:block th:text="#{breakGlass.create.button}">起票する</th:block></button>
+                    </div>
+                </div>
+                <div class="card-body p-0">
+                    <div id="break-glass-message" class="small text-danger px-4 pt-2" role="alert" aria-live="polite"></div>
+                    <div class="table-responsive">
+                        <table class="table table-dark table-hover mb-0 align-middle">
+                            <thead class="table-dark-header border-bottom border-dark">
+                                <tr>
+                                    <th scope="col" class="ps-4" th:text="#{breakGlass.col.status}">状態</th>
+                                    <th scope="col" th:text="#{breakGlass.col.requestedBy}">起票者</th>
+                                    <th scope="col" th:text="#{breakGlass.col.approvedBy}">承認者</th>
+                                    <th scope="col" th:text="#{breakGlass.col.reason}">理由</th>
+                                    <th scope="col" th:text="#{breakGlass.col.until}">期限</th>
+                                    <th scope="col" th:text="#{breakGlass.col.actions}">許可した操作</th>
+                                    <th scope="col" class="text-end pe-4" th:text="#{user.table.actions}">アクション</th>
+                                </tr>
+                            </thead>
+                            <tbody id="break-glass-body"></tbody>
+                        </table>
+                    </div>
+                    <div class="card-footer border-dark bg-transparent py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div id="break-glass-total" class="text-muted small ps-2"></div>
+                        <nav id="break-glass-pages"></nav>
+                    </div>
+                </div>
+            </div>
+
+            <!--/* 緊急の口座の登録し直し（B2）。申請と承認は上の一覧に並ぶ。設定コードは承認した管理者の画面に1回だけ出る */-->
+            <div class="card bg-card border-dark shadow-sm" id="break-glass-reset-card"
+                 th:attr="data-available=${breakGlassAccountResetAvailable}">
+                <div class="card-body">
+                    <h3 class="h6 text-light mb-2" th:text="#{breakGlass.reset.title}">緊急の口座の登録し直し</h3>
+                    <p class="small text-muted" th:text="#{breakGlass.reset.description}">緊急の口座の認証アプリを無くした時や、口座を持つ人を交代する時に使います。1名が申請し、別の管理者が承認すると、緊急の口座用の設定コードが承認した管理者の画面に1回だけ出ます。</p>
+                    <p class="small text-warning mb-0" th:unless="${breakGlassAccountResetAvailable}" th:text="#{breakGlass.reset.unavailable}">この構成では緊急の口座のログインの入口が閉じているため、緊急の口座の登録し直しを受け付けません。システムの管理担当に確認してください。</p>
+                    <form id="break-glass-reset-form" class="row g-3" th:if="${breakGlassAccountResetAvailable}">
+                        <div class="col-md-4">
+                            <label for="break-glass-reset-target" class="form-label small"><th:block th:text="#{breakGlass.reset.target}">緊急の口座</th:block> <span class="text-danger">*</span></label>
+                            <select id="break-glass-reset-target" class="form-select bg-dark border-secondary text-light"></select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="break-glass-reset-correlation" class="form-label small"><th:block th:text="#{breakGlass.field.correlation}">管理番号</th:block> <span class="text-danger">*</span></label>
+                            <input type="text" id="break-glass-reset-correlation" maxlength="100" autocomplete="off" class="form-control bg-dark border-secondary text-light">
+                            <div class="form-text text-muted" th:text="#{breakGlass.field.correlationHelp}">社内の変更の記録の番号など、後で照合できる番号を入れます。</div>
+                        </div>
+                        <div class="col-12">
+                            <label for="break-glass-reset-reason" class="form-label small"><th:block th:text="#{breakGlass.field.reason}">理由</th:block> <span class="text-danger">*</span></label>
+                            <textarea id="break-glass-reset-reason" rows="2" maxlength="200" class="form-control bg-dark border-secondary text-light"></textarea>
+                        </div>
+                        <div class="col-12">
+                            <div id="break-glass-reset-message" class="small text-danger mb-2" role="alert" aria-live="polite"></div>
+                            <button type="submit" class="btn btn-outline-warning btn-sm" id="break-glass-reset-submit" th:text="#{breakGlass.reset.submit}">登録し直しを申請する</button>
+                        </div>
+                    </form>
+                    <div id="break-glass-reset-issued" class="alert alert-warning d-none mt-3 mb-0" role="status">
+                        <p class="small fw-bold mb-1" th:text="#{breakGlass.reset.issued}">緊急の口座用の設定コードを発行しました。口座を持つ人へ対面などで直接渡してください。この画面を離れると、もう表示できません。</p>
+                        <div class="font-monospace small text-break" id="break-glass-reset-code" translate="no"></div>
+                        <button type="button" class="btn btn-outline-secondary btn-sm mt-1" id="break-glass-reset-copy-code" th:text="#{user.security.copyCode}">コードをコピー</button>
+                        <div class="font-monospace small text-break mt-2" id="break-glass-reset-url" translate="no"></div>
+                        <button type="button" class="btn btn-outline-secondary btn-sm mt-1" id="break-glass-reset-copy-url" th:text="#{user.security.copyUrl}">URLをコピー</button>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!--/* シングルサインオンの利用者の登録（ENT-AUTH-F2）。対象が管理者なら、直前の確認と理由を求める */-->
@@ -276,6 +355,66 @@
         </div>
     </div>
 
+    <!--/* 緊急の手続の起票（ENT-BREAKGLASS-UI B1）。入力の規則は server（BreakGlassServiceImpl#create）が決める */-->
+    <div class="modal fade" id="breakGlassIncidentModal" tabindex="-1" aria-hidden="true" aria-labelledby="breakGlassIncidentTitle"
+         th:if="${session == null or (session.SES_BOOTSTRAP_SESSION == null and session.SES_BREAK_GLASS_INCIDENT_ID == null)}">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content bg-card border-dark shadow-lg">
+                <div class="modal-header border-dark bg-dark">
+                    <h5 class="modal-title text-white fw-bold" id="breakGlassIncidentTitle"><i class="bi bi-life-preserver me-2 text-warning"></i><th:block th:text="#{breakGlass.create.title}">緊急の手続の起票</th:block></h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" th:aria-label="#{common.btn.cancel}"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <p class="small text-muted" th:text="#{breakGlass.create.description}">承認されると、緊急の口座が、決めた時間だけ、選んだ操作だけに使えます。承認は起票した人と別の管理者が行います。</p>
+                    <div class="mb-3">
+                        <label for="break-glass-reason" class="form-label small"><th:block th:text="#{breakGlass.field.reason}">理由</th:block> <span class="text-danger">*</span></label>
+                        <textarea id="break-glass-reason" rows="2" maxlength="500" class="form-control form-control-dark bg-secondary text-white border-dark"></textarea>
+                    </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label for="break-glass-correlation" class="form-label small"><th:block th:text="#{breakGlass.field.correlation}">管理番号</th:block> <span class="text-danger">*</span></label>
+                            <input type="text" id="break-glass-correlation" maxlength="100" autocomplete="off" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            <div class="form-text text-muted" th:text="#{breakGlass.field.correlationHelp}">社内の変更の記録の番号など、後で照合できる番号を入れます。</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="break-glass-duration" class="form-label small"><th:block th:text="#{breakGlass.field.duration}">使える時間（分。1〜120）</th:block> <span class="text-danger">*</span></label>
+                            <input type="number" id="break-glass-duration" min="1" max="120" value="60" class="form-control form-control-dark bg-secondary text-white border-dark">
+                            <div class="form-text text-muted" th:text="#{breakGlass.field.durationHelp}">起票の時から数えます。承認が遅れると、使える時間はその分だけ短くなります。</div>
+                        </div>
+                    </div>
+                    <fieldset class="mb-3">
+                        <legend class="form-label small mb-1"><th:block th:text="#{breakGlass.field.actions}">許可する操作</th:block> <span class="text-danger">*</span></legend>
+                        <div class="form-text text-muted mb-2" th:text="#{breakGlass.field.actionsHelp}">緊急の口座に使わせる画面と操作だけを選びます（20個まで）。利用者・権限・個人情報・機能の開放は選べません。</div>
+                        <div class="table-responsive">
+                            <table class="table table-dark table-sm mb-0 align-middle">
+                                <thead>
+                                    <tr>
+                                        <th scope="col" th:text="#{breakGlass.field.screen}">画面</th>
+                                        <th scope="col" class="text-center" th:text="#{breakGlass.verb.view}">参照</th>
+                                        <th scope="col" class="text-center" th:text="#{breakGlass.verb.create}">登録</th>
+                                        <th scope="col" class="text-center" th:text="#{breakGlass.verb.update}">変更</th>
+                                        <th scope="col" class="text-center" th:text="#{breakGlass.verb.delete}">削除</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="break-glass-action-options"></tbody>
+                            </table>
+                        </div>
+                        <div id="break-glass-action-count" class="small text-muted mt-1" aria-live="polite"></div>
+                    </fieldset>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="break-glass-outage">
+                        <label class="form-check-label small" for="break-glass-outage" th:text="#{breakGlass.field.outage}">通常のログイン（シングルサインオンなど）が使えないことを確かめました</label>
+                    </div>
+                    <div id="break-glass-create-message" class="small text-danger" role="alert" aria-live="polite"></div>
+                </div>
+                <div class="modal-footer border-dark bg-dark">
+                    <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
+                    <button type="button" class="btn btn-warning border-0 px-4" id="break-glass-create-submit" th:text="#{breakGlass.create.submit}">起票する</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="modal fade" id="permissionGroupModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog">
             <div class="modal-content bg-card border-dark text-light">
@@ -291,8 +430,11 @@
         </div>
     </div>
 
-    <!-- 認証アプリの登録の解除（ENT-AUTH-D D4）。bootstrap・緊急の口座の session では使えないため導線を出さない -->
-    <div id="mfa-reset-available" hidden th:if="${session == null or (session.SES_BOOTSTRAP_SESSION == null and session.SES_BREAK_GLASS_INCIDENT_ID == null)}"></div>
+    <!-- 認証アプリの登録の解除（ENT-AUTH-D D4）。導線は API の許可の範囲と揃える: bootstrap の session には出さず、緊急の口座の session には
+         その緊急の手続が解除を許す時だけ出す（UserPageController#mfaResetAvailable。ENT-BREAKGLASS-UI B3） -->
+    <div id="mfa-reset-available" hidden th:if="${mfaResetAvailable}"></div>
+    <!-- 利用者の削除の導線も同じく、緊急の口座の session ではその緊急の手続が削除を許す時だけ出す（ENT-BREAKGLASS-UI B3） -->
+    <div id="user-delete-available" hidden th:if="${userDeleteAvailable}"></div>
     <div class="modal fade" id="mfaResetModal" tabindex="-1" aria-hidden="true" aria-labelledby="mfaResetTitle">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content bg-card border-dark shadow-lg">
@@ -398,7 +540,7 @@
                                 <option value="営業" th:text="#{user.role.sales}">営業</option>
                                 <option value="HR" th:text="#{user.role.hr}">HR</option>
                                 <option value="マネージャー" th:text="#{user.role.manager}">マネージャー</option>
-                                <option value="要員">要員</option>
+                                <option value="要員" th:text="#{user.role.member}">要員</option>
                             </select>
                         </div>
                         <div class="mb-3">
@@ -423,6 +565,7 @@
     <script th:src="@{/js/modules/user.js}"></script>
     <script th:src="@{/js/modules/user-permission-groups.js}"></script>
     <script th:if="${singleSignOnEnabled}" th:src="@{/js/modules/user-sso.js}"></script>
+    <script th:if="${session == null or (session.SES_BOOTSTRAP_SESSION == null and session.SES_BREAK_GLASS_INCIDENT_ID == null)}" th:src="@{/js/modules/user-break-glass.js}"></script>
     <script>
         document.getElementById('userModal').addEventListener('hidden.bs.modal', function () {
             document.getElementById('user-form').reset();

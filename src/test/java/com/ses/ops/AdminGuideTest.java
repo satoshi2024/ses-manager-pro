@@ -226,6 +226,49 @@ class AdminGuideTest {
         assertThat(section(guide, "### 5.4 ", "## 6. ")).contains("**緊急の口座の準備（準備の期間の後）**");
     }
 
+    /**
+     * 緊急の口座: 「緊急の手続」の tab（起票・承認・終了と一覧）と、登録し直し（二人の確認・設定コードの時間）を画面の名前で書き、緊急の入口の
+     * 緊急の口座の画面の印（盾は出る・ごみ箱は出ない）を画面と同じに書く。AWS の手順書の 7.8 は 5.4 の「緊急の手続」を指す。
+     *
+     * <p>登録し直しは、シングルサインオンの方式でも同じ画面で行う（利用者の決定 2026-12-08）。企業に渡す文書は、緊急の口座の登録し直しを
+     * 「製品の提供元へ連絡」にしない（提供元は企業の AWS にも DB にも入れない）。</p>
+     */
+    @Test
+    void 緊急の手続の章は画面の名前と登録し直しの時間をcodeと同じに書きAWSの手順書から指される() throws Exception {
+        String guide = Files.readString(GUIDE);
+        Map<String, String> messages = messageValues();
+        String tab = messages.get("breakGlass.tab");
+        String reset = messages.get("breakGlass.reset.title");
+        String emergency = section(guide, "### 5.4 ", "## 6. ");
+        assertThat(emergency).doesNotContain("提供元").doesNotContain("この画面から登録し直せません");
+        assertThat(section(guide, "### 5.3 ", "### 5.4 ")).doesNotContain("提供元");
+        assertThat(section(guide, "### 2.5 ", "### 2.6 ")).contains("5.4 の「" + reset + "」").doesNotContain("準備の期間にしかできません");
+        assertThat(emergency).contains("**" + reset + "**（どちらの方式でも）").contains("渡された URL を開きます")
+                .contains("`https://<PublicHostName>/activate`");
+        assertThat(emergency).contains("「" + tab + "」の tab")
+                .contains("「" + reset + "」").contains("「" + messages.get("breakGlass.create.button") + "」")
+                .contains("「" + messages.get("breakGlass.approve.button") + "」").contains("「" + messages.get("breakGlass.close.button") + "」")
+                .contains("「" + messages.get("breakGlass.cancel.button") + "」").contains("「" + messages.get("breakGlass.reset.submit") + "」")
+                .contains("コードは " + UserActivationPurpose.BREAK_GLASS_RESET.lifetime().toHours() + " 時間有効")
+                .contains("認証アプリの登録の解除（盾の印）").contains("利用者の削除のごみ箱の印も");
+        for (String column : List.of("status", "requestedBy", "approvedBy", "reason", "until", "actions")) {
+            assertThat(emergency).as("一覧の列 " + column).contains("「" + messages.get("breakGlass.col." + column) + "」");
+        }
+        assertThat(section(guide, "## 3. ", "### 3.1 ")).contains("「" + tab + "」");
+        assertThat(section(guide, "### 5.3 ", "### 5.4 ")).contains("「" + reset + "」").doesNotContain("この版の画面では登録し直せません");
+        // 2.6 の 5: 緊急の口座の保持者がするのは、本人の手順（3・4）。発行（1・2）は管理者が 1 で済ませている
+        assertThat(section(guide, "### 2.6 ", "### 2.7 ")).contains("緊急の口座の保持者も、3・4 のとおりに").doesNotContain("1〜4 のとおりに");
+
+        String aws = Files.readString(AWS_README);
+        String section78 = section(aws, "### 7.8 ", "## 8. ");
+        assertThat(section78).contains("製品の手順書の 5.4 の「" + tab + "」").contains("盾の印が出て、削除のごみ箱の印は出ません")
+                .contains("「" + reset + "」").contains("`OIDC` でも `LOCAL` でも").doesNotContain("提供元")
+                .contains("`OIDC` なら 2.5 の 4、`LOCAL` なら 2.6 の 5").contains("「緊急の口座の準備（準備の期間の後）」");
+        // 7.6: 外部システムとの 2 つの機能は、開いた後に起動し直す（版上げの手順書が「README の 7.6 のとおり起動し直します」と指す）
+        assertThat(section(aws, "### 7.6 ", "### 7.7 ")).contains("開いた後、7.1 の 1 と 3 で起動し直します")
+                .contains("開いた後、受信と同じく 7.1 の 1 と 3 で起動し直します");
+    }
+
     /** 外部への送信の 2 つの時: 開くのは次の起動、閉じるのはすぐ（AWS の手順書と手引きが同じことを言う）。 */
     @Test
     void 次の起動で効く機能は閉じるのがすぐだと両方の手順書に書く() throws Exception {

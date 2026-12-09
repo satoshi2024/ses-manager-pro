@@ -7,7 +7,8 @@
 <!-- 設定コードでの本人の設定（ENT-AUTH-E A3）。未認証で開く独立の画面。コードは URL の fragment か手入力で受け、server へは body だけで送る。 -->
 <main class="account-security-card" id="activation" th:attr="data-msg-network=#{error.networkError},data-msg-copied=#{mfaSetup.copied},
       data-msg-mismatch=#{activation.passwordMismatch},data-title-initial=#{activation.purpose.INITIAL},
-      data-title-password=#{activation.purpose.PASSWORD_RESET},data-title-mfa=#{activation.purpose.MFA_RESET}">
+      data-title-password=#{activation.purpose.PASSWORD_RESET},data-title-mfa=#{activation.purpose.MFA_RESET},
+      data-title-break-glass=#{activation.purpose.BREAK_GLASS_RESET}">
     <h1 class="h4 fw-bold mb-3">
         <i class="bi bi-person-check me-2" aria-hidden="true"></i><span th:text="#{activation.title}">口座の設定</span>
     </h1>
