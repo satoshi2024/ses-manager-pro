@@ -50,7 +50,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>{@code scripts/release/image-licenses.json}: image の OS の package の一覧に出ない application（ClamAV）の license。版は ClamAV の
  *   派生 image の base（署名を含まない _base の tag）の版と同じで、行はその版の上流の tag の COPYING.txt と COPYING/ の下の file を指し、
  *   全文の SHA-256 を持つ。crates（libclamav に組み込まれる Rust の部品）は、その版の上流の release の tarball を指し、crate ごとの全文の
- *   SHA-256 を持つ。</li>
+ *   SHA-256 を持つ。rustStandardLibrary（libclamav に必ず組み込まれる Rust の標準 library）は版を書かず、既に一式にある MIT と Apache-2.0
+ *   の全文を指す。</li>
  *   <li>{@code src/main/resources/licenses}: repo に置いた第三者の license の全文（同じ版の公式の文を LF にした物。JAR の licenses/ の下に
  *   入る）。bundled-components.json の licenseText と maven-licenses.json・image-licenses.json の texts が指す物と、過不足なく一致する。texts の library は
  *   試験の classpath にある（JAR そのものか、classpath の JAR に含まれる物）。maven-licenses.json の sources（license が GPL・LGPL・AGPL・
@@ -156,6 +157,8 @@ class ReleaseBundledComponentsTest {
         JsonNode clamav = mapper.readTree(Files.readString(IMAGE_LICENSES, StandardCharsets.UTF_8)).path("clamav");
         clamav.path("texts").forEach(row -> referenced.add(row.path("licenseText").asText()));
         clamav.path("crates").path("rows").forEach(row -> row.path("texts").forEach(text -> referenced.add(text.path("licenseText").asText())));
+        // Rust の標準 library の行（rustStandardLibrary）の全文は、上の全文のどれかだけを指す（RustのStandard… の試験が見る）。表の通りに足す
+        clamav.path("rustStandardLibrary").path("texts").forEach(text -> referenced.add(text.path("licenseText").asText()));
         assertThat(referenced).as("全文の path は licenses/ の直下の file").allMatch(path -> path.startsWith(LICENSE_DIRECTORY)
                 && path.indexOf('/', LICENSE_DIRECTORY.length()) < 0 && !path.contains(".."));
 
@@ -280,6 +283,42 @@ class ReleaseBundledComponentsTest {
         assertThat(seen.size() + crates.path("cargoLock").path("workspace").size())
                 .as("組み込む crate・組み込まない crate・workspace の member の数の和は、Cargo.lock の crate の数")
                 .isEqualTo(crates.path("cargoLock").path("packages").asInt());
+    }
+
+    /**
+     * image-licenses.json の clamav.rustStandardLibrary（libclamav に必ず組み込まれる Rust の標準 library。Cargo.lock に載らないため crates に
+     * 無く、人が書く）は、license・copyright・texts だけを持ち、版を書かない（記録が無く、推測しない。NOASSERTION にもしない）。license は
+     * MIT OR Apache-2.0 で、texts は MIT と Apache-2.0 の全文を 1 つずつ、既に一式にある全文（ClamAV の license の文か crate の行が指す物）
+     * だけを指し、SHA-256 が repo の file と一致する。crates がある時は必ずある（片方だけなら generate_sbom.py が止める）。式と全文の中身の
+     * 対応は generate_sbom.py が確かめる。
+     */
+    @Test
+    void RustのStandardLibraryの行は版を書かず既に一式にあるMITとApacheの全文を指す() throws Exception {
+        JsonNode clamav = new ObjectMapper().readTree(Files.readString(IMAGE_LICENSES, StandardCharsets.UTF_8)).path("clamav");
+        assertThat(clamav.has("crates")).as("crates がある（Rust の標準 library の行と対）").isTrue();
+        JsonNode library = clamav.path("rustStandardLibrary");
+        List<String> keys = new ArrayList<>();
+        library.fieldNames().forEachRemaining(keys::add);
+        assertThat(keys).as("clamav.rustStandardLibrary の項目（版は書かない）").containsExactlyInAnyOrder("license", "copyright", "texts");
+        assertThat(library.path("license").asText()).as("Rust の標準 library の license").isEqualTo("MIT OR Apache-2.0");
+        assertThat(library.path("copyright").asText()).as("Rust の標準 library の著作権者").isNotBlank().doesNotContain("NOASSERTION");
+
+        Set<String> existing = new LinkedHashSet<>();
+        clamav.path("texts").forEach(row -> existing.add(row.path("licenseText").asText()));
+        clamav.path("crates").path("rows").forEach(row -> row.path("texts").forEach(text -> existing.add(text.path("licenseText").asText())));
+        List<String> licenses = new ArrayList<>();
+        Set<String> paths = new LinkedHashSet<>();
+        for (JsonNode text : library.path("texts")) {
+            List<String> names = new ArrayList<>();
+            text.path("licenses").forEach(name -> names.add(name.asText()));
+            assertThat(names).as("全文 1 つは license 1 つ: %s", text).hasSize(1);
+            licenses.addAll(names);
+            String path = text.path("licenseText").asText();
+            assertThat(paths.add(path)).as("全文を 2 回指さない: %s", path).isTrue();
+            assertThat(existing).as("既に一式にある全文（新しい全文の file を置かない）").contains(path);
+            assertThat(sha256(RESOURCES.resolve(path))).as("Rust の標準 library の全文 %s の SHA-256", path).isEqualTo(text.path("sha256").asText());
+        }
+        assertThat(licenses).as("MIT と Apache-2.0 の全文").containsExactlyInAnyOrder("MIT", "Apache-2.0");
     }
 
     /** component と、その中に含まれる物（bundled）の licenseText（null でない物。path 1 つか、path の配列）。 */
