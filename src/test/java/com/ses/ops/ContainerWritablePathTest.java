@@ -122,6 +122,11 @@ class ContainerWritablePathTest {
                 .doesNotContain("until update_signatures").doesNotContain("if update_signatures");
         // 打ち切った取得の残り、裏の process、公式の配布元の指定
         assertThat(entrypoint).contains("rm -rf /var/lib/clamav/tmp.*").contains("stop_background").contains("grep -Fiq '.clamav.net'");
+        // 打ち切ったかは経過時間で決める（打ち切った時の終了 code は timeout の作りで違い、Alpine の busybox は 124 でなく 143 か 137）
+        List<String> code = entrypoint.lines().map(String::strip).filter(line -> !line.startsWith("#")).toList();
+        assertThat(code).contains("update_started=$(date +%s)")
+                .contains("if [ \"$update_code\" -ne 0 ] && [ $(($(date +%s) - update_started)) -ge \"$limit\" ]; then")
+                .noneMatch(line -> line.matches(".*\"\\$update_code\" -eq (124|137|143).*"));
         assertThat(Path.of("scripts", "release", "clamav-entrypoint-test.sh")).exists();
     }
 

@@ -78,6 +78,28 @@ while [ "$count" -lt "${STUB_CLAMD_SECONDS:-60}" ]; do sleep 1; count=$((count +
 exit 137
 EOF
 chmod +x "$work/bin/freshclam" "$work/bin/clamd"
+# Alpine の busybox の timeout と同じ形の stub（実の image は coreutils を入れないため、busybox の applet が動く見込み）。自分を PROG に
+# 置き換え（exec）、見張りの process が上限で TERM を、-k の秒の後にまだ動いていれば KILL を送る。打ち切られた時の終了 code は、PROG を
+# 止めた signal の code（TERM なら 143）で、host の GNU の coreutils の 124 にはならない。この dir を PATH の先に置いた case だけが使う
+mkdir -p "$work/busybox"
+cat > "$work/busybox/timeout" <<'EOF'
+#!/bin/sh
+kill_after=0
+if [ "$1" = -k ]; then kill_after=$2; shift 2; fi
+limit=$1
+shift
+target=$$
+(
+  i=0
+  while [ "$i" -lt "$limit" ]; do sleep 1; kill -0 "$target" 2> /dev/null || exit 0; i=$((i + 1)); done
+  kill -TERM "$target" 2> /dev/null || exit 0
+  i=0
+  while [ "$i" -lt "$kill_after" ]; do sleep 1; kill -0 "$target" 2> /dev/null || exit 0; i=$((i + 1)); done
+  kill -KILL "$target" 2> /dev/null
+) &
+exec "$@"
+EOF
+chmod +x "$work/busybox/timeout"
 
 cases=0
 mismatched=0
@@ -196,6 +218,29 @@ if started 8; then
   if [ "$elapsed" -le 4 ] && grep -qF 'WARN 署名の取得が 2 秒で終わらないため止めました' "$work/out.txt"; then state=ok; fi
 fi
 finish; result 'main がある時（差分の取得）は短い上限（縮めて 2 秒）で打ち切り、手元の署名で起動する' "$state"
+# 打ち切りは終了 code でなく経過時間で判る: busybox の形の timeout（打ち切られた freshclam は TERM の 143 で終わる）でも WARN を出す
+busybox_path="$work/busybox:$work/bin:$PATH"
+reset; begin=$(date +%s); start PATH="$busybox_path" STUB_FRESHCLAM_HANG=1; state=ng
+if logged "$work/out.txt" 'WARN 署名の取得が 5 秒で終わらないため止めました' 10; then
+  elapsed=$(($(date +%s) - begin))
+  if [ "$elapsed" -ge 4 ] && logged "$work/out.txt" 'main の署名がありません。freshclam の終了 code は 143' 2 && ! started 1; then state=ok; fi
+fi
+finish; result 'busybox の形の timeout で打ち切られ 143 で終わっても、main が無い時は長い上限（縮めて 5 秒）の打ち切りの WARN を出して待つ' "$state"
+fresh; begin=$(date +%s); start PATH="$busybox_path" STUB_FRESHCLAM_HANG=1; state=ng
+if started 8; then
+  elapsed=$(($(date +%s) - begin))
+  if [ "$elapsed" -le 4 ] && grep -qF 'WARN 署名の取得が 2 秒で終わらないため止めました' "$work/out.txt" \
+    && grep -qF 'WARN freshclam が失敗しました（終了 code 143）' "$work/out.txt"; then state=ok; fi
+fi
+finish; result 'busybox の形の timeout で打ち切られ 143 で終わっても、main がある時は短い上限（縮めて 2 秒）の打ち切りの WARN を出して起動する' "$state"
+# 上限より前に失敗で終わった取得は、終了 code が打ち切りの物と同じでも、打ち切りの WARN を出さない
+for quick in 124 137 143; do
+  fresh; start STUB_FRESHCLAM_CODE=$quick; state=ng
+  if started 8 && logged "$work/out.txt" "WARN freshclam が失敗しました（終了 code $quick）" 2 && ! grep -qF 'WARN 署名の取得が' "$work/out.txt"; then
+    state=ok
+  fi
+  finish; result "上限より前に終了 code $quick で終わった取得は、打ち切りの WARN を出さずに起動する" "$state"
+done
 # image は署名を持たないため、新しい task は署名の無い volume から始め、最初の取得で全てを取ってから clamd を起動する
 reset; start STUB_FRESHCLAM_FETCHES=1; state=ng
 if started 8 && logged "$work/out.txt" 'clamd を起動します（daily の署名は 0 時間前）' 2 && ! grep -qF 'WARN' "$work/out.txt" \
