@@ -22,6 +22,11 @@ license の file が無い crate と、file が license の式を満たさない
 SPDX の license-list-data の tag の text/<id>.txt を先に置いておく）を指し、Cargo.toml の authors（mail address を除く）を著作者として書く。
 既定（照合）: tarball から求めた物が、表と全文の file と一字一句同じか。ClamAV の版、Cargo.lock の crate の版、tarball の SHA-256 のどれかが表と
 違えば失敗する（版を上げた時は、新しい tarball の署名を確かめてから --write で作り直し、差分を人が見る）。
+
+Cargo.lock に載らない Rust の標準 library（std・core・alloc 等。libclamav_rust は staticlib で、build に使った Rust の toolchain から標準 library
+が必ず中に入る）は、この script が求める crate の表に入らない。表の clamav.rustStandardLibrary（license の式・著作権者・既に一式にある全文。
+版は記録が無いため書かない）に人が書き、--write はそれを変えずに残す。照合は、その全文が tarball から求めた表の全文（ClamAV の license の
+文か crate の行が指す物）を指し SHA-256 が同じかも見る（--write は、違えば WARN を出す。texts を直してから照合する）。
 """
 import argparse
 import hashlib
@@ -344,7 +349,7 @@ def dumped(table):
     clamav = table["clamav"]
     out = ["{", '  "_comment": %s,' % line(table["_comment"]), '  "clamav": {', '    "version": %s,' % line(clamav["version"]), '    "texts": [']
     out += ["      %s%s" % (line(row), "," if index < len(clamav["texts"]) - 1 else "") for index, row in enumerate(clamav["texts"])]
-    out.append("    ]%s" % ("," if "crates" in clamav else ""))
+    out.append("    ]%s" % ("," if "crates" in clamav or "rustStandardLibrary" in clamav else ""))
     if "crates" in clamav:
         crates = clamav["crates"]
         out += ['    "crates": {', '      "tarball": %s,' % line(crates["tarball"]), '      "cargoLock": %s,' % line(crates["cargoLock"]),
@@ -352,7 +357,10 @@ def dumped(table):
         out += ["        %s%s" % (line(row), "," if index < len(crates["excluded"]) - 1 else "") for index, row in enumerate(crates["excluded"])]
         out += ["      ],", '      "rows": [']
         out += ["        %s%s" % (line(row), "," if index < len(crates["rows"]) - 1 else "") for index, row in enumerate(crates["rows"])]
-        out += ["      ]", "    }"]
+        out += ["      ]", "    }%s" % ("," if "rustStandardLibrary" in clamav else "")]
+    if "rustStandardLibrary" in clamav:
+        # Rust の標準 library の行は、この script では作らず（Cargo.lock に載らない）、人が書いた物をそのまま残す
+        out.append('    "rustStandardLibrary": %s' % line(clamav["rustStandardLibrary"]))
     out += ["  }", "}"]
     return "\n".join(out) + "\n"
 
@@ -386,6 +394,29 @@ def copying_digests(clamav, files, directory):
     return found
 
 
+def standard_library_problems(clamav, section, bodies, standards, directory):
+    """表の rustStandardLibrary（libclamav に組み込まれる Rust の標準 library。Cargo.lock に載らないため、この script は作らず、--write も変えずに
+    残す）の全文が、tarball から求めた表でも一式にある全文（ClamAV の license の文か crate の行が指す物）を指し、SHA-256 が同じか。違う物の
+    list（行が無ければ、それも違う物にする）。"""
+    library = clamav.get("rustStandardLibrary")
+    if not isinstance(library, dict):
+        return ["表に clamav.rustStandardLibrary（Rust の標準 library の行。人が書く）が無い"]
+    referenced = ({row.get("licenseText") for row in clamav.get("texts") or []}
+                  | {text["licenseText"] for row in section["rows"] for text in row["texts"]})
+    known = dict(bodies)
+    known.update({stored: body for stored, body in standards.values()})
+    problems = []
+    for text in library.get("texts") or []:
+        path = text.get("licenseText") if isinstance(text, dict) else None
+        body = None
+        if isinstance(path, str) and path in referenced:
+            body = known[path] if path in known else repo_text(directory, path)
+        if body is None or hashlib.sha256(body).hexdigest() != text.get("sha256"):
+            problems.append("Rust の標準 library の全文が、tarball から求めた表の全文（ClamAV の license の文か crate の行が指す物）を指していないか、"
+                            "SHA-256 が違う: %s" % (path,))
+    return problems
+
+
 def run(arguments):
     with open(arguments.table, encoding="utf-8") as stream:
         table = json.load(stream)
@@ -414,6 +445,9 @@ def run(arguments):
         with open(arguments.table, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(dumped(table))
         print("書いた: crate %d 件（組み込まない物 %d 件）・全文 %d file" % (len(section["rows"]), len(section["excluded"]), len(bodies)))
+        # Rust の標準 library の行は変えずに残す。新しい全文を指していなければ、人が texts を直してから照合の mode で確かめる（SBOM の生成も止まる）
+        for problem in standard_library_problems(clamav, section, bodies, standard_texts(arguments.licenses), arguments.licenses):
+            print("WARN %s。clamav.rustStandardLibrary の texts を、書いた全文のどれかに直す" % problem)
         return 0
     recorded = clamav.get("crates")
     if not isinstance(recorded, dict):
@@ -434,6 +468,7 @@ def run(arguments):
     for stored, body in sorted(bodies.items()):
         if repo_text(arguments.licenses, stored) != body:
             problems.append("全文の file が tarball の文と違うか、無い: " + stored)
+    problems += standard_library_problems(clamav, section, bodies, standard_texts(arguments.licenses), arguments.licenses)
     if problems:
         raise CrateError("表が tarball と合わない:\n  " + "\n  ".join(problems))
     print("OK   表は tarball と合う: crate %d 件（組み込まない物 %d 件）・全文 %d file" % (len(section["rows"]), len(section["excluded"]), len(bodies)))

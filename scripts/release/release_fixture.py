@@ -114,11 +114,13 @@ def make_jar(arguments):
     # 全文）は、偽物の library には当たらないので入れない。licenseText は path 1 つか path の配列
     texts = {path for item in table["components"] for part in [item] + item.get("bundled", []) if part.get("licenseText")
              for path in ([part["licenseText"]] if isinstance(part["licenseText"], str) else part["licenseText"])}
-    # image の application（ClamAV）の license の全文（image-licenses.json の texts と、Rust の部品（crates）の texts）も本物を入れる
+    # image の application（ClamAV）の license の全文（image-licenses.json の texts と、Rust の部品（crates）の texts と、Rust の標準 library
+    # （rustStandardLibrary）の texts。最後の物は前の 2 つの全文だけを指すが、表の通りに入れる）も本物を入れる
     with open(os.path.join(HERE, "image-licenses.json"), encoding="utf-8") as stream:
         clamav = json.load(stream)["clamav"]
     texts |= {row["licenseText"] for row in clamav["texts"]}
     texts |= {text["licenseText"] for row in clamav.get("crates", {}).get("rows", []) for text in row["texts"]}
+    texts |= {text["licenseText"] for text in clamav.get("rustStandardLibrary", {}).get("texts", [])}
     texts = sorted(texts)
     for item in table["components"]:
         for path in item["files"]:

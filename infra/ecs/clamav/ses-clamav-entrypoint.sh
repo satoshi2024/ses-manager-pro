@@ -209,13 +209,16 @@ update_signatures() {
   if [ ! -f /var/lib/clamav/main.cvd ] && [ ! -f /var/lib/clamav/main.cld ]; then
     limit=$full_update_max_seconds
   fi
+  update_started=$(date +%s)
   timeout -k 10 "$limit" freshclam --stdout --config-file="$initial_conf" &
   update_pid=$!
   wait "$update_pid"
   update_code=$?
   update_pid=''
-  # timeout は打ち切った時に 124（KILL まで要った時は 137）で終わる
-  if [ "$update_code" -eq 124 ] || [ "$update_code" -eq 137 ]; then
+  # 打ち切ったかは、終了 code でなく経過時間で決める。打ち切った時の終了 code は timeout の作りで違う（GNU の coreutils は 124 で、
+  # KILL まで要った時は 137。Alpine の busybox は freshclam を止めた signal の code で、TERM なら 143、KILL なら 137）。失敗で終わり、
+  # 開始から上限の秒数が過ぎていれば打ち切りと数える（秒の単位で数えても、上限で打ち切られた時は必ず上限以上になる）
+  if [ "$update_code" -ne 0 ] && [ $(($(date +%s) - update_started)) -ge "$limit" ]; then
     log "WARN 署名の取得が ${limit} 秒で終わらないため止めました。署名の配布元への経路（proxy・mirror）が遅いか、応答していません"
   fi
 }

@@ -1086,12 +1086,13 @@ def clamav_cases(world):
            clamav["licenses"] == [{"expression": " AND ".join(CLAMAV_LICENSES)}]
            and properties(clamav) == {"ses:license-source": "ClamAV 1.4.7 の公式の source の COPYING.txt と COPYING/", "ses:unrar": unrar,
                                       "ses:signatures": "含めていない（ClamAV が起動の時に、配布元か社内の mirror・proxy から取る）",
-                                      "ses:rust-crates": "%d 件（この component の components）" % len(crates["rows"])}
+                                      "ses:rust-crates": "%d 件（この component の components）" % len(crates["rows"]),
+                                      "ses:rust-standard-library": "この component の components（版の番号は記録されていない）"}
            and [item["name"] for item in image["components"] if item["type"] == "data"] == [], clamav)
     report("一覧の 1 節の ClamAV の行に、license・base の image・COPYING の文・UnRAR の有無を書き、署名の行は無い",
            "- clamav 1.4.7 : %s（base の image（%s）。license は ClamAV 1.4.7 の公式の source の COPYING.txt と COPYING/ の文（2 節）。"
-           "UnRAR の部品（libclamunrar）は %s。組み込まれた Rust の部品（crate）は [%s] の行）\n"
-           % ("、".join(CLAMAV_LICENSES), release_fixture.CLAMAV_BASE, unrar, generate_sbom.CRATE_KIND) in text
+           "UnRAR の部品（libclamunrar）は %s。組み込まれた Rust の部品（crate）は [%s] の行、組み込まれた Rust の標準 library は [%s] の行）\n"
+           % ("、".join(CLAMAV_LICENSES), release_fixture.CLAMAV_BASE, unrar, generate_sbom.CRATE_KIND, generate_sbom.RUST_STD_KIND) in text
            and "clamav-signatures" not in text and "/var/lib/clamav" not in text, text[:6000])
     labels = ["[%s] clamav 1.4.7（%s（%s））" % ("%d", row["file"], row["source"]) for row in table["clamav"]["texts"]]
     report("一覧の 2 節に、COPYING.txt と COPYING/ の全ての文（OpenSSL の例外の文と UnRAR の文を含む）を、取った URL と共に写す",
@@ -1113,7 +1114,7 @@ def clamav_cases(world):
     kind = generate_sbom.CRATE_KIND
     refs = lambda item: [entry["url"] for entry in item.get("externalReferences", []) if entry.get("comment") == "source の入手先"]
     rows = {(row["name"], row["version"]): row for row in crates["rows"]}
-    nested = {(item["name"], item["version"]): item for item in clamav.get("components", [])}
+    nested = {(item["name"], item["version"]): item for item in clamav.get("components", []) if item["bom-ref"].startswith("clamav-crate:")}
     registry = lambda row: row["source"] == generate_sbom.CRATE_REGISTRY_SOURCE % (row["name"], row["name"], row["version"])
     report("組み込まれた crate は全て clamav の component の下にあり、bom-ref・purl（crates.io の物だけ）・license（1 つは id、式は expression）は表の通り",
            sorted(nested) == sorted(rows) and len(rows) == len(crates["rows"]) > 100
@@ -1153,10 +1154,51 @@ def clamav_cases(world):
            and "University of Illinois/NCSA Open Source License" in text and "Mozilla Public License Version 2.0" in text,
            [label for label in labels if label not in text][:5])
     report("一覧の 1 節の注に、組み込まれた crate の数と、OR と AND の読み方と、全文の場所を業務の言葉で書く",
-           "ClamAV には、Rust の言語で書かれた部品（crate）%d 件が組み込まれています（1 節の「%s」）。" % (len(rows), kind) in text
+           "ClamAV には、Rust の言語で書かれた部品（crate）%d 件と、Rust の標準 library（std・core・alloc 等）が組み込まれています\n"
+           "（1 節の「%s」と「%s」）。" % (len(rows), kind, generate_sbom.RUST_STD_KIND) in text
            and "OR で並ぶ物は、どれかを選べる物、AND で並ぶ物は、全てに従う物です" in text, text[:6000])
     report("crate は license の分からない物にも全文の無い物にも入手先の無い物にも出ない",
            not [item for item in gaps["unknownLicense"] + gaps["missingText"] + gaps["missingSource"] if item["kind"] == kind], gaps)
+
+    # libclamav に組み込まれた Rust の標準 library（Cargo.lock に載らない）: 別の行と、clamav の component の下の component。版は番号を書かず
+    # （NOASSERTION にも推測にもしない）、全文は crate の行と同じ文（新しい全文を作らない）
+    std_kind, std_name = generate_sbom.RUST_STD_KIND, generate_sbom.RUST_STD_NAME
+    library = table["clamav"]["rustStandardLibrary"]
+    standards = [item for item in clamav.get("components", []) if item["bom-ref"] == "clamav-rust-standard-library"]
+    reason = ("std・core・alloc は MIT OR Apache-2.0 だが、一緒に組み込まれる compiler_builtins は MIT AND Apache-2.0 WITH LLVM-exception 等を"
+              "含むため、全体を両方の条件で示した")
+    report("Rust の標準 library は clamav の component の下の component 1 つで、version を書かず、license は MIT AND Apache-2.0 WITH LLVM-exception の expression",
+           len(standards) == 1 and standards[0]["type"] == "library" and standards[0]["name"] == std_name and "version" not in standards[0]
+           and "purl" not in standards[0] and library["license"] == "MIT AND Apache-2.0 WITH LLVM-exception" == generate_sbom.RUST_STD_LICENSE
+           and standards[0]["licenses"] == [{"expression": "MIT AND Apache-2.0 WITH LLVM-exception"}]
+           and standards[0]["description"] == "ClamAV 1.4.7 の build に使われた Rust の標準 library。版の番号は記録されていないため書いていない"
+           and standards[0]["copyright"] == library["copyright"] and "LLVM" in library["copyright"]
+           and properties(standards[0]) == {"ses:license-source": reason + "（全文は一覧の 2 節）",
+                                            "ses:version": "記録されていない（ClamAV 1.4.7 の build に使われた版）"}
+           and generate_sbom.NOASSERTION not in json.dumps(standards[0], ensure_ascii=False)
+           and len(clamav["components"]) == len(crates["rows"]) + 1, standards)
+    std_line = ("\n[%s]\n\n- %s ClamAV 1.4.7 の build に使われた版 : MIT AND Apache-2.0 WITH LLVM-exception（%s。"
+                "ClamAV の build に使われた Rust の toolchain から組み込まれ、ClamAV の source の部品の一覧（Cargo.lock）には載らない。"
+                "版の番号は記録されていないため書いていない。著作権者: %s）\n" % (std_kind, std_name, reason, library["copyright"]))
+    report("一覧の 1 節に、Rust の標準 library の行を、版の番号の代わりに「ClamAV 1.4.7 の build に使われた版」と書き、式の理由を書く（NOASSERTION にしない）",
+           std_line in text and "%s NOASSERTION" % std_name not in text, text[text.find("[%s]" % std_kind) - 200:][:1200])
+    std_labels = ["%s ClamAV 1.4.7 の build に使われた版（「MIT AND Apache-2.0 WITH LLVM-exception」のうち %s の文。著作権者: %s）"
+                  % (std_name, name, library["copyright"]) for name in ("MIT", "Apache-2.0・Apache-2.0 WITH LLVM-exception")]
+    referenced = {entry["licenseText"] for row in crates["rows"] for entry in row["texts"]} | {row["licenseText"] for row in table["clamav"]["texts"]}
+    report("一覧の 2 節の MIT の文と LLVM の例外付きの Apache-2.0 の文（crate の行と同じ文）に、Rust の標準 library の名前を足し、新しい全文の file を指さない",
+           all(label in text for label in std_labels)
+           and sorted(item["licenses"] for item in library["texts"]) == [["Apache-2.0", "Apache-2.0 WITH LLVM-exception"], ["MIT"]]
+           and sorted(item["licenseText"] for item in library["texts"]) == ["licenses/clamav-1.4.7-crate-adler2-2.0.1-LICENSE-MIT.txt",
+                                                                           "licenses/clamav-1.4.7-crate-linux-raw-sys-0.4.13-LICENSE-Apache-2.0_WITH_LLVM-exception.txt"]
+           and all(item["licenseText"] in referenced for item in library["texts"]), [label for label in std_labels if label not in text])
+    report("一覧の 1 節の注に、Rust の標準 library を別の行にした理由と、版を書かない理由と、std・core・alloc と compiler_builtins の条件を合わせた license を業務の言葉で書く",
+           "Rust の標準 library は、ClamAV の build に使われた Rust の toolchain から組み込まれる物で、ClamAV の source の部品の一覧\n"
+           "（Cargo.lock）に載らないため、別の行にしました。版の番号は記録されていないため書いていません。license は、std・core・alloc\n"
+           "は MIT OR Apache-2.0 ですが、一緒に組み込まれる compiler_builtins が MIT AND Apache-2.0 WITH LLVM-exception 等を含むため、\n"
+           "全体を両方の条件（MIT AND Apache-2.0 WITH LLVM-exception）で示しました。全文は 2 節にあります。" in text
+           and "license は Rust の project が" not in text, text[:8000])
+    report("Rust の標準 library は license の分からない物にも全文の無い物にも入手先の無い物にも出ない",
+           not [item for item in gaps["unknownLicense"] + gaps["missingText"] + gaps["missingSource"] if item["kind"] == std_kind], gaps)
 
     saved = release_fixture.CLAMAV_FILES, release_fixture.CLAMAV_BASE
 
@@ -1263,6 +1305,8 @@ def clamav_cases(world):
     section = lambda changed: changed["clamav"]["crates"]
     crate = lambda changed, name: [item for item in section(changed)["rows"] if item["name"] == name][0]
     standard = lambda changed: [item for entry in section(changed)["rows"] for item in entry["texts"] if item["file"] is None][0]
+    rust_std = lambda changed: changed["clamav"]["rustStandardLibrary"]
+    rust_text = lambda changed, name: [item for item in rust_std(changed)["texts"] if item["licenses"] == [name]][0]
     placeholder = clamav_images(os.path.join(world.base, "clamav-placeholder"), placeholder=True)
 
     # crate の表（clamav.crates）が無ければ（全文も無い一式）、試しは license の分からない物と入手先の無い物を報告して続け、正式の版は止まる
@@ -1272,7 +1316,7 @@ def clamav_cases(world):
     for name, padding in (("app", 0), ("migrator", 64)):
         world.layout(images, name, padding=padding, jar=jar)
     shutil.copytree(os.path.join(world.images, "clamav"), os.path.join(images, "clamav"))
-    target = edited(lambda c: c["clamav"].pop("crates"))
+    target = edited(lambda c: (c["clamav"].pop("crates"), c["clamav"].pop("rustStandardLibrary")))
     out = os.path.join(world.base, "sbom-without-crates")
     expect("crate の表の無い ClamAV（試しは報告だけで続ける）", generate_sbom.main,
            world.sbom_arguments(out, jar=jar, images=images, image_licenses=target), 0, "source の入手先の無い物 ")
@@ -1281,7 +1325,8 @@ def clamav_cases(world):
     report("crate の表が無ければ、crate を license の分からない物と入手先の無い物にし、一覧に分からないと書く",
            [item["name"] for item in gaps["unknownLicense"] if item["kind"] == kind] == ["clamav-rust-crates"]
            and [item["name"] for item in gaps["missingSource"] if item["kind"] == kind] == ["clamav-rust-crates"]
-           and "Rust の言語で書かれた部品（crate）の license は、この版の一覧では分かっていません（NOASSERTION）。" in text, (gaps, text[:4000]))
+           and "Rust の言語で書かれた部品（crate）の license は、この版の一覧では分かっていません（NOASSERTION）。" in text
+           and generate_sbom.RUST_STD_KIND not in text, (gaps, text[:4000]))
     out = os.path.join(world.base, "sbom-without-crates-formal")
     expect("crate の表の無い ClamAV は、他の不足を全て許しても正式の版で止まる", generate_sbom.main,
            world.sbom_arguments(out, jar=jar, images=images, formal=True, allowances=world.allowances, image_licenses=target), 1,
@@ -1314,6 +1359,32 @@ def clamav_cases(world):
             ("crate の source が crates.io でも GitHub の commit でもない", lambda c: crate(c, "adler2").update(source="https://example.com/a.crate"),
              "source は crates.io の物"),
             ("crate の余分な項目", lambda c: crate(c, "adler2").update(note="x"), "rows の行の項目が違う"),
+            ("crate の表だけで Rust の標準 library の行が無い", lambda c: c["clamav"].pop("rustStandardLibrary"),
+             "crates と rustStandardLibrary は、両方書くか、両方書かない"),
+            ("Rust の標準 library の行だけで crate の表が無い", lambda c: c["clamav"].pop("crates"),
+             "crates と rustStandardLibrary は、両方書くか、両方書かない"),
+            ("Rust の標準 library の行に版を書く（推測しない）", lambda c: rust_std(c).update(version="1.80.0"), "rustStandardLibrary の項目が違う"),
+            ("Rust の標準 library の行に版を NOASSERTION で書く", lambda c: rust_std(c).update(version=generate_sbom.NOASSERTION),
+             "rustStandardLibrary の項目が違う"),
+            ("Rust の標準 library の著作権者が空", lambda c: rust_std(c).update(copyright=" "), "rustStandardLibrary の copyright"),
+            ("Rust の標準 library の license が NOASSERTION", lambda c: rust_std(c).update(license=generate_sbom.NOASSERTION),
+             "rustStandardLibrary の license は SPDX の式"),
+            ("Rust の標準 library の license の式を全文が満たさない", lambda c: rust_std(c).update(license="MIT AND Zlib"),
+             "rustStandardLibrary の全文が、license の式を満たさない"),
+            ("Rust の標準 library の license を std・core・alloc だけの式（MIT OR Apache-2.0）にする",
+             lambda c: rust_std(c).update(license="MIT OR Apache-2.0"), "rustStandardLibrary の license は MIT AND Apache-2.0 WITH LLVM-exception"),
+            ("Rust の標準 library の LLVM の例外付きの全文が無い（MIT だけ）",
+             lambda c: rust_std(c).update(texts=[rust_text(c, "MIT")]), "rustStandardLibrary の全文が、license の式を満たさない"),
+            ("Rust の標準 library の全文が無い", lambda c: rust_std(c).update(texts=[]), "rustStandardLibrary の texts は配列"),
+            ("Rust の標準 library の全文の SHA-256 が表の値と違う", lambda c: rust_text(c, "MIT").update(sha256="0" * 64),
+             "license の全文の SHA-256 が表の値と違う"),
+            ("Rust の標準 library の全文の licenses が中身と違う", lambda c: rust_text(c, "MIT").update(licenses=["Apache-2.0"]),
+             "rustStandardLibrary の texts の licenses が、全文の中身から分かる license"),
+            ("Rust の標準 library の全文が、一式に既にある全文でない", lambda c: rust_text(c, "MIT").update(licenseText="licenses/none.txt"),
+             "既に一式にある全文"),
+            ("Rust の標準 library の全文が重なる", lambda c: rust_std(c)["texts"].append(dict(rust_text(c, "MIT"))), "既に一式にある全文"),
+            ("Rust の標準 library の全文の行の余分な項目", lambda c: rust_text(c, "MIT").update(file="LICENSE-MIT"),
+             "rustStandardLibrary の texts の行の項目が違う"),
             ("tarball の URL が版の物でない", lambda c: section(c)["tarball"].update(url=section(c)["tarball"]["url"].replace("1.4.7", "1.4.6")),
              "clamav.crates.tarball"),
             ("署名を確かめた鍵が無い", lambda c: section(c)["tarball"].pop("signingKey"), "clamav.crates.tarball"),
@@ -1417,19 +1488,29 @@ def crate_tool_cases(world):
     with open(os.path.join(licenses, "clamav-9.9.8-crate-old-0.1.0-LICENSE.txt"), "w", encoding="utf-8") as stream:
         stream.write("old\n")
     table = os.path.join(base, "image-licenses.json")
+    # Rust の標準 library の行は人が書く（crate の表を作る前からあってよい）。--write はそのまま残し、照合はその全文が crate の行の全文かを見る
+    rust_std = {"license": "MIT OR Apache-2.0", "copyright": "Rust の project の貢献者（self-test）", "texts": [
+        {"licenses": ["MIT"], "licenseText": "licenses/clamav-9.9.9-crate-alpha-1.0.0-LICENSE-MIT.txt", "sha256": generate_sbom.sha256(CRATE_MIT.encode("utf-8"))},
+        {"licenses": ["Apache-2.0"], "licenseText": "licenses/clamav-9.9.9-crate-alpha-1.0.0-LICENSE-APACHE.txt",
+         "sha256": generate_sbom.sha256(CRATE_APACHE.encode("utf-8"))}]}
     with open(table, "w", encoding="utf-8") as stream:
         json.dump({"_comment": "self-test", "clamav": {"version": "9.9.9", "texts": [
             {"file": "COPYING.txt", "license": "GPL-2.0-only", "licenseText": "licenses/clamav-9.9.9-COPYING.txt",
-             "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-9.9.9/COPYING.txt"}]}}, stream, ensure_ascii=False)
+             "source": "https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-9.9.9/COPYING.txt"}], "rustStandardLibrary": rust_std}},
+                  stream, ensure_ascii=False)
     tarball = crate_tarball(os.path.join(base, "clamav-9.9.9.tar.gz"))
     arguments = lambda *extra, tar=tarball: ["--tarball", tar, "--table", table, "--licenses", licenses] + list(extra)
     key = "5BADCA2665EF59DCF8A23D8B707F0DB480836771"
     read = lambda path: open(path, "rb").read()
     expect("crate の表: 表に crate の表が無ければ、照合は失敗する", clamav_crates.main, arguments(), 1, "clamav.crates が無い")
     expect("crate の表: --write は署名を確かめた鍵の fingerprint を求める", clamav_crates.main, arguments("--write"), 1, "--signing-key")
-    expect("crate の表: tarball から作る", clamav_crates.main, arguments("--write", "--signing-key", key), 0,
-           "書いた: crate 4 件（組み込まない物 6 件）・全文 4 file")
+    code, output = call(clamav_crates.main, arguments("--write", "--signing-key", key))
+    report("crate の表: tarball から作る（Rust の標準 library の行の全文が書いた全文を指していれば、WARN は出ない）",
+           code == 0 and "書いた: crate 4 件（組み込まない物 6 件）・全文 4 file" in output and "WARN" not in output, output)
     written = json.load(open(table, encoding="utf-8"))
+    report("crate の表: --write は Rust の標準 library の行（人が書く）を変えずに、crates の後に残す",
+           written["clamav"].get("rustStandardLibrary") == rust_std and list(written["clamav"]) == ["version", "texts", "crates", "rustStandardLibrary"],
+           written["clamav"].get("rustStandardLibrary"))
     crates = written["clamav"]["crates"]
     rows = {(row["name"], row["version"]): row for row in crates["rows"]}
     report("crate の表: 通常の依存と、改名した依存と、判断の付かない cfg（fuzzing）の依存を辿り、版の付いた vendor の dir の crate も読む",
@@ -1468,6 +1549,32 @@ def crate_tool_cases(world):
            and written["clamav"]["texts"][0]["sha256"] == generate_sbom.sha256(b"GNU GENERAL PUBLIC LICENSE (self-test)\n"),
            (crates["tarball"], written["clamav"]["texts"]))
     expect("crate の表: 作った表は tarball と合う", clamav_crates.main, arguments(), 0, "OK   表は tarball と合う: crate 4 件")
+    # Rust の標準 library の行: 無いか、全文が crate の行の全文でないか、SHA-256 が違えば、照合は止まり、--write は WARN を出す
+    saved_table = read(table)
+
+    def standard_library(change):
+        edited_table = json.loads(saved_table.decode("utf-8"))
+        change(edited_table["clamav"])
+        with open(table, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(clamav_crates.dumped(edited_table))
+
+    for title, change, message in (
+            ("行が無い", lambda c: c.pop("rustStandardLibrary"), "表に clamav.rustStandardLibrary（Rust の標準 library の行。人が書く）が無い"),
+            ("全文が crate の行の全文でない（版を上げて名前が変わった）",
+             lambda c: c["rustStandardLibrary"]["texts"][0].update(licenseText="licenses/clamav-9.9.8-crate-alpha-1.0.0-LICENSE-MIT.txt"),
+             "Rust の標準 library の全文が、tarball から求めた表の全文（ClamAV の license の文か crate の行が指す物）を指していないか、SHA-256 が違う: "
+             "licenses/clamav-9.9.8-crate-alpha-1.0.0-LICENSE-MIT.txt"),
+            ("全文の SHA-256 が違う", lambda c: c["rustStandardLibrary"]["texts"][1].update(sha256="0" * 64),
+             "SHA-256 が違う: licenses/clamav-9.9.9-crate-alpha-1.0.0-LICENSE-APACHE.txt")):
+        standard_library(change)
+        expect("crate の表: Rust の標準 library の%sなら、照合は止まる" % title, clamav_crates.main, arguments(), 1, message)
+        code, output = call(clamav_crates.main, arguments("--write", "--signing-key", key))
+        report("crate の表: Rust の標準 library の%sなら、--write は書いた後に WARN を出す" % title,
+               code == 0 and "書いた: crate 4 件" in output
+               and any(line.strip().startswith("WARN ") and message in line for line in output.splitlines()), output)
+    with open(table, "wb") as stream:
+        stream.write(saved_table)
+    expect("crate の表: Rust の標準 library の行を戻せば、照合は通る", clamav_crates.main, arguments(), 0, "OK   表は tarball と合う: crate 4 件")
     # 照合の失敗
     other = os.path.join(base, "other")
     expect("crate の表: Cargo.lock の crate の版が表と違えば止まる", clamav_crates.main,
