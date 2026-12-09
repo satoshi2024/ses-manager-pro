@@ -25,6 +25,7 @@ import java.time.ZoneOffset;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -35,6 +36,7 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.mockito.ArgumentMatchers.eq;
 
 class BreakGlassServiceImplTest {
@@ -44,6 +46,7 @@ class BreakGlassServiceImplTest {
     private final AuditLogMapper auditMapper = mock(AuditLogMapper.class);
     private final PersistentSessionService sessionService = mock(PersistentSessionService.class);
     private final NotificationService notificationService = mock(NotificationService.class);
+    private final com.ses.mapper.UserActivationMapper activationMapper = mock(com.ses.mapper.UserActivationMapper.class);
     private final OidcSecurityProperties properties = new OidcSecurityProperties();
     private final Clock clock = Clock.fixed(Instant.parse("2026-07-29T12:00:00Z"), ZoneOffset.UTC);
     private BreakGlassServiceImpl service;
@@ -70,7 +73,7 @@ class BreakGlassServiceImplTest {
         // 名前ごとに行を解決する（全ての名前へ同じ口座を返すと、解決した行が別口座の誤りを検出できない）
         when(userMapper.selectByUsername(any())).thenAnswer(invocation -> storedUser(invocation.getArgument(0)));
         service = new BreakGlassServiceImpl(incidentMapper, userMapper, auditMapper,
-                sessionService, notificationService, properties, clock);
+                sessionService, notificationService, activationMapper, properties, clock);
     }
 
     @Test
@@ -505,6 +508,303 @@ class BreakGlassServiceImplTest {
         assertEquals(BreakGlassService.BreakGlassDecision.ALLOW,
                 service.validateBoundSession(boundRequest("dashboard.view"), authentication));
         verifyNoInteractions(sessionService);
+    }
+
+    // ---------------------------------------------------------------- 一覧と緊急の口座の登録し直し（ENT-BREAKGLASS-UI）
+
+    /** 登録し直しの申請は login を許す行にしない: idp の印を立てた行でも、incident の承認では承認しない（承認は設定コードの発行と一緒）。 */
+    @Test
+    void 緊急の口座の登録し直しの申請はincidentの承認では承認しない() {
+        BreakGlassIncident incident = pending();
+        incident.setIncidentKey(BreakGlassIncidentKind.accountResetKey(1L));
+        when(incidentMapper.selectByIdForUpdate("default", 10L)).thenReturn(incident);
+
+        BusinessException refused = assertThrows(BusinessException.class, () -> service.approve(2L, 10L));
+        assertEquals(409, refused.getCode());
+        assertEquals("error.breakGlass.notApprovable", refused.getMessageKey());
+        assertEquals("PENDING", incident.getStatus());
+        org.mockito.Mockito.verify(incidentMapper, org.mockito.Mockito.never()).updateById(any(BreakGlassIncident.class));
+
+        BreakGlassIncident emergency = pending();
+        emergency.setIncidentKey(BreakGlassIncidentKind.EMERGENCY_PREFIX + "T-1");
+        when(incidentMapper.selectByIdForUpdate("default", 11L)).thenReturn(emergency);
+        assertEquals("error.breakGlass.notApprovable",
+                assertThrows(BusinessException.class, () -> service.approve(2L, 11L)).getMessageKey(), "緊急の入口も承認の対象でない");
+    }
+
+    /** 登録し直しの申請の終了は取消し: 取消しの監査を書き、緊急の口座で入っている session は切らない。通常の手続の終了は切る。 */
+    @Test
+    void 登録し直しの申請の終了は取消しの監査を書き緊急の口座のsessionを切らない() {
+        BreakGlassIncident reset = pending();
+        reset.setIncidentKey(BreakGlassIncidentKind.accountResetKey(1L));
+        reset.setIdpOutageConfirmed(0);
+        when(incidentMapper.selectByIdForUpdate("default", 10L)).thenReturn(reset);
+        org.mockito.ArgumentCaptor<com.ses.entity.AuditLog> audits = org.mockito.ArgumentCaptor.forClass(com.ses.entity.AuditLog.class);
+
+        service.close(2L, 10L);
+
+        assertEquals("CLOSED", reset.getStatus());
+        assertEquals(2L, reset.getClosedBy());
+        verify(auditMapper).insert(audits.capture());
+        assertEquals("BREAK_GLASS_ACCOUNT_RESET_CANCELLED", audits.getValue().getApplicationCode());
+        verifyNoInteractions(sessionService);
+
+        BreakGlassIncident normal = active();
+        when(incidentMapper.selectByIdForUpdate("default", 12L)).thenReturn(normal);
+        when(userMapper.selectByUsernameAndTenant(any(), eq("default"))).thenAnswer(invocation -> storedUser(invocation.getArgument(0)));
+        service.close(2L, 12L);
+        verify(sessionService).revokeAllForUser(1L, "BREAK_GLASS_INCIDENT_CLOSED");
+    }
+
+    /**
+     * 「コード発行済み」の行は、出したコードの今の状態を出す（独立 review（6f7cab34）P3-3）。発行の行は、対象・承認者・承認の時刻の前後で
+     * 引き、1行に決まらない・引けない時は出さない。
+     */
+    @Test
+    void コード発行済みの行は出したコードの今の状態を出す() {
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(clock);
+        java.time.LocalDateTime approvedAt = now.minusHours(3);
+        BreakGlassIncident issued = pending();
+        issued.setId(4L);
+        issued.setIncidentKey(BreakGlassIncidentKind.accountResetKey(1L));
+        issued.setStatus("CLOSED");
+        issued.setApprovedBy1(2L);
+        issued.setApprovedAt1(approvedAt);
+        issued.setClosedBy(2L);
+        issued.setClosedAt(approvedAt);
+        when(incidentMapper.selectPage(any(), any())).thenAnswer(invocation -> {
+            com.baomidou.mybatisplus.extension.plugins.pagination.Page<BreakGlassIncident> page = invocation.getArgument(0);
+            page.setRecords(java.util.List.of(issued));
+            page.setTotal(1);
+            return page;
+        });
+        when(userMapper.selectByIdsIncludingDeleted(any())).thenReturn(java.util.List.of(namedAdmin(1L, "BG-01"), namedAdmin(2L, "ops-b")));
+        java.util.Map<String, com.ses.entity.UserActivation> cases = new java.util.LinkedHashMap<>();
+        cases.put("UNUSED", activationRow(approvedAt, "BREAK_GLASS_RESET", null, now.plusHours(21)));
+        cases.put("EXPIRED", activationRow(approvedAt, "BREAK_GLASS_RESET", null, now.minusSeconds(1)));
+        cases.put("USED", activationRow(approvedAt, null, "CONSUMED", now.plusHours(21)));
+        cases.put("REVOKED", activationRow(approvedAt, null, "REVOKED", now.plusHours(21)));
+        cases.put("REPLACED", activationRow(approvedAt, null, "REISSUED", now.plusHours(21)));
+        cases.put("EXPIRED (sweep)", activationRow(approvedAt, null, "EXPIRED", now.minusHours(1)));
+        for (var entry : cases.entrySet()) {
+            when(activationMapper.selectBreakGlassResetIssued("default", 1L, 2L, approvedAt.minusSeconds(2), approvedAt.plusSeconds(2)))
+                    .thenReturn(java.util.List.of(entry.getValue()));
+            assertEquals(entry.getKey().replace(" (sweep)", ""), service.list(99L, 1, 10).getRecords().get(0).codeState(), entry.getKey());
+        }
+        // 1行に決まらない・知らない終わり方・引けない時は出さない
+        when(activationMapper.selectBreakGlassResetIssued(any(), any(), any(), any(), any())).thenReturn(java.util.List.of(
+                activationRow(approvedAt, "BREAK_GLASS_RESET", null, now.plusHours(21)), activationRow(approvedAt, null, "CONSUMED", now)));
+        assertNull(service.list(99L, 1, 10).getRecords().get(0).codeState(), "2 行");
+        when(activationMapper.selectBreakGlassResetIssued(any(), any(), any(), any(), any()))
+                .thenReturn(java.util.List.of(activationRow(approvedAt, null, "SOMETHING_ELSE", now)));
+        assertNull(service.list(99L, 1, 10).getRecords().get(0).codeState(), "知らない終わり方");
+        when(activationMapper.selectBreakGlassResetIssued(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("db"));
+        var row = service.list(99L, 1, 10).getRecords().get(0);
+        assertNull(row.codeState(), "引けない");
+        assertEquals("ISSUED", row.status(), "状態を引けなくても一覧は出る");
+    }
+
+    private static com.ses.entity.UserActivation activationRow(java.time.LocalDateTime issuedAt, String activePurpose,
+                                                               String closedReason, java.time.LocalDateTime expiresAt) {
+        com.ses.entity.UserActivation row = new com.ses.entity.UserActivation();
+        row.setUserId(1L);
+        row.setPurpose("BREAK_GLASS_RESET");
+        row.setActivePurpose(activePurpose);
+        row.setIssuedBy(2L);
+        row.setIssuedAt(issuedAt);
+        row.setExpiresAt(expiresAt);
+        row.setClosedReason(closedReason);
+        return row;
+    }
+
+    /**
+     * 利用者の決定（2026-12-09。独立 review P3-2 の B）: login を許す別の有効な手続が残る時、終えても緊急の口座の全ての
+     * session を即時に失効させない。終えた手続に束ねた session と束ねの無い session は、次の要求で拒み失効させ、残る手続に
+     * 束ねた session は続く。
+     */
+    @Test
+    void 別の有効な手続が残る時の終了は全てを即時に失効させず終えた手続の束ねは次の要求で拒む() {
+        BreakGlassIncident closing = active();
+        BreakGlassIncident remaining = active();
+        remaining.setId(11L);
+        when(incidentMapper.selectByIdForUpdate("default", 10L)).thenReturn(closing);
+        when(incidentMapper.selectActive("default", java.time.LocalDateTime.now(clock))).thenReturn(remaining);
+        when(userMapper.selectByUsernameAndTenant(any(), eq("default"))).thenAnswer(invocation -> storedUser(invocation.getArgument(0)));
+        org.mockito.ArgumentCaptor<com.ses.entity.AuditLog> audits = org.mockito.ArgumentCaptor.forClass(com.ses.entity.AuditLog.class);
+
+        service.close(2L, 10L);
+
+        assertEquals("CLOSED", closing.getStatus());
+        verify(auditMapper).insert(audits.capture());
+        assertEquals("BREAK_GLASS_CLOSED", audits.getValue().getApplicationCode());
+        verify(sessionService, never()).revokeAllForUser(any(), any());
+
+        // 次の要求: 終えた手続（10）に束ねた session は拒み、その session を失効させる
+        when(incidentMapper.selectByIdAndTenant("default", 10L)).thenReturn(closing);
+        when(incidentMapper.selectByIdAndTenant("default", 11L)).thenReturn(remaining);
+        var authentication = breakGlassAuthentication();
+        MockHttpServletRequest closedBound = boundRequest("dashboard.view");
+        assertEquals(BreakGlassService.BreakGlassDecision.REVOKE, service.validateBoundSession(closedBound, authentication));
+        verify(sessionService).revokeCurrent(closedBound, authentication, "BREAK_GLASS_INCIDENT_EXPIRED");
+        // 束ねの無い session も拒み失効させる
+        MockHttpServletRequest unbound = new MockHttpServletRequest("GET", "/dashboard");
+        unbound.setAttribute(ActionPermissionResolver.REQUEST_ACTION_ATTRIBUTE, "dashboard.view");
+        assertEquals(BreakGlassService.BreakGlassDecision.REVOKE, service.validateBoundSession(unbound, authentication));
+        verify(sessionService).revokeCurrent(unbound, authentication, "BREAK_GLASS_INCIDENT_UNBOUND");
+        // 残る手続（11）に束ねた session は続く
+        MockHttpServletRequest remainingBound = boundRequest("dashboard.view");
+        remainingBound.getSession().setAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE, 11L);
+        assertEquals(BreakGlassService.BreakGlassDecision.ALLOW, service.validateBoundSession(remainingBound, authentication));
+        verify(sessionService, never()).revokeCurrent(eq(remainingBound), any(), any());
+    }
+
+    /** 対照: 他に有効な手続が無い・引けたのが終えた手続そのもの・確かめられない時は、今までどおり全ての session を即時に失効させる。 */
+    @Test
+    void 他に有効な手続が無い時の終了は緊急の口座の全てのsessionを即時に失効させる() {
+        when(userMapper.selectByUsernameAndTenant(any(), eq("default"))).thenAnswer(invocation -> storedUser(invocation.getArgument(0)));
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(clock);
+        BreakGlassIncident sameRow = active();
+        java.util.List<Runnable> lookups = java.util.List.of(
+                () -> when(incidentMapper.selectActive("default", now)).thenReturn(null),
+                () -> when(incidentMapper.selectActive("default", now)).thenReturn(sameRow),
+                () -> when(incidentMapper.selectActive("default", now)).thenThrow(new IllegalStateException("db down")));
+        for (Runnable lookup : lookups) {
+            org.mockito.Mockito.reset(incidentMapper, sessionService);
+            when(incidentMapper.updateById(any(BreakGlassIncident.class))).thenReturn(1);
+            when(incidentMapper.selectByIdForUpdate("default", 10L)).thenReturn(active());
+            lookup.run();
+
+            service.close(2L, 10L);
+
+            verify(sessionService).revokeAllForUser(1L, "BREAK_GLASS_INCIDENT_CLOSED");
+            verify(sessionService).revokeAllForUser(2L, "BREAK_GLASS_INCIDENT_CLOSED");
+        }
+    }
+
+    @Test
+    void 一覧は管理者だけで状態は期限を見て出し名前と種類と許可した操作を付ける() {
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(clock);
+        BreakGlassIncident pending = pending();
+        pending.setId(1L);
+        pending.setIncidentKey("6f1c2b0e-0000-4000-8000-000000000001");
+        pending.setAllowedActions("engineer.view,dashboard.view");
+        BreakGlassIncident expired = active();
+        expired.setId(2L);
+        expired.setIncidentKey("6f1c2b0e-0000-4000-8000-000000000002");
+        expired.setEnabledUntil(now.minusSeconds(1));
+        BreakGlassIncident emergency = active();
+        emergency.setId(3L);
+        emergency.setIncidentKey(BreakGlassIncidentKind.EMERGENCY_PREFIX + "T-9");
+        emergency.setApprovedBy1(null);
+        emergency.setRequestedBy(1L);
+        BreakGlassIncident issued = pending();
+        issued.setId(4L);
+        issued.setIncidentKey(BreakGlassIncidentKind.accountResetKey(1L));
+        issued.setStatus("CLOSED");
+        issued.setApprovedBy1(2L);
+        issued.setApprovedAt1(now.minusHours(3));
+        issued.setClosedBy(2L);
+        issued.setClosedAt(now);
+        issued.setAllowedActions("");
+        BreakGlassIncident cancelled = pending();
+        cancelled.setId(5L);
+        cancelled.setIncidentKey(BreakGlassIncidentKind.accountResetKey(1L));
+        cancelled.setStatus("CLOSED");
+        cancelled.setClosedBy(99L);
+        cancelled.setAllowedActions("");
+        java.util.List<BreakGlassIncident> rows = java.util.List.of(pending, expired, emergency, issued, cancelled);
+        when(incidentMapper.selectPage(any(), any())).thenAnswer(invocation -> {
+            com.baomidou.mybatisplus.extension.plugins.pagination.Page<BreakGlassIncident> page = invocation.getArgument(0);
+            page.setRecords(rows);
+            page.setTotal(rows.size());
+            return page;
+        });
+        SysUser named = namedAdmin(1L, "BG-01");
+        named.setRealName("緊急 口座");
+        SysUser requester = namedAdmin(99L, "ops-a");
+        when(userMapper.selectByIdsIncludingDeleted(any())).thenReturn(java.util.List.of(named, requester, namedAdmin(2L, "ops-b")));
+
+        var page = service.list(99L, 1, 10);
+
+        assertEquals(5, page.getTotal());
+        var views = page.getRecords();
+        assertEquals(java.util.List.of("PENDING", "EXPIRED", "ACTIVE", "ISSUED", "CLOSED"),
+                views.stream().map(com.ses.dto.security.BreakGlassIncidentView::status).toList());
+        assertEquals(java.util.List.of(BreakGlassIncidentKind.NORMAL, BreakGlassIncidentKind.NORMAL, BreakGlassIncidentKind.EMERGENCY,
+                BreakGlassIncidentKind.ACCOUNT_RESET, BreakGlassIncidentKind.ACCOUNT_RESET),
+                views.stream().map(com.ses.dto.security.BreakGlassIncidentView::kind).toList());
+        assertEquals(java.util.List.of("dashboard.view", "engineer.view"), views.get(0).allowedActions());
+        assertTrue(views.get(0).requestedByMe());
+        assertTrue(views.get(0).closable());
+        assertTrue(views.get(1).closable(), "期限切れの行も終了できる（今までの規則のまま）");
+        assertEquals("ops-a", views.get(0).requestedByName());
+        assertEquals("緊急 口座 (BG-01)", views.get(2).requestedByName());
+        assertFalse(views.get(2).requestedByMe());
+        assertEquals(1L, views.get(3).targetUserId());
+        assertEquals("緊急 口座 (BG-01)", views.get(3).targetName());
+        assertEquals("ops-b", views.get(3).approvedByName());
+        assertTrue(views.get(3).allowedActions().isEmpty(), "登録し直しの申請は login を許さない");
+        assertFalse(views.get(3).closable());
+        assertNull(views.get(0).targetUserId());
+        // 発行済みの行の期限の列は、申請の承認の期限ではなく、出した設定コードの期限（承認の時刻 + 24時間）。他の行には無い
+        assertEquals(now.minusHours(3).plusHours(24), views.get(3).codeExpiresAt());
+        assertNotEquals(views.get(3).enabledUntil(), views.get(3).codeExpiresAt());
+        for (int i : new int[] {0, 1, 2, 4}) {
+            assertNull(views.get(i).codeExpiresAt(), "row " + i);
+            assertNull(views.get(i).codeState(), "row " + i);
+        }
+        assertNull(views.get(3).codeState(), "発行の行を引けない時は状態を出さない（画面は「口座の安全」へ案内する）");
+
+        when(userMapper.selectByIdAndTenant(eq(77L), eq("default"))).thenAnswer(invocation -> {
+            SysUser sales = admin(77L);
+            sales.setRole("営業");
+            return sales;
+        });
+        BusinessException denied = assertThrows(BusinessException.class, () -> service.list(77L, 1, 10));
+        assertEquals(403, denied.getCode());
+    }
+
+    /** 画面の導線の判定（B3）: 緊急の口座の session は、束ねた incident が許す action だけ true。何も失効させない。 */
+    @Test
+    void 導線の判定は緊急の口座のsessionでは束ねたincidentが許すactionだけ許し何も失効させない() {
+        BreakGlassIncident incident = active();
+        incident.setAllowedActions("user.view,mfa.reset");
+        when(incidentMapper.selectByIdAndTenant("default", 10L)).thenReturn(incident);
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/user/list");
+        request.getSession(true).setAttribute(BreakGlassService.INCIDENT_ID_ATTRIBUTE, 10L);
+        var authentication = breakGlassAuthentication();
+
+        assertTrue(service.allowsInBoundSession(request, authentication, "mfa.reset"));
+        assertFalse(service.allowsInBoundSession(request, authentication, "user.delete"), "許していない action");
+        assertFalse(service.allowsInBoundSession(request, authentication, "privacy.view"));
+        assertFalse(service.allowsInBoundSession(request, authentication, null));
+
+        incident.setEnabledUntil(java.time.LocalDateTime.now(clock));
+        assertFalse(service.allowsInBoundSession(request, authentication, "mfa.reset"), "期限切れ");
+        incident.setEnabledUntil(java.time.LocalDateTime.now(clock).plusMinutes(5));
+        incident.setStatus("CLOSED");
+        assertFalse(service.allowsInBoundSession(request, authentication, "mfa.reset"), "終了した手続");
+
+        MockHttpServletRequest unbound = new MockHttpServletRequest("GET", "/user/list");
+        unbound.getSession(true);
+        assertFalse(service.allowsInBoundSession(unbound, authentication, "mfa.reset"), "incident を束ねていない緊急の口座");
+
+        when(incidentMapper.selectByIdAndTenant("default", 10L)).thenThrow(new IllegalStateException("db"));
+        incident.setStatus("ACTIVE");
+        assertFalse(service.allowsInBoundSession(request, authentication, "mfa.reset"), "照会できなければ出さない");
+        verifyNoInteractions(sessionService);
+    }
+
+    @Test
+    void 導線の判定は緊急の口座でない利用者には他のfilterに任せてtrue() {
+        SysUser user = admin(5L);
+        user.setUsername("ops-a");
+        var authorities = java.util.List.of(new SimpleGrantedAuthority("ROLE_管理者"));
+        var daily = new UsernamePasswordAuthenticationToken(new LoginUser(user, authorities), "n/a", authorities);
+
+        assertTrue(service.allowsInBoundSession(new MockHttpServletRequest(), daily, "user.delete"));
+        assertTrue(service.allowsInBoundSession(new MockHttpServletRequest(), null, "user.delete"));
+        verifyNoInteractions(incidentMapper);
     }
 
     private static MockHttpServletRequest passwordChangeRequest(String method, String uri) {

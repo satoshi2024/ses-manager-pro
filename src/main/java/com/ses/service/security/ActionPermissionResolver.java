@@ -148,7 +148,10 @@ public final class ActionPermissionResolver {
         if ("/".equals(uri)) {
             return "dashboard.view";
         }
-        if (matchesPrefix(uri, "/api/security/break-glass/incidents")) {
+        // 緊急の手続（一覧・起票・承認・終了）と緊急の口座の登録し直し（ENT-BREAKGLASS-UI）。管理者だけの action で、どの group にも
+        // seed しない（role-admin の '*' と管理者の短絡で通る）。既知の resource でないため、group の無い利用者の legacy の判定と
+        // break-glass の session の許可の一覧（起票の時に未知の action を拒む）にも入らない。
+        if (matchesPrefix(uri, "/api/security/break-glass")) {
             return "break-glass.manage";
         }
         if (matchesPrefix(uri, "/api/admin/nf02-nf03/ownership-repair")) {

@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mock.env.MockEnvironment;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -58,6 +59,68 @@ class LocalAccountPolicyLoginModeTest {
         bootstrap.setUsername(ProductionBootstrapMode.BOOTSTRAP_USERNAME);
         bootstrap.setRole("管理者");
         assertThat(policy.isManaged(bootstrap)).isFalse();
+    }
+
+    /**
+     * ENT-BREAKGLASS-UI の OIDC の登録し直し（利用者の決定 2026-12-08）: シングルサインオンの方式でも設定コードの入口を開くが、受け付ける
+     * 目的は緊急の口座の登録し直しだけで、対象は緊急の口座だけ（一般の利用者は、どの目的でも設定コードで管理しない）。両方の入口を閉じた
+     * 構成では、入口そのものが無い。
+     */
+    @Test
+    void シングルサインオンの方式は緊急の口座の登録し直しの目的だけを受け付け一般の利用者は対象にならない() {
+        environment.setActiveProfiles("prod");
+        environment.setProperty(LoginMode.PROPERTY, "OIDC");
+        oidc.setEnabled(true);
+        oidc.setLocalLoginEnabled(false);
+        oidc.setBreakGlassLoginEnabled(true);
+        oidc.setTenantId("default");
+        oidc.setBreakGlassUsernames(Set.of("emergency-01"));
+        LocalAccountPolicy policy = policy();
+
+        assertThat(policy.isActivationEntranceOpen()).isTrue();
+        assertThat(policy.isActivationOpen()).as("一般の目的は受け付けない").isFalse();
+        assertThat(policy.isBreakGlassResetOpen()).isTrue();
+        assertThat(policy.acceptsActivationPurpose(UserActivationPurpose.BREAK_GLASS_RESET)).isTrue();
+        for (UserActivationPurpose general : List.of(UserActivationPurpose.INITIAL, UserActivationPurpose.PASSWORD_RESET,
+                UserActivationPurpose.MFA_RESET)) {
+            assertThat(policy.acceptsActivationPurpose(general)).as(general.name()).isFalse();
+        }
+        assertThat(policy.acceptsActivationPurpose(null)).as("不明な目的").isFalse();
+        assertThat(java.util.Arrays.stream(UserActivationPurpose.values()).filter(policy::acceptsActivationPurpose))
+                .as("目的を足した時も、ここで受け付けるかを決め直す").containsExactly(UserActivationPurpose.BREAK_GLASS_RESET);
+
+        SysUser emergency = user("emergency-01", "管理者");
+        assertThat(policy.isBreakGlassResettable(emergency)).isTrue();
+        assertThat(policy.isManaged(emergency)).isFalse();
+        for (SysUser ordinary : List.of(user("ops-c", "管理者"), user("sales-01", "営業"), user("engineer-01", "要員"))) {
+            assertThat(policy.isManaged(ordinary)).as(ordinary.getUsername() + " は一般の設定コードの対象でない").isFalse();
+            assertThat(policy.isBreakGlassResettable(ordinary)).as(ordinary.getUsername() + " は登録し直しの対象でない").isFalse();
+        }
+
+        oidc.setBreakGlassLoginEnabled(false);
+        assertThat(policy.isActivationEntranceOpen()).as("どちらの入口も閉じた構成").isFalse();
+        assertThat(policy.isBreakGlassResetOpen()).isFalse();
+        assertThat(policy.acceptsActivationPurpose(UserActivationPurpose.BREAK_GLASS_RESET)).isFalse();
+        assertThat(policy.isBreakGlassResettable(emergency)).isFalse();
+    }
+
+    @Test
+    void パスワードの方式は全ての目的を受け付ける() {
+        oidc.setLocalLoginEnabled(true);
+        oidc.setBreakGlassLoginEnabled(false);
+        LocalAccountPolicy policy = policy();
+        assertThat(policy.isActivationEntranceOpen()).isTrue();
+        assertThat(policy.isBreakGlassResetOpen()).as("local のログインがあれば、緊急の口座の入口の設定に依らない").isTrue();
+        assertThat(java.util.Arrays.stream(UserActivationPurpose.values()).filter(policy::acceptsActivationPurpose))
+                .containsExactlyInAnyOrder(UserActivationPurpose.values());
+    }
+
+    private static SysUser user(String username, String role) {
+        SysUser user = new SysUser();
+        user.setUsername(username);
+        user.setRole(role);
+        user.setStatus(1);
+        return user;
     }
 
     @Test

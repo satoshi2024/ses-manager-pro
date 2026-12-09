@@ -41,6 +41,13 @@ public interface UserActivationService {
      * @param bootstrap 本番初回の bootstrap の間の発行か（初回の bootstrap の間に使えば、冷却に数えない） */
     Issued issue(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose, boolean bootstrap);
 
+    /**
+     * 緊急の口座の登録し直しのコード（{@link UserActivationPurpose#BREAK_GLASS_RESET}）の発行。起票1名と別の管理者1名の承認を確かめた
+     * {@code BreakGlassAccountResetService} だけが、その transaction の中（対象の利用者行の lock の後）で呼ぶ。対象は
+     * {@link LocalAccountPolicy#isBreakGlassResettable} の口座だけ（同じ目的の有効なコードは無効になる）。
+     */
+    Issued issueBreakGlassReset(Long operatorId, String operatorName, Long userId);
+
     /** 取消し（有効なコードが無ければ false）。 */
     boolean revoke(Long operatorId, String operatorName, Long userId, UserActivationPurpose purpose);
 

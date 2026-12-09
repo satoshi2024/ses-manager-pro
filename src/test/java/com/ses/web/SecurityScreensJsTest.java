@@ -438,6 +438,102 @@ class SecurityScreensJsTest {
         runNode(script);
     }
 
+    /**
+     * 認証アプリの登録の解除: 緊急用の管理者の最後の1名（解除すると server が必ず拒む）では、先に「解除できない」と示して理由・確認・送信を
+     * 止め、登録し直しへ案内する。続けて別の利用者を開けば、入力も送信も元に戻る（独立 review P3-1）。
+     */
+    @Test
+    void 緊急用の管理者の最後の1名の解除は先に解除できないと示して送信できない() throws IOException, InterruptedException {
+        requireNode();
+        String source = Files.readString(MODULES.resolve("user.js"), StandardCharsets.UTF_8);
+        String script = """
+                const state = {};
+                function node(key) {
+                    const data = { key: key, text: '', value: '', hidden: false, checked: false, props: {}, handlers: {} };
+                    const methods = {
+                        text(value) { if (value === undefined) { return data.text; } data.text = String(value); return proxy; },
+                        val(value) { if (value === undefined) { return data.value; } data.value = value; return proxy; },
+                        prop(name, value) { if (value === undefined) { return data.props[name]; } data.props[name] = value; return proxy; },
+                        is(selector) { return selector === ':checked' ? data.checked : false; },
+                        on(type, fn) { data.handlers[type] = fn; return proxy; },
+                        toggleClass(name, on) { if (String(name).split(' ').includes('d-none')) { data.hidden = !!on; } return proxy; },
+                        addClass(name) { if (String(name || '').split(' ').includes('d-none')) { data.hidden = true; } return proxy; },
+                        removeClass(name) { if (String(name || '').split(' ').includes('d-none')) { data.hidden = false; } return proxy; }
+                    };
+                    const proxy = new Proxy({}, { get(target, name) {
+                        if (name === 'data') { return data; }
+                        if (name === 'then') { return undefined; }
+                        if (name === '0') { return { reset() { data.reset = true; } }; }
+                        return methods[name] || (() => proxy);
+                    } });
+                    return proxy;
+                }
+                function $(selector) {
+                    if (typeof selector === 'function') { return; }
+                    const key = String(selector);
+                    return state[key] = state[key] || node(key);
+                }
+                $.trim = (value) => String(value || '').trim();
+                let impact = null;
+                const posted = [];
+                $.ajax = (options) => {
+                    if (options.method === 'GET') { options.success({ code: 200, data: impact }); return; }
+                    posted.push(options);
+                    return Promise.resolve({ code: 200 });
+                };
+                global.$ = $;
+                global.jQuery = $;
+                global.window = global;
+                global.document = { getElementById: () => ({}) };
+                global.bootstrap = { Modal: { getOrCreateInstance: () => ({ show: () => {}, hide: () => {} }) } };
+                global.SES = { i18n: { t: (key) => key }, pagination: { render: () => {} } };
+                global.Toast = { success: () => {}, error: () => {} };
+                global.Swal = { fire: () => Promise.resolve({ isConfirmed: false }) };
+                function fail(message) { console.error(message); process.exit(1); }
+                function same(actual, expected, label) {
+                    if (JSON.stringify(actual) !== JSON.stringify(expected)) { fail(label + ': ' + JSON.stringify(actual) + ' != ' + JSON.stringify(expected)); }
+                }
+                const d = (selector) => state[selector].data;
+                function fillAndCheck() {
+                    $('#mfa-reset-reason').val('端末の紛失');
+                    d('#mfa-reset-confirm').checked = true;
+                    updateMfaResetSubmit();
+                }
+                const lastOne = { userId: 5, configured: true, administrator: true, breakGlass: true, evaluated: true,
+                    before: 1, after: 0, required: 1, blocksStartup: true, unverifiable: false };
+                const ordinary = { userId: 6, configured: true, administrator: true, breakGlass: false, evaluated: true,
+                    before: 1, after: 1, required: 1, blocksStartup: false, unverifiable: false };
+
+                """ + source + """
+
+                (async () => {
+                    // 最後の1名: 解除できないと示し、残りの数の欄は出さず、理由・確認・送信を止める
+                    impact = lastOne;
+                    openMfaReset(5, 'bg-01');
+                    same(d('#mfa-reset-impact').text, 'user.mfaReset.lastBreakGlassBlocked', 'tells that it cannot be removed');
+                    same(d('#mfa-reset-impact').hidden, false, 'the message is shown');
+                    same(d('#mfa-reset-remaining-group').hidden, true, 'no remaining count is asked');
+                    same(d('#mfa-reset-reason').props.disabled, true, 'reason is disabled');
+                    same(d('#mfa-reset-confirm').props.disabled, true, 'confirmation is disabled');
+                    fillAndCheck();
+                    same(d('#mfa-reset-submit').props.disabled, true, 'submit stays disabled even when filled in');
+                    submitMfaReset();
+                    same(posted.length, 0, 'nothing is sent');
+
+                    // 別の利用者（起動の条件に関わらない）: 入力と送信が戻る
+                    impact = ordinary;
+                    openMfaReset(6, 'ops-a');
+                    same(d('#mfa-reset-impact').text, 'user.mfaReset.impactNone', 'ordinary impact');
+                    same(d('#mfa-reset-reason').props.disabled, false, 'reason is enabled again');
+                    same(d('#mfa-reset-confirm').props.disabled, false, 'confirmation is enabled again');
+                    fillAndCheck();
+                    same(d('#mfa-reset-submit').props.disabled, false, 'submit is enabled when filled in');
+                    console.log('OK');
+                })().catch((error) => fail(String(error && error.stack || error)));
+                """;
+        runNode(script);
+    }
+
     /** secret・回復コードを、URL・title・storage・log に書く code が無い。画面は layout/base を使わず、外部の host を参照しない。 */
     @Test
     void secretと回復コードをURLやtitleやstorageに書かない() throws IOException {
@@ -463,8 +559,9 @@ class SecurityScreensJsTest {
     /** ENT-AUTH-E: 設定の画面と、利用者管理の口座の安全。コードを置くのは画面の text と要求の body だけ。 */
     @Test
     void 設定コードをURLやtitleやstorageに書かない() throws IOException {
-        // user-sso.js（ENT-AUTH-F2）も、IdP の利用者IDと理由を要求の body と画面の text にだけ置く
-        for (String name : List.of("activation.js", "user-security.js", "user-sso.js")) {
+        // user-sso.js（ENT-AUTH-F2）も、IdP の利用者IDと理由を要求の body と画面の text にだけ置く。user-break-glass.js
+        // （ENT-BREAKGLASS-UI）も、承認で発行した緊急の口座の設定コードを画面の要素の text にだけ置く
+        for (String name : List.of("activation.js", "user-security.js", "user-sso.js", "user-break-glass.js")) {
             String source = Files.readString(MODULES.resolve(name), StandardCharsets.UTF_8);
             assertThat(source).as(name).doesNotContain("localStorage").doesNotContain("sessionStorage")
                     .doesNotContain("document.title").doesNotContain("console.").doesNotContain("innerHTML")

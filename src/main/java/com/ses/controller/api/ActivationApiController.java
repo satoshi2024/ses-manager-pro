@@ -23,7 +23,8 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * 設定コードでの本人の設定（未認証。ENT-AUTH-E A3）。session の主体を使わず、コードだけで本人を決める。コード・secret・パスワードは要求の
+ * 設定コードでの本人の設定（未認証。ENT-AUTH-E A3）。シングルサインオンの方式では、緊急の口座の登録し直しのコードだけを受け付ける
+ * （ENT-BREAKGLASS-UI）。session の主体を使わず、コードだけで本人を決める。コード・secret・パスワードは要求の
  * body だけで受け、応答は保存させない。節流は「存在しないコード」だけを数え、上限に達した送信元でも正しいコードは通す（同じ NAT の1人が、
  * 全員の設定を止められないように。推測は 160 bit のコードと、本人の確認の上限が防ぐ）。
  */
@@ -59,10 +60,12 @@ public class ActivationApiController {
     }
 
     private <T> ResponseEntity<ApiResult<T>> throttled(ActivationRequest body, HttpServletRequest request, Supplier<T> action) {
-        if (!localAccountPolicy.isActivationOpen()) {
+        if (!localAccountPolicy.isActivationEntranceOpen()) {
             // 閉じている構成では、DB に何も書かない
             throw BusinessException.of(404, "error.notFound");
         }
+        // シングルサインオンの方式で受け付けるのは、緊急の口座の登録し直しのコードだけ。他の目的のコードは、照会（exists）の中で
+        // 存在しないコードと同じに扱われ、同じ応答（404 と同じ文言）と同じ節流の数え方になる（LocalAccountPolicy#acceptsActivationPurpose）
         if (!activationService.exists(body.code())) {
             throw refused(request);
         }

@@ -39,7 +39,8 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         state = result.data;
         document.getElementById('activation-purpose').textContent = state.purpose === 'INITIAL' ? root.dataset.titleInitial
-            : state.purpose === 'PASSWORD_RESET' ? root.dataset.titlePassword : root.dataset.titleMfa;
+            : state.purpose === 'PASSWORD_RESET' ? root.dataset.titlePassword
+            : state.purpose === 'BREAK_GLASS_RESET' ? root.dataset.titleBreakGlass : root.dataset.titleMfa;
         document.getElementById('activation-account').textContent = state.username || '';
         toggle('activation-current', state.needsCurrentPassword);
         toggle('activation-new', state.needsNewPassword);

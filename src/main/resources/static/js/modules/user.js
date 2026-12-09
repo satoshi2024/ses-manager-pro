@@ -99,6 +99,14 @@ function renderUsers(records) {
         const unlinkedBadge = user.engineerLinked === false
             ? ` <span class="status-badge status-warning" title="${SES.escapeHtml(SES.i18n.t('user.engineerLink.unlinked.hint'))}">${SES.escapeHtml(SES.i18n.t('user.engineerLink.unlinked'))}</span>`
             : '';
+        // 印だけの button にも名前を付ける（title と読み上げ。有効・無効の切替えは今の状態で文言を変える）
+        const editLabel = SES.escapeHtml(SES.i18n.t('common.btn.edit'));
+        const toggleLabel = SES.escapeHtml(SES.i18n.t(user.status === 1 ? 'user.btn.disable' : 'user.btn.enable'));
+        const deleteLabel = SES.escapeHtml(SES.i18n.t('common.btn.delete'));
+        // 削除の導線は server が API の許可の範囲で決める（緊急の口座の session で削除を許さない時は出さない。ENT-BREAKGLASS-UI B3）
+        const deleteButton = document.getElementById('user-delete-available')
+            ? `<button type="button" class="btn btn-outline-danger text-danger border-danger" onclick="deleteUser(${user.id})" title="${deleteLabel}" aria-label="${deleteLabel}"><i class="bi bi-trash"></i></button>`
+            : '';
 
         const tr = `
             <tr>
@@ -109,11 +117,11 @@ function renderUsers(records) {
                 <td>${statusBadge}</td>
                 <td class="text-end pe-4">
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
-                        <button type="button" class="btn btn-outline-info text-info border-info" onclick="editUser(${user.id})"><i class="bi bi-pencil"></i></button>
-                        <button type="button" class="btn btn-outline-warning text-warning border-warning" onclick="toggleUserStatus(${user.id}, ${user.status})"><i class="bi bi-power"></i></button>
+                        <button type="button" class="btn btn-outline-info text-info border-info" onclick="editUser(${user.id})" title="${editLabel}" aria-label="${editLabel}"><i class="bi bi-pencil"></i></button>
+                        <button type="button" class="btn btn-outline-warning text-warning border-warning" onclick="toggleUserStatus(${user.id}, ${user.status})" title="${toggleLabel}" aria-label="${toggleLabel}"><i class="bi bi-power"></i></button>
                         <button type="button" class="btn btn-outline-light text-light border-secondary" data-username="${SES.escapeHtml(user.username)}" onclick="openAccountSecurity(${user.id}, this.dataset.username)" title="${SES.escapeHtml(SES.i18n.t('user.security.button'))}" aria-label="${SES.escapeHtml(SES.i18n.t('user.security.button'))}"><i class="bi bi-person-lock"></i></button>
                         ${mfaResetButton(user)}
-                        <button type="button" class="btn btn-outline-danger text-danger border-danger" onclick="deleteUser(${user.id})"><i class="bi bi-trash"></i></button>
+                        ${deleteButton}
                     </div>
                 </div>
 </td>
@@ -221,7 +229,8 @@ function toggleUserStatus(id, currentStatus) {
     }, showUserError);
 }
 
-// 認証アプリの登録の解除（ENT-AUTH-D D4）。bootstrap・緊急の口座の session では導線を出さない。
+// 認証アプリの登録の解除（ENT-AUTH-D D4）。導線を出すかは server が API の許可の範囲で決める（bootstrap の session には出さず、緊急の口座の
+// session にはその緊急の手続が解除を許す時だけ出す。UserPageController#mfaResetAvailable。ENT-BREAKGLASS-UI B3）。
 function mfaResetButton(user) {
     if (!document.getElementById('mfa-reset-available')) {
         return '';
@@ -233,9 +242,13 @@ function mfaResetButton(user) {
 let mfaResetConfigured = false;
 // 解除すると緊急用の管理者の条件を割る時の「解除した後の数」（割らない時は null）。管理者が画面で確かめて再入力する
 let mfaResetRemaining = null;
+// 緊急用の管理者の最後の1名で、解除すると誰も緊急の口座でログインできなくなる時（server は必ず拒む: error.mfaReset.lastBreakGlass）。
+// 先に「解除できない」と示して入力と送信を止め、「緊急の手続」の登録し直しへ案内する
+let mfaResetBlocked = false;
 
 function openMfaReset(id, username) {
     mfaResetConfigured = false;
+    mfaResetBlocked = false;
     $('#mfa-reset-form')[0].reset();
     $('#mfa-reset-user-id').val(id);
     $('#mfa-reset-target').text(username);
@@ -261,7 +274,9 @@ function openMfaReset(id, username) {
 
 function renderMfaResetImpact(impact) {
     mfaResetConfigured = impact.configured;
-    mfaResetRemaining = impact.evaluated && impact.blocksStartup && impact.after < impact.before ? impact.after : null;
+    const breaksStartup = !impact.unverifiable && impact.evaluated && impact.blocksStartup && impact.after < impact.before;
+    mfaResetBlocked = breaksStartup && impact.after === 0;
+    mfaResetRemaining = breaksStartup && !mfaResetBlocked ? impact.after : null;
     $('#mfa-reset-remaining').val('');
     $('#mfa-reset-remaining-group').toggleClass('d-none', mfaResetRemaining === null);
     const state = [];
@@ -275,6 +290,8 @@ function renderMfaResetImpact(impact) {
     let message = '';
     if (impact.unverifiable) {
         message = SES.i18n.t('user.mfaReset.impactUnknown');
+    } else if (mfaResetBlocked) {
+        message = SES.i18n.t('user.mfaReset.lastBreakGlassBlocked');
     } else if (impact.evaluated && impact.after !== impact.before) {
         message = SES.i18n.t('user.mfaReset.impactBreakGlass').replace('{0}', impact.before)
             .replace('{1}', impact.after).replace('{2}', impact.required);
@@ -282,11 +299,13 @@ function renderMfaResetImpact(impact) {
         message = SES.i18n.t('user.mfaReset.impactNone');
     }
     $('#mfa-reset-impact').toggleClass('d-none', !message).text(message);
+    $('#mfa-reset-reason').prop('disabled', mfaResetBlocked);
+    $('#mfa-reset-confirm').prop('disabled', mfaResetBlocked);
     updateMfaResetSubmit();
 }
 
 function updateMfaResetSubmit() {
-    const ready = mfaResetConfigured && $('#mfa-reset-confirm').is(':checked') && $.trim($('#mfa-reset-reason').val()) !== ''
+    const ready = !mfaResetBlocked && mfaResetConfigured && $('#mfa-reset-confirm').is(':checked') && $.trim($('#mfa-reset-reason').val()) !== ''
         && (mfaResetRemaining === null || $('#mfa-reset-remaining').val() === String(mfaResetRemaining));
     $('#mfa-reset-submit').prop('disabled', !ready);
 }
@@ -294,7 +313,7 @@ function updateMfaResetSubmit() {
 function submitMfaReset() {
     const id = $('#mfa-reset-user-id').val();
     const reason = $.trim($('#mfa-reset-reason').val());
-    if (!id || !reason || !$('#mfa-reset-confirm').is(':checked')) {
+    if (!id || !reason || !$('#mfa-reset-confirm').is(':checked') || mfaResetBlocked) {
         return;
     }
     $('#mfa-reset-submit').prop('disabled', true);

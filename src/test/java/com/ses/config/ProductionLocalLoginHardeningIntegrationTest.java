@@ -1,7 +1,14 @@
 package com.ses.config;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.backup.quiesce.BackupQuiesceProductionValidator;
+import com.ses.common.exception.BusinessException;
+import com.ses.common.util.TotpUtil;
+import com.ses.service.security.MfaRequirementPolicy;
 import com.ses.service.security.PersistentSessionService;
+import com.ses.service.security.UserActivationPurpose;
+import com.ses.service.security.UserActivationService;
 import com.ses.test.DisableDefaultTenantTestContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,6 +22,8 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -34,8 +43,10 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
@@ -99,6 +110,8 @@ class ProductionLocalLoginHardeningIntegrationTest {
     private static final String LOCAL_USER = "ent-auth-local";
     private static final String BOOTSTRAP_ADMIN = ProductionBootstrapMode.BOOTSTRAP_USERNAME;
     private static final String PASSWORD = "Local-Password-2026";
+    private static final String NEW_EMERGENCY_PASSWORD = "Emergency-Reset-2026x";
+    private static final String UNKNOWN_CODE = "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH";
     private static final String ALB_NODE = "10.0.0.5";
     private static final String METRICS = "/actuator/prometheus";
 
@@ -134,6 +147,21 @@ class ProductionLocalLoginHardeningIntegrationTest {
     private com.ses.service.SysUserService sysUserService;
     @Autowired
     private Clock clock;
+    /** 一般の利用者を、設定コードで管理する local の利用者として扱うための spy（ENT-BREAKGLASS-UI の OIDC の登録し直しの試験）。 */
+    @MockitoSpyBean
+    private MfaRequirementPolicy requirementPolicy;
+    @Autowired
+    private UserActivationService activationService;
+    @Autowired
+    private ObjectMapper objectMapper;
+    @Autowired
+    private com.ses.service.security.BreakGlassAccountResetService accountResetService;
+    @Autowired
+    private com.ses.service.security.LocalAccountPolicy localAccountPolicy;
+    @Autowired
+    private com.ses.mapper.BreakGlassIncidentMapper incidentMapper;
+    @Autowired
+    private com.ses.mapper.SysUserMapper sysUserMapper;
 
     @BeforeEach
     void seed() {
@@ -149,25 +177,206 @@ class ProductionLocalLoginHardeningIntegrationTest {
     @AfterEach
     void clearSecurityContext() {
         SecurityContextHolder.clearContext();
+        reset(requirementPolicy);
     }
 
-    /** ENT-AUTH-E2 P3-13: local のログインを閉じている本番では、設定コードの画面も API も無く、DB に何も書かない。 */
+    /**
+     * ENT-AUTH-E2 P3-13: どの目的の設定コードも受け付けない構成（local のログインも緊急の口座のログインの入口も閉じた構成。本番の起動時
+     * 検査は緊急の口座の入口を必須にするため、本番には無い）では、設定コードの画面も API も無く、DB に何も書かない。
+     */
     @Test
-    void localのログインを閉じている本番では設定コードの入口が無くDBに書かない() throws Exception {
+    void どの目的の設定コードも受け付けない構成では設定コードの入口が無くDBに書かない() throws Exception {
         jdbc.update("DELETE FROM t_login_throttle");
         oidcSecurityProperties.setLocalLoginEnabled(false);
+        oidcSecurityProperties.setBreakGlassLoginEnabled(false);
         try {
             assertThat(activationPage()).isEqualTo(404);
             for (String step : List.of("inspect", "authenticator", "complete")) {
-                assertThat(mockMvc.perform(post("/api/auth/activation/" + step).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content("{\"code\":\"AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH\"}").with(viaAlb()).with(csrf()))
-                        .andReturn().getResponse().getStatus()).as(step).isEqualTo(404);
+                assertThat(activation(step, UNKNOWN_CODE).getStatus()).as(step).isEqualTo(404);
             }
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_login_throttle", Integer.class)).isZero();
         } finally {
             oidcSecurityProperties.setLocalLoginEnabled(true);
+            oidcSecurityProperties.setBreakGlassLoginEnabled(true);
         }
         assertThat(activationPage()).as("対照: 開いている構成では画面がある").isEqualTo(200);
+    }
+
+    // ---------------------------------------------------------------- ENT-BREAKGLASS-UI の OIDC の登録し直し（利用者の決定 2026-12-08）
+
+    /**
+     * （a）シングルサインオンの方式（local のログインを閉じ、緊急の口座のログインの入口がある構成）でも、二人の確認の後に出す緊急の口座の
+     * 登録し直しのコードで、緊急の口座のパスワードと認証アプリを設定できる。login の画面の「初めての方」の入口は出さない（コードを持つ人は
+     * 渡された URL を開く）。設定の後も、緊急の口座の login は今までどおり緊急の手続が無ければ照合もしない。
+     */
+    @Test
+    void シングルサインオンの方式でも緊急の口座の登録し直しのコードで設定でき設定の後もloginは緊急の手続に限る() throws Exception {
+        Long emergency = userId(BREAK_GLASS);
+        oidcSecurityProperties.setLocalLoginEnabled(false);
+        try {
+            assertThat(activationPage()).as("緊急の口座の登録し直しのために開く").isEqualTo(200);
+            assertThat(loginPage()).as("一般の利用者への入口は出さない").doesNotContain("login-activation-link");
+            // 申請（日常の管理者）と承認（別の管理者）。申請の段で「この方式では受け付けない」と断らない
+            Long requester = userId(LOCAL_USER);
+            Long approver = userId(BOOTSTRAP_ADMIN);
+            String code = com.ses.service.accounting.AccountingTenantContextHolder.runWithTenant("default", () -> {
+                assertThat(accountResetService.targets(requester).available()).isTrue();
+                Long incident = accountResetService.request(requester, emergency, "端末の紛失", "CHG-OIDC-1").getId();
+                return accountResetService.approve(approver, BOOTSTRAP_ADMIN, incident, emergency).code();
+            });
+
+            JsonNode state = data(activation("inspect", code));
+            assertThat(state.get("purpose").asText()).isEqualTo("BREAK_GLASS_RESET");
+            assertThat(state.get("needsNewPassword").asBoolean()).isTrue();
+            assertThat(state.get("needsEnrollment").asBoolean()).isTrue();
+            String secret = data(activation("authenticator", code)).get("secret").asText();
+            MockHttpServletResponse completed = activation("complete", objectMapper.writeValueAsString(Map.of("code", code,
+                    "newPassword", NEW_EMERGENCY_PASSWORD, "confirmationCode",
+                    TotpUtil.code(secret, clock.instant().getEpochSecond() / 30, 6))));
+            assertThat(data(completed).get("recoveryCodes")).isNotEmpty();
+            assertThat(new BCryptPasswordEncoder().matches(NEW_EMERGENCY_PASSWORD,
+                    jdbc.queryForObject("SELECT password FROM sys_user WHERE id = ?", String.class, emergency))).isTrue();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_mfa WHERE user_id = ? AND deleted_flag = 0", Integer.class,
+                    emergency)).isEqualTo(1);
+            assertThat(activation("inspect", code).getStatus()).as("2回目は使えない").isEqualTo(404);
+
+            assertRefusedBeforePasswordCheck(BREAK_GLASS, NEW_EMERGENCY_PASSWORD);
+            insertActiveIncident();
+            assertThat(login(BREAK_GLASS, NEW_EMERGENCY_PASSWORD)).as("対照: 緊急の手続の間は新しいパスワードで入る")
+                    .isEqualTo(new LoginOutcome(302, "/mfa/challenge", true));
+        } finally {
+            oidcSecurityProperties.setLocalLoginEnabled(true);
+        }
+    }
+
+    /**
+     * （b）（c）シングルサインオンの方式では、一般の目的（初期設定・パスワードの再設定・認証アプリの再設定）のコードは、存在しないコードと
+     * 同じ応答（状態・本文）と同じ節流の数え方で断る（コードの有無も目的も外から分からない）。方式を戻すと同じコードが使える（断ったのは
+     * 目的のため）。コードの無い要求・GET・CSRF の無い要求も断る。
+     */
+    @Test
+    void シングルサインオンの方式では一般の目的のコードを存在しないコードと同じ応答と節流で断る() throws Exception {
+        Long local = userId(LOCAL_USER);
+        Long operator = userId(BOOTSTRAP_ADMIN);
+        String passwordBefore = password(local);
+        requireLocalUser();
+        // local のログインがある間に出した一般の目的のコード（方式を替えた後も行は残る）
+        List<String> general = List.of(
+                activationService.issue(operator, BOOTSTRAP_ADMIN, local, UserActivationPurpose.INITIAL, false).code(),
+                activationService.issue(operator, BOOTSTRAP_ADMIN, local, UserActivationPurpose.PASSWORD_RESET, false).code(),
+                activationService.issue(operator, BOOTSTRAP_ADMIN, local, UserActivationPurpose.MFA_RESET, false).code());
+        oidcSecurityProperties.setLocalLoginEnabled(false);
+        try {
+            // 照会の段で、存在しないコード・終わったコードと同じに扱う（利用者の行を読みに行かない。コードの照会の回数は鍵の版の数で
+            // 一定で、鍵の版が複数の時も同じことは UserActivationLookupCountTest が確かめる）
+            for (String code : general) {
+                assertThat(activationService.exists(code)).isFalse();
+            }
+            for (String step : List.of("inspect", "authenticator", "complete")) {
+                int before = throttleAttempts();
+                MockHttpServletResponse unknown = activation(step, UNKNOWN_CODE);
+                int perUnknown = throttleAttempts() - before;
+                assertThat(unknown.getStatus()).isEqualTo(404);
+                assertThat(perUnknown).as("存在しないコードは数える").isPositive();
+                for (String code : general) {
+                    int beforeGeneral = throttleAttempts();
+                    MockHttpServletResponse refused = activation(step, code);
+                    assertThat(refused.getStatus()).as(step).isEqualTo(unknown.getStatus());
+                    assertThat(refused.getContentAsString(StandardCharsets.UTF_8)).as(step)
+                            .isEqualTo(unknown.getContentAsString(StandardCharsets.UTF_8));
+                    assertThat(throttleAttempts() - beforeGeneral).as(step + " の節流の数え方").isEqualTo(perUnknown);
+                }
+            }
+
+            // （c）コードの無い要求・GET・CSRF の無い要求
+            assertThat(activation("inspect", "{}").getStatus()).as("コードの無い要求").isEqualTo(400);
+            assertThat(mockMvc.perform(get("/api/auth/activation/inspect").with(viaAlb())).andReturn().getResponse().getStatus())
+                    .as("GET").isIn(403, 404, 405);
+            for (String code : List.of(general.get(0), UNKNOWN_CODE)) {
+                assertThat(mockMvc.perform(post("/api/auth/activation/inspect").contentType(MediaType.APPLICATION_JSON)
+                        .content(codeBody(code)).with(viaAlb())).andReturn().getResponse().getStatus()).as("CSRF の無い要求")
+                        .isEqualTo(403);
+            }
+            assertThat(password(local)).as("一般の利用者のパスワードは変わらない").isEqualTo(passwordBefore);
+        } finally {
+            oidcSecurityProperties.setLocalLoginEnabled(true);
+        }
+        assertThat(activation("inspect", general.get(1)).getStatus()).as("対照: 方式を戻すと同じコードが使える").isEqualTo(200);
+    }
+
+    /**
+     * （d）シングルサインオンの方式では、一般の利用者（日常の管理者を含む）を対象にした設定コードは、どの目的でも作れない。緊急の口座用の
+     * 目的も一般の利用者には出せず、緊急の口座用のコードの行が一般の利用者を指していても使えない（存在しないコードと同じ応答）。
+     */
+    @Test
+    void シングルサインオンの方式では一般の利用者を対象にした設定コードを作れず使えない() throws Exception {
+        Long local = userId(LOCAL_USER);
+        Long operator = userId(BOOTSTRAP_ADMIN);
+        String passwordBefore = password(local);
+        requireLocalUser();
+        assertThat(localAccountPolicy.isManaged(sysUserMapper.selectById(local))).as("対照: local のログインがあれば管理する").isTrue();
+        oidcSecurityProperties.setLocalLoginEnabled(false);
+        try {
+            for (UserActivationPurpose purpose : List.of(UserActivationPurpose.INITIAL, UserActivationPurpose.PASSWORD_RESET,
+                    UserActivationPurpose.MFA_RESET)) {
+                assertThatThrownBy(() -> activationService.issue(operator, BOOTSTRAP_ADMIN, local, purpose, false)).as(purpose.name())
+                        .isInstanceOfSatisfying(BusinessException.class,
+                                e -> assertThat(e.getMessageKey()).isEqualTo("error.activation.notLocalUser"));
+            }
+            assertThatThrownBy(() -> activationService.issueBreakGlassReset(operator, BOOTSTRAP_ADMIN, local))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getMessageKey()).isEqualTo("error.breakGlassReset.notTarget"));
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_activation WHERE user_id = ?", Integer.class, local)).isZero();
+
+            String code = activationService.issueBreakGlassReset(operator, BOOTSTRAP_ADMIN, userId(BREAK_GLASS)).code();
+            assertThat(jdbc.update("UPDATE t_user_activation SET user_id = ? WHERE user_id = ? AND purpose = 'BREAK_GLASS_RESET'",
+                    local, userId(BREAK_GLASS))).isEqualTo(1);
+            String unknown = activation("inspect", UNKNOWN_CODE).getContentAsString(StandardCharsets.UTF_8);
+            for (String step : List.of("inspect", "authenticator", "complete")) {
+                MockHttpServletResponse refused = activation(step, objectMapper.writeValueAsString(Map.of("code", code,
+                        "newPassword", NEW_EMERGENCY_PASSWORD, "confirmationCode", "000000")));
+                assertThat(refused.getStatus()).as(step).isEqualTo(404);
+                assertThat(refused.getContentAsString(StandardCharsets.UTF_8)).as(step).isEqualTo(unknown);
+            }
+            assertThat(password(local)).isEqualTo(passwordBefore);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_user_mfa WHERE user_id = ? AND deleted_flag = 0", Integer.class,
+                    local)).isZero();
+        } finally {
+            oidcSecurityProperties.setLocalLoginEnabled(true);
+        }
+    }
+
+    private MockHttpServletResponse activation(String step, String codeOrBody) throws Exception {
+        String body = codeOrBody.startsWith("{") ? codeOrBody : codeBody(codeOrBody);
+        MockHttpServletResponse response = mockMvc.perform(post("/api/auth/activation/" + step).contentType(MediaType.APPLICATION_JSON)
+                .content(body).with(viaAlb()).with(csrf())).andReturn().getResponse();
+        SecurityContextHolder.clearContext();
+        return response;
+    }
+
+    private static String codeBody(String code) {
+        return "{\"code\":\"" + code + "\"}";
+    }
+
+    private JsonNode data(MockHttpServletResponse response) throws Exception {
+        assertThat(response.getStatus()).as(response.getContentAsString(StandardCharsets.UTF_8)).isEqualTo(200);
+        return objectMapper.readTree(response.getContentAsString(StandardCharsets.UTF_8)).get("data");
+    }
+
+    /** 一般の利用者を、本番の LOCAL の方式と同じく「第二要素が必須の local の利用者」として扱う（設定コードで管理する）。 */
+    private void requireLocalUser() {
+        doAnswer(call -> LOCAL_USER.equals(((org.springframework.security.core.Authentication) call.getArgument(0)).getName())
+                ? MfaRequirementPolicy.Requirement.LOCAL_USER : call.callRealMethod()).when(requirementPolicy).requirementFor(any());
+    }
+
+    private int throttleAttempts() {
+        Integer sum = jdbc.queryForObject("SELECT COALESCE(SUM(attempt_count), 0) FROM t_login_throttle WHERE kind = 'ACTIVATION'",
+                Integer.class);
+        return sum == null ? 0 : sum;
+    }
+
+    private String password(Long userId) {
+        return jdbc.queryForObject("SELECT password FROM sys_user WHERE id = ?", String.class, userId);
     }
 
     /**
@@ -358,7 +567,33 @@ class ProductionLocalLoginHardeningIntegrationTest {
         assertThat(login(LOCAL_USER, "Administrator-Set-2026")).isEqualTo(new LoginOutcome(302, "/", true));
     }
 
+    /**
+     * 承認待ちの登録し直しの申請を探す LIKE は、key の接頭辞の {@code _} を1文字の wildcard にせず、文字どおりに比べる（独立 review P3-10）。
+     */
+    @Test
+    void 登録し直しの承認待ちの申請はkeyの接頭辞を文字どおりに比べる() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        Long target = userId(BREAK_GLASS);
+        String prefix = com.ses.service.security.BreakGlassIncidentKind.ACCOUNT_RESET_PREFIX + target + ":";
+        assertThat(prefix).as("key の接頭辞は _ を含む").contains("_");
+        // _ の位置だけ違う key（_ を wildcard として比べれば一致する）
+        insertPendingIncident(prefix.replace('_', 'X') + "lookalike", now);
+        assertThat(incidentMapper.selectOpenAccountResetForUpdate("default", prefix, now)).isNull();
+
+        insertPendingIncident(prefix + "real", now);
+        com.ses.entity.BreakGlassIncident found = incidentMapper.selectOpenAccountResetForUpdate("default", prefix, now);
+        assertThat(found).isNotNull();
+        assertThat(found.getIncidentKey()).isEqualTo(prefix + "real");
+    }
+
     // ---------------------------------------------------------------- helper
+
+    private void insertPendingIncident(String key, LocalDateTime now) {
+        jdbc.update("INSERT INTO t_break_glass_incident (tenant_id, incident_key, status, reason, idp_outage_confirmed, "
+                        + "correlation_id, allowed_actions, requested_by, enabled_until, deleted_flag) "
+                        + "VALUES ('default', ?, 'PENDING', '試験', 0, 'P3-10', '', ?, ?, 0)",
+                key, userId(LOCAL_USER), now.plusHours(1));
+    }
 
     private static String hash() {
         return new BCryptPasswordEncoder(4).encode(PASSWORD);
@@ -370,9 +605,13 @@ class ProductionLocalLoginHardeningIntegrationTest {
 
     /** 正しいパスワードでも誤りでも、結果・失敗回数・永続 session のどれも変わらない。 */
     private void assertRefusedBeforePasswordCheck(String username) throws Exception {
+        assertRefusedBeforePasswordCheck(username, PASSWORD);
+    }
+
+    private void assertRefusedBeforePasswordCheck(String username, String correctPassword) throws Exception {
         LoginOutcome expected = new LoginOutcome(302, "/login?error", false);
         for (int attempt = 0; attempt < 6; attempt++) {
-            String password = attempt % 2 == 0 ? PASSWORD : "wrong-" + attempt;
+            String password = attempt % 2 == 0 ? correctPassword : "wrong-" + attempt;
             assertThat(login(username, password)).as("%s（%d 回目）", username, attempt + 1).isEqualTo(expected);
         }
         assertThat(failedCount(username)).as("照合していないため数えない").isZero();

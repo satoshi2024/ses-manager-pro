@@ -110,6 +110,7 @@ class OidcLoginModeProductionIntegrationTest {
 
     static final String ISSUER = "https://idp.invalid/ent-auth-f1-oidc";
     private static final String OPS_A = "f1-oidc-ops-a";
+    private static final String OPS_B = "f1-oidc-ops-b";
     private static final Map<String, Object> AMR_MFA = Map.of("amr", List.of("pwd", "mfa"));
 
     @MockitoBean
@@ -209,6 +210,53 @@ class OidcLoginModeProductionIntegrationTest {
     }
 
     /**
+     * ENT-BREAKGLASS-UI の独立 review（6f7cab34）P3-5: シングルサインオンの方式の日常の管理者2名が、HTTP（controller・直前の確認の
+     * interceptor・{@code AdministratorOperationService}）を通して、緊急の口座の登録し直しを申請・承認でき、出たコードを設定コードの入口が
+     * 受け付ける。IdP が多要素を保証した OIDC の session には、15分を過ぎても確認コードを求めない（{@code IDP_MFA}）。
+     */
+    @Test
+    void シングルサインオンの方式の管理者2名がHTTPで緊急の口座の登録し直しを申請し承認できる() throws Exception {
+        clock.reset();
+        MockHttpSession opsA = oidcSession(OPS_A);
+        MockHttpSession opsB = oidcSession(OPS_B);
+        Long emergencyId = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'f1-oidc-emergency'", Long.class);
+        clock.advance(Duration.ofMinutes(20));
+
+        MockHttpServletResponse requested = response(post("/api/security/break-glass/account-resets").with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"targetUserId\":" + emergencyId
+                        + ",\"reason\":\"OIDC の方式の登録し直し\",\"correlationId\":\"CHG-OIDC-1\"}"), opsA);
+        long incidentId = data(requested).asLong();
+        assertThat(requested.getHeader("X-SES-Error-Code")).isNull();
+        assertThat(response(post("/api/security/break-glass/account-resets/" + incidentId + "/approve").with(csrf()), opsA)
+                .getStatus()).as("起票者は承認できない").isEqualTo(409);
+
+        MockHttpServletResponse approved = response(post("/api/security/break-glass/account-resets/" + incidentId + "/approve")
+                .with(csrf()), opsB);
+        JsonNode issued = data(approved);
+        assertThat(approved.getHeader("X-SES-Error-Code")).isNull();
+        String code = issued.get("code").asText();
+        assertThat(issued.get("purpose").asText()).isEqualTo("BREAK_GLASS_RESET");
+        assertThat(issued.get("path").asText()).isEqualTo("/activate#" + code);
+        assertThat(jdbc.queryForObject("SELECT status FROM t_break_glass_incident WHERE id = ?", String.class, incidentId))
+                .isEqualTo("CLOSED");
+        JsonNode listed = null;
+        for (JsonNode row : data(response(get("/api/security/break-glass/incidents"), opsA)).get("records")) {
+            if (row.get("id").asLong() == incidentId) {
+                listed = row;
+            }
+        }
+        assertThat(listed).as("一覧の行").isNotNull();
+        assertThat(listed.get("status").asText()).isEqualTo("ISSUED");
+        assertThat(listed.get("codeState").asText()).as("出したコードは未使用").isEqualTo("UNUSED");
+
+        // 設定コードの入口（シングルサインオンの方式でも開く）が、登録し直しのコードを受け付ける
+        JsonNode state = data(response(post("/api/auth/activation/inspect").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"code\":\"" + code + "\"}"), new MockHttpSession()));
+        assertThat(state.get("purpose").asText()).isEqualTo("BREAK_GLASS_RESET");
+        assertThat(state.get("needsCurrentPassword").asBoolean()).isFalse();
+    }
+
+    /**
      * ENT-PKCE: 実際の filter の鎖で、login の入口（{@code /oauth2/authorization}）が作った PKCE の code_verifier が HTTP session に残り、
      * IdP からの戻り（{@code /login/oauth2/code}）の token の交換の form に載る。その code_verifier の S256 が、IdP へ送った
      * code_challenge と一致する。registration は本物の設定（{@link OidcClientRegistrationConfiguration}）で作り、token の交換は本物の
@@ -267,6 +315,14 @@ class OidcLoginModeProductionIntegrationTest {
     }
 
     // ---------------------------------------------------------------- helper
+
+    /** IdP が多要素を保証した OIDC の login を終えた session。 */
+    private MockHttpSession oidcSession(String username) throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        completeLogin(session, OidcLoginTestSupport.authentication((OidcLoginUser) oidcLoginUserService.loadUser(
+                OidcLoginTestSupport.userRequest(ISSUER, "f1-oidc-subject-" + username, AMR_MFA))));
+        return session;
+    }
 
     /** 実際の login の完了と同じ処理（{@link LoginSuccessHandler}）を通し、認証を session に置く。 */
     private void completeLogin(MockHttpSession session, Authentication authentication) throws Exception {

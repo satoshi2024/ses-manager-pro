@@ -647,6 +647,31 @@ class ActionPermissionMatrixTest {
         }
     }
 
+    /**
+     * ENT-BREAKGLASS-UI: 緊急の手続の一覧・起票・承認・終了と緊急の口座の登録し直しは {@code break-glass.manage}。どの group にも seed せず、
+     * 既知の resource でもないため、管理者（group の '*' と role の短絡）だけが通り、他の role は group の有無に関わらず拒否される。
+     */
+    @Test
+    void 緊急の手続の管理は管理者だけが使え他のroleはgroupの有無に関わらず拒否される() {
+        for (String uri : List.of("/api/security/break-glass/incidents", "/api/security/break-glass/incidents/1/approve",
+                "/api/security/break-glass/account-resets", "/api/security/break-glass/account-resets/targets")) {
+            assertEquals("break-glass.manage", ActionPermissionResolver.resolve("POST", uri), uri);
+            assertEquals("break-glass.manage", ActionPermissionResolver.resolve("GET", uri), uri);
+        }
+        assertFalse(ActionPermissionResolver.isKnownAction("break-glass.manage"));
+        assertTrue(authorizationService.isAllowed(authenticate(9007L, "管理者"), "break-glass.manage"), "管理者（group）");
+        assertTrue(authorizationService.isAllowed(authenticate(9000L, "管理者"), "break-glass.manage"), "管理者（legacy）");
+        assertFalse(authorizationService.isAllowed(authenticate(9001L, "営業"), "break-glass.manage"), "営業（group）");
+        assertFalse(authorizationService.isAllowed(authenticate(9002L, "HR"), "break-glass.manage"), "HR（group）");
+        assertFalse(authorizationService.isAllowed(authenticate(9003L, "マネージャー"), "break-glass.manage"), "マネージャー（group）");
+        assertFalse(authorizationService.isAllowed(authenticate(9004L, "要員"), "break-glass.manage"), "要員（group）");
+        assertFalse(authorizationService.isAllowed(authenticate(9999L, "営業"), "break-glass.manage"), "営業（legacy）");
+        assertFalse(authorizationService.isAllowed(authenticate(9997L, "HR"), "break-glass.manage"), "HR（legacy）");
+        assertFalse(authorizationService.isAllowed(authenticate(9996L, "マネージャー"), "break-glass.manage"), "マネージャー（legacy）");
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM t_permission_group_action "
+                + "WHERE action_key LIKE 'break-glass%' AND deleted_flag = 0", Integer.class));
+    }
+
     private Authentication authenticate(Long id, String role) {
         SysUser user = new SysUser();
         user.setId(id);
