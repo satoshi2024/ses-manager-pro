@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.fail;
  *   <li>{@code verify-delivery.ps1}: 企業の確認の script（PowerShell 版）を、使える PowerShell（Windows PowerShell 5.1・PowerShell 7）の全てで。
  *   否定の場合は、bash 版の試験が書き出す表（cases.tsv）と場合ごとの一式をそのまま流す（同じ一式を同じに判定する）</li>
  * </ul>
- * bash（Windows では Git Bash）・Python 3.8 以上・OpenSSL 3・PowerShell が無い環境では、試験をせずに成功にせず、理由を出して失敗する。
+ * bash（Windows では Git Bash）・Python（delivery-test.sh は 3.11 以上、他は 3.8 以上）・OpenSSL 3・PowerShell が無い環境では、試験をせずに成功にせず、理由を出して失敗する。
  * Windows の {@code bash} は WSL を指すことがあるため使わず、Git for Windows の bash を探す（環境変数 {@code SES_TEST_BASH} で指定できる）。
  */
 class DeliveryToolScriptTest {

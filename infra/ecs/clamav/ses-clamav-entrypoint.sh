@@ -25,6 +25,9 @@ umask 027
 min_run_seconds=90
 retry_max_seconds=600
 update_max_seconds=600
+# 手元に main の署名が無い時（新しい task の最初の取得。署名の全てを取る）の 1 回の取得の上限。打ち切ると途中まで取った物を消して 0 から
+# やり直すため、遅い経路（社内の mirror・proxy）でも 1 回で取り切れるよう長くする（数百 MiB を 1 時間なら、1 Mbps 程度の経路でも足りる）
+full_update_max_seconds=3600
 updater_retry_seconds=60
 warn_age_hours=48
 watch_interval_seconds=3600
@@ -197,15 +200,24 @@ warn_signature_age() {
   fi
 }
 
-# 応答の無い取得を待ち続けない（超えたら止めて、手元の署名の鮮度で決める）。止められた freshclam は取得の途中の directory を残すため、
+# 応答の無い取得を待ち続けない（超えたら止めて、手元の署名の鮮度で決める）。上限は、main の署名がある時（差分の取得）は
+# update_max_seconds、無い時（署名の全ての取得）は full_update_max_seconds。止められた freshclam は取得の途中の directory を残すため、
 # 次の取得の前に消す（task で共有する ephemeral storage を食い続けない。daemon はまだ動いていないので、使用中のものは無い）
 update_signatures() {
   rm -rf /var/lib/clamav/tmp.*
-  timeout -k 10 "$update_max_seconds" freshclam --stdout --config-file="$initial_conf" &
+  limit=$update_max_seconds
+  if [ ! -f /var/lib/clamav/main.cvd ] && [ ! -f /var/lib/clamav/main.cld ]; then
+    limit=$full_update_max_seconds
+  fi
+  timeout -k 10 "$limit" freshclam --stdout --config-file="$initial_conf" &
   update_pid=$!
   wait "$update_pid"
   update_code=$?
   update_pid=''
+  # timeout は打ち切った時に 124（KILL まで要った時は 137）で終わる
+  if [ "$update_code" -eq 124 ] || [ "$update_code" -eq 137 ]; then
+    log "WARN 署名の取得が ${limit} 秒で終わらないため止めました。署名の配布元への経路（proxy・mirror）が遅いか、応答していません"
+  fi
 }
 
 delay=60

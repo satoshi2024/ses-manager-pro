@@ -9,7 +9,7 @@
 # owner を写す）・memory 4 GiB。実 Fargate の証拠ではない。docker の呼出しには全て上限時間を付ける。
 # 環境変数 SES_VERIFY_PREBUILT_IMAGE に image の名前があれば build せず、その image（verify-oci-images.sh が納品する OCI layout から
 # 読み込んだ物）を確かめる（ENT-AWS-P8c）。
-# その時は、配布元にも Docker Hub にも届かなくてよい検査（USER・VOLUME と、network の無い 6・7）だけを行う。base の取得・digest の無い
+# その時は、配布元にも Docker Hub にも届かなくてよい検査（USER・VOLUME・clamd の版と、network の無い 6・7）だけを行う。base の取得・digest の無い
 # base の拒否・配布元からの署名の取得（2〜5）は、workflow「ClamAV image」が同じ Dockerfile の build で行う。
 set -euo pipefail
 
@@ -67,6 +67,15 @@ fi
 expect 'image の USER' "$(dk image inspect --format '{{.Config.User}}' "$image")" 'clamav:clamav'
 expect 'image の VOLUME' "$(dk image inspect --format '{{range $path, $_ := .Config.Volumes}}{{println $path}}{{end}}' "$image" | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ *$//')" \
   '/run/clamav /tmp /var/lib/clamav /var/log/clamav'
+# image の中の clamd の版は、license の表（scripts/release/image-licenses.json の clamav.version。SBOM と一覧の ClamAV と、組み込まれた
+# Rust の部品の版の元）と同じ（base の tag と表の版の一致は ReleaseBundledComponentsTest と SBOM の生成が見る。ここは中の実行 file の版を見る）
+table_version="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["clamav"]["version"])' \
+  "$root/scripts/release/image-licenses.json")" || fail 'scripts/release/image-licenses.json から ClamAV の版を読めない（python3 が要る）'
+clamd_output="$(dk run --rm --label "$label" --network none --read-only --entrypoint clamd "$image" --version 2>&1)" \
+  || fail "clamd --version が動かない: $clamd_output"
+# 「ClamAV 1.4.7」か、手元に署名があれば「ClamAV 1.4.7/<署名の版>/<日付>」
+clamd_version="$(printf '%s\n' "$clamd_output" | sed -n 's/^ClamAV \([0-9][0-9.]*\).*/\1/p' | sed -n 1p)"
+expect 'clamd --version の版（license の表の版と同じ）' "$clamd_version" "$table_version"
 if [ -z "$prebuilt" ]; then
   dk tag "$base" "ses-clamav-base:tag-only-$id"
   if timeout 300 docker build --progress=plain --no-cache --build-arg "CLAMAV_BASE=ses-clamav-base:tag-only-$id" "$context" > "$work/tag-only.txt" 2>&1; then
@@ -120,7 +129,8 @@ exited() {
 
 # 2〜5 は配布元（database.clamav.net）に届くことが要る（納品する image そのものを確かめる時は、network の無い 6・7 だけを行う）
 if [ -z "$prebuilt" ]; then
-  # 2. 空の volume・非 root・読取り専用の root filesystem で起動する
+  # 2. 空の volume・非 root・読取り専用の root filesystem で起動する（image は署名を持たないため、署名の全てを配布元から取ってから
+  # clamd を起動する。新しい task の起動と同じ）
   volumes a
   c="ses-clamav-$id-first"
   start first a bridge
@@ -204,32 +214,35 @@ if [ "$elapsed" -lt 85 ]; then fail "書けない volume の container が $elap
 echo "OK   書けない volume では起動せず、$elapsed 秒動いてから終わる"
 dk rm -v "$c" > /dev/null
 
-# 7. 同梱の署名だけ・network 無し。image は digest で固定しているため、同梱の署名は日が経つと古くなる: 上限（168 時間）以内なら起動し、
-# 越えていれば起動せずに待つ（どちらになるかを同梱の署名の作成時刻から決め、どちらの場合も確かめる）
-created="$(dk run --rm --label "$label" --network none --entrypoint sh "$image" -c \
-  'for f in /var/lib/clamav/daily.cld /var/lib/clamav/daily.cvd; do [ -f "$f" ] && head -c 512 "$f" | cut -d: -f9 | tr -cd 0-9 && break; done')"
-printf '%s' "$created" | grep -Eq '^[1-9][0-9]{8,10}$' || fail "同梱の署名の作成時刻を読めない: '$created'"
-age=$(($(date +%s) - created))
-volumes c
-c="ses-clamav-$id-bundled"
-start bundled c none
-if [ "$age" -le $((168 * 3600)) ]; then
-  wait_healthy "$c" 900
-  echo "OK   同梱の署名（$((age / 3600)) 時間前。上限 168 時間以内）だけで、network 無しで起動する"
-else
-  deadline=$(($(date +%s) + 600))
-  # pipe にしない: grep -q が先に終わると docker logs が SIGPIPE で落ち、pipefail で「WARN が無い」と判定される
-  until dk logs "$c" > "$work/stale.txt" 2>&1 && grep -qF '[ses-clamav] WARN daily' "$work/stale.txt"; do
-    running "$c" || failed_container "$c" '古い署名で待たずに終わった'
-    [ "$(date +%s)" -lt "$deadline" ] || failed_container "$c" '古い署名の WARN が出ない'
-    sleep 5
-  done
-  if dk exec "$c" sh -c 'clamdcheck.sh' > /dev/null 2>&1; then failed_container "$c" '古い署名で clamd が起動している'; fi
-  echo "OK   同梱の署名（$((age / 3600)) 時間前。上限 168 時間を越えた）だけでは起動せず、network が戻るまで待つ"
+# 7. image は署名を持たない（base は署名を含まない _base の tag）。署名の file が1つも無いことを確かめ、空の volume・network 無しでは
+# clamd を起動せず、署名を取れるまで待つ（その間 upload は quarantine に留まる）ことを確かめる。署名の DB の file が image に入って
+# いれば、SBOM の生成（generate_sbom.py）も試行・正式とも失敗にする（そちらは全ての層の名前と先頭の header で見る）。VOLUME の 4 つは
+# 別の filesystem なので、-xdev の find の起点に並べる（--rm の無名の volume には image の中身が写る）。名前は大文字と小文字を区別せず、
+# 圧縮した形（main.cvd.gz 等）も拾う。/var/lib/clamav は中身が 1 つでもあれば失敗にする
+dk run --rm --label "$label" --network none --read-only --user 0 --entrypoint sh "$image" -c \
+  'find / /var/lib/clamav /run/clamav /var/log/clamav /tmp -xdev -type f \( -iname "*.cvd" -o -iname "*.cld" -o -iname "*.cud" -o -iname "*.cdiff" -o -iname "*.cvd.*" -o -iname "*.cld.*" -o -iname "*.cud.*" -o -iname "*.cdiff.*" \) 2>/dev/null; find /var/lib/clamav -mindepth 1 2>/dev/null; true' \
+  > "$work/signatures.txt" || fail '署名の file を探す container が動かない'
+if [ -s "$work/signatures.txt" ]; then
+  cat "$work/signatures.txt"
+  fail 'image に署名の file（または /var/lib/clamav の中身）がある。署名は配布物に含めず、起動の時に取る'
 fi
+echo 'OK   image に署名の file が無い（/var/lib/clamav も空）'
+volumes c
+c="ses-clamav-$id-empty"
+start empty c none
+deadline=$(($(date +%s) + 700))
+# pipe にしない: grep -q が先に終わると docker logs が SIGPIPE で落ち、pipefail で「WARN が無い」と判定される
+until dk logs "$c" > "$work/empty.txt" 2>&1 && grep -qF '[ses-clamav] WARN main の署名がありません' "$work/empty.txt"; do
+  running "$c" || failed_container "$c" '署名が無いのに待たずに終わった'
+  [ "$(date +%s)" -lt "$deadline" ] || failed_container "$c" '署名が無い時の WARN が出ない'
+  sleep 5
+done
+running "$c" || failed_container "$c" '署名が無いのに待たずに終わった'
+if dk exec "$c" sh -c 'clamdcheck.sh' > /dev/null 2>&1; then failed_container "$c" '署名が無いのに clamd が起動している'; fi
+echo 'OK   署名が無く network も無い時は clamd を起動せず、署名を取れるまで待つ'
 
 if [ -n "$prebuilt" ]; then
-  echo "clamav image PASS（納品する image: USER・VOLUME と、network の無い 6・7。配布元に届くことが要る 2〜5 は workflow「ClamAV image」が行う）"
+  echo "clamav image PASS（納品する image: USER・VOLUME・clamd の版と、network の無い 6・7。配布元に届くことが要る 2〜5 は workflow「ClamAV image」が行う）"
 else
   echo "clamav image PASS"
 fi

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """企業へ渡す納品物の一式（zip 1 つ）を組み立てる（ENT-AWS-P8）。Python の標準 library だけを使い、docker・network は使わない。
 
-    python3 scripts/release/assemble_delivery.py preflight --version <版> [--trial] [--without-cloudformation]
+    python3 scripts/release/assemble_delivery.py preflight --version <版> [--trial] [--without-cloudformation] \
+        [--source-offer-provider=<提供元の会社名> --source-offer-address=<宛先>]
     python3 scripts/release/assemble_delivery.py assemble --version <版> --commit <12桁> --jar <release の JAR> \
         --images <app・migrator・clamav の OCI layout の親> --sbom <generate_sbom.py の出力先> --timestamp <UTC> --out <親 directory> \
         [--trial] [--without-cloudformation] [--placeholder clamav]
     python3 scripts/release/assemble_delivery.py verify-stage --stage <assemble が作った directory> --version <版> --commit <12桁> \
-        --timestamp <UTC> --work <空の作業 directory> [--trial] [--without-cloudformation]
+        --timestamp <UTC> --work <空の作業 directory> [--trial] [--without-cloudformation] \
+        [--source-offer-provider=<提供元の会社名> --source-offer-address=<宛先>]
     python3 scripts/release/assemble_delivery.py pack --stage <assemble が作った directory> --out <親 directory> [--before-signing]
 
 assemble は、版・commit が JAR の MANIFEST・image の label・SBOM・README の表紙・一覧で一致しなければ失敗する。一覧に書く DB の表の版は
@@ -16,6 +18,10 @@ JAR の中の最後の変更の版で、LatestMigrationVersion.LATEST（唯一�
 verify-stage は、署名の前に、受け取った一式（別の job が作った物）を、信頼できる checkout の道具と元の file で作り直して比べる。
 一式の image の tar を開いて層の digest を確かめ、app の image の中の JAR と image から、SBOM と一式を同じ道具（generate_sbom.py と
 assemble）で作り直し、全ての file（image の tar・SHA256SUMS を含む）を byte で比べる。1 つでも違えば失敗する（署名しない）。
+一覧の 4 節の申し出の提供元の会社名と宛先（--source-offer-provider・--source-offer-address。利用者の決定 D8）は、generate_sbom.py にそのまま
+渡す。一式を作った時と同じ値（release の workflow では、repository の Actions variables）を渡す。違えば一覧が違って失敗し、正式の版で値が
+無ければ SBOM を作り直せずに失敗する。preflight も、正式の版なら同じ値を、JAR と image を作る前に generate_sbom.py と同じ決まりで確かめる
+（値が無い・使えない文字を含む時は失敗する。試しは確かめない）。
 
 正式の版（--trial なし）は、納品物に入れる repo の file（写す物・手順書・雛形・README の雛形）に開発の用語（deploy-runbook・作業の番号・
 .kiro 等。DEV_TERMS）が残れば、preflight で失敗する。試しは警告と件数の報告だけにする。
@@ -217,6 +223,22 @@ def preflight(version, trial, without_cloudformation):
     if not trial and not changelog_section(version):
         raise AssembleError("CHANGELOG.md に「## %s」の節が無い" % version)
     dev_terms(trial, without_cloudformation)
+
+
+def check_offer(provider, address, trial):
+    """一覧の 4 節の source code の提供の申し出に書く提供元の会社名と宛先（利用者の決定 D8）を、正式の版だけ、JAR と image を作る前に
+    確かめる（release の workflow の最初の確かめの step で止める。SBOM の step の generate_sbom.py も同じ決まりで確かめる）。"""
+    if trial:
+        return
+    try:
+        generate_sbom.source_offer(provider, address, False)
+    except generate_sbom.SbomError as error:
+        raise AssembleError(str(error)) from None
+
+
+def preflight_command(arguments):
+    preflight(arguments.version, arguments.trial, arguments.without_cloudformation)
+    check_offer(arguments.source_offer_provider, arguments.source_offer_address, arguments.trial)
 
 
 # ---- 中身
@@ -486,10 +508,15 @@ def verify_stage(arguments):
     sbom = os.path.join(work, "sbom")
     options = ["--jar", jar, "--version", arguments.version, "--commit", arguments.commit, "--timestamp", arguments.timestamp,
                "--out", sbom] + [item for name in IMAGES for item in ("--image", "%s=%s" % (name, os.path.join(images, name)))]
-    for option in ("groups", "bundled", "allowances", "maven-licenses"):
+    for option in ("groups", "bundled", "allowances", "maven-licenses", "image-licenses"):
         value = getattr(arguments, option.replace("-", "_"), None)
         if value:
             options += ["--" + option, value]
+    # 申し出の値は、空でも「-」で始まっても値として渡す（= で繋ぐ）。渡されなかった物は渡さない
+    for option in ("source-offer-provider", "source-offer-address"):
+        value = getattr(arguments, option.replace("-", "_"))
+        if value is not None:
+            options.append("--%s=%s" % (option, value))
     if arguments.trial:
         options.append("--trial")
     if generate_sbom.main(options) != 0:
@@ -567,7 +594,10 @@ def main(argv):
         command.add_argument("--version", required=True)
         command.add_argument("--trial", action="store_true")
         command.add_argument("--without-cloudformation", action="store_true")
-    check.set_defaults(run=lambda a: preflight(a.version, a.trial, a.without_cloudformation))
+    # 一覧の 4 節の申し出の提供元の会社名と宛先（正式の版だけ確かめる。release の workflow は repository の Actions variables から渡す）
+    check.add_argument("--source-offer-provider")
+    check.add_argument("--source-offer-address")
+    check.set_defaults(run=preflight_command)
     build.add_argument("--commit", required=True)
     build.add_argument("--jar", required=True)
     build.add_argument("--images", required=True)
@@ -584,8 +614,11 @@ def main(argv):
     again.add_argument("--work", required=True)
     again.add_argument("--trial", action="store_true")
     again.add_argument("--without-cloudformation", action="store_true")
+    # 一覧の 4 節の申し出の提供元の会社名と宛先（generate_sbom.py にそのまま渡す。一式を作った時と同じ値）
+    again.add_argument("--source-offer-provider")
+    again.add_argument("--source-offer-address")
     # 試験だけが使う（generate_sbom.py の表の場所）
-    for option in ("--groups", "--bundled", "--allowances", "--maven-licenses"):
+    for option in ("--groups", "--bundled", "--allowances", "--maven-licenses", "--image-licenses"):
         again.add_argument(option)
     again.set_defaults(run=verify_stage)
     zipped = commands.add_parser("pack", allow_abbrev=False)

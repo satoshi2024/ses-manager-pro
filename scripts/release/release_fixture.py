@@ -48,6 +48,9 @@ MAVEN_LICENSES = {
     "nested": [{"coordinate": "org.example.sample:sample-shaded:1.2.3", "in": "org.example.sample:sample-library:1.2.3", "evidence": "pom",
                 "declaredIn": "org.example.sample:sample-parent:1.2.3",
                 "licenses": [{"name": "The Apache Software License, Version 2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"}]}],
+    # Bundle-License に版の分からない LGPL の URL を並べる bundle-library は、license が NOASSERTION でも source の入手先が要る（D7）
+    "sources": [{"coordinate": "org.example.bundle:bundle-library:2.0",
+                 "urls": ["https://repo1.maven.org/maven2/org/example/bundle/bundle-library/2.0/bundle-library-2.0-sources.jar"]}],
 }
 MIT = """The MIT License
 
@@ -107,10 +110,23 @@ def make_jar(arguments):
         (classes + "db/migration-prod/R__repeat.sql", "select 1;\n"),
         (classes + "db/privacy-journal/V1__journal.sql", "select 1;\n"),
     ]
+    # 同梱の物の license の全文（licenseText。licenses/ の下）も本物を入れる。maven-licenses.json の texts だけが指す物（本物の library の
+    # 全文）は、偽物の library には当たらないので入れない。licenseText は path 1 つか path の配列
+    texts = {path for item in table["components"] for part in [item] + item.get("bundled", []) if part.get("licenseText")
+             for path in ([part["licenseText"]] if isinstance(part["licenseText"], str) else part["licenseText"])}
+    # image の application（ClamAV）の license の全文（image-licenses.json の texts と、Rust の部品（crates）の texts）も本物を入れる
+    with open(os.path.join(HERE, "image-licenses.json"), encoding="utf-8") as stream:
+        clamav = json.load(stream)["clamav"]
+    texts |= {row["licenseText"] for row in clamav["texts"]}
+    texts |= {text["licenseText"] for row in clamav.get("crates", {}).get("rows", []) for text in row["texts"]}
+    texts = sorted(texts)
     for item in table["components"]:
         for path in item["files"]:
             with open(os.path.join(ROOT, "src", "main", "resources", *path.split("/")), "rb") as stream:
                 entries.append((classes + path, stream.read()))
+    for path in texts:
+        with open(os.path.join(ROOT, "src", "main", "resources", *path.split("/")), "rb") as stream:
+            entries.append((classes + path, stream.read()))
     with open(arguments.out, "wb") as stream:
         stream.write(archive(entries))
     with open(arguments.groups, "w", encoding="utf-8", newline="\n") as stream:
@@ -140,14 +156,16 @@ def layer(files):
 DEBIAN = [
     ("etc", None),
     ("etc/os-release", b'ID=ubuntu\nVERSION_ID="22.04"\n'),
-    ("var/lib/dpkg/status", b"Package: libc6\nStatus: install ok installed\nArchitecture: amd64\nVersion: 2.35-0ubuntu3\n\n"
+    # Source: は source package の名前（binary と違う物）。libgcc-s1 の doc の dir は、同じ source（gcc-12）の gcc-12-base への symbolic link
+    ("var/lib/dpkg/status", b"Package: libc6\nStatus: install ok installed\nArchitecture: amd64\nSource: glibc\nVersion: 2.35-0ubuntu3\n\n"
                             b"Package: removed\nStatus: deinstall ok config-files\nArchitecture: amd64\nVersion: 1\n\n"
-                            b"Package: libgcc-s1\nStatus: install ok installed\nArchitecture: amd64\nVersion: 12-20220319-1ubuntu1\n\n"
-                            b"Package: gcc-12-base\nStatus: install ok installed\nArchitecture: amd64\nVersion: 12-20220319-1ubuntu1\n"),
+                            b"Package: libgcc-s1\nStatus: install ok installed\nArchitecture: amd64\nSource: gcc-12\nVersion: 12-20220319-1ubuntu1\n\n"
+                            b"Package: gcc-12-base\nStatus: install ok installed\nArchitecture: amd64\nSource: gcc-12\nVersion: 12-20220319-1ubuntu1\n"),
     ("usr/share/doc/libc6/copyright", b"Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n\nFiles: *\nLicense: LGPL-2.1+\n text\n\nLicense: BSD-3-clause\n"),
     ("usr/share/doc/gcc-12-base/copyright", b"Format: x\nLicense: GPL-3+\n"),
     ("usr/share/doc/libgcc-s1", "gcc-12-base"),
-    ("opt/java/openjdk/release", b'IMPLEMENTOR="Sample"\nJAVA_VERSION="21.0.5"\nJAVA_RUNTIME_VERSION="21.0.5+11-LTS"\n'),
+    ("opt/java/openjdk/release", b'IMPLEMENTOR="Eclipse Adoptium"\nIMPLEMENTOR_VERSION="Temurin-21.0.5+11"\nJAVA_VERSION="21.0.5"\n'
+                                 b'JAVA_RUNTIME_VERSION="21.0.5+11-LTS"\n'),
     ("opt/java/openjdk/legal/java.base/LICENSE", b'The GNU General Public License (GPL)\nVersion 2, June 1991\n"CLASSPATH" EXCEPTION TO THE GPL\n'),
     ("tmp/removed-later", b"x"),
 ]
@@ -160,15 +178,33 @@ ROLES = {
 }
 ALPINE = [
     ("etc/os-release", b"ID=alpine\nVERSION_ID=3.21.0\n"),
-    ("lib/apk/db/installed", b"C:Q1x=\nP:musl\nV:1.2.5-r9\nA:x86_64\nL:MIT\n\nC:Q1y=\nP:busybox\nV:1.37.0-r13\nA:x86_64\nL:GPL-2.0-only\n\n"),
+    # o: は aports の origin、c: は aports の commit（source の入手先を作る）
+    ("lib/apk/db/installed", b"C:Q1x=\nP:musl\nV:1.2.5-r9\nA:x86_64\nL:MIT\no:musl\nc:" + b"1" * 40 + b"\n\n"
+                             b"C:Q1y=\nP:busybox\nV:1.37.0-r13\nA:x86_64\nL:GPL-2.0-only\no:busybox\nc:" + b"2" * 40 + b"\n\n"),
 ]
+# ClamAV の image の base（署名を含まない _base の tag。版は tag から読む。自己試験は、版の無い物に替えて入手先の無い場合を確かめる）
+CLAMAV_BASE = "docker.io/clamav/clamav:1.4.7_base@sha256:" + "0" * 64
+# ClamAV の image の ClamAV の file（公式の image と同じく UnRAR の library を持つ。署名の dir は空。自己試験は、UnRAR の無い物と署名の
+# file のある物に替えて確かめる）
+CLAMAV_FILES = [
+    ("usr/lib/libclamav.so.12", b"fixture libclamav\n"),
+    ("usr/lib/libclamunrar.so.12", b"fixture libclamunrar\n"),
+    ("usr/lib/libclamunrar_iface.so.12", b"fixture libclamunrar_iface\n"),
+    ("var/lib/clamav", None),
+]
+# 後の層（自己試験が、下の層の file を消した印（whiteout）を置いて確かめる）。ClamAV の image は空でなければ 2 つ目の層を足し、app と
+# 移行用の image は JAR の層に足す
+CLAMAV_UPPER = []
+APP_UPPER = []
 
 
 def make_layout(arguments):
-    layers = [layer(ALPINE if arguments.name == "clamav" else DEBIAN)]
+    layers = [layer(ALPINE + CLAMAV_FILES if arguments.name == "clamav" else DEBIAN)]
+    if arguments.name == "clamav" and CLAMAV_UPPER:
+        layers.append(layer(CLAMAV_UPPER))
     if arguments.name != "clamav":
         with open(arguments.jar, "rb") as stream:
-            files = [("tmp/.wh.removed-later", b""), ("app", None), ("app/app.jar", stream.read())]
+            files = [("tmp/.wh.removed-later", b""), ("app", None), ("app/app.jar", stream.read())] + APP_UPPER
         # 本物の image は、Dockerfile の rds-ca の段で作る RDS の証明書の truststore を持つ（--without-truststore は欠けた image の試験）
         if not arguments.without_truststore:
             files += [("app/rds-ca", None), ("app/rds-ca/rds-ca.p12", b"fixture truststore\n")]
@@ -182,7 +218,7 @@ def make_layout(arguments):
         layers.append(layer([("padding.bin", bytes(body[:arguments.padding]))]))
     labels = {"org.opencontainers.image.version": arguments.version, "org.opencontainers.image.revision": arguments.commit}
     if arguments.name == "clamav":
-        labels["org.opencontainers.image.base.name"] = "docker.io/clamav/clamav:1.4.7@sha256:" + "0" * 64
+        labels["org.opencontainers.image.base.name"] = CLAMAV_BASE
     if arguments.placeholder:
         labels["ses.placeholder"] = "true"
     blobs = os.path.join(arguments.out, "blobs", "sha256")

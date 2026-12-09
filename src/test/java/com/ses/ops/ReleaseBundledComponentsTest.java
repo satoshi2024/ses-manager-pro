@@ -29,13 +29,14 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 納品物の SBOM の元になる 3 つの表を、repo の file と試験の classpath に照らす（静的な検査。ENT-AWS-P8c）。
+ * 納品物の SBOM の元になる 4 つの表と license の全文の置き場所を、repo の file と試験の classpath に照らす（静的な検査。ENT-AWS-P8c）。
  * <ul>
  *   <li>{@code scripts/release/bundled-components.json}: 製品の JAR に同梱する、Maven の library でない第三者の物。watched の下の
  *   {@code src/main/resources} の file と、表の files が過不足なく一致し、SHA-256 も一致する。</li>
@@ -46,6 +47,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   （release の build の後の照合は Maven の repository を持たないので、表を repo に置き、ここで pom に照らす）。nested の行（JAR に含まれる
  *   license の無い pom.xml の license）は、含める JAR の中の pom.xml の親の pom か、含める JAR の MANIFEST の Bundle-License に照らす
  *   （Bundle-License は、groupId と版が含める JAR と同じ部品だけ）。</li>
+ *   <li>{@code scripts/release/image-licenses.json}: image の OS の package の一覧に出ない application（ClamAV）の license。版は ClamAV の
+ *   派生 image の base（署名を含まない _base の tag）の版と同じで、行はその版の上流の tag の COPYING.txt と COPYING/ の下の file を指し、
+ *   全文の SHA-256 を持つ。crates（libclamav に組み込まれる Rust の部品）は、その版の上流の release の tarball を指し、crate ごとの全文の
+ *   SHA-256 を持つ。</li>
+ *   <li>{@code src/main/resources/licenses}: repo に置いた第三者の license の全文（同じ版の公式の文を LF にした物。JAR の licenses/ の下に
+ *   入る）。bundled-components.json の licenseText と maven-licenses.json・image-licenses.json の texts が指す物と、過不足なく一致する。texts の library は
+ *   試験の classpath にある（JAR そのものか、classpath の JAR に含まれる物）。maven-licenses.json の sources（license が GPL・LGPL・AGPL・
+ *   EPL・MPL・CDDL・EUPL・CPL・OSL・Sleepycat の系統の library の source の入手先。利用者の決定 D7）は、classpath の library を指し、版を
+ *   含む https の URL を持つ（Maven Central の URL は、その coordinate の sources の JAR の置き場所）。</li>
+ *   <li>bundled-components.json の origin（取ってきた data の出所の記録）: 出所と規約の URL・日付・入力の SHA-256・作り方の script を持つ。</li>
  * </ul>
  * どれも generate_sbom.py が release と CI の試しの一式で確かめるが、file を足した・消した・入れ替えた時に fast の試験で先に赤くする。
  */
@@ -54,8 +65,12 @@ class ReleaseBundledComponentsTest {
     private static final Path TABLE = Path.of("scripts", "release", "bundled-components.json");
     private static final Path GROUPS = Path.of("scripts", "release", "maven-groups.txt");
     private static final Path MAVEN_LICENSES = Path.of("scripts", "release", "maven-licenses.json");
+    private static final Path IMAGE_LICENSES = Path.of("scripts", "release", "image-licenses.json");
+    private static final Path CLAMAV_DOCKERFILE = Path.of("infra", "ecs", "clamav", "Dockerfile");
     private static final Pattern COORDINATE = Pattern.compile("([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)");
     private static final Path RESOURCES = Path.of("src", "main", "resources");
+    /** repo に置いた license の全文の置き場所（src/main/resources の下。JAR では BOOT-INF/classes/licenses/）。 */
+    private static final String LICENSE_DIRECTORY = "licenses/";
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern GROUP_LINE = Pattern.compile("([A-Za-z0-9._-]+) ([A-Za-z0-9._-]+)");
     /**
@@ -78,9 +93,8 @@ class ReleaseBundledComponentsTest {
             assertThat(name).as("component の名前").isNotBlank();
             assertThat(component.path("version").asText()).as("%s の版", name).isNotBlank();
             assertThat(component.path("license").isArray() && !component.path("license").isEmpty()).as("%s の license", name).isTrue();
-            JsonNode licenseText = component.path("licenseText");
-            if (!licenseText.isNull() && !licenseText.isMissingNode()) {
-                assertThat(Path.of(licenseText.asText())).as("%s の license の全文の file", name).isRegularFile();
+            for (String licenseText : licenseTexts(component)) {
+                assertThat(RESOURCES.resolve(licenseText)).as("%s の license の全文の file（src/main/resources の下）", name).isRegularFile();
             }
             JsonNode files = component.path("files");
             assertThat(files.isObject() && !files.isEmpty()).as("%s の files", name).isTrue();
@@ -112,6 +126,245 @@ class ReleaseBundledComponentsTest {
             assertThat(actual.get(file.getKey())).as("%s の SHA-256（入れ替えた時は版と license を確かめて表を直す）", file.getKey())
                     .isEqualTo(file.getValue());
         }
+    }
+
+    /**
+     * repo に置いた license の全文（src/main/resources/licenses）は、bundled-components.json の licenseText（含まれる物を含む）と
+     * maven-licenses.json の texts が指す物と過不足なく一致し、licenses/ の直下に LF・BOM なしで置く（generate_sbom.py は JAR の中の文を読み、
+     * 指されない file・無い file で止まる。Windows の checkout でも JAR に同じ byte 列が入るよう、.gitattributes が LF にする）。
+     * texts の library は試験の classpath にある（版を上げた時は、その版の公式の文に取り替えて行を直す）。
+     */
+    @Test
+    void licenseの全文の置き場所は表が指すfileと過不足なく一致する() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        Set<String> referenced = new LinkedHashSet<>();
+        for (JsonNode component : mapper.readTree(Files.readString(TABLE, StandardCharsets.UTF_8)).get("components")) {
+            referenced.addAll(licenseTexts(component));
+        }
+        Set<String> classpath = classpath();
+        JsonNode texts = mapper.readTree(Files.readString(MAVEN_LICENSES, StandardCharsets.UTF_8)).path("texts");
+        assertThat(texts.isArray()).as("maven-licenses.json の texts の配列").isTrue();
+        for (JsonNode row : texts) {
+            String coordinate = row.path("coordinate").asText();
+            assertThat(COORDINATE.matcher(coordinate).matches()).as("texts の「groupId:artifactId:版」の形: %s", coordinate).isTrue();
+            assertThat(row.path("source").asText()).as("%s の全文を取った公式の URL", coordinate).startsWith("https://");
+            libraryOnClasspath(classpath, coordinate);
+            referenced.add(row.path("licenseText").asText());
+        }
+        // image の application（ClamAV）の license の全文（image-licenses.json の texts と、組み込まれた Rust の部品（crates）の texts。形は
+        // imageのapplicationの… と ClamAVに組み込まれる… の試験が見る）
+        JsonNode clamav = mapper.readTree(Files.readString(IMAGE_LICENSES, StandardCharsets.UTF_8)).path("clamav");
+        clamav.path("texts").forEach(row -> referenced.add(row.path("licenseText").asText()));
+        clamav.path("crates").path("rows").forEach(row -> row.path("texts").forEach(text -> referenced.add(text.path("licenseText").asText())));
+        assertThat(referenced).as("全文の path は licenses/ の直下の file").allMatch(path -> path.startsWith(LICENSE_DIRECTORY)
+                && path.indexOf('/', LICENSE_DIRECTORY.length()) < 0 && !path.contains(".."));
+
+        Set<String> actual = new LinkedHashSet<>();
+        try (Stream<Path> list = Files.list(RESOURCES.resolve(LICENSE_DIRECTORY))) {
+            for (Path file : list.sorted().toList()) {
+                assertThat(file).as("licenses/ の下は file だけ（dir を作らない）").isRegularFile();
+                actual.add(LICENSE_DIRECTORY + file.getFileName());
+                byte[] bytes = Files.readAllBytes(file);
+                String text = new String(bytes, StandardCharsets.UTF_8);
+                assertThat(text.startsWith("\uFEFF")).as("%s に BOM が無い", file).isFalse();
+                assertThat(text.indexOf('\r')).as("%s の改行は LF（.gitattributes の eol=lf）", file).isNegative();
+                assertThat(text).as("%s が空でない", file).isNotBlank();
+            }
+        }
+        Set<String> unreferenced = new LinkedHashSet<>(actual);
+        unreferenced.removeAll(referenced);
+        Set<String> missing = new LinkedHashSet<>(referenced);
+        missing.removeAll(actual);
+        assertThat(unreferenced).as("どの表も指さない license の全文（要らなくなった時は消す）").isEmpty();
+        assertThat(missing).as("表が指すが repo に無い license の全文").isEmpty();
+    }
+
+    /**
+     * image-licenses.json（ClamAV の license）の版は、ClamAV の派生 image の base（infra/ecs/clamav/Dockerfile の CLAMAV_BASE。署名を含まない
+     * _base の tag）の版と同じ。行は、その版の上流の tag の COPYING.txt と COPYING/ の下の file を、重ならず、取った URL と共に指し、全文は
+     * {@code licenses/clamav-<版>-} で始まる。UnRAR の license の行（COPYING/COPYING.unrar）だけが onlyWith: libclamunrar を持つ（image に
+     * libclamunrar がある時だけ一覧に入れる）。本体の license は GPL-2.0-only。全文の読め方と image の中身は generate_sbom.py が確かめる。
+     */
+    @Test
+    void imageのapplicationのlicenseの表はClamAVのbaseと同じ版の公式の文を指す() throws Exception {
+        Matcher base = Pattern.compile("(?m)^ARG CLAMAV_BASE=clamav/clamav:([0-9]+(?:\\.[0-9]+)+)(?:-[0-9]+)?_base@sha256:[0-9a-f]{64}$")
+                .matcher(Files.readString(CLAMAV_DOCKERFILE, StandardCharsets.UTF_8));
+        assertThat(base.find()).as("ClamAV の派生 image の base は署名を含まない _base の tag を digest で固定する").isTrue();
+        String version = base.group(1);
+
+        JsonNode table = new ObjectMapper().readTree(Files.readString(IMAGE_LICENSES, StandardCharsets.UTF_8));
+        List<String> keys = new ArrayList<>();
+        table.fieldNames().forEachRemaining(keys::add);
+        assertThat(keys).as("image-licenses.json の項目").containsExactlyInAnyOrder("_comment", "clamav");
+        JsonNode clamav = table.path("clamav");
+        assertThat(clamav.path("version").asText()).as("ClamAV の license の表の版は base の版と同じ（版を上げた時は、その版の文を取り直す）")
+                .isEqualTo(version);
+        Set<String> files = new LinkedHashSet<>();
+        List<String> conditional = new ArrayList<>();
+        Pattern license = Pattern.compile("[A-Za-z0-9.+-]+|LicenseRef-[A-Za-z0-9.-]+");
+        for (JsonNode row : clamav.path("texts")) {
+            String file = row.path("file").asText();
+            List<String> fields = new ArrayList<>();
+            row.fieldNames().forEachRemaining(fields::add);
+            fields.remove("onlyWith");
+            assertThat(fields).as("%s の項目", file).containsExactlyInAnyOrder("file", "license", "licenseText", "sha256", "source");
+            assertThat(file).as("COPYING.txt か COPYING/ の下の file").matches("COPYING\\.txt|COPYING/COPYING\\.[A-Za-z0-9]+");
+            assertThat(files.add(file)).as("同じ file を 2 回書かない: %s", file).isTrue();
+            assertThat(row.path("source").asText()).as("%s を取った URL（その版の上流の tag）", file)
+                    .isEqualTo("https://raw.githubusercontent.com/Cisco-Talos/clamav/clamav-" + version + "/" + file);
+            assertThat(row.path("licenseText").asText()).as("%s の全文の置き場所", file).startsWith(LICENSE_DIRECTORY + "clamav-" + version + "-");
+            assertThat(RESOURCES.resolve(row.path("licenseText").asText())).as("%s の全文の file", file).isRegularFile();
+            assertThat(sha256(RESOURCES.resolve(row.path("licenseText").asText())))
+                    .as("%s の全文の SHA-256 は表の値（取った文を LF にした物。入れ替えた時は、署名を確かめた tarball で clamav_crates.py が書き直す）", file)
+                    .isEqualTo(row.path("sha256").asText());
+            assertThat(row.path("license").asText()).as("%s の license（SPDX の id か LicenseRef-）", file).matches(license);
+            if (row.has("onlyWith")) {
+                assertThat(row.path("onlyWith").asText()).as("%s の onlyWith", file).isEqualTo("libclamunrar");
+                conditional.add(file);
+            }
+        }
+        assertThat(files).as("本体の license（COPYING.txt）を含む").contains("COPYING.txt");
+        assertThat(conditional).as("onlyWith は UnRAR の license の行だけ").containsExactly("COPYING/COPYING.unrar");
+        for (JsonNode row : clamav.path("texts")) {
+            if (row.path("file").asText().equals("COPYING.txt")) {
+                assertThat(row.path("license").asText()).as("ClamAV 本体の license").isEqualTo("GPL-2.0-only");
+            }
+        }
+    }
+
+    /**
+     * image-licenses.json の clamav.crates（libclamav に組み込まれる Rust の部品の license。clamav_crates.py が、署名を確かめた上流の release の
+     * tarball から作る）は、表の版（= base の版）の tarball を指し、Alpine の x86_64 の musl を対象にし、組み込む crate・組み込まない crate・
+     * workspace の member の数の和が Cargo.lock の crate の数と同じで、crate ごとの全文の SHA-256 が repo の file と一致する。式と全文の対応と
+     * tarball との一字一句の照合は generate_sbom.py と clamav_crates.py が確かめる。
+     */
+    @Test
+    void ClamAVに組み込まれるcrateの表は表の版のtarballを指し全文のSHA256が一致する() throws Exception {
+        JsonNode clamav = new ObjectMapper().readTree(Files.readString(IMAGE_LICENSES, StandardCharsets.UTF_8)).path("clamav");
+        String version = clamav.path("version").asText();
+        JsonNode crates = clamav.path("crates");
+        List<String> keys = new ArrayList<>();
+        crates.fieldNames().forEachRemaining(keys::add);
+        assertThat(keys).as("clamav.crates の項目（無ければ正式の版の SBOM の生成が止まる）")
+                .containsExactlyInAnyOrder("tarball", "cargoLock", "target", "excluded", "rows");
+        String url = "https://github.com/Cisco-Talos/clamav/releases/download/clamav-" + version + "/clamav-" + version + ".tar.gz";
+        JsonNode tarball = crates.path("tarball");
+        assertThat(tarball.path("url").asText()).as("表の版の上流の release の tarball").isEqualTo(url);
+        assertThat(tarball.path("signature").asText()).as("tarball の署名").isEqualTo(url + ".sig");
+        assertThat(tarball.path("signingKey").asText()).as("署名を確かめた鍵の主鍵の fingerprint").matches("[0-9A-F]{40}");
+        assertThat(tarball.path("sha256").asText()).as("tarball の SHA-256").matches(SHA256);
+        assertThat(tarball.path("size").asLong()).as("tarball の大きさ").isPositive();
+        assertThat(crates.path("target").asText()).as("対象（Alpine の x86_64）").isEqualTo("x86_64-unknown-linux-musl");
+
+        Set<String> seen = new LinkedHashSet<>();
+        Pattern standard = Pattern.compile("licenses/spdx-[0-9]+\\.[0-9]+\\.[0-9]+-[A-Za-z0-9.-]+\\.txt");
+        for (JsonNode row : crates.path("excluded")) {
+            assertThat(seen.add(row.path("name").asText() + "@" + row.path("version").asText())).as("crate を 2 回書かない: %s", row).isTrue();
+            assertThat(row.path("reasons").isArray() && !row.path("reasons").isEmpty()).as("組み込まない理由: %s", row).isTrue();
+        }
+        int included = 0;
+        for (JsonNode row : crates.path("rows")) {
+            String owner = row.path("name").asText() + "@" + row.path("version").asText();
+            assertThat(seen.add(owner)).as("crate を 2 回書かない: %s", owner).isTrue();
+            assertThat(row.path("license").asText()).as("%s の license の式", owner).isNotBlank();
+            assertThat(row.path("texts").isArray() && !row.path("texts").isEmpty()).as("%s の全文", owner).isTrue();
+            for (JsonNode text : row.path("texts")) {
+                String path = text.path("licenseText").asText();
+                assertThat(path.startsWith(LICENSE_DIRECTORY + "clamav-" + version + "-crate-") || standard.matcher(path).matches())
+                        .as("%s の全文の置き場所（crate の文か SPDX の標準の文）: %s", owner, path).isTrue();
+                assertThat(sha256(RESOURCES.resolve(path))).as("%s の全文 %s の SHA-256", owner, path).isEqualTo(text.path("sha256").asText());
+            }
+            included++;
+        }
+        assertThat(included).as("組み込まれる crate の数").isPositive();
+        assertThat(seen.size() + crates.path("cargoLock").path("workspace").size())
+                .as("組み込む crate・組み込まない crate・workspace の member の数の和は、Cargo.lock の crate の数")
+                .isEqualTo(crates.path("cargoLock").path("packages").asInt());
+    }
+
+    /** component と、その中に含まれる物（bundled）の licenseText（null でない物。path 1 つか、path の配列）。 */
+    private static List<String> licenseTexts(JsonNode component) {
+        List<String> found = new ArrayList<>();
+        List<JsonNode> parts = new ArrayList<>(List.of(component));
+        component.path("bundled").forEach(parts::add);
+        for (JsonNode part : parts) {
+            JsonNode licenseText = part.path("licenseText");
+            if (licenseText.isArray()) {
+                assertThat(licenseText.isEmpty()).as("%s の licenseText の配列が空でない", part.path("name").asText()).isFalse();
+                licenseText.forEach(path -> found.add(path.asText()));
+            } else if (!licenseText.isNull() && !licenseText.isMissingNode()) {
+                found.add(licenseText.asText());
+            }
+        }
+        return found;
+    }
+
+    /**
+     * maven-licenses.json の sources（license が GPL・LGPL・AGPL・EPL・MPL・CDDL・EUPL・CPL・OSL・Sleepycat の系統の library の source の
+     * 入手先。利用者の決定 D7）は、coordinate と urls だけを持ち、試験の classpath の library を指し、coordinate の版を含む重ならない https
+     * の URL を 1 つ以上持つ。Maven Central の URL は、その coordinate の sources の JAR の置き場所と一字一句同じ（入手先の無い対象の library
+     * は試しでも止め、使われない行も generate_sbom.py が止める）。
+     */
+    @Test
+    void sourceの入手先の表はclasspathのlibraryを指しhttpsのURLを持つ() throws Exception {
+        Set<String> classpath = classpath();
+        JsonNode sources = new ObjectMapper().readTree(Files.readString(MAVEN_LICENSES, StandardCharsets.UTF_8)).path("sources");
+        assertThat(sources.isArray()).as("maven-licenses.json の sources の配列").isTrue();
+        Set<String> coordinates = new LinkedHashSet<>();
+        for (JsonNode row : sources) {
+            String coordinate = row.path("coordinate").asText();
+            List<String> fields = new ArrayList<>();
+            row.fieldNames().forEachRemaining(fields::add);
+            assertThat(fields).as("%s の項目", coordinate).containsExactlyInAnyOrder("coordinate", "urls");
+            assertThat(COORDINATE.matcher(coordinate).matches()).as("sources の「groupId:artifactId:版」の形: %s", coordinate).isTrue();
+            assertThat(coordinates.add(coordinate)).as("同じ coordinate を 2 回書かない: %s", coordinate).isTrue();
+            String[] parts = coordinate.split(":");
+            String central = "https://repo1.maven.org/maven2/" + parts[0].replace('.', '/') + "/" + parts[1] + "/" + parts[2] + "/"
+                    + parts[1] + "-" + parts[2] + "-sources.jar";
+            List<String> urls = new ArrayList<>();
+            row.path("urls").forEach(url -> urls.add(url.asText()));
+            assertThat(urls).as("%s の入手先の URL", coordinate).isNotEmpty().doesNotHaveDuplicates()
+                    .allMatch(url -> url.startsWith("https://") && !url.contains(" ") && url.contains(parts[2]))
+                    .allMatch(url -> !url.startsWith("https://repo1.maven.org/maven2/") || url.equals(central));
+            libraryOnClasspath(classpath, coordinate);
+        }
+    }
+
+    /**
+     * 取ってきた data の出所の記録（bundled-components.json の origin。SBOM には出さない）は、出所と規約の https の URL・規約の改定日・取得日
+     * （版と同じ）・入力の file ごとの SHA-256・作り方（repo の script）・変換の規則を持つ。
+     */
+    @Test
+    void 取ってきたdataのoriginは出所と取得日と入力のSHA256と作り方を持つ() throws Exception {
+        Pattern date = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
+        int count = 0;
+        for (JsonNode component : new ObjectMapper().readTree(Files.readString(TABLE, StandardCharsets.UTF_8)).get("components")) {
+            JsonNode origin = component.path("origin");
+            if (origin.isMissingNode()) {
+                continue;
+            }
+            count++;
+            String name = component.path("name").asText();
+            List<String> fields = new ArrayList<>();
+            origin.fieldNames().forEachRemaining(fields::add);
+            assertThat(fields).as("%s の origin の項目", name)
+                    .containsExactlyInAnyOrder("provider", "url", "terms", "termsRevised", "fetchedOn", "inputs", "build", "rules");
+            assertThat(origin.path("provider").asText()).as("%s の出所", name).isNotBlank();
+            assertThat(origin.path("url").asText()).as("%s の出所の URL", name).startsWith("https://");
+            assertThat(origin.path("terms").asText()).as("%s の規約の URL", name).startsWith("https://");
+            assertThat(origin.path("termsRevised").asText()).as("%s の規約の改定日", name).matches(date);
+            assertThat(origin.path("fetchedOn").asText()).as("%s の取得日（版と同じ）", name).matches(date)
+                    .isEqualTo(component.path("version").asText());
+            JsonNode inputs = origin.path("inputs");
+            assertThat(inputs.isObject() && !inputs.isEmpty()).as("%s の入力", name).isTrue();
+            inputs.fields().forEachRemaining(input -> assertThat(input.getValue().asText()).as("%s の %s の SHA-256", name, input.getKey())
+                    .matches(SHA256));
+            Matcher script = Pattern.compile("\\bpython3 -I (scripts/data/[A-Za-z0-9_]+\\.py)\\b").matcher(origin.path("build").asText());
+            assertThat(script.find()).as("%s の作り方は repo の scripts/data の script", name).isTrue();
+            assertThat(Path.of(script.group(1))).as("%s の作り方の script", name).isRegularFile();
+            assertThat(origin.path("rules").asText()).as("%s の変換の規則", name).isNotBlank();
+        }
+        assertThat(count).as("origin を持つ物（駅名の data）").isPositive();
     }
 
     @Test
@@ -294,6 +547,35 @@ class ReleaseBundledComponentsTest {
 
     private static String unquoted(String value) {
         return value.strip().replaceAll("^\"+|\"+$", "");
+    }
+
+    /**
+     * coordinate の library が試験の classpath にある: その JAR そのものか、classpath の JAR に含まれる物（META-INF/maven の下の
+     * pom.properties の版が同じ物。generate_sbom.py は含まれる物にも texts・sources の行を許す）。
+     */
+    private static void libraryOnClasspath(Set<String> classpath, String coordinate) throws IOException {
+        String[] parts = coordinate.split(":");
+        String suffix = "/" + parts[0].replace('.', '/') + "/" + parts[1] + "/" + parts[2] + "/" + parts[1] + "-" + parts[2] + ".jar";
+        boolean found = classpath.stream().anyMatch(entry -> entry.endsWith(suffix));
+        String entryName = "META-INF/maven/" + parts[0] + "/" + parts[1] + "/pom.properties";
+        for (Iterator<String> it = classpath.iterator(); !found && it.hasNext(); ) {
+            String entry = it.next();
+            if (!entry.endsWith(".jar")) {
+                continue;
+            }
+            try (JarFile file = new JarFile(localPath(entry).toFile())) {
+                JarEntry properties = file.getJarEntry(entryName);
+                if (properties != null) {
+                    Properties values = new Properties();
+                    try (InputStream stream = file.getInputStream(properties)) {
+                        values.load(stream);
+                    }
+                    found = parts[2].equals(values.getProperty("version"));
+                }
+            }
+        }
+        assertThat(found).as("%s: 試験の classpath に …%s も、それを含む JAR も無い（版を上げた・使わなくなった時は行を直す）", coordinate, suffix)
+                .isTrue();
     }
 
     /** 試験の classpath の、coordinate の JAR（Maven の置き場所の {@code <groupId>/<artifactId>/<版>/<artifactId>-<版>.jar}）。 */

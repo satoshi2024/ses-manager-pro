@@ -25,6 +25,8 @@ BLOB_NAME = re.compile(r"\Ablobs/sha256/[0-9a-f]{64}\Z")
 # manifest・設定は小さい。壊れた入力で memory を使い切らない
 SMALL_BLOB_LIMIT = 4 * 1024 * 1024
 CHUNK = 1024 * 1024
+# read_files の heads に残す、各 file の先頭の byte 数（圧縮した file の中の先頭を読める長さ）
+HEAD_BYTES = 4096
 
 
 class LayoutError(Exception):
@@ -171,13 +173,18 @@ class OciLayout:
             if "sha256:" + digest.hexdigest() != layer["digest"]:
                 raise LayoutError("層の digest が違う: " + layer["digest"])
 
-    def read_files(self, wanted, hashed=lambda path: False):
+    def read_files(self, wanted, hashed=lambda path: False, heads=None):
         """重ねた後の image の file を読む。
 
         wanted(path) が真の file は中身を、hashed(path) が真の file は SHA-256 だけを返す。戻り値は (中身の dict, SHA-256 の dict,
         全ての path の集合, /usr/share/doc の下の symbolic link の dict)。消した印（whiteout）を、層の順に反映する。
+
+        後の層で消した file も、下の層の blob として一式に入る。そのため、消した印を反映する前の、どれかの層にある名前（通常の file・
+        symbolic link・hard link 等。dir と消した印は除く）を self.layer_paths に残す。heads（dict）を渡せば、全ての層の通常の file の
+        先頭（HEAD_BYTES まで）を heads[path] の list に足す（同じ名前が複数の層にあれば、層の順に全て）。
         """
         contents, hashes, paths, links = {}, {}, set(), {}
+        self.layer_paths = set()
 
         def remove(matches):
             for path in [p for p in paths if matches(p)]:
@@ -210,16 +217,24 @@ class OciLayout:
                                 continue
                             if member.isdir():
                                 continue
+                            self.layer_paths.add(path)
                             data, digest, link = None, None, None
                             if member.issym() and path.startswith("usr/share/doc/"):
                                 link = member.linkname
                             if member.isreg() and wanted(path):
                                 data = tar.extractfile(member).read()
-                            elif member.isreg() and hashed(path):
-                                stream, sha = tar.extractfile(member), hashlib.sha256()
-                                for chunk in iter(lambda: stream.read(CHUNK), b""):
-                                    sha.update(chunk)
-                                digest = sha.hexdigest()
+                                if heads is not None:
+                                    heads.setdefault(path, []).append(data[:HEAD_BYTES])
+                            elif member.isreg() and (hashed(path) or heads is not None):
+                                stream = tar.extractfile(member)
+                                head = stream.read(HEAD_BYTES)
+                                if heads is not None:
+                                    heads.setdefault(path, []).append(head)
+                                if hashed(path):
+                                    sha = hashlib.sha256(head)
+                                    for chunk in iter(lambda: stream.read(CHUNK), b""):
+                                        sha.update(chunk)
+                                    digest = sha.hexdigest()
                             added[path] = (data, digest, link)
                 except (OSError, EOFError, tarfile.TarError) as error:
                     raise LayoutError("層を読めない（%s）: %s" % (layer["digest"], error)) from None

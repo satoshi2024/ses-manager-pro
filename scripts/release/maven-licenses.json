@@ -1,5 +1,5 @@
 {
-  "_comment": "JAR の中から license が分からない Maven の library の、Maven の repository の pom（親の pom を含む）に書かれた license の表（generate_sbom.py が読む）。JAR の中の pom.xml に license が無いか、pom.xml が無い library だけを書き、MANIFEST・LICENSE の file より先に使う。coordinate は「groupId:artifactId:版」、declaredIn は license を書いている pom（coordinate の pom か、その親を辿った最初の物）、licenses は その pom の licenses の name と url を一字一句写した物（Maven の継承と同じく、子の pom に licenses があれば親を見ない）。fast の試験の ReleaseBundledComponentsTest が、試験の classpath の JAR の隣の pom（と親の pom）と一字一句照らす。使われない行・JAR の pom.xml に license がある library の行は、SBOM の生成が失敗する。依存の版を上げた時は、Maven の repository の pom から行を直す（libraries と、nested の evidence が pom の行は、Maven の継承という機械的な事実だけを写す。判断が要る物は license-allowances.json）。nested は、JAR の中に含まれる license の無い pom.xml（shade した物）の license。groupId と版が JAR と同じでも自動では継がず、ここに書いた物だけを使う（無ければ NOASSERTION）。in は含める JAR の coordinate、evidence は根拠: pom は含まれる pom.xml の親を Maven の repository で辿り license を書いた最初の pom（declaredIn）、Bundle-License は含める JAR（declaredIn は in と同じ）の MANIFEST の Bundle-License（name は各項の名前、url は link）。Bundle-License の行は機械的な事実ではなく、含める bundle の OSGi の Bundle-License の宣言が、その bundle に含めた部品にも及ぶという読みに頼る（今は angus-mail の imap・pop3・smtp の 3 行。親の providers の pom が Maven の repository に無い）。そのため、含まれる部品のgroupId と版が in と同じ時だけ許し（生成と試験が確かめる）、shade した別の project の部品（jackson-core の中の FastDoubleParser 等）には使わない。ReleaseBundledComponentsTest が、試験の classpath の含める JAR の中の pom.xml・MANIFEST と、親の pom に一字一句照らす。",
+  "_comment": "JAR の中から license が分からない Maven の library の、Maven の repository の pom（親の pom を含む）に書かれた license の表（generate_sbom.py が読む）。JAR の中の pom.xml に license が無いか、pom.xml が無い library だけを書き、MANIFEST・LICENSE の file より先に使う。coordinate は「groupId:artifactId:版」、declaredIn は license を書いている pom（coordinate の pom か、その親を辿った最初の物）、licenses は その pom の licenses の name と url を一字一句写した物（Maven の継承と同じく、子の pom に licenses があれば親を見ない）。fast の試験の ReleaseBundledComponentsTest が、試験の classpath の JAR の隣の pom（と親の pom）と一字一句照らす。使われない行・JAR の pom.xml に license がある library の行は、SBOM の生成が失敗する。依存の版を上げた時は、Maven の repository の pom から行を直す（libraries と、nested の evidence が pom の行は、Maven の継承という機械的な事実だけを写す。判断が要る物は license-allowances.json）。nested は、JAR の中に含まれる license の無い pom.xml（shade した物）の license。groupId と版が JAR と同じでも自動では継がず、ここに書いた物だけを使う（無ければ NOASSERTION）。in は含める JAR の coordinate、evidence は根拠: pom は含まれる pom.xml の親を Maven の repository で辿り license を書いた最初の pom（declaredIn）、Bundle-License は含める JAR（declaredIn は in と同じ）の MANIFEST の Bundle-License（name は各項の名前、url は link）。Bundle-License の行は機械的な事実ではなく、含める bundle の OSGi の Bundle-License の宣言が、その bundle に含めた部品にも及ぶという読みに頼る（今は angus-mail の imap・pop3・smtp の 3 行。親の providers の pom が Maven の repository に無い）。そのため、含まれる部品のgroupId と版が in と同じ時だけ許し（生成と試験が確かめる）、shade した別の project の部品（jackson-core の中の FastDoubleParser 等）には使わない。ReleaseBundledComponentsTest が、試験の classpath の含める JAR の中の pom.xml・MANIFEST と、親の pom に一字一句照らす。texts は、JAR の中に license の全文が無い library の全文を、同じ版の公式の文（repo の src/main/resources/licenses に LF で置き、JAR の licenses/ の下に入る物）で補う行。coordinate は library（含まれる物を含む）、license は全文の SPDX の id（library の license の 1 つ。人が選んだ物は選んだ後の license）、licenseText は JAR の中の path、source は取った公式の URL（同じ版の tag か配布物）。generate_sbom.py は、文がその license と読めない行（全文の決まった license は、その全文の印が全て要る）・使われない行・どの表も指さない licenses/ の file を、試しでも失敗にする。版を上げた時は、その版の公式の文に取り替えて行を直す。sources は、license が GPL・LGPL・AGPL・EPL・MPL・CDDL・EUPL・CPL・OSL・Sleepycat の系統の library（含まれる物を含む。人が選んだ物は選んだ license で数え、選んでいない複数の license は 1 つでも当たれば対象）の source の入手先（利用者の決定 D7、2026-12-08。受領者に source の入手方法を知らせる）。coordinate は library、urls は同じ版の Maven Central の sources の JAR（無ければ上流の tag）の https の URL で、coordinate の版の文字列を含む（Maven Central の URL は、その coordinate の sources の JAR の置き場所と一字一句同じ）。行を足す時は、URL が在ることを確かめる。generate_sbom.py は、SBOM の externalReferences と THIRD-PARTY-NOTICES の「4. source の入手先」に写す。入手先の無い対象の library は license-gaps.json の missingSource に出して正式の版を止め、使われない行と形の誤りは試しでも失敗にする。版を上げた時は、その版の URL を確かめて直す。",
   "libraries": [
     {"coordinate": "ch.qos.logback:logback-classic:1.6.6", "declaredIn": "ch.qos.logback:logback-parent:1.6.6",
      "licenses": [{"name": "EPL-2.0", "url": "https://www.eclipse.org/legal/epl-v20.html"}, {"name": "LGPL-2.1-only", "url": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html"}]},
@@ -35,5 +35,39 @@
      "licenses": [{"name": "http://www.eclipse.org/legal/epl-2.0", "url": ""}, {"name": "https://www.gnu.org/software/classpath/license.html", "url": ""}, {"name": "http://www.eclipse.org/org/documents/edl-v10.php", "url": ""}]},
     {"coordinate": "org.eclipse.angus:smtp:2.0.5", "in": "org.eclipse.angus:angus-mail:2.0.5", "evidence": "Bundle-License", "declaredIn": "org.eclipse.angus:angus-mail:2.0.5",
      "licenses": [{"name": "http://www.eclipse.org/legal/epl-2.0", "url": ""}, {"name": "https://www.gnu.org/software/classpath/license.html", "url": ""}, {"name": "http://www.eclipse.org/org/documents/edl-v10.php", "url": ""}]}
+  ],
+  "texts": [
+    {"coordinate": "org.ow2.asm:asm:9.11.1", "license": "BSD-3-Clause", "licenseText": "licenses/asm-9.11.1-LICENSE.txt",
+     "source": "https://gitlab.ow2.org/asm/asm/-/raw/ASM_9_11_1/LICENSE.txt"},
+    {"coordinate": "com.github.virtuald:curvesapi:1.08", "license": "BSD-3-Clause", "licenseText": "licenses/curvesapi-1.08-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/virtuald/curvesapi/refs/tags/1.08/license.txt"},
+    {"coordinate": "com.github.librepdf:openpdf:2.0.2", "license": "MPL-2.0", "licenseText": "licenses/MPL-2.0.txt",
+     "source": "https://www.mozilla.org/media/MPL/2.0/index.txt"}
+  ],
+  "sources": [
+    {"coordinate": "ch.qos.logback:logback-classic:1.6.6",
+     "urls": ["https://repo1.maven.org/maven2/ch/qos/logback/logback-classic/1.6.6/logback-classic-1.6.6-sources.jar"]},
+    {"coordinate": "ch.qos.logback:logback-core:1.6.6",
+     "urls": ["https://repo1.maven.org/maven2/ch/qos/logback/logback-core/1.6.6/logback-core-1.6.6-sources.jar"]},
+    {"coordinate": "com.github.librepdf:openpdf:2.0.2",
+     "urls": ["https://repo1.maven.org/maven2/com/github/librepdf/openpdf/2.0.2/openpdf-2.0.2-sources.jar", "https://github.com/LibrePDF/OpenPDF/tree/2.0.2"]},
+    {"coordinate": "com.mysql:mysql-connector-j:26.10.0",
+     "urls": ["https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/26.10.0/mysql-connector-j-26.10.0-sources.jar"]},
+    {"coordinate": "jakarta.annotation:jakarta.annotation-api:3.0.0",
+     "urls": ["https://repo1.maven.org/maven2/jakarta/annotation/jakarta.annotation-api/3.0.0/jakarta.annotation-api-3.0.0-sources.jar"]},
+    {"coordinate": "jakarta.mail:jakarta.mail-api:2.1.5",
+     "urls": ["https://repo1.maven.org/maven2/jakarta/mail/jakarta.mail-api/2.1.5/jakarta.mail-api-2.1.5-sources.jar"]},
+    {"coordinate": "org.eclipse.angus:angus-core:2.0.5",
+     "urls": ["https://repo1.maven.org/maven2/org/eclipse/angus/angus-core/2.0.5/angus-core-2.0.5-sources.jar"]},
+    {"coordinate": "org.eclipse.angus:angus-mail:2.0.5",
+     "urls": ["https://repo1.maven.org/maven2/org/eclipse/angus/angus-mail/2.0.5/angus-mail-2.0.5-sources.jar"]},
+    {"coordinate": "org.eclipse.angus:imap:2.0.5",
+     "urls": ["https://repo1.maven.org/maven2/org/eclipse/angus/imap/2.0.5/imap-2.0.5-sources.jar"]},
+    {"coordinate": "org.eclipse.angus:logging-mailhandler:2.0.5",
+     "urls": ["https://repo1.maven.org/maven2/org/eclipse/angus/logging-mailhandler/2.0.5/logging-mailhandler-2.0.5-sources.jar"]},
+    {"coordinate": "org.eclipse.angus:pop3:2.0.5",
+     "urls": ["https://repo1.maven.org/maven2/org/eclipse/angus/pop3/2.0.5/pop3-2.0.5-sources.jar"]},
+    {"coordinate": "org.eclipse.angus:smtp:2.0.5",
+     "urls": ["https://repo1.maven.org/maven2/org/eclipse/angus/smtp/2.0.5/smtp-2.0.5-sources.jar"]}
   ]
 }

@@ -101,11 +101,16 @@ jobs:
             bash scripts/release/require-ci-success.sh "$REPOSITORY" "$RELEASE_SHA"
           fi
 
-      # 正式の版は、納品物に入れる file に開発の用語が残れば止まる（試しは警告と件数だけ）
+      # 正式の版は、納品物に入れる file に開発の用語が残れば止まる（試しは警告と件数だけ）。一覧の source code の提供の申し出の提供元の
+      # 会社名と宛先（repository の Actions variables）が無い時も、JAR と image を作る前にここで止まる（Generate SBOM の step でも確かめる）
       - name: Check the version and the delivery sources
+        env:
+          SOURCE_OFFER_PROVIDER: ${{ vars.SOURCE_OFFER_PROVIDER }}
+          SOURCE_OFFER_ADDRESS: ${{ vars.SOURCE_OFFER_ADDRESS }}
         run: |
           if [ "$RELEASE_TRIAL" = false ]; then
-            python3 scripts/release/assemble_delivery.py preflight --version "$RELEASE_VERSION"
+            python3 scripts/release/assemble_delivery.py preflight --version "$RELEASE_VERSION" \
+              --source-offer-provider="$SOURCE_OFFER_PROVIDER" --source-offer-address="$SOURCE_OFFER_ADDRESS"
           else
             python3 scripts/release/assemble_delivery.py preflight --version "$RELEASE_VERSION" --trial
           fi
@@ -132,8 +137,13 @@ jobs:
         run: bash scripts/release/verify-oci-images.sh "$RELEASE_JAR" "$RUNNER_TEMP/images"
 
       # 正式の版は、license が分からない物・全文の無い物が残れば止まる（試しは報告だけ）。止まった時も報告は残す
+      # 一覧の 4 節の source code の提供の申し出に書く提供元の会社名と宛先は、repo に書かず、repository の Actions variables から渡す
+      # （正式の版は、値が無ければ generate_sbom.py が止まる。試しは置き換えの文にする）。署名の前と試しの照合にも同じ値を渡す
       - name: Generate SBOM
         id: sbom
+        env:
+          SOURCE_OFFER_PROVIDER: ${{ vars.SOURCE_OFFER_PROVIDER }}
+          SOURCE_OFFER_ADDRESS: ${{ vars.SOURCE_OFFER_ADDRESS }}
         run: |
           trial=()
           if [ "$RELEASE_TRIAL" = true ]; then trial=(--trial); fi
@@ -141,6 +151,7 @@ jobs:
           rc=0
           python3 scripts/release/generate_sbom.py --jar "$RELEASE_JAR" --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" \
             --image "app=$RUNNER_TEMP/images/app" --image "migrator=$RUNNER_TEMP/images/migrator" --image "clamav=$RUNNER_TEMP/images/clamav" \
+            --source-offer-provider="$SOURCE_OFFER_PROVIDER" --source-offer-address="$SOURCE_OFFER_ADDRESS" \
             --timestamp "$RELEASE_TIMESTAMP" --out "$RUNNER_TEMP/sbom" "${trial[@]}" || rc=$?
           if [ -f "$RUNNER_TEMP/sbom/license-gaps.json" ]; then
             cp "$RUNNER_TEMP/sbom/license-gaps.json" "$RUNNER_TEMP/report/license-gaps.json"
@@ -251,9 +262,12 @@ jobs:
       - name: Rebuild and inspect the stage before signing
         env:
           OWNER: ${{ github.repository_owner }}
+          SOURCE_OFFER_PROVIDER: ${{ vars.SOURCE_OFFER_PROVIDER }}
+          SOURCE_OFFER_ADDRESS: ${{ vars.SOURCE_OFFER_ADDRESS }}
         run: |
           python3 scripts/release/assemble_delivery.py verify-stage --stage "$RUNNER_TEMP/stage/$RELEASE_PACKAGE" \
-            --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" --timestamp "$RELEASE_TIMESTAMP" --work "$RUNNER_TEMP/rebuild"
+            --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" --timestamp "$RELEASE_TIMESTAMP" --work "$RUNNER_TEMP/rebuild" \
+            --source-offer-provider="$SOURCE_OFFER_PROVIDER" --source-offer-address="$SOURCE_OFFER_ADDRESS"
           rm -rf "$RUNNER_TEMP/rebuild"
           python3 scripts/release/assemble_delivery.py pack --stage "$RUNNER_TEMP/stage/$RELEASE_PACKAGE" --out "$RUNNER_TEMP/unsigned" \
             --before-signing
@@ -364,9 +378,12 @@ jobs:
       - name: Rebuild, pack and inspect the trial
         env:
           OWNER: ${{ github.repository_owner }}
+          SOURCE_OFFER_PROVIDER: ${{ vars.SOURCE_OFFER_PROVIDER }}
+          SOURCE_OFFER_ADDRESS: ${{ vars.SOURCE_OFFER_ADDRESS }}
         run: |
           python3 scripts/release/assemble_delivery.py verify-stage --stage "$RUNNER_TEMP/stage/$RELEASE_PACKAGE" \
-            --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" --timestamp "$RELEASE_TIMESTAMP" --work "$RUNNER_TEMP/rebuild" --trial
+            --version "$RELEASE_VERSION" --commit "$RELEASE_COMMIT" --timestamp "$RELEASE_TIMESTAMP" --work "$RUNNER_TEMP/rebuild" --trial \
+            --source-offer-provider="$SOURCE_OFFER_PROVIDER" --source-offer-address="$SOURCE_OFFER_ADDRESS"
           rm -rf "$RUNNER_TEMP/rebuild"
           python3 scripts/release/assemble_delivery.py pack --stage "$RUNNER_TEMP/stage/$RELEASE_PACKAGE" --out "$RUNNER_TEMP/delivery"
           python3 scripts/release/inspect_delivery.py "$RUNNER_TEMP/delivery/$RELEASE_PACKAGE.zip" --version "$RELEASE_VERSION" \
