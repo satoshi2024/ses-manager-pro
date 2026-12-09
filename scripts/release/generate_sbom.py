@@ -144,6 +144,12 @@ CRATE_TARGET = "x86_64-unknown-linux-musl"
 # （推測しない。SBOM の component には version を書かない）。全文は、既に一式にある全文（ClamAV の license の文か crate の行が指す物）だけを指す
 RUST_STD_NAME = "Rust の標準 library（std・core・alloc 等）"
 RUST_STD_VERSION = "ClamAV %s の build に使われた版"
+# license は、組み込まれる物の全体の式。std・core・alloc は MIT OR Apache-2.0 だが、一緒に必ず組み込まれる compiler_builtins（LLVM の
+# compiler-rt から移した code を含む）は MIT AND Apache-2.0 WITH LLVM-exception 等を求めるため、全体を両方の条件にする。一覧と SBOM には
+# この理由を書くので、表の式はこの値だけを受ける（式を変える時は、理由の文も直す）
+RUST_STD_LICENSE = "MIT AND Apache-2.0 WITH LLVM-exception"
+RUST_STD_LICENSE_REASON = ("std・core・alloc は MIT OR Apache-2.0 だが、一緒に組み込まれる compiler_builtins は MIT AND Apache-2.0 WITH "
+                           "LLVM-exception 等を含むため、全体を両方の条件で示した")
 RUST_STD_FIELDS = ("copyright", "license", "texts")
 RUST_STD_TEXT_FIELDS = ("licenseText", "licenses", "sha256")
 # crate の license の全文の中身から、その文の license を決める物（crate_text_licenses）。CRATE_READ_AS は reads_as（全文の決まった物と TEXTS
@@ -1243,12 +1249,13 @@ RUST_STD_KIND = "image の application（clamav）に組み込まれた Rust の
 def rust_standard_library(version, library, collected):
     """libclamav に組み込まれた Rust の標準 library（image-licenses.json の clamav.rustStandardLibrary）の一覧の行と、SBOM の component（clamav
     の component の下に入れる）。版は記録が無いため番号を書かず、一覧には「ClamAV <版> の build に使われた版」と書き、component には version を
-    書かない（推測しない）。license は Rust の project が標準 library に付けた式、全文は既に一式にある文（2 節の同じ文に、この行の名前を足す）。
+    書かない（推測しない）。license は組み込まれる物の全体の式（RUST_STD_LICENSE。理由も書く）、全文は既に一式にある文（2 節の同じ文に、
+    この行の名前を足す）。
     license が D7 の系統の物になった時は、版の分からない物の入手先を作れないので、入手先の無い物にする（正式の版を止める）。"""
     owner = (RUST_STD_NAME, RUST_STD_VERSION % version)
     collected.row(RUST_STD_KIND, owner[0], owner[1], [library["license"]],
-                  "Rust の project が標準 library に付けた license。ClamAV の build に使われた Rust の toolchain から組み込まれ、ClamAV の source の"
-                  "部品の一覧（Cargo.lock）には載らない。版の番号は記録されていないため書いていない。著作権者: %s" % library["copyright"])
+                  "%s。ClamAV の build に使われた Rust の toolchain から組み込まれ、ClamAV の source の部品の一覧（Cargo.lock）には載らない。"
+                  "版の番号は記録されていないため書いていない。著作権者: %s" % (RUST_STD_LICENSE_REASON, library["copyright"]))
     for text in library["texts"]:
         collected.text(owner, "「%s」のうち %s の文。著作権者: %s" % (library["license"], "・".join(text["licenses"]), library["copyright"]),
                        text["body"], fixed=False)
@@ -1259,7 +1266,7 @@ def rust_standard_library(version, library, collected):
              "description": "ClamAV %s の build に使われた Rust の標準 library。版の番号は記録されていないため書いていない" % version,
              "licenses": [{"license": {"id": tree[1]}}] if tree[0] == "id" else [{"expression": library["license"]}],
              "copyright": library["copyright"],
-             "properties": property_list(license_source="Rust の project が標準 library に付けた license（全文は一覧の 2 節）",
+             "properties": property_list(license_source="%s（全文は一覧の 2 節）" % RUST_STD_LICENSE_REASON,
                                          version="記録されていない（%s）" % owner[1])}]
 
 
@@ -1591,8 +1598,9 @@ def clamav_notes(clamav):
                       "全文は 2 節にあります（部品に入っている文。部品に license の文が無い物は、SPDX の一覧の標準の文を補い、部品に書かれた",
                       "著作者を添えました）。",
                       "Rust の標準 library は、ClamAV の build に使われた Rust の toolchain から組み込まれる物で、ClamAV の source の部品の一覧",
-                      "（Cargo.lock）に載らないため、別の行にしました。版の番号は記録されていないため書いていません。license は Rust の project が",
-                      "標準 library に付けた物（%s）で、全文は 2 節にあります。" % clamav.get("rustStandardLibrary")]
+                      "（Cargo.lock）に載らないため、別の行にしました。版の番号は記録されていないため書いていません。license は、std・core・alloc",
+                      "は MIT OR Apache-2.0 ですが、一緒に組み込まれる compiler_builtins が MIT AND Apache-2.0 WITH LLVM-exception 等を含むため、",
+                      "全体を両方の条件（%s）で示しました。全文は 2 節にあります。" % clamav.get("rustStandardLibrary")]
         else:
             notes += ["ClamAV に組み込まれた Rust の言語で書かれた部品（crate）の license は、この版の一覧では分かっていません（NOASSERTION）。"]
     notes += ["ClamAV のウイルスの定義（署名）は、この一式に含まれていません（この一覧にも載せていません）。ClamAV が起動のたびに、ClamAV の",
@@ -1916,7 +1924,8 @@ def read_crates(crates, version, tables):
 
 def read_rust_standard_library(library, version, referenced, tables):
     """image-licenses.json の clamav.rustStandardLibrary（libclamav に組み込まれる Rust の標準 library。Cargo.lock に載らないため、clamav_crates.py
-    は作らず、人が書く）。項目は license（SPDX の式）・copyright（著作権者）・texts（式を満たす全文）だけで、版は書かない（記録が無く、推測しない）。
+    は作らず、人が書く）。項目は license（SPDX の式。RUST_STD_LICENSE だけ）・copyright（著作権者）・texts（式を満たす全文）だけで、版は書かない
+    （記録が無く、推測しない）。
     texts は、既に一式にある全文（referenced: ClamAV の license の文と crate の行が指す物）だけを重ならずに指し、SHA-256 と中身の license が表と
     同じでなければならない。形が違えば、試しでも失敗する。行を返す（texts の各行の body に全文）。"""
     owner = "%s（clamav %s）" % (RUST_STD_NAME, version)
@@ -1950,6 +1959,11 @@ def read_rust_standard_library(library, version, referenced, tables):
     if not expression_covered(tree, covered):
         raise SbomError("image-licenses.json の clamav.rustStandardLibrary の全文が、license の式を満たさない（AND は全て、OR はどれかの全文が要る）: %s（%s・全文 %s）"
                         % (owner, library["license"], "・".join(sorted(covered)) or "無し"))
+    # 一覧と SBOM には式の理由（std・core・alloc と compiler_builtins の条件）を書くので、理由と合う式だけを受ける
+    if library["license"] != RUST_STD_LICENSE:
+        raise SbomError("image-licenses.json の clamav.rustStandardLibrary の license は %s（std・core・alloc の MIT OR Apache-2.0 と、一緒に組み込まれる "
+                        "compiler_builtins の条件を合わせた物。式を変える時は、一覧と SBOM に書く理由の文も直す）: %s（%s）"
+                        % (RUST_STD_LICENSE, owner, library["license"]))
     return dict(library, texts=texts)
 
 

@@ -1165,32 +1165,38 @@ def clamav_cases(world):
     std_kind, std_name = generate_sbom.RUST_STD_KIND, generate_sbom.RUST_STD_NAME
     library = table["clamav"]["rustStandardLibrary"]
     standards = [item for item in clamav.get("components", []) if item["bom-ref"] == "clamav-rust-standard-library"]
-    report("Rust の標準 library は clamav の component の下の component 1 つで、version を書かず、license は MIT OR Apache-2.0 の expression",
+    reason = ("std・core・alloc は MIT OR Apache-2.0 だが、一緒に組み込まれる compiler_builtins は MIT AND Apache-2.0 WITH LLVM-exception 等を"
+              "含むため、全体を両方の条件で示した")
+    report("Rust の標準 library は clamav の component の下の component 1 つで、version を書かず、license は MIT AND Apache-2.0 WITH LLVM-exception の expression",
            len(standards) == 1 and standards[0]["type"] == "library" and standards[0]["name"] == std_name and "version" not in standards[0]
-           and "purl" not in standards[0] and library["license"] == "MIT OR Apache-2.0"
-           and standards[0]["licenses"] == [{"expression": "MIT OR Apache-2.0"}]
+           and "purl" not in standards[0] and library["license"] == "MIT AND Apache-2.0 WITH LLVM-exception" == generate_sbom.RUST_STD_LICENSE
+           and standards[0]["licenses"] == [{"expression": "MIT AND Apache-2.0 WITH LLVM-exception"}]
            and standards[0]["description"] == "ClamAV 1.4.7 の build に使われた Rust の標準 library。版の番号は記録されていないため書いていない"
-           and standards[0]["copyright"] == library["copyright"]
-           and properties(standards[0]) == {"ses:license-source": "Rust の project が標準 library に付けた license（全文は一覧の 2 節）",
+           and standards[0]["copyright"] == library["copyright"] and "LLVM" in library["copyright"]
+           and properties(standards[0]) == {"ses:license-source": reason + "（全文は一覧の 2 節）",
                                             "ses:version": "記録されていない（ClamAV 1.4.7 の build に使われた版）"}
            and generate_sbom.NOASSERTION not in json.dumps(standards[0], ensure_ascii=False)
            and len(clamav["components"]) == len(crates["rows"]) + 1, standards)
-    std_line = ("\n[%s]\n\n- %s ClamAV 1.4.7 の build に使われた版 : MIT OR Apache-2.0（Rust の project が標準 library に付けた license。"
+    std_line = ("\n[%s]\n\n- %s ClamAV 1.4.7 の build に使われた版 : MIT AND Apache-2.0 WITH LLVM-exception（%s。"
                 "ClamAV の build に使われた Rust の toolchain から組み込まれ、ClamAV の source の部品の一覧（Cargo.lock）には載らない。"
-                "版の番号は記録されていないため書いていない。著作権者: %s）\n" % (std_kind, std_name, library["copyright"]))
-    report("一覧の 1 節に、Rust の標準 library の行を、版の番号の代わりに「ClamAV 1.4.7 の build に使われた版」と書く（NOASSERTION にしない）",
+                "版の番号は記録されていないため書いていない。著作権者: %s）\n" % (std_kind, std_name, reason, library["copyright"]))
+    report("一覧の 1 節に、Rust の標準 library の行を、版の番号の代わりに「ClamAV 1.4.7 の build に使われた版」と書き、式の理由を書く（NOASSERTION にしない）",
            std_line in text and "%s NOASSERTION" % std_name not in text, text[text.find("[%s]" % std_kind) - 200:][:1200])
-    std_labels = ["%s ClamAV 1.4.7 の build に使われた版（「MIT OR Apache-2.0」のうち %s の文。著作権者: %s）" % (std_name, name, library["copyright"])
-                  for name in ("MIT", "Apache-2.0")]
+    std_labels = ["%s ClamAV 1.4.7 の build に使われた版（「MIT AND Apache-2.0 WITH LLVM-exception」のうち %s の文。著作権者: %s）"
+                  % (std_name, name, library["copyright"]) for name in ("MIT", "Apache-2.0・Apache-2.0 WITH LLVM-exception")]
     referenced = {entry["licenseText"] for row in crates["rows"] for entry in row["texts"]} | {row["licenseText"] for row in table["clamav"]["texts"]}
-    report("一覧の 2 節の MIT と Apache-2.0 の文（crate の行と同じ文）に、Rust の標準 library の名前を足し、新しい全文の file を指さない",
+    report("一覧の 2 節の MIT の文と LLVM の例外付きの Apache-2.0 の文（crate の行と同じ文）に、Rust の標準 library の名前を足し、新しい全文の file を指さない",
            all(label in text for label in std_labels)
-           and sorted(item["licenses"] for item in library["texts"]) == [["Apache-2.0"], ["MIT"]]
+           and sorted(item["licenses"] for item in library["texts"]) == [["Apache-2.0", "Apache-2.0 WITH LLVM-exception"], ["MIT"]]
+           and sorted(item["licenseText"] for item in library["texts"]) == ["licenses/clamav-1.4.7-crate-adler2-2.0.1-LICENSE-MIT.txt",
+                                                                           "licenses/clamav-1.4.7-crate-linux-raw-sys-0.4.13-LICENSE-Apache-2.0_WITH_LLVM-exception.txt"]
            and all(item["licenseText"] in referenced for item in library["texts"]), [label for label in std_labels if label not in text])
-    report("一覧の 1 節の注に、Rust の標準 library を別の行にした理由と、版を書かない理由と、license を業務の言葉で書く",
+    report("一覧の 1 節の注に、Rust の標準 library を別の行にした理由と、版を書かない理由と、std・core・alloc と compiler_builtins の条件を合わせた license を業務の言葉で書く",
            "Rust の標準 library は、ClamAV の build に使われた Rust の toolchain から組み込まれる物で、ClamAV の source の部品の一覧\n"
-           "（Cargo.lock）に載らないため、別の行にしました。版の番号は記録されていないため書いていません。license は Rust の project が\n"
-           "標準 library に付けた物（MIT OR Apache-2.0）で、全文は 2 節にあります。" in text, text[:8000])
+           "（Cargo.lock）に載らないため、別の行にしました。版の番号は記録されていないため書いていません。license は、std・core・alloc\n"
+           "は MIT OR Apache-2.0 ですが、一緒に組み込まれる compiler_builtins が MIT AND Apache-2.0 WITH LLVM-exception 等を含むため、\n"
+           "全体を両方の条件（MIT AND Apache-2.0 WITH LLVM-exception）で示しました。全文は 2 節にあります。" in text
+           and "license は Rust の project が" not in text, text[:8000])
     report("Rust の標準 library は license の分からない物にも全文の無い物にも入手先の無い物にも出ない",
            not [item for item in gaps["unknownLicense"] + gaps["missingText"] + gaps["missingSource"] if item["kind"] == std_kind], gaps)
 
@@ -1365,6 +1371,10 @@ def clamav_cases(world):
              "rustStandardLibrary の license は SPDX の式"),
             ("Rust の標準 library の license の式を全文が満たさない", lambda c: rust_std(c).update(license="MIT AND Zlib"),
              "rustStandardLibrary の全文が、license の式を満たさない"),
+            ("Rust の標準 library の license を std・core・alloc だけの式（MIT OR Apache-2.0）にする",
+             lambda c: rust_std(c).update(license="MIT OR Apache-2.0"), "rustStandardLibrary の license は MIT AND Apache-2.0 WITH LLVM-exception"),
+            ("Rust の標準 library の LLVM の例外付きの全文が無い（MIT だけ）",
+             lambda c: rust_std(c).update(texts=[rust_text(c, "MIT")]), "rustStandardLibrary の全文が、license の式を満たさない"),
             ("Rust の標準 library の全文が無い", lambda c: rust_std(c).update(texts=[]), "rustStandardLibrary の texts は配列"),
             ("Rust の標準 library の全文の SHA-256 が表の値と違う", lambda c: rust_text(c, "MIT").update(sha256="0" * 64),
              "license の全文の SHA-256 が表の値と違う"),
