@@ -39,13 +39,25 @@ function loadApprovalRouteSelectOptions() {
     });
 }
 
+function routeApproverTypeLabel(type) {
+    const map = {
+        USER: 'ユーザー',
+        ROLE: 'ロール',
+        PERMISSION_GROUP: '権限グループ',
+        APPLICANT_MANAGER: '申請者上長',
+        ORGANIZATION_MANAGER: '組織責任者',
+        FINANCE_MANAGER: '財務責任者'
+    };
+    return map[type] || type || '-';
+}
+
 function routeNumber(value) { return value === '' ? null : Number(value); }
 function routeDate(value) { return value === '' ? null : value; }
 function routeJson(value) { try { return JSON.parse(value); } catch (e) { SES.toast.error(SES.i18n.t('approval.routes.invalidJson', 'steps JSONを確認してください')); return null; } }
 function showApprovalRoutesApiError(error, fallback) { console.error(error); console.error(error && error.message ? error.message : fallback); }
 
 async function loadApprovalRoutes() {
-    try { renderApprovalRoutes(await SES.api.get('/api/approval/routes')); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.fetchFail', 'routeの取得に失敗しました')); }
+    try { renderApprovalRoutes(await SES.api.get('/api/approval/routes')); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.fetchFail', '承認ルートの取得に失敗しました')); }
 }
 function renderApprovalRoutes(routes) {
     const body = $('#approvalRoutesBody').empty();
@@ -59,19 +71,19 @@ function renderApprovalRoutes(routes) {
     }
     (routes || []).forEach(function (r) {
         const period = (r.validFrom || '-') + '〜' + (r.validTo || SES.i18n.t('approval.routes.openEnded', '無期限'));
-        const steps = (r.steps || []).map(function (s) { return 'step ' + SES.escapeHtml(s.stepNo) + ': ' + SES.escapeHtml(s.approverType) + ' ' + SES.escapeHtml(s.approverValue || ''); }).join('<br>');
-        body.append('<tr><td>' + SES.escapeHtml(r.id) + '</td><td>v' + SES.escapeHtml(r.versionNo) + '</td><td>' + SES.escapeHtml(r.requestType) + '<div class="small text-muted">role: ' + SES.escapeHtml(r.applicantRoleCondition || '全role') + '</div></td><td>' + SES.escapeHtml(period) + '</td><td>' + steps + '</td></tr>');
+        const steps = (r.steps || []).map(function (s) { return 'ステップ' + SES.escapeHtml(s.stepNo) + ': ' + SES.escapeHtml(routeApproverTypeLabel(s.approverType)) + (s.approverValue ? ' ' + SES.escapeHtml(s.approverValue) : ''); }).join('<br>');
+        body.append('<tr><td class="text-nowrap">' + SES.escapeHtml(r.id) + '</td><td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal">v' + SES.escapeHtml(r.versionNo) + '</span></td><td class="text-nowrap">' + SES.escapeHtml(r.requestType) + '<div class="small text-muted">ロール: ' + SES.escapeHtml(r.applicantRoleCondition || '全ロール') + '</div></td><td class="text-nowrap">' + SES.escapeHtml(period) + '</td><td>' + steps + '</td></tr>');
     });
-    if (!routes || !routes.length) body.append('<tr><td colspan="5" class="text-center text-muted py-3">' + SES.escapeHtml(SES.i18n.t('approval.routes.empty', 'routeがありません')) + '</td></tr>');
+    if (!routes || !routes.length) body.append('<tr><td colspan="5" class="text-center text-muted py-3">' + SES.escapeHtml(SES.i18n.t('approval.routes.empty', '承認ルートがありません')) + '</td></tr>');
 }
 async function saveApprovalRoute() {
     const f = $('#approvalRouteForm'); const steps = routeJson(f.find('[name=steps]').val()); if (!steps) return;
     const body = { routeId: routeNumber(f.find('[name=routeId]').val()), requestType: f.find('[name=requestType]').val(), applicantRoleCondition: f.find('[name=applicantRoleCondition]').val().trim() || null, organizationId: routeNumber(f.find('[name=organizationId]').val()), minAmount: routeNumber(f.find('[name=minAmount]').val()), maxAmount: routeNumber(f.find('[name=maxAmount]').val()), validFrom: f.find('[name=validFrom]').val(), validTo: routeDate(f.find('[name=validTo]').val()), steps: steps };
-    try { await SES.api.post('/api/approval/routes', body); SES.toast.success(SES.i18n.t('approval.routes.saved', 'route versionを登録しました')); f[0].reset(); loadApprovalRoutes(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', 'routeの保存に失敗しました')); }
+    try { await SES.api.post('/api/approval/routes', body); SES.toast.success(SES.i18n.t('approval.routes.saved', '承認ルートの新バージョンを登録しました')); f[0].reset(); loadApprovalRoutes(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', '承認ルートの保存に失敗しました')); }
 }
 async function previewApprovalRoute() {
     const f = $('#approvalPreviewForm'); const body = { requestType: f.find('[name=requestType]').val(), organizationId: routeNumber(f.find('[name=organizationId]').val()), amountSnapshot: routeNumber(f.find('[name=amountSnapshot]').val()), applicantId: routeNumber(f.find('[name=applicantId]').val()), asOf: routeDate(f.find('[name=asOf]').val()) };
-    try { const result = await SES.api.post('/api/approval/routes/preview', body); $('#approvalRoutePreview').text(JSON.stringify(result, null, 2)); } catch (e) { $('#approvalRoutePreview').text(SES.i18n.t('approval.routes.previewFailed', 'approverを解決できません')); }
+    try { const result = await SES.api.post('/api/approval/routes/preview', body); $('#approvalRoutePreview').text(JSON.stringify(result, null, 2)); } catch (e) { $('#approvalRoutePreview').text(SES.i18n.t('approval.routes.previewFailed', '承認者を解決できません')); }
 }
 async function saveApprovalDelegation() {
     const f = $('#approvalDelegationForm'); const raw = f.find('[name=requestTypes]').val().split(',').map(function (v) { return v.trim(); }).filter(Boolean);
@@ -87,15 +99,15 @@ function renderApprovalResponsibilities(rows) {
     (rows || []).forEach(function (r) {
         const period = (r.validFrom || '-') + '〜' + (r.validTo || SES.i18n.t('approval.routes.openEnded', '無期限'));
         const user = (r.userName || '-') + ' (' + (r.userId || '-') + ')';
-        body.append('<tr><td>' + SES.escapeHtml(r.id) + '</td><td>' + SES.escapeHtml(r.responsibilityType) + '</td><td>' + SES.escapeHtml(r.organizationId || '全社') + '</td><td>' + SES.escapeHtml(user) + '</td><td>' + SES.escapeHtml(period) + '</td><td><button class="btn btn-outline-danger btn-sm" data-responsibility-id="' + SES.escapeHtml(r.id) + '">削除</button></td></tr>');
+        body.append('<tr><td>' + SES.escapeHtml(r.id) + '</td><td>' + SES.escapeHtml(routeApproverTypeLabel(r.responsibilityType)) + '</td><td>' + SES.escapeHtml(r.organizationId || '全社') + '</td><td>' + SES.escapeHtml(user) + '</td><td>' + SES.escapeHtml(period) + '</td><td><button class="btn btn-outline-danger btn-sm" data-responsibility-id="' + SES.escapeHtml(r.id) + '">削除</button></td></tr>');
     });
-    if (!rows || !rows.length) body.append('<tr><td colspan="6" class="text-center text-muted py-3">責任者assignmentがありません</td></tr>');
+    if (!rows || !rows.length) body.append('<tr><td colspan="6" class="text-center text-muted py-3">責任者割当てがありません</td></tr>');
     body.find('button[data-responsibility-id]').on('click', function () { deleteApprovalResponsibility($(this).data('responsibility-id')); });
 }
 async function saveApprovalResponsibility() {
     const f = $('#approvalResponsibilityForm');
     const body = { responsibilityType: f.find('[name=responsibilityType]').val(), organizationId: routeNumber(f.find('[name=organizationId]').val()), userId: routeNumber(f.find('[name=userId]').val()), validFrom: f.find('[name=validFrom]').val(), validTo: routeDate(f.find('[name=validTo]').val()) };
-    try { await SES.api.post('/api/approval/responsibilities', body); SES.toast.success('責任者assignmentを登録しました'); f[0].reset(); loadApprovalResponsibilities(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', '責任者の保存に失敗しました')); }
+    try { await SES.api.post('/api/approval/responsibilities', body); SES.toast.success('責任者割当てを登録しました'); f[0].reset(); loadApprovalResponsibilities(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.saveFail', '責任者の保存に失敗しました')); }
 }
 async function deleteApprovalResponsibility(id) {
     try { await SES.api.delete('/api/approval/responsibilities/' + encodeURIComponent(id)); loadApprovalResponsibilities(); } catch (e) { showApprovalRoutesApiError(e, SES.i18n.t('common.msg.deleteFail', '責任者の削除に失敗しました')); }

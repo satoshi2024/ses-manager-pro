@@ -16,6 +16,17 @@
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
+    function portalStatusBadge(status) {
+        if (status === 'ACTIVE') return '<span class="status-badge status-success text-nowrap">有効</span>';
+        if (status === 'SUSPENDED') return '<span class="status-badge status-danger text-nowrap">停止中</span>';
+        return '<span class="status-badge status-secondary text-nowrap">' + esc(status || '-') + '</span>';
+    }
+
+    function portalDateTime(val) {
+        if (!val) return '—';
+        return String(val).replace('T', ' ').substring(0, 16);
+    }
+
     function reportError(error, fallback) {
         console.error(error);
         Toast.error(error && error.message ? error.message : fallback);
@@ -24,50 +35,72 @@
     let selectedOrgId = null;
 
     // ===== 組織 =====
-    function loadOrgs() {
-        SES.api.get('/api/portal-admin/orgs?current=1&size=100').then(function (data) {
-            const rows = (data.records || []).map(function (org) {
-                const typeLabel = org.type === 'BP' ? 'BP' : '顧客';
-                const actions = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">'
-                    + '<button type="button" class="btn btn-sm btn-outline-info" data-org-id="' + org.id + '" title="ユーザー一覧を表示" aria-label="ユーザー一覧を表示">'
-                    + t('portalAdmin.orgs.users') + '</button>'
-                    + '<button type="button" class="btn btn-sm btn-outline-warning" data-org-status="' + org.id + '" title="組織の状態を変更" aria-label="組織の状態を変更">'
-                    + (org.status === 'ACTIVE' ? t('portalAdmin.orgs.suspend') : t('portalAdmin.orgs.resume')) + '</button></div>';
-                return '<tr><td>' + org.id + '</td><td>' + typeLabel + '</td><td>' + esc(org.status)
-                    + '</td><td>' + esc(org.customerId || org.bpCompanyId || '') + '</td><td>' + actions + '</td></tr>';
-            }).join('');
-            $('#orgTableBody').html(rows || '<tr><td colspan="5" class="text-center text-muted">'
-                + t('portalAdmin.empty') + '</td></tr>');
-            $('[data-org-id]').on('click', function () {
-                selectedOrgId = $(this).data('org-id');
-                loadUsers(selectedOrgId);
-            });
-            $('[data-org-status]').on('click', function () {
-                const orgId = $(this).data('org-status');
-                Swal.fire({
-                    title: t('portalAdmin.orgs.statusConfirm'),
-                    icon: 'warning',
-                    showCancelButton: true,
-                    confirmButtonText: t('common.btn.confirm')
-                }).then(function (result) {
-                    if (!result.isConfirmed) {
-                        return;
-                    }
-                    // 現在の状態を取得して反転
-                    SES.api.get('/api/portal-admin/orgs?current=1&size=100').then(function (data2) {
-                        const org = (data2.records || []).find(function (o) { return o.id === orgId; });
-                        const next = org && org.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
-                        return SES.api.put('/api/portal-admin/orgs/' + orgId + '/status', { status: next });
-                    }).then(function () {
-                            Toast.success(t('common.msg.saved'));
-                            loadOrgs();
-                    }).catch(function (error) {
-                        reportError(error, t('common.msg.saveFail'));
-                    });
+    function renderOrgTable(orgs) {
+        const rows = orgs.map(function (org) {
+            const typeLabel = org.type === 'BP' ? 'BP' : '顧客';
+            const actions = '<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">'
+                + '<button type="button" class="btn btn-sm btn-outline-info" data-org-id="' + org.id + '" title="ユーザー一覧を表示" aria-label="ユーザー一覧を表示">'
+                + t('portalAdmin.orgs.users') + '</button>'
+                + '<button type="button" class="btn btn-sm btn-outline-warning" data-org-status="' + org.id + '" title="組織の状態を変更" aria-label="組織の状態を変更">'
+                + (org.status === 'ACTIVE' ? t('portalAdmin.orgs.suspend') : t('portalAdmin.orgs.resume')) + '</button></div>';
+            return '<tr><td>' + org.id + '</td><td class="text-nowrap">' + typeLabel + '</td><td class="text-nowrap">' + portalStatusBadge(org.status)
+                + '</td><td>' + esc(org.customerId || org.bpCompanyId || '') + '</td><td class="text-end">' + actions + '</td></tr>';
+        }).join('');
+        $('#orgTableBody').html(rows || '<tr><td colspan="5" class="text-center text-muted">'
+            + t('portalAdmin.empty') + '</td></tr>');
+        $('[data-org-id]').on('click', function () {
+            selectedOrgId = $(this).data('org-id');
+            loadUsers(selectedOrgId);
+        });
+        $('[data-org-status]').on('click', function () {
+            const orgId = $(this).data('org-status');
+            Swal.fire({
+                title: t('portalAdmin.orgs.statusConfirm'),
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: t('common.btn.confirm')
+            }).then(function (result) {
+                if (!result.isConfirmed) {
+                    return;
+                }
+                // 現在の状態を取得して反転
+                SES.api.get('/api/portal-admin/orgs?current=1&size=100').then(function (data2) {
+                    const org = (data2.records || []).find(function (o) { return o.id === orgId; });
+                    const next = org && org.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+                    return SES.api.put('/api/portal-admin/orgs/' + orgId + '/status', { status: next });
+                }).then(function () {
+                    Toast.success(t('common.msg.saved'));
+                    loadOrgs();
+                }).catch(function (error) {
+                    reportError(error, t('common.msg.saveFail'));
                 });
             });
+        });
+    }
+
+    function renderOrgOptions(orgs) {
+        const options = orgs.map(function (org) {
+            return '<option value="' + org.id + '">' + org.id + ' (' + org.type + ') '
+                + esc(org.customerId || org.bpCompanyId || '') + '</option>';
+        }).join('');
+        $('#invitationOrgId').html('<option value="">' + t('portalAdmin.invitations.org') + '</option>' + options);
+    }
+
+    function loadOrgs(options) {
+        const opts = options || {};
+        return SES.api.get('/api/portal-admin/orgs?current=1&size=100').then(function (data) {
+            const orgs = data.records || [];
+            renderOrgTable(orgs);
+            if (opts.syncOptions !== false) {
+                renderOrgOptions(orgs);
+            }
+            if (opts.syncSessionUsers) {
+                loadSessionUserOptions(orgs);
+            }
+            return orgs;
         }).catch(function (error) {
             reportError(error, t('common.msg.fetchFail'));
+            return [];
         });
     }
 
@@ -87,8 +120,8 @@
                             + t('portalAdmin.engineerLink.open') + '</button>'
                         : '')
                     + '</div>';
-                return '<tr><td>' + user.id + '</td><td>' + esc(user.email) + '</td><td>' + esc(user.status)
-                    + '</td><td>' + mfa + '</td><td>' + esc(user.lastLoginAt || '') + '</td><td>' + actions + '</td></tr>';
+                return '<tr><td>' + user.id + '</td><td>' + esc(user.email) + '</td><td class="text-nowrap">' + portalStatusBadge(user.status)
+                    + '</td><td class="text-nowrap">' + mfa + '</td><td class="text-nowrap">' + esc(portalDateTime(user.lastLoginAt)) + '</td><td class="text-end">' + actions + '</td></tr>';
             }).join('');
             $('#userTableBody').html(rows || '<tr><td colspan="6" class="text-center text-muted">'
                 + t('portalAdmin.empty') + '</td></tr>');
@@ -219,23 +252,14 @@
         });
     }
 
-    function loadOrgOptions() {
-        SES.api.get('/api/portal-admin/orgs?current=1&size=100').then(function (data) {
-            const options = (data.records || []).map(function (org) {
-                return '<option value="' + org.id + '">' + org.id + ' (' + org.type + ') '
-                    + esc(org.customerId || org.bpCompanyId || '') + '</option>';
-            }).join('');
-            $('#invitationOrgId').html('<option value="">' + t('portalAdmin.invitations.org') + '</option>' + options);
-        }).catch(function (error) {
-            reportError(error, t('common.msg.fetchFail'));
-        });
-    }
-
     /** portalユーザー選択肢。session照会でID直打ちにしない。 */
-    async function loadSessionUserOptions() {
+    async function loadSessionUserOptions(preloadedOrgs) {
         try {
-            const orgData = await SES.api.get('/api/portal-admin/orgs', { current: 1, size: 100 });
-            const orgs = orgData.records || [];
+            let orgs = preloadedOrgs;
+            if (!Array.isArray(orgs)) {
+                const orgData = await SES.api.get('/api/portal-admin/orgs', { current: 1, size: 100 });
+                orgs = orgData.records || [];
+            }
             if (!orgs.length) return;
 
             const responses = await Promise.all(orgs.map(function (org) {
@@ -311,10 +335,9 @@
     }
 
     $(function () {
-        loadOrgs();
+        $('#userTableBody').html('<tr><td colspan="6" class="text-center text-muted py-4">上の組織一覧で「ユーザー」ボタンを押すと所属ユーザーが表示されます。</td></tr>');
+        loadOrgs({ syncOptions: true, syncSessionUsers: true });
         loadInvitations();
-        loadOrgOptions();
-        loadSessionUserOptions();
         loadLogs();
         loadTerms();
 
@@ -337,8 +360,7 @@
                     : {type: type, customerId: Number(target)};
                 SES.api.post('/api/portal-admin/orgs', body).then(function () {
                     Toast.success(t('common.msg.saved'));
-                    loadOrgs();
-                    loadOrgOptions();
+                    loadOrgs({ syncOptions: true });
                 }).catch(function (error) {
                     reportError(error, t('common.msg.saveFail'));
                 });

@@ -27,6 +27,25 @@ function loadInboundEvents(page = 1) {
     });
 }
 
+const INBOUND_STATUS_META = {
+    RECEIVED: { label: '受信済', cls: 'status-secondary' },
+    PROCESSING: { label: '処理中', cls: 'status-primary' },
+    PROCESSED: { label: '処理済', cls: 'status-success' },
+    DUPLICATE: { label: '重複', cls: 'status-info' },
+    CONFLICT: { label: '競合', cls: 'status-warning' },
+    DLQ: { label: '失敗 (DLQ)', cls: 'status-danger' }
+};
+
+const INBOUND_RESULT_LABELS = {
+    ERR_DLQ: '処理失敗（要再実行）',
+    ERR_CONFLICT: 'データ競合エラー',
+    ERR_VALIDATION: '入力・形式検証エラー',
+    ERR_AUTH: '認証エラー',
+    OK: '正常処理',
+    SUCCESS: '正常処理',
+    DUPLICATE_IGNORED: '重複のためスキップ'
+};
+
 function renderInboundEvents(records) {
     const tbody = $('#inbound-event-table-body').empty();
     if (!records.length) {
@@ -36,16 +55,22 @@ function renderInboundEvents(records) {
     records.forEach(function(event) {
         const dlq = event.status === 'DLQ';
         const replay = dlq
-            ? `<button class="btn btn-sm btn-outline-warning js-replay-inbound" data-reference="${SES.escapeHtml(event.reference || '')}">Replay</button>`
+            ? `<button class="btn btn-sm btn-outline-primary text-nowrap js-replay-inbound" data-reference="${SES.escapeHtml(event.reference || '')}" title="Replay">再実行</button>`
             : '<span class="text-muted small">-</span>';
-        const statusClass = dlq || event.status === 'CONFLICT' ? 'text-danger' : 'text-info';
+        const meta = INBOUND_STATUS_META[event.status] || { label: event.status || '-', cls: 'status-secondary' };
+        const statusBadge = `<span class="status-badge ${meta.cls} text-nowrap" title="${SES.escapeHtml(event.status || '')}">${SES.escapeHtml(meta.label)}</span>`;
+        const receivedText = event.receivedAt ? String(event.receivedAt).replace('T', ' ').substring(0, 16) : '-';
+        const resultLabel = event.resultCode ? (INBOUND_RESULT_LABELS[event.resultCode] || event.resultCode) : '-';
+        const resultHtml = event.resultCode && INBOUND_RESULT_LABELS[event.resultCode]
+            ? `${SES.escapeHtml(resultLabel)} <span class="text-muted font-monospace ms-1" title="${SES.escapeHtml(event.resultCode)}">(${SES.escapeHtml(event.resultCode)})</span>`
+            : SES.escapeHtml(resultLabel);
         tbody.append(`<tr>
-            <td class="ps-4 text-muted small">${SES.escapeHtml(event.receivedAt || '-')}</td>
-            <td class="small">${SES.escapeHtml(event.clientId || '-')}</td>
+            <td class="ps-4 text-muted small text-nowrap">${SES.escapeHtml(receivedText)}</td>
+            <td class="small text-nowrap">${SES.escapeHtml(event.clientId || '-')}</td>
             <td><div>${SES.escapeHtml(event.providerName || '-')}</div><div class="text-muted small font-monospace">${SES.escapeHtml(event.providerEventId || '-')}</div></td>
-            <td class="${statusClass} fw-bold">${SES.escapeHtml(event.status || '-')}</td>
-            <td class="small">${SES.escapeHtml(event.resultCode || '-')}</td>
-            <td>${replay}</td>
+            <td class="text-nowrap">${statusBadge}</td>
+            <td class="small">${resultHtml}</td>
+            <td class="text-end pe-4 text-nowrap">${replay}</td>
         </tr>`);
     });
     tbody.find('.js-replay-inbound').on('click', function() {
@@ -55,14 +80,14 @@ function renderInboundEvents(records) {
 
 function replayInboundEvent(reference) {
     Swal.fire({
-        title: 'DLQをReplayしますか？',
-        text: '元イベントは変更されず、現在のscopeを再検証します。',
+        title: '失敗イベントを再実行しますか？',
+        text: '元イベントは変更されず、現在のスコープで再検証・再実行します。',
         input: 'text',
         inputLabel: '理由コード（例: INCIDENT_RECOVERY）',
         inputPlaceholder: 'INCIDENT_RECOVERY',
         inputAttributes: { maxlength: 64, autocapitalize: 'characters' },
         showCancelButton: true,
-        confirmButtonText: 'Replay',
+        confirmButtonText: '再実行',
         cancelButtonText: 'キャンセル',
         inputValidator: value => /^[A-Z][A-Z0-9_]{0,63}$/.test(value || '') ? undefined : '大文字の理由コードを入力してください'
     }).then(function(result) {
@@ -74,11 +99,11 @@ function replayInboundEvent(reference) {
             data: JSON.stringify({reasonCode: result.value}),
             success: function(res) {
                 if (res.code === 200) {
-                    Toast.success('Replayを記録しました');
+                    Toast.success('再実行を記録しました');
                     loadInboundEvents(1);
-                } else { Toast.error('Replayに失敗しました'); }
+                } else { Toast.error('再実行に失敗しました'); }
             },
-            error: function() { Toast.error('Replayに失敗しました'); }
+            error: function() { Toast.error('再実行に失敗しました'); }
         });
     });
 }

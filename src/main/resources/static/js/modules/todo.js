@@ -14,7 +14,10 @@ let taskCurrentPage = 1;
 async function loadTasks(page = 1) {
     taskCurrentPage = page;
     try {
-        const res = await $.ajax({ url: '/api/tasks/page', type: 'GET', data: { current: page, size: 20 } });
+        const status = document.getElementById('taskStatusFilter')?.value || '';
+        const params = { current: page, size: 20 };
+        if (status) params.status = status;
+        const res = await $.ajax({ url: '/api/tasks/page', type: 'GET', data: params });
         if (res && res.code === 200 && res.data) {
             renderTaskTable(res.data.records || []);
             renderTaskTablePagination(res.data);
@@ -54,20 +57,20 @@ function renderTaskTable(tasks) {
 
         html += `
             <tr class="${isTerminal ? 'opacity-75' : ''}">
-                <td class="ps-4">${statusBadge[t.status] || t.status}</td>
-                <td>${priorityBadge[t.priority] || t.priority}</td>
-                <td><span class="badge bg-dark border border-secondary text-light">${SES.escapeHtml(assigneeName)}</span></td>
+                <td class="ps-4 text-nowrap">${statusBadge[t.status] || t.status}</td>
+                <td class="text-nowrap">${priorityBadge[t.priority] || t.priority}</td>
+                <td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal">${SES.escapeHtml(assigneeName)}</span></td>
                 <td>
                     <div class="fw-bold text-light">${SES.escapeHtml(t.title)}</div>
                     ${t.description ? `<div class="small text-muted">${SES.escapeHtml(t.description)}</div>` : ''}
                 </td>
-                <td>${dueText}</td>
-                <td class="text-end pe-4">
-<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${!isTerminal ? `
-                        <button class="btn btn-sm btn-outline-warning" onclick="openEditTaskModal(this)" data-id="${t.id}" data-assignee="${t.assigneeUserId}" data-due-date="${t.dueDate || ''}" data-title="${SES.escapeHtml(t.title || '')}" data-description="${SES.escapeHtml(t.description || '')}" data-priority="${t.priority || 'MEDIUM'}" title="担当者・期限変更" aria-label="担当者・期限変更"><i class="bi bi-pencil" aria-hidden="true"></i>編集</button>
-                        ${t.status === 'NOT_STARTED' ? `<button class="btn btn-sm btn-outline-info" onclick="updateTaskStatus(${t.id}, 'IN_PROGRESS')">進行中へ</button>` : ''}
-                        ${t.status === 'IN_PROGRESS' ? `<button class="btn btn-sm btn-success" onclick="updateTaskStatus(${t.id}, 'COMPLETED')">完了</button>` : ''}
-                        <button class="btn btn-sm btn-outline-secondary" onclick="updateTaskStatus(${t.id}, 'CANCELLED')">取消</button>
+                <td class="text-nowrap">${dueText}</td>
+                <td class="text-end pe-4 text-nowrap">
+<div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${!isTerminal ? `
+                        <button class="btn btn-sm btn-outline-warning text-nowrap" onclick="openEditTaskModal(this)" data-id="${t.id}" data-assignee="${t.assigneeUserId}" data-due-date="${t.dueDate || ''}" data-title="${SES.escapeHtml(t.title || '')}" data-description="${SES.escapeHtml(t.description || '')}" data-priority="${t.priority || 'MEDIUM'}" title="担当者・期限変更" aria-label="担当者・期限変更"><i class="bi bi-pencil me-1" aria-hidden="true"></i>編集</button>
+                        ${t.status === 'NOT_STARTED' ? `<button class="btn btn-sm btn-outline-info text-nowrap" onclick="updateTaskStatus(${t.id}, 'IN_PROGRESS')">進行中へ</button>` : ''}
+                        ${t.status === 'IN_PROGRESS' ? `<button class="btn btn-sm btn-outline-success text-nowrap" onclick="updateTaskStatus(${t.id}, 'COMPLETED')">完了</button>` : ''}
+                        <button class="btn btn-sm btn-outline-secondary text-nowrap" onclick="updateTaskStatus(${t.id}, 'CANCELLED')">取消</button>
                     ` : '<span class="small text-muted">処理完了</span>'}
                 </div>
 </td>
@@ -91,13 +94,18 @@ function renderTaskTablePagination(pageData) {
     if (pageData.pages > 1) {
         html += `<nav aria-label="Page navigation"><ul class="pagination pagination-sm mb-0 pe-2">`;
         html += `<li class="page-item ${pageData.current <= 1 ? 'disabled' : ''}"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadTasks(${pageData.current - 1})"><i class="bi bi-chevron-left"></i></a></li>`;
-        for (let i = 1; i <= pageData.pages; i++) {
-            if (i === pageData.current) {
-                html += `<li class="page-item active" aria-current="page"><a class="page-link bg-primary border-primary" href="javascript:void(0)">${i}</a></li>`;
+        const pageItems = (window.SES && SES.pagination && typeof SES.pagination.pageRange === 'function')
+            ? SES.pagination.pageRange(pageData.current, pageData.pages)
+            : Array.from({ length: pageData.pages }, (_, idx) => idx + 1);
+        pageItems.forEach(item => {
+            if (item === '...') {
+                html += `<li class="page-item disabled"><span class="page-link bg-dark border-secondary text-muted">...</span></li>`;
+            } else if (item === pageData.current) {
+                html += `<li class="page-item active" aria-current="page"><a class="page-link bg-primary border-primary" href="javascript:void(0)">${item}</a></li>`;
             } else {
-                html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadTasks(${i})">${i}</a></li>`;
+                html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadTasks(${item})">${item}</a></li>`;
             }
-        }
+        });
         html += `<li class="page-item ${pageData.current >= pageData.pages ? 'disabled' : ''}"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadTasks(${pageData.current + 1})"><i class="bi bi-chevron-right"></i></a></li>`;
         html += `</ul></nav>`;
     }

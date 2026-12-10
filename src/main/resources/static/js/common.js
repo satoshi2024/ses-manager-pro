@@ -13,8 +13,11 @@ const SES = {
         t: function(key, ...args) {
             let msg = (window.SES_MESSAGES && window.SES_MESSAGES[key]) ? window.SES_MESSAGES[key] : null;
             let fallback = null;
-            // trailing string: メッセージに {0}/{name} が無ければ fallback（2引数の欠key時を含む）
-            if (args.length >= 1 && typeof args[args.length - 1] === 'string') {
+            // trailing string: 配列/オブジェクト引数 + 末尾文字列なら明示fallback、それ以外はメッセージにプレースホルダーが無ければfallback
+            if (args.length >= 2 && typeof args[args.length - 1] === 'string'
+                    && (Array.isArray(args[0]) || (args[0] !== null && typeof args[0] === 'object'))) {
+                fallback = args.pop();
+            } else if (args.length >= 1 && typeof args[args.length - 1] === 'string') {
                 var hasPlaceholder = msg && /\{(\d+|[a-zA-Z_][a-zA-Z0-9_]*)\}/.test(msg);
                 if (!hasPlaceholder) {
                     fallback = args.pop();
@@ -288,6 +291,11 @@ const SES = {
             const d = new Date(dateStr);
             return `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')}`;
         },
+
+        formatDateTime: function(val) {
+            if (!val) return '-';
+            return String(val).replace('T', ' ').substring(0, 16);
+        },
         
         getLocalDateString: function(d = new Date()) {
             return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -318,6 +326,29 @@ const SES = {
      * ページネーション (A7-22 / R7-04)
      */
     pagination: {
+        /**
+         * ページ番号配列を生成する（多い場合は '...' で省略表示）。
+         */
+        pageRange: function(current, pages) {
+            if (pages <= 7) {
+                const all = [];
+                for (let i = 1; i <= pages; i++) all.push(i);
+                return all;
+            }
+            const keep = new Set([1, 2, pages - 1, pages]);
+            for (let i = Math.max(1, current - 1); i <= Math.min(pages, current + 1); i++) {
+                keep.add(i);
+            }
+            const sorted = Array.from(keep).sort((a, b) => a - b);
+            const result = [];
+            for (let idx = 0; idx < sorted.length; idx++) {
+                if (idx > 0 && sorted[idx] - sorted[idx - 1] > 1) {
+                    result.push('...');
+                }
+                result.push(sorted[idx]);
+            }
+            return result;
+        },
         render: function(elementId, current, pages, onClick) {
             const el = document.getElementById(elementId);
             if (!el) return;
@@ -730,7 +761,9 @@ const SES = {
             const badge = document.getElementById('notification-badge');
             if (!badge) return;
             if (count > 0) {
-                badge.innerHTML = (count > 99 ? '99+' : count) + '<span class="visually-hidden">unread messages</span>';
+                const countLabel = count > 99 ? '99+' : String(count);
+                const srText = SES.escapeHtml(SES.i18n.t('notification.unreadCount', '件の未読通知'));
+                badge.innerHTML = countLabel + '<span class="visually-hidden">' + srText + '</span>';
                 badge.style.display = 'inline-block';
             } else {
                 badge.style.display = 'none';
@@ -752,23 +785,43 @@ const SES = {
                 'AI_MATCHING': 'text-accent-blue',
                 'INVOICE_OVERDUE': 'text-accent-red',
                 'CONTRACT_DRAFT': 'text-accent-blue',
-                'RENEWAL_ESCALATION': 'text-accent-red'
+                'RENEWAL_ESCALATION': 'text-accent-red',
+                'APPROVAL_CONFIG_GAP': 'text-accent-yellow',
+                'ACCOUNT_SECURITY': 'text-accent-red',
+                'INCIDENT': 'text-accent-red',
+                'ASSET_INCIDENT': 'text-accent-red'
+            };
+
+            const resolveNotificationIcon = (n) => {
+                if (n && typeof n.icon === 'string' && n.icon.trim()) return n.icon.trim();
+                const type = String((n && n.type) || '');
+                const msg = String((n && n.message) || '');
+                if (type === 'APPROVAL_CONFIG_GAP') return 'bi-exclamation-triangle-fill';
+                if (type === 'ACCOUNT_SECURITY' || type.includes('INCIDENT') || msg.includes('インシデント')) return 'bi-shield-exclamation';
+                if (['CONTRACT_END', 'INVOICE_OVERDUE', 'PROJECT_URGENT', 'RENEWAL_ESCALATION'].includes(type)) return 'bi-exclamation-circle-fill';
+                return 'bi-bell-fill';
             };
             
-            let html = `<div class="d-flex justify-content-end px-3 py-1 border-bottom border-dark"><a href="#" id="mark-all-read" class="small text-muted hover-text-white text-decoration-none">${SES.i18n.t('notification.markAllRead')}</a></div>`;
+            let html = `<div class="notification-toolbar d-flex justify-content-end px-3 py-2"><a href="#" id="mark-all-read" class="small text-primary fw-medium text-decoration-none">${SES.escapeHtml(SES.i18n.t('notification.markAllRead'))}</a></div>`;
+            html += '<div class="notification-items-scroll">';
             
             html += list.map(function(n) {
-                const colorClass = iconColorMap[n.type] || 'text-accent-blue';
-                const bgClass = !n.isRead ? 'bg-secondary bg-opacity-50 fw-bold' : '';
+                const msg = String(n.message || '');
+                const isIncident = String(n.type || '').includes('INCIDENT') || msg.includes('インシデント');
+                const colorClass = isIncident ? 'text-accent-red' : (iconColorMap[n.type] || 'text-accent-blue');
+                const iconClass = resolveNotificationIcon(n);
+                const unreadClass = !n.isRead ? 'notification-item-unread' : '';
                 // message には要員名等の利用者入力が含まれるため必ずエスケープする（XSS対策）
-                return `<a class="dropdown-item notification-item py-2 ${bgClass}" href="#" data-id="${n.id}" data-url="${SES.escapeHtml(n.linkUrl || '#')}">
-                            <i class="bi ${SES.escapeHtml(n.icon)} ${colorClass} me-2 mt-1 flex-shrink-0"></i>
+                return `<a class="dropdown-item notification-item ${unreadClass}" href="#" data-id="${n.id}" data-url="${SES.escapeHtml(n.linkUrl || '#')}">
+                            <i class="bi ${SES.escapeHtml(iconClass)} ${colorClass} notification-item-icon"></i>
                             <span class="notification-item-body">
                                 <span class="notification-item-message">${SES.escapeHtml(n.message)}</span>
-                                <span class="small text-muted d-block">${SES.escapeHtml(n.date)}</span>
+                                ${n.date ? `<span class="small text-muted d-block mt-1">${SES.escapeHtml(n.date)}</span>` : ''}
                             </span>
+                            ${!n.isRead ? '<span class="notification-unread-dot" aria-hidden="true"></span>' : ''}
                         </a>`;
             }).join('');
+            html += '</div>';
             
             container.html(html);
 
@@ -1234,7 +1287,9 @@ document.addEventListener('DOMContentLoaded', function() {
     // 4. 動的ページタイトル設定 (Header Breadcrumb)
     const pageTitleHeader = document.querySelector('.page-title-header');
     if (pageTitleHeader) {
-        const titleText = document.title.split(' | ')[0]; // <title>から取得
+        const titleText = document.title.split(' | ')[0]
+            .replace(/\s*-\s*(SES Manager Pro|SES管理プロ)\s*$/, '')
+            .trim(); // <title>から重複アプリ名を除いて取得
         if (titleText) {
             pageTitleHeader.textContent = titleText;
         }

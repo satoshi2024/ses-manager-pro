@@ -29,7 +29,7 @@ function loadWorkRecords(requestedPage) {
     const keyword = $('#workRecordKeyword').val() || '';
     const status = $('#workRecordStatus').val() || '';
 
-    $('#work-record-table-body').html('<tr><td colspan="8" class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm me-2"></div>' + SES.i18n.t('common.msg.loading') + '</td></tr>');
+    $('#work-record-table-body').html('<tr><td colspan="9" class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm me-2"></div>' + SES.i18n.t('common.msg.loading') + '</td></tr>');
 
     $.ajax({
         url: '/api/work-records/grid/page',
@@ -58,13 +58,13 @@ function loadWorkRecords(requestedPage) {
                 renderWorkRecordPagination(pageData);
             } else {
                 Toast.error(res.message || SES.i18n.t('common.msg.fetchFail'));
-                $('#work-record-table-body').html('<tr><td colspan="8" class="text-center text-muted py-4">' + SES.i18n.t('common.msg.fetchFail') + '</td></tr>');
+                $('#work-record-table-body').html('<tr><td colspan="9" class="text-center text-muted py-4">' + SES.i18n.t('common.msg.fetchFail') + '</td></tr>');
             }
         },
         error: function(err) {
             console.error(err);
             Toast.error(SES.i18n.t('common.msg.networkError'));
-            $('#work-record-table-body').html('<tr><td colspan="8" class="text-center text-muted py-4">' + SES.i18n.t('common.msg.networkError') + '</td></tr>');
+            $('#work-record-table-body').html('<tr><td colspan="9" class="text-center text-muted py-4">' + SES.i18n.t('common.msg.networkError') + '</td></tr>');
         }
     });
 
@@ -89,7 +89,7 @@ function renderWorkRecordPagination(pageData) {
 
     $pagination.append(`
         <li class="page-item ${current === 1 ? 'disabled' : ''}">
-            <a class="page-link bg-secondary text-white border-dark" href="#" onclick="loadWorkRecords(${current - 1}); return false;">${SES.i18n.t('common.page.prev')}</a>
+            <a class="page-link" href="#" onclick="loadWorkRecords(${current - 1}); return false;">${SES.i18n.t('common.page.prev')}</a>
         </li>
     `);
 
@@ -97,17 +97,17 @@ function renderWorkRecordPagination(pageData) {
         if (i === 1 || i === pages || (i >= current - 2 && i <= current + 2)) {
             $pagination.append(`
                 <li class="page-item ${i === current ? 'active' : ''}">
-                    <a class="page-link ${i === current ? 'bg-primary text-white border-primary' : 'bg-secondary text-white border-dark'}" href="#" onclick="loadWorkRecords(${i}); return false;">${i}</a>
+                    <a class="page-link" href="#" onclick="loadWorkRecords(${i}); return false;">${i}</a>
                 </li>
             `);
         } else if ((i === 2 && current > 4) || (i === pages - 1 && current < pages - 3)) {
-            $pagination.append('<li class="page-item disabled"><span class="page-link bg-secondary text-muted border-dark">...</span></li>');
+            $pagination.append('<li class="page-item disabled"><span class="page-link">...</span></li>');
         }
     }
 
     $pagination.append(`
         <li class="page-item ${current === pages ? 'disabled' : ''}">
-            <a class="page-link bg-secondary text-white border-dark" href="#" onclick="loadWorkRecords(${current + 1}); return false;">${SES.i18n.t('common.page.next')}</a>
+            <a class="page-link" href="#" onclick="loadWorkRecords(${current + 1}); return false;">${SES.i18n.t('common.page.next')}</a>
         </li>
     `);
 }
@@ -161,12 +161,27 @@ function renderPendingApprovalSummary(summary) {
     card.show();
 }
 
+function renderWorkRecordActions(item) {
+    if (!item || !item.workRecordId) {
+        return '<span class="text-muted small">-</span>';
+    }
+    let html = '<div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">';
+    if (item.status === '提出済') {
+        html += `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" onclick="approveWorkRecord(${item.workRecordId})">${SES.escapeHtml(SES.i18n.t('workRecord.approve'))}</button>`;
+        html += `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="rejectWorkRecord(${item.workRecordId})">${SES.escapeHtml(SES.i18n.t('workRecord.reject'))}</button>`;
+    }
+    html += `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" onclick="showDaily(${item.workRecordId})">${SES.escapeHtml(SES.i18n.t('workRecord.btn.daily'))}</button>`;
+    html += `<a class="btn btn-sm btn-outline-info text-nowrap" href="/api/work-records/${encodeURIComponent(item.workRecordId)}/report.pdf" target="_blank">PDF</a>`;
+    html += '</div>';
+    return html;
+}
+
 function renderWorkRecords(list) {
     const tbody = $('#work-record-table-body');
     tbody.empty();
     
     if (!list || list.length === 0) {
-        tbody.append('<tr><td colspan="8" class="text-center text-muted py-4">' + SES.i18n.t('common.msg.noData') + '</td></tr>');
+        tbody.append('<tr><td colspan="9" class="text-center text-muted py-4">' + SES.i18n.t('common.msg.noData') + '</td></tr>');
         return;
     }
     
@@ -182,6 +197,7 @@ function renderWorkRecords(list) {
                                 onblur="saveHours(this)">`;
 
         const remarksInput = `<input type="text" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark remarks-input"
+                                style="min-width: 140px;"
                                 data-contract-id="${item.contractId}"
                                 data-version="${item.version != null ? item.version : ''}"
                                 value="${SES.escapeHtml(item.remarks || '')}"
@@ -194,30 +210,27 @@ function renderWorkRecords(list) {
                     <div class="fw-bold text-white">${SES.escapeHtml(item.engineerName || '-')}</div>
                     <div class="small text-muted">${SES.escapeHtml(item.projectName || '-')}</div>
                 </td>
-                <td class="py-3"><span class="font-monospace text-muted">${SES.escapeHtml(item.contractNo || '-')}</span></td>
-                <td class="py-3 text-muted small">
+                <td class="py-3 text-nowrap"><span class="font-monospace text-muted">${SES.escapeHtml(item.contractNo || '-')}</span></td>
+                <td class="py-3 text-muted small text-nowrap">
                     ${item.settlementHoursMin ? item.settlementHoursMin + 'h' : SES.i18n.t('workRecord.table.fixed')} ~ ${item.settlementHoursMax ? item.settlementHoursMax + 'h' : SES.i18n.t('workRecord.table.fixed')}
                 </td>
                 <td class="py-3">
                     ${hoursInput}
                 </td>
-                <td class="py-3 text-accent-green fw-bold billing-amount-${item.contractId}">
+                <td class="py-3 text-end text-nowrap text-accent-green fw-bold billing-amount-${item.contractId}">
                     ${item.billingAmount != null ? '¥' + item.billingAmount.toLocaleString() : '-'}
                 </td>
-                <td class="py-3 text-white payment-amount-${item.contractId}">
+                <td class="py-3 text-end text-nowrap text-white payment-amount-${item.contractId}">
                     ${item.paymentAmount != null ? '¥' + item.paymentAmount.toLocaleString() : '-'}
                 </td>
-                <td class="py-3 status-cell-${item.contractId}">
+                <td class="py-3 text-nowrap status-cell-${item.contractId}">
                     ${getStatusBadge(item.status)}
-                    ${item.status === '提出済' && item.workRecordId ? `
-                        <div class="d-flex flex-wrap justify-content-end align-items-center gap-1 mt-1">
-                            <button class="btn btn-sm btn-success py-0 px-1" onclick="approveWorkRecord(${item.workRecordId})">${SES.i18n.t('workRecord.approve')}</button>
-                            <button class="btn btn-sm btn-warning py-0 px-1" onclick="rejectWorkRecord(${item.workRecordId})">${SES.i18n.t('workRecord.reject')}</button>
-                        </div>` : ''}
-                    ${item.workRecordId ? `<div class="d-flex flex-wrap justify-content-end align-items-center gap-1 mt-1"><button class="btn btn-sm btn-outline-secondary py-0 px-1" onclick="showDaily(${item.workRecordId})">${SES.i18n.t('workRecord.btn.daily')}</button><a class="btn btn-sm btn-outline-info py-0 px-1" href="/api/work-records/${encodeURIComponent(item.workRecordId)}/report.pdf" target="_blank">PDF</a></div>` : ''}
                 </td>
-                <td class="px-4 py-3">
+                <td class="py-3">
                     ${remarksInput}
+                </td>
+                <td class="px-4 py-3 text-end text-nowrap actions-cell-${item.contractId}">
+                    ${renderWorkRecordActions(item)}
                 </td>
             </tr>
         `;
@@ -247,13 +260,15 @@ function rejectWorkRecord(id) {
 }
 
 function getStatusBadge(status) {
-    if (!status) return `<span class="badge bg-secondary text-white">${SES.i18n.t('workRecord.status.未入力')}</span>`;
-    let bg = 'bg-secondary';
-    if(status === '入力中') bg = 'bg-primary';
-    if(status === '提出済') bg = 'bg-info';
-    if(status === '差戻し') bg = 'bg-warning';
-    if(status === '確定') bg = 'bg-success';
-    return `<span class="badge ${bg} text-white">${SES.i18n.t('workRecord.status.' + status, status)}</span>`;
+    if (!status) {
+        return `<span class="status-badge status-secondary text-nowrap">${SES.escapeHtml(SES.i18n.t('workRecord.status.未入力'))}</span>`;
+    }
+    let cls = 'status-secondary';
+    if (status === '入力中') cls = 'status-primary';
+    else if (status === '提出済') cls = 'status-info';
+    else if (status === '差戻し') cls = 'status-warning';
+    else if (status === '確定') cls = 'status-success';
+    return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(SES.i18n.t('workRecord.status.' + status, status))}</span>`;
 }
 
 function saveHours(element) {
@@ -287,6 +302,7 @@ function saveHours(element) {
                 row.find('.billing-amount-' + contractId).text(rec.billingAmount != null ? '¥' + rec.billingAmount.toLocaleString() : '-');
                 row.find('.payment-amount-' + contractId).text(rec.paymentAmount != null ? '¥' + rec.paymentAmount.toLocaleString() : '-');
                 row.find('.status-cell-' + contractId).html(getStatusBadge(rec.status));
+                row.find('.actions-cell-' + contractId).html(renderWorkRecordActions({ workRecordId: rec.id, status: rec.status }));
                 // 保存成功後に version を進め、次の編集で競合しないようにする
                 if (rec.version != null) {
                     row.find('.actual-hours-input, .remarks-input').attr('data-version', rec.version);
@@ -361,16 +377,28 @@ function showDaily(id) {
         }).catch(err => Toast.error('Failed to load'));
 }
 
+function formatDailyTime(val) {
+    if (!val) return '';
+    return String(val).substring(0, 5);
+}
+
 function renderDailyModal(list) {
-    let rows = list.map(d => `<tr><td>${SES.escapeHtml(d.workDate||'')}</td><td>${d.startTime||''}</td><td>${d.endTime||''}</td><td>${d.breakMinutes||0}</td><td>${d.workedHours||0}</td><td>${SES.escapeHtml(d.remarks||'')}</td></tr>`).join('');
+    let rows = list.map(d => `<tr>
+        <td class="text-nowrap">${SES.escapeHtml(d.workDate || '')}</td>
+        <td class="text-nowrap">${SES.escapeHtml(formatDailyTime(d.startTime))}</td>
+        <td class="text-nowrap">${SES.escapeHtml(formatDailyTime(d.endTime))}</td>
+        <td class="text-end text-nowrap">${d.breakMinutes || 0}</td>
+        <td class="text-end text-nowrap">${d.workedHours || 0}</td>
+        <td>${SES.escapeHtml(d.remarks || '')}</td>
+    </tr>`).join('');
     if (!rows) rows = `<tr><td colspan="6" class="text-center text-muted">${SES.escapeHtml(SES.i18n.t('workRecord.daily.empty'))}</td></tr>`;
-    const html = `<div class="table-responsive"><table class="table table-sm table-bordered text-start">
-        <thead class="table-dark"><tr>
-            <th>${SES.escapeHtml(SES.i18n.t('workRecord.daily.date'))}</th>
-            <th>${SES.escapeHtml(SES.i18n.t('workRecord.daily.start'))}</th>
-            <th>${SES.escapeHtml(SES.i18n.t('workRecord.daily.end'))}</th>
-            <th>${SES.escapeHtml(SES.i18n.t('workRecord.daily.break'))}</th>
-            <th>${SES.escapeHtml(SES.i18n.t('workRecord.daily.hours'))}</th>
+    const html = `<div class="table-responsive" style="max-height: 55vh; overflow-y: auto;"><table class="table table-sm table-bordered text-start mb-0">
+        <thead class="table-dark sticky-top"><tr>
+            <th class="text-nowrap">${SES.escapeHtml(SES.i18n.t('workRecord.daily.date'))}</th>
+            <th class="text-nowrap">${SES.escapeHtml(SES.i18n.t('workRecord.daily.start'))}</th>
+            <th class="text-nowrap">${SES.escapeHtml(SES.i18n.t('workRecord.daily.end'))}</th>
+            <th class="text-end text-nowrap">${SES.escapeHtml(SES.i18n.t('workRecord.daily.break'))}</th>
+            <th class="text-end text-nowrap">${SES.escapeHtml(SES.i18n.t('workRecord.daily.hours'))}</th>
             <th>${SES.escapeHtml(SES.i18n.t('workRecord.daily.remarks'))}</th>
         </tr></thead>
         <tbody>${rows}</tbody>
@@ -378,7 +406,7 @@ function renderDailyModal(list) {
     Swal.fire({
         title: SES.i18n.t('workRecord.daily.title'),
         html: html,
-        width: 'min(600px, 92vw)',
+        width: 'min(820px, 94vw)',
         showConfirmButton: true,
         confirmButtonText: SES.i18n.t('common.close'),
         ...(SES.swal && typeof SES.swal.themeConfig === 'function' ? SES.swal.themeConfig() : {})

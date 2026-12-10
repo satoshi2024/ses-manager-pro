@@ -72,6 +72,17 @@ const ContractCompliance = (function () {
         if (!detail.profileExists) {
             $('#cpp-no-profile').removeClass('d-none');
         }
+        refreshAllMinuteHints();
+        $('#cpp-form').off('input.cppTimeHint').on('input.cppTimeHint', '.cpp-minute-input', function () {
+            refreshMinuteHintFor(this.id);
+        });
+        $('#cpp-form').off('input.cppTimePicker').on('input.cppTimePicker', '.cpp-time-picker', function () {
+            const targetId = this.getAttribute('data-minute-target');
+            const target = targetId ? document.getElementById(targetId) : null;
+            if (!target) return;
+            target.value = parseHhmmToMinutes(this.value);
+            refreshMinuteHintFor(targetId, true);
+        });
 
         applyContractType(detail.contractType);
         applyMask(detail.maskLevel, detail.canEdit);
@@ -120,6 +131,26 @@ const ContractCompliance = (function () {
         }
     }
 
+    const FINDING_STATUS_META = {
+        OPEN: { label: '未対応', cls: 'status-danger' },
+        ACK: { label: '確認済', cls: 'status-warning' },
+        ACKNOWLEDGED: { label: '確認済', cls: 'status-warning' },
+        IN_PROGRESS: { label: '対応中', cls: 'status-warning' },
+        RESOLVED: { label: '解決済', cls: 'status-success' },
+        WAIVED: { label: '免除', cls: 'status-secondary' }
+    };
+
+    const FINDING_CODE_LABELS = {
+        INDIVIDUAL_CONTRACT_MISSING: '個別契約書未登録',
+        DISPATCH_NOTICE_MISSING: '派遣通知書未登録',
+        LEDGER_MISSING: '派遣元管理台帳未登録',
+        WORKPLACE_MISSING: '就業事業所未設定',
+        TIME_RANGE_REQUIRED: '就業時間未設定',
+        OVERTIME_AGREEMENT_MISSING: '36協定未紐付け',
+        COMMAND_PERSON_MISSING: '指揮命令者未設定',
+        COMPLAINT_CONTACT_MISSING: '苦情申出先未設定'
+    };
+
     function renderFindings(findings) {
         if (!findings || findings.length === 0) {
             $('#cpp-findings-empty').removeClass('d-none');
@@ -131,8 +162,10 @@ const ContractCompliance = (function () {
         body.empty();
         const canAct = detail && detail.canEdit && detail.maskLevel !== 'LIMITED';
         findings.forEach(function (f) {
-            const statusBadge = '<span class="badge ' + (f.status === 'OPEN' ? 'bg-danger' : f.status === 'ACK' || f.status === 'IN_PROGRESS' ? 'bg-warning text-dark' : 'bg-success') + '">'
-                + SES.escapeHtml(f.status || '') + '</span>';
+            const statusMeta = FINDING_STATUS_META[f.status] || { label: f.status || '', cls: 'status-secondary' };
+            const statusBadge = '<span class="status-badge ' + statusMeta.cls + ' text-nowrap" title="' + SES.escapeHtml(f.status || '') + '">'
+                + SES.escapeHtml(statusMeta.label) + '</span>';
+            const codeLabel = FINDING_CODE_LABELS[f.code] || f.code || '';
             let actions = '';
             if (canAct) {
                 const canAck = f.status === 'OPEN' || f.status === 'IN_PROGRESS';
@@ -150,9 +183,10 @@ const ContractCompliance = (function () {
             }
             body.append(
                 '<tr>' +
-                '<td class="px-3 py-2">' + statusBadge + '</td>' +
-                '<td class="py-2 small"><code class="text-accent-blue">' + SES.escapeHtml(f.code || '') + '</code></td>' +
-                '<td class="px-3 py-2 small text-muted">' + SES.escapeHtml(f.dueDate || '—') + '</td>' +
+                '<td class="px-3 py-2 text-nowrap">' + statusBadge + '</td>' +
+                '<td class="py-2 small"><div class="fw-medium">' + SES.escapeHtml(codeLabel) + '</div>'
+                    + (FINDING_CODE_LABELS[f.code] ? '<code class="text-muted small">' + SES.escapeHtml(f.code) + '</code>' : '') + '</td>' +
+                '<td class="px-3 py-2 small text-muted text-nowrap">' + SES.escapeHtml(f.dueDate || '—') + '</td>' +
                 '<td class="px-3 py-2 text-end text-nowrap">' + actions + '</td>' +
                 '</tr>');
         });
@@ -401,6 +435,44 @@ Toast.error((err.responseJSON && err.responseJSON.message)
             }
             findingAction('/api/contracts/' + contractId + '/compliance-findings/' + findingId + '/exception',
                 { note: result.value, expiresAt: expiresAt }, 'cpp.finding.exceptionDone');
+        });
+    }
+
+    function formatMinutesToHhmm(raw) {
+        if (raw === '' || raw === null || raw === undefined) return '';
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 0 || n >= 1440) return '';
+        const h = String(Math.floor(n / 60)).padStart(2, '0');
+        const m = String(Math.floor(n % 60)).padStart(2, '0');
+        return h + ':' + m;
+    }
+
+    function parseHhmmToMinutes(val) {
+        if (!val || typeof val !== 'string' || !val.includes(':')) return '';
+        const parts = val.split(':');
+        const h = parseInt(parts[0], 10);
+        const m = parseInt(parts[1], 10);
+        if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) return '';
+        return String(h * 60 + m);
+    }
+
+    function refreshMinuteHintFor(inputId, skipPickerSync) {
+        const el = document.getElementById(inputId);
+        const hint = document.querySelector('.cpp-time-hint[data-for="' + inputId + '"]');
+        if (el && hint) {
+            hint.textContent = (el.value !== '' && el.value != null) ? '(' + el.value + '分)' : '';
+        }
+        if (el && !skipPickerSync) {
+            const picker = document.querySelector('.cpp-time-picker[data-minute-target="' + inputId + '"]');
+            if (picker) {
+                picker.value = formatMinutesToHhmm(el.value);
+            }
+        }
+    }
+
+    function refreshAllMinuteHints() {
+        document.querySelectorAll('.cpp-minute-input').forEach(function (el) {
+            refreshMinuteHintFor(el.id);
         });
     }
 

@@ -33,6 +33,36 @@ function loadAuditLogs(page = 1) {
     });
 }
 
+function formatAuditDateTime(value) {
+    if (!value) return '-';
+    const s = String(value);
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2}:\d{2})/);
+    if (m) {
+        return `${m[1]}/${m[2]}/${m[3]} ${m[4]}`;
+    }
+    return s;
+}
+
+function actorTypeLabel(value) {
+    const map = {
+        HUMAN: 'ユーザー',
+        SYSTEM: 'システム',
+        SCHEDULER: '定期処理',
+        LEGACY_UNRESOLVED: '未記録'
+    };
+    return map[value] || value || '未記録';
+}
+
+function confirmationSourceLabel(value) {
+    const map = {
+        MANUAL_API: '画面・API',
+        BATCH: 'バッチ',
+        WEBHOOK: '外部連携',
+        LEGACY_UNRESOLVED: '未記録'
+    };
+    return map[value] || value || '未記録';
+}
+
 function renderAuditLogs(records) {
     const tbody = $('#audit-log-table-body');
     tbody.empty();
@@ -44,17 +74,17 @@ function renderAuditLogs(records) {
 
     records.forEach(log => {
         const statusClass = log.status >= 200 && log.status < 300 ? 'text-accent-green' : 'text-danger';
-        const actorType = log.actorType || 'LEGACY_UNRESOLVED';
-        const confirmationSource = log.confirmationSource || 'LEGACY_UNRESOLVED';
+        const actorType = actorTypeLabel(log.actorType || 'LEGACY_UNRESOLVED');
+        const confirmationSource = confirmationSourceLabel(log.confirmationSource || 'LEGACY_UNRESOLVED');
         const tr = `
             <tr>
-                <td class="ps-4 py-2 text-muted small">${SES.escapeHtml(log.createdAt || '-')}</td>
-                <td class="py-2">${SES.escapeHtml(log.username || '-')}</td>
-                <td class="py-2"><span class="badge bg-secondary">${SES.escapeHtml(log.method)}</span></td>
+                <td class="ps-4 py-2 text-muted small text-nowrap font-monospace">${SES.escapeHtml(formatAuditDateTime(log.createdAt))}</td>
+                <td class="py-2 text-nowrap">${SES.escapeHtml(log.username || '-')}</td>
+                <td class="py-2 text-nowrap"><span class="status-badge status-secondary">${SES.escapeHtml(log.method)}</span></td>
                 <td class="py-2 font-monospace small">${SES.escapeHtml(log.uri)}</td>
-                <td class="py-2 ${statusClass} fw-bold">${log.status}</td>
-                <td class="py-2"><span class="badge bg-secondary">${SES.escapeHtml(actorType)}</span></td>
-                <td class="py-2"><span class="badge bg-dark">${SES.escapeHtml(confirmationSource)}</span></td>
+                <td class="py-2 ${statusClass} fw-bold text-nowrap">${log.status}</td>
+                <td class="py-2 text-nowrap"><span class="status-badge status-secondary">${SES.escapeHtml(actorType)}</span></td>
+                <td class="py-2 text-nowrap"><span class="status-badge status-info">${SES.escapeHtml(confirmationSource)}</span></td>
             </tr>
         `;
         tbody.append(tr);
@@ -75,21 +105,21 @@ function renderPagination(pageData) {
         <nav aria-label="Page navigation"><ul class="pagination pagination-sm mb-0 pe-2">`;
 
     if (pageData.current > 1) {
-        html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadAuditLogs(${pageData.current - 1})"><i class="bi bi-chevron-left"></i></a></li>`;
+        html += `<li class="page-item"><a class="page-link" href="javascript:void(0)" onclick="loadAuditLogs(${pageData.current - 1})"><i class="bi bi-chevron-left"></i></a></li>`;
     } else {
-        html += `<li class="page-item disabled"><a class="page-link bg-dark border-secondary text-muted" href="javascript:void(0)"><i class="bi bi-chevron-left"></i></a></li>`;
+        html += `<li class="page-item disabled"><a class="page-link" href="javascript:void(0)"><i class="bi bi-chevron-left"></i></a></li>`;
     }
     for (let i = 1; i <= pageData.pages; i++) {
         if (i === pageData.current) {
-            html += `<li class="page-item active"><a class="page-link bg-info border-info text-dark fw-bold" href="javascript:void(0)">${i}</a></li>`;
+            html += `<li class="page-item active"><a class="page-link fw-bold" href="javascript:void(0)">${i}</a></li>`;
         } else if (i <= 3 || i >= pageData.pages - 2 || Math.abs(i - pageData.current) <= 1) {
-            html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadAuditLogs(${i})">${i}</a></li>`;
+            html += `<li class="page-item"><a class="page-link" href="javascript:void(0)" onclick="loadAuditLogs(${i})">${i}</a></li>`;
         }
     }
     if (pageData.current < pageData.pages) {
-        html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadAuditLogs(${pageData.current + 1})"><i class="bi bi-chevron-right"></i></a></li>`;
+        html += `<li class="page-item"><a class="page-link" href="javascript:void(0)" onclick="loadAuditLogs(${pageData.current + 1})"><i class="bi bi-chevron-right"></i></a></li>`;
     } else {
-        html += `<li class="page-item disabled"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)"><i class="bi bi-chevron-right"></i></a></li>`;
+        html += `<li class="page-item disabled"><a class="page-link" href="javascript:void(0)"><i class="bi bi-chevron-right"></i></a></li>`;
     }
     html += `</ul></nav>`;
     container.html(html);

@@ -17,7 +17,7 @@
             <form id="searchForm" class="row g-3 align-items-end">
                 <div class="col-md-4">
                     <label for="searchEngineerName" class="form-label text-muted small" th:text="#{oneOnOne.engineerName}">要員名</label>
-                    <input type="text" class="form-control bg-dark border-secondary text-light" id="searchEngineerName">
+                    <input type="text" class="form-control bg-dark border-secondary text-light" id="searchEngineerName" placeholder="要員名で検索...">
                 </div>
                 <div class="col-md-3">
                     <label for="searchStatus" class="form-label text-muted small" th:text="#{oneOnOne.status}">状態</label>
@@ -30,7 +30,7 @@
                     </select>
                 </div>
                 <div class="col-md-2">
-                    <button type="submit" class="btn btn-outline-primary w-100" th:text="#{common.search}">検索</button>
+                    <button type="submit" class="btn btn-outline-primary w-100 text-nowrap"><i class="bi bi-search me-1"></i><span th:text="#{common.search}">検索</span></button>
                 </div>
             </form>
         </div>
@@ -43,8 +43,8 @@
                     <thead>
                     <tr><th th:text="#{oneOnOne.engineerName}">要員</th><th th:text="#{oneOnOne.counterpart}">相手</th>
                         <th th:text="#{oneOnOne.dates}">候補日</th><th th:text="#{oneOnOne.scheduled}">確定日程</th>
-                        <th th:text="#{oneOnOne.status}">状態</th><th th:text="#{oneOnOne.privateNote}">confidential</th>
-                        <th th:text="#{common.actions}">操作</th></tr>
+                        <th th:text="#{oneOnOne.status}">状態</th><th th:text="#{oneOnOne.privateNote}">機密相談（HR限定）</th>
+                        <th class="text-end text-nowrap" th:text="#{common.actions}">操作</th></tr>
                     </thead>
                     <tbody id="oneonone-body"></tbody>
                 </table>

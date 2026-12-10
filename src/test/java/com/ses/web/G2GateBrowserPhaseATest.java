@@ -86,7 +86,7 @@ class G2GateBrowserPhaseATest {
                 assertTrue(exists, "[" + viewport + "] tab " + tabId + " が存在する");
             }
             // capabilitiesが読み込まれ（server計算・JS role判定不使用・R25 A）
-            waitFor(browser, "document.getElementById('gateCapabilityNote').textContent.indexOf('capabilities') >= 0");
+            waitFor(browser, "document.getElementById('gateCapabilityNote').textContent.indexOf('付与権限') >= 0");
             // Mapping tabの一覧が描画される
             waitFor(browser, "document.getElementById('mappingTableBody') !== null");
 

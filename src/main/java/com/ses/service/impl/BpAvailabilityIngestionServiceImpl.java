@@ -109,7 +109,10 @@ public class BpAvailabilityIngestionServiceImpl
         this.save(job);
 
         log.info("要員空き状況メール取込ジョブを作成しました (FILE): jobId={}", job.getId());
-        selfProvider.getIfAvailable().parseAsync(job.getId(), tenantId);
+        BpAvailabilityIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
+        if (self != null) {
+            self.parseAsync(job.getId(), tenantId, job.getLegalEntityId());
+        }
         return job;
     }
 
@@ -125,28 +128,44 @@ public class BpAvailabilityIngestionServiceImpl
         this.save(job);
 
         log.info("要員空き状況メール取込ジョブを作成しました (PASTE): jobId={}", job.getId());
-        selfProvider.getIfAvailable().parseAsync(job.getId(), tenantId);
+        BpAvailabilityIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
+        if (self != null) {
+            self.parseAsync(job.getId(), tenantId, job.getLegalEntityId());
+        }
         return job;
     }
 
     @Override
     @Async("taskExecutor")
     public void parseAsync(Long id) {
-        parseAsyncInTenant(id, requireTenant());
+        parseAsyncInTenant(id, requireTenant(), null);
     }
 
     @Override
     @Async("taskExecutor")
     public void parseAsync(Long id, String tenantId) {
+        parseAsync(id, tenantId, null);
+    }
+
+    @Override
+    @Async("taskExecutor")
+    public void parseAsync(Long id, String tenantId, Long expectedLegalEntityId) {
         if (tenantId == null || tenantId.isBlank()) {
             throw BusinessException.of(403, "error.tenant.contextRequired");
         }
-        AccountingTenantContextHolder.runWithTenant(tenantId, () -> parseAsyncInTenant(id, tenantId));
+        AccountingTenantContextHolder.runWithTenant(tenantId,
+                () -> parseAsyncInTenant(id, tenantId, expectedLegalEntityId));
     }
 
-    private void parseAsyncInTenant(Long id, String tenantId) {
+    private void parseAsyncInTenant(Long id, String tenantId, Long expectedLegalEntityId) {
         BpAvailabilityIngestion job = baseMapper.selectByIdForTenant(id, tenantId);
         if (job == null) return;
+        try {
+            assertAsyncJobLegalEntity(job, expectedLegalEntityId);
+        } catch (BusinessException e) {
+            log.warn("BP空き取込非同期解析開始前の法人境界検証に失敗しました: jobId={}, code={}", id, e.getMessage());
+            return;
+        }
 
         boolean casOk = casStatus(id, tenantId, STATUS_PENDING, STATUS_PARSING);
         if (!casOk) {
@@ -160,8 +179,10 @@ public class BpAvailabilityIngestionServiceImpl
             return;
         }
 
-        assertJobLegalEntity(job);
+        job = baseMapper.selectByIdForTenant(id, tenantId);
+        if (job == null) return;
         try {
+            assertAsyncJobLegalEntity(job, expectedLegalEntityId);
             String text = job.getExtractedText();
             if (!"PASTE".equals(job.getFileExt())) {
                 text = documentTextExtractor.extract(job.getStoredFileName(), job.getFileExt());
@@ -195,7 +216,10 @@ public class BpAvailabilityIngestionServiceImpl
         if (!STATUS_REVIEW.equals(status) && !STATUS_FAILED.equals(status)) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
-        selfProvider.getIfAvailable().parseAsync(id, requireTenant());
+        BpAvailabilityIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
+        if (self != null) {
+            self.parseAsync(id, requireTenant(), job.getLegalEntityId());
+        }
     }
 
     @Override
@@ -299,6 +323,20 @@ public class BpAvailabilityIngestionServiceImpl
             throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
         }
         legalEntityContextService.assertCurrent(job.getLegalEntityId());
+    }
+
+    /** 非同期ワーカーはHTTP認証コンテキストを持たないため、ジョブに刻印済みの法人IDと期待値のみを検証する。 */
+    private void assertAsyncJobLegalEntity(BpAvailabilityIngestion job, Long expectedLegalEntityId) {
+        if (job == null || job.getLegalEntityId() == null) {
+            throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
+        }
+        if (expectedLegalEntityId != null) {
+            if (legalEntityContextService != null) {
+                legalEntityContextService.assertSame(expectedLegalEntityId, job.getLegalEntityId());
+            } else if (!java.util.Objects.equals(expectedLegalEntityId, job.getLegalEntityId())) {
+                throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
+            }
+        }
     }
 
     private String requireTenant() {

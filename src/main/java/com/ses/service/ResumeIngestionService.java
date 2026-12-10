@@ -28,6 +28,9 @@ public interface ResumeIngestionService extends IService<ResumeIngestion> {
     /** 非同期実行へtenantを明示的に引き渡す。親threadのThreadLocalには依存しない。 */
     void parseAsync(Long id, String tenantId);
 
+    /** 非同期実行へtenantと法人IDを明示的に引き渡す。SecurityContextに依存しない。 */
+    void parseAsync(Long id, String tenantId, Long expectedLegalEntityId);
+
     /**
      * 要確認/失敗ジョブを再解析する。
      */

@@ -21,18 +21,18 @@
                     <label class="form-label text-muted small" for="statusFilter">状態</label>
                     <select id="statusFilter" class="form-select bg-dark border-secondary text-light">
                         <option value="">すべて</option>
-                        <option value="RECEIVED">RECEIVED</option>
-                        <option value="PROCESSING">PROCESSING</option>
-                        <option value="PROCESSED">PROCESSED</option>
-                        <option value="DUPLICATE">DUPLICATE</option>
-                        <option value="CONFLICT">CONFLICT</option>
-                        <option value="DLQ">DLQ</option>
+                        <option value="RECEIVED">受信済 (RECEIVED)</option>
+                        <option value="PROCESSING">処理中 (PROCESSING)</option>
+                        <option value="PROCESSED">処理済 (PROCESSED)</option>
+                        <option value="DUPLICATE">重複 (DUPLICATE)</option>
+                        <option value="CONFLICT">競合 (CONFLICT)</option>
+                        <option value="DLQ">失敗 / DLQ (DLQ)</option>
                     </select>
                 </div>
                 <div class="col-md-3">
                     <label class="form-label text-muted small" for="providerFilter">Provider</label>
                     <input id="providerFilter" class="form-control bg-dark border-secondary text-light"
-                           maxlength="100" pattern="[A-Za-z0-9._~-]{1,100}">
+                           maxlength="100" pattern="[A-Za-z0-9._~-]{1,100}" placeholder="プロバイダ名で検索...">
                 </div>
                 <div class="col-md-2">
                     <button type="submit" class="btn btn-outline-primary w-100"><i class="bi bi-search me-1"></i>検索</button>
@@ -47,12 +47,12 @@
                 <table class="table table-dark table-hover align-middle mb-0">
                     <thead>
                     <tr class="text-muted small">
-                        <th class="ps-4">受信日時</th>
-                        <th>Client</th>
-                        <th>Provider / Event ID</th>
-                        <th>状態</th>
-                        <th>結果</th>
-                        <th>Replay</th>
+                        <th class="ps-4 text-nowrap">受信日時</th>
+                        <th class="text-nowrap">クライアント</th>
+                        <th>連携元 / イベントID</th>
+                        <th class="text-nowrap">状態</th>
+                        <th class="text-nowrap">処理結果</th>
+                        <th class="text-end pe-4 text-nowrap">操作</th>
                     </tr>
                     </thead>
                     <tbody id="inbound-event-table-body">

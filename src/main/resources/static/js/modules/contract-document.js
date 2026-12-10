@@ -14,28 +14,28 @@ $(document).ready(function() {
     $('#sendConfirmCheck').on('change', function() {
         $('#sendConfirmButton').prop('disabled', !$(this).prop('checked'));
     });
-
-    // Check if contractId is in URL
-    const urlParams = new URLSearchParams(window.location.search);
-    const contractId = urlParams.get('contractId');
-    if (contractId) {
-        setTimeout(() => {
-            $('#contractIdSelect').val(contractId);
-            loadDocuments();
-        }, 800);
-    }
 });
 
 function loadContracts() {
     $.get('/api/contracts/options', function(res) {
         if (res.code === 200) {
-            allContracts = res.data;
+            allContracts = res.data || [];
             let options = '<option value="">契約を選択...</option>';
             allContracts.forEach(c => {
                 options += `<option value="${c.id}">${SES.escapeHtml(c.name)}</option>`;
             });
             $('#contractIdSelect').html(options);
             $('#newDocContractId').html(options);
+
+            const urlParams = new URLSearchParams(window.location.search);
+            const contractId = urlParams.get('contractId');
+            if (contractId) {
+                $('#contractIdSelect').val(contractId);
+                loadDocuments();
+            } else if (allContracts.length > 0) {
+                $('#contractIdSelect').val(String(allContracts[0].id));
+                loadDocuments();
+            }
         }
     });
 }

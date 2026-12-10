@@ -14,32 +14,40 @@ function loadLeads(page = 1) {
     leadPage = page;
     $.get('/api/crm/leads', { status: $('#lead-status-filter').val(), companyName: $('#lead-company-filter').val(), current: page, size: 20 }, function (res) {
         const payload = res.data || {}, rows = payload.records || payload;
-        const html = (rows || []).map(lead => `<tr><td>${SES.escapeHtml(lead.companyName || '')}</td><td>${SES.escapeHtml(lead.contactName || '-')}</td><td>${SES.escapeHtml(lead.source || '-')}</td><td><span class="badge bg-secondary">${SES.escapeHtml(lead.status || '')}</span></td><td class="text-end"><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${lead.status === '転換済' ? '<span class="text-muted">転換済</span>' : `<button class="btn btn-sm btn-outline-info" onclick="editLead(${lead.id})">編集</button><button class="btn btn-sm btn-info" onclick="convertLead(${lead.id}, ${lead.version || 1})">顧客・商機へ転換</button>`}</div></td></tr>`).join('');
+        const html = (rows || []).map(lead => `<tr><td>${SES.escapeHtml(lead.companyName || '')}</td><td>${SES.escapeHtml(lead.contactName || '-')}</td><td>${SES.escapeHtml(lead.source || '-')}</td><td><span class="badge bg-secondary">${SES.escapeHtml(lead.status || '')}</span></td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${lead.status === '転換済' ? '<span class="text-muted">転換済</span>' : `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="editLead(${lead.id})">編集</button><button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="convertLead(${lead.id}, ${lead.version || 1})">顧客・商機へ転換</button>`}</div></td></tr>`).join('');
         $('#lead-table-body').html(html || '<tr><td colspan="5" class="text-center text-muted py-4">該当するリードはありません</td></tr>');
         renderLeadPagination(payload);
     }).fail(() => Toast.error('リード一覧の取得に失敗しました'));
 }
 
 function renderLeadPagination(page) {
-    if (!page || page.pages === undefined) { $('#lead-pagination').empty(); return; }
+    const pager = $('#lead-pagination');
+    if (!page || page.pages === undefined || !page.total) { pager.empty().addClass('d-none'); return; }
+    pager.removeClass('d-none');
     const total = page.total || 0;
     const start = total === 0 ? 0 : (page.current - 1) * page.size + 1;
     const end = Math.min(page.current * page.size, total);
-    let html = `<div class="text-muted small ps-2">${SES.escapeHtml(SES.i18n.t('common.page.info', [total, start, end]))}</div>`;
+    let html = `<div class="d-flex justify-content-between align-items-center flex-wrap gap-2"><div class="text-muted small">${SES.escapeHtml(SES.i18n.t('common.page.info', [total, start, end]))}</div>`;
     if (page.pages > 1) {
-        html += `<nav aria-label="Page navigation"><ul class="pagination pagination-sm mb-0 pe-2">`;
-        html += `<li class="page-item ${page.current <= 1 ? 'disabled' : ''}"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadLeads(${page.current - 1})">‹</a></li>`;
-        for (let i = 1; i <= page.pages; i++) {
-            if (i === page.current) {
-                html += `<li class="page-item active" aria-current="page"><a class="page-link bg-primary border-primary" href="javascript:void(0)">${i}</a></li>`;
+        html += `<nav aria-label="Page navigation"><ul class="pagination pagination-sm mb-0">`;
+        html += `<li class="page-item ${page.current <= 1 ? 'disabled' : ''}"><a class="page-link" href="javascript:void(0)" onclick="loadLeads(${page.current - 1})">‹</a></li>`;
+        const pageItems = (SES.pagination && typeof SES.pagination.pageRange === 'function')
+            ? SES.pagination.pageRange(page.current, page.pages)
+            : Array.from({ length: page.pages }, (_, idx) => idx + 1);
+        pageItems.forEach(item => {
+            if (item === '...') {
+                html += `<li class="page-item disabled"><span class="page-link">...</span></li>`;
+            } else if (item === page.current) {
+                html += `<li class="page-item active" aria-current="page"><a class="page-link" href="javascript:void(0)">${item}</a></li>`;
             } else {
-                html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadLeads(${i})">${i}</a></li>`;
+                html += `<li class="page-item"><a class="page-link" href="javascript:void(0)" onclick="loadLeads(${item})">${item}</a></li>`;
             }
-        }
-        html += `<li class="page-item ${page.current >= page.pages ? 'disabled' : ''}"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadLeads(${page.current + 1})">›</a></li>`;
+        });
+        html += `<li class="page-item ${page.current >= page.pages ? 'disabled' : ''}"><a class="page-link" href="javascript:void(0)" onclick="loadLeads(${page.current + 1})">›</a></li>`;
         html += `</ul></nav>`;
     }
-    $('#lead-pagination').html(html);
+    html += `</div>`;
+    pager.html(html);
 }
 
 function openLeadModal(lead) {

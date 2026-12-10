@@ -42,10 +42,12 @@
                 const id = encodeURIComponent(row.engineerId);
                 const m = encodeURIComponent(month.value);
                 let actions = '';
-                if (canApprove && row.status === '提出済') actions += action(`/api/work-records/attendance/${id}/reject?month=${m}`, 'attendance.reject', '差戻し') + action(`/api/work-records/attendance/${id}/approve?month=${m}`, 'attendance.approve', '承認');
-                if (canClose && row.status === '承認済') actions += action(`/api/work-records/attendance/${id}/close?month=${m}`, 'attendance.close', '締め');
-                if (canReopen && row.status === '締め済') actions += action(`/api/work-records/attendance/${id}/reopen?month=${m}`, 'attendance.reopen', '再open', true);
-                return `<tr><td>${esc(row.engineerName || row.engineerId)}</td><td>${esc(row.status || '')}</td><td>${esc(row.workedMinutes || 0)}</td><td>${actions}</td></tr>`;
+                if (canApprove && row.status === '提出済') actions += action(`/api/work-records/attendance/${id}/reject?month=${m}`, 'attendance.reject', '差戻し', 'btn-outline-warning') + action(`/api/work-records/attendance/${id}/approve?month=${m}`, 'attendance.approve', '承認', 'btn-outline-success');
+                if (canClose && row.status === '承認済') actions += action(`/api/work-records/attendance/${id}/close?month=${m}`, 'attendance.close', '締め', 'btn-outline-primary');
+                if (canReopen && row.status === '締め済') actions += action(`/api/work-records/attendance/${id}/reopen?month=${m}`, 'attendance.reopen', '再オープン', 'btn-outline-secondary', true);
+                const mins = Number(row.workedMinutes || 0);
+                const hoursDisplay = `${(mins / 60).toFixed(1)}h <span class="text-muted small">(${mins.toLocaleString()}分)</span>`;
+                return `<tr><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
             }).join('');
             document.querySelectorAll('[data-attendance-action]').forEach(button => button.addEventListener('click', () => run(button)));
             const start = total === 0 ? 0 : (current - 1) * size + 1;
@@ -58,16 +60,27 @@
             if (nextBtn) nextBtn.disabled = current >= pages || total === 0;
         }).catch(showError);
     }
-    function action(url, key, fallback, reopen) {
+    function statusBadge(status) {
+        const map = {
+            '入力中': 'status-primary',
+            '提出済': 'status-info',
+            '承認済': 'status-success',
+            '差戻し': 'status-warning',
+            '締め済': 'status-secondary'
+        };
+        const cls = map[status] || 'status-secondary';
+        return `<span class="status-badge ${cls} text-nowrap">${esc(status || '-')}</span>`;
+    }
+    function action(url, key, fallback, btnClass, reopen) {
         const marker = reopen ? ' data-attendance-reopen="true"' : '';
-        return `<button type="button" class="btn btn-sm btn-outline-primary me-1" data-attendance-action="${esc(url)}"${marker}>${esc(SES.i18n.t(key, fallback))}</button>`;
+        return `<button type="button" class="btn btn-sm ${btnClass || 'btn-outline-primary'} text-nowrap" data-attendance-action="${esc(url)}"${marker}>${esc(SES.i18n.t(key, fallback))}</button>`;
     }
     function run(button) {
         const url = button.dataset.attendanceAction;
         const headers = Object.assign({'Content-Type': 'application/json'}, SES.csrf.header());
         const options = { method: 'POST', headers };
         if (button.dataset.attendanceReopen === 'true') {
-            const reason = window.prompt(SES.i18n.t('attendance.reopenReasonPrompt', '再open理由を入力してください'));
+            const reason = window.prompt(SES.i18n.t('attendance.reopenReasonPrompt', '再オープン理由を入力してください'));
             if (!reason || !reason.trim()) return;
             options.body = JSON.stringify({ month: new URL(url, window.location.origin).searchParams.get('month'), reason: reason.trim() });
         }
@@ -164,7 +177,7 @@
         const body = document.getElementById('attendanceDiscrepancyBody');
         if (!body) return;
         loadDiscrepancy();
-        month.addEventListener('change', loadDiscrepancy);
+        document.getElementById('managementReload').addEventListener('click', loadDiscrepancy);
 
         function loadDiscrepancy() {
             const monthValue = encodeURIComponent(month.value);

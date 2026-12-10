@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{document.title} + ' - SES Manager Pro'">法定文書台帳 - SES Manager Pro</title>
+    <title th:text="#{document.title}">法定文書台帳</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-3">
@@ -79,8 +79,8 @@
 
                 <div class="col-12 text-end">
                     <button type="button" class="btn btn-outline-secondary btn-sm me-2" onclick="resetSearch()"><i class="bi bi-x-circle me-1"></i><span th:text="#{document.btn.clear}">クリア</span></button>
-                    <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search me-1"></i><span th:text="#{document.btn.search}">検索実行</span></button>
-                    <button type="button" class="btn btn-success btn-sm ms-2" onclick="exportZip()"><i class="bi bi-file-earmark-zip me-1"></i><span th:text="#{document.btn.exportZip}">税務用ZIP一括エクスポート</span></button>
+                    <button type="submit" class="btn btn-outline-primary btn-sm"><i class="bi bi-search me-1"></i><span th:text="#{document.btn.search}">検索実行</span></button>
+                    <button type="button" class="btn btn-outline-success btn-sm ms-2" onclick="exportZip()"><i class="bi bi-file-earmark-zip me-1"></i><span th:text="#{document.btn.exportZip}">税務用ZIP一括エクスポート</span></button>
                 </div>
             </form>
         </div>
@@ -93,16 +93,16 @@
                 <table class="table table-hover align-middle mb-0" id="documentTable">
                     <thead class="table-light">
                     <tr>
-                        <th th:text="#{document.table.id}">ID</th>
-                        <th th:text="#{document.table.type}">文書種別</th>
-                        <th th:text="#{document.table.title}">文書番号 / タイトル</th>
-                        <th th:text="#{document.table.counterparty}">取引先</th>
-                        <th th:text="#{document.table.date}">取引日</th>
-                        <th th:text="#{document.table.amount}">金額</th>
-                        <th th:text="#{document.table.status}">状態</th>
-                        <th th:text="#{document.table.retention}">保存期限</th>
-                        <th th:text="#{document.legalHold}">法的Hold</th>
-                        <th class="text-center" th:text="#{document.table.actions}">操作</th>
+                        <th class="text-nowrap" th:text="#{document.table.id}">ID</th>
+                        <th class="text-nowrap" th:text="#{document.table.type}">文書種別</th>
+                        <th style="min-width: 200px; max-width: 280px;" th:text="#{document.table.title}">文書番号 / タイトル</th>
+                        <th style="min-width: 150px;" th:text="#{document.table.counterparty}">取引先</th>
+                        <th class="text-nowrap" th:text="#{document.table.date}">取引日</th>
+                        <th class="text-end text-nowrap" th:text="#{document.table.amount}">金額</th>
+                        <th class="text-nowrap" th:text="#{document.table.status}">状態</th>
+                        <th class="text-nowrap" th:text="#{document.table.retention}">保存期限</th>
+                        <th class="text-nowrap" th:text="#{document.legalHold}">法的Hold</th>
+                        <th class="text-end text-nowrap" th:text="#{document.table.actions}">操作</th>
                     </tr>
                     </thead>
                     <tbody id="documentTableBody">

@@ -1,26 +1,26 @@
 <!DOCTYPE html>
 <html th:lang="${#locale.toLanguageTag()}" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{analytics.title}">稼動分析</title>
+    <title th:text="#{analytics.title}">稼働分析</title>
 </head>
 <body>
 
 <div layout:fragment="content">
 
     <!-- Page Header -->
-    <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
         <div>
-            <h4 class="text-white fw-bold mb-1"><i class="bi bi-graph-up me-2 text-accent-blue"></i><th:block th:text="#{analytics.title}">稼動分析</th:block></h4>
-            <p class="text-muted small mb-0" th:text="#{analytics.subtitle}">直近12ヶ月の稼動率推移とBench要員の状況</p>
+            <h4 class="text-white fw-bold mb-1"><i class="bi bi-graph-up me-2 text-accent-blue"></i><th:block th:text="#{analytics.title}">稼働分析</th:block></h4>
+            <p class="text-muted small mb-0" th:text="#{analytics.subtitle}">直近12ヶ月の稼働率推移と待機要員の状況</p>
         </div>
-        <div>
-            <a href="/analytics/availability-calendar" class="btn btn-outline-primary btn-sm">
+        <div class="d-flex flex-wrap gap-2">
+            <a href="/analytics/availability-calendar" class="btn btn-outline-primary btn-sm text-nowrap">
                 <i class="bi bi-calendar3 me-1"></i>稼働率カレンダー
             </a>
-            <a href="/analytics/staffing-heatmap" class="btn btn-outline-primary btn-sm">
+            <a href="/analytics/staffing-heatmap" class="btn btn-outline-primary btn-sm text-nowrap">
                 <i class="bi bi-grid-3x3-gap-fill me-1"></i><span th:text="#{staffing.heatmap.title}">需給ヒートマップ</span>
             </a>
-            <a href="/analytics/staffing-scenario-compare" class="btn btn-outline-primary btn-sm">
+            <a href="/analytics/staffing-scenario-compare" class="btn btn-outline-primary btn-sm text-nowrap">
                 <i class="bi bi-arrow-left-right me-1"></i><span th:text="#{staffing.scenario.title}">シナリオ比較</span>
             </a>
         </div>
@@ -31,7 +31,7 @@
         <div class="col-12">
             <div class="card bg-card border-dark shadow-sm h-100">
                 <div class="card-header bg-transparent border-dark px-4 py-3">
-                    <h6 class="mb-0 text-white fw-bold"><i class="bi bi-bar-chart-fill me-2 text-muted"></i><th:block th:text="#{analytics.chart.title}">月次稼動率推移（直近12ヶ月）</th:block></h6>
+                    <h6 class="mb-0 text-white fw-bold"><i class="bi bi-bar-chart-fill me-2 text-muted"></i><th:block th:text="#{analytics.chart.title}">月次稼働率推移（直近12ヶ月）</th:block></h6>
                 </div>
                 <div class="card-body p-4">
                     <div class="chart-container" style="position: relative; height:320px; width:100%">
@@ -47,7 +47,7 @@
         <div class="col-12">
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-header bg-transparent border-dark px-4 py-3 d-flex justify-content-between align-items-center">
-                    <h6 class="mb-0 text-white fw-bold"><i class="bi bi-person-x me-2 text-accent-red"></i><th:block th:text="#{analytics.bench.title}">Bench一覧</th:block></h6>
+                    <h6 class="mb-0 text-white fw-bold"><i class="bi bi-person-x me-2 text-accent-red"></i><th:block th:text="#{analytics.bench.title}">待機一覧</th:block></h6>
                     <div>
                         <select class="form-select form-select-sm bg-dark text-white border-secondary" id="bench-sales-filter" style="min-width: 150px;">
                             <option value="" th:text="|-- #{engineerSales.salesUser} --|">-- 主担当営業 --</option>
@@ -59,13 +59,13 @@
                         <table class="table table-dark table-hover table-striped mb-0 align-middle">
                             <thead class="table-dark-header border-bottom border-dark">
                                 <tr>
-                                    <th class="px-4 py-3 text-muted small text-uppercase" th:text="#{analytics.table.name}">氏名</th>
-                                    <th class="py-3 text-muted small text-uppercase" th:text="#{analytics.table.benchDays}">Bench経過日数</th>
-                                    <th class="py-3 text-muted small text-uppercase" th:text="#{analytics.table.price}">希望単価</th>
-                                    <th class="py-3 text-muted small text-uppercase" th:text="#{analytics.table.availableDate}">稼動可能日</th>
-                                    <th class="py-3 text-muted small text-uppercase" th:text="#{analytics.table.skill}">スキル</th>
-                                    <th class="py-3 text-muted small text-uppercase" th:text="#{engineerSales.salesUser}">主担当営業</th>
-                                    <th class="px-4 py-3 text-end text-muted small text-uppercase" th:text="#{analytics.table.actions}">アクション</th>
+                                    <th class="px-4 py-3 text-muted small text-uppercase text-nowrap" th:text="#{analytics.table.name}">氏名</th>
+                                    <th class="py-3 text-muted small text-uppercase text-nowrap" th:text="#{analytics.table.benchDays}">待機経過日数</th>
+                                    <th class="py-3 text-muted small text-uppercase text-nowrap" th:text="#{analytics.table.price}">希望単価</th>
+                                    <th class="py-3 text-muted small text-uppercase text-nowrap" th:text="#{analytics.table.availableDate}">稼働可能日</th>
+                                    <th class="py-3 text-muted small text-uppercase text-nowrap" th:text="#{analytics.table.skill}">スキル</th>
+                                    <th class="py-3 text-muted small text-uppercase text-nowrap" th:text="#{engineerSales.salesUser}">主担当営業</th>
+                                    <th class="px-4 py-3 text-end text-muted small text-uppercase text-nowrap" th:text="#{analytics.table.actions}">アクション</th>
                                 </tr>
                             </thead>
                             <tbody class="border-top-0" id="bench-table-body">

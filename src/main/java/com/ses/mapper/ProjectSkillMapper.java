@@ -59,4 +59,21 @@ public interface ProjectSkillMapper extends BaseMapper<ProjectSkill> {
         """)
     List<ProjectSkill> selectListForTenant(@Param("projectIds") List<Long> projectIds,
                                            @Param("tenantId") String tenantId);
+
+    /** 複数案件のスキル詳細を1クエリで一括取得する（N+1回避）。 */
+    @Select("""
+        <script>
+        SELECT ps.id, ps.project_id, ps.skill_id, ps.required_level, ps.is_must,
+               st.skill_name, st.category
+        FROM t_project_skill ps
+        JOIN t_project p ON p.id = ps.project_id AND p.deleted_flag = 0
+        JOIN m_customer c ON c.id = p.customer_id AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0
+        JOIN m_skill_tag st ON ps.skill_id = st.id
+        WHERE ps.project_id IN
+        <foreach collection="projectIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY ps.project_id, ps.is_must DESC, st.skill_name
+        </script>
+        """)
+    List<ProjectSkillDetailDto> selectDetailsByProjectIdsForTenant(@Param("projectIds") List<Long> projectIds,
+                                                                   @Param("tenantId") String tenantId);
 }

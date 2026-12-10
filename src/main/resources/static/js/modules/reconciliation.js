@@ -161,20 +161,20 @@ document.addEventListener('DOMContentLoaded', function () {
             var tr = document.createElement('tr');
 
             var statusBadge = deposit.classification === 'candidate'
-                ? '<span class="badge bg-info text-dark">候補あり</span>'
-                : '<span class="badge bg-secondary">要確認</span>';
+                ? '<span class="status-badge status-info text-nowrap">候補あり</span>'
+                : '<span class="status-badge status-secondary text-nowrap">要確認</span>';
 
             var actionHtml;
             if (deposit.classification === 'candidate' && deposit.candidates && deposit.candidates.length > 0) {
                 actionHtml = '<div class="d-flex flex-column gap-2">' + deposit.candidates.map(function (c) {
                     return '' +
-                        '<div class="d-flex justify-content-between align-items-center border border-secondary rounded p-2">' +
+                        '<div class="d-flex justify-content-between align-items-center border border-secondary rounded p-2 gap-2">' +
                         '  <div class="small">' +
                         '    <div><span class="fw-bold">' + escapeHtml(c.invoiceNo) + '</span>' +
-                        '      <span class="badge bg-dark border border-secondary ms-1">score ' + escapeHtml(String(c.score)) + '</span></div>' +
+                        '      <span class="status-badge status-info text-nowrap ms-1">一致度 ' + escapeHtml(String(c.score)) + '</span></div>' +
                         '    <div class="text-muted">' + escapeHtml(c.customerName) + ' / 期日: ' + escapeHtml(c.dueDate || '-') + ' / 残高: ' + formatCurrency(c.balance) + '</div>' +
                         '  </div>' +
-                        '  <button type="button" class="btn btn-sm btn-primary bg-gradient-blue border-0 btn-apply-candidate" ' +
+                        '  <button type="button" class="btn btn-sm btn-outline-primary text-nowrap btn-apply-candidate" ' +
                         '    data-deposit-id="' + escapeHtml(String(deposit.depositId)) + '" ' +
                         '    data-invoice-id="' + escapeHtml(String(c.invoiceId)) + '" ' +
                         '    data-invoice-no="' + escapeHtml(c.invoiceNo) + '">消込</button>' +
@@ -186,15 +186,16 @@ document.addEventListener('DOMContentLoaded', function () {
                     '  <select class="form-select bg-dark text-white border-secondary" id="manualInvoiceId-' + escapeHtml(String(deposit.depositId)) + '">' +
                     (invoiceOptionsHtml || ('<option value="">' + escapeHtml(SES.i18n.t('reconciliation.selectInvoice', '請求書を選択...')) + '</option>')) +
                     '  </select>' +
-                    '  <button type="button" class="btn btn-outline-light btn-apply-manual" data-deposit-id="' + escapeHtml(String(deposit.depositId)) + '">消込</button>' +
+                    '  <button type="button" class="btn btn-outline-primary text-nowrap btn-apply-manual" data-deposit-id="' + escapeHtml(String(deposit.depositId)) + '">消込</button>' +
                     '</div>';
             }
 
+            tr.className = 'align-top';
             tr.innerHTML =
-                '<td>' + escapeHtml(deposit.depositDate || '') + '</td>' +
-                '<td class="text-end">' + formatCurrency(deposit.amount) + '</td>' +
-                '<td>' + escapeHtml(deposit.payerName || '') + '</td>' +
-                '<td>' + statusBadge + '</td>' +
+                '<td class="text-nowrap">' + escapeHtml(deposit.depositDate || '') + '</td>' +
+                '<td class="text-end text-nowrap">' + formatCurrency(deposit.amount) + '</td>' +
+                '<td class="text-nowrap">' + escapeHtml(deposit.payerName || '') + '</td>' +
+                '<td class="text-nowrap">' + statusBadge + '</td>' +
                 '<td>' + actionHtml + '</td>';
             tableBody.appendChild(tr);
         });

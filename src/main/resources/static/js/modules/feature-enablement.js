@@ -315,12 +315,12 @@ const FeatureEnablement = (function () {
                 && !masterClosed();
             const closable = unit.databaseManaged && (unit.state === 'OPEN' || unit.state === 'OPEN_PENDING_RESTART');
             const parent = parentSentence(unit);
-            const buttons = [button('detail', unit.key, 'btn-outline-info', 'featureEnablement.btn.detail')];
+            const buttons = [button('detail', unit.key, 'btn-outline-secondary text-nowrap', 'featureEnablement.btn.detail')];
             if (unit.databaseManaged) {
-                buttons.push(button('evaluate', unit.key, 'btn-outline-light', 'featureEnablement.btn.evaluate'));
+                buttons.push(button('evaluate', unit.key, 'btn-outline-secondary text-nowrap', 'featureEnablement.btn.evaluate'));
             }
-            if (openable) buttons.push(button('open', unit.key, 'btn-primary', 'featureEnablement.btn.open'));
-            if (closable) buttons.push(button('close', unit.key, 'btn-outline-danger', 'featureEnablement.btn.close'));
+            if (openable) buttons.push(button('open', unit.key, 'btn-outline-primary text-nowrap', 'featureEnablement.btn.open'));
+            if (closable) buttons.push(button('close', unit.key, 'btn-outline-danger text-nowrap', 'featureEnablement.btn.close'));
             return '<tr data-fe-unit="' + esc(unit.key) + '">'
                 + '<td class="ps-3"><div>' + esc(unitName(unit.key)) + '</div>'
                 + (parent ? '<div class="small text-muted">' + esc(parent) + '</div>' : '') + '</td>'

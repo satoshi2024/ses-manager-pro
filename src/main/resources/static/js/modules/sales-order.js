@@ -240,15 +240,15 @@ function loadSalesOrders(page) {
         (data.records || []).forEach(r => {
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td>${SES.escapeHtml(r.orderNo || '')}</td>
-                <td>${SES.escapeHtml(r.customerPoNo || '')}</td>
+                <td class="text-nowrap font-monospace small">${SES.escapeHtml(r.orderNo || '')}</td>
+                <td class="text-nowrap font-monospace small">${SES.escapeHtml(r.customerPoNo || '')}</td>
                 <td>${SES.escapeHtml(r.customerName || '')}</td>
-                <td>${SES.escapeHtml(r.orderDate || '')}</td>
-                <td>${SES.escapeHtml((r.startDate || '') + ' 〜 ' + (r.endDate || ''))}</td>
-                <td class="text-end">${r.totalAmountSnapshot ? Number(r.totalAmountSnapshot).toLocaleString() : '-'}</td>
-                <td><span class="badge bg-info text-dark">${SES.escapeHtml(r.status || '')}</span></td>
-                <td>
-                    <button type="button" class="btn btn-sm btn-outline-secondary btn-open-detail" data-id="${r.id}">詳細</button>
+                <td class="text-nowrap">${SES.escapeHtml(r.orderDate || '')}</td>
+                <td class="text-nowrap">${SES.escapeHtml((r.startDate || '') + ' 〜 ' + (r.endDate || ''))}</td>
+                <td class="text-end text-nowrap">${r.totalAmountSnapshot ? Number(r.totalAmountSnapshot).toLocaleString() : '-'}</td>
+                <td class="text-nowrap">${statusBadge(r.status)}</td>
+                <td class="text-end text-nowrap">
+                    <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap btn-open-detail" data-id="${r.id}">詳細</button>
                 </td>
             `;
             tr.querySelector('.btn-open-detail').addEventListener('click', () => openSalesOrderDetail(r.id));
@@ -269,28 +269,37 @@ function renderSalesOrderPagination(pageData, loadFuncName) {
     let html = `<div class="text-muted small ps-2">${SES.i18n.t('common.page.info', [pageData.total, start, end])}</div>
         <nav aria-label="Page navigation"><ul class="pagination pagination-sm mb-0 pe-2">`;
     if (pageData.current > 1) {
-        html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" aria-label="${SES.i18n.t('common.page.prev', '前へ')}" href="javascript:void(0)" onclick="${loadFuncName}(${pageData.current - 1})"><i class="bi bi-chevron-left" aria-hidden="true"></i></a></li>`;
+        html += `<li class="page-item"><a class="page-link" aria-label="${SES.i18n.t('common.page.prev', '前へ')}" href="javascript:void(0)" onclick="${loadFuncName}(${pageData.current - 1})"><i class="bi bi-chevron-left" aria-hidden="true"></i></a></li>`;
     } else {
-        html += `<li class="page-item disabled"><a class="page-link bg-dark border-secondary text-muted" aria-label="${SES.i18n.t('common.page.prev', '前へ')}" href="javascript:void(0)" tabindex="-1" aria-disabled="true"><i class="bi bi-chevron-left" aria-hidden="true"></i></a></li>`;
+        html += `<li class="page-item disabled"><a class="page-link" aria-label="${SES.i18n.t('common.page.prev', '前へ')}" href="javascript:void(0)" tabindex="-1" aria-disabled="true"><i class="bi bi-chevron-left" aria-hidden="true"></i></a></li>`;
     }
     for (let i = 1; i <= pageData.pages; i++) {
         if (i === pageData.current) {
-            html += `<li class="page-item active" aria-current="page"><a class="page-link bg-info border-info text-dark fw-bold" href="javascript:void(0)">${i}</a></li>`;
+            html += `<li class="page-item active" aria-current="page"><a class="page-link fw-bold" href="javascript:void(0)">${i}</a></li>`;
         } else if (i <= 3 || i >= pageData.pages - 2 || Math.abs(i - pageData.current) <= 1) {
-            html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="${loadFuncName}(${i})">${i}</a></li>`;
+            html += `<li class="page-item"><a class="page-link" href="javascript:void(0)" onclick="${loadFuncName}(${i})">${i}</a></li>`;
         } else if (i === 4 && pageData.current > 5) {
-            html += `<li class="page-item disabled"><span class="page-link bg-dark border-secondary text-muted">…</span></li>`;
+            html += `<li class="page-item disabled"><span class="page-link">…</span></li>`;
         }
     }
     if (pageData.current < pageData.pages) {
-        html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" aria-label="${SES.i18n.t('common.page.next', '次へ')}" href="javascript:void(0)" onclick="${loadFuncName}(${pageData.current + 1})"><i class="bi bi-chevron-right" aria-hidden="true"></i></a></li>`;
+        html += `<li class="page-item"><a class="page-link" aria-label="${SES.i18n.t('common.page.next', '次へ')}" href="javascript:void(0)" onclick="${loadFuncName}(${pageData.current + 1})"><i class="bi bi-chevron-right" aria-hidden="true"></i></a></li>`;
     }
     html += '</ul></nav>';
     paginationContainer.html(html);
 }
 
 function statusBadge(status) {
-    return `<span class="badge bg-info text-dark">${SES.escapeHtml(status || '')}</span>`;
+    const statusMap = {
+        '完了': { cls: 'status-success', label: SES.i18n.t('salesOrder.status.完了', '完了') },
+        '受領確認': { cls: 'status-info', label: SES.i18n.t('salesOrder.status.受領確認', '受領確認') },
+        '注文請提出': { cls: 'status-primary', label: SES.i18n.t('salesOrder.status.注文請提出', '注文請提出') },
+        '契約化': { cls: 'status-warning', label: SES.i18n.t('salesOrder.status.契約化', '契約化') },
+        '取消': { cls: 'status-danger', label: SES.i18n.t('salesOrder.status.取消', '取消') },
+        '下書き': { cls: 'status-secondary', label: SES.i18n.t('salesOrder.status.下書き', '下書き') }
+    };
+    const meta = statusMap[status] || { cls: 'status-secondary', label: status || '-' };
+    return `<span class="status-badge ${meta.cls} text-nowrap">${SES.escapeHtml(meta.label)}</span>`;
 }
 
 function openSalesOrderDetail(id) {

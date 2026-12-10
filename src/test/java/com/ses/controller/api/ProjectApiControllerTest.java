@@ -55,6 +55,9 @@ class ProjectApiControllerTest {
     private com.ses.mapper.ProjectMapper projectMapper;
 
     @MockitoBean
+    private com.ses.mapper.ProjectSkillMapper projectSkillMapper;
+
+    @MockitoBean
     private com.ses.service.security.DataScopeService dataScopeService;
     @MockitoBean
     private com.ses.service.security.OrganizationScopeService organizationScopeService;
@@ -89,6 +92,30 @@ class ProjectApiControllerTest {
         mockMvc.perform(get("/api/projects").with(tenantAuthentication("管理者")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
+    }
+
+    @Test
+    void page_スキル一括取得でNPlus1を回避する() throws Exception {
+        com.ses.dto.project.ProjectListDto dto = new com.ses.dto.project.ProjectListDto();
+        dto.setId(10L);
+        dto.setProjectName("一括スキル取得案件");
+        Page<com.ses.dto.project.ProjectListDto> pageResult = new Page<>(1, 10, 1);
+        pageResult.setRecords(List.of(dto));
+        when(projectMapper.selectPageWithNames(any(), any(), any(), any(), any(), any(), anyString()))
+                .thenReturn(pageResult);
+
+        com.ses.dto.project.ProjectSkillDetailDto skill = new com.ses.dto.project.ProjectSkillDetailDto();
+        skill.setProjectId(10L);
+        skill.setSkillId(1L);
+        skill.setSkillName("Java");
+        skill.setIsMust(1);
+        when(projectSkillMapper.selectDetailsByProjectIdsForTenant(eq(List.of(10L)), eq("default")))
+                .thenReturn(List.of(skill));
+
+        mockMvc.perform(get("/api/projects").with(tenantAuthentication("管理者")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].skills[0].skillName").value("Java"));
+        verify(projectSkillMapper).selectDetailsByProjectIdsForTenant(eq(List.of(10L)), eq("default"));
     }
 
     @Test

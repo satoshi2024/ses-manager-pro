@@ -135,14 +135,16 @@ $(function () {
         }
 
         records.forEach(function (r) {
-            const statusBadge = r.status === 'COMPLETED' ? '<span class="badge bg-success">COMPLETED</span>' : '<span class="badge bg-primary">IN_PROGRESS</span>';
+            const statusBadge = r.status === 'COMPLETED'
+                ? '<span class="status-badge status-success">完了</span>'
+                : '<span class="status-badge status-primary">実施中</span>';
             const tr = $(`
                 <tr>
                     <td><strong class="text-info">${escapeHtml(r.inventoryCode)}</strong></td>
                     <td class="fw-bold">${escapeHtml(r.title)}</td>
                     <td>${r.targetDate || '-'}</td>
                     <td>${statusBadge}</td>
-                    <td><span class="badge bg-dark">${r.totalAssets}</span></td>
+                    <td><span class="badge bg-body-secondary text-body border fw-semibold">${r.totalAssets}</span></td>
                     <td class="text-success fw-bold">${r.matchedCount}</td>
                     <td class="text-warning fw-bold">${r.discrepancyCount}</td>
                     <td class="text-danger fw-bold">${r.missingCount}</td>
@@ -168,7 +170,7 @@ $(function () {
     function openRunDetail(id, title, status) {
         currentRunId = id;
         $('#detailTitle').text(`棚卸し実地照合 [${title}]`);
-        $('#detailStatus').text(status).removeClass('bg-primary bg-success').addClass(status === 'COMPLETED' ? 'bg-success' : 'bg-primary');
+        $('#detailStatus').text(runStatusLabel(status)).removeClass('bg-primary bg-success').addClass(status === 'COMPLETED' ? 'bg-success' : 'bg-primary');
         $('#btnCompleteRun').prop('disabled', status === 'COMPLETED');
         $('#detailCard').removeClass('d-none');
         loadRunItems(id);
@@ -200,9 +202,9 @@ $(function () {
             const tr = $(`
                 <tr>
                     <td><strong>AST #${it.assetId}</strong></td>
-                    <td>${escapeHtml(it.expectedStatus || '-')}</td>
+                    <td>${escapeHtml(assetStatusLabel(it.expectedStatus))}</td>
                     <td>${escapeHtml(it.expectedLocation || '-')}</td>
-                    <td>${escapeHtml(it.observedStatus || '-')}</td>
+                    <td>${escapeHtml(assetStatusLabel(it.observedStatus))}</td>
                     <td>${escapeHtml(it.observedLocation || '-')}</td>
                     <td>${discBadge}</td>
                     <td>
@@ -233,18 +235,36 @@ $(function () {
         });
     }
 
+    function runStatusLabel(status) {
+        if (status === 'COMPLETED') return '完了';
+        if (status === 'IN_PROGRESS') return '実施中';
+        return status || '-';
+    }
+
+    function assetStatusLabel(status) {
+        const map = {
+            IN_STOCK: '保管中',
+            ASSIGNED: '貸与中',
+            UNDER_MAINTENANCE: '修理中',
+            LOST: '所在不明・紛失',
+            DISPOSED: '廃棄済',
+            RESERVED: '予約済'
+        };
+        return map[status] || status || '-';
+    }
+
     function getDiscrepancyBadge(type) {
         switch (type) {
             case 'MATCH':
-                return '<span class="badge bg-success">MATCH (一致)</span>';
+                return '<span class="status-badge status-success">一致</span>';
             case 'DISCREPANCY':
-                return '<span class="badge bg-warning text-dark">DISCREPANCY (差異あり)</span>';
+                return '<span class="status-badge status-warning">差異あり</span>';
             case 'MISSING':
-                return '<span class="badge bg-danger">MISSING (所在不明)</span>';
+                return '<span class="status-badge status-danger">所在不明</span>';
             case 'UNREGISTERED':
-                return '<span class="badge bg-info text-dark">UNREGISTERED (未登録)</span>';
+                return '<span class="status-badge status-info">未登録</span>';
             default:
-                return '<span class="badge bg-secondary">UNCHECKED (未確認)</span>';
+                return '<span class="status-badge status-secondary">未確認</span>';
         }
     }
 

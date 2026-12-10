@@ -75,6 +75,64 @@ class UiReadabilityCssTest {
         assertThat(Integer.parseInt(container.group(1))).as("toast は header より前面").isGreaterThan(headerZ);
     }
 
+    @Test
+    void 浅色モードの閉じるボタンと暗色セカンダリ面とAAコントラストが保証される() throws IOException {
+        String css = read("static/css/common.css");
+
+        // 浅色モードで btn-close-white を白化フィルタ解除し、再反転（brightness(200%)）しないこと
+        assertThat(css).contains("[data-bs-theme=\"light\"] .modal-header .btn-close-white");
+        assertThat(css).contains("filter: none !important;");
+        assertThat(css).doesNotContain("brightness(200%)");
+
+        // 浅色 btn-outline-light・暗色 bg-secondary 補正ルールが存在すること
+        assertThat(css).contains("[data-bs-theme=\"light\"] .content-area .btn-outline-light");
+        assertThat(css).contains("[data-bs-theme=\"dark\"] .modal-content.bg-secondary");
+
+        // 浅色モードの主要アクセント・ステータス色が白地および薄色背景上で WCAG AA (>= 4.5:1) を満たすこと
+        assertThat(contrast("#0369a1", "#ffffff")).as("浅色 info 対白").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#b45309", "#ffffff")).as("浅色 warning 対白").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#047857", "#ffffff")).as("浅色 success 対白").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#dc2626", "#ffffff")).as("浅色 danger 対白").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#2563eb", "#ffffff")).as("浅色 primary 対白").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#475569", "#ffffff")).as("浅色 secondary 対白").isGreaterThanOrEqualTo(4.5);
+
+        assertThat(contrast("#0369a1", "#f0f9ff")).as("浅色 status-info ピル").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#b45309", "#fffbeb")).as("浅色 status-warning ピル").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#047857", "#ecfdf5")).as("浅色 status-success ピル").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#b91c1c", "#fef2f2")).as("浅色 status-danger ピル").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#1d4ed8", "#eff6ff")).as("浅色 status-primary ピル").isGreaterThanOrEqualTo(4.5);
+
+        // 統一アウトラインボタン・暗色テーブルヘッダ・ページネーション詳細度制御の回帰防止
+        assertThat(css).contains("[data-bs-theme=\"light\"] .content-area .btn-outline-primary");
+        assertThat(css).contains("[data-bs-theme=\"dark\"] thead.table-light");
+        assertThat(css).contains(".btn-info");
+        assertThat(css).contains(".content-area .btn-outline-secondary.active");
+        assertThat(css).contains(":where(:not(.badge):not(.btn)");
+        assertThat(contrast("#ffffff", "#2563eb")).as("アクティブ切替ボタン・ページネーション").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#ffffff", "#0369a1")).as("暗色/浅色共通 btn-info").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#c81e1e", "#ffffff")).as("浅色 error 赤").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#526071", "#f8fafc")).as("浅色 text-muted").isGreaterThanOrEqualTo(4.5);
+
+        // 第3輪 UI 巡検で確定した全テーマ AA コントラスト契約
+        assertThat(css).contains(".bg-accent-red { background-color: #dc2626 !important; color: #ffffff !important; }");
+        assertThat(css).contains(".badge.bg-purple { background-color: #6d28d9 !important; color: #ffffff !important; }");
+        assertThat(css).contains("[data-bs-theme=\"dark\"] .content-area .text-success");
+        assertThat(css).contains("[data-bs-theme=\"light\"] .content-area .text-primary");
+        assertThat(css).contains("[data-bs-theme=\"dark\"] .content-area .btn-outline-secondary.active");
+
+        assertThat(contrast("#ffffff", "#dc2626")).as("通知バッジ bg-accent-red").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#ffffff", "#6d28d9")).as("AI バッジ bg-purple").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#047857", "#f1f5f9")).as("浅色 KPI text-success 対 bg-tertiary").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#34d399", "#1c2331")).as("暗色 KPI text-success 対 bg-tertiary").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#1d4ed8", "#f1f5f9")).as("浅色 検索条件設定 text-primary").isGreaterThanOrEqualTo(4.5);
+
+        String securityCss = read("static/css/account-security.css");
+        assertThat(securityCss).contains("body.account-security .btn-outline-primary")
+                .contains("body.account-security .btn-outline-danger");
+        assertThat(contrast("#60a5fa", "#161c27")).as("暗色 安全設定 btn-outline-primary").isGreaterThanOrEqualTo(4.5);
+        assertThat(contrast("#f87171", "#161c27")).as("暗色 安全設定 btn-outline-danger").isGreaterThanOrEqualTo(4.5);
+    }
+
     private static String rule(String css, String selector) {
         Matcher matcher = Pattern.compile("(?m)^" + Pattern.quote(selector) + "\\s*\\{([^}]*)}").matcher(css);
         assertThat(matcher.find()).as(selector).isTrue();

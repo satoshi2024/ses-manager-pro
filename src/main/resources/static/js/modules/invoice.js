@@ -55,12 +55,22 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    document.getElementById('billingMonth').addEventListener('change', loadInvoices);
-    document.getElementById('filterOverdue').addEventListener('change', loadInvoices);
+    document.getElementById('searchForm')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        loadInvoices(1);
+    });
 
     document.getElementById('btnSearchBpPayment').addEventListener('click', loadBpPayments);
-    document.getElementById('bpWorkMonth').addEventListener('change', loadBpPayments);
 });
+
+function invoiceStatusBadge(status) {
+    let cls = 'status-secondary';
+    if (status === '入金済' || status === '支払済') cls = 'status-success';
+    else if (status === '一部入金') cls = 'status-warning';
+    else if (status === '送付済') cls = 'status-info';
+    else if (status === '取消' || status === '取消済') cls = 'status-danger';
+    return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(SES.i18n.t('invoice.status.' + status, status))}</span>`;
+}
 
 // ステータス更新はSES.apiではなくfetchのレスポンスラッパーなので、HTTPとAPIコードをここで検証する。
 async function updateInvoiceSentStatus(invoiceId) {
@@ -77,9 +87,11 @@ async function updateInvoiceSentStatus(invoiceId) {
 function loadInvoices(page = window.invoiceCurrentPage) {
     window.invoiceCurrentPage = page;
     const month = document.getElementById('billingMonth').value;
+    const status = document.getElementById('invoiceStatusFilter')?.value || '';
     const overdueEl = document.getElementById('filterOverdue');
     let url = `/api/invoices?current=${page}&size=${window.invoicePageSize}`;
-    if (month) url += `&month=${month}`;
+    if (month) url += `&month=${encodeURIComponent(month)}`;
+    if (status) url += `&status=${encodeURIComponent(status)}`;
     if (overdueEl && overdueEl.checked) url += '&overdue=true';
 
     fetch(url).then(res => {
@@ -107,24 +119,24 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                 // 未入金かつ支払期限を過ぎている場合は期限を赤字で強調する
                 const overdue = inv.status !== '入金済' && inv.dueDate && inv.dueDate < todayStr;
                 const dueCell = inv.dueDate
-                    ? `<td class="${overdue ? 'text-danger fw-bold' : ''}">${SES.escapeHtml(inv.dueDate)}</td>`
-                    : '<td>-</td>';
+                    ? `<td class="text-nowrap ${overdue ? 'text-danger fw-bold' : ''}">${SES.escapeHtml(inv.dueDate)}</td>`
+                    : '<td class="text-nowrap">-</td>';
                 tr.innerHTML = `
                     <td class="text-center"><input type="checkbox" class="invoice-select" value="${inv.id}"></td>
-                    <td>${SES.escapeHtml(inv.invoiceNo)}</td>
-                    <td>${SES.escapeHtml(inv.billingMonth)}</td>
-                    <td class="text-right">￥${inv.subtotal.toLocaleString()}</td>
-                    <td class="text-right">￥${inv.tax.toLocaleString()}</td>
-                    <td class="text-right">￥${inv.total.toLocaleString()}</td>
-                    <td>${SES.escapeHtml(SES.i18n.t('invoice.status.' + inv.status, inv.status))}</td>
-                    <td>${inv.issuedDate || ''}</td>
+                    <td class="text-nowrap font-monospace">${SES.escapeHtml(inv.invoiceNo)}</td>
+                    <td class="text-nowrap">${SES.escapeHtml(inv.billingMonth)}</td>
+                    <td class="text-end text-nowrap">￥${inv.subtotal.toLocaleString()}</td>
+                    <td class="text-end text-nowrap">￥${inv.tax.toLocaleString()}</td>
+                    <td class="text-end text-nowrap">￥${inv.total.toLocaleString()}</td>
+                    <td class="text-nowrap">${invoiceStatusBadge(inv.status)}</td>
+                    <td class="text-nowrap">${inv.issuedDate || ''}</td>
                     ${dueCell}
-                    <td>${inv.paidDate || ''}</td>
-                    <td><div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><a href="/invoice/${inv.id}/print" target="_blank" class="btn btn-sm btn-info">${SES.i18n.t('common.btn.print')}</a>
-                        ${inv.status === '未送付' ? `<button class="btn btn-sm btn-primary" onclick="openDigitalInvoiceModal(${inv.id})">請求書送付</button>` : ''}
-                        ${['送付済', '一部入金', '入金済'].includes(inv.status) ? `<button class="btn btn-sm btn-outline-info" onclick="viewDigitalInvoiceStatus(${inv.id})">送信状況</button> <button class="btn btn-sm ${inv.status === '入金済' ? 'btn-outline-success' : 'btn-success'} invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.total}">${inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment')}</button>` : ''}
-                        ${overdue && ['送付済', '一部入金'].includes(inv.status) ? `<button class="btn btn-sm btn-outline-danger invoice-action-reminder" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.i18n.t('invoice.btn.reminder')}</button>` : ''}
-                        ${['未送付', '送付済'].includes(inv.status) ? `<button class="btn btn-sm btn-danger invoice-action-void" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.i18n.t('approval.request', '取消を申請')}</button>` : ''}
+                    <td class="text-nowrap">${inv.paidDate || ''}</td>
+                    <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1"><a href="/invoice/${inv.id}/print" target="_blank" class="btn btn-sm btn-outline-secondary text-nowrap">${SES.escapeHtml(SES.i18n.t('common.btn.print'))}</a>
+                        ${inv.status === '未送付' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openDigitalInvoiceModal(${inv.id})">請求書送付</button>` : ''}
+                        ${['送付済', '一部入金', '入金済'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="viewDigitalInvoiceStatus(${inv.id})">送信状況</button><button type="button" class="btn btn-sm btn-outline-success text-nowrap invoice-action-payment" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}" data-invoice-total="${inv.total}">${SES.escapeHtml(inv.status === '入金済' ? SES.i18n.t('invoice.btn.paymentHistory') : SES.i18n.t('invoice.btn.payment'))}</button>` : ''}
+                        ${overdue && ['送付済', '一部入金'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap invoice-action-reminder" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.reminder'))}</button>` : ''}
+                        ${['未送付', '送付済'].includes(inv.status) ? `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap invoice-action-void" data-invoice-id="${inv.id}" data-invoice-no="${SES.escapeHtml(inv.invoiceNo)}">${SES.escapeHtml(SES.i18n.t('invoice.btn.voidRequest', '取消を申請'))}</button>` : ''}
                     </div></td>
                 `;
                 tbody.appendChild(tr);
@@ -216,7 +228,9 @@ function voidInvoice(id, invoiceNo) {
 
 function loadBpPayments() {
     const month = document.getElementById('bpWorkMonth').value;
-    let url = '/api/invoices/bp-payments?month=' + month;
+    const status = document.getElementById('bpPaymentStatusFilter')?.value || '';
+    let url = '/api/invoices/bp-payments?month=' + encodeURIComponent(month);
+    if (status) url += '&status=' + encodeURIComponent(status);
 
     fetch(url).then(res => res.json()).then(data => {
         if (data.code === 200) {
@@ -231,15 +245,15 @@ function loadBpPayments() {
                     prefix = '└ ';
                 }
                 tr.innerHTML = `
-                    <td style="${indentStyle}">${prefix}${bp.workMonth}</td>
+                    <td class="text-nowrap" style="${indentStyle}">${prefix}${bp.workMonth}</td>
                     <td>${SES.escapeHtml(bp.engineerName)}<br><small class="text-muted">${bp.payeeCompanyName ? SES.escapeHtml(bp.payeeCompanyName) : ''}</small></td>
                     <td>${SES.escapeHtml(bp.projectName)}</td>
-                    <td class="text-right">￥${bp.amount.toLocaleString()}</td>
-                    <td>${SES.i18n.t('invoice.status.' + bp.status, bp.status)}</td>
-                    <td>${bp.paidDate || ''}</td>
-                    <td><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${bp.status === '未払' ? `<button class="btn btn-sm btn-success" onclick="updateBpPaymentStatus(${bp.id}, '支払済')">${SES.i18n.t('approval.request', '支払確定を申請')}</button>` : ''}
-                        ${bp.status === '支払済' ? `<button class="btn btn-sm btn-warning" onclick="updateBpPaymentStatus(${bp.id}, '未払')">${SES.i18n.t('approval.request', '支払状態変更を申請')}</button>` : ''}
-                        <button class="btn btn-sm btn-info" onclick="openBpPaymentLayerModal(${bp.workRecordId}, ${bp.id}, ${bp.layerOrder ? bp.layerOrder + 1 : 2})">階層追加</button>
+                    <td class="text-end text-nowrap">￥${bp.amount.toLocaleString()}</td>
+                    <td class="text-nowrap">${invoiceStatusBadge(bp.status)}</td>
+                    <td class="text-nowrap">${bp.paidDate || ''}</td>
+                    <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${bp.status === '未払' ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" onclick="updateBpPaymentStatus(${bp.id}, '支払済')">${SES.escapeHtml(SES.i18n.t('invoice.btn.bpConfirmPaymentRequest', '支払確定を申請'))}</button>` : ''}
+                        ${bp.status === '支払済' ? `<button type="button" class="btn btn-sm btn-outline-warning text-nowrap" onclick="updateBpPaymentStatus(${bp.id}, '未払')">${SES.escapeHtml(SES.i18n.t('invoice.btn.bpChangePaymentRequest', '支払状態変更を申請'))}</button>` : ''}
+                        <button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="openBpPaymentLayerModal(${bp.workRecordId}, ${bp.id}, ${bp.layerOrder ? bp.layerOrder + 1 : 2})">階層追加</button>
                     </div></td>
                 `;
                 tbody.appendChild(tr);
@@ -374,9 +388,9 @@ function loadPayments() {
                 paid += Number(p.amount) + Number(p.fee || 0);
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
-                    <td>${SES.escapeHtml(p.paidDate)}</td>
-                    <td class="text-right">￥${Number(p.amount).toLocaleString()}</td>
-                    <td class="text-right">￥${Number(p.fee || 0).toLocaleString()}</td>
+                    <td class="text-nowrap">${SES.escapeHtml(p.paidDate)}</td>
+                    <td class="text-end text-nowrap">￥${Number(p.amount).toLocaleString()}</td>
+                    <td class="text-end text-nowrap">￥${Number(p.fee || 0).toLocaleString()}</td>
                     <td>${p.remarks ? SES.escapeHtml(p.remarks) : ''}</td>
                     <td><button class="btn btn-sm btn-outline-danger" onclick="deletePayment(${p.id})">${SES.i18n.t('common.btn.delete', '削除')}</button></td>`;
                 tbody.appendChild(tr);
@@ -474,9 +488,9 @@ function loadAging() {
                 const str = `￥${val.toLocaleString()}`;
                 // 合計列(balance)は区分ではないためドリルダウン対象外。区分セルのみ明細を開ける（R3R-22）。
                 if (val > 0 && r.customerId && c !== 'balance') {
-                    cells += `<td class="text-right"><a href="#" class="aging-cell text-info" data-customer-id="${SES.escapeHtml(String(r.customerId))}" data-bucket="${SES.escapeHtml(c)}">${str}</a></td>`;
+                    cells += `<td class="text-end text-nowrap"><a href="#" class="aging-cell text-info" data-customer-id="${SES.escapeHtml(String(r.customerId))}" data-bucket="${SES.escapeHtml(c)}">${str}</a></td>`;
                 } else {
-                    cells += `<td class="text-right">${str}</td>`;
+                    cells += `<td class="text-end text-nowrap">${str}</td>`;
                 }
             });
             tr.innerHTML = cells;
@@ -491,7 +505,7 @@ function loadAging() {
         const t = data.data.total || {};
         const tfoot = document.querySelector('#agingTable tfoot');
         let tcells = `<td><strong>${SES.i18n.t('common.total', '合計')}</strong></td>`;
-        cols.forEach(c => { tcells += `<td class="text-right"><strong>￥${Number(t[c] || 0).toLocaleString()}</strong></td>`; });
+        cols.forEach(c => { tcells += `<td class="text-end text-nowrap"><strong>￥${Number(t[c] || 0).toLocaleString()}</strong></td>`; });
         tfoot.innerHTML = `<tr>${tcells}</tr>`;
     });
 }

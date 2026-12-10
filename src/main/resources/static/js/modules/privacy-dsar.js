@@ -218,10 +218,6 @@
 
     function initList() {
         $('#privacy-dsar-reload').on('click', loadList);
-        $('#dsar-filter-status').on('change', function () {
-            list.page = 1;
-            loadList();
-        });
         $('#searchForm').on('submit', function (event) {
             event.preventDefault();
             list.page = 1;

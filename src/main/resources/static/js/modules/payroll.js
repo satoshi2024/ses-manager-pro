@@ -100,6 +100,13 @@
                 setBtnVisible(connectBtn, true);
             }
         }
+        const isConnected = status && (status.connected === true || status.status === 'CONNECTED');
+        $('#linkForm button[type="submit"], #unlinkBtn, #statementFetchBtn').prop('disabled', !isConnected);
+        $('#linkEngineerId, #linkEmployeeId').prop('disabled', !isConnected);
+        if (!isConnected) {
+            $('#statementMessage').removeClass('text-danger').addClass('text-muted')
+                .text('freee接続完了後に対応付けおよび明細取得を実行できます。');
+        }
     }
 
     function linkStateBadge(e) {

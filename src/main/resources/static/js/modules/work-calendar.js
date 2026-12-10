@@ -127,7 +127,7 @@
     }
 
     function button(action, id, icon, key, style) {
-        return '<button type="button" class="btn btn-sm btn-outline-' + style + ' me-1 mb-1" data-action="' + action
+        return '<button type="button" class="btn btn-sm btn-outline-' + style + ' text-nowrap" data-action="' + action
             + '" data-id="' + id + '"><i class="bi ' + icon + ' me-1"></i>' + esc(t(key)) + '</button>';
     }
 
@@ -139,22 +139,23 @@
         }
         body.html(records.map(function (row) {
             var active = row.status === '有効';
-            var status = active
-                ? '<span class="badge bg-success">' + esc(t('workCalendar.status.active')) + '</span>'
-                : '<span class="badge bg-secondary">' + esc(t('workCalendar.status.inactive')) + '</span>';
+            var status = '<div class="d-inline-flex align-items-center gap-1 flex-nowrap">' + (active
+                ? '<span class="status-badge status-success text-nowrap">' + esc(t('workCalendar.status.active')) + '</span>'
+                : '<span class="status-badge status-secondary text-nowrap">' + esc(t('workCalendar.status.inactive')) + '</span>');
             if (row.current) {
-                status += ' <span class="badge bg-info text-dark">' + esc(t('workCalendar.status.current')) + '</span>';
+                status += '<span class="status-badge status-info text-nowrap">' + esc(t('workCalendar.status.current')) + '</span>';
             }
-            var actions = button('days', row.id, 'bi-calendar3', editable() ? 'workCalendar.days.edit' : 'workCalendar.days.view', 'info');
+            status += '</div>';
+            var actions = button('days', row.id, 'bi-calendar3', editable() ? 'workCalendar.days.edit' : 'workCalendar.days.view', 'primary');
             if (editable()) {
-                actions += button('edit', row.id, 'bi-pencil', 'workCalendar.edit', 'info')
+                actions += button('edit', row.id, 'bi-pencil', 'workCalendar.edit', 'secondary')
                     + button('copy', row.id, 'bi-files', 'workCalendar.copy', 'secondary')
                     + button('toggle', row.id, 'bi-power', active ? 'workCalendar.deactivate' : 'workCalendar.activate', 'warning');
             }
-            return '<tr><td class="ps-3">' + esc(row.name) + '</td><td>' + esc(scopeLabel(row)) + '</td><td class="text-nowrap">'
-                + esc(row.validFrom) + ' 〜 ' + esc(row.validTo || '') + '</td><td class="text-end">'
-                + esc(row.dayCount) + ' (' + esc(row.holidayCount) + ')</td><td>' + status
-                + '</td><td class="text-end pe-3">' + actions + '</td></tr>';
+            return '<tr><td class="ps-3">' + esc(row.name) + '</td><td class="text-nowrap">' + esc(scopeLabel(row)) + '</td><td class="text-nowrap">'
+                + esc(row.validFrom) + ' 〜 ' + esc(row.validTo || '') + '</td><td class="text-end text-nowrap">'
+                + esc(row.dayCount) + ' (' + esc(row.holidayCount) + ')</td><td class="text-nowrap">' + status
+                + '</td><td class="text-end pe-3 text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">' + actions + '</div></td></tr>';
         }).join(''));
     }
 

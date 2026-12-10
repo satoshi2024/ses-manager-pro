@@ -8,10 +8,14 @@
 </head>
 <body>
 <div layout:fragment="content">
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+        <h2 class="h4 mb-0"><i class="bi bi-file-earmark-text me-2 text-primary"></i><span th:text="#{quotation.title}">見積管理</span></h2>
+        <button type="button" id="btnNewQuotation" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i><span th:text="#{quotation.btn.new}">見積作成</span></button>
+    </div>
     <div class="card">
         <div class="card-body">
-            <form id="searchForm" class="row mb-3 align-items-end" onsubmit="event.preventDefault();">
-                <div class="col-md-3">
+            <form id="searchForm" class="row g-2 mb-3 align-items-end" onsubmit="event.preventDefault();">
+                <div class="col-md-4">
                     <input type="text" id="quotationKeyword" name="keyword" class="form-control" placeholder="件名・見積番号">
                 </div>
                 <div class="col-md-3">
@@ -23,29 +27,28 @@
                         <option value="失注" th:text="#{quotation.status.失注}">失注</option>
                     </select>
                 </div>
-                <div class="col-md-3">
-                    <button type="button" id="btnSearchQuotation" class="btn btn-secondary" th:text="#{common.btn.search}">検索</button>
-                    <button type="button" id="btnNewQuotation" class="btn btn-primary" th:text="#{quotation.btn.new}">見積作成</button>
+                <div class="col-md-auto">
+                    <button type="button" id="btnSearchQuotation" class="btn btn-outline-primary"><i class="bi bi-search me-1"></i><span th:text="#{common.btn.search}">検索</span></button>
                 </div>
             </form>
             <div class="table-responsive">
-                <table class="table table-bordered table-striped" id="quotationTable">
+                <table class="table table-bordered table-striped align-middle mb-0" id="quotationTable">
                     <thead>
                         <tr>
-                            <th th:text="#{quotation.table.no}">見積番号</th>
+                            <th class="text-nowrap" th:text="#{quotation.table.no}">見積番号</th>
                             <th th:text="#{quotation.table.customer}">顧客</th>
                             <th th:text="#{quotation.table.title}">件名</th>
-                            <th th:text="#{quotation.table.unitPrice}">単価</th>
-                            <th th:text="#{quotation.table.status}">ステータス</th>
-                            <th th:text="#{quotation.table.validUntil}">有効期限</th>
-                            <th th:text="#{quotation.table.actions}">操作</th>
+                            <th class="text-end text-nowrap" th:text="#{quotation.table.unitPrice}">単価</th>
+                            <th class="text-nowrap" th:text="#{quotation.table.status}">ステータス</th>
+                            <th class="text-nowrap" th:text="#{quotation.table.validUntil}">有効期限</th>
+                            <th class="text-end text-nowrap" th:text="#{quotation.table.actions}">操作</th>
                         </tr>
                     </thead>
                     <tbody></tbody>
                 </table>
             </div>
-            <div class="card-footer d-flex justify-content-between align-items-center"></div>
         </div>
+        <div class="card-footer d-flex justify-content-between align-items-center d-none"></div>
     </div>
 
     <!-- 見積モーダル -->

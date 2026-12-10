@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{contract.renewalCalendar.btn} + ' - ' + #{app.name}">更新カレンダー - 契約更新</title>
+    <title th:text="#{contract.renewalCalendar.btn}">更新カレンダー - 契約更新</title>
 </head>
 <body>
 
@@ -20,8 +20,8 @@
             </div>
             <span class="text-white fw-bold me-2" id="renewal-current-label">-</span>
             <div class="btn-group btn-group-sm me-3" role="group" id="renewal-view-mode-buttons">
-                <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark active" data-mode="Month" th:text="#{gantt.view.month}">月</button>
-                <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-mode="Week" th:text="#{gantt.view.week}">週</button>
+                <button type="button" class="btn btn-outline-secondary text-nowrap active" data-mode="Month" th:text="#{gantt.view.month}">月</button>
+                <button type="button" class="btn btn-outline-secondary text-nowrap" data-mode="Week" th:text="#{gantt.view.week}">週</button>
             </div>
             <a href="/contract/list" class="btn btn-outline-secondary btn-sm text-muted hover-text-white border-dark">
                 <i class="bi bi-list me-1"></i><th:block th:text="#{gantt.list.btn}">リスト表示</th:block>

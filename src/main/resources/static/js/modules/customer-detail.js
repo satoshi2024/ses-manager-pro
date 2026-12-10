@@ -28,7 +28,7 @@ function loadCustomerInfo() {
                 let trustIcon = '-';
                 if (c.trustLevel === 'S') trustIcon = '<span class="text-warning"><i class="bi bi-star-fill me-1"></i>S</span>';
                 else if (c.trustLevel === 'A') trustIcon = '<span class="text-info"><i class="bi bi-star-half me-1"></i>A</span>';
-                else if (c.trustLevel === 'B') trustIcon = '<span class="text-secondary"><i class="bi bi-star me-1"></i>B</span>';
+                else if (c.trustLevel === 'B') trustIcon = '<span class="text-primary fw-semibold"><i class="bi bi-star me-1"></i>B</span>';
                 else if (c.trustLevel === 'C') trustIcon = '<span class="text-danger"><i class="bi bi-exclamation-triangle-fill me-1"></i>C</span>';
                 $('#info-trustLevel').html(trustIcon);
                 

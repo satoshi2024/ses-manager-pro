@@ -69,10 +69,24 @@
         });
     }
 
+    function leaveStatusBadge(status) {
+        const map = {
+            '申請中': 'status-info',
+            '承認済': 'status-success',
+            '差戻し': 'status-warning',
+            '取消済': 'status-secondary',
+            '却下': 'status-danger'
+        };
+        const cls = map[status] || 'status-secondary';
+        return `<span class="status-badge ${cls} text-nowrap">${esc(status || '-')}</span>`;
+    }
+
     function render(rows) {
-        document.getElementById('leaveManagementBody').innerHTML = rows.map(row =>
-            `<tr><td>${esc(row.engineerName || row.engineerId)}</td><td>${esc(row.leaveType)}</td><td>${esc(row.startDate)}</td><td>${esc(row.endDate || '')}</td><td>${esc(row.requestedMinutes != null ? row.requestedMinutes : 0)}</td><td>${esc(row.status)}</td><td>${esc(row.approvalStatus || '')}</td></tr>`
-        ).join('');
+        document.getElementById('leaveManagementBody').innerHTML = rows.map(row => {
+            const mins = Number(row.requestedMinutes != null ? row.requestedMinutes : 0);
+            const minsText = `${(mins / 60).toFixed(1)}h <span class="text-muted small">(${mins.toLocaleString()}分)</span>`;
+            return `<tr><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${esc(row.leaveType)}</td><td class="text-nowrap">${esc(row.startDate)}</td><td class="text-nowrap">${esc(row.endDate || '—')}</td><td class="text-end text-nowrap">${minsText}</td><td class="text-nowrap">${leaveStatusBadge(row.status)}</td><td class="text-nowrap">${esc(row.approvalStatus || '—')}</td></tr>`;
+        }).join('');
     }
 
     function read(response) {

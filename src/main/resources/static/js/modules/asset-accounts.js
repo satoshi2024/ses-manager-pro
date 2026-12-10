@@ -5,6 +5,22 @@ $(function () {
     'use strict';
 
     const canReRequestRevoke = document.getElementById('outbox-rerequest-permission') !== null;
+    const PLAN_STATUS_LABELS = { ACTIVE: '有効', INACTIVE: '無効', SUSPENDED: '停止中' };
+    const ACCOUNT_STATUS_LABELS = {
+        ACTIVE: '有効',
+        PENDING_CONFIRMATION: '確認待ち',
+        UNKNOWN: '要確認',
+        EXCEPTION_HOLD: '保留',
+        SUSPENDED: '停止中',
+        REVOKED: '失効済'
+    };
+    const SYNC_STATUS_LABELS = {
+        NONE: '未同期',
+        SYNCED: '同期済',
+        PENDING: '処理中',
+        FAILED: '失敗'
+    };
+    const ASSIGNEE_TYPE_LABELS = { ENGINEER: '要員', USER: '社内ユーザー' };
     let systemsCache = [];
     const accountModal = new bootstrap.Modal(document.getElementById('accountModal'));
     const planModal = new bootstrap.Modal(document.getElementById('planModal'));
@@ -13,7 +29,7 @@ $(function () {
     loadPlans();
     loadAccounts();
 
-    $('#filterSystemSelect, #filterStatusSelect').on('change', function () {
+    $('#btnFilterAccounts').on('click', function () {
         loadAccounts();
     });
 
@@ -155,7 +171,7 @@ $(function () {
                         </div>
                         <div class="d-flex justify-content-between align-items-center mt-2 small text-muted">
                             <span>単価: ${p.costPerSeat ? Number(p.costPerSeat).toLocaleString() + ' 円/席' : '-'}</span>
-                            <span class="badge ${p.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary'}">${p.status}</span>
+                            <span class="badge ${p.status === 'ACTIVE' ? 'bg-success' : 'bg-secondary'}">${escapeHtml(PLAN_STATUS_LABELS[p.status] || p.status || '-')}</span>
                         </div>
                     </div>
                 </div>
@@ -194,21 +210,25 @@ $(function () {
         }
 
         records.forEach(function (acc) {
-            const statusBadge = '<span class="badge bg-secondary">' + escapeHtml(acc.status) + '</span>'
-                + '<br><small>' + escapeHtml(acc.externalSyncStatus || 'NONE') + '</small>';
+            const accStatusText = ACCOUNT_STATUS_LABELS[acc.status] || acc.status || '-';
+            const syncStatusCode = acc.externalSyncStatus || 'NONE';
+            const syncStatusText = SYNC_STATUS_LABELS[syncStatusCode] || syncStatusCode;
+            const assigneeTypeText = ASSIGNEE_TYPE_LABELS[acc.assigneeType] || acc.assigneeType || '-';
+            const statusBadge = '<span class="badge bg-secondary">' + escapeHtml(accStatusText) + '</span>'
+                + '<br><small>' + escapeHtml(syncStatusText) + '</small>';
             const sys = systemsCache.find(x => x.id === acc.systemId);
             const sysName = sys ? sys.systemName : `Sys #${acc.systemId}`;
             const actorType = acc.actorTypeDisplay || acc.actorType || '未確認';
             const confirmationSource = acc.confirmationSourceDisplay || acc.confirmationSource || '未確認';
             const reRequestButton = canReRequestRevoke && acc.status === 'UNKNOWN'
                 && /^lifecycle-resign:[0-9]+:[0-9]+:g[0-9]+$/.test(acc.idempotencyKey || '')
-                ? '<button class="btn btn-outline-warning btn-sm btn-rerequest-revoke" data-id="' + acc.id + '">失効要求を再登録</button>' : '';
+                ? '<button class="btn btn-outline-warning btn-sm text-nowrap btn-rerequest-revoke" data-id="' + acc.id + '">失効要求を再登録</button>' : '';
 
             const tr = $(`
                 <tr>
                     <td><strong>${escapeHtml(sysName)}</strong></td>
                     <td><span class="text-info">${escapeHtml(acc.accountIdentifier)}</span></td>
-                    <td>${escapeHtml(acc.assigneeType)} #${acc.assigneeId}</td>
+                    <td>${escapeHtml(assigneeTypeText)} #${acc.assigneeId}</td>
                     <td><span class="badge bg-dark">${escapeHtml(acc.permissionLevel || 'MEMBER')}</span></td>
                     <td>${statusBadge}</td>
                     <td><small class="text-muted">${acc.provisionedAt ? acc.provisionedAt.substring(0, 10) : '-'}</small></td>
@@ -216,9 +236,9 @@ $(function () {
                     <td><small class="text-muted">${acc.revokeConfirmedAt ? acc.revokeConfirmedAt.replace('T', ' ').substring(0, 16) : '-'}</small></td>
                     <td><span class="badge bg-secondary">${escapeHtml(actorType)}</span></td>
                     <td><span class="badge bg-dark">${escapeHtml(confirmationSource)}</span></td>
-                    <td class="text-end">
+                    <td class="text-end text-nowrap">
                         ${reRequestButton}
-                        ${acc.status !== 'REVOKED' ? `<button class="btn btn-outline-danger btn-sm btn-confirm-revoke" data-id="${acc.id}" data-id-str="${escapeHtml(acc.accountIdentifier)}">失効確認</button>` : ''}
+                        ${acc.status !== 'REVOKED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-confirm-revoke" data-id="${acc.id}" data-id-str="${escapeHtml(acc.accountIdentifier)}">失効確認</button>` : ''}
                     </td>
                 </tr>
             `);

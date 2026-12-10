@@ -8,16 +8,19 @@
 </head>
 <body>
 <div layout:fragment="content">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 class="h3 mb-0"><i class="bi bi-clock-history me-2 text-primary"></i><span th:text="#{attendance.management.title}">雇用勤怠管理</span></h2>
+    </div>
     <div class="card">
         <div class="card-body">
             <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
                 <div><label for="managementMonth" class="form-label" th:text="#{attendance.month}">対象月</label><input id="managementMonth" type="month" class="form-control"></div>
-                <button id="managementReload" class="btn btn-secondary" type="button" th:text="#{common.btn.search}">検索</button>
+                <button id="managementReload" class="btn btn-outline-primary text-nowrap" type="button"><i class="bi bi-search me-1"></i><span th:text="#{common.btn.search}">検索</span></button>
             </div>
             <div id="managementError" class="alert alert-danger d-none" role="alert"></div>
             <div class="table-responsive">
                 <table class="table table-sm align-middle" id="attendanceManagementTable">
-                    <thead><tr><th th:text="#{attendance.engineer}">要員</th><th th:text="#{attendance.status}">状態</th><th th:text="#{attendance.totalMinutes}">実働(分)</th><th th:text="#{attendance.actions}">操作</th></tr></thead>
+                    <thead><tr><th class="text-nowrap" th:text="#{attendance.engineer}">要員</th><th class="text-nowrap" th:text="#{attendance.status}">状態</th><th class="text-end text-nowrap" th:text="#{attendance.totalMinutes}">実働(分)</th><th class="text-end text-nowrap" th:text="#{attendance.actions}">操作</th></tr></thead>
                     <tbody id="attendanceManagementBody"></tbody>
                 </table>
             </div>

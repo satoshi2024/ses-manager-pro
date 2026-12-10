@@ -6,11 +6,36 @@ $(function () {
     'use strict';
 
     const t = function (key, fallback) {
-        return (window.SES && SES.i18n && SES.i18n.t) ? SES.i18n.t(key) : fallback;
+        return (window.SES && SES.i18n && SES.i18n.t) ? SES.i18n.t(key, fallback) : fallback;
     };
 
     let scenarios = [];
     let selectedId = null;
+
+    function syncPairToMulti() {
+        const primary = $('#scenario-primary-select').val();
+        const secondary = $('#scenario-secondary-select').val();
+        const chosen = [];
+        if (primary) chosen.push(String(primary));
+        if (secondary && String(secondary) !== String(primary)) chosen.push(String(secondary));
+        $('#scenario-select').val(chosen);
+        selectedId = primary ? Number(primary) : null;
+        updateScenarioManagePanel();
+    }
+
+    function updateScenarioManagePanel() {
+        if (selectedId != null) {
+            const s = scenarios.find(function (x) { return x.id === selectedId; });
+            $('#scenario-manage').removeClass('d-none');
+            $('#scenario-name').val(s ? s.name : '');
+            $('#scenario-shared').prop('checked', !!(s && s.sharedFlag === 1));
+            $('#scenario-allocations').removeClass('d-none');
+            loadScenarioAllocations();
+        } else {
+            $('#scenario-manage').addClass('d-none');
+            $('#scenario-allocations').addClass('d-none');
+        }
+    }
 
     function loadScenarios() {
         $.ajax({
@@ -20,9 +45,29 @@ $(function () {
                 if (res.code !== 200) { return; }
                 scenarios = res.data || [];
                 const select = $('#scenario-select').empty();
+                const primarySelect = $('#scenario-primary-select').empty();
+                const secondarySelect = $('#scenario-secondary-select').empty()
+                    .append('<option value="">比較なし（単独表示）</option>');
                 scenarios.forEach(function (s) {
-                    $('<option>').val(s.id).text(s.name + (s.sharedFlag === 1 ? ' (共有)' : '')).appendTo(select);
+                    const label = s.name + (s.sharedFlag === 1 ? ' (共有)' : '');
+                    $('<option>').val(s.id).text(label).appendTo(select);
+                    $('<option>').val(s.id).text(label).appendTo(primarySelect);
+                    $('<option>').val(s.id).text(label).appendTo(secondarySelect);
                 });
+                if (scenarios.length === 0) {
+                    selectedId = null;
+                    $('#scenario-empty').removeClass('d-none');
+                    $('#scenario-compare-result').addClass('d-none');
+                    updateScenarioManagePanel();
+                    return;
+                }
+                $('#scenario-empty').addClass('d-none');
+                const firstId = String(scenarios[0].id);
+                const secondId = scenarios.length >= 2 ? String(scenarios[1].id) : '';
+                primarySelect.val(firstId);
+                secondarySelect.val(secondId);
+                syncPairToMulti();
+                compare();
             }
         });
     }
@@ -101,20 +146,21 @@ $(function () {
         $('#scenario-shared').prop('checked', false);
     });
 
+    $('#scenario-primary-select, #scenario-secondary-select').on('change', function () {
+        syncPairToMulti();
+        if (($('#scenario-select').val() || []).length > 0) {
+            compare();
+        }
+    });
+
     $('#scenario-select').on('change', function () {
         const ids = $(this).val() || [];
-        selectedId = ids.length === 1 ? Number(ids[0]) : null;
-        if (selectedId != null) {
-            const s = scenarios.find(function (x) { return x.id === selectedId; });
-            $('#scenario-manage').removeClass('d-none');
-            $('#scenario-name').val(s ? s.name : '');
-            $('#scenario-shared').prop('checked', !!(s && s.sharedFlag === 1));
-            $('#scenario-allocations').removeClass('d-none');
-            loadScenarioAllocations();
-        } else {
-            $('#scenario-manage').addClass('d-none');
-            $('#scenario-allocations').addClass('d-none');
+        selectedId = ids.length >= 1 ? Number(ids[0]) : null;
+        if (ids.length >= 1) {
+            $('#scenario-primary-select').val(String(ids[0]));
+            $('#scenario-secondary-select').val(ids.length >= 2 ? String(ids[1]) : '');
         }
+        updateScenarioManagePanel();
     });
 
     $('#scenario-save-btn').on('click', function () {
@@ -292,6 +338,8 @@ $(function () {
             return;
         }
         if (to < from) {
+            window.__saaSaving = false;
+            $('#scenario-alloc-save').prop('disabled', false);
             showError(t('error.staffing.invalidPeriod', '終了日は開始日以降を指定してください'));
             return;
         }

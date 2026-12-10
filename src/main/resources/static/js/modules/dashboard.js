@@ -666,7 +666,7 @@ function renderRolloffList(list) {
                     <span class="small text-muted">${salesUserName}</span>
                 </td>
                 <td class="px-3 py-2 text-end">
-                    <a href="/contract/renewal-calendar" class="btn btn-sm btn-outline-info border-0 rounded-pill px-2 py-0" title="${SES.i18n.t('dashboard.utilizationForecast.renewalCalendar', '更新カレンダー')}">
+                    <a href="/contract/renewal-calendar" class="btn btn-sm btn-outline-info text-nowrap rounded-pill px-2 py-1" title="${SES.i18n.t('dashboard.utilizationForecast.renewalCalendar', '更新カレンダー')}">
                         <i class="bi bi-calendar-check me-1"></i><span class="small">${SES.i18n.t('contract.renewalCalendar.btn', '更新')}</span>
                     </a>
                 </td>

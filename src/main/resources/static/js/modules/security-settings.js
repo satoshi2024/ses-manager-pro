@@ -46,13 +46,39 @@ document.addEventListener('DOMContentLoaded', function () {
         reissue.disabled = !status.configured || status.method !== 'TOTP' || !!status.restrictedUntil;
     }
 
+    function formatUserAgent(ua) {
+        if (!ua) {
+            return '';
+        }
+        var os = 'Unknown OS';
+        if (ua.indexOf('Windows') >= 0) os = 'Windows';
+        else if (ua.indexOf('iPhone') >= 0) os = 'iPhone';
+        else if (ua.indexOf('iPad') >= 0) os = 'iPad';
+        else if (ua.indexOf('Mac OS X') >= 0 || ua.indexOf('Macintosh') >= 0) os = 'macOS';
+        else if (ua.indexOf('Android') >= 0) os = 'Android';
+        else if (ua.indexOf('Linux') >= 0) os = 'Linux';
+
+        var browser = '';
+        var m;
+        if ((m = ua.match(/Edg\/(\d+)/))) browser = 'Edge ' + m[1];
+        else if ((m = ua.match(/Chrome\/(\d+)/))) browser = 'Chrome ' + m[1];
+        else if ((m = ua.match(/Firefox\/(\d+)/))) browser = 'Firefox ' + m[1];
+        else if (ua.indexOf('Safari/') >= 0 && (m = ua.match(/Version\/(\d+)/))) browser = 'Safari ' + m[1];
+
+        return browser ? (browser + ' / ' + os) : ua;
+    }
+
     function sessionItem(session) {
         var item = document.createElement('li');
         item.className = 'list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2';
         var text = document.createElement('div');
         var device = document.createElement('div');
-        device.className = 'small';
-        device.textContent = session.userAgent || root.dataset.sessionUnknown || '';
+        device.className = 'small fw-medium';
+        var rawUa = session.userAgent || '';
+        device.textContent = formatUserAgent(rawUa) || root.dataset.sessionUnknown || '';
+        if (rawUa) {
+            device.title = rawUa;
+        }
         var last = document.createElement('div');
         last.className = 'small text-muted';
         last.textContent = (root.dataset.sessionLast || '').replace('{0}', formatTime(session.lastSeenAt));

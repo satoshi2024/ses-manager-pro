@@ -174,17 +174,18 @@ function renderProjects(records) {
         const tr = `
             <tr>
                 <td class="ps-4 py-3">
-                    <div class="fw-bold text-light">${SES.escapeHtml(proj.projectName)}</div>
+                    <a href="/project/detail?id=${proj.id}" class="fw-bold text-light text-decoration-none hover-text-white">${SES.escapeHtml(proj.projectName)}</a>
                     <div class="text-muted small"><i class="bi bi-code-slash me-1"></i>${SES.escapeHtml(proj.description || '')}</div>
                 </td>
                 <td>${SES.escapeHtml(proj.customerName || '')}</td>
                 <td class="font-monospace">${priceStr}</td>
                 <td class="text-center">${proj.requiredCount != null ? proj.requiredCount + (SES.i18n.t('project.requiredCount.unit') || '名') : (SES.i18n.t('common.label.notSet') || '未設定')}</td>
                 <td class="text-center">${remoteIcon}</td>
-                <td id="list-skills-${proj.id}"><div class="spinner-border spinner-border-sm text-secondary" role="status"></div></td>
+                <td id="list-skills-${proj.id}">${Array.isArray(proj.skills) ? buildProjectSkillBadgesHtml(proj.skills) : '<div class="spinner-border spinner-border-sm text-secondary" role="status"></div>'}</td>
                 <td>${statusBadge}</td>
                 <td class="text-end pe-4">
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
+                        <a href="/project/detail?id=${proj.id}" class="btn btn-outline-secondary" title="詳細"><i class="bi bi-eye"></i></a>
                         <button type="button" class="btn btn-outline-success text-success border-success" title="${SES.i18n.t('js.project.search_candidate')}" onclick="findMatchingEngineers(${proj.id})"><i class="bi bi-robot"></i></button>
                         <button type="button" class="btn btn-outline-info text-info border-info" title="${SES.i18n.t('common.edit')}" onclick="editProject(${proj.id})"><i class="bi bi-pencil"></i></button>
                         <button type="button" class="btn btn-outline-danger text-danger border-danger" title="${SES.i18n.t('common.delete')}" onclick="deleteProject(${proj.id})"><i class="bi bi-trash"></i></button>
@@ -194,8 +195,26 @@ function renderProjects(records) {
             </tr>
         `;
         tbody.append(tr);
-        fetchAndRenderProjectSkills(proj.id);
+        if (!Array.isArray(proj.skills)) {
+            fetchAndRenderProjectSkills(proj.id);
+        }
     });
+}
+
+function buildProjectSkillBadgesHtml(skills) {
+    if (!skills || skills.length === 0) {
+        return '<span class="text-muted small">-</span>';
+    }
+    let badges = '';
+    skills.forEach(s => {
+        const skillName = SES.escapeHtml(s.skillName);
+        if (s.isMust === 1) {
+            badges += `<span class="badge bg-danger me-1 mb-1">${skillName}</span>`;
+        } else {
+            badges += `<span class="badge bg-secondary border border-secondary text-light me-1 mb-1">${skillName}</span>`;
+        }
+    });
+    return badges;
 }
 
 function fetchAndRenderProjectSkills(projectId) {
@@ -204,17 +223,7 @@ function fetchAndRenderProjectSkills(projectId) {
         method: 'GET',
         success: function(res) {
             if (res.code === 200 && res.data) {
-                const skills = res.data;
-                let badges = '';
-                skills.forEach(s => {
-                    const skillName = SES.escapeHtml(s.skillName);
-                    if (s.isMust === 1) {
-                        badges += `<span class="badge bg-danger me-1 mb-1">${skillName}</span>`;
-                    } else {
-                        badges += `<span class="badge bg-secondary border border-secondary text-light me-1 mb-1">${skillName}</span>`;
-                    }
-                });
-                $('#list-skills-' + projectId).html(badges || '<span class="text-muted small">-</span>');
+                $('#list-skills-' + projectId).html(buildProjectSkillBadgesHtml(res.data));
             } else {
                 $('#list-skills-' + projectId).html('<span class="text-muted small">-</span>');
             }
@@ -386,7 +395,7 @@ function addProjectSkillRow(skill = null) {
                 </div>
             </div>
             <div class="col-md-1 text-end">
-                <button type="button" class="btn btn-sm btn-outline-danger border-0" onclick="$(this).closest('.skill-row').remove()">
+                <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.skill-row').remove()">
                     <i class="bi bi-x-lg"></i>
                 </button>
             </div>

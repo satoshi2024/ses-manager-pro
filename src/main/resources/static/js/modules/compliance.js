@@ -30,7 +30,7 @@ function renderCompliance(rows) {
     let html = '';
     rows.forEach(function(r) {
         const badges = (r.findings || []).map(f =>
-            `<span class="badge bg-warning text-dark me-1 mb-1" title="${SES.escapeHtml(f.message)}">${SES.escapeHtml(f.message)}</span>`
+            `<span class="status-badge status-warning text-wrap text-start d-inline-block me-1 mb-1" title="${SES.escapeHtml(f.message)}">${SES.escapeHtml(f.message)}</span>`
         ).join('');
         html += `<tr>
             <td>${SES.escapeHtml(r.contractNo || '')}</td>

@@ -54,30 +54,30 @@ function renderTable(pageData) {
     }
 
     $.each(pageData.records, function (_, doc) {
-        const typeBadge = '<span class="badge bg-secondary">' + (doc.documentTypeName || doc.documentType) + '</span>';
+        const typeBadge = '<span class="badge bg-body-secondary text-body border fw-normal text-nowrap">' + escapeHtml(doc.documentTypeName || doc.documentType) + '</span>';
         const statusBadge = getStatusBadge(doc.status);
         const holdBadge = doc.legalHoldFlag === 1
-            ? '<span class="badge bg-warning text-dark"><i class="bi bi-shield-lock me-1"></i>Hold中</span>'
-            : '<span class="badge bg-light text-dark">なし</span>';
+            ? '<span class="status-badge status-warning text-nowrap"><i class="bi bi-shield-lock me-1"></i>Hold中</span>'
+            : '<span class="status-badge status-secondary text-nowrap">なし</span>';
 
         const amountFormatted = doc.amount ? '¥' + Number(doc.amount).toLocaleString() : '-';
 
         const tr = `
             <tr>
-                <td>${doc.id}</td>
-                <td>${typeBadge}</td>
-                <td>
+                <td class="text-nowrap">${doc.id}</td>
+                <td class="text-nowrap">${typeBadge}</td>
+                <td style="max-width: 280px;">
                     <div class="fw-bold">${escapeHtml(doc.title || '-')}</div>
-                    <small class="text-muted">${escapeHtml(doc.documentNo || '')}</small>
+                    <small class="text-muted text-break">${escapeHtml(doc.documentNo || '')}</small>
                 </td>
                 <td>${escapeHtml(doc.counterpartyNameSnapshot || '-')}</td>
-                <td>${doc.transactionDate || '-'}</td>
-                <td class="fw-bold">${amountFormatted}</td>
-                <td>${statusBadge}</td>
-                <td>${doc.retentionUntil || '<span class="text-muted small">未確定</span>'}</td>
-                <td>${holdBadge}</td>
-                <td class="text-center">
-                    <a href="/document/detail/${doc.id}" class="btn btn-outline-primary btn-sm"><i class="bi bi-eye"></i> 詳細</a>
+                <td class="text-nowrap">${doc.transactionDate || '-'}</td>
+                <td class="text-end text-nowrap fw-bold">${amountFormatted}</td>
+                <td class="text-nowrap">${statusBadge}</td>
+                <td class="text-nowrap">${doc.retentionUntil || '<span class="text-muted small">未確定</span>'}</td>
+                <td class="text-nowrap">${holdBadge}</td>
+                <td class="text-end text-nowrap">
+                    <a href="/document/detail/${doc.id}" class="btn btn-outline-primary btn-sm text-nowrap"><i class="bi bi-eye me-1"></i>詳細</a>
                 </td>
             </tr>
         `;
@@ -90,12 +90,13 @@ function renderTable(pageData) {
 
 function getStatusBadge(status) {
     switch (status) {
-        case 'DRAFT': return '<span class="badge bg-info text-dark">下書き</span>';
-        case 'CONFIRMED': return '<span class="badge bg-success">確定</span>';
-        case 'AMENDED': return '<span class="badge bg-warning text-dark">訂正済</span>';
-        case 'CANCELLED': return '<span class="badge bg-secondary">取消</span>';
-        case 'DISPOSED': return '<span class="badge bg-dark">廃棄済</span>';
-        default: return '<span class="badge bg-secondary">' + status + '</span>';
+        case 'DRAFT': return '<span class="status-badge status-info text-nowrap">下書き</span>';
+        case 'CONFIRMED': return '<span class="status-badge status-success text-nowrap">確定</span>';
+        case 'AMENDED': return '<span class="status-badge status-warning text-nowrap">訂正済</span>';
+        case 'CANCELLED': return '<span class="status-badge status-secondary text-nowrap">取消</span>';
+        case 'DISPOSED': return '<span class="status-badge status-danger text-nowrap">廃棄済</span>';
+        case 'ARCHIVED': return '<span class="status-badge status-secondary text-nowrap">' + escapeHtml(SES.i18n.t('document.status.archived', 'アーカイブ済')) + '</span>';
+        default: return '<span class="status-badge status-secondary text-nowrap">' + escapeHtml(status || '-') + '</span>';
     }
 }
 

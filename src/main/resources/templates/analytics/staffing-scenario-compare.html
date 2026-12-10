@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{staffing.scenario.title}">シナリオ比較 - SES Manager Pro</title>
+    <title th:text="#{staffing.scenario.title}">シナリオ比較</title>
 </head>
 <body>
     <th:block layout:fragment="page-css">
@@ -15,7 +15,7 @@
                 text-align: right;
                 white-space: nowrap;
             }
-            .compare-table th.scenario-name { text-align: left; font-weight: bold; }
+            .compare-table th:first-child, .compare-table th.scenario-name, .compare-table td.scenario-name { text-align: left; font-weight: bold; }
             .compare-scroll { overflow-x: auto; }
         </style>
     </th:block>
@@ -33,9 +33,14 @@
 
         <div class="card bg-card border-dark shadow-sm">
             <div class="card-header bg-transparent border-dark py-2 d-flex align-items-center gap-2 flex-wrap">
-                <label class="form-label text-muted small mb-0" th:text="#{staffing.scenario.select}">シナリオ</label>
-                <select id="scenario-select" class="form-select form-select-sm bg-dark text-white border-secondary" style="width: 240px;" multiple></select>
-                <button type="button" class="btn btn-sm btn-outline-primary" id="scenario-compare-btn"><i class="bi bi-graph-up me-1"></i><span th:text="#{staffing.scenario.compare}">比較</span></button>
+                <label for="scenario-primary-select" class="form-label text-muted small mb-0 text-nowrap">シナリオ A（基準）</label>
+                <select id="scenario-primary-select" class="form-select form-select-sm bg-dark text-white border-secondary" style="width: 210px;"></select>
+                <label for="scenario-secondary-select" class="form-label text-muted small mb-0 ms-1 text-nowrap">シナリオ B（比較対象）</label>
+                <select id="scenario-secondary-select" class="form-select form-select-sm bg-dark text-white border-secondary" style="width: 210px;">
+                    <option value="">比較なし（単独表示）</option>
+                </select>
+                <select id="scenario-select" class="d-none" multiple></select>
+                <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" id="scenario-compare-btn"><i class="bi bi-graph-up me-1"></i><span th:text="#{staffing.scenario.compare}">比較</span></button>
                 <span class="text-muted small ms-auto" th:text="#{staffing.scenario.note}">実データは変更されません</span>
             </div>
             <div class="card-body">
@@ -62,6 +67,9 @@
                             <tbody id="scenario-alloc-list"></tbody>
                         </table>
                     </div>
+                </div>
+                <div id="scenario-empty" class="text-muted text-center py-4 d-none">
+                    <i class="bi bi-layers me-1"></i>比較するシナリオを作成または選択してください。
                 </div>
                 <div id="scenario-compare-result" class="compare-scroll d-none">
                     <table class="compare-table" id="scenario-compare-table"></table>

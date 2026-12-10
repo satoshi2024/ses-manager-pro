@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title>外部要員在庫 - SES Manager Pro</title>
+    <title>外部要員在庫</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
@@ -19,9 +19,11 @@
                     <label for="filterStatus" class="form-label text-muted small">ステータス</label>
                     <select id="filterStatus" name="status" class="form-select bg-dark border-secondary text-light">
                         <option value="" th:text="#{common.all}"></option>
+                        <option value="未確認">未確認</option>
                         <option value="提案可能">提案可能</option>
                         <option value="失効">失効</option>
                         <option value="要員化済">要員化済</option>
+                        <option value="却下">却下</option>
                     </select>
                 </div>
                 <div class="col-md-2">
@@ -93,9 +95,11 @@
                     <div class="mb-3">
                         <label class="form-label text-muted small">ステータス</label>
                         <select id="frm-status" class="form-select bg-dark border-secondary text-light">
+                            <option value="未確認">未確認</option>
                             <option value="提案可能">提案可能</option>
                             <option value="失効">失効</option>
                             <option value="要員化済">要員化済</option>
+                            <option value="却下">却下</option>
                         </select>
                     </div>
                     <div class="mb-3">

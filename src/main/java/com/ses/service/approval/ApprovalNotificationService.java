@@ -36,8 +36,8 @@ public class ApprovalNotificationService {
         String dedupeKey = "approval-config-gap-" + command.requestType() + "-" + command.organizationId();
         for (Long adminId : adminIds) {
             notificationService.publishToUser(adminId, "APPROVAL_CONFIG_GAP",
-                    "承認route設定不足",
-                    "対象種別「" + command.requestType() + "」の承認routeまたは承認者が解決できませんでした。設定を確認してください。",
+                    "承認ルート設定不足",
+                    "対象種別「" + command.requestType() + "」の承認ルートまたは承認者が解決できませんでした。設定を確認してください。",
                     NotificationLinks.DASHBOARD, dedupeKey, "approval");
         }
     }

@@ -5,15 +5,18 @@
     'use strict';
 
     const IS_REVIEW_PAGE = typeof JOB_ID !== 'undefined' && JOB_ID != null;
+    let currentPage = 1;
+    let hasInProgress = false;
 
     /* ================================================================
      * 一覧画面
      * ================================================================ */
     function loadList(page) {
+        currentPage = page || 1;
         const status = $('#filterStatus').val();
         $.ajax({
             url: '/api/bp-availability-ingestions',
-            data: { current: page || 1, size: 10, status: status },
+            data: { current: currentPage, size: 10, status: status },
             success: function (res) {
                 if (res.code !== 200) {
                     Toast.error(res.message || '取得に失敗しました。');
@@ -28,23 +31,27 @@
     function renderTable(rows) {
         const tbody = $('#bpi-table-body');
         tbody.empty();
+        hasInProgress = Array.isArray(rows) && rows.some(r => r.status === '取込待ち' || r.status === '抽出中');
         if (!rows || rows.length === 0) {
             tbody.append(`<tr><td colspan="4" class="text-center text-muted py-4">データがありません。</td></tr>`);
             return;
         }
         rows.forEach(function (row) {
             const badgeClass = statusBadge(row.status);
+            const errorDetail = (row.status === '失敗' && row.errorMessage)
+                ? `<div class="small text-danger mt-1">${SES.escapeHtml(row.errorMessage)}</div>`
+                : '';
             const nameCol = row.fileExt !== 'PASTE' 
                 ? `<i class="bi bi-file-earmark-text me-1"></i>${SES.escapeHtml(row.originalFileName || '-')}`
                 : `<i class="bi bi-clipboard me-1"></i>テキスト貼付`;
             tbody.append(`
                 <tr>
                     <td class="ps-4">${nameCol}</td>
-                    <td><span class="badge ${badgeClass}">${SES.escapeHtml(row.status)}</span></td>
-                    <td>${row.createdAt ? row.createdAt.substring(0, 16) : '-'}</td>
+                    <td><span class="badge ${badgeClass}">${SES.escapeHtml(row.status)}</span>${errorDetail}</td>
+                    <td class="text-nowrap">${row.createdAt ? SES.escapeHtml(String(row.createdAt).replace('T', ' ').substring(0, 16)) : '-'}</td>
                     <td class="text-end pe-4">
-<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${row.status === '要確認' ? `<a href="/bp-availability-ingestion/review/${row.id}" class="btn btn-sm btn-primary">レビュー</a>` : ''}
-                        ${row.status === '失敗' ? `<button class="btn btn-sm btn-outline-warning" onclick="reparseJob(${row.id})">再解析</button>` : ''}
+<div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${row.status === '要確認' ? `<a href="/bp-availability-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">レビュー</a>` : ''}
+                        ${row.status === '失敗' ? `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="reparseJob(${row.id})">再解析</button>` : ''}
                     </div>
 </td>
                 </tr>
@@ -88,7 +95,7 @@
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success('再解析を開始しました。');
-                    setTimeout(() => loadList(1), 1500);
+                    loadList(currentPage);
                 } else {
                     Toast.error(res.message || '失敗しました。');
                 }
@@ -114,7 +121,7 @@
                 if (res.code === 200) {
                     bootstrap.Modal.getInstance(document.getElementById('uploadModal')).hide();
                     Toast.success('アップロードしました。解析中...');
-                    setTimeout(() => loadList(1), 2000);
+                    loadList(1);
                 } else {
                     Toast.error(res.message || 'アップロードに失敗しました。');
                 }
@@ -141,7 +148,7 @@
                 if (res.code === 200) {
                     bootstrap.Modal.getInstance(document.getElementById('pasteModal')).hide();
                     Toast.success('取り込みました。解析中...');
-                    setTimeout(() => loadList(1), 2000);
+                    loadList(1);
                 } else {
                     Toast.error(res.message || '取込に失敗しました。');
                 }
@@ -322,7 +329,6 @@
 
         } else {
             loadList(1);
-            $('#filterStatus').on('change', function () { loadList(1); });
             $('#btn-upload').on('click', function () {
                 $('#emlFile').val('');
                 new bootstrap.Modal(document.getElementById('uploadModal')).show();
@@ -336,10 +342,10 @@
             $('#btn-do-paste').on('click', pasteText);
 
             setInterval(function () {
-                if ($('.badge.bg-info').length > 0) {
-                    loadList(1);
+                if (hasInProgress) {
+                    loadList(currentPage);
                 }
-            }, 5000);
+            }, 3000);
         }
     });
 

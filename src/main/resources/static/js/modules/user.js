@@ -405,7 +405,7 @@ function renderRoleMenuCheckboxes(allowedKeys) {
         container.append(`
             <div class="form-check form-switch">
                 <input class="form-check-input role-menu-checkbox" type="checkbox" role="switch" id="menu-${menu.id}" value="${menu.id}" ${checked}>
-                <label class="form-check-label text-light" for="menu-${menu.id}">${SES.escapeHtml(menu.menuName)}</label>
+                <label class="form-check-label text-light" for="menu-${menu.id}">${SES.escapeHtml((menu.menuName || '').replace(/稼動/g, '稼働'))}</label>
             </div>
         `);
     });
