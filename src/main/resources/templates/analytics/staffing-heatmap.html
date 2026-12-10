@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{staffing.heatmap.title}">需給ヒートマップ - SES Manager Pro</title>
+    <title th:text="#{staffing.heatmap.title}">需給ヒートマップ</title>
 </head>
 <body>
     <th:block layout:fragment="page-css">
@@ -16,6 +16,7 @@
                 white-space: nowrap;
             }
             .heatmap-table th { background-color: var(--bs-tertiary-bg); }
+            .heatmap-table th:first-child { text-align: left; min-width: 160px; }
             .heatmap-table td.group { text-align: left; font-weight: bold; }
             .heatmap-table tr.total-row td { background-color: var(--bs-tertiary-bg); font-weight: bold; }
             .cell-shortfall { color: #ff8a8a; font-weight: bold; cursor: pointer; text-decoration: underline dotted; }
@@ -54,7 +55,10 @@
                     <span class="text-muted">〜</span>
                     <input type="month" class="form-control form-control-sm bg-dark text-white border-secondary" style="width: 150px;" id="hm-to">
                     <button type="button" class="btn btn-sm btn-outline-primary" id="hm-reload"><i class="bi bi-arrow-clockwise me-1"></i><span th:text="#{common.reload}">再読込</span></button>
-                    <span class="text-muted small ms-auto" th:text="#{staffing.heatmap.legend}">不足（赤）をクリックでドリルダウン</span>
+                    <span class="text-muted small ms-auto">
+                        <span class="badge bg-body-secondary text-body border fw-normal me-2">D: 需要FTE / S: 供給FTE / BC: 待機原価</span>
+                        <span th:text="#{staffing.heatmap.legend}">不足（赤）をクリックでドリルダウン</span>
+                    </span>
                 </div>
                 <div class="tab-content" id="heatmapTabsContent">
                     <div class="tab-pane fade show active" id="role-pane" role="tabpanel"><div class="heatmap-scroll"><table class="heatmap-table" id="role-table"></table></div></div>

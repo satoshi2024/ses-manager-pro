@@ -55,3 +55,64 @@
 .gantt-target .gantt-tooltip::after {
     border-top-color: var(--border-color) !important;
 }
+
+/* 左側固定の要員・顧客列とタイムラインの2カラム分割 */
+.gantt-split-wrapper {
+    display: flex;
+    align-items: flex-start;
+    width: 100%;
+    --gantt-header-h: 60px;
+    --gantt-row-h: 43px;
+}
+.gantt-sidebar {
+    flex: 0 0 240px;
+    width: 240px;
+    border-right: 1px solid var(--border-color);
+    background-color: var(--bg-secondary);
+}
+.gantt-sidebar-header {
+    height: var(--gantt-header-h);
+    display: flex;
+    align-items: center;
+    padding: 0 0.875rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-color);
+    background-color: var(--bg-secondary);
+    box-sizing: border-box;
+}
+.gantt-sidebar-row {
+    height: var(--gantt-row-h);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 0 0.875rem;
+    border-bottom: 1px solid var(--border-color);
+    background-color: var(--bg-card);
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+    box-sizing: border-box;
+}
+.gantt-sidebar-row:nth-child(odd) {
+    background-color: var(--bg-primary);
+}
+.gantt-sidebar-row:hover {
+    background-color: var(--bg-tertiary);
+}
+.gantt-sidebar-name {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.25;
+}
+.gantt-sidebar-sub {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    line-height: 1.2;
+}
+.gantt-scroll-area {
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+}

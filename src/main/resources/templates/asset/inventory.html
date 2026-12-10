@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title>資産棚卸し管理 - SES Manager Pro</title>
+    <title>資産棚卸し管理</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid p-4">
@@ -73,7 +73,7 @@
         <div class="card-header border-secondary d-flex justify-content-between align-items-center">
             <div>
                 <span class="fw-bold fs-6" id="detailTitle">棚卸し実地照合</span>
-                <span class="badge bg-primary ms-2" id="detailStatus">IN_PROGRESS</span>
+                <span class="badge bg-primary ms-2" id="detailStatus">実施中</span>
             </div>
             <div class="d-flex gap-2">
                 <button class="btn btn-outline-secondary btn-sm" id="btnCloseDetail">閉じる</button>
@@ -131,7 +131,7 @@
                         </div>
                     </div>
                     <div class="modal-footer border-secondary">
-                        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">キャンセル</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">キャンセル</button>
                         <button type="submit" class="btn btn-primary btn-sm">棚卸し開始</button>
                     </div>
                 </form>
@@ -153,12 +153,12 @@
                         <div class="mb-3">
                             <label class="form-label small text-muted">実地確認ステータス</label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="checkObservedStatus">
-                                <option value="IN_STOCK">IN_STOCK (保管中)</option>
-                                <option value="ASSIGNED">ASSIGNED (貸与中)</option>
-                                <option value="UNDER_MAINTENANCE">UNDER_MAINTENANCE (修理中)</option>
-                                <option value="LOST">LOST (所在不明/紛失)</option>
-                                <option value="DISPOSED">DISPOSED (廃棄済)</option>
-                                <option value="RESERVED">RESERVED (予約済)</option>
+                                <option value="IN_STOCK">保管中</option>
+                                <option value="ASSIGNED">貸与中</option>
+                                <option value="UNDER_MAINTENANCE">修理中</option>
+                                <option value="LOST">所在不明・紛失</option>
+                                <option value="DISPOSED">廃棄済</option>
+                                <option value="RESERVED">予約済</option>
                             </select>
                         </div>
                         <div class="mb-3">
@@ -169,10 +169,10 @@
                         <div class="mb-3">
                             <label class="form-label small text-muted">差異区分 <span class="text-danger">*</span></label>
                             <select class="form-select form-select-sm bg-dark text-white border-secondary" id="checkDiscrepancyType" required>
-                                <option value="MATCH">MATCH (一致・問題なし)</option>
-                                <option value="DISCREPANCY">DISCREPANCY (差異あり - 場所・状態相違)</option>
-                                <option value="MISSING">MISSING (所在不明・紛失疑い)</option>
-                                <option value="UNREGISTERED">UNREGISTERED (未登録資産)</option>
+                                <option value="MATCH">一致（問題なし）</option>
+                                <option value="DISCREPANCY">差異あり（場所・状態相違）</option>
+                                <option value="MISSING">所在不明・紛失疑い</option>
+                                <option value="UNREGISTERED">未登録資産</option>
                             </select>
                         </div>
                         <div class="mb-3">

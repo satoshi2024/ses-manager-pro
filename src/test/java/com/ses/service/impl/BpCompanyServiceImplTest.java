@@ -200,4 +200,41 @@ class BpCompanyServiceImplTest {
         assertTrue(page.getRecords().get(0).getId() < page.getRecords().get(1).getId(),
                 "ID昇順（小さい順）でソートされている必要があります");
     }
+
+    @Test
+    @DisplayName("無期限支払条件（effectiveTo=null）を複数件や重複で検証できること（LocalDate.MAX 回避）")
+    void addTerms_openEndedEffectiveTo_succeedsAndDetectsOverlap() {
+        BpCompany company = BpCompany.builder()
+                .legalName("無期限支払条件テスト株式会社")
+                .entityType("CORPORATE")
+                .status("ACTIVE")
+                .build();
+        bpCompanyService.createBpCompany(company);
+
+        BpTerms openEnded = BpTerms.builder()
+                .effectiveFrom(LocalDate.of(2025, 4, 1))
+                .effectiveTo(null)
+                .closingDay(31)
+                .paymentMonthOffset(1)
+                .paymentDay(31)
+                .feeBearer("PAYER")
+                .paymentMethod("BANK_TRANSFER")
+                .maxPaymentDays(60)
+                .build();
+        BpTerms saved = bpCompanyService.addTerms(company.getId(), openEnded);
+        assertNotNull(saved.getId());
+
+        BpTerms overlapping = BpTerms.builder()
+                .effectiveFrom(LocalDate.of(2025, 6, 1))
+                .effectiveTo(null)
+                .closingDay(31)
+                .paymentMonthOffset(1)
+                .paymentDay(30)
+                .maxPaymentDays(60)
+                .build();
+        com.ses.common.exception.BusinessException ex = assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> bpCompanyService.addTerms(company.getId(), overlapping));
+        assertEquals(409, ex.getCode());
+    }
 }

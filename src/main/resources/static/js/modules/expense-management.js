@@ -8,12 +8,18 @@ document.addEventListener('DOMContentLoaded', () => {
 let expensePage = { current: 1, size: 10, total: 0 };
 
 const STATUS_BADGE = {
-    '下書き': 'bg-secondary',
-    '申請中': 'bg-info',
-    '承認済': 'bg-primary',
-    '会計連携済': 'bg-accent-blue',
-    '支払済': 'bg-success'
+    '下書き': 'status-secondary',
+    '申請中': 'status-info',
+    '承認済': 'status-primary',
+    '会計連携済': 'status-warning',
+    '支払済': 'status-success'
 };
+
+function expenseStatusBadgeClass(row) {
+    if (row.approvalStatus === 'returned') return 'status-warning';
+    if (row.approvalStatus === 'conflict') return 'status-danger';
+    return STATUS_BADGE[row.status] || 'status-secondary';
+}
 
 function loadExpenses(page) {
     expensePage.current = page || 1;
@@ -53,9 +59,9 @@ function renderExpenses(rows) {
             <td>${SES.escapeHtml(row.category || '-')}</td>
             <td class="text-end">${SES.escapeHtml(SES.util.formatCurrency(row.amount))}</td>
             <td>${canDownload ? `<a href="#" class="btn btn-sm btn-outline-info" data-document="${SES.escapeHtml(String(row.receiptDocumentId))}" data-version="${SES.escapeHtml(String(row.receiptVersionNo))}"><i class="bi bi-download"></i> ${SES.escapeHtml(SES.i18n.t('expense.receipt.download', 'ダウンロード'))}</a>` : '-'}</td>
-            <td><span class="badge ${STATUS_BADGE[row.status] || 'bg-secondary'}">${SES.escapeHtml(statusText)}</span></td>
+            <td><span class="status-badge ${expenseStatusBadgeClass(row)} text-nowrap">${SES.escapeHtml(statusText)}</span></td>
             <td class="text-end pe-4">
-<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${canMarkPaid ? `<button type="button" class="btn btn-sm btn-success" data-action="mark-paid" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('expense.markPaid', '支払済にする'))}</button>` : '-'}</div>
+<div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${canMarkPaid ? `<button type="button" class="btn btn-sm btn-outline-success text-nowrap" data-action="mark-paid" data-id="${SES.escapeHtml(String(row.id))}">${SES.escapeHtml(SES.i18n.t('expense.markPaid', '支払済にする'))}</button>` : '-'}</div>
 </td>`;
         body.appendChild(tr);
     });
@@ -84,8 +90,7 @@ function renderPagination() {
     const totalPages = Math.max(1, Math.ceil(expensePage.total / expensePage.size));
     const from = expensePage.total === 0 ? 0 : (expensePage.current - 1) * expensePage.size + 1;
     const to = Math.min(expensePage.current * expensePage.size, expensePage.total);
-    info.textContent = SES.i18n.t('common.pageInfo', '全 {0} 件中 {1}-{2} 件を表示')
-        .replace('{0}', expensePage.total).replace('{1}', from).replace('{2}', to);
+    info.textContent = SES.i18n.t('common.page.info', [expensePage.total, from, to]);
     let html = '';
     for (let p = 1; p <= totalPages; p++) {
         const active = p === expensePage.current ? 'active' : '';

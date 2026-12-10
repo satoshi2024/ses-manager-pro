@@ -165,7 +165,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         log.info("スキルシート取込ジョブを作成しました: jobId={}, fileName={}", job.getId(), stored.getOriginalName());
         ResumeIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
         if (self != null) {
-            self.parseAsync(job.getId(), tenantId);
+            self.parseAsync(job.getId(), tenantId, job.getLegalEntityId());
         }
         return job;
     }
@@ -173,22 +173,35 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
     @Override
     @Async("taskExecutor")
     public void parseAsync(Long id) {
-        parseAsyncInTenant(id, requireTenant());
+        parseAsyncInTenant(id, requireTenant(), null);
     }
 
     @Override
     @Async("taskExecutor")
     public void parseAsync(Long id, String tenantId) {
+        parseAsync(id, tenantId, null);
+    }
+
+    @Override
+    @Async("taskExecutor")
+    public void parseAsync(Long id, String tenantId, Long expectedLegalEntityId) {
         if (tenantId == null || tenantId.isBlank()) {
             throw BusinessException.of(403, "error.tenant.contextRequired");
         }
-        AccountingTenantContextHolder.runWithTenant(tenantId, () -> parseAsyncInTenant(id, tenantId));
+        AccountingTenantContextHolder.runWithTenant(tenantId,
+                () -> parseAsyncInTenant(id, tenantId, expectedLegalEntityId));
     }
 
-    private void parseAsyncInTenant(Long id, String tenantId) {
+    private void parseAsyncInTenant(Long id, String tenantId, Long expectedLegalEntityId) {
         ResumeIngestion job = baseMapper.selectByIdForTenant(id, tenantId);
         if (job == null) {
             log.error("ジョブが見つかりません: id={}", id);
+            return;
+        }
+        try {
+            assertAsyncJobLegalEntity(job, expectedLegalEntityId);
+        } catch (BusinessException e) {
+            log.warn("非同期解析開始前の法人境界検証に失敗しました: jobId={}, code={}", id, e.getMessage());
             return;
         }
         Integer expected = versionOf(job);
@@ -207,9 +220,9 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         }
         job = baseMapper.selectByIdForTenant(id, tenantId);
         if (job == null) return;
-        assertJobLegalEntity(job);
 
         try {
+            assertAsyncJobLegalEntity(job, expectedLegalEntityId);
             String text = documentTextExtractor.extract(job.getStoredFileName(), job.getFileExt());
             if (text == null || text.isBlank()) {
                 updateFailed(id, tenantId, "テキスト抽出に失敗しました。画像 PDF または空ファイルの可能性があります。");
@@ -242,7 +255,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         }
         ResumeIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
         if (self != null) {
-            self.parseAsync(id, requireTenant());
+            self.parseAsync(id, requireTenant(), job.getLegalEntityId());
         }
     }
 
@@ -397,6 +410,20 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
         }
         legalEntityContextService.assertCurrent(job.getLegalEntityId());
+    }
+
+    /** 非同期ワーカーはHTTP認証コンテキストを持たないため、ジョブに刻印済みの法人IDと期待値のみを検証する。 */
+    private void assertAsyncJobLegalEntity(ResumeIngestion job, Long expectedLegalEntityId) {
+        if (job == null || job.getLegalEntityId() == null) {
+            throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
+        }
+        if (expectedLegalEntityId != null) {
+            if (legalEntityContextService != null) {
+                legalEntityContextService.assertSame(expectedLegalEntityId, job.getLegalEntityId());
+            } else if (!java.util.Objects.equals(expectedLegalEntityId, job.getLegalEntityId())) {
+                throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
+            }
+        }
     }
 
     private boolean casStatus(Long id, String tenantId, String fromStatus, String toStatus, Integer expectedVersion) {

@@ -3,13 +3,13 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{workCalendar.title} + ' - ' + #{app.name}">休日の設定 - SES Manager Pro</title>
+    <title th:text="#{workCalendar.title}">休日の設定</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-calendar2-week me-2 text-info"></i><span th:text="#{workCalendar.title}">休日の設定</span></h2>
-        <button id="newWorkCalendarButton" class="btn btn-info text-white shadow-sm" type="button"
+        <button id="newWorkCalendarButton" class="btn btn-primary shadow-sm text-nowrap" type="button"
                 th:if="${#authorization.expression('hasRole(''管理者'')')}">
             <i class="bi bi-plus-lg me-1"></i><span th:text="#{workCalendar.new}">休日の表を作る</span>
         </button>
@@ -46,10 +46,10 @@
                     </div>
                     <div class="col-md-4">
                         <label for="searchKeyword" class="form-label text-muted small" th:text="#{workCalendar.name}">名称</label>
-                        <input id="searchKeyword" type="text" maxlength="200" class="form-control bg-dark border-secondary text-light">
+                        <input id="searchKeyword" type="text" maxlength="200" class="form-control bg-dark border-secondary text-light" placeholder="カレンダー名称で検索...">
                     </div>
                     <div class="col-md-2">
-                        <button type="submit" class="btn btn-outline-info w-100"><i class="bi bi-search me-1"></i><span th:text="#{common.search}">検索</span></button>
+                        <button type="submit" class="btn btn-outline-primary w-100 text-nowrap"><i class="bi bi-search me-1"></i><span th:text="#{common.search}">検索</span></button>
                     </div>
                 </div>
             </form>
@@ -61,12 +61,12 @@
             <div class="table-responsive">
                 <table class="table table-dark table-hover align-middle mb-0">
                     <thead><tr>
-                        <th class="ps-3" th:text="#{workCalendar.name}">名称</th>
-                        <th th:text="#{workCalendar.scope}">範囲</th>
-                        <th th:text="#{workCalendar.period}">有効期間</th>
-                        <th class="text-end" th:text="#{workCalendar.days}">日数（うち休日）</th>
-                        <th th:text="#{workCalendar.status}">状態</th>
-                        <th class="text-end pe-3" th:text="#{workCalendar.actions}">操作</th>
+                        <th class="ps-3" style="min-width: 220px;" th:text="#{workCalendar.name}">名称</th>
+                        <th class="text-nowrap" th:text="#{workCalendar.scope}">範囲</th>
+                        <th class="text-nowrap" th:text="#{workCalendar.period}">有効期間</th>
+                        <th class="text-end text-nowrap" th:text="#{workCalendar.days}">日数（うち休日）</th>
+                        <th class="text-nowrap" th:text="#{workCalendar.status}">状態</th>
+                        <th class="text-end pe-3 text-nowrap" th:text="#{workCalendar.actions}">操作</th>
                     </tr></thead>
                     <tbody id="workCalendarTableBody"></tbody>
                 </table>

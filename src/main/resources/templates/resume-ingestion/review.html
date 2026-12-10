@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{resumeIngestion.review} + ' - ' + #{app.name}">レビュー - SES Manager Pro</title>
+    <title th:text="#{resumeIngestion.review}">レビュー</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
@@ -38,19 +38,19 @@
                             <label class="form-label text-muted small" th:text="#{engineer.gender}"></label>
                             <select id="rv-gender" class="form-select bg-dark border-secondary text-light">
                                 <option value=""></option>
-                                <option value="\u7537\u6027" th:text="#{enum.gender.male}"></option>
-                                <option value="\u5973\u6027" th:text="#{enum.gender.female}"></option>
+                                <option value="男性" th:text="#{enum.gender.male}"></option>
+                                <option value="女性" th:text="#{enum.gender.female}"></option>
                             </select>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label text-muted small" th:text="#{engineer.japaneseLevel}"></label>
                             <select id="rv-japaneseLevel" class="form-select bg-dark border-secondary text-light">
                                 <option value=""></option>
-                                <option value="\u30cd\u30a4\u30c6\u30a3\u30d6">ネイティブ</option>
-                                <option value="\u30d3\u30b8\u30cd\u30b9\u30ec\u30d9\u30eb">ビジネスレベル</option>
-                                <option value="\u65e5\u5e38\u4f1a\u8a71\u30ec\u30d9\u30eb">日常会話レベル</option>
-                                <option value="\u57fa\u790e\u30ec\u30d9\u30eb">基礎レベル</option>
-                                <option value="\u4e0d\u554f">不問</option>
+                                <option value="ネイティブ">ネイティブ</option>
+                                <option value="ビジネスレベル">ビジネスレベル</option>
+                                <option value="日常会話レベル">日常会話レベル</option>
+                                <option value="基礎レベル">基礎レベル</option>
+                                <option value="不問">不問</option>
                             </select>
                         </div>
                     </div>
@@ -58,8 +58,8 @@
                         <div class="col-md-6">
                             <label class="form-label text-muted small" th:text="#{engineer.employmentType}"></label>
                             <select id="rv-employmentType" class="form-select bg-dark border-secondary text-light">
-                                <option value="\u6b63\u793e\u54e1">正社員</option>
-                                <option value="\u5951\u7d04\u793e\u54e1">契約社員</option>
+                                <option value="正社員">正社員</option>
+                                <option value="契約社員">契約社員</option>
                                 <option value="BP" selected>BP</option>
                             </select>
                         </div>

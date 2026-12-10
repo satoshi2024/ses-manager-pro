@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title>外部アカウント・ライセンス管理 - SES Manager Pro</title>
+    <title>外部アカウント・ライセンス管理</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid p-4">
@@ -70,20 +70,23 @@
                 <select class="form-select form-select-sm bg-dark text-white border-secondary" id="filterStatusSelect" style="width: 150px;">
                     <option value="">全ステータス</option>
                     <option value="OUTBOX" sec:authorize="hasAnyRole('管理者','HR')">失効要求の未処理一覧（全法人）</option>
-                    <option value="PENDING_CONFIRMATION">PENDING_CONFIRMATION (確認待ち)</option>
-                    <option value="UNKNOWN">UNKNOWN (要確認)</option>
-                    <option value="EXCEPTION_HOLD">EXCEPTION_HOLD (保留)</option>
-                    <option value="ACTIVE">ACTIVE (有効)</option>
-                    <option value="SUSPENDED">SUSPENDED (停止中)</option>
-                    <option value="REVOKED">REVOKED (失効済)</option>
+                    <option value="PENDING_CONFIRMATION">確認待ち</option>
+                    <option value="UNKNOWN">要確認</option>
+                    <option value="EXCEPTION_HOLD">保留</option>
+                    <option value="ACTIVE">有効</option>
+                    <option value="SUSPENDED">停止中</option>
+                    <option value="REVOKED">失効済</option>
                 </select>
+                <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" id="btnFilterAccounts">
+                    <i class="bi bi-funnel me-1"></i><span th:text="#{common.filter}">絞り込み</span>
+                </button>
             </div>
         </div>
         <div class="card-body p-0">
             <div class="table-responsive">
                 <table class="table table-dark table-hover mb-0 align-middle">
                     <thead class="table-dark text-secondary small">
-                        <tr>
+                        <tr class="text-nowrap">
                             <th>システム</th>
                             <th>アカウント識別子</th>
                             <th>紐付け先</th>
@@ -98,7 +101,7 @@
                         </tr>
                     </thead>
                     <tbody id="accountTableBody">
-                        <tr><td colspan="11" class="text-center py-4 text-muted">読み込み中...</td></tr>
+                        <tr class="text-nowrap"><td colspan="11" class="text-center py-4 text-muted">読み込み中...</td></tr>
                     </tbody>
                 </table>
             </div>

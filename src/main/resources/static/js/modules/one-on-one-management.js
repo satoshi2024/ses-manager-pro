@@ -20,17 +20,28 @@ function load(p) {
     });
 }
 
+function oneOnOneStatusBadge(status) {
+    const map = {
+        '申請': 'status-info',
+        '日程確定': 'status-primary',
+        '実施済': 'status-success',
+        '取消': 'status-secondary'
+    };
+    const cls = map[status] || 'status-secondary';
+    return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(status || '-')}</span>`;
+}
+
 function render(rows) {
     const body = document.getElementById('oneonone-body');
     if (!rows.length) { body.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">—</td></tr>'; return; }
     body.innerHTML = rows.map(r => `<tr>
-        <td>${SES.escapeHtml(r.engineerName || '')}</td>
-        <td>${SES.escapeHtml(r.counterpartName || '')}</td>
+        <td class="text-nowrap">${SES.escapeHtml(r.engineerName || '')}</td>
+        <td class="text-nowrap">${SES.escapeHtml(r.counterpartName || '')}</td>
         <td>${SES.escapeHtml((r.candidateDates || []).join(', '))}</td>
-        <td>${SES.escapeHtml(r.scheduledAt || '—')}</td>
-        <td>${SES.escapeHtml(r.status)}</td>
-        <td>${r.privateNoteRef ? '<span class="badge bg-danger">HR限定</span>' : '—'}</td>
-        <td><button class="btn btn-sm btn-outline-primary" data-id="${r.id}">${SES.escapeHtml(SES.i18n.t('common.detail','詳細'))}</button></td>
+        <td class="text-nowrap">${SES.escapeHtml(r.scheduledAt ? String(r.scheduledAt).replace('T', ' ').substring(0, 16) : '—')}</td>
+        <td class="text-nowrap">${oneOnOneStatusBadge(r.status)}</td>
+        <td class="text-nowrap">${r.privateNoteRef ? '<span class="status-badge status-danger">HR限定</span>' : '—'}</td>
+        <td class="text-end text-nowrap"><button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-id="${r.id}">${SES.escapeHtml(SES.i18n.t('common.detail','詳細'))}</button></td>
     </tr>`).join('');
     body.querySelectorAll('button[data-id]').forEach(b => b.addEventListener('click', () => openDetail(Number(b.dataset.id))));
     const totalPages = Math.max(1, Math.ceil(page.total / page.size));
@@ -51,7 +62,7 @@ function openDetail(id) {
             <dt class="col-3">要員</dt><dd class="col-9">${SES.escapeHtml(r.engineerName || '')}</dd>
             <dt class="col-3">相手</dt><dd class="col-9">${SES.escapeHtml(r.counterpartName || '')}</dd>
             <dt class="col-3">候補日</dt><dd class="col-9">${SES.escapeHtml((r.candidateDates || []).join(', '))}</dd>
-            <dt class="col-3">状態</dt><dd class="col-9">${SES.escapeHtml(r.status)}</dd>
+            <dt class="col-3">状態</dt><dd class="col-9">${oneOnOneStatusBadge(r.status)}</dd>
             <dt class="col-3">実施記録</dt><dd class="col-9">${SES.escapeHtml(r.employeeVisibleNote || '—')}</dd>
         </dl>`;
         if (canSchedule) {
@@ -68,13 +79,13 @@ function openDetail(id) {
             html += `<button class="btn btn-sm btn-outline-danger mb-2" id="btn-cancel">${SES.escapeHtml(SES.i18n.t('oneOnOne.cancel','取消'))}</button>`;
         }
         if (r.privateNoteRef) {
-            html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNote','confidential相談（HR限定）'))}</label>
+            html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNote','機密相談（HR限定）'))}</label>
                 <textarea class="form-control form-control-sm bg-dark border-secondary text-light" id="private-note" rows="3">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNoteHint','保存済み。更新する場合は入力して保存'))}</textarea></div>
-                <button class="btn btn-sm btn-outline-warning mb-2" id="btn-private">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateSave','confidential保存'))}</button>`;
+                <button class="btn btn-sm btn-outline-warning mb-2" id="btn-private">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateSave','機密メモ保存'))}</button>`;
         } else {
-            html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNote','confidential相談（HR限定）'))}</label>
+            html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNote','機密相談（HR限定）'))}</label>
                 <textarea class="form-control form-control-sm bg-dark border-secondary text-light" id="private-note" rows="3"></textarea></div>
-                <button class="btn btn-sm btn-outline-warning mb-2" id="btn-private">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateSave','confidential保存'))}</button>`;
+                <button class="btn btn-sm btn-outline-warning mb-2" id="btn-private">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateSave','機密メモ保存'))}</button>`;
         }
         document.getElementById('detail-body').innerHTML = html;
         const btn = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };

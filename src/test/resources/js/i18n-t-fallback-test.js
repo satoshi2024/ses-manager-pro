@@ -77,6 +77,27 @@ check('numeric and null arguments are still stringified', () => {
     const SES = loadSes({ 'pair': '{0}:{1}' });
     assert.strictEqual(SES.i18n.t('pair', 0, null), '0:null');
 });
+check('existing key with named placeholders accepts trailing fallback without breaking substitution', () => {
+    const SES = loadSes({ 'approval.pagination': '全 {total} 件 ({current}/{pages}ページ)' });
+    assert.strictEqual(
+        SES.i18n.t('approval.pagination', { total: 12, current: 1, pages: 2 }, 'fallback {total}'),
+        '全 12 件 (1/2ページ)'
+    );
+});
+check('missing key with named placeholders falls back to trailing template and interpolates', () => {
+    const SES = loadSes({});
+    assert.strictEqual(
+        SES.i18n.t('approval.pagination', { total: 12, current: 1, pages: 2 }, '全 {total} 件 ({current}/{pages}ページ)'),
+        '全 12 件 (1/2ページ)'
+    );
+});
+check('existing key with positional array accepts trailing fallback', () => {
+    const SES = loadSes({ 'common.page.info': '{0}件中 {1}～{2}件目を表示' });
+    assert.strictEqual(
+        SES.i18n.t('common.page.info', [20, 1, 10], 'fallback'),
+        '20件中 1～10件目を表示'
+    );
+});
 
 if (failures.length) {
     console.error('\n' + failures.length + ' failure(s)');

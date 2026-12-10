@@ -53,12 +53,12 @@
                         <div class="col-auto">
                             <select id="jobStatusFilter" class="form-select form-select-sm">
                                 <option value="" th:text="#{accounting.filter.allStatus}">全ステータス</option>
-                                <option value="PENDING">PENDING</option>
-                                <option value="RUNNING">RUNNING</option>
-                                <option value="SUCCEEDED">SUCCEEDED</option>
-                                <option value="RETRYABLE">RETRYABLE</option>
-                                <option value="FAILED">FAILED</option>
-                                <option value="CANCELLED">CANCELLED</option>
+                                <option value="PENDING">待機中</option>
+                                <option value="RUNNING">実行中</option>
+                                <option value="SUCCEEDED">成功</option>
+                                <option value="RETRYABLE">再試行待ち</option>
+                                <option value="FAILED">失敗</option>
+                                <option value="CANCELLED">取消済</option>
                             </select>
                         </div>
                         <div class="col-auto">
@@ -72,7 +72,10 @@
                                 <option value="DEPOSIT_RECONCILE_SYNC" th:text="#{accounting.jobType.depositReconcile}">入金消込の反映</option>
                             </select>
                         </div>
-                        <div class="col-auto">
+                        <div class="col-auto d-flex gap-2">
+                            <button type="submit" id="btnSearchJobs" class="btn btn-sm btn-outline-primary">
+                                <i class="bi bi-funnel me-1"></i><span th:text="#{common.filter}">絞り込み</span>
+                            </button>
                             <button type="button" id="btnRefreshJobs" class="btn btn-sm btn-outline-primary">
                                 <i class="bi bi-arrow-clockwise me-1"></i><span th:text="#{accounting.btn.refresh}">更新</span>
                             </button>
@@ -92,8 +95,8 @@
                             <th th:text="#{accounting.table.status}">状態</th>
                             <th th:text="#{accounting.table.attempts}">試行</th>
                             <th th:text="#{accounting.table.externalId}">外部ID</th>
-                            <th th:text="#{accounting.table.createdAt}">作成日時 / 送信日時</th>
-                            <th th:text="#{accounting.table.actions}">操作</th>
+                            <th class="text-nowrap" th:text="#{accounting.table.createdAt}">作成日時 / 送信日時</th>
+                            <th class="text-end text-nowrap" th:text="#{accounting.table.actions}">操作</th>
                         </tr>
                         </thead>
                         <tbody id="jobsTbody">
@@ -113,17 +116,20 @@
                     <select id="mappingConnSelect" class="form-select form-select-sm flex-grow-1" style="min-width: 0;"></select>
                     <select id="mappingTypeFilter" class="form-select form-select-sm flex-grow-1" style="min-width: 0;">
                         <option value="" th:text="#{accounting.filter.allObjectTypes}">全オブジェクト種別</option>
-                        <option value="CUSTOMER_PARTNER">CUSTOMER_PARTNER</option>
-                        <option value="BP_PARTNER">BP_PARTNER</option>
-                        <option value="ACCOUNT_SALES">ACCOUNT_SALES</option>
-                        <option value="ACCOUNT_PURCHASE">ACCOUNT_PURCHASE</option>
-                        <option value="ACCOUNT_EXPENSE">ACCOUNT_EXPENSE</option>
-                        <option value="TAX_SALES_10">TAX_SALES_10</option>
-                        <option value="TAX_SALES_8">TAX_SALES_8</option>
-                        <option value="TAX_SALES_0">TAX_SALES_0</option>
-                        <option value="TAX_PURCHASE_10">TAX_PURCHASE_10</option>
-                        <option value="SECTION">SECTION</option>
+                        <option value="CUSTOMER_PARTNER">顧客取引先</option>
+                        <option value="BP_PARTNER">BP取引先</option>
+                        <option value="ACCOUNT_SALES">売上勘定科目</option>
+                        <option value="ACCOUNT_PURCHASE">仕入勘定科目</option>
+                        <option value="ACCOUNT_EXPENSE">経費勘定科目</option>
+                        <option value="TAX_SALES_10">売上税区分 (10%)</option>
+                        <option value="TAX_SALES_8">売上税区分 (8%)</option>
+                        <option value="TAX_SALES_0">売上税区分 (0%)</option>
+                        <option value="TAX_PURCHASE_10">仕入税区分 (10%)</option>
+                        <option value="SECTION">部門</option>
                     </select>
+                    <button type="button" class="btn btn-sm btn-outline-primary text-nowrap flex-shrink-0" id="btnSearchMappings">
+                        <i class="bi bi-funnel me-1"></i><span th:text="#{common.filter}">絞り込み</span>
+                    </button>
                 </div>
                 <button type="button" class="btn btn-sm btn-primary" id="btnNewMapping">
                     <i class="bi bi-plus-lg me-1"></i><span th:text="#{accounting.btn.newMapping}">新規マッピング登録</span>
@@ -362,16 +368,16 @@
                         <div class="mb-3">
                             <label class="form-label small fw-bold" th:text="#{accounting.modal.objectType}">オブジェクト種別</label>
                             <select id="modalObjectType" class="form-select form-select-sm" required>
-                                <option value="CUSTOMER_PARTNER">CUSTOMER_PARTNER</option>
-                                <option value="BP_PARTNER">BP_PARTNER</option>
-                                <option value="ACCOUNT_SALES">ACCOUNT_SALES</option>
-                                <option value="ACCOUNT_PURCHASE">ACCOUNT_PURCHASE</option>
-                                <option value="ACCOUNT_EXPENSE">ACCOUNT_EXPENSE</option>
-                                <option value="TAX_SALES_10">TAX_SALES_10</option>
-                                <option value="TAX_SALES_8">TAX_SALES_8</option>
-                                <option value="TAX_SALES_0">TAX_SALES_0</option>
-                                <option value="TAX_PURCHASE_10">TAX_PURCHASE_10</option>
-                                <option value="SECTION">SECTION</option>
+                                <option value="CUSTOMER_PARTNER">顧客取引先</option>
+                                <option value="BP_PARTNER">BP取引先</option>
+                                <option value="ACCOUNT_SALES">売上勘定科目</option>
+                                <option value="ACCOUNT_PURCHASE">仕入勘定科目</option>
+                                <option value="ACCOUNT_EXPENSE">経費勘定科目</option>
+                                <option value="TAX_SALES_10">売上税区分 (10%)</option>
+                                <option value="TAX_SALES_8">売上税区分 (8%)</option>
+                                <option value="TAX_SALES_0">売上税区分 (0%)</option>
+                                <option value="TAX_PURCHASE_10">仕入税区分 (10%)</option>
+                                <option value="SECTION">部門</option>
                             </select>
                         </div>
                         <div class="mb-3">

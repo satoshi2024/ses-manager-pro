@@ -52,6 +52,10 @@ public class GlobalControllerAdvice {
             new NavRoute("/accounting/integration", "/accounting/integration"),
             new NavRoute("/ai/evaluation", "/ai/evaluation"),
             new NavRoute("/ai/matching", "/ai/matching"),
+            new NavRoute("/copilot", "/copilot"),
+            new NavRoute("/feature-enablement", "/feature-enablement"),
+            new NavRoute("/inbound-invoice", "/invoice"),
+            new NavRoute("/security", "/security"),
             new NavRoute("/engineer", "/engineer"),
             new NavRoute("/lifecycle", "/lifecycle"),
             new NavRoute("/certification-learning-skill-gap", "/certification-learning-skill-gap"),
@@ -111,6 +115,9 @@ public class GlobalControllerAdvice {
      */
     @org.springframework.beans.factory.annotation.Autowired
     private ObjectProvider<com.ses.config.feature.FeatureSwitches> featureSwitchesProvider;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.core.env.Environment environment;
 
     @ModelAttribute("currentUri")
     public String currentUri(HttpServletRequest request) {
@@ -284,15 +291,15 @@ public class GlobalControllerAdvice {
         }
         try {
             if ("管理者".equals(role)) {
-                return menuCacheService.getAllMenuKeys();
+                return filterProfileExcludedMenus(menuCacheService.getAllMenuKeys());
             }
             List<String> roleMenuKeys = menuCacheService.getMenuKeysByRole(role);
             com.ses.service.security.AuthorizationService authorizationService =
                     authorizationServiceProvider.getIfAvailable();
             if (authorizationService == null) {
-                return roleMenuKeys;
+                return filterProfileExcludedMenus(roleMenuKeys);
             }
-            return menuCacheService.getAllMenus().stream()
+            return filterProfileExcludedMenus(menuCacheService.getAllMenus().stream()
                     .filter(menu -> roleMenuKeys.contains(menu.getMenuKey()))
                     .filter(menu -> {
                         String apiPrefix = menu.getApiPrefix();
@@ -303,11 +310,23 @@ public class GlobalControllerAdvice {
                         return action != null && authorizationService.isAllowed(authentication, action);
                     })
                     .map(com.ses.entity.Menu::getMenuKey)
-                    .toList();
+                    .toList());
         } catch (Exception e) {
             log.warn("メニュー権限の取得に失敗しました（role={}）", role, e);
             return Collections.emptyList();
         }
+    }
+
+    private List<String> filterProfileExcludedMenus(List<String> menuKeys) {
+        if (menuKeys == null || menuKeys.isEmpty()) {
+            return menuKeys;
+        }
+        if (environment != null && environment.acceptsProfiles(org.springframework.core.env.Profiles.of("prod"))) {
+            return menuKeys.stream()
+                    .filter(key -> !"ai-evaluation".equals(key))
+                    .toList();
+        }
+        return menuKeys;
     }
 
     /**

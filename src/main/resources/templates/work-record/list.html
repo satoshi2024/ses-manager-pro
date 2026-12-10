@@ -25,7 +25,7 @@
             <form class="row g-3 align-items-end" id="searchForm" onsubmit="return false;">
                 <div class="col-md-3">
                     <label class="form-label text-muted small mb-1" th:text="#{workRecord.filter.month}">対象月</label>
-                    <input type="month" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" id="workMonth" onchange="applyWorkRecordFilters()">
+                    <input type="month" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" id="workMonth">
                 </div>
                 <div class="col-md-3">
                     <label class="form-label text-muted small mb-1" th:text="#{common.keyword}">キーワード</label>
@@ -33,7 +33,7 @@
                 </div>
                 <div class="col-md-2">
                     <label class="form-label text-muted small mb-1" th:text="#{workRecord.table.status}">ステータス</label>
-                    <select class="form-select form-select-sm bg-secondary text-white border-dark" id="workRecordStatus" onchange="applyWorkRecordFilters()">
+                    <select class="form-select form-select-sm bg-secondary text-white border-dark" id="workRecordStatus">
                         <option value="" th:text="#{common.all}">すべて</option>
                         <option value="未入力">未入力</option>
                         <option value="入力中">入力中</option>
@@ -43,7 +43,7 @@
                     </select>
                 </div>
                 <div class="col-md-2">
-                    <button type="button" class="btn btn-sm btn-outline-primary w-100 border-dark text-accent-blue hover-bg-blue" onclick="applyWorkRecordFilters()">
+                    <button type="button" class="btn btn-sm btn-outline-primary w-100 text-nowrap" onclick="applyWorkRecordFilters()">
                         <i class="bi bi-search me-1"></i><th:block th:text="#{common.btn.search}">検索</th:block>
                     </button>
                 </div>
@@ -63,9 +63,9 @@
                 <h6 class="text-white mb-0"><i class="bi bi-hourglass-split me-1 text-warning"></i><th:block th:text="#{workRecord.pending.title}">承認滞留状況</th:block></h6>
                 <div class="small text-muted" id="pending-approval-summary"></div>
             </div>
-            <div class="table-responsive">
+            <div class="table-responsive" style="max-height: 200px; overflow-y: auto;">
                 <table class="table table-dark table-sm mb-0">
-                    <thead class="table-secondary border-dark">
+                    <thead class="table-secondary border-dark sticky-top">
                         <tr>
                             <th class="text-muted small text-uppercase" th:text="#{workRecord.table.engineerProject}">要員・案件</th>
                             <th class="text-muted small text-uppercase" th:text="#{workRecord.table.contractNo}">契約番号</th>
@@ -84,15 +84,16 @@
             <div class="table-responsive">
                 <table class="table table-dark table-hover table-striped mb-0 align-middle">
                     <thead class="table-secondary border-dark">
-                        <tr>
+                        <tr class="text-nowrap">
                             <th class="px-4 py-3 text-muted small text-uppercase" th:text="#{workRecord.table.engineerProject}">要員・案件</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.contractNo}">契約番号</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.settlementRange}">精算幅</th>
-                            <th class="py-3 text-muted small text-uppercase" style="width: 150px;" th:text="#{workRecord.table.actualHours}">実績(h)</th>
-                            <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.billingAmount}">請求額(円)</th>
-                            <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.paymentAmount}">支払額(円)</th>
+                            <th class="py-3 text-muted small text-uppercase" style="width: 120px;" th:text="#{workRecord.table.actualHours}">実績(h)</th>
+                            <th class="py-3 text-end text-muted small text-uppercase" th:text="#{workRecord.table.billingAmount}">請求額(円)</th>
+                            <th class="py-3 text-end text-muted small text-uppercase" th:text="#{workRecord.table.paymentAmount}">支払額(円)</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.status}">ステータス</th>
-                            <th class="px-4 py-3 text-muted small text-uppercase" th:text="#{workRecord.table.remarks}">備考</th>
+                            <th class="py-3 text-muted small text-uppercase" th:text="#{workRecord.table.remarks}">備考</th>
+                            <th class="px-4 py-3 text-end text-muted small text-uppercase" th:text="#{common.actions}">操作</th>
                         </tr>
                     </thead>
                     <tbody class="border-top-0" id="work-record-table-body">
@@ -107,7 +108,7 @@
     <div class="d-flex justify-content-between align-items-center mt-3 mb-4" id="work-record-pagination-container">
         <div class="text-muted small" id="work-record-page-info"></div>
         <div class="d-flex align-items-center gap-2">
-            <select class="form-select form-select-sm bg-secondary text-white border-dark" id="work-record-page-size" style="width: auto;" onchange="changeWorkRecordPageSize(this.value)">
+            <select class="form-select form-select-sm" id="work-record-page-size" style="width: auto;" onchange="changeWorkRecordPageSize(this.value)">
                 <option value="20">20件</option>
                 <option value="50" selected>50件</option>
                 <option value="100">100件</option>

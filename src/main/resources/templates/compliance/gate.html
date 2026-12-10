@@ -3,44 +3,44 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{compliance.gate.title} + ' - ' + #{app.name}">派遣コンプライアンスG2 - SES Manager Pro</title>
+    <title th:text="#{compliance.gate.title}">派遣コンプライアンス管理</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light">
             <i class="bi bi-shield-check me-2 text-warning"></i>
-            <th:block th:text="#{compliance.gate.title}">派遣コンプライアンスG2</th:block>
+            <th:block th:text="#{compliance.gate.title}">派遣コンプライアンス管理</th:block>
         </h2>
         <div class="text-muted small" id="gateCapabilityNote">
-            <span class="badge bg-secondary" th:text="#{compliance.gate.capabilityLoading}">capability読み込み中...</span>
+            <span class="badge bg-secondary" th:text="#{compliance.gate.capabilityLoading}">権限を読み込み中...</span>
         </div>
     </div>
 
     <ul class="nav nav-tabs nav-dark mb-3" id="gateTabs" role="tablist">
         <li class="nav-item" role="presentation">
             <button class="nav-link active" id="tab-mapping" data-bs-toggle="tab" data-bs-target="#pane-mapping" type="button" role="tab"
-                    th:text="#{compliance.gate.tab.mapping}">Mapping</button>
+                    th:text="#{compliance.gate.tab.mapping}">マッピング</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="tab-reviewer-type" data-bs-toggle="tab" data-bs-target="#pane-reviewer-type" type="button" role="tab"
-                    th:text="#{compliance.gate.tab.reviewerType}">Reviewer Type</button>
+                    th:text="#{compliance.gate.tab.reviewerType}">審査者種別</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="tab-policy" data-bs-toggle="tab" data-bs-target="#pane-policy" type="button" role="tab"
-                    th:text="#{compliance.gate.tab.policy}">Review Policy</button>
+                    th:text="#{compliance.gate.tab.policy}">審査ポリシー</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="tab-assignment" data-bs-toggle="tab" data-bs-target="#pane-assignment" type="button" role="tab"
-                    th:text="#{compliance.gate.tab.assignment}">Assignment</button>
+                    th:text="#{compliance.gate.tab.assignment}">担当者割当て</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="tab-approval" data-bs-toggle="tab" data-bs-target="#pane-approval" type="button" role="tab"
-                    th:text="#{compliance.gate.tab.approval}">Internal Approval</button>
+                    th:text="#{compliance.gate.tab.approval}">内部承認</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="tab-external-review" data-bs-toggle="tab" data-bs-target="#pane-external-review" type="button" role="tab"
-                    th:text="#{compliance.gate.tab.externalReview}">External Review</button>
+                    th:text="#{compliance.gate.tab.externalReview}">外部レビュー</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="tab-verification" data-bs-toggle="tab" data-bs-target="#pane-verification" type="button" role="tab"
@@ -48,11 +48,11 @@
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="tab-active" data-bs-toggle="tab" data-bs-target="#pane-active" type="button" role="tab"
-                    th:text="#{compliance.gate.tab.active}">ACTIVE</button>
+                    th:text="#{compliance.gate.tab.active}">有効化</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="tab-event-history" data-bs-toggle="tab" data-bs-target="#pane-event-history" type="button" role="tab"
-                    th:text="#{compliance.gate.tab.eventHistory}">Event History</button>
+                    th:text="#{compliance.gate.tab.eventHistory}">イベント履歴</button>
         </li>
     </ul>
 
@@ -61,18 +61,18 @@
         <div class="tab-pane fade show active" id="pane-mapping" role="tabpanel">
             <div class="card bg-secondary border-dark shadow-sm">
                 <div class="card-header d-flex justify-content-between align-items-center">
-                    <span class="text-light"><i class="bi bi-diagram-3 me-1"></i><th:block th:text="#{compliance.gate.tab.mapping}">Mapping</th:block></span>
-                    <button class="btn btn-sm btn-primary" id="btnCreateMapping" th:text="#{compliance.gate.newMapping}">新規Mapping</button>
+                    <span class="text-light"><i class="bi bi-diagram-3 me-1"></i><th:block th:text="#{compliance.gate.tab.mapping}">マッピング</th:block></span>
+                    <button class="btn btn-sm btn-primary" id="btnCreateMapping" th:text="#{compliance.gate.newMapping}">新規マッピング</button>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-dark table-hover mb-0 align-middle">
                         <thead>
                         <tr>
-                            <th th:text="#{compliance.gate.mapping.code}">mappingCode</th>
-                            <th th:text="#{compliance.gate.mapping.version}">version</th>
-                            <th th:text="#{compliance.gate.mapping.status}">status</th>
+                            <th th:text="#{compliance.gate.mapping.code}">マッピングコード</th>
+                            <th th:text="#{compliance.gate.mapping.version}">バージョン</th>
+                            <th th:text="#{compliance.gate.mapping.status}">ステータス</th>
                             <th th:text="#{compliance.gate.mapping.effective}">有効期間</th>
-                            <th th:text="#{compliance.gate.mapping.hash}">mappingHash</th>
+                            <th th:text="#{compliance.gate.mapping.hash}">検証ハッシュ</th>
                             <th></th>
                         </tr>
                         </thead>
@@ -88,18 +88,18 @@
         <div class="tab-pane fade" id="pane-reviewer-type" role="tabpanel">
             <div class="card bg-secondary border-dark shadow-sm">
                 <div class="card-header d-flex justify-content-between align-items-center">
-                    <span class="text-light"><i class="bi bi-person-badge me-1"></i><th:block th:text="#{compliance.gate.tab.reviewerType}">Reviewer Type</th:block></span>
-                    <button class="btn btn-sm btn-primary" id="btnCreateReviewerType" th:text="#{compliance.gate.newReviewerType}">新規Reviewer Type</button>
+                    <span class="text-light"><i class="bi bi-person-badge me-1"></i><th:block th:text="#{compliance.gate.tab.reviewerType}">審査者種別</th:block></span>
+                    <button class="btn btn-sm btn-primary" id="btnCreateReviewerType" th:text="#{compliance.gate.newReviewerType}">新規審査者種別</button>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-dark table-hover mb-0 align-middle">
                         <thead>
                         <tr>
-                            <th>typeCode</th>
+                            <th>種別コード</th>
                             <th th:text="#{compliance.gate.reviewerType.display}">表示名</th>
-                            <th th:text="#{compliance.gate.reviewerType.credential}">資格label</th>
-                            <th th:text="#{compliance.gate.reviewerType.required}">credential必須</th>
-                            <th>enabled</th>
+                            <th th:text="#{compliance.gate.reviewerType.credential}">資格ラベル</th>
+                            <th th:text="#{compliance.gate.reviewerType.required}">資格情報必須</th>
+                            <th>有効状態</th>
                             <th></th>
                         </tr>
                         </thead>
@@ -115,12 +115,12 @@
         <div class="tab-pane fade" id="pane-policy" role="tabpanel">
             <div class="card bg-secondary border-dark shadow-sm">
                 <div class="card-header">
-                    <span class="text-light"><i class="bi bi-list-check me-1"></i><th:block th:text="#{compliance.gate.tab.policy}">Review Policy</th:block></span>
+                    <span class="text-light"><i class="bi bi-list-check me-1"></i><th:block th:text="#{compliance.gate.tab.policy}">審査ポリシー</th:block></span>
                 </div>
                 <div class="card-body">
                     <select id="policyMappingSelect" class="form-select bg-dark text-light mb-3"></select>
                     <div id="policyContent">
-                        <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">mappingを選択してください</p>
+                        <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">マッピングを選択してください</p>
                     </div>
                 </div>
             </div>
@@ -130,12 +130,12 @@
         <div class="tab-pane fade" id="pane-assignment" role="tabpanel">
             <div class="card bg-secondary border-dark shadow-sm">
                 <div class="card-header">
-                    <span class="text-light"><i class="bi bi-person-lines-fill me-1"></i><th:block th:text="#{compliance.gate.tab.assignment}">Assignment</th:block></span>
+                    <span class="text-light"><i class="bi bi-person-lines-fill me-1"></i><th:block th:text="#{compliance.gate.tab.assignment}">担当者割当て</th:block></span>
                 </div>
                 <div class="card-body">
-                    <p class="text-muted small" th:text="#{compliance.gate.assignment.note}">workplace単位の担当assignment（active_slot=1・半開区間）</p>
+                    <p class="text-muted small" th:text="#{compliance.gate.assignment.note}">拠点単位の担当者割当て（同時有効枠は1名・開始日〜終了日未満）</p>
                     <div id="assignmentContent">
-                        <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">読み込み中...</p>
+                        <p class="text-muted small" th:text="#{js.common.loading}">読み込み中...</p>
                     </div>
                 </div>
             </div>
@@ -145,7 +145,7 @@
         <div class="tab-pane fade" id="pane-approval" role="tabpanel">
             <div class="card bg-secondary border-dark shadow-sm">
                 <div class="card-header">
-                    <span class="text-light"><i class="bi bi-check2-square me-1"></i><th:block th:text="#{compliance.gate.tab.approval}">Internal Approval</th:block></span>
+                    <span class="text-light"><i class="bi bi-check2-square me-1"></i><th:block th:text="#{compliance.gate.tab.approval}">内部承認</th:block></span>
                 </div>
                 <div class="card-body">
                     <div id="approvalContent">
@@ -159,11 +159,11 @@
         <div class="tab-pane fade" id="pane-external-review" role="tabpanel">
             <div class="card bg-secondary border-dark shadow-sm">
                 <div class="card-header">
-                    <span class="text-light"><i class="bi bi-file-earmark-check me-1"></i><th:block th:text="#{compliance.gate.tab.externalReview}">External Review</th:block></span>
+                    <span class="text-light"><i class="bi bi-file-earmark-check me-1"></i><th:block th:text="#{compliance.gate.tab.externalReview}">外部レビュー</th:block></span>
                 </div>
                 <div class="card-body">
                     <div id="externalReviewContent">
-                        <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">mappingを選択してください</p>
+                        <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">マッピングを選択してください</p>
                     </div>
                 </div>
             </div>
@@ -177,7 +177,7 @@
                 </div>
                 <div class="card-body">
                     <div id="verificationContent">
-                        <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">mappingを選択してください</p>
+                        <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">マッピングを選択してください</p>
                     </div>
                 </div>
             </div>
@@ -187,11 +187,11 @@
         <div class="tab-pane fade" id="pane-active" role="tabpanel">
             <div class="card bg-secondary border-dark shadow-sm">
                 <div class="card-header">
-                    <span class="text-light"><i class="bi bi-lightning-charge me-1"></i><th:block th:text="#{compliance.gate.tab.active}">ACTIVE</th:block></span>
+                    <span class="text-light"><i class="bi bi-lightning-charge me-1"></i><th:block th:text="#{compliance.gate.tab.active}">有効化</th:block></span>
                 </div>
                 <div class="card-body">
                     <div id="activeContent">
-                        <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">mappingを選択してください</p>
+                        <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">マッピングを選択してください</p>
                     </div>
                 </div>
             </div>
@@ -201,11 +201,11 @@
         <div class="tab-pane fade" id="pane-event-history" role="tabpanel">
             <div class="card bg-secondary border-dark shadow-sm">
                 <div class="card-header">
-                    <span class="text-light"><i class="bi bi-clock-history me-1"></i><th:block th:text="#{compliance.gate.tab.eventHistory}">Event History</th:block></span>
+                    <span class="text-light"><i class="bi bi-clock-history me-1"></i><th:block th:text="#{compliance.gate.tab.eventHistory}">イベント履歴</th:block></span>
                 </div>
                 <div class="card-body">
                     <div id="eventHistoryContent">
-                        <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">mappingを選択してください</p>
+                        <p class="text-muted small" th:text="#{compliance.gate.policy.selectHint}">マッピングを選択してください</p>
                     </div>
                 </div>
             </div>
@@ -217,16 +217,16 @@
     <div class="modal-dialog">
         <div class="modal-content bg-secondary text-light">
             <div class="modal-header">
-                <h5 class="modal-title" th:text="#{compliance.gate.newMapping}">新規Mapping</h5>
+                <h5 class="modal-title" th:text="#{compliance.gate.newMapping}">新規マッピング</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
                 <div class="mb-2">
-                    <label class="form-label small" th:text="#{compliance.gate.mapping.code}">mappingCode</label>
+                    <label class="form-label small" th:text="#{compliance.gate.mapping.code}">マッピングコード</label>
                     <input id="mappingCodeInput" class="form-control bg-dark text-light" type="text">
                 </div>
                 <div class="mb-2">
-                    <label class="form-label small" th:text="#{compliance.gate.mapping.version}">version</label>
+                    <label class="form-label small" th:text="#{compliance.gate.mapping.version}">バージョン</label>
                     <input id="mappingVersionInput" class="form-control bg-dark text-light" type="text">
                 </div>
                 <div class="mb-2">

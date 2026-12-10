@@ -119,8 +119,7 @@ function renderPagination() {
     const totalPages = Math.max(1, Math.ceil(expensePage.total / expensePage.size));
     const from = expensePage.total === 0 ? 0 : (expensePage.current - 1) * expensePage.size + 1;
     const to = Math.min(expensePage.current * expensePage.size, expensePage.total);
-    info.textContent = SES.i18n.t('common.pageInfo', '全 {0} 件中 {1}-{2} 件を表示')
-        .replace('{0}', expensePage.total).replace('{1}', from).replace('{2}', to);
+    info.textContent = SES.i18n.t('common.page.info', [expensePage.total, from, to]);
     let html = '';
     for (let p = 1; p <= totalPages; p++) {
         const active = p === expensePage.current ? 'active' : '';

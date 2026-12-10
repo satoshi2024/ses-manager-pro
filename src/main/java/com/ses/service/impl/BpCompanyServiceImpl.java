@@ -267,9 +267,11 @@ public class BpCompanyServiceImpl extends ServiceImpl<BpCompanyMapper, BpCompany
             throw new BusinessException(400, "条件の有効期間が不正です（開始日は終了日以前）");
         }
         LambdaQueryWrapper<BpTerms> overlapWrapper = new LambdaQueryWrapper<>();
-        overlapWrapper.eq(BpTerms::getBpCompanyId, bpCompanyId)
-                .le(BpTerms::getEffectiveFrom, terms.getEffectiveTo() != null ? terms.getEffectiveTo() : LocalDate.MAX)
-                .and(w -> w.isNull(BpTerms::getEffectiveTo).or().ge(BpTerms::getEffectiveTo, terms.getEffectiveFrom()));
+        overlapWrapper.eq(BpTerms::getBpCompanyId, bpCompanyId);
+        if (terms.getEffectiveTo() != null) {
+            overlapWrapper.le(BpTerms::getEffectiveFrom, terms.getEffectiveTo());
+        }
+        overlapWrapper.and(w -> w.isNull(BpTerms::getEffectiveTo).or().ge(BpTerms::getEffectiveTo, terms.getEffectiveFrom()));
         if (termsMapper.selectCount(overlapWrapper) > 0) {
             throw new BusinessException(409, "同一BP会社に重複する有効期間の支払条件が存在します");
         }

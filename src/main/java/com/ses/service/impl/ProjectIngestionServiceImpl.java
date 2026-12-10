@@ -114,8 +114,8 @@ public class ProjectIngestionServiceImpl
         job.setVersion(0);
         if (baseMapper.insert(job) != 1) throw BusinessException.of("error.systemError");
         log.info("案件メール取込ジョブを作成しました (FILE): jobId={}", job.getId());
-        ProjectIngestionService self = selfProvider.getIfAvailable();
-        if (self != null) self.parseAsync(job.getId(), tenantId);
+        ProjectIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
+        if (self != null) self.parseAsync(job.getId(), tenantId, job.getLegalEntityId());
         return job;
     }
 
@@ -132,8 +132,8 @@ public class ProjectIngestionServiceImpl
         job.setVersion(0);
         if (baseMapper.insert(job) != 1) throw BusinessException.of("error.systemError");
         log.info("案件メール取込ジョブを作成しました (PASTE): jobId={}", job.getId());
-        ProjectIngestionService self = selfProvider.getIfAvailable();
-        if (self != null) self.parseAsync(job.getId(), tenantId);
+        ProjectIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
+        if (self != null) self.parseAsync(job.getId(), tenantId, job.getLegalEntityId());
         return job;
     }
 
@@ -150,15 +150,34 @@ public class ProjectIngestionServiceImpl
     @Override
     @Async("taskExecutor")
     public void parseAsync(Long id, String tenantId) {
+        parseAsync(id, tenantId, null);
+    }
+
+    @Override
+    @Async("taskExecutor")
+    public void parseAsync(Long id, String tenantId, Long expectedLegalEntityId) {
         if (tenantId == null || tenantId.isBlank()) {
             throw BusinessException.of(403, "error.tenant.contextRequired");
         }
-        AccountingTenantContextHolder.runWithTenant(tenantId, () -> parseInTenant(id, tenantId));
+        AccountingTenantContextHolder.runWithTenant(tenantId,
+                () -> parseInTenant(id, tenantId, expectedLegalEntityId));
     }
 
-    private void parseInTenant(Long id, String tenantId) {
+    private void parseInTenant(Long id, String tenantId, Long expectedLegalEntityId) {
         ProjectIngestion job = baseMapper.selectByIdForTenant(id, tenantId);
         if (job == null) return;
+        if (!STATUS_PENDING.equals(job.getStatus())
+                && !STATUS_REVIEW.equals(job.getStatus())
+                && !STATUS_FAILED.equals(job.getStatus())) {
+            log.warn("案件メール取込の不正な状態遷移をスキップしました: id={}, status={}", id, job.getStatus());
+            return;
+        }
+        try {
+            assertAsyncJobLegalEntity(job, expectedLegalEntityId);
+        } catch (BusinessException e) {
+            log.warn("案件メール非同期解析開始前の法人境界検証に失敗しました: jobId={}, code={}", id, e.getMessage());
+            return;
+        }
         Integer expectedVersion = versionOf(job);
         if (baseMapper.casStatusForTenant(id, tenantId, job.getStatus(), STATUS_PARSING,
                 expectedVersion) != 1) {
@@ -167,9 +186,9 @@ public class ProjectIngestionServiceImpl
         }
         ProjectIngestion parsingJob = baseMapper.selectByIdForTenant(id, tenantId);
         if (parsingJob == null) return;
-        assertJobLegalEntity(parsingJob);
         Integer parsingVersion = versionOf(parsingJob);
         try {
+            assertAsyncJobLegalEntity(parsingJob, expectedLegalEntityId);
             String text = parsingJob.getRawText();
             if ("EML".equals(parsingJob.getSourceType())) {
                 String storedName = parsingJob.getStoredFileName();
@@ -203,8 +222,8 @@ public class ProjectIngestionServiceImpl
         if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
             throw BusinessException.of("error.projectIngestion.invalidStatus");
         }
-        ProjectIngestionService self = selfProvider.getIfAvailable();
-        if (self != null) self.parseAsync(id, tenantId);
+        ProjectIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
+        if (self != null) self.parseAsync(id, tenantId, job.getLegalEntityId());
     }
 
     @Override
@@ -337,6 +356,20 @@ public class ProjectIngestionServiceImpl
             throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
         }
         legalEntityContextService.assertCurrent(job.getLegalEntityId());
+    }
+
+    /** 非同期ワーカーはHTTP認証コンテキストを持たないため、ジョブに刻印済みの法人IDと期待値のみを検証する。 */
+    private void assertAsyncJobLegalEntity(ProjectIngestion job, Long expectedLegalEntityId) {
+        if (job == null || job.getLegalEntityId() == null) {
+            throw BusinessException.of(403, "LEGAL_ENTITY_CONTEXT_REQUIRED");
+        }
+        if (expectedLegalEntityId != null) {
+            if (legalEntityContextService != null) {
+                legalEntityContextService.assertSame(expectedLegalEntityId, job.getLegalEntityId());
+            } else if (!java.util.Objects.equals(expectedLegalEntityId, job.getLegalEntityId())) {
+                throw BusinessException.of(403, "LEGAL_ENTITY_MISMATCH");
+            }
+        }
     }
 
     private ProjectIngestion getJobOrThrowForUpdate(Long id, String tenantId) {

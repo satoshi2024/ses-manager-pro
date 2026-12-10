@@ -80,10 +80,19 @@ function renderPagination(pageData) {
 
     if (pageData.pages <= 1) return;
 
-    for (let i = 1; i <= pageData.pages; i++) {
-        const active = i === pageData.current ? 'active' : '';
-        ul.append(`<li class="page-item ${active}"><a class="page-link bg-dark border-secondary text-light" href="#" onclick="loadBpCompanies(${i}); return false;">${i}</a></li>`);
-    }
+    ul.append(`<li class="page-item ${pageData.current <= 1 ? 'disabled' : ''}"><a class="page-link bg-dark border-secondary text-light" href="#" onclick="loadBpCompanies(${Math.max(1, pageData.current - 1)}); return false;"><i class="bi bi-chevron-left"></i></a></li>`);
+    const pageItems = (window.SES && SES.pagination && typeof SES.pagination.pageRange === 'function')
+        ? SES.pagination.pageRange(pageData.current, pageData.pages)
+        : Array.from({ length: pageData.pages }, (_, idx) => idx + 1);
+    pageItems.forEach(item => {
+        if (item === '...') {
+            ul.append(`<li class="page-item disabled"><span class="page-link bg-dark border-secondary text-muted">...</span></li>`);
+        } else {
+            const active = item === pageData.current ? 'active' : '';
+            ul.append(`<li class="page-item ${active}"><a class="page-link bg-dark border-secondary text-light" href="#" onclick="loadBpCompanies(${item}); return false;">${item}</a></li>`);
+        }
+    });
+    ul.append(`<li class="page-item ${pageData.current >= pageData.pages ? 'disabled' : ''}"><a class="page-link bg-dark border-secondary text-light" href="#" onclick="loadBpCompanies(${Math.min(pageData.pages, pageData.current + 1)}); return false;"><i class="bi bi-chevron-right"></i></a></li>`);
 }
 
 function openBpCompanyModal() {
@@ -127,6 +136,16 @@ function saveBpCompany() {
     });
 }
 
+function bpEntityTypeLabel(type) {
+    const map = { CORPORATE: '法人', INDIVIDUAL: '個人事業主' };
+    return map[type] || type || '-';
+}
+
+function bpStatusLabel(status) {
+    const map = { ACTIVE: '取引中', SUSPENDED: '取引停止', DRAFT: '下書き', CLOSED: '取引終了' };
+    return map[status] || status || '-';
+}
+
 function loadBpCompanyDetail(id) {
     $.ajax({
         url: `/api/bp-companies/${id}`,
@@ -135,8 +154,8 @@ function loadBpCompanyDetail(id) {
             if (res.code === 200) {
                 const c = res.data;
                 $('#headerLegalName').text(c.legalName);
-                $('#headerEntityType').text(c.entityType);
-                $('#headerStatus').text(c.status);
+                $('#headerEntityType').text(bpEntityTypeLabel(c.entityType));
+                $('#headerStatus').text(bpStatusLabel(c.status));
                 $('#detailLegalName').text(c.legalName);
                 $('#detailNameKana').text(c.nameKana || '-');
                 $('#detailCorporateNumber').text(c.corporateNumber || '-');
@@ -156,7 +175,7 @@ function toggleBpStatus(targetStatus) {
 
     Swal.fire({
         title: 'ステータス更新',
-        text: `取引状況を [${targetStatus}] に変更しますか？`,
+        text: `取引状況を [${bpStatusLabel(targetStatus)}] に変更しますか？`,
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: '実行',

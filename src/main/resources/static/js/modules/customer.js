@@ -3,32 +3,44 @@ $(document).ready(function() {
 });
 
 let followUpCounts = {};
+let followUpsLoadingPromise = null;
 
-function loadCustomers(page = 1) {
-    // まず要フォロー一覧を取得
-    $.ajax({
+function loadFollowUps(force = false) {
+    if (!force && followUpsLoadingPromise) {
+        return followUpsLoadingPromise;
+    }
+    followUpsLoadingPromise = $.ajax({
         url: '/api/customers/follow-ups',
-        method: 'GET',
-        success: function(res) {
-            followUpCounts = {};
-            if (res.code === 200 && res.data) {
-                let total = 0;
-                res.data.forEach(f => {
-                    followUpCounts[f.customerId] = (followUpCounts[f.customerId] || 0) + 1;
-                    total++;
-                });
-                if (total > 0) {
-                    $('#total-followup-badge').text(`${total}${SES.i18n.t('customer.followUp')}`).removeClass('d-none');
-                } else {
-                    $('#total-followup-badge').addClass('d-none');
-                }
+        method: 'GET'
+    }).done(function(res) {
+        followUpCounts = {};
+        if (res.code === 200 && res.data) {
+            let total = 0;
+            res.data.forEach(f => {
+                followUpCounts[f.customerId] = (followUpCounts[f.customerId] || 0) + 1;
+                total++;
+            });
+            if (total > 0) {
+                $('#total-followup-badge').text(`${total}${SES.i18n.t('customer.followUp')}`).removeClass('d-none');
+            } else {
+                $('#total-followup-badge').addClass('d-none');
             }
-            fetchCustomerList(page);
-        },
-        error: function(err) {
-            console.error('Follow-ups fetch error:', err);
-            fetchCustomerList(page);
         }
+    }).fail(function(err) {
+        console.error('Follow-ups fetch error:', err);
+    }).always(function() {
+        followUpsLoadingPromise = null;
+    });
+    return followUpsLoadingPromise;
+}
+
+function loadCustomers(page = 1, refreshFollowUps = true) {
+    if (!refreshFollowUps) {
+        fetchCustomerList(page);
+        return;
+    }
+    loadFollowUps(true).always(function() {
+        fetchCustomerList(page);
     });
 }
 
@@ -49,7 +61,7 @@ function fetchCustomerList(page) {
             if (res.code === 200 && res.data) {
                 renderCustomers(res.data.records || res.data);
                 if (res.data.total !== undefined) {
-                    renderPagination(res.data, 'loadCustomers');
+                    renderPagination(res.data, 'fetchCustomerList');
                 }
             } else {
                 Toast.error(SES.i18n.t('error.getDataFailed'));
@@ -88,7 +100,7 @@ function renderPagination(pageData, loadFuncName) {
     
     for (let i = 1; i <= pageData.pages; i++) {
         if (i === pageData.current) {
-            html += `<li class="page-item active" aria-current="page"><a class="page-link bg-info border-info text-dark fw-bold" href="javascript:void(0)">${i}</a></li>`;
+            html += `<li class="page-item active" aria-current="page"><a class="page-link bg-primary border-primary text-white fw-bold" href="javascript:void(0)">${i}</a></li>`;
         } else if (i <= 3 || i >= pageData.pages - 2 || Math.abs(i - pageData.current) <= 1) {
             html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="${loadFuncName}(${i})">${i}</a></li>`;
         } else if (i === 4 && pageData.current > 5) {

@@ -30,16 +30,19 @@ function loadClosing() {
         });
 }
 
-function card(titleKey, count, items, linkFn, isGrey) {
+function card(titleKey, count, items, linkFn, severity) {
     const zero = count === 0;
-    const color = isGrey ? 'bg-secondary' : (zero ? 'bg-success' : 'bg-warning text-dark');
+    let colorClass = 'status-badge status-success';
+    if (!zero) {
+        colorClass = severity === 'danger' ? 'status-badge status-danger' : 'status-badge status-warning';
+    }
     const div = document.createElement('div');
-    div.className = 'col-md-4 col-lg-2';
+    div.className = 'col-6 col-md-4 col-xl-3';
     div.innerHTML =
         `<div class="card h-100" style="cursor:pointer">
-            <div class="card-body text-center">
-                <div class="small">${SES.escapeHtml(SES.i18n.t(titleKey))}</div>
-                <span class="badge ${color} fs-5">${count}</span>
+            <div class="card-body text-center d-flex flex-column justify-content-center align-items-center py-3">
+                <div class="small text-muted mb-2">${SES.escapeHtml(SES.i18n.t(titleKey))}</div>
+                <span class="${colorClass} fs-5 px-3 py-1">${count}</span>
             </div>
         </div>`;
     // titleKeyは既知の定数だが、クリックハンドラはdata属性経由で安全に紐付ける
@@ -51,14 +54,14 @@ function renderCards() {
     const s = closingSummary;
     const cards = document.getElementById('closingCards');
     cards.innerHTML = '';
-    cards.appendChild(card('closing.item.unentered', s.unenteredCount));
-    cards.appendChild(card('closing.item.unconfirmed', s.unconfirmedCount));
-    cards.appendChild(card('closing.item.unbilled', s.unbilledCount));
-    cards.appendChild(card('closing.item.unpaidBp', s.unpaidBpCount));
-    cards.appendChild(card('closing.item.overdue', s.overdueCount, null, null, true));
+    cards.appendChild(card('closing.item.unentered', s.unenteredCount, null, null, 'warning'));
+    cards.appendChild(card('closing.item.unconfirmed', s.unconfirmedCount, null, null, 'warning'));
+    cards.appendChild(card('closing.item.unbilled', s.unbilledCount, null, null, 'warning'));
+    cards.appendChild(card('closing.item.unpaidBp', s.unpaidBpCount, null, null, 'warning'));
+    cards.appendChild(card('closing.item.overdue', s.overdueCount, null, null, 'danger'));
     // (g) 未検収件数（R4.2）: 締めは妨げない（overdueと同じ扱い）
-    cards.appendChild(card('closing.item.unaccepted', s.unacceptedCount, null, null, true));
-    cards.appendChild(card('closing.item.compliance', s.complianceCount, null, null, true));
+    cards.appendChild(card('closing.item.unaccepted', s.unacceptedCount, null, null, 'warning'));
+    cards.appendChild(card('closing.item.compliance', s.complianceCount, null, null, 'danger'));
 
     const confirmBtn = document.getElementById('btnConfirmClosing');
     if (confirmBtn) confirmBtn.disabled = !s.readyToClose || s.closed;

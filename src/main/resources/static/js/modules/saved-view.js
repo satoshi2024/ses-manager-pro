@@ -104,7 +104,7 @@
                                 <div class="modal-body">
                                     <div class="mb-3">
                                         <label for="saved-view-name" class="form-label">ビュー名 <span class="text-danger">*</span></label>
-                                        <input type="text" class="form-control bg-dark text-white border-secondary" id="saved-view-name" placeholder="例: 東京勤務・稼動中一覧" required>
+                                        <input type="text" class="form-control bg-dark text-white border-secondary" id="saved-view-name" placeholder="例: 東京勤務・稼働中一覧" required>
                                     </div>
                                     <div class="mb-3 form-check">
                                         <input type="checkbox" class="form-check-input" id="saved-view-shared">

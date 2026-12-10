@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{project.list.header} + ' - ' + #{app.name}">案件管理 - SES Manager Pro</title>
+    <title th:text="#{project.list.header}">案件管理</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
@@ -54,7 +54,7 @@
             <div class="table-responsive">
                 <table class="table table-dark table-hover table-striped mb-0 align-middle">
                     <thead class="table-dark-header border-bottom border-dark">
-                        <tr>
+                        <tr class="text-nowrap">
                             <th scope="col" class="ps-4" th:text="#{project.table.name}">案件名</th>
                             <th scope="col" th:text="#{project.table.customer}">顧客</th>
                             <th scope="col" th:text="#{project.table.price}">単価(下限-上限)</th>

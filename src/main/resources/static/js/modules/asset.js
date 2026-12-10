@@ -6,6 +6,14 @@ $(function () {
 
     let currentPage = 1;
     const pageSize = 10;
+    const CATEGORY_LABELS = {
+        PC: 'PC',
+        MONITOR: 'ディスプレイ',
+        SMARTPHONE: 'スマートフォン',
+        TABLET: 'タブレット',
+        SECURITY_KEY: 'セキュリティキー',
+        OTHER: 'その他'
+    };
     let assetModal = null;
     let assignModal = null;
     let returnModal = null;
@@ -198,7 +206,7 @@ $(function () {
                         <div class="fw-bold">${escapeHtml(a.assetName)}</div>
                         <small class="text-muted">${escapeHtml(a.note || '')}</small>
                     </td>
-                    <td><span class="badge bg-dark border border-secondary">${escapeHtml(a.category)}</span></td>
+                    <td><span class="badge bg-dark border border-secondary">${escapeHtml(CATEGORY_LABELS[a.category] || a.category)}</span></td>
                     <td class="small">${escapeHtml(a.serialNo || '-')}</td>
                     <td>${statusBadge}</td>
                     <td>${escapeHtml(a.location || '-')}</td>
@@ -206,13 +214,13 @@ $(function () {
                         <div>${a.purchaseDate || '-'}</div>
                         <div class="text-muted">${a.purchasePrice ? Number(a.purchasePrice).toLocaleString() + ' 円' : '-'}</div>
                     </td>
-                    <td class="text-end">
-                        <div class="btn-group btn-group-sm">
-                            ${a.status === 'IN_STOCK' ? `<button class="btn btn-outline-primary btn-sm btn-assign" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}" data-name="${escapeHtml(a.assetName)}">貸与</button>` : ''}
-                            ${a.status === 'ASSIGNED' ? `<button class="btn btn-outline-success btn-sm btn-return-open" data-id="${a.id}">返却</button>` : ''}
-                            <button class="btn btn-outline-secondary btn-sm btn-edit" data-id="${a.id}">編集</button>
-                            <button class="btn btn-outline-info btn-sm btn-history" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}">履歴</button>
-                            ${a.status !== 'DISPOSED' && a.status !== 'ASSIGNED' ? `<button class="btn btn-outline-danger btn-sm btn-dispose" data-id="${a.id}">廃棄</button>` : ''}
+                    <td class="text-end text-nowrap">
+                        <div class="btn-group btn-group-sm text-nowrap">
+                            ${a.status === 'IN_STOCK' ? `<button class="btn btn-outline-primary btn-sm text-nowrap btn-assign" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}" data-name="${escapeHtml(a.assetName)}">貸与</button>` : ''}
+                            ${a.status === 'ASSIGNED' ? `<button class="btn btn-outline-success btn-sm text-nowrap btn-return-open" data-id="${a.id}">返却</button>` : ''}
+                            <button class="btn btn-outline-secondary btn-sm text-nowrap btn-edit" data-id="${a.id}">編集</button>
+                            <button class="btn btn-outline-info btn-sm text-nowrap btn-history" data-id="${a.id}" data-tag="${escapeHtml(a.assetTag)}">履歴</button>
+                            ${a.status !== 'DISPOSED' && a.status !== 'ASSIGNED' ? `<button class="btn btn-outline-danger btn-sm text-nowrap btn-dispose" data-id="${a.id}">廃棄</button>` : ''}
                         </div>
                     </td>
                 </tr>

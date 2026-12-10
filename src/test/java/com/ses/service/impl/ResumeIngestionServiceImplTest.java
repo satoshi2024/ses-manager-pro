@@ -2,17 +2,22 @@ package com.ses.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.exception.BusinessException;
+import com.ses.config.AiConfig;
+import com.ses.dto.resume.ParsedResumeDto;
 import com.ses.entity.Engineer;
 import com.ses.entity.ResumeIngestion;
 import com.ses.mapper.ResumeIngestionMapper;
+import com.ses.service.DocumentTextExtractor;
 import com.ses.service.EngineerService;
 import com.ses.service.SkillTagResolver;
+import com.ses.service.ai.ResumeParseService;
 import com.ses.service.security.LegalEntityContextService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -83,6 +88,15 @@ public class ResumeIngestionServiceImplTest {
 
     @Mock
     private com.ses.service.CandidateService candidateService;
+
+    @Mock
+    private DocumentTextExtractor documentTextExtractor;
+
+    @Mock
+    private ResumeParseService resumeParseService;
+
+    @Mock
+    private AiConfig aiConfig;
 
     @Test
     void reject_conflict() {
@@ -187,5 +201,97 @@ public class ResumeIngestionServiceImplTest {
             resumeIngestionService.confirm(jobId, dto);
         });
         assertEquals("error.engineer.nameRequired", ex.getMessage());
+    }
+
+    @Test
+    void parseAsync_succeedsWithoutSecurityContext_transitionsToReview() throws Exception {
+        SecurityContextHolder.clearContext();
+        com.ses.service.accounting.AccountingTenantContextHolder.clear();
+
+        ResumeIngestion pending = new ResumeIngestion();
+        pending.setId(10L);
+        pending.setTenantId("default");
+        pending.setLegalEntityId(1L);
+        pending.setStatus("取込待ち");
+        pending.setStoredFileName("resume.xlsx");
+        pending.setFileExt("xlsx");
+        pending.setVersion(0);
+
+        ResumeIngestion parsing = new ResumeIngestion();
+        parsing.setId(10L);
+        parsing.setTenantId("default");
+        parsing.setLegalEntityId(1L);
+        parsing.setStatus("抽出中");
+        parsing.setStoredFileName("resume.xlsx");
+        parsing.setFileExt("xlsx");
+        parsing.setVersion(1);
+
+        ParsedResumeDto parsed = new ParsedResumeDto();
+        when(baseMapper.selectByIdForTenant(10L, "default")).thenReturn(pending, parsing, parsing);
+        when(baseMapper.casStatusForTenant(10L, "default", "取込待ち", "抽出中", 0)).thenReturn(1);
+        when(documentTextExtractor.extract("resume.xlsx", "xlsx")).thenReturn("氏名: テスト太郎\nJava 5年");
+        when(resumeParseService.parse("氏名: テスト太郎\nJava 5年")).thenReturn(parsed);
+        when(objectMapper.writeValueAsString(parsed)).thenReturn("{\"engineer\":{\"fullName\":\"テスト太郎\"}}");
+        when(aiConfig.getProvider()).thenReturn("mock");
+        when(aiConfig.getModel()).thenReturn("mock");
+        when(baseMapper.saveParsedForTenant(eq(10L), eq("default"), eq("要確認"),
+                eq("氏名: テスト太郎\nJava 5年"), eq("{\"engineer\":{\"fullName\":\"テスト太郎\"}}"),
+                eq("mock"), eq("mock"), eq(1))).thenReturn(1);
+
+        resumeIngestionService.parseAsync(10L, "default", 1L);
+
+        verify(legalEntityContextService, never()).requireCurrentLegalEntityId();
+        verify(legalEntityContextService, never()).assertCurrent(any());
+        verify(legalEntityContextService, times(2)).assertSame(1L, 1L);
+        verify(baseMapper).saveParsedForTenant(eq(10L), eq("default"), eq("要確認"),
+                anyString(), anyString(), eq("mock"), eq("mock"), eq(1));
+        assertNull(com.ses.service.accounting.AccountingTenantContextHolder.getExplicitTenantId());
+    }
+
+    @Test
+    void parseAsync_legalEntityMismatch_doesNotLeaveParsing() {
+        ResumeIngestion pending = new ResumeIngestion();
+        pending.setId(11L);
+        pending.setTenantId("default");
+        pending.setLegalEntityId(2L);
+        pending.setStatus("取込待ち");
+        pending.setVersion(0);
+
+        when(baseMapper.selectByIdForTenant(11L, "default")).thenReturn(pending);
+        doThrow(BusinessException.of(403, "LEGAL_ENTITY_MISMATCH"))
+                .when(legalEntityContextService).assertSame(1L, 2L);
+
+        resumeIngestionService.parseAsync(11L, "default", 1L);
+
+        verify(baseMapper, never()).casStatusForTenant(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void parseAsync_extractorReturnsEmpty_marksFailed() {
+        ResumeIngestion pending = new ResumeIngestion();
+        pending.setId(12L);
+        pending.setTenantId("default");
+        pending.setLegalEntityId(1L);
+        pending.setStatus("取込待ち");
+        pending.setStoredFileName("empty.pdf");
+        pending.setFileExt("pdf");
+        pending.setVersion(0);
+
+        ResumeIngestion parsing = new ResumeIngestion();
+        parsing.setId(12L);
+        parsing.setTenantId("default");
+        parsing.setLegalEntityId(1L);
+        parsing.setStatus("抽出中");
+        parsing.setStoredFileName("empty.pdf");
+        parsing.setFileExt("pdf");
+        parsing.setVersion(1);
+
+        when(baseMapper.selectByIdForTenant(12L, "default")).thenReturn(pending, parsing, parsing);
+        when(baseMapper.casStatusForTenant(12L, "default", "取込待ち", "抽出中", 0)).thenReturn(1);
+        when(documentTextExtractor.extract("empty.pdf", "pdf")).thenReturn("");
+
+        resumeIngestionService.parseAsync(12L, "default", 1L);
+
+        verify(baseMapper).updateFailedForTenant(eq(12L), eq("default"), anyString(), eq(1));
     }
 }

@@ -135,11 +135,14 @@ function renderUtilizationChart(points) {
                     type: 'line',
                     label: SES.i18n.t('analytics.chart.rate'),
                     data: rateData,
-                    borderColor: '#0dcaf0',
-                    backgroundColor: 'rgba(13, 202, 240, 0.2)',
+                    borderColor: '#0284c7',
+                    backgroundColor: 'rgba(2, 132, 199, 0.16)',
                     borderWidth: 2,
                     tension: 0.3,
-                    pointBackgroundColor: '#0dcaf0',
+                    pointRadius: 4,
+                    pointHoverRadius: 6,
+                    pointBackgroundColor: '#0284c7',
+                    spanGaps: true,
                     yAxisID: 'yRate'
                 }
             ]
@@ -149,9 +152,9 @@ function renderUtilizationChart(points) {
             maintainAspectRatio: false,
             color: theme.textColor,
             plugins: {
-                legend: { 
+                legend: {
                     position: 'top',
-                    labels: { color: theme.textColor }
+                    labels: { color: theme.textColor, usePointStyle: true }
                 }
             },
             scales: {
@@ -238,25 +241,25 @@ function renderBenchTable(list) {
 
         const tr = `
             <tr>
-                <td class="px-4 py-3">
+                <td class="px-4 py-3 text-nowrap">
                     <div class="d-flex align-items-center">
-                        <div class="avatar bg-gradient-blue text-white rounded-circle d-flex justify-content-center align-items-center me-3" style="width: 32px; height: 32px; font-size: 0.8rem;">
+                        <div class="avatar bg-gradient-blue text-white rounded-circle d-flex justify-content-center align-items-center me-3 flex-shrink-0" style="width: 32px; height: 32px; font-size: 0.8rem;">
                             ${escapeHtml(item.initial || '?')}
                         </div>
-                        <div class="fw-bold">${nameStr}</div>
+                        <div class="fw-bold text-nowrap">${nameStr}</div>
                     </div>
                 </td>
-                <td class="py-3">
+                <td class="py-3 text-nowrap">
                     <span class="${daysColor} fw-bold"><i class="bi bi-clock me-1"></i>${Number(item.benchDays)}${SES.i18n.t('common.unit.days')}</span>
                 </td>
-                <td class="py-3">${priceStr}</td>
-                <td class="py-3">${availableStr}</td>
+                <td class="py-3 text-nowrap">${priceStr}</td>
+                <td class="py-3 text-nowrap">${availableStr}</td>
                 <td class="py-3 text-muted small">${skillStr}</td>
-                <td class="py-3 text-muted small">${salesStr}</td>
-                <td class="px-4 py-3 text-end">
+                <td class="py-3 text-muted small text-nowrap">${salesStr}</td>
+                <td class="px-4 py-3 text-end text-nowrap">
                     <div class="btn-group btn-group-sm" role="group">
-                        <a href="/engineer/detail?id=${engineerId}" class="btn btn-outline-secondary border-secondary"><i class="bi bi-eye me-1"></i>${SES.i18n.t('common.btn.detail')}</a>
-                        <a href="/ai/matching?engineerId=${engineerId}" class="btn btn-outline-info text-info border-info"><i class="bi bi-robot me-1"></i>${SES.i18n.t('analytics.btn.matching')}</a>
+                        <a href="/engineer/detail?id=${engineerId}" class="btn btn-outline-secondary border-secondary text-nowrap"><i class="bi bi-eye me-1"></i>${SES.i18n.t('common.btn.detail')}</a>
+                        <a href="/ai/matching?engineerId=${engineerId}" class="btn btn-outline-info text-info border-info text-nowrap"><i class="bi bi-robot me-1"></i>${SES.i18n.t('analytics.btn.matching')}</a>
                     </div>
                 </td>
             </tr>

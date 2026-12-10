@@ -31,6 +31,11 @@ public interface ProjectIngestionService extends IService<ProjectIngestion> {
     void parseAsync(Long id, String tenantId);
 
     /**
+     * 非同期実行へtenantと法人IDを明示的に引き渡す。SecurityContextに依存しない。
+     */
+    void parseAsync(Long id, String tenantId, Long expectedLegalEntityId);
+
+    /**
      * 失敗/要確認状態のジョブを再解析キューに入れる。
      */
     void reparse(Long id);

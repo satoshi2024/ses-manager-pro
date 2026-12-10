@@ -1,11 +1,15 @@
 package com.ses.service.impl;
 
 import com.ses.common.exception.BusinessException;
+import com.ses.config.AiConfig;
+import com.ses.dto.bpavailability.ParsedBpAvailabilityDto;
 import com.ses.dto.bpavailability.ReviewedBpAvailabilityDto;
 import com.ses.entity.BpAvailability;
 import com.ses.entity.BpAvailabilityIngestion;
 import com.ses.mapper.BpAvailabilityIngestionMapper;
 import com.ses.service.BpAvailabilityService;
+import com.ses.service.DocumentTextExtractor;
+import com.ses.service.skillsheet.BpAvailabilityParseService;
 import com.ses.service.security.LegalEntityContextService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,6 +43,15 @@ public class BpAvailabilityIngestionServiceImplTest {
 
     @Mock
     private LegalEntityContextService legalEntityContextService;
+
+    @Mock
+    private DocumentTextExtractor documentTextExtractor;
+
+    @Mock
+    private BpAvailabilityParseService parseService;
+
+    @Mock
+    private AiConfig aiConfig;
 
     @BeforeEach
     void setUp() {
@@ -131,5 +144,44 @@ public class BpAvailabilityIngestionServiceImplTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> ingestionService.reject(jobId, "NG"));
         assertEquals(409, ex.getCode());
+    }
+
+    @Test
+    void parseAsync_succeedsWithoutSecurityContext_transitionsToReview() throws Exception {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        AccountingTenantContextHolder.clear();
+
+        BpAvailabilityIngestion pending = new BpAvailabilityIngestion();
+        pending.setId(30L);
+        pending.setLegalEntityId(1L);
+        pending.setFileExt("PASTE");
+        pending.setExtractedText("要員A Java 5年 70万円");
+        pending.setStatus("取込待ち");
+
+        BpAvailabilityIngestion parsing = new BpAvailabilityIngestion();
+        parsing.setId(30L);
+        parsing.setLegalEntityId(1L);
+        parsing.setFileExt("PASTE");
+        parsing.setExtractedText("要員A Java 5年 70万円");
+        parsing.setStatus("抽出中");
+
+        ParsedBpAvailabilityDto parsed = new ParsedBpAvailabilityDto();
+        when(ingestionMapper.selectByIdForTenant(30L, "default")).thenReturn(pending, parsing);
+        when(ingestionMapper.updateStatusForTenant(30L, "default", "取込待ち", "抽出中")).thenReturn(1);
+        when(parseService.parse("要員A Java 5年 70万円")).thenReturn(parsed);
+        when(objectMapper.writeValueAsString(parsed)).thenReturn("{\"initialName\":\"A\"}");
+        when(aiConfig.getProvider()).thenReturn("mock");
+        when(aiConfig.getModel()).thenReturn("mock");
+        when(ingestionMapper.updateParsedForTenant(eq(30L), eq("default"), eq("要確認"),
+                eq("要員A Java 5年 70万円"), anyString(), eq("mock"), eq("mock"))).thenReturn(1);
+
+        ingestionService.parseAsync(30L, "default", 1L);
+
+        verify(legalEntityContextService, never()).requireCurrentLegalEntityId();
+        verify(legalEntityContextService, never()).assertCurrent(any());
+        verify(legalEntityContextService, times(2)).assertSame(1L, 1L);
+        verify(ingestionMapper).updateParsedForTenant(eq(30L), eq("default"), eq("要確認"),
+                eq("要員A Java 5年 70万円"), anyString(), eq("mock"), eq("mock"));
+        assertNull(AccountingTenantContextHolder.getExplicitTenantId());
     }
 }

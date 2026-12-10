@@ -19,6 +19,15 @@ function loadConfigs() {
     });
 }
 
+function formatConfigDescription(desc) {
+    if (!desc) return '';
+    return String(desc)
+        .replace(/長期Bench/g, '長期待機')
+        .replace(/Bench警告/g, '待機警告')
+        .replace(/\(autoRenew=1\)/g, '（自動更新有効）')
+        .replace(/\(true\/false\)/g, '（true / false）');
+}
+
 function renderConfigs(configs) {
     const $body = $('#configTableBody');
     if (!configs.length) {
@@ -29,7 +38,8 @@ function renderConfigs(configs) {
     configs.forEach(function(c) {
         const key = escapeHtml(c.configKey);
         const val = c.configValue != null ? escapeHtml(c.configValue) : '';
-        const desc = c.description != null ? escapeHtml(c.description) : '';
+        const rawDesc = c.description != null ? c.description : '';
+        const displayDesc = escapeHtml(formatConfigDescription(rawDesc));
         const isMasked = MASKED_CONFIG_KEYS.indexOf(c.configKey) !== -1;
         const inputType = isMasked ? 'password' : 'text';
         // 単位の紛らわしいキーには画面側の注記を添える(DBのdescriptionは変更しない)。
@@ -40,7 +50,7 @@ function renderConfigs(configs) {
             <tr data-key="${key}">
                 <td class="text-light small"><code class="text-info">${key}</code></td>
                 <td><input type="${inputType}" autocomplete="new-password" class="form-control form-control-sm bg-dark border-secondary text-light cfg-value" value="${val}"></td>
-                <td class="text-muted small"><span class="cfg-desc">${desc}</span>${noteHtml}</td>
+                <td class="text-muted small"><span class="cfg-desc" data-raw-desc="${escapeHtml(rawDesc)}">${displayDesc}</span>${noteHtml}</td>
             </tr>`;
     });
     $body.html(html);
@@ -49,11 +59,12 @@ function renderConfigs(configs) {
 function saveConfigs() {
     const configs = [];
     $('#configTableBody tr[data-key]').each(function() {
+        const $descEl = $(this).find('.cfg-desc');
         configs.push({
             configKey: $(this).data('key'),
             configValue: $(this).find('.cfg-value').val(),
-            // 画面側注記(.cfg-desc の外)を除いた元の説明のみを送る
-            description: $(this).find('.cfg-desc').text()
+            // 画面側注記・表示整形を除いた元の説明のみを送る
+            description: $descEl.attr('data-raw-desc') != null ? $descEl.attr('data-raw-desc') : $descEl.text()
         });
     });
 

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{kanban.pipeline} + ' - ' + #{app.name}">提案管理 (カンバン)</title>
+    <title th:text="#{kanban.pipeline}">提案管理 (カンバン)</title>
     <link rel="stylesheet" th:href="@{/css/kanban.css}">
 </head>
 <body>
@@ -172,7 +172,7 @@
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
-                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-kanban me-2 text-accent-purple"></i><th:block th:text="#{kanban.proposal.new}">提案登録</th:block></h5>
+                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-kanban me-2 text-accent-purple"></i><span id="proposalModalLabel" th:text="#{kanban.proposal.new}">提案登録</span></h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">

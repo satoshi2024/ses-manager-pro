@@ -65,9 +65,11 @@
 
     function statusBadge(status) {
         const map = {
+            '未確認': 'bg-warning text-dark',
             '提案可能': 'bg-primary',
             '失効': 'bg-secondary',
-            '要員化済': 'bg-success'
+            '要員化済': 'bg-success',
+            '却下': 'bg-danger'
         };
         return map[status] || 'bg-secondary';
     }

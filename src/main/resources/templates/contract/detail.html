@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{contract.detail} + ' - ' + #{app.name}">契約詳細</title>
+    <title th:text="#{contract.detail}">契約詳細</title>
 </head>
 <body>
 
@@ -27,10 +27,10 @@
                 <p class="text-muted small mb-0" id="cd-subtitle"></p>
             </div>
             <div class="d-flex gap-2">
-                <a href="/contract/list" class="btn btn-outline-secondary text-muted hover-text-white border-dark">
+                <a href="/contract/list" class="btn btn-outline-secondary text-nowrap">
                     <i class="bi bi-arrow-left me-1"></i><th:block th:text="#{common.back}">戻る</th:block>
                 </a>
-                <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" id="cd-save-btn" onclick="ContractCompliance.save()" disabled>
+                <button class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4 text-nowrap" id="cd-save-btn" onclick="ContractCompliance.save()" disabled>
                     <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.save}">保存</th:block>
                 </button>
             </div>
@@ -46,7 +46,7 @@
                 <div class="card bg-card border-dark shadow-sm">
                     <div class="card-header border-dark bg-transparent d-flex justify-content-between align-items-center py-3">
                         <h6 class="mb-0 text-white fw-bold"><i class="bi bi-clipboard2-check me-2 text-accent-green"></i><th:block th:text="#{cpp.title}">コンプライアンス項目</th:block></h6>
-                        <span id="cd-profile-version" class="badge bg-secondary"></span>
+                        <span id="cd-profile-version" class="badge bg-body-secondary text-body border fw-semibold"></span>
                     </div>
                     <div class="card-body p-4" id="cpp-form">
                         <div id="cpp-no-profile" class="text-muted small d-none" th:text="#{cpp.noProfile}">未作成</div>
@@ -92,20 +92,24 @@
                         <h6 class="text-accent-blue fw-bold mt-4 mb-3"><i class="bi bi-clock me-1"></i><th:block th:text="#{cpp.section.worktime}">就業時間・休憩</th:block></h6>
                         <div class="row g-3 mb-3">
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.workStartMinute}">始業（分）</label>
-                                <input type="number" id="cpp-workStartMinute" data-key="workStartMinute" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0" max="1439" placeholder="480">
+                                <label class="form-label text-muted small" for="cpp-workStartTime"><span th:text="#{cpp.workStartMinute}">始業時刻</span> <small class="text-muted cpp-time-hint" data-for="cpp-workStartMinute"></small></label>
+                                <input type="time" id="cpp-workStartTime" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark cpp-time-picker" data-minute-target="cpp-workStartMinute">
+                                <input type="number" id="cpp-workStartMinute" data-key="workStartMinute" class="d-none cpp-minute-input" min="0" max="1439" placeholder="480">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.workEndMinute}">終業（分）</label>
-                                <input type="number" id="cpp-workEndMinute" data-key="workEndMinute" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0" max="1439" placeholder="1080">
+                                <label class="form-label text-muted small" for="cpp-workEndTime"><span th:text="#{cpp.workEndMinute}">終業時刻</span> <small class="text-muted cpp-time-hint" data-for="cpp-workEndMinute"></small></label>
+                                <input type="time" id="cpp-workEndTime" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark cpp-time-picker" data-minute-target="cpp-workEndMinute">
+                                <input type="number" id="cpp-workEndMinute" data-key="workEndMinute" class="d-none cpp-minute-input" min="0" max="1439" placeholder="1080">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.breakStartMinute}">休憩開始（分）</label>
-                                <input type="number" id="cpp-breakStartMinute" data-key="breakStartMinute" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0" max="1439">
+                                <label class="form-label text-muted small" for="cpp-breakStartTime"><span th:text="#{cpp.breakStartMinute}">休憩開始</span> <small class="text-muted cpp-time-hint" data-for="cpp-breakStartMinute"></small></label>
+                                <input type="time" id="cpp-breakStartTime" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark cpp-time-picker" data-minute-target="cpp-breakStartMinute">
+                                <input type="number" id="cpp-breakStartMinute" data-key="breakStartMinute" class="d-none cpp-minute-input" min="0" max="1439">
                             </div>
                             <div class="col-md-3">
-                                <label class="form-label text-muted small" th:text="#{cpp.breakEndMinute}">休憩終了（分）</label>
-                                <input type="number" id="cpp-breakEndMinute" data-key="breakEndMinute" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark" min="0" max="1439">
+                                <label class="form-label text-muted small" for="cpp-breakEndTime"><span th:text="#{cpp.breakEndMinute}">休憩終了</span> <small class="text-muted cpp-time-hint" data-for="cpp-breakEndMinute"></small></label>
+                                <input type="time" id="cpp-breakEndTime" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark cpp-time-picker" data-minute-target="cpp-breakEndMinute">
+                                <input type="number" id="cpp-breakEndMinute" data-key="breakEndMinute" class="d-none cpp-minute-input" min="0" max="1439">
                             </div>
                             <div class="col-md-3">
                                 <div class="form-check mt-3">
@@ -450,15 +454,15 @@
 
                 <!-- 法定帳票・交付（T064 B1。営業には非表示） -->
                 <div class="card bg-card border-dark shadow-sm mt-4 d-none" id="cd-documents-card">
-                    <div class="card-header border-dark bg-transparent d-flex justify-content-between align-items-center py-3">
-                        <h6 class="mb-0 text-white fw-bold"><i class="bi bi-file-earmark-pdf me-2 text-danger"></i><th:block th:text="#{cpp.documents}">法定帳票・交付</th:block></h6>
-                        <div class="d-flex gap-2">
-                            <button type="button" class="btn btn-sm btn-outline-warning py-0 px-2" id="cd-doc-preview-btn"
+                    <div class="card-header border-dark bg-transparent d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+                        <h6 class="mb-0 text-white fw-bold text-nowrap"><i class="bi bi-file-earmark-pdf me-2 text-danger"></i><th:block th:text="#{cpp.documents}">法定帳票・交付</th:block></h6>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-warning py-1 px-2 text-nowrap" id="cd-doc-preview-btn"
                                     onclick="ContractCompliance.previewDocument()" disabled
-                                    title="watermark付きプレビュー（archive 0・delivery 0）">
-                                <i class="bi bi-eye me-1"></i><th:block th:text="#{cpp.document.preview}">プレビュー</th:block>
+                                    title="透かし付きプレビュー（保管・交付記録は作成しません）">
+                                <i class="bi bi-eye me-1"></i><th:block th:text="#{cpp.document.preview}">透かし付きプレビュー</th:block>
                             </button>
-                            <button class="btn btn-sm btn-outline-primary py-0 px-2" id="cd-doc-generate-btn" onclick="ContractCompliance.generateDocument()" disabled>
+                            <button class="btn btn-sm btn-outline-primary py-1 px-2 text-nowrap" id="cd-doc-generate-btn" onclick="ContractCompliance.generateDocument()" disabled>
                                 <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{cpp.document.generate}">帳票を生成</th:block>
                             </button>
                         </div>
@@ -477,10 +481,10 @@
                             <div class="col-5">
                                 <label class="form-label text-muted small" for="cd-doc-method" th:text="#{cpp.document.method}">交付方法</label>
                                 <select id="cd-doc-method" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark">
-                                    <option value="EMAIL">EMAIL</option>
-                                    <option value="PORTAL">PORTAL</option>
-                                    <option value="PAPER">PAPER</option>
-                                    <option value="OTHER">OTHER</option>
+                                    <option value="EMAIL">メール送付</option>
+                                    <option value="PORTAL">ポータル交付</option>
+                                    <option value="PAPER">書面交付</option>
+                                    <option value="OTHER">その他</option>
                                 </select>
                             </div>
                         </form>

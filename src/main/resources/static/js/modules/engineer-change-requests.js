@@ -24,18 +24,44 @@ function load(page) {
         });
 }
 
+function changeRequestTypeLabel(rawType) {
+    const typeKey = String(rawType || '').replace(/\.change$/, '');
+    return SES.i18n.t('changeRequest.type.' + typeKey, typeKey);
+}
+
+function changeRequestStatusBadge(status) {
+    const map = {
+        '下書き': 'status-secondary',
+        '申請中': 'status-info',
+        '承認済': 'status-success',
+        '反映済': 'status-primary',
+        '差戻し': 'status-warning',
+        '取下げ': 'status-secondary',
+        '却下': 'status-danger'
+    };
+    const cls = map[status] || 'status-secondary';
+    return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(status || '-')}</span>`;
+}
+
+function formatChangeRequestDateTime(val) {
+    if (SES.util && typeof SES.util.formatDateTime === 'function') {
+        return val ? SES.util.formatDateTime(val) : '—';
+    }
+    return val ? String(val).replace('T', ' ').substring(0, 16) : '—';
+}
+
 function render(rows) {
     const body = document.getElementById('requests-body');
     if (!rows.length) { body.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">' + SES.escapeHtml(SES.i18n.t('changeRequest.empty', '変更申請はありません')) + '</td></tr>'; return; }
     body.innerHTML = rows.map(r => `
         <tr>
-            <td>${SES.escapeHtml(String(r.id))}</td>
-            <td>${SES.escapeHtml(r.engineerName || '')}</td>
-            <td>${SES.escapeHtml(SES.i18n.t('changeRequest.type.' + r.requestType, r.requestType))}</td>
-            <td>${SES.escapeHtml(r.status)}</td>
-            <td>${SES.escapeHtml(r.approvalStatus || '—')}</td>
-            <td>${r.unappliedApproved ? '<span class="badge bg-warning text-dark">' + SES.escapeHtml(SES.i18n.t('changeRequest.unapplied', '未反映')) + '</span>' : (r.appliedAt || '—')}</td>
-            <td><button class="btn btn-sm btn-outline-primary" data-id="${r.id}" data-bs-toggle="modal" data-bs-target="#detailModal">${SES.escapeHtml(SES.i18n.t('common.detail','詳細'))}</button></td>
+            <td class="text-nowrap">${SES.escapeHtml(String(r.id))}</td>
+            <td class="text-nowrap">${SES.escapeHtml(r.engineerName || '')}</td>
+            <td class="text-nowrap">${SES.escapeHtml(changeRequestTypeLabel(r.requestType))}</td>
+            <td class="text-nowrap">${changeRequestStatusBadge(r.status)}</td>
+            <td class="text-nowrap">${SES.escapeHtml(r.approvalStatus || '—')}</td>
+            <td class="text-nowrap">${r.unappliedApproved ? '<span class="status-badge status-warning">' + SES.escapeHtml(SES.i18n.t('changeRequest.unapplied', '未反映')) + '</span>' : SES.escapeHtml(formatChangeRequestDateTime(r.appliedAt))}</td>
+            <td class="text-nowrap"><button class="btn btn-sm btn-outline-primary text-nowrap" data-id="${r.id}" data-bs-toggle="modal" data-bs-target="#detailModal">${SES.escapeHtml(SES.i18n.t('common.detail','詳細'))}</button></td>
         </tr>`).join('');
     body.querySelectorAll('button[data-id]').forEach(btn => btn.addEventListener('click', () => loadDetail(btn.dataset.id)));
     const pag = document.getElementById('requests-pagination');
@@ -57,10 +83,10 @@ function loadDetail(id) {
             const diff = parseJson(r.diffJson);
             let html = `<dl class="row mb-0">
                 <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.id','ID'))}</dt><dd class="col-9">${SES.escapeHtml(String(r.id))}</dd>
-                <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.type','種別'))}</dt><dd class="col-9">${SES.escapeHtml(SES.i18n.t('changeRequest.type.' + r.requestType, r.requestType))}</dd>
-                <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.status','状態'))}</dt><dd class="col-9">${SES.escapeHtml(r.status)}</dd>
+                <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.type','種別'))}</dt><dd class="col-9">${SES.escapeHtml(changeRequestTypeLabel(r.requestType))}</dd>
+                <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.status','状態'))}</dt><dd class="col-9">${changeRequestStatusBadge(r.status)}</dd>
                 <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.approvalStatus','承認状態'))}</dt><dd class="col-9">${SES.escapeHtml(r.approvalStatus || '—')}</dd>
-                <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.reflect','反映'))}</dt><dd class="col-9">${r.unappliedApproved ? '<span class="badge bg-warning text-dark">' + SES.escapeHtml(SES.i18n.t('changeRequest.unapplied','未反映（監視対象）')) + '</span>' : (r.appliedAt || '—')}</dd>
+                <dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.reflect','反映'))}</dt><dd class="col-9">${r.unappliedApproved ? '<span class="status-badge status-warning">' + SES.escapeHtml(SES.i18n.t('changeRequest.unapplied','未反映（監視対象）')) + '</span>' : SES.escapeHtml(formatChangeRequestDateTime(r.appliedAt))}</dd>
                 ${r.reason ? `<dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.reason','申請理由'))}</dt><dd class="col-9">${SES.escapeHtml(r.reason)}</dd>` : ''}
                 ${r.attachmentDocumentId ? `<dt class="col-3">${SES.escapeHtml(SES.i18n.t('changeRequest.attachment','添付書類'))}</dt><dd class="col-9"><a href="/api/engineer-change-requests/${r.id}/attachment" class="btn btn-sm btn-outline-info" target="_blank"><i class="bi bi-paperclip"></i> ${SES.escapeHtml(SES.i18n.t('changeRequest.downloadAttachment','添付ダウンロード'))} (#${r.attachmentDocumentId})</a></dd>` : ''}
             </dl>`;

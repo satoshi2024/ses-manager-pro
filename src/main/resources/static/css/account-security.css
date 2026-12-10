@@ -125,6 +125,35 @@ body.account-security {
     }
 }
 
+/* ダークテーマでも独立安全設定画面のアウトラインボタンが WCAG AA を満たすようにする */
+:root:not([data-bs-theme="light"]) body.account-security .btn-outline-primary,
+[data-bs-theme="dark"] body.account-security .btn-outline-primary {
+    color: #60a5fa;
+    border-color: #3b82f6;
+}
+:root:not([data-bs-theme="light"]) body.account-security .btn-outline-primary:hover,
+[data-bs-theme="dark"] body.account-security .btn-outline-primary:hover {
+    background-color: #2563eb;
+    border-color: #2563eb;
+    color: #ffffff;
+}
+:root:not([data-bs-theme="light"]) body.account-security .btn-outline-danger,
+[data-bs-theme="dark"] body.account-security .btn-outline-danger {
+    color: #f87171;
+    border-color: #ef4444;
+}
+:root:not([data-bs-theme="light"]) body.account-security .btn-outline-danger:hover,
+[data-bs-theme="dark"] body.account-security .btn-outline-danger:hover {
+    background-color: #dc2626;
+    border-color: #dc2626;
+    color: #ffffff;
+}
+:root:not([data-bs-theme="light"]) body.account-security .btn-outline-secondary,
+[data-bs-theme="dark"] body.account-security .btn-outline-secondary {
+    color: #cbd5e1;
+    border-color: #475569;
+}
+
 @media print {
     body.account-security {
         background: #ffffff;

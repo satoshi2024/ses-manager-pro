@@ -151,13 +151,18 @@ function renderCandidatePagination(pageData) {
         html += `<li class="page-item disabled"><a class="page-link bg-dark border-secondary text-muted" href="javascript:void(0)" tabindex="-1"><i class="bi bi-chevron-left"></i></a></li>`;
     }
 
-    for (let i = 1; i <= pageData.pages; i++) {
-        if (i === pageData.current) {
-            html += `<li class="page-item active" aria-current="page"><a class="page-link bg-primary border-primary" href="javascript:void(0)">${i}</a></li>`;
+    const pageItems = (SES.pagination && typeof SES.pagination.pageRange === 'function')
+        ? SES.pagination.pageRange(pageData.current, pageData.pages)
+        : Array.from({ length: pageData.pages }, (_, idx) => idx + 1);
+    pageItems.forEach(item => {
+        if (item === '...') {
+            html += `<li class="page-item disabled"><span class="page-link bg-dark border-secondary text-muted">...</span></li>`;
+        } else if (item === pageData.current) {
+            html += `<li class="page-item active" aria-current="page"><a class="page-link bg-primary border-primary" href="javascript:void(0)">${item}</a></li>`;
         } else {
-            html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadCandidates(${i})">${i}</a></li>`;
+            html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadCandidates(${item})">${item}</a></li>`;
         }
-    }
+    });
 
     if (pageData.current < pageData.pages) {
         html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="loadCandidates(${pageData.current + 1})"><i class="bi bi-chevron-right"></i></a></li>`;

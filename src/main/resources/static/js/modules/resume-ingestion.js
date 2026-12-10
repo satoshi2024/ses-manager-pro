@@ -6,15 +6,18 @@
     'use strict';
 
     const IS_REVIEW_PAGE = typeof JOB_ID !== 'undefined' && JOB_ID != null;
+    let currentPage = 1;
+    let hasInProgress = false;
 
     /* ================================================================
      * 一覧画面
      * ================================================================ */
     function loadList(page) {
+        currentPage = page || 1;
         const status = $('#filterStatus').val();
         $.ajax({
             url: '/api/resume-ingestions',
-            data: { current: page || 1, size: 10, status: status },
+            data: { current: currentPage, size: 10, status: status },
             success: function (res) {
                 if (res.code !== 200) {
                     Toast.error(res.message || '取得に失敗しました。');
@@ -29,21 +32,25 @@
     function renderTable(rows) {
         const tbody = $('#ri-table-body');
         tbody.empty();
+        hasInProgress = Array.isArray(rows) && rows.some(r => r.status === '取込待ち' || r.status === '抽出中');
         if (!rows || rows.length === 0) {
             tbody.append(`<tr><td colspan="4" class="text-center text-muted py-4">データがありません。</td></tr>`);
             return;
         }
         rows.forEach(function (row) {
             const badgeClass = statusBadge(row.status);
+            const errorDetail = (row.status === '失敗' && row.errorMessage)
+                ? `<div class="small text-danger mt-1">${SES.escapeHtml(row.errorMessage)}</div>`
+                : '';
             tbody.append(`
                 <tr>
                     <td class="ps-4">${SES.escapeHtml(row.originalFileName || '-')}</td>
-                    <td><span class="badge ${badgeClass}">${SES.escapeHtml(row.status)}</span></td>
-                    <td>${row.createdAt ? row.createdAt.substring(0, 16) : '-'}</td>
+                    <td><span class="badge ${badgeClass}">${SES.escapeHtml(row.status)}</span>${errorDetail}</td>
+                    <td class="text-nowrap">${row.createdAt ? SES.escapeHtml(String(row.createdAt).replace('T', ' ').substring(0, 16)) : '-'}</td>
                     <td class="text-end pe-4">
-<div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${row.status === '\u8981\u78ba\u8a8d' ? `<a href="/resume-ingestion/review/${row.id}" class="btn btn-sm btn-primary">レビュー</a>` : ''}
-                        ${row.status === '\u5931\u6557' ? `<button class="btn btn-sm btn-outline-warning" onclick="reparseJob(${row.id})">再解析</button>` : ''}
-                        ${row.status === '\u78ba\u5b9a\u6e08' && row.convertedEngineerId ? `<a href="/engineer/detail?id=${encodeURIComponent(row.convertedEngineerId)}" class="btn btn-sm btn-outline-success">要員詳細</a>` : ''}
+<div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${row.status === '要確認' ? `<a href="/resume-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">レビュー</a>` : ''}
+                        ${row.status === '失敗' ? `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="reparseJob(${row.id})">再解析</button>` : ''}
+                        ${row.status === '確定済' && row.convertedEngineerId ? `<a href="/engineer/detail?id=${encodeURIComponent(row.convertedEngineerId)}" class="btn btn-sm btn-outline-success text-nowrap">要員詳細</a>` : ''}
                     </div>
 </td>
                 </tr>
@@ -69,12 +76,12 @@
 
     function statusBadge(status) {
         const map = {
-            '\u53d6\u8fbc\u5f85\u3061': 'bg-secondary',
-            '\u62bd\u51fa\u4e2d': 'bg-info text-dark',
-            '\u8981\u78ba\u8a8d': 'bg-warning text-dark',
-            '\u78ba\u5b9a\u6e08': 'bg-success',
-            '\u5374\u4e0b': 'bg-dark',
-            '\u5931\u6557': 'bg-danger'
+            '取込待ち': 'bg-secondary',
+            '抽出中': 'bg-info text-dark',
+            '要確認': 'bg-warning text-dark',
+            '確定済': 'bg-success',
+            '却下': 'bg-dark',
+            '失敗': 'bg-danger'
         };
         return map[status] || 'bg-secondary';
     }
@@ -87,7 +94,7 @@
             success: function (res) {
                 if (res.code === 200) {
                     Toast.success('再解析を開始しました。');
-                    setTimeout(() => loadList(1), 1500);
+                    loadList(currentPage);
                 } else {
                     Toast.error(res.message || '失敗しました。');
                 }
@@ -119,7 +126,7 @@
                 if (res.code === 200) {
                     bootstrap.Modal.getInstance(document.getElementById('uploadModal')).hide();
                     Toast.success('アップロードしました。解析中...');
-                    setTimeout(() => loadList(1), 2000);
+                    loadList(1);
                 } else {
                     Toast.error(res.message || 'アップロードに失敗しました。');
                 }
@@ -184,14 +191,14 @@
         skills.forEach(function (sk, i) {
             container.append(`
                 <div class="d-flex gap-2 mb-2 skill-row" data-index="${i}">
-                    <input type="text" class="form-control bg-dark border-secondary text-light skill-name" value="${SES.escapeHtml(sk.name || '')}" placeholder="\u30b9\u30ad\u30eb\u540d">
+                    <input type="text" class="form-control bg-dark border-secondary text-light skill-name" value="${SES.escapeHtml(sk.name || '')}" placeholder="スキル名">
                     <select class="form-select bg-dark border-secondary text-light skill-prof" style="max-width:130px;">
                         <option value="">レベル</option>
-                        <option value="\u521d\u7d1a"${sk.proficiency === '\u521d\u7d1a' ? ' selected' : ''}>初級</option>
-                        <option value="\u4e2d\u7d1a"${sk.proficiency === '\u4e2d\u7d1a' ? ' selected' : ''}>中級</option>
-                        <option value="\u4e0a\u7d1a"${sk.proficiency === '\u4e0a\u7d1a' ? ' selected' : ''}>上級</option>
+                        <option value="初級"${sk.proficiency === '初級' ? ' selected' : ''}>初級</option>
+                        <option value="中級"${sk.proficiency === '中級' ? ' selected' : ''}>中級</option>
+                        <option value="上級"${sk.proficiency === '上級' ? ' selected' : ''}>上級</option>
                     </select>
-                    <input type="number" class="form-control bg-dark border-secondary text-light skill-years" value="${sk.experienceYears || ''}" min="0" style="max-width:90px;" placeholder="\u5e74\u6570">
+                    <input type="number" class="form-control bg-dark border-secondary text-light skill-years" value="${sk.experienceYears || ''}" min="0" style="max-width:90px;" placeholder="年数">
                         <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.skill-row').remove()">削除</button>
                 </div>
             `);
@@ -272,14 +279,14 @@
                 const count = $('.skill-row').length;
                 $('#rv-skills-container').append(`
                     <div class="d-flex gap-2 mb-2 skill-row">
-                        <input type="text" class="form-control bg-dark border-secondary text-light skill-name" placeholder="\u30b9\u30ad\u30eb\u540d">
+                        <input type="text" class="form-control bg-dark border-secondary text-light skill-name" placeholder="スキル名">
                         <select class="form-select bg-dark border-secondary text-light skill-prof" style="max-width:130px;">
                             <option value="">レベル</option>
-                            <option value="\u521d\u7d1a">初級</option>
-                            <option value="\u4e2d\u7d1a">中級</option>
-                            <option value="\u4e0a\u7d1a">上級</option>
+                            <option value="初級">初級</option>
+                            <option value="中級">中級</option>
+                            <option value="上級">上級</option>
                         </select>
-                        <input type="number" class="form-control bg-dark border-secondary text-light skill-years" min="0" style="max-width:90px;" placeholder="\u5e74\u6570">
+                        <input type="number" class="form-control bg-dark border-secondary text-light skill-years" min="0" style="max-width:90px;" placeholder="年数">
                     <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.skill-row').remove()">削除</button>
                     </div>
                 `);
@@ -382,20 +389,18 @@
         } else {
             // 一覧画面の初期化
             loadList(1);
-            $('#filterStatus').on('change', function () { loadList(1); });
             $('#btn-upload').on('click', function () {
                 $('#resumeFile').val('');
                 new bootstrap.Modal(document.getElementById('uploadModal')).show();
             });
             $('#btn-do-upload').on('click', uploadFile);
 
-            // 30秒ごとに一覧を自動更新（解析中ステータスのリアルタイム更新）
+            // 3秒ごとに一覧を自動更新（取込待ち・抽出中ステータスのリアルタイム更新）
             setInterval(function () {
-                // 抽出中の行がある場合のみ自動更新
-                if ($('.badge.bg-info').length > 0) {
-                    loadList(1);
+                if (hasInProgress) {
+                    loadList(currentPage);
                 }
-            }, 30000);
+            }, 3000);
         }
     });
 

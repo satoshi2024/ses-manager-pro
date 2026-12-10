@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{contract.gantt.btn} + ' - ' + #{app.name}">ガントチャート - 稼動状況</title>
+    <title th:text="#{contract.gantt.btn}">ガントチャート - 稼働状況</title>
     <!-- Frappe Gantt CSS -->
     <link rel="stylesheet" href="/lib/frappe-gantt/frappe-gantt.css">
     <link rel="stylesheet" th:href="@{/css/gantt.css}">
@@ -12,7 +12,7 @@
     
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
         <div>
-            <h4 class="text-white fw-bold mb-1"><i class="bi bi-bar-chart-steps me-2 text-accent-green"></i><th:block th:text="#{contract.gantt.btn}">稼動ガントチャート</th:block></h4>
+            <h4 class="text-white fw-bold mb-1"><i class="bi bi-bar-chart-steps me-2 text-accent-green"></i><th:block th:text="#{contract.gantt.btn}">稼働ガントチャート</th:block></h4>
             <p class="text-muted small mb-0" th:text="#{gantt.desc}">エンジニアの現在および今後のアサイン状況を可視化</p>
         </div>
         <div class="d-flex align-items-center flex-wrap gap-2">
@@ -20,22 +20,27 @@
                 <input type="date" class="form-control form-control-sm bg-input border-dark text-white" id="filter-period-from">
                 <span class="mx-2 text-muted">~</span>
                 <input type="date" class="form-control form-control-sm bg-input border-dark text-white" id="filter-period-to">
-                <button type="button" class="btn btn-sm btn-primary ms-2" id="btn-reload-gantt" th:text="#{common.btn.search}">検索</button>
+                <button type="button" class="btn btn-sm btn-primary ms-2 text-nowrap" id="btn-reload-gantt" th:text="#{common.btn.search}">検索</button>
             </div>
             <div class="btn-group btn-group-sm me-3" role="group" id="view-mode-buttons">
-                <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark active" data-mode="Day" th:text="#{gantt.view.day}">日</button>
-                <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-mode="Week" th:text="#{gantt.view.week}">週</button>
-                <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-mode="Month" th:text="#{gantt.view.month}">月</button>
+                <button type="button" class="btn btn-outline-secondary text-nowrap" data-mode="Day" th:text="#{gantt.view.day}">日</button>
+                <button type="button" class="btn btn-outline-secondary text-nowrap" data-mode="Week" th:text="#{gantt.view.week}">週</button>
+                <button type="button" class="btn btn-outline-secondary text-nowrap active" data-mode="Month" th:text="#{gantt.view.month}">月</button>
             </div>
-            <a href="/contract/list" class="btn btn-outline-secondary btn-sm text-muted hover-text-white border-dark">
+            <a href="/contract/list" class="btn btn-outline-secondary btn-sm text-nowrap">
                 <i class="bi bi-list me-1"></i><th:block th:text="#{gantt.list.btn}">リスト表示</th:block>
             </a>
         </div>
     </div>
 
     <div class="card bg-card border-dark shadow-sm">
-        <div class="card-body p-4" style="overflow-x: auto;">
-            <div id="gantt-target"></div>
+        <div class="card-body p-0">
+            <div id="gantt-wrapper" class="gantt-split-wrapper d-none">
+                <div id="gantt-sidebar" class="gantt-sidebar" aria-label="要員・顧客一覧"></div>
+                <div id="gantt-scroll-area" class="gantt-scroll-area">
+                    <div id="gantt-target"></div>
+                </div>
+            </div>
             <!-- Loading indicator -->
             <div id="gantt-loading" class="text-center text-muted p-5">
                 <div class="spinner-border spinner-border-sm me-2"></div><th:block th:text="#{common.loading}">読み込み中...</th:block>

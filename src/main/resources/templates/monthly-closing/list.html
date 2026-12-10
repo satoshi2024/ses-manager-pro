@@ -8,16 +8,20 @@
 </head>
 <body>
 <div layout:fragment="content">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 class="h3 mb-0"><i class="bi bi-calendar2-check me-2 text-primary"></i><span th:text="#{closing.title}">月次締めチェックリスト</span></h2>
+    </div>
     <div class="card">
         <div class="card-body">
-            <form id="searchForm" class="row mb-3 align-items-end" onsubmit="event.preventDefault();">
+            <form id="searchForm" class="row g-2 mb-3 align-items-end" onsubmit="event.preventDefault();">
                 <div class="col-md-3">
+                    <label for="closingMonth" class="form-label text-muted small" th:text="#{common.month}">対象月</label>
                     <input type="month" id="closingMonth" name="month" class="form-control">
                 </div>
-                <div class="col-md-6">
-                    <button type="button" id="btnLoadClosing" class="btn btn-secondary" th:text="#{common.btn.search}">検索</button>
-                    <button type="button" th:if="${canConfirm}" id="btnConfirmClosing" class="btn btn-success" th:text="#{approval.request}">締めを申請</button>
-                    <button type="button" th:if="${canReopen}" id="btnReopenClosing" class="btn btn-outline-warning d-none" th:text="#{approval.request}">再開を申請</button>
+                <div class="col-md-6 d-flex gap-2 flex-wrap">
+                    <button type="button" id="btnLoadClosing" class="btn btn-outline-primary text-nowrap"><i class="bi bi-search me-1"></i><span th:text="#{common.btn.search}">検索</span></button>
+                    <button type="button" th:if="${canConfirm}" id="btnConfirmClosing" class="btn btn-primary text-nowrap" th:text="#{approval.request}">締めを申請</button>
+                    <button type="button" th:if="${canReopen}" id="btnReopenClosing" class="btn btn-outline-warning text-nowrap d-none" th:text="#{approval.request}">再開を申請</button>
                 </div>
             </form>
             <div id="closedBanner" class="alert alert-info d-none"></div>

@@ -194,4 +194,47 @@ public class ProjectIngestionServiceImplTest {
         verify(projectIngestionMapper).selectByIdForTenant(99L, "tenant-a");
         assertNull(AccountingTenantContextHolder.getExplicitTenantId());
     }
+
+    @Test
+    void parseAsync_succeedsWithoutSecurityContext_transitionsToReview() throws Exception {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        AccountingTenantContextHolder.clear();
+
+        ProjectIngestion pending = new ProjectIngestion();
+        pending.setId(20L);
+        pending.setTenantId("default");
+        pending.setLegalEntityId(1L);
+        pending.setSourceType("PASTE");
+        pending.setRawText("Java開発案件");
+        pending.setStatus("取込待ち");
+        pending.setVersion(0);
+
+        ProjectIngestion parsing = new ProjectIngestion();
+        parsing.setId(20L);
+        parsing.setTenantId("default");
+        parsing.setLegalEntityId(1L);
+        parsing.setSourceType("PASTE");
+        parsing.setRawText("Java開発案件");
+        parsing.setStatus("抽出中");
+        parsing.setVersion(1);
+
+        com.ses.dto.projectingestion.ParsedProjectDto parsed = new com.ses.dto.projectingestion.ParsedProjectDto();
+        when(projectIngestionMapper.selectByIdForTenant(20L, "default")).thenReturn(pending, parsing);
+        when(projectIngestionMapper.casStatusForTenant(20L, "default", "取込待ち", "抽出中", 0)).thenReturn(1);
+        when(projectParseService.parse("Java開発案件")).thenReturn(parsed);
+        when(objectMapper.writeValueAsString(parsed)).thenReturn("{\"project\":{\"name\":\"Java開発案件\"}}");
+        when(aiConfig.getProvider()).thenReturn("mock");
+        when(aiConfig.getModel()).thenReturn("mock");
+        when(projectIngestionMapper.saveParsedForTenant(eq(20L), eq("default"), eq("Java開発案件"),
+                anyString(), eq("mock"), eq("mock"), eq(1))).thenReturn(1);
+
+        service.parseAsync(20L, "default", 1L);
+
+        verify(legalEntityContextService, never()).requireCurrentLegalEntityId();
+        verify(legalEntityContextService, never()).assertCurrent(any());
+        verify(legalEntityContextService, times(2)).assertSame(1L, 1L);
+        verify(projectIngestionMapper).saveParsedForTenant(eq(20L), eq("default"), eq("Java開発案件"),
+                anyString(), eq("mock"), eq("mock"), eq(1));
+        assertNull(AccountingTenantContextHolder.getExplicitTenantId());
+    }
 }

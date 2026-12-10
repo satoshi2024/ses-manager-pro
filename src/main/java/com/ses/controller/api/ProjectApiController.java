@@ -28,6 +28,9 @@ public class ProjectApiController {
     private final com.ses.service.security.OrganizationScopeService organizationScopeService;
     private final TenantOwnershipResolver tenantOwnershipResolver;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.ProjectSkillMapper projectSkillMapper;
+
     /**
      * 案件一覧（ページネーション）
      */
@@ -47,8 +50,23 @@ public class ProjectApiController {
             return ApiResult.success(new Page<>(current, size, 0));
         }
 
-        return ApiResult.success(projectMapper.selectPageWithNames(
-                page, projectName, status, customerId, customerName, allowedIds, tenantId));
+        Page<ProjectListDto> result = projectMapper.selectPageWithNames(
+                page, projectName, status, customerId, customerName, allowedIds, tenantId);
+        if (result != null && result.getRecords() != null && !result.getRecords().isEmpty() && projectSkillMapper != null) {
+            java.util.List<Long> projectIds = result.getRecords().stream()
+                    .map(ProjectListDto::getId)
+                    .filter(java.util.Objects::nonNull)
+                    .toList();
+            if (!projectIds.isEmpty()) {
+                java.util.Map<Long, java.util.List<com.ses.dto.project.ProjectSkillDetailDto>> grouped =
+                        projectSkillMapper.selectDetailsByProjectIdsForTenant(projectIds, tenantId).stream()
+                                .collect(java.util.stream.Collectors.groupingBy(
+                                        com.ses.dto.project.ProjectSkillDetailDto::getProjectId));
+                result.getRecords().forEach(dto ->
+                        dto.setSkills(grouped.getOrDefault(dto.getId(), java.util.Collections.emptyList())));
+            }
+        }
+        return ApiResult.success(result);
     }
 
     /**

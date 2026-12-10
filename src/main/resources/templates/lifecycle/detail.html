@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{lifecycle.detail} + ' - ' + #{app.name}">案件詳細 - SES Manager Pro</title>
+    <title th:text="#{lifecycle.detail}">案件詳細</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4" th:attr="data-case-id=${caseId}">
@@ -208,7 +208,7 @@
                         </div>
                     </div>
                     <div class="modal-footer border-secondary">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">キャンセル</button>
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">キャンセル</button>
                         <button type="submit" class="btn btn-warning text-dark"><i class="bi bi-shield-slash me-1"></i>免除実行</button>
                     </div>
                 </form>
@@ -240,8 +240,8 @@
                         </div>
                     </div>
                     <div class="modal-footer border-secondary">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">キャンセル</button>
-                        <button type="submit" class="btn btn-info text-dark"><i class="bi bi-arrow-left-right me-1"></i>担当者変更</button>
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">キャンセル</button>
+                        <button type="submit" class="btn btn-info text-white"><i class="bi bi-arrow-left-right me-1"></i>担当者変更</button>
                     </div>
                 </form>
             </div>

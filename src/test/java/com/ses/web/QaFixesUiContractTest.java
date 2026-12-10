@@ -1,0 +1,325 @@
+package com.ses.web;
+
+import com.ses.config.GlobalControllerAdvice;
+import com.ses.controller.api.AiEvaluationApiController;
+import com.ses.controller.page.AiEvaluationPageController;
+import com.ses.controller.page.AiPageController;
+import com.ses.service.MenuCacheService;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Profile;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.bind.annotation.GetMapping;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * ブラウザ実機監査で見つかった UI/サイドバー/プロファイル境界不具合の回帰テスト。
+ */
+@DisplayName("QA fixes UI & profile boundary contract tests")
+class QaFixesUiContractTest {
+
+    private static final Path RESOURCES = Path.of("src/main/resources");
+
+    @Test
+    @DisplayName("サイドバーのアイコン・人事労務グループ・業務表現統一が保たれている")
+    void sidebarStructureAndCopy_areConsistent() throws Exception {
+        String sidebar = read("templates/layout/sidebar.html");
+
+        assertThat(sidebar).doesNotContain("承認route", "派遣コンプライアンスG2");
+        assertThat(sidebar).contains("menu.section.hr", "人事・労務");
+
+        // 雇用勤怠管理・休暇管理・承認ルートにアイコンがあること
+        int attendanceIdx = sidebar.indexOf("menu.attendanceManagement");
+        int leaveIdx = sidebar.indexOf("menu.leaveManagement");
+        assertThat(attendanceIdx).isPositive();
+        assertThat(leaveIdx).isPositive();
+        assertThat(sidebar.substring(Math.max(0, attendanceIdx - 120), attendanceIdx)).contains("bi-");
+        assertThat(sidebar.substring(Math.max(0, leaveIdx - 120), leaveIdx)).contains("bi-");
+
+        // 経費・1on1・サーベイ・給与は 人事・労務 セクション配下に配置すること
+        int hrIdx = sidebar.indexOf("menu.section.hr");
+        int advancedIdx = sidebar.indexOf("menu.section.advanced");
+        assertThat(hrIdx).isPositive().isLessThan(advancedIdx);
+        String hrBlock = sidebar.substring(hrIdx, advancedIdx);
+        assertThat(hrBlock).contains("/expenses", "/one-on-ones", "/surveys", "/payroll");
+
+        String salesBlock = sidebar.substring(sidebar.indexOf("menu.section.sales"), hrIdx);
+        assertThat(salesBlock).doesNotContain("/expenses", "/one-on-ones", "/surveys", "/payroll");
+    }
+
+    @Test
+    @DisplayName("提案モーダル見出しID・ToDoタイトル・検索連携・N+1回避契約が維持される")
+    void uiTemplatesAndJsContracts_matchFixes() throws Exception {
+        String kanbanHtml = read("templates/proposal/kanban.html");
+        assertThat(kanbanHtml).contains("id=\"proposalModalLabel\"");
+
+        String todoHtml = read("templates/todo/list.html");
+        assertThat(todoHtml).contains("<title th:text=\"#{todo.title}\">");
+        assertThat(todoHtml).doesNotContain("<title><span", " - SES Manager Pro</title>");
+
+        String headerHtml = read("templates/layout/header.html");
+        assertThat(headerHtml).contains("text-nowrap flex-shrink-0")
+                .contains("notification.unreadCount")
+                .doesNotContain("unread messages");
+
+        String projectJs = read("static/js/modules/project.js");
+        assertThat(projectJs).contains("/project/detail?id=", "Array.isArray(proj.skills)");
+
+        String acceptanceJs = read("static/js/modules/acceptance.js");
+        assertThat(acceptanceJs).contains("document.getElementById('acceptanceWorkMonth')")
+                .contains("document.getElementById('btnSearchAcceptance').addEventListener('click'")
+                .doesNotContain("workMonthEl.addEventListener('change'");
+
+        String commonJs = read("static/js/common.js");
+        assertThat(commonJs).contains("pageRange: function")
+                .contains("notification.unreadCount")
+                .doesNotContain("unread messages");
+
+        String gateJs = read("static/js/modules/compliance-gate.js");
+        assertThat(gateJs).contains("付与権限:")
+                .contains("gate-capability-details")
+                .contains("canManageExternalReview", "canVerify", "canManageActive", "canViewEventHistory")
+                .doesNotContain("capabilities: ${active");
+
+        String customerDetailHtml = read("templates/customer/detail.html");
+        assertThat(customerDetailHtml).contains("bg-tertiary rounded border border-theme")
+                .doesNotContain("bg-dark rounded border border-secondary");
+
+        String assetAccountsJs = read("static/js/modules/asset-accounts.js");
+        assertThat(assetAccountsJs).contains("text-nowrap btn-confirm-revoke");
+
+        String ganttHtml = read("templates/contract/gantt.html");
+        assertThat(ganttHtml).contains("id=\"btn-reload-gantt\"")
+                .contains("id=\"gantt-sidebar\"")
+                .contains("text-nowrap");
+
+        String dashboardHtml = read("templates/dashboard/index.html");
+        assertThat(dashboardHtml).contains("col-xl-4")
+                .doesNotContain("col-xl-3");
+
+        String salesOrderJs = read("static/js/modules/sales-order.js");
+        assertThat(salesOrderJs).contains("status-success", "status-danger", "btn-open-detail");
+
+        String auditLogJs = read("static/js/modules/audit-log.js");
+        assertThat(auditLogJs).contains("formatAuditDateTime", "confirmationSourceLabel")
+                .doesNotContain("bg-info border-info text-dark");
+
+        String inventoryJs = read("static/js/modules/asset-inventory.js");
+        assertThat(inventoryJs).contains("assetStatusLabel", "runStatusLabel")
+                .doesNotContain("DISCREPANCY (差異あり)");
+
+        String dashboardJs = read("static/js/modules/dashboard.js");
+        assertThat(dashboardJs).contains("btn-outline-info text-nowrap rounded-pill px-2 py-1")
+                .doesNotContain("btn-outline-info border-0");
+
+        String messagesProps = read("messages.properties");
+        assertThat(messagesProps).contains("salesPerf.activeContractCount=稼働中契約数")
+                .contains("notification.unreadCount=")
+                .contains("cpp.document.preview=透かし付きプレビュー")
+                .doesNotContain("confidential", "承認route");
+
+        // Round 5 UI 一貫性・レイアウト・文言修正契約
+        String workRecordHtml = read("templates/work-record/list.html");
+        String workRecordJs = read("static/js/modules/work-record.js");
+        assertThat(workRecordHtml).contains("common.actions");
+        assertThat(workRecordJs).contains("colspan=\"9\"", "renderWorkRecordActions", "actions-cell-")
+                .doesNotContain("btn-success py-0 px-1", "btn-warning py-0 px-1");
+
+        String quotationJs = read("static/js/modules/quotation.js");
+        assertThat(quotationJs).contains("quotationStatusBadge", "btn-outline-info", "btn-outline-danger", "text-end text-nowrap")
+                .doesNotContain("text-right", "btn-sm btn-info", "btn-sm btn-danger");
+
+        for (String approvalPage : new String[]{"templates/approval/inbox.html", "templates/approval/requests.html"}) {
+            assertThat(read(approvalPage)).contains("card-footer d-flex justify-content-between align-items-center d-none");
+        }
+        assertThat(read("static/js/modules/approval.js")).contains("footer.addClass('d-none')", "footer.removeClass('d-none')");
+
+        String invoiceJs = read("static/js/modules/invoice.js");
+        assertThat(invoiceJs).contains("invoiceStatusBadge", "invoice.btn.voidRequest", "invoice.btn.bpConfirmPaymentRequest",
+                        "invoice.btn.bpChangePaymentRequest", "text-end text-nowrap")
+                .doesNotContain("text-right", "SES.i18n.t('approval.request'", "btn-sm btn-info", "btn-sm btn-primary", "btn-sm btn-danger");
+
+        assertThat(read("templates/one-on-ones/index.html")).doesNotContain("confidential");
+        assertThat(read("static/js/modules/one-on-one-management.js")).doesNotContain("confidential");
+
+        String surveyJs = read("static/js/modules/survey-management.js");
+        assertThat(surveyJs).contains("surveyStatusBadge", "survey-state-btn", "survey.questionType.scale1_5");
+
+        String crmLeadsJs = read("static/js/modules/crm-leads.js");
+        assertThat(crmLeadsJs).contains("btn-outline-primary text-nowrap", "addClass('d-none')")
+                .doesNotContain("btn-sm btn-info");
+
+        assertThat(commonJs).contains("notification-item-unread", "notification-items-scroll")
+                .doesNotContain("bg-secondary bg-opacity-50");
+
+        String approvalNotificationJava = Files.readString(
+                Path.of("src/main/java/com/ses/service/approval/ApprovalNotificationService.java"),
+                StandardCharsets.UTF_8);
+        assertThat(approvalNotificationJava).contains("承認ルート設定不足").doesNotContain("承認route");
+
+        // Round 6 UI・i18n・審美回帰契約
+        assertThat(commonJs).contains("Array.isArray(args[0])", "formatDateTime");
+        assertThat(read("static/css/common.css")).contains(":not(.form-control):not(.form-select):not(textarea):not(input)");
+        assertThat(read("static/js/modules/expense-management.js"))
+                .contains("common.page.info", "btn-outline-success text-nowrap")
+                .doesNotContain("SES.i18n.t('common.pageInfo'");
+        assertThat(read("static/js/modules/my-expenses.js"))
+                .contains("common.page.info")
+                .doesNotContain("SES.i18n.t('common.pageInfo'");
+        assertThat(messagesProps)
+                .contains("attendance.reopen=再オープン", "portalAdmin.tab.sessions=セッション",
+                        "portalAdmin.users.email=メールアドレス", "document.status.archived=アーカイブ済")
+                .doesNotContain("attendance.reopen=再open", "portalAdmin.tab.sessions=session", "portalAdmin.users.email=email");
+        assertThat(workRecordJs).contains("min(820px, 94vw)", "max-height: 55vh");
+        assertThat(read("templates/analytics/staffing-heatmap.html")).contains("th:first-child", "D: 需要FTE / S: 供給FTE / BC: 待機原価");
+        assertThat(read("static/js/modules/staffing-scenario.js")).contains("window.__saaSaving = false", "syncPairToMulti");
+        assertThat(read("static/js/modules/engineer-change-requests.js")).contains(".replace(/\\.change$/, '')", "status-badge");
+        assertThat(surveyJs).contains("scrollIntoView", "aggregate-card");
+        assertThat(read("static/js/modules/reconciliation.js"))
+                .contains("一致度 ", "align-top")
+                .doesNotContain("badge bg-dark border border-secondary ms-1\">score ");
+        assertThat(read("static/js/modules/todo.js"))
+                .contains("bg-body-secondary text-body border", "btn-outline-success text-nowrap")
+                .doesNotContain("badge bg-dark border border-secondary text-light");
+        assertThat(inventoryJs).contains("bg-body-secondary text-body border").doesNotContain("<span class=\"badge bg-dark\">");
+
+        // Round 7 取込・ステータス絞込み回帰契約
+        assertThat(read("templates/resume-ingestion/list.html"))
+                .contains("value=\"取込待ち\"", "value=\"抽出中\"", "value=\"要確認\"",
+                        "value=\"確定済\"", "value=\"却下\"", "value=\"失敗\"");
+        assertThat(read("templates/resume-ingestion/review.html"))
+                .contains("value=\"男性\"", "value=\"女性\"", "value=\"ネイティブ\"", "value=\"正社員\"");
+        for (String ingestionJsPath : new String[]{
+                "static/js/modules/resume-ingestion.js",
+                "static/js/modules/project-ingestion.js",
+                "static/js/modules/bp-availability-ingestion.js"}) {
+            assertThat(read(ingestionJsPath)).contains("hasInProgress", "row.errorMessage", "3000");
+        }
+        assertThat(read("templates/bp-availability/list.html"))
+                .contains("value=\"未確認\"", "value=\"提案可能\"", "value=\"失効\"", "value=\"要員化済\"", "value=\"却下\"");
+        for (String approvalPage : new String[]{"templates/approval/inbox.html", "templates/approval/requests.html"}) {
+            assertThat(read(approvalPage))
+                    .contains("id=\"approvalStatus\"", "value=\"withdrawn\"", "value=\"conflict\"");
+        }
+        assertThat(read("static/js/modules/approval.js")).doesNotContain(".finally(").contains(".always(");
+        assertThat(read("templates/privacy/dsar/list.html")).contains("value=\"APPROVAL_PENDING\"");
+        assertThat(read("templates/invoice/list.html"))
+                .contains("id=\"invoiceStatusFilter\"", "id=\"bpPaymentStatusFilter\"",
+                        "value=\"未送付\"", "value=\"送付済\"", "value=\"一部入金\"", "value=\"入金済\"",
+                        "value=\"未払\"", "value=\"支払済\"");
+        assertThat(read("templates/todo/list.html"))
+                .contains("id=\"taskStatusFilter\"", "value=\"NOT_STARTED\"", "value=\"IN_PROGRESS\"",
+                        "value=\"COMPLETED\"", "value=\"CANCELLED\"");
+
+        // 一覧フィルターは選択変更で自動検索せず、絞り込み/検索ボタン押下時のみ検索する
+        assertThat(read("static/js/modules/resume-ingestion.js")).doesNotContain("$('#filterStatus').on('change'");
+        assertThat(read("static/js/modules/project-ingestion.js")).doesNotContain("$('#filterStatus').on('change'");
+        assertThat(read("static/js/modules/bp-availability-ingestion.js")).doesNotContain("$('#filterStatus').on('change'");
+        assertThat(read("static/js/modules/bp-availability.js")).doesNotContain("$('#filterStatus').on('change'");
+        assertThat(read("static/js/modules/approval.js")).doesNotContain("$('#approvalStatus').on('change'");
+        assertThat(read("static/js/modules/todo.js"))
+                .doesNotContain("addEventListener('change', () => loadTasks");
+        assertThat(read("templates/work-record/list.html")).doesNotContain("id=\"workMonth\" onchange=")
+                .doesNotContain("id=\"workRecordStatus\" onchange=");
+        assertThat(read("static/js/modules/attendance-management.js")).doesNotContain("month.addEventListener('change', loadDiscrepancy)");
+
+        assertThat(read("templates/invoice/list.html")).contains("id=\"btnSearchInvoice\"", "id=\"btnSearchBpPayment\"");
+        assertThat(read("static/js/modules/invoice.js"))
+                .doesNotContain("getElementById('billingMonth').addEventListener('change'")
+                .doesNotContain("getElementById('invoiceStatusFilter')?.addEventListener('change'")
+                .doesNotContain("getElementById('filterOverdue').addEventListener('change'")
+                .doesNotContain("getElementById('bpWorkMonth').addEventListener('change'")
+                .doesNotContain("getElementById('bpPaymentStatusFilter')?.addEventListener('change'")
+                .contains("getElementById('searchForm')?.addEventListener('submit'");
+
+        assertThat(read("templates/accounting/integration.html")).contains("id=\"btnSearchJobs\"", "id=\"btnSearchMappings\"");
+        assertThat(read("static/js/modules/accounting-integration.js"))
+                .doesNotContain("$('#jobStatusFilter, #jobTypeFilter').on('change'")
+                .doesNotContain("$('#mappingConnSelect, #mappingTypeFilter').on('change'")
+                .contains("$('#searchForm').on('submit'", "$('#btnSearchMappings').on('click'");
+
+        assertThat(read("templates/asset/accounts.html")).contains("id=\"btnFilterAccounts\"");
+        assertThat(read("static/js/modules/asset-accounts.js"))
+                .doesNotContain("$('#filterSystemSelect, #filterStatusSelect').on('change'")
+                .contains("$('#btnFilterAccounts').on('click'");
+
+        assertThat(read("templates/privacy/dsar/list.html")).contains("id=\"btnSearchDsar\"");
+        assertThat(read("static/js/modules/privacy-dsar.js"))
+                .doesNotContain("$('#dsar-filter-status').on('change'")
+                .contains("$('#searchForm').on('submit'");
+    }
+
+    @Test
+    @DisplayName("全Thymeleafテンプレートに生の\\uXXXXエスケープが残っていないこと")
+    void allTemplates_containNoLiteralUnicodeEscapes() throws Exception {
+        java.util.regex.Pattern unicodeEscape = java.util.regex.Pattern.compile("\\\\u[0-9a-fA-F]{4}");
+        Path templatesRoot = RESOURCES.resolve("templates");
+        List<String> offending = new java.util.ArrayList<>();
+        try (var stream = Files.walk(templatesRoot)) {
+            for (Path p : stream.filter(Files::isRegularFile).filter(p -> p.toString().endsWith(".html")).toList()) {
+                String content = Files.readString(p, StandardCharsets.UTF_8);
+                if (unicodeEscape.matcher(content).find()) {
+                    offending.add(templatesRoot.relativize(p).toString());
+                }
+            }
+        }
+        assertThat(offending).as("HTML属性・本文に生 \\uXXXX が含まれるテンプレート").isEmpty();
+    }
+
+    @Test
+    @DisplayName("AI評価ページとメニューは API と同じく test/dev 限定であり prod では隠される")
+    void aiEvaluation_isRestrictedToTestAndDevLikeApi() {
+        Profile apiProfile = AiEvaluationApiController.class.getAnnotation(Profile.class);
+        Profile pageProfile = AiEvaluationPageController.class.getAnnotation(Profile.class);
+        assertThat(apiProfile).isNotNull();
+        assertThat(pageProfile).isNotNull();
+        assertThat(pageProfile.value()).containsExactlyInAnyOrder(apiProfile.value());
+
+        boolean aiPageHasEvaluation = Arrays.stream(AiPageController.class.getDeclaredMethods())
+                .anyMatch(m -> m.isAnnotationPresent(GetMapping.class)
+                        && Arrays.asList(m.getAnnotation(GetMapping.class).value()).contains("/evaluation"));
+        assertThat(aiPageHasEvaluation).isFalse();
+
+        @SuppressWarnings("unchecked")
+        ObjectProvider<MenuCacheService> menuProvider = mock(ObjectProvider.class);
+        MenuCacheService menuCacheService = mock(MenuCacheService.class);
+        when(menuProvider.getIfAvailable()).thenReturn(menuCacheService);
+        when(menuCacheService.getAllMenuKeys()).thenReturn(List.of("dashboard", "ai-evaluation", "engineer"));
+
+        @SuppressWarnings("unchecked")
+        GlobalControllerAdvice advice = new GlobalControllerAdvice(menuProvider, mock(ObjectProvider.class));
+        MockEnvironment prodEnv = new MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+        ReflectionTestUtils.setField(advice, "environment", prodEnv);
+
+        UsernamePasswordAuthenticationToken adminAuth = new UsernamePasswordAuthenticationToken(
+                "daily-admin2", "pw", List.of(new SimpleGrantedAuthority("ROLE_管理者")));
+        List<String> prodMenus = advice.allowedMenus(adminAuth);
+        assertThat(prodMenus).contains("dashboard", "engineer").doesNotContain("ai-evaluation");
+
+        // 新規ルートもサイドバーでアクティブ化されること
+        assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/copilot/chat"))).isEqualTo("/copilot");
+        assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/feature-enablement")))
+                .isEqualTo("/feature-enablement");
+        assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/inbound-invoice"))).isEqualTo("/invoice");
+        assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/security/settings"))).isEqualTo("/security");
+    }
+
+    private static String read(String relative) throws Exception {
+        return Files.readString(RESOURCES.resolve(relative), StandardCharsets.UTF_8);
+    }
+}

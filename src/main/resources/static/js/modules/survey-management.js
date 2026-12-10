@@ -9,12 +9,38 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 });
 
+function surveyStatusBadge(status) {
+    let cls = 'status-secondary';
+    let label = status || '-';
+    if (status === 'DRAFT') {
+        cls = 'status-secondary';
+        label = SES.i18n.t('survey.status.draft', '下書き');
+    } else if (status === 'ACTIVE') {
+        cls = 'status-success';
+        label = SES.i18n.t('survey.status.active', '配信中');
+    } else if (status === 'CLOSED') {
+        cls = 'status-info';
+        label = SES.i18n.t('survey.status.closed', '締切済');
+    } else if (status === 'ARCHIVED') {
+        cls = 'status-secondary';
+        label = SES.i18n.t('survey.status.archived', 'アーカイブ');
+    }
+    return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(label)}</span>`;
+}
+
+function surveyQuestionTypeLabel(type) {
+    if (type === 'SCALE1_5') return SES.i18n.t('survey.questionType.scale1_5', '5段階評価');
+    if (type === 'COMMENT') return SES.i18n.t('survey.questionType.comment', '自由記述');
+    if (type === 'SCALE1_5_COMMENT') return SES.i18n.t('survey.questionType.scale1_5_comment', '5段階評価＋コメント');
+    return type;
+}
+
 function loadTemplates() {
     SES.api.get('/api/surveys/templates', { current: 1, size: 100 }).then(d => {
         const body = document.getElementById('template-body');
         const rows = d.records || [];
         body.innerHTML = rows.length ? rows.map(t => `<tr><td>${SES.escapeHtml(t.templateKey)}</td><td>${SES.escapeHtml(t.title)}</td>
-            <td>${SES.escapeHtml(t.status)}</td><td>${(t.questions || []).length}</td></tr>`).join('')
+            <td class="text-nowrap">${surveyStatusBadge(t.status)}</td><td class="text-end text-nowrap">${(t.questions || []).length}</td></tr>`).join('')
             : '<tr><td colspan="4" class="text-center text-muted">—</td></tr>';
         const sel = document.getElementById('campaign-template');
         sel.innerHTML = rows.map(t => `<option value="${t.id}">${SES.escapeHtml(t.title)}</option>`).join('');
@@ -30,12 +56,9 @@ function loadCampaigns() {
         const rows = d.records || [];
         body.innerHTML = rows.length ? rows.map(c => `<tr>
             <td>${SES.escapeHtml(c.title)}</td>
-            <td>${SES.escapeHtml(c.periodFrom || '')} 〜 ${SES.escapeHtml(c.periodTo || '')}</td>
-            <td>${SES.escapeHtml(c.status)}</td>
-            <td><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${c.status === 'DRAFT' ? `<button class="btn btn-sm btn-outline-primary" data-act="activate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.activate','配信開始'))}</button>` : ''}
-                ${c.status === 'ACTIVE' ? `<button class="btn btn-sm btn-outline-secondary" data-act="close" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.close','締め切り'))}</button>` : ''}
-                <button class="btn btn-sm btn-outline-info" data-act="aggregate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.aggregate','集計'))}</button>
-            </div></td></tr>`).join('')
+            <td class="text-nowrap">${SES.escapeHtml(c.periodFrom || '')} 〜 ${SES.escapeHtml(c.periodTo || '')}</td>
+            <td class="text-nowrap">${surveyStatusBadge(c.status)}</td>
+            <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-2">${c.status === 'DRAFT' ? `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap survey-state-btn" data-act="activate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.activate','配信開始'))}</button>` : ''}${c.status === 'ACTIVE' ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap survey-state-btn" data-act="close" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.close','締め切り'))}</button>` : ''}<button type="button" class="btn btn-sm btn-outline-info text-nowrap" data-act="aggregate" data-id="${c.id}">${SES.escapeHtml(SES.i18n.t('survey.aggregate','集計'))}</button></div></td></tr>`).join('')
             : '<tr><td colspan="4" class="text-center text-muted">—</td></tr>';
         body.querySelectorAll('button[data-act]').forEach(b => b.addEventListener('click', () => {
             const id = Number(b.dataset.id);
@@ -62,6 +85,18 @@ function loadAggregate(campaignId) {
         html += (a.segments || []).map(s => `<div class="mt-1"><b>${SES.escapeHtml(s.organizationName)}</b>（回答要員${s.answeredEngineers}名）
             ${s.hidden ? '<span class="badge bg-warning text-dark">' + SES.escapeHtml(SES.i18n.t('survey.hiddenSegment','非表示')) + '</span>' : (s.questions || []).map(fmt).join('')}</div>`).join('');
         el.innerHTML = html;
+        const card = document.getElementById('aggregate-card') || el.closest('.card');
+        if (card) {
+            if (typeof card.scrollIntoView === 'function') {
+                card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+            card.classList.remove('border-dark');
+            card.classList.add('border-primary');
+            setTimeout(() => {
+                card.classList.remove('border-primary');
+                card.classList.add('border-dark');
+            }, 1800);
+        }
     }).catch(error => {
         console.error(error);
         console.error(error.message || 'サーベイ集計の取得に失敗しました');
@@ -75,7 +110,7 @@ function questionRow(q) {
             <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-key" value="${SES.escapeHtml(q.key || '')}" placeholder="key">
             <input type="text" class="form-control form-control-sm bg-dark border-secondary text-light q-text" value="${SES.escapeHtml(q.text || '')}" placeholder="質問文">
             <select class="form-select form-select-sm bg-dark border-secondary text-light q-type" style="width:180px">
-                ${['SCALE1_5','COMMENT','SCALE1_5_COMMENT'].map(t => `<option value="${t}" ${q.type === t ? 'selected' : ''}>${t}</option>`).join('')}
+                ${['SCALE1_5','COMMENT','SCALE1_5_COMMENT'].map(t => `<option value="${t}" ${q.type === t ? 'selected' : ''}>${SES.escapeHtml(surveyQuestionTypeLabel(t))}</option>`).join('')}
             </select>
             <label class="form-check-label ms-2"><input type="checkbox" class="form-check-input q-conf" ${q.confidential ? 'checked' : ''}> HR限定</label>
             <button type="button" class="btn btn-sm btn-outline-danger q-remove">-</button>

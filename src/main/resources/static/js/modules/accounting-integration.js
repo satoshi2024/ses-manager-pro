@@ -34,6 +34,70 @@ window.AccountingIntegration = (function () {
 
     let currentConnId = null;
 
+    const OBJECT_TYPE_LABELS = {
+        CUSTOMER_PARTNER: '顧客取引先',
+        BP_PARTNER: 'BP取引先',
+        ACCOUNT_SALES: '売上勘定科目',
+        ACCOUNT_PURCHASE: '仕入勘定科目',
+        ACCOUNT_EXPENSE: '経費勘定科目',
+        TAX_SALES_10: '売上税区分 (10%)',
+        TAX_SALES_8: '売上税区分 (8%)',
+        TAX_SALES_0: '売上税区分 (0%)',
+        TAX_PURCHASE_10: '仕入税区分 (10%)',
+        SECTION: '部門'
+    };
+
+    const JOB_STATUS_LABELS = {
+        SUCCEEDED: '成功',
+        RUNNING: '実行中',
+        RETRYABLE: '再試行待ち',
+        FAILED: '失敗',
+        CANCELLED: '取消済',
+        PENDING: '待機中'
+    };
+
+    const JOB_TYPE_LABELS = {
+        SALES_INVOICE_SYNC: '売上請求連携',
+        INVOICE_EXPORT: '請求書連携',
+        SALES_INVOICE_CANCEL: '売上取消連携',
+        BP_PURCHASE_SYNC: 'BP仕入連携',
+        PURCHASE_DEAL_SYNC: 'BP仕入連携',
+        EXPENSE_DEAL_SYNC: '要員経費連携',
+        PAYMENT_SYNC: '支払実績同期',
+        DEPOSIT_RECONCILE_SYNC: '入金消込の反映'
+    };
+
+    const TARGET_TYPE_LABELS = {
+        INVOICE: '請求書',
+        BP_PAYMENT: 'BP支払',
+        EXPENSE: '経費',
+        EXPENSE_REQUEST: '経費',
+        DEPOSIT: '入金',
+        BANK_DEPOSIT: '入金'
+    };
+
+    function objectTypeLabel(code) {
+        return OBJECT_TYPE_LABELS[code] || code || '-';
+    }
+
+    function jobTypeLabel(code) {
+        return JOB_TYPE_LABELS[code] || code || '-';
+    }
+
+    function jobStatusLabel(code) {
+        return JOB_STATUS_LABELS[code] || code || '-';
+    }
+
+    function targetLabel(targetType, targetId) {
+        let label = TARGET_TYPE_LABELS[targetType] || targetType || '-';
+        return targetId != null && targetId !== '' ? (label + ' #' + String(targetId)) : label;
+    }
+
+    function formatTimestamp(val) {
+        if (!val) return '-';
+        return String(val).replace('T', ' ').substring(0, 16);
+    }
+
     function getJobModal() {
         let el = document.getElementById('jobDetailModal');
         return el ? bootstrap.Modal.getOrCreateInstance(el) : null;
@@ -251,7 +315,7 @@ window.AccountingIntegration = (function () {
 
                 let tr = `
                 <tr>
-                    <td><span class="badge bg-light text-dark border">${escapeHtml(m.objectType)}</span></td>
+                    <td><span class="badge bg-light text-dark border">${escapeHtml(objectTypeLabel(m.objectType))}</span></td>
                     <td class="fw-bold font-monospace">${escapeHtml(m.internalCode)}</td>
                     <td class="font-monospace">${escapeHtml(m.externalId)}</td>
                     <td>${escapeHtml(m.externalCode || '-')}</td>
@@ -323,27 +387,27 @@ window.AccountingIntegration = (function () {
             }
 
             list.forEach(function (j) {
-                let statusBadge = j.status === 'SUCCEEDED' ? '<span class="badge bg-success">SUCCEEDED</span>' :
-                    j.status === 'RUNNING' ? '<span class="badge bg-info text-dark">RUNNING</span>' :
-                        j.status === 'RETRYABLE' ? '<span class="badge bg-warning text-dark">RETRYABLE</span>' :
-                            j.status === 'FAILED' ? '<span class="badge bg-danger">FAILED</span>' :
-                                j.status === 'CANCELLED' ? '<span class="badge bg-secondary">CANCELLED</span>' :
-                                    '<span class="badge bg-primary">PENDING</span>';
+                let statusBadge = j.status === 'SUCCEEDED' ? `<span class="badge bg-success">${escapeHtml(JOB_STATUS_LABELS.SUCCEEDED)}</span>` :
+                    j.status === 'RUNNING' ? `<span class="badge bg-info text-dark">${escapeHtml(JOB_STATUS_LABELS.RUNNING)}</span>` :
+                        j.status === 'RETRYABLE' ? `<span class="badge bg-warning text-dark">${escapeHtml(JOB_STATUS_LABELS.RETRYABLE)}</span>` :
+                            j.status === 'FAILED' ? `<span class="badge bg-danger">${escapeHtml(JOB_STATUS_LABELS.FAILED)}</span>` :
+                                j.status === 'CANCELLED' ? `<span class="badge bg-secondary">${escapeHtml(JOB_STATUS_LABELS.CANCELLED)}</span>` :
+                                    `<span class="badge bg-primary">${escapeHtml(JOB_STATUS_LABELS[j.status] || JOB_STATUS_LABELS.PENDING)}</span>`;
                 // SESで入金消込を取り消したが、freeeに消込が残っている（可能性がある）反映ジョブ。freeeで手動の取消が必要
                 if (j.errorCode === 'DEPOSIT_RECONCILE_ACTION_REQUIRED') {
                     statusBadge += ` <span class="badge bg-warning text-dark">${escapeHtml(t('actionRequired'))}</span>`;
                 }
 
-                let actionBtns = `<button class="btn btn-xs btn-outline-info btn-job-detail" data-id="${j.id}" title="${escapeHtml(t('btnDetail'))}" aria-label="${escapeHtml(t('btnDetail'))}"><i class="bi bi-info-circle" aria-hidden="true"></i></button>`;
+                let actionBtns = `<button class="btn btn-sm btn-outline-secondary text-nowrap btn-job-detail" data-id="${j.id}" title="${escapeHtml(t('btnDetail'))}" aria-label="${escapeHtml(t('btnDetail'))}"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>詳細</button>`;
                 if (j.status === 'RETRYABLE' || j.status === 'FAILED') {
-                    actionBtns += `<button class="btn btn-xs btn-outline-warning btn-job-retry" data-id="${j.id}" title="${escapeHtml(t('btnRetry'))}" aria-label="${escapeHtml(t('btnRetry'))}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i></button>`;
+                    actionBtns += `<button class="btn btn-sm btn-outline-warning text-nowrap btn-job-retry" data-id="${j.id}" title="${escapeHtml(t('btnRetry'))}" aria-label="${escapeHtml(t('btnRetry'))}"><i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>再試行</button>`;
                 }
                 // 送信済みfreee取引への操作（管理者のみ）。取消対象の妥当性（最新の送信か）はサーバーで確認する
                 if (canManage() && j.status === 'SUCCEEDED' && j.externalId) {
                     if (j.jobType === 'SALES_INVOICE_SYNC') {
-                        actionBtns += `<button class="btn btn-xs btn-outline-danger btn-cancel-deal" data-id="${j.id}" data-deal-id="${escapeHtml(j.externalId)}" title="${escapeHtml(t('btnCancelDeal'))}" aria-label="${escapeHtml(t('btnCancelDeal'))}"><i class="bi bi-trash3" aria-hidden="true"></i></button>`;
+                        actionBtns += `<button class="btn btn-sm btn-outline-danger text-nowrap btn-cancel-deal" data-id="${j.id}" data-deal-id="${escapeHtml(j.externalId)}" title="${escapeHtml(t('btnCancelDeal'))}" aria-label="${escapeHtml(t('btnCancelDeal'))}"><i class="bi bi-trash3 me-1" aria-hidden="true"></i>取引取消</button>`;
                     } else if (j.jobType === 'BP_PURCHASE_SYNC' || j.jobType === 'PURCHASE_DEAL_SYNC') {
-                        actionBtns += `<button class="btn btn-xs btn-outline-success btn-payment-sync" data-target-id="${j.targetId}" title="${escapeHtml(t('btnPaymentSync'))}" aria-label="${escapeHtml(t('btnPaymentSync'))}"><i class="bi bi-cash-coin" aria-hidden="true"></i></button>`;
+                        actionBtns += `<button class="btn btn-sm btn-outline-success text-nowrap btn-payment-sync" data-target-id="${j.targetId}" title="${escapeHtml(t('btnPaymentSync'))}" aria-label="${escapeHtml(t('btnPaymentSync'))}"><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>支払同期</button>`;
                     }
                 }
                 // FAILEDの送信ジョブ（取引作成系）も取消せる。取消すと内容を直して再送信できる（再送信時にfreeeの既存取引を確認する）。
@@ -352,19 +416,19 @@ window.AccountingIntegration = (function () {
                     && (j.jobType === 'SALES_INVOICE_SYNC' || j.jobType === 'BP_PURCHASE_SYNC' || j.jobType === 'EXPENSE_DEAL_SYNC'
                         || j.jobType === 'DEPOSIT_RECONCILE_SYNC');
                 if (j.status === 'PENDING' || j.status === 'RETRYABLE' || j.status === 'RUNNING' || cancellableFailed) {
-                    actionBtns += `<button class="btn btn-xs btn-outline-danger btn-job-cancel" data-id="${j.id}" title="${escapeHtml(t('btnCancel'))}" aria-label="${escapeHtml(t('btnCancel'))}"><i class="bi bi-x-circle" aria-hidden="true"></i></button>`;
+                    actionBtns += `<button class="btn btn-sm btn-outline-danger text-nowrap btn-job-cancel" data-id="${j.id}" title="${escapeHtml(t('btnCancel'))}" aria-label="${escapeHtml(t('btnCancel'))}"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>取消</button>`;
                 }
 
                 let tr = `
                 <tr>
-                    <td class="font-monospace text-muted">#${j.id}</td>
-                    <td><span class="badge bg-light text-dark border">${escapeHtml(j.jobType)}</span></td>
-                    <td>${escapeHtml(j.targetType)} #${escapeHtml(String(j.targetId))}</td>
-                    <td>${statusBadge}</td>
-                    <td>${j.attemptCount || 0}</td>
-                    <td class="font-monospace small">${escapeHtml(j.externalId || '-')}</td>
-                    <td class="small text-muted">${escapeHtml(j.createdAt ? j.createdAt.replace('T', ' ') : '-')}</td>
-                    <td><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${actionBtns}</div></td>
+                    <td class="font-monospace text-muted text-nowrap">#${j.id}</td>
+                    <td class="text-nowrap"><span class="badge bg-body-secondary text-body border fw-normal">${escapeHtml(jobTypeLabel(j.jobType))}</span></td>
+                    <td class="text-nowrap">${escapeHtml(targetLabel(j.targetType, j.targetId))}</td>
+                    <td class="text-nowrap">${statusBadge}</td>
+                    <td class="text-nowrap">${j.attemptCount || 0}</td>
+                    <td class="font-monospace small text-nowrap">${escapeHtml(j.externalId || '-')}</td>
+                    <td class="small text-muted text-nowrap">${escapeHtml(formatTimestamp(j.createdAt))}</td>
+                    <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${actionBtns}</div></td>
                 </tr>`;
                 tbody.append(tr);
             });
@@ -444,9 +508,9 @@ window.AccountingIntegration = (function () {
             let html = `
                 <div class="row g-2 small mb-3">
                     <div class="col-md-6"><strong>ID:</strong> #${j.id}</div>
-                    <div class="col-md-6"><strong>${escapeHtml(t('status'))}:</strong> ${escapeHtml(j.status)}</div>
-                    <div class="col-md-6"><strong>${escapeHtml(t('jobType'))}:</strong> ${escapeHtml(j.jobType)}</div>
-                    <div class="col-md-6"><strong>${escapeHtml(t('target'))}:</strong> ${escapeHtml(j.targetType)} #${escapeHtml(String(j.targetId))}</div>
+                    <div class="col-md-6"><strong>${escapeHtml(t('status'))}:</strong> ${escapeHtml(jobStatusLabel(j.status))}</div>
+                    <div class="col-md-6"><strong>${escapeHtml(t('jobType'))}:</strong> ${escapeHtml(jobTypeLabel(j.jobType))}</div>
+                    <div class="col-md-6"><strong>${escapeHtml(t('target'))}:</strong> ${escapeHtml(targetLabel(j.targetType, j.targetId))}</div>
                     <div class="col-md-6"><strong>${escapeHtml(t('externalId'))}:</strong> ${escapeHtml(j.externalId || '-')}</div>
                     <div class="col-md-6"><strong>${escapeHtml(t('attemptCount'))}:</strong> ${j.attemptCount || 0}</div>
                     <div class="col-md-12"><strong>${escapeHtml(t('errorCode'))}:</strong> <span class="text-danger">${escapeHtml(j.errorCode || '-')}</span></div>
@@ -558,7 +622,7 @@ window.AccountingIntegration = (function () {
 
         let checksHtml = (dto.mappingChecks || []).map(function (c) {
             return `<tr>
-                <td class="font-monospace">${escapeHtml(c.objectType)}</td>
+                <td class="font-monospace">${escapeHtml(objectTypeLabel(c.objectType))}</td>
                 <td class="font-monospace">${escapeHtml(c.internalCode || '-')}</td>
                 <td class="font-monospace">${escapeHtml(c.externalId || '-')}</td>
                 <td>${checkBadge(c.status)}</td>
@@ -850,10 +914,10 @@ window.AccountingIntegration = (function () {
         });
 
         // イベントバインド
+        $('#searchForm').on('submit', function (e) { e.preventDefault(); loadJobs(1); });
         $('#btnRefreshJobs').on('click', function () { loadJobs(1); });
-        $('#jobStatusFilter, #jobTypeFilter').on('change', function () { loadJobs(1); });
 
-        $('#mappingConnSelect, #mappingTypeFilter').on('change', function () {
+        $('#btnSearchMappings').on('click', function () {
             currentConnId = $('#mappingConnSelect').val();
             loadMappings(currentConnId);
         });

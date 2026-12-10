@@ -21,7 +21,7 @@
             <div class="table-responsive">
                 <table class="table table-dark table-striped align-middle small">
                     <thead><tr><th th:text="#{survey.title}">タイトル</th><th th:text="#{survey.period}">期間</th>
-                        <th th:text="#{survey.status}">状態</th><th th:text="#{common.actions}">操作</th></tr></thead>
+                        <th class="text-nowrap" th:text="#{survey.status}">状態</th><th class="text-end text-nowrap" th:text="#{common.actions}">操作</th></tr></thead>
                     <tbody id="campaign-body"></tbody>
                 </table>
             </div>
@@ -34,7 +34,7 @@
             <div class="table-responsive">
                 <table class="table table-dark table-striped align-middle small">
                     <thead><tr><th th:text="#{survey.templateKey}">キー</th><th th:text="#{survey.title}">タイトル</th>
-                        <th th:text="#{survey.status}">状態</th><th th:text="#{survey.questionCount}">質問数</th></tr></thead>
+                        <th class="text-nowrap" th:text="#{survey.status}">状態</th><th class="text-end text-nowrap" th:text="#{survey.questionCount}">質問数</th></tr></thead>
                     <tbody id="template-body"></tbody>
                 </table>
             </div>
@@ -42,9 +42,12 @@
         </div>
     </div>
 
-    <div class="card bg-card border-dark shadow-sm">
-        <div class="card-header bg-transparent text-light" th:text="#{survey.aggregate}">集計</div>
-        <div class="card-body text-light small" id="aggregate-body">…</div>
+    <div class="card bg-card border-dark shadow-sm" id="aggregate-card">
+        <div class="card-header bg-transparent text-light d-flex justify-content-between align-items-center">
+            <span th:text="#{survey.aggregate}">集計</span>
+            <span class="small text-muted">各キャンペーンの「集計」を押すと結果が表示されます</span>
+        </div>
+        <div class="card-body text-light small" id="aggregate-body">対象キャンペーンの「集計」ボタンをクリックしてください。</div>
     </div>
 
     <!-- キャンペーンモーダル -->

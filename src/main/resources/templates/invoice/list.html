@@ -28,36 +28,50 @@
                     <div class="tab-content" id="invoiceTabsContent">
                         <!-- 請求書タブ -->
                         <div class="tab-pane fade show active" id="invoice" role="tabpanel" aria-labelledby="invoice-tab">
-                            <form id="searchForm" class="row mb-3" onsubmit="event.preventDefault();">
-                                <div class="col-md-3">
+                            <form id="searchForm" class="row g-2 align-items-center mb-3">
+                                <div class="col-md-2">
                                     <input type="month" id="billingMonth" name="billingMonth" class="form-control" th:placeholder="#{invoice.filter.month}">
                                 </div>
-                                <div class="col-md-3 d-flex align-items-center">
+                                <div class="col-md-2">
+                                    <select id="invoiceStatusFilter" name="status" class="form-select" th:aria-label="#{invoice.table.status}">
+                                        <option value="" th:text="#{common.all}">すべて</option>
+                                        <option value="未送付" th:text="#{invoice.status.未送付}">未送付</option>
+                                        <option value="送付済" th:text="#{invoice.status.送付済}">送付済</option>
+                                        <option value="一部入金" th:text="#{invoice.status.一部入金}">一部入金</option>
+                                        <option value="入金済" th:text="#{invoice.status.入金済}">入金済</option>
+                                    </select>
+                                </div>
+                                <div class="col-auto d-flex align-items-center">
                                     <div class="form-check">
                                         <input class="form-check-input" type="checkbox" id="filterOverdue" name="overdue">
                                         <label class="form-check-label" for="filterOverdue" th:text="#{invoice.filter.overdue}">期限超過のみ</label>
                                     </div>
                                 </div>
-                                <div class="col-md-3">
-                                    <button type="button" id="btnBulkReminder" class="btn btn-warning me-2" th:text="#{invoice.btn.bulkReminder}">一括督促</button>
+                                <div class="col-auto">
+                                    <button type="submit" id="btnSearchInvoice" class="btn btn-outline-primary">
+                                        <i class="bi bi-funnel me-1"></i><span th:text="#{common.filter}">絞り込み</span>
+                                    </button>
+                                </div>
+                                <div class="col-auto ms-auto d-flex gap-2 flex-wrap">
+                                    <button type="button" id="btnBulkReminder" class="btn btn-warning" th:text="#{invoice.btn.bulkReminder}">一括督促</button>
                                     <button type="button" id="btnGenerateInvoice" class="btn btn-primary" th:text="#{invoice.btn.generate}">請求書生成</button>
                                 </div>
                             </form>
                             <div class="table-responsive">
-                                <table class="table table-bordered table-striped" id="invoiceTable">
+                                <table class="table table-bordered table-striped align-middle" id="invoiceTable">
                                     <thead>
                                         <tr>
-                                            <th class="text-center" style="width: 40px;"><input type="checkbox" id="selectAllInvoices"></th>
-                                            <th th:text="#{invoice.table.invoiceNumber}">請求書番号</th>
-                                            <th th:text="#{invoice.table.month}">対象月</th>
-                                            <th th:text="#{invoice.table.subtotal}">小計</th>
-                                            <th th:text="#{invoice.table.tax}">消費税</th>
-                                            <th th:text="#{invoice.table.total}">合計</th>
-                                            <th th:text="#{invoice.table.status}">ステータス</th>
-                                            <th th:text="#{invoice.table.issueDate}">発行日</th>
-                                            <th th:text="#{invoice.table.dueDate}">支払期限</th>
-                                            <th th:text="#{invoice.table.paymentDate}">入金日</th>
-                                            <th th:text="#{invoice.table.actions}">操作</th>
+                                            <th class="text-center text-nowrap" style="width: 40px;"><input type="checkbox" id="selectAllInvoices"></th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.invoiceNumber}">請求書番号</th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.month}">対象月</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.table.subtotal}">小計</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.table.tax}">消費税</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.table.total}">合計</th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.status}">ステータス</th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.issueDate}">発行日</th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.dueDate}">支払期限</th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.paymentDate}">入金日</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.table.actions}">操作</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -72,25 +86,32 @@
 
                         <!-- BP支払タブ -->
                         <div class="tab-pane fade" id="bp-payment" role="tabpanel" aria-labelledby="bp-payment-tab">
-                            <div class="row mb-3">
+                            <div class="row g-2 align-items-center mb-3">
                                 <div class="col-md-3">
                                     <input type="month" id="bpWorkMonth" class="form-control" th:placeholder="#{invoice.filter.month}">
                                 </div>
                                 <div class="col-md-3">
-                                    <button id="btnSearchBpPayment" class="btn btn-secondary" th:text="#{common.btn.search}">検索</button>
+                                    <select id="bpPaymentStatusFilter" class="form-select" th:aria-label="#{invoice.table.status}">
+                                        <option value="" th:text="#{common.all}">すべて</option>
+                                        <option value="未払" th:text="#{invoice.status.未払}">未払</option>
+                                        <option value="支払済" th:text="#{invoice.status.支払済}">支払済</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <button id="btnSearchBpPayment" class="btn btn-outline-primary" th:text="#{common.btn.search}">検索</button>
                                 </div>
                             </div>
                             <div class="table-responsive">
-                                <table class="table table-bordered table-striped" id="bpPaymentTable">
+                                <table class="table table-bordered table-striped align-middle" id="bpPaymentTable">
                                     <thead>
                                         <tr>
-                                            <th th:text="#{invoice.table.month}">対象月</th>
-                                            <th th:text="#{invoice.table.engineerName}">要員名</th>
-                                            <th th:text="#{invoice.table.projectName}">案件名</th>
-                                            <th th:text="#{invoice.table.amount}">金額</th>
-                                            <th th:text="#{invoice.table.status}">ステータス</th>
-                                            <th th:text="#{invoice.table.paymentDate}">支払日</th>
-                                            <th th:text="#{invoice.table.actions}">操作</th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.month}">対象月</th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.engineerName}">要員名</th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.projectName}">案件名</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.table.amount}">金額</th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.status}">ステータス</th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.paymentDate}">支払日</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.table.actions}">操作</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -106,23 +127,23 @@
                                     <input type="date" id="agingAsOf" class="form-control">
                                 </div>
                                 <div class="col-md-3">
-                                    <button id="btnLoadAging" class="btn btn-secondary" th:text="#{common.btn.search}">検索</button>
+                                    <button id="btnLoadAging" class="btn btn-outline-primary" th:text="#{common.btn.search}">検索</button>
                                     <button id="btnExportAging" class="btn btn-outline-success" th:text="#{invoice.aging.export}">Excel出力</button>
                                 </div>
                             </div>
                             <div class="table-responsive">
-                                <table class="table table-bordered table-striped" id="agingTable">
+                                <table class="table table-bordered table-striped align-middle" id="agingTable">
                                     <thead>
                                         <tr>
-                                            <th th:text="#{invoice.aging.customer}">顧客名</th>
-                                            <th th:text="#{invoice.aging.unsent}">未請求</th>
-                                            <th th:text="#{invoice.aging.notDue}">期限内</th>
-                                            <th th:text="#{invoice.aging.d1to30}">1-30日</th>
-                                            <th th:text="#{invoice.aging.d31to60}">31-60日</th>
-                                            <th th:text="#{invoice.aging.d61to90}">61-90日</th>
-                                            <th th:text="#{invoice.aging.d91plus}">91日以上</th>
-                                            <th th:text="#{invoice.aging.noDueDate}">期限未設定</th>
-                                            <th th:text="#{invoice.aging.balance}">残高計</th>
+                                            <th class="text-nowrap" th:text="#{invoice.aging.customer}">顧客名</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.aging.unsent}">未請求</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.aging.notDue}">期限内</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.aging.d1to30}">1-30日</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.aging.d31to60}">31-60日</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.aging.d61to90}">61-90日</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.aging.d91plus}">91日以上</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.aging.noDueDate}">期限未設定</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.aging.balance}">残高計</th>
                                         </tr>
                                     </thead>
                                     <tbody></tbody>
@@ -159,8 +180,8 @@
                             <thead>
                                 <tr>
                                     <th th:text="#{invoice.payment.paidDate}">入金日</th>
-                                    <th th:text="#{invoice.payment.amount}">入金額</th>
-                                    <th th:text="#{invoice.payment.fee}">振込手数料</th>
+                                    <th class="text-end" th:text="#{invoice.payment.amount}">入金額</th>
+                                    <th class="text-end" th:text="#{invoice.payment.fee}">振込手数料</th>
                                     <th th:text="#{invoice.payment.remarks}">備考</th>
                                     <th></th>
                                 </tr>

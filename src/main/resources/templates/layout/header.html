@@ -12,14 +12,14 @@
         </button>
 
         <!-- Breadcrumb Area (Dynamic based on page title if needed, placeholder for now) -->
-        <div class="breadcrumb-area flex-grow-1 d-none d-md-block">
-            <h5 class="mb-0 text-white fw-bold page-title-header">
+        <div class="breadcrumb-area flex-grow-1 d-none d-md-block me-3">
+            <h5 class="mb-0 text-white fw-bold page-title-header text-truncate">
                <!-- Will be populated by JS or Thymeleaf page fragments -->
             </h5>
         </div>
 
         <!-- Right Side Tools -->
-        <div class="header-tools d-flex align-items-center ms-auto gap-3">
+        <div class="header-tools d-flex align-items-center ms-auto gap-3 flex-shrink-0">
 
             <!-- PWA通信・同期状態。下書き/queueの詳細は要員ポータル側で表示する。 -->
             <div id="pwa-status" class="pwa-status" role="status" aria-live="polite" data-state="online">
@@ -28,13 +28,13 @@
             </div>
             
             <!-- Current Date/Time -->
-            <div class="datetime-display d-none d-lg-block text-muted small me-2" id="header-datetime">
+            <div class="datetime-display d-none d-lg-block text-muted small me-2 text-nowrap" id="header-datetime">
                 <!-- Populated by JS -->
                 2026年07月10日 (金) 19:00
             </div>
 
             <!-- Global Search Button / Trigger -->
-            <button sec:authorize="!hasRole('要員')" class="btn btn-outline-secondary btn-sm text-light rounded-pill border-secondary px-3 py-1 me-2 no-print" type="button" id="global-search-btn" data-bs-toggle="modal" data-bs-target="#globalSearchModal" th:title="#{header.globalSearch.title}">
+            <button sec:authorize="!hasRole('要員')" class="btn btn-outline-secondary btn-sm text-light rounded-pill border-secondary px-3 py-1 me-2 no-print text-nowrap flex-shrink-0" type="button" id="global-search-btn" data-bs-toggle="modal" data-bs-target="#globalSearchModal" th:title="#{header.globalSearch.title}">
                 <i class="bi bi-search me-1"></i><span class="d-none d-md-inline" th:text="#{header.globalSearch.label}">横断検索...</span> <kbd class="bg-dark text-muted border-0 d-none d-lg-inline-block small" style="font-size: 0.7rem;">Ctrl+K</kbd>
             </button>
 
@@ -71,23 +71,23 @@
                     <i class="bi bi-bell fs-5"></i>
                     <span id="notification-badge" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-accent-red" style="display: none; font-size: 0.65rem; padding: 0.25em 0.4em;">
                         0
-                        <span class="visually-hidden">unread messages</span>
+                        <span class="visually-hidden" th:text="#{notification.unreadCount}">件の未読通知</span>
                     </span>
                 </button>
-                <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark bg-secondary border-dark shadow-lg" aria-labelledby="notificationDropdown" style="width: 300px; max-width: calc(100vw - 2rem);">
-                    <li><h6 class="dropdown-header text-white border-bottom border-dark pb-2" th:text="#{notification.title}">通知</h6></li>
+                <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark bg-secondary border-dark shadow-lg notification-dropdown-menu" aria-labelledby="notificationDropdown" style="width: 360px; max-width: calc(100vw - 2rem);">
+                    <li><h6 class="dropdown-header border-bottom border-theme py-2 px-3 mb-0" th:text="#{notification.title}">通知</h6></li>
                     <li id="notification-list">
                         <!-- JSにより動的生成。ロード中/空/エラー時のメッセージもここに描画 -->
                         <span class="dropdown-item-text text-muted small py-2" th:text="#{common.loading}">読み込み中...</span>
                     </li>
-                    <li><hr class="dropdown-divider border-dark"></li>
-                    <li><a class="dropdown-item text-center small text-muted hover-text-white" href="/todo" th:text="#{notification.viewAll}">すべての通知を見る</a></li>
+                    <li><hr class="dropdown-divider border-theme my-0"></li>
+                    <li><a class="dropdown-item text-center small text-primary fw-medium py-2" href="/todo" th:text="#{notification.viewAll}">すべての通知を見る</a></li>
                 </ul>
             </div>
 
             <!-- Quick Add Dropdown -->
             <div class="dropdown" th:if="${allowedMenus != null and (allowedMenus.contains('engineer') or allowedMenus.contains('project') or allowedMenus.contains('customer') or allowedMenus.contains('proposal') or allowedMenus.contains('contract'))}">
-                <button class="btn btn-primary btn-sm rounded-pill shadow-sm bg-gradient-blue border-0 px-3 py-1 dropdown-toggle" type="button" id="quickAddDropdown" data-bs-toggle="dropdown" aria-expanded="false">
+                <button class="btn btn-primary btn-sm rounded-pill shadow-sm bg-gradient-blue border-0 px-3 py-1 dropdown-toggle text-nowrap flex-shrink-0" type="button" id="quickAddDropdown" data-bs-toggle="dropdown" aria-expanded="false">
                     <i class="bi bi-plus-lg me-1"></i><span class="quick-add-label" th:text="#{common.create}">新規作成</span>
                 </button>
                 <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark bg-secondary border-dark shadow-lg" aria-labelledby="quickAddDropdown">

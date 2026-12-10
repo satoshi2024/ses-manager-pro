@@ -68,12 +68,21 @@ function loadSelects(q) {
     ]);
 }
 
+function quotationStatusBadge(status, expiredBadge) {
+    let cls = 'status-secondary';
+    if (status === '提出済') cls = 'status-info';
+    else if (status === '受注') cls = 'status-success';
+    else if (status === '失注') cls = 'status-danger';
+    return `<span class="status-badge ${cls} text-nowrap">${SES.escapeHtml(SES.i18n.t('quotation.status.' + status, status))}</span>${expiredBadge}`;
+}
+
 function renderPagination(pageData, loadFuncName) {
     const paginationContainer = $('.card-footer');
     if (pageData.total === 0) {
-        paginationContainer.html(`<div class="text-muted small ps-2">${SES.i18n.t('common.page.totalZero', 'データがありません')}</div>`);
+        paginationContainer.empty().addClass('d-none');
         return;
     }
+    paginationContainer.removeClass('d-none');
     
     const start = (pageData.current - 1) * pageData.size + 1;
     const end = Math.min(pageData.current * pageData.size, pageData.total);
@@ -87,27 +96,27 @@ function renderPagination(pageData, loadFuncName) {
     `;
     
     if (pageData.current > 1) {
-        html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="${loadFuncName}(${pageData.current - 1})"><i class="bi bi-chevron-left"></i></a></li>`;
+        html += `<li class="page-item"><a class="page-link" href="javascript:void(0)" onclick="${loadFuncName}(${pageData.current - 1})"><i class="bi bi-chevron-left"></i></a></li>`;
     } else {
-        html += `<li class="page-item disabled"><a class="page-link bg-dark border-secondary text-muted" href="javascript:void(0)" tabindex="-1" aria-disabled="true"><i class="bi bi-chevron-left"></i></a></li>`;
+        html += `<li class="page-item disabled"><a class="page-link" href="javascript:void(0)" tabindex="-1" aria-disabled="true"><i class="bi bi-chevron-left"></i></a></li>`;
     }
     
     for (let i = 1; i <= pageData.pages; i++) {
         if (i === pageData.current) {
-            html += `<li class="page-item active" aria-current="page"><a class="page-link bg-info border-info text-dark fw-bold" href="javascript:void(0)">${i}</a></li>`;
+            html += `<li class="page-item active" aria-current="page"><a class="page-link" href="javascript:void(0)">${i}</a></li>`;
         } else if (i <= 3 || i >= pageData.pages - 2 || Math.abs(i - pageData.current) <= 1) {
-            html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="${loadFuncName}(${i})">${i}</a></li>`;
+            html += `<li class="page-item"><a class="page-link" href="javascript:void(0)" onclick="${loadFuncName}(${i})">${i}</a></li>`;
         } else if (i === 4 && pageData.current > 5) {
-            html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light disabled border-0"><span class="bg-transparent border-0 text-muted">...</span></a></li>`;
+            html += `<li class="page-item disabled"><span class="page-link">...</span></li>`;
         } else if (i === pageData.pages - 3 && pageData.current < pageData.pages - 4) {
-             html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light disabled border-0"><span class="bg-transparent border-0 text-muted">...</span></a></li>`;
+            html += `<li class="page-item disabled"><span class="page-link">...</span></li>`;
         }
     }
     
     if (pageData.current < pageData.pages) {
-        html += `<li class="page-item"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)" onclick="${loadFuncName}(${pageData.current + 1})"><i class="bi bi-chevron-right"></i></a></li>`;
+        html += `<li class="page-item"><a class="page-link" href="javascript:void(0)" onclick="${loadFuncName}(${pageData.current + 1})"><i class="bi bi-chevron-right"></i></a></li>`;
     } else {
-        html += `<li class="page-item disabled"><a class="page-link bg-dark border-secondary text-light" href="javascript:void(0)"><i class="bi bi-chevron-right"></i></a></li>`;
+        html += `<li class="page-item disabled"><a class="page-link" href="javascript:void(0)"><i class="bi bi-chevron-right"></i></a></li>`;
     }
     
     html += `</ul></nav>`;
@@ -130,35 +139,40 @@ function loadQuotations(page = 1) {
         const todayStr = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
         
         const records = data.data.records || data.data || [];
-        records.forEach(q => {
-            const expired = q.validUntil && q.validUntil < todayStr;
-            const expiredBadge = expired ? ` <span class="badge bg-secondary">${SES.i18n.t('quotation.badge.expired', '期限切れ')}</span>` : '';
-            const transitions = QUOTATION_TRANSITIONS[q.status] || [];
-            let actions = `<button class="btn btn-sm btn-outline-primary" onclick="openQuotationModalById(${q.id})">${SES.i18n.t('common.btn.edit', '編集')}</button>`;
-            actions += ` <a href="/api/quotations/${q.id}/pdf" class="btn btn-sm btn-info">${SES.i18n.t('quotation.btn.pdf', 'PDF')}</a>`;
-            transitions.forEach(t => {
-                const label = t === '提出済' ? SES.i18n.t('quotation.btn.submit', '提出を申請')
-                    : t === '受注' ? SES.i18n.t('quotation.btn.win', '受注を申請')
-                    : t === '失注' ? SES.i18n.t('quotation.btn.lose', '失注を申請') : t;
-                actions += ` <button class="btn btn-sm btn-outline-success" onclick="changeQuotationStatus(${q.id}, '${t}')">${label}</button>`;
+        if (records.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-4">${SES.escapeHtml(SES.i18n.t('common.msg.noData', 'データがありません'))}</td></tr>`;
+        } else {
+            records.forEach(q => {
+                const expired = q.validUntil && q.validUntil < todayStr;
+                const expiredBadge = expired ? `<span class="status-badge status-danger text-nowrap ms-1">${SES.escapeHtml(SES.i18n.t('quotation.badge.expired', '期限切れ'))}</span>` : '';
+                const transitions = QUOTATION_TRANSITIONS[q.status] || [];
+                let actions = `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openQuotationModalById(${q.id})">${SES.escapeHtml(SES.i18n.t('common.btn.edit', '編集'))}</button>`;
+                actions += `<a href="/api/quotations/${q.id}/pdf" class="btn btn-sm btn-outline-info text-nowrap">${SES.escapeHtml(SES.i18n.t('quotation.btn.pdf', 'PDF'))}</a>`;
+                transitions.forEach(t => {
+                    const label = t === '提出済' ? SES.i18n.t('quotation.btn.submit', '提出を申請')
+                        : t === '受注' ? SES.i18n.t('quotation.btn.win', '受注を申請')
+                        : t === '失注' ? SES.i18n.t('quotation.btn.lose', '失注を申請') : t;
+                    const btnCls = t === '失注' ? 'btn-outline-secondary' : 'btn-outline-success';
+                    actions += `<button type="button" class="btn btn-sm ${btnCls} text-nowrap" onclick="changeQuotationStatus(${q.id}, '${t}')">${SES.escapeHtml(label)}</button>`;
+                });
+                if (q.status === '受注') {
+                    actions += `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="createQuotationDraft(${q.id})">${SES.escapeHtml(SES.i18n.t('quotation.btn.createDraft', '契約ドラフト生成を申請'))}</button>`;
+                }
+                if (q.status === '下書き') {
+                    actions += `<button type="button" class="btn btn-sm btn-outline-danger text-nowrap" onclick="deleteQuotation(${q.id})">${SES.escapeHtml(SES.i18n.t('common.btn.delete', '削除'))}</button>`;
+                }
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td class="text-nowrap font-monospace">${SES.escapeHtml(q.quotationNo)}</td>
+                    <td>${SES.escapeHtml(q.customerName || q.customerId || '')}</td>
+                    <td>${SES.escapeHtml(q.title)}</td>
+                    <td class="text-end text-nowrap">￥${Number(q.unitPrice).toLocaleString()}</td>
+                    <td class="text-nowrap">${quotationStatusBadge(q.status, expiredBadge)}</td>
+                    <td class="text-nowrap">${SES.escapeHtml(q.validUntil || '-')}</td>
+                    <td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${actions}</div></td>`;
+                tbody.appendChild(tr);
             });
-            if (q.status === '受注') {
-                actions += ` <button class="btn btn-sm btn-outline-primary" onclick="createQuotationDraft(${q.id})">${SES.i18n.t('quotation.btn.createDraft', '契約ドラフト生成を申請')}</button>`;
-            }
-            if (q.status === '下書き') {
-                actions += ` <button class="btn btn-sm btn-danger" onclick="deleteQuotation(${q.id})">${SES.i18n.t('common.btn.delete', '削除')}</button>`;
-            }
-            const tr = document.createElement('tr');
-            tr.innerHTML = `
-                <td>${SES.escapeHtml(q.quotationNo)}</td>
-                <td>${SES.escapeHtml(q.customerName || q.customerId || '')}</td>
-                <td>${SES.escapeHtml(q.title)}</td>
-                <td class="text-right">￥${Number(q.unitPrice).toLocaleString()}</td>
-                <td>${SES.i18n.t('quotation.status.' + q.status, q.status)}${expiredBadge}</td>
-                <td>${q.validUntil || '-'}</td>
-                <td><div class="d-flex flex-wrap justify-content-end align-items-center gap-1">${actions}</div></td>`;
-            tbody.appendChild(tr);
-        });
+        }
         
         if (data.data.total !== undefined) {
             renderPagination(data.data, 'loadQuotations');

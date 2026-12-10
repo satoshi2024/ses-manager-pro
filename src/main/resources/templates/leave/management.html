@@ -8,6 +8,9 @@
 </head>
 <body>
 <div layout:fragment="content">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 class="h3 mb-0"><i class="bi bi-calendar-check me-2 text-primary"></i><span th:text="#{leave.management.title}">休暇管理</span></h2>
+    </div>
     <div class="card">
         <div class="card-body">
             <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
@@ -21,20 +24,20 @@
                         <option value="" th:text="#{leave.selectEngineer}">要員を選択...</option>
                     </select>
                 </div>
-                <button id="leaveBalanceLoad" type="button" class="btn btn-outline-secondary" th:text="#{leave.balanceShow}">残数を表示</button>
+                <button id="leaveBalanceLoad" type="button" class="btn btn-outline-primary text-nowrap" th:text="#{leave.balanceShow}">残数を表示</button>
             </div>
             <div id="leaveError" class="alert alert-danger d-none" role="alert"></div>
             <div id="leaveBalanceResult" class="mb-3"></div>
             <div class="table-responsive">
                 <table class="table table-sm align-middle" id="leaveManagementTable">
                     <thead><tr>
-                        <th th:text="#{leave.engineer}">要員</th>
-                        <th th:text="#{leave.leaveType}">休暇種別</th>
-                        <th th:text="#{leave.dateFrom}">開始日</th>
-                        <th th:text="#{leave.dateTo}">終了日</th>
-                        <th th:text="#{leave.minutes}">申請分</th>
-                        <th th:text="#{leave.status}">状態</th>
-                        <th th:text="#{leave.approvalStatus}">承認状態</th>
+                        <th class="text-nowrap" th:text="#{leave.engineer}">要員</th>
+                        <th class="text-nowrap" th:text="#{leave.leaveType}">休暇種別</th>
+                        <th class="text-nowrap" th:text="#{leave.dateFrom}">開始日</th>
+                        <th class="text-nowrap" th:text="#{leave.dateTo}">終了日</th>
+                        <th class="text-end text-nowrap" th:text="#{leave.minutes}">申請分</th>
+                        <th class="text-nowrap" th:text="#{leave.status}">状態</th>
+                        <th class="text-nowrap" th:text="#{leave.approvalStatus}">承認状態</th>
                     </tr></thead>
                     <tbody id="leaveManagementBody"></tbody>
                 </table>

@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title>入金消込 - SES Manager Pro</title>
+    <title>入金消込</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
@@ -39,13 +39,13 @@
             <i class="bi bi-list-check me-2"></i>未消込の入金一覧
         </div>
         <div class="table-responsive">
-            <table class="table table-dark table-hover mb-0 align-middle">
+            <table class="table table-dark table-hover mb-0 align-top">
                 <thead class="table-dark">
                 <tr>
-                    <th>入金日</th>
-                    <th class="text-end">金額</th>
-                    <th>入金者名</th>
-                    <th>状態</th>
+                    <th class="text-nowrap">入金日</th>
+                    <th class="text-end text-nowrap">金額</th>
+                    <th class="text-nowrap">入金者名</th>
+                    <th class="text-nowrap">状態</th>
                     <th>候補請求書 / 操作</th>
                 </tr>
                 </thead>

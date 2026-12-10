@@ -3,7 +3,7 @@
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
       layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{resumeIngestion.title} + ' - ' + #{app.name}">スキルシート取込 - SES Manager Pro</title>
+    <title th:text="#{resumeIngestion.title}">スキルシート取込</title>
 </head>
 <body>
 <div layout:fragment="content" class="container-fluid py-4">
@@ -22,12 +22,12 @@
                     <label for="filterStatus" class="form-label text-muted small" th:text="#{resumeIngestion.status}"></label>
                     <select id="filterStatus" class="form-select bg-dark border-secondary text-light">
                         <option value="" th:text="#{common.all}"></option>
-                        <option value="\u53d6\u8fbc\u5f85\u3061" th:text="#{resumeIngestion.status.pending}"></option>
-                        <option value="\u62bd\u51fa\u4e2d" th:text="#{resumeIngestion.status.parsing}"></option>
-                        <option value="\u8981\u78ba\u8a8d" th:text="#{resumeIngestion.status.review}"></option>
-                        <option value="\u78ba\u5b9a\u6e08" th:text="#{resumeIngestion.status.done}"></option>
-                        <option value="\u5374\u4e0b" th:text="#{resumeIngestion.status.rejected}"></option>
-                        <option value="\u5931\u6557" th:text="#{resumeIngestion.status.failed}"></option>
+                        <option value="取込待ち" th:text="#{resumeIngestion.status.pending}"></option>
+                        <option value="抽出中" th:text="#{resumeIngestion.status.parsing}"></option>
+                        <option value="要確認" th:text="#{resumeIngestion.status.review}"></option>
+                        <option value="確定済" th:text="#{resumeIngestion.status.done}"></option>
+                        <option value="却下" th:text="#{resumeIngestion.status.rejected}"></option>
+                        <option value="失敗" th:text="#{resumeIngestion.status.failed}"></option>
                     </select>
                 </div>
                 <div class="col-md-2">

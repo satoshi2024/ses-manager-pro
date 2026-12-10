@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja" xmlns:th="http://www.thymeleaf.org" xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout" layout:decorate="~{layout/base}">
 <head>
-    <title th:text="#{contract.list} + ' - ' + #{app.name}">契約一覧</title>
+    <title th:text="#{contract.list}">契約一覧</title>
 </head>
 <body>
 
@@ -10,7 +10,7 @@
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
             <h4 class="text-white fw-bold mb-1"><i class="bi bi-file-earmark-text me-2 text-accent-green"></i><th:block th:text="#{contract.list}">契約一覧</th:block></h4>
-            <p class="text-muted small mb-0" th:text="#{contract.list.desc}">すべての稼動・終了契約の管理と確認</p>
+            <p class="text-muted small mb-0" th:text="#{contract.list.desc}">すべての稼働・終了契約の管理と確認</p>
         </div>
         <div>
             <a href="/contract/gantt" class="btn btn-outline-secondary text-muted hover-text-white border-dark me-2">
@@ -37,7 +37,7 @@
                     <select class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark" name="status">
                         <option value="" th:text="#{contract.status.all}">すべて</option>
                         <option value="準備中" th:text="#{contract.status.preparing}">準備中</option>
-                        <option value="稼動中" th:text="#{contract.status.active}">稼動中</option>
+                        <option value="稼動中" th:text="#{contract.status.active}">稼働中</option>
                         <option value="終了" th:text="#{contract.status.ended}">終了</option>
                         <option value="解約" th:text="#{contract.status.cancelled}">解約</option>
                     </select>
@@ -67,7 +67,7 @@
                     </div>
                 </div>
                 <div class="col-md-1">
-                    <button type="submit" class="btn btn-sm btn-outline-primary w-100 border-dark text-accent-blue hover-bg-blue">
+                    <button type="submit" class="btn btn-sm btn-outline-primary w-100 text-nowrap">
                         <i class="bi bi-search"></i>
                     </button>
                 </div>
@@ -81,9 +81,9 @@
             <div class="table-responsive">
                 <table class="table table-dark table-hover table-striped mb-0 align-middle">
                     <thead class="table-secondary border-dark">
-                        <tr>
+                        <tr class="text-nowrap">
                             <th class="px-4 py-3 text-muted small text-uppercase" th:text="#{contract.table.no}">契約番号</th>
-                            <th class="py-3 text-muted small text-uppercase" th:text="#{contract.table.engineer}">稼動要員</th>
+                            <th class="py-3 text-muted small text-uppercase" th:text="#{contract.table.engineer}">稼働要員</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{contract.table.customer_project}">顧客・案件</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{contract.salesUser}">担当営業</th>
                             <th class="py-3 text-muted small text-uppercase" th:text="#{contract.table.period}">期間</th>
