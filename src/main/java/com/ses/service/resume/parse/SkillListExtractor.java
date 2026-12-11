@@ -84,13 +84,15 @@ final class SkillListExtractor {
                 String levelText = sheet.isOwner(row, levelCol) ? sheet.text(row, levelCol).strip() : "";
                 String level = level(levelText);
                 described |= ResumeText.compact(levelText).length() > 2;
+                String note = null;
                 if (level != null && !LEVEL_WORD.matcher(ResumeText.compact(levelText)).matches()) {
                     tableInferred.add(name + "（" + level + "）");
+                    note = "レベル欄の文章「" + ResumeText.tidy(levelText).replace('\n', ' ') + "」から推定しました";
                 }
                 if (SkillMatrixExtractor.NONE.equals(level)) {
                     continue;
                 }
-                tableMarks.add(new SkillMatrixExtractor.Mark(name, level, months, sheet.address(row, levelCol)));
+                tableMarks.add(new SkillMatrixExtractor.Mark(name, level, months, sheet.location(row, levelCol), note));
             }
             // レベルが記号だけの表は記号のスキル表として読む（凡例で意味が変わるため）
             if (!described) {

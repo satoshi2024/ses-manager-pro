@@ -106,6 +106,23 @@ public final class SheetGrid {
         return CellReference.convertNumToColString(col) + (row + 1);
     }
 
+    /**
+     * 確認者に見せる原文の場所。Excel はシート名とセル番地（{@code スキルシート!B12}）、
+     * Word・PDF・テキストは何行目か（セル番地は元の文書に無いため）。
+     */
+    public String location(int r, int c) {
+        if (!inRange(r, c)) {
+            return "";
+        }
+        int row = sourceRow[ownerRow[r][c]] + 1;
+        return switch (name) {
+            case "docx" -> "Word の " + row + " 行目";
+            case "pdf" -> "PDF の表の " + row + " 行目";
+            case "text" -> "本文の " + row + " 行目";
+            default -> name + "!" + address(r, c);
+        };
+    }
+
     /** 行の owner セルの値を左から順に返す（空は除く）。 */
     public java.util.List<String> rowTexts(int r) {
         java.util.List<String> result = new java.util.ArrayList<>();

@@ -24,9 +24,19 @@ final class SkillMatrixExtractor {
     static final String BEGINNER = "初級";
     static final String NONE = "NONE";
 
-    /** 読み取った 1 件。{@code months} は経験月数（不明は -1）。 */
-    record Mark(String rawName, String proficiency, int months, String address) {
+    /**
+     * 読み取った 1 件。{@code months} は経験月数（不明は -1）。{@code address} は確認者に見せる原文の場所。
+     * {@code levelNote} は習熟度を推定したときの理由（凡例が無い、凡例の説明から決められず並び順で決めた等）。
+     * 凡例どおりに決めたときは null。
+     */
+    record Mark(String rawName, String proficiency, int months, String address, String levelNote) {
+        Mark(String rawName, String proficiency, int months, String address) {
+            this(rawName, proficiency, months, address, null);
+        }
     }
+
+    /** 凡例の無いシートで記号の意味をみなしたときの説明。 */
+    static final String ASSUMED_LEGEND = "凡例が無いため、◎＝上級・○＝中級・△＝初級とみなしました";
 
     private static final String SYMBOLS = "◎○〇◯△▲●×✕";
     private static final Pattern LEGEND_ENTRY = Pattern.compile(
@@ -74,6 +84,8 @@ final class SkillMatrixExtractor {
         // 凡例が複数あるとき（技術スキルと語学で別の凡例など）は、記号にいちばん近い凡例を使う
         Map<Integer, Map<String, String>> legends = new LinkedHashMap<>();
         Map<Integer, Map<String, String>> descriptions = new LinkedHashMap<>();
+        // 凡例の説明から決められず、並び順で決めた記号（凡例ごと）
+        Map<Integer, Set<String>> guessed = new LinkedHashMap<>();
         if (legendRows.isEmpty()) {
             Map<String, String> legend = new HashMap<>();
             legend.put("◎", ADVANCED);
@@ -90,15 +102,20 @@ final class SkillMatrixExtractor {
             for (Map.Entry<Integer, Map<String, String>> e : legendRows.entrySet()) {
                 Map<String, String> legend = new HashMap<>();
                 Map<String, String> legendDescriptions = new HashMap<>();
+                Set<String> byOrder = new java.util.HashSet<>();
                 for (Map.Entry<String, String> m : e.getValue().entrySet()) {
                     String[] levelAndDescription = m.getValue().split("\t", 2);
                     legend.putIfAbsent(m.getKey(), levelAndDescription[0]);
+                    if (levelAndDescription.length > 1 && classifyDescription(levelAndDescription[1]) == null) {
+                        byOrder.add(m.getKey());
+                    }
                     if (levelAndDescription.length > 1) {
                         legendDescriptions.putIfAbsent(ResumeText.compact(levelAndDescription[1]), levelAndDescription[0]);
                     }
                 }
                 addLevelWords(legend);
                 legends.put(e.getKey(), legend);
+                guessed.put(e.getKey(), byOrder);
                 descriptions.put(e.getKey(), legendDescriptions);
             }
         }
@@ -121,7 +138,15 @@ final class SkillMatrixExtractor {
                         level = null;
                     }
                     if (level != null && !NONE.equals(level)) {
-                        Mark mark = readMark(sheet, r, c, level, legend, legendDescriptions);
+                        String symbol = normalizeMark(sheet.text(r, c));
+                        String note = null;
+                        boolean levelWord = symbol.equals(ADVANCED) || symbol.equals(INTERMEDIATE) || symbol.equals(BEGINNER);
+                        if (!levelWord && nearest == -1) {
+                            note = ASSUMED_LEGEND;
+                        } else if (!levelWord && guessed.getOrDefault(nearest, Set.of()).contains(symbol)) {
+                            note = "凡例の「" + symbol + "」の説明からレベルを決められず、並び順で" + level + "とみなしました";
+                        }
+                        Mark mark = readMark(sheet, r, c, level, note, legend, legendDescriptions);
                         if (mark != null) {
                             marks.add(mark);
                         }
@@ -299,7 +324,7 @@ final class SkillMatrixExtractor {
         return next >= 0 && isMarkText(sheet.text(r, next), legend);
     }
 
-    private static Mark readMark(SheetGrid sheet, int r, int c, String level, Map<String, String> legend,
+    private static Mark readMark(SheetGrid sheet, int r, int c, String level, String levelNote, Map<String, String> legend,
                                  Map<String, String> legendDescriptions) {
         int months = -1;
         String name = null;
@@ -364,6 +389,7 @@ final class SkillMatrixExtractor {
             String columnLevel = columnLevel(sheet, r, c, legend, legendDescriptions);
             if (columnLevel != null) {
                 level = columnLevel;
+                levelNote = null;
             }
         }
         String cleaned = cleanName(name);
@@ -378,7 +404,7 @@ final class SkillMatrixExtractor {
         if (!isPlausibleName(cleaned)) {
             return null;
         }
-        return new Mark(cleaned, NONE.equals(level) ? null : level, months, sheet.address(r, c));
+        return new Mark(cleaned, NONE.equals(level) ? null : level, months, sheet.location(r, c), levelNote);
     }
 
     /** 記号の列の見出しが「上級／中級／初級」や凡例の説明なら、その列の意味を習熟度とする。 */

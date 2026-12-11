@@ -154,6 +154,150 @@
         });
     }
 
+    /* ----------------------------------------------------------------
+     * 読み取りの注記（parsedJson の notes）
+     *  UNREAD    : 原文はあったが読めなかった。項目は空のまま、原文と場所を見せる
+     *  INFERRED  : 推定して入れた。確認するまで確定できない
+     *  CORRECTED : 補正して入れた（スキル名など）。確認するまで確定できない
+     * ---------------------------------------------------------------- */
+    const FIELD_LABELS = {
+        fullName: '氏名', fullNameKana: 'フリガナ', gender: '性別', birthDate: '生年月日', nationality: '国籍',
+        nearestStation: '最寄駅', prefecture: '都道府県', railwayCompany: '路線', experienceYears: '経験年数',
+        japaneseLevel: '日本語', expectedUnitPrice: '希望単価', availableDate: '稼働可能日', resumeSummary: '自己PR',
+        name: 'スキル名', proficiency: 'レベル', periodFrom: '開始', periodTo: '終了', projectName: 'プロジェクト名',
+        clientIndustry: '業種', role: '役割', techStack: '技術スタック', teamSize: '人数', description: '業務内容'
+    };
+    const STATUS_BADGE = {
+        UNREAD: ['未読取', 'bg-secondary'],
+        INFERRED: ['推定', 'bg-warning text-dark'],
+        CORRECTED: ['補正', 'bg-info text-dark']
+    };
+    const SKILL_INPUTS = { name: '.skill-name', proficiency: '.skill-prof', experienceYears: '.skill-years' };
+    const CAREER_INPUTS = {
+        periodFrom: '.career-from', periodTo: '.career-to', projectName: '.career-project', clientIndustry: '.career-industry',
+        role: '.career-role', teamSize: '.career-team', techStack: '.career-tech', description: '.career-desc'
+    };
+
+    function needsCheck(note) {
+        return note && (note.status === 'INFERRED' || note.status === 'CORRECTED');
+    }
+
+    /**
+     * 注記 1 件の表示。推定・補正は「確認しました」のチェックで確認済みにする（値を書き換えても確認済みになる）。
+     * 読めなかった項目は空のまま原文と場所を見せ、文字の欄なら原文をそのまま入れるボタンを付ける。
+     */
+    function noteElement(note, $input, showLabel) {
+        const badge = STATUS_BADGE[note.status] || [note.status, 'bg-secondary'];
+        const $el = $('<div class="ri-note small mt-1 p-2 rounded border"></div>')
+            .addClass(needsCheck(note) ? 'border-warning' : 'border-secondary');
+        const $head = $('<div></div>');
+        $head.append($('<span class="badge me-1"></span>').addClass(badge[1]).text(badge[0]));
+        if (showLabel) {
+            $head.append($('<span class="fw-bold me-1"></span>').text(FIELD_LABELS[note.field] || note.field));
+        }
+        $head.append($('<span class="text-light"></span>').text(note.message || ''));
+        $el.append($head);
+        if (note.raw || note.source) {
+            const $raw = $('<div class="text-muted"></div>');
+            if (note.raw) {
+                $raw.append(document.createTextNode('原文「')).append($('<span class="text-light"></span>').text(note.raw))
+                    .append(document.createTextNode('」'));
+            }
+            if (note.source) {
+                $raw.append(document.createTextNode('（' + note.source + '）'));
+            }
+            $el.append($raw);
+        }
+        if (needsCheck(note)) {
+            const id = 'ri-chk-' + Math.random().toString(36).slice(2);
+            const $chk = $('<input type="checkbox" class="form-check-input ri-note-check">').attr('id', id)
+                .prop('checked', note.confirmed === true);
+            const $wrap = $('<div class="form-check mt-1 mb-0"></div>').append($chk)
+                .append($('<label class="form-check-label"></label>').attr('for', id).text('確認しました'));
+            $el.append($wrap);
+            $chk.on('change', function () {
+                note.confirmed = this.checked;
+                markInput($input, note);
+                refreshCheckSummary();
+            });
+            if ($input && $input.length) {
+                // 値を書き換えたら、確認者が見たものとして確認済みにする
+                $input.on('input.rinote change.rinote', function () {
+                    if (!note.confirmed) {
+                        note.confirmed = true;
+                        $chk.prop('checked', true);
+                        markInput($input, note);
+                        refreshCheckSummary();
+                    }
+                });
+            }
+            markInput($input, note);
+        } else if (note.status === 'UNREAD' && note.raw && $input && $input.is('input[type=text], textarea')) {
+            const $use = $('<button type="button" class="btn btn-sm btn-outline-secondary mt-1">原文を入れる</button>');
+            $use.on('click', function () { $input.val(note.raw).trigger('change'); });
+            $el.append($use);
+        }
+        return $el;
+    }
+
+    function markInput($input, note) {
+        if ($input && $input.length) {
+            $input.toggleClass('border-warning', needsCheck(note) && !note.confirmed);
+        }
+    }
+
+    /** 未確認の推定・補正の数を上に出す。0 件なら隠す。 */
+    function refreshCheckSummary() {
+        let open = 0;
+        let unread = 0;
+        $('[data-ri-notes]').each(function () {
+            ($(this).data('riNotes') || []).forEach(function (n) {
+                if (needsCheck(n) && !n.confirmed) open++;
+                if (n.status === 'UNREAD') unread++;
+            });
+        });
+        const $box = $('#ri-check-summary');
+        if (open === 0 && unread === 0) {
+            $box.addClass('d-none').empty();
+            return;
+        }
+        const parts = [];
+        if (open > 0) parts.push('推定・補正した値が ' + open + ' 件あります。確認するまで確定できません。');
+        if (unread > 0) parts.push('読み取れずに空欄にした項目が ' + unread + ' 件あります。原文を見て入力してください。');
+        $box.text(parts.join(' ')).removeClass('d-none');
+    }
+
+    function notesOf(part) {
+        return Array.isArray(part && part.notes) ? part.notes.map(function (n) { return Object.assign({}, n); }) : [];
+    }
+
+    /** 基本情報の注記を各入力欄の下に出す。 */
+    function renderEngineerNotes(eng) {
+        const notes = notesOf(eng);
+        const $holder = $('#rv-fullName').closest('.card-body');
+        $holder.find('.ri-note').remove();
+        $holder.attr('data-ri-notes', '').data('riNotes', notes);
+        notes.forEach(function (note) {
+            const $input = $('#rv-' + note.field);
+            const $target = $input.length ? $input : $('#rv-fullName');
+            $target.after(noteElement(note, $input.length ? $input : null, !$input.length));
+        });
+    }
+
+    function attachRowNotes($row, notes, inputs) {
+        $row.attr('data-ri-notes', '').data('riNotes', notes);
+        const $box = $row.find('.ri-notes');
+        notes.forEach(function (note) {
+            const $input = inputs[note.field] ? $row.find(inputs[note.field]) : null;
+            $box.append(noteElement(note, $input, true));
+        });
+    }
+
+    function collectNotes($el) {
+        const notes = $el.data('riNotes');
+        return Array.isArray(notes) && notes.length ? notes : null;
+    }
+
     function populateForm(job) {
         let parsed = null;
         if (job.parsedJson) {
@@ -165,7 +309,8 @@
         $('#rv-fullNameKana').val(eng.fullNameKana || '');
         $('#rv-gender').val(eng.gender || '');
         $('#rv-japaneseLevel').val(eng.japaneseLevel || '');
-        $('#rv-employmentType').val(eng.employmentType || 'BP');
+        // 雇用形態はスキルシートに無い。既定値を入れず、確認者が選ぶ
+        $('#rv-employmentType').val(eng.employmentType || '');
         $('#rv-experienceYears').val(eng.experienceYears || '');
         $('#rv-expectedUnitPrice').val(eng.expectedUnitPrice || '');
         $('#rv-resumeSummary').val(eng.resumeSummary || '');
@@ -184,6 +329,8 @@
             $('#ri-warnings').empty().append(list).removeClass('d-none');
         }
 
+        renderEngineerNotes(eng);
+
         // スキルリスト
         const skills = (parsed && parsed.skills) ? parsed.skills : [];
         renderSkills(skills);
@@ -191,14 +338,16 @@
         // 経歴リスト
         const careers = (parsed && parsed.careers) ? parsed.careers : [];
         renderCareers(careers);
+        refreshCheckSummary();
     }
 
     function renderSkills(skills) {
         const container = $('#rv-skills-container');
         container.empty();
         skills.forEach(function (sk, i) {
-            container.append(`
-                <div class="d-flex gap-2 mb-2 skill-row" data-index="${i}">
+            const $row = $(`
+                <div class="mb-2 skill-row" data-index="${i}">
+                <div class="d-flex gap-2">
                     <input type="text" class="form-control bg-dark border-secondary text-light skill-name" value="${SES.escapeHtml(sk.name || '')}" placeholder="スキル名">
                     <select class="form-select bg-dark border-secondary text-light skill-prof" style="max-width:130px;">
                         <option value="">レベル</option>
@@ -207,9 +356,13 @@
                         <option value="上級"${sk.proficiency === '上級' ? ' selected' : ''}>上級</option>
                     </select>
                     <input type="number" class="form-control bg-dark border-secondary text-light skill-years" value="${sk.experienceYears || ''}" min="0" style="max-width:90px;" placeholder="年数">
-                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.skill-row').remove()">削除</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.skill-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">削除</button>
+                </div>
+                <div class="ri-notes"></div>
                 </div>
             `);
+            container.append($row);
+            attachRowNotes($row, notesOf(sk), SKILL_INPUTS);
         });
     }
 
@@ -217,9 +370,10 @@
         const container = $('#rv-careers-container');
         container.empty();
         careers.forEach(function (c, i) {
-            container.append(`
+            const $row = $(`
                 <div class="card bg-dark border-secondary mb-3 career-row">
                     <div class="card-body p-3">
+                        <div class="ri-notes mb-2"></div>
                         <div class="row g-2 mb-2">
                             <div class="col-6"><label class="small text-muted">開始</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-from" value="${c.periodFrom || ''}"></div>
                             <div class="col-6"><label class="small text-muted">終了</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-to" value="${c.periodTo || ''}"></div>
@@ -232,10 +386,12 @@
                         </div>
                         <div class="mb-2"><label class="small text-muted">技術スタック</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-tech" value="${SES.escapeHtml(c.techStack || '')}"></div>
                         <div class="mb-2"><label class="small text-muted">業務内容</label><textarea class="form-control form-control-sm bg-dark border-secondary text-light career-desc" rows="2">${SES.escapeHtml(c.description || '')}</textarea></div>
-                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.career-row').remove()">経歴削除</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.career-row').remove(); window.riRefreshCheckSummary && window.riRefreshCheckSummary();">経歴削除</button>
                     </div>
                 </div>
             `);
+            container.append($row);
+            attachRowNotes($row, notesOf(c), CAREER_INPUTS);
         });
     }
 
@@ -247,7 +403,8 @@
                 skills.push({
                     name: name,
                     proficiency: $(this).find('.skill-prof').val() || null,
-                    experienceYears: parseInt($(this).find('.skill-years').val()) || null
+                    experienceYears: parseInt($(this).find('.skill-years').val()) || null,
+                    notes: collectNotes($(this))
                 });
             }
         });
@@ -261,7 +418,8 @@
                 role: $(this).find('.career-role').val().trim() || null,
                 teamSize: parseInt($(this).find('.career-team').val()) || null,
                 techStack: $(this).find('.career-tech').val().trim() || null,
-                description: $(this).find('.career-desc').val().trim() || null
+                description: $(this).find('.career-desc').val().trim() || null,
+                notes: collectNotes($(this))
             });
         });
         return {
@@ -270,7 +428,7 @@
                 fullNameKana: $('#rv-fullNameKana').val().trim() || null,
                 gender: $('#rv-gender').val() || null,
                 japaneseLevel: $('#rv-japaneseLevel').val() || null,
-                employmentType: $('#rv-employmentType').val() || 'BP',
+                employmentType: $('#rv-employmentType').val() || null,
                 experienceYears: parseInt($('#rv-experienceYears').val()) || null,
                 expectedUnitPrice: parseFloat($('#rv-expectedUnitPrice').val()) || null,
                 resumeSummary: $('#rv-resumeSummary').val().trim() || null,
@@ -279,7 +437,8 @@
                 nearestStation: ($('#rv-nearestStation').val() || '').trim() || null,
                 prefecture: ($('#rv-prefecture').val() || '').trim() || null,
                 railwayCompany: ($('#rv-railwayCompany').val() || '').trim() || null,
-                availableDate: $('#rv-availableDate').val() || null
+                availableDate: $('#rv-availableDate').val() || null,
+                notes: collectNotes($('#rv-fullName').closest('.card-body'))
             },
             skills: skills,
             careers: careers,
@@ -290,8 +449,11 @@
     /* ================================================================
      * 初期化
      * ================================================================ */
+    window.riRefreshCheckSummary = refreshCheckSummary;
+
     $(function () {
         if (IS_REVIEW_PAGE) {
+            $('#rv-employmentType').on('change', function () { $(this).removeClass('border-danger'); });
             // レビュー画面の初期化
             loadJob();
 
@@ -384,6 +546,17 @@
             $('#btn-confirm').on('click', function () {
                 const data = collectReviewData();
                 if (!data.engineer.fullName) { Toast.error('氏名は必須です。'); return; }
+                if (!data.engineer.employmentType) {
+                    Toast.error('雇用形態を選んでください。');
+                    $('#rv-employmentType').addClass('border-danger').trigger('focus');
+                    return;
+                }
+                const $open = $('.ri-note-check').filter(function () { return !this.checked; });
+                if ($open.length > 0) {
+                    Toast.error('推定・補正した値のうち、まだ確認していないものが ' + $open.length + ' 件あります。');
+                    $open.first().closest('.ri-note')[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    return;
+                }
                 Swal.fire({ title: '確定', text: '要員・スキル・経歴を登録します。よろしいですか？', icon: 'info',
                     showCancelButton: true, confirmButtonText: '確定', cancelButtonText: 'キャンセル' })
                     .then(function (result) {

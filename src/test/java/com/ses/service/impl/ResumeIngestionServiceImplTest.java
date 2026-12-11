@@ -129,6 +129,7 @@ public class ResumeIngestionServiceImplTest {
         com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
         com.ses.dto.resume.ReviewedResumeDto.EngineerPart ep = new com.ses.dto.resume.ReviewedResumeDto.EngineerPart();
         ep.setFullName("Test User");
+        ep.setEmploymentType("BP");
         dto.setEngineer(ep);
 
         java.util.List<com.ses.dto.resume.ReviewedResumeDto.SkillPart> skills = new java.util.ArrayList<>();
@@ -201,6 +202,69 @@ public class ResumeIngestionServiceImplTest {
             resumeIngestionService.confirm(jobId, dto);
         });
         assertEquals("error.engineer.nameRequired", ex.getMessage());
+    }
+
+    private com.ses.dto.resume.ReviewedResumeDto reviewedWith(String employmentType) {
+        Long jobId = 1L;
+        ResumeIngestion job = new ResumeIngestion();
+        job.setId(jobId);
+        job.setLegalEntityId(1L);
+        job.setStatus("要確認");
+        when(baseMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
+        com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
+        com.ses.dto.resume.ReviewedResumeDto.EngineerPart ep = new com.ses.dto.resume.ReviewedResumeDto.EngineerPart();
+        ep.setFullName("Test User");
+        ep.setEmploymentType(employmentType);
+        dto.setEngineer(ep);
+        return dto;
+    }
+
+    @Test
+    void confirm_requiresEmploymentType_noDefault() {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWith(null);
+        BusinessException ex = assertThrows(BusinessException.class, () -> resumeIngestionService.confirm(1L, dto));
+        assertEquals("error.resume.employmentTypeRequired", ex.getMessage());
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
+
+    @Test
+    void confirm_rejectsUncheckedInferredValue() {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWith("BP");
+        com.ses.dto.resume.ReviewedResumeDto.SkillPart sp = new com.ses.dto.resume.ReviewedResumeDto.SkillPart();
+        sp.setName("Struts");
+        com.ses.dto.resume.ParsedResumeDto.FieldNote note = com.ses.dto.resume.ParsedResumeDto.FieldNote
+                .corrected("name", "Strtus2", "スキルシート!B3", "補正");
+        sp.setNotes(new java.util.ArrayList<>(java.util.List.of(note)));
+        dto.setSkills(java.util.List.of(sp));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> resumeIngestionService.confirm(1L, dto));
+        assertEquals("error.resume.unconfirmedFields", ex.getMessage());
+        verify(engineerService, never()).save(any(Engineer.class));
+
+        // 確認済みにすれば確定できる。読めなかった（UNREAD）注記は確認不要
+        note.setConfirmed(true);
+        sp.getNotes().add(com.ses.dto.resume.ParsedResumeDto.FieldNote.unread("experienceYears", "長い", "B4", "読めない"));
+        doAnswer(invocation -> {
+            Engineer e = invocation.getArgument(0);
+            e.setId(99L);
+            return true;
+        }).when(engineerService).save(any(Engineer.class));
+        when(skillTagResolver.resolveOrCreate("Struts")).thenReturn(5L);
+        when(baseMapper.confirmForTenant(1L, "default", 99L, null, 0)).thenReturn(1);
+        assertEquals(99L, resumeIngestionService.confirm(1L, dto));
+    }
+
+    @Test
+    void confirm_rejectsCareerEndingBeforeStart_insteadOfDroppingIt() {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWith("BP");
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart cp = new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        cp.setPeriodFrom(java.time.LocalDate.of(2022, 10, 1));
+        cp.setPeriodTo(java.time.LocalDate.of(2021, 3, 31));
+        dto.setCareers(java.util.List.of(cp));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> resumeIngestionService.confirm(1L, dto));
+        assertEquals("error.resume.careerPeriodInvalid", ex.getMessage());
+        verify(engineerService, never()).save(any(Engineer.class));
     }
 
     @Test

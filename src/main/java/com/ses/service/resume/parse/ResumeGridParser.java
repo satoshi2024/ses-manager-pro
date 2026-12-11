@@ -3,6 +3,7 @@ package com.ses.service.resume.parse;
 import com.ses.dto.resume.ParsedResumeDto;
 import com.ses.dto.resume.ParsedResumeDto.CareerPart;
 import com.ses.dto.resume.ParsedResumeDto.EngineerPart;
+import com.ses.dto.resume.ParsedResumeDto.FieldNote;
 import com.ses.dto.resume.ParsedResumeDto.SkillPart;
 import org.springframework.stereotype.Component;
 
@@ -34,6 +35,10 @@ public class ResumeGridParser {
 
     enum Field { NAME, KANA, GENDER, BIRTH, AGE, NATIONALITY, STATION, EXPERIENCE, JAPANESE, PRICE, AVAILABLE, PR }
 
+    /** ラベルから読んだ値と、その原文の場所（確認画面に出す）。 */
+    record Located(String text, String source) {
+    }
+
     private static final Map<Field, List<String>> LABELS = new EnumMap<>(Field.class);
 
     static {
@@ -55,6 +60,18 @@ public class ResumeGridParser {
     }
 
     private static final Map<String, Field> LABEL_INDEX = new HashMap<>();
+
+    /** 項目と確認画面の入力欄（DTO のプロパティ）の対応。 */
+    private static final Map<Field, String> PROPERTY = new EnumMap<>(Map.ofEntries(
+            Map.entry(Field.NAME, "fullName"), Map.entry(Field.KANA, "fullNameKana"), Map.entry(Field.GENDER, "gender"),
+            Map.entry(Field.BIRTH, "birthDate"), Map.entry(Field.AGE, "birthDate"), Map.entry(Field.NATIONALITY, "nationality"),
+            Map.entry(Field.STATION, "nearestStation"), Map.entry(Field.EXPERIENCE, "experienceYears"),
+            Map.entry(Field.JAPANESE, "japaneseLevel"), Map.entry(Field.PRICE, "expectedUnitPrice"),
+            Map.entry(Field.AVAILABLE, "availableDate"), Map.entry(Field.PR, "resumeSummary")));
+    /** フリガナとして受け入れる文字（カタカナ・ひらがな・長音・中黒・空白）。 */
+    private static final Pattern KANA = Pattern.compile("^(?=.*[\\p{InKatakana}\\p{InHiragana}])[\\p{InKatakana}\\p{InHiragana}ー・ 　A-Za-z.]+$");
+    /** 「-」「なし」のように、値が無いことを示すだけの書き方。読めなかった原文としては出さない。 */
+    private static final Pattern PLACEHOLDER = Pattern.compile("^[\\s\\-‐－―ー−・/／*＊]*$|^(?:なし|無し|未定|不明|N/?A)$", Pattern.CASE_INSENSITIVE);
 
     /** 項目としては読まないが、基本情報の欄でラベルとして使われる語。値の位置にあれば値ではないと判断する。 */
     private static final Set<String> OTHER_LABELS = Set.of(
@@ -99,7 +116,8 @@ public class ResumeGridParser {
         EngineerPart engineer = new EngineerPart();
         dto.setEngineer(engineer);
 
-        Map<Field, String> values = new EnumMap<>(Field.class);
+        Map<Field, Located> values = new EnumMap<>(Field.class);
+        Map<Field, Located> rejected = new EnumMap<>(Field.class);
         List<CareerPart> careers = new ArrayList<>();
         List<SkillMatrixExtractor.Mark> marks = new ArrayList<>();
         List<String> inferredLevels = new ArrayList<>();
@@ -124,23 +142,25 @@ public class ResumeGridParser {
             marks.addAll(list.marks());
             inferredLevels.addAll(list.inferred());
             careerRows.addAll(list.rows());
-            readLabels(sheet, careerRows, values);
+            readLabels(sheet, careerRows, values, rejected);
             marks.addAll(SkillMatrixExtractor.extract(sheet, careerRows));
         }
         if (!inferredLevels.isEmpty()) {
             warnings.add("スキルのレベルは説明文から推定しました（要確認）: " + String.join("、", inferredLevels));
         }
 
-        fillEngineer(engineer, values, careers, today, warnings);
+        fillEngineer(engineer, values, rejected, careers, today, warnings);
         dto.setCareers(careers);
-        dto.setSkills(buildSkills(marks, careers, values.get(Field.PR), skills, today, warnings));
+        Located pr = values.get(Field.PR);
+        dto.setSkills(buildSkills(marks, careers, pr == null ? null : pr.text(), skills, today, warnings));
         dto.setWarnings(warnings);
         return dto;
     }
 
     // ---------------------------------------------------------------- 基本情報
 
-    private static void readLabels(SheetGrid sheet, Set<Integer> skipRows, Map<Field, String> values) {
+    private static void readLabels(SheetGrid sheet, Set<Integer> skipRows, Map<Field, Located> values,
+                                   Map<Field, Located> rejected) {
         for (int r = 0; r < sheet.rowCount(); r++) {
             if (skipRows.contains(r)) {
                 continue;
@@ -156,19 +176,23 @@ public class ResumeGridParser {
                 Field field = labelField(text);
                 if (field != null) {
                     if (!values.containsKey(field)) {
-                        String value = valueFor(sheet, r, c, field);
-                        if (field == Field.JAPANESE && (value == null || japaneseLevel(value) == null)) {
+                        Located value = valueFor(sheet, r, c, field);
+                        if (field == Field.JAPANESE && (value == null || japaneseLevel(value.text()) == null)) {
                             // 「日本語｜資格｜N1相当」のように、級が同じ行の少し先に書かれていることがある
-                            value = jlptInRow(sheet, r, c);
+                            Located grade = jlptInRow(sheet, r, c);
+                            value = grade != null ? grade : value;
                         }
-                        if (value != null && acceptable(field, value)) {
+                        if (value != null && acceptable(field, value.text())) {
                             values.put(field, value);
+                        } else if (value != null && field != Field.AGE) {
+                            // 形の合わない値は採らない。同じラベルが後に無ければ、原文として確認画面に出す
+                            rejected.putIfAbsent(field, value);
                         }
                     }
                 } else {
                     if (!values.containsKey(Field.JAPANESE) && JLPT_CERT.matcher(ResumeText.compact(text)).find()) {
                         // 資格の欄に「日本語能力試験 N2」とだけ書かれている
-                        values.put(Field.JAPANESE, text.strip());
+                        values.put(Field.JAPANESE, new Located(text.strip(), sheet.location(r, c)));
                     }
                     Matcher inline = INLINE_LABEL.matcher(text);
                     if (!inline.matches() && !text.contains("\n")) {
@@ -177,7 +201,7 @@ public class ResumeGridParser {
                     if (inline.matches()) {
                         Field f = labelField(inline.group(1));
                         if (f != null && !values.containsKey(f) && acceptable(f, inline.group(2).strip())) {
-                            values.put(f, inline.group(2).strip());
+                            values.put(f, new Located(inline.group(2).strip(), sheet.location(r, c)));
                         }
                     }
                 }
@@ -221,16 +245,17 @@ public class ResumeGridParser {
      * <p>「フリガナ｜性別｜生年月日｜国籍」のようにラベルだけが並ぶ行（見出し行）では、ラベルの真下（空行は 2 行まで飛ばす）を値とする。
      * 最寄駅は「都営新宿線｜線｜新宿三丁目｜駅」や「東西線」の下に「西葛西」のように分けて書かれることがあるので、続くセルをつなげる。</p>
      */
-    private static String valueFor(SheetGrid sheet, int r, int c, Field field) {
+    private static Located valueFor(SheetGrid sheet, int r, int c, Field field) {
         // 見出し行では真下が値。真下がラベルなら（「フリガナ｜カナ」の行の下が「氏名」）右を見る
         boolean labelRow = isLabelRow(sheet, r);
         if (labelRow) {
-            String below = valueBelow(sheet, r, c, field);
+            Located below = valueBelow(sheet, r, c, field);
             if (below != null) {
                 return below;
             }
         }
         List<String> right = new ArrayList<>();
+        String source = null;
         int col = sheet.lastCol(r, c) + 1;
         int steps = 0;
         // 結合していない表では値までに空のセルが 10 列近く続くことがある
@@ -241,6 +266,9 @@ public class ResumeGridParser {
                     break;
                 }
                 right.add(t.strip());
+                if (source == null) {
+                    source = sheet.location(r, col);
+                }
                 if (field != Field.STATION) {
                     break;
                 }
@@ -248,12 +276,13 @@ public class ResumeGridParser {
             col = sheet.lastCol(r, col) + 1;
             steps++;
         }
-        return right.isEmpty() ? null : String.join(" ", right);
+        return right.isEmpty() ? null : new Located(String.join(" ", right), source);
     }
 
     /** 見出し行のラベルの真下の値。表の見出し（「スキル｜経験年数」）の下は値ではないので、見出し行のときだけ使う。 */
-    private static String valueBelow(SheetGrid sheet, int r, int c, Field field) {
+    private static Located valueBelow(SheetGrid sheet, int r, int c, Field field) {
         List<String> below = new ArrayList<>();
+        String source = null;
         int row = sheet.lastRow(r, c) + 1;
         int blanks = 0;
         while (sheet.inRange(row, c) && blanks <= 2) {
@@ -274,6 +303,9 @@ public class ResumeGridParser {
                 break;
             }
             below.add(t.strip());
+            if (source == null) {
+                source = sheet.location(row, c);
+            }
             if (field == Field.PR && sheet.rowTexts(row).size() == 1 && sheet.rowTexts(r).size() == 1) {
                 // Word の「■自己PR」の下は段落が続く。次の節・表・空行 2 つまでをつなぐ
                 blanks = 0;
@@ -290,9 +322,9 @@ public class ResumeGridParser {
             if (below.get(below.size() - 1).equals("以上")) {
                 below.remove(below.size() - 1);
             }
-            return String.join("\n", below);
+            return new Located(String.join("\n", below), source);
         }
-        return below.isEmpty() ? null : String.join(" ", below);
+        return below.isEmpty() ? null : new Located(String.join(" ", below), source);
     }
 
     /** ラベルとして使われる語か（読み取る項目のラベル・読み取らない欄のラベル・「氏名：」の形）。 */
@@ -317,12 +349,12 @@ public class ResumeGridParser {
         return labels >= 1 && (values == 0 || (labels >= 2 && labels >= values));
     }
 
-    private static String jlptInRow(SheetGrid sheet, int r, int c) {
+    private static Located jlptInRow(SheetGrid sheet, int r, int c) {
         int col = sheet.lastCol(r, c) + 1;
         for (int steps = 0; sheet.inRange(r, col) && steps < 6; steps++) {
             String t = sheet.text(r, col);
             if (!t.isBlank() && JLPT_GRADE.matcher(ResumeText.compact(t)).find()) {
-                return t.strip();
+                return new Located(t.strip(), sheet.location(r, col));
             }
             col = sheet.lastCol(r, col) + 1;
         }
@@ -334,81 +366,149 @@ public class ResumeGridParser {
         return m.matches() && labelField(m.group(1)) != null;
     }
 
-    private void fillEngineer(EngineerPart e, Map<Field, String> v, List<CareerPart> careers, LocalDate today,
-                              List<String> warnings) {
-        String name = v.get(Field.NAME);
+    /** 読めなかった項目の注記を付ける。原文が「-」「なし」のような空の印だけなら付けない。 */
+    private static void noteUnread(EngineerPart e, String field, String raw, String source, String message) {
+        if (raw != null && PLACEHOLDER.matcher(ResumeText.nfkc(raw).strip()).matches()) {
+            return;
+        }
+        e.note(FieldNote.unread(field, raw, source, message));
+    }
+
+    private void fillEngineer(EngineerPart e, Map<Field, Located> v, Map<Field, Located> rejected, List<CareerPart> careers,
+                              LocalDate today, List<String> warnings) {
+        // 原文はあるが形が合わず採らなかった項目は、空のまま原文と場所を示す
+        for (Map.Entry<Field, Located> r : rejected.entrySet()) {
+            if (!v.containsKey(r.getKey()) && r.getKey() != Field.PR) {
+                String property = PROPERTY.get(r.getKey());
+                noteUnread(e, property, r.getValue().text(), r.getValue().source(),
+                        "ラベルの横の値が項目の形に合わないため、入れませんでした");
+            }
+        }
+        Located nameValue = v.get(Field.NAME);
+        String name = text(nameValue);
         if (name != null) {
             name = ResumeText.nfkc(name).replaceAll("\\s+", " ").replaceAll("(様|さん)$", "").strip();
         }
         if (name == null || name.isEmpty() || name.length() > 40 || NOT_A_NAME.matcher(name).find()) {
             warnings.add("氏名を読み取れませんでした。確認画面で入力してください");
+            if (nameValue != null) {
+                noteUnread(e, "fullName", nameValue.text(), nameValue.source(), "氏名の形ではないため、入れませんでした");
+            }
         } else {
             e.setFullName(name);
             if (name.matches("^[A-Za-z]\\s*[.．]\\s*[A-Za-z]\\s*[.．]?$")) {
                 warnings.add("氏名がイニシャル（" + name + "）で書かれています");
             }
         }
-        String kana = v.get(Field.KANA);
-        if (kana != null && kana.length() <= 60) {
-            e.setFullNameKana(ResumeText.nfkc(kana).replaceAll("\\s+", " ").strip());
+        Located kana = v.get(Field.KANA);
+        if (kana != null) {
+            String k = ResumeText.nfkc(kana.text()).replaceAll("\\s+", " ").strip();
+            if (k.length() <= 60 && KANA.matcher(k).matches()) {
+                e.setFullNameKana(k);
+            } else {
+                noteUnread(e, "fullNameKana", kana.text(), kana.source(), "カナ以外の文字があるため、入れませんでした");
+            }
         }
-        e.setGender(gender(v.get(Field.GENDER)));
-        String nationality = v.get(Field.NATIONALITY);
-        if (nationality != null && nationality.length() <= 30) {
-            e.setNationality(nationality.strip());
+        Located genderValue = v.get(Field.GENDER);
+        e.setGender(gender(text(genderValue)));
+        Located nationality = v.get(Field.NATIONALITY);
+        if (nationality != null && nationality.text().length() <= 30) {
+            e.setNationality(nationality.text().strip());
         }
 
-        String birth = v.get(Field.BIRTH);
+        Located birth = v.get(Field.BIRTH);
         if (birth != null) {
-            JapaneseDateParser.parseDate(birth).ifPresentOrElse(e::setBirthDate,
-                    () -> warnings.add("生年月日「" + birth + "」を日付として読めませんでした"));
+            Optional<LocalDate> date = JapaneseDateParser.parseDate(birth.text());
+            if (date.isPresent() && !date.get().isAfter(today) && date.get().isAfter(today.minusYears(100))) {
+                e.setBirthDate(date.get());
+            } else {
+                warnings.add("生年月日「" + birth.text() + "」を日付として読めませんでした（" + birth.source() + "）");
+                noteUnread(e, "birthDate", birth.text(), birth.source(), "日付として読めないため、入れませんでした");
+            }
         }
-        String ageText = v.get(Field.AGE);
+        Located ageText = v.get(Field.AGE);
         if (ageText != null && e.getBirthDate() != null) {
-            Matcher m = AGE.matcher(ResumeText.nfkc(ageText));
+            Matcher m = AGE.matcher(ResumeText.nfkc(ageText.text()));
             if (m.find()) {
                 int stated = Integer.parseInt(m.group(1));
                 int computed = Period.between(e.getBirthDate(), today).getYears();
                 if (Math.abs(stated - computed) > 1) {
                     warnings.add("年齢（" + stated + "歳）と生年月日から計算した年齢（" + computed + "歳）が合いません");
+                    e.note(FieldNote.inferred("birthDate", birth.text(), birth.source(),
+                            "年齢欄（" + stated + "歳）と合いません。生年月日を確認してください"));
                 }
             }
         }
 
-        String station = v.get(Field.STATION);
+        Located station = v.get(Field.STATION);
         if (station != null) {
-            Optional<StationDictionary.StationMatch> match = stations.lookup(station);
+            Optional<StationDictionary.StationMatch> match = stations.lookup(station.text());
             if (match.isPresent()) {
                 e.setNearestStation(match.get().station());
                 e.setPrefecture(match.get().prefecture());
                 e.setRailwayCompany(match.get().line());
                 if (match.get().ambiguous()) {
-                    warnings.add(match.get().prefecture() == null
+                    boolean noPrefecture = match.get().prefecture() == null;
+                    warnings.add(noPrefecture
                             ? "最寄駅「" + match.get().station() + "」は同名の駅が複数あるため、都道府県と路線を確認してください"
                             : "最寄駅「" + match.get().station() + "」は複数の路線が通るため、路線を確認してください");
+                    if (noPrefecture) {
+                        noteUnread(e, "prefecture", station.text(), station.source(), "同名の駅が複数あるため、決められませんでした");
+                    }
+                    noteUnread(e, "railwayCompany", station.text(), station.source(),
+                            noPrefecture ? "同名の駅が複数あるため、決められませんでした" : "複数の路線が通るため、決められませんでした");
                 }
             } else {
-                String raw = ResumeText.tidy(station).replace('\n', ' ');
-                e.setNearestStation(ResumeText.truncate(raw, 50));
-                warnings.add("最寄駅「" + raw + "」を駅名データで確認できませんでした");
+                String raw = ResumeText.tidy(station.text()).replace('\n', ' ');
+                warnings.add("最寄駅「" + raw + "」を駅名データで確認できませんでした（" + station.source() + "）");
+                noteUnread(e, "nearestStation", raw, station.source(), "駅名データに無いため、入れませんでした");
             }
         }
 
-        e.setExperienceYears(experienceYears(v.get(Field.EXPERIENCE), warnings));
-        if (e.getExperienceYears() == null && !careers.isEmpty()) {
+        Located experience = v.get(Field.EXPERIENCE);
+        e.setExperienceYears(experienceYears(text(experience), warnings));
+        if (experience != null && e.getExperienceYears() == null) {
+            noteUnread(e, "experienceYears", experience.text(), experience.source(), "年数として読めないため、入れませんでした");
+        }
+        if (e.getExperienceYears() == null && experience == null && !careers.isEmpty()) {
             int months = CareerTableExtractor.unionMonths(careers, today);
             if (months > 0) {
                 e.setExperienceYears(months / 12);
                 warnings.add("経験年数は業務経歴の期間から計算しました（" + months / 12 + "年" + months % 12 + "ヶ月）");
+                e.note(FieldNote.inferred("experienceYears", null, null,
+                        "経験年数の欄が無いため、業務経歴の期間から計算しました（" + months / 12 + "年" + months % 12 + "ヶ月）"));
             }
         }
-        e.setJapaneseLevel(japaneseLevel(v.get(Field.JAPANESE)));
-        e.setExpectedUnitPrice(price(v.get(Field.PRICE), warnings));
-        e.setAvailableDate(availableDate(v.get(Field.AVAILABLE), today));
-        String pr = v.get(Field.PR);
-        if (pr != null) {
-            e.setResumeSummary(ResumeText.truncate(ResumeText.tidy(pr), 1000));
+        Located japanese = v.get(Field.JAPANESE);
+        e.setJapaneseLevel(japaneseLevel(text(japanese)));
+        Located price = v.get(Field.PRICE);
+        if (price != null) {
+            List<String> priceWarnings = new ArrayList<>();
+            e.setExpectedUnitPrice(price(price.text(), priceWarnings));
+            warnings.addAll(priceWarnings);
+            if (e.getExpectedUnitPrice() == null) {
+                if (!ResumeText.compact(price.text()).contains("相談")) {
+                    noteUnread(e, "expectedUnitPrice", price.text(), price.source(), "金額として読めないため、入れませんでした");
+                }
+            } else if (!priceWarnings.isEmpty()) {
+                e.note(FieldNote.inferred("expectedUnitPrice", price.text(), price.source(), "単位が無いため万円とみなしました"));
+            }
         }
+        Located available = v.get(Field.AVAILABLE);
+        if (available != null) {
+            e.setAvailableDate(availableDate(available.text(), today));
+            if (e.getAvailableDate() == null) {
+                noteUnread(e, "availableDate", available.text(), available.source(), "日付として読めないため、入れませんでした");
+            }
+        }
+        Located pr = v.get(Field.PR);
+        if (pr != null) {
+            e.setResumeSummary(ResumeText.truncate(ResumeText.tidy(pr.text()), 1000));
+        }
+    }
+
+    private static String text(Located value) {
+        return value == null ? null : value.text();
     }
 
     static String gender(String raw) {
@@ -516,13 +616,18 @@ public class ResumeGridParser {
         for (SkillMatrixExtractor.Mark mark : marks) {
             for (String rawName : splitNames(mark.rawName(), skills)) {
                 SkillNameNormalizer.Resolution res = skills.resolve(rawName);
-                if (res.kind() == SkillNameNormalizer.Kind.FUZZY) {
-                    warnings.add("スキル名「" + rawName + "」を「" + res.name() + "」に補正しました（" + mark.address() + "、要確認）");
-                } else if (res.kind() == SkillNameNormalizer.Kind.UNKNOWN) {
+                if (res.kind() == SkillNameNormalizer.Kind.UNKNOWN) {
                     unknown.add(res.name());
                 }
                 Integer years = mark.months() >= 12 ? mark.months() / 12 : null;
-                merge(byName, res.name(), mark.proficiency(), years);
+                FieldNote levelNote = mark.levelNote() == null ? null
+                        : FieldNote.inferred("proficiency", mark.rawName(), mark.address(), mark.levelNote());
+                SkillPart part = merge(byName, res.name(), mark.proficiency(), years, levelNote);
+                if (res.kind() == SkillNameNormalizer.Kind.FUZZY) {
+                    warnings.add("スキル名「" + rawName + "」を「" + res.name() + "」に補正しました（" + mark.address() + "、要確認）");
+                    part.note(FieldNote.corrected("name", rawName, mark.address(),
+                            "書かれた名前「" + rawName + "」に近い「" + res.name() + "」に補正しました"));
+                }
             }
         }
         if (!unknown.isEmpty()) {
@@ -548,9 +653,11 @@ public class ResumeGridParser {
             int months = entry.getValue().size();
             Integer years = months >= 12 ? months / 12 : null;
             SkillPart existing = byName.get(entry.getKey());
+            String fromCareers = "業務経歴の使用技術の期間から計算しました（" + months + "ヶ月）";
             if (existing != null) {
-                if (existing.getExperienceYears() == null) {
+                if (existing.getExperienceYears() == null && years != null) {
                     existing.setExperienceYears(years);
+                    existing.note(FieldNote.inferred("experienceYears", null, null, fromCareers));
                 }
             } else {
                 SkillPart part = new SkillPart();
@@ -558,6 +665,11 @@ public class ResumeGridParser {
                 part.setExperienceYears(years);
                 part.setProficiency(months >= 60 ? SkillMatrixExtractor.ADVANCED
                         : months >= 24 ? SkillMatrixExtractor.INTERMEDIATE : SkillMatrixExtractor.BEGINNER);
+                part.note(FieldNote.inferred("proficiency", null, null,
+                        "スキル表に無く業務経歴の使用技術にあったため追加し、レベルは経験月数（" + months + "ヶ月）から推定しました"));
+                if (years != null) {
+                    part.note(FieldNote.inferred("experienceYears", null, null, fromCareers));
+                }
                 byName.put(entry.getKey(), part);
                 added.add(entry.getKey());
             }
@@ -576,7 +688,8 @@ public class ResumeGridParser {
                     continue;
                 }
                 if (STUDY.matcher(sentenceAround(text, name)).find()) {
-                    merge(byName, name, SkillMatrixExtractor.BEGINNER, null);
+                    merge(byName, name, SkillMatrixExtractor.BEGINNER, null, FieldNote.inferred("proficiency",
+                            sentenceAround(text, name).strip(), "自己PR", "自己PR で学習中と書かれているため、初級として追加しました"));
                     studying.add(name);
                 } else {
                     mentioned.add(name);
@@ -625,7 +738,8 @@ public class ResumeGridParser {
         return List.of(parts);
     }
 
-    private static void merge(Map<String, SkillPart> byName, String name, String proficiency, Integer years) {
+    /** 同じスキルの記号をまとめる。習熟度は高い方を採り、その習熟度を推定したときの注記だけを残す。 */
+    private static SkillPart merge(Map<String, SkillPart> byName, String name, String proficiency, Integer years, FieldNote levelNote) {
         SkillPart part = byName.get(name);
         if (part == null) {
             part = new SkillPart();
@@ -634,10 +748,20 @@ public class ResumeGridParser {
         }
         if (rank(proficiency) > rank(part.getProficiency())) {
             part.setProficiency(proficiency);
+            if (part.getNotes() != null) {
+                part.getNotes().removeIf(n -> "proficiency".equals(n.getField()));
+            }
+            if (levelNote != null) {
+                part.note(levelNote);
+            }
+        } else if (rank(proficiency) == rank(part.getProficiency()) && levelNote == null && part.getNotes() != null) {
+            // 同じレベルが凡例どおりにも読めたなら、推定の注記は要らない
+            part.getNotes().removeIf(n -> "proficiency".equals(n.getField()));
         }
         if (years != null && (part.getExperienceYears() == null || years > part.getExperienceYears())) {
             part.setExperienceYears(years);
         }
+        return part;
     }
 
     private static int rank(String proficiency) {

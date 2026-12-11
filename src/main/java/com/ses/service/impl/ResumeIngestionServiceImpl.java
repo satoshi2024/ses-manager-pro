@@ -314,6 +314,20 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         if (ep == null || ep.getFullName() == null || ep.getFullName().isBlank()) {
             throw BusinessException.of("error.engineer.nameRequired");
         }
+        if (ep.getEmploymentType() == null || ep.getEmploymentType().isBlank()) {
+            // 雇用形態はスキルシートに書かれないことが多い。既定値で入れず、確認者に選んでもらう
+            throw BusinessException.of("error.resume.employmentTypeRequired");
+        }
+        assertNotesConfirmed(dto);
+        if (dto.getCareers() != null) {
+            for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
+                if (cp.getPeriodTo() != null && cp.getPeriodFrom() != null
+                        && cp.getPeriodTo().isBefore(cp.getPeriodFrom())) {
+                    // 黙って捨てると経歴が消えるため、直してもらう
+                    throw BusinessException.of("error.resume.careerPeriodInvalid");
+                }
+            }
+        }
         Engineer engineer = new Engineer();
         engineer.setTenantId(tenantId);
         engineer.setVersion(0);
@@ -326,7 +340,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         engineer.setNearestStation(ep.getNearestStation());
         engineer.setPrefecture(ep.getPrefecture());
         engineer.setRailwayCompany(ep.getRailwayCompany());
-        engineer.setEmploymentType(ep.getEmploymentType() != null ? ep.getEmploymentType() : "BP");
+        engineer.setEmploymentType(ep.getEmploymentType());
         engineer.setStatus("Bench");
         engineer.setExpectedUnitPrice(ep.getExpectedUnitPrice());
         engineer.setAvailableDate(ep.getAvailableDate());
@@ -362,10 +376,6 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
 
         if (dto.getCareers() != null) {
             for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
-                if (cp.getPeriodTo() != null && cp.getPeriodFrom() != null
-                        && cp.getPeriodTo().isBefore(cp.getPeriodFrom())) {
-                    continue;
-                }
                 EngineerCareer career = new EngineerCareer();
                 career.setEngineerId(engineerId);
                 career.setPeriodFrom(cp.getPeriodFrom());
@@ -402,6 +412,33 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             throw BusinessException.of(409, "error.resume.invalidStatus");
         }
         log.info("スキルシート取込を却下しました: id={}", id);
+    }
+
+    /**
+     * 推定・補正した値（注記が INFERRED / CORRECTED）は、確認者が確認済みにしたものだけ確定できる。
+     * 読み取りを誤った値が確認されないまま要員に入るのを防ぐ。
+     */
+    private static void assertNotesConfirmed(ReviewedResumeDto dto) {
+        List<List<ParsedResumeDto.FieldNote>> all = new ArrayList<>();
+        if (dto.getEngineer() != null) {
+            all.add(dto.getEngineer().getNotes());
+        }
+        if (dto.getSkills() != null) {
+            dto.getSkills().forEach(s -> all.add(s.getNotes()));
+        }
+        if (dto.getCareers() != null) {
+            dto.getCareers().forEach(c -> all.add(c.getNotes()));
+        }
+        for (List<ParsedResumeDto.FieldNote> notes : all) {
+            if (notes == null) {
+                continue;
+            }
+            for (ParsedResumeDto.FieldNote n : notes) {
+                if (n != null && n.needsConfirmation() && !Boolean.TRUE.equals(n.getConfirmed())) {
+                    throw BusinessException.of("error.resume.unconfirmedFields");
+                }
+            }
+        }
     }
 
     private ResumeIngestion getJobOrThrow(Long id) {

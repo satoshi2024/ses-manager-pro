@@ -15,6 +15,7 @@
     </div>
 
     <!-- アラート -->
+    <div id="ri-check-summary" class="alert alert-info d-none"></div>
     <div id="ri-warnings" class="alert alert-warning d-none"></div>
 
     <div class="row g-4">
@@ -57,11 +58,13 @@
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
                             <label class="form-label text-muted small" th:text="#{engineer.employmentType}"></label>
-                            <select id="rv-employmentType" class="form-select bg-dark border-secondary text-light">
+                            <select id="rv-employmentType" class="form-select bg-dark border-secondary text-light" required>
+                                <option value="" selected>選択してください</option>
                                 <option value="正社員">正社員</option>
                                 <option value="契約社員">契約社員</option>
-                                <option value="BP" selected>BP</option>
+                                <option value="BP">BP</option>
                             </select>
+                            <div class="small text-muted mt-1">スキルシートからは読み取りません。確定の前に選んでください。</div>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label text-muted small" th:text="#{engineer.experience}"></label>

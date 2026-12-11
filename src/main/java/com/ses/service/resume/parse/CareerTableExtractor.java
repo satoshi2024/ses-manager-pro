@@ -1,6 +1,7 @@
 package com.ses.service.resume.parse;
 
 import com.ses.dto.resume.ParsedResumeDto.CareerPart;
+import com.ses.dto.resume.ParsedResumeDto.FieldNote;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -382,16 +383,9 @@ final class CareerTableExtractor {
             return null;
         }
         String where = "業務経歴 " + index + " 件目（" + sheet.address(rows.get(0), 0) + " 付近）";
+        String loc = sheet.location(rows.get(0), 0);
         CareerPart part = new CareerPart();
-        part.setPeriodFrom(period.from());
-        part.setPeriodTo(period.to());
-        if (period.from() == null) {
-            warnings.add(where + "の期間を読み取れませんでした");
-        } else if (period.to() != null && period.to().isBefore(period.from())) {
-            warnings.add(where + "の終了日が開始日より前です");
-        } else if (period.to() == null && !period.ongoing() && period.dateCount() == 1) {
-            warnings.add(where + "の終了日が書かれていないため、空欄にしました");
-        }
+        applyPeriod(part, period, periodText, loc, where, warnings);
 
         String projectName = null;
         String industry = firstLine(texts.get(ColumnType.INDUSTRY));
@@ -419,7 +413,12 @@ final class CareerTableExtractor {
             }
         }
         if (projectName == null && !contentLines.isEmpty()) {
-            projectName = projectTitle(texts.get(ColumnType.CONTENT).get(0));
+            String first = texts.get(ColumnType.CONTENT).get(0);
+            projectName = projectTitle(first);
+            if (projectName != null && !projectName.isBlank()) {
+                part.note(FieldNote.inferred("projectName", ResumeText.truncate(ResumeText.tidy(first), 120), loc,
+                        "案件名の欄が無いため、業務内容の書き出しから取り出しました"));
+            }
         }
         part.setProjectName(ResumeText.truncate(projectName, 100));
         part.setClientIndustry(ResumeText.truncate(industry, 100));
@@ -438,6 +437,9 @@ final class CareerTableExtractor {
         List<String> techTokens = techTokens(texts.get(ColumnType.LANG));
         if (techTokens.isEmpty()) {
             techTokens = skills.findMentions(content);
+            if (!techTokens.isEmpty()) {
+                part.note(FieldNote.inferred("techStack", null, loc, "使用技術の欄が無いため、業務内容の文中に出てくる技術名を拾いました"));
+            }
         }
         part.setTechStack(techTokens.isEmpty() ? null : ResumeText.truncate(String.join(", ", techTokens), 500));
         part.setTeamSize(teamSize(texts.get(ColumnType.TEAM)));
@@ -445,6 +447,7 @@ final class CareerTableExtractor {
             Matcher team = TEAM_IN_TEXT.matcher(ResumeText.nfkc(content));
             if (team.find()) {
                 part.setTeamSize(Integer.parseInt(team.group(1) != null ? team.group(1) : team.group(2)));
+                part.note(FieldNote.inferred("teamSize", team.group(), loc, "人数の欄が無いため、業務内容の文中の人数を使いました"));
             }
         }
         part.setRole(ResumeText.truncate(firstLine(texts.get(ColumnType.ROLE)), 100));
@@ -454,6 +457,32 @@ final class CareerTableExtractor {
             warnings.add(where + "は IT 以外の経歴の可能性があります（取り込みは続けています）");
         }
         return part;
+    }
+
+    /**
+     * 期間を入れる。読めない日付は入れず、原文と場所を注記に残す。終了日が開始日より前なら終了日は入れない
+     * （どちらが誤りか分からないため、人が確かめる）。
+     */
+    static void applyPeriod(CareerPart part, JapaneseDateParser.Period period, String raw, String loc,
+                            String where, List<String> warnings) {
+        String rawText = raw == null || raw.isBlank() ? null : ResumeText.tidy(raw).replace('\n', ' ');
+        part.setPeriodFrom(period.from());
+        part.setPeriodTo(period.to());
+        if (period.from() == null) {
+            warnings.add(where + "の期間を読み取れませんでした" + (rawText == null ? "" : "（原文「" + rawText + "」）"));
+            part.note(FieldNote.unread("periodFrom", rawText, loc, "開始年月を読み取れませんでした"));
+            if (period.to() != null) {
+                part.setPeriodTo(null);
+                part.note(FieldNote.unread("periodTo", rawText, loc, "開始年月が読めないため、終了年月も入れていません"));
+            }
+        } else if (period.to() != null && period.to().isBefore(period.from())) {
+            warnings.add(where + "の終了日が開始日より前のため、終了日は空欄にしました（原文「" + rawText + "」）");
+            part.setPeriodTo(null);
+            part.note(FieldNote.unread("periodTo", rawText, loc, "終了年月が開始年月より前です"));
+        } else if (period.to() == null && !period.ongoing() && period.dateCount() == 1) {
+            warnings.add(where + "の終了日が書かれていないため、空欄にしました");
+            part.note(FieldNote.unread("periodTo", rawText, loc, "終了年月が書かれていません"));
+        }
     }
 
     /**

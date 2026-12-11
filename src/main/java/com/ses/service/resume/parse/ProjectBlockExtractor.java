@@ -1,6 +1,7 @@
 package com.ses.service.resume.parse;
 
 import com.ses.dto.resume.ParsedResumeDto.CareerPart;
+import com.ses.dto.resume.ParsedResumeDto.FieldNote;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -141,13 +142,8 @@ final class ProjectBlockExtractor {
         String where = "業務経歴 " + index + " 件目（" + sheet.address(headerRow, header.col) + " 付近）";
         JapaneseDateParser.Period period = JapaneseDateParser.parsePeriod(header.period);
         CareerPart part = new CareerPart();
-        part.setPeriodFrom(period.from());
-        part.setPeriodTo(period.to());
-        if (period.to() != null && period.to().isBefore(period.from())) {
-            warnings.add(where + "の終了日が開始日より前です");
-        } else if (period.to() == null && !period.ongoing() && period.dateCount() == 1) {
-            warnings.add(where + "の終了日が書かれていないため、空欄にしました");
-        }
+        String loc = sheet.location(headerRow, header.col);
+        CareerTableExtractor.applyPeriod(part, period, header.period, loc, where, warnings);
         part.setProjectName(ResumeText.truncate(ResumeText.tidy(header.projectName).replace('\n', ' '), 100));
 
         // 内容の欄に【言語】【OS】などが混ざっている（列が分かれていない）こともある
@@ -194,6 +190,9 @@ final class ProjectBlockExtractor {
         List<String> tech = techTokens(techSources, skills);
         if (tech.isEmpty()) {
             tech = skills.findMentions(contentText);
+            if (!tech.isEmpty()) {
+                part.note(FieldNote.inferred("techStack", null, loc, "使用技術の欄が無いため、業務内容の文中に出てくる技術名を拾いました"));
+            }
         }
         part.setTechStack(tech.isEmpty() ? null : ResumeText.truncate(String.join(", ", tech), 500));
 

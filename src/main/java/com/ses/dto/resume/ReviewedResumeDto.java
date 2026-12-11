@@ -43,6 +43,8 @@ public class ReviewedResumeDto {
         private Integer experienceYears;
         private String japaneseLevel;
         private String resumeSummary;
+        /** 読み取り時の注記。推定・補正の注記は確認者が確認済み（confirmed=true）にしないと確定できない。 */
+        private List<ParsedResumeDto.FieldNote> notes;
     }
 
     @Data
@@ -50,6 +52,7 @@ public class ReviewedResumeDto {
         private String name;
         private String proficiency;
         private Integer experienceYears;
+        private List<ParsedResumeDto.FieldNote> notes;
     }
 
     @Data
@@ -62,5 +65,6 @@ public class ReviewedResumeDto {
         private String techStack;
         private String description;
         private Integer teamSize;
+        private List<ParsedResumeDto.FieldNote> notes;
     }
 }
