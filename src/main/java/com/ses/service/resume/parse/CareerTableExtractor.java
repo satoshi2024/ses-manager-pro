@@ -24,7 +24,8 @@ import java.util.regex.Pattern;
  */
 final class CareerTableExtractor {
 
-    enum ColumnType { PHASE, PHASE_TEXT, PERIOD, NO, CONTENT, LANG, TEAM, ROLE, INDUSTRY, OTHER }
+    /** ROLE_TEAM は「役割/人数」のように 1 つの欄に役割と人数を書く列。 */
+    enum ColumnType { PHASE, PHASE_TEXT, PERIOD, NO, CONTENT, LANG, TEAM, ROLE, ROLE_TEAM, INDUSTRY, OTHER }
 
     /** 見つけた表。{@code firstRow}〜{@code lastRow} はスキル表の読み取りから外す。 */
     record Table(SheetGrid sheet, int firstRow, int lastRow, List<CareerPart> careers) {
@@ -37,7 +38,7 @@ final class CareerTableExtractor {
             "保守運用", "テスト", "環境構築", "PMO", "マネジメント");
 
     private static final Pattern PERIOD_HEADER = Pattern.compile("期間|年月|参画|従事|稼働|開始|終了|始期|終期|^from$|^to$|period", Pattern.CASE_INSENSITIVE);
-    private static final Pattern CONTENT_HEADER = Pattern.compile("業務内容|作業内容|案件内容|業務概要|案件概要|プロジェクト概要|システム概要|業務名|案件名|プロジェクト名|システム名|内容|概要");
+    private static final Pattern CONTENT_HEADER = Pattern.compile("業務内容|作業内容|案件内容|業務概要|案件概要|プロジェクト概要|システム概要|業務名|案件名|プロジェクト名|システム名|内容|概要|^案件");
     private static final Pattern NO_HEADER = Pattern.compile("^(?:no\\.?|№|#|番号|項番|項)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern LANG_HEADER = Pattern.compile("言語|技術|環境|ツール|fw|フレームワーク|ミドル|os|db|データベース|サーバ|機種|language|tool", Pattern.CASE_INSENSITIVE);
     private static final Pattern TEAM_HEADER = Pattern.compile("人数|規模|体制|チーム|メンバー");
@@ -45,6 +46,9 @@ final class CareerTableExtractor {
     private static final Pattern INDUSTRY_HEADER = Pattern.compile("業種|業界|顧客|クライアント|業務分野|分野");
     private static final Pattern PHASE_TEXT_HEADER = Pattern.compile("工程|フェーズ|phase", Pattern.CASE_INSENSITIVE);
     private static final Pattern STOP_LABEL = Pattern.compile("^(?:自己pr|自己ＰＲ|アピール|資格|保有資格|取得資格|特記事項|備考|その他|研修|学歴|趣味|スキル|技術スキル|スキル一覧|得意分野|得意な分野|得意言語|得意技術|稼働可能日|稼動可能日|入社可能日|参画可能日)$", Pattern.CASE_INSENSITIVE);
+    /** No の欄の値（「1」「(2)」「No.3」「①」）。 */
+    private static final Pattern NO_VALUE = Pattern.compile("^(?:no\\.?\\s*)?[(（\\[]?\\d{1,3}[)）\\].]?$|^[①-⑳]$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ROLE_AND_TEAM_HEADER = Pattern.compile("役割|役職|ポジション|担当");
     private static final Pattern TEAM_SIZE = Pattern.compile("(\\d{1,4})\\s*(?:名|人)");
     private static final Pattern PLAIN_NUMBER = Pattern.compile("^\\d{1,4}$");
     private static final Pattern PROJECT_LABEL = Pattern.compile("^(?:システム名|プロジェクト名|案件名|PJ名|業務名|案件)\\s*[:：]\\s*(.+)$");
@@ -157,6 +161,7 @@ final class CareerTableExtractor {
         List<Integer> current = null;
         String currentPeriodText = "";
         Set<String> seenNos = new HashSet<>();
+        String currentNo = null;
         int blankRun = 0;
         int lastRow = headerEnd;
         for (int r = headerEnd + 1; r < sheet.rowCount(); r++) {
@@ -168,6 +173,10 @@ final class CareerTableExtractor {
             }
             List<String> texts = sheet.rowTexts(r);
             if (texts.size() <= 2 && STOP_LABEL.matcher(ResumeText.labelKeyWithoutParen(texts.get(0))).matches()) {
+                break;
+            }
+            if (ResumeGridParser.labelField(texts.get(0)) != null && !isHeaderRow(sheet, r)) {
+                // 「生年月日」「最寄駅」などの基本情報の欄が始まった（PDF の 2 ページ目など）。経歴の表はここで終わり
                 break;
             }
             if (isHeaderRow(sheet, r)) {
@@ -191,8 +200,20 @@ final class CareerTableExtractor {
             String no = ownedText(sheet, r, types, ColumnType.NO);
             String periodText = ownedText(sheet, r, types, ColumnType.PERIOD);
             boolean startsBlock;
+            if (hasNo && !no.isBlank() && !NO_VALUE.matcher(ResumeText.nfkc(no).strip()).matches()) {
+                // No の欄に番号でない文字（別の表の見出しや、ページの右側に分かれた列の値）が来たら表は終わり
+                break;
+            }
             if (hasNo) {
                 startsBlock = !no.isBlank();
+                if (startsBlock && current != null && ResumeText.compact(no).equals(currentNo)
+                        && JapaneseDateParser.findDates(periodText).isEmpty()) {
+                    // 直前と同じ No で開始年月が無い行は、ページ区切りで分かれた同じ行の続き（No のセルが次のページにも描かれる）。
+                    // 年月のある行は、番号の付け間違いでも別の案件として読む
+                    startsBlock = false;
+                } else if (startsBlock) {
+                    currentNo = ResumeText.compact(no);
+                }
                 if (startsBlock && !seenNos.add(ResumeText.compact(no))) {
                     warnings.add("業務経歴の No「" + no.strip() + "」が重複しています（" + sheet.address(r, 0) + " 付近）");
                 }
@@ -297,7 +318,7 @@ final class CareerTableExtractor {
             return ColumnType.LANG;
         }
         if (TEAM_HEADER.matcher(t).find()) {
-            return ColumnType.TEAM;
+            return ROLE_AND_TEAM_HEADER.matcher(t).find() ? ColumnType.ROLE_TEAM : ColumnType.TEAM;
         }
         if (ROLE_HEADER.matcher(t).find()) {
             return ColumnType.ROLE;
@@ -434,7 +455,7 @@ final class CareerTableExtractor {
         description.append(content);
         part.setDescription(ResumeText.truncate(description.toString().strip(), 2000));
 
-        List<String> techTokens = techTokens(texts.get(ColumnType.LANG));
+        List<String> techTokens = techTokens(texts.get(ColumnType.LANG), skills);
         if (techTokens.isEmpty()) {
             techTokens = skills.findMentions(content);
             if (!techTokens.isEmpty()) {
@@ -444,6 +465,9 @@ final class CareerTableExtractor {
         part.setTechStack(techTokens.isEmpty() ? null : ResumeText.truncate(String.join(", ", techTokens), 500));
         part.setTeamSize(teamSize(texts.get(ColumnType.TEAM)));
         if (part.getTeamSize() == null) {
+            part.setTeamSize(teamSize(texts.get(ColumnType.ROLE_TEAM)));
+        }
+        if (part.getTeamSize() == null) {
             Matcher team = TEAM_IN_TEXT.matcher(ResumeText.nfkc(content));
             if (team.find()) {
                 part.setTeamSize(Integer.parseInt(team.group(1) != null ? team.group(1) : team.group(2)));
@@ -451,6 +475,14 @@ final class CareerTableExtractor {
             }
         }
         part.setRole(ResumeText.truncate(firstLine(texts.get(ColumnType.ROLE)), 100));
+        if (part.getRole() == null && texts.get(ColumnType.ROLE_TEAM) != null) {
+            // 「役割/人数」の欄に「PM / 10名」と書かれている
+            String rest = TEAM_SIZE.matcher(ResumeText.nfkc(firstLine(texts.get(ColumnType.ROLE_TEAM)))).replaceAll(" ")
+                    .replaceAll("[\\s　/／・、,()（）]+", " ").strip();
+            if (!rest.isEmpty() && rest.length() <= 20 && !PLAIN_NUMBER.matcher(rest).matches()) {
+                part.setRole(rest);
+            }
+        }
 
         String all = content + " " + (projectName == null ? "" : projectName);
         if (NON_IT.matcher(all).find() && phases.isEmpty() && !IT_HINT.matcher(all).find()) {
@@ -530,13 +562,13 @@ final class CareerTableExtractor {
         return null;
     }
 
-    private static List<String> techTokens(List<String> values) {
+    private static List<String> techTokens(List<String> values, SkillNameNormalizer skills) {
         if (values == null) {
             return List.of();
         }
         Map<String, Boolean> tokens = new LinkedHashMap<>();
         for (String v : values) {
-            for (String part : ResumeText.nfkc(v).split("[\\n,、/／・;；|]+")) {
+            for (String part : ProjectBlockExtractor.splitTech(v, "[\\n,、/／・;；|]+", skills)) {
                 String t = part.replaceAll("^[A-Za-z]{1,4}\\s*[:：]", "")
                         .replaceAll("^(?:言語|OS|DB|FW|ツール|環境|その他)\\s*[:：]", "")
                         .replaceAll("[\\s　]+", " ").strip();

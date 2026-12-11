@@ -43,7 +43,7 @@ public class ResumeGridParser {
 
     static {
         LABELS.put(Field.NAME, List.of("氏名", "名前", "お名前", "氏名漢字", "要員名", "技術者名", "name"));
-        LABELS.put(Field.KANA, List.of("フリガナ", "ふりがな", "カナ", "氏名カナ", "氏名フリガナ", "カナ氏名"));
+        LABELS.put(Field.KANA, List.of("フリガナ", "ふりがな", "よみがな", "ヨミガナ", "カナ", "氏名カナ", "氏名フリガナ", "カナ氏名"));
         LABELS.put(Field.GENDER, List.of("性別"));
         LABELS.put(Field.BIRTH, List.of("生年月日", "誕生日", "出生年月", "出生年月日", "生年月"));
         LABELS.put(Field.AGE, List.of("年齢", "年令"));
@@ -335,18 +335,35 @@ public class ResumeGridParser {
         return labelField(text) != null || OTHER_LABELS.contains(ResumeText.labelKeyWithoutParen(text)) || isInlineLabel(text);
     }
 
-    /** ラベルだけの行か、ラベルが 2 つ以上あり単位だけのセルを除いた値の数以上ある行。 */
+    /**
+     * ラベルだけの行か、ラベルが 2 つ以上あり単位だけのセルを除いた値の数以上ある行。
+     * ただし「フリガナ｜カクウ タロウ｜性別｜男｜生年月日｜1988/7/14」のようにラベルの半分以上がすぐ右に値を持つ行は、
+     * ラベルと値が交互に並ぶ行で、見出し行ではない（下の行は別の項目）。
+     */
     private static boolean isLabelRow(SheetGrid sheet, int r) {
+        List<String> texts = sheet.rowTexts(r);
         int labels = 0;
         int values = 0;
-        for (String t : sheet.rowTexts(r)) {
+        int labelThenValue = 0;
+        for (int i = 0; i < texts.size(); i++) {
+            String t = texts.get(i);
             if (isLabelLike(t)) {
                 labels++;
+                if (i + 1 < texts.size() && isPlainValue(texts.get(i + 1))) {
+                    labelThenValue++;
+                }
             } else if (!UNIT_CELL.matcher(ResumeText.compact(t)).matches()) {
                 values++;
             }
         }
+        if (labels >= 2 && labelThenValue * 2 >= labels) {
+            return false;
+        }
         return labels >= 1 && (values == 0 || (labels >= 2 && labels >= values));
+    }
+
+    private static boolean isPlainValue(String t) {
+        return !isLabelLike(t) && !UNIT_CELL.matcher(ResumeText.compact(t)).matches();
     }
 
     private static Located jlptInRow(SheetGrid sheet, int r, int c) {
@@ -470,7 +487,8 @@ public class ResumeGridParser {
         if (experience != null && e.getExperienceYears() == null) {
             noteUnread(e, "experienceYears", experience.text(), experience.source(), "年数として読めないため、入れませんでした");
         }
-        if (e.getExperienceYears() == null && experience == null && !careers.isEmpty()) {
+        // 経験年数の欄があって読めなかった（「多数」等）ときは、経歴から数えた値で埋めない（書いた人の意図と違いうる）
+        if (e.getExperienceYears() == null && experience == null && !rejected.containsKey(Field.EXPERIENCE) && !careers.isEmpty()) {
             int months = CareerTableExtractor.unionMonths(careers, today);
             if (months > 0) {
                 e.setExperienceYears(months / 12);

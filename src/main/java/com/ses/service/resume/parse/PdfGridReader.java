@@ -371,7 +371,25 @@ public final class PdfGridReader {
             float nextWidth = i + 1 < lines.size() ? firstWidth(lines.get(i + 1)) : 0;
             previousWrapped = cellWidth - (previousRight - previousLeft) < nextWidth * 2.2f + 3f;
         }
-        return sb.toString().replace('\u00A0', ' ').replaceAll(" {2,}", " ").replaceAll(" ?\u3000 ?", "\u3000").strip();
+        return dropPageRepeat(sb.toString().replace('\u00A0', ' ').replaceAll(" {2,}", " ").replaceAll(" ?\u3000 ?", "\u3000").strip());
+    }
+
+    /**
+     * ページ区切りをまたいだセルは、前のページと次のページの両方に同じ文字が描かれる。
+     * 改行で区切った前半と後半が全く同じなら 1 回分だけにする。
+     */
+    static String dropPageRepeat(String text) {
+        String[] lines = text.split("\n", -1);
+        if (lines.length < 2 || lines.length % 2 != 0) {
+            return text;
+        }
+        int half = lines.length / 2;
+        for (int i = 0; i < half; i++) {
+            if (!lines[i].equals(lines[half + i])) {
+                return text;
+            }
+        }
+        return String.join("\n", java.util.Arrays.copyOf(lines, half));
     }
 
     private static float firstWidth(List<Glyph> line) {

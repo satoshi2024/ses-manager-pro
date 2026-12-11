@@ -26,6 +26,14 @@ import java.util.regex.Pattern;
 final class ProjectBlockExtractor {
 
     private static final Pattern PERIOD_AND_NAME = Pattern.compile("^(.{4,40}?)\\s*[／/｜|]\\s*(.+)$", Pattern.DOTALL);
+    /**
+     * 「■案件1　2022年1月～現在　EC事業者 注文基盤」のように、印と番号のあとに期間と案件名が空白で並ぶ見出し。
+     * 期間は西暦の年月と「～」（終わりは年月か現在）に限る。
+     */
+    private static final Pattern MARKED_PERIOD_AND_NAME = Pattern.compile(
+            "^[■□◆◇●【\\[]?\\s*(?:案件|プロジェクト|PJ|No\\.?)?\\s*\\d{0,3}\\s*[】\\]]?[:：.\\s]*"
+                    + "(\\d{4}\\s*[年/.\\-]\\s*\\d{1,2}\\s*月?\\s*[~～〜\\-]\\s*(?:現在|継続中|\\d{4}\\s*[年/.\\-]\\s*\\d{1,2}\\s*月?)?)"
+                    + "\\s+(\\S.*)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern ENV_HEADER = Pattern.compile("開発環境|使用技術|環境|言語|技術|ツール");
     private static final Pattern TEAM_ROLE_HEADER = Pattern.compile("規模|役割|体制|人数|役職|ポジション");
     private static final Pattern SECTION = Pattern.compile("【([^】]{1,20})】");
@@ -87,7 +95,10 @@ final class ProjectBlockExtractor {
             if (result == null) {
                 Matcher m = PERIOD_AND_NAME.matcher(ResumeText.nfkc(text));
                 if (!m.matches() || text.contains("\n")) {
-                    return null;
+                    m = MARKED_PERIOD_AND_NAME.matcher(ResumeText.nfkc(text).strip());
+                    if (!m.matches() || text.contains("\n")) {
+                        return null;
+                    }
                 }
                 JapaneseDateParser.Period period = JapaneseDateParser.parsePeriod(m.group(1));
                 if (period.from() == null) {
@@ -168,6 +179,9 @@ final class ProjectBlockExtractor {
                 } else if (TECH_SECTION.matcher(key).matches()) {
                     techSources.add(s.getValue());
                     continue;
+                } else if (TEAM_ROLE_HEADER.matcher(key).find()) {
+                    // 【体制】15名（PL）
+                    teamRole.add(s.getValue());
                 }
                 rest.append('【').append(s.getKey()).append("】\n").append(s.getValue()).append('\n');
             }
@@ -202,7 +216,7 @@ final class ProjectBlockExtractor {
             part.setTeamSize(Integer.parseInt(team.group(1)));
             teamText = teamText.substring(0, team.start()) + " " + teamText.substring(team.end());
         }
-        String role = teamText.replaceAll("[\\s　/／・、,]+", " ").strip();
+        String role = teamText.replaceAll("[\\s　/／・、,()（）]+", " ").strip();
         if (!role.isEmpty() && role.length() <= 30) {
             part.setRole(role);
         }
@@ -260,7 +274,7 @@ final class ProjectBlockExtractor {
     static List<String> techTokens(List<String> values, SkillNameNormalizer skills) {
         Map<String, Boolean> tokens = new LinkedHashMap<>();
         for (String v : values) {
-            for (String piece : ResumeText.nfkc(v).split("[\\n,、/／;；|]+")) {
+            for (String piece : splitTech(v, "[\\n,、/／;；|]+", skills)) {
                 String t = piece.replaceAll("^(?:言語|OS|DB|FW|ツール|環境|その他)\\s*[:：]", "").replaceAll("\\s+", " ").strip();
                 if (t.isEmpty()) {
                     continue;
@@ -275,6 +289,40 @@ final class ProjectBlockExtractor {
             }
         }
         return new ArrayList<>(tokens.keySet());
+    }
+
+    /**
+     * 使用技術の文字列を区切る。「PL/SQL」「TCP/IP」のように斜線を含む名前が辞書にあれば、その斜線では区切らない。
+     */
+    static List<String> splitTech(String value, String delimiters, SkillNameNormalizer skills) {
+        // 「PL/SQL」のように斜線を含めて一つの技術名になるものは、斜線の両側の語を合わせて辞書と照らし、区切らない
+        char[] chars = ResumeText.nfkc(value).replace('／', '/').toCharArray();
+        for (int i = 0; i < chars.length; i++) {
+            if (chars[i] != '/' || skills == null) {
+                continue;
+            }
+            int from = i;
+            while (from > 0 && isWordChar(chars[from - 1])) {
+                from--;
+            }
+            int to = i + 1;
+            while (to < chars.length && isWordChar(chars[to])) {
+                to++;
+            }
+            if (from < i && to > i + 1 && skills.isKnownExactly(new String(chars, from, to - from))) {
+                chars[i] = '\u0000';
+            }
+        }
+        String protectedText = new String(chars);
+        List<String> pieces = new ArrayList<>();
+        for (String piece : protectedText.split(delimiters)) {
+            pieces.add(piece.replace('\u0000', '/'));
+        }
+        return pieces;
+    }
+
+    private static boolean isWordChar(char ch) {
+        return Character.isLetterOrDigit(ch) || ch == '.' || ch == '#' || ch == '+';
     }
 
     private static void add(Map<String, Boolean> tokens, String t) {
