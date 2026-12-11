@@ -249,6 +249,44 @@ public class ResumeIngestionServiceImplTest {
     }
 
     @Test
+    void parseAsync_表の構造から解析できるときはその結果と解析元を保存する() throws Exception {
+        ResumeIngestion pending = new ResumeIngestion();
+        pending.setId(13L);
+        pending.setTenantId("default");
+        pending.setLegalEntityId(1L);
+        pending.setStatus("取込待ち");
+        pending.setStoredFileName("sheet.xls");
+        pending.setFileExt("xls");
+        pending.setVersion(0);
+        ResumeIngestion parsing = new ResumeIngestion();
+        parsing.setId(13L);
+        parsing.setTenantId("default");
+        parsing.setLegalEntityId(1L);
+        parsing.setStatus("抽出中");
+        parsing.setStoredFileName("sheet.xls");
+        parsing.setFileExt("xls");
+        parsing.setVersion(1);
+
+        ParsedResumeDto parsed = new ParsedResumeDto();
+        when(baseMapper.selectByIdForTenant(13L, "default")).thenReturn(pending, parsing, parsing);
+        when(baseMapper.casStatusForTenant(13L, "default", "取込待ち", "抽出中", 0)).thenReturn(1);
+        when(resumeParseService.parseDocument("sheet.xls", "xls")).thenReturn(java.util.Optional.of(
+                new ResumeParseService.DocumentParse("氏名\tテスト次郎", parsed)));
+        when(resumeParseService.providerLabel()).thenReturn("local-rule");
+        when(resumeParseService.modelLabel()).thenReturn("resume-grid-v1");
+        when(objectMapper.writeValueAsString(parsed)).thenReturn("{}");
+        when(baseMapper.saveParsedForTenant(eq(13L), eq("default"), eq("要確認"), eq("氏名\tテスト次郎"), eq("{}"),
+                eq("local-rule"), eq("resume-grid-v1"), eq(1))).thenReturn(1);
+
+        resumeIngestionService.parseAsync(13L, "default", 1L);
+
+        verify(baseMapper).saveParsedForTenant(eq(13L), eq("default"), eq("要確認"), eq("氏名\tテスト次郎"), eq("{}"),
+                eq("local-rule"), eq("resume-grid-v1"), eq(1));
+        verify(documentTextExtractor, never()).extract(anyString(), anyString());
+        verify(resumeParseService, never()).parse(anyString());
+    }
+
+    @Test
     void parseAsync_legalEntityMismatch_doesNotLeaveParsing() {
         ResumeIngestion pending = new ResumeIngestion();
         pending.setId(11L);

@@ -23,9 +23,9 @@ import java.util.zip.ZipInputStream;
  */
 public enum FileKind {
 
-    /** スキルシート: pdf / xlsx / docx、最大10MB */
+    /** スキルシート: pdf / xlsx / xls / docx、最大10MB（xls はマクロ・埋め込みオブジェクト・暗号化の無いものだけ） */
     SKILL_SHEET(
-            Set.of("pdf", "xlsx", "docx"),
+            Set.of("pdf", "xlsx", "xls", "docx"),
             10L * 1024 * 1024),
 
     /** 顔写真: png / jpg / jpeg、最大2MB */
@@ -120,6 +120,7 @@ public enum FileKind {
             case "pdf" -> ct.equals("application/pdf");
             case "docx" -> ct.equals("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
             case "xlsx" -> ct.equals("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            case "xls" -> ct.equals("application/vnd.ms-excel");
             case "png" -> ct.equals("image/png");
             case "jpg", "jpeg" -> ct.equals("image/jpeg");
             case "eml" -> ct.equals("message/rfc822");
@@ -140,6 +141,7 @@ public enum FileKind {
             case "pdf" -> isPdf(data);
             case "png", "jpg", "jpeg" -> isDecodedImage(ext, data);
             case "docx", "xlsx" -> isOoxml(ext, data);
+            case "xls" -> isLegacyXls(data);
             case "eml", "txt" -> isText(data);
             case "csv" -> isText(data) && !(data.length >= 2 && data[0] == 'P' && data[1] == 'K');
             case "json" -> isText(data) && data[0] == '{';
@@ -242,6 +244,36 @@ public enum FileKind {
         return "docx".equals(extension)
                 ? hasWord && contentTypes.contains("wordprocessingml.document.main+xml")
                 : hasExcel && contentTypes.contains("spreadsheetml.sheet.main+xml");
+    }
+
+    /**
+     * 旧形式の Excel（BIFF8、OLE2 の複合文書）か。{@code Workbook} ストリームがあり、VBA マクロ・
+     * 埋め込みオブジェクト・暗号化・Word 文書のストリームが無いものだけを通す。
+     */
+    private static boolean isLegacyXls(byte[] data) {
+        if (!startsWith(data, new byte[]{(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0,
+                (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1})) {
+            return false;
+        }
+        try (org.apache.poi.poifs.filesystem.POIFSFileSystem fs =
+                     new org.apache.poi.poifs.filesystem.POIFSFileSystem(new ByteArrayInputStream(data))) {
+            org.apache.poi.poifs.filesystem.DirectoryNode root = fs.getRoot();
+            if (!root.hasEntry("Workbook")) {
+                return false;
+            }
+            for (org.apache.poi.poifs.filesystem.Entry entry : root) {
+                String name = entry.getName();
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (lower.startsWith("_vba_project") || lower.equals("macros") || lower.equals("objectpool")
+                        || lower.startsWith("mbd") || lower.equals("encryptedpackage") || lower.equals("encryptioninfo")
+                        || lower.equals("worddocument") || lower.equals("\u0001ole10native")) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     private static boolean isExecutableArchiveEntry(String name) {

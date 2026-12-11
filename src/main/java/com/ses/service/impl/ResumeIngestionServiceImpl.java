@@ -223,16 +223,30 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
 
         try {
             assertAsyncJobLegalEntity(job, expectedLegalEntityId);
-            String text = documentTextExtractor.extract(job.getStoredFileName(), job.getFileExt());
-            if (text == null || text.isBlank()) {
-                updateFailed(id, tenantId, "テキスト抽出に失敗しました。画像 PDF または空ファイルの可能性があります。");
-                return;
+            // Excel は表の構造のまま解析できる実装があればそれを使い、無ければテキスト抽出して解析する
+            java.util.Optional<ResumeParseService.DocumentParse> structured =
+                    resumeParseService.parseDocument(job.getStoredFileName(), job.getFileExt());
+            String text;
+            ParsedResumeDto parsed;
+            if (structured != null && structured.isPresent()) {
+                text = structured.get().extractedText();
+                parsed = structured.get().parsed();
+            } else {
+                text = documentTextExtractor.extract(job.getStoredFileName(), job.getFileExt());
+                if (text == null || text.isBlank()) {
+                    updateFailed(id, tenantId, "テキスト抽出に失敗しました。画像 PDF または空ファイルの可能性があります。");
+                    return;
+                }
+                parsed = resumeParseService.parse(text);
             }
-            ParsedResumeDto parsed = resumeParseService.parse(text);
             String parsedJson = objectMapper.writeValueAsString(parsed);
+            String provider = resumeParseService.providerLabel() != null
+                    ? resumeParseService.providerLabel() : aiConfig.getProvider();
+            String model = resumeParseService.modelLabel() != null
+                    ? resumeParseService.modelLabel() : aiConfig.getModel();
             ResumeIngestion parsingJob = baseMapper.selectByIdForTenant(id, tenantId);
             int updated = parsingJob == null ? 0 : baseMapper.saveParsedForTenant(id, tenantId, STATUS_REVIEW,
-                    text, parsedJson, aiConfig.getProvider(), aiConfig.getModel(), versionOf(parsingJob));
+                    text, parsedJson, provider, model, versionOf(parsingJob));
             if (updated != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }

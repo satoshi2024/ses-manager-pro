@@ -72,6 +72,34 @@
                         <label class="form-label text-muted small" th:text="#{engineer.expectedPrice}"></label>
                         <input type="number" id="rv-expectedUnitPrice" class="form-control bg-dark border-secondary text-light" min="0">
                     </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small" th:text="#{engineer.birthDate}"></label>
+                            <input type="date" id="rv-birthDate" class="form-control bg-dark border-secondary text-light">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted small" th:text="#{engineer.nationality}"></label>
+                            <input type="text" id="rv-nationality" class="form-control bg-dark border-secondary text-light" maxlength="50">
+                        </div>
+                    </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4">
+                            <label class="form-label text-muted small" th:text="#{engineer.nearestStation}"></label>
+                            <input type="text" id="rv-nearestStation" class="form-control bg-dark border-secondary text-light" maxlength="50">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label text-muted small" th:text="#{engineer.prefecture}"></label>
+                            <input type="text" id="rv-prefecture" class="form-control bg-dark border-secondary text-light" maxlength="20">
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label text-muted small" th:text="#{engineer.railwayCompany}"></label>
+                            <input type="text" id="rv-railwayCompany" class="form-control bg-dark border-secondary text-light" maxlength="100">
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label text-muted small" th:text="#{engineer.availableDate}"></label>
+                        <input type="date" id="rv-availableDate" class="form-control bg-dark border-secondary text-light">
+                    </div>
                     <div class="mb-3">
                         <label class="form-label text-muted small" th:text="#{engineer.resumeSummary}"></label>
                         <textarea id="rv-resumeSummary" class="form-control bg-dark border-secondary text-light" rows="3"></textarea>

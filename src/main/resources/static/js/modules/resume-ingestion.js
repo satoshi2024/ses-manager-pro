@@ -169,11 +169,19 @@
         $('#rv-experienceYears').val(eng.experienceYears || '');
         $('#rv-expectedUnitPrice').val(eng.expectedUnitPrice || '');
         $('#rv-resumeSummary').val(eng.resumeSummary || '');
+        $('#rv-birthDate').val(eng.birthDate || '');
+        $('#rv-nationality').val(eng.nationality || '');
+        $('#rv-nearestStation').val(eng.nearestStation || '');
+        $('#rv-prefecture').val(eng.prefecture || '');
+        $('#rv-railwayCompany').val(eng.railwayCompany || '');
+        $('#rv-availableDate').val(eng.availableDate || '');
         $('#rv-reviewNote').val(job.reviewNote || '');
 
         // ウォーニング表示
         if (parsed && parsed.warnings && parsed.warnings.length > 0) {
-            $('#ri-warnings').text(parsed.warnings.join(' / ')).removeClass('d-none');
+            const list = $('<ul class="mb-0 ps-3"></ul>');
+            parsed.warnings.forEach(function (w) { list.append($('<li></li>').text(w)); });
+            $('#ri-warnings').empty().append(list).removeClass('d-none');
         }
 
         // スキルリスト
@@ -217,7 +225,11 @@
                             <div class="col-6"><label class="small text-muted">終了</label><input type="date" class="form-control form-control-sm bg-dark border-secondary text-light career-to" value="${c.periodTo || ''}"></div>
                         </div>
                         <div class="mb-2"><label class="small text-muted">プロジェクト名</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-project" value="${SES.escapeHtml(c.projectName || '')}"></div>
-                        <div class="mb-2"><label class="small text-muted">業界・役割</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-role" value="${SES.escapeHtml(c.role || '')}"></div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-5"><label class="small text-muted">業種</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-industry" value="${SES.escapeHtml(c.clientIndustry || '')}"></div>
+                            <div class="col-4"><label class="small text-muted">役割</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-role" value="${SES.escapeHtml(c.role || '')}"></div>
+                            <div class="col-3"><label class="small text-muted">人数</label><input type="number" min="0" class="form-control form-control-sm bg-dark border-secondary text-light career-team" value="${c.teamSize || ''}"></div>
+                        </div>
                         <div class="mb-2"><label class="small text-muted">技術スタック</label><input type="text" class="form-control form-control-sm bg-dark border-secondary text-light career-tech" value="${SES.escapeHtml(c.techStack || '')}"></div>
                         <div class="mb-2"><label class="small text-muted">業務内容</label><textarea class="form-control form-control-sm bg-dark border-secondary text-light career-desc" rows="2">${SES.escapeHtml(c.description || '')}</textarea></div>
                         <button type="button" class="btn btn-sm btn-outline-danger" onclick="$(this).closest('.career-row').remove()">経歴削除</button>
@@ -245,7 +257,9 @@
                 periodFrom: $(this).find('.career-from').val() || null,
                 periodTo: $(this).find('.career-to').val() || null,
                 projectName: $(this).find('.career-project').val().trim() || null,
+                clientIndustry: ($(this).find('.career-industry').val() || '').trim() || null,
                 role: $(this).find('.career-role').val().trim() || null,
+                teamSize: parseInt($(this).find('.career-team').val()) || null,
                 techStack: $(this).find('.career-tech').val().trim() || null,
                 description: $(this).find('.career-desc').val().trim() || null
             });
@@ -259,7 +273,13 @@
                 employmentType: $('#rv-employmentType').val() || 'BP',
                 experienceYears: parseInt($('#rv-experienceYears').val()) || null,
                 expectedUnitPrice: parseFloat($('#rv-expectedUnitPrice').val()) || null,
-                resumeSummary: $('#rv-resumeSummary').val().trim() || null
+                resumeSummary: $('#rv-resumeSummary').val().trim() || null,
+                birthDate: $('#rv-birthDate').val() || null,
+                nationality: ($('#rv-nationality').val() || '').trim() || null,
+                nearestStation: ($('#rv-nearestStation').val() || '').trim() || null,
+                prefecture: ($('#rv-prefecture').val() || '').trim() || null,
+                railwayCompany: ($('#rv-railwayCompany').val() || '').trim() || null,
+                availableDate: $('#rv-availableDate').val() || null
             },
             skills: skills,
             careers: careers,

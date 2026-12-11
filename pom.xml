@@ -199,6 +199,14 @@
             <version>5.2.5</version>
         </dependency>
 
+        <!-- ========== スキルシートの規則解析（スキル名の綴り誤り補正） ==========
+             LevenshteinDistance / JaroWinklerSimilarity を使う。AI を使わない取込（resume.parse）の表記ゆれ補正用。 -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-text</artifactId>
+            <version>1.13.0</version>
+        </dependency>
+
         <!-- ========== Lombok ========== -->
         <dependency>
             <groupId>org.projectlombok</groupId>

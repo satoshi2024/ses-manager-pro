@@ -2,15 +2,27 @@ package com.ses.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ses.entity.SkillTag;
+import com.ses.entity.SkillTagAlias;
+import com.ses.mapper.SkillTagAliasMapper;
 import com.ses.mapper.SkillTagMapper;
+import com.ses.service.resume.parse.SkillNameNormalizer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.text.Normalizer;
+import java.time.LocalDate;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
 /**
  * スキル名文字列を m_skill_tag の skill_id に解決するユーティリティサービス。
- * 既存タグは正規化（trim・全半角・大文字小文字）で突合し、未存在なら '未分類' で新規作成する。
+ * 既存タグは正規化（trim・全半角・大文字小文字）で突合し、次に同梱のスキル辞書の表記ゆれ（{@code SpringBoot} と
+ * {@code Spring Boot}、{@code Java17} と {@code Java} 等）と承認済みの別名（{@code t_skill_tag_alias}）で突合する。
+ * どれにも当たらなければ、辞書にある名前は辞書の正式な表記で、それ以外は入力のまま '未分類' で新規作成する。
  * 外部データ（AIスキルシート解析・CSV取込等）からのスキル登録に使用する。
  */
 @Slf4j
@@ -18,7 +30,17 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class SkillTagResolver {
 
+    private static final String DEFAULT_TENANT = "default";
+
     private final SkillTagMapper skillTagMapper;
+
+    /** 別名表。無い構成（一部のテスト）では別名での突合を行わない。 */
+    @Autowired(required = false)
+    private SkillTagAliasMapper skillTagAliasMapper;
+
+    void setSkillTagAliasMapper(SkillTagAliasMapper skillTagAliasMapper) {
+        this.skillTagAliasMapper = skillTagAliasMapper;
+    }
 
     /**
      * スキル名を正規化して skill_id を返す。マスタに存在しない場合は新規作成する。
@@ -34,8 +56,8 @@ public class SkillTagResolver {
         String normalized = normalize(skillName);
 
         // 正規化名で全件照合（件数は多くないのでメモリ照合で十分）
-        SkillTag found = skillTagMapper.selectList(new LambdaQueryWrapper<SkillTag>())
-                .stream()
+        List<SkillTag> tags = skillTagMapper.selectList(new LambdaQueryWrapper<SkillTag>());
+        SkillTag found = tags.stream()
                 .filter(t -> normalize(t.getSkillName()).equals(normalized))
                 .findFirst()
                 .orElse(null);
@@ -44,14 +66,72 @@ public class SkillTagResolver {
             return found.getId();
         }
 
-        // 未登録 → 新規作成
+        // 辞書の表記ゆれ（空白・記号・版番号・別名）で既存タグに寄せる。綴りの補正（推定）はここでは行わない
+        SkillNameNormalizer dictionary = SkillNameNormalizer.defaultInstance();
+        SkillNameNormalizer.Resolution resolution = dictionary.resolve(skillName);
+        boolean known = dictionary.isKnownExactly(skillName);
+        String inputKey = SkillNameNormalizer.key(skillName);
+        String canonicalKey = known ? SkillNameNormalizer.key(resolution.name()) : inputKey;
+        found = tags.stream()
+                .filter(t -> {
+                    String tagKey = SkillNameNormalizer.key(t.getSkillName());
+                    return tagKey.equals(inputKey) || tagKey.equals(canonicalKey);
+                })
+                .findFirst()
+                .orElse(null);
+        if (found != null) {
+            return found.getId();
+        }
+
+        // 承認済みの別名
+        Long aliased = resolveApprovedAlias(skillName);
+        if (aliased != null) {
+            return aliased;
+        }
+
+        // 未登録 → 新規作成（辞書にある名前は正式な表記で作る）
         SkillTag newTag = SkillTag.builder()
-                .skillName(skillName.trim())
+                .skillName(known ? resolution.name() : skillName.trim())
                 .category("未分類")
                 .build();
         skillTagMapper.insert(newTag);
         log.info("スキルタグを新規作成しました: name={}, id={}", newTag.getSkillName(), newTag.getId());
         return newTag.getId();
+    }
+
+    private Long resolveApprovedAlias(String skillName) {
+        if (skillTagAliasMapper == null) {
+            return null;
+        }
+        String normalized = aliasKey(skillName);
+        LocalDate today = LocalDate.now();
+        try {
+            List<SkillTagAlias> aliases = skillTagAliasMapper.selectList(new LambdaQueryWrapper<SkillTagAlias>()
+                    .eq(SkillTagAlias::getTenantId, DEFAULT_TENANT)
+                    .eq(SkillTagAlias::getDeletedFlag, 0)
+                    .isNotNull(SkillTagAlias::getApprovedBy)
+                    .and(w -> w.isNull(SkillTagAlias::getValidFrom).or().le(SkillTagAlias::getValidFrom, today))
+                    .and(w -> w.isNull(SkillTagAlias::getValidTo).or().ge(SkillTagAlias::getValidTo, today)));
+            if (aliases == null) {
+                return null;
+            }
+            return aliases.stream()
+                    .filter(a -> a.getCanonicalSkillId() != null && normalized.equals(aliasKey(a.getNormalizedAlias())))
+                    .sorted(Comparator.comparing(SkillTagAlias::getId, Comparator.nullsLast(Comparator.reverseOrder())))
+                    .map(a -> skillTagMapper.selectById(a.getCanonicalSkillId()))
+                    .filter(java.util.Objects::nonNull)
+                    .map(SkillTag::getId)
+                    .findFirst()
+                    .orElse(null);
+        } catch (RuntimeException e) {
+            log.warn("スキル別名の照合に失敗したため別名を使わずに続けます: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** 別名表の normalized_alias と同じ比較形（SkillGapTaxonomyResolver と同じ: NFKC・前後空白除去・大文字）。 */
+    private static String aliasKey(String value) {
+        return value == null ? "" : Normalizer.normalize(value, Normalizer.Form.NFKC).trim().toUpperCase(Locale.ROOT);
     }
 
     /**

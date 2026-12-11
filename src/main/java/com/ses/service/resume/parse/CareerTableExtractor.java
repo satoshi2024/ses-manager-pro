@@ -1,0 +1,467 @@
+package com.ses.service.resume.parse;
+
+import com.ses.dto.resume.ParsedResumeDto.CareerPart;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 業務経歴の表を読む。
+ *
+ * <p>「期間」系の見出しと「業務内容」系の見出しが同じ行（または直下の行）にある行を表の見出しとみなし、
+ * 見出しの列の意味（期間・No・内容・言語・人数・役割・業種・工程）を決めてから、1 案件ずつ（No の列の新しい値、
+ * または新しい開始日で区切る）読み取る。見出しは 2 行（工程の小見出し・開始/終了）まで、縦書きの見出しも読める。</p>
+ */
+final class CareerTableExtractor {
+
+    enum ColumnType { PHASE, PHASE_TEXT, PERIOD, NO, CONTENT, LANG, TEAM, ROLE, INDUSTRY, OTHER }
+
+    /** 見つけた表。{@code firstRow}〜{@code lastRow} はスキル表の読み取りから外す。 */
+    record Table(SheetGrid sheet, int firstRow, int lastRow, List<CareerPart> careers) {
+    }
+
+    static final List<String> PHASE_WORDS = List.of(
+            "調査分析", "要件定義", "要件分析", "基本設計", "外部設計", "概要設計", "詳細設計", "内部設計", "機能設計",
+            "製造", "開発", "実装", "コーディング", "プログラミング", "PG", "単体テスト", "UT", "結合テスト", "IT",
+            "総合テスト", "システムテスト", "ST", "運用テスト", "受入テスト", "UAT", "移行", "導入", "保守", "運用", "運用保守",
+            "保守運用", "テスト", "環境構築", "PMO", "マネジメント");
+
+    private static final Pattern PERIOD_HEADER = Pattern.compile("期間|年月|参画|従事|稼働|開始|終了|始期|終期|^from$|^to$|period", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CONTENT_HEADER = Pattern.compile("業務内容|作業内容|案件内容|業務概要|案件概要|プロジェクト概要|システム概要|業務名|案件名|プロジェクト名|システム名|内容|概要");
+    private static final Pattern NO_HEADER = Pattern.compile("^(?:no\\.?|№|#|番号|項番|項)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern LANG_HEADER = Pattern.compile("言語|技術|環境|ツール|fw|フレームワーク|ミドル|os|db|データベース|サーバ|機種|language|tool", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TEAM_HEADER = Pattern.compile("人数|規模|体制|チーム|メンバー");
+    private static final Pattern ROLE_HEADER = Pattern.compile("役割|役職|ポジション|立場|職位|担当$|^担当");
+    private static final Pattern INDUSTRY_HEADER = Pattern.compile("業種|業界|顧客|クライアント|業務分野|分野");
+    private static final Pattern PHASE_TEXT_HEADER = Pattern.compile("工程|フェーズ|phase", Pattern.CASE_INSENSITIVE);
+    private static final Pattern STOP_LABEL = Pattern.compile("^(?:自己pr|自己ＰＲ|アピール|資格|保有資格|取得資格|特記事項|備考|その他|研修|学歴|趣味|スキル|技術スキル|スキル一覧|得意分野)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TEAM_SIZE = Pattern.compile("(\\d{1,4})\\s*(?:名|人)");
+    private static final Pattern PLAIN_NUMBER = Pattern.compile("^\\d{1,4}$");
+    private static final Pattern PROJECT_LABEL = Pattern.compile("^(?:システム名|プロジェクト名|案件名|PJ名|業務名|案件)\\s*[:：]\\s*(.+)$");
+    private static final Pattern INDUSTRY_LABEL = Pattern.compile("^(?:業種|業界|顧客|クライアント)\\s*[:：]\\s*(.+)$");
+    private static final Pattern NON_IT = Pattern.compile("留学|語学学校|営業事務|一般事務|事務職|アルバイト|販売|接客|飲食|工場|倉庫|配送|介護|コールセンター");
+    private static final Pattern IT_HINT = Pattern.compile("システム|開発|設計|テスト|プログラム|サーバ|ネットワーク|インフラ|db|sql|java|web|アプリ|保守|運用|構築", Pattern.CASE_INSENSITIVE);
+    private static final Pattern MARK = Pattern.compile("^[◎○〇◯●■□◆◇△▲✓✔レ●＊*]$|^(?:済|有|あり|yes|y)$", Pattern.CASE_INSENSITIVE);
+
+    private static final int MAX_BLANK_RUN = 15;
+
+    private CareerTableExtractor() {
+    }
+
+    static List<Table> extract(SheetGrid sheet, SkillNameNormalizer skills, List<String> warnings) {
+        List<Table> tables = new ArrayList<>();
+        int r = 0;
+        while (r < sheet.rowCount()) {
+            if (isHeaderRow(sheet, r)) {
+                Table table = readTable(sheet, r, skills, warnings);
+                tables.add(table);
+                r = Math.max(r + 1, table.lastRow() + 1);
+            } else {
+                r++;
+            }
+        }
+        return tables;
+    }
+
+    static boolean isHeaderRow(SheetGrid sheet, int r) {
+        boolean period = false;
+        boolean content = false;
+        int headerLike = 0;
+        for (String text : sheet.rowTexts(r)) {
+            String t = ResumeText.compact(text);
+            if (t.length() > 20 || JapaneseDateParser.parseDate(t).isPresent()) {
+                return false;
+            }
+            if (PERIOD_HEADER.matcher(t).find()) {
+                period = true;
+                headerLike++;
+            } else if (CONTENT_HEADER.matcher(t).find()) {
+                content = true;
+                headerLike++;
+            }
+        }
+        if (period && !content) {
+            for (String text : sheet.rowTexts(r + 1)) {
+                String t = ResumeText.compact(text);
+                if (t.length() <= 20 && CONTENT_HEADER.matcher(t).find() && JapaneseDateParser.parseDate(t).isEmpty()) {
+                    content = true;
+                }
+            }
+        }
+        return period && content && headerLike >= 1;
+    }
+
+    private static Table readTable(SheetGrid sheet, int headerRow, SkillNameNormalizer skills, List<String> warnings) {
+        int headerEnd = headerRow;
+        for (int c = 0; c < sheet.colCount(); c++) {
+            if (!sheet.isBlank(headerRow, c)) {
+                headerEnd = Math.max(headerEnd, sheet.lastRow(headerRow, c));
+            }
+        }
+        if (headerEnd == headerRow && isSubHeaderRow(sheet, headerRow + 1)) {
+            headerEnd = headerRow + 1;
+        }
+        ColumnType[] types = new ColumnType[sheet.colCount()];
+        String[] phaseNames = new String[sheet.colCount()];
+        for (int c = 0; c < sheet.colCount(); c++) {
+            types[c] = ColumnType.OTHER;
+            for (int r = headerEnd; r >= headerRow; r--) {
+                String t = ResumeText.compact(sheet.text(r, c));
+                if (t.isEmpty()) {
+                    continue;
+                }
+                ColumnType type = classify(t);
+                if (type == ColumnType.PHASE) {
+                    phaseNames[c] = phaseName(t);
+                }
+                if (type != ColumnType.OTHER) {
+                    types[c] = type;
+                    break;
+                }
+            }
+        }
+        boolean hasNo = false;
+        boolean hasPeriod = false;
+        for (ColumnType t : types) {
+            hasNo |= t == ColumnType.NO;
+            hasPeriod |= t == ColumnType.PERIOD;
+        }
+        if (!hasPeriod) {
+            return new Table(sheet, headerRow, headerEnd, List.of());
+        }
+
+        List<List<Integer>> blocks = new ArrayList<>();
+        List<Integer> current = null;
+        String currentPeriodText = "";
+        Set<String> seenNos = new HashSet<>();
+        int blankRun = 0;
+        int lastRow = headerEnd;
+        for (int r = headerEnd + 1; r < sheet.rowCount(); r++) {
+            if (sheet.isRowBlank(r)) {
+                if (++blankRun >= MAX_BLANK_RUN) {
+                    break;
+                }
+                continue;
+            }
+            List<String> texts = sheet.rowTexts(r);
+            if (texts.size() <= 2 && STOP_LABEL.matcher(ResumeText.labelKeyWithoutParen(texts.get(0))).matches()) {
+                break;
+            }
+            if (isHeaderRow(sheet, r)) {
+                // ページの区切りで見出しが繰り返されている。読み飛ばす。
+                int skipTo = r;
+                for (int c = 0; c < sheet.colCount(); c++) {
+                    if (!sheet.isBlank(r, c)) {
+                        skipTo = Math.max(skipTo, sheet.lastRow(r, c));
+                    }
+                }
+                if (skipTo == r && isSubHeaderRow(sheet, r + 1)) {
+                    skipTo = r + 1;
+                }
+                r = skipTo;
+                lastRow = r;
+                blankRun = 0;
+                continue;
+            }
+            blankRun = 0;
+            lastRow = r;
+            String no = ownedText(sheet, r, types, ColumnType.NO);
+            String periodText = ownedText(sheet, r, types, ColumnType.PERIOD);
+            boolean startsBlock;
+            if (hasNo) {
+                startsBlock = !no.isBlank();
+                if (startsBlock && !seenNos.add(ResumeText.compact(no))) {
+                    warnings.add("業務経歴の No「" + no.strip() + "」が重複しています（" + sheet.address(r, 0) + " 付近）");
+                }
+            } else {
+                boolean hasDate = !JapaneseDateParser.findDates(periodText).isEmpty();
+                startsBlock = hasDate && !isContinuation(currentPeriodText, periodText, sheet, r, types);
+            }
+            if (startsBlock) {
+                current = new ArrayList<>();
+                blocks.add(current);
+                currentPeriodText = periodText;
+            } else if (current != null && !periodText.isBlank()) {
+                currentPeriodText = currentPeriodText + " " + periodText;
+            }
+            if (current != null) {
+                current.add(r);
+            }
+        }
+
+        List<CareerPart> careers = new ArrayList<>();
+        int index = 0;
+        for (List<Integer> block : blocks) {
+            index++;
+            CareerPart part = readBlock(sheet, block, types, phaseNames, skills, warnings, index);
+            if (part != null) {
+                careers.add(part);
+            }
+        }
+        return new Table(sheet, headerRow, lastRow, careers);
+    }
+
+    private static boolean isSubHeaderRow(SheetGrid sheet, int r) {
+        List<String> texts = sheet.rowTexts(r);
+        if (texts.isEmpty()) {
+            return false;
+        }
+        int headerish = 0;
+        for (String text : texts) {
+            String t = ResumeText.compact(text);
+            if (JapaneseDateParser.parseDate(t).isPresent() || t.length() > 20) {
+                return false;
+            }
+            if (classify(t) != ColumnType.OTHER) {
+                headerish++;
+            }
+        }
+        return headerish * 2 >= texts.size();
+    }
+
+    static ColumnType classify(String compactHeader) {
+        String t = compactHeader;
+        if (phaseName(t) != null) {
+            return ColumnType.PHASE;
+        }
+        if (PERIOD_HEADER.matcher(t).find() && !CONTENT_HEADER.matcher(t).find()) {
+            return ColumnType.PERIOD;
+        }
+        if (NO_HEADER.matcher(t).matches()) {
+            return ColumnType.NO;
+        }
+        if (PHASE_TEXT_HEADER.matcher(t).find()) {
+            return ColumnType.PHASE_TEXT;
+        }
+        if (CONTENT_HEADER.matcher(t).find()) {
+            return ColumnType.CONTENT;
+        }
+        if (LANG_HEADER.matcher(t).find()) {
+            return ColumnType.LANG;
+        }
+        if (TEAM_HEADER.matcher(t).find()) {
+            return ColumnType.TEAM;
+        }
+        if (ROLE_HEADER.matcher(t).find()) {
+            return ColumnType.ROLE;
+        }
+        if (INDUSTRY_HEADER.matcher(t).find()) {
+            return ColumnType.INDUSTRY;
+        }
+        return ColumnType.OTHER;
+    }
+
+    private static String phaseName(String compactHeader) {
+        String t = compactHeader.replaceAll("[・/／]", "");
+        for (String phase : PHASE_WORDS) {
+            if (t.equalsIgnoreCase(phase)) {
+                return phase;
+            }
+        }
+        return null;
+    }
+
+    /** その行に左上がある（＝この行から始まる）セルだけを、指定した種類の列から集める。 */
+    private static String ownedText(SheetGrid sheet, int r, ColumnType[] types, ColumnType type) {
+        StringBuilder sb = new StringBuilder();
+        Set<Integer> seen = new HashSet<>();
+        for (int c = 0; c < types.length; c++) {
+            if (types[c] != type || sheet.ownerRow(r, c) != r || !seen.add(sheet.ownerKey(r, c))) {
+                continue;
+            }
+            String t = sheet.text(r, c);
+            if (!t.isBlank()) {
+                if (!sb.isEmpty()) {
+                    sb.append(" ~ ");
+                }
+                sb.append(t);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 期間が 2 行に分かれて書かれている（{@code 2020年4月～} の次の行に {@code 2021年3月}）か。 */
+    private static boolean isContinuation(String currentPeriod, String periodText, SheetGrid sheet, int r, ColumnType[] types) {
+        if (currentPeriod.isBlank()) {
+            return false;
+        }
+        JapaneseDateParser.Period current = JapaneseDateParser.parsePeriod(currentPeriod);
+        if (current.dateCount() != 1 || current.ongoing()) {
+            return false;
+        }
+        if (JapaneseDateParser.endsWithRangeSeparator(currentPeriod) || JapaneseDateParser.startsWithRangeSeparator(periodText)) {
+            return true;
+        }
+        String content = ownedText(sheet, r, types, ColumnType.CONTENT);
+        return content.isBlank();
+    }
+
+    private static CareerPart readBlock(SheetGrid sheet, List<Integer> rows, ColumnType[] types, String[] phaseNames,
+                                        SkillNameNormalizer skills, List<String> warnings, int index) {
+        Map<ColumnType, List<String>> texts = new EnumMap<>(ColumnType.class);
+        Set<String> phases = new LinkedHashSet<>();
+        Set<Integer> seen = new HashSet<>();
+        for (int r : rows) {
+            for (int c = 0; c < types.length; c++) {
+                if (types[c] == ColumnType.OTHER || !seen.add(sheet.ownerKey(r, c))) {
+                    continue;
+                }
+                String t = sheet.text(r, c);
+                if (t.isBlank()) {
+                    continue;
+                }
+                if (types[c] == ColumnType.PHASE) {
+                    if (MARK.matcher(ResumeText.compact(t)).matches() && phaseNames[c] != null) {
+                        phases.add(phaseNames[c]);
+                    }
+                    continue;
+                }
+                texts.computeIfAbsent(types[c], k -> new ArrayList<>()).add(t);
+            }
+        }
+        String periodText = String.join(" ~ ", texts.getOrDefault(ColumnType.PERIOD, List.of()));
+        JapaneseDateParser.Period period = JapaneseDateParser.parsePeriod(periodText);
+        String content = ResumeText.tidy(String.join("\n", texts.getOrDefault(ColumnType.CONTENT, List.of())));
+        if (period.isEmpty() && content.isBlank()) {
+            return null;
+        }
+        String where = "業務経歴 " + index + " 件目（" + sheet.address(rows.get(0), 0) + " 付近）";
+        CareerPart part = new CareerPart();
+        part.setPeriodFrom(period.from());
+        part.setPeriodTo(period.to());
+        if (period.from() == null) {
+            warnings.add(where + "の期間を読み取れませんでした");
+        } else if (period.to() != null && period.to().isBefore(period.from())) {
+            warnings.add(where + "の終了日が開始日より前です");
+        } else if (period.to() == null && !period.ongoing() && period.dateCount() == 1) {
+            warnings.add(where + "の終了日が書かれていないため、空欄にしました");
+        }
+
+        String projectName = null;
+        String industry = firstLine(texts.get(ColumnType.INDUSTRY));
+        List<String> contentLines = new ArrayList<>(List.of(content.isBlank() ? new String[0] : content.split("\n")));
+        for (String line : contentLines) {
+            Matcher m = PROJECT_LABEL.matcher(line);
+            if (m.matches() && projectName == null) {
+                projectName = m.group(1).strip();
+            }
+            Matcher i = INDUSTRY_LABEL.matcher(line);
+            if (i.matches() && industry == null) {
+                industry = i.group(1).strip();
+            }
+        }
+        if (projectName == null && !contentLines.isEmpty()) {
+            String first = contentLines.get(0);
+            Matcher bracket = Pattern.compile("^【([^】]{1,80})】").matcher(first);
+            projectName = bracket.find() ? bracket.group(1) : first.replaceAll("^[■□◆◇●・]+", "").strip();
+        }
+        part.setProjectName(ResumeText.truncate(projectName, 100));
+        part.setClientIndustry(ResumeText.truncate(industry, 100));
+
+        String phaseText = firstLine(texts.get(ColumnType.PHASE_TEXT));
+        if (phaseText != null) {
+            phases.add(phaseText);
+        }
+        StringBuilder description = new StringBuilder();
+        if (!phases.isEmpty()) {
+            description.append("【担当工程】").append(String.join("、", phases)).append('\n');
+        }
+        description.append(content);
+        part.setDescription(ResumeText.truncate(description.toString().strip(), 2000));
+
+        List<String> techTokens = techTokens(texts.get(ColumnType.LANG));
+        if (techTokens.isEmpty()) {
+            techTokens = skills.findMentions(content);
+        }
+        part.setTechStack(techTokens.isEmpty() ? null : ResumeText.truncate(String.join(", ", techTokens), 500));
+        part.setTeamSize(teamSize(texts.get(ColumnType.TEAM)));
+        part.setRole(ResumeText.truncate(firstLine(texts.get(ColumnType.ROLE)), 100));
+
+        String all = content + " " + (projectName == null ? "" : projectName);
+        if (NON_IT.matcher(all).find() && techTokens.isEmpty() && !IT_HINT.matcher(all).find()) {
+            warnings.add(where + "は IT 以外の経歴の可能性があります（取り込みは続けています）");
+        }
+        return part;
+    }
+
+    private static String firstLine(List<String> values) {
+        if (values == null) {
+            return null;
+        }
+        for (String v : values) {
+            String t = ResumeText.tidy(v);
+            if (!t.isEmpty()) {
+                return t.split("\n")[0];
+            }
+        }
+        return null;
+    }
+
+    private static List<String> techTokens(List<String> values) {
+        if (values == null) {
+            return List.of();
+        }
+        Map<String, Boolean> tokens = new LinkedHashMap<>();
+        for (String v : values) {
+            for (String part : ResumeText.nfkc(v).split("[\\n,、/／・;；|]+")) {
+                String t = part.replaceAll("^[A-Za-z]{1,4}\\s*[:：]", "")
+                        .replaceAll("^(?:言語|OS|DB|FW|ツール|環境|その他)\\s*[:：]", "")
+                        .replaceAll("[\\s　]+", " ").strip();
+                if (!t.isEmpty() && t.length() <= 60) {
+                    tokens.putIfAbsent(t, Boolean.TRUE);
+                }
+            }
+        }
+        return new ArrayList<>(tokens.keySet());
+    }
+
+    private static Integer teamSize(List<String> values) {
+        if (values == null) {
+            return null;
+        }
+        for (String v : values) {
+            String t = ResumeText.nfkc(v).strip();
+            Matcher m = TEAM_SIZE.matcher(t);
+            if (m.find()) {
+                return Integer.parseInt(m.group(1));
+            }
+            if (PLAIN_NUMBER.matcher(t).matches()) {
+                return Integer.parseInt(t);
+            }
+        }
+        return null;
+    }
+
+    /** 経歴の期間を月単位で数える（重なりは一度だけ）。終わりが無いものは {@code today} まで。 */
+    static int unionMonths(List<CareerPart> careers, LocalDate today) {
+        Set<Integer> months = new HashSet<>();
+        for (CareerPart c : careers) {
+            addMonths(months, c, today);
+        }
+        return months.size();
+    }
+
+    static void addMonths(Set<Integer> months, CareerPart c, LocalDate today) {
+        if (c.getPeriodFrom() == null) {
+            return;
+        }
+        LocalDate to = c.getPeriodTo() != null ? c.getPeriodTo() : today;
+        if (to.isBefore(c.getPeriodFrom())) {
+            return;
+        }
+        int start = c.getPeriodFrom().getYear() * 12 + c.getPeriodFrom().getMonthValue() - 1;
+        int end = to.getYear() * 12 + to.getMonthValue() - 1;
+        for (int m = start; m <= end && m - start < 600; m++) {
+            months.add(m);
+        }
+    }
+}

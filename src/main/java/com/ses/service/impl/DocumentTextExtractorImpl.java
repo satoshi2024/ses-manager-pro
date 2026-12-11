@@ -4,11 +4,13 @@ import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.UploadProperties;
+import com.ses.service.DocumentGridExtractor;
 import com.ses.service.DocumentTextExtractor;
 import com.ses.service.FileStorageService;
+import com.ses.service.resume.parse.ExcelGridReader;
+import com.ses.service.resume.parse.WorkbookGrid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.apache.poi.xwpf.extractor.XWPFWordExtractor;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,14 +24,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Locale;
+import java.util.Optional;
 
 /**
- * PDF/docx/xlsx ファイルからプレーンテキストを抽出するサービス実装。
+ * PDF/docx/xlsx/xls ファイルからプレーンテキストを抽出するサービス実装。
+ *
+ * <p>Excel は {@link ExcelGridReader} で読み、非表示のシート・行・列を除き、数式はキャッシュ済みの計算結果、
+ * 日付は {@code yyyy-MM-dd} で取り出す。表の構造が要る規則解析には {@link #extractGrid} で格子のまま渡す。</p>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class DocumentTextExtractorImpl implements DocumentTextExtractor {
+public class DocumentTextExtractorImpl implements DocumentTextExtractor, DocumentGridExtractor {
 
     /** 抽出テキストの上限文字数（AIトークン超過防止） */
     private static final int MAX_CHARS = 60_000;
@@ -44,9 +50,31 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor {
     }
 
     @Override
+    public Optional<WorkbookGrid> extractGrid(String storedFileName, String ext) {
+        String normalizedExt = ext == null ? "" : ext.trim().toLowerCase(Locale.ROOT);
+        if (!isSafeName(storedFileName) || !("xlsx".equals(normalizedExt) || "xls".equals(normalizedExt))) {
+            return Optional.empty();
+        }
+        try (InputStream is = openInputStream(storedFileName)) {
+            if (is == null) {
+                return Optional.empty();
+            }
+            WorkbookGrid grid = ExcelGridReader.read(is);
+            return grid.isEmpty() ? Optional.empty() : Optional.of(grid);
+        } catch (Exception e) {
+            log.error("表の読み出しに失敗しました: fileName={}", storedFileName, e);
+            return Optional.empty();
+        }
+    }
+
+    private static boolean isSafeName(String storedFileName) {
+        return storedFileName != null && !storedFileName.isBlank()
+                && !storedFileName.contains("/") && !storedFileName.contains("\\") && !storedFileName.contains("..");
+    }
+
+    @Override
     public String extract(String storedFileName, String ext) {
-        if (storedFileName == null || storedFileName.isBlank()
-                || storedFileName.contains("/") || storedFileName.contains("\\") || storedFileName.contains("..")) {
+        if (!isSafeName(storedFileName)) {
             log.warn("不正な保存ファイル名のため抽出をスキップしました: {}", storedFileName);
             return "";
         }
@@ -63,7 +91,7 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor {
             String text = switch (normalizedExt) {
                 case "pdf" -> extractPdf(is);
                 case "docx" -> extractDocx(is);
-                case "xlsx" -> extractXlsx(is);
+                case "xlsx", "xls" -> ExcelGridReader.read(is).toPlainText();
                 case "txt", "eml" -> new String(is.readAllBytes(), StandardCharsets.UTF_8);
                 default -> {
                     log.warn("未対応のファイル形式: {}", ext);
@@ -136,26 +164,6 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor {
         try (XWPFDocument doc = new XWPFDocument(is);
              XWPFWordExtractor extractor = new XWPFWordExtractor(doc)) {
             return extractor.getText();
-        }
-    }
-
-    private String extractXlsx(InputStream is) throws Exception {
-        try (XSSFWorkbook workbook = new XSSFWorkbook(is)) {
-            StringBuilder sb = new StringBuilder();
-            org.apache.poi.ss.usermodel.DataFormatter dataFormatter = new org.apache.poi.ss.usermodel.DataFormatter();
-            for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
-                var sheet = workbook.getSheetAt(i);
-                for (var row : sheet) {
-                    for (var cell : row) {
-                        String cellValue = dataFormatter.formatCellValue(cell);
-                        if (cellValue != null && !cellValue.isBlank()) {
-                            sb.append(cellValue).append(" ");
-                        }
-                    }
-                    sb.append("\n");
-                }
-            }
-            return sb.toString();
         }
     }
 }

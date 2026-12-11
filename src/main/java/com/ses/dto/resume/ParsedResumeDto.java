@@ -7,8 +7,8 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * AI構造化解析結果DTO。
- * スキルシート・PDF/docx/xlsxから抽出された情報。
+ * スキルシートの構造化解析結果DTO（AI 解析・規則解析の共通形）。
+ * スキルシート（PDF/docx/xlsx/xls）から抽出された情報。
  */
 @Data
 public class ParsedResumeDto {
@@ -49,6 +49,8 @@ public class ParsedResumeDto {
         private String japaneseLevel;
         /** 希望単価（円単位） */
         private BigDecimal expectedUnitPrice;
+        /** 稼働可能日 */
+        private LocalDate availableDate;
         /** 経歴サマリ */
         private String resumeSummary;
     }
@@ -57,7 +59,7 @@ public class ParsedResumeDto {
     public static class SkillPart {
         /** スキル名（正式名。例: React, AWS） */
         private String name;
-        /** ι̎レベル（初級/中級/上級） */
+        /** 習熟レベル（初級/中級/上級） */
         private String proficiency;
         /** 経験年数 */
         private Integer experienceYears;
@@ -79,7 +81,7 @@ public class ParsedResumeDto {
         private String techStack;
         /** 業務内容 */
         private String description;
-        /** チーム山 */
+        /** チーム人数 */
         private Integer teamSize;
     }
 }

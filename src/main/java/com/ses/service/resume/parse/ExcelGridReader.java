@@ -1,0 +1,222 @@
+package com.ses.service.resume.parse;
+
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.DateUtil;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.ss.util.CellRangeAddress;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Excel（.xlsx / .xls）を {@link WorkbookGrid} に読み込む。
+ *
+ * <ul>
+ *   <li>{@link WorkbookFactory} で xlsx と旧形式 xls の両方を開く。</li>
+ *   <li>非表示のシート・行・列は読まない（テンプレートの作業列や隠し行の値を拾わない）。</li>
+ *   <li>数式は再計算せず、保存時の計算結果（キャッシュ値）を使う。{@code TODAY()} を今日の日付で計算し直さないため。</li>
+ *   <li>日付書式のセルは書式に関係なく {@code yyyy-MM-dd} にする（シリアル値 {@code 45382} や米国式 {@code 12/1/24} を残さない）。</li>
+ *   <li>結合セルは左上だけが値を持つ格子として保持する。</li>
+ * </ul>
+ */
+public final class ExcelGridReader {
+
+    /** 1 シートで読む上限（巨大な表や細工されたファイルでメモリを使い切らない）。 */
+    static final int MAX_ROWS = 3000;
+    static final int MAX_COLS = 256;
+    private static final DateTimeFormatter ISO = DateTimeFormatter.ISO_LOCAL_DATE;
+
+    private ExcelGridReader() {
+    }
+
+    public static WorkbookGrid read(InputStream in) throws IOException {
+        try (Workbook workbook = WorkbookFactory.create(in)) {
+            DataFormatter formatter = new DataFormatter(Locale.JAPAN);
+            List<SheetGrid> sheets = new ArrayList<>();
+            for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
+                if (workbook.isSheetHidden(i) || workbook.isSheetVeryHidden(i)) {
+                    continue;
+                }
+                sheets.add(readSheet(workbook.getSheetAt(i), formatter));
+            }
+            return new WorkbookGrid(sheets);
+        }
+    }
+
+    private static SheetGrid readSheet(Sheet sheet, DataFormatter formatter) {
+        int lastPhysicalRow = sheet.getLastRowNum();
+        for (CellRangeAddress region : sheet.getMergedRegions()) {
+            lastPhysicalRow = Math.max(lastPhysicalRow, region.getLastRow());
+        }
+        int lastRowNum = Math.min(lastPhysicalRow, MAX_ROWS - 1);
+        int maxCol = 0;
+        for (int r = 0; r <= lastRowNum; r++) {
+            Row row = sheet.getRow(r);
+            if (row != null && row.getLastCellNum() > maxCol) {
+                maxCol = row.getLastCellNum();
+            }
+        }
+        for (CellRangeAddress region : sheet.getMergedRegions()) {
+            maxCol = Math.max(maxCol, region.getLastColumn() + 1);
+        }
+        maxCol = Math.min(maxCol, MAX_COLS);
+
+        int[] rowIndex = new int[lastRowNum + 1];
+        List<Integer> visibleRows = new ArrayList<>();
+        for (int r = 0; r <= lastRowNum; r++) {
+            Row row = sheet.getRow(r);
+            if (row != null && row.getZeroHeight()) {
+                rowIndex[r] = -1;
+                continue;
+            }
+            rowIndex[r] = visibleRows.size();
+            visibleRows.add(r);
+        }
+        int[] colIndex = new int[maxCol];
+        List<Integer> visibleCols = new ArrayList<>();
+        for (int c = 0; c < maxCol; c++) {
+            if (sheet.isColumnHidden(c)) {
+                colIndex[c] = -1;
+                continue;
+            }
+            colIndex[c] = visibleCols.size();
+            visibleCols.add(c);
+        }
+
+        SheetGrid.Builder builder = SheetGrid.builder(sheet.getSheetName(), visibleRows.size(), visibleCols.size());
+        for (int r = 0; r < visibleRows.size(); r++) {
+            builder.sourceRow(r, visibleRows.get(r));
+        }
+        for (int c = 0; c < visibleCols.size(); c++) {
+            builder.sourceCol(c, visibleCols.get(c));
+        }
+        for (int r = 0; r < visibleRows.size(); r++) {
+            Row row = sheet.getRow(visibleRows.get(r));
+            if (row == null) {
+                continue;
+            }
+            for (int c = 0; c < visibleCols.size(); c++) {
+                Cell cell = row.getCell(visibleCols.get(c));
+                if (cell != null) {
+                    String value = format(cell, formatter);
+                    if (!value.isEmpty()) {
+                        builder.value(r, c, value);
+                    }
+                }
+            }
+        }
+        for (CellRangeAddress region : sheet.getMergedRegions()) {
+            int firstRow = firstVisible(rowIndex, region.getFirstRow(), region.getLastRow());
+            int lastRow = lastVisible(rowIndex, region.getFirstRow(), region.getLastRow());
+            int firstCol = firstVisible(colIndex, region.getFirstColumn(), region.getLastColumn());
+            int lastCol = lastVisible(colIndex, region.getFirstColumn(), region.getLastColumn());
+            if (firstRow < 0 || firstCol < 0) {
+                continue;
+            }
+            // 左上が非表示でも、結合範囲の値は元の左上セルが持つ
+            String ownerValue = builder.value(firstRow, firstCol);
+            if (ownerValue == null || ownerValue.isEmpty()) {
+                ownerValue = rawValue(sheet, region.getFirstRow(), region.getFirstColumn(), formatter);
+            }
+            builder.merge(firstRow, firstCol, lastRow, lastCol);
+            if (ownerValue != null && !ownerValue.isEmpty()) {
+                builder.value(firstRow, firstCol, ownerValue);
+            }
+        }
+        return builder.build();
+    }
+
+    private static String rawValue(Sheet sheet, int r, int c, DataFormatter formatter) {
+        Row row = sheet.getRow(r);
+        Cell cell = row == null ? null : row.getCell(c);
+        return cell == null ? null : format(cell, formatter);
+    }
+
+    private static int firstVisible(int[] index, int from, int to) {
+        for (int i = Math.max(0, from); i <= to && i < index.length; i++) {
+            if (index[i] >= 0) {
+                return index[i];
+            }
+        }
+        return -1;
+    }
+
+    private static int lastVisible(int[] index, int from, int to) {
+        for (int i = Math.min(to, index.length - 1); i >= from && i >= 0; i--) {
+            if (index[i] >= 0) {
+                return index[i];
+            }
+        }
+        return -1;
+    }
+
+    /** セル 1 つを文字列にする。数式はキャッシュ値、日付は yyyy-MM-dd。 */
+    static String format(Cell cell, DataFormatter formatter) {
+        CellType type = cell.getCellType();
+        if (type == CellType.FORMULA) {
+            type = cell.getCachedFormulaResultType();
+        }
+        try {
+            return switch (type) {
+                case STRING -> {
+                    String s = cell.getRichStringCellValue() == null ? "" : cell.getRichStringCellValue().getString();
+                    yield s == null ? "" : s.strip();
+                }
+                case NUMERIC -> numeric(cell, formatter);
+                case BOOLEAN -> cell.getBooleanCellValue() ? "TRUE" : "FALSE";
+                default -> "";
+            };
+        } catch (RuntimeException e) {
+            // キャッシュ値の型が壊れている等。読めないセルは空として扱う
+            return "";
+        }
+    }
+
+    private static String numeric(Cell cell, DataFormatter formatter) {
+        double value = cell.getNumericCellValue();
+        CellStyle style = cell.getCellStyle();
+        int formatIndex = style == null ? 0 : style.getDataFormat();
+        String formatString = style == null ? null : style.getDataFormatString();
+        if (DateUtil.isValidExcelDate(value) && value >= 1
+                && (DateUtil.isADateFormat(formatIndex, formatString) || looksLikeDateFormat(formatString))) {
+            LocalDate date;
+            try {
+                date = cell.getLocalDateTimeCellValue().toLocalDate();
+            } catch (RuntimeException e) {
+                date = DateUtil.getLocalDateTime(value).toLocalDate();
+            }
+            return date.format(ISO);
+        }
+        if (formatString == null) {
+            return plainNumber(value);
+        }
+        String formatted = formatter.formatRawCellContents(value, formatIndex, formatString);
+        return formatted == null ? plainNumber(value) : formatted.strip();
+    }
+
+    private static boolean looksLikeDateFormat(String formatString) {
+        if (formatString == null) {
+            return false;
+        }
+        String f = formatString.toLowerCase(Locale.ROOT).replaceAll("\"[^\"]*\"", "");
+        return (f.contains("yy") && f.contains("m")) || f.contains("ggge") || (f.contains("年") && f.contains("月"));
+    }
+
+    private static String plainNumber(double value) {
+        if (value == Math.rint(value) && Math.abs(value) < 1e15) {
+            return Long.toString((long) value);
+        }
+        return java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
+    }
+}
