@@ -383,7 +383,9 @@ public class ResumeGridParser {
                 e.setPrefecture(match.get().prefecture());
                 e.setRailwayCompany(match.get().line());
                 if (match.get().ambiguous()) {
-                    warnings.add("最寄駅「" + match.get().station() + "」は同名の駅が複数あるため、路線・都道府県を確認してください");
+                    warnings.add(match.get().prefecture() == null
+                            ? "最寄駅「" + match.get().station() + "」は同名の駅が複数あるため、都道府県と路線を確認してください"
+                            : "最寄駅「" + match.get().station() + "」は複数の路線が通るため、路線を確認してください");
                 }
             } else {
                 String raw = ResumeText.tidy(station).replace('\n', ' ');

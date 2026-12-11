@@ -40,6 +40,8 @@ class SkillNameNormalizerTest {
         assertThat(resolution.name()).isEqualTo("社内独自フレームワーク");
         // 短い英字は綴り補正の対象外（C と Go のような取り違えを避ける）
         assertThat(normalizer.resolve("Gp").kind()).isEqualTo(SkillNameNormalizer.Kind.UNKNOWN);
+        // 頭文字の違う短い名前は別の技術（Jest は REST ではない）
+        assertThat(normalizer.resolve("Jest").kind()).isEqualTo(SkillNameNormalizer.Kind.UNKNOWN);
     }
 
     @Test

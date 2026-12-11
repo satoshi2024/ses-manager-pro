@@ -29,7 +29,8 @@ import java.util.regex.Pattern;
  *       比較は NFKC・小文字・空白と {@code . - _ ・} を除いた形で行う（{@code SpringBoot} / {@code Spring Boot}、{@code Vue.js} / {@code VUE}）。</li>
  *   <li>末尾の版番号を外して再度探す（{@code Java17} → Java、{@code Vue3} → Vue.js、{@code Oracle19c} → Oracle）。</li>
  *   <li>英数字だけの 4 文字以上の名前は、Levenshtein 距離 1 以下、または距離 2 以下かつ Jaro-Winkler 0.92 以上で
- *       一意に近い名前へ補正する（{@code Jekins}・{@code Strtus2}・{@code WebShpere}・{@code Andriod}）。補正したことは結果に残し、
+ *       一意に近い名前へ補正する（{@code Jekins}・{@code Strtus2}・{@code WebShpere}・{@code Andriod}）。5 文字以下で頭文字が違うものは
+ *       補正しない（{@code Jest} を REST にしない）。補正したことは結果に残し、
  *       審査画面で確認できるようにする。</li>
  * </ol>
  */
@@ -243,6 +244,10 @@ public final class SkillNameNormalizer {
             }
             double similarity = JARO_WINKLER.apply(k, candidate);
             boolean accepted = distance <= 1 || (distance == 2 && k.length() >= 5 && similarity >= 0.92);
+            if (accepted && k.length() <= 5 && k.charAt(0) != candidate.charAt(0)) {
+                // 短い名前で頭文字が違うものは別の技術のことが多い（Jest と REST）
+                accepted = false;
+            }
             if (!accepted) {
                 continue;
             }
