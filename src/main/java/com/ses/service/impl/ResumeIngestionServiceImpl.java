@@ -223,7 +223,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
 
         try {
             assertAsyncJobLegalEntity(job, expectedLegalEntityId);
-            // Excel と罫線のある PDF は表の構造のまま解析できる実装があればそれを使い、無ければテキスト抽出して解析する
+            // Excel・罫線のある PDF・Word は表の構造のまま解析できる実装があればそれを使い、無ければテキスト抽出して解析する
             java.util.Optional<ResumeParseService.DocumentParse> structured =
                     resumeParseService.parseDocument(job.getStoredFileName(), job.getFileExt());
             String text;

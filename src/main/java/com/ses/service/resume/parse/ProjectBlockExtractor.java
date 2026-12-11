@@ -1,0 +1,287 @@
+package com.ses.service.resume.parse;
+
+import com.ses.dto.resume.ParsedResumeDto.CareerPart;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 「案件ごとに見出し行がある」形の職務経歴書（Word に多い）を読む。
+ *
+ * <pre>
+ * | 2020年5月～2021年6月 ／ 車両通信システム開発 | 開発環境            | 規模・役割 |
+ * | 【プロジェクト概要】…【担当フェーズ】…        | 【言語】Java【OS】… | 全30名 PG  |
+ * </pre>
+ *
+ * <p>見出し行の最初のセルが「期間 ／ 案件名」で、ほかのセルが短い見出し（開発環境・規模・役割など）の行を案件の始まりとし、
+ * 次の見出し行・空行・「■」で始まる節見出しまでを本文として、見出しの列ごとに内容・使用技術・規模と役割を読む。</p>
+ */
+final class ProjectBlockExtractor {
+
+    private static final Pattern PERIOD_AND_NAME = Pattern.compile("^(.{4,40}?)\\s*[／/｜|]\\s*(.+)$", Pattern.DOTALL);
+    private static final Pattern ENV_HEADER = Pattern.compile("開発環境|使用技術|環境|言語|技術|ツール");
+    private static final Pattern TEAM_ROLE_HEADER = Pattern.compile("規模|役割|体制|人数|役職|ポジション");
+    private static final Pattern SECTION = Pattern.compile("【([^】]{1,20})】");
+    private static final Pattern PHASE_SECTION = Pattern.compile("担当フェーズ|担当工程|工程|フェーズ|作業工程");
+    private static final Pattern TECH_SECTION = Pattern.compile("言語|os|db|データベース|fw|フレームワーク|ツール|ミドルウェア|サーバ|クラウド|環境|ライブラリ|その他",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern TEAM_SIZE = Pattern.compile("(?:全|総|計)?\\s*(\\d{1,4})\\s*(?:名|人)(?:\\s*(?:規模|体制))?");
+    private static final Pattern NOTE = Pattern.compile("^[■□◆◇]");
+
+    private ProjectBlockExtractor() {
+    }
+
+    /** {@code skipRows}（業務経歴の表として読んだ行）は見ない。 */
+    static List<CareerTableExtractor.Table> extract(SheetGrid sheet, Set<Integer> skipRows, SkillNameNormalizer skills,
+                                                    List<String> warnings, int firstIndex) {
+        List<CareerTableExtractor.Table> tables = new ArrayList<>();
+        int index = firstIndex;
+        int r = 0;
+        while (r < sheet.rowCount()) {
+            Header header = skipRows.contains(r) ? null : header(sheet, r);
+            if (header == null) {
+                r++;
+                continue;
+            }
+            int last = r;
+            List<Integer> body = new ArrayList<>();
+            for (int row = sheet.lastRow(r, header.col) + 1; row < sheet.rowCount(); row++) {
+                if (skipRows.contains(row) || sheet.isRowBlank(row) || header(sheet, row) != null || isNote(sheet, row)) {
+                    break;
+                }
+                body.add(row);
+                last = row;
+            }
+            CareerPart part = read(sheet, r, header, body, skills, warnings, index);
+            if (part != null) {
+                tables.add(new CareerTableExtractor.Table(sheet, r, last, List.of(part)));
+                index++;
+            }
+            r = last + 1;
+        }
+        return tables;
+    }
+
+    private record Header(int col, String period, String projectName, Map<Integer, String> columns) {
+    }
+
+    /** 「期間 ／ 案件名」で始まり、ほかのセルが短い見出しだけの行。 */
+    private static Header header(SheetGrid sheet, int r) {
+        Header result = null;
+        Map<Integer, String> columns = new LinkedHashMap<>();
+        int c = 0;
+        while (c < sheet.colCount()) {
+            int next = Math.max(c + 1, sheet.lastCol(r, c) + 1);
+            if (!sheet.isOwner(r, c) || sheet.isBlank(r, c)) {
+                c = next;
+                continue;
+            }
+            String text = sheet.text(r, c).strip();
+            if (result == null) {
+                Matcher m = PERIOD_AND_NAME.matcher(ResumeText.nfkc(text));
+                if (!m.matches() || text.contains("\n")) {
+                    return null;
+                }
+                JapaneseDateParser.Period period = JapaneseDateParser.parsePeriod(m.group(1));
+                if (period.from() == null) {
+                    return null;
+                }
+                result = new Header(c, m.group(1).strip(), m.group(2).strip(), columns);
+            } else {
+                String t = ResumeText.compact(text);
+                if (t.length() > 12) {
+                    return null;
+                }
+                columns.put(c, t);
+            }
+            c = next;
+        }
+        return result;
+    }
+
+    private static boolean isNote(SheetGrid sheet, int r) {
+        for (String t : sheet.rowTexts(r)) {
+            return NOTE.matcher(t.strip()).find();
+        }
+        return false;
+    }
+
+    private static CareerPart read(SheetGrid sheet, int headerRow, Header header, List<Integer> body,
+                                   SkillNameNormalizer skills, List<String> warnings, int index) {
+        List<String> content = new ArrayList<>();
+        List<String> env = new ArrayList<>();
+        List<String> teamRole = new ArrayList<>();
+        Set<Integer> seen = new java.util.HashSet<>();
+        for (int r : body) {
+            int c = 0;
+            while (c < sheet.colCount()) {
+                int next = Math.max(c + 1, sheet.lastCol(r, c) + 1);
+                if (!sheet.isOwner(r, c) || sheet.isBlank(r, c) || !seen.add(sheet.ownerKey(r, c))) {
+                    c = next;
+                    continue;
+                }
+                String text = sheet.text(r, c);
+                String column = columnOf(header, c);
+                if (column != null && TEAM_ROLE_HEADER.matcher(column).find()) {
+                    teamRole.add(text);
+                } else if (column != null && ENV_HEADER.matcher(column).find()) {
+                    env.add(text);
+                } else {
+                    content.add(text);
+                }
+                c = next;
+            }
+        }
+        String where = "業務経歴 " + index + " 件目（" + sheet.address(headerRow, header.col) + " 付近）";
+        JapaneseDateParser.Period period = JapaneseDateParser.parsePeriod(header.period);
+        CareerPart part = new CareerPart();
+        part.setPeriodFrom(period.from());
+        part.setPeriodTo(period.to());
+        if (period.to() != null && period.to().isBefore(period.from())) {
+            warnings.add(where + "の終了日が開始日より前です");
+        } else if (period.to() == null && !period.ongoing() && period.dateCount() == 1) {
+            warnings.add(where + "の終了日が書かれていないため、空欄にしました");
+        }
+        part.setProjectName(ResumeText.truncate(ResumeText.tidy(header.projectName).replace('\n', ' '), 100));
+
+        // 内容の欄に【言語】【OS】などが混ざっている（列が分かれていない）こともある
+        String contentText = ResumeText.tidy(String.join("\n", content));
+        Map<String, String> sections = sections(contentText);
+        List<String> techSources = new ArrayList<>();
+        StringBuilder rest = new StringBuilder();
+        String phases = null;
+        if (sections.isEmpty()) {
+            rest.append(contentText);
+        } else {
+            String lead = contentText.substring(0, Math.max(0, contentText.indexOf('【'))).strip();
+            if (!lead.isEmpty()) {
+                rest.append(lead).append('\n');
+            }
+            for (Map.Entry<String, String> s : sections.entrySet()) {
+                String key = ResumeText.compact(s.getKey());
+                if (phases == null && PHASE_SECTION.matcher(key).find()) {
+                    // 説明の先頭の【担当工程】に移す
+                    phases = String.join("、", splitPhases(s.getValue()));
+                    continue;
+                } else if (TECH_SECTION.matcher(key).matches()) {
+                    techSources.add(s.getValue());
+                    continue;
+                }
+                rest.append('【').append(s.getKey()).append("】\n").append(s.getValue()).append('\n');
+            }
+        }
+        StringBuilder description = new StringBuilder();
+        if (phases != null && !phases.isEmpty()) {
+            description.append("【担当工程】").append(phases).append('\n');
+        }
+        description.append(rest.toString().strip());
+        part.setDescription(ResumeText.truncate(description.toString().strip(), 2000));
+
+        for (String e : env) {
+            Map<String, String> envSections = sections(ResumeText.tidy(e));
+            if (envSections.isEmpty()) {
+                techSources.add(e);
+            } else {
+                techSources.addAll(envSections.values());
+            }
+        }
+        List<String> tech = techTokens(techSources, skills);
+        if (tech.isEmpty()) {
+            tech = skills.findMentions(contentText);
+        }
+        part.setTechStack(tech.isEmpty() ? null : ResumeText.truncate(String.join(", ", tech), 500));
+
+        String teamText = ResumeText.nfkc(String.join("\n", teamRole));
+        Matcher team = TEAM_SIZE.matcher(teamText);
+        if (team.find()) {
+            part.setTeamSize(Integer.parseInt(team.group(1)));
+            teamText = teamText.substring(0, team.start()) + " " + teamText.substring(team.end());
+        }
+        String role = teamText.replaceAll("[\\s　/／・、,]+", " ").strip();
+        if (!role.isEmpty() && role.length() <= 30) {
+            part.setRole(role);
+        }
+        return part;
+    }
+
+    private static String columnOf(Header header, int c) {
+        String found = null;
+        for (Map.Entry<Integer, String> e : header.columns.entrySet()) {
+            if (e.getKey() <= c) {
+                found = e.getValue();
+            }
+        }
+        return c < firstHeaderCol(header) ? null : found;
+    }
+
+    private static int firstHeaderCol(Header header) {
+        return header.columns.isEmpty() ? Integer.MAX_VALUE : header.columns.keySet().iterator().next();
+    }
+
+    /** 「【見出し】本文【見出し】本文…」を見出しごとに分ける（見出しの前の文は含めない）。 */
+    static Map<String, String> sections(String text) {
+        Map<String, String> result = new LinkedHashMap<>();
+        Matcher m = SECTION.matcher(text);
+        String key = null;
+        int start = -1;
+        while (m.find()) {
+            if (key != null) {
+                result.merge(key, text.substring(start, m.start()).strip(), (a, b) -> a + "\n" + b);
+            }
+            key = m.group(1).strip();
+            start = m.end();
+        }
+        if (key != null) {
+            result.merge(key, text.substring(start).strip(), (a, b) -> a + "\n" + b);
+        }
+        return result;
+    }
+
+    private static List<String> splitPhases(String text) {
+        Set<String> phases = new LinkedHashSet<>();
+        for (String p : ResumeText.nfkc(text).split("[\\n、,，/／・;；]+|\\s{2,}")) {
+            String t = p.strip();
+            if (!t.isEmpty() && t.length() <= 30) {
+                phases.add(t);
+            }
+        }
+        return new ArrayList<>(phases);
+    }
+
+    /**
+     * 使用技術の欄を語に分ける。改行・読点などで区切り、空白を含む語は辞書にそのままあれば 1 語（「Spring Boot」）、
+     * 無ければ空白でも区切る（Word では「JAVA HTML CSS」のように空白で並べることが多い）。
+     */
+    static List<String> techTokens(List<String> values, SkillNameNormalizer skills) {
+        Map<String, Boolean> tokens = new LinkedHashMap<>();
+        for (String v : values) {
+            for (String piece : ResumeText.nfkc(v).split("[\\n,、/／;；|]+")) {
+                String t = piece.replaceAll("^(?:言語|OS|DB|FW|ツール|環境|その他)\\s*[:：]", "").replaceAll("\\s+", " ").strip();
+                if (t.isEmpty()) {
+                    continue;
+                }
+                if (!t.contains(" ") || skills.isKnownExactly(t)) {
+                    add(tokens, t);
+                    continue;
+                }
+                for (String word : t.split(" ")) {
+                    add(tokens, word);
+                }
+            }
+        }
+        return new ArrayList<>(tokens.keySet());
+    }
+
+    private static void add(Map<String, Boolean> tokens, String t) {
+        String s = t.replaceAll("^[・*※]+", "").strip();
+        if (!s.isEmpty() && s.length() <= 60) {
+            tokens.putIfAbsent(s, Boolean.TRUE);
+        }
+    }
+}

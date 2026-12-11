@@ -21,7 +21,8 @@ import java.util.Optional;
  *
  * <p>Excel（xlsx/xls）は表の構造のまま読み、凡例付きのスキル表・業務経歴の表・基本情報のラベルを解析する。
  * PDF は罫線からセルの格子を復元して（{@link com.ses.service.resume.parse.PdfGridReader}）同じ規則で読む。
- * 罫線の無い PDF と docx・テキストは、抽出テキストを行と列（TAB・連続空白）に分けて同じ規則で読む。
+ * Word（docx）は本文の段落と表を順に格子へ積んで（{@link com.ses.service.resume.parse.DocxGridReader}）同じ規則で読む。
+ * 罫線の無い PDF・読めない docx・テキストは、抽出テキストを行と列（TAB・連続空白）に分けて同じ規則で読む。
  * 読み取れなかった項目は空にし、補正・推定した箇所は warnings に残して確認画面で直せるようにする。</p>
  */
 @Slf4j
@@ -66,7 +67,7 @@ public class RuleBasedResumeParseServiceImpl implements ResumeParseService {
     @Override
     public Optional<DocumentParse> parseDocument(String storedFileName, String ext) {
         String normalized = ext == null ? "" : ext.trim().toLowerCase(Locale.ROOT);
-        if (!"xlsx".equals(normalized) && !"xls".equals(normalized) && !"pdf".equals(normalized)) {
+        if (!"xlsx".equals(normalized) && !"xls".equals(normalized) && !"pdf".equals(normalized) && !"docx".equals(normalized)) {
             return Optional.empty();
         }
         Optional<WorkbookGrid> grid = documentGridExtractor.extractGrid(storedFileName, normalized);

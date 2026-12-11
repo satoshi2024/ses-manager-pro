@@ -8,6 +8,7 @@ import com.ses.service.DocumentGridExtractor;
 import com.ses.service.DocumentTextExtractor;
 import com.ses.service.FileStorageService;
 import com.ses.service.resume.parse.ExcelGridReader;
+import com.ses.service.resume.parse.DocxGridReader;
 import com.ses.service.resume.parse.PdfGridReader;
 import com.ses.service.resume.parse.WorkbookGrid;
 import lombok.RequiredArgsConstructor;
@@ -32,7 +33,8 @@ import java.util.Optional;
  *
  * <p>Excel は {@link ExcelGridReader} で読み、非表示のシート・行・列を除き、数式はキャッシュ済みの計算結果、
  * 日付は {@code yyyy-MM-dd} で取り出す。表の構造が要る規則解析には {@link #extractGrid} で格子のまま渡す。
- * PDF の格子は {@link PdfGridReader} が罫線から復元する（罫線の無い PDF は格子を返さない）。</p>
+ * PDF の格子は {@link PdfGridReader} が罫線から復元する（罫線の無い PDF は格子を返さない）。
+ * Word（docx）は {@link DocxGridReader} が本文の段落と表を順に 1 枚の格子へ積む。</p>
  */
 @Slf4j
 @Service
@@ -56,7 +58,8 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
         String normalizedExt = ext == null ? "" : ext.trim().toLowerCase(Locale.ROOT);
         boolean excel = "xlsx".equals(normalizedExt) || "xls".equals(normalizedExt);
         boolean pdf = "pdf".equals(normalizedExt);
-        if (!isSafeName(storedFileName) || !(excel || pdf)) {
+        boolean docx = "docx".equals(normalizedExt);
+        if (!isSafeName(storedFileName) || !(excel || pdf || docx)) {
             return Optional.empty();
         }
         try (InputStream is = openInputStream(storedFileName)) {
@@ -64,7 +67,7 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
                 return Optional.empty();
             }
             // PDF は罫線から格子を復元する。罫線が無い PDF は空になり、呼び出し側がテキスト解析へ戻る
-            WorkbookGrid grid = pdf ? PdfGridReader.read(is) : ExcelGridReader.read(is);
+            WorkbookGrid grid = pdf ? PdfGridReader.read(is) : docx ? DocxGridReader.read(is) : ExcelGridReader.read(is);
             return grid.isEmpty() ? Optional.empty() : Optional.of(grid);
         } catch (Exception e) {
             log.error("表の読み出しに失敗しました: fileName={}", storedFileName, e);

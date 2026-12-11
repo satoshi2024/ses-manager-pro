@@ -48,8 +48,11 @@ class RuleBasedResumeParseServiceImplTest {
 
     @Test
     void 表を持たない形式と格子を作れないファイルはテキスト解析に戻す() {
+        assertThat(service.parseDocument("a.txt", "txt")).isEmpty();
+        verify(gridExtractor, never()).extractGrid("a.txt", "txt");
+        // 読めない docx も格子が返らないのでテキスト解析に戻る
+        when(gridExtractor.extractGrid("a.docx", "docx")).thenReturn(Optional.empty());
         assertThat(service.parseDocument("a.docx", "docx")).isEmpty();
-        verify(gridExtractor, never()).extractGrid("a.docx", "docx");
         when(gridExtractor.extractGrid("b.xls", "xls")).thenReturn(Optional.empty());
         assertThat(service.parseDocument("b.xls", "xls")).isEmpty();
         // 罫線の無い PDF は格子が返らないのでテキスト解析に戻る
@@ -66,6 +69,17 @@ class RuleBasedResumeParseServiceImplTest {
 
         assertThat(result.parsed().getEngineer().getFullName()).isEqualTo("テスト 四郎");
         assertThat(result.parsed().getSkills()).extracting(ParsedResumeDto.SkillPart::getName).containsExactly("Python");
+    }
+
+    @Test
+    void Wordは段落と表の格子から解析する() {
+        WorkbookGrid grid = TextGridBuilder.build("氏名\tテスト 五郎\nGo\t◎");
+        when(gridExtractor.extractGrid("e.docx", "docx")).thenReturn(Optional.of(grid));
+
+        ResumeParseService.DocumentParse result = service.parseDocument("e.docx", "docx").orElseThrow();
+
+        assertThat(result.parsed().getEngineer().getFullName()).isEqualTo("テスト 五郎");
+        assertThat(result.parsed().getSkills()).extracting(ParsedResumeDto.SkillPart::getName).containsExactly("Go");
     }
 
     @Test

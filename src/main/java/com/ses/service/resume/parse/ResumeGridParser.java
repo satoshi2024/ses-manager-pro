@@ -73,6 +73,8 @@ public class ResumeGridParser {
     }
 
     private static final Pattern INLINE_LABEL = Pattern.compile("^\\s*[■□◆◇●・]?\\s*([^:：]{1,12})\\s*[:：]\\s*(.+)$", Pattern.DOTALL);
+    /** Word の段落でよくある「氏名　山田　太郎」（ラベルと値を全角空白でつなぐ）。 */
+    private static final Pattern SPACED_LABEL = Pattern.compile("^\\s*[■□◆◇●・]?\\s*(\\S{1,8}?)[\\s\u3000]+(\\S.*)$");
     private static final Pattern AGE = Pattern.compile("(\\d{1,2})\\s*(?:歳|才)?");
     private static final Pattern NUMBER = Pattern.compile("(\\d+(?:[.,]\\d+)*)");
     private static final Pattern YEARS_MONTHS = Pattern.compile("(\\d{1,2}(?:\\.\\d)?)\\s*年(?:\\s*(\\d{1,2})\\s*(?:ヶ月|か月|カ月|ヵ月|ケ月|月))?");
@@ -100,6 +102,7 @@ public class ResumeGridParser {
         Map<Field, String> values = new EnumMap<>(Field.class);
         List<CareerPart> careers = new ArrayList<>();
         List<SkillMatrixExtractor.Mark> marks = new ArrayList<>();
+        List<String> inferredLevels = new ArrayList<>();
         for (SheetGrid sheet : grid.sheets()) {
             Set<Integer> careerRows = new HashSet<>();
             for (CareerTableExtractor.Table table : CareerTableExtractor.extract(sheet, skills, warnings)) {
@@ -108,8 +111,24 @@ public class ResumeGridParser {
                     careerRows.add(r);
                 }
             }
+            // 案件ごとに見出し行がある形（Word の職務経歴書に多い）
+            for (CareerTableExtractor.Table table : ProjectBlockExtractor.extract(sheet, careerRows, skills, warnings,
+                    careers.size() + 1)) {
+                careers.addAll(table.careers());
+                for (int r = table.firstRow(); r <= table.lastRow(); r++) {
+                    careerRows.add(r);
+                }
+            }
+            // 「使用期間｜レベル（文章）」のスキル一覧
+            SkillListExtractor.Result list = SkillListExtractor.extract(sheet, careerRows);
+            marks.addAll(list.marks());
+            inferredLevels.addAll(list.inferred());
+            careerRows.addAll(list.rows());
             readLabels(sheet, careerRows, values);
             marks.addAll(SkillMatrixExtractor.extract(sheet, careerRows));
+        }
+        if (!inferredLevels.isEmpty()) {
+            warnings.add("スキルのレベルは説明文から推定しました（要確認）: " + String.join("、", inferredLevels));
         }
 
         fillEngineer(engineer, values, careers, today, warnings);
@@ -152,6 +171,9 @@ public class ResumeGridParser {
                         values.put(Field.JAPANESE, text.strip());
                     }
                     Matcher inline = INLINE_LABEL.matcher(text);
+                    if (!inline.matches() && !text.contains("\n")) {
+                        inline = SPACED_LABEL.matcher(text);
+                    }
                     if (inline.matches()) {
                         Field f = labelField(inline.group(1));
                         if (f != null && !values.containsKey(f) && acceptable(f, inline.group(2).strip())) {
@@ -238,18 +260,37 @@ public class ResumeGridParser {
             String t = sheet.text(row, c);
             if (t.isBlank()) {
                 blanks++;
+                if (field == Field.PR && !below.isEmpty() && blanks > 1) {
+                    break;
+                }
                 row++;
                 continue;
             }
             if (isLabelLike(t)) {
                 break;
             }
+            if (field == Field.PR && !below.isEmpty() && (sheet.rowTexts(row).size() > 1 || t.strip().matches("^[■□◆◇【].*"))) {
+                // 自己PR の段落の続きではない（表や次の節）
+                break;
+            }
             below.add(t.strip());
+            if (field == Field.PR && sheet.rowTexts(row).size() == 1 && sheet.rowTexts(r).size() == 1) {
+                // Word の「■自己PR」の下は段落が続く。次の節・表・空行 2 つまでをつなぐ
+                blanks = 0;
+                row = sheet.lastRow(row, c) + 1;
+                continue;
+            }
             if (field != Field.STATION || below.size() >= 2) {
                 break;
             }
             blanks = 0;
             row = sheet.lastRow(row, c) + 1;
+        }
+        if (field == Field.PR && below.size() > 1) {
+            if (below.get(below.size() - 1).equals("以上")) {
+                below.remove(below.size() - 1);
+            }
+            return String.join("\n", below);
         }
         return below.isEmpty() ? null : String.join(" ", below);
     }
