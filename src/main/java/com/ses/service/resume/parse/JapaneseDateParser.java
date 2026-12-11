@@ -27,7 +27,7 @@ public final class JapaneseDateParser {
     private static final Pattern WESTERN = Pattern.compile(
             "(?<![\\d.])((?:19|20)\\d{2})\\s*(?:年|[./\\-])\\s*(\\d{1,2})(?!\\d)"
                     + "(?:\\s*(?:月|[./\\-])\\s*(\\d{1,2})(?!\\d))?");
-    /** Excel の日付シリアル値（1954〜2064 年）。他に日付が無いときだけ使う。 */
+    /** Excel の日付シリアル値（1954〜2064 年）。他の日付と重ならず、電話番号のようにハイフンで続かないものだけ使う。 */
     private static final Pattern SERIAL = Pattern.compile("(?<![\\d.])([2-5]\\d{4})(?:\\.0+)?(?![\\d.])");
     private static final Pattern ONGOING = Pattern.compile("現在|至今|継続|稼働中|稼動中|参画中|進行中|now|present",
             Pattern.CASE_INSENSITIVE);
@@ -72,9 +72,14 @@ public final class JapaneseDateParser {
             Integer day = western.group(3) == null ? null : Integer.parseInt(western.group(3));
             of(year, month, day).ifPresent(d -> tokens.add(new DateToken(d, day != null, western.start(), western.end())));
         }
-        if (tokens.isEmpty()) {
+        {
+            // 「2025/02」と書かれたセルと、書式の無い日付セル（45261）が同じ期間に混ざることがある
             Matcher serial = SERIAL.matcher(text);
             while (serial.find()) {
+                if (overlaps(tokens, serial.start(), serial.end()) || (serial.start() > 0 && text.charAt(serial.start() - 1) == '-')
+                        || (serial.end() < text.length() && text.charAt(serial.end()) == '-')) {
+                    continue;
+                }
                 long value = Long.parseLong(serial.group(1));
                 LocalDate date = LocalDate.of(1899, 12, 30).plusDays(value);
                 tokens.add(new DateToken(date, true, serial.start(), serial.end()));

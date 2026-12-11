@@ -47,11 +47,25 @@ class RuleBasedResumeParseServiceImplTest {
     }
 
     @Test
-    void Excel以外と読めないExcelはテキスト解析に戻す() {
-        assertThat(service.parseDocument("a.pdf", "pdf")).isEmpty();
-        verify(gridExtractor, never()).extractGrid("a.pdf", "pdf");
+    void 表を持たない形式と格子を作れないファイルはテキスト解析に戻す() {
+        assertThat(service.parseDocument("a.docx", "docx")).isEmpty();
+        verify(gridExtractor, never()).extractGrid("a.docx", "docx");
         when(gridExtractor.extractGrid("b.xls", "xls")).thenReturn(Optional.empty());
         assertThat(service.parseDocument("b.xls", "xls")).isEmpty();
+        // 罫線の無い PDF は格子が返らないのでテキスト解析に戻る
+        when(gridExtractor.extractGrid("c.pdf", "pdf")).thenReturn(Optional.empty());
+        assertThat(service.parseDocument("c.pdf", "pdf")).isEmpty();
+    }
+
+    @Test
+    void 罫線のあるPDFは格子から解析する() {
+        WorkbookGrid grid = TextGridBuilder.build("氏名\tテスト 四郎\nPython\t○");
+        when(gridExtractor.extractGrid("d.pdf", "pdf")).thenReturn(Optional.of(grid));
+
+        ResumeParseService.DocumentParse result = service.parseDocument("d.pdf", "PDF").orElseThrow();
+
+        assertThat(result.parsed().getEngineer().getFullName()).isEqualTo("テスト 四郎");
+        assertThat(result.parsed().getSkills()).extracting(ParsedResumeDto.SkillPart::getName).containsExactly("Python");
     }
 
     @Test

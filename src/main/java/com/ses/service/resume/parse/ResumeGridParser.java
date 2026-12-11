@@ -40,20 +40,33 @@ public class ResumeGridParser {
         LABELS.put(Field.NAME, List.of("氏名", "名前", "お名前", "氏名漢字", "要員名", "技術者名", "name"));
         LABELS.put(Field.KANA, List.of("フリガナ", "ふりがな", "カナ", "氏名カナ", "氏名フリガナ", "カナ氏名"));
         LABELS.put(Field.GENDER, List.of("性別"));
-        LABELS.put(Field.BIRTH, List.of("生年月日", "誕生日"));
+        LABELS.put(Field.BIRTH, List.of("生年月日", "誕生日", "出生年月", "出生年月日", "生年月"));
         LABELS.put(Field.AGE, List.of("年齢", "年令"));
         LABELS.put(Field.NATIONALITY, List.of("国籍"));
         LABELS.put(Field.STATION, List.of("最寄駅", "最寄り駅", "最寄", "最寄り", "最寄駅路線", "最寄路線駅", "住所最寄駅"));
         LABELS.put(Field.EXPERIENCE, List.of("経験年数", "it経験年数", "it経験", "実務経験年数", "実務経験", "業界経験年数", "業界経験",
-                "開発経験年数", "開発経験", "エンジニア歴", "経験期間", "総経験年数"));
-        LABELS.put(Field.JAPANESE, List.of("日本語", "日本語レベル", "日本語能力", "jlpt", "語学"));
+                "開発経験年数", "開発経験", "エンジニア歴", "経験期間", "総経験年数", "実務年数", "it業界経験年数", "it業務経験",
+                "it業務経験年数", "業務経験年数", "it経験期間"));
+        LABELS.put(Field.JAPANESE, List.of("日本語", "日本語レベル", "日本語能力", "jlpt", "語学", "日本語等級"));
         LABELS.put(Field.PRICE, List.of("希望単価", "単価", "希望金額", "希望額", "単金"));
         LABELS.put(Field.AVAILABLE, List.of("稼働可能日", "稼働開始可能日", "参画可能日", "稼働可能時期", "入場可能日", "稼働開始日",
-                "稼働日", "参画可能時期", "稼働可能"));
+                "稼働日", "参画可能時期", "稼働可能", "稼動可能日", "稼動開始可能日", "稼動可能", "入社可能日", "入場可能時期"));
         LABELS.put(Field.PR, List.of("自己pr", "アピールポイント", "アピール", "pr", "自己紹介", "得意分野", "セールスポイント"));
     }
 
     private static final Map<String, Field> LABEL_INDEX = new HashMap<>();
+
+    /** 項目としては読まないが、基本情報の欄でラベルとして使われる語。値の位置にあれば値ではないと判断する。 */
+    private static final Set<String> OTHER_LABELS = Set.of(
+            "在日年数", "在日期間", "来日年月", "来日時期", "来日年度", "来日年", "来日日", "日本滞在年数", "滞在年数", "滞在期間",
+            "結婚", "婚姻", "配偶者", "現住所", "住所", "最終学歴", "学歴", "卒業年月", "卒業年月日", "卒業年", "学校名", "学校",
+            "専攻", "専攻学科", "学部学科", "学部", "学位", "資格", "取得資格", "保有資格", "職歴", "最終更新日", "作成日", "更新日",
+            "就学期間", "語学能力", "他の言語", "言語種別", "会話レベル", "日本語能力試験", "英語等級", "家族", "扶養");
+
+    /** 「年」「歳」「線」のように、数値や名前の後ろに置かれるだけのセル。見出し行の判定では数えない。 */
+    private static final Pattern UNIT_CELL = Pattern.compile("^(?:年|月|日|歳|才|ヶ月|か月|カ月|線|駅|～|~|-|ー|:|：)$");
+    private static final Pattern JLPT_CERT = Pattern.compile("(?:日本語能力試験|jlpt)\\(?(?:N[1-5]|[1-4]級)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern JLPT_GRADE = Pattern.compile("N[1-5]|(?:日本語能力試験|jlpt)\\s*[1-4]\\s*級|^[1-4]級$", Pattern.CASE_INSENSITIVE);
 
     static {
         LABELS.forEach((field, labels) -> labels.forEach(l -> LABEL_INDEX.put(l, field)));
@@ -124,12 +137,20 @@ public class ResumeGridParser {
                 Field field = labelField(text);
                 if (field != null) {
                     if (!values.containsKey(field)) {
-                        String value = valueFor(sheet, r, c);
+                        String value = valueFor(sheet, r, c, field);
+                        if (field == Field.JAPANESE && (value == null || japaneseLevel(value) == null)) {
+                            // 「日本語｜資格｜N1相当」のように、級が同じ行の少し先に書かれていることがある
+                            value = jlptInRow(sheet, r, c);
+                        }
                         if (value != null && acceptable(field, value)) {
                             values.put(field, value);
                         }
                     }
                 } else {
+                    if (!values.containsKey(Field.JAPANESE) && JLPT_CERT.matcher(ResumeText.compact(text)).find()) {
+                        // 資格の欄に「日本語能力試験 N2」とだけ書かれている
+                        values.put(Field.JAPANESE, text.strip());
+                    }
                     Matcher inline = INLINE_LABEL.matcher(text);
                     if (inline.matches()) {
                         Field f = labelField(inline.group(1));
@@ -155,6 +176,8 @@ public class ResumeGridParser {
             case GENDER -> gender(t) != null;
             case NAME, KANA -> t.length() <= 40 && !NOT_A_NAME.matcher(t).find();
             case AVAILABLE -> t.matches(".*\\d.*") || t.contains("即");
+            case JAPANESE -> japaneseLevel(t) != null;
+            case NATIONALITY -> t.length() <= 20 && !t.matches(".*\\d.*");
             default -> true;
         };
     }
@@ -170,39 +193,99 @@ public class ResumeGridParser {
         return f;
     }
 
-    /** ラベルの右（同じ行で最初の空でないセル）、無ければ下のセルを値とする。値の位置に別のラベルがあれば使わない。 */
-    private static String valueFor(SheetGrid sheet, int r, int c) {
+    /**
+     * ラベルの右（同じ行で最初の空でないセル）、無ければ下のセルを値とする。値の位置に別のラベルがあれば使わない。
+     *
+     * <p>「フリガナ｜性別｜生年月日｜国籍」のようにラベルだけが並ぶ行（見出し行）では、ラベルの真下（空行は 2 行まで飛ばす）を値とする。
+     * 最寄駅は「都営新宿線｜線｜新宿三丁目｜駅」や「東西線」の下に「西葛西」のように分けて書かれることがあるので、続くセルをつなげる。</p>
+     */
+    private static String valueFor(SheetGrid sheet, int r, int c, Field field) {
+        // 見出し行では真下が値。真下がラベルなら（「フリガナ｜カナ」の行の下が「氏名」）右を見る
+        boolean labelRow = isLabelRow(sheet, r);
+        if (labelRow) {
+            String below = valueBelow(sheet, r, c, field);
+            if (below != null) {
+                return below;
+            }
+        }
+        List<String> right = new ArrayList<>();
         int col = sheet.lastCol(r, c) + 1;
         int steps = 0;
-        while (sheet.inRange(r, col) && steps < 8) {
+        // 結合していない表では値までに空のセルが 10 列近く続くことがある
+        while (sheet.inRange(r, col) && steps < 16) {
             String t = sheet.text(r, col);
             if (!t.isBlank()) {
-                if (labelField(t) == null && !isInlineLabel(t)) {
-                    return t.strip();
+                if (isLabelLike(t)) {
+                    break;
                 }
-                break;
+                right.add(t.strip());
+                if (field != Field.STATION) {
+                    break;
+                }
             }
             col = sheet.lastCol(r, col) + 1;
             steps++;
         }
-        // 下を見るのは、ラベルの行がラベルだけの行（「氏名｜性別｜年齢」の見出し行）のとき。表の見出し（「スキル｜経験年数」）の下は値ではない
-        int below = sheet.lastRow(r, c) + 1;
-        if (sheet.inRange(below, c) && rowHasOnlyLabels(sheet, r)) {
-            String t = sheet.text(below, c);
-            if (!t.isBlank() && labelField(t) == null && !isInlineLabel(t)) {
-                return t.strip();
-            }
-        }
-        return null;
+        return right.isEmpty() ? null : String.join(" ", right);
     }
 
-    private static boolean rowHasOnlyLabels(SheetGrid sheet, int r) {
+    /** 見出し行のラベルの真下の値。表の見出し（「スキル｜経験年数」）の下は値ではないので、見出し行のときだけ使う。 */
+    private static String valueBelow(SheetGrid sheet, int r, int c, Field field) {
+        List<String> below = new ArrayList<>();
+        int row = sheet.lastRow(r, c) + 1;
+        int blanks = 0;
+        while (sheet.inRange(row, c) && blanks <= 2) {
+            String t = sheet.text(row, c);
+            if (t.isBlank()) {
+                blanks++;
+                row++;
+                continue;
+            }
+            if (isLabelLike(t)) {
+                break;
+            }
+            below.add(t.strip());
+            if (field != Field.STATION || below.size() >= 2) {
+                break;
+            }
+            blanks = 0;
+            row = sheet.lastRow(row, c) + 1;
+        }
+        return below.isEmpty() ? null : String.join(" ", below);
+    }
+
+    /** ラベルとして使われる語か（読み取る項目のラベル・読み取らない欄のラベル・「氏名：」の形）。 */
+    static boolean isLabelLike(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        return labelField(text) != null || OTHER_LABELS.contains(ResumeText.labelKeyWithoutParen(text)) || isInlineLabel(text);
+    }
+
+    /** ラベルだけの行か、ラベルが 2 つ以上あり単位だけのセルを除いた値の数以上ある行。 */
+    private static boolean isLabelRow(SheetGrid sheet, int r) {
+        int labels = 0;
+        int values = 0;
         for (String t : sheet.rowTexts(r)) {
-            if (labelField(t) == null && !isInlineLabel(t)) {
-                return false;
+            if (isLabelLike(t)) {
+                labels++;
+            } else if (!UNIT_CELL.matcher(ResumeText.compact(t)).matches()) {
+                values++;
             }
         }
-        return true;
+        return labels >= 1 && (values == 0 || (labels >= 2 && labels >= values));
+    }
+
+    private static String jlptInRow(SheetGrid sheet, int r, int c) {
+        int col = sheet.lastCol(r, c) + 1;
+        for (int steps = 0; sheet.inRange(r, col) && steps < 6; steps++) {
+            String t = sheet.text(r, col);
+            if (!t.isBlank() && JLPT_GRADE.matcher(ResumeText.compact(t)).find()) {
+                return t.strip();
+            }
+            col = sheet.lastCol(r, col) + 1;
+        }
+        return null;
     }
 
     private static boolean isInlineLabel(String text) {
@@ -337,10 +420,10 @@ public class ResumeGridParser {
         if (t.contains("ネイティブ") || t.contains("母国語") || t.contains("母語") || t.contains("NATIVE")) {
             return "ネイティブ";
         }
-        if (t.contains("N1") || t.contains("ビジネス")) {
+        if (t.contains("N1") || t.contains("ビジネス") || t.matches("(?:.*日本語能力試験|.*JLPT)?1級.*")) {
             return "ビジネスレベル";
         }
-        if (t.contains("N2") || t.contains("日常会話")) {
+        if (t.contains("N2") || t.contains("日常会話") || t.matches("(?:.*日本語能力試験|.*JLPT)?2級.*")) {
             return "日常会話レベル";
         }
         if (t.matches(".*N[345].*") || t.contains("基礎")) {

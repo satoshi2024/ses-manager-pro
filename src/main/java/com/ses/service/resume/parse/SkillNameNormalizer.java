@@ -207,6 +207,14 @@ public final class SkillNameNormalizer {
         if (fuzzy != null) {
             return new Resolution(raw, fuzzy, Kind.FUZZY);
         }
+        // 「.NET(C#,ASP)」のように括弧で補足が付いている。括弧を外して引き直す
+        String withoutParen = cleaned.replaceAll("\\s*[(（][^)）]*[)）]\\s*$", "").strip();
+        if (!withoutParen.isEmpty() && !withoutParen.equals(cleaned)) {
+            Resolution inner = resolve(withoutParen);
+            if (inner.known()) {
+                return new Resolution(raw, inner.name(), Kind.ALIAS);
+            }
+        }
         return new Resolution(raw, cleaned, Kind.UNKNOWN);
     }
 

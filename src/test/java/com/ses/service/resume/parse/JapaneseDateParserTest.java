@@ -30,10 +30,20 @@ class JapaneseDateParserTest {
     }
 
     @Test
-    void 日付のシリアル値は他に日付が無いときだけ読む() {
+    void 日付のシリアル値を読む() {
         assertThat(JapaneseDateParser.parseDate("45017")).contains(LocalDate.of(2023, 4, 1));
         assertThat(JapaneseDateParser.parseDate("昭和60年1月15日")).contains(LocalDate.of(1985, 1, 15));
         assertThat(JapaneseDateParser.parseDate("経験 3 年")).isEmpty();
+    }
+
+    @Test
+    void 文字の日付とシリアル値が混ざった期間を読む() {
+        // 開始は文字列、終了は日付書式のセル（シリアル値）という表がある
+        JapaneseDateParser.Period period = JapaneseDateParser.parsePeriod("2025/02 ～ 45900");
+        assertThat(period.from()).isEqualTo(LocalDate.of(2025, 2, 1));
+        assertThat(period.to()).isEqualTo(LocalDate.of(2025, 8, 31));
+        // 日付の一部（2020-12345 のような番号）はシリアル値として読まない
+        assertThat(JapaneseDateParser.findDates("2020/04 案件番号 2020-45123")).hasSize(1);
     }
 
     @Test

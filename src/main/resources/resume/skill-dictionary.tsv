@@ -107,7 +107,7 @@ Ansible
 Linux	リナックス|CentOS|Ubuntu|Debian|Rocky Linux|AlmaLinux|Amazon Linux
 RHEL	Red Hat|RedHat|Red Hat Enterprise Linux
 Unix	UNIX|AIX|HP-UX|Solaris
-Windows	Win|Windows Server|WindowsServer|WinServer
+Windows	Win|Windows Server|WindowsServer|WinServer|Windows系
 macOS	Mac|MacOS|Mac OS|OSX|OS X
 Apache	Apache HTTP Server|httpd
 Nginx	nginx
@@ -140,3 +140,10 @@ JP1
 Salesforce
 SAP
 Excel	エクセル|MS Excel
+Servlet	JavaServlet|Java Servlet|サーブレット
+XML
+Ajax
+ASP	Active Server Pages|Classic ASP
+REST API	RestAPI|REST|RESTful|RESTful API|RESTAPI
+intra-mart	イントラマート|intramart
+MyEclipse

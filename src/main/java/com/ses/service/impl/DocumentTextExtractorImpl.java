@@ -8,6 +8,7 @@ import com.ses.service.DocumentGridExtractor;
 import com.ses.service.DocumentTextExtractor;
 import com.ses.service.FileStorageService;
 import com.ses.service.resume.parse.ExcelGridReader;
+import com.ses.service.resume.parse.PdfGridReader;
 import com.ses.service.resume.parse.WorkbookGrid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,7 +31,8 @@ import java.util.Optional;
  * PDF/docx/xlsx/xls ファイルからプレーンテキストを抽出するサービス実装。
  *
  * <p>Excel は {@link ExcelGridReader} で読み、非表示のシート・行・列を除き、数式はキャッシュ済みの計算結果、
- * 日付は {@code yyyy-MM-dd} で取り出す。表の構造が要る規則解析には {@link #extractGrid} で格子のまま渡す。</p>
+ * 日付は {@code yyyy-MM-dd} で取り出す。表の構造が要る規則解析には {@link #extractGrid} で格子のまま渡す。
+ * PDF の格子は {@link PdfGridReader} が罫線から復元する（罫線の無い PDF は格子を返さない）。</p>
  */
 @Slf4j
 @Service
@@ -52,14 +54,17 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
     @Override
     public Optional<WorkbookGrid> extractGrid(String storedFileName, String ext) {
         String normalizedExt = ext == null ? "" : ext.trim().toLowerCase(Locale.ROOT);
-        if (!isSafeName(storedFileName) || !("xlsx".equals(normalizedExt) || "xls".equals(normalizedExt))) {
+        boolean excel = "xlsx".equals(normalizedExt) || "xls".equals(normalizedExt);
+        boolean pdf = "pdf".equals(normalizedExt);
+        if (!isSafeName(storedFileName) || !(excel || pdf)) {
             return Optional.empty();
         }
         try (InputStream is = openInputStream(storedFileName)) {
             if (is == null) {
                 return Optional.empty();
             }
-            WorkbookGrid grid = ExcelGridReader.read(is);
+            // PDF は罫線から格子を復元する。罫線が無い PDF は空になり、呼び出し側がテキスト解析へ戻る
+            WorkbookGrid grid = pdf ? PdfGridReader.read(is) : ExcelGridReader.read(is);
             return grid.isEmpty() ? Optional.empty() : Optional.of(grid);
         } catch (Exception e) {
             log.error("表の読み出しに失敗しました: fileName={}", storedFileName, e);

@@ -31,8 +31,8 @@ final class CareerTableExtractor {
 
     static final List<String> PHASE_WORDS = List.of(
             "調査分析", "要件定義", "要件分析", "基本設計", "外部設計", "概要設計", "詳細設計", "内部設計", "機能設計",
-            "製造", "開発", "実装", "コーディング", "プログラミング", "PG", "単体テスト", "UT", "結合テスト", "IT",
-            "総合テスト", "システムテスト", "ST", "運用テスト", "受入テスト", "UAT", "移行", "導入", "保守", "運用", "運用保守",
+            "製造", "開発", "実装", "コーディング", "プログラミング", "PG", "単体テスト", "単体試験", "UT", "結合テスト", "結合試験",
+            "IT", "総合テスト", "総合試験", "機能試験", "システムテスト", "ST", "運用テスト", "受入テスト", "UAT", "移行", "導入", "保守", "運用", "運用保守",
             "保守運用", "テスト", "環境構築", "PMO", "マネジメント");
 
     private static final Pattern PERIOD_HEADER = Pattern.compile("期間|年月|参画|従事|稼働|開始|終了|始期|終期|^from$|^to$|period", Pattern.CASE_INSENSITIVE);
@@ -40,14 +40,18 @@ final class CareerTableExtractor {
     private static final Pattern NO_HEADER = Pattern.compile("^(?:no\\.?|№|#|番号|項番|項)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern LANG_HEADER = Pattern.compile("言語|技術|環境|ツール|fw|フレームワーク|ミドル|os|db|データベース|サーバ|機種|language|tool", Pattern.CASE_INSENSITIVE);
     private static final Pattern TEAM_HEADER = Pattern.compile("人数|規模|体制|チーム|メンバー");
-    private static final Pattern ROLE_HEADER = Pattern.compile("役割|役職|ポジション|立場|職位|担当$|^担当");
+    private static final Pattern ROLE_HEADER = Pattern.compile("役割|役職|ポジション|立場|職位|職務|担当$|^担当");
     private static final Pattern INDUSTRY_HEADER = Pattern.compile("業種|業界|顧客|クライアント|業務分野|分野");
     private static final Pattern PHASE_TEXT_HEADER = Pattern.compile("工程|フェーズ|phase", Pattern.CASE_INSENSITIVE);
-    private static final Pattern STOP_LABEL = Pattern.compile("^(?:自己pr|自己ＰＲ|アピール|資格|保有資格|取得資格|特記事項|備考|その他|研修|学歴|趣味|スキル|技術スキル|スキル一覧|得意分野)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern STOP_LABEL = Pattern.compile("^(?:自己pr|自己ＰＲ|アピール|資格|保有資格|取得資格|特記事項|備考|その他|研修|学歴|趣味|スキル|技術スキル|スキル一覧|得意分野|得意な分野|得意言語|得意技術|稼働可能日|稼動可能日|入社可能日|参画可能日)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern TEAM_SIZE = Pattern.compile("(\\d{1,4})\\s*(?:名|人)");
     private static final Pattern PLAIN_NUMBER = Pattern.compile("^\\d{1,4}$");
     private static final Pattern PROJECT_LABEL = Pattern.compile("^(?:システム名|プロジェクト名|案件名|PJ名|業務名|案件)\\s*[:：]\\s*(.+)$");
     private static final Pattern INDUSTRY_LABEL = Pattern.compile("^(?:業種|業界|顧客|クライアント)\\s*[:：]\\s*(.+)$");
+    /** 業務内容の欄の中で、値が次のセル（次の行）に書かれるラベル（「システム名｜eCTDシステム｜業種｜情報通信業」）。 */
+    private static final Pattern PROJECT_LABEL_ONLY = Pattern.compile("^(?:システム名|プロジェクト名|案件名|PJ名|業務名|職務)$");
+    private static final Pattern INDUSTRY_LABEL_ONLY = Pattern.compile("^(?:業種|業界)$");
+    private static final Pattern TEAM_IN_TEXT = Pattern.compile("(?:規模|体制|人数|チーム)\\s*[:：]?\\s*(?:全体)?\\s*(\\d{1,4})\\s*(?:名|人)|(\\d{1,4})\\s*(?:名|人)\\s*体制");
     private static final Pattern NON_IT = Pattern.compile("留学|語学学校|営業事務|一般事務|事務職|アルバイト|販売|接客|飲食|工場|倉庫|配送|介護|コールセンター");
     private static final Pattern IT_HINT = Pattern.compile("システム|開発|設計|テスト|プログラム|サーバ|ネットワーク|インフラ|db|sql|java|web|アプリ|保守|運用|構築", Pattern.CASE_INSENSITIVE);
     private static final Pattern MARK = Pattern.compile("^[◎○〇◯●■□◆◇△▲✓✔レ●＊*]$|^(?:済|有|あり|yes|y)$", Pattern.CASE_INSENSITIVE);
@@ -129,6 +133,7 @@ final class CareerTableExtractor {
                 }
             }
         }
+        inheritBlankHeaders(sheet, headerRow, headerEnd, types, phaseNames);
         boolean hasNo = false;
         boolean hasPeriod = false;
         for (ColumnType t : types) {
@@ -208,6 +213,31 @@ final class CareerTableExtractor {
             }
         }
         return new Table(sheet, headerRow, lastRow, careers);
+    }
+
+    /**
+     * 見出しが空の列は、左の見出しの続きとみなす。結合セルの見出しは結合の範囲すべてが同じ見出しになるが、
+     * 結合を使わずに「期間｜(空)｜(空)」と書かれた表や、セルの位置だけが残ったデータでも列の意味を取れるようにする。
+     */
+    private static void inheritBlankHeaders(SheetGrid sheet, int headerRow, int headerEnd, ColumnType[] types, String[] phaseNames) {
+        int lastHeader = -1;
+        for (int c = 0; c < types.length; c++) {
+            boolean blank = true;
+            for (int r = headerRow; r <= headerEnd; r++) {
+                if (!sheet.isBlank(r, c)) {
+                    blank = false;
+                    break;
+                }
+            }
+            if (!blank) {
+                lastHeader = c;
+                continue;
+            }
+            if (lastHeader >= 0 && c - lastHeader <= 12 && types[c] == ColumnType.OTHER) {
+                types[c] = types[c - 1];
+                phaseNames[c] = phaseNames[c - 1];
+            }
+        }
     }
 
     private static boolean isSubHeaderRow(SheetGrid sheet, int r) {
@@ -349,6 +379,14 @@ final class CareerTableExtractor {
         String projectName = null;
         String industry = firstLine(texts.get(ColumnType.INDUSTRY));
         List<String> contentLines = new ArrayList<>(List.of(content.isBlank() ? new String[0] : content.split("\n")));
+        for (int li = 0; li + 1 < contentLines.size(); li++) {
+            String label = ResumeText.compact(contentLines.get(li));
+            if (projectName == null && PROJECT_LABEL_ONLY.matcher(label).matches()) {
+                projectName = contentLines.get(li + 1).strip();
+            } else if (industry == null && INDUSTRY_LABEL_ONLY.matcher(label).matches()) {
+                industry = ResumeText.nfkc(contentLines.get(li + 1)).replaceAll("\\s+", "");
+            }
+        }
         for (String line : contentLines) {
             Matcher m = PROJECT_LABEL.matcher(line);
             if (m.matches() && projectName == null) {
@@ -384,10 +422,16 @@ final class CareerTableExtractor {
         }
         part.setTechStack(techTokens.isEmpty() ? null : ResumeText.truncate(String.join(", ", techTokens), 500));
         part.setTeamSize(teamSize(texts.get(ColumnType.TEAM)));
+        if (part.getTeamSize() == null) {
+            Matcher team = TEAM_IN_TEXT.matcher(ResumeText.nfkc(content));
+            if (team.find()) {
+                part.setTeamSize(Integer.parseInt(team.group(1) != null ? team.group(1) : team.group(2)));
+            }
+        }
         part.setRole(ResumeText.truncate(firstLine(texts.get(ColumnType.ROLE)), 100));
 
         String all = content + " " + (projectName == null ? "" : projectName);
-        if (NON_IT.matcher(all).find() && techTokens.isEmpty() && !IT_HINT.matcher(all).find()) {
+        if (NON_IT.matcher(all).find() && phases.isEmpty() && !IT_HINT.matcher(all).find()) {
             warnings.add(where + "は IT 以外の経歴の可能性があります（取り込みは続けています）");
         }
         return part;
