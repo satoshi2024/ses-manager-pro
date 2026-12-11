@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 final class ResumeText {
 
     private static final Pattern PAREN = Pattern.compile("[(（【\\[［<＜][^)）】\\]］>＞]*[)）】\\]］>＞]");
-    private static final Pattern YEARS = Pattern.compile("^(?:約)?\\s*(\\d{1,2}(?:\\.\\d)?)\\s*(?:年|y|yr|years?)(?:\\s*(\\d{1,2})\\s*(?:ヶ月|か月|カ月|ヵ月|ケ月|月))?$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern YEARS = Pattern.compile("^(?:約)?\\s*(\\d{1,2}(?:[.,]\\d)?)\\s*(?:年|y|yr|years?)(?:\\s*(\\d{1,2})\\s*(?:ヶ月|か月|カ月|ヵ月|ケ月|月))?$", Pattern.CASE_INSENSITIVE);
     private static final Pattern MONTHS_ONLY = Pattern.compile("^(?:約)?\\s*(\\d{1,3})\\s*(?:ヶ月|か月|カ月|ヵ月|ケ月|月|m)$", Pattern.CASE_INSENSITIVE);
 
     private ResumeText() {
@@ -71,7 +71,7 @@ final class ResumeText {
         }
         java.util.regex.Matcher y = YEARS.matcher(t);
         if (y.matches()) {
-            double years = Double.parseDouble(y.group(1));
+            double years = Double.parseDouble(y.group(1).replace(',', '.'));
             int months = y.group(2) == null ? 0 : Integer.parseInt(y.group(2));
             return (int) Math.round(years * 12) + months;
         }

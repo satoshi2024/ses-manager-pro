@@ -1,5 +1,6 @@
 package com.ses.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.enums.FileKind;
 import com.ses.common.exception.BusinessException;
@@ -37,7 +38,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
 
 /** スキルシート取込。tenant境界と状態CASを全て専用mapperへ集約する。 */
 @Slf4j
@@ -239,6 +243,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
                 }
                 parsed = resumeParseService.parse(text);
             }
+            clearNoteConfirmations(parsed);
             String parsedJson = objectMapper.writeValueAsString(parsed);
             String provider = resumeParseService.providerLabel() != null
                     ? resumeParseService.providerLabel() : aiConfig.getProvider();
@@ -257,6 +262,14 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         } catch (Exception e) {
             log.error("スキルシート解析失敗（予期しないエラー）: jobId={}", id, e);
             updateFailed(id, tenantId, "内部エラーが発生しました。");
+        } catch (OutOfMemoryError e) {
+            // 巨大・細工されたファイルでメモリを使い切っても「抽出中」のまま残さない（失敗の記録自体も失敗しうるので最善努力）
+            log.error("スキルシート解析でメモリ不足になりました: jobId={}", id, e);
+            try {
+                updateFailed(id, tenantId, "ファイルが大きすぎるか、内容が複雑すぎるため解析できませんでした。");
+            } catch (Throwable ignored) {
+                log.error("メモリ不足後の失敗記録にも失敗しました: jobId={}", id);
+            }
         }
     }
 
@@ -281,6 +294,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             throw BusinessException.of("error.resume.invalidStatus");
         }
         try {
+            mergeStoredNotesAndWarnings(job, dto);
             String parsedJson = objectMapper.writeValueAsString(dto);
             if (baseMapper.saveReviewForTenant(id, requireTenant(), parsedJson, dto.getReviewNote(), versionOf(job)) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
@@ -318,7 +332,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             // 雇用形態はスキルシートに書かれないことが多い。既定値で入れず、確認者に選んでもらう
             throw BusinessException.of("error.resume.employmentTypeRequired");
         }
-        assertNotesConfirmed(dto);
+        assertNotesConfirmed(job, dto);
         if (dto.getCareers() != null) {
             for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
                 if (cp.getPeriodTo() != null && cp.getPeriodFrom() != null
@@ -417,8 +431,37 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
     /**
      * 推定・補正した値（注記が INFERRED / CORRECTED）は、確認者が確認済みにしたものだけ確定できる。
      * 読み取りを誤った値が確認されないまま要員に入るのを防ぐ。
+     *
+     * <p>提出された dto の注記だけを見ると、注記を送らないクライアント（古い画面の JS や API の直接呼び出し）で
+     * 確認を飛ばせる。そのため、サーバに保存済みの解析結果（中間保存後はその内容）の注記とも照合する。
+     * 保存済みの注記は、対応する確認済み注記が提出されているか、その項目の値が保存時から書き換えられている
+     * （確認者が見て直した）か、対応するスキル・経歴の行自体が消えているときにだけ満たされたものとする。
+     * 値がそのままで注記だけが落ちている提出は拒否する。</p>
      */
-    private static void assertNotesConfirmed(ReviewedResumeDto dto) {
+    private void assertNotesConfirmed(ResumeIngestion job, ReviewedResumeDto dto) {
+        assertSubmittedNotesConfirmed(dto);
+        JsonNode stored = storedParsedTree(job);
+        JsonNode submitted = dto == null ? null : objectMapper.valueToTree(dto);
+        if (stored == null || submitted == null) {
+            return;
+        }
+        for (OwnerMatch match : matchOwners(stored, submitted, dto)) {
+            for (JsonNode note : notesOf(match.stored())) {
+                if (!needsConfirmation(note) || Boolean.TRUE.equals(booleanOrNull(note.get("confirmed")))) {
+                    continue;
+                }
+                boolean confirmed = match.submittedNotes() != null && match.submittedNotes().stream()
+                        .anyMatch(n -> sameNote(note, n) && Boolean.TRUE.equals(n.getConfirmed()));
+                boolean valueChanged = !jsonEquals(match.stored().get(textOrNull(note.get("field"))),
+                        match.submitted().get(textOrNull(note.get("field"))));
+                if (!confirmed && !valueChanged) {
+                    throw BusinessException.of("error.resume.unconfirmedFields");
+                }
+            }
+        }
+    }
+
+    private static void assertSubmittedNotesConfirmed(ReviewedResumeDto dto) {
         List<List<ParsedResumeDto.FieldNote>> all = new ArrayList<>();
         if (dto.getEngineer() != null) {
             all.add(dto.getEngineer().getNotes());
@@ -439,6 +482,248 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
                 }
             }
         }
+    }
+
+
+    /** 保存済みの解析結果（解析直後は ParsedResumeDto、中間保存後は ReviewedResumeDto の JSON）。読めなければ null。 */
+    private JsonNode storedParsedTree(ResumeIngestion job) {
+        String json = job == null ? null : job.getParsedJson();
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception e) {
+            log.warn("保存済みの解析結果を読めませんでした: jobId={}", job.getId());
+            return null;
+        }
+    }
+
+    /**
+     * 中間保存で、解析時の警告と注記を落とさない。クライアントが送らなかった警告は保存済みから引き継ぎ、
+     * 送られなかった注記は対応する行に付け直す（行を消した場合は付け直さない）。
+     * これが無いと、中間保存を挟むだけで警告が見えなくなり、確定時の注記照合もすり抜けられる。
+     */
+    private void mergeStoredNotesAndWarnings(ResumeIngestion job, ReviewedResumeDto dto) {
+        JsonNode stored = storedParsedTree(job);
+        if (stored == null || dto == null) {
+            return;
+        }
+        List<String> warnings = new ArrayList<>();
+        for (JsonNode w : stored.path("warnings")) {
+            if (w.isTextual() && !warnings.contains(w.asText())) {
+                warnings.add(w.asText());
+            }
+        }
+        if (dto.getWarnings() != null) {
+            for (String w : dto.getWarnings()) {
+                if (w != null && !warnings.contains(w)) {
+                    warnings.add(w);
+                }
+            }
+        }
+        if (!warnings.isEmpty()) {
+            dto.setWarnings(warnings);
+        }
+        JsonNode submitted = objectMapper.valueToTree(dto);
+        if (submitted == null) {
+            return;
+        }
+        for (OwnerMatch match : matchOwners(stored, submitted, dto)) {
+            List<ParsedResumeDto.FieldNote> notes = match.submittedNotes() == null
+                    ? new ArrayList<>() : new ArrayList<>(match.submittedNotes());
+            boolean changed = false;
+            for (JsonNode note : notesOf(match.stored())) {
+                if (notes.stream().noneMatch(n -> sameNote(note, n))) {
+                    notes.add(toFieldNote(note));
+                    changed = true;
+                }
+            }
+            if (changed) {
+                match.setNotes().accept(notes);
+            }
+        }
+    }
+
+    /** 解析結果の注記は、解析側（AI 含む）が確認済みにできないよう、保存前に確認フラグを落とす。 */
+    private static void clearNoteConfirmations(ParsedResumeDto parsed) {
+        if (parsed == null) {
+            return;
+        }
+        List<List<ParsedResumeDto.FieldNote>> all = new ArrayList<>();
+        if (parsed.getEngineer() != null) {
+            all.add(parsed.getEngineer().getNotes());
+        }
+        if (parsed.getSkills() != null) {
+            parsed.getSkills().forEach(s -> all.add(s == null ? null : s.getNotes()));
+        }
+        if (parsed.getCareers() != null) {
+            parsed.getCareers().forEach(c -> all.add(c == null ? null : c.getNotes()));
+        }
+        for (List<ParsedResumeDto.FieldNote> notes : all) {
+            if (notes != null) {
+                notes.forEach(n -> {
+                    if (n != null) {
+                        n.setConfirmed(null);
+                    }
+                });
+            }
+        }
+    }
+
+    /** 保存済みと提出された、注記を持つ単位（基本情報・スキル 1 件・経歴 1 件）の対応。 */
+    private record OwnerMatch(JsonNode stored, JsonNode submitted,
+                              List<ParsedResumeDto.FieldNote> submittedNotes,
+                              Consumer<List<ParsedResumeDto.FieldNote>> setNotes) {
+    }
+
+    /**
+     * 保存済みの基本情報・スキル・経歴を、提出されたものに対応付ける。
+     * スキルは名前、経歴は期間と案件名で対応付け、見つからず件数が同じときは並び順で対応付ける
+     * （名前や案件名を書き換えて注記を落とす提出を、行の削除と区別するため）。
+     * 対応が付かない保存済みの行は、確認者が消したものとして扱う。
+     */
+    private static List<OwnerMatch> matchOwners(JsonNode stored, JsonNode submitted, ReviewedResumeDto dto) {
+        List<OwnerMatch> matches = new ArrayList<>();
+        if (dto.getEngineer() != null && stored.hasNonNull("engineer") && submitted.hasNonNull("engineer")) {
+            matches.add(new OwnerMatch(stored.get("engineer"), submitted.get("engineer"),
+                    dto.getEngineer().getNotes(), dto.getEngineer()::setNotes));
+        }
+        List<JsonNode> storedSkills = arrayOf(stored.get("skills"));
+        List<JsonNode> submittedSkills = arrayOf(submitted.get("skills"));
+        if (dto.getSkills() != null) {
+            Set<Integer> used = new HashSet<>();
+            for (int i = 0; i < storedSkills.size(); i++) {
+                int j = findUnused(storedSkills.get(i), submittedSkills, used, "name");
+                if (j < 0 && storedSkills.size() == submittedSkills.size() && !used.contains(i)) {
+                    j = i;
+                }
+                if (j >= 0 && j < dto.getSkills().size() && dto.getSkills().get(j) != null) {
+                    used.add(j);
+                    ReviewedResumeDto.SkillPart part = dto.getSkills().get(j);
+                    matches.add(new OwnerMatch(storedSkills.get(i), submittedSkills.get(j),
+                            part.getNotes(), part::setNotes));
+                }
+            }
+        }
+        List<JsonNode> storedCareers = arrayOf(stored.get("careers"));
+        List<JsonNode> submittedCareers = arrayOf(submitted.get("careers"));
+        if (dto.getCareers() != null) {
+            Set<Integer> used = new HashSet<>();
+            for (int i = 0; i < storedCareers.size(); i++) {
+                int j = findCareer(storedCareers.get(i), submittedCareers, used);
+                if (j < 0 && storedCareers.size() == submittedCareers.size() && !used.contains(i)) {
+                    j = i;
+                }
+                if (j >= 0 && j < dto.getCareers().size() && dto.getCareers().get(j) != null) {
+                    used.add(j);
+                    ReviewedResumeDto.CareerPart part = dto.getCareers().get(j);
+                    matches.add(new OwnerMatch(storedCareers.get(i), submittedCareers.get(j),
+                            part.getNotes(), part::setNotes));
+                }
+            }
+        }
+        return matches;
+    }
+
+    private static int findUnused(JsonNode stored, List<JsonNode> submitted, Set<Integer> used, String keyField) {
+        String key = textOrNull(stored.get(keyField));
+        if (key == null) {
+            return -1;
+        }
+        for (int j = 0; j < submitted.size(); j++) {
+            if (!used.contains(j) && key.equals(textOrNull(submitted.get(j).get(keyField)))) {
+                return j;
+            }
+        }
+        return -1;
+    }
+
+    private static int findCareer(JsonNode stored, List<JsonNode> submitted, Set<Integer> used) {
+        int best = -1;
+        int bestScore = 1;
+        for (int j = 0; j < submitted.size(); j++) {
+            if (used.contains(j)) {
+                continue;
+            }
+            JsonNode candidate = submitted.get(j);
+            int score = 0;
+            if (sameText(stored, candidate, "periodFrom")) {
+                score += 2;
+            }
+            if (sameText(stored, candidate, "projectName")) {
+                score += 2;
+            }
+            if (sameText(stored, candidate, "periodTo")) {
+                score += 1;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = j;
+            }
+        }
+        return best;
+    }
+
+    private static boolean sameText(JsonNode a, JsonNode b, String field) {
+        String av = textOrNull(a.get(field));
+        return av != null && av.equals(textOrNull(b.get(field)));
+    }
+
+    private static List<JsonNode> arrayOf(JsonNode node) {
+        List<JsonNode> result = new ArrayList<>();
+        if (node != null && node.isArray()) {
+            node.forEach(result::add);
+        }
+        return result;
+    }
+
+    private static List<JsonNode> notesOf(JsonNode owner) {
+        return owner == null ? List.of() : arrayOf(owner.get("notes"));
+    }
+
+    private static boolean needsConfirmation(JsonNode note) {
+        String status = textOrNull(note.get("status"));
+        return ParsedResumeDto.FieldNote.INFERRED.equals(status)
+                || ParsedResumeDto.FieldNote.CORRECTED.equals(status);
+    }
+
+    /** 同じ注記か（項目・種別・原文・場所で見る。説明文の違いでは別物にしない）。 */
+    private static boolean sameNote(JsonNode stored, ParsedResumeDto.FieldNote submitted) {
+        return submitted != null
+                && java.util.Objects.equals(textOrNull(stored.get("field")), submitted.getField())
+                && java.util.Objects.equals(textOrNull(stored.get("status")), submitted.getStatus())
+                && java.util.Objects.equals(textOrNull(stored.get("raw")), submitted.getRaw())
+                && java.util.Objects.equals(textOrNull(stored.get("source")), submitted.getSource());
+    }
+
+    private static ParsedResumeDto.FieldNote toFieldNote(JsonNode note) {
+        ParsedResumeDto.FieldNote result = new ParsedResumeDto.FieldNote(
+                textOrNull(note.get("field")), textOrNull(note.get("status")),
+                textOrNull(note.get("raw")), textOrNull(note.get("source")),
+                textOrNull(note.get("message")));
+        result.setConfirmed(booleanOrNull(note.get("confirmed")));
+        return result;
+    }
+
+    private static String textOrNull(JsonNode node) {
+        return node == null || node.isNull() ? null : node.asText();
+    }
+
+    private static Boolean booleanOrNull(JsonNode node) {
+        return node == null || !node.isBoolean() ? null : node.asBoolean();
+    }
+
+    private static boolean jsonEquals(JsonNode a, JsonNode b) {
+        boolean aEmpty = a == null || a.isNull();
+        boolean bEmpty = b == null || b.isNull();
+        if (aEmpty || bEmpty) {
+            return aEmpty == bEmpty;
+        }
+        if (a.isNumber() && b.isNumber()) {
+            return a.decimalValue().compareTo(b.decimalValue()) == 0;
+        }
+        return a.equals(b);
     }
 
     private ResumeIngestion getJobOrThrow(Long id) {

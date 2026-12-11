@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 合成した PDF（Excel の PDF 出力と同じく、罫線を細い矩形の塗りつぶしで描いたもの）から格子を復元する。 */
 class PdfGridReaderTest {
@@ -111,5 +112,12 @@ class PdfGridReaderTest {
         cs.newLineAtOffset(x, HEIGHT - baselineTop);
         cs.showText(s);
         cs.endText();
+    }
+
+    @Test
+    void 大きすぎるPDFは読み込まずに失敗する() {
+        byte[] huge = new byte[20 * 1024 * 1024 + 1];
+        assertThatThrownBy(() -> PdfGridReader.read(new ByteArrayInputStream(huge)))
+                .isInstanceOf(IOException.class);
     }
 }

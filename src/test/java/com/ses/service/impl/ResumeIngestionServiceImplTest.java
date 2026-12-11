@@ -396,4 +396,71 @@ public class ResumeIngestionServiceImplTest {
 
         verify(baseMapper).updateFailedForTenant(eq(12L), eq("default"), anyString(), eq(1));
     }
+
+    private static final String STORED_WITH_NOTE = "{\"engineer\":{\"fullName\":\"Test User\",\"experienceYears\":5,"
+            + "\"notes\":[{\"field\":\"experienceYears\",\"status\":\"INFERRED\",\"raw\":\"60\","
+            + "\"source\":\"スキルシート!B2\",\"message\":\"月数とみなしました\"}]},"
+            + "\"skills\":[],\"careers\":[],\"warnings\":[\"辞書に無いスキル名です\"]}";
+
+    private com.ses.dto.resume.ReviewedResumeDto reviewedWithStored(String parsedJson, Integer experienceYears) {
+        ResumeIngestion job = new ResumeIngestion();
+        job.setId(1L);
+        job.setLegalEntityId(1L);
+        job.setStatus("要確認");
+        job.setParsedJson(parsedJson);
+        when(baseMapper.selectByIdForTenant(1L, "default")).thenReturn(job);
+        org.springframework.test.util.ReflectionTestUtils.setField(resumeIngestionService, "objectMapper",
+                new ObjectMapper().findAndRegisterModules()
+                        .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS));
+        com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
+        com.ses.dto.resume.ReviewedResumeDto.EngineerPart ep = new com.ses.dto.resume.ReviewedResumeDto.EngineerPart();
+        ep.setFullName("Test User");
+        ep.setEmploymentType("BP");
+        ep.setExperienceYears(experienceYears);
+        dto.setEngineer(ep);
+        return dto;
+    }
+
+    @Test
+    void confirm_注記を送らなくても保存済みの未確認注記で拒否する() {
+        // 注記を一切送らず、推定した値だけをそのまま確定しようとする提出
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithStored(STORED_WITH_NOTE, 5);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> resumeIngestionService.confirm(1L, dto));
+        assertEquals("error.resume.unconfirmedFields", ex.getMessage());
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
+
+    @Test
+    void confirm_確認済み注記を送るか値を書き換えれば確定できる() {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithStored(STORED_WITH_NOTE, 5);
+        com.ses.dto.resume.ParsedResumeDto.FieldNote note = com.ses.dto.resume.ParsedResumeDto.FieldNote
+                .inferred("experienceYears", "60", "スキルシート!B2", "月数とみなしました");
+        note.setConfirmed(true);
+        dto.getEngineer().setNotes(new java.util.ArrayList<>(java.util.List.of(note)));
+        doAnswer(invocation -> {
+            Engineer e = invocation.getArgument(0);
+            e.setId(99L);
+            return true;
+        }).when(engineerService).save(any(Engineer.class));
+        when(baseMapper.confirmForTenant(1L, "default", 99L, null, 0)).thenReturn(1);
+        assertEquals(99L, resumeIngestionService.confirm(1L, dto));
+
+        // 値を書き換えた提出は、確認者が見て直したものとして注記なしでも確定できる
+        com.ses.dto.resume.ReviewedResumeDto edited = reviewedWithStored(STORED_WITH_NOTE, 6);
+        assertEquals(99L, resumeIngestionService.confirm(1L, edited));
+    }
+
+    @Test
+    void saveReview_警告と注記を落とさずに保存する() {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithStored(STORED_WITH_NOTE, 5);
+        org.mockito.ArgumentCaptor<String> saved = org.mockito.ArgumentCaptor.forClass(String.class);
+        when(baseMapper.saveReviewForTenant(eq(1L), eq("default"), saved.capture(), eq(null), eq(0))).thenReturn(1);
+
+        resumeIngestionService.saveReview(1L, dto);
+
+        assertTrue(saved.getValue().contains("辞書に無いスキル名です"));
+        assertTrue(saved.getValue().contains("experienceYears"));
+        assertTrue(saved.getValue().contains("INFERRED"));
+    }
 }

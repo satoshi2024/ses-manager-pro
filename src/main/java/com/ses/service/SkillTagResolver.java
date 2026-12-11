@@ -80,12 +80,17 @@ public class SkillTagResolver {
                 .findFirst()
                 .orElse(null);
         if (found != null) {
+            if (!normalize(found.getSkillName()).equals(normalized)) {
+                // 別名・版番号で既存タグへ寄せたことは、後から追えるよう残す
+                log.info("スキル名を既存タグへ寄せました: input={}, tag={}", skillName, found.getSkillName());
+            }
             return found.getId();
         }
 
         // 承認済みの別名
         Long aliased = resolveApprovedAlias(skillName);
         if (aliased != null) {
+            log.info("スキル名を承認済み別名で既存タグへ寄せました: input={}, skillId={}", skillName, aliased);
             return aliased;
         }
 

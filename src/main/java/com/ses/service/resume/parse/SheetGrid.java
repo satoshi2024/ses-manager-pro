@@ -144,6 +144,26 @@ public final class SheetGrid {
         return rowTexts(r).isEmpty();
     }
 
+    /**
+     * 行のうち、この行が左上（owner）であるセルの値だけを左から順に返す（空は除く）。
+     * 縦に結合したセルの値は最初の行にだけ現れるため、プレーンテキスト化で同じ値を何行も繰り返さない。
+     */
+    public java.util.List<String> ownRowTexts(int r) {
+        java.util.List<String> result = new java.util.ArrayList<>();
+        if (r < 0 || r >= rowCount) {
+            return result;
+        }
+        for (int c = 0; c < colCount; c++) {
+            if (isOwner(r, c)) {
+                String t = text(r, c);
+                if (!t.isBlank()) {
+                    result.add(t);
+                }
+            }
+        }
+        return result;
+    }
+
     /** {@link SheetGrid} の組み立て。 */
     public static final class Builder {
         private final String name;

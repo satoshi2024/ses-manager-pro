@@ -35,6 +35,12 @@ public final class ExcelGridReader {
     /** 1 シートで読む上限（巨大な表や細工されたファイルでメモリを使い切らない）。 */
     static final int MAX_ROWS = 3000;
     static final int MAX_COLS = 256;
+    /** 表示シート数の上限。スキルシートは通常数シートで、超えるものは細工されたファイルとみなす。 */
+    static final int MAX_SHEETS = 20;
+    /** 全シート合計の格子数の上限（1 シート上限の格子は配列で約 20MB になるため、合計でも抑える）。 */
+    static final int MAX_TOTAL_CELLS = 1_000_000;
+    /** 1 シートの結合範囲数の上限。 */
+    static final int MAX_MERGED_REGIONS = 100_000;
     private static final DateTimeFormatter ISO = DateTimeFormatter.ISO_LOCAL_DATE;
 
     private ExcelGridReader() {
@@ -44,17 +50,26 @@ public final class ExcelGridReader {
         try (Workbook workbook = WorkbookFactory.create(in)) {
             DataFormatter formatter = new DataFormatter(Locale.JAPAN);
             List<SheetGrid> sheets = new ArrayList<>();
+            long totalCells = 0;
             for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
                 if (workbook.isSheetHidden(i) || workbook.isSheetVeryHidden(i)) {
                     continue;
                 }
-                sheets.add(readSheet(workbook.getSheetAt(i), formatter));
+                if (sheets.size() >= MAX_SHEETS) {
+                    throw new IOException("シート数が多すぎるため読み取れません（上限 " + MAX_SHEETS + " シート）");
+                }
+                SheetGrid sheet = readSheet(workbook.getSheetAt(i), formatter, MAX_TOTAL_CELLS - totalCells);
+                totalCells += (long) sheet.rowCount() * sheet.colCount();
+                sheets.add(sheet);
             }
             return new WorkbookGrid(sheets);
         }
     }
 
-    private static SheetGrid readSheet(Sheet sheet, DataFormatter formatter) {
+    private static SheetGrid readSheet(Sheet sheet, DataFormatter formatter, long cellBudget) throws IOException {
+        if (sheet.getMergedRegions().size() > MAX_MERGED_REGIONS) {
+            throw new IOException("結合セルが多すぎるため読み取れません: " + sheet.getSheetName());
+        }
         int lastPhysicalRow = sheet.getLastRowNum();
         for (CellRangeAddress region : sheet.getMergedRegions()) {
             lastPhysicalRow = Math.max(lastPhysicalRow, region.getLastRow());
@@ -94,6 +109,9 @@ public final class ExcelGridReader {
             visibleCols.add(c);
         }
 
+        if ((long) visibleRows.size() * visibleCols.size() > cellBudget) {
+            throw new IOException("表が大きすぎるため読み取れません: " + sheet.getSheetName());
+        }
         SheetGrid.Builder builder = SheetGrid.builder(sheet.getSheetName(), visibleRows.size(), visibleCols.size());
         for (int r = 0; r < visibleRows.size(); r++) {
             builder.sourceRow(r, visibleRows.get(r));

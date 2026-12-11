@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ExcelGridReaderTest {
 
@@ -70,5 +71,31 @@ class ExcelGridReaderTest {
         f.row(0, "氏名", "テスト 一郎");
 
         assertThat(f.grid().toPlainText()).contains("氏名\tテスト 一郎");
+    }
+
+    @Test
+    void 縦結合の値はプレーンテキストで繰り返さない() throws Exception {
+        SheetFixture f = new SheetFixture();
+        f.row(0, "期間", "業務内容");
+        f.row(1, "2020/4～2021/3", "在庫管理システムの開発");
+        f.row(2, null, "詳細設計と製造");
+        f.row(3, null, "テスト");
+        f.merge(1, 0, 3, 0);
+
+        String text = f.grid().toPlainText();
+
+        assertThat(text.split("2020/4～2021/3", -1)).hasSize(2);
+        assertThat(text).contains("詳細設計と製造").contains("テスト");
+    }
+
+    @Test
+    void シート数が多すぎるブックは読み取れない() throws Exception {
+        SheetFixture f = new SheetFixture();
+        f.row(0, "氏名", "テスト 一郎");
+        for (int i = 0; i < ExcelGridReader.MAX_SHEETS; i++) {
+            f.newSheet("追加" + i).row(0, "値");
+        }
+
+        assertThatThrownBy(() -> f.grid()).isInstanceOf(java.io.IOException.class);
     }
 }

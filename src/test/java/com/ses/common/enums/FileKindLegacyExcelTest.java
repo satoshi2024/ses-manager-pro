@@ -58,4 +58,67 @@ class FileKindLegacyExcelTest {
             return out.toByteArray();
         }
     }
+
+    @Test
+    void Workbookストリーム内の暗号化とマクロシートとAutoOpenを拒否する() throws IOException {
+        // FILEPASS（RC4 暗号化）
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xls",
+                oleWithWorkbook(bof(), record(0x002F, new byte[6])))).isFalse();
+        // Excel 4.0 マクロシート（BOUNDSHEET の種別 1）
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xls",
+                oleWithWorkbook(bof(), boundSheet(0x01)))).isFalse();
+        // Auto_Open の定義名
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xls",
+                oleWithWorkbook(bof(), boundSheet(0x00), nameRecord("Auto_Open")))).isFalse();
+        // 通常のワークシートだけなら通る
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xls",
+                oleWithWorkbook(bof(), boundSheet(0x00), nameRecord("Print_Titles")))).isTrue();
+    }
+
+    private static byte[] record(int sid, byte[] data) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(sid & 0xFF);
+        out.write((sid >> 8) & 0xFF);
+        out.write(data.length & 0xFF);
+        out.write((data.length >> 8) & 0xFF);
+        out.write(data, 0, data.length);
+        return out.toByteArray();
+    }
+
+    private static byte[] bof() {
+        byte[] data = new byte[16];
+        data[0] = 0x00;
+        data[1] = 0x06;
+        data[2] = 0x05;
+        return record(0x0809, data);
+    }
+
+    private static byte[] boundSheet(int type) {
+        byte[] name = "Sheet1".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] data = new byte[8 + name.length];
+        data[5] = (byte) type;
+        data[6] = (byte) name.length;
+        System.arraycopy(name, 0, data, 8, name.length);
+        return record(0x0085, data);
+    }
+
+    private static byte[] nameRecord(String name) {
+        byte[] chars = name.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] data = new byte[15 + chars.length];
+        data[3] = (byte) chars.length;
+        System.arraycopy(chars, 0, data, 15, chars.length);
+        return record(0x0018, data);
+    }
+
+    private static byte[] oleWithWorkbook(byte[]... records) throws IOException {
+        ByteArrayOutputStream stream = new ByteArrayOutputStream();
+        for (byte[] r : records) {
+            stream.write(r);
+        }
+        try (POIFSFileSystem fs = new POIFSFileSystem(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            fs.createDocument(new ByteArrayInputStream(stream.toByteArray()), "Workbook");
+            fs.writeFilesystem(out);
+            return out.toByteArray();
+        }
+    }
 }

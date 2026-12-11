@@ -22,6 +22,9 @@ public class ReviewedResumeDto {
     /** 経歴一覧 */
     private List<CareerPart> careers;
 
+    /** 抽出時の注意。中間保存で消えないよう、解析結果から引き継いで保存する */
+    private List<String> warnings;
+
     /** レビューメモ */
     private String reviewNote;
 

@@ -18,14 +18,26 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 合成スキルシートの採点用（tools/resume-synthetic/run.sh から使う）。-Dsynth.dir を付けたときだけ動く。
- * 取込と同じ振り分けで dir のファイルを読み、読み取り結果を -Dsynth.out の JSON に書く。
+ * 合成スキルシートの採点用（tools/resume-synthetic/run.sh から使う）。
+ * -Dsynth.dir を付けたときは、取込と同じ振り分けで dir のファイルを読み、読み取り結果を -Dsynth.out の JSON に書く。
+ * 付けないとき（CI）は、合成テキスト 1 件を実際に解析して結果を確かめる（何もせず通過にしない）。
  */
 class SyntheticResumeScoreTest {
     @Test
     void run() throws Exception {
         String dir = System.getProperty("synth.dir");
-        if (dir == null) return;
+        if (dir == null) {
+            ResumeGridParser parser = new ResumeGridParser(new StationDictionary());
+            parser.setClock(Clock.fixed(LocalDate.of(2026, 12, 1).atStartOfDay(ZoneId.of("Asia/Tokyo")).toInstant(), ZoneId.of("Asia/Tokyo")));
+            ParsedResumeDto dto = parser.parse(
+                    TextGridBuilder.build("氏名\t架空 太郎\n経験年数\t10年\n稼働可能日\t即日\n"),
+                    SkillNameNormalizer.defaultInstance());
+            org.assertj.core.api.Assertions.assertThat(dto.getEngineer().getFullName()).isEqualTo("架空 太郎");
+            org.assertj.core.api.Assertions.assertThat(dto.getEngineer().getExperienceYears()).isEqualTo(10);
+            org.assertj.core.api.Assertions.assertThat(dto.getEngineer().getAvailableDate())
+                    .isEqualTo(LocalDate.of(2026, 12, 1));
+            return;
+        }
         Path base = Files.createTempDirectory("synth");
         UploadProperties upload = mock(UploadProperties.class);
         when(upload.getBasePath()).thenReturn(base.toString());

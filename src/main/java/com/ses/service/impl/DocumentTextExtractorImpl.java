@@ -43,6 +43,10 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
 
     /** 抽出テキストの上限文字数（AIトークン超過防止） */
     private static final int MAX_CHARS = 60_000;
+    /** テキストとして読み込む上限バイト数（上限文字数分に足りるだけ読む）。 */
+    private static final int MAX_TEXT_BYTES = 1_000_000;
+    /** PDF のテキスト抽出で読むページ数の上限（格子復元と同じ）。 */
+    private static final int MAX_PDF_PAGES = 30;
 
     private final UploadProperties uploadProperties;
 
@@ -100,7 +104,7 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
                 case "pdf" -> extractPdf(is);
                 case "docx" -> extractDocx(is);
                 case "xlsx", "xls" -> ExcelGridReader.read(is).toPlainText();
-                case "txt", "eml" -> new String(is.readAllBytes(), StandardCharsets.UTF_8);
+                case "txt", "eml" -> new String(is.readNBytes(MAX_TEXT_BYTES), StandardCharsets.UTF_8);
                 default -> {
                     log.warn("未対応のファイル形式: {}", ext);
                     yield "";
@@ -161,7 +165,8 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor, Documen
         try (PdfReader reader = new PdfReader(is)) {
             PdfTextExtractor extractor = new PdfTextExtractor(reader);
             StringBuilder sb = new StringBuilder();
-            for (int i = 1; i <= reader.getNumberOfPages(); i++) {
+            int pages = Math.min(reader.getNumberOfPages(), MAX_PDF_PAGES);
+            for (int i = 1; i <= pages && sb.length() <= MAX_CHARS; i++) {
                 sb.append(extractor.getTextFromPage(i)).append("\n");
             }
             return sb.toString();

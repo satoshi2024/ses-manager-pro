@@ -92,9 +92,18 @@ public class ResumeGridParser {
     private static final Pattern INLINE_LABEL = Pattern.compile("^\\s*[■□◆◇●・]?\\s*([^:：]{1,12})\\s*[:：]\\s*(.+)$", Pattern.DOTALL);
     /** Word の段落でよくある「氏名　山田　太郎」（ラベルと値を全角空白でつなぐ）。 */
     private static final Pattern SPACED_LABEL = Pattern.compile("^\\s*[■□◆◇●・]?\\s*(\\S{1,8}?)[\\s\u3000]+(\\S.*)$");
-    private static final Pattern AGE = Pattern.compile("(\\d{1,2})\\s*(?:歳|才)?");
-    private static final Pattern NUMBER = Pattern.compile("(\\d+(?:[.,]\\d+)*)");
-    private static final Pattern YEARS_MONTHS = Pattern.compile("(\\d{1,2}(?:\\.\\d)?)\\s*年(?:\\s*(\\d{1,2})\\s*(?:ヶ月|か月|カ月|ヵ月|ケ月|月))?");
+    /** 年齢。年の途中（{@code 2015} の {@code 15}）を年齢と読まないよう、前後に数字が続くものは採らない。 */
+    private static final Pattern AGE = Pattern.compile("(?<!\\d)(\\d{1,2})(?!\\d)\\s*(?:歳|才)?");
+    /**
+     * 数値。桁区切り（{@code 600,000}）と小数（{@code 60.5}）だけを認める。
+     * {@code 2015.4.1}・{@code 60.5.0} のような日付や版番号の並びは数値として読まず（前後の数字・区切りで弾く）、
+     * 読めなかった値として確認画面に出す。
+     */
+    private static final Pattern NUMBER = Pattern.compile(
+            "(?<![\\d.,])(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?![\\d.,])");
+    /** 「10年3ヶ月」。開始年月（{@code 2015年4月～}）の末尾を経験年数と読まないよう、前に数字・区切りが続くものは採らない。 */
+    private static final Pattern YEARS_MONTHS = Pattern.compile(
+            "(?<![\\d.,])(\\d{1,2}(?:[.,]\\d)?)\\s*年(?:\\s*(\\d{1,2})(?!\\d)\\s*(?:ヶ月|か月|カ月|ヵ月|ケ月|月))?");
     private static final Pattern STUDY = Pattern.compile("勉強中|学習中|独学|習得中|勉強しています|学習しています");
     private static final Pattern NOT_A_NAME = Pattern.compile("\\d|[:：@]|性別|年齢|生年月日|最寄|国籍");
 
@@ -435,9 +444,15 @@ public class ResumeGridParser {
 
         Located birth = v.get(Field.BIRTH);
         if (birth != null) {
-            Optional<LocalDate> date = JapaneseDateParser.parseDate(birth.text());
+            List<JapaneseDateParser.DateToken> tokens = JapaneseDateParser.findDates(birth.text());
+            Optional<LocalDate> date = tokens.isEmpty() ? Optional.empty() : Optional.of(tokens.get(0).date());
             if (date.isPresent() && !date.get().isAfter(today) && date.get().isAfter(today.minusYears(100))) {
                 e.setBirthDate(date.get());
+                if (!tokens.get(0).hasDay()) {
+                    // 「1988年7月」のように日が無い表記は 1 日に寄せている。書かれていない日を黙って入れない
+                    e.note(FieldNote.inferred("birthDate", birth.text(), birth.source(),
+                            "日が書かれていないため、1日として入れました"));
+                }
             } else {
                 warnings.add("生年月日「" + birth.text() + "」を日付として読めませんでした（" + birth.source() + "）");
                 noteUnread(e, "birthDate", birth.text(), birth.source(), "日付として読めないため、入れませんでした");
@@ -483,7 +498,8 @@ public class ResumeGridParser {
         }
 
         Located experience = v.get(Field.EXPERIENCE);
-        e.setExperienceYears(experienceYears(text(experience), warnings));
+        e.setExperienceYears(experienceYears(text(experience), warnings,
+                message -> e.note(FieldNote.inferred("experienceYears", experience.text(), experience.source(), message))));
         if (experience != null && e.getExperienceYears() == null) {
             noteUnread(e, "experienceYears", experience.text(), experience.source(), "年数として読めないため、入れませんでした");
         }
@@ -514,9 +530,12 @@ public class ResumeGridParser {
         }
         Located available = v.get(Field.AVAILABLE);
         if (available != null) {
-            e.setAvailableDate(availableDate(available.text(), today));
+            DatedValue dated = availableDate(available.text(), today);
+            e.setAvailableDate(dated.date());
             if (e.getAvailableDate() == null) {
                 noteUnread(e, "availableDate", available.text(), available.source(), "日付として読めないため、入れませんでした");
+            } else if (dated.inferredMessage() != null) {
+                e.note(FieldNote.inferred("availableDate", available.text(), available.source(), dated.inferredMessage()));
             }
         }
         Located pr = v.get(Field.PR);
@@ -543,15 +562,21 @@ public class ResumeGridParser {
         return null;
     }
 
-    static Integer experienceYears(String raw, List<String> warnings) {
+    /**
+     * 経験年数を読む。単位の無い大きな数（{@code 60}）は月数とみなすが、その推定は {@code inferred} で知らせ、
+     * 確認画面で確かめてから確定させる。読めない形（{@code 2015.4.1} 等）は例外にせず null を返す。
+     */
+    static Integer experienceYears(String raw, List<String> warnings, java.util.function.Consumer<String> inferred) {
         if (raw == null) {
             return null;
         }
         String t = ResumeText.nfkc(raw);
         int months;
+        String inferredMessage = null;
         Matcher ym = YEARS_MONTHS.matcher(t);
         if (ym.find()) {
-            months = (int) Math.round(Double.parseDouble(ym.group(1)) * 12) + (ym.group(2) == null ? 0 : Integer.parseInt(ym.group(2)));
+            months = (int) Math.round(Double.parseDouble(ym.group(1).replace(',', '.')) * 12)
+                    + (ym.group(2) == null ? 0 : Integer.parseInt(ym.group(2)));
         } else {
             int m = ResumeText.parseMonths(t);
             if (m >= 0) {
@@ -561,14 +586,27 @@ public class ResumeGridParser {
                 if (!n.find()) {
                     return null;
                 }
-                double value = Double.parseDouble(n.group(1).replace(",", ""));
-                months = value > 50 ? (int) value : (int) Math.round(value * 12);
+                double value;
+                try {
+                    value = Double.parseDouble(n.group(1).replace(",", ""));
+                } catch (NumberFormatException ex) {
+                    return null;
+                }
+                if (value > 50) {
+                    months = (int) value;
+                    inferredMessage = "単位が書かれていないため、月数（" + months + "ヶ月）とみなしました";
+                } else {
+                    months = (int) Math.round(value * 12);
+                }
             }
         }
         int years = months / 12;
         if (years > 50) {
             warnings.add("経験年数「" + raw.strip() + "」が大きすぎるため空欄にしました");
             return null;
+        }
+        if (inferredMessage != null) {
+            inferred.accept(inferredMessage);
         }
         return years;
     }
@@ -602,7 +640,13 @@ public class ResumeGridParser {
         if (!n.find()) {
             return null;
         }
-        BigDecimal value = new BigDecimal(n.group(1).replace(",", ""));
+        BigDecimal value;
+        try {
+            value = new BigDecimal(n.group(1).replace(",", ""));
+        } catch (NumberFormatException ex) {
+            // 数値の形が崩れている（60.5.0 等）。例外で取込全体を落とさず、読めなかった値として扱う
+            return null;
+        }
         String after = t.substring(n.end());
         if (after.startsWith("万")) {
             return value.multiply(BigDecimal.valueOf(10_000));
@@ -614,15 +658,26 @@ public class ResumeGridParser {
         return value;
     }
 
-    LocalDate availableDate(String raw, LocalDate today) {
+    /** 日付と、推定して補ったときの説明（補っていなければ null）。 */
+    record DatedValue(LocalDate date, String inferredMessage) {
+    }
+
+    DatedValue availableDate(String raw, LocalDate today) {
         if (raw == null) {
-            return null;
+            return new DatedValue(null, null);
         }
         String t = ResumeText.compact(raw);
         if (t.contains("即日") || t.contains("即時") || t.contains("即可") || t.equals("即")) {
-            return today;
+            // 「即日」は解析した日でしかない。確定が遅れればずれるため、推定として確認させる
+            return new DatedValue(today, "「即日」と書かれているため、解析した日（" + today + "）として入れました");
         }
-        return JapaneseDateParser.parseDate(t).orElse(null);
+        List<JapaneseDateParser.DateToken> tokens = JapaneseDateParser.findDates(t);
+        if (tokens.isEmpty()) {
+            return new DatedValue(null, null);
+        }
+        JapaneseDateParser.DateToken token = tokens.get(0);
+        return new DatedValue(token.date(),
+                token.hasDay() ? null : "日が書かれていないため、1日として入れました");
     }
 
     // ---------------------------------------------------------------- スキル
@@ -645,6 +700,9 @@ public class ResumeGridParser {
                     warnings.add("スキル名「" + rawName + "」を「" + res.name() + "」に補正しました（" + mark.address() + "、要確認）");
                     part.note(FieldNote.corrected("name", rawName, mark.address(),
                             "書かれた名前「" + rawName + "」に近い「" + res.name() + "」に補正しました"));
+                } else if (res.kind() == SkillNameNormalizer.Kind.ALIAS || res.kind() == SkillNameNormalizer.Kind.VERSION) {
+                    // 別名（JDK→Java）や版番号（Java17→Java）で寄せた名前も、黙って統合せず確認させる
+                    noteAliasOnce(part, rawName, mark.address(), res);
                 }
             }
         }
@@ -654,6 +712,7 @@ public class ResumeGridParser {
 
         // 業務経歴の使用技術から経験年数を補い、表に無い技術を追加する
         Map<String, Set<Integer>> monthsBySkill = new LinkedHashMap<>();
+        Map<String, SkillNameNormalizer.Resolution> aliasBySkill = new LinkedHashMap<>();
         for (CareerPart career : careers) {
             if (career.getTechStack() == null) {
                 continue;
@@ -662,6 +721,9 @@ public class ResumeGridParser {
                 SkillNameNormalizer.Resolution res = skills.resolve(token);
                 if (!skills.isKnownExactly(token)) {
                     continue;
+                }
+                if (res.kind() == SkillNameNormalizer.Kind.ALIAS || res.kind() == SkillNameNormalizer.Kind.VERSION) {
+                    aliasBySkill.putIfAbsent(res.name(), res);
                 }
                 CareerTableExtractor.addMonths(monthsBySkill.computeIfAbsent(res.name(), k -> new HashSet<>()), career, today);
             }
@@ -687,6 +749,10 @@ public class ResumeGridParser {
                         "スキル表に無く業務経歴の使用技術にあったため追加し、レベルは経験月数（" + months + "ヶ月）から推定しました"));
                 if (years != null) {
                     part.note(FieldNote.inferred("experienceYears", null, null, fromCareers));
+                }
+                SkillNameNormalizer.Resolution alias = aliasBySkill.get(entry.getKey());
+                if (alias != null) {
+                    noteAliasOnce(part, alias.raw(), null, alias);
                 }
                 byName.put(entry.getKey(), part);
                 added.add(entry.getKey());
@@ -754,6 +820,18 @@ public class ResumeGridParser {
             }
         }
         return List.of(parts);
+    }
+
+    /** 別名・版番号で正式名へ寄せたことを注記する（同じ原文の注記は重ねない）。 */
+    private static void noteAliasOnce(SkillPart part, String rawName, String source, SkillNameNormalizer.Resolution res) {
+        if (part.getNotes() != null && part.getNotes().stream()
+                .anyMatch(n -> "name".equals(n.getField()) && rawName.equals(n.getRaw()))) {
+            return;
+        }
+        String message = res.kind() == SkillNameNormalizer.Kind.VERSION
+                ? "版番号を外して「" + rawName + "」を「" + res.name() + "」に寄せました"
+                : "別名「" + rawName + "」を正式名「" + res.name() + "」に寄せました";
+        part.note(FieldNote.corrected("name", rawName, source, message));
     }
 
     /** 同じスキルの記号をまとめる。習熟度は高い方を採り、その習熟度を推定したときの注記だけを残す。 */

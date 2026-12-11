@@ -23,7 +23,8 @@ public record WorkbookGrid(List<SheetGrid> sheets) {
                 sb.append("【").append(sheet.name()).append("】\n");
             }
             for (int r = 0; r < sheet.rowCount(); r++) {
-                List<String> texts = sheet.rowTexts(r);
+                // 縦結合の値は最初の行だけに出す。繰り返すと抽出テキストの上限を浪費し、後ろが切り捨てられる
+                List<String> texts = sheet.ownRowTexts(r);
                 if (texts.isEmpty()) {
                     continue;
                 }

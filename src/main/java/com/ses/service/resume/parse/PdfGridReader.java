@@ -36,6 +36,12 @@ public final class PdfGridReader {
     /** 格子を作るのに必要な最低限の罫線の本数。 */
     private static final int MIN_SEGMENTS = 8;
     private static final int MAX_PAGES = 30;
+    /** 読み込む PDF の上限（スキルシートのアップロード上限 10MB より緩く、際限なく読み込まない）。 */
+    private static final int MAX_BYTES = 20 * 1024 * 1024;
+    /** 罫線の総数の上限。超えるものは表としてではなく、細工されたファイルとして扱う。 */
+    private static final int MAX_SEGMENTS = 200_000;
+    /** 文字の総数の上限。 */
+    private static final int MAX_GLYPHS = 500_000;
     /** ページを縦に積むときの間隔（pt）。前のページの最後の行と結合しないように空ける。 */
     private static final float PAGE_GAP = 20f;
 
@@ -44,7 +50,10 @@ public final class PdfGridReader {
 
     /** 罫線から格子を作る。罫線が足りない（表として読めない）ときは空の {@link WorkbookGrid} を返す。 */
     public static WorkbookGrid read(InputStream is) throws IOException {
-        byte[] bytes = is.readAllBytes();
+        byte[] bytes = is.readNBytes(MAX_BYTES + 1);
+        if (bytes.length > MAX_BYTES) {
+            throw new IOException("PDF が大きすぎるため読み取れません（上限 " + (MAX_BYTES / 1024 / 1024) + "MB）");
+        }
         try (PDDocument document = Loader.loadPDF(bytes)) {
             List<Segment> horizontals = new ArrayList<>();
             List<Segment> verticals = new ArrayList<>();
@@ -63,6 +72,12 @@ public final class PdfGridReader {
                 text.setEndPage(i + 1);
                 text.getText(document);
                 glyphs.addAll(text.glyphs);
+                if (horizontals.size() + verticals.size() > MAX_SEGMENTS) {
+                    throw new IOException("罫線が多すぎるため読み取れません");
+                }
+                if (glyphs.size() > MAX_GLYPHS) {
+                    throw new IOException("文字が多すぎるため読み取れません");
+                }
                 offset += box.getHeight() + PAGE_GAP;
             }
             if (horizontals.size() + verticals.size() < MIN_SEGMENTS || glyphs.isEmpty()) {
@@ -104,15 +119,18 @@ public final class PdfGridReader {
             return SheetGrid.builder("pdf", 0, 0).build();
         }
 
-        // 各セルの右・下に罫線があるか
+        // 各セルの右・下に罫線があるか。線分を境界ごとにまとめ、重なる範囲を統合してから引く
+        // （セル数 × 線分数の総当たりにすると、細工された PDF で計算が膨らむ）
+        java.util.Map<Integer, List<float[]>> verticalByEdge = intervalsByEdge(verticals, colEdges);
+        java.util.Map<Integer, List<float[]>> horizontalByEdge = intervalsByEdge(horizontals, rowEdges);
         boolean[][] rightBorder = new boolean[rows][cols];
         boolean[][] bottomBorder = new boolean[rows][cols];
         for (int r = 0; r < rows; r++) {
             float midY = (rowEdges[r] + rowEdges[r + 1]) / 2;
             for (int c = 0; c < cols; c++) {
                 float midX = (colEdges[c] + colEdges[c + 1]) / 2;
-                rightBorder[r][c] = covered(verticals, colEdges[c + 1], midY);
-                bottomBorder[r][c] = covered(horizontals, rowEdges[r + 1], midX);
+                rightBorder[r][c] = covered(verticalByEdge.get(c + 1), midY);
+                bottomBorder[r][c] = covered(horizontalByEdge.get(r + 1), midX);
             }
         }
 
@@ -268,10 +286,59 @@ public final class PdfGridReader {
         return lines;
     }
 
-    /** {@code position} に引かれた線のどれかが {@code cross} を覆っているか。 */
-    private static boolean covered(List<Segment> segments, float position, float cross) {
-        for (Segment s : segments) {
-            if (Math.abs(s.at - position) <= TOLERANCE && cross >= s.from - TOLERANCE && cross <= s.to + TOLERANCE) {
+    /**
+     * 線分を最も近い境界の番号ごとにまとめ、境界に沿った範囲（重なりは統合）にする。
+     * 同じ線が何度も描かれていても、統合後の範囲は増えない。
+     */
+    private static java.util.Map<Integer, List<float[]>> intervalsByEdge(List<Segment> segments, float[] edges) {
+        java.util.Map<Integer, List<float[]>> grouped = new java.util.HashMap<>();
+        for (Segment segment : segments) {
+            int at = java.util.Arrays.binarySearch(edges, segment.at);
+            int insertion = at >= 0 ? at : -at - 1;
+            int best = -1;
+            float bestDistance = Float.MAX_VALUE;
+            for (int i = insertion - 1; i <= insertion; i++) {
+                if (i >= 0 && i < edges.length && Math.abs(edges[i] - segment.at) < bestDistance) {
+                    bestDistance = Math.abs(edges[i] - segment.at);
+                    best = i;
+                }
+            }
+            if (best >= 0 && bestDistance <= TOLERANCE) {
+                grouped.computeIfAbsent(best, k -> new ArrayList<>())
+                        .add(new float[]{segment.from - TOLERANCE, segment.to + TOLERANCE});
+            }
+        }
+        for (List<float[]> intervals : grouped.values()) {
+            intervals.sort(Comparator.comparingDouble(a -> a[0]));
+            List<float[]> merged = new ArrayList<>();
+            for (float[] interval : intervals) {
+                if (!merged.isEmpty() && interval[0] <= merged.get(merged.size() - 1)[1]) {
+                    merged.get(merged.size() - 1)[1] = Math.max(merged.get(merged.size() - 1)[1], interval[1]);
+                } else {
+                    merged.add(interval);
+                }
+            }
+            intervals.clear();
+            intervals.addAll(merged);
+        }
+        return grouped;
+    }
+
+    /** 統合済みの範囲のどれかが {@code cross} を覆っているか。 */
+    private static boolean covered(List<float[]> intervals, float cross) {
+        if (intervals == null) {
+            return false;
+        }
+        int lo = 0;
+        int hi = intervals.size() - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) / 2;
+            float[] interval = intervals.get(mid);
+            if (cross < interval[0]) {
+                hi = mid - 1;
+            } else if (cross > interval[1]) {
+                lo = mid + 1;
+            } else {
                 return true;
             }
         }
@@ -279,12 +346,9 @@ public final class PdfGridReader {
     }
 
     private static int indexOf(float[] edges, float v, int limit) {
-        for (int i = 0; i < edges.length - 1 && i < limit; i++) {
-            if (v >= edges[i] && v < edges[i + 1]) {
-                return i;
-            }
-        }
-        return -1;
+        int at = java.util.Arrays.binarySearch(edges, v);
+        int index = at >= 0 ? at : -at - 2;
+        return index >= 0 && index < limit && index < edges.length - 1 ? index : -1;
     }
 
     /** 近い座標を 1 本にまとめ、昇順の境界列にする。 */
@@ -523,6 +587,9 @@ public final class PdfGridReader {
         }
 
         private void addLine(float x1, float y1, float x2, float y2) {
+            if (horizontals.size() + verticals.size() > MAX_SEGMENTS) {
+                throw new IllegalStateException("罫線が多すぎるため読み取れません");
+            }
             if (Math.abs(y1 - y2) <= 0.5f && Math.abs(x2 - x1) > 1f) {
                 horizontals.add(new Segment((y1 + y2) / 2, Math.min(x1, x2), Math.max(x1, x2)));
             } else if (Math.abs(x1 - x2) <= 0.5f && Math.abs(y2 - y1) > 1f) {
@@ -562,6 +629,9 @@ public final class PdfGridReader {
             float size = Math.max(text.getFontSizeInPt(), 1f);
             float baseline = text.getYDirAdj();
             float width = Math.max(text.getWidthDirAdj(), 0.1f);
+            if (glyphs.size() > MAX_GLYPHS) {
+                throw new IllegalStateException("文字が多すぎるため読み取れません");
+            }
             glyphs.add(new Glyph(unicode, text.getXDirAdj(), baseline - size * 0.35f + offset, width, size));
         }
     }

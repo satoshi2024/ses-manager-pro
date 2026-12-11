@@ -76,7 +76,7 @@ P は本機能の依存先であり、第8回監査 A8 の恒久対応を兼ね�
 - [ ] A2. AI構造化解析（＋mock）
   - **Objective**: 抽出テキスト→`ParsedResumeDto`（厳格JSON）。
   - **実装ガイダンス**: design 3.3。P1 の `AiTextService` を使用。厳格JSONプロンプト・コードフェンス除去・
-    1回だけ再出力リトライ。`MockResumeParseServiceImpl`（正規表現）で AI 無効時も要確認到達。
+    1回だけ再出力リトライ。`RuleBasedResumeParseServiceImpl`（規則解析）で AI 無効時も要確認到達。
     希望単価の単位は A7-24/A8-01 の共通フォーマッタ規約に従う。
   - **テスト要件**: mock で既知テキストから氏名・スキル抽出。JSON不正時のリトライ→失敗。
   - **Demo**: `ai.provider=mock` で取込が「要確認」まで進む。

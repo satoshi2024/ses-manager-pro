@@ -270,10 +270,78 @@ public enum FileKind {
                     return false;
                 }
             }
-            return true;
+            // 暗号化（FILEPASS）・Excel 4.0 マクロシート・Auto_Open 等は Workbook ストリームの中にあるため、
+            // OLE のエントリ名だけでは見えない。BIFF レコードを走査して弾く
+            return isWorkbookStreamClean(root);
         } catch (IOException | RuntimeException e) {
             return false;
         }
+    }
+
+    /**
+     * Workbook ストリームの BIFF レコードを走査し、暗号化・マクロシート・自動実行の定義名が無いことを確かめる。
+     * レコードの並びが壊れているものは Excel として扱わない。
+     */
+    private static boolean isWorkbookStreamClean(org.apache.poi.poifs.filesystem.DirectoryNode root) throws IOException {
+        org.apache.poi.poifs.filesystem.DocumentEntry workbook =
+                (org.apache.poi.poifs.filesystem.DocumentEntry) root.getEntry("Workbook");
+        byte[] stream;
+        try (org.apache.poi.poifs.filesystem.DocumentInputStream in =
+                     new org.apache.poi.poifs.filesystem.DocumentInputStream(workbook)) {
+            stream = in.readAllBytes();
+        }
+        int offset = 0;
+        boolean sawBof = false;
+        while (offset + 4 <= stream.length) {
+            int sid = (stream[offset] & 0xFF) | ((stream[offset + 1] & 0xFF) << 8);
+            int length = (stream[offset + 2] & 0xFF) | ((stream[offset + 3] & 0xFF) << 8);
+            int data = offset + 4;
+            if (data + length > stream.length) {
+                return false;
+            }
+            switch (sid) {
+                case 0x0809 -> sawBof = true; // BOF
+                case 0x002F -> {
+                    return false; // FILEPASS: 暗号化（RC4 等）
+                }
+                case 0x0085 -> { // BOUNDSHEET: 6 バイト目がシート種別（1=Excel 4.0 マクロ、6=VB モジュール）
+                    if (length >= 6 && (stream[data + 5] == 0x01 || stream[data + 5] == 0x06)) {
+                        return false;
+                    }
+                }
+                case 0x0018 -> { // NAME: Auto_Open 等の自動実行の定義名
+                    if (isAutoRunName(stream, data, length)) {
+                        return false;
+                    }
+                }
+                default -> {
+                }
+            }
+            offset = data + length;
+        }
+        return sawBof;
+    }
+
+    /** NAME レコードの定義名が Auto_Open / Auto_Close / Auto_Activate / Auto_Deactivate か。 */
+    private static boolean isAutoRunName(byte[] stream, int data, int length) {
+        // BIFF8 NAME: ヘッダ 14 バイトの後に、文字コードのフラグ 1 バイトと定義名が続く
+        if (length < 15) {
+            return false;
+        }
+        int nameLength = stream[data + 3] & 0xFF;
+        boolean unicode = (stream[data + 14] & 0x01) != 0;
+        int nameStart = data + 15;
+        int bytesPerChar = unicode ? 2 : 1;
+        if (nameStart + nameLength * bytesPerChar > data + length) {
+            return false;
+        }
+        StringBuilder name = new StringBuilder(nameLength);
+        for (int i = 0; i < nameLength; i++) {
+            name.append((char) (stream[nameStart + i * bytesPerChar] & 0xFF));
+        }
+        String normalized = name.toString().toLowerCase(Locale.ROOT);
+        return normalized.equals("auto_open") || normalized.equals("auto_close")
+                || normalized.equals("auto_activate") || normalized.equals("auto_deactivate");
     }
 
     private static boolean isExecutableArchiveEntry(String name) {

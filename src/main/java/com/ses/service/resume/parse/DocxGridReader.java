@@ -97,6 +97,11 @@ public final class DocxGridReader {
     }
 
     private static String cellText(XWPFTableCell cell) {
+        return cellText(cell, 0);
+    }
+
+    /** 入れ子の表は深さに上限を設ける（細工された文書で再帰が膨らまないように）。 */
+    private static String cellText(XWPFTableCell cell, int depth) {
         List<String> lines = new ArrayList<>();
         for (XWPFParagraph p : cell.getParagraphs()) {
             String t = p.getText();
@@ -104,11 +109,14 @@ public final class DocxGridReader {
                 lines.add(t.strip());
             }
         }
+        if (depth >= 5) {
+            return String.join("\n", lines);
+        }
         for (XWPFTable nested : cell.getTables()) {
             for (XWPFTableRow r : nested.getRows()) {
                 List<String> parts = new ArrayList<>();
                 for (XWPFTableCell c : r.getTableCells()) {
-                    String t = cellText(c);
+                    String t = cellText(c, depth + 1);
                     if (!t.isBlank()) {
                         parts.add(t.replace('\n', ' '));
                     }

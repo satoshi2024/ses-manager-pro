@@ -38,15 +38,46 @@ public class GeminiResumeParseServiceImpl implements ResumeParseService {
         }
         ParsedResumeDto result = tryParse(call(extractedText, TRUSTED));
         if (result != null) {
-            return result;
+            return withAiWarning(result);
         }
         log.warn("AI応答が有効なJSONではないため再試行します");
         result = tryParse(call(extractedText, TRUSTED + "\nJSONのみを再出力してください。前回のモデル出力は使わないでください。"));
         if (result != null) {
-            return result;
+            return withAiWarning(result);
         }
         log.error("リトライ後もJSON解析に失敗しました");
         throw BusinessException.of("error.resume.aiFailed");
+    }
+
+    /**
+     * AI 解析は推定・補正の注記を付けられない（規則解析のような項目ごとの確かさが無い）。
+     * そのことを警告として明示し、AI が付けた確認済みフラグは信用しない。
+     */
+    private static ParsedResumeDto withAiWarning(ParsedResumeDto result) {
+        if (result.getWarnings() == null) {
+            result.setWarnings(new java.util.ArrayList<>());
+        }
+        result.getWarnings().add(0, "AI で解析したため、推定・補正した項目の印は付いていません。全ての項目を確認してください");
+        java.util.List<java.util.List<ParsedResumeDto.FieldNote>> all = new java.util.ArrayList<>();
+        if (result.getEngineer() != null) {
+            all.add(result.getEngineer().getNotes());
+        }
+        if (result.getSkills() != null) {
+            result.getSkills().forEach(s -> all.add(s == null ? null : s.getNotes()));
+        }
+        if (result.getCareers() != null) {
+            result.getCareers().forEach(c -> all.add(c == null ? null : c.getNotes()));
+        }
+        all.forEach(notes -> {
+            if (notes != null) {
+                notes.forEach(n -> {
+                    if (n != null) {
+                        n.setConfirmed(null);
+                    }
+                });
+            }
+        });
+        return result;
     }
 
     private String call(String source, String trusted) {

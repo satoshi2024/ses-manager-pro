@@ -49,7 +49,7 @@ final class CareerTableExtractor {
     /** No の欄の値（「1」「(2)」「No.3」「①」）。 */
     private static final Pattern NO_VALUE = Pattern.compile("^(?:no\\.?\\s*)?[(（\\[]?\\d{1,3}[)）\\].]?$|^[①-⑳]$", Pattern.CASE_INSENSITIVE);
     private static final Pattern ROLE_AND_TEAM_HEADER = Pattern.compile("役割|役職|ポジション|担当");
-    private static final Pattern TEAM_SIZE = Pattern.compile("(\\d{1,4})\\s*(?:名|人)");
+    private static final Pattern TEAM_SIZE = Pattern.compile("(?<!\\d)(\\d{1,4})\\s*(?:名|人)");
     private static final Pattern PLAIN_NUMBER = Pattern.compile("^\\d{1,4}$");
     private static final Pattern PROJECT_LABEL = Pattern.compile("^(?:システム名|プロジェクト名|案件名|PJ名|業務名|案件)\\s*[:：]\\s*(.+)$");
     private static final Pattern INDUSTRY_LABEL = Pattern.compile("^(?:業種|業界|顧客|クライアント)\\s*[:：]\\s*(.+)$");
@@ -64,7 +64,7 @@ final class CareerTableExtractor {
     private static final Pattern TITLE_END = Pattern.compile(
             "[【◆■□◇]|\\s[・•·]|(?:システム内容|業務内容|担当機能|担当業務|担当内容|担当|内容|概要)\\s*[:：]|。");
     private static final int MAX_TITLE = 40;
-    private static final Pattern TEAM_IN_TEXT = Pattern.compile("(?:規模|体制|人数|チーム)\\s*[:：]?\\s*(?:全体)?\\s*(\\d{1,4})\\s*(?:名|人)|(\\d{1,4})\\s*(?:名|人)\\s*体制");
+    private static final Pattern TEAM_IN_TEXT = Pattern.compile("(?:規模|体制|人数|チーム)\\s*[:：]?\\s*(?:全体)?\\s*(?<!\\d)(\\d{1,4})\\s*(?:名|人)|(?<!\\d)(\\d{1,4})\\s*(?:名|人)\\s*体制");
     private static final Pattern NON_IT = Pattern.compile("留学|語学学校|営業事務|一般事務|事務職|アルバイト|販売|接客|飲食|工場|倉庫|配送|介護|コールセンター");
     private static final Pattern IT_HINT = Pattern.compile("システム|開発|設計|テスト|プログラム|サーバ|ネットワーク|インフラ|db|sql|java|web|アプリ|保守|運用|構築", Pattern.CASE_INSENSITIVE);
     private static final Pattern MARK = Pattern.compile("^[◎○〇◯●■□◆◇△▲✓✔レ●＊*]$|^(?:済|有|あり|yes|y)$", Pattern.CASE_INSENSITIVE);

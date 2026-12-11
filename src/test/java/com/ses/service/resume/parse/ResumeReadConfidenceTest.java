@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -146,5 +147,80 @@ class ResumeReadConfidenceTest {
         // 使用技術の欄が空なので文中から拾った
         assertThat(second.getTechStack()).isEqualTo("Java");
         assertThat(note(second.getNotes(), "techStack")).isPresent();
+    }
+
+    @Test
+    void 開始年月を経験年数と読まず単位の無い大きな数は月数として印を付ける() {
+        List<String> warnings = new ArrayList<>();
+        List<String> inferred = new ArrayList<>();
+        // 「2015年4月～」の末尾を 15 年と読まない
+        assertThat(ResumeGridParser.experienceYears("IT経験 2015年4月～", warnings, inferred::add)).isNull();
+        assertThat(ResumeGridParser.experienceYears("10年3ヶ月", warnings, inferred::add)).isEqualTo(10);
+        assertThat(inferred).isEmpty();
+        // 単位の無い「60」は 60 ヶ月（5 年）とみなすが、推定として知らせる
+        assertThat(ResumeGridParser.experienceYears("60", warnings, inferred::add)).isEqualTo(5);
+        assertThat(inferred).anyMatch(m -> m.contains("月数"));
+    }
+
+    @Test
+    void 日付や版番号の形の数値で例外にならず読めなかった値になる() throws Exception {
+        List<String> warnings = new ArrayList<>();
+        assertThat(ResumeGridParser.experienceYears("2015.4.1", warnings, m -> { })).isNull();
+        assertThat(ResumeGridParser.experienceYears("60.5.0", warnings, m -> { })).isNull();
+        assertThat(ResumeGridParser.price("60.5.0万円", warnings)).isNull();
+        assertThat(ResumeGridParser.price("600,000円", warnings)).isEqualByComparingTo("600000");
+        assertThat(ResumeGridParser.price("60.5万円", warnings)).isEqualByComparingTo("605000");
+
+        SheetFixture f = new SheetFixture();
+        f.row(0, "氏名", "架空 五郎");
+        f.row(1, "経験年数", "2015.4.1", "希望単価", "60.5.0万円");
+        EngineerPart e = parser.parse(f.grid(), skills).getEngineer();
+        assertThat(e.getExperienceYears()).isNull();
+        assertThat(e.getExpectedUnitPrice()).isNull();
+        assertThat(note(e.getNotes(), "experienceYears")).get()
+                .extracting(FieldNote::getStatus).isEqualTo(FieldNote.UNREAD);
+        assertThat(note(e.getNotes(), "expectedUnitPrice")).get()
+                .extracting(FieldNote::getStatus).isEqualTo(FieldNote.UNREAD);
+    }
+
+    @Test
+    void 日の無い生年月日と即日の稼働可能日に推定の印を付ける() throws Exception {
+        SheetFixture f = new SheetFixture();
+        f.row(0, "氏名", "架空 六郎");
+        f.row(1, "生年月日", "1988年7月", "稼働可能日", "即日");
+        EngineerPart e = parser.parse(f.grid(), skills).getEngineer();
+
+        assertThat(e.getBirthDate()).isEqualTo(LocalDate.of(1988, 7, 1));
+        assertThat(note(e.getNotes(), "birthDate")).get()
+                .satisfies(n -> {
+                    assertThat(n.getStatus()).isEqualTo(FieldNote.INFERRED);
+                    assertThat(n.needsConfirmation()).isTrue();
+                });
+        assertThat(e.getAvailableDate()).isEqualTo(TODAY);
+        assertThat(note(e.getNotes(), "availableDate")).get()
+                .satisfies(n -> {
+                    assertThat(n.getStatus()).isEqualTo(FieldNote.INFERRED);
+                    assertThat(n.getRaw()).isEqualTo("即日");
+                });
+    }
+
+    @Test
+    void 別名と版番号で寄せたスキル名に印を付ける() throws Exception {
+        SheetFixture f = new SheetFixture();
+        f.row(0, "氏名", "架空 七郎");
+        f.row(1, "【凡例】◎：指導できる　○：独力で作業できる　△：指導を受けながら作業できる");
+        f.row(2, "言語", "Bash", "Java17", "JDK");
+        f.row(3, "レベル", "○", "○", "○");
+        List<SkillPart> parsed = parser.parse(f.grid(), skills).getSkills();
+
+        SkillPart shell = parsed.stream().filter(x -> "Shell".equals(x.getName())).findFirst().orElseThrow();
+        assertThat(note(shell.getNotes(), "name")).get()
+                .satisfies(n -> {
+                    assertThat(n.getStatus()).isEqualTo(FieldNote.CORRECTED);
+                    assertThat(n.getRaw()).isEqualTo("Bash");
+                });
+        SkillPart java = parsed.stream().filter(x -> "Java".equals(x.getName())).findFirst().orElseThrow();
+        assertThat(java.getNotes()).filteredOn(n -> "name".equals(n.getField()))
+                .extracting(FieldNote::getRaw).containsExactlyInAnyOrder("Java17", "JDK");
     }
 }

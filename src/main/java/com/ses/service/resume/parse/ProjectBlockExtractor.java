@@ -40,7 +40,7 @@ final class ProjectBlockExtractor {
     private static final Pattern PHASE_SECTION = Pattern.compile("担当フェーズ|担当工程|工程|フェーズ|作業工程");
     private static final Pattern TECH_SECTION = Pattern.compile("言語|os|db|データベース|fw|フレームワーク|ツール|ミドルウェア|サーバ|クラウド|環境|ライブラリ|その他",
             Pattern.CASE_INSENSITIVE);
-    private static final Pattern TEAM_SIZE = Pattern.compile("(?:全|総|計)?\\s*(\\d{1,4})\\s*(?:名|人)(?:\\s*(?:規模|体制))?");
+    private static final Pattern TEAM_SIZE = Pattern.compile("(?:全|総|計)?\\s*(?<!\\d)(\\d{1,4})\\s*(?:名|人)(?:\\s*(?:規模|体制))?");
     private static final Pattern NOTE = Pattern.compile("^[■□◆◇]");
 
     private ProjectBlockExtractor() {
