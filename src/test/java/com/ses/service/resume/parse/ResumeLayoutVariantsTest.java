@@ -132,6 +132,75 @@ class ResumeLayoutVariantsTest {
         assertThat(careers.get(1).getProjectName()).isEqualTo("社内ヘルプデスク");
     }
 
+    @Test
+    void 見出しから離れた列にある業種の値を読み次の行の本文を業種にしない() throws Exception {
+        // 結合が失われ、「業種」の値の列が内容の見出しから 13 列以上離れている（次の見出しよりは左）。
+        Object[] header = new Object[20];
+        header[0] = "No";
+        header[1] = "期間";
+        header[2] = "プロジェクト名その他";
+        header[17] = "OS/DB";
+        header[18] = "役割";
+        Object[] first = new Object[20];
+        first[0] = 1;
+        first[1] = "2024/4～2025/3";
+        first[2] = "システム名";
+        first[6] = "在庫管理システム";
+        first[13] = "業種";
+        first[15] = "情報 通信業";
+        first[17] = "Linux";
+        first[18] = "PG";
+        Object[] body = new Object[20];
+        body[2] = "·規模 5人 PL1人、開発4人 ·担当業務 画面の製造";
+        Object[] second = new Object[20];
+        second[0] = 2;
+        second[1] = "2023/4～2024/3";
+        second[2] = "システム名";
+        second[6] = "勤怠システム";
+        second[13] = "業種";
+        Object[] secondBody = new Object[20];
+        secondBody[2] = "·規模 3人 ·担当業務 帳票の製造";
+        SheetFixture f = new SheetFixture();
+        f.row(0, header).row(1, first).row(2, body).row(3, second).row(4, secondBody);
+
+        List<CareerPart> careers = parser.parse(f.grid(), skills).getCareers();
+
+        assertThat(careers).hasSize(2);
+        assertThat(careers.get(0).getProjectName()).isEqualTo("在庫管理システム");
+        assertThat(careers.get(0).getClientIndustry()).isEqualTo("情報通信業");
+        assertThat(careers.get(1).getClientIndustry()).as("業種の値が空なら、次の行の本文を業種にしない").isNull();
+    }
+
+    @Test
+    void 業務内容の書き出しから案件名だけを取り出す() throws Exception {
+        SheetFixture f = new SheetFixture();
+        f.row(0, "No", "期間", "業務内容", "役割");
+        f.row(1, 1, "2024/4～2025/3", "■会計システム【概要】\n・経費精算の画面を開発", "PG");
+        f.row(2, 2, "2023/4～2024/3", "勤怠管理システム    システム内容：社員の出退勤を管理する", "PG");
+        f.row(3, 3, "2022/4～2023/3", "物流会社の配送管理システム開発。詳細設計と製造を担当した。", "PG");
+        f.row(4, 4, "2021/4～2022/3", "教育サービスの会員サイトについて、申込フォーム開発、管理画面開発と保守開発、アンケート機能の追加", "PG");
+        f.row(5, 5, "2020/4～2021/3", "販売管理システム ・見積書の出力 ・受注の登録", "PG");
+
+        List<CareerPart> careers = parser.parse(f.grid(), skills).getCareers();
+
+        assertThat(careers).extracting(CareerPart::getProjectName).containsExactly(
+                "会計システム",
+                "勤怠管理システム",
+                "物流会社の配送管理システム開発",
+                "教育サービスの会員サイトについて、申込フォーム開発、管理画面開発と保守開発",
+                "販売管理システム");
+        assertThat(careers.get(0).getDescription()).as("説明は本文に残す").contains("経費精算の画面を開発");
+    }
+
+    @Test
+    void 案件名の切り出し() {
+        assertThat(CareerTableExtractor.projectTitle("【顧客管理システム】機能追加")).isEqualTo("顧客管理システム");
+        assertThat(CareerTableExtractor.projectTitle("証券システム(機能追加)担当機能：注文取消")).isEqualTo("証券システム(機能追加)");
+        assertThat(CareerTableExtractor.projectTitle("不動産サイトの開発 内容：賃貸の検索")).isEqualTo("不動産サイトの開発");
+        assertThat(CareerTableExtractor.projectTitle("送金システム ◆担当機能：送金申込")).isEqualTo("送金システム");
+        assertThat(CareerTableExtractor.projectTitle("データ移行")).isEqualTo("データ移行");
+    }
+
     private static Map<String, SkillPart> byName(List<SkillPart> skills) {
         return skills.stream().collect(Collectors.toMap(SkillPart::getName, Function.identity()));
     }

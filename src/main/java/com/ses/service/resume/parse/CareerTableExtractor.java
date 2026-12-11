@@ -51,6 +51,14 @@ final class CareerTableExtractor {
     /** 業務内容の欄の中で、値が次のセル（次の行）に書かれるラベル（「システム名｜eCTDシステム｜業種｜情報通信業」）。 */
     private static final Pattern PROJECT_LABEL_ONLY = Pattern.compile("^(?:システム名|プロジェクト名|案件名|PJ名|業務名|職務)$");
     private static final Pattern INDUSTRY_LABEL_ONLY = Pattern.compile("^(?:業種|業界)$");
+    private static final Pattern INDUSTRY_NOT_VALUE = Pattern.compile("規模|担当|体制|人数|\\d+\\s*(?:名|人)|[・•·]");
+    private static final int MAX_INDUSTRY = 30;
+    private static final Pattern LEADING_MARK = Pattern.compile("^[■□◆◇●・•·\\s]+");
+    private static final Pattern LEADING_BRACKET = Pattern.compile("^【([^】]{1,80})】");
+    /** 案件名のあとに説明が始まる目印。 */
+    private static final Pattern TITLE_END = Pattern.compile(
+            "[【◆■□◇]|\\s[・•·]|(?:システム内容|業務内容|担当機能|担当業務|担当内容|担当|内容|概要)\\s*[:：]|。");
+    private static final int MAX_TITLE = 40;
     private static final Pattern TEAM_IN_TEXT = Pattern.compile("(?:規模|体制|人数|チーム)\\s*[:：]?\\s*(?:全体)?\\s*(\\d{1,4})\\s*(?:名|人)|(\\d{1,4})\\s*(?:名|人)\\s*体制");
     private static final Pattern NON_IT = Pattern.compile("留学|語学学校|営業事務|一般事務|事務職|アルバイト|販売|接客|飲食|工場|倉庫|配送|介護|コールセンター");
     private static final Pattern IT_HINT = Pattern.compile("システム|開発|設計|テスト|プログラム|サーバ|ネットワーク|インフラ|db|sql|java|web|アプリ|保守|運用|構築", Pattern.CASE_INSENSITIVE);
@@ -218,22 +226,31 @@ final class CareerTableExtractor {
     /**
      * 見出しが空の列は、左の見出しの続きとみなす。結合セルの見出しは結合の範囲すべてが同じ見出しになるが、
      * 結合を使わずに「期間｜(空)｜(空)」と書かれた表や、セルの位置だけが残ったデータでも列の意味を取れるようにする。
+     * 見出しと見出しの間の列は、間がどれだけ空いていても左の見出しの続きとする（結合が失われると、
+     * 「システム名｜…｜業種｜情報通信業」の業種の値だけが内容の列から外れ、次の行の本文を業種と読んでしまうため）。
      */
     private static void inheritBlankHeaders(SheetGrid sheet, int headerRow, int headerEnd, ColumnType[] types, String[] phaseNames) {
-        int lastHeader = -1;
+        boolean[] blank = new boolean[types.length];
+        int rightmostHeader = -1;
         for (int c = 0; c < types.length; c++) {
-            boolean blank = true;
+            blank[c] = true;
             for (int r = headerRow; r <= headerEnd; r++) {
                 if (!sheet.isBlank(r, c)) {
-                    blank = false;
+                    blank[c] = false;
+                    rightmostHeader = c;
                     break;
                 }
             }
-            if (!blank) {
+        }
+        int lastHeader = -1;
+        for (int c = 0; c < types.length; c++) {
+            if (!blank[c]) {
                 lastHeader = c;
                 continue;
             }
-            if (lastHeader >= 0 && c - lastHeader <= 12 && types[c] == ColumnType.OTHER) {
+            // 2 つの見出しの間の列は、離れていても左の見出しに属する。右端の見出しより右だけ、離れすぎた列を外す。
+            boolean between = c < rightmostHeader;
+            if (lastHeader >= 0 && (between || c - lastHeader <= 12) && types[c] == ColumnType.OTHER) {
                 types[c] = types[c - 1];
                 phaseNames[c] = phaseNames[c - 1];
             }
@@ -384,7 +401,11 @@ final class CareerTableExtractor {
             if (projectName == null && PROJECT_LABEL_ONLY.matcher(label).matches()) {
                 projectName = contentLines.get(li + 1).strip();
             } else if (industry == null && INDUSTRY_LABEL_ONLY.matcher(label).matches()) {
-                industry = ResumeText.nfkc(contentLines.get(li + 1)).replaceAll("\\s+", "");
+                String value = ResumeText.nfkc(contentLines.get(li + 1)).replaceAll("\\s+", "");
+                // 業種は短い語。長い文や「規模」「担当」で始まる行は次の本文で、業種の値ではない。
+                if (value.length() <= MAX_INDUSTRY && !INDUSTRY_NOT_VALUE.matcher(value).find()) {
+                    industry = value;
+                }
             }
         }
         for (String line : contentLines) {
@@ -398,9 +419,7 @@ final class CareerTableExtractor {
             }
         }
         if (projectName == null && !contentLines.isEmpty()) {
-            String first = contentLines.get(0);
-            Matcher bracket = Pattern.compile("^【([^】]{1,80})】").matcher(first);
-            projectName = bracket.find() ? bracket.group(1) : first.replaceAll("^[■□◆◇●・]+", "").strip();
+            projectName = projectTitle(texts.get(ColumnType.CONTENT).get(0));
         }
         part.setProjectName(ResumeText.truncate(projectName, 100));
         part.setClientIndustry(ResumeText.truncate(industry, 100));
@@ -435,6 +454,38 @@ final class CareerTableExtractor {
             warnings.add(where + "は IT 以外の経歴の可能性があります（取り込みは続けています）");
         }
         return part;
+    }
+
+    /**
+     * 業務内容の欄の書き出しから案件名を取り出す。案件名の欄が無い表では、案件名のあとに同じセルで説明が続く
+     * （「IFSCLOUD【概要】…」「OA管理システム システム内容：…」「…管理システム開発。詳細設計書…」）ため、
+     * 最初の行（改行か 2 つ以上の空白まで）を取り、説明の始まりの目印で切り、それでも長ければ文の切れ目で切る。
+     */
+    static String projectTitle(String cellText) {
+        String t = ResumeText.nfkc(cellText == null ? "" : cellText).strip();
+        for (String piece : t.split("\\n|[ \\t\\u3000]{2,}")) {
+            String p = LEADING_MARK.matcher(piece).replaceAll("").strip();
+            if (!p.isEmpty()) {
+                t = p;
+                break;
+            }
+        }
+        Matcher bracket = LEADING_BRACKET.matcher(t);
+        if (bracket.find()) {
+            return bracket.group(1).strip();
+        }
+        Matcher end = TITLE_END.matcher(t);
+        if (end.find() && end.start() > 0) {
+            t = t.substring(0, end.start());
+        }
+        t = t.replaceAll("[\\s、,，:：]+$", "");
+        if (t.length() > MAX_TITLE) {
+            int comma = t.lastIndexOf('、', MAX_TITLE);
+            if (comma >= 8) {
+                t = t.substring(0, comma);
+            }
+        }
+        return t.strip();
     }
 
     private static String firstLine(List<String> values) {
