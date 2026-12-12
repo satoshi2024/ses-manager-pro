@@ -106,10 +106,20 @@ public class Engineer extends BaseEntity {
      * setter 経由で出現を記録し、未出現かつ null の項目はサービス側で既存値で補完する。
      * これにより「編集で空にした（出現＋null）」だけが NULL 保存され、
      * 「送っていない（未出現）」部分更新では既存値が黙って消えない。
+     * <p>
+     * Bean プロパティにすると BeanUtils.copyProperties が変更不可ビュー
+     * （{@link #getPresentAlwaysFields()}）をコピー先へ入れ、その後の
+     * markPresent の add で UnsupportedOperationException になるため、
+     * setter は生成しない（@Setter(NONE)）。
+     * <p>
+     * 注意: builder で明示的に null を入れても出現記録はされない
+     * （「未送信」扱いになり既存値で補完される）。項目を空にしたい場合は
+     * builder ではなく setter を使うこと。
      */
     @com.fasterxml.jackson.annotation.JsonIgnore
     @TableField(exist = false)
     @EqualsAndHashCode.Exclude
+    @Setter(AccessLevel.NONE)
     @Builder.Default
     private Set<String> presentAlwaysFields = new HashSet<>();
 
@@ -129,6 +139,8 @@ public class Engineer extends BaseEntity {
     /**
      * 出現記録を差し替える。DTO から BeanUtils で全項目コピーした後は setter が
      * 未送信項目まで記録してしまうため、DTO 側の出現記録で上書きする。
+     * 項目を空にする場合は builder ではなく setter を使うこと
+     * （builder の明示 null は出現記録されず「未送信」扱いになる）。
      */
     public void resetPresentAlwaysFields(Collection<String> fields) {
         presentAlwaysFields = fields == null ? new HashSet<>() : new HashSet<>(fields);

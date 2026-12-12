@@ -78,10 +78,17 @@ public class Quotation {
     @TableLogic
     private Integer deletedFlag;
 
-    /** JSON／呼出元で明示的に出現した ALWAYS フィールド名（Engineer と同じ方式）。 */
+    /**
+     * JSON／呼出元で明示的に出現した ALWAYS フィールド名（Engineer と同じ方式）。
+     * Bean プロパティにすると BeanUtils.copyProperties が変更不可ビューを
+     * コピー先へ入れ、その後の markPresent の add で
+     * UnsupportedOperationException になるため setter は生成しない。
+     * 項目を空にしたい場合は setter を使うこと（出現記録は setter 経由のみ）。
+     */
     @com.fasterxml.jackson.annotation.JsonIgnore
     @TableField(exist = false)
     @lombok.EqualsAndHashCode.Exclude
+    @lombok.Setter(lombok.AccessLevel.NONE)
     private Set<String> presentAlwaysFields = new HashSet<>();
 
     @com.fasterxml.jackson.annotation.JsonIgnore
@@ -89,6 +96,10 @@ public class Quotation {
         return presentAlwaysFields == null ? Set.of() : Collections.unmodifiableSet(presentAlwaysFields);
     }
 
+    /**
+     * 出現記録を差し替える（DTO 側の出現記録で上書きする用途）。
+     * 項目を空にする場合は setter を使うこと（出現記録は setter 経由のみ）。
+     */
     public void resetPresentAlwaysFields(Collection<String> fields) {
         presentAlwaysFields = fields == null ? new HashSet<>() : new HashSet<>(fields);
     }
