@@ -283,12 +283,30 @@ public class DashboardServiceImpl implements DashboardService {
                     .filter(c -> c.getEngineerId() != null)
                     .collect(Collectors.groupingBy(Contract::getEngineerId));
 
+        boolean assumeRenew = UtilizationCalcService.resolveAssumeRenew(systemConfigService);
         UtilizationCalcService.UtilizationSnapshot utilizationSnapshot = utilizationCalcService.calc(
                 currentMonth,
                 allEngineers,
                 utilizationContractsByEngineer,
-                UtilizationCalcService.resolveAssumeRenew(systemConfigService));
+                assumeRenew);
         double utilization = utilizationSnapshot.getUtilizationRate();
+
+        // 稼働率の前月比も同じ契約ベースの共通集計基準で前月を計算して出す(#169)。
+        // 要員ステータスの履歴は無いため、現在の対象要員母集団に対して前月の契約有効性で
+        // 判定する(将来予測が現在の母集団を将来月へ投影するのと対称)。前月稼働率が
+        // 0(対象要員なしを含む)のときは増減率を出さず null とし、画面側でラベルも隠す。
+        String utilizationTrend = null;
+        if (!allEngineers.isEmpty()) {
+            double previousUtilization = utilizationCalcService.calc(
+                    previousMonth,
+                    allEngineers,
+                    utilizationContractsByEngineer,
+                    assumeRenew).getUtilizationRate();
+            if (previousUtilization > 0) {
+                double rate = (utilization - previousUtilization) / previousUtilization * 100.0;
+                utilizationTrend = String.format("%+.1f%%", rate);
+            }
+        }
 
         // KPI「当月予想売上」「粗利率」はチャート当月値と同一ソース(共通の集計基準の当月 calc 結果)を使用する。
         long totalRevenue = currentAmount.getSales();
@@ -326,7 +344,7 @@ public class DashboardServiceImpl implements DashboardService {
 
         DashboardSummaryDto.KpiDto kpi = DashboardSummaryDto.KpiDto.builder()
                 .utilization(Math.round(utilization * 10.0) / 10.0)
-                .utilizationTrend(null)
+                .utilizationTrend(utilizationTrend)
                 .benchCount((int) benchCount)
                 .revenue(totalRevenue)
                 .revenueTrend(revenueTrend)

@@ -530,4 +530,54 @@ class DashboardServiceImplTest {
         org.mockito.Mockito.verify(acceptanceMapper, org.mockito.Mockito.never())
                 .selectAcceptanceDurations(org.mockito.ArgumentMatchers.nullable(List.class));
     }
+
+    @Test
+    void testGetSummary_稼働率の前月比を契約ベースで計算する() {
+        // #169: utilizationTrend が常に null で「前月比」ラベルだけ表示されていた。
+        // 前月は2名中1名稼働(50%)、当月は2名とも稼働(100%)のため前月比は +100.0%。
+        Engineer e1 = createEngineer(1L, "Engineer 1");
+        e1.setStatus("稼動中");
+        Engineer e2 = createEngineer(2L, "Engineer 2");
+        e2.setStatus("稼動中");
+        when(engineerMapper.selectList(any())).thenReturn(List.of(e1, e2));
+
+        Contract ongoing = createContract(1L, "C001", 1000000, 600000,
+                java.time.YearMonth.now().minusMonths(2).atDay(1));
+        ongoing.setStatus("稼動中");
+        ongoing.setEndDate(null);
+        Contract startedThisMonth = createContract(2L, "C002", 500000, 300000,
+                java.time.YearMonth.now().atDay(1));
+        startedThisMonth.setStatus("稼動中");
+        startedThisMonth.setEndDate(null);
+        when(contractMapper.selectListForTenant(any(), any()))
+                .thenReturn(List.of(ongoing, startedThisMonth));
+        when(workRecordMapper.selectConfirmedByWorkMonthsAndContractIdsForTenant(any(), any(), any()))
+                .thenReturn(Collections.emptyList());
+
+        var result = dashboardService.getSummary(null);
+
+        assertEquals(100.0, result.getKpi().getUtilization());
+        assertEquals("+100.0%", result.getKpi().getUtilizationTrend());
+    }
+
+    @Test
+    void testGetSummary_前月稼働率が0なら稼働率の前月比はnull() {
+        // 前月0%では増減率を出さない(画面側はラベルも隠す)。
+        Engineer e1 = createEngineer(1L, "Engineer 1");
+        e1.setStatus("稼動中");
+        when(engineerMapper.selectList(any())).thenReturn(List.of(e1));
+
+        Contract startedThisMonth = createContract(1L, "C001", 1000000, 600000,
+                java.time.YearMonth.now().atDay(1));
+        startedThisMonth.setStatus("稼動中");
+        startedThisMonth.setEndDate(null);
+        when(contractMapper.selectListForTenant(any(), any())).thenReturn(List.of(startedThisMonth));
+        when(workRecordMapper.selectConfirmedByWorkMonthsAndContractIdsForTenant(any(), any(), any()))
+                .thenReturn(Collections.emptyList());
+
+        var result = dashboardService.getSummary(null);
+
+        assertEquals(100.0, result.getKpi().getUtilization());
+        assertNull(result.getKpi().getUtilizationTrend());
+    }
 }
