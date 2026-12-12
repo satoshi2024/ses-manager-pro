@@ -143,7 +143,9 @@ function loadQuotations(page = 1) {
             tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-4">${SES.escapeHtml(SES.i18n.t('common.msg.noData', 'データがありません'))}</td></tr>`;
         } else {
             records.forEach(q => {
-                const expired = q.validUntil && q.validUntil < todayStr;
+                // 期限切れバッジは結果未確定（下書き・提出済）の見積だけに出す（#184）。
+                const expired = (q.status === '下書き' || q.status === '提出済')
+                    && q.validUntil && q.validUntil < todayStr;
                 const expiredBadge = expired ? `<span class="status-badge status-danger text-nowrap ms-1">${SES.escapeHtml(SES.i18n.t('quotation.badge.expired', '期限切れ'))}</span>` : '';
                 const transitions = QUOTATION_TRANSITIONS[q.status] || [];
                 let actions = `<button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="openQuotationModalById(${q.id})">${SES.escapeHtml(SES.i18n.t('common.btn.edit', '編集'))}</button>`;
