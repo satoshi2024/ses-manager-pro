@@ -4,11 +4,12 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * AI構造化解析結果DTO。
- * スキルシート・PDF/docx/xlsxから抽出された情報。
+ * スキルシートの構造化解析結果DTO（AI 解析・規則解析の共通形）。
+ * スキルシート（PDF/docx/xlsx/xls）から抽出された情報。
  */
 @Data
 public class ParsedResumeDto {
@@ -49,18 +50,42 @@ public class ParsedResumeDto {
         private String japaneseLevel;
         /** 希望単価（円単位） */
         private BigDecimal expectedUnitPrice;
+        /** 稼働可能日 */
+        private LocalDate availableDate;
         /** 経歴サマリ */
         private String resumeSummary;
+
+        /** 項目ごとの読み取りの確かさ（推定・補正した値と、読めずに空にした値）。確認画面で項目の横に出す。 */
+        private List<FieldNote> notes;
+
+        /** 項目に注記を足す。 */
+        public void note(FieldNote note) {
+            if (notes == null) {
+                notes = new ArrayList<>();
+            }
+            notes.add(note);
+        }
     }
 
     @Data
     public static class SkillPart {
         /** スキル名（正式名。例: React, AWS） */
         private String name;
-        /** ι̎レベル（初級/中級/上級） */
+        /** 習熟レベル（初級/中級/上級） */
         private String proficiency;
         /** 経験年数 */
         private Integer experienceYears;
+
+        /** 項目ごとの読み取りの確かさ（推定・補正した値と、読めずに空にした値）。確認画面で項目の横に出す。 */
+        private List<FieldNote> notes;
+
+        /** 項目に注記を足す。 */
+        public void note(FieldNote note) {
+            if (notes == null) {
+                notes = new ArrayList<>();
+            }
+            notes.add(note);
+        }
     }
 
     @Data
@@ -79,7 +104,75 @@ public class ParsedResumeDto {
         private String techStack;
         /** 業務内容 */
         private String description;
-        /** チーム山 */
+        /** チーム人数 */
         private Integer teamSize;
+
+        /** 項目ごとの読み取りの確かさ（推定・補正した値と、読めずに空にした値）。確認画面で項目の横に出す。 */
+        private List<FieldNote> notes;
+
+        /** 項目に注記を足す。 */
+        public void note(FieldNote note) {
+            if (notes == null) {
+                notes = new ArrayList<>();
+            }
+            notes.add(note);
+        }
+    }
+
+    /**
+     * 1 つの項目の読み取りの注記。
+     *
+     * <ul>
+     *   <li>{@code UNREAD}: 原文はあったが確かに読めなかったため、項目は空のまま。原文と場所を示し、確認者が入力する</li>
+     *   <li>{@code INFERRED}: 書かれていない値を推定して入れた（説明文からのレベル、期間からの経験年数など）。確認者の確認が要る</li>
+     *   <li>{@code CORRECTED}: 書かれた値を補正して入れた（綴りの近いスキル名など）。確認者の確認が要る</li>
+     * </ul>
+     */
+    @Data
+    public static class FieldNote {
+        public static final String UNREAD = "UNREAD";
+        public static final String INFERRED = "INFERRED";
+        public static final String CORRECTED = "CORRECTED";
+
+        /** 項目名（DTO のプロパティ名。例: nearestStation, proficiency, periodTo） */
+        private String field;
+        /** UNREAD / INFERRED / CORRECTED */
+        private String status;
+        /** 原文（無ければ null） */
+        private String raw;
+        /** 原文の場所（例: スキルシート!B12） */
+        private String source;
+        /** 確認者向けの説明 */
+        private String message;
+        /** 確認画面で確認者が確かめた（値を直した場合も含む）。解析時は常に null */
+        private Boolean confirmed;
+
+        /** 確定の前に確認者の確認が要る注記か（推定・補正した値）。 */
+        public boolean needsConfirmation() {
+            return INFERRED.equals(status) || CORRECTED.equals(status);
+        }
+
+        public FieldNote() {
+        }
+
+        public FieldNote(String field, String status, String raw, String source, String message) {
+            this.field = field;
+            this.status = status;
+            this.raw = raw;
+            this.source = source;
+            this.message = message;
+        }
+
+        public static FieldNote unread(String field, String raw, String source, String message) {
+            return new FieldNote(field, UNREAD, raw, source, message);
+        }
+
+        public static FieldNote inferred(String field, String raw, String source, String message) {
+            return new FieldNote(field, INFERRED, raw, source, message);
+        }
+
+        public static FieldNote corrected(String field, String raw, String source, String message) {
+            return new FieldNote(field, CORRECTED, raw, source, message);
+        }
     }
 }

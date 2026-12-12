@@ -228,6 +228,7 @@ public class ProjectIngestionServiceImpl
 
     @Override
     public void saveReview(Long id, ReviewedProjectDto dto) {
+        assertReviewNoteLength(dto == null ? null : dto.getReviewNote());
         String tenantId = requireTenant();
         ProjectIngestion job = getJobOrThrow(id, tenantId);
         assertJobLegalEntity(job);
@@ -251,6 +252,7 @@ public class ProjectIngestionServiceImpl
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long confirm(Long id, ReviewedProjectDto dto) {
+        assertReviewNoteLength(dto == null ? null : dto.getReviewNote());
         String tenantId = requireTenant();
         ProjectIngestion job = getJobOrThrowForUpdate(id, tenantId);
         assertJobLegalEntity(job);
@@ -291,15 +293,18 @@ public class ProjectIngestionServiceImpl
             throw BusinessException.of("error.systemError");
         }
 
+        List<com.ses.service.SkillTagResolver.ResolvedSkill> resolvedSkills = new ArrayList<>();
         if (dto.getSkills() != null && !dto.getSkills().isEmpty()) {
             List<ProjectSkill> skillEntities = new ArrayList<>();
             for (ReviewedProjectDto.SkillPart sp : dto.getSkills()) {
                 if (sp.getName() == null || sp.getName().isBlank()) continue;
                 try {
-                    Long skillId = skillTagResolver.resolveOrCreate(sp.getName());
+                    com.ses.service.SkillTagResolver.ResolvedSkill resolved =
+                            skillTagResolver.resolveOrCreateDetailed(sp.getName());
+                    resolvedSkills.add(resolved);
                     ProjectSkill skill = new ProjectSkill();
                     skill.setProjectId(project.getId());
-                    skill.setSkillId(skillId);
+                    skill.setSkillId(resolved.skillId());
                     skillEntities.add(skill);
                 } catch (Exception e) {
                     log.warn("案件スキル登録をスキップしました: skillName={}", sp.getName());
@@ -321,7 +326,9 @@ public class ProjectIngestionServiceImpl
             }
         }
 
-        if (baseMapper.confirmForTenant(id, tenantId, project.getId(), dto.getReviewNote(),
+        // 寄せたスキル名はレビューメモに残し、確定後に確認できるようにする
+        String reviewNote = com.ses.service.SkillTagResolver.appendMergeNote(dto.getReviewNote(), resolvedSkills, 500);
+        if (baseMapper.confirmForTenant(id, tenantId, project.getId(), reviewNote,
                 versionOf(job)) != 1) {
             throw BusinessException.of(409, "error.projectIngestion.alreadyConfirmed");
         }
@@ -335,6 +342,13 @@ public class ProjectIngestionServiceImpl
         assertJobLegalEntity(job);
         if (baseMapper.rejectForTenant(id, tenantId, reason, versionOf(job)) != 1) {
             throw BusinessException.of(409, "error.projectIngestion.invalidStatus");
+        }
+    }
+
+    /** レビューメモは確定時に技能名の寄せを追記する分を空けるため、入力時点で上限を明示して止める。 */
+    private static void assertReviewNoteLength(String reviewNote) {
+        if (reviewNote != null && reviewNote.length() > com.ses.service.SkillTagResolver.REVIEW_NOTE_MAX_LENGTH) {
+            throw BusinessException.of("error.ingestion.reviewNoteTooLong");
         }
     }
 

@@ -1,5 +1,6 @@
 package com.ses.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ses.common.enums.FileKind;
 import com.ses.common.exception.BusinessException;
@@ -37,7 +38,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
 
 /** スキルシート取込。tenant境界と状態CASを全て専用mapperへ集約する。 */
 @Slf4j
@@ -52,6 +56,13 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
     private static final String STATUS_DONE = "確定済";
     private static final String STATUS_REJECTED = "却下";
     private static final String STATUS_FAILED = "失敗";
+
+    /**
+     * 「抽出中」のまま再解析を受け付けるまでの時間。解析は通常数秒〜数十秒で終わるため、
+     * これを超えたジョブは解析スレッドが戻っていない（Error・プロセス再起動等）とみなす。
+     * 判定は updated_at（遷移のたびに ON UPDATE CURRENT_TIMESTAMP で進む）からの経過で行う。
+     */
+    static final java.time.Duration STALE_PARSING_AFTER = java.time.Duration.ofMinutes(10);
 
     private final FileStorageService fileStorageService;
     private final DocumentTextExtractor documentTextExtractor;
@@ -204,45 +215,69 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             log.warn("非同期解析開始前の法人境界検証に失敗しました: jobId={}, code={}", id, e.getMessage());
             return;
         }
-        Integer expected = versionOf(job);
-        boolean casOk = casStatus(id, tenantId, STATUS_PENDING, STATUS_PARSING, expected);
-        if (!casOk) {
+        // 抽出中へ遷移できたときの version を保持する。完了・失敗の記録はこの version でのみ行い、
+        // 長時間止まったジョブを再解析した後に古いスレッドが戻ってきても、新しい解析の結果を上書きしない。
+        int parsingVersion = -1;
+        for (String fromStatus : List.of(STATUS_PENDING, STATUS_REVIEW, STATUS_FAILED)) {
+            if (job != null && casStatus(id, tenantId, fromStatus, STATUS_PARSING, versionOf(job))) {
+                parsingVersion = versionOf(job) + 1;
+                break;
+            }
             job = baseMapper.selectByIdForTenant(id, tenantId);
-            casOk = job != null && casStatus(id, tenantId, STATUS_REVIEW, STATUS_PARSING, versionOf(job));
         }
-        if (!casOk) {
-            job = baseMapper.selectByIdForTenant(id, tenantId);
-            casOk = job != null && casStatus(id, tenantId, STATUS_FAILED, STATUS_PARSING, versionOf(job));
-        }
-        if (!casOk) {
+        if (parsingVersion < 0) {
             log.warn("状態を抽出中へ遷移できませんでした: id={}", id);
             return;
         }
-        job = baseMapper.selectByIdForTenant(id, tenantId);
-        if (job == null) return;
 
         try {
+            job = baseMapper.selectByIdForTenant(id, tenantId);
+            if (job == null) return;
             assertAsyncJobLegalEntity(job, expectedLegalEntityId);
-            String text = documentTextExtractor.extract(job.getStoredFileName(), job.getFileExt());
-            if (text == null || text.isBlank()) {
-                updateFailed(id, tenantId, "テキスト抽出に失敗しました。画像 PDF または空ファイルの可能性があります。");
-                return;
+            // Excel・罫線のある PDF・Word は表の構造のまま解析できる実装があればそれを使い、無ければテキスト抽出して解析する
+            java.util.Optional<ResumeParseService.DocumentParse> structured =
+                    resumeParseService.parseDocument(job.getStoredFileName(), job.getFileExt());
+            String text;
+            ParsedResumeDto parsed;
+            if (structured != null && structured.isPresent()) {
+                text = structured.get().extractedText();
+                parsed = structured.get().parsed();
+            } else {
+                text = documentTextExtractor.extract(job.getStoredFileName(), job.getFileExt());
+                if (text == null || text.isBlank()) {
+                    updateFailed(id, tenantId, "テキスト抽出に失敗しました。画像 PDF または空ファイルの可能性があります。",
+                            parsingVersion);
+                    return;
+                }
+                parsed = resumeParseService.parse(text);
             }
-            ParsedResumeDto parsed = resumeParseService.parse(text);
+            clearNoteConfirmations(parsed);
             String parsedJson = objectMapper.writeValueAsString(parsed);
-            ResumeIngestion parsingJob = baseMapper.selectByIdForTenant(id, tenantId);
-            int updated = parsingJob == null ? 0 : baseMapper.saveParsedForTenant(id, tenantId, STATUS_REVIEW,
-                    text, parsedJson, aiConfig.getProvider(), aiConfig.getModel(), versionOf(parsingJob));
+            String provider = resumeParseService.providerLabel() != null
+                    ? resumeParseService.providerLabel() : aiConfig.getProvider();
+            String model = resumeParseService.modelLabel() != null
+                    ? resumeParseService.modelLabel() : aiConfig.getModel();
+            int updated = baseMapper.saveParsedForTenant(id, tenantId, STATUS_REVIEW,
+                    text, parsedJson, provider, model, parsingVersion);
             if (updated != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
             log.info("スキルシート解析完了: jobId={}", id);
         } catch (BusinessException e) {
             log.error("スキルシート解析失敗: jobId={}, msg={}", id, e.getMessage());
-            updateFailed(id, tenantId, e.getMessage());
-        } catch (Exception e) {
+            updateFailed(id, tenantId, e.getMessage(), parsingVersion);
+        } catch (OutOfMemoryError e) {
+            // 巨大・細工されたファイルでメモリを使い切っても「抽出中」のまま残さない（失敗の記録自体も失敗しうるので最善努力）
+            log.error("スキルシート解析でメモリ不足になりました: jobId={}", id, e);
+            updateFailed(id, tenantId, "ファイルが大きすぎるか、内容が複雑すぎるため解析できませんでした。", parsingVersion);
+        } catch (Throwable e) {
+            // StackOverflowError 等の Error も含め、「抽出中」のまま残さない。
+            // 解析対象は外から届くファイルであり、想定外の Error でジョブが止まる経路を残さない。
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             log.error("スキルシート解析失敗（予期しないエラー）: jobId={}", id, e);
-            updateFailed(id, tenantId, "内部エラーが発生しました。");
+            updateFailed(id, tenantId, "内部エラーが発生しました。", parsingVersion);
         }
     }
 
@@ -250,7 +285,17 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
     public void reparse(Long id) {
         ResumeIngestion job = getJobOrThrow(id);
         assertJobLegalEntity(job);
-        if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
+        if (STATUS_PARSING.equals(job.getStatus())) {
+            // 解析スレッドが戻らず「抽出中」のまま止まったジョブの回復経路。
+            // まだ解析中の可能性がある間は受け付けず、十分に時間がたったものだけを
+            // version CAS で「失敗」に落としてから再解析する。CAS に負けた場合は
+            // 状態が進んでいる（完了・却下・別の再解析）ため、重ねて開始しない。
+            if (!isStaleParsing(job)
+                    || !casStatus(id, requireTenant(), STATUS_PARSING, STATUS_FAILED, versionOf(job))) {
+                throw BusinessException.of("error.resume.invalidStatus");
+            }
+            log.warn("長時間「抽出中」のままのジョブを再解析します: jobId={}, updatedAt={}", id, job.getUpdatedAt());
+        } else if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
             throw BusinessException.of("error.resume.invalidStatus");
         }
         ResumeIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
@@ -259,14 +304,22 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         }
     }
 
+    /** 「抽出中」へ遷移してから十分に時間がたっているか。updated_at が無い行は安全側に倒して対象にしない。 */
+    private static boolean isStaleParsing(ResumeIngestion job) {
+        return job.getUpdatedAt() != null
+                && !job.getUpdatedAt().isAfter(java.time.LocalDateTime.now().minus(STALE_PARSING_AFTER));
+    }
+
     @Override
     public void saveReview(Long id, ReviewedResumeDto dto) {
+        assertReviewNoteLength(dto == null ? null : dto.getReviewNote());
         ResumeIngestion job = getJobOrThrow(id);
         assertJobLegalEntity(job);
         if (!STATUS_REVIEW.equals(job.getStatus())) {
             throw BusinessException.of("error.resume.invalidStatus");
         }
         try {
+            mergeStoredNotesAndWarnings(job, dto);
             String parsedJson = objectMapper.writeValueAsString(dto);
             if (baseMapper.saveReviewForTenant(id, requireTenant(), parsedJson, dto.getReviewNote(), versionOf(job)) != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
@@ -282,6 +335,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long confirm(Long id, ReviewedResumeDto dto) {
+        assertReviewNoteLength(dto == null ? null : dto.getReviewNote());
         String tenantId = requireTenant();
         ResumeIngestion job = getJobOrThrow(id);
         assertJobLegalEntity(job);
@@ -300,6 +354,20 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         if (ep == null || ep.getFullName() == null || ep.getFullName().isBlank()) {
             throw BusinessException.of("error.engineer.nameRequired");
         }
+        if (ep.getEmploymentType() == null || ep.getEmploymentType().isBlank()) {
+            // 雇用形態はスキルシートに書かれないことが多い。既定値で入れず、確認者に選んでもらう
+            throw BusinessException.of("error.resume.employmentTypeRequired");
+        }
+        assertNotesConfirmed(job, dto);
+        if (dto.getCareers() != null) {
+            for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
+                if (cp.getPeriodTo() != null && cp.getPeriodFrom() != null
+                        && cp.getPeriodTo().isBefore(cp.getPeriodFrom())) {
+                    // 黙って捨てると経歴が消えるため、直してもらう
+                    throw BusinessException.of("error.resume.careerPeriodInvalid");
+                }
+            }
+        }
         Engineer engineer = new Engineer();
         engineer.setTenantId(tenantId);
         engineer.setVersion(0);
@@ -312,7 +380,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         engineer.setNearestStation(ep.getNearestStation());
         engineer.setPrefecture(ep.getPrefecture());
         engineer.setRailwayCompany(ep.getRailwayCompany());
-        engineer.setEmploymentType(ep.getEmploymentType() != null ? ep.getEmploymentType() : "BP");
+        engineer.setEmploymentType(ep.getEmploymentType());
         engineer.setStatus("Bench");
         engineer.setExpectedUnitPrice(ep.getExpectedUnitPrice());
         engineer.setAvailableDate(ep.getAvailableDate());
@@ -324,15 +392,18 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         engineerService.save(engineer);
         Long engineerId = engineer.getId();
 
+        List<com.ses.service.SkillTagResolver.ResolvedSkill> resolvedSkills = new ArrayList<>();
         if (dto.getSkills() != null && !dto.getSkills().isEmpty()) {
             List<SkillReplaceRequest.SkillItem> items = new ArrayList<>();
             for (ReviewedResumeDto.SkillPart sp : dto.getSkills()) {
                 if (sp.getName() == null || sp.getName().isBlank()) {
                     continue;
                 }
-                Long skillId = skillTagResolver.resolveOrCreate(sp.getName());
+                com.ses.service.SkillTagResolver.ResolvedSkill resolved =
+                        skillTagResolver.resolveOrCreateDetailed(sp.getName());
+                resolvedSkills.add(resolved);
                 SkillReplaceRequest.SkillItem item = new SkillReplaceRequest.SkillItem();
-                item.setSkillId(skillId);
+                item.setSkillId(resolved.skillId());
                 item.setProficiency(sp.getProficiency());
                 item.setExperienceYears(sp.getExperienceYears());
                 items.add(item);
@@ -348,10 +419,6 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
 
         if (dto.getCareers() != null) {
             for (ReviewedResumeDto.CareerPart cp : dto.getCareers()) {
-                if (cp.getPeriodTo() != null && cp.getPeriodFrom() != null
-                        && cp.getPeriodTo().isBefore(cp.getPeriodFrom())) {
-                    continue;
-                }
                 EngineerCareer career = new EngineerCareer();
                 career.setEngineerId(engineerId);
                 career.setPeriodFrom(cp.getPeriodFrom());
@@ -366,7 +433,9 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             }
         }
 
-        if (baseMapper.confirmForTenant(id, tenantId, engineerId, dto.getReviewNote(), versionOf(job)) != 1) {
+        // 確定時の寄せ（確認者が書き直した名前の分）は、ログだけでなくレビューメモに残して見えるようにする
+        String reviewNote = com.ses.service.SkillTagResolver.appendMergeNote(dto.getReviewNote(), resolvedSkills, 500);
+        if (baseMapper.confirmForTenant(id, tenantId, engineerId, reviewNote, versionOf(job)) != 1) {
             throw BusinessException.of(409, "error.resume.alreadyConfirmed");
         }
         if (job.getCandidateId() != null) {
@@ -388,6 +457,376 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             throw BusinessException.of(409, "error.resume.invalidStatus");
         }
         log.info("スキルシート取込を却下しました: id={}", id);
+    }
+
+    /**
+     * 推定・補正した値（注記が INFERRED / CORRECTED）は、確認者が確認済みにしたものだけ確定できる。
+     * 読み取りを誤った値が確認されないまま要員に入るのを防ぐ。
+     *
+     * <p>提出された dto の注記だけを見ると、注記を送らないクライアント（古い画面の JS や API の直接呼び出し）で
+     * 確認を飛ばせる。そのため、サーバに保存済みの解析結果（中間保存後はその内容）の注記とも照合する。
+     * 保存済みの注記は、対応する確認済み注記が提出されているか、その項目の値が保存時から書き換えられている
+     * （確認者が見て直した）か、対応するスキル・経歴の行自体が消えているときにだけ満たされたものとする。
+     * 値がそのままで注記だけが落ちている提出は拒否する。</p>
+     */
+    private void assertNotesConfirmed(ResumeIngestion job, ReviewedResumeDto dto) {
+        assertSubmittedNotesConfirmed(dto);
+        JsonNode stored = requireStoredParsedTree(job);
+        JsonNode submitted = dto == null ? null : objectMapper.valueToTree(dto);
+        if (submitted == null) {
+            throw BusinessException.of("error.resume.parsedDataUnreadable");
+        }
+        for (OwnerMatch match : matchOwners(stored, submitted, dto, true)) {
+            for (JsonNode note : notesOf(match.stored())) {
+                if (!needsConfirmation(note) || Boolean.TRUE.equals(booleanOrNull(note.get("confirmed")))) {
+                    continue;
+                }
+                boolean confirmed = match.submittedNotes() != null && match.submittedNotes().stream()
+                        .anyMatch(n -> sameNote(note, n) && Boolean.TRUE.equals(n.getConfirmed()));
+                boolean valueChanged = !jsonEquals(match.stored().get(textOrNull(note.get("field"))),
+                        match.submitted().get(textOrNull(note.get("field"))));
+                if (!confirmed && !valueChanged) {
+                    throw BusinessException.of("error.resume.unconfirmedFields");
+                }
+            }
+        }
+    }
+
+    private static void assertSubmittedNotesConfirmed(ReviewedResumeDto dto) {
+        List<List<ParsedResumeDto.FieldNote>> all = new ArrayList<>();
+        if (dto.getEngineer() != null) {
+            all.add(dto.getEngineer().getNotes());
+        }
+        if (dto.getSkills() != null) {
+            dto.getSkills().forEach(s -> all.add(s.getNotes()));
+        }
+        if (dto.getCareers() != null) {
+            dto.getCareers().forEach(c -> all.add(c.getNotes()));
+        }
+        for (List<ParsedResumeDto.FieldNote> notes : all) {
+            if (notes == null) {
+                continue;
+            }
+            for (ParsedResumeDto.FieldNote n : notes) {
+                if (n != null && n.needsConfirmation() && !Boolean.TRUE.equals(n.getConfirmed())) {
+                    throw BusinessException.of("error.resume.unconfirmedFields");
+                }
+            }
+        }
+    }
+
+
+    /**
+     * 保存済みの解析結果を必ず読める形で返す。空・破損・オブジェクトでない場合は拒否する。
+     * 要確認のジョブには解析結果が保存されているはずで、読めないまま確定や中間保存を通すと
+     * 注記の照合自体が無効になるため、再解析を促して止める。
+     */
+    private JsonNode requireStoredParsedTree(ResumeIngestion job) {
+        JsonNode stored = storedParsedTree(job);
+        if (stored == null || !stored.isObject()) {
+            log.warn("保存済みの解析結果が空か壊れているため処理を止めました: jobId={}",
+                    job == null ? null : job.getId());
+            throw BusinessException.of("error.resume.parsedDataUnreadable");
+        }
+        return stored;
+    }
+
+    /** 保存済みの解析結果（解析直後は ParsedResumeDto、中間保存後は ReviewedResumeDto の JSON）。読めなければ null。 */
+    private JsonNode storedParsedTree(ResumeIngestion job) {
+        String json = job == null ? null : job.getParsedJson();
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception e) {
+            log.warn("保存済みの解析結果を読めませんでした: jobId={}", job.getId());
+            return null;
+        }
+    }
+
+    /**
+     * 中間保存で、解析時の警告と注記を落とさない。クライアントが送らなかった警告は保存済みから引き継ぎ、
+     * 送られなかった注記は対応する行に付け直す（行を消した場合は付け直さない）。
+     * これが無いと、中間保存を挟むだけで警告が見えなくなり、確定時の注記照合もすり抜けられる。
+     */
+    private void mergeStoredNotesAndWarnings(ResumeIngestion job, ReviewedResumeDto dto) {
+        // 保存済みの解析結果が読めないまま中間保存で上書きすると、注記も警告も無い内容に
+        // 洗い替えられて確定時の照合をすり抜けられるため、ここでも拒否して再解析を促す
+        JsonNode stored = requireStoredParsedTree(job);
+        if (dto == null) {
+            return;
+        }
+        List<String> warnings = new ArrayList<>();
+        for (JsonNode w : stored.path("warnings")) {
+            if (w.isTextual() && !warnings.contains(w.asText())) {
+                warnings.add(w.asText());
+            }
+        }
+        if (dto.getWarnings() != null) {
+            for (String w : dto.getWarnings()) {
+                if (w != null && !warnings.contains(w)) {
+                    warnings.add(w);
+                }
+            }
+        }
+        if (!warnings.isEmpty()) {
+            dto.setWarnings(warnings);
+        }
+        JsonNode submitted = objectMapper.valueToTree(dto);
+        if (submitted == null) {
+            return;
+        }
+        for (OwnerMatch match : matchOwners(stored, submitted, dto, false)) {
+            List<ParsedResumeDto.FieldNote> notes = match.submittedNotes() == null
+                    ? new ArrayList<>() : new ArrayList<>(match.submittedNotes());
+            boolean changed = false;
+            for (JsonNode note : notesOf(match.stored())) {
+                if (notes.stream().noneMatch(n -> sameNote(note, n))) {
+                    notes.add(toFieldNote(note));
+                    changed = true;
+                }
+            }
+            if (changed) {
+                match.setNotes().accept(notes);
+            }
+        }
+    }
+
+    /** 解析結果の注記は、解析側（AI 含む）が確認済みにできないよう、保存前に確認フラグを落とす。 */
+    private static void clearNoteConfirmations(ParsedResumeDto parsed) {
+        if (parsed == null) {
+            return;
+        }
+        List<List<ParsedResumeDto.FieldNote>> all = new ArrayList<>();
+        if (parsed.getEngineer() != null) {
+            all.add(parsed.getEngineer().getNotes());
+        }
+        if (parsed.getSkills() != null) {
+            parsed.getSkills().forEach(s -> all.add(s == null ? null : s.getNotes()));
+        }
+        if (parsed.getCareers() != null) {
+            parsed.getCareers().forEach(c -> all.add(c == null ? null : c.getNotes()));
+        }
+        for (List<ParsedResumeDto.FieldNote> notes : all) {
+            if (notes != null) {
+                notes.forEach(n -> {
+                    if (n != null) {
+                        n.setConfirmed(null);
+                    }
+                });
+            }
+        }
+    }
+
+    /** 保存済みと提出された、注記を持つ単位（基本情報・スキル 1 件・経歴 1 件）の対応。 */
+    private record OwnerMatch(JsonNode stored, JsonNode submitted,
+                              List<ParsedResumeDto.FieldNote> submittedNotes,
+                              Consumer<List<ParsedResumeDto.FieldNote>> setNotes) {
+    }
+
+    /**
+     * 保存済みの基本情報・スキル・経歴を、提出されたものに対応付ける。
+     * スキルは名前、経歴は期間と案件名で対応付ける。対応が付かない保存済みの行は、
+     * 確認者が消したものとして扱う。
+     *
+     * @param positionalFallback 対応が付かなかった保存済みの行を、余った提出行と並び順で対応付けるか。
+     *                           確定時の照合では、名前・期間を書き換えたうえに行数を変えて注記を
+     *                           落とす提出を、行の削除と区別するため使う。余った提出行が無い分
+     *                           （純粋な削除）だけ対応付けず、消した行として扱う。
+     *                           中間保存では使わない。行を消して別の行を足しただけの保存で、
+     *                           消した行の注記が名前も期間も違う行に付け直されてしまうため。
+     */
+    private static List<OwnerMatch> matchOwners(JsonNode stored, JsonNode submitted, ReviewedResumeDto dto,
+                                                boolean positionalFallback) {
+        List<OwnerMatch> matches = new ArrayList<>();
+        if (dto.getEngineer() != null && stored.hasNonNull("engineer") && submitted.hasNonNull("engineer")) {
+            matches.add(new OwnerMatch(stored.get("engineer"), submitted.get("engineer"),
+                    dto.getEngineer().getNotes(), dto.getEngineer()::setNotes));
+        }
+        List<JsonNode> storedSkills = arrayOf(stored.get("skills"));
+        List<JsonNode> submittedSkills = arrayOf(submitted.get("skills"));
+        if (dto.getSkills() != null) {
+            Set<Integer> used = new HashSet<>();
+            List<Integer> unmatchedStored = new ArrayList<>();
+            for (int i = 0; i < storedSkills.size(); i++) {
+                int j = findUnused(storedSkills.get(i), submittedSkills, used, "name");
+                if (j >= 0 && j < dto.getSkills().size() && dto.getSkills().get(j) != null) {
+                    used.add(j);
+                    ReviewedResumeDto.SkillPart part = dto.getSkills().get(j);
+                    matches.add(new OwnerMatch(storedSkills.get(i), submittedSkills.get(j),
+                            part.getNotes(), part::setNotes));
+                } else {
+                    unmatchedStored.add(i);
+                }
+            }
+            if (positionalFallback) {
+                pairUnmatched(unmatchedStored, submittedSkills, used, dto.getSkills().size(),
+                        (i, j) -> {
+                            ReviewedResumeDto.SkillPart part = dto.getSkills().get(j);
+                            return part == null ? null : new OwnerMatch(storedSkills.get(i),
+                                    submittedSkills.get(j), part.getNotes(), part::setNotes);
+                        }, matches);
+            }
+        }
+        List<JsonNode> storedCareers = arrayOf(stored.get("careers"));
+        List<JsonNode> submittedCareers = arrayOf(submitted.get("careers"));
+        if (dto.getCareers() != null) {
+            Set<Integer> used = new HashSet<>();
+            List<Integer> unmatchedStored = new ArrayList<>();
+            for (int i = 0; i < storedCareers.size(); i++) {
+                int j = findCareer(storedCareers.get(i), submittedCareers, used);
+                if (j >= 0 && j < dto.getCareers().size() && dto.getCareers().get(j) != null) {
+                    used.add(j);
+                    ReviewedResumeDto.CareerPart part = dto.getCareers().get(j);
+                    matches.add(new OwnerMatch(storedCareers.get(i), submittedCareers.get(j),
+                            part.getNotes(), part::setNotes));
+                } else {
+                    unmatchedStored.add(i);
+                }
+            }
+            if (positionalFallback) {
+                pairUnmatched(unmatchedStored, submittedCareers, used, dto.getCareers().size(),
+                        (i, j) -> {
+                            ReviewedResumeDto.CareerPart part = dto.getCareers().get(j);
+                            return part == null ? null : new OwnerMatch(storedCareers.get(i),
+                                    submittedCareers.get(j), part.getNotes(), part::setNotes);
+                        }, matches);
+            }
+        }
+        return matches;
+    }
+
+    /**
+     * 対応が付かなかった保存済みの行を、余った提出行と並び順に対応付ける（確定時の照合用）。
+     * 件数が同じ場合だけでなく、行を足して件数を変えた場合も、書き換えた行の注記が
+     * 「消えた行」として素通りしないようにする。余った提出行が無い保存済みの行は
+     * 確認者が消したものとして対応付けない。
+     */
+    private static void pairUnmatched(List<Integer> unmatchedStored, List<JsonNode> submitted,
+                                      Set<Integer> used, int submittedSize,
+                                      java.util.function.BiFunction<Integer, Integer, OwnerMatch> factory,
+                                      List<OwnerMatch> matches) {
+        List<Integer> spare = new ArrayList<>();
+        for (int j = 0; j < submitted.size() && j < submittedSize; j++) {
+            if (!used.contains(j)) {
+                spare.add(j);
+            }
+        }
+        int pairs = Math.min(unmatchedStored.size(), spare.size());
+        for (int k = 0; k < pairs; k++) {
+            OwnerMatch match = factory.apply(unmatchedStored.get(k), spare.get(k));
+            if (match != null) {
+                matches.add(match);
+            }
+        }
+    }
+
+    private static int findUnused(JsonNode stored, List<JsonNode> submitted, Set<Integer> used, String keyField) {
+        String key = textOrNull(stored.get(keyField));
+        if (key == null) {
+            return -1;
+        }
+        for (int j = 0; j < submitted.size(); j++) {
+            if (!used.contains(j) && key.equals(textOrNull(submitted.get(j).get(keyField)))) {
+                return j;
+            }
+        }
+        return -1;
+    }
+
+    private static int findCareer(JsonNode stored, List<JsonNode> submitted, Set<Integer> used) {
+        int best = -1;
+        int bestScore = 1;
+        for (int j = 0; j < submitted.size(); j++) {
+            if (used.contains(j)) {
+                continue;
+            }
+            JsonNode candidate = submitted.get(j);
+            int score = 0;
+            if (sameText(stored, candidate, "periodFrom")) {
+                score += 2;
+            }
+            if (sameText(stored, candidate, "projectName")) {
+                score += 2;
+            }
+            if (sameText(stored, candidate, "periodTo")) {
+                score += 1;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = j;
+            }
+        }
+        return best;
+    }
+
+    private static boolean sameText(JsonNode a, JsonNode b, String field) {
+        String av = textOrNull(a.get(field));
+        return av != null && av.equals(textOrNull(b.get(field)));
+    }
+
+    private static List<JsonNode> arrayOf(JsonNode node) {
+        List<JsonNode> result = new ArrayList<>();
+        if (node != null && node.isArray()) {
+            node.forEach(result::add);
+        }
+        return result;
+    }
+
+    private static List<JsonNode> notesOf(JsonNode owner) {
+        return owner == null ? List.of() : arrayOf(owner.get("notes"));
+    }
+
+    private static boolean needsConfirmation(JsonNode note) {
+        String status = textOrNull(note.get("status"));
+        return ParsedResumeDto.FieldNote.INFERRED.equals(status)
+                || ParsedResumeDto.FieldNote.CORRECTED.equals(status);
+    }
+
+    /** 同じ注記か（項目・種別・原文・場所で見る。説明文の違いでは別物にしない）。 */
+    private static boolean sameNote(JsonNode stored, ParsedResumeDto.FieldNote submitted) {
+        return submitted != null
+                && java.util.Objects.equals(textOrNull(stored.get("field")), submitted.getField())
+                && java.util.Objects.equals(textOrNull(stored.get("status")), submitted.getStatus())
+                && java.util.Objects.equals(textOrNull(stored.get("raw")), submitted.getRaw())
+                && java.util.Objects.equals(textOrNull(stored.get("source")), submitted.getSource());
+    }
+
+    private static ParsedResumeDto.FieldNote toFieldNote(JsonNode note) {
+        ParsedResumeDto.FieldNote result = new ParsedResumeDto.FieldNote(
+                textOrNull(note.get("field")), textOrNull(note.get("status")),
+                textOrNull(note.get("raw")), textOrNull(note.get("source")),
+                textOrNull(note.get("message")));
+        result.setConfirmed(booleanOrNull(note.get("confirmed")));
+        return result;
+    }
+
+    private static String textOrNull(JsonNode node) {
+        return node == null || node.isNull() ? null : node.asText();
+    }
+
+    private static Boolean booleanOrNull(JsonNode node) {
+        return node == null || !node.isBoolean() ? null : node.asBoolean();
+    }
+
+    private static boolean jsonEquals(JsonNode a, JsonNode b) {
+        boolean aEmpty = a == null || a.isNull();
+        boolean bEmpty = b == null || b.isNull();
+        if (aEmpty || bEmpty) {
+            return aEmpty == bEmpty;
+        }
+        if (a.isNumber() && b.isNumber()) {
+            return a.decimalValue().compareTo(b.decimalValue()) == 0;
+        }
+        return a.equals(b);
+    }
+
+    /** レビューメモは確定時に技能名の寄せを追記する分を空けるため、入力時点で上限を明示して止める。 */
+    private static void assertReviewNoteLength(String reviewNote) {
+        if (reviewNote != null && reviewNote.length() > com.ses.service.SkillTagResolver.REVIEW_NOTE_MAX_LENGTH) {
+            throw BusinessException.of("error.ingestion.reviewNoteTooLong");
+        }
     }
 
     private ResumeIngestion getJobOrThrow(Long id) {
@@ -430,12 +869,18 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         return baseMapper.casStatusForTenant(id, tenantId, fromStatus, toStatus, expectedVersion) == 1;
     }
 
-    private void updateFailed(Long id, String tenantId, String message) {
-        ResumeIngestion job = baseMapper.selectByIdForTenant(id, tenantId);
-        if (job != null) {
+    /**
+     * 解析失敗を記録する。version は「抽出中」へ遷移したときのもので、状態が進んでいれば何もしない。
+     * 記録自体が失敗しても（DB 障害・メモリ不足の直後等）例外を外へ出さない。
+     * その場合はジョブが「抽出中」のまま残るが、一定時間後に再解析で回復できる。
+     */
+    private void updateFailed(Long id, String tenantId, String message, int parsingVersion) {
+        try {
             baseMapper.updateFailedForTenant(id, tenantId,
                     message != null && message.length() > 500 ? message.substring(0, 500) : message,
-                    versionOf(job));
+                    parsingVersion);
+        } catch (Throwable failure) {
+            log.error("解析失敗の記録にも失敗しました: jobId={}", id, failure);
         }
     }
 

@@ -23,9 +23,9 @@ import java.util.zip.ZipInputStream;
  */
 public enum FileKind {
 
-    /** スキルシート: pdf / xlsx / docx、最大10MB */
+    /** スキルシート: pdf / xlsx / xls / docx、最大10MB（xls はマクロ・埋め込みオブジェクト・暗号化の無いものだけ） */
     SKILL_SHEET(
-            Set.of("pdf", "xlsx", "docx"),
+            Set.of("pdf", "xlsx", "xls", "docx"),
             10L * 1024 * 1024),
 
     /** 顔写真: png / jpg / jpeg、最大2MB */
@@ -120,6 +120,7 @@ public enum FileKind {
             case "pdf" -> ct.equals("application/pdf");
             case "docx" -> ct.equals("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
             case "xlsx" -> ct.equals("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            case "xls" -> ct.equals("application/vnd.ms-excel");
             case "png" -> ct.equals("image/png");
             case "jpg", "jpeg" -> ct.equals("image/jpeg");
             case "eml" -> ct.equals("message/rfc822");
@@ -140,6 +141,7 @@ public enum FileKind {
             case "pdf" -> isPdf(data);
             case "png", "jpg", "jpeg" -> isDecodedImage(ext, data);
             case "docx", "xlsx" -> isOoxml(ext, data);
+            case "xls" -> isLegacyXls(data);
             case "eml", "txt" -> isText(data);
             case "csv" -> isText(data) && !(data.length >= 2 && data[0] == 'P' && data[1] == 'K');
             case "json" -> isText(data) && data[0] == '{';
@@ -239,9 +241,161 @@ public enum FileKind {
         if (hasWord == hasExcel) {
             return false;
         }
+        // 外部リンク（DDE を含む）を持つブックは受け付けない。ダウンロードした人が Excel で開くと
+        // 外部参照の更新や DDE 実行を求められるため。スキルシートは自己完結しているべきものとして扱う
+        if ("xlsx".equals(extension)
+                && entries.stream().anyMatch(name -> name.startsWith("xl/externalLinks/"))) {
+            return false;
+        }
         return "docx".equals(extension)
                 ? hasWord && contentTypes.contains("wordprocessingml.document.main+xml")
                 : hasExcel && contentTypes.contains("spreadsheetml.sheet.main+xml");
+    }
+
+    /**
+     * 旧形式の Excel（BIFF8、OLE2 の複合文書）か。{@code Workbook} ストリームがあり、VBA マクロ・
+     * 埋め込みオブジェクト・暗号化・Word 文書のストリームが無いものだけを通す。
+     */
+    private static boolean isLegacyXls(byte[] data) {
+        if (!startsWith(data, new byte[]{(byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0,
+                (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1})) {
+            return false;
+        }
+        try (org.apache.poi.poifs.filesystem.POIFSFileSystem fs =
+                     new org.apache.poi.poifs.filesystem.POIFSFileSystem(new ByteArrayInputStream(data))) {
+            org.apache.poi.poifs.filesystem.DirectoryNode root = fs.getRoot();
+            if (!root.hasEntry("Workbook")) {
+                return false;
+            }
+            for (org.apache.poi.poifs.filesystem.Entry entry : root) {
+                String name = entry.getName();
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (lower.startsWith("_vba_project") || lower.equals("macros") || lower.equals("objectpool")
+                        || lower.startsWith("mbd") || lower.equals("encryptedpackage") || lower.equals("encryptioninfo")
+                        || lower.equals("worddocument") || lower.equals("\u0001ole10native")) {
+                    return false;
+                }
+            }
+            // 暗号化（FILEPASS）・Excel 4.0 マクロシート・Auto_Open 等は Workbook ストリームの中にあるため、
+            // OLE のエントリ名だけでは見えない。BIFF レコードを走査して弾く
+            return isWorkbookStreamClean(root);
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Workbook ストリームの BIFF レコードを走査し、暗号化・マクロシート・自動実行の定義名・外部リンク（DDE を含む）が無いことを確かめる。
+     * レコードの並びが壊れているものは Excel として扱わない。
+     */
+    private static boolean isWorkbookStreamClean(org.apache.poi.poifs.filesystem.DirectoryNode root) throws IOException {
+        org.apache.poi.poifs.filesystem.DocumentEntry workbook =
+                (org.apache.poi.poifs.filesystem.DocumentEntry) root.getEntry("Workbook");
+        byte[] stream;
+        try (org.apache.poi.poifs.filesystem.DocumentInputStream in =
+                     new org.apache.poi.poifs.filesystem.DocumentInputStream(workbook)) {
+            stream = in.readAllBytes();
+        }
+        int offset = 0;
+        boolean sawBof = false;
+        while (offset + 4 <= stream.length) {
+            int sid = (stream[offset] & 0xFF) | ((stream[offset + 1] & 0xFF) << 8);
+            int length = (stream[offset + 2] & 0xFF) | ((stream[offset + 3] & 0xFF) << 8);
+            int data = offset + 4;
+            if (data + length > stream.length) {
+                return false;
+            }
+            switch (sid) {
+                case 0x0809 -> sawBof = true; // BOF
+                case 0x002F -> {
+                    return false; // FILEPASS: 暗号化（RC4 等）
+                }
+                case 0x0085 -> { // BOUNDSHEET: 6 バイト目がシート種別（1=Excel 4.0 マクロ、6=VB モジュール）
+                    if (length >= 6 && (stream[data + 5] == 0x01 || stream[data + 5] == 0x06)) {
+                        return false;
+                    }
+                }
+                case 0x0018 -> { // NAME: Auto_Open 等の自動実行の定義名
+                    if (isAutoRunName(stream, data, length)) {
+                        return false;
+                    }
+                }
+                case 0x01AE -> { // SUPBOOK: 外部ブック・DDE・アドインへの参照先
+                    if (isExternalSupBook(stream, data, length)) {
+                        return false;
+                    }
+                }
+                case 0x0023 -> { // EXTERNNAME: DDE / OLE リンクの項目
+                    if (length >= 2 && (stream[data] & 0x1E) != 0) {
+                        return false;
+                    }
+                }
+                default -> {
+                }
+            }
+            offset = data + length;
+        }
+        return sawBof;
+    }
+
+
+    /**
+     * SUPBOOK が外部参照（外部ブック・DDE/OLE・アドイン）か。
+     * 自ブック参照（cch=0x0401）は通常の xls にも入るため通す。同シート参照（virtPath が
+     * U+0000 で始まる）と未使用スロット（空白 1 文字）も外部参照ではないので通す。
+     * それ以外の virtPath を持つものは、Excel で開いたときに外部参照の更新や
+     * DDE 実行（=cmd|'/c ...'!A0 等）を求められるため受け付けない。
+     */
+    private static boolean isExternalSupBook(byte[] stream, int data, int length) {
+        if (length < 4) {
+            return true; // 壊れたレコードは安全側に倒す
+        }
+        int cch = (stream[data + 2] & 0xFF) | ((stream[data + 3] & 0xFF) << 8);
+        if (cch == 0x0401) {
+            return false; // 自ブック参照
+        }
+        if (cch < 1 || cch > 0xFF) {
+            return true; // アドイン参照（0x3A01）や未知の種別
+        }
+        if (length < 6) {
+            return true;
+        }
+        boolean unicode = (stream[data + 4] & 0x01) != 0;
+        int first = stream[data + 5] & 0xFF;
+        if (unicode && length >= 7) {
+            first |= (stream[data + 6] & 0xFF) << 8;
+        }
+        return first != 0 && !(cch == 1 && first == ' ');
+    }
+
+    /** NAME レコードの定義名が Auto_Open / Auto_Close / Auto_Activate / Auto_Deactivate か。 */
+    private static boolean isAutoRunName(byte[] stream, int data, int length) {
+        // BIFF8 NAME: ヘッダ 14 バイトの後に、文字コードのフラグ 1 バイトと定義名が続く
+        if (length < 15) {
+            return false;
+        }
+        int nameLength = stream[data + 3] & 0xFF;
+        // 組み込み名（grbit の fBuiltin ビット 0x0020）は名前が文字列でなく 1 バイトのコードで入る。
+        // Auto_Open=0x01、Auto_Close=0x02、Auto_Activate=0x0A、Auto_Deactivate=0x0B。
+        // 通常の BIFF8 ではこちらが標準の入り方なので、文字列比較だけでは捕まえられない
+        int grbit = (stream[data] & 0xFF) | ((stream[data + 1] & 0xFF) << 8);
+        if ((grbit & 0x0020) != 0 && nameLength >= 1) {
+            int code = stream[data + 15] & 0xFF;
+            return code == 0x01 || code == 0x02 || code == 0x0A || code == 0x0B;
+        }
+        boolean unicode = (stream[data + 14] & 0x01) != 0;
+        int nameStart = data + 15;
+        int bytesPerChar = unicode ? 2 : 1;
+        if (nameStart + nameLength * bytesPerChar > data + length) {
+            return false;
+        }
+        StringBuilder name = new StringBuilder(nameLength);
+        for (int i = 0; i < nameLength; i++) {
+            name.append((char) (stream[nameStart + i * bytesPerChar] & 0xFF));
+        }
+        String normalized = name.toString().toLowerCase(Locale.ROOT);
+        return normalized.equals("auto_open") || normalized.equals("auto_close")
+                || normalized.equals("auto_activate") || normalized.equals("auto_deactivate");
     }
 
     private static boolean isExecutableArchiveEntry(String name) {

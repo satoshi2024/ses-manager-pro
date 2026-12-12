@@ -4,11 +4,15 @@ import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import com.ses.common.exception.BusinessException;
 import com.ses.config.UploadProperties;
+import com.ses.service.DocumentGridExtractor;
 import com.ses.service.DocumentTextExtractor;
 import com.ses.service.FileStorageService;
+import com.ses.service.resume.parse.ExcelGridReader;
+import com.ses.service.resume.parse.DocxGridReader;
+import com.ses.service.resume.parse.PdfGridReader;
+import com.ses.service.resume.parse.WorkbookGrid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.apache.poi.xwpf.extractor.XWPFWordExtractor;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,17 +26,27 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Locale;
+import java.util.Optional;
 
 /**
- * PDF/docx/xlsx ファイルからプレーンテキストを抽出するサービス実装。
+ * PDF/docx/xlsx/xls ファイルからプレーンテキストを抽出するサービス実装。
+ *
+ * <p>Excel は {@link ExcelGridReader} で読み、非表示のシート・行・列を除き、数式はキャッシュ済みの計算結果、
+ * 日付は {@code yyyy-MM-dd} で取り出す。表の構造が要る規則解析には {@link #extractGrid} で格子のまま渡す。
+ * PDF の格子は {@link PdfGridReader} が罫線から復元する（罫線の無い PDF は格子を返さない）。
+ * Word（docx）は {@link DocxGridReader} が本文の段落と表を順に 1 枚の格子へ積む。</p>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class DocumentTextExtractorImpl implements DocumentTextExtractor {
+public class DocumentTextExtractorImpl implements DocumentTextExtractor, DocumentGridExtractor {
 
     /** 抽出テキストの上限文字数（AIトークン超過防止） */
     private static final int MAX_CHARS = 60_000;
+    /** テキストとして読み込む上限バイト数（上限文字数分に足りるだけ読む）。 */
+    private static final int MAX_TEXT_BYTES = 1_000_000;
+    /** PDF のテキスト抽出で読むページ数の上限（格子復元と同じ）。 */
+    private static final int MAX_PDF_PAGES = 30;
 
     private final UploadProperties uploadProperties;
 
@@ -44,9 +58,35 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor {
     }
 
     @Override
+    public Optional<WorkbookGrid> extractGrid(String storedFileName, String ext) {
+        String normalizedExt = ext == null ? "" : ext.trim().toLowerCase(Locale.ROOT);
+        boolean excel = "xlsx".equals(normalizedExt) || "xls".equals(normalizedExt);
+        boolean pdf = "pdf".equals(normalizedExt);
+        boolean docx = "docx".equals(normalizedExt);
+        if (!isSafeName(storedFileName) || !(excel || pdf || docx)) {
+            return Optional.empty();
+        }
+        try (InputStream is = openInputStream(storedFileName)) {
+            if (is == null) {
+                return Optional.empty();
+            }
+            // PDF は罫線から格子を復元する。罫線が無い PDF は空になり、呼び出し側がテキスト解析へ戻る
+            WorkbookGrid grid = pdf ? PdfGridReader.read(is) : docx ? DocxGridReader.read(is) : ExcelGridReader.read(is);
+            return grid.isEmpty() ? Optional.empty() : Optional.of(grid);
+        } catch (Exception e) {
+            log.error("表の読み出しに失敗しました: fileName={}", storedFileName, e);
+            return Optional.empty();
+        }
+    }
+
+    private static boolean isSafeName(String storedFileName) {
+        return storedFileName != null && !storedFileName.isBlank()
+                && !storedFileName.contains("/") && !storedFileName.contains("\\") && !storedFileName.contains("..");
+    }
+
+    @Override
     public String extract(String storedFileName, String ext) {
-        if (storedFileName == null || storedFileName.isBlank()
-                || storedFileName.contains("/") || storedFileName.contains("\\") || storedFileName.contains("..")) {
+        if (!isSafeName(storedFileName)) {
             log.warn("不正な保存ファイル名のため抽出をスキップしました: {}", storedFileName);
             return "";
         }
@@ -63,8 +103,8 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor {
             String text = switch (normalizedExt) {
                 case "pdf" -> extractPdf(is);
                 case "docx" -> extractDocx(is);
-                case "xlsx" -> extractXlsx(is);
-                case "txt", "eml" -> new String(is.readAllBytes(), StandardCharsets.UTF_8);
+                case "xlsx", "xls" -> ExcelGridReader.read(is).toPlainText();
+                case "txt", "eml" -> new String(is.readNBytes(MAX_TEXT_BYTES), StandardCharsets.UTF_8);
                 default -> {
                     log.warn("未対応のファイル形式: {}", ext);
                     yield "";
@@ -125,7 +165,8 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor {
         try (PdfReader reader = new PdfReader(is)) {
             PdfTextExtractor extractor = new PdfTextExtractor(reader);
             StringBuilder sb = new StringBuilder();
-            for (int i = 1; i <= reader.getNumberOfPages(); i++) {
+            int pages = Math.min(reader.getNumberOfPages(), MAX_PDF_PAGES);
+            for (int i = 1; i <= pages && sb.length() <= MAX_CHARS; i++) {
                 sb.append(extractor.getTextFromPage(i)).append("\n");
             }
             return sb.toString();
@@ -136,26 +177,6 @@ public class DocumentTextExtractorImpl implements DocumentTextExtractor {
         try (XWPFDocument doc = new XWPFDocument(is);
              XWPFWordExtractor extractor = new XWPFWordExtractor(doc)) {
             return extractor.getText();
-        }
-    }
-
-    private String extractXlsx(InputStream is) throws Exception {
-        try (XSSFWorkbook workbook = new XSSFWorkbook(is)) {
-            StringBuilder sb = new StringBuilder();
-            org.apache.poi.ss.usermodel.DataFormatter dataFormatter = new org.apache.poi.ss.usermodel.DataFormatter();
-            for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
-                var sheet = workbook.getSheetAt(i);
-                for (var row : sheet) {
-                    for (var cell : row) {
-                        String cellValue = dataFormatter.formatCellValue(cell);
-                        if (cellValue != null && !cellValue.isBlank()) {
-                            sb.append(cellValue).append(" ");
-                        }
-                    }
-                    sb.append("\n");
-                }
-            }
-            return sb.toString();
         }
     }
 }

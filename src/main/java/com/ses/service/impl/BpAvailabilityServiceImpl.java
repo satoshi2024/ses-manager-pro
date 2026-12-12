@@ -145,10 +145,13 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
             try {
                 List<String> skills = objectMapper.readValue(availability.getSkillsJson(), new TypeReference<List<String>>() {});
                 List<EngineerSkill> engineerSkills = new java.util.ArrayList<>();
+                List<com.ses.service.SkillTagResolver.ResolvedSkill> resolvedSkills = new java.util.ArrayList<>();
                 for (String skill : skills) {
-                    Long skillId = skillTagResolver.resolveOrCreate(skill);
+                    com.ses.service.SkillTagResolver.ResolvedSkill resolved =
+                            skillTagResolver.resolveOrCreateDetailed(skill);
+                    resolvedSkills.add(resolved);
                     EngineerSkill engSkill = new EngineerSkill();
-                    engSkill.setSkillId(skillId);
+                    engSkill.setSkillId(resolved.skillId());
                     engSkill.setProficiency("中級"); // Default value
                     engineerSkills.add(engSkill);
                 }
@@ -164,6 +167,15 @@ public class BpAvailabilityServiceImpl extends ServiceImpl<BpAvailabilityMapper,
                     return item;
                 }).toList());
                 engineerSkillService.replaceSkills(engineer.getId(), request);
+                // 寄せたスキル名は要員と稼働情報の備考に残し、要員化後に確認できるようにする
+                String mergeNote = com.ses.service.SkillTagResolver.mergeNote(resolvedSkills);
+                if (mergeNote != null) {
+                    engineer.setRemarks(com.ses.service.SkillTagResolver.appendMergeNote(
+                            engineer.getRemarks(), resolvedSkills, 2000));
+                    engineerService.updateById(engineer);
+                    availability.setRemarks(com.ses.service.SkillTagResolver.appendMergeNote(
+                            availability.getRemarks(), resolvedSkills, 500));
+                }
             } catch (Exception e) {
                 if (e instanceof BusinessException businessException) {
                     throw businessException;

@@ -142,7 +142,7 @@ UNION ALL SELECT 'HR', id FROM m_menu WHERE menu_key = 'resume-ingestion';
     希望単価は**円単位の数値**（※単位規約は A7-24/A8-01 で確定した共通フォーマッタに従う）」を指示。
   - 応答はコードフェンス除去 → `ObjectMapper` で `ParsedResumeDto` へ。パース不能時は1度だけ
     「JSONのみで再出力」を促すリトライ、なお失敗なら例外。
-- `MockResumeParseServiceImpl`（`ai.provider=mock`）：正規表現で氏名候補・スキル語・年数を拾う簡易抽出。
+- `RuleBasedResumeParseServiceImpl`（`ai.provider` が gemini 以外）：表の構造（Excel・罫線のある PDF・Word）または抽出テキストを規則で解析し、推定・補正した項目に注記を付ける。
   機能が AI 無効でも「要確認」まで進む（requirements 2-6）。
 
 ### 3.4 取込サービス `service/ResumeIngestionService` + impl
@@ -224,7 +224,7 @@ UNION ALL SELECT 'HR', id FROM m_menu WHERE menu_key = 'resume-ingestion';
 ## 7. テスト方針
 
 - `ResumeTextExtractorImplTest`：pdf/docx/xlsx の各サンプルからテキスト抽出、空PDFで空文字。
-- `MockResumeParseServiceImplTest`：既知テキストから氏名・スキルを抽出。
+- `RuleBasedResumeParseServiceImplTest`・`ResumeGridParserTest`：既知の表・テキストから氏名・スキルを抽出。
 - `ResumeIngestionServiceImplTest`：
   - `parseAsync` 成功→要確認、抽出0字→失敗、AI例外→失敗＋error_message。
   - `confirm` 成功で 要員＋スキル（未登録名の自動作成含む）＋経歴が生成、状態=確定済。

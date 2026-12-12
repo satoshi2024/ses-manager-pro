@@ -1,0 +1,150 @@
+# スキルシート取込（規則解析）のスキル名辞書。
+# 書式: 正式名<TAB>別名|別名|...  （# から始まる行は注記）
+# 比較は NFKC・小文字・空白と「. - _ ・」を除いた形で行うため、大文字小文字や空白・点の有無だけの違いは別名に書かなくてよい。
+# 末尾の版番号（Java17・Vue3・Oracle19c 等）も自動で外すので書かなくてよい。
+# マスタ（m_skill_tag）に同じ比較形のタグがある場合は、マスタの表記が正式名になる。
+# 承認済みの別名（t_skill_tag_alias）はこの辞書より優先する。
+#
+# ---- 言語 ----
+Java	ジャバ|JDK|J2EE|JavaEE|Jakarta EE
+JavaScript	JS|ECMAScript|ES6|Javascript(ES6)
+TypeScript	TS
+Python	パイソン|Python3
+PHP
+Ruby	ルビー
+Go	Golang|Go言語
+Kotlin
+Swift
+Objective-C	ObjC|ObjectiveC
+C	C言語
+C++	CPP|Cplusplus|VC++|Visual C++
+C#	CSharp|C♯|Visual C#
+VB.NET	VB .NET|Visual Basic .NET
+VB	VB6|Visual Basic|VisualBasic
+VBA	ExcelVBA|Excel VBA|AccessVBA|Access VBA|マクロ
+COBOL	コボル|COBOL/400
+PL/SQL	PLSQL
+T-SQL	TSQL|Transact-SQL
+SQL
+Shell	シェル|ShellScript|シェルスクリプト|Bash|sh|ksh|csh
+PowerShell
+Perl
+Scala
+Rust
+R言語
+Dart
+HTML	HTML5
+CSS	CSS3|SCSS|Sass
+JSP
+ABAP
+RPG
+Groovy
+Lua
+MATLAB
+# ---- フレームワーク・ライブラリ ----
+Spring	Spring Framework|SpringFramework|Spring MVC|SpringMVC
+Spring Boot	SpringBoot|Springboot|Spring-Boot
+Spring Batch	SpringBatch
+Spring Security
+MyBatis	iBATIS|MyBatis-Plus|MyBatisPlus
+Hibernate
+Struts	Struts2|Struts1|Apache Struts
+Seasar2	Seasar|SAStruts
+JSF
+Thymeleaf
+Laravel
+CakePHP
+Symfony
+Ruby on Rails	Rails|RoR
+Django
+Flask
+FastAPI
+React	React.js|ReactJS
+React Native
+Next.js	NextJS
+Nuxt.js	Nuxt|NuxtJS
+Vue.js	Vue|VueJS
+Angular
+AngularJS	Angular.js
+Node.js	Node|NodeJS
+Express	Express.js
+NestJS	Nest.js
+jQuery	JQuery|Jquery
+Bootstrap
+.NET	dotnet|.NET Framework|.NET Core|ASP.NET|ASP.NET Core|ASP.NET MVC
+Flutter
+Unity
+TensorFlow
+PyTorch
+pandas
+Selenium
+JUnit
+Android	アンドロイド
+iOS
+# ---- データベース ----
+Oracle	Oracle Database|OracleDB|オラクル
+MySQL	マイエスキューエル
+PostgreSQL	Postgres|PostgreSQL|ポスグレ
+SQL Server	SQLServer|MSSQL|MS SQL Server|Microsoft SQL Server
+DB2	IBM DB2
+Access	MS Access|MSAccess|Microsoft Access
+SQLite
+MongoDB	Mongo
+Redis
+DynamoDB
+MariaDB
+Elasticsearch	ElasticSearch|Elastic Search
+HiRDB
+Sybase
+Cassandra
+# ---- クラウド・基盤 ----
+AWS	Amazon Web Services
+Azure	Microsoft Azure|MS Azure
+GCP	Google Cloud|Google Cloud Platform
+Docker	ドッカー
+Kubernetes	k8s|K8S
+Terraform
+Ansible
+Linux	リナックス|CentOS|Ubuntu|Debian|Rocky Linux|AlmaLinux|Amazon Linux
+RHEL	Red Hat|RedHat|Red Hat Enterprise Linux
+Unix	UNIX|AIX|HP-UX|Solaris
+Windows	Win|Windows Server|WindowsServer|WinServer|Windows系
+macOS	Mac|MacOS|Mac OS|OSX|OS X
+Apache	Apache HTTP Server|httpd
+Nginx	nginx
+Tomcat	Apache Tomcat
+WebLogic	Oracle WebLogic|WebLogic Server
+WebSphere	IBM WebSphere|WebSphere Application Server
+JBoss	WildFly
+IIS
+# ---- ツール ----
+Git	ギット
+GitHub
+GitLab
+Subversion	SVN|TortoiseSVN
+Jenkins
+Maven
+Gradle
+Eclipse	Pleiades
+IntelliJ IDEA	IntelliJ|IDEA
+Visual Studio
+VS Code	VSCode|Visual Studio Code
+Jira	JIRA
+Redmine
+Backlog
+Confluence
+A5:SQL Mk-2	A5M2|A5SQL|A5:SQL
+SQL Developer	SQLDeveloper|Oracle SQL Developer
+WinSCP
+Tera Term	TeraTerm
+JP1
+Salesforce
+SAP
+Excel	エクセル|MS Excel
+Servlet	JavaServlet|Java Servlet|サーブレット
+XML
+Ajax
+ASP	Active Server Pages|Classic ASP
+REST API	RestAPI|REST|RESTful|RESTful API|RESTAPI
+intra-mart	イントラマート|intramart
+MyEclipse
