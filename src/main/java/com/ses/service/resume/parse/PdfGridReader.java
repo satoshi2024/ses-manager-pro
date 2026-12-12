@@ -83,10 +83,13 @@ public final class PdfGridReader {
             if (horizontals.size() + verticals.size() < MIN_SEGMENTS || glyphs.isEmpty()) {
                 return new WorkbookGrid(List.of());
             }
-            return new WorkbookGrid(List.of(buildSheet(horizontals, verticals, glyphs)));
+            SheetGrid sheet = buildSheet(horizontals, verticals, glyphs);
+            // 格子を作れない（罫線の無い余白が大きく結合範囲の判定が膨らむ等）ときは空を返し、テキスト解析に戻す
+            return sheet == null ? new WorkbookGrid(List.of()) : new WorkbookGrid(List.of(sheet));
         }
     }
 
+    /** 罫線と文字から格子を作る。結合範囲の判定量が上限を超えたら null（格子を作らない）を返す。 */
     private static SheetGrid buildSheet(List<Segment> horizontals, List<Segment> verticals, List<Glyph> glyphs) {
         List<Float> xs = new ArrayList<>();
         List<Float> ys = new ArrayList<>();
@@ -134,7 +137,20 @@ public final class PdfGridReader {
             }
         }
 
-        // 罫線で区切られていない隣接セルを長方形の結合範囲にまとめる
+        // 文字の振り分けで「列の間に縦罫線があるか」を何度も引くため、行ごとの累積和を作る
+        int[][] rightBorderPrefix = new int[rows][cols + 1];
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                rightBorderPrefix[r][c + 1] = rightBorderPrefix[r][c] + (rightBorder[r][c] ? 1 : 0);
+            }
+        }
+
+        // 罫線で区切られていない隣接セルを長方形の結合範囲にまとめる。
+        // 枠で囲まれていない余白では、広げてから「囲まれていない」と判定して 1 マスに戻すため、
+        // 罫線の位置だけで大きな格子を作られると判定が格子全体の二乗に膨らむ。
+        // 正当な表では判定量は格子全体の数倍に収まるので、作業量に上限を設け、超えたら格子をやめる
+        long workLimit = 8L * rows * cols + 4096;
+        long work = 0;
         int[][] owner = new int[rows][cols];
         for (int[] row : owner) {
             java.util.Arrays.fill(row, -1);
@@ -148,15 +164,31 @@ public final class PdfGridReader {
                 int c2 = c;
                 while (c2 + 1 < cols && !rightBorder[r][c2] && owner[r][c2 + 1] < 0) {
                     c2++;
+                    if (++work > workLimit) {
+                        return null;
+                    }
                 }
                 int r2 = r;
-                while (r2 + 1 < rows && canExtendDown(bottomBorder, rightBorder, owner, r2, c, c2)) {
+                while (r2 + 1 < rows) {
+                    work += c2 - c + 1L;
+                    if (work > workLimit) {
+                        return null;
+                    }
+                    if (!canExtendDown(bottomBorder, rightBorder, owner, r2, c, c2)) {
+                        break;
+                    }
                     r2++;
                 }
-                if ((r2 > r || c2 > c) && !enclosed(rightBorder, bottomBorder, r, c, r2, c2)) {
-                    // 枠で囲まれていない範囲は結合セルではなく、罫線の無い余白。1 マスずつに分ける
-                    r2 = r;
-                    c2 = c;
+                if (r2 > r || c2 > c) {
+                    work += 2L * (r2 - r + c2 - c + 2);
+                    if (work > workLimit) {
+                        return null;
+                    }
+                    if (!enclosed(rightBorder, bottomBorder, r, c, r2, c2)) {
+                        // 枠で囲まれていない範囲は結合セルではなく、罫線の無い余白。1 マスずつに分ける
+                        r2 = r;
+                        c2 = c;
+                    }
                 }
                 int id = regions.size();
                 regions.add(new int[]{r, c, r2, c2});
@@ -191,7 +223,7 @@ public final class PdfGridReader {
                 for (Glyph g : line) {
                     int c = indexOf(colEdges, g.x + g.width / 2, cols);
                     boolean continues = prev != null
-                            && !bordered(rightBorder, r, prevCol, c)
+                            && !bordered(rightBorderPrefix, r, prevCol, c)
                             && g.x - (prev.x + prev.width) <= Math.max(prev.size, g.size) * 1.2f;
                     if (!continues) {
                         runOwner = owner[r][c];
@@ -253,14 +285,11 @@ public final class PdfGridReader {
         return bordered * 4 >= edges * 3;
     }
 
-    /** 列 {@code from} と列 {@code to} の間に縦の罫線があるか。 */
-    private static boolean bordered(boolean[][] right, int r, int from, int to) {
-        for (int c = Math.min(from, to); c < Math.max(from, to); c++) {
-            if (right[r][c]) {
-                return true;
-            }
-        }
-        return false;
+    /** 列 {@code from} と列 {@code to} の間に縦の罫線があるか（行ごとの累積和で引く）。 */
+    private static boolean bordered(int[][] rightBorderPrefix, int r, int from, int to) {
+        int lo = Math.min(from, to);
+        int hi = Math.max(from, to);
+        return rightBorderPrefix[r][hi] > rightBorderPrefix[r][lo];
     }
 
     /** 同じ格子行の文字を、y 座標で文字の行に分ける。 */
@@ -513,6 +542,11 @@ public final class PdfGridReader {
 
         @Override
         public void appendRectangle(Point2D p0, Point2D p1, Point2D p2, Point2D p3) {
+            // 塗り・線が描かれるまで溜まるため、ここでも上限を見る（addLine の上限だけでは
+            // 1 つのパスに矩形を際限なく積んでメモリを使い切れる）
+            if (rectangles.size() >= MAX_SEGMENTS) {
+                throw new IllegalStateException("罫線が多すぎるため読み取れません");
+            }
             float x1 = Math.min(Math.min(x(p0.getX()), x(p1.getX())), Math.min(x(p2.getX()), x(p3.getX())));
             float x2 = Math.max(Math.max(x(p0.getX()), x(p1.getX())), Math.max(x(p2.getX()), x(p3.getX())));
             float y1 = Math.min(Math.min(y(p0.getY()), y(p1.getY())), Math.min(y(p2.getY()), y(p3.getY())));
@@ -528,6 +562,9 @@ public final class PdfGridReader {
 
         @Override
         public void lineTo(float x, float y) {
+            if (lines.size() >= MAX_SEGMENTS) {
+                throw new IllegalStateException("罫線が多すぎるため読み取れません");
+            }
             lines.add(new float[]{x(currentPoint.x), y(currentPoint.y), x(x), y(y)});
             currentPoint = new Point2D.Float(x, y);
         }

@@ -188,6 +188,29 @@ public final class SkillNameNormalizer {
 
     public Resolution resolve(String raw) {
         String cleaned = clean(raw);
+        String current = cleaned;
+        // 「.NET(C#,ASP)」のように括弧で補足が付いていることがある。末尾の括弧書きを外して引き直す。
+        // 再帰にすると括弧の数だけ呼び出しが積み上がり、括弧を何千組も並べた入力で
+        // StackOverflowError になるため、ループにして回数にも上限を付ける
+        for (int attempt = 0; attempt <= 3; attempt++) {
+            Resolution resolved = resolveOnce(raw, current);
+            if (resolved.known()) {
+                return attempt == 0 ? resolved : new Resolution(raw, resolved.name(), Kind.ALIAS);
+            }
+            if (attempt == 3) {
+                break;
+            }
+            String withoutParen = stripTrailingParen(current);
+            if (withoutParen.isEmpty() || withoutParen.equals(current)) {
+                break;
+            }
+            current = withoutParen;
+        }
+        return new Resolution(raw, cleaned, Kind.UNKNOWN);
+    }
+
+    /** 括弧書きの除去を除く解決（完全一致・別名・版番号・綴り補正）。 */
+    private Resolution resolveOnce(String raw, String cleaned) {
         String k = key(cleaned);
         if (k.isEmpty()) {
             return new Resolution(raw, cleaned, Kind.UNKNOWN);
@@ -208,15 +231,28 @@ public final class SkillNameNormalizer {
         if (fuzzy != null) {
             return new Resolution(raw, fuzzy, Kind.FUZZY);
         }
-        // 「.NET(C#,ASP)」のように括弧で補足が付いている。括弧を外して引き直す
-        String withoutParen = cleaned.replaceAll("\\s*[(（][^)）]*[)）]\\s*$", "").strip();
-        if (!withoutParen.isEmpty() && !withoutParen.equals(cleaned)) {
-            Resolution inner = resolve(withoutParen);
-            if (inner.known()) {
-                return new Resolution(raw, inner.name(), Kind.ALIAS);
+        return new Resolution(raw, cleaned, Kind.UNKNOWN);
+    }
+
+    /** 末尾の括弧書きを 1 つ外す（例: {@code .NET(C#,ASP)} → {@code .NET}）。無ければそのまま返す。 */
+    private static String stripTrailingParen(String text) {
+        int end = text.length();
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        if (end == 0 || (text.charAt(end - 1) != ')' && text.charAt(end - 1) != '）')) {
+            return text;
+        }
+        for (int i = end - 2; i >= 0; i--) {
+            char ch = text.charAt(i);
+            if (ch == ')' || ch == '）') {
+                return text;
+            }
+            if (ch == '(' || ch == '（') {
+                return text.substring(0, i).strip();
             }
         }
-        return new Resolution(raw, cleaned, Kind.UNKNOWN);
+        return text;
     }
 
     /** 辞書・版番号の除去で一致するか（綴り補正は含めない）。 */
@@ -271,6 +307,10 @@ public final class SkillNameNormalizer {
     public List<String> findMentions(String text) {
         if (text == null || text.isBlank()) {
             return List.of();
+        }
+        // 辞書の表記ごとに本文を走査するため、際限なく長い本文では先頭だけを見る
+        if (text.length() > 60_000) {
+            text = text.substring(0, 60_000);
         }
         String haystack = Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
         List<int[]> ranges = new ArrayList<>();

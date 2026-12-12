@@ -66,7 +66,10 @@ public class SkillTagResolver {
             return found.getId();
         }
 
-        // 辞書の表記ゆれ（空白・記号・版番号・別名）で既存タグに寄せる。綴りの補正（推定）はここでは行わない
+        // 辞書の表記ゆれ（空白・記号・版番号・別名）で既存タグに寄せる。綴りの補正（推定）はここでは行わない。
+        // マスタ側の表記も辞書の正式名へ寄せてから比べる。マスタに Vue があるときに Vue3 を確定すると、
+        // 入力だけを寄せた正式名 Vue.js とマスタの Vue が一致せず、重複タグを作ってしまうため
+        // （解析時は SkillVocabularyProvider.withMaster がマスタ表記を正式名にして同じことを避けている）。
         SkillNameNormalizer dictionary = SkillNameNormalizer.defaultInstance();
         SkillNameNormalizer.Resolution resolution = dictionary.resolve(skillName);
         boolean known = dictionary.isKnownExactly(skillName);
@@ -79,6 +82,14 @@ public class SkillTagResolver {
                 })
                 .findFirst()
                 .orElse(null);
+        if (found == null && known) {
+            found = tags.stream()
+                    .filter(t -> t.getSkillName() != null && dictionary.isKnownExactly(t.getSkillName())
+                            && SkillNameNormalizer.key(dictionary.resolve(t.getSkillName()).name())
+                                    .equals(canonicalKey))
+                    .findFirst()
+                    .orElse(null);
+        }
         if (found != null) {
             if (!normalize(found.getSkillName()).equals(normalized)) {
                 // 別名・版番号で既存タグへ寄せたことは、後から追えるよう残す

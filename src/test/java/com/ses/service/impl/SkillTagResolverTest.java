@@ -93,4 +93,17 @@ public class SkillTagResolverTest {
         verify(skillTagMapper).insert(created.capture());
         assertEquals("Vue.js", created.getValue().getSkillName());
     }
+
+    @Test
+    void resolveOrCreate_マスタ表記が辞書の正式名と違っても重複タグを作らない() {
+        // マスタには Vue、辞書の正式名は Vue.js。Vue3 / Vue.js のどちらで確定しても既存の Vue に寄せる
+        SkillTag tag = new SkillTag();
+        tag.setId(40L);
+        tag.setSkillName("Vue");
+        when(skillTagMapper.selectList(any())).thenReturn(Collections.singletonList(tag));
+
+        assertEquals(40L, skillTagResolver.resolveOrCreate("Vue3"));
+        assertEquals(40L, skillTagResolver.resolveOrCreate("Vue.js"));
+        verify(skillTagMapper, never()).insert(any(SkillTag.class));
+    }
 }

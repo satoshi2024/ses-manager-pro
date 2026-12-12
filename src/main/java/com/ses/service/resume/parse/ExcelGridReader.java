@@ -28,6 +28,7 @@ import java.util.Locale;
  *   <li>数式は再計算せず、保存時の計算結果（キャッシュ値）を使う。{@code TODAY()} を今日の日付で計算し直さないため。</li>
  *   <li>日付書式のセルは書式に関係なく {@code yyyy-MM-dd} にする（シリアル値 {@code 45382} や米国式 {@code 12/1/24} を残さない）。</li>
  *   <li>結合セルは左上だけが値を持つ格子として保持する。</li>
+ *   <li>上限を超えるシートは飛ばして警告に残し、ブック全体は失敗にしない（読めた部分を返す）。</li>
  * </ul>
  */
 public final class ExcelGridReader {
@@ -50,28 +51,44 @@ public final class ExcelGridReader {
         try (Workbook workbook = WorkbookFactory.create(in)) {
             DataFormatter formatter = new DataFormatter(Locale.JAPAN);
             List<SheetGrid> sheets = new ArrayList<>();
+            List<String> warnings = new ArrayList<>();
             long totalCells = 0;
+            int skippedSheets = 0;
             for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
                 if (workbook.isSheetHidden(i) || workbook.isSheetVeryHidden(i)) {
                     continue;
                 }
+                // 上限を超えるシートは飛ばし、読めたシートだけを返す。ブック全体を失敗にすると、
+                // 大きいが正当なブック（書式だけが広く付いた方眼紙シート等）が丸ごと読めなくなる
                 if (sheets.size() >= MAX_SHEETS) {
-                    throw new IOException("シート数が多すぎるため読み取れません（上限 " + MAX_SHEETS + " シート）");
+                    skippedSheets++;
+                    continue;
                 }
-                SheetGrid sheet = readSheet(workbook.getSheetAt(i), formatter, MAX_TOTAL_CELLS - totalCells);
+                SheetGrid sheet = readSheet(workbook.getSheetAt(i), formatter, MAX_TOTAL_CELLS - totalCells, warnings);
+                if (sheet == null) {
+                    skippedSheets++;
+                    continue;
+                }
                 totalCells += (long) sheet.rowCount() * sheet.colCount();
                 sheets.add(sheet);
             }
-            return new WorkbookGrid(sheets);
+            if (skippedSheets > 0) {
+                warnings.add("シートが多すぎるため " + skippedSheets + " シートを読み取っていません（上限 "
+                        + MAX_SHEETS + " シート、合計 " + MAX_TOTAL_CELLS + " セル）");
+            }
+            return new WorkbookGrid(sheets, warnings);
         }
     }
 
-    private static SheetGrid readSheet(Sheet sheet, DataFormatter formatter, long cellBudget) throws IOException {
-        if (sheet.getMergedRegions().size() > MAX_MERGED_REGIONS) {
-            throw new IOException("結合セルが多すぎるため読み取れません: " + sheet.getSheetName());
+    /** 1 シートを読む。セル数の予算を超えるシートは警告を残して null（飛ばす）を返す。 */
+    private static SheetGrid readSheet(Sheet sheet, DataFormatter formatter, long cellBudget, List<String> warnings) {
+        List<CellRangeAddress> mergedRegions = sheet.getMergedRegions();
+        if (mergedRegions.size() > MAX_MERGED_REGIONS) {
+            warnings.add("結合セルが多すぎるため、上限を超える結合は読み取っていません: " + sheet.getSheetName());
+            mergedRegions = mergedRegions.subList(0, MAX_MERGED_REGIONS);
         }
         int lastPhysicalRow = sheet.getLastRowNum();
-        for (CellRangeAddress region : sheet.getMergedRegions()) {
+        for (CellRangeAddress region : mergedRegions) {
             lastPhysicalRow = Math.max(lastPhysicalRow, region.getLastRow());
         }
         int lastRowNum = Math.min(lastPhysicalRow, MAX_ROWS - 1);
@@ -82,8 +99,12 @@ public final class ExcelGridReader {
                 maxCol = row.getLastCellNum();
             }
         }
-        for (CellRangeAddress region : sheet.getMergedRegions()) {
+        for (CellRangeAddress region : mergedRegions) {
             maxCol = Math.max(maxCol, region.getLastColumn() + 1);
+        }
+        if (lastPhysicalRow >= MAX_ROWS || maxCol > MAX_COLS) {
+            warnings.add("表が大きいため " + MAX_ROWS + " 行・" + MAX_COLS + " 列を超える部分は読み取っていません: "
+                    + sheet.getSheetName());
         }
         maxCol = Math.min(maxCol, MAX_COLS);
 
@@ -110,7 +131,8 @@ public final class ExcelGridReader {
         }
 
         if ((long) visibleRows.size() * visibleCols.size() > cellBudget) {
-            throw new IOException("表が大きすぎるため読み取れません: " + sheet.getSheetName());
+            warnings.add("表が大きすぎるためシートを読み取っていません: " + sheet.getSheetName());
+            return null;
         }
         SheetGrid.Builder builder = SheetGrid.builder(sheet.getSheetName(), visibleRows.size(), visibleCols.size());
         for (int r = 0; r < visibleRows.size(); r++) {
@@ -134,7 +156,7 @@ public final class ExcelGridReader {
                 }
             }
         }
-        for (CellRangeAddress region : sheet.getMergedRegions()) {
+        for (CellRangeAddress region : mergedRegions) {
             int firstRow = firstVisible(rowIndex, region.getFirstRow(), region.getLastRow());
             int lastRow = lastVisible(rowIndex, region.getFirstRow(), region.getLastRow());
             int firstCol = firstVisible(colIndex, region.getFirstColumn(), region.getLastColumn());
@@ -147,8 +169,10 @@ public final class ExcelGridReader {
             if (ownerValue == null || ownerValue.isEmpty()) {
                 ownerValue = rawValue(sheet, region.getFirstRow(), region.getFirstColumn(), formatter);
             }
-            builder.merge(firstRow, firstCol, lastRow, lastCol);
-            if (ownerValue != null && !ownerValue.isEmpty()) {
+            boolean merged = builder.merge(firstRow, firstCol, lastRow, lastCol);
+            // 重なった結合範囲は登録されない。その左上に値を書いても既存の結合範囲の値に隠れるため書かない
+            if ((merged || (firstRow == lastRow && firstCol == lastCol))
+                    && ownerValue != null && !ownerValue.isEmpty()) {
                 builder.value(firstRow, firstCol, ownerValue);
             }
         }
@@ -207,7 +231,8 @@ public final class ExcelGridReader {
         int formatIndex = style == null ? 0 : style.getDataFormat();
         String formatString = style == null ? null : style.getDataFormatString();
         if (DateUtil.isValidExcelDate(value) && value >= 1
-                && (DateUtil.isADateFormat(formatIndex, formatString) || looksLikeDateFormat(formatString))) {
+                && (DateUtil.isADateFormat(formatIndex, formatString) || isJapaneseDateFormat(formatIndex)
+                || looksLikeDateFormat(formatString))) {
             LocalDate date;
             try {
                 date = cell.getLocalDateTimeCellValue().toLocalDate();
@@ -216,11 +241,22 @@ public final class ExcelGridReader {
             }
             return date.format(ISO);
         }
-        if (formatString == null) {
+        // POI が書式文字列を持たない組み込み書式は reserved-0x1F のような文字列で返る。
+        // そのまま整形すると reserved-32338x1F のような意味の無い文字列になるため数値のまま返す
+        if (formatString == null || formatString.toLowerCase(Locale.ROOT).startsWith("reserved-")) {
             return plainNumber(value);
         }
         String formatted = formatter.formatRawCellContents(value, formatIndex, formatString);
         return formatted == null ? plainNumber(value) : formatted.strip();
+    }
+
+    /**
+     * 日本語ロケールの組み込み日付書式か。日本語版 Excel で「yyyy年m月d日」等を選ぶと
+     * 書式文字列は書かれず組み込み ID（31 等）だけが残り、POI は reserved-0x1F と返すため
+     * {@link DateUtil#isADateFormat} では日付と判定できない。
+     */
+    private static boolean isJapaneseDateFormat(int formatIndex) {
+        return (formatIndex >= 27 && formatIndex <= 36) || (formatIndex >= 50 && formatIndex <= 58);
     }
 
     private static boolean looksLikeDateFormat(String formatString) {

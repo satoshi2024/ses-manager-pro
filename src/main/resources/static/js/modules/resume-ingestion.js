@@ -29,6 +29,8 @@
         });
     }
 
+    // 「抽出中」にも再解析ボタンを出す。サーバ側で、抽出中になってから一定時間たった
+    // ジョブだけを受け付け、解析中のものはステータスエラーで断る
     function renderTable(rows) {
         const tbody = $('#ri-table-body');
         tbody.empty();
@@ -49,7 +51,7 @@
                     <td class="text-nowrap">${row.createdAt ? SES.escapeHtml(String(row.createdAt).replace('T', ' ').substring(0, 16)) : '-'}</td>
                     <td class="text-end pe-4">
 <div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${row.status === '要確認' ? `<a href="/resume-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">レビュー</a>` : ''}
-                        ${row.status === '失敗' ? `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="reparseJob(${row.id})">再解析</button>` : ''}
+                        ${(row.status === '失敗' || row.status === '抽出中') ? `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="reparseJob(${row.id})">再解析</button>` : ''}
                         ${row.status === '確定済' && row.convertedEngineerId ? `<a href="/engineer/detail?id=${encodeURIComponent(row.convertedEngineerId)}" class="btn btn-sm btn-outline-success text-nowrap">要員詳細</a>` : ''}
                     </div>
 </td>
@@ -187,13 +189,17 @@
      * 読めなかった項目は空のまま原文と場所を見せ、文字の欄なら原文をそのまま入れるボタンを付ける。
      */
     function noteElement(note, $input, showLabel) {
-        const badge = STATUS_BADGE[note.status] || [note.status, 'bg-secondary'];
+        // status / field は解析結果由来の文字列。自前の表にある値だけを引く
+        const badge = Object.prototype.hasOwnProperty.call(STATUS_BADGE, note.status)
+            ? STATUS_BADGE[note.status] : [note.status, 'bg-secondary'];
         const $el = $('<div class="ri-note small mt-1 p-2 rounded border"></div>')
             .addClass(needsCheck(note) ? 'border-warning' : 'border-secondary');
         const $head = $('<div></div>');
         $head.append($('<span class="badge me-1"></span>').addClass(badge[1]).text(badge[0]));
         if (showLabel) {
-            $head.append($('<span class="fw-bold me-1"></span>').text(FIELD_LABELS[note.field] || note.field));
+            const label = Object.prototype.hasOwnProperty.call(FIELD_LABELS, note.field)
+                ? FIELD_LABELS[note.field] : note.field;
+            $head.append($('<span class="fw-bold me-1"></span>').text(label));
         }
         $head.append($('<span class="text-light"></span>').text(note.message || ''));
         $el.append($head);
@@ -278,7 +284,10 @@
         $holder.find('.ri-note').remove();
         $holder.attr('data-ri-notes', '').data('riNotes', notes);
         notes.forEach(function (note) {
-            const $input = $('#rv-' + note.field);
+            // note.field は解析結果由来の文字列。セレクタに組み込むと不正な値で例外になり
+            // 描画が途中で止まるため、ID としてそのまま引く（見つからなければ null）
+            const el = note.field ? document.getElementById('rv-' + note.field) : null;
+            const $input = el ? $(el) : $();
             const $target = $input.length ? $input : $('#rv-fullName');
             $target.after(noteElement(note, $input.length ? $input : null, !$input.length));
         });
@@ -288,7 +297,9 @@
         $row.attr('data-ri-notes', '').data('riNotes', notes);
         const $box = $row.find('.ri-notes');
         notes.forEach(function (note) {
-            const $input = inputs[note.field] ? $row.find(inputs[note.field]) : null;
+            // 自前の表にある項目名だけを引く（'constructor' 等の値で表の外を引かない）
+            const selector = Object.prototype.hasOwnProperty.call(inputs, note.field) ? inputs[note.field] : null;
+            const $input = selector ? $row.find(selector) : null;
             $box.append(noteElement(note, $input, true));
         });
     }

@@ -43,9 +43,7 @@ public class StationDictionary {
         if (idx.isEmpty()) {
             return Optional.empty();
         }
-        String text = Normalizer.normalize(raw, Normalizer.Form.NFKC)
-                .replaceAll("[(（\\[].*?[)）\\]]", " ")
-                .replaceAll("(徒歩|バス|車|自転車).*$", " ")
+        String text = stripAccessNote(stripBracketed(Normalizer.normalize(raw, Normalizer.Form.NFKC), "(（[", ")）]", " "))
                 .strip();
         String[] tokens = text.split("[\\s/,、・→]+");
         List<String> hints = new ArrayList<>();
@@ -135,11 +133,65 @@ public class StationDictionary {
 
     /** 路線名のゆるい比較形（JR・東京メトロ・括弧書き・「線」を外し、の/ノ・ヶ/ケをそろえる）。 */
     private static String looseLine(String line) {
-        return Normalizer.normalize(line, Normalizer.Form.NFKC)
-                .replaceAll("\\(.*?\\)", "")
+        return stripBracketed(Normalizer.normalize(line, Normalizer.Form.NFKC), "(", ")", "")
                 .replace("JR", "").replace("東京メトロ", "").replace("線", "")
                 .replace('の', 'ノ').replace('ヶ', 'ケ')
                 .strip();
+    }
+
+    /**
+     * 括弧書き（開き括弧から最初の閉じ括弧まで）を置き換える。
+     * 正規表現の {@code .*?} で書くと、閉じ括弧の無い開き括弧を並べた入力で二乗の時間がかかるため走査で処理する。
+     */
+    private static String stripBracketed(String text, String open, String close, String replacement) {
+        StringBuilder sb = null;
+        int i = 0;
+        while (i < text.length()) {
+            if (open.indexOf(text.charAt(i)) >= 0) {
+                int end = -1;
+                for (int j = i + 1; j < text.length(); j++) {
+                    if (close.indexOf(text.charAt(j)) >= 0) {
+                        end = j;
+                        break;
+                    }
+                }
+                if (end < 0) {
+                    break;
+                }
+                if (sb == null) {
+                    sb = new StringBuilder(text.length());
+                    sb.append(text, 0, i);
+                }
+                sb.append(replacement);
+                i = end + 1;
+                continue;
+            }
+            if (sb != null) {
+                sb.append(text.charAt(i));
+            }
+            i++;
+        }
+        if (sb == null) {
+            return text;
+        }
+        sb.append(text, i, text.length());
+        return sb.toString();
+    }
+
+    /** 「徒歩5分」「バス10分」以降（その行の残り）を外す。 */
+    private static String stripAccessNote(String text) {
+        int at = -1;
+        for (String keyword : List.of("徒歩", "バス", "車", "自転車")) {
+            int found = text.indexOf(keyword);
+            if (found >= 0 && (at < 0 || found < at)) {
+                at = found;
+            }
+        }
+        if (at < 0) {
+            return text;
+        }
+        int lineEnd = text.indexOf('\n', at);
+        return text.substring(0, at) + " " + (lineEnd < 0 ? "" : text.substring(lineEnd));
     }
 
     private Map<String, List<String>> index() {

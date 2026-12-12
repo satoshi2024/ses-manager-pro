@@ -89,9 +89,10 @@ public class ResumeGridParser {
         LABELS.forEach((field, labels) -> labels.forEach(l -> LABEL_INDEX.put(l, field)));
     }
 
-    private static final Pattern INLINE_LABEL = Pattern.compile("^\\s*[■□◆◇●・]?\\s*([^:：]{1,12})\\s*[:：]\\s*(.+)$", Pattern.DOTALL);
+    // 空白は所有量指定子で受ける。空白を何千個も並べたセルで空白の分け方を総当たりさせないため
+    private static final Pattern INLINE_LABEL = Pattern.compile("^\\s*+[■□◆◇●・]?\\s*+([^:：]{1,12})\\s*+[:：]\\s*+(.+)$", Pattern.DOTALL);
     /** Word の段落でよくある「氏名　山田　太郎」（ラベルと値を全角空白でつなぐ）。 */
-    private static final Pattern SPACED_LABEL = Pattern.compile("^\\s*[■□◆◇●・]?\\s*(\\S{1,8}?)[\\s\u3000]+(\\S.*)$");
+    private static final Pattern SPACED_LABEL = Pattern.compile("^\\s*+[■□◆◇●・]?\\s*+(\\S{1,8}?)[\\s\u3000]++(\\S.*)$");
     /** 年齢。年の途中（{@code 2015} の {@code 15}）を年齢と読まないよう、前後に数字が続くものは採らない。 */
     private static final Pattern AGE = Pattern.compile("(?<!\\d)(\\d{1,2})(?!\\d)\\s*(?:歳|才)?");
     /**
@@ -120,7 +121,8 @@ public class ResumeGridParser {
 
     public ParsedResumeDto parse(WorkbookGrid grid, SkillNameNormalizer skills) {
         LocalDate today = LocalDate.now(clock);
-        List<String> warnings = new ArrayList<>();
+        // 読み取り時に飛ばしたシート・切り捨てたセルがあれば、確認画面の警告として出す
+        List<String> warnings = new ArrayList<>(grid.allWarnings());
         ParsedResumeDto dto = new ParsedResumeDto();
         EngineerPart engineer = new EngineerPart();
         dto.setEngineer(engineer);

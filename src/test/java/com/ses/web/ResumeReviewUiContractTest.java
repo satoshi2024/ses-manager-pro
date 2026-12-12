@@ -26,7 +26,7 @@ class ResumeReviewUiContractTest {
         String html = read("templates/resume-ingestion/review.html");
         String js = read("static/js/modules/resume-ingestion.js");
 
-        assertThat(html).contains("<option value=\"\" selected>選択してください</option>")
+        assertThat(html).contains("<option value=\"\" selected th:text=\"#{common.select}\"></option>")
                 .doesNotContain("value=\"BP\" selected");
         assertThat(js).doesNotContain("employmentType || 'BP'")
                 .contains("雇用形態を選んでください。");
@@ -41,5 +41,29 @@ class ResumeReviewUiContractTest {
         assertThat(js).contains("'未読取'", "'推定'", "'補正'", "確認しました", "原文を入れる", "note.source", "note.raw")
                 .contains("$('.ri-note-check').filter(function () { return !this.checked; })")
                 .contains("notes: collectNotes(");
+    }
+
+    @Test
+    void 注記の項目名をセレクタに組み込まない() throws IOException {
+        String js = read("static/js/modules/resume-ingestion.js");
+
+        // 解析結果由来の note.field に不正な値が入っても描画が止まらないよう、ID で引く
+        assertThat(js).contains("row.status === '抽出中'")
+                .contains("document.getElementById('rv-' + note.field)")
+                .doesNotContain("$('#rv-' + note.field)");
+    }
+
+    @Test
+    void 確認画面の文言はメッセージバンドルを通す() throws IOException {
+        String html = read("templates/resume-ingestion/review.html");
+
+        assertThat(html).contains("#{resumeIngestion.employmentTypeHint}")
+                .doesNotContain("スキルシートからは読み取りません。確定の前に選んでください。")
+                .doesNotContain(">選択してください<");
+        for (String bundle : new String[] {"messages.properties", "messages_en.properties",
+                "messages_ko.properties", "messages_zh_CN.properties"}) {
+            assertThat(read(bundle)).as(bundle).contains("resumeIngestion.employmentTypeHint=")
+                    .contains("resumeIngestion.japaneseLevel.native=");
+        }
     }
 }

@@ -68,7 +68,11 @@ public final class DocxGridReader {
         }
         List<Cell> row = new ArrayList<>();
         int col = 0;
-        for (String part : TAB.split(line)) {
+        // TAB を際限なく並べた段落でセルを際限なく作らない（上限を超えた分は最後の要素に残るので捨てる）
+        for (String part : TAB.split(line, ExcelGridReader.MAX_COLS + 1)) {
+            if (col >= ExcelGridReader.MAX_COLS) {
+                break;
+            }
             if (!part.isBlank()) {
                 row.add(new Cell(col, 1, part.strip(), false));
             }
@@ -82,6 +86,9 @@ public final class DocxGridReader {
             List<Cell> row = new ArrayList<>();
             int col = 0;
             for (XWPFTableCell cell : tableRow.getTableCells()) {
+                if (col >= ExcelGridReader.MAX_COLS) {
+                    break;
+                }
                 int span = gridSpan(cell);
                 boolean continued = isVerticalContinuation(cell);
                 row.add(new Cell(col, span, continued ? "" : cellText(cell), continued));
@@ -100,13 +107,24 @@ public final class DocxGridReader {
         return cellText(cell, 0);
     }
 
-    /** 入れ子の表は深さに上限を設ける（細工された文書で再帰が膨らまないように）。 */
+    /**
+     * 入れ子の表は深さに上限を設ける（細工された文書で再帰が膨らまないように）。
+     * 文字数にも上限を設ける（格子に入れる段階で {@link SheetGrid#MAX_CELL_CHARS} に切るため、
+     * それ以上集めても使われない。入れ子の表を広く並べた文書で文字列が膨らむのを防ぐ）。
+     */
     private static String cellText(XWPFTableCell cell, int depth) {
+        int limit = SheetGrid.MAX_CELL_CHARS * 2;
         List<String> lines = new ArrayList<>();
+        int length = 0;
         for (XWPFParagraph p : cell.getParagraphs()) {
             String t = p.getText();
             if (t != null && !t.isBlank()) {
-                lines.add(t.strip());
+                String stripped = t.strip();
+                lines.add(stripped.length() > limit ? stripped.substring(0, limit) : stripped);
+                length += stripped.length();
+                if (length >= limit) {
+                    return String.join("\n", lines);
+                }
             }
         }
         if (depth >= 5) {
@@ -119,10 +137,17 @@ public final class DocxGridReader {
                     String t = cellText(c, depth + 1);
                     if (!t.isBlank()) {
                         parts.add(t.replace('\n', ' '));
+                        length += t.length();
+                        if (length >= limit) {
+                            break;
+                        }
                     }
                 }
                 if (!parts.isEmpty()) {
                     lines.add(String.join(" ", parts));
+                }
+                if (length >= limit) {
+                    return String.join("\n", lines);
                 }
             }
         }
@@ -191,8 +216,17 @@ public final class DocxGridReader {
                     closeMerge(merges, mergeStart, mergeEnd, mergeSpan, c);
                 }
             }
+            // 次の行で縦結合が続く列を先に集める（セルごとに次の行を走査すると列数の二乗になる）
+            java.util.Set<Integer> nextContinued = new java.util.HashSet<>();
+            if (r + 1 < rows.size()) {
+                for (Cell next : rows.get(r + 1)) {
+                    if (next.continued) {
+                        nextContinued.add(next.col);
+                    }
+                }
+            }
             for (Cell cell : rows.get(r)) {
-                if (cell.col < cols && !cell.continued && isRestart(rows, r, cell)) {
+                if (cell.col < cols && !cell.continued && nextContinued.contains(cell.col)) {
                     mergeStart[cell.col] = r;
                     mergeEnd[cell.col] = r;
                     mergeSpan[cell.col] = cell.span;
@@ -204,37 +238,26 @@ public final class DocxGridReader {
                 closeMerge(merges, mergeStart, mergeEnd, mergeSpan, c);
             }
         }
-        // 横結合だけのものは、同じ位置から始まる縦結合があればそちらに含める
-        List<int[]> result = new ArrayList<>();
+        // 横結合だけのものは、同じ位置から始まる縦結合があればそちらに含める。
+        // 開始位置をキーにした Map で最も下まで伸びるものだけを残す（総当たりだと結合数の二乗になる）
+        java.util.Map<Long, int[]> byStart = new java.util.LinkedHashMap<>();
         for (int[] m : merges) {
-            boolean covered = false;
-            for (int[] other : merges) {
-                if (other != m && other[0] == m[0] && other[1] == m[1] && other[2] > m[2]) {
-                    covered = true;
-                    break;
-                }
-            }
-            if (!covered) {
-                result.add(m);
+            long key = (long) m[0] * ExcelGridReader.MAX_COLS + m[1];
+            int[] current = byStart.get(key);
+            if (current == null || m[2] > current[2] || (m[2] == current[2] && m[3] > current[3])) {
+                byStart.put(key, m);
             }
         }
+        List<int[]> result = new ArrayList<>(byStart.values());
+        // 大きい結合範囲から登録する。縦結合の続きの行にある横結合のように、大きい範囲に
+        // 含まれる小さい範囲は、格子側で重なりとして飛ばされる
+        result.sort((a, b) -> Long.compare(
+                (long) (b[2] - b[0] + 1) * (b[3] - b[1] + 1),
+                (long) (a[2] - a[0] + 1) * (a[3] - a[1] + 1)));
         for (int[] m : result) {
-            builder.merge(m[0], m[1], m[2], m[3]);
+            builder.merge(m[0], m[1], m[2], Math.min(cols - 1, m[3]));
         }
         return builder.build();
-    }
-
-    /** 次の行の同じ列が縦結合の続きなら、この行のセルを結合の開始とする。 */
-    private static boolean isRestart(List<List<Cell>> rows, int r, Cell cell) {
-        if (r + 1 >= rows.size()) {
-            return false;
-        }
-        for (Cell next : rows.get(r + 1)) {
-            if (next.col == cell.col && next.continued) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static void closeMerge(List<int[]> merges, int[] start, int[] end, int[] span, int c) {

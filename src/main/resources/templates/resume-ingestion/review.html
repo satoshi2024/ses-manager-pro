@@ -47,11 +47,11 @@
                             <label class="form-label text-muted small" th:text="#{engineer.japaneseLevel}"></label>
                             <select id="rv-japaneseLevel" class="form-select bg-dark border-secondary text-light">
                                 <option value=""></option>
-                                <option value="ネイティブ">ネイティブ</option>
-                                <option value="ビジネスレベル">ビジネスレベル</option>
-                                <option value="日常会話レベル">日常会話レベル</option>
-                                <option value="基礎レベル">基礎レベル</option>
-                                <option value="不問">不問</option>
+                                <option value="ネイティブ" th:text="#{resumeIngestion.japaneseLevel.native}"></option>
+                                <option value="ビジネスレベル" th:text="#{resumeIngestion.japaneseLevel.business}"></option>
+                                <option value="日常会話レベル" th:text="#{resumeIngestion.japaneseLevel.conversational}"></option>
+                                <option value="基礎レベル" th:text="#{resumeIngestion.japaneseLevel.basic}"></option>
+                                <option value="不問" th:text="#{resumeIngestion.japaneseLevel.notRequired}"></option>
                             </select>
                         </div>
                     </div>
@@ -59,12 +59,12 @@
                         <div class="col-md-6">
                             <label class="form-label text-muted small" th:text="#{engineer.employmentType}"></label>
                             <select id="rv-employmentType" class="form-select bg-dark border-secondary text-light" required>
-                                <option value="" selected>選択してください</option>
-                                <option value="正社員">正社員</option>
-                                <option value="契約社員">契約社員</option>
-                                <option value="BP">BP</option>
+                                <option value="" selected th:text="#{common.select}"></option>
+                                <option value="正社員" th:text="#{engineer.employmentType.fulltime}"></option>
+                                <option value="契約社員" th:text="#{engineer.employmentType.contract}"></option>
+                                <option value="BP" th:text="#{engineer.employmentType.bp}"></option>
                             </select>
-                            <div class="small text-muted mt-1">スキルシートからは読み取りません。確定の前に選んでください。</div>
+                            <div class="small text-muted mt-1" th:text="#{resumeIngestion.employmentTypeHint}"></div>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label text-muted small" th:text="#{engineer.experience}"></label>
@@ -121,7 +121,7 @@
                 <div class="card-body">
                     <div id="rv-skills-container"></div>
                     <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-skill">
-                        <i class="bi bi-plus-lg me-1"></i>スキル追加
+                        <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{project.modal.skill_add}"></th:block>
                     </button>
                 </div>
             </div>
@@ -133,7 +133,7 @@
                 <div class="card-body">
                     <div id="rv-careers-container"></div>
                     <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-career">
-                        <i class="bi bi-plus-lg me-1"></i>経歴追加
+                        <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{engineer.career.add}"></th:block>
                     </button>
                 </div>
             </div>

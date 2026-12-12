@@ -91,4 +91,28 @@ class RuleBasedResumeParseServiceImplTest {
         ParsedResumeDto empty = service.parse("  ");
         assertThat(empty.getWarnings()).containsExactly("テキストが空のため解析できませんでした");
     }
+
+    @Test
+    void 格子解析が実行時例外になってもテキスト解析に戻して警告する() {
+        WorkbookGrid grid = TextGridBuilder.build("氏名\tテスト 六郎\nJava\t◎");
+        when(gridExtractor.extractGrid("f.xlsx", "xlsx")).thenReturn(Optional.of(grid));
+        ResumeGridParser failing = mock(ResumeGridParser.class);
+        SkillVocabularyProvider vocabulary = mock(SkillVocabularyProvider.class);
+        when(vocabulary.current()).thenReturn(SkillNameNormalizer.defaultInstance());
+        // 格子の解析だけが落ち、テキスト（行と列に分け直した格子）の解析は通る
+        ResumeGridParser real = new ResumeGridParser(new StationDictionary());
+        when(failing.parse(org.mockito.ArgumentMatchers.eq(grid), org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new IllegalStateException("格子解析の不具合"));
+        when(failing.parse(org.mockito.ArgumentMatchers.argThat(g -> g != grid),
+                org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(invocation -> real.parse(invocation.getArgument(0), invocation.getArgument(1)));
+        RuleBasedResumeParseServiceImpl fallbackService =
+                new RuleBasedResumeParseServiceImpl(gridExtractor, failing, vocabulary);
+
+        ResumeParseService.DocumentParse result = fallbackService.parseDocument("f.xlsx", "xlsx").orElseThrow();
+
+        assertThat(result.parsed().getEngineer().getFullName()).isEqualTo("テスト 六郎");
+        assertThat(result.parsed().getWarnings())
+                .anyMatch(w -> w.contains("表の構造からの解析に失敗したため、テキストから読み取りました"));
+    }
 }

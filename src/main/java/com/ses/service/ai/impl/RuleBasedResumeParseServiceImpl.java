@@ -23,7 +23,7 @@ import java.util.Optional;
  * PDF は罫線からセルの格子を復元して（{@link com.ses.service.resume.parse.PdfGridReader}）同じ規則で読む。
  * Word（docx）は本文の段落と表を順に格子へ積んで（{@link com.ses.service.resume.parse.DocxGridReader}）同じ規則で読む。
  * 罫線の無い PDF・読めない docx・テキストは、抽出テキストを行と列（TAB・連続空白）に分けて同じ規則で読む。
- * 読み取れなかった項目は空にし、補正・推定した箇所は warnings に残して確認画面で直せるようにする。</p>
+ * 読み取れなかった項目は空にし、補正・推定・未読取の箇所は注記（FieldNote）に残して確認画面で直せるようにする。</p>
  */
 @Slf4j
 @Service
@@ -59,9 +59,8 @@ public class RuleBasedResumeParseServiceImpl implements ResumeParseService {
             empty.setWarnings(new ArrayList<>(List.of("テキストが空のため解析できませんでした")));
             return empty;
         }
-        ParsedResumeDto dto = resumeGridParser.parse(TextGridBuilder.build(extractedText), skillVocabularyProvider.current());
-        dto.getWarnings().add(0, "表の構造を持たない形式のため、テキストから読み取りました。表の項目を確認してください");
-        return dto;
+        return parseText(extractedText,
+                "表の構造を持たない形式のため、テキストから読み取りました。表の項目を確認してください");
     }
 
     @Override
@@ -81,10 +80,28 @@ public class RuleBasedResumeParseServiceImpl implements ResumeParseService {
         if (text.isBlank()) {
             return Optional.empty();
         }
-        ParsedResumeDto parsed = resumeGridParser.parse(grid.get(), skillVocabularyProvider.current());
+        ParsedResumeDto parsed;
+        try {
+            parsed = resumeGridParser.parse(grid.get(), skillVocabularyProvider.current());
+        } catch (RuntimeException e) {
+            // 格子の組み立てはできているのに規則解析だけが落ちた場合、ジョブ全体を失敗にせず
+            // 格子から起こしたテキストの解析に落とす（劣化は警告で確認者に伝える）。
+            // Error はここでは捕まえず、呼び出し側でジョブの失敗として記録する。
+            log.warn("表の構造からの解析に失敗したためテキスト解析に戻します: ext={}", normalized, e);
+            parsed = parseText(text,
+                    "表の構造からの解析に失敗したため、テキストから読み取りました。表の項目を確認してください");
+        }
         log.info("スキルシートを表の構造から解析しました: skills={}, careers={}, warnings={}",
                 parsed.getSkills().size(), parsed.getCareers().size(), parsed.getWarnings().size());
         return Optional.of(new DocumentParse(text, parsed));
+    }
+
+    /** テキストを行と列に分けて解析し、先頭に読み取り方の警告を付ける。 */
+    private ParsedResumeDto parseText(String extractedText, String warning) {
+        ParsedResumeDto dto = resumeGridParser.parse(TextGridBuilder.build(extractedText),
+                skillVocabularyProvider.current());
+        dto.getWarnings().add(0, warning);
+        return dto;
     }
 
     @Override

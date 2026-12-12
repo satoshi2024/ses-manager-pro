@@ -494,4 +494,126 @@ public class ResumeIngestionServiceImplTest {
         verify(engineerService, never()).save(any(Engineer.class));
         verify(baseMapper, never()).saveReviewForTenant(any(), any(), any(), any(), any());
     }
+
+    private ResumeIngestion jobInStatus(Long id, String status, int version) {
+        ResumeIngestion job = new ResumeIngestion();
+        job.setId(id);
+        job.setTenantId("default");
+        job.setLegalEntityId(1L);
+        job.setStatus(status);
+        job.setStoredFileName("sheet.xlsx");
+        job.setFileExt("xlsx");
+        job.setVersion(version);
+        return job;
+    }
+
+    @Test
+    void parseAsync_StackOverflowErrorでも抽出中に残さず失敗にする() {
+        when(baseMapper.selectByIdForTenant(20L, "default"))
+                .thenReturn(jobInStatus(20L, "取込待ち", 0), jobInStatus(20L, "抽出中", 1));
+        when(baseMapper.casStatusForTenant(20L, "default", "取込待ち", "抽出中", 0)).thenReturn(1);
+        when(resumeParseService.parseDocument("sheet.xlsx", "xlsx")).thenThrow(new StackOverflowError());
+
+        assertDoesNotThrow(() -> resumeIngestionService.parseAsync(20L, "default", 1L));
+
+        verify(baseMapper).updateFailedForTenant(eq(20L), eq("default"), anyString(), eq(1));
+        verify(baseMapper, never()).saveParsedForTenant(any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void parseAsync_失敗の記録自体が失敗しても例外を外へ出さない() {
+        when(baseMapper.selectByIdForTenant(21L, "default"))
+                .thenReturn(jobInStatus(21L, "取込待ち", 0), jobInStatus(21L, "抽出中", 1));
+        when(baseMapper.casStatusForTenant(21L, "default", "取込待ち", "抽出中", 0)).thenReturn(1);
+        when(resumeParseService.parseDocument("sheet.xlsx", "xlsx")).thenThrow(new StackOverflowError());
+        when(baseMapper.updateFailedForTenant(eq(21L), eq("default"), anyString(), eq(1)))
+                .thenThrow(new RuntimeException("DB障害"));
+
+        assertDoesNotThrow(() -> resumeIngestionService.parseAsync(21L, "default", 1L));
+    }
+
+    @Test
+    void reparse_長時間抽出中のジョブは失敗に落としてから再解析する() {
+        ResumeIngestion stuck = jobInStatus(22L, "抽出中", 3);
+        stuck.setUpdatedAt(java.time.LocalDateTime.now().minusMinutes(11));
+        when(baseMapper.selectByIdForTenant(22L, "default")).thenReturn(stuck);
+        when(baseMapper.casStatusForTenant(22L, "default", "抽出中", "失敗", 3)).thenReturn(1);
+        com.ses.service.ResumeIngestionService self = mock(com.ses.service.ResumeIngestionService.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<com.ses.service.ResumeIngestionService> provider =
+                mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(self);
+        org.springframework.test.util.ReflectionTestUtils.setField(resumeIngestionService, "selfProvider", provider);
+
+        resumeIngestionService.reparse(22L);
+
+        verify(baseMapper).casStatusForTenant(22L, "default", "抽出中", "失敗", 3);
+        verify(self).parseAsync(22L, "default", 1L);
+    }
+
+    @Test
+    void reparse_抽出中になって間もないジョブは再解析できない() {
+        ResumeIngestion parsing = jobInStatus(23L, "抽出中", 3);
+        parsing.setUpdatedAt(java.time.LocalDateTime.now().minusMinutes(1));
+        when(baseMapper.selectByIdForTenant(23L, "default")).thenReturn(parsing);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.reparse(23L));
+
+        assertEquals("error.resume.invalidStatus", ex.getMessage());
+        verify(baseMapper, never()).casStatusForTenant(any(), any(), any(), any(), any());
+    }
+
+    private static final String STORED_SKILL_NOTE = "{\"engineer\":{\"fullName\":\"Test User\"},"
+            + "\"skills\":[{\"name\":\"Struts\",\"experienceYears\":3,"
+            + "\"notes\":[{\"field\":\"experienceYears\",\"status\":\"INFERRED\",\"raw\":\"36\","
+            + "\"source\":\"スキルシート!B3\",\"message\":\"月数とみなしました\"}]}],"
+            + "\"careers\":[],\"warnings\":[]}";
+
+    private com.ses.dto.resume.ReviewedResumeDto reviewedWithSkill(String storedJson, String skillName) {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithStored(storedJson, 5);
+        com.ses.dto.resume.ReviewedResumeDto.SkillPart sp = new com.ses.dto.resume.ReviewedResumeDto.SkillPart();
+        sp.setName(skillName);
+        sp.setExperienceYears(3);
+        dto.setSkills(new java.util.ArrayList<>(java.util.List.of(sp)));
+        return dto;
+    }
+
+    @Test
+    void saveReview_行を消して別の行を足しても注記を付け直さない() {
+        // 保存済みは Struts（注記付き）と Java。Struts を消して Python を足し、件数は同じまま中間保存する
+        String stored = "{\"engineer\":{\"fullName\":\"Test User\"},"
+                + "\"skills\":[{\"name\":\"Struts\",\"experienceYears\":3,"
+                + "\"notes\":[{\"field\":\"name\",\"status\":\"CORRECTED\",\"raw\":\"Strtus2\","
+                + "\"source\":\"スキルシート!B3\",\"message\":\"補正しました\"}]},"
+                + "{\"name\":\"Java\",\"experienceYears\":5}],\"careers\":[],\"warnings\":[]}";
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithStored(stored, 5);
+        com.ses.dto.resume.ReviewedResumeDto.SkillPart javaSkill = new com.ses.dto.resume.ReviewedResumeDto.SkillPart();
+        javaSkill.setName("Java");
+        javaSkill.setExperienceYears(5);
+        com.ses.dto.resume.ReviewedResumeDto.SkillPart python = new com.ses.dto.resume.ReviewedResumeDto.SkillPart();
+        python.setName("Python");
+        python.setExperienceYears(3);
+        dto.setSkills(new java.util.ArrayList<>(java.util.List.of(javaSkill, python)));
+        org.mockito.ArgumentCaptor<String> saved = org.mockito.ArgumentCaptor.forClass(String.class);
+        when(baseMapper.saveReviewForTenant(eq(1L), eq("default"), saved.capture(), eq(null), eq(0))).thenReturn(1);
+
+        resumeIngestionService.saveReview(1L, dto);
+
+        assertTrue(saved.getValue().contains("Python"));
+        assertFalse(saved.getValue().contains("Strtus2"), "消した行の注記が別の行に付け直されている");
+        assertFalse(saved.getValue().contains("CORRECTED"));
+    }
+
+    @Test
+    void confirm_名前を書き換えて注記を落としても並び順の照合で拒否する() {
+        // 確定時の照合は並び順の対応付けを残す。名前だけ変えて注記を落とし、
+        // 推定した経験年数をそのまま確定しようとする提出は拒否する
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithSkill(STORED_SKILL_NOTE, "Struts改");
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> resumeIngestionService.confirm(1L, dto));
+
+        assertEquals("error.resume.unconfirmedFields", ex.getMessage());
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
 }

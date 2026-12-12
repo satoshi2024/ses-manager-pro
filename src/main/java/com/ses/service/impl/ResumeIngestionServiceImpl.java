@@ -57,6 +57,13 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
     private static final String STATUS_REJECTED = "却下";
     private static final String STATUS_FAILED = "失敗";
 
+    /**
+     * 「抽出中」のまま再解析を受け付けるまでの時間。解析は通常数秒〜数十秒で終わるため、
+     * これを超えたジョブは解析スレッドが戻っていない（Error・プロセス再起動等）とみなす。
+     * 判定は updated_at（遷移のたびに ON UPDATE CURRENT_TIMESTAMP で進む）からの経過で行う。
+     */
+    static final java.time.Duration STALE_PARSING_AFTER = java.time.Duration.ofMinutes(10);
+
     private final FileStorageService fileStorageService;
     private final DocumentTextExtractor documentTextExtractor;
     private final ResumeParseService resumeParseService;
@@ -208,24 +215,24 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             log.warn("非同期解析開始前の法人境界検証に失敗しました: jobId={}, code={}", id, e.getMessage());
             return;
         }
-        Integer expected = versionOf(job);
-        boolean casOk = casStatus(id, tenantId, STATUS_PENDING, STATUS_PARSING, expected);
-        if (!casOk) {
+        // 抽出中へ遷移できたときの version を保持する。完了・失敗の記録はこの version でのみ行い、
+        // 長時間止まったジョブを再解析した後に古いスレッドが戻ってきても、新しい解析の結果を上書きしない。
+        int parsingVersion = -1;
+        for (String fromStatus : List.of(STATUS_PENDING, STATUS_REVIEW, STATUS_FAILED)) {
+            if (job != null && casStatus(id, tenantId, fromStatus, STATUS_PARSING, versionOf(job))) {
+                parsingVersion = versionOf(job) + 1;
+                break;
+            }
             job = baseMapper.selectByIdForTenant(id, tenantId);
-            casOk = job != null && casStatus(id, tenantId, STATUS_REVIEW, STATUS_PARSING, versionOf(job));
         }
-        if (!casOk) {
-            job = baseMapper.selectByIdForTenant(id, tenantId);
-            casOk = job != null && casStatus(id, tenantId, STATUS_FAILED, STATUS_PARSING, versionOf(job));
-        }
-        if (!casOk) {
+        if (parsingVersion < 0) {
             log.warn("状態を抽出中へ遷移できませんでした: id={}", id);
             return;
         }
-        job = baseMapper.selectByIdForTenant(id, tenantId);
-        if (job == null) return;
 
         try {
+            job = baseMapper.selectByIdForTenant(id, tenantId);
+            if (job == null) return;
             assertAsyncJobLegalEntity(job, expectedLegalEntityId);
             // Excel・罫線のある PDF・Word は表の構造のまま解析できる実装があればそれを使い、無ければテキスト抽出して解析する
             java.util.Optional<ResumeParseService.DocumentParse> structured =
@@ -238,7 +245,8 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             } else {
                 text = documentTextExtractor.extract(job.getStoredFileName(), job.getFileExt());
                 if (text == null || text.isBlank()) {
-                    updateFailed(id, tenantId, "テキスト抽出に失敗しました。画像 PDF または空ファイルの可能性があります。");
+                    updateFailed(id, tenantId, "テキスト抽出に失敗しました。画像 PDF または空ファイルの可能性があります。",
+                            parsingVersion);
                     return;
                 }
                 parsed = resumeParseService.parse(text);
@@ -249,27 +257,27 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
                     ? resumeParseService.providerLabel() : aiConfig.getProvider();
             String model = resumeParseService.modelLabel() != null
                     ? resumeParseService.modelLabel() : aiConfig.getModel();
-            ResumeIngestion parsingJob = baseMapper.selectByIdForTenant(id, tenantId);
-            int updated = parsingJob == null ? 0 : baseMapper.saveParsedForTenant(id, tenantId, STATUS_REVIEW,
-                    text, parsedJson, provider, model, versionOf(parsingJob));
+            int updated = baseMapper.saveParsedForTenant(id, tenantId, STATUS_REVIEW,
+                    text, parsedJson, provider, model, parsingVersion);
             if (updated != 1) {
                 throw BusinessException.of(409, "error.common.optimisticLock");
             }
             log.info("スキルシート解析完了: jobId={}", id);
         } catch (BusinessException e) {
             log.error("スキルシート解析失敗: jobId={}, msg={}", id, e.getMessage());
-            updateFailed(id, tenantId, e.getMessage());
-        } catch (Exception e) {
-            log.error("スキルシート解析失敗（予期しないエラー）: jobId={}", id, e);
-            updateFailed(id, tenantId, "内部エラーが発生しました。");
+            updateFailed(id, tenantId, e.getMessage(), parsingVersion);
         } catch (OutOfMemoryError e) {
             // 巨大・細工されたファイルでメモリを使い切っても「抽出中」のまま残さない（失敗の記録自体も失敗しうるので最善努力）
             log.error("スキルシート解析でメモリ不足になりました: jobId={}", id, e);
-            try {
-                updateFailed(id, tenantId, "ファイルが大きすぎるか、内容が複雑すぎるため解析できませんでした。");
-            } catch (Throwable ignored) {
-                log.error("メモリ不足後の失敗記録にも失敗しました: jobId={}", id);
+            updateFailed(id, tenantId, "ファイルが大きすぎるか、内容が複雑すぎるため解析できませんでした。", parsingVersion);
+        } catch (Throwable e) {
+            // StackOverflowError 等の Error も含め、「抽出中」のまま残さない。
+            // 解析対象は外から届くファイルであり、想定外の Error でジョブが止まる経路を残さない。
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
             }
+            log.error("スキルシート解析失敗（予期しないエラー）: jobId={}", id, e);
+            updateFailed(id, tenantId, "内部エラーが発生しました。", parsingVersion);
         }
     }
 
@@ -277,13 +285,29 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
     public void reparse(Long id) {
         ResumeIngestion job = getJobOrThrow(id);
         assertJobLegalEntity(job);
-        if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
+        if (STATUS_PARSING.equals(job.getStatus())) {
+            // 解析スレッドが戻らず「抽出中」のまま止まったジョブの回復経路。
+            // まだ解析中の可能性がある間は受け付けず、十分に時間がたったものだけを
+            // version CAS で「失敗」に落としてから再解析する。CAS に負けた場合は
+            // 状態が進んでいる（完了・却下・別の再解析）ため、重ねて開始しない。
+            if (!isStaleParsing(job)
+                    || !casStatus(id, requireTenant(), STATUS_PARSING, STATUS_FAILED, versionOf(job))) {
+                throw BusinessException.of("error.resume.invalidStatus");
+            }
+            log.warn("長時間「抽出中」のままのジョブを再解析します: jobId={}, updatedAt={}", id, job.getUpdatedAt());
+        } else if (!STATUS_REVIEW.equals(job.getStatus()) && !STATUS_FAILED.equals(job.getStatus())) {
             throw BusinessException.of("error.resume.invalidStatus");
         }
         ResumeIngestionService self = selfProvider == null ? null : selfProvider.getIfAvailable();
         if (self != null) {
             self.parseAsync(id, requireTenant(), job.getLegalEntityId());
         }
+    }
+
+    /** 「抽出中」へ遷移してから十分に時間がたっているか。updated_at が無い行は安全側に倒して対象にしない。 */
+    private static boolean isStaleParsing(ResumeIngestion job) {
+        return job.getUpdatedAt() != null
+                && !job.getUpdatedAt().isAfter(java.time.LocalDateTime.now().minus(STALE_PARSING_AFTER));
     }
 
     @Override
@@ -445,7 +469,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         if (submitted == null) {
             throw BusinessException.of("error.resume.parsedDataUnreadable");
         }
-        for (OwnerMatch match : matchOwners(stored, submitted, dto)) {
+        for (OwnerMatch match : matchOwners(stored, submitted, dto, true)) {
             for (JsonNode note : notesOf(match.stored())) {
                 if (!needsConfirmation(note) || Boolean.TRUE.equals(booleanOrNull(note.get("confirmed")))) {
                     continue;
@@ -546,7 +570,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         if (submitted == null) {
             return;
         }
-        for (OwnerMatch match : matchOwners(stored, submitted, dto)) {
+        for (OwnerMatch match : matchOwners(stored, submitted, dto, false)) {
             List<ParsedResumeDto.FieldNote> notes = match.submittedNotes() == null
                     ? new ArrayList<>() : new ArrayList<>(match.submittedNotes());
             boolean changed = false;
@@ -596,11 +620,16 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
 
     /**
      * 保存済みの基本情報・スキル・経歴を、提出されたものに対応付ける。
-     * スキルは名前、経歴は期間と案件名で対応付け、見つからず件数が同じときは並び順で対応付ける
-     * （名前や案件名を書き換えて注記を落とす提出を、行の削除と区別するため）。
-     * 対応が付かない保存済みの行は、確認者が消したものとして扱う。
+     * スキルは名前、経歴は期間と案件名で対応付ける。対応が付かない保存済みの行は、
+     * 確認者が消したものとして扱う。
+     *
+     * @param positionalFallback 見つからず件数が同じときに並び順で対応付けるか。確定時の照合では
+     *                           名前や案件名を書き換えて注記を落とす提出を行の削除と区別するため使う。
+     *                           中間保存では使わない。行を消して別の行を足しただけの保存で、
+     *                           消した行の注記が名前も期間も違う行に付け直されてしまうため。
      */
-    private static List<OwnerMatch> matchOwners(JsonNode stored, JsonNode submitted, ReviewedResumeDto dto) {
+    private static List<OwnerMatch> matchOwners(JsonNode stored, JsonNode submitted, ReviewedResumeDto dto,
+                                                boolean positionalFallback) {
         List<OwnerMatch> matches = new ArrayList<>();
         if (dto.getEngineer() != null && stored.hasNonNull("engineer") && submitted.hasNonNull("engineer")) {
             matches.add(new OwnerMatch(stored.get("engineer"), submitted.get("engineer"),
@@ -612,7 +641,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             Set<Integer> used = new HashSet<>();
             for (int i = 0; i < storedSkills.size(); i++) {
                 int j = findUnused(storedSkills.get(i), submittedSkills, used, "name");
-                if (j < 0 && storedSkills.size() == submittedSkills.size() && !used.contains(i)) {
+                if (j < 0 && positionalFallback && storedSkills.size() == submittedSkills.size() && !used.contains(i)) {
                     j = i;
                 }
                 if (j >= 0 && j < dto.getSkills().size() && dto.getSkills().get(j) != null) {
@@ -629,7 +658,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             Set<Integer> used = new HashSet<>();
             for (int i = 0; i < storedCareers.size(); i++) {
                 int j = findCareer(storedCareers.get(i), submittedCareers, used);
-                if (j < 0 && storedCareers.size() == submittedCareers.size() && !used.contains(i)) {
+                if (j < 0 && positionalFallback && storedCareers.size() == submittedCareers.size() && !used.contains(i)) {
                     j = i;
                 }
                 if (j >= 0 && j < dto.getCareers().size() && dto.getCareers().get(j) != null) {
@@ -783,12 +812,18 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         return baseMapper.casStatusForTenant(id, tenantId, fromStatus, toStatus, expectedVersion) == 1;
     }
 
-    private void updateFailed(Long id, String tenantId, String message) {
-        ResumeIngestion job = baseMapper.selectByIdForTenant(id, tenantId);
-        if (job != null) {
+    /**
+     * 解析失敗を記録する。version は「抽出中」へ遷移したときのもので、状態が進んでいれば何もしない。
+     * 記録自体が失敗しても（DB 障害・メモリ不足の直後等）例外を外へ出さない。
+     * その場合はジョブが「抽出中」のまま残るが、一定時間後に再解析で回復できる。
+     */
+    private void updateFailed(Long id, String tenantId, String message, int parsingVersion) {
+        try {
             baseMapper.updateFailedForTenant(id, tenantId,
                     message != null && message.length() > 500 ? message.substring(0, 500) : message,
-                    versionOf(job));
+                    parsingVersion);
+        } catch (Throwable failure) {
+            log.error("解析失敗の記録にも失敗しました: jobId={}", id, failure);
         }
     }
 

@@ -3,13 +3,13 @@ package com.ses.service.resume.parse;
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ExcelGridReaderTest {
 
@@ -89,13 +89,68 @@ class ExcelGridReaderTest {
     }
 
     @Test
-    void シート数が多すぎるブックは読み取れない() throws Exception {
+    void シート数が多すぎるブックは上限を超えたシートだけ飛ばして警告する() throws Exception {
         SheetFixture f = new SheetFixture();
         f.row(0, "氏名", "テスト 一郎");
         for (int i = 0; i < ExcelGridReader.MAX_SHEETS; i++) {
             f.newSheet("追加" + i).row(0, "値");
         }
 
-        assertThatThrownBy(() -> f.grid()).isInstanceOf(java.io.IOException.class);
+        WorkbookGrid grid = f.grid();
+
+        assertThat(grid.sheets()).hasSize(ExcelGridReader.MAX_SHEETS);
+        assertThat(grid.toPlainText()).contains("テスト 一郎");
+        assertThat(grid.warnings()).anyMatch(w -> w.contains("読み取っていません"));
+    }
+
+    @Test
+    void 大きすぎるシートは飛ばして他のシートを読む() throws Exception {
+        SheetFixture f = new SheetFixture();
+        f.row(0, "氏名", "テスト 一郎");
+        // 方眼紙のように書式だけが広く付いたシートを 2 枚置くと、2 枚目はセル数の予算を超える
+        for (int i = 0; i < 2; i++) {
+            SheetFixture big = f.newSheet("方眼紙" + i);
+            big.row(0, "値");
+            big.sheet().createRow(ExcelGridReader.MAX_ROWS - 1)
+                    .createCell(ExcelGridReader.MAX_COLS - 1).setCellValue("隅");
+        }
+
+        WorkbookGrid grid = f.grid();
+
+        assertThat(grid.toPlainText()).contains("テスト 一郎");
+        assertThat(grid.warnings()).anyMatch(w -> w.contains("方眼紙1"));
+    }
+
+    @Test
+    void 日本語の組み込み日付書式のセルを日付として読む() throws Exception {
+        for (Workbook workbook : new Workbook[]{new org.apache.poi.xssf.usermodel.XSSFWorkbook(), new HSSFWorkbook()}) {
+            SheetFixture f = new SheetFixture(workbook);
+            f.row(0, "生年月日", LocalDate.of(1990, 5, 10));
+            f.row(1, "開始", LocalDate.of(2020, 4, 1));
+            f.row(2, "終了", LocalDate.of(2021, 3, 31));
+            // 日本語版 Excel の「yyyy年m月d日」は書式文字列なしで組み込み ID 31 として保存される
+            CellStyle style = workbook.createCellStyle();
+            style.setDataFormat((short) 31);
+            for (int r = 0; r < 3; r++) {
+                f.sheet().getRow(r).getCell(1).setCellStyle(style);
+            }
+
+            String text = f.grid().toPlainText();
+
+            assertThat(text).contains("1990-05-10").contains("2020-04-01").contains("2021-03-31")
+                    .doesNotContain("reserved-");
+        }
+    }
+
+    @Test
+    void 書式文字列の無い組み込み書式の数値はreserved文字列にしない() throws Exception {
+        SheetFixture f = new SheetFixture();
+        f.row(0, "値", 12345);
+        CellStyle style = f.workbook().createCellStyle();
+        // 日付でも POI が書式文字列を持つものでもない組み込み ID
+        style.setDataFormat((short) 59);
+        f.sheet().getRow(0).getCell(1).setCellStyle(style);
+
+        assertThat(f.grid().toPlainText()).contains("12345").doesNotContain("reserved-");
     }
 }

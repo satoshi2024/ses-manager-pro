@@ -30,10 +30,12 @@ final class ProjectBlockExtractor {
      * 「■案件1　2022年1月～現在　EC事業者 注文基盤」のように、印と番号のあとに期間と案件名が空白で並ぶ見出し。
      * 期間は西暦の年月と「～」（終わりは年月か現在）に限る。
      */
+    // 空白は所有量指定子で受ける。空白を取り合う量指定子を並べると、空白を何百個も並べたセルで
+    // 空白の分け方を総当たりし、解析が数分止まる（呼び出し側でも空白の連続を 1 つにまとめる）
     private static final Pattern MARKED_PERIOD_AND_NAME = Pattern.compile(
-            "^[■□◆◇●【\\[]?\\s*(?:案件|プロジェクト|PJ|No\\.?)?\\s*\\d{0,3}\\s*[】\\]]?[:：.\\s]*"
-                    + "(\\d{4}\\s*[年/.\\-]\\s*\\d{1,2}\\s*月?\\s*[~～〜\\-]\\s*(?:現在|継続中|\\d{4}\\s*[年/.\\-]\\s*\\d{1,2}\\s*月?)?)"
-                    + "\\s+(\\S.*)$", Pattern.CASE_INSENSITIVE);
+            "^[■□◆◇●【\\[]?\\s*+(?:(?:案件|プロジェクト|PJ|No\\.?)\\s*+)?(?:\\d{1,3}\\s*+)?(?:[】\\]]\\s*+)?[:：.]*+\\s*+"
+                    + "(\\d{4}\\s*+[年/.\\-]\\s*+\\d{1,2}(?:\\s*+月)?\\s*+[~～〜\\-]\\s*+(?:現在|継続中|\\d{4}\\s*+[年/.\\-]\\s*+\\d{1,2}(?:\\s*+月)?)?)"
+                    + "\\s++(\\S.*)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern ENV_HEADER = Pattern.compile("開発環境|使用技術|環境|言語|技術|ツール");
     private static final Pattern TEAM_ROLE_HEADER = Pattern.compile("規模|役割|体制|人数|役職|ポジション");
     private static final Pattern SECTION = Pattern.compile("【([^】]{1,20})】");
@@ -93,10 +95,16 @@ final class ProjectBlockExtractor {
             }
             String text = sheet.text(r, c).strip();
             if (result == null) {
-                Matcher m = PERIOD_AND_NAME.matcher(ResumeText.nfkc(text));
-                if (!m.matches() || text.contains("\n")) {
-                    m = MARKED_PERIOD_AND_NAME.matcher(ResumeText.nfkc(text).strip());
-                    if (!m.matches() || text.contains("\n")) {
+                // 見出しは 1 行だけ。改行のあるセルは正規表現にかける前に除く
+                if (text.contains("\n")) {
+                    return null;
+                }
+                // 空白の連続を 1 つにまとめてから照合する（空白の多いセルで照合が膨らまないように）
+                String normalized = ResumeText.nfkc(text).replaceAll("\\s+", " ").strip();
+                Matcher m = PERIOD_AND_NAME.matcher(normalized);
+                if (!m.matches()) {
+                    m = MARKED_PERIOD_AND_NAME.matcher(normalized);
+                    if (!m.matches()) {
                         return null;
                     }
                 }
@@ -279,7 +287,8 @@ final class ProjectBlockExtractor {
                 if (t.isEmpty()) {
                     continue;
                 }
-                if (!t.contains(" ") || skills.isKnownExactly(t)) {
+                // 長い語は辞書を引かない（括弧書きの多い長文で解決が膨らまないように。add 側の上限と同じ 60 文字）
+                if (!t.contains(" ") || (t.length() <= 60 && skills.isKnownExactly(t))) {
                     add(tokens, t);
                     continue;
                 }
@@ -309,7 +318,7 @@ final class ProjectBlockExtractor {
             while (to < chars.length && isWordChar(chars[to])) {
                 to++;
             }
-            if (from < i && to > i + 1 && skills.isKnownExactly(new String(chars, from, to - from))) {
+            if (from < i && to > i + 1 && to - from <= 60 && skills.isKnownExactly(new String(chars, from, to - from))) {
                 chars[i] = '\u0000';
             }
         }

@@ -11,7 +11,15 @@ import org.apache.poi.ss.util.CellReference;
  */
 public final class SheetGrid {
 
+    /**
+     * 1 セルに入れる文字列の上限。業務内容は解析時に 2,000 文字、自己PRは 1,000 文字で切るため、
+     * これを超えるセルは解析結果にそのまま入ることはなく、長文のまま正規表現等へ渡すと
+     * 計算量が膨らむだけになる。超えた分は {@link Builder#value} で切り、警告に出す。
+     */
+    static final int MAX_CELL_CHARS = 4000;
+
     private final String name;
+    private final int truncatedCells;
     private final int rowCount;
     private final int colCount;
     private final String[][] values;
@@ -33,6 +41,21 @@ public final class SheetGrid {
         this.lastCol = builder.lastCol;
         this.sourceRow = builder.sourceRow;
         this.sourceCol = builder.sourceCol;
+        this.truncatedCells = builder.truncatedCells;
+    }
+
+    /** 上限（{@link #MAX_CELL_CHARS}）を超えて切り捨てたセルの数。 */
+    public int truncatedCells() {
+        return truncatedCells;
+    }
+
+    /** 読み取り時に切り捨てた内容があれば、確認画面に出す警告を返す。 */
+    public java.util.List<String> warnings() {
+        if (truncatedCells == 0) {
+            return java.util.List.of();
+        }
+        return java.util.List.of("長すぎるセル " + truncatedCells + " 件は先頭 " + MAX_CELL_CHARS
+                + " 文字までしか読み取っていません（" + name + "）");
     }
 
     public static Builder builder(String name, int rowCount, int colCount) {
@@ -176,6 +199,11 @@ public final class SheetGrid {
         private final int[][] lastCol;
         private final int[] sourceRow;
         private final int[] sourceCol;
+        private final boolean[][] merged;
+        private final boolean[][] truncated;
+        private int truncatedCells;
+        /** 結合範囲の走査量の合計。重なった結合範囲を大量に並べられても走査が際限なく増えないようにする。 */
+        private long mergeScanWork;
 
         private Builder(String name, int rowCount, int colCount) {
             this.name = name == null ? "" : name;
@@ -188,6 +216,8 @@ public final class SheetGrid {
             this.lastCol = new int[this.rowCount][this.colCount];
             this.sourceRow = new int[this.rowCount];
             this.sourceCol = new int[this.colCount];
+            this.merged = new boolean[this.rowCount][this.colCount];
+            this.truncated = new boolean[this.rowCount][this.colCount];
             for (int r = 0; r < this.rowCount; r++) {
                 sourceRow[r] = r;
                 for (int c = 0; c < this.colCount; c++) {
@@ -204,6 +234,21 @@ public final class SheetGrid {
 
         public Builder value(int r, int c, String value) {
             if (r >= 0 && c >= 0 && r < rowCount && c < colCount) {
+                if (value != null && value.length() > MAX_CELL_CHARS) {
+                    int end = MAX_CELL_CHARS;
+                    // サロゲートペアの途中で切らない
+                    if (Character.isHighSurrogate(value.charAt(end - 1))) {
+                        end--;
+                    }
+                    value = value.substring(0, end);
+                    if (!truncated[r][c]) {
+                        truncated[r][c] = true;
+                        truncatedCells++;
+                    }
+                } else if (truncated[r][c]) {
+                    truncated[r][c] = false;
+                    truncatedCells--;
+                }
                 values[r][c] = value;
             }
             return this;
@@ -227,27 +272,50 @@ public final class SheetGrid {
             return this;
         }
 
-        /** 結合範囲を登録する。owner（左上）の値だけを残し、範囲内の他のセルの値は捨てる。 */
-        public Builder merge(int firstRow, int firstCol, int endRow, int endCol) {
+        /**
+         * 結合範囲を登録する。owner（左上）の値だけを残し、範囲内の他のセルの値は捨てる。
+         *
+         * <p>すでに結合済みのセルを含む範囲（重なった結合範囲）は登録しない。Excel 本来は重なりを
+         * 作らないが、細工したファイルでは同じ範囲を上限まで並べられ、範囲内の全セルを書き換える
+         * 処理が範囲の数 × 面積に膨らむ。走査量の合計にも上限（格子全体の 4 倍）を設け、
+         * 重なりが範囲の末尾にある細工でも走査が際限なく増えないようにする。
+         * 正当な結合範囲は重ならないため、走査量の合計は格子全体を超えない。</p>
+         *
+         * @return 登録したら true。1 マスだけの範囲・重なった範囲・走査量の上限を超えた範囲は false
+         */
+        public boolean merge(int firstRow, int firstCol, int endRow, int endCol) {
             int r1 = Math.max(0, firstRow);
             int c1 = Math.max(0, firstCol);
             int r2 = Math.min(rowCount - 1, endRow);
             int c2 = Math.min(colCount - 1, endCol);
             if (r1 > r2 || c1 > c2 || (r1 == r2 && c1 == c2)) {
-                return this;
+                return false;
+            }
+            long scanLimit = 4L * rowCount * colCount + 1024;
+            for (int r = r1; r <= r2; r++) {
+                for (int c = c1; c <= c2; c++) {
+                    if (++mergeScanWork > scanLimit || merged[r][c]) {
+                        return false;
+                    }
+                }
             }
             for (int r = r1; r <= r2; r++) {
                 for (int c = c1; c <= c2; c++) {
+                    merged[r][c] = true;
                     ownerRow[r][c] = r1;
                     ownerCol[r][c] = c1;
                     if (r != r1 || c != c1) {
                         values[r][c] = null;
+                        if (truncated[r][c]) {
+                            truncated[r][c] = false;
+                            truncatedCells--;
+                        }
                     }
                 }
             }
             lastRow[r1][c1] = r2;
             lastCol[r1][c1] = c2;
-            return this;
+            return true;
         }
 
         public SheetGrid build() {

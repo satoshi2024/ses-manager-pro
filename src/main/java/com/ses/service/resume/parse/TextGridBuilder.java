@@ -26,7 +26,9 @@ public final class TextGridBuilder {
         int maxCols = 1;
         for (int i = 0; i < lines.length && rows.size() < MAX_LINES; i++) {
             String line = lines[i].strip();
-            String[] cells = line.isEmpty() ? new String[0] : CELL_SEPARATOR.split(line);
+            // 区切りを際限なく並べた行でセルを際限なく作らない（上限を超えた分は最後の要素に残るので捨てる）
+            String[] cells = line.isEmpty() ? new String[0]
+                    : CELL_SEPARATOR.split(line, ExcelGridReader.MAX_COLS + 1);
             rows.add(cells);
             maxCols = Math.max(maxCols, cells.length);
         }

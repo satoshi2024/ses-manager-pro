@@ -75,6 +75,57 @@ class FileKindLegacyExcelTest {
                 oleWithWorkbook(bof(), boundSheet(0x00), nameRecord("Print_Titles")))).isTrue();
     }
 
+    @Test
+    void 外部リンクやDDEのあるxlsとxlsxを拒否する() throws IOException {
+        // SUPBOOK の外部参照（virtPath に DDE の参照先）と EXTERNNAME の DDE 項目
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xls",
+                oleWithWorkbook(bof(), boundSheet(0x00), supBookExternal("cmd|'/c calc'!A0")))).isFalse();
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xls",
+                oleWithWorkbook(bof(), boundSheet(0x00), record(0x0023, new byte[]{0x02, 0, 0, 0})))).isFalse();
+        // 自ブック参照の SUPBOOK（cch=0x0401）は通常の xls にも入るため通る
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xls",
+                oleWithWorkbook(bof(), boundSheet(0x00), record(0x01AE, new byte[]{1, 0, 0x01, 0x04})))).isTrue();
+        // xlsx の xl/externalLinks（DDE リンクもここに入る）
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xlsx", xlsx(false))).isTrue();
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xlsx", xlsx(true))).isFalse();
+    }
+
+
+    /** 外部参照の SUPBOOK（ctab=0、cch=virtPath の文字数、8bit 文字列）。 */
+    private static byte[] supBookExternal(String virtPath) {
+        byte[] path = virtPath.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] data = new byte[5 + path.length];
+        data[2] = (byte) path.length;
+        System.arraycopy(path, 0, data, 5, path.length);
+        return record(0x01AE, data);
+    }
+
+    private static byte[] xlsx(boolean externalLink) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook()) {
+            wb.createSheet("スキルシート").createRow(0).createCell(0).setCellValue("氏名");
+            wb.write(out);
+        }
+        if (!externalLink) {
+            return out.toByteArray();
+        }
+        ByteArrayOutputStream rewritten = new ByteArrayOutputStream();
+        try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(
+                new ByteArrayInputStream(out.toByteArray()));
+             java.util.zip.ZipOutputStream zout = new java.util.zip.ZipOutputStream(rewritten)) {
+            java.util.zip.ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                zout.putNextEntry(new java.util.zip.ZipEntry(entry.getName()));
+                zip.transferTo(zout);
+                zout.closeEntry();
+            }
+            zout.putNextEntry(new java.util.zip.ZipEntry("xl/externalLinks/externalLink1.xml"));
+            zout.write("<externalLink/>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zout.closeEntry();
+        }
+        return rewritten.toByteArray();
+    }
+
     private static byte[] record(int sid, byte[] data) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write(sid & 0xFF);

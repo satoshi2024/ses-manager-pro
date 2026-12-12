@@ -241,6 +241,12 @@ public enum FileKind {
         if (hasWord == hasExcel) {
             return false;
         }
+        // 外部リンク（DDE を含む）を持つブックは受け付けない。ダウンロードした人が Excel で開くと
+        // 外部参照の更新や DDE 実行を求められるため。スキルシートは自己完結しているべきものとして扱う
+        if ("xlsx".equals(extension)
+                && entries.stream().anyMatch(name -> name.startsWith("xl/externalLinks/"))) {
+            return false;
+        }
         return "docx".equals(extension)
                 ? hasWord && contentTypes.contains("wordprocessingml.document.main+xml")
                 : hasExcel && contentTypes.contains("spreadsheetml.sheet.main+xml");
@@ -279,7 +285,7 @@ public enum FileKind {
     }
 
     /**
-     * Workbook ストリームの BIFF レコードを走査し、暗号化・マクロシート・自動実行の定義名が無いことを確かめる。
+     * Workbook ストリームの BIFF レコードを走査し、暗号化・マクロシート・自動実行の定義名・外部リンク（DDE を含む）が無いことを確かめる。
      * レコードの並びが壊れているものは Excel として扱わない。
      */
     private static boolean isWorkbookStreamClean(org.apache.poi.poifs.filesystem.DirectoryNode root) throws IOException {
@@ -314,12 +320,52 @@ public enum FileKind {
                         return false;
                     }
                 }
+                case 0x01AE -> { // SUPBOOK: 外部ブック・DDE・アドインへの参照先
+                    if (isExternalSupBook(stream, data, length)) {
+                        return false;
+                    }
+                }
+                case 0x0023 -> { // EXTERNNAME: DDE / OLE リンクの項目
+                    if (length >= 2 && (stream[data] & 0x1E) != 0) {
+                        return false;
+                    }
+                }
                 default -> {
                 }
             }
             offset = data + length;
         }
         return sawBof;
+    }
+
+
+    /**
+     * SUPBOOK が外部参照（外部ブック・DDE/OLE・アドイン）か。
+     * 自ブック参照（cch=0x0401）は通常の xls にも入るため通す。同シート参照（virtPath が
+     * U+0000 で始まる）と未使用スロット（空白 1 文字）も外部参照ではないので通す。
+     * それ以外の virtPath を持つものは、Excel で開いたときに外部参照の更新や
+     * DDE 実行（=cmd|'/c ...'!A0 等）を求められるため受け付けない。
+     */
+    private static boolean isExternalSupBook(byte[] stream, int data, int length) {
+        if (length < 4) {
+            return true; // 壊れたレコードは安全側に倒す
+        }
+        int cch = (stream[data + 2] & 0xFF) | ((stream[data + 3] & 0xFF) << 8);
+        if (cch == 0x0401) {
+            return false; // 自ブック参照
+        }
+        if (cch < 1 || cch > 0xFF) {
+            return true; // アドイン参照（0x3A01）や未知の種別
+        }
+        if (length < 6) {
+            return true;
+        }
+        boolean unicode = (stream[data + 4] & 0x01) != 0;
+        int first = stream[data + 5] & 0xFF;
+        if (unicode && length >= 7) {
+            first |= (stream[data + 6] & 0xFF) << 8;
+        }
+        return first != 0 && !(cch == 1 && first == ' ');
     }
 
     /** NAME レコードの定義名が Auto_Open / Auto_Close / Auto_Activate / Auto_Deactivate か。 */
