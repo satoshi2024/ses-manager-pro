@@ -623,8 +623,10 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
      * スキルは名前、経歴は期間と案件名で対応付ける。対応が付かない保存済みの行は、
      * 確認者が消したものとして扱う。
      *
-     * @param positionalFallback 見つからず件数が同じときに並び順で対応付けるか。確定時の照合では
-     *                           名前や案件名を書き換えて注記を落とす提出を行の削除と区別するため使う。
+     * @param positionalFallback 対応が付かなかった保存済みの行を、余った提出行と並び順で対応付けるか。
+     *                           確定時の照合では、名前・期間を書き換えたうえに行数を変えて注記を
+     *                           落とす提出を、行の削除と区別するため使う。余った提出行が無い分
+     *                           （純粋な削除）だけ対応付けず、消した行として扱う。
      *                           中間保存では使わない。行を消して別の行を足しただけの保存で、
      *                           消した行の注記が名前も期間も違う行に付け直されてしまうため。
      */
@@ -639,37 +641,78 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         List<JsonNode> submittedSkills = arrayOf(submitted.get("skills"));
         if (dto.getSkills() != null) {
             Set<Integer> used = new HashSet<>();
+            List<Integer> unmatchedStored = new ArrayList<>();
             for (int i = 0; i < storedSkills.size(); i++) {
                 int j = findUnused(storedSkills.get(i), submittedSkills, used, "name");
-                if (j < 0 && positionalFallback && storedSkills.size() == submittedSkills.size() && !used.contains(i)) {
-                    j = i;
-                }
                 if (j >= 0 && j < dto.getSkills().size() && dto.getSkills().get(j) != null) {
                     used.add(j);
                     ReviewedResumeDto.SkillPart part = dto.getSkills().get(j);
                     matches.add(new OwnerMatch(storedSkills.get(i), submittedSkills.get(j),
                             part.getNotes(), part::setNotes));
+                } else {
+                    unmatchedStored.add(i);
                 }
+            }
+            if (positionalFallback) {
+                pairUnmatched(unmatchedStored, submittedSkills, used, dto.getSkills().size(),
+                        (i, j) -> {
+                            ReviewedResumeDto.SkillPart part = dto.getSkills().get(j);
+                            return part == null ? null : new OwnerMatch(storedSkills.get(i),
+                                    submittedSkills.get(j), part.getNotes(), part::setNotes);
+                        }, matches);
             }
         }
         List<JsonNode> storedCareers = arrayOf(stored.get("careers"));
         List<JsonNode> submittedCareers = arrayOf(submitted.get("careers"));
         if (dto.getCareers() != null) {
             Set<Integer> used = new HashSet<>();
+            List<Integer> unmatchedStored = new ArrayList<>();
             for (int i = 0; i < storedCareers.size(); i++) {
                 int j = findCareer(storedCareers.get(i), submittedCareers, used);
-                if (j < 0 && positionalFallback && storedCareers.size() == submittedCareers.size() && !used.contains(i)) {
-                    j = i;
-                }
                 if (j >= 0 && j < dto.getCareers().size() && dto.getCareers().get(j) != null) {
                     used.add(j);
                     ReviewedResumeDto.CareerPart part = dto.getCareers().get(j);
                     matches.add(new OwnerMatch(storedCareers.get(i), submittedCareers.get(j),
                             part.getNotes(), part::setNotes));
+                } else {
+                    unmatchedStored.add(i);
                 }
+            }
+            if (positionalFallback) {
+                pairUnmatched(unmatchedStored, submittedCareers, used, dto.getCareers().size(),
+                        (i, j) -> {
+                            ReviewedResumeDto.CareerPart part = dto.getCareers().get(j);
+                            return part == null ? null : new OwnerMatch(storedCareers.get(i),
+                                    submittedCareers.get(j), part.getNotes(), part::setNotes);
+                        }, matches);
             }
         }
         return matches;
+    }
+
+    /**
+     * 対応が付かなかった保存済みの行を、余った提出行と並び順に対応付ける（確定時の照合用）。
+     * 件数が同じ場合だけでなく、行を足して件数を変えた場合も、書き換えた行の注記が
+     * 「消えた行」として素通りしないようにする。余った提出行が無い保存済みの行は
+     * 確認者が消したものとして対応付けない。
+     */
+    private static void pairUnmatched(List<Integer> unmatchedStored, List<JsonNode> submitted,
+                                      Set<Integer> used, int submittedSize,
+                                      java.util.function.BiFunction<Integer, Integer, OwnerMatch> factory,
+                                      List<OwnerMatch> matches) {
+        List<Integer> spare = new ArrayList<>();
+        for (int j = 0; j < submitted.size() && j < submittedSize; j++) {
+            if (!used.contains(j)) {
+                spare.add(j);
+            }
+        }
+        int pairs = Math.min(unmatchedStored.size(), spare.size());
+        for (int k = 0; k < pairs; k++) {
+            OwnerMatch match = factory.apply(unmatchedStored.get(k), spare.get(k));
+            if (match != null) {
+                matches.add(match);
+            }
+        }
     }
 
     private static int findUnused(JsonNode stored, List<JsonNode> submitted, Set<Integer> used, String keyField) {

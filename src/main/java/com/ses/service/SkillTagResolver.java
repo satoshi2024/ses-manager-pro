@@ -43,6 +43,16 @@ public class SkillTagResolver {
     }
 
     /**
+     * 解決結果。{@code merged} は、提出された名前と違う既存タグへ寄せた（別名・版番号・
+     * 承認済み別名）か、辞書の正式な表記で新規作成したことを示す。
+     * 寄せること自体は仕様（タグの重複防止）だが、黙って行わず呼び出し側が感知できるようにする。
+     * スキルシート取込では解析時に補正の注記で確認者に知らせており、ここに残るのは
+     * 確認者が画面で書き直した名前と、確認画面の無い案件・BP 取込の分である。
+     */
+    public record ResolvedSkill(Long skillId, String inputName, String tagName, boolean merged) {
+    }
+
+    /**
      * スキル名を正規化して skill_id を返す。マスタに存在しない場合は新規作成する。
      *
      * @param skillName スキル名文字列（例: "react", "AWS"）
@@ -50,6 +60,12 @@ public class SkillTagResolver {
      */
     @Transactional(rollbackFor = Exception.class)
     public Long resolveOrCreate(String skillName) {
+        return resolveOrCreateDetailed(skillName).skillId();
+    }
+
+    /** {@link #resolveOrCreate(String)} と同じ解決をし、寄せたかどうかも返す。 */
+    @Transactional(rollbackFor = Exception.class)
+    public ResolvedSkill resolveOrCreateDetailed(String skillName) {
         if (skillName == null || skillName.isBlank()) {
             throw new IllegalArgumentException("スキル名が空です");
         }
@@ -63,7 +79,7 @@ public class SkillTagResolver {
                 .orElse(null);
 
         if (found != null) {
-            return found.getId();
+            return new ResolvedSkill(found.getId(), skillName, found.getSkillName(), false);
         }
 
         // 辞書の表記ゆれ（空白・記号・版番号・別名）で既存タグに寄せる。綴りの補正（推定）はここでは行わない。
@@ -91,18 +107,22 @@ public class SkillTagResolver {
                     .orElse(null);
         }
         if (found != null) {
-            if (!normalize(found.getSkillName()).equals(normalized)) {
-                // 別名・版番号で既存タグへ寄せたことは、後から追えるよう残す
-                log.info("スキル名を既存タグへ寄せました: input={}, tag={}", skillName, found.getSkillName());
+            boolean merged = !normalize(found.getSkillName()).equals(normalized);
+            if (merged) {
+                // 別名・版番号で既存タグへ寄せたことは、後から追えるよう警告として残す
+                log.warn("スキル名を既存タグへ寄せました: input={}, tag={}", skillName, found.getSkillName());
             }
-            return found.getId();
+            return new ResolvedSkill(found.getId(), skillName, found.getSkillName(), merged);
         }
 
         // 承認済みの別名
         Long aliased = resolveApprovedAlias(skillName);
         if (aliased != null) {
-            log.info("スキル名を承認済み別名で既存タグへ寄せました: input={}, skillId={}", skillName, aliased);
-            return aliased;
+            String tagName = tags.stream().filter(t -> aliased.equals(t.getId()))
+                    .map(SkillTag::getSkillName).findFirst().orElse(null);
+            log.warn("スキル名を承認済み別名で既存タグへ寄せました: input={}, tag={}, skillId={}",
+                    skillName, tagName, aliased);
+            return new ResolvedSkill(aliased, skillName, tagName, true);
         }
 
         // 未登録 → 新規作成（辞書にある名前は正式な表記で作る）
@@ -111,8 +131,14 @@ public class SkillTagResolver {
                 .category("未分類")
                 .build();
         skillTagMapper.insert(newTag);
-        log.info("スキルタグを新規作成しました: name={}, id={}", newTag.getSkillName(), newTag.getId());
-        return newTag.getId();
+        boolean merged = !normalize(newTag.getSkillName()).equals(normalized);
+        if (merged) {
+            log.warn("スキル名を辞書の正式な表記で新規作成しました: input={}, tag={}",
+                    skillName, newTag.getSkillName());
+        } else {
+            log.info("スキルタグを新規作成しました: name={}, id={}", newTag.getSkillName(), newTag.getId());
+        }
+        return new ResolvedSkill(newTag.getId(), skillName, newTag.getSkillName(), merged);
     }
 
     private Long resolveApprovedAlias(String skillName) {

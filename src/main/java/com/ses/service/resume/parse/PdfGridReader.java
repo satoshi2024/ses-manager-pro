@@ -54,7 +54,11 @@ public final class PdfGridReader {
         if (bytes.length > MAX_BYTES) {
             throw new IOException("PDF が大きすぎるため読み取れません（上限 " + (MAX_BYTES / 1024 / 1024) + "MB）");
         }
-        try (PDDocument document = Loader.loadPDF(bytes)) {
+        // 展開したストリームをメモリに溜めない。入力は 20MB に限っても、圧縮ストリームの
+        // 展開量は際限が無いため、一時ファイル側へ逃がしてメモリ使用量を抑える
+        // （PDFBox 3 では MemoryUsageSetting の代わりに StreamCache の生成方法で指定する）
+        try (PDDocument document = Loader.loadPDF(bytes, null, null, null,
+                org.apache.pdfbox.io.IOUtils.createTempFileOnlyStreamCache())) {
             List<Segment> horizontals = new ArrayList<>();
             List<Segment> verticals = new ArrayList<>();
             List<Glyph> glyphs = new ArrayList<>();

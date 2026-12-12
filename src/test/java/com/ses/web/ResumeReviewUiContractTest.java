@@ -50,6 +50,9 @@ class ResumeReviewUiContractTest {
         // 解析結果由来の note.field に不正な値が入っても描画が止まらないよう、ID で引く
         assertThat(js).contains("row.status === '抽出中'")
                 .contains("document.getElementById('rv-' + note.field)")
+                // 抽出中の再解析ボタンは 10 分たったジョブだけに出す（押してもエラーになるため）
+                .contains("isStaleParsing(row)")
+                .contains("10 * 60 * 1000")
                 .doesNotContain("$('#rv-' + note.field)");
     }
 

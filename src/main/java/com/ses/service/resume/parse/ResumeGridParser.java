@@ -599,6 +599,13 @@ public class ResumeGridParser {
                     inferredMessage = "単位が書かれていないため、月数（" + months + "ヶ月）とみなしました";
                 } else {
                     months = (int) Math.round(value * 12);
+                    // 単位の無い整数は月数とも読める（「24」が 24 ヶ月＝2 年の可能性）。
+                    // 欄名が経験年数であることから年数とみなすが、月数と紛れる大きさ
+                    // （13 以上。小さい数と小数は年数として無理が無い）では推定として知らせる
+                    if (value >= 13 && value == Math.rint(value)) {
+                        inferredMessage = "単位が書かれていないため、年数（" + (int) value
+                                + "年）とみなしました。月数の場合は直してください";
+                    }
                 }
             }
         }

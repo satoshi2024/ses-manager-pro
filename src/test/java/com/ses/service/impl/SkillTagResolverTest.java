@@ -106,4 +106,22 @@ public class SkillTagResolverTest {
         assertEquals(40L, skillTagResolver.resolveOrCreate("Vue.js"));
         verify(skillTagMapper, never()).insert(any(SkillTag.class));
     }
+
+    @Test
+    void resolveOrCreateDetailed_寄せたことを呼び出し側が感知できる() {
+        SkillTag tag = new SkillTag();
+        tag.setId(10L);
+        tag.setSkillName("Java");
+        when(skillTagMapper.selectList(any())).thenReturn(Collections.singletonList(tag));
+
+        // 版番号付きは既存 Java へ寄せ、merged として返る（黙って寄せない）
+        SkillTagResolver.ResolvedSkill merged = skillTagResolver.resolveOrCreateDetailed("Java17");
+        assertEquals(10L, merged.skillId());
+        assertEquals("Java", merged.tagName());
+        org.junit.jupiter.api.Assertions.assertTrue(merged.merged());
+
+        SkillTagResolver.ResolvedSkill exact = skillTagResolver.resolveOrCreateDetailed("Java");
+        org.junit.jupiter.api.Assertions.assertFalse(exact.merged());
+        verify(skillTagMapper, never()).insert(any(SkillTag.class));
+    }
 }

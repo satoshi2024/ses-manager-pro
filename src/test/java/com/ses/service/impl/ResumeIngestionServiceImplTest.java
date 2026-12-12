@@ -616,4 +616,50 @@ public class ResumeIngestionServiceImplTest {
         assertEquals("error.resume.unconfirmedFields", ex.getMessage());
         verify(engineerService, never()).save(any(Engineer.class));
     }
+
+    private static final String STORED_CAREER_NOTE = "{\"engineer\":{\"fullName\":\"Test User\"},"
+            + "\"skills\":[],\"careers\":[{\"periodFrom\":\"2020-04-01\",\"periodTo\":\"2021-03-31\","
+            + "\"projectName\":\"受発注システム\",\"teamSize\":5,"
+            + "\"notes\":[{\"field\":\"teamSize\",\"status\":\"INFERRED\",\"raw\":\"5名程度\","
+            + "\"source\":\"スキルシート!F4\",\"message\":\"本文から拾いました\"}]}],\"warnings\":[]}";
+
+    private static com.ses.dto.resume.ReviewedResumeDto.CareerPart career(
+            String from, String to, String name, Integer teamSize) {
+        com.ses.dto.resume.ReviewedResumeDto.CareerPart cp =
+                new com.ses.dto.resume.ReviewedResumeDto.CareerPart();
+        cp.setPeriodFrom(java.time.LocalDate.parse(from));
+        cp.setPeriodTo(java.time.LocalDate.parse(to));
+        cp.setProjectName(name);
+        cp.setTeamSize(teamSize);
+        return cp;
+    }
+
+    @Test
+    void confirm_経歴の期間と案件名を変えて行数を増やしても注記を落とせない() {
+        // 対応付けの鍵（開始期間・案件名）を両方変え、行を足して件数も変える提出。
+        // 注記の付いた人数はそのままなので、未確認のまま確定できてはいけない
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithStored(STORED_CAREER_NOTE, 5);
+        dto.setCareers(new java.util.ArrayList<>(java.util.List.of(
+                career("2019-04-01", "2020-03-31", "別の案件", 5),
+                career("2022-04-01", "2023-03-31", "追加の案件", 3))));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> resumeIngestionService.confirm(1L, dto));
+
+        assertEquals("error.resume.unconfirmedFields", ex.getMessage());
+        verify(engineerService, never()).save(any(Engineer.class));
+    }
+
+    @Test
+    void confirm_注記の付いた経歴行を消すだけなら確定できる() {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithStored(STORED_CAREER_NOTE, 5);
+        dto.setCareers(new java.util.ArrayList<>());
+        doAnswer(invocation -> {
+            Engineer e = invocation.getArgument(0);
+            e.setId(99L);
+            return true;
+        }).when(engineerService).save(any(Engineer.class));
+        when(baseMapper.confirmForTenant(1L, "default", 99L, null, 0)).thenReturn(1);
+
+        assertEquals(99L, resumeIngestionService.confirm(1L, dto));
+    }
 }

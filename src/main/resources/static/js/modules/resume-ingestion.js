@@ -29,8 +29,9 @@
         });
     }
 
-    // 「抽出中」にも再解析ボタンを出す。サーバ側で、抽出中になってから一定時間たった
-    // ジョブだけを受け付け、解析中のものはステータスエラーで断る
+    // 「抽出中」の再解析は、サーバ側で抽出中になってから 10 分たったジョブだけを受け付ける。
+    // それ未満で押すとステータスエラーになるため、ボタン自体を出さない
+    // （updatedAt は一覧 API が返すエンティティの更新時刻）
     function renderTable(rows) {
         const tbody = $('#ri-table-body');
         tbody.empty();
@@ -51,13 +52,20 @@
                     <td class="text-nowrap">${row.createdAt ? SES.escapeHtml(String(row.createdAt).replace('T', ' ').substring(0, 16)) : '-'}</td>
                     <td class="text-end pe-4">
 <div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${row.status === '要確認' ? `<a href="/resume-ingestion/review/${row.id}" class="btn btn-sm btn-outline-primary text-nowrap">レビュー</a>` : ''}
-                        ${(row.status === '失敗' || row.status === '抽出中') ? `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="reparseJob(${row.id})">再解析</button>` : ''}
+                        ${(row.status === '失敗' || (row.status === '抽出中' && isStaleParsing(row))) ? `<button class="btn btn-sm btn-outline-warning text-nowrap" onclick="reparseJob(${row.id})">再解析</button>` : ''}
                         ${row.status === '確定済' && row.convertedEngineerId ? `<a href="/engineer/detail?id=${encodeURIComponent(row.convertedEngineerId)}" class="btn btn-sm btn-outline-success text-nowrap">要員詳細</a>` : ''}
                     </div>
 </td>
                 </tr>
             `);
         });
+    }
+
+    // 抽出中のまま 10 分以上たっているか（サーバ側の再解析受付条件と同じ）
+    function isStaleParsing(row) {
+        if (!row.updatedAt) return false;
+        const updated = new Date(row.updatedAt).getTime();
+        return !Number.isNaN(updated) && Date.now() - updated >= 10 * 60 * 1000;
     }
 
     function renderPagination(pageData, callback) {

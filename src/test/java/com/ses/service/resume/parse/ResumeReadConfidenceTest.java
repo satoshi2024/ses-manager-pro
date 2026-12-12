@@ -160,6 +160,15 @@ class ResumeReadConfidenceTest {
         // 単位の無い「60」は 60 ヶ月（5 年）とみなすが、推定として知らせる
         assertThat(ResumeGridParser.experienceYears("60", warnings, inferred::add)).isEqualTo(5);
         assertThat(inferred).anyMatch(m -> m.contains("月数"));
+        // 単位の無い「24」は年数とみなすが、24 ヶ月の可能性を推定として知らせる
+        inferred.clear();
+        assertThat(ResumeGridParser.experienceYears("24", warnings, inferred::add)).isEqualTo(24);
+        assertThat(inferred).anyMatch(m -> m.contains("年数") && m.contains("月数"));
+        // 小さい数と小数は年数として無理が無いので印を付けない
+        inferred.clear();
+        assertThat(ResumeGridParser.experienceYears("5", warnings, inferred::add)).isEqualTo(5);
+        assertThat(ResumeGridParser.experienceYears("13.5", warnings, inferred::add)).isEqualTo(13);
+        assertThat(inferred).isEmpty();
     }
 
     @Test
@@ -222,5 +231,36 @@ class ResumeReadConfidenceTest {
         SkillPart java = parsed.stream().filter(x -> "Java".equals(x.getName())).findFirst().orElseThrow();
         assertThat(java.getNotes()).filteredOn(n -> "name".equals(n.getField()))
                 .extracting(FieldNote::getRaw).containsExactlyInAnyOrder("Java17", "JDK");
+    }
+
+    @Test
+    void 年月書式の生年月日セルは推定の印が付き経歴の終了月は月末になる() throws Exception {
+        SheetFixture f = new SheetFixture();
+        f.row(0, "氏名", "架空 七郎");
+        // 表示は「1988年7月」。値の日（15 日）は表示されていないので黙って使わない
+        f.row(1, "生年月日", LocalDate.of(1988, 7, 15));
+        org.apache.poi.ss.usermodel.CellStyle ym = f.workbook().createCellStyle();
+        ym.setDataFormat(f.workbook().getCreationHelper().createDataFormat()
+                .getFormat("yyyy\"年\"m\"月\""));
+        f.sheet().getRow(1).getCell(1).setCellStyle(ym);
+        f.row(3, "参画期間", null, "プロジェクト名");
+        f.row(4, "開始", "終了");
+        f.row(5, LocalDate.of(2020, 4, 1), LocalDate.of(2021, 3, 15), "受発注システム開発");
+        f.merge(3, 0, 3, 1);
+        f.sheet().getRow(5).getCell(1).setCellStyle(ym);
+
+        ParsedResumeDto dto = parser.parse(f.grid(), skills);
+        EngineerPart e = dto.getEngineer();
+
+        assertThat(e.getBirthDate()).isEqualTo(LocalDate.of(1988, 7, 1));
+        assertThat(note(e.getNotes(), "birthDate")).get()
+                .satisfies(n -> {
+                    assertThat(n.getStatus()).isEqualTo(FieldNote.INFERRED);
+                    assertThat(n.needsConfirmation()).isTrue();
+                });
+        assertThat(dto.getCareers()).hasSize(1);
+        assertThat(dto.getCareers().get(0).getPeriodFrom()).isEqualTo(LocalDate.of(2020, 4, 1));
+        // 終了は年月までしか書かれていないので月末（15 日でも 1 日でもない）
+        assertThat(dto.getCareers().get(0).getPeriodTo()).isEqualTo(LocalDate.of(2021, 3, 31));
     }
 }

@@ -375,6 +375,14 @@ public enum FileKind {
             return false;
         }
         int nameLength = stream[data + 3] & 0xFF;
+        // 組み込み名（grbit の fBuiltin ビット 0x0020）は名前が文字列でなく 1 バイトのコードで入る。
+        // Auto_Open=0x01、Auto_Close=0x02、Auto_Activate=0x0A、Auto_Deactivate=0x0B。
+        // 通常の BIFF8 ではこちらが標準の入り方なので、文字列比較だけでは捕まえられない
+        int grbit = (stream[data] & 0xFF) | ((stream[data + 1] & 0xFF) << 8);
+        if ((grbit & 0x0020) != 0 && nameLength >= 1) {
+            int code = stream[data + 15] & 0xFF;
+            return code == 0x01 || code == 0x02 || code == 0x0A || code == 0x0B;
+        }
         boolean unicode = (stream[data + 14] & 0x01) != 0;
         int nameStart = data + 15;
         int bytesPerChar = unicode ? 2 : 1;

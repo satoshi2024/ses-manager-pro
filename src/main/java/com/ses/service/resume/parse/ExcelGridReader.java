@@ -26,7 +26,9 @@ import java.util.Locale;
  *   <li>{@link WorkbookFactory} で xlsx と旧形式 xls の両方を開く。</li>
  *   <li>非表示のシート・行・列は読まない（テンプレートの作業列や隠し行の値を拾わない）。</li>
  *   <li>数式は再計算せず、保存時の計算結果（キャッシュ値）を使う。{@code TODAY()} を今日の日付で計算し直さないため。</li>
- *   <li>日付書式のセルは書式に関係なく {@code yyyy-MM-dd} にする（シリアル値 {@code 45382} や米国式 {@code 12/1/24} を残さない）。</li>
+ *   <li>日付書式のセルは {@code yyyy-MM-dd} にする（シリアル値 {@code 45382} や米国式 {@code 12/1/24} を残さない）。
+ *       ただし書式が年月までしか表示しないセル（{@code yyyy"年"m"月"} 等）は {@code yyyy-MM}、月日だけのセルは
+ *       {@code MM-dd} とし、表示されていない日・年を補って確定させない（下流で推定・未読取として扱われる）。</li>
  *   <li>結合セルは左上だけが値を持つ格子として保持する。</li>
  *   <li>上限を超えるシートは飛ばして警告に残し、ブック全体は失敗にしない（読めた部分を返す）。</li>
  * </ul>
@@ -230,6 +232,13 @@ public final class ExcelGridReader {
         CellStyle style = cell.getCellStyle();
         int formatIndex = style == null ? 0 : style.getDataFormat();
         String formatString = style == null ? null : style.getDataFormatString();
+        if (isTimeOnlyFormat(formatIndex, formatString)) {
+            // 時刻だけの書式（h"時"mm"分" 等）は日付ではない。シリアル値のまま返すと
+            // 下流で日付シリアルとして読まれるため、表示どおり時刻の文字列にする
+            java.time.LocalTime time = DateUtil.getLocalDateTime(value).toLocalTime();
+            return time.format(java.time.format.DateTimeFormatter.ofPattern(
+                    hasSeconds(formatIndex, formatString) ? "HH:mm:ss" : "HH:mm"));
+        }
         if (DateUtil.isValidExcelDate(value) && value >= 1
                 && (DateUtil.isADateFormat(formatIndex, formatString) || isJapaneseDateFormat(formatIndex)
                 || looksLikeDateFormat(formatString))) {
@@ -239,7 +248,13 @@ public final class ExcelGridReader {
             } catch (RuntimeException e) {
                 date = DateUtil.getLocalDateTime(value).toLocalDate();
             }
-            return date.format(ISO);
+            // 書式が表示していない精度は落とす。年月だけのセルを yyyy-MM-dd にすると、
+            // 生年月日の日が黙って補われ、経歴の終了月も月末でなく 1 日になってしまう
+            return switch (datePrecision(formatIndex, formatString)) {
+                case YEAR_MONTH -> date.format(DateTimeFormatter.ofPattern("yyyy-MM"));
+                case MONTH_DAY -> date.format(DateTimeFormatter.ofPattern("MM-dd"));
+                case FULL -> date.format(ISO);
+            };
         }
         // POI が書式文字列を持たない組み込み書式は reserved-0x1F のような文字列で返る。
         // そのまま整形すると reserved-32338x1F のような意味の無い文字列になるため数値のまま返す
@@ -254,9 +269,85 @@ public final class ExcelGridReader {
      * 日本語ロケールの組み込み日付書式か。日本語版 Excel で「yyyy年m月d日」等を選ぶと
      * 書式文字列は書かれず組み込み ID（31 等）だけが残り、POI は reserved-0x1F と返すため
      * {@link DateUtil#isADateFormat} では日付と判定できない。
+     * ID 32・33 は時刻（h"時"mm"分"・h"時"mm"分"ss"秒"）なので日付には含めない。
      */
     private static boolean isJapaneseDateFormat(int formatIndex) {
-        return (formatIndex >= 27 && formatIndex <= 36) || (formatIndex >= 50 && formatIndex <= 58);
+        return ((formatIndex >= 27 && formatIndex <= 36) || (formatIndex >= 50 && formatIndex <= 58))
+                && formatIndex != 32 && formatIndex != 33;
+    }
+
+    /** 日付書式が表示する精度。表示されていない要素は値に含めない。 */
+    private enum DatePrecision { FULL, YEAR_MONTH, MONTH_DAY }
+
+    /**
+     * 書式の精度。組み込み ID は日本語ロケールの定義で判定する
+     * （34・52・55 = yyyy"年"m"月"、35・53・56 = m"月"d"日"、17 = mmm-yy、16 = d-mmm。
+     * 27〜31・36・50・51・54・57・58 は年月日まで表示する）。
+     * 独自書式は引用・角括弧を除いた書式文字列の y/e/g・m・d の有無で判定する。
+     */
+    private static DatePrecision datePrecision(int formatIndex, String formatString) {
+        switch (formatIndex) {
+            case 17, 34, 52, 55 -> {
+                return DatePrecision.YEAR_MONTH;
+            }
+            case 16, 35, 53, 56 -> {
+                return DatePrecision.MONTH_DAY;
+            }
+            default -> {
+            }
+        }
+        if (formatString == null || isReserved(formatString)) {
+            return DatePrecision.FULL;
+        }
+        String f = formatTokens(formatString);
+        boolean hasYear = f.contains("y") || f.contains("e") || f.contains("g");
+        boolean hasMonth = f.contains("m");
+        boolean hasDay = f.contains("d");
+        if (hasYear && hasMonth && !hasDay) {
+            return DatePrecision.YEAR_MONTH;
+        }
+        if (!hasYear && hasMonth && hasDay) {
+            return DatePrecision.MONTH_DAY;
+        }
+        return DatePrecision.FULL;
+    }
+
+    /**
+     * 時刻だけの書式か。組み込み ID 18〜21・45〜47（h:mm 等）と日本語の 32・33 は
+     * POI が日付書式と判定するものもあるため、ここで先に分ける。
+     * 独自書式は h/s があり y/d が無いもの（m は分の意味になる）。
+     */
+    private static boolean isTimeOnlyFormat(int formatIndex, String formatString) {
+        if ((formatIndex >= 18 && formatIndex <= 21) || (formatIndex >= 45 && formatIndex <= 47)
+                || formatIndex == 32 || formatIndex == 33) {
+            return true;
+        }
+        if (formatString == null || isReserved(formatString)) {
+            return false;
+        }
+        String f = formatTokens(formatString);
+        return (f.contains("h") || f.contains("s"))
+                && !f.contains("y") && !f.contains("d") && !f.contains("e") && !f.contains("g");
+    }
+
+    private static boolean hasSeconds(int formatIndex, String formatString) {
+        if (formatIndex == 19 || formatIndex == 21 || formatIndex == 33 || formatIndex == 45
+                || formatIndex == 46 || formatIndex == 47) {
+            return true;
+        }
+        return formatString != null && !isReserved(formatString) && formatTokens(formatString).contains("s");
+    }
+
+    private static boolean isReserved(String formatString) {
+        return formatString.toLowerCase(Locale.ROOT).startsWith("reserved-");
+    }
+
+    /** 書式文字列から引用リテラル・角括弧（ロケール指定等）・エスケープを除いた小文字の残り。 */
+    private static String formatTokens(String formatString) {
+        return formatString.toLowerCase(Locale.ROOT)
+                .replaceAll("\"[^\"]*\"", "")
+                .replaceAll("\\[[^]]*]", "")
+                .replaceAll("\\\\.", "");
     }
 
     private static boolean looksLikeDateFormat(String formatString) {

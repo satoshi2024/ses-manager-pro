@@ -153,4 +153,36 @@ class ExcelGridReaderTest {
 
         assertThat(f.grid().toPlainText()).contains("12345").doesNotContain("reserved-");
     }
+
+    @Test
+    void 年月までしか表示しない日付書式は日を補わず年月で返す() throws Exception {
+        for (Workbook workbook : new Workbook[]{new org.apache.poi.xssf.usermodel.XSSFWorkbook(), new HSSFWorkbook()}) {
+            SheetFixture f = new SheetFixture(workbook);
+            // 値自体は 1988-07-15 でも、表示が年月だけなら日は書かれていないものとして扱う
+            f.row(0, "生年月日", LocalDate.of(1988, 7, 15));
+            f.row(1, "終了", LocalDate.of(2021, 3, 15));
+            f.row(2, "時刻", LocalDate.of(2021, 3, 15));
+            f.row(3, "月日", LocalDate.of(2021, 3, 15));
+            CellStyle ymCustom = workbook.createCellStyle();
+            ymCustom.setDataFormat(workbook.getCreationHelper().createDataFormat()
+                    .getFormat("yyyy\"年\"m\"月\""));
+            f.sheet().getRow(0).getCell(1).setCellStyle(ymCustom);
+            // 組み込み ID 34 = yyyy"年"m"月"、32 = h"時"mm"分"（時刻）、35 = m"月"d"日"
+            CellStyle ymBuiltin = workbook.createCellStyle();
+            ymBuiltin.setDataFormat((short) 34);
+            f.sheet().getRow(1).getCell(1).setCellStyle(ymBuiltin);
+            CellStyle timeBuiltin = workbook.createCellStyle();
+            timeBuiltin.setDataFormat((short) 32);
+            f.sheet().getRow(2).getCell(1).setCellStyle(timeBuiltin);
+            CellStyle mdBuiltin = workbook.createCellStyle();
+            mdBuiltin.setDataFormat((short) 35);
+            f.sheet().getRow(3).getCell(1).setCellStyle(mdBuiltin);
+
+            String text = f.grid().toPlainText();
+
+            assertThat(text).contains("1988-07").contains("2021-03")
+                    .doesNotContain("1988-07-15").doesNotContain("2021-03-15")
+                    .contains("03-15").contains("00:00");
+        }
+    }
 }

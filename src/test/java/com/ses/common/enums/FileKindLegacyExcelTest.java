@@ -73,6 +73,14 @@ class FileKindLegacyExcelTest {
         // 通常のワークシートだけなら通る
         assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xls",
                 oleWithWorkbook(bof(), boundSheet(0x00), nameRecord("Print_Titles")))).isTrue();
+        // 組み込み名コードの Auto_Open（BIFF8 の標準の入り方）も拒否する
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xls",
+                oleWithWorkbook(bof(), boundSheet(0x00), builtinNameRecord(0x01)))).isFalse();
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xls",
+                oleWithWorkbook(bof(), boundSheet(0x00), builtinNameRecord(0x0A)))).isFalse();
+        // 組み込み名でも Print_Area（0x06）は通る
+        assertThat(FileKind.SKILL_SHEET.isMagicBytesAllowed("xls",
+                oleWithWorkbook(bof(), boundSheet(0x00), builtinNameRecord(0x06)))).isTrue();
     }
 
     @Test
@@ -158,6 +166,15 @@ class FileKindLegacyExcelTest {
         byte[] data = new byte[15 + chars.length];
         data[3] = (byte) chars.length;
         System.arraycopy(chars, 0, data, 15, chars.length);
+        return record(0x0018, data);
+    }
+
+    /** 組み込み名の NAME レコード（grbit の fBuiltin ビット＋1 バイトの名前コード）。 */
+    private static byte[] builtinNameRecord(int code) {
+        byte[] data = new byte[16];
+        data[0] = 0x20; // grbit: fBuiltin
+        data[3] = 1;    // 名前の長さ
+        data[15] = (byte) code;
         return record(0x0018, data);
     }
 
