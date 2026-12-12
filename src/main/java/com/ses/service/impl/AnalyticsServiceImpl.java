@@ -44,13 +44,28 @@ public class AnalyticsServiceImpl implements AnalyticsService {
     private final SystemConfigService systemConfigService;
     private final UtilizationCalcService utilizationCalcService;
 
+    /** 母集団をダッシュボードと揃えるためのデータスコープ（未配線のsliceテストでは制限なし）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.DataScopeService dataScopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.OrganizationScopeService organizationScopeService;
+
     @Override
     public List<UtilizationPointDto> utilizationTrend(int months) {
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         // Engineer/Contract の全カラムではなく、集計に必要な列だけを取得する軽量プロジェクション
         // （remarks等の大きな列を含む全件ロードを避け、大量データ時のメモリ使用量を抑える）。
         // ステータス絞り込み（稼動中/準備中/終了 = UtilizationCalcService の対象）もSQL側で行う。
-        List<EngineerCreatedAtDto> allEngineers = engineerMapper.selectCreatedAtOnly();
+        // 母集団はダッシュボードと揃える: tenantで絞り、データ/組織スコープが効くロールでは
+        // スコープ内の要員だけを数える（絞らないと当月値が画面間で一致しない）。
+        List<EngineerCreatedAtDto> allEngineers = engineerMapper.selectCreatedAtOnly(tenantId);
+        java.util.Set<Long> allowedEngineerIds = effectiveEngineerIds(LocalDate.now());
+        if (allowedEngineerIds != null) {
+            allEngineers = allEngineers.stream()
+                    .filter(e -> allowedEngineerIds.contains(e.getId()))
+                    .toList();
+        }
         List<ContractDateRangeDto> allContracts = contractMapper.selectActiveDateRanges(tenantId);
 
         // 稼働判定はダッシュボード・将来稼働率予測（FR-07）と同じ共通基準へ委ねる（#247）。
@@ -90,9 +105,10 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             LocalDate monthEnd = ym.atEndOfMonth();
             LocalDateTime monthEndDateTime = LocalDateTime.of(monthEnd, LocalTime.of(23, 59, 59));
 
-            // その月の在籍要員（在籍開始推定で絞った母数）。論理削除済み要員の扱いは従来どおり
-            // 「その月に稼働していた／月末より後に更新された」場合だけ残すため、稼働判定
+            // その月の在籍要員（在籍開始推定で絞った母数）。論理削除済み要員は、過去月については
+            // 従来どおり「その月に稼働していた／月末より後に更新された」場合だけ残すため、稼働判定
             // （共通基準の isActiveInMonth）を先に求めてから削除済みを絞る。
+            // 当月はダッシュボード（論理削除を除く母集団）と揃えて削除済みを数えない。
             List<Engineer> enrolledEngineers = new ArrayList<>();
             for (EngineerCreatedAtDto e : allEngineers) {
                 LocalDate enrolledFrom = earliestContractStart.get(e.getId());
@@ -104,6 +120,9 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                     continue;
                 }
                 boolean deleted = e.getDeletedFlag() != null && e.getDeletedFlag() != 0;
+                if (deleted && ym.equals(YearMonth.now())) {
+                    continue;
+                }
                 if (deleted
                         && !utilizationCalcService.isActiveInMonth(
                                 contractsByEngineer.getOrDefault(e.getId(), Collections.emptyList()),
@@ -131,6 +150,17 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         }
 
         return result;
+    }
+
+    /** 要員の実効母集団（ダッシュボードの effectiveEngineerIds と同じ解決）。nullは「制限なし」。 */
+    private java.util.Set<Long> effectiveEngineerIds(LocalDate asOf) {
+        java.util.Set<Long> dataIds = dataScopeService != null && dataScopeService.isScoped()
+                ? dataScopeService.allowedEngineerIds(asOf) : null;
+        if (organizationScopeService == null || organizationScopeService.hasFullAccess()) {
+            return dataIds;
+        }
+        return organizationScopeService.intersectWithDataScope(
+                organizationScopeService.allowedEngineerIds(asOf), dataIds);
     }
 
     @Override

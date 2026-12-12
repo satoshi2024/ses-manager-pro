@@ -76,7 +76,16 @@ class AnalyticsProjectionMapperIntegrationTest {
         engineerMapper.insert(deleted);
         engineerMapper.deleteById(deleted.getId());
 
-        List<EngineerCreatedAtDto> result = engineerMapper.selectCreatedAtOnly();
+        // 他tenantの要員は母集団に入らない（ダッシュボードと揃える）。
+        Engineer otherTenant = new Engineer();
+        otherTenant.setTenantId("other-tenant");
+        otherTenant.setFullName("他tenant要員");
+        otherTenant.setEmploymentType("正社員");
+        otherTenant.setStatus("稼動中");
+        engineerMapper.insert(otherTenant);
+
+        List<EngineerCreatedAtDto> result = engineerMapper.selectCreatedAtOnly("default");
+        assertTrue(result.stream().noneMatch(e -> e.getId().equals(otherTenant.getId())));
 
         // 稼動中は deleted_flag=0 で返る。
         assertTrue(result.stream().anyMatch(e -> e.getId().equals(active.getId())

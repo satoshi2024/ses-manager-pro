@@ -64,9 +64,12 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
     /**
      * 稼動率推移の集計用に id/created_at のみを取得する軽量プロジェクション。
      * remarks 等の大きな列を含む全カラムをメモリに載せずに済む。
+     * 母集団はダッシュボードと揃えて tenant で絞る（契約側 selectActiveDateRanges と同じ境界。
+     * 絞らないと他tenantの要員が分母だけに入る）。論理削除行は過去月の在籍判定のため
+     * deleted_flag 付きで返し、絞り込みは呼び出し側が行う。
      */
-    @Select("SELECT id, created_at, updated_at, deleted_flag FROM t_engineer")
-    List<EngineerCreatedAtDto> selectCreatedAtOnly();
+    @Select("SELECT id, created_at, updated_at, deleted_flag FROM t_engineer WHERE tenant_id = #{tenantId}")
+    List<EngineerCreatedAtDto> selectCreatedAtOnly(@Param("tenantId") String tenantId);
 
     /** 孤児ファイル清掃用: 参照中の顔写真保存名を軽量取得する。 */
     @Select("SELECT photo_url FROM t_engineer WHERE deleted_flag = 0 AND photo_url IS NOT NULL")

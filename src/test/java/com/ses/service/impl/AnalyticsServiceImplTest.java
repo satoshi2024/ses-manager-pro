@@ -128,7 +128,7 @@ class AnalyticsServiceImplTest {
         LocalDate monthEnd = targetMonth.atEndOfMonth();
 
         EngineerCreatedAtDto e1 = createEngineerProjection(1L, monthEnd.minusMonths(6).atStartOfDay());
-        when(engineerMapper.selectCreatedAtOnly()).thenReturn(List.of(e1));
+        when(engineerMapper.selectCreatedAtOnly(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of(e1));
 
         // Contract starts exactly on the last day of the target month -> should count as active that month
         ContractDateRangeDto c1 = createContractRange(1L, monthEnd, null);
@@ -151,7 +151,7 @@ class AnalyticsServiceImplTest {
         LocalDate previousMonthEnd = previousMonth.atEndOfMonth();
 
         EngineerCreatedAtDto e1 = createEngineerProjection(1L, previousMonthEnd.minusMonths(6).atStartOfDay());
-        when(engineerMapper.selectCreatedAtOnly()).thenReturn(List.of(e1));
+        when(engineerMapper.selectCreatedAtOnly(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of(e1));
 
         // Contract ends exactly on the last day of the previous month.
         ContractDateRangeDto c1 = createContractRange(1L, previousMonthEnd.minusMonths(3), previousMonthEnd);
@@ -177,7 +177,7 @@ class AnalyticsServiceImplTest {
         // 要員2も当月登録で契約は無い（過去月の在籍数には入らない）。
         EngineerCreatedAtDto e1 = createEngineerProjection(1L, LocalDate.now().atStartOfDay());
         EngineerCreatedAtDto e2 = createEngineerProjection(2L, LocalDate.now().atStartOfDay());
-        when(engineerMapper.selectCreatedAtOnly()).thenReturn(List.of(e1, e2));
+        when(engineerMapper.selectCreatedAtOnly(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of(e1, e2));
 
         ContractDateRangeDto c1 = createContractRange(1L,
                 currentMonth.minusMonths(6).atDay(1), currentMonth.minusMonths(4).atEndOfMonth());
@@ -216,7 +216,7 @@ class AnalyticsServiceImplTest {
         initService();
         YearMonth currentMonth = YearMonth.from(LocalDate.now());
         EngineerCreatedAtDto e1 = createEngineerProjection(1L, currentMonth.minusMonths(6).atDay(1).atStartOfDay());
-        when(engineerMapper.selectCreatedAtOnly()).thenReturn(List.of(e1));
+        when(engineerMapper.selectCreatedAtOnly(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of(e1));
 
         // 要員1の契約と、要員行が存在しない要員999の契約
         ContractDateRangeDto c1 = createContractRange(1L, currentMonth.minusMonths(6).atDay(1), null);
@@ -235,7 +235,7 @@ class AnalyticsServiceImplTest {
     @Test
     void utilizationTrend_zeroEngineers_utilizationRateIsNullNoDivideByZero() {
         initService();
-        when(engineerMapper.selectCreatedAtOnly()).thenReturn(Collections.emptyList());
+        when(engineerMapper.selectCreatedAtOnly(org.mockito.ArgumentMatchers.anyString())).thenReturn(Collections.emptyList());
         when(contractMapper.selectActiveDateRanges()).thenReturn(Collections.emptyList());
 
         List<UtilizationPointDto> result = analyticsService.utilizationTrend(3);
@@ -251,12 +251,12 @@ class AnalyticsServiceImplTest {
     @Test
     void utilizationTrend_singleFetchOfEngineersAndContracts() {
         initService();
-        when(engineerMapper.selectCreatedAtOnly()).thenReturn(Collections.emptyList());
+        when(engineerMapper.selectCreatedAtOnly(org.mockito.ArgumentMatchers.anyString())).thenReturn(Collections.emptyList());
         when(contractMapper.selectActiveDateRanges()).thenReturn(Collections.emptyList());
 
         analyticsService.utilizationTrend(12);
 
-        org.mockito.Mockito.verify(engineerMapper, org.mockito.Mockito.times(1)).selectCreatedAtOnly();
+        org.mockito.Mockito.verify(engineerMapper, org.mockito.Mockito.times(1)).selectCreatedAtOnly(org.mockito.ArgumentMatchers.anyString());
         org.mockito.Mockito.verify(contractMapper, org.mockito.Mockito.times(1)).selectActiveDateRanges();
     }
 
@@ -270,7 +270,7 @@ class AnalyticsServiceImplTest {
         EngineerCreatedAtDto e1 = createEngineerProjection(1L, currentMonth.minusMonths(6).atDay(1).atStartOfDay());
         EngineerCreatedAtDto e2 = createEngineerProjection(2L, currentMonth.minusMonths(6).atDay(1).atStartOfDay());
         EngineerCreatedAtDto e3 = createEngineerProjection(3L, currentMonth.minusMonths(6).atDay(1).atStartOfDay());
-        when(engineerMapper.selectCreatedAtOnly()).thenReturn(List.of(e1, e2, e3));
+        when(engineerMapper.selectCreatedAtOnly(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of(e1, e2, e3));
 
         // 要員1: 当月の途中で終了（終了ステータス）。要員2: 準備中。要員3: 契約なし。
         ContractDateRangeDto endedMidMonth = createContractRange(1L,
@@ -307,7 +307,7 @@ class AnalyticsServiceImplTest {
         initService();
         YearMonth currentMonth = YearMonth.from(LocalDate.now());
         EngineerCreatedAtDto e1 = createEngineerProjection(1L, currentMonth.minusMonths(6).atDay(1).atStartOfDay());
-        when(engineerMapper.selectCreatedAtOnly()).thenReturn(List.of(e1));
+        when(engineerMapper.selectCreatedAtOnly(org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of(e1));
 
         ContractDateRangeDto autoRenew = createContractRange(1L,
                 currentMonth.minusMonths(6).atDay(1), currentMonth.minusMonths(1).atEndOfMonth(), "稼動中");
@@ -521,5 +521,33 @@ class AnalyticsServiceImplTest {
         com.ses.dto.analytics.AvailabilityTimelineDto result =
                 analyticsService.getAvailabilityTimeline("2026-12", "2026-12", null, null);
         assertTrue(result.getEngineers().isEmpty());
+    }
+
+    @Test
+    void utilizationTrend_スコープ外と当月の削除済み要員は母集団に入らない() {
+        initService();
+        YearMonth current = YearMonth.from(LocalDate.now());
+        EngineerCreatedAtDto inScope = createEngineerProjection(1L, current.minusMonths(6).atDay(1).atStartOfDay());
+        EngineerCreatedAtDto outOfScope = createEngineerProjection(2L, current.minusMonths(6).atDay(1).atStartOfDay());
+        EngineerCreatedAtDto deleted = createEngineerProjection(3L, current.minusMonths(6).atDay(1).atStartOfDay());
+        deleted.setDeletedFlag(1);
+        deleted.setUpdatedAt(LocalDateTime.now());
+        when(engineerMapper.selectCreatedAtOnly(org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(List.of(inScope, outOfScope, deleted));
+        when(contractMapper.selectActiveDateRanges()).thenReturn(List.of(
+                createContractRange(1L, current.minusMonths(3).atDay(1), null),
+                createContractRange(2L, current.minusMonths(3).atDay(1), null),
+                createContractRange(3L, current.minusMonths(3).atDay(1), null)));
+        com.ses.service.security.DataScopeService dataScope =
+                org.mockito.Mockito.mock(com.ses.service.security.DataScopeService.class);
+        when(dataScope.isScoped()).thenReturn(true);
+        when(dataScope.allowedEngineerIds(any())).thenReturn(java.util.Set.of(1L, 3L));
+        org.springframework.test.util.ReflectionTestUtils.setField(analyticsService, "dataScopeService", dataScope);
+
+        List<UtilizationPointDto> result = analyticsService.utilizationTrend(1);
+
+        assertEquals(1, result.size());
+        assertEquals(1, result.get(0).getTotalCount());
+        assertEquals(1, result.get(0).getActiveCount());
     }
 }

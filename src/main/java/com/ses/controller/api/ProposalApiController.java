@@ -294,16 +294,23 @@ public class ProposalApiController {
         return ApiResult.success(mailService.sendWithTemplate(templateId, params, to));
     }
 
-    /** 提案メールの宛先・差し込み担当者は旧列ではなく主担当を使う（#210）。旧列は互換fallback。 */
+    /**
+     * 提案メールの宛先・差し込み担当者は旧列ではなく主担当を使う（#210）。旧列は互換fallback。
+     * 主担当（primary_flag=1）がいない場合は先頭の担当者へ暗黙fallbackしない
+     * （crm-contact-opportunity design §6.1。意図しない担当者へ社外メールが届くため）。
+     * 上書きは値がある項目だけにし、主担当側のnullで旧列を消さない。
+     */
     private void fillPrimaryContact(Customer customer) {
         if (customerContactMapper == null || customer == null || customer.getId() == null) return;
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.getTenantId();
-        var contacts = customerContactMapper.selectActiveForCustomersForTenant(
-                List.of(customer.getId()), tenantId, java.time.LocalDate.now());
-        if (contacts.isEmpty()) return;
-        var primary = contacts.get(0);
-        customer.setContactPerson(primary.getName());
-        customer.setContactPhone(primary.getPhone());
-        customer.setContactEmail(primary.getEmail());
+        var primary = customerContactMapper.selectActiveForCustomersForTenant(
+                        List.of(customer.getId()), tenantId, java.time.LocalDate.now()).stream()
+                .filter(contact -> contact.getPrimaryFlag() != null && contact.getPrimaryFlag() == 1)
+                .findFirst()
+                .orElse(null);
+        if (primary == null) return;
+        if (primary.getName() != null) customer.setContactPerson(primary.getName());
+        if (primary.getPhone() != null) customer.setContactPhone(primary.getPhone());
+        if (primary.getEmail() != null) customer.setContactEmail(primary.getEmail());
     }
 }

@@ -27,7 +27,7 @@ public final class SafeErrorPolicy {
 
     /**
      * 差し込み値が状態名・ステージ名であることが文言定義から決まっているkey（#246）。
-     * これらのkeyに限り、固定の状態語彙の形をした文字列引数だけを通す。
+     * これらのkeyに限り、既知の状態語彙（KNOWN_STATUS_VALUES）に一致する文字列引数だけを通す。
      * 一般の文字列引数（氏名・コード・自由入力）は従来どおり「入力値」に置き換える。
      */
     private static final Set<String> STATUS_ARG_MESSAGE_KEYS = Set.of(
@@ -41,9 +41,29 @@ public final class SafeErrorPolicy {
             "error.expense.invalidTransition", "error.changeRequest.invalidTransition",
             "error.oneOnOne.invalidTransition", "error.survey.invalidTransition");
 
-    /** 状態名の形（漢字・かな・長音・中黒のみ、16文字まで）。数字・空白・記号を含む値は通さない。 */
-    private static final Pattern STATUS_VALUE = Pattern.compile(
-            "[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}ー・]{1,16}");
+    /**
+     * 差し込みを許可する既知の状態語彙。文字種・長さだけで判定すると、利用者が送った
+     * 新状態（newStatus等）に氏名や任意の漢字・かな文字列を入れても通ってしまうため、
+     * 実在する状態値との照合で通す。値は StatusConstants と、上記19keyを投げる各サービスの
+     * 状態定数・リテラルから収集した。新しい状態値を追加したらここにも追加すること
+     * （漏れても「入力値」に置き換わるだけで、情報は漏れない）。
+     */
+    private static final Set<String> KNOWN_STATUS_VALUES = Set.of(
+            // StatusConstants（エンジニア・案件・提案・契約・候補者・注文・勤怠）
+            "稼動中", "退場予定", "Bench", "提案中", "募集中", "選考中", "充足", "クローズ",
+            "書類選考中", "一次面接", "二次面接", "結果待ち", "成約", "見送り",
+            "準備中", "終了", "解約",
+            "応募受付", "書類選考", "一次面談", "最終面談", "内定", "内定辞退", "入社", "不採用",
+            "下書き", "受領確認", "注文請提出", "契約化", "完了", "取消",
+            "入力中", "提出済", "差戻し", "確定", "検収済", "未提出",
+            // 請求・見積・商談・提案
+            "一部入金", "入金済", "支払済", "未払", "未消込", "未送付", "送付済", "発行済",
+            "受注", "失注", "交渉", "提案準備", "要件確認", "見積提出", "見込", "新規",
+            // 勤怠・休暇・経費・変更申請・1on1・配賦
+            "承認済", "取消済", "締め済", "申請中", "会計連携済", "反映済", "取下げ",
+            "申請", "日程確定", "実施済", "破棄",
+            // サーベイ（英語コード）
+            "DRAFT", "ACTIVE", "CLOSED");
 
     private static Set<String> loadAllowedMessageKeys() {
         Set<String> keys = new HashSet<>(Set.of(
@@ -278,7 +298,7 @@ public final class SafeErrorPolicy {
             Object arg = args[i];
             if (arg instanceof Number || arg instanceof Boolean || arg instanceof Enum<?>) {
                 result[i] = arg;
-            } else if (statusArgs && arg instanceof String value && STATUS_VALUE.matcher(value).matches()) {
+            } else if (statusArgs && arg instanceof String value && KNOWN_STATUS_VALUES.contains(value)) {
                 result[i] = value;
             } else {
                 result[i] = "入力値";

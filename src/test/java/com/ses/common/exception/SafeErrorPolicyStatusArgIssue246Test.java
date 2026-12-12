@@ -47,6 +47,23 @@ class SafeErrorPolicyStatusArgIssue246Test {
     }
 
     @Test
+    void 状態名の形をした任意の文字列は通さない() {
+        // 漢字・かな16文字以内でも、既知の状態語彙でなければ通さない
+        // （利用者が送ったnewStatusに氏名等を入れても表示されない）。
+        String message = resolve(BusinessException.of(409, "error.order.statusTransitionInvalid",
+                "下書き", "山田太郎"));
+        assertEquals("許可されていない状態遷移です（下書き→入力値）", message);
+        assertFalse(message.contains("山田太郎"));
+    }
+
+    @Test
+    void 英語コードの状態値も既知語彙なら表示される() {
+        String message = resolve(BusinessException.of(400, "error.survey.invalidTransition",
+                "DRAFT", "ACTIVE"));
+        assertFalse(message.contains("入力値"), message);
+    }
+
+    @Test
     void 状態遷移以外のkeyの文字列引数は通さない() {
         // 状態遷移以外のkeyでは、状態名の形をした文字列でも通さない。
         String message = resolve(BusinessException.of(400, "error.invoice.statusInvalid", "山田太郎"));

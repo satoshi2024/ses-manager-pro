@@ -353,7 +353,12 @@ class QaFixesUiContractTest {
     @Test
     @DisplayName("#222 候補者保存は送信中にボタンを無効化し二重送信を防ぐ")
     void candidateSave_preventsDoubleSubmit() throws Exception {
-        assertThat(read("templates/candidate/list.html")).contains("id=\"candidateSaveBtn\"");
+        String html = read("templates/candidate/list.html");
+        assertThat(html).contains("id=\"candidateSaveBtn\"");
+        // 保存ボタンは1つだけ（#220のラベル切替と#222の無効化が同じボタンに効くこと。
+        // 入れ子buttonの取り残しで2つ並ぶ回帰を防ぐ）。
+        assertThat(html.split("onclick=\"saveCandidate\\(\\)\"", -1)).hasSize(2);
+        assertThat(html).contains("id=\"candidateSaveBtn\" class=\"btn btn-primary bg-gradient-blue border-0 shadow-sm px-4\" onclick=\"saveCandidate()\"");
         String js = read("static/js/modules/candidate.js");
         assertThat(js).contains("if (candidateSaving) return;")
                 .contains("$('#candidateSaveBtn').prop('disabled', true)")
