@@ -117,13 +117,28 @@ public class DashboardServiceImpl implements DashboardService {
         // チャート対象月の末日までを上限にする(旧: 当月末+1ヶ月だと下々月開始契約がFY図から欠落する)。
         // 月別の対象判定は MonthlyRevenueCalcService.isTargetInMonth に委ねる。
         LocalDate limitDate = targetMonths.get(targetMonths.size() - 1).atEndOfMonth();
+        // 当月KPI・退場予定リストは年度セレクタと無関係に当月・今日基準のため、母集団も
+        // グラフ対象年度ではなく当年度末までで固定する。過去年度を選ぶと当月KPIの契約が
+        // 母集団から落ちて値が変わる不具合(#168)の再発防止。取得は両上限の大きい方で
+        // 1回だけ行い、用途ごとに開始日で振り分ける。
+        LocalDate kpiLimitDate = YearMonth.of(
+                asOf.getMonthValue() >= 4 ? asOf.getYear() + 1 : asOf.getYear(), 3).atEndOfMonth();
+        LocalDate fetchLimitDate = limitDate.isAfter(kpiLimitDate) ? limitDate : kpiLimitDate;
         // 売上・粗利もデータスコープに従う。稼働率や要員数だけを絞り込み、金額は全社値を返すと
         // 「自分の担当分の稼働率」と「全社の売上」が同じ画面に並び、担当範囲を限定されたロールに
         // 全社の財務数値が見えてしまう。同一画面の指標は同じ母集団で揃える。
         QueryWrapper<Contract> contractQuery = new QueryWrapper<Contract>()
                 .in("status", Arrays.asList("稼動中", "終了", "解約"))
-                .le("start_date", limitDate);
+                .le("start_date", fetchLimitDate);
         List<Contract> allContracts = scopedContracts(contractQuery, asOf, legalEntityId, scopeSnapshot);
+        // 開始日が上限より後の契約を用途別に除く。開始日nullはSQLの上限条件で通常取得されないため、
+        // ここでは除外しない(取得済み母集団の振り分けに留める)。
+        List<Contract> chartContracts = allContracts.stream()
+                .filter(c -> c.getStartDate() == null || !c.getStartDate().isAfter(limitDate))
+                .collect(Collectors.toList());
+        List<Contract> kpiContracts = allContracts.stream()
+                .filter(c -> c.getStartDate() == null || !c.getStartDate().isAfter(kpiLimitDate))
+                .collect(Collectors.toList());
         // 確定実績は、既に解決した契約母集団とtenantの両方をSQLで限定する。
         List<Long> contractIds = allContracts.stream().map(Contract::getId).toList();
         Map<String, Map<Long, WorkRecord>> confirmedByMonth = (contractIds.isEmpty() || monthStrs.isEmpty())
@@ -141,7 +156,7 @@ public class DashboardServiceImpl implements DashboardService {
         for (YearMonth ym : targetMonths) {
             monthLabels.add(ym.getMonthValue() + "月");
             MonthlyRevenueCalcService.MonthlyAmount amount = monthlyRevenueCalcService.calc(
-                    ym, allContracts, confirmedByMonth.getOrDefault(ym.toString(), Collections.emptyMap()));
+                    ym, chartContracts, confirmedByMonth.getOrDefault(ym.toString(), Collections.emptyMap()));
             salesData.add(amount.getSales());
             profitData.add(amount.getProfit());
             isActualData.add(amount.isHasActual());
@@ -200,9 +215,9 @@ public class DashboardServiceImpl implements DashboardService {
 
         // Calculate actual KPI trends (チャート当月値と同一ソース: 共通集計基準サービス)
         MonthlyRevenueCalcService.MonthlyAmount currentAmount = monthlyRevenueCalcService.calc(
-                currentMonth, allContracts, confirmedByMonth.getOrDefault(currentMonth.toString(), Collections.emptyMap()));
+                currentMonth, kpiContracts, confirmedByMonth.getOrDefault(currentMonth.toString(), Collections.emptyMap()));
         MonthlyRevenueCalcService.MonthlyAmount previousAmount = monthlyRevenueCalcService.calc(
-                previousMonth, allContracts, confirmedByMonth.getOrDefault(previousMonth.toString(), Collections.emptyMap()));
+                previousMonth, kpiContracts, confirmedByMonth.getOrDefault(previousMonth.toString(), Collections.emptyMap()));
 
         String revenueTrend = null;
         if (previousAmount.getSales() > 0) {
@@ -219,7 +234,7 @@ public class DashboardServiceImpl implements DashboardService {
             profitTrend = String.format("%+.1f%%", rate);
         }
 
-        List<Contract> activeContracts = allContracts.stream().filter(c -> "稼動中".equals(c.getStatus())).collect(Collectors.toList());
+        List<Contract> activeContracts = kpiContracts.stream().filter(c -> "稼動中".equals(c.getStatus())).collect(Collectors.toList());
 
         // 退場予定は Engineer.status ではなく、下部の退場予定リストと同じ契約終了日ベースで集計する。
         LocalDate now = asOf;
@@ -306,7 +321,7 @@ public class DashboardServiceImpl implements DashboardService {
         long unacceptedSales = 0L;
         double avgAcceptanceDays = 0.0;
         if (acceptanceMapper != null && !com.ses.common.util.SecurityUtils.isHrRole()) {
-            List<Long> scopeContractIds = kpiScopeContractIds(allContracts, scopeSnapshot);
+            List<Long> scopeContractIds = kpiScopeContractIds(kpiContracts, scopeSnapshot);
             java.math.BigDecimal unaccepted = acceptanceMapper.sumUnacceptedSales(scopeContractIds);
             if (unaccepted != null) {
                 unacceptedSales = unaccepted.longValue();
