@@ -511,27 +511,6 @@ class DashboardServiceImplTest {
     }
 
     @Test
-    void testGetSummary_HRは未検収金額と平均日数を常に0で返す() {
-        org.springframework.test.util.ReflectionTestUtils.setField(
-                dashboardService, "organizationScopeService", organizationScopeService);
-        org.springframework.test.util.ReflectionTestUtils.setField(
-                dashboardService, "acceptanceMapper", acceptanceMapper);
-        var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
-                "hr", "x", List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_HR")));
-        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(authentication);
-        when(organizationScopeService.hasFullAccess()).thenReturn(true);
-
-        var result = dashboardService.getSummary(null);
-
-        assertEquals(0L, result.getKpi().getUnacceptedSales());
-        assertEquals(0.0, result.getKpi().getAvgAcceptanceDays());
-        org.mockito.Mockito.verify(acceptanceMapper, org.mockito.Mockito.never())
-                .sumUnacceptedSales(org.mockito.ArgumentMatchers.nullable(List.class));
-        org.mockito.Mockito.verify(acceptanceMapper, org.mockito.Mockito.never())
-                .selectAcceptanceDurations(org.mockito.ArgumentMatchers.nullable(List.class));
-    }
-
-    @Test
     void testGetSummary_稼働率の前月比を契約ベースで計算する() {
         // #169: utilizationTrend が常に null で「前月比」ラベルだけ表示されていた。
         // 前月は2名中1名稼働(50%)、当月は2名とも稼働(100%)のため前月比は +100.0%。
@@ -579,6 +558,27 @@ class DashboardServiceImplTest {
 
         assertEquals(100.0, result.getKpi().getUtilization());
         assertNull(result.getKpi().getUtilizationTrend());
+    }
+
+    @Test
+    void testGetSummary_HRは未検収金額と平均日数を常に0で返す() {
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                dashboardService, "organizationScopeService", organizationScopeService);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                dashboardService, "acceptanceMapper", acceptanceMapper);
+        var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                "hr", "x", List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_HR")));
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(authentication);
+        when(organizationScopeService.hasFullAccess()).thenReturn(true);
+
+        var result = dashboardService.getSummary(null);
+
+        assertEquals(0L, result.getKpi().getUnacceptedSales());
+        assertEquals(0.0, result.getKpi().getAvgAcceptanceDays());
+        org.mockito.Mockito.verify(acceptanceMapper, org.mockito.Mockito.never())
+                .sumUnacceptedSales(org.mockito.ArgumentMatchers.nullable(List.class));
+        org.mockito.Mockito.verify(acceptanceMapper, org.mockito.Mockito.never())
+                .selectAcceptanceDurations(org.mockito.ArgumentMatchers.nullable(List.class));
     }
 
     @Test
