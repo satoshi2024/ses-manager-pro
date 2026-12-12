@@ -624,6 +624,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             c.id AS contractId,
             c.contract_no AS contractNo,
             e.full_name AS engineerName,
+            p.project_name AS projectName,
             w.updated_at AS updatedAt
         FROM t_contract c
         INNER JOIN t_engineer e ON c.engineer_id = e.id AND e.tenant_id IS NOT NULL
@@ -631,6 +632,10 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
         INNER JOIN m_customer mc ON mc.id = c.customer_id AND mc.tenant_id IS NOT NULL
           AND mc.tenant_id = c.tenant_id AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0
         INNER JOIN t_work_record w ON c.id = w.contract_id AND w.work_month = #{workMonth}
+        INNER JOIN t_project p ON p.id = c.project_id
+          AND p.customer_id = c.customer_id AND p.deleted_flag = 0
+          AND (p.created_by IS NULL OR EXISTS (SELECT 1 FROM sys_user pu WHERE pu.id = p.created_by
+            AND pu.tenant_id IS NOT NULL AND pu.tenant_id = #{tenantId} AND pu.deleted_flag = 0))
         WHERE c.start_date <= #{monthEnd}
           AND (c.end_date IS NULL OR c.end_date >= CONCAT(#{workMonth}, '-01'))
           AND c.status IN ('稼動中', '終了')
@@ -665,6 +670,7 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
             c.id AS contractId,
             c.contract_no AS contractNo,
             e.full_name AS engineerName,
+            p.project_name AS projectName,
             w.updated_at AS updatedAt
         FROM t_contract c
         INNER JOIN t_engineer e ON c.engineer_id = e.id AND e.tenant_id IS NOT NULL
@@ -672,6 +678,10 @@ public interface WorkRecordMapper extends BaseMapper<WorkRecord> {
         INNER JOIN m_customer mc ON mc.id = c.customer_id AND mc.tenant_id IS NOT NULL
           AND mc.tenant_id = c.tenant_id AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0
         INNER JOIN t_work_record w ON c.id = w.contract_id AND w.work_month = #{workMonth}
+        INNER JOIN t_project p ON p.id = c.project_id
+          AND p.customer_id = c.customer_id AND p.deleted_flag = 0
+          AND (p.created_by IS NULL OR EXISTS (SELECT 1 FROM sys_user pu WHERE pu.id = p.created_by
+            AND pu.tenant_id IS NOT NULL AND pu.tenant_id = #{tenantId} AND pu.deleted_flag = 0))
         WHERE c.start_date &lt;= #{monthEnd}
           AND (c.end_date IS NULL OR c.end_date &gt;= CONCAT(#{workMonth}, '-01'))
           AND c.status IN ('稼動中', '終了')
