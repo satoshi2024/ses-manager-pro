@@ -3,6 +3,7 @@ package com.ses.entity;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.ses.common.base.BaseEntity;
+import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
@@ -53,8 +54,9 @@ public class SysUser extends BaseEntity {
     private String role;
 
     /**
-     * メールアドレス
+     * メールアドレス（空欄可。入力時は形式を検証し、項目別メッセージで400にする。#213）
      */
+    @Email(message = "error.user.email.invalid")
     private String email;
 
     /**

@@ -189,6 +189,7 @@ public interface AcceptanceMapper extends BaseMapper<Acceptance> {
         SELECT COUNT(*)
         FROM t_work_record w
         INNER JOIN t_contract c ON c.id = w.contract_id AND c.deleted_flag = 0
+          AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
         WHERE w.work_month = #{workMonth}
           AND w.status = '確定'
           AND c.acceptance_required = 1
@@ -215,6 +216,46 @@ public interface AcceptanceMapper extends BaseMapper<Acceptance> {
         return countUnacceptedForClosing(workMonth, contractIds,
                 com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext());
     }
+
+    /** 月次締めchecklist用: 未検収の明細（#224）。件数（countUnacceptedForClosing）と同一条件・scope。 */
+    @Select("""
+        <script>
+        SELECT
+            c.id AS contractId,
+            c.contract_no AS contractNo,
+            e.full_name AS engineerName,
+            p.project_name AS projectName,
+            w.work_month AS workMonth,
+            COALESCE(a.status, '未提出') AS status
+        FROM t_work_record w
+        INNER JOIN t_contract c ON c.id = w.contract_id AND c.deleted_flag = 0
+          AND c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId}
+        LEFT JOIN t_engineer e ON e.id = c.engineer_id AND e.deleted_flag = 0
+        LEFT JOIN t_project p ON p.id = c.project_id AND p.deleted_flag = 0
+        LEFT JOIN t_acceptance a ON a.contract_id = c.id AND a.work_month = w.work_month AND a.deleted_flag = 0
+        WHERE w.work_month = #{workMonth}
+          AND w.status = '確定'
+          AND c.acceptance_required = 1
+          AND NOT EXISTS (
+              SELECT 1 FROM t_acceptance a2
+              WHERE a2.contract_id = c.id AND a2.work_month = w.work_month
+                AND a2.status = '検収済' AND a2.deleted_flag = 0
+          )
+          <if test="contractIds != null">
+            <choose>
+              <when test="contractIds.size() == 0">AND 1 = 0</when>
+              <otherwise>
+                AND c.id IN <foreach collection="contractIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+              </otherwise>
+            </choose>
+          </if>
+        ORDER BY c.contract_no, c.id
+        </script>
+        """)
+    List<com.ses.dto.closing.MonthlyClosingSummaryDto.UnacceptedDto> selectUnacceptedForClosing(
+            @Param("workMonth") String workMonth,
+            @Param("contractIds") List<Long> contractIds,
+            @Param("tenantId") String tenantId);
 
     /** dashboard用: 未検収売上（検収要・確定済・未検収済の実績の請求金額合計）。scopeは contractIds。 */
     @Select("""

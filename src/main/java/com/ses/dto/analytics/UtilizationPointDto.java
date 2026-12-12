@@ -12,9 +12,9 @@ public class UtilizationPointDto {
     private String yearMonth;
     /** 表示用ラベル (例: "7月") */
     private String label;
-    /** 稼動要員数(月末時点で稼動中契約を持つ要員数) */
+    /** 稼動要員数(対象月内に有効な契約を持つ要員数。UtilizationCalcService の共通基準) */
     private int activeCount;
-    /** Bench数(在籍要員数 - 稼動要員数。契約ベースのため提案中・退場予定等も含む) */
+    /** 契約なし数（在籍要員数 − 稼動要員数。ステータス Bench の人数とは異なる） */
     private int benchCount;
     /** 在籍要員数(月末時点で在籍とみなす要員数。登録日と最古の対象契約開始日の早い方を在籍開始とみなす) */
     private int totalCount;

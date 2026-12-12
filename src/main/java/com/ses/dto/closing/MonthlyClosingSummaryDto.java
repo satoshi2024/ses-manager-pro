@@ -40,7 +40,20 @@ public class MonthlyClosingSummaryDto {
     /** (f) 労務コンプライアンスリスク該当契約（labor-compliance-check / FR-10）。締めを妨げない。 */
     private List<com.ses.dto.compliance.ContractComplianceDto> complianceFindings;
 
-    /** (g) 未検収件数（R4.2）: 閲覧者のscopeで数える（design §5.2）。 */
+    /** (g) 未検収の明細（#224）: 件数と同じ条件・scopeで返す。 */
+    @Data
+    public static class UnacceptedDto {
+        private Long contractId;
+        private String contractNo;
+        private String engineerName;
+        private String projectName;
+        private String workMonth;
+        private String status;
+    }
+
+    private List<UnacceptedDto> unaccepted = List.of();
+
+    /** (g) 未検収件数（R4.2）: 閲覧者のscopeで数える（design §5.2）。明細の件数と一致させる。 */
     private int unacceptedCount;
 
     /** (h) 会計連携の未解消差異件数（R3.3/B3）。 */

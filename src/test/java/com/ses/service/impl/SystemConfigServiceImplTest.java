@@ -77,14 +77,14 @@ class SystemConfigServiceImplTest {
 
     @Test
     void put_後はキャッシュから新しい値を返す() {
-        seed(new SystemConfig("company_name", "Old", "会社名"));
-        when(mapper.selectById("company_name")).thenReturn(new SystemConfig("company_name", "Old", "会社名"));
+        seed(new SystemConfig("company.name", "Old", "会社名"));
+        when(mapper.selectById("company.name")).thenReturn(new SystemConfig("company.name", "Old", "会社名"));
 
-        assertEquals("Old", service.getString("company_name", ""));
+        assertEquals("Old", service.getString("company.name", ""));
 
-        service.put("company_name", "New", "会社名");
+        service.put("company.name", "New", "会社名");
 
-        assertEquals("New", service.getString("company_name", ""), "putでキャッシュが更新される");
+        assertEquals("New", service.getString("company.name", ""), "putでキャッシュが更新される");
         verify(mapper).updateById(any(SystemConfig.class));
     }
 
@@ -101,15 +101,15 @@ class SystemConfigServiceImplTest {
 
     @Test
     void put_rollback時は更新前のキャッシュを維持する() {
-        seed(new SystemConfig("company_name", "Old", "会社名"));
-        when(mapper.selectById("company_name")).thenReturn(new SystemConfig("company_name", "Old", "会社名"));
-        assertEquals("Old", service.getString("company_name", ""));
+        seed(new SystemConfig("company.name", "Old", "会社名"));
+        when(mapper.selectById("company.name")).thenReturn(new SystemConfig("company.name", "Old", "会社名"));
+        assertEquals("Old", service.getString("company.name", ""));
 
         TransactionSynchronizationManager.setActualTransactionActive(true);
         TransactionSynchronizationManager.initSynchronization();
         try {
-            service.put("company_name", "New", "会社名");
-            assertEquals("Old", service.getString("company_name", ""), "commit前は旧値を読む");
+            service.put("company.name", "New", "会社名");
+            assertEquals("Old", service.getString("company.name", ""), "commit前は旧値を読む");
             for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
                 synchronization.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
             }
@@ -117,15 +117,15 @@ class SystemConfigServiceImplTest {
             TransactionSynchronizationManager.clearSynchronization();
             TransactionSynchronizationManager.setActualTransactionActive(false);
         }
-        assertEquals("Old", service.getString("company_name", ""), "rollback後もcommit前のキャッシュを維持する");
+        assertEquals("Old", service.getString("company.name", ""), "rollback後もcommit前のキャッシュを維持する");
     }
 
     @Test
     void put_rollbackは後続commitのキャッシュ値を上書きしない() throws Exception {
-        seed(new SystemConfig("company_name", "Old", "会社名"));
-        when(mapper.selectById("company_name"))
-                .thenReturn(new SystemConfig("company_name", "Old", "会社名"));
-        assertEquals("Old", service.getString("company_name", ""));
+        seed(new SystemConfig("company.name", "Old", "会社名"));
+        when(mapper.selectById("company.name"))
+                .thenReturn(new SystemConfig("company.name", "Old", "会社名"));
+        assertEquals("Old", service.getString("company.name", ""));
 
         CountDownLatch transactionARegistered = new CountDownLatch(1);
         CountDownLatch transactionBCommitted = new CountDownLatch(1);
@@ -135,7 +135,7 @@ class SystemConfigServiceImplTest {
                 TransactionSynchronizationManager.setActualTransactionActive(true);
                 TransactionSynchronizationManager.initSynchronization();
                 try {
-                    service.put("company_name", "A", "会社名");
+                    service.put("company.name", "A", "会社名");
                     transactionARegistered.countDown();
                     assertTrue(await(transactionBCommitted));
                     for (TransactionSynchronization synchronization
@@ -149,7 +149,7 @@ class SystemConfigServiceImplTest {
             });
             var transactionB = executor.submit(() -> {
                 assertTrue(await(transactionARegistered));
-                service.put("company_name", "B", "会社名");
+                service.put("company.name", "B", "会社名");
                 transactionBCommitted.countDown();
             });
             transactionA.get(10, TimeUnit.SECONDS);
@@ -158,7 +158,7 @@ class SystemConfigServiceImplTest {
             executor.shutdownNow();
         }
 
-        assertEquals("B", service.getString("company_name", ""),
+        assertEquals("B", service.getString("company.name", ""),
                 "後続commitのキャッシュを先行rollbackで巻き戻してはいけない");
     }
 
@@ -177,6 +177,20 @@ class SystemConfigServiceImplTest {
         service.put("billing.tax-rate", "0.10", "消費税率");
         verify(mapper).insert(any(SystemConfig.class));
         assertEquals("0.10", service.getString("billing.tax-rate", ""));
+    }
+
+    @Test
+    void put_未使用の旧キーは未知キーとして拒否する() {
+        seed();
+        for (String key : java.util.List.of("ai_enabled", "company_name", "company_email",
+                "default_settlement_min", "default_settlement_max")) {
+            com.ses.common.exception.BusinessException rejected = assertThrows(
+                    com.ses.common.exception.BusinessException.class,
+                    () -> service.put(key, "x", "旧キー"), key);
+            assertEquals("error.config.unknownKey", rejected.getMessageKey(), key);
+        }
+        verify(mapper, never()).insert(any(SystemConfig.class));
+        verify(mapper, never()).updateById(any(SystemConfig.class));
     }
 
     @Test

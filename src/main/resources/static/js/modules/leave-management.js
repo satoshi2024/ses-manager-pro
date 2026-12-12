@@ -38,6 +38,7 @@
     function load() {
         fetch(`/api/leave?month=${encodeURIComponent(month.value)}`).then(read).then(data => {
             if (data.code !== 200) return showError(data.message);
+            clearError();
             render(data.data || []);
         }).catch(showError);
     }
@@ -57,7 +58,7 @@
 
         fetch(`/api/leave/ledger/balance?engineerId=${encodeURIComponent(engineerId)}`).then(read).then(data => {
             if (data.code !== 200) return showError(data.message);
-            const rows = (data.data || []).map(b => `<span class="badge bg-secondary me-2">${esc(b.leaveType)}: ${b.mode === 'internal' ? (b.balanceMinutes != null ? b.balanceMinutes : 0) : t('leave.balanceExternal','外部参照')}</span>`).join('');
+            const rows = (data.data || []).map(b => `<span class="badge bg-secondary me-2">${esc(b.leaveType)}: ${b.mode === 'internal' ? formatBalance(b.balanceMinutes) : t('leave.balanceExternal','外部参照')}</span>`).join('');
             document.getElementById('leaveBalanceResult').innerHTML = rows || '';
             clearError();
         }).catch(err => {
@@ -67,6 +68,13 @@
             btn.disabled = false;
             btn.removeAttribute('aria-busy');
         });
+    }
+
+    // 残数は分で返るため、8時間=1日換算の日数と時間を併記する（#228。例: 8640分 → 18日（144.0h））
+    function formatBalance(balanceMinutes) {
+        const mins = Number(balanceMinutes != null ? balanceMinutes : 0);
+        const days = String(Math.round((mins / 480) * 100) / 100);
+        return `${days}${t('common.unit.days', '日')}（${(mins / 60).toFixed(1)}h）`;
     }
 
     function leaveStatusBadge(status) {
@@ -82,6 +90,11 @@
     }
 
     function render(rows) {
+        if (!rows.length) {
+            document.getElementById('leaveManagementBody').innerHTML =
+                `<tr><td colspan="7" class="text-center text-muted py-4">${esc(t('leave.empty', '該当する休暇申請はありません'))}</td></tr>`;
+            return;
+        }
         document.getElementById('leaveManagementBody').innerHTML = rows.map(row => {
             const mins = Number(row.requestedMinutes != null ? row.requestedMinutes : 0);
             const minsText = `${(mins / 60).toFixed(1)}h <span class="text-muted small">(${mins.toLocaleString()}分)</span>`;
@@ -95,6 +108,9 @@
                 throw new Error(data.message || t('leave.error', '休暇の処理に失敗しました'));
             }
             return data;
+        }, () => {
+            // JSONでない応答（プロキシのエラー画面等）は汎用文言にする
+            throw new Error(t('leave.error', '休暇の処理に失敗しました'));
         });
     }
     function t(key, fallback) { return (typeof SES !== 'undefined' && SES.i18n) ? SES.i18n.t(key, fallback) : fallback; }
@@ -102,8 +118,10 @@
     function clearError() { document.getElementById('leaveError').classList.add('d-none'); }
     function showError(error) {
         const el = document.getElementById('leaveError');
-        const text = typeof error === 'string' && error.trim()
-            ? error
+        // read() が投げる Error にはサーバーの理由が入っているため、そのまま表示する（#227）
+        const message = typeof error === 'string' ? error : (error && error.message);
+        const text = message && String(message).trim()
+            ? String(message)
             : t('leave.error', '休暇の処理に失敗しました');
         el.textContent = text;
         el.classList.remove('d-none');

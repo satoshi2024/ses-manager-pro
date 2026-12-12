@@ -319,6 +319,126 @@ class QaFixesUiContractTest {
         assertThat(advice.currentNavKey(new MockHttpServletRequest("GET", "/security/settings"))).isEqualTo("/security");
     }
 
+
+    @Test
+    @DisplayName("#219 候補者氏名検索のプレースホルダーは氏名のみを示す（スキルは別欄）")
+    void candidateSearchPlaceholder_matchesNameOnlySearch() throws Exception {
+        String ja = read("messages.properties");
+        assertThat(ja).contains("candidate.search.placeholder=氏名で検索");
+        assertThat(ja).doesNotContain("candidate.search.placeholder=氏名・スキルで検索");
+        // スキル概要欄が別にあることが前提
+        assertThat(read("templates/candidate/list.html")).contains("id=\"searchSkill\"");
+    }
+
+
+    @Test
+    @DisplayName("#220 候補者編集時はモーダル見出し・ボタンが編集用文言になる")
+    void candidateModalTitle_switchesForEdit() throws Exception {
+        assertThat(read("templates/candidate/list.html"))
+                .contains("id=\"candidateModalTitle\"", "id=\"candidateSaveLabel\"");
+        assertThat(read("static/js/modules/candidate.js"))
+                .contains("'candidate.edit'", "'common.update'", "candidateModalTitle");
+    }
+
+
+    @Test
+    @DisplayName("#221 エンジニアとして登録ボタンは入社ステージのみ表示する")
+    void candidateConvertButton_onlyForHiredStage() throws Exception {
+        String js = read("static/js/modules/candidate.js");
+        assertThat(js).contains("$('#btn-convert-engineer').toggleClass('d-none', !(c.currentStage === '入社'");
+        assertThat(js).doesNotContain("(c.currentStage === '入社' || c.currentStage === '内定') && !c.convertedEngineerId) {\n        $('#btn-convert-engineer')");
+    }
+
+
+    @Test
+    @DisplayName("#222 候補者保存は送信中にボタンを無効化し二重送信を防ぐ")
+    void candidateSave_preventsDoubleSubmit() throws Exception {
+        String html = read("templates/candidate/list.html");
+        assertThat(html).contains("id=\"candidateSaveBtn\"");
+        // 保存ボタンは1つだけ（#220のラベル切替と#222の無効化が同じボタンに効くこと。
+        // 入れ子buttonの取り残しで2つ並ぶ回帰を防ぐ）。
+        assertThat(html.split("onclick=\"saveCandidate\\(\\)\"", -1)).hasSize(2);
+        assertThat(html).contains("id=\"candidateSaveBtn\" class=\"btn btn-primary bg-gradient-blue border-0 shadow-sm px-4\" onclick=\"saveCandidate()\"");
+        String js = read("static/js/modules/candidate.js");
+        assertThat(js).contains("if (candidateSaving) return;")
+                .contains("$('#candidateSaveBtn').prop('disabled', true)")
+                .contains("candidateSaving = false;");
+    }
+
+
+    @Test
+    @DisplayName("#223 候補者変換の遷移URLに氏名・スキル概要を載せない")
+    void candidateConversionPrefill_doesNotPutPiiInUrl() throws Exception {
+        String candidateJs = read("static/js/modules/candidate.js");
+        String engineerJs = read("static/js/modules/engineer.js");
+        assertThat(candidateJs).doesNotContain("prefillName", "prefillSkillSummary");
+        assertThat(engineerJs).doesNotContain("prefillName", "prefillSkillSummary")
+                .contains("/convert-to-engineer");
+    }
+
+
+    @Test
+    @DisplayName("#225 請求・支払画面は tab=bp-payment と invoiceId の遷移を受け付ける")
+    void invoiceDeepLink_opensBpPaymentTabAndReminderModal() throws Exception {
+        String js = read("static/js/modules/invoice.js");
+        assertThat(js).contains("urlParams.get('tab')", "urlParams.get('invoiceId')",
+                "getElementById('bpWorkMonth')", "getElementById('bp-payment-tab')",
+                "loadBpPayments();", "openReminderModal(data.data.id, data.data.invoiceNo)");
+    }
+
+
+    @Test
+    @DisplayName("#226 月次締めの申請ボタンは何を申請するか分かる文言にする")
+    void monthlyClosingButtons_nameTheRequest() throws Exception {
+        String html = read("templates/monthly-closing/list.html");
+        assertThat(html).contains("#{closing.btn.confirmRequest}", "#{closing.btn.reopenRequest}")
+                .doesNotContain("#{approval.request}");
+        assertThat(read("messages.properties"))
+                .contains("closing.btn.confirmRequest=締めを申請", "closing.btn.reopenRequest=締め解除を申請");
+    }
+
+
+    @Test
+    @DisplayName("#227 休暇管理は再表示成功でエラーを消しサーバーの理由を表示する")
+    void leaveManagement_clearsErrorOnSuccessAndShowsServerMessage() throws Exception {
+        String js = read("static/js/modules/leave-management.js");
+        assertThat(js).contains("clearError();\n            render(data.data || []);",
+                "error && error.message");
+    }
+
+
+    @Test
+    @DisplayName("#228 休暇残数は分そのままではなく日数と時間で表示する")
+    void leaveBalance_showsDaysAndHours() throws Exception {
+        String js = read("static/js/modules/leave-management.js");
+        assertThat(js).contains("formatBalance(b.balanceMinutes)", "mins / 480", "(mins / 60).toFixed(1)")
+                .doesNotContain("b.balanceMinutes : 0");
+    }
+
+
+    @Test
+    @DisplayName("#229 休暇申請0件の月は空表示メッセージを出す")
+    void leaveManagement_showsEmptyMessage() throws Exception {
+        assertThat(read("static/js/modules/leave-management.js"))
+                .contains("leave.empty", "colspan=\"7\"");
+        assertThat(read("messages.properties")).contains("leave.empty=該当する休暇申請はありません");
+    }
+
+
+    @Test
+    @DisplayName("#231 システム設定の説明文に開発用の記述を残さない")
+    void systemConfigDescriptions_useBusinessWording() throws Exception {
+        String migration = Files.readString(
+                Path.of("src/main/resources/db/migration/V213__system_config_description_wording.sql"),
+                StandardCharsets.UTF_8);
+        // 新しい説明文（SET側）に開発用語が無いこと。旧文はWHERE側の照合にだけ残る。
+        for (String line : migration.lines().filter(l -> l.startsWith("SET description")).toList()) {
+            assertThat(line).doesNotContain("S15", "design §", "calculator", "G6", "segment", "version", "user", "provider", "バッチ");
+        }
+        assertThat(migration).contains("経費の会計連携の方法", "匿名性を守るため", "休暇残数の管理方法",
+                "ポータル利用規約の現在の版", "資金不足の警告で先読みする月数");
+    }
+
     private static String read(String relative) throws Exception {
         return Files.readString(RESOURCES.resolve(relative), StandardCharsets.UTF_8);
     }

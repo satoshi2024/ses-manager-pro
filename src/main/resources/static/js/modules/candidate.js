@@ -5,6 +5,7 @@
 
 let candidateId = null;
 let candidateVersion = null;
+let candidateSaving = false;
 
 $(document).ready(function() {
     // 一覧画面
@@ -22,6 +23,16 @@ $(document).ready(function() {
         } else {
             Toast.error(SES.i18n.t('error.getDataFailed'));
         }
+    }
+
+    // 候補者モーダルは新規/編集で見出しと保存ボタンを切り替える（#220）
+    const candidateModal = document.getElementById('candidateModal');
+    if (candidateModal) {
+        candidateModal.addEventListener('show.bs.modal', function() {
+            const isEdit = !!$('#cand-id').val();
+            $('#candidateModalTitle').text(SES.i18n.t(isEdit ? 'candidate.edit' : 'candidate.new'));
+            $('#candidateSaveLabel').text(SES.i18n.t(isEdit ? 'common.update' : 'common.create'));
+        });
     }
 
     // ステージ変更モーダル表示時に理由必須表示を初期化
@@ -204,11 +215,21 @@ function editCandidate(id) {
 }
 
 function saveCandidate() {
+    // type=email / min=0 等の入力制約を送信前に確認する（#217。サーバー側でも検証する）
+    const form = document.getElementById('candidate-form');
+    if (form && !form.checkValidity()) {
+        form.reportValidity();
+        return;
+    }
+    // ダブルクリック等による二重登録を防ぐ（#222）
+    if (candidateSaving) return;
     const name = $('#cand-name').val();
     if (!name) {
         Toast.error(SES.i18n.t('validation.required', SES.i18n.t('candidate.name')));
         return;
     }
+    candidateSaving = true;
+    $('#candidateSaveBtn').prop('disabled', true);
 
     const id = $('#cand-id').val();
     const isUpdate = !!id;
@@ -248,6 +269,10 @@ function saveCandidate() {
         error: function(err) {
             console.error(err);
             Toast.error(SES.i18n.t('error.networkError'));
+        },
+        complete: function() {
+            candidateSaving = false;
+            $('#candidateSaveBtn').prop('disabled', false);
         }
     });
 }
@@ -320,15 +345,13 @@ function renderCandidateDetail(c) {
     $('#info-skillSummary').text(c.skillSummary || '-');
     $('#info-remarks').text(c.remarks || '-');
 
-    // 「入社」または「内定」ステージの場合のみ「エンジニアとして登録」と「スキルシートから要員化」を表示
+    // 「エンジニアとして登録」はサーバー条件どおり「入社」のみ表示する（#221。
+    // 「内定」で出すと押下時に notHiredStage エラーになる）。
+    // 「スキルシートから要員化」はステージ条件が無いため従来どおり「内定」「入社」で表示する。
     // (design.md 2.2/3章: converted済みなら再度の変換は行わない)
-    if ((c.currentStage === '入社' || c.currentStage === '内定') && !c.convertedEngineerId) {
-        $('#btn-convert-engineer').removeClass('d-none');
-        $('#btn-ingest-resume').removeClass('d-none');
-    } else {
-        $('#btn-convert-engineer').addClass('d-none');
-        $('#btn-ingest-resume').addClass('d-none');
-    }
+    $('#btn-convert-engineer').toggleClass('d-none', !(c.currentStage === '入社' && !c.convertedEngineerId));
+    $('#btn-ingest-resume').toggleClass('d-none',
+        !((c.currentStage === '入社' || c.currentStage === '内定') && !c.convertedEngineerId));
 }
 
 function loadCandidateActivities() {
@@ -451,11 +474,9 @@ function convertToEngineer() {
             success: function(res) {
                 if (res.code === 200 && res.data) {
                     const dto = res.data;
-                    const params = new URLSearchParams({
-                        prefillCandidateId: dto.candidateId,
-                        prefillName: dto.fullName || '',
-                        prefillSkillSummary: dto.resumeSummary || ''
-                    });
+                    // 氏名・スキル概要（個人情報）をURLクエリに載せない（#223）。
+                    // 遷移先が候補者IDから初期値を再取得する。
+                    const params = new URLSearchParams({ prefillCandidateId: dto.candidateId });
                     window.location.href = '/engineer/list?' + params.toString();
                 } else {
                     Toast.error(res.message || SES.i18n.t('error.saveFailed'));

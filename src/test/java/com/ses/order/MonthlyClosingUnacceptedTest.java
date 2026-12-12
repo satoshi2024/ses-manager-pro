@@ -88,6 +88,14 @@ class MonthlyClosingUnacceptedTest {
         when(dataScopeService.isScoped()).thenReturn(false);
         MonthlyClosingSummaryDto summary = monthlyClosingService.summary(targetWorkMonth);
         assertEquals(1, summary.getUnacceptedCount(), "未検収件数1件がchecklistに含まれる");
+        // #224: 件数だけでなく明細（契約・要員・案件・対象月・状態）も返る
+        assertEquals(1, summary.getUnaccepted().size(), "未検収の明細が1件返る");
+        assertEquals(contractId, summary.getUnaccepted().get(0).getContractId());
+        assertTrue(summary.getUnaccepted().get(0).getContractNo().startsWith("MC-C-"));
+        assertTrue(summary.getUnaccepted().get(0).getEngineerName().startsWith("MC要員"));
+        assertTrue(summary.getUnaccepted().get(0).getProjectName().startsWith("MC案件"));
+        assertEquals(targetWorkMonth, summary.getUnaccepted().get(0).getWorkMonth());
+        assertEquals("未提出", summary.getUnaccepted().get(0).getStatus());
 
         // scoped（マネージャー）で契約が許可集合に無い場合: 0件（全社件数を見せない）
         when(dataScopeService.isScoped()).thenReturn(true);
@@ -96,6 +104,7 @@ class MonthlyClosingUnacceptedTest {
                 .thenReturn(Set.of(999999L));
         MonthlyClosingSummaryDto scopedSummary = monthlyClosingService.summary(targetWorkMonth);
         assertEquals(0, scopedSummary.getUnacceptedCount(), "scope外の未検収は見せない");
+        assertTrue(scopedSummary.getUnaccepted().isEmpty(), "scope外の未検収明細も見せない");
     }
 
     @Test

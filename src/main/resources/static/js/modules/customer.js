@@ -162,7 +162,7 @@ function renderCustomers(records) {
                 <td class="text-end pe-4" onclick="event.stopPropagation();">
                     <div class="d-flex flex-wrap justify-content-end align-items-center gap-1">
                         <button type="button" class="btn btn-sm btn-outline-info text-info border-info" title="${SES.i18n.t('common.edit', '編集')}" aria-label="${SES.i18n.t('common.edit', '編集')}" onclick="editCustomer(${cust.id})"><i class="bi bi-pencil" aria-hidden="true"></i></button>
-                        <button type="button" class="btn btn-sm btn-outline-danger text-danger border-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteCustomer(${cust.id})"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                        <button type="button" class="btn btn-sm btn-outline-danger text-danger border-danger" title="${SES.i18n.t('common.delete', '削除')}" aria-label="${SES.i18n.t('common.delete', '削除')}" onclick="deleteCustomer(${cust.id}, ${cust.version != null ? cust.version : 1})"><i class="bi bi-trash" aria-hidden="true"></i></button>
                     </div>
                 </td>
             </tr>
@@ -249,7 +249,7 @@ function saveCustomer() {
     });
 }
 
-function deleteCustomer(id) {
+function deleteCustomer(id, version) {
     Swal.fire({
         title: SES.i18n.t('common.deleteConfirmTitle'),
         text: SES.i18n.t('confirm.deleteCustomer'),
@@ -264,6 +264,7 @@ function deleteCustomer(id) {
             $.ajax({
                 url: '/api/customers/' + id,
                 method: 'DELETE',
+                data: { version: version != null ? version : 1 },
                 success: function(res) {
                     if (res.code === 200) {
                         Toast.success(SES.i18n.t('success.delete'));
@@ -274,7 +275,7 @@ function deleteCustomer(id) {
                 },
                 error: function(err) {
                     console.error(err);
-                    Toast.error(SES.i18n.t('error.networkError'));
+                    Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
                 }
             });
         }

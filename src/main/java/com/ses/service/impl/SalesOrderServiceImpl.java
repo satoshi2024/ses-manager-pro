@@ -16,7 +16,6 @@ import com.ses.entity.SalesOrderLine;
 import com.ses.mapper.ApprovalRequestMapper;
 import com.ses.mapper.ContractMapper;
 import com.ses.mapper.DocumentMapper;
-import com.ses.mapper.DocumentVersionMapper;
 import com.ses.mapper.CustomerContactMapper;
 import com.ses.mapper.CustomerMapper;
 import com.ses.mapper.EngineerMapper;
@@ -78,7 +77,6 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
     private final ContractService contractService;
     private final DataScopeService dataScopeService;
     private final DocumentService documentService;    private final DocumentMapper documentMapper;
-    private final DocumentVersionMapper documentVersionMapper;
     private final SalesOrderPdfService salesOrderPdfService;
     private final com.ses.service.security.OrganizationScopeService organizationScopeService;
     /** portal通知（R4.1）。portal未導入環境ではnull（Optional dependency） */
@@ -666,19 +664,19 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
                 throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
             }
         }
-        byte[] pdf = salesOrderPdfService.generate(order, locale);
-        // 文書台帳の注文請書documentIdを注文へ記録する（冪等登録済みを引く）
-        com.ses.entity.DocumentVersion ackVersion = documentVersionMapper.findByIdempotencyKey(
-                "default", "GENERATED", "ORDER_ACKNOWLEDGEMENT:" + orderId, "1");
-        if (ackVersion == null || ackVersion.getDocumentId() == null) {
+        // 登録はNOT_SUPPORTEDで別途commitされるため、外側txのREPEATABLE READ snapshotから
+        // 引き直すと初回発行時に見えず500になる（#239）。登録結果のdocumentIdを直接使う。
+        com.ses.service.SalesOrderPdfService.GeneratedPdf generated =
+                salesOrderPdfService.generate(order, locale);
+        if (generated == null || generated.documentId() == null) {
             throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
         }
         this.update(new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<SalesOrder>()
                 .eq("id", orderId)
-                .set("acknowledgement_document_id", ackVersion.getDocumentId()));
+                .set("acknowledgement_document_id", generated.documentId()));
         // archive登録・関連付け成功後だけ、注文請提出へ状態CAS遷移する。
         changeStatus(orderId, StatusConstants.ORDER_ACK_SUBMITTED);
-        return pdf;
+        return generated.pdf();
     }
 
     @Override

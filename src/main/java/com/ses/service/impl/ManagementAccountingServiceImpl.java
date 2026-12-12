@@ -34,7 +34,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** 確定実績はsnapshotを先にscopeし、予測契約だけ月初所属をfallbackにする。 */
+/**
+ * 確定実績はsnapshotを先にscopeし、予測契約だけ月初所属をfallbackにする。
+ * 月次締め前でsnapshotがまだ無い確定実績は、予測契約の月初所属で計上する（#233）。
+ * snapshotが存在するのにscope外で不可視な実績は、旧所属の実績を現在所属へ
+ * 再表示しないため、従来どおり予測からも外す。
+ */
 @Service
 @RequiredArgsConstructor
 public class ManagementAccountingServiceImpl implements ManagementAccountingService {
@@ -139,11 +144,19 @@ public class ManagementAccountingServiceImpl implements ManagementAccountingServ
         // 現在の所属でforecastとして再表示すると、旧組織の実績と二重計上になるため。
         Map<Long, WorkRecord> confirmed = confirmedRecords(month, null,
                 scopeSnapshot == null ? null : scopeSnapshot.contractIds());
-        Set<Long> confirmedContractIds = confirmed.values().stream()
-                .map(WorkRecord::getContractId).filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        // snapshotで帰属が確定した実績だけを予測から外す。月次締め前（snapshot未作成）の
+        // 確定実績まで外すと、実績が確定した月が締めまで¥0になる（#233。ダッシュボード・
+        // 営業成績は確定実績をそのまま計上する）。可視snapshotに無い実績は、snapshot自体が
+        // 無いのか、scope・絞り込みで不可視なのかを分ける。後者を予測へ戻すと旧所属の
+        // 実績が現在所属に再出現し二重計上になるため、存在確認はscopeなしで行う。
+        Set<Long> snapshotRecordIds = existingSnapshotRecordIds(monthStart, confirmed.keySet(), snapshots.keySet());
+        Set<Long> snapshotContractIds = confirmed.values().stream()
+                .filter(record -> snapshotRecordIds.contains(record.getId()))
+                .map(WorkRecord::getContractId).filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
         Map<Long, ContractContext> contexts = new LinkedHashMap<>();
         for (ManagementAccountingContractRow row : forecastRows) {
-            if (confirmedContractIds.contains(row.getId())) {
+            if (snapshotContractIds.contains(row.getId())) {
                 continue;
             }
             Contract contract = contract(row);
@@ -219,58 +232,64 @@ public class ManagementAccountingServiceImpl implements ManagementAccountingServ
             detail.cost = detail.cost.add(amount.getCost());
         }
 
-        LambdaQueryWrapper<ManagementBudget> budgetQuery = new LambdaQueryWrapper<ManagementBudget>()
-                .eq(ManagementBudget::getBudgetMonth, monthStart)
-                .eq(costCenterId != null, ManagementBudget::getCostCenterId, costCenterId)
-                .eq(organizationId != null, ManagementBudget::getOrganizationId, organizationId);
-        if (scopeSnapshot != null) {
-            applySnapshotOrganizationFilter(budgetQuery, ManagementBudget::getOrganizationId, scopeSnapshot);
-        } else if (legalEntityId != null) {
-            List<Long> legalOrganizationIds = organizationScopeService.listVisibleOrganizations(legalEntityId, scopeAsOf)
-                    .stream().map(OrganizationUnit::getId).toList();
-            if (legalOrganizationIds.isEmpty()) {
-                budgetQuery.in(ManagementBudget::getOrganizationId, List.of(-1L));
-            } else {
-                budgetQuery.in(ManagementBudget::getOrganizationId, legalOrganizationIds);
-            }
-        }
-        if (scopeSnapshot == null) {
-            organizationScopeService.applyOrganizationScope(budgetQuery, ManagementBudget::getOrganizationId, scopeAsOf);
-        }
-        budgetMapper.selectList(budgetQuery).forEach(budget -> {
-            MutableRow row = rows.computeIfAbsent(
-                    new OrganizationKey(budget.getOrganizationId(), budget.getCostCenterId()), MutableRow::new);
-            row.budgetRevenue = row.budgetRevenue.add(budget.getRevenue());
-            row.budgetGrossProfit = row.budgetGrossProfit.add(budget.getGrossProfit());
-            row.utilizationCount += budget.getUtilizationCount();
-            row.hireCount += budget.getHireCount();
-        });
-
-        List<MonthlyAccountingDimension> waitSnapshots = visibleWaitSnapshots(monthStart, scopeAsOf, legalEntityId,
-                organizationId, costCenterId, scopeSnapshot);
-        boolean hasWaitSnapshots = hasWaitSnapshots(monthStart);
-        if (!waitSnapshots.isEmpty() || hasWaitSnapshots) {
-            // Benchは月次snapshotを正とし、後日の要員異動・原価部門変更を参照しない。
-            // scope外にだけsnapshotが存在する場合も「snapshotなし」とみなさず、
-            // 可視行が空のままにする。そうしないと現在の要員所属SQLで再出現する。
-            for (MonthlyAccountingDimension snapshot : waitSnapshots) {
-                MutableRow row = rows.computeIfAbsent(
-                        new OrganizationKey(snapshot.getOrganizationId(), snapshot.getCostCenterId()), MutableRow::new);
-                row.waitCost = row.waitCost.add(snapshot.getCost() == null ? BigDecimal.ZERO : snapshot.getCost());
-            }
-        } else {
-            // snapshot導入前のlegacy/未締め月だけ従来SQLをfallbackとして利用する。
-            List<AccountingWaitCostRow> waitCosts = scopeSnapshot == null
-                    ? engineerMapper.selectAccountingWaitCost(
-                    monthStart, monthEnd, fullAccess, queryAllowed, legalEntityId, organizationId, costCenterId)
-                    : List.of();
-            if (waitCosts != null) {
-                for (AccountingWaitCostRow wait : waitCosts) {
-                    MutableRow row = rows.computeIfAbsent(
-                            new OrganizationKey(wait.getOrganizationId(), wait.getCostCenterId()), MutableRow::new);
-                    row.waitCost = row.waitCost.add(wait.getWaitCost() == null ? BigDecimal.ZERO : wait.getWaitCost());
+        // 予算・待機原価は組織×原価部門（法人）単位でしか存在しない。顧客・案件・営業で
+        // 絞り込んだ実績と全社予算を比べると予算差が過大なマイナスになるため、その場合は
+        // 予算・待機原価を集計せず、予算差はnull（画面・CSVでは「—」/空欄）にする（#234）。
+        boolean budgetComparable = customerId == null && projectId == null && salesUserId == null;
+        if (budgetComparable) {
+            LambdaQueryWrapper<ManagementBudget> budgetQuery = new LambdaQueryWrapper<ManagementBudget>()
+                    .eq(ManagementBudget::getBudgetMonth, monthStart)
+                    .eq(costCenterId != null, ManagementBudget::getCostCenterId, costCenterId)
+                    .eq(organizationId != null, ManagementBudget::getOrganizationId, organizationId);
+            if (scopeSnapshot != null) {
+                applySnapshotOrganizationFilter(budgetQuery, ManagementBudget::getOrganizationId, scopeSnapshot);
+            } else if (legalEntityId != null) {
+                List<Long> legalOrganizationIds = organizationScopeService.listVisibleOrganizations(legalEntityId, scopeAsOf)
+                        .stream().map(OrganizationUnit::getId).toList();
+                if (legalOrganizationIds.isEmpty()) {
+                    budgetQuery.in(ManagementBudget::getOrganizationId, List.of(-1L));
+                } else {
+                    budgetQuery.in(ManagementBudget::getOrganizationId, legalOrganizationIds);
                 }
             }
+            if (scopeSnapshot == null) {
+                organizationScopeService.applyOrganizationScope(budgetQuery, ManagementBudget::getOrganizationId, scopeAsOf);
+            }
+            budgetMapper.selectList(budgetQuery).forEach(budget -> {
+                MutableRow row = rows.computeIfAbsent(
+                        new OrganizationKey(budget.getOrganizationId(), budget.getCostCenterId()), MutableRow::new);
+                row.budgetRevenue = row.budgetRevenue.add(budget.getRevenue());
+                row.budgetGrossProfit = row.budgetGrossProfit.add(budget.getGrossProfit());
+                row.utilizationCount += budget.getUtilizationCount();
+                row.hireCount += budget.getHireCount();
+            });
+
+            List<MonthlyAccountingDimension> waitSnapshots = visibleWaitSnapshots(monthStart, scopeAsOf, legalEntityId,
+                    organizationId, costCenterId, scopeSnapshot);
+            boolean hasWaitSnapshots = hasWaitSnapshots(monthStart);
+            if (!waitSnapshots.isEmpty() || hasWaitSnapshots) {
+                // Benchは月次snapshotを正とし、後日の要員異動・原価部門変更を参照しない。
+                // scope外にだけsnapshotが存在する場合も「snapshotなし」とみなさず、
+                // 可視行が空のままにする。そうしないと現在の要員所属SQLで再出現する。
+                for (MonthlyAccountingDimension snapshot : waitSnapshots) {
+                    MutableRow row = rows.computeIfAbsent(
+                            new OrganizationKey(snapshot.getOrganizationId(), snapshot.getCostCenterId()), MutableRow::new);
+                    row.waitCost = row.waitCost.add(snapshot.getCost() == null ? BigDecimal.ZERO : snapshot.getCost());
+                }
+            } else {
+                // snapshot導入前のlegacy/未締め月だけ従来SQLをfallbackとして利用する。
+                List<AccountingWaitCostRow> waitCosts = scopeSnapshot == null
+                        ? engineerMapper.selectAccountingWaitCost(
+                        monthStart, monthEnd, fullAccess, queryAllowed, legalEntityId, organizationId, costCenterId)
+                        : List.of();
+                if (waitCosts != null) {
+                    for (AccountingWaitCostRow wait : waitCosts) {
+                        MutableRow row = rows.computeIfAbsent(
+                                new OrganizationKey(wait.getOrganizationId(), wait.getCostCenterId()), MutableRow::new);
+                        row.waitCost = row.waitCost.add(wait.getWaitCost() == null ? BigDecimal.ZERO : wait.getWaitCost());
+                    }
+                }
+        }
         }
         // 組織名は有効期間・状態で絞らずIDから直接引く。統合済み・無効化・期間外の組織にも
         // 過去実績がぶら下がっており、名前が引けないと組織別合計の突合(R4)ができなくなる。
@@ -292,7 +311,7 @@ public class ManagementAccountingServiceImpl implements ManagementAccountingServ
 
         List<ManagementAccountingSummaryDto.Row> resultRows = rows.values().stream()
                 .map(row -> row.toDto(nameOf(names, row.key.organizationId()),
-                        nameOf(costCenterNames, row.key.costCenterId()))).toList();
+                        nameOf(costCenterNames, row.key.costCenterId()), budgetComparable)).toList();
         List<ManagementAccountingSummaryDto.Detail> resultDetails = details.values().stream()
                 .map(detail -> detail.toDto(nameOf(names, detail.key.organizationId()),
                         nameOf(costCenterNames, detail.key.costCenterId()),
@@ -301,13 +320,16 @@ public class ManagementAccountingServiceImpl implements ManagementAccountingServ
                         nameOf(salesUserNames, detail.key.salesUserId()))).toList();
         BigDecimal revenue = sum(resultRows, ManagementAccountingSummaryDto.Row::getRevenue);
         BigDecimal cost = sum(resultRows, ManagementAccountingSummaryDto.Row::getCost);
-        BigDecimal budgetRevenue = sum(resultRows, ManagementAccountingSummaryDto.Row::getBudgetRevenue);
-        BigDecimal budgetGrossProfit = sum(resultRows, ManagementAccountingSummaryDto.Row::getBudgetGrossProfit);
+        BigDecimal budgetRevenue = budgetComparable
+                ? sum(resultRows, ManagementAccountingSummaryDto.Row::getBudgetRevenue) : null;
+        BigDecimal budgetGrossProfit = budgetComparable
+                ? sum(resultRows, ManagementAccountingSummaryDto.Row::getBudgetGrossProfit) : null;
         BigDecimal grossProfit = revenue.subtract(cost);
         return ManagementAccountingSummaryDto.builder().month(month).rows(resultRows).details(resultDetails)
                 .totalRevenue(revenue).totalCost(cost).totalGrossProfit(grossProfit)
                 .totalBudgetRevenue(budgetRevenue).totalBudgetGrossProfit(budgetGrossProfit)
-                .revenueVariance(revenue.subtract(budgetRevenue)).grossProfitVariance(grossProfit.subtract(budgetGrossProfit)).build();
+                .revenueVariance(budgetComparable ? revenue.subtract(budgetRevenue) : null)
+                .grossProfitVariance(budgetComparable ? grossProfit.subtract(budgetGrossProfit) : null).build();
     }
 
     private List<ManagementAccountingContractRow> organizationContractRows(LocalDate start, LocalDate end,
@@ -358,6 +380,29 @@ public class ManagementAccountingServiceImpl implements ManagementAccountingServ
         }
         Map<Long, MonthlyAccountingDimension> result = new HashMap<>();
         dimensionMapper.selectList(query).forEach(snapshot -> result.put(snapshot.getSourceId(), snapshot));
+        return result;
+    }
+
+    /**
+     * 確定実績のうち月次snapshotが存在する実績ID。可視snapshotに無い分だけを
+     * scope・絞り込みなしで存在確認する（返すのはIDだけで、金額・所属は返さない）。
+     */
+    private Set<Long> existingSnapshotRecordIds(LocalDate monthStart, Set<Long> confirmedRecordIds,
+                                                Set<Long> visibleSnapshotRecordIds) {
+        Set<Long> result = new java.util.HashSet<>(visibleSnapshotRecordIds);
+        List<Long> missing = confirmedRecordIds.stream()
+                .filter(id -> !visibleSnapshotRecordIds.contains(id)).toList();
+        if (missing.isEmpty()) {
+            return result;
+        }
+        List<MonthlyAccountingDimension> existing = dimensionMapper.selectList(
+                new LambdaQueryWrapper<MonthlyAccountingDimension>()
+                        .eq(MonthlyAccountingDimension::getWorkMonth, monthStart)
+                        .eq(MonthlyAccountingDimension::getSourceType, "work-record")
+                        .in(MonthlyAccountingDimension::getSourceId, missing));
+        if (existing != null) {
+            existing.forEach(snapshot -> result.add(snapshot.getSourceId()));
+        }
         return result;
     }
 
@@ -566,14 +611,20 @@ public class ManagementAccountingServiceImpl implements ManagementAccountingServ
         private BigDecimal waitCost = BigDecimal.ZERO;
         private int utilizationCount, hireCount;
         private MutableRow(OrganizationKey key) { this.key = key; }
-        private ManagementAccountingSummaryDto.Row toDto(String name, String costCenterName) {
+        private ManagementAccountingSummaryDto.Row toDto(String name, String costCenterName,
+                                                         boolean budgetComparable) {
             BigDecimal profit = revenue.subtract(cost);
             return ManagementAccountingSummaryDto.Row.builder()
                     .organizationId(key.organizationId()).organizationName(name == null ? "未配賦" : name)
                     .costCenterId(key.costCenterId()).costCenterName(costCenterName)
-                    .revenue(revenue).cost(cost).grossProfit(profit).budgetRevenue(budgetRevenue).budgetGrossProfit(budgetGrossProfit)
-                    .revenueVariance(revenue.subtract(budgetRevenue)).grossProfitVariance(profit.subtract(budgetGrossProfit))
-                    .utilizationCount(utilizationCount).hireCount(hireCount).waitCost(waitCost).build();
+                    .revenue(revenue).cost(cost).grossProfit(profit)
+                    .budgetRevenue(budgetComparable ? budgetRevenue : null)
+                    .budgetGrossProfit(budgetComparable ? budgetGrossProfit : null)
+                    .revenueVariance(budgetComparable ? revenue.subtract(budgetRevenue) : null)
+                    .grossProfitVariance(budgetComparable ? profit.subtract(budgetGrossProfit) : null)
+                    .utilizationCount(budgetComparable ? utilizationCount : null)
+                    .hireCount(budgetComparable ? hireCount : null)
+                    .waitCost(budgetComparable ? waitCost : null).build();
         }
     }
 

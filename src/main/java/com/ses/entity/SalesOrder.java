@@ -1,6 +1,7 @@
 package com.ses.entity;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -30,7 +31,8 @@ public class SalesOrder extends BaseEntity {
     /** 注文番号 */
     private String orderNo;
 
-    /** 顧客PO番号 */
+    /** 顧客PO番号（任意項目は編集で空にしたらNULL保存できるようALWAYS。#240） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String customerPoNo;
 
     /** 顧客ID */
@@ -38,6 +40,7 @@ public class SalesOrder extends BaseEntity {
     private Long customerId;
 
     /** 顧客担当者ID */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long contactId;
 
     /** 生成元見積ID（nullable UNIQUE: uk_sales_order_quotation。見積由来は1見積1注文） */
@@ -48,9 +51,11 @@ public class SalesOrder extends BaseEntity {
     private LocalDate orderDate;
 
     /** 期間開始日 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate startDate;
 
     /** 期間終了日 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate endDate;
 
     /**
@@ -63,6 +68,7 @@ public class SalesOrder extends BaseEntity {
     private BigDecimal totalAmountSnapshot;
 
     /** 注文確定時点の支払条件snapshot（下書きはNULL） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String paymentTermsSnapshot;
 
     /** 受領注文書document ID */

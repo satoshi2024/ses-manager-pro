@@ -105,7 +105,7 @@ function openBpCompanyModal() {
 function saveBpCompany() {
     const legalName = $('#formLegalName').val();
     if (!legalName) {
-        if (window.Toast) Toast.show('正式名称を入力してください', 'warning');
+        if (window.Toast) Toast.warning('正式名称を入力してください');
         return;
     }
 
@@ -129,7 +129,7 @@ function saveBpCompany() {
         success: function (res) {
             if (res.code === 200) {
                 bootstrap.Modal.getInstance(document.getElementById('bpCompanyModal')).hide();
-                if (window.Toast) Toast.show('BP会社を登録しました', 'success');
+                if (window.Toast) Toast.success('BP会社を登録しました');
                 loadBpCompanies(1);
             }
         }
@@ -190,7 +190,7 @@ function toggleBpStatus(targetStatus) {
                 headers: { 'X-XSRF-TOKEN': getCsrfToken() },
                 success: function(res) {
                     if (res.code === 200) {
-                        if (window.Toast) Toast.show('ステータスを更新しました', 'success');
+                        if (window.Toast) Toast.success('ステータスを更新しました');
                         loadBpCompanyDetail(id);
                     }
                 }
@@ -261,7 +261,7 @@ function openAddBankModal() {
                 headers: { 'X-XSRF-TOKEN': getCsrfToken() },
                 success: function(res) {
                     if (res.code === 200) {
-                        if (window.Toast) Toast.show('口座を登録しました', 'success');
+                        if (window.Toast) Toast.success('口座を登録しました');
                         loadBankAccounts();
                     }
                 }
@@ -304,7 +304,7 @@ function saveComplianceApplicability() {
         headers: { 'X-XSRF-TOKEN': getCsrfToken() },
         success: function (res) {
             if (res.code === 200) {
-                if (window.Toast) Toast.show('法適用判定を更新しました', 'success');
+                if (window.Toast) Toast.success('法適用判定を更新しました');
             }
         }
     });

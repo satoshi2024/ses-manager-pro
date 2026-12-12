@@ -42,13 +42,21 @@ public class SystemConfigApiController {
         return SYSTEM_MANAGED_KEYS.contains(key) || key.startsWith(SYSTEM_MANAGED_PREFIX);
     }
 
+    /**
+     * どこからも読まれていない旧キー（#230）。変更しても動作に効かないため一覧に出さない。
+     * 書込み側は SystemConfigServiceImpl の SCHEMAS からも外してあり、未知キーとして拒否される。
+     */
+    private static final Set<String> LEGACY_UNUSED_KEYS = Set.of(
+            "ai_enabled", "company_name", "company_email",
+            "default_settlement_min", "default_settlement_max");
+
     private final SystemConfigService systemConfigService;
 
     /** 全設定一覧（機微情報はマスキングして返す） */
     @GetMapping
     public ApiResult<List<SystemConfig>> list() {
         List<SystemConfig> configs = systemConfigService.all();
-        configs.removeIf(c -> isSystemManagedKey(c.getConfigKey()));
+        configs.removeIf(c -> isSystemManagedKey(c.getConfigKey()) || LEGACY_UNUSED_KEYS.contains(c.getConfigKey()));
 
         for (SystemConfig c : configs) {
             if (MASKED_KEYS.contains(c.getConfigKey()) && StringUtils.hasText(c.getConfigValue())) {

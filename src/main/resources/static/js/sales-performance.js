@@ -52,9 +52,13 @@ document.addEventListener('DOMContentLoaded', function() {
                     Swal.fire('Error', res.message || 'データの取得に失敗しました', 'error');
                 }
             },
-            error: function(err) {
-                // 失敗理由は common.js の共通ハンドラが表示する（重ねて通知しない。#177）
-                console.error('Error loading performance', err);
+            error: function(xhr) {
+                // HTTPエラーは common.js の共通ハンドラが表示する（重ねて通知しない。#177）。
+                // 通信断・タイムアウト（status 0）は共通ハンドラの対象外のためここで通知する（#247）。
+                if (xhr && xhr.status === 0) {
+                    Toast.error(SES.i18n.t('common.msg.networkError'));
+                }
+                console.error('Error loading performance', xhr);
             }
         });
     }

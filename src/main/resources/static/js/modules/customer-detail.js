@@ -23,7 +23,7 @@ function loadCustomerInfo() {
                 $('#header-company-name').text(c.companyName);
                 $('#info-companyName').text(c.companyName);
                 $('#info-address').text(c.address || '-');
-                $('#info-commercialFlow').text(c.commercialFlow || '-');
+                $('#info-commercialFlow').text(c.commercialFlow ? SES.i18n.e('customerCommercialFlow', c.commercialFlow) : '-');
                 
                 let trustIcon = '-';
                 if (c.trustLevel === 'S') trustIcon = '<span class="text-warning"><i class="bi bi-star-fill me-1"></i>S</span>';
@@ -93,7 +93,7 @@ function saveContact() {
 }
 
 function retireContact(id, version) {
-    Swal.fire({ title: SES.i18n.t('common.deleteConfirmTitle'), text: SES.i18n.t('customer.contacts.retireConfirm'), icon: 'warning', showCancelButton: true, confirmButtonText: SES.i18n.t('customer.contacts.retire'), cancelButtonText: SES.i18n.t('common.cancel') }).then(r => { if (!r.isConfirmed) return; $.ajax({ url: `/api/customers/${customerId}/contacts/${id}/retire`, method: 'PUT', data: { version } }).done(res => { if (res.code === 200) loadCrmContext(); else Toast.error(res.message); }); });
+    Swal.fire({ title: SES.i18n.t('customer.contacts.retireConfirmTitle'), text: SES.i18n.t('customer.contacts.retireConfirm'), icon: 'warning', showCancelButton: true, confirmButtonText: SES.i18n.t('customer.contacts.retire'), cancelButtonText: SES.i18n.t('common.cancel') }).then(r => { if (!r.isConfirmed) return; $.ajax({ url: `/api/customers/${customerId}/contacts/${id}/retire`, method: 'PUT', data: { version } }).done(res => { if (res.code === 200) { Toast.success(SES.i18n.t('success.update')); loadCrmContext(); } else Toast.error(res.message); }).fail(xhr => Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('error.saveFailed'))); });
 }
 
 function populateActivityRelations(contacts, opportunities) {
@@ -106,7 +106,7 @@ function populateActivityRelations(contacts, opportunities) {
 function loadActivityAssignees() {
     $.get('/api/crm/leads/assignees', function(res) {
         if (res.code !== 200) return;
-        $('#act-assignee').html(['<option value="">-</option>'].concat((res.data || []).map(u => `<option value="${u.value}">${SES.escapeHtml(u.label || '-')}</option>`)).join(''));
+        $('#act-assignee').html(['<option value="">-</option>'].concat((res.data || []).map(u => `<option value="${u.id}">${SES.escapeHtml(u.name || '-')}</option>`)).join(''));
     });
 }
 

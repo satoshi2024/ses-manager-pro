@@ -307,19 +307,38 @@ public class DashboardServiceImpl implements DashboardService {
         double utilization = utilizationSnapshot.getUtilizationRate();
 
         // 稼働率の前月比も同じ契約ベースの共通集計基準で前月を計算して出す(#169)。
-        // 要員ステータスの履歴は無いため、現在の対象要員母集団に対して前月の契約有効性で
-        // 判定する(将来予測が現在の母集団を将来月へ投影するのと対称)。前月稼働率が
-        // 0(対象要員なしを含む)のときは増減率を出さず null とし、画面側でラベルも隠す。
+        // 前月の母数は稼働分析（#170）と同じ在籍開始推定（登録日と最古の対象契約開始日の
+        // 早い方）で絞り、当月入社の要員を前月の契約なしとして数えない（#247）。
+        // 表示は相対変化率ではなくポイント差（pt）にする。売上・粗利率の前月比（%）とは
+        // 単位が違うため、値自体に pt を付けて読み違えを防ぐ。前月の在籍が0人のときだけ
+        // 出さず null とし、画面側でラベルも隠す（前月0%でもポイント差は出せる）。
         String utilizationTrend = null;
         if (!allEngineers.isEmpty()) {
-            double previousUtilization = utilizationCalcService.calc(
+            LocalDate previousMonthEnd = previousMonth.atEndOfMonth();
+            List<Engineer> previousEngineers = allEngineers.stream()
+                    .filter(e -> {
+                        LocalDate enrolledFrom = utilizationContractsByEngineer
+                                .getOrDefault(e.getId(), Collections.emptyList()).stream()
+                                .map(Contract::getStartDate)
+                                .filter(Objects::nonNull)
+                                .min(Comparator.naturalOrder())
+                                .orElse(null);
+                        if (e.getCreatedAt() != null
+                                && (enrolledFrom == null
+                                        || e.getCreatedAt().toLocalDate().isBefore(enrolledFrom))) {
+                            enrolledFrom = e.getCreatedAt().toLocalDate();
+                        }
+                        return enrolledFrom != null && !enrolledFrom.isAfter(previousMonthEnd);
+                    })
+                    .collect(Collectors.toList());
+            UtilizationCalcService.UtilizationSnapshot previousSnapshot = utilizationCalcService.calc(
                     previousMonth,
-                    allEngineers,
+                    previousEngineers,
                     utilizationContractsByEngineer,
-                    assumeRenew).getUtilizationRate();
-            if (previousUtilization > 0) {
-                double rate = (utilization - previousUtilization) / previousUtilization * 100.0;
-                utilizationTrend = String.format("%+.1f%%", rate);
+                    assumeRenew);
+            if (previousSnapshot.getTotalCount() > 0) {
+                utilizationTrend = String.format(java.util.Locale.ROOT, "%+.1fpt",
+                        utilization - previousSnapshot.getUtilizationRate());
             }
         }
 

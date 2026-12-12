@@ -20,8 +20,8 @@
                 </div>
                 <div class="col-md-6 d-flex gap-2 flex-wrap">
                     <button type="button" id="btnLoadClosing" class="btn btn-outline-primary text-nowrap"><i class="bi bi-search me-1"></i><span th:text="#{common.btn.search}">検索</span></button>
-                    <button type="button" th:if="${canConfirm}" id="btnConfirmClosing" class="btn btn-primary text-nowrap" th:text="#{approval.request}">締めを申請</button>
-                    <button type="button" th:if="${canReopen}" id="btnReopenClosing" class="btn btn-outline-warning text-nowrap d-none" th:text="#{approval.request}">再開を申請</button>
+                    <button type="button" th:if="${canConfirm}" id="btnConfirmClosing" class="btn btn-primary text-nowrap" th:text="#{closing.btn.confirmRequest}">締めを申請</button>
+                    <button type="button" th:if="${canReopen}" id="btnReopenClosing" class="btn btn-outline-warning text-nowrap d-none" th:text="#{closing.btn.reopenRequest}">締め解除を申請</button>
                 </div>
             </form>
             <div id="closedBanner" class="alert alert-info d-none"></div>

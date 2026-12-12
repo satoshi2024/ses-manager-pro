@@ -53,7 +53,8 @@ window.AccountingIntegration = (function () {
         RETRYABLE: '再試行待ち',
         FAILED: '失敗',
         CANCELLED: '取消済',
-        PENDING: '待機中'
+        PENDING: '待機中',
+        INIT: '開始'
     };
 
     const JOB_TYPE_LABELS = {
@@ -85,7 +86,32 @@ window.AccountingIntegration = (function () {
     }
 
     function jobStatusLabel(code) {
-        return JOB_STATUS_LABELS[code] || code || '-';
+        if (!code) return '-';
+        // 一覧・詳細・イベント履歴で同じ表示名にする。翻訳が無い環境では既存の日本語表へ倒す。
+        return (window.SES && SES.i18n)
+            ? SES.i18n.t('accounting.jobStatus.' + code, JOB_STATUS_LABELS[code] || code)
+            : (JOB_STATUS_LABELS[code] || code);
+    }
+
+    /** 月次照合の種別コード（SALES/EXPENSE等）を表示名にする。未知のコードはそのまま出す。 */
+    function reconcileCategoryLabel(code) {
+        if (!code) return '-';
+        return (window.SES && SES.i18n)
+            ? SES.i18n.t('accounting.reconcileCategory.' + code, code)
+            : code;
+    }
+
+    /**
+     * イベント詳細に保存された「状態遷移: FAILED」のような内部コード入りの文言を、
+     * 遷移先の表示名で組み立て直す。それ以外は従来どおり安全メッセージとして翻訳する。
+     */
+    function localizeJobEventDetail(detail) {
+        let matched = detail && String(detail).match(/^(?:状態遷移|Status transition|상태 전이|状态迁移): ([A-Z_]+)$/);
+        if (!matched) return localizeJobMessage(detail);
+        let label = jobStatusLabel(matched[1]);
+        return (window.SES && SES.i18n)
+            ? SES.i18n.t('accounting.jobEvent.transition', [label], '状態遷移: ' + label)
+            : '状態遷移: ' + label;
     }
 
     function targetLabel(targetType, targetId) {
@@ -517,7 +543,7 @@ window.AccountingIntegration = (function () {
                     <div class="col-md-12"><strong>${escapeHtml(t('safeMessage'))}:</strong> <span class="text-danger">${escapeHtml(localizeJobMessage(j.errorMessageSafe))}</span></div>
                 </div>
             `;
-            $('#jobDetailContent').html(html);
+            $('#jobDetailInfo').html(html);
 
             let eventTbody = $('#jobEventsTbody').empty();
             if (events.length === 0) {
@@ -527,8 +553,8 @@ window.AccountingIntegration = (function () {
                     let tr = `
                     <tr>
                         <td class="small text-muted">${escapeHtml(e.occurredAt ? String(e.occurredAt).replace('T', ' ') : '-')}</td>
-                        <td><span class="badge bg-light text-dark border">${escapeHtml(e.fromStatus || 'INIT')} &rarr; ${escapeHtml(e.toStatus)}</span></td>
-                        <td class="small">${escapeHtml(localizeJobMessage(e.safeDetail))}</td>
+                        <td><span class="badge bg-light text-dark border">${escapeHtml(jobStatusLabel(e.fromStatus || 'INIT'))} &rarr; ${escapeHtml(jobStatusLabel(e.toStatus))}</span></td>
+                        <td class="small">${escapeHtml(localizeJobEventDetail(e.safeDetail))}</td>
                     </tr>`;
                     eventTbody.append(tr);
                 });
@@ -838,7 +864,7 @@ window.AccountingIntegration = (function () {
 
                 let tr = `
                 <tr>
-                    <td><span class="badge bg-light text-dark border">${escapeHtml(it.category)}</span></td>
+                    <td><span class="badge bg-light text-dark border">${escapeHtml(reconcileCategoryLabel(it.category))}</span></td>
                     <td><strong>${escapeHtml(it.internalNo || '-')}</strong><br><span class="small text-muted">${escapeHtml(it.partnerName || '-')}</span></td>
                     <td class="text-end">${it.internalAmount != null ? '&yen;' + escapeHtml(Number(it.internalAmount).toLocaleString()) : '-'}</td>
                     <td><code>${escapeHtml(it.externalDealId || '-')}</code><br><span class="small text-muted">${escapeHtml(it.externalRefNo || '-')}</span></td>

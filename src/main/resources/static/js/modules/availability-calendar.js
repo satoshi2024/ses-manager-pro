@@ -61,8 +61,13 @@ document.addEventListener('DOMContentLoaded', function() {
     function fetchData(onlyEndingSoon) {
         const from = fromMonthInput.value;
         const to = toMonthInput.value;
+        // 未入力は期間逆転とは別メッセージにする（サーバーの年月形式エラーと同じ文言。#247）
+        if (!from || !to) {
+            Toast.error(SES.i18n.t('error.date.invalidYearMonth'));
+            return;
+        }
         // 開始月 > 終了月は入力エラーとして検索しない（yyyy-MM の文字列比較で前後判定できる）
-        if (!from || !to || from > to) {
+        if (from > to) {
             Toast.error(SES.i18n.t('error.availability.invalidPeriod'));
             return;
         }

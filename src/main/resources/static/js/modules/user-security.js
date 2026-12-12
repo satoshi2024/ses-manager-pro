@@ -53,7 +53,7 @@
         (state.activations || []).forEach(function (activation) {
             const item = $('<li class="list-group-item d-flex justify-content-between align-items-center gap-2"></li>');
             $('<span class="small"></span>').text(SES.i18n.t('user.security.active')
-                .replace('{0}', SES.i18n.t('user.security.purpose.' + activation.purpose)).replace('{1}', time(activation.expiresAt)))
+                .replace('{0}', SES.i18n.t('user.security.purposeName.' + activation.purpose)).replace('{1}', time(activation.expiresAt)))
                 .appendTo(item);
             $('<button type="button" class="btn btn-outline-danger btn-sm"></button>').text(SES.i18n.t('user.security.revoke'))
                 .on('click', function () { revoke(activation.purpose); }).appendTo(item);

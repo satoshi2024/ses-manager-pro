@@ -49,6 +49,14 @@ public class CustomerApiController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
+    /** 主担当表示用（#210）。sliceテスト等で未配線の場合は旧列のまま返す。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.CustomerContactMapper customerContactMapper;
+
+    /** CRM担当者の連絡先を返すかどうかの判定用。未配線の場合は安全側（旧列のまま）に倒す。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.service.security.CrmScopeService crmScopeService;
+
     /**
      * 顧客一覧（ページネーション）
      */
@@ -67,6 +75,7 @@ public class CustomerApiController {
         java.util.Set<Long> allowed = effectiveCustomerIds(tenantId);
         Page<Customer> result = customerService.pageForTenant(page, tenantId, allowed,
                 companyName, commercialFlow, trustLevel);
+        fillPrimaryContacts(result.getRecords(), tenantId);
         result.getRecords().forEach(this::maskLegacyContact);
         return ApiResult.success(result);
     }
@@ -97,6 +106,7 @@ public class CustomerApiController {
         }
         var entity = tenantOwnershipResolver.selectCustomer(tenantId, id);
         if (entity == null) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
+        fillPrimaryContacts(List.of(entity), tenantId);
         maskLegacyContact(entity);
         return ApiResult.success(entity);
     }
@@ -244,6 +254,36 @@ public class CustomerApiController {
 
     private String currentTenant() {
         return AccountingTenantContextHolder.requireTenantContext();
+    }
+
+
+    /**
+     * 一覧・詳細の担当者／電話番号は、旧列ではなく顧客担当者の主担当を表示する（#210）。
+     * 旧列は主担当が未登録の顧客の互換表示として残す。PIIマスクは呼び出し側でこの後に適用する。
+     *
+     * <p>CRM担当者の連絡先は {@code /api/customers/{id}/contacts} と同じく crm 権限の内側だけに返す
+     * （design §6.2。HR等CRM母集団の外のロールには旧列の互換表示のままにする）。
+     * 主担当（primary_flag=1）がいない場合は先頭の担当者へ暗黙fallbackせず（design §6.1）、
+     * 上書きは値がある項目だけにして主担当側のnullで旧列を消さない。
+     */
+    private void fillPrimaryContacts(List<Customer> customers, String tenantId) {
+        if (customerContactMapper == null || customers == null || customers.isEmpty()) return;
+        if (crmScopeService == null || !crmScopeService.canUseCrm()) return;
+        List<Long> ids = customers.stream().map(Customer::getId).filter(java.util.Objects::nonNull).toList();
+        if (ids.isEmpty()) return;
+        java.util.Map<Long, com.ses.entity.CustomerContact> primaryByCustomer = new java.util.HashMap<>();
+        for (com.ses.entity.CustomerContact contact : customerContactMapper
+                .selectActiveForCustomersForTenant(ids, tenantId, LocalDate.now())) {
+            if (contact.getPrimaryFlag() == null || contact.getPrimaryFlag() != 1) continue;
+            primaryByCustomer.putIfAbsent(contact.getCustomerId(), contact);
+        }
+        for (Customer customer : customers) {
+            com.ses.entity.CustomerContact contact = primaryByCustomer.get(customer.getId());
+            if (contact == null) continue;
+            if (contact.getName() != null) customer.setContactPerson(contact.getName());
+            if (contact.getPhone() != null) customer.setContactPhone(contact.getPhone());
+            if (contact.getEmail() != null) customer.setContactEmail(contact.getEmail());
+        }
     }
 
     /** 旧contact_*列は移行後の互換表示専用。新規書込み経路へ流さない。 */

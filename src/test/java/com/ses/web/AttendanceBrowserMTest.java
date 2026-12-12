@@ -89,8 +89,9 @@ class AttendanceBrowserMTest {
             assertTrue(syncCard, "[" + viewport + "] 外部同期カードが表示される");
             assertTrue(discrepancyCard, "[" + viewport + "] 客先工数差異カードが表示される");
 
-            // 同期カードのprovider状態が読み込まれる（status API）
-            waitFor(browser, "document.getElementById('attendanceSyncProvider') !== null && document.getElementById('attendanceSyncProvider').textContent.indexOf('provider') >= 0");
+            // 同期カードの連携先状態が読み込まれる（status API）。表示文言は言語で変わるため、
+            // 初期表示（空）から値が入ったことだけを待つ
+            waitFor(browser, "document.getElementById('attendanceSyncProvider') !== null && document.getElementById('attendanceSyncProvider').textContent.trim().length > 0");
 
             // ---- 3. スクリーンショットとコンソールイベント保存 ----
             byte[] png = browser.screenshot();

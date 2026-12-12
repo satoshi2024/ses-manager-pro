@@ -76,7 +76,16 @@ class AnalyticsProjectionMapperIntegrationTest {
         engineerMapper.insert(deleted);
         engineerMapper.deleteById(deleted.getId());
 
-        List<EngineerCreatedAtDto> result = engineerMapper.selectCreatedAtOnly();
+        // 他tenantの要員は母集団に入らない（ダッシュボードと揃える）。
+        Engineer otherTenant = new Engineer();
+        otherTenant.setTenantId("other-tenant");
+        otherTenant.setFullName("他tenant要員");
+        otherTenant.setEmploymentType("正社員");
+        otherTenant.setStatus("稼動中");
+        engineerMapper.insert(otherTenant);
+
+        List<EngineerCreatedAtDto> result = engineerMapper.selectCreatedAtOnly("default");
+        assertTrue(result.stream().noneMatch(e -> e.getId().equals(otherTenant.getId())));
 
         // 稼動中は deleted_flag=0 で返る。
         assertTrue(result.stream().anyMatch(e -> e.getId().equals(active.getId())
@@ -87,7 +96,7 @@ class AnalyticsProjectionMapperIntegrationTest {
     }
 
     @Test
-    void selectActiveDateRanges_稼動中終了以外のステータスは除外される() {
+    void selectActiveDateRanges_共通基準の対象ステータスだけを判定列付きで返す() {
         Engineer engineer1 = tenantEngineer("分析要員1");
         Engineer engineer2 = tenantEngineer("分析要員2");
         Long projectId = tenantProject();
@@ -97,6 +106,8 @@ class AnalyticsProjectionMapperIntegrationTest {
         activeContract.setProjectId(projectId);
         activeContract.setCustomerId(1L);
         activeContract.setStatus("稼動中");
+        activeContract.setAutoRenew(1);
+        activeContract.setRenewalDecision("RENEW");
         activeContract.setStartDate(LocalDate.of(2026, 1, 1));
         activeContract.setSellingPrice(java.math.BigDecimal.valueOf(80));
         activeContract.setCostPrice(java.math.BigDecimal.valueOf(60));
@@ -113,10 +124,29 @@ class AnalyticsProjectionMapperIntegrationTest {
         preparingContract.setCostPrice(java.math.BigDecimal.valueOf(60));
         contractMapper.insert(preparingContract);
 
+        Contract cancelledContract = new Contract();
+        cancelledContract.setTenantId("default");
+        cancelledContract.setEngineerId(engineer2.getId());
+        cancelledContract.setProjectId(projectId);
+        cancelledContract.setCustomerId(1L);
+        cancelledContract.setStatus("解約");
+        cancelledContract.setStartDate(LocalDate.of(2026, 1, 1));
+        cancelledContract.setSellingPrice(java.math.BigDecimal.valueOf(80));
+        cancelledContract.setCostPrice(java.math.BigDecimal.valueOf(60));
+        contractMapper.insert(cancelledContract);
+
         List<ContractDateRangeDto> result = contractMapper.selectActiveDateRanges();
 
-        assertEquals(1, result.size());
-        assertEquals(engineer1.getId(), result.get(0).getEngineerId());
+        // #247: UtilizationCalcService の対象（稼動中/準備中/終了）に合わせ、準備中も返す。
+        // 解約は対象外。稼働判定に必要な status/auto_renew/renewal_decision も射影する。
+        assertEquals(2, result.size());
+        ContractDateRangeDto active = result.stream()
+                .filter(r -> engineer1.getId().equals(r.getEngineerId())).findFirst().orElseThrow();
+        assertEquals("稼動中", active.getStatus());
+        assertEquals(1, active.getAutoRenew());
+        assertEquals("RENEW", active.getRenewalDecision());
+        assertTrue(result.stream().anyMatch(r -> engineer2.getId().equals(r.getEngineerId())
+                && "準備中".equals(r.getStatus())));
     }
 
     /**

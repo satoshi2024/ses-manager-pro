@@ -109,4 +109,26 @@ public interface CustomerContactMapper extends BaseMapper<CustomerContact> {
                         @Param("tenantId") String tenantId,
                         @Param("expectedVersion") Integer expectedVersion,
                         @Param("validTo") LocalDate validTo);
+
+    /** 一覧・詳細表示用に、複数顧客の有効な担当者を主担当優先で一括取得する（#210）。 */
+    @Select("""
+        <script>
+        SELECT cc.*
+          FROM t_customer_contact cc
+          INNER JOIN m_customer c ON c.id = cc.customer_id
+                                 AND c.deleted_flag = 0
+                                 AND c.tenant_id = #{tenantId}
+         WHERE cc.customer_id IN
+           <foreach collection="customerIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+           AND cc.deleted_flag = 0
+           AND cc.status = '有効'
+           AND cc.valid_from &lt;= #{asOf}
+           AND (cc.valid_to IS NULL OR cc.valid_to &gt;= #{asOf})
+         ORDER BY cc.primary_flag DESC, cc.valid_from DESC, cc.id DESC
+        </script>
+        """)
+    List<CustomerContact> selectActiveForCustomersForTenant(
+            @Param("customerIds") List<Long> customerIds,
+            @Param("tenantId") String tenantId,
+            @Param("asOf") LocalDate asOf);
 }

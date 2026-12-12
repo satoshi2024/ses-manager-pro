@@ -11,9 +11,16 @@ import java.util.Locale;
  */
 public interface SalesOrderPdfService {
 
-    /** 注文請書PDFを生成する（登録済みなら文書台帳へ冪等登録してバイト列を返す）。 */
-    byte[] generate(SalesOrder order);
+    /**
+     * 注文請書PDF生成の結果。文書台帳への登録は別トランザクション（NOT_SUPPORTED）で
+     * commitされるため、呼び出し側が外側トランザクションのsnapshotから引き直すと
+     * 初回発行時に見えない（#239）。登録したdocumentIdはここで直接受け渡す。
+     */
+    record GeneratedPdf(byte[] pdf, Long documentId) {}
+
+    /** 注文請書PDFを生成する（文書台帳へ冪等登録し、バイト列とdocumentIdを返す）。 */
+    GeneratedPdf generate(SalesOrder order);
 
     /** 指定ロケールで注文請書PDFを生成する。 */
-    byte[] generate(SalesOrder order, Locale locale);
+    GeneratedPdf generate(SalesOrder order, Locale locale);
 }

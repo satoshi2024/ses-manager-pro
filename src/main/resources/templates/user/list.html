@@ -512,7 +512,7 @@
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
-                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-info"></i><th:block th:text="#{user.modal.title}">ユーザー登録</th:block></h5>
+                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-info"></i><span id="user-modal-title-text" th:text="#{user.modal.title}">ユーザー登録</span></h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
@@ -535,7 +535,8 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{user.label.role}">ロール</label>
-                            <select id="user-role" class="form-select form-select-dark bg-secondary text-white border-dark">
+                            <select id="user-role" class="form-select form-select-dark bg-secondary text-white border-dark" required>
+                                <option value="" th:text="#{common.select}">選択してください</option>
                                 <option value="管理者" th:text="#{user.role.admin}">管理者</option>
                                 <option value="営業" th:text="#{user.role.sales}">営業</option>
                                 <option value="HR" th:text="#{user.role.hr}">HR</option>
@@ -552,7 +553,7 @@
                 <div class="modal-footer border-dark bg-dark">
                     <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.btn.cancel}">キャンセル</button>
                     <button type="button" class="btn btn-info text-white border-0 shadow-sm px-4" onclick="saveUser()">
-                        <i class="bi bi-check-lg me-1"></i><th:block th:text="#{user.btn.register}">登録</th:block>
+                        <i class="bi bi-check-lg me-1"></i><span id="user-save-button-text" th:text="#{user.btn.register}">登録</span>
                     </button>
                 </div>
             </div>
@@ -572,6 +573,8 @@
             document.getElementById('user-id').value = '';
             $('#user-password-hint').hide();
             $('#user-password-required, #user-password-create-hint').show();
+            document.getElementById('user-modal-title-text').textContent = SES.i18n.t('user.modal.title');
+            document.getElementById('user-save-button-text').textContent = SES.i18n.t('user.btn.register');
         });
     </script>
 </th:block>
