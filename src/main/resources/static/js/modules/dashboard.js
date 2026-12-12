@@ -439,7 +439,7 @@ function renderRetiringList(list) {
     tbody.empty();
     
     if (!list || list.length === 0) {
-        tbody.append(`<tr><td colspan="5" class="text-center text-muted py-4"></td></tr>`);
+        tbody.append(`<tr><td colspan="5" class="text-center text-muted py-4">${SES.i18n.t('dashboard.list.no_data', '直近の退場予定者はいません')}</td></tr>`);
         return;
     }
     
