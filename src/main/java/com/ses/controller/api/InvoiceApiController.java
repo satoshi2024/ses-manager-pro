@@ -100,7 +100,7 @@ public class InvoiceApiController {
             com.ses.service.InvoiceService.applyOverdueFilter(query);
         }
         query.orderByDesc("id");
-        return ApiResult.success(invoiceService.page(page, query));
+        return ApiResult.success(invoiceService.pageForList(page, query));
     }
 
     @PostMapping("/generate")

@@ -57,6 +57,14 @@ class ResumeReviewUiContractTest {
     }
 
     @Test
+    void アップロード拒否時はサーバーの理由を表示する() throws IOException {
+        String js = read("static/js/modules/resume-ingestion.js");
+
+        assertThat(js).contains("xhr.responseJSON.message")
+                .doesNotContain("error: function () { Toast.error('アップロードに失敗しました。'); }");
+    }
+
+    @Test
     void 確認画面の文言はメッセージバンドルを通す() throws IOException {
         String html = read("templates/resume-ingestion/review.html");
 

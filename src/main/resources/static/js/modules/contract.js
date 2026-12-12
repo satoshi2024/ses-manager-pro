@@ -550,10 +550,13 @@ function postStatusChange(id, newStatus, cancelDate) {
 
 // 現在の検索条件(#searchForm)を反映してExcel出力する。
 async function exportContracts() {
+    const salesVal = $('#search-salesUserId').val();
     const params = {
         status: $('#searchForm [name="status"]').val(),
         customerId: $('#search-customerId').val(),
-        salesUserId: $('#search-salesUserId').val(),
+        // #284: 'none'（未設定）をそのまま送ると Long 変換で400。一覧検索と同じ変換にする
+        salesUserId: salesVal === 'none' ? null : salesVal,
+        salesUnassigned: salesVal === 'none' ? true : null,
         contractNo: $('#searchForm [name="contractNo"]').val(),
         endDateFrom: $('#searchForm [name="endDateFrom"]').val(),
         endDateTo: $('#searchForm [name="endDateTo"]').val()

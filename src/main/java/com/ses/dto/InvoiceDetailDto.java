@@ -18,6 +18,8 @@ public class InvoiceDetailDto extends Invoice {
     private String companyName;
     private String companyRegistrationNumber;
     private String companyAddress;
+    /** 振込先（システム設定 company.bank-info）。印刷画面とPDFで共通に使う。 */
+    private String companyBankInfo;
     /** 適用税率(パーセント表記の整数文字列。例: "10") */
     private String taxRatePercent;
 }

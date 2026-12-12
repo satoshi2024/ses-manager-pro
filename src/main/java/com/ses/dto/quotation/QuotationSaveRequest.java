@@ -9,6 +9,9 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 @Data
 public class QuotationSaveRequest {
@@ -40,4 +43,43 @@ public class QuotationSaveRequest {
 
     @Size(max = 500, message = "error.quotation.validation.remarksTooLong")
     private String remarks;
+
+    /** JSON に出現した ALWAYS フィールド名。未出現は既存値保持、明示 null は NULL 保存。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private final Set<String> presentAlwaysFields = new HashSet<>();
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public Set<String> getPresentAlwaysFields() {
+        return Collections.unmodifiableSet(presentAlwaysFields);
+    }
+
+    public void setProjectId(Long projectId) {
+        this.projectId = projectId;
+        presentAlwaysFields.add("projectId");
+    }
+
+    public void setEngineerId(Long engineerId) {
+        this.engineerId = engineerId;
+        presentAlwaysFields.add("engineerId");
+    }
+
+    public void setSettlementHoursMin(BigDecimal settlementHoursMin) {
+        this.settlementHoursMin = settlementHoursMin;
+        presentAlwaysFields.add("settlementHoursMin");
+    }
+
+    public void setSettlementHoursMax(BigDecimal settlementHoursMax) {
+        this.settlementHoursMax = settlementHoursMax;
+        presentAlwaysFields.add("settlementHoursMax");
+    }
+
+    public void setValidUntil(LocalDate validUntil) {
+        this.validUntil = validUntil;
+        presentAlwaysFields.add("validUntil");
+    }
+
+    public void setRemarks(String remarks) {
+        this.remarks = remarks;
+        presentAlwaysFields.add("remarks");
+    }
 }

@@ -22,7 +22,7 @@ public interface InboundEventMapper extends BaseMapper<InboundEvent> {
         FROM t_inbound_event
         <where>
           <if test="status != null and status != ''">AND status = #{status}</if>
-          <if test="providerName != null and providerName != ''">AND provider_name = #{providerName}</if>
+          <if test="providerName != null and providerName != ''">AND provider_name LIKE #{providerName} ESCAPE '!'</if>
         </where>
         ORDER BY received_at DESC, id DESC
         LIMIT #{limit} OFFSET #{offset}
@@ -38,7 +38,7 @@ public interface InboundEventMapper extends BaseMapper<InboundEvent> {
         SELECT COUNT(*) FROM t_inbound_event
         <where>
           <if test="status != null and status != ''">AND status = #{status}</if>
-          <if test="providerName != null and providerName != ''">AND provider_name = #{providerName}</if>
+          <if test="providerName != null and providerName != ''">AND provider_name LIKE #{providerName} ESCAPE '!'</if>
         </where>
         </script>
         """)

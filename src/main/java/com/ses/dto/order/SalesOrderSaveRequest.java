@@ -8,7 +8,10 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** 注文作成・更新リクエスト。 */
 @Data
@@ -28,6 +31,40 @@ public class SalesOrderSaveRequest {
     @NotNull(message = "error.order.lineRequired")
     @Valid
     private List<Line> lines;
+
+    /** JSON に出現した任意項目名。未出現は既存値保持、明示 null は NULL 保存（#240 の部分更新対策）。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private final Set<String> presentAlwaysFields = new HashSet<>();
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public Set<String> getPresentAlwaysFields() {
+        return Collections.unmodifiableSet(presentAlwaysFields);
+    }
+
+    public void setContactId(Long contactId) {
+        this.contactId = contactId;
+        presentAlwaysFields.add("contactId");
+    }
+
+    public void setCustomerPoNo(String customerPoNo) {
+        this.customerPoNo = customerPoNo;
+        presentAlwaysFields.add("customerPoNo");
+    }
+
+    public void setStartDate(LocalDate startDate) {
+        this.startDate = startDate;
+        presentAlwaysFields.add("startDate");
+    }
+
+    public void setEndDate(LocalDate endDate) {
+        this.endDate = endDate;
+        presentAlwaysFields.add("endDate");
+    }
+
+    public void setPaymentTerms(String paymentTerms) {
+        this.paymentTerms = paymentTerms;
+        presentAlwaysFields.add("paymentTerms");
+    }
 
     @Data
     public static class Line {

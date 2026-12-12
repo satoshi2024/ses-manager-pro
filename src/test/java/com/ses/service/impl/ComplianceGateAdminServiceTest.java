@@ -103,6 +103,36 @@ class ComplianceGateAdminServiceTest {
     }
 
     @Test
+    void assignment一覧は就業場所名と担当者名と有効状態を返し終了後も確認できる() {
+        Long workplaceId = insertWorkplace();
+        Long userId = insertUser("gate-list-user", "HR");
+        ComplianceResponsibleAssignment created = complianceGateAdminService.createAssignment(
+                workplaceId, userId, LocalDateTime.now().minusDays(1));
+        // 他テナントの割当は一覧に出さない
+        jdbcTemplate.update("INSERT INTO t_compliance_responsible_assignment "
+                + "(tenant_id, workplace_id, user_id, role_code, effective_from, active_slot, assigned_by) "
+                + "VALUES ('other-tenant', ?, ?, 'COMPLIANCE_RESPONSIBLE', CURRENT_TIMESTAMP, 1, 1)",
+                workplaceId, userId);
+
+        var listed = complianceGateAdminService.listAssignments().stream()
+                .filter(a -> a.getId().equals(created.getId()))
+                .toList();
+        assertEquals(1, listed.size());
+        assertEquals("gate workplace", listed.get(0).getWorkplaceName());
+        assertEquals("gate-list-user名", listed.get(0).getUserName());
+        assertTrue(listed.get(0).isActive());
+        assertTrue(complianceGateAdminService.listAssignments().stream()
+                .noneMatch(a -> "other-tenant".equals(a.getTenantId())));
+
+        complianceGateAdminService.endAssignment(created.getId(), "担当変更");
+        var ended = complianceGateAdminService.listAssignments().stream()
+                .filter(a -> a.getId().equals(created.getId()))
+                .findFirst().orElseThrow();
+        assertEquals(false, ended.isActive());
+        assertNotNull(ended.getEffectiveTo());
+    }
+
+    @Test
     void approvalは指名者本人だけがcanonicalHash付きで記録できる() {
         Long workplaceId = insertWorkplace();
         // 指名者=現在のactor（@WithMockUser username=1 → currentUserId=1）

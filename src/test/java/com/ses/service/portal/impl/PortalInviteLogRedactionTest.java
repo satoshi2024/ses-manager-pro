@@ -90,7 +90,8 @@ class PortalInviteLogRedactionTest {
                 orgMapper, userMapper, invitationMapper, permissionMapper,
                 mock(PortalTermsConsentMapper.class), mock(PortalAccessLogMapper.class),
                 mock(PortalSessionMapper.class), mock(PortalSessionService.class),
-                mail, mock(SystemConfigService.class), mock(DataScopeService.class), clock);
+                mail, mock(SystemConfigService.class), mock(DataScopeService.class),
+                mock(com.ses.mapper.CustomerMapper.class), mock(com.ses.mapper.BpCompanyMapper.class), clock);
 
         admin.createInvitation(42L, EMAIL, "MEMBER", mock(HttpServletRequest.class));
 

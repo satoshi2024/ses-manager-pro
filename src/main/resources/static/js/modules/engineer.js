@@ -23,22 +23,70 @@ function applyEngineerListQueryFilters() {
 }
 
 /**
+ * 所属組織・原価部門セレクトで保持すべき現在値（#268）。
+ * 選択肢APIは有効なマスタしか返さないため、無効化・期間終了・スコープ外の現在値は
+ * 選択肢に存在しない。そのまま .val() しても未選択になり、ALWAYS更新で保存時に
+ * NULLへ消えてしまう。現在値をここに保持し、選択肢に無ければ「(現在の値: #ID)」の
+ * optionを補って選択状態にすることで、触らなければ原値のまま保存される。
+ * 選択肢の非同期読込が編集表示より後に完了しても、読込後に再適用して値を失わない。
+ */
+const engineerMasterSelectValues = {
+    '#eng-organizationId': null,
+    '#eng-costCenterId': null
+};
+
+/** 保持中の現在値をセレクトへ反映する（選択肢に無ければ現在値optionを補う）。 */
+function applyEngineerMasterSelectValue(selector) {
+    const value = engineerMasterSelectValues[selector];
+    const select = $(selector);
+    select.find('option[data-current-value="true"]').remove();
+    if (value == null || value === '') {
+        select.val('');
+        return;
+    }
+    const exists = select.find('option').filter(function() {
+        return String(this.value) === String(value);
+    }).length > 0;
+    if (!exists) {
+        select.append($('<option>')
+            .attr('data-current-value', 'true')
+            .val(value)
+            .text(SES.i18n.t('engineer.currentValueOption', [value])));
+    }
+    select.val(value);
+}
+
+/** 編集表示時に現在値を保持してセレクトへ反映する。 */
+function setEngineerMasterSelectValue(selector, value) {
+    engineerMasterSelectValues[selector] = (value == null || value === '') ? null : value;
+    applyEngineerMasterSelectValue(selector);
+}
+
+/** 新規登録では前回編集した要員の現在値option・保持値を残さない。 */
+function clearEngineerMasterSelectValues() {
+    Object.keys(engineerMasterSelectValues).forEach(function(selector) {
+        setEngineerMasterSelectValue(selector, null);
+    });
+}
+
+/**
  * 所属組織・原価部門の選択肢を読み込む。要員の所属組織は部門損益の帰属基準になるため、
  * ID直打ちではなくマスタから選ばせる。組織スコープはAPI側で適用済み。
+ * 読込完了時は保持中の現在値を再適用し、編集中の値を選択肢の差し替えで消さない。
  */
+function loadEngineerMasterOptions(selector, url) {
+    $.get(url).done(function(res) {
+        if (res.code !== 200) return;
+        $(selector).html('<option value="">—</option>' + (res.data || []).map(function(item) {
+            return '<option value="' + item.id + '">' + $('<div>').text(item.code + ' ' + item.name).html() + '</option>';
+        }).join(''));
+        applyEngineerMasterSelectValue(selector);
+    });
+}
+
 function loadOrganizationOptions() {
-    $.get('/api/autocomplete/organizations').done(function(res) {
-        if (res.code !== 200) return;
-        $('#eng-organizationId').html('<option value="">—</option>' + (res.data || []).map(function(item) {
-            return '<option value="' + item.id + '">' + $('<div>').text(item.code + ' ' + item.name).html() + '</option>';
-        }).join(''));
-    });
-    $.get('/api/autocomplete/cost-centers').done(function(res) {
-        if (res.code !== 200) return;
-        $('#eng-costCenterId').html('<option value="">—</option>' + (res.data || []).map(function(item) {
-            return '<option value="' + item.id + '">' + $('<div>').text(item.code + ' ' + item.name).html() + '</option>';
-        }).join(''));
-    });
+    loadEngineerMasterOptions('#eng-organizationId', '/api/autocomplete/organizations');
+    loadEngineerMasterOptions('#eng-costCenterId', '/api/autocomplete/cost-centers');
 }
 
 $(document).ready(function() {
@@ -78,6 +126,14 @@ $(document).ready(function() {
 
     // Load station names lazily when the modal is opened
     $('#engineerModal').on('show.bs.modal', function () {
+        // 新規/編集で見出しと保存ボタンを切り替える（#269。候補者 #220 と同じ形）
+        const isEdit = !!$('#eng-id').val();
+        $('#engineerModalTitle').text(SES.i18n.t(isEdit ? 'engineer.edit' : 'engineer.new'));
+        $('#engineerSaveLabel').text(SES.i18n.t(isEdit ? 'common.update' : 'common.create'));
+        // 新規では前回編集の現在値optionを残さない（#268）
+        if (!isEdit) {
+            clearEngineerMasterSelectValues();
+        }
         if (!window.stationsLoaded) {
             loadAllStations();
         }
@@ -95,6 +151,14 @@ $(document).ready(function() {
     });
     // 路線（鉄道会社）を選択したら、都道府県と鉄道会社を自動設定する
     $('#eng-railwayLine').on('change', applyRailwaySelection);
+
+    // 所属組織・原価部門を手で変えたら保持値も追随させる（明示的に空へ戻す操作や、
+    // 選択肢読込完了後の再適用で手動選択を巻き戻さないため。#268）
+    Object.keys(engineerMasterSelectValues).forEach(function(selector) {
+        $(selector).on('change', function() {
+            engineerMasterSelectValues[selector] = $(selector).val() || null;
+        });
+    });
 
     // 候補者「入社」→エンジニア変換連携: 候補者IDだけがクエリで渡され、
     // 氏名・経歴サマリはAPIから取得して補完する（#223。自動保存はしない。要件3.2）。
@@ -421,7 +485,7 @@ function renderEngineers(records) {
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
                         <a href="/engineer/detail?id=${eng.id}" class="btn btn-outline-secondary text-light border-secondary"><i class="bi bi-eye"></i></a>
                         <button type="button" class="btn btn-outline-info text-info border-info" onclick="editEngineer(${eng.id})"><i class="bi bi-pencil"></i></button>
-                        <button type="button" class="btn btn-outline-danger text-danger border-danger" onclick="deleteEngineer(${eng.id})"><i class="bi bi-trash"></i></button>
+                        <button type="button" class="btn btn-outline-danger text-danger border-danger" onclick="deleteEngineer(${eng.id}, ${eng.version != null ? eng.version : 1})"><i class="bi bi-trash"></i></button>
                     </div>
                 </div>
 </td>
@@ -446,8 +510,10 @@ function editEngineer(id) {
                 $('#eng-status').val(eng.status);
                 $('#eng-experienceYears').val(eng.experienceYears);
                 $('#eng-expectedUnitPrice').val(eng.expectedUnitPrice);
-                $('#eng-organizationId').val(eng.organizationId || '');
-                $('#eng-costCenterId').val(eng.costCenterId || '');
+                // 選択肢に無い現在値（無効化・期間終了・スコープ外・未読込）でも
+                // 保存でNULLに消えないよう、現在値optionを補って保持する（#268）
+                setEngineerMasterSelectValue('#eng-organizationId', eng.organizationId);
+                setEngineerMasterSelectValue('#eng-costCenterId', eng.costCenterId);
                 $('#eng-resumeSummary').val(eng.resumeSummary || '');
                 
                 // 最寄り駅・都道府県・鉄道会社を復元
@@ -509,6 +575,10 @@ function extractInitials(fullName, kanaName) {
         }
     }
     
+    // initial_name は VARCHAR(10)。語数が多いフリガナでも上限内に収める（#267）
+    while (initials.length > 1 && initials.join('.').length > 10) {
+        initials.pop();
+    }
     return initials.length > 0 ? initials.join('.') : '?';
 }
 
@@ -585,7 +655,8 @@ function saveEngineer() {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('error.networkError'));
+            // 入力エラー（400）の項目別文言をそのまま出す（#266）
+            Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
         }
     });
 }
@@ -601,6 +672,7 @@ async function exportEngineers() {
         employmentType: $('#searchEmpType').val(),
         salesUserId: $('#searchSalesUser').val(),
         riskLevel: $('#searchRiskLevel').val(),
+        accountLinked: $('#searchAccountLink').val(),
         skillIds: selectedSkills
     };
     await SES.download('/api/engineers/export?' + $.param(params, true), '要員一覧.xlsx');
@@ -613,6 +685,7 @@ async function exportEngineersCsv() {
         employmentType: $('#searchEmpType').val(),
         salesUserId: $('#searchSalesUser').val(),
         riskLevel: $('#searchRiskLevel').val(),
+        accountLinked: $('#searchAccountLink').val(),
         skillIds: $('#searchSkill').val()
     };
     await SES.download('/api/engineers/export-csv?' + $.param(params, true), '要員一覧.csv');
@@ -665,7 +738,7 @@ function renderCsvResult(result) {
     modal.show();
 }
 
-function deleteEngineer(id) {
+function deleteEngineer(id, version) {
     Swal.fire({
         title: SES.i18n.t('common.deleteConfirmTitle'),
         text: SES.i18n.t('confirm.deleteEngineer'),
@@ -680,6 +753,8 @@ function deleteEngineer(id) {
             $.ajax({
                 url: '/api/engineers/' + id,
                 method: 'DELETE',
+                // 削除APIは楽観ロックの version が必須（#263。顧客削除 #204 と同じ形）
+                data: { version: version != null ? version : 1 },
                 success: function(res) {
                     if (res.code === 200) {
                         Toast.success(SES.i18n.t('success.delete'));
@@ -690,7 +765,7 @@ function deleteEngineer(id) {
                 },
                 error: function(err) {
                     console.error(err);
-                    Toast.error(SES.i18n.t('error.networkError'));
+                    Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
                 }
             });
         }

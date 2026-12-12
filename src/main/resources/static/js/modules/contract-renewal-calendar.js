@@ -240,7 +240,8 @@ $(document).ready(function() {
         $('#renewalDetailSalesUser').text(item.salesUserName || '-');
         $('#renewalDetailEndDate').text(item.endDate || '-');
         $('#renewalDetailDueDate').text(item.renewalDueDate || '-');
-        $('#renewalDetailStatus').text(item.status || '-');
+        // #286: DB値「稼動中」をそのまま出さず、契約一覧と同じ表示名（稼働中）にする
+        $('#renewalDetailStatus').text(SES.i18n.e('contractStatus', item.status) || '-');
 
         let healthHtml = '<span class="text-muted">-</span>';
         if (item.healthStatus === 'HEALTHY') {

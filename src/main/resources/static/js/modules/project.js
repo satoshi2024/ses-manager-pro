@@ -152,13 +152,12 @@ function renderProjects(records) {
     records.forEach(proj => {
         // Remote Badge
         let remoteIcon = '';
-        const fullStr = SES.i18n.e('remoteType', 'フルリモート') || 'フル';
-        const hybridStr = SES.i18n.e('remoteType', 'ハイブリッド') || '一部';
-        const noneStr = SES.i18n.e('remoteType', '不可') || '不可';
-        
-        if (proj.remoteType === 'フルリモート') remoteIcon = `<i class="bi bi-check-circle-fill text-success" title="${fullStr}"></i> ${fullStr}`;
-        else if (proj.remoteType === 'ハイブリッド') remoteIcon = `<i class="bi bi-check-circle text-success" title="${hybridStr}"></i> ${hybridStr}`;
-        else remoteIcon = `<i class="bi bi-x-circle text-danger" title="${noneStr}"></i> ${noneStr}`;
+        // #282: 保存値から enum 表示名を引く（フル出社を「不可」と出さない）
+        const remoteStr = SES.i18n.e('remoteType', proj.remoteType);
+        if (proj.remoteType === 'フルリモート') remoteIcon = `<i class="bi bi-check-circle-fill text-success" title="${remoteStr}"></i> ${remoteStr}`;
+        else if (proj.remoteType === 'ハイブリッド') remoteIcon = `<i class="bi bi-check-circle text-success" title="${remoteStr}"></i> ${remoteStr}`;
+        else if (proj.remoteType === 'フル出社') remoteIcon = `<i class="bi bi-x-circle text-danger" title="${remoteStr}"></i> ${remoteStr}`;
+        else remoteIcon = '-';
 
         // Status Badge
         const localizedStatus = SES.i18n.e('projectStatus', proj.status);
@@ -234,6 +233,16 @@ function fetchAndRenderProjectSkills(projectId) {
     });
 }
 
+// #280: 新規/編集でモーダル見出し・保存ボタン文言を切り替える
+function setProjectModalMode(isEdit) {
+    $('#project-modal-title-text').text(SES.i18n.t(isEdit ? 'project.edit' : 'project.modal.title'));
+    $('#project-save-button-text').text(SES.i18n.t(isEdit ? 'common.update' : 'common.register'));
+}
+
+function openNewProject() {
+    setProjectModalMode(false);
+}
+
 function editProject(id) {
     Promise.all([
         loadCustomersForSelect(),
@@ -266,6 +275,7 @@ function editProject(id) {
                     if (skillRes.code === 200 && skillRes.data) {
                         skillRes.data.forEach(s => addProjectSkillRow(s));
                     }
+                    setProjectModalMode(true);
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('projectModal')).show();
                 }
             });
@@ -289,6 +299,20 @@ function saveProject() {
         return;
     }
     
+    // 単価の負数・募集人数0以下はサーバーでも400になるが、送信前に項目が分かる文言で止める（#279）
+    const unitPriceMinVal = $('#proj-unitPriceMin').val();
+    const unitPriceMaxVal = $('#proj-unitPriceMax').val();
+    if ((unitPriceMinVal !== '' && Number(unitPriceMinVal) < 0)
+            || (unitPriceMaxVal !== '' && Number(unitPriceMaxVal) < 0)) {
+        Toast.error(SES.i18n.t('js.project.error.unit_price_negative'));
+        return;
+    }
+    const requiredCountVal = $('#proj-requiredCount').val();
+    if (requiredCountVal !== '' && Number(requiredCountVal) < 1) {
+        Toast.error(SES.i18n.t('js.project.error.required_count_positive'));
+        return;
+    }
+
     const id = $('#proj-id').val();
     const data = {
         projectName: projectName,
@@ -334,7 +358,7 @@ function saveProject() {
         data: JSON.stringify(data),
         success: function(res) {
             if (res.code === 200) {
-                Toast.success(SES.i18n.t('js.project.success.save'));
+                Toast.success(SES.i18n.t(id ? 'success.update' : 'js.project.success.save'));
                 finishSave();
             } else {
                 Toast.error(res.message || SES.i18n.t('js.project.error.save'));
@@ -342,7 +366,10 @@ function saveProject() {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('js.common.error_network'));
+            // サーバーの項目別バリデーション文言（400）をそのまま表示する（#279）
+            const msg = err.responseJSON && err.responseJSON.message
+                ? err.responseJSON.message : SES.i18n.t('js.common.error_network');
+            Toast.error(msg);
         }
     });
 }

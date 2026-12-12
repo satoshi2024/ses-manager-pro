@@ -23,7 +23,7 @@ function renderProfile(data) {
         const bits = [];
         if (data.status) bits.push(SES.escapeHtml(data.status));
         if (data.primarySalesUserName) {
-            bits.push(SES.escapeHtml(SES.i18n.t('my.dashboard.salesRep', '担当営業: {0}').replace('{0}', data.primarySalesUserName)));
+            bits.push(SES.escapeHtml(SES.i18n.t('my.dashboard.salesRep', [data.primarySalesUserName], '担当営業: {0}')));
         }
         badge.innerHTML = bits.join(' / ') || '&nbsp;';
     }
@@ -34,6 +34,6 @@ function renderRequestSummary(data) {
     if (!el) return;
     const pending = data.pendingChangeRequests || 0;
     el.innerHTML = pending > 0
-        ? '<span class="text-info">' + SES.escapeHtml(SES.i18n.t('my.dashboard.pendingRequests', '申請中/承認待ちの変更申請が {0} 件あります').replace('{0}', pending)) + '</span>'
+        ? '<span class="text-info">' + SES.escapeHtml(SES.i18n.t('my.dashboard.pendingRequests', [pending], '申請中/承認待ちの変更申請が {0} 件あります')) + '</span>'
         : '<span>' + SES.escapeHtml(SES.i18n.t('my.dashboard.noPending', '変更申請はありません')) + '</span>';
 }

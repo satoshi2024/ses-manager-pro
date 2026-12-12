@@ -683,7 +683,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 proposal.getId(),
                 null,
                 null,
-                proposal.getPositionId());
+                proposal.getPositionId(),
+                null, null);
         Contract draft = buildAndSaveDraft(src);
         recordAiOutcome(svc -> svc.onContractPositionLinked(draft));
         return draft;
@@ -728,7 +729,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 null,
                 quotation.getId(),
                 null,
-                null);
+                null,
+                null, null);
         return buildAndSaveDraft(src);
     }
 
@@ -774,13 +776,16 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
                 null,
                 order.getQuotationId(),
                 line.getId(),
-                null);
+                null,
+                // #285: 注文の期間を契約ドラフトへ引き継ぐ
+                order.getStartDate(),
+                order.getEndDate());
         return buildAndSaveDraft(src);
     }
 
     /**
      * 契約ドラフト生成の既定値規約を一箇所に集約する（提案経由・見積経由の共通合流点）。
-     * 既定値: 原価0・契約形態=準委任・開始=翌月1日・ステータス=準備中・
+     * 既定値: 原価0・契約形態=準委任・開始=生成元の期間開始（無ければ翌月1日）・終了=生成元の期間終了・ステータス=準備中・
      * 主担当営業フォールバック（退職済みなら未帰属NULL）。採番・検証は saveWithBusinessRules で再利用。
      */
     private Contract buildAndSaveDraft(DraftSource src) {
@@ -799,7 +804,11 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
         contract.setCostPrice(BigDecimal.ZERO);
         contract.setSettlementHoursMin(src.settlementMin());
         contract.setSettlementHoursMax(src.settlementMax());
-        contract.setStartDate(requireBusinessDate().plusMonths(1).withDayOfMonth(1));
+        // 生成元に期間があれば引き継ぎ、無ければ従来どおり翌月1日開始・終了日未設定
+        contract.setStartDate(src.startDate() != null
+                ? src.startDate()
+                : requireBusinessDate().plusMonths(1).withDayOfMonth(1));
+        contract.setEndDate(src.endDate());
         contract.setStatus("準備中");
         contract.setRemarks(src.remarks());
         // 主担当営業を引き継ぐ。退職済み(無効/削除)なら未帰属(NULL)でドラフト生成し後続の担当設定に委ねる。
@@ -1084,6 +1093,8 @@ public class ContractServiceImpl extends ServiceImpl<ContractMapper, Contract> i
             Long proposalId,
             Long quotationId,
             Long orderLineId,
-            Long positionId) {
+            Long positionId,
+            java.time.LocalDate startDate,
+            java.time.LocalDate endDate) {
     }
 }

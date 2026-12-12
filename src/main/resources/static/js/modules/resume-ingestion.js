@@ -141,7 +141,10 @@
                     Toast.error(res.message || 'アップロードに失敗しました。');
                 }
             },
-            error: function () { Toast.error('アップロードに失敗しました。'); },
+            error: function (xhr) {
+                const msg = xhr && xhr.responseJSON && xhr.responseJSON.message;
+                Toast.error(msg || 'アップロードに失敗しました。');
+            },
             complete: function () {
                 $('#btn-do-upload').prop('disabled', false).text('アップロード');
             }

@@ -29,6 +29,11 @@ public class ContractDetailDto {
     private String acceptanceExemptionReason;
     private BigDecimal sellingPrice;
     private BigDecimal costPrice;
+    // #283: 編集モーダルが再表示・再送信する項目。欠けると空欄表示→次保存で
+    // fractionRule が明示 null 送信され消える（ALWAYS 列）。quotationId は見積リンク用。
+    private Long costCenterId;
+    private String fractionRule;
+    private Long quotationId;
     private String status;
     private String remarks;
     private Boolean directCommandFlag;

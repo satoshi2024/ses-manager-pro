@@ -33,6 +33,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.invoiceCurrentPage = 1;
     window.invoicePageSize = 20;
     
+    loadInvoiceCustomerFilterOptions();
     loadInvoices();
     
     document.getElementById('btnGenerateInvoice').addEventListener('click', () => {
@@ -110,10 +111,12 @@ function loadInvoices(page = window.invoiceCurrentPage) {
     window.invoiceCurrentPage = page;
     const month = document.getElementById('billingMonth').value;
     const status = document.getElementById('invoiceStatusFilter')?.value || '';
+    const customerId = document.getElementById('invoiceCustomerFilter')?.value || '';
     const overdueEl = document.getElementById('filterOverdue');
     let url = `/api/invoices?current=${page}&size=${window.invoicePageSize}`;
     if (month) url += `&month=${encodeURIComponent(month)}`;
     if (status) url += `&status=${encodeURIComponent(status)}`;
+    if (customerId) url += `&customerId=${encodeURIComponent(customerId)}`;
     if (overdueEl && overdueEl.checked) url += '&overdue=true';
 
     fetch(url).then(res => {
@@ -146,6 +149,7 @@ function loadInvoices(page = window.invoiceCurrentPage) {
                 tr.innerHTML = `
                     <td class="text-center"><input type="checkbox" class="invoice-select" value="${inv.id}"></td>
                     <td class="text-nowrap font-monospace">${SES.escapeHtml(inv.invoiceNo)}</td>
+                    <td>${SES.escapeHtml(inv.customerName || '-')}</td>
                     <td class="text-nowrap">${SES.escapeHtml(inv.billingMonth)}</td>
                     <td class="text-end text-nowrap">￥${inv.subtotal.toLocaleString()}</td>
                     <td class="text-end text-nowrap">￥${inv.tax.toLocaleString()}</td>
@@ -421,7 +425,7 @@ function loadPayments() {
             const balanceEl = document.getElementById('paymentBalance');
             balanceEl.textContent = '￥' + balance.toLocaleString();
             document.getElementById('paymentRemaining').textContent =
-                balance > 0 ? SES.i18n.t('invoice.payment.remaining', 'あと {0} 円で入金済').replace('{0}', balance.toLocaleString()) : '';
+                balance > 0 ? SES.i18n.t('invoice.payment.remaining', [balance.toLocaleString()], 'あと {0} 円で入金済') : '';
             
             const disableForm = balance <= 0;
             document.querySelector('#paymentForm [name="amount"]').disabled = disableForm;
@@ -762,6 +766,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function getLocalDateString() {
     return SES.util.getLocalDateString();
+}
+
+// 請求書一覧の顧客絞り込み用選択肢（#252）
+function loadInvoiceCustomerFilterOptions() {
+    const sel = document.getElementById('invoiceCustomerFilter');
+    if (!sel) return;
+    fetch('/api/customers/options').then(res => res.json()).then(data => {
+        if (data.code !== 200) return;
+        (data.data || []).forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c.id;
+            opt.textContent = c.name || '';
+            sel.appendChild(opt);
+        });
+        if (window.invoicePrefillCustomerId) sel.value = String(window.invoicePrefillCustomerId);
+    }).catch(() => { /* 絞り込み選択肢が取れなくても一覧表示は続ける */ });
 }
 
 function loadGenerateCustomerOptions() {

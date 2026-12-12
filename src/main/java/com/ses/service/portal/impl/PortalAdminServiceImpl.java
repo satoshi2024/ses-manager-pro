@@ -62,26 +62,126 @@ public class PortalAdminServiceImpl implements PortalAdminService {
     private final PortalMailService mailService;
     private final SystemConfigService systemConfigService;
     private final com.ses.service.security.DataScopeService dataScopeService;
+    private final com.ses.mapper.CustomerMapper customerMapper;
+    private final com.ses.mapper.BpCompanyMapper bpCompanyMapper;
     private final Clock clock;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    @Override
-    public Page<PortalOrganization> orgs(long current, long size, Set<Long> allowedCustomerIds, boolean fullAccess) {
+    /**
+     * 組織の可視範囲条件（orgs/orgIds共通）。営業は自担当顧客のCUSTOMER組織のみで
+     * BP組織は管理者のみ（design §6.2）。可視件数が確実に0件の場合はnullを返す。
+     */
+    private LambdaQueryWrapper<PortalOrganization> visibleOrgWrapper(
+            Set<Long> allowedCustomerIds, boolean fullAccess) {
         LambdaQueryWrapper<PortalOrganization> wrapper = new LambdaQueryWrapper<PortalOrganization>()
                 .orderByDesc(PortalOrganization::getId);
         if (!fullAccess) {
-            // 営業: 自担当顧客のCUSTOMER組織のみ。BP組織は管理者のみ（design §6.2）
             if (allowedCustomerIds == null) {
                 wrapper.eq(PortalOrganization::getType, "CUSTOMER");
             } else if (allowedCustomerIds.isEmpty()) {
-                Page<PortalOrganization> empty = PageUtils.safePage(current, size);
-                return new Page<>(empty.getCurrent(), empty.getSize(), 0);
+                return null;
             } else {
                 wrapper.eq(PortalOrganization::getType, "CUSTOMER")
                         .in(PortalOrganization::getCustomerId, allowedCustomerIds);
             }
         }
-        return organizationMapper.selectPage(PageUtils.safePage(current, size), wrapper);
+        return wrapper;
+    }
+
+    @Override
+    public Set<Long> orgIds(Set<Long> allowedCustomerIds, boolean fullAccess) {
+        LambdaQueryWrapper<PortalOrganization> wrapper = visibleOrgWrapper(allowedCustomerIds, fullAccess);
+        if (wrapper == null) {
+            return Set.of();
+        }
+        // IDだけを取得する。名称・ユーザー数の一括解決は行わない。
+        return organizationMapper.selectList(wrapper.select(PortalOrganization::getId)).stream()
+                .map(PortalOrganization::getId)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    @Override
+    public Page<com.ses.dto.portal.PortalOrganizationAdminDto> orgs(
+            long current, long size, Set<Long> allowedCustomerIds, boolean fullAccess) {
+        LambdaQueryWrapper<PortalOrganization> wrapper = visibleOrgWrapper(allowedCustomerIds, fullAccess);
+        if (wrapper == null) {
+            Page<PortalOrganization> empty = PageUtils.safePage(current, size);
+            return new Page<>(empty.getCurrent(), empty.getSize(), 0);
+        }
+        Page<PortalOrganization> page = organizationMapper.selectPage(PageUtils.safePage(current, size), wrapper);
+        // 可視範囲を通過した組織についてだけ、組織名と所属ユーザー数を一括解決する（#262）。
+        // 組織名は顧客名/BP会社名であり、可視範囲外の会社の名前は出さない。
+        // 他tenantの顧客/BP会社が組織に混入していても名前を出さないよう、
+        // 名称解決の前にtenantの一致を確認する（不一致・未解決は名前なし）。
+        java.util.List<PortalOrganization> orgs = page.getRecords();
+        java.util.Set<Long> customerIds = orgs.stream().map(PortalOrganization::getCustomerId)
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, com.ses.entity.Customer> customersById = customerIds.isEmpty() ? java.util.Map.of()
+                : customerMapper.selectBatchIds(customerIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                com.ses.entity.Customer::getId, c -> c, (a, b) -> a));
+        java.util.Set<Long> bpCompanyIds = orgs.stream().map(PortalOrganization::getBpCompanyId)
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, com.ses.entity.BpCompany> bpCompaniesById = bpCompanyIds.isEmpty() ? java.util.Map.of()
+                : bpCompanyMapper.selectBatchIds(bpCompanyIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                com.ses.entity.BpCompany::getId, c -> c, (a, b) -> a));
+        java.util.Map<Long, Long> userCounts = orgs.isEmpty() ? java.util.Map.of()
+                : userMapper.selectList(new LambdaQueryWrapper<PortalUser>()
+                                .select(PortalUser::getPortalOrgId)
+                                .in(PortalUser::getPortalOrgId,
+                                        orgs.stream().map(PortalOrganization::getId).toList()))
+                        .stream()
+                        .collect(java.util.stream.Collectors.groupingBy(
+                                PortalUser::getPortalOrgId, java.util.stream.Collectors.counting()));
+        Page<com.ses.dto.portal.PortalOrganizationAdminDto> dtoPage =
+                new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
+        dtoPage.setRecords(orgs.stream().map(org -> com.ses.dto.portal.PortalOrganizationAdminDto.from(
+                org,
+                organizationName(org, customersById, bpCompaniesById),
+                userCounts.getOrDefault(org.getId(), 0L))).toList());
+        return dtoPage;
+    }
+
+    /** 組織名。組織と顧客/BP会社のtenantが一致する場合だけ解決し、不一致は名前なし（null）。 */
+    private String organizationName(PortalOrganization org,
+                                    java.util.Map<Long, com.ses.entity.Customer> customersById,
+                                    java.util.Map<Long, com.ses.entity.BpCompany> bpCompaniesById) {
+        if ("BP".equals(org.getType())) {
+            com.ses.entity.BpCompany bpCompany = org.getBpCompanyId() == null
+                    ? null : bpCompaniesById.get(org.getBpCompanyId());
+            return bpCompany != null && bpTenantMatches(org.getTenantId(), bpCompany.getTenantId())
+                    ? bpCompany.getLegalName() : null;
+        }
+        com.ses.entity.Customer customer = org.getCustomerId() == null
+                ? null : customersById.get(org.getCustomerId());
+        return customer != null && sameTenant(org.getTenantId(), customer.getTenantId())
+                ? customer.getCompanyName() : null;
+    }
+
+    /** tenant文字列の一致。null/空は未解決として一致扱いしない。 */
+    private boolean sameTenant(String orgTenantId, String otherTenantId) {
+        return orgTenantId != null && !orgTenantId.isBlank()
+                && otherTenantId != null && orgTenantId.trim().equals(otherTenantId.trim());
+    }
+
+    /**
+     * BP会社のtenant一致。BpCompany.tenant_idはBIGINTで既定1であり、旧数値tenant 1は
+     * V165/V180の規則で現行の'default'へ正規化されるため、組織tenant'default'と
+     * BP tenant 1は等価とする（組織側に旧表現'1'/'1.0'が残っていても同様に正規化する）。
+     * BP tenant nullは未解決（V180では修復キュー送りで推測補完しない）ため等価扱いせず、
+     * 名前を出さない（fail-closed）。
+     */
+    private boolean bpTenantMatches(String orgTenantId, Long bpTenantId) {
+        if (bpTenantId == null) {
+            return false;
+        }
+        String normalizedBpTenant = bpTenantId == 1L ? "default" : String.valueOf(bpTenantId);
+        String normalizedOrgTenant = orgTenantId == null ? null : orgTenantId.trim();
+        if ("1".equals(normalizedOrgTenant) || "1.0".equals(normalizedOrgTenant)) {
+            normalizedOrgTenant = "default";
+        }
+        return sameTenant(normalizedOrgTenant, normalizedBpTenant);
     }
 
     @Override

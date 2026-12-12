@@ -64,15 +64,14 @@ public class PortalAdminApiController {
             return null;
         }
         Set<Long> customerIds = salesCustomerIds();
-        return adminService.orgs(1, 1000, customerIds, false).getRecords().stream()
-                .map(PortalOrganization::getId)
-                .collect(java.util.stream.Collectors.toSet());
+        // 可視判定にはIDだけが必要。名称・ユーザー数の一括解決を伴うorgs()は使わない。
+        return adminService.orgIds(customerIds, false);
     }
 
     // ===== 組織 =====
 
     @GetMapping("/orgs")
-    public ApiResult<com.baomidou.mybatisplus.extension.plugins.pagination.Page<PortalOrganization>> orgs(
+    public ApiResult<com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.portal.PortalOrganizationAdminDto>> orgs(
             @RequestParam(defaultValue = "1") long current,
             @RequestParam(defaultValue = "20") long size) {
         boolean admin = isAdmin();

@@ -123,6 +123,31 @@ class ExportApiControllerTest {
                 });
     }
 
+
+    /** #270: Excel出力にもログインアカウント絞り込みが反映される */
+    @Test
+    @WithMockUser
+    void exportEngineers_appliesAccountLinkedFilter() throws Exception {
+        when(engineerService.count(any())).thenReturn(0L);
+        when(engineerService.list(org.mockito.ArgumentMatchers.<Wrapper<Engineer>>any()))
+                .thenReturn(List.of());
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+        try {
+            mockMvc.perform(get("/api/engineers/export").param("accountLinked", "true"))
+                    .andExpect(status().isOk());
+            ArgumentCaptor<Wrapper<Engineer>> captor = ArgumentCaptor.captor();
+            verify(engineerService).count(captor.capture());
+            String sql = captor.getValue().getSqlSegment();
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    sql.contains("EXISTS (SELECT 1 FROM t_engineer_account_link"), sql);
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) captor.getValue())
+                            .getParamNameValuePairs().containsValue("default"));
+        } finally {
+            com.ses.service.accounting.AccountingTenantContextHolder.clear();
+        }
+    }
+
     @Test
     @WithMockUser
     void exportContracts_returnsXlsxWithAttachmentHeader() throws Exception {
@@ -227,6 +252,33 @@ class ExportApiControllerTest {
         org.junit.jupiter.api.Assertions.assertTrue(countSql.contains("status"));
         org.junit.jupiter.api.Assertions.assertTrue(countSql.contains("customer_id"));
         org.junit.jupiter.api.Assertions.assertTrue(countSql.contains("sales_user_id"));
+    }
+
+    // #284: 担当営業「未設定」(salesUnassigned=true) で400にならず IS NULL 条件で出力する
+    @Test
+    @WithMockUser
+    void exportContracts_担当営業未設定で絞り込める() throws Exception {
+        when(contractMapper.selectCountForTenant(any(), any())).thenReturn(1L);
+        Contract contract = new Contract();
+        contract.setId(1L);
+        when(contractMapper.selectListForTenant(any(), any())).thenReturn(List.of(contract)).thenReturn(List.of());
+        List<ContractExportDto> exported = new ArrayList<>();
+        doAnswer(invocation -> {
+            Iterable<List<ContractExportDto>> batches = invocation.getArgument(0);
+            for (List<ContractExportDto> batch : batches) exported.addAll(batch);
+            return null;
+        }).when(excelExportService).streamContracts(
+                org.mockito.ArgumentMatchers.<Iterable<List<ContractExportDto>>>any(), any(OutputStream.class));
+
+        mockMvc.perform(get("/api/contracts/export").param("salesUnassigned", "true"))
+                .andExpect(status().isOk());
+
+        assertEquals(1, exported.size());
+        ArgumentCaptor<Wrapper<Contract>> countCaptor = ArgumentCaptor.captor();
+        verify(contractMapper).selectCountForTenant(countCaptor.capture(), any());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                countCaptor.getValue().getSqlSegment().contains("sales_user_id IS NULL"),
+                countCaptor.getValue().getSqlSegment());
     }
 
     @Test

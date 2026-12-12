@@ -1,28 +1,45 @@
 package com.ses.dto.project;
 
 import lombok.Data;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import com.ses.entity.ProjectSkill;
 
+/**
+ * 案件登録・更新 payload。バリデーション文言は message key で持ち、
+ * 項目別メッセージとして利用者の locale で表示する（#279）。
+ */
 @Data
 public class ProjectSaveDto {
     private Long id;
     
-    @NotBlank(message = "案件名は必須です")
+    @NotBlank(message = "error.project.nameRequired")
     private String projectName;
 
-    @NotNull(message = "顧客は必須です")
+    @NotNull(message = "error.project.validation.customerRequired")
     private Long customerId;
 
     private String commercialFlow;
     private String description;
+    /** 募集人数。未入力は可、入力する場合は1名以上（0名・負数は保存しない）。 */
+    @Positive(message = "error.project.validation.requiredCountPositive")
     private Integer requiredCount;
+
+    /** 単価下限（円/月）。DB は DECIMAL(10,0) のため桁あふれも入力エラーにする。 */
+    @PositiveOrZero(message = "error.project.validation.unitPriceMinNegative")
+    @Digits(integer = 10, fraction = 0, message = "error.project.validation.unitPriceMinDigits")
     private BigDecimal unitPriceMin;
+
+    /** 単価上限（円/月）。DB は DECIMAL(10,0) のため桁あふれも入力エラーにする。 */
+    @PositiveOrZero(message = "error.project.validation.unitPriceMaxNegative")
+    @Digits(integer = 10, fraction = 0, message = "error.project.validation.unitPriceMaxDigits")
     private BigDecimal unitPriceMax;
     private String workLocation;
     private String remoteType;
@@ -34,13 +51,13 @@ public class ProjectSaveDto {
     
     private List<ProjectSkill> skills;
 
-    @AssertTrue(message = "単価上限は下限以上の値を指定してください")
+    @AssertTrue(message = "error.project.validation.unitPriceRange")
     public boolean isUnitPriceRangeValid() {
         return unitPriceMin == null || unitPriceMax == null
                 || unitPriceMin.compareTo(unitPriceMax) <= 0;
     }
 
-    @AssertTrue(message = "終了予定日は開始日以降を指定してください")
+    @AssertTrue(message = "error.project.validation.dateRange")
     public boolean isDateRangeValid() {
         return startDate == null || endDate == null || !endDate.isBefore(startDate);
     }

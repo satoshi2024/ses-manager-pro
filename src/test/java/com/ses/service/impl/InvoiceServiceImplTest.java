@@ -744,6 +744,38 @@ public class InvoiceServiceImplTest {
         assertEquals(LocalDate.of(2026, 8, 31), invoice.getDueDate());
     }
 
+// #252: 一覧の各行に顧客名が付き、顧客は一括取得されること。
+    @Test
+    void testPageForList_PopulatesCustomerNames() {
+        Invoice first = new Invoice();
+        first.setId(11L);
+        first.setCustomerId(29L);
+        first.setInvoiceNo("INV-202611-0020");
+        Invoice second = new Invoice();
+        second.setId(12L);
+        second.setCustomerId(30L);
+        second.setInvoiceNo("INV-202611-0021");
+        var source = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Invoice>(1, 20, 2);
+        source.setRecords(List.of(first, second));
+        when(invoiceMapper.selectPage(any(), any())).thenReturn(source);
+        Customer c29 = new Customer();
+        c29.setId(29L);
+        c29.setCompanyName("架空茜台テクノロジーズ株式会社");
+        Customer c30 = new Customer();
+        c30.setId(30L);
+        c30.setCompanyName("検証顧客B株式会社");
+        when(customerMapper.selectBatchIds(any())).thenReturn(List.of(c29, c30));
+
+        var result = invoiceService.pageForList(
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 20),
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<>());
+
+        assertEquals(2, result.getTotal());
+        assertEquals("架空茜台テクノロジーズ株式会社", result.getRecords().get(0).getCustomerName());
+        assertEquals("検証顧客B株式会社", result.getRecords().get(1).getCustomerName());
+        assertEquals("INV-202611-0020", result.getRecords().get(0).getInvoiceNo());
+    }
+
     @Test
     void testDetail_PopulatesQualifiedInvoiceInfo() {
         Long invoiceId = 1L;
@@ -757,6 +789,7 @@ public class InvoiceServiceImplTest {
         when(systemConfigService.getString("company.name", "")).thenReturn("株式会社テスト");
         when(systemConfigService.getString("company.invoice-registration-number", "")).thenReturn("T1234567890123");
         when(systemConfigService.getString("company.address", "")).thenReturn("東京都千代田区");
+        when(systemConfigService.getString("company.bank-info", "")).thenReturn("検証銀行 本店 普通 1234567");
         when(systemConfigService.getDecimal(any(), any())).thenReturn(new BigDecimal("0.08"));
 
         var detail = invoiceService.detail(invoiceId);
@@ -764,6 +797,8 @@ public class InvoiceServiceImplTest {
         assertEquals("株式会社テスト", detail.getCompanyName());
         assertEquals("T1234567890123", detail.getCompanyRegistrationNumber());
         assertEquals("東京都千代田区", detail.getCompanyAddress());
+        // #254: 印刷画面の振込先はPDFと同じ company.bank-info を返す
+        assertEquals("検証銀行 本店 普通 1234567", detail.getCompanyBankInfo());
         // 0.08 → "8"（パーセント表記）
         assertEquals("8", detail.getTaxRatePercent());
     }

@@ -166,8 +166,14 @@ class FeatureEnablementPrivacyAuditApiTest {
     }
 
     private String read(String path, FeatureEnablementActor actor) throws Exception {
-        return mockMvc.perform(get(path).with(as(actor))).andExpect(status().isOk()).andReturn().getResponse()
-                .getContentAsString(StandardCharsets.UTF_8);
+        var result = mockMvc.perform(get(path).with(as(actor))).andExpect(status().isOk()).andReturn();
+        if (result.getRequest().isAsyncStarted()) {
+            // CSV出力はストリーミング（#259）のためasync dispatchで本文を受ける
+            result = mockMvc.perform(
+                    org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(result))
+                    .andExpect(status().isOk()).andReturn();
+        }
+        return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
     }
 
     private static RequestPostProcessor as(FeatureEnablementActor actor) {

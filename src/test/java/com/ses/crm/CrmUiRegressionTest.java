@@ -5,6 +5,8 @@ import org.springframework.core.io.ClassPathResource;
 
 import java.nio.charset.StandardCharsets;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** T051 L1: CRM画面のモバイル横スクロールと失敗時ロールバック契約を確認する。 */
@@ -26,6 +28,29 @@ class CrmUiRegressionTest {
         assertTrue(leads.contains("lead-owner") && opportunities.contains("opportunity-owner"));
         assertTrue(read("templates/customer/detail.html").contains("act-contact") && read("templates/customer/detail.html").contains("contact-roles"));
         assertTrue(kpi.contains("crm.kpi.owner") && kpiJs.contains("/crm/opportunities?stage="));
+    }
+
+// #256: 日本語バンドルのCRM KPI見出し・列名に英語混じりの文言を残さない。
+    @Test
+    void crmKpiJapaneseLabelsAreJapanese() throws Exception {
+        java.util.Properties messages = new java.util.Properties();
+        try (var in = new ClassPathResource("messages.properties").getInputStream();
+             var reader = new java.io.InputStreamReader(in, StandardCharsets.UTF_8)) {
+            messages.load(reader);
+        }
+        assertEquals("予測（別系列）", messages.getProperty("crm.kpi.forecast.title"));
+        assertEquals("商機の予測", messages.getProperty("crm.kpi.forecast.opportunity"));
+        assertEquals("提案の予測", messages.getProperty("crm.kpi.forecast.proposal"));
+        assertEquals("ステージ別商機", messages.getProperty("crm.kpi.stage.title"));
+        assertEquals("獲得経路別ROI", messages.getProperty("crm.kpi.source.title"));
+        assertEquals("商機かんばんへ戻る", messages.getProperty("crm.kpi.back"));
+        assertEquals("リード", messages.getProperty("crm.kpi.lead"));
+        assertEquals("ステージ", messages.getProperty("crm.kpi.stage"));
+        assertEquals("加重予測", messages.getProperty("crm.kpi.weighted"));
+        messages.stringPropertyNames().stream()
+                .filter(key -> key.startsWith("crm.kpi."))
+                .forEach(key -> assertFalse(messages.getProperty(key).matches(".*(?i)(forecast|stage|source|lead|kanban).*"),
+                        key + "=" + messages.getProperty(key)));
     }
 
     private String read(String path) throws Exception {

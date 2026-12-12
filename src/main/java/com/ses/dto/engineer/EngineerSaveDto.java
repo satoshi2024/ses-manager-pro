@@ -4,16 +4,24 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
+// 文字数・桁数の上限は t_engineer のカラム定義（V1）に合わせ、桁あふれの500を防ぐ（#266）
 @Data
 public class EngineerSaveDto {
     @NotBlank(message = "氏名は必須です")
+    @Size(max = 100, message = "error.engineer.validation.nameTooLong")
     private String fullName;
+    @Size(max = 100, message = "error.engineer.validation.nameKanaTooLong")
     private String fullNameKana;
+    @Size(max = 10, message = "error.engineer.validation.initialNameTooLong")
     private String initialName;
 
     /** 性別: DB ENUM に合わせた allowlist（空値＝未入力を許容） */
@@ -25,8 +33,11 @@ public class EngineerSaveDto {
     @Size(max = 50, message = "国籍は50文字以内で入力してください")
     private String nationality;
 
+    @Size(max = 100, message = "error.engineer.validation.nearestStationTooLong")
     private String nearestStation;
+    @Size(max = 50, message = "error.engineer.validation.prefectureTooLong")
     private String prefecture;
+    @Size(max = 150, message = "error.engineer.validation.railwayCompanyTooLong")
     private String railwayCompany;
 
     /** 雇用形態: DB ENUM に合わせた allowlist */
@@ -36,7 +47,8 @@ public class EngineerSaveDto {
     @Pattern(regexp = "^(稼動中|退場予定|Bench|提案中|)$", message = "ステータスが不正です")
     private String status;
 
-    @PositiveOrZero(message = "希望単価は0以上で入力してください")
+    @PositiveOrZero(message = "error.engineer.validation.expectedUnitPriceNegative")
+    @Digits(integer = 10, fraction = 0, message = "error.engineer.validation.expectedUnitPriceDigits")
     private BigDecimal expectedUnitPrice;
     /** 要員の既定原価部門。月次snapshotの原価帰属に利用する。 */
     private Long costCenterId;
@@ -55,9 +67,58 @@ public class EngineerSaveDto {
     private String japaneseLevel;
 
     private String resumeSummary;
+    @Size(max = 500, message = "error.engineer.validation.photoUrlTooLong")
     private String photoUrl;
     private String remarks;
 
     /** 楽観ロック用バージョン。新規作成時は不要、更新時は必須。 */
     private Integer version;
+
+    /**
+     * JSON に出現した ALWAYS フィールド名（#268 再レビュー）。
+     * 未出現キーはここに入らないため、部分送信では既存値が保持され、
+     * 明示的に null／空で送られた項目だけが NULL 保存される。
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private final Set<String> presentAlwaysFields = new HashSet<>();
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public Set<String> getPresentAlwaysFields() {
+        return Collections.unmodifiableSet(presentAlwaysFields);
+    }
+
+    public void setPrefecture(String prefecture) {
+        this.prefecture = prefecture;
+        presentAlwaysFields.add("prefecture");
+    }
+
+    public void setRailwayCompany(String railwayCompany) {
+        this.railwayCompany = railwayCompany;
+        presentAlwaysFields.add("railwayCompany");
+    }
+
+    public void setExpectedUnitPrice(BigDecimal expectedUnitPrice) {
+        this.expectedUnitPrice = expectedUnitPrice;
+        presentAlwaysFields.add("expectedUnitPrice");
+    }
+
+    public void setCostCenterId(Long costCenterId) {
+        this.costCenterId = costCenterId;
+        presentAlwaysFields.add("costCenterId");
+    }
+
+    public void setOrganizationId(Long organizationId) {
+        this.organizationId = organizationId;
+        presentAlwaysFields.add("organizationId");
+    }
+
+    public void setExperienceYears(Integer experienceYears) {
+        this.experienceYears = experienceYears;
+        presentAlwaysFields.add("experienceYears");
+    }
+
+    public void setResumeSummary(String resumeSummary) {
+        this.resumeSummary = resumeSummary;
+        presentAlwaysFields.add("resumeSummary");
+    }
 }

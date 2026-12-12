@@ -33,7 +33,9 @@ function oneOnOneStatusBadge(status) {
 
 function render(rows) {
     const body = document.getElementById('oneonone-body');
-    if (!rows.length) { body.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">—</td></tr>'; return; }
+    if (!rows.length) {
+        body.innerHTML = `<tr><td colspan="7" class="text-center py-4 text-muted">${SES.escapeHtml(SES.i18n.t('oneOnOne.noData', '該当する1on1はありません'))}</td></tr>`;
+    } else {
     body.innerHTML = rows.map(r => `<tr>
         <td class="text-nowrap">${SES.escapeHtml(r.engineerName || '')}</td>
         <td class="text-nowrap">${SES.escapeHtml(r.counterpartName || '')}</td>
@@ -44,6 +46,7 @@ function render(rows) {
         <td class="text-end text-nowrap"><button type="button" class="btn btn-sm btn-outline-primary text-nowrap" data-id="${r.id}">${SES.escapeHtml(SES.i18n.t('common.detail','詳細'))}</button></td>
     </tr>`).join('');
     body.querySelectorAll('button[data-id]').forEach(b => b.addEventListener('click', () => openDetail(Number(b.dataset.id))));
+    }
     const totalPages = Math.max(1, Math.ceil(page.total / page.size));
     document.getElementById('oneonone-pagination').innerHTML =
         `<span>${SES.escapeHtml(SES.i18n.t('common.page.info', [page.total, page.total === 0 ? 0 : (page.current - 1) * page.size + 1, Math.min(page.current * page.size, page.total)]))}</span>
@@ -80,7 +83,7 @@ function openDetail(id) {
         }
         if (r.privateNoteRef) {
             html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNote','機密相談（HR限定）'))}</label>
-                <textarea class="form-control form-control-sm bg-dark border-secondary text-light" id="private-note" rows="3">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNoteHint','保存済み。更新する場合は入力して保存'))}</textarea></div>
+                <textarea class="form-control form-control-sm bg-dark border-secondary text-light" id="private-note" rows="3" placeholder="${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNoteHint','保存済み。更新する場合は入力して保存'))}"></textarea></div>
                 <button class="btn btn-sm btn-outline-warning mb-2" id="btn-private">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateSave','機密メモ保存'))}</button>`;
         } else {
             html += `<div class="mb-2"><label class="form-label text-muted small">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateNote','機密相談（HR限定）'))}</label>
@@ -88,6 +91,7 @@ function openDetail(id) {
                 <button class="btn btn-sm btn-outline-warning mb-2" id="btn-private">${SES.escapeHtml(SES.i18n.t('oneOnOne.privateSave','機密メモ保存'))}</button>`;
         }
         document.getElementById('detail-body').innerHTML = html;
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('detailModal')).show();
         const btn = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
         btn('btn-schedule', () => {
             const date = document.getElementById('schedule-date').value;
@@ -102,6 +106,10 @@ function openDetail(id) {
         });
         btn('btn-private', () => {
             const note = document.getElementById('private-note').value;
+            if (!note.trim()) {
+                SES.toast.error(SES.i18n.t('oneOnOne.privateNoteEmpty', '機密メモを入力してください'));
+                return;
+            }
             runOneOnOneAction(r.id, 'private-note', { note });
         });
     }).catch(error => {

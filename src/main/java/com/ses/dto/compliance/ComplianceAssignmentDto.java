@@ -12,7 +12,13 @@ public class ComplianceAssignmentDto {
     private Long id;
     private String tenantId;
     private Long workplaceId;
+    /** 就業場所名（一覧表示用。解決できない場合はnull）。 */
+    private String workplaceName;
     private Long userId;
+    /** 担当者名（一覧表示用。解決できない場合はnull）。 */
+    private String userName;
+    /** 現在有効な割当か（active_slot=1）。 */
+    private boolean active;
     private String roleCode;
     private LocalDateTime effectiveFrom;
     private LocalDateTime effectiveTo;
@@ -34,6 +40,7 @@ public class ComplianceAssignmentDto {
         dto.assignedBy = a.getAssignedBy();
         dto.endedBy = a.getEndedBy();
         dto.endReason = a.getEndReason();
+        dto.active = Integer.valueOf(1).equals(a.getActiveSlot());
         return dto;
     }
 
@@ -47,6 +54,26 @@ public class ComplianceAssignmentDto {
 
     public Long getWorkplaceId() {
         return workplaceId;
+    }
+
+    public String getWorkplaceName() {
+        return workplaceName;
+    }
+
+    public void setWorkplaceName(String workplaceName) {
+        this.workplaceName = workplaceName;
+    }
+
+    public String getUserName() {
+        return userName;
+    }
+
+    public void setUserName(String userName) {
+        this.userName = userName;
+    }
+
+    public boolean isActive() {
+        return active;
     }
 
     public Long getUserId() {

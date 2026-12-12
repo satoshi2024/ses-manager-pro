@@ -81,6 +81,7 @@ public class CsvApiController {
             @RequestParam(required = false) List<Long> skillIds,
             @RequestParam(required = false) Long salesUserId,
             @RequestParam(required = false) String riskLevel,
+            @RequestParam(required = false) Boolean accountLinked,
             HttpServletResponse response) throws IOException {
 
         ExportConcurrencyLimiter.acquire();
@@ -102,6 +103,14 @@ public class CsvApiController {
                 qw.apply("EXISTS (SELECT 1 FROM t_engineer_sales es "
                         + "WHERE es.engineer_id = t_engineer.id AND es.sales_user_id = {0} "
                         + "AND es.released_at IS NULL AND es.deleted_flag = 0)", salesUserId);
+            }
+            // ログインアカウント紐付けの絞り込みも一覧と同じ条件で反映する（#270）
+            if (accountLinked != null) {
+                String tenantId = com.ses.service.accounting.AccountingTenantContextHolder
+                        .requireTenantContext();
+                qw.apply((accountLinked ? "EXISTS" : "NOT EXISTS")
+                        + " (SELECT 1 FROM t_engineer_account_link l "
+                        + "WHERE l.engineer_id = t_engineer.id AND l.tenant_id = {0})", tenantId);
             }
             if (dataScopeService.isScoped()) {
                 java.util.Set<Long> ids = dataScopeService.allowedEngineerIds();

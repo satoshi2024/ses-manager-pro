@@ -154,6 +154,61 @@ class ProjectApiControllerTest {
                 .andExpect(jsonPath("$.code").value(400));
     }
 
+    // #279: 単価の負数・募集人数0は項目別メッセージ付き400で保存しない
+    @Test
+    void save_単価下限が負数は400で項目別メッセージ() throws Exception {
+        Map<String, Object> body = Map.of("projectName", "案件", "customerId", 1,
+                "unitPriceMin", -100, "unitPriceMax", 500000, "requiredCount", 2);
+        mockMvc.perform(post("/api/projects").with(tenantAuthentication("管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("単価下限は0以上で入力してください")));
+        verify(projectService, never()).saveProjectWithSkills(any());
+    }
+
+    @Test
+    void save_募集人数0と単価上限負数は両方の項目別メッセージ() throws Exception {
+        Map<String, Object> body = Map.of("projectName", "案件", "customerId", 1,
+                "unitPriceMax", -1, "requiredCount", 0);
+        mockMvc.perform(post("/api/projects").with(tenantAuthentication("管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("募集人数は1名以上で入力してください")))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("単価上限は0以上で入力してください")));
+        verify(projectService, never()).saveProjectWithSkills(any());
+    }
+
+    @Test
+    void update_募集人数0は400で更新しない() throws Exception {
+        Map<String, Object> body = Map.of("id", 10, "projectName", "案件", "customerId", 1,
+                "requiredCount", 0);
+        mockMvc.perform(put("/api/projects").with(tenantAuthentication("管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("募集人数は1名以上で入力してください")));
+        verify(projectService, never()).updateProjectWithSkills(any());
+    }
+
+    @Test
+    void save_単価11桁は500でなく400() throws Exception {
+        Map<String, Object> body = Map.of("projectName", "案件", "customerId", 1,
+                "unitPriceMin", 99999999999L);
+        mockMvc.perform(post("/api/projects").with(tenantAuthentication("管理者")).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("単価下限は10桁以内の整数で入力してください")));
+    }
+
     @Test
     void fullAccessでも他tenant案件のGETは404() throws Exception {
         when(tenantOwnershipResolver.selectProject("default", 99L)).thenReturn(null);
@@ -205,4 +260,26 @@ class ProjectApiControllerTest {
         return org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
                 .authentication(new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities()));
     }
+    // #281: 詳細は顧客名・要求スキルを含む（一覧と同じ項目）
+    @Test
+    void getById_顧客名と要求スキルを返す() throws Exception {
+        com.ses.entity.Customer customer = new com.ses.entity.Customer();
+        customer.setId(1L);
+        customer.setCompanyName("架空テスト顧客株式会社");
+        when(tenantOwnershipResolver.selectCustomer("default", 1L)).thenReturn(customer);
+        com.ses.dto.project.ProjectSkillDetailDto skill = new com.ses.dto.project.ProjectSkillDetailDto();
+        skill.setProjectId(10L);
+        skill.setSkillId(5L);
+        skill.setSkillName("C#");
+        skill.setIsMust(1);
+        when(projectSkillMapper.selectDetailsByProjectIdsForTenant(eq(List.of(10L)), eq("default")))
+                .thenReturn(List.of(skill));
+
+        mockMvc.perform(get("/api/projects/10").with(tenantAuthentication("管理者")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.customerName").value("架空テスト顧客株式会社"))
+                .andExpect(jsonPath("$.data.skills[0].skillName").value("C#"))
+                .andExpect(jsonPath("$.data.skills[0].isMust").value(1));
+    }
+
 }

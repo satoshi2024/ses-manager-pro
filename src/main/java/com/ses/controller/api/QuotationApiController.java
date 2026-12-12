@@ -155,7 +155,9 @@ public class QuotationApiController {
         quotation.setSettlementHoursMax(request.getSettlementHoursMax());
         quotation.setValidUntil(request.getValidUntil());
         quotation.setRemarks(request.getRemarks());
-        
+        // setter 経由で全項目が出現扱いになるため、DTO 側の出現記録で上書きする（部分送信の未送信項目を保持）。
+        quotation.resetPresentAlwaysFields(request.getPresentAlwaysFields());
+
         quotationService.updateWithBusinessRules(quotation);
         return ApiResult.success(null);
     }

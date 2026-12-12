@@ -177,6 +177,36 @@ class OpportunityWriteReferenceValidationTest {
         verify(projectMapper, never()).insert(any(Project.class));
     }
 
+    // #251: 確度エラーは項目が分かるメッセージキーで返し、全言語バンドルに定義があること。
+    @Test
+    void create_確度を既定値から変えて理由が空なら項目別400でinsertしない() {
+        OpportunitySaveRequest request = request(100L, 1);
+        request.setProbability(30);
+        when(customerMapper.selectById(100L)).thenReturn(customer(100L));
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.createBasic(request));
+
+        assertEquals(400, error.getCode());
+        assertEquals("error.opportunity.probabilityOverrideReasonRequired", error.getMessageKey());
+        verify(opportunityMapper, never()).insert(any(Opportunity.class));
+    }
+
+    @Test
+    void create_確度が範囲外なら項目別400でinsertしない() {
+        OpportunitySaveRequest request = request(100L, 1);
+        request.setProbability(101);
+        request.setProbabilityOverrideReason("理由あり");
+        when(customerMapper.selectById(100L)).thenReturn(customer(100L));
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.createBasic(request));
+
+        assertEquals(400, error.getCode());
+        assertEquals("error.opportunity.probabilityInvalid", error.getMessageKey());
+        verify(opportunityMapper, never()).insert(any(Opportunity.class));
+    }
+
     private OpportunitySaveRequest request(Long customerId, int version) {
         OpportunitySaveRequest request = new OpportunitySaveRequest();
         request.setCustomerId(customerId);

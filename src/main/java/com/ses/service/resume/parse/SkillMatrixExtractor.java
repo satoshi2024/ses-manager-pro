@@ -385,7 +385,12 @@ final class SkillMatrixExtractor {
         if (sheet.inRange(r, right) && ResumeText.isYearsText(sheet.text(r, right))) {
             months = Math.max(months, ResumeText.parseMonths(sheet.text(r, right)));
         }
-        if (fromLeft) {
+        // マーク自体が「上級／中級／初級」の語なら、その行のレベルが正。列見出しで上書きすると
+        // 1 行上のスキルのレベルセルを見出しと誤認して 1 行ずれる（#273）
+        String markText = ResumeText.compact(sheet.text(r, c));
+        boolean levelWordMark = markText.equals(ADVANCED) || markText.equals(INTERMEDIATE)
+                || markText.equals(BEGINNER);
+        if (fromLeft && !levelWordMark) {
             String columnLevel = columnLevel(sheet, r, c, legend, legendDescriptions);
             if (columnLevel != null) {
                 level = columnLevel;

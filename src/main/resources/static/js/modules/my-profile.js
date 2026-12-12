@@ -376,7 +376,7 @@ function renderSkillSheet(preview) {
         ? `<span class="badge bg-success">${SES.escapeHtml(SES.i18n.t('my.skillSheet.current','最新版を確認済み'))}</span>`
         : `<span class="badge bg-warning text-dark">${SES.escapeHtml(SES.i18n.t('my.skillSheet.stale','未確認（客先提出前チェック対象）'))}</span>`;
     const confirmed = preview.confirmedAt
-        ? SES.i18n.t('my.skillSheet.confirmedAt', '確認日時: {0}').replace('{0}', preview.confirmedAt)
+        ? SES.i18n.t('my.skillSheet.confirmedAt', [preview.confirmedAt], '確認日時: {0}')
         : SES.i18n.t('my.skillSheet.notConfirmed', '未確認');
     el.innerHTML = `<p>${status}</p><p class="text-muted small">${SES.escapeHtml(confirmed)}</p>
         <button type="button" class="btn btn-sm btn-outline-primary" id="skillsheet-confirm-btn">${SES.escapeHtml(SES.i18n.t('my.skillSheet.confirm','この内容で確認する（客先提出前）'))}</button>`;

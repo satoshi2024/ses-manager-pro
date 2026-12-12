@@ -1,10 +1,28 @@
 ﻿// 監査ログ画面
 
 $(document).ready(function() {
+    $('#searchUsername').on('input', updateAuditLogExportLink);
+    $('#searchMethod').on('change', updateAuditLogExportLink);
     loadAuditLogs(1);
 });
 
+// 絞り込み条件（実行者・メソッド）をCSV出力リンクへ反映する（#260）
+function updateAuditLogExportLink() {
+    const params = new URLSearchParams();
+    const username = ($('#searchUsername').val() || '').trim();
+    const method = $('#searchMethod').val() || '';
+    if (username) {
+        params.set('username', username);
+    }
+    if (method) {
+        params.set('method', method);
+    }
+    const query = params.toString();
+    $('#auditLogExportLink').attr('href', '/api/audit-logs/export.csv' + (query ? '?' + query : ''));
+}
+
 function loadAuditLogs(page = 1) {
+    updateAuditLogExportLink();
     const data = {
         current: page,
         size: 10,

@@ -210,7 +210,8 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         // 計画 §3.5 規則1（W3-16a後半 review P3-1）: 所属組織を書く更新は、外部キー検査が参照先の組織行（rank 6）に付ける
         // 共有lockを、要員行（rank 7）のX lockより前に取る（7 X → 6 S と組織統合・所属writerの 6 X → 7 X の循環を作らない）。
-        organizationShareLock.lockReferenced(engineer.getOrganizationId());
+        // 部分更新で組織が未送信の場合は既存値を書き戻すため、discovery で現在値を読んで先にlockする。
+        Long peekedOrganizationId = lockOrganizationForUpdate(engineer, tenantId);
         // E-2: anchor（rank 7）をX lockし、旧値はlock後の行で比べる（計画 §4.2）。
         Engineer old = baseMapper.selectByIdForUpdateForTenant(engineer.getId(), tenantId);
         if (old == null) {
@@ -224,6 +225,7 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
             legalEntityContextService.assertSame(old.getLegalEntityId(), engineer.getLegalEntityId());
         }
         engineer.setLegalEntityId(old.getLegalEntityId());
+        fillUnsentAlwaysFields(engineer, old, peekedOrganizationId);
         if (engineer.getStatus() != null && !engineer.getStatus().equals(old.getStatus())) {
             long active = contractMapper.selectCountForTenant(new LambdaQueryWrapper<Contract>()
                     .eq(Contract::getEngineerId, engineer.getId())
@@ -244,10 +246,9 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         boolean historyChanged = recordAccountingHistory(engineer.getId());
         // 要員自身の所属組織（organizationId）はscope派生SQLの一次情報。変更後もTTLが切れる
         // まで旧scopeの母集団が返らないよう進める（第十四次Review P1-3）。
-        // organizationIdはupdate-strategy:not_nullのため、リクエストがnullなら未変更のまま
-        // （old値が維持される）。nullの場合はここで比較する意味がないので対象から外す。
-        boolean organizationChanged = engineer.getOrganizationId() != null
-                && !Objects.equals(old.getOrganizationId(), engineer.getOrganizationId());
+        // organizationIdは空にしたらNULL保存される（#268）ため、nullへの変更も
+        // 所属変更としてepoch前進・scope無効化の対象にする。
+        boolean organizationChanged = !Objects.equals(old.getOrganizationId(), engineer.getOrganizationId());
         if (organizationChanged || historyChanged) {
             authorizationEpochFence.advance(EngineerEpochAnchors.of(old));
         }
@@ -284,7 +285,7 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         }
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
         // 計画 §3.5 規則1（W3-16a後半 review P3-1）: 外部キー検査の参照先の組織行（rank 6）を要員行（rank 7）より先に共有lockする。
-        organizationShareLock.lockReferenced(entity.getOrganizationId());
+        Long peekedOrganizationId = lockOrganizationForUpdate(entity, tenantId);
         // E-2: anchor（rank 7）をX lockし、旧値はlock後の行で比べる（計画 §4.2）。
         Engineer current = baseMapper.selectByIdForUpdateForTenant(entity.getId(), tenantId);
         if (current == null || current.getLegalEntityId() == null) {
@@ -295,18 +296,72 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
             legalEntityContextService.assertSame(entity.getLegalEntityId(), current.getLegalEntityId());
         }
         entity.setLegalEntityId(current.getLegalEntityId());
+        fillUnsentAlwaysFields(entity, current, peekedOrganizationId);
         // tenantの補正は修復経路（OwnershipRepair）だけが行う。entityの全体更新でtenantを書き換えさせない。
         entity.setTenantId(current.getTenantId());
         boolean updated = super.updateById(entity);
         if (updated) {
             boolean historyChanged = recordAccountingHistory(entity.getId());
-            boolean organizationChanged = entity.getOrganizationId() != null
-                    && !Objects.equals(current.getOrganizationId(), entity.getOrganizationId());
+            boolean organizationChanged = !Objects.equals(current.getOrganizationId(), entity.getOrganizationId());
             if (organizationChanged || historyChanged) {
                 authorizationEpochFence.advance(EngineerEpochAnchors.of(current));
             }
         }
         return updated;
+    }
+
+    /**
+     * 更新で書き込む所属組織（rank 6）を要員行（rank 7）より先に共有lockする。
+     * 組織が明示送信されている場合はその値を、未送信（部分更新）の場合は
+     * discovery で読んだ現在値をlockする（書き戻しで外部キー検査が付ける共有lockと順序を揃えるため）。
+     *
+     * @return discovery で読んだ所属組織ID。明示送信時・行が無い場合は null
+     */
+    private Long lockOrganizationForUpdate(Engineer engineer, String tenantId) {
+        if (engineer.getOrganizationId() != null
+                || engineer.getPresentAlwaysFields().contains("organizationId")) {
+            organizationShareLock.lockReferenced(engineer.getOrganizationId());
+            return null;
+        }
+        Engineer peeked = baseMapper.selectByIdForTenant(engineer.getId(), tenantId);
+        Long peekedOrganizationId = peeked == null ? null : peeked.getOrganizationId();
+        organizationShareLock.lockReferenced(peekedOrganizationId);
+        return peekedOrganizationId;
+    }
+
+    /**
+     * ALWAYS 項目のうち「未送信かつ null」のものを既存値で補完する（#268 再レビュー）。
+     * 明示的に出現して null の項目は「編集で空にした」として NULL 保存を維持し、
+     * 未送信の部分更新では希望単価・所属組織等が黙って消えない。
+     * discovery 時と lock 後で所属組織が変わっていた場合は、lock していない組織行へ
+     * 書き戻す形になるため 409 で止める（再試行で discovery からやり直せる）。
+     */
+    private void fillUnsentAlwaysFields(Engineer engineer, Engineer old, Long peekedOrganizationId) {
+        java.util.Set<String> present = engineer.getPresentAlwaysFields();
+        if (engineer.getPrefecture() == null && !present.contains("prefecture")) {
+            engineer.setPrefecture(old.getPrefecture());
+        }
+        if (engineer.getRailwayCompany() == null && !present.contains("railwayCompany")) {
+            engineer.setRailwayCompany(old.getRailwayCompany());
+        }
+        if (engineer.getExpectedUnitPrice() == null && !present.contains("expectedUnitPrice")) {
+            engineer.setExpectedUnitPrice(old.getExpectedUnitPrice());
+        }
+        if (engineer.getCostCenterId() == null && !present.contains("costCenterId")) {
+            engineer.setCostCenterId(old.getCostCenterId());
+        }
+        if (engineer.getOrganizationId() == null && !present.contains("organizationId")) {
+            if (peekedOrganizationId != null && !peekedOrganizationId.equals(old.getOrganizationId())) {
+                throw BusinessException.of(409, "error.common.optimisticLock");
+            }
+            engineer.setOrganizationId(old.getOrganizationId());
+        }
+        if (engineer.getExperienceYears() == null && !present.contains("experienceYears")) {
+            engineer.setExperienceYears(old.getExperienceYears());
+        }
+        if (engineer.getResumeSummary() == null && !present.contains("resumeSummary")) {
+            engineer.setResumeSummary(old.getResumeSummary());
+        }
     }
 
     /**

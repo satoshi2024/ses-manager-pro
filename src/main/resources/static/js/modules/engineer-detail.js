@@ -366,7 +366,6 @@ function saveSkills() {
         const skillId = $(this).find('.skill-id-select').val();
         if (skillId) {
             skills.push({
-                engineerId: currentEngineerId,
                 skillId: parseInt(skillId),
                 proficiency: $(this).find('.skill-prof-select').val(),
                 experienceYears: $(this).find('.skill-exp-input').val() ? parseInt($(this).find('.skill-exp-input').val()) : null
@@ -374,19 +373,33 @@ function saveSkills() {
         }
     });
     
+    // APIは SkillReplaceRequest（expectedVersion・reason・skills）を受け取る（#265）。
+    // expectedVersion は表示中の要員の楽観ロック値、reason は変更イベントの理由として残る。
     $.ajax({
         url: '/api/engineers/' + currentEngineerId + '/skills',
         method: 'PUT',
         contentType: 'application/json',
-        data: JSON.stringify(skills),
+        data: JSON.stringify({
+            expectedVersion: detailEngineer ? detailEngineer.version : null,
+            reason: SES.i18n.t('engineer.skill.updateReason'),
+            skills: skills
+        }),
         success: function(res) {
             if (res.code === 200) {
+                // 保存で要員のversionが進むため、続けて保存できるよう画面側も進める
+                if (detailEngineer && detailEngineer.version != null) {
+                    detailEngineer.version += 1;
+                }
                 Toast.success(SES.i18n.t('success.saveSkills'));
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('skillEditModal')).hide();
                 loadSkills(currentEngineerId);
             } else {
                 Toast.error(res.message || SES.i18n.t('error.saveFailed'));
             }
+        },
+        error: function(err) {
+            console.error(err);
+            Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.saveFailed'));
         }
     });
 }
@@ -674,11 +687,11 @@ function setPrimarySalesRep(assignmentId) {
 function releaseSalesRep(assignmentId) {
     Swal.fire({
         title: SES.i18n.t('common.confirm'),
-        text: 'この担当を解除しますか？',
+        text: SES.i18n.t('engineerSales.confirmRelease'),
         icon: 'warning',
         showCancelButton: true,
         confirmButtonColor: '#dc3545',
-        confirmButtonText: '解除する',
+        confirmButtonText: SES.i18n.t('engineerSales.release'),
         cancelButtonText: SES.i18n.t('common.cancel')
     }).then((result) => {
         if (result.isConfirmed) {
@@ -687,7 +700,8 @@ function releaseSalesRep(assignmentId) {
                 method: 'DELETE',
                 success: function(res) {
                     if (res.code === 200) {
-                        Toast.success(SES.i18n.t('success.delete'));
+                        // 削除ではなく解除（履歴に残る）なので文言を分ける（#272）
+                        Toast.success(SES.i18n.t('success.releaseSalesRep'));
                         loadSalesReps(currentEngineerId);
                     } else {
                         Toast.error(res.message || SES.i18n.t('error.deleteFailed'));

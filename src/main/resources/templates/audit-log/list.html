@@ -10,7 +10,7 @@
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div class="d-flex align-items-center gap-3">
             <h2 class="h3 mb-0 text-light"><i class="bi bi-shield-check me-2 text-info"></i><th:block th:text="#{auditLog.title}">監査ログ</th:block></h2>
-            <a class="btn btn-outline-light btn-sm" href="/api/audit-logs/export.csv">
+            <a class="btn btn-outline-light btn-sm" id="auditLogExportLink" href="/api/audit-logs/export.csv">
                 <i class="bi bi-filetype-csv me-1"></i>CSV出力
             </a>
         </div>
@@ -27,9 +27,14 @@
                     <label class="form-label text-muted small" th:text="#{auditLog.filter.method}">メソッド</label>
                     <select class="form-select bg-dark border-secondary text-light" id="searchMethod">
                         <option value="" th:text="#{common.label.all}">すべて</option>
+                        <option value="GET">GET</option>
                         <option value="POST">POST</option>
                         <option value="PUT">PUT</option>
+                        <option value="PATCH">PATCH</option>
                         <option value="DELETE">DELETE</option>
+                        <option value="AUTH" th:text="#{auditLog.method.auth}">AUTH（ログイン）</option>
+                        <option value="SECURITY" th:text="#{auditLog.method.security}">SECURITY（セキュリティ）</option>
+                        <option value="ACTIVATION" th:text="#{auditLog.method.activation}">ACTIVATION（アカウント有効化）</option>
                     </select>
                 </div>
                 <div class="col-md-2">

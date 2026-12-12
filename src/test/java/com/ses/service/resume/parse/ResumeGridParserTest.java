@@ -233,6 +233,26 @@ class ResumeGridParserTest {
     }
 
     @Test
+    void レベル欄が語の表では各行のレベルを読む() throws Exception {
+        SheetFixture f = new SheetFixture();
+        f.row(0, "氏名", "山田 架空");
+        f.row(1, "経験年数", "8年");
+        f.row(3, "スキル", "レベル", "経験年数");
+        f.row(4, "Java", "上級", "6年");
+        f.row(5, "Spring Boot", "中級", "4年");
+        f.row(6, "MySQL", "初級", "5年");
+
+        Map<String, SkillPart> byName = byName(parser.parse(f.grid(), skills).getSkills());
+
+        assertThat(byName.get("Java").getProficiency()).isEqualTo("上級");
+        assertThat(byName.get("Spring Boot").getProficiency()).isEqualTo("中級");
+        assertThat(byName.get("MySQL").getProficiency()).isEqualTo("初級");
+        assertThat(byName.get("Java").getExperienceYears()).isEqualTo(6);
+        assertThat(byName.get("Spring Boot").getExperienceYears()).isEqualTo(4);
+        assertThat(byName.get("MySQL").getExperienceYears()).isEqualTo(5);
+    }
+
+    @Test
     void テキストからも同じ規則で読む() {
         String text = String.join("\n",
                 "氏名\t佐藤 花子",

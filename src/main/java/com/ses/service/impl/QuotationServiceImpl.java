@@ -127,6 +127,14 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         if (CLOSED.contains(current.getStatus())) {
             throw BusinessException.of(400, "error.quotation.terminalUpdate");
         }
+        // 未送信の任意項目は既存値を保持する（明示的に空にした項目だけ NULL 保存）。
+        java.util.Set<String> present = q.getPresentAlwaysFields();
+        if (q.getProjectId() == null && !present.contains("projectId")) q.setProjectId(current.getProjectId());
+        if (q.getEngineerId() == null && !present.contains("engineerId")) q.setEngineerId(current.getEngineerId());
+        if (q.getSettlementHoursMin() == null && !present.contains("settlementHoursMin")) q.setSettlementHoursMin(current.getSettlementHoursMin());
+        if (q.getSettlementHoursMax() == null && !present.contains("settlementHoursMax")) q.setSettlementHoursMax(current.getSettlementHoursMax());
+        if (q.getValidUntil() == null && !present.contains("validUntil")) q.setValidUntil(current.getValidUntil());
+        if (q.getRemarks() == null && !present.contains("remarks")) q.setRemarks(current.getRemarks());
         validate(q);
         // 採番・ステータスは更新経路では変更しない。
         q.setQuotationNo(null);

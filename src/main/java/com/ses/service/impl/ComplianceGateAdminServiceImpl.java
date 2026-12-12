@@ -32,6 +32,7 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
     private final com.ses.mapper.ComplianceMappingReviewRequirementTypeMapper requirementTypeMapper;
     private final com.ses.mapper.ComplianceMappingVersionMapper versionMapper;
     private final com.ses.mapper.WorkplaceMapper workplaceMapper;
+    private final com.ses.mapper.SysUserMapper sysUserMapper;
     private final com.ses.service.compliance.ComplianceMappingCanonicalizer canonicalizer;
     private final com.ses.mapper.ComplianceExternalReviewEventMapper externalReviewEventMapper;
     private final com.ses.mapper.ComplianceExternalReviewerSubjectMapper reviewerSubjectMapper;
@@ -215,6 +216,48 @@ public class ComplianceGateAdminServiceImpl implements ComplianceGateAdminServic
             throw BusinessException.of(409, "contract.compliance.versionConflict");
         }
         return assignment;
+    }
+
+    @Override
+    public List<com.ses.dto.compliance.ComplianceAssignmentDto> listAssignments() {
+        List<ComplianceResponsibleAssignment> assignments = assignmentMapper.selectList(
+                new LambdaQueryWrapper<ComplianceResponsibleAssignment>()
+                        .eq(ComplianceResponsibleAssignment::getTenantId, tenantId())
+                        .orderByAsc(ComplianceResponsibleAssignment::getWorkplaceId)
+                        .orderByDesc(ComplianceResponsibleAssignment::getEffectiveFrom)
+                        .orderByDesc(ComplianceResponsibleAssignment::getId));
+        if (assignments.isEmpty()) {
+            return List.of();
+        }
+        // 名称は一括解決する（N+1回避）。他テナントの就業場所名は出さない。
+        java.util.Set<Long> workplaceIds = assignments.stream()
+                .map(ComplianceResponsibleAssignment::getWorkplaceId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, String> workplaceNames = workplaceIds.isEmpty() ? java.util.Map.of()
+                : workplaceMapper.selectBatchIds(workplaceIds).stream()
+                        .filter(w -> tenantId().equals(w.getTenantId()))
+                        .collect(java.util.stream.Collectors.toMap(
+                                com.ses.entity.Workplace::getId, com.ses.entity.Workplace::getName,
+                                (a, b) -> a));
+        java.util.Set<Long> userIds = assignments.stream()
+                .map(ComplianceResponsibleAssignment::getUserId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, String> userNames = userIds.isEmpty() ? java.util.Map.of()
+                : sysUserMapper.selectBatchIds(userIds).stream()
+                        .filter(u -> tenantId().equals(u.getTenantId()))
+                        .collect(java.util.stream.Collectors.toMap(
+                                com.ses.entity.SysUser::getId,
+                                u -> u.getRealName() != null ? u.getRealName() : u.getUsername(),
+                                (a, b) -> a));
+        return assignments.stream().map(a -> {
+            com.ses.dto.compliance.ComplianceAssignmentDto dto =
+                    com.ses.dto.compliance.ComplianceAssignmentDto.fromEntity(a);
+            dto.setWorkplaceName(workplaceNames.get(a.getWorkplaceId()));
+            dto.setUserName(userNames.get(a.getUserId()));
+            return dto;
+        }).toList();
     }
 
     @Override

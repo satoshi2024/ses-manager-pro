@@ -43,10 +43,11 @@
                 + t('portalAdmin.orgs.users') + '</button>'
                 + '<button type="button" class="btn btn-sm btn-outline-warning" data-org-status="' + org.id + '" title="組織の状態を変更" aria-label="組織の状態を変更">'
                 + (org.status === 'ACTIVE' ? t('portalAdmin.orgs.suspend') : t('portalAdmin.orgs.resume')) + '</button></div>';
-            return '<tr><td>' + org.id + '</td><td class="text-nowrap">' + typeLabel + '</td><td class="text-nowrap">' + portalStatusBadge(org.status)
-                + '</td><td>' + esc(org.customerId || org.bpCompanyId || '') + '</td><td class="text-end">' + actions + '</td></tr>';
+            return '<tr><td>' + org.id + '</td><td>' + esc(org.organizationName || '—')
+                + '</td><td class="text-nowrap">' + typeLabel + '</td><td class="text-nowrap">' + portalStatusBadge(org.status)
+                + '</td><td>' + esc(org.userCount == null ? 0 : org.userCount) + '</td><td class="text-end">' + actions + '</td></tr>';
         }).join('');
-        $('#orgTableBody').html(rows || '<tr><td colspan="5" class="text-center text-muted">'
+        $('#orgTableBody').html(rows || '<tr><td colspan="6" class="text-center text-muted">'
             + t('portalAdmin.empty') + '</td></tr>');
         $('[data-org-id]').on('click', function () {
             selectedOrgId = $(this).data('org-id');
@@ -80,8 +81,9 @@
 
     function renderOrgOptions(orgs) {
         const options = orgs.map(function (org) {
-            return '<option value="' + org.id + '">' + org.id + ' (' + org.type + ') '
-                + esc(org.customerId || org.bpCompanyId || '') + '</option>';
+            const typeLabel = org.type === 'BP' ? 'BP' : '顧客';
+            return '<option value="' + org.id + '">' + esc(org.organizationName || ('#' + org.id))
+                + '（' + typeLabel + '）</option>';
         }).join('');
         $('#invitationOrgId').html('<option value="">' + t('portalAdmin.invitations.org') + '</option>' + options);
     }
@@ -187,7 +189,7 @@
                     ? '<button type="button" class="btn btn-sm btn-outline-warning" data-engineer-link-release="' + link.id
                         + '" title="紐付けを解除" aria-label="紐付けを解除">' + t('portalAdmin.engineerLink.release') + '</button>'
                     : '';
-                return '<tr><td>' + engineer + '</td><td>' + state + '</td><td>' + esc(link.linkedAt || '')
+                return '<tr><td>' + engineer + '</td><td>' + state + '</td><td>' + esc(portalDateTime(link.linkedAt))
                     + '</td><td class="text-end">' + action + '</td></tr>';
             }).join('');
             $('#engineerLinkTableBody').html(rows || '<tr><td colspan="4" class="text-center text-muted">'
@@ -241,8 +243,10 @@
     function loadInvitations() {
         SES.api.get('/api/portal-admin/invitations?current=1&size=100').then(function (data) {
             const rows = (data.records || []).map(function (inv) {
-                return '<tr><td>' + esc(inv.email) + '</td><td>' + esc(inv.role)
-                    + '</td><td>' + esc(inv.expiresAt) + '</td><td>' + (inv.usedAt ? t('portalAdmin.invitations.usedYes')
+                const roleLabel = inv.role === 'ADMIN'
+                    ? t('portalAdmin.invitations.roleAdmin') : t('portalAdmin.invitations.roleMember');
+                return '<tr><td>' + esc(inv.email) + '</td><td>' + esc(roleLabel)
+                    + '</td><td>' + esc(portalDateTime(inv.expiresAt)) + '</td><td>' + (inv.usedAt ? t('portalAdmin.invitations.usedYes')
                         : t('portalAdmin.invitations.usedNo')) + '</td></tr>';
             }).join('');
             $('#invitationTableBody').html(rows || '<tr><td colspan="4" class="text-center text-muted">'
@@ -288,8 +292,8 @@
         }
         SES.api.get('/api/portal-admin/users/' + userId + '/sessions').then(function (data) {
             const rows = (data || []).map(function (s) {
-                return '<tr><td>' + s.id + '</td><td>' + esc(s.issuedAt) + '</td><td>' + esc(s.lastSeenAt)
-                    + '</td><td>' + esc(s.expiresAt) + '</td><td>' + esc(s.userAgent || '') + '</td>'
+                return '<tr><td>' + s.id + '</td><td>' + esc(portalDateTime(s.issuedAt)) + '</td><td>' + esc(portalDateTime(s.lastSeenAt))
+                    + '</td><td>' + esc(portalDateTime(s.expiresAt)) + '</td><td>' + esc(s.userAgent || '') + '</td>'
                     + '<td><button type="button" class="btn btn-sm btn-outline-danger" data-session-revoke="' + s.id
                     + '" title="セッションを失効" aria-label="セッションを失効">'
                     + t('portalAdmin.sessions.revoke') + '</button></td></tr>';
@@ -314,8 +318,9 @@
     function loadLogs() {
         SES.api.get('/api/portal-admin/access-logs?current=1&size=100').then(function (data) {
             const rows = (data.records || []).map(function (log) {
-                return '<tr><td>' + esc(log.createdAt) + '</td><td>' + esc(log.email)
-                    + '</td><td>' + esc(log.orgType) + '</td><td>' + esc(log.action)
+                const orgTypeLabel = log.orgType === 'BP' ? 'BP' : (log.orgType === 'CUSTOMER' ? '顧客' : log.orgType);
+                return '<tr><td>' + esc(portalDateTime(log.createdAt)) + '</td><td>' + esc(log.email)
+                    + '</td><td>' + esc(orgTypeLabel) + '</td><td>' + esc(log.action)
                     + '</td><td>' + esc((log.targetType || '') + ':' + (log.targetId || '')) + '</td></tr>';
             }).join('');
             $('#logTableBody').html(rows || '<tr><td colspan="5" class="text-center text-muted">'
@@ -346,7 +351,7 @@
                 title: t('portalAdmin.orgs.create'),
                 html: '<select id="swal-org-type" class="swal2-select"><option value="CUSTOMER">顧客</option>'
                     + '<option value="BP">BP</option></select>'
-                    + '<input id="swal-org-target" class="swal2-input" placeholder="customer_id / bp_company_id">',
+                    + '<input id="swal-org-target" class="swal2-input" placeholder="顧客ID / BP会社ID">',
                 showCancelButton: true,
                 confirmButtonText: t('common.btn.confirm')
             }).then(function (result) {

@@ -198,6 +198,25 @@ public class AuditLogServiceImpl implements AuditLogService {
     @Override
     public Page<AuditLog> page(long current, long size, String username, String method) {
         Page<AuditLog> page = new Page<>(current, size);
+        LambdaQueryWrapper<AuditLog> qw = filter(username, method);
+        qw.orderByDesc(AuditLog::getCreatedAt).orderByDesc(AuditLog::getId);
+        return auditLogMapper.selectPage(page, qw);
+    }
+
+    @Override
+    public java.util.List<AuditLog> exportAfter(Long lastId, long size, String username, String method) {
+        // LIMITへ直接埋め込むため、呼出側の値によらず安全な範囲へ丸める
+        long limit = Math.min(Math.max(size, 1), 1000);
+        LambdaQueryWrapper<AuditLog> qw = filter(username, method);
+        if (lastId != null) {
+            qw.lt(AuditLog::getId, lastId);
+        }
+        qw.orderByDesc(AuditLog::getId).last("LIMIT " + limit);
+        return auditLogMapper.selectList(qw);
+    }
+
+    /** 一覧とCSV出力で条件（username部分一致・method完全一致）を揃える。 */
+    private static LambdaQueryWrapper<AuditLog> filter(String username, String method) {
         LambdaQueryWrapper<AuditLog> qw = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(username)) {
             qw.like(AuditLog::getUsername, username);
@@ -205,7 +224,6 @@ public class AuditLogServiceImpl implements AuditLogService {
         if (StringUtils.hasText(method)) {
             qw.eq(AuditLog::getMethod, method);
         }
-        qw.orderByDesc(AuditLog::getCreatedAt);
-        return auditLogMapper.selectPage(page, qw);
+        return qw;
     }
 }
