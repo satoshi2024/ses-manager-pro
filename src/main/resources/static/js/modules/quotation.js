@@ -13,6 +13,12 @@ let quotationRecordsById = {};
 document.addEventListener('DOMContentLoaded', () => {
     loadQuotations(1);
     document.getElementById('btnSearchQuotation').addEventListener('click', () => loadQuotations(1));
+    // 検索欄でEnterを押したときも検索する（契約管理・書類保管など他一覧と同じsubmit方式 / #182）。
+    // IME変換確定のEnterではブラウザがform submitを発火しないため、変換中Enterで誤検索しない。
+    document.getElementById('searchForm').addEventListener('submit', (event) => {
+        event.preventDefault();
+        loadQuotations(1);
+    });
     document.getElementById('btnNewQuotation').addEventListener('click', () => openQuotationModal());
     document.getElementById('btnSaveQuotation').addEventListener('click', saveQuotation);
 
