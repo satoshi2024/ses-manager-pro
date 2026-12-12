@@ -217,6 +217,15 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
     @Override
     public com.ses.dto.analytics.AvailabilityTimelineDto getAvailabilityTimeline(String fromMonth, String toMonth, Long skillId, Long salesUserId) {
+        // 期間の前後チェック（開始月 > 終了月は入力エラー。要員が0件でも先に弾く）
+        YearMonth fromYearMonth = com.ses.common.util.DateUtils.parseYearMonth(fromMonth);
+        YearMonth toYearMonth = com.ses.common.util.DateUtils.parseYearMonth(toMonth);
+        if (fromYearMonth.isAfter(toYearMonth)) {
+            throw com.ses.common.exception.BusinessException.of(400, "error.availability.invalidPeriod");
+        }
+        LocalDate fromDate = fromYearMonth.atDay(1);
+        LocalDate toDate = toYearMonth.atEndOfMonth();
+
         LambdaQueryWrapper<Engineer> eqw = new LambdaQueryWrapper<>();
         eqw.eq(Engineer::getDeletedFlag, 0);
 
@@ -241,9 +250,6 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             dto.setEngineers(Collections.emptyList());
             return dto;
         }
-
-        LocalDate fromDate = com.ses.common.util.DateUtils.parseYearMonth(fromMonth).atDay(1);
-        LocalDate toDate = com.ses.common.util.DateUtils.parseYearMonth(toMonth).atEndOfMonth();
 
         List<Long> engineerIds = allEngineers.stream().map(Engineer::getId).collect(Collectors.toList());
         List<Contract> contracts = contractMapper.selectListForTenant(new LambdaQueryWrapper<Contract>()
@@ -305,7 +311,7 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             } else {
                 // If last contract has end date, mark available after that
                 Contract lastContract = engContracts.get(engContracts.size() - 1);
-                if (lastContract.getEndDate() != null && lastContract.getEndDate().isBefore(LocalDate.parse(toMonth + "-01").plusMonths(1).minusDays(1))) {
+                if (lastContract.getEndDate() != null && lastContract.getEndDate().isBefore(toDate)) {
                     com.ses.dto.analytics.TimelineBarDto bar = new com.ses.dto.analytics.TimelineBarDto();
                     bar.setStart(lastContract.getEndDate().plusDays(1));
                     bar.setType("available");

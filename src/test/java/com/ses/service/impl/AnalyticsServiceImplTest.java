@@ -434,4 +434,24 @@ class AnalyticsServiceImplTest {
         com.ses.dto.analytics.EngineerTimelineDto edto = result.getEngineers().get(0);
         org.junit.jupiter.api.Assertions.assertFalse(edto.isEndingSoon(), "Has next contract, so not endingSoon");
     }
+
+    @Test
+    void getAvailabilityTimeline_開始月が終了月より後は入力エラー() {
+        initService();
+        com.ses.common.exception.BusinessException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                com.ses.common.exception.BusinessException.class,
+                () -> analyticsService.getAvailabilityTimeline("2027-05", "2026-12", null, null));
+        assertEquals(400, ex.getCode());
+        assertEquals("error.availability.invalidPeriod", ex.getMessageKey());
+    }
+
+    @Test
+    void getAvailabilityTimeline_開始月と終了月が同じ月は正常() {
+        initService();
+        when(engineerMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        com.ses.dto.analytics.AvailabilityTimelineDto result =
+                analyticsService.getAvailabilityTimeline("2026-12", "2026-12", null, null);
+        assertTrue(result.getEngineers().isEmpty());
+    }
 }

@@ -61,6 +61,11 @@ document.addEventListener('DOMContentLoaded', function() {
     function fetchData(onlyEndingSoon) {
         const from = fromMonthInput.value;
         const to = toMonthInput.value;
+        // 開始月 > 終了月は入力エラーとして検索しない（yyyy-MM の文字列比較で前後判定できる）
+        if (!from || !to || from > to) {
+            Toast.error(SES.i18n.t('error.availability.invalidPeriod'));
+            return;
+        }
         const skillId = document.getElementById('skillId').value;
         const salesUserId = document.getElementById('salesUserId').value;
 
@@ -84,9 +89,13 @@ document.addEventListener('DOMContentLoaded', function() {
                     renderChart(engineers, from, to);
                 } else {
                     console.error('Failed to load timeline data');
+                    Toast.error(response.message || SES.i18n.t('common.msg.networkError'));
                 }
             })
-            .catch(err => console.error(err));
+            .catch(err => {
+                console.error(err);
+                Toast.error(SES.i18n.t('common.msg.networkError'));
+            });
     }
 
     function renderChart(engineers, fromStr, toStr) {
