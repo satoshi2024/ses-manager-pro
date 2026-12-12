@@ -9,7 +9,7 @@
 <div layout:fragment="content" class="container-fluid py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2 class="h3 mb-0 text-light"><i class="bi bi-briefcase me-2 text-success"></i><th:block th:text="#{project.list.header}">案件管理</th:block></h2>
-        <button class="btn btn-success shadow-sm" data-bs-toggle="modal" data-bs-target="#projectModal">
+        <button class="btn btn-success shadow-sm" id="project-new-button" data-bs-toggle="modal" data-bs-target="#projectModal" onclick="openNewProject()">
             <i class="bi bi-plus-lg me-1"></i><th:block th:text="#{common.register_new}">新規登録</th:block>
         </button>
     </div>
@@ -34,8 +34,8 @@
                     <select class="form-select bg-dark border-secondary text-light" id="searchStatus" name="status">
                         <option value="" th:text="#{common.all}">すべて</option>
                         <option value="募集中" th:text="#{project.status.open}">募集中</option>
-                        <option value="選考中" th:text="#{project.status.interviewing}">面談調整中 (選考中)</option>
-                        <option value="充足" th:text="#{project.status.filled_detail}">参画決定 (充足)</option>
+                        <option value="選考中" th:text="#{project.status.interviewing}">選考中</option>
+                        <option value="充足" th:text="#{project.status.filled_detail}">充足</option>
                         <option value="クローズ" th:text="#{project.status.closed}">クローズ</option>
                     </select>
                 </div>
@@ -102,7 +102,7 @@
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
-                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-briefcase me-2 text-success"></i><th:block th:text="#{project.modal.title}">案件登録</th:block></h5>
+                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-briefcase me-2 text-success"></i><span id="project-modal-title-text" th:text="#{project.modal.title}">案件登録</span></h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
@@ -134,7 +134,7 @@
                                 <label class="form-label text-muted small" th:text="#{project.modal.remote}">リモート区分</label>
                                 <select id="proj-remoteType" class="form-select form-select-dark bg-secondary text-white border-dark">
                                     <option value="フル出社" th:text="#{project.modal.remote.none}">フル出社</option>
-                                    <option value="ハイブリッド" th:text="#{project.modal.remote.hybrid}">一部リモート</option>
+                                    <option value="ハイブリッド" th:text="#{project.modal.remote.hybrid}">ハイブリッド</option>
                                     <option value="フルリモート" th:text="#{project.modal.remote.full}">フルリモート</option>
                                 </select>
                             </div>
@@ -142,8 +142,8 @@
                                 <label class="form-label text-muted small" th:text="#{project.status}">ステータス</label>
                                 <select id="proj-status" class="form-select form-select-dark bg-secondary text-white border-dark">
                                     <option value="募集中" th:text="#{project.status.open}">募集中</option>
-                                    <option value="選考中" th:text="#{project.status.interviewing}">面談調整中 (選考中)</option>
-                                    <option value="充足" th:text="#{project.status.filled_detail}">参画決定 (充足)</option>
+                                    <option value="選考中" th:text="#{project.status.interviewing}">選考中</option>
+                                    <option value="充足" th:text="#{project.status.filled_detail}">充足</option>
                                     <option value="クローズ" th:text="#{project.status.closed}">クローズ</option>
                                 </select>
                             </div>
@@ -168,7 +168,7 @@
                 <div class="modal-footer border-dark bg-dark">
                     <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
                     <button type="button" class="btn btn-success text-white border-0 shadow-sm px-4" onclick="saveProject()">
-                        <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.register}">登録</th:block>
+                        <i class="bi bi-check-lg me-1"></i><span id="project-save-button-text" th:text="#{common.register}">登録</span>
                     </button>
                 </div>
             </div>

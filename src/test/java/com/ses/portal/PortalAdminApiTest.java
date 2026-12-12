@@ -138,6 +138,53 @@ class PortalAdminApiTest extends PortalTestSupport {
     }
 
     @Test
+    void 組織一覧は組織名と所属ユーザー数を返す() throws Exception {
+        // #262: 「ユーザー」列に内部IDではなく、組織名と所属ユーザー数を表示できること
+        String customerName = "org-name-customer-" + unique();
+        jdbcTemplate.update("INSERT INTO m_customer (company_name, tenant_id) VALUES (?, 'default')", customerName);
+        long customerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_customer WHERE company_name = ?", Long.class, customerName);
+        PortalOrganization customerOrg = new PortalOrganization();
+        customerOrg.setType("CUSTOMER");
+        customerOrg.setCustomerId(customerId);
+        customerOrg.setTenantId("default");
+        customerOrg.setStatus("ACTIVE");
+        organizationMapper.insert(customerOrg);
+        createUser(customerOrg, "org-name-1-" + unique() + "@example.com");
+        createUser(customerOrg, "org-name-2-" + unique() + "@example.com");
+
+        String bpName = "org-name-bp-" + unique();
+        jdbcTemplate.update("INSERT INTO m_bp_company (legal_name, entity_type, status, tenant_id) "
+                + "VALUES (?, 'CORPORATE', 'ACTIVE', 1)", bpName);
+        long bpCompanyId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_bp_company WHERE legal_name = ?", Long.class, bpName);
+        PortalOrganization bpOrg = new PortalOrganization();
+        bpOrg.setType("BP");
+        bpOrg.setBpCompanyId(bpCompanyId);
+        bpOrg.setTenantId("default");
+        bpOrg.setStatus("ACTIVE");
+        organizationMapper.insert(bpOrg);
+
+        mockMvc.perform(get("/api/portal-admin/orgs").with(adminUser()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[?(@.id==" + customerOrg.getId() + ")].organizationName")
+                        .value(org.hamcrest.Matchers.contains(customerName)))
+                .andExpect(jsonPath("$.data.records[?(@.id==" + customerOrg.getId() + ")].userCount")
+                        .value(org.hamcrest.Matchers.contains(2)))
+                .andExpect(jsonPath("$.data.records[?(@.id==" + bpOrg.getId() + ")].organizationName")
+                        .value(org.hamcrest.Matchers.contains(bpName)))
+                .andExpect(jsonPath("$.data.records[?(@.id==" + bpOrg.getId() + ")].userCount")
+                        .value(org.hamcrest.Matchers.contains(0)));
+
+        // 営業にはBP組織（とその会社名）が出ない
+        String salesBody = mockMvc.perform(get("/api/portal-admin/orgs").with(salesUser()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        org.junit.jupiter.api.Assertions.assertFalse(salesBody.contains(bpName),
+                "営業にBP会社名を出さない");
+    }
+
+    @Test
     void 営業は顧客組織のみ参照できBP組織は404になる() throws Exception {
         insertCustomerOrg();
         long bpOrgId = insertBpOrg();

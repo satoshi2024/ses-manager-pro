@@ -1,6 +1,7 @@
 package com.ses.entity;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -40,10 +41,12 @@ public class Engineer extends BaseEntity {
     private String nearestStation;
     private String phone;
 
-    /** 最寄り駅の都道府県 */
+    /** 最寄り駅の都道府県（任意項目は編集で空にしたらNULL保存できるようALWAYS。#268） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String prefecture;
 
-    /** 最寄り駅の鉄道会社・路線 */
+    /** 最寄り駅の鉄道会社・路線（#268） */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String railwayCompany;
 
     /**
@@ -60,9 +63,11 @@ public class Engineer extends BaseEntity {
      * 希望単価(円/月)。画面・API・DBとも円で扱う（例: 70万円 = 700000）。
      */
     @PositiveOrZero(message = "希望単価は0以上で入力してください")
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal expectedUnitPrice;
 
-    /** 要員の既定原価部門。契約に明示がある場合は契約を優先する。 */
+    /** 要員の既定原価部門。契約に明示がある場合は契約を優先する（#268）。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long costCenterId;
 
     /**
@@ -70,6 +75,7 @@ public class Engineer extends BaseEntity {
      * アカウント連携({@code t_engineer_account_link})は要員セルフサービスを使う要員にしか存在しないため、
      * ここがNULLのときだけ連携ユーザーの主所属で解決する。
      */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long organizationId;
 
     /** 時間外上限の適用除外フラグ。NULLはHR未確認であり、calculatorはUNKNOWNにする。 */
@@ -77,8 +83,10 @@ public class Engineer extends BaseEntity {
     
     private LocalDate availableDate;
     @Min(value = 0, message = "経験年数は0以上で入力してください")
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer experienceYears;
     private String japaneseLevel;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String resumeSummary;
     private String photoUrl;
     private String remarks;

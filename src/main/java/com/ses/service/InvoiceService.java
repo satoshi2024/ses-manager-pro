@@ -19,6 +19,10 @@ public interface InvoiceService extends IService<Invoice> {
     void changeBpPaymentStatus(Long id, String status, LocalDate paidDate);
     void voidInvoice(Long id);
     InvoiceDetailDto detail(Long id);
+    /** 請求書一覧（顧客名付き）。絞り込み条件は呼び出し側で組み立てる。 */
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.invoice.InvoiceListDto> pageForList(
+            com.baomidou.mybatisplus.extension.plugins.pagination.Page<Invoice> page,
+            com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Invoice> query);
 
     // ===== 債権管理（ar-management / P2） =====
     /** 入金を登録し、消込ステータスを再計算する（過入金・取消済み請求書は拒否）。 */

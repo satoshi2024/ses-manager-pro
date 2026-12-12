@@ -23,7 +23,7 @@
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-sessions" type="button"
-                    th:text="#{portalAdmin.tab.sessions}">session</button>
+                    th:text="#{portalAdmin.tab.sessions}">セッション</button>
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-logs" type="button"
@@ -41,7 +41,7 @@
             <div class="card bg-card border-dark shadow-sm mb-3">
                 <div class="card-body">
                     <div class="d-flex justify-content-between align-items-center mb-2">
-                        <p class="text-muted small mb-0" th:text="#{portalAdmin.orgs.guide}">顧客/BP組織とportal userを管理します。</p>
+                        <p class="text-muted small mb-0" th:text="#{portalAdmin.orgs.guide}">顧客・BP会社の組織とポータルユーザーを管理します。</p>
                         <button class="btn btn-primary btn-sm" id="orgCreateButton"
                                 th:text="#{portalAdmin.orgs.create}">組織を作成</button>
                     </div>
@@ -50,9 +50,10 @@
                             <thead>
                                 <tr class="text-muted small">
                                     <th>ID</th>
+                                    <th th:text="#{portalAdmin.orgs.name}">組織名</th>
                                     <th th:text="#{portalAdmin.orgs.type}">種別</th>
                                     <th th:text="#{portalAdmin.orgs.status}">状態</th>
-                                    <th th:text="#{portalAdmin.orgs.users}">ユーザー</th>
+                                    <th th:text="#{portalAdmin.orgs.userCount}">ユーザー数</th>
                                     <th></th>
                                 </tr>
                             </thead>
@@ -69,7 +70,7 @@
                             <thead>
                                 <tr class="text-muted small">
                                     <th>ID</th>
-                                    <th th:text="#{portalAdmin.users.email}">email</th>
+                                    <th th:text="#{portalAdmin.users.email}">メールアドレス</th>
                                     <th th:text="#{portalAdmin.users.status}">状態</th>
                                     <th th:text="#{portalAdmin.users.mfa}">MFA</th>
                                     <th th:text="#{portalAdmin.users.lastLogin}">最終ログイン</th>
@@ -115,7 +116,7 @@
                         <table class="table table-dark table-hover align-middle mb-0">
                             <thead>
                                 <tr class="text-muted small">
-                                    <th th:text="#{portalAdmin.invitations.email}">email</th>
+                                    <th th:text="#{portalAdmin.invitations.email}">メールアドレス</th>
                                     <th th:text="#{portalAdmin.invitations.role}">役割</th>
                                     <th th:text="#{portalAdmin.invitations.expires}">期限</th>
                                     <th th:text="#{portalAdmin.invitations.used}">使用</th>
@@ -128,11 +129,11 @@
             </div>
         </div>
 
-        <!-- session -->
+        <!-- セッション -->
         <div class="tab-pane fade" id="tab-sessions" role="tabpanel">
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-body">
-                    <p class="text-muted small mb-3" th:text="#{portalAdmin.sessions.guide}">ユーザーを選択すると有効sessionが表示されます。</p>
+                    <p class="text-muted small mb-3" th:text="#{portalAdmin.sessions.guide}">ユーザーを選択すると有効なセッションが表示されます。</p>
                     <div class="row g-2 mb-3">
                         <div class="col-md-4">
                             <select class="form-select" id="sessionUserId" required>
@@ -152,7 +153,7 @@
                                     <th th:text="#{portalAdmin.sessions.issued}">発行</th>
                                     <th th:text="#{portalAdmin.sessions.lastSeen}">最終アクセス</th>
                                     <th th:text="#{portalAdmin.sessions.expires}">期限</th>
-                                    <th th:text="#{portalAdmin.sessions.ua}">User-Agent</th>
+                                    <th th:text="#{portalAdmin.sessions.ua}">ブラウザ情報</th>
                                     <th></th>
                                 </tr>
                             </thead>
@@ -167,7 +168,7 @@
         <div class="tab-pane fade" id="tab-logs" role="tabpanel">
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-body">
-                    <p class="text-muted small mb-3" th:text="#{portalAdmin.logs.guide}">portalのdownload/検収/提出/口座変更の監査記録（R4.2）。</p>
+                    <p class="text-muted small mb-3" th:text="#{portalAdmin.logs.guide}">ポータルでのダウンロード・検収・提出・口座変更の監査記録です。</p>
                     <div class="table-responsive">
                         <table class="table table-dark table-hover align-middle mb-0">
                             <thead>
@@ -190,11 +191,11 @@
         <div class="tab-pane fade" id="tab-terms" role="tabpanel">
             <div class="card bg-card border-dark shadow-sm">
                 <div class="card-body">
-                    <p class="text-muted small mb-3" th:text="#{portalAdmin.terms.guide}">新しいversionを発行すると、未同意の全portal userへ再同意が要求されます（G3）。</p>
+                    <p class="text-muted small mb-3" th:text="#{portalAdmin.terms.guide}">新しい版を発行すると、未同意の全ポータルユーザーへ再同意が要求されます。</p>
                     <div class="row g-2">
                         <div class="col-md-4">
                             <input type="number" class="form-control" id="termsVersion" min="2" required
-                                   placeholder="新しいversion（例: 2）">
+                                   placeholder="新しい版（例: 2）">
                         </div>
                         <div class="col-md-2">
                             <button class="btn btn-primary w-100" id="termsPublishButton"

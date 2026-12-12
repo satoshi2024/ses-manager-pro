@@ -2,6 +2,7 @@ package com.ses.service.export;
 
 import com.ses.dto.export.ContractExportDto;
 import com.ses.dto.export.MonthlyRevenueDto;
+import com.ses.dto.invoice.AgingReportDto;
 import com.ses.entity.Engineer;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Row;
@@ -200,6 +201,25 @@ class ExcelExportServiceTest {
             Row row2 = sheet.getRow(2);
             assertEquals("2026年5月", row2.getCell(0).getStringCellValue());
             assertEquals("見込み", row2.getCell(3).getStringCellValue());
+        }
+    }
+
+    // #255: unsent 列は未送付請求書の合計なので、列名も「未送付」であること。
+    @Test
+    void exportAging_unsent列の見出しは未送付で金額が入る() throws IOException {
+        AgingReportDto report = new AgingReportDto();
+        AgingReportDto.Row row = new AgingReportDto.Row();
+        row.setCustomerName("検証顧客");
+        row.add("unsent", new BigDecimal("123000"));
+        report.setRows(List.of(row));
+        report.setTotal(row);
+
+        byte[] bytes = service.exportAging(report);
+
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            Sheet sheet = wb.getSheetAt(0);
+            assertEquals("未送付", sheet.getRow(0).getCell(1).getStringCellValue());
+            assertEquals(123000d, sheet.getRow(1).getCell(1).getNumericCellValue(), 0.001);
         }
     }
 }

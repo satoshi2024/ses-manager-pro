@@ -94,7 +94,7 @@ class InvoiceApiControllerTest {
     void list_overdueフィルタで期限超過条件が付与される() throws Exception {
         org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ses.entity.Invoice>> captor =
                 org.mockito.ArgumentCaptor.captor();
-        when(invoiceService.page(any(), captor.capture()))
+        when(invoiceService.pageForList(any(), captor.capture()))
                 .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
 
         mockMvc.perform(get("/api/invoices").param("overdue", "true"))
@@ -112,7 +112,7 @@ class InvoiceApiControllerTest {
     void list_overdue未指定なら期限条件は付与されない() throws Exception {
         org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ses.entity.Invoice>> captor =
                 org.mockito.ArgumentCaptor.captor();
-        when(invoiceService.page(any(), captor.capture()))
+        when(invoiceService.pageForList(any(), captor.capture()))
                 .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
 
         mockMvc.perform(get("/api/invoices"))
@@ -130,7 +130,7 @@ class InvoiceApiControllerTest {
                 .thenReturn(java.util.Set.of(7L));
         org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ses.entity.Invoice>> captor =
                 org.mockito.ArgumentCaptor.captor();
-        when(invoiceService.page(any(), captor.capture()))
+        when(invoiceService.pageForList(any(), captor.capture()))
                 .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
 
         mockMvc.perform(get("/api/invoices"))
@@ -149,7 +149,7 @@ class InvoiceApiControllerTest {
         when(dataScopeService.isScoped()).thenReturn(true);
         org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.ses.entity.Invoice>> captor =
                 org.mockito.ArgumentCaptor.captor();
-        when(invoiceService.page(any(), captor.capture()))
+        when(invoiceService.pageForList(any(), captor.capture()))
                 .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
 
         mockMvc.perform(get("/api/invoices").param("month", "2026-01"))

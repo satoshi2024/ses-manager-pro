@@ -27,22 +27,77 @@ function loadAssignees() {
     });
 }
 
-let opportunityPage = 1;
+// #249: かんばんはステージごとに取得する。全ステージ一括のページ分けでは
+// 列の件数バッジとカードがそのページ分だけになり、実数と食い違うため。
+const OPPORTUNITY_PAGE_SIZE = 50;
+let opportunityStageTotals = {};
+let opportunityStagePages = {};
+let opportunityLoadSequence = 0;
 
-function loadOpportunities(page = opportunityPage) {
-    opportunityPage = page;
+function opportunityFilterParams() {
     const query = new URLSearchParams(window.location.search);
     const params = {};
-    if (query.get('stage')) params.stage = query.get('stage');
     if (query.get('customerId')) params.customerId = query.get('customerId');
     if (query.get('ownerUserId')) params.ownerUserId = query.get('ownerUserId');
-    params.current = page;
-    params.size = 50;
-    $.get('/api/crm/opportunities', params, function (res) { if (res.code === 200) { const payload = res.data || {}, rows = payload.records || payload; window.crmOpportunities = rows; $('#opportunity-board [data-stage] .crm-kanban-list').empty(); window.crmOpportunities.forEach(renderOpportunityCard); updateOpportunityCounts(); renderOpportunityPagination(payload); } }).fail(() => Toast.error(SES.i18n.t('crm.opportunity.loadFailed')));
+    return { params, stage: query.get('stage') };
+}
+
+function loadOpportunities() {
+    const sequence = ++opportunityLoadSequence;
+    const { params, stage } = opportunityFilterParams();
+    const stages = CRM_OPPORTUNITY_STAGES;
+    window.crmOpportunities = [];
+    opportunityStageTotals = {};
+    opportunityStagePages = {};
+    $('#opportunity-board [data-stage] .crm-kanban-list').empty();
+    renderOpportunityPagination(null);
+    // ステージ絞り込み時も、他列の件数バッジは実数を示す（カードは絞り込み列だけ）。
+    const requests = stages.map(stageName => fetchOpportunityStage(
+        stageName, 1, params, sequence, !stage || stageName === stage));
+    Promise.all(requests).catch(() => {
+        if (sequence === opportunityLoadSequence) Toast.error(SES.i18n.t('crm.opportunity.loadFailed'));
+    });
+}
+
+function fetchOpportunityStage(stageName, page, params, sequence, renderCards = true) {
+    const requestParams = Object.assign({}, params,
+        { stage: stageName, current: page, size: renderCards ? OPPORTUNITY_PAGE_SIZE : 1 });
+    return $.get('/api/crm/opportunities', requestParams).then(function (res) {
+        if (sequence !== opportunityLoadSequence || res.code !== 200) return;
+        const payload = res.data || {};
+        const rows = payload.records || [];
+        opportunityStageTotals[stageName] = payload.total != null ? payload.total : rows.length;
+        opportunityStagePages[stageName] = payload.current || page;
+        if (renderCards) {
+            window.crmOpportunities = (window.crmOpportunities || []).concat(rows);
+            rows.forEach(renderOpportunityCard);
+            renderOpportunityLoadMore(stageName);
+        }
+        updateOpportunityCounts();
+    });
+}
+
+function loadMoreOpportunities(stageName) {
+    const { params } = opportunityFilterParams();
+    const nextPage = (opportunityStagePages[stageName] || 1) + 1;
+    fetchOpportunityStage(stageName, nextPage, params, opportunityLoadSequence)
+        .catch(() => Toast.error(SES.i18n.t('crm.opportunity.loadFailed')));
+}
+
+// 列に未表示の商機が残っている場合だけ「もっと見る」を出す。
+function renderOpportunityLoadMore(stageName) {
+    const list = $(`#opportunity-board .crm-kanban-list[data-stage="${CSS.escape(stageName)}"]`);
+    list.find('[data-load-more]').remove();
+    const shown = list.find('.crm-opportunity-card').length;
+    const total = opportunityStageTotals[stageName] || 0;
+    if (shown < total) {
+        list.append(`<button type="button" class="btn btn-sm btn-outline-secondary w-100" data-load-more="${SES.escapeHtml(stageName)}" onclick="loadMoreOpportunities('${SES.escapeHtml(stageName)}')">${SES.escapeHtml(SES.i18n.t('crm.opportunity.loadMore'))} (${shown} / ${total})</button>`);
+    }
 }
 
 function renderOpportunityPagination(page) {
-    if (!page || page.pages === undefined || page.pages <= 1) return;
+    // ステージ別取得では全体のページ送りは使わない。1ページ以下なら残っていた表示を消す（#250）。
+    if (!page || page.pages === undefined || page.pages <= 1) { $('#opportunity-pagination').empty(); return; }
     $('#opportunity-pagination').html(`<button class="btn btn-sm btn-outline-secondary" ${page.current <= 1 ? 'disabled' : ''} onclick="loadOpportunities(${page.current - 1})">‹</button><span class="mx-2 text-muted">${page.current} / ${page.pages}</span><button class="btn btn-sm btn-outline-secondary" ${page.current >= page.pages ? 'disabled' : ''} onclick="loadOpportunities(${page.current + 1})">›</button>`);
 }
 
@@ -60,11 +115,11 @@ function initOpportunityDragDrop() {
 
 function changeOpportunityStage(card, from, to) {
     const oldVersion = Number(card.dataset.version || 1);
-    $.ajax({ url: `/api/crm/opportunities/${card.dataset.id}/stage`, method: 'PUT', contentType: 'application/json', data: JSON.stringify({ stage: to, version: oldVersion, lostReason: to === '失注' ? window.prompt(SES.i18n.t('crm.opportunity.lostReasonPrompt')) : null }) }).done(res => { if (res.code === 200) { card.dataset.stage = to; card.dataset.version = res.data.version; updateOpportunityCounts(); } else { rollbackOpportunityCard(card, from); Toast.error(res.message); } }).fail(xhr => { rollbackOpportunityCard(card, from); Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('crm.opportunity.stageChangeFailed')); });
+    $.ajax({ url: `/api/crm/opportunities/${card.dataset.id}/stage`, method: 'PUT', contentType: 'application/json', data: JSON.stringify({ stage: to, version: oldVersion, lostReason: to === '失注' ? window.prompt(SES.i18n.t('crm.opportunity.lostReasonPrompt')) : null }) }).done(res => { if (res.code === 200) { card.dataset.stage = to; card.dataset.version = res.data.version; if (opportunityStageTotals[from] != null) opportunityStageTotals[from] = Math.max(0, opportunityStageTotals[from] - 1); if (opportunityStageTotals[to] != null) opportunityStageTotals[to] += 1; const item = (window.crmOpportunities || []).find(x => String(x.id) === String(card.dataset.id)); if (item) item.stage = to; updateOpportunityCounts(); renderOpportunityLoadMore(from); renderOpportunityLoadMore(to); } else { rollbackOpportunityCard(card, from); Toast.error(res.message); } }).fail(xhr => { rollbackOpportunityCard(card, from); Toast.error((xhr.responseJSON || {}).message || SES.i18n.t('crm.opportunity.stageChangeFailed')); });
 }
 
 function rollbackOpportunityCard(card, from) { $(`#opportunity-board .crm-kanban-list[data-stage="${CSS.escape(from)}"]`).append(card); card.dataset.stage = from; updateOpportunityCounts(); }
-function updateOpportunityCounts() { $('#opportunity-board .crm-kanban-column').each(function () { $(this).find('[data-count]').text($(this).find('.crm-opportunity-card').length); }); }
+function updateOpportunityCounts() { $('#opportunity-board .crm-kanban-column').each(function () { const stageName = $(this).attr('data-stage'); const total = opportunityStageTotals[stageName]; $(this).find('[data-count]').text(total != null ? total : $(this).find('.crm-opportunity-card').length); }); }
 function openOpportunityModal(item) { window._editingOpportunityId = item ? item.id : null; $('#opportunity-form')[0].reset(); $('#opportunity-id').val(item ? item.id : ''); $('#opportunity-version').val(item ? item.version : ''); $('#opportunity-count').val(item && item.requiredCount || 1); $('#opportunity-probability').val(item && item.probability != null ? item.probability : 20); $('#opportunity-owner').val(item && item.ownerUserId || ''); $('#opportunity-create-proposal').toggleClass('d-none', !item); if (item) { $('#opportunity-customer').val(item.customerId); $('#opportunity-title').val(item.title); $('#opportunity-month').val(item.expectedStartMonth || ''); $('#opportunity-duration').val(item.durationMonths || ''); $('#opportunity-price').val(item.unitPrice || ''); $('#opportunity-amount').val(item.expectedAmount || ''); $('#opportunity-next-action').val(item.nextActionDate || ''); $('#opportunity-competitor').val(item.competitor || ''); $('#opportunity-override-reason').val(item.probabilityOverrideReason || ''); } bootstrap.Modal.getOrCreateInstance(document.getElementById('opportunityModal')).show(); }
 function editOpportunity(id) { const item = (window.crmOpportunities || []).find(x => x.id === id); if (item) openOpportunityModal(item); }
 function openOpportunityProposal() { if (window._editingOpportunityId) window.location.href = `/proposal/kanban?sourceOpportunityId=${window._editingOpportunityId}`; }

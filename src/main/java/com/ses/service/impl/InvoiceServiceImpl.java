@@ -576,7 +576,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
             if (balance.signum() <= 0) {
                 continue;
             }
-            // 未送付は売掛の期日区分に混ぜず「未請求」列へ別掲する（R2-2）。
+            // 未送付は売掛の期日区分に混ぜず「未送付」列へ別掲する（R2-2）。
             String bucket = "未送付".equals(b.getStatus()) ? "unsent" : classifyBucket(b.getDueDate(), base);
 
             AgingReportDto.Row row = byCustomer.computeIfAbsent(b.getCustomerId(), k -> {
@@ -789,6 +789,27 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
     }
 
     @Override
+    public com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.invoice.InvoiceListDto> pageForList(
+            com.baomidou.mybatisplus.extension.plugins.pagination.Page<Invoice> page,
+            com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Invoice> query) {
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Invoice> source = this.page(page, query);
+        java.util.Set<Long> customerIds = source.getRecords().stream()
+                .map(Invoice::getCustomerId).filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, String> customerNames = customerIds.isEmpty() ? java.util.Map.of()
+                : customerMapper.selectBatchIds(customerIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(Customer::getId, Customer::getCompanyName, (a, b) -> a));
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.invoice.InvoiceListDto> result =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(
+                        source.getCurrent(), source.getSize(), source.getTotal());
+        result.setRecords(source.getRecords().stream()
+                .map(invoice -> com.ses.dto.invoice.InvoiceListDto.from(
+                        invoice, customerNames.get(invoice.getCustomerId())))
+                .toList());
+        return result;
+    }
+
+    @Override
     public InvoiceDetailDto detail(Long id) {
         Invoice invoice = this.getById(id);
         if (invoice == null) {
@@ -812,6 +833,7 @@ public class InvoiceServiceImpl extends ServiceImpl<InvoiceMapper, Invoice> impl
         dto.setCompanyName(systemConfigService.getString("company.name", ""));
         dto.setCompanyRegistrationNumber(systemConfigService.getString("company.invoice-registration-number", ""));
         dto.setCompanyAddress(systemConfigService.getString("company.address", ""));
+        dto.setCompanyBankInfo(systemConfigService.getString("company.bank-info", ""));
         // 適用税率は保存値(生成時点)を優先し、NULL(本対応以前の既存行)のみ現在設定へフォールバックする。
         BigDecimal rate = invoice.getTaxRate() != null
                 ? invoice.getTaxRate()

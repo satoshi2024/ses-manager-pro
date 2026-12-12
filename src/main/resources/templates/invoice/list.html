@@ -32,6 +32,11 @@
                                 <div class="col-md-2">
                                     <input type="month" id="billingMonth" name="billingMonth" class="form-control" th:placeholder="#{invoice.filter.month}">
                                 </div>
+                                <div class="col-md-3">
+                                    <select id="invoiceCustomerFilter" name="customerId" class="form-select" th:aria-label="#{invoice.filter.customer}">
+                                        <option value="" th:text="#{common.all}">すべて</option>
+                                    </select>
+                                </div>
                                 <div class="col-md-2">
                                     <select id="invoiceStatusFilter" name="status" class="form-select" th:aria-label="#{invoice.table.status}">
                                         <option value="" th:text="#{common.all}">すべて</option>
@@ -63,6 +68,7 @@
                                         <tr>
                                             <th class="text-center text-nowrap" style="width: 40px;"><input type="checkbox" id="selectAllInvoices"></th>
                                             <th class="text-nowrap" th:text="#{invoice.table.invoiceNumber}">請求書番号</th>
+                                            <th class="text-nowrap" th:text="#{invoice.table.customerName}">顧客名</th>
                                             <th class="text-nowrap" th:text="#{invoice.table.month}">対象月</th>
                                             <th class="text-end text-nowrap" th:text="#{invoice.table.subtotal}">小計</th>
                                             <th class="text-end text-nowrap" th:text="#{invoice.table.tax}">消費税</th>
@@ -105,6 +111,7 @@
                                 <table class="table table-bordered table-striped align-middle" id="bpPaymentTable">
                                     <thead>
                                         <tr>
+                                            <th class="text-nowrap" th:text="#{invoice.table.customerName}">顧客名</th>
                                             <th class="text-nowrap" th:text="#{invoice.table.month}">対象月</th>
                                             <th class="text-nowrap" th:text="#{invoice.table.engineerName}">要員名</th>
                                             <th class="text-nowrap" th:text="#{invoice.table.projectName}">案件名</th>
@@ -136,7 +143,7 @@
                                     <thead>
                                         <tr>
                                             <th class="text-nowrap" th:text="#{invoice.aging.customer}">顧客名</th>
-                                            <th class="text-end text-nowrap" th:text="#{invoice.aging.unsent}">未請求</th>
+                                            <th class="text-end text-nowrap" th:text="#{invoice.aging.unsent}">未送付</th>
                                             <th class="text-end text-nowrap" th:text="#{invoice.aging.notDue}">期限内</th>
                                             <th class="text-end text-nowrap" th:text="#{invoice.aging.d1to30}">1-30日</th>
                                             <th class="text-end text-nowrap" th:text="#{invoice.aging.d31to60}">31-60日</th>

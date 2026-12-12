@@ -39,6 +39,16 @@ class AuditLogApiControllerTest {
 
     @Test
     @WithMockUser(roles = "管理者")
+    void page_AUTHで絞り込める() throws Exception {
+        // #261: ログイン記録（AUTH）だけを絞り込める
+        when(auditLogService.page(any(Long.class), any(Long.class), any(), any())).thenReturn(new Page<>());
+        mockMvc.perform(get("/api/audit-logs").param("method", "AUTH"))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(auditLogService).page(1L, 10L, null, "AUTH");
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
     void page_主体チャネルが空の旧行はLEGACY_UNRESOLVEDで返す() throws Exception {
         AuditLog legacy = new AuditLog();
         legacy.setMethod("POST");
@@ -52,6 +62,43 @@ class AuditLogApiControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.records[0].actorType").value("LEGACY_UNRESOLVED"))
                 .andExpect(jsonPath("$.data.records[0].confirmationSource").value("LEGACY_UNRESOLVED"));
+    }
+
+    @Test
+    @WithMockUser(roles = "管理者")
+    void export_1000件を超えても全件を出力する() throws Exception {
+        // #259: ページ上限1000件で打ち切らず、1000件ずつ取得して全2500件を出す
+        when(auditLogService.page(any(Long.class), any(Long.class), any(), any()))
+                .thenAnswer(invocation -> {
+                    long current = invocation.getArgument(0);
+                    long size = invocation.getArgument(1);
+                    org.junit.jupiter.api.Assertions.assertEquals(1000L, size,
+                            "上限を超える件数を1回で求めない");
+                    long total = 2500;
+                    long from = (current - 1) * size;
+                    long count = Math.max(0, Math.min(size, total - from));
+                    Page<AuditLog> page = new Page<>(current, size, total);
+                    java.util.List<AuditLog> records = new java.util.ArrayList<>();
+                    for (long i = 0; i < count; i++) {
+                        AuditLog log = new AuditLog();
+                        log.setUsername("user-" + (from + i));
+                        log.setMethod("POST");
+                        log.setUri("/api/test");
+                        log.setStatus(200);
+                        records.add(log);
+                    }
+                    page.setRecords(records);
+                    return page;
+                });
+
+        String csv = mockMvc.perform(get("/api/audit-logs/export.csv"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+
+        long lines = csv.lines().filter(line -> !line.isBlank()).count();
+        org.junit.jupiter.api.Assertions.assertEquals(2501, lines, "見出し+全2500件");
+        org.junit.jupiter.api.Assertions.assertTrue(csv.contains("user-0"));
+        org.junit.jupiter.api.Assertions.assertTrue(csv.contains("user-2499"), "最も古い行まで含む");
     }
 
     @Test

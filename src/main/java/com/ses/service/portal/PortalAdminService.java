@@ -19,7 +19,8 @@ public interface PortalAdminService {
 
     // ===== 組織 =====
 
-    com.baomidou.mybatisplus.extension.plugins.pagination.Page<PortalOrganization> orgs(
+    /** 組織一覧（組織名・所属ユーザー数付き。可視範囲の絞り込み後に名称を解決する）。 */
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.portal.PortalOrganizationAdminDto> orgs(
             long current, long size, Set<Long> allowedCustomerIds, boolean fullAccess);
 
     /** 単純取得（可視性判定は呼出側）。 */

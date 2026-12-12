@@ -494,10 +494,13 @@ function freezeMapping(mappingId) {
 
 // ===== Assignment（P0-1） =====
 
+function assignmentDateTime(val) {
+    return val ? String(val).replace('T', ' ').substring(0, 16) : '—';
+}
+
 function loadAssignmentTab() {
     const canManage = !!gateCapabilities.canManageAssignment;
-    let html = `<div class="small text-light">
-        <h6 class="text-info">法令遵守責任者の割当て（同時有効枠は1名・開始日〜終了日未満）</h6>`;
+    let html = `<div class="small text-light">`;
     if (canManage) {
         html += `<div class="d-flex gap-2 mb-3">
             <input id="assignWorkplaceId" class="form-control form-control-sm bg-dark text-light" placeholder="拠点ID" style="max-width:130px">
@@ -506,20 +509,75 @@ function loadAssignmentTab() {
         </div>`;
     }
     html += `<table class="table table-dark table-hover table-sm"><thead><tr>
-        <th>割当ID</th><th>拠点ID</th><th>ユーザーID</th><th>開始日時</th><th>終了日時</th><th>有効枠</th></tr></thead>
-        <tbody id="assignmentTableBody"><tr><td colspan="6" class="text-center text-muted py-3">${SES.i18n.t('js.common.loading')}</td></tr></tbody></table>
+        <th>${SES.i18n.t('compliance.gate.assignment.id')}</th>
+        <th>${SES.i18n.t('compliance.gate.assignment.workplace')}</th>
+        <th>${SES.i18n.t('compliance.gate.assignment.user')}</th>
+        <th>${SES.i18n.t('compliance.gate.mapping.effectiveFrom')}</th>
+        <th>${SES.i18n.t('compliance.gate.mapping.effectiveTo')}</th>
+        <th>${SES.i18n.t('compliance.gate.assignment.status')}</th><th></th></tr></thead>
+        <tbody id="assignmentTableBody"><tr><td colspan="7" class="text-center text-muted py-3">${SES.i18n.t('js.common.loading')}</td></tr></tbody></table>
         </div>`;
     $('#assignmentContent').html(html);
     $.ajax({
-        url: '/api/compliance-gate/mappings',
+        url: '/api/compliance-gate/assignments',
         method: 'GET',
-        success: function () {
-            // 割当て一覧APIは存在しないため、登録後の検証案内を表示する
-            $('#assignmentTableBody').html(`<tr><td colspan="6" class="text-center text-muted py-3">割当て情報は管理者操作で登録後、マッピング承認時に検証されます</td></tr>`);
+        success: function (res) {
+            const rows = (res.code === 200 && res.data) ? res.data : [];
+            if (!rows.length) {
+                $('#assignmentTableBody').html(`<tr><td colspan="7" class="text-center text-muted py-3">${SES.escapeHtml(SES.i18n.t('compliance.gate.assignment.empty'))}</td></tr>`);
+                return;
+            }
+            $('#assignmentTableBody').html(rows.map(function (a) {
+                const workplace = a.workplaceName || ('#' + a.workplaceId);
+                const user = a.userName || ('#' + a.userId);
+                const status = a.active
+                    ? `<span class="badge bg-success">${SES.escapeHtml(SES.i18n.t('compliance.gate.assignment.active'))}</span>`
+                    : `<span class="badge bg-secondary">${SES.escapeHtml(SES.i18n.t('compliance.gate.assignment.ended'))}</span>`;
+                const action = (a.active && canManage)
+                    ? `<button class="btn btn-sm btn-outline-warning" onclick="endAssignment(${a.id})">${SES.escapeHtml(SES.i18n.t('compliance.gate.assignment.end'))}</button>`
+                    : '';
+                return `<tr><td>${a.id}</td><td>${SES.escapeHtml(workplace)}</td><td>${SES.escapeHtml(user)}</td>`
+                    + `<td>${SES.escapeHtml(assignmentDateTime(a.effectiveFrom))}</td>`
+                    + `<td>${SES.escapeHtml(assignmentDateTime(a.effectiveTo))}</td>`
+                    + `<td>${status}</td><td class="text-end">${action}</td></tr>`;
+            }).join(''));
         },
         error: function () {
             Toast.error(SES.i18n.t('js.common.error_network'));
         }
+    });
+}
+
+function endAssignment(assignmentId) {
+    Swal.fire({
+        title: SES.i18n.t('compliance.gate.assignment.end'),
+        input: 'text',
+        inputPlaceholder: SES.i18n.t('compliance.gate.assignment.endReason'),
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('common.btn.confirm'),
+        inputValidator: function (value) {
+            return value && value.trim() ? null : SES.i18n.t('compliance.gate.assignment.endReason');
+        }
+    }).then(function (result) {
+        if (!result.isConfirmed) {
+            return;
+        }
+        $.ajax({
+            url: '/api/compliance-gate/assignments/' + assignmentId + '/end?reason='
+                + encodeURIComponent(result.value.trim()),
+            method: 'PUT',
+            success: function (res) {
+                if (res.code === 200) {
+                    Toast.success(SES.i18n.t('js.common.saveSuccess'));
+                    loadAssignmentTab();
+                } else {
+                    Toast.error(res.message || SES.i18n.t('js.common.error_save'));
+                }
+            },
+            error: function () {
+                Toast.error(SES.i18n.t('js.common.error_network'));
+            }
+        });
     });
 }
 
