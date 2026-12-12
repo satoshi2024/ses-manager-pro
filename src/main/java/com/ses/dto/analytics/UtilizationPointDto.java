@@ -13,7 +13,7 @@ public class UtilizationPointDto {
     private String label;
     /** 稼動要員数(月末時点で稼動中契約を持つ要員数) */
     private int activeCount;
-    /** Bench数(在籍要員数 - 稼動要員数) */
+    /** 契約なし数(在籍要員数 - 稼動要員数。契約ベースで、ステータスBenchの人数とは異なる。画面表示名は「契約なし数」) */
     private int benchCount;
     /** 在籍要員数(月末時点で登録済みの要員数) */
     private int totalCount;
