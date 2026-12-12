@@ -4,6 +4,7 @@ import lombok.Data;
 
 /**
  * 稼動率推移(月次1ポイント分)DTO
+ * benchCount の画面表示名は「契約なし数」(契約ベースで、ステータスBenchの人数とは異なる)。
  */
 @Data
 public class UtilizationPointDto {
@@ -13,9 +14,9 @@ public class UtilizationPointDto {
     private String label;
     /** 稼動要員数(月末時点で稼動中契約を持つ要員数) */
     private int activeCount;
-    /** 契約なし数(在籍要員数 - 稼動要員数。契約ベースで、ステータスBenchの人数とは異なる。画面表示名は「契約なし数」) */
+    /** Bench数(在籍要員数 - 稼動要員数。契約ベースのため提案中・退場予定等も含む) */
     private int benchCount;
-    /** 在籍要員数(月末時点で登録済みの要員数) */
+    /** 在籍要員数(月末時点で在籍とみなす要員数。登録日と最古の対象契約開始日の早い方を在籍開始とみなす) */
     private int totalCount;
     /** 稼動率(%、小数第1位まで、totalCount が 0 の場合は null) */
     private Double utilizationRate;
