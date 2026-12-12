@@ -192,6 +192,7 @@ function renderWorkRecords(list) {
         const hoursInput = `<input type="number" step="0.01" class="form-control form-control-sm form-control-dark bg-secondary text-white border-dark actual-hours-input"
                                 data-contract-id="${item.contractId}"
                                 data-version="${item.version != null ? item.version : ''}"
+                                data-original-value="${item.actualHours != null ? item.actualHours : ''}"
                                 value="${item.actualHours != null ? item.actualHours : ''}"
                                 ${readonly}
                                 onblur="saveHours(this)">`;
@@ -200,6 +201,7 @@ function renderWorkRecords(list) {
                                 style="min-width: 140px;"
                                 data-contract-id="${item.contractId}"
                                 data-version="${item.version != null ? item.version : ''}"
+                                data-original-value="${SES.escapeHtml(item.remarks || '')}"
                                 value="${SES.escapeHtml(item.remarks || '')}"
                                 ${readonly}
                                 onblur="saveHours(this)">`;
@@ -278,7 +280,17 @@ function saveHours(element) {
     const remarks = row.find('.remarks-input').val();
     const month = $('#workMonth').val();
 
-    if (!actualHoursStr) return; // ignore empty
+    if (!actualHoursStr || !actualHoursStr.trim()) {
+        // 実績時間はサーバー側で必須のため、空のままでは備考だけの保存もできない。
+        // 未変更の空行を通過しただけなら通知せず、備考入力や実績の消去など変更がある場合だけ
+        // 保存されていないことを知らせる。入力は消さないので、実績時間を入れれば備考も一緒に保存できる。
+        const originalHours = row.find('.actual-hours-input').attr('data-original-value') || '';
+        const originalRemarks = row.find('.remarks-input').attr('data-original-value') || '';
+        if (originalHours.trim() !== '' || (remarks || '') !== originalRemarks) {
+            Toast.warning(SES.i18n.t('workRecord.msg.actualHoursRequiredForSave'));
+        }
+        return;
+    }
 
     const data = {
         contractId: contractId,
@@ -307,6 +319,9 @@ function saveHours(element) {
                 if (rec.version != null) {
                     row.find('.actual-hours-input, .remarks-input').attr('data-version', rec.version);
                 }
+                // 保存済みの値を基準にし、空欄警告の変更検知が古い値と比較しないようにする
+                row.find('.actual-hours-input').attr('data-original-value', actualHoursStr);
+                row.find('.remarks-input').attr('data-original-value', remarks || '');
                 if (rec.id != null) delete dailyCache[rec.id]; // 日次明細を再取得させ、古い内訳の表示を防ぐ
                 Toast.success(SES.i18n.t('common.msg.saveSuccess'));
             } else {
