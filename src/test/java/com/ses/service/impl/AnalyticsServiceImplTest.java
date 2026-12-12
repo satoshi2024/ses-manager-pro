@@ -241,6 +241,26 @@ class AnalyticsServiceImplTest {
     }
 
     @Test
+    void benchList_initialが設定される_未設定時は氏名の先頭1文字() {
+        initService();
+        Engineer withInitial = createEngineer(1L, "山田太郎", "Bench", LocalDate.now().minusDays(1).atStartOfDay());
+        withInitial.setInitialName("Y.T");
+        Engineer withoutInitial = createEngineer(2L, "佐藤花子", "Bench", LocalDate.now().minusDays(1).atStartOfDay());
+        withoutInitial.setInitialName("  ");
+        when(engineerMapper.selectList(any())).thenReturn(List.of(withInitial, withoutInitial));
+        when(contractMapper.selectList(any())).thenReturn(Collections.emptyList());
+        lenient().when(engineerSkillMapper.selectDetailByEngineerId(anyLong())).thenReturn(Collections.emptyList());
+        lenient().when(engineerSalesMapper.selectActivePrimaryByEngineerIds(any())).thenReturn(Collections.emptyList());
+
+        List<BenchEngineerDto> result = analyticsService.benchList();
+        assertEquals(2, result.size());
+        java.util.Map<Long, String> initialById = result.stream()
+                .collect(java.util.stream.Collectors.toMap(BenchEngineerDto::getEngineerId, BenchEngineerDto::getInitial));
+        assertEquals("Y.T", initialById.get(1L));
+        assertEquals("佐", initialById.get(2L));
+    }
+
+    @Test
     void benchList_empty_returnsEmptyList() {
         initService();
         when(engineerMapper.selectList(any())).thenReturn(Collections.emptyList());

@@ -138,6 +138,13 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             BenchEngineerDto dto = new BenchEngineerDto();
             dto.setEngineerId(e.getId());
             dto.setFullName(e.getFullName());
+            // 氏名アイコン用イニシャル。未設定の要員は要員一覧（engineer.js）と同じく氏名の先頭1文字で代替する
+            if (e.getInitialName() != null && !e.getInitialName().isBlank()) {
+                dto.setInitial(e.getInitialName());
+            } else if (e.getFullName() != null && !e.getFullName().isBlank()) {
+                String trimmedName = e.getFullName().trim();
+                dto.setInitial(new String(Character.toChars(trimmedName.codePointAt(0))));
+            }
             dto.setBenchDays(benchDays);
             dto.setExpectedUnitPrice(e.getExpectedUnitPrice());
             dto.setAvailableDate(e.getAvailableDate());
