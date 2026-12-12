@@ -580,4 +580,52 @@ class DashboardServiceImplTest {
         assertEquals(100.0, result.getKpi().getUtilization());
         assertNull(result.getKpi().getUtilizationTrend());
     }
+
+    @Test
+    void testGetSummary_グラフ年度を変えても当月KPIと退場予定は変わらない() {
+        // #168: 過去年度を選ぶとグラフ対象年度末より後に開始した契約が当月KPI・
+        // 退場予定リストの母集団から落ち、年度と無関係なはずの値まで変わっていた。
+        Engineer e1 = createEngineer(1L, "Engineer 1");
+        e1.setStatus("稼動中");
+        Engineer e2 = createEngineer(2L, "Engineer 2");
+        e2.setStatus("稼動中");
+        when(engineerMapper.selectList(any())).thenReturn(List.of(e1, e2));
+
+        Contract ongoing = createContract(1L, "C001", 1000000, 600000,
+                java.time.YearMonth.now().minusMonths(2).atDay(1));
+        ongoing.setStatus("稼動中");
+        ongoing.setEndDate(null);
+        Contract retiring = createContract(2L, "C002", 500000, 300000,
+                java.time.YearMonth.now().atDay(1));
+        retiring.setStatus("稼動中");
+        retiring.setEndDate(LocalDate.now().plusDays(10));
+        when(contractMapper.selectListForTenant(any(), any())).thenReturn(List.of(ongoing, retiring));
+        when(workRecordMapper.selectConfirmedByWorkMonthsAndContractIdsForTenant(any(), any(), any()))
+                .thenReturn(Collections.emptyList());
+        when(engineerMapper.selectBatchIds(any())).thenReturn(List.of(e2));
+        when(engineerSkillMapper.selectTopSkillCandidates(any())).thenReturn(Collections.emptyList());
+        when(proposalMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        int currentFiscalYear = LocalDate.now().getMonthValue() >= 4
+                ? LocalDate.now().getYear() : LocalDate.now().getYear() - 1;
+        var pastYear = dashboardService.getSummary(currentFiscalYear - 4);
+        var currentYear = dashboardService.getSummary(currentFiscalYear);
+        var nextYear = dashboardService.getSummary(currentFiscalYear + 1);
+
+        // 当月KPI（売上・粗利率・前月比）は年度によらず同じ
+        assertEquals(1500000L, pastYear.getKpi().getRevenue());
+        assertEquals(currentYear.getKpi().getRevenue(), pastYear.getKpi().getRevenue());
+        assertEquals(currentYear.getKpi().getRevenue(), nextYear.getKpi().getRevenue());
+        assertEquals(currentYear.getKpi().getProfitMargin(), pastYear.getKpi().getProfitMargin());
+        assertEquals("+50.0%", pastYear.getKpi().getRevenueTrend());
+        assertEquals(currentYear.getKpi().getRevenueTrend(), pastYear.getKpi().getRevenueTrend());
+        assertEquals(currentYear.getKpi().getProfitTrend(), pastYear.getKpi().getProfitTrend());
+        // 退場予定リストも年度によらず同じ
+        assertEquals(1, pastYear.getRetiring().size());
+        assertEquals(2L, pastYear.getRetiring().get(0).getId());
+        assertEquals(currentYear.getRetiringTotal(), pastYear.getRetiringTotal());
+        assertEquals(currentYear.getRetiringTotal(), nextYear.getRetiringTotal());
+        // 一方グラフは対象年度の値のまま（過去年度には当月の契約売上は入らない）
+        assertTrue(pastYear.getCharts().getRevenue().getSales().stream().allMatch(s -> s == 0L));
+    }
 }
