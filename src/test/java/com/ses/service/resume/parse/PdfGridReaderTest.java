@@ -120,4 +120,54 @@ class PdfGridReaderTest {
         assertThatThrownBy(() -> PdfGridReader.read(new ByteArrayInputStream(huge)))
                 .isInstanceOf(IOException.class);
     }
+
+    /**
+     * 横に 2 ページへ分かれた表の等価な格子（左は罫線のある表、右上は罫線の無い広い余白）。
+     * 結合範囲の判定量は格子全体の約 17 倍で、旧上限（8×行×列+4096）では格子をやめて
+     * テキスト解析に落ちていた。新上限（32×行×列+65536）では格子として読めることを固定する。
+     */
+    @Test
+    void 罫線の無い余白が広い表でも格子を作る() throws Exception {
+        int rows = 80;
+        int cols = 30;
+        int blankRows = 15;
+        int blankFromCol = 10;
+        float pageHeight = 900f;
+        byte[] pdf;
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage(new PDRectangle(700f, pageHeight));
+            doc.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                // 横罫線: 余白の行では左の表の範囲だけ、それ以外は全幅
+                for (int r = 0; r <= rows; r++) {
+                    float top = 50f + r * 10f;
+                    float right = (r > 0 && r <= blankRows) ? 50f + blankFromCol * 20f : 50f + cols * 20f;
+                    cs.addRect(50f, pageHeight - top - 0.25f, right - 50f, 0.5f);
+                }
+                // 縦罫線: 余白の列では余白の下から、それ以外は全高
+                for (int c = 0; c <= cols; c++) {
+                    float x = 50f + c * 20f;
+                    float top = (c > blankFromCol && c < cols) ? 50f + blankRows * 10f : 50f;
+                    float bottom = 50f + rows * 10f;
+                    cs.addRect(x - 0.25f, pageHeight - bottom, 0.5f, bottom - top);
+                }
+                cs.fill();
+                cs.beginText();
+                cs.setFont(FONT, 10);
+                cs.newLineAtOffset(60f, pageHeight - 65f);
+                cs.showText("Java");
+                cs.endText();
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            doc.save(out);
+            pdf = out.toByteArray();
+        }
+
+        WorkbookGrid grid = PdfGridReader.read(new ByteArrayInputStream(pdf));
+
+        assertThat(grid.isEmpty()).isFalse();
+        assertThat(grid.sheets().get(0).rowCount()).isGreaterThanOrEqualTo(rows);
+        // 文字は境界の追加で分かれることがあるため、格子が作られたこと自体を見る
+        assertThat(grid.toPlainText()).contains("Ja");
+    }
 }

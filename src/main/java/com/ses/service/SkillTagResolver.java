@@ -46,10 +46,51 @@ public class SkillTagResolver {
      * 解決結果。{@code merged} は、提出された名前と違う既存タグへ寄せた（別名・版番号・
      * 承認済み別名）か、辞書の正式な表記で新規作成したことを示す。
      * 寄せること自体は仕様（タグの重複防止）だが、黙って行わず呼び出し側が感知できるようにする。
-     * スキルシート取込では解析時に補正の注記で確認者に知らせており、ここに残るのは
-     * 確認者が画面で書き直した名前と、確認画面の無い案件・BP 取込の分である。
+     * スキルシート取込では解析時に補正の注記で確認者に知らせ、確定時の寄せ（確認者が画面で
+     * 書き直した名前の分）はレビューメモへ、案件取込もレビューメモへ、BP の要員化は備考へ残す。
      */
     public record ResolvedSkill(Long skillId, String inputName, String tagName, boolean merged) {
+    }
+
+    /**
+     * 寄せたスキル名の一覧を、確認者が後から見られる 1 行の文にする（寄せが無ければ null）。
+     * ログだけでは画面・取込結果から見えないため、呼び出し側はこれをレビューメモや備考へ残す。
+     */
+    public static String mergeNote(java.util.Collection<ResolvedSkill> resolved) {
+        if (resolved == null) {
+            return null;
+        }
+        java.util.LinkedHashSet<String> pairs = new java.util.LinkedHashSet<>();
+        for (ResolvedSkill r : resolved) {
+            if (r != null && r.merged()) {
+                pairs.add("「" + r.inputName() + "」→「" + r.tagName() + "」");
+            }
+        }
+        return pairs.isEmpty() ? null : "スキル名の寄せ: " + String.join("、", pairs);
+    }
+
+    /**
+     * 既存のメモへ {@link #mergeNote} を追記する。保存先の上限（レビューメモは 500 文字）に
+     * 収まるよう、寄せの文を優先して既存メモ側を切り詰める（寄せが見えなくならないように）。
+     */
+    public static String appendMergeNote(String existing, java.util.Collection<ResolvedSkill> resolved,
+                                         int maxLength) {
+        String note = mergeNote(resolved);
+        if (note == null) {
+            return existing;
+        }
+        if (note.length() > maxLength) {
+            note = note.substring(0, maxLength - 1) + "…";
+        }
+        if (existing == null || existing.isBlank()) {
+            return note;
+        }
+        int room = maxLength - note.length() - 1;
+        String head = existing.strip();
+        if (head.length() > room) {
+            head = room <= 1 ? "" : head.substring(0, room - 1) + "…";
+        }
+        return head.isEmpty() ? note : head + "\n" + note;
     }
 
     /**

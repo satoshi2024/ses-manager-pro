@@ -253,6 +253,8 @@ public final class ExcelGridReader {
             return switch (datePrecision(formatIndex, formatString)) {
                 case YEAR_MONTH -> date.format(DateTimeFormatter.ofPattern("yyyy-MM"));
                 case MONTH_DAY -> date.format(DateTimeFormatter.ofPattern("MM-dd"));
+                case YEAR_ONLY -> date.format(DateTimeFormatter.ofPattern("yyyy"));
+                case MONTH_ONLY -> date.format(DateTimeFormatter.ofPattern("MM"));
                 case FULL -> date.format(ISO);
             };
         }
@@ -277,13 +279,14 @@ public final class ExcelGridReader {
     }
 
     /** 日付書式が表示する精度。表示されていない要素は値に含めない。 */
-    private enum DatePrecision { FULL, YEAR_MONTH, MONTH_DAY }
+    private enum DatePrecision { FULL, YEAR_MONTH, MONTH_DAY, YEAR_ONLY, MONTH_ONLY }
 
     /**
      * 書式の精度。組み込み ID は日本語ロケールの定義で判定する
      * （34・52・55 = yyyy"年"m"月"、35・53・56 = m"月"d"日"、17 = mmm-yy、16 = d-mmm。
      * 27〜31・36・50・51・54・57・58 は年月日まで表示する）。
      * 独自書式は引用・角括弧を除いた書式文字列の y/e/g・m・d の有無で判定する。
+     * 年だけ（yyyy・ggge"年"）・月だけ（mmmm）の組み込み ID は無いため、独自書式の判定で拾う。
      */
     private static DatePrecision datePrecision(int formatIndex, String formatString) {
         switch (formatIndex) {
@@ -299,15 +302,22 @@ public final class ExcelGridReader {
         if (formatString == null || isReserved(formatString)) {
             return DatePrecision.FULL;
         }
-        String f = formatTokens(formatString);
-        boolean hasYear = f.contains("y") || f.contains("e") || f.contains("g");
-        boolean hasMonth = f.contains("m");
-        boolean hasDay = f.contains("d");
+        java.util.List<String> runs = dateRuns(formatString);
+        boolean hasYear = runs.stream().anyMatch(r -> r.contains("y") || r.contains("g")
+                || (r.contains("e") && formatString.contains("年")));
+        boolean hasMonth = runs.stream().anyMatch(r -> r.contains("m"));
+        boolean hasDay = runs.stream().anyMatch(r -> r.contains("d"));
         if (hasYear && hasMonth && !hasDay) {
             return DatePrecision.YEAR_MONTH;
         }
         if (!hasYear && hasMonth && hasDay) {
             return DatePrecision.MONTH_DAY;
+        }
+        if (hasYear && !hasMonth && !hasDay) {
+            return DatePrecision.YEAR_ONLY;
+        }
+        if (!hasYear && hasMonth && !hasDay) {
+            return DatePrecision.MONTH_ONLY;
         }
         return DatePrecision.FULL;
     }
@@ -325,9 +335,10 @@ public final class ExcelGridReader {
         if (formatString == null || isReserved(formatString)) {
             return false;
         }
-        String f = formatTokens(formatString);
-        return (f.contains("h") || f.contains("s"))
-                && !f.contains("y") && !f.contains("d") && !f.contains("e") && !f.contains("g");
+        java.util.List<String> runs = dateRuns(formatString);
+        return runs.stream().anyMatch(r -> r.contains("h") || r.contains("s"))
+                && runs.stream().noneMatch(r -> r.contains("y") || r.contains("d")
+                        || r.contains("e") || r.contains("g"));
     }
 
     private static boolean hasSeconds(int formatIndex, String formatString) {
@@ -335,7 +346,8 @@ public final class ExcelGridReader {
                 || formatIndex == 46 || formatIndex == 47) {
             return true;
         }
-        return formatString != null && !isReserved(formatString) && formatTokens(formatString).contains("s");
+        return formatString != null && !isReserved(formatString)
+                && dateRuns(formatString).stream().anyMatch(r -> r.contains("s"));
     }
 
     private static boolean isReserved(String formatString) {
@@ -350,12 +362,33 @@ public final class ExcelGridReader {
                 .replaceAll("\\\\.", "");
     }
 
+    /**
+     * 書式文字列中の日付・時刻の記号の並び（yyyy・ggge・mmmm 等）だけを取り出す。
+     * "General" のような語に含まれる g 等を日付記号と誤判定しないよう、
+     * 記号だけで構成された英字の並びに限る。
+     */
+    private static java.util.List<String> dateRuns(String formatString) {
+        java.util.List<String> runs = new java.util.ArrayList<>();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("[a-z]+")
+                .matcher(formatTokens(formatString));
+        while (m.find()) {
+            if (m.group().matches("[ymdhesg]+")) {
+                runs.add(m.group());
+            }
+        }
+        return runs;
+    }
+
     private static boolean looksLikeDateFormat(String formatString) {
         if (formatString == null) {
             return false;
         }
-        String f = formatString.toLowerCase(Locale.ROOT).replaceAll("\"[^\"]*\"", "");
-        return (f.contains("yy") && f.contains("m")) || f.contains("ggge") || (f.contains("年") && f.contains("月"));
+        java.util.List<String> runs = dateRuns(formatString);
+        // 年だけ（yyyy・ggge）・月だけ（mmmm）の書式も日付として扱う。ここで拾わないと
+        // シリアル値のまま返り、下流で完全な日付として読まれて月日が黙って補われる
+        return runs.stream().anyMatch(r -> r.contains("y") || r.contains("g") || r.contains("mmmm")
+                || (r.contains("e") && formatString.contains("年"))
+                || (r.contains("m") && formatString.contains("月")));
     }
 
     private static String plainNumber(double value) {

@@ -237,4 +237,41 @@ public class ProjectIngestionServiceImplTest {
                 anyString(), eq("mock"), eq("mock"), eq(1));
         assertNull(AccountingTenantContextHolder.getExplicitTenantId());
     }
+
+    @Test
+    void confirm_寄せたスキル名はレビューメモに残る() {
+        ProjectIngestion job = new ProjectIngestion();
+        job.setId(1L);
+        job.setLegalEntityId(1L);
+        job.setTenantId("default");
+        job.setStatus("要確認");
+        job.setVersion(0);
+        when(projectIngestionMapper.selectByIdForUpdateForTenant(1L, "default")).thenReturn(job);
+        org.mockito.ArgumentCaptor<String> note = org.mockito.ArgumentCaptor.forClass(String.class);
+        when(projectIngestionMapper.confirmForTenant(eq(1L), eq("default"), eq(100L), note.capture(), eq(0)))
+                .thenReturn(1);
+        Customer customer = new Customer();
+        customer.setId(10L);
+        customer.setTenantId("default");
+        when(customerMapper.selectByIdForTenant(10L, "default")).thenReturn(customer);
+        when(skillTagResolver.resolveOrCreateDetailed("Java17")).thenReturn(
+                new SkillTagResolver.ResolvedSkill(100L, "Java17", "Java", true));
+        doAnswer(invocation -> {
+            com.ses.entity.Project project = invocation.getArgument(0);
+            project.setId(100L);
+            return true;
+        }).when(projectService).save(any(com.ses.entity.Project.class));
+
+        ReviewedProjectDto dto = new ReviewedProjectDto();
+        ReviewedProjectDto.ProjectPart projectPart = new ReviewedProjectDto.ProjectPart();
+        projectPart.setCustomerId(10L);
+        projectPart.setName("Test Project");
+        dto.setProject(projectPart);
+        ReviewedProjectDto.SkillPart skill = new ReviewedProjectDto.SkillPart();
+        skill.setName("Java17");
+        dto.setSkills(java.util.List.of(skill));
+
+        assertEquals(100L, service.confirm(1L, dto));
+        assertTrue(note.getValue().contains("スキル名の寄せ: 「Java17」→「Java」"));
+    }
 }

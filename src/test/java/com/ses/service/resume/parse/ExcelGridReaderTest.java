@@ -185,4 +185,31 @@ class ExcelGridReaderTest {
                     .contains("03-15").contains("00:00");
         }
     }
+
+    @Test
+    void 年だけ月だけしか表示しない日付書式は月日を補わない() throws Exception {
+        for (Workbook workbook : new Workbook[]{new org.apache.poi.xssf.usermodel.XSSFWorkbook(), new HSSFWorkbook()}) {
+            SheetFixture f = new SheetFixture(workbook);
+            // 値自体は 2020-04-15 でも、表示が年だけ・月だけなら残りは書かれていないものとして扱う
+            f.row(0, "生年月日", LocalDate.of(2020, 4, 15));
+            f.row(1, "和暦年", LocalDate.of(2020, 4, 15));
+            f.row(2, "月", LocalDate.of(2020, 4, 15));
+            CellStyle yearOnly = workbook.createCellStyle();
+            yearOnly.setDataFormat(workbook.getCreationHelper().createDataFormat().getFormat("yyyy"));
+            f.sheet().getRow(0).getCell(1).setCellStyle(yearOnly);
+            CellStyle eraYearOnly = workbook.createCellStyle();
+            eraYearOnly.setDataFormat(workbook.getCreationHelper().createDataFormat()
+                    .getFormat("ggge\"年\""));
+            f.sheet().getRow(1).getCell(1).setCellStyle(eraYearOnly);
+            CellStyle monthOnly = workbook.createCellStyle();
+            monthOnly.setDataFormat(workbook.getCreationHelper().createDataFormat().getFormat("mmmm"));
+            f.sheet().getRow(2).getCell(1).setCellStyle(monthOnly);
+
+            String text = f.grid().toPlainText();
+
+            // 年だけは yyyy、月だけは MM。下流では日付として読めず未読取になる（月日を補わない）
+            assertThat(text).contains("2020").contains("04")
+                    .doesNotContain("2020-04").doesNotContain("2020-04-15");
+        }
+    }
 }

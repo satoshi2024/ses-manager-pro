@@ -390,15 +390,18 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
         engineerService.save(engineer);
         Long engineerId = engineer.getId();
 
+        List<com.ses.service.SkillTagResolver.ResolvedSkill> resolvedSkills = new ArrayList<>();
         if (dto.getSkills() != null && !dto.getSkills().isEmpty()) {
             List<SkillReplaceRequest.SkillItem> items = new ArrayList<>();
             for (ReviewedResumeDto.SkillPart sp : dto.getSkills()) {
                 if (sp.getName() == null || sp.getName().isBlank()) {
                     continue;
                 }
-                Long skillId = skillTagResolver.resolveOrCreate(sp.getName());
+                com.ses.service.SkillTagResolver.ResolvedSkill resolved =
+                        skillTagResolver.resolveOrCreateDetailed(sp.getName());
+                resolvedSkills.add(resolved);
                 SkillReplaceRequest.SkillItem item = new SkillReplaceRequest.SkillItem();
-                item.setSkillId(skillId);
+                item.setSkillId(resolved.skillId());
                 item.setProficiency(sp.getProficiency());
                 item.setExperienceYears(sp.getExperienceYears());
                 items.add(item);
@@ -428,7 +431,9 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             }
         }
 
-        if (baseMapper.confirmForTenant(id, tenantId, engineerId, dto.getReviewNote(), versionOf(job)) != 1) {
+        // 確定時の寄せ（確認者が書き直した名前の分）は、ログだけでなくレビューメモに残して見えるようにする
+        String reviewNote = com.ses.service.SkillTagResolver.appendMergeNote(dto.getReviewNote(), resolvedSkills, 500);
+        if (baseMapper.confirmForTenant(id, tenantId, engineerId, reviewNote, versionOf(job)) != 1) {
             throw BusinessException.of(409, "error.resume.alreadyConfirmed");
         }
         if (job.getCandidateId() != null) {

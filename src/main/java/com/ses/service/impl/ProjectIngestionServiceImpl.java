@@ -291,15 +291,18 @@ public class ProjectIngestionServiceImpl
             throw BusinessException.of("error.systemError");
         }
 
+        List<com.ses.service.SkillTagResolver.ResolvedSkill> resolvedSkills = new ArrayList<>();
         if (dto.getSkills() != null && !dto.getSkills().isEmpty()) {
             List<ProjectSkill> skillEntities = new ArrayList<>();
             for (ReviewedProjectDto.SkillPart sp : dto.getSkills()) {
                 if (sp.getName() == null || sp.getName().isBlank()) continue;
                 try {
-                    Long skillId = skillTagResolver.resolveOrCreate(sp.getName());
+                    com.ses.service.SkillTagResolver.ResolvedSkill resolved =
+                            skillTagResolver.resolveOrCreateDetailed(sp.getName());
+                    resolvedSkills.add(resolved);
                     ProjectSkill skill = new ProjectSkill();
                     skill.setProjectId(project.getId());
-                    skill.setSkillId(skillId);
+                    skill.setSkillId(resolved.skillId());
                     skillEntities.add(skill);
                 } catch (Exception e) {
                     log.warn("案件スキル登録をスキップしました: skillName={}", sp.getName());
@@ -321,7 +324,9 @@ public class ProjectIngestionServiceImpl
             }
         }
 
-        if (baseMapper.confirmForTenant(id, tenantId, project.getId(), dto.getReviewNote(),
+        // 寄せたスキル名はレビューメモに残し、確定後に確認できるようにする
+        String reviewNote = com.ses.service.SkillTagResolver.appendMergeNote(dto.getReviewNote(), resolvedSkills, 500);
+        if (baseMapper.confirmForTenant(id, tenantId, project.getId(), reviewNote,
                 versionOf(job)) != 1) {
             throw BusinessException.of(409, "error.projectIngestion.alreadyConfirmed");
         }

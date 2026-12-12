@@ -156,7 +156,8 @@ public class ResumeIngestionServiceImplTest {
         careers.add(cp);
         dto.setCareers(careers);
 
-        when(skillTagResolver.resolveOrCreate("Java")).thenReturn(100L);
+        when(skillTagResolver.resolveOrCreateDetailed("Java")).thenReturn(
+                new com.ses.service.SkillTagResolver.ResolvedSkill(100L, "Java", "Java", false));
         // engineerService.save modifies ID
         doAnswer(invocation -> {
             Engineer e = invocation.getArgument(0);
@@ -261,7 +262,8 @@ public class ResumeIngestionServiceImplTest {
             e.setId(99L);
             return true;
         }).when(engineerService).save(any(Engineer.class));
-        when(skillTagResolver.resolveOrCreate("Struts")).thenReturn(5L);
+        when(skillTagResolver.resolveOrCreateDetailed("Struts")).thenReturn(
+                new com.ses.service.SkillTagResolver.ResolvedSkill(5L, "Struts", "Struts", false));
         when(baseMapper.confirmForTenant(1L, "default", 99L, null, 0)).thenReturn(1);
         assertEquals(99L, resumeIngestionService.confirm(1L, dto));
     }
@@ -661,5 +663,26 @@ public class ResumeIngestionServiceImplTest {
         when(baseMapper.confirmForTenant(1L, "default", 99L, null, 0)).thenReturn(1);
 
         assertEquals(99L, resumeIngestionService.confirm(1L, dto));
+    }
+
+    @Test
+    void confirm_寄せたスキル名はレビューメモに残る() {
+        com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithStored(STORED_WITH_NOTE, 6);
+        com.ses.dto.resume.ReviewedResumeDto.SkillPart sp = new com.ses.dto.resume.ReviewedResumeDto.SkillPart();
+        sp.setName("Java17");
+        dto.setSkills(java.util.List.of(sp));
+        when(skillTagResolver.resolveOrCreateDetailed("Java17")).thenReturn(
+                new com.ses.service.SkillTagResolver.ResolvedSkill(100L, "Java17", "Java", true));
+        doAnswer(invocation -> {
+            Engineer e = invocation.getArgument(0);
+            e.setId(99L);
+            return true;
+        }).when(engineerService).save(any(Engineer.class));
+        org.mockito.ArgumentCaptor<String> note = org.mockito.ArgumentCaptor.forClass(String.class);
+        when(baseMapper.confirmForTenant(eq(1L), eq("default"), eq(99L), note.capture(), eq(0))).thenReturn(1);
+
+        assertEquals(99L, resumeIngestionService.confirm(1L, dto));
+
+        assertTrue(note.getValue().contains("スキル名の寄せ: 「Java17」→「Java」"));
     }
 }

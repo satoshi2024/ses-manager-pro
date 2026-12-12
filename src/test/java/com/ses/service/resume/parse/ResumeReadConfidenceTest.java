@@ -263,4 +263,22 @@ class ResumeReadConfidenceTest {
         // 終了は年月までしか書かれていないので月末（15 日でも 1 日でもない）
         assertThat(dto.getCareers().get(0).getPeriodTo()).isEqualTo(LocalDate.of(2021, 3, 31));
     }
+
+    @Test
+    void 年だけの書式の生年月日セルは月日を補わず未読取になる() throws Exception {
+        SheetFixture f = new SheetFixture();
+        f.row(0, "氏名", "架空 八郎");
+        // 表示は「1988」。値の月日（7 月 15 日）は表示されていないので黙って使わない
+        f.row(1, "生年月日", LocalDate.of(1988, 7, 15));
+        org.apache.poi.ss.usermodel.CellStyle yearOnly = f.workbook().createCellStyle();
+        yearOnly.setDataFormat(f.workbook().getCreationHelper().createDataFormat().getFormat("yyyy"));
+        f.sheet().getRow(1).getCell(1).setCellStyle(yearOnly);
+
+        ParsedResumeDto dto = parser.parse(f.grid(), skills);
+        EngineerPart e = dto.getEngineer();
+
+        assertThat(e.getBirthDate()).isNull();
+        assertThat(note(e.getNotes(), "birthDate")).get()
+                .satisfies(n -> assertThat(n.getStatus()).isEqualTo(FieldNote.UNREAD));
+    }
 }
