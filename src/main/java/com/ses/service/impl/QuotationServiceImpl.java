@@ -189,10 +189,10 @@ public class QuotationServiceImpl extends ServiceImpl<QuotationMapper, Quotation
         String current = q.getRemarks();
         String merged = (current == null || current.isEmpty())
                 ? additional : current + "\n" + additional;
-        Quotation upd = new Quotation();
-        upd.setId(id);
-        upd.setRemarks(merged);
-        this.updateById(upd);
+        // 任意項目が updateStrategy=ALWAYS のため、idと備考だけの部分更新だと他項目をNULLで上書きしてしまう。
+        // 行ロックで読み込んだ全行に対して備考だけを差し替えて更新する（#180）。
+        q.setRemarks(merged);
+        this.updateById(q);
     }
 
     @Override

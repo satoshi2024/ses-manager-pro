@@ -185,6 +185,83 @@ public class QuotationServiceImplTest {
         assertEquals("既存\n追記", cap.getValue().getRemarks());
     }
 
+    // ===== #180 任意項目のNULLクリア =====
+
+    @Test
+    void 任意項目はupdateStrategyAlwaysで空にしたらNULL保存できる() throws Exception {
+        // グローバルの not_null 戦略では null がSET句から外れ旧値が残るため、任意項目はALWAYS必須。
+        for (String field : java.util.List.of("projectId", "engineerId", "settlementHoursMin",
+                "settlementHoursMax", "validUntil", "remarks")) {
+            com.baomidou.mybatisplus.annotation.TableField ann = Quotation.class.getDeclaredField(field)
+                    .getAnnotation(com.baomidou.mybatisplus.annotation.TableField.class);
+            assertNotNull(ann, field);
+            assertEquals(com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS, ann.updateStrategy(), field);
+        }
+    }
+
+    @Test
+    void update_任意項目を空にし顧客を変更しても旧案件が残らない() {
+        Quotation current = valid();
+        current.setId(1L);
+        current.setStatus("下書き");
+        current.setProjectId(59L);
+        current.setEngineerId(4L);
+        current.setSettlementHoursMin(new BigDecimal("140"));
+        current.setSettlementHoursMax(new BigDecimal("180"));
+        current.setValidUntil(LocalDate.of(2027, 1, 31));
+        current.setRemarks("旧備考");
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(current);
+        when(customerMapper.selectById(2L)).thenReturn(new Customer());
+        when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
+
+        // 顧客だけ別会社へ変更し、任意項目はすべて空（null）で保存する。
+        Quotation edit = valid();
+        edit.setId(1L);
+        edit.setCustomerId(2L);
+        quotationService.updateWithBusinessRules(edit);
+
+        org.mockito.ArgumentCaptor<Quotation> cap = org.mockito.ArgumentCaptor.forClass(Quotation.class);
+        verify(quotationMapper).updateById(cap.capture());
+        Quotation saved = cap.getValue();
+        assertEquals(2L, saved.getCustomerId());
+        assertNull(saved.getProjectId(), "別顧客の旧案件IDが残ってはいけない");
+        assertNull(saved.getEngineerId());
+        assertNull(saved.getSettlementHoursMin());
+        assertNull(saved.getSettlementHoursMax());
+        assertNull(saved.getValidUntil());
+        assertNull(saved.getRemarks());
+        // 案件がnullなら顧客一致チェック対象外であり、旧案件との食い違いは発生しない。
+        verify(projectMapper, never()).selectById(any());
+    }
+
+    @Test
+    void appendRemark_備考追記で任意項目をNULL上書きしない() {
+        // ALWAYS化後は id+備考だけの部分更新だと他項目がNULL化するため、全行更新であることを担保する。
+        Quotation current = valid();
+        current.setId(1L);
+        current.setStatus("受注");
+        current.setProjectId(59L);
+        current.setEngineerId(4L);
+        current.setSettlementHoursMin(new BigDecimal("140"));
+        current.setSettlementHoursMax(new BigDecimal("180"));
+        current.setValidUntil(LocalDate.of(2027, 1, 31));
+        current.setRemarks("既存");
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(current);
+        when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
+
+        quotationService.appendRemark(1L, "追記");
+
+        org.mockito.ArgumentCaptor<Quotation> cap = org.mockito.ArgumentCaptor.forClass(Quotation.class);
+        verify(quotationMapper).updateById(cap.capture());
+        Quotation saved = cap.getValue();
+        assertEquals("既存\n追記", saved.getRemarks());
+        assertEquals(59L, saved.getProjectId());
+        assertEquals(4L, saved.getEngineerId());
+        assertEquals(new BigDecimal("140"), saved.getSettlementHoursMin());
+        assertEquals(new BigDecimal("180"), saved.getSettlementHoursMax());
+        assertEquals(LocalDate.of(2027, 1, 31), saved.getValidUntil());
+    }
+
     @Test
     void removeById_nonDraftRejected() {
         Quotation q = new Quotation();

@@ -1,6 +1,7 @@
 package com.ses.entity;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -30,7 +31,10 @@ public class Quotation {
     @NotNull(message = "顧客は必須です")
     private Long customerId;
 
+    // 任意項目は編集で空にした場合にNULLで保存できるようALWAYSにする（#180。部分更新経路は全行を読み込んでから更新すること）。
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long projectId;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long engineerId;
     /** 任意紐付け（参照のみ）。 */
     private Long proposalId;
@@ -42,13 +46,17 @@ public class Quotation {
     @PositiveOrZero(message = "単価は0以上で入力してください")
     private BigDecimal unitPrice;
 
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal settlementHoursMin;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal settlementHoursMax;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDate validUntil;
 
     /** '下書き','提出済','受注','失注' */
     private String status;
 
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String remarks;
 
     /** 商機からの変換元ID */
