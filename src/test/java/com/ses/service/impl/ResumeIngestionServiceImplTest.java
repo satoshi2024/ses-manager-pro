@@ -115,13 +115,23 @@ public class ResumeIngestionServiceImplTest {
         assertEquals(409, ex.getCode());
     }
 
+
+    /** 確定・中間保存は保存済み解析結果の JSON を実際に読むため、本物の ObjectMapper を使う。 */
+    private void useRealObjectMapper() {
+        org.springframework.test.util.ReflectionTestUtils.setField(resumeIngestionService, "objectMapper",
+                new ObjectMapper().findAndRegisterModules()
+                        .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS));
+    }
+
     @Test
     void confirm_success() {
+        useRealObjectMapper();
         Long jobId = 1L;
         ResumeIngestion job = new ResumeIngestion();
         job.setId(jobId);
         job.setLegalEntityId(1L);
         job.setStatus("要確認");
+        job.setParsedJson("{}");
 
         when(baseMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
         when(baseMapper.confirmForTenant(jobId, "default", 99L, null, 0)).thenReturn(1);
@@ -205,11 +215,13 @@ public class ResumeIngestionServiceImplTest {
     }
 
     private com.ses.dto.resume.ReviewedResumeDto reviewedWith(String employmentType) {
+        useRealObjectMapper();
         Long jobId = 1L;
         ResumeIngestion job = new ResumeIngestion();
         job.setId(jobId);
         job.setLegalEntityId(1L);
         job.setStatus("要確認");
+        job.setParsedJson("{}");
         when(baseMapper.selectByIdForTenant(jobId, "default")).thenReturn(job);
         com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
         com.ses.dto.resume.ReviewedResumeDto.EngineerPart ep = new com.ses.dto.resume.ReviewedResumeDto.EngineerPart();
@@ -462,5 +474,24 @@ public class ResumeIngestionServiceImplTest {
         assertTrue(saved.getValue().contains("辞書に無いスキル名です"));
         assertTrue(saved.getValue().contains("experienceYears"));
         assertTrue(saved.getValue().contains("INFERRED"));
+    }
+
+    @Test
+    void confirmとsaveReview_保存済み解析結果が空か壊れていれば拒否する() {
+        // 注記の照合ができないまま確定を通すと確認を飛ばせるため、再解析を促して止める。
+        // 中間保存も同様で、壊れた内容を注記の無い提出で上書きして洗い替えさせない
+        for (String broken : new String[] {null, "", "  ", "{壊れたJSON", "[1,2]", "\"文字列\""}) {
+            com.ses.dto.resume.ReviewedResumeDto dto = reviewedWithStored(broken, 5);
+
+            BusinessException confirmEx = assertThrows(BusinessException.class,
+                    () -> resumeIngestionService.confirm(1L, dto));
+            assertEquals("error.resume.parsedDataUnreadable", confirmEx.getMessage());
+
+            BusinessException saveEx = assertThrows(BusinessException.class,
+                    () -> resumeIngestionService.saveReview(1L, dto));
+            assertEquals("error.resume.parsedDataUnreadable", saveEx.getMessage());
+        }
+        verify(engineerService, never()).save(any(Engineer.class));
+        verify(baseMapper, never()).saveReviewForTenant(any(), any(), any(), any(), any());
     }
 }

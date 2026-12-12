@@ -440,10 +440,10 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
      */
     private void assertNotesConfirmed(ResumeIngestion job, ReviewedResumeDto dto) {
         assertSubmittedNotesConfirmed(dto);
-        JsonNode stored = storedParsedTree(job);
+        JsonNode stored = requireStoredParsedTree(job);
         JsonNode submitted = dto == null ? null : objectMapper.valueToTree(dto);
-        if (stored == null || submitted == null) {
-            return;
+        if (submitted == null) {
+            throw BusinessException.of("error.resume.parsedDataUnreadable");
         }
         for (OwnerMatch match : matchOwners(stored, submitted, dto)) {
             for (JsonNode note : notesOf(match.stored())) {
@@ -485,6 +485,21 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
     }
 
 
+    /**
+     * 保存済みの解析結果を必ず読める形で返す。空・破損・オブジェクトでない場合は拒否する。
+     * 要確認のジョブには解析結果が保存されているはずで、読めないまま確定や中間保存を通すと
+     * 注記の照合自体が無効になるため、再解析を促して止める。
+     */
+    private JsonNode requireStoredParsedTree(ResumeIngestion job) {
+        JsonNode stored = storedParsedTree(job);
+        if (stored == null || !stored.isObject()) {
+            log.warn("保存済みの解析結果が空か壊れているため処理を止めました: jobId={}",
+                    job == null ? null : job.getId());
+            throw BusinessException.of("error.resume.parsedDataUnreadable");
+        }
+        return stored;
+    }
+
     /** 保存済みの解析結果（解析直後は ParsedResumeDto、中間保存後は ReviewedResumeDto の JSON）。読めなければ null。 */
     private JsonNode storedParsedTree(ResumeIngestion job) {
         String json = job == null ? null : job.getParsedJson();
@@ -505,8 +520,10 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
      * これが無いと、中間保存を挟むだけで警告が見えなくなり、確定時の注記照合もすり抜けられる。
      */
     private void mergeStoredNotesAndWarnings(ResumeIngestion job, ReviewedResumeDto dto) {
-        JsonNode stored = storedParsedTree(job);
-        if (stored == null || dto == null) {
+        // 保存済みの解析結果が読めないまま中間保存で上書きすると、注記も警告も無い内容に
+        // 洗い替えられて確定時の照合をすり抜けられるため、ここでも拒否して再解析を促す
+        JsonNode stored = requireStoredParsedTree(job);
+        if (dto == null) {
             return;
         }
         List<String> warnings = new ArrayList<>();
