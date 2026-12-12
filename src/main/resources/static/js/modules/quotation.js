@@ -7,6 +7,9 @@ const QUOTATION_TRANSITIONS = {
     '失注': []
 };
 
+// 削除確認ダイアログで対象を表示するため、一覧の最新レコードを保持する（#181）。
+let quotationRecordsById = {};
+
 document.addEventListener('DOMContentLoaded', () => {
     loadQuotations(1);
     document.getElementById('btnSearchQuotation').addEventListener('click', () => loadQuotations(1));
@@ -42,6 +45,8 @@ function loadSelect(url, sel, valueField, labelFn, selected) {
     return fetch(url).then(res => res.json()).then(data => {
         if (data.code !== 200) return;
         const records = data.data.records || data.data || [];
+        quotationRecordsById = {};
+        records.forEach(q => { quotationRecordsById[q.id] = q; });
         sel.innerHTML = '<option value=""></option>';
         records.forEach(r => {
             const opt = document.createElement('option');
@@ -311,6 +316,8 @@ function changeQuotationStatus(id, newStatus) {
                      <input class="form-check-input" type="checkbox" id="createDraftChecked" checked>
                    </div>`,
             showCancelButton: true,
+            confirmButtonText: SES.i18n.t('quotation.btn.win', '受注を申請'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
             preConfirm: () => {
                 const cb = document.getElementById('createDraftChecked');
                 return cb ? cb.checked : false;
@@ -340,17 +347,30 @@ function createQuotationDraft(id) {
 }
 
 function deleteQuotation(id) {
+    const target = quotationRecordsById[id];
+    const text = target
+        ? SES.i18n.t('quotation.confirm.deleteTarget', [target.quotationNo || '', target.title || ''],
+            '見積「' + (target.quotationNo || '') + '（' + (target.title || '') + '）」を削除しますか？この操作は取り消せません。')
+        : SES.i18n.t('quotation.confirm.delete', 'この見積を削除しますか？この操作は取り消せません。');
     Swal.fire({
         title: SES.i18n.t('common.title.confirm', '確認'),
+        text: text,
         icon: 'warning',
-        showCancelButton: true
+        showCancelButton: true,
+        confirmButtonText: SES.i18n.t('common.btn.delete', '削除する'),
+        cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル'),
+        confirmButtonColor: '#dc3545'
     }).then(r => {
         if (!r.isConfirmed) return;
         fetch(`/api/quotations/${id}`, { method: 'DELETE', headers: SES.csrf.header() })
             .then(res => res.json()).then(data => {
-                if (data.code === 200) loadQuotations(1);
-                else alert(data.message);
-            });
+                if (data.code === 200) {
+                    SES.toast.success(SES.i18n.t('common.msg.deleteSuccess', '削除しました'));
+                    loadQuotations(1);
+                } else {
+                    SES.toast.error(data.message);
+                }
+            }).catch(err => SES.toast.error(err.message));
     });
 }
 
