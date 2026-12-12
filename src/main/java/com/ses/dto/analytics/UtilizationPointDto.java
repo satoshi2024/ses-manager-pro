@@ -4,6 +4,7 @@ import lombok.Data;
 
 /**
  * 稼動率推移(月次1ポイント分)DTO
+ * benchCount の画面表示名は「契約なし数」(契約ベースで、ステータスBenchの人数とは異なる)。
  */
 @Data
 public class UtilizationPointDto {
