@@ -216,7 +216,7 @@
             <div class="card bg-card border-dark shadow-sm h-100">
                 <div class="card-header bg-transparent border-dark px-4 py-3 d-flex justify-content-between align-items-center">
                     <h6 class="mb-0 text-white fw-bold">
-                        <i class="bi bi-graph-up-arrow me-2 text-accent-blue"></i><span th:text="#{dashboard.utilizationForecast.title}">将来稼働率・待機予測</span>
+                        <i class="bi bi-graph-up-arrow me-2 text-accent-blue"></i><span th:text="#{dashboard.utilizationForecast.title}">将来稼働率・契約なし予測</span>
                     </h6>
                     <div class="d-flex align-items-center gap-2">
                         <select id="forecast-months-selector" class="form-select form-select-sm form-select-dark bg-secondary text-white border-dark w-auto">
@@ -229,7 +229,7 @@
                     <div class="chart-container" style="position: relative; height:280px; width:100%">
                         <canvas id="utilizationForecastChart"></canvas>
                     </div>
-                    <small class="text-muted d-block mt-2" th:text="#{dashboard.utilizationForecast.note}">※契約終了日および自動更新設定に基づく稼働率・待機数の予測値です。</small>
+                    <small class="text-muted d-block mt-2" th:text="#{dashboard.utilizationForecast.note}">※「契約なし」は在籍要員から契約で稼働中の要員を除いた人数（提案中を含む）で、KPI「現在の待機数」（待機ステータスの人数）とは集計基準が異なります。契約終了日および自動更新設定に基づく予測値です。</small>
                 </div>
             </div>
         </div>

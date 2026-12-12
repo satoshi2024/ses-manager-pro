@@ -569,7 +569,7 @@ function renderUtilizationForecastChart(monthlyData) {
                 },
                 {
                     type: 'bar',
-                    label: SES.i18n.t('dashboard.utilizationForecast.benchLabel', 'Bench見込み (名)'),
+                    label: SES.i18n.t('dashboard.utilizationForecast.benchLabel', '契約なし見込み (名)'),
                     data: benchCounts,
                     backgroundColor: 'rgba(220, 53, 69, 0.7)',
                     borderColor: '#dc3545',
