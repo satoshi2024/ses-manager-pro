@@ -116,6 +116,7 @@ public class WorkRecordApiControllerTest {
         dto.setContractId(workRecordId + 100);
         dto.setContractNo("C-" + workRecordId);
         dto.setEngineerName("要員" + workRecordId);
+        dto.setProjectName("案件" + workRecordId);
         dto.setDaysPending(daysPending);
         return dto;
     }
@@ -137,6 +138,8 @@ public class WorkRecordApiControllerTest {
                 .andExpect(jsonPath("$.data.items.length()").value(2))
                 // 滞留日数の降順（長い順）で並ぶこと。
                 .andExpect(jsonPath("$.data.items[0].workRecordId").value(2))
+                .andExpect(jsonPath("$.data.items[0].engineerName").value("要員2"))
+                .andExpect(jsonPath("$.data.items[0].projectName").value("案件2"))
                 .andExpect(jsonPath("$.data.items[0].daysPending").value(5))
                 .andExpect(jsonPath("$.data.items[1].workRecordId").value(1))
                 .andExpect(jsonPath("$.data.items[1].daysPending").value(2));

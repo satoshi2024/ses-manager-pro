@@ -12,6 +12,7 @@ public class PendingApprovalItemDto {
     private Long contractId;
     private String contractNo;
     private String engineerName;
+    private String projectName;
     /** 提出済のまま最後に更新されてからの経過日数。 */
     private int daysPending;
     /** MyBatis マッピング用。API レスポンスには出さない。 */

@@ -150,7 +150,10 @@ function renderPendingApprovalSummary(summary) {
     (summary.items || []).forEach(item => {
         const tr = `
             <tr>
-                <td>${SES.escapeHtml(item.engineerName || '-')}</td>
+                <td>
+                    <div class="fw-bold text-white">${SES.escapeHtml(item.engineerName || '-')}</div>
+                    <div class="small text-muted">${SES.escapeHtml(item.projectName || '-')}</div>
+                </td>
                 <td class="font-monospace text-muted">${SES.escapeHtml(item.contractNo || '-')}</td>
                 <td>${SES.i18n.t('workRecord.pending.daysValue', { days: item.daysPending })}</td>
             </tr>
