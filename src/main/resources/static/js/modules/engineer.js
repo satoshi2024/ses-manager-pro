@@ -78,6 +78,10 @@ $(document).ready(function() {
 
     // Load station names lazily when the modal is opened
     $('#engineerModal').on('show.bs.modal', function () {
+        // 新規/編集で見出しと保存ボタンを切り替える（#269。候補者 #220 と同じ形）
+        const isEdit = !!$('#eng-id').val();
+        $('#engineerModalTitle').text(SES.i18n.t(isEdit ? 'engineer.edit' : 'engineer.new'));
+        $('#engineerSaveLabel').text(SES.i18n.t(isEdit ? 'common.update' : 'common.create'));
         if (!window.stationsLoaded) {
             loadAllStations();
         }
@@ -421,7 +425,7 @@ function renderEngineers(records) {
 <div class="d-flex flex-wrap justify-content-end align-items-center gap-1"><div class="btn-group btn-group-sm" role="group">
                         <a href="/engineer/detail?id=${eng.id}" class="btn btn-outline-secondary text-light border-secondary"><i class="bi bi-eye"></i></a>
                         <button type="button" class="btn btn-outline-info text-info border-info" onclick="editEngineer(${eng.id})"><i class="bi bi-pencil"></i></button>
-                        <button type="button" class="btn btn-outline-danger text-danger border-danger" onclick="deleteEngineer(${eng.id})"><i class="bi bi-trash"></i></button>
+                        <button type="button" class="btn btn-outline-danger text-danger border-danger" onclick="deleteEngineer(${eng.id}, ${eng.version != null ? eng.version : 1})"><i class="bi bi-trash"></i></button>
                     </div>
                 </div>
 </td>
@@ -509,6 +513,10 @@ function extractInitials(fullName, kanaName) {
         }
     }
     
+    // initial_name は VARCHAR(10)。語数が多いフリガナでも上限内に収める（#267）
+    while (initials.length > 1 && initials.join('.').length > 10) {
+        initials.pop();
+    }
     return initials.length > 0 ? initials.join('.') : '?';
 }
 
@@ -585,7 +593,8 @@ function saveEngineer() {
         },
         error: function(err) {
             console.error(err);
-            Toast.error(SES.i18n.t('error.networkError'));
+            // 入力エラー（400）の項目別文言をそのまま出す（#266）
+            Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
         }
     });
 }
@@ -601,6 +610,7 @@ async function exportEngineers() {
         employmentType: $('#searchEmpType').val(),
         salesUserId: $('#searchSalesUser').val(),
         riskLevel: $('#searchRiskLevel').val(),
+        accountLinked: $('#searchAccountLink').val(),
         skillIds: selectedSkills
     };
     await SES.download('/api/engineers/export?' + $.param(params, true), '要員一覧.xlsx');
@@ -613,6 +623,7 @@ async function exportEngineersCsv() {
         employmentType: $('#searchEmpType').val(),
         salesUserId: $('#searchSalesUser').val(),
         riskLevel: $('#searchRiskLevel').val(),
+        accountLinked: $('#searchAccountLink').val(),
         skillIds: $('#searchSkill').val()
     };
     await SES.download('/api/engineers/export-csv?' + $.param(params, true), '要員一覧.csv');
@@ -665,7 +676,7 @@ function renderCsvResult(result) {
     modal.show();
 }
 
-function deleteEngineer(id) {
+function deleteEngineer(id, version) {
     Swal.fire({
         title: SES.i18n.t('common.deleteConfirmTitle'),
         text: SES.i18n.t('confirm.deleteEngineer'),
@@ -680,6 +691,8 @@ function deleteEngineer(id) {
             $.ajax({
                 url: '/api/engineers/' + id,
                 method: 'DELETE',
+                // 削除APIは楽観ロックの version が必須（#263。顧客削除 #204 と同じ形）
+                data: { version: version != null ? version : 1 },
                 success: function(res) {
                     if (res.code === 200) {
                         Toast.success(SES.i18n.t('success.delete'));
@@ -690,7 +703,7 @@ function deleteEngineer(id) {
                 },
                 error: function(err) {
                     console.error(err);
-                    Toast.error(SES.i18n.t('error.networkError'));
+                    Toast.error((err.responseJSON && err.responseJSON.message) || SES.i18n.t('error.networkError'));
                 }
             });
         }

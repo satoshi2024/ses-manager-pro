@@ -227,6 +227,9 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
                              @org.apache.ibatis.annotations.Param("tenantId") String tenantId,
                              @org.apache.ibatis.annotations.Param("expectedVersion") Integer expectedVersion);
 
+    // 希望単価・所属組織・原価部門・経験年数・都道府県・鉄道会社・経歴サマリは
+    // 編集で空にしたらNULLへ戻せるよう、nullでも常に書く（#268。Engineer側のALWAYSと揃える）。
+    // それ以外の項目は部分更新の呼出元を壊さないよう、nullなら書かない。
     @org.apache.ibatis.annotations.Update("""
         <script>
         UPDATE t_engineer
@@ -239,18 +242,18 @@ public interface EngineerMapper extends BaseMapper<Engineer> {
           <if test="engineer.nationality != null">nationality = #{engineer.nationality},</if>
           <if test="engineer.nearestStation != null">nearest_station = #{engineer.nearestStation},</if>
           <if test="engineer.phone != null">phone = #{engineer.phone},</if>
-          <if test="engineer.prefecture != null">prefecture = #{engineer.prefecture},</if>
-          <if test="engineer.railwayCompany != null">railway_company = #{engineer.railwayCompany},</if>
+          prefecture = #{engineer.prefecture},
+          railway_company = #{engineer.railwayCompany},
           <if test="engineer.employmentType != null">employment_type = #{engineer.employmentType},</if>
           <if test="engineer.status != null">status = #{engineer.status},</if>
-          <if test="engineer.expectedUnitPrice != null">expected_unit_price = #{engineer.expectedUnitPrice},</if>
-          <if test="engineer.costCenterId != null">cost_center_id = #{engineer.costCenterId},</if>
-          <if test="engineer.organizationId != null">organization_id = #{engineer.organizationId},</if>
+          expected_unit_price = #{engineer.expectedUnitPrice},
+          cost_center_id = #{engineer.costCenterId},
+          organization_id = #{engineer.organizationId},
           <if test="engineer.overtimeExemptFlag != null">overtime_exempt_flag = #{engineer.overtimeExemptFlag},</if>
           <if test="engineer.availableDate != null">available_date = #{engineer.availableDate},</if>
-          <if test="engineer.experienceYears != null">experience_years = #{engineer.experienceYears},</if>
+          experience_years = #{engineer.experienceYears},
           <if test="engineer.japaneseLevel != null">japanese_level = #{engineer.japaneseLevel},</if>
-          <if test="engineer.resumeSummary != null">resume_summary = #{engineer.resumeSummary},</if>
+          resume_summary = #{engineer.resumeSummary},
           <if test="engineer.photoUrl != null">photo_url = #{engineer.photoUrl},</if>
           <if test="engineer.remarks != null">remarks = #{engineer.remarks},</if>
           version = version + 1

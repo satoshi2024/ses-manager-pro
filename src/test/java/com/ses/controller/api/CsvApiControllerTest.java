@@ -131,6 +131,36 @@ class CsvApiControllerTest {
         verify(engineerCsvService, times(3)).writeCsvRows(any(), any(Writer.class));
     }
 
+
+    /** #270: CSV出力にもログインアカウント絞り込み（紐付け済/未紐付け）が反映される */
+    @Test
+    @WithMockUser
+    void exportEngineersCsv_appliesAccountLinkedFilter() throws Exception {
+        when(engineerService.count(any())).thenReturn(0L);
+        when(engineerService.list(org.mockito.ArgumentMatchers.<Wrapper<Engineer>>any()))
+                .thenReturn(List.of());
+        com.ses.service.accounting.AccountingTenantContextHolder.setTenantId("default");
+        try {
+            mockMvc.perform(get("/api/engineers/export-csv").param("accountLinked", "true"))
+                    .andExpect(status().isOk());
+            ArgumentCaptor<Wrapper<Engineer>> captor = ArgumentCaptor.captor();
+            verify(engineerService).count(captor.capture());
+            String sql = captor.getValue().getSqlSegment();
+            assertTrue(sql.contains("EXISTS (SELECT 1 FROM t_engineer_account_link"), sql);
+            assertTrue(((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) captor.getValue())
+                    .getParamNameValuePairs().containsValue("default"));
+
+            mockMvc.perform(get("/api/engineers/export-csv").param("accountLinked", "false"))
+                    .andExpect(status().isOk());
+            ArgumentCaptor<Wrapper<Engineer>> captor2 = ArgumentCaptor.captor();
+            verify(engineerService, times(2)).count(captor2.capture());
+            String sql2 = captor2.getAllValues().get(1).getSqlSegment();
+            assertTrue(sql2.contains("NOT EXISTS (SELECT 1 FROM t_engineer_account_link"), sql2);
+        } finally {
+            com.ses.service.accounting.AccountingTenantContextHolder.clear();
+        }
+    }
+
     @Test
     @WithMockUser
     void exportEngineersCsv_rejectsHighRiskCandidateSetBeforeScoring() throws Exception {

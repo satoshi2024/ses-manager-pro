@@ -106,11 +106,13 @@ public class ExportApiController {
             @RequestParam(required = false) List<Long> skillIds,
             @RequestParam(required = false) Long salesUserId,
             @RequestParam(required = false) String riskLevel,
+            @RequestParam(required = false) Boolean accountLinked,
             HttpServletResponse response) throws IOException {
 
         com.ses.service.export.ExportConcurrencyLimiter.acquire();
         try {
-            exportEngineersInternal(fullName, status, employmentType, skillIds, salesUserId, riskLevel, response);
+            exportEngineersInternal(fullName, status, employmentType, skillIds, salesUserId, riskLevel,
+                    accountLinked, response);
         } finally {
             com.ses.service.export.ExportConcurrencyLimiter.release();
         }
@@ -118,6 +120,7 @@ public class ExportApiController {
 
     private void exportEngineersInternal(String fullName, String status, String employmentType,
                                          List<Long> skillIds, Long salesUserId, String riskLevel,
+                                         Boolean accountLinked,
                                          HttpServletResponse response) throws IOException {
 
         LambdaQueryWrapper<Engineer> queryWrapper = new LambdaQueryWrapper<>();
@@ -144,6 +147,13 @@ public class ExportApiController {
             queryWrapper.apply("EXISTS (SELECT 1 FROM t_engineer_sales es "
                     + "WHERE es.engineer_id = t_engineer.id AND es.sales_user_id = {0} "
                     + "AND es.released_at IS NULL AND es.deleted_flag = 0)", salesUserId);
+        }
+        // ログインアカウント紐付けの絞り込みも一覧と同じ条件で反映する（#270）
+        if (accountLinked != null) {
+            String tenantId = AccountingTenantContextHolder.requireTenantContext();
+            queryWrapper.apply((accountLinked ? "EXISTS" : "NOT EXISTS")
+                    + " (SELECT 1 FROM t_engineer_account_link l "
+                    + "WHERE l.engineer_id = t_engineer.id AND l.tenant_id = {0})", tenantId);
         }
         // 画面と同じ組織scope∩DataScopeの母集団をSQLへ注入する。
         java.util.Set<Long> allowed = effectiveEngineerIds();
@@ -185,6 +195,7 @@ public class ExportApiController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Long customerId,
             @RequestParam(required = false) Long salesUserId,
+            @RequestParam(required = false) Boolean salesUnassigned,
             @RequestParam(required = false) String contractNo,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDateTo,
@@ -194,14 +205,15 @@ public class ExportApiController {
 
         com.ses.service.export.ExportConcurrencyLimiter.acquire();
         try {
-            exportContractsInternal(status, customerId, salesUserId, contractNo, endDateFrom, endDateTo,
-                    customerName, keyword, response);
+            exportContractsInternal(status, customerId, salesUserId, salesUnassigned, contractNo,
+                    endDateFrom, endDateTo, customerName, keyword, response);
         } finally {
             com.ses.service.export.ExportConcurrencyLimiter.release();
         }
     }
 
-    private void exportContractsInternal(String status, Long customerId, Long salesUserId, String contractNo,
+    private void exportContractsInternal(String status, Long customerId, Long salesUserId,
+                                         Boolean salesUnassigned, String contractNo,
                                          LocalDate endDateFrom, LocalDate endDateTo, String customerName,
                                          String keyword, HttpServletResponse response) throws IOException {
         String tenantId = AccountingTenantContextHolder.requireTenantContext();
@@ -212,6 +224,10 @@ public class ExportApiController {
         }
         if (customerId != null) {
             queryWrapper.eq("customer_id", customerId);
+        }
+        if (Boolean.TRUE.equals(salesUnassigned)) {
+            // #284: 担当営業未設定（sales_user_id IS NULL）。一覧検索と同じ条件
+            queryWrapper.isNull("sales_user_id");
         }
         if (salesUserId != null) {
             queryWrapper.eq("sales_user_id", salesUserId);

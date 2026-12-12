@@ -244,10 +244,9 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         boolean historyChanged = recordAccountingHistory(engineer.getId());
         // 要員自身の所属組織（organizationId）はscope派生SQLの一次情報。変更後もTTLが切れる
         // まで旧scopeの母集団が返らないよう進める（第十四次Review P1-3）。
-        // organizationIdはupdate-strategy:not_nullのため、リクエストがnullなら未変更のまま
-        // （old値が維持される）。nullの場合はここで比較する意味がないので対象から外す。
-        boolean organizationChanged = engineer.getOrganizationId() != null
-                && !Objects.equals(old.getOrganizationId(), engineer.getOrganizationId());
+        // organizationIdは空にしたらNULL保存される（#268）ため、nullへの変更も
+        // 所属変更としてepoch前進・scope無効化の対象にする。
+        boolean organizationChanged = !Objects.equals(old.getOrganizationId(), engineer.getOrganizationId());
         if (organizationChanged || historyChanged) {
             authorizationEpochFence.advance(EngineerEpochAnchors.of(old));
         }
@@ -300,8 +299,7 @@ public class EngineerServiceImpl extends ServiceImpl<EngineerMapper, Engineer> i
         boolean updated = super.updateById(entity);
         if (updated) {
             boolean historyChanged = recordAccountingHistory(entity.getId());
-            boolean organizationChanged = entity.getOrganizationId() != null
-                    && !Objects.equals(current.getOrganizationId(), entity.getOrganizationId());
+            boolean organizationChanged = !Objects.equals(current.getOrganizationId(), entity.getOrganizationId());
             if (organizationChanged || historyChanged) {
                 authorizationEpochFence.advance(EngineerEpochAnchors.of(current));
             }

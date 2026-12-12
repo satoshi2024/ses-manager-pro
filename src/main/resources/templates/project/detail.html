@@ -29,7 +29,7 @@
                     <span class="badge bg-secondary ms-1" id="pd-priority"></span>
                 </div>
                 <div class="row g-3">
-                    <div class="col-md-4"><label class="form-label text-muted small mb-1">顧客ID</label><div class="text-white" id="pd-customerId"></div></div>
+                    <div class="col-md-4"><label class="form-label text-muted small mb-1" th:text="#{project.customer}">顧客</label><div class="text-white" id="pd-customerId"></div></div>
                     <div class="col-md-4"><label class="form-label text-muted small mb-1">商流</label><div class="text-white" id="pd-flow"></div></div>
                     <div class="col-md-4"><label class="form-label text-muted small mb-1">商機ID</label><div class="text-white" id="pd-opportunity"></div></div>
                     <div class="col-md-4"><label class="form-label text-muted small mb-1">単価（下限）</label><div class="text-white" id="pd-unitMin"></div></div>
@@ -38,6 +38,7 @@
                     <div class="col-md-4"><label class="form-label text-muted small mb-1">勤務地</label><div class="text-white" id="pd-location"></div></div>
                     <div class="col-md-4"><label class="form-label text-muted small mb-1">リモート</label><div class="text-white" id="pd-remote"></div></div>
                     <div class="col-md-4"><label class="form-label text-muted small mb-1">期間</label><div class="text-white" id="pd-period"></div></div>
+                    <div class="col-12"><label class="form-label text-muted small mb-1" th:text="#{project.table.required_skills}">要求スキル</label><div class="text-white" id="pd-skills"></div></div>
                     <div class="col-12"><label class="form-label text-muted small mb-1">案件概要</label><div class="text-white" id="pd-description"></div></div>
                     <div class="col-12"><label class="form-label text-muted small mb-1">備考</label><div class="text-white" id="pd-remarks"></div></div>
                 </div>

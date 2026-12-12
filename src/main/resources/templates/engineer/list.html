@@ -194,7 +194,7 @@
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
-                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-accent-blue"></i><th:block th:text="#{engineer.new}">要員登録</th:block></h5>
+                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-accent-blue"></i><span id="engineerModalTitle" th:text="#{engineer.new}">要員登録</span></h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
@@ -203,11 +203,11 @@
                         <input type="hidden" id="eng-version">
                         <div class="mb-3">
                             <label class="form-label text-muted small"><th:block th:text="#{engineer.name}">氏名</th:block> <span class="text-danger">*</span></label>
-                            <input type="text" id="eng-fullName" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{engineer.placeholder.name}" placeholder="例: 山田 太郎" required>
+                            <input type="text" id="eng-fullName" maxlength="100" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{engineer.placeholder.name}" placeholder="例: 山田 太郎" required>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{engineer.nameKana}">フリガナ</label>
-                            <input type="text" id="eng-fullNameKana" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{engineer.placeholder.nameKana}">
+                            <input type="text" id="eng-fullNameKana" maxlength="100" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{engineer.placeholder.nameKana}">
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
@@ -234,7 +234,7 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{engineer.expectedPrice}">希望単価 (円)</label>
-                            <input type="number" id="eng-expectedUnitPrice" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{engineer.placeholder.price}" min="0">
+                            <input type="number" id="eng-expectedUnitPrice" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{engineer.placeholder.price}" min="0" max="9999999999">
                         </div>
                         <!-- 部門損益の帰属基準。ここが未設定の要員は管理会計で「未配賦」になる。 -->
                         <div class="mb-3">
@@ -250,7 +250,7 @@
                             <div class="input-group input-group-sm">
                                 <span class="input-group-text bg-dark border-dark text-muted"><i class="bi bi-train-front"></i></span>
                                 <!-- 候補は engineer.js が /data/station_names.json から読み込み、SES.autocomplete で前方一致サジェストする -->
-                                <input type="text" id="eng-nearestStation" class="form-control form-control-dark bg-secondary text-white border-dark" data-suggest="station" th:placeholder="#{engineer.placeholder.station}" autocomplete="off">
+                                <input type="text" id="eng-nearestStation" maxlength="100" class="form-control form-control-dark bg-secondary text-white border-dark" data-suggest="station" th:placeholder="#{engineer.placeholder.station}" autocomplete="off">
                             </div>
                             <!-- 駅名に紐づく路線（鉄道会社）を選択。同名駅が複数路線に存在するため選択式にする -->
                             <div class="input-group input-group-sm mt-2">
@@ -276,7 +276,7 @@
                 <div class="modal-footer border-dark bg-dark">
                     <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
                     <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="saveEngineer()">
-                        <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.create}">登録</th:block>
+                        <i class="bi bi-check-lg me-1"></i><span id="engineerSaveLabel" th:text="#{common.create}">新規作成</span>
                     </button>
                 </div>
             </div>

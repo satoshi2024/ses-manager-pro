@@ -1,0 +1,114 @@
+package com.ses.service.impl;
+
+import com.ses.entity.Engineer;
+import com.ses.service.EngineerService;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.jdbc.Sql;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * #268: 編集で希望単価・所属組織などを空にして保存したら未設定（NULL）に戻ることを
+ * H2上で検証する。画面は空欄を null で送るが、更新SQLが null 項目を除外していた。
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+@Sql(scripts = "/sql/engineer-schema-h2.sql")
+@Transactional
+@com.ses.test.EnableDefaultTenantTestContext
+class EngineerClearFieldsIntegrationTest {
+
+    @Autowired
+    private EngineerService engineerService;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    private Engineer saveEngineerWithOptionalFields() {
+        Engineer e = new Engineer();
+        e.setFullName("空欄化検証太郎");
+        e.setEmploymentType("正社員");
+        e.setStatus("Bench");
+        e.setExperienceYears(5);
+        e.setExpectedUnitPrice(new BigDecimal("800000"));
+        e.setOrganizationId(7L);
+        e.setCostCenterId(3L);
+        e.setNearestStation("東京");
+        e.setPrefecture("東京都");
+        e.setRailwayCompany("JR山手線");
+        e.setResumeSummary("経歴サマリ");
+        e.setPhone("090-0000-0000");
+        e.setNationality("日本");
+        assertTrue(engineerService.save(e));
+        return engineerService.getById(e.getId());
+    }
+
+    @Test
+    void 編集で空にした任意項目はNULL保存され対象外項目は残る() {
+        Engineer saved = saveEngineerWithOptionalFields();
+
+        // 一覧モーダルが送る形（空欄は null、経験年数だけ変更）
+        Engineer update = new Engineer();
+        update.setId(saved.getId());
+        update.setVersion(saved.getVersion());
+        update.setFullName(saved.getFullName());
+        update.setEmploymentType("正社員");
+        update.setStatus("Bench");
+        update.setExperienceYears(6);
+        update.setExpectedUnitPrice(null);
+        update.setOrganizationId(null);
+        update.setCostCenterId(null);
+        update.setNearestStation("");
+        update.setPrefecture(null);
+        update.setRailwayCompany(null);
+        update.setResumeSummary(null);
+
+        assertTrue(engineerService.updateWithStatusGuard(update));
+
+        Engineer after = engineerService.getById(saved.getId());
+        assertNotNull(after);
+        assertEquals(6, after.getExperienceYears(), "変更した項目は反映されること");
+        assertNull(after.getExpectedUnitPrice(), "希望単価が未設定に戻ること");
+        assertNull(after.getOrganizationId(), "所属組織が未設定に戻ること");
+        assertNull(after.getCostCenterId(), "原価部門が未設定に戻ること");
+        assertNull(after.getPrefecture(), "都道府県が未設定に戻ること");
+        assertNull(after.getRailwayCompany(), "鉄道会社が未設定に戻ること");
+        assertNull(after.getResumeSummary(), "経歴サマリが未設定に戻ること");
+        // フォームが送らない項目（電話・国籍）は巻き添えで消えないこと
+        assertEquals("090-0000-0000", after.getPhone());
+        assertEquals("日本", after.getNationality());
+
+        Long nullCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM t_engineer WHERE id = ? AND expected_unit_price IS NULL "
+                        + "AND organization_id IS NULL AND cost_center_id IS NULL",
+                Long.class, saved.getId());
+        assertEquals(1L, nullCount, "DB上もNULLになっていること");
+    }
+
+    @Test
+    void updateById経路でも任意項目を空にできる() {
+        Engineer saved = saveEngineerWithOptionalFields();
+        saved.setExpectedUnitPrice(null);
+        saved.setOrganizationId(null);
+        saved.setExperienceYears(null);
+
+        assertTrue(engineerService.updateById(saved));
+
+        Engineer after = engineerService.getById(saved.getId());
+        assertNotNull(after);
+        assertNull(after.getExpectedUnitPrice());
+        assertNull(after.getOrganizationId());
+        assertNull(after.getExperienceYears());
+        assertEquals("090-0000-0000", after.getPhone(), "対象外項目は残ること");
+    }
+}

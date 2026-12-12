@@ -334,6 +334,25 @@ class ContractApiControllerTest {
                 .andExpect(jsonPath("$.data.contractNo").value("C-202607-0001"));
     }
 
+    // #283: 編集モーダルが再表示する端数処理ルール・原価部門・見積IDを詳細応答に含める
+    // （欠けると空欄表示→次保存で fractionRule が明示null送信され消える）
+    @Test
+    void getById_端数処理ルールと原価部門と見積IDを返す() throws Exception {
+        Contract c = new Contract();
+        c.setId(10L);
+        c.setContractNo("C-202701-0106");
+        c.setFractionRule("QA4端数メモ");
+        c.setCostCenterId(3L);
+        c.setQuotationId(55L);
+        when(contractMapper.selectByIdForTenant(10L, "tenant-a")).thenReturn(c);
+
+        mockMvc.perform(get("/api/contracts/10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fractionRule").value("QA4端数メモ"))
+                .andExpect(jsonPath("$.data.costCenterId").value(3))
+                .andExpect(jsonPath("$.data.quotationId").value(55));
+    }
+
     @Test
     void changeStatus_解約日を渡すとサービスへ引き継がれる() throws Exception {
         Map<String, Object> body = Map.of("status", "解約", "cancelDate", "2026-07-15");

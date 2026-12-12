@@ -1124,6 +1124,13 @@ a:hover {
     background-color: rgba(0,0,0,0.05);
     border-color: var(--border-light);
 }
+/* .card は backdrop-filter で stacking context を作るため、カード内ドロップダウンが
+   次のカードの下に隠れる（#271 要員詳細の担当営業メニュー）。開いている間だけ
+   カード自体を前面に出す（ヘッダー1020・サイドバー1030・モーダル1055より下）。 */
+.card:has(.dropdown-menu.show) {
+    position: relative;
+    z-index: 1010;
+}
 
 /* Tables */
 .table-theme {

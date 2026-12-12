@@ -332,7 +332,7 @@ class EngineerServiceImplTest {
     }
 
     @Test
-    void 所属組織を指定しない更新は組織行をlockせず要員行だけを取る() {
+    void 所属組織を空にする更新は組織行をlockせずepochを進める() {
         Engineer old = Engineer.builder().fullName("要員A").organizationId(100L).legalEntityId(10L)
                 .tenantId("default").build();
         old.setId(1L);
@@ -347,7 +347,9 @@ class EngineerServiceImplTest {
         // lockReferenced(null) は何もしない（OrganizationShareLock の契約）。呼出しは引数nullの1回だけ。
         verify(organizationShareLock).lockReferenced(isNull());
         verify(organizationShareLock, never()).lockReferenced(eq(100L));
-        verify(authorizationEpochFence, never()).advance(any());
+        // #268: 所属組織nullは「未指定」ではなく「空にする」変更としてNULL保存されるため、
+        // scope派生SQLの一次情報が変わりepochを進める。
+        verify(authorizationEpochFence).advance(ENGINEER_ANCHOR);
     }
 
     @Test

@@ -56,7 +56,7 @@ public class InboundEventAdminServiceImpl implements InboundEventAdminService {
     @Override
     public InboundEventAdminPage page(long current, long size, String status, String providerName) {
         String safeStatus = normalizeStatus(status);
-        String safeProvider = normalizeProvider(providerName);
+        String safeProvider = providerLikePattern(providerName);
         var safePage = PageUtils.safePage(Math.min(Math.max(current, 1L), MAX_PAGE_NUMBER), size, 25, 100);
         long offset = (safePage.getCurrent() - 1L) * safePage.getSize();
         List<InboundEventAdminDto> records = inboundEventMapper.selectAdminPage(
@@ -201,10 +201,11 @@ public class InboundEventAdminServiceImpl implements InboundEventAdminService {
         return value;
     }
 
-    private String normalizeProvider(String value) {
+    /** 連携元は部分一致で検索する（#278）。LIKE のワイルドカードは入力として扱わない。 */
+    private String providerLikePattern(String value) {
         if (!StringUtils.hasText(value)) return null;
         if (!PROVIDER_PATTERN.matcher(value).matches()) throw new IllegalArgumentException("invalid provider filter");
-        return value;
+        return "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
     }
 
     private void requireReason(String value) {

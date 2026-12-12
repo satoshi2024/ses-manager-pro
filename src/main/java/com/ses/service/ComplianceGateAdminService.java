@@ -74,6 +74,9 @@ public interface ComplianceGateAdminService {
 
     ComplianceResponsibleAssignment endAssignment(Long assignmentId, String reason);
 
+    /** 自テナントの担当割当一覧（就業場所名・担当者名付き。有効・終了済みの両方）。 */
+    List<com.ses.dto.compliance.ComplianceAssignmentDto> listAssignments();
+
     List<ComplianceMappingReviewRequirementGroup> listRequirementGroups(Long mappingId);
 
     /** mappingにrequirement groupを追加し、policy変更をmapping versionのreview_policy_hashへ反映する。 */

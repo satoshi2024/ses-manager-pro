@@ -121,6 +121,104 @@ class EngineerApiControllerValidationTest {
                 .andExpect(jsonPath("$.code").value(400));
     }
 
+
+    /** #266: 氏名101文字は500ではなく項目別の400になる */
+    @Test
+    void save_fullNameTooLong_returns400WithFieldMessage() throws Exception {
+        Engineer engineer = Engineer.builder()
+                .fullName("あ".repeat(101))
+                .employmentType("正社員")
+                .status("Bench")
+                .build();
+
+        mockMvc.perform(post("/api/engineers").with(tenantAuthentication()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(engineer)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("氏名は100文字以内で入力してください")));
+        org.mockito.Mockito.verify(engineerService, org.mockito.Mockito.never()).save(any(Engineer.class));
+    }
+
+    /** #266: 希望単価11桁は500ではなく項目別の400になる */
+    @Test
+    void save_expectedUnitPriceTooManyDigits_returns400WithFieldMessage() throws Exception {
+        Engineer engineer = Engineer.builder()
+                .fullName("山田太郎")
+                .employmentType("正社員")
+                .status("Bench")
+                .expectedUnitPrice(new BigDecimal("99999999999"))
+                .build();
+
+        mockMvc.perform(post("/api/engineers").with(tenantAuthentication()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(engineer)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("希望単価は10桁以内の整数で入力してください")));
+        org.mockito.Mockito.verify(engineerService, org.mockito.Mockito.never()).save(any(Engineer.class));
+    }
+
+    /** #266: フリガナ・最寄り駅の桁あふれも項目別の400になる */
+    @Test
+    void save_kanaAndStationTooLong_returns400WithFieldMessages() throws Exception {
+        Engineer engineer = Engineer.builder()
+                .fullName("山田太郎")
+                .fullNameKana("ア".repeat(101))
+                .nearestStation("駅".repeat(101))
+                .employmentType("正社員")
+                .status("Bench")
+                .build();
+
+        mockMvc.perform(post("/api/engineers").with(tenantAuthentication()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(engineer)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("フリガナは100文字以内で入力してください")))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("最寄り駅は100文字以内で入力してください")));
+    }
+
+    /** #266: 上限ちょうど（氏名100文字・希望単価10桁）は登録できる */
+    @Test
+    void save_boundaryValues_returns200() throws Exception {
+        when(engineerService.save(any(Engineer.class))).thenReturn(true);
+        Engineer engineer = Engineer.builder()
+                .fullName("あ".repeat(100))
+                .employmentType("正社員")
+                .status("Bench")
+                .expectedUnitPrice(new BigDecimal("9999999999"))
+                .build();
+
+        mockMvc.perform(post("/api/engineers").with(tenantAuthentication()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(engineer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+    }
+
+
+    /** #267: イニシャル11文字は500ではなく項目別の400になる */
+    @Test
+    void save_initialNameTooLong_returns400WithFieldMessage() throws Exception {
+        Engineer engineer = Engineer.builder()
+                .fullName("山田太郎")
+                .initialName("K.T.T.R.U.I")
+                .employmentType("正社員")
+                .status("Bench")
+                .build();
+
+        mockMvc.perform(post("/api/engineers").with(tenantAuthentication()).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(engineer)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("イニシャルは10文字以内で入力してください")));
+        org.mockito.Mockito.verify(engineerService, org.mockito.Mockito.never()).save(any(Engineer.class));
+    }
+
     @MockitoBean
     private com.ses.service.ProposalService proposalService;
 

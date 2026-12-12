@@ -131,10 +131,7 @@
                         <td class="text-right">￥${data.total.toLocaleString()}</td>
                     </tr>
                 </table>
-                <div style="margin-top: 40px;">
-                    <strong>振込先:</strong><br>
-                    <span><!-- 未設定なら空欄 --></span>
-                </div>
+                ${data.companyBankInfo ? `<div style="margin-top: 40px;"><strong>振込先:</strong><br><span>${esc(data.companyBankInfo).replace(/\n/g, '<br>')}</span></div>` : ''}
             `;
             document.getElementById('invoiceContent').innerHTML = html;
         }

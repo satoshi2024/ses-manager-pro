@@ -62,11 +62,14 @@ public class PortalAdminServiceImpl implements PortalAdminService {
     private final PortalMailService mailService;
     private final SystemConfigService systemConfigService;
     private final com.ses.service.security.DataScopeService dataScopeService;
+    private final com.ses.mapper.CustomerMapper customerMapper;
+    private final com.ses.mapper.BpCompanyMapper bpCompanyMapper;
     private final Clock clock;
     private final SecureRandom secureRandom = new SecureRandom();
 
     @Override
-    public Page<PortalOrganization> orgs(long current, long size, Set<Long> allowedCustomerIds, boolean fullAccess) {
+    public Page<com.ses.dto.portal.PortalOrganizationAdminDto> orgs(
+            long current, long size, Set<Long> allowedCustomerIds, boolean fullAccess) {
         LambdaQueryWrapper<PortalOrganization> wrapper = new LambdaQueryWrapper<PortalOrganization>()
                 .orderByDesc(PortalOrganization::getId);
         if (!fullAccess) {
@@ -81,7 +84,40 @@ public class PortalAdminServiceImpl implements PortalAdminService {
                         .in(PortalOrganization::getCustomerId, allowedCustomerIds);
             }
         }
-        return organizationMapper.selectPage(PageUtils.safePage(current, size), wrapper);
+        Page<PortalOrganization> page = organizationMapper.selectPage(PageUtils.safePage(current, size), wrapper);
+        // 可視範囲を通過した組織についてだけ、組織名と所属ユーザー数を一括解決する（#262）。
+        // 組織名は顧客名/BP会社名であり、可視範囲外の会社の名前は出さない。
+        java.util.List<PortalOrganization> orgs = page.getRecords();
+        java.util.Set<Long> customerIds = orgs.stream().map(PortalOrganization::getCustomerId)
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, String> customerNames = customerIds.isEmpty() ? java.util.Map.of()
+                : customerMapper.selectBatchIds(customerIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                com.ses.entity.Customer::getId, com.ses.entity.Customer::getCompanyName,
+                                (a, b) -> a));
+        java.util.Set<Long> bpCompanyIds = orgs.stream().map(PortalOrganization::getBpCompanyId)
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+        java.util.Map<Long, String> bpNames = bpCompanyIds.isEmpty() ? java.util.Map.of()
+                : bpCompanyMapper.selectBatchIds(bpCompanyIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                com.ses.entity.BpCompany::getId, com.ses.entity.BpCompany::getLegalName,
+                                (a, b) -> a));
+        java.util.Map<Long, Long> userCounts = orgs.isEmpty() ? java.util.Map.of()
+                : userMapper.selectList(new LambdaQueryWrapper<PortalUser>()
+                                .select(PortalUser::getPortalOrgId)
+                                .in(PortalUser::getPortalOrgId,
+                                        orgs.stream().map(PortalOrganization::getId).toList()))
+                        .stream()
+                        .collect(java.util.stream.Collectors.groupingBy(
+                                PortalUser::getPortalOrgId, java.util.stream.Collectors.counting()));
+        Page<com.ses.dto.portal.PortalOrganizationAdminDto> dtoPage =
+                new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
+        dtoPage.setRecords(orgs.stream().map(org -> com.ses.dto.portal.PortalOrganizationAdminDto.from(
+                org,
+                "BP".equals(org.getType()) ? bpNames.get(org.getBpCompanyId())
+                        : customerNames.get(org.getCustomerId()),
+                userCounts.getOrDefault(org.getId(), 0L))).toList());
+        return dtoPage;
     }
 
     @Override

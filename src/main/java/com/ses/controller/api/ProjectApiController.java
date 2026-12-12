@@ -94,13 +94,23 @@ public class ProjectApiController {
      * 案件詳細
      */
     @GetMapping("/{id}")
-    public ApiResult<Project> getById(@PathVariable Long id) {
+    public ApiResult<ProjectListDto> getById(@PathVariable Long id) {
         assertProjectVisible(id);
-        Project p = tenantOwnershipResolver.selectProject(currentTenant(), id);
+        String tenantId = currentTenant();
+        Project p = tenantOwnershipResolver.selectProject(tenantId, id);
         if (p == null) {
             throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
         }
-        return ApiResult.success(p);
+        // #281: 詳細画面で顧客名・要求スキルを表示できるよう、一覧と同じ項目を返す。
+        // 顧客名は同一tenantの顧客だけを解決する（assertProjectVisible 済みの案件に限る）。
+        ProjectListDto dto = new ProjectListDto();
+        org.springframework.beans.BeanUtils.copyProperties(p, dto);
+        com.ses.entity.Customer customer = tenantOwnershipResolver.selectCustomer(tenantId, p.getCustomerId());
+        dto.setCustomerName(customer != null ? customer.getCompanyName() : null);
+        dto.setSkills(projectSkillMapper != null
+                ? projectSkillMapper.selectDetailsByProjectIdsForTenant(java.util.List.of(id), tenantId)
+                : java.util.Collections.emptyList());
+        return ApiResult.success(dto);
     }
 
     /**

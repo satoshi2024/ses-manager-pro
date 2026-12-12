@@ -205,7 +205,7 @@ public class AuditLogServiceImpl implements AuditLogService {
         if (StringUtils.hasText(method)) {
             qw.eq(AuditLog::getMethod, method);
         }
-        qw.orderByDesc(AuditLog::getCreatedAt);
+        qw.orderByDesc(AuditLog::getCreatedAt).orderByDesc(AuditLog::getId);
         return auditLogMapper.selectPage(page, qw);
     }
 }

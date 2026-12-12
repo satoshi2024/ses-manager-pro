@@ -8,8 +8,6 @@ import com.ses.service.AuditLogService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 
 /**
  * 監査ログAPI（管理者のみ。SecurityConfigで /api/audit-logs/** を hasRole("管理者") に制限）。
@@ -19,6 +17,9 @@ import org.springframework.http.ResponseEntity;
 @RequiredArgsConstructor
 @org.springframework.security.access.prepost.PreAuthorize("hasRole('管理者')")
 public class AuditLogApiController {
+
+    /** CSV出力の1回あたりの取得件数（PaginationInnerInterceptorの上限1000件に合わせる）。 */
+    static final long EXPORT_PAGE_SIZE = 1000;
 
     private final AuditLogService auditLogService;
 
@@ -37,34 +38,53 @@ public class AuditLogApiController {
         return ApiResult.success(result);
     }
 
+    /**
+     * CSV出力。対象の全件を出力する（#259）。
+     * MyBatis-Plusのページ上限（1000件）で打ち切られないよう、1000件ずつ取得して
+     * ストリーミングで書き出す。全件をメモリに保持しない。
+     * 管理者のみ（クラスレベルのPreAuthorizeとSecurityConfigの二重制限）。
+     */
     @GetMapping(value = "/export.csv", produces = "text/csv;charset=UTF-8")
-    public ResponseEntity<byte[]> export(
+    public void export(
             @RequestParam(required = false) String username,
-            @RequestParam(required = false) String method) {
-        Page<AuditLog> page = auditLogService.page(1, 10000, username, method);
-        StringBuilder csv = new StringBuilder(CsvUtils.UTF8_BOM);
-        CsvUtils.appendLine(csv, "created_at", "username", "method", "uri", "status",
-                "actor_type", "confirmation_source", "human_user_id", "reference_type", "reference_id",
-                "before_state", "after_state", "correlation_id", "idempotency_key");
-        if (page == null || page.getRecords() == null) {
-            return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=audit-logs.csv")
-                    .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
-                    .body(csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            @RequestParam(required = false) String method,
+            jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=audit-logs.csv");
+        response.setContentType("text/csv;charset=UTF-8");
+        // 非同期スレッドへ移すとリクエストのトランザクション/セキュリティ文脈から外れるため、
+        // 同期のまま1000件ずつ書き出す（全件をメモリに保持しない点は同じ）
+        {
+            try (java.io.Writer writer = new java.io.BufferedWriter(
+                    new java.io.OutputStreamWriter(response.getOutputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                writer.write(CsvUtils.UTF8_BOM);
+                CsvUtils.appendLine(writer, "created_at", "username", "method", "uri", "status",
+                        "actor_type", "confirmation_source", "human_user_id", "reference_type", "reference_id",
+                        "before_state", "after_state", "correlation_id", "idempotency_key");
+                long current = 1;
+                long written = 0;
+                while (true) {
+                    Page<AuditLog> page = auditLogService.page(current, EXPORT_PAGE_SIZE, username, method);
+                    if (page == null || page.getRecords() == null || page.getRecords().isEmpty()) {
+                        break;
+                    }
+                    for (AuditLog log : page.getRecords()) {
+                        normalizeAttribution(log);
+                        CsvUtils.appendLine(writer,
+                                String.valueOf(log.getCreatedAt()), log.getUsername(), log.getMethod(), log.getUri(),
+                                String.valueOf(log.getStatus()), log.getActorType(), log.getConfirmationSource(),
+                                log.getHumanUserId() == null ? "" : String.valueOf(log.getHumanUserId()),
+                                log.getReferenceType(), log.getReferenceId() == null ? "" : String.valueOf(log.getReferenceId()),
+                                log.getBeforeState(), log.getAfterState(), log.getCorrelationId(), log.getIdempotencyKey());
+                    }
+                    written += page.getRecords().size();
+                    writer.flush();
+                    if (page.getRecords().size() < EXPORT_PAGE_SIZE || written >= page.getTotal()) {
+                        break;
+                    }
+                    current++;
+                }
+            }
         }
-        for (AuditLog log : page.getRecords()) {
-            normalizeAttribution(log);
-            CsvUtils.appendLine(csv,
-                    String.valueOf(log.getCreatedAt()), log.getUsername(), log.getMethod(), log.getUri(),
-                    String.valueOf(log.getStatus()), log.getActorType(), log.getConfirmationSource(),
-                    log.getHumanUserId() == null ? "" : String.valueOf(log.getHumanUserId()),
-                    log.getReferenceType(), log.getReferenceId() == null ? "" : String.valueOf(log.getReferenceId()),
-                    log.getBeforeState(), log.getAfterState(), log.getCorrelationId(), log.getIdempotencyKey());
-        }
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=audit-logs.csv")
-                .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
-                .body(csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private void normalizeAttribution(AuditLog log) {

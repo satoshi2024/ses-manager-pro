@@ -158,6 +158,11 @@ public class ComplianceGateApiController {
                 complianceGateAdminService.setReviewerTypeEnabled(id, enabled)));
     }
 
+    @GetMapping("/assignments")
+    public ApiResult<List<ComplianceAssignmentDto>> listAssignments() {
+        return ApiResult.success(complianceGateAdminService.listAssignments());
+    }
+
     @PostMapping("/assignments")
     public ApiResult<ComplianceAssignmentDto> createAssignment(
             @RequestBody ComplianceAssignmentRequest request) {

@@ -1046,6 +1046,62 @@ class ContractServiceImplTest {
         verify(contractMapper, atLeastOnce()).selectByOrderLineForUpdateForTenant(700L, "tenant-a");
     }
 
+    // #285: 注文の期間（開始・終了）を契約ドラフトへ引き継ぐ
+    @Test
+    void createDraftFromSalesOrderLine_注文期間を引き継ぐ() {
+        com.ses.entity.SalesOrderLine line = new com.ses.entity.SalesOrderLine();
+        line.setId(701L);
+        line.setEngineerId(2L);
+        line.setProjectId(9L);
+        line.setUnitPrice(new BigDecimal("650000"));
+        line.setLineNo(1);
+        com.ses.entity.SalesOrder order = new com.ses.entity.SalesOrder();
+        order.setId(71L);
+        order.setOrderNo("O-71");
+        order.setCustomerId(4L);
+        order.setStartDate(LocalDate.of(2027, 1, 1));
+        order.setEndDate(LocalDate.of(2027, 6, 30));
+        Project project = new Project();
+        project.setCustomerId(4L);
+        when(contractMapper.selectOne(any())).thenReturn(null);
+        when(projectMapper.selectById(9L)).thenReturn(project);
+        when(engineerSalesService.findPrimarySalesUserId(2L)).thenReturn(null);
+        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString())).thenReturn(null);
+        when(contractMapper.insert(any(Contract.class))).thenReturn(1);
+
+        Contract draft = contractService.createDraftFromSalesOrderLine(line, order);
+
+        assertEquals(LocalDate.of(2027, 1, 1), draft.getStartDate());
+        assertEquals(LocalDate.of(2027, 6, 30), draft.getEndDate());
+    }
+
+    @Test
+    void createDraftFromSalesOrderLine_注文期間が無ければ従来の既定値() {
+        com.ses.entity.SalesOrderLine line = new com.ses.entity.SalesOrderLine();
+        line.setId(702L);
+        line.setEngineerId(2L);
+        line.setProjectId(9L);
+        line.setUnitPrice(new BigDecimal("650000"));
+        line.setLineNo(1);
+        com.ses.entity.SalesOrder order = new com.ses.entity.SalesOrder();
+        order.setId(72L);
+        order.setOrderNo("O-72");
+        order.setCustomerId(4L);
+        Project project = new Project();
+        project.setCustomerId(4L);
+        when(contractMapper.selectOne(any())).thenReturn(null);
+        when(projectMapper.selectById(9L)).thenReturn(project);
+        when(engineerSalesService.findPrimarySalesUserId(2L)).thenReturn(null);
+        when(contractMapper.selectMaxContractNoIncludingDeleted(anyString())).thenReturn(null);
+        when(contractMapper.insert(any(Contract.class))).thenReturn(1);
+
+        Contract draft = contractService.createDraftFromSalesOrderLine(line, order);
+
+        // 開始=翌月1日（業務日基準）、終了=未設定
+        assertEquals(1, draft.getStartDate().getDayOfMonth());
+        assertNull(draft.getEndDate());
+    }
+
     // ===== 見積からのドラフト生成（quotation-management / P4） =====
 
     private com.ses.entity.Quotation quotation(Long id, Long engineerId, Long projectId, Long customerId,
