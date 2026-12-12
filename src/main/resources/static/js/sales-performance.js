@@ -53,8 +53,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             },
             error: function(err) {
+                // 失敗理由は common.js の共通ハンドラが表示する（重ねて通知しない。#177）
                 console.error('Error loading performance', err);
-                Swal.fire('Error', 'データの取得に失敗しました', 'error');
             }
         });
     }

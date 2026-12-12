@@ -341,13 +341,13 @@ class EnterpriseAdminScreensJsTest {
                 assert.deepStrictEqual(toasts, [], 'no red toast before the confirmation');
                 window.saveOrganization();
                 reject(find('POST', '/api/organizations'), 409, {code: 409, message: '版の競合', data: null});
-                // 確認と関係のない失敗は、従来どおり共通の処理と画面の両方が文を出す
-                assert.deepStrictEqual(toasts, ['error:版の競合', 'error:版の競合'], 'plain conflict');
+                // 確認と関係のない失敗は、画面側が通知済みなら共通の処理は重ねない（#177で1つだけ）
+                assert.deepStrictEqual(toasts, ['error:版の競合'], 'plain conflict');
                 toasts.length = 0;
                 window.saveOrganization();
                 reject(find('POST', '/api/organizations'), 400, {code: 400, message: '入力の誤り',
                     data: {confirmationRequired: true}});
-                assert.deepStrictEqual(toasts, ['error:入力の誤り', 'error:入力の誤り'], 'only a conflict asks for confirmation');
+                assert.deepStrictEqual(toasts, ['error:入力の誤り'], 'only a conflict asks for confirmation');
                 """);
     }
 
@@ -506,7 +506,10 @@ class EnterpriseAdminScreensJsTest {
             }};
             global.Toast = {};
             ['success', 'error', 'warning', 'info'].forEach(kind => {
-                global.Toast[kind] = text => { toasts.push(kind + ':' + text); };
+                global.Toast[kind] = text => {
+                    if (kind === 'error') { global.Toast._lastErrorAt = Date.now(); }
+                    toasts.push(kind + ':' + text);
+                };
             });
             global.SES = {
                 i18n: {t: (key, args) => Array.isArray(args) ? key + '[' + args.join('|') + ']' : key, e: (group, value) => value},

@@ -151,8 +151,7 @@ window.SES_staffing = (function () {
                 reloadCurrentView();
             },
             error: function (xhr) {
-                const msg = (xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || null;
-                Toast.fire({ icon: 'error', title: msg || t('error.systemError', 'エラーが発生しました') });
+                // 失敗理由は common.js の共通ハンドラが表示する（重ねて通知しない。#177）
             }
         });
     }
@@ -170,8 +169,7 @@ window.SES_staffing = (function () {
                 reloadCurrentView();
             },
             error: function (xhr) {
-                const msg = (xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || null;
-                Toast.fire({ icon: 'error', title: msg || t('error.systemError', 'エラーが発生しました') });
+                // 失敗理由は common.js の共通ハンドラが表示する（重ねて通知しない。#177）
             }
         });
     }
@@ -198,8 +196,7 @@ window.SES_staffing = (function () {
                     reloadCurrentView();
                 },
                 error: function (xhr) {
-                    const msg = (xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || null;
-                    Toast.fire({ icon: 'error', title: msg || t('error.systemError', 'エラーが発生しました') });
+                    // 失敗理由は common.js の共通ハンドラが表示する（重ねて通知しない。#177）
                 }
             });
         });
@@ -389,8 +386,7 @@ window.SES_staffing = (function () {
                 },
                 error: function (xhr) {
                     rollbackCard($card, fromColumn);
-                    const msg = (xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || null;
-                    Toast.fire({ icon: 'error', title: msg || t('error.systemError', 'エラーが発生しました') });
+                    // 失敗理由は common.js の共通ハンドラが表示する（重ねて通知しない。#177）
                 }
             });
         });
@@ -498,8 +494,7 @@ window.SES_staffing = (function () {
                 loadBoard();
             },
             error: function (xhr) {
-                const msg = (xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || null;
-                Toast.fire({ icon: 'error', title: msg || t('error.systemError', 'エラーが発生しました') });
+                // 失敗理由は common.js の共通ハンドラが表示する（重ねて通知しない。#177）
             }
         });
     }
@@ -527,8 +522,7 @@ window.SES_staffing = (function () {
                     loadBoard();
                 },
                 error: function (xhr) {
-                    const msg = (xhr.responseJSON && (xhr.responseJSON.message || xhr.responseJSON.error)) || null;
-                    Toast.fire({ icon: 'error', title: msg || t('error.systemError', 'エラーが発生しました') });
+                    // 失敗理由は common.js の共通ハンドラが表示する（重ねて通知しない。#177）
                 }
             });
         });
