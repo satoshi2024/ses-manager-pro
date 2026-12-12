@@ -245,9 +245,22 @@ const SES = {
         warning: function(message) { this._show(message, 'warning', 'bi-exclamation-circle-fill', 'text-warning'); },
         info: function(message) { this._show(message, 'info', 'bi-info-circle-fill', 'text-info'); },
         
+        // 直近のエラートースト（画面側が通知済みか、同一文言の重複かの判定用。#177）
+        _lastErrorMessage: null,
+        _lastErrorAt: 0,
+
         _show: function(message, type, iconClass, textClass) {
             const container = document.getElementById('toast-container');
             if (!container) return;
+
+            if (type === 'danger') {
+                const now = Date.now();
+                // 同じ文言のエラーが表示中（delay 3000ms）に重なったら2つ目を出さない。
+                // 共通ハンドラと画面側、または呼び出し元の後段通知が同じ失敗を重ねて知らせるのを防ぐ。
+                if (message === this._lastErrorMessage && now - this._lastErrorAt < 3000) return;
+                this._lastErrorMessage = message;
+                this._lastErrorAt = now;
+            }
             
             const toastId = 'toast-' + Date.now();
             const bgClass = `bg-${type} bg-opacity-10`;
@@ -1387,6 +1400,8 @@ $(function() {
             // API errors use the same JSON envelope as successful responses.
             // Surface the server message even when a module did not provide an
             // error callback (for example, a failed modal submit).
+            // ただし画面側の error/.fail が直前にエラートーストを出した場合は重ねない（#177）。
+            // 画面が通知しなければここで出すので、エラーが0回になる画面は作らない。
             if (xhr.status >= 400 && xhr.status !== 401 && (this.url || '').indexOf('/api/') !== -1) {
                 let message = null;
                 try {
@@ -1410,6 +1425,7 @@ $(function() {
                     409: '他の処理と競合しました。',
                     500: 'サーバーエラーが発生しました。'
                 }[xhr.status] || '処理に失敗しました。';
+                if (Date.now() - (SES.toast._lastErrorAt || 0) < 500) return;
                 Toast.error(message || fallback);
             }
         }
