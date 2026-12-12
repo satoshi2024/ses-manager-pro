@@ -12,32 +12,32 @@ import java.time.LocalDate;
 
 @Data
 public class QuotationSaveRequest {
-    @NotNull(message = "顧客は必須です")
+    @NotNull(message = "error.quotation.validation.customerRequired")
     private Long customerId;
 
     private Long projectId;
     private Long engineerId;
     private Long proposalId;
 
-    @NotBlank(message = "件名は必須です")
-    @Size(max = 200, message = "件名は200文字以内で入力してください")
+    @NotBlank(message = "error.quotation.validation.titleRequired")
+    @Size(max = 200, message = "error.quotation.validation.titleTooLong")
     private String title;
 
-    @NotNull(message = "単価は必須です")
-    @PositiveOrZero(message = "単価は0以上で入力してください")
-    @Digits(integer = 10, fraction = 0, message = "単価は10桁以内の整数で入力してください")
+    @NotNull(message = "error.quotation.validation.unitPriceRequired")
+    @PositiveOrZero(message = "error.quotation.validation.unitPriceNegative")
+    @Digits(integer = 10, fraction = 0, message = "error.quotation.validation.unitPriceDigits")
     private BigDecimal unitPrice;
 
-    @PositiveOrZero(message = "精算下限は0以上で入力してください")
-    @Digits(integer = 4, fraction = 1, message = "精算下限は小数1桁までで入力してください")
+    @PositiveOrZero(message = "error.quotation.validation.settlementMinNegative")
+    @Digits(integer = 4, fraction = 1, message = "error.quotation.validation.settlementMinDigits")
     private BigDecimal settlementHoursMin;
 
-    @PositiveOrZero(message = "精算上限は0以上で入力してください")
-    @Digits(integer = 4, fraction = 1, message = "精算上限は小数1桁までで入力してください")
+    @PositiveOrZero(message = "error.quotation.validation.settlementMaxNegative")
+    @Digits(integer = 4, fraction = 1, message = "error.quotation.validation.settlementMaxDigits")
     private BigDecimal settlementHoursMax;
 
     private LocalDate validUntil;
 
-    @Size(max = 500, message = "備考は500文字以内で入力してください")
+    @Size(max = 500, message = "error.quotation.validation.remarksTooLong")
     private String remarks;
 }

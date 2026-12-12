@@ -412,6 +412,73 @@ class GlobalExceptionHandlerTest {
                 "2 件目からの読取り専用の拒否の WARN は（形によらず）間引く");
     }
 
+    // ---------------------------------------------------------------- #185 バリデーション項目別メッセージ
+
+    private static org.springframework.web.bind.MethodArgumentNotValidException validationException(
+            String... defaultMessages) throws Exception {
+        org.springframework.validation.BeanPropertyBindingResult bindingResult =
+                new org.springframework.validation.BeanPropertyBindingResult(new Object(), "request");
+        for (int i = 0; i < defaultMessages.length; i++) {
+            bindingResult.addError(new org.springframework.validation.FieldError(
+                    "request", "field" + i, null, false, null, null, defaultMessages[i]));
+        }
+        java.lang.reflect.Method method = GlobalExceptionHandlerTest.class
+                .getDeclaredMethod("validationException", String[].class);
+        org.springframework.core.MethodParameter parameter =
+                new org.springframework.core.MethodParameter(method, 0);
+        return new org.springframework.web.bind.MethodArgumentNotValidException(parameter, bindingResult);
+    }
+
+    @Test
+    void バリデーションの許可済みmessageKeyは項目別文言に解決される() throws Exception {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        org.springframework.test.util.ReflectionTestUtils.setField(handler, "messageSource", bundledMessageSource());
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.JAPANESE);
+        try {
+            var response = handler.handleValidationException(validationException(
+                    "error.quotation.validation.customerRequired",
+                    "error.quotation.validation.unitPriceNegative"));
+            assertEquals(400, response.getStatusCode().value());
+            assertEquals("顧客は必須です / 単価は0以上で入力してください", response.getBody().getMessage());
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
+            CorrelationContext.clear();
+        }
+    }
+
+    @Test
+    void バリデーションの未許可原文と未許可keyは漏らさず汎用文言に倒す() throws Exception {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        org.springframework.test.util.ReflectionTestUtils.setField(handler, "messageSource", bundledMessageSource());
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.JAPANESE);
+        try {
+            String secret = "SELECT password FROM accounts WHERE token=<redacted>";
+            var response = handler.handleValidationException(validationException(
+                    secret, "untrusted.key", "{untrusted.key}"));
+            assertEquals(400, response.getStatusCode().value());
+            assertFalse(response.getBody().getMessage().contains(secret));
+            assertFalse(response.getBody().getMessage().contains("untrusted.key"));
+            // 汎用文言（error.request.invalidInput の日本語）
+            assertEquals(SafeErrorPolicy.localizedMessage("error.request.invalidInput",
+                    "入力内容に誤りがあります。", bundledMessageSource(), java.util.Locale.JAPANESE),
+                    response.getBody().getMessage());
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
+            CorrelationContext.clear();
+        }
+    }
+
+    @Test
+    void バリデーションの許可済み固定文言は従来どおり通る() throws Exception {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        try {
+            var response = handler.handleValidationException(validationException("氏名は必須です"));
+            assertEquals("氏名は必須です", response.getBody().getMessage());
+        } finally {
+            CorrelationContext.clear();
+        }
+    }
+
     private static double rejected(io.micrometer.core.instrument.MeterRegistry registry, String kind) {
         io.micrometer.core.instrument.Counter counter = registry.find("ses.backup.quiesce.rejected.requests")
                 .tag("kind", kind).counter();

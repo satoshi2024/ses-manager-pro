@@ -77,19 +77,19 @@
                         </div>
                         <div class="col-md-6">
                             <label class="form-label" th:text="#{quotation.modal.title}">件名</label>
-                            <input type="text" class="form-control" name="title" required>
+                            <input type="text" class="form-control" name="title" required maxlength="200">
                         </div>
                         <div class="col-md-4">
                             <label class="form-label" th:text="#{quotation.modal.unitPrice}">単価(円/月)</label>
-                            <input type="number" class="form-control" name="unitPrice" required>
+                            <input type="number" class="form-control" name="unitPrice" required min="0">
                         </div>
                         <div class="col-md-2">
                             <label class="form-label" th:text="#{quotation.modal.settlementMin}">精算下限</label>
-                            <input type="number" step="0.1" class="form-control" name="settlementHoursMin">
+                            <input type="number" step="0.1" min="0" class="form-control" name="settlementHoursMin">
                         </div>
                         <div class="col-md-2">
                             <label class="form-label" th:text="#{quotation.modal.settlementMax}">精算上限</label>
-                            <input type="number" step="0.1" class="form-control" name="settlementHoursMax">
+                            <input type="number" step="0.1" min="0" class="form-control" name="settlementHoursMax">
                         </div>
                         <div class="col-md-4">
                             <label class="form-label" th:text="#{quotation.modal.validUntil}">有効期限</label>
@@ -97,7 +97,7 @@
                         </div>
                         <div class="col-12">
                             <label class="form-label" th:text="#{quotation.modal.remarks}">備考</label>
-                            <textarea class="form-control" name="remarks"></textarea>
+                            <textarea class="form-control" name="remarks" maxlength="500"></textarea>
                         </div>
                         <div class="col-12 mt-3" id="appendRemarksSection" style="display: none;">
                             <label class="form-label text-warning" th:text="#{quotation.modal.appendRemarks}">備考追記 (確定後)</label>
