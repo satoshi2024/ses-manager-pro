@@ -51,6 +51,8 @@ class PortalAdminApiTest extends PortalTestSupport {
     protected org.springframework.transaction.support.TransactionTemplate transactionTemplate;
     @Autowired
     protected com.ses.service.SystemConfigService systemConfigService;
+    @Autowired
+    protected com.ses.service.portal.PortalAdminService portalAdminService;
 
     @BeforeEach
     void setTenantContext() {
@@ -182,6 +184,88 @@ class PortalAdminApiTest extends PortalTestSupport {
                 .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         org.junit.jupiter.api.Assertions.assertFalse(salesBody.contains(bpName),
                 "営業にBP会社名を出さない");
+    }
+
+    @Test
+    void 他tenantの顧客名とBP会社名は組織一覧に出ない() throws Exception {
+        // 組織tenant='default'に他tenantの顧客/BP会社が混入しても名称を解決しない
+        String otherCustomerName = "other-tenant-customer-" + unique();
+        jdbcTemplate.update("INSERT INTO m_customer (company_name, tenant_id) VALUES (?, 'other-tenant')",
+                otherCustomerName);
+        long otherCustomerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_customer WHERE company_name = ?", Long.class, otherCustomerName);
+        PortalOrganization customerOrg = new PortalOrganization();
+        customerOrg.setType("CUSTOMER");
+        customerOrg.setCustomerId(otherCustomerId);
+        customerOrg.setTenantId("default");
+        customerOrg.setStatus("ACTIVE");
+        organizationMapper.insert(customerOrg);
+
+        String otherBpName = "other-tenant-bp-" + unique();
+        jdbcTemplate.update("INSERT INTO m_bp_company (legal_name, entity_type, status, tenant_id) "
+                + "VALUES (?, 'CORPORATE', 'ACTIVE', 2)", otherBpName);
+        long otherBpCompanyId = jdbcTemplate.queryForObject(
+                "SELECT id FROM m_bp_company WHERE legal_name = ?", Long.class, otherBpName);
+        PortalOrganization bpOrg = new PortalOrganization();
+        bpOrg.setType("BP");
+        bpOrg.setBpCompanyId(otherBpCompanyId);
+        bpOrg.setTenantId("default");
+        bpOrg.setStatus("ACTIVE");
+        organizationMapper.insert(bpOrg);
+
+        // tenant一致（顧客'default'・BP既定1='default'）の名称は従来どおり出る
+        long matchingCustomerOrgId = insertCustomerOrg();
+        long matchingBpOrgId = insertBpOrg();
+
+        String body = mockMvc.perform(get("/api/portal-admin/orgs").with(adminUser()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        org.junit.jupiter.api.Assertions.assertFalse(body.contains(otherCustomerName),
+                "他tenant顧客名を出さない");
+        org.junit.jupiter.api.Assertions.assertFalse(body.contains(otherBpName),
+                "他tenantBP会社名を出さない");
+
+        var records = portalAdminService.orgs(1, 100, null, true).getRecords();
+        java.util.Map<Long, String> namesByOrgId = new java.util.HashMap<>();
+        records.forEach(r -> namesByOrgId.put(r.getId(), r.getOrganizationName()));
+        org.junit.jupiter.api.Assertions.assertNull(namesByOrgId.get(customerOrg.getId()),
+                "他tenant顧客の組織名はnullのはず");
+        org.junit.jupiter.api.Assertions.assertNull(namesByOrgId.get(bpOrg.getId()),
+                "他tenantBPの組織名はnullのはず");
+        assertNotNull(namesByOrgId.get(matchingCustomerOrgId), "tenant一致の顧客名は出るはず");
+        assertNotNull(namesByOrgId.get(matchingBpOrgId),
+                "BP tenant 1は'default'と等価で会社名が出るはず");
+    }
+
+    @Test
+    void orgIdsはorgsと同じ可視集合を返す() {
+        long orgA = insertCustomerOrg();
+        long orgB = insertCustomerOrg();
+        long bpOrg = insertBpOrg();
+        Long customerA = organizationMapper.selectById(orgA).getCustomerId();
+
+        // 管理者（全件）: CUSTOMER・BPとも含む
+        assertEquals(
+                portalAdminService.orgs(1, 1000, null, true).getRecords().stream()
+                        .map(com.ses.dto.portal.PortalOrganizationAdminDto::getId)
+                        .collect(java.util.stream.Collectors.toSet()),
+                portalAdminService.orgIds(null, true));
+        assertTrue(portalAdminService.orgIds(null, true).containsAll(java.util.Set.of(orgA, orgB, bpOrg)));
+
+        // 営業（担当顧客のみ）: 自担当顧客のCUSTOMER組織だけ
+        assertEquals(java.util.Set.of(orgA), portalAdminService.orgIds(java.util.Set.of(customerA), false));
+        assertEquals(
+                portalAdminService.orgs(1, 1000, java.util.Set.of(customerA), false).getRecords().stream()
+                        .map(com.ses.dto.portal.PortalOrganizationAdminDto::getId)
+                        .collect(java.util.stream.Collectors.toSet()),
+                portalAdminService.orgIds(java.util.Set.of(customerA), false));
+
+        // 営業（DataScope未発動=null）: CUSTOMER組織のみでBPは含まない
+        assertEquals(java.util.Set.of(orgA, orgB), portalAdminService.orgIds(null, false));
+
+        // 担当顧客なし（空集合）: 0件
+        assertTrue(portalAdminService.orgIds(java.util.Set.of(), false).isEmpty());
+        assertTrue(portalAdminService.orgs(1, 1000, java.util.Set.of(), false).getRecords().isEmpty());
     }
 
     @Test

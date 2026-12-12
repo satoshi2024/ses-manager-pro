@@ -64,9 +64,8 @@ public class PortalAdminApiController {
             return null;
         }
         Set<Long> customerIds = salesCustomerIds();
-        return adminService.orgs(1, 1000, customerIds, false).getRecords().stream()
-                .map(com.ses.dto.portal.PortalOrganizationAdminDto::getId)
-                .collect(java.util.stream.Collectors.toSet());
+        // 可視判定にはIDだけが必要。名称・ユーザー数の一括解決を伴うorgs()は使わない。
+        return adminService.orgIds(customerIds, false);
     }
 
     // ===== 組織 =====

@@ -18,7 +18,7 @@ import org.springframework.http.HttpHeaders;
 @org.springframework.security.access.prepost.PreAuthorize("hasRole('管理者')")
 public class AuditLogApiController {
 
-    /** CSV出力の1回あたりの取得件数（PaginationInnerInterceptorの上限1000件に合わせる）。 */
+    /** CSV出力の1回あたりの取得件数。 */
     static final long EXPORT_PAGE_SIZE = 1000;
 
     private final AuditLogService auditLogService;
@@ -40,8 +40,9 @@ public class AuditLogApiController {
 
     /**
      * CSV出力。対象の全件を出力する（#259）。
-     * MyBatis-Plusのページ上限（1000件）で打ち切られないよう、1000件ずつ取得して
-     * ストリーミングで書き出す。全件をメモリに保持しない。
+     * OFFSETページングでは出力中の挿入で重複し、深いOFFSETと毎回のCOUNTも重いため、
+     * ID降順のキーセット方式で1000件ずつ取得してストリーミングで書き出す。
+     * 全件をメモリに保持しない。他のエクスポートと同じ同時実行制限に含める。
      * 管理者のみ（クラスレベルのPreAuthorizeとSecurityConfigの二重制限）。
      */
     @GetMapping(value = "/export.csv", produces = "text/csv;charset=UTF-8")
@@ -49,25 +50,27 @@ public class AuditLogApiController {
             @RequestParam(required = false) String username,
             @RequestParam(required = false) String method,
             jakarta.servlet.http.HttpServletResponse response) throws java.io.IOException {
-        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=audit-logs.csv");
-        response.setContentType("text/csv;charset=UTF-8");
-        // 非同期スレッドへ移すとリクエストのトランザクション/セキュリティ文脈から外れるため、
-        // 同期のまま1000件ずつ書き出す（全件をメモリに保持しない点は同じ）
-        {
+        // 同時実行上限（429）は、CSVのヘッダを書く前に返す
+        com.ses.service.export.ExportConcurrencyLimiter.acquire();
+        try {
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=audit-logs.csv");
+            response.setContentType("text/csv;charset=UTF-8");
+            // 非同期スレッドへ移すとリクエストのトランザクション/セキュリティ文脈から外れるため、
+            // 同期のまま1000件ずつ書き出す（全件をメモリに保持しない点は同じ）
             try (java.io.Writer writer = new java.io.BufferedWriter(
                     new java.io.OutputStreamWriter(response.getOutputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
                 writer.write(CsvUtils.UTF8_BOM);
                 CsvUtils.appendLine(writer, "created_at", "username", "method", "uri", "status",
                         "actor_type", "confirmation_source", "human_user_id", "reference_type", "reference_id",
                         "before_state", "after_state", "correlation_id", "idempotency_key");
-                long current = 1;
-                long written = 0;
+                Long lastId = null;
                 while (true) {
-                    Page<AuditLog> page = auditLogService.page(current, EXPORT_PAGE_SIZE, username, method);
-                    if (page == null || page.getRecords() == null || page.getRecords().isEmpty()) {
+                    java.util.List<AuditLog> records =
+                            auditLogService.exportAfter(lastId, EXPORT_PAGE_SIZE, username, method);
+                    if (records == null || records.isEmpty()) {
                         break;
                     }
-                    for (AuditLog log : page.getRecords()) {
+                    for (AuditLog log : records) {
                         normalizeAttribution(log);
                         CsvUtils.appendLine(writer,
                                 String.valueOf(log.getCreatedAt()), log.getUsername(), log.getMethod(), log.getUri(),
@@ -76,14 +79,20 @@ public class AuditLogApiController {
                                 log.getReferenceType(), log.getReferenceId() == null ? "" : String.valueOf(log.getReferenceId()),
                                 log.getBeforeState(), log.getAfterState(), log.getCorrelationId(), log.getIdempotencyKey());
                     }
-                    written += page.getRecords().size();
                     writer.flush();
-                    if (page.getRecords().size() < EXPORT_PAGE_SIZE || written >= page.getTotal()) {
+                    if (records.size() < EXPORT_PAGE_SIZE) {
                         break;
                     }
-                    current++;
+                    Long nextLastId = records.get(records.size() - 1).getId();
+                    // IDが進まない異常な取得結果で無限ループしない
+                    if (nextLastId == null || (lastId != null && nextLastId >= lastId)) {
+                        break;
+                    }
+                    lastId = nextLastId;
                 }
             }
+        } finally {
+            com.ses.service.export.ExportConcurrencyLimiter.release();
         }
     }
 

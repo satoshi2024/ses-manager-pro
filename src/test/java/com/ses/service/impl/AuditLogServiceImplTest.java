@@ -73,6 +73,26 @@ class AuditLogServiceImplTest {
         verify(auditLogMapper, times(1)).selectPage(any(), any());
     }
 
+    @Test
+    void exportAfter_idキーセットと一覧と同じ条件で取得しCOUNTやOFFSETを使わない() {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""), AuditLog.class);
+        when(auditLogMapper.selectList(any())).thenReturn(java.util.List.of());
+
+        service.exportAfter(501L, 1000, "ali", "AUTH");
+
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<AuditLog>> captor =
+                ArgumentCaptor.captor();
+        verify(auditLogMapper, times(1)).selectList(captor.capture());
+        verify(auditLogMapper, never()).selectPage(any(), any());
+        String sql = captor.getValue().getSqlSegment();
+        assertThat(sql).contains("username LIKE", "method =", "id <", "ORDER BY id DESC", "LIMIT 1000");
+        assertThat(sql).doesNotContain("OFFSET");
+        assertThat(captor.getValue().getParamNameValuePairs().values())
+                .contains("%ali%", "AUTH", 501L);
+    }
+
     // ---------------------------------------------------------------- backup の書込み静止（RB-QUIESCE BWQ-005）
 
     private BackupWriteGate closedGate() {

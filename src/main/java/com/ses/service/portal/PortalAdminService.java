@@ -23,6 +23,13 @@ public interface PortalAdminService {
     com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.ses.dto.portal.PortalOrganizationAdminDto> orgs(
             long current, long size, Set<Long> allowedCustomerIds, boolean fullAccess);
 
+    /**
+     * 可視組織ID集合だけを返す（名称・ユーザー数の解決はしない）。
+     * 可視範囲の条件は {@link #orgs} と同一で、一覧のSQL境界など
+     * IDだけが必要な判定に使う。
+     */
+    Set<Long> orgIds(Set<Long> allowedCustomerIds, boolean fullAccess);
+
     /** 単純取得（可視性判定は呼出側）。 */
     PortalOrganization orgById(Long orgId);
 

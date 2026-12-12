@@ -37,7 +37,9 @@ function main() {
         html() { return this; },
         empty() { return this; },
         append() { return this; },
-        prop() { return this; }
+        prop() { return this; },
+        // #268 現在値optionの掃除（新規表示時）で使う。optionは持たないスタブなので空を返す
+        find() { return { length: 0, filter: () => ({ length: 0 }), remove() {} }; }
     });
     const $ = (sel) => chain(sel);
     $.ajax = () => {};

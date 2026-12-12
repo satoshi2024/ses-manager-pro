@@ -44,6 +44,16 @@ public interface AuditLogService {
     Page<AuditLog> page(long current, long size, String username, String method);
 
     /**
+     * CSV出力用に、{@code lastId} より小さいIDの監査ログをID降順で最大 {@code size} 件返す
+     * （username部分一致・method完全一致は {@link #page} と同一。{@code lastId} が null の場合は先頭から）。
+     * OFFSET・COUNTを使わないキーセット方式のため、出力中に新しい行が挿入されても
+     * 既に出力した行が再び現れない。
+     */
+    default java.util.List<AuditLog> exportAfter(Long lastId, long size, String username, String method) {
+        throw new UnsupportedOperationException("キーセット方式の監査ログ出力に対応していません");
+    }
+
+    /**
      * 監査の行へ {@link #record} が今の thread から取る値（時刻・主体・correlation ID・診断の文脈）を、ある時点で取っておいたもの。
      * 時刻は {@code record} と同じ JVM の時刻帯の {@link LocalDateTime#now()}。
      */
