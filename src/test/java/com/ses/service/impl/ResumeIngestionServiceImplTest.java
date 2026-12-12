@@ -685,4 +685,18 @@ public class ResumeIngestionServiceImplTest {
 
         assertTrue(note.getValue().contains("スキル名の寄せ: 「Java17」→「Java」"));
     }
+
+    @Test
+    void レビューメモが上限を超えたら保存も確定も拒否する() {
+        // 確定時に技能名の寄せを追記する分を空けるため、入力時点で止める（後から切り詰めない）
+        com.ses.dto.resume.ReviewedResumeDto dto = new com.ses.dto.resume.ReviewedResumeDto();
+        dto.setReviewNote("あ".repeat(com.ses.service.SkillTagResolver.REVIEW_NOTE_MAX_LENGTH + 1));
+
+        BusinessException saveEx = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.saveReview(1L, dto));
+        assertEquals("error.ingestion.reviewNoteTooLong", saveEx.getMessage());
+        BusinessException confirmEx = assertThrows(BusinessException.class,
+                () -> resumeIngestionService.confirm(1L, dto));
+        assertEquals("error.ingestion.reviewNoteTooLong", confirmEx.getMessage());
+    }
 }

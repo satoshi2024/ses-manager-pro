@@ -32,6 +32,13 @@ public class SkillTagResolver {
 
     private static final String DEFAULT_TENANT = "default";
 
+    /**
+     * レビューメモ（review_note、列は VARCHAR(500)）へ確認者が書ける上限。
+     * 確定時に技能名の寄せを同じ欄へ追記するため、寄せの文の分を空けておく。
+     * 上限を超えた入力は保存・確定の時点で拒否し、後から黙って切り詰めない。
+     */
+    public static final int REVIEW_NOTE_MAX_LENGTH = 400;
+
     private final SkillTagMapper skillTagMapper;
 
     /** 別名表。無い構成（一部のテスト）では別名での突合を行わない。 */
@@ -57,40 +64,62 @@ public class SkillTagResolver {
      * ログだけでは画面・取込結果から見えないため、呼び出し側はこれをレビューメモや備考へ残す。
      */
     public static String mergeNote(java.util.Collection<ResolvedSkill> resolved) {
-        if (resolved == null) {
-            return null;
-        }
-        java.util.LinkedHashSet<String> pairs = new java.util.LinkedHashSet<>();
-        for (ResolvedSkill r : resolved) {
-            if (r != null && r.merged()) {
-                pairs.add("「" + r.inputName() + "」→「" + r.tagName() + "」");
-            }
-        }
+        java.util.List<String> pairs = mergePairs(resolved);
         return pairs.isEmpty() ? null : "スキル名の寄せ: " + String.join("、", pairs);
     }
 
+    private static java.util.List<String> mergePairs(java.util.Collection<ResolvedSkill> resolved) {
+        java.util.LinkedHashSet<String> pairs = new java.util.LinkedHashSet<>();
+        if (resolved != null) {
+            for (ResolvedSkill r : resolved) {
+                if (r != null && r.merged()) {
+                    pairs.add("「" + r.inputName() + "」→「" + r.tagName() + "」");
+                }
+            }
+        }
+        return new java.util.ArrayList<>(pairs);
+    }
+
     /**
-     * 既存のメモへ {@link #mergeNote} を追記する。保存先の上限（レビューメモは 500 文字）に
-     * 収まるよう、寄せの文を優先して既存メモ側を切り詰める（寄せが見えなくならないように）。
+     * 既存のメモへ {@link #mergeNote} を追記する。確認者が書いたメモは切り詰めず、
+     * 寄せの文のほうを空きに収まるよう要約する（入る分だけ列挙し、残りは「他N件」、
+     * 最小でも「スキル名の寄せ: N件」）。レビューメモは {@link #REVIEW_NOTE_MAX_LENGTH} で
+     * 入力を止めているため、最小の要約が入る空きは常にある。空きがそれにも足りない場合
+     * （備考が列いっぱいの BP 等）はメモをそのまま返し、寄せは警告ログに残す。
      */
     public static String appendMergeNote(String existing, java.util.Collection<ResolvedSkill> resolved,
                                          int maxLength) {
-        String note = mergeNote(resolved);
-        if (note == null) {
+        java.util.List<String> pairs = mergePairs(resolved);
+        if (pairs.isEmpty()) {
             return existing;
         }
-        if (note.length() > maxLength) {
-            note = note.substring(0, maxLength - 1) + "…";
-        }
         if (existing == null || existing.isBlank()) {
-            return note;
+            return fitMergeNote(pairs, maxLength);
         }
-        int room = maxLength - note.length() - 1;
         String head = existing.strip();
-        if (head.length() > room) {
-            head = room <= 1 ? "" : head.substring(0, room - 1) + "…";
+        int room = maxLength - head.length() - 1;
+        String summary = "スキル名の寄せ: " + pairs.size() + "件";
+        if (room < summary.length()) {
+            log.warn("メモに空きが無いため技能名の寄せを追記できませんでした: {}", mergeNote(resolved));
+            return existing;
         }
-        return head.isEmpty() ? note : head + "\n" + note;
+        return head + "\n" + fitMergeNote(pairs, room);
+    }
+
+    /** 寄せの文を {@code room} 文字以内に要約する（呼び出し側で最小の要約が入る空きを保証する）。 */
+    private static String fitMergeNote(java.util.List<String> pairs, int room) {
+        String full = "スキル名の寄せ: " + String.join("、", pairs);
+        if (full.length() <= room) {
+            return full;
+        }
+        for (int shown = pairs.size() - 1; shown >= 1; shown--) {
+            String candidate = "スキル名の寄せ: " + String.join("、", pairs.subList(0, shown))
+                    + "、他" + (pairs.size() - shown) + "件";
+            if (candidate.length() <= room) {
+                return candidate;
+            }
+        }
+        return "スキル名の寄せ: " + pairs.size() + "件";
     }
 
     /**

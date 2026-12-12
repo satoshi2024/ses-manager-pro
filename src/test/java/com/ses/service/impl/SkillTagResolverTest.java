@@ -124,4 +124,30 @@ public class SkillTagResolverTest {
         org.junit.jupiter.api.Assertions.assertFalse(exact.merged());
         verify(skillTagMapper, never()).insert(any(SkillTag.class));
     }
+
+    @Test
+    void appendMergeNote_長いメモと多い寄せでもメモを切り詰めない() {
+        String memo = "あ".repeat(SkillTagResolver.REVIEW_NOTE_MAX_LENGTH);
+        java.util.List<SkillTagResolver.ResolvedSkill> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 30; i++) {
+            many.add(new SkillTagResolver.ResolvedSkill((long) i, "Skill" + i + "x", "Skill" + i, true));
+        }
+
+        String result = SkillTagResolver.appendMergeNote(memo, many, 500);
+
+        // 確認者のメモは全文残り、寄せは空きに収まる要約として残る
+        org.junit.jupiter.api.Assertions.assertTrue(result.startsWith(memo + "\nスキル名の寄せ: "));
+        org.junit.jupiter.api.Assertions.assertTrue(result.length() <= 500);
+        org.junit.jupiter.api.Assertions.assertTrue(result.contains("他"));
+    }
+
+    @Test
+    void appendMergeNote_空きが最小の要約にも足りなければメモをそのまま返す() {
+        String memo = "あ".repeat(500);
+        java.util.List<SkillTagResolver.ResolvedSkill> one = java.util.List.of(
+                new SkillTagResolver.ResolvedSkill(1L, "Java17", "Java", true));
+
+        org.junit.jupiter.api.Assertions.assertEquals(memo,
+                SkillTagResolver.appendMergeNote(memo, one, 500));
+    }
 }

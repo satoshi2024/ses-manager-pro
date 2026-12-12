@@ -232,6 +232,10 @@ public final class ExcelGridReader {
         CellStyle style = cell.getCellStyle();
         int formatIndex = style == null ? 0 : style.getDataFormat();
         String formatString = style == null ? null : style.getDataFormatString();
+        String elapsed = elapsedTime(value, formatString);
+        if (elapsed != null) {
+            return elapsed;
+        }
         if (isTimeOnlyFormat(formatIndex, formatString)) {
             // 時刻だけの書式（h"時"mm"分" 等）は日付ではない。シリアル値のまま返すと
             // 下流で日付シリアルとして読まれるため、表示どおり時刻の文字列にする
@@ -339,6 +343,51 @@ public final class ExcelGridReader {
         return runs.stream().anyMatch(r -> r.contains("h") || r.contains("s"))
                 && runs.stream().noneMatch(r -> r.contains("y") || r.contains("d")
                         || r.contains("e") || r.contains("g"));
+    }
+
+    /**
+     * 経過時間の書式（[h]:mm・[m]・[s] 等）なら、表示どおりの総時間を文字列にする。でなければ null。
+     * 角括弧を除いてから判定すると [h]:mm の mm が月とみなされ、日付シリアルの月が出てしまうため、
+     * 角括弧の中身が h/m/s だけのものを先に拾う（[$-411] のロケール指定や [Red] の色指定は対象外）。
+     * 値は 1 日を超えることがあるので、時刻ではなく総時間として出す（[h]:mm で 1.0625 → 25:30）。
+     */
+    private static String elapsedTime(double value, String formatString) {
+        if (formatString == null || isReserved(formatString) || value < 0 || value > 1e9) {
+            return null;
+        }
+        String unquoted = formatString.toLowerCase(Locale.ROOT).replaceAll("\"[^\"]*\"", "");
+        java.util.regex.Matcher bracket = java.util.regex.Pattern.compile("\\[(h+|m+|s+)]")
+                .matcher(unquoted);
+        if (!bracket.find()) {
+            return null;
+        }
+        String unit = bracket.group(1);
+        boolean pad = unit.length() >= 2;
+        java.util.List<String> runs = dateRuns(formatString);
+        boolean hasMinutes = runs.stream().anyMatch(r -> r.contains("m"));
+        boolean hasSeconds = runs.stream().anyMatch(r -> r.contains("s"));
+        String head = pad ? "%02d" : "%d";
+        return switch (unit.charAt(0)) {
+            case 'h' -> {
+                if (hasSeconds) {
+                    long total = Math.round(value * 86400);
+                    yield String.format(Locale.ROOT, head + ":%02d:%02d", total / 3600, total % 3600 / 60, total % 60);
+                }
+                if (hasMinutes) {
+                    long total = Math.round(value * 1440);
+                    yield String.format(Locale.ROOT, head + ":%02d", total / 60, total % 60);
+                }
+                yield String.format(Locale.ROOT, head, Math.round(value * 24));
+            }
+            case 'm' -> {
+                if (hasSeconds) {
+                    long total = Math.round(value * 86400);
+                    yield String.format(Locale.ROOT, head + ":%02d", total / 60, total % 60);
+                }
+                yield String.format(Locale.ROOT, head, Math.round(value * 1440));
+            }
+            default -> String.format(Locale.ROOT, head, Math.round(value * 86400));
+        };
     }
 
     private static boolean hasSeconds(int formatIndex, String formatString) {

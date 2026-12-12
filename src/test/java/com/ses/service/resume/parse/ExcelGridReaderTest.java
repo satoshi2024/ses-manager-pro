@@ -212,4 +212,33 @@ class ExcelGridReaderTest {
                     .doesNotContain("2020-04").doesNotContain("2020-04-15");
         }
     }
+
+    @Test
+    void 経過時間の書式は月と誤判定せず総時間で返す() throws Exception {
+        for (Workbook workbook : new Workbook[]{new org.apache.poi.xssf.usermodel.XSSFWorkbook(), new HSSFWorkbook()}) {
+            SheetFixture f = new SheetFixture(workbook);
+            f.row(0, "稼働時間", 1.0625);   // 25時間30分
+            f.row(1, "分", 0.5);           // 720分
+            f.row(2, "分秒", 0.01);        // 14分24秒
+            f.row(3, "秒", 0.001);         // 86.4秒
+            f.row(4, "時分", 0.25);        // 6時間
+            f.row(5, "年月", LocalDate.of(2020, 4, 15));
+            f.row(6, "色付き日付", LocalDate.of(2020, 4, 15));
+            String[] formats = {"[h]:mm", "[m]", "[m]:ss", "[s]", "[hh]:mm",
+                    "[$-411]yyyy/m", "[Red]yyyy-mm-dd"};
+            for (int r = 0; r < formats.length; r++) {
+                CellStyle style = workbook.createCellStyle();
+                style.setDataFormat(workbook.getCreationHelper().createDataFormat()
+                        .getFormat(formats[r]));
+                f.sheet().getRow(r).getCell(1).setCellStyle(style);
+            }
+
+            String text = f.grid().toPlainText();
+
+            assertThat(text).contains("25:30").contains("720").contains("14:24")
+                    .contains("86").contains("06:00")
+                    // ロケール・色の角括弧は経過時間ではない。通常の日付書式はそのまま読む
+                    .contains("2020-04").contains("2020-04-15");
+        }
+    }
 }

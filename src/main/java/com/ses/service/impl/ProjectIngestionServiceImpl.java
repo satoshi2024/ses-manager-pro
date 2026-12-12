@@ -228,6 +228,7 @@ public class ProjectIngestionServiceImpl
 
     @Override
     public void saveReview(Long id, ReviewedProjectDto dto) {
+        assertReviewNoteLength(dto == null ? null : dto.getReviewNote());
         String tenantId = requireTenant();
         ProjectIngestion job = getJobOrThrow(id, tenantId);
         assertJobLegalEntity(job);
@@ -251,6 +252,7 @@ public class ProjectIngestionServiceImpl
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long confirm(Long id, ReviewedProjectDto dto) {
+        assertReviewNoteLength(dto == null ? null : dto.getReviewNote());
         String tenantId = requireTenant();
         ProjectIngestion job = getJobOrThrowForUpdate(id, tenantId);
         assertJobLegalEntity(job);
@@ -340,6 +342,13 @@ public class ProjectIngestionServiceImpl
         assertJobLegalEntity(job);
         if (baseMapper.rejectForTenant(id, tenantId, reason, versionOf(job)) != 1) {
             throw BusinessException.of(409, "error.projectIngestion.invalidStatus");
+        }
+    }
+
+    /** レビューメモは確定時に技能名の寄せを追記する分を空けるため、入力時点で上限を明示して止める。 */
+    private static void assertReviewNoteLength(String reviewNote) {
+        if (reviewNote != null && reviewNote.length() > com.ses.service.SkillTagResolver.REVIEW_NOTE_MAX_LENGTH) {
+            throw BusinessException.of("error.ingestion.reviewNoteTooLong");
         }
     }
 

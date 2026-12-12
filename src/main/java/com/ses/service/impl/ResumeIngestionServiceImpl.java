@@ -312,6 +312,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
 
     @Override
     public void saveReview(Long id, ReviewedResumeDto dto) {
+        assertReviewNoteLength(dto == null ? null : dto.getReviewNote());
         ResumeIngestion job = getJobOrThrow(id);
         assertJobLegalEntity(job);
         if (!STATUS_REVIEW.equals(job.getStatus())) {
@@ -334,6 +335,7 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long confirm(Long id, ReviewedResumeDto dto) {
+        assertReviewNoteLength(dto == null ? null : dto.getReviewNote());
         String tenantId = requireTenant();
         ResumeIngestion job = getJobOrThrow(id);
         assertJobLegalEntity(job);
@@ -818,6 +820,13 @@ public class ResumeIngestionServiceImpl extends com.baomidou.mybatisplus.spring.
             return a.decimalValue().compareTo(b.decimalValue()) == 0;
         }
         return a.equals(b);
+    }
+
+    /** レビューメモは確定時に技能名の寄せを追記する分を空けるため、入力時点で上限を明示して止める。 */
+    private static void assertReviewNoteLength(String reviewNote) {
+        if (reviewNote != null && reviewNote.length() > com.ses.service.SkillTagResolver.REVIEW_NOTE_MAX_LENGTH) {
+            throw BusinessException.of("error.ingestion.reviewNoteTooLong");
+        }
     }
 
     private ResumeIngestion getJobOrThrow(Long id) {
