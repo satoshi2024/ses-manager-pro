@@ -53,6 +53,20 @@ public class AnalyticsServiceImpl implements AnalyticsService {
         List<EngineerCreatedAtDto> allEngineers = engineerMapper.selectCreatedAtOnly();
         List<ContractDateRangeDto> allContracts = contractMapper.selectActiveDateRanges(tenantId);
 
+        // 在籍開始の推定日: 登録日(created_at)と最古の対象契約の開始日のうち早い方。
+        // データ移行・一括登録では契約開始日より後に要員が登録されることがあり、
+        // created_atだけで母数を絞ると、過去月に稼働中の契約がある要員まで在籍数から外れて
+        // 稼働数 > 在籍数（稼働率・待機数が算出不能）になってしまう（#170）。
+        // 契約が存在する以上、その開始時点では在籍していたとみなす。
+        Map<Long, LocalDate> earliestContractStart = new java.util.HashMap<>();
+        for (ContractDateRangeDto c : allContracts) {
+            if (c.getEngineerId() == null || c.getStartDate() == null) {
+                continue;
+            }
+            earliestContractStart.merge(c.getEngineerId(), c.getStartDate(),
+                    (a, b) -> a.isBefore(b) ? a : b);
+        }
+
         List<YearMonth> targetMonths = buildTrailingMonths(months);
         List<UtilizationPointDto> result = new ArrayList<>();
 
@@ -62,6 +76,9 @@ public class AnalyticsServiceImpl implements AnalyticsService {
 
             Set<Long> activeEngineerIds = new HashSet<>();
             for (ContractDateRangeDto c : allContracts) {
+                if (c.getEngineerId() == null || c.getStartDate() == null) {
+                    continue;
+                }
                 boolean startedByMonthEnd = !c.getStartDate().isAfter(monthEnd);
                 boolean stillActiveAtMonthEnd = c.getEndDate() == null || !c.getEndDate().isBefore(monthEnd);
                 if (startedByMonthEnd && stillActiveAtMonthEnd) {
@@ -69,11 +86,21 @@ public class AnalyticsServiceImpl implements AnalyticsService {
                 }
             }
 
-            int totalCount = (int) allEngineers.stream()
-                    .filter(e -> e.getCreatedAt() != null && !e.getCreatedAt().isAfter(monthEndDateTime))
+            Set<Long> totalEngineerIds = allEngineers.stream()
+                    .filter(e -> {
+                        LocalDate enrolledFrom = earliestContractStart.get(e.getId());
+                        if (e.getCreatedAt() != null
+                                && (enrolledFrom == null || e.getCreatedAt().toLocalDate().isBefore(enrolledFrom))) {
+                            enrolledFrom = e.getCreatedAt().toLocalDate();
+                        }
+                        return enrolledFrom != null && !enrolledFrom.isAfter(monthEnd);
+                    })
                     .filter(e -> e.getDeletedFlag() == null || e.getDeletedFlag() == 0 || activeEngineerIds.contains(e.getId()) || (e.getUpdatedAt() != null && e.getUpdatedAt().isAfter(monthEndDateTime)))
-                    .count();
-            int activeCount = activeEngineerIds.size();
+                    .map(EngineerCreatedAtDto::getId)
+                    .collect(Collectors.toSet());
+            int totalCount = totalEngineerIds.size();
+            // 稼働数は在籍数の部分集合として数える（要員行が無い孤児契約等で稼働数 > 在籍数にしない）
+            int activeCount = (int) activeEngineerIds.stream().filter(totalEngineerIds::contains).count();
             int benchCount = Math.max(totalCount - activeCount, 0);
 
             Double utilizationRate = null;
