@@ -96,6 +96,47 @@ class EngineerClearFieldsIntegrationTest {
     }
 
     @Test
+    void 部分更新では未送信の任意項目が保持される() {
+        Engineer saved = saveEngineerWithOptionalFields();
+
+        // 氏名だけの部分更新（任意項目は未送信＝setterを呼ばない）
+        Engineer update = new Engineer();
+        update.setId(saved.getId());
+        update.setVersion(saved.getVersion());
+        update.setFullName("氏名だけ変更太郎");
+
+        assertTrue(engineerService.updateWithStatusGuard(update));
+
+        Engineer after = engineerService.getById(saved.getId());
+        assertNotNull(after);
+        assertEquals("氏名だけ変更太郎", after.getFullName());
+        assertEquals(0, new BigDecimal("800000").compareTo(after.getExpectedUnitPrice()),
+                "希望単価が黙って消えないこと");
+        assertEquals(7L, after.getOrganizationId(), "所属組織が黙って消えないこと");
+        assertEquals(3L, after.getCostCenterId(), "原価部門が黙って消えないこと");
+        assertEquals(5, after.getExperienceYears());
+        assertEquals("東京都", after.getPrefecture());
+        assertEquals("JR山手線", after.getRailwayCompany());
+        assertEquals("経歴サマリ", after.getResumeSummary());
+    }
+
+    @Test
+    void DTOの出現判定で明示nullと未送信を区別できる() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper =
+                new com.fasterxml.jackson.databind.ObjectMapper();
+        com.ses.dto.engineer.EngineerSaveDto partial = mapper.readValue(
+                "{\"fullName\":\"部分送信太郎\"}", com.ses.dto.engineer.EngineerSaveDto.class);
+        assertTrue(partial.getPresentAlwaysFields().isEmpty(),
+                "未送信キーは出現記録に入らないこと");
+
+        com.ses.dto.engineer.EngineerSaveDto explicitNull = mapper.readValue(
+                "{\"fullName\":\"空欄化太郎\",\"expectedUnitPrice\":null,\"organizationId\":null}",
+                com.ses.dto.engineer.EngineerSaveDto.class);
+        assertTrue(explicitNull.getPresentAlwaysFields().contains("expectedUnitPrice"));
+        assertTrue(explicitNull.getPresentAlwaysFields().contains("organizationId"));
+    }
+
+    @Test
     void updateById経路でも任意項目を空にできる() {
         Engineer saved = saveEngineerWithOptionalFields();
         saved.setExpectedUnitPrice(null);

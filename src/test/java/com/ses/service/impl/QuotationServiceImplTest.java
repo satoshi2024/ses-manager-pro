@@ -214,10 +214,16 @@ public class QuotationServiceImplTest {
         when(customerMapper.selectById(2L)).thenReturn(new Customer());
         when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
 
-        // 顧客だけ別会社へ変更し、任意項目はすべて空（null）で保存する。
+        // 顧客だけ別会社へ変更し、任意項目はすべて明示的に空（null送信）で保存する。
         Quotation edit = valid();
         edit.setId(1L);
         edit.setCustomerId(2L);
+        edit.setProjectId(null);
+        edit.setEngineerId(null);
+        edit.setSettlementHoursMin(null);
+        edit.setSettlementHoursMax(null);
+        edit.setValidUntil(null);
+        edit.setRemarks(null);
         quotationService.updateWithBusinessRules(edit);
 
         org.mockito.ArgumentCaptor<Quotation> cap = org.mockito.ArgumentCaptor.forClass(Quotation.class);
@@ -232,6 +238,41 @@ public class QuotationServiceImplTest {
         assertNull(saved.getRemarks());
         // 案件がnullなら顧客一致チェック対象外であり、旧案件との食い違いは発生しない。
         verify(projectMapper, never()).selectById(any());
+    }
+
+    @Test
+    void update_未送信の任意項目は既存値を保持する() {
+        // 部分送信（任意項目キーが無い）では既存値が黙って消えないこと。
+        Quotation current = valid();
+        current.setId(1L);
+        current.setStatus("下書き");
+        current.setProjectId(59L);
+        current.setEngineerId(4L);
+        current.setSettlementHoursMin(new BigDecimal("140"));
+        current.setSettlementHoursMax(new BigDecimal("180"));
+        current.setValidUntil(LocalDate.of(2027, 1, 31));
+        current.setRemarks("旧備考");
+        when(quotationMapper.selectByIdForUpdate(1L)).thenReturn(current);
+        when(customerMapper.selectById(1L)).thenReturn(new Customer());
+        com.ses.entity.Project project = new com.ses.entity.Project();
+        project.setCustomerId(1L);
+        when(projectMapper.selectById(59L)).thenReturn(project);
+        when(quotationMapper.updateById(any(Quotation.class))).thenReturn(1);
+
+        Quotation edit = valid();
+        edit.setId(1L);
+        edit.setTitle("件名だけ変更");
+        quotationService.updateWithBusinessRules(edit);
+
+        org.mockito.ArgumentCaptor<Quotation> cap = org.mockito.ArgumentCaptor.forClass(Quotation.class);
+        verify(quotationMapper).updateById(cap.capture());
+        Quotation saved = cap.getValue();
+        assertEquals(59L, saved.getProjectId());
+        assertEquals(4L, saved.getEngineerId());
+        assertEquals(new BigDecimal("140"), saved.getSettlementHoursMin());
+        assertEquals(new BigDecimal("180"), saved.getSettlementHoursMax());
+        assertEquals(LocalDate.of(2027, 1, 31), saved.getValidUntil());
+        assertEquals("旧備考", saved.getRemarks());
     }
 
     @Test

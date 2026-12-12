@@ -9,6 +9,9 @@ import jakarta.validation.constraints.Size;
 import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 // 文字数・桁数の上限は t_engineer のカラム定義（V1）に合わせ、桁あふれの500を防ぐ（#266）
 @Data
@@ -70,4 +73,52 @@ public class EngineerSaveDto {
 
     /** 楽観ロック用バージョン。新規作成時は不要、更新時は必須。 */
     private Integer version;
+
+    /**
+     * JSON に出現した ALWAYS フィールド名（#268 再レビュー）。
+     * 未出現キーはここに入らないため、部分送信では既存値が保持され、
+     * 明示的に null／空で送られた項目だけが NULL 保存される。
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private final Set<String> presentAlwaysFields = new HashSet<>();
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public Set<String> getPresentAlwaysFields() {
+        return Collections.unmodifiableSet(presentAlwaysFields);
+    }
+
+    public void setPrefecture(String prefecture) {
+        this.prefecture = prefecture;
+        presentAlwaysFields.add("prefecture");
+    }
+
+    public void setRailwayCompany(String railwayCompany) {
+        this.railwayCompany = railwayCompany;
+        presentAlwaysFields.add("railwayCompany");
+    }
+
+    public void setExpectedUnitPrice(BigDecimal expectedUnitPrice) {
+        this.expectedUnitPrice = expectedUnitPrice;
+        presentAlwaysFields.add("expectedUnitPrice");
+    }
+
+    public void setCostCenterId(Long costCenterId) {
+        this.costCenterId = costCenterId;
+        presentAlwaysFields.add("costCenterId");
+    }
+
+    public void setOrganizationId(Long organizationId) {
+        this.organizationId = organizationId;
+        presentAlwaysFields.add("organizationId");
+    }
+
+    public void setExperienceYears(Integer experienceYears) {
+        this.experienceYears = experienceYears;
+        presentAlwaysFields.add("experienceYears");
+    }
+
+    public void setResumeSummary(String resumeSummary) {
+        this.resumeSummary = resumeSummary;
+        presentAlwaysFields.add("resumeSummary");
+    }
 }

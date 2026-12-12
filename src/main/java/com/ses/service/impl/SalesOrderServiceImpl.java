@@ -209,14 +209,16 @@ public class SalesOrderServiceImpl extends ServiceImpl<SalesOrderMapper, SalesOr
         }
         validateRequest(request);
         order.setCustomerId(request.getCustomerId() != null ? request.getCustomerId() : order.getCustomerId());
-        order.setContactId(request.getContactId());
+        // 任意項目は明示送信された場合だけ上書きする（未送信の部分更新で黙って消さない。明示 null は NULL 保存）。
+        java.util.Set<String> present = request.getPresentAlwaysFields();
+        if (present.contains("contactId")) order.setContactId(request.getContactId());
         order.setQuotationId(request.getQuotationId());
         order.setLegalEntityId(request.getLegalEntityId());
-        order.setCustomerPoNo(normalizePo(request.getCustomerPoNo()));
+        if (present.contains("customerPoNo")) order.setCustomerPoNo(normalizePo(request.getCustomerPoNo()));
         order.setOrderDate(request.getOrderDate());
-        order.setStartDate(request.getStartDate());
-        order.setEndDate(request.getEndDate());
-        order.setPaymentTermsSnapshot(trimToNull(request.getPaymentTerms()));
+        if (present.contains("startDate")) order.setStartDate(request.getStartDate());
+        if (present.contains("endDate")) order.setEndDate(request.getEndDate());
+        if (present.contains("paymentTerms")) order.setPaymentTermsSnapshot(trimToNull(request.getPaymentTerms()));
         this.baseMapper.updateById(order);
         // 下書き差替は物理削除→再作成（論理削除だと (order_id, line_no) UNIQUEと衝突する）
         lineMapper.deletePhysicalByOrderId(order.getId());

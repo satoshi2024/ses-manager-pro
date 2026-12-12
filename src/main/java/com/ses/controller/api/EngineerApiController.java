@@ -177,6 +177,9 @@ public class EngineerApiController {
     public ApiResult<Boolean> update(@PathVariable Long id, @Valid @RequestBody com.ses.dto.engineer.EngineerSaveDto engineerDto) {
         Engineer engineer = new Engineer();
         org.springframework.beans.BeanUtils.copyProperties(engineerDto, engineer);
+        // BeanUtils は未送信項目の setter も呼ぶため、出現記録は DTO 側のもので上書きする。
+        // これで部分送信では未送信の任意項目が保持され、明示的に空にした項目だけ NULL になる。
+        engineer.resetPresentAlwaysFields(engineerDto.getPresentAlwaysFields());
         engineer.setId(id);
         assertEngineerVisible(id);
         Engineer existing = tenantOwnershipResolver.selectEngineer(currentTenant(), id);

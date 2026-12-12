@@ -13,6 +13,10 @@ import lombok.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * 要員テーブルエンティティ
@@ -96,4 +100,72 @@ public class Engineer extends BaseEntity {
     /** 楽観ロック用バージョン */
     @Version
     private Integer version;
+
+    /**
+     * JSON／呼出元で明示的に出現した ALWAYS フィールド名（CON-01 と同じ方式。#268 再レビュー）。
+     * setter 経由で出現を記録し、未出現かつ null の項目はサービス側で既存値で補完する。
+     * これにより「編集で空にした（出現＋null）」だけが NULL 保存され、
+     * 「送っていない（未出現）」部分更新では既存値が黙って消えない。
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @TableField(exist = false)
+    @EqualsAndHashCode.Exclude
+    @Builder.Default
+    private Set<String> presentAlwaysFields = new HashSet<>();
+
+    private void markPresent(String field) {
+        if (presentAlwaysFields == null) {
+            presentAlwaysFields = new HashSet<>();
+        }
+        presentAlwaysFields.add(field);
+    }
+
+    /** 明示的に出現した ALWAYS フィールド名（変更不可ビュー）。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public Set<String> getPresentAlwaysFields() {
+        return presentAlwaysFields == null ? Set.of() : Collections.unmodifiableSet(presentAlwaysFields);
+    }
+
+    /**
+     * 出現記録を差し替える。DTO から BeanUtils で全項目コピーした後は setter が
+     * 未送信項目まで記録してしまうため、DTO 側の出現記録で上書きする。
+     */
+    public void resetPresentAlwaysFields(Collection<String> fields) {
+        presentAlwaysFields = fields == null ? new HashSet<>() : new HashSet<>(fields);
+    }
+
+    public void setPrefecture(String prefecture) {
+        this.prefecture = prefecture;
+        markPresent("prefecture");
+    }
+
+    public void setRailwayCompany(String railwayCompany) {
+        this.railwayCompany = railwayCompany;
+        markPresent("railwayCompany");
+    }
+
+    public void setExpectedUnitPrice(BigDecimal expectedUnitPrice) {
+        this.expectedUnitPrice = expectedUnitPrice;
+        markPresent("expectedUnitPrice");
+    }
+
+    public void setCostCenterId(Long costCenterId) {
+        this.costCenterId = costCenterId;
+        markPresent("costCenterId");
+    }
+
+    public void setOrganizationId(Long organizationId) {
+        this.organizationId = organizationId;
+        markPresent("organizationId");
+    }
+
+    public void setExperienceYears(Integer experienceYears) {
+        this.experienceYears = experienceYears;
+        markPresent("experienceYears");
+    }
+
+    public void setResumeSummary(String resumeSummary) {
+        this.resumeSummary = resumeSummary;
+        markPresent("resumeSummary");
+    }
 }

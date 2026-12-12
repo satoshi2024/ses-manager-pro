@@ -16,6 +16,10 @@ import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * 見積エンティティ。
@@ -31,7 +35,8 @@ public class Quotation {
     @NotNull(message = "顧客は必須です")
     private Long customerId;
 
-    // 任意項目は編集で空にした場合にNULLで保存できるようALWAYSにする（#180。部分更新経路は全行を読み込んでから更新すること）。
+    // 任意項目は編集で空にした場合にNULLで保存できるようALWAYSにする（#180）。
+    // 未送信項目は presentAlwaysFields で区別し、サービス側で既存値補完する（部分更新で黙って消さない）。
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long projectId;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
@@ -72,4 +77,56 @@ public class Quotation {
 
     @TableLogic
     private Integer deletedFlag;
+
+    /** JSON／呼出元で明示的に出現した ALWAYS フィールド名（Engineer と同じ方式）。 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @TableField(exist = false)
+    @lombok.EqualsAndHashCode.Exclude
+    private Set<String> presentAlwaysFields = new HashSet<>();
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public Set<String> getPresentAlwaysFields() {
+        return presentAlwaysFields == null ? Set.of() : Collections.unmodifiableSet(presentAlwaysFields);
+    }
+
+    public void resetPresentAlwaysFields(Collection<String> fields) {
+        presentAlwaysFields = fields == null ? new HashSet<>() : new HashSet<>(fields);
+    }
+
+    public void setProjectId(Long projectId) {
+        this.projectId = projectId;
+        markPresent("projectId");
+    }
+
+    public void setEngineerId(Long engineerId) {
+        this.engineerId = engineerId;
+        markPresent("engineerId");
+    }
+
+    public void setSettlementHoursMin(BigDecimal settlementHoursMin) {
+        this.settlementHoursMin = settlementHoursMin;
+        markPresent("settlementHoursMin");
+    }
+
+    public void setSettlementHoursMax(BigDecimal settlementHoursMax) {
+        this.settlementHoursMax = settlementHoursMax;
+        markPresent("settlementHoursMax");
+    }
+
+    public void setValidUntil(LocalDate validUntil) {
+        this.validUntil = validUntil;
+        markPresent("validUntil");
+    }
+
+    public void setRemarks(String remarks) {
+        this.remarks = remarks;
+        markPresent("remarks");
+    }
+
+    private void markPresent(String field) {
+        if (presentAlwaysFields == null) {
+            presentAlwaysFields = new HashSet<>();
+        }
+        presentAlwaysFields.add(field);
+    }
 }
