@@ -111,17 +111,17 @@ window.SES_staffing = (function () {
         const selectId = $('#sa-engineerId').val();
         const engineerId = selectId ? Number(selectId) : ($('#sa-engineer-name').data('engineer-id') || null);
         if (!engineerId) {
-            Toast.fire({ icon: 'error', title: t('error.staffing.engineerRequired', '要員が指定されていません') });
+            Toast.error(t('error.staffing.engineerRequired', '要員が指定されていません'));
             return;
         }
         const startDate = $('#sa-startDate').val();
         const endDate = $('#sa-endDate').val();
         if (!startDate) {
-            Toast.fire({ icon: 'error', title: t('error.staffing.startDateRequired', '開始日は必須です') });
+            Toast.error(t('error.staffing.startDateRequired', '開始日は必須です'));
             return;
         }
         if (endDate && endDate < startDate) {
-            Toast.fire({ icon: 'error', title: t('error.staffing.invalidPeriod', '終了日は開始日以降を指定してください') });
+            Toast.error(t('error.staffing.invalidPeriod', '終了日は開始日以降を指定してください'));
             return;
         }
         const payload = {
@@ -143,11 +143,11 @@ window.SES_staffing = (function () {
             data: JSON.stringify(payload),
             success: function (res) {
                 if (res.code !== 200) {
-                    Toast.fire({ icon: 'error', title: res.message || t('error.systemError', 'エラーが発生しました') });
+                    Toast.error(res.message || t('error.systemError', 'エラーが発生しました'));
                     return;
                 }
                 bootstrap.Modal.getInstance(document.getElementById('staffingAllocationModal')).hide();
-                Toast.fire({ icon: 'success', title: t('staffing.msg.saved', '配置を保存しました') });
+                Toast.success(t('staffing.msg.saved', '配置を保存しました'));
                 reloadCurrentView();
             },
             error: function (xhr) {
@@ -162,10 +162,10 @@ window.SES_staffing = (function () {
             method: 'POST',
             success: function (res) {
                 if (res.code !== 200) {
-                    Toast.fire({ icon: 'error', title: res.message || t('error.systemError', 'エラーが発生しました') });
+                    Toast.error(res.message || t('error.systemError', 'エラーが発生しました'));
                     return;
                 }
-                Toast.fire({ icon: 'success', title: t('staffing.msg.confirmed', '配置を確定しました') });
+                Toast.success(t('staffing.msg.confirmed', '配置を確定しました'));
                 reloadCurrentView();
             },
             error: function (xhr) {
@@ -189,10 +189,10 @@ window.SES_staffing = (function () {
                 method: 'POST',
                 success: function (res) {
                     if (res.code !== 200) {
-                        Toast.fire({ icon: 'error', title: res.message || t('error.systemError', 'エラーが発生しました') });
+                        Toast.error(res.message || t('error.systemError', 'エラーが発生しました'));
                         return;
                     }
-                    Toast.fire({ icon: 'success', title: t('staffing.msg.discarded', '配置を破棄しました') });
+                    Toast.success(t('staffing.msg.discarded', '配置を破棄しました'));
                     reloadCurrentView();
                 },
                 error: function (xhr) {
@@ -349,7 +349,7 @@ window.SES_staffing = (function () {
             const $card = $('.staff-alloc-card[data-alloc-id="' + allocId + '"]');
             if (!$card.length || String($card.data('position-id') || 'bench') === String(targetPositionId)) { return; }
             if ($card.data('is-actual') === '1') {
-                Toast.fire({ icon: 'error', title: t('staffing.msg.actualNotMovable', '実契約由来の配置は変更できません') });
+                Toast.error(t('staffing.msg.actualNotMovable', '実契約由来の配置は変更できません'));
                 return;
             }
             // 移動は配置の上書き保存で行う。失敗時はカードを元の位置へ戻す（UI rollback）。
@@ -378,10 +378,10 @@ window.SES_staffing = (function () {
                 success: function (res) {
                     if (res.code !== 200) {
                         rollbackCard($card, fromColumn);
-                        Toast.fire({ icon: 'error', title: res.message || t('error.systemError', 'エラーが発生しました') });
+                        Toast.error(res.message || t('error.systemError', 'エラーが発生しました'));
                         return;
                     }
-                    Toast.fire({ icon: 'success', title: t('staffing.msg.moved', '配置を移動しました') });
+                    Toast.success(t('staffing.msg.moved', '配置を移動しました'));
                     loadBoard();
                 },
                 error: function (xhr) {
@@ -461,7 +461,7 @@ window.SES_staffing = (function () {
         const positionNo = $('#sp-positionNo').val();
         const roleName = $('#sp-roleName').val();
         if (!positionNo || !roleName) {
-            Toast.fire({ icon: 'error', title: t('error.staffing.positionRequired', 'ポジション番号と役割名は必須です') });
+            Toast.error(t('error.staffing.positionRequired', 'ポジション番号と役割名は必須です'));
             return;
         }
         const payload = {
@@ -486,11 +486,11 @@ window.SES_staffing = (function () {
             data: JSON.stringify(payload),
             success: function (res) {
                 if (res.code !== 200) {
-                    Toast.fire({ icon: 'error', title: res.message || t('error.systemError', 'エラーが発生しました') });
+                    Toast.error(res.message || t('error.systemError', 'エラーが発生しました'));
                     return;
                 }
                 bootstrap.Modal.getInstance(document.getElementById('staffingPositionModal')).hide();
-                Toast.fire({ icon: 'success', title: t('staffing.msg.positionSaved', 'ポジションを保存しました') });
+                Toast.success(t('staffing.msg.positionSaved', 'ポジションを保存しました'));
                 loadBoard();
             },
             error: function (xhr) {
@@ -515,10 +515,10 @@ window.SES_staffing = (function () {
                 method: 'DELETE',
                 success: function (res) {
                     if (res.code !== 200) {
-                        Toast.fire({ icon: 'error', title: res.message || t('error.systemError', 'エラーが発生しました') });
+                        Toast.error(res.message || t('error.systemError', 'エラーが発生しました'));
                         return;
                     }
-                    Toast.fire({ icon: 'success', title: t('staffing.msg.positionDeleted', 'ポジションを削除しました') });
+                    Toast.success(t('staffing.msg.positionDeleted', 'ポジションを削除しました'));
                     loadBoard();
                 },
                 error: function (xhr) {

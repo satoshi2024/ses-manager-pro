@@ -55,12 +55,12 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
     }
 
     @Override
-    public byte[] generate(SalesOrder order) {
+    public GeneratedPdf generate(SalesOrder order) {
         return generate(order, Locale.JAPANESE);
     }
 
     @Override
-    public byte[] generate(SalesOrder order, Locale locale) {
+    public GeneratedPdf generate(SalesOrder order, Locale locale) {
         if (order == null) {
             throw BusinessException.of(404, "error.order.notFound");
         }
@@ -141,8 +141,8 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
 
             document.close();
             byte[] pdfBytes = baos.toByteArray();
-            registerToLedger(order, pdfBytes);
-            return pdfBytes;
+            Long documentId = registerToLedger(order, pdfBytes);
+            return new GeneratedPdf(pdfBytes, documentId);
         } catch (DocumentException e) {
             log.error("注文請書PDF生成に失敗しました: orderNo={}", order.getOrderNo(), e);
             throw BusinessException.of("error.order.pdfGenerateFailed");
@@ -180,7 +180,8 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
 
     private record Issuer(String name, String address, String registrationNo) {}
 
-    private void registerToLedger(SalesOrder order, byte[] pdfBytes) {
+    /** 文書台帳へ登録し、登録したdocumentIdを返す（#239: 呼び出し側で引き直さない）。 */
+    private Long registerToLedger(SalesOrder order, byte[] pdfBytes) {
         com.ses.service.DocumentService docService = documentServiceProvider.getIfAvailable();
         if (docService == null) {
             throw BusinessException.of(500, "error.order.documentServiceUnavailable");
@@ -211,6 +212,7 @@ public class SalesOrderPdfServiceImpl implements SalesOrderPdfService {
                 if (doc == null || doc.getId() == null) {
                     throw BusinessException.of(500, "error.order.acknowledgementArchiveFailed");
                 }
+                return doc.getId();
             }
         } catch (BusinessException e) {
             throw e;

@@ -146,6 +146,8 @@ function editUser(id) {
                 $('#user-password').val('');
                 $('#user-password-required, #user-password-create-hint').hide();
                 $('#user-password-hint').show();
+                $('#user-modal-title-text').text(SES.i18n.t('user.modal.editTitle'));
+                $('#user-save-button-text').text(SES.i18n.t('user.btn.update'));
 
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).show();
             } else {
@@ -159,6 +161,18 @@ function saveUser() {
     const username = $('#user-username').val();
     if (!username) {
         Toast.error(SES.i18n.t('user.msg.loginIdRequired'));
+        return;
+    }
+    if (!$('#user-role').val()) {
+        Toast.error(SES.i18n.t('user.msg.roleRequired'));
+        $('#user-role').focus();
+        return;
+    }
+
+    const emailInput = document.getElementById('user-email');
+    if (emailInput && emailInput.value && !emailInput.checkValidity()) {
+        Toast.error(SES.i18n.t('error.user.email.invalid'));
+        emailInput.focus();
         return;
     }
 

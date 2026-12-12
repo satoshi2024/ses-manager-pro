@@ -45,6 +45,48 @@ class SalesOrderUiContractTest {
         assertFalse(js.contains("href=\"/api/acceptances/${r.id}/document\""));
     }
 
+
+    @Test
+    void 取消は終端状態のため確認ダイアログで確定したときだけ遷移する() throws Exception {
+        String js = resource("static/js/modules/sales-order.js");
+        int confirm = js.indexOf("salesOrder.cancelConfirm.title");
+        int post = js.indexOf("SES.api.post(`/api/sales-orders/${id}/status`");
+        assertTrue(confirm >= 0 && post > confirm, "取消の確認は状態遷移APIより前に行うこと");
+        assertTrue(js.contains("if (status === '取消')"));
+        assertTrue(js.contains("if (!result.isConfirmed) return;"));
+    }
+
+
+    @Test
+    void 編集モーダルの見出しは詳細ではなく編集用キーを使う() throws Exception {
+        String js = resource("static/js/modules/sales-order.js");
+        assertTrue(js.contains("salesOrder.edit.title"));
+        assertFalse(js.contains("t('salesOrder.detail.title', '注文編集')"),
+                "編集見出しに詳細用キーを使うと「注文詳細」と表示される（#243）");
+    }
+
+
+    @Test
+    void ページ送りは末尾側の省略記号と最終ページの無効な次へを表示する() throws Exception {
+        String js = resource("static/js/modules/sales-order.js");
+        assertTrue(js.contains("i === pageData.pages - 3 && pageData.current < pageData.pages - 4"),
+                "1 2 3 … 11 12 13 のように末尾側にも省略記号を出すこと（#244）");
+        assertTrue(js.contains("i === 4 && pageData.current > 5"), "先頭側の省略記号も維持すること");
+        // 最終ページでも「次へ」を無効表示で残す（前へと対称）
+        int next = js.lastIndexOf("common.page.next");
+        assertTrue(next >= 0 && js.substring(next).contains("aria-disabled=\"true\""));
+    }
+
+
+    @Test
+    void 編集ボタンは下書きのときだけ表示する() throws Exception {
+        String js = resource("static/js/modules/sales-order.js");
+        int guard = js.indexOf("if (d.status === '下書き') {\n            html += `<button type=\"button\" class=\"btn btn-sm btn-outline-secondary btn-edit-order\"");
+        assertTrue(guard >= 0, "下書き以外では編集ボタンを出さないこと（#245）");
+        assertTrue(js.contains("const editBtn = body.querySelector('.btn-edit-order');"),
+                "ボタンが無い状態でもlistener登録で例外にならないこと");
+    }
+
     private String resource(String path) throws Exception {
         try (var input = Thread.currentThread().getContextClassLoader().getResourceAsStream(path)) {
             if (input == null) throw new IllegalStateException(path + " が見つかりません");

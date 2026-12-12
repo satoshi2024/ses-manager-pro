@@ -21,7 +21,7 @@
     </table></div><div id="lead-pagination" class="card-footer border-dark bg-transparent text-end"></div></div>
 
     <div class="modal fade" id="leadModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content bg-card text-light border-dark">
-        <div class="modal-header border-dark"><h5 class="modal-title" id="lead-modal-title">リード登録</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+        <div class="modal-header border-dark"><h5 class="modal-title" id="lead-modal-title" th:text="#{crm.lead.modal.create}">リード登録</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
         <div class="modal-body"><form id="lead-form"><input type="hidden" id="lead-id"><input type="hidden" id="lead-version">
             <div class="mb-3"><label class="form-label" th:text="#{crm.lead.companyRequired}">会社名 *</label><input id="lead-company" class="form-control bg-dark text-light border-secondary" required></div>
             <div class="mb-3"><label class="form-label">担当者名</label><input id="lead-contact-name" class="form-control bg-dark text-light border-secondary"></div>

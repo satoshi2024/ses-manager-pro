@@ -311,7 +311,7 @@ public class PortalAdminServiceImpl implements PortalAdminService {
         } catch (NumberFormatException e) {
             throw BusinessException.of(400, "error.portal.admin.invalidTermsVersion");
         }
-        systemConfigService.put("portal.terms.current-version", version, "ポータル利用規約version");
+        systemConfigService.put("portal.terms.current-version", version, "ポータル利用規約の現在の版（改定時に管理者が更新すると、未同意の利用者に再同意を求めます）");
     }
 
     private PortalOrganization requireOrg(Long orgId) {

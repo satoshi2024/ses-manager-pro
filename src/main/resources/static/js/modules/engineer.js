@@ -96,8 +96,8 @@ $(document).ready(function() {
     // 路線（鉄道会社）を選択したら、都道府県と鉄道会社を自動設定する
     $('#eng-railwayLine').on('change', applyRailwaySelection);
 
-    // 候補者「入社」→エンジニア変換連携: クエリパラメータで初期値が渡された場合、
-    // 新規登録モーダルを開いて氏名・経歴サマリを補完する(自動保存はしない。要件3.2)。
+    // 候補者「入社」→エンジニア変換連携: 候補者IDだけがクエリで渡され、
+    // 氏名・経歴サマリはAPIから取得して補完する（#223。自動保存はしない。要件3.2）。
     applyCandidateConversionPrefill();
 });
 
@@ -107,9 +107,24 @@ function applyCandidateConversionPrefill() {
     if (!candidateId) return;
 
     prefillCandidateId = candidateId;
-    $('#eng-fullName').val(params.get('prefillName') || '');
-    $('#eng-resumeSummary').val(params.get('prefillSkillSummary') || '');
-    bootstrap.Modal.getOrCreateInstance(document.getElementById('engineerModal')).show();
+    $.ajax({
+        url: '/api/candidates/' + encodeURIComponent(candidateId) + '/convert-to-engineer',
+        method: 'POST',
+        success: function(res) {
+            if (res.code === 200 && res.data) {
+                $('#eng-fullName').val(res.data.fullName || '');
+                $('#eng-resumeSummary').val(res.data.resumeSummary || '');
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('engineerModal')).show();
+            } else {
+                prefillCandidateId = null;
+                Toast.error(res.message || SES.i18n.t('error.getDataFailed'));
+            }
+        },
+        error: function(xhr) {
+            prefillCandidateId = null;
+            Toast.error((xhr.responseJSON && xhr.responseJSON.message) || SES.i18n.t('error.getDataFailed'));
+        }
+    });
 }
 
 function loadSearchSkills() {

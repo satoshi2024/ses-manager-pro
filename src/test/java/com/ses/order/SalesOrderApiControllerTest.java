@@ -74,6 +74,37 @@ class SalesOrderApiControllerTest {
     }
 
     @Test
+    void create_明細単価の桁あふれは500ではなく400で項目別メッセージを返す() throws Exception {
+        // #241: DECIMAL(12,0)を超える単価はDB桁あふれ（500）前にバリデーションで弾く。
+        mockMvc.perform(post("/api/sales-orders")
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"customerId\":1,\"orderDate\":\"2026-08-05\","
+                                + "\"lines\":[{\"engineerId\":2,\"unitPrice\":99999999999999}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("12")));
+        verify(salesOrderService, never()).createFromRequest(any());
+    }
+
+    @Test
+    void create_精算下限上限の負数は400で項目別メッセージを返す() throws Exception {
+        // #242: 精算時間の負数は保存せず、見積と同様に「0以上」で拒否する。
+        mockMvc.perform(post("/api/sales-orders")
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content("{\"customerId\":1,\"orderDate\":\"2026-08-05\","
+                                + "\"lines\":[{\"engineerId\":2,\"unitPrice\":600000,"
+                                + "\"settlementMin\":-10,\"settlementMax\":-5}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(
+                        org.hamcrest.Matchers.containsString("0")));
+        verify(salesOrderService, never()).createFromRequest(any());
+    }
+
+    @Test
     void uploadSourceDocument_rejectsDuplicateHash() throws Exception {
         doThrow(new com.ses.common.exception.BusinessException(409, "error.order.duplicateSourceDocument"))
                 .when(salesOrderService).uploadSourceDocument(eq(1L), any());

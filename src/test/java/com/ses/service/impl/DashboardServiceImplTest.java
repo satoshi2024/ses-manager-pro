@@ -513,11 +513,14 @@ class DashboardServiceImplTest {
     @Test
     void testGetSummary_稼働率の前月比を契約ベースで計算する() {
         // #169: utilizationTrend が常に null で「前月比」ラベルだけ表示されていた。
-        // 前月は2名中1名稼働(50%)、当月は2名とも稼働(100%)のため前月比は +100.0%。
+        // #247: 表示は相対変化率ではなくポイント差。前月は2名中1名稼働(50%)、
+        // 当月は2名とも稼働(100%)のため前月比は +50.0pt。
         Engineer e1 = createEngineer(1L, "Engineer 1");
         e1.setStatus("稼動中");
+        e1.setCreatedAt(java.time.YearMonth.now().minusMonths(6).atDay(1).atStartOfDay());
         Engineer e2 = createEngineer(2L, "Engineer 2");
         e2.setStatus("稼動中");
+        e2.setCreatedAt(java.time.YearMonth.now().minusMonths(6).atDay(1).atStartOfDay());
         when(engineerMapper.selectList(any())).thenReturn(List.of(e1, e2));
 
         Contract ongoing = createContract(1L, "C001", 1000000, 600000,
@@ -536,14 +539,16 @@ class DashboardServiceImplTest {
         var result = dashboardService.getSummary(null);
 
         assertEquals(100.0, result.getKpi().getUtilization());
-        assertEquals("+100.0%", result.getKpi().getUtilizationTrend());
+        assertEquals("+50.0pt", result.getKpi().getUtilizationTrend());
     }
 
     @Test
-    void testGetSummary_前月稼働率が0なら稼働率の前月比はnull() {
-        // 前月0%では増減率を出さない(画面側はラベルも隠す)。
+    void testGetSummary_前月稼働率が0でもポイント差を出す() {
+        // #247: ポイント差は前月0%でも定義できるため出す（相対変化率時代の null 仕様を廃止）。
+        // 前月の在籍が0人のときだけ null（下の当月入社のみのケース）。
         Engineer e1 = createEngineer(1L, "Engineer 1");
         e1.setStatus("稼動中");
+        e1.setCreatedAt(java.time.YearMonth.now().minusMonths(6).atDay(1).atStartOfDay());
         when(engineerMapper.selectList(any())).thenReturn(List.of(e1));
 
         Contract startedThisMonth = createContract(1L, "C001", 1000000, 600000,
@@ -557,7 +562,39 @@ class DashboardServiceImplTest {
         var result = dashboardService.getSummary(null);
 
         assertEquals(100.0, result.getKpi().getUtilization());
-        assertNull(result.getKpi().getUtilizationTrend());
+        assertEquals("+100.0pt", result.getKpi().getUtilizationTrend());
+    }
+
+    @Test
+    void testGetSummary_当月入社の要員は前月の母数に入らない() {
+        // #247: 当月入社（登録日・契約開始とも当月）の要員を前月の契約なしとして数えると
+        // 前月稼働率が低く出て前月比がプラスに偏る。在籍開始推定で前月母数から外す。
+        // 前月は在籍1名・稼働1名(100%)、当月は2名とも稼働(100%)のため前月比は +0.0pt。
+        Engineer e1 = createEngineer(1L, "Engineer 1");
+        e1.setStatus("稼動中");
+        e1.setCreatedAt(java.time.YearMonth.now().minusMonths(6).atDay(1).atStartOfDay());
+        Engineer e2 = createEngineer(2L, "Engineer 2");
+        e2.setStatus("稼動中");
+        e2.setCreatedAt(java.time.YearMonth.now().atDay(1).atStartOfDay());
+        when(engineerMapper.selectList(any())).thenReturn(List.of(e1, e2));
+
+        Contract ongoing = createContract(1L, "C001", 1000000, 600000,
+                java.time.YearMonth.now().minusMonths(2).atDay(1));
+        ongoing.setStatus("稼動中");
+        ongoing.setEndDate(null);
+        Contract startedThisMonth = createContract(2L, "C002", 500000, 300000,
+                java.time.YearMonth.now().atDay(1));
+        startedThisMonth.setStatus("稼動中");
+        startedThisMonth.setEndDate(null);
+        when(contractMapper.selectListForTenant(any(), any()))
+                .thenReturn(List.of(ongoing, startedThisMonth));
+        when(workRecordMapper.selectConfirmedByWorkMonthsAndContractIdsForTenant(any(), any(), any()))
+                .thenReturn(Collections.emptyList());
+
+        var result = dashboardService.getSummary(null);
+
+        assertEquals(100.0, result.getKpi().getUtilization());
+        assertEquals("+0.0pt", result.getKpi().getUtilizationTrend());
     }
 
     @Test

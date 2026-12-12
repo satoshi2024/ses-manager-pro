@@ -684,10 +684,10 @@ public interface ContractMapper extends BaseMapper<Contract> {
             @org.apache.ibatis.annotations.Param("salesUserId") Long salesUserId,
             @org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 
-    @Select("SELECT c.engineer_id, c.start_date, c.end_date FROM t_contract c " +
+    @Select("SELECT c.engineer_id, c.start_date, c.end_date, c.status, c.auto_renew, c.renewal_decision FROM t_contract c " +
             "JOIN m_customer mc ON mc.id = c.customer_id AND mc.tenant_id = #{tenantId} AND mc.deleted_flag = 0 " +
             "WHERE c.tenant_id IS NOT NULL AND c.tenant_id = #{tenantId} AND c.deleted_flag = 0 " +
-            "AND c.status IN ('稼動中','終了') AND c.engineer_id IS NOT NULL AND c.start_date IS NOT NULL"
+            "AND c.status IN ('稼動中','準備中','終了') AND c.engineer_id IS NOT NULL AND c.start_date IS NOT NULL"
             + CONTRACT_REFERENCE_OWNERSHIP_C)
     List<ContractDateRangeDto> selectActiveDateRanges(@org.apache.ibatis.annotations.Param("tenantId") String tenantId);
 

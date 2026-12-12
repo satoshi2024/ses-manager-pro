@@ -31,6 +31,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -150,7 +151,9 @@ class ManagementAccountingServiceImplTest {
                 .thenReturn(List.of(contract));
         when(workRecordMapper.selectConfirmedByWorkMonthsForTenant(any(), any())).thenReturn(List.of(record));
         // 旧所属(200)のsnapshotはscope queryで不可視となり、現在所属100のforecastへ戻してはいけない。
-        when(dimensionMapper.selectList(any())).thenReturn(List.of()).thenReturn(List.of());
+        // 呼出し順は可視snapshot→存在確認（scopeなし）→待機snapshot。
+        when(dimensionMapper.selectList(any())).thenReturn(List.of())
+                .thenReturn(List.of(outsideSnapshot)).thenReturn(List.of());
         when(budgetMapper.selectList(any())).thenReturn(List.of());
         when(organizationService.namesByIds(any())).thenReturn(Map.of());
 
@@ -160,6 +163,43 @@ class ManagementAccountingServiceImplTest {
         assertTrue(result.getDetails().isEmpty());
         assertEquals(200L, outsideSnapshot.getOrganizationId());
         verify(monthlyRevenueCalcService, never()).resolveContractAmount(any(), any(), any());
+    }
+
+    /**
+     * #233: 実績確定済み・月次締め前（snapshot未作成）の月は、確定実績を予測契約の
+     * 月初所属で計上する。外したままsnapshotも無いと売上・粗利が¥0になり、
+     * ダッシュボード・営業成績（確定実績をそのまま計上）と食い違う。
+     */
+    @Test
+    void 月次締め前の確定実績はsnapshotが無くても計上される() {
+        ManagementAccountingContractRow contract = contractRow(10L, 100L, 500L);
+        WorkRecord record = new WorkRecord();
+        record.setId(30L);
+        record.setContractId(10L);
+        record.setBillingAmount(new BigDecimal("120"));
+        record.setPaymentAmount(new BigDecimal("70"));
+        record.setStatus("確定");
+
+        when(organizationScopeService.hasFullAccess()).thenReturn(true);
+        when(organizationScopeService.allowedOrganizationIds(LocalDate.of(2026, 6, 1))).thenReturn(Set.of());
+        when(contractMapper.selectAccountingContracts(any(), any(), eq(true), isNull(), isNull()))
+                .thenReturn(List.of(contract));
+        when(workRecordMapper.selectConfirmedByWorkMonthsForTenant(any(), any())).thenReturn(List.of(record));
+        // 可視snapshot・存在確認・待機snapshotのいずれも空（未締め）。
+        when(dimensionMapper.selectList(any())).thenReturn(List.of());
+        when(budgetMapper.selectList(any())).thenReturn(List.of(budget(100L, new BigDecimal("110"), new BigDecimal("40"))));
+        when(organizationService.namesByIds(any())).thenReturn(Map.of(100L, "営業本部"));
+        when(engineerMapper.selectAccountingWaitCost(any(), any(), eq(true), isNull(), isNull(), isNull(), isNull()))
+                .thenReturn(List.of());
+        when(monthlyRevenueCalcService.resolveContractAmount(any(), eq(record), eq(java.time.YearMonth.of(2026, 6))))
+                .thenReturn(new MonthlyRevenueCalcService.ContractAmount(new BigDecimal("120"), new BigDecimal("70"), true));
+
+        ManagementAccountingSummaryDto result = service.summary("2026-06");
+
+        assertEquals(new BigDecimal("120"), result.getTotalRevenue());
+        assertEquals(new BigDecimal("50"), result.getTotalGrossProfit());
+        assertEquals(1, result.getDetails().size());
+        assertEquals(new BigDecimal("120"), result.getDetails().get(0).getRevenue());
     }
 
     /**
@@ -257,6 +297,37 @@ class ManagementAccountingServiceImplTest {
         verify(budgetMapper).selectList(captor.capture());
         verify(organizationScopeService, org.mockito.Mockito.atLeastOnce())
                 .listVisibleOrganizations(99L, LocalDate.of(2026, 6, 1));
+    }
+
+    /**
+     * #234: 予算は組織×原価部門単位でしか存在しないため、営業で絞り込んだ実績と
+     * 全社予算を比べない。予算・待機原価・予算差はnullになり、予算だけの組織行も残らない。
+     */
+    @Test
+    void 営業で絞り込むと予算差はnullで全社予算と比べない() {
+        when(organizationScopeService.hasFullAccess()).thenReturn(true);
+        when(organizationScopeService.allowedOrganizationIds(LocalDate.of(2026, 6, 1))).thenReturn(Set.of());
+        when(contractMapper.selectAccountingContractsFiltered(any(), any(), eq(true), isNull(), isNull(), isNull(),
+                isNull(), isNull(), isNull(), isNull(), isNull(), eq(900L)))
+                .thenReturn(List.of(contractRow(10L, 100L, 500L)));
+        when(dimensionMapper.selectList(any())).thenReturn(List.of());
+        when(organizationService.namesByIds(any())).thenReturn(Map.of(100L, "営業本部"));
+        when(monthlyRevenueCalcService.resolveContractAmount(any(), any(), any()))
+                .thenReturn(new MonthlyRevenueCalcService.ContractAmount(new BigDecimal("100"), new BigDecimal("60"), false));
+
+        ManagementAccountingSummaryDto result = service.summary("2026-06", null, null, null, null, null, 900L);
+
+        assertEquals(new BigDecimal("100"), result.getTotalRevenue());
+        assertNull(result.getTotalBudgetRevenue());
+        assertNull(result.getTotalBudgetGrossProfit());
+        assertNull(result.getRevenueVariance());
+        assertNull(result.getGrossProfitVariance());
+        assertEquals(1, result.getRows().size());
+        assertNull(result.getRows().get(0).getBudgetRevenue());
+        assertNull(result.getRows().get(0).getRevenueVariance());
+        assertNull(result.getRows().get(0).getWaitCost());
+        verify(budgetMapper, never()).selectList(any());
+        verify(engineerMapper, never()).selectAccountingWaitCost(any(), any(), anyBoolean(), any(), any(), any(), any());
     }
 
     private ManagementAccountingContractRow contractRow(Long id, Long organizationId, Long customerId) {

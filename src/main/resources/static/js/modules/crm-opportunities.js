@@ -23,7 +23,7 @@ function applyOpportunityFilters() {
 function loadAssignees() {
     $.get('/api/crm/leads/assignees', function(res) {
         if (res.code !== 200) return;
-        $('#opportunity-owner').html(`<option value="">${SES.i18n.t('crm.opportunity.unassigned')}</option>` + (res.data || []).map(u => `<option value="${u.value}">${SES.escapeHtml(u.label || '')}</option>`).join(''));
+        $('#opportunity-owner').html(`<option value="">${SES.i18n.t('crm.opportunity.unassigned')}</option>` + (res.data || []).map(u => `<option value="${u.id}">${SES.escapeHtml(u.name || '')}</option>`).join(''));
     });
 }
 

@@ -122,6 +122,9 @@ function showClosingDetail(key) {
     } else if (key === 'closing.item.overdue') {
         headers = [h('closing.detail.invoiceNo'), h('closing.detail.customer'), h('closing.detail.balance'), h('closing.detail.dueDate'), h('closing.detail.action')];
         rows = s.overdueInvoices.map(r => [r.invoiceNo, r.customerName, '¥' + Number(r.balance || 0).toLocaleString(), r.dueDate, `<a href="/invoice?invoiceId=${encodeURIComponent(r.invoiceId)}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.remind'))}</a>`]);
+    } else if (key === 'closing.item.unaccepted') {
+        headers = [h('closing.detail.contractNo'), h('closing.detail.engineer'), h('closing.detail.project'), h('closing.detail.workMonth'), h('closing.detail.status'), h('closing.detail.action')];
+        rows = (s.unaccepted || []).map(r => [r.contractNo, r.engineerName, r.projectName, r.workMonth, r.status, `<a href="/acceptance?month=${month}" class="btn btn-sm btn-outline-primary">${SES.escapeHtml(h('closing.detail.openAcceptance'))}</a>`]);
     } else if (key === 'closing.item.compliance') {
         // 該当リスク列は最終列(操作)より前のため showClosingDetail の共通ループでエスケープされる。
         // 生HTML(<br>等)は差し込まずプレーンテキストで連結する。

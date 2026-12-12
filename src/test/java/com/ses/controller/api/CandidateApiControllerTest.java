@@ -117,6 +117,39 @@ class CandidateApiControllerTest {
     }
 
     @Test
+    @WithMockUser(username = "test", roles = {"管理者"})
+    void testCreateCandidate_negativeRateAndInvalidEmail_returns400WithFieldMessages() throws Exception {
+        // #217: 希望単価の負数・メール形式でない連絡先メールは保存せず項目別メッセージで400
+        mockMvc.perform(post("/api/candidates")
+                        .with(authentication("管理者"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"検証候補者\",\"contactEmail\":\"not-an-email\",\"desiredRate\":-500000}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is(400)))
+                .andExpect(jsonPath("$.message", containsString("連絡先メール")))
+                .andExpect(jsonPath("$.message", containsString("希望単価")));
+        assertEquals(0, candidateService.count());
+    }
+
+    @Test
+    @WithMockUser(username = "test", roles = {"管理者"})
+    void testCreateCandidate_tooLongNameAndPhone_returns400WithFieldMessages() throws Exception {
+        // #218: DB桁数超過は500ではなく項目名つき400
+        String longName = "あ".repeat(101);
+        mockMvc.perform(post("/api/candidates")
+                        .with(authentication("管理者"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"" + longName + "\",\"contactPhone\":\"090-0000-0000-0000-0000-0000\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is(400)))
+                .andExpect(jsonPath("$.message", containsString("氏名は100文字以内")))
+                .andExpect(jsonPath("$.message", containsString("連絡先電話番号は20文字以内")));
+        assertEquals(0, candidateService.count());
+    }
+
+    @Test
     @WithMockUser(username = "test", roles = {"HR"})
     void testGetCandidateList() throws Exception {
         seedCandidate("応募受付");

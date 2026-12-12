@@ -43,6 +43,10 @@ public class ProposalApiController {
     private final com.ses.service.security.OrganizationScopeService organizationScopeService;
     private final com.ses.service.security.CrmScopeService crmScopeService;
 
+    /** 主担当表示用（#210）。未配線の場合は旧列のまま使う。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.CustomerContactMapper customerContactMapper;
+
     @lombok.Data
     public static class SkillSheetExportRequest {
         private boolean anonymize;
@@ -260,6 +264,7 @@ public class ProposalApiController {
         Engineer engineer = engineerService.getById(proposal.getEngineerId());
         Project project = projectService.getById(proposal.getProjectId());
         Customer customer = project != null ? customerService.getById(project.getCustomerId()) : null;
+        fillPrimaryContact(customer);
 
         String to = req.get("to");
         if (!StringUtils.hasText(to)) {
@@ -288,10 +293,17 @@ public class ProposalApiController {
 
         return ApiResult.success(mailService.sendWithTemplate(templateId, params, to));
     }
+
+    /** 提案メールの宛先・差し込み担当者は旧列ではなく主担当を使う（#210）。旧列は互換fallback。 */
+    private void fillPrimaryContact(Customer customer) {
+        if (customerContactMapper == null || customer == null || customer.getId() == null) return;
+        String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.getTenantId();
+        var contacts = customerContactMapper.selectActiveForCustomersForTenant(
+                List.of(customer.getId()), tenantId, java.time.LocalDate.now());
+        if (contacts.isEmpty()) return;
+        var primary = contacts.get(0);
+        customer.setContactPerson(primary.getName());
+        customer.setContactPhone(primary.getPhone());
+        customer.setContactEmail(primary.getEmail());
+    }
 }
-
-
-
-
-
-

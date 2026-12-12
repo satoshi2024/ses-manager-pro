@@ -105,7 +105,10 @@ class SalesOrderPdfServiceImplTest {
         order.setTotalAmountSnapshot(new BigDecimal("600000"));
         order.setPaymentTermsSnapshot("翌月末払い");
 
-        byte[] bytes = service().generate(order);
+        com.ses.service.SalesOrderPdfService.GeneratedPdf generated = service().generate(order);
+        byte[] bytes = generated.pdf();
+        // #239: 登録したdocumentIdを生成結果で直接返す（呼び出し側の引き直し不要）
+        assertEquals(100L, generated.documentId());
         assertTrue(bytes.length > 0);
         assertEquals("%PDF", new String(bytes, 0, 4));
         PdfReader reader = new PdfReader(bytes);

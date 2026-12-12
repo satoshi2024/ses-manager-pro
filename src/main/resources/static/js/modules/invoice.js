@@ -6,6 +6,28 @@ document.addEventListener('DOMContentLoaded', () => {
         if (el) el.value = month;
     }
     window.invoicePrefillCustomerId = urlParams.get('customerId') || '';
+    // 月次締め明細からの遷移（#225）: tab=bp-payment はBP支払タブ＋対象月、invoiceId は対象請求書の督促モーダルを開く
+    const tabParam = urlParams.get('tab');
+    const invoiceIdParam = urlParams.get('invoiceId');
+    if (tabParam === 'bp-payment') {
+        const bpMonth = document.getElementById('bpWorkMonth');
+        if (bpMonth && month) bpMonth.value = month;
+        const bpTab = document.getElementById('bp-payment-tab');
+        if (bpTab) new bootstrap.Tab(bpTab).show();
+        loadBpPayments();
+    }
+    if (invoiceIdParam && /^\d+$/.test(invoiceIdParam)) {
+        fetch('/api/invoices/' + encodeURIComponent(invoiceIdParam)).then(res => res.json()).then(data => {
+            if (data.code !== 200 || !data.data) {
+                SES.toast.error(data.message || SES.i18n.t('error.getDataFailed', '請求書の取得に失敗しました。'));
+                return;
+            }
+            const billingMonthEl = document.getElementById('billingMonth');
+            if (billingMonthEl && data.data.billingMonth) billingMonthEl.value = data.data.billingMonth;
+            loadInvoices(1);
+            openReminderModal(data.data.id, data.data.invoiceNo);
+        }).catch(() => SES.toast.error(SES.i18n.t('error.getDataFailed', '請求書の取得に失敗しました。')));
+    }
     
     // Pagination state
     window.invoiceCurrentPage = 1;

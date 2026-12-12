@@ -49,6 +49,10 @@ public class CustomerApiController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ses.service.security.LegalEntityContextService legalEntityContextService;
 
+    /** 主担当表示用（#210）。sliceテスト等で未配線の場合は旧列のまま返す。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ses.mapper.CustomerContactMapper customerContactMapper;
+
     /**
      * 顧客一覧（ページネーション）
      */
@@ -67,6 +71,7 @@ public class CustomerApiController {
         java.util.Set<Long> allowed = effectiveCustomerIds(tenantId);
         Page<Customer> result = customerService.pageForTenant(page, tenantId, allowed,
                 companyName, commercialFlow, trustLevel);
+        fillPrimaryContacts(result.getRecords(), tenantId);
         result.getRecords().forEach(this::maskLegacyContact);
         return ApiResult.success(result);
     }
@@ -97,6 +102,7 @@ public class CustomerApiController {
         }
         var entity = tenantOwnershipResolver.selectCustomer(tenantId, id);
         if (entity == null) throw com.ses.common.exception.BusinessException.of(404, "error.scope.notFound");
+        fillPrimaryContacts(List.of(entity), tenantId);
         maskLegacyContact(entity);
         return ApiResult.success(entity);
     }
@@ -244,6 +250,30 @@ public class CustomerApiController {
 
     private String currentTenant() {
         return AccountingTenantContextHolder.requireTenantContext();
+    }
+
+
+    /**
+     * 一覧・詳細の担当者／電話番号は、旧列ではなく顧客担当者の主担当（無ければ有効な担当者）を表示する（#210）。
+     * 旧列は担当者が未登録の顧客の互換表示として残す。PIIマスクは呼び出し側でこの後に適用する。
+     */
+    private void fillPrimaryContacts(List<Customer> customers, String tenantId) {
+        if (customerContactMapper == null || customers == null || customers.isEmpty()) return;
+        List<Long> ids = customers.stream().map(Customer::getId).filter(java.util.Objects::nonNull).toList();
+        if (ids.isEmpty()) return;
+        java.util.Map<Long, com.ses.entity.CustomerContact> primaryByCustomer = new java.util.HashMap<>();
+        // 主担当優先で返るため、顧客ごとに最初に現れた担当者を採用する。
+        for (com.ses.entity.CustomerContact contact : customerContactMapper
+                .selectActiveForCustomersForTenant(ids, tenantId, LocalDate.now())) {
+            primaryByCustomer.putIfAbsent(contact.getCustomerId(), contact);
+        }
+        for (Customer customer : customers) {
+            com.ses.entity.CustomerContact contact = primaryByCustomer.get(customer.getId());
+            if (contact == null) continue;
+            customer.setContactPerson(contact.getName());
+            customer.setContactPhone(contact.getPhone());
+            customer.setContactEmail(contact.getEmail());
+        }
     }
 
     /** 旧contact_*列は移行後の互換表示専用。新規書込み経路へ流さない。 */

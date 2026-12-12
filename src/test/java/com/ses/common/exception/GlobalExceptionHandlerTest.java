@@ -429,6 +429,21 @@ class GlobalExceptionHandlerTest {
         return new org.springframework.web.bind.MethodArgumentNotValidException(parameter, bindingResult);
     }
 
+    private static org.springframework.web.bind.MethodArgumentNotValidException validationExceptionWithFields(
+            String[]... fieldAndMessages) throws Exception {
+        org.springframework.validation.BeanPropertyBindingResult bindingResult =
+                new org.springframework.validation.BeanPropertyBindingResult(new Object(), "request");
+        for (String[] fieldAndMessage : fieldAndMessages) {
+            bindingResult.addError(new org.springframework.validation.FieldError(
+                    "request", fieldAndMessage[0], null, false, null, null, fieldAndMessage[1]));
+        }
+        java.lang.reflect.Method method = GlobalExceptionHandlerTest.class
+                .getDeclaredMethod("validationException", String[].class);
+        org.springframework.core.MethodParameter parameter =
+                new org.springframework.core.MethodParameter(method, 0);
+        return new org.springframework.web.bind.MethodArgumentNotValidException(parameter, bindingResult);
+    }
+
     @Test
     void バリデーションの許可済みmessageKeyは項目別文言に解決される() throws Exception {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
@@ -440,6 +455,29 @@ class GlobalExceptionHandlerTest {
                     "error.quotation.validation.unitPriceNegative"));
             assertEquals(400, response.getStatusCode().value());
             assertEquals("顧客は必須です / 単価は0以上で入力してください", response.getBody().getMessage());
+        } finally {
+            org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
+            CorrelationContext.clear();
+        }
+    }
+
+    @Test
+    void バリデーションの項目別文言はフィールド名順に並ぶ() throws Exception {
+        // #247: Bean Validation の違反集合は順序が保証されないため、投入順によらず
+        // フィールド名順（customerId < unitPrice）で連結されることを固定する。
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        org.springframework.test.util.ReflectionTestUtils.setField(handler, "messageSource", bundledMessageSource());
+        org.springframework.context.i18n.LocaleContextHolder.setLocale(java.util.Locale.JAPANESE);
+        try {
+            var response = handler.handleValidationException(validationExceptionWithFields(
+                    new String[]{"unitPrice", "error.quotation.validation.unitPriceNegative"},
+                    new String[]{"customerId", "error.quotation.validation.customerRequired"}));
+            assertEquals("顧客は必須です / 単価は0以上で入力してください", response.getBody().getMessage());
+
+            var reversed = handler.handleValidationException(validationExceptionWithFields(
+                    new String[]{"customerId", "error.quotation.validation.customerRequired"},
+                    new String[]{"unitPrice", "error.quotation.validation.unitPriceNegative"}));
+            assertEquals(response.getBody().getMessage(), reversed.getBody().getMessage());
         } finally {
             org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();
             CorrelationContext.clear();

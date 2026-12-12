@@ -38,18 +38,23 @@
             const canApprove = flags.canApprove === 'true';
             const canClose = flags.canClose === 'true';
             const canReopen = flags.canReopen === 'true';
-            document.getElementById('attendanceManagementBody').innerHTML = (page.months || []).map(row => {
+            const months = page.months || [];
+            document.getElementById('attendanceManagementBody').innerHTML = months.length === 0
+                ? `<tr><td colspan="4" class="text-muted">${esc(SES.i18n.t('attendance.empty', '該当する勤怠がありません'))}</td></tr>`
+                : months.map(row => {
                 const id = encodeURIComponent(row.engineerId);
                 const m = encodeURIComponent(month.value);
-                let actions = '';
+                // 承認・締めの前に日次明細を確認できるよう、状態・権限によらず明細ボタンを出す（#206）
+                let actions = `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" data-attendance-detail="${id}" data-engineer-name="${esc(row.engineerName || row.engineerId)}">${esc(SES.i18n.t('workRecord.btn.daily', '日次明細'))}</button>`;
                 if (canApprove && row.status === '提出済') actions += action(`/api/work-records/attendance/${id}/reject?month=${m}`, 'attendance.reject', '差戻し', 'btn-outline-warning') + action(`/api/work-records/attendance/${id}/approve?month=${m}`, 'attendance.approve', '承認', 'btn-outline-success');
                 if (canClose && row.status === '承認済') actions += action(`/api/work-records/attendance/${id}/close?month=${m}`, 'attendance.close', '締め', 'btn-outline-primary');
                 if (canReopen && row.status === '締め済') actions += action(`/api/work-records/attendance/${id}/reopen?month=${m}`, 'attendance.reopen', '再オープン', 'btn-outline-secondary', true);
                 const mins = Number(row.workedMinutes || 0);
-                const hoursDisplay = `${(mins / 60).toFixed(1)}h <span class="text-muted small">(${mins.toLocaleString()}分)</span>`;
+                const hoursDisplay = `${mins.toLocaleString()}分 <span class="text-muted small">(${(mins / 60).toFixed(1)}h)</span>`;
                 return `<tr><td class="text-nowrap">${esc(row.engineerName || row.engineerId)}</td><td class="text-nowrap">${statusBadge(row.status)}</td><td class="text-end text-nowrap">${hoursDisplay}</td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end gap-1">${actions || '<span class="text-muted">—</span>'}</div></td></tr>`;
             }).join('');
             document.querySelectorAll('[data-attendance-action]').forEach(button => button.addEventListener('click', () => run(button)));
+            document.querySelectorAll('[data-attendance-detail]').forEach(button => button.addEventListener('click', () => openDailyDetail(button)));
             const start = total === 0 ? 0 : (current - 1) * size + 1;
             const end = Math.min(current * size, total);
             const info = document.getElementById('attendanceManagementPageInfo');
@@ -59,6 +64,37 @@
             if (prevBtn) prevBtn.disabled = current <= 1;
             if (nextBtn) nextBtn.disabled = current >= pages || total === 0;
         }).catch(showError);
+    }
+    function openDailyDetail(button) {
+        const engineerId = button.dataset.attendanceDetail;
+        const title = document.getElementById('attendanceDailyTitle');
+        if (title) title.textContent = `${SES.i18n.t('workRecord.daily.title', '日次明細')} - ${button.dataset.engineerName || ''} (${month.value})`;
+        const body = document.getElementById('attendanceDailyBody');
+        const errorEl = document.getElementById('attendanceDailyError');
+        if (errorEl) errorEl.classList.add('d-none');
+        if (body) body.innerHTML = '';
+        const modalEl = document.getElementById('attendanceDailyModal');
+        if (modalEl && window.bootstrap) bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        fetch(`/api/work-records/attendance/${engineerId}/days?month=${encodeURIComponent(month.value)}`)
+            .then(r => r.json()).then(data => {
+                if (data.code !== 200) throw new Error(data.message || '');
+                const days = data.data || [];
+                if (!body) return;
+                body.innerHTML = days.length === 0
+                    ? `<tr><td colspan="7" class="text-muted">${esc(SES.i18n.t('attendance.noRecord', 'まだ入力がありません'))}</td></tr>`
+                    : days.map(day => `<tr><td class="text-nowrap">${esc(day.workDate || '-')}</td>`
+                        + `<td class="text-nowrap">${esc(day.clockIn || '-')}</td>`
+                        + `<td class="text-nowrap">${esc(day.clockOut || '-')}</td>`
+                        + `<td class="text-end">${esc(day.breakMinutes ?? 0)}</td>`
+                        + `<td class="text-end">${esc(day.workedMinutes ?? 0)}</td>`
+                        + `<td class="text-nowrap">${esc(day.workType || '-')}</td>`
+                        + `<td>${esc(day.remarks || '')}</td></tr>`).join('');
+            }).catch(error => {
+                if (errorEl) {
+                    errorEl.textContent = (error && error.message) || SES.i18n.t('attendance.error', '勤怠の処理に失敗しました');
+                    errorEl.classList.remove('d-none');
+                }
+            });
     }
     function statusBadge(status) {
         const map = {
@@ -139,7 +175,8 @@
             fetch('/api/work-records/attendance/sync/status').then(r => r.json()).then(data => {
                 if (data.code !== 200 || !data.data) return;
                 const status = data.data;
-                provider.textContent = SES.i18n.t('attendance.sync.provider', 'provider') + ': ' + esc(status.provider)
+                const providerLabel = SES.i18n.t('attendance.sync.provider.' + status.provider, status.provider || '');
+                provider.textContent = SES.i18n.t('attendance.sync.provider', '連携先') + ': ' + providerLabel
                     + (status.providerAvailable ? '' : ' (' + SES.i18n.t('attendance.sync.unavailable', '未接続・CSV出力をご利用ください') + ')');
                 renderResult(status.lastResult);
             }).catch(() => {});
@@ -147,11 +184,19 @@
 
         function renderResult(result) {
             const el = document.getElementById('attendanceSyncResult');
-            if (!result) { el.innerHTML = ''; return; }
             const t = SES.i18n.t;
+            // 未実行（実行日時が無い）の空結果を「成功」と表示しない（#207）
+            if (!result || (!result.startedAt && !result.finishedAt)) {
+                el.innerHTML = `<span class="badge text-bg-secondary">${esc(t('attendance.sync.notRun', '未実行'))}</span>`;
+                return;
+            }
             let html = `<span class="badge ${result.success ? 'text-bg-success' : 'text-bg-danger'}">${result.success ? t('attendance.sync.success', '成功') : t('attendance.sync.partial', '部分失敗')}</span> `
-                + `${t('attendance.sync.pushed', '送信')}: ${esc(result.pushedCount || 0)} / ${t('attendance.sync.duplicate', '重複skip')}: ${esc(result.duplicateSkippedCount || 0)}`
+                + `${t('attendance.sync.pushed', '送信')}: ${esc(result.pushedCount || 0)} / ${t('attendance.sync.duplicate', '重複のため送信せず')}: ${esc(result.duplicateSkippedCount || 0)}`
                 + ` / ${t('attendance.sync.pulled', '取得')}: ${esc(result.pulledCount || 0)} / ${t('attendance.sync.rejected', '拒否')}: ${esc(result.rejectedCount || 0)}`;
+            const executedAt = String(result.finishedAt || result.startedAt || '').replace('T', ' ').slice(0, 16);
+            if (executedAt) {
+                html += `<div class="mt-1 text-muted">${esc(t('attendance.sync.lastRun', [executedAt, result.workMonth || '-']))}</div>`;
+            }
             if (result.notLinkedSkippedCount) {
                 html += ` / ${t('attendance.sync.notLinked', '未対応付けの要員（対象外）')}: ${esc(result.notLinkedSkippedCount)}`;
             }

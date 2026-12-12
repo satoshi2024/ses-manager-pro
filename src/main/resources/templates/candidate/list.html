@@ -80,7 +80,7 @@
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content bg-card border-dark shadow-lg">
                 <div class="modal-header border-dark bg-dark">
-                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-primary"></i><th:block th:text="#{candidate.new}">候補者登録</th:block></h5>
+                    <h5 class="modal-title text-white fw-bold"><i class="bi bi-person-plus me-2 text-primary"></i><span id="candidateModalTitle" th:text="#{candidate.new}">候補者登録</span></h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4">
@@ -88,21 +88,21 @@
                         <input type="hidden" id="cand-id">
                         <div class="mb-3">
                             <label class="form-label text-muted small"><th:block th:text="#{candidate.name}">氏名</th:block> <span class="text-danger">*</span></label>
-                            <input type="text" id="cand-name" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{candidate.placeholder.name}" required>
+                            <input type="text" id="cand-name" maxlength="100" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{candidate.placeholder.name}" required>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{candidate.contactEmail}">連絡先メール</label>
-                                <input type="email" id="cand-contactEmail" class="form-control form-control-dark bg-secondary text-white border-dark">
+                                <input type="email" id="cand-contactEmail" maxlength="200" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{candidate.contactPhone}">連絡先電話番号</label>
-                                <input type="text" id="cand-contactPhone" class="form-control form-control-dark bg-secondary text-white border-dark">
+                                <input type="text" id="cand-contactPhone" maxlength="20" class="form-control form-control-dark bg-secondary text-white border-dark">
                             </div>
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{candidate.skillSummary}">スキル概要</label>
-                            <textarea id="cand-skillSummary" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3" th:placeholder="#{candidate.placeholder.skillSummary}"></textarea>
+                            <textarea id="cand-skillSummary" maxlength="1000" class="form-control form-control-dark bg-secondary text-white border-dark" rows="3" th:placeholder="#{candidate.placeholder.skillSummary}"></textarea>
                         </div>
                         <div class="row g-3 mb-3">
                             <div class="col-md-6">
@@ -111,7 +111,7 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label text-muted small" th:text="#{candidate.source}">情報源</label>
-                                <input type="text" id="cand-source" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{candidate.placeholder.source}">
+                                <input type="text" id="cand-source" maxlength="50" class="form-control form-control-dark bg-secondary text-white border-dark" th:placeholder="#{candidate.placeholder.source}">
                             </div>
                         </div>
                         <div class="mb-3">
@@ -120,13 +120,15 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label text-muted small" th:text="#{common.remarks}">備考</label>
-                            <textarea id="cand-remarks" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2"></textarea>
+                            <textarea id="cand-remarks" maxlength="1000" class="form-control form-control-dark bg-secondary text-white border-dark" rows="2"></textarea>
                         </div>
                     </form>
                 </div>
                 <div class="modal-footer border-dark bg-dark">
                     <button type="button" class="btn btn-outline-secondary text-muted hover-text-white border-dark" data-bs-dismiss="modal" th:text="#{common.cancel}">キャンセル</button>
                     <button type="button" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="saveCandidate()">
+                        <i class="bi bi-check-lg me-1"></i><span id="candidateSaveLabel" th:text="#{common.create}">新規作成</span>
+                    <button type="button" id="candidateSaveBtn" class="btn btn-primary bg-gradient-blue border-0 shadow-sm px-4" onclick="saveCandidate()">
                         <i class="bi bi-check-lg me-1"></i><th:block th:text="#{common.create}">登録</th:block>
                     </button>
                 </div>

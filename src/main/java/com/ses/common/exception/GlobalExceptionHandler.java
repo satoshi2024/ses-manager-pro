@@ -231,8 +231,16 @@ public class GlobalExceptionHandler {
         // （DTOの @NotNull(message = "error.xxx") 形式）だけを解決して通す。それ以外の原文
         // （内部値・入力値を含み得るもの）は捨て、汎用文言に倒す（#185）。
         java.util.Locale locale = LocaleContextHolder.getLocale();
+        // Bean Validation の違反集合は順序が保証されないため、FieldError はフィールド名順に
+        // 並べてから連結し、同じ入力では毎回同じ並びにする（#247）。
         java.util.List<String> fieldMessages = bindingResult == null ? java.util.List.of()
                 : bindingResult.getAllErrors().stream()
+                .sorted(java.util.Comparator
+                        .comparing((org.springframework.validation.ObjectError error) ->
+                                error instanceof org.springframework.validation.FieldError fieldError
+                                        ? fieldError.getField() : "")
+                        .thenComparing(error -> error.getDefaultMessage() == null
+                                ? "" : error.getDefaultMessage()))
                 .map(org.springframework.validation.ObjectError::getDefaultMessage)
                 .map(defaultMessage -> resolveValidationMessage(defaultMessage, invalidInput, locale))
                 .filter(java.util.Objects::nonNull)

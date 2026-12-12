@@ -3,8 +3,8 @@ $(function () { loadAssignees(); loadLeads(); });
 function loadAssignees() {
     $.get('/api/crm/leads/assignees', res => {
         if (res.code !== 200) return;
-        $('#lead-owner').html('<option value="">未割当</option>' + (res.data || []).map(u => `<option value="${u.value}">${SES.escapeHtml(u.label || '')}</option>`).join(''));
-        $('#opportunity-owner').html('<option value="">未割当</option>' + (res.data || []).map(u => `<option value="${u.value}">${SES.escapeHtml(u.label || '')}</option>`).join(''));
+        $('#lead-owner').html('<option value="">未割当</option>' + (res.data || []).map(u => `<option value="${u.id}">${SES.escapeHtml(u.name || '')}</option>`).join(''));
+        $('#opportunity-owner').html('<option value="">未割当</option>' + (res.data || []).map(u => `<option value="${u.id}">${SES.escapeHtml(u.name || '')}</option>`).join(''));
     });
 }
 
@@ -14,7 +14,7 @@ function loadLeads(page = 1) {
     leadPage = page;
     $.get('/api/crm/leads', { status: $('#lead-status-filter').val(), companyName: $('#lead-company-filter').val(), current: page, size: 20 }, function (res) {
         const payload = res.data || {}, rows = payload.records || payload;
-        const html = (rows || []).map(lead => `<tr><td>${SES.escapeHtml(lead.companyName || '')}</td><td>${SES.escapeHtml(lead.contactName || '-')}</td><td>${SES.escapeHtml(lead.source || '-')}</td><td><span class="badge bg-secondary">${SES.escapeHtml(lead.status || '')}</span></td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${lead.status === '転換済' ? '<span class="text-muted">転換済</span>' : `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="editLead(${lead.id})">編集</button><button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="convertLead(${lead.id}, ${lead.version || 1})">顧客・商機へ転換</button>`}</div></td></tr>`).join('');
+        const html = (rows || []).map(lead => `<tr><td>${SES.escapeHtml(lead.companyName || '')}</td><td>${SES.escapeHtml(lead.contactName || '-')}</td><td>${SES.escapeHtml(lead.source || '-')}</td><td><span class="badge bg-secondary">${SES.escapeHtml(lead.status || '')}</span></td><td class="text-end text-nowrap"><div class="d-inline-flex flex-nowrap justify-content-end align-items-center gap-1">${(lead.status === '転換済' || lead.status === '破棄') ? `<span class="text-muted">${SES.escapeHtml(lead.status)}</span>` : `<button type="button" class="btn btn-sm btn-outline-info text-nowrap" onclick="editLead(${lead.id})">編集</button><button type="button" class="btn btn-sm btn-outline-primary text-nowrap" onclick="convertLead(${lead.id}, ${lead.version || 1})">顧客・商機へ転換</button>`}</div></td></tr>`).join('');
         $('#lead-table-body').html(html || '<tr><td colspan="5" class="text-center text-muted py-4">該当するリードはありません</td></tr>');
         renderLeadPagination(payload);
     }).fail(() => Toast.error('リード一覧の取得に失敗しました'));
@@ -52,6 +52,10 @@ function renderLeadPagination(page) {
 
 function openLeadModal(lead) {
     $('#lead-form')[0].reset();
+    // 編集時は id/version を引き継ぎ、保存を更新（PUT）にする。新規時は空に戻す（#232）。
+    $('#lead-id').val(lead ? lead.id : '');
+    $('#lead-version').val(lead && lead.version != null ? lead.version : '');
+    $('#lead-modal-title').text(SES.i18n.t(lead ? 'crm.lead.modal.edit' : 'crm.lead.modal.create'));
     if (lead) { $('#lead-company').val(lead.companyName); $('#lead-contact-name').val(lead.contactName); $('#lead-email').val(lead.contactEmail); $('#lead-phone').val(lead.contactPhone); $('#lead-source').val(lead.source); $('#lead-source-cost').val(lead.sourceCost); $('#lead-status').val(lead.status); $('#lead-owner').val(lead.ownerUserId || ''); }
     $('#lead-duplicate-warning').addClass('d-none'); bootstrap.Modal.getOrCreateInstance(document.getElementById('leadModal')).show();
 }
@@ -68,6 +72,7 @@ function saveLead() {
             Swal.fire({ title: '重複候補があります', text: '自動統合は行いません。別リードとして保存しますか？', icon: 'warning', showCancelButton: true, confirmButtonText: '保存', cancelButtonText: 'キャンセル' }).then(result => { if (result.isConfirmed) save(); });
         } else save();
     };
+    if (id) { save(); return; }
     $.get('/api/crm/leads/duplicates', data, checkAndSave).fail(save);
 }
 

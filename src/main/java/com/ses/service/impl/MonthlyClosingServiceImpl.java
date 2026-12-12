@@ -159,8 +159,11 @@ public class MonthlyClosingServiceImpl implements MonthlyClosingService {
         if (acceptanceMapper != null) {
             // 未検収件数は対象月時点の契約母集団で数える（R09-P1-04: 異動前後の過去月でも一致）
             List<Long> closingContractIds = scopedContractIdsForClosing(month);
-            dto.setUnacceptedCount((int) acceptanceMapper.countUnacceptedForClosing(month, closingContractIds, tenantId));
+            // 明細も同じ条件・scopeで返し、件数は明細から導出して食い違いを防ぐ（#224）。
+            dto.setUnaccepted(acceptanceMapper.selectUnacceptedForClosing(month, closingContractIds, tenantId));
+            dto.setUnacceptedCount(dto.getUnaccepted().size());
         } else {
+            dto.setUnaccepted(List.of());
             dto.setUnacceptedCount(0);
         }
 

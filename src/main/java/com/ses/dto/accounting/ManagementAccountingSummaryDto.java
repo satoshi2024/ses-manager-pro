@@ -18,6 +18,7 @@ public class ManagementAccountingSummaryDto {
     private BigDecimal totalRevenue;
     private BigDecimal totalCost;
     private BigDecimal totalGrossProfit;
+    /** 顧客・案件・営業で絞り込んだ場合は予算と比較できないためnull（#234）。 */
     private BigDecimal totalBudgetRevenue;
     private BigDecimal totalBudgetGrossProfit;
     private BigDecimal revenueVariance;
@@ -46,6 +47,7 @@ public class ManagementAccountingSummaryDto {
         private BigDecimal revenue;
         private BigDecimal cost;
         private BigDecimal grossProfit;
+        /** 顧客・案件・営業で絞り込んだ場合はnull（予算・待機原価は組織×原価部門単位のみ）。 */
         private BigDecimal budgetRevenue;
         private BigDecimal budgetGrossProfit;
         private BigDecimal revenueVariance;

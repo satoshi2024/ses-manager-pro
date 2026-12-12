@@ -100,11 +100,9 @@ public class SystemConfigServiceImpl implements SystemConfigService {
         SCHEMAS.put("company.address", ConfigSchema.string());
         SCHEMAS.put("company.invoice-registration-number", ConfigSchema.string());
         SCHEMAS.put("company.bank-info", ConfigSchema.string());
-        SCHEMAS.put("company_name", ConfigSchema.string());
-        SCHEMAS.put("company_email", ConfigSchema.string());
-        SCHEMAS.put("default_settlement_min", ConfigSchema.integer(0, null));
-        SCHEMAS.put("default_settlement_max", ConfigSchema.integer(0, null));
-        SCHEMAS.put("ai_enabled", ConfigSchema.bool());
+        // #230: ai_enabled / company_name / company_email / default_settlement_min/max は
+        // どこからも読まれていない旧キー（V2 seedのみ）。一覧から隠し、書込みも未知キーとして拒否する。
+        // DBの既存行は消さない（参照が無いため残っても動作に影響しない）。
         // 計算側は小数(0.10=10%)で乗算するため上限は1。commission.rate(百分数0–100)とは別の基準。
         SCHEMAS.put("billing.tax-rate", ConfigSchema.decimal("0", "1"));
         SCHEMAS.put("billing.payment-due-rule", ConfigSchema.enumOf("next-month-end", "next-next-month-end"));

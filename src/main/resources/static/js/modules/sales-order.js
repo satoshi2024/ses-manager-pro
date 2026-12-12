@@ -148,7 +148,7 @@ async function openSalesOrderModal(id) {
     document.querySelector('#lineTable tbody').innerHTML = '';
     const title = document.querySelector('#salesOrderModal .modal-title');
     if (id) {
-        title.textContent = SES.i18n.t('salesOrder.detail.title', '注文編集');
+        title.textContent = SES.i18n.t('salesOrder.edit.title', '注文編集');
         try {
             const detail = await SES.api.get(`/api/sales-orders/${id}`);
             form.id.value = detail.id;
@@ -280,10 +280,15 @@ function renderSalesOrderPagination(pageData, loadFuncName) {
             html += `<li class="page-item"><a class="page-link" href="javascript:void(0)" onclick="${loadFuncName}(${i})">${i}</a></li>`;
         } else if (i === 4 && pageData.current > 5) {
             html += `<li class="page-item disabled"><span class="page-link">…</span></li>`;
+        } else if (i === pageData.pages - 3 && pageData.current < pageData.pages - 4) {
+            // 末尾側の省略（#244。見積管理のrenderPaginationと同じ分岐）
+            html += `<li class="page-item disabled"><span class="page-link">…</span></li>`;
         }
     }
     if (pageData.current < pageData.pages) {
         html += `<li class="page-item"><a class="page-link" aria-label="${SES.i18n.t('common.page.next', '次へ')}" href="javascript:void(0)" onclick="${loadFuncName}(${pageData.current + 1})"><i class="bi bi-chevron-right" aria-hidden="true"></i></a></li>`;
+    } else {
+        html += `<li class="page-item disabled"><a class="page-link" aria-label="${SES.i18n.t('common.page.next', '次へ')}" href="javascript:void(0)" tabindex="-1" aria-disabled="true"><i class="bi bi-chevron-right" aria-hidden="true"></i></a></li>`;
     }
     html += '</ul></nav>';
     paginationContainer.html(html);
@@ -338,7 +343,10 @@ function openSalesOrderDetail(id) {
                 <button type="button" class="btn btn-sm btn-warning" id="btnConditionDiffApproval">${SES.i18n.t('salesOrder.btn.conditionDiffApproval', '差分を承認申請')}</button></div>`;
         }
         html += `<div class="d-flex flex-wrap gap-2 mt-2">`;
-        html += `<button type="button" class="btn btn-sm btn-outline-secondary btn-edit-order" data-id="${d.id}">${SES.i18n.t('common.btn.edit', '編集')}</button>`;
+        // 編集は下書きのみ（サーバも下書き以外を409で拒否する）。編集できない状態では出さない（#245）。
+        if (d.status === '下書き') {
+            html += `<button type="button" class="btn btn-sm btn-outline-secondary btn-edit-order" data-id="${d.id}">${SES.i18n.t('common.btn.edit', '編集')}</button>`;
+        }
         if (d.status === '下書き') {
             html += `<button type="button" class="btn btn-sm btn-primary btn-status-change" data-status="受領確認">${SES.i18n.t('salesOrder.btn.receive', '受領確認')}</button>`;
             html += `<button type="button" class="btn btn-sm btn-danger btn-status-change" data-status="取消">${SES.i18n.t('salesOrder.btn.cancel', '取消')}</button>`;
@@ -364,7 +372,8 @@ function openSalesOrderDetail(id) {
         }
         html += `</div>`;
         body.innerHTML = html;
-        body.querySelector('.btn-edit-order').addEventListener('click', () => {
+        const editBtn = body.querySelector('.btn-edit-order');
+        if (editBtn) editBtn.addEventListener('click', () => {
             const detailModalEl = document.getElementById('salesOrderDetailModal');
             const handler = function() {
                 detailModalEl.removeEventListener('hidden.bs.modal', handler);
@@ -388,7 +397,19 @@ function openSalesOrderDetail(id) {
     }).catch(error => showSalesOrderError(error, '注文詳細の取得に失敗しました'));
 }
 
-function changeOrderStatus(id, status) {
+async function changeOrderStatus(id, status) {
+    // 取消は終端状態で元に戻せないため、確定前に確認する（#238。受領確認ボタンの隣にある誤操作防止）。
+    if (status === '取消') {
+        const result = await Swal.fire({
+            title: SES.i18n.t('salesOrder.cancelConfirm.title', 'この注文を取消しますか？'),
+            text: SES.i18n.t('salesOrder.cancelConfirm.text', '取消後は元に戻せません。'),
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: SES.i18n.t('salesOrder.btn.cancel', '取消'),
+            cancelButtonText: SES.i18n.t('common.cancel', 'キャンセル')
+        });
+        if (!result.isConfirmed) return;
+    }
     SES.api.post(`/api/sales-orders/${id}/status`, { status }).then(() => {
         SES.toast.success(SES.i18n.t('common.saved', '保存しました'));
         openSalesOrderDetail(id);

@@ -6,6 +6,9 @@
     /** DB・API・Javaとも金額は円。表示だけ桁区切りする（万円へ変換しない）。 */
     function yen(value) { return '¥' + Number(value || 0).toLocaleString('ja-JP'); }
 
+    /** 予算と比較できない絞り込み（顧客・案件・営業）ではAPIがnullを返す。¥0と誤読させない。 */
+    function yenOrDash(value) { return value == null ? '—' : yen(value); }
+
     /**
      * 予算差は符号を通貨記号の前に置く（+¥1,000 / -¥1,000）。
      * Number#toLocaleString は負数を「-1,000」にするため、'¥' + n だと ¥-1,000 になり符号位置が崩れる。
@@ -93,8 +96,8 @@
             $('#accountingRows').html((data.rows || []).map(function (row) {
                 return '<tr><td>' + escapeHtml(row.organizationName) + '</td><td>' + nameOrId(row.costCenterName, row.costCenterId)
                     + '</td><td class="text-end">' + yen(row.revenue) + '</td><td class="text-end">' + yen(row.cost)
-                    + '</td><td class="text-end">' + yen(row.grossProfit) + '</td><td class="text-end">' + yen(row.waitCost)
-                    + '</td><td class="text-end">' + yen(row.budgetRevenue) + '</td><td class="text-end">' + variance(row.revenueVariance)
+                    + '</td><td class="text-end">' + yen(row.grossProfit) + '</td><td class="text-end">' + yenOrDash(row.waitCost)
+                    + '</td><td class="text-end">' + yenOrDash(row.budgetRevenue) + '</td><td class="text-end">' + variance(row.revenueVariance)
                     + '</td></tr>';
             }).join('') || '<tr><td colspan="8" class="text-center text-muted">—</td></tr>');
 
@@ -114,6 +117,10 @@
 
     /** KPI カードの予算差。text-light が浅色で !important されるため外してから色クラスを付ける。 */
     function applyVarianceKpi(selector, value) {
+        if (value == null) {
+            $(selector).removeClass('text-light text-warning text-success text-danger').text('—');
+            return;
+        }
         var amount = Number(value || 0);
         $(selector).removeClass('text-light text-warning text-success text-danger')
             .addClass(varianceClass(amount))
@@ -122,6 +129,7 @@
 
     /** 予算差は色だけで良し悪しを示さない。符号を必ず文字で添える（+¥ / -¥）。 */
     function variance(value) {
+        if (value == null) { return '—'; }
         var amount = Number(value || 0);
         var cls = varianceClass(amount);
         var attr = cls ? ' class="' + cls + '"' : '';

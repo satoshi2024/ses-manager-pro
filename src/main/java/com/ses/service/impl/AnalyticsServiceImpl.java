@@ -15,11 +15,11 @@ import com.ses.mapper.EngineerSalesMapper;
 import com.ses.dto.engineersales.EngineerPrimarySalesDto;
 import com.ses.service.AnalyticsService;
 import com.ses.service.SystemConfigService;
+import com.ses.service.UtilizationCalcService;
 import com.ses.service.accounting.AccountingTenantContextHolder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -28,7 +28,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,29 +42,46 @@ public class AnalyticsServiceImpl implements AnalyticsService {
     private final EngineerSkillMapper engineerSkillMapper;
     private final EngineerSalesMapper engineerSalesMapper;
     private final SystemConfigService systemConfigService;
+    private final UtilizationCalcService utilizationCalcService;
 
     @Override
     public List<UtilizationPointDto> utilizationTrend(int months) {
         String tenantId = com.ses.service.accounting.AccountingTenantContextHolder.requireTenantContext();
         // Engineer/Contract の全カラムではなく、集計に必要な列だけを取得する軽量プロジェクション
         // （remarks等の大きな列を含む全件ロードを避け、大量データ時のメモリ使用量を抑える）。
-        // ステータス絞り込み（稼動中/終了）もSQL側で行う。
+        // ステータス絞り込み（稼動中/準備中/終了 = UtilizationCalcService の対象）もSQL側で行う。
         List<EngineerCreatedAtDto> allEngineers = engineerMapper.selectCreatedAtOnly();
         List<ContractDateRangeDto> allContracts = contractMapper.selectActiveDateRanges(tenantId);
+
+        // 稼働判定はダッシュボード・将来稼働率予測（FR-07）と同じ共通基準へ委ねる（#247）。
+        // 独自判定（月末時点で有効か等）を持つと当月値が画面間で一致しなくなるため、
+        // 軽量射影を Contract へ写して contractsByEngineer を作り、calc() に渡す。
+        Map<Long, List<Contract>> contractsByEngineer = new java.util.HashMap<>();
+        for (ContractDateRangeDto dto : allContracts) {
+            if (dto.getEngineerId() == null || dto.getStartDate() == null) {
+                continue;
+            }
+            Contract contract = new Contract();
+            contract.setEngineerId(dto.getEngineerId());
+            contract.setStartDate(dto.getStartDate());
+            contract.setEndDate(dto.getEndDate());
+            contract.setStatus(dto.getStatus());
+            contract.setAutoRenew(dto.getAutoRenew());
+            contract.setRenewalDecision(dto.getRenewalDecision());
+            contractsByEngineer.computeIfAbsent(dto.getEngineerId(), k -> new ArrayList<>()).add(contract);
+        }
+        boolean assumeRenew = UtilizationCalcService.resolveAssumeRenew(systemConfigService);
 
         // 在籍開始の推定日: 登録日(created_at)と最古の対象契約の開始日のうち早い方。
         // データ移行・一括登録では契約開始日より後に要員が登録されることがあり、
         // created_atだけで母数を絞ると、過去月に稼働中の契約がある要員まで在籍数から外れて
-        // 稼働数 > 在籍数（稼働率・待機数が算出不能）になってしまう（#170）。
+        // 稼働数 > 在籍数（稼働率・契約なし数が算出不能）になってしまう（#170）。
         // 契約が存在する以上、その開始時点では在籍していたとみなす。
         Map<Long, LocalDate> earliestContractStart = new java.util.HashMap<>();
-        for (ContractDateRangeDto c : allContracts) {
-            if (c.getEngineerId() == null || c.getStartDate() == null) {
-                continue;
-            }
-            earliestContractStart.merge(c.getEngineerId(), c.getStartDate(),
-                    (a, b) -> a.isBefore(b) ? a : b);
-        }
+        contractsByEngineer.forEach((engineerId, contracts) -> contracts.stream()
+                .map(Contract::getStartDate)
+                .min(Comparator.naturalOrder())
+                .ifPresent(start -> earliestContractStart.put(engineerId, start)));
 
         List<YearMonth> targetMonths = buildTrailingMonths(months);
         List<UtilizationPointDto> result = new ArrayList<>();
@@ -74,50 +90,43 @@ public class AnalyticsServiceImpl implements AnalyticsService {
             LocalDate monthEnd = ym.atEndOfMonth();
             LocalDateTime monthEndDateTime = LocalDateTime.of(monthEnd, LocalTime.of(23, 59, 59));
 
-            Set<Long> activeEngineerIds = new HashSet<>();
-            for (ContractDateRangeDto c : allContracts) {
-                if (c.getEngineerId() == null || c.getStartDate() == null) {
+            // その月の在籍要員（在籍開始推定で絞った母数）。論理削除済み要員の扱いは従来どおり
+            // 「その月に稼働していた／月末より後に更新された」場合だけ残すため、稼働判定
+            // （共通基準の isActiveInMonth）を先に求めてから削除済みを絞る。
+            List<Engineer> enrolledEngineers = new ArrayList<>();
+            for (EngineerCreatedAtDto e : allEngineers) {
+                LocalDate enrolledFrom = earliestContractStart.get(e.getId());
+                if (e.getCreatedAt() != null
+                        && (enrolledFrom == null || e.getCreatedAt().toLocalDate().isBefore(enrolledFrom))) {
+                    enrolledFrom = e.getCreatedAt().toLocalDate();
+                }
+                if (enrolledFrom == null || enrolledFrom.isAfter(monthEnd)) {
                     continue;
                 }
-                boolean startedByMonthEnd = !c.getStartDate().isAfter(monthEnd);
-                boolean stillActiveAtMonthEnd = c.getEndDate() == null || !c.getEndDate().isBefore(monthEnd);
-                if (startedByMonthEnd && stillActiveAtMonthEnd) {
-                    activeEngineerIds.add(c.getEngineerId());
+                boolean deleted = e.getDeletedFlag() != null && e.getDeletedFlag() != 0;
+                if (deleted
+                        && !utilizationCalcService.isActiveInMonth(
+                                contractsByEngineer.getOrDefault(e.getId(), Collections.emptyList()),
+                                ym, assumeRenew)
+                        && !(e.getUpdatedAt() != null && e.getUpdatedAt().isAfter(monthEndDateTime))) {
+                    continue;
                 }
+                Engineer engineer = new Engineer();
+                engineer.setId(e.getId());
+                enrolledEngineers.add(engineer);
             }
 
-            Set<Long> totalEngineerIds = allEngineers.stream()
-                    .filter(e -> {
-                        LocalDate enrolledFrom = earliestContractStart.get(e.getId());
-                        if (e.getCreatedAt() != null
-                                && (enrolledFrom == null || e.getCreatedAt().toLocalDate().isBefore(enrolledFrom))) {
-                            enrolledFrom = e.getCreatedAt().toLocalDate();
-                        }
-                        return enrolledFrom != null && !enrolledFrom.isAfter(monthEnd);
-                    })
-                    .filter(e -> e.getDeletedFlag() == null || e.getDeletedFlag() == 0 || activeEngineerIds.contains(e.getId()) || (e.getUpdatedAt() != null && e.getUpdatedAt().isAfter(monthEndDateTime)))
-                    .map(EngineerCreatedAtDto::getId)
-                    .collect(Collectors.toSet());
-            int totalCount = totalEngineerIds.size();
-            // 稼働数は在籍数の部分集合として数える（要員行が無い孤児契約等で稼働数 > 在籍数にしない）
-            int activeCount = (int) activeEngineerIds.stream().filter(totalEngineerIds::contains).count();
-            int benchCount = Math.max(totalCount - activeCount, 0);
-
-            Double utilizationRate = null;
-            if (totalCount > 0) {
-                double rate = activeCount * 100.0 / totalCount;
-                utilizationRate = java.math.BigDecimal.valueOf(rate)
-                        .setScale(1, RoundingMode.HALF_UP)
-                        .doubleValue();
-            }
+            UtilizationCalcService.UtilizationSnapshot snapshot = utilizationCalcService.calc(
+                    ym, enrolledEngineers, contractsByEngineer, assumeRenew);
 
             UtilizationPointDto dto = new UtilizationPointDto();
             dto.setYearMonth(ym.toString());
             dto.setLabel(ym.getMonthValue() + "月");
-            dto.setActiveCount(activeCount);
-            dto.setBenchCount(benchCount);
-            dto.setTotalCount(totalCount);
-            dto.setUtilizationRate(utilizationRate);
+            dto.setActiveCount(snapshot.getWorkingCount());
+            dto.setBenchCount(snapshot.getBenchCount());
+            dto.setTotalCount(snapshot.getTotalCount());
+            // 在籍0人の月は稼働率を出さない（calc の 0.0 と区別する）
+            dto.setUtilizationRate(snapshot.getTotalCount() > 0 ? snapshot.getUtilizationRate() : null);
             result.add(dto);
         }
 

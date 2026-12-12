@@ -1,5 +1,7 @@
 package com.ses.dto.order;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Data;
@@ -17,25 +19,33 @@ public class SalesOrderSaveRequest {
     private Long quotationId;
     private Long legalEntityId;
     private String customerPoNo;
-    @NotNull(message = "注文日は必須です")
+    @NotNull(message = "error.order.orderDateRequired")
     private LocalDate orderDate;
     private LocalDate startDate;
     private LocalDate endDate;
     private String paymentTerms;
 
-    @NotNull(message = "注文明細は必須です")
+    @NotNull(message = "error.order.lineRequired")
+    @Valid
     private List<Line> lines;
 
     @Data
     public static class Line {
         private Long id;
-        @NotNull(message = "要員は必須です")
+        @NotNull(message = "error.order.engineerRequired")
         private Long engineerId;
         private Long projectId;
-        @PositiveOrZero(message = "単価は0以上で入力してください")
-        @NotNull(message = "単価は必須です")
+        @PositiveOrZero(message = "error.order.validation.unitPriceNegative")
+        @NotNull(message = "error.order.unitPriceRequired")
+        // t_sales_order_line.unit_price は DECIMAL(12,0)。桁あふれを500にせず400で返す（#241）。
+        @Digits(integer = 12, fraction = 0, message = "error.order.validation.unitPriceDigits")
         private BigDecimal unitPrice;
+        // settlement_min/max は DECIMAL(5,1)。精算時間の負数は見積と同様に拒否する（#242）。
+        @Digits(integer = 4, fraction = 1, message = "error.order.validation.settlementMinDigits")
+        @PositiveOrZero(message = "error.order.validation.settlementMinNegative")
         private BigDecimal settlementMin;
+        @Digits(integer = 4, fraction = 1, message = "error.order.validation.settlementMaxDigits")
+        @PositiveOrZero(message = "error.order.validation.settlementMaxNegative")
         private BigDecimal settlementMax;
         private String remarks;
     }

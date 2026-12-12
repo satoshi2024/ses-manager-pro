@@ -250,9 +250,6 @@ const SES = {
         _lastErrorAt: 0,
 
         _show: function(message, type, iconClass, textClass) {
-            const container = document.getElementById('toast-container');
-            if (!container) return;
-
             if (type === 'danger') {
                 const now = Date.now();
                 // 同じ文言のエラーが表示中（delay 3000ms）に重なったら2つ目を出さない。
@@ -261,7 +258,10 @@ const SES = {
                 this._lastErrorMessage = message;
                 this._lastErrorAt = now;
             }
-            
+
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+
             const toastId = 'toast-' + Date.now();
             const bgClass = `bg-${type} bg-opacity-10`;
             const borderClass = `border-${type}`;
@@ -1061,6 +1061,33 @@ const SES = {
 
 window.Toast = SES.toast;
 
+// SweetAlert2 の既定ボタン文言（英語の OK / Cancel）を全画面で i18n する（#247）。
+// 呼び出し側が confirmButtonText / cancelButtonText を明示した場合はそちらを優先する。
+// Swal 本体（close / showValidationMessage 等の静的メソッド）は差し替えず、fire だけを包む。
+if (typeof window !== 'undefined' && window.Swal && typeof window.Swal.fire === 'function'
+        && !window.Swal._sesI18nWrapped) {
+    const originalSwalFire = window.Swal.fire;
+    window.Swal.fire = function() {
+        const defaults = {
+            confirmButtonText: SES.i18n.t('common.ok', 'OK'),
+            cancelButtonText: SES.i18n.t('common.btn.cancel', 'キャンセル')
+        };
+        let options;
+        if (arguments.length === 1 && arguments[0] && typeof arguments[0] === 'object') {
+            options = Object.assign({}, defaults, arguments[0]);
+        } else {
+            // 位置引数形式 Swal.fire(title, text, icon) も既定ボタン文言を付けて渡す
+            options = Object.assign({}, defaults, {
+                title: arguments[0],
+                text: arguments[1],
+                icon: arguments[2]
+            });
+        }
+        return originalSwalFire.call(window.Swal, options);
+    };
+    window.Swal._sesI18nWrapped = true;
+}
+
 // ================== PWA shell / user-scope cleanup ==================
 SES.pwa = {
     databaseName: 'ses-pwa-self-service',
@@ -1425,8 +1452,12 @@ $(function() {
                     409: '他の処理と競合しました。',
                     500: 'サーバーエラーが発生しました。'
                 }[xhr.status] || '処理に失敗しました。';
-                if (Date.now() - (SES.toast._lastErrorAt || 0) < 500) return;
-                Toast.error(message || fallback);
+                // 抑止は「直前に画面側が出した文言と一致する」ときだけにする。
+                // 別要求のエラートースト直後でも、この要求のエラーは表示する（#247）。
+                const errorMessage = message || fallback;
+                if (Date.now() - (SES.toast._lastErrorAt || 0) < 500
+                        && SES.toast._lastErrorMessage === errorMessage) return;
+                Toast.error(errorMessage);
             }
         }
     });

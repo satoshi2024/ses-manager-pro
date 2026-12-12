@@ -30,7 +30,7 @@ final class LatestMigrationVersion {
      * V193 は NF-06 取込センター画面の menuと import.metadata.manage の seed、V192 は外部API監査の保存期限、
      * V189 は NF01 細粒度認可epoch、V190/V191 は NF07 F1表と権限seed）。
      */
-    static final String LATEST = "212";
+    static final String LATEST = "213";
 
     private LatestMigrationVersion() {
     }

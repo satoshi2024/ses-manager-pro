@@ -39,8 +39,26 @@ class AttendanceUiContractTest {
                 "Layout Dialect は fragment 外の要素を捨てるため、attendanceRoleFlags は content の内側に置く");
 
         String js = read("static/js/modules/attendance-management.js");
+        // #207: 未実行の同期結果を「成功」と表示しない
+        assertTrue(js.contains("attendance.sync.notRun"));
+        assertTrue(js.contains("!result.startedAt && !result.finishedAt"));
+        assertTrue(js.contains("attendance.sync.lastRun"));
+        // #208: 英語・開発用語を業務向け表示にし、実働は見出し（分）に合わせて分を主表示にする
+        assertFalse(js.contains("重複skip"));
+        assertTrue(js.contains("attendance.sync.provider."));
+        assertTrue(js.contains("mins.toLocaleString()}分"));
+        assertFalse(html.contains(">read-only<"));
+        // #209: 勤怠0件の月に空表示メッセージを出す
+        assertTrue(js.contains("attendance.empty"));
+        assertTrue(js.contains("months.length === 0"));
         assertFalse(js.contains("getElementById('attendanceRoleFlags').dataset"),
                 "権限フラグ要素が無いときに dataset へ直アクセスしない");
+
+        // #206: 承認・締め前に日次明細を確認できる（既存の days API をモーダルで表示）
+        assertTrue(html.contains("id=\"attendanceDailyModal\""));
+        assertTrue(html.contains("id=\"attendanceDailyBody\""));
+        assertTrue(js.contains("data-attendance-detail"), "明細ボタンを各行に出す");
+        assertTrue(js.contains("/days?month="), "日次明細APIを呼ぶ");
     }
 
     private String read(String relative) throws IOException {

@@ -25,6 +25,26 @@ public final class SafeErrorPolicy {
 
     private static final Set<String> ALLOWED_MESSAGE_KEYS = loadAllowedMessageKeys();
 
+    /**
+     * 差し込み値が状態名・ステージ名であることが文言定義から決まっているkey（#246）。
+     * これらのkeyに限り、固定の状態語彙の形をした文字列引数だけを通す。
+     * 一般の文字列引数（氏名・コード・自由入力）は従来どおり「入力値」に置き換える。
+     */
+    private static final Set<String> STATUS_ARG_MESSAGE_KEYS = Set.of(
+            "error.invoice.statusTransitionInvalid", "error.proposal.statusTransitionInvalid",
+            "error.contract.statusTransitionInvalid", "error.quotation.statusTransitionInvalid",
+            "error.workRecord.statusTransitionInvalid", "error.opportunity.statusTransitionInvalid",
+            "error.order.statusTransitionInvalid", "error.order.notEditable",
+            "error.order.deleteNotAllowed", "error.order.contractNotAllowed", "error.order.ackNotAllowed",
+            "error.acceptance.statusTransitionInvalid", "error.attendance.invalidTransition",
+            "error.leave.invalidTransition", "error.staffing.invalidTransition",
+            "error.expense.invalidTransition", "error.changeRequest.invalidTransition",
+            "error.oneOnOne.invalidTransition", "error.survey.invalidTransition");
+
+    /** 状態名の形（漢字・かな・長音・中黒のみ、16文字まで）。数字・空白・記号を含む値は通さない。 */
+    private static final Pattern STATUS_VALUE = Pattern.compile(
+            "[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}ー・]{1,16}");
+
     private static Set<String> loadAllowedMessageKeys() {
         Set<String> keys = new HashSet<>(Set.of(
             "error.accessDenied", "error.invoice.acceptFailed", "error.invoice.cancelFailed",
@@ -199,7 +219,7 @@ public final class SafeErrorPolicy {
         int code = safeHttpCode(exception == null ? 500 : exception.getCode());
         if (exception != null && isConfiguredMessageKey(exception.getMessageKey(), source, locale)) {
             try {
-                Object[] safeArgs = safeArgs(exception.getArgs());
+                Object[] safeArgs = safeArgs(exception.getMessageKey(), exception.getArgs());
                 String resolved = source.getMessage(exception.getMessageKey(), safeArgs,
                         null, locale == null ? java.util.Locale.getDefault() : locale);
                 if (resolved != null && !resolved.isBlank()) {
@@ -248,15 +268,18 @@ public final class SafeErrorPolicy {
         }
     }
 
-    private static Object[] safeArgs(Object[] args) {
+    private static Object[] safeArgs(String messageKey, Object[] args) {
         if (args == null || args.length == 0) {
             return null;
         }
+        boolean statusArgs = messageKey != null && STATUS_ARG_MESSAGE_KEYS.contains(messageKey);
         Object[] result = new Object[Math.min(args.length, 8)];
         for (int i = 0; i < result.length; i++) {
             Object arg = args[i];
             if (arg instanceof Number || arg instanceof Boolean || arg instanceof Enum<?>) {
                 result[i] = arg;
+            } else if (statusArgs && arg instanceof String value && STATUS_VALUE.matcher(value).matches()) {
+                result[i] = value;
             } else {
                 result[i] = "入力値";
             }

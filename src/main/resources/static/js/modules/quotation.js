@@ -51,8 +51,6 @@ function loadSelect(url, sel, valueField, labelFn, selected) {
     return fetch(url).then(res => res.json()).then(data => {
         if (data.code !== 200) return;
         const records = data.data.records || data.data || [];
-        quotationRecordsById = {};
-        records.forEach(q => { quotationRecordsById[q.id] = q; });
         sel.innerHTML = '<option value=""></option>';
         records.forEach(r => {
             const opt = document.createElement('option');
@@ -150,6 +148,10 @@ function loadQuotations(page = 1) {
         const todayStr = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
         
         const records = data.data.records || data.data || [];
+        // 削除確認の対象表示用マップは見積一覧のレコードで作る（プルダウンの
+        // 顧客・案件・要員レコードで上書きしない。#247）。
+        quotationRecordsById = {};
+        records.forEach(q => { quotationRecordsById[q.id] = q; });
         if (records.length === 0) {
             tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-4">${SES.escapeHtml(SES.i18n.t('common.msg.noData', 'データがありません'))}</td></tr>`;
         } else {
