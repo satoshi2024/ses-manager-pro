@@ -211,9 +211,9 @@ function renderWorkRecords(list) {
 
         const tr = `
             <tr>
-                <td class="px-4 py-3">
-                    <div class="fw-bold text-white">${SES.escapeHtml(item.engineerName || '-')}</div>
-                    <div class="small text-muted">${SES.escapeHtml(item.projectName || '-')}</div>
+                <td class="px-4 py-3" style="min-width: 200px;">
+                    <div class="fw-bold text-white text-nowrap">${SES.escapeHtml(item.engineerName || '-')}</div>
+                    <div class="small text-muted" style="overflow-wrap: anywhere;">${SES.escapeHtml(item.projectName || '-')}</div>
                 </td>
                 <td class="py-3 text-nowrap"><span class="font-monospace text-muted">${SES.escapeHtml(item.contractNo || '-')}</span></td>
                 <td class="py-3 text-muted small text-nowrap">
