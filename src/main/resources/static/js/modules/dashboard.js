@@ -123,6 +123,8 @@ function renderKPIs(kpi) {
     }
     $('#kpi-utilization').text(kpi.utilization + '%');
     updateTrendBadge($('#kpi-utilization-trend'), kpi.utilizationTrend);
+    // 前月比の値が無いときはバッジだけでなく「前月比」ラベルも隠す
+    $('#kpi-utilization-mom-label').toggleClass('d-none', kpi.utilizationTrend == null);
     
     $('#kpi-bench-count').text(kpi.benchCount);
     
