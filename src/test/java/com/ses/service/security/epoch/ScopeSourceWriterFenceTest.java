@@ -358,13 +358,26 @@ class ScopeSourceWriterFenceTest {
         // 6 S{新しい所属組織。外部キー検査の参照先}（W3-16b、W3-16a後半 review P3-1）→ 7 X{要員}、旧値はlock後の行で比べる
         // → 更新 → 11 → 増分
         violations.addAll(order(ENGINEER_SERVICE_IMPL, "updateWithStatusGuard", engineer,
-                "public boolean updateWithStatusGuard(", "organizationShareLock.lockReferenced(engineer.getOrganizationId())",
+                "public boolean updateWithStatusGuard(", "lockOrganizationForUpdate(engineer, tenantId)",
                 "baseMapper.selectByIdForUpdateForTenant(",
                 "baseMapper.updateByIdForTenant(", "recordAccountingHistory(", "authorizationEpochFence.advance("));
         violations.addAll(order(ENGINEER_SERVICE_IMPL, "updateById", engineer, "public boolean updateById(",
-                "organizationShareLock.lockReferenced(entity.getOrganizationId())",
+                "lockOrganizationForUpdate(entity, tenantId)",
                 "baseMapper.selectByIdForUpdateForTenant(", "super.updateById(", "recordAccountingHistory(",
                 "authorizationEpochFence.advance("));
+        // 組織共有lockの実体は lockOrganizationForUpdate へ移した（#268 部分更新対応）。
+        // 明示送信時はその組織を、未送信時は lock を伴わない事前読み（selectByIdForTenant）で
+        // 現在値を読んでから共有lockする。本体内に要員行の FOR UPDATE があってはならない
+        // （組織共有lockは呼び出し元の要員行X lockより前にしか無いことの担保）。
+        violations.addAll(order(ENGINEER_SERVICE_IMPL, "lockOrganizationForUpdate", engineer,
+                "private Long lockOrganizationForUpdate(",
+                "organizationShareLock.lockReferenced(engineer.getOrganizationId())",
+                "baseMapper.selectByIdForTenant(", "organizationShareLock.lockReferenced(peekedOrganizationId)"));
+        String lockOrganizationBody = methodBody(engineer, "private Long lockOrganizationForUpdate(");
+        if (lockOrganizationBody.contains("ForUpdate")) {
+            violations.add(ENGINEER_SERVICE_IMPL + "#lockOrganizationForUpdate: "
+                    + "要員行の FOR UPDATE を組織共有lockより前に取ってはならない");
+        }
         violations.addAll(order(ENGINEER_SERVICE_IMPL, "save", engineer, "public boolean save(",
                 "super.save(", "baseMapper.selectScopeAnchorForUpdate(", "recordAccountingHistory("));
         // discovery → 3 X{連携ユーザー} → 7 X{要員} → 削除 → 増分 → 9 → 10（子行もrank順。§3.5 規則1）
