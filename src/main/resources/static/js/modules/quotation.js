@@ -272,6 +272,12 @@ function collectForm() {
 }
 
 function saveQuotation() {
+    // 必須未入力・負数などは送信前にブラウザ標準UIで項目を特定して知らせる（#185）。
+    const form = document.getElementById('quotationForm');
+    if (!form.checkValidity()) {
+        form.reportValidity();
+        return;
+    }
     const q = collectForm();
     const isUpdate = !!q.id;
     const url = isUpdate ? `/api/quotations/${q.id}` : '/api/quotations';

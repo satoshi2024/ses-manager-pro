@@ -227,13 +227,40 @@ public class GlobalExceptionHandler {
                 bindingResult == null ? 0 : bindingResult.getErrorCount(), contextFields());
         String invalidInput = SafeErrorPolicy.localizedMessage("error.request.invalidInput", "入力内容に誤りがあります。",
                 messageSource, LocaleContextHolder.getLocale());
-        String message = bindingResult == null ? invalidInput
+        // 項目別メッセージは、定義済みの固定文言か、同梱bundleに存在する許可済みmessage key
+        // （DTOの @NotNull(message = "error.xxx") 形式）だけを解決して通す。それ以外の原文
+        // （内部値・入力値を含み得るもの）は捨て、汎用文言に倒す（#185）。
+        java.util.Locale locale = LocaleContextHolder.getLocale();
+        java.util.List<String> fieldMessages = bindingResult == null ? java.util.List.of()
                 : bindingResult.getAllErrors().stream()
                 .map(org.springframework.validation.ObjectError::getDefaultMessage)
-                .filter(SafeErrorPolicy::isAllowedFixedMessage)
-                .findFirst()
-                .orElse(invalidInput);
+                .map(defaultMessage -> resolveValidationMessage(defaultMessage, invalidInput, locale))
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        String message = fieldMessages.isEmpty() ? invalidInput : String.join(" / ", fieldMessages);
         return ResponseEntity.badRequest().body(ApiResult.<Void>error(400, message));
+    }
+
+    /**
+     * バリデーションの項目別メッセージを安全に解決する。許可済み固定文言はそのまま、
+     * {@code {error.xxx}} / {@code error.xxx} 形式の許可済みkeyはbundleから利用者のlocaleで解決する。
+     * どちらでもない原文は返さず {@code null}（呼び出し側で汎用文言に倒す）。
+     */
+    private String resolveValidationMessage(String defaultMessage, String invalidInput, java.util.Locale locale) {
+        if (defaultMessage == null || defaultMessage.isBlank()) {
+            return null;
+        }
+        if (SafeErrorPolicy.isAllowedFixedMessage(defaultMessage)) {
+            return defaultMessage;
+        }
+        String key = defaultMessage.startsWith("{") && defaultMessage.endsWith("}")
+                ? defaultMessage.substring(1, defaultMessage.length() - 1) : defaultMessage;
+        if (!SafeErrorPolicy.isAllowedMessageKey(key)) {
+            return null;
+        }
+        String resolved = SafeErrorPolicy.localizedMessage(key, invalidInput, messageSource, locale);
+        return invalidInput.equals(resolved) ? null : resolved;
     }
 
     @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
