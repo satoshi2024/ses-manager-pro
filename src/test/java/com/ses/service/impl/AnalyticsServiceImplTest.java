@@ -161,6 +161,69 @@ class AnalyticsServiceImplTest {
     }
 
     @Test
+    void utilizationTrend_登録日が契約開始より後でも過去月の在籍数に数える() {
+        initService();
+        YearMonth currentMonth = YearMonth.from(LocalDate.now());
+        // データ移行・一括登録を想定: 要員1は当月に登録されたが、6ヶ月前から4ヶ月前まで契約で稼働していた。
+        // 要員2も当月登録で契約は無い（過去月の在籍数には入らない）。
+        EngineerCreatedAtDto e1 = createEngineerProjection(1L, LocalDate.now().atStartOfDay());
+        EngineerCreatedAtDto e2 = createEngineerProjection(2L, LocalDate.now().atStartOfDay());
+        when(engineerMapper.selectCreatedAtOnly()).thenReturn(List.of(e1, e2));
+
+        ContractDateRangeDto c1 = createContractRange(1L,
+                currentMonth.minusMonths(6).atDay(1), currentMonth.minusMonths(4).atEndOfMonth());
+        when(contractMapper.selectActiveDateRanges()).thenReturn(List.of(c1));
+
+        List<UtilizationPointDto> result = analyticsService.utilizationTrend(7);
+        assertEquals(7, result.size());
+
+        // 契約期間中（6〜4ヶ月前）: 在籍1・稼働1・待機0・稼働率100%
+        for (int i = 0; i <= 2; i++) {
+            UtilizationPointDto point = result.get(i);
+            assertEquals(1, point.getTotalCount(), point.getYearMonth());
+            assertEquals(1, point.getActiveCount(), point.getYearMonth());
+            assertEquals(0, point.getBenchCount(), point.getYearMonth());
+            assertEquals(100.0, point.getUtilizationRate(), point.getYearMonth());
+        }
+        // 契約終了後〜前月（3〜1ヶ月前）: 在籍1・稼働0・待機1・稼働率0%
+        for (int i = 3; i <= 5; i++) {
+            UtilizationPointDto point = result.get(i);
+            assertEquals(1, point.getTotalCount(), point.getYearMonth());
+            assertEquals(0, point.getActiveCount(), point.getYearMonth());
+            assertEquals(1, point.getBenchCount(), point.getYearMonth());
+            assertEquals(0.0, point.getUtilizationRate(), point.getYearMonth());
+        }
+        // 当月: 要員2も在籍に加わり在籍2・稼働0・待機2
+        UtilizationPointDto current = result.get(6);
+        assertEquals(currentMonth.toString(), current.getYearMonth());
+        assertEquals(2, current.getTotalCount());
+        assertEquals(0, current.getActiveCount());
+        assertEquals(2, current.getBenchCount());
+        assertEquals(0.0, current.getUtilizationRate());
+    }
+
+    @Test
+    void utilizationTrend_要員行が無い契約は稼働数が在籍数を上回らない() {
+        initService();
+        YearMonth currentMonth = YearMonth.from(LocalDate.now());
+        EngineerCreatedAtDto e1 = createEngineerProjection(1L, currentMonth.minusMonths(6).atDay(1).atStartOfDay());
+        when(engineerMapper.selectCreatedAtOnly()).thenReturn(List.of(e1));
+
+        // 要員1の契約と、要員行が存在しない要員999の契約
+        ContractDateRangeDto c1 = createContractRange(1L, currentMonth.minusMonths(6).atDay(1), null);
+        ContractDateRangeDto orphan = createContractRange(999L, currentMonth.minusMonths(6).atDay(1), null);
+        when(contractMapper.selectActiveDateRanges()).thenReturn(List.of(c1, orphan));
+
+        List<UtilizationPointDto> result = analyticsService.utilizationTrend(3);
+        for (UtilizationPointDto point : result) {
+            assertEquals(1, point.getTotalCount(), point.getYearMonth());
+            assertEquals(1, point.getActiveCount(), point.getYearMonth());
+            assertTrue(point.getActiveCount() <= point.getTotalCount(), point.getYearMonth());
+            assertEquals(100.0, point.getUtilizationRate(), point.getYearMonth());
+        }
+    }
+
+    @Test
     void utilizationTrend_zeroEngineers_utilizationRateIsNullNoDivideByZero() {
         initService();
         when(engineerMapper.selectCreatedAtOnly()).thenReturn(Collections.emptyList());
