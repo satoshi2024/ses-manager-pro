@@ -188,6 +188,16 @@ function openQuotationModalById(id) {
 }
 
 function openQuotationModal(q) {
+    // 見出しは新規/編集/閲覧（受注・失注済み）で切り替える（#183）。
+    const modalTitle = document.getElementById('quotationModalTitle');
+    if (modalTitle) {
+        const isTerminalTitle = q && (q.status === '受注' || q.status === '失注');
+        modalTitle.textContent = (q && q.id)
+            ? (isTerminalTitle
+                ? SES.i18n.t('quotation.modal.view', '見積詳細')
+                : SES.i18n.t('quotation.modal.edit', '見積編集'))
+            : SES.i18n.t('quotation.btn.new', '見積作成');
+    }
     const form = document.getElementById('quotationForm');
     form.reset();
     loadSelects(q).then(() => {
